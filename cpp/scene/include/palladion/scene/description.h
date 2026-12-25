@@ -150,6 +150,8 @@ struct Gradient {
 
 struct PictureContent;
 
+struct FrameDescription;
+
 /// A content blurred by a Gaussian (pictures.h makes one). Its name holds no camera and no placement, so a push, a turn
 /// or a move of what it paints is the same picture. `sigma`: the Gaussian's widths along the axes of the content's
 /// space, 0 for none. `light`: the values whose mean a blur takes, Encoded or Linear. `alpha`: it is wanted for its
@@ -163,13 +165,27 @@ struct SoftPicture {
   Hash hash;
 };
 
+/// What a camera sees of a scene, as a picture: a frame of its own. `size`: of its frame, in its own units, which is the
+/// picture's space, x to the right and y down from its first corner.
+///
+/// Who draws the frame sets the rest (render/source/views.h), for one size of the output and in no hash: which of the
+/// frame's views it is, `turn` and `from`, which take a pixel's number to one of the view's picture, and that one's size.
+struct ViewUse {
+  std::shared_ptr<const FrameDescription> frame;
+  Vec2 size{};
+  std::uint32_t index = 0, width = 0, height = 0;  // width 0: nothing of it shows
+  std::array<float, 4> turn{1, 0, 0, 1};           // what x, then y, gain by a pixel along x, then along y
+  std::array<float, 2> from{};
+};
+
 /// A picture as a draw is painted with it: a blurred one, or an image of the package by its resource's hash, whose space
 /// is its pixels, x to the right and y down from its first corner. `place` takes the picture's space to the draw's
 /// geometry, whose transform follows. A blurred picture is clear past its reach; past an image's edges, across and along,
 /// its outermost pixels go on, or it is there again or mirrored.
 struct PictureUse {
   std::shared_ptr<const SoftPicture> soft;  // null: an image
-  Hash image;                               // zero for a blurred one
+  Hash image;                               // zero for a blurred one; of a view its name: its frame's digest
+  std::shared_ptr<const ViewUse> view;      // null: one of the others
   Affine2d place{1, 0, 0, 1, 0, 0};
   bool tinted = false;     // the draw's colour, times the picture's alpha; else the picture's own colours
   bool inverse = false;    // of a tinted one: one less the alpha
@@ -538,12 +554,17 @@ struct CameraStep {
   Mat4 view_from_world{};
   schema::Projection projection = schema::Projection::Perspective;
   float vertical_fov = 0, ortho_height = 0, near = 0, far = 0;
+  /// Where the middle of the picture lies on it, x and y up, over half of the picture's height (View::middle).
+  Vec2 aside{};
 };
 
 /// The view section (ViewSection).
 struct View {
   Vec3 background{};
   Vec2 frame_size{};
+  /// Where the middle of `frame_size` lies in the frame that things are laid out in, y up: not at its middle where a picture
+  /// shows a part of it, a view's (render/source/views.h). What a camera sees moves with it.
+  Vec2 middle{};
   float exposure_ev100 = 0;
   std::vector<CameraStep> steps;  // per shutter step
   /// Film in a frame without scene-referred 3D content. The composite alone reads it, so it is in the frame's digest and

@@ -99,7 +99,18 @@ struct TodayRoots {
   /// The cards that can be are read by the 3D view as pictures (view3d::card_pictures), kept or drawn for the frame, and
   /// not drawn from their paths there. The caller asks for them, and gives build_today what they are made by.
   bool cards = false;
+  /// The pictures of the views that the overlay shows (scene::ViewUse), in the order that its paints count them: each a graph
+  /// of its own frame, whose contexts follow one another from 1 on.
+  struct View {
+    const Graph* graph = nullptr;
+    std::uint32_t contexts = 1;
+    std::array<std::uint32_t, 2> extent{};  // Node::extent
+  };
+  std::vector<View> views{};
 };
+using GraftedView = TodayRoots::View;
+/// Whether a draw of the step is painted by a view.
+bool shows_views(const scene::OverlayStep&);
 
 /// The roots of `roots` on `picture`: one node for each output asked for, each reading it, and the ids, of `ids` where that
 /// is another: a picture that shaders of the package changed since.
@@ -137,6 +148,7 @@ struct LayeredStep {
   struct Run {
     ir::Hash step;
     std::vector<Params> layers;
+    bool views = false;  // shows_views
   };
   std::vector<Run> runs;
 };

@@ -1,0 +1,330 @@
+// The views of a frame (views.h), drawn through the loop as a film is: what a view shows is what stands there where the same
+// things are laid out in the frame by themselves, wherever it is shown and whatever lies on it, and a view that fills the
+// frame is its scene's own picture.
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "palladion/gpu/testkit.h"
+#include "palladion/media/loop_sinks.h"
+#include "palladion/render/coverage2d/frame_data.h"
+#include "palladion/render/source/package.h"
+#include "palladion/render/source/setup.h"
+#include "palladion/render/view3d/shutter.h"
+#include "palladion/scene/frame_program.h"
+#include "scene_build.h"
+
+namespace palladion::render::source::test {
+namespace {
+
+using namespace std::chrono_literals;
+using P = schema::PropertyId;
+using U = std::uint32_t;
+using eval::test::constant;
+using Frame = std::shared_ptr<const scene::FrameDescription>;
+using Picture = std::vector<std::uint8_t>;
+using Workers = std::shared_ptr<SceneWorkers>;
+
+constexpr U kWide = 320, kHigh = 180;
+constexpr double kH = 8, kW = kH * 16 / 9;  // the frame of eval::test::Package
+
+struct Size {
+  U width = kWide, height = kHigh, steps = 1;
+};
+
+Workers opened(eval::test::Package& p) {
+  for (auto& n : p.pkg->composition->nodes) {  // by id, and of two the one stated later
+    auto& all = n->properties;
+    std::ranges::stable_sort(all, {}, [](const auto& q) { return q->id; });
+    for (std::size_t k = 0; k + 1 < all.size();) all[k]->id == all[k + 1]->id ? void(all.erase(all.begin() + std::ptrdiff_t(k))) : void(++k);
+  }
+  auto package = eval::test::build(p);
+  if (!package) return nullptr;
+  ir::Diagnostics diag;
+  auto scene = scene::OpenedScene::open(std::move(package->file), diag);
+  EXPECT_TRUE(scene) << eval::test::messages(diag);
+  return scene ? std::make_shared<SceneWorkers>(scene) : nullptr;
+}
+
+U square(eval::test::Package& p, U parent, std::array<double, 2> at, std::array<double, 2> half, std::array<double, 3> colour) {
+  const U n = p.path(parent, eval::test::unit_square());
+  p.base(n, P::Translation, constant({at[0], at[1], 0}));
+  p.base(n, P::Scale, constant({half[0], half[1], 1}));
+  p.base(n, P::FillColor, constant({colour[0], colour[1], colour[2]}));
+  p.base(n, P::FillOpacity, constant({1}));
+  p.base(n, P::StrokeOpacity, constant({0}));
+  return n;
+}
+// What a frame may hold: a ground to its edges, a turned square, a line round one, and something half clear.
+void things(eval::test::Package& p, U parent) {
+  square(p, parent, {0, 0}, {kW / 2, kH / 2}, {.1, .2, .35});
+  const U turned = square(p, parent, {-3, 1}, {1.5, 1}, {.9, .6, .2});
+  p.base(turned, P::Rotation, constant({0, 0, std::sin(.3), std::cos(.3)}));
+  const U ring = square(p, parent, {3, -1}, {1.6, 1.6}, {0, 0, 0});
+  p.base(ring, P::FillOpacity, constant({0}));
+  p.base(ring, P::StrokeOpacity, constant({1}));
+  p.base(ring, P::StrokeColor, constant({.4, .95, .5}));
+  p.base(ring, P::StrokeWidth, constant({.12}));
+  const U clear = square(p, parent, {1, .7}, {2, 1.2}, {.8, .1, .5});
+  p.base(clear, P::FillOpacity, constant({.5}));
+}
+Workers alone() {
+  eval::test::Package p;
+  p.t().root = p.frames(2);
+  things(p, 0);
+  return opened(p);
+}
+
+struct Inset {
+  std::array<double, 2> at{};
+  double scale = 1;     // of the view's frame, as it is shown
+  bool view = true;     // else the things themselves
+  bool covered = false; // something lies on it
+  double moves = 0;     // to the right, over the first frame
+};
+// A scene with a wall that a view is shown on, or the things there themselves.
+Workers with_inset(const Inset& in) {
+  eval::test::Package p;
+  const U span = p.frames(1);
+  p.t().root = p.seq({span, p.frames(1)});
+  square(p, 0, {0, 0}, {kW, kH}, {.5, .5, .45});
+  const U all = p.group(), group = p.group(all);
+  if (in.moves != 0) p.tween(group, P::Translation, span, constant({in.at[0], in.at[1], 0}), constant({in.at[0] + in.moves, in.at[1], 0}));
+  else p.base(group, P::Translation, constant({in.at[0], in.at[1], 0}));
+  p.base(group, P::Scale, constant({in.scale, in.scale, 1}));
+  p.base(group, P::StrokeScale, constant({in.scale}));
+  if (in.view) square(p, group, {0, 0}, {kW / 2, kH / 2}, {1, 0, 1});
+  else things(p, group);
+  if (in.covered) {
+    const U on = square(p, all, {in.at[0] + .5, in.at[1]}, {.8, .5}, {1, 1, .2});
+    p.base(on, P::FillOpacity, constant({.7}));
+  }
+  return opened(p);
+}
+
+Frame described(const Workers& of, std::int64_t frame, const Blur& blur) {
+  ir::Diagnostics diag;
+  auto out = of->describe(frame, blur, diag);
+  EXPECT_TRUE(out) << eval::test::messages(diag);
+  return out;
+}
+
+// The frame with its wall painted by a view of `seen`, whose frame lies over the unit square.
+Frame shows(const Frame& frame, const Frame& seen) {
+  auto view = std::make_shared<scene::ViewUse>();
+  view->frame = seen, view->size = seen->view->frame_size;
+  auto use = std::make_shared<scene::PictureUse>();
+  use->image = seen->digest, use->view = view;
+  use->place = {2. / view->size[0], 0, 0, -2. / view->size[1], -1, 1};
+  auto out = std::make_shared<scene::FrameDescription>(*frame);
+  for (auto& step : out->overlay) {
+    std::vector<const scene::Draw2*> draws;
+    auto made = std::make_shared<std::vector<std::unique_ptr<scene::Draw2>>>();
+    for (const scene::Draw2* d : step->draws) {
+      if (d->color[0] == 1 && d->color[1] == 0 && d->color[2] == 1) {  // the wall
+        made->push_back(std::make_unique<scene::Draw2>(*d));
+        made->back()->paint = scene::PaintKind::Picture, made->back()->picture = use, made->back()->color = {0, 0, 0, d->color[3]};
+        d = made->back().get();
+      }
+      draws.push_back(d);
+    }
+    EXPECT_FALSE(made->empty());
+    auto next = scene::make_overlay_step(std::move(draws), {step, made}, step->header);
+    if (!step->groups.empty()) next = scene::with_groups(std::move(next), step->groups);
+    step = std::move(next);
+  }
+  scene::seal(*out);
+  return out;
+}
+
+// By who draws the overlay: the front passes, or the CPU's records.
+class Views : public ::testing::TestWithParam<const char*> {
+ protected:
+  static void SetUpTestSuite() { device = gpu::testkit::open().release(); }
+  static void TearDownTestSuite() { delete std::exchange(device, nullptr); }
+  void SetUp() override {
+    if (!device) GTEST_SKIP() << "no device";
+    if (device->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on Vulkan alone so far";
+  }
+
+  struct Given final : loop::JobSource {
+    std::shared_ptr<const FrameMaker> maker;
+    std::vector<Frame> frames;
+    Workers of;
+    std::shared_ptr<const loop::Described> describe(U, U pos) override {
+      return maker->make("frame " + std::to_string(pos), [&](ir::Diagnostics&) { return frames[pos]; },
+                         {[scene = of->scene](const ir::Hash& id) { return scene->evaluator().resource(id).value_or(std::span<const std::uint8_t>{}); }}, of->brought);
+    }
+  };
+
+  /// The frames that `of` gives under the blur that they are drawn with. `of`: whose resources they name, all of them.
+  static void draw(const Workers& of, const Size& size, const std::function<std::vector<Frame>(const Blur&)>& frames, std::vector<Picture>& out) {
+    ASSERT_TRUE(of);
+    Parts parts;
+    parts.rays = device->facts().rays.enabled;
+    parts.overlay = GetParam(), parts.layers = true;
+    const auto registry = make_registry(device->deviceClass(), parts);
+    const auto preset = make_preset("preview", *registry, *device, [&](schema::PresetT& p) {
+      p.settings->output_width = size.width, p.settings->output_height = size.height, p.settings->shutter_steps = size.steps, p.settings->shutter_angle = 360;
+    });
+    ASSERT_EQ(preset->group("engine.overlay2d"), coverage2d::kGroup);
+    const std::uint64_t errors = device->errorCount();
+    loop::Engine engine(*device, {});
+    auto source = std::make_shared<Given>();
+    source->maker = std::make_shared<const FrameMaker>(registry, preset, engine.residents(), graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false});
+    source->of = of;
+    source->frames = frames(source->maker->blur());
+    loop::EngineJob job;
+    job.registry = registry, job.preset = preset;
+    job.pipelines = begin_pipelines(*registry, *preset, *device);
+    job.renderEpoch = render_epoch({}, *registry, *device);
+    job.spec.id = 1;
+    job.spec.streams.push_back({U(source->frames.size()), 0});
+    job.source = source;
+    media::LoopRawSinkOptions raw;
+    raw.format = {size.width, size.height, {30, 1}};
+    out.clear();
+    raw.deliver = [&](U, std::span<const std::uint8_t> bytes) { return out.emplace_back(bytes.begin(), bytes.end()), true; };
+    std::string why;
+    job.sinks.push_back(media::createLoopRawSink(raw, &why));
+    ASSERT_TRUE(job.sinks.back()) << why;
+    engine.add(std::move(job));
+    ASSERT_TRUE(engine.wait(1, 1200s) && engine.settle(60s)) << "the job did not end";
+    for (const gpu::Incident& i : device->errors(errors).incidents) ADD_FAILURE() << i.codeName << ": " << i.text;
+    ASSERT_EQ(engine.failure(1), loop::Failure::None) << engine.failureText(1);
+    if (const char* to = std::getenv("PLD_VIEWS_OUT"))
+      for (std::size_t k = 0; k < out.size(); ++k) {
+        static int n = 0;
+        std::string name = ::testing::UnitTest::GetInstance()->current_test_info()->name();
+        std::ranges::replace(name, '/', '-');
+        name = std::string(to) + "/" + name + "-" + std::to_string(n++) + ".ppm";
+        std::FILE* f = std::fopen(name.c_str(), "wb");
+        std::fprintf(f, "P6 %u %u 255\n", size.width, size.height);
+        for (std::size_t i = 0; i < out[k].size(); i += 4) std::fwrite(&out[k][i], 1, 3, f);
+        std::fclose(f);
+      }
+  }
+
+  static inline gpu::Device* device = nullptr;
+};
+
+std::string apart(const Picture& a, const Picture& b, int within, std::size_t most_past = 0) {
+  if (a.size() != b.size()) return "of other sizes";
+  int most = 0;
+  std::size_t past = 0, at = 0;
+  for (std::size_t k = 0; k < a.size(); ++k) {
+    const int off = std::abs(int(a[k]) - int(b[k]));
+    if (off > most) most = off, at = k / 4;
+    past += off > within;
+  }
+  return past <= most_past ? "" : std::to_string(past) + " channels past " + std::to_string(within) + ", the most " + std::to_string(most) + " at pixel " + std::to_string(at % kWide) + ", " + std::to_string(at / kWide);
+}
+
+TEST_P(Views, OneThatFillsTheFrameIsItsScenesOwnPicture) {
+  std::vector<Picture> own, shown;
+  const Workers inner = alone();
+  const Workers outer = with_inset({});
+  ASSERT_NO_FATAL_FAILURE(draw(inner, {}, [&](const Blur& b) { return std::vector{described(inner, 0, b)}; }, own));
+  ASSERT_NO_FATAL_FAILURE(draw(outer, {}, [&](const Blur& b) { return std::vector{shows(described(outer, 0, b), described(inner, 0, b))}; }, shown));
+  EXPECT_EQ(apart(own.at(0), shown.at(0), 0), "");
+}
+
+TEST_P(Views, WhereverItIsShownItIsWhatWouldStandThere) {
+  const Workers inner = alone();
+  for (const Inset& in : {Inset{{1, .5}, .5}, {{-1.234, .777}, .3217}, {{2.1, -1.3}, .61, true, true}, {{5, 3}, .8}, {{-1, 2}, 2.3}}) {
+    std::vector<Picture> themselves, shown;
+    Inset other = in;
+    other.view = false;
+    const Workers outer = with_inset(in), reference = with_inset(other);
+    const std::string where = std::to_string(in.at[0]) + ", " + std::to_string(in.at[1]) + ", " + std::to_string(in.scale);
+    ASSERT_NO_FATAL_FAILURE(draw(reference, {}, [&](const Blur& b) { return std::vector{described(reference, 0, b)}; }, themselves));
+    ASSERT_NO_FATAL_FAILURE(draw(outer, {}, [&](const Blur& b) { return std::vector{shows(described(outer, 0, b), described(inner, 0, b))}; }, shown));
+    EXPECT_EQ(apart(themselves.at(0), shown.at(0), 1), "") << where;
+  }
+}
+
+TEST_P(Views, OneThatMovesInTheShutterIsBlurredAsWhatItShows) {
+  const Workers inner = alone();
+  std::vector<Picture> themselves, shown;
+  const Inset in{{-1, .5}, .45, true, false, 1.7};
+  Inset other = in;
+  other.view = false;
+  const Workers outer = with_inset(in), reference = with_inset(other);
+  const Size size{.steps = 8};
+  ASSERT_NO_FATAL_FAILURE(draw(reference, size, [&](const Blur& b) { return std::vector{described(reference, 0, b)}; }, themselves));
+  ASSERT_NO_FATAL_FAILURE(draw(outer, size, [&](const Blur& b) { return std::vector{shows(described(outer, 0, b), described(inner, 0, b))}; }, shown));
+  EXPECT_EQ(apart(themselves.at(0), shown.at(0), 3, 40), "");
+}
+
+TEST_P(Views, AViewMayShowAView) {
+  const Workers inner = alone();
+  std::vector<Picture> themselves, shown;
+  const Workers middle = with_inset({{1, .5}, .5}), outer = with_inset({{-1, 0}, .7});
+  // The same by one step: the things at the place that the two maps give.
+  ASSERT_NO_FATAL_FAILURE(draw(outer, {}, [&](const Blur& b) {
+    return std::vector{shows(described(outer, 0, b), shows(described(middle, 0, b), described(inner, 0, b)))};
+  }, shown));
+  eval::test::Package p;
+  p.t().root = p.frames(2);
+  square(p, 0, {0, 0}, {kW, kH}, {.5, .5, .45});
+  const U a = p.group();
+  p.base(a, P::Translation, constant({-1, 0, 0}));
+  p.base(a, P::Scale, constant({.7, .7, 1}));
+  p.base(a, P::StrokeScale, constant({.7}));
+  square(p, a, {0, 0}, {kW / 2, kH / 2}, {.5, .5, .45});
+  const U c = p.group(a);
+  p.base(c, P::Translation, constant({1, .5, 0}));
+  p.base(c, P::Scale, constant({.5, .5, 1}));
+  p.base(c, P::StrokeScale, constant({.5}));
+  things(p, c);
+  const Workers reference = opened(p);
+  ASSERT_NO_FATAL_FAILURE(draw(reference, {}, [&](const Blur& b) { return std::vector{described(reference, 0, b)}; }, themselves));
+  EXPECT_EQ(apart(themselves.at(0), shown.at(0), 1), "");
+}
+
+// A lit scene in 3D: whole, it is its own picture; moved so that a part is off the frame, that part of its picture.
+TEST_P(Views, AViewOf3DIsItsPictureAlsoWhereAPartOfItIsShown) {
+  eval::test::Package p;
+  p.t().root = p.frames(2);
+  const U camera = p.camera();
+  p.base(camera, P::Translation, constant({0, 0, 7}));
+  const U lamp = p.light();
+  p.base(lamp, P::Rotation, constant({std::sin(0.3), 0.1, 0, std::cos(0.3)}));
+  const auto u = p.b.param(0), v = p.b.param(1);
+  const U hills = p.surface(0, u * 7.0 - 3.5, v * 2.4 - 2.4, eval::sin(u * 9.0) * eval::sin(v * 5.0) * 0.5, 60);
+  p.base(hills, P::BaseColor, constant({.8, .5, .3}));
+  const Workers inner = opened(p);
+  std::vector<Picture> own, whole, part;
+  const double pixel = kW / kWide;
+  const Workers outer = with_inset({});
+  const Workers aside = with_inset({{60 * pixel, -20 * pixel}, 1});
+  ASSERT_NO_FATAL_FAILURE(draw(inner, {}, [&](const Blur& b) { return std::vector{described(inner, 0, b)}; }, own));
+  // The view's resources are all that the outer scene's draws name none of: `of` is the inner one.
+  ASSERT_NO_FATAL_FAILURE(draw(inner, {}, [&](const Blur& b) { return std::vector{shows(described(outer, 0, b), described(inner, 0, b))}; }, whole));
+  ASSERT_NO_FATAL_FAILURE(draw(inner, {}, [&](const Blur& b) { return std::vector{shows(described(aside, 0, b), described(inner, 0, b))}; }, part));
+  EXPECT_EQ(apart(own.at(0), whole.at(0), 1), "");
+  int most = 0;
+  std::size_t past = 0;
+  for (U y = 20; y < kHigh; ++y)
+    for (U x = 60; x < kWide; ++x)
+      for (U c = 0; c < 3; ++c) {
+        const int off = std::abs(int(part[0][4 * (y * kWide + x) + c]) - int(own[0][4 * ((y - 20) * kWide + x - 60) + c]));
+        most = std::max(most, off), past += off > 2;
+      }
+  EXPECT_LE(past, 40u) << most;
+  EXPECT_GT(*std::ranges::max_element(own[0]) - int(own[0][0]), 60);
+}
+
+INSTANTIATE_TEST_SUITE_P(Overlay, Views, ::testing::Values("coverage2d.front", "coverage2d.records"),
+                         [](const auto& p) { return std::string(p.param).substr(11); });
+
+}  // namespace
+}  // namespace palladion::render::source::test

@@ -175,6 +175,9 @@ class FrameMaker final {
   std::shared_ptr<coverage2d::OutlineStore> outlines_;
   std::shared_ptr<coverage2d::CpuReuse> reuse_;
   std::shared_ptr<coverage2d::bin::PathStore> paths_;
+  struct Sizes;
+  std::shared_ptr<const FrameMaker> sized(std::uint32_t width, std::uint32_t height) const;  // this, for frames of that size: a view's
+  std::shared_ptr<Sizes> sizes_;
   std::shared_ptr<sky::KeptViews> key_views_;  // the last ones' data
   std::shared_ptr<view3d::DrawSets> draw_sets_;
   std::shared_ptr<coverage2d::SoftStore> soft_;

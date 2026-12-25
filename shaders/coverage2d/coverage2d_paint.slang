@@ -450,6 +450,7 @@ uint4 alphasAt(uint4* places, Row row, uint2 pixel, float2 p) {
 #include "coverage2d_form.slang"
 #include "coverage2d_layer.slang"
 #include "coverage2d_soft_edge.slang"
+#include "coverage2d_view.slang"
 
 uint4 blend(uint named, uint4 d, uint4 s) {
     const bool above = BLEND_IS_ABOVE(named);
@@ -523,6 +524,7 @@ Drawn drawnBy<let RARE : bool>(uint* table, uint4* places, uint64_t* products, R
     else if (RARE && kind == PAINT_FORM) r.color = formAt(table, places, row, pixel, p);
     else if (RARE && kind == PAINT_IMAGE) r.color = imageAt(places + row.at(), asfloat(row.color), fineOf(p.at));
     else if (RARE && kind == PAINT_LAYER) r.color = fixed4Of(layerShown(table, products, row, pixel));
+    else if (RARE && kind == PAINT_VIEW) r.color = viewAt(table, products, row, p.at);
     else if (kind != PAINT_SOLID && !(RARE && kind == PAINT_SOFT)) r.color = gradientAt<RARE>(table, places, row, p.at);
     if (soft) {
         const uint4 by = softEdgeAt(table, places, edge, pixel, p);

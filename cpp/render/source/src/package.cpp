@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <deque>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -34,6 +35,7 @@
 #include "palladion/render/world2d/node.h"
 #include "palladion/scene/moments.h"
 #include "planned.h"
+#include "views.h"
 
 namespace palladion::render::source {
 
@@ -44,6 +46,11 @@ static bool shows_light(const scene::FrameDescription& d) {
                         return c.domain == schema::RadiometricDomain::SceneReferred;
                       }));
 }
+
+struct FrameMaker::Sizes {
+  std::mutex mutex;
+  std::deque<std::shared_ptr<const FrameMaker>> all;  // the latest last
+};
 
 static regions::ResourceFn resources_of(std::shared_ptr<const scene::OpenedScene> scene, std::shared_ptr<const ir::PictureSource> footage = nullptr) {
   return {[scene = std::move(scene)](const ir::Hash& id) { return scene->evaluator().resource(id).value_or(std::span<const std::uint8_t>{}); }, std::move(footage)};
@@ -277,7 +284,7 @@ FrameMaker::FrameMaker(std::shared_ptr<const graph::RegistrySnapshot> registry,
                        std::shared_ptr<const graph::ResolvedPreset> flat, Kept whose)
     : registry_(std::move(registry)), preset_(std::move(preset)), flat_(std::move(flat)), store_(std::move(store)),
       roots_(std::move(roots)), bounds_(bounds), whose_(whose), plans_(plans ? std::move(plans) : std::make_shared<graph::PlanMemo>()),
-      key_views_(std::make_shared<sky::KeptViews>()), draw_sets_(std::make_shared<view3d::DrawSets>()) {
+      sizes_(std::make_shared<Sizes>()), key_views_(std::make_shared<sky::KeptViews>()), draw_sets_(std::make_shared<view3d::DrawSets>()) {
   if (!registry_ || !preset_ || !preset_->table.settings || !store_)
     throw std::invalid_argument("a frame is made with a registry, preset settings and a resident store");
   if (preset_->group("engine.overlay2d") == coverage2d::kGroup) {
@@ -289,6 +296,26 @@ FrameMaker::FrameMaker(std::shared_ptr<const graph::RegistrySnapshot> registry,
       layers_ = kept.layers ? std::move(kept.layers) : std::make_shared<coverage2d::LayerStore>();
     pictures_ = std::make_shared<coverage2d::PictureHistory>();
   }
+}
+
+// Of the same frames at another size, kept, since the sizes that views are shown at are few; or many, while they grow, and
+// then the oldest go.
+std::shared_ptr<const FrameMaker> FrameMaker::sized(std::uint32_t width, std::uint32_t height) const {
+  const auto& own = *preset_->table.settings;
+  if (own.output_width == width && own.output_height == height) return {std::shared_ptr<const FrameMaker>{}, this};
+  std::lock_guard lock(sizes_->mutex);
+  auto& all = sizes_->all;
+  if (const auto at = std::ranges::find_if(all, [&](const auto& m) { return m->settings().output_width == width && m->settings().output_height == height; }); at != all.end())
+    return *at;
+  const auto as = [&](const std::shared_ptr<const graph::ResolvedPreset>& of) -> std::shared_ptr<const graph::ResolvedPreset> {
+    if (!of) return nullptr;
+    auto out = std::make_shared<graph::ResolvedPreset>(*of);
+    out->table.settings->output_width = width, out->table.settings->output_height = height;
+    return out;
+  };
+  all.push_back(std::make_shared<const FrameMaker>(registry_, as(preset_), store_, roots_, bounds_, OverlayStores{outlines_, paths_, soft_, layers_}, plans_, as(flat_), whose_));
+  if (all.size() > 16) all.pop_front();
+  return all.back();
 }
 
 std::shared_ptr<loop::Described> FrameMaker::make(
@@ -323,11 +350,30 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     for (const auto& item : diagnostics.items()) why += "\n" + item.to_json();
     return refuse(why);
   }
+  // The views that it shows, each made as a frame of its own size is; before anything is found by the description.
+  std::vector<std::shared_ptr<loop::Described>> views;
+  try {
+    PlacedViews placed = place_views(description, preset_->table.settings->output_width, preset_->table.settings->output_height);
+    description = placed.frame;
+    if (!placed.shown.empty() && roots_.ids) return refuse("a frame that shows views has no entity ids");
+    for (const auto& v : placed.shown) {
+      views.push_back(sized(v.width, v.height)->make(result->name + ", a view", [&](ir::Diagnostics&) { return v.seen; }, resources, brought));
+      if (!views.back()->refusal.empty()) return result->fault = views.back()->fault, result->refusal = views.back()->refusal, result;
+    }
+  } catch (const std::invalid_argument& e) {
+    return refuse(e.what());
+  }
   if (*output == ir::OutputTransform::Pq && shows_light(*description)) return no_output(std::string(ir::kNoPqSceneLight));
-  if (flat_ && !has_3d(*description)) result->preset = flat_;
+  // One preset for all of them: a flat one beside one in 3D is through the shutter too, as in a passage (film.cpp).
+  if (flat_ && !has_3d(*description) && std::ranges::all_of(views, [](const auto& v) { return v->preset != nullptr; })) result->preset = flat_;
   const graph::ResolvedPreset& preset = result->preset ? *result->preset : *preset_;
   const auto& settings = *preset.table.settings;
   auto roots = roots_;
+  for (const auto& v : views) {
+    const auto& of = v->contexts[0]->settings;
+    const bool same = of.output_width == settings.output_width && of.output_height == settings.output_height;
+    roots.views.push_back({v->graph.get(), std::uint32_t(v->contexts.size()), same ? std::array<std::uint32_t, 2>{} : std::array{of.output_width, of.output_height}});
+  }
   roots.two_views = roots.two_views && !preset_->group(view3d::kShutter).empty() &&
                     view3d::shutter_draws(*description, settings.output_width, settings.output_height);
   const bool two = looked_up(*description, roots) && registry_->kind(view3d::kShutterLookup) &&
@@ -538,6 +584,23 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     const auto bounds = data.view && bounds_ == ViewBounds::Swept ? view3d::footprint(data.view) : regions::Footprint{};
     result->contexts = {std::make_shared<const regions::FrameContext>(description, settings, std::move(resources),
                                                                      std::move(data), bounds, true)};
+    if (!views.empty()) {
+      std::vector<std::shared_ptr<const loop::ResidentSet>> all{result->residents};
+      for (const auto& v : views) {
+        for (const auto& c : v->contexts) {
+          if (c->settings.shutter_steps == settings.shutter_steps) {
+            result->contexts.push_back(c);
+            continue;
+          }
+          auto through = c->settings;
+          through.shutter_steps = settings.shutter_steps, through.shutter_angle = settings.shutter_angle;
+          result->contexts.push_back(std::make_shared<const regions::FrameContext>(c->description, through, c->resources, c->producers, regions::Footprint{}, true));
+        }
+        result->others.insert(v->others.begin(), v->others.end());
+        all.push_back(v->residents);
+      }
+      result->residents = store_->join(all);
+    }
   } catch (const std::exception& e) {
     return failed(e);
   }

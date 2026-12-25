@@ -1313,11 +1313,12 @@ struct CpuExecutor::Impl {
     return int64_t(std::floor(v * 65536.f + 0.5f));
   }
 
-  void build(const scene::OverlayStep& step, int W, int H, float fw, float tolerance,
+  void build(const scene::OverlayStep& step, int W, int H, const scene::View& view, float tolerance,
              const CpuResources& resources, const CpuReuse::Held* from, CpuReuse::Held* keep, bool check,
              OutlineStore* store, SoftStore* soft, const StepLayers* layers, bool above, CpuStep& out, CpuProfile* profile) {
     Clock::time_point start;
     if (profile) start = Clock::now();
+    const float fw = view.frame_size[0];
     if (W <= 0 || H <= 0 || W > kGridLimit || H > kGridLimit ||
         !(tolerance > 0 && tolerance <= curve::kMaxDeviceTolerance) ||
         !(fw > 0 && std::isfinite(fw)) || step.draws.size() > size_t(kIndexMask) + 1)
@@ -1327,6 +1328,7 @@ struct CpuExecutor::Impl {
     const float b = guard_band(WA, HA);
     const Grid grid{{-b, -b, float(WA) + b, float(HA) + b}, {-1, -1, float(WA + 1), float(HA + 1)}};
     const float scale = float(W) / fw;
+    const auto aside = aside_of(view, scale);
     std::optional<OutlineStore::Reader> kept;
     if (store || outlines) kept = (store ? store : outlines.get())->read();
     out.width_ = W;
@@ -1407,7 +1409,7 @@ struct CpuExecutor::Impl {
         if (groups[outer].opacity == 0) hidden = std::max<size_t>(hidden, groups[outer].last);
       const auto& d = *inputs[i].draw;
       if (d.paint == scene::PaintKind::Solid && !d.edge) continue;
-      const auto px = to_pixels(d, step.header, scale, W, H);
+      const auto px = to_pixels(d, step.header, scale, W, H, aside);
       if (!soft && !own) own = std::make_unique<SoftStore>();
       if (i < hidden && scene::needs_pictures(d)) out.paints_[i] = {{}, d.entity, BLEND_PLUS << 4};  // it paints nothing, and no picture is made for it
       else out.paints_[i] = paint_draw(d, px, W, H, resources, soft ? *soft : *own, out.placed_, step.over_scene, layers ? layers->of(d) : nullptr);
@@ -1451,7 +1453,7 @@ struct CpuExecutor::Impl {
         }
         w.rule = !d.stroke && !d.edge && d.fill_rule == schema::FillRule::EvenOdd;
         if (d.stroke) {
-          plan_stroke(d, step.header, *p, scale, W, H, tolerance, s.plan);
+          plan_stroke(d, step.header, *p, scale, W, H, tolerance, s.plan, aside);
           ++s.strokes;
           if (kept) {
             const auto got = kept->get(s.plan.key, *p);
@@ -1462,7 +1464,7 @@ struct CpuExecutor::Impl {
             geometry(build_outline(s.plan.key, *p), s.plan.to_px, w, grid, TX, TY, tolerance, s);
           }
         } else if (d.edge || d.geometry.kind == scene::GeometryRef::Kind::Whole) geometry(*p, LastMap{}, w, grid, TX, TY, tolerance, s);
-        else geometry(*p, fill_map(d, step.header, scale, W, H), w, grid, TX, TY, tolerance, s);
+        else geometry(*p, fill_map(d, step.header, scale, W, H, aside), w, grid, TX, TY, tolerance, s);
         if (mine && mine->again) {
           auto made = std::make_shared<const Binned>(w);
           if (!mine->kept) mine->kept = std::move(made);
@@ -1779,7 +1781,7 @@ const CpuStep& CpuFrame::sizes(size_t step, CpuExecutor& worker, CpuProfile* pro
     CpuReuse::Turn turn{};
     std::shared_ptr<CpuReuse::Held> keep;
     if (f.reuse) turn = f.reuse->begin(), keep = std::make_shared<CpuReuse::Held>();
-    worker.impl_->build(*overlay, f.width, f.height, f.frame->view->frame_size[0], f.tolerance, f.resources,
+    worker.impl_->build(*overlay, f.width, f.height, *f.frame->view, f.tolerance, f.resources,
                         turn.from.get(), keep.get(), f.reuse && f.reuse->mode_ == CpuReuse::Mode::Check,
                         f.outlines.get(), f.soft, f.layers ? &f.layers->at(step) : nullptr, f.above, *value, profile);
     if (keep) {

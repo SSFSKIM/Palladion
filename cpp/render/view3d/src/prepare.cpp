@@ -101,6 +101,7 @@ M4 projection(const scene::CameraStep& c, double aspect) {
     const double t = 1.0 / std::tan(double(c.vertical_fov) / 2.0);
     p.at(0, 0) = t / aspect;
     p.at(1, 1) = t;
+    p.at(0, 2) = c.aside[0] / aspect, p.at(1, 2) = c.aside[1];
     p.at(2, 2) = n / (f - n);
     p.at(2, 3) = n * f / (f - n);
     p.at(3, 2) = -1;
@@ -111,6 +112,7 @@ M4 projection(const scene::CameraStep& c, double aspect) {
     p.at(2, 2) = 1.0 / (f - n);
     p.at(2, 3) = f / (f - n);
     p.at(3, 3) = 1;
+    p.at(0, 3) = -c.aside[0] / aspect, p.at(1, 3) = -c.aside[1];
   }
   return p;
 }
@@ -986,7 +988,7 @@ SurfaceCamera surface_camera(const scene::CameraStep& c, uint32_t width, uint32_
   out.width = width + 2 * margin, out.height = height + 2 * margin;
   out.pixel = float(2 * aside / height * std::hypot(inv.at(0, 1), inv.at(1, 1), inv.at(2, 1)));
   for (int a = 0; a < 3; ++a) {
-    const double corner = aside * ((1 + 2. * margin / height) * inv.at(a, 1) - aspect * (1 + 2. * margin / width) * inv.at(a, 0));
+    const double corner = aside * ((c.aside[1] + 1 + 2. * margin / height) * inv.at(a, 1) + (c.aside[0] - aspect * (1 + 2. * margin / width)) * inv.at(a, 0));
     out.origin[a] = float(inv.at(a, 3) + (perspective ? 0 : corner));
     out.ahead[a] = float((perspective ? corner : 0) - inv.at(a, 2) / unit);
     out.across[a] = float(2 * aside * aspect / width * inv.at(a, 0));

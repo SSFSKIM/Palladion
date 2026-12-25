@@ -53,7 +53,8 @@ Sight sight(const scene::CameraStep& c, const AirPicture& p) {
   const bool perspective = c.projection == schema::Projection::Perspective;
   const double half = perspective ? std::tan(double(c.vertical_fov) / 2) / unit : double(c.ortho_height) / 2;
   const double wide = double(p.width) / (p.height - 2 * p.margin), high = double(p.height) / (p.height - 2 * p.margin);  // over the frame's height
-  return {world.at, half * wide * world.x, half * high * world.y, -1 / unit * world.z, perspective};
+  const V3 aside = half * double(c.aside[0]) * world.x + half * double(c.aside[1]) * world.y;
+  return {perspective ? world.at : world.at + aside, half * wide * world.x, half * high * world.y, perspective ? -1 / unit * world.z + aside : -1 / unit * world.z, perspective};
 }
 
 template <class T>

@@ -195,6 +195,7 @@ Hash view_hash(const View& v, Bytes* preimage) {
   e.count(v.steps);
   for (const CameraStep& s : v.steps)
     e.f32s(s.view_from_world).u8(std::uint8_t(s.projection)).f32(s.vertical_fov).f32(s.ortho_height).f32(s.near).f32(s.far);
+  if (v.middle != Vec2{}) e.f32s(v.middle);  // and with it the steps' aside
   return e.done();
 }
 
