@@ -13,11 +13,7 @@ Numbered numbered(uint id) {
     n.first = id - n.own;
     return n;
 }
-#ifdef VIEW_CARDS
 bool hasSides(Chunk c) { return c.mesh != kCardChunk; }
-#else
-bool hasSides(Chunk c) { return true; }
-#endif
 // The three across its sides, by the frame's numbers; its own where there is none.
 uint3 beside(uint id, Numbered n) {
     if (!hasSides(n.chunk)) return uint3(id);
@@ -36,13 +32,15 @@ uint3 beside(uint id, Numbered n) {
 struct SetUp {
     EdgePlane plane;   // `id` 0: it isn't drawn here
     uint2 touch;       // the tile's pixels that it may touch
-    float narrow;      // how wide it is across its longest side, in pixels
-    bool faces;        // it's drawn from this side
-    float3 way;        // its own normal, towards the camera
 };
+// A corner about a pixel's upper left corner, in pixels times w, so that a small or thin triangle keeps its sides.
+float3 aboutPixel(float4 q, int2 p) {
+    const float2 px = 2.0 / pictureSize();
+    return float3((q.xy - (float2(p) * px * float2(1.0, -1.0) + float2(-1.0, 1.0)) * q.w) * float2(1.0, -1.0) / px, q.w);
+}
 SetUp setUp(uint id, int2 corner) {
     SetUp o = {};
-    o.plane.id = 0u, o.touch = 0u, o.narrow = 1e9, o.faces = false, o.way = 0.0;
+    o.plane.id = 0u, o.touch = 0u;
     const Numbered n = numbered(id);
     if (!hasSides(n.chunk)) {
         o.plane.id = id, o.plane.draw = n.chunk.draw, o.plane.flags = kPlaneLeaves;
@@ -65,13 +63,9 @@ SetUp setUp(uint id, int2 corner) {
     // y runs down here, so what winds as a front face does has its sign turned.
     const bool front = all3 < 0.0;
     if (all3 == 0.0) return o;
-    o.faces = (n.chunk.places & kFlagDoubleSided) != 0u || front != place.mirrored;
+    if ((n.chunk.places & kFlagDoubleSided) == 0u && front == place.mirrored) return o;
     const float3 flat = place.normal(cross(p[1] - p[0], p[2] - p[0]));
     const float3 own = flat / max(length(flat), 1e-30);
-    o.way = own;
-    const float3 to = g.shaded->step[0].camPos.w > 0.5 ? g.shaded->step[0].camPos.xyz - place.point(p[0]) : g.shaded->step[0].camBack.xyz;
-    if (dot(o.way, to) < 0.0) o.way = -o.way;
-    if (!o.faces) return o;
     const float by = 1.0 / all3;
     a *= by, b *= by, c *= by;
     o.plane.a = a, o.plane.b = b, o.plane.c = c, o.plane.z = a * z.x + b * z.y + c * z.z;
@@ -85,8 +79,6 @@ SetUp setUp(uint id, int2 corner) {
         if (any(high < 0.0) || any(low >= 8.0)) return o;
         const uint2 from = uint2(clamp(low, 0.0, 7.0)), last = uint2(clamp(high, 0.0, 7.0));
         columns = uint2(from.x, last.x), rows = uint2(from.y, last.y);
-        const float2 ef = f - e, fh = h - f, he = e - h;
-        o.narrow = abs(ef.x * fh.y - ef.y * fh.x) / max(sqrt(max(dot(ef, ef), max(dot(fh, fh), dot(he, he)))), 1e-6);
     }
     const float3 most = float3(a.z + max(a.x, 0.0) + max(a.y, 0.0), b.z + max(b.x, 0.0) + max(b.y, 0.0), c.z + max(c.x, 0.0) + max(c.y, 0.0));
     uint2 touch = 0u;

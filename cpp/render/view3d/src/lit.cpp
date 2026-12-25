@@ -83,9 +83,8 @@ void read(PassTemplate& pass, const NodeShape& node, U port, std::span<const U> 
 }
 }  // namespace
 
-void seen_uses(PassTemplate& pass, const NodeShape& node) { read(pass, node, Seen, kSeen, gpu::kStageCompute); }
 void uses(PassTemplate& pass, const NodeShape& node) {
-  seen_uses(pass, node);
+  read(pass, node, Seen, kSeen, gpu::kStageCompute);
   read(pass, node, Shares, kShare, gpu::kStageCompute);
   read(pass, node, AllRound, kRound, gpu::kStageCompute);
   read(pass, node, Materials, kMade, gpu::kStageCompute);
@@ -122,6 +121,14 @@ bool lobes(const FrameData& f) { return has_panel(*f.source->scene3) || !f.view3
 Bytes bytes(const FrameData& f) {
   return sizeof(SurfaceCamera) + f.view3d.lights * sizeof(light::LampRecord) + (f.view3d.around.empty() ? 0 : sizeof(AroundLight)) +
          (lobes(f) ? light::lobe_table().size_bytes() : 0);
+}
+
+bool whole(const FrameData& f) { return needs_lit(*f.source->scene3); }
+WholeAt whole_at(const FrameData& f, Bytes records) {
+  WholeAt out;
+  out.lamps = U(records + sizeof(SurfaceCamera));
+  if (lobes(f)) out.lobes = U(records + bytes(f) - light::lobe_table().size_bytes());
+  return out;
 }
 
 void put(const FrameData& f, U k, U light, U width, std::byte* to) {

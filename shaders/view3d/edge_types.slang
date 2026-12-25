@@ -6,15 +6,14 @@
 // the look (finished.slang).
 struct EdgeFrame {
     uint2* half;        // half planes over the 64 places, by the way they face and by how far the pixel's middle lies in
-    float apart;        // from how much on the picture round a pixel differs visibly (OKLab times 100)
+    float apart;        // from how much on what a pixel's samples show differs visibly (OKLab times 100)
     uint look;
     uint triangles, pixels, shares;  // the pools' room
     uint tables;        // words from the end of this
     float2 depth;       // Lit::depth's
     float pixel;        // SurfaceCamera::pixel, and
     float perspective;  // its
-    uint thin;          // 1: a pixel is opened too by what is narrower than it (edges_name.slang)
-    uint pad[3];
+    uint tune[4];
 };
 // Where the triangles on the other sides of a triangle's three are.
 struct EdgeRing {
@@ -40,24 +39,24 @@ uint listed(EdgeList* list, uint more, uint per) {
     return n;
 }
 
-// After a view's report, and read back with it: the crowded pixels, and how much of the pools was asked for.
+// After a view's report, and read back with it: how much of the pools was asked for.
 struct EdgeCounts {
-    EdgeList crowd;
-    uint triangles, pixels, shares;
-    uint cut;      // tiles that have more triangles in reach than they may name
-    uint room[4];  // of the three
+    uint asked[3];  // of triangles, pixels and shares
+    uint cut;       // tiles that have more triangles in reach than they may name
+    uint room[4];   // of the three
 };
 
-// The tiles that are looked at: after the list, a number each. Then the open ones, after a list of their own:
+// For each tile of the view which of its pixels, row after row, have samples that differ visibly, two words. Then the open
+// tiles, after their list:
 struct EdgeTile {
     uint tile, pad;
-    uint2 open;    // its pixels to be cleaned, row after row
+    uint2 open;    // its pixels that may have to be cleaned
 };
 // The pixels to be cleaned, after their list and this:
 struct EdgeNamed { uint triangles, cut, pad[2]; };
 struct EdgePixel {
     uint at;       // x | y << 16
-    uint first;    // its tile's triangles in the pool
+    uint first;    // the triangles that touch it, a number each in the pool of EdgePlanes: words of that pool too
     uint count;    // how many, and:
     uint pad;
 };
@@ -65,12 +64,12 @@ static const uint kEdgeSky = 1u << 31u;  // a sample round it sees nothing opaqu
 static const uint kEdgeCut = 1u << 30u;  // its tile has more triangles in reach than it may name
 uint countOf(EdgePixel t) { return t.count & 0xffffu; }
 // And of each its surfaces, after this: a word that says where they begin and in the upper four bits how many, 0 to leave the
-// pixel as it is. Then the crowded pixels' numbers, the surfaces, and a light for each.
+// pixel as it is. Then the surfaces.
 struct EdgeParts { uint shares, pad[3]; };
 struct EdgeShare {
-    uint triangle;
-    uint normal;   // 0: the triangle's own; else in 16 and 16 bits
     uint2 places;
+    uint by;    // which of the pixel's own samples see it: what they show is its light. 0: none does,
+    uint lent;  // and four words of light, as a sample stores them, lie after all of the pixel's shares, so many by four on
 };
 // A triangle over its tile: a side is a function of (x, y, 1), in pixels from the tile's corner, not below zero inside,
 // and `z` the raster's depth.
@@ -85,10 +84,11 @@ struct EdgePlane {
     uint flags;  // kPlane...
 };
 uint* partsOf(EdgeParts* p) { return (uint*)(p + 1); }
-uint* crowdedOf(EdgeParts* p, uint room) { return partsOf(p) + room; }
-EdgeShare* sharesOf(EdgeParts* p, uint room) { return (EdgeShare*)(partsOf(p) + (2u * room + 3u) / 4u * 4u); }
-uint2* lightsOf(EdgeParts* p, uint room, uint shares) { return (uint2*)(sharesOf(p, room) + shares); }  // of a lit view's (edges_lend.slang)
+EdgeShare* sharesOf(EdgeParts* p, uint room) { return (EdgeShare*)(partsOf(p) + (room + 3u) / 4u * 4u); }
 static const uint kPlaneLeaves = 1u;  // an image cuts holes into it, or it is a card's: a pixel with it stays as it is
+
+// The four words of each sample of a pixel that has no record of them: O.r O.g, O.b W, S.r S.g, S.b C (place_picture.slang).
+uint4 wordsOfPixel(float4 ow, float4 s) { return uint4(packHalf2(ow.r, ow.g), packHalf2(ow.b, ow.w), packHalf2(s.r, s.g), packHalf2(s.b, max(-s.a, 0.0))); }
 
 uint count2(uint2 m) { return countbits(m.x) + countbits(m.y); }
 bool has2(uint2 m, uint k) { return (m[k >> 5u] >> (k & 31u) & 1u) != 0u; }
@@ -99,8 +99,7 @@ static const uint2 kQuarters[4] = {uint2(kPlaceQuarter0), uint2(kPlaceQuarter1),
 uint sampleAt(uint s) { return 8u + 16u * s; }
 float2 placeAt(uint k) { return float2(kG2SampleX[k], kG2SampleY[k]) / 128.0; }
 float2 middleOf(uint2 mask) {
-    float2 sum = 0.0;
-    [ForceUnroll] for (uint k = 0; k < 32; ++k) sum += (mask.x >> k & 1u) != 0u ? float2(kG2SampleX[k], kG2SampleY[k]) : 0.0;
-    [ForceUnroll] for (uint k = 0; k < 32; ++k) sum += (mask.y >> k & 1u) != 0u ? float2(kG2SampleX[k + 32u], kG2SampleY[k + 32u]) : 0.0;
-    return sum / (128.0 * float(max(count2(mask), 1u)));
+    uint2 sum = 0u;  // by the bits of their positions, of which there are 128 in a pixel
+    [ForceUnroll] for (uint b = 2; b < 7; ++b) sum += uint2(count2(mask & kPlaceX[b]), count2(mask & kPlaceY[b])) << b;
+    return float2(sum) / (128.0 * float(max(count2(mask), 1u))) + 1.0 / 64.0;
 }

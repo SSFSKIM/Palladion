@@ -1,80 +1,63 @@
-// Which pixels of a view are cleaned: those that differ visibly from one of the eight round them, by the colours that a viewer
-// sees. First each tile's range of them (finished.slang), so that only tiles which differ from what is round them are looked
-// at.
+// Which pixels of a view may have to be cleaned: those whose samples show colours that a viewer tells apart, and those round
+// them, where the same edge may pass by all samples. It's the samples that are compared and not the pixels, so that an edge
+// that moves on is the same edge wherever in a pixel it stands.
 import palladion.gpu.bump;
 #include "palladion/msaa.slang"
 #include "scene_types.slang"
 #include "half16.slang"
 #define SHADED g.shaded
 #include "shade.slang"
-#include "edges.slang"
+uint shownLook() { return g.frame->look; }
 float ocioTableAt(uint i) { return ((float*)(g.frame + 1))[g.frame->tables + i]; }
 #include "finished.slang"
+#include "edges.slang"
 
-bool has(int2 p) { return all(p >= int2(g.from)) && all(p < int2(g.to)); }
-
-groupshared uint groupMost[6];
+// A pixel whose samples differ at all has a record of them.
+groupshared uint groupApart[2];
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void csRange(uint3 t : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
-    if (lane < 6u) groupMost[lane] = 0u;
+void csApart(uint3 t : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
+    if (lane < 2u) groupApart[lane] = 0u;
     GroupMemoryBarrierWithGroupSync();
-    uint3 most = 0u, least = 0u;
-    if (has(int2(t.xy))) {
-        const uint3 v = shownSteps(shownLab(loadFinished(g.ow, g.s, int2(t.xy)), g.frame->look));
-        most = v, least = kShownMost - v;
+    const int2 p = int2(t.xy);
+    const uint edge = has(p) ? g.edge.Load(int3(p, 0)) : 0u;
+    if (edge != 0u) {
+        uint4 before = 0u;
+        float3 lo = 1e9, hi = -1e9;
+        for (uint s = 0; s < 4; ++s) {
+            const uint4 w = recordWords(edge, s);
+            if (s != 0u && all(w == before)) continue;
+            before = w;
+            const float3 lab = shownLab(partsOfWords(w));
+            lo = min(lo, lab), hi = max(hi, lab);
+        }
+        if (distance(lo, hi) > g.frame->apart) InterlockedOr(groupApart[lane >> 5u], 1u << (lane & 31u));
     }
-    most = WaveActiveMax(most), least = WaveActiveMax(least);
-    if (WaveIsFirstLane()) [ForceUnroll] for (uint c = 0; c < 3; ++c) InterlockedMax(groupMost[c], most[c]), InterlockedMax(groupMost[3u + c], least[c]);
     GroupMemoryBarrierWithGroupSync();
-    if (lane == 0u) g.ranges[gid.y * tilesOf().x + gid.x] = uint2(packShown(uint3(groupMost[0], groupMost[1], groupMost[2])), packShown(uint3(groupMost[3], groupMost[4], groupMost[5])));
+    const uint2 tiles = tilesOf();
+    if (lane == 0u && all(gid.xy < tiles)) g.tiles[gid.y * tiles.x + gid.x] = uint2(groupApart[0], groupApart[1]);
 }
 
-// A thread for each tile: a kernel that looks at its pixels too would read these nine in every thread.
+// The tiles with such pixels in them or beside them: a thread each.
+uint2 up(uint2 m) { return uint2(m.x >> 8u | m.y << 24u, m.y >> 8u); }
+uint2 down(uint2 m) { return uint2(m.x << 8u, m.y << 8u | m.x >> 24u); }
 [shader("compute")]
 [numthreads(64, 1, 1)]
-void csNear(uint3 t : SV_DispatchThreadID) {
+void csOpen(uint3 t : SV_DispatchThreadID) {
     const int2 tiles = int2(tilesOf());
     if (t.x >= uint(tiles.x * tiles.y)) return;
     const int2 tile = int2(t.x % uint(tiles.x), t.x / uint(tiles.x));
-    const int2 first = int2(g.from) / 8, last = int2(g.to - 1u) / 8;
-    if (any(tile < first) || any(tile > last)) return;
-    uint2 all9 = 0u;
-    [ForceUnroll] for (int k = 0; k < 9; ++k) {
-        const int2 q = clamp(tile + int2(k % 3, k / 3) - 1, first, last);
-        all9 = joinRanges(all9, g.ranges[q.x + q.y * tiles.x]);
-    }
-    if (rangeApart(all9) > g.frame->apart) lookedAt()[listed(g.tiles, 1u, 1u)] = t.x;
-}
-
-groupshared uint groupShown[100];  // the tile's pixels and those round them
-groupshared uint groupOpen[2];
-[shader("compute")]
-[numthreads(64, 1, 1)]
-void csApart(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
-    const uint n = gid.y * kEdgeRow + gid.x;
-    const bool some = n < g.tiles->count;
-    const uint tile = some ? lookedAt()[n] : 0u;
-    const int2 corner = cornerOf(tile);
-    if (some)
-        for (uint i = lane; i < 100u; i += 64u) {
-            const int2 p = clamp(corner + int2(i % 10u, i / 10u) - 1, int2(g.from), int2(g.to) - 1);
-            groupShown[i] = packShown(shownSteps(shownLab(loadFinished(g.ow, g.s, p), g.frame->look)));
+    // Three columns of tiles by three rows: first each row of tiles joined with the pixels above and below, then across.
+    uint2 column[3];
+    [ForceUnroll] for (int x = 0; x < 3; ++x) {
+        uint2 m[3];
+        [ForceUnroll] for (int y = 0; y < 3; ++y) {
+            const int2 q = tile + int2(x, y) - 1;
+            m[y] = all(q >= 0) && all(q < tiles) ? g.tiles[q.x + q.y * tiles.x] : 0u;
         }
-    if (lane < 2u) groupOpen[lane] = 0u;
-    GroupMemoryBarrierWithGroupSync();
-    const uint2 at = uint2(lane & 7u, lane >> 3u);
-    if (some && has(corner + int2(at))) {
-        uint3 lo = kShownMost, hi = 0u;
-        [ForceUnroll] for (uint k = 0; k < 9; ++k) {
-            const uint3 v = unpackShown(groupShown[at.x + k % 3u + 10u * (at.y + k / 3u)]);
-            lo = min(lo, v), hi = max(hi, v);
-        }
-        if (length((float3(hi) - float3(lo)) * kShownStep) > g.frame->apart) InterlockedOr(groupOpen[lane >> 5u], 1u << (lane & 31u));
+        column[x] = m[1] | up(m[1]) | down(m[1]) | uint2(m[0].y >> 24u, 0u) | uint2(0u, m[2].x << 24u);
     }
-    GroupMemoryBarrierWithGroupSync();
-    if (lane != 0u || !some) return;
-    const uint2 open = uint2(groupOpen[0], groupOpen[1]);
-    if (all(open == 0u)) return;
-    openTiles()[listed(g.open, 1u, 1u)] = {tile, 0u, open};
+    const uint2 most = ~0x80808080u, least = ~0x01010101u;  // all but the last pixel of each row, and all but the first
+    const uint2 open = column[1] | (column[1] & most) << 1u | (column[1] & least) >> 1u | (column[0] & ~most) >> 7u | (column[2] & ~least) << 7u;
+    if (any(open != 0u)) openTiles()[listed(g.open, 1u, 1u)] = {t.x, 0u, open};
 }

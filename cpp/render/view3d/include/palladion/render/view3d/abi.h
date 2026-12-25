@@ -185,7 +185,7 @@ struct EdgeFrame {
   float apart;
   std::uint32_t look, triangles, pixels, shares, tables;
   float depth[2], pixel, perspective;
-  std::uint32_t thin, pad[3];
+  std::uint32_t tune[4];
 };
 static_assert(sizeof(EdgeFrame) == 64);
 struct EdgeRing {
@@ -194,20 +194,18 @@ struct EdgeRing {
 };
 static_assert(sizeof(EdgeRing) == 16);
 struct EdgeCounts {
-  std::uint32_t crowd[4], asked[3], cut, room[4];  // of triangles, pixels and shares
+  std::uint32_t asked[3], cut, room[4];  // of triangles, pixels and shares
 };
-static_assert(sizeof(EdgeCounts) == 48);
+static_assert(sizeof(EdgeCounts) == 32);
 struct Edges {
-  std::uint64_t shaded, frame, counts, tiles, open, picked, triangles, parts, ranges;
+  std::uint64_t shaded, frame, counts, tiles, open, picked, triangles, parts;
   std::uint32_t from[2], to[2];
-  std::uint64_t ow, s, ids;
+  std::uint64_t store, ow, s, edge, ids, depth;
 };
-static_assert(sizeof(Edges) == 112);
-struct Cleaned {
-  std::uint64_t step, frame, heads, report, store, shaded, counts, picked, parts;
-  std::uint32_t room, pad;
-  std::uint64_t films, opaque_draw, opaque_depth, ow, s, edge;
+static_assert(sizeof(Edges) == 128);
+struct EdgesStore {
+  std::uint64_t frame, counts, picked, parts, report, store, ow, s, edge;
 };
-static_assert(sizeof(Cleaned) == 128);
+static_assert(sizeof(EdgesStore) == 72);
 
 }  // namespace palladion::render::view3d::abi

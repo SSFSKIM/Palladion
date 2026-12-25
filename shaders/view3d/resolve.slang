@@ -65,28 +65,6 @@ struct Resolve {
     uint width;
     GlassLayer* layer;
 };
-#elif defined(VIEW_EDGES)
-// Of the pass that shades cleaned pixels (edges_shade.slang), over what the resolve has stored.
-#include "edge_types.slang"
-struct Resolve {
-    StepUniforms* step;
-    EdgeFrame* edges;     // the draws are `shaded`'s
-    uint* heads;
-    ResolveReport* report;
-    uint* store;
-    Shaded* shaded;
-    EdgeCounts* counts;
-    EdgeList* pixels;
-    EdgeParts* parts;
-    uint room;            // of `pixels`
-    uint pad;
-    uint2 entity;         // the films, or all ones
-    DescriptorHandle<Texture2DMS<uint>> opaqueDraw;
-    DescriptorHandle<Texture2DMS<float>> opaqueDepth;
-    DescriptorHandle<Kept<float4>> outOW;
-    DescriptorHandle<Kept<float4>> outS;
-    DescriptorHandle<Kept<uint>> outEdge;
-};
 #else
 struct Resolve {
     StepUniforms* step;

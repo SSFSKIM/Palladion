@@ -65,10 +65,8 @@ Corners cornersOf(uint id, Chunk chunk, Placed place) {
     return cornersAt(mesh.vertices, uint3(at[0], at[1], at[2]), place, SHADED->step);
 }
 
-// Radiance with alpha 1, or display-linear light with alpha 0, rounded to halves as a target would keep them, at a place in
-// the pixel. `within`: at the triangle's nearest point, where the place lies past its sides, and with `given` for its normal,
-// before images lean it, where that isn't zero.
-float4 triangleColour<let within : bool>(uint id, int2 p, float2 there, float3 given) {
+// Radiance with alpha 1, or display-linear light with alpha 0, rounded to halves as a target would keep them.
+float4 triangleColour(uint id, int2 p) {
     const Chunk chunk = chunkOf(SHADED, id);
 #ifdef VIEW_CARDS
     if (chunk.mesh == kCardChunk) {  // an opaque tile, or a pixel beside one: its alpha is one but for rounding
@@ -83,18 +81,14 @@ float4 triangleColour<let within : bool>(uint id, int2 p, float2 there, float3 g
     const Placed place = placeOf(chunk);
     const Corners t = cornersOf(id, chunk, place);
     d.meta.y = place.mirrored ? 1u : 0u;
-    float3 w = t.shares(float2(p) + there, pictureSize());
-    if (within) w = max(w, 0.0), w /= max(w.x + w.y + w.z, 1e-30);
-    const float3 at = t.point(w);
+    const float3 w = t.shares(float2(p) + 0.5, pictureSize()), at = t.point(w);
     d.base.rgb = surfaceColour(d, d.meta.w == 0u ? 0.0 : dot(d.base.rgb, at) + d.params.y);
-    float3 normal = within && any(given != 0.0) ? given : place.normal(t.normal(w)), leant;
-    if (images && wearImages(d, place, SHADED->draws, t, float2(p) + there, pictureSize(), leant)) normal = leant;
+    float3 normal = place.normal(t.normal(w)), leant;
+    if (images && wearImages(d, place, SHADED->draws, t, float2(p) + 0.5, pictureSize(), leant)) normal = leant;
     holdMaterial(d);
     if (display) return float4(roundHalf3(d.base.rgb), 0.0);
     return float4(roundHalf3(sceneRadiance<kLightsDynamic>(d, place.point(at), normal, t.front)), 1.0);
 }
-
-float4 triangleColour(uint id, int2 p) { return triangleColour<false>(id, p, float2(0.5), float3(0)); }
 
 // The colours of a pixel's four samples; `background`, which is display-linear, where nothing opaque is drawn.
 void sampleColours(uint id[4], int2 p, float3 background, out float4 colour[4]) {

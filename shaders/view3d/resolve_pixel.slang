@@ -8,10 +8,7 @@
 #ifdef VIEW_LIT
 #include "lit.slang"
 #endif
-#ifdef VIEW_EDGES
-float ocioTableAt(uint i) { return ((float*)(gRes.edges + 1))[gRes.edges->tables + i]; }
-#include "finished.slang"
-#else
+float luminanceOfLight(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
 uint4 sampleWords(float4 colour) {
     const bool lit = colour.a > 0.5;
     const float3 o = lit ? float3(0) : colour.rgb, l = lit ? colour.rgb : float3(0);
@@ -32,18 +29,91 @@ void opaqueSamples(int2 p, out uint4 words[4], out uint front) {
 #endif
     [ForceUnroll] for (uint s = 0; s < 4; ++s) words[s] = sampleWords(c[s]);
 }
+#ifdef VIEW_AIR
+#include "air.slang"
+AirHead* viewAir() { return (AirHead*)(gScene.step + 1); }
+// A pixel's opaque samples, or the background's, seen through the air. Every kernel that shades has them in halves.
+uint4 shownWords(float3 c) { return uint4(packHalf2(c.r, c.g), packHalf2(c.b, 0.0), 0u, 0u); }
+struct WordsInAir : AirSamples {
+    uint4 words[4];
+    [mutating] void seen(uint those, AirSum sum) {
+        AirHead* air = viewAir();
+        uint lit = 0u;
+        [ForceUnroll] for (uint i = 0; i < 4; ++i) lit |= uint(unpackHalf2(words[i].y).y > 0.5) << i;
+        // The light goes to the composite as light, with the cover at which it was sent, and is developed there. Only where
+        // light that is itself shown lies over it, as a screen does over a picture, is it developed here.
+        if (all(sum.hides == 1.0)) {
+            const float3 sent = sum.light + sum.adds;
+            const float sentC = sum.open * airLuminance(sent);
+            [ForceUnroll] for (uint i = 0; i < 4; ++i) {
+                if ((those >> i & 1u) == 0u) continue;
+                const uint4 w = words[i];
+                float3 o = sum.plain, l = sent;
+                float cover = sum.weight, c = sentC;
+                if ((lit >> i & 1u) == 0u) o += sum.left * float3(unpackHalf2(w.x), unpackHalf2(w.y).x);
+                else {
+                    const float3 own = sum.left * float3(unpackHalf2(w.z), unpackHalf2(w.w).x);
+                    l += own, cover += sum.left, c += cover * airLuminance(own);
+                }
+                words[i] = uint4(packHalf2(o.r, o.g), packHalf2(o.b, cover), packHalf2(l.r, l.g), packHalf2(l.b, c));
+            }
+            return;
+        }
+        const bool mixes = airMixes(sum);
+        AirOnShown shown;
+        if ((those & ~lit) != 0u) shown = airOnShown(air, sum);
+        const Air a = airOver(sum);
+        uint4 before = uint4(0), after = uint4(0);
+        [ForceUnroll] for (uint i = 0; i < 4; ++i) {
+            if ((those >> i & 1u) == 0u) continue;
+            const uint4 w = words[i];
+            if ((lit >> i & 1u) == 0u) {
+                words[i] = shownWords(shown.over(float3(unpackHalf2(w.x), unpackHalf2(w.y).x)));
+                continue;
+            }
+            const float3 l = float3(unpackHalf2(w.z), unpackHalf2(w.w).x);
+            if (!mixes) {
+                const float3 r = a.left * l + a.light;
+                words[i] = uint4(packHalf2(a.shown.r, a.shown.g), packHalf2(a.shown.b, a.leftWeight + a.weight), packHalf2(r.r, r.g), packHalf2(r.b, 0.0));
+                continue;
+            }
+            if (any(before != w)) before = w, after = shownWords(airOnLit(air, sum, l));  // most often all four are one
+            words[i] = after;
+        }
+    }
+};
+void wordsInAir(int2 p, inout uint4 words[4]) {
+    AirHead* air = viewAir();
+    float4 s;
+    [ForceUnroll] for (uint i = 0; i < 4; ++i)
+#ifdef VIEW_LIT
+        s[i] = litAlong[i] > 0.0 ? litAlong[i] : airDistance(air, 0.0);
+#else
+        s[i] = airDistance(air, loadMS(gRes.opaqueDepth, p, int(i)));
 #endif
+    WordsInAir those = {words};
+    samplesInAir(air, float2(p) + 0.5, s, those);
+    words = those.words;
+}
+#endif
+// A sample's light, `s` with its C in `sent`, over `ow` of its own, where things before it bring the whole to `now`. By root
+// I4's rule what shows there says how much is seen of light beyond its cover, and that takes what stands before the light
+// for what is behind it: the light is made what gives the picture that it has over its own. Without this a glow on paper
+// is three times as strong where a pane of glass is before it.
+void overItsOwn(inout float3 s, inout float sent, float4 ow, float4 now) {
+    const float y = luminanceOfLight(s);
+    if (!(sent > 0.0) || !(y > 0.0)) return;
+    const float o = saturate(sent / y), W = ow.w;
+    // x / (1 + x) for the look, which is not known here.
+    const float3 alone = s / (1.0 + s / max(o, 1e-4)), covering = W > 1e-4 ? s / (1.0 + s / W) : float3(0);
+    const float3 was = lerp(alone, covering, saturate(ow.rgb / max(1.0 - W, 1e-4))), is = lerp(alone, covering, saturate(now.rgb / max(1.0 - now.w, 1e-4)));
+    s *= clamp((was + 1e-6) / (is + 1e-6), 0.0, 8.0);
+    const float then = luminanceOfLight(s);
+    sent = saturate(o * then / y) * then;
+}
 #ifdef VIEW_CARDS
 #include "flat_walk.slang"
 #endif
-// The films' raster lies over all else that a pixel shows.
-uint4 filmOver(uint4 words, float4 film) {
-    if (film.a == 0.0) return words;
-    const float through = 1.0 - film.a;
-    const float4 o = float4(unpackHalf2(words.x), unpackHalf2(words.y)) * through;
-    const float3 l = float3(unpackHalf2(words.z), unpackHalf2(words.w).x) * through + film.rgb;
-    return uint4(packHalf2(o.r, o.g), packHalf2(o.b, o.a + film.a), packHalf2(l.r, l.g), packHalf2(l.b, 0.0));
-}
 // A sample's stack ended by what the pixel has stored: its opaque surface or the background, as endStack ends it. The
 // front stays unnamed where no layer is: its entity is stored already.
 uint4 endSample(inout Acc acc, int2 p, uint s) {
@@ -57,10 +127,16 @@ uint4 endSample(inout Acc acc, int2 p, uint s) {
         ow = gRes.outOW.Load(p);
         l = gRes.outS.Load(p);
     }
+    // Root I4's C, where the pixel keeps one: what is shown before the light takes from its cover, and what is lit does not.
+    float sent = edge != 0u ? l.a : max(-l.a, 0.0);
+    float3 light = l.rgb;
+    const float own = luminanceOfLight(acc.S), open = acc.T + acc.W;
     acc.O += acc.T * ow.rgb;
-    acc.S += acc.T * l.rgb;
     acc.W += acc.T * ow.w;
-    return uint4(packHalf2(acc.O.r, acc.O.g), packHalf2(acc.O.b, acc.W), packHalf2(acc.S.r, acc.S.g), packHalf2(acc.S.b, 0.0));
+    if (open < 1.0) overItsOwn(light, sent, ow, float4(acc.O, acc.W));
+    acc.S += acc.T * light;
+    const float c = sent > 0.0 ? acc.W * own + open * acc.T * sent : 0.0;
+    return uint4(packHalf2(acc.O.r, acc.O.g), packHalf2(acc.O.b, acc.W), packHalf2(acc.S.r, acc.S.g), packHalf2(acc.S.b, c));
 }
 #else
 // A sample's stack ended by its opaque surface or the background.
@@ -71,18 +147,18 @@ uint4 endSample(inout Acc acc, int2 p, uint s) {
 }
 #endif
 
-void storeEnd(int2 p, float4 ow, float3 sm, uint edge, uint front, bool again) {
+void storeEnd(int2 p, float4 ow, float3 sm, float sent, uint edge, uint front, bool again) {
     gRes.outOW.Store(p, ow);
+    // Beside the light its C, less, where there is one. No frame of engine.shutter has such a pixel, and a view of light
+    // alone has the coverage for that there (regions/shutter.slang).
 #ifdef VIEW_LIT
-    gRes.outS.Store(p, float4(sm, ow.w));  // for a reader of light alone, the coverage beside it (regions/shutter.slang)
+    gRes.outS.Store(p, float4(sm, sent > 0.0 ? -sent : ow.w));
 #else
-    gRes.outS.Store(p, float4(sm, 0.0));
+    gRes.outS.Store(p, float4(sm, -sent));
 #endif
     gRes.outEdge.Store(p, edge);
-#ifndef VIEW_EDGES  // a cleaned pixel keeps its entity
     if (gRes.entities != nullptr && !(again && front == kNoDraw))
         ENTITY.Store(p, front != kNoDraw ? gRes.entities[entitySlot(front)] : 0u);
-#endif
 }
 
 // The products of a pixel whose four samples end as `words`; `again` where it has stored its opaque samples before.
@@ -107,6 +183,8 @@ void storePixel(uint4 words[4], int2 p, uint front, bool again = false) {
             edge = base / 16 + 1;
         }
     }
-    storeEnd(p, ow, sm, edge, front, again);
+    // The C of its samples (regions/compose_step.slang), where they keep one.
+    const float sent = 0.25 * (unpackHalf2(words[0].w).y + unpackHalf2(words[1].w).y + unpackHalf2(words[2].w).y + unpackHalf2(words[3].w).y);
+    storeEnd(p, ow, sm, sent, edge, front, again);
 }
 #endif

@@ -7,8 +7,17 @@
 static const uint kTilesPerRow = 64u;  // abi.h's
 
 #if defined(VIEW_IDS) && !defined(VIEW_OPAQUE_ONLY)
-// Where a pixel has a list the films are in that.
+// The films' raster lies over all else that a pixel shows: where it has a list they are in that.
 bool filmed() { return gRes.entities == nullptr && gRes.entity.x != 0xffffffffu; }
+uint4 filmOver(uint4 words, float4 film) {
+    if (film.a == 0.0) return words;
+    const float through = 1.0 - film.a;
+    const float4 o = float4(unpackHalf2(words.x), unpackHalf2(words.y)) * through;
+    const float2 last = unpackHalf2(words.w);
+    const float3 l = float3(unpackHalf2(words.z), last.x) * through + film.rgb;
+    const float c = last.y > 0.0 ? through * last.y + (o.a + film.a) * luminanceOfLight(film.rgb) : 0.0;  // endSample's
+    return uint4(packHalf2(o.r, o.g), packHalf2(o.b, o.a + film.a), packHalf2(l.r, l.g), packHalf2(l.b, c));
+}
 #endif
 
 void resolvePixel(int2 p, bool alone = false) {
@@ -16,6 +25,9 @@ void resolvePixel(int2 p, bool alone = false) {
     uint front = kNoDraw;
 #ifdef VIEW_IDS
     opaqueSamples(p, words, front);
+#ifdef VIEW_AIR
+    wordsInAir(p, words);
+#endif
 #ifdef VIEW_CARDS
     if (alone) flatsOver(p, words);
 #endif
@@ -45,7 +57,11 @@ void csLeftPixels(uint3 t : SV_DispatchThreadID) {
     if (leftPixel(gRes.left, t.xy, p)) resolvePixel(p);
 }
 #else
-#ifdef VIEW_LIT
+// A kernel that asks what the air holds does every pixel itself.
+#if defined(VIEW_LIT) && !defined(VIEW_AIR)
+#define VIEW_LEAN
+#endif
+#ifdef VIEW_LEAN
 // A pixel that is one surface whole, or none, under one film at most. False for another.
 bool resolveWhole(int2 p) {
 #ifndef VIEW_OPAQUE_ONLY
@@ -63,14 +79,14 @@ bool resolveWhole(int2 p) {
 #ifndef VIEW_OPAQUE_ONLY
     w = filmOver(w, film);
 #endif
-    storeEnd(p, float4(unpackHalf2(w.x), unpackHalf2(w.y)), float3(unpackHalf2(w.z), unpackHalf2(w.w).x), 0u, draw != 0u ? (draw - 1u) << 16 : kNoDraw, false);
+    storeEnd(p, float4(unpackHalf2(w.x), unpackHalf2(w.y)), float3(unpackHalf2(w.z), unpackHalf2(w.w).x), unpackHalf2(w.w).y, 0u, draw != 0u ? (draw - 1u) << 16 : kNoDraw, false);
     return true;
 }
 #endif
 
 #ifdef VIEW_OPAQUE_ONLY
 void visit(int2 p, bool ours, uint lane) {
-#ifdef VIEW_LIT
+#ifdef VIEW_LEAN
     bool left = false;
     if (ours) left = !resolveWhole(p);
     fileLeft(gRes.left, p, left, lane);
@@ -117,7 +133,7 @@ void visit(int2 p, bool ours, uint lane) {
     const uint links = ours ? gRes.heads[cells + cell] : 0u;
     const uint work = tailClass(links);
     const bool listed = links != 0u && work == 0u;
-#ifdef VIEW_LIT
+#ifdef VIEW_LEAN
     bool left = false;
     if (ours) left = !resolveWhole(p);
     fileLeft(gRes.left, p, left, lane);

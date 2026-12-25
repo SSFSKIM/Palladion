@@ -19,7 +19,7 @@ Seen seenAt(uint place) {
     float alpha;
     float3 c;
     if ((v.x & kCard) != 0u) {
-        o.slope = SCENE_DRAWS[cardOf(v.x >> 16).look.meta.w].mvp[3].xy;  // tier1_card.slang's cardDepth
+        o.slope = gScene.draws[cardOf(v.x >> 16).look.meta.w].mvp[3].xy;  // tier1_card.slang's cardDepth
         o.id |= v.z & 0xffffu, alpha = h2f(v.z >> 16), c = unpackCardLight(v.x, v.w);
     } else {
         o.slope = unpackSlopes(o.z, v.z), alpha = opacityOf(v.x), c = unpackLight(v.w);

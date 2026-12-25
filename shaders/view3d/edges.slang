@@ -2,7 +2,7 @@
 //
 // A tile of 8 x 8 pixels in which some are to be cleaned, an open one, gathers the triangles that its samples and those one
 // pixel round it see, with their neighbours in the mesh. Each open pixel then finds which of them is nearest at each of 64
-// places, and gets the light of each surface by the number of places it has.
+// places, and of whom each surface has its light.
 //
 // The includer has scene_types.slang and shade.slang, with SHADED a Shaded*.
 #pragma once
@@ -11,34 +11,39 @@ struct Edges {
     Shaded* shaded;
     EdgeFrame* frame;
     EdgeCounts* counts;
-    EdgeList* tiles;
+    uint2* tiles;         // of each its pixels whose samples differ
     EdgeList* open;
     EdgeList* pixels;
-    uint* triangles;      // which open pixels each touches, two words, then the EdgePlanes
+    uint* triangles;      // of each tile the EdgePlanes, and then which of them touch each pixel
     EdgeParts* parts;
-    uint2* ranges;        // of what each tile shows (finished.slang)
     uint2 from, to;       // the pixels that the view has
+    uint* store;          // the samples of the pixels that have a record: sixteen words from 16 (edge - 1) on
     DescriptorHandle<Texture2D<float4>> ow;
     DescriptorHandle<Texture2D<float4>> s;
+    DescriptorHandle<Texture2D<uint>> edge;
     DescriptorHandle<Texture2DMS<uint>> ids;
+    DescriptorHandle<Texture2DMS<float>> depth;
 };
 [[vk::push_constant]] ConstantBuffer<Edges> g;
 
 uint2 tilesOf() { return (g.shaded->step[0].size.xy + 7u) / 8u; }
-uint* lookedAt() { return (uint*)(g.tiles + 1); }
 EdgeTile* openTiles() { return (EdgeTile*)(g.open + 1); }
 EdgeNamed* named() { return (EdgeNamed*)(g.pixels + 1); }
 EdgePixel* openPixels() { return (EdgePixel*)(named() + 1); }
-uint2* touches() { return (uint2*)g.triangles; }
-EdgePlane* planes() { return (EdgePlane*)(touches() + (g.frame->triangles + 1u) / 2u * 2u); }
+EdgePlane* planes() { return (EdgePlane*)g.triangles; }
+static const uint kTouches = 16u;  // in the place of a plane
 int2 cornerOf(uint tile) { const uint across = tilesOf().x; return int2(tile % across, tile / across) * 8; }
+#include "surfaces.slang"  // octahedral
+bool has(int2 p) { return all(p >= int2(g.from)) && all(p < int2(g.to)); }
 
-#include "surfaces.slang"
+// Where the raster's four samples lie: the standard places.
+static const float2 kEdgeSamples[4] = { float2(.375, .125), float2(.875, .375), float2(.125, .625), float2(.625, .875) };
 // The triangles that a pixel's samples see; 0 for one that sees nothing opaque.
 void seenAt(int2 p, out uint id[4]) { [ForceUnroll] for (uint s = 0; s < 4; ++s) id[s] = loadMS(g.ids, p, int(s)); }
-
-// A corner about a pixel's upper left corner, in pixels times w, so that a small or thin triangle keeps its sides.
-float3 aboutPixel(float4 q, int2 p) {
-    const float2 px = 2.0 / pictureSize();
-    return float3((q.xy - (float2(p) * px * float2(1.0, -1.0) + float2(-1.0, 1.0)) * q.w) * float2(1.0, -1.0) / px, q.w);
+// The four words that a sample has stored: in the pixel's record, and in the pixel itself.
+uint4 recordWords(uint edge, uint s) { return *(uint4*)(g.store + 16u * (edge - 1u) + 4u * s); }
+uint4 storedWords(int2 p, uint s) {
+    const uint edge = g.edge.Load(int3(p, 0));
+    if (edge != 0u) return recordWords(edge, s);
+    return wordsOfPixel(g.ow.Load(int3(p, 0)), g.s.Load(int3(p, 0)));
 }

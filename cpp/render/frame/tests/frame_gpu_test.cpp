@@ -403,18 +403,25 @@ Recompute recompute(rhi::Device& dev, const fr::FrameOutput& out, const Y10Captu
   r.pixels = np;
   static const uint32_t kNone[4] = {0, 0, 0, 0};
   for (size_t i = 0; i < np; ++i) {
-    double acc[3] = {0, 0, 0}, rO[3] = {0, 0, 0}, rW = 0, rS[3] = {0, 0, 0};
+    double acc[3] = {0, 0, 0};
+    std::array<cf::Exposure, 4> run{};  // of each place, of the steps since the overlay's record changed
     uint32_t m = 0;
     const uint32_t* prev = nullptr;
     auto close = [&](const uint32_t* rec) {
       const double o_hat[3] = {lo(rec[0]), hi(rec[0]), lo(rec[1])}, a = hi(rec[1]);
-      for (int c = 0; c < 3; ++c) {
-        const double L = rW > 0 ? rS[c] / rW : 0;
-        const double B = rO[c] / m + (rW / m) * fr::reinhard_w4(L);
-        const double v = a == 0 ? B : a == 1 ? cf::srgb_decode(o_hat[c]) : cf::srgb_decode(o_hat[c] + (1 - a) * cf::srgb_encode(B));
-        acc[c] += double(m) / n * v;
+      const double b[4] = {lo(rec[2]), hi(rec[2]), lo(rec[3]), hi(rec[3])};
+      const double sum = 4 - b[0] - b[1] - b[2] - b[3];
+      cf::Rgb B{};
+      for (int j = 0; j < 4; ++j) {
+        cf::Exposure e = run[size_t(j)];
+        for (int c = 0; c < 3; ++c) e.O[size_t(c)] /= m, e.S[size_t(c)] /= m;
+        e.W /= m, e.C /= m;
+        const cf::Rgb seen = cf::place_picture(e, [](const cf::Rgb& L) { return cf::Rgb{fr::reinhard_w4(L[0]), fr::reinhard_w4(L[1]), fr::reinhard_w4(L[2])}; });
+        for (size_t c = 0; c < 3; ++c) B[c] += (sum > 0 ? (1 - b[j]) / sum : 0.25) * seen[c];
       }
-      rO[0] = rO[1] = rO[2] = rW = rS[0] = rS[1] = rS[2] = 0;
+      for (size_t c = 0; c < 3; ++c)
+        acc[c] += double(m) / n * (a == 0 ? B[c] : a == 1 ? cf::srgb_decode(o_hat[c]) : cf::srgb_decode(o_hat[c] + (1 - a) * cf::srgb_encode(B[c])));
+      run = {};
       m = 0;
     };
     for (uint32_t k = 0; k < n; ++k) {
@@ -427,32 +434,18 @@ Recompute recompute(rhi::Device& dev, const fr::FrameOutput& out, const Y10Captu
           ++r.merged_runs;
         }
       }
-      double O[3] = {bg[0], bg[1], bg[2]}, Wt = 0, Sv[3] = {0, 0, 0};
+      Y10Capture::Pixel px{};
       if (three_d) {
-        const Y10Capture::Pixel px = y10.at(k, i);
-        const double b[4] = {lo(rec[2]), hi(rec[2]), lo(rec[3]), hi(rec[3])};
-        double qs[4] = {0.25, 0.25, 0.25, 0.25};
-        if (px.unresolved) {
-          ++r.unresolved;
-          if (!(b[0] == b[1] && b[1] == b[2] && b[2] == b[3])) ++r.unresolved_partial;
-          double sum = 0;
-          for (int j = 0; j < 4; ++j) sum += (qs[j] = 1.0 - b[j]);
-          for (double& x : qs) x = sum > 0 ? x / sum : 0.25;
-        }
-        O[0] = O[1] = O[2] = 0;
-        for (int j = 0; j < 4; ++j) {
-          for (int c = 0; c < 3; ++c) {
-            O[c] += qs[j] * px.O[j][c];
-            Sv[c] += qs[j] * px.S[j][c];
-          }
-          Wt += qs[j] * px.W[j];
-        }
+        px = y10.at(k, i);
+        r.unresolved += px.unresolved;
+        r.unresolved_partial += px.unresolved && !(lo(rec[2]) == hi(rec[2]) && hi(rec[2]) == lo(rec[3]) && lo(rec[3]) == hi(rec[3]));
       }
-      for (int c = 0; c < 3; ++c) {
-        rO[c] += O[c];
-        rS[c] += Sv[c];
+      for (size_t j = 0; j < 4; ++j) {
+        cf::Exposure& e = run[j];
+        for (size_t c = 0; c < 3; ++c) e.O[c] += three_d ? px.O[j][c] : bg[c], e.S[c] += px.S[j][c];
+        e.W += px.W[j];
+        e.C += px.W[j] * (0.2126 * px.S[j][0] + 0.7152 * px.S[j][1] + 0.0722 * px.S[j][2]);
       }
-      rW += Wt;
       ++m;
       prev = rec;
     }
