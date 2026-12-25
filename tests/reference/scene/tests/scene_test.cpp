@@ -1879,6 +1879,9 @@ TEST(ExactScene, WhatAShaderAnswers) {
   same(drawn({.base = {0.8, 0.3, 0.1}, .metalness = -1, .roughness = 7}, true, true), plain({{0.8, 0.3, 0.1}, 0, 1}, 2, 0.3), "held to its range");
   same(drawn({.base = {0.8, 0.3, 0.1}, .roughness = 0.4, .normal = Vec{0, 0, 3}, .spread = 0.03}, true, false),
        plain({{0.8, 0.3, 0.1}, 0, std::sqrt(std::sqrt(0.4 * 0.4 * 0.4 * 0.4 + 0.03))}, 2, 0), "slopes that spread", 2e-3);
+  World dull = drawn({.base = {0.8, 0.3, 0.1}, .roughness = 0.3}, true, false);
+  dull.bodies[0].specular = 0;
+  expect_code(one_code(dull), Vec{0.8, 0.3, 0.1} * (2 * l.z / kPi), "the surface's own Specular", 1e-3);
   World dark = plain({{0.8, 0.3, 0.1}, 0, 1}, 0, 0.3 * 0.25);
   same(drawn({.base = {0.8, 0.3, 0.1}, .shaded = 0.25}, false, true), dark, "a quarter of the sky");
   same(drawn({.base = {0.8, 0.3, 0.1}, .shaded = 0.25}, true, false), plain({{0.8, 0.3, 0.1}, 0, 1}, 2, 0), "a lamp is not held back", 2e-3);
@@ -2023,6 +2026,18 @@ TEST(ExactScene, WhatArrivesAtAPaintedSurface) {
   edge.bodies[0].written = std::make_shared<Paints>([](const Told&, const Arriving& a) { return a.lamps[0].arrives >= 0.5 ? Shown{{1, 1, 1}} : Shown{}; });
   edge.camera = looking({0, 0, 1}, 0.1);
   expect_code(one_code(edge), {0.5, 0.5, 0.5}, "a drawn edge", 1.5);
+  // The rays that ask what arrives leave the ray that met it as it is: a painted ball that a cutter opens, in light from all round.
+  {
+    World c;
+    Body sheet = quad("low", {0, 0, -1}, {1, 0, 0}, {0, 1, 0}), high = quad("high", {}, {1, 0, 0}, {0, 1, 0}), other = quad("other", {0, 0, 0.5}, {1, 0, 0}, {0, 1, 0});
+    c.cutters = {{.shape = Cutter::Shape::HalfSpace, .place = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 0.2}}}};
+    sheet.color = {0.1, 0.6, 0.2}, sheet.display_referred = true;
+    high.written = std::make_shared<Paints>([](const Told&, const Arriving& a) { return Shown{{a.open, 0, 0}, false, 0.5}; });
+    high.cut_by = sheet.cut_by = other.cut_by = {0};
+    c.bodies = {sheet, high, other}, c.sky = {{1, 1, 1}, {1, 1, 1}, {1, 1, 1}};
+    c.camera = looking({0, 0, 1}, 1e-6), c.camera.place.at.z = 2;
+    expect_code(one_code(c), Vec{1, 0, 0} * 0.5 + sheet.color * 0.5, "a painted sheet among what is cut", 0.6);
+  }
   // In a mirror, and where light goes on from it, it is matte in its own colour.
   World m;
   m.bodies = {floor_of({{0.9, 0.9, 0.9}, 1, 0.3}), quad("wall", {0, 1, 1}, {3, 0, 0}, {0, 0, 1})};

@@ -482,8 +482,7 @@ void Stage::walk(const Ray& ray, double reach, F&& met) const {
     m.body = body_of_[m.triangle->node];
     met(m, r), reach = r;
   });
-  thread_local std::vector<Meeting> left;  // of those that are cut
-  left.clear();
+  std::vector<Meeting> left;  // of those that are cut; `met` may send rays of its own
   for (const Mover& o : movers_) {
     const bool cut = !world_.bodies[o.body].cut_by.empty();
     double near = 0, far = cut ? std::numeric_limits<double>::infinity() : reach;
@@ -1515,6 +1514,7 @@ Stage::Spot Stage::spot(const Meeting& hit, const Vec& v, const Eye& eye) const 
     return s;
   }
   if (body.written) {
+    s.white = body.specular;
     made_of(s, body.written->at(told(body, hit, o, v, eye)), n, v);
     return s;
   }
