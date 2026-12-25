@@ -770,7 +770,10 @@ bool Preparer::run() {
   bool three_d = false;
   for (std::uint32_t i = 0; i < count; ++i) {
     const NodePrep& n = e_.nodes[i];
-    if (n.kind == S::NodeKind::Surface || n.kind == S::NodeKind::Density || (n.draws_2d() && n.card >= 0)) three_d = true;
+    const bool airy = e_.holds_density(i);
+    if (airy) e_.densities = true;
+    e_.nodes[i].stood_for = n.parent >= 0 && (e_.nodes[std::size_t(n.parent)].stood_for || (e_.holds_density(std::size_t(n.parent)) && e_.nodes[std::size_t(n.parent)].density.kind == S::DensityKind::Point));
+    if (n.kind == S::NodeKind::Surface || airy || (n.draws_2d() && n.card >= 0)) three_d = true;
   }
   if (three_d && e_.camera < 0)
     return unsupported("the scene has 3D content (a Surface, a Density or an in-world card) and no Camera; add a Camera node", -1);
@@ -1016,8 +1019,7 @@ bool Preparer::node(std::uint32_t i) {
     }
     case S::NodeKind::Density: {
       const S::Density& a = *n.kind_as_Density();
-      p.density = {a.kind(), a.covers(), a.kind() == S::DensityKind::Ball || a.kind() == S::DensityKind::Haze ? 0 : float(a.core()), float(a.height())};
-      e_.densities = true;
+      p.density = {a.kind(), a.covers(), a.kind() == S::DensityKind::Halo || a.kind() == S::DensityKind::Cone || a.kind() == S::DensityKind::Shaft ? float(a.core()) : 0, float(a.height())};
       return true;
     }
     case S::NodeKind::Path2D:
@@ -3093,7 +3095,7 @@ void SceneEvaluator::Impl::run_step(const StepScene& scene, std::size_t s, std::
     }
     case EvalStep::Kind::Paint: {
       const EvaluatedNode* parent = p.parent >= 0 ? &scene.node(std::uint32_t(p.parent)) : nullptr;
-      n.visible = (!parent || parent->visible) && n[S::PropertyId::Visible][0] != 0.0;
+      n.visible = (!parent || parent->visible) && !p.stood_for && n[S::PropertyId::Visible][0] != 0.0;
       if (p.ordered && n.visible)
         n.visible = place_shows(nodes, *p.ordered, [&](std::uint32_t k) -> const EvaluatedNode& { return scene.node(k); });
       // A mask takes no opacity from above its group; a clip shows nowhere (package.fbs Part).
@@ -3545,7 +3547,7 @@ const FrameGrid& SceneEvaluator::grid() const { return impl_->grid; }
 std::int64_t SceneEvaluator::duration() const { return impl_->duration; }
 bool SceneEvaluator::draws_3d() const {
   for (std::size_t i = 0; i < impl_->nodes.size(); ++i)
-    if (const NodePrep& p = impl_->nodes[i]; p.kind == schema::NodeKind::Surface || p.kind == schema::NodeKind::Density || p.card == std::int32_t(i)) return true;
+    if (const NodePrep& p = impl_->nodes[i]; p.kind == schema::NodeKind::Surface || impl_->holds_density(i) || p.card == std::int32_t(i)) return true;
   return false;
 }
 std::int32_t SceneEvaluator::colored_by_vertices() const {

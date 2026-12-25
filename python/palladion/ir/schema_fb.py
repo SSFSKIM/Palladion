@@ -509,12 +509,19 @@ class Projection(object):
 # Cone and Shaft are light alone, which goes along the node's local +Z from 0 to 1 and ends there softly. Cone: round that axis,
 # from the radius `core`, a lamp's, to 1, and as much weaker as it is wider; a beam where `core` is 1. Shaft: a window's, from
 # -1 to 1 along +X and +Y, with sides that are soft over `core` of that.
+# Point: a point of light, a star or a far lamp. It is
+# drawn as a Ball 5 of 1080 parts of the frame's height across, times its scale, and Strength is the light that comes from it to the camera, not
+# how bright it is where it is: 1 is, in a lens of 22.6 degrees, as bright in its middle as its LightColor says. From 10000 on
+# it grows instead. So it is the same at every distance and size of the picture, and in a longer lens the same light on a smaller
+# piece of the sky. A drawing may lie under it, which stands for it in a scene without a camera or with layers in the world, where
+# the Point is nothing; in any other the drawing is.
 class DensityKind(object):
     Ball = 0
     Halo = 1
     Haze = 2
     Cone = 3
     Shaft = 4
+    Point = 5
 
 
 # How the values of two samples of a Column mix, x the earlier's, y the later's and w the way between them, and what
@@ -7157,7 +7164,7 @@ def LightEnd(builder):
 # Strength times Opacity, is what a line of sight through its whole middle gets, across it where it goes one way; what is DisplayReferred adds as the blend
 # mode Screen does. A mist hides Opacity of what lies behind its whole middle where Strength is 1, and as much as if it
 # were Strength times as thick; a Haze is Strength thick for each metre, times Opacity.
-# It casts no shadow, nothing casts one on it, and no 2D content is under it.
+# It casts no shadow, nothing casts one on it, and no 2D content is under it but a Point's.
 class Density(object):
     __slots__ = ['_tab']
 

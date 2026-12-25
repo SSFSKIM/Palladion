@@ -89,6 +89,58 @@ class Halo(_Shining):
         return shapes.sphere(16).mesh[0].reshape(-1, 3)
 
 
+_POINT = 2.5 / 1080  # a point's radius as a share of the frame's height, and
+_PEAK = 1e4          # the strength from which on it grows, as the engine has them (view3d/src/air.cpp)
+
+
+class PointSource(_Shining):
+    """A point of light at `at`: a star, a far lamp, a spark, a welding arc. The same word in space and on a drawing.
+
+    `strength` is how much light reaches the camera from it. 1 is the most that is still a point, a white dot that shows no
+    glare; above that the camera's glow and glare say how bright it is, `scene.camera.set(bloom=1, glare=1)`: 300 is the
+    brightest star of a night, 1e4 a welding arc, whose veil lies over its surroundings, and 1e6 a supernova, which whitens the
+    frame. It may follow a value: `star.animate.set(strength=1e6)`.
+
+    It is as large and as bright in the picture however far it is, where a `Halo` shrinks into the distance; so it needs a place
+    and no size. `scale(2)` makes the dot twice as wide. A longer lens shows the same light on a smaller piece of the sky, and so
+    more of its glare. It is as steady while it moves at every size of the output. Solids hide it, and it lights nothing: a Light
+    stands beside it for that. Without a camera's finish a flat drawing holds no light above white, and 1 is its most."""
+
+    _HULL = Hull(((0., 0., 0.),))
+
+    def __init__(self, at=C.ORIGIN, strength=1, color=WHITE, *, opacity=None, key: str | None = None):
+        what = type(self).__name__
+        node = Density(kind="point", key=key, type_name=what)
+        node.translation = tuple(as_point(at, "at"))
+        node.strength = _strength(strength, what)
+        if opacity is not None:
+            node.opacity = opacity
+        super().__init__(node, color)
+        node.add(_drawn_point(node))
+
+    def _points(self) -> np.ndarray:
+        return np.zeros((1, 3))
+
+
+def _drawn_point(of: Density):
+    """What stands for a point of light in a flat scene (package.fbs DensityKind.Point): the same ball as a drawing, whose colours
+    fall as a light does that is `(1 - r^2)^2.5`, and which adds to what is below it."""
+    from palladion.geometry import Circle
+    from palladion.paint import RadialGradient
+    from palladion.theme import current_theme
+    from palladion.theme.colors import LiveColor
+
+    encoded = LiveColor(X.where(v <= .0031308, 12.92 * v, 1.055 * X.maximum(v, 1e-9) ** (1 / 2.4) - .055) for v in (of.read("base_color", k) for k in range(3)))
+    stops = {r: (encoded, 1 - r * r) for r in (k / 8 for k in range(9))}
+    dot = Circle(radius=_POINT * current_theme().frame_height, stroke_width=0, fill_opacity=1, fill_color=RadialGradient(stops, mix="srgb"), blend="plus").node
+    strength = of.read("strength", 0)
+    dot.brightness = X.minimum(strength, _PEAK)
+    size = X.sqrt(X.maximum(strength / _PEAK, 1.0))
+    dot.scale = (size, size, 1.0)
+    dot.casts = "glow"  # it has no extent of its own, and no word reaches it
+    return dot
+
+
 class LightCone(_Shining):
     """The light of a lamp seen in the air, from the point `at` to the point `to`, where it is `radius` wide and ends softly. It is
     brighter towards the lamp, whose own radius is the share `lamp` of that. With `lamp=1` it is a beam, as wide everywhere. It

@@ -659,7 +659,7 @@ TEST(FinishGpu, ASparkOfADrawingGlowsTheSameWhereverItStands) {
     double sum = 0;
     for (U j = 0; j < size; ++j)
       for (U i = 0; i < size; ++i)
-        if (const double d = std::hypot(i + .5 - x, j + .5 - y); d > r + fades + 5 && d < 24) sum += got.at(i, j)[0];
+        if (const double d = std::hypot(i + .5 - x, j + .5 - y); d > r + fades + 11 && d < 30) sum += got.at(i, j)[0];
     return sum;
   };
   double least[2]{1e9, 1e9}, most[2]{};
