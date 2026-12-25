@@ -4,7 +4,7 @@
 // run it alone on the machine, with the clocks held (tools/measure
 // --hold-clocks), without validation (PALLADION_GPU_NO_VALIDATION=1).
 //
-//   pld-n5-compose-times LAPS PACKAGES|- [CAPTURE...|knot:POINTS[xCOPIES]...|paint:NAME|FILE.draws|FILE.blurs|FILE.wire...]
+//   pld-n5-compose-times LAPS PACKAGES|- [CAPTURE...|knot:POINTS[xCOPIES]...|paint:NAME|FILE.draws|FILE.blurs|FILE.wire|FILE.pldn@FRAME...]
 //
 // A knot is a line of POINTS turning about inside 40 pixels, so all of it is in
 // a few tiles: the front passes' slowest kernel. COPIES of it are apart.
@@ -232,6 +232,12 @@ int main(int argc, char** argv) try {
       for (const auto size : kSizes)
         measure(file.substr(file.rfind('/') + 1), palladion::render::coverage2d::testing::blurs_frame(blurs, int(size.width), int(size.height)), size,
                 [](const palladion::ir::Hash&) { return std::span<const uint8_t>{}; });
+      continue;
+    }
+    if (const auto end = file.find(".pldn@"); end != std::string::npos) {
+      const auto from = file.rfind('/') + 1;
+      palladion::render::coverage2d::testing::Video video(from ? file.substr(0, from - 1) : ".", file.substr(from, end - from));
+      for (const auto size : kSizes) measure(file.substr(from), video.frame(std::stoi(file.substr(end + 6))), size, video.resources());
       continue;
     }
     if (const auto end = file.find(".wire"); end != std::string::npos) {
