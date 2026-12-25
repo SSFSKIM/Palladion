@@ -30,6 +30,7 @@ from palladion.core import SoftPicture
 from palladion.core.nodes import MIXES, SPREADS, LatticeLines, _Path2D
 from palladion.expr import Expr
 from palladion.ir.schema_fb import PathVerb
+from palladion.mobject.values import fold
 from palladion.theme.colors import Color, _computed
 
 from .gradients import Gradient, Paint, Stop, as_gradient, gradient_of
@@ -171,10 +172,19 @@ class InScene:
         return self._like(self.across, moved if self.moved is None else _through(moved, self.moved))
 
 
-def _outline_box(node, place) -> tuple:
+def _seen(node, at) -> tuple:
+    """Where the object `at` now is, seen from `node` as that now lies: x and y in the node's own coordinates."""
+    x, y = (fold(v) for v in tuple(at.live.get_center())[:2])
+    a, b, c, d, u, v = (node.read_world(k) for k in (0, 1, 4, 5, 12, 13))
+    x, y, area = x - u, y - v, a * d - b * c
+    return (d * x - c * y) / area, (a * y - b * x) / area
+
+
+def _outline_box(node, place, what: str | None = None) -> tuple:
     """The box in the scene of what `node` draws, as a map from -1 to 1; `place` takes the scene to its own."""
     if not isinstance(node, Path) or not len(node.points):
-        raise NotImplementedError(f"a picture that covers {_named(node)}, whose outline is not fixed points: say where it lies "
+        raise NotImplementedError(what.format(_named(node)) if what else
+                                  f"a picture that covers {_named(node)}, whose outline is not fixed points: say where it lies "
                                   "and how large it is, `P.ImagePaint(..., width=3, at=P.ORIGIN)`")
     a, b, c, d, e, f = _inverse(place)
     x, y = node.points[::2], node.points[1::2]
@@ -415,9 +425,11 @@ def _ends(gradient: Gradient) -> tuple:
 
 
 # -- laying one, and reading it back -------------------------------------------------------------------------------
-def _values(paint, stops, ends) -> list:
-    """What the nodes of a gradient hold, as (node, property, components)."""
+def _values(paint, stops, ends, grain=None) -> list:
+    """What the nodes of a gradient hold, as (node, property, components); `grain`: its own, where it is to be said."""
     out = [(paint, "start", tuple(ends[0])), (paint, "end", tuple(ends[1]))]
+    if grain is not None:
+        out.append((paint, "strength", (grain,)))
     for n, s in zip(paint.stop_list().children, stops, strict=True):
         out += [(n, "offset", (s.at,)), (n, "fill_color", tuple(s.color)), (n, "opacity", (s.opacity,))]
     return out
@@ -453,7 +465,7 @@ def lay(node, part: str, gradient: Paint, count: int = 0, of: PaintUse | None = 
     node.add(paint)
     use = _use(paint, gradient) if of is None else replace(of, node=paint)
     setattr(node, f"{part}_paint", use)
-    for n, prop, value in _values(paint, stops, _ends(gradient)):
+    for n, prop, value in _values(paint, stops, _ends(gradient), gradient.grain if gradient.grained() else None):
         setattr(n, prop, value if len(value) > 1 else value[0])
 
 
@@ -482,9 +494,16 @@ def read(node, part: str, value=_base) -> Paint | None:
                   for n in paint.stop_list().children)
     across = use.place.across if isinstance(use.place, InScene) else None
     out = gradient_of(isinstance(paint, RadialNode), stops, tuple(ends), _NAMES[paint.mix], _SPREAD_NAMES[paint.spread],
-                      across, in_scene=not own and across is None)
+                      across, in_scene=not own and across is None, grain=value(paint, "strength")[0] if ever(paint, "strength") else 0.0)
     out.along_sheen = vars(paint).get("along_sheen", False)
     return out
+
+
+def ever(node, prop: str) -> bool:
+    """Whether this number of `node` is ever another than 0."""
+    v = node.base(prop)
+    v = v[0] if isinstance(v, tuple) else v
+    return bool(node.clips(prop)) or isinstance(v, Expr) or v != 0
 
 
 def _pictured(use: PaintUse | None) -> bool:
@@ -618,7 +637,8 @@ def targets(node, part: str, paint) -> list:
     stops = use.node.stop_list().children
     if not isinstance(paint, Gradient):  # its colours become one; places and ends stay
         return [x for n in stops for x in ((n, "fill_color", tuple(paint)), (n, "opacity", (1.0,)))]
-    return _values(use.node, paint.with_count(len(stops)), _ends(paint))
+    grained = paint.grained() or ever(use.node, "strength")
+    return _values(use.node, paint.with_count(len(stops)), _ends(paint), paint.grain if grained else None)
 
 
 def turning(node, part: str, paint, r_of):
@@ -701,7 +721,7 @@ def _as_seen(node, part: str, gradient: Gradient) -> Gradient:
         k = (x * x + y * y) / (u * u + v * v)
         ends = [(*at[0], 0.0), (at[0][0] + k * u, at[0][1] + k * v, 0.0)]
     return gradient_of(gradient.radial, gradient.stops, tuple((2 * x - 1, 2 * y - 1, 2 * r) for x, y, r in ends),
-                       gradient.mix, gradient.spread, None, in_scene=False)
+                       gradient.mix, gradient.spread, None, in_scene=False, grain=gradient.grain)
 
 
 def _turned(node, gradient: Gradient, captured: bool) -> Gradient:
@@ -717,7 +737,7 @@ def _turned(node, gradient: Gradient, captured: bool) -> Gradient:
     size = (a * a + b * b) ** .5
     c, s = a / size, b / size
     return gradient_of(gradient.radial, gradient.stops, tuple((c * x - s * y, s * x + c * y, r) for x, y, r in gradient.ends),
-                       gradient.mix, gradient.spread, None, in_scene=False)
+                       gradient.mix, gradient.spread, None, in_scene=False, grain=gradient.grain)
 
 
 def joined(morph, source, target, part: str) -> list:
@@ -733,7 +753,9 @@ def joined(morph, source, target, part: str) -> list:
             g = as_gradient(_computed(value(n, f"{part}_color")), like)
         else:
             g = _turned(n, _as_seen(n, part, g), value is _at_start)
-        sides.append(_values(use.node, g.with_count(count), _ends(g)))
+        sides.append(g)
+    grained = any(g.grained() for g in sides)
+    sides = [_values(use.node, g.with_count(count), _ends(g), g.grain if grained else None) for g in sides]
     return [(n, prop, a, b) for (n, prop, a), (_, _, b) in zip(*sides, strict=True)]
 
 
@@ -768,8 +790,9 @@ def between(to, first, last, share) -> None:
         count = max(len(a.stops), len(b.stops))
         lay(to, part, some[0], count)
         node = paint_of(to, part).node
-        for (n, prop, x), (_, _, y) in zip(_values(node, a.with_count(count), _ends(a)),
-                                           _values(node, b.with_count(count), _ends(b)), strict=True):
+        grained = a.grained() or b.grained()
+        for (n, prop, x), (_, _, y) in zip(*(_values(node, g.with_count(count), _ends(g), g.grain if grained else None)
+                                             for g in (a, b)), strict=True):
             v = tuple(p + share * (q - p) for p, q in zip(x, y, strict=True))
             setattr(n, prop, v if len(v) > 1 else v[0])
 

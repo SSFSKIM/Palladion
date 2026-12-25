@@ -38,6 +38,7 @@
 //    against what is in scope (Core::raise).
 #include "../src/backends.h"
 #include "../src/cache_file.h"
+#include "../src/guard_layer.h"
 #include "../src/pools.h"
 #include "../src/structures.h"
 #include "../src/watchdog.h"
@@ -45,6 +46,7 @@
 #include <vulkan/vulkan.h>
 
 #include <fnmatch.h>
+#include <sys/resource.h>
 
 #include <algorithm>
 #include <array>
@@ -55,6 +57,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <mutex>
@@ -528,6 +531,7 @@ public:
     bool init(const DeviceOptions&, std::string* error);
 
     DeviceFacts facts() const override { return facts_; }
+    bool guards() const override { return guard; }
     // Of the heap scratch memory comes from. The kinds beside it on the heap are those whose first choice of memory type
     // is there: on a discrete GPU not the staging and readback memory, which is the host's.
     bool tellsMemoryBudget() const override { return tellsBudget; }
@@ -720,6 +724,9 @@ public:
     RayCalls ray;
     double tsPeriod = 1.0;
     bool validation = false;
+    bool guard = false;                      // DeviceOptions::guard: exact buffers, a gap past each (makeBuffer)
+    bool guardCounted = false;               // among guardedDevices, whose fences the limit on open files holds
+    std::string allowGuardFiles();
     bool submissionTiming = false;           // DeviceOptions::submissionTiming
     uint32_t queriesPerList = 0;             // DeviceOptions::timestampsPerList
     bool poison = false;                     // DeviceOptions::poison: GPU-only buffers keep a host view (makeBuffer)
@@ -890,6 +897,38 @@ VKAPI_ATTR VkBool32 VKAPI_CALL onMessage(VkDebugUtilsMessageSeverityFlagBitsEXT 
 // Opening
 // ---------------------------------------------------------------------------------------------------------------------
 
+// The guarded devices alive in the process, and the hold under which one is counted and the limit raised for it.
+std::mutex guardFilesM;
+uint64_t guardedDevices = 0;
+
+// Lets the process open what the layer will for this device and the guarded ones beside it (guard_layer.h), or says why
+// it may not.
+std::string VkBackend::allowGuardFiles() {
+    std::lock_guard<std::mutex> l(guardFilesM);
+    rlimit now{};
+    if (getrlimit(RLIMIT_NOFILE, &now) != 0) return "DeviceOptions::guard: the limit on open files cannot be read";
+#ifdef __APPLE__
+    const char* const files = "/dev/fd";
+#else
+    const char* const files = "/proc/self/fd";
+#endif
+    std::error_code ec;
+    uint64_t open = 0;
+    for (auto it = std::filesystem::directory_iterator(files, ec); !ec && it != std::filesystem::directory_iterator();
+         it.increment(ec))
+        ++open;
+    const uint64_t need = guardFiles(open, guardedDevices + 1);
+    const FileLimit to = guardFileLimit(need, now.rlim_cur, now.rlim_max);
+    if (!to.refusal.empty()) return to.refusal;
+    if (to.soft != now.rlim_cur) {
+        now.rlim_cur = rlim_t(to.soft);
+        if (setrlimit(RLIMIT_NOFILE, &now) != 0)
+            return "DeviceOptions::guard: the limit on open files cannot be raised to " + std::to_string(need);
+    }
+    ++guardedDevices, guardCounted = true;
+    return {};
+}
+
 bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     auto fail = [&](const std::string& why) {
         if (error) *error = why;
@@ -900,9 +939,13 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     std::vector<VkLayerProperties> layers(n);
     vkEnumerateInstanceLayerProperties(&n, layers.data());
     bool haveValidation = false;
-    for (auto& l : layers) haveValidation |= std::strcmp(l.layerName, "VK_LAYER_KHRONOS_validation") == 0;
+    uint32_t layerVersion = 0;
+    for (auto& l : layers)
+        if (std::strcmp(l.layerName, "VK_LAYER_KHRONOS_validation") == 0) haveValidation = true, layerVersion = l.specVersion;
     if (opt.validation && !haveValidation) return fail("validation asked for, and VK_LAYER_KHRONOS_validation is not found");
-    validation = opt.validation;
+    // The guard is the layer's: it checks each address a shader uses against the buffers there are.
+    if (opt.guard && !opt.validation) return fail("DeviceOptions::guard needs DeviceOptions::validation on Vulkan: the layer makes the checks");
+    validation = opt.validation, guard = opt.guard;
     submissionTiming = opt.submissionTiming, queriesPerList = std::max(2u, opt.timestampsPerList);
     poison = opt.poison;
     vkEnumerateInstanceExtensionProperties(nullptr, &n, nullptr);
@@ -919,6 +962,14 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
         iext.push_back(VK_EXT_LAYER_SETTINGS_EXTENSION_NAME);  // the layer's own: carries its settings (below)
     }
     const bool debugUtils = hasInstanceExt(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+    if (guard) {
+        vkEnumerateInstanceExtensionProperties("VK_LAYER_KHRONOS_validation", &n, nullptr);
+        std::vector<VkExtensionProperties> own(n);
+        vkEnumerateInstanceExtensionProperties("VK_LAYER_KHRONOS_validation", &n, own.data());
+        const bool settings = std::ranges::any_of(
+            own, [](const auto& x) { return std::strcmp(x.extensionName, VK_EXT_LAYER_SETTINGS_EXTENSION_NAME) == 0; });
+        if (const std::string why = guardLayerRefusal(layerVersion, settings, debugUtils); !why.empty()) return fail(why);
+    }
     if (debugUtils) iext.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
     VkInstanceCreateFlags iflags = 0;
     if (hasInstanceExt(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME)) {
@@ -940,9 +991,20 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     const VkBool32 on = VK_TRUE, off = VK_FALSE;
     const VkLayerSettingEXT settings[] = {
         {"VK_LAYER_KHRONOS_validation", "syncval_shader_accesses_heuristic", VK_LAYER_SETTING_TYPE_BOOL32_EXT, 1, &on},
-        {"VK_LAYER_KHRONOS_validation", "enable_message_limit", VK_LAYER_SETTING_TYPE_BOOL32_EXT, 1, &off}};
+        {"VK_LAYER_KHRONOS_validation", "enable_message_limit", VK_LAYER_SETTING_TYPE_BOOL32_EXT, 1, &off},
+        // The guard (the first two settings only without it). Of what the layer instruments, the addresses are the
+        // guard's, and with them the counts and indices a buffer gives an indirect or an indexed draw. The rest is off:
+        // it costs time in every shader and answers other questions.
+        {"VK_LAYER_KHRONOS_validation", "gpuav_enable", VK_LAYER_SETTING_TYPE_BOOL32_EXT, 1, &on},
+        // An access that fails its check is not made: it is reported, where a CPU driver's would end the process first.
+        {"VK_LAYER_KHRONOS_validation", "gpuav_safe_mode", VK_LAYER_SETTING_TYPE_BOOL32_EXT, 1, &on},
+        {"VK_LAYER_KHRONOS_validation", "gpuav_buffer_address_oob", VK_LAYER_SETTING_TYPE_BOOL32_EXT, 1, &on},
+        {"VK_LAYER_KHRONOS_validation", "gpuav_descriptor_checks", VK_LAYER_SETTING_TYPE_BOOL32_EXT, 1, &off},
+        {"VK_LAYER_KHRONOS_validation", "gpuav_post_process_descriptor_indexing", VK_LAYER_SETTING_TYPE_BOOL32_EXT, 1, &off},
+        {"VK_LAYER_KHRONOS_validation", "gpuav_shader_sanitizer", VK_LAYER_SETTING_TYPE_BOOL32_EXT, 1, &off},
+        {"VK_LAYER_KHRONOS_validation", "gpuav_shared_memory_data_race", VK_LAYER_SETTING_TYPE_BOOL32_EXT, 1, &off}};
     VkLayerSettingsCreateInfoEXT ls{VK_STRUCTURE_TYPE_LAYER_SETTINGS_CREATE_INFO_EXT};
-    ls.settingCount = 2;
+    ls.settingCount = guard ? uint32_t(std::size(settings)) : 2;
     ls.pSettings = settings;
     VkDebugUtilsMessengerCreateInfoEXT mi{VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT};
     mi.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT;
@@ -1148,6 +1210,8 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
         F.rays.structureAlign = 256;
         F.rays.scratchAlign = std::max(4u, pRay.minAccelerationStructureScratchOffsetAlignment);
         F.rays.instanceBytes = sizeof(VkAccelerationStructureInstanceKHR);
+        // lavapipe (Mesa 25.3) loses other instances beside one that has no structure, or no bit in its mask.
+        F.rays.absentInstances = driver.driverID != VK_DRIVER_ID_MESA_LLVMPIPE;
         F.rays.maxGeometries = uint32_t(std::min<uint64_t>(pRay.maxGeometryCount, ~0u));
         F.rays.maxTriangles = pRay.maxPrimitiveCount;
         F.rays.maxInstances = pRay.maxInstanceCount;
@@ -1295,8 +1359,15 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     dci.pQueueCreateInfos = &qci;
     dci.enabledExtensionCount = uint32_t(dext.size());
     dci.ppEnabledExtensionNames = dext.data();
+    if (guard && props.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU)  // a CPU driver's fences are memory
+        if (const std::string why = allowGuardFiles(); !why.empty()) return fail(why);
     if (const VkResult r = vkCreateDevice(phys, &dci, nullptr, &dev); r != VK_SUCCESS)
         return fail("vkCreateDevice failed (" + std::to_string(int(r)) + ")");
+    if (guard) {  // a layer that cannot check on this device says so as it is made, and checks nothing from then on
+        std::lock_guard<std::mutex> l(m);
+        for (const Message& x : early)
+            if (x.idName == "UNASSIGNED-GPU-Assisted-Validation") return fail("DeviceOptions::guard: " + x.text);
+    }
     vkGetDeviceQueue(dev, family, 0, &queue);
     if (exportFacts_.surfaces) {
         getMemoryFd = reinterpret_cast<PFN_vkGetMemoryFdKHR>(vkGetDeviceProcAddr(dev, "vkGetMemoryFdKHR"));
@@ -1454,6 +1525,15 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
 
 VkBackend::~VkBackend() {
     shutdown();
+    // Counted until its files are closed, below.
+    struct Uncount {
+        bool counted;
+        ~Uncount() {
+            if (!counted) return;
+            std::lock_guard<std::mutex> l(guardFilesM);
+            --guardedDevices;
+        }
+    } uncount{guardCounted};
     if (!dev) {
         if (messenger) {
             auto destroy = reinterpret_cast<PFN_vkDestroyDebugUtilsMessengerEXT>(
@@ -1566,8 +1646,10 @@ uint32_t VkBackend::bufferType(MemKind kind, uint32_t bits) const {
     }
 }
 
+constexpr uint64_t kGuardGap = uint64_t(64) << 10;
+
 bool VkBackend::makeBuffer(MemKind kind, uint64_t bytes, VkBuf& out) {
-    const uint64_t size = std::max<uint64_t>(bytes, 256);
+    const uint64_t size = guard && kind != MemKind::Textures ? bytes : std::max<uint64_t>(bytes, 256);
     out.kind = kind, out.size = size;
     constexpr VkMemoryPropertyFlags L = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, V = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
     VkMemoryRequirements req;
@@ -1612,6 +1694,9 @@ bool VkBackend::makeBuffer(MemKind kind, uint64_t bytes, VkBuf& out) {
     emi.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
     if (exported) fi.pNext = &emi, out.allocated = req.size;
     mai.allocationSize = req.size;
+    // Memory no buffer covers, so that an access past this one's end is not inside the next. A dedicated allocation (a
+    // surface's, exported) is its buffer's size by rule.
+    if (guard && !exported) mai.allocationSize += kGuardGap;
     mai.memoryTypeIndex = type;
     countDriver(DriverOp::Made, DriverClass::Memory);
     if (vkAllocateMemory(dev, &mai, nullptr, &out.memory) != VK_SUCCESS) {
@@ -3108,7 +3193,7 @@ void VkBackend::watch() {
         ended = std::max<uint64_t>(ended, doneSerial.load());
         char line[1024];
         const auto now = DeliveryWatch::Clock::now();
-        if (watch.observe(delivery, ended, now, line, sizeof line, "vulkan")) {
+        if (watch.observe(delivery, ended, now, line, sizeof line, "vulkan", guard ? kGuardedStallBound : kStallBound)) {
             if (marksOn) reportMarks();
             stallAbort("%s", line);
         }

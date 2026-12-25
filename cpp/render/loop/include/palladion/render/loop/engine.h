@@ -140,10 +140,10 @@ class JobSource {
 // device's completion thread and a stream's delivery, and never fewer than 3.
 std::uint32_t defaultPoolThreads(std::uint32_t cpus);
 std::uint32_t usableCpus();
-// A stream's window when its job names none: twice the pool's threads, shared by the job's streams, never below 4.
-// Delivery is in order, so a finished frame keeps its place until the slower ones before it are out, and a window of
-// one frame a thread leaves threads idle. What it holds is bounded by the frame budget: a frame with no room waits
-// holding none.
+// A stream's window when its job names none: a frame for each of the pool's threads and three more, for those on the GPU
+// and on their way out, shared by the job's streams, never below 4. The pool so has work while the oldest frames finish.
+// More frames begun would all be ahead of what the GPU can take, each holding its memory, and where they read each
+// other's products they stand in each other's way. On a Mac twice the threads, until the narrower one is timed there.
 std::uint32_t defaultWindow(std::uint32_t threads, std::size_t streams);
 
 struct EngineJob {
@@ -207,6 +207,8 @@ struct EngineOptions {
   // frame does so with the products of which it makes many (graph::Form::together); its others are read by frames that
   // would then wait for the whole of it.
   bool hostProducts = true;
+  // Tests only: the GPU time that the estimates learn of a submission, at most, in place of what passed until its completion.
+  std::uint64_t tookNs = 0;
   // Tests only: resident ranges are written through staging copies, as where the device maps no resident memory.
   bool stageResident = false;
   // The percent more than an earlier frame needed that a later one asks for (0: none), so that one which needs a little
