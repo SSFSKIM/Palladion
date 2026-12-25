@@ -1948,7 +1948,7 @@ class _View:
 
         if self._ops:
             out.extend(_placement_changes(self, node, r_of))
-        ways = self.__dict__.get("_ways", {})  # of a value that goes another way than straight: its components at a share of it
+        ways = self.__dict__.get("_way_there", {})  # of a value that goes another way than straight: its components at a share of it
         out += _toward_changes(builder, index, count, node, [*self._paint_targets(), *(v for v in self._values.items() if v[0] not in ways)],
                                points=("value",))
         out += [Change(node, prop, lambda p, cur, way=way: way(r_of(p)), destination=self._values[prop]) for prop, way in ways.items()]

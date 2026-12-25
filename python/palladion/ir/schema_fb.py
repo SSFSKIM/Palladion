@@ -2778,7 +2778,8 @@ def LinearPathEnd(builder):
 # A point is what the formula gives for its row alone, in binary64. A curve's control points go through it as points
 # do: whoever writes the data makes it dense enough for what the formula bends. The map may read time and other nodes
 # live; a captured read is refused. A point that is not finite, trims, dashes and warps: as for an ExprPath. Refused:
-# two or three outputs not given, a Param past the columns, another number of rows than the verbs consume points.
+# two or three outputs not given, a Param past the columns, more than 256 columns, another number of rows than the verbs
+# consume points.
 #
 # `keep`, one output of the same Params, says which rows are there at an instant: one where it is not above 0 is left
 # out as if the data had none, and `map` is not worked out for it. A subpath begins at its first row that is there, and

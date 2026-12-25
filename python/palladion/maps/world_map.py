@@ -579,7 +579,7 @@ class WorldMap(Layer):
             along = looking.ways(start, to, before, self.said["projection"], self._frame)
             for n, t in self.state.items():
                 t._set_tracked((fold(to[n]), 0.0))
-                t.__dict__["_ways"] = {"value": lambda r, f=along[n]: (X.lift(f(r)), 0.0)}
+                t.__dict__["_way_there"] = {"value": lambda r, f=along[n]: (X.lift(f(r)), 0.0)}
         else:
             for n, t in self.state.items():
                 t.set_value(to[n])
