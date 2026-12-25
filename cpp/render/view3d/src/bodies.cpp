@@ -381,7 +381,7 @@ struct WalkHead {
   U walked, clouds_at;
   float wide, shown;
   float plain[3];
-  U sky;
+  U behind;
 };
 static_assert(sizeof(WalkHead) == 128);
 struct WalkPush {
@@ -447,9 +447,8 @@ void walk_cpu(const CpuContext& c) {
   h.size[0] = a.width, h.size[1] = a.height, h.walked = a.walked;
   const auto clouds = clouds_of(scene, a.domain);
   h.wide = float(2. * a.divide / f.width * std::hypot(e.across[0], e.across[1], e.across[2])), h.shown = a.shown;
-  h.sky = scene.picture && scene.picture->seen;
-  const auto& shown = f.view3d.steps.front().background;
-  std::ranges::copy(light_shown_as(f.view3d.air_look, {shown[0], shown[1], shown[2]}), h.plain);
+  h.behind = scene.picture && scene.picture->seen ? 1 : 2 * f.view3d.air_look;
+  std::copy_n(f.view3d.steps.front().background, 3, h.plain);
   h.clouds = U(clouds.size()), h.clouds_at = U((sizeof h + listed(a.list.size())) / sizeof(U));
   std::byte* to = c.stream[0].data();
   std::memcpy(to, &h, sizeof h), to += sizeof h;
@@ -611,7 +610,7 @@ std::vector<NodeRef> add_bodies(GraphBuilder& b, const scene::FrameDescription& 
     in = Input::of(b.add(kCloudLight, {Value::of(lit), Value::u32(step), Value::u32(all.width), Value::u32(all.height())}, {{shapes}, {noise}}));
   }
   for (U k = 0; k < areas.size() && !areas[k].shader; ++k)
-    out.push_back(b.add(kBodies, {Value::of(d.view->hash), Value::of(scene::clouds_hash(s)), Value::u32(step), Value::u32(k), Value::u32(areas[k].divide), Value::of(lit), Value::u32(air_look(d, {}))}, {{shapes}, {noise}, {sent}, {in}}));
+    out.push_back(b.add(kBodies, {Value::of(d.view->hash), Value::of(scene::clouds_hash(s)), Value::u32(step), Value::u32(k), Value::u32(areas[k].divide), Value::of(lit), Value::u32(U(s.air_look))}, {{shapes}, {noise}, {sent}, {in}}));
   return out;
 }
 

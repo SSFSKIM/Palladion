@@ -2,6 +2,7 @@
 // tile of 8 x 8 lines of sight that may meet one, and for the tiles around those one that says there is nothing.
 #include "body.slang"
 #include "cloud.slang"
+#include "developed.slang"
 
 struct WalkHead {
     float3 eye; uint perspective;
@@ -15,7 +16,7 @@ struct WalkHead {
     uint cloudsAt;               // words from here, to the clouds and then the lamps
     float wide;                  // a texel, as wide as it is at the distance 1, or everywhere where lines of sight are parallel
     float shown;                 // how much of all this there is to see
-    float3 plain; uint sky;      // the light behind everything: what is shown as the page's colour, or, with `sky`, the lamps' sky
+    float3 plain; uint behind;   // what is behind everything: this colour, as it is shown, and twice air.slang's look, which shows light so; or 1: the lamps' sky
 };
 struct Push {
     WalkHead* head;
@@ -74,11 +75,23 @@ float3 thrownAt(Cloud c, float3 p) {  // the light there that has been thrown ab
     return lerp(g.light.SampleLevel(g.linear, at * g.lit, 0.0).rgb, g.light.SampleLevel(g.linear, next * g.lit, 0.0).rgb, t);
 }
 
+// The light that a look shows as this colour; or about it, where none does. Some of it, more where too little of a colour
+// comes out, and less where too much.
+float3 lightShownAs(uint look, float3 shown) {
+    if (look == 0u) return toLight(shown);
+    float3 c = max(shown, 1e-4);
+    [loop] for (uint k = 0u; k < 16u; ++k) c *= clamp(pow((shown + 1e-3) / (developed(look, toLight(c)) + 1e-3), 0.8), 0.25, 4.0);
+    return toLight(c);
+}
+groupshared float3 gsPlain;  // `plain` as light
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void csWalkBodies(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
+void csWalkBodies(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID, uint i : SV_GroupIndex) {
     WalkHead* h = g.head;
     const uint slot = g.first + gid.y * kPerRow + gid.x;
+    if (i == 0u && h->behind != 1u && slot < h->walked) gsPlain = lightShownAs(h->behind >> 1u, h->plain);
+    GroupMemoryBarrierWithGroupSync();
     const uint tile = ((uint*)(h + 1))[slot];
     if (tile == 0xffffffffu) return;
     const uint2 texel = uint2(tile % h->tilesAcross, tile / h->tilesAcross) * BODY_SIDE + tid.xy;
@@ -172,7 +185,7 @@ void csWalkBodies(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
         gap = false, before = now, last = s, s += ahead;
     }
     // Of what is behind it a part is thrown forward, and so still comes nearly from there: that is why a cloud's edge is soft.
-    const float3 through = behind > 0.0 ? max(exp(-deep) - exp(-gone), 0.0) * (h->sky != 0u ? behind * lamps->sky(toward) : h->plain) : float3(0);
+    const float3 through = behind > 0.0 ? max(exp(-deep) - exp(-gone), 0.0) * (h->behind == 1u ? behind * lamps->sky(toward) : gsPlain) : float3(0);
     if (any(through > 0.0) && grown.a > 0.0)
         [ForceUnroll] for (int k = 0; k < 10; ++k) walk.place[k].grown.rgb += through * (walk.place[k].grown.a / grown.a);
     [ForceUnroll] for (int k = 0; k < 10; ++k) walk.place[k].grown *= h->shown;
