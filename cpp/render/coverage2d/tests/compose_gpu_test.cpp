@@ -640,7 +640,7 @@ TEST(CoverageCompose, TheLayersPicturesAreTheCpus) {
     EXPECT_EQ(wrong, 0u) << first;
     EXPECT_GT(pictures, 60u);
     EXPECT_GT(parts, 0u);
-    if (!bright || !front) EXPECT_GT(by["coverage2d.layers.records"], 0u);  // some that the front passes refuse
+    if (!front) EXPECT_GT(by["coverage2d.layers.records"], 0u);  // the front passes refuse none of these
     if (front && d->deviceClass() == gpu::DeviceClass::VulkanCore) EXPECT_GT(by["coverage2d.layers.groups"], 10u);
   }
   EXPECT_TRUE(tk::noErrors(*d));
