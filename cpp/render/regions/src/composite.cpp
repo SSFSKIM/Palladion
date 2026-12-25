@@ -600,7 +600,8 @@ CompositeFrame::CompositeFrame(const scene::FrameDescription& d, const schema::P
   if (!width_ || !height_ || !steps_ || s.samples_3d != 4 || Address(width_) * height_ > UINT32_MAX)
     throw std::invalid_argument("motion composite requires a nonempty 4x raster and exposure");
   std::string shown(ir::shown_by(s.view_transform, d.view ? d.view->look : schema::Look::Film));
-  if (s.output_transform == ir::name(ir::OutputTransform::Pq)) shown += ir::kOnPq;
+  // A view that isn't a look has no picture of light on PQ; a frame without light may still name one.
+  if (s.output_transform == ir::name(ir::OutputTransform::Pq) && ir::shows_on_pq(shown)) shown += ir::kOnPq;
   if (shown == "test:reinhard-w4") view_ = 1;
   for (std::size_t i = 0; i < kOcio.count; ++i)
     if (shown == kOcio.views[i].name) view_ = kOcio.views[i].shader_id;
