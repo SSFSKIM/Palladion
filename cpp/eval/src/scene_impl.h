@@ -315,6 +315,7 @@ struct PaintPrep {
   std::uint32_t seen_from = kHere;   // TimeDomain::seen_from, of all that it takes from elsewhere (each_taken)
   bool further_in = false;           // and TimeDomain::further_in
   EvaluatedPaint::Grain grain;       // a gradient's, but for its strength
+  bool boxed() const { return box || !casters.empty(); }
 };
 
 /// A path's Edge, prepared, with what of it no instant changes.
@@ -715,8 +716,9 @@ struct NodePrep : SourcePrep {
   bool pictured = false, sourced = false, whole = false;
   bool layered = false;   // it has entries in Node.world (LayerPrep)
   bool in_layer = false;  // it or a node above it has
+  /// Whether a paint asks for the node's box: one that lies in it, or a form that is shaded only by what comes near.
   bool in_paint_box() const {
-    return any_paint([](const PaintPrep& use) { return use.box; });
+    return any_paint([](const PaintPrep& use) { return use.boxed(); });
   }
   S::BlendMode blend = S::BlendMode::Normal;
   const Ordered* ordered = nullptr;  // in Impl::ordered, for a node with an order_by
@@ -764,7 +766,7 @@ template <class Any>
 bool gradient_follows(const NodePrep& p, bool geometry, Any&& any) {
   bool follows = geometry && p.repaints();
   p.each_paint([&](const NodePrep::PaintPrep& use) {
-    follows = follows || (use.box && geometry);
+    follows = follows || (use.boxed() && geometry);
     if (use.seen_from != kHere) return;  // at the user's own time alone, whatever becomes of it in the scene (own_time.h)
     follows = follows ||
               any(use.node, use.image || use.soft ? std::span<const S::PropertyId>(kImageProps) : std::span<const S::PropertyId>(kGradientProps)) ||

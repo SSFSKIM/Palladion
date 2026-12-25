@@ -99,10 +99,14 @@ FormPaint   + casters:[FormCaster];
 FormCaster    node:uint;                    // a node of 2D: where the caster lies, and how much of it there is
               form:uint = none;             // the Form that casts, in that node's coordinates; without one, that of the node's paint as it is now drawn
               raise:double;                 // how far it stands over this part's plane, added to its marks, in the part's units
+              lies:bool;                    // its marks' heights count from what is under them, wherever they go
+FormPaint   + ground:uint = none;           // what such a caster lies on, where that is more than the part itself: the whole coat for a fold of it
 FormLight   + property LightShadowed: 0 to 1, base 0
 ```
 
 - `raise` is there because parts whose forms are swelled from their outlines all stand on height 0: a forearm over the chest would lie inside it and cast nothing. A rig that gives its marks real heights leaves it at 0.
+- A height that is said once is right where the caster was drawn. A forearm that is raised from the hip to the chest stands on another height at each place, .4 of the chest's width higher in its middle than at its rim, and a shadow comes off a limb that stands more than about its own radius too high. So one that `lies` is measured where it is: the height of the form under each mark (at rest, on a drawing that bends), and for a capsule as much more at both ends as the form stands over the line between them, for a limb is as stiff as a rod. What it is measured by need not be fine: pictures of heights are read straight between their cells, and pieces are not melted.
+- A caster that can't reach the part's box is left out of what is written for the frame: a figure has some twenty, a fold of the coat meets one or two.
 - A `form` of its own lets a hand that is lit by a picture cast with three capsules, a detailed head with four, a staff without light of its own at all, and an arm that shares one melted form with the chest throw its shadow on it.
 - A caster counts as far as it is there: the opacities and layer fades of its ancestors that the part doesn't share, as a SoftPicture's source has it. One that is hidden, without area or not finite casts nothing, and leaves the light alone. A mask or a clip on it cuts nothing from its shadow. A drawing switched by a Choice casts with the paint that it has now.
 - Nothing shades itself: for each user of the paint, a caster is passed over that is the user, or that casts with the Form that the user is lit by.

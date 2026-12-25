@@ -196,10 +196,13 @@ def _holding(**how) -> Rig:
 
 
 def _shaded(*figures) -> list[dict]:
-    """Of each what is shaded by what, by keys."""
+    """Of the first and its copies what is shaded by what, by the first's keys."""
+    keys = [m.node and m.node.key for m in figures[0].get_family()]
+
     def look() -> list[dict]:
-        at = lambda h: [(m.node.key, m.node.fill_paint.node) for m in h.get_family() if m.node is not None and isinstance(getattr(getattr(m.node, "fill_paint", None), "node", None), N.FormPaint)]  # noqa: E731
-        return [{key: {c.node.key for c in paint.casters} for key, paint in at(h)} for h in figures]
+        every = [{id(m.node): (key, m.node) for key, m in zip(keys, h.get_family(), strict=True) if key} for h in figures]
+        lit = [[(key, n.fill_paint.node) for key, n in of.values() if isinstance(getattr(getattr(n, "fill_paint", None), "node", None), N.FormPaint)] for of in every]
+        return [{key: {of[id(c.node)][0] for c in paint.casters} for key, paint in them} for of, them in zip(every, lit)]
 
     return as_written(look, *figures)
 
@@ -211,8 +214,10 @@ def test_each_part_of_a_figure_takes_the_lamp_from_those_behind_it() -> None:
     assert _shaded(_holding()) == [dict.fromkeys(all_, set())]
     said = _holding(shadow=.9, casts=[])
     assert _shaded(said) == [dict.fromkeys(all_, set())]
-    said.set_light(P.Lamp((3, 3)), shadow=.9, casts=said["hand"])
-    assert _shaded(said) == [{k: {"palm"} - {k} for k in all_}]
+    said.set_light(P.Lamp((3, 3)), shadow=.9, casts=[said["arm"], *said["body"]])
+    assert _shaded(said) == [{k: {"sleeve"} - {k} for k in ("coat", "button", "head", "sleeve")} | {"palm": set()}]
+    with pytest.raises(ValueError, match="has no shapes"):
+        said.set_light(P.Lamp((3, 3)), shadow=.9, casts=said["hand"])  # a place
 
 
 def test_what_throws_a_shadow_bends_with_the_limb_and_lies_on_what_it_is_moved_before() -> None:

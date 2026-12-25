@@ -411,7 +411,7 @@ struct EvaluatedNode {
   /// this box carried through `world` (world_bounds), and a read in a frame carries it
   /// through the frame's product.
   Bounds local_bounds;
-  /// Of a node that uses a gradient in its box (package.fbs PaintUnit::Box): that box, x and y of its lowest corner and
+  /// Of a node that uses a gradient in its box (package.fbs PaintUnit::Box), or a form that others shade: that box, x and y of its lowest corner and
   /// then of its highest; empty (lowest above highest) where it has no point. Zeros on any other node.
   std::array<double, 4> paint_box{};
   /// Of a node that uses a gradient; null on any other.

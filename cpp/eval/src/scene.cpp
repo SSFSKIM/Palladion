@@ -2946,9 +2946,32 @@ std::vector<EvaluatedPaint::Stop> stops_now(std::span<const std::uint32_t> nodes
 
 EvaluatedPaint gradient_of(const NodePrep::PaintPrep& use, const EvaluatedNode& user, const StepScene& scene);
 
-/// What `c` takes the lamps from `user` with as it stands (package.fbs FormCaster), or nothing.
+std::array<double, 2> moved(const std::array<double, 6>& m, const std::array<double, 2>& p) { return {m[0] * p[0] + m[2] * p[1] + m[4], m[1] * p[0] + m[3] * p[1] + m[5]}; }
+
+/// How much longer a map makes what it lengthens the most.
+double stretch(const std::array<double, 6>& m) {
+  const double all = m[0] * m[0] + m[1] * m[1] + m[2] * m[2] + m[3] * m[3], det = m[0] * m[3] - m[1] * m[2];
+  return std::sqrt((all + std::sqrt(std::max(all * all - 4 * det * det, 0.))) / 2);
+}
+
+/// Whether the shadow of what shades a form may reach into the `box` of what is painted with it, before its form lifts it: across the
+/// drawing it goes no farther from a capsule than its reach (package.fbs FormPaint), and is read as far off as a stroke decides.
+bool comes_near(const NodePrep::PaintPrep& use, const EvaluatedPaint::FormCaster& c, const std::array<double, 4>& box) {
+  const EvaluatedPaint::Form& f = use.lit;
+  if (!(f.shadow_reach > 0)) return true;
+  const double across = stretch(use.place), own = across * stretch(c.place), far = (f.shadow_reach + f.shadow_softness) * across + f.stroke_reach * f.stroke_share;
+  const std::vector<double>& marks = c.marks->points;
+  return std::ranges::any_of(*c.pieces, [&](const EvaluatedPaint::FormPiece& q) {
+    if (q.shape != S::FormShape::Capsule || !q.there(marks)) return false;
+    const double *a = marks.data() + 4 * std::size_t(q.from), *b = marks.data() + 4 * std::size_t(q.to), more = far + std::max(a[3], b[3]) * own;
+    const auto from = moved(use.place, moved(c.place, {a[0], a[1]})), to = moved(use.place, moved(c.place, {b[0], b[1]}));
+    return std::max(from[0], to[0]) + more >= box[0] && std::min(from[0], to[0]) - more <= box[2] && std::max(from[1], to[1]) + more >= box[1] && std::min(from[1], to[1]) - more <= box[3];
+  });
+}
+
+/// What `c` takes the lamps from `user` with as it stands (package.fbs FormCaster), or nothing: `drawn` is that node as the frame has it.
 std::optional<EvaluatedPaint::FormCaster> caster_of(const SceneEvaluator::Impl& e, const NodePrep::PaintPrep& use, const NodePrep::PaintPrep::CasterPrep& c, std::uint32_t user,
-                                                    const StepScene& scene, const StepScene& frame) {
+                                                    const EvaluatedNode& drawn, const StepScene& scene, const StepScene& frame) {
   EvaluatedPaint::FormCaster out;
   // One that lies beside another shows as it stands in the frame, as a picture's source does.
   const auto shows = alone_of(e, c.node, user, c.common, c.placed, c.placed ? frame : scene);
@@ -2989,7 +3012,7 @@ std::optional<EvaluatedPaint::FormCaster> caster_of(const SceneEvaluator::Impl& 
       for (std::size_t k = 0; k < 4; ++k)
         if (!std::isfinite(marks[4 * std::size_t(at) + k])) return std::nullopt;
   }
-  if (!any) return std::nullopt;
+  if (!any || !comes_near(use, out, drawn.paint_box)) return std::nullopt;
   if (c.lies) {
     const EvaluatedNode& at = scene.node(use.ground->form);
     if (!at.geometry.path) return std::nullopt;
@@ -2998,9 +3021,8 @@ std::optional<EvaluatedPaint::FormCaster> caster_of(const SceneEvaluator::Impl& 
     if (net && !corners) return std::nullopt;
     auto lifted = std::make_shared<EvaluatedPath>(*out.marks);
     lift(*out.pieces, lifted->points, std::sqrt(area), [&](double x, double y) {
-      const auto by = [](const std::array<double, 6>& m, const std::array<double, 2>& p) { return std::array{m[0] * p[0] + m[2] * p[1] + m[4], m[1] * p[0] + m[3] * p[1] + m[5]}; };
-      const std::array<double, 2> here = by(out.place, {x, y});
-      return use.ground->height(at.geometry.path->points, here, net ? at_rest(*net, corners->points, by(use.place, here)) : std::optional(here));
+      const std::array<double, 2> here = moved(out.place, {x, y});
+      return use.ground->height(at.geometry.path->points, here, net ? at_rest(*net, corners->points, moved(use.place, here)) : std::optional(here));
     });
     out.marks = std::move(lifted);
   }
@@ -3068,7 +3090,7 @@ EvaluatedPaint lit_form(const SceneEvaluator::Impl& e, const NodePrep::PaintPrep
   }
   if (std::any_of(f.lights.begin(), f.lights.end(), [](const auto& l) { return l.shadowed > 0; }))
     for (const auto& c : use.casters)
-      if (auto now = caster_of(e, use, c, user, scene, frame)) f.casters.push_back(std::move(*now));
+      if (auto now = caster_of(e, use, c, user, drawn, scene, frame)) f.casters.push_back(std::move(*now));
   if (f.casters.empty()) {
     for (EvaluatedPaint::FormLight& l : f.lights) l.shadowed = 0;
     f.shadow_reach = f.shadow_softness = f.shadow_lift = 0;

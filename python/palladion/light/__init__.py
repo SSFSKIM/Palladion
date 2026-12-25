@@ -30,6 +30,7 @@ from palladion.mobject.handle import Mobject
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold, is_expr
 from palladion.paint import node as _paint
+from palladion.rig.points import Place
 from palladion.rig.sheet import Lying, at_rest, bring, lying, ride
 
 from . import form as F
@@ -323,7 +324,7 @@ def _objects(h, shapes: list, casts) -> tuple[dict, list[Lit]]:
         named = [casts] if isinstance(casts, Mobject) else list(casts)
         out = {n: (k, False) for n, (k, _) in out.items()}
         for k, member in enumerate(named):
-            every = _shapes(member) if isinstance(member, Mobject) else []
+            every = _shapes(member) if isinstance(member, Mobject) and not isinstance(member, Place) else []  # a joint is only a place
             if not every:
                 raise ValueError(f"casts= names what throws a shadow, and {member!r} has no shapes")
             out.update({id(m.node): (-k - 1, True) for m in every if id(m.node) in out})
@@ -500,12 +501,19 @@ class Body:
         return out
 
     @functools.cached_property
+    def throws(self) -> bool:
+        """Whether it throws a shadow as one: not where others were named and it wasn't, nor what is drawn on a head besides that."""
+        return bool(self.outlines) and not self.beside and any(named is not False for _, named in self.objects)
+
+    @functools.cached_property
     def limb(self) -> list:
-        """The same of all of it, which is one thing and lies on whatever it is moved before. It has none that wasn't named where
-        others were, nor what is drawn on a head besides that."""
-        if not self.outlines or self.beside or all(named is False for _, named in self.objects):
+        """The same of all of it, which is one thing and lies on whatever it is moved before."""
+        if not self.throws:
             return []
-        return [[(a, b, 0.0, r) for a, b, r in way] for way in F.limbs(self.grid, self.inside)]
+        p = np.vstack([line for lines, _ in self.outlines for line in lines])
+        own = F.Grid((*p.min(0), *p.max(0)), 64, 3)
+        inside = functools.reduce(np.logical_or, (own.inside(*outline) for outline in self.outlines))
+        return [[(a, b, 0.0, r) for a, b, r in way] for way in F.limbs(own, inside)]
 
     @functools.cached_property
     def sizes(self) -> list[float]:
@@ -871,19 +879,24 @@ def _cast(core, nodes: list) -> None:
     for node in nodes:
         if node.lit.said.shades() and node.lit.body.filled[node.lit.k]:
             drawings.setdefault(id(node.lit.figure), []).append((node, node.lit))
-    painted = _painted(core.root) if drawings else {}
+    painted, same, made = _painted(core.root) if drawings else {}, {}, {}
+
+    def of_one(body: Body) -> Body:
+        """The first there was of the bodies that are the same shapes: what stands before several drawings is had once."""
+        return body if body.thing is None else same.setdefault((body.thing, body.throws, tuple((id(p.node), p.place) for p in body.placed)), body)
+
     for parts in drawings.values():
         lit = {id(node) for node, _ in parts}
         every = [*parts, *(o for o in parts[0][1].others if id(o[0]) in painted and id(o[0]) not in lit)]
         every.sort(key=lambda p: painted[id(p[0])])
         stands: dict = {}  # for what throws as one, the largest shape there is of it
         for node, on in every:
-            if on.body.thing is not None and on.body.sizes[on.k] > stands.get(on.body, (-1, None))[0]:
-                stands[on.body] = on.body.sizes[on.k], node
+            if (body := of_one(on.body)).thing is not None and body.sizes[on.k] > stands.get(body, (-1, None))[0]:
+                stands[body] = body.sizes[on.k], node
         least = F.NONE * max((_thickest(body.limb) * body.scale for body in stands), default=0)
         thrown = []  # by what has been met so far, from the front: of which object, how to have it cast on another, and how thick it is
         for node, on in reversed(every):
-            body, k, inner = on.body, on.k, _paint._inverse(on.now(node))
+            body, k, inner = of_one(on.body), on.k, _paint._inverse(on.now(node))
             of, size = body.thing or (id(body), body.objects[k][0]), abs(inner[0] * inner[3] - inner[1] * inner[2]) ** .5
             if id(node) in lit and (others := [t for t in thrown if t[0] != of]):
                 paint, reach = node.fill_paint.node, SHADOW_REACH * max(thick for *_, thick in others) / body.scale * size
@@ -894,7 +907,7 @@ def _cast(core, nodes: list) -> None:
                     paint.ground = ground
             ways = body.limbs[k] if body.thing is None else body.limb if stands[body][1] is node else []
             if (thick := _thickest(ways) * body.scale) > (0 if body.thing is None else least):
-                thrown.append((of, functools.partial(_caster, core, node, on, ways, {}), thick))
+                thrown.append((of, functools.partial(_caster, core, node, on, ways, made.setdefault((id(body), id(node)), {})), thick))
 
 
 def _caster(core, node, on: Lit, ways: list, made: dict, lies: bool) -> FormCaster:
