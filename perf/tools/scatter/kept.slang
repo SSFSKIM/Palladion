@@ -28,11 +28,11 @@ void csRows(uint3 id : SV_DispatchThreadID) {  // P.n walks from the place's spo
         uint3 w = uint3(min(e.w, 16) * P.a.x + next(q)); uint at = (r * N + j - first) * 3; InterlockedAdd(acc[at], w.x); InterlockedAdd(acc[at + 1], w.y); InterlockedAdd(acc[at + 2], w.z);
     }
 }
-// Light that comes out at a corner of the mesh, from nearer than about a.z and from further: P.n walks.
+// Light that comes out at a corner of the mesh, from about it (nearer than about a.z, on its own side) and from further or from behind: P.n walks.
 [shader("compute")][numthreads(64, 1, 1)]
 void csFine(uint3 id : SV_DispatchThreadID) {
     uint i = id.x; if (i >= uint(P.a.w)) return; uint t = uint(P.b.w); Obj o = objs[t]; Rng q = start(i, 11, P.seed); float3 al = albedo(places[i].colour, o.mfp.w); uint S = uint(P.b.z); float3 A = 0, B = 0;
-    for (uint k = 0; k < P.n; ++k) { uint4 sp = spotsAt[i * S + (k + P.pass) % S]; Spot y = spot(sp.x, asfloat(sp.yz)); Exit e = walk(t, o, y.p, y.g, y.n, al, q); if (!e.ok) continue; Spot x = spot(e.tri, e.bary); float3 d = x.rest - places[i].rest; float f = 1 - exp(-dot(d, d) / (P.a.z * P.a.z)); float3 w = min(e.w, 16); A += w * (1 - f); B += w * f; }
+    for (uint k = 0; k < P.n; ++k) { uint4 sp = spotsAt[i * S + (k + P.pass) % S]; Spot y = spot(sp.x, asfloat(sp.yz)); Exit e = walk(t, o, y.p, y.g, y.n, al, q); if (!e.ok) continue; Spot x = spot(e.tri, e.bary); float3 d = x.rest - places[i].rest; float f = 1 - exp(-dot(d, d) / (P.a.z * P.a.z)) * smoothstep(-.5, .5, dot(x.g, y.g)); float3 w = min(e.w, 16); A += w * (1 - f); B += w * f; }
     uint3 u = uint3(A * P.a.x + next(q)), v = uint3(B * P.a.x + next(q)); for (uint c = 0; c < 3; ++c) { acc[i * 6 + c] += u[c]; acc[i * 6 + 3 + c] += v[c]; }
 }
 #else
