@@ -25,6 +25,8 @@ Four pieces that are being built answer a part each, and each differently: a cut
 
 **What fills a vessel** is a body whose skin is the vessel's hollow, and its level a cutter that stands in the scene while the vessel tilts.
 
+**How the march stays exact at the skin** (`C12-densities`, 2026-12-25, advisory): the walk runs over a grid of how deep a place lies, a cell or two past the skin, and keeps what has gathered at ten places on the way, as for clouds. The skin itself is its own triangles in the pixel, at full size: a pixel reads what has gathered at the depth where it enters and where it leaves, or at the solid that it meets inside, and takes the difference. The edge is as sharp as the mesh, and a hollow is one more pair of depths. The light inside is the clouds' solver, fed by place.
+
 ## How deep a place lies in a body
 
 One author said every hollow twice, as a shape and as a distance. A leaf answers it: how far below a body's skin a place lies, below 0 outside, in the body's own space at rest. It serves formulas (rust from the rim inwards, wax that melts from outside), rows (which balls are inside), shaders, and `P3`'s liquids in vessels. The SDK's own solids answer by formula and a mesh by a tree on the processor. On the card a mesh's depth is a field made once at the build, since it is at rest.
@@ -42,6 +44,8 @@ table Inside {
   cloudy:ExprRef (id: 2);    // 1; absent: 1
   light:ExprRef (id: 3);     // 3: with a way, sent by each metre; opaque: as Emission
   shader:uint = 4294967295 (id: 4);
+  forward:double = 0 (id: 5);  // how far what is thrown on keeps its direction, the light page's g: 0 to all sides alike; a cloud or
+                             // milk .84. One for the body: it decides how far light gets in (`C12-densities`)
 }
 // ShaderPoint Matter       // static Matter at(Params p, InsidePoint at, uint seed): at.place in the body's own space at rest, at.width
                             // (what is asked for there, a pixel's or a step's; 0 for the exact line), at.seconds, at.depth below the
