@@ -580,10 +580,10 @@ TEST(Form, NoPixelStandsOutBetweenStrokesOfOneSide) {
         for (int j = -1; j <= 1; ++j)
           for (int i = -1; i <= 1; ++i)
             if (i || j) least = std::min(least, red(shot, x + i, y + j)), most = std::max(most, red(shot, x + i, y + j));
-        out += red(shot, x, y) < least - .06 || red(shot, x, y) > most + .06;
+        out += most - least < .04 && (red(shot, x, y) < least - .02 || red(shot, x, y) > most + .02);
       }
   }
-  EXPECT_LE(out, 4) << out;
+  EXPECT_EQ(out, 0);
 }
 
 // Soft borders are read so too: between two strokes on both sides of a crease the mean of their ways leads into it, and drew a line of its light.
