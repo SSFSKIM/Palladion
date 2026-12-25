@@ -1,0 +1,119 @@
+"""`P.Stage` (C7): a set beside the scene, which only views show."""
+
+import numpy as np
+import pytest
+
+import palladion as P
+from palladion.animation.tests.golden import Evaluated
+from palladion.ir import schema_fb as fb
+from palladion.ir.diagnostics import DiagnosticError
+
+from .test_inset import composition, views
+
+
+def spaces(comp):
+    """The nodes of the package that are Spaces, by index, with their backgrounds."""
+    out = {}
+    for i in range(comp.NodesLength()):
+        n = comp.Nodes(i)
+        if n.KindType() == fb.NodeKind.Group:
+            g = fb.Group()
+            g.Init(n.Kind().Bytes, n.Kind().Pos)
+            if (s := g.Space()) is not None:
+                out[i] = None if s.Background() is None else (s.Background().X(), s.Background().Y(), s.Background().Z())
+    return out
+
+
+def under(comp, i, top):
+    while i >= 0 and i != top:
+        i = comp.Nodes(i).Parent()
+    return i == top
+
+
+def of_kind(comp, kind):
+    return [i for i in range(comp.NodesLength()) if comp.Nodes(i).KindType() == kind]
+
+
+def test_a_set_in_3d_beside_a_flat_scene(pld_ir):
+    s = P.Scene(fps=60)
+    ball = P.Sphere(radius=.6)
+    cell = P.Stage(ball, background="#204060")
+    s.add(P.Circle(), inside := P.View(cell, width=5).to_corner(P.UR), P.Dot(inside.project(ball)))
+    s.play(s.camera.frame.animate.scale(.5), ball.animate.shift(P.OUT), cell.camera.animate.orbit(30 * P.DEGREES))
+    comp = composition(s)
+    (room, behind), = spaces(comp).items()
+    (_, v), = views(comp)
+    assert np.allclose(behind, (0x20 / 255, 0x40 / 255, 0x60 / 255)) and comp.Nodes(room).Parent() == 0
+    assert [v.Sees().Only(i) for i in range(v.Sees().OnlyLength())] == [room]
+    camera, = of_kind(comp, fb.NodeKind.Camera)
+    lamps = of_kind(comp, fb.NodeKind.Light)
+    assert v.Camera() == camera and lamps  # the ones that a scene has which names none
+    assert all(under(comp, i, room) for i in (camera, *lamps, *of_kind(comp, fb.NodeKind.Surface)))
+    assert comp.ViewGroup() != 0xFFFFFFFF and not under(comp, room, comp.ViewGroup())  # the scene's 2D camera is nothing to it
+    Evaluated(pld_ir.exe, s, pld_ir.tmp)
+
+
+def test_each_has_its_own_light(pld_ir):
+    s = P.Scene(fps=60)
+    lit, plain = P.Stage(P.Box(1, 1, 1), P.PointLight((2, 2, 2)) if hasattr(P, "PointLight") else P.Sun()), P.Stage(P.Box(1, 1, 1))
+    s.add(P.Box(1, 1, 1), P.View(lit, width=4).to_edge(P.LEFT), P.View(plain, width=4).to_edge(P.RIGHT))
+    s.wait(1)
+    comp = composition(s)
+    rooms = list(spaces(comp))
+    assert len(rooms) == 2
+    lamps = of_kind(comp, fb.NodeKind.Light)
+    counts = [sum(under(comp, i, r) for i in lamps) for r in rooms]
+    assert min(counts) == 1 and max(counts) > 1 and len(lamps) == sum(counts) + max(counts)  # and the scene's
+    assert comp.Camera() != 0xFFFFFFFF and not any(under(comp, comp.Camera(), r) for r in rooms)
+    Evaluated(pld_ir.exe, s, pld_ir.tmp)
+
+
+def test_a_window_on_a_flat_one(pld_ir):
+    s = P.Scene(fps=60)
+    thing, window = P.Dot((1, 0, 0)), P.Rectangle(width=4, height=2)
+    flat = P.Stage(thing, window)
+    part = P.View(window, width=6).move_to((3, 0, 0))
+    mark = P.Dot(part.project(thing))
+    mark.node.key = "mark"
+    s.add(part, mark)
+    s.play(window.animate(rate_func=P.linear).shift(P.RIGHT))
+    s.play(P.ReplacementTransform(thing, other := P.Square(.2).move_to((1, 1, 0))))
+    flat.add(P.Circle(.2))
+    comp = composition(s)
+    (room, _), = spaces(comp).items()
+    (_, v), = views(comp)
+    assert v.Camera() == 0xFFFFFFFF and comp.Nodes(v.Frame()).Parent() == comp.Nodes(room).Parent()
+    assert v.Sees().ButLength() == 1 and under(comp, v.Sees().But(0), room)  # the window
+    film = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+
+    def at(t):
+        points = film.points("mark", round(t * 60))
+        return (points.min(0) + points.max(0))[:2] / 2
+
+    assert np.allclose(at(0), (4.5, 0), atol=1e-4) and np.allclose(at(1), (3, 0), atol=1e-4)
+
+
+def test_a_view_on_a_stage_and_one_that_nothing_shows(pld_ir):
+    s = P.Scene(fps=60)
+    inner = P.Stage(P.Square())
+    outer = P.Stage(P.View(inner, width=3), P.Circle())
+    unseen = P.Stage(lone := P.Dot())
+    s.add(P.View(outer, width=6))
+    s.play(lone.animate.shift(P.UP))
+    comp = composition(s)
+    assert len(spaces(comp)) == 3 and len(views(comp)) == 2
+    Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    assert unseen.camera is unseen.camera
+
+
+def test_what_a_stage_is_refused_for():
+    with pytest.raises(ValueError, match="on no other"):
+        P.Stage(P.Stage(P.Dot()))
+    with pytest.raises(NotImplementedError, match="through a window"):
+        P.Stage(P.Dot()).camera.frame.move_to((1, 0, 0))
+    s = P.Scene()
+    thing, other = P.Dot(), P.Square()
+    s.add(other, P.View(P.Stage(thing), exclude=other, width=3))
+    s.wait(1)
+    with pytest.raises(DiagnosticError, match="is not on it"):
+        s.to_wire()
