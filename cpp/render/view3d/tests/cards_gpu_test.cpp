@@ -338,7 +338,7 @@ TEST(CardsGpu, ACardThatPassesALampLeavesItsLightWhite) {
     std::vector<std::uint8_t> two, many;
     const Ask ask{.width = kWidth, .height = kHeight, .steps = 2, .two_views = true, .transform = "AgX film", .cards = Ask::Cards::Pictures};
     Ask plain = ask;
-    plain.steps = kMany, plain.two_views = false;
+    plain.steps = kMany, plain.two_views = false, plain.cards = Ask::Cards::Paths;  // steps of a card that goes have no picture of it
     ASSERT_NO_FATAL_FAILURE(draw(frame(2, way, colour, glass), ask, two));
     EXPECT_TRUE(draw.ran.contains("shutter.lookup") || draw.ran.contains("shutter.lookup.opaque"));
     ASSERT_NO_FATAL_FAILURE(draw(frame(kMany, way, colour, glass), plain, many));
