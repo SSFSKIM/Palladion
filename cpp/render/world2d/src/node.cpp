@@ -130,7 +130,7 @@ Implementation over_member() {
   Implementation i;
   i.kind = kOver2d, i.id = i.group = "world2d.over";
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
-  i.forms = {regions::kPicture, "", {{regions::kPackagePicture}, {regions::kOverlayTiled}}};
+  i.forms = {regions::kPicture, "", {{regions::kWorldPicture}, {regions::kOverlayTiled}}};
   const auto module = shaders::over2d();
   i.exec.modules = {module};
   i.exec.pipelines = {gpu::ComputePipelineDesc{module, "over", "world2d.over"}};
@@ -294,7 +294,7 @@ void register_world2d(Registry& r, const Options& options) {
   Implementation i;
   i.kind = kWorld2d, i.id = i.group = kGroup;
   i.classes = {gpu::DeviceClass::VulkanCore};
-  i.forms = {regions::kPackagePicture, "", {{coverage2d::kLayerForm}, {kCopyForm}, {coverage2d::kLayersForm}}};
+  i.forms = {regions::kWorldPicture, "", {{coverage2d::kLayerForm}, {kCopyForm}, {coverage2d::kLayersForm}}};
   const auto module = shaders::world2d();
   i.exec.modules = {module};
   for (const char* e : {"find", "lay", "layTurned", "layBlurred", "layBlurredTurned", "laySmeared", "laySmearedTurned", "laySmearedBlurred", "laySmearedBlurredTurned"})

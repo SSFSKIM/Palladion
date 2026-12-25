@@ -5,7 +5,7 @@
 //                   blurs it. Shared: nothing of a frame is in its name.
 //   engine.lens2d.drawn  the same of a picture of engine.layers2d. Its frame's alone.
 //   engine.world2d  (the layers' hash, the background, the frame's size)  <- kept parts, copies, pictures drawn for the
-//                   frame; the picture in light, opaque, not cut at white: kPackagePicture, halves.
+//                   frame; the picture in light, opaque, not cut at white: kWorldPicture, halves.
 //   engine.over2d   <- that picture, the overlay; the picture with the overlay on it, as engine.composite lays one.
 //
 // The frame's data is regions::Producers::world (frame_world). Vulkan alone, as the kept pictures' own node.

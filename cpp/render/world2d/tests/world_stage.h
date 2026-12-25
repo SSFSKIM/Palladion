@@ -62,7 +62,7 @@ inline void register_capture(graph::Registry& r) {
   Implementation i;
   i.kind = output_kind_id(OutputKind::Rgba8), i.id = "check.world2d.capture";
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
-  i.forms = {"check.world2d.picture", "", {{regions::kPicture, regions::kPackagePicture}}};
+  i.forms = {"check.world2d.picture", "", {regions::picture_forms()}};
   i.exec.plan = [](std::span<const NodeShape> s, const PlanContext&) {
     Fragment f;
     PassTemplate p;
