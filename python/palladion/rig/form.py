@@ -204,7 +204,7 @@ class Alike:
         for n, p in zip(self.names, points):
             if p.shape != points[0].shape:
                 raise ValueError(f"the way {n!r} has {len(p)} points and {self.names[0]!r} has {len(points[0])}: drawings that are alike have the same curves")
-        whole = [p if form is None else form.lifted(p) for p in points]
+        whole = points if form is None else np.split(form.lifted(np.concatenate(points)), len(points))
         #: One matrix a way, the points at rest and how far each other way is from them.
         self.columns = [whole[0], *(w - whole[0] for w in whole[1:])]
 

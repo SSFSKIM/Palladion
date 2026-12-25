@@ -31,7 +31,7 @@ HAIR = .3
 #: Its colours beside those of the hair, red, green and blue: dark, and a little colder.
 DARK = np.array([.48, .43, .52])
 #: How many squares it is found on along its longer side, and how many pixels its colours have there where the hair is a picture.
-FINE, COLOURS = 192, 48
+FINE, COLOURS = 168, 44
 
 
 class Lining:
@@ -87,7 +87,7 @@ def lining(parts: Sequence, skull: Sequence, half: float, head: Callable[[np.nda
         return None
     points = np.concatenate([p for _, p in drawn])
     points = points[head(points)] if head(points).any() else points
-    low, high = points.min(0) - 2 * PAST * half, points.max(0) + 2 * PAST * half
+    low, high = points.min(0) - 1.3 * PAST * half, points.max(0) + 1.3 * PAST * half  # nothing of it is farther out than PAST
     pixel = float((high - low).max()) / FINE
     size = tuple(np.ceil((high - low)[::-1] / pixel).astype(int).tolist())
     box = (*low, low[0] + size[1] * pixel, low[1] + size[0] * pixel)
@@ -117,8 +117,9 @@ def lining(parts: Sequence, skull: Sequence, half: float, head: Callable[[np.nda
     seen = ~_closed(~_closed(seen, ROUND * half / pixel), ROUND * half / pixel)  # and its ends are round
     seen &= ndimage.distance_transform_edt(np.pad(locks | whole | between, 1, mode="edge"))[1:-1, 1:-1] * pixel > IN * half
     pieces, n = ndimage.label(seen)
-    big = [k for k in range(1, n + 1) if (pieces == k).sum() > (CRUMB * half / pixel) ** 2]
-    rings = [_round(max(_rings(pieces == k), key=_area)) * (pixel, -pixel) + (box[0], box[3]) for k in big]
+    large = np.bincount(pieces.ravel(), minlength=n + 1) > (CRUMB * half / pixel) ** 2
+    rings = [_round(max(_rings(pieces[at] == k), key=_area) + (at[1].start, at[0].start)) * (pixel, -pixel) + (box[0], box[3])
+             for k, at in enumerate(ndimage.find_objects(pieces), 1) if large[k]]
     if colour is None:
         return Lining(parts, [_shape(r) for r in rings], _tone(paths, hair))
     known = colour[..., 3] > .6
@@ -204,7 +205,7 @@ def _round(ring: np.ndarray) -> np.ndarray:
     """A way along squares without its stairs."""
     from scipy import ndimage
 
-    return _fewer(ndimage.gaussian_filter1d(ring, 2.0, axis=0, mode="wrap"), .1)
+    return _fewer(ndimage.gaussian_filter1d(ring, 2.0, axis=0, mode="wrap"), .15)
 
 
 def _shape(ring: np.ndarray) -> VMobject:
