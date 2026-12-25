@@ -54,7 +54,7 @@ table ShaderBody {
   shader:uint (id: 0);         // a Shader node of point AlongRay
   low:Vec3 (id: 1);            // the box in its own space outside which it is nothing; both absent: everywhere
   high:Vec3 (id: 2);
-  shown:bool = false (id: 3);  // its colours are shown and no light
+  shown:bool = false (id: 3);  // its colours are shown and no light. (2026-12-25: rather the node's own domain, with the share from lit to shown of root I4, as every other thing; settle it as this is built)
   shades:bool = false (id: 4); // `through` dims the lamps' light that passes it. Refused by name until step 2
   moments:ubyte = 1 (id: 5);   // how often it is asked within the shutter
   detail:float = 1 (id: 6);    // the share of the frame's size that it is drawn at
