@@ -475,7 +475,7 @@ ParamDecl param(const char* name, ParamType type, bool shape = false) {
 
 CloudAtlas cloud_atlas(const scene::Scene3& s) {
   constexpr U kWide = 4096, kMostSide = 16384, kMostAlong = 160;
-  constexpr double kMostCells = 3.5e6, kLongest = 480, kFinest = .3;  // of one form; and of a billow, below which there is nothing to see
+  constexpr double kMostCells = 3.5e6, kLongest = 480, kFinest = .25;  // of one form; and of a billow, below which there is nothing to see
   CloudAtlas out;
   for (const Density& d : s.densities) {
     if (d.kind != Density::Kind::Cloud) continue;
