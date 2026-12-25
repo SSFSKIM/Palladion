@@ -10,6 +10,7 @@ fluentui-emoji/assets_Couch_and_lamp_Color_couch_and_lamp_color.svg	Edges of a c
 suite/filters/feBlend/mode=screen.svg	A filter blends in linear light, and the renderer in encoded values.
 suite/filters/feBlend/with-subregion-on-input-1.svg	A filter blends in linear light, and the renderer in encoded values.
 suite/filters/feBlend/with-subregion-on-input-2.svg	A filter blends in linear light, and the renderer in encoded values.
+suite/filters/feColorMatrix/type=matrix-with-non-normalized-values.svg	A gradient's colours times 50 and more: each step of its own 8 bits shows, and resvg's steps lie elsewhere.
 suite/filters/feColorMatrix/type=saturate-with-a-large-coefficient.svg	A gradient through a matrix that makes every step hard, which takes more stops than it gets.
 suite/filters/feComposite/with-subregion-on-input-1.svg	A filter merges its layers in linear light, and the renderer in encoded values.
 suite/filters/feImage/preserveAspectRatio=none.svg	An image enlarged or reduced: read with a sharper spline than resvg's, and without its aliasing
