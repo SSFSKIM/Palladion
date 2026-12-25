@@ -2,6 +2,7 @@
 //! program wrote them, and what can't be said is refused by name.
 use kurbo::{Affine, Shape as _};
 use palladion_vector::svg::lower::{Draw, Ground, Group, Ink, Item, Lowered, Pixels, Soft};
+use palladion_vector::shape::FillRule;
 use palladion_vector::svg::{Color, Document, Fonts, import};
 
 fn read(body: &str) -> (Document, Lowered) {
@@ -221,10 +222,195 @@ fn a_colour_matrix_goes_into_the_colours() {
     assert_eq!(paints, [gray(54), gray(255)]);
 }
 
+const RED_DOT: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+
+/// The colour and alpha a picture of one pixel holds.
+fn pixel(p: &Pixels) -> Vec<u8> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(&p.data[..]));
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    let mut reader = decoder.read_info().unwrap();
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    let size = reader.next_frame(&mut pixels).unwrap().buffer_size();
+    pixels.truncate(size);
+    pixels
+}
+
+/// Illustrator's opacity mask: a picture turned to its negative, in a mask.
+#[test]
+fn a_colour_matrix_goes_into_an_image_in_a_mask() {
+    let negative = r#"<feColorMatrix color-interpolation-filters="sRGB" values="-1 0 0 0 1 0 -1 0 0 1 0 0 -1 0 1 0 0 0 1 0"/>"#;
+    let (doc, l) = read(&format!(
+        r##"<filter id="f">{negative}</filter>
+        <mask id="m"><g filter="url(#f)"><image width="50" height="50" href="data:image/png;base64,{RED_DOT}"/>
+        <rect x="60" width="9" height="9" fill="#336699"/></g></mask>
+        <g id="g" mask="url(#m)"><rect width="99" height="99"/></g>"##
+    ));
+    assert!(l.refused.is_empty() && l.altered.is_empty(), "{:?} {:?}", l.refused, l.altered);
+    let mask = group(&doc, &l, "g").mask.as_ref().unwrap();
+    let [image, shape] = draws(&mask.items)[..] else { panic!("{mask:?}") };
+    assert_eq!(pixel(pixels(image)), [0, 255, 255]);
+    assert_eq!(shape.paint, Ground::Color(Color { r: 204, g: 153, b: 102 }));
+}
+
+#[test]
+fn a_colour_matrix_that_makes_an_alpha_goes_where_nothing_mixes() {
+    let of = |matrix: &str, body: &str| {
+        let f = format!(r#"<filter id="f" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB"><feColorMatrix {matrix}/></filter>"#);
+        let (doc, l) = read(&format!(r#"{f}<g id="g" filter="url(#f)">{body}</g>"#));
+        let refused = l.refused.iter().map(|r| r.what.clone()).collect::<Vec<_>>();
+        (item(&doc, &l.items, "g").cloned(), refused)
+    };
+    let all = |item: Option<Item>| {
+        let Some(Item::Group(g)) = item else { panic!("{item:?}") };
+        draws(&g.items).into_iter().cloned().collect::<Vec<_>>()
+    };
+    let color = |r, g, b| Ground::Color(Color { r, g, b });
+    let light = r#"type="luminanceToAlpha""#;
+    // Apart: each has its own, and what is half clear its colour's.
+    let (made, refused) = of(light, r##"<rect width="9" height="9" fill="#fff" opacity=".5"/><rect x="20" width="9" height="9" fill="#0f0"/>"##);
+    let made = all(made);
+    assert!(refused.is_empty() && made.len() == 2);
+    assert!((made[0].opacity - 1.0).abs() < 1e-3 && (made[1].opacity - 0.7154).abs() < 1e-3, "{made:?}");
+    assert_eq!((&made[0].paint, &made[1].paint), (&color(0, 0, 0), &color(0, 0, 0)));
+    // One over another, all opaque: the top one's, by a mask of greys.
+    let (made, refused) = of(light, r##"<rect width="9" height="9" fill="#fff"/><rect width="5" height="9" fill="#0f0"/>"##);
+    let Some(Item::Group(g)) = &made else { panic!("{made:?} {refused:?}") };
+    let [Item::Group(g)] = &g.items[..] else { panic!("{g:?}") };
+    let mask = g.mask.as_ref().unwrap();
+    let greys: Vec<_> = draws(&mask.items).iter().map(|d| d.paint.clone()).collect();
+    assert_eq!((greys, mask.alpha), (vec![color(255, 255, 255), color(182, 182, 182)], false));
+    assert_eq!(draws(&g.items).iter().map(|d| d.paint.clone()).collect::<Vec<_>>(), [color(0, 0, 0)]);
+    // One over another, half clear: a pixel's lightness is no layer's.
+    let (made, refused) = of(light, r##"<rect width="9" height="9" fill="#fff" opacity=".5"/><rect width="5" height="9" fill="#0f0"/>"##);
+    assert!(made.is_none() && refused == ["feColorMatrix"]);
+    // A colour that takes from the alpha, and one that is there where nothing was.
+    let (made, _) = of(r#"values="1 0 0 1 0 0 1 0 0 0 0 0 1 0 0 0 0 0 1 0""#, r##"<rect width="9" height="9" fill="#003300" opacity=".5"/>"##);
+    assert_eq!((all(made.clone())[0].paint.clone(), all(made)[0].opacity), (color(128, 51, 0), 0.5));
+    let (made, _) = of(r#"values="1 0 0 0 0 0 1 0 0 0 0 0 1 0 1 0 0 0 0 1""#, r##"<rect width="9" height="9" fill="#f00"/>"##);
+    assert_eq!(all(made).iter().map(|d| d.paint.clone()).collect::<Vec<_>>(), [color(0, 0, 255), color(255, 0, 255)]);
+    // An image has its pixels' own.
+    let (made, _) = of(light, &format!(r#"<image width="9" height="9" opacity=".5" href="data:image/png;base64,{RED_DOT}"/>"#));
+    assert_eq!((pixel(pixels(&all(made.clone())[0])), all(made)[0].opacity), (vec![0, 0, 0, 54], 1.0));
+}
+
+/// An alpha that comes of the colours reads them, in the picture before it too.
+#[test]
+fn an_alpha_made_of_a_colour_has_that_colour_drawn() {
+    let red = r#"<feColorMatrix values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0"/>"#;
+    let of = |before: &str| {
+        let (doc, l) = read(&format!(
+            r#"<filter id="f" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">{before}{red}</filter>
+            <g id="g" filter="url(#f)"><rect width="9" height="9"/></g>"#
+        ));
+        assert!(l.refused.is_empty(), "{:?}", l.refused);
+        draws(&group(&doc, &l, "g").items).into_iter().cloned().collect::<Vec<_>>()
+    };
+    let [shape] = &of(r#"<feComponentTransfer><feFuncR type="linear" slope="0" intercept="1"/></feComponentTransfer>"#)[..] else { panic!() };
+    assert_eq!((&shape.paint, shape.opacity), (&Ground::Color(Color { r: 0, g: 0, b: 0 }), 1.0));
+    let [noise] = &of(r#"<feTurbulence type="fractalNoise" baseFrequency="0.2"/>"#)[..] else { panic!() };
+    let alphas: std::collections::BTreeSet<u8> = pixel(pixels(noise)).chunks(4).map(|p| p[3]).collect();
+    assert!(alphas.len() > 9, "{alphas:?}");
+}
+
+/// Where a ramp has run out to nothing, a filter finds nothing, whatever colour its last stop names.
+#[test]
+fn a_clear_end_of_a_ramp_stays_clear_under_a_colour_matrix() {
+    let of = |ends: &str, stops: &[(f64, &str, f64)], opacity: f64| {
+        let stops: String = stops.iter().map(|(at, c, o)| format!(r#"<stop offset="{at}" stop-color="{c}" stop-opacity="{o}"/>"#)).collect();
+        let (doc, l) = read(&format!(
+            r##"<radialGradient id="r" gradientUnits="userSpaceOnUse" cx="50" cy="50" r="20" {ends}>{stops}</radialGradient>
+            <filter id="f" x="0" y="0" width="1" height="1"><feColorMatrix type="luminanceToAlpha"/></filter>
+            <g id="g" filter="url(#f)"><g opacity="{opacity}"><rect width="99" height="99" fill="url(#r)"/></g></g>"##
+        ));
+        assert!(l.refused.is_empty(), "{:?}", l.refused);
+        let all: Vec<_> = item(&doc, &l.items, "g").into_iter().flat_map(|g| draws(std::slice::from_ref(g))).collect();
+        all.first().map(|d| match &d.paint {
+            Ground::Gradient(g) => g.stops.iter().map(|s| (s.offset, (s.opacity * 100.0).round() / 100.0)).collect::<Vec<_>>(),
+            p => panic!("{p:?}"),
+        })
+    };
+    let ends = |stops: Option<Vec<(f64, f64)>>| {
+        let stops = stops.unwrap();
+        (stops[0], stops[stops.len() - 2], stops[stops.len() - 1])
+    };
+    let fade = [(0.0, "#fff", 1.0), (1.0, "#fff", 0.0)];
+    // White to its very edge, and clear round it.
+    assert_eq!(ends(of("", &fade, 1.0)), ((0.0, 1.0), (1.0, 1.0), (1.0, 0.0)));
+    // In rings nothing lies beyond the edge.
+    assert_eq!(ends(of(r#"spreadMethod="reflect""#, &fade, 1.0)).2, (1.0, 1.0));
+    // Clear before it begins and between two clear stops, one of another colour.
+    let hole = [(0.2, "#fff", 0.0), (0.4, "#fff", 1.0), (0.6, "#fff", 0.0), (0.8, "#0f0", 0.0), (1.0, "#fff", 1.0)];
+    let at = |stops: &[(f64, f64)], from: f64, to: f64| stops.iter().filter(|s| (from..=to).contains(&s.0)).copied().collect::<Vec<_>>();
+    let stops = of("", &hole, 1.0).unwrap();
+    assert_eq!(at(&stops, 0.0, 0.2), [(0.2, 0.0), (0.2, 1.0)]);
+    assert_eq!(at(&stops, 0.6, 0.8), [(0.6, 1.0), (0.6, 0.0), (0.8, 0.0), (0.8, 0.72)]);
+    // Clear as a whole.
+    assert_eq!(of("", &[(0.0, "#fff", 1.0), (1.0, "#000", 1.0)], 0.0), None);
+}
+
+#[test]
+fn a_pattern_is_one_draw_for_each_of_its_shapes() {
+    let (doc, l) = read(
+        r##"<pattern id="p" x="1" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(30)">
+        <rect width="5" height="5" fill="#ff0000"/><path d="M-1 -1L6 6" stroke="#00ff00"/></pattern>
+        <pattern id="q" width=".25" height="1"><rect width="2" height="20" fill="url(#g)"/></pattern>
+        <linearGradient id="g"><stop stop-color="#ff0000"/><stop offset="1"/></linearGradient>
+        <circle id="a" cx="20" cy="20" r="10" fill="url(#p)" fill-opacity=".5"/>
+        <rect id="b" width="16" height="16" fill="url(#q)"/>
+        <path id="c" d="M0 9H20" fill="none" stroke="url(#p)" stroke-width="4"/>"##,
+    );
+    assert!(l.refused.is_empty() && l.altered.is_empty(), "{}", l.listing(&doc));
+    let within = |id: &str| match &group(&doc, &l, id).items[..] {
+        [Item::Group(g)] => g,
+        i => panic!("{id} holds {i:?}"),
+    };
+    let a = within("a");
+    assert!(a.opacity == 0.5 && a.clip.as_ref().is_some_and(|c| (c.path.area().abs() - 314.16).abs() < 0.1));
+    let tiles = draws(&a.items);
+    assert_eq!(tiles.len(), 2);
+    // Tiles side by side are one area: nothing is left between them, and nothing lies twice.
+    let ground = &tiles[0].outline;
+    assert!(matches!(tiles[0].ink, Ink::Fill(FillRule::NonZero)));
+    let at = (Affine::rotate(30f64.to_radians()).inverse() * kurbo::Point::new(20.0, 20.0)) + kurbo::Vec2::new(0.013, 0.017);
+    for k in 0..40 {
+        assert_eq!(ground.winding(at + kurbo::Vec2::new(k as f64 * 0.25 - 5.0, 0.3)).abs(), 1, "{k}");
+    }
+    assert!((ground.area().abs() / 25.0).fract() < 1e-6);
+    // What is no plain colour is there for each tile.
+    assert_eq!(draws(&within("b").items).len(), 4);
+    assert!(within("c").clip.is_some());
+}
+
+#[test]
+fn a_tile_is_a_picture_of_its_own() {
+    let (doc, l) = read(
+        r##"<clipPath id="k"><rect width="10" height="10"/></clipPath>
+        <pattern id="p" width="10" height="10" patternUnits="userSpaceOnUse"><rect width="6" height="6" style="mix-blend-mode:multiply"/></pattern>
+        <pattern id="q" width="10" height="10" patternUnits="userSpaceOnUse"><g transform="translate(-5 -5)" clip-path="url(#k)"><rect width="20" height="20"/></g></pattern>
+        <rect id="a" width="30" height="30" fill="url(#p)"/><rect id="b" width="30" height="30" fill="url(#q)"/>"##,
+    );
+    let within = |id: &str| match &group(&doc, &l, id).items[..] {
+        [Item::Group(g)] => g,
+        i => panic!("{id} holds {i:?}"),
+    };
+    assert!(within("a").isolate && !within("b").isolate);
+    // The clip shows a quarter of each tile, not the tile.
+    let clips = |items: &[Item]| {
+        fn first(items: &[Item]) -> Option<kurbo::Rect> {
+            items.iter().find_map(|i| match i {
+                Item::Group(g) => g.clip.as_ref().map(|c| g.place.transform_rect_bbox(c.path.bounding_box())).filter(|r| r.x0 < 0.0).or_else(|| first(&g.items)),
+                _ => None,
+            })
+        }
+        first(items)
+    };
+    assert!(clips(&within("b").items).is_some(), "{:?}", within("b").items);
+}
+
 #[test]
 fn what_cannot_be_said_is_refused_with_its_element() {
     let (doc, l) = read(
-        r##"<pattern id="p" width="5" height="5" patternUnits="userSpaceOnUse"><rect width="2" height="2"/></pattern>
+        r##"<pattern id="p" width="1e-6" height="1e-6" patternUnits="userSpaceOnUse"><rect width="2" height="2"/></pattern>
         <filter id="n"><feTile/></filter>
         <filter id="unread"><feTile/><feOffset in="SourceGraphic" dx="1"/></filter>
         <rect id="a" width="9" height="9" fill="url(#p)"/><rect id="b" width="9" height="9" filter="url(#n)"/>
@@ -233,7 +419,7 @@ fn what_cannot_be_said_is_refused_with_its_element() {
     );
     let refused: Vec<_> = l.refused.iter().map(|r| (r.what.as_str(), r.node)).collect();
     let at = |id: &str| doc.find(id).unwrap();
-    assert_eq!(refused, [("pattern", at("a")), ("feTile", at("b")), ("blend mode hue", at("c"))]);
+    assert_eq!(refused, [("a pattern of too many tiles", at("a")), ("feTile", at("b")), ("blend mode hue", at("c"))]);
     assert_eq!((l.altered.len(), l.altered[0].node), (1, at("e")));
     assert!(l.listing(&doc).contains("refused feTile: <rect> #b line"), "{}", l.listing(&doc));
     assert!(item(&doc, &l.items, "d").is_some() && item(&doc, &l.items, "a").is_none());
@@ -261,8 +447,7 @@ fn pixels(d: &Draw) -> &Pixels {
 
 #[test]
 fn an_image_is_a_paint_and_its_shadow_its_alpha() {
-    // One red pixel.
-    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+    let png = RED_DOT;
     let (doc, l) = read(&format!(
         r##"<filter id="f" x="-1" y="-1" width="3" height="3" color-interpolation-filters="sRGB"><feDropShadow dx="3" dy="4" stdDeviation="2"/></filter>
         <image id="i" x="10" y="20" width="30" height="30" opacity="0.5" href="data:image/png;base64,{png}"/>
