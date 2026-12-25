@@ -54,9 +54,13 @@ class _Ordered:
 
 def things_of(its) -> list[list[Node]]:
     """The nodes that each of the objects `its` is drawn with."""
+    return [_drawn(m) for h in its for m in words.objects_in(h)]
+
+
+def _drawn(h) -> list[Node]:
     from palladion.mobject.style import drawn
 
-    return [[x.node for x in drawn(m)] for h in its for m in words.objects_in(h)]
+    return [x.node for x in drawn(h)]
 
 
 class NamedOrder:
@@ -112,7 +116,7 @@ class NamedOrder:
         self._plays(item, which, source, tops, stays)
         if not source:
             return
-        pairs = _pairs(item, which)
+        pairs = pairs_of(item, which)
         whole = {id(n) for n in [*source, *(a for a, _ in pairs)]}
         gone = {id(x): x for n in [*source, *(a for a, _ in pairs)] for x in _subtree(n)}
 
@@ -120,29 +124,31 @@ class NamedOrder:
             return _paired(n, pairs) or tops
 
         stays = stays and which == "start"
-        for o in self.of.values():
+        for o in [o for o in self.of.values() if o.said is not None]:
+            into = out_of(o.node) if id(o.node) in whole else []
+            apart = _others(o.things if o.its is None else [o.its], lambda m: out_of(m) if id(m) in gone else (), into)
+            if not apart:
+                continue
             if o.its is not None and any(id(n) in gone for n in o.its):
                 new = [b for n in o.its if id(n) in gone for b in out_of(n)]
-                kept = [n for n in o.its if stays or id(n) not in gone]
-                o.its, o.fresh = list({id(n): n for n in [*kept, *new]}.values()), True
-        for o in [o for o in self.of.values() if id(o.node) in whole and o.said is not None]:
-            for n in out_of(o.node):
-                self._lies_as(n, o)
+                o.its, o.fresh = _once([*(n for n in o.its if stays or id(n) not in gone), *new]), True
+            for n in into:
+                self._lies_as(n, o, o.things if o.its is not None else apart)
         if not stays:
             self.now.update((k, out_of(n)) for k, n in gone.items())
 
-    def _lies_as(self, n: Node, o: _Ordered) -> None:
+    def _lies_as(self, n: Node, o: _Ordered, things: list | None = None) -> None:
         """`n` is ordered as `o` is, unless it was told a place of its own."""
         new = self.of.setdefault(id(n), _Ordered(n))
         if new.said is None or new.said is o.said and new.its is None:
-            new.said, new.things, new.its, new.fresh = o.said, o.things, o.its and list(o.its), True
+            new.said, new.things, new.its, new.fresh = o.said, o.things if things is None else things, o.its and list(o.its), True
 
     def _plays(self, item, which: str, source: list, tops: list, stays: bool) -> None:
         """While `item` puts one thing in the place of another, what is said of either is said of what it draws."""
         if which == "end":
             self.meanwhile = {k: x for k, x in self.meanwhile.items() if x[0] is not item}
             return
-        starts, ends = _pairs(item, "start"), [(b, a) for a, b in _pairs(item, "end")]
+        starts, ends = pairs_of(item, "start"), [(b, a) for a, b in pairs_of(item, "end")]
         for n in source:
             self.meanwhile[id(n)] = item, _paired(n, starts) or tops
         for _, what, arg in self.events:
@@ -168,8 +174,10 @@ class NamedOrder:
         scene's own its place among them."""
         self.here, self.lies = here, lies
         for n in self.told:
-            o = self.of[id(n)]
-            self.say(self.meanwhile.get(id(n), (None, ()))[1], o.said, o.things)
+            o, drawn = self.of[id(n)], self.meanwhile.get(id(n), (None, ()))[1]
+            things = _others(o.things, lambda m: [*self._followed(m), *self.meanwhile.get(id(m), (None, ()))[1]], drawn)
+            if drawn and (things or o.said is None):
+                self.say(drawn, o.said, things)
         self.told = []
         for o in self.of.values():
             if o.fresh:
@@ -183,7 +191,7 @@ class NamedOrder:
         while changed and rounds <= len(self.of):  # what the pieces of one object lie beside may order those of another
             changed, rounds = False, rounds + 1
             for o in self.of.values():
-                if o.said is not None and o.its is not None and (o.fresh or len(o.its) > 1):
+                if o.said is not None and o.its is not None and (o.fresh or len(o.its) > 1 or o.its[0].parent.type_name == "Morphs"):
                     changed |= self._moves(o)
         for o in self.of.values():
             if not _same(o.host, o.steps[-1][2] if o.steps else None):
@@ -226,12 +234,14 @@ class NamedOrder:
     def _host(self, o: _Ordered) -> Node:
         n = self._end([x for x in o.its if self._there(x)] or o.its, o)
         shell = n.parent
-        if shell is None or shell.type_name != "Morphs":
+        if shell is None or shell.type_name != "Morphs" or any(a is shell for a in _above(o.node)):
             return n
         # Of what a Transform draws in a group of its own, the group, where that is the same place: it is no picture of
         # the author's, and `o` stays when it goes.
-        others = [x for x in shell.children if x is not n and x.casts is None and id(x) not in self.of]
-        if id(shell) not in self.here or all((self._over(x, n) < 0) is not o.said.behind for x in others):
+        ways = [(x, self._way(x)) for x in shell.children if x.casts is None]
+        inside = [x for x, way in ways if any(m is shell for _, m in way)]
+        if id(shell) not in self.here or any(x is n for x in inside) and all(
+                (self._over(x, n) < 0) is not o.said.behind for x in inside if x is not n):
             return shell
         return n
 
@@ -552,11 +562,16 @@ def _refusal(said, n: Node, why: str, fix: str) -> DiagnosticError:
     return DiagnosticError("ORDER_INVALID", f"{said.written()}, x being {_name(n)}: {why}", *said.site[:2], fix=fix)
 
 
-def _pairs(item, which: str) -> list[tuple]:
-    """Of a morph, `(node, the node that is drawn in its place)` for each pair of shapes, at its start or its end."""
+def pairs_of(item, which: str) -> list[tuple]:
+    """Of a morph, `(node, the node that is drawn in its place)` for each pair of shapes, at its start or its end; of a
+    crossfade by pieces too."""
+    from palladion.morph.fade import FadeTransformPieces
     from palladion.morph.matching import TransformMatchingShapes
     from palladion.morph.morphing import Morphing
 
+    if isinstance(item, FadeTransformPieces):
+        old, new = item.mobject.submobjects, (item._copies()[0] if which == "start" else item.target_mobject).submobjects
+        return [(n, m) for x, y in zip(old, new) for n in _drawn(x) for m in _drawn(y)] if len(old) == len(new) else []
     if isinstance(item, TransformMatchingShapes):
         item = item._morph if item._ready()[0] else None
     if not isinstance(item, Morphing):
@@ -566,6 +581,12 @@ def _pairs(item, which: str) -> list[tuple]:
     ends = [(e.handle.node, n) for e, n in ends if e.handle is not None and e.handle.node is not None and not e.point
             and not (e.faded and which == "end")]
     return ends if which == "start" else [(n, e) for e, n in ends]
+
+
+def _others(things: list, stands, into: list) -> list:
+    """Those of `things`, each the nodes that draw one, for which nothing of `into` stands: `stands(node)`, what does. What
+    takes the place of an object and of what that lies beside lies beside neither."""
+    return [t for t in things if not any(b is n for m in t for b in stands(m) for n in into)]
 
 
 def _paired(n: Node, pairs: list) -> list:

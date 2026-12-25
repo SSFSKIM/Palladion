@@ -35,7 +35,7 @@ from palladion.ir.diagnostics import DiagnosticError
 from .animation import Animation, Item, Parallel, Sequential, played
 from .composition import AnimationGroup, Succession, _called, _written
 from palladion.expr import Expr, reads_in
-from .named_order import NamedOrder, things_of
+from .named_order import NamedOrder, pairs_of, things_of
 
 
 class PresenceRefused(DiagnosticError, NotImplementedError):
@@ -1264,9 +1264,19 @@ class PresenceMixin:
             nid = nid if named is None else named.top(nid)
             return writes[nid][-1] if nid in writes else None
 
-        def lies(n: Node) -> tuple:
-            p = writes[id(n)][-1] if id(n) in writes else None
-            return (z_of(n), None) if p is None else (z_of(p.owner or n), (p.front, stack.index(p)))
+        def by_name(n: Node) -> bool:
+            return named is not None and named.places(n)
+
+        def settle(edge) -> None:
+            if named is None:
+                return
+            at = {q: k for k, q in enumerate(stack)}
+
+            def lies(n: Node) -> tuple:
+                p = writes[id(n)][-1] if id(n) in writes else None
+                return (z_of(n), None) if p is None else (z_of(p.owner or n), (p.front, at[p]))
+
+            named.settle(edge, here, lies)
 
         def above(nid: int) -> frozenset:
             """What lies over `nid`, there now."""
@@ -1326,6 +1336,10 @@ class PresenceMixin:
             from palladion.morph.morphing import apart
 
             item, (handle, tops), bands = p.edge.item, p.family, []
+            # What lies beside another by name does so in the morph as well, by itself.
+            its = [q for q in its if not by_name(q.node)]
+            if its and by_name(p.source):
+                p.source = its[0].node
             for v in (z_of(q.node) for q in its):
                 if all(v is not b and (isinstance(v, Expr) or isinstance(b, Expr) or v != b) for b in bands):
                     bands.append(v)
@@ -1337,7 +1351,7 @@ class PresenceMixin:
                 if id(q.node) in here and id(object_of(q.node)) not in own and drawn(id(q.node)) is q and level(q) == level(its[0]):
                     e = apart(item, handle, between=q.node)
                     if any(x.move is not None or id(x.node) in z_given for x in (q, *its)) or any(
-                            q.node is n for n in item._between):
+                            q.node is n for n in item._between) and len(its) == len(tops):
                         raise e
                     import warnings
 
@@ -1348,8 +1362,7 @@ class PresenceMixin:
                     return
 
         batch = None  # the last move to the back: its item's others go above it
-        if named is not None:
-            named.settle(None, here, lies)
+        settle(None)
         for group in self._in_time(events):
             leaving: dict = {}  # what leaves together, as each finds the others: all that ends, else one item's
             for e, kind, nid in group:
@@ -1402,6 +1415,10 @@ class PresenceMixin:
                         if p.family[0] is not None:
                             refuse_apart(p, its)
                         elif its:  # over the highest of them
+                            if any(by_name(q.node) for q in its):  # or, where these lie by name, over its own
+                                own = [a for a, b in pairs_of(edge.item, "start") if b is n]
+                                its = [q for q in its if any(q.node is a for a in own)] or [
+                                    q for q in its if not by_name(q.node)] or its
                             p.source = max(its, key=lambda q: (level(q)[0] or 0., stack.index(q))).node
                     seq = writes.get(id(p.source), ()) if p.source is not None else ()
                     prior = seq[-1] if seq else None
@@ -1443,11 +1460,7 @@ class PresenceMixin:
                             x for t in under for x in stands.get(id(t), {id(t)}))
                     if len(writes[id(n)]) > 1:
                         carried(p)
-            if named is not None:
-                named.settle(group[-1][0], here, lies)
-
-        def by_name(n: Node) -> bool:
-            return named is not None and named.places(n)
+            settle(group[-1][0])
 
         self._warn_parts([x for x in z if not by_name(x[1])], [(p.node, *level(p)) for p in stack if writes[
             id(p.node)][-1] is p and not by_name(p.node)], by_name)
