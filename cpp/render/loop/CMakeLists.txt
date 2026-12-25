@@ -237,7 +237,8 @@ pld_test(pld_loop_output_gpu_test SOURCES tests/output_gpu_test.cpp tests/output
        pld_gpu_testkit LABELS gpu)
 target_compile_options(pld_loop_output_gpu_test PRIVATE ${_pld_loop_prefix_map})
 set_tests_properties(pld_loop_output_gpu_test PROPERTIES TIMEOUT 600)
-# It opens its device with validation, and Metal reads its switches when the process starts.
+# These open their device with validation, and Metal reads its switches when the process starts.
+set(_pld_loop_metal_validation "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
 if(APPLE)
   set_tests_properties(pld_loop_output_gpu_test PROPERTIES ENVIRONMENT "${_pld_loop_metal_validation}")
 endif()
