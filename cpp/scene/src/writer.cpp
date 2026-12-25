@@ -415,6 +415,7 @@ void Writer::sections_at(const Scene& sc) {
   for (Rows3& r : rows3_) r.places.step({sc.time, sc.reads});
   for (Copied3& c : copied3_) c.below.push_back(mat4f(below(sc, c.node, rows3_[c.rows].node)));
   for (Placed& p : cards3_) p.per_step.push_back(mat4f(relative(world(at(sc, p.node), Reader::W9))));
+  for (std::size_t k = 0; k < airs3_.size(); ++k) scene3_->densities[k].pose.push_back(pose(sc, airs3_[k]));
   if (shows3_) {
     const std::uint32_t cam = std::uint32_t(e_.camera);
     const eval::NodePrep& p = prep(cam);
@@ -3289,6 +3290,8 @@ void Writer::tier1_opening(const Scene& s0) {
       t.cards.push_back(std::move(*c));
     }
   }
+  for (const std::uint32_t i : o_.densities)
+    if (auto a = density(s0, i)) airs3_.push_back(i), t.densities.push_back(std::move(*a));
 }
 
 void Writer::tier1_first() {
@@ -3299,11 +3302,12 @@ void Writer::tier1_first() {
   for (Rows3& r : rows3_) r.places = {e_.rows, prep(r.node).copies->places};
   for (Copied3& c : copied3_) c.below.clear();
   for (Placed& p : cards3_) p.per_step.clear();
+  for (Density& a : scene3_->densities) a.pose.clear();
   camera_steps_.clear();
   for (Run& r : runs3_)
     if (r.part >= 0 && !r.shared)
       if (const auto& shown = shared_run3(std::uint32_t(r.part))->made) r.shared = {shown, shown->run.get()}, r.drawn = &shown->drawn;
-  shows3_ = !scene3_->cards.empty() || std::ranges::any_of(runs3_, &Run::shows);
+  shows3_ = !scene3_->cards.empty() || !scene3_->densities.empty() || std::ranges::any_of(runs3_, &Run::shows);
   if (!shows3_) return;
   if (light_) light_->clear();
   else light_.emplace(e_, o_.lights);
@@ -3318,10 +3322,11 @@ void Writer::tier1_first() {
 
 namespace {
 
-/// Ink is drawn unlit: what light there is, and its look, shows on scene-referred draws and cards alone.
+/// Ink is drawn unlit: what light there is, and its look, shows on scene-referred draws, cards and densities alone.
 bool shows_light(const Scene3& s) {
   return std::any_of(s.runs.begin(), s.runs.end(), [](const Scene3::Placed& p) { return p.run->lit; }) ||
-         std::any_of(s.cards.begin(), s.cards.end(), [](const Card& c) { return c.domain == S::RadiometricDomain::SceneReferred; });
+         std::any_of(s.cards.begin(), s.cards.end(), [](const Card& c) { return c.domain == S::RadiometricDomain::SceneReferred; }) ||
+         s.lights_air();
 }
 
 }  // namespace
@@ -3383,12 +3388,15 @@ std::shared_ptr<const Scene3> Writer::tier1() {
   }
   hasher.finish();
   for (Run& r : runs3_) t.add(r.shared ? std::move(r.shared) : make_run3(std::move(r.draws), std::move(r.leaves), memory));
-  if (!t.runs.empty()) t.origin = origin_;
+  if (!t.runs.empty() || !t.densities.empty()) t.origin = origin_;
+  for (Density& a : t.densities)
+    if (std::ranges::all_of(a.pose, [&](const Pose& p) { return same_bits(seen_from(p, origin_), seen_from(a.pose[0], origin_)); })) a.pose.resize(1);
   for (std::size_t c = 0; c < t.cards.size(); ++c) {
     collapse(cards3_[c].per_step);
     t.cards[c].plane = std::move(cards3_[c].per_step);
     t.cards[c].leaf = card_leaf(t.cards[c]);
   }
+  if (t.develops()) t.air_look = e_.look;
   if (shows_light(t)) {
     eval::FrameLight light = light_->done();
     for (eval::FrameLight::Lamp& l : light.lamps) {
@@ -3467,6 +3475,25 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
   return d;
 }
 
+std::optional<Density> Writer::density(const Scene& s0, std::uint32_t i) {
+  // At the opening; its pose per step is added by sections_at.
+  const eval::NodePrep& p = prep(i);
+  const EvaluatedNode& n = node(s0, i);
+  if (!n.visible) return std::nullopt;
+  Density a;
+  a.kind = Density::Kind(p.density.kind), a.covers = p.density.covers;
+  a.domain = p.domain == S::RadiometricDomain::Inherit ? S::RadiometricDomain::SceneReferred : p.domain;
+  const auto& color = n[P::LightColor];
+  for (std::size_t c = 0; c < 3; ++c) a.color[c] = std::max(f32(color[c]), 0.f);
+  // What a mist lets through is a power of its thickness: a ball that hides all of what lies behind it has no end of it.
+  const double opacity = clamp01(n.opacity), of = a.covers && a.kind != Density::Kind::Haze ? -std::log1p(-std::min(opacity, .9999)) : opacity;
+  a.amount = f32(std::max(n[P::Strength][0], 0.) * of);
+  a.shape[0] = a.kind == Density::Kind::Haze ? p.density.height : p.density.core;
+  a.entity = p.entity;
+  if (!(a.amount > 0) || (!a.covers && a.color == Vec3{})) return std::nullopt;  // a NaN shows nothing
+  return a;
+}
+
 std::optional<Card> Writer::card(const Scene& s0, std::size_t k) {
   // At the opening; its plane per step and its leaf are added by tier1().
   const std::uint32_t root = o_.card_roots[k];
@@ -3508,7 +3535,7 @@ std::shared_ptr<const CardContent> Writer::card_content(const Scene& s0, std::ui
 // -- the view (Realizer::view) ---------------------------------------------------------------------
 
 std::shared_ptr<const View> Writer::view(const Scene3& scene3) const {
-  const bool tier1_empty = scene3.runs.empty() && scene3.cards.empty();
+  const bool tier1_empty = !scene3.shows();
   auto v = std::make_shared<View>();
   if (shows_light(scene3)) v->look = e_.look;
   v->background = {f32(e_.background[0]), f32(e_.background[1]), f32(e_.background[2])};

@@ -114,6 +114,7 @@ Bytes mesh_triangles(const FrameData& f) { return parts::triangles(f, f.opaque()
 bool fits(const FitContext& c) {
   try {
     const FrameData& f = parts::frame(c.frame);
+    if (parts::has_air(c)) return c.within("light or mist in the air", 1, 0);
     // How many copies the picture shows is known on the GPU alone, and so is their geometry.
     if (!f.view3d.list->copied.empty()) return c.within("things that are copied", f.view3d.list->copied.size(), 0);
     return c.within("bytes of geometry in one pass over tile memory",
