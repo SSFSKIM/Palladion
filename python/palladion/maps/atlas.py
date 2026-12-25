@@ -430,6 +430,15 @@ def called(code: str, language: str) -> str:
     return said or about["names"][k] or about["name"]
 
 
+def town_called(row, language: str) -> str:
+    """What a town is called in a language: in Korean without the word for a city, as it is said and as maps of Korea, Japan and China have it."""
+    k = tongue(language)
+    said = row[0] if language == "en" else row[7][k] or row[0]
+    if text()["tongues"][k] == "KO" and row[1] in ("KOR", "PRK", "JPN", "CHN", "TWN"):
+        said = re.sub(r"(?<=\S\S) ?시$", "", re.sub(r"(특별자치|특별|광역)시$", "시", said))
+    return said
+
+
 def group(name: str) -> tuple[str, ...] | None:
     return _named()[1].get(key(name))
 

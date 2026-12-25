@@ -67,7 +67,7 @@ def _chosen(t, limits: list, values: list):
         return values[0]
     k = len(values) // 2
     a, b = _chosen(t, limits[:k - 1], values[:k]), _chosen(t, limits[k:], values[k:])
-    return a if not isinstance(a, X.Expr) and not isinstance(b, X.Expr) and a == b else pr.where(t < limits[k - 1], a, b)
+    return a if isinstance(a, float) and isinstance(b, float) and a == b else pr.where(t < limits[k - 1], a, b)
 
 
 class Way:

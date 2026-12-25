@@ -125,8 +125,10 @@ class MapPath(Mobject):
     def _frozen(self) -> VMobject:
         """A copy of it: as it stands, a drawing of its own that is on no map, to lift out, to scale, to become something else."""
         closed = self._lines is None or self._lines().closed
-        curves = []
-        for p in self._shape(3.0):
+        curves, shape = [], self._shape(3.0)
+        if closed:
+            shape = _in_order(shape)
+        for p in shape:
             p = np.c_[p, np.zeros(len(p))]
             a, b = (p, np.roll(p, -1, axis=0)) if closed else (p[:-1], p[1:])
             curves.append(np.stack([a + (b - a) * t for t in (0, 1 / 3, 2 / 3, 1)], axis=1).reshape(-1, 3))
@@ -633,7 +635,7 @@ class WorldMap(Layer):
             if isinstance(place, str):
                 return place
             raise ValueError(f"{place!r} has no name of its own: give earth.label(place, \"its name\")")
-        return row[0] if language == "en" else row[7][at.tongue(language)] or row[0]
+        return at.town_called(row, language)
 
     # -- as it stands at a line of the script ---------------------------------------------------------------------------
     def _still(self) -> tuple[pr.View, float, float]:
@@ -758,6 +760,22 @@ def _reads(name: str) -> property:
 
 for _name in _SAID:  # what an author sets is there to read, `earth.tilt`, and to set, `earth.tilt = .3`
     setattr(WorldMap, _name, _reads(_name))
+
+
+def _in_order(rings: list[np.ndarray]) -> list[np.ndarray]:
+    """Rings as other shapes have theirs, so that a land becomes one of them without turning inside out: the largest first and
+    anticlockwise, each from its rightmost point."""
+    def area(p):
+        return float(np.dot(p[:, 0], np.roll(p[:, 1], -1)) - np.dot(p[:, 1], np.roll(p[:, 0], -1)))
+
+    rings = sorted(rings, key=lambda p: -abs(area(p)))
+    if rings and area(rings[0]) < 0:
+        rings = [p[::-1] for p in rings]
+    out = []
+    for p in rings:
+        x, y = (p - (p.min(0) + p.max(0)) / 2).T
+        out.append(np.roll(p, -int(np.argmax(np.where(x > 0, x - 2 * np.abs(y), -np.inf))), axis=0))
+    return out
 
 
 def _joined(parts: list[Lines]) -> Lines:

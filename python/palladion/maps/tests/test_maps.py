@@ -111,6 +111,11 @@ def test_a_route_is_the_shortest_way() -> None:
     assert steps.sum() * 6371 == pytest.approx(9600, abs=60)
     assert lat.max() > math.radians(45)  # by the north of the Pacific
     assert np.abs(np.diff(lon)).max() < .1  # and over 180 degrees without a jump
+    many = Way([P.Place(n).radians for n in ("Shanghai", "Singapore", "Mumbai", "Suez", "Athens", "Rotterdam", "Oslo")], 0)
+    lon, lat, _ = many.at(np.linspace(0, 1, 400))
+    n = atlas.ball(np.stack([lon, lat], axis=1))
+    assert np.arccos((n[1:] * n[:-1]).sum(1)).max() < .01
+    assert np.degrees((lon[-1], lat[-1])) == pytest.approx((P.Place("Oslo").lon, P.Place("Oslo").lat))
     with pytest.raises(ValueError, match="opposite"):
         Way([(0.0, 0.0), (math.pi, 0.0)], 0)
 
@@ -165,3 +170,9 @@ def test_a_disputed_border_is_dashes_of_the_ground() -> None:
     assert len(dashes) > 60 and not dashes.closed and np.isinf(dashes.detail[dashes.starts[:-1]]).all()
     assert np.isin(lines.at[lines.starts[:-1]], dashes.at).all()  # a dash at both ends of each line
     assert (dashes.count >= 2).all()
+
+
+def test_a_town_has_its_everyday_name_in_korean() -> None:
+    said = {n: atlas.town_called(atlas.town(n), "ko") for n in ("Seoul", "Busan", "Tokyo", "Osaka", "Paris", "Beijing")}
+    assert said["Seoul"] == "서울" and said["Busan"] == "부산" and said["Osaka"] == "오사카" and said["Paris"] == "파리"
+    assert atlas.town_called(atlas.town("Seoul"), "en") == "Seoul"
