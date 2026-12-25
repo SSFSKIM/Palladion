@@ -363,14 +363,10 @@ struct Shape {
   Hash mesh;                  // a ShapeMesh of the package's resources
   std::vector<Hash> samples;  // the blocks (ir/shape_block.h) it reads: their blobs' SHA-256, each once
   std::vector<At> at;         // per shutter step, or one
-<<<<<<< HEAD
   At middle;                  // of two steps, in the middle between them, for who shows it there (with_middle)
-||||||| e87acdca42
-=======
   /// The first of all of the record's samples, whether the frame reads it or not: what rays meet of a large one is refitted
   /// from a structure of it, so that it is the same whichever frame came before. Zero: from one of the frame's own.
   Hash rest;
->>>>>>> 0f9a259b56
   float step = 0;             // seconds from one sample to the next
   bool carried = false;       // schema::ShapeBetween::Carried
   /// Of the mesh: how many there are of each.
