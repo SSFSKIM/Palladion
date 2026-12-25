@@ -20,7 +20,7 @@ struct LampRecord {
   Vec3 y{};
   std::uint32_t flags = 0;
   Vec3 light{};
-  float unused = 0;
+  std::uint32_t within = 0;
   friend bool operator==(const LampRecord&, const LampRecord&) = default;
 };
 static_assert(sizeof(LampRecord) == 64);

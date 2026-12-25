@@ -108,7 +108,7 @@ struct Lamp {
     uint flags;
     float3 light;  // Directional, Sun: illuminance. Rectangle: luminance. Sky: the colour overhead. Even: its radiance.
                    // Sphere: illuminance at one metre
-    float unused;
+    uint within;   // one more than the number of the see-through draw that a rectangle or a sphere stands in; 0: of none
 };
 
 // What one lamp gives, unblocked: (diffuse + mirrored) * light * cosine.
