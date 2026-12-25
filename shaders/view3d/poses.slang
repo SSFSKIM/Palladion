@@ -40,6 +40,11 @@ bool bends(uint set) { return set >= kBending; }
 // nine degrees leaves 0.8 px at 1000 px from its axis.)
 bool goesStraight(uint set) { return posesIn(set) <= 3u; }
 
+// A pixel as a view keeps it for this: the raster's depth of its nearest surface as a float's bits, but for the last four, which
+// say which of the pixel's four samples that surface's thing has; and the set.
+uint2 keepShown(float depth, uint samples, uint set) { return uint2((asuint(depth) & ~15u) | samples, set); }
+float shownDepth(uint2 kept) { return asfloat(kept.x & ~15u); }
+
 PoseRows poseAt(PoseRows* rows, uint set, float t) {
     const uint n = posesIn(set);
     const float on = saturate(t) * float(n - 1u);

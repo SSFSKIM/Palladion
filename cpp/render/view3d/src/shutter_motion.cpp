@@ -36,12 +36,12 @@ struct Asked {
   std::vector<Pass> order() const {
     std::vector<Pass> out;
     if (middle) {
-      out = {ClearKinds, ClearTiles, ClearView};
+      out = {ClearKinds, ClearTiles, ClearQueue, ClearView};
       if (shapes) out.push_back(DrawShapes);
       out.push_back(Move);
       if (glass && shapes) out.push_back(ShapesOfGlass);
       if (glass) out.push_back(MoveGlass);
-      for (Pass p : {ClearCounts, ClearOver, Sweep, Clear, Again, Distinct, Need, ClearQueue, Sort}) out.push_back(p);
+      for (Pass p : {ClearCounts, ClearOver, Sweep, Clear, Again, Distinct, Need, Sort}) out.push_back(p);
       return out;
     }
     if (later) out = {CopyLists, CopyKinds};
@@ -72,11 +72,12 @@ SlotRef first(U component) { return SlotRef::input(First, 0, component); }
 SlotRef layer(U component) { return SlotRef::input(Layer, 0, component); }
 
 // Where the sorted tiles' passes have what they read and write: what a later node reads is a product.
-const tile_sort::Where kTiles = {SlotRef::own(Values), out(ViewLists), out(ViewLists), SlotRef::own(Counts), SlotRef::own(Given), SlotRef::own(Over),
-                                 out(ViewKinds), out(ViewQueue), out(ViewTiles), {}, {}};
+// The first view's queue has the tiles of it whose finished picture some tile reads, where it has a transparent layer. One view in the
+// middle has no search of its own, so its tiles are filed by the lookup alone.
 tile_sort::Where tiles_at(const Asked& a) {
-  tile_sort::Where at = kTiles;
-  if (a.middle) at.posed = SlotRef::own(Motions);
+  tile_sort::Where at{SlotRef::own(Values), out(ViewLists), out(ViewLists), SlotRef::own(Counts), SlotRef::own(Given), SlotRef::own(Over),
+                      out(ViewKinds), out(ViewQueue), out(ViewTiles), !a.later && a.glass ? std::optional(out(ViewQueue)) : std::nullopt, {}};
+  if (a.middle) at.posed = SlotRef::own(Motions), at.queue.reset();
   if (a.middle && !a.behind) at.second.reset();
   return at;
 }
@@ -234,9 +235,11 @@ Sizes sizes(const SizeContext& c, Member member) {
 
 std::vector<std::vector<Address>> outputs(const SizeContext& c, Member member) {
   const Address n = tile_count(c.width, c.height);
-  if (member.middle) return {{(kOpenWords + (asked(*c.nodes.front(), member).behind ? n : 0)) * 4, 0, 0, 0, n * kAllThings + (member.shapes ? 2 * kWay * c.width * c.height : 0), n * 4, tile_sort::queue_bytes(n)}};
+  const auto& scene = *regions::FrameContext::from(c.frame).description->scene3;
+  const Address finished = has_layer(scene) ? regions::tile_list::bytes(1, U(n)) : 16;
+  if (member.middle) return {{(kOpenWords + (asked(*c.nodes.front(), member).behind ? n : 0)) * 4, 0, 0, 0, n * kAllThings + (member.shapes ? 2 * kWay * c.width * c.height : 0), n * 4, finished}};
   const bool later = c.nodes.front()->inputs.size() > First;
-  return {{(kOpenWords + n) * 4, 0, 0, 0, n * (2 * kLists + kOwn) * kList, n * 4, later ? tile_sort::queue_bytes(n) : 16}};
+  return {{(kOpenWords + n) * 4, 0, 0, 0, n * (2 * kLists + kOwn) * kList, n * 4, later ? tile_sort::queue_bytes(n) : finished}};
 }
 
 void upload(const CpuContext& c, const ShutterOptions& with, Member member) {
@@ -267,7 +270,7 @@ void record(RecordContext& c, Member member) {
     case ClearTiles: c.list.fill(c.pass, 0, kOpenWords * 4, 0); return;
     case ClearCounts: c.list.fill(c.pass, 0, c.sizes.slots[Counts], 0); return;
     case ClearOver: c.list.fill(c.pass, 0, c.sizes.slots[Over], 0); return;
-    case ClearQueue: c.list.fill(c.pass, 0, view || a.middle ? tile_sort::kHead : 16, 0); return;
+    case ClearQueue: c.list.fill(c.pass, 0, view ? tile_sort::kHead : 16, 0); return;
     case CopyLists: c.list.copy(c.pass, 0, 0, bytes[ViewLists]); return;
     case CopyKinds: c.list.copy(c.pass, 0, 0, bytes[ViewKinds]); return;
     case ClearView: {

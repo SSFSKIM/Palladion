@@ -525,6 +525,12 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   }
   std::size_t asked = 0;
   for (const auto& r : also) asked += r.contents.size();
+  // A view whose edges are cleaned reads which triangles lie beside each.
+  roots.edges = has_3d(*description) && graph::views_of(*description, roots) == graph::Views::One && view3d::edge_contrast(preset, roots.lit) > 0;
+  if (roots.edges) {
+    auto more = view3d::edge_requests(*description->scene3, resources);
+    also.insert(also.end(), std::make_move_iterator(more.begin()), std::make_move_iterator(more.end()));
+  }
   const auto view_of = [&] {
     if (!data.view) data.view = std::make_shared<const view3d::FrameData>(description, settings, resources, *store_, also, pictures, draw_sets_.get());
     return data.view;
