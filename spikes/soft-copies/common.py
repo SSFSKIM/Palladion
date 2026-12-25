@@ -18,6 +18,10 @@ def build():
         r = subprocess.run([SLANGC, str(HERE / src), "-target", "spirv", "-profile", "spirv_1_6", "-entry", entry, "-stage", stage, "-fvk-use-entrypoint-name" if False else "-fvk-use-scalar-layout", "-O3", "-warnings-disable", "30081,39001,41024,41012,41035", *[f"-D{k}={v}" for k, v in d.items()], "-o", str(p)], capture_output=True, text=True)
         if r.returncode: print(r.stderr[:3000]); raise SystemExit(f"{src} {d}")
     with ThreadPoolExecutor(8) as ex: list(ex.map(one, list(WANT.items())))
+def summed(ws):
+    o = {}
+    for x in ws: k, v = x.split("="); o[k] = round(o.get(k, 0) + float(v), 4)
+    return o
 class Smi:
     """the card's clock, memory clock, power and use, four times a second"""
     def __init__(s):
@@ -43,7 +47,7 @@ def go(cmds, rows=None, tag="", echo=True):
     for l in p.stdout:
         w = l.split()
         if len(w) > 4 and w[3].startswith("n") and w[-2].startswith("t"):
-            r = dict(name=w[0], ms=float(w[1]), least=float(w[2]), n=int(w[3][1:]), passes={k: float(v) for k, v in (x.split("=") for x in w[4:-2])}); r.update(smi.over(float(w[-2][1:]), float(w[-1]))); r.update(tag=tag, host=HOST, at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())); out.append(r)
+            r = dict(name=w[0], ms=float(w[1]), least=float(w[2]), n=int(w[3][1:]), passes=summed(w[4:-2])); r.update(smi.over(float(w[-2][1:]), float(w[-1]))); r.update(tag=tag, host=HOST, at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())); out.append(r)
             if echo: print(f"{r['name']:<46}{r['ms']:9.3f} ms  {r.get('mhz', 0):5.0f} MHz {r.get('watt', 0):5.1f} W  " + " ".join(f"{k} {v:.3f}" for k, v in r["passes"].items()), flush=True)
         elif echo: print(l.rstrip(), flush=True)
     rc = p.wait(); smi.stop()
