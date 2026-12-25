@@ -734,75 +734,109 @@ void csKnotsLeft(uint3 id : SV_DispatchThreadID) {
     const uint at = left()[id.x].x;
     knot<false>(uint2(at & 0xffffu, at >> 16));
 }
+// The nine knots about a group, by their rows; and of each of its four cells the plane, where its knots are of one flat thing.
+groupshared uint2 groupKnot[9];
+struct Between {
+    float3 plane;  // what of a point's depth, and of its pixel each way, is along the plane's normal (Plane)
+    float at, tolerance;
+    uint flat;     // the normal's 28 bits; 0: there is no one plane
+};
+groupshared Between groupBetween[4];
+groupshared uint groupApart[2], groupFine, groupMany, groupFirst;
 // Whether the four knots about a pixel are its own surface's. `is`: what they are to be, or 0: all are alike.
-bool betweenOwn(uint2 id, uint2 first, uint is) {
-    const uint2 n = knotsOf().count(), low = id / kApart, part = id - low * kApart;
+bool betweenOwn(uint2 id, uint2 lane, uint2 first, uint is) {
+    const uint2 low = lane / kApart, part = lane - low * kApart;
     float2 side;
     const Plane m = planeOf(id, first, side);
     [ForceUnroll] for (uint c = 0; c < 4; ++c) {
         const uint2 on = uint2(c & 1u, c >> 1), at = low + on;
         if (any(on > part)) continue;  // it counts for nothing there
-        if (any(at >= n)) return false;
-        const uint2 k = *knotAt(at);
+        const uint2 k = groupKnot[at.y * 3u + at.x];
         if (k.y == 0u || (is != 0u && (k.y >> 28 & 3u) != is)) return false;
-        if (abs(along(m, float2(at * kApart) + .5, asfloat(k.x)) - m.at) * m.tolerance > 1.0 || dot(fromOctahedral(k.y, 14), m.flat) < .98) return false;
+        if (abs(along(m, float2(id - part + on * kApart) + .5, asfloat(k.x)) - m.at) * m.tolerance > 1.0 || dot(fromOctahedral(k.y, 14), m.flat) < .98) return false;
     }
     return true;
 }
-groupshared uint groupApart[2], groupFine;
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csApart(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : SV_GroupIndex) {
-    if (at == 0u) groupRest = groupFine = groupApart[0] = groupApart[1] = 0u;
+    if (at == 0u) groupRest = groupFine = groupMany = groupApart[0] = groupApart[1] = 0u;
+    const uint2 n = knotsOf().count();
+    if (at < 9u) {
+        const uint2 k = group.xy * 2u + uint2(at % 3u, at / 3u);
+        groupKnot[at] = any(k >= n) ? 0u : *knotAt(k);
+    }
     GroupMemoryBarrierWithGroupSync();
     if (at < 4u) {
-        const uint2 low = group.xy * 2u + uint2(at & 1u, at >> 1), n = knotsOf().count();
+        const uint2 corner = uint2(at & 1u, at >> 1), low = group.xy * 2u + corner;
+        const uint2 one = groupKnot[corner.y * 3u + corner.x];
         float4 least = 1e6, most = -1e6;
-        bool even = true;
+        bool even = true, flat = one.y != 0u;
+        float2 side;
+        const Plane m = planeOf(low * kApart, one, side);
         [ForceUnroll] for (uint c = 0; c < 4; ++c) {
-            const uint2 k = min(low + uint2(c & 1u, c >> 1), n - 1u);
-            const uint is = knotAt(k)->y;
-            if (is == 0u) continue;
-            even = even && (is >> 28 & kKnotEven) != 0u;
-            const float4 v = aroundOf(knotsOf().knot(k).xy);
+            const uint2 on = uint2(c & 1u, c >> 1), k = groupKnot[(corner.y + on.y) * 3u + corner.x + on.x];
+            if (k.y == 0u) {
+                flat = false;
+                continue;
+            }
+            even = even && (k.y >> 28 & kKnotEven) != 0u;
+            flat = flat && (k.y ^ one.y) << 2 == 0u && abs(along(m, float2((low + on) * kApart) + .5, asfloat(k.x)) - m.at) * m.tolerance < .5;
+            const float4 v = aroundOf(knotsOf().knot(low + on).xy);
             least = min(least, v), most = max(most, v);
         }
         if (!even && any(most - least > g.frame->fine)) InterlockedOr(groupFine, 1u << at);
+        const Between o = { float3(m.ahead, m.x, m.y), m.at, m.tolerance, flat ? one.y : 0u };
+        groupBetween[at] = o;
     }
     GroupMemoryBarrierWithGroupSync();
     if (all(id.xy == 0u)) {
         openLists();
         g.own[kMissing + 1u] = g.own[kMissing + 2u] = 1u;
     }
+    uint from = 0u, count = 0u, its = 0u;  // the first of the pixel's surfaces that look for themselves, and their place in the list
     if (all(id.xy < size())) {
         const int2 p = int2(id.xy);
-        const Pixel x = pixelAt(p);
-        if (x.count > 1u) InterlockedMax(groupRest, x.more + x.count - 1u);
-        uint from = 0u;  // the first of the pixel's surfaces that look for themselves
-        if (x.count != 0u) {
-            const bool fine = (groupFine >> (lane.x >> 2 | (lane.y >> 2) << 1) & 1u) != 0u;
+        const uint2 first = g.k.Load(int3(p, 0));
+        count = first.y >> 28;
+        if (count != 0u) {
+            const uint cell = lane.x >> 2 | (lane.y >> 2) << 1;
+            const bool moved = (g.frame->flags & kMoved) != 0u;
             // Where nothing moves a knot is as good as another.
-            if (!fine && betweenOwn(id.xy, x.first, (g.frame->flags & kMoved) != 0u ? knotOf(surfaceIn(x, p, 0u)) : 0u)) {
+            const uint is = moved ? knotOf(unpackSurface(first, g.s.Load(int3(p, 0)), kFirstSurface)) : 0u;
+            bool between = (groupFine >> cell & 1u) == 0u;
+            if (between) {
+                const Between of = groupBetween[cell];
+                const float2 px = float2(p) + .5;
+                const float aside = of.plane.y * px.x + of.plane.z * px.y, depth = asfloat(first.x);
+                const float there = g.frame->camera.perspective != 0.0 ? depth * (of.plane.x + aside) : depth * of.plane.x + aside;
+                between = of.flat != 0u && (of.flat ^ first.y) << 4 == 0u && (is == 0u || (of.flat >> 28 & 3u) == is) && abs(there - of.at) * of.tolerance < .5;
+                if (!between) between = betweenOwn(id.xy, lane.xy, first, is);
+            }
+            if (between) {
                 from = 1u;
             } else {
                 InterlockedOr(groupApart[lane.y >> 2], 1u << (lane.x | (lane.y & 3u) << 3));
-                if (!surfaceIn(x, p, 0u).lit) setProduct(p, kFirstSurface, kNoLight, (Opens)0), from = 1u;
+                if (!isLit(g.s.Load(int3(p, 0)))) setProduct(p, kFirstSurface, kNoLight, (Opens)0), from = 1u;
             }
-        }
-        if (from < x.count) {
-            uint o;
-            InterlockedAdd(g.own[kMissing + 3u], x.count - from, o);
-            const uint groups = (o + x.count - from + 63u) / 64u;
-            InterlockedMax(g.own[kMissing], groups);
-            for (uint k = from; k < x.count; ++k) missing()[o + k - from] = uint2(id.x | id.y << 16, k);
+            if (count > 1u) InterlockedMax(groupRest, g.more.Load(int3(p, 0)) + count - 1u);
         }
     }
+    if (from < count) InterlockedAdd(groupMany, count - from, its);
     GroupMemoryBarrierWithGroupSync();
-    clearEdges(group.xy, at);
     if (at == 0u) {
         ((uint2*)g.knots)[group.y * tilesOf().x + group.x] = uint2(groupApart[0], groupApart[1]);
         if (groupRest != 0u) InterlockedMax(g.own[kOwnRest], groupRest);
+        uint o = 0u;
+        if (groupMany != 0u) {
+            InterlockedAdd(g.own[kMissing + 3u], groupMany, o);
+            InterlockedMax(g.own[kMissing], (o + groupMany + 63u) / 64u);
+        }
+        groupFirst = o;
     }
+    clearEdges(group.xy, at);
+    GroupMemoryBarrierWithGroupSync();
+    for (uint k = from; k < count; ++k) missing()[groupFirst + its + k - from] = uint2(id.x | id.y << 16, k);
 }
 void look<let Quick : bool>(uint2 what) {
     const uint2 px = uint2(what.x & 0xffffu, what.x >> 16);
@@ -1435,19 +1469,19 @@ void csCells(uint3 id : SV_DispatchThreadID) {
     KeyPatch* to = g.cells + kPatches * (id.y * n.x + id.x);
     [ForceUnroll] for (uint k = 0; k < kPatches; ++k) to[k].flat = 0u;
     const int2 low = int2(id.xy * kCell);
-    KeyPixel* all = g.pixels + pixelIn(size(), uint2(low));  // of a cell in their order
+    KeyPixel* pixel = g.pixels + pixelIn(size(), uint2(low));  // of a cell in their order
     // From the middle outwards: a patch lies about the pixel that it begins with.
     static const uint kOrder[16] = { 5, 6, 9, 10, 4, 1, 2, 7, 11, 14, 13, 8, 0, 3, 15, 12 };
     uint free = 0u, told = 0u;
     for (uint i = 0; i < 16u; ++i) {
         const int2 p = low + int2(i & 3u, i >> 2);
         if (any(p >= int2(size()))) continue;
-        if (all[i].k.x != 0u) free |= 1u << i;
+        if (pixel[i].k.x != 0u) free |= 1u << i;
     }
     for (uint i = 0; i < 16u && free != 0u && told < kPatches; ++i) {
         if ((free >> kOrder[i] & 1u) == 0u) continue;
         const int2 first = low + int2(kOrder[i] & 3u, kOrder[i] >> 2);
-        const uint2 seed = all[kOrder[i]].k;
+        const uint2 seed = pixel[kOrder[i]].k;
         float2 side;
         const Plane m = planeOf(uint2(first), seed, side);
         // The line through its pixels' light with the least squares, which leans less where few of them say how.
@@ -1459,7 +1493,7 @@ void csCells(uint3 id : SV_DispatchThreadID) {
         for (uint q = 0; q < 16u; ++q) {
             if ((free >> q & 1u) == 0u) continue;
             const int2 p = low + int2(q & 3u, q >> 2);
-            const KeyPixel is = all[q];
+            const KeyPixel is = pixel[q];
             if (abs(along(m, float2(p) + .5, asfloat(is.k.x)) - m.at) * m.tolerance > .5 || dot(fromOctahedral(is.k.y, 14), m.flat) < .98) continue;
             its |= 1u << q;
             const float2 at = float2(q & 3u, q >> 2) - 1.5;
@@ -1492,9 +1526,9 @@ void csCells(uint3 id : SV_DispatchThreadID) {
             float4 light;
             Opens said;
             patchAt(v, float2(q & 3u, q >> 2) - 1.5, light, said);
-            const float4 off = light - aroundOf(all[q].light);
+            const float4 off = light - aroundOf(pixel[q].light);
             squares += off * off;
-            const Opens is = opensOf(all[q].open);
+            const Opens is = opensOf(pixel[q].open);
             const float open = kOpenAtOne * is.a.x + 4.0 * kLeast;
             good = !any(abs(off) > least) && !any(abs(said.a - is.a) > open) && !any(abs(said.b - is.b) > open);
         }
