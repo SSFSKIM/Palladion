@@ -82,6 +82,11 @@ struct Stand {
   }
 };
 
+/// How far a float's work may be from the processor's.
+struct Slack {
+  double place = 1e-6, normal = 2e-5, value = 1e-6;
+};
+
 class ShapesOnTheGpu : public ::testing::Test {
  protected:
   void SetUp() override {
@@ -189,9 +194,6 @@ class ShapesOnTheGpu : public ::testing::Test {
     return out;
   }
 
-  struct Slack {
-    double place = 1e-6, normal = 2e-5, value = 1e-6;
-  };
   /// Holds every shape of `stand` to the processor's, `mesh(i)` and `normals(i, step)` being the i-th's.
   void check(const Stand& stand, const std::function<const Mesh&(std::size_t)>& mesh, Slack slack = {}, std::uint64_t dispatch_ns = 0,
              const std::function<std::vector<P3>(std::size_t, std::size_t)>& normals = {}) {
@@ -212,10 +214,15 @@ class ShapesOnTheGpu : public ::testing::Test {
           const auto word = [&](std::size_t at) { return double(std::bit_cast<float>(got[g][(m.offset + m.layout.vertices_at(U(k))) / 4 + at])); };
           const auto worse = [](double& worst, double by) { worst = by <= worst ? worst : by; };  // of a NaN too
           for (std::size_t v = 0; v < want.size(); ++v) {
-            for (std::size_t c = 0; c < 3; ++c) worse(place, std::fabs(word(6 * v + c) - want[v].place[c])), worse(normal, std::fabs(word(6 * v + 3 + c) - want[v].normal[c]));
+            for (std::size_t c = 0; c < 3; ++c) {
+              worse(place, std::fabs(word(6 * v + c) - want[v].place[c]));
+              worse(normal, std::fabs(word(6 * v + 3 + c) - want[v].normal[c]));
+            }
             if (a.value != kNoValue) worse(value, std::fabs(word(m.layout.values_at() + v) - want[v].value));
           }
-          EXPECT_LE(place, slack.place), EXPECT_LE(normal, slack.normal), EXPECT_LE(value, slack.value);
+          EXPECT_LE(place, slack.place);
+          EXPECT_LE(normal, slack.normal);
+          EXPECT_LE(value, slack.value);
         }
       }
     EXPECT_EQ(seen, stand.all.size());

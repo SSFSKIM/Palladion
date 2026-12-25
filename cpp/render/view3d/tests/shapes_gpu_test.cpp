@@ -122,7 +122,7 @@ TEST(ShapesFilm, AShapeIsDrawnAsThePlainMeshThatHasItsPoints) {
         const Bytes got = films.picture(s, {drawn(base, shape)}, path.how), want = films.picture(s, {plain}, path.how);
         // Its normals and places are the processor's to a float's last digits: the edge of a pixel's sample may go the other way.
         EXPECT_LE(apart(got, want, 1), want.size() / 1000);
-        EXPECT_GT(apart(got, films.picture(s, {}, path.how), 8), 3000u) << "it does not show";
+        EXPECT_GT(apart(got, films.picture(s, std::vector<scene::Draw3>(), path.how), 8), 3000u) << "it does not show";
       }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
