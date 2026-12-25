@@ -1,7 +1,6 @@
 // What the passes that clean a sharp picture's edges leave each other (cpp's edge_step.h says what they do and in which order).
 #pragma once
 #include "sample_layout.slang"
-#include "edge_surfaces.slang"
 
 // Of the frame, after the step's records: cpp's abi::EdgeFrame. Then the meshes' rings, an EdgeRing each, and the tables of
 // the look (finished.slang).
@@ -14,7 +13,8 @@ struct EdgeFrame {
     float2 depth;       // Lit::depth's
     float pixel;        // SurfaceCamera::pixel, and
     float perspective;  // its
-    uint tune[4];       // the second: whether a cleaned pixel's record goes on with its surfaces (EdgeSurface)
+    uint shades;        // whether a surface that no sample sees may be shaded as shade.slang does
+    uint pad[3];
 };
 // Where the triangles on the other sides of a triangle's three are.
 struct EdgeRing {
@@ -62,20 +62,15 @@ struct EdgePixel {
     uint pad;
 };
 static const uint kEdgeSky = 1u << 31u;  // a sample round it sees nothing opaque
-static const uint kEdgeCut = 1u << 30u;  // its tile has more triangles in reach than it may name
 uint countOf(EdgePixel t) { return t.count & 0xffffu; }
 // And of each its surfaces, after this: a word that says where they begin and in the upper four bits how many, 0 to leave the
 // pixel as it is. Then the surfaces.
 struct EdgeParts { uint shares, pad[3]; };
 struct EdgeShare {
     uint2 places;
-    uint of;      // `by`: which of the pixel's own samples see it, what they show is its light. 0: none does, and four words of light, as a
-    float depth;  // sample stores them, lie after all of the pixel's shares, `lent` by four on. And its draw, one more: 0 for the background
-    uint by() { return of & 15u; }
-    uint lent() { return of >> 4u & 15u; }
-    uint draw() { return of >> 8u; }
+    uint by;    // which of the pixel's own samples see it: what they show is its light. 0: none does,
+    uint lent;  // and four words of light, as a sample stores them, lie after all of the pixel's shares, so many by four on
 };
-EdgeShare shareOf(uint2 places, uint by, uint lent, uint draw, float depth) { return { places, by | lent << 4u | draw << 8u, depth }; }
 // A triangle over its tile: a side is a function of (x, y, 1), in pixels from the tile's corner, not below zero inside,
 // and `z` the raster's depth.
 struct EdgePlane {
@@ -90,6 +85,7 @@ struct EdgePlane {
 };
 uint* partsOf(EdgeParts* p) { return (uint*)(p + 1); }
 EdgeShare* sharesOf(EdgeParts* p, uint room) { return (EdgeShare*)(partsOf(p) + (room + 3u) / 4u * 4u); }
+static const uint kPlaneOpen = 2u;    // the one across its side c is not named; twice this: a; four times: b
 static const uint kPlaneLeaves = 1u;  // an image cuts holes into it, or it is a card's: a pixel with it stays as it is
 
 // The four words of each sample of a pixel that has no record of them: O.r O.g, O.b W, S.r S.g, S.b C (place_picture.slang).

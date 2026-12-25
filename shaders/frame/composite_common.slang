@@ -120,6 +120,7 @@ OverlayRec overlayAt(uint step, uint pix) {
     return r;
 }
 
+float exposureOfLook() { return 1.0; }
 #include "../regions/place_picture.slang"
 
 // One run's contribution before its share: B, then the encoded overlay composite with its two identities.
@@ -129,7 +130,8 @@ float3 closeRun(Places p, float m, OverlayRec ov) {
     float4 q = float4(1.0) - ov.b;
     const float all_ = q.x + q.y + q.z + q.w;
     q = all_ > 0.0 ? q / all_ : float4(0.25);
-    const float3 B = pixelPicture(p, q, m);
+    const Held places = { p };
+    const float3 B = pixelPicture(places, q, m, p.apart ? meanOf(places, q, m) : onlyOf(p.at[0]));
     if (ov.a == 0.0) return B;
     return srgbDecode(ov.o + (1.0 - ov.a) * srgbEncode(B));
 }
@@ -168,16 +170,12 @@ void accumulate(int2 p, uint pix, Places step, OverlayRec ov) {
     bool split = false;
     if (k > 0u) {
         const Places prev = openRun(pix);
-        const bool runs = (gC.u.overlay.w & kFlagRuns) != 0u;
-        float4 before = float4(0);
-        if (runs || COMPOSITE_STEP == COMPOSITE_LAST) before = gC.frameOut[pix];
-        from = uint(before.w);
-        acc = before.xyz;
-        if (runs) {
+        if ((gC.u.overlay.w & kFlagRuns) != 0u) {
             OverlayRec last = overlayAt(gC.u.overlay.z, pix);
             split = any(last.raw != ov.raw);
             if (split) {
-                acc += (float(k - from) / float(n)) * closeRun(prev, float(k - from), last);
+                const float4 before = gC.frameOut[pix];  // w: the step that the run began at
+                acc = before.xyz + (float(k - uint(before.w)) / float(n)) * closeRun(prev, float(k - uint(before.w)), last);
                 from = k;
             }
         }
@@ -187,6 +185,11 @@ void accumulate(int2 p, uint pix, Places step, OverlayRec ov) {
         }
     }
 #if COMPOSITE_STEP == COMPOSITE_LAST
+    if (k > 0u && !split) {
+        const float4 before = gC.frameOut[pix];
+        acc = before.xyz;
+        from = uint(before.w);
+    }
     const float m = float(k + 1u - from);
     writeFinal(p, acc + (m / float(n)) * closeRun(run, m, ov));
 #else

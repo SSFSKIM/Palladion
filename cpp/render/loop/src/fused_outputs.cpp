@@ -69,7 +69,8 @@ constexpr U groups(std::uint64_t n, U size) { return U((n + size - 1) / size); }
 constexpr bool whole_words(U even_width) { return even_width % 4 == 0; }
 
 // The host byte forms' pipelines after the narrow kernel's. The linear plane is Vulkan's alone and has just its wide one.
-enum : U { kWide = 1, kWords = 2 };
+// That has one in squares more, for a stored view.
+enum : U { kWide = 1, kWords = 2, kSquares = 1 };
 
 std::uint64_t product_bytes(FusedOutput o, U width, U height) {
   switch (o) {
@@ -85,12 +86,16 @@ std::uint64_t product_bytes(FusedOutput o, U width, U height) {
   return 0;  // textures
 }
 
+using fused_pass::Backdrop;
+Backdrop backdrop_of(FusedOutput o, bool view) { return view && linear(o) && !wide(o) ? Backdrop::Stored : Backdrop::Read; }
+
 Fragment plan(FusedOutput o, const NodeShape& composite, const PlanContext& pc) {
   Fragment f;
   f.cpu = true;
   f.slots = {step::tables()};
-  f.passes.push_back(fused_pass::pass(o, pc.device_class, step::uses(0, composite), 1));
-  fused_pass::tell_rows(o, f);
+  const Backdrop from = backdrop_of(o, !composite.inputs[0].empty());
+  f.passes.push_back(fused_pass::pass(o, pc.device_class, step::uses(0, composite), 1, from));
+  fused_pass::tell_rows(o, f, from);
   return f;
 }
 
@@ -100,7 +105,7 @@ Sizes sizes(FusedOutput o, const SizeContext& c) {
   if (s.error.empty()) {
     s.counts = fused_pass::counts(o, c.frame, c.width, c.height);
     s.slots[0] += fused_pass::block_bytes(o, c.frame);
-    if (linear(o)) s.slots.push_back(row_cells_bytes(kWideCells, c.width, c.height));
+    if (linear(o)) s.slots.push_back(row_cells_bytes(fused_pass::cells(backdrop_of(o, !c.nodes.front()->inputs[0].empty())), c.width, c.height));
   }
   return s;
 }
@@ -150,12 +155,13 @@ std::vector<gpu::ComputePipelineDesc> pipelines(FusedOutput o, const std::shared
   if (o == FusedOutput::Rgba8 || o == FusedOutput::Nv12)
     out.push_back({module, o == FusedOutput::Rgba8 ? "csFusedRgba32" : "csFusedBlocks32", id + ".wide"});
   if (o == FusedOutput::Nv12) out.push_back({module, "csFusedWords", id + ".words"});
+  if (linear(o) && !wide(o)) out.push_back({module, bits_of(o) == 10 ? "csSquareBlocks10" : "csSquareBlocks", id + ".stored"});
   return out;
 }
 
 const RowCells& cells(Backdrop b) {
   static_assert(kSquareCells.width == abi::kShadedSquare && kSquareCells.height == abi::kShadedSquare);
-  return b == Backdrop::Shaded ? kSquareCells : kWideCells;
+  return b == Backdrop::Read ? kWideCells : kSquareCells;
 }
 
 PassTemplate pass(FusedOutput o, gpu::DeviceClass cls, std::vector<UseTemplate> inputs, U link, Backdrop backdrop) {
@@ -212,6 +218,9 @@ std::string refusal(FusedOutput o, const SizeContext& c) {
     return std::string(name(o)) + " needs one contiguous slot of " + std::to_string(bytes) + " bytes, past the slot limit";
   // The word kernel counts bytes in 32 bits. The chain never gets there: its picture is a texture.
   if (bytes > UINT32_MAX) return std::string(name(o)) + " of " + std::to_string(bytes) + " bytes";
+  // A finish stands between the two then, so none asks for it; the kernels here don't know such a picture (compose_step.slang's
+  // UNFINISHED), and the word that says where a wide output's block lies is the exposure's.
+  if (c.frame && static_cast<const regions::CompositeFrame*>(c.frame)->finished()) return std::string(name(o)) + " of a picture before its finish";
   return {};
 }
 
@@ -243,7 +252,7 @@ void record(FusedOutput o, RecordContext& c, std::size_t first,
     const abi::FusedBytes p{e->address(c.uses.back()[0]), in.tables, in.samples, in.overlay, rows, in.overlay_tiles, extent, chunk,
                             in.flags | stride << 16, in.records, cells, in.ow, in.s, in.edge};
     const bool words = o == FusedOutput::Nv12 && !whole_words(x.width);
-    const bool square = shaded && linear(o);
+    const bool square = backdrop != Backdrop::Read && linear(o);
     const bool wide = !square && (linear(o) || (!words && c.device.deviceClass() == gpu::DeviceClass::VulkanCore));
     const auto& group = wide                      ? (bits_of(o) == 10 ? abi::kFusedWideGroup10 : abi::kFusedWideGroup)
                         : o == FusedOutput::Rgba8 ? abi::kFusedRgba8Group
@@ -251,7 +260,7 @@ void record(FusedOutput o, RecordContext& c, std::size_t first,
                         : square                  ? abi::kShadedBlocksGroup
                                                   : abi::kFusedBlocksGroup;
     const std::uint64_t threads = o == FusedOutput::Rgba8 ? c.width : words ? nv12_threads(x.width) : groups(x.width, 4);
-    const U pipeline = linear(o) ? 0 : shaded ? U(words) : wide ? kWide : words ? kWords : 0;
+    const U pipeline = linear(o) ? (backdrop == Backdrop::Stored ? kSquares : 0) : shaded ? U(words) : wide ? kWide : words ? kWords : 0;
     e->dispatch(c.pipelines[first + pipeline], &p, sizeof p, groups(threads, group[0]), groups(units, group[1]));
   }
   e->end();
@@ -318,7 +327,7 @@ FusedForm fused_output(FusedOutput o) {
   f.exec.plan = [o](std::span<const NodeShape> nodes, const PlanContext& pc) { return plan(o, nodes.front(), pc); };
   f.exec.sizes = [o](const SizeContext& c) { return sizes(o, c); };
   f.exec.cpu = [o](const CpuContext& c) { fused_pass::upload(o, c, 0); };
-  f.exec.record = [o](RecordContext& c) { fused_pass::record(o, c, 0, step::inputs); };
+  f.exec.record = [o](RecordContext& c) { fused_pass::record(o, c, 0, step::inputs, backdrop_of(o, !c.nodes.front()->inputs[0].empty())); };
   if (o == FusedOutput::PlanesWide) f.exec.fits = [o](const FitContext& c) { return fused_pass::fits(o, c); };
   if (linear(o)) f.exec.judge = judge_row_cells;
   return f;

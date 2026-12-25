@@ -22,20 +22,26 @@ void csApart(uint3 t : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint lane : 
     const int2 p = int2(t.xy);
     const uint edge = has(p) ? g.edge.Load(int3(p, 0)) : 0u;
     if (edge != 0u) {
-        uint4 before = 0u;
-        float3 lo = 1e9, hi = -1e9;
-        float faint = 1e9, bright = 0.0;
-        for (uint s = 0; s < 4; ++s) {
-            const uint4 w = recordWords(edge, s);
-            if (s != 0u && all(w == before)) continue;
-            before = w;
-            const Parts v = partsOfWords(w);
-            const float3 lab = shownLab(v);
-            faint = min(faint, luminanceOf(v.s.rgb)), bright = max(bright, luminanceOf(v.s.rgb));
-            lo = min(lo, lab), hi = max(hi, lab);
+        uint4 w[4];
+        float4 ow[2] = {float4(1e9), float4(0.0)}, light[2] = {float4(1e9), float4(0.0)};
+        [ForceUnroll] for (uint s = 0; s < 4; ++s) {
+            w[s] = recordWords(edge, s);
+            const Parts p4 = partsOfWords(w[s]);
+            ow[0] = min(ow[0], p4.ow), ow[1] = max(ow[1], p4.ow), light[0] = min(light[0], p4.s), light[1] = max(light[1], p4.s);
         }
-        // Two lights that both show white are apart too, for a lens spreads them.
-        if (distance(lo, hi) > g.frame->apart || bright > 1.5 * max(faint, 1.0)) InterlockedOr(groupApart[lane >> 5u], 1u << (lane & 31u));
+        // Two triangles of one surface mostly show nearly the same light, and that shows without the look: a colour that
+        // changes by a share of itself changes by about half of that here.
+        const float share = g.frame->apart / 200.0;
+        if (!(all(ow[1] - ow[0] <= share * ow[1]) && all(light[1] - light[0] <= share * light[1]))) {
+            float3 lo = 1e9, hi = -1e9;
+            for (uint s = 0; s < 4; ++s) {
+                uint4 its = w[0];
+                [ForceUnroll] for (uint j = 1; j < 4; ++j) if (j == s) its = w[j];
+                const float3 lab = shownLab(partsOfWords(its));
+                lo = min(lo, lab), hi = max(hi, lab);
+            }
+            if (distance(lo, hi) > g.frame->apart) InterlockedOr(groupApart[lane >> 5u], 1u << (lane & 31u));
+        }
     }
     GroupMemoryBarrierWithGroupSync();
     const uint2 tiles = tilesOf();

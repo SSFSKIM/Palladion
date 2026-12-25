@@ -28,10 +28,22 @@ inline constexpr std::size_t kMostMoments = 8;
 /// at each of its steps. They hold what they need of the description's steps, but not its pins.
 std::vector<std::shared_ptr<const OverlayStep>> overlay_moments(const FrameDescription& two, double pixels_per_unit,
                                                                 const PathExtent& extent);
+/// What two such moments show at the fifth of eight steps, the one that take_over_finish takes of those; null where they do not
+/// show the same things.
+std::shared_ptr<const OverlayStep> overlay_middle(const std::shared_ptr<const OverlayStep>& first, const std::shared_ptr<const OverlayStep>& second,
+                                                  const PathExtent& extent);
 
 /// A flat thing's matrix with a thickness, or one that has a volume as it is: of the points of the plane it says the same,
 /// and it has an inverse.
 std::array<double, 16> thickened(const std::array<double, 16>&);
+
+/// The largest side that a unit cube has once a matrix has placed it: something shows nowhere where that is 0.
+double largest_side(const std::array<double, 16>&);
+/// So small beside the side that something has at another step it has none: what is hidden by its scale, as many do it.
+inline constexpr double kNoSide = 1e-6;
+/// Whether something in 3D, or a card in it, shows nowhere at one step and somewhere at another. It comes or goes inside the
+/// shutter then, and by two moments alone it would grow out of a point, or shrink into one, all the while.
+bool comes_or_goes(const Scene3&);
 
 /// Where something is that two of its places tell, `a` a quarter into the shutter and `b` three quarters.
 class Between {

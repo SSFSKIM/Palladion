@@ -12,6 +12,7 @@ float3 toneMap(float3 x) {
     const float3 e = ocioViewTransform(shownLook(), x);
     return float3(shownDecode(e.x), shownDecode(e.y), shownDecode(e.z));
 }
+float exposureOfLook() { return 1.0; }  // toneMap has none either
 #include "place_picture.slang"
 
 // A sample's four words: O.r O.g, O.b W, S.r S.g, S.b C.

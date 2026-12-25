@@ -14,7 +14,7 @@ struct CompositePush {
     uint flags;    // eight bits of flags, eight of view transform, sixteen of shutter steps
     uint lo;
     uint hi;
-    uint rest;     // where the runs' other places begin (compose_common.slang)
+    uint rest;     // where the runs' other places lie (compose_common.slang)
     DescriptorHandle<Texture2D<float4>> ow;
     DescriptorHandle<Texture2D<float4>> s;
     DescriptorHandle<Texture2D<uint>> edge;

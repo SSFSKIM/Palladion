@@ -68,7 +68,7 @@ float3 goes(PoseRows r, float2 at, float depth) {
     const float w = max(1.0 + dot(r.w, p), 1e-3);  // behind the camera there: far off
     return float3(at.x + dot(r.x, p), at.y + dot(r.y, p), depth + dot(r.depth, p)) / w;
 }
-static const float kNowhere = -1e6;
+static const float kNoPlace = -1e6;
 // The place of the view that is at `there` then, if the view has its thing in the depth `depth` there.
 float2 comes(PoseRows r, float2 there, float depth) {
     const float2 a = float2(1.0 + r.x.x - there.x * r.w.x, r.x.y - there.x * r.w.y);
@@ -76,7 +76,7 @@ float2 comes(PoseRows r, float2 there, float depth) {
     const float w = 1.0 + r.w.z * depth + r.w.w;
     const float2 c = float2(there.x * w - r.x.z * depth - r.x.w, there.y * w - r.y.z * depth - r.y.w);
     const float det = a.x * b.y - a.y * b.x;
-    if (abs(det) < 1e-6) return float2(kNowhere);  // seen edge-on then
+    if (abs(det) < 1e-6) return float2(kNoPlace);  // seen edge-on then
     const float2 at = float2(c.x * b.y - a.y * c.y, a.x * c.y - c.x * b.x) / det;
-    return dot(r.w.xy, at) + w > 1e-3 ? at : float2(kNowhere);
+    return dot(r.w.xy, at) + w > 1e-3 ? at : float2(kNoPlace);
 }

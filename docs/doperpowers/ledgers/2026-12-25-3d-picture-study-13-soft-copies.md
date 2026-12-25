@@ -1,0 +1,113 @@
+# Many soft copies: the form
+
+The question, from [the design](../specs/2026-12-24-c12-3d-picture-design.md) (section 3): in which form do thousands of soft, see-through copies (snow, leaves, sparks, smoke, confetti, brush strokes) come out right, sharp and blurred, and fast?
+
+**Copies sorted by depth on the GPU and blended by the raster in that order, one quad a copy that covers its whole way through a slice of the shutter; four slices.** Before that, a light pass finds in each pixel the nearest copy that covers more than half, and what lies behind it is blended before what lies in front. No lists, no limit.
+
+- **7 to 75 times as fast with the shutter open at 1080p** in the nine scenes drawn so, and nearer to the exact picture in seven of them. 36,000 snowflakes: 29 ms today, 1.6 here, error 4.7 and 2.1 steps of 255. 47,000 sparks: 146 and 1.9 ms, 26.7 and 5.6 steps. (The two times don't measure the same thing: see *Times*.)
+- **Large soft puffs go to a layer of a quarter of the size,** in one slice: 207 ms today, 0.74 here, 0.18 of a step off. At 4K today's engine refuses that scene.
+- **Not better:** the painted bay with a camera that runs is 2.0 steps off where today is 1.4. A field of grass that covers the picture 16 times over is right, and with 13.4 ms still too slow; blended from the front in batches it takes 6.2 (below), and that is the way the engine should take where many layers close a place.
+
+## The form
+
+**One quad for the whole way.** At a pixel, the way of the picture under it is a straight stretch in the picture's own coordinates. How much of that stretch lies in the picture is worked out in closed form, softened by the pixel's square, and the picture is read once along it by the sampler's anisotropic filter. A copy that is smaller than a pixel spreads its light over one, by the same formula.
+
+**The filter's width is a number, not a taste.** The sampler's own tent spreads by a quarter of a texel's square and a pixel's square by a twelfth, so a read across the way is 0.577 of a pixel wide. At a full pixel, snow is 5.1 steps off in place of 2.9.
+
+**Four slices of the shutter.** Smears that overlap are blended as if they were independent, though things that move together hide each other all the time. One slice is enough for lonely flakes and wrong in crowds that hide each other: confetti is 6.7 steps off with one, 2.9 with two, 1.4 with four. Each slice is a target of its own; their mean is taken as light, before the look.
+
+**Parted at the nearest copy with weight.** Sorted by their middles alone, copies that lean and cross are wrong: that by itself is 9.0 steps in the bay, 2.9 in the leaves, 1.4 in the confetti and nothing in snow, sparks, smoke and cells (the exact picture with only the order changed). With the light pass the bay comes from 9.0 to 2.7, everything else included. Half is the best place to part: at 0.3 the bay is 2.9 off, at 0.8 4.1.
+
+**Bright small things need the area they stand on.** A spark that fills a third of a pixel, 60 times as bright as white, isn't a pixel of a third of that light: it is white on a third of the area. A second number a pixel, the area touched, brings sharp sparks from 32 to 21 steps and dust from 17 to 9. With the shutter open it isn't needed.
+
+**What hides a copy** is asked as for lines: the copy's own place in the world, looked up in the solids' depth in the middle of the shutter. A picture of the nearest and farthest solid in 8 x 8 pixels answers for most.
+
+**The sort:** a radix sort of the middles' depths, eight bits a pass. It takes 0.08 ms for 420 copies, 0.09 for 13,500, 0.10 for 36,000, 0.11 for 47,000 and 0.16 for 110,000 (palladion-l4 at 2,040 MHz, warm; the order was read back and is right in all six). The times in the table are without it.
+
+## Errors
+
+RMS in steps of 255 over the pixels that a copy touches, 1080p. The exact picture has 16 places a pixel and 128 instants, or 64 places with the shutter closed. **"Today" is not the engine's own picture** but the same exact renderer with the raster's four places, eight instants and one read a pixel. Pixels where a solid has an edge of its own are left out, since the engine has a rule of its own there; within 4 pixels of such edges the smoke is 1.0 step off at the full size and 1.4 at a quarter.
+
+| In view | Sharp: today, this form | Open: today | one slice | **four** |
+|---|---|---:|---:|---:|
+| Snow, 36,000 flakes, camera walking | 7.6, **2.8** | 4.7 | 3.3 | **2.1** |
+| Autumn leaves, 13,500, some tumbling | 9.7, **3.1** | 6.3 | 3.7 | **1.8** |
+| Sparks, 47,000, light alone | 36.4, **20.9** | 26.7 | 8.8 | **5.6** |
+| Smoke, 420 puffs, 40 screens | 0.10, 0.26 | 0.03 | 0.10; quarter size 0.18 | 0.11 |
+| Confetti, 8,200, turning fast | 5.0, **2.4** | 1.7 | 6.7 | **1.4** |
+| The painted bay's strokes, 13,300 | 3.2, **2.7** | 2.8 | 2.7 | **2.4** |
+| The bay, camera running (22 pixels a shutter) | the same | **1.4** | 4.5 | 2.0 |
+| *Held back:* cells, 770 large discs | 0.27, 0.23 | 0.12 | 0.75 | 0.14 |
+| *Held back:* dust, 110,000 specks, turning camera | 19.5, **9.0** | 11.6 | **2.4** | 2.5 |
+| *Held back:* grass, 19,700 blades, 16 screens | 2.3, **0.8** | 1.7 | 2.4 | **0.8** |
+
+*Held back* were written with the others but first drawn when the form stood; none of its numbers was chosen on them. The batches from the front came after I had seen the grass, and because of it.
+
+**4K,** open, today and four slices: snow 2.3, 1.9; leaves 3.7, 1.1; sparks 33.0, 4.8; confetti 2.0, 1.3. The other scenes have no exact picture at 4K.
+
+**From frame to frame,** six consecutive frames: how much the error itself changes, today and four slices: snow 5.0, 2.4; leaves 7.7, 2.3; confetti 2.1, 1.7. I looked at five consecutive frames of each beside the exact ones and can't tell which is which; today's show combs on fast confetti.
+
+Pictures, exact, exact mean light developed once, today, the form, errors four times enlarged below: `~/.local/share/palladion-3d-picture/soft-copies/` on the MacBook (`leaves_b.png` first; `motion_*.png` consecutive frames: exact, today, form).
+
+## Times
+
+palladion-l4, 2026-12-25, under the lock, processes warmed for 12 s or a whole first round. ms.
+
+**The two columns differ in what they hold.** *Today* is the 51st's whole frame, solids and encoder with it (`palladion master`, 24 frames none of which the daemon had drawn before; mean of the second and third run). *The form* is its own passes in a small runner, with the last step over every pixel and without solids, sort or encoder. The same frame without copies took about 1.3 ms in one scene. The clock wasn't held: it stood near 2,000 MHz in today's rows and at 1,100 to 1,450 in the form's, which were against the card's 72 W, so the form is shown slower than at an equal clock.
+
+| | 1080p sharp: today, form | 1080p open: today | **form** | 4K open: today | **form** |
+|---|---|---:|---:|---:|---:|
+| Snow | 5.0, 0.68 | 29 | **1.6** | 90 | 4.4 |
+| Leaves | 6.5, 0.99 | 28 | **2.9** | 92 | 9.0 |
+| Sparks | 4.6, 0.66 | 146 | **1.9** | 406 | 5.4 |
+| Smoke, quarter size, one slice | 94, 0.69 | 207 | **0.74** | refused | 3.6 |
+| Smoke, full size | 94, 1.8 | 207 | 10.3 | refused | 40 |
+| Confetti | 2.8, 0.67 | 28 | **1.5** | 78 | 4.5 |
+| Bay | 6 to 12, 1.0 | 15 | **3.0** | 71 | 8.9 |
+| Bay, camera running | 6 to 10, 1.0 | 39 | **4.2** | 151 | 14.4 |
+| Cells | 6 to 11, 0.88 | 40 | **2.9** | 151 | 10.3 |
+| Dust | 4.6, 0.85 | 34 | **2.6** | 122 | 5.2 |
+| Grass | 41, 3.0 | 122 | 13.4 | 396 | 41 |
+
+*A trap in taking today's times:* a daemon keeps what it has drawn. My first rows gave today 1.1 ms for sharp confetti, because the camera hardly moved; every run now has a film of its own.
+
+**The grass.** Its time goes to blades that nobody sees. Throwing out what stands behind a nearest blade that is opaque through the whole slice was measured first, and it isn't enough: 9.7 to 9.4 ms in one run, 13.4 to 12.2 in another. One blade alone closes 63 % of the touched pixels through a slice; the crowd together closes 97 %. The rest of the way is to blend from the front, in batches, and to shut the pixels that are full between two batches, so that the depth test throws out what comes later. On the shared card, where other jobs ran beside it, the grass goes from 15.4 ms to 6.2 with four batches and 4.8 with eight, and with one slice from 9.4 to 3.0. These rows sort by middles alone, without the parting at the nearest copy; the error is the same with and without batches (2.09 and 2.09 open, 2.67 and 2.67 sharp), since a pixel is shut only when less than 1/512 gets through.
+
+Clean rows of the whole form, with the parting, on palladion-l4 at 1080p (ms at the clocks the card chose, 1100 to 1470 MHz, 66 to 78 W; the last column holds the picture of eight batches against the one of none):
+
+| Scene | no batches | 1 | 2 | 4 | 8 | largest difference, steps of 255 | pixels off by over half a step, in a million |
+|---|---|---|---|---|---|---|---|
+| Grass | 13.4 | 12.1 | 9.2 | 6.8 | **6.2** | 11.8 | 221 |
+| Leaves | 2.92 | 2.88 | 2.89 | 3.01 | 3.33 | 32.7 | 6844 |
+| Bay | 3.04 | 3.38 | 3.45 | 3.55 | 3.90 | 1.6 | 81 |
+| Snow | 1.57 | 1.91 | 1.98 | 2.14 | 2.43 | 0.04 | 0 |
+| Cells | 2.90 | 3.35 | 3.57 | 3.97 | 4.80 | 0.2 | 0 |
+
+So the batches halve the grass and cost everybody else, and the picture is *not* quite unchanged, which this page first claimed. The differences are there with one batch already and hardly grow with more, so they come from the shutting and not from the order: 1/512 of a bright light behind a dark leaf is several steps where the picture is dark. The engine therefore shuts a pixel only where the slab's cover is 1 to the last bit, where the blend adds nothing at all; what that costs the grass is measured there, not here.
+
+## Tried and left
+
+- *Batches from the front everywhere:* they pay only where many layers close a place. Nothing in the smoke (1.26 to 1.18 ms), slower in the bay. So the number of batches has to come from how many screens the crowd covers.
+- *Shutting pixels behind one opaque copy only:* see *the grass*.
+- *Two stretches a copy in place of one:* dearer than two slices and no better.
+- *A shorter first pass with corners of its own:* its depth differs in the last bits, and copies lose against themselves. All passes share one vertex shader.
+- *Plain reads behind what is nearly opaque:* saves 0.03 ms.
+
+## What it means for the parts
+
+- **Handed on:** a slab for each slice, light and what it lets through in one binary16 target, and with the shutter closed the area touched. Each slice's slab lies over what stood behind it in that slice: laid over the mean of the whole shutter it would double-count things that move together. The colours are `S` or `O` as the design says; the look comes after the slices' mean.
+- **The class is a copy's own:** how fine its picture lies on the screen and how far it moves say whether it goes to the coarse layer. Where both classes mix, the order by depth has to hold across them. Not tried.
+- **Tiles that move as one** (the bay with a running camera) read one finished picture along their way in the design; there the sharp crowd goes into that picture. It should mend the one case that is worse than today. Not tried.
+- **Light:** once for each small copy, from its middle. The scenes here carry light of their own, so nothing of it is measured. Shadows of crowds are 3d-light's; from here they would need the sorted copies toward the lamp.
+- **Words that authors lack:** a row that picks its picture from a sheet; copies that add their light and hide nothing (sparks); a share of the shutter for a crowd. An opacity by row and materials on copies are on `c5/materials-on-copies`.
+
+## What is not known
+
+- **A pane or a card in the middle of a crowd.** One slab at one depth would be wrong for half of the snow. The way is to part the crowd at that depth as at the nearest copy with weight. Not tried.
+- The lens, Metal, and anything inside the engine.
+- Two copies under a half that cross are still laid in the order of their middles.
+- The viewers' score (`C11`).
+
+## To repeat it
+
+Branch `scratch/soft-copies`, `spikes/soft-copies/`: `cases.py` makes the scenes, `truths.sh` and `big.sh` count the exact pictures, `soft.slang` is the form, `go.sh` draws and judges, `timed.sh` times it, `engine_today.py`, `engine_build.sh` and `engine_time.sh` do the same scenes with today's engine. `b-k4-g1-core` is the form with the shutter open, `s-core-xAREA=1` with it closed, `b-k1-g1-xLOW=4` the coarse layer.

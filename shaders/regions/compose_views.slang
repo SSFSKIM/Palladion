@@ -26,7 +26,7 @@ struct ViewsPush {
     uint flags;      // compose.slang's; HAS_VIEW and HAS_OVERLAY are the opening step's, for its ids
     uint2 lo;
     uint2 hi;
-    uint rest;       // where the runs' other places begin (compose_common.slang)
+    uint rest;       // where the runs' other places lie (compose_common.slang)
     uint pad;
     DescriptorHandle<Texture2D<uint>> viewIds;
     DescriptorHandle<Texture2D<uint>> overlayIds;

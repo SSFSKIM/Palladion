@@ -2,8 +2,8 @@
 // exactly rounded samples at edges; the summary averages are not an equivalent source, for the view runs on each sample.
 //
 // For a kernel in a module with NO_CONTRACT, compiled after the generated views.slang (ocioViewTransform). It declares
-// its push block `g` with `float* tables` (four floats of linear background, then the view transforms' tables) and
-// `uint flags` (HAS_VIEW, HAS_OVERLAY; bits 8 to 15 the view transform). composite.h's composite_step::Inputs has the values.
+// its push block `g` with `float* tables` (the linear background, the exposure where there is one, then the view transforms'
+// tables) and `uint flags` (HAS_VIEW, HAS_OVERLAY; bits 8 to 13 the view transform; OVERLAY_ABOVE, EXPOSED). composite.h's composite_step::Inputs has the values.
 #include "../tier1/half16.slang"
 #include "overlay_record.slang"
 #include "overlay_over.slang"
@@ -18,13 +18,29 @@ struct View {
     DescriptorHandle<Texture2D<uint>> edge;
 };
 
-static const uint HAS_VIEW = 1u, HAS_OVERLAY = 2u;
+static const uint HAS_VIEW = 1u, HAS_OVERLAY = 2u, OVERLAY_ABOVE = 0x4000u, EXPOSED = 0x8000u;
+// UNFINISHED: of a module that makes the bytes of a picture itself, between which and them there is no finish. It has neither of the
+// two then, and doesn't ask: the question alone is 3% of a still 3D frame, on an L4.
+#ifdef UNFINISHED
+bool ofFinish(uint flag) { return false; }
+#else
+bool ofFinish(uint flag) { return (g.flags & flag) != 0u; }
+#endif
 float ocioTableAt(uint i) { return g.tables[4u + i]; }
 float reinhardW4(float x) { return clamp(x * (1.0 + x / 16.0) / (1.0 + x), 0.0, 1.0); }
-float3 toneMap(float3 x) {
-    if ((g.flags >> 8 & 0xffu) == 1u) return float3(reinhardW4(x.x), reinhardW4(x.y), reinhardW4(x.z));
-    return srgbDecode(ocioViewTransform(g.flags >> 8 & 0xffu, x));
+float3 viewTransform(float3 x) {
+    if ((g.flags >> 8 & 0x3fu) == 1u) return float3(reinhardW4(x.x), reinhardW4(x.y), reinhardW4(x.z));
+    return srgbDecode(ocioViewTransform(g.flags >> 8 & 0x3fu, x));
 }
+#ifndef OWN_LOOK  // of a kernel that has a toneMap of its own (finish_light.slang)
+// Under a finish's exposure the look sees its light so, and gives it back as light that has none: whoever finishes the picture
+// (finish_picture.slang) multiplies all of it by that, what is drawn too.
+float3 toneMap(float3 x) {
+    if (!ofFinish(EXPOSED)) return viewTransform(x);
+    return viewTransform(x * g.tables[3]) / g.tables[3];
+}
+float exposureOfLook() { return ofFinish(EXPOSED) ? g.tables[3] : 1.0; }
+#endif
 
 struct OverlayRec {
     uint4 raw;
@@ -58,12 +74,28 @@ float4 sampleShares(OverlayRec ov) {
 // sum then stops at the brighter of white and what is below it. Without such light no sum is above that, so the bound is
 // only taken there.
 float3 closeRun(Places p, float m, OverlayRec ov) {
+    const Held places = { p };
+    return closeRun(places, m, ov, p.apart ? meanOf(places, sampleShares(ov), m) : onlyOf(p.at[0]));
+}
+float3 closeRun<P : IPlaces>(P p, float m, OverlayRec ov, Mean mean) {
     if (ov.a == 1.0) return srgbDecode(ov.o);
-    const float3 B = pixelPicture(p, sampleShares(ov), m);
+    return underOverlay(pixelPicture(p, sampleShares(ov), m, mean), ov);
+}
+// The overlay over the backdrop's picture, where it isn't opaque.
+float3 underOverlay(float3 B, OverlayRec ov) {
     if (ov.a == 0.0 && all(ov.o == 0.0)) return B;
-    return overlayOver(ov.o, ov.a, B);
+    return overlayOver(ov.o, ov.a, B, ofFinish(OVERLAY_ABOVE));
 }
 
+// The samples that a view keeps of a pixel.
+struct StoredPlaces : IPlaces {
+    uint4* samples;
+    Parts place(uint j) {
+        const uint4 v = samples[j];
+        const float2 sbc = unpackHalf2(v.w);
+        return placeWith(float4(unpackHalf2(v.x), unpackHalf2(v.y)), float3(unpackHalf2(v.z), sbc.x), sbc.y);
+    }
+};
 // What a view has at a pixel. A float4 prefix before the LUT supplies the linear background when there is no view.
 Places contribution(View view, uint2 xy) {
     if (view.present == 0u) return everywhere({ float4(g.tables[0], g.tables[1], g.tables[2], 0), float4(0) });
@@ -77,17 +109,28 @@ Places contribution(View view, uint2 xy) {
     }
     Places p;
     p.apart = true;
-    [ForceUnroll] for (uint j = 0; j < 4; ++j) {
-        uint4 v = view.samples[(edge - 1u) * 4u + j];
-        const float2 sbc = unpackHalf2(v.w);
-        p.at[j] = placeWith(float4(unpackHalf2(v.x), unpackHalf2(v.y)), float3(unpackHalf2(v.z), sbc.x), sbc.y);
-    }
+    const StoredPlaces stored = { view.samples + 4u * (edge - 1u) };
+    [ForceUnroll] for (uint j = 0; j < 4; ++j) p.at[j] = stored.place(j);
     return p;
 }
 
+// The same of a one-step exposure for a kernel that looks at the places one by one: its light as one, and where it keeps its samples.
+Mean stepMean(View view, uint2 xy, float4 shares, out StoredPlaces stored) {
+    stored.samples = view.samples;
+    if (view.present == 0u) return onlyOf({ float4(g.tables[0], g.tables[1], g.tables[2], 0), float4(0) });
+    const uint edge = view.edge.Load(int3(xy, 0));
+    if (edge - 1u < view.records) {
+        stored.samples = view.samples + 4u * (edge - 1u);
+        return meanOf(stored, shares, 1.0);
+    }
+    const float4 s = view.s.Load(int3(xy, 0));
+    return onlyOf(placeWith(view.ow.Load(int3(xy, 0)), s.xyz, -s.w));
+}
 // The picture of a one-step exposure at a pixel, from its view and its overlay record (zeros where it has none).
 float3 oneStep(View view, uint2 xy, uint4 overlay) {
     const OverlayRec ov = unpackOverlay(overlay);
     if (ov.a == 1.0) return srgbDecode(ov.o);
-    return closeRun(contribution(view, xy), 1.0, ov);
+    StoredPlaces stored;
+    const Mean mean = stepMean(view, xy, sampleShares(ov), stored);
+    return closeRun(stored, 1.0, ov, mean);
 }
