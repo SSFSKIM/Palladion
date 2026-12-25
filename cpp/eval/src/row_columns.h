@@ -109,12 +109,25 @@ struct RowMap {
   }
 };
 
-/// The copies of 2D nodes that a Copies draws at the instant of `kept`, by row: `f(row, child, map)`, `child` being which of
-/// its children the row shows, and only those that `shows(child)` holds of. `c`: a flat NodePrep::CopiesPrep. A row that is
-/// not there, or that a column gives something that is no number, is not drawn, as the GPU has it of surfaces.
-template <class Prep, class Shows, class F>
-void each_copy(const Prep& c, const RowColumns::Kept& kept, Shows&& shows, F&& f) {
-  const RowColumns& rows = *c.rows;
+/// The rows of a flat NodePrep::CopiesPrep at the instant of `kept`: which of its children each shows, and where. A row that
+/// is not there, or that a column gives something that is no number, is not drawn, as the GPU has it of surfaces.
+class CopiedRows {
+ public:
+  template <class Prep>
+  CopiedRows(const Prep& c, const RowColumns::Kept& kept) : rows_(c.rows->rows()) {
+    const auto column = [&](std::uint32_t k) { return k == kNone ? Column{} : Column{c.rows->values(k, kept), c.rows->width(k)}; };
+    place_ = column(c.place), turn_ = column(c.turn), size_ = column(c.size), shown_ = column(c.shown), which_ = column(c.which), itself_ = column(c.itself);
+  }
+  std::uint32_t rows() const { return rows_; }
+  /// The child that row r shows, by its number among those that draw; kNone where it shows none.
+  std::uint32_t child(std::uint32_t r) const {
+    if (!itself_.finite(r) || (shown_.at && !(*shown_.row(r) >= 0.5)) || !place_.finite(r) || !turn_.finite(r) || !size_.finite(r)) return kNone;
+    const double child = which_.at ? std::floor(*which_.row(r) + 0.5) : 0;
+    return child >= 0 && child < 0x1p31 ? std::uint32_t(child) : kNone;
+  }
+  RowMap map(std::uint32_t r) const { return RowMap(place_.row(r), place_.width, turn_.row(r), turn_.width, size_.row(r), size_.width); }
+
+ private:
   struct Column {
     const double* at = nullptr;
     std::uint32_t width = 0;
@@ -125,14 +138,8 @@ void each_copy(const Prep& c, const RowColumns::Kept& kept, Shows&& shows, F&& f
       return sum == 0;
     }
   };
-  const auto column = [&](std::uint32_t k) { return k == kNone ? Column{} : Column{rows.values(k, kept), rows.width(k)}; };
-  const Column place = column(c.place), turn = column(c.turn), size = column(c.size), shown = column(c.shown), which = column(c.which), itself = column(c.itself);
-  for (std::uint32_t r = 0; r < rows.rows(); ++r) {
-    if (!itself.finite(r) || (shown.at && !(*shown.row(r) >= 0.5))) continue;
-    const double child = which.at ? std::floor(*which.row(r) + 0.5) : 0;
-    if (!(child >= 0 && child < 0x1p31) || !shows(std::uint32_t(child)) || !place.finite(r) || !turn.finite(r) || !size.finite(r)) continue;
-    f(r, std::uint32_t(child), RowMap(place.row(r), place.width, turn.row(r), turn.width, size.row(r), size.width));
-  }
-}
+  Column place_, turn_, size_, shown_, which_, itself_;
+  std::uint32_t rows_;
+};
 
 }  // namespace palladion::eval

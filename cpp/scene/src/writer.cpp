@@ -1373,7 +1373,6 @@ void Writer::shape(std::uint32_t i, const Passed& from, const Scene& sc, bool of
   shapes_.list.clear(), shapes_.fades.clear(), shapes_.of_child.clear();
   const auto at = [&](std::uint32_t n) -> const EvaluatedNode& { return node(sc, n); };
   std::vector<std::pair<std::uint32_t, Passed>> above{{i, from}};
-  std::vector<std::uint32_t> fades;  // the columns that fade the node in hand
   eval::paint_in_order(
       prep(i).children, eval::Beside({}, at), at, [&](std::uint32_t n) { return std::span<const std::uint32_t>(prep(n).children); },
       [&](std::uint32_t n) { return prep(n).part; }, [&](std::uint32_t n) { return at(n)[P::Visible][0] != 0; },
@@ -1447,54 +1446,92 @@ void Writer::copies(std::uint32_t i, const Stands& at, const Passed& from, const
   eval::RowColumns::Kept once;
   eval::RowColumns::Kept& worked = own ? own->rows : once;
   rows.at({sc.time, sc.reads}, worked);
+  const eval::CopiedRows copied(c, worked);
+  const auto shapes = [&](std::uint32_t r) {
+    const std::uint32_t child = copied.child(r);
+    return child < shapes_.of_child.size() ? shapes_.of_child[child] : std::pair{0u, 0u};
+  };
+  std::size_t most = 0;
+  for (std::uint32_t r = 0; r < copied.rows(); ++r) most += shapes(r).second - shapes(r).first;
+  if (!most) return;
   struct Column {
     const double* at = nullptr;
     std::uint32_t width = 0;
     const double* row(std::uint32_t r) const { return at ? at + std::size_t(r) * width : nullptr; }
   };
   const auto column = [&](std::uint32_t k) { return k == eval::kNone ? Column{} : Column{rows.values(k, worked), rows.width(k)}; };
+  std::vector<Column> fades;
+  for (const std::uint32_t k : shapes_.fades) fades.push_back(column(k));
+  // A node's record is written in the frame's block at once. The block holds what a shape's draws share, once, and they name
+  // it and hold nothing, as into_block has it of a path of the block's.
+  const bool at_once = of_frame && &out == &made_ && made_.empty();
   struct Own {
+    Draw2 draw;  // what each copy's is made from
     const Shape* s;
     Column color, alpha;
+    bool unhashed = false;
   };
   std::vector<Own> owns;
-  std::vector<Column> fades;
-  for (const Shape& s : shapes_.list) owns.push_back({&s, column(s.color), column(s.alpha)});
-  for (const std::uint32_t k : shapes_.fades) fades.push_back(column(k));
+  owns.reserve(shapes_.list.size());
+  bool finite_shapes = true;
+  for (const Shape& s : shapes_.list) {
+    Own& o = owns.emplace_back(Own{s.draw, &s, column(s.color), column(s.alpha)});
+    Draw2& d = o.draw;
+    d.place = at.place;
+    if (at.place == Place::InView) {
+      d.transform = {};
+      if (d.stroke) d.stroke->width = 0, d.width_in_view = s.width;
+    }
+    if (!at_once) continue;
+    o.unhashed = holds_nothing(d.geometry.path);
+    const auto held = block().make(Draw2(d));
+    const auto named = [](auto& p, const auto& of) {
+      if (of) p = {std::remove_cvref_t<decltype(p)>(), of.get()};
+    };
+    named(d.geometry.path, held->geometry.path), named(d.gradient, held->gradient), named(d.picture, held->picture);
+    named(d.field, held->field), named(d.form, held->form), named(d.edge, held->edge);
+    finite_shapes = finite_shapes && finite_draws({&d, 1});
+  }
+  Draw2* const first = at_once ? block().array<Draw2>(most) : nullptr;
+  Draw2* next = first;
+  if (!at_once) out.reserve(out.size() + most);
   constexpr double kReach = 0x1p64;  // finite_draws' own
-  const auto finite = [](const double* v, std::uint32_t n) {
-    for (std::uint32_t k = 0; k < n; ++k)
-      if (!std::isfinite(v[k])) return false;
-    return true;
+  const auto within = [&](const Affine2d& m) {
+    bool all = true;
+    for (const double v : m) all = all && std::fabs(v) <= kReach;
+    return all;
   };
-  const auto within = [&](const Affine2d& m) { return std::ranges::all_of(m, [&](double v) { return std::fabs(v) <= kReach; }); };
-  const auto shows = [&](std::uint32_t child) { return child < shapes_.of_child.size() && shapes_.of_child[child].first < shapes_.of_child[child].second; };
-  eval::each_copy(c, worked, shows, [&](std::uint32_t r, std::uint32_t child, const eval::RowMap& row) {
-    const auto [first, last] = shapes_.of_child[child];
+  for (std::uint32_t r = 0; r < copied.rows(); ++r) {
+    const auto [from, to] = shapes(r);
+    if (from == to) continue;
+    const eval::RowMap row = copied.map(r);
     const FlatMap map(at.map, row);
     std::optional<FlatMap> scene_map;
     if (at.scene_map) scene_map.emplace(*at.scene_map, row);
-    for (std::uint32_t k = first; k < last; ++k) {
-      const Shape& s = *owns[k].s;
+    for (std::uint32_t k = from; k < to; ++k) {
+      const Own& o = owns[k];
+      const Shape& s = *o.s;
       double opacity = s.opacity;
       for (std::uint32_t f = s.fades; f < s.fades_end; ++f) opacity *= *fades[f].row(r);
       if (s.fades != s.fades_end && !eval::opacity_shows(opacity)) continue;
-      const double* alpha = owns[k].alpha.row(r);
+      const double* alpha = o.alpha.row(r);
       if (alpha && !eval::fill_shows(*alpha)) continue;
-      const double* color = owns[k].color.row(r);
-      if (color && !finite(color, 3)) continue;
+      const double* color = o.color.row(r);
+      if (color && !(std::isfinite(color[0]) && std::isfinite(color[1]) && std::isfinite(color[2]))) continue;
       const Affine2d m = map.after(s.place);
       if (!within(m)) continue;  // farther than a draw can be: no frame sees it
-      Draw2& d = out.emplace_back(s.draw);
-      d.place = at.place;
+      Draw2& d = first ? *new (next++) Draw2(o.draw) : out.emplace_back(o.draw);
       if (at.place == Place::InView) {
-        d.transform = {};
         d.placement = m;
-        if (d.stroke) d.stroke->width = 0, d.width_in_view = s.width;
       } else {
         d.transform = affine2f(m);
-        if (scene_map) d.scene_map = affine2f(scene_map->after(s.place));
-        else if (of_frame) copied_places_.push_back(m);
+        if (scene_map) {
+          const Affine2d in_scene = scene_map->after(s.place);
+          d.scene_map = affine2f(in_scene);
+          finite_shapes = finite_shapes && within(in_scene);
+        } else if (of_frame && !first) {
+          copied_places_.push_back(m);
+        }
       }
       d.opacity = f32(clamp01(opacity));
       if (color) {
@@ -1502,8 +1539,14 @@ void Writer::copies(std::uint32_t i, const Stands& at, const Passed& from, const
         d.color[0] = c4[0], d.color[1] = c4[1], d.color[2] = c4[2];
       }
       if (alpha) d.color[3] = f32(double(d.color[3]) * clamp01(*alpha));
+      if (!first) continue;
+      if (o.unhashed) unhashed_.push_back(&d);
+      if (d.rest) block().owns(&d);
     }
-  });
+  }
+  if (!first) return;
+  block().give_back(next);
+  placed_ = {{first, next}, finite_shapes};
 }
 
 template <class Drawn>
@@ -2153,6 +2196,7 @@ void Writer::hash_paths() {
 }
 
 std::span<const Draw2> Writer::into_block() {
+  if (!placed_.draws.empty()) return std::exchange(placed_, {}).draws;
   if (made_.empty()) return {};
   FrameBlock& b = block();
   Draw2* at = b.array<Draw2>(made_.size());
@@ -2173,8 +2217,9 @@ std::span<const Draw2> Writer::into_block() {
 }
 
 void Writer::written(Kept::Node& kn, bool cut) {
+  const bool finite = !placed_.draws.empty() && placed_.finite;  // as copies() found
   const std::span<const Draw2> r = into_block();
-  kn.finite = finite_draws(r);
+  kn.finite = finite || finite_draws(r);
   kn.in_view = std::any_of(r.begin(), r.end(), [](const Draw2& d) { return d.place == Place::InView; });
   kn.inline_ = cut;
   kn.written = true;
@@ -2195,20 +2240,23 @@ void Writer::keep(Kept::Node& kn, const Kept::Node* before) {
   }
   const std::span<const Draw2> r = kn.records();
   auto own = std::make_shared<std::vector<Draw2>>(r.begin(), r.end());
-  const Path32* last = nullptr;
-  std::shared_ptr<const Path32> path;  // a node's fill and stroke name one path
-  for (Draw2& d : *own) {
-    if (d.gradient) d.gradient = std::make_shared<const Gradient>(*d.gradient);
-    if (d.picture) d.picture = std::make_shared<const PictureUse>(*d.picture);
-    if (d.field) d.field = std::make_shared<const FieldUse>(*d.field);
-    if (d.form) d.form = std::make_shared<const FormUse>(*d.form);
-    if (d.edge) d.edge = std::make_shared<const EdgeUse>(*d.edge);
-    if (!holds_nothing(d.geometry.path)) continue;
-    if (d.geometry.path.get() != last) {
-      last = d.geometry.path.get();
-      path = std::make_shared<const Path32>(*last);
+  // What several draws name is one value again: a node's fill and stroke one path, a Copies' draws of a shape all of it.
+  std::unordered_map<const void*, std::shared_ptr<const void>> moved;
+  const void* last = nullptr;
+  std::shared_ptr<const void> last_moved;
+  const auto move = [&]<class T>(std::shared_ptr<const T>& p) {
+    if (!p) return;
+    if (p.get() != last) {
+      last = p.get();
+      std::shared_ptr<const void>& to = moved[last];
+      if (!to) to = std::make_shared<const T>(*p);
+      last_moved = to;
     }
-    d.geometry.path = path;
+    p = std::static_pointer_cast<const T>(last_moved);
+  };
+  for (Draw2& d : *own) {
+    move(d.gradient), move(d.picture), move(d.field), move(d.form), move(d.edge);
+    if (holds_nothing(d.geometry.path)) move(d.geometry.path);
   }
   ctx_.counts->records_moved += own->size();
   const Draw2* at = own->data();

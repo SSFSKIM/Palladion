@@ -736,6 +736,10 @@ class Writer {
   std::unordered_map<std::uint32_t, Cut> cuts_;
   std::vector<std::pair<const Scene*, detail::HeaderRange>> header_range_;  // header_in_range's answers, by scene, this step
   std::vector<Draw2> made_;      // the draws of the node being written, before they go into the block
+  struct {
+    std::span<Draw2> draws;
+    bool finite = true;
+  } placed_;                     // those of a Copies, which copies() writes in the block at once where they were for made_
   std::vector<Draw2*> unhashed_;  // the step's draws in the block whose path is the block's (hash_paths)
   S::InlinePathT narrow_;        // generated_at's scratch
   bool form_only_ = false;       // draws() stops at the plain form (make_form)

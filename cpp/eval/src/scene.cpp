@@ -2578,17 +2578,21 @@ std::array<double, 6> SceneEvaluator::Impl::read_box(const ReadEntry& e, const S
     std::vector<std::uint32_t> of;  // by which child it is, the child
     for (const std::uint32_t k : content[c])
       if (nodes[k].child != kNone) of.resize(std::max<std::size_t>(of.size(), nodes[k].child + 1), kNone), of[nodes[k].child] = k;
-    each_copy(p, kept, [&](std::uint32_t child) { return child < of.size() && of[child] != kNone; }, [&](std::uint32_t, std::uint32_t child, const RowMap& row) {
+    const CopiedRows rows(p, kept);
+    for (std::uint32_t r = 0; r < rows.rows(); ++r) {
+      const std::uint32_t child = rows.child(r);
+      if (child >= of.size() || of[child] == kNone) continue;
+      const RowMap row = rows.map(r);
       Mat4 at = kIdentity, held;
-      for (int r = 0; r < 3; ++r)
-        for (int k = 0; k < 4; ++k) at[std::size_t(4 * k + r)] = row.m[r][k];
+      for (int j = 0; j < 3; ++j)
+        for (int k = 0; k < 4; ++k) at[std::size_t(4 * k + j)] = row.m[j][k];
       at = multiply(base, at);
       const std::array<double, 6> one = subtree_box(of[child], anchors, scene, content, path,
                                                     [&](std::uint32_t m) -> const Mat4& { return held = multiply(at, relative(scene, m, c, activation)); });
-      if (none(one)) return;
+      if (none(one)) continue;
       if (none(out)) out = one;
       for (std::size_t k = 0; k < 3; ++k) out[k] = std::min(out[k], one[k]), out[3 + k] = std::max(out[3 + k], one[3 + k]);
-    });
+    }
   }
   return out;
 }
