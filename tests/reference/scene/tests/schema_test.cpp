@@ -47,6 +47,7 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
       {"Camera", {"projection", "frame_distance"}},
       {"Light", {"kind", "angular_size", "width", "height", "two_sided", "casts_shadows", "automatic", "mean_color", "area", "middle", "reach", "stands_in",
                  "lights", "casts", "picture", "unseen", "caps"}},  // of the picture the rest
+      {"Lines", {"table", "place", "line", "dots", "closed", "width_in", "cap", "covers", "casts_shadows", "most_smear", "width", "color", "light", "shown", "start", "end", "along"}},
       {"Things", {"only", "but"}},
       {"SkyCap", {"direction", "half_angle", "level"}},
   };
@@ -55,6 +56,8 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
 
 TEST(ExactSceneSchema, EveryValueIsKnown) {
   const std::map<std::string, Names> known = {
+      {"LineWidth", {"Frame", "Space"}},
+      {"LineCap", {"Butt", "Round", "Square"}},
       {"LightKind", {"Directional", "Environment", "Rectangle", "Sky", "Fill", "Ball"}},
       {"SurfaceSource", {"NONE", "ParametricSurface", "MeshResource"}},
       {"SurfaceMapKind", {"Color", "MetalRoughness", "Normal", "Occlusion", "Emission", "Cut", "Specular", "Coat", "CoatNormal", "Anisotropy", "Sheen"}},
@@ -68,13 +71,13 @@ TEST(ExactSceneSchema, EveryValueIsKnown) {
       {"NodeKind",
        {"NONE", "Group", "FlexContainer", "GridContainer", "Tracker", "Camera", "Light", "Surface", "Path2D", "Text", "Equation", "Glyph",
         "GradientStop", "StopList", "LinearGradient", "RadialGradient", "SoftPicture", "ImagePaint", "Shader", "ShaderValue",
-        "Table", "FieldPaint", "FieldSet", "Form", "FormLamp", "FormPaint", "FormLight", "RestMesh", "Edge", "EdgePlace", "Copies", "SampledField", "Density", "FrameFinish",
+        "Table", "FieldPaint", "FieldSet", "Form", "FormLamp", "FormPaint", "FormLight", "RestMesh", "Edge", "EdgePlace", "Copies", "SampledField", "Density", "FrameFinish", "Lines",
         "Footage",  // its picture, which no package holds, is refused where a surface wears it
         "SubdivMesh", "VolumeField", "PointSplatCloud", "ImplicitExpr", "Sliced4D", "SpaceDescriptor", "AudioStemNode"}},  // refused
       {"PropertyId",
        {"Translation", "Rotation", "Angle", "Scale", "Opacity", "Visible", "BaseColor", "Metalness", "Roughness", "Emission", "LightColor", "Strength",
         "Illuminance", "VerticalFov", "OrthoHeight", "NearClip", "FarClip", "ExposureEv100", "ColorByShare", "Power", "LampRadius", "ConeAngle", "ConeSoftness", "HorizonColor",
-        "LightSpecular", "LightDiffuse", "Specular", "Coat", "CoatRoughness", "Anisotropy", "AnisotropyTurn", "Sheen", "SheenRoughness",
+        "MotionBlur", "LightSpecular", "LightDiffuse", "Specular", "Coat", "CoatRoughness", "Anisotropy", "AnisotropyTurn", "Sheen", "SheenRoughness",
         "GroundColor", "LayerOpacity", "Skew", "FocusDistance", "Aperture", "LensShift",
         // of 2D and of definitions
         "ZIndex", "FillColor", "FillOpacity", "StrokeColor", "StrokeOpacity", "StrokeWidth", "Value", "StrokeScale", "TrimStart", "TrimEnd",

@@ -15,7 +15,7 @@ import pytest
 from palladion import InWorld, Mobject, ParametricFunction, Scene, Square, Wait
 from palladion.core import Camera, ColorBy, Density, Group, ImagePaint, Light, PaintUse, Path, Surface, SurfaceLines
 from palladion.core.nodes import SurfaceMap
-from palladion.core.tables import Copies, Table
+from palladion.core.tables import Copies, Lines, Table
 from palladion.expr import cos, sin
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
@@ -917,3 +917,64 @@ def test_a_thread(tmp_path):
         want = thread(y / .1, to, color, .4, .06)  # n · (e × t), of e = z and t = x
         lux = .5 / want.max()
         assert np.allclose(seen_at(tmp_path, s, to, lux, at=(0, y)), want * lux, atol=1.5e-3), (y, to)
+
+
+def test_lines_in_space(tmp_path):
+    # Eight pixels by eight over a frame 8 units high, so that a pixel is a unit of the frame, seen from straight above.
+    def table(at, **more):
+        t = Table(len(at))
+        t.constant("at", np.array(at, np.float32), "place")
+        for name, (values, kind) in more.items():
+            t.constant(name, np.array(values), kind)
+        return t
+
+    def picture(node, t, *more, options=(), **said):
+        for name, value in said.items():
+            setattr(node, name, value)
+        c = Camera(key="camera", orthographic=True)
+        c.translation, c.ortho_height, c.exposure = (0, 0, 3), 8.0, math.log2(1 / 1.2)
+        run, seen, record = draw(tmp_path, t, node, c, *more, options=("--tolerance", ".1", *options), size=(8, 8))
+        assert run.returncode == 0, run.stderr
+        assert record["lines"]["seen_by"] == "the eye alone"
+        return seen, record
+
+    def shown(light):
+        return np.where(light > .0031308, encoded(np.maximum(light, 1e-9)), 12.92 * light)
+
+    # A drawing two pixels wide, whose colour goes from red to blue as it is encoded, of which a half is there.
+    t = table([(-4, 0, 0), (4, 0, 0)], tint=([(1, 0, 0), (0, 0, 1)], "color"))
+    seen, _ = picture(Lines(t, place="at", color="tint", cap="butt", domain="display"), t, stroke_width=2.0, stroke_color=(1.0, 1.0, 1.0), trim_end=.5)
+    want = np.zeros((8, 8, 3))
+    for x in range(4):
+        want[3:5, x] = encoded(np.mean([srgb_to_linear(np.array([1 - s, 0, s])) for s in (np.arange(400) + .5) / 3200 + x / 8], axis=0))
+    assert np.allclose(seen, want, atol=2e-3)
+    # Light a quarter of a pixel wide, of two lines of one table, one twice as bright; a row that is not there parts the second.
+    t = table([(-4, 1.5, 0), (4, 1.5, 0), (-4, -1.5, 0), (-2, -1.5, 0), (0, -1.5, 0), (2, -1.5, 0), (4, -1.5, 0)],
+              line=([0, 0, 1, 1, 1, 1, 1], "whole"), much=([1, 1, 2, 2, 2, 2, 2], "number"), there=([1, 1, 1, 1, 0, 1, 1], "number"))
+    seen, record = picture(Lines(t, place="at", line="line", light="much", shown="there", cap="butt"), t, stroke_width=.25, emission=(.8, .4, .2))
+    want = np.zeros((8, 8, 3))
+    want[2, :], want[5, [0, 1, 6, 7]] = encoded(np.array([.2, .1, .05])), encoded(np.array([.4, .2, .1]))
+    assert np.allclose(seen, want, atol=2e-3) and record["lines"]["curves"] == 3
+    # Dots three pixels across in their own space, whose node is half as large; behind one is a wall, before the other another.
+    t = table([(-4, 0, 0), (4, 0, 0)])
+    near = Surface(positions=[(0, -9, 1), (9, -9, 1), (9, 9, 1), (0, 9, 1)], indices=SHEET["indices"], key="near")
+    near.base_color = (0.0, 0.0, 0.0)
+    seen, _ = picture(Lines(t, place="at", dots=True, width_in="space"), t, near, stroke_width=6.0, emission=(.5, .5, .5), scale=(.5, .5, .5))
+    light = np.zeros((8, 8))
+    inside = (np.arange(1600) + .5) / 200 - 4
+    disc = np.hypot(inside[None, :] + 2, inside[:, None]) < 1.5
+    light = np.where(disc, 1.0, 0).reshape(8, 200, 8, 200).mean((1, 3))
+    assert np.allclose(seen, shown(.5 * light)[..., None], atol=8e-3)
+
+    # A line across its way by four pixels while the shutter is open: as filmed, for half of the shutter, and held to twice its width.
+    def moving(blur, smear):
+        t = Table(2, step=1 / 60)
+        t.sampled("at", 3, "place")
+        t.sample({"at": np.array([[(-9, -2, 0), (9, -2, 0)], [(-9, 2, 0), (9, 2, 0)]], np.float32)}, count=2)
+        return picture(Lines(t, place="at", most_smear=smear), t, stroke_width=1.0, emission=(.5, .5, .5), motion_blur=blur,
+                       options=("--shutter", "exact", "--instants", "256", "--angle", "360"))[0][:, 4, 0]
+
+    rows = np.abs((np.arange(1600) + .5) / 200 - 4)
+    for blur, smear, way in ((1.0, 0.0, 4), (.5, 0.0, 2), (1.0, 2.0, 2), (.5, 1.0, 1), (0.0, 0.0, 0)):
+        share = np.clip((way / 2 + .5 - rows) / max(way, 1e-9), 0, min(1, 1 / max(way, 1e-9)))
+        assert np.allclose(moving(blur, smear), shown(.5 * share.reshape(8, 200).mean(1)), atol=8e-3), (blur, smear)

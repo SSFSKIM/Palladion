@@ -60,7 +60,7 @@ void csTail(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     if (lane == 0) groupWords[0] = head;
 #endif
     uint extent = tailExtent(count);
-    Acc acc = emptyAcc();
+    Acc acc = startSample(p, lane);
     uint layers = 0;
     for (uint i = lane; i < extent; i += 32) {
         if (i < count) tailDepths(i, start);

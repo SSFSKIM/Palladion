@@ -48,7 +48,7 @@ struct Copies {
 
   std::shared_ptr<const FrameData> view;
   std::uint32_t margin = 0, steps = 1;
-  std::vector<std::shared_ptr<const eval::RowWork>> works;  // each once, in the order of the draws (rows::works_of)
+  std::vector<std::shared_ptr<const eval::RowWork>> works;  // each once, in the order of the draws (rows::copies_works_of)
   struct Draw {
     abi::CopyDraw draw;   // without its addresses
     std::uint32_t work;   // whose rows
@@ -67,7 +67,8 @@ graph::NodeRef add_copies(graph::GraphBuilder&, const scene::FrameDescription&, 
 /// Declares the kind and its form.
 void register_copies_kind(graph::Registry&);
 void register_copies(graph::Registry&);
-/// What a view's list of surfaces is made of: engine.expr_surface's products, one for each group, and then engine.copies'.
+/// What a view's list of surfaces is made of: engine.expr_surface's products, one for each group, then engine.lines' and then
+/// engine.copies'.
 std::vector<std::string> surface_forms();
 void ensure_surface_forms(graph::Registry&);
 

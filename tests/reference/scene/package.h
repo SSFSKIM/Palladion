@@ -52,6 +52,8 @@ struct Choices {
   // What the frame is drawn at: how fine a formula's triangles must be.
   int width = 0, height = 0;
   int threads = 1;
+  /// Of a frame whose shutter is open for a while: from when to when. A line may be seen for a part of it, or held to a smear.
+  std::optional<std::array<std::int64_t, 2>> shutter;
   /// Kinds that are neither drawn nor looked into, only named: may_leave_out's.
   std::set<std::string> leave_out;
   /// Each drawing of a card as a sheet by itself, lit alone and laid on those below it as light, as engines did until

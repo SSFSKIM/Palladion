@@ -483,7 +483,7 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
     const eval::NodePrep& p = e_.nodes[n];
     const bool screen = p.embedding == S::Embedding::Screen && p.card < 0 && p.kind != S::NodeKind::Surface &&
                         p.kind != S::NodeKind::Light && p.kind != S::NodeKind::Camera && p.kind != S::NodeKind::Density &&
-                        !eval::is_shader(p.kind) && !p.copies && p.kind != S::NodeKind::FrameFinish && p.kind != S::NodeKind::Footage && !above[n] &&
+                         !eval::is_shader(p.kind) && !p.copies && p.kind != S::NodeKind::FrameFinish && p.kind != S::NodeKind::Footage && p.kind != S::NodeKind::Lines && !above[n] &&
                         std::int32_t(n) != e_.camera;
     if (!screen) {
       need[j] = all;

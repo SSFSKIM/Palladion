@@ -223,6 +223,23 @@ Hash densities_hash(std::span<const Density> all, schema::Look look, Bytes* prei
   return e.done();
 }
 
+Hash lines_hash(std::span<const Lines> all, schema::Look look, Bytes* preimage) {
+  Encoder e(kLinesDomain, preimage);
+  e.u8(std::uint8_t(look)).count(all);
+  for (const Lines& l : all) {
+    e.hash(l.places ? l.places->hash : Hash{}).present(bool(l.looks));
+    if (l.looks) e.hash(l.looks->hash);
+    for (const std::uint32_t v : l.values) e.u32(v);
+    e.raw(l.origin.data(), sizeof l.origin).u8(l.color_width).u8(l.color_encoded).u32(l.rows);
+    e.u8(l.dots).u8(l.closed).u8(l.covers).u8(l.in_space).u8(std::uint8_t(l.cap)).u8(std::uint8_t(l.domain));
+    e.f32s(l.color).f32(l.opacity).f32(l.width).f32(l.most_smear).f32(l.blur).count(l.pose);
+    for (const Pose& p : l.pose) e.f32s(p.turn).raw(p.at.data(), sizeof p.at);
+    e.count(l.part).raw(l.part.data(), sizeof(Vec2) * l.part.size()).present(bool(l.copied));
+    if (const auto& c = l.copied) e.hash(c->places ? c->places->hash : Hash{}).u32(c->child).count(c->below).raw(c->below.data(), sizeof(Mat4) * c->below.size());
+  }
+  return e.done();
+}
+
 Hash scene3_hash(const Scene3& s, Bytes* preimage) {
   PieceList list;
   for (const Scene3::Placed& p : s.runs) list.add(p.run->leaves);
@@ -243,6 +260,7 @@ Hash scene3_hash(const Scene3& s, Bytes* preimage) {
     for (std::size_t k = 0; k < steps; ++k) e.hash(light_step_hash(s, k));
   }
   if (!s.densities.empty()) e.hash(densities_hash(s.densities, s.air_look));  // the lights before it say how many hashes are theirs
+  if (!s.lines.empty()) e.hash(lines_hash(s.lines, s.air_look));              // of another domain than the one before
   if (!s.lamps_of.empty()) {
     Encoder of(kDrawLampsDomain);
     of.count(s.draw_lamps);

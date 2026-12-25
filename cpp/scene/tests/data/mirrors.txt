@@ -58,10 +58,12 @@
 # And how bright a flat draw may be: scene_impl.h overlay_light, which both use.
 # A Ball, and lamps for some things: the realizer names the draws that a lamp stands in and which lamps are for which draw and
 # card, as the writer's tier1 does.
-frame_snapshot.cpp	d5e2a28cfcd6357e7b6ad402cd59f9f0
+# C12 lines read (schema 69): a snapshot of a scene with lines in its space is refused, before the copies are; what a Lines
+# shows at the opening (kLineLooks) varies beside its place and its share, and its rows as a Copies' do (varies.cpp).
+frame_snapshot.cpp	e9135cc82eb9f058adb94bfbb81028db
 # C7 (schema 65, varies.cpp written with it): a Footage's SampleTime is read as the shutter opens, as a shader's values are, and
 # by what shows it alone: an ImagePaint that shows one varies with its picture, in its slot where nothing sets its time.
-static_path.cpp	37e057fe09b147004a6b972eba05d861
+static_path.cpp	ba7ecb95c36acebd8bda890440830eaf
 read_dependencies	91141994ac665c0e703df85f0e8bd462
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.

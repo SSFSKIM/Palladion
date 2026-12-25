@@ -184,6 +184,10 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   const std::size_t steps3 = lamps_alone || roots.ids_alone ? 1 : all;
   std::vector<std::optional<NodeRef>> v3(steps3);
   std::vector<Input> surfaces = formula_surfaces(b, s3);
+  if (!s3.lines.empty()) {
+    if (!roots.lines) throw std::invalid_argument("lines in space: who made this frame's graph draws none");
+    surfaces.push_back(Input::of(roots.lines(b)));
+  }
   if (std::ranges::any_of(s3.runs, [](const scene::Scene3::Placed& p) { return p.run->copied; })) {
     if (!roots.copies) throw std::invalid_argument("copies of things in 3D: who made this frame's graph draws none");
     surfaces.push_back(Input::of(roots.copies(b)));

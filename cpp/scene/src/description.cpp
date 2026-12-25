@@ -261,6 +261,10 @@ std::size_t moving_steps(const FrameDescription& d) {
     for (const Scene3::Placed& p : d.scene3->runs) n = std::max<std::size_t>(n, p.run->steps);
     for (const Card& c : d.scene3->cards) n = std::max(n, c.plane.size());
     for (const Density& a : d.scene3->densities) n = std::max(n, a.pose.size());
+    for (const Lines& l : d.scene3->lines) {
+      n = std::max({n, l.pose.size(), l.part.size(), l.places ? std::size_t(l.places->steps) : 1});
+      if (l.copied) n = std::max({n, l.copied->below.size(), l.copied->places ? std::size_t(l.copied->places->steps) : 1});
+    }
   }
   return n;
 }
@@ -350,6 +354,7 @@ void DescriptionBuilder::card(std::vector<Mat4> plane, schema::RadiometricDomain
 }
 
 void DescriptionBuilder::density(Density d) { scene3_->densities.push_back(std::move(d)); }
+void DescriptionBuilder::lines(Lines l) { scene3_->lines.push_back(std::move(l)); }
 void DescriptionBuilder::world_layer(SeenLayer l) { world_.push_back(make_seen_layer(std::move(l))); }
 
 void DescriptionBuilder::world_layer(SeenLayer l, std::vector<Draw2> content, std::vector<DrawGroup> groups) {
@@ -380,7 +385,7 @@ std::shared_ptr<const FrameDescription> DescriptionBuilder::finish() {
   auto d = std::make_shared<FrameDescription>();
   if (!view_) view(View{});
   close_run();
-  if (!scene3_->runs.empty() || !scene3_->densities.empty()) scene3_->origin = origin_;
+  if (!scene3_->runs.empty() || !scene3_->densities.empty() || !scene3_->lines.empty()) scene3_->origin = origin_;
   if (scene3_->develops()) scene3_->air_look = view_->look;
   scene3_->hash = scene3_hash(*scene3_);
   d->view = std::move(view_);
@@ -796,7 +801,7 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
         in.fail(rj, "what it says of its draws is not theirs");
     }
     if (t.draw_count != number) in.fail("tier1.draw_count", "is not the draws of its runs");
-    if (t.runs.empty() && t.densities.empty() && t.origin != Vec3d{}) in.fail("tier1.origin", "of a frame without a draw");
+    if (t.runs.empty() && t.densities.empty() && t.lines.empty() && t.origin != Vec3d{}) in.fail("tier1.origin", "of a frame without a draw");
     if (t.air_look != (t.develops() ? d.view->look : schema::Look::Film)) in.fail("tier1.air_look", "is not the view's look");
     for (std::size_t k = 0; k < t.densities.size(); ++k) {
       const Density& a = t.densities[k];
@@ -809,6 +814,30 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       if (!(a.amount >= 0) || !std::isfinite(a.amount)) in.fail(at + ".amount", "is no amount");
       for (const float v : {a.color[0], a.color[1], a.color[2]})
         if (!(v >= 0) || !std::isfinite(v)) in.fail(at + ".color", "is no light");
+    }
+    for (std::size_t k = 0; k < t.lines.size(); ++k) {
+      const Lines& l = t.lines[k];
+      const std::string at = "tier1.lines[" + std::to_string(k) + "]";
+      if (!l.places || l.places->ask->placing || !l.rows) in.fail(at + ".places", "lines without points");
+      for (std::uint32_t v = 0; v < Lines::kOf; ++v) {
+        const auto& work = v < Lines::Line ? l.places : l.looks;
+        if (l.values[v] == Lines::kNone ? v == Lines::Place : !work || l.values[v] >= work->ask->plan.wanted.size())
+          in.fail(at + ".values[" + std::to_string(v) + "]", "is no value of its work");
+      }
+      if (l.looks && l.looks->steps != 1) in.fail(at + ".looks", "are of the frame's instant alone");
+      if ((l.values[Lines::Color] == Lines::kNone) != (l.color_width == 0) || (l.color_width && l.color_width != 3 && l.color_width != 4))
+        in.fail(at + ".color_width", "is not its colour's");
+      if (l.values[Lines::Light] != Lines::kNone && l.domain == schema::RadiometricDomain::DisplayReferred) in.fail(at + ".values", "a light on what is drawn");
+      if (l.dots && l.closed) in.fail(at + ".closed", "dots are joined to nothing");
+      if (l.pose.empty()) in.fail(at + ".pose", "absent");
+      if (l.part.empty()) in.fail(at + ".part", "absent");
+      if (!(l.width > 0) || !std::isfinite(l.width)) in.fail(at + ".width", "is no width");
+      if (!(l.opacity > 0 && l.opacity <= 1)) in.fail(at + ".opacity", "is not over 0 and up to 1");
+      if (!(l.blur >= 0 && l.blur <= 1)) in.fail(at + ".blur", "is not from 0 to 1");
+      if (!(l.most_smear >= 0) || !std::isfinite(l.most_smear)) in.fail(at + ".most_smear", "is no length");
+      for (const float v : l.color)
+        if (!(v >= 0) || !std::isfinite(v)) in.fail(at + ".color", "is no light");
+      if (l.copied && (!l.copied->places || !l.copied->places->ask->placing || l.copied->below.empty())) in.fail(at + ".copied", "copies without places");
     }
     for (std::size_t k = 0; k < t.lamps.size(); ++k)  // which a snapshot has no place for
       for (const LampValue& v : t.lamps[k].value.values)
@@ -945,13 +974,16 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       plain(f.fixed);
       bare.finish = std::make_shared<const Finish>(std::move(f));
     }
-    if (!d.scene3->densities.empty()) {  // nor has it densities: an empty card in the place of each
+    if (!d.scene3->densities.empty() || !d.scene3->lines.empty()) {  // nor has it densities or lines: an empty card in the place of each
       auto scene = std::make_shared<Scene3>(*d.scene3);
-      for (const Density& a : d.scene3->densities) {
+      const auto stand = [&](const auto& a) {
         Card& c = scene->cards.emplace_back();
         for (const Pose& p : a.pose) c.plane.push_back(seen_from(p, d.scene3->origin));
         c.domain = a.domain, c.content = std::make_shared<const CardContent>(), c.entity = a.entity;
-      }
+        if (!scene->lamps_of.empty()) scene->lamps_of.push_back(0);
+      };
+      std::ranges::for_each(d.scene3->densities, stand);
+      std::ranges::for_each(d.scene3->lines, stand);
       bare.scene3 = std::move(scene);
     }
     ir::Diagnostics snap = ir::validate_snapshot(to_snapshot(bare), shutter_steps, ir::SnapshotChecks::Full);

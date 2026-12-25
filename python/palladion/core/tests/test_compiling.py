@@ -13,7 +13,7 @@ import pytest
 
 from palladion import expr as E
 from palladion.core import (Camera, Dash, Equation, ExprPath, Flex, Glyph, Grid, Group, LatticeLines, Light,
-                            LinearPath, Morph, ParametricCurve, Path, PathSwitch, SampledCurve, Scene, Surface, Table, Copies, Text,
+                            LinearPath, Lines, Morph, ParametricCurve, Path, PathSwitch, SampledCurve, Scene, Surface, Table, Copies, Text,
                             Tracker)
 from palladion.core import nodes as N
 from palladion.core import timing as T
@@ -185,7 +185,7 @@ def one_of(cls: type) -> N.Node:
         N.FormLight: lambda: N.FormLight(N.FormLamp(), N.StopList()),
         Table: lambda: a_table(), SampledField: lambda: a_field(), Footage: lambda: Footage(clip="gen/clip"),
         Word: lambda: Word(Group(), "speed"),
-        Copies: lambda: Copies(Table(1)),
+        Copies: lambda: Copies(Table(1)), Lines: lambda: Lines(Table(1), place="at"),
         ShaderValue: lambda: ShaderValue("tint", 0, 3), FrameFinish: lambda: FrameFinish(),
         Shader: lambda: Shader((("a.slang", "struct A {}"),), "A", textures={"grain": np.zeros((2, 3, 4), np.uint8)}, size=(4, 4)),
     }

@@ -440,6 +440,45 @@ TEST(SceneOwnTimes, CopiesInALayerHaveTheirRowsAtItsTime) {
   EXPECT_NE(rows(seen[0][3]), rows(seen[0][9]));
 }
 
+TEST(SceneOwnTimes, LinesInALayerHaveTheirRowsAtItsTime) {
+  // Their places are samples that go on with the time, their widths follow a tracker outside and their colours the time itself.
+  std::vector<std::vector<Lines>> seen;
+  for (const double late : {0.0, 0.25}) {
+    eval::test::Rows s;
+    s.camera();
+    const auto out = tracker(s);
+    Spans span{s, {}};
+    s.tween(out, P::Value, span(5, 9), constant({1, 0}), constant({2, 0}));
+    const auto path = s.table(3);
+    s.column(path, "at", eval::test::Kind::Place, 3, S::ColumnSource::Sampled);
+    for (int k = 0; k < 12; ++k) s.samples(path, {{0, 0, 0, 1, double(k), 0, 2, 0, 0}});
+    s.formula(path, "wide", {read(s, out, C::Property, 0, P::Value) * s.b.constant(0.5)});
+    s.formula(path, "tint", {s.b.time() * s.b.param(0), s.b.constant(0), s.b.constant(1)}, eval::test::Kind::Color);
+    const auto layer = s.group();
+    if (late != 0) own_time(s, layer, s.b.time() - late);
+    const auto line = s.lines(path, 0, layer);
+    s.of_lines(line).width = 1, s.of_lines(line).color = 2;
+    s.base(line, P::Emission, constant({1, 1, 1}));
+    s.base(line, P::StrokeWidth, constant({.02}));
+    const auto o = opened(s, span, 40);
+    ASSERT_TRUE(o.scene);
+    expect_same("lines in a layer", *o.built);
+    Worker w(o.scene);
+    auto& frames = seen.emplace_back();
+    for (std::int64_t f = 0; f < 40; ++f) {
+      ir::Diagnostics d;
+      const auto at = w.describe(f, {4}, d);
+      ASSERT_TRUE(at) << messages(d);
+      ASSERT_EQ(at->scene3->lines.size(), 1u) << f;
+      frames.push_back(at->scene3->lines[0]);
+      ASSERT_TRUE(frames.back().looks);
+    }
+  }
+  const auto rows = [](const Lines& l) { return std::array{l.places->hash, l.looks->hash}; };
+  for (std::size_t f = 15; f < 40; ++f) EXPECT_EQ(rows(seen[1][f]), rows(seen[0][f - 15])) << f;
+  EXPECT_NE(rows(seen[0][3]), rows(seen[0][9]));
+}
+
 TEST(SceneOwnTimes, AGlowInALayerIsAsAtTheLayersTime) {
   // It grows by the time, and its strength follows a tracker outside.
   std::vector<std::vector<Density>> seen;

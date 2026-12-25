@@ -13,8 +13,10 @@ uint4 filmOver(uint4 words, float4 film) {
     if (film.a == 0.0) return words;
     const float through = 1.0 - film.a;
     const float4 o = float4(unpackHalf2(words.x), unpackHalf2(words.y)) * through;
-    const float3 l = float3(unpackHalf2(words.z), unpackHalf2(words.w).x) * through + film.rgb;
-    return uint4(packHalf2(o.r, o.g), packHalf2(o.b, o.a + film.a), packHalf2(l.r, l.g), packHalf2(l.b, 0.0));
+    const float2 last = unpackHalf2(words.w);
+    const float3 l = float3(unpackHalf2(words.z), last.x) * through + film.rgb;
+    const float c = last.y > 0.0 ? through * last.y + (o.a + film.a) * luminanceOfLight(film.rgb) : 0.0;  // endSample's
+    return uint4(packHalf2(o.r, o.g), packHalf2(o.b, o.a + film.a), packHalf2(l.r, l.g), packHalf2(l.b, c));
 }
 #endif
 
@@ -25,9 +27,29 @@ void resolvePixel(int2 p, bool alone = false) {
     opaqueSamples(p, words, front);
 #ifdef VIEW_AIR
     wordsInAir(p, words);
+    // The lines, the farther of their two pictures first, and what is flat behind, between and before them. A pixel with a list
+    // has them among its layers (lines_over.slang).
+    if (alone) {
+        const LineSpot light = lineAt(0u, p), drawn = lineAt(1u, p);
+        const uint far = light.area > 0.0 && (drawn.area <= 0.0 || light.z <= drawn.z) ? 0u : 1u;
+        [ForceUnroll] for (uint k = 0; k < 2; ++k) {
+            const uint which = k ^ far;
+            const LineSpot l = which == 0u ? light : drawn;
+            if (l.area <= 0.0) continue;
+#ifdef VIEW_CARDS
+            flatTo = l.z;
+            flatsOver(p, words);
+            flatFrom = l.z, flatTo = 2.0;
+#endif
+            lineOver(which, l, p, words);
+        }
+    }
 #endif
 #ifdef VIEW_CARDS
     if (alone) flatsOver(p, words);
+#ifdef VIEW_AIR
+    flatFrom = -1.0;  // for the next pixel of this thread
+#endif
 #endif
 #ifndef VIEW_OPAQUE_ONLY
     if (filmed())
@@ -77,7 +99,7 @@ bool resolveWhole(int2 p) {
 #ifndef VIEW_OPAQUE_ONLY
     w = filmOver(w, film);
 #endif
-    storeEnd(p, float4(unpackHalf2(w.x), unpackHalf2(w.y)), float3(unpackHalf2(w.z), unpackHalf2(w.w).x), 0u, draw != 0u ? (draw - 1u) << 16 : kNoDraw, false);
+    storeEnd(p, float4(unpackHalf2(w.x), unpackHalf2(w.y)), float3(unpackHalf2(w.z), unpackHalf2(w.w).x), unpackHalf2(w.w).y, 0u, draw != 0u ? (draw - 1u) << 16 : kNoDraw, false);
     return true;
 }
 #endif

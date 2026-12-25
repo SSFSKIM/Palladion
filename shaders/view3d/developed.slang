@@ -1,5 +1,5 @@
-// What a look makes of light, display-linear, for the light in the air where it meets what is shown as it is: that has to be
-// developed before the composite, which develops a pixel's light but once. AgX's numbers are those of
+// What a look makes of light, display-linear, for scene light in the air that shown light lies over: that has to be developed
+// before the composite, which looks at a place's light before it lays anything shown over it. AgX's numbers are those of
 // cpp/render/frame/colour/agx.ocio, multiplied out (whose they are: colour/NOTICE.md there); the other is
 // shaders/frame/pbr_neutral.slang's.
 #pragma once

@@ -29,6 +29,13 @@ double apart(const Vec& a0, const Vec& a1, const Vec& b0, const Vec& b1) {
 }
 }  // namespace
 
+Line::Point between(const Line& line, const Line::Point& a, const Line::Point& b, double t) {
+  Line::Point out{.at = mixed(a.at, b.at, t), .width = mixed(a.width, b.width, t), .opacity = mixed(a.opacity, b.opacity, t), .much = mixed(a.much, b.much, t)};
+  if (line.encoded) out.color = decode(mixed(encoded(a.color), encoded(b.color), t));
+  else if (out.opacity > 0) out.color = mixed(a.color * a.opacity, b.color * b.opacity, t) / out.opacity;
+  return out;
+}
+
 Lines::Lines(const std::vector<Line>& lines, const Camera& camera)
     : lines_(lines), perspective_(camera.perspective), height_(camera.height), pixel_(camera.pixel), near_(std::max(camera.near, 1e-9)), far_(camera.far), focus_(std::max(camera.focus, camera.near)) {
   if (!perspective_) near_ = camera.near;

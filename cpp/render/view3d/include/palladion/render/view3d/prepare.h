@@ -162,8 +162,10 @@ struct DrawList {
   };
   std::vector<Copied> copied;
   static std::uint32_t rows_of(const scene::Draw3&);  // 0: it is no copied thing's
-  // The products that a view's list of surfaces has: the groups', and after them engine.copies' where something is copied.
-  std::uint32_t products() const { return surface_groups + !copied.empty(); }
+  bool lines = false;  // the frame has some (lines.h)
+  // The products that a view's list of surfaces has: the groups', then engine.lines' where there are lines, and last engine.copies'
+  // where something is copied.
+  std::uint32_t products() const { return surface_groups + lines + !copied.empty(); }
   const Surface* surface(std::uint32_t draw) const;  // null for a mesh or an empty grid
 
   // Throws std::invalid_argument on a surface whose leaves disagree with the shutter.

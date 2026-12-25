@@ -1777,6 +1777,11 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
                     "a FrameSnapshot holds no Density; the frame program (cpp/scene) describes this package's frames");
     return std::nullopt;
   }
+  if (impl_->space_lines) {
+    diagnostics.add(ir::code("LINES_INVALID"),
+                    "a FrameSnapshot holds no Lines; the frame program (cpp/scene) describes this package's frames");
+    return std::nullopt;
+  }
   if (impl_->rows) {
     diagnostics.add(ir::code("COPIES_INVALID"),
                     "a FrameSnapshot holds no copies; the frame program (cpp/scene) describes this package's frames");

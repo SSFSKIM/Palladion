@@ -262,6 +262,7 @@ int run(int argc, char** argv) {
     for (int k = 0; k < many; ++k) times.push_back(opens + length * (2 * k + 1) / (2 * many));
     return times;
   };
+  if (steps > 1 || exact) choices.shutter = {opens, opens + (evaluator->grid().frame_start(frame + 1) - opens) * angle / 360};
   // Every instant read and made ready; what of it all is told in `told`.
   struct Instants {
     std::vector<std::unique_ptr<const scene::Stage>> stages;
@@ -498,6 +499,7 @@ int run(int argc, char** argv) {
       for (const scene::Density& d : all.stages[0]->world().air) covers += d.covers;
       j.key("air").obj().kv("light", all.stages[0]->world().air.size() - covers).kv("mist", covers).kv("dims", choices.all_light ? "all light" : "what is seen").end();
     }
+    if (!flat && !all.stages[0]->world().lines.empty()) j.key("lines").obj().kv("curves", all.stages[0]->world().lines.size()).kv("seen_by", "the eye alone").kv("joints", "round").end();
     if (const auto& own = reading.shaders; !own.types.empty()) {
       const auto list = [](const std::set<std::string>& of) {
         std::string all;
