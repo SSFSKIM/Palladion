@@ -20,6 +20,8 @@ class Solid {
   Solid(std::span<const float> positions, std::span<const std::uint32_t> triangles);
 
   bool empty() const { return triangles_.empty(); }
+  /// Of memory that it holds.
+  std::size_t bytes() const { return boxes_.capacity() * sizeof(Box) + triangles_.capacity() * sizeof(Triangle) + sums_.capacity() * sizeof(double); }
   /// The corners of its box; meaningless for an empty one.
   const Vec3& low() const { return low_; }
   const Vec3& high() const { return high_; }
@@ -40,13 +42,14 @@ class Solid {
   /// `count` points spread evenly over its area, the same ones every time. The first few of them are spread too.
   std::vector<Vec3> strewn(std::size_t count) const;
   /// Its farthest points along 26 ways, so that what is found of its reach from points is right for its corners too.
-  std::vector<Vec3> farthest() const;
+  const std::vector<Vec3>& farthest() const { return farthest_; }
 
  private:
   /// Every meeting of the segment short of `found`, with its share and whether it leaves through a front; `takes` says
   /// where to look on to.
   template <class Takes>
   void each(const Vec3& from, const Vec3& to, double found, Takes&& takes) const;
+  std::vector<Vec3> found_farthest() const;
   struct Box {
     std::array<float, 3> low, high;
     std::uint32_t first;  // of a leaf its first triangle, else the second of its two boxes (the first comes next)
@@ -58,6 +61,7 @@ class Solid {
   std::vector<Box> boxes_;
   std::vector<Triangle> triangles_;
   std::vector<double> sums_;  // of each triangle and those before it, twice its area
+  std::vector<Vec3> farthest_;
   Vec3 low_{}, high_{};
   double area_ = 0, volume_ = 0;
 };

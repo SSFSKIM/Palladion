@@ -1,10 +1,16 @@
 #include "sight.h"
 
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <limits>
 #include <map>
+#include <mutex>
 
+#include "palladion/eval/reads.h"
 #include "palladion/eval/tables.h"
+#include "palladion/ir/self_check.h"
 
 namespace palladion::eval {
 namespace {
@@ -18,6 +24,7 @@ constexpr double kOnIt = .001;       // of its size, and what of another thing t
 constexpr double kInSpace = .004;    // of the way to a point that is no thing's: what it lies on, if it lies on something
 constexpr std::uint32_t kCopies = 50'000;  // more copies than these hide nothing: they are dust
 constexpr std::uint32_t kMoving = 5'000;   // nor do more whose rows change, which are placed anew for each frame
+constexpr std::size_t kTrees = std::size_t(128) << 20;  // bytes of trees kept from one build to the next
 constexpr Mat4 kIdentity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 constexpr double kNowhere = std::numeric_limits<double>::quiet_NaN();
 
@@ -29,6 +36,42 @@ names::Solid of_mesh(const S::MeshData& mesh) {
   else
     for (std::uint32_t k = 0; k < at.size() / 3; ++k) triangles.push_back(k);
   return names::Solid(at, triangles);
+}
+
+/// The trees of the meshes that were asked for last, by what the meshes hold: a program that builds one scene after another
+/// makes each once.
+class Trees {
+ public:
+  std::shared_ptr<const names::Solid> of(const ir::Hash& hash, const S::MeshData& mesh) {
+    {
+      const std::lock_guard lock(mutex_);
+      if (const auto it = kept_.find(hash); it != kept_.end()) return it->second.used = ++uses_, it->second.tree;
+    }
+    const auto made = std::make_shared<const names::Solid>(of_mesh(mesh));
+    const std::lock_guard lock(mutex_);
+    if (made->bytes() > kTrees || !kept_.try_emplace(hash, Kept{made, ++uses_}).second) return made;
+    held_ += made->bytes();
+    while (held_ > kTrees) {
+      const auto oldest = std::ranges::min_element(kept_, {}, [](const auto& k) { return k.second.used; });
+      held_ -= oldest->second.tree->bytes();
+      kept_.erase(oldest);
+    }
+    return made;
+  }
+
+ private:
+  struct Kept {
+    std::shared_ptr<const names::Solid> tree;
+    std::uint64_t used = 0;
+  };
+  std::mutex mutex_;
+  std::map<ir::Hash, Kept> kept_;
+  std::size_t held_ = 0;
+  std::uint64_t uses_ = 0;
+};
+Trees& trees() {
+  static Trees& all = *new Trees;  // never destroyed: a scene may be being built at the process's end
+  return all;
 }
 
 /// A formula's surface, over at most kGrid by kGrid of its samples.
@@ -166,40 +209,91 @@ double gets_by(const Seeing::Barrier& b, const Vec3& from, const Vec3& to, std::
 
 }  // namespace
 
-Seeing::Seeing(const SceneEvaluator& evaluator, const Each& each) : evaluator_(evaluator), e_(impl_of(evaluator)) {
-  std::map<const S::MeshData*, std::shared_ptr<const names::Solid>> made;
+void Takes::take(std::uint32_t node, EvalStep::Kind kind, S::PropertyId property) {
+  // Without a clip graph nothing in the package waits for anything: it is evaluated whole.
+  if (e_.clip_graph) from_.push_back(e_.clip_graph->steps().position[step_index(node, kind, property)]);
+}
+void Takes::place(std::uint32_t node) { take(node, EvalStep::Kind::Transform), take(node, EvalStep::Kind::Paint); }
+void Takes::value(std::uint32_t node, P property) { take(node, EvalStep::Kind::Property, property); }
+void Takes::inputs(std::uint32_t node) { take(node, EvalStep::Kind::Geometry); }
+void Takes::ready() {
+  if (e_.clip_graph) steps_ = e_.steps_of(from_);
+}
+
+std::shared_ptr<const EvaluatedScene> Takes::at(std::int64_t frame) const {
+  const std::int64_t t = e_.grid.frame_start(frame);
+  if (!e_.clip_graph) return std::make_shared<const EvaluatedScene>(e_.evaluate(t));
+  auto out = e_.run_at(t, {}, steps_);
+  if (ir::self_check()) {
+    // Every step that ran gave what it gives in the whole scene, and every read that was taken is that scene's.
+    const EvaluatedScene whole = e_.evaluate(t);
+    const auto same = [](const auto& a, const auto& b) { return std::memcmp(&a, &b, sizeof a) == 0; };
+    bool ok = true;
+    for (const std::uint32_t s : steps_) {
+      const EvalStep& step = e_.order[s];
+      const EvaluatedNode &a = out->nodes[step.node], &b = whole.nodes[step.node];
+      if (step.kind == EvalStep::Kind::Property) ok = ok && same(a[step.property], b[step.property]);
+      if (step.kind == EvalStep::Kind::Transform) ok = ok && same(a.local, b.local) && same(a.world, b.world);
+      if (step.kind == EvalStep::Kind::Paint) ok = ok && a.visible == b.visible && same(a.opacity, b.opacity);
+      if (step.kind == EvalStep::Kind::Geometry) {
+        const auto [t0, r0] = e_.taken_by(step.node, *out);
+        const auto [t1, r1] = e_.taken_by(step.node, whole);
+        ok = ok && t0 == t1;
+        for (const std::uint32_t r : step.reads) ok = ok && same(r0[r], r1[r]);
+      }
+    }
+    if (!ok) {
+      std::fprintf(stderr, "palladion: a part of frame %lld differs from the whole scene's\n", static_cast<long long>(frame));
+      std::abort();
+    }
+  }
+  return out;
+}
+
+Seeing::Seeing(const SceneEvaluator& evaluator, Takes takes, const Each& each)
+    : evaluator_(evaluator), e_(impl_of(evaluator)), takes_(std::move(takes)) {
+  if (e_.camera >= 0) {
+    takes_.place(std::uint32_t(e_.camera));
+    for (const P p : {P::OrthoHeight, P::VerticalFov, P::LensShift}) takes_.value(std::uint32_t(e_.camera), p);
+  }
+  std::map<ir::Hash, std::pair<const S::MeshData*, std::shared_ptr<const names::Solid>>> made;
   std::map<std::uint32_t, std::uint32_t> index;
   for (std::uint32_t i = 0; i < e_.nodes.size(); ++i) {
     const NodePrep& p = e_.nodes[i];
     if (p.kind != S::NodeKind::Surface) continue;
-    if (p.mesh) made.try_emplace(p.mesh);
+    takes_.place(i);
+    if (p.surface) takes_.inputs(i);
+    if (p.copied >= 0) takes_.inputs(std::uint32_t(p.copied));
+    for (const std::uint32_t c : p.cut_by) takes_.place(c);
+    if (p.mesh) made.try_emplace(p.geometry.resource, p.mesh, nullptr);
     index[i] = std::uint32_t(things_.size());
     Thing& t = things_.emplace_back();
     t.node = i;
     if (p.body) t.bounds = {index[i]};
     if (const auto first = index.find(p.body_with); p.body_with != kNone && first != index.end()) things_[first->second].bounds.push_back(index[i]);
   }
-  std::vector<std::pair<const S::MeshData* const, std::shared_ptr<const names::Solid>>*> meshes;
+  std::vector<decltype(made)::value_type*> meshes;
   for (auto& m : made) meshes.push_back(&m);
-  each(meshes.size(), [&](std::size_t i) { meshes[i]->second = std::make_shared<names::Solid>(of_mesh(*meshes[i]->first)); });
+  each(meshes.size(), [&](std::size_t i) { meshes[i]->second.second = trees().of(meshes[i]->first, *meshes[i]->second.first); });
   const std::int64_t last = std::max<std::int64_t>(evaluator_.duration() - 1, 0);
-  const EvaluatedScene start = evaluator_.evaluate(e_.grid.frame_start(0));
-  std::vector<EvaluatedScene> later;
+  takes_.ready();
+  const auto start = takes_.at(0);
+  std::vector<std::shared_ptr<const EvaluatedScene>> later;
   if (std::ranges::any_of(things_, [&](const Thing& t) { return e_.nodes[t.node].copied >= 0; }))
-    for (const std::int64_t f : {last / 2, last}) later.push_back(evaluator_.evaluate(e_.grid.frame_start(f)));
+    for (const std::int64_t f : {last / 2, last}) later.push_back(takes_.at(f));
   each(things_.size(), [&](std::size_t i) {
     Thing& t = things_[i];
     const NodePrep& p = e_.nodes[t.node];
-    if (p.mesh) t.still = made.at(p.mesh);
-    else if (p.surface && !p.surface_varies) t.still = std::make_shared<names::Solid>(of_formula(e_, t.node, start));
+    if (p.mesh) t.still = made.at(p.geometry.resource).second;
+    else if (p.surface && !p.surface_varies) t.still = std::make_shared<names::Solid>(of_formula(e_, t.node, *start));
     if (p.copied < 0) return;
     const NodePrep& copies = e_.nodes[std::size_t(p.copied)];
     const std::uint32_t rows = e_.rows->table(copies.copies->table)->rows();
-    std::vector<ir::Hash> key = rows_key(std::uint32_t(p.copied), start);
-    const Mat4 at = below_copies(std::uint32_t(i), start);
-    const bool moves = std::ranges::any_of(later, [&](const EvaluatedScene& s) { return rows_key(std::uint32_t(p.copied), s) != key || below_copies(std::uint32_t(i), s) != at; });
+    std::vector<ir::Hash> key = rows_key(std::uint32_t(p.copied), *start);
+    const Mat4 at = below_copies(std::uint32_t(i), *start);
+    const bool moves = std::ranges::any_of(later, [&](const auto& s) { return rows_key(std::uint32_t(p.copied), *s) != key || below_copies(std::uint32_t(i), *s) != at; });
     t.too_many = rows > (moves ? kMoving : kCopies);
-    if (!t.too_many) t.copies = place(std::uint32_t(i), start, std::move(key));
+    if (!t.too_many) t.copies = place(std::uint32_t(i), *start, std::move(key));
   });
 }
 
@@ -321,21 +415,22 @@ std::shared_ptr<const Seeing::Placed> Seeing::placed(std::uint32_t k, const Eval
 }
 
 Seeing::Now Seeing::now(std::int64_t frame) const {
-  Now out{evaluator_.evaluate(e_.grid.frame_start(frame)), {}, {}, {}};
-  out.eye = eye(out.scene);
+  Now out{takes_.at(frame), {}, {}, {}};
+  const EvaluatedScene& scene = *out.scene;
+  out.eye = eye(scene);
   out.copies.resize(things_.size());
   for (std::uint32_t k = 0; k < things_.size(); ++k) {
     const Thing& t = things_[k];
     const std::int32_t over = e_.nodes[t.node].copied;
-    if (over >= 0 && !(out.copies[k] = placed(k, out.scene))) continue;
-    const EvaluatedNode& n = out.scene.nodes[t.node];
+    if (over >= 0 && !(out.copies[k] = placed(k, scene))) continue;
+    const EvaluatedNode& n = scene.nodes[t.node];
     if (!shows(n)) continue;
-    Barrier b{k, 1 - std::clamp(n.opacity, 0., 1.), solid(k, out.scene), inverse(out.scene.nodes[over >= 0 ? std::size_t(over) : t.node].world), out.copies[k], cuts(t.node, out.scene), {}, 0, {}};
+    Barrier b{k, 1 - std::clamp(n.opacity, 0., 1.), solid(k, scene), inverse(scene.nodes[over >= 0 ? std::size_t(over) : t.node].world), out.copies[k], cuts(t.node, scene), {}, 0, {}};
     if (b.body->empty() || !finite(b.inside)) continue;
     if (!b.cuts.empty())
       for (const std::uint32_t o : t.bounds) {
-        const Mat4& world = out.scene.nodes[things_[o].node].world;
-        b.bounds.push_back({solid(o, out.scene), inverse(world)});
+        const Mat4& world = scene.nodes[things_[o].node].world;
+        b.bounds.push_back({solid(o, scene), inverse(world)});
         b.volume += b.bounds.back().first->volume() * std::pow(grown(world), 3);
       }
     out.walls.push_back(std::move(b));
@@ -352,17 +447,17 @@ Seeing::Now Seeing::now(std::int64_t frame) const {
 }
 
 Vec3 Seeing::where(const Now& now, const Spot& s) const {
-  if (s.copied < 0) return through(now.scene.nodes[s.node].world, s.at);
+  if (s.copied < 0) return through(now.scene->nodes[s.node].world, s.at);
   const auto& copies = now.copies[std::size_t(s.copied)];
   if (!copies) return {kNowhere, kNowhere, kNowhere};
-  return through(now.scene.nodes[std::size_t(e_.nodes[s.node].copied)].world, through(copies->at[s.row], s.at));
+  return through(now.scene->nodes[std::size_t(e_.nodes[s.node].copied)].world, through(copies->at[s.row], s.at));
 }
 
-double Seeing::grown_by(const Now& now, const Spot& s) const { return grown(now.scene.nodes[std::size_t(e_.nodes[s.node].copied)].world); }
+double Seeing::grown_by(const Now& now, const Spot& s) const { return grown(now.scene->nodes[std::size_t(e_.nodes[s.node].copied)].world); }
 
 bool Seeing::taken(const Now& now, const Spot& s, const Vec3& at) const {
   if (s.within) return false;
-  for (const Cut& c : cuts(s.node, now.scene)) {
+  for (const Cut& c : cuts(s.node, *now.scene)) {
     const Vec3 p = through(c.inside, at);
     // By how much it has to lie within for that to be no rounding, in the cutter's own lengths.
     const auto slack = [&](std::size_t r) { return kOnIt * s.size * std::hypot(c.inside[r], c.inside[4 + r], c.inside[8 + r]); };
@@ -418,7 +513,7 @@ bool Seeing::open(const Now& now, const Part& part, const Spot& s, const Vec3& t
 std::pair<Vec3, Vec3> Seeing::box(const Now& now, const std::vector<std::uint32_t>& surfaces, std::int32_t copy) const {
   Vec3 low{1e300, 1e300, 1e300}, high{-1e300, -1e300, -1e300};
   for (const std::uint32_t k : surfaces) {
-    const auto body = solid(k, now.scene);
+    const auto body = solid(k, *now.scene);
     const bool copied = e_.nodes[things_[k].node].copied >= 0;
     const std::size_t rows = !copied ? 1 : now.copies[k] ? now.copies[k]->at.size() : 0;
     for (std::size_t r = 0; r < rows && !body->empty(); ++r)
@@ -438,9 +533,9 @@ std::vector<Spot> Seeing::strewn(const Now& now, const std::vector<std::uint32_t
   std::vector<std::vector<std::uint32_t>> rows;  // of each copied surface, those that are there
   double total = 0;
   for (const std::uint32_t k : surfaces) {
-    const auto body = solid(k, now.scene);
+    const auto body = solid(k, *now.scene);
     const std::int32_t over = e_.nodes[things_[k].node].copied;
-    double area = 0, by = grown(now.scene.nodes[over >= 0 ? std::size_t(over) : things_[k].node].world);
+    double area = 0, by = grown(now.scene->nodes[over >= 0 ? std::size_t(over) : things_[k].node].world);
     rows.emplace_back();
     if (over < 0) area = by * by;
     else if (now.copies[k])
@@ -452,7 +547,7 @@ std::vector<Spot> Seeing::strewn(const Now& now, const std::vector<std::uint32_t
     const std::uint32_t k = surfaces[i], node = things_[k].node;
     const bool copied = e_.nodes[node].copied >= 0;
     if (copied && rows[i].empty()) continue;
-    const auto body = solid(k, now.scene);
+    const auto body = solid(k, *now.scene);
     const std::size_t n = total > 0 ? std::size_t(std::ceil(double(count) * areas[i] / total)) : 0;
     const auto take = [&](const Vec3& p, std::size_t at) {
       Spot s{node, p, 0};
@@ -463,7 +558,7 @@ std::vector<Spot> Seeing::strewn(const Now& now, const std::vector<std::uint32_t
     std::size_t c = 0;
     for (const Vec3& p : body->strewn(n)) take(p, copied ? std::size_t(std::fmod(.6180339887498949 * double(++c), 1.) * double(rows[i].size())) : 0);
     if (!ends) continue;
-    const std::vector<Vec3> farthest = body->farthest();
+    const std::vector<Vec3>& farthest = body->farthest();
     for (const Vec3& p : farthest)
       if (!copied) take(p, 0);
     if (copied)  // of the copies that lie farthest that way
@@ -486,7 +581,7 @@ std::vector<Spot> Seeing::strewn(const Now& now, const std::vector<std::uint32_t
 Spot Seeing::of_copy(const Now& now, std::uint32_t surface, std::uint32_t row, const Vec3& at) const {
   Spot s{things_[surface].node, {kNowhere, kNowhere, kNowhere}, 0, std::int32_t(surface), row, true};
   if (const auto& copies = now.copies[surface]; copies && row < copies->inside.size())
-    s.at = through(copies->inside[row], through(inverse(now.scene.nodes[std::size_t(e_.nodes[s.node].copied)].world), at));
+    s.at = through(copies->inside[row], through(inverse(now.scene->nodes[std::size_t(e_.nodes[s.node].copied)].world), at));
   return s;
 }
 

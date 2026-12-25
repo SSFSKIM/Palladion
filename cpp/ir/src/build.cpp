@@ -201,7 +201,7 @@ eval::PathPointsMemo redraw_points_memo(PackageBuild& build) {
 }
 }  // namespace
 
-std::optional<BuiltPackage> PackageBuild::closed_so_far(Diagnostics& diagnostics) {
+std::optional<PackageBuild::Closed> PackageBuild::closed(Diagnostics& diagnostics) {
   // Resources: keep the referenced ones (a stage may have replaced what referred to
   // one), hash, sort by hash, merge equal ones, and rewrite every reference.
   const std::size_t count = resources_.size();
@@ -244,21 +244,39 @@ std::optional<BuiltPackage> PackageBuild::closed_so_far(Diagnostics& diagnostics
   each_resource_ref(ir, [&](std::uint32_t& index) { index = remap[index]; });
   std::unique_ptr<schema::ScenePackageT> closed(schema::GetScenePackage(ir.data())->UnPack());
   closed->resources.clear();
-  std::vector<std::span<const std::uint8_t>> resources;
-  std::vector<Hash> sorted_hashes;
   for (std::uint32_t old : kept) {
     auto entry = std::make_unique<schema::ResourceEntryT>();
     entry->hash = std::make_unique<schema::Hash256>(flatbuffers::span<const std::uint8_t, 32>(hash(old).bytes));
     entry->size = resources_[old].size();
     closed->resources.push_back(std::move(entry));
-    resources.push_back(resources_[old]);
-    sorted_hashes.push_back(hash(old));
   }
   ir = pack(*closed, ir.size());
+  return Closed{std::move(ir), std::move(kept)};
+}
+
+std::optional<BuiltPackage> PackageBuild::closed_so_far(Diagnostics& diagnostics) {
+  const std::optional<Closed> c = closed(diagnostics);
+  if (!c) return std::nullopt;
+  std::vector<std::span<const std::uint8_t>> resources;
+  std::vector<Hash> hashes;
+  for (const std::uint32_t old : c->kept) resources.push_back(resources_[old]), hashes.push_back(*hashes_[old]);
   BuiltPackage out;
-  out.ir_hash = canonical_hash(*schema::GetScenePackage(ir.data()));
+  out.ir_hash = canonical_hash(*schema::GetScenePackage(c->ir.data()));
   out.package_hash = package_hash(out.ir_hash);
-  out.file = serialize_container(ir, resources, sorted_hashes, kFlagBuilt, out.package_hash);
+  out.file = serialize_container(c->ir, resources, hashes, kFlagBuilt, out.package_hash);
+  return out;
+}
+
+std::optional<PackageBuild::Standing> PackageBuild::standing(Diagnostics& diagnostics) {
+  std::optional<Closed> c = closed(diagnostics);
+  if (!c) return std::nullopt;
+  Standing out;
+  out.ir = std::move(c->ir);
+  out.container.ir = out.ir;
+  out.container.flags = kFlagBuilt;
+  out.container.verified = Verify::Full;  // the hashes are of these bytes
+  for (const std::uint32_t old : c->kept)
+    out.container.resources.push_back({*hashes_[old], 0, resources_[old].size(), resources_[old].data()});
   return out;
 }
 
@@ -468,12 +486,9 @@ bool step_bakes(PackageBuild& build, Diagnostics& diagnostics, unsigned threads,
                 eval::ExternalOutcome* outcome) {
   // An external one too: bake_steps runs it through `callout`, or refuses it by name without one.
   if (eval::plan_steps(build.view()).empty() && eval::plan_external(build.view()).empty()) return true;
-  const auto so_far = build.closed_so_far(diagnostics);
+  const auto so_far = build.standing(diagnostics);
   if (!so_far) return false;
-  std::optional<Container> package = parse_container(so_far->file, Verify::Structure, diagnostics);
-  if (!package) return false;
-  package->verified = Verify::Full;  // its hashes were computed from these bytes just now
-  auto bakes = eval::bake_steps(*package, threads, diagnostics, nullptr, callout, outcome);
+  auto bakes = eval::bake_steps(so_far->container, threads, diagnostics, nullptr, callout, outcome);
   if (!bakes) return false;
   auto& tracks = baked(build).tracks;
   for (eval::Bake& b : *bakes) {
@@ -516,12 +531,9 @@ bool morph_bakes(PackageBuild& build, Diagnostics& diagnostics) {
   if (!levels) return false;
   if (!levels->empty()) baked(build).morphs.clear();
   for (const std::vector<std::uint32_t>& level : *levels) {
-    const auto so_far = build.closed_so_far(diagnostics);
+    const auto so_far = build.standing(diagnostics);
     if (!so_far) return false;
-    std::optional<Container> package = parse_container(so_far->file, Verify::Structure, diagnostics);
-    if (!package) return false;
-    package->verified = Verify::Full;  // its hashes were computed from these bytes just now
-    auto bakes = eval::bake_morphs(*package, level, diagnostics);
+    auto bakes = eval::bake_morphs(so_far->container, level, diagnostics);
     if (!bakes) return false;
     auto& out = baked(build).morphs;
     for (eval::MorphBaked& b : *bakes) {
@@ -540,12 +552,9 @@ bool morph_bakes(PackageBuild& build, Diagnostics& diagnostics) {
 bool names_bakes(PackageBuild& build, Diagnostics& diagnostics, unsigned threads) {
   const auto* names = build.view().composition()->names();
   if (!names || !names->size()) return true;
-  const auto so_far = build.closed_so_far(diagnostics);
+  const auto so_far = build.standing(diagnostics);
   if (!so_far) return false;
-  std::optional<Container> package = parse_container(so_far->file, Verify::Structure, diagnostics);
-  if (!package) return false;
-  package->verified = Verify::Full;  // its hashes were computed from these bytes just now
-  auto bakes = eval::bake_names(*package, threads, diagnostics);
+  auto bakes = eval::bake_names(so_far->container, threads, diagnostics);
   if (!bakes) return false;
   auto& tracks = baked(build).tracks;
   std::erase_if(tracks, [&](const auto& t) {
@@ -568,12 +577,9 @@ bool names_bakes(PackageBuild& build, Diagnostics& diagnostics, unsigned threads
 bool color_ranges(PackageBuild& build, Diagnostics& diagnostics) {
   const std::vector<std::uint32_t> nodes = eval::plan_color_ranges(build.view());
   if (nodes.empty()) return true;
-  const auto so_far = build.closed_so_far(diagnostics);
+  const auto so_far = build.standing(diagnostics);
   if (!so_far) return false;
-  std::optional<Container> package = parse_container(so_far->file, Verify::Structure, diagnostics);
-  if (!package) return false;
-  package->verified = Verify::Full;  // its hashes were computed from these bytes just now
-  const auto ranges = eval::bake_color_ranges(*package, nodes, diagnostics);
+  const auto ranges = eval::bake_color_ranges(so_far->container, nodes, diagnostics);
   if (!ranges) return false;
   auto& out = baked(build).color_ranges;
   out.clear();
@@ -585,12 +591,9 @@ bool color_ranges(PackageBuild& build, Diagnostics& diagnostics) {
 /// the package with every bake.
 bool lamps(PackageBuild& build, Diagnostics& diagnostics) {
   if (!eval::may_misplace_lamps(build.view())) return true;
-  const auto so_far = build.closed_so_far(diagnostics);
+  const auto so_far = build.standing(diagnostics);
   if (!so_far) return false;
-  std::optional<Container> package = parse_container(so_far->file, Verify::Structure, diagnostics);
-  if (!package) return false;
-  package->verified = Verify::Full;  // its hashes were computed from these bytes just now
-  return eval::check_lamps(*package, diagnostics);
+  return eval::check_lamps(so_far->container, diagnostics);
 }
 
 }  // namespace
@@ -613,13 +616,10 @@ bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads,
   // A glyph's constant choice that reads a world or a box, which validation could not evaluate
   // (C3 AD9): on the package laid out and typeset, with the bakes written.
   if (!build.deferred_choices.empty()) {
-    const auto so_far = build.closed_so_far(diagnostics);
+    const auto so_far = build.standing(diagnostics);
     if (!so_far) return false;
-    std::optional<Container> package = parse_container(so_far->file, Verify::Structure, diagnostics);
-    if (!package) return false;
-    package->verified = Verify::Full;  // its hashes were computed from these bytes just now
     std::vector<std::uint32_t> unchecked;  // not yet bound by the typeset stage: still owed
-    if (!eval::check_deferred_choices(*package, build.deferred_choices, diagnostics, &unchecked)) return false;
+    if (!eval::check_deferred_choices(so_far->container, build.deferred_choices, diagnostics, &unchecked)) return false;
     build.deferred_choices = std::move(unchecked);  // finish() refuses a build that leaves one unchecked
   }
   return true;

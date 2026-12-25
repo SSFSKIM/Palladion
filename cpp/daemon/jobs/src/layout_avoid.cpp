@@ -1482,12 +1482,9 @@ bool layout_avoid(ir::PackageBuild& build, ir::Diagnostics& d, bool avoids, Avoi
 
   // The package built so far, closed, and the range evaluator on it.
   const auto t_close = Clock::now();
-  std::optional<ir::BuiltPackage> so_far = build.closed_so_far(d);
+  const auto so_far = build.standing(d);
   if (!so_far) return report(false);
-  std::optional<ir::Container> container = ir::parse_container(so_far->file, ir::Verify::Structure, d);
-  if (!container) return report(false);
-  container->verified = ir::Verify::Full;  // its hashes were computed from these bytes just now
-  std::optional<eval::RangeEvaluator> range = eval::RangeEvaluator::create(*container, d);
+  std::optional<eval::RangeEvaluator> range = eval::RangeEvaluator::create(so_far->container, d);
   g_last.close_ns = since(t_close);
   g_last.evaluator = true;
   if (!range) return report(false);

@@ -26,6 +26,24 @@ inline Vec3 between(const Vec3& a, const Vec3& b, double k) { return {a[0] + k *
 inline double span_of(const Vec3& a, const Vec3& b) { return std::hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); }
 inline bool shows(const EvaluatedNode& n) { return n.visible && n.opacity > 0; }
 
+/// What is taken of the scene at many instants: only that is evaluated there, with what it waits for.
+class Takes {
+ public:
+  explicit Takes(const SceneEvaluator::Impl& e) : e_(e) {}
+  void place(std::uint32_t node);  // where it is, whether it shows and how much
+  void value(std::uint32_t node, schema::PropertyId property);
+  void inputs(std::uint32_t node);  // the reads of its formulas (Impl::taken_by)
+  /// The scene at a frame, right in what is taken and what that waits for.
+  std::shared_ptr<const EvaluatedScene> at(std::int64_t frame) const;
+  /// Once all is named, before the first `at`.
+  void ready();
+
+ private:
+  void take(std::uint32_t node, EvalStep::Kind kind, schema::PropertyId property = schema::PropertyId::Translation);
+  const SceneEvaluator::Impl& e_;
+  std::vector<std::uint32_t> from_, steps_;  // in ReadGraph::order, and in Impl::order
+};
+
 /// A camera at an instant.
 struct Eye {
   Vec3 at{};
@@ -67,7 +85,8 @@ struct Part {
 class Seeing {
  public:
   using Each = std::function<void(std::size_t, const std::function<void(std::size_t)>&)>;
-  Seeing(const SceneEvaluator& evaluator, const Each& each);
+  /// `takes`: what else is taken of a frame's scene.
+  Seeing(const SceneEvaluator& evaluator, Takes takes, const Each& each);
 
   struct Cut {  // a cutter that acts: into its own space, where it is a half space, a box, a ball or a cylinder
     std::uint32_t node;
@@ -101,7 +120,7 @@ class Seeing {
   };
   /// A frame.
   struct Now {
-    EvaluatedScene scene;
+    std::shared_ptr<const EvaluatedScene> scene;  // as Takes has it
     Eye eye;
     std::vector<std::shared_ptr<const Placed>> copies;  // of each surface; null for one that isn't copied, or for too many
     std::vector<Barrier> walls;                         // the surfaces that show, those that hide most first
@@ -149,6 +168,7 @@ class Seeing {
 
   const SceneEvaluator& evaluator_;
   const SceneEvaluator::Impl& e_;
+  Takes takes_;
   std::vector<Thing> things_;
 };
 

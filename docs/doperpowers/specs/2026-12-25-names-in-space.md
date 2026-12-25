@@ -91,9 +91,15 @@ Schema 69 (`package.fbs` `Names`, `Name`, `NamePlace`, `NameStand`; the number i
 
 ## What the build costs
 
-Each frame in which names are used is evaluated once, all names together, with one ray a place; at up to 24 instants 140 points a part are looked at. Meshes get a tree of boxes once a build, copies a tree of balls. Measured on a 48-thread build machine under a load of about 20, the whole build of a shot of 8 to 13 s at 60 frames a second: 80 to 160 ms for made solids (8 names in an eye cut open 161, a name among 40,000 copies 153, among 2,000 that move by a formula 142), 310 to 410 ms for scanned models, most of that their triangle trees and their own checks.
+Each frame in which names are used is looked at once, all names together, with one ray a place; at up to 24 instants 140 points a part are looked at. What was worked out for that:
 
-*Later:* trees kept by their content between builds, and what doesn't change with an edit kept by what it depends on, so that one frame's preview costs a millisecond or two; today a preview of one frame that shows a name builds the whole scene's plan.
+- **Of a frame's scene only what is looked at is evaluated** (`Takes` in `sight.h`): the camera, the places of the surfaces, copies and cutters, whether they show, the reads of formulas, and what those wait for. Whole scenes were most of the cost before: materials, texts and pictures at every frame. Under the self-check each part is held against the whole scene.
+- **A mesh's tree of boxes is kept by what the mesh holds**, 128 MB of them, for as long as the program runs. Scenes are built in `palladiond`, so a scanned model's trees are made at the first build and not after an edit.
+- **A stage that bakes evaluates the package as it stands** (`PackageBuild::standing`), its resources where they lie, and not a file of it: every bake copied the scene's textures before, 46 MB for the car.
+
+NUMBERS
+
+*Not built: plans kept between builds.* A plan depends on the whole way of the camera and of everything that can hide a part, so an edit of motion makes a new one whatever is kept. An edit of colour, light or words elsewhere, or none at all, could take the old plan; what that needs is a proof of what a plan depends on, and it would save the plan's own time, which is now less than the time in which Python makes the scene. It becomes worth it where edits stop running Python.
 
 ## Judged by
 

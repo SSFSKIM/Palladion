@@ -7,12 +7,23 @@
 #include <string>
 #include <vector>
 
+#include "palladion/ir/self_check.h"
 #include "table_build.h"
 
 namespace palladion::eval::test {
 namespace {
 
 using P = S::PropertyId;
+
+/// Under the self-check every part of a scene that the plan looks at is held against the whole scene (sight.cpp, Takes).
+class Names : public ::testing::Test {
+ protected:
+  void SetUp() override { ir::set_self_check(true); }
+  void TearDown() override { ir::set_self_check(before_); }
+
+ private:
+  const bool before_ = ir::self_check();
+};
 
 struct Asked {
   std::uint32_t words, at, show, end, seen;
@@ -111,7 +122,7 @@ bool faces(const std::array<double, 3>& p, double f, int near_by) {
   return false;
 }
 
-TEST(Names, StandClearAndGoWithTheirPlaces) {
+TEST_F(Names, StandClearAndGoWithTheirPlaces) {
   Turning s(300, kPoints);
   const auto b = build(s);
   ASSERT_TRUE(b && b->container);
@@ -147,7 +158,7 @@ TEST(Names, StandClearAndGoWithTheirPlaces) {
   EXPECT_GT(shown, 600);
 }
 
-TEST(Names, AFrameAloneIsTheFilms) {
+TEST_F(Names, AFrameAloneIsTheFilms) {
   Turning s(120, kPoints);
   const auto b = build(s);
   ASSERT_TRUE(b && b->container);
@@ -160,7 +171,7 @@ TEST(Names, AFrameAloneIsTheFilms) {
         EXPECT_EQ(value(one->evaluate(one->grid().frame_start(f)), t), value(two->evaluate(two->grid().frame_start(f)), t));
 }
 
-TEST(Names, WhatHasTimeOfItsOwnIsWhereItIsDrawn) {
+TEST_F(Names, WhatHasTimeOfItsOwnIsWhereItIsDrawn) {
   const auto of = [](E e) {
     auto r = std::make_unique<S::ExprRefT>();
     r->outputs = {e.id};
@@ -193,7 +204,7 @@ TEST(Names, WhatHasTimeOfItsOwnIsWhereItIsDrawn) {
   }
 }
 
-TEST(Names, WhatIsSeenThroughHidesNothing) {
+TEST_F(Names, WhatIsSeenThroughHidesNothing) {
   for (const double opacity : {1., .7, .3}) {
     Turning s(60, {{0, 0, 2}}, 0);
     const std::uint32_t front = s.box(0, 1);
@@ -208,7 +219,7 @@ TEST(Names, WhatIsSeenThroughHidesNothing) {
   }
 }
 
-TEST(Names, APartHasAPointThatTheEyeMeets) {
+TEST_F(Names, APartHasAPointThatTheEyeMeets) {
   Turning s(60, {{0, 0, 2}}, 0);
   s.entry().names[0]->places[0]->point = nullptr;
   const auto b = build(s);
@@ -221,7 +232,7 @@ TEST(Names, APartHasAPointThatTheEyeMeets) {
   EXPECT_LT(std::fabs(y), .6);
 }
 
-TEST(Names, ThinSkinOverAPartHidesIt) {
+TEST_F(Names, ThinSkinOverAPartHidesIt) {
   Turning s(60, {{0, 0, 2}}, 0);
   s.box(0, 2.03);  // far less than a fiftieth of the cube's size away
   s.entry().names[0]->places[0]->point.reset();
@@ -231,7 +242,7 @@ TEST(Names, ThinSkinOverAPartHidesIt) {
   for (const int f : {0, 30, 59}) EXPECT_EQ(value(e->evaluate(e->grid().frame_start(f)), s.names[0].seen)[0], 0) << f;
 }
 
-TEST(Names, ALeaderEndsOnTheMiddleOfAPartThatIsSeenThere) {
+TEST_F(Names, ALeaderEndsOnTheMiddleOfAPartThatIsSeenThere) {
   Turning s(300, {{0, 0, 2}});
   s.box(s.cube, 1);  // in it, and before its middle: hidden by the cube's own side
   s.entry().names[0]->places[0]->point.reset();
@@ -258,7 +269,7 @@ std::vector<bool> shown(Turning& s) {
   return out;
 }
 
-TEST(Names, WhatACutterTookHidesNothingAndTheFaceItLeavesDoes) {
+TEST_F(Names, WhatACutterTookHidesNothingAndTheFaceItLeavesDoes) {
   const auto with = [](double from, bool body, bool acts) {
     Turning s(60, {{0, 0, 2}, {0, 0, 0}, {1.9, 0, -1.9}}, 0);
     const std::uint32_t inner = s.box(0, .5);
@@ -278,7 +289,7 @@ TEST(Names, WhatACutterTookHidesNothingAndTheFaceItLeavesDoes) {
   EXPECT_EQ(with(1.5, true, false), (std::vector<bool>{true, false, false})) << "a hidden cutter takes nothing";
 }
 
-TEST(Names, ALeaderEndsOnTheFaceOfWhatIsCut) {
+TEST_F(Names, ALeaderEndsOnTheFaceOfWhatIsCut) {
   // The cube's right half goes: from the right only the face is seen, and what is left of the skin lies edge on.
   Turning s(60, {{0, 0, 0}}, 0);
   s.entry().names[0]->places[0]->point = nullptr;
@@ -291,7 +302,7 @@ TEST(Names, ALeaderEndsOnTheFaceOfWhatIsCut) {
   EXPECT_EQ(shown(s), std::vector<bool>{true});
 }
 
-TEST(Names, ACutFaceIsThatOfTheSmallestBodyThere) {
+TEST_F(Names, ACutFaceIsThatOfTheSmallestBodyThere) {
   // A cube in a cube, both cut through their middles: the leader of the outer one ends on the frame that is left to it.
   Turning s(60, {{0, 0, 0}, {0, 0, 0}}, 0);
   const std::uint32_t inner = s.box(0, 1.2);
@@ -320,7 +331,7 @@ TEST(Names, ACutFaceIsThatOfTheSmallestBodyThere) {
   EXPECT_LT(reach(1), 1.2);
 }
 
-TEST(Names, CopiesHideAndAreNamed) {
+TEST_F(Names, CopiesHideAndAreNamed) {
   Turning s(60, {{0, 0, 2}, {0, 0, 2}, {0, 0, 2}, {0, 0, 2}}, 0);
   s.base(s.cube, P::Visible, constant({0}));
   S::TableT t;
@@ -357,7 +368,7 @@ TEST(Names, CopiesHideAndAreNamed) {
   EXPECT_NE(refusal(s).find("one copy"), std::string::npos);
 }
 
-TEST(Names, APlaceByFormula) {
+TEST_F(Names, APlaceByFormula) {
   Turning s(120, {{0, 0, 2}}, 0);
   const std::uint32_t at = s.tracker(), there = s.tracker();
   const E t = s.b.time();
@@ -374,7 +385,7 @@ TEST(Names, APlaceByFormula) {
   EXPECT_EQ(value(late, s.names[0].show)[1], 0);
 }
 
-TEST(Names, WhereACutFallsDecidesNothingAboutTheSeatsAfterIt) {
+TEST_F(Names, WhereACutFallsDecidesNothingAboutTheSeatsAfterIt) {
   const auto seats = [](double when) {
     Turning s(120, {{0, 0, 2}, {1, 1, 2}, {-1, -1.5, 2}}, 0);
     s.entry().stand = S::NameStand::Beside;
@@ -391,7 +402,7 @@ TEST(Names, WhereACutFallsDecidesNothingAboutTheSeatsAfterIt) {
   for (std::size_t k = 0; k < one.size(); ++k) EXPECT_NEAR(one[k], other[k], 1e-6) << k;
 }
 
-TEST(Names, APartOutOfTheFrameHasNoLeader) {
+TEST_F(Names, APartOutOfTheFrameHasNoLeader) {
   Turning s(60, {{0, 0, 2}}, 0);
   s.entry().keeps_hidden = true;
   s.entry().names[0]->places.push_back(std::make_unique<S::NamePlaceT>());
@@ -405,7 +416,7 @@ TEST(Names, APartOutOfTheFrameHasNoLeader) {
   EXPECT_EQ(value(now, there), (std::array<double, 2>{0, 0}));
 }
 
-TEST(Names, ACutIsNeverDrawnHalfway) {
+TEST_F(Names, ACutIsNeverDrawnHalfway) {
   Turning s(120, {{0, 0, 2}, {1, 1, 2}}, 0);
   // The camera steps aside between two frames.
   s.expr_clip(s.eye, P::Translation, s.whole, {(s.b.op(ExprOp::Select, s.b.op(ExprOp::Le, s.b.constant(2), s.b.time()), s.b.constant(6), s.b.constant(0))).id, s.b.constant(0).id, s.b.constant(20).id});
@@ -422,7 +433,7 @@ TEST(Names, ACutIsNeverDrawnHalfway) {
   EXPECT_EQ(value(e->evaluate(after), s.names[0].show)[1], 1);
 }
 
-TEST(Names, ACameraThatFollowsANameIsRefusedAndAnOpacityMay) {
+TEST_F(Names, ACameraThatFollowsANameIsRefusedAndAnOpacityMay) {
   {
     Turning s(60, {{0, 0, 2}});
     s.base(s.cube, P::Opacity, expr({(s.b.constant(1) - read(s, s.names[0].seen, P::Value, 0) * s.b.constant(.5)).id}));
@@ -435,7 +446,7 @@ TEST(Names, ACameraThatFollowsANameIsRefusedAndAnOpacityMay) {
   EXPECT_NE(refusal(s).find("names are placed when all else is known"), std::string::npos) << refusal(s);
 }
 
-TEST(Names, WhatIsNoNameIsRefused) {
+TEST_F(Names, WhatIsNoNameIsRefused) {
   const auto refused = [](const std::function<void(Turning&)>& change) {
     Turning s(30, {{0, 0, 2}});
     change(s);
