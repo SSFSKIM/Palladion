@@ -350,7 +350,7 @@ void Writer::gather(std::size_t from, const Scene& sc) {
       std::vector<eval::IncompleteDraw> loose;
       std::vector<eval::IncompleteDraw>* const before = std::exchange(content_loose_, &loose);
       picture_scene_ = &sc;
-      shape(i, {kIdentity, n.within, n.brightness, scale_below_group(i, sc), true}, sc, true, kept_picture(i));
+      shape(i, {kIdentity, n.within, n.brightness, scale_below_group(i, sc), LightOf::Overlay}, sc, true, kept_picture(i));
       content_loose_ = before;
       for (eval::IncompleteDraw y : loose) y.time = time, incomplete_.push_back(y);
     }
@@ -1756,7 +1756,7 @@ void Writer::drawn_by(const R& r, std::int64_t time, std::vector<Draw2>& out, co
       else at.map = transform(Reader::W3), at.scene_map = relative;
     }
     const double scale = in_view ? scale_below_group(i, *scene) : stroke_scale(r, stroke_by_range ? Reader::W3 : Reader::W7);
-    return copies(i, at, {kIdentity, n.within, n.brightness, scale, true}, *scene, true, kept_picture(i), out);
+    return copies(i, at, {kIdentity, n.within, n.brightness, scale, LightOf::Overlay}, *scene, true, kept_picture(i), out);
   }
   const float opacity = clip ? 1.0f : f32(clamp01(n.within));
   const bool fills = clip || eval::fill_shows(n[P::FillOpacity][0]);
