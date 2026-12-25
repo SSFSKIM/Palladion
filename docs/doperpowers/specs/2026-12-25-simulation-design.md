@@ -72,6 +72,56 @@ sail.pin(corner, to=yard, slack=.02)
 shirt  = P.Cloth(pattern, fabric="cotton", worn_by=girl, settle=2)      # two seconds to fall into place before the film
 ```
 
+The first slice's three scenes, whole, as a new author would write them from the guide alone. What each leaves out, the engine has to choose well: spacing, steps, contact, light, the start.
+
+```python
+import palladion as P
+
+scene = P.Scene(sky="noon.hdr")                                         # a flag in the wind
+pole = P.Cylinder(radius=.03, height=6, color=P.GREY_B)
+flag = P.Cloth(width=3, height=2, fabric="nylon", pinned=P.LEFT, color=P.ImagePaint("flag.png"))
+flag.next_to(pole, P.RIGHT, buff=0, aligned_edge=P.OUT)
+scene.add(P.Wind((7, 0, 0), gusts=.5), pole, flag)
+scene.camera.set(look_at=flag, distance=7)
+scene.wait(6)
+P.run(scene)
+```
+
+```python
+import palladion as P
+
+scene = P.Scene()                                                       # a cloth falls over a table
+floor = P.Box(6, 6, .1, color=P.GREY_D).shift(.05 * P.IN)
+table = P.Cylinder(radius=.5, height=.75, bevel=.02, color="#6b4a2f").next_to(floor, P.OUT, buff=0)
+cloth = P.Cloth(width=1.8, height=1.8, fabric="linen", touches=[table, floor], color="#d9cfb8")
+cloth.next_to(table, P.OUT, buff=.3)
+scene.add(floor, table, cloth)
+scene.wait(3)
+P.run(scene)
+```
+
+```python
+import palladion as P
+
+scene = P.Scene(sky="noon.hdr")                                         # a sail: it fills, the wind turns, a corner tears loose
+mast, boom = P.Cylinder(radius=.05, height=6), P.Cylinder(radius=.04, height=3, direction=P.RIGHT)
+sail = P.Cloth(P.Polygon((0, 0, 0), (2.8, 0, 0), (0, 5.4, 0)), fabric="canvas", pinned=P.LEFT)
+boom.next_to(mast, P.RIGHT, buff=0, aligned_edge=P.IN)
+clew = sail.pin((2.8, 0, 0), to=boom, slack=.05)
+wind = P.Wind((3, 6, 0), gusts=.3)
+scene.add(wind, mast, boom, sail)
+scene.wait(3)
+scene.play(wind.animate.set(velocity=(-2, 8, 0)), run_time=2)
+scene.play(P.Do(sail.release, clew))
+scene.wait(3)
+P.run(scene)
+```
+
+Two things these scripts found, for `C3-Manim-Advisor` to rule on:
+
+- **How a cloth stands before anything pulls at it.** A flat shape lies in the plane of the table, and a flag has to stand. Proposed: a cloth that is `pinned=` hangs upright, its height along z and its front towards the viewer, and one that isn't lies flat. So neither scene needs a turn, and `.rotate(...)` says otherwise.
+- **A pin has a name of its own.** `pin` gives back the pin, so that `release`, `slack` and a moving `to=` can be said of it later, where a corner found by its place would have to be found twice.
+
 And what a director says next, each a line:
 
 ```python
