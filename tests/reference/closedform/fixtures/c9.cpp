@@ -25,6 +25,7 @@
 #include <cmath>
 
 #include <palladion/ir/snapshot.h>
+#include "palladion/ir/light_colour.h"
 #include "palladion/reference/closedform_kit.h"
 
 namespace palladion::reference::closedform {
@@ -270,7 +271,8 @@ Built white_furnace() {
   const Ball balls[] = {{80, 45, 1, 0}, {240, 45, 0.3f, 0}, {80, 135, 0.6f, 1}, {240, 135, 0.05f, 1}};
   Scene s(W, H, 1);
   const Rgb shown = tm_of(s)(environment);
-  s.snapshot().tier1->sky = palladion::ir::even_sky({float(environment[0]), float(environment[1]), float(environment[2])});
+  const Rgb light = palladion::ir::to_light(environment);  // a snapshot's lamps and skies are light, its materials colours
+  s.snapshot().tier1->sky = palladion::ir::even_sky({float(light[0]), float(light[1]), float(light[2])});
   s.snapshot().view->background =
       std::make_unique<S::Vec3f>(float(srgb_encode(shown[0])), float(srgb_encode(shown[1])), float(srgb_encode(shown[2])));
   std::uint32_t entity = 0;
