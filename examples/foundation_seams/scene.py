@@ -151,7 +151,7 @@ label.node.translation = (4.45, -3.55, 0.0)
 camera = Camera(key="camera")
 camera.translation = EYE
 camera.rotation = facing(np.subtract(EYE, LOOK))
-sun = Light(kind="directional", key="sun")
+sun = Light(kind="directional", key="sun", casts_shadows=False)  # no shadow: the gate compares this scene between GPUs, and only one with rays has shadows
 sun.rotation = facing((-0.35, -0.55, 0.76))  # from above, on the camera's left
 sun.illuminance = 6.0
 sky = Light(kind="environment", key="sky")
@@ -164,7 +164,7 @@ scene.add(axes, title, dot, stray, Mobject(camera), Mobject(sun), Mobject(sky))
 scene.timeline = Parallel(
     narration,
     Sequential(
-        FadeIn(curve, run_time=1.0, key="curve_in").at(narration.cue("curve")),
+        FadeIn(curve, run_time=1.0, key="curve_in").at(narration.cue("curve", 1)),
         FadeIn(stairs, run_time=1.0, key="stairs_in").at(narration.cue("thin vertical strips")),
         FadeIn(table, run_time=1.0, key="table_in").at(narration.cue("four strips")),
         FadeIn(caption, run_time=(1.0, 8.0), key="caption_in").at(narration.cue("eight strips")),

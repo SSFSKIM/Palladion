@@ -16,7 +16,6 @@ _VIEW = "a scene's camera has its 3D view as values: `scene.camera.set(azimuth=t
 _THREE_D_SCENE = (_VIEW + "Use a plain `Scene` for it. 2D objects stay fixed in the frame without being told")
 _MOVED = _VIEW + "`scene.play(scene.camera.animate.set(azimuth=..., elevation=..., distance=...))` moves it, and `.animate.orbit(angle)` turns it"
 _THREE_D = "of 3D, this library has `ParametricSurface(...)`, a `Mesh` of your own points, and solids"
-_TYPING = "use `Write(text)`, or `LaggedStart(*(FadeIn(c) for c in text.chars), lag_ratio=1)` letter by letter"
 _DOTS = "use a `VGroup` of `Dot`s"
 _HELD = ("to hold an object where it stands on screen while the camera moves, write `mob.fix_in_frame()` where it is "
          "made, and add or play it as any other")
@@ -30,17 +29,9 @@ _TOP = {
     "ZoomedScene": _INSET,
     "ThreeDScene": _THREE_D_SCENE, "SpecialThreeDScene": _THREE_D_SCENE,
     "Surface": "use `ParametricSurface(func, u_range=..., v_range=...)`",
-    "Polyhedron": "use `Mesh(vertices, faces)`, its faces cut into triangles",
     "Graph": "it is not in `from palladion import *`: write `from palladion.chart import Graph`",
     "DiGraph": "it is not in `from palladion import *`: write `from palladion.chart import DiGraph`",
-    "SampleSpace": "draw its parts as `Rectangle`s, or use `BarChart`",
-    "Code": "use `Text(source, font=...)` with a monospaced family, and colour its letters through `text.chars`",
-    "Paragraph": "use one `Text` with its line breaks (`\\n`), or a `VGroup` of `Text`s and `.arrange(DOWN)`",
-    "MarkupText": "use `Text`, and colour its letters through `text.chars`",
-    "AddTextLetterByLetter": _TYPING, "AddTextWordByWord": _TYPING, "TypeWithCursor": _TYPING,
-    "RemoveTextLetterByLetter": "use `Unwrite(text)`", "UntypeWithCursor": "use `Unwrite(text)`",
-    "StreamLines": "use `ArrowVectorField(func)` for the field, or a `ParametricFunction` for each line you computed",
-    "AnimatedBoundary": "use `Circumscribe(mob)` or `ShowPassingFlash(outline)`",
+    "register_font": "a font file needs no registering: `Text(words, font=\"fonts/Name.ttf\")`, the file beside the script",
     "DotCloud": _DOTS, "PMobject": _DOTS, "PGroup": _DOTS, "PointCloudDot": _DOTS, "TrueDot": _DOTS,
 }
 

@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <memory>
+#include <utility>
 
 namespace palladion::reference::testing {
 namespace {
@@ -86,6 +88,174 @@ Paint paint(Random& r, const Picture& f, bool gradients) {
   return p;
 }
 
+// A small image, drawn from six times its size down to a sixth of it, turned, mirrored and leaning.
+Paint image(Random& r) {
+  auto made = std::make_shared<Pixels>();
+  made->width = 1 + r.below(9);
+  made->height = 1 + r.below(9);
+  const bool solid = r.one_in(3);
+  for (int k = 0; k < made->width * made->height * 4; ++k)
+    made->rgba.push_back(std::uint8_t(k % 4 == 3 && solid ? 255 : r.one_in(3) ? 255 * r.below(2) : r.below(256)));
+  Paint p;
+  p.kind = Paint::Kind::Image;
+  p.color = {r.unit(), r.unit(), r.unit(), 1};
+  p.image = made;
+  p.pixelated = r.one_in(3);
+  p.tinted = r.one_in(4);
+  p.wrap = {Paint::Spread(r.below(3)), Paint::Spread(r.below(3))};
+  const double turn = r.one_in(3) ? 0 : r.in(0, 6.3), large = p.pixelated ? 1.1 : 1.8, k = std::exp(r.in(-1.8, large)),
+               l = r.one_in(2) ? k : std::exp(r.in(-1.8, large));
+  const double lean = r.one_in(3) ? r.in(-1, 1) : 0;
+  p.to_gradient = {k * std::cos(turn), k * std::sin(turn), l * (lean * std::cos(turn) - std::sin(turn)),
+                   l * (lean * std::sin(turn) + std::cos(turn)), 0, 0};
+  // Somewhere in the picture its first corner.
+  const double x = r.in(-4, 20), y = r.in(-4, 12);
+  p.to_gradient[4] = -(p.to_gradient[0] * x + p.to_gradient[2] * y);
+  p.to_gradient[5] = -(p.to_gradient[1] * x + p.to_gradient[3] * y);
+  return p;
+}
+
+// A net over the picture whose corners were moved about, so that some of its triangles lie over others, a few of them
+// anywhere on top; and its places at rest.
+std::shared_ptr<const Net> net(Random& r, const Picture& f) {
+  auto made = std::make_shared<Net>();
+  const int across = 1 + r.below(4), down = 1 + r.below(3);
+  const double wild = r.one_in(3) ? 0 : r.in(0, 0.9), side = r.in(0.5, 2);
+  std::vector<P2> now, rest;
+  for (int y = 0; y <= down; ++y)
+    for (int x = 0; x <= across; ++x) {
+      const P2 cell{f.width * 1.2 / across, f.height * 1.2 / down}, p{(x - 0.08 * across) * cell.x, (y - 0.08 * down) * cell.y};
+      now.push_back({p.x + wild * r.in(-1, 1) * cell.x, p.y + wild * r.in(-1, 1) * cell.y});
+      rest.push_back({side * p.x + r.in(-3, 3), p.y / side + r.in(-3, 3)});
+    }
+  const auto add = [&](int a, int b, int c) {
+    const auto at = [&](int k) { return std::size_t(k); };
+    made->triangles.push_back({{now[at(a)], now[at(b)], now[at(c)]}, {rest[at(a)], rest[at(b)], rest[at(c)]}});
+  };
+  for (int y = 0; y < down; ++y)
+    for (int x = 0; x < across; ++x) {
+      const int a = y * (across + 1) + x;
+      add(a, a + 1, a + across + 2);
+      add(a, a + across + 2, a + across + 1);
+    }
+  for (int k = r.below(3); k > 0; --k) {
+    const int first = int(now.size());
+    for (int q = 0; q < 3; ++q) now.push_back(place(r, f, false)), rest.push_back(place(r, f, false));
+    add(first, first + 1, first + 2);
+  }
+  return made;
+}
+
+std::vector<Paint::Stop> stops(Random& r) {
+  std::vector<Paint::Stop> made;
+  const int n = 2 + r.below(3);
+  for (int i = 0; i < n; ++i) made.push_back({i == 0 ? 0 : i == n - 1 ? 1 : r.unit(), {r.unit(), r.unit(), r.unit(), r.one_in(3) ? r.unit() : 1}});
+  std::sort(made.begin(), made.end(), [](const auto& a, const auto& b) { return a.place < b.place; });
+  if (n > 2 && r.one_in(4)) made[1].place = made[2].place;
+  return made;
+}
+// Smooth heights or distances, over so many cells.
+std::shared_ptr<const Numbers> numbers(Random& r, int channels) {
+  auto made = std::make_shared<Numbers>();
+  made->width = 3 + r.below(10);
+  made->height = 3 + r.below(8);
+  made->channels = channels;
+  std::vector<std::array<double, 4>> waves;
+  for (int c = 0; c < channels; ++c) waves.push_back({r.in(-1, 1), r.in(-1, 1), r.in(0, 6), r.in(0.2, 0.5)});
+  for (int y = 0; y < made->height; ++y)
+    for (int x = 0; x < made->width; ++x)
+      for (const auto& w : waves) made->v.push_back(std::uint16_t(65535 * (0.5 + w[3] * std::sin(w[0] * x + w[1] * y + w[2]))));
+  return made;
+}
+std::shared_ptr<const Pixels> strokes(Random& r) {
+  auto made = std::make_shared<Pixels>();
+  made->width = 2 + r.below(8);
+  made->height = 2 + r.below(8);
+  for (int k = 0; k < made->width * made->height * 4; ++k) made->rgba.push_back(std::uint8_t(k % 4 == 3 ? 255 : r.below(256)));
+  return made;
+}
+std::array<double, 6> turned(Random& r, double most) {
+  const double turn = r.in(0, 6.3), k = std::exp(r.in(-most, most)), l = std::exp(r.in(-most, most));
+  return {k * std::cos(turn), k * std::sin(turn), -l * std::sin(turn), l * std::cos(turn), r.in(-3, 3), r.in(-3, 3)};
+}
+
+Paint field(Random& r, const Picture& f) {
+  auto made = std::make_shared<Paint::Field>();
+  made->width = f.width * r.in(0.8, 1.5);
+  made->height = f.height * r.in(0.8, 1.5);
+  made->offset = r.in(-1, 1);
+  made->softness = r.one_in(3) ? 0 : r.in(0, 6);
+  made->keeps_width = !r.one_in(4);
+  if (r.one_in(3)) made->from = r.in(-1, -0.2), made->to = r.in(0.2, 1);
+  for (int k = r.one_in(8) ? 0 : 1 + r.below(3); k > 0; --k) {
+    const bool soft = r.one_in(2);
+    const double low = -r.in(3, 12);
+    made->sets.push_back({numbers(r, soft ? 2 : 1), soft ? 1 : 0, soft ? 0 : -1, r.in(-0.3, 1), low, r.in(3, 12), r.in(0, 5)});
+  }
+  Paint p;
+  p.kind = Paint::Kind::Field;
+  p.stops = stops(r);
+  p.space = Paint::Space(r.below(3));
+  p.premultiplied = r.one_in(2);
+  p.to_gradient = turned(r, 0.3);
+  p.from_rest = turned(r, 0.2);
+  if (r.one_in(2)) p.image = strokes(r), p.to_image = turned(r, 1), made->grain = r.in(-2, 2), p.wrap = {Paint::Spread(r.below(3)), Paint::Spread(r.below(3))};
+  p.field = std::move(made);
+  return p;
+}
+
+Paint form(Random& r, const Picture& f) {
+  using Piece = Paint::Form::Piece;
+  auto made = std::make_shared<Paint::Form>();
+  const auto mark = [&] { return std::array<double, 4>{r.in(0, f.width), r.in(0, f.height), r.in(-3, 3), r.one_in(8) ? 0 : r.in(1, 8)}; };
+  made->melt = r.one_in(3) ? 0 : r.in(0, 4);
+  std::array<double, 4> last = mark();
+  for (int k = r.one_in(10) ? 0 : 1 + r.below(5); k > 0; --k) {
+    Piece c;
+    c.from = last;
+    c.to = last = mark();
+    if (r.one_in(5)) c.to[0] = c.from[0], c.to[1] = c.from[1];
+    if (r.one_in(4)) c.from[3] *= 0.05, c.to[3] *= 0.05;  // far thinner than a pixel
+    c.flat = r.in(0.3, 1.5);
+    if (r.one_in(4)) c.shape = Piece::Shape::Swell, c.from[3] += r.one_in(3) ? 0.1 : 1;
+    if (r.one_in(4)) {
+      c.shape = Piece::Shape::Picture;
+      c.channel = r.below(2);
+      c.picture = numbers(r, 2);
+      c.to_picture = turned(r, 0.2);
+      for (double& v : c.to_picture) v *= 0.4;
+      c.low = -r.in(0, 5), c.high = r.in(0, 5);
+    }
+    made->pieces.push_back(std::move(c));
+  }
+  for (int k = r.one_in(10) ? 0 : 1 + r.below(3); k > 0; --k) {
+    Paint::Form::Light l;
+    l.stops = stops(r);
+    l.space = Paint::Space(r.below(3));
+    l.premultiplied = r.one_in(2);
+    l.far = r.one_in(3);
+    l.add = r.one_in(4);
+    l.lamp = {r.in(-10, 34), r.in(-10, 26), r.in(3, 20)};
+    if (l.far) l.lamp = {r.in(-1, 1), r.in(-1, 1), r.in(-0.3, 1)};
+    l.at = r.in(-0.3, 0.9);
+    l.softness = r.one_in(4) ? 0 : r.in(0, 0.6);
+    l.gain = r.in(0.4, 2);
+    l.reach = r.one_in(2) ? 0 : r.in(5, 40);
+    l.cut = r.one_in(2) ? 0 : r.in(0, 0.4);
+    if (r.one_in(4)) l.rim_from = r.in(0, 0.3), l.rim_to = l.rim_from + r.in(0.1, 0.5);
+    l.grain = r.one_in(2) ? 0 : r.in(-1.5, 1.5);
+    made->lights.push_back(std::move(l));
+  }
+  Paint p;
+  p.kind = Paint::Kind::Form;
+  p.color = {r.unit(), r.unit(), r.unit(), r.one_in(3) ? r.unit() : 1};
+  p.to_gradient = turned(r, 0.2);
+  p.from_rest = turned(r, 0.2);
+  if (r.one_in(2)) p.image = strokes(r), p.to_image = turned(r, 1.6), made->stroke_reach = r.in(0, 6), made->stroke_share = r.unit(), p.wrap = {Paint::Spread(r.below(3)), Paint::Spread(r.below(3))};
+  p.form = std::move(made);
+  return p;
+}
+
 }  // namespace
 
 Picture random_picture(std::uint64_t seed, const Wants& wants) {
@@ -114,17 +284,31 @@ Picture random_picture(std::uint64_t seed, const Wants& wants) {
     d.region = region(wants.strokes && r.below(5) < 3);
     d.group = group;
     d.paint = paint(r, f, wants.gradients);
+    if (wants.images && r.one_in(2)) d.paint = image(r);
     if (wants.blurs && r.one_in(2)) {
       // Another picture, turned and scaled, blurred by half a pixel to a dozen of the frame's.
       Paint& p = d.paint;
       p.kind = Paint::Kind::Soft;
-      p.source = std::make_shared<const Picture>(random_picture(r.next(), {.strokes = true, .gradients = false, .groups = false}));
+      p.source = std::make_shared<const Picture>(random_picture(r.next(), {.strokes = true, .gradients = false, .groups = false, .images = wants.images, .lit = wants.lit}));
       const double turn = r.in(0, 6.3), k = std::exp(r.in(-0.5, 0.5)), blur = std::exp(r.in(std::log(0.5), std::log(12.0)));
       p.to_gradient = {k * std::cos(turn), k * std::sin(turn), -k * std::sin(turn), k * std::cos(turn), r.in(-3, 12), r.in(-3, 8)};
       p.sigma = {k * blur, k * blur * (r.one_in(2) ? 1 : r.in(0.5, 2))};
       p.fade = r.one_in(2) ? 1 : r.unit();
       p.tinted = r.one_in(3);
       p.inverse = p.tinted && r.one_in(2);
+    }
+    if (wants.lit && !r.one_in(4)) d.paint = r.one_in(2) ? field(r, f) : form(r, f);
+    if (wants.nets && d.paint.kind != Paint::Kind::Solid && !r.one_in(4)) {
+      Paint& p = d.paint;
+      // What led to its own coordinates leads there from the rest; the picture's lie on the drawing now, turned a little.
+      if (!p.field && !p.form) p.from_rest = std::exchange(p.to_gradient, turned(r, 0.2));
+      Picture bent;
+      const auto& m = p.to_gradient;
+      bent.width = f.width, bent.height = f.height;
+      auto n = *net(r, bent);
+      for (auto& t : n.triangles)
+        for (P2& q : t.now) q = {m[0] * q.x + m[2] * q.y + m[4], m[1] * q.x + m[3] * q.y + m[5]};
+      p.net = std::make_shared<const Net>(std::move(n));
     }
     d.alpha = r.one_in(2) ? 1 : r.in(0.05, 1);
     d.clips = std::move(clips);
@@ -146,7 +330,7 @@ Picture random_picture(std::uint64_t seed, const Wants& wants) {
         Group made;
         made.parent = group;
         made.opacity = r.one_in(2) ? 1 : r.unit();
-        made.blend = Blend(r.below(8));
+        made.blend = Blend(r.below(9));
         made.masked = r.one_in(3);
         f.groups.push_back(made);
       }

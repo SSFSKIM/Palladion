@@ -24,6 +24,7 @@ import numpy as np
 
 from palladion import expr as X
 
+from .frame import Placed
 from .values import fold, is_expr
 
 
@@ -129,7 +130,10 @@ def point_from_proportion(path, alpha):
 
     path.throw_error_if_no_points()
     a, off = path._numeric_curves("point_from_proportion")
-    p = point_at(a, alpha, path._curve_lengths(a))
+    if isinstance(a, Placed):  # a share of the length is one whatever the size
+        p = a.at(point_at(a.points, alpha, path._curve_lengths(a.points)))
+    else:
+        p = point_at(a, alpha, path._curve_lengths(a))
     return point([p[d] if off[d] is None else off[d] + p[d] for d in range(3)])
 
 

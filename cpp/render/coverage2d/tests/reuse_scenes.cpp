@@ -63,7 +63,7 @@ void measure(const std::string& file, const std::string& mode, int w, int h, int
       require(f && !diag.has_errors(), "cannot describe a frame");
       const CpuResources resources = [&](const ir::Hash& hash) { return in->evaluator().resource(hash).value(); };
       const auto start = cpu_ns();
-      const auto u = bin::build(*f, 0, w, h, resources, .05f, &paths);
+      const auto u = bin::build(*f, 0, w, h, resources, kCurveTolerance, &paths);
       std::vector<uint32_t> words(size_t(u.path_words) + 1);
       write_paths(u, std::as_writable_bytes(std::span(words)));
       return std::pair{cpu_ns() - start, words};
@@ -126,7 +126,7 @@ void measure(const std::string& file, const std::string& mode, int w, int h, int
           require(f && !own.has_errors(), "cannot describe a frame");
           if (mode == "front") {
             const auto start = cpu_ns();
-            const auto u = bin::build(*f, 0, w, h, resources, .05f, paths.get());
+            const auto u = bin::build(*f, 0, w, h, resources, kCurveTolerance, paths.get());
             words.resize(size_t(u.path_words) + 1);
             write_paths(u, std::as_writable_bytes(std::span(words)));
             const auto took = cpu_ns() - start;
@@ -138,7 +138,7 @@ void measure(const std::string& file, const std::string& mode, int w, int h, int
               for (uint32_t v : std::bit_cast<std::array<uint32_t, sizeof d / 4>>(d)) bits = (bits ^ v) * 0x100000001b3u;
             sum.digest ^= bits * (2 * i + 1);
             if (i % 16) continue;
-            const auto v = bin::build(*f, 0, w, h, resources, .05f, nullptr, false);
+            const auto v = bin::build(*f, 0, w, h, resources, kCurveTolerance, nullptr, false);
             std::vector<uint32_t> fresh(size_t(v.path_words) + 1);
             write_paths(v, std::as_writable_bytes(std::span(fresh)));
             fresh.back() = 0;
@@ -155,18 +155,18 @@ void measure(const std::string& file, const std::string& mode, int w, int h, int
             uint64_t points = 0;
             const auto counted = time([&] { points = bin::drawn_points(*f, 0, resources); });
             const auto front = time([&] {
-              const auto u = bin::build(*f, 0, w, h, resources, .05f, paths.get());
+              const auto u = bin::build(*f, 0, w, h, resources, kCurveTolerance, paths.get());
               words.resize(size_t(u.path_words) + 1);
               write_paths(u, std::as_writable_bytes(std::span(words)));
             });
-            CpuFrame records(f, w, h, resources, .05f, Keys::Write, reuse);
+            CpuFrame records(f, w, h, resources, kCurveTolerance, Keys::Write, reuse);
             const auto drawn = time([&] { tile_lists(records.sizes(0, a)); });
             lines[i] = {points, drawn, front, counted, described};
             continue;
           }
           const bool evict = mode == "evict" && i % 5 == 0;
-          CpuFrame with(f, w, h, resources, .05f, Keys::Write, reuse);
-          CpuFrame without(f, w, h, resources, .05f, mode == "copy" ? Keys::Skip : Keys::Write);
+          CpuFrame with(f, w, h, resources, kCurveTolerance, Keys::Write, reuse);
+          CpuFrame without(f, w, h, resources, kCurveTolerance, mode == "copy" ? Keys::Skip : Keys::Write);
           const auto time = [&](CpuFrame& frame, CpuExecutor& by) {
             const auto start = cpu_ns();
             frame.sizes(0, by);

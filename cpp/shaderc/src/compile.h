@@ -1,6 +1,5 @@
 #pragma once
 #include <memory>
-#include <set>
 #include <string>
 
 #include <slang.h>
@@ -22,7 +21,6 @@ class Compiler {
  private:
   class Files;
   std::unique_ptr<Files> files_;
-  std::set<std::string> closed_;  // the engine's own modules, which no shader imports
   Slang::ComPtr<slang::IGlobalSession> global_;
   Slang::ComPtr<slang::ISession> session_;
 };

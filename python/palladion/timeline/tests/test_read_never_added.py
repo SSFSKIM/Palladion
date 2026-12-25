@@ -80,23 +80,6 @@ def test_the_package_equals_the_hand_written_one_where_presence_writes_nothing_m
     assert still(False).to_wire() == still(True).to_wire()
 
 
-def test_an_updater_of_the_object_never_added_does_not_run_under_manims_clock(pld_ir) -> None:
-    """Manim runs no updater of an object it never added: the scene reaches no handle of it,
-    so its updater writes no clip, and the node kept stands where it was made."""
-    def case(updated: bool):
-        s = Scene(fps=30, frame_clock="manim")
-        d1 = Dot(key="d1").shift(RIGHT * 2)
-        if updated:
-            d1.add_updater(lambda m, dt: m.shift(UP * dt))
-        d2 = Dot(key="d2")
-        d2.always.next_to(d1, UP)
-        s.add(d2)
-        s.timeline = Sequential(Wait(1))
-        return s
-
-    assert _frames(pld_ir, case(True), "updated") == _frames(pld_ir, case(False), "still")
-
-
 def _dot(add):
     d1 = Dot(key="d1")
     d1.add_updater(lambda m, dt: m.shift(UP * dt))

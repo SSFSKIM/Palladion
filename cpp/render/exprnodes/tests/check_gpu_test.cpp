@@ -1,32 +1,30 @@
-// pld-exprnodes-check: engine.expr_surface's identity harness (D19, D21's forced cut, the negative controls). On a GPU it
-// compares, word by word and region by region (A, F, I, S, by the layout header), each surface's streams, cut out of its
-// group's product where groups.h places them, with today's Prepass output buffer (offset 0 to Outputs::bytes(), no
-// derivative stream) for the same surface, grid and leaves alone, under each evaluator, on the same physical device; on
-// the trace device (PALLADION_GPU_EXECUTOR=trace-apple / trace-vulkan) it runs the node's whole flow and compares nothing
-// (no kernel runs there).
+// pld-exprnodes-check: engine.expr_surface's streams against their formulas, and against themselves however they are made.
+// On a GPU it judges each surface's streams, cut out of its group's product where groups.h places them, region by region
+// (A, F, I, S, by the layout header) under each evaluator: against the CPU evaluator in binary64 at the parameters the
+// kernels read, within the tolerances of reference.h, and, under forced cuts and the fold, word for word against the same
+// evaluator's run as production cuts it on the same device. On the trace device (PALLADION_GPU_EXECUTOR=trace-apple /
+// trace-vulkan) it runs the node's whole flow and compares nothing (no kernel runs there).
 //
-// Corpus: the graphs of cpp/render/expr/tests/ (fixtures.h), one frame per surface at its own steps, plus one package of
+// Corpus: the graphs of fixtures.h, one frame per surface at its own steps, plus one package of
 // the two output orders of one graph and one frame of many surfaces (many_surfaces); and every KernelGeometry of every
 // frame of each package in PLD_EXPRNODES_PACKAGES ("<scene.pldn>[,...]", expr_surface built by the examples script),
 // under each shutter-step count of PLD_EXPRNODES_STEPS ("1,8"). PLD_EXPRNODES_EVALUATORS picks the evaluators
 // ("tape,kernel"). PLD_EXPRNODES_FRAMES picks the packages' frames:
-// - "all" (the default): every frame (the identity arms, run without validation once the covering battery passed);
+// - "all" (the default): every frame (run without validation once the covering battery passed);
 // - "cover": the covering subset (the validated battery): the first frame, the middle frame and the first frame of each
 //   distinct shape signature. A signature is what decides the dispatches `record` makes: per group and surface its units
 //   and steps, its kernel and its output order; the evaluator is the arm's.
-// Arms, each its own test: identity (uncut), the forced cut (the finest chunk on every pass), the straddling cut (chunks
-// of 7 units across a step's main and seam units, its steps and the surfaces), the fold, reuse across frames with the two
-// output orders, and one negative control per region (A, F, I, S; Tape), each of which must differ in its own region and
-// nowhere else. Lines on stdout, each flushed: per entry, the surfaces, steps and regions compared against what its
-// descriptions say, and the words that differ per region; the first mismatches; the validation as the device reads it;
-// the warm cost per structure under Kernel.
+// Arms, each its own test: the formulas, the forced cut (the finest chunk on every pass), the straddling cut (chunks of 7
+// units across a step's main and seam units, its steps and the surfaces), the fold, reuse across frames with the two
+// output orders, and one negative control per region (A, F, I, S; Tape), each of which must be seen against the formulas in
+// its own region and nowhere else. Lines on stdout, each flushed: per entry, the surfaces and steps judged against what its
+// descriptions say, what differs per region, how much the reference decided and the largest distance from it; the first
+// mismatches; the validation as the device reads it; the warm cost per structure under Kernel.
 // Run through cpp/gpu/testkit/run_battery.sh (one process per executor), as overlay2d's check is.
 #include <gtest/gtest.h>
 
 #include <algorithm>
-#include <bit>
 #include <chrono>
-#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -37,11 +35,9 @@
 
 #include "fixtures.h"
 #include "palladion/gpu/testkit.h"
-#include "palladion/render/expr/prepass.h"
-#include "palladion/rhi/rhi.h"
-#include "palladion/rhi/vulkan/sync_trace.h"
 #include "palladion/scene/frame_program.h"
 #include "palladion/shaders/pld_exprnodes_control_shaders.h"
+#include "reference.h"
 
 namespace palladion::render::exprnodes::test {
 namespace {
@@ -70,154 +66,24 @@ std::vector<Evaluator> evaluators() {
 }
 const char* name(Evaluator e) { return e == Evaluator::Tape ? "tape" : "kernel"; }
 
-/// Today's Prepass on cpp/rhi, on the executor's physical device (the oracle; only this harness links it).
-class Oracle {
- public:
-  static std::unique_ptr<Oracle> open(const std::string& executor, bool validation, std::string& why) {
-    rhi::DeviceOptions o;
-    o.validation = validation;
-    o.onError = [](const char* m) { std::fprintf(stderr, "oracle backend error: %s\n", m); };
-    if (executor == "lavapipe") o.adapter = "llvmpipe";
-    const rhi::Backend b = executor == "metal" ? rhi::Backend::Metal : rhi::Backend::Vulkan;
-    auto dev = rhi::createDevice(b, o);
-    if (!dev) {
-      why = std::string("no cpp/rhi ") + rhi::backendName(b) + " device";
-      return nullptr;
-    }
-    auto out = std::unique_ptr<Oracle>(new Oracle);
-    out->dev_ = std::move(dev);
-    out->vulkan_ = b == rhi::Backend::Vulkan;
-    for (Evaluator e : {Evaluator::Tape, Evaluator::Kernel}) {
-      expr::PrepassOptions po;
-      po.evaluator = e == Evaluator::Tape ? expr::Evaluator::Tape : expr::Evaluator::Kernel;
-      out->pp_[int(e)] = expr::Prepass::create(*out->dev_, po, why);
-      if (!out->pp_[int(e)]) return nullptr;
-    }
-    return out;
-  }
-  std::uint32_t errors() const { return dev_->errorCount(); }
-  /// Surfaces run so far, and (Vulkan) the validation reports cpp/rhi counted and did not take as errors, per pass
-  /// label: in-pass reports on the output buffer today's fix-up and flags passes name race-free (prepass.cpp, the seam's
-  /// dispatches beside each pass's main one). Only today's passes carry the label; the node's (cpp/gpu) never do.
-  std::uint64_t runs() const { return runs_; }
-  std::map<std::string, std::uint32_t> exempted() const {
-    return vulkan_ ? rhi::vulkan::exemptedReports(*dev_) : std::map<std::string, std::uint32_t>{};
-  }
-
-  /// Today's output buffer for a surface of `graph` on `grid` with `leaves`, without the derivative stream.
-  std::vector<std::uint32_t> run(Evaluator e, const eval::Graph& graph, std::span<const std::uint32_t> outputs,
-                                 const expr::Grid& grid, std::span<const float> leaves, std::string& error) {
-    expr::Prepass& pp = *pp_[int(e)];
-    ++runs_;
-    auto s = pp.prepare(graph, outputs, 2, error);
-    if (!s) return {};
-    rhi::CommandEncoder* enc = dev_->beginCommands();
-    const expr::Outputs o = pp.record(*enc, *s, grid, leaves);
-    if (!o.buffer) {
-      error = o.error;
-      dev_->wait(dev_->submit(enc));
-      return {};
-    }
-    rhi::Buffer* rb = dev_->createBuffer({o.bytes(), rhi::kBufReadback | rhi::kBufCopyDst, "oracle.expr"});
-    enc->copyBufferToBuffer(o.buffer, 0, rb, 0, o.bytes());
-    dev_->wait(dev_->submit(enc));
-    std::vector<std::uint32_t> w(o.bytes() / 4);
-    std::memcpy(w.data(), dev_->mapRead(rb), o.bytes());
-    dev_->destroy(rb);
-    return w;
-  }
-
- private:
-  Oracle() = default;
-  std::unique_ptr<rhi::Device> dev_;
-  std::unique_ptr<expr::Prepass> pp_[2];
-  bool vulkan_ = false;
-  std::uint64_t runs_ = 0;
-};
-
-// The oracle lives from its first use to the end of RUN_ALL_TESTS, released by a global environment: never by static
-// destruction, which runs after a Vulkan validation layer's own statics are gone (a cpp/rhi device destroyed there
-// aborted the process at exit on KosmicKrisp).
-std::unique_ptr<Oracle> g_oracle;
-bool g_oracle_tried = false;
-
-struct ReleaseTheOracle : ::testing::Environment {
-  void TearDown() override { g_oracle.reset(); }
-};
-[[maybe_unused]] ::testing::Environment* const g_release_the_oracle =
-    ::testing::AddGlobalTestEnvironment(new ReleaseTheOracle);
-
-Oracle* oracle() {
-  std::unique_ptr<Oracle>& o = g_oracle;
-  bool& tried = g_oracle_tried;
-  if (!tried) {
-    tried = true;
-    // The reference is today's Prepass on the same physical device, always: there is no other (no determinism
-    // fallback), so an oracle that cannot open fails the run. The trace device runs no kernel and compares nothing.
-    const std::string ex = tk::executor();
-    if (ex.rfind("trace", 0) != 0) {
-      std::string why;
-      o = Oracle::open(ex, tk::options().validation, why);
-      if (!o) ADD_FAILURE() << "the oracle: " << why;
-      std::printf("{\"reference\": \"%s\", \"executor\": \"%s\"}\n",
-                  o ? "today's Prepass (cpp/rhi) on the same device" : "none: the oracle did not open (a failure)",
-                  ex.c_str());
-    } else {
-      std::printf("{\"reference\": \"none: the trace device runs no kernel\", \"executor\": \"%s\"}\n", ex.c_str());
-    }
-    std::fflush(stdout);
-  }
-  return o.get();
-}
-
-/// Words that differ per region: A (the draw stream), F (flags), I (the index stream), S (seam words), and the first
-/// mismatches.
-/// Of the largest coordinate a surface has: a quarter of a pixel, of a surface that fills a frame of 1,024.
-constexpr float kRounding = 0x1p-12f;
-
-struct Diff {
-  std::uint64_t a = 0, f = 0, i = 0, s = 0, length = 0;
-  std::uint64_t moved = 0;  // of `a`, the positions further off than kRounding
-  std::vector<std::string> first;
-  /// What must be 0 where `ev` ran. Neither SPIR-V module forbids a driver to fuse a multiply and an add, and KosmicKrisp
-  /// chooses otherwise in the node's kernel than in today's, whose arithmetic is the same (kernels_test.cpp): there a
-  /// position is today's but for rounding, and a normal, which is worth nothing where the tangents nearly cancel, is
-  /// counted in the report alone. Everything that says which triangles there are is exact, as it is everywhere.
-  std::uint64_t faults(Evaluator ev) const {
-    const bool rounds = ev == Evaluator::Kernel && tk::executor() == "kosmickrisp";
-    return (rounds ? moved : a) + f + i + s + length;
-  }
-  void add(const Diff& d) {
-    a += d.a, f += d.f, i += d.i, s += d.s, length += d.length, moved += d.moved;
-    for (const auto& x : d.first)
-      if (first.size() < 8) first.push_back(x);
-  }
-};
-
-Diff compare(const StreamsLayout& l, std::span<const std::uint32_t> got, const std::vector<std::uint32_t>& want,
-             const std::string& what) {
-  Diff d;
+/// The words of a surface's streams that differ from another run's, per region.
+Judged compare(const StreamsLayout& l, std::span<const std::uint32_t> got, std::span<const std::uint32_t> want,
+               const std::string& what) {
+  Judged d;
   if (got.size() * 4 != l.bytes() || want.size() * 4 != l.bytes()) {
     d.length = 1;
-    d.first.push_back(what + ": lengths " + std::to_string(got.size() * 4) + " and " + std::to_string(want.size() * 4) +
-                      " bytes, the layout's " + std::to_string(l.bytes()));
+    d.say(what + ": lengths " + std::to_string(got.size() * 4) + " and " + std::to_string(want.size() * 4) +
+          " bytes, the layout's " + std::to_string(l.bytes()));
     return d;
   }
-  const auto position = [&](std::size_t w) { return w * 4 < l.draw_bytes() && w % expr::abi::kStreamFloats < 3; };
-  float extent = 0;
-  for (std::size_t w = 0; w < want.size(); ++w)
-    if (const float v = position(w) ? std::abs(std::bit_cast<float>(want[w])) : 0; std::isfinite(v)) extent = std::max(extent, v);
   for (std::size_t w = 0; w < got.size(); ++w) {
     if (got[w] == want[w]) continue;
-    if (position(w) && !(std::abs(std::bit_cast<float>(got[w]) - std::bit_cast<float>(want[w])) <= kRounding * extent)) ++d.moved;
     const std::uint64_t b = std::uint64_t(w) * 4;
     char region = b < l.draw_bytes() ? 'A' : b < l.index_offset(0) ? 'F' : b < l.seam_offset(0) ? 'I' : 'S';
     ++(region == 'A' ? d.a : region == 'F' ? d.f : region == 'I' ? d.i : d.s);
-    if (d.first.size() < 4) {
-      char buf[160];
-      std::snprintf(buf, sizeof buf, ": region %c word %zu: node 0x%08x, today 0x%08x", region, w, got[w], want[w]);
-      d.first.push_back(what + buf);
-    }
+    char buf[160];
+    std::snprintf(buf, sizeof buf, ": region %c word %zu: 0x%08x, and 0x%08x", region, w, got[w], want[w]);
+    if (d.first.size() < 4) d.say(what + buf);
   }
   return d;
 }
@@ -242,7 +108,8 @@ struct Entry {
   regions::ResourceFn fn;                  // the resources by hash
   std::shared_ptr<const void> keep;        // what the descriptions pin (an opened scene)
   std::shared_ptr<const Package> package;  // opened over every frame's surfaces
-  std::map<ir::Hash, std::shared_ptr<const eval::Graph>> graphs;  // the oracle's graphs, by resource
+  std::map<ir::Hash, std::shared_ptr<const eval::Graph>> graphs;  // the reference's, by resource
+  std::map<std::pair<std::uint32_t, std::uint32_t>, std::shared_ptr<const Reference>> references;  // by frame and draw
 };
 
 std::shared_ptr<const eval::Graph> graph_of(Entry& e, const ir::Hash& h) {
@@ -253,6 +120,21 @@ std::shared_ptr<const eval::Graph> graph_of(Entry& e, const ir::Hash& h) {
   eval::TablesByContent tables;
   if (auto read = eval::kernel_graph(bytes, e.fn, tables)) g = std::make_shared<const eval::Graph>(std::move(*read));
   return e.graphs[h] = g;
+}
+
+/// What the draw's streams must be; null, and the test failed, where it cannot be. Kept for the other evaluator where the
+/// entry's picked frames are few (a scene's every frame would take gigabytes).
+std::shared_ptr<const Reference> reference_of(Entry& e, std::uint32_t frame, std::uint32_t draw) {
+  if (const auto it = e.references.find({frame, draw}); it != e.references.end()) return it->second;
+  const scene::Kernel& k = e.frames[frame]->scene3->draw(draw).kernel;
+  const auto g = graph_of(e, k.kernel);
+  std::string why = "its graph does not read";
+  std::shared_ptr<const Reference> held;
+  if (g)
+    if (auto r = Reference::of(*g, k, why)) held = std::make_shared<const Reference>(std::move(*r));
+  if (!held) ADD_FAILURE() << e.name << " frame " << frame << " draw " << draw << ": no reference: " << why;
+  if (held && e.pick.size() <= 16) e.references[{frame, draw}] = held;
+  return held;
 }
 
 /// The registry of an arm: the Tape evaluator, or the entry's package's Kernel evaluator through the hook.
@@ -370,33 +252,50 @@ std::vector<Entry> corpus() {
   return out;
 }
 
-/// Runs one entry's picked frames under `ev` with `o` and compares each surface with today's. Prints the entry's line.
-Diff run_entry(gpu::Device& dev, Entry& e, Evaluator ev, const Options& o, const char* arm,
-               const std::vector<std::pair<std::string, std::uint64_t>>& tuning = {}) {
-  Diff total;
-  Oracle* orc = oracle();
+/// What an arm's streams are compared with, where it is not their formulas: the same evaluator's run of the frame under
+/// these options and tuning.
+struct Cut {
+  Options o = {};
+  std::vector<std::pair<std::string, std::uint64_t>> tuning = {};
+};
+
+/// Runs one entry's picked frames under `ev` with `arm` and judges each surface against its formula, or against `other`'s
+/// run. Prints the entry's line.
+Judged run_entry(gpu::Device& dev, Entry& e, Evaluator ev, const Cut& arm, const char* name_of_arm, const Cut* other) {
+  Judged total;
+  const bool compared = tk::runsKernels(dev);
   std::string error;
-  const auto reg = registry_for(ev, e, o);
   const auto t0 = Clock::now();
+  const auto reg = registry_for(ev, e, arm.o), other_reg = other ? registry_for(ev, e, other->o) : nullptr;
   const auto warmed = Pipelines::warm(*reg, dev, nullptr, &error);
+  const auto other_warmed = other && compared ? Pipelines::warm(*other_reg, dev, nullptr, &error) : nullptr;
   const double warm_s = since(t0);
-  if (!warmed) {
+  if (!warmed || (other && compared && !other_warmed)) {
     ADD_FAILURE() << e.name << ": pipelines: " << error;
     return total;
   }
-  std::uint64_t surfaces = 0, steps = 0, expected_surfaces = 0, expected_steps = 0, frames = 0, bytes = 0;
-  double node_s = 0, oracle_s = 0;
+  std::uint64_t surfaces = 0, steps = 0, expected_surfaces = 0, expected_steps = 0, frames = 0;
+  double node_s = 0, want_s = 0;
   for (std::uint32_t i : e.pick) {
     const auto& d = e.frames[i];
+    const std::string where = e.name + " frame " + std::to_string(i);
     auto t = Clock::now();
-    FrameSetup f(dev, reg, d, e.package, e.steps, Answer::Keep, warmed, tuning);
+    FrameSetup f(dev, reg, d, e.package, e.steps, Answer::Keep, warmed, arm.tuning);
     const Products got = run_frame(f);
     node_s += since(t);
-    EXPECT_TRUE(got.error.empty()) << e.name << " frame " << i << " " << name(ev) << " " << arm << ": " << got.error;
+    EXPECT_TRUE(got.error.empty()) << where << " " << name(ev) << " " << name_of_arm << ": " << got.error;
     if (!got.error.empty()) continue;
     ++frames;
-    // Every draw of a formula that the description holds, each found where the groups place it and compared with today's
-    // Prepass on the draw's own fields: its graph from the package's resources, its outputs, grid and leaves.
+    t = Clock::now();
+    std::optional<FrameSetup> g;
+    Products want;
+    if (other && compared) {
+      g.emplace(dev, other_reg, d, e.package, e.steps, Answer::Keep, other_warmed, other->tuning);
+      want = run_frame(*g);
+      EXPECT_TRUE(want.error.empty()) << where << " " << name(ev) << ", the run compared with: " << want.error;
+      if (!want.error.empty()) continue;
+    }
+    // Every draw of a formula that the description holds, each found where the groups place it.
     for (std::uint32_t draw = 0; d->scene3 && draw < d->scene3->draw_count; ++draw) {
       const scene::Kernel& k = d->scene3->draw(draw).kernel;
       if (d->scene3->draw(draw).kind != scene::Draw3::Kind::Kernel || !k.u_samples || !k.v_samples) continue;
@@ -404,47 +303,39 @@ Diff run_entry(gpu::Device& dev, Entry& e, Evaluator ev, const Options& o, const
       ++expected_surfaces, expected_steps += of_draw;
       const auto placed = std::ranges::find(f.surfaces, draw, &FrameSetup::Placed::draw);
       if (placed == f.surfaces.end()) {
-        ADD_FAILURE() << e.name << " frame " << i << ": no node holds draw " << draw;
+        ADD_FAILURE() << where << ": no node holds draw " << draw;
         continue;
       }
-      if (!orc) {
-        ++surfaces, steps += of_draw;
-        continue;
+      Judged one;
+      if (compared && other) {
+        const auto there = std::ranges::find(g->surfaces, draw, &FrameSetup::Placed::draw);
+        one = compare(placed->layout, got.of(*placed), want.of(*there), where + " draw " + std::to_string(draw));
+      } else if (compared) {
+        const auto reference = reference_of(e, i, draw);
+        if (!reference) continue;
+        one = reference->judge(placed->layout, got.of(*placed), where + " draw " + std::to_string(draw), tk::executor() == "lavapipe");
       }
-      const auto g = graph_of(e, k.kernel);
-      if (!g) {
-        ADD_FAILURE() << e.name << ": no graph for a draw";
-        continue;
-      }
-      expr::Grid grid;
-      grid.u = k.u_samples, grid.v = k.v_samples;
-      grid.u0 = k.domain[0], grid.u1 = k.domain[1], grid.v0 = k.domain[2], grid.v1 = k.domain[3];
-      t = Clock::now();
-      std::string why;
-      const auto want = orc->run(ev, *g, k.outputs, grid, k.params, why);
-      oracle_s += since(t);
-      EXPECT_TRUE(why.empty()) << e.name << " oracle: " << why;
-      if (!why.empty()) continue;
-      const Diff dd = compare(placed->layout, got.of(*placed), want,
-                              e.name + " frame " + std::to_string(i) + " draw " + std::to_string(draw));
-      total.add(dd);
-      if (!dd.length) ++surfaces, steps += of_draw, bytes += 4 * std::uint64_t(want.size());
+      total.add(one);
+      if (!one.length) ++surfaces, steps += of_draw;
     }
+    want_s += since(t);
   }
-  std::printf("{\"arm\": \"%s\", \"entry\": \"%s\", \"evaluator\": \"%s\", \"executor\": \"%s\", \"frames\": %llu, "
-              "\"surfaces\": %llu, \"expected_surfaces\": %llu, \"steps\": %llu, \"expected_steps\": %llu, "
-              "\"compared\": %d, \"differ_a\": %llu, \"moved\": %llu, \"differ_f\": %llu, \"differ_i\": %llu, \"differ_s\": %llu, "
-              "\"differ_length\": %llu, \"bytes_compared\": %llu, \"warm_s\": %.3f, \"node_s\": %.2f, \"oracle_s\": %.2f}\n",
-              arm, e.name.c_str(), name(ev), tk::executor().c_str(), (unsigned long long)frames,
-              (unsigned long long)surfaces, (unsigned long long)expected_surfaces, (unsigned long long)steps,
-              (unsigned long long)expected_steps, orc ? 1 : 0, (unsigned long long)total.a, (unsigned long long)total.moved, (unsigned long long)total.f,
-              (unsigned long long)total.i, (unsigned long long)total.s, (unsigned long long)total.length,
-              (unsigned long long)bytes, warm_s, node_s,
-              oracle_s);
+  const auto n = [](std::uint64_t v) { return (unsigned long long)v; };
+  std::printf("{\"arm\": \"%s\", \"entry\": \"%s\", \"evaluator\": \"%s\", \"executor\": \"%s\", \"against\": \"%s\", "
+              "\"frames\": %llu, \"surfaces\": %llu, \"expected_surfaces\": %llu, \"steps\": %llu, \"expected_steps\": %llu, "
+              "\"differ_a\": %llu, \"differ_f\": %llu, \"differ_i\": %llu, \"differ_s\": %llu, \"differ_length\": %llu",
+              name_of_arm, e.name.c_str(), name(ev), tk::executor().c_str(),
+              !compared ? "nothing: no kernel runs" : other ? "the evaluator itself" : "the formula", n(frames), n(surfaces),
+              n(expected_surfaces), n(steps), n(expected_steps), n(total.a), n(total.f), n(total.i), n(total.s), n(total.length));
+  if (compared && !other)
+    std::printf(", \"samples\": %llu, \"positions\": %llu, \"normals\": %llu, \"fallbacks\": %llu, \"welded\": %llu, "
+                "\"seam_bits\": %llu, \"seam_bits_undecided\": %llu, \"worst_position\": %.3g, \"worst_normal_rad\": %.3g",
+                n(total.samples), n(total.positions), n(total.normals), n(total.fallbacks), n(total.welded), n(total.seam_bits),
+                n(total.undecided_bits), total.worst_position, total.worst_normal);
+  std::printf(", \"warm_s\": %.3f, \"node_s\": %.2f, \"want_s\": %.2f}\n", warm_s, node_s, want_s);
   for (const auto& m : total.first) std::printf("{\"mismatch\": \"%s\"}\n", m.c_str());
   std::fflush(stdout);
-  // Coverage is checked against the description's own inventory, not only differences: every drawn surface and step
-  // compared (with no oracle, the trace device's, matched).
+  // Coverage is checked against the description's own inventory, not only differences: every drawn surface and step.
   EXPECT_EQ(surfaces, expected_surfaces) << e.name;
   EXPECT_EQ(steps, expected_steps) << e.name;
   return total;
@@ -460,23 +351,10 @@ class Check : public ::testing::Test {
       GTEST_SKIP() << "no device: " << why;
     }
     say_validation(*dev_);
-    // Read only where it is open (a fresh one counts from zero): opening it here would add a device to a timed run.
-    if (Oracle* o = g_oracle.get()) runs_before_ = o->runs(), exempted_before_ = o->exempted();
   }
   void TearDown() override {
-    // Per test, the oracle's surfaces and its exempted reports (the teardown line's total, split by arm).
-    if (Oracle* o = g_oracle.get(); o && dev_) {
-      std::printf("{\"oracle\": \"%s\", \"surfaces\": %llu",
-                  ::testing::UnitTest::GetInstance()->current_test_info()->name(),
-                  (unsigned long long)(o->runs() - runs_before_));
-      for (const auto& [label, n] : o->exempted())
-        std::printf(", \"exempted %s\": %u", label.c_str(), n - exempted_before_[label]);
-      std::printf("}\n");
-      std::fflush(stdout);
-    }
     if (dev_) {
       EXPECT_TRUE(tk::noErrors(*dev_));
-      if (Oracle* o = oracle()) EXPECT_EQ(o->errors(), 0u) << "the oracle's backend errors";
       tk::drain(dev_);
     }
   }
@@ -485,21 +363,37 @@ class Check : public ::testing::Test {
     return c;
   }
   std::unique_ptr<gpu::Device> dev_;
-  std::uint64_t runs_before_ = 0;
-  std::map<std::string, std::uint32_t> exempted_before_;
+  const Cut production_;
 };
 
-// D19: every surface equals today's Prepass, word for word, under each evaluator (Diff::faults has the one exception).
-TEST_F(Check, IdentityWithTodaysPrepass) {
+// D19: every surface's streams are its formula's, under each evaluator.
+TEST_F(Check, EverySurfaceIsItsFormulas) {
+  Judged all;
+  // Least shares of an entry's samples whose position and whose normal the reference decides, where it is not all but 5 %.
+  const std::map<std::string, double> least = {
+      {"fixture op Sampled", 0.2},  // coarse tables, whose slopes a kernel mixes: "op Sampled-fine" has the normals
+      {"fixture sphere", 0.94},     // the row at pi, where the tangent along u is a rounding of 0
+      {"fixture seam sphere, u with both poles", 0.94}};
   for (Evaluator ev : evaluators())
     for (Entry& e : entries()) {
-      const Diff d = run_entry(*dev_, e, ev, {}, "identity");
-      EXPECT_EQ(d.faults(ev), 0u) << e.name << " " << name(ev);
+      const Judged d = run_entry(*dev_, e, ev, production_, "formula", nullptr);
+      EXPECT_EQ(d.faults(), 0u) << e.name << " " << name(ev);
+      if (tk::runsKernels(*dev_)) {
+        // What is left undecided is what a rounding may decide: more of it than that would hide a fault.
+        const auto it = least.find(e.name);
+        const double share = (it == least.end() ? 0.95 : it->second) * double(d.samples);
+        EXPECT_GE(double(d.positions + d.welded), share) << e.name << " " << name(ev);
+        EXPECT_GE(double(d.normals), share) << e.name << " " << name(ev);
+      }
+      all.add(d);
     }
+  if (!tk::runsKernels(*dev_)) return;
+  EXPECT_GT(all.seam_bits, all.undecided_bits * 10);
+  EXPECT_GT(all.fallbacks, 0u);
 }
 
 // D21: the finest chunk on every pass, cut by N3's lowering under a fixture row (finest_fixture) and dispatch_ns,
-// gives the uncut oracle's bytes; every dispatch recorded is one workgroup of one step.
+// gives production's bytes; every dispatch recorded is one workgroup of one step.
 TEST_F(Check, AForcedCutGivesTheSameBytes) {
   constexpr std::uint64_t kBoundNs = 1000;
   std::uint64_t dispatched = 0, wide = 0;
@@ -511,15 +405,15 @@ TEST_F(Check, AForcedCutGivesTheSameBytes) {
   };
   for (Evaluator ev : evaluators())
     for (Entry& e : entries()) {
-      const Diff d = run_entry(*dev_, e, ev, o, "forced-cut", {{"dispatch_ns", kBoundNs}});
-      EXPECT_EQ(d.faults(ev), 0u) << e.name << " " << name(ev);
+      const Judged d = run_entry(*dev_, e, ev, {o, {{"dispatch_ns", kBoundNs}}}, "forced-cut", &production_);
+      EXPECT_EQ(d.faults(), 0u) << e.name << " " << name(ev);
     }
   EXPECT_GT(dispatched, 0u);
   EXPECT_EQ(wide, 0u) << "a dispatch of more than one workgroup of one step under the finest cut";
 }
 
 // D21: chunks of 7 units (one microsecond a unit, dispatch_ns 7 us), which straddle a step's main and seam units, its
-// step boundaries and, in the frame of many, the surfaces, give the uncut oracle's bytes.
+// step boundaries and, in the frame of many, the surfaces, give production's bytes.
 TEST_F(Check, AStraddlingCutGivesTheSameBytes) {
   constexpr std::uint64_t kUnits = 7;
   std::uint64_t whole = 0, over = 0, across = 0;
@@ -533,8 +427,8 @@ TEST_F(Check, AStraddlingCutGivesTheSameBytes) {
   };
   for (Evaluator ev : evaluators())
     for (Entry& e : entries()) {
-      const Diff d = run_entry(*dev_, e, ev, o, "straddling-cut", {{"dispatch_ns", kUnits * 1000}});
-      EXPECT_EQ(d.faults(ev), 0u) << e.name << " " << name(ev);
+      const Judged d = run_entry(*dev_, e, ev, {o, {{"dispatch_ns", kUnits * 1000}}}, "straddling-cut", &production_);
+      EXPECT_EQ(d.faults(), 0u) << e.name << " " << name(ev);
     }
   EXPECT_GT(whole, 0u);
   EXPECT_EQ(over, 0u);
@@ -544,7 +438,7 @@ TEST_F(Check, AStraddlingCutGivesTheSameBytes) {
 // D21's fold on a GPU: a torus of 1024 x 520 samples at 4 steps, uncut, is past kFold groups a chunk on every pass
 // (evaluate 33,280 units, fix-up and flags 33,380), so each pass's one dispatch is two rows of kFold workgroups, the
 // second partly filled (its padding, ids at or past unit_end, returns before it reads or writes). Under both evaluators
-// it gives today's bytes; and again with a full row of padding added to every dispatch (Options::pad_rows): those
+// it gives the bytes of the same frame in chunks of 10,007 units (a prime), none of which folds; and again with a full row of padding added to every dispatch (Options::pad_rows): those
 // groups' ids run a whole kFold past each pass's end, across the later regions of the product (F, I, S, which later
 // passes read, or which no later pass writes) and past it, so a padded group that wrote would show in the bytes.
 // Its limit: a padded write that a later pass overwrites without reading it is not seen (evaluate's or fix-up's padding
@@ -556,6 +450,13 @@ TEST_F(Check, AFoldedAxisGivesTheSameBytesAndItsPaddingWritesNothing) {
     return fixture_entry("fixture seam torus 1024 x 520 (folded)",
                          {seam_case("torus 1024 x 520", 1024, 520, {0, 1, 0, 1}, {0.0f, 0.4f, 1.3f, 2.9f}, tor)});
   }();
+  constexpr std::uint64_t kUnits = 10'007;
+  static_assert(kUnits < kFold);
+  Coefficients unit;
+  for (int p = 0; p < 3; ++p) unit.group_fs[p] = Coefficients::Fs::fs(1'000'000'000);
+  Cut flat{{}, {{"dispatch_ns", kUnits * 1000}}};
+  flat.o.coefficients = unit;
+  flat.o.observe = [](Pass, const Options::Dispatched& d) { EXPECT_EQ(d.y, 1u); };
   for (std::uint32_t pad : {0u, 1u})
     for (Evaluator ev : evaluators()) {
       SCOPED_TRACE(std::string(name(ev)) + (pad ? " padded a row" : ""));
@@ -574,16 +475,15 @@ TEST_F(Check, AFoldedAxisGivesTheSameBytesAndItsPaddingWritesNothing) {
         EXPECT_EQ(d.y, 2u + pad);
         if (d.y >= 2 && n > (d.y - 1 - pad) * kFold && n < (d.y - pad) * kFold) folded.insert(int(p));
       };
-      const Diff d = run_entry(*dev_, fold, ev, o, pad ? "fold-padded" : "fold");
-      EXPECT_EQ(d.faults(ev), 0u);
+      const Judged d = run_entry(*dev_, fold, ev, {o}, pad ? "fold-padded" : "fold", &flat);
+      EXPECT_EQ(d.faults(), 0u);
       EXPECT_EQ(dispatched, 3u) << "one dispatch a pass, uncut";
       EXPECT_EQ(folded, (std::set<int>{int(Pass::Evaluate), int(Pass::Fixup), int(Pass::Flags)}))
           << "every pass's second row partly filled";
     }
 }
 
-// D19: two orders of one graph in one package differ wherever today's do, each equal to today's (the identity arm), and
-// a later frame that reads their product from the store gets a fresh evaluation's bytes, evaluating nothing.
+// D19: two orders of one graph in one package differ, each its own formula's (the formulas' arm), and a later frame that reads their product from the store gets a fresh evaluation's bytes, evaluating nothing.
 TEST_F(Check, TwoOrdersAndReuseAcrossFrames) {
   Entry* two = nullptr;
   for (Entry& e : entries())
@@ -612,18 +512,16 @@ TEST_F(Check, TwoOrdersAndReuseAcrossFrames) {
       EXPECT_EQ(evaluated, frame == 1 ? 0u : 2u) << "frame " << frame;
       if (frame == 0) first = got.words;
       else EXPECT_EQ(got.words, first) << "frame " << frame;
-      if (frame == 0 && oracle()) {
-        // The orders' streams differ wherever today's do.
+      if (frame == 0 && tk::runsKernels(*dev_))
         EXPECT_FALSE(std::ranges::equal(got.of(f.surfaces[0]), got.of(f.surfaces[1])));
-      }
     }
   }
 }
 
-// The negative controls: one bounded perturbation per region, each failing its own comparison and leaving the others
-// passing, so the harness sees each region and attributes a difference to the right one.
+// The negative controls: one bounded perturbation per region, each a fault against the formula in its own region alone, so
+// the reference sees each region and attributes a difference to the right one.
 TEST_F(Check, EachNegativeControlFailsItsOwnRegionOnly) {
-  if (!oracle()) GTEST_SKIP() << "no oracle on this executor (the trace device runs no kernel)";
+  if (!tk::runsKernels(*dev_)) GTEST_SKIP() << "the trace device runs no kernel";
   Entry* torus = nullptr;
   for (Entry& e : entries())
     if (e.name == "fixture seam torus, u and v") torus = &e;
@@ -638,12 +536,59 @@ TEST_F(Check, EachNegativeControlFailsItsOwnRegionOnly) {
   for (const auto& c : controls) {
     Options o;
     o.fused = c.fused;
-    const Diff d = run_entry(*dev_, *torus, Evaluator::Tape, o, (std::string("control ") + c.region).c_str());
+    const Judged d = run_entry(*dev_, *torus, Evaluator::Tape, {o}, (std::string("control ") + c.region).c_str(), nullptr);
     EXPECT_EQ(d.a != 0, c.region == 'A') << c.region;
     EXPECT_EQ(d.f != 0, c.region == 'F') << c.region;
     EXPECT_EQ(d.i != 0, c.region == 'I') << c.region;
     EXPECT_EQ(d.s != 0, c.region == 'S') << c.region;
     EXPECT_EQ(d.length, 0u);
+  }
+}
+
+// The faults that no control module makes, put into the words read back: a flag that is missing where the formula has no
+// value or no finite slope, and a word of the draw stream that is NaN or infinite, flagged or not.
+TEST_F(Check, AMissingFlagAndANonFiniteWordAreSeen) {
+  if (!tk::runsKernels(*dev_)) GTEST_SKIP() << "the trace device runs no kernel";
+  namespace abi = expr::abi;
+  const auto entry = [&](const char* name) {
+    for (Entry& e : entries())
+      if (e.name == name) return &e;
+    return static_cast<Entry*>(nullptr);
+  };
+  struct Fault {
+    const char* fixture;
+    std::uint32_t clear;                // the flag taken from sample 0
+    std::uint32_t word;                 // of sample 0 in the draw stream
+    std::optional<std::uint32_t> bits;  // what is put there
+    char region;
+  };
+  const Fault faults[] = {{"fixture sqrt edge", abi::kFlagDerivative, 0, {}, 'F'},
+                          {"fixture sqrt edge", abi::kFlagNormalFallback, 0, {}, 'F'},
+                          {"fixture hemisphere", abi::kFlagPosition, 0, {}, 'F'},
+                          {"fixture hemisphere", 0, 2, 0x7fc00000u, 'A'},
+                          {"fixture hemisphere", abi::kFlagPosition, 2, 0x7fc00000u, 'A'},
+                          {"fixture sqrt edge", 0, 3, 0x7f800000u, 'A'}};
+  for (const Fault& x : faults) {
+    SCOPED_TRACE(std::string(x.fixture) + " region " + x.region);
+    Entry* e = entry(x.fixture);
+    ASSERT_NE(e, nullptr);
+    FrameSetup f(*dev_, registry_for(Evaluator::Tape, *e, {}), e->frames[0], e->package, 1, Answer::Keep, nullptr, {});
+    const Products got = run_frame(f);
+    ASSERT_TRUE(got.error.empty()) << got.error;
+    const auto& placed = f.surfaces.at(0);
+    const auto words = got.of(placed);
+    std::vector<std::uint32_t> changed(words.begin(), words.end());
+    const auto reference = reference_of(*e, 0, placed.draw);
+    ASSERT_TRUE(reference);
+    const bool loose = tk::executor() == "lavapipe";
+    EXPECT_EQ(reference->judge(placed.layout, changed, "as made", loose).faults(), 0u);
+    std::uint32_t& flags = changed[placed.layout.flags_offset(0) / 4];
+    ASSERT_EQ(flags & x.clear, x.clear) << "sample 0 has the flag";
+    flags &= ~x.clear;
+    if (x.bits) changed[placed.layout.draw_offset(0) / 4 + x.word] = *x.bits;
+    const Judged d = reference->judge(placed.layout, changed, "changed", loose);
+    EXPECT_GT(x.region == 'F' ? d.f : d.a, 0u);
+    for (const auto& m : d.first) std::printf("{\"seen\": \"%s: %s\"}\n", x.fixture, m.c_str());
   }
 }
 

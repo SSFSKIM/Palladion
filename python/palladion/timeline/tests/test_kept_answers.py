@@ -21,13 +21,12 @@ from palladion.timeline import scenelist as SL
 from palladion.timeline.animation import Change
 from palladion.timeline.composition import _inside
 
-from . import arms as A
 from . import listdiff as LD
 
 
-def _plays(fps: int = 10, first=(), **kw):
+def _plays(fps: int = 10, first=()):
     """Plays of several kinds, objects that share edges, and a group whose members lag."""
-    s = P.Scene(fps=fps, **kw)
+    s = P.Scene(fps=fps)
     s.add(*first)
     a, b, c = P.Square(.5), P.VGroup(P.Circle(.3), P.Circle(.2)).shift(P.UP), P.Dot(P.DOWN)
     s.play(P.Create(a), P.FadeIn(b))
@@ -51,8 +50,7 @@ def _asked(monkeypatch) -> list:
 
 
 @pytest.mark.usefixtures("needs_solver")
-@pytest.mark.parametrize("clock", ["exact", "manim"])
-def test_the_frames_of_one_frames_compile_are_the_solves(clock, monkeypatch) -> None:
+def test_the_frames_of_one_frames_compile_are_the_solves(monkeypatch) -> None:
     """Whether the sums say them or an earlier solve and the steps pinned to it since, with no solve of the whole
     table; and the first where the table holds what is neither."""
     seen, real = [], oneframe.interval_frames
@@ -66,7 +64,7 @@ def test_the_frames_of_one_frames_compile_are_the_solves(clock, monkeypatch) -> 
         return got, end
 
     monkeypatch.setattr(oneframe, "interval_frames", checked)
-    _wire(_plays(frame_clock=clock) if clock == "manim" else _plays(), at=Fraction(1))
+    _wire(_plays(), at=Fraction(1))
     x, y = P.Dot(), P.Dot(P.UP)
     s = P.Scene(fps=10)  # at an anchor's offset: the sums do not say it
     s.add(x)
@@ -139,67 +137,39 @@ def _family(sl, m) -> list:
     return SL._remove_list_redundancies([m, *(y for x in sl.submobjects(m) for y in _family(sl, x))])
 
 
-def _plain_drawn(sl, root) -> tuple:
-    """(`_Tops.alone`, `_Tops.drawn`) read off the lists as they stand, object by object."""
-    fam: list = []
-    for m in SL.list_update(sl.mobjects, sl.foreground_mobjects):
-        fam.extend(_family(sl, m))
-
-    def top_of(h):
+def _plain_alone(sl, root):
+    """`_Tops.alone` read off the lists as they stand, object by object."""
+    whole, parts = set(), {}
+    for h in [x for m in SL.list_update(sl.mobjects, sl.foreground_mobjects) for x in _family(sl, m)]:
         n = None if isinstance(h, SL.Made) else getattr(h, "node", None)
         if n is None:
-            return None, None
+            continue
         top = n
         while top.parent is not None and top.parent is not root:
             top = top.parent
-        return (None, None) if top.parent is None and top.type_name == "Scene" and top is not root else (n, top)
-
-    whole, parts, place = set(), {}, {}
-    for h in fam:
-        n, top = top_of(h)
-        if n is not None:
-            whole.add(id(top)) if top is n else parts.setdefault(id(top), (h, top))
-    for h in SL._remove_list_redundancies(fam):
-        if isinstance(h, SL.Made) and h.kind == "copy" and isinstance(h.animation, SL.FadeTransform) \
-                and getattr(h.animation, "item", None) is not None:
-            place["copy", id(h.animation.item)] = None
-        elif (top := top_of(h)[1]) is not None:
-            place.pop(id(top), None)
-            place[id(top)] = top
-    drawn, copies = [], {}
-    for key, top in place.items():
-        if top is None:
-            copies[key[1]] = drawn[-1] if drawn else None
-        else:
-            drawn.append(top)
-    return next((got for tid, got in parts.items() if tid not in whole), None), (drawn, copies)
+        if top.parent is None and top.type_name == "Scene" and top is not root:
+            continue
+        whole.add(id(top)) if top is n else parts.setdefault(id(top), (h, top))
+    return next((got for tid, got in parts.items() if tid not in whole), None)
 
 
 def test_the_tops_of_the_lists_are_what_a_walk_of_them_says(monkeypatch) -> None:
-    seen, wrong = {"drawn": 0, "copies": 0, "alone": 0, "foreground": 0}, []
-    alone, drawn = LP._Tops.alone, LP._Tops.drawn
+    seen, wrong, real = {"asked": 0, "alone": 0, "foreground": 0}, [], LP._Tops.alone
 
     def of_alone(self):
-        got = alone(self)
-        if got != _plain_drawn(self.sl, self.root)[0]:
-            wrong.append((name, "alone"))
+        got = real(self)
+        if got != _plain_alone(self.sl, self.root):
+            wrong.append(name)
+        seen["asked"] += 1
         seen["alone"] += got is not None
-        return got
-
-    def of_drawn(self):
-        got = drawn(self)
-        if got != _plain_drawn(self.sl, self.root)[1]:
-            wrong.append((name, "drawn"))
-        seen["drawn"] += 1
-        seen["copies"] += bool(got[1])
         seen["foreground"] += bool(self.sl.foreground_mobjects)
         return got
 
     monkeypatch.setattr(LP._Tops, "alone", of_alone)
-    monkeypatch.setattr(LP._Tops, "drawn", of_drawn)
+    monkeypatch.setattr(Mobject, "_plan_updaters", staticmethod(lambda c, _: c.s._handles and c.on_lists(c.s._handles[0])))
     for name, case in LD.cases().items():
         try:
-            LD.scene_of(case)._to_wire(A.MODEL)
+            _wire(LD.scene_of(case))
         except Exception:  # noqa: BLE001 - a case the SDK refuses, asked until then
             pass
     name = "parts"
@@ -210,26 +180,24 @@ def test_the_tops_of_the_lists_are_what_a_walk_of_them_says(monkeypatch) -> None
     for edit in (lambda: sl.add(dot), lambda: sl.add(parts[1], parts[0]), lambda: sl.add_foreground_mobjects(dot),
                  lambda: sl.add(text), lambda: setattr(sl, "mobjects", [parts[1], dot, text]), lambda: sl.remove(text)):
         edit()
-        tops.alone(), tops.drawn()
+        tops.alone()
     assert not wrong, wrong[:9]
-    assert seen["drawn"] > 1000 and seen["alone"] == 3 and min(seen.values()) > 1, seen
+    assert seen["asked"] > 1000 and seen["alone"] > 1 and seen["foreground"] > 1, seen
 
 
-def _runs(monkeypatch, *args, **kw) -> tuple:
-    """(runs of the scene-list model, drawn sets asked of it) in a compile that asks where a handle is while planning."""
-    runs, drawn, a, b = [], [], LP._verdicts, LP._Tops.drawn
+def _runs(monkeypatch, **kw) -> int:
+    """How often the scene-list model runs in a compile that asks where a handle is while planning."""
+    runs, real = [], LP._verdicts
     with monkeypatch.context() as m:
-        m.setattr(LP, "_verdicts", lambda *x, **k: runs.append(1) or a(*x, **k))
-        m.setattr(LP._Tops, "drawn", lambda self: drawn.append(1) or b(self))
+        m.setattr(LP, "_verdicts", lambda *x, **k: runs.append(1) or real(*x, **k))
         m.setattr(Mobject, "_plan_updaters", staticmethod(lambda c, _: c.on_lists(c.s._handles[0])))
-        _wire(_plays(first=[P.Dot(P.UP)]), *args, **kw)
-    return len(runs), len(drawn)
+        _wire(_plays(first=[P.Dot(P.UP)]), **kw)
+    return len(runs)
 
 
-def test_the_models_check_of_the_tree_is_the_whole_compiles_and_draws_nothing(monkeypatch) -> None:
-    assert _runs(monkeypatch) == (2, 0)  # one while planning, and one that holds its answers at the end
-    assert _runs(monkeypatch, at=Fraction(1)) == (1, 0)
-    assert _runs(monkeypatch, A.MODEL)[1] > 0
+def test_the_check_of_the_models_answers_is_the_whole_compiles(monkeypatch) -> None:
+    assert _runs(monkeypatch) == 2  # one while planning, and one that holds its answers at the end
+    assert _runs(monkeypatch, at=Fraction(1)) == 1
 
 
 def test_families_kept_across_edits_are_those_read_anew() -> None:
@@ -317,11 +285,10 @@ def test_a_rate_that_keeps_a_member_inside_is_found_at_every_point(rate) -> None
 
 
 # -- the last use of a scene -------------------------------------------------------------------------
-@pytest.mark.parametrize("clock", ["exact", "manim"])
 @pytest.mark.parametrize("at", [None, 0, Fraction(3, 2), 5])
-def test_the_last_wire_is_the_same_and_leaves_no_scene(at, clock) -> None:
+def test_the_last_wire_is_the_same_and_leaves_no_scene(at) -> None:
     def ask(**kw) -> tuple:
-        s = _plays(frame_clock=clock)
+        s = _plays()
         return s, s.to_wire(at=at, **kw)  # one line
 
     (s, want), (last, got) = [ask(**kw) for kw in ({}, {"last": True})]

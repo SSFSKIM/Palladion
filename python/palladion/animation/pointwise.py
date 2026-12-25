@@ -125,6 +125,8 @@ def _number(v, what: str, name: str):
 def _vector(v, what: str, name: str) -> list:
     """`v` as 3 numbers or expressions."""
     a = np.asarray(v, dtype=object).reshape(-1)
+    if a.shape == (2,):
+        a = np.append(a, 0.0)
     if a.shape != (3,):
         raise ValueError(f"{what}: {name} is a vector of 3 numbers, not {v!r}")
     out = [_number(c, what, name) for c in a]

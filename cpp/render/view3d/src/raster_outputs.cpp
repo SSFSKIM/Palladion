@@ -123,7 +123,7 @@ FusedForm raster_output(FusedOutput o, gpu::DeviceClass cls, CountLinks links) {
     return raster_step::fits(c) && (!c.hard_ceiling_ps || c.within(counts(o, c.frame, c.width, c.height)));
   };
   f.exec.sizes = [o, shaded](const SizeContext& c) {
-    Sizes s = shaded ? id_step::sizes(c) : raster_step::sizes(c);
+    Sizes s = shaded ? id_step::sizes(c) : raster_step::sizes(c, true);
     if (!s.error.empty()) return s;
     const Sizes composite = step::sizes(without_view(c));
     s.error = composite.error.empty() ? fused::refusal(o, c) : composite.error;
@@ -135,7 +135,7 @@ FusedForm raster_output(FusedOutput o, gpu::DeviceClass cls, CountLinks links) {
   };
   f.exec.cpu = [o, shaded](const CpuContext& c) {
     if (shaded) id_step::upload(c);
-    else raster_step::upload(c);
+    else raster_step::upload(c, true);
     fused::upload(o, without_view(c), tables(shaded));
   };
   return f;

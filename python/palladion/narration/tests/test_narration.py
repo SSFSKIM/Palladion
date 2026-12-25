@@ -5,12 +5,14 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import warnings
 from pathlib import Path
 
 import pytest
 
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.narration import UnboundSpeech
+from palladion.narration.narration import RepeatedPhraseWarning
 from palladion.timeline import Parallel, Scene
 from palladion_materializer.blobstore.local import BlobStore
 from palladion_materializer.formats import request_hash, validate_manifest
@@ -58,6 +60,16 @@ def test_a_bound_narration_has_its_length_and_cues_at_its_words(store) -> None:
     count = sum(w["w"].strip(",.:").lower() == "curve" for w in ENTRY["speech"]["words"])
     with pytest.raises(ValueError, match=f"occurs {count} time"):
         n.cue("curve", occurrence=count + 1)
+
+
+def test_a_phrase_said_twice_warns_where_the_cue_does_not_say_which(store) -> None:
+    n = scene(store).narrate(REQUEST["id"], REQUEST["spec"]["text"], **SPEC)
+    with pytest.warns(RepeatedPhraseWarning, match=r"'curve' \d times .*takes the first.*cue\('curve', 2\)") as said:
+        assert n.cue("curve").offset == t0("curve")
+    assert said[0].filename == __file__ and f"{t0('curve', 2) / 705_600_000:.1f} s" in str(said[0].message)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        n.cue("curve", 1), n.cue("curve", 2), n.cue("thin vertical strips")
 
 
 def test_the_request_is_the_manifests_and_hashes_as_the_lock_entry(store) -> None:

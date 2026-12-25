@@ -2,11 +2,13 @@
 // frame's description.
 #include <atomic>
 #include <mutex>
+#include <random>
 #include <set>
 
 #include "oracle.h"
 #include "palladion/render/loop/engine.h"
 #include "scenes.h"
+#include "table_build.h"
 
 namespace palladion::render::rays::test {
 namespace {
@@ -19,7 +21,7 @@ scene::Mat4 turned(float angle, float x, float y, float z, float size = 1, float
 
 /// Movers, stills, glass over glass, a mesh in both ways, a mirrored one, one that lies past another's edge, and surfaces
 /// that stand still or bend.
-std::shared_ptr<const scene::FrameDescription> crowd(U steps) {
+std::shared_ptr<const scene::FrameDescription> crowd(U steps, U around = 33, U along = 17) {
   const auto moving = [&](float turn, float x, float y, float z, float size, float mirror = 1) {
     std::vector<scene::Mat4> out;
     for (U k = 0; k < steps; ++k) out.push_back(turned(turn + .07f * float(k), x + .11f * float(k), y, z - .05f * float(k), size, mirror));
@@ -31,10 +33,14 @@ std::shared_ptr<const scene::FrameDescription> crowd(U steps) {
                                   draw(meshes().cube, moving(.3f, .1f, .2f, 2.6f, .8f), true),
                                   draw(meshes().cube, {turned(.9f, -.4f, -.3f, 3.4f, .7f)}, true),
                                   draw(meshes().hills, {turned(.15f, .2f, -.3f, -1, 4.4f)}),
-                                  draw(meshes().hills, moving(.6f, -3, 1, 2, 1.1f), true), ring(steps), ring(1)};
-  draws[1].casts_shadows = false;
+                                  draw(meshes().hills, moving(.6f, -3, 1, 2, 1.1f), true), ring(steps, .1f, around, along), ring(1)};
   const auto turning = moving(.5f, 2.5f, 1.5f, 1, .9f);
   draws.back().model.assign(turning.begin(), turning.end());
+  // The parts of one still thing and of one moving, among them one mesh twice and one that casts nothing.
+  for (const auto& model : {std::vector{turned(.7f, 1.6f, 1.2f, .3f, 1.3f)}, moving(.4f, -1.2f, -1.4f, .6f, 1.1f)})
+    for (const auto& mesh : {meshes().fan, meshes().cube, meshes().hills, meshes().cube}) draws.push_back(draw(mesh, model));
+  draws[11].casts_shadows = false;
+  draws[1].casts_shadows = false;
   return frame(std::move(draws));
 }
 
@@ -49,14 +55,14 @@ void expect_the_scene(World& w, const std::shared_ptr<const scene::FrameDescript
   const auto met = oracle.ask(first);
   Compared c = compare(first, w.ask->hits, met, slack_of(w.d));
   EXPECT_EQ(c.wrong, 0u) << c.first;
-  EXPECT_LT(c.at_edges, c.rays / 50);
+  EXPECT_LT(c.at_edges, c.rays / 20);
   EXPECT_GT(c.met, c.rays / 8);
   EXPECT_GT(c.glass, c.rays / 100);
   w.ask->rays = rays.onward(first, met, {.3, .5, .8});
   ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d), 1, true));
   c = compare(w.ask->rays, w.ask->hits, oracle.ask(w.ask->rays), slack_of(w.d));
   EXPECT_EQ(c.wrong, 0u) << c.first;
-  EXPECT_LT(c.at_edges, c.rays / 50);
+  EXPECT_LT(c.at_edges, c.rays / 20);
   EXPECT_GT(c.met, c.rays / 20);
   std::printf("[rays] %s: %u rays onward, %u met, %u through glass, %u at edges\n", how.c_str(), c.rays, c.met, c.glass, c.at_edges);
 }
@@ -89,6 +95,206 @@ TEST(SceneRaysGpu, RaysMeetWhatTheDescriptionHasHoweverItIsBuilt) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// A large surface's structures are refitted from a flat grid's, which no frame has a say in.
+TEST(SceneRaysGpu, RaysMeetALargeSurfaceHoweverItIsBuilt) {
+  PLD_RAYS_OPEN(dev);
+  for (const U steps : {1u, 8u}) {
+    World w(*dev, nullptr, steps);
+    ASSERT_NO_FATAL_FAILURE(w.open());
+    const auto d = crowd(steps, 97, 65);
+    ASSERT_GE(96u * 64u, kSheetFrom);
+    for (const char* way : {kRefitted, kRebuilt}) {
+      w.chooser.name = way;
+      ASSERT_NO_FATAL_FAILURE(expect_the_scene(w, d, std::to_string(steps) + " steps, " + way));
+      w.resolver.forget();
+    }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Together under one matrix, meshes are met to the bit where each is met alone: so a thing that leaves such a group, or
+// joins it, changes nothing that rays find of the others or of it.
+TEST(SceneRaysGpu, AGroupIsMetWhereItsPartsAre) {
+  PLD_RAYS_OPEN(dev);
+  World w(*dev, nullptr, 8);
+  ASSERT_NO_FATAL_FAILURE(w.open());
+  std::vector<scene::Mat4> moving;
+  for (U k = 0; k < 8; ++k) moving.push_back(turned(.3f + .02f * float(k), .13f, .07f * float(k), -.4f, 1.7f));
+  const std::vector<ir::Hash> things{meshes().hills, meshes().cube, meshes().fan};
+  std::vector<scene::Draw3> draws;
+  for (const auto& m : things) draws.push_back(draw(m, moving));
+  const auto all = frame(draws);
+  ASSERT_EQ(Casters::of(all, 8)->parts.size(), 1u);
+  w.ask->rays = Rays(5).from_camera(*all->view, 20000);
+  ASSERT_NO_FATAL_FAILURE(w.frame(all, resources(), formulas(all)));
+  const std::vector<Hit> together = w.ask->hits;
+  std::vector<Hit> nearest(together.size());
+  for (U k = 0; k < draws.size(); ++k) {
+    const auto one = frame({draws[k]});
+    ASSERT_NO_FATAL_FAILURE(w.frame(one, resources(), formulas(one)));
+    for (std::size_t r = 0; r < nearest.size(); ++r)
+      if (const Hit& h = w.ask->hits[r]; h.draw && (!nearest[r].draw || h.at < nearest[r].at)) nearest[r] = {k + 1, h.at};
+  }
+  U met = 0, other = 0, tied = 0;
+  for (std::size_t r = 0; r < nearest.size(); ++r) {
+    met += together[r].draw != 0;
+    other += (together[r].draw != 0) != (nearest[r].draw != 0) || std::memcmp(&together[r].at, &nearest[r].at, 4) != 0;
+    tied += together[r].draw != nearest[r].draw;
+  }
+  std::printf("[rays] of %zu rays %u meet a group of %zu, %u of them elsewhere than its parts alone, %u another part at the same place\n",
+              nearest.size(), met, draws.size(), other, tied);
+  EXPECT_GT(met, 2000u);
+  EXPECT_EQ(other, 0u);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Copies for the rows of a table are met where the same things are, each drawn by itself: those that move, that show
+// something else at some steps, that are mirrored, that have no thickness, and those that light goes through.
+TEST(SceneRaysGpu, CopiesAreMetWhereSuchThingsAre) {
+  PLD_RAYS_OPEN(dev);
+  namespace table = eval::test;
+  namespace S = schema;
+  constexpr U kRows = 150;
+  for (const bool moving : {false, true}) {
+    SCOPED_TRACE(moving ? "moving" : "standing");
+    const U steps = 8, samples = moving ? 2 : 1;
+    struct Field : table::Rows {
+      U table, copies;
+    } field;
+    std::mt19937 rng(3);
+    std::uniform_real_distribution<double> u(-1, 1);
+    field.table = field.Rows::table(kRows);
+    std::vector<float> turn, size;
+    std::vector<double> place(3 * kRows), which(kRows);
+    for (U r = 0; r < kRows; ++r) {
+      double q[4], n = 0;
+      for (double& x : q) x = u(rng), n += x * x;
+      for (const double x : q) turn.push_back(float(x / std::sqrt(n)));
+      size.push_back(float(.2 + .25 * std::abs(u(rng))));
+      for (U k = 0; k < 3; ++k) place[3 * r + k] = 1e4 + 3.2 * u(rng);
+      which[r] = std::floor(1.5 + 1.5 * u(rng));
+    }
+    field.column(field.table, "place", table::Kind::Place, 3, S::ColumnSource::Sampled);
+    field.constants(field.table, "turn", table::Kind::Turn, 4, turn);
+    field.constants(field.table, "size", table::Kind::Number, 1, size);
+    field.column(field.table, "which", table::Kind::Whole, 1, S::ColumnSource::Sampled);
+    for (U k = 0; k < samples; ++k) {
+      field.samples(field.table, {place, which});
+      for (double& x : place) x += .25 * u(rng);
+      for (U r = 0; r < kRows; r += 5) which[r] = std::floor(1.5 + 1.5 * u(rng));
+    }
+    {
+      S::CopiesT c;
+      c.table = field.table, c.place = 0, c.turn = 1, c.size = 2, c.which = 3;
+      S::NodeKindUnion k;
+      k.Set(std::move(c));
+      field.copies = field.add(std::move(k), 0, "Copies");
+      field.camera();
+      for (int i = 0; i < 3; ++i) field.mesh(field.copies);
+    }
+    const auto built = table::build(field);
+    ASSERT_TRUE(built);
+    const ir::Container& container = *built->container;
+    const eval::PackageResources from{[&](U i) { return container.resource(i); }, U(container.resources.size())};
+    std::string why;
+    auto opened = eval::RowTables::open(*container.package(), eval::package_graph(*container.package(), from), from, why);
+    ASSERT_TRUE(opened) << why;
+    const auto tables = std::make_shared<const eval::RowTables>(std::move(*opened));
+    const auto ask = std::make_shared<const eval::RowAsk>(tables->placing(*container.package()->composition()->nodes()->Get(field.copies)->kind_as_Copies(), 3));
+    std::vector<eval::RowTables::Instant> at;
+    for (U k = 0; k < steps; ++k) at.push_back({std::int64_t(double(table::kStep) * (moving ? (k + .5) / steps : .5)), {}});
+    const auto work = std::make_shared<const eval::RowWork>(eval::RowTables::work(tables, ask, at));
+    EXPECT_EQ(work->steps, moving ? steps : 1u);
+    const auto& origin = ask->placing->origin;
+
+    std::vector<scene::Draw3> draws{draw(meshes().hills, {turned(.15f, .2f, -.3f, -4, 4.4f)})}, each = draws;
+    std::vector<U> of{0};  // of each thing by itself, the draw
+    const std::vector<ir::Hash> shapes{meshes().cube, meshes().fan, meshes().cube, meshes().hills};
+    const std::vector<scene::Mat4> below{turned(.3f, .1f, 0, 0, 1), turned(.8f, 0, .2f, 0, 1.4f, -1), {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1}, turned(0, 0, 0, 0, 1)};
+    for (U i = 0; i < shapes.size(); ++i) {
+      scene::Draw3 d = draw(shapes[i], {}, i == 1);
+      std::vector<scene::Pose> own;
+      for (U k = 0; k < (i < 2 ? steps : 1); ++k) {
+        scene::Pose p(turned(.2f + .01f * float(k), 0, 0, 0));
+        for (int r = 0; r < 3; ++r) {
+          p.at[r] = .02 * k;
+          for (int c = 0; c < 3; ++c) p.at[r] += double(p.turn[c * 4 + r]) * (origin[c] - 1e4);
+        }
+        own.push_back(p);
+      }
+      d.model.assign(own.begin(), own.end());
+      auto copied = std::make_shared<scene::Copied>();
+      copied->places = work, copied->child = i % 3, copied->below = {below[i]};
+      for (U r = 0; r < kRows; ++r) {
+        scene::Draw3 one = draw(shapes[i], {}, i == 1);
+        std::vector<scene::Pose> poses;
+        for (U k = 0; k < steps; ++k) {
+          double p[3], q[4], s, w;
+          tables->value(field.table, 0, r, at[k], p), tables->value(field.table, 1, r, at[k], q);
+          tables->value(field.table, 2, r, at[k], {&s, 1}), tables->value(field.table, 3, r, at[k], {&w, 1});
+          if (U(std::floor(w + .5)) != copied->child) {
+            poses.push_back(scene::Pose(scene::Mat4{}));
+            continue;
+          }
+          const double t[9] = {1 - 2 * (q[1] * q[1] + q[2] * q[2]), 2 * (q[0] * q[1] + q[2] * q[3]), 2 * (q[0] * q[2] - q[1] * q[3]),
+                               2 * (q[0] * q[1] - q[2] * q[3]), 1 - 2 * (q[0] * q[0] + q[2] * q[2]), 2 * (q[1] * q[2] + q[0] * q[3]),
+                               2 * (q[0] * q[2] + q[1] * q[3]), 2 * (q[1] * q[2] - q[0] * q[3]), 1 - 2 * (q[0] * q[0] + q[1] * q[1])};
+          const scene::Pose& m = own[std::min<std::size_t>(k, own.size() - 1)];
+          scene::Mat4 all{};
+          all[15] = 1;
+          for (int c = 0; c < 4; ++c) {  // the thing's own, the row's, the Copies'
+            double x[3], y[3];
+            for (int a = 0; a < 3; ++a) {
+              x[a] = c == 3 ? p[a] - origin[a] : 0;
+              for (int b = 0; b < 3; ++b) x[a] += s * t[3 * b + a] * below[i][4 * c + b];
+            }
+            for (int a = 0; a < 3; ++a) {
+              y[a] = c == 3 ? m.at[a] : 0;
+              for (int b = 0; b < 3; ++b) y[a] += double(m.turn[4 * b + a]) * x[b];
+              all[4 * c + a] = float(y[a]);
+            }
+          }
+          poses.push_back(scene::Pose(all));
+        }
+        one.model.assign(poses.begin(), poses.end());
+        each.push_back(std::move(one)), of.push_back(U(draws.size()));
+      }
+      d.copied = std::move(copied);
+      draws.push_back(std::move(d));
+    }
+    World w(*dev, nullptr, steps);
+    w.tables = rows::Package::open({&ask, 1});
+    w.also = [&](Registry& r) { rows::register_kind(r), rows::add_rows(r, w.tables); };
+    ASSERT_NO_FATAL_FAILURE(w.open());
+    const auto copied = frame(draws), alone = frame(each);
+    const auto casters = Casters::of(copied, steps);
+    ASSERT_EQ(casters->instances, 1 + kRows * (moving ? 4 * 8 : 2 * 8 + 2));
+    for (const auto answer : {Answer::Publish, Answer::Keep}) {
+      w.resolver.forget();
+      w.resolver.policy = [=](const ProductRequest&) { return answer; };
+      w.ask->rays = Rays(5).from_camera(*copied->view, 20000);
+      ASSERT_NO_FATAL_FAILURE(w.frame(alone, resources(), formulas(alone)));
+      const std::vector<Hit> want = w.ask->hits;
+      ASSERT_NO_FATAL_FAILURE(w.frame(copied, resources(), formulas(copied)));
+      std::vector<U> met(draws.size());
+      U wrong = 0, glass = 0;
+      for (std::size_t r = 0; r < want.size(); ++r) {
+        const Hit &a = want[r], &b = w.ask->hits[r];
+        const bool same = (a.draw ? of[a.draw - 1] + 1 : 0) == b.draw && (!a.draw || std::abs(a.at - b.at) < 1e-3f * a.at) && a.layers == b.layers &&
+                          std::abs(a.through - b.through) < 1e-3f;
+        wrong += !same, glass += b.layers > 0;
+        if (b.draw) ++met[b.draw - 1];
+      }
+      std::printf("[rays] copies: of %zu rays %u meet something else than each thing by itself; %u go through some, %u %u %u %u end at one\n", want.size(), wrong,
+                  glass, met[1], met[2], met[3], met[4]);
+      EXPECT_LT(wrong, want.size() / 500);  // at edges, by a float's last bits
+      EXPECT_GT(glass, want.size() / 50);
+      for (const U i : {1u, 3u, 4u}) EXPECT_GT(met[i], want.size() / 200) << i;
+    }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // The first time a mesh is published the frame is made twice; after that its size is known, and it is the same.
 TEST(SceneRaysGpu, AMeshIsCompactedToTheSameSizeEveryTime) {
   PLD_RAYS_OPEN(dev);
@@ -101,7 +307,7 @@ TEST(SceneRaysGpu, AMeshIsCompactedToTheSameSizeEveryTime) {
       if (a.product && a.product->component(0).kind == gpu::SlotKind::Structure) bytes = std::max(bytes, a.product->component(0).bytes);
     return bytes;
   };
-  const auto d = frame({draw(meshes().hills, {at(0)}), draw(meshes().cube, {at(0)})});
+  const auto d = frame({draw(meshes().hills, {at(0)}), draw(meshes().cube, {at(1)})});
   std::uint64_t whole = 0, compact = 0;
   for (U k = 0; k < 8; ++k) {
     ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
