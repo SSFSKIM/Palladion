@@ -12,6 +12,7 @@ import pytest
 import palladion as P
 from palladion import expr as X
 from palladion.animation.tests.golden import Evaluated
+from palladion.core.lighting import _Start
 from palladion.expr import Op
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import plain_reads
@@ -27,7 +28,9 @@ FPS = 30
 
 @pytest.fixture(autouse=True)
 def _reads_let_go():
+    theme = P.current_theme()
     yield
+    P.set_theme(theme)
     plain_reads.HOOK[0] = None
 
 
@@ -146,6 +149,13 @@ def test_hundreds_of_stops_are_chosen_by_halves(count) -> None:
     e = P.stops(dict(enumerate(rng.normal(size=count).tolist())))
     assert nested(e) <= math.ceil(math.log2(count)) + 1
     assert len(nodes(e)) < 16 * count + 30
+
+
+def test_the_default_lamps_ask_only_for_the_part_that_a_row_starts_in() -> None:
+    """They look at 256 rows of a table as the scene starts, each by itself, in Python: 200 stops cost them no more than a few."""
+    start = _Start()
+    places = {k - 60.5: float(k % 7) for k in range(200)}
+    assert start.at_start(P.stops(places)) == at(P.stops(places), 0) and len(start.memo) < 100
 
 
 def test_values_that_do_not_change_are_numbers() -> None:
@@ -386,7 +396,8 @@ def test_stops_at_moments_of_the_script(pld_ir) -> None:
     """Numbers, points and colours, by factors and by a clock of their own: as the same stops are in seconds, once those are
     known. The seconds are the scene's."""
     s = P.Scene(fps=FPS)
-    go, then = P.Dot().animate(run_time=1.2).shift(P.UP), P.Create(P.Circle(), run_time=.8)
+    s.add(mark := P.Dot())
+    go, then = mark.animate(run_time=1.2).shift(P.UP), P.Create(P.Circle(), run_time=.8)
     made = {"n": ({0: 1, go.start: 3, go.end + .5: 2, 9: 7}, {}), "f": ({go.start: 3, then.end: 90}, {"ratio": True}),
             "c": ({go.start: 0, then.start - .1: 5}, {"time": X.time() - .3}), "s": ({0: 0, .7: 1}, {"time": X.time(since=go)})}
     s.add(*(P.ValueTracker(P.stops(p, **k), key=name) for name, (p, k) in made.items()))

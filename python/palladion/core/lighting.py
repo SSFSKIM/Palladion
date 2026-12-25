@@ -151,11 +151,11 @@ class _Start(_Eval):
         self.unknown: set[int] = set()
 
     def at_start(self, e: Expr) -> np.float64:
-        """`e`, its operands before it, so that a long sum is not a deep recursion."""
+        """`e`, its operands before it, so that a long sum is not a deep recursion; of a choice only what is chosen."""
         done, stack = set(), [e]
         while stack:
             x = stack[-1]
-            left = [a for a in x.args if id(a) not in done]
+            left = [a for a in (x.args if x.op != Op.Select or x.has_loop else self._chosen(x, done)) if id(a) not in done]
             if left:
                 stack.extend(left)
                 continue
@@ -168,6 +168,15 @@ class _Start(_Eval):
             except _Unknown:  # which an arm not taken may be
                 self.unknown.add(id(x))
         return self.value(e, None)
+
+    def _chosen(self, x: Expr, done: set) -> tuple[Expr, ...]:
+        """What of the choice `x` is needed next: what it goes by, then the arm that this takes."""
+        if id(x.args[0]) not in done:
+            return x.args[:1]
+        try:
+            return x.args[1:2] if self.value(x.args[0], None) != 0 else x.args[2:]
+        except _Unknown:
+            return ()
 
     def value(self, e: Expr, frame) -> np.float64:
         if e.op == Op.Time:
