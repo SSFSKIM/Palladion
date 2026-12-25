@@ -1245,7 +1245,7 @@ class _Emitter:
             return shaders.write(self, n)
         if isinstance(n, grids.SampledField):
             return grids.write(self, n)
-        if isinstance(n, (tables.Table, tables.Copies)):
+        if isinstance(n, (tables.Table, tables.Copies, tables.Lines)):
             return tables.write(self, n)
         if isinstance(n, N.Tracker):
             fb.TrackerStart(b)

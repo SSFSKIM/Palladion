@@ -402,7 +402,7 @@ class Preparer {
   bool geometry(std::uint32_t i);
   bool paints(std::uint32_t i);
   void groups();
-  void copies();
+  void rows();
   void layers();
   bool source(std::uint32_t i, const S::Path2D& path);
   template <class P>
@@ -451,6 +451,7 @@ class Preparer {
   std::set<std::uint32_t> warped_;            // nodes with a Geometry track (WarpClips)
   std::set<std::int32_t> glyph_parents_;      // nodes with a Glyph child
   std::set<std::uint32_t> choice_tracked_;    // nodes whose Choice a track with clips writes
+  std::set<std::uint32_t> base_tracked_;      // and whose BaseColor
   std::optional<TypesetIndex> typeset_;       // the typeset results by node
 };
 
@@ -572,12 +573,14 @@ bool Preparer::run() {
         warped_.insert(tr->node());
       else if (tr->property() == S::PropertyId::Choice && tr->clips() && tr->clips()->size())
         choice_tracked_.insert(tr->node());
+      else if (tr->property() == S::PropertyId::BaseColor && tr->clips() && tr->clips()->size())
+        base_tracked_.insert(tr->node());
     }
   }
   typeset_.emplace(pkg);
   for (std::uint32_t i = 0; i < count; ++i)
     if (comp_->nodes()->Get(i)->kind_type() == S::NodeKind::Glyph) glyph_parents_.insert(comp_->nodes()->Get(i)->parent());
-  if (const auto* nodes = comp_->nodes(); nodes && std::any_of(nodes->begin(), nodes->end(), [](const S::Node* n) { return n->kind_as_Copies(); })) {
+  if (const auto* nodes = comp_->nodes(); nodes && std::any_of(nodes->begin(), nodes->end(), [](const S::Node* n) { return n->kind_as_Copies() || n->kind_as_Lines(); })) {
     std::string error;
     auto rows = RowTables::open(pkg, e_.graph, resources, error);
     if (!rows) return invalid(error);
@@ -652,7 +655,7 @@ bool Preparer::run() {
     }
   }
   if (!tracks()) return false;
-  copies();
+  rows();
   for (NodePrep& p : e_.nodes) {
     p.clipped_curve = p.clipped_curve && clips_curve(p);
     // Below a layer a curve is drawn whole: what the camera shows of it is not what its place in the layout would.
@@ -747,17 +750,17 @@ bool Preparer::run() {
   bool three_d = false;
   for (std::uint32_t i = 0; i < count; ++i) {
     const NodePrep& n = e_.nodes[i];
-    if (n.kind == S::NodeKind::Surface || n.kind == S::NodeKind::Density || (n.draws_2d() && n.card >= 0)) three_d = true;
+    if (n.in_space() || (n.draws_2d() && n.card >= 0)) three_d = true;
   }
   if (three_d && e_.camera < 0)
-    return unsupported("the scene has 3D content (a Surface, a Density or an in-world card) and no Camera; add a Camera node", -1);
+    return unsupported("the scene has 3D content (a Surface, a Density, a Lines or an in-world card) and no Camera; add a Camera node", -1);
   if (!e_.unbaked.empty()) {
     // What the realizer reads (frame_snapshot.cpp): the 2D draws, the surfaces and the
     // in-world cards; and only where Tier 1 can hold a draw or a card, the camera it
     // uses (the first) and the lights.
     for (std::uint32_t i = 0; i < count; ++i) {
       const NodePrep& p = e_.nodes[i];
-      if (p.kind == S::NodeKind::Surface || p.kind == S::NodeKind::Density || p.card == std::int32_t(i) || p.draws_2d()) e_.snapshot_nodes.push_back(i);
+      if (p.in_space() || p.card == std::int32_t(i) || p.draws_2d()) e_.snapshot_nodes.push_back(i);
       p.each_paint([&](const NodePrep::PaintPrep& use) {
         e_.snapshot_nodes.push_back(use.node);
         e_.snapshot_nodes.insert(e_.snapshot_nodes.end(), use.stops.begin(), use.stops.end());
@@ -900,7 +903,30 @@ bool Preparer::node(std::uint32_t i) {
       return true;
     case S::NodeKind::Copies: {
       const S::Copies& c = *n.kind_as_Copies();
-      p.copies = std::make_shared<const NodePrep::CopiesPrep>(NodePrep::CopiesPrep{c.table(), nullptr, nullptr, {}});  // copies() has the rest
+      auto made = std::make_shared<NodePrep::CopiesPrep>();
+      made->table = c.table();
+      p.copies = std::move(made);  // rows() has the rest
+      return true;
+    }
+    case S::NodeKind::Lines: {
+      const S::Lines& l = *n.kind_as_Lines();
+      const auto not_yet = [&](const char* what) {
+        add(ir::code("NOT_DRAWN_YET"), node_name(i) + ": " + what, std::int32_t(i));
+        return false;
+      };
+      if (l.casts_shadows()) return not_yet("lines in space that cast shadows are not drawn yet; leave casts_shadows out");
+      const ValueSource& base = p.base[std::size_t(S::PropertyId::BaseColor)];
+      const auto* props = n.properties();
+      const bool states = props && std::any_of(props->begin(), props->end(), [](const S::Property* x) { return x->id() == S::PropertyId::BaseColor; });
+      if (p.domain != S::RadiometricDomain::DisplayReferred &&
+          (base_tracked_.count(i) || (states && (base.program || std::any_of(base.values.begin(), base.values.begin() + 3, [](double v) { return !(v <= 0); })))))
+        return not_yet("lines of light that have a base_color over 0, which the scene's lamps would light, are not drawn yet; their own light is their emission");
+      auto made = std::make_shared<NodePrep::SpaceLinesPrep>();
+      made->table = l.table();
+      made->dots = l.dots(), made->closed = l.closed(), made->covers = l.covers(), made->in_space = l.width_in() == S::LineWidth::Space;
+      made->cap = l.cap(), made->most_smear = float(l.most_smear());
+      p.space_lines = std::move(made);  // rows() has the rest
+      e_.space_lines = true;
       return true;
     }
     case S::NodeKind::Form: {  // its marks, as an ExprPath's points
@@ -1144,8 +1170,37 @@ bool Preparer::paints(std::uint32_t i) {
   return ok;
 }
 
-/// What each Copies asks of its table's rows, once every node is there.
-void Preparer::copies() {
+/// What each Copies and each Lines asks of its table's rows, once every node is there.
+void Preparer::rows() {
+  const auto follow = [&](std::uint32_t i, NodePrep::RowsPrep& made) {
+    RowSources from = row_sources(*comp_, e_.graph, i);
+    made.time = timed(from.outputs);
+    for (const std::uint32_t t : from.tables)
+      if (!comp_->nodes()->Get(t)->kind_as_Table()->sample_time()) made.sampled_until = std::max(made.sampled_until, e_.rows->table(t)->last());
+    made.time = made.time || made.sampled_until > 0;
+    made.outputs = std::move(from.outputs);
+  };
+  for (std::uint32_t i = 0; e_.space_lines && i < e_.nodes.size(); ++i) {
+    if (!e_.nodes[i].space_lines) continue;
+    auto made = std::make_shared<NodePrep::SpaceLinesPrep>(*e_.nodes[i].space_lines);
+    const auto columns = line_columns(*comp_->nodes()->Get(i)->kind_as_Lines());
+    std::vector<std::uint32_t> places, looks;
+    for (std::size_t v = 0; v < kLineValues; ++v) {
+      if (columns[v] == kNone) continue;
+      auto& ask = line_value_moves(LineValue(v)) ? places : looks;
+      made->values[v] = std::uint32_t(ask.size());
+      ask.push_back(columns[v]);
+    }
+    made->places = std::make_shared<const RowAsk>(e_.rows->keeping(made->table, places));
+    if (!looks.empty()) made->looks = std::make_shared<const RowAsk>(e_.rows->keeping(made->table, looks));
+    const RowTable& table = *e_.rows->table(made->table);
+    made->rows = table.rows();
+    const std::uint32_t place = columns[std::size_t(LineValue::Place)], color = columns[std::size_t(LineValue::Color)];
+    made->origin = table.origin(place);
+    if (color != kNone) made->color_width = std::uint8_t(e_.rows->width(made->table, color)), made->color_encoded = e_.rows->kind(made->table, color) == S::ColumnKind::Color;
+    follow(i, *made);
+    e_.nodes[i].space_lines = std::move(made);
+  }
   for (std::uint32_t i = 0; e_.rows && i < e_.nodes.size(); ++i) {
     if (!e_.nodes[i].copies) continue;
     auto made = std::make_shared<NodePrep::CopiesPrep>(*e_.nodes[i].copies);
@@ -1156,12 +1211,7 @@ void Preparer::copies() {
         if (e_.nodes[k].copied == std::int32_t(i))
           if (const std::uint32_t column = e_.rows->own(k, id); column != kNone) columns.push_back(column), made->look_of.push_back({k, id});
     if (!columns.empty()) made->looks = std::make_shared<const RowAsk>(e_.rows->keeping(made->table, columns));
-    RowSources from = row_sources(*comp_, e_.graph, i);
-    made->time = timed(from.outputs);
-    for (const std::uint32_t t : from.tables)
-      if (!comp_->nodes()->Get(t)->kind_as_Table()->sample_time()) made->sampled_until = std::max(made->sampled_until, e_.rows->table(t)->last());
-    made->time = made->time || made->sampled_until > 0;
-    made->outputs = std::move(from.outputs);
+    follow(i, *made);
     e_.nodes[i].copies = std::move(made);
   }
 }
@@ -3392,7 +3442,7 @@ const FrameGrid& SceneEvaluator::grid() const { return impl_->grid; }
 std::int64_t SceneEvaluator::duration() const { return impl_->duration; }
 bool SceneEvaluator::draws_3d() const {
   for (std::size_t i = 0; i < impl_->nodes.size(); ++i)
-    if (const NodePrep& p = impl_->nodes[i]; p.kind == schema::NodeKind::Surface || p.kind == schema::NodeKind::Density || p.card == std::int32_t(i)) return true;
+    if (const NodePrep& p = impl_->nodes[i]; p.in_space() || p.card == std::int32_t(i)) return true;
   return false;
 }
 std::int32_t SceneEvaluator::colored_by_vertices() const {

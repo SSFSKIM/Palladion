@@ -83,6 +83,7 @@ constexpr PropertyInfo kRows[] = {
     {P::Grain, "grain", 1, {0}},
     {P::SampleTime, "sample_time", 1, {0}},
     {P::Strength, "strength", 1, {1}},
+    {P::MotionBlur, "motion_blur", 1, {1}},
 };
 
 constexpr bool in_order() {
