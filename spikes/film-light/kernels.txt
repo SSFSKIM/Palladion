@@ -48,10 +48,8 @@ one csView -DEXACT=1
 one csView
 one csRest
 one csShift
-one csOneShine
 one csLook
 one csOneRays
 one csOneJoin
 one csSenders
-one csSend
 one csArrive

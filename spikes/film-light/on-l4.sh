@@ -7,8 +7,9 @@ D=$(ls -d ~/.local/share/palladion-deps/linux-x86_64/pkgs/vulkan-sdk-*/include |
 export SHADERS=$HOME/film-light/src LOOK=$HOME/film-light/src/agx_film_contrast.spi1d
 h=$(cat src/light.cpp src/gpu.h | md5sum | cut -c1-12); B=bin/pld-film-light.$h
 [ -x $B ] || clang++-20 -std=c++23 -O2 -isystem $D src/light.cpp -o $B -L$D/../lib/VulkanLoader/lib -Wl,-rpath,$D/../lib/VulkanLoader/lib -lvulkan || exit 1
-export KEPT=$HOME/film-light/spv/$(cat src/*.slang src/kernel.sh | md5sum | cut -c1-12); mkdir -p $KEPT
-while read -r f e d; do o=$KEPT/$e$(echo "$d" | tr ' =' '__').spv; [ -e $o ] || echo "$o $f $e${d:+ $d}"; done < src/kernels.txt | xargs -r -P 8 -L 1 bash src/kernel.sh || exit 1
+sums() { cat "$@" src/kernel.sh | md5sum | cut -c1-12; }; rest=$HOME/film-light/spv/$(sums $(ls src/*.slang | grep -v "/one.slang\|/engine_lamps.slang")); export KEPT=$HOME/film-light/spv/$(sums src/*.slang); mkdir -p $KEPT $rest
+while read -r f e d; do n=$e$(echo "$d" | tr ' =' '__').spv o=$KEPT/$n; [ $f = one ] || o=$rest/$n; [ -e $o ] || echo "$o $f $e${d:+ $d}"; done < src/kernels.txt | xargs -r -P 24 -L 1 bash src/kernel.sh || exit 1
+ln -sf $rest/*.spv $KEPT/
 [ $# = 0 ] && exit 0
 export FL=$HOME/film-light/$B
 all="$*"; while [ -n "$all" ]; do one=${all%% ++ *}; [ "$one" = "$all" ] && all= || all=${all#* ++ }

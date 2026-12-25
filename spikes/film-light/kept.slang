@@ -9,6 +9,9 @@
 
 struct Spot { uint body, prim; float2 bary; uint side; };
 static const uint kSpots = 4u;
+// What the ways from a place have brought so far, kept by place, side and way in three finenesses, each half as wide as the one before in both: it says nothing of the picture,
+// only which of a lobe's ways is worth a ray.
+struct Ways { uint* keys; uint* sums; uint* counts; uint mask; float size; uint bins, tries; float least; };  // sums: 256ths, exposed; tries: ways of a lobe held against each other; least: lobes (GGX's alpha) from which on
 struct Cells {
     uint* keys; Spot* spots; uint* filled; float4* light; float4* next; uint* list; uint* count;
     float* guide; Atomic<float>* seen;    // by tile and bin: the chance of a direction; light found there
@@ -19,6 +22,7 @@ struct Cells {
     float wide;                           // how much of a lobe's width widens the next one's (0: none; the chains of narrow lobes are then right and full of sparks)
     float blunt;                          // the same after a matte surface, as a width: what mirrored light it gets is blurred by so much
     uint steps;                           // so many rays follow what is mirrored, one after another; the light kept at the last thing met then stands for what it mirrors (0: as many as it takes)
+    Ways* ways;                           // 0: a lobe's ways are taken as they come
 };
 static const uint kBins = 16u;            // along each side of the square a sphere is laid out on
 
@@ -107,6 +111,66 @@ bool aroundAt(Cells c, Surface at, Hit h, inout Rng rng, out float3 light) {
     if (c.mix > 0.0) { const float4 b = c.other[j]; if (b.w > 0.0) light = a.w > 0.0 ? lerp(a.rgb, b.rgb, c.mix) : b.rgb; return a.w > 0.0 || b.w > 0.0; }
     return a.w > 0.0;
 }
+int wayAt(Ways w, uint level, float3 at, float3 n, float3 way, bool makes) {
+    const uint bins = w.bins << level;
+    const int3 q = int3(floor(at * (float(1u << level) / w.size) + n * 0.05));
+    const float3 a = abs(n);
+    const uint side = a.x > a.y && a.x > a.z ? (n.x > 0.0 ? 0u : 1u) : a.y > a.z ? (n.y > 0.0 ? 2u : 3u) : (n.z > 0.0 ? 4u : 5u);
+    const uint2 b = min(uint2(onSquare(way) * float(bins)), bins - 1u);
+    const uint h = pcg(uint(q.x) + pcg(uint(q.y) + pcg(uint(q.z) + pcg(side + 8u * (b.x + bins * b.y) + level * 0x9e3779b9u))));
+    const uint key = pcg(h ^ (uint(q.x) * 73856093u) ^ (uint(q.y) * 19349663u) ^ (uint(q.z) * 83492791u) ^ (b.x * 2654435769u) ^ (b.y * 1597334677u)) | 1u;
+    [loop] for (uint k = 0; k < 8u; ++k) {
+        const uint j = (h + k) & w.mask;
+        uint have = w.keys[j];
+        if (have == 0u && !makes) return -1;
+        if (have == 0u) InterlockedCompareExchange(w.keys[j], 0u, key, have);
+        if (have == 0u || have == key) return int(j);
+    }
+    return -1;
+}
+void learned(Ways w, float3 at, float3 n, float3 way, float3 light, uint instant) {
+    const float l = luminance(light) * S->cameras[instant].exposure;
+    if (!(l < 1e9)) return;
+    [loop] for (uint level = 0; level < 3u; ++level) {
+        const int j = wayAt(w, level, at, n, way, true);
+        if (j < 0 || w.counts[j] >= 4096u) continue;
+        InterlockedAdd(w.counts[j], 1u), InterlockedAdd(w.sums[j], uint(min(l, 1000.0) * 256.0 + 0.5));
+    }
+}
+float promised(Ways w, float3 at, float3 n, float3 way) {
+    [loop] for (int level = 2; level >= 0; --level) { const int j = wayAt(w, uint(level), at, n, way, false); if (j >= 0 && w.counts[j] >= 4u) return float(w.sums[j]) / (256.0 * float(w.counts[j])); }
+    return -1.0;
+}
+// A way along what a surface mirrors, with what it answers there; `density`: by which that way was come by. Of several by chance the one that promises most is taken, by its share
+// (resampled importance sampling, Talbot and others 2005): a bright thing far aside in a lobe is found by what it brings, not by the few ways that lead there.
+float3 wayAlong(Cells c, Surface m, float2 u, uint instant, inout Rng rng, out Answer a, out float density) {
+    if (c.ways == nullptr || m.s.width < c.ways.least) {
+        const float3 way = directionFrom(m, 0.0, u);
+        a = answerOf(m, way), density = a.density;
+        return way;
+    }
+    const Ways w = *c.ways;
+    const uint tries = min(w.tries, 32u);
+    float wants[32];
+    float sum = 0.0, n = 0.0;
+    [loop] for (uint k = 0; k < tries; ++k) {
+        const float3 way = directionFrom(m, 0.0, frac(u + float(k) * float2(0.7548776662, 0.5698402910)));
+        wants[k] = dot(way, m.g) > 0.0 ? promised(w, m.at, m.g, way) : 0.0;
+        if (wants[k] >= 0.0) sum += wants[k], n += 1.0;
+    }
+    // What isn't known counts as the others' mean; and every way keeps a chance.
+    const float mean = n > 0.0 ? sum / n : 1.0, floor_ = 0.25 * mean + 1e-6;
+    float all_ = 0.0, pick = rng.one(), want = 0.0;
+    uint which = 0u;
+    [loop] for (uint k = 0; k < tries; ++k) {
+        const float x = (wants[k] >= 0.0 ? wants[k] : mean) + floor_;
+        all_ += x;
+        if (pick * all_ < x) which = k, want = x, pick = pick * all_ / x; else pick = (pick * all_ - x) / max(all_ - x, 1e-30);
+    }
+    const float3 way = directionFrom(m, 0.0, frac(u + float(which) * float2(0.7548776662, 0.5698402910)));
+    a = answerOf(m, way), density = a.density * want * float(tries) / all_;
+    return way;
+}
 // What one ray brings back that starts off a surface: the light and how far off it was sent. Where it meets a cell without light it goes on.
 struct Brought { float3 light; float reach; Vis met; };
 Brought bringFrom(Cells c, float3 from, float3 g, float3 way, uint slot, uint instant, uint moment, inout Rng rng, float lobe = -1.0, bool bare = false, float3 absorbs = 0.0) {  // bare: it comes out of a clear thing, where no lamp was asked; absorbs: it runs inside one
@@ -118,6 +182,9 @@ Brought bringFrom(Cells c, float3 from, float3 g, float3 way, uint slot, uint in
     float3 met[2];
     float metAt[2] = { -1.0, -1.0 };
     float3 through = 1.0;
+    // The ways taken off mirroring things, for what they turn out to bring.
+    float3 froms[4], sides[4], ways[4], hads[4], throughs[4];
+    uint taken = 0u;
     [loop] for (uint b = 0; b < 24u; ++b) {
         const float gl = dot(way, g);
         const float3 bent = gl > 0.0 || bare ? way : normalize(way - g * (gl - 1e-4));
@@ -153,10 +220,12 @@ Brought bringFrom(Cells c, float3 from, float3 g, float3 way, uint slot, uint in
         from = leaving(at, at.g), g = at.g;
         if (rng.one() < gloss) {
             ++followed;
-            way = directionFrom(m, 0.0, rng.two());
-            const Answer r = answerOf(m, way);
+            Answer r;
+            float density;
+            way = wayAlong(c, m, rng.two(), instant, rng, r, density);
             if (!(r.density > 0.0)) break;
-            through *= r.mirrored / (r.density * gloss);
+            through *= r.mirrored / (density * gloss);
+            if (c.ways != nullptr && taken < 4u && at.s.width >= c.ways.least) froms[taken] = at.at, sides[taken] = at.g, ways[taken] = way, hads[taken] = o.light, throughs[taken] = through, ++taken;
             uint found_ = 0u;
             [loop] for (uint j = 0; j < min(S->nlamps, kLamps) && found_ < 2u; ++j) {
                 Towards w;
@@ -172,6 +241,7 @@ Brought bringFrom(Cells c, float3 from, float3 g, float3 way, uint slot, uint in
         way = basisOf(at.n).outOf(float3(d, sqrt(max(1.0 - dot(d, d), 0.0))));
         wide = c.blunt;
     }
+    [loop] for (uint k = 0; k < taken; ++k) learned(*c.ways, froms[k], sides[k], ways[k], (o.light - hads[k]) / max(throughs[k], 1e-6), instant);
     return o;
 }
 
@@ -605,8 +675,9 @@ float3 mirroredRay(Cells c, Surface at, uint slot, uint instant, uint moment, fl
     reach = 1e30, moves = 0.0;
     Surface m = at;
     m.s.gloss = 1.0;
-    const float3 way = directionFrom(m, 0.0, u);
-    const Answer a = answerOf(m, way);
+    Answer a;
+    float density;
+    const float3 way = wayAlong(c, m, u, instant, rng, a, density);
     if (!(a.density > 0.0) || !(luminance(at.s.mirrored) > 0.0)) return 0.0;
     const Brought o = bringFrom(c, leaving(at, at.g), at.g, way, slot, instant, moment, rng, at.s.width);
     reach = o.reach;
@@ -617,7 +688,8 @@ float3 mirroredRay(Cells c, Surface at, uint slot, uint instant, uint moment, fl
         if (!meetsLamp(S->lamps[instant * S->nlamps + j], at.at, way, w) || w.reach > o.reach) continue;
         l += w.light * (a.density / (a.density + chanceOf(j, at, instant) * w.density));
     }
-    return l * without(a.mirrored / a.density, at.s.mirrored);
+    if (c.ways != nullptr && at.s.width >= c.ways.least) learned(*c.ways, at.at, at.g, way, l, instant);
+    return l * without(a.mirrored / density, at.s.mirrored);
 }
 
 // What a denoiser is told of a pixel: the colour of what its samples see and which way that faces, each a mean over them. f: float3[2 a pixel], added to; or 0.

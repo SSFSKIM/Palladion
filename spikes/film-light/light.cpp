@@ -355,7 +355,7 @@ void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) 
   Gpu& g = t.g;
   const std::string name = a.at(0);
   const auto [from, to] = span_of(a.at(1));
-  std::map<std::string, std::string> o{{"raw", "0"}, {"one", ""}, {"rays", "1"}, {"follows", "4"}, {"dulls", "1"}, {"lamprays", "8"}, {"still", "0"}, {"least", "2"}, {"vrays", "64"}, {"look", "256"}, {"files", "0"}, {"held", "1"}, {"about", "2"}, {"sends", "0"}, {"ways", "16"}, {"lobes", "0.025"}, {"arrives", "0"}, {"cones", "0"}, {"soft", "0"}, {"reads", "16"}, {"sendrays", "64"}, {"resend", "0"}, {"aims", "1"}, {"bound", "0"}, {"spots", "8"}, {"view", ""}, {"looks", "all"}, {"steps", ""}, {"key", "0"}, {"kpaths", "256"}, {"kscale", "1"}, {"cells", "0"}, {"rounds", "16/64/256"}, {"guide", "0"}, {"tile", "16"}, {"learn", "16"}, {"far", "2"}, {"wide", "0"}, {"blunt", "0"}, {"again", ""}, {"change", "0"}, {"csteps", ""}, {"cover", ""}, {"test", "0"}, {"differ", "0.02"}, {"kleast", "8"}, {"cellkey", "0"}, {"even", "0"}, {"fine", "0"}, {"mend", "0"}, {"bends", "0"}, {"aux", "0"}, {"follow", "1"}, {"samples", "0"}, {"most", "0"}, {"shine", "0"}, {"ssteps", ""}, {"calm", ""}, {"again_at", ""}, {"dim", "4"}, {"lobe", "0.35"}, {"near", "3"}, {"sharp", "0.02"}, {"lamps", "ask"}, {"error", "1.5"}, {"over", ""}, {"kover", ""}, {"reach", "0.3"}, {"apart", "4"}, {"ref", "8192"}, {"mirrored", "ref"}, {"slack", "2"}, {"seed", "0"}};
+  std::map<std::string, std::string> o{{"raw", "0"}, {"one", ""}, {"rays", "1"}, {"follows", "4"}, {"still", "0"}, {"vrays", "64"}, {"look", "256"}, {"files", "0"}, {"held", "1"}, {"about", "2"}, {"sends", "0"}, {"ways", "16"}, {"lobes", "0.025"}, {"cones", "0"}, {"cone", "1"}, {"soft", "0"}, {"reads", "16"}, {"owns", "0"}, {"guides", "0"}, {"hard", "0"}, {"settle", "3"}, {"spreads", "0"}, {"evenly", "0.1"}, {"table", "24"}, {"blurs", "1"}, {"nears", "0"}, {"sendrays", "64"}, {"spots", "8"}, {"view", ""}, {"looks", "all"}, {"steps", ""}, {"key", "0"}, {"kpaths", "256"}, {"kscale", "1"}, {"cells", "0"}, {"rounds", "16/64/256"}, {"guide", "0"}, {"tile", "16"}, {"learn", "16"}, {"far", "2"}, {"wide", "0"}, {"blunt", "0"}, {"again", ""}, {"change", "0"}, {"csteps", ""}, {"cover", ""}, {"test", "0"}, {"differ", "0.02"}, {"kleast", "8"}, {"cellkey", "0"}, {"even", "0"}, {"fine", "0"}, {"mend", "0"}, {"bends", "0"}, {"aux", "0"}, {"follow", "1"}, {"samples", "0"}, {"most", "0"}, {"shine", "0"}, {"ssteps", ""}, {"calm", ""}, {"again_at", ""}, {"dim", "4"}, {"lobe", "0.35"}, {"near", "3"}, {"sharp", "0.02"}, {"lamps", "ask"}, {"error", "1.5"}, {"over", ""}, {"kover", ""}, {"reach", "0.3"}, {"apart", "4"}, {"ref", "8192"}, {"mirrored", "ref"}, {"slack", "2"}, {"seed", "0"}, {"ways_table", "0"}, {"ways_size", "0.4"}, {"ways_bins", "32"}, {"ways_least", "0.0045"}, {"tries", "8"}, {"warm", "0"}};
   for (std::size_t k = 2; k < a.size(); ++k) { const auto e = a[k].find('='); if (e == std::string::npos || !o.contains(a[k].substr(0, e))) fail("film does not take " + a[k]); o[a[k].substr(0, e)] = a[k].substr(e + 1); }
   const auto num = [&](const char* k) { return U(std::stoul(o.at(k))); };
   const auto real = [&](const char* k) { return std::stod(o.at(k)); };
@@ -370,7 +370,7 @@ void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) 
   double spent = 0, traced = 0;  // ms, and paths, of the frames asked for
   U now = 0;
   const auto booked = [&](U f, double ms) { if (f >= from && f <= to) spent += ms; };
-  const auto pass = [&](const std::string& what, U f, const std::function<void(VkCommandBuffer)>& go) { const double ms = g.timed(go); times[what].push_back(ms), booked(f, ms); };
+  const auto pass = [&](const std::string& what, U f, const std::function<void(VkCommandBuffer)>& go) { if (!env("TELLS").empty()) std::fprintf(stderr, "%s %u\n", what.c_str(), f); const double ms = g.timed(go); times[what].push_back(ms), booked(f, ms); };
   const auto push = [&](U f, std::initializer_list<Address> p) { Push q{}; q.frame = f, q.moment = moment; std::copy(p.begin(), p.end(), q.p); return q; };
   // A kernel over a view a `scale`-th of the picture's size; and one over a row of things.
   const auto over2 = [&](VkCommandBuffer c, const char* k, Push q, U scale, const char* d = "") { t.run(c, t.kernel(k, d, "film"), q, (t.rec.width / scale + 7) / 8, (t.rec.height / scale + 7) / 8, scale); };
@@ -389,8 +389,8 @@ void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) 
     return views[at] = v;
   };
   // The light kept in the scene.
-  struct Cells { Address keys, spots, filled, light, next, list, count, guide, seen; U mask; float size; U tile, across; float share, far; Address other; float mix, wide, blunt; U steps; };
-  static_assert(sizeof(Cells) == 120);
+  struct Cells { Address keys, spots, filled, light, next, list, count, guide, seen; U mask; float size; U tile, across; float share, far; Address other; float mix, wide, blunt; U steps; Address ways; };
+  static_assert(sizeof(Cells) == 128);
   constexpr std::size_t kSlots = 1u << 21, kBins = 256;
   const float size = float(real("cells"));
   Cells cells{};
@@ -463,7 +463,18 @@ void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) 
     return cell_light[at].a;
   };
   // The cells' light at a frame: between the two key frames about it.
+  // What the ways from a place have brought, for csFilm's choice among a lobe's.
+  Buffer ways_at{};
+  if (num("ways_table")) {
+    struct Ways { Address keys, sums, counts; U mask; float size; U bins, tries; float least; };
+    const std::size_t n = std::size_t(1) << num("ways_table");
+    Buffer b[3];
+    for (Buffer& x : b) x = held_buffer(n * 4);
+    ways_at = g.upload(std::vector<Ways>{{b[0].a, b[1].a, b[2].a, U(n - 1), float(real("ways_size")), num("ways_bins"), num("tries"), float(real("ways_least"))}});
+    g.once([&](VkCommandBuffer c) { for (Buffer& x : b) vkCmdFillBuffer(c, x.b, 0, VK_WHOLE_SIZE, 0); });
+  }
   const auto cells_for = [&](U f) {
+    cells.ways = 0;
     const U a0 = f / ckey * ckey, a1 = a0 + ckey;
     const Address la = cells_of(a0), lb = a1 <= last ? cells_of(a1) : 0;
     cells.light = la, cells.other = lb, cells.mix = lb ? float(f - a0) / float(ckey) : 0;
@@ -772,7 +783,7 @@ void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) 
     const View own = view(f, 1);
     if (const std::string how = o.at("one"); !how.empty()) {
       // One sharp view at the shutter's middle, and the picture that true rays through lens and shutter read from it.
-      struct One { Address lobes; U rays, steps, middle, lamp_rays; float dulls; U behind, still; float least, unit; U held, aims, places; float cones, soft, bound; U pad[3]; Address gloss; };
+      struct One { Address lobes; U rays, steps, still; float unit; U held, places; float cones, soft; U owns; float blurs; U nears, guides, hard; float cone; Address gloss; };
       if (!lobes.b) {
         std::ifstream in(env("SHADERS", ".") + "/lobe_table.txt");
         std::vector<std::uint16_t> v;
@@ -782,19 +793,19 @@ void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) 
         if (v.size() != 8192) fail("the lobes' table");
         lobes = g.upload(v);
       }
-      struct Glosses { Address keys, from, filled, light, list, count; U mask; float size; U bins; float least; Address lamps; U arrives, looks; };
-      constexpr std::size_t kSenders = 1u << 24;
+      struct Glosses { Address keys, from, filled, light, opens, list, count; U mask; float size; U bins; float least; U looks; float even; };
+      const std::size_t kSenders = std::size_t(1) << num("table");
       if (real("sends") > 0 && !gloss_at.b) {
         std::vector<Buffer> b;
-        for (const std::size_t n : {kSenders * 4, kSenders * 4 * 28, kSenders * 4, kSenders * 16, kSenders * 4, std::size_t(16), kSenders * 16}) b.push_back(held_buffer(n));
-        gloss_at = g.upload(std::vector<Glosses>{{b[0].a, b[1].a, b[2].a, b[3].a, b[4].a, b[5].a, U(kSenders - 1), float(real("sends")), num("ways"), float(real("lobes")), b[6].a, num("arrives"), num("reads")}}), sent_count = b[5];
+        for (const std::size_t n : {kSenders * 4, kSenders * 4 * 28, kSenders * 4, kSenders * 16, kSenders * 4, kSenders * 4, std::size_t(16)}) b.push_back(held_buffer(n));
+        gloss_at = g.upload(std::vector<Glosses>{{b[0].a, b[1].a, b[2].a, b[3].a, b[4].a, b[5].a, b[6].a, U(kSenders - 1), float(real("sends")), num("ways"), float(real("lobes")), num("reads"), float(real("evenly"))}}), sent_count = b[6];
         g.once([&](VkCommandBuffer c) { for (int k : {0, 2, 3}) vkCmdFillBuffer(c, b[std::size_t(k)].b, 0, VK_WHOLE_SIZE, 0); });
       }
-      Buffer set = g.upload(std::vector<One>{{lobes.a, num("rays"), num("follows"), how == "middle", num("lamprays"), float(real("dulls")), 0, num("still"), float(real("least")), float(t.rec.height) / t.down0, num("held"), num("aims"), std::max(num("spots"), 1u), float(real("cones")), float(real("soft")), float(real("bound")), {}, gloss_at.a}});
-      Buffer places = g.buffer(px * 16), parts = g.buffer(px * 80), planes = g.buffer(px * 128), sums = g.buffer(t.sums()), host = g.buffer(px * 128, true), missed = g.buffer(16);
+      Buffer set = g.upload(std::vector<One>{{lobes.a, num("rays"), num("follows"), num("still"), float(t.rec.height) / t.down0, num("held"), std::max(num("spots"), 1u), float(real("cones")), float(real("soft")), num("owns"), float(real("blurs")), num("nears"), num("guides"), num("hard"), float(real("cone")), gloss_at.a}});
+      Buffer places = g.buffer(px * 16), parts = g.buffer(px * 80), planes = g.buffer(px * 128), sums = g.buffer(t.sums()), host = g.buffer(px * 128, true), missed = g.buffer(16), hard = g.buffer(px * 4);
       const auto one_push = [&](std::initializer_list<Address> a) { Push q = push(f, a); q.slot = t.top(f), q.p[7] = set.a; return q; };
       g.once([&](VkCommandBuffer c) { vkCmdFillBuffer(c, parts.b, 0, VK_WHOLE_SIZE, 0), vkCmdFillBuffer(c, sums.b, 0, VK_WHOLE_SIZE, 0), vkCmdFillBuffer(c, missed.b, 0, VK_WHOLE_SIZE, 0); });
-      pass("stands", f, [&](VkCommandBuffer c) { t.run(c, t.kernel("csStands", "", "one"), one_push({places.a}), t.across(), t.down()); });
+      pass("stands", f, [&](VkCommandBuffer c) { t.run(c, t.kernel("csStands", "", "one"), one_push({places.a, hard.a}), t.across(), t.down()); });
       const bool exact = how == "exact";
       Buffer bs{}, two[2]{}, shine_ = g.buffer(px * kLight);
       if (!exact) {
@@ -802,31 +813,43 @@ void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) 
         cells_for(f), g.write(cells_at, &cells, sizeof cells);
         Push q = one_push({own.vis.a, own.geo.a, 0, cells_at.a, shine_.a});
         q.seed = seed;
-        if (how == "shared") {
+        {
           Buffer sent = g.buffer(px * num("rays") * 20);
           q.p[2] = sent.a, q.p[4] = 0;
           if (gloss_at.b) {  // what the rays will ask of the kept light, made first; then what has none is lit, or all of it again
-            q.y = 1;
-            pass("ask", f, [&](VkCommandBuffer c) { t.run(c, t.kernel("csOneRays", "", "one"), q, t.across(), t.down()); });
-            q.p[4] = shine_.a, q.x = num("about");
-            if (num("arrives")) pass("ask", f, [&](VkCommandBuffer c) { t.run(c, t.kernel("csOneJoin", "", "one"), q, t.across(), t.down()); });
-            q.p[4] = 0, q.x = 0, q.y = 0;
-            const bool all = num("resend") && f % num("resend") == 0;
-            Push w = one_push({0, 0, 0, cells_at.a});
-            w.x = all;
             const auto senders = [&](VkCommandBuffer c, const char* k, Push u, std::size_t n) { const U groups = U((n + 63) / 64); if (n) t.run(c, t.kernel(k, "", "one"), u, std::min(groups, 4096u), (groups + 4095) / 4096); };
-            pass("list", f, [&](VkCommandBuffer c) { vkCmdFillBuffer(c, sent_count.b, 0, 16, 0), Gpu::barrier(c), senders(c, "csSenders", w, kSenders), Gpu::barrier(c); VkBufferCopy r{0, 0, 16}; vkCmdCopyBuffer(c, sent_count.b, counted.b, 1, &r); });
-            const U n = *static_cast<const U*>(counted.p), whole = num("sendrays"), part = std::min(whole, 16u);
-            times["senders, 1000s"].push_back(n / 1000.);
+            std::string said;
             double took = 0;
-            for (U done = 0; done < whole && n; done += part) { w.x = n, w.n = part, w.seed = done, w.z = whole; took += g.timed([&](VkCommandBuffer c) { senders(c, num("arrives") ? "csArrive" : "csSend", w, n); }); }
+            for (U turn = 0; turn < num("settle"); ++turn) {
+              q.y = q.z = 1;
+              pass("ask", f, [&](VkCommandBuffer c) { t.run(c, t.kernel("csOneRays", "", "one"), q, t.across(), t.down()); });
+              q.p[4] = shine_.a, q.x = num("about");
+              pass("ask", f, [&](VkCommandBuffer c) { t.run(c, t.kernel("csOneJoin", "", "one"), q, t.across(), t.down()); });
+              q.p[4] = 0, q.x = q.y = q.z = 0;
+              Push w = one_push({0, 0, 0, cells_at.a});
+              pass("list", f, [&](VkCommandBuffer c) { vkCmdFillBuffer(c, sent_count.b, 0, 16, 0), Gpu::barrier(c), senders(c, "csSenders", w, kSenders), Gpu::barrier(c); VkBufferCopy r{0, 0, 16}; vkCmdCopyBuffer(c, sent_count.b, counted.b, 1, &r); });
+              const U n = *static_cast<const U*>(counted.p);
+              w.n = num("sendrays"), w.y = num("spreads");
+              U part = 1u << 17;
+              for (U done = 0; done < n;) {
+                w.x = std::min(part, n - done), w.seed = done;
+                const double ms = g.timed([&](VkCommandBuffer c) { senders(c, "csArrive", w, w.x); });
+                took += ms, done += w.x;
+                if (ms < 30) part *= 2; else if (ms > 100 && part > 4096) part /= 2;
+              }
+              g.once([&](VkCommandBuffer c) { VkBufferCopy r{0, 0, 16}; vkCmdCopyBuffer(c, sent_count.b, counted.b, 1, &r); });
+              said += " " + std::to_string(n / 1000) + " (" + std::to_string(static_cast<const U*>(counted.p)[1] / 1000) + ")";
+              times["entries, 1000s"].push_back(n / 1000.);
+              if (n < 1000) break;
+            }
+            std::printf("  %u new entries, 1000s (uneven):%s\n", f, said.c_str());
             times["send"].push_back(took), booked(f, took);
           }
           pass("one rays", f, [&](VkCommandBuffer c) { t.run(c, t.kernel("csOneRays", "", "one"), q, t.across(), t.down()); });
           q.p[4] = shine_.a, q.x = num("about");
           pass("one join", f, [&](VkCommandBuffer c) { t.run(c, t.kernel("csOneJoin", "", "one"), q, t.across(), t.down()); });
           g.free(sent);
-        } else pass("one shine", f, [&](VkCommandBuffer c) { t.run(c, t.kernel("csOneShine", "", "one"), q, t.across(), t.down()); });
+        }
         two[0] = g.buffer(px * kLight), two[1] = g.buffer(px * kLight);
         U k = 0;
         for (const U apart : list("calm")) {
@@ -841,8 +864,8 @@ void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) 
       double ms = 0;
       U each = exact ? 1 : 4;
       for (U done = 0; done < num("vrays");) {
-        Push q = one_push({places.a, parts.a, bs.a, cells_at.a});
-        q.n = std::min(each, num("vrays") - done), q.seed = done;
+        Push q = one_push({places.a, parts.a, bs.a, cells_at.a, 0, hard.a});
+        q.n = std::min(each, num("vrays") - done), q.seed = done, q.y = gloss_at.b != VK_NULL_HANDLE;
         const double took = g.timed([&](VkCommandBuffer c) { t.run(c, t.kernel("csView", exact ? "-DEXACT=1" : "", "one"), q, t.across(), t.down()); });
         ms += took, done += q.n;
         if (took < 60) each *= 2; else if (took > 200 && each > 1) each /= 2;
@@ -894,17 +917,18 @@ void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) 
       auto of = about(f);
       if (f % every) for (const Lit& l : mine) of.push_back({l, 1.f});
       const std::vector<Rec> r = recs(f, of);
-      cells_for(f), g.write(cells_at, &cells, sizeof cells);
+      cells_for(f), cells.ways = ways_at.a, g.write(cells_at, &cells, sizeof cells);
       Buffer rs = g.upload(r), sums = g.buffer(t.sums()), bright = g.buffer(px * 12), aux = num("aux") ? g.buffer(px * 24) : Buffer{};
       if (aux.b) g.once([&](VkCommandBuffer c) { vkCmdFillBuffer(c, aux.b, 0, VK_WHOLE_SIZE, 0); });
       g.once([&](VkCommandBuffer c) { vkCmdFillBuffer(c, sums.b, 0, VK_WHOLE_SIZE, 0), vkCmdFillBuffer(c, bright.b, 0, VK_WHOLE_SIZE, 0); });
       double ms = 0, taken = samples;
+      bool warms = false;
       const U most = std::max(samples, num("most"));
       const auto take = [&](U done, U upto, std::size_t many) {
         const U part = U(std::clamp<std::size_t>(8000000 / std::max<std::size_t>(many, 1), 1, 64));
         for (; done < upto; done += part) {
           Push q = push(f, {sums.a, bright.a, rs.a, cells_at.a, listed.a, aux.a});
-          q.slot = t.top(f), q.n = std::min(part, upto - done), q.seed = done, q.x = U(r.size()), q.y = U(many), q.z = most;
+          q.slot = t.top(f), q.n = std::min(part, upto - done), q.seed = done + (warms ? 1u << 20 : 0u), q.x = U(r.size()), q.y = U(many), q.z = most;
           ms += g.timed([&](VkCommandBuffer c) { if (many < px) kept_row(c, "csFilm", q, many, 1, "-DLISTED=1"); else t.run(c, t.kernel("csFilm", "", "kept"), q, t.across(), t.down()); });
         }
       };
@@ -930,7 +954,13 @@ void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) 
         g.once([&](VkCommandBuffer c) { VkBufferCopy r{0, 0, 16}; vkCmdCopyBuffer(c, count.b, counted.b, 1, &r); });
         times["samples without light, 1000ths"].push_back(1000. * *static_cast<const U*>(counted.p) / double(samples) / double(px));
         for (Buffer* b : {&two[0], &two[1], &bs}) g.free(*b);
-      } else take(0, samples, px);
+      } else {
+        if (ways_at.a && f == from && num("warm")) {  // the first frame's ways are learned before its picture counts
+          warms = true, take(0, num("warm"), px), warms = false, times["warm"].push_back(ms), ms = 0;
+          g.once([&](VkCommandBuffer c) { vkCmdFillBuffer(c, sums.b, 0, VK_WHOLE_SIZE, 0), vkCmdFillBuffer(c, bright.b, 0, VK_WHOLE_SIZE, 0); if (aux.b) vkCmdFillBuffer(c, aux.b, 0, VK_WHOLE_SIZE, 0); });
+        }
+        take(0, samples, px);
+      }
       for (U have = samples; have < most; have *= 2) {
         Push q = push(f, {0, bright.a, 0, 0, listed.a, count.a});
         q.y = U(real("error") * 1024);
