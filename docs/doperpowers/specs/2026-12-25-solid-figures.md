@@ -153,7 +153,7 @@ The numpy evaluator stays as the oracle, as the full path stays beside the frame
 - **`palladion-architecture-design`** (agreed as a direction): the two tables and the read channel above; by fields when step 3 starts.
 - **`C5-3d-content`** (agreed): the constant part is `ShapeMesh` on `c5/shapes`; a skin's weights are a resource of their own by the build's order of points; normals come from its pass over any posed places.
 - **`gpu-driven-rendering`** (agreed): finer triangles are its [triangles by the picture](2026-12-25-triangles-by-the-picture.md) (on `c12/n4-dense-shapes`), where a figure's cage answers for a place by constant weights; our last product is the posed cage, and `tools/figures/divide.py` is the exact surface that it is judged by. Open: where a compute stage of ours writes `posed.points.v1`.
-- **`P3-simulation`** (agreed): a garment's contact is held against the cage divided once, at its places on the surface, with a gap of half a millimetre at least.
+- **`P3-simulation`** (agreed): a garment's contact is held against the cage divided once, at its places on the surface, with a gap of .7 mm (the middle of such a quad lies off the surface by up to .61 mm on her body, .39 at 99 %, in two poses).
 - **`C2-rigs`** (agreed): `Controls`, `Pose`, `Act` as the base for both; `Posed` parted into what owns values and what is a layer; `EXPRESSIONS` in a file that both read.
 
 ## Open
