@@ -16,8 +16,12 @@ COLORS = [P.RED, P.GREEN, P.BLUE]
 
 @pytest.fixture
 def film(built, tmp_path):  # noqa: F811
+    def make(s):
+        s.wait(.1)
+        return _run(s, tmp_path, built[0])
+
     with using_measure_provider(TypesetToolProvider(built[1])):
-        yield lambda s: _run(s.wait(.1) or s, tmp_path, built[0])
+        yield make
 
 
 def test_each_round_is_drawn_in_the_next_colour_while_the_last_grows_thin(film):

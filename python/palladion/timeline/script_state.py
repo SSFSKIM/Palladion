@@ -2178,7 +2178,9 @@ class ScriptState:
         version = (self.plays, MEMBERSHIP[0], AVOIDS[0])
         # A whole copy also reads companions and must populate the caller's memo,
         # even when a preceding geometry read could use the handle as-is.
-        kept = self._answers.get(id(h)) if copy_memo is None and not self.if_kept else None
+        # While an edit is taken, each read of it is to say what it goes by (`_went_by`).
+        again = copy_memo is None and (self.cut is None or not self.if_kept)
+        kept = self._answers.get(id(h)) if again else None
         if kept is not None and kept[0]() is h and kept[1] == version:
             if kept[2] == "self":
                 return None
@@ -2199,7 +2201,7 @@ class ScriptState:
         items = self._items_apart(h) if copy_memo is None and self.item_unknown and _category(name) == "box" else None
         if items:
             return self._made_for_read(h, _handles(h), {}, base=items)
-        partly = False  # a mark that leaves this read answered: the answer is not kept for another read
+        partly = not again  # a mark that leaves this read answered: the answer is not kept for another read
         placed = taken = False
         whole = False  # a read a placement leaves answered, of an object it moves as a whole
         for x, mark in self._marks(family):
