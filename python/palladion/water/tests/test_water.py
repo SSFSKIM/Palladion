@@ -121,3 +121,12 @@ def test_what_floats_rides_a_wave_asked_for_to_its_top() -> None:
             at = np.array([-(v.imag * kx / k).sum(), -(v.imag * ky / k).sum(), v.real.sum()])
             rest = .5 * rest + .5 * (np.array([0.0, y]) - at[:2])
         assert got == pytest.approx(at, abs=.12)
+
+
+def test_a_sea_that_says_nothing_about_light_has_a_sky_and_one_that_does_keeps_its_own():
+    for lamps in ([], [pl.Mobject(Light(kind="directional"))]):
+        s = pl.Scene(fps=10)
+        s.add(Sea(4), *lamps)
+        s.wait(.2)
+        first = s.to_wire()
+        assert isinstance(s.sky, pl.ClearSky) != bool(lamps) and s.to_wire() == first
