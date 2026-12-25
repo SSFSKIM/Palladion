@@ -48,7 +48,9 @@ struct From {  // a row of its pass's table
 static_assert(sizeof(From) == 216);
 static_assert(sizeof(Push) == shaders::push::around::g::size && sizeof(PushKeep) == shaders::push::around_keep::g::size &&
               sizeof(PushTake) == shaders::push::around_take::g::size);
-constexpr A kTilesHead = 64, kOwnHead = 64, kWorkHead = 16;  // bytes
+// around.slang's: a band of the surfaces that ask for themselves is a dispatch, and has its arguments in the head of `own`.
+constexpr U kBands = 16, kFrameBands = 4;
+constexpr A kTilesHead = 64, kReportBytes = 64, kOwnHead = kReportBytes + 16 * kBands, kWorkHead = 16;  // bytes
 constexpr U kOwnCount = 4, kOwnRest = 5;     // words of the latter
 constexpr U kCellSide = 4, kCellBytes = 2 * 32, kPixelBytes = 24;
 constexpr U kKeptWords = 6;                  // of one of a key view's other surfaces
@@ -70,6 +72,7 @@ struct Step {
 };
 constexpr U kList = 1000;
 constexpr U kAsk = kList, kEdge = kList + 16, kNear = kList + 32, kMissing = kList + 32, kKnotsLeft = kList + 48, kLeft = kList;  // of `own` twice, and of `work`
+constexpr U kOwnBand = kList + kReportBytes;  // and on, of `own`
 constexpr U kKnots = 8 * view3d::kKnotsApart, kCells = 8 * kCellSide;  // `over`, of the knots
 // Past so much from a knot to the next of what there is of a light, the pixels between look for themselves: what is left out is
 // then a code at most in classroom and diorama, but for one pixel in 500.
@@ -106,7 +109,8 @@ std::vector<Step> make(Form form) {
     else out.push_back({name, asked, Module::Rays, kAsk, with(with(with(seen, scenes), lent), {{Tiles, Read, true}, {Work, Write}, {Edge, ReadWrite}})});
     out.push_back({"edges", "csEdges", Module::Rays, 64, {{Values, Read}, {Edge, Read}, {Tiles, ReadWrite}}});
     out.push_back({"alone", alone, Module::Rays, kEdge, with(with(seen, lent), {{Tiles, Read, true}, {Work, Read}, {Edge, Read}, {Own, ReadWrite}})});
-    out.push_back({"own", own, Module::Rays, kList, with(with(seen, scenes), {{Own, Read, true}, {Work, ReadWrite}})});
+    for (U band = 0; band < (key ? kBands : kFrameBands); ++band)
+      out.push_back({"own", own, Module::Rays, kOwnBand + 16 * band, with(with(seen, scenes), {{Own, Read, true}, {Work, ReadWrite}})});
     out.push_back({"across", across, Module::Rays, kNear, with(with(seen, has), {{Tiles, Read, true}, {Work, ReadWrite}, {Edge, Read}})});
     out.push_back({"down", down, Module::Rays, kEdge, with(with(seen, has), {{Tiles, Read, true}, {Work, ReadWrite}, {Edge, Read}})});
   };
@@ -294,7 +298,7 @@ Sizes sizes(const SizeContext& c) {
     if (form != Form::Key && (!view.source->around || (form == Form::Frame && view.source->around->keys.size() < n.inputs[Keys].size())))
       throw std::invalid_argument("sky: the frame's light from all round is not the node's");
     s.slots = {frame_bytes(n, view), kTilesHead + 3 * 4 * tiles, kOwnHead + 8 * own, 4 * 16 * (pixels + rest) + 4096,
-               4 * A((c.width + 3) / 4) * ((c.height + 3) / 4), kOwnHead, sizeof(From)};
+               4 * A((c.width + 3) / 4) * ((c.height + 3) / 4), kReportBytes, sizeof(From)};
     s.slots.resize(c.fragment.slots.size());
   } catch (const std::exception& e) {
     s.error = e.what();
@@ -339,7 +343,7 @@ void record(RecordContext& c) {
     return;
   }
   if (s.kind == gpu::PassKind::Copy) {
-    c.list.copy(c.pass, 0, 0, kOwnHead);
+    c.list.copy(c.pass, 0, 0, kReportBytes);
     return;
   }
   gpu::PassEncoder* e = c.open();
@@ -406,6 +410,7 @@ void record(RecordContext& c) {
     if (n.inputs[Scenes].size() > 1)
       p.rays.moving = handle(SlotRef::input(Scenes, first(Scenes, 1))), p.rays.still = handle(SlotRef::input(Scenes, first(Scenes, 2)));
     if (form == Form::Frame) p.rays.still = a(Of::Knots);
+    if (s.over >= kOwnBand) p.rays.edge = (s.over - kOwnBand) / 16;
     if (key) p.rays.light = p.rays.a = p.rays.b = p.rays.rest = 0;
     bytes = sizeof(Push);
   }
@@ -430,8 +435,8 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
   Judgement j;
   std::array<U, 2> demand{}, given{};
   for (const auto& some : words) {
-    std::array<U, kOwnHead / 4> w{};
-    std::memcpy(w.data(), some.data(), kOwnHead);
+    std::array<U, kReportBytes / 4> w{};
+    std::memcpy(w.data(), some.data(), kReportBytes);
     demand[0] = std::max(demand[0], w[kOwnCount]), demand[1] = std::max(demand[1], w[kOwnRest]);
     given = {w[6], w[7]};
   }
