@@ -3858,7 +3858,7 @@ TEST(TraceLoop, AShotsFirstFrameGoesAheadOfItsWindow) {
     return out;
   };
   for (const bool light : {false, true}) {
-    const Ran without = run(Told::Never, light, 0);
+    const Ran without = run(Told::Never, light, 0, Mutation::BeginsPastEnough);
     EXPECT_GT(without.redrawn.size(), 2u) << "nothing here to spare a film";
     for (const auto& [told, frames] : {std::pair{Told::First, 0u}, {Told::Later, 0u}, {Told::First, 3u}}) {
       SCOPED_TRACE((light ? "light frames before, " : "") + std::to_string(int(told)) + ", room for " + std::to_string(frames));
