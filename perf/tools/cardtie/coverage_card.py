@@ -55,7 +55,7 @@ small = card(0.92, 0.23, 12, "small", (0.9, 0.9, -0.25))
 camera = Camera(key="camera")
 camera.translation = EYE
 camera.rotation = facing(np.subtract(EYE, LOOK))
-sun = Lamp(direction=(-0.3, -0.5, 0.8), illuminance=6, color=WHITE, key="sun")
+sun = Lamp(direction=(-0.3, -0.5, 0.8), illuminance=6, color=WHITE, casts_shadows=False, key="sun")
 scene.add(big, small, Mobject(camera), sun)
 scene.timeline = Sequential(
     Parallel(Rotate(big, angle=4 * PI / 180, axis=AXIS, about_point=(0.0, 0.0, 0.6), run_time=1.0, key="slow_big"),

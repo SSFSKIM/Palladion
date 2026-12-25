@@ -56,7 +56,7 @@ badge = P.VGroup(P.RoundedRectangle(width=3.8, height=0.9, corner_radius=0.2, co
 
 camera = Camera(key="camera")
 camera.translation, camera.rotation = (5.0, -6.5, 2.2), facing((5.0, -6.5, 1.8))
-sun = P.Lamp(direction=(0.5, -0.6, 0.7), illuminance=5, color=P.WHITE, key="sun")
+sun = P.Lamp(direction=(0.5, -0.6, 0.7), illuminance=5, color=P.WHITE, casts_shadows=False, key="sun")
 sky = Light(kind="environment", key="sky")
 sky.color, sky.illuminance = (0.6, 0.68, 0.85), 0.4
 

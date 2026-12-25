@@ -33,7 +33,7 @@ scene = Scene(fps=60, background="#f3b79a")
 view = Orbit(eye=(10.6, -13.6, 8.6), look=(0.46, -0.02, 0.22), fov_degrees=34.5, azimuth=0.022 * t)
 
 # ---------------------------------------------------------------- the one lamp: what the island and the table send back follows from it
-sun = Lamp(direction=(-0.80, 0.22, 0.52), illuminance=7.8, color="#ffe2bc", casts_shadows=True, key="sun")  # low and warm, with long shadows
+sun = Lamp(direction=(-0.80, 0.22, 0.52), illuminance=7.8, color="#ffe2bc", key="sun")  # low and warm, with long shadows
 eye = view.camera()
 eye.exposure = -0.643
 

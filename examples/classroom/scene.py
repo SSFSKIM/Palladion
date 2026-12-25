@@ -29,7 +29,7 @@ LENGTH = 10.0
 scene = Scene(fps=60, background=(0.64, 0.78, 1.0))
 
 # ---------------------------------------------------------------- the one lamp: what the room sends back follows from it and the walls
-sun = Lamp(direction=(-0.8127, -0.3894, 0.4334), illuminance=30, color="#ffe5c4", casts_shadows=True, key="sun")  # low, through the windows
+sun = Lamp(direction=(-0.8127, -0.3894, 0.4334), illuminance=30, color="#ffe5c4", key="sun")  # low, through the windows
 
 # ---------------------------------------------------------------- the room, a mesh for each material
 METAL = {"ChairStainless", "ChairFrame", "WindowFrame"}

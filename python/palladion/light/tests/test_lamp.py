@@ -256,7 +256,7 @@ def test_what_a_lamp_says_is_read_back() -> None:
     assert lamp.strength.base == 1 and lamp.power is None and lamp.illuminance is None and lamp.casts_shadows is False
     s.play(lamp.animate.shift((0, 0, 2)).set(strength=3))
     close(lamp.get_center(), (-3, -4, 7))
-    assert P.Lamp(direction=(1, 0, 0), casts_shadows=None).casts_shadows is None
+    assert P.Lamp(direction=(1, 0, 0)).casts_shadows is True and P.Lamp((0, 0)).casts_shadows is None
 
 
 def test_what_holds_for_the_whole_film_is_not_animated() -> None:
@@ -272,11 +272,14 @@ def test_what_holds_for_the_whole_film_is_not_animated() -> None:
         sun.animate.set(illuminance=5)
 
 
-def test_whether_it_casts_shadows_is_left_to_the_engine(film, monkeypatch) -> None:
-    lamps = lambda: [P.Lamp(direction=(0, 0, 1), casts_shadows=c) for c in (None, True, False)]  # noqa: E731
-    assert [x.casts for x in film(scene_of(P.Box(), *lamps())).lights()] == [lighting.DEFAULT_SHADOWS, True, False]
-    monkeypatch.setattr(lighting, "DEFAULT_SHADOWS", not lighting.DEFAULT_SHADOWS)
-    assert film(scene_of(P.Box(), *lamps())).lights()[0].casts is lighting.DEFAULT_SHADOWS
+def test_it_casts_shadows_unless_it_says_not_to(film) -> None:
+    for where in (dict(direction=(0, 0, 1)), dict(at=(0, 0, 5), size=(1, 1), aim=(0, 0, 0))):
+        lamps = [P.Lamp(**where, casts_shadows=c) for c in (None, True, False)]
+        later = P.Lamp(**where)
+        later.casts_shadows = False
+        assert [x.casts for x in film(scene_of(P.Box(), *lamps, later, later.copy())).lights()] == [True, True, False, False, False]
+        with pytest.raises(ValueError, match="True or False"):
+            P.Lamp(**where, casts_shadows="soft")
 
 
 def test_its_colour_is_a_colour_like_any(film) -> None:

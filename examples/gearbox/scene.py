@@ -50,7 +50,7 @@ LAMPS = {"key": ((-4.8, -3.0, 4.8), (3.2, 3.2), 1050, "#fff3e5"),  # warm, high 
 def panel(name):
     """One of LAMPS."""
     at, size, power, colour = LAMPS[name]
-    return Lamp(at, size=size, power=power, color=colour, aim=(0, 0, -0.2 if name == "strip" else 0), casts_shadows=True, key=name)
+    return Lamp(at, size=size, power=power, color=colour, aim=(0, 0, -0.2 if name == "strip" else 0), key=name)
 
 
 lamps = [panel(name) for name in LAMPS]

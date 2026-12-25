@@ -221,7 +221,7 @@ class ManimCamera3D:
 
 def lights():
     """Manim's light source (9 DOWN + 7 LEFT + 10 OUT) as a sun, and an environment."""
-    sun = Lamp(direction=(-7, -9, 10), illuminance=1.5, color=WHITE, key="sun")
+    sun = Lamp(direction=(-7, -9, 10), illuminance=1.5, color=WHITE, casts_shadows=False, key="sun")
     sky = Light(kind="environment", key="sky")
     sky.illuminance = 1.0
     return sun, Mobject(sky)

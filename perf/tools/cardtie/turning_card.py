@@ -53,7 +53,7 @@ card.shift((0.0, 0.0, 0.6))
 camera = Camera(key="camera")
 camera.translation = EYE
 camera.rotation = facing(np.subtract(EYE, LOOK))
-sun = Lamp(direction=(-0.35, -0.55, 0.76), illuminance=6, color=WHITE, key="sun")
+sun = Lamp(direction=(-0.35, -0.55, 0.76), illuminance=6, color=WHITE, casts_shadows=False, key="sun")
 
 scene.add(card, Mobject(camera), sun)
 scene.timeline = Sequential(Rotate(card, angle=4 * PI / 180, axis=AXIS, about_point=(0.0, 0.0, 0.6), run_time=4.0, key="turn"),

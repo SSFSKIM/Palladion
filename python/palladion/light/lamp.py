@@ -96,9 +96,12 @@ class Lamp(Dot):
     lights less, and a panel that grows lights about the same, more softly. `power=` in lumens (a panel) or `illuminance=` in
     lux says it in units.
 
+    What it lights casts shadows, the softer the larger the lamp is; `casts_shadows=False` leaves them out, for the whole film. A
+    little light from all round, which `P.Scene(fill_light=0)` takes away, keeps them from being black.
+
     It is moved, coloured, faded, grouped and copied as a dot is, and its light goes with it. Every number is its own:
     `lamp.strength = 2`, `lamp.set(size=(3, 1))`, `lamp.animate.set(strength=.5)`, `lamp.set(strength=1 + .1 * X.sin(9 * P.time()))`;
-    `lamp.strength` itself is a tracker. `casts_shadows` holds for the whole film."""
+    `lamp.strength` itself is a tracker."""
 
     def __init__(self, at=None, *, direction=None, size=None, aim=None, color=None, strength=None, power=None, illuminance=None,
                  front=None, reach=None, angular_size=None, casts_shadows=None, key: str | None = None, **later):
@@ -131,9 +134,11 @@ class Lamp(Dot):
             self.always.move_to(at)
         elif kind == "panel":
             self.shift(as_point(at, "a lamp's place"))
-        self._angular_size, self._casts_shadows = angular_size, casts_shadows
+        self._angular_size = self._casts_shadows = None
         if angular_size is not None:
             self._constant("angular_size", angular_size)
+        if kind != "near":
+            self._constant("casts_shadows", casts_shadows)
         self._unit = next((u for u in _UNITS if u in said), "strength")
         self._much = ValueTracker(_number(f"a lamp's {self._unit}", said.get(self._unit, 1.0)))
         self._stands_at, self._shines_at = _Things(*([at] if follows else [])), _Things()
@@ -178,7 +183,7 @@ class Lamp(Dot):
     aim = _word("aim", "The point a panel shines at, or None where nobody said one. Set to a point, a value, or an object, which it "
                        "follows.")
     angular_size = _word("angular_size", "How wide a lamp far away looks, in radians, over the whole film.")
-    casts_shadows = _word("casts_shadows", "Whether what it lights casts shadows, over the whole film; None: as the engine does by itself.")
+    casts_shadows = _word("casts_shadows", "Whether what it lights casts shadows, over the whole film: yes unless it says not to.")
 
     def _read_word(self, name: str):
         if name in ("angular_size", "casts_shadows"):
@@ -264,8 +269,12 @@ class Lamp(Dot):
             value = fold(value)
             if is_expr(value) or isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= math.pi:
                 raise ValueError(f"angular_size={value!r}: how wide the lamp looks, a number in radians, `2 * P.DEGREES`")
+        if name == "casts_shadows":
+            value = True if value is None else value
+            if not isinstance(value, (bool, np.bool_)):
+                raise ValueError(f"casts_shadows={value!r}: whether what the lamp lights casts shadows, True or False")
         _guard_edit(self)
-        self.__dict__["_" + name] = value if value is None or name == "angular_size" else bool(value)
+        self.__dict__["_" + name] = value
 
     def set(self, **words) -> Lamp:
         self._check_units(words)
