@@ -18,7 +18,8 @@ constexpr double kPast = 20;        // a unit past the area
 constexpr double kTouch = 40;       // a square unit of another's words, and as much again for any touch
 constexpr double kCross = 3;        // a leader over another
 constexpr double kThrough = 4;      // a leader through another's words
-constexpr double kMark = 2;         // words over another's place
+constexpr double kMark = 2;         // words over another's place, or a leader as good as through it
+constexpr double kByMark = .16;     // that near
 constexpr double kSmall = 3;        // Stand::On: words past their circle, by their half diagonal over its radius
 
 struct Seat {
@@ -50,6 +51,10 @@ double touch(const Area& a, const Area& b, double gap) {
 }
 bool in(const Area& a, const Vec2& p, double more) {
   return p[0] > a.left - more && p[0] < a.right + more && p[1] > a.low - more && p[1] < a.high + more;
+}
+double from_line(const Vec2& x, const Vec2& p, const Vec2& q) {
+  const double u = q[0] - p[0], v = q[1] - p[1], k = std::clamp(((x[0] - p[0]) * u + (x[1] - p[1]) * v) / std::max(u * u + v * v, 1e-12), 0., 1.);
+  return std::hypot(p[0] + k * u - x[0], p[1] + k * v - x[1]);
 }
 bool through(const Vec2& p, const Vec2& q, const Area& a) {
   return in(a, p, 0) || in(a, q, 0) || cross(p, q, {a.left, a.low}, {a.right, a.high}) || cross(p, q, {a.left, a.high}, {a.right, a.low});
@@ -159,7 +164,7 @@ void beside(const Take& take, Pieces& out) {
               if (q.leads && through(q.from, q.turn, box)) c += kThrough;
             }
             for (std::size_t o = 0; o < n; ++o)
-              if (o != w && shot.words[o].places.size() && in(box, at[o][t], .06))
+              if (o != w && shot.words[o].places.size() && (in(box, at[o][t], .06) || (!on && from_line(at[o][t], p, turn) < kByMark && std::hypot(at[o][t][0] - p[0], at[o][t][1] - p[1]) > kByMark)))
                 for (const auto& [a, b] : take.on[o])
                   if (t >= a && t < b) c += kMark;
             costs.push_back(c * dt);

@@ -188,6 +188,31 @@ TEST(Names, APartHasAPointThatTheEyeMeets) {
   EXPECT_LT(std::fabs(y), .6);
 }
 
+TEST(Names, ThinSkinOverAPartHidesIt) {
+  Turning s(60, {{0, 0, 2}}, 0);
+  s.box(0, 2.03);  // far less than a fiftieth of the cube's size away
+  s.entry().names[0]->places[0]->point.reset();
+  const auto b = build(s);
+  ASSERT_TRUE(b && b->container);
+  const auto e = evaluator(*b);
+  for (const int f : {0, 30, 59}) EXPECT_EQ(value(e->evaluate(e->grid().frame_start(f)), s.names[0].seen)[0], 0) << f;
+}
+
+TEST(Names, ALeaderEndsOnTheMiddleOfAPartThatIsSeenThere) {
+  Turning s(300, {{0, 0, 2}});
+  s.box(s.cube, 1);  // in it, and before its middle: hidden by the cube's own side
+  s.entry().names[0]->places[0]->point.reset();
+  const auto b = build(s);
+  ASSERT_TRUE(b && b->container);
+  const auto e = evaluator(*b);
+  for (const int f : {0, 40, 150, 299}) {
+    const EvaluatedScene scene = e->evaluate(e->grid().frame_start(f));
+    EXPECT_EQ(value(scene, s.names[0].seen)[0], 1) << f;
+    EXPECT_NEAR(value(scene, s.names[0].end)[0], 0, 1e-6) << f;
+    EXPECT_NEAR(value(scene, s.names[0].end)[1], 0, 1e-6) << f;
+  }
+}
+
 TEST(Names, APlaceByFormula) {
   Turning s(120, {{0, 0, 2}}, 0);
   const std::uint32_t at = s.tracker(), there = s.tracker();

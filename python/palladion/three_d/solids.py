@@ -121,7 +121,7 @@ class Solid(_Closed):
         if is_live(*place, *turn, *size):
             _refuse(f"{type(self).__name__}.point_at(...): its size, place or direction follows a value, so it was made nowhere in "
                     "particular: give the point as one of the world that follows the value too")
-        x, y, z, w = map(float, turn)
+        x, y, z, w = np.array(turn, float) / np.linalg.norm(np.array(turn, float))
         back = np.array([[1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w)],
                          [2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w)],
                          [2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y)]])

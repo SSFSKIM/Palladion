@@ -26,6 +26,8 @@ class Solid {
   /// Whether the segment meets a triangle, of either side, strictly between its ends. Where `counts` is given, only a
   /// meeting it accepts is one (it is told the point): what a cutter took away meets nothing.
   bool meets(const Vec3& from, const Vec3& to, const std::function<bool(const Vec3&)>* counts = nullptr) const;
+  /// The share of the segment at which it first meets one, 1 where it meets none.
+  double first(const Vec3& from, const Vec3& to, const std::function<bool(const Vec3&)>* counts = nullptr) const;
 
   double area() const { return area_; }
 
@@ -35,6 +37,7 @@ class Solid {
   std::vector<Vec3> farthest() const;
 
  private:
+  double met(const Vec3& from, const Vec3& to, const std::function<bool(const Vec3&)>* counts, bool nearest) const;
   struct Box {
     std::array<float, 3> low, high;
     std::uint32_t first;  // of a leaf its first triangle, else the second of its two boxes (the first comes next)

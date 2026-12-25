@@ -25,12 +25,12 @@ from palladion.layout.areas import Area
 from palladion.mobject import VGroup, VMobject, in_frame
 from palladion.mobject.baseline import MIDDLE
 from palladion.mobject.effects import Shadow
-from palladion.mobject.frame import add
+from palladion.mobject.frame import add, mul
 from palladion.mobject.handle import Mobject, family_nodes, is_view
-from palladion.mobject.membership import owner_of, to_scene
+from palladion.mobject.membership import owner_of
 from palladion.mobject.owner import Owner
 from palladion.mobject.plain_reads import placing
-from palladion.mobject.values import Vector, as_point, fold, is_expr, point
+from palladion.mobject.values import Vector, as_point, fold, is_expr
 from palladion.tex.matrix import KeyedGroup
 from palladion.theme.colors import ManimColor
 from palladion.theme.default import current_theme
@@ -67,18 +67,12 @@ def point_at(thing, at) -> Spot:
     p = [fold(v) for v in as_point(at, "a point of a thing")]
     if any(map(is_expr, p)):
         _refuse(f"{type(thing).__name__}.point_at(...): a point of the thing itself, which stays on it: three numbers")
-    own = thing._made_at(p)
-    view = thing if is_view(thing) else thing.live
-    (a, off), = to_scene(view, _through(view, np.array([own])))
-    made = Spot([a[0][k] if off[k] is None else add(a[0][k], off[k]) for k in range(3)])
-    made._on = vars(thing).get("_real", thing), tuple(own)
+    thing = vars(thing).get("_real", thing)
+    own, node = tuple(map(float, thing._made_at(p))), thing.node
+    made = Spot([functools.reduce(add, [mul(node.read_world(4 * c + r), own[c]) for c in range(3) if own[c]] + [node.read_world(12 + r)])
+                 for r in range(3)])
+    made._on = thing, own
     return made
-
-
-def _through(view, points: np.ndarray) -> list:
-    from palladion.mobject.frame import map_live
-
-    return map_live(view.node, points)
 
 
 def _is_point(of) -> bool:
@@ -348,6 +342,8 @@ class _Plan:
         """Gives the build the names of which the scene reaches something: `held`, the words by name's index."""
         rows = [r for r in self.rows if r._index in held]
         core = compiler.core
+        if core.timeline is None and not core._intervals:  # a still scene: what the build plans is a clip, which has a time
+            core.timeline = core.beat(0, label="names", site=self.site)
         for r in rows:
             own = [*r._written(), *(n for p in r._places for n in p.given)]
             core.enroll(*own)

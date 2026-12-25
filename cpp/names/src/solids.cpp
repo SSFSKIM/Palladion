@@ -126,7 +126,16 @@ Solid::Solid(std::span<const float> positions, std::span<const std::uint32_t> tr
 }
 
 bool Solid::meets(const Vec3& from, const Vec3& to, const std::function<bool(const Vec3&)>* counts) const {
-  if (boxes_.empty()) return false;
+  return met(from, to, counts, false) < 1;
+}
+
+double Solid::first(const Vec3& from, const Vec3& to, const std::function<bool(const Vec3&)>* counts) const {
+  return met(from, to, counts, true);
+}
+
+double Solid::met(const Vec3& from, const Vec3& to, const std::function<bool(const Vec3&)>* counts, bool nearest) const {
+  double found = 1;
+  if (boxes_.empty()) return found;
   const Vec3 way{to[0] - from[0], to[1] - from[1], to[2] - from[2]};
   Vec3 over;
   for (int c = 0; c < 3; ++c) over[c] = 1 / (way[c] != 0 ? way[c] : 1e-300);
@@ -140,7 +149,7 @@ bool Solid::meets(const Vec3& from, const Vec3& to, const std::function<bool(con
     if (!more.empty()) at = more.back(), more.pop_back();
     else at = stack[--held];
     const Box& b = boxes_[at];
-    double enter = 0, leave = 1;
+    double enter = 0, leave = found;
     for (int c = 0; c < 3; ++c) {
       const double p = (b.low[c] - from[c]) * over[c], q = (b.high[c] - from[c]) * over[c];
       enter = std::max(enter, std::min(p, q)), leave = std::min(leave, std::max(p, q));
@@ -163,11 +172,13 @@ bool Solid::meets(const Vec3& from, const Vec3& to, const std::function<bool(con
       const double e = dot(way, q) / det;
       if (!(e >= 0 && a + e <= 1)) continue;
       const double k = dot(v, q) / det;
-      if (!(k > 0 && k < 1)) continue;
-      if (!counts || (*counts)({from[0] + k * way[0], from[1] + k * way[1], from[2] + k * way[2]})) return true;
+      if (!(k > 0 && k < found)) continue;
+      if (counts && !(*counts)({from[0] + k * way[0], from[1] + k * way[1], from[2] + k * way[2]})) continue;
+      if (!nearest) return k;
+      found = k;
     }
   }
-  return false;
+  return found;
 }
 
 std::vector<Vec3> Solid::strewn(std::size_t count) const {

@@ -53,8 +53,10 @@ TEST(Solid, TheTreeAnswersAsAllItsTriangles) {
   for (int n = 0; n < 2000; ++n) {
     const Vec3 a{number(-3, 3), number(-3, 3), number(-3, 3)}, b{number(-3, 3), number(-3, 3), number(-3, 3)};
     bool any = false;
-    for (const Solid& s : each) any = any || s.meets(a, b);
+    double first = 1;
+    for (const Solid& s : each) any = any || s.meets(a, b), first = std::min(first, s.first(a, b));
     EXPECT_EQ(all.meets(a, b), any);
+    EXPECT_EQ(all.first(a, b), first);
     met += any;
   }
   EXPECT_GT(met, 200);
