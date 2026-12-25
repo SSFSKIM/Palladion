@@ -1186,3 +1186,6 @@ def test_random_films_with_distances(seed, film):
     for f, (far, all_of) in enumerate(want):
         assert [k for k, _ in got.at(f)] == [k for k in all_of if k not in far], f"{f} {script}"
         assert got.away(f) == far, f"{f} {script}"
+    f = rng.randrange(frame + 2)
+    alone, (far, all_of) = film(s, at=Fraction(f, 10)), want[f]
+    assert ([k for k, _ in alone.at(f)], alone.away(f)) == ([k for k in all_of if k not in far], far), f"{f} alone {script}"
