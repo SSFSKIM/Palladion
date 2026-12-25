@@ -146,6 +146,8 @@ act.strip(4, 7, .125, path="strip.png")                              # and what 
 
 **The same act by two figures.** Rain has some 40 face controls of an artist's rig and hands that follow a control; Seed-san (a free VRM figure of VirtualCast, 43 whole shapes for the face, plain bones) has none. `figures/vrm.py` reads the file in 4 s, bends its arms and legs by our own two-bone solve, and drafts the card from the names that VRM, ARKit, VRoid and this maker use, and from where its shapes move the face. The drafted body, hands and places were used as they are; its part for the face was gone over once by looking at a sheet of every shape. Both play `waiting.py` unchanged. What did not carry over is a body bent far by angles over a bench: with other proportions the same angles end elsewhere, so such a pose is written for its figure.
 
+**A desk lamp** (`tools/figures/lamp.py`: a plain glTF of eight bones, and a card of twenty lines) is a figure like the others: `hips` is its foot, `chest` and `neck` its two arms, `head` its shade, which does all of the looking since its eyes reach nowhere. It finds a marble, leans down to it, jumps back as it rolls off and looks after it, by the words that Rain has; its cable swings by `[hangs]`, and the light in it is a lamp added to `lamp["bulb"]`. No step, word or line of the engine was added for it. What it showed: a figure without a face shouldn't offer expressions (`words()` leaves them out), and what glows in a file is taken as glowing and throws no shadow, or the bulb would shut in its own light.
+
 **What an author sees** is half of what this makes: learning forty controls by trial was the study's dearest hour. `sheet()`: each word the figure knows as one picture. `strip(start, stop, every)`: consecutive moments with the names and values of what moves under each. Only a run of frames shows timing, and a number alone read as fright. Made with plain light by the processor, without a card, a daemon or the scene. Measured on a machine that others kept busy: 53 pictures of Rain's face in 21 s, ten of a whole Seed-san in 2 s, one of Rain in 5 to 9 s. The goal of two seconds for the first is step 3's, where the rig is native.
 
 ## The first slice, and how it is judged
@@ -181,7 +183,7 @@ The numpy evaluator stays as the oracle, as the full path stays beside the frame
 
 ## What shows the reach next
 
-Rain's eight seconds are the first proof, not the measure. What she can't show: bodies and faces far from hers (a heavy old man, a child, an animal, a thing with a face), feelings that no still shows, and two figures who answer each other. A figure that is no person at all, a lamp or a bird, by a card alone closes the slice.
+Rain's eight seconds are the first proof, not the measure, and the lamp shows that nothing asks for a person. What neither shows: bodies and faces far from hers (a heavy old man, a child, an animal, a thing with a face), feelings that no still shows, and two figures who answer each other.
 
 ## Open
 
