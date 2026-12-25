@@ -36,6 +36,7 @@ even a pin to the child's own start.
 from __future__ import annotations
 
 import contextlib
+import sys
 from dataclasses import dataclass, replace
 from enum import Enum, auto
 from fractions import Fraction
@@ -169,6 +170,8 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
             light.settle(core)
             edge.settle(core)
             grain.settle(core)
+            if (water := sys.modules.get("palladion.water")) is not None:
+                water.settle(scene)
             from .view import emit
 
             emit(scene, compiler)
