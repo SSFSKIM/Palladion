@@ -5,7 +5,7 @@
 #include "arriving.slang"
 
 static const uint kNoLamp = 255u;
-static const uint kUsesTogether = 1u << 16, kUsesOpen = 1u << 17, kUsesAround = 1u << 18, kUsesRest = 1u << 19, kUsesHighlight = 1u << 20;
+static const uint kUsesTogether = 1u << 16, kUsesOpen = 1u << 17, kUsesAround = 1u << 18, kUsesRest = 1u << 19, kUsesHighlight = 1u << 20, kUsesShine = 1u << 21;
 
 float luminanceOf(float3 v) { return dot(v, kBright); }
 Lamp* lampsOf(Lit* lit) { return (Lamp*)(lit->camera + 1); }
@@ -18,6 +18,13 @@ float3 matteLight(Lamp lamp, float3 at, float3 normal) {
     Lobe lobe = (Lobe)0;
     lobe.matte = 1.0;
     return lampLight<kLitLamps>(s, lobe, lamp).diffusePart();
+}
+
+Scattering seenFrom(Look d, float3 at, float3 normal, Footprint turns) {
+    const float3 toEye = SHADED->step[0].camPos.w > 0.5 ? normalize(SHADED->step[0].camPos.xyz - at) : SHADED->step[0].camBack.xyz;
+    Scattering s = metalRough(d.base.rgb, d.params.x, d.emission.w, 0.0, at, normal, toEye);
+    s.width = widthInPixel(s.width, turns);
+    return s;
 }
 
 // All that arrives at surface `s` of pixel `p`, whose shader's point is `at`; `named`: the places of the lamps that its shader
@@ -52,11 +59,16 @@ Arriving arrivingAt(Lit* lit, int2 p, Surface s, MaterialPoint at, uint uses, ui
     o.together = Amount(sum.x * one, sum.yz * one);
     if ((uses & kUsesOpen) != 0u) o.open = openness(lit, p, s);
     if ((uses & kUsesAround) != 0u) o.around = aroundLight(lit, p, s, at.normal);
-    if ((uses & (kUsesRest | kUsesHighlight)) == 0u) return o;
+    if ((uses & (kUsesRest | kUsesHighlight | kUsesShine)) == 0u) return o;
     const Look d = lookOf(chunkOf(SHADED, s.triangle));
-    const float3 toEye = SHADED->step[0].camPos.w > 0.5 ? normalize(SHADED->step[0].camPos.xyz - at.position) : SHADED->step[0].camBack.xyz;
-    const Scattering own = metalRough(d.base.rgb, d.params.x, d.emission.w, 0.0, at.position, at.normal, toEye);
+    // As wide in the highlight as the pixel's own normals lie apart (widthInPixel): what is polished and bent holds still.
+    const Footprint turns = { at.positionX, at.positionY, at.normalX, at.normalY };
+    const Scattering own = seenFrom(d, at.position, at.normal, turns);
     if ((uses & kUsesRest) != 0u) o.rest = restLight(lit, p, s, mine, own);
     if ((uses & kUsesHighlight) != 0u) o.highlight = highlight(lit, p, s, own);
+    if ((uses & kUsesShine) != 0u && one > 0.0) {
+        const Scattering x = seenFrom(d, at.position + at.positionX, normalize(at.normal + at.normalX), turns), y = seenFrom(d, at.position + at.positionY, normalize(at.normal + at.normalY), turns);
+        o.shine = shine(lit, p, s, own, x, y) * one;
+    }
     return o;
 }

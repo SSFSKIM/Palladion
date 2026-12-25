@@ -703,6 +703,7 @@ TEST(Shaderc, APaintedSurfaceIsToldWhatArrives) {
   EXPECT_EQ(c.kernel, "painted_surface.v1");
   EXPECT_EQ(c.codes.size(), 2u);
   EXPECT_EQ(surface(painted("return asLight(light.together.value);", "0"))->compiled->reads, kTogether);
+  EXPECT_EQ(surface(painted("return shown(step(light.shine, 1.0, 0.1));", "0"))->compiled->reads, 1u << 21);
   const auto why = [](const std::string& text) { return said(surface(text)->compiled->messages); };
   EXPECT_EQ(why(painted("return shown(light.lamps[1].arrives.value);")), "look.slang:2: reads more of light.lamps than its `lamps`, which is 1: the others would be dark\n");
   EXPECT_EQ(why(painted("return shown(1.0);", "5")), "look.slang:2: has `lamps` of 5; a surface names 0 to 4, and the light of the others is in light.together and light.rest\n");

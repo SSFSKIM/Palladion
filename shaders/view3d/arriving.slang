@@ -180,18 +180,39 @@ float3 restLight(Lit* lit, int2 p, Surface f, uint named, Scattering s) {
     }
     return light;
 }
-// What the surface mirrors of all lamps.
-float3 highlight(Lit* lit, int2 p, Surface f, Scattering s) {
-    Lamp* lamps = (Lamp*)(lit->camera + 1);
+Lobe mirrorOf(Lit* lit, Scattering s) {
     Lobe lobe = lobeOf(s);
     if (lampsNeedShape(lit->kinds)) {
         const LobeTableAt table = { (uint4*)(aroundOf(lit) + ((lit->kinds & 1u << kLampSky) != 0u ? 1 : 0)) };
         shapeLobe(lobe, s, table);
     }
+    return lobe;
+}
+// What the surface mirrors of all lamps.
+float3 highlight(Lit* lit, int2 p, Surface f, Scattering s) {
+    Lamp* lamps = (Lamp*)(lit->camera + 1);
+    const Lobe lobe = mirrorOf(lit, s);
     float3 light = 0.0;
     for (uint k = 0u; k < lit->lamps; ++k) {
         const LampLight one = lampLight<kLitLamps>(s, lobe, lamps[k]);
         if (one.cosine > 0.0) light += one.mirroredPart() * lampArrives(lit->shares, p, f, k);
+    }
+    return light;
+}
+// Its luminance and how that changes to the next pixel, `x` and `y` being the surface there; the shares fitted, as every
+// other number that a step is put over.
+float mirrored(Scattering s, Lobe lobe, Lamp lamp) {
+    const LampLight one = lampLight<kLitLamps>(s, lobe, lamp);
+    return one.cosine > 0.0 ? dot(one.mirroredPart(), float3(0.2126, 0.7152, 0.0722)) : 0.0;
+}
+Amount shine(Lit* lit, int2 p, Surface f, Scattering s, Scattering x, Scattering y) {
+    Lamp* lamps = (Lamp*)(lit->camera + 1);
+    const Lobe lobe = mirrorOf(lit, s), toX = mirrorOf(lit, x), toY = mirrorOf(lit, y);
+    Amount light = Amount(0.0);
+    for (uint k = 0u; k < lit->lamps; ++k) {
+        const float here = mirrored(s, lobe, lamps[k]);
+        const Amount one = Amount(here, float2(mirrored(x, toX, lamps[k]), mirrored(y, toY, lamps[k])) - here);
+        if (here > 0.0) light = light + one * lampShare(lit, p, f, k);
     }
     return light;
 }

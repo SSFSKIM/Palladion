@@ -77,6 +77,8 @@ struct Painter : IPaintedSurface {
         good = good && dark.arrives.value == 0.0 && dark.light.x == 0.0;
         good = good && near(light.rest.y, p.less / 3.14159265 * beside, 0.01 * white) && near(light.together.value, falls + beside * p.less / p.lux, 5e-3);
         good = good && near(light.open.value, 1.0, 1e-3) && light.highlight.x >= 0.0 && light.highlight.x < 1e4;
+        const float mirrors = dot(light.highlight, float3(0.2126, 0.7152, 0.0722)) / white;
+        good = good && mirrors > 0.0 && near(light.shine.value, mirrors, 1e-3 + 0.01 * mirrors);
         return good ? shown(p.ink) : shown(float3(1.0, 0.0, 1.0));
     }
 };
