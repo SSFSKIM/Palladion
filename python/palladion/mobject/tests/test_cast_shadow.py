@@ -8,12 +8,13 @@ import pytest
 import palladion as P
 from palladion import expr as X
 from palladion.core import SoftPicture
+from palladion.core.properties import linear_part
 from palladion.ir.schema_fb import ExprOp as Op
 from palladion.mobject import effects
 
 _OPS = {Op.Add: lambda a, b: a + b, Op.Sub: lambda a, b: a - b, Op.Mul: lambda a, b: a * b, Op.Div: lambda a, b: a / b,
         Op.Neg: lambda a: -a, Op.Abs: abs, Op.Max: max, Op.Min: min, Op.Sqrt: math.sqrt, Op.Cos: math.cos, Op.Sin: math.sin,
-        Op.Atan2: math.atan2}
+        Op.Atan2: math.atan2, Op.Select: lambda c, a, b: a if c else b, Op.Lt: lambda a, b: a < b, Op.Le: lambda a, b: a <= b}
 
 
 AT: dict = {}  # an object whose place is read, by its node
@@ -50,7 +51,7 @@ def world(n) -> np.ndarray:
     own = np.eye(4)
     if n is None or not hasattr(n, "translation"):
         return own
-    own[:3, :3] = turn(*base(n, "angle")) @ np.diag(base(n, "scale"))
+    own[:3, :3] = linear_part(base(n, "rotation"), *base(n, "angle"), base(n, "skew"), base(n, "scale"))
     own[:3, 3] = base(n, "translation")
     return world(n.parent) @ own
 
@@ -82,7 +83,10 @@ def test_on_the_ground_it_leans_from_where_he_stands(lean, length) -> None:
 @pytest.mark.parametrize("moved", [
     lambda *all: P.VGroup(*all).shift(3 * P.RIGHT + P.UP).scale(1.5).rotate(.4),
     lambda *all: P.Layer(*all).shift(3 * P.RIGHT + P.UP).scale(1.5).rotate(.4),
-    lambda wall, shadow, *rest: P.Layer(P.Layer(wall, shadow).scale(.5).rotate(-1), *rest).shift(P.LEFT)])
+    lambda wall, shadow, *rest: P.Layer(P.Layer(wall, shadow).scale(.5).rotate(-1), *rest).shift(P.LEFT),
+    lambda *all: P.Layer(*all).rotate(.4).stretch(1.8, 0),
+    lambda wall, shadow, *rest: P.Layer(P.Layer(wall, shadow).rotate(-1).stretch(.5, 0), *rest).flip(),
+    lambda wall, shadow, *rest: P.Layer(P.Layer(wall, shadow).apply_matrix([[1, .7], [0, 1]]).flip(P.RIGHT), *rest).rotate(2)])
 def test_a_scene_moved_as_one_keeps_its_shadow_where_it_falls(moved) -> None:
     man, lamp = P.Square(1, fill_opacity=1), P.Dot((2, 1, 0))
     AT[id(lamp.node)] = lamp

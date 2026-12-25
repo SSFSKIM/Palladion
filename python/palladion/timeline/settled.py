@@ -398,16 +398,15 @@ class Cut:
                 for prop in v.__dict__.get("_undrawn_paint", ()):
                     record, key = undrawn_field(v, prop)
                     yield h, prop, tuple(map(self._number, _components(record[key]))), True
-        changes = item.changes()
-        for form in {id(c.form): c.form for c in changes if c.form is not None}.values():
-            self._settle(form)
-
         def base(node, prop):
             h = self.handles.get(id(node))
             return (node if h is None else self.state.state(h).node).base(prop)
 
+        changes = item.changes()
+        for form in {id(c.form): c.form for c in changes if c.form is not None}.values():
+            self._settle(form)
         for change in changes:
-            if change.prop in TRANSFORM and id(self.handles.get(id(change.node))) not in self.state.redrawn and (change := left_to(
+            if change.prop in TRANSFORM and not change.silent and id(self.handles.get(id(change.node))) not in self.state.redrawn and (change := left_to(
                     change, (item,), base, outlines=self.state.outlines)) is None:
                 continue  # its outline is drawn from what goes along
             if change.node.casts is not None or change.node.parent is not None and change.node.parent.casts is not None:

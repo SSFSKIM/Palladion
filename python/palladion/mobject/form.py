@@ -17,7 +17,7 @@ from palladion import expr as X
 from palladion.core.properties import LINEAR, PLACING
 from palladion.timeline.animation import Change
 
-from .frame import _alike, _is, add, affine_vector, carried, even, leans, less, matmul3, mul, own_linear, solid
+from .frame import _alike, _is, add, affine_vector, carried, leans, less, matmul3, mul, own_linear, solid
 from .values import fold, is_expr
 
 _TOL = 1e-12
@@ -35,7 +35,9 @@ def _zero(v) -> bool:
 
 def stands(node) -> frozenset:
     """How `node` stands by its base (a baked call's node as the frame has it), a value that follows something being any."""
-    q, skew, size, (angle,) = (own_linear(node, prop) for prop in ("rotation", "skew", "scale", "angle"))
+    from .frame import even
+
+    q, (angle,), skew, size = (own_linear(node, prop) for prop in LINEAR)
     out = set()
     if not (_zero(q[0]) and _zero(q[1])):
         out |= {TURNED, TILTED}
@@ -107,7 +109,7 @@ class Form:
         """What the node held of `prop` as the animation starts, `cur` where that is given."""
         node = self.node
         if self.flat and prop == "rotation":
-            return tuple(fold(c) for c in node.current(prop))
+            return tuple(own_linear(node, prop))
         if cur is None and prop in self._held:
             return self._held[prop]
         n = getattr(type(node), prop).components

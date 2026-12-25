@@ -573,6 +573,7 @@ def _hold_points(a, b, h, name: str) -> None:
     they are no image of `a`'s that a node's transform holds."""
     import numpy as np
 
+    from palladion.paint.node import lie, lies
     from palladion.timeline.mapped import _numbers, _Some
 
     from .frame import add, affine_vector, carried, even, leans, linear_of, matmul3, matrix_quaternion, mul, multiplied, numbers
@@ -596,6 +597,7 @@ def _hold_points(a, b, h, name: str) -> None:
     L = linear_of(node)
     place = tuple(add(x, y) for x, y in zip(node.base("translation"), affine_vector(L, by, (0.0, 0.0, 0.0))))
     b._pts, node.verbs, node.points = P, was.verbs, was.points
+    lie(node, lies(was))
     if leans(was.base("skew")) or not (flat and spin == 0) and not even(node):
         node.translation = place
         node.rotation, node.angle, node.skew, node.scale = carried(
@@ -682,8 +684,10 @@ def _same(x, y) -> bool:
 
 
 def _same_place(x, y) -> bool:
-    from palladion.paint.node import InScene
+    from palladion.paint.node import InScene, OnShape
 
+    if isinstance(x, OnShape | None) and isinstance(y, OnShape | None):  # each went with its shape
+        return True
     if isinstance(x, InScene) and isinstance(y, InScene):
         return x.across is y.across and x.moved == y.moved
     return x == y

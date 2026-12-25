@@ -623,8 +623,8 @@ std::shared_ptr<const ClipGraph::Walk> ClipGraph::walk(Wants wants, const Leave&
   if (wants.empty()) return nullptr;
   // Keyed by the reads (a box read's steps are its whole subtree), the node, the
   // state and, where it changes the state, the reader.
-  const Clip* const rc = reader.of_clip() ? &clip(reader.track, reader.clip) : nullptr;
-  const bool by_reader = rc && leave.self && !leave.shows && !(rc->end > rc->start && rc->start == leave.at);
+  const Clip* const rc = leave.self && !leave.shows && reader.of_clip() ? &clip(reader.track, reader.clip) : nullptr;
+  const bool by_reader = rc && !(rc->end > rc->start && rc->start == leave.at);
   std::vector<std::int64_t> key(reads.begin(), reads.end());
   key.insert(key.end(), {-1, wants.warp_of});
   key.insert(key.end(), wants.steps.begin(), wants.steps.end());

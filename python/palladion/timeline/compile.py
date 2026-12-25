@@ -731,8 +731,7 @@ class Compiler(PresenceMixin):
         self._check_clocked()
         if self.only is None:
             self.stands.check()
-        tilters = self.stands.tilters()
-        spin.refuse_deep(self._declaring_handles() if tilters else (), tilters)
+        spin.refuse_deep(self._declaring_handles() if self.stands.writes else (), self.stands.tilters)
         self._hooks("_check")
         if "lens" in self.__dict__:
             # Presence needs authored operands. Resolve holds first, while

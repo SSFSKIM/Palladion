@@ -490,6 +490,8 @@ class Along:
         if id(node) not in self.touched:
             acts = np.zeros(3, dtype=bool)
             for prop, c in self.moves[id(node)][1].items():
+                if c.silent:
+                    continue
                 if prop not in ("translation", "scale"):
                     acts = _EVERY
                     break
@@ -559,9 +561,9 @@ def left_to(c, writers, base, held=lambda node, prop, at: None, outlines=None):
             continue
         if (along := vars(w).get("_along")) is None or along.moves is not moves:
             w._along = along = Along(moves, base, partial(held, at=w), outlines)
-        changes = moves[id(c.node)][1]
+        changes = {p for p, change in moves[id(c.node)][1].items() if not change.silent}
         said.append((w, along.left_alone(c.node, sizes="scale" in changes,
-                                         turns=bool(changes.keys() & {"angle", "rotation"}))))
+                                         turns=bool(changes & {"angle", "rotation"}))))
     if all(goes is None for _, goes in said):
         return c
     w, goes = next(x for x in said if x[1] is not None)
@@ -633,13 +635,13 @@ class Move:
         if let_go := self._let_go(c):
             return tuple(map(X.lift, fn(progress, *(node.read(prop, i, captured=True) if i in let_go else v
                                                     for i, v in enumerate(live))))), inputs
-        if c.keeps:  # it says what the property is to follow, whatever else of the move that moves
-            return out, inputs
         if c.form is not None and c.form.general and prop != "translation":  # its turn, its lean and its size say each other
             out = X.replace_leaves(out, lambda e: self._live_input(node, e, inputs))
+        if c.keeps:  # it says what the property is to follow, whatever else of the move that moves
+            return out, inputs
         already = self._already(node, prop)
         if already.any():
-            self._check_apart(c, out, already, [self._already(node, p)[i] for _, p, i in inputs])
+            self._check_apart(c, out, already, inputs)
         if prop == "translation" and not already.all():
             out = self._own_place(node, fn, progress, out, inputs)
         held = live
@@ -703,9 +705,11 @@ class Move:
             out |= _apart(*t.both(base, but=node))
         return out
 
-    def _check_apart(self, c, out, already, moved) -> None:
+    def _check_apart(self, c, out, already, inputs) -> None:
         """Refuses a map that takes a free coordinate from one that follows something: that one has
-        been moved already, and where it was is not held anywhere. `moved`: which of its inputs have."""
+        been moved already, and where it was is not held anywhere."""
+        moved = [self._already(n, prop)[i] for n, prop, i in inputs]
+
         def mixes(seed, p) -> bool:
             some = _Some(seed)
 
@@ -1280,10 +1284,15 @@ class _Before:
             owner = owner.parent
         within = {id(n): self.copies[id(n)] for n in family if id(n) in self.copies}
 
-        def carried(e):  # what the clip's own node moves: its items, and the box of a row it is in
-            if e.op == X.Op.Read and e.owner.captured and id(e.owner.node) in within:
-                r = e.owner
+        def carried(e):  # what the clip's own node moves: its items, the box of a row it is in, and what stands as it does
+            if e.op != X.Op.Read or not e.owner.captured:
+                return None
+            r = e.owner
+            if id(r.node) in within:
                 return X.read(replace(r, node=within[id(r.node)], frame=r.frame and within.get(id(r.frame), r.frame)))
+            if r.channel not in ("property", "world") and self._reached(r, None):
+                return X.read(replace(r, node=self._copy(r), frame=r.frame and self.copies[id(r.frame)]))
+            return None
 
         def before(v):
             exprs = v if isinstance(v, tuple) else (v,)

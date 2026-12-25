@@ -66,6 +66,7 @@ class _Record:
     _owner_views = _V._owner_views
     _shift_own = _V._shift_own
     _affine_own = _V._affine_own
+    _check_size_followed = _V._check_size_followed
     del _V
 
 

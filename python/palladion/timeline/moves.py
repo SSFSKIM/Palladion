@@ -97,7 +97,12 @@ class _Anywhere(_Moved):
         if key not in self.props:
             self.clocks = (id(node),)  # what other clips do to it isn't asked
             pair = super().prop(node, name)
-            self.props[key] = pair if name != "rotation" else tuple(q / np.linalg.norm(q) for q in pair)
+            if name == "rotation":
+                pair = tuple(q / np.linalg.norm(q) for q in pair)
+            elif name == "skew":  # in the plane: an edit that is written for one says nothing else of any other
+                deep = pair[0] * (0., 1., 1.)
+                pair = pair[0] - deep, pair[1] - deep
+            self.props[key] = pair
         return self.props[key]
 
     def leaf(self, node, prop, p, k=0):
@@ -640,8 +645,34 @@ def _since(start, found, now, e) -> np.ndarray | None:
     if same["rotation"] and same["skew"] and _upright(found, angle=False) and even and (all_even or not lean):
         return matmul3(_about_out(*_apart_from("angle", start, found, now)), size)
     if lean:
-        return matmul3(matmul3(matmul3(_turn(now), lean_matrix(now["skew"])), size), matmul3(_upright_again(found), _turn(found).T))
+        return _settled(matmul3(matmul3(matmul3(_turn(now), lean_matrix(now["skew"])), size),
+                                matmul3(_upright_again(found), _turn(found).T)), start)
     return matmul3(matmul3(_turn(now), size), _turn(found).T)
+
+
+def _settled(M, start) -> np.ndarray:
+    """`M`, in numbers where it is the same however the node stood at the start."""
+    where = {id(e): (p, i) for p in _LINEAR for i, e in enumerate(start[p]) if isinstance(e, X.Expr)}
+    if any(e.op in (X.Op.Param, X.Op.Read, X.Op.Time) and id(e) not in where
+           for v in M.reshape(-1) if isinstance(v, X.Expr) for e in X.leaves(v)):
+        return M
+
+    def stood(seed):
+        some = _Some(seed)
+        turn = some("turn")
+
+        def leaf(e):
+            prop, i = where[id(e)]
+            if prop == "rotation":  # any turn about OUT
+                return (0., 0., math.sin(turn), math.cos(turn))[i]
+            return some(e) if prop != "skew" or i == 0 else 0.
+
+        return _numbers(M.reshape(-1), leaf)
+
+    one, *others = map(stood, (1, 2, 3))
+    if any(_apart(one, other).any() for other in others):
+        return M
+    return np.where(abs(one) < 1e-14, 0., one).reshape(3, 3).astype(object)
 
 
 def _upright_again(pose) -> np.ndarray:
@@ -705,15 +736,20 @@ class Moves:
 
     def __init__(self):
         self.of = {}  # id(node) -> [_Written]
-        self.count = 0
+        self.nth = {}  # each edit's place in the order they were first written in
         self.instants = {}  # id(interval) -> those of the frame's instants it is one with: they move one node in no order
         self.trackers = []  # what `_Held` writes
         self.order = None  # which of two the script puts first, made when it is asked
 
     def record(self, compiler, c, interval, clip, fn, alone=None) -> None:
         """An edit `fn` of a place, a turn or a size: written as `clip`, or else (`alone` says how) by itself."""
-        self.count += 1
-        self.of.setdefault(id(c.node), []).append(_Written(compiler.current, c, interval, clip, fn, alone, self.count))
+        w = _Written(compiler.current, c, interval, clip, fn, alone, 0)
+        self.of.setdefault(id(c.node), []).append(w._replace(nth=self.nth.setdefault(w.edit(), len(self.nth))))
+
+    def in_order(self) -> None:
+        """Puts what was written of an edit later on, at length, with the rest of it."""
+        for written in self.of.values():
+            written.sort(key=lambda w: w.nth)
 
     def make_one(self, compiler) -> None:
         """Writes the moves of each node that overlap as one clip of each property."""
@@ -745,9 +781,10 @@ class Moves:
             self._check_alone(compiler, node, mine, in_turn, timed)
             if not timed:
                 continue  # nothing says when they play, and the engine judges them
-            for run in _runs(mine, in_turn):
+            runs = _runs(mine, in_turn)
+            for k, run in enumerate(runs):
                 if any(_meet(a, b) or id(a) in passing for i, a in enumerate(run) for b in run[:i] or [a]):
-                    self._write(compiler, node, run, held, spans, posed, passing)
+                    self._write(compiler, node, run, held, spans, posed, passing, [e for later in runs[k + 1:] for e in later])
         for inputs in held.values():
             inputs.write()
             self.trackers += [t for t, _ in inputs.reads[::2]]
@@ -814,7 +851,7 @@ class Moves:
             "follows a value: what the one does depends there on what the other has done, which nothing takes into account. "
             f"{compiler.put_in_order(x.item, e.item)}", *e.item.site[:2])
 
-    def _write(self, compiler, node, run, held, spans, posed, passing) -> None:
+    def _write(self, compiler, node, run, held, spans, posed, passing, after) -> None:
         first, last = min(e.first for e in run), max(e.last for e in run)
         seen = {}
 
@@ -894,11 +931,11 @@ class Moves:
             return [w.clip for w in self.of[id(node)] if w.change.prop == prop and w.alone is None and any(
                 w.interval is e.interval for e in run)]
 
-        def start(node, prop, run=run, read=lambda x: x):
+        def start(node, prop, run=(*run, *after), read=lambda x: x):
             mine = {*map(id, clips(node, prop, run))}
             base = _components(node.base(prop))
             if not any(isinstance(v, X.Expr) for v in base) and all(id(c) in mine for c in node.clips(prop)):
-                return tuple(map(float, base))  # nothing else moves it
+                return tuple(map(float, base))  # nothing else has moved it
             return tuple(read(node.read(prop, i, captured=True)) for i in range(len(base)))
 
         def place(e, n, capture=capture):
