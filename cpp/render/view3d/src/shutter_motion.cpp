@@ -8,6 +8,7 @@
 #include "palladion/graph/graph.h"
 #include "palladion/render/exprnodes/form.h"
 #include "palladion/render/view3d/copies.h"
+#include "palladion/render/view3d/lens.h"
 #include "palladion/render/view3d/surfaces.h"
 #include "palladion/shaders/pld_shutter_shaders.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
@@ -247,6 +248,7 @@ void upload(const CpuContext& c, const ShutterOptions& with, Member member) {
   std::memcpy(c.stream[Chunks].data(), chunks.data(), chunks.size() * sizeof(U));
   Params p = params_of(c.frame, c.width, c.height, steps, with);
   p.far = 0;  // the nearness kept is one over the distance
+  if (asked(*c.nodes.front(), member).behind && lens_shows(*data.view->source->view, data.view->height)) p.flags |= kLensOpen;
   if (asked(*c.nodes.front(), member).behind) p.flags &= ~kFollows;  // what is hidden in a tile may come out where the background would go along
   if (has_layer(*regions::FrameContext::from(c.frame).description->scene3)) p.flags |= kLayered;
   std::memcpy(c.stream[Values].data(), &p, sizeof p);

@@ -27,6 +27,7 @@
 #include "palladion/render/materials/materials.h"
 #include "palladion/render/sky/sky.h"
 #include "palladion/render/view3d/copies.h"
+#include "palladion/render/view3d/lens.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/raster_outputs.h"
 #include "palladion/render/view3d/shutter.h"
@@ -81,7 +82,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
                           parts.tile_layers ? view3d::Layers::TileMemory : view3d::Layers::Lists);
   if (parts.lit && cls == gpu::DeviceClass::VulkanCore) {
     view3d::register_surfaces_kind(r), view3d::register_surfaces(r);
-    view3d::register_lit_kind(r), view3d::register_lit(r);
+    view3d::register_lit_kind(r), view3d::register_lit(r), view3d::register_lens(r);
     if (parts.rays) rays::register_rays(r), shadows::register_shadows(r), view3d::register_key_surfaces(r), sky::register_sky(r);
   }
   if (parts.folds) {

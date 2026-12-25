@@ -30,6 +30,7 @@
 #include "palladion/render/sky/sky.h"
 #include "palladion/render/source/setup.h"
 #include "palladion/render/view3d/copies.h"
+#include "palladion/render/view3d/lens.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/view.h"
@@ -151,6 +152,19 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
   if (steps != two->overlay) {
     auto placed = std::make_shared<scene::FrameDescription>(*two);
     placed->overlay = std::move(steps);
+    scene::seal(*placed);
+    two = std::move(placed);
+  }
+  // Trial: PLD_LENS=radius,focus opens the lens of a camera that has none.
+  static const char* const lens = std::getenv("PLD_LENS");
+  if (lens && !still && two->view->steps.front().aperture == 0) {
+    auto seen = std::make_shared<scene::View>(*two->view);
+    float radius = 0, focus = 0;
+    if (std::sscanf(lens, "%f,%f", &radius, &focus) == 2)
+      for (scene::CameraStep& c : seen->steps) c.aperture = 2 * radius, c.focus = focus;
+    seen->hash = scene::view_hash(*seen);
+    auto placed = std::make_shared<scene::FrameDescription>(*two);
+    placed->view = std::move(seen);
     scene::seal(*placed);
     two = std::move(placed);
   }
@@ -384,11 +398,12 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   }
   // Of a shutter's own two views each knows a draw from the others, and only those that kernels shade a copy from another.
   const bool copies = roots.two_views && description->scene3 && std::ranges::any_of(description->scene3->runs, [](const auto& p) { return p.run->copied; });
+  roots.lens = two && registry_->kind(view3d::kLens) && scene::scene3_steps(*description) == 3 && view3d::lens_shows(*description->view, settings.output_height);
   static const bool given = std::getenv("PLD_GIVEN") != nullptr;  // trial: every frame's views by the nodes that light them
-  if (registry_->kind(view3d::kLit) && description->scene3 && (given || shadows::shadowed(*description) || view3d::needs_lit(*description->scene3) || copies)) {
+  if (registry_->kind(view3d::kLit) && description->scene3 && (given || roots.lens || shadows::shadowed(*description) || view3d::needs_lit(*description->scene3) || copies)) {
     roots.lit = true;
     static const bool behind = std::getenv("PLD_BEHIND") != nullptr;  // trial: with what lies behind the nearest surfaces
-    if (behind) roots.behind = 0.f;
+    if (behind || roots.lens) roots.behind = 0.f;
     if (shadows::casts(*description) && registry_->kind(shadows::kLampSharesKind)) {
       rays::Casters::Choice choice;
       choice.bytes = mesh_bytes;

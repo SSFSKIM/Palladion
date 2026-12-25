@@ -1,0 +1,42 @@
+// engine.lens: a frame seen through a lens that is open, and over the time its shutter is, from one view in the middle of the
+// shutter (shaders/view3d/lens.slang says how). Each pixel asks from several places, a point of the lens and a moment together,
+// so what is out of focus and what moves cost the same reads, and hide each other as they do behind a real lens.
+//
+//   inputs   the view's surfaces, engine.surfaces.wide's, and its light, engine.lit3d.wide's; then the same two of what lies
+//            behind its nearest surfaces, engine.surfaces.behind.wide's, or nothing: where the view hides what another point of
+//            the lens sees, the pixel's other places stand for it
+//   params   the background, as engine.composite's; the view's and the scene's hashes; the steps, which are three: the frame is described with
+//            the middle of its shutter (scene::with_middle)
+//   product  a stored view of the frame's size (graph::kStoredView), as engine.view3d's: the light is the mean over the lens and
+//            the shutter, and the look comes after it. So whatever reads a view reads this one, and an overlay lies over it as it
+//            does over any other.
+//
+// The frame's view has a margin round the picture, for what comes in and for what is blurred over the rim (ShutterData).
+#pragma once
+#include <array>
+#include <cstdint>
+#include <optional>
+
+#include "palladion/graph/registry.h"
+#include "palladion/scene/description.h"
+
+namespace palladion::render::view3d {
+
+inline constexpr char kLens[] = "engine.lens";
+
+/// The disc in px that a point spreads to: c = kr (1 / distance - focus), positive before what is in focus.
+struct Discs {
+  double kr = 0, focus = 0;
+};
+/// Of a frame's camera at one of its steps. None: its lens is closed, or it is not in perspective.
+std::optional<Discs> discs_of(const scene::CameraStep&, std::uint32_t height);
+/// Whether the lens of a frame's camera shows: somewhere, a disc of half a pixel or more.
+bool lens_shows(const scene::View&, std::uint32_t height);
+/// How far what is blurred reaches over the picture's rim, px: the disc of what is infinitely far away. What stands near the eye
+/// may reach farther.
+double lens_reach(const scene::View&, std::uint32_t height);
+
+/// The kind and its implementation, for Vulkan alone; after register_lit.
+void register_lens(graph::Registry&);
+
+}  // namespace palladion::render::view3d

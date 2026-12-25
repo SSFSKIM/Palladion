@@ -498,7 +498,10 @@ void csNeed(uint3 id : SV_DispatchThreadID) {
 #ifdef POSED
     // Past an edge in a tile where things pass each other shows what the view has behind its nearest surfaces, at any place of
     // the view that some moment may read.
-    if ((enough & (kOne | kHeld)) == 0u && forNeed.second != nullptr) {
+    if ((forNeed.p->flags & LENS_OPEN) != 0u && forNeed.second != nullptr) {
+        Opening open;
+        open.at(tile);  // to be: the tiles within the widest near disc of an edge where something nearer ends
+    } else if ((enough & (kOne | kHeld)) == 0u && forNeed.second != nullptr) {
         Opening open;
         for (uint layer = 0; layer < layers; ++layer) {
             const Things all = forNeed.lists[slotOf(forNeed.p, 0, layer, 1, tile)];

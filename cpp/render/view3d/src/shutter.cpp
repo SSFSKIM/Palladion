@@ -1,4 +1,5 @@
 #include "palladion/render/view3d/shutter.h"
+#include "palladion/render/view3d/lens.h"
 #include "palladion/render/view3d/copies.h"
 
 #include <algorithm>
@@ -1505,6 +1506,7 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide) : vie
   }
   for (const auto& c : v.list->copied)  // where they stand the GPU alone knows
     unknown |= changes(f.source->scene3->draw(c.draw)) || !still(motions[0][c.draw]) || !still(motions[1][c.draw]);
+  longest += lens_reach(*f.source->view, f.height);  // engine.lens
   // Two px more, for the reads between pixels.
   margin = std::min(most_margin(f.height), tiles(U(std::min(longest + 2, 65535.))) * kTile);
   if (unknown) margin = std::max(margin, usual_margin(f.height));

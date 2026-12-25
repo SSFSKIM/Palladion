@@ -20,5 +20,7 @@ static const uint LAYERED = 1u;  // the views have a transparent layer
 // The empty background, one colour wherever it is read, goes along with whatever else a tile has: where one view is all there
 // is, the tiles of a thing that moves in front of it need no search then.
 static const uint FOLLOWS = 2u;
+// The camera's lens is open (view3d/lens.h), and sees past an edge without anything moving.
+static const uint LENS_OPEN = 4u;
 // An overlay of one step (overlay_record.slang), or nulls.
 struct OverlayRef { uint4* pixels; uint4* tiles; };

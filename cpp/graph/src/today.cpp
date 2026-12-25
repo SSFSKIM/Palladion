@@ -370,7 +370,14 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       below.push_back(Input::of(under));
       lights.push_back(lit(under, first));
     }
-    comp = b.add("engine.shutter.lookup", {Value::f32s(view.background), Value::f32s(view.frame_size), look, Value::of(view.hash), Value::of(s3.hash), Value::u32(steps)},
+    if (steps == 3 && roots.lens) {
+      // One view of the mean over the lens and the shutter, whatever overlay lies over it when.
+      std::vector<std::vector<Input>> of{{Input::of(one)}, {lights[0]}, below, {}};
+      if (behind) of[3].push_back(lights[1]);
+      const NodeRef seen = b.add("engine.lens", {Value::f32s(view.background), Value::of(view.hash), Value::of(s3.hash), Value::u32(steps)}, std::move(of));
+      comp = b.add("engine.composite", {Value::f32s(view.background), Value::f32s(view.frame_size), look},
+                   {std::vector<Input>(overlay_in.size(), Input::of(seen)), std::move(overlay_in)});
+    } else comp = b.add("engine.shutter.lookup", {Value::f32s(view.background), Value::f32s(view.frame_size), look, Value::of(view.hash), Value::of(s3.hash), Value::u32(steps)},
                  {surfaces, std::move(moved), std::move(lights), std::move(below), std::move(overlay_in), std::move(glass)});
   } else if (pair) {
     comp = b.add("engine.shutter", {Value::f32s(view.background), Value::f32s(view.frame_size), look, Value::of(view.hash),

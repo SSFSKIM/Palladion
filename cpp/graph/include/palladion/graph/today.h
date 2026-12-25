@@ -78,6 +78,9 @@ struct TodayRoots {
   /// one is drawn and lit too, in the tiles where something may be seen past an edge (engine.surfaces.behind.wide). How much
   /// farther it lies at the least, in the raster's depth. Such a frame may hold still.
   std::optional<float> behind{};
+  /// With `wide`, of a frame that is described with the middle of its shutter and whose camera's lens is open: engine.lens draws it
+  /// (cpp/render/view3d/lens.h) in place of engine.shutter.lookup, and engine.composite lays the overlays over what it makes.
+  bool lens = false;
   /// Where `lit`: adds, for the view over `surfaces`, an engine.surfaces, the nodes that say how much of each lamp arrives
   /// there (cpp/render/shadows), in the order engine.lit3d reads them. The view is that of a step of the 3D section, and
   /// what arrives is of that step alone or, `whole`, the mean over all of them: where only lamps change, and for `wide`,
