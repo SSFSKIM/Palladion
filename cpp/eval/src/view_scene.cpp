@@ -445,7 +445,6 @@ std::optional<std::vector<std::uint8_t>> view_scene(const S::ScenePackage& pkg, 
   }
   if (room != kNone) {
     to.view_group = group;
-    if (to.finish != kNone) to.finish = kNone;
     for (auto& r : to.reads)  // of what the frame moves: where the Space has it, which is where the scene has it
       if (group != kNone && r->frame == kNone && r->node < t.count && r->node != room && t.space[r->node] == room &&
           (r->channel == S::ReadChannel::World || r->channel == S::ReadChannel::AnchorBox || r->channel == S::ReadChannel::PointsBox))
@@ -466,6 +465,8 @@ std::optional<std::vector<std::uint8_t>> view_scene(const S::ScenePackage& pkg, 
   to.effects.clear();
   for (std::uint32_t i = 0; i < t.count; ++i)  // a scene has one sky's picture: that which is seen
     if (S::LightT* l = to.nodes[i]->kind.AsLight(); l && !seen[i]) l->picture = nullptr, l->caps.clear(), l->unseen = false;
+  if (to.finish < to.nodes.size()) to.nodes[to.finish]->kind.Set(S::GroupT{});  // with its values, which something may read
+  to.finish = kNone;
 
   flatbuffers::FlatBufferBuilder fbb;
   fbb.ForceDefaults(true);

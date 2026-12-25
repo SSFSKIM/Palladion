@@ -3,7 +3,7 @@
 // frame is what the view shows, by definition.
 //
 // What changes: which camera sees it and through which frame, the frame's size, and what isn't seen, which is hidden. The
-// scene's effects are left out. Every node keeps its index and every read its value.
+// scene's effects and its finish are left out. Every node keeps its index and every read its value.
 #pragma once
 #include <array>
 #include <cstdint>
