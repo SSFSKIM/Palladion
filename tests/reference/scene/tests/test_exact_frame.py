@@ -585,6 +585,24 @@ def test_copies_by_the_rows_of_a_table(tmp_path):
     _, want, _ = draw(tmp_path, *sheets, sun(), camera(), size=(48, 48), options=("--tolerance", "0.5", "--unchecked"))
     assert np.count_nonzero(want.sum(2)) > 400 and np.abs(picture - want).max() < 6 / 255 and np.abs(picture - want).mean() < .2 / 255
 
+    # At one depth a surface that comes later lies over a copy, and a copy over one that comes before it. Copies that are pressed
+    # flat are refused by name.
+    def one_copy(flat=1):
+        single = Table(1)
+        single.constant("place", np.zeros((1, 3)), "place")
+        c = Copies(single, child(corners, (0.0, 1.0, 0.0), "tile"), place="place")
+        c.scale = (1, 1, flat)
+        return c
+
+    def tile(color, key):
+        return child(corners, color, key)
+
+    _, over, _ = draw(tmp_path, one_copy(), tile((1.0, 0.0, 0.0), "later"), sun(), camera(), size=(9, 9), options=("--unchecked",))
+    _, under, _ = draw(tmp_path, tile((1.0, 0.0, 0.0), "earlier"), one_copy(), sun(), camera(), size=(9, 9), options=("--unchecked",))
+    assert over[4, 4, 0] > .5 and over[4, 4, 1] == 0 and under[4, 4, 1] > .5 and under[4, 4, 0] == 0
+    run, _, _ = draw(tmp_path, one_copy(flat=0), sun(), camera(), size=(9, 9))
+    assert run.returncode == 3 and "copies that are pressed flat" in run.stderr
+
 
 @pytest.mark.skipif("PLD_PALLADIOND" not in os.environ, reason="a shader is built by the engine's own build (PLD_PALLADIOND names palladiond)")
 def test_a_surface_that_wears_a_shader(tmp_path):
@@ -608,7 +626,7 @@ import palladion as P
 from palladion.core import Light
 cloth = np.full((2, 2, 4), 255, np.uint8)
 cloth[0, 1, 0] = 128
-stripes = P.ShaderMaterial("stripes.slang", "Stripes", a=(1.0, 0.5, 0.25), b=(1.0, 1.0, 1.0), wide=0.5, cloth=cloth, way=P.ShaderSampler(smooth=False), turn=[[0, 1], [2, 3]], less=-4, held=7)
+stripes = P.ShaderMaterial("stripes.slang", "Stripes", a="#ff8040", b=(1.0, 1.0, 1.0), wide=0.5, cloth=cloth, way=P.ShaderSampler(smooth=False), turn=[[0, 1], [2, 3]], less=-4, held=7)
 sun = Light(kind="directional", angular_size=0.0, casts_shadows=True)
 sun.color, sun.illuminance = (1.0, 1.0, 1.0), 2
 scene = P.Scene(fps=60, background="#000000")
@@ -632,7 +650,7 @@ P.run(scene)
     run, picture, record = drawn()
     assert picture is not None, run.stderr
     lit, half = 2 / math.pi / 1.2, srgb_to_linear((0.5,) * 3)[0]
-    a, b = np.array([1.0, half, srgb_to_linear((0.25,) * 3)[0]]) * lit, np.full(3, half * srgb_to_linear((128 / 255,) * 3)[0] * lit)
+    a, b = np.array(srgb_to_linear((1.0, 128 / 255, 64 / 255))) * lit, np.full(3, half * srgb_to_linear((128 / 255,) * 3)[0] * lit)
     # Two metres high, so that a pixel is a stripe; the second bit of its number darkens it.
     want = [(b if k & 1 else a) * (0.25 if k & 2 else 1) for k in range(-4, 12)]
     assert np.allclose(picture[1], encoded(np.array(want)), atol=2e-3), picture[1]

@@ -506,7 +506,7 @@ void Stage::walk(const Ray& ray, double reach, F&& met) const {
     // Where several bodies have the face, that of the smallest shows, and of equal ones the later one's.
     const bool hidden = m.cutter >= 0 && std::any_of(left.begin(), left.end(), [&](const Meeting& o) {
       const double a = volumes_[m.body], b = volumes_[o.body];
-      return o.cutter == m.cutter && o.at == m.at && o.body != m.body && (b < a || (b == a && world_.bodies[o.body].node > world_.bodies[m.body].node));
+      return o.cutter == m.cutter && o.at == m.at && o.body != m.body && (b < a || (b == a && world_.bodies[o.body].order() > world_.bodies[m.body].order()));
     });
     if (!hidden) met(m, reach);
   }
@@ -980,10 +980,10 @@ void Stage::put_cards(const Ray& ray, double end, bool mirrored, std::vector<Met
     if (!(t >= 0 && t <= end)) continue;  // edge on, or no plane at all, it is not seen
     const Vec in = ray.from + ray.along * t - card.place.at, to_x = cross(card.place.y, n), to_y = cross(n, card.place.x);
     const double px = dot(to_x, in) / dot(n, n), py = dot(to_y, in) / dot(n, n);
-    if (px >= card.box[0] && py >= card.box[1] && px <= card.box[2] && py <= card.box[3]) met.push_back({t, card.node, c, true, {}, px, py, 0});
+    if (px >= card.box[0] && py >= card.box[1] && px <= card.box[2] && py <= card.box[3]) met.push_back({t, std::uint64_t(card.node) << 32, c, true, {}, px, py, 0});
   }
   std::stable_sort(met.begin(), met.end(), [](const Met& a, const Met& b) { return a.at < b.at; });
-  const auto above = [](const Met& a, const Met& b) { return a.node != b.node ? a.node > b.node : a.card && b.card && a.of > b.of; };
+  const auto above = [](const Met& a, const Met& b) { return a.order != b.order ? a.order > b.order : a.card && b.card && a.of > b.of; };
   for (std::size_t i = 1; i < met.size(); ++i)
     for (std::size_t j = i; j && met[j].at <= met[j - 1].at * (1 + kSame) && above(met[j], met[j - 1]); --j) std::swap(met[j], met[j - 1]);
 }
@@ -1023,7 +1023,7 @@ Stage::Eye Stage::ahead(const Spot& s, const Vec& way, std::vector<Met>& met) co
     const Body& body = world_.bodies[m.body];
     const double o = seen_opacity(body, m, -way, eye);
     if (!(o > 0)) return;
-    met.push_back({m.at, body.node, m.body, false, m, 0, 0, o});
+    met.push_back({m.at, body.order(), m.body, false, m, 0, 0, o});
     if (o >= 1) reach = end = std::min(end, m.at * (1 + kSame));
   });
   put_cards(ray, end, true, met);
@@ -1821,7 +1821,7 @@ Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, co
     }
     const double o = seen_opacity(body, m, -unit(ray.along), eye);
     if (!(o > 0)) return;
-    met.push_back({m.at, body.node, m.body, false, m, 0, 0, o});
+    met.push_back({m.at, body.order(), m.body, false, m, 0, 0, o});
     if (o >= 1) reach = end = std::min(end, m.at * (1 + kSame));
   });
   put_cards(seen, end, false, met);

@@ -108,7 +108,9 @@ struct Cutter {
 
 struct Body {
   std::string name;
-  std::uint32_t node = 0;  // of the package
+  std::uint32_t node = 0;  // of the package; a copy's own, past all of those
+  std::uint32_t of = ~0u, row = 0;  // of a copy: the node that it is one of, by which it lies among others at one depth, and which it is
+  std::uint64_t order() const { return std::uint64_t(of == ~0u ? node : of) << 32 | row; }
   std::shared_ptr<const Shape> shape;
   Place place;  // its front stays its front where this mirrors
   Vec color{0.5, 0.5, 0.5};
@@ -344,7 +346,8 @@ class Stage {
   /// A body or a card that a ray meets.
   struct Met {
     double at;
-    std::uint32_t node, of;  // which body or card
+    std::uint64_t order;  // what lies over what at one depth
+    std::uint32_t of;     // which body or card
     bool card;
     Meeting surface;
     double x, y;     // of a card's own space

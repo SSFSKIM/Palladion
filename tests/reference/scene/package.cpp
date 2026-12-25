@@ -330,7 +330,7 @@ std::shared_ptr<const Written> written_by(const schema::ScenePackage& package, s
   }
   told.types.insert(type), told.module = ir::blake3(held(*baked->shader_build()->module_())).hex();
   for (const schema::ShaderFile* f : files)
-    for (const char* function : {"resolved", "random", "random3", "noise", "encoded", "linear", "tangentNormal"})
+    for (const char* function : {"resolved", "random", "random3", "noise", "encoded", "linear", "tangentNormal", "tones", "held", "power"})
       if (std::regex_search(f->text()->str(), std::regex("\\b" + std::string(function) + "\\s*\\("))) told.shared.insert(function);
   Code::Values values;
   if (found->fields())
@@ -856,7 +856,12 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         const auto after = [](const Place& a, const Place& b) { return Place{a.direction(b.x), a.direction(b.y), a.direction(b.z), a.point(b.at)}; };
         const eval::RowTables& tables = *kept_->rows;
         const std::uint32_t rows = nodes.Get(c.table())->kind_as_Table()->rows();
-        if (!finite(back.x) || !finite(back.y) || !finite(back.z)) break;  // pressed flat
+        // What stands below them is found in their space by the way back from the world, which there is none of where they are flat.
+        const double much = std::fabs(in.determinant()), sides = length(in.x) * length(in.y) * length(in.z);
+        if (!finite(back.x) || !finite(back.y) || !finite(back.z) || !(much > 1e-9 * sides)) {
+          refuse("copies that are pressed flat");
+          break;
+        }
         const Place from = after(back, place);
         for (std::uint32_t row = 0; row < rows; ++row) {
           // The column's numbers there, or what is given where there is no column. False where the row is not there.
@@ -871,14 +876,16 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
           const Vec axis{turn[0], turn[1], turn[2]};
           const auto turned = [&](const Vec& v) { return v + cross(axis, cross(axis, v) + v * turn[3]) * 2.0; };
           Body one = body;
-          one.name += " row " + std::to_string(row), one.node = below[i].first + row;
+          one.name += " row " + std::to_string(row), one.node = below[i].first + row, one.of = i, one.row = row;
           one.place = after(after(in, {turned({size[0], 0, 0}), turned({0, size[1], 0}), turned({0, 0, size[2]}), {at[0], at[1], at[2]}}), from);
           bool there = true;
           const auto own = [&](PropertyId id, auto&& take) {
             const std::uint32_t column = tables.own(i, id);
             if (column == eval::kNone) return;
             std::array<double, 4> v{};
-            if (tables.value(c.table(), column, row, opened, std::span(v).first(tables.width(c.table(), column)))) take(v);
+            // As the shutter opens, or now of a row that comes in while it is open.
+            const auto to = std::span(v).first(tables.width(c.table(), column));
+            if (tables.value(c.table(), column, row, opened, to) || tables.value(c.table(), column, row, instant, to)) take(v);
             else there = false;
           };
           own(PropertyId::BaseColor, [&](const auto& v) { one.color = vec(v); });

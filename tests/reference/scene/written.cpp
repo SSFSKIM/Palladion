@@ -380,8 +380,8 @@ std::unique_ptr<const Written> Code::with(Values values) const {
         if (f.type == Field::Type::Float) {
           const float single = float(v);
           std::memcpy(&word, &single, 4);
-        } else if (f.type == Field::Type::Int) word = std::uint32_t(std::int32_t(std::clamp(std::round(v), -2147483648.0, 2147483647.0)));
-        else if (f.type == Field::Type::Uint) word = std::uint32_t(std::clamp(std::round(v), 0.0, 4294967295.0));
+        } else if (f.type == Field::Type::Int) word = std::uint32_t(std::int32_t(std::clamp(std::nearbyint(v), -2147483648.0, 2147483647.0)));
+        else if (f.type == Field::Type::Uint) word = std::uint32_t(std::clamp(std::nearbyint(v), 0.0, 4294967295.0));
         else word = v != 0;
         out->words.push_back(word);
       }
