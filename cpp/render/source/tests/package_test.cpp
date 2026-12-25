@@ -1023,7 +1023,7 @@ TEST(Registry, EveryKernelOfAFrameRoundsEachOperationByItself) {
   Parts parts;
   parts.two_views = parts.rays = parts.cards = parts.layers = true;
   parts.overlay = coverage2d::kGroup;
-  const auto registry = add_world(make_registry(gpu::DeviceClass::VulkanCore, parts));
+  const auto registry = add_world(*make_registry(gpu::DeviceClass::VulkanCore, parts));
   ASSERT_TRUE(registry);
   std::set<std::string> fused;
   for (const auto& i : registry->implementations())
