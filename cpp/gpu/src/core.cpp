@@ -7544,13 +7544,16 @@ static void probeLives(const PassGraph& g, BackendImpl& backend, DeviceClass cls
         std::lock_guard<std::mutex> l(m);
         if (!seen.insert({key, sizes}).second) return;
     }
+    std::vector<LifeClass> of(g.slots.size(), LifeClass::Apart);
+    for (size_t s = 0; s < of.size(); ++s)
+        if (shares(g.slots[s])) of[s] = LifeClass::Frame;
     const auto t0 = std::chrono::steady_clock::now();
     auto at = layoutOf(g, base, [&](const SlotDecl& sd) -> Life {
         if (sd.kind != SlotKind::Texture) return {0, 0, alignUp(sd.bytes), kAlign};
         if ((sd.texture.usage & kTexTransient) && cls == DeviceClass::AppleTile) return {};
         const TextureFootprint fp = backend.footprint(sd.texture);
         return {0, 0, alignUp(std::max(fp.bytes, textureBytes(sd.texture))), std::max<uint64_t>(fp.align, kAlign)};
-    }, true);
+    }, std::move(of), true);
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     std::set<std::vector<uint64_t>> places;
     for (size_t s = 0; s < g.slots.size(); ++s)
@@ -7560,7 +7563,7 @@ static void probeLives(const PassGraph& g, BackendImpl& backend, DeviceClass cls
             ++images, places.insert(k);
         }
     const auto MB = [](uint64_t b) { return double(b) / 1e6; };
-    const auto &b = at->block[0], &t = at->block[1];
+    const auto &b = at->block[0][0], &t = at->block[0][1];
     std::fprintf(stderr,
                  "LIVES %zu segments %zu lists %zu passes %zu slots | bytes: %u apart %.1f placed %.1f live %.1f | textures: %u apart %.1f placed %.1f live %.1f "
                  "| both live %.1f | kept %.1f structures %.1f | steps %u waits %u -> %u begins %zu | images %zu places %zu | %.2f ms\n",

@@ -82,6 +82,30 @@ TEST(Lives, ManyAreNearTheMostThatLivesAtOnce) {
     EXPECT_LT(sum / kSeeds, 1.10);
 }
 
+// A border no image may lie across: none does, one larger than it begins at one, and what is lost before one counts.
+TEST(Lives, NothingLiesAcrossABorder) {
+    const std::vector<Life> two{{0, 1, 3072, 256}, {0, 1, 3072, 256}};
+    EXPECT_EQ(pack(two).bytes, 6144u);
+    EXPECT_EQ(pack(two, 4096).offset, (std::vector<uint64_t>{0, 4096}));
+    EXPECT_EQ(pack(two, 4096).bytes, 7168u);
+    for (uint32_t seed = 1; seed <= 400; ++seed) {
+        SCOPED_TRACE("seed " + std::to_string(seed));
+        std::mt19937 rng(seed);
+        const uint64_t border = 65536;
+        std::vector<Life> lives(2 + rng() % 60);
+        for (Life& l : lives) {
+            l.first = rng() % 20, l.last = l.first + rng() % 6;
+            l.align = rng() % 4 ? 256 : 4096, l.bytes = 256 * (1 + rng() % (rng() % 8 ? 200 : 400));
+        }
+        const Packed p = pack(lives, border);
+        judge(lives, p);
+        for (size_t i = 0; i < lives.size(); ++i) {
+            const uint64_t at = p.offset[i], end = at + lives[i].bytes - 1;
+            EXPECT_TRUE(lives[i].bytes > border ? at % border == 0 : at / border == end / border) << "life " << i << " at " << at;
+        }
+    }
+}
+
 // ---- The layer ------------------------------------------------------------------------------------------------------
 
 struct Fixture {

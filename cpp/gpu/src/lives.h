@@ -6,6 +6,7 @@
 
 #include "derive.h"
 
+#include <algorithm>
 #include <array>
 #include <functional>
 #include <span>
@@ -27,8 +28,16 @@ struct Packed {
     uint64_t live = 0;             // the most that lives in one step: no placement takes less
     uint64_t apart = 0;            // what they take side by side
 };
-// Lives whose steps meet never overlap in memory. Deterministic.
-Packed pack(std::span<const Life>);
+// Where a thing of `bytes` can begin at or after `at`: aligned, and with `border` across no multiple of it (a thing larger than
+// the border begins at one).
+inline uint64_t fitAt(uint64_t at, uint64_t bytes, uint64_t align, uint64_t border) {
+    at = (at + align - 1) / align * align;
+    if (!border || at / border == (at + std::max<uint64_t>(bytes, 1) - 1) / border || at % border == 0) return at;
+    return ((at / border + 1) * border + align - 1) / align * align;
+}
+// Lives whose steps meet never overlap in memory; nothing lies across a multiple of `border` (0: none), and the bytes left
+// free before one count. Deterministic.
+Packed pack(std::span<const Life>, uint64_t border = 0);
 
 constexpr uint64_t kApart = ~uint64_t(0);
 
@@ -56,8 +65,8 @@ bool shares(const SlotDecl&);
 // Its size and alignment for a slot that shares; of 0 bytes, it takes none.
 using Footprint = std::function<Life(const SlotDecl&)>;
 // `base`: the graph's own derivation (Memo), valid. `of`: per slot its class; empty: every slot lies apart. Without
-// `share`, a class's slots lie in its block side by side.
+// `share`, a class's slots lie in its block side by side. `textureBorder`: pack's, for textures, from their block's start.
 std::shared_ptr<const Layout> layoutOf(const PassGraph&, std::shared_ptr<const Derivation> base, const Footprint&, std::vector<LifeClass> of,
-                                       bool share);
+                                       bool share, uint64_t textureBorder = 0);
 
 }  // namespace palladion::gpu::detail

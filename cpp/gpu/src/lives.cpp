@@ -7,11 +7,10 @@
 namespace palladion::gpu::detail {
 namespace {
 
-uint64_t alignTo(uint64_t v, uint64_t align) { return (v + align - 1) / align * align; }
 bool meet(const Life& a, const Life& b) { return a.first <= b.last && b.first <= a.last; }
 
 // One after another in `order`, each at the lowest place, or in the closest-fitting gap, that is free while it lives.
-uint64_t place(std::span<const Life> lives, std::span<const uint32_t> order, bool closest, std::vector<uint64_t>& offset) {
+uint64_t place(std::span<const Life> lives, std::span<const uint32_t> order, bool closest, uint64_t border, std::vector<uint64_t>& offset) {
     std::vector<uint32_t> byPlace;  // those placed, by offset
     uint64_t end = 0;
     for (uint32_t i : order) {
@@ -19,14 +18,14 @@ uint64_t place(std::span<const Life> lives, std::span<const uint32_t> order, boo
         uint64_t at = 0, best = ~uint64_t(0), slack = ~uint64_t(0);
         for (uint32_t j : byPlace) {
             if (!meet(l, lives[j])) continue;
-            const uint64_t start = alignTo(at, l.align);
+            const uint64_t start = fitAt(at, l.bytes, l.align, border);
             if (start + l.bytes <= offset[j] && offset[j] - at < slack) {
                 best = start, slack = offset[j] - at;
                 if (!closest) break;
             }
             at = std::max(at, offset[j] + lives[j].bytes);
         }
-        offset[i] = best != ~uint64_t(0) ? best : alignTo(at, l.align);
+        offset[i] = best != ~uint64_t(0) ? best : fitAt(at, l.bytes, l.align, border);
         end = std::max(end, offset[i] + l.bytes);
         byPlace.insert(std::upper_bound(byPlace.begin(), byPlace.end(), offset[i], [&](uint64_t o, uint32_t j) { return o < offset[j]; }), i);
     }
@@ -35,7 +34,7 @@ uint64_t place(std::span<const Life> lives, std::span<const uint32_t> order, boo
 
 }  // namespace
 
-Packed pack(std::span<const Life> lives) {
+Packed pack(std::span<const Life> lives, uint64_t border) {
     Packed out;
     out.offset.assign(lives.size(), 0);
     uint32_t steps = 0;
@@ -61,7 +60,7 @@ Packed pack(std::span<const Life> lives) {
         std::vector<uint32_t> o = order;
         std::stable_sort(o.begin(), o.end(), before);
         for (bool closest : {false, true}) {
-            const uint64_t end = place(lives, o, closest, offset);
+            const uint64_t end = place(lives, o, closest, border, offset);
             if (end < out.bytes) out.bytes = end, out.offset = offset;
             if (out.bytes <= out.live) return out;
         }
@@ -74,7 +73,7 @@ bool shares(const SlotDecl& d) {
 }
 
 std::shared_ptr<const Layout> layoutOf(const PassGraph& g, std::shared_ptr<const Derivation> base, const Footprint& footprint, std::vector<LifeClass> of,
-                                       bool share) {
+                                       bool share, uint64_t textureBorder) {
     auto out = std::make_shared<Layout>();
     out->offset.assign(g.slots.size(), kApart);
     out->of.assign(g.slots.size(), LifeClass::Apart);
@@ -102,7 +101,7 @@ std::shared_ptr<const Layout> layoutOf(const PassGraph& g, std::shared_ptr<const
                 lives.push_back(l), slot.push_back(s);
             }
             if (lives.empty()) continue;
-            const Packed p = pack(lives);
+            const Packed p = pack(lives, LifeKind(k) == LifeKind::Textures ? textureBorder : 0);
             Layout::Block& b = out->block[size_t(c) - 1][k];
             b.bytes = p.bytes, b.align = p.align, b.live = p.live, b.apart = p.apart, b.slots = uint32_t(lives.size());
             for (size_t i = 0; i < lives.size(); ++i) {
