@@ -35,7 +35,7 @@ struct PlanesGpu : ::testing::Test {
     const Frame d = film.described();
     ASSERT_TRUE(d);
     stage->resources = film.resources();
-    const Picture got = stage->draw(d, kWide, kHigh), want = film.exact(kWide, kHigh);
+    const Picture got = stage->draw(d, kWide, kHigh), want = kept(s.name, kWide, kHigh, [&] { return film.exact(kWide, kHigh); });
     keep(std::string(s.name) + "-gpu", got), keep(std::string(s.name) + "-exact", want);
     const Off o = apart(got, want);
     std::printf("%-44s mean %6.3f  99.9%% %6.2f  most %6.1f  contrast %.3f\n", s.name, o.mean, o.high, o.most, o.contrast);
@@ -278,7 +278,7 @@ TEST_F(PlanesGpu, WherePlanesMeet) {
       const Frame d = film.described();
       ASSERT_TRUE(d);
       stage->resources = film.resources();
-      const Picture got = stage->draw(d, kWide, kHigh), want = film.by_rays(kWide, kHigh);
+      const Picture got = stage->draw(d, kWide, kHigh), want = kept(name, kWide, kHigh, [&] { return film.by_rays(kWide, kHigh); });
       keep(name + "-gpu", got), keep(name + "-exact", want);
       const Off o = apart(got, want);
       std::printf("%-60s mean %6.3f  99.9%% %6.2f  most %6.1f\n", name.c_str(), o.mean, o.high, o.most);

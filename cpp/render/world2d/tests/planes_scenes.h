@@ -144,6 +144,26 @@ struct Filmed {
   }
 };
 
+/// An exact picture takes a processor seconds to minutes. With PLD_PLANES_EXACT naming a directory it is made once and read from
+/// there, by its name, as for a run on a machine whose card others wait for. Empty it when a scene or the arithmetic changes.
+template <class Make>
+Picture kept(const std::string& name, int width, int height, Make&& make) {
+  const char* dir = std::getenv("PLD_PLANES_EXACT");
+  const std::string path = dir ? std::string(dir) + "/" + name + ".f32" : "";
+  Picture p{width, height, std::vector<float>(std::size_t(width) * std::size_t(height) * 4), {}};
+  if (std::FILE* f = dir ? std::fopen(path.c_str(), "rb") : nullptr) {
+    const bool whole = std::fread(p.at.data(), sizeof(float), p.at.size(), f) == p.at.size() && std::fgetc(f) == EOF;
+    std::fclose(f);
+    if (whole) return p;
+  }
+  p = make();
+  if (std::FILE* f = dir ? std::fopen(path.c_str(), "wb") : nullptr) {
+    std::fwrite(p.at.data(), sizeof(float), p.at.size(), f);
+    std::fclose(f);
+  }
+  return p;
+}
+
 /// PNG-less: a PPM of a picture, where PLD_PLANES_OUT names a directory.
 inline void keep(const std::string& name, const Picture& p) {
   const char* dir = std::getenv("PLD_PLANES_OUT");
