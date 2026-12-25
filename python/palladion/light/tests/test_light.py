@@ -741,9 +741,9 @@ def test_less_light_reaches_what_lies_in_a_hollow(monkeypatch) -> None:
         assert dim[name].gain == copied[name].gain == .4 * light.gain and more[name].gain == 2 * light.gain and isinstance(follows[name].gain, Expr)
     assert same == shade and np.allclose(dark, np.array(shade) * (module.HOLLOW + .4 * (1 - module.HOLLOW)))
     with pytest.raises(ValueError, match="torn= is of a light, so name its lamps too"):
-        mouth.set_light(share=.4, torn=.5)
+        P.Square().set_light(share=.4, torn=.5)
     with pytest.raises(ValueError, match="share of the light that reaches it is a number from 0"):
-        mouth.set_light(share=-1)
+        P.Square().set_light(share=-1)
     with pytest.raises(NotImplementedError, match="has no shapes"):
         P.VGroup().set_light(share=.4)
 
