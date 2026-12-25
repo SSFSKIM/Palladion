@@ -29,15 +29,19 @@ def _positive(v, what: str):
 
 
 def _read(image) -> np.ndarray:
-    """The pixels of a file beside the script, by the rule for every file a script names."""
+    """The pixels of a file, one beside the script or an import (`palladion-materializer import`)."""
     from palladion import files
     from palladion.shader import source
 
     name = os.fsdecode(image)
+    site = call_site()[0]
     try:
-        data = files.read(name, files.beside(call_site()[0]))
+        data = files.found(name, site).read_bytes()
     except files.FileUnread as e:
-        raise FileNotFoundError(f"ImagePaint({name!r}): {e}. Put the picture beside the script, or in a directory there") from None
+        try:
+            data = files.read(name, files.beside(site))
+        except files.FileUnread:
+            raise FileNotFoundError(f"ImagePaint({name!r}): {e}. Put the picture beside the script, or in a directory there") from None
     if data.lstrip()[:1] == b"<":
         raise ValueError(f"ImagePaint({name!r}): a picture is a PNG, a JPEG, a WebP and the like; for an SVG file there is `P.SVGMobject`")
     with tempfile.TemporaryDirectory() as d:  # under its own ending, by which ffmpeg knows some kinds

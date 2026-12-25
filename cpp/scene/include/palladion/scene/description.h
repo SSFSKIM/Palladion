@@ -455,8 +455,8 @@ struct Draw3 {
   std::optional<ValueColor> color_by;
   std::vector<SurfaceMap> maps;  // by kind; no FrameSnapshot holds one
   float cut = 0;                 // of a Cut's
-  /// The shader that gives its material at every point (ShaderPoint::SurfaceMaterial): then `material` is its base colour
-  /// alone. No FrameSnapshot holds one.
+  /// The shader that gives its look at every point (ShaderPoint::SurfaceMaterial or PaintedSurface): then `material` is its
+  /// base colour alone, and of a painted one the metal and the roughness of its highlight. No FrameSnapshot holds one.
   std::shared_ptr<const ShaderCall> shader;
   std::shared_ptr<const Copied> copied;  // null: drawn once. No FrameSnapshot holds one
   std::optional<SurfaceLines> lines;  // Kind::Kernel alone; no FrameSnapshot holds them
@@ -598,6 +598,7 @@ struct Lamp {
   bool two_sided = false, casts_shadows = true;
   Within<LampValue> value;
   std::vector<std::uint32_t> stands_in{};  // a Ball's: the numbers of the draws that are not in its light's way, ascending
+  std::uint32_t named = 0;  // 1 + its place among the scene's lamps where a painted surface names it (ShaderCall::lamps), else 0
 };
 
 /// A Directional lamp that holds still.
@@ -831,6 +832,7 @@ struct ShaderCall {
   /// A FrameFilter's reach, not below 0.
   schema::ReachUnit reach_unit = schema::ReachUnit::Frame;
   float reach = 0;
+  std::vector<std::uint32_t> lamps;  // of a PaintedSurface: Lamp::named of those it names, in its order; one may give no light now
   std::uint32_t shader = 0;  // its place in Baked.shaders, for whoever draws it; in no hash
   bool finite = true;        // whether the scene gave it finite numbers alone; else no frame has it. In no hash
   Hash hash;
@@ -838,6 +840,8 @@ struct ShaderCall {
 
 /// The calls that give a frame's surfaces their material (Draw3::shader), each once, in the order of the first draw that wears it.
 std::vector<std::shared_ptr<const ShaderCall>> material_calls(const Scene3&);
+/// Whether a draw's shader is told how much light arrives (IPaintedSurface).
+inline bool answers_light(const Draw3& d) { return d.shader && d.shader->point == schema::ShaderPoint::PaintedSurface; }
 /// A picture that stands in the world, seen by the scene's camera (package.fbs WorldLayer; eval/world_layers.h).
 ///
 /// `content` is what lies below the layer's node, in the node's own space: draws that are each Direct, in paint order,

@@ -395,6 +395,7 @@ class ShaderPoint(object):
     FrameEffect = 1
     FrameFilter = 2
     SurfaceMaterial = 3
+    PaintedSurface = 4
 
 
 # What the texture of a DataTexel holds at each texel. Its Texel type is the one with as many components, of floats or
@@ -4517,7 +4518,8 @@ class Shader(object):
     def Init(self, buf, pos):
         self._tab = flatbuffers.table.Table(buf, pos)
 
-    # On the wire an effect may be a FrameEffect though its type is another: the build reads the type.
+    # On the wire an effect may be a FrameEffect though its type is another, and what a surface wears a SurfaceMaterial: the
+    # build reads the type.
     # Shader
     def Point(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
@@ -4619,8 +4621,37 @@ class Shader(object):
             return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
         return 0
 
+    # Of a PaintedSurface the Light nodes, each a Directional, a Rectangle or a Ball, of which it is told apart; as many as its type
+    # says. Else none.
+    # Shader
+    def Lamps(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # Shader
+    def LampsAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint32Flags, o)
+        return 0
+
+    # Shader
+    def LampsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Shader
+    def LampsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        return o == 0
+
 def ShaderStart(builder):
-    builder.StartObject(9)
+    builder.StartObject(10)
 
 def ShaderAddPoint(builder, point):
     builder.PrependUint8Slot(0, point, 0)
@@ -4654,6 +4685,12 @@ def ShaderAddHeight(builder, height):
 
 def ShaderAddReachUnit(builder, reachUnit):
     builder.PrependUint8Slot(8, reachUnit, 0)
+
+def ShaderAddLamps(builder, lamps):
+    builder.PrependUOffsetTRelativeSlot(9, flatbuffers.number_types.UOffsetTFlags.py_type(lamps), 0)
+
+def ShaderStartLampsVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
 
 def ShaderEnd(builder):
     return builder.EndObject()
@@ -6748,8 +6785,9 @@ class Surface(object):
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
         return 0.0
 
-    # A Shader node of point SurfaceMaterial, which gives the material at every point; else 0xFFFFFFFF. Metalness, Roughness
-    # and Emission are then not read, and BaseColor is the one colour that a Fill sees. Not on display-referred
+    # A Shader node of point SurfaceMaterial or PaintedSurface, which gives the look at every point; else 0xFFFFFFFF. Emission
+    # is then not read, Metalness and Roughness only for the highlight that a PaintedSurface is told of, and BaseColor is the one
+    # colour that a Fill sees. Not on display-referred
     # content, nor beside color_by, maps or opacity below 1; a mesh has what the type `reads`.
     # Surface
     def Shader(self):
@@ -6758,13 +6796,15 @@ class Surface(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 4294967295
 
-    # Its Emission lights what is about it. Without this it is only seen to shine.
+    # What it throws over what it shows: its Emission, seen as it is stated, times this in the light that others get of it, matte
+    # and by rough mirrors (docs/doperpowers/specs/2026-12-24-3d-light-definition.md, "What a thing shows and what it throws").
+    # 0: it is only seen to shine. Finite and not below 0.
     # Surface
     def LightsOthers(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
         if o != 0:
-            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
-        return True
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 1.0
 
     # It is hair or a fibre: its v runs along it from the root, and light goes round and through it. Its glints lean from the
     # mirrored way towards the root by `scale_tilt`, in radians, as the scales of a hair tilt.
@@ -6816,7 +6856,7 @@ def SurfaceAddShader(builder, shader):
     builder.PrependUint32Slot(8, shader, 4294967295)
 
 def SurfaceAddLightsOthers(builder, lightsOthers):
-    builder.PrependBoolSlot(9, lightsOthers, 1)
+    builder.PrependFloat64Slot(9, lightsOthers, 1.0)
 
 def SurfaceAddStrand(builder, strand):
     builder.PrependBoolSlot(10, strand, 0)
@@ -8653,7 +8693,8 @@ class WorldLayer(object):
         return 0
 
     # The moment whose camera it is laid out for: the camera that the frame at that instant shows, every step that takes
-    # effect there applied.
+    # effect there applied. Of a node with time of its own (Node.own_time) a moment of that time, whose camera is taken as
+    # a read's is: so it is laid out as it would be without. Where a frame then shows it goes by that frame's camera.
     # WorldLayer
     def LaidOutAt(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
@@ -8993,8 +9034,56 @@ class Node(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(40))
         return o == 0
 
+    # Time of its own, for the node and all below it: a *domain*, of which the scene itself is the outermost. Each of the
+    # two has one output, and a node with either opens a domain.
+    #
+    # `shown_frame`: the number of the frame at whose start all inside is worked out, of Param 0, the number of the frame
+    # (a whole number, the nearest to the value). It goes by the frame and not by the instant: every shutter step of a
+    # frame shows the same, wherever the shutter opens. A drawing on twos is 2 floor(k / 2).
+    # `own_time`: the seconds at which all inside is worked out, to the nearest Flick: an expression of Time, which is the
+    # time around the node. A delay is Time - 0.4. It may lie before the scene's start or past its end.
+    # Where a node has both, the frame is taken first: Time in `own_time` is then the start of the frame shown. Of
+    # domains in one another the innermost `shown_frame` counts and no other, so a face on ones in a body on twos moves
+    # on every frame; the `own_time`s go one through the other, the outermost first.
+    #
+    # A value of a node in a domain, at the time t of that domain, is what the package gives at the scene's time t with
+    # the two expressions of the domain and of every one around it away. That is the node's own place, turn, size, paint,
+    # order and presence, what is below it, its tracks, layout poses and travels, its springs, step clips and trails, which
+    # are baked frame by frame along the domain's own time as if nothing were held; and what a clip takes once, at that
+    # clip's own instant. Its parent's transform, opacity and visibility, and its place in the paint order, are as drawn.
+    #
+    # What a node reads (Composition.reads, and the definitions that it paints with, an Edge, a light's lamp and where that and the
+    # node stand to each other among them) is taken at the reader's time, t in its own domain a. For a node of domain b, let
+    # c be the innermost domain that holds both: t counts as c's time, and the expressions of the domains below c down to b
+    # carry it on. So a read inside one domain sees that domain at its own time; a read from outside sees what is drawn; and
+    # what is held sees what it reads outside as it was then.
+    #
+    # The two expressions are themselves worked out in the domain around the node, as a reader there; `shown_frame` at the
+    # start of the frame and as if no `shown_frame` stood around it. They take no captured read. A read that depends on the
+    # time it is to give is EXPR_READ_CYCLE; a value that is not finite, or more than 73 days from the scene's start, is
+    # OWN_TIME_INVALID.
+    # Node
+    def ShownFrame(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(42))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = ExprRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Node
+    def OwnTime(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(44))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = ExprRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def NodeStart(builder):
-    builder.StartObject(19)
+    builder.StartObject(21)
 
 def NodeAddId(builder, id):
     builder.PrependUint64Slot(0, id, 0)
@@ -9061,6 +9150,12 @@ def NodeAddWorld(builder, world):
 
 def NodeStartWorldVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
+
+def NodeAddShownFrame(builder, shownFrame):
+    builder.PrependUOffsetTRelativeSlot(19, flatbuffers.number_types.UOffsetTFlags.py_type(shownFrame), 0)
+
+def NodeAddOwnTime(builder, ownTime):
+    builder.PrependUOffsetTRelativeSlot(20, flatbuffers.number_types.UOffsetTFlags.py_type(ownTime), 0)
 
 def NodeEnd(builder):
     return builder.EndObject()
@@ -11836,8 +11931,19 @@ class Composition(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 4294967295
 
+    # The Path2D whose FillColor is the background at each instant, in place of `background`, where that changes (a scene that goes
+    # over from one theme into another). A frame has one background, that of its first shutter step, as the shutter opens, and it is
+    # opaque: the path's fill opacity doesn't count, nor whether the path shows. 0xFFFFFFFF (the default) is none. Refused at
+    # validation (PACKAGE_INVALID) where it is no Path2D.
+    # Composition
+    def BackgroundOf(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(40))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
 def CompositionStart(builder):
-    builder.StartObject(18)
+    builder.StartObject(19)
 
 def CompositionAddNodes(builder, nodes):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(nodes), 0)
@@ -11925,6 +12031,9 @@ def CompositionStartClaimsVector(builder, numElems):
 
 def CompositionAddFinish(builder, finish):
     builder.PrependUint32Slot(17, finish, 4294967295)
+
+def CompositionAddBackgroundOf(builder, backgroundOf):
+    builder.PrependUint32Slot(18, backgroundOf, 4294967295)
 
 def CompositionEnd(builder):
     return builder.EndObject()
@@ -13411,8 +13520,15 @@ class BakedShader(object):
             return obj
         return None
 
+    # BakedShader
+    def Lamps(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
 def BakedShaderStart(builder):
-    builder.StartObject(9)
+    builder.StartObject(10)
 
 def BakedShaderAddSource(builder, source):
     builder.PrependStructSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(source), 0)
@@ -13446,6 +13562,9 @@ def BakedShaderAddTextureReads(builder, textureReads):
 
 def BakedShaderAddPasses(builder, passes):
     builder.PrependStructSlot(8, flatbuffers.number_types.UOffsetTFlags.py_type(passes), 0)
+
+def BakedShaderAddLamps(builder, lamps):
+    builder.PrependUint8Slot(9, lamps, 0)
 
 def BakedShaderEnd(builder):
     return builder.EndObject()
@@ -15397,8 +15516,36 @@ class PathVerbs(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
         return o == 0
 
+    # The stroke's width at each point, as PathData.widths has it: it stays while the points move.
+    # PathVerbs
+    def Widths(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # PathVerbs
+    def WidthsAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Float32Flags, o)
+        return 0
+
+    # PathVerbs
+    def WidthsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # PathVerbs
+    def WidthsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        return o == 0
+
 def PathVerbsStart(builder):
-    builder.StartObject(2)
+    builder.StartObject(3)
 
 def PathVerbsAddVerbs(builder, verbs):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(verbs), 0)
@@ -15410,6 +15557,12 @@ def PathVerbsAddPieces(builder, pieces):
     builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(pieces), 0)
 
 def PathVerbsStartPiecesVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def PathVerbsAddWidths(builder, widths):
+    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(widths), 0)
+
+def PathVerbsStartWidthsVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
 
 def PathVerbsEnd(builder):

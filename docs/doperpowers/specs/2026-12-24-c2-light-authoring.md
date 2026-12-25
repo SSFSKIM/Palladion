@@ -45,7 +45,13 @@ face.set_light(flame, moon, form=form, palette=P.Palette(shade="#46263f", seam="
 
 This is a lamp shining on a colour with a little sheen; the seam is the lamp's colour taken twice. What is nearly black has no sheen (`s`, by its luminance `Y`): an eye, a line or a boot stays the darkest thing in the figure. The numbers were fitted to the painter's own palettes for skin, cloth and a dark cloak in the scholar's shot: twelve colours, off by .034 on average in OKLab, about what a painter's hand varies. A lamp of another colour then needs no new palette. `P.Palette` replaces them for one shape of one colour. The engine works them out (`FormPaint.base`, `FormLight.on_base` on the engine's page), so the package has the lamp's colour once, whatever it lights, and a lamp that changes colour is one clip.
 
-**The strokes** are one image of brush marks made in the SDK, laid along the form's lines of one height, as strong as `brush=` says.
+**The strokes** are one image of brush marks made in the SDK for each body, all its stuffs alike. The marks are flat dabs, about three times as long as wide, each of one number for the grain, and run along the outlines near by (their structure tensor, smoothed at three widths; where nothing is near, as a hand slants). They were laid along the form's lines of one height at first, with fine hairs for the grain: borders looked like fur, with a fingerprint's swirl where the form is round. The hairs are left as `stuff="fur"`.
+
+The brush is as large as the root of the body's size times the figure's: a hand is painted with a smaller one than the coat, but not one as much smaller as it is. The image has 640 pixels to that size, or as many as a 4K frame shows of it where that is fewer: in the larger of its sizes as the film begins and as the script's plays leave it, under the nearest frame the camera had at the end of a play. (The largest size in between is the engine's to know, after the package is written.) The engine reads it between its pixels, so that thin lines appear between two marks on a steep form: fewer pixels draw them wider, and 480 showed at 4K.
+
+**A stuff** (`stuff="skin"`, "hair", "cloth", "fur") is how wide the borders are, how rough, and how far they go along the marks. The numbers are the painter's in the scholar's shot: marks shift the light by .20 on skin, .72 on hair and .80 on cloth, and the light's border is .30, .24 and .20 wide. Without one it is between skin and hair, which does for a coat and an arm. `edge=`, `grain=` and `brush=` are factors on it. `stuff=`, `palette=` and `form=` may each be one for every colour of a drawing, so that a man of six stuffs is one body with one image.
+
+**A far lamp that isn't the first** also gives a thin edge, where the form turns away from who looks (the engine's `rim_from`, `rim_to`), its colour the lamp's other light a little brighter: `.98 E^.95 (b + .54 s)`.
 
 ## Where a form lies
 

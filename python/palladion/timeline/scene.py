@@ -36,7 +36,8 @@ from palladion.mobject import plain_reads
 from palladion.mobject import stepping as _stepping
 from palladion.mobject.style import drawn, refuse_solids
 from palladion.theme.colors import color
-from palladion.theme.default import current_theme
+from palladion.theme.default import Theme, current_theme, make_current
+from palladion.theme.tokens import asked_for, for_scene
 
 from .animation import Item, _ScoreList, _guard_score
 
@@ -85,10 +86,11 @@ class Scene:
             _guard_score(f"Scene.{name}")
         super().__delattr__(name)
 
-    def __init__(self, fps=60, *, background=None, frame_height: float | None = None, aspect=None,
+    def __init__(self, fps=60, *, theme=None, background=None, frame_height: float | None = None, aspect=None,
                  key: str | None = None, plane_lines: str = "lattice", default_lights: bool = True,
                  look: str | None = None, fill_light: float | None = None, camera=None, sky=None, **gone):
-        """`background`, `frame_height` and `aspect` not given are the current theme's
+        """`theme=` is a `P.Theme`, which is the current one from here on (`P.set_theme`).
+        `background`, `frame_height` and `aspect` not given are the current theme's
         (in the default theme BLACK, 8.0 and 16:9). The frame is the theme's, which
         placement reads (`to_edge`, ...): a frame given here must be the theme's, and
         another one is refused, naming how to set it on the theme. `plane_lines` is how
@@ -117,7 +119,13 @@ class Scene:
         self._made_site = call_site()
         self.made_in = script_frames()
         _drop_script(self)  # a new scene is a new script: another scene's script state answers none of it
+        theme = asked_for(theme)
+        given = theme is not None
+        if given:
+            make_current(theme)
         theme = current_theme()
+        self._tokens = for_scene(self, theme, given)
+        self._own_background = background is not None  # said for this scene, whatever its theme has
         theme_aspect = Fraction(theme.pixel_width, theme.pixel_height)
         if frame_height is not None and float(frame_height) != theme.frame_height:
             raise ValueError(f"Scene(frame_height={frame_height}): the frame is the theme's, which placement reads, "
@@ -128,7 +136,7 @@ class Scene:
                              f"current theme's aspect is {theme.pixel_width}:{theme.pixel_height}: set it there "
                              "first, set_theme(dataclasses.replace(current_theme(), pixel_width=..., "
                              "pixel_height=...))")
-        background = theme.background if background is None else background
+        background = theme["background"] if background is None else background
         frame_height = theme.frame_height
         aspect = theme_aspect
         self.core = CoreScene(fps, background=color(background), frame_height=frame_height, aspect=aspect,
@@ -186,6 +194,38 @@ class Scene:
         """What the scene is seen by (`three_d/camera.py`): its `frame` is the 2D view, Manim's (`plot/camera.py`)."""
         from palladion.three_d.camera import camera_of
         return camera_of(self)
+
+    # -- its theme (`theme.tokens`) ----------------------------------------------------------------
+    @property
+    def theme(self) -> Theme:
+        """The theme it has at this line."""
+        return self._tokens.now
+
+    def set_theme(self, theme: Theme | None = None, **changes) -> Scene:
+        """Another theme for all that names its tokens, or the one it has with some of it otherwise, `scene.set_theme(coat="#6a3357")`: from
+        its first frame on, and after a play from this line on. `scene.animate.set_theme(NIGHT)` goes there over a time."""
+        _guard_score("Scene.set_theme")
+        if self._plays:
+            self._at_line(self.animate.set_theme(theme, **changes), "scene.set_theme")
+            return self
+        theme = self._tokens.turned_into(theme, changes)
+        self._tokens.given = True
+        self._begins_with(theme)
+        return self
+
+    def _begins_with(self, theme: Theme) -> None:
+        self._tokens.begins_with(theme)
+        if not self._own_background:
+            self.core.background = tuple(theme["background"])
+
+    @property
+    def animate(self):
+        """`scene.play(scene.animate.set_theme(NIGHT), run_time=4)`: the scene goes over into another theme."""
+        if "_look" not in self.__dict__:
+            from .look import Look
+
+            self._look = Look(self)
+        return self._look.animate
 
     @property
     def lock_dir(self):

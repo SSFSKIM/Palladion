@@ -9,6 +9,7 @@
 #include <string_view>
 
 #include "palladion/eval/shaders.h"
+#include "palladion/ir/light.h"
 #include "palladion/scene/hashes.h"
 #include "palladion/scene/shaders.h"
 
@@ -47,6 +48,9 @@ std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagno
     return at = std::move(p);
   };
   const auto place = [&](std::uint32_t node) { return std::uint32_t(std::find(nodes.begin(), nodes.end(), node) - nodes.begin()); };
+  std::map<std::uint32_t, std::uint32_t> lamps;  // the scene's lamps, counted from 1
+  for (std::uint32_t i = 0; i < comp.nodes()->size(); ++i)
+    if (const S::Light* l = comp.nodes()->Get(i)->kind_as_Light(); l && ir::is_lamp(l->kind())) lamps.emplace(i, std::uint32_t(lamps.size() + 1));
   for (const std::uint32_t i : nodes) {
     const S::Shader& s = *comp.nodes()->Get(i)->kind_as_Shader();
     const std::int64_t row = eval::baked_shader(*e.pkg, i);
@@ -63,6 +67,7 @@ std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagno
     c.seed = shader_seed(hash_of(s.source()), text(s.type_name()));
     c.format = s.format(), c.width = s.width(), c.height = s.height();
     c.reach_unit = s.reach_unit();
+    for (const std::uint32_t l : eval::lamps_of(comp, i)) c.lamps.push_back(lamps.at(l)), out.lamps.emplace(l, lamps.at(l));
     // check_shaders has held every field to its one giver.
     const auto* fields = e.pkg->baked()->shaders()->Get(std::uint32_t(row))->fields();  // null for a Params of nothing
     for (std::uint32_t k = 0; fields && k < fields->size(); ++k) {

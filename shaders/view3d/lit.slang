@@ -7,15 +7,13 @@ import palladion.shader;
 #endif
 #include "lamps_of.slang"
 
-struct Arriving : IArriving {
+struct ArrivesAt : IArriving {
     Lit* lit;
     Surface at;
     int2 p;
     bool leans;  // an image or a shader leans the surface from its normal
     float share(uint lamp) {
-        const uint place = lampPlace(lit->shares.where[lamp >> 2], lamp);
-        if (place == 0u || !at.lit) return 1.0;
-        return lampArrives(lit->shares.part[(place - 1u) / 3u], lit->shares.room, place, p, at);
+        return shareAt(lit, lamp, p, at);
     }
 #ifdef VIEW_AROUND
     Round around(Lit* lit, float up) { return roundIn(lit->around, p, at, leans, up); }
@@ -53,6 +51,7 @@ Scattering scatteringOf(Lit* lit, Surface f, int2 p, out Look d, out bool leans,
         // Past the room for the others the frame is drawn again.
         const uint4 words = f.index == kFirstSurface ? lit->materialFirst.Load(int3(p, 0)) : f.index < lit->materialRoom ? lit->materialRest[f.index] : 0u;
         const MaterialRecord r = unpackMaterial(words, normal);
+        if (r.alone) return float4(roundHalf3(r.emitted), r.shown ? 0.0 : 1.0);
         d.base.rgb = r.base, d.params.x = r.metal, d.emission = float4(r.emitted, r.roughness);
         open = r.open, spread = r.spread;
         if (r.bent) normal = towardsViewer(r.normal, toEye), leans = true;
@@ -72,7 +71,7 @@ float4 surfaceLight(Lit* lit, Surface f, int2 p) {
     float open;
     const Scattering s = scatteringOf(lit, f, p, d, leans, open);
     if (!f.lit) return float4(roundHalf3(d.base.rgb), ownLight(chunkOf(SHADED, f.triangle).looks) ? 1.0 : 0.0);
-    const Arriving arriving = { lit, f, p, leans };
+    const ArrivesAt arriving = { lit, f, p, leans };
     return float4(roundHalf3(litLight(lit, s, f.flat, SHADED->step[0].env.rgb, open, drawOf(SHADED, f.triangle), arriving)), 1.0);
 }
 

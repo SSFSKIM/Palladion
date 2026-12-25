@@ -32,6 +32,7 @@
 #include "palladion/eval/time.h"
 #include "palladion/eval/trail.h"
 #include "palladion/ir/schema.h"
+#include "own_time.h"
 
 namespace palladion::eval {
 
@@ -223,6 +224,7 @@ class WalkPlan {
       out.sink = sink(*f);
       const std::string_view field = f->name()->string_view();
       if (t.name == "ExprClip" && field == "value") out.params = 1;  // clip-local time
+      if (t.is_node && field == "shown_frame") out.params = 1;       // the frame's number
       // Progress, then the current value's components (C3 AD7), and elapsed seconds (C3 AD13).
       if (t.name == "ProgressClip" && field == "value") out.params = 2, out.with_components = out.captures = true;
       if (t.name == "WarpClip" && field == "map") out.params = 3, out.captures = true;  // progress, x, y
@@ -1457,7 +1459,7 @@ bool check_not_drawn_yet(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       if (const auto kind = s->maps()->Get(k)->kind(); kind > schema::SurfaceMapKind::Cut && kind <= schema::SurfaceMapKind::MAX)
         refuse(i, " has a " + std::string(schema::EnumNameSurfaceMapKind(kind)) + " image, which nothing draws yet");
     if (s->strand() || s->scale_tilt() != 0.035) refuse(i, " is a strand of hair, which nothing draws yet");
-    if (!s->lights_others()) refuse(i, " keeps what it shines off its neighbours (lights_others), and nothing measures yet what it gives them");
+    if (s->lights_others() != 1) refuse(i, " throws more or less light than it shows (lights_others), and nothing measures yet what it gives others");
   }
   if (const auto* tracks = comp ? comp->tracks() : nullptr)
     for (const schema::Track* t : *tracks)
@@ -3153,6 +3155,14 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   // one the set names, and every obstacle avoidance names exists.
   if (!check_layout(pkg, diagnostics)) return false;
   if (!check_view_group(pkg, diagnostics)) return false;
+  if (const std::uint32_t b = comp->background_of(); b != kWorldFrame) {
+    const std::uint32_t count = comp->nodes() ? comp->nodes()->size() : 0;
+    if (b >= count || comp->nodes()->Get(b)->kind_type() != schema::NodeKind::Path2D) {
+      diagnostics.add(ir::code("PACKAGE_INVALID"),
+                      "Composition.background_of: node " + std::to_string(b) + " is no Path2D, whose fill colour the background is");
+      return false;
+    }
+  }
   CheckedExpressions here;
   CheckedExpressions& to = made ? *made : here;
   to.graph = from_schema(comp->expr());
@@ -3175,6 +3185,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   if (!to.order) return false;
   const std::vector<NodeFacts>& facts = to.through;
   bool ok = check_choices(pkg, graph, facts, diagnostics, resources, deferred);
+  ok = check_own_times(pkg, graph, *to.order, diagnostics) && ok;
   // Per expression node, whether it reaches a captured read (C3 AD7: valid only where
   // a clip's start is), in one pass: operands precede their users (validate()).
   std::vector<char> holds_capture;

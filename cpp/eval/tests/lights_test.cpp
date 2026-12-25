@@ -514,7 +514,7 @@ TEST(Lights, WhatNothingDrawsYetIsRefusedByName) {
   with("states sheen, which nothing draws yet", [](Package& s, std::uint32_t n, S::SurfaceT&) { s.tween(n, P::Sheen, s.frames(30), constant({0, 0, 0}), constant({1, 1, 1})); });
   with("states light_specular, which nothing draws yet", [](Package& s, std::uint32_t, S::SurfaceT&) { s.base(s.light(0, K::Directional), P::LightSpecular, constant({0})); });
   with("is a strand of hair", [](Package&, std::uint32_t, S::SurfaceT& x) { x.strand = true; });
-  with("lights_others", [](Package&, std::uint32_t, S::SurfaceT& x) { x.lights_others = false; });
+  with("lights_others", [](Package&, std::uint32_t, S::SurfaceT& x) { x.lights_others = 0; });
 }
 
 TEST(Lights, APanelThatItsParentsShearIsRefusedAndOneThatTheyTurnIsNot) {

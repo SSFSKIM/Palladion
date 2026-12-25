@@ -64,7 +64,8 @@ struct ShadowFrame {
     uint reach;     // bytes from here to view3d::chunk_draws' words with, in the place of a draw's number, which of the node's
                     // lamps light it, a bit each; 0: all of them everything
     uint insides;   // bytes from here to a word for each draw, whose bits are of the lamps that it isn't in the way of; 0: none
-    uint pad2;
+    uint answers;   // bytes from here to view3d::chunk_draws' words, but of each chunk whether its draw answers light by colours of
+                    // its own (scene::answers_light); 0 where none does
     CastLamp lamp[kNodeLamps * kMoments];
     CastPoint point[2][kPoints];  // for a sun or a ball, over a disc; for a rectangle
 };
@@ -87,6 +88,7 @@ struct Spot {
     float3 lift;          // and the way there
     float3 across, down;  // the pixel's two sides on the surface's plane
     Within within;        // and how much of them is its own
+    bool both;            // it is asked about a lamp behind it, too, as seen from there: a leaf that light falls through
     float3 start(float2 pixel) {  // of a ray from a place in the pixel, before its lift
         const float2 o = within.at(pixel);
         return at + across * o.x + down * o.y;
@@ -111,6 +113,8 @@ void sides(SurfaceCamera c, float3 way, float depth, float3 flat, out float3 acr
 // whose material bends its normal after these passes must have its flat one, or a lamp that the bent one faces would be
 // taken as skipped, which is to say as arriving whole.
 float3 answering(Surface s) { return s.normal; }
+// Of a frame that has some.
+bool answersLight(ShadowFrame* f, Surface s) { return surfaceDraw((uint*)(uint64_t(f) + uint64_t(f->answers)), s) != 0u; }
 Spot spotOf(ShadowFrame* f, uint2 p, Surface s) {
     const SurfaceCamera c = f->camera;
     const float2 px = float2(p) + s.place;
@@ -123,6 +127,7 @@ Spot spotOf(ShadowFrame* f, uint2 p, Surface s) {
     const float3 large = max(abs(o.at), abs(c.origin));
     o.off = max(kBits * max(max(large.x, large.y), max(large.z, s.depth)), kAside * sqrt(min(dot(o.across, o.across), dot(o.down, o.down))));
     o.lift = lifted(way, s.flat, o.off), o.within = within(s);
+    o.both = f->answers != 0u && answersLight(f, s);
 #ifdef MOVES
     uint4* moves = (uint4*)(uint64_t(f) + uint64_t(f->moves));
     uint whose = surfaceDraw((uint*)(moves + 1u + 3u * kMoments * moves->x), s);
@@ -163,8 +168,14 @@ Spot spotThen(ShadowFrame* f, Spot s, uint moment) {
     return s;
 }
 
+// 1; or -1 for a surface that is asked from behind of a lamp that stands there: its normals and its lift are turned over.
+// A closed thing's far side then finds that thing itself in the way.
+float sideTo(CastLamp l, Spot s) {
+    return s.both && dot(l.kind == kCastSun ? -l.away : l.at - s.at, s.normal) < 0.0 ? -1.0 : 1.0;
+}
 // Whether any of the lamp can light the surface.
 bool faces(CastLamp l, Spot s) {
+    if (s.both) return l.kind != kCastRectangle || dot(l.at - s.at, l.away) < 0.0;
     if (l.kind == kCastSun) return dot(l.away, s.normal) < max(l.halfU, l.halfV);
     const float3 d = l.at - s.at;
     if (l.kind == kCastBall) {
@@ -372,9 +383,10 @@ void ask<let what : Asks = Asks::Both, let near : bool = true, let Look : bool =
     const Spot s = spotThen(f, shown, momentOf(a));
     const float3 at = s.start(a.pixel);
     float far, weight;
-    const float3 way = towards(l, at, a.lamp, s.normal, far, weight);
+    const float side = sideTo(l, s);
+    const float3 way = towards(l, at, a.lamp, s.normal * side, far, weight);
     if (weight <= 0.0) return;
-    const float3 from = at + s.lift, dir = above(way, s.flat);
+    const float3 from = at + s.lift * side, dir = above(way, s.flat * side);
     float hit = 0.0, v = 1.0;
     if (!open) v = 0.0;
     else if (what != Asks::Glass && f->solid != 0u && stopped<near>(scene, f, l.inside, from, dir, far - s.off, mask, hit)) v = 0.0;
@@ -411,7 +423,8 @@ CastPoint pointFor(ShadowFrame* f, uint lamp, Spot s, uint k) {
     for (uint q = 1; q < 16; ++q) {
         float far, weight;
         const Spot then = spotThen(f, s, momentOf(a));
-        towards(lampAt(f, lamp, a), then.at, a.lamp, then.normal, far, weight);
+        const CastLamp l = lampAt(f, lamp, a);
+        towards(l, then.at, a.lamp, then.normal * sideTo(l, then), far, weight);
         if (weight > 0.0) return a;
         a = pointAt(f, table, (k & ~63u) | (k + q * 37u & 63u), s);
     }

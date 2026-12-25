@@ -819,6 +819,7 @@ enum ShaderPoint : ubyte {
   FrameFilter = 2,  // IFrameFilter: the same from the pixels round it too, as far as its reach; or IFramePasses, from
                     // all of them, in several passes, which states no reach
   SurfaceMaterial = 3,  // ISurfaceMaterial: how each point of a surface scatters light and what it emits (Surface.shader)
+  PaintedSurface = 4,   // IPaintedSurface: what each point of a surface shows, from how much light arrives there (likewise)
 }
 
 /// What the texture of a DataTexel holds at each texel. Its Texel type is the one with as many components, of floats or
@@ -860,7 +861,8 @@ table ShaderSampler {
 ///
 /// Its values are those at the frame's own instant, whatever the shutter.
 table Shader {
-  /// On the wire an effect may be a FrameEffect though its type is another: the build reads the type.
+  /// On the wire an effect may be a FrameEffect though its type is another, and what a surface wears a SurfaceMaterial: the
+  /// build reads the type.
   point:ShaderPoint (id: 0);
   source:ResourceRef (id: 1);  // a ShaderSource
   type_name:string (id: 2);
@@ -871,6 +873,9 @@ table Shader {
   width:uint (id: 6);
   height:uint (id: 7);
   reach_unit:ReachUnit (id: 8);  // ShaderReach's
+  /// Of a PaintedSurface the Light nodes, each a Directional, a Rectangle or a Ball, of which it is told apart; as many as its type
+  /// says. Else none.
+  lamps:[uint] (id: 9);
 }
 
 /// The value of a field of a shader's Params, or of one element of a field that is a matrix or an array: `m[element]`, a
@@ -1172,12 +1177,15 @@ table Surface {
   casts_shadows:bool = true (id: 5);
   maps:[SurfaceMap] (id: 6);          // by kind, one at most of each; a Color not beside color_by
   cut:double (id: 7);                 // of a Cut map, over 0 and at most 1; else 0
-  /// A Shader node of point SurfaceMaterial, which gives the material at every point; else 0xFFFFFFFF. Metalness, Roughness
-  /// and Emission are then not read, and BaseColor is the one colour that a Fill sees. Not on display-referred
+  /// A Shader node of point SurfaceMaterial or PaintedSurface, which gives the look at every point; else 0xFFFFFFFF. Emission
+  /// is then not read, Metalness and Roughness only for the highlight that a PaintedSurface is told of, and BaseColor is the one
+  /// colour that a Fill sees. Not on display-referred
   /// content, nor beside color_by, maps or opacity below 1; a mesh has what the type `reads`.
   shader:uint = 4294967295 (id: 8);
-  /// Its Emission lights what is about it. Without this it is only seen to shine.
-  lights_others:bool = true (id: 9);
+  /// What it throws over what it shows: its Emission, seen as it is stated, times this in the light that others get of it, matte
+  /// and by rough mirrors (docs/doperpowers/specs/2026-12-24-3d-light-definition.md, "What a thing shows and what it throws").
+  /// 0: it is only seen to shine. Finite and not below 0.
+  lights_others:double = 1 (id: 9);
   /// It is hair or a fibre: its v runs along it from the root, and light goes round and through it. Its glints lean from the
   /// mirrored way towards the root by `scale_tilt`, in radians, as the scales of a hair tilt.
   strand:bool (id: 10);
@@ -1507,7 +1515,8 @@ enum LayerShutter : ubyte { Sharp = 0, Blurred = 1 }
 table WorldLayer {
   stands:Stands (id: 0);
   /// The moment whose camera it is laid out for: the camera that the frame at that instant shows, every step that takes
-  /// effect there applied.
+  /// effect there applied. Of a node with time of its own (Node.own_time) a moment of that time, whose camera is taken as
+  /// a read's is: so it is laid out as it would be without. Where a frame then shows it goes by that frame's camera.
   laid_out_at:TimeAnchor (id: 1);
   /// It begins as the entry before it in the list is seen by that same camera (the first entry: as plain flat), and not
   /// as the layout says.
@@ -1584,6 +1593,36 @@ table Node {
   /// (LAYER_INVALID, LAYER_UNSUPPORTED): on what is not drawn in 2D on the screen, on a node outside the view group of a
   /// scene that has one, inside another node that has some, and under anything that makes one picture of several.
   world:[WorldLayer] (id: 18);
+  /// Time of its own, for the node and all below it: a *domain*, of which the scene itself is the outermost. Each of the
+  /// two has one output, and a node with either opens a domain.
+  ///
+  /// `shown_frame`: the number of the frame at whose start all inside is worked out, of Param 0, the number of the frame
+  /// (a whole number, the nearest to the value). It goes by the frame and not by the instant: every shutter step of a
+  /// frame shows the same, wherever the shutter opens. A drawing on twos is 2 floor(k / 2).
+  /// `own_time`: the seconds at which all inside is worked out, to the nearest Flick: an expression of Time, which is the
+  /// time around the node. A delay is Time - 0.4. It may lie before the scene's start or past its end.
+  /// Where a node has both, the frame is taken first: Time in `own_time` is then the start of the frame shown. Of
+  /// domains in one another the innermost `shown_frame` counts and no other, so a face on ones in a body on twos moves
+  /// on every frame; the `own_time`s go one through the other, the outermost first.
+  ///
+  /// A value of a node in a domain, at the time t of that domain, is what the package gives at the scene's time t with
+  /// the two expressions of the domain and of every one around it away. That is the node's own place, turn, size, paint,
+  /// order and presence, what is below it, its tracks, layout poses and travels, its springs, step clips and trails, which
+  /// are baked frame by frame along the domain's own time as if nothing were held; and what a clip takes once, at that
+  /// clip's own instant. Its parent's transform, opacity and visibility, and its place in the paint order, are as drawn.
+  ///
+  /// What a node reads (Composition.reads, and the definitions that it paints with, an Edge, a light's lamp and where that and the
+  /// node stand to each other among them) is taken at the reader's time, t in its own domain a. For a node of domain b, let
+  /// c be the innermost domain that holds both: t counts as c's time, and the expressions of the domains below c down to b
+  /// carry it on. So a read inside one domain sees that domain at its own time; a read from outside sees what is drawn; and
+  /// what is held sees what it reads outside as it was then.
+  ///
+  /// The two expressions are themselves worked out in the domain around the node, as a reader there; `shown_frame` at the
+  /// start of the frame and as if no `shown_frame` stood around it. They take no captured read. A read that depends on the
+  /// time it is to give is EXPR_READ_CYCLE; a value that is not finite, or more than 73 days from the scene's start, is
+  /// OWN_TIME_INVALID.
+  shown_frame:ExprRef (id: 19);
+  own_time:ExprRef (id: 20);
 }
 
 /// A node placed by avoidance (C3 V8 M4, AD11): at frame 0 and at each re-choice pose
@@ -2087,6 +2126,11 @@ table Composition {
   claims:[Claim] (id: 16, non_semantic);
   /// The scene's FrameFinish node; 0xFFFFFFFF for none.
   finish:uint = 4294967295 (id: 17);
+  /// The Path2D whose FillColor is the background at each instant, in place of `background`, where that changes (a scene that goes
+  /// over from one theme into another). A frame has one background, that of its first shutter step, as the shutter opens, and it is
+  /// opaque: the path's fill opacity doesn't count, nor whether the path shows. 0xFFFFFFFF (the default) is none. Refused at
+  /// validation (PACKAGE_INVALID) where it is no Path2D.
+  background_of:uint = 4294967295 (id: 18);
 }
 
 /// A resource of the package. Its bytes live in the container; `hash` is their
@@ -2332,7 +2376,8 @@ table BakedShader {
   type_name:string (id: 1);
   point:ShaderPoint (id: 2);
   fields:[ShaderField] (id: 3);  // as Params declares them
-  reads:uint (id: 4);            // the type's `reads`, where its point has it
+  reads:uint (id: 4);            // the type's `reads`, where its point has it; of a PaintedSurface from bit 16 on what of the
+                                 // light its code looks at: together, open, around, rest, highlight, shine
   codes:[ShaderCode] (id: 5);    // by kernel, then target, then engine
   /// The most one pixel or texel can take, each loop going round as often as the source allows: operations on one number,
   /// in additions, and reads of a texture. What a frame's cost is planned with; no pixel depends on it.
@@ -2342,6 +2387,7 @@ table BakedShader {
   /// `passes` and `size`, as SPIR-V that the engine runs itself to plan a frame (cpp/shaderc passes.h). How often it runs
   /// then follows from the source, the values and the size of what is made, and enters a frame key as those three do.
   passes:ResourceRef (id: 8);    // a ShaderBinary
+  lamps:ubyte (id: 9);           // of a PaintedSurface, how many lamps the type is told of apart, to 4
 }
 
 /// What compiled the package's shaders. `module` and `compiler` are in every frame key of a frame that a shader draws, as

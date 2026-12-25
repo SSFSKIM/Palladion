@@ -6,7 +6,7 @@
 #include "light/reach.slang"
 #include "shadows/arrives.slang"
 // VIEW_AROUND: a kernel of a frame with light from all round, which is apart so that another frame's pays nothing for it.
-#if defined(VIEW_AROUND) || defined(VIEW_LIT_THROUGH)
+#if defined(VIEW_AROUND) || defined(VIEW_LIT_THROUGH) || defined(VIEW_PAINTED)
 #define VIEW_ALL_ROUND
 #include "sky/parts.slang"
 #endif
@@ -65,6 +65,17 @@ struct FrontLit {
 };
 static const uint kFrontLit = 1u << 8;  // of Lit::kinds: class 0's, and the next bit class 1's
 FrontLit* frontOf(Lit* lit) { return (FrontLit*)(uint64_t(lit) - uint64_t(sizeof(FrontLit))); }
+// How much of a lamp arrives at surface `at` of pixel `p`; 1 of one that does not cast.
+bool castsShares(Lit* lit, uint lamp) { return lampPlace(lit->shares.where[lamp >> 2], lamp) != 0u; }
+float shareAt(Lit* lit, uint lamp, int2 p, Surface at) {
+    const uint place = lampPlace(lit->shares.where[lamp >> 2], lamp);
+    if (place == 0u || !at.lit) return 1.0;
+    return lampArrives(lit->shares.part[(place - 1u) / 3u], lit->shares.room, place, p, at);
+}
+// Which lamps are for a thing, a draw's number (light/reach.slang): asked by hasLamp.
+uint2 lampsFor(Lit* lit, uint thing) {
+    return lit->reach != 0u ? lampsThatLight((uint*)(uint64_t(lit->camera) + uint64_t(lit->reach)), thing) : uint2(~0u);
+}
 // VIEW_SUNS: a kernel of a frame of suns alone, which then reads no table and keeps few enough registers for more pixels at once.
 #ifdef VIEW_SUNS
 static const uint kLitLamps = 1u << kLampDirectional | 1u << kLampSun;
@@ -139,8 +150,7 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, 
 #endif
     if (!round) light += evenLight(s, lobe, env * open).total();
     const PixelOn pixel = pixelOn(lit, s.position, flat);
-    uint2 mine = ~0u;
-    if (lit->reach != 0u) mine = lampsThatLight((uint*)(uint64_t(lit->camera) + uint64_t(lit->reach)), thing);
+    const uint2 mine = lampsFor(lit, thing);
     for (uint k = 0; k < lit->lamps; ++k) {
         if (!hasLamp(mine, k)) continue;
         const LampLight one = lampLight<kLitLamps>(s, lobe, lamps[k], pixel);
