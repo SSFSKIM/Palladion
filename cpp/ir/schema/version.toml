@@ -65,4 +65,4 @@
 # 68: a mesh whose points are given at moments of time: SampledMesh with its ShapeSamples, ShapeBetween, ShapeMesh, ColorBy.of,
 #     and a Surface's SampleTime.
 version = 68
-fingerprint = "801c7044f8dc060623a842d90666faa6b7c7356fb44b057309874c5a4682fa1b"
+fingerprint = "00e2e8d340d6fd57d62cc2ff0b348ec92370f98f2eda59d0273848f5f0814774"
