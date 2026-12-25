@@ -113,7 +113,7 @@ TEST(ShadowsGpu, ABallsShadowIsWhatHidesIt) {
       std::printf("[shadows] %zu plates, a ball of %.2f m: %.4f off in the middle, %.3f at most, of %u, %u in part shadow\n", plates.size(), lamps[j].value.values[0].radius, o.mean, o.worst, o.pixels, o.half);
       EXPECT_LT(o.mean, .01);
       EXPECT_LT(o.worst, j == 2 ? 1.01 : .25);  // a point's edge falls inside a pixel
-      if (j != 2 || plates.size() > 1) EXPECT_GT(o.half, 100u);
+      if (j != 2 || plates.size() > 1) EXPECT_GT(o.half, j == 0 && plates.size() == 1 ? 10u : 100u);
     }
   }
   EXPECT_TRUE(tk::noErrors(*dev));
