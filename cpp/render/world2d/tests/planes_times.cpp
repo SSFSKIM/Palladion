@@ -53,6 +53,14 @@ int run(int laps, int height, const std::string& only) {
                        if (how & 1) lens(t, .25, 14);
                        if (how & 2) travels(t);
                      }, 10, how & 2 ? 8u : 1u});
+  // What it costs where planes meet: six walls that go through one another in steps, all soft, and the same without crossing.
+  for (const bool meet : {true, false})
+    all.push_back({meet ? "six walls that meet, soft" : "six walls apart, soft", [meet](Town& t) {
+                     for (int k = 0; k < 3; ++k)
+                       for (const double side : {-1., 1.})
+                         t.box(t.plane(meet || side < 0 ? 14 : 22, {5. * k - 5, 0}, turned(1, side * .8)), 0, 0, 5, 8, side < 0 ? kRed : kBlue);
+                     lens(t, 1, 30);
+                   }});
   Stage stage;
   const int width = (height * 16 / 9 + 1) / 2 * 2;
   for (const Scenery& s : all) {
