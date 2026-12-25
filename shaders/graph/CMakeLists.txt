@@ -10,7 +10,7 @@
 
 # Every kernel with contraction pinned off (the noContract mark the registry asks of fused forms and the members they
 # replace).
-pld_gpu_shader_library(pld_graph_shaders NAMESPACE palladion::graph::shaders NO_CONTRACT INCLUDES ../package
+pld_gpu_shader_library(pld_graph_shaders NAMESPACE palladion::graph::shaders NO_CONTRACT INCLUDES ../package ../common
   SOURCES ops.slang fused.slang kinds.slang pkg_texel.slang pkg_texel_h16.slang pkg_effect.slang pkg_grain.slang
           pkg_filter.slang effect_encode.slang grain_encode.slang cost.slang unorm8_check.slang shutter.slang
           run_ops.slang)
@@ -31,7 +31,7 @@ pld_gpu_shader_library(pld_graph_control_shaders NAMESPACE palladion::graph::con
 # The recorded hardware-rounding cases (graph-check's HardwareRoundingRecorded, graph-cost's pair): the fused kernels and
 # a pointwise pair with the targets' own pack and unpack in place of the forms' rounding, pinned like the rest. A
 # library of their own, outside the required set: the required cases keep roundUnorm8 and roundHalf.
-pld_gpu_shader_library(pld_graph_hw_shaders NAMESPACE palladion::graph::hw NO_CONTRACT INCLUDES ../package
+pld_gpu_shader_library(pld_graph_hw_shaders NAMESPACE palladion::graph::hw NO_CONTRACT INCLUDES ../package ../common
   SOURCES fused_hw8.slang fused_hw16.slang cost_hw.slang)
 
 # The evidence probes (graph-check's PinEvidenceRecorded, recorded and failing nothing), in no graph and no required
@@ -64,7 +64,7 @@ add_custom_command(OUTPUT ${_pld_graph_salt_outputs}
   VERBATIM)
 list(TRANSFORM _pld_graph_salted PREPEND "${_pld_graph_salt_dir}/" OUTPUT_VARIABLE _pld_graph_salted_sources)
 list(TRANSFORM _pld_graph_salted_sources APPEND ".slang")
-pld_gpu_shader_library(pld_graph_cost_salt_shaders NAMESPACE palladion::graph::cost_salt NO_CONTRACT INCLUDES ../package
+pld_gpu_shader_library(pld_graph_cost_salt_shaders NAMESPACE palladion::graph::cost_salt NO_CONTRACT INCLUDES ../package ../common
   SOURCES ${_pld_graph_salted_sources})
 
 # Shared calibration support; no dependency on graph-check's registry or a particular lane's shaders.

@@ -38,13 +38,13 @@ int code_of(double linear) { return int(std::floor(255.0 * cf::srgb_encode(std::
 }  // namespace
 
 TEST(ViewTransforms, TheTableHoldsTheFormulaAndTheOpenColorIOViews) {
-  ASSERT_EQ(fr::view_transforms().size(), 9u);
+  ASSERT_EQ(fr::view_transforms().size(), 8u);
   const fr::ViewTransformEntry* e = fr::find_view_transform("test:reinhard-w4");
   ASSERT_NE(e, nullptr);
   EXPECT_EQ(e->kind, fr::ViewTransformKind::Formula);
   EXPECT_EQ(e->shader_id, 1u);
   uint32_t id = 2;  // composite_common.slang's ids, in the build's order
-  for (const char* n : {"AgX", "ACES 2.1", "AgX film"}) {
+  for (const char* n : {"AgX", "ACES 2.1"}) {
     const fr::ViewTransformEntry* v = fr::find_view_transform(n);
     ASSERT_NE(v, nullptr) << n;
     EXPECT_EQ(v->kind, fr::ViewTransformKind::OpenColorIO) << n;
@@ -120,8 +120,8 @@ TEST(ViewTransforms, TheBuildRebuildsTheViewsWhenAFileAConfigReadsChanges) {
   EXPECT_NE(d.find("view_transforms.slang:"), std::string::npos) << d;
   EXPECT_NE(d.find("cpp/render/frame/colour/agx.ocio"), std::string::npos) << d;
   EXPECT_NE(d.find("cpp/render/frame/colour/agx_contrast.spi1d"), std::string::npos) << d;
-  EXPECT_NE(d.find("cpp/render/frame/colour/agx_film_contrast.spi1d"), std::string::npos) << d;
-  EXPECT_NE(d.find("shaders/frame/pbr_neutral.slang"), std::string::npos) << d;
+  EXPECT_NE(d.find("shaders/common/palladion/looks.slang"), std::string::npos) << d;
+  EXPECT_NE(d.find("shaders/common/palladion/light_colour.slang"), std::string::npos) << d;
 }
 
 // Every path in the depfile, target and prerequisites, is one word of a Makefile rule: a space and
@@ -137,7 +137,7 @@ TEST(ViewTransforms, TheDepfileEscapesEveryPathForMake) {
   fs::copy(PLD_FRAME_COLOUR_DIR, root / "cpp/render/frame/colour", fs::copy_options::recursive);
   const std::vector<std::string> args = {PLD_OCIO_VIEWS_TOOL, "--root", root.string(), "--slang", (dir / "out $v.slang").string(),
                                          "--cpp", (dir / "out.cpp").string(), "--depfile", (dir / "v.d").string(), "--view",
-                                         "AgX|cpp/render/frame/colour/agx.ocio|Linear Rec.709 (sRGB)|sRGB - Display|AgX"};
+                                         "AgX|cpp/render/frame/colour/agx.ocio|Linear Rec.2020|sRGB - Display|AgX"};
   std::vector<char*> argv;
   for (const std::string& a : args) argv.push_back(const_cast<char*>(a.c_str()));
   argv.push_back(nullptr);

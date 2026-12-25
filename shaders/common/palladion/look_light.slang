@@ -10,11 +10,10 @@
 #include "palladion/looks.slang"
 
 static const uint LOOK_FILM = 0u, LOOK_VIVID = 1u, LOOK_SOFT = 2u;  // palladion.schema.Look
-// No light x gives a channel above this times x's largest: what is dimmer than a level by it need not be asked.
-static const float LOOK_MOST = 2.0;
+// No light x gives a channel above this times x's largest, which are over other primaries (film the most, 2.63): what is dimmer than a level by it need not be asked.
+static const float LOOK_MOST = 2.7;
 
 float3 lookLight(uint look, float3 light) {
-    const float3 l = toLight(light);
-    if (look == LOOK_VIVID) return vividLook(l, PEAK_GLOW);
-    return look == LOOK_SOFT ? softLook(l, PEAK_GLOW) : filmLook(l, PEAK_GLOW, false);
+    if (look == LOOK_VIVID) return vividLook(light, PEAK_GLOW);
+    return look == LOOK_SOFT ? softLook(light, PEAK_GLOW) : filmLook(light, PEAK_GLOW, false);
 }

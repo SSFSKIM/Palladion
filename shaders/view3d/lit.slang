@@ -7,7 +7,7 @@ import palladion.shader;
 #endif
 #include "lamps_of.slang"
 
-struct Arriving : IArriving {
+struct ArrivesAt : IArriving {
     LampShares shares;
     Surface at;
     int2 p;
@@ -18,10 +18,14 @@ struct Arriving : IArriving {
 #endif
 };
 
-// Radiance with alpha 1, or display-linear light with alpha 0, rounded to halves as a target would keep them.
-float4 surfaceLight(Lit* lit, Surface f, int2 p) {
+// What the surface scatters at its point, by its draw and by what its images or its shader say there; whether one of them
+// leans it from its normal; and how much of the light from all round they let to it. Not of one that has its light already, which is d.base's colour.
+// `answered`: all that a package's shader has said of its surface, as surfaceLight gives it, or below 0 in alpha.
+Scattering scatteringOf(Lit* lit, Surface f, int2 p, out Look d, out bool leans, out float open, out float4 answered) {
+    answered = float4(0.0, 0.0, 0.0, -1.0);
     const Chunk chunk = chunkOf(SHADED, f.triangle);
-    Look d = lookOf(chunk);
+    d = lookOf(chunk);
+    leans = leansBy(chunk.looks);
     float3 normal = f.normal;
     if (d.meta.w != 0u || hasImages(chunk.looks)) {  // what is linear over the triangle; the surface's point may lie past its edge
         const Placed place = placeOf(chunk);
@@ -37,16 +41,20 @@ float4 surfaceLight(Lit* lit, Surface f, int2 p) {
         }
     }
     holdMaterial(d);
-    if (!f.lit) return float4(roundHalf3(d.base.rgb), 0.0);
+    open = 1.0 - d.params.z;
+    if (!f.lit) return (Scattering)0;
     const float3 at = surfacePoint(lit->camera, p, f);
     const float3 toEye = SHADED->step[0].camPos.w > 0.5 ? normalize(SHADED->step[0].camPos.xyz - at) : SHADED->step[0].camBack.xyz;
-    bool leans = leansBy(chunk.looks);
-    float open = 1.0 - d.params.z, spread = 0.0;
 #ifdef VIEW_MATERIALS
+    float spread = 0.0;
     if (wearsShader(d)) {
         // Past the room for the others the frame is drawn again.
         const uint4 words = f.index == kFirstSurface ? lit->materialFirst.Load(int3(p, 0)) : f.index < lit->materialRoom ? lit->materialRest[f.index] : 0u;
         const MaterialRecord r = unpackMaterial(words, normal);
+        if (r.alone) {
+            answered = float4(r.emitted, r.shown ? 0.0 : 1.0);
+            return (Scattering)0;
+        }
         d.base.rgb = r.base, d.params.x = r.metal, d.emission = float4(r.emitted, r.roughness);
         open = r.open, spread = r.spread;
         if (r.bent) normal = towardsViewer(r.normal, toEye), leans = true;
@@ -56,8 +64,39 @@ float4 surfaceLight(Lit* lit, Surface f, int2 p) {
 #ifdef VIEW_MATERIALS
     s.width = widthInPixel(s.width, 0.0, spread);
 #endif
-    const Arriving arriving = { lit->shares, f, p, leans };
+    return s;
+}
+
+// Radiance with alpha 1, or display-linear light with alpha 0, rounded to halves as a target would keep them.
+float4 surfaceLight(Lit* lit, Surface f, int2 p) {
+    Look d;
+    bool leans;
+    float open;
+    float4 answered;
+    const Scattering s = scatteringOf(lit, f, p, d, leans, open, answered);
+    if (answered.a >= 0.0) return float4(roundHalf3(answered.rgb), answered.a);
+    if (!f.lit) return float4(roundHalf3(d.base.rgb), 0.0);
+    const ArrivesAt arriving = { lit->shares, f, p, leans };
     return float4(roundHalf3(litLight(lit, s, SHADED->step[0].env.rgb, open, arriving)), 1.0);
+}
+
+// Of a pixel whose four samples see one surface, or nothing: what litSamples gives of each. False for another pixel.
+bool litWhole(Shaded* shaded, int2 p, float3 background, out float4 colour, out uint draw) {
+    Lit* lit = litOf(shaded);
+    colour = float4(background, 0.0);
+    draw = 0u;
+    const Surfaces surfaces = lit->surfaces;
+    const uint2 k = surfaces.k.Load(int3(p, 0));
+    if (k.y >> 28 == 0u) return true;
+    const uint2 s = surfaces.s.Load(int3(p, 0));
+    if (k.y >> 28 != 1u || (s.x >> 22 & 127u) != 15u) return false;  // several, or not all of the samples, or a point at one of them
+    Surface f;
+    f.depth = asfloat(k.x), f.flat = fromOctahedral(k.y, 14), f.normal = fromOctahedral(s.x, 11);
+    f.samples = f.seen = 15u, f.place = 0.5;
+    f.lit = (s.x >> 29 & 1u) != 0u, f.triangle = s.y, f.index = kFirstSurface;
+    colour = surfaceLight(lit, f, p);
+    draw = drawOf(shaded, f.triangle) + 1u;
+    return true;
 }
 
 // The colours of a pixel's four samples; `background`, which is display-linear, where nothing opaque is. And the

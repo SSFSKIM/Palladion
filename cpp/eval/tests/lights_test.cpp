@@ -177,21 +177,23 @@ TEST(Lights, AnAutomaticFillFollowsTheLampsAndAStatedOneItsOwnColour) {
     const Floats got = of(*root(bytes).tier1()->fill()->values()->Get(0));
     // A quarter of the sun's lux and the panel's lumens over the area, by the surfaces' colour, all round, of which kFillHue
     // keeps its hue.
-    std::array<double, 3> want{1, 0.5, 0.25};
+    std::array<double, 3> want = ir::to_light(std::array<double, 3>{1, 0.5, 0.25});  // what is stated in sRGB, as light
+    const std::array<double, 3> sun_gives = ir::to_light(std::array<double, 3>{2, 1, 0});
     if (automatic) {
-      const auto luminance = [](const std::array<double, 3>& v) { return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]; };
-      std::array<double, 3> sent{mean[0] * (2 + 3), mean[1] * (1 + 3), mean[2] * (0 + 3)};
-      for (std::size_t k = 0; k < 3; ++k) want[k] = 2 / std::numbers::pi * std::lerp(luminance(sent), sent[k], kFillHue);
+      std::array<double, 3> sent = ir::to_light(mean);
+      for (std::size_t k = 0; k < 3; ++k) sent[k] *= sun_gives[k] + 3;
+      for (std::size_t k = 0; k < 3; ++k) want[k] = 2 / std::numbers::pi * std::lerp(ir::light_luminance(sent), sent[k], kFillHue);
     }
     for (std::size_t k = 0; k < 3; ++k) EXPECT_FLOAT_EQ(got[k], float(want[k]));
-    // More of it goes the way that the lamps' light does, by their share of all the light: 1.1404 of the sun, 3 of the panel.
+    // More of it goes the way that the lamps' light does, by their share of all the light: of the panel's it is 3.
     const auto* lean = root(bytes).tier1()->fill()->lean();
     ASSERT_EQ(lean != nullptr, automatic);
     if (!automatic) continue;
     const Floats way = of(*lean->Get(0));
     EXPECT_EQ(way[0], 0);
     EXPECT_EQ(way[1], 0);
-    EXPECT_FLOAT_EQ(way[2], float(-kFillLean * (sided ? 1 : 1.1404 / 4.1404)));
+    const double of_sun = ir::light_luminance(sun_gives);
+    EXPECT_FLOAT_EQ(way[2], float(-kFillLean * (sided ? 1 : of_sun / (of_sun + 3))));
   }
 }
 

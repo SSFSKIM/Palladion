@@ -2,9 +2,10 @@
 // pre-exposed scene radiance (radiance in nits times 1 / (1.2 x 2^EV100)), giving display-linear
 // colour. An entry is a formula or an OpenColorIO view, whose GPU code and tables OpenColorIO
 // generates at build time from the config (shaders/frame/CMakeLists.txt): `AgX` from the config
-// Palladion writes (cpp/render/frame/colour/) and `AgX film` beside it, `ACES 2.1` from
-// OpenColorIO's built-in config. `Khronos PBR Neutral` is a formula of the build's table
-// (shaders/frame/pbr_neutral.slang). What an author names is a look (palladion/ir/look.h). Each is
+// Palladion writes (cpp/render/frame/colour/), `ACES 2.1` from OpenColorIO's built-in config.
+// `Khronos PBR Neutral` and `film 2` are formulas of the build's table, and so are the three looks
+// on PQ (shaders/common/palladion/looks.slang). All take light over Rec. 2020's primaries. What an
+// author names is a look (palladion/ir/look.h). Each is
 // within one 8-bit code of OpenColorIO's CPU processor, or of its formula in float64, on K4's patch
 // set (frame_gpu_test).
 #pragma once

@@ -1454,6 +1454,10 @@ bool Preparer::geometry(std::uint32_t i) {
         return false;
       };
       if (reads & (kReadsColor | kReadsValue)) return lacks("a colour or a value of each vertex, which no surface brings to it yet");
+      if (reads & kLetsThrough) {
+        d_.add(ir::code("NOT_DRAWN_YET"), name + ": its material can return an opacity below 1 (withOpacity), and a surface with a shader's material is drawn opaque yet");
+        return false;
+      }
       if (const S::ParametricSurface* ps = s.source_as_ParametricSurface()) {
         if (reads & kReadsUv2) return lacks("a second set of coordinates (kReadsUv2), and a surface given as a formula has one");
         return surface(i, *ps);

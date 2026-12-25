@@ -4,13 +4,12 @@
 #include "palladion/looks.slang"
 static const uint DEVELOP_VIVID = 1u, DEVELOP_SOFT = 2u, DEVELOP_FILM = 3u, DEVELOP_ON_PQ = 3u;  // air.cpp's air_look; the last is added to the others
 float3 developed(uint by, float3 light) {
-    const float3 l = toLight(light);
     switch (by) {
-    case DEVELOP_VIVID: return vividLook(l, 1.0);
-    case DEVELOP_SOFT: return softLook(l, 1.0);
-    case DEVELOP_FILM: return filmLook(l, 1.0, false);
-    case DEVELOP_VIVID + DEVELOP_ON_PQ: return vividLook(l, PEAK_PQ);
-    case DEVELOP_SOFT + DEVELOP_ON_PQ: return softLook(l, PEAK_PQ);
-    default: return filmLook(l, PEAK_PQ, true);
+    case DEVELOP_VIVID: return vividLook(light, 1.0);
+    case DEVELOP_SOFT: return softLook(light, 1.0);
+    case DEVELOP_FILM: return filmLook(light, 1.0, false);
+    case DEVELOP_VIVID + DEVELOP_ON_PQ: return vividLook(light, PEAK_PQ);
+    case DEVELOP_SOFT + DEVELOP_ON_PQ: return softLook(light, PEAK_PQ);
+    default: return filmLook(light, PEAK_PQ, true);
     }
 }

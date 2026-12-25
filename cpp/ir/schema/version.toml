@@ -54,5 +54,6 @@
 #     A formula reads one (ExprOp.Field).
 # 60: light and mist in the air of a 3D scene: Density with its DensityKind, and Strength.
 # 61: the finish: FrameFinish with its ten properties (Bloom to Exposure), Composition.finish and a snapshot's finish.
-version = 61
-fingerprint = "ed9b96c21b576ab167b965dd0bfce927753d71640e37c31f8ff06f781925de51"
+# 62: a painted surface: ShaderPoint.PaintedSurface, Shader.lamps, BakedShader.lamps.
+version = 62
+fingerprint = "97a54cd2372fe6a17389f20687730385bca595f890ba3d0fe140d09618e15bc9"

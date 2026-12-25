@@ -51,7 +51,8 @@ float3 softLook(float3 light, float peak) {
     return clamp(fromLight(o), 0.0, peak);
 }
 
-// Khronos PBR Neutral (shaders/frame/pbr_neutral.slang) with the display's peak in the place of its white.
+// Khronos PBR Neutral, by its specification (https://github.com/KhronosGroup/ToneMapping/tree/main/PBR_Neutral, Apache-2.0), with the
+// display's peak in the place of its white. It is defined over sRGB's primaries.
 float3 vividLook(float3 light, float peak) {
     float3 c = max(fromLight(light), 0.0);
     const float low = min(c.x, min(c.y, c.z)), start = 0.8 - 0.04;

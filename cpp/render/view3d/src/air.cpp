@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <vector>
 
+#include "palladion/ir/light_colour.h"
 #include "palladion/ir/look.h"
 #include "palladion/ir/output_transform.h"
 #include "palladion/render/view3d/prepare.h"
@@ -263,6 +264,7 @@ void put_air(const scene::FrameDescription& d, const AirPicture& p, U step, U ow
     abi::AirLayer l{};
     const bool shown = a.domain == schema::RadiometricDomain::DisplayReferred;
     for (std::size_t c = 0; c < 3; ++c) l.colour[c] = float(a.color[c] * (shown ? 1. : exposure));
+    if (!shown) ir::turn_to_light(l.colour);
     l.kind = U(a.kind) | (a.covers ? 1u << 8 : 0u) | (shown ? 1u << 9 : 0u);
     l.gain = float(gain), l.a = a.shape[0], l.b = a.shape[1], l.start = float(start);
     std::memcpy(out, &l, sizeof l), out += sizeof l;

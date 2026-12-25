@@ -27,7 +27,7 @@ constexpr auto kShown = schema::RadiometricDomain::DisplayReferred, kScene = sch
 D3 operator+(D3 a, D3 b) { return {a[0] + b[0], a[1] + b[1], a[2] + b[2]}; }
 D3 operator*(double s, D3 a) { return {s * a[0], s * a[1], s * a[2]}; }
 double dot(D3 a, D3 b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
-double luminance(D3 c) { return dot(c, {.2126, .7152, .0722}); }
+double luminance(D3 c) { return dot(c, {.2627, .6780, .0593}); }  // of light
 
 struct Cube {
   D3 at;

@@ -93,7 +93,7 @@ TEST(LooksGpu, EachViewIsWithinItsDefinition) {
     cf::Rgb c{std::pow(u(random), purity), std::pow(u(random), purity), std::pow(u(random), purity)};
     const double most = std::max({c[0], c[1], c[2], 1e-9});
     for (double& v : c) v *= bright / most;
-    if (i % 2) c = ir::from_light(c);
+    if (i % 2 == 0) c = ir::to_light(c);
     light.push_back({float(c[0]), float(c[1]), float(c[2]), 1});
   }
   for (const cf::Rgb& c : {cf::Rgb{0, 0, 0}, {.18, .18, .18}, {1, 1, 1}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {1, 1, 0}, {0, 1, 1}, {1, 0, 1}, {-1, -1, -1}})
@@ -112,7 +112,7 @@ TEST(LooksGpu, EachViewIsWithinItsDefinition) {
     std::size_t at = 0;
     for (std::size_t i = 0; i < light.size(); ++i) {
       const cf::Rgb g{got[i][0], got[i][1], got[i][2]};
-      const double off = worst_code(g, must({light[i][0], light[i][1], light[i][2]}), pq);
+      const double off = worst_code(g, must(ir::from_light(cf::Rgb{light[i][0], light[i][1], light[i][2]})), pq);
       if (!(off <= worst)) worst = off, at = i;
       top = std::max({top, g[0], g[1], g[2]});
     }
