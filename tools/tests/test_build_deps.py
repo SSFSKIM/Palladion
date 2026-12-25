@@ -188,6 +188,8 @@ def test_the_object_store_gives_another_checkout_the_object_and_what_was_said(tm
     for e in (tmp_path / "store").glob("??/*.o"):
         e.write_bytes(bytes(e.stat().st_size))
     assert compiled(one) == (1, obj, said) and compiled(one) == (0, obj, said)
+    (two / "x.cpp").write_text('asm(".incbin \\"/dev/null\\"");\n')  # a file that the text only names
+    assert [compiled(two)[0], compiled(two)[0]] == [1, 1]
     env = {**os.environ, "PALLADION_OBJECT_STORE_GB": "0"}
     subprocess.run([sys.executable, str(REPO / "cmake/object_store.py"), str(tmp_path / "store")], env=env, check=True)
     assert list((tmp_path / "store").glob("??/*")) == []

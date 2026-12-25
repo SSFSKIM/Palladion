@@ -72,7 +72,12 @@ fi
 if [ -n "$text" ]; then
   # The compile says the warnings, but for one about how a header was found, which only this step can.
   "${read_[@]}" -Wno-everything -Wnonportable-include-path -E -frewrite-includes -o "$text" "$src" || { r=$?; rm -f "$text"; exit $r; }
-  set -- "${compile[@]}" -o "$out" -c "$text"
+  if LC_ALL=C grep -qE '^[[:space:]]*#[[:space:]]*embed|\.incbin' "$text"; then
+    rm -f "$text"  # these only name the file they take in, so the text isn't all of it: as it came, for this checkout
+    text=
+  else
+    set -- "${compile[@]}" -o "$out" -c "$text"
+  fi
 fi
 # The server keeps the TMPDIR of whichever compile starts it, for every later
 # compile from every checkout, so a caller's own temporary directory, removed when
