@@ -1,6 +1,8 @@
 """Meshes whose points are data over time (`Mesh.from_samples`)."""
 
 import hashlib
+import re
+import warnings
 
 import numpy as np
 import pytest
@@ -208,3 +210,21 @@ def test_a_flip_book_is_not_drawn_yet():
     points, faces = waves()
     with pytest.raises(NotImplementedError, match="flip book"):
         P.Mesh.from_samples(24, [(points[0], faces), (points[1], faces)], None)
+
+
+@pytest.mark.parametrize("change, says", [
+    (lambda v: v, None),
+    (lambda v: v / 24, "0.04[0-9]* times as long"),
+    (lambda v: v[..., [2, 1, 0]], "another way"),
+])
+def test_speeds_that_do_not_fit_the_points_are_said(own_store, change, says):
+    points, faces = waves()
+    points[0] = points[1] - 1e-9  # it begins at rest
+    speed = change(np.gradient(points, 1 / 24, axis=0))
+    from palladion.three_d.mesh import SpeedWarning
+    with warnings.catch_warnings(record=True) as got:
+        warnings.simplefilter("always")
+        P.Mesh.from_samples(24, dict(place=points, velocity=speed), faces)
+        P.Mesh.from_samples(24, dict(place=points, velocity=3 * speed), faces, sliding=True)
+    got = [str(w.message) for w in got if issubclass(w.category, SpeedWarning)]
+    assert len(got) == (says is not None) and all(re.search(says, g) and "sliding=True" in g for g in got), got

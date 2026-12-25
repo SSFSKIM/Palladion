@@ -1848,6 +1848,7 @@ bool Preparer::shape(std::uint32_t i, const S::SampledMesh& s, std::uint32_t rea
   p.geometry = {NodeGeometry::Kind::Shape, hash};
   p.local_bounds = out.boxes.front();
   p.shape = std::make_shared<const NodePrep::ShapePrep>(std::move(out));
+  e_.shapes = true;
   return true;
 }
 

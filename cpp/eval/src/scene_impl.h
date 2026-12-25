@@ -1118,7 +1118,9 @@ struct SceneEvaluator::Impl {
   bool densities = false;
   /// A surface's material is a shader's, which none holds either.
   bool materials = false;
-  bool has_snapshots() const { return !pictures && !effects && !materials && !rows && !densities && sky_picture < 0; }
+  /// A mesh whose points are given over time, which none holds either.
+  bool shapes = false;
+  bool has_snapshots() const { return !pictures && !effects && !materials && !shapes && !rows && !densities && sky_picture < 0; }
   /// The nodes with entries (package.fbs Node.world), and per entry how it is laid out (LayoutMemo), at entry_at[layer] on.
   /// `in_world`: an entry stands in the world, so the camera is asked for its pose and its lens.
   std::vector<LayerPrep> layers;
