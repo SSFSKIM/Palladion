@@ -1304,7 +1304,7 @@ Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, co
     Vec veil = glare + own[k].veil * 0.5;
     if (layered_)
       for (std::size_t i = 0; i < own.size(); ++i)
-        if (i != k && own[i].from < own[k].from) veil += own[i].veil;
+        if (i != k && own[i].from + own[i].to < own[k].from + own[k].to) veil += own[i].veil;
     out.sent += (one - veil) * much;
   }
   out.much = luminance(out.light, world_.primaries);
