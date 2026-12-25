@@ -1,6 +1,7 @@
 #include "world.h"
 
 #include <atomic>
+#include <bit>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -1663,7 +1664,7 @@ Shown Stage::painted(const Meeting& m, const Vec& v, const Eye& eye) const {
     double falls = 0, facing = -1;
   };
   std::vector<Known> lamps(world_.lamps.size());
-  double strongest = 0;
+  double strongest = 0, brightest = 0;  // the most that one gives a surface square to it, of its matte part and of its glint
   for (std::size_t k = 0; k < lamps.size(); ++k) {
     const Lamp& l = world_.lamps[k];
     if (!l.lights.body(m.body)) continue;
@@ -1671,7 +1672,7 @@ Shown Stage::painted(const Meeting& m, const Vec& v, const Eye& eye) const {
     one.from.emplace(l, front.at);
     if (!one.from->some()) continue;
     one.color = l.color * l.diffuse, one.middle = one.from->middle(front.at), one.falls = one.from->falls(front.at), one.facing = std::clamp(dot(n, one.middle), -1.0, 1.0);
-    strongest = std::max(strongest, y(one.color) * one.falls);
+    strongest = std::max(strongest, y(one.color) * one.falls), brightest = std::max(brightest, y(l.color) * l.specular * one.falls);
   }
   /// Sums over directions; a mean once it is divided by how many.
   struct Sums {
@@ -1702,7 +1703,7 @@ Shown Stage::painted(const Meeting& m, const Vec& v, const Eye& eye) const {
       if (k == ~0u || !lamps[k].from || !lamps[k].from->some()) continue;
       a.lamps[i] = {s.lamps[k][1] > 0 ? s.lamps[k][0] / s.lamps[k][1] : 0, lamps[k].facing, written(lamps[k].color * (lamps[k].falls / kPi)), lamps[k].middle};
     }
-    a.together = strongest > 0 ? together / strongest : 0, a.shine = strongest > 0 ? y(s.highlight) / s.ways / strongest : 0;
+    a.together = strongest > 0 ? together / strongest : 0, a.shine = brightest > 0 ? y(s.highlight) / s.ways / brightest : 0;
     a.open = y(s.bare) > 0 ? y(s.around) / y(s.bare) : 1;
     a.around = written(s.around / s.ways), a.rest = written(rest), a.unshaded = written(unshaded), a.highlight = written(s.highlight / s.ways);
     return body.written->shown(t, a);

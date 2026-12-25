@@ -1911,6 +1911,132 @@ TEST(ExactScene, WhatAShaderAnswers) {
   }
 }
 
+/// A painted surface that shows what a function here says of what arrives, and keeps the last it was told.
+struct Paints : Written {
+  std::function<Shown(const Told&, const Arriving&)> say;
+  mutable std::mutex one;
+  mutable Arriving told;
+  explicit Paints(std::function<Shown(const Told&, const Arriving&)> say) : say(std::move(say)) {}
+  Answered at(const Told&) const override { throw std::runtime_error("a painted surface has no matter"); }
+  bool painted() const override { return true; }
+  Shown shown(const Told& t, const Arriving& a) const override {
+    const std::lock_guard<std::mutex> only(one);
+    told = a;
+    return say(t, a);
+  }
+};
+
+TEST(ExactScene, WhatArrivesAtAPaintedSurface) {
+  // A panel straight above, which a sheet hides by half, and beside it a wide sun and a ball that aren't named; from the lit side,
+  // and from below, where the light is on its back.
+  const auto near_ = [](const Vec& got, const Vec& want, double within, const std::string& what) {
+    EXPECT_LT(largest(got - want), within * (1e-3 + largest(want))) << what << ": " << got.x << " " << got.y << " " << got.z << ", wants " << want.x << " " << want.y << " " << want.z;
+  };
+  for (const Primaries primaries : {Primaries::Srgb, Primaries::Rec2020})
+    for (const double side : {1.0, -1.0}) {
+      World w;
+      w.primaries = primaries;
+      const auto light = [&](const Vec& c) { return lit_in(primaries, c); };
+      const Vec warm{1, 0.7, 0.4}, blue{0.3, 0.5, 1}, sky{0.2, 0.3, 0.5};
+      Lamp panel{.kind = Lamp::Kind::Panel, .color = light(warm), .middle = {0, 0, 2}, .right = {1.5, 0, 0}, .up = {0, 1, 0}, .way = {0, 0, -1}, .lumens = 10};
+      Lamp sun{.color = light(blue), .to = slanted(40, 2), .lux = 0.8, .across = 0.3}, ball{.kind = Lamp::Kind::Ball, .color = light(warm), .middle = {-1, -1, 1}, .lumens = 6, .radius = 0.2};
+      Lamp elsewhere{.lights = {.all = false, .bodies = {1}}, .to = {0, 0, 1}, .lux = 5};
+      ball.diffuse = 0.5, ball.specular = 3;
+      w.lamps = {sun, panel, ball, elsewhere};
+      const Paper p{{0.6, 0.5, 0.3}, 0.2, 0.4};
+      w.bodies = {floor_of(p), quad("sheet", {0.5, 0, 1}, {0.5, 0, 0}, {0, 0.4, 0})};
+      const auto paints = std::make_shared<Paints>([](const Told&, const Arriving& a) { return Shown{Vec{1, 1, 1} * (a.lamps[0].arrives * a.lamps[0].arrives)}; });
+      w.bodies[0].written = paints, w.bodies[0].told_of = {1, 3, ~0u};
+      w.sky = {light(sky), light(sky), light(sky)}, w.fill.radiance = light({0.05, 0.05, 0.05}), w.fill.reach = 1e-9;
+      const Vec v = {slanted(30).x, slanted(30).y, slanted(30).z * side};
+      w.camera = looking(v, 1e-6);
+      const std::string what = std::string(side > 0 ? "lit" : "from below") + (primaries == Primaries::Srgb ? "" : ", in wider primaries");
+      expect_code(one_code(w), {0.25, 0.25, 0.25}, what, 0.6);
+      const Arriving a = paints->told;
+      EXPECT_NEAR(a.lamps[0].arrives, 0.5, 0.01) << what;
+      EXPECT_NEAR(a.lamps[0].facing, side, 1e-12) << what;
+      near_(a.lamps[0].to, {0, 0, 1}, 1e-12, what);
+      double falls = 0;  // on what is square to it
+      constexpr int n = 400;
+      for (int i = 0; i < n; ++i)
+        for (int j = 0; j < n; ++j) {
+          const Vec q{((i + 0.5) / n - 0.5) * 1.5, (j + 0.5) / n - 0.5, 2};
+          falls += 10 / (kPi * 1.5) * (1.5 / (n * n)) * std::pow(q.z, 2) / std::pow(dot(q, q), 2);
+        }
+      near_(a.lamps[0].light, warm * (falls / kPi), 1e-3, what + ", the panel's light");
+      for (const std::size_t none : {1, 2, 3}) {
+        EXPECT_EQ(a.lamps[none].arrives, 0) << what;
+        EXPECT_EQ(a.lamps[none].facing, -1) << what;
+        near_(a.lamps[none].light, {}, 1e-12, what), near_(a.lamps[none].to, {0, 0, -side}, 1e-12, what);
+      }
+      const double d2 = 3, from_ball = 0.5 * 6 / (4 * kPi * d2), cos_ball = 1 / std::sqrt(3.0);
+      const double strongest = std::max({luminance(warm) * falls, luminance(blue) * 0.8, luminance(warm) * from_ball});
+      near_(a.unshaded, blue * (0.8 / kPi) + warm * (from_ball / kPi), 1e-9, what + ", unshaded");
+      near_(a.around, (sky + Vec{0.05, 0.05, 0.05}) * (side > 0 ? 1 : 1), side > 0 ? 0.35 : 1e-9, what + ", from all round");
+      if (side < 0) {
+        EXPECT_NEAR(a.together, 0, 1e-12) << what;
+        near_(a.rest, {}, 1e-12, what), near_(a.highlight, {}, 1e-12, what);
+        EXPECT_NEAR(a.open, 1, 1e-12);
+        continue;
+      }
+      const Vec rest = blue * (0.8 * slanted(40, 2).z / kPi) + warm * (from_ball * cos_ball / kPi);
+      near_(a.rest, rest, 0.01, what + ", the rest");
+      EXPECT_NEAR(a.together, (luminance(rest) * kPi + luminance(warm) * falls * 0.5) / strongest, 0.01) << what;
+      // What it mirrors of them all, as the light page's surface does with no matte part.
+      auto gloss = p.answer(v);
+      gloss.matte = {};
+      if (primaries == Primaries::Srgb) {
+        Vec want;
+        const Frame disc(sun.to);
+        const double whole = 1 - std::cos(0.15);
+        for (int i = 0; i < n; ++i)
+          for (int j = 0; j < n; ++j) {
+            const double c = (i + 0.5) / n * whole, s = std::sqrt(c * (2 - c)), turn = 2 * kPi * (j + 0.5) / n;
+            want += p.sent(gloss, v, disc.out({s * std::cos(turn), s * std::sin(turn), 1 - c})) * blue * (0.8 / std::pow(std::sin(0.15), 2) * 2 * whole / (n * n));
+            const Vec q{-(i + 0.5) / n * 0.75, (j + 0.5) / n - 0.5, 2};  // the half that no sheet hides
+            want += p.sent(gloss, v, unit(q)) * warm * (10 / (kPi * 1.5) * 0.75 / (n * n) * q.z / std::pow(length(q), 3));
+          }
+        over_ball(ball, {}, [&](const Vec& l, double solid) { want += p.sent(gloss, v, l) * warm * (3 * 6 / (4 * kPi * kPi * 0.04) * solid); });
+        near_(a.highlight, want, 0.03, what + ", the highlight");
+        EXPECT_NEAR(a.shine, luminance(want) / std::max({luminance(warm) * falls, luminance(blue) * 0.8, luminance(warm) * from_ball * 6}), 0.03 * a.shine);
+      }
+    }
+  // A wall hides half of all round, and one of the sky's two sides of light; shown it is a colour that no look and no exposure
+  // changes, as light it is the scene's.
+  World w;
+  w.bodies = {floor_of({{0.6, 0.5, 0.3}, 0, 1}), quad("wall", {0.01, 0, 0}, {0, 1e4, 0}, {0, 0, 1e4})};
+  w.sky = {{0.4, 0.2, 0.1}, {0.4, 0.2, 0.1}, {}};
+  const auto paints = [&](std::function<Shown(const Told&, const Arriving&)> say) { w.bodies[0].written = std::make_shared<Paints>(std::move(say)); };
+  w.camera = looking(slanted(20, kPi), 1e-6), w.camera.ev100 = 2;
+  paints([](const Told&, const Arriving& a) { return Shown{{a.open, a.around.x, a.around.y}}; });
+  for (const char* look : {"none", "vivid"}) expect_code(one_code(w, look), {0.5, 0.2, 0.1}, "half of all round", 0.6);
+  paints([](const Told&, const Arriving& a) { return Shown{a.around, true}; });
+  expect_code(one_code(w), Vec{0.2, 0.1, 0.05} * (1 / 4.8), "as light", 0.6);
+  w.background = {0.5, 0.5, 0.5};
+  paints([](const Told&, const Arriving&) { return Shown{{0.1, 0.2, 0.3}, false, 0.25}; });
+  expect_code(one_code(w), Vec{0.1, 0.2, 0.3} * 0.25 + w.background * 0.75, "seen through");
+  // A drawn edge in a half shadow stands where so much arrives: over a view that is even about it, half is dark.
+  World edge;
+  edge.bodies = {floor_of({{0.6, 0.5, 0.3}, 0, 1}), quad("half", {50, 0, 1}, {50, 0, 0}, {0, 50, 0})};
+  edge.lamps = {{.to = {0, 0, 1}, .lux = 1, .across = 0.2}};
+  edge.bodies[0].told_of = {0};
+  edge.bodies[0].written = std::make_shared<Paints>([](const Told&, const Arriving& a) { return a.lamps[0].arrives >= 0.5 ? Shown{{1, 1, 1}} : Shown{}; });
+  edge.camera = looking({0, 0, 1}, 0.1);
+  expect_code(one_code(edge), {0.5, 0.5, 0.5}, "a drawn edge", 1.5);
+  // In a mirror, and where light goes on from it, it is matte in its own colour.
+  World m;
+  m.bodies = {floor_of({{0.9, 0.9, 0.9}, 1, 0.3}), quad("wall", {0, 1, 1}, {3, 0, 0}, {0, 0, 1})};
+  m.bodies[1].color = {0.7, 0.4, 0.2}, m.bodies[1].roughness = 1, m.bodies[1].specular = 0;
+  m.lamps = {{.to = unit({0.2, -1, 1}), .lux = 1}}, m.camera = looking(unit({0, -1, 1}), 1e-6);
+  for (const bool all : {false, true}) {
+    m.all_light = all, m.steps = all ? 0 : 1, m.bodies[1].written = nullptr;
+    const Picture plain = draw(Stage(m, kThreads), Look("none", ""), {.width = 4, .height = 4, .tolerance = 0.1, .threads = kThreads});
+    m.bodies[1].written = std::make_shared<Paints>([](const Told&, const Arriving&) { return Shown{{0, 1, 0}}; });
+    const Picture painted = draw(Stage(m, kThreads), Look("none", ""), {.width = 4, .height = 4, .tolerance = 0.1, .threads = kThreads});
+    for (std::size_t i = 0; i < 48; ++i) EXPECT_NEAR(double(plain.value[i]), double(painted.value[i]), 3e-3) << i;
+  }
+}
+
 TEST(ExactScene, AnAuthorsCode) {
   // The author's Slang and the module as they stand, run here: every kind of value arrives, images are read as the light page
   // reads them, the material's functions hold what they are given, and what cannot be made is refused with slangc's words.
@@ -1991,6 +2117,41 @@ struct Tells : ISurfaceMaterial {
     EXPECT_NE(std::string(e.what()).find("nothing"), std::string::npos) << e.what();
   }
   EXPECT_THROW(Code("module shader;", files, "Tells", {}), std::runtime_error);
+  // One that is painted: all that arrives comes to its field, and each kind of answer back.
+  const Code painter(module, {{"paints.slang", R"(
+import palladion.shader;
+struct Paints : IPaintedSurface {
+    struct Params { float edge; };
+    static const uint reads = 0u;
+    static const uint lamps = 2u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) {
+        const int which = int(at.value + 0.5);
+        if (which == 0) return shown(float3(light.lamps[0].arrives.value, light.lamps[1].facing.value, light.lamps[1].lit.value));
+        if (which == 1) return asLight(light.lamps[1].light + light.lamps[0].toLamp);
+        if (which == 2) return shown(float3(light.together.value, light.open.value, light.shine.value)).withOpacity(0.25);
+        if (which == 3) return asLight(light.around + light.rest * 100.0).withOpacity(3.0);
+        if (which == 4) return asLight(light.highlight + light.unshaded * 100.0);
+        return shown(float3(step(light.lamps[0].arrives, p.edge, 0.0), step(light.lamps[0].arrives, p.edge, 0.5), 0.0));
+    }
+};
+)"}}, "Paints", {{Type::Float, "edge", 1, 1}}, true);
+  const auto paints = painter.with({{0.4}, {}, {}});
+  EXPECT_TRUE(paints->painted() && !plain->painted());
+  Arriving a{.together = 0.5, .open = 0.125, .shine = 3, .around = {1, 2, 3}, .rest = {4, 5, 6}, .highlight = {7, 8, 9}, .unshaded = {10, 11, 12}};
+  a.lamps[0] = {0.5, 0.75, {13, 14, 15}, {0, 0.5, 0.25}}, a.lamps[1] = {0.5, 0.25, {16, 17, 18}, {1, 0, 0}};
+  const auto told = [&](double which) {
+    Told t;
+    t.value = which;
+    return paints->shown(t, a);
+  };
+  const auto is = [](const Shown& s, const Vec& color, bool light, double opacity) { return largest(s.color - color) < 1e-4 && s.light == light && s.opacity == opacity; };
+  EXPECT_TRUE(is(told(0), {0.5, 0.25, 0.125}, false, 1));
+  EXPECT_TRUE(is(told(1), {16, 17.5, 18.25}, true, 1));
+  EXPECT_TRUE(is(told(2), {0.5, 0.125, 3}, false, 0.25));
+  EXPECT_TRUE(is(told(3), {401, 502, 603}, true, 1));
+  EXPECT_TRUE(is(told(4), {1007, 1108, 1209}, true, 1));
+  const double part = (0.5 - 0.15) / 0.5;  // smoothstep over .15 to .65
+  EXPECT_TRUE(is(told(5), {1, part * part * (3 - 2 * part), 0}, false, 1));
 }
 
 TEST(ExactScene, WhatStandsBesideTheAir) {
