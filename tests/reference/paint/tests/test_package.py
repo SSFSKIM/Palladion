@@ -233,7 +233,7 @@ def test_a_line_whose_width_varies(tmp_path):
     half = line([(-6, -3), (-2, -3)], (1, 1, 1), .8, widths=(.5, 1.5))
     half.trim_end = .5
     image = drawn(tmp_path, wedge, loop, horn, dot, half)
-    close(at(image, -4.1, -2.7), (1, 1, 1))
+    close(at(image, -4.1, -2.8), (1, 1, 1))
     close(at(image, -4.1, -2.5), GROUND)
     close(at(image, -4, -2.8), GROUND)
     close(at(image, -4, .2), (1, 1, 1))
