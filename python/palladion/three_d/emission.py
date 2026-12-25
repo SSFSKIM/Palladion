@@ -178,7 +178,7 @@ def give(node, what: str, closes=(False, False), **said) -> None:
             color = _ALL
     if "emission_strength" in said:
         strength = _strength(said["emission_strength"], what)
-        if not shines(color) and strength != 1:
+        if not shines(color) and strength != 1 and "emission" not in said:
             _dark(what, strength)
     if unlit and shines(color):
         _both(what)

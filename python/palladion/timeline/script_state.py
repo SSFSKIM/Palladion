@@ -678,7 +678,7 @@ class ScriptState:
                 return None
             target = e.owner
             node = getattr(target, "node", None)
-            if (not isinstance(node, Tracker) or target.channel != "property" or
+            if (not isinstance(node, Tracker) or not node.takes_over or target.channel != "property" or  # a part of a paint
                     target.property != type(node).value.pid or id(node) in writing or node.clips("value")):
                 return None
             key = id(node), target.component

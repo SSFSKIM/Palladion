@@ -85,8 +85,10 @@ def finish(node, what: str, *, metalness, roughness, normal=None, occlusion=None
 
     shine(node, what, closes, metalness=metalness, roughness=roughness)
     said = {"unlit": True} if unlit else {}
-    if emission is not None or is_live(emission_strength) or emission_strength != 1:
-        said |= {"emission": emission, "emission_strength": emission_strength}
+    if emission is not None:
+        said["emission"] = emission
+    if is_live(emission_strength) or emission_strength != 1:
+        said["emission_strength"] = emission_strength
     if said:
         give(node, what, closes, **said)
     for kind, image in (("normal", normal), ("occlusion", occlusion)):

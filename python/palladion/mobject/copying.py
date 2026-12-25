@@ -368,9 +368,16 @@ def own_values(handle, memo: dict, own: bool) -> list:
 
 
 def _alias(real, new, memo: dict):
+    from palladion.paint.node import lights
+
     memo[id(real)] = new
     if real.node is not None and new.node is not None:
         memo[id(real.node)] = new.node
+        if parts := lights(real.node):  # which what goes by its light reads
+            from palladion.three_d.emission import like
+
+            like(new.node, real.node)
+            memo.update(zip(map(id, parts), lights(new.node), strict=True))
 
 
 def _share_declarations(family, memo: dict):

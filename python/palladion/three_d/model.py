@@ -38,6 +38,14 @@ class _Motions:
         self.names, self.read = names, read
 
 
+class _AsSaved:
+    def __repr__(self) -> str:
+        return "as saved"
+
+
+_AS_SAVED = _AsSaved()  # an emission that nobody states: None takes the file's own away
+
+
 class ModelWarning(UserWarning):
     """MODEL_NOT_CARRIED (a registered warning code), at the author's line."""
 
@@ -222,7 +230,7 @@ class Model(ModelPart):
 
     `scene.play(robot.motion("walk"))` plays an animation of the file; `print(robot.motions())` lists them."""
 
-    def __init__(self, file: str | os.PathLike, *, height=None, width=None, depth=None, without=(), emission=None, emission_strength=None,
+    def __init__(self, file: str | os.PathLike, *, height=None, width=None, depth=None, without=(), emission=_AS_SAVED, emission_strength=None,
                  unlit: bool | None = None, key: str | None = None):
         without = (without,) if isinstance(without, str) else tuple(without)
         if unknown := [w for w in without if w not in _LACKS]:
@@ -247,8 +255,10 @@ class Model(ModelPart):
             _refuse("MODEL_INVALID", f"Model({name!r}): it holds nothing that is drawn.")
         self._name, self._motions = Path(name).stem, _Motions(found.motions, found.motion)
         self._sized(name, width=width, depth=depth, height=height)
-        light = {"emission": emission, "emission_strength": emission_strength, "unlit": unlit}
-        if light := {k: v for k, v in light.items() if v is not None}:
+        light = {k: v for k, v in (("emission_strength", emission_strength), ("unlit", unlit)) if v is not None}
+        if emission is not _AS_SAVED:
+            light["emission"] = emission
+        if light:
             self._shines(**light)
         if found.left:
             from palladion.ir.diagnostics import warn_at
