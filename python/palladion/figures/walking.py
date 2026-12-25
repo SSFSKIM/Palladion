@@ -40,10 +40,12 @@ ALONG, ON_SPOT = .8, 1.0
 NARROW = .5
 #: How far the hips go over to the leg that carries them, as a share of its way aside, and by how much they hang on the other side, in radians.
 OVER, HANGS = .75, .055
+#: How far the head nods after the body as that goes up and down, in radians for each leg's length in a step.
+NODS = 4.0
 #: How much of a way of walking is left in a step on the spot.
 STILL = {"swing": .35, "twist": .3, "lean": .3, "bounce": .45, "flex": .5, "lift": .8, "toes_up": .3}
 #: How much of a drawn figure's swing an arm has that is seen from everywhere.
-ARMS = {"arm": .8, "elbow": .75, "hand": .8}
+ARMS = {"arm": 1.0, "elbow": .85, "hand": 1.0}
 #: What a room is left between a figure and a thing that it goes to, in legs, and to another figure.
 ROOM, APART = .45, 1.15
 #: And how far before the middle of its seat one stands who is to sit on it.
@@ -374,9 +376,10 @@ class Way:
             hips, chest = (zero, rows["pitch"], hang), (zero, rows["arch"], -.6 * hang)
             out["neck", "nod"] = rows["neck"] - rows["arch"]
             head = rows["head"] - .75 * (rows["neck"] + rows["pitch"])
-        early = np.interp(q + .8, q, turn)
+        early, late = np.interp(q + .8, q, turn), lambda v, by: np.interp(q - by, q, v)  # noqa: E731
+        bobs = NODS * (late(up, .12) - late(up, .24)) / self.leg * going  # a head comes after the body that carries it
         out |= {("hips", k): v for k, v in zip(("turn", "nod", "tilt"), hips)} | {("chest", k): v for k, v in zip(("turn", "nod", "tilt"), chest)}
-        out |= {("head", "turn"): .8 * np.clip(_blurred(early - turn, .15 * a_step), -.8, .8) - .9 * (hips[0] + chest[0]), ("head", "nod"): head, ("head", "tilt"): -.8 * (hips[2] + chest[2])}
+        out |= {("head", "turn"): .8 * np.clip(_blurred(early - turn, .15 * a_step), -.8, .8) - .85 * late(hips[0] + chest[0], .14), ("head", "nod"): head + bobs, ("head", "tilt"): -.7 * late(hips[2] + chest[2], .14)}
 
         # -- and no lower and no higher than its legs reach
         from .figure import turned
@@ -420,8 +423,7 @@ class Walk(Animation):
         ways, kind = (PACES, Paces) if four else (G.GAITS, G.Gait)
         if isinstance(mood, (list, tuple)) and not mood:
             raise ValueError("mood: a list of ways of walking, one after the other, names one at least")
-        moods = {**ways, "usual": ways["natural"].pushed(1.1)}  # in the round it says more by itself than from the side
-        how = [acting.Walk._manner(m, moods, kind) for m in (mood if isinstance(mood, (list, tuple)) else [mood])]
+        how = [acting.Walk._manner(m, ways, kind) for m in (mood if isinstance(mood, (list, tuple)) else [mood])]
         if odd := set(gait) - {x.name for x in dataclasses.fields(kind)}:
             raise TypeError(f"Walk({sorted(odd)[0]}=...): a walk takes to, by, facing, through, before, mood, push, first, ground, run_time, rate_func and {_list(x.name for x in dataclasses.fields(kind))}")
         self._how = [(h if push == 1 else h.pushed(push)).but(**gait) for h in how]
