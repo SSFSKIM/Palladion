@@ -53,6 +53,10 @@ ARMS, FORWARD = {"arm": 1.0, "elbow": .6, "hand": 1.5}, .7
 LOWEST, HIGHEST, GIVES, KEEPS = .15, .54, .42, .003
 #: The seconds in which one who stands brings the weight over the foot that stays, before the other leaves the ground.
 READY = .22
+#: How high the first foot comes, for its gait; and how far apart the feet are put down in a step on the spot, for how they stand.
+FIRST, WIDER = .5, 1.3
+#: How far the body falls forward as it sets out, in legs.
+FALLS = .022
 #: How far hips and chest go on as the feet have stopped, in legs and in radians.
 ON, BOWED = .030, .045
 #: By how many steps the chest is ahead of the hips in a turn, and how much of that shows.
@@ -63,6 +67,8 @@ SETTLES = 1.6
 ROOM, APART = .45, 1.15
 #: And how far before the middle of its seat one stands who is to sit on it.
 BEFORE = .46
+#: So near its seat, in legs, one who has its back to it goes there backward.
+NEAR = 1.3
 
 
 class Leg(NamedTuple):
@@ -303,13 +309,14 @@ class Way:
         start = .4 if by else 0.0
         turns += [last + more * (start + k) / (n1 + start) for k in range(1, n1 + 1)]
         round_ = turns[0] if abs(turns[0]) > .3 else 0.0
+        gaits = [gaits[0].but(lift=FIRST * gaits[0].lift), *gaits[1:]] if gaits and not n0 else gaits
         still = lambda g: g.but(**{k: much * getattr(g, k) for k, much in STILL.items()})  # noqa: E731
         self.walk = G.Walk(self.side, None, [still(how[0])] * n0 + gaits + [still(how[-1])] * n1, falls=falls, sole=sole, facing="right", ground=ground, first=first or (None if not round_ else SIDES[round_ < 0]))
         part = self.walk.parts[-1]
         long, n = np.r_[np.abs(np.diff(np.r_[0.0, falls])), 0.0], len(falls)
         self.feet = {}
         for side, leg in enumerate(self.pairs[0]):
-            self.feet[leg.name] = [(s.off, s.on, s.a.x, s.b.x, turns[min(round(s.on), n) - 1], 1 - NARROW * min((long[round(s.on) - 1] + long[round(s.on)]) / (1.1 * self.leg), 1.0) if s is not part.swings[side][-1] else 1.0)
+            self.feet[leg.name] = [(s.off, s.on, s.a.x, s.b.x, turns[min(round(s.on), n) - 1], WIDER - (WIDER - 1 + NARROW) * min((long[round(s.on) - 1] + long[round(s.on)]) / (1.1 * self.leg), 1.0) if s is not part.swings[side][-1] else 1.0)
                                    for s in part.swings[side]]
         knots = np.r_[.1, np.arange(1, len(turns) + 1) + .3]
         self.turning = lambda q: G._through(knots, np.r_[0.0, turns], q)
@@ -381,7 +388,10 @@ class Way:
         hang = HANGS * _blurred(lefts, .06 * a_step) * going
         if two:
             twist, lean, curve = rows["twist"], rows["lean"], rows["curve"]
-            on = G._through([0, .42, .95, SETTLES], [0, 1, -.22, 0], np.clip(q - part.steps - .75, 0, SETTLES)) * min(float(np.abs(np.diff(part.falls)).mean()) / (.5 * self.leg), 1.0)  # what was under way goes on a little as the feet stop
+            # What was under way goes on a little as the feet stop, and to set out it lets itself fall forward.
+            on = G._through([0, .42, .95, SETTLES], [0, 1, -.22, 0], np.clip(q - part.steps - .75, 0, SETTLES)) * min(float(np.abs(np.diff(part.falls)).mean()) / (.5 * self.leg), 1.0)
+            sets = G._through([0, .3, 1.1], [0, 1, 0], np.clip(q, 0, 1.1)) * min(float(np.diff(part.falls)[0]) / (.5 * self.leg), 1.0) if part.steps and part.falls[1] > part.falls[0] else zero
+            on = on + FALLS / ON * sets
             hips, chest = (.5 * twist, .2 * lean, hang), (-1.25 * twist, .8 * lean + curve + rows["neck"] - BOWED * on, -1.5 * hang)
             head = rows["head"] - .8 * lean - .9 * curve
             out["fist", ""] = rows["fist"]
@@ -499,7 +509,10 @@ class Walk(Animation):
             else:
                 points[-1] = points[-1] - d / far * room
             at = points[-1]
-            if len(points) > 1:
+            back = math.atan2(-points[-1][0], points[-1][1]) if len(points) == 2 else math.pi  # how far round it would be with its back to where it goes
+            if away and abs(back) < .6 and np.hypot(*points[-1]) < NEAR * min(x.long for x in F.legs) and len(_pairs(F.legs)) == 1:  # it stands before its seat already: a step back
+                path, by = Path([np.zeros(2), -points[-1]]), -float(np.hypot(*points[-1]))
+            elif len(points) > 1:
                 turns = len(_pairs(F.legs)) > 1
                 facing = self._facing(g["facing"], own, at) if not away else math.atan2(-d[0], d[1])
                 path = driven(points, self._bend(), facing) if turns else Path(points)

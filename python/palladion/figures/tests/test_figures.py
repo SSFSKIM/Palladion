@@ -483,3 +483,11 @@ def test_a_head_turned_aside_stays_level_on_a_body_that_leans(figure):
     head = figure.card.body["head"][-1][0]
     across = (S.matrix(head)[0, :3, :3] @ figure.rig.bones[head]["rest"][:3, :3].T)[:, 0]
     assert abs(across[2]) < .4  # it would be .7 by the turn alone
+
+
+def test_a_neck_gives_up_what_lies_behind(figure):
+    head = figure.card.body["head"][-1][0]
+    for at in ((.05, 1.5, .4), (.2, .6, .2), (0, -.3, -.5)):
+        S = figure.act({0: {"gaze": {"at": at, "head": 1}}}, alive=0).state(np.array([1.0]))
+        R = S.matrix(head)[0, :3, :3] @ figure.rig.bones[head]["rest"][:3, :3].T
+        assert R[2, 2] > .55  # it isn't bent over farther than a neck goes

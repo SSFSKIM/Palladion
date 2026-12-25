@@ -216,3 +216,13 @@ def test_who_sits_down_has_weight(file):  # noqa: F811
     S = A.state(np.array([0.0, 2.5, 5.0]))
     hand, hip = (S.matrix(F.card.side(F.card.body[k], "left"))[:, :3, 3] for k in ("hand", "leg"))
     assert hand[1, 1] < hip[1, 1] - .1 and hand[1, 2] > hip[1, 2] and np.allclose(hand[0], hand[2], atol=1e-6)
+
+
+def test_who_has_its_back_to_a_seat_steps_back_to_it(file):  # noqa: F811
+    s, girl, stool = P.Scene(fps=FPS), P.Figure(file, alive=0), P.Box(.3, .3, .45).move_to((.02, .75, .225))
+    s.add(girl, stool)
+    walk = P.Walk(girl, to=stool, facing="away")
+    turn = walk._way.rows.get(("place", "turn"), np.zeros(1))
+    s.play(walk)
+    A, b = girl._stands_at()
+    assert abs(turn).max() < .3 and .2 < b[1] < .6 and walk.steps <= 3
