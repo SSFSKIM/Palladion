@@ -1059,7 +1059,7 @@ def test_an_anchored_updater_item_is_refused_and_the_remedy_builds(emitting, kin
     d, f = dot("d"), mover()
     attach, item = items(d, f)
     text = re.escape(item._text())
-    getattr(item, anchor)(0.5 if anchor == "at" else 1.0)
+    getattr(item, anchor)(0.5)
     tl = [Wait(0.5), item, Wait(0.5)] if kind == "add" else [attach, Wait(0.5), item, Wait(0.5)]
     with pytest.raises(UpdaterRefused, match=rf"^{text} at .* is placed with \.{anchor}\. Put {text} between two "
                                              rf"children of the scene's root Sequential\.$"):
@@ -3863,3 +3863,49 @@ def test_persistent_transform_updater_does_not_direct_the_read_to_its_target(whe
     message = str(error.value)
     assert "Transform(" in message and "morphed shape" in message and "cannot represent" in message
     assert "instead" not in message and "Attach " not in message
+
+
+class Follow:
+    """An updater that is an object: what it follows, and how far above."""
+
+    def __init__(self, dot, by=1.):
+        self.dot, self.by = dot, by
+
+    def __call__(self, m):
+        m.move_to(self.dot.get_center() + C.UP * self.by)
+
+
+class Rise:
+    speed = 2.
+
+    def __call__(self, m, dt):
+        m.shift(C.UP * self.speed * dt)
+
+
+def test_an_object_that_is_called_is_an_updater_like_a_function(pld_ir, tmp_path):
+    a, b, d = dot("a"), dot("b"), dot("d")
+    s = Scene(fps=FPS)
+    s.add(d, a, b)
+    follow = Follow(d)
+    a.add_updater(follow)
+    b.add_updater(Rise())
+    s.play(d.animate(run_time=.5).shift(C.RIGHT))
+    a.remove_updater(follow)
+    s.play(d.animate(run_time=.5).shift(C.RIGHT))
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    for f in range(1, 6):
+        np.testing.assert_allclose(ev.prop("a", "translation", f), np.add(ev.prop("d", "translation", f), C.UP), atol=1e-6)
+    np.testing.assert_allclose(ev.prop("a", "translation", 9), [1, 1, 0], atol=1e-6)
+    np.testing.assert_allclose(ev.prop("b", "translation", 9), [0, 1.8, 0], atol=1e-6)
+
+
+def test_an_object_called_inside_an_updater_is_called(pld_ir, tmp_path):
+    class Height:
+        def __call__(self, x):
+            return x * 2
+
+    a, d, high = dot("a"), dot("d"), Height()
+    s = Scene(fps=FPS)
+    s.add(d, a)
+    t = updaters.trace(lambda m: m.move_to([0, high(d.get_y()), 0]), a, dt=DT)
+    assert (id(a.node), "translation") in t.writes

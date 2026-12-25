@@ -20,8 +20,9 @@ equals for moves, scales and stretches. Differences, named:
   object starts from that change's end, as a `Succession` of `ApplyMethod` does).
 - Manim's builders share the object's one target, so of two chains written for one play
   it plays only the later one's calls; here each chain applies its own. Where two chains
-  set the same property over the same frames the build refuses it (PROPERTY_CONFLICT),
-  where Manim plays the later value.
+  set the same property over the same frames, the one that starts later takes it over from
+  where it is then, and of two that start together the one written later has it
+  (`timeline.takeover`); moves of one object add up (`timeline.moves`).
 - Reads that need the points themselves (`get_start`, `point_from_proportion`, a
   boundary point) and a read after a turn in the same chain are refused: the engine
   reads boxes, and the box of a turned shape is not the turn of its box. So are edits

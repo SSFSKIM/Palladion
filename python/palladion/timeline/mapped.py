@@ -1404,6 +1404,20 @@ class Maps:
         writer = None if mode != "MAP" else next(iter(c.by), compiler.current)
         self.edits.setdefault(id(interval), (interval, []))[1].append((compiler.current, c, writer, fn, mode))
 
+    def leave_out(self, change, interval) -> tuple:
+        """Takes off the record of `change` over `interval`."""
+        edits = self.edits[id(interval)][1]
+        out = edits.pop(next(i for i, x in enumerate(edits) if x[1] is change))
+        if not edits:
+            del self.edits[id(interval)]
+        return out
+
+    def over(self, change, interval, span, value) -> None:
+        """Has the edit `change`, recorded over `interval`, run over `span` instead, as `value(p, current)` says it."""
+        item, c, writer, _, mode = self.leave_out(change, interval)
+        self.edits.setdefault(id(span), (span, []))[1].append((
+            item, replace(c, value=value, finish=None), writer, lambda p, *cur: value(p, cur), mode))
+
     def apply(self, compiler):
         now, clocks, held = {}, set(), []  # each binding as the edits so far leave it; what holds their inputs
 
