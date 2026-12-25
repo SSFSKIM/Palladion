@@ -30,18 +30,29 @@ void market(Town& t) {
   for (int k = 0; k < 8; ++k) t.box(t.stands(8 + 2 * k, floor), -4 + 1.1 * k, -1.8, .7, 2.6, k % 2 ? kRed : kBlue);
 }
 
+/// A floor, and as many walls about it as make so many planes: to the left, at the back, to the right.
+void room(Town& t, int planes) {
+  street(t);
+  for (int k = 0; k < planes - 1; ++k) {
+    const double x = k == 0 ? -7 : k == 1 ? 0 : 7, turn = k == 0 ? 1.45 : k == 1 ? 0 : -1.45;
+    t.flags(t.plane(18, {x, 0}, turned(1, turn)), k == 1 ? -8 : -14, -1.5 / .9, k == 1 ? 8 : 14, 5, 1, k == 0 ? kRed : kBlue, kStone);
+  }
+}
+
 int run(int laps, int height, const std::string& only) {
-  const std::vector<Scenery> all{
-      {"nothing on a plane", [](Town& t) { t.box(t.layer(14), 0, 0, 2, 3, kRed); }},
-      {"a street", [](Town& t) { street(t); }},
-      {"a soft street", [](Town& t) { street(t), lens(t, .25, 14); }},
-      {"a very soft street", [](Town& t) { street(t), lens(t, 1, 8); }},
-      {"a street in a travel", [](Town& t) { street(t), travels(t); }, 10, 8},
-      {"a soft street in a travel", [](Town& t) { street(t), travels(t), lens(t, .25, 14); }, 10, 8},
-      {"a market", market},
-      {"a soft market", [](Town& t) { market(t), lens(t, .25, 14); }},
-      {"a soft market in a travel", [](Town& t) { market(t), travels(t), lens(t, .25, 14); }, 10, 8},
-  };
+  std::vector<Scenery> all{{"nothing on a plane", [](Town& t) { t.box(t.layer(14), 0, 0, 2, 3, kRed); }}};
+  static const char* const kNames[4][4] = {{"one plane", "one plane, soft", "one plane, in a travel", "one plane, soft, in a travel"},
+                                           {"two planes", "two planes, soft", "two planes, in a travel", "two planes, soft, in a travel"},
+                                           {"four planes", "four planes, soft", "four planes, in a travel", "four planes, soft, in a travel"},
+                                           {"a market", "a market, soft", "a market, in a travel", "a market, soft, in a travel"}};
+  for (int n = 0; n < 4; ++n)
+    for (int how = 0; how < 4; ++how)
+      all.push_back({kNames[n][how], [n, how](Town& t) {
+                       if (n == 3) market(t);
+                       else room(t, 1 << n);
+                       if (how & 1) lens(t, .25, 14);
+                       if (how & 2) travels(t);
+                     }, 10, how & 2 ? 8u : 1u});
   Stage stage;
   const int width = (height * 16 / 9 + 1) / 2 * 2;
   for (const Scenery& s : all) {

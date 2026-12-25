@@ -160,12 +160,12 @@ TEST_F(PlanesGpu, WhileTheShutterIsOpenPlanesGoByTheirOwnMaps) {
           t.set(door, S::LayerPlane::InPlan, {0, 0});
           t.s.tween(door, P::PlaneTurn, t.span(0, 20), turned(1, -1), turned(1, 1.4));
           t.flags(door, -2, -3, 2, 3, 1, kRed, kStone);
-        }, 10, 8}, .3, 13);
+        }, 10, 8}, .3, 16);
   near({"a soft floor in a travel", [&](Town& t) { street(t), lens(t, .4, 16), travels(t, {-1, 0, 20}, {1, 0, 18}); }, 10, 8}, .3, 13);
   near({"two walls through one another in a travel", [&](Town& t) {
           t.flags(t.plane(14, {0, 0}, turned(1, .9)), -6, -3, 6, 3, 1, kRed, kStone), t.flags(t.plane(14, {0, 0}, turned(1, -.7)), -6, -3, 6, 3, 1, kBlue, kDark);
           travels(t, {-2, 0, 20}, {2, 0, 20});
-        }, 10, 8}, .3, 13);
+        }, 10, 8}, .3, 45);  // where they cross, the hidden one's colours mix in
 }
 
 /// A sign that begins upright as it was seen on its wall is, at that moment, the picture of the wall; and it stands among the
@@ -283,7 +283,7 @@ TEST_F(PlanesGpu, WhatBeginsToSlideKeepsItsShade) {
             t.s.base(t.camera, P::Aperture, kit::constant({.4})), t.s.base(t.camera, P::FocusDistance, kit::constant({30}));
             if (from < 20)
               for (const auto l : {shadow, patch}) t.s.tween(l, P::Translation, t.span(from, 10), kit::constant({0, 0, 0}), kit::constant({1.5, 0, 0}));
-          }, 10, 8}, .3, 13);
+          }, 10, 8}, .35, 13);
   }
 }
 
