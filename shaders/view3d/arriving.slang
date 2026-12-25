@@ -229,21 +229,18 @@ Amount fitted<K : IKept, let Longer : bool>(Lit* lit, int2 p, Surface s, inout N
 }
 
 struct KeptShare : IKept {
-    LampShares shares;
-    uint lamp;
-    float at(int2 p, Surface s) { return lampArrives(shares, p, s, lamp); }
-    float first(int2 q) {
-        Surface first = (Surface)0;
-        first.lit = true, first.index = kFirstSurface;
-        return lampArrives(shares, q, first, lamp);
-    }
+    LampShareAt share;
+    float at(int2 p, Surface s) { return share.at(p, s); }
+    float first(int2 q) { return share.first(q); }
     float least() { return 1.5 / 1023.0; }
 }
 // How much of a lamp arrives: its shadow alone, 0 to 1. `lamp`: its place in the frame's list. 1 of one that does not cast.
 Amount lampShare<let Longer : bool>(Lit* lit, int2 p, Surface s, LitSpot spot, inout Near near, uint lamp, inout bool fits) {
     if (spot.stated) return Amount(spot.arrives(lit->shares, p, s, lamp));
-    if ((lit->shares.where >> (4u * lamp) & 15u) == 0u || !s.lit) return Amount(1.0);
-    const KeptShare kept = { lit->shares, lamp };
+    const LampShares shares = lit->shares;
+    const uint which = shares.where >> (4u * lamp) & 15u;
+    if (which == 0u || !s.lit) return Amount(1.0);
+    const KeptShare kept = { shareOf(shares, which) };
     return fitted<KeptShare, Longer>(lit, p, s, near, kept, kRings, 0.05, fits).held(0.0, 1.0);
 }
 
@@ -256,15 +253,13 @@ float3 roundLight(AroundLight* c, Round r, float3 normal) {
     return even + c->fill.rgb * (max(1.0 + dot(c->lean.xyz, normal), 0.0) * r.part.w);
 }
 struct KeptRound : IKept {
-    Lit* lit;
-    float3 normal;
-    float whole;
-    float at(int2 p, Surface s) { return dot(roundLight(aroundOf(lit), roundIn(lit->around, p, s, false, normal.z), normal), kBright) / whole; }
-    float first(int2 q) {
-        Surface first = (Surface)0;
-        first.normal = first.flat = normal, first.lit = true, first.index = kFirstSurface;
-        return at(q, first);
+    LitRound round;
+    float4 weight;  // of each part's light, of all of it
+    float at(int2 p, Surface s) {
+        if (s.index == kFirstSurface) return first(p);
+        return s.index < round.room ? dot(aroundOf(round.rest[s.index].xy), weight) : 0.0;
     }
+    float first(int2 q) { return dot(round.part.Load(int3(q, 0)), weight); }
     float least() { return 1e-3; }
 }
 #endif
@@ -274,7 +269,9 @@ Amount openness<let Longer : bool>(Lit* lit, int2 p, Surface s, inout Near near,
     if (!hasRound(lit) || uint64_t(lit->around.rest) == 0u) return Amount(1.0);
     const float whole = dot(roundLight(aroundOf(lit), allArrives(s.normal.z), s.normal), kBright);
     if (!(whole > 0.0) || !s.lit) return Amount(1.0);
-    const KeptRound kept = { lit, s.normal, whole };
+    AroundLight* c = aroundOf(lit);
+    const float fill = dot(c->fill.rgb, kBright) * max(1.0 + dot(c->lean.xyz, s.normal), 0.0);
+    const KeptRound kept = { lit->around, float4(dot(c->overhead.rgb, kBright), dot(c->horizon.rgb, kBright), dot(c->ground.rgb, kBright), fill) / whole };
     return fitted<KeptRound, Longer>(lit, p, s, near, kept, 2u, 0.05, fits).held(0.0, 1.0);
 #else
     return Amount(1.0);
