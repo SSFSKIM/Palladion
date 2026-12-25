@@ -254,7 +254,7 @@ TEST(Between, AMiddleOfWhatHoldsStillMovesNothing) {
   v.steps = {CameraStep{.view_from_world = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -10, 1}, .vertical_fov = .5f, .near = 1, .far = 100}};
   b.view(v);
   Draw3 still;
-  still.mesh.bytes[0] = 1, still.model = {{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}};
+  still.mesh.bytes[0] = 1, still.model = {Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}};
   b.draw3(still);
   const auto one = b.finish();
   const auto three = middle_of_still(*one);
