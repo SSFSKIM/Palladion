@@ -52,7 +52,7 @@ public:
     virtual ~LoopEncoderHost() = default;
     virtual std::string opened() = 0;  // waits; empty, or why there is none
     // How many encoders side by side, each on a segment of one video of this format, make it faster than one: 1 where one
-    // session already uses every engine of the card, or where the card does not say. Waits for the host, and the first
+    // keeps every engine of the card busy, or where the card does not say. Waits for the host, and the first
     // call opens a session to ask (about 30 ms): a process that keeps a host asks once as it starts.
     virtual uint32_t sessions(const VideoFormat&) = 0;
 };
@@ -140,8 +140,7 @@ public:
 };
 
 // One MP4 file (HEVC Main, 8-bit, or Main 10, 4:2:0, videoTags) from segments of its time, which several sinks write side by side,
-// each through an encoder of its own: at 1080p one session is one engine's speed and a card can have two, while one 4K
-// session already uses both. The caller cuts wherever it likes, since every sink's stream starts with a key frame and
+// each through an encoder of its own (LoopEncoderHost::sessions says how many pay). The caller cuts wherever it likes, since every sink's stream starts with a key frame and
 // refers to nothing before it: the segments' bitstreams joined in order are one stream. The muxer takes them in that
 // order as they come. What a later segment writes before its turn waits in memory, as a bitstream.
 //

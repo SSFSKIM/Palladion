@@ -25,10 +25,11 @@ import numpy as np
 from palladion.core.nodes import FILL_RULES
 from palladion.mobject import VGroup, VMobject
 from palladion.mobject import manim_math as mm
-from palladion.mobject.values import pack, static
+from palladion.mobject.values import is_expr, pack, static
 from palladion.mobject.vmobject import closed_corners, straight
-from palladion.theme.colors import BLUE, WHITE
+from palladion.theme.colors import BLUE
 from palladion.theme.constants import DL, DOWN, DR, RIGHT, TAU, UL, UR
+from palladion.theme.tokens import named
 
 from ._params import _follows, classified
 from ._space import adjacent_n_tuples, adjacent_pairs, angle_between, cross, regular_vertices, sign, times, unit, varies
@@ -69,7 +70,10 @@ class Polygram(VMobject):
 
     def round_corners(self, radius: float | list[float] = 0.5, evenly_distribute_anchors: bool = False,
                       components_per_rounded_corner: int = 2):
-        if radius == 0:
+        radius = [named(r, "a corner's radius", "number") for r in radius] if isinstance(radius, (list, tuple)) else named(radius, "a corner's radius", "number")
+        if is_expr(radius):
+            radius = [radius]
+        elif radius == 0:
             return self
         from .line import Line
 
@@ -247,7 +251,7 @@ class Rectangle(Polygon):
         placed += (lo + hi) / 2
         placed += 0.  # canonical +0 on collapsed edges, as after placement
         rect = cls.__new__(cls)
-        VMobject.__init__(rect, color=WHITE)
+        VMobject.__init__(rect)
         rect._set_points(static(placed))
         rect.grid_lines = VGroup()
         return rect
@@ -257,7 +261,7 @@ class Rectangle(Polygon):
         structural={"grid_xstep": "how many grid lines it has", "grid_ystep": "how many grid lines it has"},
         inert=("color", "mark_paths_closed", "close_new_points"),
     )
-    def __init__(self, color=WHITE, height: float = 2.0, width: float = 4.0, grid_xstep: float | None = None,
+    def __init__(self, color=None, height: float = 2.0, width: float = 4.0, grid_xstep: float | None = None,
                  grid_ystep: float | None = None, mark_paths_closed: bool = True, close_new_points: bool = True,
                  **kwargs):
         # `mark_paths_closed` and `close_new_points` are taken and unused, as in Manim.

@@ -1352,6 +1352,9 @@ struct RenderPipelineDesc {
     bool depthWrite = false;
     uint32_t samples = 1;
     std::string label;
+    // Added to a fragment's depth before it is compared (and written): depthBias units of the last place of the greatest
+    // depth in its triangle, and depthSlope times the triangle's change of depth over a pixel, the greater of its two.
+    float depthBias = 0, depthSlope = 0;
     bool operator==(const RenderPipelineDesc&) const = default;
 };
 // A tile kernel's pipeline (Metal): `entry`, an entry of stage Tile, reads and writes the colour attachments of a Render
@@ -1470,7 +1473,9 @@ constexpr uint32_t kNoResolve = ~0u;
 struct Attachment {
     uint32_t use = 0;  // the pass's use (index into its run of uses) this attachment records
     uint32_t level = 0, layer = 0;  // the mip level and array layer it draws into
-    // A Write clears to `clear` or discards (`discard`); a ReadWrite loads. Contradicting the use is refused.
+    // A Write clears to `clear` or discards (`discard`); a ReadWrite loads. Contradicting the use is refused. A Read is a depth
+    // attachment that a pass compares with and that keeps what it has: it loads, does not store, and its pipelines write no
+    // depth. The same use may be at the fragment stage too, whose shaders then read it as a texture.
     bool load = false, discard = false;
     float clear[4] = {0, 0, 0, 0};
     float clearDepth = 0;

@@ -72,7 +72,7 @@ class Readout(Owner):
             _check(p)
         size = font_size or next((_size_beside(p) for p in parts if isinstance(p, Typeset)), 48)
         written = [p if isinstance(p, Mobject) or not p.strip() else
-                   Text(p.strip(), font_size=size, color=WHITE if color is None else color, **text) for p in parts]
+                   Text(p.strip(), font_size=size, color=color, **text) for p in parts]
         if color is not None:
             for p in parts:
                 if isinstance(p, Typeset):
