@@ -80,11 +80,13 @@ struct Most {
   std::size_t at = 0;
 };
 // The largest difference in what is shown, in codes of 8 bits, light above white by the same curve.
-Most most(const Light& a, const Light& b) {
+// `held`: a channel below 0 counts as 0, as an output of sRGB's primaries shows it.
+Most most(const Light& a, const Light& b, bool held = false) {
   Most m;
   for (std::size_t i = 0; i < a.px.size(); ++i)
     for (std::size_t c = 0; c < 3; ++c) {
-      const double d = std::abs(reference::encode(a.px[i][c]) - reference::encode(b.px[i][c])) * 255;
+      const auto code = [&](double x) { return reference::encode(held ? std::max(x, 0.) : x); };
+      const double d = std::abs(code(a.px[i][c]) - code(b.px[i][c])) * 255;
       if (!(d <= m.codes)) m = {d, i};
     }
   return m;
@@ -131,7 +133,7 @@ TEST(FinishGpu, EqualsItsReference) {
     EXPECT_LE(m.codes, 0.5) << want.px[m.at][0] << " " << want.px[m.at][1] << " " << want.px[m.at][2] << " | " << got.px[m.at][0] << " " << got.px[m.at][1] << " " << got.px[m.at][2];
     // An author's effects between its halves: the picture stored once more, and nothing else.
     s.halves = true;
-    const Most h = most(got, w.light(s));
+    const Most h = most(got, w.light(s), c.output == ir::OutputTransform::Rec709);
     std::printf("[finish]   in two halves: %.3f\n", h.codes);
     EXPECT_LE(h.codes, 1.0);
   }

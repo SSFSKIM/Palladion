@@ -55,10 +55,11 @@ static regions::ResourceFn resources_of(std::shared_ptr<const scene::OpenedScene
   return {[scene = std::move(scene)](const ir::Hash& id) { return scene->evaluator().resource(id).value_or(std::span<const std::uint8_t>{}); }, std::move(footage)};
 }
 
-// The finish of a described frame, in its graph: `bits` of a sample of the outputs.
+// The finish of a described frame, in its graph: `bits` of a sample of the outputs. `past`: whether the picture may hold light above
+// white, in any frame of the scene.
 static graph::NodeRef finished(graph::GraphBuilder& b, const scene::FrameDescription& d, ir::OutputTransform output, std::uint32_t bits,
                                graph::NodeRef light, const std::function<graph::NodeRef(graph::NodeRef)>& effects,
-                               const std::optional<graph::Seen>& seen) {
+                               const std::optional<graph::Seen>& seen, bool past) {
   loop::Finish f;
   std::optional<graph::NodeRef> fixed, source;
   if (d.finish) {
@@ -74,7 +75,7 @@ static graph::NodeRef finished(graph::GraphBuilder& b, const scene::FrameDescrip
                          : loop::add_finish_source(b, light, f, seen && d.overlay_above ? seen->overlay : graph::Input::absent());
     }
   }
-  loop::FinishFrame frame{loop::finish_seed(d.finish ? d.finish->time : 0), output, d.above_white, bits};
+  loop::FinishFrame frame{loop::finish_seed(d.finish ? d.finish->time : 0), output, past, bits};
   if (f.veils() && has_3d(d)) {
     frame.look = 1 + std::uint32_t(d.view->look);
     const scene::CameraStep& eye = d.view->steps[d.view->steps.size() / 2];
@@ -516,10 +517,11 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   graph::FinishBy finish;
   if (roots.measured)
     finish = [](graph::GraphBuilder& b, graph::NodeRef light, const auto&, const std::optional<graph::Seen>& seen) { return view3d::add_meter(b, light, seen); };
-  else if (description->finish || description->above_white)
-    finish = [&](graph::GraphBuilder& b, graph::NodeRef light, const std::function<graph::NodeRef(graph::NodeRef)>& effects,
+  // 3D light goes past white by itself where the screen does, and a finish that comes in later would begin its bend with a jump.
+  else if (const bool past = description->above_white || (brought.finish && *output == ir::OutputTransform::Pq && has_3d(*description)); description->finish || past)
+    finish = [&, past](graph::GraphBuilder& b, graph::NodeRef light, const std::function<graph::NodeRef(graph::NodeRef)>& effects,
                  const std::optional<graph::Seen>& seen) {
-      return finished(b, *description, *output, bits, light, effects, seen);
+      return finished(b, *description, *output, bits, light, effects, seen, past);
     };
   // Its shaders' pictures are asked for with its meshes, and after them what the tables of its copies hold.
   const auto& shaders = brought.shaders;
