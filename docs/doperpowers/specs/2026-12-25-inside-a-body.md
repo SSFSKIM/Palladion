@@ -1,6 +1,6 @@
 # What is inside a body
 
-Format page for the ledger's row of the same name. Written 2026-12-25 by the schema's owner on [`science-animation`'s trial](../ledgers/2026-12-24-science-animation-study.md) of eight moments drawn by lot, for `C5-cut-open`, `3d-light`, `C12-densities`, `C12-package-shaders` and `C3-Manim-Advisor`. Status: **settled in its shape: `C5-cut-open`, `C12-package-shaders`, `C12-densities` and `3d-light` have agreed. The words are `C3`'s, to come. `C5-cut-open` takes steps 1 and 2, `C12-package-shaders` the point `Matter`.**
+Format page for the ledger's row of the same name. Written 2026-12-25 by the schema's owner on [`science-animation`'s trial](../ledgers/2026-12-24-science-animation-study.md) of eight moments drawn by lot, for `C5-cut-open`, `3d-light`, `C12-densities`, `C12-package-shaders` and `C3-Manim-Advisor`. Status: **settled in its shape: `C5-cut-open`, `C12-package-shaders`, `C12-densities` and `3d-light` have agreed. The words are `C3`'s, on the [names page](2026-12-23-c3-names-for-new-entries.md): `inside=`, `P.Matter`, `P.ShaderMatter`, `depth_at`. `C5-cut-open` takes steps 1 and 2, `C12-package-shaders` the point `Matter`.**
 
 ## What it is for
 
