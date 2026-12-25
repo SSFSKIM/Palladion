@@ -9,7 +9,7 @@ namespace palladion::reference::scene {
 
 class Look {
  public:
-  /// "film", "vivid", "soft", or "none", which leaves light as it is (for closed forms). `config`: the OpenColorIO
+  /// "film", "film-2" (the film that keeps a strong colour, by C4's page), "vivid", "soft", or "none", which leaves light as it is (for closed forms). `config`: the OpenColorIO
   /// configuration that defines film and soft. Throws on another name.
   /// `of_light`: the primaries of the light that it is given; what it gives is over sRGB's.
   Look(const std::string& name, const std::string& config, Primaries of_light = Primaries::Srgb);

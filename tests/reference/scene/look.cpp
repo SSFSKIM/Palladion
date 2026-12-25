@@ -2,6 +2,8 @@
 
 #include <OpenColorIO/OpenColorIO.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
@@ -43,6 +45,37 @@ Matrix to_xyz(double rx, double ry, double gx, double gy, double bx, double by) 
   return {{p.rows[0] * much, p.rows[1] * much, p.rows[2] * much}};
 }
 const Matrix kSrgb = to_xyz(0.64, 0.33, 0.30, 0.60, 0.15, 0.06), kRec2020 = to_xyz(0.708, 0.292, 0.170, 0.797, 0.131, 0.046);
+/// `film-2` on an ordinary screen, as C4's page "The look `film`, version 2" of 2026-12-25 writes it down.
+double ease(double x) {
+  const double u = std::clamp(x, 0.0, 1.0);
+  return u * u * (3 - 2 * u);
+}
+double agx_curve(double x) {
+  const double t = std::clamp((std::log2(x) + 12.969008) / 16.499999, 0.0, 1.0);
+  double p = 0;
+  for (const double c : {-17.86, 78.01, -126.7, 92.06, -28.72, 4.361, -0.1718, 0.002857}) p = p * t + c;
+  return std::pow(std::max(p, 0.0), 2.64);
+}
+template <class F>
+Vec each(const Vec& c, F&& f) { return {f(c.x), f(c.y), f(c.z)}; }
+const Matrix kInset{{{0.856627153315983, 0.0951212405381588, 0.0482516061458583}, {0.137318972929847, 0.761241990602591, 0.101439036467562}, {0.11189821299995, 0.0767994186031903, 0.811302368396859}}};
+const Matrix kSaturation{{{1.141732, -0.128736, -0.012996}, {-0.038268, 1.051264, -0.012996}, {-0.038268, -0.128736, 1.167004}}};
+const Matrix kOutset{{{0.899796955911611, 0.0871996192028351, 0.013003424885555}, {0.11142098895748, 0.875575586156966, 0.0130034248855548}, {0.11142098895748, 0.0871996192028349, 0.801379391839686}}};
+const Matrix kFilmInto{{{0.627403895934699, 0.3292830383778838, 0.043313065687417183}, {0.069097289358232, 0.9195403950754588, 0.011362315566309173}, {0.016391438875150224, 0.08801330787722578, 0.8955952532476239}}};
+const Matrix kFilmFrom = inverse(kFilmInto), kOut = times(inverse(kOutset), kSaturation);
+Vec film_2(const Vec& light) {
+  const auto positive = [](const Vec& c) { return each(c, [](double x) { return std::max(x, 0.0); }); };
+  const Vec v = each(kInset(positive(light)), [](double x) { return std::pow(agx_curve(std::max(x, 1e-10)), 1 / 2.2); });
+  const Vec f = each(kFilmFrom(each(positive(kOut(v)), [](double x) { return std::pow(x, 2.2); })), [](double x) { return std::clamp(x, 0.0, 1.0); });
+  const Vec c = positive(kFilmFrom(light));
+  const double m = std::max(largest(c), 1e-10), t = std::max(agx_curve(m), largest(f)), e = 0.06 * std::max(m - 1, 0.0);
+  const Vec q = c / m, g = (q + (Vec{1, 1, 1} - q) * (e / (1 + e))) * t, root = each(q, [](double x) { return std::sqrt(x); });
+  const double hold = ease((t - 0.12) / 0.43) * (0.75 - 0.25 * ease(m - 1));
+  const double r = root.x, gr = root.y, b = root.z;
+  const double hue = gr > r && r > b ? 2 - (r - b) / (gr - b) : (gr - b) / std::max(r - b, 1e-9);
+  const double skin = ease((hue - 0.06) / 0.30) * ease((1.3 - hue) / 0.8) * ease(b / 0.2);
+  return f + (g - f) * (hold * (1 - skin));
+}
 const Matrix kInto = times(inverse(kRec2020), kSrgb), kFrom = times(inverse(kSrgb), kRec2020);
 }  // namespace
 
@@ -52,9 +85,10 @@ double luminance(const Vec& c, Primaries p) { return p == Primaries::Srgb ? lumi
 
 Look::Look(const std::string& name, const std::string& config, Primaries of_light) : name_(name), of_light_(of_light) {
   definition_ = name == "vivid" ? "Khronos PBR Neutral" : "light as it is";
-  if (name == "none" || name == "vivid") return;
+  if (name == "film-2") definition_ = "film-2 of 2026-12-25-c4-film-look.md at 8d51d9a321";
+  if (name == "none" || name == "vivid" || name == "film-2") return;
   const char* view = name == "film" ? "AgX film" : name == "soft" ? "AgX" : nullptr;
-  if (!view) throw std::runtime_error("no look is called '" + name + "': film, vivid, soft, or none");
+  if (!view) throw std::runtime_error("no look is called '" + name + "': film, film-2, vivid, soft, or none");
   unsetenv(OCIO::OCIO_OPTIMIZATION_FLAGS_ENVVAR);
   const auto cfg = OCIO::Config::CreateFromFile(config.c_str());
   // The view transform by itself: from scene-linear to display-linear light, both over Rec.709's primaries.
@@ -71,6 +105,7 @@ Look::~Look() = default;
 Look::Look(Look&&) noexcept = default;
 
 Vec Look::operator()(const Vec& light) const {
+  if (name_ == "film-2") return film_2(of_light_ == Primaries::Srgb ? to_rec2020(light) : light);
   const Vec c = of_light_ == Primaries::Srgb ? light : from_rec2020(light);
   if (view_) {
     float rgb[3] = {float(c.x), float(c.y), float(c.z)};

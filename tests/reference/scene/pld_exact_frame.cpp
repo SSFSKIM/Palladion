@@ -38,7 +38,7 @@ const char* kUsage =
     "lens, shutter, area and directions by which a light is sure to be met: what comes by less may be missing from both.\n"
     "What it does not draw it refuses by name (exit status 3).\n"
     "\n"
-    "  --look NAME[,NAME...] film, vivid or soft, in place of the scene's; none: light as it is. The same points are seen through\n"
+    "  --look NAME[,NAME...] film, film-2, vivid or soft, in place of the scene's; none: light as it is. The same points are seen through\n"
     "                        each, and go on until every one is within the tolerance: the first's files are in DIR, each other's\n"
     "                        in DIR/NAME\n"
     "  --primaries NAME      light is worked out in srgb's or in rec2020's: a colour is made whole in sRGB and goes over where it\n"
