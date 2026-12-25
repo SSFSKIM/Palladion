@@ -88,6 +88,7 @@ class Flow(Copies):
 
     **`width=`** of the vessel, a number or a function of the place (`c.share`, `c.distance`, `c.place`), spreads them over it.
     As much flows through every part of it, so they are slower and closer where it is wide, and `speed` is that at its start.
+    Where the line bends within a smaller radius than half the width, its inner side folds over itself and they crowd there.
     **`offset=`** is how far to the left of the line they go, in space also `(left, up)`: lanes.
 
     **How they stand:** `turn="along"` as a rigid thing whose ends are on the line; `"upright"` turned to where they go and
