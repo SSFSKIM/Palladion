@@ -506,7 +506,8 @@ TEST(CoverageNode, ThePartsOfALayerReadTheirPicturesFromResidentMemory) {
   for (uint32_t frame = 0; frame <= LayerStore::kBegun; ++frame) {
     const FrameReads reads = read_layers(*f, 3000, 400, coverage2d::testing::scene_images, store);
     ASSERT_TRUE(reads.layers);
-    const auto& names = reads.layers->read.at(0).names.empty() ? reads.layers->steps.at(0).laid.names : reads.layers->read.at(0).names;
+    std::vector<LayerName> names = reads.layers->steps.at(0).laid.names;
+    for (const StepLayers& r : reads.layers->read) names.insert(names.end(), r.names.begin(), r.names.end());
     ASSERT_GT(names.size(), 1u);
     const LayerResidents lie{residents, uint64_t(1) << 30, names};
     const auto data = LayerData::make(reads.layers->contents, store, nullptr, nullptr, {&reads.data, 1}, &lie);
