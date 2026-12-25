@@ -432,7 +432,6 @@ bool innermost(uint j) { return j == 5u || j == 6u || j == 9u || j == 10u; }  //
 float weight(Cubic q, uint j) { return q.x[j & 3u] * q.y[j >> 2u]; }
 // The sum of such a read, kept between the least and the most of the four pixels about the place: beside something very
 // bright the cubic would leave a dark line. `both`: there is an `s` to add.
-bool innermost(uint j) { return j == 5u || j == 6u || j == 9u || j == 10u; }  // of a cubic read's pixels, the four about the place
 struct Read { float4 c, low, high; float3 d, lowS, highS; };
 Read reading() { return {float4(0), float4(1e30), float4(-1e30), float3(0), float3(1e30), float3(-1e30)}; }
 void add<let both : bool>(inout Read r, Cubic q, uint j, float4 c, float3 d) {
@@ -659,7 +658,6 @@ void readAt<let layered : bool>(Source from, float2 at, out float4 c, out float3
         down += j > 8u ? light : -light;
     }
     close<both>(all, c, d);
-    shows = both && any(bright - dark > 0.02);
 }
 static const float kFarWay = 1.5;  // px
 // Whether during the instant something else goes past the pixel's middle or close beside it, before what is seen there, that
@@ -970,6 +968,7 @@ Samples samplesOf<let glass : bool>(uint2 xy) {
     [ForceUnroll] for (uint j = 0; j < 4u; ++j) stillSample(glass, xy, j, to.ow[j], to.s[j]);
     return to;
 }
+#ifndef NO_LIGHT
 // The places of a pixel over which nothing moves, behind cards that let `through` so much of it all along, and its variance.
 // `glass`: with what is transparent before it. A field, and not the type's: slangc took StillPlaces<false> for one made by an expression
 // of the kernel's kind.
@@ -1004,6 +1003,7 @@ struct RunOf<P : IPlaces> : IPlaces {
         return sum;
     }
 };
+#endif
 
 // Whether the first view is enough for a tile: all of it moves alike there, or nothing.
 bool onlyFirst(uint tile) { return (g.kinds[tile] & (kOne | kHeld)) != 0u; }
@@ -1620,6 +1620,9 @@ void shadeTile<let kind : uint>(uint3 gid, uint3 lid, uint i) {
     shade<kind, kAgain>(tile.y * g.p->tiles.x + tile.x, tile * kTile + lid.xy);
 #ifdef CODES
     GroupMemoryBarrierWithGroupSync();
+#ifdef NO_LIGHT
+    codes(tile, i);
+#else
     if (kind == STILL || groupLate == 0u) {
         codes(tile, i);
         return;
@@ -1628,6 +1631,7 @@ void shadeTile<let kind : uint>(uint3 gid, uint3 lid, uint i) {
     const uint2 out = tile * kTile + lid.xy;
     if (inPicture(out)) g.picture[out - g.p->margin] = float4(left, 1);
     if (i == 0u) fileLate(tile);
+#endif
 #endif
 }
 #ifndef MOTION
