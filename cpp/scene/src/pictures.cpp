@@ -45,6 +45,14 @@ std::optional<Vec3> one_colour(const PictureContent& c, const std::vector<Seen>&
   return one ? one : std::optional(Vec3{});
 }
 
+/// Whether a paint is as opaque as its draw's own colour says, wherever it is: then for its alpha it is one colour, and
+/// neither light nor what it lies on is worked out for each place of it. Light over what is opaque leaves it so.
+bool all_there(const Draw2& d) {
+  if (d.form) return d.form->surface ? d.form->surface->color[3] == 1 && all_there(surface_draw(*d.form->surface, {})) : d.form->base[3] == 1;
+  if (d.gradient) return std::ranges::all_of(d.gradient->stops->stops, [](const GradientStop& s) { return s.color[3] == 1; });
+  return d.paint == PaintKind::Solid;
+}
+
 /// The content for its alpha alone. No blend mode reads a colour for it.
 std::shared_ptr<const PictureContent> black(const std::shared_ptr<const PictureContent>& c, const std::vector<Seen>& seen) {
   std::vector<Draw2> draws = c->draws;
@@ -56,6 +64,11 @@ std::shared_ptr<const PictureContent> black(const std::shared_ptr<const PictureC
     d.color = {0, 0, 0, d.color[3]};
     same = same && d.brightness == 1;
     d.brightness = 1;
+    if (d.paint != PaintKind::Solid && all_there(d)) {
+      d.paint = PaintKind::Solid, d.gradient = nullptr, d.form = nullptr;
+      if (!d.edge) d.rest = nullptr;
+      same = false;
+    }
     const auto without = [](const StopList& of) {
       std::vector<GradientStop> stops = of.stops;
       for (GradientStop& s : stops) s.color = {0, 0, 0, s.color[3]};
