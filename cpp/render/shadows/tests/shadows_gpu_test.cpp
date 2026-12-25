@@ -652,6 +652,7 @@ TEST(ShadowsGpu, AHeapIsNearWhatManyRaysFind) {
 // as if they were for all.
 TEST(ShadowsGpu, LampsForSomeThingsAreNearWhatManyRaysFind) {
   PLD_SHADOWS_OPEN(dev);
+  if (dev->deviceClass() == gpu::DeviceClass::AppleTile && std::getenv("MTL_SHADER_VALIDATION")) GTEST_SKIP() << "with checked shaders 256 rays a surface outlast the watchdog";
   const auto all = heap(11, 4, 5);
   const std::vector<ir::DrawLamps> rows{{0b10111, 0b10101}, {0b01101, 0b01111}, {0b11010, 0b11010}};
   std::vector<std::uint16_t> of(all->scene3->draw_count);
