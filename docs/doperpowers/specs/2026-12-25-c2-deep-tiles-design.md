@@ -126,7 +126,7 @@ So all of it is under a tenth, and the walk itself would take a third to a half 
 
 The time goes to edges that are in the record: 493,000 of them, a shape in a tile each, with 15 million pairs of edge and pixel row and 9.6 million sample masks. Of the touched pixels in tiles with groups only 6 % lie under an opaque draw at 1080p, because the outlines of a blend are less than a pixel apart; at 4K it is 43 %. A record that dropped a draw's pixels where an opaque one above holds them would save that much and no more, for the CPU and for P6 alike, and it would be another record.
 
-What was done is to make an edge cheaper (`c2/cpu-seen`): one tile's edge is divided once and stepped from row to row, an edge's side tests for the pixels of a row share their products, and windings are counted in binary, a word for a digit of all 64 samples. The bytes, ids and keys are the same. The limpet takes 20 % less at 1080p and 16 % less at 4K, `Anime_Girl` 7 %, and the frames of the reference videos 1–2 %. `pld-n5-cpu-times` measures it, with a digest of all that is written.
+What was done is to make an edge cheaper (`c2/cpu-seen`): one tile's edge is divided once and stepped from row to row, an edge's side tests for the pixels of a row share their products, and windings are counted in binary, a word for a digit of all 64 samples. The bytes, ids and keys are the same. The limpet takes 20 % less at 1080p and 16 % less at 4K, `Anime_Girl` 7 %, and the 1080p frames of the reference videos 1–3 % (at 4K the busy host hid the difference). `pld-n5-cpu-times` measures it, with a digest of all that is written.
 
 ## Measured
 
