@@ -1117,16 +1117,7 @@ struct CpuExecutor::Impl {
       for (const RE* p = rb; p < rend; ++p)
         if (s.edges[p->e].dir != 0 && p->chi + 1 <= lastc) ev[at[std::max(p->chi + 1, 0)]++] = p;
     }
-    alignas(64) int32_t acc[64];
-    int done_col = 0;
-    bool have_acc = false;
-    auto make_acc = [&] {
-      init_acc(acc, ee, Yp0, s);
-      // the events of the columns already passed
-      for (uint32_t k = 0; k < start[done_col]; ++k)
-        { const RE* q = ev[k]; lk->add_range(acc, q->ka, q->kb, int32_t(s.edges[q->e].dir)); }
-      have_acc = true;
-    };
+    std::optional<Windings> left;  // K, the corr vertices and the events so far
     int64_t Aleft = 0;
     // the edges meeting some pixel of the row, by first column (clo clamped to 0), for the active list
     uint32_t astart[18] = {};
@@ -1151,9 +1142,8 @@ struct CpuExecutor::Impl {
         if (ya < yb) Aleft += e.dir * (yb - ya) * kAreaUnit;
         for (int j = 0; j < 4; ++j)
           if (pos[j] >= p.ka && pos[j] <= p.kb) w4[j] += e.dir;
-        if (have_acc) lk->add_range(acc, p.ka, p.kb, int32_t(e.dir));
+        if (left && p.ka <= p.kb) left->add(lanes_of(p), e.dir);
       }
-      done_col = c + 1;
       // the edges meeting the pixel: the active list, kept along the row (added at clo, wanted or not, dropped after chi)
       for (uint32_t k = astart[c]; k < astart[c + 1]; ++k) act.push_back(s.act_src[k]);
       if (!((T >> c) & 1)) continue;
@@ -1190,41 +1180,33 @@ struct CpuExecutor::Impl {
         continue;
       }
       // a mask: the lanes
-      if (!have_acc) make_acc();
-      LaneEdge le[96];
-      int nle = 0;
-      alignas(64) int32_t wl[64];
-      const int32_t* basep = acc;
-      bool copied = false;
-      auto test = [&](const RE& p) {
-        const Edge& e = s.edges[p.e];
-        if (e.dir == 0 || p.ka > p.kb) return;
-        const int64_t F = (Xp0 - e.xt) * e.dy - (Yp0 - e.yt) * e.dx;
-        const bool small = e.dy < kLaneSpan && e.dx < kLaneSpan && e.dx > -kLaneSpan;
-        if (small && F <= -kLaneDecide) return;  // every sample left of it
-        if (!small || nle == 96) {                        // the int64 test, lane by lane
-          if (!copied) std::memcpy(wl, basep, sizeof wl), basep = wl, copied = true;
-          for (int k = p.ka; k <= p.kb; ++k)
-            if (right_of(e, Xp0 + sxq[k], Yp0 + syq[k])) wl[k] += e.dir;
-          return;
-        }
-        const bool all = F >= kLaneDecide;
-        le[nle++] = {int32_t(all ? 0 : -F), int32_t(e.dy), int32_t(e.dx), int32_t(e.dir), p.ka, p.kb, all ? 1 : 0};
-      };
-      for (const RE* p : act) test(*p);
-      const uint64_t M = lk->mask(basep, le, nle, ee.rule);
-      append_mask(rec, cx, M);
+      if (!left) {
+        left = windings(ee, Yp0, size_t(rend - rb), s);
+        for (uint32_t k = 0; k < start[c + 1]; ++k)  // the events up to this column
+          if (const RE& p = *ev[k]; p.ka <= p.kb) left->add(lanes_of(p), s.edges[p.e].dir);
+      }
+      Windings here = *left;
+      for (const RE* p : act) {
+        const Edge& e = s.edges[p->e];
+        if (e.dir == 0 || p->ka > p->kb) continue;
+        uint64_t right[16];
+        sides(e, *p, 1u << c, L, Yp0, right);
+        here.add(right[c] & lanes_of(*p), e.dir);
+      }
+      append_mask(rec, cx, here.covered(ee.rule));
     }
   }
 
-  // The 64 lanes' windings before the row's edges: K, and each corner vertex's sign on the lanes from its first sample
-  // row on (the vertex's lane_ge; 64: none). The same integers as the prefix sum of per-lane deltas, without it.
-  void init_acc(int32_t* acc, const EE& ee, int64_t Yp0, const Scratch& s) const {
-    std::fill(acc, acc + kLanes, int32_t(ee.K));
+  static uint64_t lanes_of(const RE& p) { return (~0ull << p.ka) & (~0ull >> (63 - p.kb)); }  // where any: ka <= kb
+  // The 64 lanes' windings before the row's edges, of which `edges` may come: K, and each corner vertex's sign on the lanes
+  // from its first sample row on (the vertex's lane_ge; 64: none).
+  Windings windings(const EE& ee, int64_t Yp0, size_t edges, const Scratch& s) const {
+    Windings out(ee.K, size_t(ee.v1 - ee.v0) + edges);
     for (uint32_t v = ee.v0; v < ee.v1; ++v) {
       const int k = lane_ge[std::clamp<int64_t>(s.cv[v].y - Yp0, 0, kGrid + 1)];
-      if (k < kLanes) lk->add_range(acc, k, kLanes - 1, s.cv[v].sign);
+      if (k < kLanes) out.add(~0ull << k, s.cv[v].sign);
     }
+    return out;
   }
 
   // A short row: per pixel, every edge of the row once (wholly left: its integer area and its lanes; meeting the
@@ -1238,7 +1220,6 @@ struct CpuExecutor::Impl {
     // products are the same in all of them.
     uint64_t right[12][16];
     uint16_t have[12] = {};
-    const auto lanes_of = [](const RE& p) { return (~0ull << p.ka) & (~0ull >> (63 - p.kb)); };
     // per column, the row edges meeting it (bit i: rb[i]), so a pixel gathers them in row order without a scan
     uint16_t cm[16] = {};
     for (int i = 0; i < int(rend - rb); ++i)
@@ -1282,13 +1263,7 @@ struct CpuExecutor::Impl {
         *to++ = cov_of(A, ee.rule) | (bits << 17);
         continue;
       }
-      if (!left) {
-        left.emplace(ee.K, size_t(ee.v1 - ee.v0) + size_t(rend - rb));
-        for (uint32_t v = ee.v0; v < ee.v1; ++v) {
-          const int k = lane_ge[std::clamp<int64_t>(s.cv[v].y - Yp0, 0, kGrid + 1)];
-          if (k < kLanes) left->add(~0ull << k, s.cv[v].sign);
-        }
-      }
+      if (!left) left = windings(ee, Yp0, size_t(rend - rb), s);
       // Add each wholly-left edge once as the sweep passes it.
       for (int i = 0; i < int(rend - rb); ++i) {
         const RE& p = rb[i];
