@@ -30,6 +30,28 @@ inline float inverse_root(float v) {  // 1 / sqrt(v)
   for (int i = 0; i < 3; ++i) y = y * (1.5f - (half * y) * y);
   return y;
 }
+// Linear light of an encoded sRGB value and back, both in [0, 1]; there and back is .06 of 255 codes off at most.
+inline float light_of(float v) {
+  if (v <= 0x1.4b5dccp-5f) return v * 0x1.3d0722p-4f;
+  return ((((0x1.e9be8p-5f * v - 0x1.edef92p-3f) * v + 0x1.3908e6p-1f) * v + 0x1.13e4fap-1f) * v + 0x1.ee0d24p-6f) * v + 0x1.08e8dcp-10f;
+}
+inline float code_of(float v) {
+  if (v <= 0x1.9a5c38p-9f) return v * 0x1.9d70a4p+3f;
+  const float r = inverse_root(inverse_root(v));  // the fourth root
+  return std::min((((0x1.4d20a2p-4f * r - 0x1.578db4p-2f) * r + 0x1.1f681p+0f) * r + 0x1.91afb2p-3f) * r - 0x1.08a61cp-4f, 1.f);
+}
+// The colour under a form's lights (paint_layout.h FORM_SHADE, LIGHT_FACTOR), of which each makes its own.
+struct Surface {
+  std::array<float, 3> b;
+  float s, alpha;
+  explicit Surface(const std::array<uint32_t, 4>& c) : alpha(float(c[3]) * 0x1p-24f) {  // premultiplied, encoded, in 2^-24
+    const float per = c[3] ? inverse(alpha) * 0x1p-24f : 0.f;
+    for (size_t k = 0; k < 3; ++k) b[k] = light_of(std::min(float(c[k]) * per, 1.f));
+    const float y = std::min((0x1.1020c4p+2f * b[0] + 0x1.c9ba5ep+3f * b[1]) + 0x1.71a9fcp+0f * b[2], 1.f);
+    s = y * y;
+  }
+  float times(float factor, float sheen, size_t k) const { return code_of(std::clamp(factor * (b[k] + sheen * s), 0.f, 1.f)); }
+};
 
 struct List {
   const uint32_t* w;

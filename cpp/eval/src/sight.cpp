@@ -32,7 +32,9 @@ names::Solid of_mesh(const S::MeshData& mesh) {
 }
 
 /// A formula's surface, over at most kGrid by kGrid of its samples.
-names::Solid of_formula(const NodePrep& p, std::int64_t time, std::span<const double> reads) {
+names::Solid of_formula(const SceneEvaluator::Impl& e, std::uint32_t node, const EvaluatedScene& scene) {
+  const NodePrep& p = e.nodes[node];
+  const auto [time, reads] = e.taken_by(node, scene);
   constexpr std::uint32_t kGrid = 49;
   const KernelInfo& k = p.kernel;
   const std::uint32_t nu = std::clamp(k.u_samples, 2u, kGrid), nv = std::clamp(k.v_samples, 2u, kGrid);
@@ -189,13 +191,13 @@ Seeing::Seeing(const SceneEvaluator& evaluator, const Each& each) : evaluator_(e
     Thing& t = things_[i];
     const NodePrep& p = e_.nodes[t.node];
     if (p.mesh) t.still = made.at(p.mesh);
-    else if (p.surface && !p.surface_varies) t.still = std::make_shared<names::Solid>(of_formula(p, start.time, start.reads));
+    else if (p.surface && !p.surface_varies) t.still = std::make_shared<names::Solid>(of_formula(e_, t.node, start));
     if (p.copied < 0) return;
     const NodePrep& copies = e_.nodes[std::size_t(p.copied)];
     const std::uint32_t rows = e_.rows->table(copies.copies->table)->rows();
-    std::vector<ir::Hash> key = rows_key(copies, start);
+    std::vector<ir::Hash> key = rows_key(std::uint32_t(p.copied), start);
     const Mat4 at = below_copies(std::uint32_t(i), start);
-    const bool moves = std::ranges::any_of(later, [&](const EvaluatedScene& s) { return rows_key(copies, s) != key || below_copies(std::uint32_t(i), s) != at; });
+    const bool moves = std::ranges::any_of(later, [&](const EvaluatedScene& s) { return rows_key(std::uint32_t(p.copied), s) != key || below_copies(std::uint32_t(i), s) != at; });
     t.too_many = rows > (moves ? kMoving : kCopies);
     if (!t.too_many) t.copies = place(std::uint32_t(i), start, std::move(key));
   });
@@ -228,7 +230,7 @@ Eye Seeing::eye(const EvaluatedScene& scene) const {
 std::shared_ptr<const names::Solid> Seeing::solid(std::uint32_t k, const EvaluatedScene& scene) const {
   if (things_[k].still) return things_[k].still;
   const NodePrep& p = e_.nodes[things_[k].node];
-  return p.surface ? std::make_shared<names::Solid>(of_formula(p, scene.time, scene.reads)) : std::make_shared<names::Solid>();
+  return p.surface ? std::make_shared<names::Solid>(of_formula(e_, things_[k].node, scene)) : std::make_shared<names::Solid>();
 }
 
 std::vector<Seeing::Cut> Seeing::cuts(std::uint32_t node, const EvaluatedScene& scene) const {
@@ -238,9 +240,11 @@ std::vector<Seeing::Cut> Seeing::cuts(std::uint32_t node, const EvaluatedScene& 
   return out;
 }
 
-std::vector<ir::Hash> Seeing::rows_key(const NodePrep& copies, const EvaluatedScene& scene) const {
+std::vector<ir::Hash> Seeing::rows_key(std::uint32_t node, const EvaluatedScene& scene) const {
+  const NodePrep& copies = e_.nodes[node];
   const std::uint32_t table = copies.copies->table;
-  const RowTables::Instant at{scene.time, scene.reads};
+  const auto [time, reads] = e_.taken_by(node, scene);
+  const RowTables::Instant at{time, reads};
   std::vector<ir::Hash> out{e_.rows->rows_key(table, at)};
   for (const RowPlan::Value& v : copies.copies->places->plan.values)
     if (v.of == RowPlan::Value::Of::Stored || v.of == RowPlan::Value::Of::Formula) out.push_back(e_.rows->key(v.table, v.column, at));
@@ -266,7 +270,8 @@ std::shared_ptr<const Seeing::Placed> Seeing::place(std::uint32_t k, const Evalu
   nowhere.fill(kNowhere);
   out->at.assign(rows, nowhere), out->inside.assign(rows, nowhere), out->origin.assign(rows, {kNowhere, kNowhere, kNowhere});
   std::vector<names::Crowd::Ball> balls(rows);
-  const RowTables::Instant at{scene.time, scene.reads};
+  const auto [time, reads] = e_.taken_by(std::uint32_t(p.copied), scene);
+  const RowTables::Instant at{time, reads};
   for (std::uint32_t r = 0; r < rows && !body->empty(); ++r) {
     std::array<double, 4> v{};
     const auto has = [&](std::uint32_t column) { return e_.rows->value(c.table(), column, r, at, {v.data(), e_.rows->width(c.table(), column)}); };
@@ -310,7 +315,7 @@ std::shared_ptr<const Seeing::Placed> Seeing::placed(std::uint32_t k, const Eval
   const Thing& t = things_[k];
   const std::int32_t over = e_.nodes[t.node].copied;
   if (over < 0 || t.too_many) return nullptr;
-  std::vector<ir::Hash> key = rows_key(e_.nodes[std::size_t(over)], scene);
+  std::vector<ir::Hash> key = rows_key(std::uint32_t(over), scene);
   if (t.still && key == t.copies->rows && below_copies(k, scene) == t.copies->below) return t.copies;
   return place(k, scene, std::move(key));
 }

@@ -16,6 +16,7 @@
 // With FUSED_SHADED as well (shaders/view3d/shaded_bytes.slang, shaded_planes.slang) the raster holds triangle numbers,
 // `samples` is a Shaded, and the four colours are shaded here, as the view's own resolve shades them (shade.slang).
 #include "views.slang"
+#define UNFINISHED
 #include "../regions/compose_step.slang"
 #include "output_codes.slang"
 #ifdef FUSED_RASTER
@@ -83,8 +84,8 @@ struct Composed : IPicture {
     float3 valueAt(uint2 xy) { return finalValue(composedAt(xy)); }
     float3 encodedAt(uint2 xy) { return encodedValue(composedAt(xy)); }
 };
-// The same for the outputs beside sRGB. What one is made by lies behind the composite's tables, whose fourth word, which
-// nothing else reads, says where.
+// The same for the outputs beside sRGB. What one is made by lies behind the composite's tables, whose fourth word says
+// where: a picture with an exposure, which is that word otherwise, is never coded here (fused_pass::refusal).
 OutputBlock outputBlock() {
     const OutputBlock o = { g.tables, asuint(g.tables[3]) };
     return o;

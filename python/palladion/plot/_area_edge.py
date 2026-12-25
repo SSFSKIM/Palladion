@@ -566,7 +566,7 @@ def _value(e, held: dict, placed=()):
         def value(self, e, frame):
             if e.op == Op.Time:
                 return held.get("time", 0.)
-            if e.op in (X.AT, X.SINCE):  # in what a value it reads is made of
+            if e.op in (X.DRAWN, X.AT, X.SINCE):  # in what a value it reads is made of
                 raise Unread("a value it follows is one of a moment ago")
             if e.op == Op.Read and _of_placed(e, placed):
                 return float(e.owner.component % 5 == 0)

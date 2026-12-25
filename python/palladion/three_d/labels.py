@@ -32,7 +32,7 @@ from palladion.mobject.owner import Owner
 from palladion.mobject.plain_reads import placing
 from palladion.mobject.values import Vector, as_point, fold, is_expr
 from palladion.tex.matrix import KeyedGroup
-from palladion.theme.colors import ManimColor
+from palladion.theme.colors import Color, LiveColor, ManimColor, interpolate_color
 from palladion.theme.default import current_theme
 
 FONT_SIZE = 26
@@ -168,7 +168,7 @@ class Label(VGroup):
         for t in self._written():
             t.planned(site=plan.site)
         ink = _ink(words)
-        dark = _DARK[int(ink is not None and _luminance(ink) < .35)]
+        dark = _behind(ink)
         at, (side, show) = [self._at.read("value", k) for k in range(2)], [self._show.read("value", k) for k in range(2)]
         half = .5 * _extent(words, 0)
         self.leaders, self.dots, self._under = VGroup(), VGroup(), VGroup()
@@ -431,15 +431,22 @@ def _ink(words: Mobject):
     inked = words.family_members_with_points() if words.node is None or isinstance(words, Owner) else [words]
     for m in inked or [words]:
         try:
-            return ManimColor(m.get_color())
+            c = m.get_color()
+            return c if isinstance(c, (Color, LiveColor)) else ManimColor(c)
         except (AttributeError, NotImplementedError, TypeError, ValueError):
             continue
     return None
 
 
-def _luminance(color) -> float:
-    r, g, b = color.to_rgb()
-    return .2126 * r + .7152 * g + .0722 * b
+def _behind(ink):
+    """What stands behind ink of that colour; of one that follows a value, as a theme's that changes, what follows it."""
+    if ink is None:
+        return _DARK[0]
+    r, g, b = ink
+    light = .2126 * r + .7152 * g + .0722 * b
+    if is_expr(light):
+        return interpolate_color(ManimColor(_DARK[1]), ManimColor(_DARK[0]), X.minimum(X.maximum((light - .3) * 10.0, 0.0), 1.0))
+    return _DARK[int(light < .35)]
 
 
 __all__ = ["Label", "Labels"]

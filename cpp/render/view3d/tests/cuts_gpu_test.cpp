@@ -180,7 +180,6 @@ class Films {
   }
   /// The picture; where there are cutters, with the faces put in as a frame's maker does.
   Bytes picture(Shells meshes, std::vector<scene::Draw3> draws, std::vector<scene::Cutter> cutters, const Look& look, How how) {
-    Frame f;
     Bytes out;
     Ask ask;
     ask.width = width, ask.height = height, ask.steps = how.steps, ask.fused = how.fused, ask.two_views = how.two_views;
@@ -193,8 +192,18 @@ class Films {
       if (!meshes.bytes.contains(d.mesh)) meshes.bytes[d.mesh].assign(b.begin(), b.end());
     });
     [&] {
-      ASSERT_NO_FATAL_FAILURE(instantiate_frame(dev_, reg_, pl_, frame.description, meshes, store_, ask, f));
-      ASSERT_NO_FATAL_FAILURE(run(dev_, nullptr, f, out));
+      Frame known;  // what the attempts before asked for: which pools there are is the member's own
+      for (U attempts = 1;; ++attempts) {
+        ASSERT_LE(attempts, 4u) << "drawn again with what it asked for, and that was too small";
+        Frame f;
+        f.capacities = known.capacities;
+        ASSERT_NO_FATAL_FAILURE(instantiate_frame(dev_, reg_, pl_, frame.description, meshes, store_, ask, f));
+        std::vector<std::pair<std::string, A>> demands;
+        out.clear();
+        ASSERT_NO_FATAL_FAILURE(run(dev_, nullptr, f, out, nullptr, &demands));
+        if (demands.empty()) return;
+        known.capacities = f.capacities;
+      }
     }();
     EXPECT_EQ(out.size(), width * height * 4u);
     return out;

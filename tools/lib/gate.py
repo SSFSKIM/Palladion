@@ -3005,7 +3005,7 @@ SLOT_PROBE = ("import fcntl, os, sys\n"
 
 
 OUR_DIRS = ["c1", ".local/share/palladion-deps", ".local/share/palladion-gate", ".local/share/palladion-rust-store",
-            ".cargo", ".config/palladion"]
+            ".local/share/palladion-shader-store", ".cargo", ".config/palladion"]
 
 
 def preflight_command(lock_hash: str, rdir: str | None = None, slots: int = 0, budget: bool = False,

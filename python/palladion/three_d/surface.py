@@ -79,13 +79,13 @@ class ParametricSurface(SurfaceHandle):
     `lines=` are thin lines of constant u and of constant v on it: (10, 36) divides it into 10 cells along u and 36 along v,
     True into as many as fit its shape, and a `P.SurfaceLines` says their colour and width too. A surface coloured by value has them, one of a stated colour has none, and `lines=False` takes them away.
     `closed=True` says that it bounds a body, as a ball or a tube with both ends shut does, its u to the left of its v seen
-    from outside: where it is cut open (`cut_by`) a face in `cut_color` closes it. Else it is a sheet, whose back shows there.
+    from outside: where it is cut open (`cut_by`) a face in the colour `inside` closes it. Else it is a sheet, whose back shows there.
     `material=` is a `ShaderMaterial`, which gives all of its look.
     Both sides are drawn unless `double_sided=False`. `casts_shadows=False`: it throws no shadow."""
 
     def __init__(self, fn, *, u_range=(0, 1), v_range=(0, 1), resolution=32, color=None, color_by=None, palette=None,
                  color_range=None, lines=None, metalness=0.0, roughness=0.5, normal=None, occlusion=None, double_sided: bool = True,
-                 casts_shadows: bool = True, material=None, closed: bool = False, cut_color=None, key: str | None = None, checkerboard_colors=None):
+                 casts_shadows: bool = True, material=None, closed: bool = False, inside=None, key: str | None = None, checkerboard_colors=None):
         if checkerboard_colors:
             refuse_checkerboard(f"{type(self).__name__}(checkerboard_colors=...)")
         if material is not None and lines:
@@ -101,5 +101,5 @@ class ParametricSurface(SurfaceHandle):
             node.lines = _lines(node, type(self).__name__, lines, node.color_by is not None)
         say_closed(node, type(self).__name__, closed)
         super().__init__(node)
-        if cut_color is not None:
-            self.cut_color = cut_color
+        if inside is not None:
+            self.inside = inside

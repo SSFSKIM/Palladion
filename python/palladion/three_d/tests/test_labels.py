@@ -27,8 +27,10 @@ class Letters:
 
 @pytest.fixture(autouse=True)
 def measured():
+    before = P.current_theme()
     with using_measure_provider(Letters()):
         yield
+    P.set_theme(before)
 
 
 def refused(match: str):
@@ -227,3 +229,14 @@ def test_a_point_of_a_scene_of_flat_drawings_is_one_of_the_layout(pld_ir) -> Non
     posed.wait(1)
     (entry,), c = asked(posed)
     assert entry.Names(0).Places(0).Node() != 0xFFFFFFFF
+
+
+def test_a_name_goes_with_a_theme_that_changes_and_so_does_what_stands_behind_it() -> None:
+    day = P.Theme(ink="#2b1d2f", background="#fdf3da", color="ink")
+    s = P.Scene(theme=day)
+    ball = P.Sphere()
+    s.add(ball, names := s.camera.labels({ball: "Ball"}))
+    s.play(s.animate.set_theme(day.but(ink="#f4e7c8", background="#0b1030")))
+    behind = names["Ball"]._under[0].node
+    assert isinstance(behind.stroke_color[0], X.Expr)
+    assert len(asked(s)[0]) == 1

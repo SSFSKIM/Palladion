@@ -248,13 +248,15 @@ TEST(SceneAround, APartThatMovesMovesItsBody) {
     k.Set(S::CutterT{});
     const auto cutter = s.add(std::move(k), 0, "HalfSpace");
     auto& nodes = s.pkg->composition->nodes;
-    for (const auto n : {first, second}) nodes[n]->cut_by = {cutter};
+    for (const auto n : {first, second}) nodes[n]->cut_by = {cutter}, nodes[n]->kind.AsSurface()->double_sided = false;
     nodes[first]->kind.AsSurface()->body = true;
     if (joined) nodes[second]->kind.AsSurface()->body_with = first;
     s.slide(second, 60, 60, {-3, 0, 2}, {-3, 0, 3});
     const auto d = all(s.open(180));
     EXPECT_EQ(d[90]->around->still, (std::vector<std::uint8_t>{1, !joined, 0}));
     EXPECT_EQ(d[179]->around->still, (std::vector<std::uint8_t>{1, 1, 1}));
+    // What has no face where it is cut shows its inside, whatever its material says.
+    for (const std::uint32_t n : {1u, 2u}) EXPECT_EQ(d[90]->scene3->draw(n).double_sided, n == 2 && !joined);
   }
 }
 

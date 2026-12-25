@@ -148,7 +148,8 @@ def test_what_goes_along_is_moved_and_turned_in_the_scene_s_directions(built, sc
 def test_a_group_is_cut_by_one_shape_that_stands_in_the_scene(built, scene) -> None:
     a, b, words = P.Sphere(key="a"), P.Cube(key="b").shift((3, 0, 0)), P.Sphere(key="whole").shift((6, 0, 0))
     group, plane = P.Group(a, P.Group(b, words)), P.HalfSpace(P.UP)
-    group.cut_by(plane, leave=words, cut_color=P.RED)
+    group.cut_by(plane, leave=words)
+    P.Group(a, b).set(inside=P.RED)
     scene.add(group)
     scene.play(group.animate.shift((0, 1, 0)))
     f = built(scene=scene)
@@ -239,7 +240,7 @@ def test_another_cut_after_a_play_takes_the_place_of_the_first(built, scene) -> 
     a = P.Sphere(key="a").shift((-3, 0, 0)).cut_by(P.HalfSpace(P.UP))
     scene.add(a)
     scene.wait(1)
-    a.cut_by(P.HalfSpace(P.DOWN), cut_color=P.RED)
+    a.cut_by(P.HalfSpace(P.DOWN)).set(inside=P.RED)
     scene.wait(1)
     copy = a.copy().shift((3, 0, 0))
     copy.node.key = "copy"
@@ -250,7 +251,7 @@ def test_another_cut_after_a_play_takes_the_place_of_the_first(built, scene) -> 
     assert [f.gone("a", (-3, y, 0), 15) for y in (-.1, .1)] == [True, False]
     assert [f.gone("copy", (0, y, 0), 25) for y in (-.1, .1)] == [True, False] and len(f.cutters("copy")) == 1
     assert f.prop("a", "cut_color", 5) == f.prop("a", "base_color", 5)
-    assert np.allclose(f.prop("a", "cut_color", 15), P.Sphere(cut_color=P.RED).node.cut_color)
+    assert np.allclose(f.prop("a", "cut_color", 15), P.Sphere(inside=P.RED).node.cut_color)
 
 
 def test_a_part_ends_its_share_of_a_cut_and_the_group_s_next_takes_the_place_of_the_rest(built, scene) -> None:
@@ -405,7 +406,7 @@ def test_what_is_refused_after_a_play_leaves_the_film_as_it_was(built, scene) ->
     scene.add(ball)
     scene.play(ball.animate.set_color(P.RED))
     with pytest.raises(NotImplementedError, match="none changes from there yet"):
-        ball.cut_by(plane, cut_color=P.GOLD)
+        ball.cut_by(plane).set(inside=P.GOLD)
     ball.cut_by(plane)
     scene.wait(1)
     a, b = P.Sphere(key="a").shift((3, 0, 0)), P.Sphere().shift((6, 0, 0))
@@ -429,11 +430,11 @@ def test_a_cut_in_a_timeline_is_a_do(built, scene) -> None:
 
 
 def test_the_colour_of_the_faces(built, scene) -> None:
-    box = P.Box(cut_color="#a33a3a", key="it")
-    assert box.cut_color == P.Box().set(cut_color="#a33a3a").cut_color == P.ManimColor("#a33a3a") and P.Box().cut_color is None
+    box = P.Box(inside="#a33a3a", key="it")
+    assert box.inside == P.Box().set(inside="#a33a3a").inside == P.ManimColor("#a33a3a") and P.Box().inside is None
     plain = P.Box(color=P.BLUE, key="plain").shift((3, 0, 0))
     scene.add(box, plain)
-    scene.play(box.animate.set(cut_color=P.WHITE), plain.animate.set(cut_color=P.WHITE))
+    scene.play(box.animate.set(inside=P.WHITE), plain.animate.set(inside=P.WHITE))
     f = built(scene=scene)
     assert f.body("it") and f.prop("it", "cut_color", 0)[0] == pytest.approx(((0xa3 / 255 + .055) / 1.055) ** 2.4)
     assert f.prop("plain", "cut_color", 0) == f.prop("plain", "base_color", 0)
@@ -473,11 +474,11 @@ def test_closed_overrides_and_says_where_it_cannot_be(built) -> None:
         P.Mesh(CUBE, faces[:, ::-1], closed=True)
     ball = lambda u, v: (P.expr.cos(u) * P.expr.sin(v), P.expr.sin(u) * P.expr.sin(v), -P.expr.cos(v))  # noqa: E731
     span = dict(u_range=(0, P.TAU), v_range=(0, P.PI))
-    assert P.ParametricSurface(ball, closed=True, cut_color=P.RED, **span).closed
+    assert P.ParametricSurface(ball, closed=True, inside=P.RED, **span).closed
     with pytest.warns(NotClosedWarning, match="exchange u and v"):
         P.ParametricSurface(lambda u, v: ball(v, u), closed=True, u_range=span["v_range"], v_range=span["u_range"])
     with pytest.raises(ValueError, match="holds no closed solid"):
-        P.ParametricSurface(ball, cut_color=P.RED, **span)
+        P.ParametricSurface(ball, inside=P.RED, **span)
     f = built(P.ParametricSurface(ball, closed=True, key="it", **span).cut_by(P.HalfSpace(P.UP)),
               P.ParametricSurface(ball, key="sheet", **span).cut_by(P.HalfSpace(P.UP)))
     assert f.body("it") and not f.body("sheet") and f.cutters("sheet")
@@ -503,7 +504,7 @@ def machine(tmp_path, monkeypatch):
 def test_a_model_is_cut_and_its_parts_say_what_they_are(built, machine) -> None:
     assert [machine[k].closed for k in ("housing", "closed", "open", "inward")] == [True, True, False, False]
     machine["open"].closed = True
-    f = built(machine.cut_by(P.HalfSpace(P.UP), leave=machine["gears/closed"], cut_color=P.GOLD))
+    f = built(machine.cut_by(P.HalfSpace(P.UP), leave=machine["gears/closed"]))
     names = {n.get("key"): i for i, n in enumerate(f.nodes)}
     assert f.cutters("housing") and f.cutters("open") and f.cutters("inward") and not f.cutters("closed")
     assert [f.body(k) for k in ("housing", "closed", "open", "inward")] == [True, False, True, False]
@@ -539,8 +540,8 @@ def test_refusals_say_what_to_write_instead(scene) -> None:
         (lambda: ball.cut_by(*(P.HalfSpace(P.UP) for _ in range(5))), DiagnosticError, "cut by 5 shapes, and 4 can act on one solid"),
         (lambda: ball.animate.cut_by(P.HalfSpace()), NotImplementedError, "a line of its own"),
         (lambda: P.HalfSpace(P.ORIGIN), DiagnosticError, "no direction"),
-        (lambda: P.Circle().set(cut_color=P.RED), ValueError, "holds no closed solid"),
-        (lambda: P.Cone(show_base=False).cut_by(P.HalfSpace(), cut_color=P.RED), ValueError, "holds sheets alone"),
+        (lambda: P.Circle().set(inside=P.RED), ValueError, "holds no closed solid"),
+        (lambda: P.Cone(show_base=False).cut_by(P.HalfSpace()).set(inside=P.RED), ValueError, "holds no closed solid"),
         (lambda: P.ParametricSurface(lambda u, v: (u, v, P.ValueTracker(1).value * u)).cut_by(P.HalfSpace()), ValueError, "at=point"),
     ]
     for i, (do, kind, says) in enumerate(cases):
@@ -647,8 +648,8 @@ def test_the_faces_of_a_polyhedron_bound_one_body(built, make, count) -> None:
     it = make()
     keys = [f"face.{k}" for k in range(count)]
     assert it.closed and len(it.faces) == count and it.faces[0].closed
-    f = built(it.cut_by(P.HalfSpace(P.UP), cut_color=P.RED))
-    assert together(f, keys) and f.prop(keys[0], "cut_color", 0) is not None and it.cut_color == P.Sphere(cut_color=P.RED).cut_color
+    f = built(it.cut_by(P.HalfSpace(P.UP)).set(inside=P.RED))
+    assert together(f, keys) and f.prop(keys[0], "cut_color", 0) is not None and it.inside == P.Sphere(inside=P.RED).inside
     # As the package has them, all run round the outside.
     body, = it.faces[0].node.skin.bodies(it.faces[0].node)
     parts = [(m.mesh[0].reshape(-1, 3) + m.translation, m.mesh[1].reshape(-1, 3)[:, ::-1 if id(m) in body.turned else 1]) for m in body.surfaces]
@@ -666,7 +667,7 @@ def test_a_polyhedron_that_nothing_cuts_keeps_its_bytes(built) -> None:
         s.wait(1)
         return s.to_wire()
     assert wire(True) == wire(False)
-    f = built(P.Polyhedron(CORNERS, SIDES, cut_color=P.RED))
+    f = built(P.Polyhedron(CORNERS, SIDES, inside=P.RED))
     assert together(f, FACES_OF)  # it has a colour for its cut faces, for a cut to come
 
 
@@ -674,7 +675,7 @@ def test_a_polyhedron_comes_turns_and_goes_as_one_body(built, scene) -> None:
     it = P.Polyhedron(CORNERS, SIDES).scale(2).cut_by(P.HalfSpace(P.UP))
     scene.play(P.FadeIn(it), run_time=1)
     scene.play(P.Rotate(it, 1), run_time=1)
-    scene.play(it.animate.set(cut_color=P.RED), run_time=1)
+    scene.play(it.animate.set(inside=P.RED), run_time=1)
     scene.play(P.FadeOut(it), run_time=1)
     scene.wait(1)
     f = built(scene=scene)
@@ -691,9 +692,7 @@ def test_a_copy_of_a_polyhedron_is_one_body_again(built) -> None:
 
 
 def test_a_face_that_goes_its_own_way_leaves_sheets(built, scene) -> None:
-    left = P.Polyhedron(CORNERS, SIDES, cut_color=P.RED)
-    with pytest.raises(ValueError, match="sheets alone"):
-        left.faces.cut_by(P.HalfSpace(P.UP), leave=left.faces[1], cut_color=P.RED)
+    left = P.Polyhedron(CORNERS, SIDES, inside=P.RED)
     f = built(left.cut_by(P.HalfSpace(P.UP), leave=left.faces[1]))
     assert alone(f, FACES_OF) and not f.cutters("face.1") and f.cutters("face.2")
     lid = P.Polyhedron(CORNERS, SIDES).cut_by(P.HalfSpace(P.UP))
@@ -703,7 +702,7 @@ def test_a_face_that_goes_its_own_way_leaves_sheets(built, scene) -> None:
         f = built(scene=scene)
     assert alone(f, FACES_OF)
     with pytest.raises(ValueError, match="one side of a solid has none of its own"):
-        P.Polyhedron(CORNERS, SIDES).faces[1].cut_color = P.RED
+        P.Polyhedron(CORNERS, SIDES).faces[1].inside = P.RED
 
 
 def test_faces_with_a_hole_are_sheets_unless_the_author_says_so(built) -> None:
@@ -742,7 +741,7 @@ def test_a_mesh_in_several_materials_is_one_body_and_what_is_closed_in_it_anothe
                  decal=(CUBE * .1 + 5, CUBE_FACES[:1]))
     it = skins(**parts)
     assert [it[k].closed for k in parts] == [True, True, True, False] and not it.closed
-    f = built(it.cut_by(P.HalfSpace(P.UP), cut_color=P.GOLD))
+    f = built(it.cut_by(P.HalfSpace(P.UP)).set(inside=P.GOLD))
     assert together(f, ("red", "blue")) and f.body("bolt") and alone(f, ["decal"])
     assert f.prop("red", "cut_color", 0) == f.prop("bolt", "cut_color", 0)
     f = built(skins(**parts))
@@ -802,7 +801,7 @@ def test_a_glow_stays_whole_and_light_in_the_air_is_refused(built) -> None:
 def test_what_a_shader_is_made_of_is_cut_too(scene) -> None:
     from palladion.shader.tests.test_materials import NOBODY, Worn, marble
 
-    scene.add(P.Sphere(key="it", color=P.BLUE, material=marble()).cut_by(P.HalfSpace(P.UP), cut_color=P.RED))
+    scene.add(P.Sphere(key="it", color=P.BLUE, material=marble()).cut_by(P.HalfSpace(P.UP)).set(inside=P.RED))
     scene.wait(.1)
     w = Worn(scene)  # the package's bytes, as only a build compiles the shader
     said, node = w.table(w.surfaces[0], schema.Surface), w.nodes[w.surfaces[0]]
@@ -813,11 +812,11 @@ def test_what_a_shader_is_made_of_is_cut_too(scene) -> None:
 def test_a_polyhedron_put_together_before_it_is_cut_is_one_body_where_its_faces_come_at_once(built, scene) -> None:
     it = P.Polyhedron(CORNERS, SIDES)
     scene.play(P.FadeIn(it))
-    it.cut_by(P.HalfSpace(P.UP), cut_color=P.RED)
+    it.cut_by(P.HalfSpace(P.UP)).set(inside=P.RED)
     scene.wait(1)
     f = built(scene=scene)
     assert together(f, FACES_OF) and f.gone("face.0", (.5, .6, 0), 15) and not f.gone("face.0", (.5, .6, 0), 5)
-    assert np.allclose(f.prop("face.0", "cut_color", 15), P.Sphere(cut_color=P.RED).node.cut_color)
+    assert np.allclose(f.prop("face.0", "cut_color", 15), P.Sphere(inside=P.RED).node.cut_color)
 
 
 # -- a shape by itself, off the film or on its way ---------------------------------------------------------------------
