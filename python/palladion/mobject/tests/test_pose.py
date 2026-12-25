@@ -446,3 +446,220 @@ def test_a_shape_whose_points_changed_is_refused():
     a.apply_function(lambda p: p * (1 + p[1]))
     with pytest.raises(ValueError, match="not by a move, a turn or a size"):
         a.set(placement=home)
+
+
+def test_a_member_that_replaced_another_goes_back_to_its_own_place(film):
+    for how in ("one is left", "at a line", "a group replaced whole", "replaced again", "moved before"):
+        a, b, new = square(), square("b").shift(2 * P.RIGHT), square("new").scale(.5).shift(2 * P.RIGHT)
+        inside = P.VGroup(b) if how == "a group replaced whole" else b
+        group, scene = P.VGroup(a, inside), P.Scene(fps=10)
+        scene.add(group)
+        if how == "moved before":
+            scene.play(group.animate.shift(P.UP))
+        scene.play(P.ReplacementTransform(inside, P.VGroup(new) if inside is not b else new))
+        scene.wait(.2)
+        home, frame = group.placement, 21 if how == "moved before" else 11
+        scene.play(new.animate.shift(2 * P.UP).scale(2))
+        if how == "at a line":
+            group.set(placement=home)
+            scene.wait(.2)
+        elif how == "replaced again":
+            scene.play(P.ReplacementTransform(new, square("last").shift(P.DOWN)))
+            scene.play(group.animate.shift(P.UP))
+            scene.play(group.animate.set(placement=home))
+        else:
+            scene.play(group.animate.set(placement=home))
+        ev = film(scene)
+        last = len(ev.frames) - 1
+        same_place(ev, ["a"] if how == "replaced again" else ["a", "new"], frame, last)
+        if how == "replaced again":  # it came since, and goes along
+            np.testing.assert_allclose(middle(ev, "last", last), [0, -1, 0], atol=1e-4)
+
+
+def dots(scene, *things, name="dot") -> list:
+    """The keys of dots on the corners of `things`, whatever draws them."""
+    keys = []
+    for i, x in enumerate(things):
+        for j, corner in enumerate((P.UL, P.DR)):
+            keys.append(f"{name} {i} {j}")
+            scene.add(P.Dot(x.live.get_corner(corner), .01, key=keys[-1]))
+    return keys
+
+
+MOVES = {"moved": lambda x: x.animate.shift(2 * P.UP), "sized": lambda x: x.animate.scale(2).shift(P.LEFT),
+         "turned": lambda x: P.Rotate(x, 1.2, about_point=P.ORIGIN)}
+
+
+@pytest.mark.parametrize("move", MOVES)
+@pytest.mark.parametrize("which", ["a member", "a group in it", "itself"])
+def test_what_a_transform_drew_goes_back_to_where_that_stood(film, which, move):
+    a, b, c = square(), square("b").shift(2 * P.RIGHT), square("c").shift(2 * P.RIGHT + P.DOWN)
+    inside = P.VGroup(b, c) if which == "a group in it" else b
+    group, scene = P.VGroup(a, inside), P.Scene(fps=10)
+    x = group if which == "itself" else inside
+    scene.add(group)
+    keys = dots(scene, a, b, group)
+    scene.play(P.Transform(x, x.copy().rotate(.4).scale(.5).shift(P.RIGHT)))
+    scene.wait(.2)
+    home = group.placement
+    scene.play(MOVES[move](x))
+    scene.play(group.animate.shift(P.DR))
+    scene.play(group.animate.set(placement=home))
+    ev = film(scene)
+    last = len(ev.frames) - 1
+    for key in keys:
+        np.testing.assert_allclose(middle(ev, key, last), middle(ev, key, 11), atol=1e-4, err_msg=key)
+
+
+@pytest.mark.parametrize("to", ["a text", "another number of parts", "a copy"])
+def test_each_part_that_a_transform_drew_goes_back(film, to):
+    a, b = square(), square("b").shift(2 * P.RIGHT)
+    group, scene = P.VGroup(a, b), P.Scene(fps=10)
+    scene.add(group)
+    keys = dots(scene, group) if to == "another number of parts" else dots(scene, a, b, group)
+    scene.play(P.Transform(group, P.VGroup(*[P.Square(.5) for _ in range(3)]).arrange(P.DOWN) if to == "another number of parts"
+                           else P.VGroup(P.Circle(.2), P.Text("ab")).arrange(P.UP).set_fill(opacity=0).set_stroke(width=2)
+                           if to == "a text" else group.copy().shift(P.UP)))
+    scene.wait(.2)
+    home = group.placement
+    if to == "a copy":  # one of its members by itself, too
+        scene.play(b.animate.scale(2).shift(P.LEFT))
+        with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN"):  # and then the group says nothing of where it is
+            group.get_center()
+    scene.play(P.Rotate(group, 1., about_point=P.ORIGIN))
+    scene.play(group.animate.set(placement=home))
+    ev = film(scene)
+    last = len(ev.frames) - 1
+    for key in keys:
+        np.testing.assert_allclose(middle(ev, key, last), middle(ev, key, 11), atol=1e-4, err_msg=key)
+
+
+def test_the_placement_of_what_a_transform_drew_given_to_another(film):
+    """It is where that drawing stands, not where the object stood before."""
+    group, other = (P.VGroup(square(k), square(m).shift(2 * P.RIGHT)) for k, m in ("ab", "cd"))
+    twin, scene = other.copy(), P.Scene(fps=10)
+    scene.add(group, other.shift(3 * P.DOWN), twin.shift(3 * P.UP))
+    keys = [dots(scene, *x, name=name) for x, name in ((group, "group"), (other, "other"), (twin, "twin"))]
+    scene.play(P.Transform(group, group.copy().rotate(.5).shift(P.UP)))
+    home = group.placement
+    scene.play(other.animate.set(placement=home))
+    with pytest.raises(ValueError, match="two drawings"):
+        square("one").set(placement=home)
+    twin.set(placement=home)
+    scene.play(P.Transform(twin, twin.copy().shift(2 * P.LEFT)))
+    scene.play(twin.animate.set(placement=home))  # and to what is itself drawn anew
+    ev = film(scene)
+    for of, frame in ((1, 20), (1, 40), (2, 20), (2, 40)):
+        for key, there in zip(keys[of], keys[0], strict=True):
+            np.testing.assert_allclose(middle(ev, key, frame), middle(ev, there, 20), atol=1e-4, err_msg=f"{key} {frame}")
+
+
+
+@pytest.mark.parametrize("move", [*MOVES, "turned in space", "stretched"])
+@pytest.mark.parametrize("line", [False, True])
+def test_a_line_after_it_reads_it_where_it_is(film, move, line):
+    x, new = P.VGroup(square().shift(P.RIGHT), square("b").shift(P.UP)).shift(P.LEFT), square("new").scale(.5)
+    scene = P.Scene(fps=10)
+    scene.add(x)
+    home, there = x.placement, [m.get_center() for m in x]
+    scene.play({**MOVES, "turned in space": lambda x: P.Rotate(x, 1., axis=P.UP),
+                "stretched": lambda x: x.animate.stretch(2, 0)}[move](x))
+    goes = move in MOVES  # one that came since goes along
+    if goes:
+        x.add(new)
+        scene.add(new)
+    if line:
+        x.set(placement=home)
+    else:
+        scene.play(x.animate.set(placement=home))
+    np.testing.assert_allclose([m.get_center() for m in x][:2], there, atol=1e-6)
+    if goes:
+        scene.add(P.Dot(new.get_center(), .01, key="read"))
+        scene.wait(.2)
+        ev = film(scene)
+        last = len(ev.frames) - 1
+        np.testing.assert_allclose(middle(ev, "read", last), middle(ev, "new", last), atol=1e-5)
+
+
+def test_a_group_that_a_transform_drew_and_that_took_a_member_since_says_nothing_of_its_place():
+    a, b, scene = square(), square("b").shift(2 * P.RIGHT), P.Scene(fps=10)
+    group = P.VGroup(a)
+    scene.add(group)
+    scene.play(P.Transform(group, group.copy().shift(2 * P.UP)))
+    np.testing.assert_allclose(group.get_center(), [0, 2, 0], atol=1e-9)
+    group.add(b)
+    for read in (group.get_center, lambda: group.placement):
+        with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN"):
+            read()
+    a.become(P.Circle(2.))
+    a.add(P.Dot())
+    with pytest.raises(NotImplementedError, match="its members have been changed since"):
+        a.placement  # noqa: B018
+
+
+@pytest.mark.parametrize("live", ["a follower", "a line", "a number"])
+def test_a_placement_taken_of_a_group_with_a_live_member_and_one_that_a_transform_drew(film, live):
+    a, c, scene = square(), square("c").shift(2 * P.RIGHT), P.Scene(fps=10)
+    third = {"a follower": lambda: P.Text("w", key="t").always.next_to(a, P.UP),
+             "a line": lambda: P.Line(a.live.get_center(), c.live.get_center(), key="t"),
+             "a number": lambda: P.DecimalNumber(a.live.get_x(), key="t").shift(2 * P.UP)}[live]()
+    group = P.VGroup(a, third, c)
+    scene.add(group)
+    keys = dots(scene, a, c)
+    scene.play(P.Transform(c, P.Circle(.3).shift(2 * P.RIGHT + P.DOWN)))
+    scene.wait(.2)
+    home = group.placement
+    scene.play(group.animate.shift(P.UP))
+    scene.play(c.animate.shift(P.RIGHT))
+    scene.play(group.animate.set(placement=home))
+    ev = film(scene)
+    last = len(ev.frames) - 1
+    for key in keys:
+        np.testing.assert_allclose(middle(ev, key, last), middle(ev, key, 11), atol=1e-4, err_msg=key)
+
+
+@pytest.mark.parametrize("paints", [lambda x, s: s.play(x.animate.set_color(P.RED)), lambda x, s: s.play(P.FadeToColor(x, P.RED)),
+                                    lambda x, s: s.play(x.animate.set_opacity(.5)), lambda x, s: x.set_color(P.RED)])
+def test_a_colour_leaves_where_a_drawn_group_stands_known(paints):
+    group, scene = P.VGroup(square(), square("b").shift(2 * P.RIGHT)), P.Scene(fps=10)
+    scene.add(group)
+    scene.play(P.Transform(group, group.copy().shift(P.UP)))
+    paints(group[0], scene)
+    np.testing.assert_allclose(group.get_center(), [1, 1, 0], atol=1e-9)
+    scene.play(group[0].animate.shift(P.UP))
+    with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN"):
+        group.get_center()
+
+
+@pytest.mark.parametrize("edit", [lambda b, g: b.stretch(1.5, 0), lambda b, g: b.apply_matrix([[1, .5], [0, 1]]),
+                                  lambda b, g: b.stretch(1.5, 0).stretch(2, 1), lambda b, g: g.stretch(1.5, 0)])
+@pytest.mark.parametrize("line", [False, True])
+def test_what_a_line_sheared_since_goes_back(film, edit, line):
+    a, b, scene = square(), square("b").shift(2 * P.RIGHT), P.Scene(fps=10)
+    group = P.VGroup(a, b)
+    scene.add(group)
+    keys = dots(scene, a, b)
+    home = group.placement
+    scene.wait(.2)
+    scene.play(P.Rotate(group, .7))
+    edit(b, group)
+    scene.play(b.animate.shift(P.UP))
+    if line:
+        group.set(placement=home)
+    else:
+        scene.play(group.animate.set(placement=home))
+    scene.wait(.2)
+    ev = film(scene)
+    last = len(ev.frames) - 1
+    for key in keys:
+        np.testing.assert_allclose(middle(ev, key, last), middle(ev, key, 1), atol=1e-4, err_msg=key)
+
+
+def test_what_a_line_made_a_text_of_is_refused():
+    x, scene = square(), P.Scene(fps=10)
+    scene.add(x)
+    home = x.placement
+    scene.wait(.2)
+    x.become(P.Text("ab"))
+    with pytest.raises(NotImplementedError, match="has been drawn as another object since"):
+        x.set(placement=home)

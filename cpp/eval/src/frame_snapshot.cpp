@@ -13,8 +13,8 @@
 //   What a frame has once is read there, so that it is the same under any shutter: which
 //   Tier-1 draws and cards exist, their materials, a card's draws (read_at_opening). Where
 //   such a value differs from the first step's, the opening is evaluated for itself
-//   (evaluate_opening). The exposure is the first step's, which needs no evaluation, and the
-//   background is a constant. A lamp, the sky and the fill hold the distinct values they take
+//   (evaluate_opening). The exposure is the first step's, which needs no evaluation, and so is the
+//   background where it changes. A lamp, the sky and the fill hold the distinct values they take
 //   over the steps (frame_light.h).
 // - Tier 1 is view-relative: the world's axes with the origin at the camera's position at
 //   the first step, as the camera and every place in the frame count from the same origin,
@@ -1095,7 +1095,7 @@ class Realizer {
       std::vector<std::vector<float>> slices;
       for (const EvaluatedScene& sc : steps_.scenes) {  // each step's own time and reads
         std::vector<float> slice;
-        for (double v : leaf_values(k, sc.time, sc.reads)) slice.push_back(f32(v));
+        for (double v : e_.surface_values(i, sc)) slice.push_back(f32(v));
         slices.push_back(std::move(slice));
       }
       const bool held = std::all_of(slices.begin(), slices.end(), [&](const std::vector<float>& s) {
@@ -1177,6 +1177,10 @@ class Realizer {
   std::unique_ptr<S::ViewSectionT> view(bool tier1_empty) const {
     auto v = std::make_unique<S::ViewSectionT>();
     v->background = std::make_unique<S::Vec3f>(f32(e_.background[0]), f32(e_.background[1]), f32(e_.background[2]));
+    if (e_.background_of != kWorldFrame) {
+      const auto& c = steps_.scenes[0].nodes[e_.background_of][S::PropertyId::FillColor];
+      v->background = std::make_unique<S::Vec3f>(f32(c[0]), f32(c[1]), f32(c[2]));
+    }
     v->frame_size = std::make_unique<S::Vec2f>(f32(e_.frame_size[0]), f32(e_.frame_size[1]));
     if (tier1_empty) {
       // Nothing shows the camera or the exposure: the sentinel (snapshot.fbs header).
@@ -1772,6 +1776,7 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
   }
   // A spring or morph without its bake that the frame reaches (EvaluatorOptions::defer_missing_bakes).
   if (!impl_->unbaked.empty() && !impl_->missing_bakes(impl_->snapshot_nodes, diagnostics)) return std::nullopt;
+  if (!impl_->times_known(frame_instants(*impl_, frame, shutter), frame, diagnostics)) return std::nullopt;
   FrameLayers layers(*impl_, frame, shutter);
   const bool fast = g_static_path.load(std::memory_order_relaxed);
   Realized r = realize(*impl_, layers, !fast);
@@ -1790,6 +1795,7 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
       std::abort();
     }
   }
+  if (!impl_->memos_hold(diagnostics)) return std::nullopt;
   layer_faults(frame, r.faults, r.blends, diagnostics);
   if (!r.faults.empty() || r.blends) return std::nullopt;
   // A draw of a curve that was not resolved, or has no point, says so, and one that cannot be drawn

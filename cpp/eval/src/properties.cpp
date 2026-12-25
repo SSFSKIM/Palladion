@@ -83,6 +83,7 @@ constexpr PropertyInfo kRows[] = {
     {P::Grain, "grain", 1, {0}},
     {P::SampleTime, "sample_time", 1, {0}},
     {P::Strength, "strength", 1, {1}},
+    {P::Shade, "shade", 3, {1, 1, 1}},
     {P::Bloom, "bloom", 1, {0}},
     {P::BloomFrom, "bloom_from", 1, {1}},
     {P::Halation, "halation", 1, {0}},
