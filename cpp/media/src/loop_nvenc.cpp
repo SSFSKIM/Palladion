@@ -696,7 +696,7 @@ private:
         h.inputBitDepth = h.outputBitDepth = ten ? NV_ENC_BIT_DEPTH_10 : NV_ENC_BIT_DEPTH_8;
         // No motion and no filter crosses a cell's edge; each picture asks for it too. The decoder filters there.
         if (e.cell) h.enableConstrainedEncoding = h.disableDeblockAcrossSliceBoundary = 1;
-        const ColourTags& tags = videoTags(f.output);
+        const ColourTags tags = videoTags(f);
         auto& v = h.hevcVUIParameters;
         v.videoSignalTypePresentFlag = 1;
         v.videoFormat = NV_ENC_VUI_VIDEO_FORMAT_UNSPECIFIED;
@@ -1228,7 +1228,7 @@ std::string streamSettings(const LoopEncoderOptions& o) {
     const Quantizer q = quantizer(o.qp, o.format);
     return "loop/2 nvenc hevc p1 hq qp " + std::to_string(q.qp) + (q.chroma ? " chroma " + std::to_string(q.chroma) : "") +
            " key " + std::to_string(keyInterval(o)) +
-           (o.format.bits == 10 ? " main10" : "") + outputSettings(o.format) + (o.repeats ? " repeats" : " every") +
+           (o.format.bits == 10 ? " main10 left" : "") + outputSettings(o.format) + (o.repeats ? " repeats" : " every") +
            (toldToSplit(o.format.height) ? " split" : "") +
            (cells.most ? " cells/2 " + std::to_string(cells.most) + " under " + std::to_string(cells.under) + " ahead " +
                              std::to_string(ahead(std::max(o.ring, 1u)))

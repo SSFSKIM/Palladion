@@ -76,8 +76,8 @@ if __name__ == "__main__":
     P.run(s)
 '''
 # range, matrix, transfer, primaries, chroma's place, as ffprobe names them (H.273).
-TAGS = {"sRGB": ("tv", "bt709", "iec61966-2-1", "bt709", "center"), "Rec.709": ("tv", "bt709", "bt709", "bt709", "center"),
-        "Display P3": ("tv", "bt709", "iec61966-2-1", "smpte432", "center"), "PQ": ("tv", "bt2020nc", "smpte2084", "bt2020", "topleft")}
+TAGS = {"sRGB": ("tv", "bt709", "iec61966-2-1", "bt709", "left"), "Rec.709": ("tv", "bt709", "bt709", "bt709", "left"),
+        "Display P3": ("tv", "bt709", "iec61966-2-1", "smpte432", "left"), "PQ": ("tv", "bt2020nc", "smpte2084", "bt2020", "topleft")}
 MASTERING = {"red_x": 0.68, "red_y": 0.32, "green_x": 0.265, "green_y": 0.69, "blue_x": 0.15, "blue_y": 0.06, "white_point_x": 0.3127,
              "white_point_y": 0.329, "min_luminance": 0.0001, "max_luminance": 1000.0}
 

@@ -27,7 +27,8 @@
 // The bytes: writeFinal's code (shaders/frame/composite_common.slang) decided exactly by thresholds, then the
 // conversion's BT.709 limited-range matrix (videoTags, cpp/media) on those codes as k / 255, in binary32 in a fixed
 // order with contraction pinned off (engine.out.surface10 has the sRGB encoding by a table of 288 straight segments,
-// within 0.02 of its code, in the place of the 8-bit code); chroma the mean of each 2x2 block, sited at its centre. Each kind's bytes equal the
+// within 0.02 of its code, in the place of the 8-bit code); chroma the mean of each 2x2 block, sited at its centre, and in
+// 10 bits at its left or, of PQ, at its top left sample (chroma_top_left). Each kind's bytes equal the
 // independent CPU reference's on every device (cpp/render/loop/tests/output_reference.h; the coordinator's gate).
 //
 // The cut (S16, M2's "the output kinds' costs"): not regional, so no output kind joins an L8 run with the picture's
@@ -135,7 +136,8 @@ inline constexpr double kPqWhiteNits = 203, kPqPeakNits = 1000;
 /// std::logic_error for sRGB, which has kernels of its own.
 inline constexpr std::uint32_t kOutputBlockHead = 16;
 std::span<const float> output_block(ir::OutputTransform);
-/// Whether its chroma sits at the top left sample of each 2x2 block, by 1 2 1 each way, or at the centre, their mean.
+/// Whether its chroma sits at the top left sample of each 2x2 block, by 1 2 1 each way, or at its left, between the rows,
+/// by 1 2 1 across. Of 10 bits: a video of 8 has each block's mean, at the centre.
 bool chroma_top_left(ir::OutputTransform);
 /// Has a preset's lines for engine.out.surface10 name the group that draws its settings.output_transform, in place of
 /// sRGB's. Before it is resolved, whoever set that output.
