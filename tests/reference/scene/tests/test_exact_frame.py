@@ -16,9 +16,9 @@ from palladion import InWorld, Mobject, ParametricFunction, Scene, Square, Wait
 from palladion.core import Camera, ColorBy, Density, Group, ImagePaint, Light, PaintUse, Path, Surface, SurfaceLines
 from palladion.core.nodes import SurfaceMap
 from palladion.core.tables import Copies, Table
+from palladion.expr import cos, sin
 from palladion.ir import schema_fb as fb
 from palladion.theme.colors import srgb_to_linear
-
 SHEET = dict(positions=[(-9, -9, 0), (9, -9, 0), (9, 9, 0), (-9, 9, 0)], indices=[(0, 1, 2), (0, 2, 3)])
 
 
@@ -740,28 +740,33 @@ def test_layers_by_a_sum_of_our_own(tmp_path, material):
         assert np.allclose(seen_at(tmp_path, s, to, lux), want * lux, atol=1.5e-3), (q, to)
 
 
+def thread(h, l, color, b, tilt):
+    """f |cos| by the page, seen from straight across: x along the thread, z towards the eye."""
+    wide = (.726 * b + .812 * b * b + 3.7 * b ** 20) ** 2
+    s = math.sqrt(math.pi / 8) * (.265 * b + 1.194 * b * b + 5.372 * b ** 22)
+    eta, c = 1.55, math.sqrt(1 - h * h)
+    inner = math.asin(h / eta)
+    t = math.sqrt(1 - (1 - c * c) / eta ** 2)
+    back = (((eta * c - t) / (eta * c + t)) ** 2 + ((c - eta * t) / (c + eta * t)) ** 2) / 2
+    sigma = (np.log(np.clip(color, .001, 1)) / (5.969 - .215 * b + 2.532 * b ** 2 - 10.73 * b ** 3 + 5.574 * b ** 4 + .245 * b ** 5)) ** 2
+    through = np.exp(-sigma * 2 * math.cos(inner))
+    shares = [back, (1 - back) ** 2 * through, (1 - back) ** 2 * through ** 2 * back, (1 - back) ** 2 * through ** 3 * back ** 2 / (1 - through * back)]
+    out = 0
+    for p, (share, v, lean) in enumerate(zip(shares, (wide, wide / 4, 4 * wide, 4 * wide), (-2 * tilt, tilt, 4 * tilt, 0))):
+        along = math.exp(-l[0] * math.sin(lean) / v) * np.i0(math.hypot(l[1], l[2]) * math.cos(lean) / v) / (2 * v * math.sinh(1 / v))
+        off = math.remainder(math.atan2(l[2], l[1]) - math.pi / 2 - (2 * p * inner - 2 * math.asin(h) + p * math.pi), 2 * math.pi)
+        about = 1 / (2 * math.pi) if p == 3 else math.exp(-off / s) / (s * (1 + math.exp(-off / s)) ** 2) / math.tanh(math.pi / 2 / s)
+        out = out + share * along * about
+    return out
+
+
 @later("strand", "scale_tilt")
 def test_a_thread(tmp_path):
-    # Beside its middle, by the page's formula for a black one, which is what its outside throws alone.
-    s = Surface(lambda u, v: (u, .1 * v.cos(), .1 * v.sin()) if hasattr(v, "cos") else (u, .1 * math.cos(v), .1 * math.sin(v)), u_range=(-2, 2), v_range=(2 * math.pi, 0), samples=(4, 200), key="thread")
-    s.base_color, s.roughness, s.strand, s.scale_tilt = (0.0, 0.0, 0.0), .4, True, .06
-    for y, to in ((.03, (.2, .5, .8)), (-.06, (-.3, -.4, .7)), (.0, (.1, .9, .2))):
+    color = np.array([.6, .35, .15])
+    s = Surface(lambda u, v: (u, .1 * cos(v), .1 * sin(v)), u_range=(-2, 2), v_range=(0, 2 * math.pi), samples=(4, 200), key="thread", double_sided=True)
+    s.base_color, s.roughness, s.strand, s.scale_tilt = tuple(color), .4, True, .06
+    for y, to in ((.03, (.2, .5, .8)), (-.06, (-.3, -.4, .7)), (.0, (.1, .9, .2)), (.05, (.2, .1, -.9))):
         to = np.array(to) / np.linalg.norm(to)
-        h = -y / .1  # n · (e × t), e = z, t = x
-        n = np.array([0, y / .1, math.sqrt(1 - h * h)])
-        assert abs(n @ np.cross([0, 0, 1], [1, 0, 0]) + h) < 1e-12 or abs(n @ np.cross([0, 0, 1], [1, 0, 0]) - h) < 1e-12
-        h = float(n @ np.cross([0, 0, 1], [1, 0, 0]))
-        b, out = .4, 0
-        v = (.726 * b + .812 * b * b + 3.7 * b ** 20) ** 2
-        sin_i, cos_i = to[0], math.hypot(to[1], to[2])
-        lean = -2 * .06
-        along = math.exp(-sin_i * math.sin(lean) / v) * np.i0(cos_i * math.cos(lean) / v) / (2 * v * math.sinh(1 / v))
-        w = math.sqrt(math.pi / 8) * (.265 * b + 1.194 * b * b + 5.372 * b ** 22)
-        off = math.remainder(math.atan2(to[2], to[1]) - math.pi / 2 + 2 * math.asin(h), 2 * math.pi)
-        about = math.exp(-off / w) / (w * (1 + math.exp(-off / w)) ** 2) / math.tanh(math.pi / 2 / w)
-        c = math.sqrt(1 - h * h)
-        t = math.sqrt(1 - (1 - c * c) / 1.55 ** 2)
-        fresnel = (((1.55 * c - t) / (1.55 * c + t)) ** 2 + ((c - 1.55 * t) / (c + 1.55 * t)) ** 2) / 2
-        want = fresnel * along * about
-        lux = .4 / want
-        assert abs(seen_at(tmp_path, s, to, lux, at=(0, y))[0] - .4) < 4e-3 + .01 * (1 - fresnel) * lux, (y, to)
+        want = thread(-y / .1, to, color, .4, .06)  # n · (e × t), of e = z and t = x
+        lux = .5 / want.max()
+        assert np.allclose(seen_at(tmp_path, s, to, lux, at=(0, y)), want * lux, atol=1.5e-3), (y, to)
