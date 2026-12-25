@@ -112,6 +112,18 @@ What a viewer sees first is the size of the folds, life in the small ones, and n
 2. *Drape:* 1.8 m of linen falls onto a round table and lies on itself and on the floor.
 3. *Sleeve:* a tight sleeve on an arm that bends to 140 degrees, twists and straightens, so that cloth is caught in the bend of the elbow, where there is no room for it. Then a figure's own shirt.
 
+**What films ask that none of the three scenes shows.** The scenes are there to find errors by and to choose with; they aren't the aim (the owner, 2026-12-25). The method that is taken has to leave room for these, and for each it is said what that room is:
+
+| | What it asks of the method |
+|---|---|
+| a dress in a dance | layers over layers in quick turns, cloth driven by a body at several metres a second, seams and gathers in the cut |
+| a tent in a storm, a sail that bursts | stiff cloth under great load, ropes and poles in the same run, a tear: faces that part while it runs |
+| a knot, a scarf that is wound | contact under pull that holds for seconds, rubbing that sticks and doesn't creep |
+| a bag, a balloon, a cushion that fills | pressure from a closed volume, shared by all its faces |
+| paper, foil, leather that keeps its crease | a bend that stays once it was bent too far; nearly no stretch at all |
+| knitted things, fur-lined, quilted | another answer to stretch than woven cloth, more than one layer sewn together |
+| a cloth that somebody grips and pulls | a hand as a body and as a pin, by turns |
+
 **What is measured:**
 
 | | |
