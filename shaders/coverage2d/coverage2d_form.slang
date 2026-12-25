@@ -242,7 +242,8 @@ uint4 formAt(uint* table, uint4* places, Row row, uint2 pixel, RestPlace p, uint
             const Seen seen_ = imageMean(places + (strokes - 1u), fineOf(p.at), true);
             const float code = 0.0039215688593685627f, wide = asfloat(w[FORM_WAY_WIDE]);  // 1 / 255
             const float4 s = seen_.c * code;
-            const float square = max((s.w * code) * 0.25f - s.z * s.z, 0.0f), spread = max((seen_.more * code) * code - (s.x * s.x + s.y * s.y), 0.0f);
+            const float square = max((s.w * code) * 0.25f - s.z * s.z, 0.0f);
+            const float spread = max(seen_.more * asfloat(0x37810183u) - (s.x * s.x + s.y * s.y), 0.0f);  // by code * code, which a compiler makes of the two
             mixed = 3.0f * (square * inverseRoot(square + asfloat(0x21800000u)));
             part = s.xyz;
             if (size > asfloat(0x35800000u)) {

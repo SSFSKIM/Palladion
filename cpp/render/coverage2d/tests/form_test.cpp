@@ -490,6 +490,8 @@ TEST(Form, TornBordersRunAlongStrokes) {
     }
 }
 
+using Shot = decltype(shoot(bare()));
+
 // How far each of the pictures of `f` is from the mean of one drawn four times as large, where that is no single stroke: as a share of what it
 // would be with one or the other in a pixel.
 std::vector<double> off_by(const FormUse& f, Resources& r, double size, const std::vector<Shot>& shots) {
