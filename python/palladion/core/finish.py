@@ -22,11 +22,12 @@ TINTS = ("tint_darks", "tint_lights")
 SETS = {
     # What twelve authors of 3D films each wrote by hand, nearly alike (ledgers/2026-12-25-c5-wide-set-read-by-a-director.md, "The
     # finish"), laid over eight of their scenes and matched by eye.
-    "film": {"bloom": 1.0, "bloom_from": 0.6, "contrast": 1.15, "saturation": 1.15, "vignette": 1.0, "grain": 0.7},
+    "film": {"bloom": 1.0, "bloom_from": 0.6, "contrast": 1.175, "contrast_around": 0.214, "saturation": 1.075, "vignette": 1.0, "grain": 0.7},
 }
-# The one that a scene has where light falls on a solid and neither it nor its film names one: None, or a name in SETS.
-OF_A_LIT_SCENE: str | None = None
-_NATURAL = {"bloom": 0.28, "halation": 0.15, "vignette": 0.724, "grain": 0.0075}  # what 1 is, as the engine counts it
+# The one that a picture of lit things (`lighting.is_a_picture`) has where neither it nor its film names one: a name in SETS, or None.
+# The owner's ruling of 2026-12-26: every lit 3D scene starts with a film's finish; mathematics on a bare page stays clean.
+OF_A_LIT_SCENE: str | None = "film"
+_NATURAL = {"bloom": 0.28, "halation": 0.15, "vignette": 0.4, "grain": 0.0075}  # what 1 is, as the engine counts it
 _LEAST = {"bloom": 0.0, "bloom_from": 0.0, "halation": 0.0, "glare": 0.0, "vignette": 0.0, "contrast": 0.0, "saturation": 0.0, "tint": 0.0, "grain": 0.0}
 
 

@@ -47,14 +47,16 @@ struct Finish {
   float bloom = 0;           // how much of the light a lens scatters, 0 to 1
   float bloom_from = 0;      // 0: of all light, which veils the darks, as a lens does; above: of what is brighter than this alone
   float halation = 0;        // how much of the light above white comes back red through the film
-  float contrast = 1;        // about `pivot`, which keeps its place: in light, not in codes
+  /// How steep the picture is at `pivot`, light that keeps its place. Above 1 each channel goes along a curve in codes that ends where the
+  /// screen does, so white stays the brightest and nothing is taken to it (finish_picture.slang, `steeper`); below 1 all light nears the pivot.
+  float contrast = 1;
   float pivot = 0.18f;       // near 1 keeps white paper white and deepens every colour below it
   float saturation = 1;
   std::array<float, 3> shadows{};  // added to the dark part, encoded
   std::array<float, 3> lights{};   // added to the light part, encoded
   float grain = 0;           // the film's, in encoded values
   float glare = 0;           // the veil: 1, an eye's
-  float vignette = 0;        // darker corners, as a lens has them: their light is divided by 1 and this
+  float vignette = 0;        // darker corners, as a lens has them: how much of the light is gone in the very corner
 
   bool spreads() const { return bloom > 0 || halation > 0; }
   bool veils() const { return glare > 0; }
@@ -157,8 +159,8 @@ struct alignas(16) FinishRow {
   std::uint32_t width, seed;
   std::uint64_t glow_read_at;  // of glow_read, which the shader's struct ends before
   float to_output[3][4], from_output[3][4];
-  float middle[2], corners[2];  // half of the picture's sides, and by what a squared way from there, px, comes to half of r^2 (finish_picture.slang)
-  float vignette, pads[3];
+  float middle[2], corners[2];  // half of the picture's sides, and by what a squared way from there, px, is 1 at its edge (finish_picture.slang)
+  float vignette, top, pads[2];
   float glow_read[16][4];
 };
 static_assert(sizeof(FinishRow) == 528);

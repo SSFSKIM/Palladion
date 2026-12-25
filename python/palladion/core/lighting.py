@@ -114,12 +114,70 @@ def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None) ->
     return out
 
 
-def falls_on_a_solid(order: list[tuple[N.Node, int]]) -> bool:
-    """Whether a surface of `order` is lit: neither flat drawings nor surfaces that keep their own colours are."""
-    domains = []
+def is_a_picture(order: list[tuple[N.Node, int]]) -> bool:
+    """Whether the scene of `order` is a picture of lit things, as almost every scene is that light falls on: such a one gets a
+    film's finish of itself (`finish.OF_A_LIT_SCENE`). Drawings aren't, nor surfaces that keep their own colours, nor
+    `clean_mathematics`. Asked once, of the whole scene, before any of it is drawn."""
+    return any(_lit_solids(order)) and not clean_mathematics(order)
+
+
+def clean_mathematics(order: list[tuple[N.Node, int]]) -> bool:
+    """Whether what is lit in the scene of `order` is mathematics on a bare page, which stays as clean as its paper: every solid is
+    one of mathematics' own words, a function's surface, an axis, a cube, in plain colours, and nothing lies under it or stands
+    behind it. A mesh, an image, a material, a shine that is stated, a floor, a sky or mist makes a picture of it."""
+    lit = [n for n in _lit_solids(order) if n is not None]
+    return bool(lit) and all(map(_plain, lit)) and not any(
+        isinstance(n, N.Density) and n.covers or isinstance(n, N.Light) and (n.light_kind == fb.LightKind.Sky or n.picture is not None)
+        for n, _ in order) and not _floor(order)
+
+
+def _lit_solids(order: list[tuple[N.Node, int]]) -> list[N.Surface | None]:
+    """Each node of `order` that is a surface on which light falls, None for any other."""
+    out, domains = [], []
     for n, parent in order:
         domains.append(n.domain or (domains[parent] if parent >= 0 else 0))
-        if isinstance(n, N.Surface) and domains[-1] != fb.RadiometricDomain.DisplayReferred:
+        out.append(n if isinstance(n, N.Surface) and domains[-1] != fb.RadiometricDomain.DisplayReferred else None)
+    return out
+
+
+def _plain(n: N.Surface) -> bool:
+    """Whether `n` is of mathematics' own words, and nothing is said of what it is made of."""
+    def said(prop, *rest) -> bool:
+        return any(isinstance(v, Expr) or v != at_rest for v, at_rest in zip(n._props.get(prop, rest), rest, strict=True))
+
+    return n.mathematics and n.shader is None and not n.maps and not (
+        said(N.P.Metalness, 0.0) or said(N.P.Roughness, 0.5) or said(N.P.Emission, 0.0, 0.0, 0.0))
+
+
+def _floor(order: list[tuple[N.Node, int]]) -> bool:
+    """Whether a flat solid lies under all the others as the scene starts and reaches past them on every side. A function's surface is
+    none: it may be a plane that is spoken of. What the authored values do not place is left out."""
+    start, places, boxes = _Start(), [], []
+    for (n, parent), lit in zip(order, _lit_solids(order), strict=True):
+        try:
+            place = start.placed(n) if parent < 0 else places[parent] @ start.placed(n)
+        except (_Unknown, RecursionError, TypeError):
+            place = None
+        places.append(place)
+        if lit is None or place is None:
+            continue
+        try:
+            own = n.mesh[0].reshape(-1, 3) if n.mesh is not None else _grid(n)[0]
+        except (_Unknown, RecursionError):
+            continue
+        with np.errstate(all="ignore"):
+            at = own[::len(own) // 4096 + 1] @ place[:3, :3].T + place[:3, 3]
+        if len(at := at[np.isfinite(at).all(axis=1)]):
+            boxes.append((at.min(axis=0), at.max(axis=0), n.mesh is not None))
+    if len(boxes) < 2:
+        return False
+    low, high = np.array([b[0] for b in boxes]), np.array([b[1] for b in boxes])
+    for k in np.flatnonzero([b[2] for b in boxes]):
+        wide, tall = (high[k] - low[k])[:2], high[k][2] - low[k][2]
+        rest = np.arange(len(boxes)) != k
+        first, last = low[rest].min(axis=0), high[rest].max(axis=0)
+        if tall <= 0.25 * wide.min() and high[k][2] <= first[2] + 0.05 * (last[2] - first[2]) and (
+                low[k][:2] < first[:2]).all() and (high[k][:2] > last[:2]).all():
             return True
     return False
 

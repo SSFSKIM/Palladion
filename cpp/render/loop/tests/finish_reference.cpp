@@ -448,10 +448,19 @@ Light finished(const Light& light, const Light& glow, const std::vector<U>& fixe
         for (std::size_t c = 0; c < 3; ++c) v[c] += glow.at(x, y)[c] - double(f.bloom) * own[c];
       }
       if (f.vignette > 0) {
-        const double across = 2 * (x + .5) / light.width - 1, down = 2 * (y + .5) / light.height - 1, r2 = (across * across + down * down) / 2;
-        for (double& c : v) c /= 1 + double(f.vignette) * r2 * r2;
+        const double across = 2 * (x + .5) / light.width - 1, down = 2 * (y + .5) / light.height - 1;
+        const double t = std::clamp((across * across + down * down - .35) / 1.55, 0., 1.);
+        for (double& c : v) c *= std::max(1 - double(f.vignette) * t * t * (3 - 2 * t), 0.);
       }
-      if (f.contrast != 1) {
+      if (f.contrast > 1) {
+        // The odds of its code, t to 1 - t, to the power, with the pivot's kept.
+        const double top = encode(peak), q = std::clamp(encode(double(f.pivot)) / top, 1e-4, .999);
+        for (double& c : v)
+          if (const double t = encode(c) / top; t > 0 && t < 1) {
+            const double odds = q / (1 - q) * std::pow(t / (1 - t) / (q / (1 - q)), double(f.contrast));
+            c = decode(top * odds / (1 + odds));
+          }
+      } else if (f.contrast < 1) {
         const double by = std::pow(std::max(luma(v), 1e-6) / double(f.pivot), double(f.contrast) - 1);
         for (double& c : v) c *= by;
       }
