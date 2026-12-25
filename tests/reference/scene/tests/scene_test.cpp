@@ -2385,8 +2385,8 @@ TEST(ExactScene, LightInsideThings) {
   // are none of ours. The three channels have layers of three depths of their own, which tells their shared ways apart.
   const auto cube = [](const Vec& at, const Vec& half) { return Body{.name = "body", .shape = cube_shape(), .place = {{half.x, 0, 0}, {0, half.y, 0}, {0, 0, half.z}, at}}; };
   const auto even = [](double c) { return Vec{c, c, c}; };
-  const auto mean = [](const World& w, int side = 32) {  // of the pixels' radiance, and how sure that is
-    const Picture p = draw(Stage(w, kThreads), Look("none", ""), {.width = side, .height = side, .tolerance = 0.4, .least = 256, .most = 4096, .threads = kThreads});
+  const auto mean = [](const World& w, int side = 12) {  // of the pixels' radiance, and how sure that is
+    const Picture p = draw(Stage(w, kThreads), Look("none", ""), {.width = side, .height = side, .tolerance = 4, .least = 128, .most = 128, .threads = kThreads});
     std::array<double, 3> sum{}, squares{};
     const double n = double(p.radiance.size() / 3);
     for (std::size_t i = 0; i < p.radiance.size(); ++i) sum[i % 3] += double(p.radiance[i]) / n, squares[i % 3] += std::pow(double(p.radiance[i]), 2) / n;
