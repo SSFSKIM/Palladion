@@ -28,6 +28,19 @@ P2 place(Random& r, const Picture& f, bool grid) {
   return grid ? P2{std::round(p.x), std::round(p.y)} : p;
 }
 
+// The width's shares along it: often alike beside one another, now and then none; one that comes back as wide as it began.
+void widen(Random& r, Contour& c) {
+  if (r.one_in(6)) return;
+  const bool gentle = r.one_in(3);
+  c.widths.push_back(r.one_in(8) ? 0 : r.in(0, 2));
+  for (const Segment& s : c.segments)
+    for (int k = 0; k < s.degree; ++k) {
+      const double before = c.widths.back();
+      c.widths.push_back(r.one_in(5) ? before : r.one_in(10) ? 0 : gentle ? std::max(0.0, before + r.in(-0.3, 0.3)) : r.in(0, 2));
+    }
+  if (c.closed) c.widths.back() = c.widths.front();
+}
+
 Contour contour(Random& r, const Picture& f, bool stroke) {
   const bool grid = r.one_in(5);
   Contour c;
@@ -345,7 +358,10 @@ Picture random_picture(std::uint64_t seed, const Wants& wants) {
       g.miter_limit = r.one_in(3) ? r.in(0, 2) : r.in(1, 12);
     }
     const int n = 1 + r.below(2);
-    for (int i = 0; i < n; ++i) g.contours.push_back(contour(r, f, stroke));
+    for (int i = 0; i < n; ++i) {
+      g.contours.push_back(contour(r, f, stroke));
+      if (stroke && wants.widths) widen(r, g.contours.back());
+    }
     f.regions.push_back(g);
     return std::uint32_t(f.regions.size() - 1);
   };

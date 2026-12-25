@@ -164,6 +164,7 @@ void tell(const Picture& f, P2 p) {
 // Few pictures of each family, as every landing draws them, under the sanitizers too: agree.sh draws as many as it is told.
 TEST(Agree, Fills) { agree({.strokes = false, .gradients = false, .groups = false}, 1, 100, 12); }
 TEST(Agree, Strokes) { agree({.strokes = true, .gradients = false, .groups = false}, 100001, 100, 12); }
+TEST(Agree, Widths) { agree({.strokes = true, .gradients = false, .groups = false, .widths = true}, 2100001, 40, 12); }
 TEST(Agree, Gradients) { agree({.strokes = false, .gradients = true, .groups = false}, 200001, 100, 12); }
 TEST(Agree, Groups) { agree({.strokes = true, .gradients = true, .groups = true}, 300001, 20, 12); }
 

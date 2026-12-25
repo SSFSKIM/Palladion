@@ -49,35 +49,45 @@ struct Run {
   std::vector<P2> points;     // those of `degrees`, after the first
   std::vector<int> degrees;
   bool closed = false;
+  std::vector<double> widths{};  // the share of the stroke's width at each point
 };
 bool finite(P2 p) { return std::isfinite(p.x) && std::isfinite(p.y); }
 
+// `widths`: one for each point, or none.
 template <class Verbs, class Points>
-std::vector<Run> runs_of(const Verbs& verbs, std::size_t verb_count, const Points& points, std::size_t point_count) {
+std::vector<Run> runs_of(const Verbs& verbs, std::size_t verb_count, const Points& points, std::size_t point_count,
+                         const std::vector<double>& widths = {}) {
+  struct Fat {
+    P2 p;
+    double width;
+  };
   std::vector<Run> out;
   Run run;                    // being made; its first point is the pen where it began
   bool open = false;          // `run` holds its first point
-  std::optional<P2> pen, start;
+  std::optional<Fat> pen, start;
   std::size_t first_run = 0;  // of this subpath, in `out`
   bool gap = false;           // a segment of this subpath is left out
   std::size_t at = 0;
-  const auto next = [&]() -> P2 {
-    if (at + 2 > point_count) throw Refused("a path with fewer points than its verbs ask");
+  const auto next = [&]() -> Fat {
+    if (at + 2 > point_count || (!widths.empty() && at / 2 >= widths.size())) throw Refused("a path with fewer points than its verbs ask");
     const float x = float(points[at]), y = float(points[at + 1]);  // the definition's points have 32 bits
+    const float width = widths.empty() ? 1 : float(widths[at / 2]);
     at += 2;
-    return {double(x), double(y)};
+    return {{double(x), double(y)}, double(width)};
   };
   const auto finish = [&] {
     if (open) out.push_back(std::move(run));
     run = {};
     open = false;
   };
-  const auto draw = [&](int degree, const std::vector<P2>& to) {
-    if (!open) {
-      run.points.push_back(*pen);
-      open = true;
-    }
-    run.points.insert(run.points.end(), to.begin(), to.end());
+  const auto begin = [&](const Fat& a) {
+    run.points.push_back(a.p);
+    run.widths.push_back(a.width);
+    open = true;
+  };
+  const auto draw = [&](int degree, const std::vector<Fat>& to) {
+    if (!open) begin(*pen);
+    for (const Fat& a : to) run.points.push_back(a.p), run.widths.push_back(a.width);
     run.degrees.push_back(degree);
     pen = to.back();
   };
@@ -86,14 +96,11 @@ std::vector<Run> runs_of(const Verbs& verbs, std::size_t verb_count, const Point
     if (verb == int(S::PathVerb::MoveTo)) {
       // A move that nothing follows draws nothing, but one that is a whole subpath may be a dot: it stays a run of one point.
       finish();
-      const P2 p = next();
-      pen = start = finite(p) ? std::optional(p) : std::nullopt;
+      const Fat p = next();
+      pen = start = finite(p.p) ? std::optional(p) : std::nullopt;
       first_run = out.size();
       gap = false;
-      if (pen) {
-        run.points.push_back(p);
-        open = true;
-      }
+      if (pen) begin(p);
     } else if (verb == int(S::PathVerb::Close)) {
       if (!gap) {
         if (open) run.closed = true;
@@ -101,14 +108,13 @@ std::vector<Run> runs_of(const Verbs& verbs, std::size_t verb_count, const Point
       } else if (start && pen) {
         // The line back to the start, and the first run joined on behind it. The start's run is there unless the first
         // segment was left out.
-        if (!open) {
-          run.points.push_back(*pen);
-          open = true;
-        }
-        if (!(*pen == *start)) draw(1, {*start});
-        if (first_run < out.size() && out[first_run].points.front() == *start && !out[first_run].degrees.empty()) {
+        if (!open) begin(*pen);
+        if (!(pen->p == start->p)) draw(1, {*start});
+        if (first_run < out.size() && out[first_run].points.front() == start->p && !out[first_run].degrees.empty() &&
+            pen->width == start->width) {
           const Run head = out[first_run];
           run.points.insert(run.points.end(), head.points.begin() + 1, head.points.end());
+          run.widths.insert(run.widths.end(), head.widths.begin() + 1, head.widths.end());
           run.degrees.insert(run.degrees.end(), head.degrees.begin(), head.degrees.end());
           out.erase(out.begin() + std::ptrdiff_t(first_run));
         }
@@ -121,14 +127,14 @@ std::vector<Run> runs_of(const Verbs& verbs, std::size_t verb_count, const Point
       gap = false;
     } else {
       const int degree = verb == int(S::PathVerb::LineTo) ? 1 : verb == int(S::PathVerb::QuadTo) ? 2 : 3;
-      std::vector<P2> to;
+      std::vector<Fat> to;
       for (int k = 0; k < degree; ++k) to.push_back(next());
-      if (pen && std::all_of(to.begin(), to.end(), finite)) {
+      if (pen && std::all_of(to.begin(), to.end(), [](const Fat& a) { return finite(a.p); })) {
         draw(degree, to);
       } else {
         finish();
         gap = true;
-        pen = finite(to.back()) ? std::optional(to.back()) : std::nullopt;
+        pen = finite(to.back().p) ? std::optional(to.back()) : std::nullopt;
       }
     }
   }
@@ -269,11 +275,13 @@ struct Maker {
       case Kind::None: return {};
       case Kind::PathResource: {
         const S::PathData& d = data(g.resource);
-        return runs_of(*d.verbs(), d.verbs()->size(), *d.points(), d.points()->size());
+        std::vector<double> widths;
+        if (d.widths()) widths.assign(d.widths()->begin(), d.widths()->end());
+        return runs_of(*d.verbs(), d.verbs()->size(), *d.points(), d.points()->size(), widths);
       }
       case Kind::Path:
         if (!g.path->complete) refuse(i, "a path that is not complete (" + eval::path_refusal(g.path->refusal, scene.time).text + ")");
-        return runs_of(g.path->verbs, g.path->verbs.size(), g.path->points, g.path->points.size());
+        return runs_of(g.path->verbs, g.path->verbs.size(), g.path->points, g.path->points.size(), g.path->widths);
       case Kind::Trail: {
         if (g.last == 0) return {};
         const S::PathData& d = data(g.resource);
@@ -294,16 +302,6 @@ struct Maker {
       case Kind::Kernel: refuse(i, "a surface: 3D");
     }
     return {};
-  }
-
-  // Whether the path's points say that a stroke is not as wide everywhere.
-  bool varies(std::uint32_t i) const {
-    const eval::NodeGeometry& g = scene.nodes[i].geometry;
-    const auto off = [](double w) { return w != 1; };
-    if (g.kind == eval::NodeGeometry::Kind::Path) return std::any_of(g.path->widths.begin(), g.path->widths.end(), off);
-    if (g.kind != eval::NodeGeometry::Kind::PathResource) return false;
-    const auto* widths = flatbuffers::GetRoot<S::PathData>(evaluator.resource(g.resource)->data())->widths();
-    return widths && std::any_of(widths->begin(), widths->end(), off);
   }
 
   static Contour contour(const Run& r, const Affine& m) {
@@ -352,6 +350,7 @@ struct Maker {
     const Affine to_scene = into_scene(i);
     for (const Run& run : runs) {
       Contour k = contour(run, m);
+      if (std::any_of(run.widths.begin(), run.widths.end(), [](double w) { return w != 1; })) k.widths = run.widths;
       const P2 a = on(to_scene, run.points.front()), b = on(to_scene, run.points.back());
       const auto alike = [](double x0, double x1) { return std::fabs(x0 - x1) <= 1e-6 + 1e-5 * std::fabs(x1); };
       k.closed = run.closed || (alike(a.x, b.x) && alike(a.y, b.y));
@@ -360,14 +359,24 @@ struct Maker {
       const bool no_length = std::all_of(k.segments.begin(), k.segments.end(), [&](const Segment& s) {
         return std::all_of(s.p.begin(), s.p.begin() + s.degree, one);
       });
-      if (k.closed && no_length) k.segments.clear();
+      if (k.closed && no_length) {
+        if (k.widths.empty()) k.segments.clear();
+        for (Segment& s : k.segments) s.p.fill(k.start);
+      }
+      // One that comes back as wide as it began is closed; with another width it has two ends there.
+      if (k.closed && !k.widths.empty() && k.widths.front() != k.widths.back()) {
+        const P2 end = k.segments.empty() ? k.start : k.segments.back().end();
+        if (one(end) || (alike(a.x, b.x) && alike(a.y, b.y))) k.closed = false;
+      }
       if (k.closed && !k.segments.empty()) {
         Segment& last = k.segments.back();
         const P2 end = last.end(), gap = end - k.start;
         if (std::hypot(gap.x, gap.y) <= near)
           last.p[std::size_t(last.degree - 1)] = k.start;
-        else
+        else {
           k.segments.push_back({1, {k.start}});
+          if (!k.widths.empty()) k.widths.push_back(k.widths.front());
+        }
       }
       r.contours.push_back(std::move(k));
     }
@@ -1084,7 +1093,6 @@ struct Maker {
         out.draws.back().edge = e;
       }
     }
-    if (stroke > 0 && width > 0 && varies(i)) refuse(i, "a line whose width varies along it");
     if (stroke > 0 && width > 0)
       add(stroke_region(i, runs, m, width), n.paints ? &n.paints->stroke : nullptr, S::PropertyId::StrokeColor, stroke);
   }
@@ -1338,7 +1346,10 @@ struct Maker {
         for (int q = 0; q < s.degree; ++q) take(s.p[std::size_t(q)]);
     }
     // A miter reaches limit / 2 widths from its corner, a square cap's corner 0.71.
-    const double grow = r.stroke ? r.half_width * std::max(1.5, r.join == Join::Miter ? r.miter_limit : 0) : 0;
+    double widest = 1;
+    for (const Contour& k : r.contours)
+      for (double w : k.widths) widest = std::max(widest, w);
+    const double grow = r.stroke ? r.half_width * widest * std::max(1.5, r.join == Join::Miter ? r.miter_limit : 0) : 0;
     return {b[0] - grow, b[1] - grow, b[2] + grow, b[3] + grow};
   }
 

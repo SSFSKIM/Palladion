@@ -47,6 +47,9 @@ struct Contour {
   P2 start;
   std::vector<Segment> segments;
   bool closed = false;  // of a stroke: a join where it meets itself, no caps. A fill closes each contour
+  /// Of a stroke whose width varies: the share of it at the start and at every control point after it, 0 or more; between
+  /// a segment's ends it goes by the segment's own polynomial. Closed: the last is the first. Empty: 1 everywhere.
+  std::vector<double> widths{};
   bool operator==(const Contour&) const = default;
 };
 
