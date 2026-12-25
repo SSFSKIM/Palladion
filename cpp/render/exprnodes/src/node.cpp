@@ -260,7 +260,7 @@ void record(RecordContext& c, const Impl& im) {
       pipe = c.pipelines[kEvaluate + im.kernel_of.at(g->entries[from].surface->structure)];
     }
     const std::uint64_t last = std::min(end, first(to)), units = last - at;
-    const ExprPush q{in, in, in, in, out, textures, std::uint32_t(at), std::uint32_t(last), from, to - from};
+    const ExprPush q{.job = in, .leaves = in, .aux = in, .uv = in, .out = out, .textures = textures, .unit_base = std::uint32_t(at), .unit_end = std::uint32_t(last), .first = from, .count = to - from};
     const std::uint32_t x = std::uint32_t(std::min<std::uint64_t>(units, kFold)), y = std::uint32_t((units + kFold - 1) / kFold) + im.options.pad_rows;
     if (im.options.observe) im.options.observe(pass, {q, x, y, 1, sizeof q, c.pass, c.chunk});
     e->dispatch(pipe, &q, sizeof q, x, y);

@@ -35,6 +35,7 @@ from palladion.three_d.coloring import SurfaceHandle, surface_look
 
 from . import afloat
 from . import spectrum as W
+from .riding import shaped, slopes_of
 
 SHADERS = Path(__file__).parent / "water.slang"
 SETS, MOMENTS, FOLDING = 6, 16, 4  # as water.slang has them
@@ -88,7 +89,7 @@ class _Story:
 
     states: list = field(default_factory=list)
     asked: list = field(default_factory=list)
-    floats: list = field(default_factory=list)  # (x, y, a Body, five trackers)
+    asks: list = field(default_factory=list)  # (x, y, a tracker): how high the water stands there
     kept: dict = field(default_factory=dict)  # arrays, by what they were made from
 
     def once(self, key, make: Callable):
@@ -132,8 +133,8 @@ class Sea(SurfaceHandle):
     `swell`: how high the long waves are that come from storms elsewhere, from trough to crest. `foam`: how much there is
     beside what such a wind makes. `color`: what comes back out of deep water. `spectrum`: your own sea, a function f(kx, ky) of
     wave numbers (1/m, arrays) giving how much of the height's variance (m2) each has. `shape_by`: a formula f(x, y) of your
-    own that all waves ride on, a height or (dx, dy, dz). `current=(vx, vy)` carries the waves along, a river's or a tide's, in
-    m/s. `rain`, 0 to 1, leaves its rings. `ground`: what lies under clear water that has a size, a function f(x, y) of arrays giving
+    own that all waves ride on, a height or (dx, dy, dz). `current=(vx, vy)` carries the waves along and what drifts on them, a river's or a
+    tide's, in m/s. `rain`, 0 to 1, leaves its rings. `ground`: what lies under clear water that has a size, a function f(x, y) of arrays giving
     how high it is, below 0 where it is under water; `ground_color` a colour or a picture of it from above, and `clear` how many
     metres down one sees. `material`: another look than water's. `sun=(direction, light)`:
     what shines through the crests, unless it is the scene's own sun.
@@ -218,14 +219,40 @@ class Sea(SurfaceHandle):
         """The point of its surface over (or under) `at`, at every moment: its third number is how high the water stands
         there."""
         x, y = (fold(v) for v in tuple(at)[:2])
-        up = self._float(x, y, afloat.Body())[2]
-        return point([x, y, up])
+        up = ValueTracker(0.0)
+        self._story.asks.append((x, y, up))
+        return point([x, y, up.value])
 
-    def _float(self, x, y, body: afloat.Body) -> list:
-        """How a body over the place (x, y) is carried: along x, y and up, and how it leans along x and along y."""
-        got = [ValueTracker(0.0) for _ in range(5)]
-        self._story.floats.append((x, y, body, got))
-        return [v.value for v in got]
+    def _groups(self, body: afloat.Body) -> list:
+        """The waves as a body follows them, each lot with how much of it there is now."""
+        story, now, chop = self._story, self._sets(), self._chop
+        depth = min(story.states[0].depth, 1e5)
+        tiles, seas = self._tiles()
+        out = [(story.once(("strongest", len(seas), body), lambda: afloat.Waves.of(tiles, seas, chop, depth).carried(body)), now[0])]
+        if asked := self._asked_tile():
+            out.append((story.once(("asked for", len(story.asked), body), lambda: afloat.Waves.of_tile(*asked, chop, depth, in_step=True).carried(body)), now[1]))
+        return out
+
+    def _moves(self, groups: list, lean: bool = False) -> Callable:
+        """How the water whose place at rest is (x, y) is moved: what rides on a formula of the author's rides on it."""
+        vx, vy = self._current
+
+        def move(x, y) -> tuple:
+            waves = afloat.moved(groups, x - vx * X.time() if vx else x, y - vy * X.time() if vy else y, lean=lean)
+            return waves if self._shape_by is None else (*(a + b for a, b in zip(waves, shaped(self._shape_by, x, y))), *waves[3:])
+
+        return move
+
+    def _carries(self, x, y, body: afloat.Body, drifts: bool, seconds) -> tuple:
+        """How a body placed at (x, y) is carried after so many seconds, along x, y and up, and how it leans along x and y.
+        What drifts is where the water is that was at rest about it; what is held has other water come to it."""
+        groups, (vx, vy) = self._groups(body), self._current
+        away = (vx * seconds if vx else 0.0, vy * seconds if vy else 0.0) if drifts else (0.0, 0.0)
+        rx, ry = (x + away[0], y + away[1]) if drifts else afloat.rest(self._moves(groups), x, y)
+        dx, dy, up, *lean = self._moves(groups, lean=True)(rx, ry)
+        if self._shape_by is not None:
+            lean = [a + b for a, b in zip(lean, slopes_of(self._shape_by, rx, ry, body.half))]
+        return away[0] + dx, away[1] + dy, up, *lean
 
     # -- what is made of it ----------------------------------------------------------------------
     def _sets(self, moved=0.0) -> tuple[list, list]:
@@ -259,19 +286,14 @@ class Sea(SurfaceHandle):
         return story.once(("asked", len(story.asked)), make) if story.asked else None
 
     def _place(self, scene) -> None:
-        story, chop = self._story, self._chop
+        story = self._story
         states, now = story.states, self._sets()
         tiles, seas = self._tiles()
         asked = self._asked_tile()
         depth = min(states[0].depth, 1e5)
-        for x, y, body, got in story.floats:
-            groups = [(story.once(("strongest", len(states), body), lambda: afloat.Waves.of(tiles, seas, chop, depth).carried(body)), now[0])]
-            if asked:
-                groups.append((story.once(("asked for", len(story.asked), body), lambda: afloat.Waves.of_tile(*asked, chop, depth, in_step=True).carried(body)), now[1]))
-            more = (0.0, 0.0, 0.0) if self._shape_by is None else self._shaped(x, y)
-            vx, vy = self._current
-            for v, of in zip(got, afloat.carried(groups, x - vx * X.time() if vx else x, y - vy * X.time() if vy else y)):
-                v.node.value = v._components(of + (more[2] if v is got[2] else 0.0))
+        for x, y, up in story.asks:
+            groups = self._groups(afloat.Body())
+            up.node.value = up._components(self._moves(groups, lean=True)(*afloat.rest(self._moves(groups), x, y))[2])
         root = self.node
         while root.parent is not None:
             root = root.parent
@@ -279,13 +301,6 @@ class Sea(SurfaceHandle):
             sun = self._sun(scene)
             drawn = story.once(("drawn", len(states), len(story.asked), sun), lambda: self._drawn(scene, tiles, seas, asked, depth, now, sun))
             self.node.components, self.node.shader = drawn
-
-    def _shaped(self, x, y) -> tuple:
-        got = self._shape_by(x, y)
-        got = tuple(got) if isinstance(got, (tuple, list, np.ndarray)) else (0.0, 0.0, got)
-        if len(got) != 3:
-            raise ValueError("Sea(shape_by=...): f(x, y) gives a height, or (dx, dy, dz)")
-        return got
 
     def _drawn(self, scene, tiles, seas, asked, depth, now, sun) -> tuple:
         """The sheet's formula, and what it looks like."""
@@ -336,7 +351,7 @@ class Sea(SurfaceHandle):
             x, y, cell, away = _place(lay, u, v, nu, nv)
             p = [x, y, -away * away / (2 * EARTH)]
             if self._shape_by is not None:
-                p = [a + b for a, b in zip(p, self._shaped(x, y))]
+                p = [a + b for a, b in zip(p, shaped(self._shape_by, x, y))]
             x, y = x - self._current[0] * X.time(), y - self._current[1] * X.time()
             for (moved, _), (_, a, *_) in zip(fields, kinds):
                 c, z = math.cos(a), math.sin(a)

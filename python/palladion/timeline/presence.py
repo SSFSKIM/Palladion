@@ -1938,7 +1938,7 @@ class PresenceMixin:
         view = self.s.__dict__.get("_view")  # the camera's group, put in only at the end (`view.py`)
         # its values (a followed centre); its clips are the camera's changes, already among extra_exprs
         mine = [] if view is None else _stated_exprs(view)
-        _bring_tables(self.core.root, self.extra_exprs + mine)
+        fields = [t for t in _bring_tables(self.core.root, self.extra_exprs + mine) if isinstance(t, SampledField)]
         from palladion.theme.tokens import Writing
 
         tokens = Writing(self.s._tokens)
@@ -1948,6 +1948,7 @@ class PresenceMixin:
         else:
             reads = _reads_in_scene(self.core.root, self.extra_exprs + mine)
             stack = [r.node for r in reads] + [n for n, _ in self.touched.values()] + _materials(_subtree(self.core.root))
+        stack += [m for f in fields for m in f.makers()]
         seen, others, trackers = set(), [], []
         pane = self.s.__dict__.get("_glass")  # the frame in a value (`mobject/world.py`): a node of no tree
         while stack:
@@ -2393,16 +2394,16 @@ def _stated_exprs(n: Node) -> list:
     return exprs
 
 
-def _bring_tables(root: Node, extra) -> None:
-    """Puts on the scene the tables that it reads or copies by, and those that they read: a table draws nothing."""
+def _bring_tables(root: Node, extra) -> list:
+    """Puts on the scene the tables that it reads or copies by, and those that they read: a table draws nothing. Returns them."""
     if not row_tables.made:
-        return
+        return []
     exprs, tables = list(extra), []
     for n in _subtree(root):
         exprs.extend(_stated_exprs(n))
         if isinstance(n, row_tables.Copies):
             tables.append(n.table)
-    seen: set[int] = set()
+    seen: dict = {}
     while exprs or tables:
         tables.extend(row_tables.tables_in(exprs))
         exprs = []
@@ -2410,13 +2411,14 @@ def _bring_tables(root: Node, extra) -> None:
             t = tables.pop()
             if id(t) in seen:
                 continue
-            seen.add(id(t))
+            seen[id(t)] = t
             top = t
             while top.parent is not None:
                 top = top.parent
             if top is not root:
                 root.add(top)
             exprs.extend(t.expressions())
+    return list(seen.values())
 
 
 def _read_targets(exprs) -> list:

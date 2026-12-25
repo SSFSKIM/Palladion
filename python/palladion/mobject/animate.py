@@ -2456,6 +2456,8 @@ class Always:
         if name.startswith("_"):
             raise AttributeError(name)
         method = getattr(self._handle, name)
+        if name == "float_on":  # it says itself what follows, the waves and all that moves the thing on them
+            return method
         views = _Views(captured=False)
 
         def update(*args, **kwargs):

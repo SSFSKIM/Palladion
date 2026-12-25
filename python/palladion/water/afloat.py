@@ -4,6 +4,7 @@ summed for each asker, on the processor; the sheet's picture has them all."""
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
@@ -15,7 +16,8 @@ from . import spectrum as W
 MOST = 1600  # of the waves, how many are summed at the most
 LEFT = .012  # what share of the height's variance may be left out: a tenth of the height that a small thing sees
 FOLLOWED = 260  # of them, how many carry the water to and fro: the long ones
-ROUNDS = 4  # by which the water that has come to a place is found
+DAMPED = .5  # how much the water about a body holds back what it does against it, 1 being where it no longer overshoots
+ROUNDS = 5  # by which the water that has come to a place is found
 
 
 @dataclass(frozen=True)
@@ -59,7 +61,7 @@ class Waves:
         a, b = (rows[:, 0] * c + rows[:, 1] * s) * body.half[0], (rows[:, 1] * c - rows[:, 0] * s) * body.half[1]
         amount = np.sinc(a / math.pi) * np.sinc(b / math.pi) * np.exp(-np.hypot(rows[:, 0], rows[:, 1]) * body.draught * .5)
         r = rows[:, 2] / math.sqrt(W.G / max(body.draught, 1e-3))
-        amount = amount / (1 - r**2 - 2j * .35 * r)  # e^(-i w t): what lags has a phase above 0
+        amount = amount * (1 - 2j * DAMPED * r) / (1 - r**2 - 2j * DAMPED * r)  # e^(-i w t): what lags has a phase above 0
         for j in range(3, rows.shape[1], 2):
             v = (rows[:, j] + 1j * rows[:, j + 1]) * amount
             rows[:, j], rows[:, j + 1] = v.real, v.imag
@@ -93,15 +95,17 @@ class Waves:
         return X.loop(some, (0.0,) * (5 if lean else 3), wave)
 
 
-def carried(groups: list, x, y) -> tuple:
-    """How the water that has come to (x, y) is moved there, along x, y and up, and its slopes along both. `groups`: Waves, each
-    with its sets."""
-    def moved(rx, ry, lean: bool = False) -> list:
-        each = [w.summed(rx, ry, sets, lean=lean, most=None if lean or w.in_step else FOLLOWED) for w, sets in groups]
-        return [sum(v[1:], v[0]) for v in zip(*each)]
+def moved(groups: list, x, y, *, lean: bool = False) -> tuple:
+    """How the water whose place at rest is (x, y) is moved, along x, y and up; with `lean` its slopes along both too.
+    `groups`: Waves, each with its sets."""
+    each = [w.summed(x, y, sets, lean=lean, most=None if lean or w.in_step else FOLLOWED) for w, sets in groups]
+    return tuple(sum(v[1:], v[0]) for v in zip(*each))
 
+
+def rest(move: Callable, x, y) -> tuple:
+    """The place at rest of the water that has come to (x, y), `move(x, y)` being how what was at rest there is moved."""
     rx, ry = x, y
     for _ in range(ROUNDS):
-        dx, dy, *_ = moved(rx, ry)
+        dx, dy, *_ = move(rx, ry)
         rx, ry = x - dx, y - dy
-    return tuple(moved(rx, ry, lean=True))
+    return rx, ry

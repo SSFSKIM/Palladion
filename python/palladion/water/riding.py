@@ -1,0 +1,165 @@
+"""What rides on moving water, or on any surface that is a formula of its place.
+
+A thing that floats is what its script makes of it, placed, turned and moved as on still water, and the waves carry the
+whole of that. So the waves are a node of their own above the thing's, put into the tree when all else of the scene is
+settled: every edit and animation of the thing stays what it is, and whatever reads where it is reads it with the waves."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Callable
+from dataclasses import dataclass
+
+import numpy as np
+
+from palladion import expr as X
+from palladion.core import Light
+from palladion.core import nodes as N
+from palladion.mobject.membership import reachable
+from palladion.mobject.values import is_expr
+
+from .afloat import Body
+
+EASE = 1.0  # seconds in which the waves take hold of what comes to float while the film runs
+
+
+@dataclass(frozen=True, eq=False)
+class Ride:
+    """How a thing floats: on what, how large it is there, whether it is carried along, and since when (an item of the
+    timeline; None: from the start)."""
+
+    water: object
+    body: Body
+    drifts: bool
+    since: object = None
+
+    def __deepcopy__(self, memo) -> Ride:
+        return self  # a copy of the thing floats on the same water
+
+
+def _parts(thing) -> list:
+    """The handles of `thing` that draw something."""
+    return [m for m in thing.get_family() if m.node is not None and not isinstance(m.node, (Light, N.Tracker)) and
+            (not m.node.children or not isinstance(m.node, N.Group))]
+
+
+def _extent(m) -> tuple:
+    """Of one part the least and the greatest of x, y and z, None where that follows a value."""
+    low, high = m.get_critical_point((-1.0, -1.0, -1.0)), m.get_critical_point((1.0, 1.0, 1.0))
+    return [[None if is_expr(v) or not math.isfinite(v) else float(v) for v in p] for p in (low, high)]
+
+
+def body_of(thing, draught: float | None) -> Body:
+    """How `thing` lies in still water, as its script has it at this line."""
+    boxes = [_extent(m) for m in _parts(thing)]
+    half = []
+    for k in (0, 1):
+        ends = [(a[k], b[k]) for a, b in boxes if a[k] is not None and b[k] is not None]
+        half.append((max(b for _, b in ends) - min(a for a, _ in ends)) / 2 if ends else 0.0)
+    if draught is None:
+        draught = max([-a[2] for a, _ in boxes if a[2] is not None], default=0.0)
+    return Body(tuple(half), max(float(draught), .02 * max(half), 0.0), 0.0)
+
+
+def ride(thing, water, draught, drifts: bool) -> None:
+    from palladion.mobject import at_line
+    from palladion.mobject.handle import is_view
+
+    if is_view(thing):
+        raise TypeError("x.always.float_on(water): it floats from that line on, no animation of it")
+    if not hasattr(water, "_carries") and not callable(water):
+        raise TypeError(f"float_on({water!r}): what it floats on is a P.Sea, or a function f(x, y) that gives how high it is there")
+    since = None
+    if (state := at_line.script()) is not None and state.holds(thing) is not None:
+        from palladion.timeline.animation import Wait
+
+        since = Wait(0)
+        state._scene()._at_line(since)
+    thing.__dict__["_rides"] = Ride(water, body_of(thing, draught), bool(drifts), since)
+
+
+def shaped(formula: Callable, x, y) -> tuple:
+    """What a formula of the place gives there: how far it moves the water along x, along y and up."""
+    got = formula(x, y)
+    got = tuple(got) if isinstance(got, (tuple, list, np.ndarray)) else (0.0, 0.0, got)
+    if len(got) != 3:
+        raise ValueError("f(x, y) gives a height, or (dx, dy, dz)")
+    return got
+
+
+def slopes_of(formula: Callable, x, y, half: tuple) -> tuple:
+    """How what `formula` gives leans under a body of these half sides: along x and along y, from its one end to its other."""
+    out = []
+    for k in (0, 1):
+        h = max(half[k], .02)
+        (a, b) = (shaped(formula, x + s * h * (k == 0), y + s * h * (k == 1)) for s in (1, -1))
+        out.append((a[2] - b[2]) / X.maximum(2 * h + a[k] - b[k], .2 * h))
+    return tuple(out)
+
+
+class _Formula:
+    """A function f(x, y) as water."""
+
+    def __init__(self, formula: Callable):
+        self.formula = formula
+
+    def _carries(self, x, y, body: Body, drifts: bool, seconds) -> tuple:
+        return (*shaped(self.formula, x, y), *slopes_of(self.formula, x, y, body.half))
+
+
+def settle(scene) -> None:
+    """Puts what floats on its waves (`timeline.whole`)."""
+    for h in reachable([*scene._handles, *scene._timeline_handles()]):
+        if (how := h.__dict__.get("_rides")) is not None:
+            _carry(h, how)
+
+
+def _tops(thing) -> list:
+    """The nodes that hold all of `thing`, each under what isn't its."""
+    nodes = [m.node for m in thing.get_family() if m.node is not None and not isinstance(m.node, N.Tracker)]
+    own, out = {id(n) for n in nodes}, {}
+    for n in nodes:
+        while n.parent is not None and id(n.parent) in own:
+            n = n.parent
+        out.setdefault(id(n), n)
+    return list(out.values())
+
+
+def _carry(thing, how: Ride) -> None:
+    tops, parts = [n for n in _tops(thing) if n.parent is not None], _parts(thing)
+    if not tops or not parts:
+        return
+    parent = tops[0].parent
+    tops = [n for n in tops if n.parent is parent]
+    held = {id(n) for n in tops}
+    waves = N.Group(type_name="Afloat")
+    at = next(i for i, c in enumerate(parent.children) if id(c) in held)
+    parent.children = [c for c in parent.children if id(c) not in held]
+    for n in tops:
+        n.parent = None
+        waves.add(n)
+    parent.add(waves)
+    parent.children.insert(at, parent.children.pop())
+
+    def size(m) -> float:
+        a, b = _extent(m)
+        return -1.0 if None in (*a[:2], *b[:2]) else (b[0] - a[0]) * (b[1] - a[1])
+
+    hull = max(parts, key=size).node
+    box = [X.read(N.ReadTarget(hull, "points_box", 0, k, False, waves)) for k in (0, 1, 3, 4)]
+    x, y = .5 * (box[0] + box[2]), .5 * (box[1] + box[3])
+    seconds = X.time() if how.since is None else X.maximum(X.time(since=how.since), 0.0)
+    water = how.water if hasattr(how.water, "_carries") else _Formula(how.water)
+    along, across, up, lean_x, lean_y = water._carries(x, y, how.body, how.drifts, seconds)
+    if not how.drifts:
+        along = across = 0.0
+    if how.since is not None:
+        s = X.minimum(seconds / EASE, 1.0)
+        s = s * s * (3.0 - 2.0 * s)
+        along, across, up, lean_x, lean_y = (v * s for v in (along, across, up, lean_x, lean_y))
+    # turned about y, then about x, both about the place where the thing meets still water
+    a, b = -.5 * X.arctan(lean_x), .5 * X.arctan(lean_y)
+    sa, ca, sb, cb = X.sin(a), X.cos(a), X.sin(b), X.cos(b)
+    waves.rotation = (sb * ca, cb * sa, sb * sa, cb * ca)
+    cos_a, sin_a, cos_b, sin_b = ca * ca - sa * sa, 2 * sa * ca, cb * cb - sb * sb, 2 * sb * cb
+    waves.translation = (x + along - x * cos_a, y + across - y * cos_b - x * sin_a * sin_b, up - y * sin_b + x * sin_a * cos_b)

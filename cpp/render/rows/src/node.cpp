@@ -300,7 +300,7 @@ void record(RecordContext& c, const Impl& im) {
       while (to < p.levels[pass] && p.formulas[to].kernel->structure == p.formulas[k].kernel->structure) ++to;
       const Bytes from = std::max<Bytes>(begin, p.formulas[k].record.first[0]);
       const Bytes until = std::min<Bytes>(end, to < p.levels[pass] ? p.formulas[to].record.first[0] : p.units[pass]);
-      if (from < until) send(c.pipelines[Kernels + p.formulas[k].kernel->structure], exprnodes::ExprPush{in, in, in, values, values, U(from), U(until), k, to - k}, until - from);
+      if (from < until) send(c.pipelines[Kernels + p.formulas[k].kernel->structure], exprnodes::ExprPush{.job = in, .leaves = in, .aux = in, .uv = values, .out = values, .unit_base = U(from), .unit_end = U(until), .first = k, .count = to - k}, until - from);
       k = to;
     }
   } else if (begin < end) {

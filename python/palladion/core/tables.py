@@ -226,13 +226,15 @@ class Copies(Node):
 
 
 def tables_in(exprs) -> list[Table]:
-    """The tables of the distinct Column leaves under `exprs`."""
+    """The tables of the distinct Column and Field leaves under `exprs`."""
     seen, stack, out = set(), list(exprs), []
     while stack:
         e = stack.pop()
-        if id(e) not in seen and e.has_time:
+        if e.args or e.op == Op.Column:
+            if id(e) in seen:
+                continue
             seen.add(id(e))
-            if e.op == Op.Column:
+            if e.op in (Op.Column, Op.Field):
                 out.append(e.owner.table)
             stack.extend(e.args)
     return out
