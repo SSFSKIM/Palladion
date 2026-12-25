@@ -385,6 +385,7 @@ Pre form_use_pre(const FormUse& f) {
     p.u8(std::uint8_t(f.strokes_u)).u8(std::uint8_t(f.strokes_v));
     for (double v : f.strokes_place) p.f64(v);
     p.f64(f.stroke_reach).f64(f.stroke_share);
+    if (f.torn != 0) p.f64(f.torn);
   }
   const auto shadow = [&] {
     if (f.casters.empty()) return;
@@ -672,6 +673,9 @@ std::map<std::string, Computed> computed(const World& w, std::map<std::string, B
   put("draw2-v2-form", draw2_pre(w.o), [&](Bytes* b) { return draw2_hash(w.o, b); });
   put("form", form_pre(*w.o.form->form), [&](Bytes* b) { return form_hash(*w.o.form->form, b); });
   put("form-use", form_use_pre(*w.o.form), [&](Bytes* b) { return form_use_hash(*w.o.form, b); });
+  FormUse torn = *w.o.form;
+  torn.torn = 0.75;
+  put("form-use-torn", form_use_pre(torn), [&](Bytes* b) { return form_use_hash(torn, b); });
   put("rest-net", rest_net_pre(*w.f.rest->net), [&](Bytes* b) { return rest_net_hash(*w.f.rest->net, b); });
   put("rest", rest_pre(*w.f.rest), [&](Bytes* b) { return rest_hash(*w.f.rest, b); });
   put("soft-picture", soft_picture_pre(*w.p.picture->soft), [&](Bytes* b) { return soft_picture_hash(*w.p.picture->soft, b); });

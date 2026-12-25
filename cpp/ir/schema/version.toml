@@ -57,5 +57,6 @@
 #     A field's grain goes past its image's edges as that says of its sides, and has no alpha.
 # 62: the shadow of one part on another: FormPaint.casters (FormCaster), shadow_reach, shadow_softness, shadow_lift;
 #     LightShadowed.
-version = 62
+# 63: FormPaint.torn: borders of light that run along strokes.
+version = 63
 fingerprint = "155f0e86e52842572286892bdd47a107586673683f9d943fc9ba8c9d2f361996"

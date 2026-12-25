@@ -134,15 +134,17 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
     return nothing();
   };
   double far = 0;  // the longest way to a stroke's middle, in pixels
+  const double stroke_share = f.stroke_share + f.torn * (1 - f.stroke_share);
   if (!f.strokes.is_zero() && f.stroke_reach > 0) {
     if (!store.images().extent({f.strokes, f.strokes_u, f.strokes_v}, resources).opaque) throw std::invalid_argument("coverage2d: strokes' numbers in an image with alpha");
-    if (auto of = place_image({f.strokes, f.strokes_u, f.strokes_v}, false, after(net ? net->frame : px, f.strokes_place), resources, store.images())) {
+    if (auto of = place_image({f.strokes, f.strokes_u, f.strokes_v}, false, after(net ? net->frame : px, f.strokes_place), resources, store.images(), f.torn > 0)) {
       w[FORM_STROKES] = 1 + uint32_t(to.pictures.size() * (PICTURE_WORDS / 4));
       to.pictures.push_back(std::move(*of));
       const Affine2d& m = net ? net->frame : px;
       for (size_t k = 0; k < 4; ++k) real(FORM_WAY + k, m[k] * f.stroke_reach * 255 / 127);
       far = widths(m[0], m[1], m[2], m[3])[0] * f.stroke_reach * (net ? 1.5 : 1.01);
-      real(FORM_SHARE, f.stroke_share);
+      real(FORM_SHARE, stroke_share);
+      if (f.torn > 0) real(FORM_TORN, f.torn), real(FORM_TORN_PER, 1 / (1 - .9 * f.torn));
     }
   }
   far = std::min(far, 4096.);
@@ -295,7 +297,7 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
   // For each lamp whose light is shaded, by cells, the capsules that may stand between it and a place there.
   std::vector<uint32_t> casts_at(f.lights.size());
   if (!casts.empty()) {
-    const double unit = widths(t[0], t[1], t[2], t[3])[0], near = unit * (.7072 * cell + 1 + 1.4143 * far * std::clamp(f.stroke_share, 0., 1.)), many = widths(placed[0], placed[1], placed[2], placed[3])[0];
+    const double unit = widths(t[0], t[1], t[2], t[3])[0], near = unit * (.7072 * cell + 1 + 1.4143 * far * std::clamp(stroke_share, 0., 1.)), many = widths(placed[0], placed[1], placed[2], placed[3])[0];
     const size_t of = (casts.size() + 63) / 64;
     std::vector<uint64_t> bits;
     std::vector<uint32_t> names;

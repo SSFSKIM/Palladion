@@ -359,6 +359,8 @@ TEST(Forms, WhatDoesNotFitTogetherIsRefusedByName) {
   says("`from` not below `to`", [&](Pkg& s, const Made& m) { light(s, m).to = -1; });
   says("`rim_from` not below `rim_to`", [&](Pkg& s, const Made& m) { light(s, m).rim_from = 1; });
   says("strokes without a reach", [&](Pkg& s, const Made& m) { strokes(s, m, 255), paint(s, m).stroke_reach = 0; });
+  says("", [&](Pkg& s, const Made& m) { strokes(s, m, 255), paint(s, m).torn = 1; });
+  says("torn by a number outside 0 to 1", [&](Pkg& s, const Made& m) { strokes(s, m, 255), paint(s, m).torn = 1.5; });
   says("has alpha", [&](Pkg& s, const Made& m) { strokes(s, m, 254); });
   says("its unit is User", [&](Pkg& s, const Made& m) { strokes(s, m, 255).unit = S::PaintUnit::Box; });
   says("in no box; its unit is User", [&](Pkg& s, const Made& m) { s.paint_with(m.user, true, m.paint, S::PaintUnit::Box); });

@@ -297,6 +297,7 @@ class PaintScenes {
       for (scene::FormLight& l : f.lights) l.shadowed = pick(3) ? unit() : 0;
       if (pick(2)) f.lights.back().shadowed = 1, f.lights.back().lamp = f.lights.front().lamp, f.lights.back().far = f.lights.front().far;
     }
+    if (!f.strokes.is_zero() && pick(2)) f.torn = pick(3) ? unit() : 1;
     rng_ = kept;
     d.gradient = nullptr, d.picture = nullptr, d.field = nullptr, d.paint = scene::PaintKind::Form, d.form = scene::make_form_use(std::move(f));
   }

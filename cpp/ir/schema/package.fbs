@@ -756,6 +756,15 @@ table FormLamp {
 /// marks, and the one about the point of its axis that is nearest to the lamp's whole line, before P and past the lamp too,
 /// its radius the marks' mix there. That times how much of the caster is there is what the capsule takes of what the others
 /// leave, so that no notch lies where two meet; a light keeps 1 - LightShadowed times what they take together.
+///
+/// `torn` above 0 lets the strokes say where every border runs: each lies on one side of it or, nearly so, on the other, and
+/// goes over once, at a light of its own. stroke_share + torn (1 - stroke_share) then stands for stroke_share, and with
+/// w = 1 - 0.9 torn and h the stroke's hairs less 1/2, a light's t is, in place of what `grain` makes of it,
+///   (t + grain h max(1 - 4 t^2, 0)) / w,
+/// and what the casters take together, T, counts as
+///   A clamp((v + torn grain h (1 - 4 v^2)) / w + 1/2, 0, 1),     v = min(T / A - 1/2, 1/2),
+/// A how much of them is there: the mean by what each takes, no less than T. Where several strokes share a pixel it is their mean's, over
+/// as much as their h spread there.
 /// PaintUse.place takes the form and the lamp's place in the user on; its unit is User or Rest. A number that is not finite
 /// paints the surface that no light reaches. It is a definition as a gradient is.
 table FormPaint {
@@ -775,6 +784,7 @@ table FormPaint {
   shadow_softness:double (id: 8);
   shadow_lift:double (id: 9);
   shadow_spread:double (id: 10);
+  torn:double (id: 11);  // 0 to 1
 }
 
 /// What takes the lamp from the FormPaint that names it: the capsules of a Form, as far as they are there. The node says

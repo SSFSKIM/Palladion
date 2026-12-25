@@ -1160,7 +1160,7 @@ bool Preparer::paints(std::uint32_t i) {
         if (const auto* m = strokes->place()) std::copy_n(m->m()->data(), 6, out->lit.strokes_place.begin());
         out->lit.strokes_size = {data->width(), data->height()};
         out->lit.strokes_u = image->wrap_u(), out->lit.strokes_v = image->wrap_v();
-        out->lit.stroke_reach = g->stroke_reach(), out->lit.stroke_share = g->stroke_share();
+        out->lit.stroke_reach = g->stroke_reach(), out->lit.stroke_share = g->stroke_share(), out->lit.torn = g->torn();
       }
     }
     if (const auto* g = def.kind_as_ImagePaint()) {

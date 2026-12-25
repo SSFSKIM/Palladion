@@ -62,6 +62,7 @@ Hash form_use_hash(const FormUse& f, Bytes* preimage) {
   }
   e.hash(f.strokes);
   if (!f.strokes.is_zero()) e.u8(std::uint8_t(f.strokes_u)).u8(std::uint8_t(f.strokes_v)).raw(f.strokes_place.data(), sizeof f.strokes_place), real(f.stroke_reach), real(f.stroke_share);
+  if (!f.strokes.is_zero() && f.torn != 0) real(f.torn);
   if (f.surface) e.hash(draw2_hash(surface_draw(*f.surface, {}))).u8(f.surface->at_rest).raw(f.shade.data(), sizeof f.shade), real(f.shade_sheen);
   if (!f.casters.empty()) {
     e.count(f.casters);
