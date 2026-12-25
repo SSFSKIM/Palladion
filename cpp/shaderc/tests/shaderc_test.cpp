@@ -217,7 +217,7 @@ TEST(Shaderc, AFaultIsToldAtTheAuthorsLine) {
   // Part 1: what the front end finds.
   EXPECT_EQ(compiled_says(effect("return c * q.x;")), "look.slang:5: undefined identifier 'q'\n");
   EXPECT_EQ(compiled_says("import palladion.shader;\nstruct E : IFrameEffect {\n struct Params {};\n static float4 eval(Params p, float4 c) { return c; }\n};\n"),
-            "look.slang:4: member 'eval' does not match interface requirement\n");
+            "look.slang:4: member 'eval' does not match interface requirement; IFrameEffect asks for `static float4 eval(Params p, FramePoint at, float4 colour, uint seed);`\n");
   EXPECT_EQ(compiled_says(effect("return c;"), "F"), "look.slang:0: has no type F; its types are E\n");
   EXPECT_EQ(compiled_says("import palladion.shader;\nstruct E { struct Params {}; };\n"), "look.slang:2: E is no IFrameEffect, IFrameFilter or IFramePasses, one of which an effect is\n");
   EXPECT_EQ(compiled_says(effect("float4 v; return v;")), "look.slang:5: use of uninitialized variable 'v'\n");
@@ -703,10 +703,15 @@ TEST(Shaderc, APaintedSurfaceIsToldWhatArrives) {
   EXPECT_EQ(c.kernel, "painted_surface.v1");
   EXPECT_EQ(c.codes.size(), 2u);
   EXPECT_EQ(surface(painted("return asLight(light.together.value);", "0"))->compiled->reads, kTogether);
+  EXPECT_EQ(surface(painted("return shown(step(light.shine, 1.0, 0.1));", "0"))->compiled->reads, 1u << 22);
   const auto why = [](const std::string& text) { return said(surface(text)->compiled->messages); };
   EXPECT_EQ(why(painted("return shown(light.lamps[1].arrives.value);")), "look.slang:2: reads more of light.lamps than its `lamps`, which is 1: the others would be dark\n");
   EXPECT_EQ(why(painted("return shown(1.0);", "5")), "look.slang:2: has `lamps` of 5; a surface names 0 to 4, and the light of the others is in light.together and light.rest\n");
   EXPECT_EQ(why(painted("return shown(at.uv.xyx);")), "look.slang:2: reads the point's uv, and its `reads` is without kReadsUv: it would be 0\n");
+}
+
+TEST(Shaderc, APlanetsNormalIsNoFault) {  // a surface has a point at its middle as good as never
+  EXPECT_EQ(surface_says(painted("return shown(0.5 + 0.5 * normalize(at.position) * normalize(at.own));", "0")), "");
 }
 
 TEST(Shaderc, TheBuildFindsWhichMaterialsLetLightThrough) {

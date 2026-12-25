@@ -128,13 +128,37 @@ class Job {
           continue;
         }
       }
-      if (theirs) say(text, r.file, r.line, error), placed |= error;
+      if (theirs) say(text + wanted(text, r.file, r.line), r.file, r.line, error), placed |= error;
       else if (error && general.empty()) general = text;
     }
     if (!placed && !general.empty()) {
       const bool closed = general.find("not accessible") != general.npos;
       say(general + (closed ? "; in a file that marks its names public, the shader, its Params and each field are public too" : ""));
     }
+  }
+
+  /// After "member 'eval' does not match interface requirement": which interface, and what it asks for, in the module's own words.
+  std::string wanted(const std::string& text, const std::string& file, std::uint32_t line) const {
+    static const std::regex member("^member '(\\w+)' does not match interface requirement"), type("\\bstruct\\s+\\w+\\s*:\\s*([\\w\\s,]+)\\{"), one("\\w+");
+    std::smatch name;
+    if (!std::regex_search(text, name, member)) return {};
+    std::string interfaces, says;
+    for (const auto& f : q_.files) {
+      if (f->path != file) continue;
+      const std::string code = code_of(f->text);
+      for (std::sregex_iterator i(code.begin(), code.end(), type), end; i != end; ++i)
+        if (line_at(code, std::size_t(i->position())) <= line) interfaces = (*i)[1];
+    }
+    for (std::sregex_iterator i(interfaces.begin(), interfaces.end(), one), end; i != end; ++i)
+      for (const EngineModule& m : modules()) {
+        const std::string whole(m.text);
+        const std::size_t from = whole.find("public interface " + i->str() + " {"), until = whole.find("\n}", from);
+        if (from == whole.npos) continue;
+        std::smatch asked;
+        const std::string body = whole.substr(from, until - from);
+        if (std::regex_search(body, asked, std::regex("static [^;]*\\b" + name[1].str() + "\\b[^;]*;"))) says = "; " + i->str() + " asks for `" + asked.str() + "`";
+      }
+    return says;
   }
 
   /// What a shader's text may not say: the code of a target of its own, which is read in the SPIR-V alone.

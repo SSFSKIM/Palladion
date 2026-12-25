@@ -103,8 +103,9 @@ Point3 surface_point(std::uint32_t k, std::uint32_t reads) {
   if (k % 3 == 0) flat = {0, 0, k % 2 ? -1.0f : 1.0f};
   const V x = times(across(unit(), flat), step), y = times(across(unit(), flat), step), bent = k % 3 == 1 ? made_unit(plus(flat, times(unit(), 0.2f))) : flat;
   const V eye = k % 7 == 6 ? made_unit(plus(across(unit(), flat), times(flat, 1e-3f))) : made_unit(plus(flat, times(unit(), 0.9f)));
-  const V own = k ? V{side() * size, side() * size, side() * size} : V{0, 0, 0};
-  put3(k ? V{side() * size, side() * size, side() * size} : V{0, 0, 0}), put3(x), put3(y);
+  const V near = {1e-3f, 2e-3f, 1e-3f};  // not 0 itself: normalize(at.position) is a planet's, and none has a surface at its middle
+  const V own = k ? V{side() * size, side() * size, side() * size} : near;
+  put3(k ? V{side() * size, side() * size, side() * size} : near), put3(x), put3(y);
   put3(own), put3(x), put3(y);
   const float turn = k % 3 == 1 ? 0.05f : 0;
   put3(bent), put3(times(across(unit(), bent), turn)), put3(times(across(unit(), bent), turn));
@@ -160,6 +161,7 @@ std::array<std::uint32_t, kArrivingWords> arriving(std::uint32_t k, std::uint32_
   put(kind == 0 ? 0 : kind == 1 ? 1 : 2 * r.unit()), slopes();
   put(kind == 0 ? 0 : kind == 1 ? 1 : r.unit()), slopes();
   light(), light(), light(), light();
+  put(kind == 0 ? 0 : kind == 1 ? 1 : 40 * r.unit() * r.unit()), slopes();
   return words;
 }
 constexpr std::uint32_t kLeastFilm = 360;  // rows of the smallest film
