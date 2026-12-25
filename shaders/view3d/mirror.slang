@@ -802,6 +802,7 @@ float3 placeOf(SurfaceCamera v, int2 p, float depth) {
 struct Sought {
     float3 position, way;  // the place, and where from there what it mirrors lies
     float near;            // one over how far off that stands; less than 0 where the record is to say it
+    float within;          // the square of how far aside may lie what is taken for the same; as `near`
 };
 // How far what a record's pixel mirrors lies aside of what a place does, about, over how far off it stands. It tells whether the
 // pixel has heard anything. `apart`: the same for how unlike the two are told that that stands off, which nothing aligns.
@@ -832,7 +833,7 @@ struct Found {
 static const float kAbout = 32.0;  // pixels
 // What a record has for a surface. The pixel there that mirrors the same is looked for from where the surface itself stands, by how
 // what is mirrored moves from one pixel to the next: that is also how much of it a pixel shows at once, which none tells apart.
-void findIn(inout Found o, Record* r, Sought s, float width) {
+void findIn(inout Found o, Record* r, inout Sought s, float width) {
     const SurfaceCamera v = r->camera;
     Told* told = toldBy(r);
     const float3 n = cross(v.across, v.down), to = s.position - v.origin;
@@ -843,19 +844,20 @@ void findIn(inout Found o, Record* r, Sought s, float width) {
     if (any(at < -kAbout) || any(at > float2(v.width, v.height) + kAbout)) return;
     const float lobe = g.frame->found * width;
     float apart;
-    float within = lobe * lobe;
+    float within = s.within < 0.0 ? lobe * lobe : s.within;
     for (uint again = 0u; again < 2u; ++again) {
         const int2 q = int2(floor(at + .5));
         float3 here;
         if (!asideAt(v, told, q, s, here, apart)) break;
         const float3 x = turnsBy(v, told, q, int2(1, 0), s, here), y = turnsBy(v, told, q, int2(0, 1), s, here);
-        within = lobe * lobe + .5 * min(dot(x, x) + dot(y, y), 1.0);
+        if (s.within < 0.0) within = lobe * lobe + .5 * min(dot(x, x) + dot(y, y), 1.0);
         const float least = .25 * lobe * lobe / (kAbout * kAbout) + 1e-14, xx = dot(x, x) + least, yy = dot(y, y) + least, xy = dot(x, y);
         const float2 by = float2(dot(x, here), dot(y, here));
         const float2 step = float2(by.x * yy - by.y * xy, by.y * xx - by.x * xy) / -max(xx * yy - xy * xy, 1e-30);
         at = float2(q) + clamp(step, -kAbout, kAbout);
         if (dot(here, here) < .1 * within) break;
     }
+    s.within = within;
     const int2 q = int2(floor(at));
     const float2 part = at - float2(q);
     for (int k = 0; k < 4; ++k) {
@@ -894,7 +896,7 @@ void csFind(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : 
                 continue;
             }
             InterlockedAdd(groupAsked, 1u);
-            Sought s = { v.s.position, 2.0 * dot(v.s.toEye, v.s.normal) * v.s.normal - v.s.toEye, -1.0 };
+            Sought s = { v.s.position, 2.0 * dot(v.s.toEye, v.s.normal) * v.s.normal - v.s.toEye, -1.0, -1.0 };
             Found o = (Found)0;
             findIn(o, table()->of[0], s, v.s.width);  // this frame's own, or one of the same things and camera
             if (o.weight > 0.0) s.near = o.near.x / o.weight;
@@ -920,6 +922,20 @@ void csFind(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : 
 
 // Over the picture: a pixel's mean with those of its surface about it, as far as a lobe looks the same way from there. After
 // the study of light by paths for film (its csShineOver).
+static const float kOnePixel = 1.0;
+// The square of how much the normal turns to the next pixel of the same thing, on the side where it does less.
+float turnsTo(Side side, float3 normal, int2 p, int2 by) {
+    const int2 all = int2(size());
+    float least = 4.0;
+    for (int k = -1; k <= 1; k += 2) {
+        const int2 q = p + by * k;
+        if (any(q < 0) || any(q >= all)) continue;
+        const Side s = g.sides[uint(q.y * all.x + q.x)];
+        const float3 lean = fromOctahedral(s.normal, 16) - normal;
+        if (s.draw == side.draw) least = min(least, dot(lean, lean));
+    }
+    return least < 4.0 ? least : 0.0;
+}
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csOver(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
@@ -937,6 +953,8 @@ void csOver(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
         const float pixel = v.perspective != 0.0 ? v.pixel * side.depth : v.pixel, lobe = g.frame->turns * own.y;
         const float3 at = placeOf(v, int2(p), side.depth), normal = fromOctahedral(side.normal, 16);
         float about, nearest;
+        // How much the surface turns from one pixel to the next, which a pixel shows all of.
+        const float turns = max(turnsTo(side, normal, int2(p), int2(1, 0)), turnsTo(side, normal, int2(p), int2(0, 1)));
         const float2 off2 = offAbout(from, int2(p), side.draw, apart, about, nearest);
         const float grey = g.pass < 3u ? about : unpackHalf2(o.other.y).y, unsure = g.frame->trying.x * g.frame->trying.x * (off2.x + off2.y) + 1e-12;
         float4 other = 0.0;
@@ -953,7 +971,7 @@ void csOver(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
                 const float3 way = placeOf(v, q, s.depth) - at, lean = fromOctahedral(s.normal, 16) - normal;
                 const float turned = dot(lean, lean), off = length(way) * nearest;
                 const Kept k = from[j];
-                float unlike = (4.0 * turned + off * off) / (lobe * lobe);
+                float unlike = (4.0 * turned + off * off) / (lobe * lobe + kOnePixel * turns);
                 if (g.frame->trying.x > 0.0) {
                     const float d = unpackHalf2(k.other.y).y - grey;
                     unlike = min(unlike, max(d * d / unsure, unlike * g.frame->trying.y));
