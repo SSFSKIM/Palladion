@@ -151,7 +151,7 @@ struct Upload {
 // laid out for folding. Auto: where it is deep, or else refused.
 enum class See { Auto, Never, Always };
 // `rough`: its reader learns from frames how much of the cover slot they need, and asks for that (Upload::rough).
-inline std::atomic<bool> see_always{false};  // test-only: Auto is Always
+inline std::atomic<See> see_as{See::Auto};  // test-only: what Auto is
 inline std::atomic<bool> rough_always{false};  // test-only: `rough` steps have next to no room at first
 Upload build(const scene::FrameDescription&, size_t step, int width, int height, const CpuResources& = {},
              float tolerance = kCurveTolerance, PathStore* kept = nullptr, bool lanes = true, SoftStore* soft = nullptr,

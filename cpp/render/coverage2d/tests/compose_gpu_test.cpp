@@ -476,9 +476,9 @@ TEST(CoverageCompose, WhatCannotBeSeenIsLeftOut) {
   PLD_GPU_COMPARES_KERNEL_BYTES(*d);
   Arm arm;
   arm.options = fronted();
-  bin::see_always = true;
+  bin::see_as = bin::See::Always;
   const Differences diff = against_cpu(*d, "front, what is seen", arm, true);
-  bin::see_always = false;
+  bin::see_as = bin::See::Auto;
   EXPECT_EQ(diff.all(), 0u);
   EXPECT_EQ(diff.fronted != 0, d->deviceClass() == gpu::DeviceClass::VulkanCore);
   EXPECT_TRUE(tk::noErrors(*d));
@@ -491,9 +491,9 @@ TEST(CoverageCompose, AStepIsDrawnAgainWithTheRoomItAskedFor) {
   if (d->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "no front passes here";
   Arm arm;
   arm.options = fronted();
-  bin::see_always = bin::rough_always = true;
+  bin::see_as = bin::See::Always, bin::rough_always = true;
   const Differences diff = against_cpu(*d, "front, little room", arm, false);
-  bin::see_always = bin::rough_always = false;
+  bin::see_as = bin::See::Auto, bin::rough_always = false;
   EXPECT_EQ(diff.all(), 0u);
   EXPECT_GT(diff.roomed, 50u);
   EXPECT_LE(diff.roomed, 2 * diff.fronted);  // once a pool
@@ -611,7 +611,7 @@ TEST(CoverageCompose, TheLayersPicturesAreTheCpus) {
     EXPECT_EQ(wrong, 0u) << first;
     EXPECT_GT(pictures, 60u);
     EXPECT_GT(parts, 0u);
-    EXPECT_GT(by["coverage2d.layers.records"], 0u);
+    if (!bright || !front) EXPECT_GT(by["coverage2d.layers.records"], 0u);  // some that the front passes refuse
     if (front && d->deviceClass() == gpu::DeviceClass::VulkanCore) EXPECT_GT(by["coverage2d.layers.groups"], 10u);
   }
   EXPECT_TRUE(tk::noErrors(*d));

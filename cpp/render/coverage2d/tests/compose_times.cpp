@@ -45,6 +45,7 @@ namespace {
 struct Arm {
   const char* name;
   Options::Members members = Options::Members::Records;
+  bin::See see = bin::See::Auto;  // whether hidden draws are left out of the front passes
 };
 
 double at(std::vector<uint64_t> v, double q) {
@@ -66,7 +67,7 @@ int main(int argc, char** argv) try {
 
   palladion::render::view3d::TestStore resident(*device);
   palladion::render::loop::ResidentStore* const store = std::getenv("PLD_N5_UPLOAD") ? nullptr : &resident;
-  const std::vector<Arm> arms{{"records"}, {"front", Options::Members::Both}};
+  const std::vector<Arm> arms{{"records"}, {"front", Options::Members::Both, bin::See::Never}, {"seen", Options::Members::Both, bin::See::Always}};
   struct Warm {
     std::shared_ptr<const graph::RegistrySnapshot> reg;
     std::shared_ptr<const graph::Pipelines> pipelines;
@@ -88,6 +89,7 @@ int main(int argc, char** argv) try {
     std::vector<std::map<std::string, std::vector<uint64_t>>> times(arms.size());
     for (size_t i = 0; i < arms.size(); ++i) {
       auto& pair = frames.emplace_back();
+      bin::see_as = arms[i].see;
       for (int each = 0; each < 2; ++each) {
         pair[size_t(each)] = std::make_unique<test::NodeFrame>(
             *device, warm[i].reg, frame, resources, size, 1,
@@ -98,6 +100,7 @@ int main(int argc, char** argv) try {
     for (int lap = -1; lap < laps; ++lap)
       for (size_t k = 0; k < arms.size(); ++k) {
         const size_t i = lap % 2 ? arms.size() - 1 - k : k;
+        bin::see_as = arms[i].see;
         for (int each = 0; each < 2; ++each) {
           std::string error;
           const auto p = test::run(*frames[i][size_t(each)], error);
@@ -112,7 +115,9 @@ int main(int argc, char** argv) try {
       }
     // What a frame costs the host before anything is recorded: the least of
     // a few, with a stream's stores kept as in a render.
-    {
+    for (const bin::See see : {bin::See::Never, bin::See::Always}) {
+      bin::see_as = see;
+      const char* const how = see == bin::See::Never ? "front" : "seen";
       const auto& f = *frames[0][0];
       const auto outlines = std::make_shared<OutlineStore>();
       const auto paths = std::make_shared<bin::PathStore>();
@@ -130,12 +135,12 @@ int main(int argc, char** argv) try {
         least = std::min(least, std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - begin).count());
         if (k) continue;
         const auto& u = front->upload;
-        std::printf("{\"file\": \"%s\", \"height\": %u, \"front_refusal\": \"%s\", \"draws\": %zu, \"paths\": %zu, "
+        std::printf("{\"file\": \"%s\", \"height\": %u, \"arm\": \"%s\", \"path_tiles\": %u, \"held\": %u, \"front_refusal\": \"%s\", \"draws\": %zu, \"paths\": %zu, "
                     "\"path_bytes\": %llu, \"work_bytes\": %llu, \"verbs\": %u, \"chords\": %u, \"tile_segments\": %u, \"table_bytes\": %zu, \"first_us\": %.0f}\n",
-                    name.c_str(), size.height, u.refusal.c_str(), u.draws.size(), u.paths.size(), 4ull * u.path_words,
+                    name.c_str(), size.height, how, u.bounds.path_tiles, u.bounds.held, u.refusal.c_str(), u.draws.size(), u.paths.size(), 4ull * u.path_words,
                     4ull * u.bounds.work_words, u.bounds.verbs, u.bounds.chords, u.bounds.max_tile_segments, 4 * u.table_words(), least);
       }
-      std::printf("{\"file\": \"%s\", \"height\": %u, \"front_host_us\": %.0f, \"describe_us\": %.0f}\n", name.c_str(), size.height, least, named);
+      std::printf("{\"file\": \"%s\", \"height\": %u, \"arm\": \"%s\", \"front_host_us\": %.0f, \"describe_us\": %.0f}\n", name.c_str(), size.height, how, least, named);
     }
     const StepData* s = frames[0][0]->data->find(frame->overlay[0]->hash);
     const TileLists& l = s->lists;

@@ -708,7 +708,12 @@ struct Summary {
     U nd = c[C_ND] = U(out.draws.size()), nt = frame.size();
     draws.sum();
     segments.sum();
-    if (seen) b.incidences = std::min(b.incidences,seen->incidences);
+    if (seen) {
+      b.incidences = std::min(b.incidences,seen->incidences);
+      b.max_path_segments = std::min(b.max_path_segments,seen->most);
+      // A deep tile's draws are covered one by one, so this binds each alone.
+      if (seen->most > kMostTileSegments) throw Refused{"P6 tile segments"};
+    }
     std::vector<uint8_t> deep_tiles(seen ? nt : 0);  // by tile
     for (int y=0; y<frame.b; ++y) for (int x=0; x<frame.r; ++x) {
       const U n = entries_at(x,y), n_segments = segments_at(x,y);
@@ -917,7 +922,7 @@ uint64_t drawn_points(const scene::FrameDescription& frame, size_t step, const C
 Upload build(const scene::FrameDescription& frame, size_t step, int width, int height, const CpuResources& resources,
              float tolerance, PathStore* kept, bool lanes, SoftStore* soft, const ResidentPlaces* resident, const StepLayers* layers, bool fold,
              const TileWindow& window, bool above, See look, bool rough) try {
-  if (look == See::Auto && see_always.load(std::memory_order_relaxed)) look = See::Always;
+  if (look == See::Auto) look = see_as.load(std::memory_order_relaxed);
   if (width<=0 || height<=0 || width>kGridLimit || height>kGridLimit ||
       !(tolerance>0 && tolerance<=curve::kMaxDeviceTolerance) ||
       !frame.view || !(frame.view->frame_size[0]>0 && std::isfinite(frame.view->frame_size[0])))

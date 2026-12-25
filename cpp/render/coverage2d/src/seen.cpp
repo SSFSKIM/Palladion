@@ -106,6 +106,7 @@ struct Walk {
   // By tile of the box, how many closed pixels the edges can touch there, by two ways to count them.
   struct Touched {
     float once = 0, way = 0;
+    U n = 0;  // and the segments in it
     U pixels() const { return U(std::min({once,way,255.f})+1); }
   };
   std::vector<Touched> touched;
@@ -206,7 +207,7 @@ struct Walk {
     if (touched.size() < box.size()) touched.resize(box.size());
     for (const Met& m : met) for (int y=m.y; y<m.b; ++y) for (int x=m.x; x<m.r; ++x) {
       Touched& p = touched[place(x,y)];
-      p.once += m.once, p.way += 4*(m.way+(x == m.from_x && y == m.from_y ? 0.f : 1.f));
+      p.n = plus(p.n,m.n), p.once += m.once, p.way += 4*(m.way+(x == m.from_x && y == m.from_y ? 0.f : 1.f));
     }
   }
   void untouch() {
@@ -431,6 +432,7 @@ Seen see(std::span<const Draw> draws, std::span<const PathWords* const> paths, c
       for (Row left=walk.edge[walk.row(y)+size_t(k)]; left; left&=left-1) {
         const int x = 64*k+std::countr_zero(left);
         const Walk::Touched& at = walk.touched[walk.place(x,y)];
+        out.most = std::max(out.most,at.n);
         const U own = at.way > 0 ? at.pixels() : 0;
         const U clipped = held && !(held->holds[size_t(y)*W+size_t(k)]>>(x&63)&1) ? held->at(x,y) : 0;
         of.pixels += own, of.layers += (own|clipped) != 0, of.laid += std::min(256u,own+clipped);

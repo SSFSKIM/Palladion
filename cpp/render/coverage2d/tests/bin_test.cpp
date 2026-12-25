@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <barrier>
+#include <functional>
 #include <map>
 #include <set>
 #include <thread>
@@ -530,6 +531,32 @@ TEST(Bin, WhatIsLeftOutFoldingCutsToo) {
   EXPECT_LT(kept, boxes*3/4);
   EXPECT_LT(kept, shown*5/2);  // the shapes are small, and an edge tile counts where the box of one can lie
   std::printf("path tiles of boxes %zu, of what is seen %zu, in the records %zu\n", boxes, kept, shown);
+}
+
+// A draw covers what lies below it only if nothing of its paint lets that through: not a gradient with one clear stop, and
+// not one that blends.
+TEST(Bin, WhatLetsSomethingThroughHidesNothing) {
+  const auto under = [](const std::function<void(Draw2&)>& change) {
+    auto below = box(), above = below;
+    above.geometry = GeometryRef::generated(make_path32({0,1,1,1,4}, {{-40,-40},{40,-40},{40,40},{-40,40}}));
+    above.opacity = 1;
+    change(above);
+    const auto u = build(*frame({below, above}), 0, 64, 64, {}, kCurveTolerance, nullptr, true, nullptr, nullptr, nullptr, true, {}, false, See::Always);
+    EXPECT_TRUE(u) << u.refusal;
+    return std::ranges::count(u.draws, 0u, &Draw::original) == 1;
+  };
+  const auto gradient = [](float last) {
+    return [last](Draw2& d) {
+      Gradient g;
+      g.stops = make_stop_list({{0, {.2f,.4f,.6f,1}}, {.5f, {.9f,.1f,.1f,last}}, {1, {.3f,.3f,.3f,1}}}, schema::Interpolation::Encoded, false);
+      g.from = {-16,0}, g.to = {16,0};
+      d.paint = PaintKind::Linear, d.color = {0,0,0,1}, d.gradient = std::make_shared<Gradient>(g);
+    };
+  };
+  EXPECT_FALSE(under([](Draw2&) {}));
+  EXPECT_FALSE(under(gradient(1)));
+  EXPECT_TRUE(under(gradient(.99f)));
+  EXPECT_TRUE(under([](Draw2& d) { d.blend = schema::BlendMode::Multiply; }));
 }
 
 TEST(Bin, RefuseUnboundedGeometryAndOversizeP6GridBeforeNarrowing) {

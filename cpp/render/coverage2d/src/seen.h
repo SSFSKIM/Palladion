@@ -40,6 +40,7 @@ struct Seen {
   std::vector<U> depth, segments;
   std::vector<uint8_t> clip_edges;
   U tiles = 0, incidences = 0;  // of all draws: path tiles, and segments in them
+  U most = 0;  // segments of one draw in one tile
 };
 
 // The tiles that a draw's box can meet, of these. Throws Refused.

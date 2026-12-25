@@ -1,6 +1,6 @@
 # Deep tiles: a tile's work goes by what can be seen in it (C2, on N5's front passes)
 
-2026-12-25, `C2-shapes-svg`. Status: draft, asked for by `palladion-architecture-design`; `Palladion-advisor` holds the design it changes (`2026-12-22-c12-n5-2d-function-design.md`).
+2026-12-25, `C2-shapes-svg`. Status: built on `c2/deep-tiles`, asked for by `palladion-architecture-design`; `Palladion-advisor` holds the design it changes (`2026-12-22-c12-n5-2d-function-design.md`).
 
 ## Why
 
@@ -50,9 +50,15 @@ Groups, by folding's own rules (`groups.h`), so that nothing goes which folding 
 
 **It errs on one side only.** An edge tile too many costs a little time. A tile is called covered only when it is proven, and the kernels go on cutting exactly where they do today, so what the host leaves out is a part of what they would have cut. That is the whole argument for equal bytes. It is held by a test that builds each scene with and without the walk and compares the records, the ids and the picture.
 
-**What it costs**, one thread on `palladion-eng6`, unoptimized: 31 ms for the limpet at 1080p, 58 ms at 4K, 2.3 ms for `Anime_Girl`. `bin::build` takes 52 and 87 ms for the limpet now. It is a prototype, and it walks each verb by itself where `near8` takes eight groups at once.
+**What it costs**, one thread on `palladion-eng6`, unoptimized: 31 ms for the limpet at 1080p, 58 ms at 4K, 2.3 ms for `Anime_Girl`. `bin::build` takes 52 and 87 ms for the limpet now. That was the prototype. As built, `bin::build` with the walk takes 58–70 ms for the limpet at 1080p and 106–115 ms at 4K, and 4–5 ms for `Anime_Girl` where the boxes' form takes 1.2 ms. It walks each verb by itself where `near8` takes eight groups at once.
 
-**When it runs:** where the boxes' tiles alone come to more than a set number of times the frame's, or break a limit. The number is found by timing. Both ways give the same bytes, so it can be moved at any time.
+**When it runs:** where the boxes' tiles come to more than `kDeepFrame` times the frame's, or where the boxes' form is refused for any reason. Both ways give the same bytes, so the number can be moved at any time.
+
+**What has to stay true for the bytes to stay equal** (also in `seen.h`):
+
+- "Opaque" is one flag of the draw, which folding, P6 and the walk all read. The host judges no paint by itself, so a gradient with one clear stop, a picture with one clear pixel and a shape that multiplies hide nothing.
+- A mask's level begins with the cover of the level that its group lies in, as its content's does: both are hidden together, and folding never sees one without the other.
+- A step is one moment of the shutter, and nothing in a step reads the picture of a group beyond its own pixel. What spreads (a shadow, a glow, a blur) is a picture made before the step and is here a paint like any other, so a cover above never has to be kept for what it hides.
 
 ## The passes take rows of runs, not boxes
 
@@ -64,7 +70,7 @@ A path tile is addressed today by its place in the draw's box. In a step with th
 - P3 carries the winding from one run of a row to the next.
 - P4 is unchanged.
 
-These are a second form of the same kernels. A step without the walk runs those of today, so its speed cannot change.
+These are a second form of the same kernels, made from one source. A step without the walk runs those of today, so its speed cannot change. One form is less to keep: it takes over if ordinary frames lose less than about 3 % by it on the L4 (see Measured).
 
 Every promise is then smaller for the same reason: path tiles, entries, segments, and of a folding step the covers, pixels, heads and chunks. For the limpet at 1080p that is about 0.64 M × 24 bytes and at most 3.2 M segments of 16 bytes, against a limit of 128 MB.
 
@@ -78,15 +84,30 @@ A step with the walk is always laid out for folding (`build`'s `fold`), so there
 
 A dispatch must still end before the driver gives up on it. The costs of the composite's dispatches count the entries, as the CPU's records do now, and are cut by them.
 
+## The covers' memory
+
+A held tile keeps, for each path that has an edge in it, the pixels that the edge touches and their coverage, then the levels' records in chunks. What the host can prove of that is far more than what is used, because it can only take each edge's box: for the limpet at 1080p 421 M words, of which the card used 33 M.
+
+So a deep step's cover room is an **estimate** that the card checks. The first frame gets 24 pixels a cover and 64 words a layer. The passes count what they would have taken, whether or not there was room, and never write past it. The report brings the counts back; the runtime's `capacities` learn from them, and a frame that had too little is drawn again with what it asked for. No picture leaves before the counts are read.
+
+| Limpet | proven | first guess | used |
+|---|---|---|---|
+| 1080p: pixels, chunk words | 63 M, 190 M | 17.1 M, 45.1 M | 9.9 M, 22.6 M |
+| 4K | | 35.6 M, 94 M | 21.8 M, 50.6 M |
+
+Neither needed a second drawing. A step that is a picture for other passes (a layer, a card) keeps the proven room, since nothing there can ask again.
+
+A value tile that is held gets a record of its own at the start of such a step, because the levels' kernel never comes to it when the room is passed, and later passes of the frame read the record before anyone knows.
+
 ## Too much for the memory
 
-The limits that then remain are of memory: 128 MB of work, 65,536 draws that can be seen, 512 MB of covers. A frame of translucent shapes, where all can be seen, may still meet them. Such a step is to be drawn in **windows**: bands of tiles, each bounded, built and drawn after the last (`C_WINDOW` draws a part of a step already, for kept layers). A single tile always fits: 65,536 entries take 1.5 MB. It is a later step, built when a real drawing asks for it, and until then the frame is the CPU's, and says so.
+The limits that then remain are of memory: 128 MB of work, 65,536 draws that can be seen, 512 MB of covers for what is proven and 1 GB where it is an estimate. A frame of translucent shapes, where all can be seen, may still meet them. Such a step is to be drawn in **windows**: bands of tiles, each bounded, built and drawn after the last (`C_WINDOW` draws a part of a step already, for kept layers). A single tile always fits: 65,536 entries take 1.5 MB. Each window begins with the tiles outside it counted as covered, which the walk already does for `C_WINDOW`, so a window costs only what is seen in it. It is a later step, built when a real drawing asks for it, and until then the frame is the CPU's, and says so.
 
 ## The line that says so
 
-A step that a front member refuses, and that one of the CPU's then draws, is counted with its reason and its draws. The encode's report gets `processor_steps`, `processor_draws` (the most in one) and `processor_why`. The command says it once a render, in the author's words:
+It went ahead on its own branch (`c2/off-the-card`, #1026). A frame with a step that the front passes refuse is counted with its reason and its draws. The encode's report has `processor_frames`, `processor_draws` (the most in one) and `processor_why`, and the command says it once a render, in the author's words:
 
-> 540 of 540 frames were drawn on the processor, not on the card: too many shapes lie over one another (14,698 shapes; frame 0 first). It is correct, only slow.
+> 540 of 540 frames were drawn on the processor, not on the graphics card: too many shapes lie over one another in one place (14698 shapes). The picture is correct, only slow to make.
 
 A step that the loop leaves to the CPU by choice (few points) is not counted.
 
@@ -94,13 +115,17 @@ A step that the loop leaves to the CPU by choice (few points) is not counted.
 
 On the Mac the CPU takes the coverage of every step, and it spends the same seconds on the hidden draws. The walk is written for both: `seen.h` knows nothing of the GPU. Once the passes use it, the CPU executor skips the same tiles.
 
+## Measured
+
+MEASURED
+
 ## Order of work
 
-1. The line, on its own: it is worth having whatever comes after.
-2. `seen.h` with its tests: every tile it calls covered against the CPU model's cut, on the fixtures, random groups and the two Commons drawings.
-3. The runs in P0–P5, and the promises. Most of the tiles of the limpet are then on the card, but not all of the step.
-4. `foldAny`. The limpet is then on the card.
-5. The CPU executor.
+1. The line that says so. **Done**, #1026.
+2. `seen.h` and its test: 600 random group scenes against the records that the oracle folds. **Done.**
+3. The runs in P0–P5, `foldAny`, and the covers' estimated room. **Done.** Together they put the limpet on the card at 1080p and 4K; none does it alone.
+4. The CPU executor reads the walk.
+5. Estimated room for ordinary folding steps too: they also use a fraction of what is proven.
 6. Windows, when a drawing asks.
 
 ## Considered and not taken
