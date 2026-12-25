@@ -1308,23 +1308,19 @@ class Build {
     return {};
   }
 
-  /// Whether the main walk can come to node `v`, whatever is answered: from the picture and every root but an ids root, or
-  /// from what the instance makes alone (which is asked for first), through the inputs. The rest of the plan is made for
-  /// ids alone, by shadow productions, or not at all.
+  /// Whether the main walk can come to node `v`, whatever is answered: from the picture and every root but an ids root,
+  /// through the inputs. The rest of the plan is made for ids alone, by shadow productions. An instance for chosen products
+  /// starts from those too, and asks this of more nodes than it comes to: no harm, since a match is come to by its last
+  /// node alone, or by what is named or published in it, which rules it out.
   bool comes_to(std::uint32_t v) {
     const Plan& P = *ctx_.plan;
     if (main_side_.empty()) {
       main_side_.assign(P.nodes.size(), 0);
-      std::vector<std::uint32_t> stack;
-      if (I_.only) {
-        for (std::uint32_t q : made_alone_) stack.push_back(P.products[q].node);
-        for (std::uint32_t q = 0; q < P.products.size(); ++q)  // made in a unit of its own, whoever reads it
-          if (I_.answers[q].asked && I_.answers[q].answer == Answer::Publish) stack.push_back(P.products[q].node);
-      } else {
-        stack.push_back(P.picture);
-        for (const Root& r : P.roots)
-          if (r.kind != RootKind::Ids) stack.push_back(r.node);
-      }
+      std::vector<std::uint32_t> stack{P.picture};
+      for (const Root& r : P.roots)
+        if (r.kind != RootKind::Ids) stack.push_back(r.node);
+      if (I_.only)
+        for (std::uint32_t q : *I_.only) stack.push_back(P.products[q].node);
       while (!stack.empty()) {
         const std::uint32_t n = stack.back();
         stack.pop_back();
@@ -1573,13 +1569,11 @@ class Build {
       std::vector<std::uint32_t> f;
       if (I_.only) {
         // Asked before anything they are made from; those answered Read or Keep are no start.
-        made_alone_ = *I_.only;
         for (std::uint32_t q : *I_.only) {
           if (std::string e = come_to(q); !e.empty()) return e;
           if (I_.answers[q].answer == Answer::Publish) f.push_back(q);
         }
         made_alone_ = f;
-        main_side_.clear();
         // A retry: what a unit of its own failed to make was promised to the store, whether or not what is named reads it.
         if (carry_)
           for (const auto& [id, ui] : carry_->continues)
@@ -1591,7 +1585,7 @@ class Build {
           if (r.kind != RootKind::Ids)
             if (const std::optional<std::uint32_t> q = P.nodes[r.node].main) f.push_back(*q);
       }
-      todo.push_front({kFrameUnit, std::move(f)});
+      todo.push_back({kFrameUnit, std::move(f)});
     } else {
       // The frame's unit completed: only the producers that did not are made again.
       for (const auto& [id, ui] : carry_->continues) {
@@ -1775,7 +1769,6 @@ class Build {
     a.answer = r.answer;
     a.product = r.product;
     if (r.answer == Answer::Read && !r.trusted) early_.push_back(q);
-    if (r.answer == Answer::Publish && I_.only) main_side_.clear();  // another start
     if (r.answer == Answer::Publish && !r.own_unit) {
       permitted_[q] = 1;
       if (carry_ && carry_->frame_done) apart_[q] = "the frame's unit completed in an earlier attempt";
