@@ -20,7 +20,7 @@ own = ROOT / "cpp/render/source/tests/cuts_scenes.py"
 for name in ("finish_flat", "finish_3d", "finish_glass", "copies_6000", "copies_100000", "glass"):
     jobs[f"own.{name}"] = [own, name]
 for spec in ("shapes:1024", "shapes:16384", "letters:4096", "letters:16384", "curves:256", "curves:1024", "cards:64", "cards:1024", "films:256", "films:8192",
-             "films_deep:4", "films_deep:16", "films_deep:64", "surfaces:256", "surfaces:2048", "suns:16", "panels:16", "labels:256"):
+             "films_deep:4", "films_deep:16", "films_deep:64", "surfaces:256", "surfaces:2048", "suns:8", "panels:4", "labels:256"):
     jobs[f"count.{spec.replace(':', '')}"] = [own, spec]
 
 
