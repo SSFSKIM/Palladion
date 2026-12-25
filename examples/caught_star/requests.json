@@ -1,0 +1,67 @@
+{
+  "format": "palladion.requests/1",
+  "project": "palladion-example-star",
+  "requests": [
+    {
+      "id": "star/1",
+      "kind": "speech",
+      "origin": {"file": "scene.py", "line": 10},
+      "spec": {
+        "model": "eleven_multilingual_v2",
+        "provider": "elevenlabs",
+        "settings": {"speed": "0.9", "stability": "0.35", "style": "0.35"},
+        "text": "You can't tell anyone.",
+        "voice": "EXAVITQu4vr4xnSDxMaL"
+      }
+    },
+    {
+      "id": "star/2",
+      "kind": "speech",
+      "origin": {"file": "scene.py", "line": 11},
+      "spec": {
+        "model": "eleven_multilingual_v2",
+        "provider": "elevenlabs",
+        "settings": {"speed": "0.9", "stability": "0.35", "style": "0.35"},
+        "text": "Tell them what?",
+        "voice": "TX3LPaxmHKxFdv7VOQHJ"
+      }
+    },
+    {
+      "id": "star/3",
+      "kind": "speech",
+      "origin": {"file": "scene.py", "line": 12},
+      "spec": {
+        "model": "eleven_multilingual_v2",
+        "provider": "elevenlabs",
+        "settings": {"speed": "0.9", "stability": "0.35", "style": "0.35"},
+        "text": "That I caught one.",
+        "voice": "EXAVITQu4vr4xnSDxMaL"
+      }
+    },
+    {
+      "id": "star/4",
+      "kind": "speech",
+      "origin": {"file": "scene.py", "line": 13},
+      "spec": {
+        "model": "eleven_multilingual_v2",
+        "provider": "elevenlabs",
+        "settings": {"speed": "0.9", "stability": "0.35", "style": "0.35"},
+        "text": "Is that... a star?",
+        "voice": "TX3LPaxmHKxFdv7VOQHJ"
+      }
+    },
+    {
+      "id": "star/5",
+      "kind": "speech",
+      "origin": {"file": "scene.py", "line": 14},
+      "spec": {
+        "model": "eleven_multilingual_v2",
+        "provider": "elevenlabs",
+        "settings": {"speed": "0.9", "stability": "0.35", "style": "0.35"},
+        "text": "Only a small one.",
+        "voice": "EXAVITQu4vr4xnSDxMaL"
+      }
+    }
+  ],
+  "scene": "scene"
+}

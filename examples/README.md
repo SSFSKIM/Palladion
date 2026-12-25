@@ -17,3 +17,6 @@ they stand where the study's pictures do. Each keeps its lamps in one place, nea
 states none and takes the SDK's default set). They make their shapes and their moving camera with
 `solid.py`, which is numpy and the core SDK. `SUPPORTED` does not list them before each has run on a
 Mac.
+
+`caught_star` is two solid figures who talk, in four shots of one scene: it needs their files (`PALLADION_FIGURES`, "A solid
+figure that acts" in the authoring guide) and draws on Linux, so `SUPPORTED` leaves it out.
