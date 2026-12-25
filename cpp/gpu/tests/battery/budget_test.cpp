@@ -95,6 +95,7 @@ constexpr uint64_t kCpuFrameBudget = 512ull << 20;
 TEST(Budget, FramesOf4KFillTheBudgetEveryAdmittedFrameCompletesAndAWaitingOneIsAdmittedWhenMemoryReturns) {
     DeviceOptions o = budgetOptions();
     o.reclaimThread = false;
+    o.queueMemory = false;  // frames that hold their targets themselves, which is what fills the budget
     // What the hold's hook and the frames' callbacks reach, declared before the device: a failed assertion returns with
     // callbacks still registered, and the device's drain guard (declared after) runs them before this goes.
     std::atomic<bool> filled{false}, holding{false}, room{false};

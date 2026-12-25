@@ -124,11 +124,9 @@ TEST(QueueMemory, IsOffWhereEachSlotHasItsOwnMemoryAndWhereADependencyIsDropped)
     EXPECT_TRUE(shares(o));
     o.poison = true;
     EXPECT_FALSE(shares(o));
-    o = {}, o.guard = true;
-    EXPECT_FALSE(shares(o));
     o = {}, o.mutation = Mutation::InList;
     EXPECT_FALSE(shares(o));
-    o = {}, o.mutation = Mutation::QueueMemory;
+    o = {}, o.mutation = Mutation::QueueMemory;  // (no trace device opens with the guard: Device.OneThatCannotGuard...)
     EXPECT_TRUE(shares(o)) << "the mutation of its own dependency has nothing to drop";
     o = {}, o.queueMemory = false;
     EXPECT_FALSE(shares(o));
