@@ -309,7 +309,8 @@ def test_a_lamp_for_some_things(tmp_path):
     def picture(**words):
         low, high = sheet("low"), sheet("high", positions=[(-.5, -.5, .5), (.5, -.5, .5), (.5, .5, .5), (-.5, .5, .5)])
         group = Group(high)
-        only = Light(kind="directional", key="only", angular_size=0.0, **{k: v if v == "all" else [low if n == "low" else group for n in v] for k, v in words.items()})
+        words = {"casts_shadows": True} | words
+        only = Light(kind="directional", key="only", angular_size=0.0, **{k: v if v is True or v == "all" else [low if n == "low" else group for n in v] for k, v in words.items()})
         only.color, only.illuminance = (1.0, 1.0, 1.0), 2.0
         c = camera()
         c.translation = (0, 0, .25)  # between the two, over the shadow
@@ -637,8 +638,8 @@ P.run(scene)
     assert np.allclose(picture[1], encoded(np.array(want)), atol=2e-3), picture[1]
     assert record["shaders"]["types"] == "Stripes" and record["shaders"]["compiler"].startswith("slangc ") and len(record["shaders"]["module"]) == 64
     assert record["shaders"]["shared"] == ""
-    run, _, _ = drawn("--light", "all")
-    assert run.returncode == 3 and "shader" in run.stderr
+    _, all_, _ = drawn("--light", "all", "--tolerance", "0.3")  # nothing stands beside it that could light it
+    assert np.allclose(all_, picture, atol=6e-3)
 
 
 # ---------------------------------------------------------------- coat, brushed metal, cloth and hair, summed here by the page

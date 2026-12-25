@@ -41,10 +41,31 @@ struct Answered {
   bool alone = false;  // `light` is all it sends
 };
 
+/// How much light arrives at a painted surface, as the page has it; its colours over sRGB's primaries, in cd/m2.
+struct Arriving {
+  struct Lamp {
+    double arrives = 0, facing = -1;
+    Vec light, to;
+  };
+  static constexpr std::size_t kLamps = 4;
+  std::array<Lamp, kLamps> lamps;  // those that it is told of apart
+  double together = 0, open = 1, shine = 0;
+  Vec around, rest, highlight, unshaded;
+};
+/// What a painted surface answers: a colour as the picture shows it, or light in cd/m2, over sRGB's primaries.
+struct Shown {
+  Vec color;
+  bool light = false;
+  double opacity = 1;  // of its own
+};
+
 class Written {
  public:
   virtual ~Written() = default;
+  /// Of a material; and of a surface that is painted, which has no matter.
   virtual Answered at(const Told& told) const = 0;
+  virtual bool painted() const { return false; }
+  virtual Shown shown(const Told&, const Arriving&) const { return {}; }
 };
 
 /// A shader's code, made to run here.
@@ -72,7 +93,7 @@ class Code {
     std::vector<Sampler> samplers;
   };
   /// `module`: the text of palladion.shader. Of `files` the first holds the type. Throws Refused with what slangc says.
-  Code(const std::string& module, const std::vector<File>& files, const std::string& type, std::vector<Field> fields);
+  Code(const std::string& module, const std::vector<File>& files, const std::string& type, std::vector<Field> fields, bool painted = false);
   ~Code();
   Code(const Code&) = delete;
   std::unique_ptr<const Written> with(Values values) const;
@@ -82,6 +103,7 @@ class Code {
  private:
   struct Library;
   std::vector<Field> fields_;
+  bool painted_;
   std::shared_ptr<const Library> library_;
 };
 

@@ -34,10 +34,17 @@ struct AnsweredWords {
   float base[3], light[3], normal[3], metalness, roughness, open, share, spread;
   std::uint32_t bends, alone;
 };
+struct ArrivingWords {
+  struct {
+    float arrives, facing, light[3], to[3];
+  } lamps[Arriving::kLamps];
+  float together, open, shine, around[3], rest[3], highlight[3], unshaded[3];
+};
 struct Given {
   const std::uint32_t* words;
   void* const* textures;
   void* const* samplers;
+  const ArrivingWords* arriving;
 };
 
 // The answer's fields as they are, which the module keeps from other modules.
@@ -50,8 +57,29 @@ public extension Material {
     public uint2 exact_marks() { return uint2(bends ? 1u : 0u, alone ? 1u : 0u); }
 }
 )";
+constexpr const char* kReadsPainted = R"(
+public extension Answer {
+    public float4 exact_colour() { return float4(colour, share); }
+    public bool exact_light() { return light; }
+}
+)";
+// What arrives, in words, and as a painted surface is told of it: exact places have no pixel, over which an amount would change.
+constexpr const char* kArrives = R"(
+struct LampWords { float arrives, facing; float3 light, to; };
+struct ArrivingWords { LampWords lamps[4]; float together, open, shine; float3 around, rest, highlight, unshaded; };
+Arriving arriving(ArrivingWords* w) {
+    Arriving a;
+    for (int k = 0; k < 4; ++k) {
+        a.lamps[k].arrives = Amount(w.lamps[k].arrives); a.lamps[k].facing = Amount(w.lamps[k].facing);
+        a.lamps[k].light = w.lamps[k].light; a.lamps[k].toLamp = w.lamps[k].to;
+    }
+    a.together = Amount(w.together); a.open = Amount(w.open); a.shine = Amount(w.shine);
+    a.around = w.around; a.rest = w.rest; a.highlight = w.highlight; a.unshaded = w.unshaded;
+    return a;
+}
+)";
 constexpr const char* kCaller = R"(
-struct Given { uint* words; Tex2D* textures; Sampler* samplers; };
+struct Given { uint* words; Tex2D* textures; Sampler* samplers; void* arriving; };
 struct Told {
     float3 at, at_x, at_y, own, own_x, own_y, normal, normal_x, normal_y, flat, to_eye;
     float2 uv, uv_x, uv_y, uv2, uv2_x, uv2_y;
@@ -207,10 +235,25 @@ struct Asked : Written {
   std::vector<std::unique_ptr<const Texels>> texels;
   std::vector<Code::Sampler> samplers;
   std::vector<void*> textures, states;
+  bool paints = false;
   ~Asked() override {
     for (void* t : textures) code->free(t);
   }
-  Answered at(const Told& t) const override {
+  bool painted() const override { return paints; }
+  Shown shown(const Told& t, const Arriving& a) const override {
+    ArrivingWords w{};
+    for (std::size_t k = 0; k < Arriving::kLamps; ++k) {
+      w.lamps[k].arrives = float(a.lamps[k].arrives), w.lamps[k].facing = float(a.lamps[k].facing);
+      put(w.lamps[k].light, a.lamps[k].light), put(w.lamps[k].to, a.lamps[k].to);
+    }
+    w.together = float(a.together), w.open = float(a.open), w.shine = float(a.shine);
+    put(w.around, a.around), put(w.rest, a.rest), put(w.highlight, a.highlight), put(w.unshaded, a.unshaded);
+    const AnsweredWords o = asked(t, &w);
+    const Shown out{vec(o.base), o.alone != 0, o.share};
+    if (!finite(out.color) || !std::isfinite(out.opacity)) throw std::runtime_error("a painted surface's shader answers with what is no number");
+    return out;
+  }
+  AnsweredWords asked(const Told& t, const ArrivingWords* arriving) const {
     ToldWords w{};
     put(w.at, t.at), put(w.at_x, t.at_x), put(w.at_y, t.at_y), put(w.own, t.own), put(w.own_x, t.own_x), put(w.own_y, t.own_y);
     put(w.normal, t.normal), put(w.normal_x, t.normal_x), put(w.normal_y, t.normal_y), put(w.flat, t.flat), put(w.to_eye, t.to_eye);
@@ -219,8 +262,12 @@ struct Asked : Written {
     w.tangent[0] = float(t.tangent.x), w.tangent[1] = float(t.tangent.y), w.tangent[2] = float(t.tangent.z), w.tangent[3] = float(t.hand);
     put(w.base, t.base), w.value = float(t.value), w.frame = float(t.frame), w.steps = float(Told::kFiner), w.front = t.front;
     AnsweredWords a{};
-    Given given{words.data(), textures.data(), states.data()};
+    Given given{words.data(), textures.data(), states.data(), arriving};
     code->ask(&given, &w, &a);
+    return a;
+  }
+  Answered at(const Told& t) const override {
+    const AnsweredWords a = asked(t, nullptr);
     Answered out{.base = vec(a.base), .light = vec(a.light), .metalness = a.metalness, .roughness = a.roughness, .shaded = a.open, .opacity = a.share, .spread = a.spread, .alone = a.alone != 0};
     if (a.bends) out.normal = vec(a.normal);
     if (!(finite(out.base) && finite(out.light) && std::isfinite(out.metalness) && std::isfinite(out.roughness) && std::isfinite(out.shaded) && std::isfinite(out.opacity) &&
@@ -244,11 +291,13 @@ std::string Code::compiler() {
   return version;
 }
 
-Code::Code(const std::string& module, const std::vector<File>& files, const std::string& type, std::vector<Field> fields) : fields_(std::move(fields)) {
+Code::Code(const std::string& module, const std::vector<File>& files, const std::string& type, std::vector<Field> fields, bool painted)
+    : fields_(std::move(fields)), painted_(painted) {
   if (files.empty()) throw std::runtime_error("a shader without a file");
   if (module.find("float steps;") == std::string::npos) throw Refused("a shader built before a point said how many of its changes go to a pixel");
   std::string caller = "import palladion.shader;\nimport \"" + files[0].path + "\";\n";
   caller += kCaller;
+  if (painted) caller += kArrives;
   caller += "export __extern_cpp void exact_call(Given* g, Told* t, Answered* o) {\n    " + type + ".Params p;\n";
   std::size_t word = 0, textures = 0, samplers = 0;
   for (const Field& f : fields_) {
@@ -268,7 +317,9 @@ Code::Code(const std::string& module, const std::vector<File>& files, const std:
       caller += "    p." + f.name + (f.elements > 1 ? "[" + std::to_string(k) + "]" : "") + " = " + (f.size > 1 ? name + std::to_string(f.size) + "(" + value + ")" : value) + ";\n";
     }
   }
-  caller += "    Material m = " + type + ".eval(p, place(t));\n    const float4 rest = m.exact_rest();\n    const SpreadNormal n = m.exact_normal();\n    const uint2 marks = m.exact_marks();\n"
+  if (painted)
+    caller += "    const Answer a = " + type + ".eval(p, place(t), arriving((ArrivingWords*)g.arriving));\n    const float4 c = a.exact_colour();\n    o.base = c.rgb; o.share = c.a; o.alone = a.exact_light() ? 1u : 0u;\n}\n";
+  else caller += "    Material m = " + type + ".eval(p, place(t));\n    const float4 rest = m.exact_rest();\n    const SpreadNormal n = m.exact_normal();\n    const uint2 marks = m.exact_marks();\n"
             "    o.base = m.exact_base(); o.light = m.exact_light(); o.normal = n.direction; o.spread = n.spread;\n"
             "    o.metalness = rest.x; o.roughness = rest.y; o.open = rest.z; o.share = rest.w; o.bends = marks.x; o.alone = marks.y;\n}\n";
   std::string name = fs::temp_directory_path() / "exact-shader-XXXXXX";
@@ -286,7 +337,7 @@ Code::Code(const std::string& module, const std::vector<File>& files, const std:
     if (path.is_absolute() || path.empty() || *path.begin() == "..") throw std::runtime_error("a shader's file outside its own: " + f.path);
     write(where / "of" / path, f.text);
   }
-  write(where / "module" / "palladion" / "shader.slang", module + kReads);
+  write(where / "module" / "palladion" / "shader.slang", module + kReads + (painted ? kReadsPainted : ""));
   write(where / "call.slang", caller);
   write(where / "round.cpp", "#include \"" + (slang() / "include" / "slang-cpp-prelude.h").string() + "\"\n#include <cstring>\n#define TOLD " + std::to_string(sizeof(ToldWords)) + "\n#define ANSWERED " + std::to_string(sizeof(AnsweredWords)) + "\n" + kRound);
   std::string said;
@@ -309,7 +360,7 @@ Code::~Code() = default;
 
 std::unique_ptr<const Written> Code::with(Values values) const {
   auto out = std::make_unique<Asked<Library>>();
-  out->code = library_;
+  out->code = library_, out->paints = painted_;
   std::size_t at = 0, textures = 0, samplers = 0;
   for (const Field& f : fields_) {
     if (f.type == Field::Type::Texture) textures += f.elements;
