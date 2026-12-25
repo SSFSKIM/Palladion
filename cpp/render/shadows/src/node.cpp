@@ -385,11 +385,6 @@ void record(RecordContext& c) {
 
 }  // namespace second
 
-ir::Hash hash_of(const void* data, std::size_t bytes) { return ir::blake3({static_cast<const std::uint8_t*>(data), bytes}); }
-
-}  // namespace
-
-namespace {
 struct Taken {
   NodeRef surfaces;
   std::span<const NodeRef> shares;
@@ -401,44 +396,16 @@ std::vector<NodeRef> add(GraphBuilder& b, const scene::FrameDescription& d, Node
   if (lamps.size() > kMostNodes * kNodeLamps) throw std::invalid_argument("shadows: more than " + std::to_string(kMostNodes * kNodeLamps) + " lamps that cast");
   if (!whole && scene::scene3_steps(d) > kMoments)
     throw std::invalid_argument("shadows: a shutter of " + std::to_string(scene::scene3_steps(d)) + " plain steps, past the " + std::to_string(kMoments) + " moments that rays tell apart");
-  // What takes light counts by what the scene holds, not by what the draws say: a sheet scaled to nothing is in none.
-  const ir::Hash through = scenes.translucent ? taken_by(*d.scene3).hash : ir::Hash{};
-  std::vector<Input> asked;
-  for (const auto& n : {scenes.opaque, scenes.translucent})
-    if (n) asked.push_back(Input::of(*n));
-  if (asked.empty()) throw std::invalid_argument("shadows: no scene of what casts");
-  ir::Hash moving{};
-  std::vector<Input> copies;  // the input says how they move
-  if (const Movers m = whole ? movers(d, step) : Movers{}; m.any) {
-    std::vector<scene::Mat4> at;
-    std::vector<U> which{U(m.draws.size())};
-    which.insert(which.end(), m.draws.begin(), m.draws.end());
-    which.insert(which.end(), m.shapes.begin(), m.shapes.end());
-    std::vector<std::uint8_t> values(which.size() * 4);
-    std::memcpy(values.data(), which.data(), values.size());
-    for (const U i : m.draws)
-      for (const scene::Pose& place : d.scene3->draw(i).model) at.push_back(seen_from(place, d.scene3->origin));
-    const auto* bytes = reinterpret_cast<const std::uint8_t*>(at.data());
-    values.insert(values.end(), bytes, bytes + at.size() * sizeof(scene::Mat4));
-    moving = hash_of(values.data(), values.size());
-    if (m.copies && !scenes.copies) throw std::invalid_argument("shadows: copies that move, and no node that says where");
-    if (m.copies) copies.push_back(Input::of(*scenes.copies));
-  }
+  const Reads reads = reads_of(d, scenes, step, whole);
+  const std::vector<Input> asked = scenes_of(scenes), copies = copies_of(reads, scenes);
   ir::Hash answers{};
   if (const std::vector<U> draws = answering(*d.scene3); !draws.empty()) answers = hash_of(draws.data(), draws.size() * sizeof(U));
   if (taken && taken->shares.size() * kNodeLamps < lamps.size()) throw std::invalid_argument("shadows: a second view of other lamps than the first");
   std::vector<NodeRef> out;
   for (U first = 0; first < lamps.size(); first += kNodeLamps) {
-    Frame f{};
-    Asked a{{lamps.begin() + first, lamps.begin() + std::min<std::size_t>(first + kNodeLamps, lamps.size())}, step, whole};
-    put_lamps(d, a, f);
-    // What put_lamps gives, but for the camera and the points: the mask says which step of how many.
-    std::vector<std::uint8_t> values(sizeof f.lamp + 8);
-    std::memcpy(values.data(), f.lamp, sizeof f.lamp);
-    std::memcpy(values.data() + sizeof f.lamp, &f.mask, 4);
-    std::memcpy(values.data() + sizeof f.lamp + 4, &f.lamps, 4);
-    std::vector<Value> params{Value::of(hash_of(values.data(), values.size())), Value::of(through),
-                              Value::u32(first), Value::u32(step), Value::boolean(whole), Value::f32(opacity), Value::of(moving), Value::boolean(through != ir::Hash{}),
+    const Asked a{{lamps.begin() + first, lamps.begin() + std::min<std::size_t>(first + kNodeLamps, lamps.size())}, step, whole};
+    std::vector<Value> params{Value::of(lamps_hash(d, a)), Value::of(reads.through),
+                              Value::u32(first), Value::u32(step), Value::boolean(whole), Value::f32(opacity), Value::of(reads.moving), Value::boolean(reads.through != ir::Hash{}),
                               Value::of(answers)};
     if (!taken) {
       out.push_back(b.add(kLampSharesKind, std::move(params), {{Input::of(surfaces)}, asked, copies}));
@@ -554,6 +521,7 @@ void register_shadows(Registry& r) {
     y.sizes = second::sizes, y.record = second::record, y.judge = judge;
     require(r.add_implementation(std::move(again), &error));
   }
+  register_placed(r);
   const std::string first = group_of(kRays[0]);
   for (const char* kind : {kLampSharesKind, kLampSharesFromFirst}) require(r.prefer(kind, gpu::DeviceClass::VulkanCore, {first}, &error));
 }
