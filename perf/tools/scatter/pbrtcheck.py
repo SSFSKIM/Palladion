@@ -31,8 +31,10 @@ MediumInterface "m" ""
 Shape "plymesh" "string filename" "slab.ply"
 AttributeEnd
 ''')
+    x = open(f'{D}/s.pbrt').read(); open(f'{D}/scale.pbrt', 'w').write(x[:x.rindex('AttributeBegin')] + 'Material "diffuse" "spectrum reflectance" [300 0 900 0]\nShape "plymesh" "string filename" "slab.ply"\n')  # the slab black: its own light on the table would go into the scale
 else:
     a = np.load(f'{sys.argv[2]}/check.npy').mean(-1); i = np.load(f'{sys.argv[2]}/check-id.npy'); t, d = i == 1, i == 0
+    k = a[t].sum() / pfm(f'{sys.argv[2]}/scale.pfm').mean(-1)[t].sum()
     for p in sys.argv[3:]:
-        b = pfm(p).mean(-1); k = a[t].sum() / b[t].sum(); b = b * k; e = b - a; print(p, f'table (straight light) rms/mean {np.sqrt((e[t]**2).mean()) / a[t].mean():.4f}; dragon: mean ours {a[d].mean():.5f} pbrt {b[d].mean():.5f} ratio {b[d].mean() / a[d].mean():.4f}; by brightness', ' '.join(f'{b[d][q].sum() / a[d][q].sum():.3f}' for q in np.array_split(np.argsort(a[d]), 6)))
+        b = pfm(p).mean(-1) * k; e = b - a; print(p, f'table (straight light) rms/mean {np.sqrt((e[t]**2).mean()) / a[t].mean():.4f}; dragon: mean ours {a[d].mean():.5f} pbrt {b[d].mean():.5f} ratio {b[d].mean() / a[d].mean():.4f}; by brightness', ' '.join(f'{b[d][q].sum() / a[d][q].sum():.3f}' for q in np.array_split(np.argsort(a[d]), 6)))
         g = lambda x: np.clip(x * 1.5 / np.percentile(a[d], 99), 0, 1)**(1 / 2.2); from PIL import Image; Image.fromarray((np.concatenate([g(a), g(b)], 1) * 255).astype(np.uint8)).save(f'{sys.argv[2]}/check.png')

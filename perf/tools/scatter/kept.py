@@ -51,6 +51,10 @@ class Kept:
         k.walks, k.M = walks, M
 
 
+def copied(k, i, R, c):
+    """The places of a thing that is the shape of another, turned and moved."""
+    import copy
+    q = copy.copy(k); q.i, q.P, q.N, q.of = i, k.P @ R.T + c, k.N @ R.T, k; return q
 def morton(P):
     q = (P - P.min(0)) / max(np.ptp(P, 0).max(), 1e-12) * 1023; q = q.astype(np.uint64)
     def s(x): x = (x | x << np.uint64(16)) & np.uint64(0x30000FF); x = (x | x << np.uint64(8)) & np.uint64(0x300F00F); x = (x | x << np.uint64(4)) & np.uint64(0x30C30C3); return (x | x << np.uint64(2)) & np.uint64(0x9249249)
@@ -71,7 +75,7 @@ def pick(P, order, st, cnt, first, S):
     return out
 def mean_colour(study, k, T):
     if T.tex is None: k.colour = np.tile(np.asarray(T.color, np.float32), (k.n, 1)); return
-    a = study.S.tex[T.tex].astype(np.float32) / 255; a = np.where(a <= .04045, a / 12.92, ((a + .055) / 1.055)**2.4); uv = on3(T.uv, T.F, k.st.ravel(), k.sb.reshape(-1, 2)); h, w = a.shape[:2]; c = a[np.clip(((1 - uv[:, 1]) * h).astype(int), 0, h - 1), np.clip((uv[:, 0] * w).astype(int), 0, w - 1)]; k.colour = c.reshape(k.n, k.S, 3).mean(1)
+    a = study.S.tex[T.tex].astype(np.float32) / 255; a = np.where(a <= .04045, a / 12.92, ((a + .055) / 1.055)**2.4); uv = on3(T.uv, T.F, k.st.ravel(), k.sb.reshape(-1, 2)); h, w = a.shape[:2]; c = a[np.floor((1 - uv[:, 1]) % 1 * h).astype(int) % h, np.floor(uv[:, 0] % 1 * w).astype(int) % w]; k.colour = c.reshape(k.n, k.S, 3).mean(1)
 def on3(A, F, t, b): w = np.stack([1 - b.sum(1), b[:, 0], b[:, 1]], 1); return np.einsum('ij,ijk->ik', w, A[F[t]])
 
 

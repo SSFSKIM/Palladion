@@ -7,8 +7,8 @@ nrm = lambda v: np.asarray(v, float) / np.linalg.norm(v)
 
 class Thing:
     """V: points at rest; at(t): points now (None: they stay). medium: mean free path by colour (m) and g; its albedo follows from the colour. sheet: how much of the light passes, by colour."""
-    def __init__(s, name, V, F, color, rough=.5, spec=.04, mfp=None, g=0., N=None, uv=None, tex=None, at=None, sheet=None, inner=None, glow=None, bump=0.):
-        s.name, s.V, s.F, s.color, s.rough, s.spec, s.mfp, s.g, s.uv, s.tex, s.at, s.sheet, s.inner, s.glow, s.bump = name, np.asarray(V, float), np.asarray(F, np.int64), color, rough, spec, mfp, g, uv, tex, at, sheet, inner, glow, bump
+    def __init__(s, name, V, F, color, rough=.5, spec=.04, mfp=None, g=0., N=None, uv=None, tex=None, at=None, sheet=None, inner=None, glow=None, bump=0., same=None, pose=None):
+        s.name, s.V, s.F, s.color, s.rough, s.spec, s.mfp, s.g, s.uv, s.tex, s.at, s.sheet, s.inner, s.glow, s.bump = name, np.asarray(V, float), np.asarray(F, np.int64), color, rough, spec, mfp, g, uv, tex, at, sheet, inner, glow, bump; s.same, s.pose = same, pose  # same: the thing whose shape this one is a copy of, set by pose (turn, move)
         s.N = smooth(s.V, s.F) if N is None else N
 
 
@@ -191,6 +191,34 @@ class Scene:
         s.lamps = lambda t: [Lamp('rect', np.array((1., .72, .55)) * 5., at=(1.6, 2.4, .9), look=(0, 0, .3), size=(1.2, 1.2)), Lamp('rect', np.array((.45, .62, 1.)) * 1.6, at=(-2.6, -1.2, 2.2), look=(0, 0, .3), size=(1.4, 1.4)), Lamp('ball', np.array((1., .8, .6)) * 1.1 * (1 + 0 * t), at=(.25 + .25 * math.sin(1.5 * t), -.55, 1.15), radius=.05)]
         s.sky = ((.05, .05, .08), (.05, .02, .02)); s.bg = (.03, .012, .016); s.ev = -.3; s.cam = lambda t: ((.35 - .25 * t, -2.35, 1.35), (.02 - .05 * t, 0, .33), 33)
 
+    def fish(s):
+        """A clear-skinned fish that swims: fins a fraction of a millimetre thick, a spine and a gut inside, a strong bend that goes along it. Lit from behind."""
+        from skimage.measure import marching_cubes
+        p = f'{ROOT}/mesh/fish.npz'
+        if not os.path.exists(p):
+            n = (360, 72, 200); lo, hi = np.array((-.066, -.011, -.030)), np.array((.066, .011, .030)); X, Y, Z = np.meshgrid(*[np.linspace(a, b, k) for a, b, k in zip(lo, hi, n)], indexing='ij'); u = np.clip((X + .058) / .096, 0, 1)
+            hz, wy = .0165 * np.sin(math.pi * u**.75)**.8 * (1 - .25 * u) + .0022, .0074 * np.sin(math.pi * u**.62)**.8 * (1 - .35 * u) + .0009; q = np.sqrt((Y / wy)**2 + (Z / hz)**2 + (np.maximum(np.abs(X + .010) - .048, 0) / .006)**2); body = (q - 1) * np.minimum(wy, hz)
+            th = .00028; t = np.clip((X - .034) / .026, 0, 1); tail = np.maximum.reduce([np.abs(Y) - th * (1.6 - .7 * t), np.abs(np.abs(Z) - .0125 * t) - .0035 - .0045 * t, .032 - X, X - .062 + .20 * np.maximum(.010 - np.abs(Z), 0)]); back = np.maximum.reduce([np.abs(Y) - th * 1.2, Z - .0245 - .10 * (X + .012), .004 - Z, -.022 - X + .35 * (Z - .012), X - .020]); belly = np.maximum.reduce([np.abs(Y) - th * 1.2, -Z - .0205, Z + .004, .000 - X - .3 * (Z + .012), X - .020])
+            k = 2200.; f = -np.log(np.exp(-k * np.clip(body, -.01, .01)) + np.exp(-k * np.clip(tail, -.01, .01)) + np.exp(-k * np.clip(back, -.01, .01)) + np.exp(-k * np.clip(belly, -.01, .01))) / k; V, F, _, _ = marching_cubes(f, 0., spacing=tuple((hi - lo) / (np.array(n) - 1))); V += lo
+            if np.einsum('ij,ij->i', V[F[:, 0]], np.cross(V[F[:, 1]], V[F[:, 2]])).sum() < 0: F = F[:, ::-1]
+            np.savez(p, V=V, F=F)
+        z = np.load(p); V, F = z['V'], z['F']
+        def bend(P, t): a = (.0028 + .0105 * ((P[:, 0] + .058) / .12)**2) * np.sin(2 * math.pi * (1.4 * t - (P[:, 0] + .058) / .115)); Q = P.copy(); Q[:, 1] += a; return Q + (0, 0, .045)
+        x = np.linspace(-.046, .040, 60); spine = [np.stack([x, 0 * x, .002 + 0 * x], 1)] + [np.stack([c + np.linspace(0, .006, 60), sg * .0045 * np.sin(np.linspace(0, 1, 60) * math.pi) * 1., np.linspace(.002, .002 - .0095 * math.sin(math.pi * min((c + .056) / .08, 1)), 60)], 1) for c in np.linspace(-.034, .012, 12) for sg in (-1, 1)]; r = np.concatenate([np.full((1, 60), .00075), np.full((24, 60), .00022)]); w = rods(np.array(spine), r, 6); keep = np.abs(w[0][:, 1]) < .0052
+        s.things = [Thing('fish', V, F, (.80, .62, .52), rough=.25, mfp=(.0028, .0019, .0014), inner='bones', at=lambda t: bend(V, t)), Thing('bones', w[0], w[1], (.55, .40, .30), rough=.6, N=w[2], at=lambda t: bend(w[0], t))]
+        s.lamps = lambda t: [Lamp('rect', np.array((1., .95, .85)) * 14, at=(.05, .30, .16), look=(0, 0, .045), size=(.10, .10)), Lamp('rect', np.array((.5, .75, 1.)) * 2.5, at=(-.25, -.30, .25), look=(0, 0, .045), size=(.2, .2))]; s.sky = ((.03, .06, .09), (.01, .02, .03)); s.bg = (.012, .035, .055); s.ev = -.2; s.orbit((.02, -.26, .075), (.002, 0, .045), 20, 24)
+    def grapes(s, n=110):
+        """A bunch: one shape, many copies, each turned its own way, sun from behind."""
+        b = np.linspace(0, math.pi, 25); V, F = lathe([(0, -.0112)] + [(.0092 * math.sin(q), -.0112 * math.cos(q)) for q in b[1:-1]] + [(0, .0112)], 40); rng = np.random.default_rng(3); C = []; s.things = []; tries = 0
+        while len(C) < n and tries < 200000:
+            tries += 1; z = rng.uniform(.012, .15); rad = .012 + .034 * math.sin(math.pi * min(z / .15, 1)**.7)**.8; a, r = rng.uniform(0, 2 * math.pi), rad * math.sqrt(rng.uniform(.15, 1)); c = np.array([r * math.cos(a), r * math.sin(a), z])
+            if all(np.linalg.norm(c - q) > .0176 for q in C): C.append(c)
+        for i, c in enumerate(C): R = rot(rng.normal(size=3), rng.uniform(0, 3))[0]; tint = rng.uniform(.93, 1.); s.things.append(Thing(f'grape{i}', V @ R.T + c, F, (.62, .70, .22), rough=.22, mfp=(.0030, .0032, .0014), same=0 if i else None, pose=(R, c)))
+        V3, F3 = box((-1, -1, -.02), (1, 1, 0)); s.things.append(Thing('table', *flat(V3, F3)[:2], (.35, .26, .18), rough=.5, N=flat(V3, F3)[2]))
+        s.lamps = lambda t: [Lamp('sun', np.array((1., .90, .74)) * 8, to=(.5 + .1 * t, .75, .55), angle=.53), Lamp('rect', np.array((.7, .85, 1.)) * 2., at=(-.4, -.5, .4), look=(0, 0, .07), size=(.3, .3))]; s.sky = ((.16, .20, .28), (.06, .05, .04)); s.bg = (.10, .11, .12); s.ev = -.7; s.orbit((.0, -.42, .16), (0, 0, .073), 14, 27)
+    def tip(s):
+        """The tip of her finger fills the picture, the flame behind it."""
+        s.hand(); t0 = np.array((-.128, -.535, .200)); s.lamps0 = s.lamps; s.cam = lambda t: (t0 + (.02 + .004 * t, -.085, .012), t0, 17)
     def check(s):
         """For pbrt: convex bodies in one grey medium, thick and thin, over a nearly black table, a panel behind and above, black rods between. Nothing here sends light back to another thing, so the walk inside is all that is compared."""
         g = dict(color=(.8,) * 3, mfp=(.0022,) * 3, spec=0, rough=.5); V, F = roundbox((-.02, -.003, 0), (.02, .003, .03), .002); V2, F2 = roundbox((-.05, -.012, 0), (-.025, .012, .024), .004); s.things = [Thing('slab', V, F, **g), Thing('block', V2, F2, **g)]; V3, F3 = box((-1, -1, -.02), (1, 1, 0)); s.things.append(Thing('table', *flat(V3, F3)[:2], (.003,) * 3, spec=0, N=flat(V3, F3)[2]))
@@ -199,4 +227,4 @@ class Scene:
         if s.how: del s.things[1]  # the slab alone, so that no light goes from body to body
 
 
-SCENES = 'candle face hand jade marble leaf tissue'.split()
+SCENES = 'candle face hand jade marble leaf tissue fish grapes tip'.split()

@@ -7,10 +7,13 @@ env = lambda k, d: type(d)(os.environ.get(k, d))
 
 
 class Ways(Study):
-    READ = 1.5; LEVELS = 7
-    def build(s, most=env('MOST', 32768), S=env('SPOTS', 8), walks=env('WALKS', 96), M=env('ROW', 96), spacing=env('SPACING', .5)):
+    READ = 1.5; LEVELS = 7; patience = 75.; born = time.time()  # a turn on the shared card is 2 minutes: rows not done by then are gone on with in the next
+    BUILD_T = env('BUILD_T', -1.)  # the time whose shapes the ways inside are found in; -1: the time drawn
+    def build(s, most=env('MOST', 16384), S=env('SPOTS', 8), walks=env('WALKS', 96), M=env('ROW', 96), spacing=env('SPACING', .5)):
         """Places and rows of every thing with a medium."""
-        os.makedirs(f'{ROOT}/kept', exist_ok=True); s.K = K = [kept.Kept(s, i, spacing * max(s.S.things[i].mfp), most, S, walks, M) for i in s.media]; s.np_ = np.cumsum([0] + [k.n for k in K]); s.S_ = S; s.M = M; s.walks = walks; cells, inc, cb = [], [], 0; pl = np.zeros(s.np_[-1], dtype=[('rest', '<f4', 3), ('obj', '<u4'), ('n', '<f4', 3), ('area', '<f4'), ('c', '<f4', 3), ('pad', '<f4')]); sp = np.zeros((s.np_[-1] * S, 4), np.uint32)
+        os.makedirs(f'{ROOT}/kept', exist_ok=True); s.K = K = []; at = {}
+        for i in s.media: T = s.S.things[i]; k = at[i] = kept.Kept(s, i, spacing * max(T.mfp), most, S, walks, M) if T.same is None else kept.copied(at[T.same], i, *T.pose); K.append(k)
+        s.np_ = np.cumsum([0] + [k.n for k in K]); s.S_ = S; s.M = M; s.walks = walks; cells, inc, cb = [], [], 0; pl = np.zeros(s.np_[-1], dtype=[('rest', '<f4', 3), ('obj', '<u4'), ('n', '<f4', 3), ('area', '<f4'), ('c', '<f4', 3), ('pad', '<f4')]); sp = np.zeros((s.np_[-1] * S, 4), np.uint32)
         for k, a in zip(K, s.np_):
             q = pl[a:a + k.n]; q['rest'], q['obj'], q['n'], q['area'], q['c'] = k.P, k.i, k.N, k.area, k.colour; side = k.d * 1.25; h, o, m = kept.grid(k.P, side); h[:, 0] += sum(map(len, inc)); cells.append(h); inc.append((o + a).astype(np.uint32)); z = sp[a * S:(a + k.n) * S]; z[:, 0] = k.st.ravel() + s.nf[k.i]; z[:, 1:3] = k.sb.reshape(-1, 2).astype(np.float32).view(np.uint32)
             s.objs[k.i, 5] = [a, k.n, side, cb]; s.objs[k.i, 6, 3] = bits(m); k.side, k.m, k.cb = side, m, cb; cb += m
@@ -21,24 +24,30 @@ class Ways(Study):
         for l in range(1, kept.LEVELS):
             first = at
             for k, a in zip(s.K, s.np_):
-                k.base = getattr(k, 'base', [a]); up = k.up[l - 1]; n = k.nlev[l]; w = k.area if l == 1 else k.garea; k.garea = np.bincount(up, weights=w, minlength=n); o = np.argsort(up, kind='stable'); c = np.bincount(up, minlength=n); h = np.zeros((n, 2), np.uint32); h[:, 1] = c; f = np.r_[0, np.cumsum(c)[:-1]]; h[:, 0] = nk + 2 * f; q = np.zeros(2 * len(up), np.uint32)
+                k.base = k.base if l > 1 else [a]; up = k.up[l - 1]; n = k.nlev[l]; w = k.area if l == 1 else k.garea; k.garea = np.bincount(up, weights=w, minlength=n); o = np.argsort(up, kind='stable'); c = np.bincount(up, minlength=n); h = np.zeros((n, 2), np.uint32); h[:, 1] = c; f = np.r_[0, np.cumsum(c)[:-1]]; h[:, 0] = nk + 2 * f; q = np.zeros(2 * len(up), np.uint32)
                 for g in range(n): q[2 * f[g]:2 * f[g] + c[g]] = o[f[g]:f[g] + c[g]] + k.base[l - 1]; q[2 * f[g] + c[g]:2 * f[g] + 2 * c[g]] = w[o[f[g]:f[g] + c[g]]].astype(np.float32).view(np.uint32)
                 kids.append(h); kid.append(q); nk += len(q); k.base.append(at); at += n
             s.lev.append((first, at - first))
         s.g['kids'] = s.buf(np.concatenate(kids), 8); s.g['kid'] = s.buf(np.concatenate(kid), 4); s.f['plE'] = s.new(at); s.f['plB'] = s.new(n0); s.f['plEr'], s.f['plBr'] = s.f['plE'], s.f['plB']
     def rows(s):
         """The exchange, by walks through each thing at rest. Kept on disk."""
-        I, W = [], []; s.t_rows = 0.
+        I, Z = [], []; s.t_rows = 0.
         for k, a in zip(s.K, s.np_):
+            if s.BUILD_T >= 0 and not k.path.endswith(f'-at{s.BUILD_T:g}.npz') and s.S.things[k.i].at is not None: k.path = k.path[:-4] + f'-at{s.BUILD_T:g}.npz'
             if not os.path.exists(k.path):
-                T0 = time.time(); keep = s.g['V'], s.g['N']; B = min(256, max(8, int(1.2e8 / k.n / 12))); acc = s.d.create_buffer(usage=s.rw | U.copy_source, struct_size=4, size=B * k.n * 12); lost = s.d.create_buffer(usage=s.rw | U.copy_source, struct_size=4, size=4); e = s.d.create_command_encoder(); e.clear_buffer(lost); s.submit(e); ii, ww, tot = [], [], []; W = max(2048, s.walks * 1000000 // k.n // 256 * 256); per = max(64, 64 * int(16384 / max(k.n, 2048))); G1, G2 = np.zeros((k.nlev[1], k.nlev[1], 3), np.float32), np.zeros((k.nlev[2], k.nlev[2], 3), np.float32)
-                for b in range(0, k.n, B):
+                T0 = time.time(); keep = s.g['V'], s.g['N']; B = min(256, max(8, int(1.2e8 / k.n / 12))); acc = s.d.create_buffer(usage=s.rw | U.copy_source, struct_size=4, size=B * k.n * 12); lost = s.d.create_buffer(usage=s.rw | U.copy_source, struct_size=4, size=4); e = s.d.create_command_encoder(); e.clear_buffer(lost); s.submit(e); ii, ww, tot = [], [], []; at0 = 0; W = max(2048, s.walks * 1000000 // k.n // 256 * 256); per = max(64, 64 * int(16384 / max(k.n, 2048))); G1, G2 = np.zeros((k.nlev[1], k.nlev[1], 3), np.float32), np.zeros((k.nlev[2], k.nlev[2], 3), np.float32)
+                part = k.path[:-4] + '.part.npz'
+                if os.path.exists(part): z = np.load(part); at0, G1, G2 = int(z['b']), z['G1'], z['G2']; ii, ww, tot = [z['x']], [z['w']], [z['tot']]; lost0 = int(z['lost'])
+                else: lost0 = 0
+                for b in range(at0, k.n, B):
+                    if time.time() - s.born > s.patience:
+                        np.savez(part, b=b, G1=G1, G2=G2, x=np.concatenate(ii), w=np.concatenate(ww), tot=np.concatenate(tot), lost=lost0 + int(lost.to_numpy().view(np.uint32)[0])); print(f'  {s.S.name}/{s.S.things[k.i].name}: {b} of {k.n} places done, more next time', flush=True); sys.exit(3)
                     e = s.d.create_command_encoder(); e.clear_buffer(acc); s.submit(e)
                     for z in range(0, W, per): e = s.d.create_command_encoder(); s.go(e, s.kernel('kept', 'csRows', BUILD=1), (min(B, k.n - b),), {'a': [min(65536., 1.5e9 / W), float(a + b), float(k.n), float(min(B, k.n - b))], 'b': [k.side, float(k.m), float(s.S_), float(k.i)], 'n': per, 'pass': z, 'seed': z + 5}, acc=acc, lost=lost); s.submit(e)
                     s.d.wait_for_idle(); r = acc.to_numpy().view(np.uint32)[:min(B, k.n - b) * k.n * 3].reshape(-1, k.n, 3).astype(np.float32) / min(65536., 1.5e9 / W) / W; tot.append(r.sum(1)); kept.gather_groups(r, b, k, G1, G2, None); x, w = kept.thin(r, k.up[0], k.up[1], k.nlev[1], k.nlev[2], s.M); ii.append(x); ww.append(w)
-                x, w = np.concatenate(ii), np.concatenate(ww); w0 = w; w = kept.smooth_far(k, x, w0, G1, G2); print(f'  {s.S.name}/{s.S.things[k.i].name}: {k.n} places {k.d * 1e3:.2f} mm apart, groups {k.nlev[1:]}, {W} walks each {time.time() - T0:.1f}s, lost {int(lost.to_numpy().view(np.uint32)[0]) / k.n / W:.2%}, light out / colour {(np.concatenate(tot) / k.colour).mean(0).round(3)}, entries kept {(x >= 0).sum(1).mean():.0f}, told {w0.sum((0, 1)) / np.concatenate(tot).sum(0)}, smoothed {w.sum((0, 1)) / np.concatenate(tot).sum(0)}', flush=True); np.savez(k.path, x=x, w=w)
-            z = np.load(k.path); x, w = z['x'], z['w']; g = np.where(x < k.n, x + a, np.where(x < k.n + k.nlev[1], x - k.n + k.base[1], x - k.n - k.nlev[1] + k.base[2])); I.append(np.where(x < 0, 0xffffffff, g).astype(np.uint32)); W.append(np.concatenate([w, np.zeros((*w.shape[:2], 1), np.float32)], 2))
-        s.g['rowI'] = s.buf(np.concatenate(I), 4); s.g['rowW'] = s.buf(np.concatenate(W), 16); s.I, s.W = I, W
+                x, w = np.concatenate(ii), np.concatenate(ww); w0 = w; w = kept.smooth_far(k, x, w0, G1, G2); print(f'  {s.S.name}/{s.S.things[k.i].name}: {k.n} places {k.d * 1e3:.2f} mm apart, groups {k.nlev[1:]}, {W} walks each {time.time() - T0:.1f}s, lost {(lost0 + int(lost.to_numpy().view(np.uint32)[0])) / k.n / W:.2%}, light out / colour {(np.concatenate(tot) / k.colour).mean(0).round(3)}, entries kept {(x >= 0).sum(1).mean():.0f}, told {w0.sum((0, 1)) / np.concatenate(tot).sum(0)}, smoothed {w.sum((0, 1)) / np.concatenate(tot).sum(0)}', flush=True); np.savez(k.path, x=x, w=w); os.path.exists(part) and os.remove(part)
+            z = np.load(k.path); x, w = z['x'], z['w']; g = np.where(x < k.n, x + a, np.where(x < k.n + k.nlev[1], x - k.n + k.base[1], x - k.n - k.nlev[1] + k.base[2])); I.append(np.where(x < 0, 0xffffffff, g).astype(np.uint32)); Z.append(np.concatenate([w, np.zeros((*w.shape[:2], 1), np.float32)], 2))
+        s.g['rowI'] = s.buf(np.concatenate(I), 4); s.g['rowW'] = s.buf(np.concatenate(Z), 16); s.I, s.W = I, Z
     def mark(s, e, n):
         if getattr(s, 'clock', None) is not None: s.clock.append(n); e.write_timestamp(s.q, len(s.clock))
     def keptlight(s, e):
@@ -71,7 +80,7 @@ class Ways(Study):
 
 
 def crop(a, c, r): return a[max(c[1] - r[1], 0):c[1] + r[1], max(c[0] - r[0], 0):c[0] + r[0]]
-def exact(s, n, t, spp, budget=60.):
+def exact(s, n, t, spp, budget=40.):
     """The exact light, two halves apart, kept on disk and added to by each run until each half has spp walks a pixel."""
     p = f'{ROOT}/truth/{n.replace("@", "-")}-{s.w}x{s.h}-{t:.4f}.npz'; os.makedirs(f'{ROOT}/truth', exist_ok=True); H = [None, None]; done = 0; T0 = time.time()
     if os.path.exists(p): z = np.load(p); done = int(z['spp']); H = [z['a'], z['b']]
@@ -79,10 +88,10 @@ def exact(s, n, t, spp, budget=60.):
     while add > 0 and time.time() - T0 < budget:
         for i in (0, 1): s.truth(add, per=4, seed=1 + done + 500000 * i); q = s.f['sT'].to_numpy().view(np.float32).reshape(-1, 4)[:s.ns].copy(); H[i] = q if H[i] is None else H[i] + q
         done += add; add = min(spp - done, 1024)
-    if T0: np.savez(p, a=H[0], b=H[1], spp=done)
+    if done > (int(z['spp']) if os.path.exists(p) else 0): np.savez(p, a=H[0], b=H[1], spp=done)
     up = lambda q: s.buf(np.concatenate([q, np.zeros((s.px * 2 - len(q), 4), np.float32)]).astype(np.float32), 16); s.spp = done; return s.picture(up(H[0] + H[1])), s.picture(up(H[0])), s.picture(up(H[1]))
 def report(n, ways, spp, w, h, t, save_=True):
-    s = Ways(n, w, h); s.frame(t); s.build(); s.frame(t); s.rows(); s.see(t); a, h1, h2 = exact(s, n, t, spp); D = {}; ims = {'exact': a}; m = s.mask()
+    s = Ways(n, w, h); b = s.BUILD_T if s.BUILD_T >= 0 else t; s.frame(b); s.build(); s.frame(b); s.rows(); s.see(t); a, h1, h2 = exact(s, n, t, spp); D = {}; ims = {'exact': a}; m = s.mask()
     for y in ways + ['half']:  # half against half: twice the exact picture's own error, about
         if y != 'half': s.way(y); b = ims[y] = s.picture(s.f['sB']); d = differ(a, b)
         else: d = differ(h1, h2)
@@ -96,4 +105,4 @@ def blurred(e, r):
 Ways.mask = lambda s: np.isin(s.f['sG'].to_numpy().view(np.uint32).reshape(-1, 4)[:s.px, 3].reshape(s.h, s.w), s.media) & (s.f['sP'].to_numpy().view(np.uint32).reshape(-1, 4)[:s.px, 3].reshape(s.h, s.w) != 0)
 if __name__ == '__main__':
     names = scenes.SCENES if sys.argv[1] == 'all' else sys.argv[1].split(','); spp = int(sys.argv[2]) if len(sys.argv) > 2 else 256; w, h = map(int, (sys.argv[3] if len(sys.argv) > 3 else '960x540').split('x')); t = float(sys.argv[4]) if len(sys.argv) > 4 else 1.; W = sys.argv[5].split(',') if len(sys.argv) > 5 else ['today', 'screen', 'walk:4', 'kept', 'both', 'all']
-    for n in names: report(n, W, spp, w, h, t)
+    for n in names: report(n, W, spp, w, h, t); time.time() - Ways.born > 60 and sys.exit(3 if n != names[-1] else 0)
