@@ -1851,22 +1851,6 @@ bool Preparer::shape(std::uint32_t i, const S::SampledMesh& s, std::uint32_t rea
   return true;
 }
 
-double NodePrep::ShapePrep::along(double seconds) const {  // tables.h, RowTable's rule
-  const double flicks = std::nearbyint(seconds * double(kFlicksPerSecond));
-  const double last = double(blocks.size() - 1);
-  if (!(flicks > 0)) return 0;
-  if (flicks / double(step) >= last) return last;
-  const std::int64_t f = std::int64_t(flicks);
-  return double(f / step) + double(f % step) / double(step);
-}
-Bounds NodePrep::ShapePrep::box(double along) const {
-  const std::size_t k = std::size_t(along);
-  Bounds out = boxes[k];
-  if (const double w = along - double(k); w > 0)
-    for (int a = 0; a < 3; ++a) out.min[a] = std::lerp(out.min[a], boxes[k + 1].min[a], w), out.max[a] = std::lerp(out.max[a], boxes[k + 1].max[a], w);
-  return out;
-}
-
 bool Preparer::tracks() {
   const auto* tracks = comp_->tracks();
   if (tracks == nullptr) return true;
@@ -3248,6 +3232,22 @@ std::shared_ptr<const SourcePrep::TimedCuts> SceneEvaluator::Impl::timed_cuts(co
   for (std::size_t j = 0; j < values.size(); ++j)
     if ((taken.empty() || taken[j]) && !(s->around[j].lo <= values[j] && values[j] <= s->around[j].hi)) return nullptr;
   return s;
+}
+
+double NodePrep::ShapePrep::along(double seconds) const {  // tables.h, RowTable's rule
+  const double flicks = std::nearbyint(seconds * double(kFlicksPerSecond));
+  const double last = double(blocks.size() - 1);
+  if (!(flicks > 0)) return 0;
+  if (flicks / double(step) >= last) return last;
+  const std::int64_t f = std::int64_t(flicks);
+  return double(f / step) + double(f % step) / double(step);
+}
+Bounds NodePrep::ShapePrep::box(double along) const {
+  const std::size_t k = std::size_t(along);
+  Bounds out = boxes[k];
+  if (const double w = along - double(k); w > 0)
+    for (int a = 0; a < 3; ++a) out.min[a] = std::lerp(out.min[a], boxes[k + 1].min[a], w), out.max[a] = std::lerp(out.max[a], boxes[k + 1].max[a], w);
+  return out;
 }
 
 void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i, std::int64_t t,

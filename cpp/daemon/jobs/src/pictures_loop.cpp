@@ -9,6 +9,7 @@
 #include "frame_keys.h"
 #include "loop_request.h"
 #include "mixed.h"
+#include "palladion/daemon/jobs/build.h"
 #include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/ir/keys.h"
 #include "palladion/media/loop_sinks.h"
@@ -25,7 +26,7 @@ using namespace std::chrono_literals;
 class LoopPictures final : public PicturePath {
  public:
   explicit LoopPictures(const PictureAsk& a)
-      : mixed_(a.mixed), blobs_(blobs_at(a.q.roots.blobs)), by_(a.q, a.job, a.settings, LoopRequest::For::Pictures, a.laps) {
+      : mixed_(a.mixed), blobs_(jobs::blobs_at(a.q.roots.blobs)), by_(a.q, a.job, a.settings, LoopRequest::For::Pictures, a.laps) {
     if (a.mixed.empty()) packages_.push_back({&a.package, {}, nullptr});
     for (const auto& p : a.packages) packages_.push_back({p.get(), {}, nullptr});
     for (std::size_t i = 0; i < std::min(packages_.size(), a.files.size()); ++i) packages_[i].name = scene_name(a.files[i]);
