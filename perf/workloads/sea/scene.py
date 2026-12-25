@@ -1,4 +1,4 @@
-"""A sea whose points are given anew for each frame, and beside it the same sea as a formula. python3 sea.py --out DIR --build; FORM=table|formula, W, H, N frames, LIT=1"""
+"""A sea whose points are given anew for each frame, and beside it the same sea as a formula. python3 sea.py --out DIR --build; FORM=table|formula, W, H, N frames, WAVES"""
 import math, os
 import numpy as np
 import palladion as P
@@ -6,7 +6,7 @@ from palladion import expr as X
 from palladion.core import Light
 E = os.environ.get
 W, H, N, FPS, FORM = int(E("W", "1500")), int(E("H", "1270")), int(E("N", "4")), int(E("FPS", "24")), E("FORM", "table")
-rng = np.random.default_rng(5); K = 24 if FORM == "table" else 6
+rng = np.random.default_rng(5); K = int(E("WAVES", "24" if FORM == "table" else "6"))
 length = 60 * (.8 ** (np.arange(K) * 23 / max(K - 1, 1))); way = rng.normal(0, .5, K); k = 2 * math.pi / length
 steep = .11 * np.ones(K) * (24 / K) ** .5; amp = steep / k; omega = np.sqrt(9.81 * k); phase = rng.uniform(0, 6.28, K); dx, dy = np.cos(way), np.sin(way)
 S = (160., 130.)

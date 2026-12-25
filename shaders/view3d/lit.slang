@@ -6,6 +6,7 @@
 import palladion.shader;
 #endif
 #include "lamps_of.slang"
+#include "moved_place.slang"
 
 struct Arriving : IArriving {
     LampShares shares;
@@ -28,12 +29,15 @@ Scattering scatteringOf(Lit* lit, Surface f, int2 p, out Look d, out bool leans,
     if (d.meta.w != 0u || hasImages(chunk.looks)) {  // what is linear over the triangle; the surface's point may lie past its edge
         const Placed place = placeOf(chunk);
         const Corners t = cornersOf(f.triangle, chunk, place);
+        const uint2 size = uint2(pictureSize());
+        float3 moved = 0.0;  // the shares of the place that the surface was moved to
+        const bool onto = lit->moved != nullptr && unpackMoved(lit->moved[f.index == kFirstSurface ? uint(p.y) * size.x + uint(p.x) : size.x * size.y + f.index], moved);
         if (d.meta.w != 0u) {
-            float3 w = max(t.shares(float2(p) + f.place, pictureSize()), 0.0);
+            float3 w = onto ? moved : max(t.shares(float2(p) + f.place, pictureSize()), 0.0);
             d.base.rgb = surfaceColour(d, dot(d.base.rgb, t.point(w / (w.x + w.y + w.z))) + d.params.y);
         }
         float3 leant;
-        if (hasImages(chunk.looks) && wearImages(d, place, SHADED->draws, t, float2(p) + f.place, pictureSize(), leant)) {
+        if (hasImages(chunk.looks) && wearImages(d, place, SHADED->draws, t, float2(p) + f.place, pictureSize(), leant, onto, moved)) {
             normal = normalize(leant);
             if (t.front == place.mirrored) normal = -normal;
         }
@@ -85,7 +89,7 @@ bool litWhole(Shaded* shaded, int2 p, float3 background, out float4 colour, out 
     Surface f;
     f.depth = asfloat(k.x), f.flat = fromOctahedral(k.y, 14), f.normal = fromOctahedral(s.x, 11);
     f.samples = f.seen = 15u, f.place = 0.5;
-    f.lit = (s.x >> 29 & 1u) != 0u, f.triangle = s.y, f.index = kFirstSurface;
+    f.lift = 0.0, f.lit = (s.x >> 29 & 1u) != 0u, f.triangle = s.y, f.index = kFirstSurface;
     colour = surfaceLight(lit, f, p);
     draw = drawOf(shaded, f.triangle) + 1u;
     return true;

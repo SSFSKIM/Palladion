@@ -111,6 +111,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
 std::shared_ptr<const graph::RegistrySnapshot> add_kernels(const graph::RegistrySnapshot& base,
                                                            std::shared_ptr<const exprnodes::Package> formulas) {
   graph::Registry r(base);
+  view3d::register_surfaces_kernels(r, *formulas);
   exprnodes::add_kernel_evaluator(r, std::move(formulas));
   return r.freeze();
 }
@@ -202,6 +203,7 @@ loop::EngineJob make_job(gpu::Device& device, const ir::Hash& build, std::string
   Parts with = parts;
   with.rays = device.facts().rays.enabled;
   job.registry = make_registry(device.deviceClass(), with);
+  if (parts.formulas) job.registry = add_kernels(*job.registry, parts.formulas);
   if (parts.shaders) job.registry = add_shaders(*job.registry, parts.shaders);
   job.preset = make_preset(preset, *job.registry, device, change);
   job.pipelines = warm_pipelines(*job.registry, *job.preset, device);

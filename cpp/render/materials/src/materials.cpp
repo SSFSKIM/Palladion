@@ -69,7 +69,7 @@ struct FindPush {
   U origin[2], end[2];
   Bytes rest;
   U room, pad = 0;
-  Bytes k, s, more;
+  Bytes moved, k, s, more;
 };
 static_assert(sizeof(FindPush) == view3d::shaders::push::find_materials::g::size && sizeof(FindPush) <= gpu::kPushBytes);
 // cpp/shaderc/src/wrapper.cpp's, for surface_material.v1.
@@ -248,6 +248,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
     if (use.slot == own(id_step::kAddresses)) use.slot = own(Addresses);
     find.uses.push_back(use);
   }
+  if (!n.inputs[0].empty()) find.uses.push_back({SlotRef::input(Seen, 0, view3d::SurfacesMoved), Read, cs});
   find.cut = CutAxis{"rows", 8, std::nullopt};
   // Provisional: engine.surfaces' own, which reads a triangle for each of the same surfaces.
   find.cost = Cost{Cost::Fs::fs(20'000'000), {}, {{"pixels", Cost::Fs::fs(400'000)}}};
@@ -395,6 +396,10 @@ void record(RecordContext& c, const Impl& im) {
     push.origin[1] = begin, push.end[0] = c.width, push.end[1] = end;
     push.k = e->handle(c.uses[1][0]), push.s = e->handle(c.uses[2][0]), push.more = e->handle(c.uses[3][0]), push.rest = e->address(c.uses[4][0]);
     push.room = l.rest_room;
+    if (!c.nodes.front()->inputs[0].empty()) {
+      const U moved = c.uses.back()[0];
+      if (c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + moved].slot].bytes > sizeof(U)) push.moved = e->address(moved);
+    }
     e->dispatch(c.pipelines[CsFind], &push, sizeof push, (c.width + 7) / 8, (end - begin + 7) / 8);
   } else {
     for (Bytes slab = c.chunk.begin; slab < c.chunk.end; ++slab) {

@@ -405,14 +405,32 @@ void walk_rows(const Lowered& L, Walker& w, Target& T) {
     T.store(add(to, T.ulit(k)), T.sel(absent, T.ulit(0x7FC00000u), T.un(Un::FloatBits, out[k])));
 }
 
-}  // namespace
-
-void walk_kernel(const Lowered& L, const EmitOptions& o, Target& T) {
-  using namespace abi;
+Walker walker(const Lowered& L, const EmitOptions& o, Target& T) {
   Walker w{L, o, T, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}};
   w.val.assign(L.scopes.size(), std::vector<Dual>(L.graph.nodes.size()));
   w.states.resize(L.scopes.size());
   w.index.resize(L.scopes.size());
+  return w;
+}
+
+}  // namespace
+
+Answer walk_place(const Lowered& L, const EmitOptions& o, Target& T, V u, V v) {
+  Walker w = walker(L, o, T);
+  w.u = u, w.v = v, w.leaf_base = T.ulit(0);
+  w.scope(0);
+  Answer out;
+  for (std::uint32_t k = 0; k < 3; ++k) {
+    const Dual one = w.operand(0, kNone, k, L.outputs[k]);
+    out.at[k] = one.v;
+    for (std::uint32_t t = 0; t < 2; ++t) out.slope[t][k] = t < L.params ? w.or_zero(one.t[t]) : w.zero();
+  }
+  return out;
+}
+
+void walk_kernel(const Lowered& L, const EmitOptions& o, Target& T) {
+  using namespace abi;
+  Walker w = walker(L, o, T);
   if (L.rows) return walk_rows(L, w, T);
   auto job = [&](std::uint32_t word) { return T.load(Buf::Job, T.ulit(word)); };
   auto jobf = [&](std::uint32_t word) { return T.un(Un::BitsFloat, job(word)); };

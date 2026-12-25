@@ -57,6 +57,7 @@ struct Lit {
   Round around;
   U material_room = 0, pad = 0;                 // records of the next
   Bytes material_rest = 0, material_first = 0;  // an address, a handle
+  Bytes moved = 0;                              // an address, or null
 };
 static_assert(sizeof(Lit) == kLitWords * sizeof(Bytes));
 struct FrontLit {  // Front there, by a draw's class (surfaces.h, kFrontSurfaces)
@@ -85,6 +86,7 @@ void read(PassTemplate& pass, const NodeShape& node, U port, std::span<const U> 
 
 void uses(PassTemplate& pass, const NodeShape& node) {
   read(pass, node, Seen, kSeen, gpu::kStageCompute);
+  if (constexpr U moved[] = {SurfacesMoved}; !node.inputs[Formulas].empty()) read(pass, node, Seen, moved, gpu::kStageCompute);
   read(pass, node, Shares, kShare, gpu::kStageCompute);
   read(pass, node, AllRound, kRound, gpu::kStageCompute);
   read(pass, node, Materials, kMade, gpu::kStageCompute);
@@ -183,6 +185,8 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
     return out;
   };
   if (std::ranges::contains(c.tmpl.uses, SlotRef::input(Seen, 0, SurfacesRest), &UseTemplate::slot)) lit.surfaces = surfaces(Seen, 0);  // engine.shutter.glass reads their raster alone
+  if (const auto it = std::ranges::find(c.tmpl.uses, SlotRef::input(Seen, 0, SurfacesMoved), &UseTemplate::slot); it != c.tmpl.uses.end())
+    if (const U moved = c.uses[std::size_t(it - c.tmpl.uses.begin())].at(0); bytes_of(moved) > sizeof(U)) lit.moved = e.address(moved);
   lit.shares = shares(Shares, 0, U(in.at(Shares).size()));
   if (!in.at(AllRound).empty()) lit.around = round(AllRound, 0);
   // A kind that has these ports and others of its own (engine.shutter's glass) has something else there.

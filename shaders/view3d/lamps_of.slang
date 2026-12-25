@@ -30,6 +30,7 @@ struct Lit {
     uint materialRoom, pad0;  // records of the next
     uint4* materialRest;    // the records of the surfaces that wear a package's material, by Surface::index and by the pixel
     DescriptorHandle<Texture2D<uint4>> materialFirst;
+    uint* moved;            // moved_place.slang's words of the surfaces; null where nothing that shows reads them
 };
 #ifdef VIEW_ALL_ROUND
 Round allArrives(float up) {

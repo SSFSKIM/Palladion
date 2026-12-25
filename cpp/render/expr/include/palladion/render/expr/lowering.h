@@ -145,6 +145,11 @@ std::optional<Lowered> lower(const eval::Graph& graph, std::span<const std::uint
                              std::string& error);
 
 
+/// Whether the slopes that its derivatives give are those of the shape that is meant. Not where it reads samples along the
+/// surface (Sampled, at a place that u or v changes): between two of them it is a straight line, and so every facet of such a
+/// surface would show. One that reads them at a time alone is as any other.
+bool slopes_are_meant(const Lowered& lowered);
+
 /// Lowers a column that is worked out for every row (eval/tables.h RowPlan): 1 to 4 outputs, Param 0 the row, and Column
 /// leaves by the index of a value used (rows.h Use). A Sampled leaf is refused.
 std::optional<Lowered> lower_rows(const eval::Graph& graph, std::span<const std::uint32_t> outputs, std::string& error);

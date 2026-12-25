@@ -127,11 +127,13 @@ PER_PIXEL float linesCover(float at, float2 by, float width) {
 }
 
 // `d` gets what its images say at `p`, in pixels of a picture of `size`; params.z the share of the light from all
-// sides that does not arrive. True where an image leans the surface: `normal` is then its normal in the scene.
-PER_PIXEL bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t, float2 p, float2 size, out float3 normal) {
+// sides that does not arrive. True where an image leans the surface: `normal` is then its normal in the scene. `onto`: the
+// surface is seen where its corners have the shares `moved`, and not where the triangle is (moved_place.slang).
+PER_PIXEL bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t, float2 p, float2 size, out float3 normal, bool onto = false, float3 moved = 0.0) {
     float3 wx, wy, w = sharesAt(t, p, size, wx, wy);
+    if (onto) w = moved;
     const float3 past = w;
-    w = max(w, 0.0);  // a pixel's centre may lie outside of what it sees
+    if (!onto) w = max(w, 0.0);  // a pixel's centre may lie outside of what it sees
     w /= max(w.x + w.y + w.z, 1e-30);
     normal = 0.0;
 

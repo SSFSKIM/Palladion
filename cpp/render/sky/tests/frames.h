@@ -42,13 +42,14 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
   FramesMade out;
   const std::uint32_t many = ask.group.starts_with("exact.") ? std::uint32_t(std::stoul(ask.group.substr(6))) : 0;
   source::Parts parts;
-  parts.lit = true, parts.two_views = ask.film, parts.rows = workers->brought.rows, parts.shaders = workers->brought.shaders;
+  parts.lit = true, parts.two_views = ask.film, parts.rows = workers->brought.rows, parts.shaders = workers->brought.shaders, parts.formulas = workers->brought.formulas;
+  const char* const named = std::getenv("PLD_PRESET");
   if (many)
     parts.outputs = [&](graph::Registry& r) {
       loop::register_output_kinds(r), loop::register_fused_outputs(r), view3d::register_raster_outputs(r);
       register_exact(r, many);
     };
-  loop::EngineJob job = source::make_job(device, ir::blake3(std::span<const std::uint8_t>()), "preview", [&](schema::PresetT& preset) {
+  loop::EngineJob job = source::make_job(device, ir::blake3(std::span<const std::uint8_t>()), named ? named : "preview", [&](schema::PresetT& preset) {
     auto& s = *preset.settings;
     s.output_width = ask.width, s.output_height = ask.height, s.shutter_steps = ask.steps, s.shutter_angle = ask.film ? ask.angle : s.shutter_angle;
     for (auto& line : preset.class_preferences)

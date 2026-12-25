@@ -10,7 +10,7 @@ target_include_directories(pld_exprnodes_layout INTERFACE "${CMAKE_CURRENT_SOURC
                                                          "${CMAKE_SOURCE_DIR}/cpp/render/expr/include")
 
 pld_library(pld_exprnodes
-  SOURCES src/kind.cpp src/cost.cpp src/package.cpp src/frame_data.cpp src/kernels.cpp src/emit_spirv.cpp src/node.cpp
+  SOURCES src/kind.cpp src/cost.cpp src/package.cpp src/frame_data.cpp src/kernels.cpp src/emit_spirv.cpp src/place.cpp src/node.cpp
   DEPS pld_exprnodes_shaders
   PUBLIC_DEPS pld_exprnodes_layout pld_render_expr_core pld_graph pld_gpu pld_scene pld_render_context)
 

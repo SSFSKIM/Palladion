@@ -10,6 +10,7 @@ import palladion.gpu.bump;
 #define SHADED g.shaded
 #include "shade.slang"
 #include "surfaces.slang"
+#include "moved_place.slang"
 
 // A material's runs lie in slabs of 1 << shift, each drawn by dispatches of its own, 64 groups to a row.
 struct Code {
@@ -31,6 +32,7 @@ struct Find {
     uint2 origin, end;  // px: a multiple of eight, and where the picture or the chunk ends
     uint4* rest;        // the view's Surfaces
     uint room, pad;     // records that there will be for `rest`'s
+    uint* moved;        // moved_place.slang's words, or null
     DescriptorHandle<Texture2D<uint2>> k;
     DescriptorHandle<Texture2D<uint2>> s;
     DescriptorHandle<Texture2D<uint>> more;
@@ -52,6 +54,8 @@ MaterialPoint pointOf(Surface s, int2 p, uint reads, uint look) {
     const Corners t = cornersOf(s.triangle, chunk, place);
     float3 wx, wy, w = max(sharesAt(t, float2(p) + s.place, pictureSize(), wx, wy), 0.0);  // the surface's point may lie past its edge
     w /= max(w.x + w.y + w.z, 1e-30);
+    const uint2 size2 = uint2(pictureSize());
+    const bool onto = g.moved != nullptr && unpackMoved(g.moved[s.index == kFirstSurface ? uint(p.y) * size2.x + uint(p.x) : size2.x * size2.y + s.index], w);
     MaterialPoint at = {};
     at.position = surfacePoint(g.camera, p, s);
     at.own = t.point(w);
@@ -60,7 +64,7 @@ MaterialPoint pointOf(Surface s, int2 p, uint reads, uint look) {
     at.flatNormal = s.flat;
     const float3 n = place.normal(t.normal(w)) * side;
     const float size = max(length(n), 1e-30);
-    at.normal = n / size;
+    at.normal = onto ? s.normal : n / size;
     const float3 nx = place.normal(t.normal(wx)) * side / size, ny = place.normal(t.normal(wy)) * side / size;
     at.normalX = nx - at.normal * dot(at.normal, nx), at.normalY = ny - at.normal * dot(at.normal, ny);
     if ((reads & (kReadsUv | kReadsUv2)) == 0u) return at;

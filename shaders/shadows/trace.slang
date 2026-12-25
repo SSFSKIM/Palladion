@@ -64,8 +64,8 @@ struct ShadowFrame {
 };
 
 // Of a coordinate, or a pixel's side: a ray begins as far off its surface as the greater of the two, or it would meet the
-// triangle it leaves. The first is eight of a float's last bits; a tenth of a pixel is less than shows.
-static const float kBits = 8.0 / 8388608.0, kAside = .1;
+// triangle it leaves. The first is eight of a float's last bits; the second is Surface::lift.
+static const float kBits = 8.0 / 8388608.0;
 static const uint kCopied = 1u << 30;
 #ifdef MOVES
 uint* copies();
@@ -115,7 +115,7 @@ Spot spotOf(ShadowFrame* f, uint2 p, Surface s) {
     o.flat = s.flat, o.normal = answering(s);
     sides(c, way, s.depth, s.flat, o.across, o.down);
     const float3 large = max(abs(o.at), abs(c.origin));
-    o.off = max(kBits * max(max(large.x, large.y), max(large.z, s.depth)), kAside * sqrt(min(dot(o.across, o.across), dot(o.down, o.down))));
+    o.off = max(kBits * max(max(large.x, large.y), max(large.z, s.depth)), s.lift * sqrt(min(dot(o.across, o.across), dot(o.down, o.down))));
     o.lift = lifted(way, s.flat, o.off), o.within = within(s);
 #ifdef MOVES
     uint4* moves = (uint4*)(uint64_t(f) + uint64_t(f->moves));
