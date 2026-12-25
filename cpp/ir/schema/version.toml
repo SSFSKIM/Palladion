@@ -60,5 +60,6 @@
 # 63: a picture as the sky: Light.picture, unseen and caps, and pictures of linear light in 16-bit floats (ImageData.halves).
 # 64: a mesh whose points are given at moments of time: SampledMesh with its ShapeSamples, ShapeBetween, ShapeMesh, ColorBy.of,
 #     and a Surface's SampleTime.
-version = 64
+# 65: a figure that a rig bends: Rig, SkinnedMesh, ReadChannel.RigNumber, RigProgram and SkinData with their stages.
+version = 65
 fingerprint = "0"

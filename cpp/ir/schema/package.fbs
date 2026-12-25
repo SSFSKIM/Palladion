@@ -177,6 +177,10 @@ enum ReadChannel : ubyte {
   /// is while the camera moves. A WorldChoice that names no entry counts as 0 here. NaN only for a part that has no
   /// size.
   PlaceIn = 5,
+  /// Number `component` of a Rig's program (RigProgram.outputs): a bone's place, turn and size in the figure's own space,
+  /// for a node that a hand holds or that stands at the eyes. It waits for the inputs of the rig that reach that number, and
+  /// for no other: who looks at the letter in her hand makes no circle. No frame.
+  RigNumber = 6,
 }
 
 /// An entry of Composition.reads, which a Read leaf names by its index.
@@ -1100,7 +1104,30 @@ table SampledMesh {
   values:[string] (id: 4);      // the names of the numbers that every block has at each point, 4 at most, unique
 }
 
-union SurfaceSource { ParametricSurface, MeshResource, SampledMesh }
+/// A figure's rig: what moves its bones and its skins, as steps over numbers. A definition, as a Table is: it draws nothing.
+/// Its place in the tree is where the figure stands: a surface that it bends (SkinnedMesh), and a node that takes a bone's
+/// place from it (ReadChannel.RigNumber), have the same parent.
+///
+/// The inputs are the only way in. No step reads the time, a node, a column or a field, and a program with one that does is
+/// refused: so what a bone waits for, what a frame's hash holds and what many figures share follow from the inputs alone.
+/// Below a Copies, `values` may read the copy's row, a phase or a height of its own; until the engine works that out it is
+/// refused by name.
+table Rig {
+  program:ResourceRef (id: 0);  // a RigProgram
+  inputs:[uint] (id: 1);        // which of the program's inputs are told, ascending; every other is at rest
+  values:ExprRef (id: 2);       // an output for each of them
+}
+
+/// A mesh that a rig bends. Its points are in the surface's own space, as the rig gives them: beside the rig it stands where the
+/// figure stands, and anywhere else it is the same pose at another place, a statue of it.
+table SkinnedMesh {
+  mesh:ResourceRef (id: 0);     // a ShapeMesh, of the points that the skin's stages leave
+  skin:ResourceRef (id: 1);     // a SkinData
+  rig:uint = 4294967295 (id: 2);  // the Rig
+  part:uint (id: 3);            // RigProgram.parts': which of them bends it
+}
+
+union SurfaceSource { ParametricSurface, MeshResource, SampledMesh, SkinnedMesh }
 
 /// A colour of a palette at a place from 0 to 1: sRGB-encoded, opaque (the surface's Opacity is its alpha).
 struct PaletteStop { place:double; color:Vec3; }
@@ -1402,6 +1429,7 @@ union NodeKind {
   Shader, ShaderValue, Table, FieldPaint, FieldSet, Form, FormLamp, FormPaint, FormLight, RestMesh,
   Edge, EdgePlace, Copies, SampledField,
   Density,
+  Rig,
 }
 
 /// How 2D content sits in the frame. Inherit takes the parent's; a root that
