@@ -1,0 +1,28 @@
+// What all kernels of the study share: one record of addresses and numbers, written by sim.py (Scene there; keep the two in step).
+struct State { float3 u; float3 v; };                      // from the place X of the period's start; speed
+struct Tile { uint own0, own, rim0, rim, tri0, tris, hin0, hins, off0, gat0, otri0, otris, oedge0, oedges, body, pad; };
+struct Fold { float4 c; };                                 // a hinge's four weights times the root of its stiffness
+struct Face { float4 inv; float area; };                   // of the pattern: rows of its inverse; m2
+struct Box { float3 lo0, hi0, lo1, hi1; float3 axis; float cone; };
+struct Contact { uint a, b, c, d; };                       // bit 31 of a: edges; of b: the side, of c: that a side is known
+struct Scene {
+    float3* X; State* S0; State* S1; int* F;               // F: contact's push and how many gave it, four whole numbers a point, so that no order shows
+    float* w; float* m; float3* push;                      // 1 / mass; what a period keeps: gravity, air, a pull
+    Tile* tiles; uint* rim; uint* tri; uint* hin; uint16_t* off; uint16_t* gat; uint* otri; uint16_t* oedge; uint* near;
+    Face* face; Fold* fold; uint* faces;                   // faces: cloth's, three points each, for the air
+    uint* fgat; uint* foff;                                // of each cloth point its faces
+    Box* boxes; uint2* pairs; Contact* hits; uint* count;  // count: 0 pairs, 4.. the hits' dispatch, 8.. pairs' dispatch
+    float3* bodyP; float3* bodyV; float3* bodyP1; float3* bodyV1;    // the bodies at both ends of a step
+    uint* many;                                            // how many pairs pushed a point in the last small step
+    uint points, cloth, tileN, clothTiles, faceN, edgeN, bodies, maxPairs, maxHits, base;
+    float kWarp, kWeft, kShear, squeeze, damp, foldDamp;   // N/m; how much less it resists being pressed; seconds
+    float dt; uint subs;                                   // steps a period
+    float gap, slack, mu, hard, soak;                      // contact: metres kept, looked ahead, friction, stiffness and damping as shares
+    float3 gravity; float airN, airT;                      // air: rho / 2 times the plate's numbers
+    float3 wind; float gust, gustSize; float quantum;
+};
+struct Push { Scene* g; uint flip; uint sub; float t; float4 a, b, c; uint4 i; };
+[[vk::push_constant]] ConstantBuffer<Push> P;
+#define G (*P.g)
+State* now() { return P.flip != 0 ? G.S1 : G.S0; }
+State* next() { return P.flip != 0 ? G.S0 : G.S1; }

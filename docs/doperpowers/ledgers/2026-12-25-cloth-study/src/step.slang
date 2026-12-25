@@ -1,0 +1,54 @@
+// One small step of the cloth, a tile of 64 points at a time: a group reads its points and their rim, works out faces and
+// hinges in its own memory, gathers and moves its own points. Nothing is added up across groups, so no order shows.
+#include "scene.slang"
+#ifndef MOST_POINTS
+#define MOST_POINTS 224
+#define MOST_FACES 224
+#define MOST_HINGES 400
+#endif
+groupshared float3 gx[MOST_POINTS];
+groupshared float3 gv[MOST_POINTS];
+groupshared float3 gf[2 * MOST_FACES];
+groupshared float3 gh[MOST_HINGES];
+
+[shader("compute")] [numthreads(64, 1, 1)]
+void move(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {
+    const Tile t = G.tiles[gid.x]; let S = now(); const float3 o = G.X[t.own0];
+    for (uint i = l; i < t.own + t.rim; i += 64) {
+        const uint v = i < t.own ? t.own0 + i : G.rim[t.rim0 + i - t.own];
+        const State s = S[v]; gx[i] = (G.X[v] - o) + s.u; gv[i] = s.v;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    for (uint i = l; i < t.tris; i += 64) {
+        const uint q = G.tri[t.tri0 + i]; const uint a = q & 255, b = q >> 8 & 255, c = q >> 16 & 255; const Face f = G.face[t.tri0 + i];
+        const float3 x1 = gx[b] - gx[a], x2 = gx[c] - gx[a], v1 = gv[b] - gv[a], v2 = gv[c] - gv[a];
+        const float3 Fu = x1 * f.inv.x + x2 * f.inv.z, Fv = x1 * f.inv.y + x2 * f.inv.w, Gu = v1 * f.inv.x + v2 * f.inv.z, Gv = v1 * f.inv.y + v2 * f.inv.w;
+        const float lu = max(length(Fu), 1e-9), lv = max(length(Fv), 1e-9); const float3 nu = Fu / lu, nv = Fv / lv;
+        const float eu = lu - 1, ev = lv - 1, sh = dot(nu, nv);
+        const float ku = eu < 0 ? G.kWarp * G.squeeze : G.kWarp, kv = ev < 0 ? G.kWeft * G.squeeze : G.kWeft;
+        const float3 pu = nu * (ku * eu + G.kWarp * G.damp * dot(nu, Gu)), pv = nv * (kv * ev + G.kWeft * G.damp * dot(nv, Gv));
+        const float ss = G.kShear * (sh + G.damp * (dot(Gu, nv) + dot(Gv, nu)));
+        const float3 Pu = pu + ss * (nv - sh * nu), Pv = pv + ss * (nu - sh * nv);
+        gf[2 * i] = -f.area * (Pu * f.inv.x + Pv * f.inv.y); gf[2 * i + 1] = -f.area * (Pu * f.inv.z + Pv * f.inv.w);
+    }
+    for (uint i = l; i < t.hins; i += 64) {
+        const uint q = G.hin[t.hin0 + i]; const float4 c = G.fold[t.hin0 + i].c; const uint4 k = uint4(q, q >> 8, q >> 16, q >> 24) & 255; const float b = G.foldDamp;
+        // the four weights sum to 0, so three differences do
+        gh[i] = (gx[k.x] - gx[k.w] + b * (gv[k.x] - gv[k.w])) * c.x + (gx[k.y] - gx[k.w] + b * (gv[k.y] - gv[k.w])) * c.y + (gx[k.z] - gx[k.w] + b * (gv[k.z] - gv[k.w])) * c.z;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (l >= t.own) return;
+    const uint v = t.own0 + l; State s = S[v]; const float w = G.w[v];
+    if (w > 0) {
+        float3 f = 0; const uint e = G.off[t.off0 + l + 1];
+        for (uint j = G.off[t.off0 + l]; j < e; j++) {
+            const uint q = G.gat[t.gat0 + j], i = q & 1023, k = q >> 10 & 3;
+            if ((q & 4096) != 0) f -= G.fold[t.hin0 + i].c[k] * gh[i];
+            else f += k == 0 ? -(gf[2 * i] + gf[2 * i + 1]) : gf[2 * i + k - 1];
+        }
+        const float3 c = float3(G.F[4 * v], G.F[4 * v + 1], G.F[4 * v + 2]) * G.quantum;
+        s.v += G.dt * (w * (f + c) + G.push[v]);
+    }
+    G.many[v] = G.F[4 * v + 3]; for (uint k = 0; k < 4; k++) G.F[4 * v + k] = 0;
+    s.u += G.dt * s.v; next()[v] = s;
+}

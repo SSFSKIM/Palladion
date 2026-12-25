@@ -1,0 +1,101 @@
+"""One cloth, some bodies, small steps: the study's first method, and the frame that the others share."""
+import os, sys, time
+import numpy as np, scipy.sparse as sp
+from card import Card, push
+import mesh
+from mesh import Tiles, x2
+#          kg/m2, N/m warp weft shear, N m warp weft (the laboratories' B), what is lost
+FABRIC = dict(silk=(.055, 1200, 1200, 30, 3e-6, 3e-6), chiffon=(.035, 800, 800, 15, 1.2e-6, 1.2e-6), nylon=(.065, 2500, 2500, 120, 5e-6, 5e-6), cotton=(.12, 1500, 1200, 60, 8e-6, 6e-6), linen=(.17, 2000, 1800, 90, 2.2e-5, 1.8e-5), wool=(.25, 1200, 1000, 60, 1.6e-5, 1.2e-5), denim=(.4, 3000, 2500, 250, 9e-5, 6e-5), canvas=(.42, 4000, 3500, 400, 2.5e-4, 2e-4), leather=(.7, 5000, 5000, 1500, 6e-4, 6e-4))
+G9 = 9.81
+
+
+def lengths(F, Q, E):
+    """Each edge's length in the pattern, from one of its faces."""
+    e = np.sort(np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]), 1); l = np.concatenate([np.linalg.norm(Q[:, i] - Q[:, j], axis=1) for i, j in ((0, 1), (1, 2), (2, 0))]); n = F.max() + 1; k = e[:, 0] * n + e[:, 1]; o = np.argsort(k, kind='stable'); return l[o[np.searchsorted(k[o], E[:, 0] * n + E[:, 1])]]
+def folds(F, Q, H, Dw, Df):
+    """The weights of each hinge, so that the energy is 1/2 |c . x|^2: a bend of curvature k costs 1/2 D k^2 a square metre (checked on cylinders in test.py). By lengths and angles inside each face, so a seam does no harm."""
+    n = F.max() + 1; keys = np.concatenate([F[:, i] * n + F[:, j] for i, j in ((0, 1), (1, 2), (2, 0))]); o = np.argsort(keys, kind='stable'); m = len(F); at = lambda a, b: o[np.minimum(np.searchsorted(keys[o], a * n + b), 3 * m - 1)]; ok = lambda i, a, b: keys[i] == a * n + b
+    i1, i2 = at(H[:, 0], H[:, 1]), at(H[:, 1], H[:, 0]); j1, j2 = at(H[:, 0], H[:, 1]), at(H[:, 1], H[:, 0]); C = np.zeros((len(H), 4)); A = np.zeros(len(H)); D = np.zeros(len(H)); cot = lambda o_, p, q: ((p - o_) * (q - o_)).sum(1) / np.abs(x2(p - o_, q - o_)); c = {}
+    for i, a, b in ((i1, H[:, 0], H[:, 1]), (i2, H[:, 1], H[:, 0])):
+        if not ok(i, a, b).all(): raise SystemExit('faces that do not all turn one way')
+        f, k = i % m, i // m; pa, pb, pc = Q[f, k], Q[f, (k + 1) % 3], Q[f, (k + 2) % 3]; third = F[f, (k + 2) % 3]; A += np.abs(x2(pb - pa, pc - pa)) / 2; ca, cb = cot(pa, pb, pc), cot(pb, pa, pc); s = third == H[:, 2]; e = (pb - pa) / np.linalg.norm(pb - pa, axis=1, keepdims=True); D += (Dw * e[:, 1]**2 + Df * e[:, 0]**2) / 2; fa = a is H[:, 0]
+        first = (a == H[:, 0]); ka, kb = np.where(first, ca, cb), np.where(first, cb, ca); r = np.arange(len(H)); C[:, 0] += kb; C[:, 1] += ka; C[r, np.where(s, 2, 3)] -= ka + kb
+    # how much a hinge shows of a bend hangs on the mesh, so it is asked: a sheet bent evenly along warp, then along weft
+    q = np.zeros((n, 2)); q[F.ravel()] = Q.reshape(-1, 2); flat = np.abs(q[H][:, :, None] - q[H][:, None]).max((1, 2, 3)) < 6 * np.sqrt(A); e = C[flat]; h = H[flat]
+    ed = q[h[:, 1]] - q[h[:, 0]]; ed /= np.linalg.norm(ed, axis=1, keepdims=True); sh = np.stack([ed[:, 1]**2, ed[:, 0]**2], 1); K = np.array([[((e * (q[h][:, :, ax]**2 / 2)).sum(1)**2 / A[flat] * sh[:, k]).sum() for k in (0, 1)] for ax in (0, 1)]); area = np.abs(x2(Q[:, 1] - Q[:, 0], Q[:, 2] - Q[:, 0])).sum() / 2 * flat.mean()
+    d0, d1 = np.maximum(np.linalg.solve(K, np.array([Dw, Df]) * area), .15 * min(Dw, Df)); ends = np.concatenate([Q[:, j] - Q[:, i] for i, j in ((0, 1), (1, 2), (2, 0))])[i1]; ends /= np.linalg.norm(ends, axis=1, keepdims=True)
+    return C * np.sqrt((d0 * ends[:, 1]**2 + d1 * ends[:, 0]**2) / A)[:, None]
+def fastest(Q, F, H, C, M, fab, squeeze):
+    """The fastest wobble of the flat sheet, radians a second."""
+    n = len(M); a, b, c = Q[:, 0], Q[:, 1], Q[:, 2]; Dm = np.stack([b - a, c - a], 2); I = np.linalg.inv(Dm); A = np.abs(np.linalg.det(Dm)) / 2; g = np.stack([-(I[:, 0] + I[:, 1]), I[:, 0], I[:, 1]], 1); w = 1 / np.sqrt(M); rows = []
+    r = lambda idx, val, col: sp.csr_matrix((val.ravel(), (np.repeat(np.arange(len(idx)), idx.shape[1]), col.ravel())), shape=(len(idx), 2 * n))
+    B = [r(F, g[:, :, 0] * np.sqrt(fab[1] * A)[:, None], F * 2), r(F, g[:, :, 1] * np.sqrt(fab[2] * A)[:, None], F * 2 + 1), sp.csr_matrix((np.concatenate([(g[:, :, 1] * np.sqrt(fab[3] * A)[:, None]).ravel(), (g[:, :, 0] * np.sqrt(fab[3] * A)[:, None]).ravel()]), (np.tile(np.repeat(np.arange(len(F)), 3), 2), np.concatenate([(F * 2).ravel(), (F * 2 + 1).ravel()]))), shape=(len(F), 2 * n))]
+    B = sp.vstack(B) @ sp.diags(np.repeat(w, 2)); x = np.random.default_rng(0).normal(size=2 * n)
+    for _ in range(60): x = B.T @ (B @ x); l = np.linalg.norm(x); x /= l
+    Q = sp.csr_matrix((C.ravel(), (np.repeat(np.arange(len(H)), 4), H.ravel())), shape=(len(H), n)) @ sp.diags(w); y = np.random.default_rng(0).normal(size=n)
+    for _ in range(60): y = Q.T @ (Q @ y); m = np.linalg.norm(y); y /= m
+    return l**.5, m**.5
+
+
+class Run:
+    """pattern: points (metres, warp along x) and faces; start: their places; fabric; held: numbers of points that stay, or (points, body points) that go along; bodies: list of (points at rest, faces, pose(t) or None)."""
+    def __init__(s, pattern, F, start, fabric='cotton', held=None, bodies=(), wind=(0, 0, 0), gust=0., gust_size=1.5, fps=60, gap=None, mu=.35, squeeze=1., contact=True, safety=.55, card=None, pull=None, loss=.001, t0=0., verbose=True, period=1e-3, corners=None, pattern_of=None):
+        s.fps, s.fab, s.t, s.pull = fps, FABRIC[fabric] if isinstance(fabric, str) else fabric, t0, pull; fab = s.fab; s.seam = corners is not None; pattern = np.asarray(pattern if pattern_of is None else pattern[pattern_of], float); o = mesh.order(pattern); inv = np.empty(len(o), int); inv[o] = np.arange(len(o)); s.numbers = o; P = pattern[o]; Q = P[inv[F]] if corners is None else corners[0][corners[1]]; F = inv[F]; s.P, s.F, s.n = P, F, len(P); X = np.asarray(start, float)[o]
+        s.c = c = card or Card(); H = mesh.edges(F)[1]; T = Tiles(s.n, F, H); s.T = T; H = T.H; s.rest = lengths(F, Q, T.E); s.h = float(np.median(s.rest)); gap = gap or min(.0025, .33 * s.h); s.gap = gap
+        A = np.abs(x2(Q[:, 1] - Q[:, 0], Q[:, 2] - Q[:, 0])) / 2; M = np.zeros(s.n); [np.add.at(M, F[:, k], fab[0] * A / 3) for k in range(3)]; s.M = M; C = folds(F, Q, H, fab[4], fab[5]); w1, w2 = fastest(Q, F, H, C, M, fab, squeeze); s.omega = (w1, w2)
+        held_c, held_b = (held if isinstance(held, tuple) else (held, None)) if held is not None else (np.zeros(0, int), None); held_c = inv[np.asarray(held_c, int)]; w = 1 / M; w[held_c] = 0
+        dt = safety * 2 / w1; step = 1 / fps; per = max(1, int(np.ceil(step / period))); subs = int(np.ceil(step / per / dt)); s.per, s.subs, s.dt = per, subs, step / per / subs; s.contact = contact
+        s.bodies = list(bodies); bn = [len(b[0]) for b in s.bodies]; s.bn = sum(bn); BF = [b[1] + s.n64(s.n) for b in s.bodies]
+        # bodies' points stand behind the cloth's, from the next whole tile on
+        base = s.n64(s.n); s.base = base; tiles = [T]; at = base; s.bodyOrder = []; bp = []
+        for b in s.bodies: q = mesh.order(b[0]); i = np.empty(len(q), int); i[q] = np.arange(len(q)); s.bodyOrder.append((q, at - base)); tiles.append(Tiles(len(q), i[b[1]], base=at, elastic=False) if len(b[1]) else None); bp.append((q, b[2])); at = s.n64(at + len(q))
+        s.bp = bp; N = max(at, base + 1); tiles = [t for t in tiles if t is not None]; s.N = N; s.bodyN = N - base
+        cat = lambda k: np.concatenate([getattr(t, k) for t in tiles]); rec = []; no = np.zeros(6, int)
+        for t in tiles: r = t.rec.astype(np.int64); r[:, 2] += no[0]; r[:, 4] += no[1]; r[:, 6] += no[2]; r[:, 10] += no[3]; r[:, 12] += no[4]; rec.append(r); no[:5] += [len(t.rim), len(t.tri), len(t.hin), len(t.otri), len(t.oedge)]
+        rec = np.concatenate(rec).astype(np.uint32); s.tileN = len(rec); q_ = Q[T.triid]; Dm = np.stack([q_[:, 1] - q_[:, 0], q_[:, 2] - q_[:, 0]], 2); I = np.linalg.inv(Dm); face = np.concatenate([I[:, 0], I[:, 1]], 1); face = np.concatenate([face[:, [0, 1, 2, 3]], np.abs(np.linalg.det(Dm))[:, None] / 2], 1).astype(np.float32); s.face_ = face
+        k = np.argsort(F.T.ravel(), kind='stable'); fgat = np.tile(np.arange(len(F)), 3)[k]; foff = np.searchsorted(F.T.ravel()[k], np.arange(s.n + 1)); x0 = np.zeros((N, 3), np.float32); x0[:s.n] = X; W = np.zeros(N, np.float32); W[:s.n] = w; B = c.buffer; z = lambda n, d='f4', w=(): B(None, n, d, w)
+        s.b = b = dict(X=B(x0), S0=z(N, 'f4', (6,)), S1=z(N, 'f4', (6,)), F=z(N, 'i4', (4,)), w=B(W), m=B(np.concatenate([M, np.zeros(N - s.n)]).astype(np.float32)), push=z(N, 'f4', (3,)), tiles=B(rec), rim=B(cat('rim')), tri=B(cat('tri')), hin=B(T.hin), off=B(T.off), gat=B(T.gat), otri=B(cat('otri')), oedge=B(cat('oedge')), near=B(cat('near')), face=B(face), fold=B(C[T.hinid].astype(np.float32)), faces=B(F.astype(np.uint32)), fgat=B(fgat.astype(np.uint32)), foff=B(foff.astype(np.uint32)), boxes=z(s.tileN, 'f4', (16,)))
+        s.maxPairs, s.maxHits = max(4096, s.tileN * 24), max(65536, s.n * 8); b.update(pairs=z(s.maxPairs, 'u4', (2,)), hits=z(s.maxHits, 'u4', (4,)), count=z(16, 'u4'), bodyP=z(s.bodyN, 'f4', (3,)), bodyV=z(s.bodyN, 'f4', (3,)), bodyP1=z(s.bodyN, 'f4', (3,)), bodyV1=z(s.bodyN, 'f4', (3,)), many=z(N, 'u4'))
+        s.quantum = float(np.median(M)) * gap / s.dt**2 * 2e-8          # contact's smallest push: 2e-7 of the gap deep
+        s.num = dict(points=N, cloth=s.n, tileN=s.tileN, clothTiles=len(T.rec), faceN=len(F), edgeN=len(T.E), bodies=s.bodyN if s.bodies else 0, maxPairs=s.maxPairs, maxHits=s.maxHits, base=s.base, kWarp=fab[1], kWeft=fab[2], kShear=fab[3], squeeze=squeeze, damp=.12 * s.dt, foldDamp=loss, dt=s.dt, subs=subs, gap=gap, slack=gap, mu=mu, hard=.12, soak=.15, gx=0., gy=0., gz=-G9, airN=.5 * 1.2 * 1.6, airT=.5 * 1.2 * .05, wx=wind[0], wy=wind[1], wz=wind[2], gust=gust, gustSize=gust_size, quantum=s.quantum); s.scene = B(None, 512, 'u1'); s.write()
+        d = dict(MOST_POINTS=int(T.most[0]), MOST_FACES=int(T.most[1]), MOST_HINGES=int(T.most[2])); s.k = {n: c.kernel(f, n, **(d if f == 'step' else {})) for f, n in (('step', 'move'), ('slow', 'rebase'), ('slow', 'bodies'), ('slow', 'pins'), ('slow', 'feel'), ('touch', 'boxes'), ('touch', 'pairs'), ('touch', 'args'), ('touch', 'find'), ('touch', 'touch'))}
+        s.pinbuf = None
+        if held_b is not None:
+            q, a = s.bodyOrder[0]; i = np.empty(len(q), int); i[q] = np.arange(len(q)); held_b = i[np.asarray(held_b)] + a      # of the first body
+            s.pinbuf = B(np.stack([held_c, np.asarray(held_b)], 1).astype(np.uint32))
+        s.flip = 0; s.v0 = np.zeros((s.n, 3), np.float32); s.pose(s.t); s.setbodies(s.t); s.lastcount = None
+        if verbose: print(f'{c.name}: {s.n} points {s.h * 1e3:.1f} mm apart, {s.bn} of bodies; wobble {w1:.0f} and {w2:.0f} rad/s; {per} x {subs} steps of {s.dt * 1e6:.1f} us a frame of 1/{fps}; tiles read {T.most}', flush=True)
+    @staticmethod
+    def n64(n): return (n + 63) // 64 * 64
+    def write(s):
+        order = 'X S0 S1 F w m push tiles rim tri hin off gat otri oedge near face fold faces fgat foff boxes pairs hits count bodyP bodyV bodyP1 bodyV1 many'.split(); s.scene.put(np.frombuffer(np.array([s.b[k].at for k in order], np.uint64).tobytes() + push('10I', *list(s.num.values())[:10]) + push('7fI16f', *list(s.num.values())[10:]), np.uint8))
+    def pose(s, t):
+        p = np.zeros((s.bodyN, 3), np.float32)
+        for (q, f), (o, a) in zip(s.bp, s.bodyOrder): p[a:a + len(q)] = np.asarray(f(t))[q]
+        return p
+    def setbodies(s, t): e = 1e-3; s.now = (s.pose(t), (s.pose(t + e) - s.pose(t - e)) / (2 * e)) if s.bodies else None
+    def p(s, sub=0, t=0., a=(0, 0, 0, 0), b=(0, 0, 0, 0), c=(0, 0, 0, 0), i=(0, 0, 0, 0)): return push('QIIf4f4f4f4I', s.scene.at, s.flip, sub, t, *a, *b, *c, *i)
+    def step(s):
+        """One frame of film."""
+        c, k, g = s.c, s.k, lambda n: ((n + 63) // 64,); h = 1 / s.fps
+        if s.bodies:
+            a = s.now; s.setbodies(s.t + h); b = s.now
+            for q, d in (('bodyP', a[0]), ('bodyV', a[1]), ('bodyP1', b[0]), ('bodyV1', b[1])): s.b[q].put(d)
+        T = s.dt * s.subs
+        for j in range(s.per):
+            t = s.t + j * T; ad = dict(a=(h, j / s.per, (j + 1) / s.per, T))
+            c.run(k['rebase'], g(s.n), s.p())
+            if s.bodies: c.run(k['bodies'], g(s.bodyN), s.p(**ad))
+            if s.pinbuf is not None: x = s.pinbuf.at; c.run(k['pins'], g(s.pinbuf.shape[0]), s.p(i=(s.pinbuf.shape[0], x & 0xffffffff, x >> 32, 0), **ad))
+            f = s.pull(t) if s.pull else None; c.run(k['feel'], g(s.n), s.p(t=t, a=(0, 0, 0, 1 if f else 0), b=(*f[0], f[1]) if f else (0, 0, 0, 0), c=(*f[2], 0) if f else (0, 0, 0, 0)))
+            if s.contact:
+                c.run(k['boxes'], (s.tileN,), s.p()); c.run(k['pairs'], (len(s.T.rec),), s.p()); c.run(k['args'], (1,), s.p()); c.run(k['find'], None or (1,), s.p(), indirect=(s.b['count'], 16)); c.run(k['args'], (1,), s.p(i=(1, 0, 0, 0)))
+            for q in range(s.subs):
+                if s.contact: c.run(k['touch'], (1,), s.p(sub=q), indirect=(s.b['count'], 32))
+                c.run(k['move'], (len(s.T.rec),), s.p(sub=q)); s.flip ^= 1
+        r = c.go(); s.t += h; return r
+    def read(s):
+        """Places and speeds in the author's own order; what was found; whether a list ran over."""
+        S = s.b['S1' if s.flip else 'S0'].get(s.n); X = s.b['X'].get(s.n); k = s.b['count'].get(); x = np.empty_like(X); v = np.empty_like(X); x[s.numbers] = X + S[:, :3]; v[s.numbers] = S[:, 3:]
+        if k[1] > s.maxPairs or k[2] > s.maxHits: print('RAN OVER', k[1], s.maxPairs, k[2], s.maxHits, flush=True)
+        s.lastcount = k; return x, v
