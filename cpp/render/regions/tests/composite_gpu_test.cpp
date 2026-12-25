@@ -556,10 +556,10 @@ TEST(RegionsGpu, EveryMemberReadsOnlyWhatItSays) {
   EXPECT_TRUE(tk::noErrors(*d));
 }
 
-// What test:reinhard-w4 shows of light that has only the first channel, in red: it curves the channels of sRGB.
+// What test:reinhard-w4 shows of light that has only the first channel, in red: it curves the channels of sRGB, up to 1.
 float reinhard_red(float light) {
   const float x = ir::from_light(std::array{light, 0.f, 0.f})[0];
-  return x * (1 + x / 16) / (1 + x);
+  return std::min(x * (1 + x / 16) / (1 + x), 1.f);
 }
 
 // Red light of 2, sent at half of a pixel that something dark covers whole, before nothing that shows: half of the look of 4.
