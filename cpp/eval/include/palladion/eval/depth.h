@@ -1,11 +1,10 @@
 // How deep a place lies in bodies that triangles bound together: how far below their skin, and below 0 how far outside
-// (docs/doperpowers/specs/2026-12-25-inside-a-body.md). python/palladion/three_d/depth.py says what it is and does the same in
-// NumPy where this isn't built.
+// (docs/doperpowers/specs/2026-12-25-inside-a-body.md). The SDK asks it too, by its compiled part (cpp/pywire,
+// python/palladion/three_d/depth.py).
 #pragma once
 #include <array>
 #include <cstdint>
 #include <memory>
-#include <mutex>
 #include <span>
 #include <vector>
 
@@ -16,7 +15,8 @@ class BodyDepth {
   using Point = std::array<double, 3>;
   using Triangle = std::array<Point, 3>;
 
-  /// A body is what the triangles wind around more than half a time. What of a surface lies inside another is no skin. None:
+  /// A body is what the triangles wind around more than half a time. Skin is what has the inside on one side
+  /// alone: not what lies inside another body, nor a wall where two stand flush, to a thousandth of the whole's size. Without any,
   /// every place lies infinitely far outside.
   explicit BodyDepth(std::vector<Triangle> triangles);
   ~BodyDepth();
@@ -31,11 +31,7 @@ class BodyDepth {
 
  private:
   struct Tree;
-  const Tree& bare() const;
-
-  std::unique_ptr<const Tree> tree_;
-  mutable std::once_flag once_;
-  mutable std::unique_ptr<const Tree> bare_;  // where some of the skin is covered, the rest of it
+  std::unique_ptr<const Tree> tree_, skin_;
 };
 
 }  // namespace palladion::eval

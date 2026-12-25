@@ -90,6 +90,23 @@ TEST(BodyDepth, OfABoxIsItsClosedFormAndRisesInwards) {
   EXPECT_EQ(BodyDepth({}).at({0, 0, 0}), -HUGE_VAL);
 }
 
+/// From a triangle: the nearest of its places where the plane is, and of its sides'.
+double from_triangle(const Point& p, const Triangle& t) {
+  const auto less = [](const Point& a, const Point& b) { return Point{a[0] - b[0], a[1] - b[1], a[2] - b[2]}; };
+  const auto dot = [](const Point& a, const Point& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+  double far = HUGE_VAL;
+  for (std::size_t e = 0; e < 3; ++e) {
+    const Point side = less(t[(e + 1) % 3], t[e]), to = less(p, t[e]);
+    const double s = std::clamp(dot(to, side) / dot(side, side), 0.0, 1.0);
+    far = std::min(far, std::hypot(to[0] - s * side[0], to[1] - s * side[1], to[2] - s * side[2]));
+  }
+  const Point a = less(t[1], t[0]), b = less(t[2], t[0]), q = less(p, t[0]);
+  const double aa = dot(a, a), ab = dot(a, b), bb = dot(b, b), qa = dot(q, a), qb = dot(q, b), d = aa * bb - ab * ab;
+  const double u = (bb * qa - ab * qb) / d, v = (aa * qb - ab * qa) / d;
+  if (u >= 0 && v >= 0 && u + v <= 1) far = std::min(far, std::hypot(q[0] - u * a[0] - v * b[0], q[1] - u * a[1] - v * b[1], q[2] - u * a[2] - v * b[2]));
+  return far;
+}
+
 TEST(BodyDepth, FindsWhatEachTriangleInTurnDoes) {
   const std::vector<Triangle> all = blob(12);
   const BodyDepth body(all);
@@ -102,7 +119,7 @@ TEST(BodyDepth, FindsWhatEachTriangleInTurnDoes) {
     double far = HUGE_VAL, around = 0;
     for (const Triangle& t : all) {
       const BodyDepth one({t});
-      far = std::min(far, std::abs(one.at(q))), around += one.winding(q);
+      far = std::min(far, from_triangle(q, t)), around += one.winding(q);
     }
     ASSERT_NEAR(std::abs(said[k]), far, 1e-12);
     ASSERT_EQ(said[k] > 0, around > .5) << around;
@@ -112,27 +129,54 @@ TEST(BodyDepth, FindsWhatEachTriangleInTurnDoes) {
   EXPECT_GT(inside, 50);
 }
 
+void join(std::vector<Triangle>& to, const std::vector<Triangle>& more) { to.insert(to.end(), more.begin(), more.end()); }
+
 TEST(BodyDepth, WhatOfASkinLiesInAnotherBodyIsNone) {
-  // Two boxes that stand in one another: from the first's middle its side and the other's near one are covered.
+  // Two boxes that stand in one another.
   std::vector<Triangle> two = box({0, 0, 0}, {1, 1, 1});
-  for (const Triangle& t : box({1.2, 0, 0}, {1, .8, .8})) two.push_back(t);
+  join(two, box({1.2, 0, 0}, {1, .8, .8}));
   const BodyDepth body(two);
   const std::vector<double> p = places(3000, 2.5);
   for (std::size_t k = 0; k < p.size(); k += 3) {
     const Point q{p[k], p[k + 1], p[k + 2]};
-    const double one = in_box(q, {0, 0, 0}, {1, 1, 1}), other = in_box(q, {1.2, 0, 0}, {1, .8, .8}), most = std::max(one, other);
-    const double d = body.at(q);
-    if (most < 0) ASSERT_NEAR(d, most, .02);  // outside: the nearer of the two
-    else ASSERT_GT(d, most - .02);            // inside: at least the depth in either
+    const double most = std::max(in_box(q, {0, 0, 0}, {1, 1, 1}), in_box(q, {1.2, 0, 0}, {1, .8, .8}));
+    if (most < 0) ASSERT_NEAR(body.at(q), most, .005);  // outside: the nearer of the two
+    else ASSERT_GT(body.at(q), most - .005);            // inside: at least the depth in either
   }
-  // The edges of the first's side round the other's, .2 along and .8 up.
-  EXPECT_NEAR(body.at({.8, 0, 0}), std::hypot(.2, .8), .03);
+  EXPECT_NEAR(body.at({.8, 0, 0}), std::hypot(.2, .8), .005);  // the first's side goes on round the other's, .2 along and .8 up
+
+  // A peg in the midst of a plate's two triangles, whose corners are far from it.
+  std::vector<Triangle> peg = box({0, 0, 0}, {5, 5, .5});
+  join(peg, box({2, 1, .8}, {1, 1, 1}));
+  const BodyDepth stands(peg);
+  EXPECT_NEAR(stands.at({2, 1, .45}), .95, .01);
+  EXPECT_NEAR(stands.at({2, 1, .7}), 1, .01);
+  EXPECT_NEAR(stands.at({2, 1, 1.5}), .3, 1e-9);
 
   std::vector<Triangle> hollow = box({0, 0, 0}, {1, 1, 1});
   for (const Triangle& t : box({0, 0, 0}, {.5, .5, .5}, true)) hollow.push_back(t);
   const BodyDepth shell(hollow);
   EXPECT_NEAR(shell.at({0, 0, 0}), -.5, 1e-12);
   EXPECT_NEAR(shell.at({.7, 0, 0}), .2, 1e-12);
+}
+
+TEST(BodyDepth, AWallWhereTwoStandFlushIsNoSkin) {
+  // Turned any way, so that the walls are one but for rounding; and the same with walls of two sizes.
+  for (int turn = 0; turn < 8; ++turn)
+    for (const double other : {.5, .3}) {
+      const double a = .7 * turn, b = 1.1 * turn;
+      const auto turned = [&](Point p) -> Point {
+        p = {p[0] * std::cos(a) - p[1] * std::sin(a), p[0] * std::sin(a) + p[1] * std::cos(a), p[2]};
+        return {p[0], p[1] * std::cos(b) - p[2] * std::sin(b), p[1] * std::sin(b) + p[2] * std::cos(b)};
+      };
+      std::vector<Triangle> two = box({-.5, 0, 0}, {.5, .5, .5});
+      join(two, box({.5, .5 - other, 0}, {.5, other, other}));
+      for (Triangle& t : two)
+        for (Point& p : t) p = turned(p);
+      const BodyDepth body(two);
+      EXPECT_NEAR(body.at(turned({-.05, .1, 0})), other == .5 ? .4 : std::hypot(.05, .2), .003) << turn;
+      EXPECT_NEAR(body.at(turned({.05, .1, .1})), other - .1, .003) << turn;
+    }
 }
 
 }  // namespace

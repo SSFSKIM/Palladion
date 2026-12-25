@@ -236,6 +236,8 @@ class Torus(Solid):
         super().__init__(shapes.torus(n, m, r / R), size=(R, R, R), **kwargs)
         self._HULL = Hull(((0., 1., r / R),))
         self._round = float(R), float(r)
+        if r > R:  # its tube runs through itself, which its triangles tell
+            self._deep = None
 
     def _deep(self, x, y, z):
         return depth.ring(x, y, z, *self._round)

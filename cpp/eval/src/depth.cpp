@@ -15,7 +15,9 @@ using Triangle = BodyDepth::Triangle;
 constexpr std::uint32_t kNone = 0xFFFFFFFF;
 constexpr double kFar = 2;       // times its radius: from there on what a group of triangles covers is worked out from its mean
 constexpr std::uint32_t kLeaf = 4;
-constexpr int kPieces = 5;       // times a triangle that is covered in part is cut in four
+constexpr double kPiece = 1e-3;   // of the body's size: a triangle that is covered in part is cut into pieces as small
+constexpr double kFlush = 1e-6;   // likewise: what lies nearer than that to a triangle's plane lies in it
+constexpr double kAside = 1e-5;   // likewise: how far on either side of a triangle its two sides are asked for
 
 Point operator+(const Point& a, const Point& b) { return {a[0] + b[0], a[1] + b[1], a[2] + b[2]}; }
 Point operator-(const Point& a, const Point& b) { return {a[0] - b[0], a[1] - b[1], a[2] - b[2]}; }
@@ -144,7 +146,7 @@ struct BodyDepth::Tree {
     return best;
   }
 
-  double winding(const Point& p, std::uint32_t but = kNone) const {
+  double winding(const Point& p) const {
     double w = 0;
     std::array<std::uint32_t, 128> stack;
     std::size_t n = 0;
@@ -157,7 +159,7 @@ struct BodyDepth::Tree {
         w += dot(at.area, to) / (d2 * std::sqrt(d2)) / (4 * std::numbers::pi);
       } else if (at.count) {
         for (std::uint32_t k = at.first; k < at.first + at.count; ++k)
-          if (k != but) w += covers(triangles[k][0] - p, triangles[k][1] - p, triangles[k][2] - p);
+          w += covers(triangles[k][0] - p, triangles[k][1] - p, triangles[k][2] - p);
       } else {
         stack[n++] = at.first, stack[n++] = at.first + 1;
       }
@@ -165,27 +167,103 @@ struct BodyDepth::Tree {
     return w;
   }
 
-  /// Whether a place in a triangle has the inside on both sides of it, or the outside.
-  bool covered(const Point& p, std::uint32_t triangle) const {
-    const double w = winding(p, triangle);
-    return !(w > 0 && w < 1);
-  }
+  /// What of a triangle is skin: the inside on one side of it alone. That changes only where another triangle meets it, so it is
+  /// asked once of a triangle that none crosses, and one that some do is cut in two until its pieces are small.
+  struct Skin {
+    const Tree& tree;
+    double size;
+    std::vector<Triangle>& out;
 
-  /// The parts of a triangle that aren't covered.
-  void bare(const Triangle& t, std::uint32_t k, int left, std::vector<Triangle>& out) const {
-    const Point m = middle(t);
-    int found = covered(m, k);
-    if (!left) {
-      if (!found) out.push_back(t);
-      return;
+    using Flat = std::array<double, 2>;
+    struct Line { Flat from, to; };  // in the plane of the triangle at hand
+    Point origin{}, along{}, across{}, up{};
+    Flat flat(const Point& p) const { return {dot(p - origin, along), dot(p - origin, across)}; }
+
+    void of(const Triangle& t) {
+      const Point n = normal(t);
+      const double area = length(n);
+      const Point side = t[1] - t[0];
+      if (!(area > 0) || !(dot(side, side) > 0)) return;
+      origin = t[0], up = n * (1 / area), along = side * (1 / length(side)), across = cross(up, along);
+      std::vector<Line> lines;
+      const double flush = kFlush * size;
+      Point lo, hi;
+      for (std::size_t c = 0; c < 3; ++c) lo[c] = std::min({t[0][c], t[1][c], t[2][c]}) - flush, hi[c] = std::max({t[0][c], t[1][c], t[2][c]}) + flush;
+      std::array<std::uint32_t, 128> stack;
+      std::size_t left = 0;
+      stack[left++] = 0;
+      while (left) {
+        const Node& at = tree.nodes[stack[--left]];
+        bool apart = false;
+        for (std::size_t c = 0; c < 3; ++c) apart |= at.hi[c] < lo[c] || at.lo[c] > hi[c];
+        if (apart) continue;
+        if (!at.count) stack[left++] = at.first, stack[left++] = at.first + 1;
+        for (std::uint32_t k = at.first; k < at.first + at.count; ++k) meet(tree.triangles[k], flush, lines);
+      }
+      cut({flat(t[0]), flat(t[1]), flat(t[2])}, lines);
     }
-    for (const Point& c : t) found += covered(m + (c - m) * .99, k);
-    if (found == 0) out.push_back(t);
-    if (found == 0 || found == 4) return;
-    const Point ab = (t[0] + t[1]) * .5, bc = (t[1] + t[2]) * .5, ca = (t[2] + t[0]) * .5;
-    for (const Triangle& part : {Triangle{t[0], ab, ca}, Triangle{ab, t[1], bc}, Triangle{ca, bc, t[2]}, Triangle{ab, bc, ca}})
-      bare(part, k, left - 1, out);
-  }
+
+    /// Where another triangle meets this one's plane: a line across it, or all its sides where it lies in it.
+    void meet(const Triangle& o, double flush, std::vector<Line>& lines) const {
+      std::array<double, 3> h;
+      for (std::size_t k = 0; k < 3; ++k) h[k] = dot(o[k] - origin, up);
+      const auto [low, high] = std::ranges::minmax(h);
+      if (low > flush || high < -flush) return;
+      if (low >= -flush && high <= flush) {
+        for (std::size_t k = 0; k < 3; ++k) lines.push_back({flat(o[k]), flat(o[(k + 1) % 3])});
+        return;
+      }
+      std::array<Flat, 6> at;
+      std::size_t n = 0;
+      for (std::size_t k = 0; k < 3; ++k) {
+        const std::size_t next = (k + 1) % 3;
+        if (std::abs(h[k]) <= flush) at[n++] = flat(o[k]);
+        else if ((h[k] > 0) != (h[next] > 0) && std::abs(h[next]) > flush) at[n++] = flat(o[k] + (o[next] - o[k]) * (h[k] / (h[k] - h[next])));
+      }
+      if (n >= 2) lines.push_back({at[0], at[1]});
+    }
+
+    /// Whether a line passes through the inside of a triangle, and not only along its border.
+    static bool through(const std::array<Flat, 3>& t, const Line& l, double flush) {
+      double from = 0, to = 1;
+      const Flat d{l.to[0] - l.from[0], l.to[1] - l.from[1]};
+      for (std::size_t e = 0; e < 3; ++e) {
+        const Flat &a = t[e], &b = t[(e + 1) % 3], side{b[0] - a[0], b[1] - a[1]};
+        const double long_ = std::hypot(side[0], side[1]);
+        const double at = side[0] * (l.from[1] - a[1]) - side[1] * (l.from[0] - a[0]) - flush * long_, by = side[0] * d[1] - side[1] * d[0];
+        if (by == 0) {
+          if (at <= 0) return false;
+        } else {
+          by > 0 ? from = std::max(from, -at / by) : to = std::min(to, -at / by);
+        }
+      }
+      return from < to;
+    }
+
+    void cut(const std::array<Flat, 3>& t, const std::vector<Line>& lines) {
+      std::vector<Line> here;
+      for (const Line& l : lines)
+        if (through(t, l, kFlush * size)) here.push_back(l);
+      std::size_t longest = 0;
+      double most = 0;
+      for (std::size_t e = 0; e < 3; ++e)
+        if (const double far = std::hypot(t[(e + 1) % 3][0] - t[e][0], t[(e + 1) % 3][1] - t[e][1]); far > most) most = far, longest = e;
+      if (here.empty() || most <= kPiece * size) return keep(t, most);
+      const Flat &a = t[longest], &b = t[(longest + 1) % 3], &c = t[(longest + 2) % 3], m{(a[0] + b[0]) / 2, (a[1] + b[1]) / 2};
+      cut({a, m, c}, here), cut({m, b, c}, here);
+    }
+
+    void keep(const std::array<Flat, 3>& t, double most) {
+      const auto place = [&](const Flat& f) { return origin + along * f[0] + across * f[1]; };
+      Triangle whole{place(t[0]), place(t[1]), place(t[2])};
+      const double high = length(normal(whole)) / most;  // over its longest side
+      const Point m = middle(whole), aside = up * std::min(kAside * size, .01 * high);
+      const bool before = tree.winding(m + aside) > .5, behind = tree.winding(m - aside) > .5;
+      if (before == behind) return;
+      if (before) std::swap(whole[1], whole[2]);  // it faces outwards
+      out.push_back(whole);
+    }
+  };
 };
 
 namespace {
@@ -202,21 +280,19 @@ void share(std::size_t count, std::size_t least, const Work& work) {
 
 }  // namespace
 
-BodyDepth::BodyDepth(std::vector<Triangle> triangles) : tree_(std::make_unique<const Tree>(std::move(triangles))) {}
-BodyDepth::~BodyDepth() = default;
-
-const BodyDepth::Tree& BodyDepth::bare() const {
-  std::call_once(once_, [&] {
-    std::array<std::vector<Triangle>, 8> parts;
-    share(tree_->triangles.size(), 512, [&](std::size_t thread, std::size_t first, std::size_t end) {
-      for (std::size_t k = first; k < end; ++k) tree_->bare(tree_->triangles[k], std::uint32_t(k), kPieces, parts[thread]);
-    });
-    std::vector<Triangle> all;
-    for (const auto& p : parts) all.insert(all.end(), p.begin(), p.end());
-    bare_ = std::make_unique<const Tree>(all.empty() ? tree_->triangles : std::move(all));
+BodyDepth::BodyDepth(std::vector<Triangle> triangles) : tree_(std::make_unique<const Tree>(std::move(triangles))) {
+  if (tree_->nodes.empty()) return;
+  const double size = length(tree_->nodes[0].hi - tree_->nodes[0].lo);
+  std::array<std::vector<Triangle>, 8> parts;
+  share(tree_->triangles.size(), 512, [&](std::size_t thread, std::size_t first, std::size_t end) {
+    Tree::Skin skin{*tree_, size, parts[thread]};
+    for (std::size_t k = first; k < end; ++k) skin.of(tree_->triangles[k]);
   });
-  return *bare_;
+  std::vector<Triangle> all;
+  for (const auto& p : parts) all.insert(all.end(), p.begin(), p.end());
+  skin_ = std::make_unique<const Tree>(std::move(all));
 }
+BodyDepth::~BodyDepth() = default;
 
 double BodyDepth::winding(const Point& p) const { return tree_->winding(p); }
 
@@ -225,21 +301,15 @@ double BodyDepth::at(const Point& p, Point* slope) const {
     if (slope) slope->fill(std::numeric_limits<double>::quiet_NaN());
     return std::numeric_limits<double>::quiet_NaN();
   }
-  const Tree* tree = tree_.get();
-  Nearest n = tree->nearest_to(p);
+  Nearest n = skin_ ? skin_->nearest_to(p) : Nearest{};
   if (n.triangle == kNone) {
     if (slope) slope->fill(0);
     return -std::numeric_limits<double>::infinity();
   }
-  // A little inwards from its border, where the triangle beside it says nothing.
-  if (tree->covered(n.at + (middle(tree->triangles[n.triangle]) - n.at) * 1e-4, n.triangle)) {
-    tree = &bare();
-    n = tree->nearest_to(p);
-  }
   if (!n.side) n.side = tree_->winding(p) > .5 ? 1 : -1;
   const double far = std::sqrt(n.far);
   if (slope) {
-    const Point out = normal(tree->triangles[n.triangle]);
+    const Point out = normal(skin_->triangles[n.triangle]);
     *slope = far > 0 ? (p - n.at) * (n.side / far) : out * (-1 / std::max(length(out), 1e-300));
   }
   return n.side * far;
