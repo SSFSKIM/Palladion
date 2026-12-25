@@ -21,6 +21,6 @@ scene.add(flag, pole, knob)
 if not sky:
     sun = Light(kind="directional", color=(1., .93, .80), angular_size=math.radians(1), casts_shadows=True); sun.translation = (-40., -45., 60.); sun.aim((0, 0, 0)); sun.illuminance = 3.2
     dome = Light(kind="sky", color=(.30, .42, .62), horizon=(.62, .68, .74), ground=(.12, .11, .09), casts_shadows=True); dome.illuminance = 2.; scene.add(P.Mobject(sun), P.Mobject(dome))
-scene.camera.set(look_at=(1.42, 0, 3.95), distance=7.2, azimuth=-106 * P.DEGREES, elevation=-15 * P.DEGREES, fov=33 * P.DEGREES)
+scene.camera.set(look_at=(1.30, 0, 3.80), distance=8.0, azimuth=float(os.environ.get("AZ", -62)) * P.DEGREES, elevation=-11 * P.DEGREES, fov=30 * P.DEGREES)
 scene.wait(len(x) / fps)
 P.run(scene)

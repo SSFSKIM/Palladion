@@ -19,4 +19,4 @@ if R.c.longest:
 print(f'{i + 1} frames: card {card:.1f} s, clock {time.time() - t0:.1f} s', flush=True)
 k = max(1, len(pics) // 12); pics and sheet(f'../out/{tag}.jpg', pics[::k][:12] if clip else pics[-12:])
 if clip: film(f'../out/{tag}.mp4', pics, R.fps)
-np.savez(f'../out/{tag}.npz', x=np.array(keep, np.float32), v=np.array(fast, np.float32), F=F, P=P, t=np.array(at))
+np.savez(f'../out/{tag}.npz', x=np.array(keep, np.float32), v=np.array(fast, np.float32), F=F, P=P if len(P) == len(X) else P[r['pattern_of']], t=np.array(at))
