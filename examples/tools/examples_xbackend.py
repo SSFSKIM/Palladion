@@ -18,6 +18,8 @@ profile for it: `within-1` (every pixel within one code) for a 2D-only frame, `x
 (which includes the entity measure) for a frame with Tier-1 content. A frame the two hosts class
 differently fails uncompared. A pair whose colour (and, for a Tier-1 frame, entity) bytes are
 identical passes every profile, so it is recorded as identical without running pld-compare.
+A scene whose shadows one host draws and the other doesn't (the manifests' `undrawn`, LAMP_SHADOWS_NOT_DRAWN) has two
+pictures by design: its colours are left out, by name and counted, and its classes and ids are compared all the same.
 Both sides render one package because the package is what crosses hosts (root I3): a package
 built on each host would compare the builders' maths libraries as well as the backends.
 
@@ -139,12 +141,12 @@ def keep_report(text: str) -> bool:
 
 
 def compare(scene: str, f: dict, g: dict, mine: tuple[bytes, bytes | None], here: Path, work: Path, size: str,
-            out: Path) -> dict:
+            out: Path, colours: bool = True) -> dict:
     """One frame: the mini's buffers (`mine`) against this host's render of it (`g`, from render_every's manifest,
-    files under `here`), under the profile of its class."""
+    files under `here`), under the profile of its class. Without `colours`, its class and its ids alone."""
     n = f["frame"]
     profile = "xbackend-3d" if f["tier1"] else "within-1"
-    row = {"scene": scene, "frame": n, "profile": profile}
+    row = {"scene": scene, "frame": n, "profile": profile} | ({} if colours else {"colours": "left out"})
     if f["tier1"] != g["tier1"]:
         return {**row, "pass": False, "why": f"the hosts class it differently: the 3D pass ran on Metal {f['tier1']}, "
                                              f"on Vulkan {g['tier1']}"}
@@ -154,6 +156,8 @@ def compare(scene: str, f: dict, g: dict, mine: tuple[bytes, bytes | None], here
     full = int(size.split("x")[0]) * int(size.split("x")[1]) * 4
     if len(rgba) != full or (ent is not None and len(ent) != full):
         return {**row, "pass": False, "why": f"the mini's buffers are not {size} at 4 bytes a pixel"}
+    if not colours:
+        rgba = cand.read_bytes()
     if rgba == cand.read_bytes() and (ent is None or ent == cand_ent.read_bytes()):
         return {**row, "pass": True, "identical": True, "isolated": [], "excepted": 0, "beyond_1": 0.0, "max_code": 0,
                 "entity_fraction": 0.0 if ent is not None else None}
@@ -231,6 +235,7 @@ def check_scene(scene: str, mac: Path, env: dict[str, str], rt: Path, out: Path,
             return fail(f"this host's frames are {candidate.get('width')}x{candidate.get('height')}, the mini's "
                         f"{reference['width']}x{reference['height']}")
         size = f"{reference['width']}x{reference['height']}"
+        colours = reference.get("undrawn", []) == candidate.get("undrawn", [])
         work = rt / f"{scene}.ref"
         work.mkdir()
         rows: list[dict] = []
@@ -238,7 +243,7 @@ def check_scene(scene: str, mac: Path, env: dict[str, str], rt: Path, out: Path,
 
         def job(f, g, mine):
             try:
-                return compare(scene, f, g, mine, here, work, size, out)
+                return compare(scene, f, g, mine, here, work, size, out, colours)
             finally:
                 gate.release()
 
@@ -288,13 +293,17 @@ def main() -> int:
         rows = [r for r in results if r["scene"] == scene]
         framed = [r for r in rows if "frame" in r]
         summary.append({"scene": scene, "carried_bytes": carried_bytes(mac / scene), "frames": len(framed),
-                        "pass": sum(r["pass"] for r in framed), "identical": sum(bool(r.get("identical")) for r in framed),
+                        "colours_left_out": sum("colours" in r for r in framed), "pass": sum(r["pass"] for r in framed), "identical": sum(bool(r.get("identical")) for r in framed),
                         "fail": sum(not r["pass"] for r in rows), "excepted": sum(r.get("excepted", 0) for r in framed)})
     (out / "examples-xbackend.json").write_text(json.dumps({"scenes": summary, "rows": results}, indent=1) + "\n")
     for s in summary:
         print(f"examples-xbackend: {s['scene']}: {s['frames']} frames compared, {s['pass']} pass ({s['identical']} "
               f"identical), {s['fail']} fail; {s['excepted']} isolated pixels beyond 8 codes excepted; carried {s['carried_bytes'] if s['carried_bytes'] is not None else 'nothing'}"
               f"{' bytes' if s['carried_bytes'] is not None else ''}")
+    for s in summary:
+        if n := s["colours_left_out"]:
+            print(f"examples-xbackend: {s['scene']}: the colours of {n} frames left out: one of the hosts does not draw the scene's "
+                  "shadows (LAMP_SHADOWS_NOT_DRAWN)")
     failing = [r for r in results if not r["pass"]]
     if failing:
         print(f"examples-xbackend: FAIL: {len(failing)} rows")
