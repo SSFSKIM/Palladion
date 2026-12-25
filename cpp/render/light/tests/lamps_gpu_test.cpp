@@ -14,6 +14,7 @@
 
 #include "palladion/gpu/testkit.h"
 #include "palladion/render/light/lamps.h"
+#include "palladion/ir/light_colour.h"
 #include "palladion/shaders/pld_light_check_exact_shaders.h"
 #include "palladion/shaders/pld_light_check_shaders.h"
 #include "reference.h"
@@ -201,6 +202,30 @@ struct Errors {
   void add(double e) { square += e * e, sum += e, most = std::max(most, std::abs(e)), ++n; }
   double rms() const { return n ? std::sqrt(square / n) : 0; }
 };
+
+// Shaders and C++ turn colours into light alike, and no grey changes a bit.
+TEST_F(LampsGpu, AColourBecomesTheSameLightAsInCpp) {
+  Random r;
+  std::vector<Case> cases(2000);
+  for (std::size_t i = 0; i < cases.size(); ++i) {
+    const float grey = float(std::exp(r.in(-9, 9)));
+    cases[i].base = i % 2 ? single({r.in(-.2, 4), r.in(-.2, 4), r.in(-.2, 4)}) : decltype(cases[i].base){grey, grey, grey};
+  }
+  for (const bool exact : {false, true}) {
+    const auto with = pipeline(*d, "csColours", exact);
+    const auto got = run(cases, with.get());
+    for (std::size_t i = 0; i < cases.size(); ++i) {
+      const std::array c{cases[i].base[0], cases[i].base[1], cases[i].base[2]};
+      const auto light = ir::to_light(c), back = ir::from_light(c);
+      for (int k = 0; k < 3; ++k) {
+        ASSERT_NEAR(got[i].total[k], light[k], 2e-6) << i;
+        ASSERT_NEAR(got[i].bounces[k], back[k], 4e-6) << i;
+        if (i % 2 == 0) ASSERT_TRUE(got[i].total[k] == c[k] && got[i].bounces[k] == c[k]) << i;
+      }
+      ASSERT_NEAR(got[i].total[3], ir::light_luminance({c[0], c[1], c[2]}), 1e-5 * (1 + c[0])) << i;
+    }
+  }
+}
 
 // A whole pixel under one: emission, an even environment and the lamp, each channel by the model in float64, whose shares
 // of the first bounce are summed over directions where the shader has a fit of them.

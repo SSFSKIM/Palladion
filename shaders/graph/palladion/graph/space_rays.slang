@@ -18,6 +18,7 @@ public struct SpaceHead {
     public float side;                              // of a texel, metres: at the distance 1, or everywhere
     public float opening, sharp;                    // the lens, in metres
     public uint seed;
+    public uint turns;                              // 1: its colours are light in the scene, and not shown as written
 };
 static const uint kPerRow = 64u;  // groups in a row; space.cpp
 

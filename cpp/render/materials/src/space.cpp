@@ -48,9 +48,9 @@ struct Head {  // SpaceHead
   U size[2];
   float light, cover;
   float side, opening, sharp;
-  U seed;
+  U seed, turns;
 };
-static_assert(sizeof(Head) == 192);
+static_assert(sizeof(Head) == 196);
 // cpp/shaderc/src/wrapper.cpp's, for along_ray.v1. After it the handles of the textures that other shaders make or the package
 // holds, in the order of the fields, and the picture's.
 struct Push {
@@ -136,7 +136,7 @@ void cpu(const CpuContext& c) {
   h.side = float(std::sqrt(e.across[0] * e.across[0] + e.across[1] * e.across[1] + e.across[2] * e.across[2])) * h.scale[0];
   h.opening = 0, h.sharp = 1;
   const auto& call = call_of(c.frame, n);
-  h.seed = call.of->seed;
+  h.seed = call.of->seed, h.turns = !shown;
 
   std::byte* to = c.stream[0].data();
   std::memset(to, 0, c.stream[0].size());
