@@ -158,16 +158,20 @@ class Views : public ::testing::TestWithParam<const char*> {
   struct Given final : loop::JobSource {
     std::shared_ptr<const FrameMaker> maker;
     std::vector<Frame> frames;
-    Workers of;
+    std::vector<Workers> of;
     std::shared_ptr<const loop::Described> describe(U, U pos) override {
       return maker->make("frame " + std::to_string(pos), [&](ir::Diagnostics&) { return frames[pos]; },
-                         {[scene = of->scene](const ir::Hash& id) { return scene->evaluator().resource(id).value_or(std::span<const std::uint8_t>{}); }}, of->brought);
+                         {[of = of](const ir::Hash& id) {
+                           for (const Workers& w : of)
+                             if (const auto bytes = w->scene->evaluator().resource(id)) return *bytes;
+                           return std::span<const std::uint8_t>{};
+                         }}, of[0]->brought);
     }
   };
 
-  /// The frames that `of` gives under the blur that they are drawn with. `of`: whose resources they name, all of them.
-  static void draw(const Workers& of, const Size& size, const std::function<std::vector<Frame>(const Blur&)>& frames, std::vector<Picture>& out) {
-    ASSERT_TRUE(of);
+  /// The frames that `of` gives under the blur that they are drawn with. `of`: whose resources they name.
+  static void draw(const std::vector<Workers>& of, const Size& size, const std::function<std::vector<Frame>(const Blur&)>& frames, std::vector<Picture>& out) {
+    for (const Workers& w : of) ASSERT_TRUE(w);
     Parts parts;
     parts.rays = device->facts().rays.enabled;
     parts.overlay = GetParam(), parts.layers = true;
@@ -232,8 +236,8 @@ TEST_P(Views, OneThatFillsTheFrameIsItsScenesOwnPicture) {
   std::vector<Picture> own, shown;
   const Workers inner = alone();
   const Workers outer = with_inset({});
-  ASSERT_NO_FATAL_FAILURE(draw(inner, {}, [&](const Blur& b) { return std::vector{described(inner, 0, b)}; }, own));
-  ASSERT_NO_FATAL_FAILURE(draw(outer, {}, [&](const Blur& b) { return std::vector{shows(described(outer, 0, b), described(inner, 0, b))}; }, shown));
+  ASSERT_NO_FATAL_FAILURE(draw({inner}, {}, [&](const Blur& b) { return std::vector{described(inner, 0, b)}; }, own));
+  ASSERT_NO_FATAL_FAILURE(draw({outer, inner}, {}, [&](const Blur& b) { return std::vector{shows(described(outer, 0, b), described(inner, 0, b))}; }, shown));
   EXPECT_EQ(apart(own.at(0), shown.at(0), 0), "");
 }
 
@@ -245,8 +249,8 @@ TEST_P(Views, WhereverItIsShownItIsWhatWouldStandThere) {
     other.view = false;
     const Workers outer = with_inset(in), reference = with_inset(other);
     const std::string where = std::to_string(in.at[0]) + ", " + std::to_string(in.at[1]) + ", " + std::to_string(in.scale);
-    ASSERT_NO_FATAL_FAILURE(draw(reference, {}, [&](const Blur& b) { return std::vector{described(reference, 0, b)}; }, themselves));
-    ASSERT_NO_FATAL_FAILURE(draw(outer, {}, [&](const Blur& b) { return std::vector{shows(described(outer, 0, b), described(inner, 0, b))}; }, shown));
+    ASSERT_NO_FATAL_FAILURE(draw({reference}, {}, [&](const Blur& b) { return std::vector{described(reference, 0, b)}; }, themselves));
+    ASSERT_NO_FATAL_FAILURE(draw({outer, inner}, {}, [&](const Blur& b) { return std::vector{shows(described(outer, 0, b), described(inner, 0, b))}; }, shown));
     EXPECT_EQ(apart(themselves.at(0), shown.at(0), 1), "") << where;
   }
 }
@@ -259,9 +263,11 @@ TEST_P(Views, OneThatMovesInTheShutterIsBlurredAsWhatItShows) {
   other.view = false;
   const Workers outer = with_inset(in), reference = with_inset(other);
   const Size size{.steps = 8};
-  ASSERT_NO_FATAL_FAILURE(draw(reference, size, [&](const Blur& b) { return std::vector{described(reference, 0, b)}; }, themselves));
-  ASSERT_NO_FATAL_FAILURE(draw(outer, size, [&](const Blur& b) { return std::vector{shows(described(outer, 0, b), described(inner, 0, b))}; }, shown));
-  EXPECT_EQ(apart(themselves.at(0), shown.at(0), 3, 40), "");
+  ASSERT_NO_FATAL_FAILURE(draw({reference}, size, [&](const Blur& b) { return std::vector{described(reference, 0, b)}; }, themselves));
+  ASSERT_NO_FATAL_FAILURE(draw({outer, inner}, size, [&](const Blur& b) { return std::vector{shows(described(outer, 0, b), described(inner, 0, b))}; }, shown));
+  // Read between its pixels at each step but the middle one, so a thin line is a little softer: 21 codes at most at the ring's.
+  EXPECT_EQ(apart(themselves.at(0), shown.at(0), 24), "");
+  EXPECT_EQ(apart(themselves.at(0), shown.at(0), 3, themselves[0].size() / 100), "");
 }
 
 TEST_P(Views, AViewMayShowAView) {
@@ -269,7 +275,7 @@ TEST_P(Views, AViewMayShowAView) {
   std::vector<Picture> themselves, shown;
   const Workers middle = with_inset({{1, .5}, .5}), outer = with_inset({{-1, 0}, .7});
   // The same by one step: the things at the place that the two maps give.
-  ASSERT_NO_FATAL_FAILURE(draw(outer, {}, [&](const Blur& b) {
+  ASSERT_NO_FATAL_FAILURE(draw({outer, inner}, {}, [&](const Blur& b) {
     return std::vector{shows(described(outer, 0, b), shows(described(middle, 0, b), described(inner, 0, b)))};
   }, shown));
   eval::test::Package p;
@@ -286,7 +292,7 @@ TEST_P(Views, AViewMayShowAView) {
   p.base(c, P::StrokeScale, constant({.5}));
   things(p, c);
   const Workers reference = opened(p);
-  ASSERT_NO_FATAL_FAILURE(draw(reference, {}, [&](const Blur& b) { return std::vector{described(reference, 0, b)}; }, themselves));
+  ASSERT_NO_FATAL_FAILURE(draw({reference}, {}, [&](const Blur& b) { return std::vector{described(reference, 0, b)}; }, themselves));
   EXPECT_EQ(apart(themselves.at(0), shown.at(0), 1), "");
 }
 
@@ -306,10 +312,9 @@ TEST_P(Views, AViewOf3DIsItsPictureAlsoWhereAPartOfItIsShown) {
   const double pixel = kW / kWide;
   const Workers outer = with_inset({});
   const Workers aside = with_inset({{60 * pixel, -20 * pixel}, 1});
-  ASSERT_NO_FATAL_FAILURE(draw(inner, {}, [&](const Blur& b) { return std::vector{described(inner, 0, b)}; }, own));
-  // The view's resources are all that the outer scene's draws name none of: `of` is the inner one.
-  ASSERT_NO_FATAL_FAILURE(draw(inner, {}, [&](const Blur& b) { return std::vector{shows(described(outer, 0, b), described(inner, 0, b))}; }, whole));
-  ASSERT_NO_FATAL_FAILURE(draw(inner, {}, [&](const Blur& b) { return std::vector{shows(described(aside, 0, b), described(inner, 0, b))}; }, part));
+  ASSERT_NO_FATAL_FAILURE(draw({inner}, {}, [&](const Blur& b) { return std::vector{described(inner, 0, b)}; }, own));
+  ASSERT_NO_FATAL_FAILURE(draw({outer, inner}, {}, [&](const Blur& b) { return std::vector{shows(described(outer, 0, b), described(inner, 0, b))}; }, whole));
+  ASSERT_NO_FATAL_FAILURE(draw({aside, inner}, {}, [&](const Blur& b) { return std::vector{shows(described(aside, 0, b), described(inner, 0, b))}; }, part));
   EXPECT_EQ(apart(own.at(0), whole.at(0), 1), "");
   int most = 0;
   std::size_t past = 0;
