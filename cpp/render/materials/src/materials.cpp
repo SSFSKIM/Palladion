@@ -122,8 +122,8 @@ struct MergePush {
 };
 static_assert(sizeof(MergePush) == view3d::shaders::push::merge_places::g::size && sizeof(MergePush) == view3d::shaders::push::merge_through::g::size);
 constexpr Bytes slots_for(Bytes places) { return std::bit_ceil(2 * places); }
-constexpr Bytes entries_bytes(Bytes places) { return sizeof(shadows::LightPlacesHead) + places * sizeof(shadows::LightPlace); }
-constexpr Bytes places_bytes(Bytes places) { return entries_bytes(places) + 2 * sizeof(U) * slots_for(places); }
+constexpr Bytes head_at(Bytes places) { return 2 * sizeof(U) * slots_for(places); }  // behind the slots
+constexpr Bytes places_bytes(Bytes places) { return head_at(places) + sizeof(shadows::LightPlacesHead) + places * sizeof(shadows::LightPlace); }
 // cpp/shaderc/src/wrapper.cpp's, for surface_material.v1 and painted_surface.v1.
 struct ShadePush {
   Bytes points, runs, looks, view, rest, slab, first;
@@ -617,13 +617,12 @@ void record(RecordContext& c, const Impl& im) {
     return;
   }
   if (at == ClearPlaces) {
-    c.list.fill(c.pass, 0, sizeof(shadows::LightPlacesHead), 0);
-    c.list.fill(c.pass, entries_bytes(room), 2 * sizeof(U) * slots_for(room), 0);
+    c.list.fill(c.pass, 0, head_at(room) + sizeof(shadows::LightPlacesHead), 0);
     return;
   }
   if (at == ClearAsking) {
-    const Bytes each = shadows::placed::list_bytes(room);
-    for (Bytes g = 0; g < c.sizes.slots[slot_of(node, Asking)] / each; ++g) c.list.fill(c.pass, g * each, shadows::placed::kListHead, 0);
+    // One pass fills once: the head of the only list, or all up to the last one's.
+    c.list.fill(c.pass, 0, (shadows::placed::groups(*d.view().source->scene3) - 1) * shadows::placed::list_bytes(room) + shadows::placed::kListHead, 0);
     return;
   }
   if (at == ClearHeads) {
@@ -690,7 +689,7 @@ void record(RecordContext& c, const Impl& im) {
     MergePush push{};
     if (at == Merge) {
       const auto address = [&](U slot) { return e->address(c.uses[std::size_t(std::ranges::find(c.tmpl.uses, SlotRef::own(slot), &UseTemplate::slot) - c.tmpl.uses.begin())].at(0)); };
-      push = {address(Addresses) + lit_step::head_words(node) * sizeof(Bytes), work + l.tables, work + l.points, 0, 0, work + l.looks, address(slot_of(node, Places)),
+      push = {address(Addresses) + lit_step::head_words(node) * sizeof(Bytes), work + l.tables, work + l.points, 0, 0, work + l.looks, address(slot_of(node, Places)) + head_at(room),
               work + kHead + (l.codes.size() + PlacesNeeded) * sizeof(U), through(node) ? e->address(c.uses[2][0]) : 0, U(room), U(slots_for(room))};
     }
     for (std::size_t k = 0; k < l.codes.size(); ++k) {
@@ -712,20 +711,20 @@ void record(RecordContext& c, const Impl& im) {
     const Bytes groups = shadows::placed::groups(*d.view().source->scene3);
     const U scenes = U(casters(node).size());
     shadows::placed::Push push{};
-    push.places = e->address(c.uses[1][0]), push.room = U(room);
+    push.places = e->address(c.uses[1][0]) + head_at(room), push.room = U(room);
     push.scene = push.glass = e->handle(c.uses[4][0]);
     if (scenes == 2) push.glass = e->handle(c.uses[5][0]);
     if (c.uses.size() > 4 + scenes) push.copies = e->address(c.uses[4 + scenes][0]);
     for (Bytes g = 0; g < groups; ++g) {
       push.frame = e->address(c.uses[0][0]) + g * (c.sizes.slots[slot_of(node, Casters)] / groups);
       push.shares = e->address(c.uses[2][0]) + g * shadows::placed::shares_bytes(room), push.list = e->address(c.uses[3][0]) + g * shadows::placed::list_bytes(room);
-      e->dispatchIndirect(c.pipelines[im.rays + shadows::placed::pipeline(how) + U(at == Many)], &push, sizeof push, c.uses[at == Few ? 1 : 3][0], at == Few ? 0 : g * shadows::placed::list_bytes(room));
+      e->dispatchIndirect(c.pipelines[im.rays + shadows::placed::pipeline(how) + U(at == Many)], &push, sizeof push, c.uses[at == Few ? 1 : 3][0], at == Few ? head_at(room) : g * shadows::placed::list_bytes(room));
     }
   } else if (at == Gather || at == Fitted) {
     const auto address = [&](U slot) { return e->address(c.uses[std::size_t(std::ranges::find(c.tmpl.uses, SlotRef::own(slot), &UseTemplate::slot) - c.tmpl.uses.begin())].at(0)); };
     GatherPush push{address(Addresses) + lit_step::head_words(node) * sizeof(Bytes), work + l.tables, work + l.points, 0, 0, work + l.view, work + l.looks, address(Fit), work + l.fits,
                     through(node) ? e->address(c.uses[2][0]) : 0};
-    if (stated) push.places = address(slot_of(node, Places));
+    if (stated) push.places = address(slot_of(node, Places)) + head_at(room);
     if (stated & view3d::PlacesInShadow)
       for (U g = 0; g < shadows::placed::groups(*d.view().source->scene3); ++g) push.placed[g] = address(slot_of(node, Shares)) + g * shadows::placed::shares_bytes(room);
     if (at == Fitted) {

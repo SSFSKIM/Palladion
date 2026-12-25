@@ -85,7 +85,7 @@ uint made(Said s, uint triangle, bool front) {
     if (n >= g.room) return n;  // the frame is drawn again
     if ((n & 63u) == 0u) g.places->x.add(1u);
     g.places->y.max(1u), g.places->z.max(1u);
-    g.places->room.max(g.room);
+    g.places->room.max(g.room), g.places->slots.max(g.slots);
     const Chunk chunk = chunkOf(SHADED, triangle);
     const Placed placed = placeOf(chunk);
     const float3 normal = placed.normal(fromOctahedral(s.normal, 14)) * (front ? 1.0 : -1.0);
@@ -111,7 +111,7 @@ void csMerge(uint3 group : SV_GroupID, uint i : SV_GroupIndex) {
     const Said mine = saidAt(from, to);
     if (!mine.lit) return;  // its own point stands
     const bool front = (from[1] >> 31) != 0u;
-    Slot* slots = (Slot*)slotsOf(g.places, g.room);
+    Slot* slots = (Slot*)slotsOf(g.places, g.slots);
     uint slot = mine.hash();
     for (uint k = 0u; k < 16u; ++k, ++slot) {
         slot &= g.slots - 1u;

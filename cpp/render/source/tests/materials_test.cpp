@@ -121,6 +121,23 @@ struct Behind : IPaintedSurface {
         return panel.arrives.value == 0.0 && panel.facing.value > p.least && panel.light.x == 0.0 ? shown(float3(0.0, 1.0, 0.0)) : shown(float3(1.0, 0.0, 1.0));
     }
 };
+// Marks of a brush: each is told the light at its own middle. How much of it arrives, and two numbers that are the mark's own.
+struct Marks : ILitAtPlace {
+    struct Params { float size; float least; float salt; };
+    static const uint reads = 0u;
+    static const uint lamps = 1u;
+    static LightPlace place(Params p, PlacePoint at) {
+        LightPlace o;
+        o.own = float3((floor(at.own.xy / p.size) + 0.5) * p.size, 0.0), o.normal = float3(0.0, 0.0, 1.0), o.clear = 0.3;
+        return o;
+    }
+    static Answer eval(Params p, MaterialPoint at, Arriving light) {
+        const int3 cell = int3(int2(floor(at.own.xy / p.size)), int(p.salt));
+        const ArrivingLamp sun = light.lamps[0];
+        const bool still = all(sun.arrives.slope == 0.0) && all(sun.facing.slope == 0.0) && sun.facing.value > p.least;
+        return shown(still ? float3(sun.arrives.value, 0.1 + 0.8 * random(1u, 0, cell), 0.1 + 0.8 * random(1u, 1, cell)) : float3(1.0, 0.0, 1.0));
+    }
+};
 struct Glows : IPaintedSurface {
     struct Params { float3 light; };
     static const uint reads = 0u;
@@ -513,6 +530,30 @@ TEST_F(Materials, AnAnswerOfLightIsLight) {
   EXPECT_GT(apart(glows.at(0), brighter.at(0)).second, 1000u);
 }
 
+// A wide panel in the place of the sun, and before it a card that throws a soft shadow on what lies under it.
+U in_soft_shadow(eval::test::Package& s, std::vector<double> at) {
+  for (U n = 0; n < s.pkg->composition->nodes.size(); ++n)
+    if (s.pkg->composition->nodes[n]->kind.AsLight()) s.base(n, P::Illuminance, constant({0}));
+  const U sun = s.light(0, schema::LightKind::Rectangle);
+  auto& light = *s.pkg->composition->nodes[sun]->kind.AsLight();
+  light.width = light.height = 1.6, light.casts_shadows = true;
+  s.base(sun, P::Power, constant({900})), s.base(sun, P::LightColor, constant({1, 1, 1})), s.base(sun, P::Translation, constant({-1.4, 1, 5}));
+  const U over = s.mesh(0);
+  s.resources.back() = card_mesh();
+  s.pkg->composition->nodes[over]->kind.AsSurface()->double_sided = true;
+  s.base(over, P::Translation, constant(at)), s.base(over, P::Scale, constant({0.35, 0.35, 0.35}));
+  return sun;
+}
+void of_marks(eval::test::Package& s, U sun, std::initializer_list<U> nodes, double size, const std::string& type = "Marks") {
+  for (const U n : nodes) {
+    const U shader = s.shader(At::PaintedSurface, type, kLook);
+    s.shader_of(shader).lamps = {sun};
+    s.shader_value(shader, "size", {size}), s.shader_value(shader, "least", {0.2}), s.shader_value(shader, "salt", {double(n)});
+    s.pkg->composition->nodes[n]->kind.AsSurface()->shader = shader;
+    s.pkg->composition->nodes[n]->kind.AsSurface()->casts_shadows = false;
+  }
+}
+
 // ---- Copies for the rows of a table, each with its own numbers of its row ---------------------------------------------------
 
 /// Twelve bent cards, turned, small and coloured as their rows say, over a floor; copies, or a node each with a shader of
@@ -520,6 +561,8 @@ TEST_F(Materials, AnAnswerOfLightIsLight) {
 struct Swarm : eval::test::Rows {
   static constexpr U kRows = 12;
   bool copies = true, told = false, moves = false, clear = false;  // clear: each as much as its row says
+  bool marks = false;  // painted in brush marks, in the soft shadow of a card that stands still
+  U sun = 0;
   static double share(U k) { return 0.3 + 0.05 * k; }
   static double angle(U k) { return 0.5 * k; }
   static double size(U k) { return 0.2 + 0.01 * k; }
@@ -535,6 +578,12 @@ struct Swarm : eval::test::Rows {
   }
   /// The value of each field, by the row's columns or by the numbers of row `k`.
   U material(const std::function<schema::ValueUnion(int column, U width)>& of) {
+    if (marks) {
+      const U shader = this->shader(At::PaintedSurface, "Marks", kLook);
+      shader_of(shader).lamps = {sun};
+      shader_value(shader, "size", {1.0}), shader_value(shader, "least", {0.2}), shader_value(shader, "salt", {0});
+      return shader;
+    }
     const U shader = this->shader(At::SurfaceMaterial, told ? "Told" : "Same", kLook);
     const auto give = [&](const char* field, int column, U width) {
       const U v = shader_value(shader, field, std::vector<double>(width, 0));
@@ -565,6 +614,7 @@ struct Swarm : eval::test::Rows {
     base(light(), P::Rotation, constant({std::sin(0.3), 0.1, 0, std::cos(0.3)}));
     const auto u = b.param(0), v = b.param(1);
     base(surface(0, u * 14.0 - 7.0, v * 9.0 - 5.0, b.constant(-1.5), 2), P::BaseColor, constant({0.4, 0.4, 0.45}));
+    if (marks) sun = in_soft_shadow(*this, {-0.6, -0.4, 1.4});
     const auto drift = [&](U n) { if (moves) tween(n, P::Translation, span, constant({0, 0, 0}), constant({0.7, 0.2, 0})); };
     if (copies) {
       const U rows = table(kRows);
@@ -653,6 +703,20 @@ TEST_F(Materials, ACopyWearsTheMaterialWithItsRowsNumbers) {
         expect_near(copies, same);
       }
     }
+}
+
+TEST_F(Materials, TheMarksOfACopyGoWithIt) {
+  if (!device->facts().rays.enabled) GTEST_SKIP() << "no shadows without rays";
+  for (const bool moves : {false, true}) {
+    SCOPED_TRACE(moves ? "moving" : "at rest");
+    const Ask ask{.steps = moves ? 4u : 1u, .frames = moves ? 2u : 1u, .two_views = moves};
+    Pictures copies, nodes;
+    Swarm of_rows, of_nodes;
+    of_rows.marks = of_nodes.marks = true, of_rows.moves = of_nodes.moves = moves, of_nodes.copies = false;
+    ASSERT_NO_FATAL_FAILURE(draw(of_rows.open(ask.frames), ask, copies));
+    ASSERT_NO_FATAL_FAILURE(draw(of_nodes.open(ask.frames), ask, nodes));
+    expect_near(copies, nodes);
+  }
 }
 
 TEST_F(Materials, ACopyLetsAsMuchLightThroughAsItsRowSays) {
@@ -788,6 +852,44 @@ TEST_F(Materials, AsMuchArrivesAtWhatLetsLightThrough) {
       for (std::size_t c = 0, each = through[k].size() / (kWide * kHigh); c + 2 < through[k].size(); c += each) dark += through[k][c] < 20 && through[k][c + 1] > 150;
       EXPECT_GT(dark, 100u);
     }
+  }
+}
+
+TEST_F(Materials, AMarkHasOneLightFromEdgeToEdge) {
+  if (!device->facts().rays.enabled) GTEST_SKIP() << "no shadows without rays";
+  for (const bool two_views : {false, true}) {
+    SCOPED_TRACE(two_views ? "from two views" : "sharp");
+    Ask ask{.moves = two_views, .steps = two_views ? 4u : 1u, .frames = two_views ? 2u : 1u, .two_views = two_views};
+    ask.more = [](eval::test::Package& s, U hills, U card) { of_marks(s, in_soft_shadow(s, {-1.15, -0.8, 1.6}), {hills, card}, 0.25); };
+    Pictures out, again, parts;
+    ASSERT_NO_FATAL_FAILURE(draw(ask, out));
+    ASSERT_NO_FATAL_FAILURE(draw(ask, again));
+    ask.dispatch_ns = 200'000;
+    ASSERT_NO_FATAL_FAILURE(draw(ask, parts));
+    EXPECT_EQ(out, again);
+    EXPECT_EQ(out, parts);
+    if (two_views) continue;  // whose marks are smeared
+    std::map<std::array<std::uint8_t, 2>, std::map<std::uint8_t, U>> marks;
+    std::size_t wrong = 0;
+    for (std::size_t k = 0, each = out[0].size() / (kWide * kHigh); k + 2 < out[0].size(); k += each) {
+      const std::uint8_t* c = out[0].data() + k;
+      if (c[0] == 255 && c[1] == 0 && c[2] == 255) ++wrong;
+      ++marks[{c[1], c[2]}][c[0]];
+    }
+    EXPECT_EQ(wrong, 0u);
+    U whole = 0, half = 0, all_of = 0, other = 0;
+    std::set<std::uint8_t> tones;
+    for (const auto& [own, light] : marks) {
+      U all = 0, most = 0, of = 0;
+      for (const auto& [v, n] : light) all += n, of = n > most ? v : of, most = std::max(most, n);
+      if (all < 40 || own == std::array<std::uint8_t, 2>{0, 0}) continue;
+      for (const auto& [v, n] : light) all_of += n, other += std::abs(int(v) - int(of)) > 1 ? n : 0;  // the output's dither is a code
+      ++whole, half += of > 40 && of < 250, tones.insert(std::uint8_t(of));
+    }
+    EXPECT_LT(other, all_of / 100) << "of " << all_of << " pixels, these have another light than most of their mark";
+    EXPECT_GT(whole, 30u);
+    EXPECT_GT(half, 4u);
+    EXPECT_GT(tones.size(), 5u);
   }
 }
 
