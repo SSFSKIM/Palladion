@@ -29,10 +29,10 @@ SPOT = np.dtype([("at", _f, 3), ("g", _f, 3), ("n", _f, 3), ("v", _f, 3), ("albe
 
 
 class Set(ctypes.Structure):
-    _fields_ = [(n, t) for n, t in (("open", ctypes.c_float), ("soft", ctypes.c_float), ("corners", ctypes.c_float), ("finest", ctypes.c_int), ("rays", ctypes.c_int), ("own", ctypes.c_int), ("ratio", ctypes.c_int), ("reach", ctypes.c_float), ("least", ctypes.c_float), ("widest", ctypes.c_int), ("still", ctypes.c_int), ("frame", ctypes.c_uint32), ("filter", ctypes.c_int), ("colour", ctypes.c_int), ("groups", ctypes.c_int), ("classic", ctypes.c_int), ("settle", ctypes.c_int), ("few", ctypes.c_float), ("sharp", ctypes.c_float), ("astride", ctypes.c_float), ("close", ctypes.c_float), ("even", ctypes.c_float))]
+    _fields_ = [(n, t) for n, t in (("open", ctypes.c_float), ("soft", ctypes.c_float), ("corners", ctypes.c_float), ("finest", ctypes.c_int), ("rays", ctypes.c_int), ("own", ctypes.c_int), ("ratio", ctypes.c_int), ("reach", ctypes.c_float), ("least", ctypes.c_float), ("widest", ctypes.c_int), ("still", ctypes.c_int), ("frame", ctypes.c_uint32), ("filter", ctypes.c_int), ("colour", ctypes.c_int), ("groups", ctypes.c_int), ("classic", ctypes.c_int), ("settle", ctypes.c_int), ("few", ctypes.c_float), ("held", ctypes.c_int), ("sharp", ctypes.c_float), ("astride", ctypes.c_float), ("close", ctypes.c_float), ("even", ctypes.c_float))]
 
 
-DEFAULT = dict(open=.35, soft=0., corners=0., finest=0, rays=4, own=32, ratio=1, reach=.5, least=3., widest=8, still=1, frame=0, filter=1, colour=1, groups=1, classic=0, settle=1, few=24., sharp=1.2, astride=2.5, close=.16, even=.1)
+DEFAULT = dict(open=.35, soft=0., corners=0., finest=0, rays=4, own=32, ratio=1, reach=.5, least=3., widest=8, still=1, frame=0, filter=1, colour=1, groups=1, classic=0, settle=1, few=24., held=1, sharp=1.2, astride=2.5, close=.16, even=.1)
 
 
 class World:
@@ -110,9 +110,9 @@ class World:
     def cells_make(self, finest=0, maps=2, rays=16):
         n = L.cells_make(self.w, finest, maps, rays)
         assert n >= 0
-        o = np.zeros(3)
+        o = np.zeros(4)
         L.cells_info(P(o))
-        self.cells_ = dict(zip(("cells", "maps", "finest"), o.astype(int)))
+        self.cells_ = dict(zip(("cells", "maps", "finest", "own"), o.astype(int)))
 
     def places(self, finest=0, maps=2, maprays=16, lobes=False, **k):
         """The form by cells that stand still."""

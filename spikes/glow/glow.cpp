@@ -461,6 +461,7 @@ struct Set {
     int classic = 0;       // for a rival: pieces are picked from the top by power over distance squared and bounds of the angles, as light trees do
     int settle = 1;
     float few = 24;
+    int held = 1;
     float sharp = 1.2f;    // with a lobe: a piece's size to its distance is held under this times the lobe's width, roughness squared
     float astride = 2.5f;  // a cell that the place's horizon cuts counts as so much nearer
     float close = .16f;    // metres: from here on nearer the rays look at the body itself too
@@ -942,7 +943,25 @@ extern "C" void cast_body(World* w, const float* from, const float* way, const f
         for (size_t i = size_t(r) * 4096; i < std::min(n, size_t(r + 1) * 4096); ++i) { const V o = ((const V*)from)[i]; met[i] = blocked(w->body.rtc, o, ((const V*)way)[i], 0, len(((const V*)at)[i] - o) * .9999f); }
     });
 }
-extern "C" void cells_info(double* o) { o[0] = cells_.cell.size(), o[1] = cells_.maps, o[2] = 0; for (auto& c : cells_.cell) o[2] += c.leaf; }
+// All that a card's kernels need of the cells: 32 numbers a cell, in the order of a walk from the top; the maps; the places.
+extern "C" void cells_write(float* cell, float* sends, float* hidden, float* points, uint8_t* npoints) {
+    const Cells& c = cells_;
+    std::vector<int> skip(c.cell.size());
+    for (int i = int(c.cell.size()) - 1; i >= 0; --i) skip[i] = c.cell[i].leaf ? i + 1 : skip[c.cell[i].child[1]];
+    for (size_t i = 0; i < c.cell.size(); ++i) {
+        const Cell& k = c.cell[i];
+        const Node& q = k.of;
+        float* o = cell + 32 * i;
+        const float v[32] = {q.mid.x, q.mid.y, q.mid.z, q.size, q.light.x, q.light.y, q.light.z, q.w, q.cov.xx, q.cov.yy, q.cov.zz, q.cov.xy, q.cov.xz, q.cov.yz, q.bend, q.even, q.n.x, q.n.y, q.n.z, q.area, q.nn.xx, q.nn.yy, q.nn.zz, q.nn.xy, q.nn.xz, q.nn.yz, 0, 0, 0, 0, 0, 0};
+        memcpy(o, v, sizeof v);
+        const uint32_t w[6] = {uint32_t(skip[i]), uint32_t(k.map) | (k.mapped ? 1u << 30 : 0) | (k.leaf ? 1u << 31 : 0), k.id, k.first, k.count, uint32_t(c.mapOf[k.map])};
+        memcpy(o + 26, w, sizeof w);
+    }
+    memcpy(sends, c.sends.data(), c.sends.size() * 12), memcpy(hidden, c.hidden.data(), c.hidden.size() * 12), memcpy(points, c.points.data(), c.points.size() * 12), memcpy(npoints, c.npoints.data(), c.npoints.size());
+}
+extern "C" void cells_boxes(float* box) { for (size_t i = 0; i < cells_.cell.size(); ++i) { const Node& q = cells_.cell[i].of; const float v[6] = {q.low.x, q.low.y, q.low.z, q.high.x, q.high.y, q.high.z}; memcpy(box + 6 * i, v, sizeof v); } }
+extern "C" void body_write(World* w, float* corners, float* light) { for (size_t i = 0; i < w->body.count; ++i) memcpy(corners + 9 * i, &w->body.tri[i].a, 36), memcpy(light + 3 * i, &w->body.tri[i].e, 12); }
+extern "C" void cells_info(double* o) { o[0] = cells_.cell.size(), o[1] = cells_.maps, o[2] = 0, o[3] = cells_.own; for (auto& c : cells_.cell) o[2] += c.leaf; }
 
 // What the cells of a map send a way, to a place so far off.
 static V letsOut(const Cells& c, int map, V to, float far, float even = 0) {
@@ -1010,6 +1029,10 @@ static void sumCells(const Body& b, const Spot& s, const Lobe* lo, const Set& se
         if (!k.mapped) {  // a part of the map's cell: what this part turns towards the place, times how much of the whole gets out
             const Node& u = cs.cell[cs.mapOf[k.map]].of;
             by = std::clamp(grey(sends) / std::max(u.w * facesOf(u, unit(d0)), 1e-20f), 0.f, 1.f);
+        }
+        if (set.held && k.mapped) {  // beside a flat face the map, read between its directions, sends light where none goes: no more than what faces that way
+            const float most = q.w * facesOf(q, unit(d0)), has = grey(sends);
+            if (has > most) sends = sends * (most / has);
         }
         bringNode(q, s, lo, p.m, p.l, to, far, k.mapped ? &sends : nullptr);
         if (set.corners > 0 && k.leaf && ratio > set.corners) {
