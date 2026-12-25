@@ -10,11 +10,12 @@ import subprocess
 import numpy as np
 import pytest
 
-from palladion import InWorld, Mobject, ParametricFunction, Scene, Square, Wait
+from palladion import InWorld, Mesh, Mobject, ParametricFunction, Scene, ShaderMaterial, ShaderSampler, Square, Wait
 from palladion.core import Camera, ColorBy, Density, ImagePaint, Light, PaintUse, Path, Surface, SurfaceLines
 from palladion.core.nodes import SurfaceMap
 from palladion.core.tables import Copies, Table
 from palladion.ir import schema_fb as fb
+from palladion.theme.colors import srgb_to_linear
 
 SHEET = dict(positions=[(-9, -9, 0), (9, -9, 0), (9, 9, 0), (-9, 9, 0)], indices=[(0, 1, 2), (0, 2, 3)])
 
@@ -535,3 +536,34 @@ def test_copies_by_the_rows_of_a_table(tmp_path):
             sheets.append(child([(turned(turn[k], p) + place[k]) * 1.2 + (0.1, -0.1, 0.2) for p in points], tuple(map(float, color[k])), f"row {k}"))
     _, want, _ = draw(tmp_path, *sheets, sun(), camera(), size=(48, 48), options=("--tolerance", "0.5", "--unchecked"))
     assert np.count_nonzero(want.sum(2)) > 400 and np.abs(picture - want).max() < 6 / 255 and np.abs(picture - want).mean() < .2 / 255
+
+
+def test_a_surface_that_wears_a_shader(tmp_path):
+    # Stripes along x of two colours, of which a hole takes every other pair; and the same in a mirror's place, by its own share.
+    (tmp_path / "stripes.slang").write_text("""
+import palladion.shader;
+struct Stripes : ISurfaceMaterial {
+    struct Params { [Color] float3 a, b; float wide; Tex2D cloth; Sampler way; };
+    static const uint reads = 0u;
+    static Material eval(Params p, MaterialPoint at) {
+        const int k = int(floor(at.own.x / p.wide));
+        const float3 c = (k & 1) == 0 ? p.a : at.base * p.b;
+        return metalRough(c, 0.0, 1.0).withOpacity((k & 2) == 0 ? 1.0 : 0.25);
+    }
+};
+""")
+    stripes = ShaderMaterial(tmp_path / "stripes.slang", "Stripes", a=(1.0, 0.5, 0.25), b=(1.0, 1.0, 1.0), wide=0.5, cloth=np.zeros((2, 2, 4), np.uint8), way=ShaderSampler())
+    square_ = Mesh([(-9, -9, 0), (9, -9, 0), (9, 9, 0), (-9, 9, 0)], [(0, 1, 2), (0, 2, 3)], material=stripes, color=(0.2, 0.2, 0.2))
+    c = camera()
+    c.vertical_fov = 2 * math.atan(1 / 3)  # two metres high
+    run, picture, record = draw(tmp_path, square_, sun(), c, size=(8, 4), options=("--unchecked",))
+    assert picture is not None, run.stderr
+    lit = 2 / math.pi
+    a, b = np.array([1.0, srgb_to_linear(0.5), srgb_to_linear(0.25)]) * lit, np.array([srgb_to_linear(0.2)] * 3) * lit
+    # At -2 to 2 by half metres: k = -4 to 3, whose second bit makes the holes.
+    want = [a, b, a * 0.25, b * 0.25] * 2
+    assert np.allclose(picture[1], encoded(np.array(want)), atol=2e-3), picture[1]
+    assert record["shaders"]["types"] == "Stripes" and record["shaders"]["compiler"].startswith("slangc ") and len(record["shaders"]["module"]) == 64
+    assert record["shaders"]["shared"] == ""
+    run, _, _ = draw(tmp_path, square_, sun(), c, options=("--light", "all"))
+    assert run.returncode == 3 and "shader" in run.stderr

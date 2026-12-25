@@ -84,11 +84,11 @@ template <class T> struct Whole2D : Texture2D<T> {
   Whole2D(const Texture2D<T>& t) : Texture2D<T>(t) {}
   T SampleGrad(SamplerState s, const float2& at, const float2&, const float2&) const { return this->SampleLevel(s, at, 0.0f); }
 };
-typedef void Load(const void*, int, int, float*);
-typedef void Read(const void*, const void*, float, float, float*);
+typedef void LoadCall(const void*, int, int, float*);
+typedef void ReadCall(const void*, const void*, float, float, float*);
 struct Ours : ITexture {
-  const void* of; unsigned w, h; Load* load; Read* read;
-  Ours(const void* of, unsigned w, unsigned h, Load* load, Read* read) : of(of), w(w), h(h), load(load), read(read) {}
+  const void* of; unsigned w, h; LoadCall* load; ReadCall* read;
+  Ours(const void* of, unsigned w, unsigned h, LoadCall* load, ReadCall* read) : of(of), w(w), h(h), load(load), read(read) {}
   TextureDimensions GetDimensions(int) override { TextureDimensions d; d.reset(); d.shape = SLANG_TEXTURE_2D; d.width = w, d.height = h, d.numberOfLevels = 1; return d; }
   void Load(const int32_t* v, void* out, size_t size) override { float o[4]; load(of, v[0], v[1], o); memcpy(out, o, size < 16 ? size : 16); }
   void Sample(SamplerState s, const float* at, void* out, size_t size) override { SampleLevel(s, at, 0, out, size); }
@@ -97,10 +97,13 @@ struct Ours : ITexture {
 #define Texture2D Whole2D
 #include "code.cpp"
 #undef Texture2D
-extern "C" void* exact_texture(const void* of, unsigned w, unsigned h, Load* load, Read* read) { return static_cast<ITexture*>(new Ours(of, w, h, load, read)); }
+extern "C" void* exact_texture(const void* of, unsigned w, unsigned h, LoadCall* load, ReadCall* read) { return static_cast<ITexture*>(new Ours(of, w, h, load, read)); }
 extern "C" void exact_free(void* t) { delete static_cast<Ours*>(static_cast<ITexture*>(t)); }
-template <class G, class T, class A> void on(void (*call)(G, T*, A*), const void* g, void* t, void* a) { call(*static_cast<const G*>(g), static_cast<T*>(t), static_cast<A*>(a)); }
-extern "C" void exact_ask(const void* g, void* t, void* a) { on(exact_call, g, t, a); }
+template <class G, class T, class A> void on(void (*call)(G*, T*, A*), void* g, void* t, void* a) {
+  static_assert(sizeof(T) == TOLD && sizeof(A) == ANSWERED);
+  call(static_cast<G*>(g), static_cast<T*>(t), static_cast<A*>(a));
+}
+extern "C" void exact_ask(void* g, void* t, void* a) { on(exact_call, g, t, a); }
 )";
 
 void write(const fs::path& to, const std::string& text) {
@@ -190,7 +193,7 @@ struct Code::Library {
   void* library = nullptr;
   void* (*texture)(const void*, unsigned, unsigned, void (*)(const void*, int, int, float*), void (*)(const void*, const void*, float, float, float*)) = nullptr;
   void (*free)(void*) = nullptr;
-  void (*ask)(const void*, void*, void*) = nullptr;
+  void (*ask)(void*, void*, void*) = nullptr;
   ~Library() {
     if (library) dlclose(library);
   }
@@ -216,7 +219,7 @@ struct Asked : Written {
     w.tangent[0] = float(t.tangent.x), w.tangent[1] = float(t.tangent.y), w.tangent[2] = float(t.tangent.z), w.tangent[3] = float(t.hand);
     put(w.base, t.base), w.value = float(t.value), w.frame = float(t.frame), w.steps = float(Told::kFiner), w.front = t.front;
     AnsweredWords a{};
-    const Given given{words.data(), textures.data(), states.data()};
+    Given given{words.data(), textures.data(), states.data()};
     code->ask(&given, &w, &a);
     Answered out{.base = vec(a.base), .light = vec(a.light), .metalness = a.metalness, .roughness = a.roughness, .shaded = a.open, .opacity = a.share, .spread = a.spread, .alone = a.alone != 0};
     if (a.bends) out.normal = vec(a.normal);
@@ -246,7 +249,7 @@ Code::Code(const std::string& module, const std::vector<File>& files, const std:
   if (module.find("float steps;") == std::string::npos) throw Refused("a shader built before a point said how many of its changes go to a pixel");
   std::string caller = "import palladion.shader;\nimport \"" + files[0].path + "\";\n";
   caller += kCaller;
-  caller += "export __extern_cpp void exact_call(Given g, Told* t, Answered* o) {\n    " + type + ".Params p;\n";
+  caller += "export __extern_cpp void exact_call(Given* g, Told* t, Answered* o) {\n    " + type + ".Params p;\n";
   std::size_t word = 0, textures = 0, samplers = 0;
   for (const Field& f : fields_) {
     if (f.type == Field::Type::Texture || f.type == Field::Type::Sampler) {
@@ -285,7 +288,7 @@ Code::Code(const std::string& module, const std::vector<File>& files, const std:
   }
   write(where / "module" / "palladion" / "shader.slang", module + kReads);
   write(where / "call.slang", caller);
-  write(where / "round.cpp", "#include \"" + (slang() / "include" / "slang-cpp-prelude.h").string() + "\"\n#include <cstring>\n" + kRound);
+  write(where / "round.cpp", "#include \"" + (slang() / "include" / "slang-cpp-prelude.h").string() + "\"\n#include <cstring>\n#define TOLD " + std::to_string(sizeof(ToldWords)) + "\n#define ANSWERED " + std::to_string(sizeof(AnsweredWords)) + "\n" + kRound);
   std::string said;
   if (!run({slang() / "bin" / "slangc", where / "call.slang", "-target", "cpp", "-I", where / "module", "-I", where / "of", "-o", where / "code.cpp"}, where, said))
     throw Refused("the shader " + type + ", which slangc does not make C++ of: " + said);

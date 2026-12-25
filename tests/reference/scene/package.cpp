@@ -1,6 +1,7 @@
 #include "package.h"
 
 #include <atomic>
+#include <regex>
 #include <stdexcept>
 #include <thread>
 
@@ -280,6 +281,101 @@ SurfaceImage image_of(const schema::SurfaceMap& map, const eval::EvaluatedPaint&
   return out;
 }
 
+/// What `node`, a Shader, says of a surface, with the values that `nodes` gives it.
+std::shared_ptr<const Written> written_by(const schema::ScenePackage& package, std::uint32_t node, const std::vector<eval::EvaluatedNode>& nodes, const ir::Container& container,
+                                          std::map<std::pair<std::uint32_t, std::string>, std::shared_ptr<const Code>>& kept, std::map<ir::Hash, std::shared_ptr<const Image>>& images,
+                                          Reading::Shaders& told) {
+  const auto& all = *package.composition()->nodes();
+  const schema::Shader& shader = *all.Get(node)->kind_as_Shader();
+  if (shader.point() != schema::ShaderPoint::SurfaceMaterial) throw Refused("a surface whose shader is painted");
+  const std::string type = shader.type_name()->str();
+  const std::uint32_t source = shader.source()->index();
+  const schema::Baked* baked = package.baked();
+  if (!baked || !baked->shaders() || !baked->shader_build()) throw Refused("a shader that the package does not hold built");
+  const schema::BakedShader* found = nullptr;
+  for (const schema::BakedShader* b : *baked->shaders())
+    if (b->source()->index() == source && b->type_name()->str() == type) found = b;
+  if (!found) throw std::runtime_error(type + ": a shader that was not built");
+  const auto held = [&](const schema::ResourceRef& r) { return container.resource(r.index()); };
+  using Type = Code::Field::Type;
+  std::vector<Code::Field> fields;
+  if (found->fields())
+    for (const schema::ShaderField* f : *found->fields()) {
+      const auto is = [&]() -> Type {
+        switch (f->type()) {
+          case schema::ShaderFieldType::Float: return Type::Float;
+          case schema::ShaderFieldType::Int: return Type::Int;
+          case schema::ShaderFieldType::Uint: return Type::Uint;
+          case schema::ShaderFieldType::Bool: return Type::Bool;
+          case schema::ShaderFieldType::Texture: return Type::Texture;
+          case schema::ShaderFieldType::Sampler: return Type::Sampler;
+          default: throw Refused("a shader that reads numbers on a grid");
+        }
+      };
+      fields.push_back({is(), f->name()->str(), f->size(), f->elements()});
+    }
+  const auto& files = *flatbuffers::GetRoot<schema::ShaderSource>(held(*shader.source()).data())->files();
+  std::shared_ptr<const Code>& code = kept[{source, type}];
+  if (!code) {
+    std::vector<Code::File> texts;
+    for (const schema::ShaderFile* f : files) texts.push_back({f->path()->str(), f->text()->str()});
+    const auto module = held(*baked->shader_build()->module_());
+    code = std::make_shared<const Code>(flatbuffers::GetRoot<schema::ShaderSource>(module.data())->files()->Get(0)->text()->str(), texts, type, fields);
+  }
+  told.types.insert(type), told.module = ir::blake3(held(*baked->shader_build()->module_())).hex();
+  for (const schema::ShaderFile* f : files)
+    for (const char* function : {"resolved", "random", "random3", "noise", "encoded", "linear", "tangentNormal"})
+      if (std::regex_search(f->text()->str(), std::regex("\\b" + std::string(function) + "\\s*\\("))) told.shared.insert(function);
+  Code::Values values;
+  if (found->fields())
+    for (const schema::ShaderField* f : *found->fields()) {
+      const std::string name = f->name()->str();
+      if (f->type() == schema::ShaderFieldType::Texture) {
+        const schema::ShaderTexture* texture = nullptr;
+        if (shader.textures())
+          for (const schema::ShaderTexture* t : *shader.textures())
+            if (t->field()->str() == name) texture = t;
+        if (!texture) throw std::runtime_error(type + "." + name + ": no texture");
+        if (!texture->image()) throw Refused("a shader that reads what another shader makes");
+        const auto bytes = held(*texture->image());
+        std::shared_ptr<const Image>& image = images[ir::blake3(bytes)];
+        if (!image) {
+          const schema::ImageData& data = *flatbuffers::GetRoot<schema::ImageData>(bytes.data());
+          if (!data.pixels()) throw Refused("a shader that reads a picture of numbers");
+          image = std::make_shared<const Image>(Image{data.width(), data.height(), {data.pixels()->begin(), data.pixels()->end()}});
+        }
+        values.textures.push_back({image, f->color()});
+      } else if (f->type() == schema::ShaderFieldType::Sampler) {
+        const schema::ShaderSampler* sampler = nullptr;
+        if (shader.samplers())
+          for (const schema::ShaderSampler* s : *shader.samplers())
+            if (s->field()->str() == name) sampler = s;
+        if (!sampler) throw std::runtime_error(type + "." + name + ": no sampler");
+        const auto wrap = [](schema::TextureWrap w) { return w == schema::TextureWrap::Clamp ? Code::Sampler::Wrap::Clamp : w == schema::TextureWrap::Repeat ? Code::Sampler::Wrap::Repeat : Code::Sampler::Wrap::Mirror; };
+        values.samplers.push_back({sampler->smooth(), wrap(sampler->wrap_u()), wrap(sampler->wrap_v())});
+      } else {
+        const std::size_t first = values.numbers.size();
+        values.numbers.resize(first + std::size_t(f->size()) * f->elements());
+        std::size_t met = 0;
+        for (std::uint32_t i = node + 1; i < all.size(); ++i) {
+          const schema::ShaderValue* v = all.Get(i)->kind_as_ShaderValue();
+          if (!v || all.Get(i)->parent() != std::int64_t(node) || v->field()->str() != name) continue;
+          if (v->size() != f->size() || v->element() >= f->elements()) throw std::runtime_error(type + "." + name + ": a value of another size than its field");
+          ++met;
+          for (std::size_t k = 0; k < f->size(); ++k) {
+            double x = nodes[i][PropertyId::ShaderElement][k];
+            if (f->color() && k < 3) x = decode(x);
+            if (f->range()) x = std::clamp(x, f->range()->x(), f->range()->y());
+            values.numbers[first + v->element() * f->size() + k] = x;
+          }
+        }
+        if (met != f->elements()) throw std::runtime_error(type + "." + name + ": not all of it is given");
+      }
+    }
+  const std::shared_ptr<const Written> made = code->with(std::move(values));
+  return {made.get(), [made, code](const Written*) {}};  // the code outlives it
+}
+
 Palette palette_of(const schema::ColorBy& by, double share, const schema::ScenePackage& package, std::uint32_t node) {
   Palette p{.low = by.low(), .high = by.high(), .share = std::clamp(share, 0.0, 1.0)};
   switch (by.interpolation()) {
@@ -453,6 +549,7 @@ static eval::PackageResources resources_of(const ir::Container& package) {
 }
 struct Reader::Kept {
   std::map<ir::Hash, std::shared_ptr<const Image>> images;
+  std::map<std::pair<std::uint32_t, std::string>, std::shared_ptr<const Code>> codes;  // by source and type
   std::optional<eval::Graph> graph;
   std::vector<eval::NodeFacts> facts;
   void open(const ir::Container& package) {
@@ -563,6 +660,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       c.place = place;
       c.perspective = node.kind_as_Camera()->projection() == schema::Projection::Perspective;
       c.height = c.perspective ? 2 * std::tan(e[PropertyId::VerticalFov][0] / 2) : e[PropertyId::OrthoHeight][0];
+      c.pixel = 1.0 / std::max(choices.height, 1);
       c.near = e[PropertyId::NearClip][0], c.far = e[PropertyId::FarClip][0], c.ev100 = then[i][PropertyId::ExposureEv100][0];
       if (c.perspective) c.aperture = e[PropertyId::Aperture][0], c.focus = e[PropertyId::FocusDistance][0];
       for (std::size_t k = 0; k < 2; ++k) c.shift[k] = e[PropertyId::LensShift][k] / scene.frame_size()->y();
@@ -658,7 +756,6 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         bool drawn = true;
         const auto not_drawn = [&](const char* kind) { refuse(kind), drawn = false; };
         if (grouped[i]) not_drawn("surface in a group that shows as one picture");
-        if (surface.shader() != UINT32_MAX) not_drawn("surface whose material is a package's shader");
         const bool formula = e.geometry.kind == eval::NodeGeometry::Kind::Kernel;
         if (!formula && e.geometry.kind != eval::NodeGeometry::Kind::Mesh) not_drawn("surface of a kind this renderer does not know");
         if (!drawn) break;
@@ -673,6 +770,18 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         for (std::uint32_t k = 0; surface.maps() && k < surface.maps()->size(); ++k)
           body.images.push_back(image_of(*surface.maps()->Get(k), m.paints->maps.at(k), [&](const ir::Hash& h) -> std::shared_ptr<const Image>& { return kept_->images[h]; }, evaluator));
         body.display_referred = e.domain == schema::RadiometricDomain::DisplayReferred;
+        if (surface.shader() != UINT32_MAX) {
+          if (choices.all_light) {
+            refuse("surface whose material is a package's shader, by all the light");
+            break;
+          }
+          try {
+            body.written = written_by(*package.package(), surface.shader(), then, package, kept_->codes, kept_->images, out.shaders);
+          } catch (const Refused& e) {
+            out.undrawn[e.what()].push_back(name);
+            break;
+          }
+        }
         const schema::ColorBy* by = surface.color_by();
         if (by) body.palette = palette_of(*by, m[PropertyId::ColorByShare][0], *package.package(), i);
         body.node = i, body.place = place;
@@ -768,6 +877,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
           case schema::DensityKind::Haze: air.kind = Kind::Haze, air.covers = true; break;
           case schema::DensityKind::Cone: air.kind = Kind::Cone; break;
           case schema::DensityKind::Shaft: air.kind = Kind::Shaft; break;
+          default: refuse("light or mist of a kind this renderer does not know"); continue;
         }
         air.amount = strength * (air.covers && air.kind != Kind::Haze ? -std::log1p(-std::min(opacity, 0.9999)) : opacity);
         if (air.amount > 0) world.air.push_back(air);
