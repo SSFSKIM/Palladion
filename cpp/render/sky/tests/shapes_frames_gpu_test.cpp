@@ -29,28 +29,28 @@ constexpr bool kLit = true;
 struct Film : eval::test::Package {
   std::shared_ptr<st::Blobs> blobs = std::make_shared<st::Blobs>();
 
-  std::uint32_t surface(S::SurfaceSourceUnion source, std::array<double, 3> at, double size, std::array<double, 3> color) {
+  std::uint32_t surface(S::SurfaceSourceUnion source, S::ValueUnion at, double size, std::array<double, 3> color) {
     S::SurfaceT s;
     s.source = std::move(source), s.double_sided = true;
     S::NodeKindUnion k;
     k.Set(std::move(s));
     const auto n = add(std::move(k), 0, "Mesh", S::Embedding::Inherit, S::RadiometricDomain::SceneReferred);
-    base(n, P::Translation, constant({at[0], at[1], at[2]}));
+    base(n, P::Translation, std::move(at));
     base(n, P::Scale, constant({size, size, size}));
     base(n, P::BaseColor, constant({color[0], color[1], color[2]}));
     return n;
   }
-  std::uint32_t plain(const std::vector<double>& p, const std::vector<double>* normals, const std::vector<std::uint32_t>& t, std::array<double, 3> at, double size, std::array<double, 3> color) {
+  std::uint32_t plain(const std::vector<double>& p, const std::vector<double>* normals, const std::vector<std::uint32_t>& t, S::ValueUnion at, double size, std::array<double, 3> color) {
     flatbuffers::FlatBufferBuilder fb;
     fb.Finish(S::CreateMeshDataDirect(fb, &p, normals, nullptr, &t));
     S::MeshResourceT m;
     m.data = std::make_unique<S::ResourceRef>(ref({fb.GetBufferPointer(), fb.GetBufferPointer() + fb.GetSize()}));
     S::SurfaceSourceUnion u;
     u.Set(std::move(m));
-    return surface(std::move(u), at, size, color);
+    return surface(std::move(u), std::move(at), size, color);
   }
   /// A mesh with these samples: as itself, or as the plain mesh that it is at `at`.
-  std::uint32_t body(bool shape, const st::Mesh& m, const std::vector<st::Sample>& samples, scene::Shape::At at, std::array<double, 3> where, double size, std::array<double, 3> color) {
+  std::uint32_t body(bool shape, const st::Mesh& m, const std::vector<st::Sample>& samples, scene::Shape::At at, S::ValueUnion where, double size, std::array<double, 3> color) {
     scene::Shape is;
     S::SampledMeshT s;
     for (const st::Sample& k : samples) {
@@ -72,7 +72,7 @@ struct Film : eval::test::Package {
       s.sample_step = std::int64_t(std::llround(kStep * double(eval::kFlicksPerSecond))), s.between = S::ShapeBetween::Mixed;
       S::SurfaceSourceUnion u;
       u.Set(std::move(s));
-      return surface(std::move(u), where, size, color);
+      return surface(std::move(u), std::move(where), size, color);
     }
     is.step = float(kStep);
     std::vector<double> p, n;
@@ -80,7 +80,7 @@ struct Film : eval::test::Package {
       for (const double x : v.place) p.push_back(float(x));
       n.insert(n.end(), v.normal.begin(), v.normal.end());
     }
-    return plain(p, &n, m.indices, where, size, color);
+    return plain(p, &n, m.indices, std::move(where), size, color);
   }
   static st::Sample wave(std::uint32_t across, std::uint32_t down, double at, double far) {
     st::Sample s;
@@ -121,20 +121,19 @@ struct Film : eval::test::Package {
     const auto sky = light(0, S::LightKind::Sky), fill = light(0, S::LightKind::Fill);
     base(sky, P::LightColor, constant({.4, .6, 1})), base(sky, P::HorizonColor, constant({.7, .8, 1})), base(sky, P::GroundColor, constant({.3, .3, .3}));
     base(sky, P::Illuminance, constant({1})), base(fill, P::Illuminance, constant({.3}));
-    plain({-8, -6, 0, 8, -6, 0, 8, 6, 0, -8, 6, 0}, nullptr, {0, 1, 2, 0, 2, 3}, {0, 0, 0}, 1, {.6, .6, .6});
+    plain({-8, -6, 0, 8, -6, 0, 8, 6, 0, -8, 6, 0}, nullptr, {0, 1, 2, 0, 2, 3}, constant({0, 0, 0}), 1, {.6, .6, .6});
     t().root = frames(kFrames);
     // One that is held between two samples, twice, and a large one whose points all go along x.
     const st::Mesh small = st::grid(30, 30), large = st::grid(100, 60);
     const std::vector<st::Sample> held{wave(30, 30, 0, 0), wave(30, 30, 1, 0)};
     for (const double x : {-2.4, 1.1}) {
-      const auto n = body(shapes, small, held, {0, 1, .4f}, {x, -1.2, .8}, .9, {.8, .4, .3});
+      const auto n = body(shapes, small, held, {0, 1, .4f}, constant({x, -1.2, .8}), .9, {.8, .4, .3});
       if (shapes) base(n, P::SampleTime, constant({.4 * kStep}));
     }
     std::vector<st::Sample> goes;
     for (int k = 0; k < (shapes ? 6 : 1); ++k) goes.push_back(wave(100, 60, 0, kFast * kStep * k));
-    const auto n = body(shapes, large, goes, {}, {-1, 1, 1}, 1.1, {.3, .5, .8});
+    const auto n = body(shapes, large, goes, {}, shapes ? constant({-1, 1, 1}) : expr({(b.constant(-1) + 1.1 * kFast * b.time()).id, b.constant(1).id, b.constant(1).id}), 1.1, {.3, .5, .8});
     if (shapes) base(n, P::SampleTime, expr({b.time().id}));
-    else base(n, P::Translation, expr({(b.constant(-1) + 1.1 * kFast * b.time()).id, b.constant(1).id, b.constant(1).id}));
     settle();
     const auto built = eval::test::build(*this);
     EXPECT_TRUE(built);
