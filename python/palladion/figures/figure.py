@@ -30,7 +30,7 @@ WITHIN = {"eyes": .16, "brows": .30, "mouth": .42, "face": .30, "head": .60, "ne
 OVERLAP = {"eyes": 0.0, "brows": .10, "mouth": .17, "head": .06, "neck": .06, "hands": .10}
 #: What gives a hand weight: by how many seconds the body is ahead of it, how much of its way shoulder and chest go along, how far it bows upward (seconds squared
 #: a metre, for the square of its pace) and how far it hangs back at the wrist (radians for each length of the arm a second).
-LEADS, GOES, LIFTS, TRAILS = .12, .05, .02, .13
+LEADS, GOES, LIFTS, TRAILS = .17, .05, .02, .13
 
 
 def turned(turn, nod, tilt, share=1.0):

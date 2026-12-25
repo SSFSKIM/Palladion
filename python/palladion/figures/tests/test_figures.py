@@ -389,7 +389,7 @@ def test_a_hand_has_weight(figure):
     act = figure.act({0: {"right hand": {"at": side}}, 1.5: {"right hand": {"at": up, "with": "wrist"}}, 3: {"right hand": {"at": side}}, 4: {"right hand": {"at": side, "by": (0, -.05, .05)}}}, alive=0)
     t = np.arange(0, 4.2, 1 / 60)
     S = act.state(t)
-    hand, elbow = (S.matrix(b)[:, :3, 3] for b in ("rightHand", "rightUpperArm"))
+    hand, shoulder = (S.matrix(b)[:, :3, 3] for b in ("rightHand", "rightUpperArm"))
     pace = lambda p: np.linalg.norm(np.diff(p, axis=0), axis=1) * 60  # noqa: E731
     v = pace(hand)
     rises, falls, nods = (np.flatnonzero((v > .05) & (t[1:] > a) & (t[1:] < b)) for a, b in ((0, 1.7), (1.7, 3.15), (3.15, 4.2)))
@@ -398,6 +398,6 @@ def test_a_hand_has_weight(figure):
         assert v[rows].max() < 2.5 * v[rows].mean()  # nowhere at once
         assert np.argmax(v[rows]) < .55 * len(rows)  # sooner fast than slow again
         assert np.abs(np.diff(v[rows])).max() < .35
-    first = lambda p: np.argmax(np.cumsum(pace(p)[:100]) > .5 * pace(p)[:100].sum())  # noqa: E731
-    assert first(elbow) < first(hand) - 3  # half of the shoulder's way is done well before half of the hand's
+    half = lambda p: np.argmax(np.linalg.norm(p - p[0], axis=1) > .5 * np.linalg.norm(p[108] - p[0]))  # noqa: E731
+    assert half(shoulder) < half(hand) - 3  # and it goes a little further than it stays
     assert np.allclose(hand[t > 1.62][0], up, atol=2e-3)
