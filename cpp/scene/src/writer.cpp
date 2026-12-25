@@ -3259,6 +3259,8 @@ void Writer::tier1_opening(const Scene& s0) {
   }
   for (const std::uint32_t i : o_.densities)
     if (auto a = density(s0, i)) airs3_.push_back(i), t.densities.push_back(std::move(*a));
+  if (!light_) light_.emplace(e_, o_.lights);
+  light_->open([&](std::uint32_t i) -> const EvaluatedNode& { return node(s0, i); });
 }
 
 void Writer::tier1_first() {
@@ -3276,8 +3278,7 @@ void Writer::tier1_first() {
       if (const auto& shown = shared_run3(std::uint32_t(r.part))->made) r.shared = {shown, shown->run.get()}, r.drawn = &shown->drawn;
   shows3_ = !scene3_->cards.empty() || !scene3_->densities.empty() || std::ranges::any_of(runs3_, &Run::shows);
   if (!shows3_) return;
-  if (light_) light_->clear();
-  else light_.emplace(e_, o_.lights);
+  light_->clear();
   // Nothing needs these two to be the opening's, so they cost no evaluation there: every place in the frame counts from the
   // one origin, and the exposure is one number.
   const Scene& s0 = *scenes_[0];

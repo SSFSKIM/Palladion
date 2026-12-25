@@ -58,10 +58,24 @@ class LightSteps {
       if (const auto kind = e.nodes[i].light; kind == Kind::Directional || kind == Kind::Rectangle)
         lamps_.push_back({i, {}});
       else
-        around_.push_back(i), alone_ = alone_ && kind == Kind::Fill, automatic_ = automatic_ || (kind == Kind::Fill && e.nodes[i].automatic);
+        around_.push_back(i), alone_ = alone_ && kind == Kind::Fill, automatic_ = automatic_ || (kind == Kind::Fill && e.nodes[i].automatic),
+        sky_sends_ = sky_sends_ || (kind != Kind::Fill && e.nodes[i].casts_shadows);
     if (!e.sent) return;
     for (const SentLight::Light& l : e.sent->lights)
-      from_.push_back(l.of == SentLight::Of::Lamp ? std::size_t(std::ranges::find(lamps_, l.node, &Lamp::node) - lamps_.begin()) : lamps_.size() + std::size_t(l.of) - 1);
+      if (l.of == SentLight::Of::Lamp) from_.push_back(std::size_t(std::ranges::find(lamps_, l.node, &Lamp::node) - lamps_.begin()));
+      else if (l.of == SentLight::Of::Shine) from_.push_back(lamps_.size() + 5 + shines_.size()), shines_.push_back(l.node);
+      else from_.push_back(lamps_.size() + std::size_t(l.of) - 1);
+    shining_.resize(shines_.size());
+  }
+
+  /// How the things shine that change it, as the frame opens: `node(i)` is the EvaluatedNode of i then.
+  template <class NodeOf>
+  void open(NodeOf&& node) {
+    for (std::size_t k = 0; k < shines_.size(); ++k) {
+      const EvaluatedNode& n = node(shines_[k]);
+      shining_[k] = {};
+      if (n.visible) std::copy_n(n[P::Emission].begin(), 3, shining_[k].begin());
+    }
   }
 
   /// The next step, at `time`: `node(i)` is the EvaluatedNode of i at it, `world(i)` its world transform, `origin` the view's.
@@ -69,7 +83,8 @@ class LightSteps {
   void add(std::int64_t time, const std::array<double, 3>& origin, NodeOf&& node, WorldOf&& world) {
     // What each light gives: a lamp's lux or lumens, then what is overhead, at the horizon and below, 1, and what comes evenly from far off.
     std::vector<std::array<double, 3>> given(lamps_.size() + 5);
-    double suns = 0, scale = automatic_ ? 0 : 1;
+    given.insert(given.end(), shining_.begin(), shining_.end());
+    double suns = 0, scale = automatic_ || !sky_sends_ ? 0 : 1;
     std::size_t lamp = 0;
     for (auto& [i, steps] : lamps_) {
       const EvaluatedNode& n = node(i);
@@ -138,7 +153,7 @@ class LightSteps {
     if (!e_.sent || sent_.empty()) return out;
     out.sent.light = ir::Within<ir::SentValue>::of(sent_);
     if (out.sent.light.dark()) return out;
-    out.sent.reach = float(e_.sent->reach), out.sent.near = float(e_.sent->near);
+    out.sent.reaches = e_.sent->reaches, out.sent.near = float(e_.sent->near);
     for (const auto& p : e_.sent->places) out.sent.places.push_back({float(p[0] - origin_[0]), float(p[1] - origin_[1]), float(p[2] - origin_[2])});
     return out;
   }
@@ -166,7 +181,8 @@ class LightSteps {
     std::array<std::array<std::array<double, 4>, 3>, ir::kMostSentPlaces> sum{};
     for (std::size_t l = 0; l < lights; ++l)
       for (std::size_t c = 0; c < 3; ++c) {
-        const double much = given[from_[l]][c] * scale;
+        const bool shines = s.lights[l].of == SentLight::Of::Glow || s.lights[l].of == SentLight::Of::Shine;  // whatever fill there is
+        const double much = given[from_[l]][c] * (shines ? 1 : scale);
         if (much == 0) continue;
         for (std::size_t k = 0; k < places; ++k) {
           const auto &a = s.at(one, l, k)[c], &b = s.at(share > 0 ? next : one, l, k)[c];
@@ -189,6 +205,9 @@ class LightSteps {
   std::vector<std::uint32_t> around_;  // skies, environments and fills
   bool alone_ = true;       // they are all fills
   bool automatic_ = false;  // one of them is
+  bool sky_sends_ = false;  // a sky or an environment, whose light things keep off and send on
+  std::vector<std::uint32_t> shines_;             // the surfaces that change how they shine
+  std::vector<std::array<double, 3>> shining_;    // and how each does in the frame
   std::vector<std::size_t> from_;  // of each measured light, which of a step's lights it is of
   std::array<double, 3> origin_{};
   std::vector<ir::SkyValue> sky_;

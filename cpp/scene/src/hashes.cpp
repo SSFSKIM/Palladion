@@ -254,10 +254,10 @@ Hash light_step_hash(const Scene3& s, std::size_t step, Bytes* preimage) {
   const SkyValue& sky = s.sky.at(step);
   e.f32s(sky.overhead).f32s(sky.horizon).f32s(sky.ground).f32s(s.fill.at(step).color);
   if (!s.sent.places.empty()) {
-    e.count(s.sent.places).f32(s.sent.reach).f32(s.sent.near);
+    e.count(s.sent.places).f32(s.sent.near);
     const ir::SentValue& v = s.sent.light.at(step);
     for (std::size_t k = 0; k < s.sent.places.size(); ++k) {
-      e.f32s(s.sent.places[k]);
+      e.f32s(s.sent.places[k]).f32(s.sent.reaches[k]);
       for (const auto& four : v.at[k]) e.f32s(four);
     }
   }

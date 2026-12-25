@@ -26,8 +26,9 @@ struct SentLight {
   enum class Of : std::uint8_t {
     Lamp,                       // `node`: a sun's lux, a panel's lumens, of each colour
     Overhead, Horizon, Ground,  // what the skies and environments have there together
-    Glow,                       // what shines by itself, as it does at the moment
+    Glow,                       // what shines by itself, but for each Shine, as it does at the moment
     Even,                       // light that comes evenly from far off, of which this counts what arrives too
+    Shine,                      // `node`: a surface whose emission changes, for each unit of it
   };
   struct Light {
     Of of = Of::Glow;
@@ -38,7 +39,7 @@ struct SentLight {
   using Place = std::array<Four, 3>;  // for red, green and blue
 
   std::vector<std::array<double, 3>> places;  // in the world
-  double reach = 1;                           // how far one of them reaches, about
+  std::vector<float> reaches;                 // how far each of them does, about
   double near = 1.2;                          // within which what stands near a surface keeps some of it off, in the world's units
   std::vector<Light> lights;
   std::vector<std::int64_t> frames;  // the moments, ascending

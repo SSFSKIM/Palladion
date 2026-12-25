@@ -223,16 +223,28 @@ class SurfaceHandle(SpaceHandle):
 
     @casts_shadows.setter
     def casts_shadows(self, value) -> None:
+        self._for_the_film("casts_shadows", value, "whether it throws a shadow")
+
+    @property
+    def lights_others(self) -> bool:
+        """Whether its emission lights what is about it. Without this it is only seen to shine."""
+        return self.node.lights_others
+
+    @lights_others.setter
+    def lights_others(self, value) -> None:
+        self._for_the_film("lights_others", value, "whether it lights others")
+
+    def _for_the_film(self, name: str, value, what: str) -> None:
         from palladion.mobject.at_line import FilmHolds
         from palladion.mobject.handle import _guard_edit, is_view
 
         if is_view(self):
-            raise FilmHolds(f"{self._real!r}: whether it throws a shadow holds for the whole film: say casts_shadows= where it "
+            raise FilmHolds(f"{self._real!r}: {what} holds for the whole film: say {name}= where it "
                             "is made, or show a copy that says otherwise in its place")
         if _IN_CALL and (call := stepping.CALL.get()) is not None:
-            call.refuse_edit(self, "whether it throws a shadow")
+            call.refuse_edit(self, what)
         _guard_edit(self)
-        self.node.casts_shadows = bool(value)
+        setattr(self.node, name, bool(value))
 
 
 def grid_points(node, components=None) -> np.ndarray:

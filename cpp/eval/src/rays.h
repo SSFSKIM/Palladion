@@ -237,6 +237,20 @@ struct Shape {
   std::vector<Side> sides;  // in the tree's order
   BoxTree tree;
   Extent box;
+  std::vector<double> areas;  // of the triangles before each and it together, where something asks (measure)
+
+  float area(std::uint32_t t) const {
+    const auto& [a, b, c] = triangles[t];
+    const V3 n = cross(points[b] - points[a], points[c] - points[a]);
+    const float s = std::sqrt(dot(n, n)) / 2;
+    return std::isfinite(s) ? s : 0;
+  }
+  void measure() {
+    if (areas.size() == triangles.size()) return;
+    areas.resize(triangles.size());
+    double sum = 0;
+    for (std::uint32_t t = 0; t < triangles.size(); ++t) areas[t] = sum += double(area(t));
+  }
 
   void ready(unsigned threads) {
     std::vector<Extent> boxes(triangles.size());

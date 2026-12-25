@@ -1034,6 +1034,7 @@ class Realizer {
     for (std::uint32_t i = 0; i < e_.nodes.size(); ++i)
       if (prep(i).kind == S::NodeKind::Light) lights.push_back(i);
     LightSteps steps(e_, lights);
+    steps.open([&](std::uint32_t i) -> const EvaluatedNode& { return steps_.opened(i); });
     for (std::size_t k = 0; k < steps_.size(); ++k)
       steps.add(steps_.scenes[k].time, origin_, [&](std::uint32_t i) -> const EvaluatedNode& { return steps_.node(k, i); },
                 [&](std::uint32_t i) -> const Mat4& { return steps_.node(k, i).world; });

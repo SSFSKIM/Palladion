@@ -2060,6 +2060,7 @@ class Surface(Node):
     function that reads time() or a tracker.
 
     `casts_shadows` False: it keeps no light out, a lamp's or the sky's. It is seen, and lit, as any other.
+    `lights_others` False: its emission is only seen, and lights nothing about it.
 
     `maps`: the images on it (SurfaceMap), in the order of SURFACE_MAPS, each on an ImagePaint that is in the scene, as a
     child of the surface is. A mesh lies them by `uvs`, two numbers for each position, v upwards, or by `uvs2`; a normal's
@@ -2094,7 +2095,7 @@ class Surface(Node):
     def __init__(self, fn: Callable | None = None, *children: Node, u_range=(0.0, 1.0), v_range=(0.0, 1.0),
                  samples=None, positions=None, indices=None, normals=None, crease: float | None = None,
                  mesh: tuple | None = None, double_sided: bool = False, color_by: ColorBy | None = None,
-                 lines: SurfaceLines | None = None, casts_shadows: bool = True, resolution=None, uvs=None, uvs2=None,
+                 lines: SurfaceLines | None = None, casts_shadows: bool = True, lights_others: bool = True, resolution=None, uvs=None, uvs2=None,
                  tangents=None, values=None, colors=None, **kw):
         if resolution is not None:
             if samples is not None:
@@ -2107,6 +2108,7 @@ class Surface(Node):
         self.color_by = color_by
         self.lines = lines
         self.casts_shadows = bool(casts_shadows)
+        self.lights_others = bool(lights_others)
         if mesh is not None:  # checked by its maker, and shared: many surfaces hold the same three arrays
             self.mesh, self.uvs, self.uvs2, self.tangents = mesh, uvs, uvs2, tangents
         elif fn is not None:

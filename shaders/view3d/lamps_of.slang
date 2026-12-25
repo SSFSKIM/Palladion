@@ -99,7 +99,7 @@ void sentBack(AroundLight* c, float3 at, float3 n, float3 r, out float3 facing, 
     [loop] for (uint k = 0; k < uint(c->fill.w); ++k) {
         const FillPlace f = c->place[k];
         const float3 d = f.at.xyz - at;
-        const float near = 1.0 / (dot(d, d) * f.at.w + 0.02), w = near * near;
+        const float near = 1.0 / (1.0 + dot(d, d) * f.at.w), two = near * near, w = f.at.w * two * two;
         all += w, red += w * f.red, green += w * f.green, blue += w * f.blue;
     }
     const float4 a = float4(1.0, n), b = float4(1.0, r);

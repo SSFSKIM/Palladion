@@ -698,6 +698,7 @@ class SentLightOf(object):
     Ground = 3
     Glow = 4
     Even = 5
+    Shine = 6
 
 
 # What a field of a shader's Params holds.
@@ -6622,8 +6623,16 @@ class Surface(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 4294967295
 
+    # Its Emission lights what is about it. Without this it is only seen to shine.
+    # Surface
+    def LightsOthers(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return True
+
 def SurfaceStart(builder):
-    builder.StartObject(9)
+    builder.StartObject(10)
 
 def SurfaceAddSourceType(builder, sourceType):
     builder.PrependUint8Slot(0, sourceType, 0)
@@ -6654,6 +6663,9 @@ def SurfaceAddCut(builder, cut):
 
 def SurfaceAddShader(builder, shader):
     builder.PrependUint32Slot(8, shader, 4294967295)
+
+def SurfaceAddLightsOthers(builder, lightsOthers):
+    builder.PrependBoolSlot(9, lightsOthers, 1)
 
 def SurfaceEnd(builder):
     return builder.EndObject()
@@ -11990,7 +12002,7 @@ def CreateSentLightKey(builder, of, node):
 
 # What the scene's surfaces send on of its light, over every bounce, measured by the build from what the camera sees
 # (cpp/eval sent_light.h). A surface at x that faces n gets from each light, times that light, in each colour
-#   sum over the places k of w_k (a + b . n),   w_k = v_k^2 / sum v^2,   v_k = 1 / (|x - place_k|^2 / reach^2 + 0.02)
+#   sum over the places k of w_k (a + b . n),   w_k = v_k / sum v,   v_k = p_k / (1 + p_k |x - place_k|^2)^4,   p_k = 1 / (12 reach_k^2)
 # with (a, b) the four numbers of the moment, the light, the place and the colour; at a time between two moments, those evenly between.
 class SentLight(object):
     __slots__ = ['_tab']
@@ -12038,11 +12050,31 @@ class SentLight(object):
         return o == 0
 
     # SentLight
-    def Reach(self):
+    def Reaches(self, j):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
         if o != 0:
-            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
-        return 0.0
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # SentLight
+    def ReachesAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Float32Flags, o)
+        return 0
+
+    # SentLight
+    def ReachesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # SentLight
+    def ReachesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        return o == 0
 
     # SentLight
     def Lights(self, j):
@@ -12120,8 +12152,11 @@ def SentLightAddPlaces(builder, places):
 def SentLightStartPlacesVector(builder, numElems):
     return builder.StartVector(24, numElems, 8)
 
-def SentLightAddReach(builder, reach):
-    builder.PrependFloat64Slot(1, reach, 0.0)
+def SentLightAddReaches(builder, reaches):
+    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(reaches), 0)
+
+def SentLightStartReachesVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
 
 def SentLightAddLights(builder, lights):
     builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(lights), 0)
@@ -15575,11 +15610,31 @@ class SentAround(object):
         return o == 0
 
     # SentAround
-    def Reach(self):
+    def Reaches(self, j):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
         if o != 0:
-            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
-        return 0.0
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # SentAround
+    def ReachesAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Float32Flags, o)
+        return 0
+
+    # SentAround
+    def ReachesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # SentAround
+    def ReachesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        return o == 0
 
     # SentAround
     def Values(self, j):
@@ -15651,8 +15706,11 @@ def SentAroundAddPlaces(builder, places):
 def SentAroundStartPlacesVector(builder, numElems):
     return builder.StartVector(12, numElems, 4)
 
-def SentAroundAddReach(builder, reach):
-    builder.PrependFloat32Slot(1, reach, 0.0)
+def SentAroundAddReaches(builder, reaches):
+    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(reaches), 0)
+
+def SentAroundStartReachesVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
 
 def SentAroundAddValues(builder, values):
     builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(values), 0)
