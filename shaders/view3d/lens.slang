@@ -46,14 +46,14 @@ struct Lens {
 };
 // A pose in a tile: its nearest and farthest disc, and where to it goes over the picture while the shutter is open: least and most, px.
 // Of what bends it is one group of its places, which go nearly alike: from here to where they are when the shutter opens and closes (Ways).
-struct Go { float first, last; uint set, pad; float4 box, way; };
+struct Go { float first, last; uint set; float moves; float4 box, way; };
 struct Own {
     float first, last, widest, least;  // its nearest and farthest disc, the widest, and the least soft one
     float hidden, shows;               // the least soft of what is hidden in it; the farthest that shows
     uint n, pad;
     Go go[kOwn];
 };
-struct Come { uint n; uint set[kFew], whose[kFew]; float first[kFew], last[kFew]; };  // the nearest first; `whose`: a tile of the view and one of its own, 3 bits
+struct Come { uint n; uint set[kFew], whose[kFew]; float first[kFew], last[kFew], moves[kFew]; };  // the nearest first; `moves`: how far while the shutter is open, px; `whose`: a tile of the view and one of its own, 3 bits
 struct Tile { float first, last, least; uint kind, sides, pad[3]; };     // `sides`: which of its 3 x 3 are of the next coarser class
 struct State { uint reach, open, pad[2]; };  // how far anything of the view reaches, px, a float's bits; whether some pixel shows nothing
 
@@ -429,7 +429,7 @@ void csGoes(uint3 i : SV_DispatchThreadID) {
         }
         if (bends(set)) j = like < kOwn && (least < kAlike || n == kOwn) ? like : n;
         if (j < n) { own[j].first = max(own[j].first, c); own[j].last = min(own[j].last, c); }
-        else if (n < kOwn) own[n++] = { c, c, set, 0u, float4(0), way };
+        else if (n < kOwn) own[n++] = { c, c, set, 0.0, float4(0), way };
     }
     const float2 middle = float2(i.xy) * float(kTile) + 0.5 * float(kTile);
     float reach = 0.0;
@@ -449,6 +449,7 @@ void csGoes(uint3 i : SV_DispatchThreadID) {
         }
         const float2 more = 0.1 * (abs(lo) + abs(hi)) + (bends(go.set) ? kAlike : 0.0), far = max(abs(lo - more), abs(hi + more));
         go.box = float4(lo - more, hi + more);
+        go.moves = length(hi - lo);
         reach = max(reach, max(abs(go.first), abs(go.last)) + max(far.x, far.y));
         to->go[j] = go;
     }
@@ -470,7 +471,7 @@ void csReach(uint3 i : SV_DispatchThreadID) {
     const float nearest = mine->first, shows = mine->shows;
     float first = -2e4, last = 2e4, widest = 0.0, least = 1e4, goes = 0.0, open = 1e4;
     uint n = 0u, set[kFew] = {}, whose[kFew] = {};
-    float from[kFew] = {}, to[kFew] = {};
+    float from[kFew] = {}, to[kFew] = {}, by_[kFew] = {};
     [loop] for (int k = 0; k < wide * wide; ++k) {
         const int2 by = int2(k % wide, k / wide) - most, q = at + by;
         if (any(q < 0) || any(q >= size)) continue;
@@ -500,17 +501,17 @@ void csReach(uint3 i : SV_DispatchThreadID) {
                 }
                 if (like < kFew && (nearestWay < 0.5 || n == kFew)) m = like;
             }
-            if (m == n) { if (n == kFew) continue; set[n] = go.set; whose[n] = ownIndex(uint2(q)) << 3u | j; from[n] = -2e4; to[n] = 2e4; ++n; }
-            from[m] = max(from[m], nearer); to[m] = min(to[m], go.last);
+            if (m == n) { if (n == kFew) continue; set[n] = go.set; whose[n] = ownIndex(uint2(q)) << 3u | j; from[n] = -2e4; to[n] = 2e4; by_[n] = 0.0; ++n; }
+            from[m] = max(from[m], nearer); to[m] = min(to[m], go.last); by_[m] = max(by_[m], go.moves);
         }
     }
     // The nearest first: what they show ends the search among the others.
     for (uint j = 1; j < n; ++j) {
         const uint s = set[j], w = whose[j];
-        const float a = from[j], b = to[j];
+        const float a = from[j], b = to[j], v = by_[j];
         uint k = j;
-        for (; k > 0u && from[k - 1u] < a; --k) { set[k] = set[k - 1u]; whose[k] = whose[k - 1u]; from[k] = from[k - 1u]; to[k] = to[k - 1u]; }
-        set[k] = s; whose[k] = w; from[k] = a; to[k] = b;
+        for (; k > 0u && from[k - 1u] < a; --k) { set[k] = set[k - 1u]; whose[k] = whose[k - 1u]; from[k] = from[k - 1u]; to[k] = to[k - 1u]; by_[k] = by_[k - 1u]; }
+        set[k] = s; whose[k] = w; from[k] = a; to[k] = b; by_[k] = v;
     }
     // Where what is near ends within its disc, some of the lens sees past it what it hides here.
     if (g.pane == 0u && nearest > 2.0 && open < shows - 1.0) least = min(least, mine->hidden);
@@ -521,7 +522,7 @@ void csReach(uint3 i : SV_DispatchThreadID) {
     r->first[index] = t;
     Come* come = r->come + index;
     come->n = n;
-    for (uint j = 0; j < n; ++j) { come->set[j] = set[j]; come->whose[j] = whose[j]; come->first[j] = from[j]; come->last[j] = to[j]; }
+    for (uint j = 0; j < n; ++j) { come->set[j] = set[j]; come->whose[j] = whose[j]; come->first[j] = from[j]; come->last[j] = to[j]; come->moves[j] = by_[j]; }
 }
 // The classes, no two neighbours more than one step apart. A coarser class is asked for one tile on: its mean reads over its border.
 // What is transparent has its own say: where one of the two is sharp or at rest and the other isn't, every pixel is asked.
@@ -605,7 +606,7 @@ bool next<let step : uint>(In4 discs, In4 bounds, Way w, inout float c, inout ui
     return false;
 }
 static const uint kStart = 3u;  // the level at which a place begins
-struct Shown { float c, a; float2 at; int2 cell; uint l; bool near; };
+struct Shown { float c, a, moves; float2 at; int2 cell; uint l; bool near; };
 // The light of what was met, between the four nearest cells where they all hold it, else its own cell's; w: how much of it is there at all.
 float4 lightOf<let step : uint>(Shown m, float spread) {
     Refs* r = refs();
@@ -647,12 +648,13 @@ bool bent(uint set, float2 px, float2 o, float moment, uint layer, DescriptorHan
     return false;
 }
 // The first of what is transparent that a place sees before `shut`: its light and what it takes; and its disc.
-float4 paneOf<let step : uint>(uint tile, float4 place, float2 px, float spread, float shut, out float disc) {
+float4 paneOf<let step : uint>(uint tile, float4 place, float2 px, float spread, float shut, out float disc, out float moves) {
     Refs* r = refs();
     Come* come = r->paneCome + tile;
     const uint n = come->n;
     float4 seen = 0.0;
     disc = -1e9;
+    moves = 0.0;
     const float2 o = place.xy;
     for (uint j = 0; j < n; ++j) {
         const float first = tight<step>(come->first[j]), final = tight<step>(come->last[j]);
@@ -671,6 +673,7 @@ float4 paneOf<let step : uint>(uint tile, float4 place, float2 px, float spread,
             if (!next<step>(r->paneDiscs, r->paneBounds, w, c, l, 1e9, stop, m)) break;
             if (r->paneSets.Load(int3(levelAt(m.l) + m.at, 0)).x != set) { c = m.end; l = min(m.l + 1u, kLevels - 1u); continue; }
             disc = m.hit;
+            moves = come->moves[j];
             const uint2 all = whole();
             const uint level = uint(clamp(int(0.5 + log2(max(spread * abs(m.hit), 1.0))), 0, int(kLevels) - 2));
             const float2 at = clamp(w.px + w.o * m.hit + (w.o - o) * (farther<step>(m.hit) - farther<step>(about)), 0.01, float2(lens()->size) - 0.01);
@@ -689,12 +692,14 @@ static const float kSharp = 1.7, kSoft = 2.7;  // px of disc: up to where a thin
 struct Sum {
     float4 near, far, sharp, mid;
     float3 none;
-    [mutating] void add<let step : uint>(float c, float4 y, float z) {
+    // `moves`: how far the thing goes while the shutter is open. What goes farther than a pixel or two is a mean of few moments, which the
+    // pixels about have between them.
+    [mutating] void add<let step : uint>(float c, float moves, float4 y, float z) {
         if (step > 0u) {
             if (c > 0.0) near += y; else { far += y; none.x += z; }
             return;
         }
-        const float size = abs(wholeOf(c)), soft = smoothstep(kSharp, kSoft, size), some = (1.0 - soft) * smoothstep(0.6, 1.4, size), own = 1.0 - soft - some;
+        const float size = abs(wholeOf(c)), soft = smoothstep(kSharp, kSoft, size), some = (1.0 - soft) * max(smoothstep(0.6, 1.4, size), smoothstep(1.0, 2.5, moves)), own = 1.0 - soft - some;
         if (c > 0.0) near += y * soft; else { far += y * soft; none.x += z * soft; }
         mid += y * some; none.z += z * some;
         sharp += y * own; none.y += z * own;
@@ -732,6 +737,7 @@ void ask<let step : uint>(uint kind, uint group, uint thread) {
             const float about = clamp(0.5 * (first + final), -200.0, 200.0);
             float in, out_;
             const bool bend = bends(set);
+            const float moves = come->moves[j];
             Line line;
             if (bend) line = bentLine(r->own[come->whose[j] >> 3u].go[come->whose[j] & 7u].way, place.z, px, o); else line = lineOf(set, place.z, px, o);
             const Way w = wayOf(keptLine<step>(line, o, about), spread, in, out_);
@@ -758,7 +764,7 @@ void ask<let step : uint>(uint kind, uint group, uint thread) {
                     continue;
                 }
                 Shown x;
-                x.c = m.hit; x.a = m.a > 0.98 ? 1.0 : m.a; x.cell = m.at; x.l = m.l; x.near = m.near;
+                x.c = m.hit; x.moves = moves; x.a = m.a > 0.98 ? 1.0 : m.a; x.cell = m.at; x.l = m.l; x.near = m.near;
                 x.at = clamp(on + (w.o - o) * (farther<step>(m.hit) - farther<step>(about)), 0.01, float2(p->size) - 0.01);
                 if (found == 0u || x.c <= hit[min(found, 3u) - 1u].c) { if (found < 3u) hit[found++] = x; }
                 else if (x.c > hit[0].c) { hit[2] = hit[1]; hit[1] = hit[0]; hit[0] = x; found = min(found + 1u, 3u); }
@@ -767,19 +773,19 @@ void ask<let step : uint>(uint kind, uint group, uint thread) {
                 gone = m.hit; c = min(c, m.hit) - w.eps;
             }
         }
-        float left = 1.0, before = -1e9;
+        float left = 1.0, before = -1e9, goes = 0.0;
         float4 pane = 0.0;
-        if (panes) pane = paneOf<step>(index, place, px, spread, found > 0u && hit[0].a == 1.0 ? hit[0].c : -1e8, before);
+        if (panes) pane = paneOf<step>(index, place, px, spread, found > 0u && hit[0].a == 1.0 ? hit[0].c : -1e8, before, goes);
         for (uint j = 0; j < found && left > kNone; ++j) {
             const Shown x = hit[j];
             if (before >= x.c) {
-                sum.add<step>(before, pane * left, 0.0);
+                sum.add<step>(before, goes, pane * left, 0.0);
                 left *= 1.0 - pane.a; before = -1e9;
             }
             const float4 light = lightOf<step>(x, spread);
             const float by = left * x.a;
             left -= by;
-            sum.add<step>(x.c, float4(light.rgb, 1.0) * by, (1.0 - light.a) * by);
+            sum.add<step>(x.c, x.moves, float4(light.rgb, 1.0) * by, (1.0 - light.a) * by);
         }
         if (found > 0u) met += 1.0;  // what the view doesn't show: the other places stand for it
     }
@@ -789,7 +795,7 @@ void ask<let step : uint>(uint kind, uint group, uint thread) {
         written()->far0.Store(at, sum.far * by);
         written()->sharp.Store(at, sum.sharp * by);
         written()->mid.Store(at, sum.mid * by);
-        written()->none0.Store(at, float4(sum.none * by, 0.0));
+        written()->none0.Store(at, float4(sum.none, sum.far.a) * by);
     } else {
         if (step == 1u) written()->near1.Store(at, sum.near * by); else written()->near2.Store(at, sum.near * by);
         if (step == 1u) written()->far1.Store(at, sum.far * by); else written()->far2.Store(at, sum.far * by);
@@ -888,14 +894,17 @@ void csTogether(uint3 i : SV_DispatchThreadID) {
             float none;
             shared(at, r->near0, r->far0, r->none0, open, near, far, none);
             const SamplerState between = r->between;
-            float2 empty = float2(open ? r->none0.Load(q).y : 0.0, 0.0);
+            // The mean over the pixels next to it, of what is nearly sharp or moves; and of how much of what is far and soft comes past.
+            float4 also = 0.0;
             for (int k = 0; k < 4; ++k) {
                 const float2 uv = (float2(i.xy) + float2(k & 1, k >> 1)) / float2(p->picture);
                 mid += 0.25 * r->mid.SampleLevel(between, uv, 0.0);
-                if (open) empty.y += 0.25 * r->none0.SampleLevel(between, uv, 0.0).z;
+                also += 0.25 * r->none0.SampleLevel(between, uv, 0.0);
             }
-            const float4 sharp = r->sharp.Load(q);
-            const float back = r->far0.Load(q).a, all = sharp.a + mid.a + back;  // how much of each behind what is near: the pixel's own places say it
+            const float4 sharp = r->sharp.Load(q), mine = r->none0.Load(q);
+            const float2 empty = open ? float2(mine.y, also.z) : float2(0.0);
+            // Behind what is near its own places say how much of each there is, as far as a thing is the pixel's own.
+            const float back = lerp(also.w, mine.w, saturate(sharp.a / max(sharp.a + mid.a, 1e-3))), all = sharp.a + mid.a + back;
             float4 rest = float4(sharp.rgb + mid.rgb, empty.x + empty.y);
             if (far.a > 0.0) rest += float4(far.rgb, none) / far.a * back;
             bool known = all > 1e-3;

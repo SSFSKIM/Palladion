@@ -40,7 +40,7 @@ struct Numbers {  // Lens
   float background[4];
   std::array<std::array<float, 4>, 16 * kPlaces> where;
 };
-inline constexpr Address kGo = 48, kOwnBytes = 32 + kOwnPoses * kGo, kCome = 4 + 16 * kFew, kTileBytes = 32, kState = 16;
+inline constexpr Address kGo = 48, kOwnBytes = 32 + kOwnPoses * kGo, kCome = 4 + 20 * kFew, kTileBytes = 32, kState = 16;
 inline constexpr Address kQueueHead = 16 * kClasses, kRecord = 64;  // kRecord: of a stored view
 
 enum Slot : U { Values, Posed_, Chunks, Table, Near, Far, Disc, Sets, Bounds, Own, Come, First, Tiles, Queue, State,
@@ -357,6 +357,13 @@ double lens_reach(const scene::View& v, std::uint32_t height) {
   double most = 0;
   for (const scene::CameraStep& c : v.steps)
     if (const auto d = discs_of(c, height)) most = std::max(most, d->kr * d->focus);
+  return most;
+}
+float lens_apart(const scene::View& v, std::uint32_t height) {
+  static const double least = std::getenv("PLD_APART") ? std::atof(std::getenv("PLD_APART")) : 1;  // px between their discs
+  float most = 0;
+  for (const scene::CameraStep& c : v.steps)
+    if (const auto d = discs_of(c, height)) most = std::max(most, float(least * raster_depth(c)[1] / d->kr));
   return most;
 }
 bool lens_shows(const scene::View& v, std::uint32_t height) {

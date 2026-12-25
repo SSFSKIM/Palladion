@@ -39,6 +39,10 @@ bool lens_shows(const scene::View&, std::uint32_t height);
 /// may reach farther.
 double lens_reach(const scene::View&, std::uint32_t height);
 
+/// How much farther, in the raster's depth, the surface lies that the lens sees behind another: what comes nearer to it, as the inner side of
+/// a thin wall does, is as good as in one place with it, and hides what lies there.
+float lens_apart(const scene::View&, std::uint32_t height);
+
 /// The kind and its implementation, for Vulkan alone; after register_shutter_lookup.
 void register_lens(graph::Registry&);
 void register_lens_open(graph::Registry&);  // its part

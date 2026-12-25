@@ -431,7 +431,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   if (registry_->kind(view3d::kLit) && description->scene3 && (given || roots.lens || shadows::shadowed(*description) || view3d::needs_lit(*description->scene3) || copies)) {
     roots.lit = true;
     static const bool behind = std::getenv("PLD_BEHIND") != nullptr;  // trial: with what lies behind the nearest surfaces
-    if (behind || roots.lens) roots.behind = 0.f;
+    if (behind) roots.behind = 0.f;
+    if (roots.lens) roots.behind = view3d::lens_apart(*description->view, settings.output_height);
     if (shadows::casts(*description) && registry_->kind(shadows::kLampSharesKind)) {
       rays::Casters::Choice choice;
       choice.bytes = mesh_bytes;
