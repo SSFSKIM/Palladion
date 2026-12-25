@@ -142,6 +142,8 @@ const DEEPEST: usize = 2;
 /// Points and items that the filters of a document may make: a result that is read twice is there twice, so a few
 /// lines of a file can ask for any number. The illustrations' most is 31,000.
 const MOST: usize = 2_000_000;
+/// Nodes and points of definitions that uses may lower again: some seconds of a crafted file.
+const USES: usize = 200_000;
 /// Pixels of a document's noises, which take a second for ten million.
 const GRAINS: u64 = 1 << 27;
 /// Dashes of one stroke.
@@ -151,7 +153,9 @@ impl Document {
     pub fn lower(&self) -> Lowered {
         super::deep(|| {
             let (refused, altered) = (Vec::new(), Vec::new());
-            let mut l = Lower { doc: self, refused, altered, made: 0, noises: HashMap::new(), noise: 0, limited: false };
+            let size = |n: &Node| 1 + if let Kind::Path(p) = &n.kind { p.outline.elements().len() } else { 0 };
+            let left = USES + self.nodes.iter().map(size).sum::<usize>();
+            let mut l = Lower { doc: self, refused, altered, made: 0, left, noises: HashMap::new(), noise: 0, limited: false };
             let mut items = l.node(self.root, Affine::IDENTITY);
             // Else it is lowered again without what it hides (parts.rs).
             if !(l.limited && hides(&items)) {
@@ -168,6 +172,9 @@ struct Lower<'a> {
     altered: Vec<Remark>,
     /// Counted against [`MOST`].
     made: usize,
+    /// Nodes and points that may still be met: a pattern or a mask is lowered again for each that uses it, so definitions
+    /// that each use the next one twice ask for any number.
+    left: usize,
     /// By the names their pictures have so far.
     noises: HashMap<Vec<u8>, Noise>,
     /// Counted against [`GRAINS`].
@@ -244,6 +251,15 @@ impl Lower<'_> {
     fn node(&mut self, id: NodeId, above: Affine) -> Vec<Item> {
         let doc = self.doc;
         let node = &doc.nodes[id];
+        let points = if let Kind::Path(p) = &node.kind { p.outline.elements().len() } else { 0 };
+        if self.left <= points {
+            if self.left > 0 {
+                self.refuse("definitions used too many times", id);
+            }
+            (self.left, self.limited) = (0, true);
+            return Vec::new();
+        }
+        self.left -= 1 + points;
         let to = above * node.place;
         if node.opacity == 0.0 || to.determinant() == 0.0 {
             return Vec::new();
@@ -424,7 +440,9 @@ impl Lower<'_> {
             None => steps().flat_map(|by| placed(user, Affine::translate(by), items.clone())).collect(),
         };
         let items = placed(user, place, items);
-        Some(Item::Group(Group { clip: Some(within), opacity, ..group(user, items) }))
+        // What blends in a tile meets nothing outside it.
+        let isolate = blends(&items);
+        Some(Item::Group(Group { clip: Some(within), opacity, isolate, ..group(user, items) }))
     }
 
     /// The paint and its opacity; `None` where it paints nothing.
@@ -690,7 +708,11 @@ pub(super) fn shows(items: &[Item]) -> impl Iterator<Item = &Item> {
 fn weight(items: &[Item]) -> usize {
     let one = |item: &Item| match item {
         Item::Draw(d) => {
-            let inner = if let Ground::Soft(s) = &d.paint { weight(&s.content) } else { 0 };
+            let inner = match &d.paint {
+                Ground::Soft(s) => weight(&s.content),
+                Ground::Gradient(g) => g.stops.len(),
+                _ => 0,
+            };
             1 + d.outline.elements().len() + inner
         }
         Item::Group(g) => {
@@ -1414,7 +1436,7 @@ fn plain(items: &[Item], map: Affine, opacity: f64, tile: Rect) -> Option<Vec<Dr
             }
             Item::Draw(_) => return None,
             // The tile's own border, by which the pieces are cut here.
-            Item::Group(g) if g.clip.as_ref().is_none_or(|c| map == Affine::IDENTITY && c.path == tile.to_path(0.1)) => {
+            Item::Group(g) if g.clip.as_ref().is_none_or(|c| map * g.place == Affine::IDENTITY && c.path == tile.to_path(0.1)) => {
                 let alone = g.opacity == 1.0 || matches!(g.items[..], [Item::Draw(_)]);
                 if g.mask.is_some() || g.blend != Blend::Normal || !alone {
                     return None;

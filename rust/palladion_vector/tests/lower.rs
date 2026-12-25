@@ -256,6 +256,32 @@ fn a_pattern_is_one_draw_for_each_of_its_shapes() {
 }
 
 #[test]
+fn a_tile_is_a_picture_of_its_own() {
+    let (doc, l) = read(
+        r##"<clipPath id="k"><rect width="10" height="10"/></clipPath>
+        <pattern id="p" width="10" height="10" patternUnits="userSpaceOnUse"><rect width="6" height="6" style="mix-blend-mode:multiply"/></pattern>
+        <pattern id="q" width="10" height="10" patternUnits="userSpaceOnUse"><g transform="translate(-5 -5)" clip-path="url(#k)"><rect width="20" height="20"/></g></pattern>
+        <rect id="a" width="30" height="30" fill="url(#p)"/><rect id="b" width="30" height="30" fill="url(#q)"/>"##,
+    );
+    let within = |id: &str| match &group(&doc, &l, id).items[..] {
+        [Item::Group(g)] => g,
+        i => panic!("{id} holds {i:?}"),
+    };
+    assert!(within("a").isolate && !within("b").isolate);
+    // The clip shows a quarter of each tile, not the tile.
+    let clips = |items: &[Item]| {
+        fn first(items: &[Item]) -> Option<kurbo::Rect> {
+            items.iter().find_map(|i| match i {
+                Item::Group(g) => g.clip.as_ref().map(|c| g.place.transform_rect_bbox(c.path.bounding_box())).filter(|r| r.x0 < 0.0).or_else(|| first(&g.items)),
+                _ => None,
+            })
+        }
+        first(items)
+    };
+    assert!(clips(&within("b").items).is_some(), "{:?}", within("b").items);
+}
+
+#[test]
 fn what_cannot_be_said_is_refused_with_its_element() {
     let (doc, l) = read(
         r##"<pattern id="p" width="1e-6" height="1e-6" patternUnits="userSpaceOnUse"><rect width="2" height="2"/></pattern>
