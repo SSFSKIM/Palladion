@@ -129,7 +129,7 @@ def test_a_group_and_an_arrow_pass_it_on_to_what_can_shine():
     assert both.emission == P.GREEN
     arrow = P.Arrow3D().set(emission=P.TEAL)
     assert light(arrow.rod) == light(arrow.tip) == pytest.approx(linear(P.TEAL))
-    with refused("color=.*own colour|flat"):
+    with refused("drawn flat.*brightness="):
         flat.emission = P.RED
     with refused("P.Sphere"):
         P.Group().emission = P.RED
@@ -617,6 +617,39 @@ def test_random_scripts_with_values_go_as_roughness_goes(seed, film):
     for m in things:
         got, want = ([ev.prop(m.node.key, prop, f)[0] for f in range(len(ev.frames))] for prop in ("emission", "roughness"))
         np.testing.assert_allclose(got, want, atol=1e-6, err_msg=m.node.key)
+
+
+def test_light_in_the_air_is_light_already():
+    halo = P.Halo(unlit=True)
+    assert halo.unlit and halo.emission is None
+    halo.unlit = False
+    assert halo.node.domain == 0
+    with refused("strength="):
+        halo.emission = P.RED
+    both = P.Group(halo, P.Sphere()).set(emission=P.RED, emission_strength=2)
+    assert light(both[1]) == pytest.approx(linear(P.RED, 2)) and both.emission == P.RED
+
+
+def test_a_glow_adds_to_it_and_leaves_what_was_said(film):
+    ball = P.Sphere(color=P.BLACK, emission=P.RED, emission_strength=2, key="ball", glow=P.Glow(white=1))
+    plain = P.Sphere(color=P.BLACK, emission=P.RED, emission_strength=2, key="plain")
+    film.scene.add(ball, plain)
+    film.scene.play(ball.animate(rate_func=P.linear).set(emission_strength=4), plain.animate(rate_func=P.linear).set(emission_strength=4))
+    film.scene.to_wire()
+    assert (ball.emission, ball.emission_strength) == (P.RED, 4)
+    twin = ball.copy().set(emission=P.BLUE)
+    twin.node.key = "twin"
+    film.scene.add(twin)
+    film.scene.wait(.1)
+    got = film.light("ball", "plain", "twin")
+    np.testing.assert_allclose(got[:FPS, 0] - got[:FPS, 1], 1, atol=1e-6)  # the white that the glow brings
+    assert got[-1, 2] == pytest.approx(np.array(linear(P.BLUE, 4)) + 1, abs=1e-6)
+    still = P.Sphere(color=P.BLACK, emission=P.RED, glow=True)
+    P.Scene().add(still)
+    s = P.Scene()
+    s.add(still)
+    s.to_wire()
+    assert light(still.copy()) == pytest.approx(linear(P.RED)) and still.emission_strength == 1 and still.copy().emission == P.RED
 
 
 def test_a_shader_gives_all_of_a_surfaces_look_its_light_too():

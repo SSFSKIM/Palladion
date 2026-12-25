@@ -47,8 +47,8 @@ _NOOP, _EDIT, _REPLACE, _POINTS_MOVED, _PARTIAL, _UNKNOWN = "noop", "edit", "rep
 _PAINT_READS = frozenset({
     "get_color", "get_colors", "get_fill_color", "get_fill_colors", "get_fill_opacity", "get_fill_opacities",
     "get_stroke_color", "get_stroke_colors", "get_stroke_width", "get_stroke_opacity", "get_stroke_opacities",
-    "get_opacity", "get_sheen_direction", "get_sheen_factor", "get_style", "color", "fill_color", "stroke_color",
-    "emission", "emission_strength", "roughness", "metalness"})
+    "get_opacity", "get_brightness", "get_sheen_direction", "get_sheen_factor", "get_style", "color", "fill_color",
+    "stroke_color", "emission", "emission_strength", "roughness", "metalness"})
 _BOX_READS = frozenset({
     "get_gradient_start_and_end_points", "get_critical_point", "get_edge_center", "get_corner", "get_center",
     "get_bounding_box", "get_top", "get_bottom", "get_right", "get_left", "get_zenith", "get_nadir",
@@ -57,7 +57,7 @@ _BOX_READS = frozenset({
 _PAINT, _POINTS = frozenset({"paint"}), frozenset({"points"})
 # The properties of a node that say nothing of where it is, how large or of what shape.
 _PAINTED = frozenset({"fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width", "opacity", "layer_opacity",
-                      "base_color", "emission", "roughness", "metalness", "visible", "z_index"})
+                      "base_color", "emission", "roughness", "metalness", "visible", "z_index", "brightness"})
 _PLACING = frozenset({"box", "points"})  # what a placement moves: every read but paint
 # The reads a translation leaves as they were: on an object placed by avoidance as a whole (it,
 # or an owner above it, avoids) they answer, since a placement only translates (package.fbs Avoid).

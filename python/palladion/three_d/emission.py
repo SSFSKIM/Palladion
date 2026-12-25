@@ -34,13 +34,30 @@ def _refuse(message: str, fix: str):
     raise DiagnosticError("EMISSION_INVALID", message, *call_site(), fix=fix)
 
 
+def _same(some, others) -> bool:
+    return all(a is b or not is_expr(a) and not is_expr(b) and a == b for a, b in zip(some, others, strict=True))
+
+
+def own(node) -> tuple:
+    """The light of `node` as it is without what a glow adds to it (`with_glow`)."""
+    now, glowing = node.base("emission"), node.__dict__.get("_glowing")
+    return glowing[0] if glowing is not None and _same(glowing[1], now) else now
+
+
+def with_glow(node, light) -> None:
+    """Has `node` shine as `light`, its own (`own`) and what its glow adds."""
+    before = own(node)
+    node.emission = tuple(light)
+    node._glowing = before, node.base("emission")
+
+
 def light(node) -> tuple:
     """`((red, green, blue), strength)`, linear, as `node` was given them."""
     if held := lights(node):
         (r, g), (b, _), (s, _) = (t.base("value") for t in held)
         return (r, g, b), s
-    kept, now = node.__dict__.get("_light"), node.base("emission")
-    if kept is not None and all(a is b or not is_expr(a) and not is_expr(b) and a == b for a, b in zip(kept[2], now)):
+    kept, now = node.__dict__.get("_light"), own(node)
+    if kept is not None and _same(kept[2], now):
         return kept[:2]
     top = 1.0 if any(map(is_expr, now)) else max(1.0, *now)
     return tuple(v / top for v in now), top
@@ -71,7 +88,10 @@ def apart(node, what: str) -> list:
 
 
 def renew(node) -> None:
-    """Has `node`, which may be a copy, shine by its own three values."""
+    """Has `node`, which may be a copy, shine by its own three values, or as it did before a glow added to it."""
+    if "_glowing" in node.__dict__:
+        node.emission = own(node)
+        del node._glowing
     if held := lights(node):
         r, g, b, s = held[0].read("value", 0), held[0].read("value", 1), held[1].read("value"), held[2].read("value")
         node.emission = r * s, g * s, b * s
@@ -146,7 +166,7 @@ def give(node, what: str, closes=(False, False), **said) -> None:
 
     if node.shader is not None:
         _drawn_by_a_shader(node, what, said)
-    color, strength = light(node)
+    color, strength = light(node) if hasattr(type(node), "emission") else (_DARK, 1.0)
     image = kept = _image(node)
     unlit = bool(said.get("unlit", node.domain == _SHOWN))
     if "emission" in said:
@@ -175,9 +195,14 @@ def give(node, what: str, closes=(False, False), **said) -> None:
 
 
 # -- the words on objects ---------------------------------------------------------------------------------------------------
+def _gives(h) -> bool:
+    """Whether what `h` draws may have a light of its own; what is light itself, a `P.Halo`, has none beside."""
+    return hasattr(type(h.node), "emission")
+
+
 def surfaces(h) -> list:
-    """What of `h` can shine: itself, or the surfaces it holds."""
-    if h._material():
+    """What of `h` stands in the light: itself, or the surfaces it holds."""
+    if h._material() or h.node is not None and _gives(h):
         return [h]
     return [s for m in h.submobjects for s in surfaces(m)]
 
@@ -186,18 +211,23 @@ def _flat(h):
     """The first thing in `h` that is drawn flat."""
     if h._paints():
         return h
-    return None if h._material() else next((f for m in h.submobjects if (f := _flat(m)) is not None), None)
+    return None if h._has_own_points() else next((f for m in h.submobjects if (f := _flat(m)) is not None), None)
 
 
 def _own(h, said: dict) -> list:
     """What of `h`, an object or a view of one, takes what is `said`."""
     named, own, flat = " and ".join(f"{w}=" for w in said), surfaces(h), _flat(h)
     if flat is not None and said.keys() - {"unlit"}:
-        _refuse(f"{named} on {getattr(flat, '_real', flat)!r}, which is drawn flat and in its own colours", "It is as bright as its "
-                "color= says; emission= is for what stands in the light: P.Sphere, P.Mesh, P.Model and the like.")
+        _refuse(f"{named} on {getattr(flat, '_real', flat)!r}, which is drawn flat and in its own colours", "How bright a drawing "
+                "is says brightness=, or .set_brightness(...); emission= is for what stands in the light: P.Sphere, P.Mesh, P.Model.")
     if not own:
         _refuse(f"{named} on {getattr(h, '_real', h)!r}, which holds nothing that stands in the light", "It is for a P.Sphere, a "
                 "P.Mesh, a P.Model and what else is a solid or a surface, or a group of them.")
+    if said.keys() - {"unlit"}:
+        if not any(map(_gives, own)):
+            _refuse(f"{named} on {getattr(own[0], '_real', own[0])!r}, which is light in the air itself", "Its color= is the colour of that "
+                    "light, and strength= says how much there is.")
+        own = [s for s in own if _gives(s)]
     return own
 
 
@@ -276,14 +306,14 @@ def emission(h):
     from palladion.mobject.handle import is_view
 
     found = []
-    for s in surfaces(h):
+    for s in filter(_gives, surfaces(h)):
         color = s._get_light()[0]
         found.append(None if not shines(color) else _image((s._real if is_view(s) else s).node) or exact_srgb(color))
     return _common(h, "emission", found) if found else None
 
 
 def emission_strength(h):
-    own = surfaces(h)
+    own = [*filter(_gives, surfaces(h))]
     bright = [s for s in own if len(own) == 1 or shines(s._get_light()[0])]
     return _common(h, "emission_strength", [s._get_light()[1] for s in bright]) if bright else 1.0
 

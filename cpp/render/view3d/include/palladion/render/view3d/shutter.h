@@ -90,7 +90,7 @@ struct ShutterData {
 ///   near           as surfaces.h says, and in x one over the nearest surface's distance along the view's axis, as a float's
 ///                  bits; nothing where the view was not drawn
 ///   motion, glass  of what is solid and of the transparent layer
-///   lists, kinds, queue   of the tiles, for the lookup alone
+///   lists, kinds   of the tiles, for the lookup alone, which files them once more by its overlay; queue: motion()'s own
 ///
 /// With transparent surfaces or cards there is an engine.shutter.glass over each of the two lit views: their layer by itself,
 /// lit as engine.lit3d lights what is transparent. Its ports are engine.lit3d's, of which it reads the formulas and the last
@@ -122,16 +122,29 @@ std::array<std::uint32_t, 2> shutter_steps(std::uint32_t steps);
 /// 10,000 times as long as it is far away.
 float depth_range(const scene::View&, std::uint32_t step);
 
+/// What a test or a timing asks of the nodes otherwise; an engine takes the defaults.
+struct ShutterOptions {
+  std::uint32_t fits = 64;  // how many motions a tile is given before it takes them again in an order that does not depend on timing
+  bool under = true;        // whether what both views hide is looked up too
+  /// Whether the empty background goes along with whatever else a tile has, so that far more tiles need one view alone
+  /// (`kirchhoff` 28% to 47% in one frame, 20% to 82% in another). Off while a frame has two views: a thin edge over the
+  /// background then has its four sample places and not the eight of both, and the worst hundredth of the pixels begins at
+  /// 1.65 and not at 1.13 (OKLab times 100, against 64 steps).
+  bool follows = false;
+  bool cards = false;  // with what draws frames whose cards are read as pictures (after the 2D function's layers)
+};
 /// The kind and its implementation. After regions::register_composite, whose picture and overlay forms it uses. On
-/// VulkanCore alone, until it has been timed on a Mac. `fits`: how many motions a tile is given before it takes them
-/// again in an order that does not depend on timing; fewer than the default only in a test. `under`: whether
-/// what both views hide is looked up too; false only where a test or a timing asks what that is worth.
-/// `cards`: with what draws frames whose cards are read as pictures (after the 2D function's layers).
-void register_shutter(graph::Registry&, std::uint32_t fits = 64, bool under = true, bool cards = false);
+/// VulkanCore alone, until it has been timed on a Mac.
+void register_shutter(graph::Registry&, const ShutterOptions& = {});
 /// The most pixels past the picture's edges that a view of a moving shutter reaches.
 std::uint32_t most_margin(std::uint32_t height);
 /// The four other kinds and engine.surfaces.under.wide; after register_shutter, register_surfaces and
-/// register_lit. The same `fits`.
-void register_shutter_lookup(graph::Registry&, std::uint32_t fits = 64);
+/// register_lit. The same options.
+void register_shutter_lookup(graph::Registry&, const ShutterOptions& = {});
+/// Either node and engine.out.surface's linear plane, of 8 or 10 bits, in one form each: the tiles that need one read at a
+/// time and have no overlay are written as an encoder's samples at once. The samples are the chain's, to a code. After the nodes, with
+/// the same options, and the output kinds; without those kinds it adds nothing.
+void register_shutter_codes(graph::Registry&, const ShutterOptions& = {});
+std::vector<graph::FusedForm> shutter_codes(const graph::Registry&, const ShutterOptions& = {});  // those that it adds
 
 }  // namespace palladion::render::view3d
