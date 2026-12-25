@@ -28,6 +28,7 @@ class PictureHistory;
 class SoftStore;
 namespace bin { class PathStore; }
 }  // namespace palladion::render::coverage2d
+namespace palladion::ir { class Blobs; }
 namespace palladion::render::exprnodes { class Package; }
 namespace palladion::render::sky { struct KeptViews; }
 namespace palladion::render::view3d { class DrawSets; }
@@ -48,6 +49,7 @@ struct Brought {
   std::shared_ptr<const package::Package> shaders;     // its shaders; null for none
   std::shared_ptr<const rows::Package> rows;           // the formulas of the tables that its copies read; null without copies
   bool world = false;                                  // whether a layer of it may stand in the world (add_world)
+  std::shared_ptr<const ir::Blobs> blobs;              // where the blobs lie that its frames read; null where nobody said
 };
 Brought brought_by(const std::shared_ptr<const scene::OpenedScene>& scene);
 // Of all of them, each once: for the one registry of a job over several scenes.

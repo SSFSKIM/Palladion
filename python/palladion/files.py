@@ -6,6 +6,7 @@ from __future__ import annotations
 import dataclasses
 import os
 import re
+import sys
 from pathlib import Path
 
 
@@ -81,9 +82,11 @@ def named_in(data: bytes) -> list[str]:
 
 
 def hand(client, data: bytes) -> None:
-    """Sees to it that the daemon finds the files which `data`, about to be sent through `client`, names: in the store
-    the client's jobs name, or the default one where they name none yet."""
-    if not (digests := named_in(data)):
+    """Sees to it that the daemon finds the files which `data`, about to be sent through `client`, names, and the samples of the
+    script's shapes: in the store the client's jobs name, or the default one where they name none yet."""
+    shapes = sys.modules.get("palladion.core.shapes")
+    from_ = {d: _KEPT[d] for d in named_in(data)} | (shapes.kept if shapes is not None else {})
+    if not from_:
         return
     from palladion_materializer.blobstore import BlobStore
 
@@ -92,6 +95,6 @@ def hand(client, data: bytes) -> None:
         root = BlobStore.default().root.resolve()
         client.roots = dataclasses.replace(client.roots, blobs=root)
     store = BlobStore(root)
-    for d in digests:
-        if not store.has("sha256:" + d):
-            store.put_file(_KEPT[d], expect="sha256:" + d)
+    for d, path in from_.items():
+        if not store.has("sha256:" + d) and path.is_file():
+            store.put_file(path, expect="sha256:" + d)
