@@ -621,6 +621,7 @@ TEST(SceneWorld, ALayerWithABlurredDrawingInItIsKeptUntilThatChanges) {
   w.s.tween(has[3][1], P::BlurSigma, w.span(40, 10), constant({0.2, 0.1}), constant({0.4, 0.1}));
   w.s.tween(has[4][1], P::Translation, w.span(40, 10), constant({0, 0, 0}), constant({1, 0, 0}));
   w.s.tween(has[5][2], P::FillOpacity, w.span(40, 10), constant({1}), constant({0.5}));
+  w.s.base(inner[6], P::Visible, constant({0}));
   w.s.tween(inner[6], P::Visible, w.span(40, 0), constant({0}), constant({1}));
   const Opened o = opened(w, 80);
   if (!o.scene) return;
@@ -645,10 +646,9 @@ TEST(SceneWorld, BlurredDrawingsApartAreNoDeepLayer) {
       const auto source = w.s.group(layer);
       w.node(source).part = S::Part::Source;
       w.square(source, 0, 0.5);
-      const auto shown = w.s.group(layer);
-      if (apart) w.s.base(shown, P::Translation, constant({2.0 * n, 0, 0}));
-      w.s.base(shown, P::Angle, constant({0.5}));
-      w.s.whole_picture(shown, w.s.soft_picture(source, {0.05, 0.05}));
+      if (apart) w.s.base(source, P::Translation, constant({2.0 * n, 0, 0}));  // the picture lies where its source does
+      w.s.base(source, P::Angle, constant({0.5}));
+      w.s.whole_picture(layer, w.s.soft_picture(source, {0.05, 0.05}));
     }
     const Opened o = opened(w, 30);
     if (!o.scene) return;

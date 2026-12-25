@@ -9,7 +9,6 @@
 
 #include "palladion/ir/soft_reach.h"
 #include "palladion/scene/compose.h"
-#include "palladion/scene/moments.h"
 #include "palladion/scene/pictures.h"
 #include "writer.h"
 
@@ -49,47 +48,6 @@ std::array<double, 4> box_of(const eval::Bounds& b, const Affine2d& m, double gr
       out = {std::min(out[0], u - grown), std::min(out[1], v - grown), std::max(out[2], u + grown), std::max(out[3], v + grown)};
     }
   return out;
-}
-
-constexpr std::array<double, 4> kNowhere{INFINITY, INFINITY, -INFINITY, -INFINITY}, kEverywhere{-INFINITY, -INFINITY, INFINITY, INFINITY};
-bool bounded(const std::array<double, 4>& b) { return std::ranges::all_of(b, [](double v) { return std::isfinite(v); }); }
-void join(std::array<double, 4>& to, const std::array<double, 4>& b) {
-  to = {std::min(to[0], b[0]), std::min(to[1], b[1]), std::max(to[2], b[2]), std::max(to[3], b[3])};
-}
-
-/// About where a blurred picture shows, through `m`; everywhere, where that is not known. `resource`: a path's bytes by its hash.
-template <class Resource>
-std::array<double, 4> box_of(const PictureUse& u, const Affine2d& m, const Resource& resource) {
-  if (!u.soft || !u.soft->content || u.inverse) return kEverywhere;
-  std::array<double, 4> all = kNowhere;
-  for (const Draw2& d : u.soft->content->draws) {
-    const Affine2d at{d.transform[0], d.transform[1], d.transform[2], d.transform[3], d.transform[4], d.transform[5]};
-    std::array<double, 4> box = kNowhere;
-    double grown = 0;
-    if (d.edge) return kEverywhere;
-    if (d.geometry.kind == GeometryRef::Kind::Whole) {
-      if (!d.picture) return kEverywhere;
-      box = box_of(*d.picture, at, resource);
-    } else {
-      eval::Bounds b;
-      if (const auto& path = d.geometry.path) {
-        for (const Vec2& p : path->points)
-          for (std::size_t i = 0; i < 2; ++i) b.min[i] = std::min(b.min[i], double(p[i])), b.max[i] = std::max(b.max[i], double(p[i]));
-      } else if (const auto bytes = resource(d.geometry.hash)) {
-        if (const auto e = path_extent(*bytes)) b.min = {double((*e)[0]), double((*e)[1]), 0}, b.max = {double((*e)[2]), double((*e)[3]), 0};
-      }
-      if (b.empty()) continue;
-      if (d.stroke) grown = double(d.stroke->width) / 2;
-      box = box_of(b, at, grown);
-    }
-    if (box == kNowhere) continue;
-    if (!bounded(box)) return kEverywhere;
-    join(all, box);
-  }
-  if (all == kNowhere) return kNowhere;
-  eval::Bounds b;
-  for (std::size_t i = 0; i < 2; ++i) b.min[i] = all[i] - ir::kSoftReach * u.soft->sigma[i], b.max[i] = all[2 + i] + ir::kSoftReach * u.soft->sigma[i];
-  return box_of(b, composed_affine(m, u.place), 0);
 }
 
 template <class T>
@@ -303,7 +261,7 @@ std::shared_ptr<const LayerPictures> LayerRule::pictures(std::span<const Listed>
   const std::int32_t stop = alone ? outside(space) : -1;
   auto made = std::make_shared<LayerPictures>();
   std::vector<Draw2> draws;
-  std::array<double, 4> all = kNowhere;
+  std::array<double, 4> all{INFINITY, INFINITY, -INFINITY, -INFINITY};
   std::size_t from = 0;  // the picture's first node
   const auto close = [&](std::size_t to) {
     std::vector<DrawGroup> groups;
@@ -325,15 +283,13 @@ std::shared_ptr<const LayerPictures> LayerRule::pictures(std::span<const Listed>
     const Affine2d& m = places.back();
     for (const Draw2* d : step.draws.subspan(l.first, l.count)) {
       const double width = d->stroke ? (widths.in_view ? d->width_in_view : double(d->stroke->width)) / size : 0;
-      const bool picture = d->geometry.kind == GeometryRef::Kind::Whole;
-      const auto box = boxes.emplace_back(picture ? box_of(*d->picture, m, [&](const Hash& h) { return o_.evaluator->resource(h); }) : covered(l.node, m, sc, width / 2));
+      const auto box = boxes.emplace_back(covered(l.node, m, sc, width / 2));
       const double area = std::max(0., box[2] - box[0]) * std::max(0., box[3] - box[1]);
-      if (!picture || bounded(box)) join(all, box);
+      all = {std::min(all[0], box[0]), std::min(all[1], box[1]), std::max(all[2], box[2]), std::max(all[3], box[3])};
       const auto& path = d->geometry.path;
       const auto* data = e_.nodes[l.node].path_data;
       const std::size_t verbs = path ? path->verbs.size() : data && data->verbs() ? data->verbs()->size() : 32;
-      // A blurred one is drawn and blurred on cells that no other frame has, which alone pays for a read.
-      made->draws.push_back({std::isfinite(area) ? float(area) : 0, picture ? float(kLeast) : float(verbs) / 1000 * (d->stroke ? 2 : 1)});
+      made->draws.push_back({std::isfinite(area) ? float(area) : 0, float(verbs) / 1000 * (d->stroke ? 2 : 1)});
     }
   }
   // By cells of the layer, how many draws of the picture lie over each.
