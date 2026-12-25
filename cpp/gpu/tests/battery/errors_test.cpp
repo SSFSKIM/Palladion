@@ -700,6 +700,7 @@ TEST(ImageInitialisation, APlacedTextureFreedUnderArenaPressureWaitsForTheSubmis
     DeviceOptions o = testkit::options();
     o.budgets.frame = 8ull << 20;
     o.reclaimThread = false;
+    o.queueMemory = false;  // an image in the queue's memory is initialised by its own recording, by no other submission
     PLD_GPU_OPEN(d, o);
     if (!testkit::runsKernels(*d)) GTEST_SKIP() << "no queue to show a flight pending on";
     Kernels k(*d);

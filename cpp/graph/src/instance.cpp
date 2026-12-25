@@ -5563,8 +5563,10 @@ std::string Instance::print() const {
     }
     o += "\n  reservation scratch " + std::to_string(u.reservation.scratch) + " stream " +
          std::to_string(u.reservation.stream) + " readback " + std::to_string(u.reservation.readback) + " textures " +
-         std::to_string(u.reservation.textures) + " of the queue's memory " +
-           std::to_string(u.reservation.queueScratch) + " and textures " + std::to_string(u.reservation.queueTextures) + " surfaces " + std::to_string(u.reservation.surfaces.size()) + "\n";
+         std::to_string(u.reservation.textures) + " surfaces " + std::to_string(u.reservation.surfaces.size()) + "\n";
+    if (u.reservation.queueScratch || u.reservation.queueTextures)
+      o += "  of the queue's memory scratch " + std::to_string(u.reservation.queueScratch) + " textures " +
+           std::to_string(u.reservation.queueTextures) + "\n";
     if (u.recycling.views)
       o += "  recycle " + std::to_string(u.recycling.views) + " views in " + std::to_string(u.recycling.groups) + " groups\n";
     if (!u.recycling.batches.empty()) o += "  recycle batches: " + u.recycling.batches + "\n";
