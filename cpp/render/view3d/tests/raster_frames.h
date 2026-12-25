@@ -455,6 +455,7 @@ inline void build_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnap
   TodayRoots roots{{kind_of(ask.form)}, false, ask.ids, ask.two_views};
   roots.lit = ask.lit;
   roots.bodies = [&](GraphBuilder& b, std::uint32_t step) { return add_bodies(b, *desc, step); };
+  roots.walk_of = [&](std::uint32_t body, std::uint32_t step) { return walk_of(*desc, body, step); };
   if (ask.two_views && ask.wide && shutter_draws(*desc, ask.width, ask.height)) roots.wide = {ask.width + 2 * producers.shutter->margin, ask.height + 2 * producers.shutter->margin};
   f.built = build_today(*desc, *reg, roots, {}, kept, drawn ? &*drawn : nullptr, {}, nullptr, ask.finish);
   ASSERT_TRUE(f.built.graph) << f.built.errors.at(0).message;
