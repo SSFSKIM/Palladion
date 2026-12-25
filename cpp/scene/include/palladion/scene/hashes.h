@@ -228,6 +228,8 @@ std::uint32_t shader_seed(const Hash& source, std::string_view type_name, Bytes*
 /// H("palladion.scene.shader-call.v1", u8 point, program, vec(u32 value), vec(u8 1 and the call or the made field, or u8 0 and the image or the field's sample),
 ///   vec(u8 smooth, u8 u, u8 v)); a DataTexel's then u8 format, u32 width, u32 height; a FrameFilter's u8 reach_unit, f32
 ///   reach. The seed follows from the program's own parts, and is not in it.
+/// By what it is of: an image's, a field's sample's or that of what makes it.
+inline Hash texture_hash(const FrameTexture& t) { return t.made ? t.made->hash : t.field ? t.field->hash : t.sample ? t.sample->hash : t.image; }
 Hash shader_call_hash(const ShaderCall& c, Bytes* preimage = nullptr);
 
 /// H("palladion.scene.sections.v1", view, 3D, vec(overlay step)), and u8 look where it is not Film or anything follows;

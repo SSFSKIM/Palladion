@@ -29,6 +29,7 @@
 #include "palladion/eval/expr_path.h"
 #include "palladion/eval/linear_path.h"
 #include "palladion/eval/expr_program.h"
+#include "palladion/eval/fields.h"
 #include "palladion/eval/glyph_nodes.h"
 #include "palladion/eval/lattice_lines.h"
 #include "palladion/eval/morph_bake.h"
@@ -227,6 +228,11 @@ struct KernelInfo {
     std::shared_ptr<const GridField> field;
   };
   std::vector<Field> fields;
+  /// The ShaderValue and SampledField nodes that the makers of its made fields are given.
+  std::vector<std::uint32_t> given;
+  std::uint32_t texture_count() const { return fields.empty() ? 0 : fields.back().first + fields.back().textures; }
+  /// Whether a shader makes part of what it reads: no processor knows where its points are, only what holds them.
+  bool made() const;
   std::uint32_t u_samples = 0, v_samples = 0;
   std::array<double, 4> domain{};  // u_min, u_max, v_min, v_max
 };
@@ -234,7 +240,8 @@ inline constexpr std::uint32_t kTimeLeaf = 0xFFFFFFFFu;
 inline constexpr std::uint32_t kShareLeaf = 0x40000000u;  // | the place in KernelInfo::fields
 inline constexpr std::uint32_t kReadLeaf = 0x80000000u;
 /// The values of the kernel's leaves at the instant `time` with the scene's `reads` there.
-std::vector<double> leaf_values(const KernelInfo& k, std::int64_t time, std::span<const double> reads);
+/// And, asked for, the outputs of KernelInfo::values.
+std::vector<double> leaf_values(const KernelInfo& k, std::int64_t time, std::span<const double> reads, std::vector<double>* tables = nullptr);
 
 class FormulaTable;  // formulas.h
 
@@ -1099,7 +1106,7 @@ struct SceneEvaluator::Impl {
   /// It has a Density, which none holds either.
   bool densities = false;
   /// A surface's material is a shader's, which none holds either.
-  bool materials = false;
+  bool materials = false;  // or a surface's formula reads a field of its own
   bool has_snapshots() const { return !pictures && !effects && !materials && !rows && !densities; }
   /// The nodes with entries (package.fbs Node.world), and per entry how it is laid out (LayoutMemo), at entry_at[layer] on.
   /// `in_world`: an entry stands in the world, so the camera is asked for its pose and its lens.

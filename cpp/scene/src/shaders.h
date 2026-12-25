@@ -7,6 +7,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <vector>
 
 #include "palladion/eval/tables.h"
@@ -65,9 +66,16 @@ struct ShaderPrep {
   std::vector<Grid> grids;
 };
 
+/// A group of textures that a surface's kernel reads (eval::KernelInfo::Field).
+struct KernelField {
+  std::shared_ptr<const FieldPrep> field;
+  std::uint32_t column = 0;
+};
+
 struct ShaderPlan {
   std::vector<ShaderPrep> shaders;     // each after those whose textures it reads
   std::vector<std::uint32_t> effects;  // the scene's, by their places there
+  std::map<std::uint32_t, std::vector<KernelField>> surfaces;  // by node, as its KernelInfo has them
   std::int64_t place(std::uint32_t node) const;  // of a Shader node, there; or -1
 };
 
@@ -83,5 +91,10 @@ std::vector<std::shared_ptr<const ShaderCall>> effects_at(const ShaderPlan& plan
 /// The call that gives a surface its material then: that of Shader node `node`, which the plan holds. A value that is no finite
 /// number is said in the call (ShaderCall::finite).
 std::shared_ptr<const ShaderCall> material_at(const ShaderPlan& plan, std::uint32_t node, const PropertyAt& value);
+
+/// Adds what surface `node`'s kernel reads of fields then, eval::KernelInfo::texture_count of them. `tables` are the outputs of
+/// KernelInfo::values.
+void surface_fields_at(const ShaderPlan& plan, std::uint32_t node, const eval::KernelInfo& kernel, std::span<const double> tables, const PropertyAt& value,
+                       std::vector<FrameTexture>& out);
 
 }  // namespace palladion::scene::detail

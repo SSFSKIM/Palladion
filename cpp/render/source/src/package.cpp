@@ -113,6 +113,11 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
   if (!two || later.has_errors()) return nullptr;
   const bool still = scene::scene3_steps(*two) == 1;
   if (!still && (scene::moving_steps(*two) != 2 || !view3d::shutter_draws(*two, blur.size[0], blur.size[1]))) return nullptr;
+  // Between two moments of what a shader makes nothing is known.
+  if (blur.middle && !still && std::ranges::any_of(two->scene3->runs, [](const auto& placed) {
+        return placed.run->formula && std::ranges::any_of(placed.run->draws, [](const scene::Draw3& w) { return w.kernel.texture_count && w.kernel.steps() > 1; });
+      }))
+    return nullptr;
   if (!still && scene::light_steps(*two->scene3).value_or(2) > 1) return nullptr;  // both views are lit as at one step
   // Where a row is between the two, no renderer works out yet.
   if (!still && std::ranges::any_of(two->scene3->runs, [](const auto& placed) { return placed.run->copied; })) return nullptr;

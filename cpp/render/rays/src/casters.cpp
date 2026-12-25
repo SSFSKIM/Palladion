@@ -99,7 +99,7 @@ struct Streams {
 };
 
 std::uint32_t leaf_steps(const scene::Kernel& k) {
-  return k.leaf_count ? std::uint32_t(k.params.size() / k.leaf_count) : 1;
+  return k.steps();
 }
 
 // Of each opaque mesh that blocks, the next that has the same transform through the shutter, or none; and whether one

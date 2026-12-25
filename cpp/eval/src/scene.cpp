@@ -307,7 +307,12 @@ class Preparer {
 
   using Named = std::function<std::string()>;  // what a message names, put together only for one
   std::shared_ptr<const Program> compile(std::span<const std::uint32_t> outputs, std::uint32_t params,
-                                         const Named& what, std::int32_t node) {
+                                         const Named& what, std::int32_t node, bool drawn = false) {
+    // `drawn`: the frame's own programs work it out, and this one only what bounds it.
+    if (!drawn && made(outputs)) {
+      unsupported(what() + ": it reads a column that a shader makes, whose numbers only a frame's own shaders and surfaces know", node);
+      return nullptr;
+    }
     // A package's clips share many expressions, a rate above all: each is compiled once.
     std::shared_ptr<const Program>& known = programs_[{params, {outputs.begin(), outputs.end()}}];
     if (known) return known;
@@ -318,6 +323,11 @@ class Preparer {
       return nullptr;
     }
     return known = std::make_shared<const Program>(std::move(*p));
+  }
+  bool made(std::span<const std::uint32_t> outputs) const {
+    for (std::uint32_t o : outputs)
+      if (o < facts_.size() && facts_[o].made) return true;
+    return false;
   }
   /// Whether the value changes with time, or reads another node (whose value only an
   /// evaluation at an instant gives).
@@ -513,6 +523,7 @@ bool Preparer::run() {
   bind_tables(e_.graph, pkg, resources);
   if (const std::string error = sampled_error(e_.graph); !error.empty()) return invalid(error);
   e_.facts = std::move(checked.facts);
+  find_made(e_.graph, e_.facts);
   if (checked.through.size() == facts_.size()) through_ = std::move(checked.through);  // else every value is taken as timed
 
   if (const S::Vec3* bg = comp_->background()) e_.background = {bg->x(), bg->y(), bg->z()};
@@ -1021,6 +1032,17 @@ bool Preparer::paints(std::uint32_t i) {
         if (e_.nodes[c].kind == S::NodeKind::ShaderValue) p.shader_values.push_back(c);
     for (const std::uint32_t f : fields_of(*comp_, shader)) p.shader_values.push_back(f);
     std::sort(p.shader_values.begin(), p.shader_values.end());
+  }
+  if (KernelInfo& k = e_.nodes[i].kernel; !k.fields.empty()) {
+    e_.materials = true;
+    for (const KernelInfo::Field& f : k.fields) {
+      if (!f.field->made(f.column)) continue;
+      const std::uint32_t maker = comp_->nodes()->Get(f.node)->kind_as_SampledField()->columns()->Get(f.column)->maker();
+      for (const std::uint32_t s : shaders_of(*comp_, maker))
+        for (const std::uint32_t c : e_.nodes[s].children)
+          if (e_.nodes[c].kind == S::NodeKind::ShaderValue) k.given.push_back(c);
+      for (const std::uint32_t g : fields_of(*comp_, maker)) k.given.push_back(g);
+    }
   }
   if (!path && !(surface && surface->maps())) return true;
   bool ok = true;
@@ -1724,7 +1746,7 @@ Graph extract(const Graph& graph, std::span<const NodeFacts> facts, std::span<co
       },
       [&](std::uint32_t x) -> std::optional<ExprNode> {
         const NodeFacts& f = facts[x];
-        if (!f.sampled || f.free || f.params != 0 || graph.nodes[x].type != ExprType::F64) return {};
+        if (!f.sampled || f.made || f.free || f.params != 0 || graph.nodes[x].type != ExprType::F64) return {};
         values.push_back(x);
         return ExprNode{.op = ExprOp::Read, .index = read(std::uint32_t(values.size() - 1))};
       });
@@ -1732,7 +1754,7 @@ Graph extract(const Graph& graph, std::span<const NodeFacts> facts, std::span<co
   return out;
 }
 
-/// The Field nodes that `outputs` need and that differ over a surface.
+/// The Field nodes that `outputs` need and that differ over a surface or are a shader's to make.
 std::vector<std::uint32_t> readings_of(const Graph& graph, std::span<const NodeFacts> facts, std::span<const std::uint32_t> outputs) {
   std::vector<std::uint32_t> out, stack(outputs.begin(), outputs.end());
   if (graph.fields.empty()) return out;
@@ -1741,7 +1763,7 @@ std::vector<std::uint32_t> readings_of(const Graph& graph, std::span<const NodeF
     const std::uint32_t x = stack.back();
     stack.pop_back();
     if (!seen.mark(x)) continue;
-    if (graph.nodes[x].op == ExprOp::Field && (facts[x].free || facts[x].params != 0)) out.push_back(x);
+    if (graph.nodes[x].op == ExprOp::Field && (facts[x].made || facts[x].free || facts[x].params != 0)) out.push_back(x);
     for (const std::uint32_t o : graph.nodes[x].operands()) stack.push_back(o);
   }
   return out;
@@ -1762,7 +1784,7 @@ bool Preparer::color_by(std::uint32_t i, const S::ColorBy& c) {
     out->stops.push_back({float(s->place()), {float(s->color().x()), float(s->color().y()), float(s->color().z())}});
   if (c.value() == S::SurfaceValue::Formula) {
     const std::uint32_t outputs[] = {c.formula()};
-    out->formula = compile(outputs, 2, [&] { return node_name(i) + "'s colour"; }, std::int32_t(i));
+    out->formula = compile(outputs, 2, [&] { return node_name(i) + "'s colour"; }, std::int32_t(i), !c.automatic());
     if (!out->formula) return false;
   }
   e_.nodes[i].color_by = std::move(out);
@@ -1775,13 +1797,13 @@ bool Preparer::surface(std::uint32_t i, const S::ParametricSurface& s) {
   if (s.u_samples() < 2 || s.v_samples() < 2)
     return invalid(name + ": a parametric surface has at least 2 samples along u and along v", std::int32_t(i));
   const std::uint32_t outputs[3] = {s.x(), s.y(), s.z()};
-  p.surface = compile(outputs, 2, [&] { return name + "'s surface"; }, std::int32_t(i));
+  p.surface = compile(outputs, 2, [&] { return name + "'s surface"; }, std::int32_t(i), true);
   if (!p.surface) return false;
   // The number its colour follows is one more output of its kernel, in the same leaves.
   std::vector<std::uint32_t> all(std::begin(outputs), std::end(outputs));
   if (const S::ColorBy* c = comp_->nodes()->Get(i)->kind_as_Surface()->color_by(); c && c->value() == S::SurfaceValue::Formula) all.push_back(c->formula());
   p.surface_varies = varies(all);
-  p.surface_time = timed(all);
+  p.surface_time = timed(all) || made(all);  // what a shader makes differs from instant to instant
   p.surface_reads = reads_of(e_.graph, outputs);
 
   std::vector<std::uint32_t> renumbered, values;
@@ -2539,6 +2561,12 @@ std::array<double, 6> SceneEvaluator::Impl::read_box(const ReadEntry& e, const S
         if (g.kind == NodeGeometry::Kind::Mesh && nodes[m].mesh && nodes[m].mesh->positions())
           return LocalPath{{}, {}, {nodes[m].mesh->positions()->data(), nodes[m].mesh->positions()->size()}};
         if (g.kind == NodeGeometry::Kind::Kernel && nodes[m].surface) {
+          if (nodes[m].kernel.made()) {  // where it may be
+            const Bounds& b = scene.node(m).local_bounds;
+            for (int c = 0; c < 8; ++c)
+              for (int a = 0; a < 3; ++a) grid.push_back(c >> a & 1 ? b.max[std::size_t(a)] : b.min[std::size_t(a)]);
+            return LocalPath{{}, {}, grid};
+          }
           surface_points(*nodes[m].surface, nodes[m].kernel, FrameGrid::seconds(scene.time), scene.reads, grid);
           return LocalPath{{}, {}, grid};
         }
@@ -3653,7 +3681,11 @@ std::vector<double> SceneEvaluator::surface_inputs(std::uint32_t node, const Eva
 
 bool SceneEvaluator::fades_as_one(std::uint32_t node) const { return impl_->nodes[node].fades; }
 
-std::vector<double> leaf_values(const KernelInfo& k, std::int64_t time, std::span<const double> reads) {
+bool KernelInfo::made() const {
+  return std::ranges::any_of(fields, [](const Field& f) { return f.field->made(f.column); });
+}
+
+std::vector<double> leaf_values(const KernelInfo& k, std::int64_t time, std::span<const double> reads, std::vector<double>* tables) {
   const double seconds = FrameGrid::seconds(time);
   std::vector<double> values(k.values ? k.values->output_count() : 0), out;
   if (k.values) k.values->evaluate(Point{seconds, {}, reads}, std::span<double>(values));
@@ -3666,6 +3698,7 @@ std::vector<double> leaf_values(const KernelInfo& k, std::int64_t time, std::spa
     }
     out.push_back(leaf == kTimeLeaf ? seconds : leaf & kReadLeaf ? reads[leaf & ~kReadLeaf] : values[leaf]);
   }
+  if (tables) *tables = std::move(values);
   return out;
 }
 

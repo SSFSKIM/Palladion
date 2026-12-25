@@ -10,8 +10,8 @@
 namespace palladion::render::exprnodes {
 
 namespace {
-// ExprPush's four words after the five pointers, and the entry finding its surface (bind.py's chunkUnit, for one pass).
-constexpr char kMslChunkWords[] = "    uint unit_base;\n    uint unit_end;\n    uint first;\n    uint count;\n";
+// ExprPush's address and four words after the five pointers, and the entry finding its surface (bind.py's chunkUnit, for one pass).
+constexpr char kMslChunkWords[] = "    ulong textures;\n    uint unit_base;\n    uint unit_end;\n    uint first;\n    uint count;\n";
 constexpr char kMslChunkEntry[] =
     "(uint3 pld_grp [[threadgroup_position_in_grid]], uint3 pld_lt [[thread_position_in_threadgroup]], "
     "PldExprGroup constant* pld_push [[buffer(0)]]) {\n"
@@ -31,9 +31,12 @@ constexpr char kMslChunkEntry[] =
     "    thread const PldExprGroup* g = &pld_own;\n"
     "    pld_unit -= g->job[19];\n"
     "    uint3 gid = uint3((pld_unit % g->job[21]) * 64u + pld_lt.x, pld_unit / g->job[21], 0u);\n";
+// Where the kernel reads textures: those of its own surface (Record::textures).
+constexpr char kMslTextures[] =
+    "    texture2d<float, access::sample> device* g_textures = (texture2d<float, access::sample> device*)(pld_push->textures) + g->job[23];\n";
 static_assert(kFold == 32768 && expr::abi::kGroupSize == 64 && sizeof(Record) == 24 * 4 && offsetof(Record, leaves) == 16 * 4 &&
                   offsetof(Record, aux) == 17 * 4 && offsetof(Record, uv) == 18 * 4 && offsetof(Record, first) == 19 * 4 &&
-                  offsetof(Record, main) == 21 * 4 && offsetof(Record, seam) == 22 * 4,
+                  offsetof(Record, main) == 21 * 4 && offsetof(Record, seam) == 22 * 4 && offsetof(Record, textures) == 23 * 4,
               "kMslChunkEntry's literals, and bind.py's");
 
 std::string replace_once(std::string text, const std::string& old, const std::string& with) {
@@ -62,7 +65,7 @@ std::string kernel_msl(const expr::Lowered& lowered, const expr::EmitOptions& op
   std::string s = expr::emit_msl(lowered, options);
   s = replace_once(std::move(s), "    device uint* out;\n};\n", "    device uint* out;\n" + std::string(kMslChunkWords) + "};\n");
   s = replace_once(std::move(s), "(uint3 gid [[thread_position_in_grid]], PldExprGroup constant* g [[buffer(0)]]) {\n",
-                   std::string(kMslChunkEntry));
+                   std::string(kMslChunkEntry) + (lowered.textures ? kMslTextures : ""));
   return s;
 }
 

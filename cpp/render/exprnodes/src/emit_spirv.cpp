@@ -25,6 +25,7 @@ using namespace expr::detail;
 enum : std::uint32_t {
   OpExtInstImport = 11, OpExtInst = 12, OpMemoryModel = 14, OpEntryPoint = 15, OpExecutionMode = 16,
   OpCapability = 17, OpTypeVoid = 19, OpTypeBool = 20, OpTypeInt = 21, OpTypeFloat = 22, OpTypeVector = 23,
+  OpTypeImage = 25, OpTypeRuntimeArray = 29, OpImageFetch = 95, OpCompositeConstruct = 80,
   OpTypeStruct = 30, OpTypePointer = 32, OpTypeFunction = 33, OpConstantTrue = 41,
   OpConstantFalse = 42, OpConstant = 43, OpFunction = 54, OpFunctionEnd = 56, OpVariable = 59, OpLoad = 61,
   OpStore = 62, OpAccessChain = 65, OpPtrAccessChain = 67, OpDecorate = 71, OpMemberDecorate = 72,
@@ -34,14 +35,14 @@ enum : std::uint32_t {
   OpINotEqual = 171, OpLoopMerge = 246, OpSelectionMerge = 247, OpLabel = 248, OpBranch = 249,
   OpBranchConditional = 250, OpReturn = 253,
 };
-enum : std::uint32_t { DecBlock = 2, DecArrayStride = 6, DecBuiltIn = 11, DecOffset = 35 };
-enum : std::uint32_t { ScInput = 1, ScPushConstant = 9, ScFunction = 7, ScPhysicalStorageBuffer = 5349 };
+enum : std::uint32_t { DecBlock = 2, DecArrayStride = 6, DecBuiltIn = 11, DecBinding = 33, DecDescriptorSet = 34, DecOffset = 35 };
+enum : std::uint32_t { ScUniformConstant = 0, ScInput = 1, ScPushConstant = 9, ScFunction = 7, ScPhysicalStorageBuffer = 5349 };
 enum : std::uint32_t { GlslFAbs = 4, GlslFMax = 40 };
-enum : std::uint32_t { CapShader = 1, CapPhysicalStorageBufferAddresses = 5347, AddrPhysicalStorageBuffer64 = 5348 };
+enum : std::uint32_t { CapShader = 1, CapRuntimeDescriptorArray = 5302, CapPhysicalStorageBufferAddresses = 5347, AddrPhysicalStorageBuffer64 = 5348 };
 enum : std::uint32_t { MemAligned = 2 };
 
-// The block's members: the five addresses, then the chunk's words (kernels.h ExprPush).
-enum : std::uint32_t { kJob, kLeaves, kAux, kUv, kOut, kUnitBase, kUnitEnd, kFirst, kCount };
+// The block's members: the six addresses, then the chunk's words (kernels.h ExprPush).
+enum : std::uint32_t { kJob, kLeaves, kAux, kUv, kOut, kTextures, kUnitBase, kUnitEnd, kFirst, kCount };
 
 struct Words {
   std::vector<std::uint32_t> w;
@@ -59,7 +60,7 @@ std::vector<std::uint32_t> string_words(const char* s) {
 
 class Pushed final : public Target {
  public:
-  Pushed() {
+  explicit Pushed(bool textured) {
     glsl_ = id();
     tVoid_ = id(), tFn_ = id(), tBool_ = id(), tU32_ = id(), tF32_ = id(), tUV3_ = id();
     pBufU_ = id(), pBufF_ = id(), sPush_ = id(), pPush_ = id(), pPcBufU_ = id(), pPcBufF_ = id(), pPcU_ = id();
@@ -76,7 +77,7 @@ class Pushed final : public Target {
     T.op(OpTypeVector, {tUV3_, tU32_, 3});
     T.op(OpTypePointer, {pBufU_, ScPhysicalStorageBuffer, tU32_});
     T.op(OpTypePointer, {pBufF_, ScPhysicalStorageBuffer, tF32_});
-    T.op(OpTypeStruct, {sPush_, pBufU_, pBufF_, pBufU_, pBufF_, pBufU_, tU32_, tU32_, tU32_, tU32_});
+    T.op(OpTypeStruct, {sPush_, pBufU_, pBufF_, pBufU_, pBufF_, pBufU_, pBufU_, tU32_, tU32_, tU32_, tU32_});
     T.op(OpTypePointer, {pPush_, ScPushConstant, sPush_});
     T.op(OpTypePointer, {pPcBufU_, ScPushConstant, pBufU_});
     T.op(OpTypePointer, {pPcBufF_, ScPushConstant, pBufF_});
@@ -95,10 +96,10 @@ class Pushed final : public Target {
     D.op(OpDecorate, {pBufU_, DecArrayStride, 4});
     D.op(OpDecorate, {pBufF_, DecArrayStride, 4});
     D.op(OpDecorate, {sPush_, DecBlock});
-    static constexpr std::uint32_t offsets[] = {0, 8, 16, 24, 32, 40, 44, 48, 52};
-    static_assert(offsetof(ExprPush, out) == 32 && offsetof(ExprPush, unit_base) == 40 &&
-                  offsetof(ExprPush, unit_end) == 44 && offsetof(ExprPush, first) == 48 && offsetof(ExprPush, count) == 52);
-    for (std::uint32_t m = 0; m < 9; ++m) D.op(OpMemberDecorate, {sPush_, m, DecOffset, offsets[m]});
+    static constexpr std::uint32_t offsets[] = {0, 8, 16, 24, 32, 40, 48, 52, 56, 60};
+    static_assert(offsetof(ExprPush, out) == 32 && offsetof(ExprPush, textures) == 40 && offsetof(ExprPush, unit_base) == 48 &&
+                  offsetof(ExprPush, unit_end) == 52 && offsetof(ExprPush, first) == 56 && offsetof(ExprPush, count) == 60);
+    for (std::uint32_t m = 0; m < 10; ++m) D.op(OpMemberDecorate, {sPush_, m, DecOffset, offsets[m]});
 
     code_.op(OpFunction, {tVoid_, fMain_, 0, tFn_});
     code_.op(OpLabel, {id()});
@@ -136,6 +137,13 @@ class Pushed final : public Target {
     advance(Buf::Leaves, own(offsetof(Record, leaves)));
     advance(Buf::Aux, own(offsetof(Record, aux)));
     advance(Buf::Uv, own(offsetof(Record, uv)));
+    if (textured) {
+      const std::uint32_t p = id();
+      code_.op(OpAccessChain, {pPcBufU_, p, vPush_, ulit(kTextures).id});
+      handles_ = id();
+      code_.op(OpLoad, {pBufU_, handles_, p});
+      own_textures_ = own(offsetof(Record, textures));
+    }
     const std::uint32_t at = inst(OpISub, Ty::U, {unit, own(offsetof(Record, first))}).id, n = own(offsetof(Record, main));
     const std::uint32_t group = inst(OpUMod, Ty::U, {at, n}).id;
     gid_[0] = inst(OpIAdd, Ty::U, {inst(OpIMul, Ty::U, {group, ulit(abi::kGroupSize).id}).id, component(vLt_, 0)}).id;
@@ -235,6 +243,20 @@ class Pushed final : public Target {
   }
   V gid(int k) override { return {gid_[k], Ty::U}; }
 
+  /// As Slang has a DescriptorHandle: the image at the low word of the handle, among all the device's.
+  std::uint32_t texel(V texture, V x, V y) override {
+    if (!heap_) declare_heap();
+    const std::uint32_t p = id(), q = id(), at = id(), image = id(), place = id(), r = id();
+    const V from = inst(OpIAdd, Ty::U, {texture.id, own_textures_});
+    code_.op(OpPtrAccessChain, {pBufU_, p, handles_, inst(OpIMul, Ty::U, {from.id, ulit(2).id}).id});
+    code_.op(OpLoad, {tU32_, at, p, MemAligned, 4});
+    code_.op(OpAccessChain, {pImage_, q, heap_, at});
+    code_.op(OpLoad, {tImage_, image, q});
+    code_.op(OpCompositeConstruct, {tUV2_, place, x.id, y.id});
+    code_.op(OpImageFetch, {tFV4_, r, image, place, 2 /*Lod*/, ulit(0).id});
+    return r;
+  }
+  V component(std::uint32_t texel, std::uint32_t k) override { return inst(OpCompositeExtract, Ty::F, {texel, k}); }
   void return_if(V c) override {
     const std::uint32_t ret = id(), cont = id();
     code_.op(OpSelectionMerge, {cont, 0});
@@ -293,6 +315,7 @@ class Pushed final : public Target {
     Words head;
     head.op(OpCapability, {CapShader});
     head.op(OpCapability, {CapPhysicalStorageBufferAddresses});
+    if (heap_) head.op(OpCapability, {CapRuntimeDescriptorArray});
     {
       std::vector<std::uint32_t> name = string_words("GLSL.std.450");
       head.w.push_back(OpExtInstImport | static_cast<std::uint32_t>(2 + name.size()) << 16);
@@ -307,6 +330,7 @@ class Pushed final : public Target {
       ep.push_back(vWg_);
       ep.push_back(vLt_);
       ep.push_back(vPush_);
+      if (heap_) ep.push_back(heap_);
       head.w.push_back(OpEntryPoint | static_cast<std::uint32_t>(ep.size() + 1) << 16);
       head.w.insert(head.w.end(), ep.begin(), ep.end());
     }
@@ -362,6 +386,20 @@ class Pushed final : public Target {
     return inst(OpLoad, Ty::U, {at}).id;
   }
 
+  void declare_heap() {
+    tImage_ = id(), pImage_ = id(), heap_ = id(), tUV2_ = id(), tFV4_ = id();
+    const std::uint32_t all = id(), all_at = id();
+    types_.op(OpTypeVector, {tUV2_, tU32_, 2});
+    types_.op(OpTypeVector, {tFV4_, tF32_, 4});
+    types_.op(OpTypeImage, {tImage_, tF32_, 1 /*2D*/, 2, 0, 0, 1, 0});
+    types_.op(OpTypePointer, {pImage_, ScUniformConstant, tImage_});
+    types_.op(OpTypeRuntimeArray, {all, tImage_});
+    types_.op(OpTypePointer, {all_at, ScUniformConstant, all});
+    types_.op(OpVariable, {all_at, heap_, ScUniformConstant});
+    deco_.op(OpDecorate, {heap_, DecDescriptorSet, 0});
+    deco_.op(OpDecorate, {heap_, DecBinding, 2});
+  }
+
   std::uint32_t id() { return next_++; }
   std::uint32_t type(Ty t) const { return t == Ty::F ? tF32_ : t == Ty::B ? tBool_ : tU32_; }
   std::uint32_t ptr_fn(Ty t) const { return t == Ty::F ? pFnF_ : t == Ty::B ? pFnB_ : pFnU_; }
@@ -389,6 +427,7 @@ class Pushed final : public Target {
   std::uint32_t gid_[3] = {};
   std::uint32_t buf_[abi::kBindingCount] = {};
   std::uint32_t true_ = 0, false_ = 0;
+  std::uint32_t tImage_ = 0, pImage_ = 0, heap_ = 0, tUV2_ = 0, tFV4_ = 0, handles_ = 0, own_textures_ = 0;
   Words deco_, types_, code_, vars_;
   std::unordered_map<std::uint32_t, std::uint32_t> fconst_, uconst_;
   std::vector<Loop> loops_;
@@ -397,7 +436,7 @@ class Pushed final : public Target {
 }  // namespace
 
 std::vector<std::uint32_t> kernel_spirv(const expr::Lowered& lowered, const expr::EmitOptions& options) {
-  Pushed t;
+  Pushed t(lowered.textures > 0);
   expr::detail::walk_kernel(lowered, options, t);
   return t.module();
 }

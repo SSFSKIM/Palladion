@@ -95,6 +95,8 @@ std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagno
       }
     }
   }
+  for (std::uint32_t i = 0; i < e.nodes.size(); ++i)
+    for (const eval::KernelInfo::Field& f : e.nodes[i].kernel.fields) out.surfaces[i].push_back({field_of(f.node), f.column});
   if (comp.effects())
     for (const std::uint32_t i : *comp.effects()) out.effects.push_back(place(i));
   return out;
@@ -154,6 +156,14 @@ struct Calls {
     return made[k] = std::move(c);
   }
 
+  std::shared_ptr<const MadeField> made_field(const FieldPrep::Column& column) {
+    auto out = std::make_shared<MadeField>();
+    out->maker = (*this)(std::uint32_t(column.maker));
+    out->kind = column.kind, out->least = column.least, out->greatest = column.greatest;
+    out->hash = made_field_hash(*out);
+    return out;
+  }
+
   /// The words and the textures of numbers on a grid at the instant; false where the field's moment is no finite number.
   bool grid(ShaderCall& c, const ShaderPrep::Grid& g) {
     const FieldPrep& f = *g.field;
@@ -170,10 +180,7 @@ struct Calls {
       for (const std::uint32_t w : {form, word(share), word(apart), f.shape.across}) c.values.push_back(w);
     };
     if (column.maker >= 0) {
-      auto made = std::make_shared<MadeField>();
-      made->maker = (*this)(std::uint32_t(column.maker));
-      made->kind = column.kind, made->least = column.least, made->greatest = column.greatest;
-      made->hash = made_field_hash(*made);
+      const auto made = made_field(column);
       if (f.copied) form |= kFieldCopied;
       put(0, 0);
       const bool finite = made->maker->finite;
@@ -216,6 +223,26 @@ std::shared_ptr<const ShaderCall> material_at(const ShaderPlan& plan, std::uint3
   return Calls{plan, value}(std::uint32_t(plan.place(node)));
 }
 
+void surface_fields_at(const ShaderPlan& plan, std::uint32_t node, const eval::KernelInfo& kernel, std::span<const double> tables, const PropertyAt& value,
+                       std::vector<FrameTexture>& out) {
+  Calls call{plan, value};
+  const std::vector<KernelField>& reads = plan.surfaces.at(node);
+  for (std::size_t k = 0; k < reads.size(); ++k) {
+    const eval::KernelInfo::Field& f = kernel.fields[k];
+    const FieldPrep& p = *reads[k].field;
+    const FieldPrep::Column& column = p.columns[f.column];
+    if (column.maker >= 0) {
+      out.push_back({.field = call.made_field(column)});
+      continue;
+    }
+    const eval::RowTable::Moment m = f.moment == eval::kNone ? eval::RowTable::Moment{} : p.rows->after(tables[f.moment]);
+    // At a sample's own moment its share is 0, and what the kernel mixes in with it is that sample again.
+    const std::uint32_t next = m.share > 0 ? m.k + 1 : m.k, beside = p.flow != eval::kNone ? p.flow : column.rate;
+    const std::array<std::pair<std::uint32_t, std::uint32_t>, kFieldTextures> all{{{f.column, m.k}, {f.column, next}, {beside, m.k}, {beside, next}}};
+    for (std::uint32_t t = 0; t < f.textures; ++t) out.push_back({.sample = p.sample(all[t].first, all[t].second)});
+  }
+}
+
 }  // namespace palladion::scene::detail
 
 namespace palladion::scene {
@@ -229,7 +256,7 @@ std::optional<std::vector<std::shared_ptr<const ShaderCall>>> shader_calls(const
   std::set<std::uint32_t> materials;  // the Shader nodes of surfaces
   for (const eval::NodePrep& p : eval::impl_of(scene).nodes)
     if (p.shader >= 0) materials.insert(std::uint32_t(p.shader));
-  if (plan->effects.empty() && materials.empty()) return out;
+  if (plan->effects.empty() && materials.empty() && plan->surfaces.empty()) return out;
   std::set<Hash> had;
   const auto keep = [&](auto&& self, const std::shared_ptr<const ShaderCall>& c) -> void {
     if (!had.insert(c->hash).second) return;
@@ -246,6 +273,15 @@ std::optional<std::vector<std::shared_ptr<const ShaderCall>>> shader_calls(const
     const eval::EvaluatedScene now = scene.evaluate(scene.step_times(frame, {})[0]);
     const auto value = [&](std::uint32_t node, S::PropertyId id, std::uint32_t x) { return now.nodes[node][id][x]; };
     for (const auto& c : detail::effects_at(*plan, value, here)) keep(keep, c);
+    for (const auto& [node, reads] : plan->surfaces) {
+      std::vector<FrameTexture> all;
+      const eval::KernelInfo& kernel = eval::impl_of(scene).nodes[node].kernel;
+      std::vector<double> tables;
+      eval::leaf_values(kernel, now.time, now.reads, &tables);
+      detail::surface_fields_at(*plan, node, kernel, tables, value, all);
+      for (const FrameTexture& t : all)
+        if (t.maker()) here = here && t.maker()->finite, keep(keep, t.field->maker);
+    }
     for (const std::uint32_t node : materials) {  // shown then or not
       const auto c = detail::material_at(*plan, node, value);
       here = here && c->finite;

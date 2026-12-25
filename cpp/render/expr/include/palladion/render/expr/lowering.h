@@ -126,6 +126,7 @@ struct Lowered {
   std::vector<Column> columns;             // one per live Sampled node, in node order
   std::vector<std::uint32_t> column_of;    // per graph node: a Sampled node's index in `columns`; else kNone
   std::uint32_t max_depth = 0;             // deepest loop nesting
+  std::uint32_t textures = 0;              // it reads those below, by their place in a step (eval::kFetch); no old pre-pass has any
   ir::Hash structure;                      // the structure key
 
   /// The scope a value is read from inside `scope`: its own if evaluated there, else the top.

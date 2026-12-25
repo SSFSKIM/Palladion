@@ -493,7 +493,7 @@ class Writer {
   eval::Mat4 below(const Scene& sc, std::uint32_t i, std::uint32_t above) const;
   std::shared_ptr<Copied> copied(std::uint32_t i, const Rows3& rows) const;  // without its places and matrices
   /// The kernel's parameters of node i at scene `sc`, appended to `out`.
-  void kernel_slice(const Scene& sc, std::uint32_t i, std::vector<float>& out) const;
+  void kernel_slice(const Scene& sc, std::uint32_t i, std::vector<float>& params, std::vector<FrameTexture>& textures) const;
   std::shared_ptr<const StopList> kept_list(std::shared_ptr<const StopList> list);
   std::shared_ptr<const StopList> stops_of(const std::vector<eval::EvaluatedPaint::Stop>& from, S::Interpolation interpolation, bool premultiplied);
   template <class Paint>
@@ -594,9 +594,10 @@ class Writer {
   bool boxes_ = false;               // whether the scene has a light from all round, which asks for drawn_
   std::vector<eval::Bounds> boxes3_;  // where so: what holds each of own3_ in its own space over the steps so far
   std::vector<Drawn3> drawn_;
-  struct Kernel3 {  // the parameters of an own draw that is a kernel, step after step
+  struct Kernel3 {  // what an own draw that is a kernel is given, step after step
     std::uint32_t node = 0, run = 0, draw = 0;
     std::vector<float> params;
+    std::vector<FrameTexture> textures;
   };
   std::vector<Kernel3> kernels3_;
   std::vector<Rows3> rows3_;  // of the frame's own draws

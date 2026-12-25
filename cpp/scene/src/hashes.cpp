@@ -109,7 +109,7 @@ Hash stop_list_hash(const StopList& l, Bytes* preimage) {
 
 std::size_t draw3_length(const Draw3& d) {
   std::size_t n = 8 + kDraw3Domain.size() + 1 + 32 + 8 + sizeof(Pose) * d.model.size() + 36 + 3;
-  if (d.kind != Draw3::Kind::Mesh) n += 8 + 4 * d.kernel.outputs.size() + 4 + 8 + 4 * d.kernel.params.size() + 8 + 16;
+  if (d.kind != Draw3::Kind::Mesh) n += 8 + 4 * d.kernel.outputs.size() + 4 + 8 + 4 * d.kernel.params.size() + 8 + 16 + (d.kernel.texture_count ? 4 + 8 + 32 * d.kernel.textures.size() : 0);
   if (d.color_by) n += 1 + 8 + 32 + 4 + (d.color_by->value == schema::SurfaceValue::Formula ? 4 : 0);
   if (d.lines) n += 8 + 16 + 4 + 8;
   if (!d.maps.empty()) n += 8 + 4 + (1 + 32 + 5 + 4 + sizeof(Affine2)) * d.maps.size();
@@ -129,12 +129,16 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
   const auto vec = [&](const auto& v) { put(std::uint64_t(v.size())), raw(v.data(), sizeof(v[0]) * v.size()); };
   const auto byte = [&q](unsigned v) { *q++ = std::uint8_t(v); };
   put(std::uint64_t(kDraw3Domain.size())), raw(kDraw3Domain.data(), kDraw3Domain.size());
-  byte(unsigned(d.kind));
+  byte(unsigned(d.kind) | (d.kernel.texture_count ? 2u : 0u));
   if (d.kind == Draw3::Kind::Mesh) {
     put(d.mesh);
   } else {
     const Kernel& k = d.kernel;
     put(k.kernel), vec(k.outputs), put(k.leaf_count), vec(k.params), put(k.u_samples), put(k.v_samples), put(k.domain);
+    if (k.texture_count) {
+      put(k.texture_count), put(std::uint64_t(k.textures.size()));
+      for (const FrameTexture& t : k.textures) put(texture_hash(t));
+    }
   }
   vec(d.model);
   const Material& m = d.material;
@@ -384,7 +388,7 @@ Hash shader_call_hash(const ShaderCall& c, Bytes* preimage) {
   e.u8(std::uint8_t(c.point)).hash(c.program).count(c.values);
   for (const std::uint32_t v : c.values) e.u32(v);
   e.count(c.textures);
-  for (const ShaderCall::Texture& t : c.textures) e.present(t.maker() != nullptr).hash(t.made ? t.made->hash : t.field ? t.field->hash : t.sample ? t.sample->hash : t.image);
+  for (const ShaderCall::Texture& t : c.textures) e.present(t.maker() != nullptr).hash(texture_hash(t));
   e.count(c.samplers);
   for (const ShaderCall::Sampler& s : c.samplers) e.present(s.smooth).u8(std::uint8_t(s.u)).u8(std::uint8_t(s.v));
   if (c.point == schema::ShaderPoint::DataTexel) e.u8(std::uint8_t(c.format)).u32(c.width).u32(c.height);

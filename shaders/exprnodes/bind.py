@@ -1,8 +1,8 @@
 """Build the expression pre-pass's interpreter and seam as a module of the GPU layer (C12 N4's 2D nodes, D17, D21, D23).
 
 The arithmetic stays in shaders/expr: only the binding and the ids change. The ParameterBlock of
-five storage buffers becomes one pushed block of 56 bytes (kernels.h ExprPush): the five addresses, then the units of the
-dispatch and the records they belong to. The source's entries become functions whose bodies are unchanged (exprInterpret,
+five storage buffers becomes one pushed block of 64 bytes (kernels.h ExprPush): the five addresses, that of the textures'
+handles, which only an emitted kernel reads, then the units of the dispatch and the records they belong to. The source's entries become functions whose bodies are unchanged (exprInterpret,
 exprFixup and exprFlags as interpretAt, fixupAt and flagsAt; the seam's two inside namespace seam, as decideAt and
 copyAt, its own constants and helpers kept there), reading gExpr, which here is the surface a workgroup found. Three
 entries derive each workgroup's unit uniformly, id = base + y * kFold + x, returning past the end, find the record of the
@@ -50,6 +50,7 @@ PUSH = """struct ExprParams {
 };
 struct ExprChunk {
     ExprParams at;
+    uint64_t textures;
     uint unitBase;  // the dispatch's first unit on its pass's axis
     uint unitEnd;   // one past its last
     uint first;     // the first of the records that they belong to

@@ -155,7 +155,7 @@ Graph with_fields(const Graph& kernel, std::span<std::uint32_t> outputs, const s
     Use u{read(i)};
     if (!u.of.field) return error = "reads a field that can't be read", Graph{};
     const GridField& f = *u.of.field;
-    const bool moves = f.moves(u.of.column), wide = node.args.size() > f.operands();
+    const bool moves = f.moves(u.of.column), wide = node.args.size() > (f.axes() + 1);
     std::uint32_t at = kNone;
     if (f.rows().sampled(u.of.column) && (at = moment(i)) == kNone) return error = "reads a field at a moment that differs over the surface; it is one for all of it", Graph{};
     if (wide && !f.made(u.of.column)) return error = "asks the mean of a field whose numbers are given; only one that a shader makes has smaller copies yet", Graph{};
@@ -179,7 +179,7 @@ Graph with_fields(const Graph& kernel, std::span<std::uint32_t> outputs, const s
     if (live[x]) continue;
     live[x] = 1;
     const auto use = uses.find(x);
-    const std::uint32_t seconds = use == uses.end() ? kNone : use->second.of.field->operands() - 1;
+    const std::uint32_t seconds = use == uses.end() ? kNone : use->second.of.field->axes();
     const ExprNode::Operands all = kernel.nodes[x].operands();
     for (std::uint32_t k = 0; k < all.size(); ++k)
       if (k != seconds) stack.push_back(all[k]);
@@ -222,7 +222,7 @@ Graph with_fields(const Graph& kernel, std::span<std::uint32_t> outputs, const s
       const E alpha = component(3);
       return c / select(eq(alpha, b.constant(0)), b.constant(1), alpha);
     };
-    if (node.args.size() <= f.operands()) {
+    if (node.args.size() <= (f.axes() + 1)) {
       v = told([&](std::uint32_t j) { return r.at(of.column, j, p, w, f.kind(of.column) != Kind::Whole); });
     } else {
       // The mean over a cell: of the two levels of copies about its size, as FieldGrid.mean has it.

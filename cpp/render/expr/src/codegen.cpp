@@ -3,12 +3,17 @@
 #include <array>
 #include <cmath>
 #include <map>
+#include <stdexcept>
 
+#include "palladion/eval/expr_ops.h"
 #include "palladion/render/expr/abi.h"
 #include "palladion/render/expr/columns.h"
 #include "palladion/render/expr/rows.h"
 
 namespace palladion::render::expr::detail {
+
+std::uint32_t Target::texel(V, V, V) { throw std::logic_error("expr: a kernel that reads textures, for a target that has none"); }
+V Target::component(std::uint32_t, std::uint32_t) { return {}; }
 
 namespace {
 
@@ -32,6 +37,8 @@ struct Walker {
     V i, f, last, scale;  // the sample before it, how far past that, the last sample
     V slope, smooth;      // whether it has a slope, and whether that is the samples' or the segment's
   };
+  V texture_base;                                              // of the step
+  std::map<std::array<std::uint32_t, 4>, std::uint32_t> texels;  // by scope, the texture, the two places
   std::map<std::array<std::uint32_t, 3>, Place> places;  // by scope, the table's first column, the argument
 
   V zero() { return T.flit(0.0f); }
@@ -207,6 +214,18 @@ struct Walker {
       const Dual* A = n.a != kNone ? &(a_ = operand(s, x, 0, n.a)) : nullptr;
       const Dual* B = n.b != kNone ? &(b_ = operand(s, x, 1, n.b)) : nullptr;
       const Dual* C = n.c != kNone ? &(c_ = operand(s, x, 2, n.c)) : nullptr;
+      if (n.op == eval::kHeld) {
+        r.v = A->v;
+        continue;
+      }
+      if (n.op == eval::kFetch) {
+        const auto [at, fresh] = texels.try_emplace({s, n.index / 4, n.a, n.b});
+        // A place that is no number is the first texel: what is mixed there is none either.
+        const auto whole = [&](V x) { return T.un(Un::FToU, T.sel(T.bin(Bin::FLe, zero(), x), x, zero())); };
+        if (fresh) at->second = T.texel(T.bin(Bin::IAdd, texture_base, T.ulit(n.index / 4)), whole(A->v), whole(B->v));
+        r.v = T.component(at->second, n.index % 4);
+        continue;
+      }
       switch (n.op) {
         case ExprOp::Const: break;  // skipped above
         case ExprOp::Time:
@@ -409,7 +428,7 @@ void walk_rows(const Lowered& L, Walker& w, Target& T) {
 
 void walk_kernel(const Lowered& L, const EmitOptions& o, Target& T) {
   using namespace abi;
-  Walker w{L, o, T, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}};
+  Walker w{L, o, T};
   w.val.assign(L.scopes.size(), std::vector<Dual>(L.graph.nodes.size()));
   w.states.resize(L.scopes.size());
   w.index.resize(L.scopes.size());
@@ -440,6 +459,7 @@ void walk_kernel(const Lowered& L, const EmitOptions& o, Target& T) {
   w.u = T.sel(points, pu, coord(x, gu, kJobU0, kJobU1));
   w.v = T.sel(points, pv, coord(y, gv, kJobV0, kJobV1));
   w.leaf_base = mul(step, job(kJobLeafStride));
+  if (L.textures) w.texture_base = mul(step, job(kJobTextureStride));
 
   w.scope(0);
 

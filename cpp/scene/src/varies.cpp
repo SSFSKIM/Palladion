@@ -123,7 +123,8 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
             const auto* by = sf->color_by();
             const std::uint32_t all[4] = {ps->x(), ps->y(), ps->z(), by && by->value() == schema::SurfaceValue::Formula ? by->formula() : ps->x()};
             const auto& leaves = p.kernel.leaves;
-            time = std::find(leaves.begin(), leaves.end(), eval::kTimeLeaf) != leaves.end() ? own.of(all) : timed(geometry_at(i), all);
+            // What a shader makes is the frame's own too, whatever the shader is given.
+            time = p.kernel.made() || (std::find(leaves.begin(), leaves.end(), eval::kTimeLeaf) != leaves.end() ? own.of(all) : timed(geometry_at(i), all));
           }
         } else if (const auto* form = node->kind_as_Form()) {
           const auto* o = form->values() ? form->values()->outputs() : nullptr;

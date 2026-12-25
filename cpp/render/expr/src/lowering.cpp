@@ -94,7 +94,10 @@ constexpr LowerRow kRows[] = {
      "a value of a table of rows: a load where a column is worked out for every row (lower_rows, rows.h); validation refuses "
      "it in a parametric surface, and lower() in any graph it is given"},
     {ExprOp::Field, "Field", T::None, F::CpuOnly, 0, "none",
-     "a field at a place: a kernel gets it as a leaf where the place is one for the whole surface, and any other is refused"},
+     "a field at a place: a kernel gets it as a leaf where the place is one for the whole surface, and any other as Fetch and Held"},
+    {eval::kFetch, "Fetch", T::None, F::Composite, 0, "read",
+     "a component of a texel of one of the surface's textures; by the emitted kernels of the frame's graph alone"},
+    {eval::kHeld, "Held", T::None, F::Composite, 0, "", "the number itself, without its tangent"},
 };
 
 }  // namespace
@@ -113,6 +116,7 @@ namespace {
 /// Which tangents an op's result may carry, given its operands' (`t` of an operand).
 template <class F>
 std::uint8_t node_tangents(const eval::ExprNode& n, F t) {
+  if (n.op == eval::kFetch || n.op == eval::kHeld) return 0;
   switch (n.op) {
     case ExprOp::Const:
     case ExprOp::Time:
@@ -271,6 +275,8 @@ static std::optional<Lowered> lowered(const eval::Graph& graph, std::span<const 
               " node, which only the CPU evaluates" + (rows ? " for the rows of a table" : "");
       return std::nullopt;
     }
+  for (std::uint32_t i = 0; i < nodes.size(); ++i)
+    if (a.live[i] && nodes[i].op == eval::kFetch) out.textures = std::max(out.textures, nodes[i].index / 4 + 1);
   out.column_of.assign(nodes.size(), kNone);
   for (std::uint32_t i = 0; i < nodes.size(); ++i) {
     if (!a.live[i] || nodes[i].op != ExprOp::Sampled) continue;

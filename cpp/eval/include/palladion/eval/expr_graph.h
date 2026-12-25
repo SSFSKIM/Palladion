@@ -115,6 +115,7 @@ struct NodeFacts {
   bool has_read = false;           // reads another node (a Read or a Column leaf, C3 AD6), transitive
   bool free = false;               // depends on a loop leaf not bound inside it
   bool sampled = false;            // reads a table or a field (Sampled, Field), transitive
+  bool made = false;               // reads a column that a shader makes as a frame is drawn, transitive (find_made)
   std::uint32_t params = 0;        // 1 + the highest Param index it reads, or 0
   std::uint32_t states = 0;        // Loop: its state count m
 };
@@ -127,6 +128,8 @@ std::vector<NodeFacts> validate(const Graph& graph, std::string& error);
 /// What validate says of a graph it passed before its tables were bound (bind_tables): a Sampled node that reads a
 /// component its table does not have, the first one named. Empty when there is none. The facts are the same.
 std::string sampled_error(const Graph& graph);
+/// NodeFacts::made, once the fields are bound (bind_tables): no processor can work out such a value, only its bounds.
+void find_made(const Graph& graph, std::span<NodeFacts> facts);
 
 /// The node's own shape, checked before anything follows its operands: a known op;
 /// a loop's operands in `args` (m initial values, m updates) and none in a, b, c;

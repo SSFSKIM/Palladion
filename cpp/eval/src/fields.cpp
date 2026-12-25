@@ -86,7 +86,10 @@ std::uint32_t GridField::Axis::within(double i) const {
 
 void GridField::corners(std::uint32_t column, std::uint32_t k, const std::array<double, 3>& low, std::span<Four, 8> out) const {
   const Column& c = columns_[column];
-  if (made(column)) return std::ranges::fill(out, Four{NAN, NAN, NAN, NAN});
+  if (made(column)) {
+    std::ranges::fill(out, Four{NAN, NAN, NAN, NAN});
+    return;
+  }
   const RowTable::Numbers from = rows_.sample(column, k);
   std::array<std::array<std::uint32_t, 2>, 3> at{};
   for (std::size_t a = 0; a < axes_.size(); ++a) at[a] = {axes_[a].within(low[a]), axes_[a].within(low[a] + 1)};

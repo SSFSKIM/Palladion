@@ -1120,6 +1120,9 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
       for (const SkyValue& v : d->scene3->sky.values) ok = ok && ir::finite_light(v);
       for (const FillValue& v : d->scene3->fill.values) ok = ok && ir::finite_light(v);
       for (const Scene3::Placed& p : d->scene3->runs)
+        for (std::size_t k = 0; p.run->formula && k < p.run->draws.size(); ++k)
+          for (const FrameTexture& t : p.run->draws[k].kernel.textures) ok = ok && (!t.maker() || t.maker()->finite);
+      for (const Scene3::Placed& p : d->scene3->runs)
         for (std::size_t k = 0; p.run->shaded && k < p.run->draws.size(); ++k) {
           const Draw3& x = p.run->draws[k];
           if (!x.shader) continue;

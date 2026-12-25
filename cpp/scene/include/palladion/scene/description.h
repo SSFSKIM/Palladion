@@ -342,6 +342,47 @@ struct Draw2 {
 /// Whether pictures are made for what paints it, which nobody needs where it shows nothing.
 inline bool needs_pictures(const Draw2& d) { return d.picture || d.field || d.form || d.edge || (d.gradient && d.gradient->grain.strength != 0); }
 
+/// One sample of a column of a SampledField (package.fbs), as a shader reads it: a texture of its grid (eval::GridTexture).
+struct FieldSample {
+  Hash hash;                  // of its values, their width and its grid's shape; what a frame's hash holds of it
+  Hash resource;              // where the values lie, in no hash: a ColumnData of the package
+  std::uint64_t first = 0;    // and there, its first number
+  std::uint8_t bits = 32;     // to a number there: 16, 32 or 64
+  std::uint8_t width = 1;     // numbers to a place, 1 to 4
+  std::array<std::uint32_t, 3> count{1, 1, 1};  // places along each axis
+  std::uint32_t across = 1;   // GridTexture's
+};
+struct ShaderCall;
+/// A column of a SampledField that a shader makes (ColumnSource.Made): the texture of `maker`, each number held from its
+/// `least` to its `greatest`, with its smaller copies beside (eval::GridCopies).
+struct MadeField {
+  std::shared_ptr<const ShaderCall> maker;  // a DataTexel's; its size is the grid's
+  schema::ColumnKind kind = schema::ColumnKind::Number;
+  std::array<float, 4> least{}, greatest{};  // 0 past the column's width
+  Hash hash;
+};
+/// The textures that a field of a shader which is a Field1, Field2 or Field3 has, in their order: the sample at or before
+/// the frame's moment, the one after it, then of the flow or the rate at each. One that nothing reads is the first again.
+inline constexpr std::uint32_t kFieldTextures = 4;
+/// How a field is read (its word after its axes, shader.slang Grid): what lies between the two samples, in the two lowest
+/// bits, then what its numbers are, then for each axis two bits of what lies past its ends (Spread), then whether its
+/// textures have smaller copies beside the numbers.
+enum FieldForm : std::uint32_t { kFieldStill = 0, kFieldMixed = 1, kFieldCubic = 2, kFieldFollowed = 3, kFieldNearest = 4, kFieldLight = 8, kFieldEncoded = 16, kFieldPast = 5 /* the shift */, kFieldCopied = 1 << 11 };
+/// The words of one with `axes` axes: each axis' count, each one's first place, each one's step, then the form, the share of
+/// the way from the first sample to the second, the seconds between them, and FieldSample::across.
+constexpr std::uint32_t field_words(std::uint32_t axes) { return 3 * axes + 4; }
+
+/// A texture that a frame's shaders and formula surfaces read: an image of the package by its resource's hash, or what one of
+/// the frame's shaders makes.
+struct FrameTexture {
+  Hash image;  // zero where one of the others is there
+  std::shared_ptr<const ShaderCall> made;
+  std::shared_ptr<const FieldSample> sample;  // kFieldTextures of them for a field that is numbers on a grid
+  std::shared_ptr<const MadeField> field;     // likewise: one, as often
+  /// What the frame makes for it, and no resource holds.
+  const ShaderCall* maker() const { return made ? made.get() : field ? field->maker.get() : nullptr; }
+};
+
 /// An ExprIR surface evaluated on the GPU (KernelGeometry).
 struct Kernel {
   Hash kernel;
@@ -350,6 +391,14 @@ struct Kernel {
   std::vector<float> params;  // per shutter step, step-major
   std::uint32_t u_samples = 0, v_samples = 0;
   Vec4 domain{};  // u_min, u_max, v_min, v_max
+  /// What it reads of fields at places that differ over it (eval::KernelInfo::fields): `texture_count` samples or made fields
+  /// at each step, as many steps as `params`. No FrameSnapshot holds them.
+  std::uint32_t texture_count = 0;
+  std::vector<FrameTexture> textures;
+  /// The shutter steps it has values for: 1 where it holds still.
+  std::uint32_t steps() const {
+    return texture_count ? std::uint32_t(textures.size() / texture_count) : leaf_count ? std::uint32_t(params.size() / leaf_count) : 1;
+  }
 };
 
 struct Material {
@@ -721,36 +770,6 @@ struct Around {
   Hash hash;
 };
 
-/// One sample of a column of a SampledField (package.fbs), as a shader reads it: a texture of its grid (eval::GridTexture).
-struct FieldSample {
-  Hash hash;                  // of its values, their width and its grid's shape; what a frame's hash holds of it
-  Hash resource;              // where the values lie, in no hash: a ColumnData of the package
-  std::uint64_t first = 0;    // and there, its first number
-  std::uint8_t bits = 32;     // to a number there: 16, 32 or 64
-  std::uint8_t width = 1;     // numbers to a place, 1 to 4
-  std::array<std::uint32_t, 3> count{1, 1, 1};  // places along each axis
-  std::uint32_t across = 1;   // GridTexture's
-};
-struct ShaderCall;
-/// A column of a SampledField that a shader makes (ColumnSource.Made): the texture of `maker`, each number held from its
-/// `least` to its `greatest`, with its smaller copies beside (eval::GridCopies).
-struct MadeField {
-  std::shared_ptr<const ShaderCall> maker;  // a DataTexel's; its size is the grid's
-  schema::ColumnKind kind = schema::ColumnKind::Number;
-  std::array<float, 4> least{}, greatest{};  // 0 past the column's width
-  Hash hash;
-};
-/// The textures that a field of a shader which is a Field1, Field2 or Field3 has, in their order: the sample at or before
-/// the frame's moment, the one after it, then of the flow or the rate at each. One that nothing reads is the first again.
-inline constexpr std::uint32_t kFieldTextures = 4;
-/// How a field is read (its word after its axes, shader.slang Grid): what lies between the two samples, in the two lowest
-/// bits, then what its numbers are, then for each axis two bits of what lies past its ends (Spread), then whether its
-/// textures have smaller copies beside the numbers.
-enum FieldForm : std::uint32_t { kFieldStill = 0, kFieldMixed = 1, kFieldCubic = 2, kFieldFollowed = 3, kFieldNearest = 4, kFieldLight = 8, kFieldEncoded = 16, kFieldPast = 5 /* the shift */, kFieldCopied = 1 << 11 };
-/// The words of one with `axes` axes: each axis' count, each one's first place, each one's step, then the form, the share of
-/// the way from the first sample to the second, the seconds between them, and FieldSample::across.
-constexpr std::uint32_t field_words(std::uint32_t axes) { return 3 * axes + 4; }
-
 /// A shader of the package as a frame calls it (package.fbs Shader): its code by name, and what its Params holds.
 struct ShaderCall {
   schema::ShaderPoint point = schema::ShaderPoint::FrameEffect;
@@ -762,16 +781,8 @@ struct ShaderCall {
   /// the field states. A colour as the scene gives it, sRGB-encoded. After all of them the words of the fields that are
   /// numbers on a grid (field_words), in that order too.
   std::vector<std::uint32_t> values;
-  /// The textures and the samplers, likewise. A texture is an image of the package by its resource's hash, or what another
-  /// shader makes.
-  struct Texture {
-    Hash image;  // zero where one of the others is there
-    std::shared_ptr<const ShaderCall> made;
-    std::shared_ptr<const FieldSample> sample;  // kFieldTextures of them for a field that is numbers on a grid
-    std::shared_ptr<const MadeField> field;     // likewise: one, as often
-    /// What the frame makes for it, and no resource holds.
-    const ShaderCall* maker() const { return made ? made.get() : field ? field->maker.get() : nullptr; }
-  };
+  /// The textures and the samplers, likewise.
+  using Texture = FrameTexture;
   struct Sampler {
     bool smooth = true;
     schema::TextureWrap u = schema::TextureWrap::Clamp, v = schema::TextureWrap::Clamp;
@@ -793,6 +804,8 @@ struct ShaderCall {
 
 /// The calls that give a frame's surfaces their material (Draw3::shader), each once, in the order of the first draw that wears it.
 std::vector<std::shared_ptr<const ShaderCall>> material_calls(const Scene3&);
+/// What its formula surfaces read of fields, at whichever step, each once, in the order of the first that reads it.
+std::vector<FrameTexture> surface_fields(const Scene3&);
 /// A picture that stands in the world, seen by the scene's camera (package.fbs WorldLayer; eval/world_layers.h).
 ///
 /// `content` is what lies below the layer's node, in the node's own space: draws that are each Direct, in paint order,

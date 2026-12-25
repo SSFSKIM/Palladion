@@ -91,6 +91,12 @@ class Msl final : public Target {
   }
   void store(V index, V value) override { line("g->out[" + text_[index.id] + "] = " + text_[value.id] + ";"); }
   V gid(int k) override { return lit(k == 0 ? "gid.x" : k == 1 ? "gid.y" : "gid.z", Ty::U); }
+  std::uint32_t texel(V texture, V x, V y) override {
+    const std::string name = "x" + std::to_string(text_.size());
+    line("float4 " + name + " = g_textures[" + text_[texture.id] + "].read(uint2(" + text_[x.id] + ", " + text_[y.id] + "), 0u);");
+    return lit(name, Ty::F).id;
+  }
+  V component(std::uint32_t texel, std::uint32_t k) override { return lit(text_[texel] + "." + "xyzw"[k], Ty::F); }
   void return_if(V c) override { line("if (" + text_[c.id] + ") return;"); }
 
   std::vector<V> loop_begin(std::uint32_t trips, std::span<const V> init, V& index) override {

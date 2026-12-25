@@ -1,7 +1,8 @@
 // The Kernel evaluator's modules (C12 N4's 2D nodes, D17, D18): today's emitted kernels as modules of the GPU layer.
 //
 //  * Metal: today's emitter's text (emit_msl) with exact-once replacements on its prologue: the group struct gains the
-//    chunk's four words after its five pointers (56 bytes, pushed at buffer(0), ExprPush), and the entry takes its
+//    address of the textures' handles and the chunk's four words after its five pointers (64 bytes, pushed at buffer(0),
+//    ExprPush), and the entry takes its
 //    workgroup's position and its thread's within it, finds its unit's surface, step and group (returning past the
 //    chunk's end) and defines `gid` as today's id of that thread, and `g` as that surface's five pointers, before the
 //    body. The body is unchanged. The layer's Metal backend compiles it as today's RHI does (MTLMathModeSafe,
@@ -33,13 +34,14 @@ inline constexpr std::uint32_t kFold = 32768;
 
 /// The pushed block of every dispatch, the interpreter's module's entries and the emitted kernels alike. `job` is the
 /// node's table (frame_data.h Record), `leaves`, `aux` and `uv` what a record's places of its inputs count from, in words,
-/// and `out` the product. The dispatch holds the units [unit_base, unit_end) of the pass's axis (cost.h), all of them of
-/// the `count` records from `first` on; a workgroup finds its own among them by their first units. 56 bytes.
+/// `out` the product, and `textures` the handles of what the surfaces read of fields (Record::textures), 0 without. The
+/// dispatch holds the units [unit_base, unit_end) of the pass's axis (cost.h), all of them of
+/// the `count` records from `first` on; a workgroup finds its own among them by their first units. 64 bytes.
 struct ExprPush {
-  std::uint64_t job = 0, leaves = 0, aux = 0, uv = 0, out = 0;
+  std::uint64_t job = 0, leaves = 0, aux = 0, uv = 0, out = 0, textures = 0;
   std::uint32_t unit_base = 0, unit_end = 0, first = 0, count = 0;
 };
-static_assert(sizeof(ExprPush) == 56);
+static_assert(sizeof(ExprPush) == 64);
 
 /// Production's emit options: the derivative stream off, Metal's fast math on (FD11).
 expr::EmitOptions production_emit_options();
@@ -53,7 +55,7 @@ std::string kernel_msl(const expr::Lowered& lowered, const expr::EmitOptions& op
 /// The SPIR-V 1.5 kernel through push constants and physical storage buffer pointers.
 std::vector<std::uint32_t> kernel_spirv(const expr::Lowered& lowered, const expr::EmitOptions& options);
 
-/// Both targets as one module, its entry expr::kKernelEntry (64 threads, the 56-byte block at buffer(0)).
+/// Both targets as one module, its entry expr::kKernelEntry (64 threads, the 64-byte block at buffer(0)).
 std::shared_ptr<const gpu::ShaderModule> kernel_module(const expr::Lowered& lowered, const expr::EmitOptions& options);
 
 }  // namespace palladion::render::exprnodes
