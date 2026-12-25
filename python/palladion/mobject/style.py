@@ -146,7 +146,7 @@ def _drawn_gradient(gradient, handle):
         return gradient
     who = "this" if handle is None else repr(handle)
     if handle is not None and handle._material() and not isinstance(gradient, Gradient):  # a surface wears a picture
-        if _gradients._shaded(gradient):
+        if _gradients.shaded(gradient):
             raise TypeError(f"{gradient!r} given to {who}: a ShaderPaint is for a flat shape. A surface wears a ShaderMaterial, `material=`")
         if _IN_CALL and CALL.get() is not None:
             raise NotImplementedError(f"{who}: an updater does not give a surface {gradient!r}: give it before the timeline")

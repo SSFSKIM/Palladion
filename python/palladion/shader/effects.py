@@ -125,7 +125,7 @@ class _Shader(Mobject):
     _get_tracked, _set_tracked = ValueTracker._get_tracked, ValueTracker._set_tracked
 
     def __repr__(self) -> str:
-        return f"{type(self).__name__}({self.node.source[0][0]!r}, {self.node.type_of!r})"
+        return f"{type(self).__name__.removesuffix('_View')}({self.node.source[0][0]!r}, {self.node.type_of!r})"
 
     def _taken_with(self) -> list:
         return [*(r for of in self.fields.values() for r in of), *self._reads.values()]

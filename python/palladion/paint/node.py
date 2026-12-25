@@ -327,7 +327,7 @@ def remove(node, part: str) -> None:
 def lay(node, part: str, gradient: Paint, count: int = 0, of: PaintUse | None = None) -> None:
     """Paints the `part` of `node` with `gradient`, written as `count` colours at least: its own from then on, whatever
     painted it before. It lies where `of`, a use of one like it, says, where that is given."""
-    if _shaded(gradient):
+    if shaded(gradient):
         remove(node, part)
         setattr(node, f"{part}_paint", PaintUse(gradient.node))
         return
@@ -393,14 +393,14 @@ def ever(node, prop: str) -> bool:
     return bool(node.clips(prop)) or isinstance(v, Expr) or v != 0
 
 
-def _shaded(paint) -> bool:
+def shaded(paint) -> bool:
     """Whether `paint` is a shader's (`shader.ShaderPaint`)."""
     return isinstance(paint, Paint) and isinstance(getattr(paint, "node", None), Shader)
 
 
 def fixed(paint) -> bool:
     """Whether a shape has `paint`, a picture or a shader's, from the start on and turns from no colour into it."""
-    return isinstance(paint, ImagePaint) or _shaded(paint)
+    return isinstance(paint, ImagePaint) or shaded(paint)
 
 
 def _pictured(use: PaintUse | None) -> bool:
@@ -442,7 +442,7 @@ def check_pair(node, a: Paint, b: Paint) -> None:
         if (why := a.differs(b)) is not None:
             raise NotImplementedError(f"{a!r} does not turn into {b!r} on {who}: they {why}. For another picture, {_FADE_IN}")
         return
-    if _shaded(a) and a is b:
+    if shaded(a) and a is b:
         return
     if fixed(a) or fixed(b):
         raise NotImplementedError(f"{a!r} does not turn into {b!r} on {who}: {_FADE_IN}")
@@ -503,7 +503,7 @@ def expect(node, part: str, gradient, line: int) -> None:
         if not (isinstance(now, Paint) and isinstance(gradient, Paint)):
             a, b = (repr(p) if isinstance(p, Paint) else "a colour" for p in (now, gradient))
             raise NotImplementedError(f"{a} does not turn into {b} on {_named(node)}: {_FADE_IN}" + (
-                "" if now is None or _shaded(now) or now.color is None else ". Its ink changes by the same paint in another, `P.ImagePaint(same, color=...)`"))
+                "" if now is None or shaded(now) or now.color is None else ". Its ink changes by the same paint in another, `P.ImagePaint(same, color=...)`"))
         check_pair(node, now, gradient)
     if not isinstance(gradient, Gradient) and not isinstance(gradient, ImagePaint):  # a shader's: the same one, which is there
         return
@@ -707,7 +707,7 @@ def alike(node, other) -> None:
 def middle(gradient: Paint):
     """The colour in the middle of `gradient`: the first that is numbers, where its places or colours follow a value. A
     picture's is the one it paints in, or its mean, and a shader's the first that it is given."""
-    if _shaded(gradient):
+    if shaded(gradient):
         return gradient._middle() or Color([.5, .5, .5])
     if isinstance(gradient, ImagePaint):
         if gradient.color is not None:
