@@ -291,7 +291,7 @@ void record(RecordContext& c, const Member& member) {
   }
   const U codes = member.codes_slots();
   if (pass == Codes) {
-    codes_step::record(by, c.pipelines[member.codes_pipelines() + codes_step::kPipelines - 1], codes, SlotRef::own(Values), SlotRef::own(Queue), {asked.glass, false, overlays > 0});
+    codes_step::record(by, c.pipelines[member.codes_pipelines() + codes_step::pipelines(2) - 1], codes, SlotRef::own(Values), SlotRef::own(Queue), {asked.glass, false, overlays > 0});
     e->end();
     return;
   }
@@ -357,7 +357,7 @@ void record(RecordContext& c, const Member& member) {
         const bool codes_too = member.bits && codes_step::at_once(k, bare);
         Push& q = codes_too ? coded : p;
         q.which = bare ? tile_sort::kKinds + k : k;
-        e->dispatchIndirect(c.pipelines[codes_too ? member.codes_pipelines() + codes_step::pipeline(k, one) : Pictures + tile_sort::picture(k, one, bare)],
+        e->dispatchIndirect(c.pipelines[codes_too ? member.codes_pipelines() + codes_step::pipeline(k, one) : Pictures + tile_sort::picture(k, one, bare, 2)],
                             &q, sizeof q, by.use(SlotRef::own(Queue)), regions::tile_list::arguments(q.which));
       }
   }

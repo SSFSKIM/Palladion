@@ -2650,10 +2650,12 @@ public:
         inst.batches.fetch_add(1, std::memory_order_relaxed);
         return pl;
     }
+    uint64_t heldOf(const std::vector<std::shared_ptr<Frame>>& frames, const BudgetImpl* root, uint32_t kinds) const;
     // An admission's plan `pl` under a lowered systemBound: its memory of the kinds the bound counts, beside what other
-    // frames have of them, within the bound. A request that is larger alone waits until no other frame has any and is
-    // then held to its own size, so an estimate refuses nothing for good; the bound stays what it was.
-    needplan::Plan withinSystem(BudgetImpl* root, const uint64_t parts[4], bool loan, const needplan::Plan& pl) {
+    // frames have of them, within the bound. A request that is larger, alone or with the frames its asker holds beside it, waits
+    // until no other frame has any and is then held to their size, so an estimate refuses nothing for good; the bound stays what it was.
+    needplan::Plan withinSystem(BudgetImpl* root, const uint64_t parts[4], bool loan, const needplan::Plan& pl,
+                                const std::vector<std::shared_ptr<Frame>>& beside) {
         const uint32_t kinds = root->systemKinds;
         if (root->systemBound == BudgetImpl::kNotLowered || pl.outcome != needplan::Outcome::Commit) return pl;
         uint64_t mine[4] = {}, whole = 0;
@@ -2665,8 +2667,10 @@ public:
         const uint64_t active = held - std::min(held, satAdd(p.idleOf(kinds), FramePool::sum(p.retiringBy, kinds)));
         needplan::Plan wait;
         wait.outcome = needplan::Outcome::Wait;
-        if (active && !BudgetImpl::within(active, whole, bound)) return wait;
-        needplan::Plan own = decideOver(root, mine, loan, std::max(bound, whole), kinds);
+        const bool passes = !BudgetImpl::within(active, whole, bound);
+        const uint64_t askers = passes && active ? heldOf(beside, root, kinds) : 0;
+        if (passes && active > askers) return wait;
+        needplan::Plan own = decideOver(root, mine, loan, std::max(bound, satAdd(whole, askers)), kinds);
         if (own.outcome != needplan::Outcome::Commit) return own;
         for (int k = 0; k < 4; ++k)
             if (!mine[k]) own.step[k] = pl.step[k], own.keep[k] = pl.keep[k];
@@ -7444,6 +7448,18 @@ void DeviceImpl::rollBackCommit(BudgetImpl* b, Commit& c, uint64_t& spec, size_t
     c.undone = true;  // its frame goes outside the lock (makeCommitted)
 }
 
+// Under the lock: the memory of `kinds` that these frames have of the root's pool, each counted once.
+uint64_t DeviceImpl::heldOf(const std::vector<std::shared_ptr<Frame>>& frames, const BudgetImpl* root, uint32_t kinds) const {
+    uint64_t n = 0;
+    for (size_t i = 0; i < frames.size(); ++i) {
+        const auto* f = static_cast<const FrameImpl*>(frames[i].get());
+        if (!f || f->dev_ != this || f->budget_->root() != root || std::find(frames.begin(), frames.begin() + std::ptrdiff_t(i), frames[i]) != frames.begin() + std::ptrdiff_t(i)) continue;
+        for (const Arena& a : f->arenas)
+            if (kinds >> int(a.alloc.kind) & 1) n = satAdd(n, a.alloc.bytes);
+    }
+    return n;
+}
+
 Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) {
     DeviceLock l(m_);
     Admission out;
@@ -7480,7 +7496,7 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
     const bool growthWaits = heldBehindGrowths(b, nullptr, true);
     if (growthWaits) return wait(needplan::Obstacle::Growth, false);
     if (!b->fits(total)) return wait(needplan::Obstacle::Budget, false);
-    const needplan::Plan pl = withinSystem(root, c.parts, !r.noLoan, decideRoom(root, c.parts, !r.noLoan));
+    const needplan::Plan pl = withinSystem(root, c.parts, !r.noLoan, decideRoom(root, c.parts, !r.noLoan), r.beside);
     const uint64_t bound = root->bound();
     if (pl.outcome != needplan::Outcome::Commit) {
         out.what = pl.outcome == needplan::Outcome::Batch
