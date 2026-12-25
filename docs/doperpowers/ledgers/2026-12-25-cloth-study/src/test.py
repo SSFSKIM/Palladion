@@ -25,3 +25,8 @@ if which == 'card-fold':         # the card's word on folded skin beside the pro
     P, F, X, r, v = scene('crushed', .02); R = Run(P, F, X, **r); B, G, f = r['bodies'][1]
     for t in (0., 1.4, 1.7, 2.):
         R.t = t; R.setbodies(t); R.step(); a = R.left_out()[1]; b = np.where(mesh.folded(f(t), G, 2 * R.gap) | mesh.folded(f(t + 1 / R.fps), G, 2 * R.gap))[0]; print(f't {t}: the card leaves out {len(a)}, the processor {len(b)}, not the same {len(np.setxor1d(a, b))}')
+if which == 'slope':             # a cloth on a board that is tilted: below the angle of friction it must stay for good, above it slides as Coulomb says
+    for deg in (15, 25):
+        a = np.radians(deg); T = np.array([[np.cos(a), 0, -np.sin(a)], [0, 1, 0], [np.sin(a), 0, np.cos(a)]]).T; P, F = mesh.lattice(.2, .2, .012); X = np.c_[P - .1, np.full(len(P), .0024)] @ T; G, H = mesh.floor(1.2, .02); G = G @ T; R = Run(P, F, X, fabric='cotton', bodies=[(G, H, lambda t: G)], verbose=False); down = np.array([0, 0, -1.]) @ T.T; down = np.array([-1., 0, 0]) @ T; s = []
+        for i in range(60): R.step(); s.append((R.read()[0].mean(0) @ down))
+        s = np.array(s); want = max(0, 9.81 * (np.sin(a) - .35 * np.cos(a))); w = (s[57] - s[53]) * 15, (s[33] - s[29]) * 15; print(f'{deg} degrees: from .5 s to 1 s it went {(s[59] - s[29]) * 1e3:.3f} mm; it gathers speed at {(w[0] - w[1]) / .4:.3f} m/s2, {want:.3f} asked', flush=True)

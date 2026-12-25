@@ -37,6 +37,9 @@ def fastest(Q, F, H, C, M, fab, squeeze):
     return l**.5, m**.5
 
 
+def size(n): return 1 << int(np.ceil(np.log2(2 * n)))      # of the table that finds a pair again
+
+
 class Run:
     """pattern: points (metres, warp along x) and faces; start: their places; fabric; held: numbers of points that stay, or (points, body points) that go along; bodies: list of (points at rest, faces, pose(t) or None)."""
     def __init__(s, pattern, F, start, fabric='cotton', held=None, bodies=(), wind=(0, 0, 0), gust=0., gust_size=1.5, fps=60, gap=None, mu=.35, squeeze=1., contact=True, safety=.55, card=None, pull=None, loss=.001, t0=0., verbose=True, period=1e-3, fold=(), calm=0., corners=None, pattern_of=None):
@@ -58,24 +61,28 @@ class Run:
         rec = np.concatenate(rec).astype(np.uint32); s.tileN = len(rec); q_ = Q[T.triid]; Dm = np.stack([q_[:, 1] - q_[:, 0], q_[:, 2] - q_[:, 0]], 2); I = np.linalg.inv(Dm); face = np.concatenate([I[:, 0], I[:, 1]], 1); face = np.concatenate([face[:, [0, 1, 2, 3]], np.abs(np.linalg.det(Dm))[:, None] / 2], 1).astype(np.float32); s.face_ = face
         FF = np.concatenate(faces); k = np.argsort(FF.T.ravel(), kind='stable'); fgat = np.tile(np.arange(len(FF)), 3)[k]; foff = np.searchsorted(FF.T.ravel()[k], np.arange(N + 1)); x0 = np.zeros((N, 3), np.float32); x0[:s.n] = X; W = np.zeros(N, np.float32); W[:s.n] = w; B = c.buffer; z = lambda n, d='f4', w=(): B(None, n, d, w)
         s.b = b = dict(X=B(x0), S0=z(N, 'f4', (6,)), S1=z(N, 'f4', (6,)), F=z(N, 'i4', (4,)), w=B(W), m=B(np.concatenate([M, np.zeros(N - s.n)]).astype(np.float32)), push=z(N, 'f4', (3,)), tiles=B(rec), rim=B(cat('rim')), tri=B(cat('tri')), hin=B(T.hin), off=B(T.off), gat=B(T.gat), otri=B(cat('otri')), oedge=B(cat('oedge')), near=B(cat('near')), face=B(face), fold=B(C[T.hinid].astype(np.float32)), faces=B(FF.astype(np.uint32)), lumps=z(s.tileN, 'f4', (7,)), way=z(s.n, 'f4', (3,)), fgat=B(fgat.astype(np.uint32)), foff=B(foff.astype(np.uint32)), boxes=z(s.tileN, 'f4', (16,)))
-        s.maxPairs, s.maxHits = max(4096, s.tileN * 24), max(65536, s.n * 8); b.update(pairs=z(s.maxPairs, 'u4', (2,)), hits=z(s.maxHits, 'u4', (4,)), count=z(16, 'u4'), bodyP=z(s.bodyN, 'f4', (3,)), bodyV=z(s.bodyN, 'f4', (3,)), bodyP1=z(s.bodyN, 'f4', (3,)), bodyV1=z(s.bodyN, 'f4', (3,)), many=z(N, 'u4'), away=z(s.bodyN, 'u4'), room=B(np.full(N, 0xffffffff, np.uint32)))
+        s.maxPairs, s.maxHits = max(4096, s.tileN * 24), max(65536, s.n * 8); b.update(pairs=z(s.maxPairs, 'u4', (2,)), hits=z(s.maxHits, 'u4', (7,)), before=z(s.maxHits, 'u4', (7,)), table=z(size(s.maxHits), 'u4'), count=z(16, 'u4'), bodyP=z(s.bodyN, 'f4', (3,)), bodyV=z(s.bodyN, 'f4', (3,)), bodyP1=z(s.bodyN, 'f4', (3,)), bodyV1=z(s.bodyN, 'f4', (3,)), many=B(np.full(N, 16, np.uint32)), away=z(s.bodyN, 'u4'), room=B(np.full(N, 0xffffffff, np.uint32)))
         s.quantum = float(np.median(M)) * gap / s.dt**2 * 2e-8          # contact's smallest push: 2e-7 of the gap deep
         s.num = dict(points=N, cloth=s.n, tileN=s.tileN, clothTiles=len(T.rec), faceN=len(F), edgeN=len(T.E), bodies=s.bodyN if s.bodies else 0, maxPairs=s.maxPairs, maxHits=s.maxHits, base=s.base, kWarp=fab[1], kWeft=fab[2], kShear=fab[3], squeeze=squeeze, damp=.12 * s.dt, foldDamp=loss, dt=s.dt, subs=subs, gap=gap, slack=gap, mu=mu, hard=.12, soak=.15, gx=0., gy=0., gz=-G9, airN=.5 * 1.2 * 1.6, airT=.5 * 1.2 * .05, wx=wind[0], wy=wind[1], wz=wind[2], gust=gust, gustSize=gust_size, quantum=s.quantum, calm=0.); s.scene = B(None, 512, 'u1'); s.write()
-        d = dict(MOST_POINTS=int(T.most[0]), MOST_FACES=int(T.most[1]), MOST_HINGES=int(T.most[2])); s.k = {n: c.kernel(f, n, **(d if f == 'step' else {})) for f, n in (('step', 'move'), ('slow', 'rebase'), ('slow', 'bodies'), ('slow', 'pins'), ('slow', 'feel'), ('touch', 'boxes'), ('touch', 'pairs'), ('touch', 'args'), ('touch', 'find'), ('touch', 'touch'), ('touch', 'lumps'), ('touch', 'folded'))}
+        d = dict(MOST_POINTS=int(T.most[0]), MOST_FACES=int(T.most[1]), MOST_HINGES=int(T.most[2])); s.k = {n: c.kernel(f, n, **(d if f == 'step' else {})) for f, n in (('step', 'move'), ('slow', 'rebase'), ('slow', 'bodies'), ('slow', 'pins'), ('slow', 'feel'), ('touch', 'boxes'), ('touch', 'pairs'), ('touch', 'args'), ('touch', 'find'), ('touch', 'touch'), ('touch', 'lumps'), ('touch', 'remember'), ('touch', 'recall'), ('touch', 'folded'))}
         s.pinbuf = None
         if held_b is not None:
             q, a = s.bodyOrder[0]; i = np.empty(len(q), int); i[q] = np.arange(len(q)); held_b = i[np.asarray(held_b)] + a      # of the first body
             s.pinbuf = B(np.stack([held_c, np.asarray(held_b)], 1).astype(np.uint32))
-        s.again = 0; s.fewest = per; s.steps = per * subs; s.calls = 0; s.calm = t0 + calm; s.shortest = 1 / fps / per; s.flip = 0; s.v0 = np.zeros((s.n, 3), np.float32); s.pose(s.t); s.setbodies(s.t); s.lastcount = None
+        s.again = 0; s.turn = 0; s.fewest = per; s.steps = per * subs; s.calls = 0; s.calm = t0 + calm; s.shortest = 1 / fps / per; s.flip = 0; s.v0 = np.zeros((s.n, 3), np.float32); s.pose(s.t); s.setbodies(s.t); s.lastcount = None
         if verbose: print(f'{c.name}: {s.n} points {s.h * 1e3:.1f} mm apart, {s.bn} of bodies; wobble {w1:.0f} and {w2:.0f} rad/s; {per} x {subs} steps of {s.dt * 1e6:.1f} us a frame of 1/{fps}; tiles read {T.most}', flush=True)
     @staticmethod
     def n64(n): return (n + 63) // 64 * 64
     def write(s):
-        order = 'away X S0 S1 F w m push tiles rim tri hin off gat otri oedge near face fold faces fgat foff boxes pairs hits count bodyP bodyV bodyP1 bodyV1 many room lumps way'.split(); s.scene.put(np.frombuffer(np.array([s.b[k].at for k in order], np.uint64).tobytes() + push('10I', *list(s.num.values())[:10]) + push('7fI17f', *list(s.num.values())[10:]), np.uint8))
+        order = 'away X S0 S1 F w m push tiles rim tri hin off gat otri oedge near face fold faces fgat foff boxes pairs hits count bodyP bodyV bodyP1 bodyV1 many room lumps before table way'.split(); s.scene.put(np.frombuffer(np.array([s.b[k].at for k in order], np.uint64).tobytes() + push('11I', size(s.maxHits), *list(s.num.values())[:10]) + push('7fI17f', *list(s.num.values())[10:]), np.uint8))
+    def touching(s):
+        """The pairs that rub, with how far each was dragged."""
+        n = min(int(s.b['count'].get()[7]), s.maxHits); h = s.b['before' if s.turn else 'hits'].get(n); return h[(h[:, 4:].view(np.float32) != 0).any(1)]
+    def touch(s, h): s.b['before' if s.turn else 'hits'].put(h) if len(h) else None; k = s.b['count'].get(); k[7] = len(h); k[8] = (len(h) + 63) // 64; k[9] = k[10] = 1; s.b['count'].put(k)
     def state(s):
         """All that the next frame hangs on."""
-        return (s.t, s.per, s.calls), s.b['S1' if s.flip else 'S0'].get(), *(s.b[k].get() for k in ('X', 'many', 'way'))
-    def resume(s, q): s.t, per, s.calls = q[0]; s.periods(per, s.steps); s.b['S1' if s.flip else 'S0'].put(q[1]); [s.b[k].put(a) for k, a in zip(('X', 'many', 'way'), q[2:])]; s.setbodies(s.t); return s
+        return (s.t, s.per, s.calls), s.b['S1' if s.flip else 'S0'].get(), *(s.b[k].get() for k in ('X', 'many', 'way')), s.touching()
+    def resume(s, q): s.t, per, s.calls = q[0]; s.periods(per, s.steps); s.b['S1' if s.flip else 'S0'].put(q[1]); [s.b[k].put(a) for k, a in zip(('X', 'many', 'way'), q[2:5])]; s.touch(q[5]); s.setbodies(s.t); return s
     def periods(s, per, steps):
         """A frame in so many periods, of not fewer steps in all."""
         if per == s.per: return
@@ -88,12 +95,12 @@ class Run:
     def p(s, sub=0, t=0., a=(0, 0, 0, 0), b=(0, 0, 0, 0), c=(0, 0, 0, 0), i=(0, 0, 0, 0)): return push('QIIf4f4f4f4I', s.scene.at, s.flip, sub, t, *a, *b, *c, *i)
     def step(s):
         """One frame of film. A list that ran over is made longer and the frame done again, so no pair is ever left out."""
-        b, c = s.b, s.c; old = s.t, s.now, s.flip, b['S1' if s.flip else 'S0'].get(), b['X'].get(), b['many'].get(), b['way'].get(); spent = 0.
+        b, c = s.b, s.c; old = s.t, s.now, s.flip, b['S1' if s.flip else 'S0'].get(), b['X'].get(), b['many'].get(), b['way'].get(), s.touching(); spent = 0.
         steps = s.steps; slow = .4 * (s.gap * 2) * s.fewest * s.fps if s.t < s.calm - 1e-9 else 0.      # a start under strain comes loose slowly: no further in a period than what is looked for
         if slow != s.num['calm']: s.num['calm'] = slow; s.write()
         began = s.per
         while True:
-            spent += s.once(); k = b['count'].get(); p, h, astray = int(k[1]), int(k[2]), int(k[3]) if s.contact else 0; s.lastcount = k.copy(); k[1] = k[2] = k[3] = 0; b['count'].put(k)
+            spent += s.once(); k = b['count'].get(); p, h, astray = int(k[1]), int(k[2]), int(k[3]) if s.contact else 0; s.lastcount = k.copy(); assert not k[11], 'a pair found no place in the table'; k[1] = k[2] = k[3] = 0; b['count'].put(k)
             if p <= s.maxPairs and h <= s.maxHits and (not astray or s.subs == 1): 
                 s.shortest = min(s.shortest, 1 / s.fps / s.per); s.calls = 0 if astray or s.per != began else s.calls + 1      # periods stay as short as the last frame needed, and are tried longer after four that went well
                 if s.calls >= 4 and s.per > s.fewest: s.periods(s.per // 2, steps); s.calls = 0
@@ -101,15 +108,19 @@ class Run:
             s.again += 1
             if astray and s.subs > 1: s.periods(2 * s.per, steps)
             if p > s.maxPairs: s.maxPairs = int(p * 1.5); b['pairs'].free(); b['pairs'] = c.buffer(None, s.maxPairs, 'u4', (2,)); s.num['maxPairs'] = s.maxPairs
-            if h > s.maxHits: s.maxHits = int(h * 1.5); b['hits'].free(); b['hits'] = c.buffer(None, s.maxHits, 'u4', (4,)); s.num['maxHits'] = s.maxHits
-            s.write(); s.t, s.now, s.flip = old[:3]; b['S1' if s.flip else 'S0'].put(old[3]); b['X'].put(old[4]); b['many'].put(old[5]); b['way'].put(old[6]); c.fill(b['F']); c.fill(b['room'], 0xffffffff)
+            if h > s.maxHits:
+                s.maxHits = int(h * 1.5); s.num['maxHits'] = s.maxHits
+                for q in ('hits', 'before', 'table'): b[q].free()
+                b['hits'], b['before'], b['table'] = c.buffer(None, s.maxHits, 'u4', (7,)), c.buffer(None, s.maxHits, 'u4', (7,)), c.buffer(None, size(s.maxHits), 'u4')
+            s.write(); s.t, s.now, s.flip = old[:3]; b['S1' if s.flip else 'S0'].put(old[3]); b['X'].put(old[4]); b['many'].put(old[5]); b['way'].put(old[6]); s.touch(old[7]); c.fill(b['F']); c.fill(b['room'], 0xffffffff)
     def once(s):
         c, k, g = s.c, s.k, lambda n: ((n + 63) // 64,); h = 1 / s.fps
         if s.bodies:
             a = s.now; s.setbodies(s.t + h); b = s.now
             for q, d in (('bodyP', a[0]), ('bodyV', a[1]), ('bodyP1', b[0]), ('bodyV1', b[1])): s.b[q].put(d)
         if s.fold:          # told before the step, from the body at both of its ends
-            for e in (0, 1): c.run(k['lumps'], (s.tileN - len(s.T.rec),), s.p(i=(e, 0, 0, 0))); c.run(k['folded'], g(s.bodyN), s.p(a=(2 * s.gap, 0, 0, 0), i=(e, 0, 0, 0)))
+            q = s.b['X'].get(s.n); far = .05 + 2 * h * float(np.abs(s.b['way'].get()).max()); lo, hi = q.min(0) - far, q.max(0) + far
+            for e in (0, 1): c.run(k['lumps'], (s.tileN - len(s.T.rec),), s.p(i=(e, 0, 0, 0))); c.run(k['folded'], g(s.bodyN), s.p(a=(2 * s.gap, 0, 0, 0), b=(*lo, 0), c=(*hi, 0), i=(e, 0, 0, 0)))
         T = s.dt * s.subs
         for j in range(s.per):
             t = s.t + j * T; ad = dict(a=(h, j / s.per, (j + 1) / s.per, T))
@@ -118,9 +129,10 @@ class Run:
             if s.pinbuf is not None: x = s.pinbuf.at; c.run(k['pins'], g(s.pinbuf.shape[0]), s.p(i=(s.pinbuf.shape[0], x & 0xffffffff, x >> 32, 0), **ad))
             f = s.pull(t) if s.pull else None; c.run(k['feel'], g(s.n), s.p(t=t, a=(0, 0, 0, 1 if f else 0), b=(*f[0], f[1]) if f else (0, 0, 0, 0), c=(*f[2], 0) if f else (0, 0, 0, 0)))
             if s.contact:
-                c.run(k['boxes'], (s.tileN,), s.p()); c.run(k['pairs'], (len(s.T.rec),), s.p()); c.run(k['args'], (1,), s.p()); c.run(k['find'], None or (1,), s.p(), indirect=(s.b['count'], 16)); c.run(k['args'], (1,), s.p(i=(1, 0, 0, 0)))
+                c.fill(s.b['table']); s.turn ^= 1; w = (0, 0, 0, s.turn); c.run(k['remember'], (1,), s.p(i=w), indirect=(s.b['count'], 32))
+                c.run(k['boxes'], (s.tileN,), s.p()); c.run(k['pairs'], (len(s.T.rec),), s.p()); c.run(k['args'], (1,), s.p()); c.run(k['find'], (1,), s.p(i=w), indirect=(s.b['count'], 16)); c.run(k['args'], (1,), s.p(i=(1, 0, 0, 0))); c.run(k['recall'], (1,), s.p(i=w), indirect=(s.b['count'], 32))
             for q in range(s.subs):
-                if s.contact: c.run(k['touch'], (1,), s.p(sub=q), indirect=(s.b['count'], 32))
+                if s.contact: c.run(k['touch'], (1,), s.p(sub=q, i=w), indirect=(s.b['count'], 32))
                 c.run(k['move'], (len(s.T.rec),), s.p(sub=q)); s.flip ^= 1
         r = c.go(); s.t += h; v = s.b['S1' if s.flip else 'S0'].get(s.n)[:, 3:]
         if not np.isfinite(v).all() or np.abs(v).max() > 300: raise SystemExit(f'BLOWN UP at {s.t:.3f} s: {int((~np.isfinite(v)).any(1).sum())} points not finite, fastest {np.nanmax(np.abs(v)):.0f} m/s')
