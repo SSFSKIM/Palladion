@@ -157,6 +157,7 @@ struct Body {
 struct Paint {
   Vec color;
   double alpha = 0;
+  bool past_white = false;  // under a finish: nothing is held at white
 };
 
 /// 2D drawings on a plane, mixed into one picture as they are flat.

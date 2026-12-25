@@ -70,7 +70,7 @@ struct Ask {
 
 struct Picture {
   int width = 0, height = 0;
-  std::shared_ptr<Unfinished> unfinished;  // of Ask::glows
+  std::shared_ptr<Unfinished> unfinished;  // of Ask::glows; the errors are then judged as the finish shows them, with its exposure
   std::vector<Picture> others;           // of Ask::also, in its order: what a look has a part in, down to look_bias_most
   std::vector<float> value;              // RGB, sRGB-encoded, 0 to 1; NaN where not asked for
   // RGB, the standard error of each in codes, and with it what the look of noisy means may leave and what no point met beside

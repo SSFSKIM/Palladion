@@ -1,5 +1,5 @@
 // The finish: what camera, lens and film do to the whole frame. By C4's page docs/doperpowers/specs/2026-12-26-c4-finish.md
-// alone, as it stood at a24699b27a (`finish-1`), without grain and dither. A pixel gets the mean over its area of what is spread, as
+// alone, as it stood at 1151c65010 (`finish-1`), without grain and dither. A pixel gets the mean over its area of what is spread, as
 // it has the mean of the picture; it may lie below 0 before that comes. Colours are linear
 // light over sRGB's primaries, 1 is white; a width is a share of the picture's height.
 //
@@ -7,6 +7,7 @@
 // picture, of a flat frame as of one with solids.
 #pragma once
 #include <functional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -46,7 +47,9 @@ struct Unfinished {
   std::vector<float> taken, taken_error;  // RGB: the mean of gives_bloom of what an output of the own peak shows. With a bloom
   // With whatever spreads, cells * cells a pixel, row by row: each part's own share of the pixel's mean, so that they sum to it.
   std::vector<float> bloom, halation, glare;                    // of 3, 1 and 3 numbers
-  std::vector<float> bloom_error, halation_error, glare_error;  // of the pixel's mean
+  std::vector<float> bloom_error, halation_error, glare_error;  // of the pixel's mean: what is another at each pixel by chance
+  /// And, signed, what is off alike at pixels that are alike, as the look of light known by few points is: it adds up over them.
+  std::vector<float> bloom_off, halation_off, glare_off;
 };
 
 /// So many parts of a pixel's side that light which lies anywhere in one is as good as spread evenly over it: a fifth of the
@@ -60,6 +63,14 @@ struct Finished {
 /// The picture on an ordinary output, up to what is fixed to the frame. `glare_look`: what a screen of 100 times white shows of
 /// light over sRGB's primaries, by the scene's look; empty in a frame without solids.
 Finished finished(const Unfinished& frame, const Finish& finish, int threads, const std::function<Vec(const Vec&)>& glare_look = {});
+
+/// What is fixed to the frame at an instant, by its mean over a pixel: sRGB-encoded, premultiplied.
+struct Fixed {
+  Vec color;
+  double alpha = 0;
+};
+/// Lays that over a pixel of the finished picture, at each instant by itself, and takes their mean as light. `error`: its own, in codes.
+void lay_fixed(Finished& to, std::size_t pixel, std::span<const Fixed> instants, double error);
 
 // Its parts, for tests.
 /// What bloom, halation and glare add to each pixel, less what the bloom takes, and how far that may be off.
