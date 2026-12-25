@@ -10,7 +10,7 @@ import numpy as np
 
 from palladion.mobject.picture import ImageMobject
 from palladion.mobject.vmobject import VMobject
-from palladion.paint.opaque import outline
+from palladion.paint.opaque import _fewer, _rings
 
 from .light import covered
 from .parts import map_of, outline_of, outlines
@@ -65,8 +65,9 @@ def lining(parts: Sequence, skull: Sequence, half: float) -> list:
     pieces, n = ndimage.label(seen)
     seen = (np.bincount(pieces.ravel(), minlength=n + 1) > (CRUMB * half / pixel) ** 2)[pieces] & seen
     if colour is None:
-        rings = outline((255 * _soft(seen, 1.0)).astype(np.uint8)) or [np.array([(0, 0), (1, 0), (1, 1), (0, 1)])]
-        return [_shape(max(rings, key=_area), _tone(paths, hair) * DARK, box)]
+        tone = _tone(paths, hair) * DARK
+        pieces, n = ndimage.label(ndimage.binary_erosion(seen, iterations=2))  # a drawn edge is sharp, and lies a little under the hair's
+        return [_shape(_round(max(_rings(pieces == k), key=_area)) * (pixel, -pixel) + (box[0], box[3]), tone) for k in range(1, n + 1) if (pieces == k).sum() > 9]
     known = colour[..., 3] > .6
     colour = colour[tuple(ndimage.distance_transform_edt(~known, return_distances=False, return_indices=True))][..., :3] * DARK
     pixels = np.dstack([colour, _soft(seen, 1.2)])
@@ -135,11 +136,17 @@ def _painted(h: ImageMobject, at: np.ndarray) -> np.ndarray:
     return np.where(inside[..., None], pixels[np.clip(i, 0, rows - 1), np.clip(j, 0, columns - 1)] / 255, 0)
 
 
-def _shape(ring: np.ndarray, colour, box) -> VMobject:
+def _round(ring: np.ndarray) -> np.ndarray:
+    """A way along pixels without its stairs."""
+    from scipy import ndimage
+
+    return _fewer(ndimage.gaussian_filter1d(ring, 2.0, axis=0, mode="wrap"), .25)
+
+
+def _shape(ring: np.ndarray, colour) -> VMobject:
     from palladion.geometry.polygram import Polygon
 
-    x0, y0, x1, y1 = box
-    return Polygon(*np.c_[ring * (x1 - x0, y1 - y0) + (x0, y0), np.zeros(len(ring))], fill_color=tuple(map(float, colour)), fill_opacity=1, stroke_width=0)
+    return Polygon(*np.c_[ring, np.zeros(len(ring))], fill_color=tuple(map(float, colour)), fill_opacity=1, stroke_width=0)
 
 
 __all__ = ["lining"]

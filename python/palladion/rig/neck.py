@@ -69,9 +69,9 @@ class UnderJaw(Between):
     def _share(self, points) -> tuple[np.ndarray, np.ndarray]:
         p = np.asarray(points, float).reshape(-1, 2) - self.a
         down, across = p @ self.way, p @ self.aside
-        n, dn = _step(down / .4, self.way / .4)
+        n, dn = _step(down, self.way)  # all along the neck, or a chin that comes down on it would fold
         f, df = _step(2 - np.abs(across) / self.thick, -np.sign(across)[:, None] * self.aside / self.thick)
-        w, dw = _step((down - .3) / .5, self.way / .5)
+        w, dw = _step((down - .4) / .6, self.way / .6)
         neck, dneck = n * f, dn * f[:, None] + df * n[:, None]
         return neck + w - neck * w, dneck * (1 - w)[:, None] + dw * (1 - neck)[:, None]
 

@@ -489,10 +489,10 @@ class Face(Acting):
         for m in parts:
             _taken_out(m, but=self)
         (self._behind if behind else self._skin if over == 1 and loose is None else self._front).add(*parts)
-        self._bend_art(parts, self._way(float(over), loose, tips, "behind" if behind else ""))
+        self._bend_art(parts, how := self._way(float(over), loose, tips, behind))
         if inside:
             self._behind.add_to_back(*inside)
-            self._bend_art(inside, self._way(float(over), None, None, "inside"))
+            self._bend_art(inside, how)
         return self
 
     def _bend_art(self, parts: Sequence[Mobject], how: tuple) -> None:
@@ -519,19 +519,18 @@ class Face(Acting):
             for h, shape, M, t in self._art[how]:
                 bend(h, Bent(self, ("art", how), M, t), shape, np.concatenate([shape.weights, *(w.weights(shape.points) for w in them)], axis=1), reads([*self._ways[how][1], *values]))
 
-    def _way(self, over: float, loose, tips, where: str = "") -> tuple:
-        """`where`: "behind" the head, on its far side, or "inside" of its hair."""
-        how = over, where, None if loose is None else len(self._ways)
+    def _way(self, over: float, loose, tips, behind: bool = False) -> tuple:
+        how = over, behind, None if loose is None else len(self._ways)
         if how in self._ways:
             return how
-        form = self.form if over == 1 and where != "behind" else self.form.larger(over, FAR if where == "behind" else 1.0)
+        form = self.form if over == 1 and not behind else self.form.larger(over, FAR if behind else 1.0)
         if loose is not None:
             way = Later(form, tips) if tips is not None else Tips(form, self.form)
         else:
             way = form
         late = None if loose is None else self._late(loose)
         way = Added(way, Pull(self._chin, .42 * self.form.radii[0]))
-        if loose is None and not where and self._stand is not None and self._body is None:
+        if loose is None and not behind and self._stand is not None and self._body is None:
             way = self._stand.under(way)
         self._ways[how] = way, [self._own(Pair()) for _ in range(len(way))], late
         self._unsettled = True
