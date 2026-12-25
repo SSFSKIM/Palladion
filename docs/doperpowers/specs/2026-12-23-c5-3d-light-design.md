@@ -148,7 +148,16 @@ What could speak against all this is the triangle fetch on very dense meshes, an
 
 The keys (0.45 and 1.74 a view) come on top unless they are one pass with `L3`'s fetch of the triangle, so they must be. Rigid things that move cost 0.13 a frame; a mesh that bends, 0.17 (92 thousand triangles) to 0.53 (827 thousand) a moment of the shutter to refit.
 
-*On the Mac: the same rays*, through Metal's own ray queries, by the same kernels (`c5/rays-metal`). An M2 Pro at 1080p, ms, one run each on a machine that was not quiet:
+*On the Mac: the same rays*, by the same kernels, through Metal's own ray tracing. An M2 Pro has none in hardware. A frame at 1080p by one step, ms, timed alone on the machine (2026-12-26, with the 51st and light in Rec. 2020; the preset `preview`, which has half the own rays and a sky of fewer; finished files keep the L4's numbers of rays):
+
+| | whole frame | of it the lamps' light | of it the sky and the fill | one more key view |
+|---|---|---|---|---|
+| gearbox, three panels, behind glass | 306 | 206 | 64 | 94 |
+| diorama | 132 | 53 | 46 | 99 |
+| classroom | 68 | 47 | 12 | none in these frames |
+| ripple | 36 | 23 | 6 | none in these frames |
+
+The aim for a preview is under 100. *What is behind glass is asked by kernels that can meet none.* One that can asks opaque things several times slower, whether or not it meets any glass; so where all glass is clear one kernel asks what it lets by and the plain ones all the rest (`behind` in `cpp/render/shadows/src/node.cpp`). It took the gearbox's own rays there from 80 to 27 ms, and halves them on the L4 too, where it isn't used yet. *The study's numbers* for the choice between rays and maps, on a machine that was not quiet:
 
 | | classroom, one sun | gearbox, three large lamps |
 |---|---|---|

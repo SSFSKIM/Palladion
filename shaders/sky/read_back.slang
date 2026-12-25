@@ -1,4 +1,3 @@
-//! targets spirv
 // What the light from all round holds in each pixel, for the tests to read, sixteen bits a number.
 // Components that another defines are read with it in one pass, which a copy can't.
 #include "../view3d/surfaces.slang"
@@ -7,9 +6,9 @@ struct Push {
     uint* light;
     uint* a;
     uint* b;
-    Texture2D<float4>.Handle from, openA, openB;
     uint width, height;
     uint4* knots;  // Knots::at, or 0
+    Texture2D<float4>.Handle from, openA, openB;
 };
 [[vk::push_constant]]
 Push g;
