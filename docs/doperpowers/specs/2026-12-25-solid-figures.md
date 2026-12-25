@@ -55,61 +55,29 @@ What follows from it:
 - **The words go into it too:** hands on goals, the look, the lids, the face by the card. What a scene tells the rig is a pose's own controls (`brows.sad`, how much of the right hand is at the chin, where the clock is), and a hand that lies on her chin follows it at every moment.
 - **One form of code runs over any program,** so many figures with one program are many sets of inputs side by side, on the card one day: a square full of people must not cost by the head.
 
-In `package.fbs`:
+It is in the schema (`package.fbs` `Rig`, `RigReading`, `SkinnedMesh`, `ReadChannel.RigNumber`; `resources.fbs` `RigProgram`, `SkinData` and its stages), whose comments are the contract. In short:
 
-```
-/// A figure's rig: what moves its bones, as steps over numbers. A definition, as a Table is: it draws nothing. Its place in the tree
-/// is where the figure stands.
-table Rig {
-  program:ResourceRef (id: 0);   // a RigProgram
-  inputs:[uint] (id: 1);         // which of the program's inputs are told, ascending; every other is at rest
-  values:ExprRef (id: 2);        // an output for each of them
-}
-/// A fourth source of a Surface: a mesh that a rig bends.
-table SkinnedMesh {
-  mesh:ResourceRef (id: 0);      // a ShapeMesh, in the build's order of points
-  skin:ResourceRef (id: 1);      // a SkinData, which leaves as many points
-  rig:uint (id: 2);              // the Rig node
-  part:uint (id: 3);             // which of the program's parts it is bent by
-}
-// ReadChannel Bone = 6: of a Rig, component 16 b + e: element e, as World's, of the matrix of the program's bone b. With `frame` the
-// Rig itself in the figure's own space, else as World has it (a prop in her hand, a camera at her eyes)
-```
+- `Rig`: a program, which of its inputs are told, and an expression for each; every other input is at rest. It draws nothing, and stands where the figure stands.
+- `Rig.readings`: what may be read of it, by name, each so many numbers and the told inputs that reach them. A bone is read as its place, its turn (a quaternion) and its size.
+- `SkinnedMesh`, a fourth source of a surface: a skin, the rig, which of the program's parts bends it, and the triangles.
+- `SkinData`: points at rest and the stages in order: shape keys, joints (mixed as matrices or as turns, bones that bend by their pieces), a lattice, smoothing, thickness, points by shares of others, and the division of the faces.
 
-In `resources.fbs`:
+**A bone in the scene is a Group whose place, turn and size read the rig,** beside it under one parent. So a letter in her hand, a hat, a camera at her eyes and a lamp that she carries are what they are anywhere else, a child of a node; nothing of the reads, the tracks or `World` had to learn what a bone is.
 
-```
-/// Steps over one row of doubles: the numbers that are known, the inputs at rest, then what each step gives, one after another.
-table RigProgram {
-  numbers:[double] (id: 0);      // known ones, then an input each
-  inputs:[string] (id: 1);       // their names, for messages
-  steps:[RigStep] (id: 2);
-  args:[uint] (id: 3);           // the steps' operands in turn: where each begins; the top bit: one number for all of the step's
-  tables:[RigCurve] (id: 4);     // of the steps that read a curve
-  bones:[RigBone] (id: 5);       // those that are read: name, and where their twelve numbers begin
-  parts:[RigPart] (id: 6);       // for each skin: where its matrices and its numbers begin
-}
-struct RigStep { op:RigOp; how:ushort; count:uint; }   // RigOp: ExprOp's below 256, the blocks' from there
-/// What bends a mesh, the same for every scene: places at rest and the stages in order. Its matrices and numbers are those of a RigPart,
-/// by their place in it.
-table SkinData {
-  points:uint (id: 0);
-  rest:[float] (id: 1);
-  stages:[SkinStage] (id: 2);    // shape keys; joints, linear or as turns; lattice; smooth; thickness; fixed shares (a division, an order)
-  boxes:[float] (id: 3);         // for each joint the box at rest of the points that it pulls: where the mesh can be, without its points
-}
-```
+**What divides faces is said as the faces, and worked out when the package is opened** (`eval/divide.h`): each point of the surface as shares of the cage's, some 14 of them, all levels and the way to the limit in one table. So a package has the cages alone, what moves is only ever a cage, and whoever draws knows one kind of stage for it.
 
-The three things in `package.fbs` are settled with the schema's owner (2026-12-25), with four sentences that go into their comments:
+Four sentences are settled with the schema's owner (2026-12-25):
 
 - *Whose space.* A skinned surface's points lie in the surface's own space, as the rig gives them. Under the rig it stands where the figure stands; anywhere else it is the same pose at another place, a statue of her.
 - *The inputs are the only way in.* No step reads time, a node, a column or a field; what does is refused in a program. So what a bone waits for, what a frame's hash holds and what a crowd shares follow from the inputs alone.
 - *A crowd.* Below a `Copies`, `values` may read the copy's row, a phase or a height of its own: one program, a set of inputs a copy. Until the engine works that out it is refused by name.
 - *`boxes` never say too little.* They hold with every stage at its most, keys, lattice, smoothing and thickness included, since culling and shadows believe them.
 
-A program and a skin lie in the package as a mesh does. Should a figure's come to more than some 10 MB, they go into the store as blobs, as samples do: an edit of a scene must not carry them again.
+A program and a skin lie in the package as a mesh does. Rain's act of eight seconds is a program of 2.4 MB and skins of 7.2 MB, Seed-san's skins are 2.3 MB. Should a figure's come to more than some 10 MB, they go into the store as blobs, as samples do: an edit of a scene must not carry them again.
 
-**A bone waits only for what its own steps read.** She looks at the letter in her hand, and the letter stands in the hand by `Bone`: for the rig as a whole that is a circle, and in truth it is none, since the hand's steps don't read the head's inputs. The steps say it by themselves: going back from a bone gives its inputs, a read of a bone has edges to those alone, and the evaluator works out that part and goes on. So a rig has a step of evaluation for each bone that is read and for each skin.
+**A bone waits only for what its own steps read.** She looks at the letter in her hand, and the letter stands in the hand: for the rig as a whole that is a circle, and in truth it is none, since the hand's steps don't read the head's inputs. The steps say it by themselves: going back from a reading gives its inputs (`waits`, which the engine checks against the program), a read has edges to those alone, and the evaluator works out that part and goes on.
+
+**Where the points are worked out.** The stages up to the division run on the processor today (`eval/skin.h`, .6 µm at most from the plain form): 6 ms a moment for all of Rain's 44,000 cage points on one core. The card makes the surface of them, 550,000 points and a million triangles, and the normals (`engine.shapes`). A cloth or a test asks the same function for points without a frame. On the card later: keys, joints and lattice in one pass, smoothing as one table of shares, which is what many figures and eight steps of a shutter ask for.
 
 **Nothing is kept by the figure alone.** What was worked out belongs to one evaluation, since a view may give a tracker another value: one figure, two poses at one moment.
 
@@ -199,6 +167,10 @@ The numpy evaluator stays as the oracle, as the full path stays beside the frame
 - **`gpu-driven-rendering`** (agreed): finer triangles are its [triangles by the picture](2026-12-25-triangles-by-the-picture.md) (on `c12/n4-dense-shapes`), where a figure's cage answers for a place by constant weights; our last product is the posed cage, and `tools/figures/divide.py` is the exact surface that it is judged by. Open: where a compute stage of ours writes `posed.points.v1`.
 - **`P3-simulation`** (agreed): a garment's contact is held against the cage divided once, at its places on the surface, with a gap of .7 mm (the middle of such a quad lies off the surface by up to .61 mm on her body, .39 at 99 %, in two poses).
 - **`C2-rigs`** (agreed): `Controls`, `Pose`, `Act` as the base for both; `Posed` parted into what owns values and what is a layer; `EXPRESSIONS` in a file that both read.
+
+## What shows the reach next
+
+Rain's eight seconds are the first proof, not the measure. What she can't show: bodies and faces far from hers (a heavy old man, a child, an animal, a thing with a face), feelings that no still shows, and two figures who answer each other. A figure that is no person at all, a lamp or a bird, by a card alone closes the slice.
 
 ## Open
 
