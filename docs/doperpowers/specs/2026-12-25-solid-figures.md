@@ -1,6 +1,6 @@
 # Solid figures: a rig that is evaluated, and words that move it
 
-The design of `PC`'s first slice. Written 2026-12-25 by `PC-characters-3d`. For reading by `Palladion-advisor`, `palladion-architecture-design` (record and phases), `C2-rigs` (words), `C5-3d-content` (where a skin writes its points). Status: **read by its four readers the same day, their changes in; step 1 is built and holds, and so is step 2 with the second figure, in numpy on `pc/figures` (both below); step 3, the engine's own record, is next.**
+The design of `PC`'s first slice. Written 2026-12-25 by `PC-characters-3d`. For reading by `Palladion-advisor`, `palladion-architecture-design` (record and phases), `C2-rigs` (words), `C5-3d-content` (where a skin writes its points). Status: **read by its four readers the same day, their changes in. Steps 1 to 3 are built and hold on `pc/skins`: the evaluator, the words, the second figure, the engine's own record, `P.Figure` in a scene moved by `P.Act`, and hands that take things. The guide has [a section for authors](../../authoring.md#a-solid-figure-that-acts); a new author who has only that is at work, and files (step 4) are next.**
 
 ## What it is for
 
@@ -104,16 +104,15 @@ Four layers, each of which an author can speak to, each defined by the one below
 3. **Face controls:** the 52 names that ARKit gave and that captures, VRM characters and speech tools share, and beside them what they lack: a lid that turns, a lip that rolls by its side, the ring round the eye, the tongue. A face with these shapes needs no card for its face. A face with fewer says so: "this figure has no `sneer`".
 4. **The figure's own controls,** by the artist's names, documented by pictures: `girl.control("ACT-Lips_Corner.L").shift(...)`. For the last correction, which film always needs.
 
-In the engine (step 3) `girl` is a `Posed` as a drawn figure is, so its controls are `ValueTracker`s, `P.Act`, `P.mix`, `|`, `.mirrored()`, `.only()`, words of the narration as moments and `animate` hold without new code. New for both kinds, to be settled with `C2-rigs` and `C3-Manim-Advisor`:
+In the engine `girl = P.Figure("rain")` is a `Posable`, what a drawn figure is but for being a layer (`rig/posed.py`), so its controls are `ValueTracker`s, and `P.Act`, `P.mix`, `|`, `.mirrored()`, `.only()`, words of the narration as moments and `animate` hold as they are. New for both kinds, settled with `C2-rigs`:
 
 - **`look_at(thing, head=.8)` as people do it:** the eyes go in two or three frames, a lid with them, the head sets out later and arrives later while the eyes turn back into it, a blink on a large turn. Of time alone, so it is worked out at any frame. One function of numbers that drawn and solid heads both call. In a pose it is `{"gaze": {"at": clock, "head": .3}}`, and a moment without `gaze` leaves it (settled with `C2-rigs`).
 - **An act may lead or trail by part:** `P.Act(girl, {...}, overlap={"eyes": -.1, "brows": .12, "mouth": .3})`. The names are any that a pose may say, and it works for features today; a lead (below 0) is being repaired. That was half of what made the study's girl alive: brows 3 to 5 frames after the eyes, the mouth after the breath.
-- **`alive`** for a solid one: breath in chest and collarbones, small moves of the eyes, blinks, a held head that isn't still. Of time and a seed.
+- **`alive`** for a solid one: breath in chest and collarbones, small moves of the eyes, blinks, a held head that isn't still. Of time and a seed, a value of its own that is animated.
 - **Where a limb points,** in the body's own directions, as the words' page has it.
 
 ```python
-from palladion import figures
-girl = figures.Figure("rain")
+girl = P.Figure("rain")
 girl.sheet(path="words.png")                                         # a picture of every word she knows
 act = girl.act({0: BENT_OVER_IT,
                 1.6: {"brows": {"sad": .6}},
@@ -122,7 +121,7 @@ act = girl.act({0: BENT_OVER_IT,
 act.strip(4, 7, .125, path="strip.png")                              # and what it does, moment by moment
 ```
 
-"She looks up earlier, and smiles less" is `4.4` to `3.8` and `.8` to `.5`. In step 3 the same poses are played by `P.Act`.
+"She looks up earlier, and smiles less" is `4.4` to `3.8` and `.8` to `.5`. `P.Act(girl, {...})` plays the same poses.
 
 **As built in step 2** (`python/palladion/figures/`; the study's shot in these words is `tools/figures/apprentice.py`, one act for any figure that stands is `tools/figures/waiting.py`):
 
@@ -132,6 +131,15 @@ act.strip(4, 7, .125, path="strip.png")                              # and what 
 - **`alive`** is breath, blinks of its own and small moves of eyes and head, from the figure's name as a seed. `blinks=(2.5, 6.4)` places some.
 - **What a face hasn't is said, and the rest plays:** "this figure's face has no `mouthLeft`" is a warning, so one script serves several figures.
 - **`view`:** a sheet or strip `of` the face, the body, a hand or a place ("mouth").
+
+**As built in step 3** (`figures/stage.py`, `figures/holding.py`):
+
+- **`within` and moments that are pairs are `P.Act`'s** (`rig/pose.py`), for drawn figures too; a solid one has the times above unless told.
+- **A program is made for what is said, not for how much or where.** Goals that lie in the scene are inputs by number, so an edit of times, amounts and places meets the program of the run before, which is kept with the skins under the cache (`results/figures/`). Rain's scene takes 12 s to build the first time and 2 s after such an edit.
+- **`girl["right hand"]`** is a group that goes with a part: a hat, a pen, a camera's `look_at`. It reads thirteen numbers of the rig, a place, a turn, a size and how far it leans, the last only where the bone ever does.
+- **Two who look at each other** would be a circle, so a part has a twin that is where it is but for what is looked at, and a look goes by that where its goal looks back.
+- **`{"right hand": {"at": cup, "holds": cup}}`.** The thing keeps its own place, turn and size, which the author goes on animating, and lies in a group put round it when the timeline is compiled. That group follows the hand from the moment it arrives, and from the moment it lets go stands still where the thing was put; how the thing lies in the hand is worked out from the plain form at that moment, so nothing jumps. While a hand holds something, `at` says where the *thing* goes, turned as it was taken: a cup is lifted to the mouth and put down upright by two poses. One record is shared by all hands that ever have it, so it goes from hand to hand and from figure to figure. A drawn figure can have the same word by the same record.
+- **A portrait's three lamps** are what a scene with a figure gets where its author states none (`core/lighting.py`, `PORTRAIT`): the clean set's key stands behind a face.
 
 **The same act by two figures.** Rain has some 40 face controls of an artist's rig and hands that follow a control; Seed-san (a free VRM figure of VirtualCast, 43 whole shapes for the face, plain bones) has none. `figures/vrm.py` reads the file in 4 s, bends its arms and legs by our own two-bone solve, and drafts the card from the names that VRM, ARKit, VRoid and this maker use, and from where its shapes move the face. The drafted body, hands and places were used as they are; its part for the face was gone over once by looking at a sheet of every shape. Both play `waiting.py` unchanged. What did not carry over is a body bent far by angles over a bench: with other proportions the same angles end elsewhere, so such a pose is written for its figure.
 
@@ -152,13 +160,13 @@ act.strip(4, 7, .125, path="strip.png")                              # and what 
 | 1 | The script in Blender; the evaluator in numpy, all frames at once; bones, then points, against Blender | nobody |
 | 2 | Built. Card, face controls, shapes, look, blink; sheet and strip; the shot again, its frames worked out in numpy and handed to the engine as the study's were: the road until 3 stands, for this shot only | `C5`'s step 1 of shapes by samples; `C2`'s `rig/` module |
 | 2b | Built. The VRM figure by the same words | 2 |
-| 3 | Begun: the tape, and its steps in C++, held against 1. The record in the package; `P.Act` and the rest of `Posed` for solid figures, with `Posed` parted into what owns values and what is a layer; the steps in C++, held against 1; the stages on the card, writing posed points | schema (steward), `gpu-driven-rendering`: the node that writes posed points |
+| 3 | Built: the tape and its steps in C++, held against 1; the record in the package; `P.Figure` and `P.Act`, with `Posed` parted into what owns values and what is a layer; stages up to the last shares on the processor, the surface and its normals on the card. Left: all stages on the card in one pass, skins in the blob store, pictures that let light through, normal maps | schema (steward), `gpu-driven-rendering`: the node that writes posed points |
 | 4 | glTF and VRM into the same record | 3; `C5`'s import of files |
-| 5 | Guide, the new author, the second figure | 2 to 4 |
+| 5 | The guide stands, the new author is at work; then a figure that is no person | 2 to 4 |
 
 The numpy evaluator stays as the oracle, as the full path stays beside the frame program, and answers what a script asks while it is written ("where is her hand at 3 s").
 
-**After the slice:** walking and hands that hold; cloth and hair by `P3-simulation` over her posed points; lines spoken; creatures (whose cards name wings and tails, and whose steps are the same); correctives learnt from an artist's poses.
+**After the slice:** walking; cloth and hair by `P3-simulation` over her posed points; lines spoken; creatures (whose cards name wings and tails, and whose steps are the same); correctives learnt from an artist's poses.
 
 ## What I need from others
 
