@@ -85,8 +85,8 @@ class Lines:
         near = np.minimum.reduceat((n * np.repeat(c, self.count, axis=0)).sum(1), self.starts[:-1])
         return np.c_[c, np.arccos(np.clip(near, -1, 1)) + 1e-6]
 
-    def finer_than(self, error: float) -> Lines:
-        """What of it is still there where an error of `error` radii can't be seen."""
+    def finer_than(self, error) -> Lines:
+        """What of it is still there where an error of `error` radii, one number or one for each point, can't be seen."""
         keep = self.detail > error
         n = np.add.reduceat(keep, self.starts[:-1])
         whole = np.repeat(n >= (3 if self.closed else 2), self.count)

@@ -9,8 +9,6 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from palladion import expr as X
-
 from . import projection as pr
 from .atlas import Atlas, ball
 
@@ -31,7 +29,7 @@ FRAMES = {
     "Polynesia": (165, 215, -30, 25), "Micronesia": (130, 178, -4, 21),
 }
 
-NUMBERS = ("lon", "lat", "size", "tilt", "roll", "turn", "cut", "x", "y", "wide", "high")
+NUMBERS = ("lon", "lat", "size", "tilt", "roll", "turn", "cut", "x", "y", "wide", "high", "whole")
 
 
 def share(name: str) -> str:
@@ -92,17 +90,27 @@ def whole_size(aim: Aim) -> float:
     return _whole_flat(aim.projection, w - margin, h - margin)
 
 
-def _shares(aim: Aim) -> dict:
-    return {aim.projection: 1.0} if aim.flat else {}
-
-
-def picture(aim: Aim, lon: float, lat: float, size: float, at: np.ndarray, tilt=None) -> tuple:
-    """Where places are in the picture, from the map's middle, and which of them are seen."""
-    v = pr.view(lon=lon, lat=lat, size=size, tilt=aim.tilt if tilt is None else tilt, roll=aim.roll, shares=_shares(aim), cut=aim.middle,
-                eye=EYE, half=(aim.frame[0] / 2, aim.frame[1] / 2), error=ERROR, ball=not aim.flat)
-    if not aim.flat:
+def picture(aim: Aim, lon: float, lat: float, size: float, at: np.ndarray, flat: float) -> tuple:
+    """Where places are in the picture, from the map's middle, and which of them are seen. `flat`: how much there is of the flat
+    map in it."""
+    v = pr.view(lon=lon, lat=lat, size=size, tilt=aim.tilt, roll=aim.roll, shares={aim.projection: flat} if flat else {}, cut=aim.middle,
+                eye=EYE, half=(aim.frame[0] / 2, aim.frame[1] / 2), error=ERROR, ball=not flat)
+    if not flat:
         return pr.seen(v, ball(at).T)
     return pr.seen(v, pr.on_sheet(v, pr.turned(at[:, 0] - aim.middle), at[:, 1]))
+
+
+#: A flat map keeps its own shapes up to so many times the size at which the whole is seen, and from so many times on shows every
+#: land as it is from above: no projection of the world is true to a land far from its middle. (After Jenny, "Adaptive composite map
+#: projections", 2012.) Mercator's has the shapes of small lands, and stays.
+OWN, TRUE = 1.4, 4.0
+
+
+def own_share(size, whole: float, frame: tuple):
+    """How much there is of a flat map in what is shown of it at a size. The ball that comes for it is never so small that a
+    frame shows its horizon."""
+    share = pr.held((TRUE - size / whole) / (TRUE - OWN), 0.0, 1.0)
+    return pr.most(share, 1 - size / (1.6 * math.hypot(*frame) / 2))
 
 
 def numbers(aim: Aim) -> dict[str, float]:
@@ -112,6 +120,7 @@ def numbers(aim: Aim) -> dict[str, float]:
     out |= {share(n): 1.0 if n == aim.projection else 0.0 for n in pr.FLAT_MAPS}
     whole = whole_size(aim)
     zoom = 1.0 if aim.zoom is None else float(aim.zoom)
+    out["whole"] = whole
     if aim.places is None:
         return out | dict(lon=float(aim.middle), lat=0.0 if aim.flat else math.radians(20), size=whole * zoom)
     at = aim.places
@@ -120,13 +129,15 @@ def numbers(aim: Aim) -> dict[str, float]:
     lon, lat = math.atan2(c[1], c[0]), math.atan2(c[2], math.hypot(c[0], c[1]))
     if aim.whole:
         return out | dict(lon=lon, lat=lat, size=whole)
-    size = whole * 2
-    for _ in range(14):  # what is looked at comes into the middle, and fills the room
-        x, y, _here = picture(aim, lon, lat, size, at)
+    size, flat = whole * 2, 1.0 if aim.flat else 0.0
+    for turn in range(24):  # what is looked at comes into the middle, and fills the room
+        if aim.flat and aim.projection != "mercator" and 4 <= turn < 16:
+            flat = float(own_share(size * zoom, whole, aim.frame))
+        x, y, _here = picture(aim, lon, lat, size, at, flat)
         a, b = (x.min() + x.max()) / 2, (y.min() + y.max()) / 2
         cr, sr = math.cos(aim.roll), math.sin(aim.roll)
         a, b = cr * a - sr * b, (sr * a + cr * b) / max(math.cos(aim.tilt), .3)
-        if aim.flat:
+        if flat == 1:
             p, q = pr.chart({aim.projection: 1.0}, pr.turned(lon - aim.middle), lat)
             lon, lat = pr.back(aim.projection, float(p + a / size), float(q + b / size))
             lon += aim.middle
@@ -135,6 +146,8 @@ def numbers(aim: Aim) -> dict[str, float]:
             lon += float(np.clip(a / (size * max(math.cos(lat), .1)), -.5, .5))
         k = min(FILLS * w / max(np.ptp(x), 1e-9), FILLS * h / max(np.ptp(y), 1e-9))
         size = max(size * min(max(k, .25), 4.0), whole)
+    if aim.flat:
+        out[share(aim.projection)] = flat
     return out | dict(lon=float(pr.turned(lon)), lat=float(lat), size=float(size * zoom))
 
 
@@ -168,37 +181,36 @@ def round_place(lon: float, lat: float) -> np.ndarray:
 # -- on the way ---------------------------------------------------------------------------------------------------------
 
 def _asinh(v):
-    return X.sign(v) * X.log(abs(v) + X.sqrt(v * v + 1))
+    return pr.where(v < 0, -1.0, 1.0) * np.log(abs(v) + np.sqrt(v * v + 1))
 
 
-def ways(start: dict, to: dict, frame_high: float) -> dict:
+def ways(start: dict, to: dict, before: str, after: str, frame: tuple) -> dict:
     """For each number a function of the share of the way: a long flight goes up and comes down as far as its length asks, on
-    the path of van Wijk and Nuij, which a viewer sees move at one speed; the edge of a flat map opens behind the globe."""
-    flat0 = sum(start[share(n)] for n in pr.FLAT_MAPS) > .5
-    flat1 = sum(to[share(n)] for n in pr.FLAT_MAPS) > .5
+    the path of van Wijk and Nuij, which a viewer sees move at one speed; the edge of a flat map opens behind the globe. `before` and
+    `after`: the projections."""
+    frame_high = frame[1]
+    flat0, flat1 = before != "globe", after != "globe"
     l0, l1 = start["lon"] - start["turn"], to["lon"] - to["turn"]
-    x0 = X.where(flat0, pr.turned(l0 - start["cut"]), 0.0)
+    x0 = pr.turned(l0 - start["cut"]) if flat0 else 0.0
     x1 = pr.turned(l1 - to["cut"]) if flat1 else 0.0
-    far = pr.turned(l1 - l0)
-    if flat1:
-        far = X.where(flat0, x1 - x0 + pr.turned(to["cut"] - start["cut"]), far)
+    far = x1 - x0 + pr.turned(to["cut"] - start["cut"]) if flat0 and flat1 else pr.turned(l1 - l0)
     up = to["lat"] - start["lat"]
-    u = X.maximum(X.sqrt((far * X.cos(start["lat"] + up / 2)) ** 2 + up * up), 1e-4)
+    u = pr.most(np.sqrt((far * np.cos(start["lat"] + up / 2)) ** 2 + up * up), 1e-4)
     w0, w1 = frame_high / start["size"], frame_high / to["size"]
-    top = X.maximum(X.maximum(w0, w1), frame_high / globe_size(3 * frame_high / 8))
-    z = X.sqrt(X.maximum(top * top - w0 * w0, 0.0)) + X.sqrt(X.maximum(top * top - w1 * w1, 0.0))
-    q = X.minimum(X.maximum(z / u, 1e-3), 2.0)
+    top = pr.most(pr.most(w0, w1), frame_high / globe_size(3 * frame_high / 8))
+    z = np.sqrt(pr.most(top * top - w0 * w0, 0.0)) + np.sqrt(pr.most(top * top - w1 * w1, 0.0))
+    q = pr.least(pr.most(z / u, 1e-3), 2.0)
     r0 = -_asinh((w1 * w1 - w0 * w0 + q * q * u * u) / (2 * w0 * q * u))
     r1 = -_asinh((w1 * w1 - w0 * w0 - q * q * u * u) / (2 * w1 * q * u))
 
     def hyp(a):
-        return (X.exp(a) + X.exp(-a)) / 2, (X.exp(a) - X.exp(-a)) / 2
+        return (np.exp(a) + np.exp(-a)) / 2, (np.exp(a) - np.exp(-a)) / 2
 
     c0, s0 = hyp(r0)
 
     def gone(r):
         c, s = hyp(r0 + (r1 - r0) * r)
-        return X.minimum(X.maximum(w0 / (q * u) * (c0 * s / c - s0), 0.0), 1.0)
+        return pr.least(pr.most(w0 / (q * u) * (c0 * s / c - s0), 0.0), 1.0)
 
     def line(name):
         return lambda r: start[name] + (to[name] - start[name]) * r
@@ -209,10 +221,70 @@ def ways(start: dict, to: dict, frame_high: float) -> dict:
         return l0 + far * gone(r)
 
     def cut(r):
-        g = X.where(flat0, gone(r), r) if flat1 else r
+        g = gone(r) if flat0 and flat1 else r
         return ahead(r) - (x0 + (x1 - x0) * g)
 
+    def size(r):
+        return start["size"] * hyp(r0 + (r1 - r0) * r)[0] / c0
+
+    def own(name):
+        """The share of a flat map that stays the map: what its size asks at every moment."""
+        whole = line("whole")
+        off0, off1 = start[name] - own_share(start["size"], start["whole"], frame), to[name] - own_share(to["size"], to["whole"], frame)
+        return lambda r: own_share(size(r), whole(r), frame) + off0 + (off1 - off0) * r
+
     out = {n: line(n) for n in to}
-    out |= dict(lon=lambda r: ahead(r) + turn(r), lat=lambda r: start["lat"] + up * gone(r), cut=cut,
-                size=lambda r: start["size"] * hyp(r0 + (r1 - r0) * r)[0] / c0)
+    if before == after and after not in ("globe", "mercator"):
+        out[share(after)] = own(share(after))
+    out |= dict(lon=lambda r: ahead(r) + turn(r), lat=lambda r: start["lat"] + up * gone(r), cut=cut, size=size)
     return out
+
+
+# -- how fine the film asks its data to be --------------------------------------------------------------------------------
+
+CELL = 2  # degrees
+_BANDS = 180 // CELL
+
+
+def finest(views: list[dict], frame: tuple) -> np.ndarray:
+    """For each cell of `CELL` degrees, by latitude and longitude, the smallest error that any of these views could show there."""
+    lon = np.radians(np.arange(2 * _BANDS) * CELL - 180 + CELL / 2)
+    lat = np.radians(np.arange(_BANDS) * CELL - 90 + CELL / 2)
+    x, y = np.meshgrid(lon, lat)
+    n = ball(np.stack([x, y], axis=-1))
+    out = np.full(x.shape, np.inf)
+    for v in views:
+        turning = not isinstance(v["turn"], (int, float))
+        k = max(1 - sum(v[share(m)] for m in pr.FLAT_MAPS), pr.FLAT)
+        w = pr.view(lon=v["lon"] - (0 if turning else v["turn"]), lat=v["lat"], size=v["size"], tilt=v["tilt"], roll=v["roll"],
+                    shares={"equal earth": 1 - k} if k < 1 else {}, cut=0.0, eye=EYE, half=(frame[0] / 2, frame[1] / 2), error=ERROR, ball=k == 1)
+        here = pr.how_fine(w, 2 - 2 * (n @ np.array(w.look)))
+        if turning:  # it may look at any longitude
+            here = np.broadcast_to(here.min(axis=1, keepdims=True), here.shape)
+        out = np.minimum(out, here)
+    wide = np.pad(out, ((1, 1), (0, 0)), mode="edge")
+    wide = np.minimum(np.minimum(wide[:-2], wide[2:]), wide[1:-1])
+    return np.minimum(np.minimum(np.roll(wide, 1, axis=1), np.roll(wide, -1, axis=1)), wide)
+
+
+def at_places(cells: np.ndarray, at: np.ndarray) -> np.ndarray:
+    row = np.clip((np.degrees(at[:, 1]) + 90) / CELL, 0, _BANDS - 1).astype(int)
+    return cells[row, np.floor((np.degrees(at[:, 0]) + 180) / CELL).astype(int) % (2 * _BANDS)]
+
+
+def sampled(start: dict, to: dict, before: str, after: str, frame: tuple, count: int = 40) -> list[dict]:
+    """The views of a way from one to another."""
+    if not all(isinstance(v, (int, float)) for d in (start, to) for v in d.values()):
+        return [start, to]
+    along = ways({k: np.float64(v) for k, v in start.items()}, to, before, after, frame)
+    return [{k: float(f(r)) for k, f in along.items()} for r in np.linspace(0, 1, count)]
+
+
+def stretch(names) -> object:
+    """How much larger than on the Earth a flat map draws what lies at a latitude, along a parallel or a meridian."""
+    y = np.linspace(-PI / 2, PI / 2, 181)
+    most = np.ones_like(y)
+    for name in names:
+        a, b = pr.FLAT_MAPS[name](np.full_like(y, PI), y)
+        most = np.maximum(most, np.maximum(np.abs(np.gradient(b, y)), np.minimum(a / PI / np.maximum(np.cos(y), .02), 8)))
+    return lambda lat: np.interp(lat, y, most)

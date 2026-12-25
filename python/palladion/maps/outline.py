@@ -28,6 +28,11 @@ def _grown(v, detail, fine):
     return pr.held(2 * (detail / fine - 1), 0, 1)
 
 
+def _width(facing):
+    """A line's width as a share: none where its points were moved to the horizon, and less near it, where many lines crowd."""
+    return pr.where(facing >= 0, pr.least(.3 + 4 * facing, 1.0), 0.0)
+
+
 def globe_rows(lines: Lines) -> np.ndarray:
     """What the points of a map that is a globe all the time bring: the place, its detail, the coarser place (which lies on
     the straight way through the Earth, as the coarser line is drawn) and the cap that holds its ring."""
@@ -48,7 +53,7 @@ def globe_formula(view: pr.View, frame: pr.View | None = None) -> tuple:
         fine = pr.how_fine(view, 2 - 2 * pr._dot((nx, ny, nz), view.look))
         g = _grown(view, detail, fine)
         x, y, here = pr.seen(view, [c + (n - c) * g for n, c in zip((nx, ny, nz), (cx, cy, cz))])
-        return x, y, pr.where(here, 1.0, 0.0)
+        return x, y, _width(here)
 
     def keep(nx, ny, nz, detail, cx, cy, cz, mx, my, mz, r):
         fine = pr.how_fine(frame, 2 - 2 * pr._dot((nx, ny, nz), frame.look))
@@ -58,73 +63,54 @@ def globe_formula(view: pr.View, frame: pr.View | None = None) -> tuple:
     return place, keep
 
 
-def sheet_rows(lines: Lines, cut: float | None = None) -> tuple[np.ndarray, np.ndarray]:
-    """What the points of a map that is flat at some time bring, and where its lines start. A line that the sheet's edge may
-    divide is there twice, the second time for what is on the other side: one that comes to the meridian opposite `cut`, the
-    map's middle, or every one if that is None and may be anywhere."""
+def sheet_rows(lines: Lines, stretch=None, cuts=None) -> tuple[np.ndarray, np.ndarray]:
+    """What the points of a map that is flat at some time bring, and where its lines start: the longitude and latitude, the
+    detail, the coarser place's, the middle of the line's longitudes and half their width, the direction on the Earth and the
+    cap that holds the line. A line that the sheet's edge may divide is there twice, the second time for what is on the other
+    side (its width below 0): one that comes to the meridian opposite any of `cuts`, the middles that the map has at some time, or
+    every one if that is None. `stretch`: by how much a flat map makes a latitude larger than it is, so that what it shows large is fine."""
     spans, count = lines.spans, lines.count
     turns = lines.turns if lines.turns is not None else np.zeros(len(count), bool)
     twice = ~turns
-    if cut is not None:
-        twice &= np.abs(pr.turned(spans[:, 0] - cut)) + spans[:, 1] > math.pi - 1e-9
-    caps = lines.caps
-    middle = np.arcsin(np.clip(caps[:, 2], -1, 1))
-    r = np.where(turns, math.pi, caps[:, 3])
+    if cuts is not None:
+        twice &= np.any([np.abs(pr.turned(spans[:, 0] - c)) + spans[:, 1] > math.pi - .12 for c in cuts], axis=0)
+    caps = np.c_[lines.caps[:, :3], np.cos(np.where(turns, math.pi, np.minimum(lines.caps[:, 3], math.pi)))]
+    n = ball(lines.at)
+    detail = lines.detail if stretch is None else lines.detail * stretch(lines.at[:, 1])
 
     def rows(which, sign):
         k = np.repeat(which, count)
         each = count[which]
-        return np.c_[lines.at[k], lines.detail[k], lines.whence[k], np.repeat(spans[which, 0], each),
-                     sign * np.repeat(np.maximum(spans[which, 1], 1e-6), each), np.repeat(middle[which], each), np.repeat(r[which], each)]
+        return np.c_[lines.at[k], detail[k], lines.whence[k], np.repeat(spans[which, 0], each),
+                     sign * np.repeat(np.maximum(spans[which, 1], 1e-6), each), n[k], np.repeat(caps[which], each, axis=0)]
 
     data = np.concatenate([rows(np.ones(len(count), bool), 1), rows(twice, -1)])
     return _finite(data), np.r_[0, np.cumsum(np.r_[count, count[twice]])]
 
 
-def on_sheet(lines: Lines, view: pr.View, *, cut: float | None = None, **kw) -> MappedPath:
-    data, starts = sheet_rows(lines, cut)
-    return MappedPath(verbs_of(starts, lines.closed), data, *sheet_formula(view), **kw)
-
-
 def sheet_formula(view: pr.View, frame: pr.View | None = None) -> tuple:
-    place, _ = _sheet(view)
-    _, keep = _sheet(frame or view)
-    return place, keep
-
-
-def _sheet(view: pr.View) -> tuple:
-    def shifted(x, mid, half):
-        r = pr.turned(mid - view.cut)
-        other = pr.where(r > 0, 2 * math.pi, -2 * math.pi)
-        return x - mid + r - pr.where(half < 0, other, 0.0), r
-
+    frame = frame or view
     whole = view.k > 1 - 1e-9  # a ball: nothing is cut
 
-    def edged(x):
-        return pr.where(whole, x, pr.held(x, -math.pi, math.pi))
+    def shifted(x, v, mid, half):
+        r = pr.turned(mid - v.cut)
+        return x - mid + r - pr.where(half < 0, pr.where(r > 0, 2 * math.pi, -2 * math.pi), 0.0)
 
-    def away(x, y):
-        a, b = pr.chart(view.shares, x, y)
-        return (a - view.a0) ** 2 + (b - view.b0) ** 2
+    def place(lon, lat, detail, clon, clat, mid, half, nx, ny, nz, *_):
+        g = _grown(view, detail, pr.how_fine(view, 2 - 2 * pr._dot((nx, ny, nz), view.look)))
+        x = shifted(clon + (lon - clon) * g, view, mid, half)
+        inside = whole | (abs(x) < math.pi)
+        px, py, here = pr.seen(view, pr.on_sheet(view, pr.where(inside, x, pr.held(x, -math.pi, math.pi)), clat + (lat - clat) * g))
+        return px, py, pr.where(inside, _width(here), 0.0)
 
-    def place(lon, lat, detail, clon, clat, mid, half, *_):
-        x, _r = shifted(lon, mid, half)
-        fine = pr.how_fine(view, away(edged(x), lat))
-        g = _grown(view, detail, fine)
-        x, _r = shifted(clon + (lon - clon) * g, mid, half)
-        at = edged(x)
-        px, py, here = pr.seen(view, pr.on_sheet(view, at, clat + (lat - clat) * g))
-        return px, py, pr.where(here & (whole | (abs(x) < math.pi)), 1.0, 0.0)
-
-    def keep(lon, lat, detail, clon, clat, mid, half, midlat, r):
-        x, shift = shifted(lon, mid, half)
-        fine = pr.how_fine(view, away(edged(x), lat))
-        there = (half > 0) | (~whole & (abs(shift) - half > math.pi))
-        n = pr.on_sheet(view, edged(pr.where(half > 0, shift, shift - pr.where(shift > 0, 2 * math.pi, -2 * math.pi))), midlat)
-        # A line that lies wholly behind the ball: what would be drawn of it runs round the horizon.
-        q = pr.least(1.3 * r, math.pi / 2)
-        near = (r > 3) | (pr._dot(n, view.e) > view.edge * np.cos(q) - view.side * np.sin(q))
-        return pr.where(there & near, detail - fine, -1.0)
+    def keep(lon, lat, detail, clon, clat, mid, half, nx, ny, nz, mx, my, mz, r):
+        ball_ = frame.k > 1 - 1e-9
+        fine = pr.how_fine(frame, 2 - 2 * pr._dot((nx, ny, nz), frame.look))
+        # Of a ball, what lies wholly behind it isn't there: what would be drawn runs round the horizon.
+        near = pr._dot((mx, my, mz), frame.behind) > frame.edge * r - frame.side * np.sqrt(pr.most(1 - r * r, 0.0))
+        # Of a sheet, the second copy only while the edge divides the line.
+        divided = (half > 0) | (abs(pr.turned(mid - frame.cut)) - half > math.pi)
+        return pr.where(pr.where(ball_, near & (half > 0), divided), detail - fine, -1.0)
 
     return place, keep
 

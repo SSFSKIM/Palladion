@@ -156,7 +156,8 @@ def chart(shares: dict, x, y):
 class View(NamedTuple):
     """What the formula reads of an instant. `m` (three rows) and `c` take a direction of the ball to scene units before the
     lens, the eye `eye` units ahead of the picture; `e` is the way from the ball's middle to the eye; a place is seen where
-    its direction times `e` is above `edge`; `look` is the direction that is looked at, `near` how far from it the frame
+    its direction times `e` is above `edge`; `look` is the Earth's direction that is looked at and `behind` the Earth's direction
+    towards the eye when the map is a globe; `near` how far from the first the frame
     reaches, squared, and `far` how far the last place is that it can show, straight through the sheet, in radii of the Earth;
     `fine` is the error, in radii, that is too small to see."""
 
@@ -166,6 +167,7 @@ class View(NamedTuple):
     edge: object
     side: object
     look: tuple
+    behind: tuple
     near: object
     far: object
     fine: object
@@ -219,20 +221,23 @@ def view(*, lon, lat, size, tilt, roll, shares: dict, cut, eye: float, half: tup
     edge = r / d
     side = np.sqrt(most(1 - edge * edge, 1e-12))
     # How far from the place looked at the frame reaches, somewhat more than it does: along the ground where its corner's
-    # way meets it; all round where that passes over the horizon.
+    # way meets it, and as far as the horizon where that passes over it.
     corner = math.atan(math.hypot(*half) / eye)
     leans = abs(tilt) + corner
     ground = 1.35 * eye * math.sin(corner) / most(np.cos(least(leans, 1.5)), .05)
-    reach = where(leans > 1.3, PI, ground / r)
     to_edge = np.arccos(held(edge, -1, 1)) + np.arccos(held(_dot(e, n0), -1, 1))
-    reach = where(reach > .8 * to_edge, PI, reach)
+    reach = where((leans > 1.3) | (ground / r > to_edge), to_edge, ground / r)
+    look, behind = n0, e
+    if not ball:
+        look = (np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat))
+        behind = (e[2] * np.cos(cut) - e[0] * np.sin(cut), e[2] * np.sin(cut) + e[0] * np.cos(cut), e[1])
     near, far = ((2 * np.sin(least(w, PI) / 2) / k) ** 2 for w in (reach, to_edge))
-    return View(m, c, e, edge, side, n0, near, far, error / size, eye, k, cut, a0, b0, lat, shares)
+    return View(m, c, e, edge, side, look, behind, near, far, error / size, eye, k, cut, a0, b0, lat, shares)
 
 
 def seen(v: View, n):
-    """Where a direction of the ball is in the picture: x, y and whether it can be seen, a condition. One beyond the horizon
-    is put on it."""
+    """Where a direction of the ball is in the picture: x, y and how much it faces the eye, from 1 in the middle to 0 at the
+    horizon. One beyond the horizon is put on it, and has less than 0."""
     cs = _dot(n, v.e)
     here = cs >= v.edge
     f = v.side / np.sqrt(most(1 - cs * cs, 1e-14))
@@ -240,13 +245,13 @@ def seen(v: View, n):
     n = [where(here, a, a * f + b * g) for a, b in zip(n, v.e)]
     x, y, z = (_dot(row, n) + o for row, o in zip(v.m, v.c))
     w = most(1 - z / v.eye, .02)
-    return x / w, y / w, here
+    return x / w, y / w, (cs - v.edge) / (1 - v.edge)
 
 
 def how_fine(v: View, away):
     """The error that is too small to see at a place, `away` being how far it is from the one looked at, squared: more, beyond
-    the frame, the farther it is."""
-    return v.fine * most(1.0, least(away, v.far) / v.near)
+    the frame, the farther it is, and more yet behind the horizon."""
+    return v.fine * most(1.0, least(away, v.far) / v.near) * (1 + 8 * most(away - v.far, 0.0))
 
 
 def on_sheet(v: View, x, y):
