@@ -536,6 +536,8 @@ bool Preparer::run() {
   // Curves are flattened to 2^-16 of the frame's height, in frame units (0.033 px at
   // 2160 lines; Manim's 8-unit frame where none is set), carried into each curve's
   // local units through its world transform at evaluation.
+  // A quarter or a 64th of it brought no picture nearer to the same one drawn at four times the size: the renderer's own
+  // chords (coverage2d kCurveTolerance) and its samples weigh more.
   e_.curve_tolerance = (e_.frame_size[1] > 0 && std::isfinite(e_.frame_size[1]) ? e_.frame_size[1] : 8.0) * 0x1p-16;
 
   // Timing: the solved spans the tracks run on.
