@@ -70,7 +70,7 @@ static const uint kRows = 16u;
 // Samples come in units, one for each pixel of every kRows-th part of the rows: how many a row has once `units` of them are done.
 uint samplesBy(uint units, uint row, uint height) { return (units + kRows - 1u - row * kRows / height) / kRows; }
 
-static const uint kMostSteps = 256u, kMostLamps = 8u;  // paths end by chance long before
+static const uint kMostSteps = 256u;  // paths end by chance long before
 // Which numbers of a sample say what.
 static const uint kPlace = 0u, kMoment = 1u, kLens = 2u, kSteps = 4u, kEachStep = 4u;
 
@@ -146,6 +146,11 @@ float arriving(Lamp l, Met m, LampWay to, Path path) {
     return open(m.from, above(to.way, m.flat), to.far * .99999, path);
 }
 
+float brings(Scattering s, Lobe lobe, Lamp l) {
+    const LampLight one = lampLight<kLitLamps>(s, lobe, l);
+    return one.cosine > 0.0 ? max(dot(one.total(), float3(1)), 0.0) : 0.0;
+}
+
 struct Found {
     float3 light, shown;
     bool lit;
@@ -200,27 +205,23 @@ Found follow(uint2 p, uint n) {
         const uint at = kSteps + kEachStep * step;
         const float2 of = path.numbers.pair(at), chance = path.numbers.pair(at + 1u);
 
-        // One lamp.
-        float brings[kMostLamps], all = 0.0;
+        // One lamp: of those so far, each as likely as what it brings.
+        float all = 0.0, brought = 0.0, pick = path.numbers.pair(at + 3u).x;
+        uint which = 0u;
         for (uint k = 0u; k < f->lamps; ++k) {
-            const LampLight one = lampLight<kLitLamps>(m.s, lobe, lamps[k]);
-            brings[k] = one.cosine > 0.0 ? max(dot(one.total(), float3(1)), 0.0) : 0.0;
-            all += brings[k];
+            const float one = brings(m.s, lobe, lamps[k]);
+            if (!(one > 0.0)) continue;
+            all += one;
+            const float share = one / all;
+            if (pick < share) which = k, brought = one, pick /= share;
+            else pick = (pick - share) / (1.0 - share);
         }
         if (all > 0.0) {
             const float2 place = path.numbers.pair(at + 2u);
-            float pick = path.numbers.pair(at + 3u).x * all;
-            uint which = 0u;
-            for (uint k = 0u; k < f->lamps; ++k)
-                if (brings[k] > 0.0) {
-                    which = k;
-                    if (pick < brings[k]) break;
-                    pick -= brings[k];
-                }
             const LampWay to = lampWay(lamps[which], m.from, place);
             const Sends sends = sendsAlong(ways, to.way);
             if (any(to.radiance * sends.light != 0.0)) {
-                const float share = brings[which] / all;
+                const float share = brought / all;
                 const float by = to.density == 0.0 ? 1.0 / share : counts(share * to.density, sends.density) / (share * to.density);
                 o.light += part * sends.light * to.radiance * (by * arriving(lamps[which], m, to, path));
             }
@@ -234,7 +235,7 @@ Found follow(uint2 p, uint n) {
         for (uint k = 0u; k < f->lamps; ++k) {
             LampWay to;
             if (lamps[k].kind == kLampDirectional || !lampAlong(lamps[k], m.from, towards, to)) continue;
-            const float by = all > 0.0 ? counts(sends.density, brings[k] / all * to.density) : 1.0;
+            const float by = all > 0.0 ? counts(sends.density, brings(m.s, lobe, lamps[k]) / all * to.density) : 1.0;
             if (by > 0.0) o.light += part * to.radiance * (by * arriving(lamps[k], m, to, path));
         }
         part *= 1.0 - m.shut;
@@ -270,8 +271,9 @@ void csSum(uint3 id : SV_DispatchThreadID) {
     for (uint n = from; n < to; ++n) {
         const Found one = follow(p, n);
         const float3 got = select(isfinite(one.light), one.light, 0.0);
-        more.of[n & 3u] += float4(got, one.lit ? 1.0 : 0.0);
-        moreShown.of[n & 3u] += float4(one.shown, 0.0);
+        // An array that a number indexes would lie in the slowest memory an L4 has.
+        [ForceUnroll] for (uint q = 0u; q < 4u; ++q)
+            if (q == (n & 3u)) more.of[q] += float4(got, one.lit ? 1.0 : 0.0), moreShown.of[q] += float4(one.shown, 0.0);
         bright += dot(got, float3(.2126, .7152, .0722));
     }
     [ForceUnroll] for (uint q = 0u; q < 4u; ++q) light.of[q] += more.of[q], shown.of[q] += moreShown.of[q];

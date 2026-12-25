@@ -49,7 +49,6 @@ struct Frame {
 };
 static_assert(sizeof(Frame) == 48 + 8 * 128);
 constexpr A kQuarters = 64, kTold = 16;  // bytes of a pixel's records
-constexpr U kMostLamps = 8;
 struct Push {
   A frame, shaded, light, before_light, shown, before_shown, told, before_told, seen, casters, veils;
 };
@@ -266,7 +265,6 @@ std::string refusal(const scene::FrameDescription& d) {
   else if (some([](const scene::Draw3& w) { return w.shader != nullptr; })) what = "a surface with a shader of the package";
   else if (some([](const scene::Draw3& w) { return w.lines.has_value(); })) what = "lines on a surface";
   else if (some([](const scene::Draw3& w) { return w.kind == scene::Draw3::Kind::Kernel && exprnodes::leaf_steps(w.kernel) > 1; })) what = "a surface that changes its shape while the shutter is open";
-  else if (s.lamps.size() > kMostLamps) what = "more than " + std::to_string(kMostLamps) + " lamps";
   return what.empty() ? "" : "ALL_LIGHT_UNSUPPORTED: all the light isn't followed yet in a frame with " + what;
 }
 

@@ -46,6 +46,7 @@ int main(int argc, char** argv) try {
   gpu::DeviceOptions options;
   if (const char* adapter = std::getenv("PALLADION_GPU_ADAPTER")) options.adapter = adapter;  // the CPU's driver by its name
   options.validation = std::getenv("PALLADION_GPU_VALIDATION") != nullptr, options.rays = true;
+  if (std::getenv("PLD_TRACED_ORACLE")) options.sync = gpu::SyncMode::Oracle;
   auto device = gpu::Device::create(options, &why);
   require(device != nullptr, why);
   require(device->facts().rays.enabled, gpu::rayRefusal(device->facts()));
