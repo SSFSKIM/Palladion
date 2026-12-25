@@ -16,6 +16,8 @@ from palladion import expr as X
 
 #: How long after a moment a control that shows nothing then is where it is needed next, in seconds.
 AT_ONCE = 1e-4
+#: How long what changes at once takes to: it is there at its moment.
+STEP = 1e-3
 
 
 class Follow:
@@ -153,9 +155,9 @@ SAG = .2
 
 class Round:
     """The way of a hand's place, one of its two numbers: between two places it goes in an arc round the shoulder, as an arm does, by
-    `arc`; at 0 straight. `x` and `y`: the two numbers' own ways."""
+    `arc`; at 0 straight. `x` and `y`: the two numbers' own ways. `rests`: the moments until which it stands though no two poses say so."""
 
-    def __init__(self, x, y, about, arc: float, which: int):
+    def __init__(self, x, y, about, arc: float, which: int, rests=()):
         from .pose import Way, _slopes
 
         self.own, self.about, self.which = (x, y), np.asarray(about, float), which
@@ -167,7 +169,8 @@ class Round:
         t = self.times[:-1, None] + np.diff(self.times)[:, None] * np.linspace(0, 1, 17)
         off = np.hypot(*(self._round(t, k) - self.own[k](t) for k in (0, 1))).max(1)
         go = np.hypot(*np.diff(p, axis=0).T)
-        much = np.where(go > 1e-9, np.minimum(1.0, SAG * go / np.maximum(off, 1e-12)), 1.0)  # where it rests between two ways, both are whole
+        much = np.minimum(1.0, SAG * go / np.maximum(off, 1e-12))
+        much[(go < 1e-9) & [t in rests for t in self.times[1:].tolist()]] = 1.0  # between two ways, which are whole
         self.much = float(arc) * np.minimum(np.r_[much, 1.0], np.r_[1.0, much])
 
     def __call__(self, t):

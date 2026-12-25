@@ -270,9 +270,10 @@ class Acting(Sees):
         return by_itself(X.sampled(X.SampledTable(0.0, long, down[:, None]), X.mod(X.time(), long), 0), 0.0)
 
     def _has(self, control) -> bool:
-        """The first shape of a feature has what the others leave, and whether its lids are steady is of one look."""
+        """The first shape of a feature has what the others leave, and whether its lids are steady is of one look. It has no joints, of which its `rest` says
+        one."""
         name, what = control
-        return control != STEADY if name == GAZE else what[0] == "number" or what[1] != self._controls.drawings[name][0]
+        return control != STEADY if name == GAZE else what[0] == "number" or name in self._controls.drawings and what[1] != self._controls.drawings[name][0]
 
     def _whole_pose(self, says: dict) -> dict:
         for n, shapes in self._controls.drawings.items():
