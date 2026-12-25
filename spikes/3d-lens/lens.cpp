@@ -122,7 +122,7 @@ struct Study {
     save(places, "view.places"), save(near, "view.near"), save(far, "view.far"), save(discs, "view.discs"), save(mirror, "view.mirror"), turns();
   }
   void turns() {  // the matrix of what each pixel mirrors, and whose surface it is
-    Push q = push(); q.a[0] = shift.slot, q.a[1] = places.slot, q.a[2] = own.slot, q.a[3] = under.slot; g.once([&](VkCommandBuffer c) { run(c, "exact.slang", "csShift", q, gx(), gy()); });
+    Push q = push(); q.a[0] = shift.slot, q.a[1] = places.slot, q.a[2] = own.slot, q.a[3] = under.slot | U(env("CHAIN").empty() ? 4 : std::stoul(env("CHAIN"))) << 16; q.b[0] = env("LOBE").empty() ? 1 : U(std::stoul(env("LOBE"))); g.once([&](VkCommandBuffer c) { run(c, "exact.slang", "csShift", q, gx(), gy()); });
     save(shift, "view.shift"), save(own, "view.own"), save(under, "view.under");
   }
   // The frame `times` times over in one submission each; the median and the least of every part, in ms.

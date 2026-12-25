@@ -27,8 +27,8 @@ inline std::vector<std::array<float, 4>> places_of(U n, U many) {
   }
   return o;
 }
-struct Moment { float across[3], down[3], corner[3], eye[3], lens, focus, pad[2]; };
-struct Boxes { Address list, places, glints, group_of, moments, goes, comes; U many; float kr, focus, pad; };
+struct Moment { float across[3], down[3], corner[3], eye[3], lens, focus, pad[2], then[3][4], from[4], side[4], below[4]; };
+struct Boxes { Address list, places, glints, group_of, moments, goes, comes; U many; float kr, focus, k, mid[2], r, pad; };
 using M34 = std::array<std::array<double, 4>, 3>;
 inline M34 times(const M34& a, const M34& b) { M34 o{}; for (int i = 0; i < 3; ++i) for (int j = 0; j < 4; ++j) { for (int k = 0; k < 3; ++k) o[i][j] += a[i][k] * b[k][j]; if (j == 3) o[i][j] += a[i][3]; } return o; }
 inline M34 inverse(const M34& m) {
@@ -58,10 +58,13 @@ inline Address Study::box_of(U n, bool shut) {
   for (const auto& way : ways) for (U m = 0; m < many; ++m) {
     const Eye& c = w.eyes[shut ? 2 * m + 1 : mid]; const double k = size[1] * .5 / c.v[12]; const M34 a = times(to, times(way[m], camera(c)));
     const auto put = [&](float (&o)[3], double x, double y, double z, double one) { double v[3]; for (int i = 0; i < 3; ++i) v[i] = a[i][0] * x + a[i][1] * y + a[i][2] * z + a[i][3] * one; o[0] = float(K * v[0] + cx * v[2]), o[1] = float(-K * v[1] + cy * v[2]), o[2] = float(v[2]); };
-    Moment o{}; put(o.across, 1 / k, 0, 0, 0), put(o.down, 0, -1 / k, 0, 0), put(o.corner, -cx / k, cy / k, 1, 0), put(o.eye, 0, 0, 0, 1), o.lens = float(k * c.v[14]), o.focus = 1 / c.v[13]; table.push_back(o);
+    Moment o{}; put(o.across, 1 / k, 0, 0, 0), put(o.down, 0, -1 / k, 0, 0), put(o.corner, -cx / k, cy / k, 1, 0), put(o.eye, 0, 0, 0, 1), o.lens = float(k * c.v[14]), o.focus = 1 / c.v[13];
+    const M34 there = times(to, times(inverse(way[m]), camera(e))), eye = times(to, camera(c));          // where it is then; and the lens
+    for (int i = 0; i < 3; ++i) { for (int j = 0; j < 4; ++j) o.then[i][j] = float(there[i][j]); o.from[i] = float(eye[i][3]), o.side[i] = float(eye[i][0] * c.v[14]), o.below[i] = float(-eye[i][1] * c.v[14]); }
+    table.push_back(o);
   }
   const auto hold = [&](const auto& v) { keep.push_back(g.upload(v)); return keep.back().a; };
-  Boxes b{lists.a, hold(places_of(n, many)), glints.a, hold(of), hold(table), goes.a, comes.a, many, float(K * e.v[14]), 1 / e.v[13], 0};
+  Boxes b{lists.a, hold(places_of(n, many)), glints.a, hold(of), hold(table), goes.a, comes.a, many, float(K * e.v[14]), 1 / e.v[13], float(K), {float(cx), float(cy)}, e.v[14], 0};
   std::cout << "{\"motions\":" << ways.size() << ",\"moments\":" << many << "}" << std::endl; return kept = hold(std::vector<Boxes>{b});
 }
 inline void Study::form(const std::string& kind, const std::string& name, std::map<std::string, std::string>& set) {
@@ -156,9 +159,9 @@ inline void Study::form(const std::string& kind, const std::string& name, std::m
       for (U k = 15; k < 21; ++k) if (!pool[k].i || k == 19) pool[k] = g.image(k == 19 ? tw : W, k == 19 ? th : H, k == 19 ? f32 : f16);
       if (!pool[21].i) pool[21] = g.image(W, H, f16);
       pool[22] = g.image(tw, th, f32), pool[23] = g.image((W + 1) / 2, (H + 1) / 2, f16), pool[24] = g.image((W + 1) / 2, (H + 1) / 2, f16), pool[25] = g.image((W + 3) / 4, (H + 3) / 4, f16), pool[26] = g.image((W + 3) / 4, (H + 3) / 4, f16);
-      lists = g.buffer(128 + 20 * tw * th), goes = g.buffer(tw * th * 4 * 32), comes = g.buffer(tw * th * 32), glints = g.buffer(16 + 8192 * 80 + tw * th * 128 + ((W + 127) / 128) * ((H + 127) / 128) * 4096);
+      lists = g.buffer(128 + 20 * tw * th), goes = g.buffer(tw * th * 4 * 32), comes = g.buffer(tw * th * 88), glints = g.buffer(16 + 8192 * 80 + tw * th * 128 + ((W + 127) / 128) * ((H + 127) / 128) * 4096);
       pool[36] = g.image(pw, ph, f16), pool[37] = g.image(pw, ph, f32, 6);
-      pool[32] = g.image((W + 63) / 64 * 8, (H + 63) / 64 * 8, f32), pool[33] = g.image(W, H, f16), pool[34] = g.image((W + 63) / 64 * 64, (H + 63) / 64 * 64, f16), pool[35] = g.image((W + 63) / 64 * 64, (H + 63) / 64 * 64, f16);
+      pool[32] = g.image((W + 63) / 64 * 8, (H + 63) / 64 * 8, f32, 6), pool[33] = g.image(W, H, f16), pool[34] = g.image((W + 63) / 64 * 64, (H + 63) / 64 * 64, f16), pool[35] = g.image((W + 63) / 64 * 64, (H + 63) / 64 * 64, f16);
     }
     clear(sum);
     const U n = U(number("n", 8)); const bool shut = number("shutter", 0) > 0; const char* file = "tiles.slang"; const std::string base = shut ? "-DMOVES=1" : "-DMOVES=0", more = " " + base + (set.count("def") ? " -D" + set["def"] : "");
@@ -171,7 +174,9 @@ inline void Study::form(const std::string& kind, const std::string& name, std::m
       { Push z = p; z.a[0] = 0; run(c, file, "csCount", z, 1, 1); }
       if (glint > 0) {
         Push z = p; z.a[0] = pool[32].slot, z.f[0] = glint, z.f[1] = number("gfrom", 2.5f), z.f[2] = number("gto", 5), z.f[3] = number("gleast", .01f);
-        run(c, file, "csMean", z, pw / 8, ph / 8), run(c, file, "csGlint", z, pw / 8, ph / 8, base);
+        z.g[0] = number("gscale", 1); run(c, file, "csMean", z, pw / 8, ph / 8);
+        for (U l = 1; l < 6; ++l) { Push m = z; m.a[1] = pool[32].slot + l, m.a[3] = l; run(c, file, "csMeans", m, (pw / 8 >> l) / 8 + 1, (ph / 8 >> l) / 8 + 1); }
+        run(c, file, "csGlint", z, pw / 8, ph / 8, base);
         mark(c, "glints");
       }
       for (U l = 1; l < 7; ++l) { Push m = p; m.a[0] = l; run(c, file, "csLess", m, ((pw >> l) + 7) / 8, ((ph >> l) + 7) / 8); }
@@ -184,7 +189,7 @@ inline void Study::form(const std::string& kind, const std::string& name, std::m
       run(c, file, "csCount", s, 1, 1);
       mark(c, "tiles");
       s.a[0] = pool[15].slot, s.a[1] = pool[16].slot, s.a[2] = pool[17].slot, s.step = pool[18].slot | pool[20].slot << 8 | pool[21].slot << 16;
-      s.f[0] = number("bias", 0), s.f[1] = number("from", 1.7f), s.f[2] = number("to", 2.7f), s.f[3] = number("slack", .25f), s.g[0] = float(n), s.g[1] = number("mirror", 2), s.g[2] = number("half", 5), s.g[3] = number("start", 3);
+      s.f[0] = number("bias", 0), s.f[1] = number("from", 1.7f), s.f[2] = number("to", 2.7f), s.f[3] = number("slack", .25f), s.g[0] = float(n), s.g[1] = number("mirror", 6), s.g[2] = number("fill", 5), s.g[3] = number("start", 3);
       if (set.count("steps")) s.seed = sum.slot;
       run(c, file, "csSharp", s, 0, 0, "", false);
       run(c, file, "csAsk", s, 1, 0, "-DSTEP=0" + more);

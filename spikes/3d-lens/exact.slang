@@ -77,44 +77,66 @@ void csRest(uint3 i : SV_DispatchThreadID) {
     img[p.c.w][i.xy] = img[p.b.w][i.xy] / all;
 }
 // 4: what the near part mirrors is seen elsewhere by another point of the lens than its surface is: at q + D o for a place q of the surface.
-// The mirrored ray ends at Y = X + t r. Y moves by A with the place in the picture (the surface's own bend is in it) and by B with the
-// point of the lens, so D = A^-1 B. For a flat mirror D = c(z + t) - c(z) in every direction; round things have two. a: D's image, places', whose surface (its number, its normal), whose the far part is
+// The mirrored ray goes on from mirror to mirror and ends at Y, on what isn't one. Y moves by A with the place in the picture and by R with the way r in which the light leaves
+// the first surface, every bend on the way in both; the lens's point o turns r by B o, so D = A^-1 R B. For one flat mirror D = c(z + t) - c(z) in every direction; round things
+// have two. Where the first surface itself moves by dX, that is as if r had turned by dX n, n = 1 / t for one mirror. a: D's image, places', whose surface (its number, its normal), whose the far part is and n
+struct Move { float3 p, d; };                                     // of a ray's beginning and of its way
+Move onto(Move x, float3 way, float t, float3 flat) { const float3 q = x.p + t * x.d; x.p = q - way * (dot(q, flat) / dot(way, flat)); return x; }
+float3 turnOf(When w, Hit h, float3 normal, float3 by) {          // how the normal turns with a move over the surface
+    const Draw d = p.s->draws[h.draw]; const MeshAt m = p.s->meshes[d.mesh]; const Pose q = p.s->poses[w.step * p.s->ndraws + h.draw]; float3 a[3], n[3];
+    [ForceUnroll] for (uint k = 0; k < 3u; ++k) {
+        float* v = m.v + 6u * m.i[3u * h.prim + k]; const float3 x = float3(v[0], v[1], v[2]), y = float3(v[3], v[4], v[5]);
+        a[k] = float3(dot(q.r[0].xyz, x), dot(q.r[1].xyz, x), dot(q.r[2].xyz, x)), n[k] = float3(dot(q.r[0].xyz, y), dot(q.r[1].xyz, y), dot(q.r[2].xyz, y));
+    }
+    const float3 e = a[1] - a[0], f = a[2] - a[0], c = cross(e, f), i = n[0] * (1.0 - h.share.x - h.share.y) + n[1] * h.share.x + n[2] * h.share.y; const float all = max(dot(c, c), 1e-30);
+    const float3 di = (n[1] - n[0]) * (dot(cross(by, f), c) / all) + (n[2] - n[0]) * (dot(cross(e, by), c) / all); const float3 u = normalize(i), o = (di - u * dot(u, di)) / length(i); return dot(u, normal) < 0.0 ? -o : o;
+}
+Move mirrored(Move x, When w, Hit h, float3 way, float3 normal) { const float3 dn = turnOf(w, h, normal, x.p); x.d = x.d - 2.0 * ((dot(x.d, normal) + dot(way, dn)) * normal + dot(way, normal) * dn); return x; }
+// One ray of the lobe: `way` from `x` where the eye's ray `d` met it, `n` between the two. The matrix (columns: the lens's x and y), 1 / t as above, and how bright what it ends on is
+bool chain(When w, Hit h, Spot x, float3 d, float3 n, float3 way, float z, Move onX, Move onY, float3 lensX, float3 lensY, float radius, uint most, bool lit, inout uint seed, out float4 D, out float turns, out float light) {
+    const float3x3 across = frameOf(way); Move by[6]; D = 0.0, turns = 0.0, light = 0.0; float3 kept = 1.0;                   // with the picture's x, y; with the way it leaves the surface; with the surface's place
+    by[0] = mirrored(onX, w, h, d, n), by[1] = mirrored(onY, w, h, d, n); for (uint k = 0; k < 2u; ++k) by[2u + k] = { float3(0), across[k] }, by[4u + k] = { across[k], float3(0) };
+    float3 from = x.at + x.flat * (1e-4 * max(1.0, length(x.at))); float gone = z;
+    for (uint m = 0; ; ++m) {
+        const Hit o = trace(w, from, way, 0.0, 1e6); float t = o.any ? o.t : 1e6; bool ends = !o.any || m >= most; float3 lamp = -1.0;
+        for (uint k = 0; k < p.s->nlamps; ++k) { float s; if (lampChance(p.s->lamps[k], from, way, s) > 0.0 && s < t) t = s, ends = true, lamp = p.s->lamps[k].light; }
+        gone += min(t, 1e5);
+        if (!ends) {
+            const Spot y = spotOf(w, o, from, way); const Material q = p.s->materials[y.material]; ends = q.metal < 0.5 || radius / gone < 1.2 * q.rough * q.rough;
+            if (!ends) { for (uint k = 0; k < 6u; ++k) by[k] = mirrored(onto(by[k], way, t, y.flat), w, o, way, y.normal); way = reflect(way, y.normal), from = y.at + y.flat * (1e-4 * max(1.0, length(y.at))), kept *= q.base; continue; }
+        }
+        if (lit) { if (lamp.x >= 0.0) kept *= lamp; else if (o.any) kept *= 0.5 * (lightAt(w, o, from, way, seed) + lightAt(w, o, from, way, seed)); else kept = 0.0; light = dot(kept, float3(0.2126, 0.7152, 0.0722)); }
+        for (uint k = 0; k < 6u; ++k) by[k].p += min(t, 1e5) * by[k].d;
+        break;
+    }
+    const float3x3 f = frameOf(way); float2 v[6]; for (uint k = 0; k < 6u; ++k) v[k] = mul(f, by[k].p).xy;
+    turns = (dot(v[2], v[4]) + dot(v[3], v[5])) / max(dot(v[2], v[2]) + dot(v[3], v[3]), 1e-20); const float det = v[0].x * v[1].y - v[1].x * v[0].y; if (abs(det) < 1e-12 * dot(v[0], v[0]) + 1e-30) return false;
+    float2 c[2]; const float3 l[2] = { reflect(lensX, n), reflect(lensY, n) };
+    for (uint k = 0; k < 2u; ++k) { const float2 o = mul(across, l[k]).xy, y = v[2] * o.x + v[3] * o.y; c[k] = float2(v[1].y * y.x - v[1].x * y.y, v[0].x * y.y - v[0].y * y.x) / det; }
+    D = float4(c[0], c[1]); return true;
+}
 [shader("compute")] [numthreads(8, 8, 1)]
 void csShift(uint3 i : SV_DispatchThreadID) {
     if (any(i.xy >= p.size)) return;
     const Eye e = eyeAt(0.5); const When w = middle(); const float2 px = float2(i.xy) + 0.5; const float4 stands = img[p.a.y][i.xy];
-    img[p.a.x][i.xy] = 0.0, img[p.a.z][i.xy] = 0.0, img[p.a.w][i.xy] = 0.0;
+    img[p.a.x][i.xy] = 0.0, img[p.a.z][i.xy] = 0.0, img[p.a.w & 0xffffu][i.xy] = 0.0;
     Ray r; Hit h; float2 at = px; bool found = false;                                                 // a place where the near part is
     for (uint k = 0; k < 9u && !found; ++k) { at = px + (k == 0u ? float2(0) : (float2((k - 1u) % 3u, (k - 1u) / 3u) - 1.0) * 0.4); r = rayOf(e, at, float2(0)), h = trace(w, r.from, r.way, e.near, 1e6); found = h.any && discOf(e, h.t) > stands.z; }
     if (stands.z > -1e8) for (uint k = 0; k < 9u; ++k) {                                             // whose the far part is
-        const Ray q = rayOf(e, px + (float2(k % 3u, k / 3u) - 1.0) * 0.4, float2(0)); const Hit g = trace(w, q.from, q.way, e.near, 1e6); if (g.any && discOf(e, g.t) <= stands.z) { img[p.a.w][i.xy] = float(g.draw + 1u); break; }
+        const Ray q = rayOf(e, px + (float2(k % 3u, k / 3u) - 1.0) * 0.4, float2(0)); const Hit g = trace(w, q.from, q.way, e.near, 1e6); if (g.any && discOf(e, g.t) <= stands.z) { img[p.a.w & 0xffffu][i.xy] = float4(float(g.draw + 1u), 0, 0, 0); break; }
     } else if (found) {
-        float t = h.t; for (uint j = 0; j < 24u; ++j) { const Hit g = trace(w, r.from, r.way, t * 1.00001 + 1e-5, 1e6); if (!g.any) break; t = g.t; if (discOf(e, h.t) - discOf(e, t) > 1.0 && !spotOf(w, g, r.from, r.way).back) { img[p.a.w][i.xy] = float(g.draw + 1u); break; } }
+        float t = h.t; for (uint j = 0; j < 24u; ++j) { const Hit g = trace(w, r.from, r.way, t * 1.00001 + 1e-5, 1e6); if (!g.any) break; t = g.t; if (discOf(e, h.t) - discOf(e, t) > 1.0 && !spotOf(w, g, r.from, r.way).back) { img[p.a.w & 0xffffu][i.xy] = float4(float(g.draw + 1u), 0, 0, 0); break; } }
     }
     if (!found) return;
-    const Spot x = spotOf(w, h, r.from, r.way); img[p.a.z][i.xy] = float4(float(h.draw + 1u), x.normal); const float3 d = normalize(r.way), m = reflect(d, x.normal), off = x.at + x.flat * (1e-4 * max(1.0, length(x.at)));
-    const Hit o = trace(w, off, m, 0.0, 1e6); float t = o.any ? o.t : 1e6;
-    for (uint k = 0; k < p.s->nlamps; ++k) { float s; if (lampChance(p.s->lamps[k], off, m, s) > 0.0) t = min(t, s); }
-    t = min(t, 1e5);
-    float3 dx[2];                                                                                      // how Y moves with the place in the picture
-    for (uint a = 0; a < 2u; ++a) {
-        float3 sum = 0.0; float n = 0.0;
-        for (uint b = 0; b < 2u; ++b) {
-            const float s = b == 0u ? 0.35 : -0.35; const Ray q = rayOf(e, at + (a == 0u ? float2(s, 0) : float2(0, s)), float2(0)); const Hit g = trace(w, q.from, q.way, e.near, 1e6);
-            if (!g.any || g.draw != h.draw || abs(discOf(e, g.t) - discOf(e, h.t)) > 0.5) continue;
-            const Spot y = spotOf(w, g, q.from, q.way); if (dot(y.normal, x.normal) < 0.7) continue;
-            const float3 dm = (reflect(normalize(q.way), y.normal) - m) / s; sum += (y.at - x.at) / s + t * dm, n += 1.0;
-        }
-        if (n == 0.0) return;
-        dx[a] = sum / n;
+    const Spot x = spotOf(w, h, r.from, r.way); img[p.a.z][i.xy] = float4(float(h.draw + 1u), x.normal); const float3 d = normalize(r.way), m = reflect(d, x.normal); const float size = length(r.way), z = size * h.t, k = 1.0 / (scaleOf(e) * size);
+    const float3 right = e.right * k, down = -e.up * k, lensX = -e.right * e.radius / z, lensY = e.up * e.radius / z; const uint rays = max(p.b.x, 1u); uint seed = seedOf(i.xy, 77u);
+    const Material q = p.s->materials[x.material]; const float gate = smoothstep(0.25, 1.0, e.radius / z / max(2.0 * q.rough * q.rough, 1e-4));       // where the lobe is wider than the lens looks from the surface, what is mirrored stays with it
+    const Move onX = onto({ float3(0), right - d * dot(d, right) }, d, z, x.flat), onY = onto({ float3(0), down - d * dot(d, down) }, d, z, x.flat);
+    Surface lobe; lobe.n = x.normal, lobe.metal = 1.0, lobe.a = max(q.rough * q.rough, 0.002), lobe.base = lobe.f0 = 1.0; float4 sum = 0.0; float turns = 0.0, all = 0.0;
+    for (uint ray = 0; ray < rays; ++ray) {                                                         // each ray of the lobe says where what it shows stands, and the bright ones count for more
+        const float3 way = rays == 1u ? m : along(lobe, -d, seed), n = rays == 1u ? x.normal : normalize(way - d); if (dot(way, x.flat) <= 0.0) continue;
+        float4 D; float one, light; const bool can = chain(w, h, x, d, n, way, z, onX, onY, lensX, lensY, e.radius, p.a.w >> 16, rays > 1u, seed, D, one, light); const float by = light + 1e-4; if (!can) continue;
+        const float big = max(length(D.xy), length(D.zw)); if (big > 200.0) D *= 200.0 / big; sum += D * by, turns += one * by, all += by;
     }
-    const float3x3 f = frameOf(m); const float far = length(r.way) * h.t;
-    const float2 a0 = mul(f, dx[0]).xy, a1 = mul(f, dx[1]).xy;
-    const float3 br = t * reflect(-e.right * e.radius / far, x.normal), bu = t * reflect(e.up * e.radius / far, x.normal);      // o: x right, y down
-    const float2 b0 = mul(f, br).xy, b1 = mul(f, bu).xy; const float det = a0.x * a1.y - a1.x * a0.y;
-    if (abs(det) < 1e-12 * dot(a0, a0) + 1e-30) return;
-    const float2 d0 = float2(a1.y * b0.x - a1.x * b0.y, a0.x * b0.y - a0.y * b0.x) / det, d1 = float2(a1.y * b1.x - a1.x * b1.y, a0.x * b1.y - a0.y * b1.x) / det;   // the columns of D
-    const Material m_ = p.s->materials[x.material]; const float lobe = 2.0 * m_.rough * m_.rough, eye = e.radius / h.t;       // where the lobe is wider than the lens looks from the surface, what is mirrored stays with it
-    float4 D = float4(d0, d1) * smoothstep(0.25, 1.0, eye / max(lobe, 1e-4)); const float big = max(length(d0), length(d1)); if (big > 200.0) D *= 200.0 / big;
-    img[p.a.x][i.xy] = D;
+    if (all > 0.0) img[p.a.x][i.xy] = sum / all * gate, img[p.a.w & 0xffffu][i.xy].y = turns / all;
 }
