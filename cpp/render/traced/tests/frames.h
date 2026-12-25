@@ -46,6 +46,7 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
         of += "]";
       }
       std::fprintf(stderr, "position %u%s:%s\n", at, again ? " again" : "", of.c_str());
+      if (*std::getenv("PLD_TRACED_ATTEMPTS") == '2') std::fprintf(stderr, "%s\n", i.print().c_str());
     };
   loop::Engine engine(device, options);
   graph::TodayRoots roots{{graph::OutputKind::Rgba8}};
