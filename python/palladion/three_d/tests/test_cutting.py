@@ -52,6 +52,9 @@ class Built(Evaluated):
                 return True
         return False
 
+    def shown(self, key, frame) -> bool:
+        return self.world(self.at[key], frame)[2]
+
     def kind(self, key) -> dict:
         return self.nodes[self.at[key]]["kind"]
 
@@ -855,6 +858,64 @@ def test_a_shape_that_was_taken_off_the_film_cuts_another_too(built, scene) -> N
     scene.wait(.5)
     f = built(scene=scene)
     assert f.gone("other", (3, .1, 0), -1) and not f.gone("other", (3, .1, 0), 5)
+    assert f.gone("head", (0, .1, 0), 3) and not f.gone("head", (0, .1, 0), 11) and not f.gone("head", (0, .1, 0), -1)
+
+
+@pytest.mark.parametrize("do", [False, True])
+def test_a_part_that_a_shape_cuts_again_opens_no_other(built, scene, do) -> None:
+    a, b, plane = P.Sphere(key="a"), P.Sphere(key="b").shift((3, 0, 0)), P.HalfSpace(P.UP)
+    whole = P.Group(a, b).cut_by(plane)
+    scene.add(whole)
+    scene.wait(.5)
+    scene.play(P.FadeOut(plane), run_time=.5)
+    scene.wait(.5)
+    if do:
+        scene.play(P.Do(a.cut_by, plane, goes_along=False), P.Wait(.5))
+    else:
+        a.cut_by(plane, goes_along=False)
+        scene.wait(.5)
+    whole.cut_by(plane)
+    scene.wait(.5)
+    f = built(scene=scene)
+    assert [f.gone("a", (0, .1, 0), t) for t in (3, 12, 17, 22)] == [True, False, True, True]
+    assert [f.gone("b", (3, .1, 0), t) for t in (3, 12, 17, 22)] == [True, False, False, True]
+
+
+@pytest.mark.parametrize("off", ["removed", "faded", "never on"])
+@pytest.mark.parametrize("do", [False, True])
+def test_a_shape_brings_back_no_solid_it_goes_along_with(built, scene, off, do) -> None:
+    a, b, plane = P.Sphere(key="a"), P.Sphere(key="b").shift((3, 0, 0)), P.HalfSpace(P.UP)
+    a.cut_by(plane)
+    scene.add(*([b] if off == "never on" else [a, b]))
+    scene.wait(.5)
+    if off == "removed":
+        scene.remove(a)
+    elif off == "faded":
+        scene.play(P.FadeOut(a), run_time=.5)
+    scene.wait(.5)
+    with pytest.raises(DiagnosticError, match="goes along with <.*key='a'>, which is not in the film for as long"):
+        if do:
+            scene.play(P.Do(b.cut_by, plane), P.Wait(.5))
+        else:
+            b.cut_by(plane)
+            scene.wait(.5)
+        built(scene=scene)
+
+
+def test_a_solid_cut_while_it_is_off_the_film_comes_back_with_its_own_line(built, scene) -> None:
+    a, plane = P.Sphere(key="a"), P.HalfSpace(P.UP)
+    a.cut_by(plane)
+    scene.add(a)
+    scene.wait(.5)
+    scene.remove(plane, a)
+    scene.wait(.5)
+    a.cut_by(plane)
+    scene.wait(.5)
+    scene.add(a)
+    scene.wait(.5)
+    f = built(scene=scene)
+    assert [f.shown("a", t) for t in (3, 7, 12, 17)] == [True, False, False, True]
+    assert f.gone("a", (0, .1, 0), 17)
 
 
 @pytest.mark.parametrize("along", [True, False])
