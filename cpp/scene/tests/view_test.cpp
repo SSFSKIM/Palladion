@@ -72,7 +72,7 @@ TEST(SceneView, ItsFrameHoldsWhatTheCamerasGroupHoldsSeenThroughItsOwn) {
 
 TEST(SceneView, ItHasNothingOfTheScenesFinish) {
   Scene2 plain, s;
-  s.s.picture_finish();
+  s.s.picture_finish({}, std::uint32_t(-1));
   s.s.tween(s.s.pkg->composition->finish, P::Bloom, s.span(2, 6), constant({0}), constant({1}));
   const auto o = s.open(), without = plain.open();
   ASSERT_TRUE(o && without);
