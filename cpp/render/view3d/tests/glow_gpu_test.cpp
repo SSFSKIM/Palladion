@@ -100,11 +100,11 @@ struct Drawer {
     for (int k = 0; k < 8; ++k) times.push_back((float(k) + .5f) / 8);
     return (*this)(shot, times, f);
   }
-  std::vector<double> moments(const Shot& shot, const loop::Finish& f) {
+  std::vector<double> moments(const Shot& shot, const loop::Finish& f, U count) {
     std::vector<double> sum(std::size_t(kWidth) * kHeight * 3);
-    for (U k = 0; k < kMoments; ++k) {
-      const auto one = (*this)(shot, {(float(k) + .5f) / kMoments}, f);
-      for (std::size_t i = 0; i < sum.size(); ++i) sum[i] += one[i] / kMoments;
+    for (U k = 0; k < count; ++k) {
+      const auto one = (*this)(shot, {(float(k) + .5f) / float(count)}, f);
+      for (std::size_t i = 0; i < sum.size(); ++i) sum[i] += one[i] / count;
     }
     return sum;
   }
@@ -128,12 +128,12 @@ Apart apart(const std::vector<double>& a, const std::vector<double>& b) {
 constexpr scene::Vec4 kWhite{1, 1, 1, 1}, kBlack{0, 0, 0, 1};
 
 // Light goes with what it is of: what a finish spreads in a frame that moves is the mean of its moments'.
-void as_its_moments(Drawer& draw, const loop::Finish& f, std::initializer_list<std::pair<const char*, Shot>> shots) {
+void as_its_moments(Drawer& draw, const loop::Finish& f, std::initializer_list<std::pair<const char*, Shot>> shots, U moments = kMoments) {
   for (const auto& [name, shot] : shots) {
     SCOPED_TRACE(name);
     // Where nothing but glow is, so that how well the frame itself is blurred is no matter here, nor what the finish takes
     // from a streak, which is less than from a lamp.
-    const auto with = draw.blurred(shot, f), bare = draw.blurred(shot, {}), all = draw.moments(shot, f), bares = draw.moments(shot, {});
+    const auto with = draw.blurred(shot, f), bare = draw.blurred(shot, {}), all = draw.moments(shot, f, moments), bares = draw.moments(shot, {}, moments);
     double off = 0, glow = 0;
     std::array<double, 2> sum{};
     for (std::size_t i = 0; i < with.size(); ++i)
@@ -175,9 +175,8 @@ TEST(GlowGpu, AVeilOfWhatMovesIsTheMeanOfItsMoments) {
   loop::Finish f;
   f.glare = .02f;
   as_its_moments(draw, f, {
-      {"an arc crosses behind a post", {{{{-3.4f, .5f, 0}, {.2f, .2f, .1f}, {4, 0, 0}, kBlack, 900}, {{-1, 0, 1}, {.3f, 3, .1f}, {}, kBlack}}}},
-      {"an arc behind a pane", {{{{-1.5f, .5f, 0}, {.2f, .2f, .1f}, {3, 0, 0}, kBlack, 900}, {{0, .5f, 1}, {3, .8f, .05f}, {}, {.02f, .02f, .02f, .3f}}}}},
-  });
+      {"an arc crosses behind a post and a pane", {{{{-3.4f, .5f, 0}, {.2f, .2f, .1f}, {5, 0, 0}, kBlack, 900}, {{-1.5f, 0, 1}, {.3f, 3, .1f}, {}, kBlack}, {{1.2f, .5f, 1}, {.8f, .8f, .05f}, {}, {.02f, .02f, .02f, .3f}}}}},
+  }, 16);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
