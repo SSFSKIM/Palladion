@@ -84,7 +84,7 @@ std::uint32_t NetReader::triangle(P2 p) const {
   std::uint32_t best = 0;
   double most = -INFINITY;
   for (std::uint32_t k = 0; k < size(); ++k)
-    if (const double s = least(k, p); s >= most) most = s, best = k;
+    if (const double s = least(k, p); s >= most - 1e-9) most = std::max(most, s), best = k;  // beside a row of a net many are alike but for the digits
   return best;
 }
 

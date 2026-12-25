@@ -68,6 +68,7 @@ const char* name(Mutation m) {
     case Mutation::EraseBeforeDetach: return "erase-before-detach";
     case Mutation::KeepSupersededReads: return "keep-superseded-reads";
     case Mutation::AbandonAdoptions: return "abandon-adoptions";
+    case Mutation::AdoptsWhatStands: return "adopts-what-stands";
     case Mutation::KeepClaimWaiter: return "keep-claim-waiter";
     case Mutation::KeepParkedProduct: return "keep-taken-parked-product";
     case Mutation::SupersededVerdict: return "superseded-verdict";
@@ -686,8 +687,8 @@ Resolved Core::resolve(AttemptId att, Key key) {
     return Resolved::Publish;
   };
   if (fresh || c.state == ClaimState::Failed || c.state == ClaimState::Abandoned) return claim();
-  // A claim it took over: produce it. The adoption stands until an instance of it stands (onInstantiated), so a
-  // restart of the winner never gives the claim back.
+  // A claim it adopted: produce it. The adoption stands until an instance of it stands (onInstantiated), so a restart
+  // of the winner never gives the claim back.
   if (c.producer == att && a && a->adopted.count(key)) return Resolved::Publish;
   if (c.producer == att) {
     // A retry of the producer itself: the product its earlier round published is read while it stands.
@@ -710,8 +711,7 @@ Resolved Core::resolve(AttemptId att, Key key) {
     }
     tally_.add(&CoreCounters::takeovers);
     const Resolved r = claim();
-    // Taken over at its resolve: kept across the winner's restarts as one taken over at a step (winnerClaims).
-    for (const auto& [k, g] : a->claims) a->adopted.insert(k);
+    adopt(*a);  // kept across the winner's restarts, as one taken over at a step (winnerClaims)
     return r;
   }
   if (a) a->reads.emplace_back(key, c.gen);
@@ -875,6 +875,16 @@ void Core::wakeWaiters(Claim& c) {
       if (c.state == ClaimState::Failed || c.state == ClaimState::Abandoned) r->reresolve = true;
     }
   c.waiters.clear();
+}
+
+// Keeps what the attempt has claimed and nobody has begun to make, for its next walk to publish. Only that: what an
+// earlier round of it made stands, and a retry reads it. Told to publish that, it would record a second producer of the
+// generation, which the layer refuses, and the job would end.
+void Core::adopt(Attempt& a) {
+  for (const auto& [key, gen] : a.claims)
+    if (const Claim& c = claims_.at(key);
+        (c.gen == gen && c.state == ClaimState::Claimed) || config_.mutation == Mutation::AdoptsWhatStands)
+      a.adopted.insert(key);
 }
 
 void Core::dropClaimsKeepingAdopted(Attempt& a) {
@@ -1638,11 +1648,7 @@ void Core::onInstantiated(const Event& e) {
     a->productWait = e.req;
     a->productObstacle = e.obstacle;
     a->productRequest = e.value;
-    // The instance never stood: its own unproduced generations are still Publish on re-entry,
-    // not products the retry may read. Keep already trusted products of earlier rounds as reads.
-    for (const auto& [key, gen] : a->claims)
-      if (const auto& c = claims_.at(key); c.gen == gen && c.state == ClaimState::Claimed)
-        a->adopted.insert(key);
+    adopt(*a);  // the instance never stood: what it was to produce is still Publish on re-entry
     return;
   }
   if (a->death != Death::None) {
@@ -5564,10 +5570,8 @@ void Core::takeOver(Attempt& w, AttemptId victim) {
     std::erase(c.waiters, w.id);
     std::erase_if(w.reads, [&](const auto& kg) { return kg.first == key; });
     w.claims.emplace_back(key, c.gen);
-    w.adopted.insert(key);
   }
-  // It restarts to produce what it took over, keeping every claim it holds: a restart never hands one back.
-  for (const auto& [key, gen] : w.claims) w.adopted.insert(key);
+  adopt(w);  // it restarts to produce what it took over, and a restart never hands a claim back
   w.reresolve = true;
 }
 

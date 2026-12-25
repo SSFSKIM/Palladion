@@ -39,8 +39,11 @@ def test_an_edge_goes_with_its_shape() -> None:
     got, K = written(scene), fb.NodeKind
     assert len(got[K.Edge]) == 4 and K.EdgePlace not in got and len(got[K.ImagePaint]) == 1
     assert leaf.node.edge is None and scene.to_wire() == scene.to_wire()  # what is written is not the script's
-    with pytest.raises(ValueError, match="has no edge of its own"):
+    with pytest.raises(AttributeError, match="has no edge of its own"):
         plain.edge  # noqa: B018
+    assert not hasattr(plain, "edge")  # and a probe finds none
+    with pytest.raises(AttributeError, match="has no light of its own"):
+        plain.light  # noqa: B018
 
 
 def test_its_places_lie_in_the_box_it_was_said_in() -> None:

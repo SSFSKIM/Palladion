@@ -1,6 +1,6 @@
 // The see-through fragments of a pixel, four words each as their raster shaded them:
-//   the draw in the upper half; the opacity of a surface, or for a card's kCard; and the samples that it shows in in the
-//   lowest four bits;
+//   the draw in the upper half; the opacity of a surface, or for a card kCard and the finer bits of its colour; and the
+//   samples that it shows in in the lowest four bits;
 //   the depth at the pixel's middle;
 //   the depth's slopes; of a card, whose plane's record has them, its element of the drawing and its opacity, a half;
 //   the straight colour.
@@ -21,17 +21,36 @@ uint placeWords(uint2 size) { return 4u * kNear * cellCount(size); }  // before 
 // The colour's square root as three mantissas of nine bits and one exponent: as even to the eye as the encoded picture is,
 // where shares of the largest component would leave the others a step of it.
 float powerOfTwo(int e) { return asfloat(uint(e + 127) << 23); }  // exactly, which exp2 is not everywhere
-uint packLight(float3 light) {
+// The mantissas have `finer` bits more; e is the exponent that they share.
+uint3 rootsOf(float3 light, int finer, out int e) {
     const float3 c = sqrt(clamp(light, 0.0, 65024.0));
     const float most = max(c.r, max(c.g, c.b));
-    int e = max(-16, int(asuint(most) >> 23) - 127) + 16;
-    float unit = powerOfTwo(e - 24);
-    if (uint(most / unit + 0.5) == 512u) unit *= 2.0, ++e;
-    const uint3 m = uint3(c / unit + 0.5);
-    return m.r | m.g << 9 | m.b << 18 | uint(e) << 27;
+    e = max(-16, int(asuint(most) >> 23) - 127) + 16;
+    float unit = powerOfTwo(e - 24 - finer);
+    if (uint(most / unit + 0.5) == 512u << finer) unit *= 2.0, ++e;
+    return uint3(c / unit + 0.5);
+}
+uint packRoots(uint3 m, int e) { return m.r | m.g << 9 | m.b << 18 | uint(e) << 27; }
+uint3 rootsIn(uint w) { return uint3(w & 511u, w >> 9 & 511u, w >> 18 & 511u); }
+uint packLight(float3 light) {
+    int e;
+    const uint3 m = rootsOf(light, 0, e);
+    return packRoots(m, e);
 }
 float3 unpackLight(uint w) {
-    const float3 c = float3(w & 511u, w >> 9 & 511u, w >> 18 & 511u) * powerOfTwo(int(w >> 27) - 24);
+    const float3 c = float3(rootsIn(w)) * powerOfTwo(int(w >> 27) - 24);
+    return c * c;
+}
+// A card shows the colours that its author states, so its mantissas have three bits more, as fine as halves. They lie in its
+// first word, above kCard.
+void packCardLight(float3 light, out uint fine, out uint word) {
+    int e;
+    const uint3 m = rootsOf(light, 3, e), low = m & 7u;
+    fine = (low.r | low.g << 3 | low.b << 6) << 5;
+    word = packRoots(m >> 3, e);
+}
+float3 unpackCardLight(uint first, uint word) {
+    const float3 c = float3(rootsIn(word) << 3 | uint3(first >> 5, first >> 8, first >> 11) & 7u) * powerOfTwo(int(word >> 27) - 27);
     return c * c;
 }
 // The slopes as shares of the depth, so that halves hold them wherever the surface is. Of one seen almost from its edge the

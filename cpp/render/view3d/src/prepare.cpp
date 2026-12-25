@@ -721,7 +721,7 @@ abi::Look look_of(const scene::Draw3& d) {
   std::copy_n(mat.emission.data(), 3, l.emission);
   l.emission[3] = mat.roughness;
   l.params[0] = mat.metalness;
-  l.meta[0] = flags_of(d);
+  l.meta[0] = flags_of(d) | (d.shader ? kWearsShader : 0u);
   return l;
 }
 

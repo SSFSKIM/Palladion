@@ -480,6 +480,7 @@ class Node:
     waits = False
     # Of a picture of another object laid beside it (`mobject/effects.py`): "shadow", "glow" or "blur".
     casts: str | None = None
+    settled = False  # whether a layout itself says where it goes when all of the layout is moved (`LabelColumn`)
 
     def __init__(self, *children: Node, key: str | None = None, type_name: str | None = None,
                  label: str = "", embedding: str = "inherit", domain: str = "inherit"):
@@ -2073,11 +2074,15 @@ class Surface(Node):
     a `color_by` of "vertex" colours it by.
 
     `trim_start` and `trim_end`: of a function's surface with `lines`, which share of the u range that the lines are counted
-    over its own `u_range` is. Create sets them as it uncovers the surface, so that the lines stay where they are."""
+    over its own `u_range` is. Create sets them as it uncovers the surface, so that the lines stay where they are.
+
+    `shader`: a `Shader` of a surface's material (`core/shaders.py`), which many surfaces may share. It gives the surface
+    all of its look; `base_color` is then the one colour that the light sent back onto its neighbours has."""
 
     KIND = fb.NodeKind.Surface
-    NAMES = ("maps",)
+    NAMES = ("maps", "shader")
     maps: tuple[SurfaceMap, ...] = ()
+    shader: Node | None = None
     cut = 0.0
     whole = None  # a function's components from before it was drawn on bit by bit: what the default lamps are fitted to
     uvs = uvs2 = tangents = values = colors = None  # of a mesh, flat arrays

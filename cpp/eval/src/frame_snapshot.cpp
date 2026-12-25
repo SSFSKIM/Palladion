@@ -1686,7 +1686,7 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
                     "a FrameSnapshot holds no copies; the frame program (cpp/scene) describes this package's frames");
     return std::nullopt;
   }
-  if (impl_->effects) {
+  if (impl_->effects || impl_->materials) {
     diagnostics.add(ir::code("SHADER_INVALID"),
                     "a FrameSnapshot holds no shader; the frame program (cpp/scene) describes this package's frames");
     return std::nullopt;

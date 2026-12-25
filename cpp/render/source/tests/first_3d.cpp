@@ -133,13 +133,14 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
   parts.under = !arm.ends_with("views2-");
   parts.two_views = !parts.under || arm.ends_with("2");
   parts.lit = arm.ends_with("lit") || arm.ends_with("given2");
+  if (arm.ends_with("tiles")) parts.tile_layers = true;
   if (arm == "regions") parts.reads = regions::ViewReads::ActiveTiles;
   // Every view stored and read back, whatever a frame of one step could do without it.
   if (arm.ends_with("stored"))
     parts.outputs = [](graph::Registry& r) { loop::register_output_kinds(r), loop::register_fused_outputs(r); };
   if (const char* overlay = std::getenv("PLD_OVERLAY")) parts.overlay = overlay;  // as in tests/warm.cpp
   // No persistent cache. The witness binary embeds its shader pack and colour code.
-  loop::EngineJob job = source::make_job(d, build, "preview", [&](schema::PresetT& preset) {
+  const auto change = [&](schema::PresetT& preset) {
     auto& settings = *preset.settings;
     settings.output_width = format.width;
     settings.output_height = format.height;
@@ -147,7 +148,13 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
     require(settings.samples_3d == 4 && settings.view_transform.empty() && settings.output_transform == "sRGB",
             "expected 4x AgX to sRGB");
     if (mode == "passes") source::rate::time_nodes(preset);
-  }, parts);
+  };
+  loop::EngineJob job = source::make_job(d, build, "preview", change, parts);
+  if (const auto shaders = source::brought_by(scene).shaders) {
+    job.registry = source::add_shaders(*job.registry, shaders);
+    job.preset = source::make_preset("preview", *job.registry, d, change);
+    job.pipelines = source::warm_pipelines(*job.registry, *job.preset, d, job.pipelines.get());
+  }
   std::string why;
   job.spec.id = 1;
   job.spec.streams.push_back({count, 0});
@@ -233,6 +240,7 @@ int main(int argc, char** argv) try {
   // stay on the device, as an encoder there takes them, with no encoder running.
   // views2, surface-views2: a moving shutter from two views and a lookup in place of one view for every step. With a -:
   // what both views hide is not looked for.
+  // tiles, surface-tiles: on Apple, a view's layers kept in tile memory.
   // given2, surface-given2: the same from views that nodes of their own draw and light, as a frame with shadows has them.
   // lit, surface-lit: each view shaded from its surfaces, with no shadow.
   const std::string_view arm = argc >= 10 ? argv[9] : "";

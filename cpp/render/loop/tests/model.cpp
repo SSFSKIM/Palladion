@@ -1698,6 +1698,11 @@ void World::execPool(Core& core, const Effect& e) {
         accepted.emplace_back(key, gen);
         return step;
       };
+      const auto keeps = [&](Key key) {
+        if (!std::ranges::count(pp.kept, key)) return false;
+        const auto c = core.claims().find(key);
+        return c == core.claims().end() || c->second.state == ClaimState::Failed || c->second.state == ClaimState::Abandoned;
+      };
       if (e.kind == Effect::Kind::Instantiate) {
         inst.cold = e.flag;
         roundsOf[e.att] = 0;
@@ -1730,6 +1735,10 @@ void World::execPool(Core& core, const Effect& e) {
             if (const auto children = cfg.productInputs.find(key); children != cfg.productInputs.end())
               walk.insert(keep ? walk.begin() + i + 1 : walk.end(), children->second.begin(), children->second.end());
           };
+          if (keeps(key)) {
+            inputs(true);
+            continue;
+          }
           const auto step = ask(key);
           const auto gen = step.gen;
           if (!step.pin) {
@@ -1770,11 +1779,26 @@ void World::execPool(Core& core, const Effect& e) {
         const Inst& prev = insts[e.att];
         const std::uint32_t round = roundsOf[e.att];
         untaught.erase(positionOf(core, e.att));
-        for (std::uint32_t u = 0; u < prev.plans.size(); ++u) {
+        const auto cutOff = [&](std::uint32_t u) {
           const Rec* rec = nullptr;
           for (const Rec& r : recs)
             if (r.att == e.att && r.unit == u && r.round == round) rec = &r;
-          const bool cutoff = rec && (rec->overflow || rec->failed);
+          return std::pair{rec, rec && (rec->overflow || rec->failed)};
+        };
+        // The frame made again asks for what its earlier round kept to itself, where somebody has claimed it since.
+        std::vector<std::pair<Generation, bool>> since;
+        if (!prev.units.back().producer && cutOff(std::uint32_t(prev.plans.size()) - 1).second)
+          for (const Key key : pp.kept) {
+            if (keeps(key) || std::ranges::count(prev.reads, key, &Generation::first)) continue;
+            const std::uint64_t taken = counters(core).takeovers;
+            const auto step = ask(key);
+            if (!step.pin) continue;
+            witness_.takenByRetry += counters(core).takeovers - taken;
+            if (step.answer == Resolved::Publish) inst.add(cfg.products.at(key), {true, {{key, step.gen}}});
+            since.push_back({{key, step.gen}, step.answer == Resolved::Read});
+          }
+        for (std::uint32_t u = 0; u < prev.plans.size(); ++u) {
+          const auto [rec, cutoff] = cutOff(u);
           if (!cutoff) {
             // graph::retry asks the resolver again for the inputs it shares: a clean producer of this attempt is read;
             // one quarantined with its submission is claimed again and produced again, on its frame.
@@ -1819,6 +1843,10 @@ void World::execPool(Core& core, const Effect& e) {
             }
           }
           inst.reads.emplace_back(key, gen);
+          inst.external.push_back(external);
+        }
+        for (const auto& [generation, external] : since) {
+          inst.reads.push_back(generation);
           inst.external.push_back(external);
         }
         if (!inst.units.empty() && !inst.units.back().producer && !inst.units.back().writes.empty()) {

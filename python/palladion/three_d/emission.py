@@ -122,15 +122,30 @@ def _dark(what: str, strength):
             "is nothing to be stronger", "Say the colour of its light too: emission=P.YELLOW, or an image.")
 
 
+def _drawn_by_a_shader(node, what: str, said) -> None:
+    from .materials import refuse_beside
+
+    refuse_beside(what, next(iter(said)), node.shader)
+
+
 def _both(what: str):
     _refuse(f"{what}(unlit=True, emission=...): what is unlit is seen in its color=, as it is written, and takes no light and gives "
             "none", f"Leave one of the two out; emission=None takes away the light it has. {_ONLY_LIGHT}")
+
+
+def clear(node) -> None:
+    """Leaves `node` with no light of its own, for one that a shader draws."""
+    if shines(light(node)[0]):
+        put(node, _DARK, 1.0)
+    node.domain = Tracker.DOMAINS["inherit"]
 
 
 def give(node, what: str, closes=(False, False), **said) -> None:
     """Gives `node` what is `said` of `WORDS`; the rest stays as it is."""
     from .images import lay, tidy
 
+    if node.shader is not None:
+        _drawn_by_a_shader(node, what, said)
     color, strength = light(node)
     image = kept = _image(node)
     unlit = bool(said.get("unlit", node.domain == _SHOWN))
@@ -218,6 +233,8 @@ def record(view, said: dict) -> None:
     for v in own:
         real, ends = v._real, v.__dict__.setdefault("_cast_ends", {})
         what = type(real).__name__
+        if real.node.shader is not None:
+            _drawn_by_a_shader(real.node, what, said)
         if real.node.domain == _SHOWN and said.get("emission") is not None:
             _both(what)
         if "emission" in said and said["emission"] is not None and (

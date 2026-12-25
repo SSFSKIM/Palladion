@@ -27,8 +27,7 @@ from palladion.theme import constants as C
 from palladion.theme.colors import BLUE, WHITE
 
 from . import shapes
-from .coloring import SurfaceHandle, surface_color
-from .images import finish
+from .coloring import SurfaceHandle, surface_look
 from .shapes import Shape
 
 _LIVE_SIDES = 128  # of a round thing whose size is not known when it is made
@@ -96,7 +95,8 @@ class _Closed(SurfaceHandle):
 
 class Solid(_Closed):
     """A mesh drawn moved, turned and stretched: what the solids below are. `color`, `roughness` and `metalness` are each one
-    for all of it or an `ImagePaint`; `normal` and `occlusion` are images (`three_d/images.py`).
+    for all of it or an `ImagePaint`; `normal` and `occlusion` are images (`three_d/images.py`). `material` is a
+    `ShaderMaterial` in place of them all.
 
     `emission=P.YELLOW`, or an `ImagePaint`, is light of its own, added to what the lamps make of it, and `emission_strength=`
     how much: at 1 it is as bright as a thing of that colour in full light, at 4 a lamp in a lit room; what is above 1 blooms,
@@ -111,12 +111,12 @@ class Solid(_Closed):
 
     def __init__(self, shape, *, place=(0., 0., 0.), turn=(0., 0., 0., 1.), size=(1., 1., 1.), color=None, default=BLUE,
                  opacity=None, metalness=0.0, roughness=0.5, normal=None, occlusion=None, emission=None, emission_strength=1,
-                 unlit: bool = False, casts_shadows: bool = True, key: str | None = None):
+                 unlit: bool = False, material=None, casts_shadows: bool = True, key: str | None = None):
         what = type(self).__name__
         node = Surface(mesh=shape.mesh, uvs=shape.uvs, casts_shadows=casts_shadows, key=key, type_name=what.lstrip("_"))
-        surface_color(node, what, color=color, default=default, color_by=None, palette=None, color_range=None, closes=shape.closes)
-        finish(node, what, metalness=metalness, roughness=roughness, normal=normal, occlusion=occlusion, emission=emission,
-               emission_strength=emission_strength, unlit=unlit, closes=shape.closes)
+        surface_look(node, what, material=material, color=color, default=default, metalness=metalness, roughness=roughness,
+                     normal=normal, occlusion=occlusion, emission=emission, emission_strength=emission_strength, unlit=unlit,
+                     closes=shape.closes)
         if opacity is not None:
             node.opacity = opacity
             _see_through(node, opacity)
@@ -457,8 +457,7 @@ class _Sweep(_Closed):
         node = Surface(lambda u, v: (mul(at(arc.x, v), X.cos(u * angle)), mul(at(arc.x, v), X.sin(u * angle)), at(arc.y, v)),
                        u_range=(0, 1), v_range=(-1, 1), samples=(n + 1, arc.sides + 1), casts_shadows=casts_shadows,
                        key=key, type_name="Sweep")
-        surface_color(node, "SolidOfRevolution", color=color, default=BLUE, color_by=None, palette=None, color_range=None)
-        finish(node, "SolidOfRevolution", **surface)
+        surface_look(node, "SolidOfRevolution", color=color, default=BLUE, **surface)
         if opacity is not None:
             node.opacity = opacity
             _see_through(node, opacity)
@@ -477,7 +476,7 @@ class SolidOfRevolution(Solids):
 
     def __init__(self, profile, axis=C.OUT, angle=C.TAU, *, about_point=C.ORIGIN, color=None, opacity=None, resolution=None,
                  metalness: float = 0.0, roughness: float = 0.5, emission=None, emission_strength=1, unlit: bool = False,
-                 casts_shadows: bool = True, key: str | None = None):
+                 material=None, casts_shadows: bool = True, key: str | None = None):
         what = type(self).__name__
         turn = fold(angle)
         if not is_expr(turn) and not 0 < turn <= C.TAU * (1 + 1e-9):
@@ -508,7 +507,7 @@ class SolidOfRevolution(Solids):
         pieces = _pieces(lines, what, "profile")
         far = max(float(line.points[:, 0].max()) for line, _ in lines)
         n = _even(_sides(resolution, far, what))
-        look = dict(color=ink if color is None else color, opacity=opacity, metalness=metalness, roughness=roughness,
+        look = dict(color=ink if color is None else color, material=material, opacity=opacity, metalness=metalness, roughness=roughness,
                     emission=emission, emission_strength=emission_strength, unlit=unlit, casts_shadows=casts_shadows)
         try:
             parts = self._swept(pieces, turn, n, look) if is_expr(turn) else [

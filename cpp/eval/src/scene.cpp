@@ -21,6 +21,7 @@
 #include "palladion/eval/resources.h"
 #include "palladion/eval/properties.h"
 #include "palladion/eval/reads.h"
+#include "palladion/eval/shaders.h"
 #include "palladion/eval/tracks.h"
 #include "palladion/eval/validate.h"
 #include "equal_steps.h"
@@ -500,7 +501,7 @@ bool Preparer::run() {
       !check_sampled_expressions(pkg, resources.count, resources.bytes, d_))
     return false;
   e_.graph = std::move(checked.graph);
-  bind_tables(e_.graph, resources);
+  bind_tables(e_.graph, pkg, resources);
   if (const std::string error = sampled_error(e_.graph); !error.empty()) return invalid(error);
   e_.facts = std::move(checked.facts);
   if (checked.through.size() == facts_.size()) through_ = std::move(checked.through);  // else every value is taken as timed
@@ -895,6 +896,7 @@ bool Preparer::node(std::uint32_t i) {
     case S::NodeKind::Table:
     case S::NodeKind::Edge:
     case S::NodeKind::EdgePlace:
+    case S::NodeKind::SampledField:
       return true;
     case S::NodeKind::Copies: {
       const S::Copies& c = *n.kind_as_Copies();
@@ -955,6 +957,16 @@ bool Preparer::paints(std::uint32_t i) {
                         (e_.nodes[i].parent >= 0 && e_.nodes[std::size_t(e_.nodes[i].parent)].sourced);
   const S::Path2D* path = comp_->nodes()->Get(i)->kind_as_Path2D();
   const S::Surface* surface = comp_->nodes()->Get(i)->kind_as_Surface();
+  if (const std::uint32_t shader = material_of(*comp_->nodes()->Get(i)); shader != 0xFFFFFFFFu) {
+    NodePrep& p = e_.nodes[i];
+    e_.materials = true;
+    p.shader = std::int32_t(shader);
+    for (const std::uint32_t s : shaders_of(*comp_, shader))
+      for (const std::uint32_t c : e_.nodes[s].children)
+        if (e_.nodes[c].kind == S::NodeKind::ShaderValue) p.shader_values.push_back(c);
+    for (const std::uint32_t f : fields_of(*comp_, shader)) p.shader_values.push_back(f);
+    std::sort(p.shader_values.begin(), p.shader_values.end());
+  }
   if (!path && !(surface && surface->maps())) return true;
   bool ok = true;
   const auto grained = [&](const S::PaintUse* use, EvaluatedPaint::Grain& to) {
@@ -1347,16 +1359,28 @@ bool Preparer::geometry(std::uint32_t i) {
       p.double_sided = s.double_sided();
       p.casts_shadows = s.casts_shadows();
       if (s.color_by() && !color_by(i, *s.color_by())) return false;
-      if (const S::SurfaceLines* l = s.lines())
+      if (const S::SurfaceLines* l = s.lines(); l && s.shader() == 0xFFFFFFFFu)  // a shader gives all of a look
         p.lines = NodePrep::LinesPrep{l->u(), l->v(), {float(l->color()->x()), float(l->color()->y()), float(l->color()->z()), float(l->opacity())}, float(l->width())};
-      if (const S::ParametricSurface* ps = s.source_as_ParametricSurface()) return surface(i, *ps);
+      const std::int64_t row = s.shader() != 0xFFFFFFFFu ? baked_shader(*e_.pkg, s.shader()) : -1;
+      const std::uint32_t reads = row < 0 ? 0 : e_.pkg->baked()->shaders()->Get(std::uint32_t(row))->reads();
+      if (s.shader() != 0xFFFFFFFFu && p.domain == S::RadiometricDomain::DisplayReferred)
+        return invalid(name + ": it is drawn without light (display-referred), and a shader's material says how light falls on it", std::int32_t(i));
+      const auto lacks = [&](const std::string& what) {
+        d_.add(ir::code("SHADER_INVALID"), name + ": its material reads " + what);
+        return false;
+      };
+      if (reads & (kReadsColor | kReadsValue)) return lacks("a colour or a value of each vertex, which no surface brings to it yet");
+      if (const S::ParametricSurface* ps = s.source_as_ParametricSurface()) {
+        if (reads & kReadsUv2) return lacks("a second set of coordinates (kReadsUv2), and a surface given as a formula has one");
+        return surface(i, *ps);
+      }
       if (const S::MeshResource* mr = s.source_as_MeshResource()) {
         ir::Hash hash;
         const auto* mesh = resource<S::MeshData>(mr->data(), "mesh", i, &hash);
         if (!mesh) return false;
         if (auto why = mesh_data_problem(e_.container->resource(mr->data()->index())); !why.empty())
           return invalid(name + ": its mesh resource " + why, std::int32_t(i));
-        p.vertex_colors = mesh->colors() && mesh->colors()->size();
+        p.vertex_colors = s.shader() == 0xFFFFFFFFu && mesh->colors() && mesh->colors()->size();
         if (p.color_by && p.color_by->value == S::SurfaceValue::Vertex && (!mesh->values() || !mesh->values()->size())) {
           d_.add(ir::code("SURFACE_COLOR_INVALID"), name + "'s colour by value reads Vertex, and its mesh has no numbers");
           return false;
@@ -1371,6 +1395,9 @@ bool Preparer::geometry(std::uint32_t i) {
             return false;
           }
         }
+        const auto given = [](const auto* of) { return of && of->size(); };
+        if ((reads & kReadsUv) && !given(mesh->uvs())) return lacks("(u, v), and its mesh has none");
+        if ((reads & kReadsUv2) && !given(mesh->uvs2())) return lacks("a second set of (u, v), and its mesh has none");
         const std::size_t vertices = (mesh->positions() ? mesh->positions()->size() : 0) / 3;
         for (std::size_t k = 0; k < vertices; ++k)
           extend(p.local_bounds, mesh->positions()->Get(std::uint32_t(3 * k)),
@@ -1683,7 +1710,11 @@ bool Preparer::surface(std::uint32_t i, const S::ParametricSurface& s) {
 
   std::vector<std::uint32_t> renumbered, values;
   KernelInfo& k = p.kernel;
-  std::vector<std::uint8_t> bytes = serialize(extract(e_.graph, facts_, all, e_.container->resources, renumbered, k.leaves, values));
+  const Graph kernel = extract(e_.graph, facts_, all, e_.container->resources, renumbered, k.leaves, values);
+  if (std::ranges::any_of(kernel.nodes, [](const ExprNode& e) { return e.op == ExprOp::Field; }))
+    return unsupported(name + ": its formula reads a field at a place that differs over the surface, which is not drawn yet; "
+                              "read it at one place, or give the heights as a mesh", std::int32_t(i));
+  std::vector<std::uint8_t> bytes = serialize(kernel);
   if (!values.empty()) {
     k.values = compile(values, 0, [&] { return name + "'s surface, the tables it reads"; }, std::int32_t(i));
     if (!k.values) return false;
@@ -2929,6 +2960,7 @@ std::shared_ptr<const NodePaints> node_paints(const SceneEvaluator::Impl& e, std
     if (!finite) out->fill = EvaluatedPaint{};
   }
   for (const NodePrep::MapPrep& m : e.nodes[i].maps) out->maps.push_back(of(*m.paint));
+  for (const std::uint32_t v : e.nodes[i].shader_values) out->shader.push_back(scene.node(v)[given_by(e.nodes[v].kind)]);
   return out;
 }
 

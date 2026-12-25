@@ -527,7 +527,10 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       case schema::NodeKind::FormPaint:
       case schema::NodeKind::FormLight:
       case schema::NodeKind::RestMesh:
+      case schema::NodeKind::Edge:
+      case schema::NodeKind::EdgePlace:
       case schema::NodeKind::Table:
+      case schema::NodeKind::SampledField:
       case schema::NodeKind::Shader:
       case schema::NodeKind::ShaderValue: break;  // definitions, which draw nothing by themselves
       case schema::NodeKind::Path2D:
@@ -578,6 +581,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         bool drawn = true;
         const auto not_drawn = [&](const char* kind) { refuse(kind), drawn = false; };
         if (grouped[i]) not_drawn("surface in a group that shows as one picture");
+        if (surface.shader() != UINT32_MAX) not_drawn("surface whose material is a package's shader");
         if (surface.lines() && (surface.lines()->u() || surface.lines()->v())) not_drawn("surface-lines");
         const bool formula = e.geometry.kind == eval::NodeGeometry::Kind::Kernel;
         if (!formula && e.geometry.kind != eval::NodeGeometry::Kind::Mesh) not_drawn("surface of a kind this renderer does not know");
@@ -617,6 +621,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         world.bodies.push_back(std::move(body));
         break;
       }
+      case schema::NodeKind::Copies: refuse("copies of what stands below it, for the rows of a table"); break;
       default: refuse("node of a kind this renderer does not know");
     }
   }

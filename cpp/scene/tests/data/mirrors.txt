@@ -36,7 +36,8 @@
 # (writer.cpp content_walk, world_layers, apart_draws). What a Seen or a PlaceIn read waits for: varies.cpp has both.
 # C2 read (schema 56): the box a re-based fill is cut and culled by reaches as far as its soft edge does (RebaseInput::soft,
 # which writer.cpp and view_forms.cpp give); a snapshot refuses an Edge and a gradient's grain by name.
-frame_snapshot.cpp	9a1d11fbeac31d813b0d51b7170f851a
+# N6 read (schema 58): a snapshot of a scene whose surface wears a shader is refused, as one with an effect is.
+frame_snapshot.cpp	9cd814e4f70e60ed87e1b398800d8353
 static_path.cpp	8fb08cecbdc7de399834687a7e86beef
 read_dependencies	91141994ac665c0e703df85f0e8bd462
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
@@ -52,9 +53,13 @@ facts_through_reads	96f52c4618a2869465d7f670be122c69
 # varies.cpp and still.cpp as a SoftPicture's.
 # C2 read (schema 50): a paint at rest waits for its net's corners, by the same way, and one of a switch whose alternates
 # paint unlike each other follows its geometry step, which follows its Choice (NodePrep::repaints).
+# N6 (schema 57): a surface's gradient step also waits for the values of its material's shader (gradient_follows names
+# them); nothing it reads moves a surface or thins it, so what changes_of asks of a step's paint stands.
 # C2 read (schema 56): a path's edge waits for its Edge's numbers, its places and its stops (gradient_follows, still.cpp and
 # presence take the same through EdgePrep::each_value).
-read_graph	45c2987510eac4fbf0cc4892091623da
+# N6 (schema 58): and for the moment along the samples of the fields that shader reads (SampledField's SampleTime), by the
+# same list (NodePrep::shader_values, given_by).
+read_graph	22f980ce934b43d15584ecde121c01dc
 point_frames	9627fd6f8811129b3784611e7effeac3
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b

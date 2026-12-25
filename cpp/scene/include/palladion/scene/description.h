@@ -420,6 +420,8 @@ struct Copied {
 };
 
 /// A Tier-1 draw (Tier1Draw): a mesh by its hash, or a kernel surface.
+struct ShaderCall;
+
 struct Draw3 {
   enum class Kind : std::uint8_t { Mesh = 0, Kernel = 1 };
   Kind kind = Kind::Mesh;
@@ -430,6 +432,9 @@ struct Draw3 {
   std::optional<ValueColor> color_by;
   std::vector<SurfaceMap> maps;  // by kind; no FrameSnapshot holds one
   float cut = 0;                 // of a Cut's
+  /// The shader that gives its material at every point (ShaderPoint::SurfaceMaterial): then `material` is its base colour
+  /// alone. No FrameSnapshot holds one.
+  std::shared_ptr<const ShaderCall> shader;
   std::shared_ptr<const Copied> copied;  // null: drawn once. No FrameSnapshot holds one
   std::optional<SurfaceLines> lines;  // Kind::Kernel alone; no FrameSnapshot holds them
   bool vertex_colors = false;    // its mesh has a colour at each vertex, which multiplies base_color; no FrameSnapshot holds one
@@ -474,6 +479,7 @@ struct Run3 {
   bool formula = false;      // is a kernel surface,
   bool coloured = false;     // has a colour by value,
   bool images = false;       // or images on it, lines, or a colour by numbers or colours of its own,
+  bool shaded = false;       // or a shader's material
   bool copied = false;       // is drawn for the rows of a table
   double reach = 0;          // the largest coordinate of a place in it; infinity where one or a matrix is not finite
   /// Of a run that frames share, a number no other run of this process has; 0 of a frame's own. What a
@@ -679,6 +685,26 @@ struct Around {
   Hash hash;
 };
 
+/// One sample of a column of a SampledField (package.fbs), as a shader reads it: a texture of its grid (eval::GridTexture).
+struct FieldSample {
+  Hash hash;                  // of its values, their width and its grid's shape; what a frame's hash holds of it
+  Hash resource;              // where the values lie, in no hash: a ColumnData of the package
+  std::uint64_t first = 0;    // and there, its first number
+  std::uint8_t bits = 32;     // to a number there: 16, 32 or 64
+  std::uint8_t width = 1;     // numbers to a place, 1 to 4
+  std::array<std::uint32_t, 3> count{1, 1, 1};  // places along each axis
+  std::uint32_t across = 1;   // GridTexture's
+};
+/// The textures that a field of a shader which is a Field1, Field2 or Field3 has, in their order: the sample at or before
+/// the frame's moment, the one after it, then of the flow or the rate at each. One that nothing reads is the first again.
+inline constexpr std::uint32_t kFieldTextures = 4;
+/// How a field is read (its word after its axes, shader.slang Grid): what lies between the two samples, in the two lowest
+/// bits, then what its numbers are, then for each axis two bits of what lies past its ends (Spread).
+enum FieldForm : std::uint32_t { kFieldStill = 0, kFieldMixed = 1, kFieldCubic = 2, kFieldFollowed = 3, kFieldNearest = 4, kFieldLight = 8, kFieldEncoded = 16, kFieldPast = 5 /* the shift */ };
+/// The words of one with `axes` axes: each axis' count, each one's first place, each one's step, then the form, the share of
+/// the way from the first sample to the second, the seconds between them, and FieldSample::across.
+constexpr std::uint32_t field_words(std::uint32_t axes) { return 3 * axes + 4; }
+
 /// A shader of the package as a frame calls it (package.fbs Shader): its code by name, and what its Params holds.
 struct ShaderCall {
   schema::ShaderPoint point = schema::ShaderPoint::FrameEffect;
@@ -687,13 +713,15 @@ struct ShaderCall {
   /// Its random numbers' only source, whatever its values are (hashes.h shader_seed).
   std::uint32_t seed = 0;
   /// The fields that hold numbers, in the order of Params, one 32-bit word a number (eval::field_bits), held to the range
-  /// the field states. A colour as the scene gives it, sRGB-encoded.
+  /// the field states. A colour as the scene gives it, sRGB-encoded. After all of them the words of the fields that are
+  /// numbers on a grid (field_words), in that order too.
   std::vector<std::uint32_t> values;
   /// The textures and the samplers, likewise. A texture is an image of the package by its resource's hash, or what another
   /// shader makes.
   struct Texture {
-    Hash image;  // zero where `made` is there
+    Hash image;  // zero where one of the others is there
     std::shared_ptr<const ShaderCall> made;
+    std::shared_ptr<const FieldSample> sample;  // kFieldTextures of them for a field that is numbers on a grid
   };
   struct Sampler {
     bool smooth = true;
@@ -708,9 +736,12 @@ struct ShaderCall {
   schema::ReachUnit reach_unit = schema::ReachUnit::Frame;
   float reach = 0;
   std::uint32_t shader = 0;  // its place in Baked.shaders, for whoever draws it; in no hash
+  bool finite = true;        // whether the scene gave it finite numbers alone; else no frame has it. In no hash
   Hash hash;
 };
 
+/// The calls that give a frame's surfaces their material (Draw3::shader), each once, in the order of the first draw that wears it.
+std::vector<std::shared_ptr<const ShaderCall>> material_calls(const Scene3&);
 /// A picture that stands in the world, seen by the scene's camera (package.fbs WorldLayer; eval/world_layers.h).
 ///
 /// `content` is what lies below the layer's node, in the node's own space: draws that are each Direct, in paint order,

@@ -35,7 +35,7 @@ device, compares IDs and counts, and releases idle chunks between treatments.
 320 also compares linear and packed color across arms. The earlier 4K job
 at 6f5b97685 stopped at the frame pool limit and is **not** a complete run.
 
-Recompute with `bench.py transfer` (see [README](README.md)); source
+Recompute with `bench.py transfer` (see [how a trial is run](trials.md)); source
 `mac/<job>/log.txt` within each gate run, SHA-256 before rejoining interleaved
 delivery diagnostics:
 

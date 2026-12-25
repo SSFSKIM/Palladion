@@ -89,6 +89,9 @@ bool check_copies(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostic
       if (k != S::NodeKind::Group && k != S::NodeKind::Surface && k != S::NodeKind::Tracker && !is_definition(k))
         refuse(ir::code("NOT_DRAWN_YET"), i, "is a " + std::string(S::EnumNameNodeKind(k)) + " below " + named(*comp, std::uint32_t(over[i])) +
                                                  ", and only 3D surfaces and groups of them can be copied yet");
+      if (const S::Surface* f = n.kind_as_Surface(); f && f->shader() != kNone)
+        refuse(ir::code("NOT_DRAWN_YET"), i, "wears a package's shader below " + named(*comp, std::uint32_t(over[i])) +
+                                                 ", and only surfaces of the engine's own material can be copied yet");
       if (const S::Surface* f = n.kind_as_Surface(); f && f->source_as_ParametricSurface())
         refuse(ir::code("NOT_DRAWN_YET"), i, "is a surface given by a formula below " + named(*comp, std::uint32_t(over[i])) +
                                                  ", and only meshes can be copied yet: solids, models, curves through points");
@@ -195,7 +198,7 @@ bool check_copies(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostic
       const std::vector<std::uint32_t> from = std::move(roots.back());
       roots.pop_back();
       each_reached(graph, from, [&](const ExprNode& n) {
-        sampled = sampled || n.op == ExprOp::Sampled;
+        sampled = sampled || n.op == ExprOp::Sampled || n.op == ExprOp::Field;
         if (n.op != ExprOp::Column) return;
         const S::ColumnRead& r = *comp->column_reads()->Get(n.index);
         if (r.component() != kRowItself && r.component() != kRowNumber) columns.push_back({r.table(), r.column()});

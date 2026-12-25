@@ -617,3 +617,21 @@ def test_random_scripts_with_values_go_as_roughness_goes(seed, film):
     for m in things:
         got, want = ([ev.prop(m.node.key, prop, f)[0] for f in range(len(ev.frames))] for prop in ("emission", "roughness"))
         np.testing.assert_allclose(got, want, atol=1e-6, err_msg=m.node.key)
+
+
+def test_a_shader_gives_all_of_a_surfaces_look_its_light_too():
+    from palladion.shader.tests.test_materials import marble
+
+    for said in ({"emission": P.RED}, {"unlit": True}):
+        with pytest.raises(DiagnosticError, match=f"{next(iter(said))}= beside the material"):
+            P.Sphere(material=marble(), **said)
+        with pytest.raises(DiagnosticError, match=f"{next(iter(said))}= beside the material"):
+            P.Torus(material=marble()).set(**said)
+    ball = P.Sphere(emission=P.RED, emission_strength=3)
+    ball.material = marble()
+    assert light(ball) == (0, 0, 0)
+    with pytest.raises(DiagnosticError, match="emission= beside the material"):
+        ball.animate.set(emission=P.BLUE)
+    shown = P.Box(unlit=True)
+    shown.material = marble()
+    assert not shown.unlit

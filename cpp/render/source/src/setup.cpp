@@ -24,6 +24,7 @@
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/rows/rows.h"
 #include "palladion/render/shadows/shadows.h"
+#include "palladion/render/materials/materials.h"
 #include "palladion/render/sky/sky.h"
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/lit.h"
@@ -76,7 +77,8 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
   graph::register_graph_tuning(r);
   view3d::register_view3d(r, parts.reads == regions::ViewReads::ActiveTiles ? view3d::ViewStorage::Recyclable
                                                                             : view3d::ViewStorage::Stored,
-                          view3d::CountLinks::Granted, view3d::TileResolve::PerFrame, parts.cards);
+                          view3d::CountLinks::Granted, view3d::TileResolve::PerFrame, parts.cards,
+                          parts.tile_layers ? view3d::Layers::TileMemory : view3d::Layers::Lists);
   if (parts.lit && cls == gpu::DeviceClass::VulkanCore) {
     view3d::register_surfaces_kind(r), view3d::register_surfaces(r);
     view3d::register_lit_kind(r), view3d::register_lit(r);
@@ -114,7 +116,8 @@ std::shared_ptr<const graph::RegistrySnapshot> add_kernels(const graph::Registry
 std::shared_ptr<const graph::RegistrySnapshot> add_shaders(const graph::RegistrySnapshot& base,
                                                            std::shared_ptr<const package::Package> shaders) {
   graph::Registry r(base);
-  package::add_shaders(r, std::move(shaders));
+  package::add_shaders(r, shaders);
+  materials::add_materials(r, std::move(shaders));
   return r.freeze();
 }
 
