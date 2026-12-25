@@ -13,6 +13,12 @@ using P = S::PropertyId;
 
 double held(double v) { return v > 0 ? std::min(v, 1.0) : 0; }
 
+/// The middle of an open shutter.
+std::int64_t middle(const SceneEvaluator::Impl& e, std::int64_t frame, const Shutter& shutter) {
+  const std::int64_t opens = e.grid.frame_start(frame), length = e.grid.frame_start(frame + 1) - opens;
+  return opens + std::int64_t(__int128(shutter.angle) * length / 720);
+}
+
 }  // namespace
 
 FrameLayers::FrameLayers(const SceneEvaluator::Impl& e, std::int64_t frame, const Shutter& shutter, bool whole)
@@ -38,8 +44,7 @@ FrameLayers::FrameLayers(const SceneEvaluator::Impl& e, std::int64_t frame, cons
     world_ = world_ || (way == Way::World && n.visible);
   }
   if (world_ && shutter.steps > 1) {
-    const std::int64_t length = e.grid.frame_start(frame + 1) - opens_;
-    middle_ = opens_ + std::int64_t(__int128(shutter.angle) * length / 720);
+    middle_ = middle(e, frame, shutter);
     closes_ = last_instant(e, frame, shutter);
   }
   if (world_) times_ = {middle_};
@@ -178,6 +183,13 @@ std::vector<FrameLayers::Picture> FrameLayers::pictures() {
   std::vector<Picture> ordered;
   for (std::uint32_t k : back_to_front(places)) ordered.push_back(std::move(out[k]));
   return ordered;
+}
+
+std::vector<std::int64_t> frame_instants(const SceneEvaluator::Impl& e, std::int64_t frame, const Shutter& shutter) {
+  std::vector<std::int64_t> out{e.grid.frame_start(frame)};
+  for (std::uint32_t s = 0; s < shutter.steps; ++s) out.push_back(step_time(e.grid, frame, shutter, s));
+  if (e.in_world && shutter.steps > 1) out.push_back(middle(e, frame, shutter)), out.push_back(last_instant(e, frame, shutter));
+  return out;
 }
 
 std::int64_t last_instant(const SceneEvaluator::Impl& e, std::int64_t frame, const Shutter& shutter) {

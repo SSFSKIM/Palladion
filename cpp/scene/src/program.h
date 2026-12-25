@@ -20,6 +20,7 @@
 #include "palladion/scene/description.h"
 #include "palladion/scene/frame_program.h"
 #include "formulas.h"
+#include "own_times.h"
 #include "scene_impl.h"
 #include "time_changes.h"
 
@@ -151,10 +152,18 @@ class Varies {
     std::vector<char> step;                 // per step of ever(), by its position there
     std::vector<signed char> read;          // per read: -1 not yet known, else 0 or 1
     std::vector<std::uint32_t> touched_reads;
+    /// Of a package with time of its own (own_times.h), per domain, [0] the span asked about: what of the domain's time
+    /// lies between its two instants, or over it. Empty in any other.
+    std::vector<Span> own;
+    struct Standing {  // where the domains stand at instants asked before
+      std::int64_t t = 0;
+      std::vector<Span> own;  // empty: none yet
+    } standing[2];
   };
   Scratch scratch() const;
 
-  /// The steps (positions in Impl::order, ascending) that can vary over `span`, whatever is present.
+  /// The steps (positions in Impl::order, ascending) that can vary over `span`, whatever is present: between any two
+  /// instants of it.
   void steps(Span span, Scratch& scratch, std::vector<std::uint32_t>& out) const;
   bool any(Span span, Scratch& scratch) const;
 
@@ -283,8 +292,15 @@ class Varies {
   /// The instants at which a track whose moving clips don't run can take another value.
   std::vector<std::int64_t> cuts_of(const Track& tr) const;
   bool clips_vary(const Track& tr, Span span) const;
+  /// The span of node `node`'s own time that the query asks about.
+  Span span_of(std::uint32_t node, Span span, const Scratch& scratch) const {
+    return scratch.own.empty() ? span : scratch.own[e_.domain_of[node]];
+  }
+  /// Begins a query over `span`, or (`ends`) between its two instants alone: Scratch::own.
+  void enter(Span span, bool ends, Scratch& scratch) const;
+  const std::vector<Span>& standing(std::int64_t t, Scratch& scratch) const;
   bool placement_varies(std::uint32_t node, Span span) const;  // a layout key pose or a travel
-  bool own_varies(std::uint32_t s, Span span) const;  // step s of Impl::order
+  bool own_varies(std::uint32_t s, Span span, const Scratch& scratch) const;  // step s of Impl::order
   /// D22: when step s's own time changes it, where that is not at every instant; and whether it does over a span.
   std::optional<std::span<const TimeChange>> own_times(std::uint32_t s) const;
   bool time_varies(std::uint32_t s, Span span) const;
@@ -356,9 +372,10 @@ class Varies {
   bool always_ = false;
   void join_changes();
   /// What makes step ever()[slot] vary by itself (join_changes' sources, step by step): its own
-  /// changes into `out`, and whether every span varies. `within`: of a frame's own instants alone, over which a step clip of
-  /// a discrete property holds (eval ClipEval::holds).
-  bool own_changes(std::uint32_t slot, std::vector<Change>& out, std::vector<std::uint32_t>& placed_seen, bool within = false) const;
+  /// changes into `out`, each in the time of the node it is of, and whether every span of the scene's time varies. `within`:
+  /// of a frame's own instants alone, over which a step clip of a discrete property holds (eval ClipEval::holds) where the
+  /// time is the scene's.
+  bool own_changes(std::uint32_t slot, ChangesByTime& out, std::vector<std::uint32_t>& placed_seen, bool within = false) const;
 
   // Presence (index_presence): per epoch its first frame (epoch 0's INT64_MIN), its stretches of slots
   // (ranges_[epoch_at_[e], epoch_at_[e + 1])), and whether a step it needs varies at every instant.
@@ -378,6 +395,12 @@ class Varies {
   std::vector<Range> opening_;
   std::vector<Change> opening_changes_;
   bool opening_always_ = false;
+  /// The same of the steps of each domain, in that domain's time; `reach`: the latest `last` up to and with this one.
+  struct Own : Tagged {
+    std::int64_t reach;
+  };
+  std::vector<std::vector<Own>> tagged_own_;
+  OwnTimes times_;
   std::vector<Frames> present_;  // per node (present())
   std::vector<Frames> placed_;   // per node (placed()); empty where no node may be ordered by another
   std::vector<Frames> opacity_;  // per node (opacity_needed())

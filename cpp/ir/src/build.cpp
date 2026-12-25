@@ -13,6 +13,7 @@
 #include "palladion/eval/morph_bake.h"
 #include "palladion/eval/reads.h"
 #include "palladion/eval/resources.h"
+#include "palladion/eval/scene.h"
 #include "palladion/eval/shaders.h"
 #include "palladion/eval/step_bake.h"
 #include "palladion/eval/time.h"
@@ -360,7 +361,15 @@ std::optional<BuiltPackage> PackageBuild::finish(Diagnostics& diagnostics) {
     }
     return std::nullopt;
   }
-  return closed_so_far(diagnostics);
+  auto built = closed_so_far(diagnostics);
+  // A time of its own (Node.shown_frame, own_time) is an expression of anything, and what it gives is known here.
+  const auto own = [](const auto& n) { return n->shown_frame || n->own_time; };
+  if (built && std::any_of(nodes.begin(), nodes.end(), own)) {
+    const auto container = parse_container(built->file, Verify::Structure, diagnostics);
+    const auto evaluator = container ? eval::SceneEvaluator::create(*container, diagnostics) : std::nullopt;
+    if (!evaluator || !evaluator->own_times_hold(diagnostics)) return std::nullopt;
+  }
+  return built;
 }
 
 namespace {
@@ -543,7 +552,7 @@ bool color_ranges(PackageBuild& build, Diagnostics& diagnostics) {
   return true;
 }
 
-/// Whether every Rectangle light keeps its sides at right angles and no more lamps shine at once than are drawn (lights.h), on
+/// Whether every Rectangle light keeps its sides at right angles, every sky's picture is only turned and no more lamps shine at once than are drawn (lights.h), on
 /// the package with every bake.
 bool lamps(PackageBuild& build, Diagnostics& diagnostics) {
   if (!eval::may_misplace_lamps(build.view())) return true;

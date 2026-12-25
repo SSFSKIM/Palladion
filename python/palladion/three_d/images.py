@@ -64,7 +64,7 @@ def lay(node, what: str, image: ImagePaint, kind: str, *, closes=(False, False),
     paint = next((c for c in node.children if isinstance(c, ImageNode) and c.pixels is pixels and c._from is image), None)
     if paint is None:
         paint = _node(image, what, pixels, closes)
-        paint._from = image
+        paint._from, paint.claims = image, image.claims
         node.add(paint)
     alpha = kind == "color" and image.alpha_cutoff is None and bool((pixels[..., 3] != 255).any())
     if image.alpha_cutoff is not None and kind != "color":

@@ -892,6 +892,7 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
     case S::NodeKind::RestMesh:
     case S::NodeKind::Edge:
     case S::NodeKind::EdgePlace:
+    case S::NodeKind::FrameFinish:
     case S::NodeKind::Table:
     case S::NodeKind::SampledField:
     case S::NodeKind::Footage:
@@ -983,6 +984,7 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
           const auto bytes = container->resource(src.verbs()->index());
           if (const auto* v = flatbuffers::GetRoot<S::PathVerbs>(bytes.data())->verbs())
             p.verbs = {v->data(), v->size()};
+          p.widest = widest(path_widths(bytes));
           p.geo = Geo::Expr;
           const auto* o = src.points() ? src.points()->outputs() : nullptr;
           if (!o || !o->size()) return;
@@ -1011,6 +1013,7 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
           if (auto why = linear_path_refusal(src, std::uint32_t(container->resources.size()), bytes); !why.empty())
             return refused(ir::code("PACKAGE_INVALID"), why);
           LinearPathPrep sum = prepare_linear_path(src, bytes);
+          p.widest = widest(sum.widths);
           if (const auto* v = flatbuffers::GetRoot<S::PathVerbs>(bytes(src.verbs()->index()).data())->verbs())
             p.verbs = {v->data(), v->size()};
           p.geo = Geo::Expr;
@@ -1728,6 +1731,7 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
     case S::PropertyId::ShaderElement:
     case S::PropertyId::ShaderReach:
     case S::PropertyId::SampleTime:
+    case S::PropertyId::Strength:
     case S::PropertyId::FieldOffset:
     case S::PropertyId::FieldSoftness:
     case S::PropertyId::FieldWeight:
@@ -1744,6 +1748,17 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
     case S::PropertyId::LensShift:
     case S::PropertyId::EdgeSoftness:
     case S::PropertyId::Grain:
+    case S::PropertyId::Shade:
+    case S::PropertyId::Bloom:
+    case S::PropertyId::BloomFrom:
+    case S::PropertyId::Halation:
+    case S::PropertyId::Contrast:
+    case S::PropertyId::ContrastAround:
+    case S::PropertyId::Saturation:
+    case S::PropertyId::TintDarks:
+    case S::PropertyId::TintLights:
+    case S::PropertyId::FilmGrain:
+    case S::PropertyId::Exposure:
     case S::PropertyId::FillColor:
     case S::PropertyId::FillOpacity:
     case S::PropertyId::StrokeColor:
@@ -2056,6 +2071,7 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
     case S::PropertyId::ShaderElement:
     case S::PropertyId::ShaderReach:
     case S::PropertyId::SampleTime:
+    case S::PropertyId::Strength:
     case S::PropertyId::FieldOffset:
     case S::PropertyId::FieldSoftness:
     case S::PropertyId::FieldWeight:
@@ -2072,6 +2088,17 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
     case S::PropertyId::LensShift:
     case S::PropertyId::EdgeSoftness:
     case S::PropertyId::Grain:
+    case S::PropertyId::Shade:
+    case S::PropertyId::Bloom:
+    case S::PropertyId::BloomFrom:
+    case S::PropertyId::Halation:
+    case S::PropertyId::Contrast:
+    case S::PropertyId::ContrastAround:
+    case S::PropertyId::Saturation:
+    case S::PropertyId::TintDarks:
+    case S::PropertyId::TintLights:
+    case S::PropertyId::FilmGrain:
+    case S::PropertyId::Exposure:
     case S::PropertyId::FillColor:
     case S::PropertyId::FillOpacity:
     case S::PropertyId::StrokeColor:

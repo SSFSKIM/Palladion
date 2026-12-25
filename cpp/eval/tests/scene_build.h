@@ -80,6 +80,14 @@ inline std::vector<std::uint8_t> path_verbs(const std::vector<S::PathVerb>& verb
   for (S::PathVerb x : verbs) v.push_back(std::uint8_t(x));
   return finish(fbb, S::CreatePathVerbsDirect(fbb, &v, &pieces));
 }
+/// The same, with a stroke's width at each point.
+inline std::vector<std::uint8_t> verbs_with_widths(const std::vector<S::PathVerb>& verbs, const std::vector<float>& widths) {
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.ForceDefaults(true);
+  std::vector<std::uint8_t> v;
+  for (S::PathVerb x : verbs) v.push_back(std::uint8_t(x));
+  return finish(fbb, S::CreatePathVerbsDirect(fbb, &v, nullptr, &widths));
+}
 /// A LinearData resource: `entries` a column after another, as doubles or (`narrow`) as floats.
 inline std::vector<std::uint8_t> linear_data(std::uint32_t rows, const std::vector<double>& entries, bool narrow = false) {
   flatbuffers::FlatBufferBuilder fbb;
@@ -106,6 +114,11 @@ inline std::vector<std::uint8_t> image_data(std::uint32_t width, std::uint32_t h
 inline std::vector<std::uint8_t> number_data(std::uint32_t width, std::uint32_t height, std::uint8_t channels, const std::vector<std::uint16_t>& numbers) {
   flatbuffers::FlatBufferBuilder fbb;
   return finish(fbb, S::CreateImageDataDirect(fbb, width, height, nullptr, &numbers, channels));
+}
+/// An ImageData of 16-bit floats, three a pixel: a sky's picture.
+inline std::vector<std::uint8_t> half_data(std::uint32_t width, std::uint32_t height, const std::vector<std::uint16_t>& halves, std::uint8_t channels = 3) {
+  flatbuffers::FlatBufferBuilder fbb;
+  return finish(fbb, S::CreateImageDataDirect(fbb, width, height, nullptr, nullptr, channels, &halves));
 }
 /// How far each place of `size` is from the line x = `at`, over `width` cells: 0 and 65535 stand for -100 and 100.
 inline std::vector<std::uint8_t> line_data(std::uint32_t width, double size, double at) {
@@ -364,6 +377,14 @@ struct Package : Scene {
     if (place) use->place = std::make_unique<S::Affine2d>(flatbuffers::span<const double, 6>(*place));
     S::Path2DT& p = *pkg->composition->nodes[node]->kind.AsPath2D();
     (fill ? p.fill_paint : p.stroke_paint) = std::move(use);
+  }
+  /// The scene's FrameFinish node, named by the composition. `over`: the nodes fixed to the frame.
+  std::uint32_t picture_finish(std::vector<std::uint32_t> over = {}, std::uint32_t parent = 0) {
+    S::FrameFinishT f;
+    f.over = std::move(over);
+    S::NodeKindUnion k;
+    k.Set(std::move(f));
+    return pkg->composition->finish = add(std::move(k), parent, "FrameFinish");
   }
   // -- shaders (package.fbs Shader)
   /// The type `type` of a source of one file.
