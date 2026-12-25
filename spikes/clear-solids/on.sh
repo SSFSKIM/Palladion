@@ -9,5 +9,6 @@ while read -r f e d; do o=$KEPT/$e$(echo "$d" | tr ' =' '__').spv; [ -e $o ] || 
 export CS=$HOME/clear-solids/$B; [ $# = 0 ] && exit 0
 # $CARD goes before what uses the card (palladion-l4-spot has a line for it: LIMIT minutes, more than 2 behind everybody). $PY: numpy, scipy and pillow.
 export CARD=; [ -d ~/film-light/judge ] && { mkdir -p ~/locks; export CARD="flock -s $HOME/locks/measure timeout 300"; }; [ -x ~/bin/l4-run ] && export CARD="$HOME/bin/l4-run ${BEHIND:+--background} --name clear-solids-${NAME:-try} --limit ${LIMIT:-2} --cores 1 --gb 3 --gpu --"
+[ -n "$TIMED" ] && export CARD="flock -w 28000 $HOME/locks/measure"  # palladion-l4: timed rows, alone, ten minutes a turn
 V=$HOME/clear-solids/venv; [ -x $V/bin/python ] || { $(ls ~/.local/share/palladion-deps/linux-x86_64/pkgs/python-3.12*/bin/python3 | head -1) -m venv $V && $V/bin/pip -q install numpy scipy pillow; }; export PY=$V/bin/python
 all="$*"; while [ -n "$all" ]; do one=${all%% ++ *}; [ "$one" = "$all" ] && all= || all=${all#* ++ }; bash -c "$one" || echo "rc $?: $one"; done

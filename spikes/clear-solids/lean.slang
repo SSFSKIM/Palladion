@@ -13,7 +13,7 @@
 #endif
 static const uint kWithin = 0x20u;
 
-struct LeanView { float z; uint body, normal; H3 lamps; H share; H3 round; H pad; };
+struct LeanView { float z; uint body, normal; H3 lamps, round, share; };
 struct Missed { uint at; H3 through; uint16_t first; float3 way; uint body, prim; float2 bary; };
 struct Lean {
     uint4* lobes;                       // first, as in One
@@ -43,7 +43,7 @@ void csIds(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID) {
     const Settled s = L_.settled[pixelOf(t.xy)];
     LeanView o = {};
     const float by = 1.0 / max(s.n, 1.0);
-    o.z = s.z, o.body = s.body, o.normal = s.normal, o.lamps = H3(min(s.lamps * by, 6e4)), o.round = H3(min(s.round * by, 6e4)), o.share = H(s.share);
+    o.z = s.z, o.body = s.body, o.normal = s.normal, o.lamps = H3(min(s.lamps * by, 6e4)), o.round = H3(min(s.round * by, 6e4)), o.share = H3(s.share);
     L_.view[pixelOf(t.xy)] = o;
 }
 // The lists, in tiles' order. y: 0: the pixels that show something clear, each by its middle or the first of its places that does; 1: the places of those that didn't see what
@@ -98,7 +98,7 @@ Face2 face2(uint instant, uint body, uint prim, float2 bary, float3 v) {
     return o;
 }
 struct Going { float3 from; uint in_; float3 way; uint seen; float3 through; };
-static const uint kStack = 5u;
+static const uint kStack = 5u, kAsked = 1u << 30;  // kAsked, in in_: the lamps on this way have been asked for
 uint packed(Inside i) { return min(i.b.x, 1023u) | min(i.b.y, 1023u) << 10 | min(i.b.z, 1023u) << 20; }
 Inside unpacked(uint w) { Inside i; i.b = uint3(w, w >> 10, w >> 20) & 1023u; i.b = select(i.b == 1023u, uint3(~0u), i.b); return i; }
 
@@ -109,8 +109,14 @@ struct Walk {
     float main;
     float3 light;
     [mutating] void push(float3 at_, float3 g, float3 way, float3 through, uint in_) {
-        if (n >= kStack) { light += through * fillAt(way); return; }
-        q[n].from = at_ + g * ((dot(way, g) >= 0.0 ? 1.0 : -1.0) * offsetSlack(at_).x), q[n].way = way, q[n].through = through, q[n].in_ = in_, q[n].seen = seen, ++n;
+        uint k = n;
+        if (n >= kStack) {                  // full: the weakest of all gives way
+            float least = luminance(through);
+            [loop] for (uint m = 0; m < kStack; ++m) { const float l = luminance(q[m].through); if (l < least) least = l, k = m; }
+            if (k == n) { light += through * fillAt(way); return; }
+            light += q[k].through * fillAt(q[k].way);
+        } else ++n;
+        q[k].from = at_ + g * ((dot(way, g) >= 0.0 ? 1.0 : -1.0) * offsetSlack(at_).x), q[k].way = way, q[k].through = through, q[k].in_ = in_, q[k].seen = seen;
     }
     float3 fillAt(float3 way) { float3* f = L_.fills + 4u * body; return max(f[0] + f[1] * way.x + f[2] * way.y + f[3] * way.z, 0.0); }
     [mutating] void met(Face2 s, uint which, float3 v, uint in_, float3 through, uint instant, bool first) {
@@ -151,32 +157,38 @@ struct Walk {
         const float strength = most;
         const Inside in = unpacked(b.in_);
         const uint inner = ruling(in, instant);
+        const bool asked = (b.in_ & kAsked) != 0u;
+        b.in_ &= ~kAsked;
         const Hit x = castMid(INNER != 0 && inner != ~0u ? kWithin : kAll, b.from, b.way, 0.0, 1e30);
         if (x.any() && inner != ~0u) b.through *= exp(-materialOf(instant, inner)->absorption * x.t);
-        if (inner == ~0u) [loop] for (uint k = 0; k < min(S->nlamps, kLamps); ++k) { Towards t; if (meetsLamp(S->lamps[instant * S->nlamps + k], b.from, b.way, t) && t.reach <= x.t) { const float3 l = b.through * t.light * c.exposure; light += l; if (luminance(l) > 0.02) saw += pcg(seen + 77u + k); } }
+        if (inner == ~0u && !asked) [loop] for (uint k = 0; k < min(S->nlamps, kLamps); ++k) { Towards t; if (meetsLamp(S->lamps[instant * S->nlamps + k], b.from, b.way, t) && t.reach <= x.t) { const float3 l = b.through * t.light * c.exposure; light += l; if (luminance(l) > 0.02) saw += pcg(seen + 77u + k); } }
         if (!x.any()) { if (strength > main) main = strength, last = pcg(seen + 5u); light += b.through * skyFrom(S->skies[instant], b.way) * c.exposure; return n > 0u; }
         if (materialOf(instant, x.body)->transmission > 0.0) { met(face2(instant, x.body, x.prim, x.bary, -b.way), x.body, -b.way, b.in_, b.through, instant, false); return n > 0u; }
         const Surface y = surfaceOf(S, instant, x.body, x.prim, x.bary, -b.way);
         light += b.through * y.emitted * c.exposure;
         if (strength > main) main = strength, last = pcg(seen + pcg(x.body + 9u));
-        if (y.s.gloss <= 0.5) {
+        // A thing that mostly mirrors: the chain goes on from it. Its lamps are asked below by the closed form.
+        const bool metal = y.s.gloss > 0.5;
+        if (metal) push(y.at, y.g, reflect(b.way, y.n), b.through * y.s.mirrored, b.in_ | kAsked);
+        {
             const float3 at_ = pixelAndDepth(c, y.at);
             if (at_.z > c.near && all(at_.xy >= 0.0) && all(at_.xy < float2(S->width, S->height))) {
                 const float2 g = at_.xy - 0.5, f = frac(g);
                 const int2 low = int2(floor(g));
                 float3 lamps = 0.0, round = 0.0;
-                float share = 0.0, sum = 0.0;
+                float3 share = 0.0;
+                float sum = 0.0;
                 [ForceUnroll] for (uint k = 0; k < 4u; ++k) {
                     const int2 o = clamp(low + int2(int(k & 1u), int(k >> 1)), int2(0), int2(S->width, S->height) - 1);
                     const LeanView w = L_.view[pixelOf(uint2(o))];
                     if (w.body != x.body || abs(w.z - at_.z) > 0.01 * at_.z || dot(octahedral(w.normal), y.n) < 0.6) continue;
                     const float by = ((k & 1u) != 0u ? f.x : 1.0 - f.x) * ((k >> 1) != 0u ? f.y : 1.0 - f.y) + 1e-4;
-                    lamps += float3(w.lamps) * by, round += float3(w.round) * by, share += float(w.share) * by, sum += by;
+                    lamps += float3(w.lamps) * by, round += float3(w.round) * by, share += float3(w.share) * by, sum += by;
                 }
                 if (sum > 0.2) {
-                    light += b.through * ((lamps + round) * y.s.matte + round * y.s.mirrored) / sum;
+                    light += b.through * ((lamps + round) * y.s.matte + (metal ? 0.0 : round * y.s.mirrored)) / sum;
 #if GLOSS
-                    if (y.s.width < 0.5 && share > 0.0) {
+                    if (y.s.width < 0.5 && any(share > 0.0)) {
                         Gives give;
                         lampsGive(y, y.s.width, instant, give);
                         [loop] for (uint k = 0; k < min(S->nlamps, kLamps); ++k) light += b.through * give.mirrored[k] * (share / sum * c.exposure);
@@ -232,14 +244,15 @@ void csMissed(uint3 t : SV_DispatchThreadID) {
     const Surface y = surfaceOf(S, instant, m.body, m.prim, m.bary, -m.way);
     Gives g;
     lampsGive(y, y.s.width, instant, g);
-    float3* f = L_.fills + 4u * uint(m.first);
+    // The fill where the met thing stands: here each thing's own, in the engine that of the place (3d-light's measured fill, or the kept cells).
+    float3* f = L_.fills + 4u * m.body;
     const float3 mirror = reflect(m.way, y.n);
-    float3 light = (max(f[0] + f[1] * y.n.x + f[2] * y.n.y + f[3] * y.n.z, 0.0) * y.s.matte + max(f[0] + f[1] * mirror.x + f[2] * mirror.y + f[3] * mirror.z, 0.0) * y.s.mirrored);
+    float3 light = (max(f[0] + (f[1] * y.n.x + f[2] * y.n.y + f[3] * y.n.z) * (2.0 / 3.0), 0.0) * y.s.matte + (y.s.gloss > 0.5 ? 0.0 : max(f[0] + f[1] * mirror.x + f[2] * mirror.y + f[3] * mirror.z, 0.0) * y.s.mirrored));
     [loop] for (uint k = 0; k < min(S->nlamps, kLamps); ++k) {
         const float3 all_ = g.matte[k] + g.mirrored[k];
         if (luminance(all_) < 0.02 * g.whole) continue;
         const Lamp a = S->lamps[instant * S->nlamps + k];
-        light += all_ * (S->cameras[instant].exposure * seesLamp(a, y, luminance(g.mirrored[k]) > luminance(g.matte[k]) ? nearestOf(a, y.at, mirror) : float2(0.5), kMid, instant, 0u));
+        light += all_ * S->cameras[instant].exposure * (lampThrough(a, y, luminance(g.mirrored[k]) > luminance(g.matte[k]) ? nearestOf(a, y.at, mirror) : float2(0.5), instant));
     }
     light *= float3(m.through);
     const uint k = m.at * 3u;

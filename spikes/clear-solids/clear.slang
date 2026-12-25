@@ -81,6 +81,31 @@ Inside holding(float3 at, float3 way, float far, uint instant) {
     return o;
 }
 
+// How much of a light comes straight on through the clear bodies on its way, unbent, by the faces' shares and what the bodies absorb; nothing through a solid. The cheapest form of their shadow.
+float3 straightThrough(float3 from, float3 way, float reach, uint instant) {
+    if (castMid(kSolid, from, way, 0.0, reach).any()) return 0.0;
+    float3 left = 1.0;
+    float t = 0.0, before = 0.0;
+    Inside in = inNothing();
+    [loop] for (uint k = 0; k < 12u; ++k) {
+        const Hit h = castMid(kClear, from, way, t, reach);
+        if (!h.any()) break;
+        const Surface s = surfaceOf(S, instant, h.body, h.prim, h.bary, -way);
+        if (s.within && (materialOf(instant, h.body)->flags & 1u) == 0u) in.add(h.body);
+        left *= exp(-absorbedIn(in, instant) * (h.t - before));
+        const Face f = faceOf(in, s, instant);
+        if (!f.none) { const float a = mirroredShare(dot(s.g, s.v), min(f.eta, 1.0 / f.eta)); left *= f.thin ? (1.0 - a) / (1.0 + a) : 1.0 - a; }
+        in = f.next, before = h.t, t = h.t * 1.000001 + 1e-6;
+    }
+    return left;
+}
+float3 lampThrough(Lamp l, Surface at, float2 u, uint instant) {
+    const Towards t = towardsLamp(l, at.at, u);
+    if (dot(t.way, at.n) <= 0.0) return 0.0;
+    const float gl = dot(t.way, at.g);
+    return straightThrough(leaving(at, at.g), gl > 0.0 ? t.way : normalize(t.way - at.g * (gl - 1e-4)), t.reach * 0.9999, instant);
+}
+
 // ---- the exact light that a surface sends to its viewer, by one path (as light.slang's pathFrom, with bodies in one another) ----------------------------------------
 Parts pathOf(Surface at, Inside in, uint slot, uint instant, uint moment, uint most, inout Rng rng) {
     Parts o = {};
@@ -201,7 +226,7 @@ void csDevelop(uint3 t : SV_DispatchThreadID) {
 }
 
 // ---- the one view without the clear things: what the engine has when it comes to them. a: Settled, added to; n paths a pixel -----------------------------------------
-struct Settled { float3 lamps; float n; float3 mirrored; float z; uint body, normal; float3 round, colour; float share; };  // exposed sums: what the lamps bring to its matte part and what comes from all round, the thing's own colour out; what it mirrors, the colour in; what the pixel's middle sees; how much of the lamps' light arrives there
+struct Settled { float3 lamps; float n; float3 mirrored; float z; uint body, normal; float3 round, colour, share; };  // exposed sums: what the lamps bring to its matte part and what comes from all round, the thing's own colour out; what it mirrors, the colour in; what the pixel's middle sees; how much of the lamps' light arrives there
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csSettle(uint3 t : SV_DispatchThreadID) {
@@ -234,8 +259,12 @@ void csSettle(uint3 t : SV_DispatchThreadID) {
     white.s.matte = 1.0;
     lampsGive(white, 1.0, instant, g);
     float all_ = 0.0;
-    [loop] for (uint k = 0; k < min(S->nlamps, kLamps); ++k) all_ += luminance(g.matte[k]);
-    o.share = all_ > 0.0 ? saturate(luminance(o.lamps) / max(o.n, 1.0) / (all_ * c.exposure)) : 0.0;
+    float3 some = 0.0;
+    [loop] for (uint k = 0; k < min(S->nlamps, kLamps); ++k) {
+        all_ += luminance(g.matte[k]);
+        [loop] for (uint j = 0; j < 32u; ++j) some += luminance(g.matte[k]) / 32.0 * lampThrough(S->lamps[instant * S->nlamps + k], middle, evenly(j, pcg(pixelOf(px) + k)), instant);
+    }
+    o.share = all_ > 0.0 ? some / all_ : 0.0;
 }
 
 // ---- how a small change at the eye goes on through the faces (Igehy 1999) -----------------------------------------------------------------------------------------
@@ -281,7 +310,7 @@ void csFill(uint3 t : SV_DispatchThreadID) {
     const float3 g = q.within ? -q.g : q.g;
     const float z = rng.one(), a = 2.0 * kPi * rng.one();
     const float3 way = basisOf(g).outOf(float3(sqrt(1.0 - z * z) * float2(cos(a), sin(a)), z));
-    const Hit h = castMid(kSolid, q.at + g * offsetSlack(q.at).x, way, 0.0, 1e30);
+    const Hit h = castMid(kSolid, q.at + g * offsetSlack(q.at).x * 2.0, way, 0.0, 1e30);
     Came o;
     o.way = way, o.light = skyFrom(S->skies[instant], way);
     if (h.any()) {
@@ -316,7 +345,7 @@ struct Form {
 #define F_ (*(Form*)p.h)
 static const uint kSky = 0u, kLampsMet = 1u, kSeen = 2u, kOff = 3u, kHidden = 4u, kCut = 5u, kLeft = 6u, kRays = 7u, kPlaces = 8u, kAway_ = 9u, kEnds = 10u, kTurned = 11u, kShadows = 12u;
 void count(uint which, float by) { if (p.x != 0u) F_.counts[which].add(by); }
-struct Seen { float3 lamps, round, mirrored; float share; };
+struct Seen { float3 lamps, round, mirrored, share; };
 bool viewAt(Surface s, uint instant, float3 moved, out Seen o, out uint why) {
     const Camera c = S->cameras[instant];
     const float3 q = pixelAndDepth(c, s.at + moved);

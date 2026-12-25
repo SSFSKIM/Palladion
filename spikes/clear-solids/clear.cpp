@@ -15,9 +15,9 @@
 namespace {
 constexpr U kMid = 63;
 struct Exact { float solid[4], clear[4], shown[4]; };
-struct Settled { float lamps[3], n, mirrored[3], z; U body, normal; float round[3], colour[3], share; };
+struct Settled { float lamps[3], n, mirrored[3], z; U body, normal; float round[3], colour[3], share[3]; };
 struct Form { Address lobes, one, view, counts; U faces, splits, weaker, ends, places, dull, taps, pad; float least, slack; U cut; float around[3]; Address fills; };
-static_assert(sizeof(Settled) == 68 && sizeof(Form) == 96);
+static_assert(sizeof(Settled) == 76 && sizeof(Form) == 96);
 
 void waits() { while (std::filesystem::exists(env("HOME") + "/clear-solids/pause")) std::this_thread::sleep_for(std::chrono::seconds(2)); }
 
@@ -220,7 +220,7 @@ struct Clear {
     return g.upload(e);
   }
 
-  // The scene's fill about each clear body, by least squares over 4096 rays.
+  // The fill about each body, by least squares over 2048 rays.
   Buffer fills{};
   U fills_of = ~0u;
   void fill(U frame) {
@@ -228,10 +228,10 @@ struct Clear {
     fills_of = frame, g.free(fills);
     const std::size_t n = t.stage.bodies.size();
     std::vector<float> o(n * 12, 0.f);
-    constexpr U rays = 4096;
+    constexpr U rays = 2048;
     Buffer came = g.buffer(rays * 24);
     for (std::size_t b = 0; b < n; ++b) {
-      if (!(t.stage.materials[frame * n + t.stage.bodies[b].material][12] > 0)) continue;
+      if (t.stage.wears[(std::size_t(frame) * t.stage.moments + moment) * n + b] == ~0u) continue;
       Push p{};
       p.frame = frame, p.moment = moment, p.x = U(b), p.p[0] = came.a, p.n = 1;
       g.once([&](VkCommandBuffer c) { t.run(c, kernel("csFill"), p, rays / 64); });
