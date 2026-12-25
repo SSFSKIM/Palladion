@@ -298,6 +298,63 @@ struct Between : IFrameEffect {
   EXPECT_NE(refused(of(mean, times)).find("read them with Load"), std::string::npos) << refused(of(mean, times));
 }
 
+TEST(ShaderStage, ATableOfAnyLengthIsTriedWithNumbersThatBelongTogether) {
+  // Times that rise from texel to texel and from row to row, in a table too long to be sent; and ways of length 1, in one that
+  // only a texture's shader reads. Each is right for its shader, which gives no number for any others.
+  const std::string text = R"(import palladion.shader;
+struct Rising : IFrameEffect {
+    struct Params { Tex2D times; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) {
+        const int2 k = min(int2(at.uv * float2(1400.0, 1000.0)), int2(1398, 998));
+        const float here = p.times.Load(int3(k, 0)).x;
+        return float4(c.rgb * (sqrt(p.times.Load(int3(k + int2(1, 0), 0)).x - here) + sqrt(p.times.Load(int3(k + int2(0, 1), 0)).x - here)), c.a);
+    }
+};
+)", ways = R"(import palladion.shader;
+struct Slopes : IDataTexel {
+    struct Params { Tex2D ways; };
+    typealias Texel = float;
+    static float eval(Params p, uint2 xy, uint2 extent, uint seed) {
+        const float2 w = p.ways.Load(int3(int2(xy), 0)).xy;
+        return sqrt(0.001 - abs(dot(w, w) - 1.0));
+    }
+};
+struct Shows : IFrameEffect {
+    struct Params { Tex2D slopes; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) { return float4(c.rgb * p.slopes.Load(int3(at.pixel % 128, 0)).x, c.a); }
+};
+)";
+  const auto rising = [&](std::uint32_t broken) {
+    Film f;
+    et::Package& s = f.s;
+    std::vector<float> times;
+    for (std::uint32_t y = 0; y < 1000; ++y)
+      for (std::uint32_t x = 0; x < 1400; ++x) times.push_back(y < broken ? float(y) + float(x) : -float(x));
+    const std::uint32_t grid = s.grid({et::axis(1400, 0, 1), et::axis(1000, 0, 1)});
+    s.grid_column(grid, "times", 1, et::column_data(times));
+    const std::uint32_t e = s.shader(At::FrameEffect, "Rising", text);
+    s.shader_grid(e, "times", grid, 0);
+    s.pkg->composition->effects = {e};
+    return f;
+  };
+  Film f = rising(1000);
+  ir::Diagnostics d;
+  EXPECT_TRUE(build(f, d)) << said(d);
+  EXPECT_NE(refused(rising(0)).find("look.slang:7 \"Rising\" "), std::string::npos) << refused(rising(0));
+  Film g;
+  et::Package& s = g.s;
+  std::vector<float> all;
+  for (int k = 0; k < 128 * 128; ++k) all.push_back(float(std::cos(0.37 * k))), all.push_back(float(std::sin(0.37 * k)));
+  const std::uint32_t grid = s.grid({et::axis(128, 0, 1), et::axis(128, 0, 1)});
+  s.grid_column(grid, "ways", 2, et::column_data(all));
+  const std::uint32_t slopes = s.shader(At::DataTexel, "Slopes", ways), shows = s.shader(At::FrameEffect, "Shows", ways);
+  s.shader_grid(slopes, "ways", grid, 0);
+  s.shader_texture(shows, "slopes", {}, slopes);
+  s.pkg->composition->effects = {shows};
+  ir::Diagnostics more;
+  EXPECT_TRUE(build(g, more)) << said(more);
+}
+
 TEST(ShaderStage, WhatTwoBuildsAskAtOnceIsAnsweredOnce) {
   const std::string text = with("float2(1.0, 0.5)", "float2(0.75, 0.5)");
   const std::uint64_t before = jobs::detail::ShaderStage::asked();

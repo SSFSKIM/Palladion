@@ -85,7 +85,8 @@ class Numbers {
     if (lie_ == Unlaid && t.entries > kFewEntries && !type.empty()) {
       close();
       const std::string name = "pldTable" + std::to_string(k);
-      members_ += (t.rows > 1 ? matrix_type(f, t.rows) : row_type(f)) + " " + name + "[" + std::to_string(t.entries) + "]; ";
+      // The engine's words lie by rows. So does a matrix of floats here; one of whole numbers does where it says so.
+      members_ += (t.rows > 1 ? (f.type == kFloat ? "" : "row_major ") + matrix_type(f, t.rows) : row_type(f)) + " " + name + "[" + std::to_string(t.entries) + "]; ";
       fill_ += "    p." + f.name + " = " + from_ + name + ";\n";
       before_ += std::uint32_t(f.size) * f.elements;
     } else if (lie_ == Far && !type.empty() && (t.in_place || t.entries > kFewEntries)) {
@@ -317,9 +318,9 @@ Filling filling(const Block& b, const std::vector<std::unique_ptr<wire::FieldT>>
 std::string table_type(const wire::FieldT& f, const Table& t) {
   const std::string n = std::to_string(t.entries), c = std::to_string(f.size);
   if (!t.entries || f.type > kBool || (f.type == kBool && t.rows > 1)) return {};
-  if (t.rows > 1) return "TableOfMatrices<" + std::string(f.type == kFloat ? "float" : f.type == kInt ? "int" : "uint") + ", " + std::to_string(t.rows) + ", " + c + ", " + n + ">";
-  if (f.type == kBool) return f.size > 1 ? "TableOfFlagRows<" + c + ", " + n + ">" : "TableOfFlags<" + n + ">";
-  return "Table<" + row_type(f) + ", " + n + ">";
+  if (t.rows > 1) return "PldTableOfMatrices<" + std::string(f.type == kFloat ? "float" : f.type == kInt ? "int" : "uint") + ", " + std::to_string(t.rows) + ", " + c + ", " + n + ">";
+  if (f.type == kBool) return f.size > 1 ? "PldTableOfFlagRows<" + c + ", " + n + ">" : "PldTableOfFlags<" + n + ">";
+  return "PldTable<" + row_type(f) + ", " + n + ">";
 }
 
 Block block_of(const std::vector<std::unique_ptr<wire::FieldT>>& fields, bool repeats, std::uint8_t point) {

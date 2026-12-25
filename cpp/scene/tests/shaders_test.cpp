@@ -328,6 +328,39 @@ TEST(SceneShaders, ASurfaceInALayerHasItsMaterialAtTheLayersTime) {
   EXPECT_NE(call(2, first)->hash, call(7, first)->hash) << "the grid's samples, before the value changes";
 }
 
+TEST(SceneShaders, AClipIsMetWhereALayerOfItsOwnTimeShowsIt) {
+  // Ten frames of three thousand, in a layer that comes 1500 frames late, runs at a third of the pace, or goes round.
+  for (const int how : {0, 1, 2}) {
+    Package s;
+    Spans span{s, {}};
+    const auto tint = s.shader(At::FrameEffect, "Tint", "tint");
+    s.shader_value(tint, "on", {1});
+    s.shader_value(tint, "turn", {1, 2}, 0), s.shader_value(tint, "turn", {3, 4}, 1);
+    s.shader_texture(tint, "photo", eval::test::image_data(1, 1, {1, 2, 3, 255})), s.shader_texture(tint, "paper", eval::test::image_data(1, 1, {1, 2, 3, 255}));
+    const auto amount = s.shader_value(tint, "amount", {0});
+    s.tween(amount, P::ShaderElement, span(517, 10), constant({0, 0, 0, 0}), constant({1, 0, 0, 0}));
+    s.pkg->composition->effects = {tint};
+    span.finish(3000);
+    const E t = s.b.time();
+    const double length = 700.0 / 60;
+    auto own = std::make_unique<S::ExprRefT>();
+    own->outputs = {(how == 0 ? t - 1500.0 / 60 : how == 1 ? t / 3.0 : t - floor(t / length) * length).id};
+    s.pkg->composition->nodes[tint]->own_time = std::move(own);
+    const auto b = eval::test::build(s, [&](ir::PackageBuild& pb) { eval::test::add_shaders(pb, types(), "module shader;", "1"); });
+    ASSERT_TRUE(b) << how;
+    ir::Diagnostics d;
+    const auto container = ir::parse_container(b->file, ir::Verify::Full, d);
+    const auto scene = eval::SceneEvaluator::create(*container, d);
+    ASSERT_TRUE(scene) << messages(d);
+    const auto calls = shader_calls(*scene, d);
+    ASSERT_TRUE(calls) << messages(d);
+    std::set<float> between;
+    for (const auto& c : *calls)
+      if (const float x = number(c->values.at(4)); 0.05f < x && x < 0.95f) between.insert(x);
+    EXPECT_GE(between.size(), 5u) << how;
+  }
+}
+
 TEST(SceneShaders, WhatAShaderIsGivenAsItsNumbersMoveIsAmongItsCalls) {
   // A film of three thousand frames, in which a value goes from 0 to 1 over thirty of them and another over six; a third
   // follows the first through a formula, and an effect is there for a second. Hills stand by, which nothing here follows.

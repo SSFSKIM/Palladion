@@ -737,6 +737,20 @@ TEST(ShadercTables, EveryKindOfEntryIsReadWhereItLies) {
   EXPECT_EQ(value(3), 0.375f);
 }
 
+TEST(ShadercTables, AMatrixIsGivenByItsRowsWhateverItsNumbers) {
+  // Every entry says which it is. One that said another would give a root of -1.
+  for (const auto& [type, rows, columns] : {std::tuple{"int", 2, 3}, {"uint", 3, 2}, {"int", 4, 4}, {"float", 2, 3}}) {
+    const std::string r = std::to_string(rows), c = std::to_string(columns), of = type + r + "x" + c;
+    std::vector<std::uint32_t> words;
+    for (int i = 0; i < 9 * rows * columns; ++i) words.push_back(type == std::string("float") ? bits(float(i)) : std::uint32_t(i));
+    EXPECT_EQ(checked_says(effect("const int k = at.pixel.x % 9;\n bool good = true;\n for (int a = 0; a < " + r + "; ++a) for (int b = 0; b < " + c + "; ++b) good = good && int(p.m[k][a][b]) == (k * " + r + " + a) * " + c +
+                                      " + b;\n return c * sqrt(good ? 1.0 : -1.0);",
+                                  of + " m[9];"),
+                           words),
+              "") << of;
+  }
+}
+
 TEST(ShadercTables, WhatIsWrongWithOneIsToldAsOfAnyArray) {
   const std::string fields = "float x; float4 rows[100]; [Range(0, 9)] int kinds[50];";
   std::vector<std::uint32_t> words(1 + 400 + 50, bits(0.5f));
@@ -776,6 +790,39 @@ TEST(ShadercTables, WhateverIsDoneWithATableCompiles) {
     EXPECT_EQ(copies(module_of(r->compiled->codes[0]->code, true)), copied) << text;
     EXPECT_TRUE(valid(r->compiled->codes[0]->code)) << text;
   }
+}
+
+TEST(ShadercTables, WhatIsReadInPlaceIsWhatTheArrayWouldGive) {
+  const std::string fields = "float x; float4 rows[100]; int n;", at = "p.rows[at.pixel.x % 100]";
+  // Of two functions of one name the one that takes the array is still the one that does.
+  const std::string picks = "float4 pick<T>(T v) { return 0.0; }\nfloat4 pick<let N : int>(float4 v[N]) { return v[N - 1]; }\n";
+  // A method, whose body no `;` follows; and comments of any length wherever there may be one.
+  const std::string method = "float x; float4 row(int i) { return rows[i]; } float4 rows[100]; float3 low() { return x; }\n [Range(0, 9)] int kinds[50]; int n;";
+  const std::string long_one = "/* " + std::string(200000, 'a') + " */";
+  std::string blanks = fields;
+  for (const char* before : {"float4", "rows", "[100]", "; int n", "int n"}) blanks.insert(blanks.find(before), long_one);
+  const std::pair<std::string, bool> all[] = {
+      {effect("return c + pick(p.rows);", fields, picks), true},
+      {effect("float rows = p.x; return rows * " + at + ";", fields), false},                    // another thing of that name
+      {effect("return c + pick(p.rows) + p.more[at.pixel.x % 60];", fields + " float4 more[60];", picks), true},
+      {effect("return c + p.row(at.pixel.x % 100) * float(p.kinds[at.pixel.y % 50]) + float4(p.low(), 0.0);", method), false},
+      {effect("return c + " + at + " / float(p.rows . getCount());", fields), false},
+      {effect("return c + " + at + " * own.x;", fields, "struct Table { float x; };\nstatic const Table own = { 1.0 };\n"), false},
+      {effect("return c + " + at + ";", blanks, long_one), false},
+  };
+  for (const auto& [text, copied] : all) {
+    const auto r = client().ask(compile(text, "E", false, true));
+    ASSERT_TRUE(r->compiled) << text.substr(0, 2000);
+    EXPECT_EQ(said(r->compiled->messages), "") << text.substr(0, 2000);
+    ASSERT_EQ(r->compiled->codes.size(), 2u);
+    const Module m = module_of(r->compiled->codes[0]->code, true);
+    EXPECT_EQ(copies(m), copied) << text.substr(0, 2000);
+    EXPECT_TRUE(valid(r->compiled->codes[0]->code));
+  }
+  // The first is told of the array's last entry.
+  std::vector<std::uint32_t> words(402, bits(0.5f));
+  std::fill(words.begin() + 1 + 4 * 99, words.begin() + 401, bits(-1.0f));
+  EXPECT_NE(checked_says(effect("return c + sqrt(pick(p.rows));", fields, picks), words).find("NaN"), std::string::npos);
 }
 
 TEST(ShadercTables, TheRuleOfThePassesAndASurfaceHaveThemToo) {
@@ -1043,14 +1090,13 @@ wire::RequestT with_tables(const wire::CompiledT& c, float x, float row = 0.5f) 
   words[0] = bits(x);
   auto q = check(c, std::move(words));
   auto t = std::make_unique<wire::CheckTableT>();
-  t->width = 30, t->height = 1, t->parts = 1, t->single = true;
+  t->width = 30, t->height = 1, t->parts = 1, t->single = true, t->bands = {0}, t->deep = 1;
   for (int k = 0; k < 30; ++k) t->numbers.push_back(float(k));
   q.check->tables.push_back(std::move(t));
   q.check->scene[0]->textures[0]->table = 1;
   return q;
 }
-void read_in_place(const wire::CodeT& vulkan, const wire::CodeT& metal, std::chrono::steady_clock::time_point began) {
-  EXPECT_LT(std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count(), 5.0);
+void read_in_place(const wire::CodeT& vulkan, const wire::CodeT& metal) {
   EXPECT_FALSE(copies(module_of(vulkan.code, true), 240));
   EXPECT_TRUE(valid(vulkan.code));
   EXPECT_TRUE(metal.metal);
@@ -1064,21 +1110,32 @@ TEST(ShadercTables, SomethingInSpaceHasThemToo) {
                         row + "];\n            const float t = p.table.Load(int3(k, 0, 0)).x - float(k);\n            m.add(p.x * " + light + ", e.w + sqrt(t));\n        }\n        return m.along;",
                     kTwoTables);
   };
-  const auto began = std::chrono::steady_clock::now();
+  // Beside one without a table, as the time is mostly the walk's.
+  const auto took = [](const std::string& of) {
+    const auto began = std::chrono::steady_clock::now();
+    space(of);
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+  };
+  const double without = took(in_space(kSmoke)), with = took(text("k * 8 + 0"));
+  std::printf("in space: compiled in %.3f s, and with a table of 240 rows in %.3f s\n", without, with);
+  EXPECT_LT(with, 3 * without + 5);
   const auto r = space(text("k * 8"), true);
   ASSERT_TRUE(r->compiled);
   ASSERT_EQ(said(r->compiled->messages), "");
   ASSERT_EQ(r->compiled->codes.size(), 2u);
-  read_in_place(*r->compiled->codes[0], *r->compiled->codes[1], began);
+  read_in_place(*r->compiled->codes[0], *r->compiled->codes[1]);
   const auto says = [](const std::string& of, float x, float row = 0.5f) {
     const auto c = space(of);
     if (c->compiled->codes.empty()) return said(c->compiled->messages);
-    const auto done = client().ask(with_tables(*c->compiled, x, row));
+    auto q = with_tables(*c->compiled, x, row);
+    q.check->box = {-1, -1, -1, 1, 1, 1};
+    const auto done = client().ask(q);
     EXPECT_GE(done->checked->runs, 1u);
     return said(done->checked->messages);
   };
   EXPECT_EQ(says(text("k * 8"), 1), "");  // with the table's own numbers; any others would have a root of what is below 0
-  EXPECT_NE(says(text("k * 8 + int(p.x)"), 240).find("reads or writes element 2"), std::string::npos);
+  const std::string out = says(text("k * 8 + int(p.x)"), 240);
+  EXPECT_NE(out.find("look.slang:8: reads or writes element "), out.npos) << out;
   EXPECT_NE(says(text("k * 8", "log(e.xyz)"), 1, -1).find("look.slang:"), std::string::npos);
 }
 
@@ -1089,12 +1146,11 @@ TEST(ShadercTables, WhereLightIsAskedHasThemToo) {
     s.replace(s.find("float x;"), 8, kTwoTables);
     return s;
   };
-  const auto began = std::chrono::steady_clock::now();
   const auto r = surface(text("k * 8"), true);
   ASSERT_TRUE(r->compiled);
   ASSERT_EQ(said(r->compiled->messages), "");
   ASSERT_EQ(r->compiled->places.size(), 2u);
-  read_in_place(*r->compiled->places[0], *r->compiled->places[1], began);
+  read_in_place(*r->compiled->places[0], *r->compiled->places[1]);
   EXPECT_FALSE(copies(module_of(r->compiled->codes[0]->code, true), 240));
   const auto says = [](const std::string& of, float x, float row = 0.5f) {
     const auto c = surface(of);

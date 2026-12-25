@@ -306,21 +306,29 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
     }
     return box;
   };
-  // The numbers of a table that go with a question; and with the question of what makes a texture, which goes with each moment.
-  constexpr std::size_t kLongest = 1 << 20, kLongestBelow = 1 << 14;
-  using Tables = std::map<ir::Hash, std::uint32_t>;
-  const auto table = [&](const scene::FieldSample& s, W::CheckT& of, Tables& had, std::size_t longest) {
-    const auto [at, fresh] = had.try_emplace(s.hash, std::uint32_t(of.tables.size()) + 1);
+  // The tables of a question, each once, whatever in it reads them and at however many moments. Of a longer one than kLongest
+  // numbers the first rows, the last and some between.
+  constexpr std::size_t kLongest = 1 << 20, kBands = 4;
+  struct Tables {
+    std::map<ir::Hash, std::uint32_t> had;
+    std::vector<std::unique_ptr<W::CheckTableT>> all;
+  };
+  const auto table = [&](const scene::FieldSample& s, Tables& of) {
+    const auto [at, fresh] = of.had.try_emplace(s.hash, std::uint32_t(of.all.size()) + 1);
     if (!fresh) return at->second;
-    W::CheckTableT& t = *of.tables.emplace_back(std::make_unique<W::CheckTableT>());
+    W::CheckTableT& t = *of.all.emplace_back(std::make_unique<W::CheckTableT>());
     t.width = s.count[0], t.height = s.count[1], t.parts = std::uint8_t(s.width), t.single = s.bits != 16;
-    if (std::size_t(t.width) * t.height * t.parts <= longest) t.numbers = scene::numbers(s, resource);
-    else
-      for (const auto& [low, high] : bounds(s)) t.least.push_back(float(low)), t.greatest.push_back(float(high));
+    const std::size_t row = std::size_t(t.width) * t.parts, bands = row * t.height <= kLongest ? 1 : kBands;
+    t.deep = bands == 1 ? t.height : std::uint32_t(kLongest / kBands / row);
+    for (std::size_t k = 0; k < bands; ++k) {
+      t.bands.push_back(bands == 1 ? 0 : std::uint32_t(k * (t.height - t.deep) / (bands - 1)));
+      const std::vector<float> some = scene::numbers(s, resource, t.bands.back() * row, t.deep * row);
+      t.numbers.insert(t.numbers.end(), some.begin(), some.end());
+    }
     return at->second;
   };
-  // The question of one call; what others give the same shader joins it, `whole`, and shares its tables.
-  const auto question = [&](auto&& self, const scene::ShaderCall& c, W::CheckT* whole, Tables& tables, std::size_t longest) -> std::unique_ptr<W::CheckT> {
+  // The question of one call; what others give the same shader joins it.
+  const auto question = [&](auto&& self, const scene::ShaderCall& c, Tables& tables) -> std::unique_ptr<W::CheckT> {
     auto q = std::make_unique<W::CheckT>();
     const auto x = source_of(c);
     const W::CompiledT& code = *x->got->compiled;
@@ -349,10 +357,9 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
     for (std::size_t k = 0; k < c.textures.size(); ++k) {
       const auto& t = c.textures[k];
       given.textures.push_back(std::make_unique<W::CheckTextureT>());
-      Tables own;
-      if (t.made) given.textures.back()->maker = self(self, *t.made, nullptr, own, kLongestBelow);
+      if (t.made) given.textures.back()->maker = self(self, *t.made, tables);
       if (t.sample && !grids[k]) {
-        given.textures.back()->table = table(*t.sample, whole ? *whole : *q, tables, longest);
+        given.textures.back()->table = table(*t.sample, tables);
       } else if (t.sample) {
         auto& to = *given.textures.back();
         const eval::GridTexture shape = eval::GridTexture::of(t.sample->count);
@@ -380,7 +387,7 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
   std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t, S::TexelFormat>, Question> questions;
   for (const auto& c : *calls) {
     auto& [source, whole, tables] = questions[{c->shader, c->width, c->height, c->format}];
-    auto q = question(question, *c, whole ? whole->check.get() : nullptr, tables, kLongest);
+    auto q = question(question, *c, tables);
     if (!whole) {
       whole = std::make_shared<W::RequestT>();
       source = std::size_t(source_of(*c) - sources_.begin());
@@ -389,6 +396,7 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
       whole->check->scene.push_back(std::move(q->scene[0]));
     }
   }
+  for (auto& [_, q] : questions) q.whole->check->tables = std::move(q.tables.all);
   std::vector<Asked> asked;
   for (auto& [_, q] : questions) asked.push_back({q.source, std::async(std::launch::async, [r = q.whole] { return ask(*r); })});
   bool ok = true;
