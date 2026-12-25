@@ -33,28 +33,28 @@ struct Push {
   A frame, lists, own, work, edge, others, rest, k, s, more, light, a, b, scene, moving, still;
 };
 struct PushKeep {
-  A frame, lists, own, work, edge, others, rest, k, s, more, light, a, b, kept_k, kept_rest, cells;
+  A frame, lists, own, work, edge, others, rest, k, s, more, light, a, b, pixels, kept_rest, cells;
 };
 struct PushTake {
   A frame, lists, own, work, edge, others, rest, k, s, more, light, a, b, from, knots;
 };
 struct From {  // a row of its pass's table
-  A key_k[2], key_light[2], key_a[2], key_b[2], key_rest[2], key_cells[2], now_k, now_more, now_light, now_a, now_b, now_others, now_rest;
+  A key_pixels[2], key_rest[2], key_cells[2], now_k, now_more, now_light, now_a, now_b, now_others, now_rest;
   U now_room, now_by, key_room[2];
-  A linear, copies;
+  A copies;
   view3d::abi::CopiedPlaces places;
   U draws, pad;
 };
-static_assert(sizeof(From) == 272);
+static_assert(sizeof(From) == 216);
 static_assert(sizeof(Push) == shaders::push::around::g::size && sizeof(PushKeep) == shaders::push::around_keep::g::size &&
               sizeof(PushTake) == shaders::push::around_take::g::size);
 constexpr A kTilesHead = 64, kOwnHead = 64, kWorkHead = 16;  // bytes
 constexpr U kOwnCount = 4, kOwnRest = 5;     // words of the latter
-constexpr U kCellSide = 4, kCellBytes = 2 * 32;
+constexpr U kCellSide = 4, kCellBytes = 2 * 32, kPixelBytes = 24;
 constexpr U kKeptWords = 6;                  // of one of a key view's other surfaces
 
 // The nodes' own slots, in this order, and what else a pass uses.
-enum class Of : U { Values, Tiles, Own, Work, Edge, Report, Table, K, S, More, Others, Scene, Moving, Still, Light, OpenA, OpenB, Rest, Knots, KeptK, KeptRest, Cells, KeyViews, Now, Copies };
+enum class Of : U { Values, Tiles, Own, Work, Edge, Report, Table, K, S, More, Others, Scene, Moving, Still, Light, OpenA, OpenB, Rest, Knots, Pixels, KeptRest, Cells, KeyViews, Now, Copies };
 struct Used {
   Of what;
   gpu::Access access;
@@ -118,8 +118,8 @@ std::vector<Step> make(Form form) {
     ask("ask", "csAskAll", "csAloneAll", "csOwnAll", "csAcrossAll", "csDownAll", {{Scene, Read}});
     for (const auto& [name, entry] : {std::pair{"across far", "csAcrossFar"}, std::pair{"down far", "csDownFar"}})
       out.push_back({name, entry, Module::Rays, 8, with(seen, {{Work, ReadWrite}, {Edge, Read}})});
-    out.push_back({"keep", "csKeep", Module::Keep, 8, with(with(seen, opens), {{Work, Read}, {Light, Write}, {KeptK, Write}, {KeptRest, Write}})});
-    out.push_back({"cells", "csCells", Module::Keep, kCells, {{Values, Read}, {KeptK, Read}, {Light, Read}, {OpenA, Read}, {OpenB, Read}, {Cells, Write}}});
+    out.push_back({"keep", "csKeep", Module::Keep, 8, with(seen, {{Work, Read}, {Pixels, Write}, {KeptRest, Write}})});
+    out.push_back({"cells", "csCells", Module::Keep, kCells, {{Values, Read}, {Pixels, Read}, {Cells, Write}}});
     report();
     return out;
   }
@@ -161,7 +161,7 @@ const std::vector<Made>& made(Form form) {
   return all[U(form)];
 }
 
-SlotRef slot(Of what, bool key) {
+SlotRef slot(Of what) {
   switch (what) {
     case Of::K: return SlotRef::input(Seen, 0, view3d::SurfacesK);
     case Of::S: return SlotRef::input(Seen, 0, view3d::SurfacesS);
@@ -170,12 +170,12 @@ SlotRef slot(Of what, bool key) {
     case Of::Scene: return SlotRef::input(Scenes, 0);
     case Of::Moving: return SlotRef::input(Scenes, 1);
     case Of::Still: return SlotRef::input(Scenes, 2);
-    case Of::Light: return SlotRef::output(graph::Port::Main, key ? U(KeyLightPart) : U(view3d::AroundLightPart));
-    case Of::OpenA: return SlotRef::output(graph::Port::Main, key ? U(KeyA) : U(view3d::AroundA));
-    case Of::OpenB: return SlotRef::output(graph::Port::Main, key ? U(KeyB) : U(view3d::AroundB));
+    case Of::Light: return SlotRef::output(graph::Port::Main, view3d::AroundLightPart);
+    case Of::OpenA: return SlotRef::output(graph::Port::Main, view3d::AroundA);
+    case Of::OpenB: return SlotRef::output(graph::Port::Main, view3d::AroundB);
     case Of::Rest: return SlotRef::output(graph::Port::Main, view3d::AroundRest);
     case Of::Knots: return SlotRef::output(graph::Port::Main, view3d::AroundKnots);
-    case Of::KeptK: return SlotRef::output(graph::Port::Main, KeyK);
+    case Of::Pixels: return SlotRef::output(graph::Port::Main, KeyPixels);
     case Of::Cells: return SlotRef::output(graph::Port::Main, KeyCells);
     case Of::KeptRest: return SlotRef::output(graph::Port::Main, KeyRest);
     default: return SlotRef::own(U(what));
@@ -200,7 +200,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
       if (u.what == Of::KeyViews) {
         for (U e = 0; e < n.inputs[Keys].size(); ++e)
           if (n.inputs[Keys][e].first_same == e)
-            for (const U part : {KeyK, KeyLightPart, KeyA, KeyB, KeyRest, KeyCells}) p.uses.push_back({SlotRef::input(Keys, std::int32_t(e), part), u.access, stages});
+            for (const U part : {KeyPixels, KeyRest, KeyCells}) p.uses.push_back({SlotRef::input(Keys, std::int32_t(e), part), u.access, stages});
         continue;
       }
       if (u.what == Of::Copies) {
@@ -216,7 +216,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
       }
       if (u.what >= Of::Scene && u.what <= Of::Still)
         if (const U e = U(u.what) - U(Of::Scene); n.inputs[Scenes][e].first_same != e) continue;  // another's name for the same
-      p.uses.push_back({slot(u.what, key), u.access, stages});
+      p.uses.push_back({slot(u.what), u.access, stages});
     }
     f.passes.push_back(std::move(p));
   }
@@ -248,7 +248,7 @@ A key_pixels(const void* frame, const Node& n) { return A(key_size(frame, n)[0])
 A places(const SizeContext& c) { return (A(c.width) * c.height + 3) / 4 * 4; }
 A cells_of(A width, A height) { return ((width + kCellSide - 1) / kCellSide) * ((height + kCellSide - 1) / kCellSide); }
 std::vector<std::vector<A>> outputs(const SizeContext& c) {
-  if (form_of(*c.nodes[0]) == Form::Key) return {{0, 0, 0, 0, (places(c) + kKeptWords * rest_room(c)) * 4, cells_of(c.width, c.height) * kCellBytes}};
+  if (form_of(*c.nodes[0]) == Form::Key) return {{cells_of(c.width, c.height) * kCellSide * kCellSide * kPixelBytes, (places(c) + kKeptWords * rest_room(c)) * 4, cells_of(c.width, c.height) * kCellBytes}};
   std::vector<A> out{0, 0, 0, rest_room(c) * view3d::kAroundBytes};
   if (form_of(*c.nodes[0]) == Form::Frame) out.push_back(view3d::knots_bytes(c.width, c.height));
   return {out};
@@ -353,8 +353,8 @@ void record(RecordContext& c) {
     const U u = find(at);
     return u < c.tmpl.uses.size() ? e->handle(c.uses[u].at(0)) : 0;
   };
-  const auto a = [&](Of what) { return address(slot(what, key)); };
-  const auto h = [&](Of what) { return handle(slot(what, key)); };
+  const auto a = [&](Of what) { return address(slot(what)); };
+  const auto h = [&](Of what) { return handle(slot(what)); };
   // The element of a port that names the same node first.
   const auto first = [&](U port, U element) {
     U at = 0;
@@ -375,11 +375,9 @@ void record(RecordContext& c) {
   if (s.module == Module::Take) {
     const TableRow row = c.table(*e);
     From from{};
-    from.linear = c.device.samplerHandle({});
     for (U k = 0; k < n.inputs[Keys].size(); ++k) {
       const std::int32_t at = first(Keys, k);
-      from.key_k[k] = handle(SlotRef::input(Keys, at, KeyK)), from.key_light[k] = handle(SlotRef::input(Keys, at, KeyLightPart));
-      from.key_a[k] = handle(SlotRef::input(Keys, at, KeyA)), from.key_b[k] = handle(SlotRef::input(Keys, at, KeyB));
+      from.key_pixels[k] = address(SlotRef::input(Keys, at, KeyPixels));
       const SlotRef rest = SlotRef::input(Keys, at, KeyRest);
       from.key_cells[k] = address(SlotRef::input(Keys, at, KeyCells));
       from.key_rest[k] = address(rest), from.key_room[k] = U((bytes_of(rest) / 4 - (key_pixels(c.frame, n) + 3) / 4 * 4) / kKeptWords);
@@ -401,7 +399,7 @@ void record(RecordContext& c) {
     p.take = {a(Of::Values), a(Of::Tiles), a(Of::Own), a(Of::Work), a(Of::Edge), a(Of::Others), a(Of::Rest), h(Of::K), h(Of::S), h(Of::More), h(Of::Light), h(Of::OpenA), h(Of::OpenB), row.address, a(Of::Knots)};
     bytes = sizeof(PushTake);
   } else if (s.module == Module::Keep) {
-    p.keep = {a(Of::Values), 0, 0, a(Of::Work), 0, a(Of::Others), 0, h(Of::K), h(Of::S), h(Of::More), h(Of::Light), h(Of::OpenA), h(Of::OpenB), h(Of::KeptK), a(Of::KeptRest), a(Of::Cells)};
+    p.keep = {a(Of::Values), 0, 0, a(Of::Work), 0, a(Of::Others), 0, h(Of::K), h(Of::S), h(Of::More), 0, 0, 0, a(Of::Pixels), a(Of::KeptRest), a(Of::Cells)};
     bytes = sizeof(PushKeep);
   } else {
     p.rays = {a(Of::Values), a(Of::Tiles), a(Of::Own), a(Of::Work), a(Of::Edge), a(Of::Others), a(Of::Rest), h(Of::K), h(Of::S), h(Of::More), h(Of::Light), h(Of::OpenA), h(Of::OpenB), h(Of::Scene), 0, 0};
@@ -716,15 +714,14 @@ std::shared_ptr<const regions::FrameContext> KeptViews::get(const ir::Hash& what
 void register_sky(Registry& r) {
   std::string error;
   const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_sky: " + error); };
-  const auto texture = [](const char* name, gpu::Format format, const char* defined_by) {
-    return Component{name, gpu::SlotKind::Texture, format, gpu::kTexSampled | gpu::kTexStorage | gpu::kTexCopySrc, 0, gpu::Memory::Scratch, defined_by};
-  };
-  Component rest;
-  rest.name = "rest", rest.kind = gpu::SlotKind::Bytes, rest.record_bytes = 4, rest.defined_by = "k";
-  Component cells = rest;
-  cells.name = "cells";
-  require(r.add_form({kKeyForm, {texture("k", gpu::Format::RG32Uint, ""), texture("light", gpu::Format::RGBA16Float, "k"),
-                                 texture("open", gpu::Format::RGBA16Float, "k"), texture("open 2", gpu::Format::RGBA16Float, "k"), rest, cells}, "", false}, &error));
+  std::vector<Component> parts;
+  for (const char* name : {"pixels", "rest", "cells"}) {
+    Component c;
+    c.name = name, c.kind = gpu::SlotKind::Bytes, c.record_bytes = 4;
+    if (!parts.empty()) c.defined_by = "pixels";
+    parts.push_back(c);
+  }
+  require(r.add_form({kKeyForm, parts, "", false}, &error));
   for (const Form form : {Form::Key, Form::Moving, Form::Frame}) {
     const bool key = form == Form::Key;
     NodeKind k;

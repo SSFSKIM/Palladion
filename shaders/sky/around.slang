@@ -111,8 +111,14 @@ Opens worked(uint4 w) {
     return o;
 }
 
-// A key view's light once more, by 4 x 4 of its pixels: a frame looks up a few hundred thousand places in it, and what they
-// cost is the memory that they touch. A cell tells of up to two things in it, each near enough flat there and with a light
+// A key view's product. A frame looks up a few hundred thousand places in it, and what they cost is the memory that they
+// touch: so all of a pixel is in one place, and those next to it are near, 4 x 4 of them after one another.
+struct KeyPixel {
+    uint2 k;      // its first surface's, as Surfaces::k; 0, or how many alone: there is none, or no light falls on it
+    uint2 light;  // kAroundForm's halves
+    uint2 open;   // packOpens
+};
+// And once more by those cells, which is less still to touch. A cell tells of up to two things in it, each near enough flat there and with a light
 // that changes evenly: where it lies, its light in the cell's middle, and what a pixel to the right and one down add.
 struct KeyPatch {
     uint flat;   // its normal in 16 bits, and which of the cell's pixels it is, their rows in order; 0: there is none
@@ -123,6 +129,10 @@ struct KeyPatch {
 };
 static const uint kCell = 4u, kPatches = 2u;
 uint2 cellsOf(uint2 size) { return (size + kCell - 1u) / kCell; }
+uint pixelIn(uint2 size, uint2 p) {
+    const uint2 cell = p / kCell, on = p - cell * kCell;
+    return (cell.y * cellsOf(size).x + cell.x) * kCell * kCell + on.y * kCell + on.x;
+}
 static const float kStep = .7;
 float4 bytesOf(uint w) { return (float4(uint4(w, w >> 8, w >> 16, w >> 24) & 255u) - 127.0) / 127.0; }
 float4 stepsOf(float4 light, uint w) { return bytesOf(w) * (light + .01) * kStep; }
@@ -141,10 +151,8 @@ void patchAt(KeyPatch v, float2 px, out float4 light, out Opens opens) {
 
 // What a frame takes from.
 struct From {
-    uint2 keyK[2];     // a key view's product: its surfaces' k and light; and their places in `rest` by pixel, then those,
-    uint2 keyLight[2]; // k, light and Opens together
-    uint2 keyA[2], keyB[2];
-    uint* keyRest[2];
+    KeyPixel* keyPixels[2];
+    uint* keyRest[2];  // by pixel, where its other surfaces begin; then those, k, light and Opens together
     KeyPatch* keyCells[2];
     uint2 nowK;        // the surfaces that `now` is of, each `nowBy`th pixel's: k, `more` and `rest`; and what it holds of them
     uint2 nowMore;
@@ -154,7 +162,6 @@ struct From {
     uint nowRoom;      // records of the last
     uint nowBy;
     uint keyRoom[2];   // and of the key views' other surfaces
-    uint2 linear;      // a sampler, between texels and held at the edge
     uint* copies;      // the product of engine.copies, where copies have moved since the view that `now` is of
     CopiedPlaces places;  // `then`: that view's
     uint draws, pad;   // how many there are: the word of every copy's chunk (surfaces.slang, drawIn)
@@ -178,7 +185,7 @@ struct Push {
     uint64_t from;  // From
     uint4* knots;
 #elif defined(KEEP)
-    uint2 keptK;
+    KeyPixel* pixels;
     uint* keptRest;
     KeyPatch* cells;
 #else
@@ -537,34 +544,16 @@ FromKey fromKey<let Quick : bool>(uint j, Spot s, float tolerance) {
         o.unknown = true;
         return o;
     }
-    DescriptorHandle<Texture2D<uint2>> ks = DescriptorHandle<Texture2D<uint2>>(of->keyK[j]);
-    DescriptorHandle<Texture2D<float4>> lights = DescriptorHandle<Texture2D<float4>>(of->keyLight[j]);
-    // Its four are pixels of one flat thing nearly everywhere: then what they hold is one filtered read.
-    uint2 keys[4];
-    bool one = true;
-    [ForceUnroll] for (uint c = 0; c < 4; ++c) {
-        const int2 at = all.first + int2(c & 1u, c >> 1);
-        keys[c] = ks.Load(int3(clamp(at, 0, all.wide - 1), 0));
-        const Corner q = cornerOf(v, all, c, s.flat);
-        one = one && keys[c].y == keys[0].y && (q.share == 0.0 || abs(q.into * asfloat(keys[c].x) + q.from - all.plane) * tolerance < .8);
-    }
-    if (one && keys[0].y >> 28 != 0u && dot(fromOctahedral(keys[0].y, 14), s.flat) > .9) {
-        const DescriptorHandle<SamplerState> linear = DescriptorHandle<SamplerState>(of->linear);
-        const float2 at = (float2(all.first) + all.part + .5) / float2(all.wide);
-        o.light = lights.SampleLevel(linear, at, 0.0), o.found = 1.0;
-        o.opens.a = DescriptorHandle<Texture2D<float4>>(of->keyA[j]).SampleLevel(linear, at, 0.0), o.opens.b = DescriptorHandle<Texture2D<float4>>(of->keyB[j]).SampleLevel(linear, at, 0.0);
-        return o;
-    }
+    KeyPixel* pixels = of->keyPixels[j];
     [ForceUnroll] for (uint c = 0; c < 4; ++c) {
         const Corner q = cornerOf(v, all, c, s.flat);
         if (q.share == 0.0) continue;
-        const uint2 key = keys[c];
-        const uint n = key.y >> 28;
+        const KeyPixel there = pixels[pixelIn(uint2(all.wide), uint2(q.at))];
+        const uint n = there.k.y >> 28;
         if (n == 0u) continue;
-        float w = isIt(q, all, key, s.flat, tolerance);
+        float w = there.k.x == 0u ? 0.0 : isIt(q, all, there.k, s.flat, tolerance);
         if (w > 0.0) {
-            const float4 light = lights.Load(int3(q.at, 0));
-            if (light.w >= 0.0) o.light += light * (q.share * w), o.found += q.share * w, o.opens = plus(o.opens, opensAt(of->keyA[j], of->keyB[j], q.at), q.share * w);
+            o.light += aroundOf(there.light) * (q.share * w), o.found += q.share * w, o.opens = plus(o.opens, opensOf(there.open), q.share * w);
             continue;
         }
         if (n == 1u) continue;
@@ -1396,11 +1385,11 @@ void settle(bool all, uint2 id) {
     const int2 p = int2(id);
     const Pixel x = pixelAt(p);
 #ifdef KEEP
-    // Where no light falls on the first surface it is at no depth that a surface of a frame could have.
-    DescriptorHandle<RWTexture2D<uint2>>(g.keptK).Store(p, x.count == 0u || surfaceIn(x, p, 0u).lit ? x.first : uint2(asuint(1e30), x.first.y));
+    // It is written below where light falls on the first surface.
+    KeyPixel* kept = g.pixels + pixelIn(size(), id);
+    kept->k = uint2(0u, x.count > 1u ? x.count << 28 : 0u);
     const uint pixels = size().x * size().y;
     if (x.count > 1u) g.keptRest[uint(p.y) * size().x + uint(p.x)] = x.more;
-    if (x.count == 0u) setLight(p, 0.0);
 #endif
     for (uint k = 0; k < x.count; ++k) {
         const Surface s = surfaceIn(x, p, k);
@@ -1417,7 +1406,8 @@ void settle(bool all, uint2 id) {
         if (asks == kWaitsMoving.x) light.w += kOfMoving;
 #ifdef KEEP
         if (k == 0u) {
-            setLight(p, light), setOpens(p, opens);
+            const KeyPixel is = { x.first, packAround(light), packOpens(opens) };
+            if (s.lit) *kept = is;
         } else {
             const uint2 a = keyIn(x, k), b = packAround(light), c = packOpens(opens);
             uint* to = g.keptRest + (pixels + 3u) / 4u * 4u + kKeptWords * s.index;
@@ -1445,20 +1435,19 @@ void csCells(uint3 id : SV_DispatchThreadID) {
     KeyPatch* to = g.cells + kPatches * (id.y * n.x + id.x);
     [ForceUnroll] for (uint k = 0; k < kPatches; ++k) to[k].flat = 0u;
     const int2 low = int2(id.xy * kCell);
-    DescriptorHandle<Texture2D<uint2>> ks = DescriptorHandle<Texture2D<uint2>>(g.keptK);
+    KeyPixel* all = g.pixels + pixelIn(size(), uint2(low));  // of a cell in their order
     // From the middle outwards: a patch lies about the pixel that it begins with.
     static const uint kOrder[16] = { 5, 6, 9, 10, 4, 1, 2, 7, 11, 14, 13, 8, 0, 3, 15, 12 };
     uint free = 0u, told = 0u;
     for (uint i = 0; i < 16u; ++i) {
         const int2 p = low + int2(i & 3u, i >> 2);
         if (any(p >= int2(size()))) continue;
-        const uint2 k = ks.Load(int3(p, 0));
-        if (k.y >> 28 != 0u && asfloat(k.x) < 1e30) free |= 1u << i;
+        if (all[i].k.x != 0u) free |= 1u << i;
     }
     for (uint i = 0; i < 16u && free != 0u && told < kPatches; ++i) {
         if ((free >> kOrder[i] & 1u) == 0u) continue;
         const int2 first = low + int2(kOrder[i] & 3u, kOrder[i] >> 2);
-        const uint2 seed = ks.Load(int3(first, 0));
+        const uint2 seed = all[kOrder[i]].k;
         float2 side;
         const Plane m = planeOf(uint2(first), seed, side);
         // The line through its pixels' light with the least squares, which leans less where few of them say how.
@@ -1470,13 +1459,13 @@ void csCells(uint3 id : SV_DispatchThreadID) {
         for (uint q = 0; q < 16u; ++q) {
             if ((free >> q & 1u) == 0u) continue;
             const int2 p = low + int2(q & 3u, q >> 2);
-            const uint2 k = ks.Load(int3(p, 0));
-            if (abs(along(m, float2(p) + .5, asfloat(k.x)) - m.at) * m.tolerance > .5 || dot(fromOctahedral(k.y, 14), m.flat) < .98) continue;
+            const KeyPixel is = all[q];
+            if (abs(along(m, float2(p) + .5, asfloat(is.k.x)) - m.at) * m.tolerance > .5 || dot(fromOctahedral(is.k.y, 14), m.flat) < .98) continue;
             its |= 1u << q;
             const float2 at = float2(q & 3u, q >> 2) - 1.5;
-            const float4 light = lightAt(p);
+            const float4 light = aroundOf(is.light);
             sum += light, sumX += light * at.x, sumY += light * at.y, most = max(most, light);
-            opens = plus(opens, opensAt(g.openA, g.openB, p), 1.0);
+            opens = plus(opens, opensOf(is.open), 1.0);
             xs += float3(1.0, at), xx += float3(at.x * at.x, at.y * at.y, at.x * at.y);
         }
         free &= ~its;
@@ -1500,13 +1489,12 @@ void csCells(uint3 id : SV_DispatchThreadID) {
         bool good = true;
         for (uint q = 0; q < 16u && good; ++q) {
             if ((its >> q & 1u) == 0u) continue;
-            const int2 p = low + int2(q & 3u, q >> 2);
             float4 light;
             Opens said;
             patchAt(v, float2(q & 3u, q >> 2) - 1.5, light, said);
-            const float4 off = light - lightAt(p);
+            const float4 off = light - aroundOf(all[q].light);
             squares += off * off;
-            const Opens is = opensAt(g.openA, g.openB, p);
+            const Opens is = opensOf(all[q].open);
             const float open = kOpenAtOne * is.a.x + 4.0 * kLeast;
             good = !any(abs(off) > least) && !any(abs(said.a - is.a) > open) && !any(abs(said.b - is.b) > open);
         }
@@ -1515,12 +1503,13 @@ void csCells(uint3 id : SV_DispatchThreadID) {
         for (int q = 0; q < 36 && good && its != 0xffffu; ++q) {
             const int2 at = int2(q % 6, q / 6) - 1, p = low + at;
             if (all(at >= 0 && at < int(kCell)) || any(p < 0) || any(p >= int2(size()))) continue;
-            const uint2 k = ks.Load(int3(p, 0));
-            if (k.y >> 28 == 0u || abs(along(m, float2(p) + .5, asfloat(k.x)) - m.at) * m.tolerance > .5 || dot(fromOctahedral(k.y, 14), m.flat) < .98) continue;
+            const KeyPixel is = g.pixels[pixelIn(size(), uint2(p))];
+            const uint2 k = is.k;
+            if (k.x == 0u || abs(along(m, float2(p) + .5, asfloat(k.x)) - m.at) * m.tolerance > .5 || dot(fromOctahedral(k.y, 14), m.flat) < .98) continue;
             float4 light;
             Opens said;
             patchAt(v, float2(at) - 1.5, light, said);
-            good = !any(abs(light - lightAt(p)) > 2.0 * least);
+            good = !any(abs(light - aroundOf(is.light)) > 2.0 * least);
         }
         if (good) to[told++] = v;
     }
