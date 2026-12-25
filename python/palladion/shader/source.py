@@ -97,29 +97,31 @@ _ASKED = ("-frames:v", "1", "-sws_flags", "accurate_rnd+full_chroma_int+full_chr
           "-c:v", "pam", "-f", "image2pipe", "-")
 
 
-def decoded(file: Path | bytes, what: str, ending: str | None = None, digest: str | None = None) -> np.ndarray:
+def decoded(file: Path | bytes, what: str, ending: str | None = None) -> np.ndarray:
     """A picture's file as `pixels` gives it, or its bytes, where it lies in another file. ffmpeg knows some kinds (TGA, TIFF,
-    EXR) by the name alone: `ending` is the name's, ".tga", where the file has another. `digest`: the bytes' SHA-256 in hex,
-    where it is known.
+    EXR) by the name alone: `ending` is the name's, ".tga", where the file has another.
 
     ffmpeg takes 0.15 s for a picture 2000 pixels wide, at every edit of a script that has one. So the pixels are kept
-    between runs (palladion/results), by all that they follow from: the bytes, that ending, and which ffmpeg it is."""
+    between runs (palladion/results), by all that they follow from: the bytes, that ending, which ffmpeg it is, and this
+    module's text."""
     from palladion import results
 
     if (program := shutil.which("ffmpeg")) is None:
         raise FileNotFoundError(f"{what}: a picture's file is read by ffmpeg, which is not on the path; tools/env puts it "
                                 "there")
-    if isinstance(file, Path) and ending is None:
-        ending = file.suffix
-    if digest is None:
-        digest = hashlib.sha256(file.read_bytes() if isinstance(file, Path) else file).hexdigest()
+    if isinstance(file, Path):  # read once: its author may save it at any moment
+        file, ending = file.read_bytes(), file.suffix if ending is None else ending
     s = os.stat(program := os.path.realpath(program))
-    key = hashlib.sha256(repr((digest, ending, _ASKED, program, s.st_size, s.st_mtime_ns)).encode()).hexdigest()
-    return results.by_content("sdk.picture", key, lambda: _by_ffmpeg(program, file, what, ending))
+    key = (hashlib.sha256(file).digest(), ending, program, s.st_size, s.st_mtime_ns, _itself())
+    return results.by_content("pictures", hashlib.sha256(repr(key).encode()).hexdigest(), lambda: _by_ffmpeg(program, file, what, ending))
 
 
-def _by_ffmpeg(program: str, file: Path | bytes, what: str, ending: str | None) -> np.ndarray:
-    data = file.read_bytes() if isinstance(file, Path) else file
+@functools.cache
+def _itself() -> bytes:
+    return hashlib.sha256(Path(__file__).read_bytes()).digest()
+
+
+def _by_ffmpeg(program: str, data: bytes, what: str, ending: str | None) -> np.ndarray:
     with tempfile.TemporaryDirectory() if ending is not None else contextlib.nullcontext() as d:
         asked = "pipe:0"
         if d is not None:

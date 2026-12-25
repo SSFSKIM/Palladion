@@ -1,6 +1,7 @@
 import hashlib
 import os
 import stat
+import threading
 from pathlib import Path
 
 import pytest
@@ -109,5 +110,14 @@ def test_a_file_that_is_here_and_whole_is_not_written_again(tmp_path, monkeypatc
         store.put_file(src, expect="sha256:" + "0" * 64)
     assert e.value.code == LOCK_BLOB_MISMATCH
     os.chmod(path, 0o644)
+    assert store.put_file(src) == blob_id and stat.S_IMODE(path.stat().st_mode) == 0o444
+    inode = path.stat().st_ino
+    os.chmod(path, 0o644)
     path.write_bytes(b"0123456780")
+    os.chmod(path, 0o444)
     assert store.put_file(src) == blob_id and store.verify(blob_id) and path.stat().st_ino != inode
+    os.mkfifo(pipe := tmp_path / "pipe")
+    writer = threading.Thread(target=pipe.write_bytes, args=(b"0123456789",))
+    writer.start()
+    assert store.put_file(pipe) == blob_id
+    writer.join()

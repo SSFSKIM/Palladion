@@ -715,6 +715,24 @@ def test_a_picture_s_file_is_decoded_once_for_all_runs(tmp_path):
     assert run() == "1 [20, 255, 255, 255] False"
     picture(10)
     assert run() == "0 [10, 255, 255, 255] False"
-    for kept in (tmp_path / "cache").rglob("sdk.picture-*"):
+    for kept in (tmp_path / "cache").rglob("pictures-*"):
         kept.write_bytes(kept.read_bytes()[:-1])  # cut short: as good as none
     assert run() == "1 [10, 255, 255, 255] False"
+
+
+def test_a_picture_saved_while_it_is_read_is_kept_as_what_was_read(tmp_path, monkeypatch):
+    from palladion.shader import source
+    from palladion.three_d.tests.gltf_maker import png
+
+    def picture(red: int) -> bytes:
+        return png(np.full((4, 6, 4), (red, 0, 0, 255), np.uint8))
+
+    file, by_ffmpeg = tmp_path / "it.png", source._by_ffmpeg
+    store = Store(tmp_path / "cache" / "results")
+    monkeypatch.setattr(results, "_store", lambda f=None: store)
+    monkeypatch.setattr(source, "_by_ffmpeg", lambda *a: file.write_bytes(picture(20)) and by_ffmpeg(*a))
+    file.write_bytes(picture(10))
+    assert source.decoded(file, "it")[0, 0, 0] == 10
+    file.write_bytes(picture(10))
+    assert source.decoded(file, "it")[0, 0, 0] == 10
+    assert len(list((tmp_path / "cache" / "pictures").iterdir())) == 1 and not store.root.exists()

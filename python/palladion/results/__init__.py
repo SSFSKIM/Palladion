@@ -215,16 +215,17 @@ def _compare(told: _Told, kept, now) -> None:
 _stores: dict[Path, object] = {}
 
 
-def by_content(name: str, key: str, make):
+def by_content(kind: str, key: str, make):
     """What `make()` gives, which follows from what `key` is a digest of and from nothing else: read from the store where
-    a run before this one made it. For the SDK's own slow steps, as `cached` is for a script's."""
+    a run before this one made it. For the SDK's own slow steps, as `cached` is for a script's; each `kind` has a folder of
+    its own beside `results/`, a quarter as large, so that it can't push out what took a script half a minute."""
     from .store import Packed
 
     with _hushed():
-        store = _store()
-        if store is None:
+        if (beside := _store()) is None:
             return make()
-        path = store.path(name, key)
+        store = beside.beside(kind, .25)
+        path = store.path(kind, key)
         found = store.load(path)
         if found and os.environ.get("PALLADION_CACHED") != "check":
             with contextlib.suppress(Exception):
@@ -235,7 +236,7 @@ def by_content(name: str, key: str, make):
     with _hushed(), contextlib.suppress(Refused):  # of a store that can't be written to: then it is made each time
         packed = Packed.of(result, None)
         if found and packed.arrays != found[1].arrays:
-            raise ResultDiffers(f"{name} made again from the same bytes gives another result than the one kept, {path}")
+            raise ResultDiffers(f"one of the {kind} made again from the same bytes gives another result than the one kept, {path}")
         if not found:
             store.save(path, packed, {}, seconds, [])
         result = packed.result()

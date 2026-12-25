@@ -40,7 +40,7 @@ def _read(image) -> np.ndarray:
         begins = f.read(4096)
     if begins.lstrip()[:1] == b"<":
         raise ValueError(f"ImagePaint({name!r}): a picture is a PNG, a JPEG, a WebP and the like; for an SVG file there is `P.SVGMobject`")
-    return source.decoded(blob, f"ImagePaint({name!r})", Path(name).suffix, blob.name)
+    return source.decoded(blob, f"ImagePaint({name!r})", Path(name).suffix)
 
 
 def _array(image) -> np.ndarray:

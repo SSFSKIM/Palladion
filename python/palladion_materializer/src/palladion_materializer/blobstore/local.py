@@ -52,6 +52,13 @@ def _hex(blob_id: str) -> str:
     return blob_id[len("sha256:"):]
 
 
+def _digest(f: BinaryIO) -> str:
+    h = hashlib.sha256()
+    for chunk in iter(lambda: f.read(_CHUNK), b""):
+        h.update(chunk)
+    return h.hexdigest()
+
+
 class BlobStore:
     def __init__(self, root: str | os.PathLike[str]):
         self.root = Path(root)
@@ -96,11 +103,8 @@ class BlobStore:
         p = self.path(blob_id)
         if not p.is_file():
             return False
-        h = hashlib.sha256()
         with open(p, "rb") as f:
-            for chunk in iter(lambda: f.read(_CHUNK), b""):
-                h.update(chunk)
-        return h.hexdigest() == _hex(blob_id)
+            return _digest(f) == _hex(blob_id)
 
     def put_bytes(self, data: bytes, *, expect: str | None = None) -> str:
         import io
@@ -111,10 +115,13 @@ class BlobStore:
         """`put_stream` of a file. A script names its files at every run, so one that is here already, whole and since long
         enough that whoever put it has flushed it, is only looked at: each flush of a write takes milliseconds."""
         with open(path, "rb") as f:
-            blob_id = "sha256:" + hashlib.file_digest(f, "sha256").hexdigest()
+            if not f.seekable():  # a pipe
+                return self.put_stream(f, expect=expect)
+            blob_id = "sha256:" + _digest(f)
             if expect in (None, blob_id):
                 try:
-                    if time.time() - self.path(blob_id).stat().st_ctime > _FLUSHED and self.verify(blob_id):
+                    s = self.path(blob_id).stat()
+                    if time.time() - s.st_ctime > _FLUSHED and not s.st_mode & 0o222 and self.verify(blob_id):
                         return blob_id
                 except OSError:
                     pass
