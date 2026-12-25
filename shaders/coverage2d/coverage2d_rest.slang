@@ -14,6 +14,13 @@ uint netOf(uint* table, uint4* places, Row row, uint kind) {
     return kind == PAINT_PICTURE || kind == PAINT_IMAGE || kind == PAINT_SOFT ? row.more() : table[row.more() + PLACE_NET];
 }
 
+// The square of how far a place is from the stretch that goes from 0 to `e`.
+float offStretch(float2 q, float2 e) {
+    const float s = clamp((q.x * e.x + q.y * e.y) * inverse((e.x * e.x + e.y * e.y) + asfloat(0x21800000u)), 0.0f, 1.0f);
+    const float2 d = q - s * e;
+    return d.x * d.x + d.y * d.y;
+}
+
 RestPlace restAt(uint* net, uint2 pixel) {
     const uint4 head = ((uint4*)net)[0], next = ((uint4*)net)[1];
     const int2 cell = clamp((int2(pixel) - int2(head.xy)) >> int(next[NET_SHIFT % 4]), int2(0), int2(head.zw) - 1);
@@ -32,6 +39,27 @@ RestPlace restAt(uint* net, uint2 pixel) {
         const float least = min(min(one, two), (1.0f - one) - two);
         if (least > most) {
             most = least;
+            l1 = one;
+            l2 = two;
+            best = at;
+            a = u;
+            b = v;
+        }
+    }
+    // Outside of all, as a border's pixels are: that of the nearest in pixels. By their shares it would be a large one, though of another limb.
+    float near_ = 1.0e38f;
+    k = most < -NET_SLACK && list.y > 1u ? list.y : 0u;
+    [loop] while (k != 0u) {
+        --k;
+        const uint at = (TRIANGLE_WORDS / 4u) * names[k];
+        const float4 u = asfloat(triangles[at]), v = asfloat(triangles[at + 1u]);
+        const float one = (u.x * p.x + u.y * p.y) + u.z, two = (u.w * p.x + v.x * p.y) + v.y;
+        const float det = u.x * v.x - u.y * u.w, by = inverse(abs(det)), per = det < 0.0f ? -by : by;
+        const float2 e = float2(v.x * per, -(u.w * per)), f = float2(-(u.y * per), u.x * per);  // its sides from the first corner
+        const float2 q = one * e + two * f;
+        const float off = min(min(offStretch(q, e), offStretch(q, f)), offStretch(q - e, f - e));
+        if (off < near_) {
+            near_ = off;
             l1 = one;
             l2 = two;
             best = at;

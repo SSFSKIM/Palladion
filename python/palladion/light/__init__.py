@@ -474,13 +474,20 @@ class Body:
             self.ups[k] = grid, inside, F.swelled(grid, inside, [(self.lines[k], self.evenodd[k])])
         return self.ups[k]
 
+    @functools.cached_property
+    def plain(self) -> tuple:
+        """The whole's heights, over all of it."""
+        return self.grid, *_numbers(self.whole)
+
     def own(self, k: int) -> tuple:
-        """The whole's swell and some of the k-th shape's own on it, over that shape alone."""
+        """The whole's swell and some of the k-th shape's own on it, over that shape alone. What is painted on it has the whole's,
+        over all of it: a mouth opens past the place it had as it was lit."""
+        if not self.placed[k].swells:
+            return self.plain
         if k not in self.owns:
             own, _, up = self.up(k)
             z = self.grid.smooth(self.whole, *own.middles())
-            if self.placed[k].swells:
-                z = z + F.share(up.max(), self.whole.max()) * np.maximum(up, -3 * own.cell)
+            z = z + F.share(up.max(), self.whole.max()) * np.maximum(up, -3 * own.cell)
             self.owns[k] = own, *_numbers(z)
         return self.owns[k]
 

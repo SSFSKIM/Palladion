@@ -8,6 +8,7 @@
 
 #include "palladion/render/coverage2d/maps.h"
 #include "palladion/render/coverage2d/paint.h"
+#include "reads.h"
 
 namespace palladion::render::coverage2d {
 namespace {
@@ -183,6 +184,12 @@ uint32_t Nets::add(const scene::Rest& rest, const scene::Affine2d& px, int width
 }
 
 // coverage2d_rest.slang.
+// The square of how far a place is from the stretch that goes from 0 to (ex, ey).
+static float off_stretch(float x, float y, float ex, float ey) {
+  const float s = std::clamp((x * ex + y * ey) * reads::inverse((ex * ex + ey * ey) + 0x1p-60f), 0.f, 1.f), dx = x - s * ex, dy = y - s * ey;
+  return dx * dx + dy * dy;
+}
+
 RestPlace rest_at(std::span<const uint32_t> net, int px, int py) {
   const float x = float(px), y = float(py);
   const auto cell = [&](int at, uint32_t corner, uint32_t count) { return uint32_t(std::clamp((at - int32_t(corner)) >> net[NET_SHIFT], 0, int32_t(count) - 1)); };
@@ -197,6 +204,18 @@ RestPlace rest_at(std::span<const uint32_t> net, int px, int py) {
     const float a = (real(0) * x + real(1) * y) + real(2), b = (real(3) * x + real(4) * y) + real(5);
     const float least = std::min(std::min(a, b), (1.f - a) - b);
     if (least > most) most = least, l1 = a, l2 = b, best = t;
+  }
+  // Outside of all, as a border's pixels are: that of the nearest in pixels. By their shares it would be a large one, though of another limb.
+  float near = 1.0e38f;
+  for (uint32_t k = most < -NET_SLACK && count > 1 ? count : 0; k-- > 0;) {
+    const uint32_t* t = triangle(k);
+    const auto real = [&](size_t i) { return std::bit_cast<float>(t[i]); };
+    const float a = (real(0) * x + real(1) * y) + real(2), b = (real(3) * x + real(4) * y) + real(5);
+    const float det = real(0) * real(4) - real(1) * real(3), one = reads::inverse(std::fabs(det)), per = det < 0.f ? -one : one;
+    const float ex = real(4) * per, ey = -(real(3) * per), fx = -(real(1) * per), fy = real(0) * per;  // its sides from the first corner
+    const float qx = a * ex + b * fx, qy = a * ey + b * fy;
+    const float off = std::min(std::min(off_stretch(qx, qy, ex, ey), off_stretch(qx, qy, fx, fy)), off_stretch(qx - ex, qy - ey, fx - ex, fy - ey));
+    if (off < near) near = off, l1 = a, l2 = b, best = t;
   }
   const auto real = [&](size_t i) { return std::bit_cast<float>(best[i]); };
   const auto place = [&](size_t i) { return std::clamp((real(6 + i) + l1 * real(8 + i)) + l2 * real(10 + i), -NET_FAR, NET_FAR); };

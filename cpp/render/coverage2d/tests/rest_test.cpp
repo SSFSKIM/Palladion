@@ -138,6 +138,34 @@ TEST(Rest, APlaceIsThatOfTheLastTriangleThatHoldsIt) {
   }
 }
 
+// A border's pixels lie beside the net: they go on from what is there, and not from a large triangle of another limb.
+TEST(Rest, APlaceBesideTheNetIsThatOfTheNearestTriangle) {
+  // The round end of a limb, of small triangles about (80, 60), and one that goes a long way off beneath it.
+  std::vector<scene::Vec2> rest{{0, 0}, {900, 900}, {900, 1000}, {990, 940}}, now{{80, 60}, {70, 45}, {90, 45}, {80, 2000}};
+  std::vector<uint32_t> ts{1, 2, 3};
+  constexpr int n = 24;
+  for (int i = 0; i < n; ++i) {
+    const double a = 2 * std::numbers::pi * i / n;
+    rest.push_back({float(20 * std::cos(a)), float(20 * std::sin(a))}), now.push_back({float(80 + 20 * std::cos(a)), float(60 + 20 * std::sin(a))});
+    ts.insert(ts.end(), {0, uint32_t(4 + i), uint32_t(4 + (i + 1) % n)});
+  }
+  const auto of = scene::make_rest(scene::make_rest_net(std::vector(rest), std::vector(ts)), std::vector(now));
+  Nets nets;
+  ASSERT_EQ(nets.add(*of, {1, 0, 0, 1, 0, 0}, W, H), 1u);
+  const PlacedNet& net = nets.placed[0];
+  int beside = 0;
+  for (int y = 0; y < 60; ++y)
+    for (int x = 0; x < W; ++x) {
+      const double dx = x + .5 - 80, dy = y + .5 - 60, off = std::hypot(dx, dy);
+      if (off < 20.05 || off > 21.5) continue;
+      ++beside;
+      const auto got = rest_at(net.words, x, y);
+      const Point there = at(net.frame, {dx, dy});  // the limb lies as it was drawn
+      EXPECT_LT(std::hypot(got.x + .5 - there[0], got.y + .5 - there[1]), .01) << x << ' ' << y;
+    }
+  EXPECT_GT(beside, 60);
+}
+
 TEST(Rest, ANetWithoutAnAreaPaintsNothing) {
   auto d = bare();
   scene::Gradient g;
