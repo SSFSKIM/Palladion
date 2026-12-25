@@ -454,7 +454,7 @@ class Figure:
         much = much * much * (3 - 2 * much)
         u = T.unit(usual - (usual * d).sum(-1)[:, None] * d)
         round_ = np.cross(d, u)
-        by = -1.2 * much * (round_ * f).sum(-1)  # so much further round where it hangs, and none if that would be the other side
+        by = -.9 * much * (round_ * f).sum(-1)  # so much further round where it hangs, and none if that would be the other side
         way = _else(told, u * np.cos(by)[:, None] + round_ * np.sin(by)[:, None])
         bend = _turn_to(lower(way)[0], f)
         a = np.sqrt((bend * bend).sum(-1) + 1e-12)
