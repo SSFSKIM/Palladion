@@ -254,7 +254,7 @@ class Reader {
         const bool panel = r.kind == S::LightKind::Rectangle, ball = r.kind == S::LightKind::Ball;
         if (!direction || !color || (ball && !need(v.at(), at + ".at")) || (panel && !need(v.place(), at + ".place"))) return std::nullopt;
         if (!panel && v.place()) return fail(at + ".place: present on a lamp that is no Rectangle"), std::nullopt;
-        if (!ball && v.at()) return fail(at + ".at: present on a lamp that is no Ball"), std::nullopt;
+        if (!ball && (v.at() || v.radius() != 0 || v.angle() != 0 || v.softness() != 0)) return fail(at + ": what a Ball has, on a lamp that is none"), std::nullopt;
         r.value.values.push_back({vec(*direction), panel ? mat(*v.place()) : Mat4{}, vec(*color), v.strength(), ball ? vec(*v.at()) : Vec3{}, v.radius(), v.angle(), v.softness()});
       }
     if (l.stands_in()) r.stands_in.assign(l.stands_in()->begin(), l.stands_in()->end());
