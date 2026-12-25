@@ -14,6 +14,8 @@
 //   csSearch, csCount, csOpen   (MOTION, engine.shutter.motion's and engine.shutter.need's) which tiles want what lies under the nearest surfaces, before
 //             any light is asked for, and their list
 //
+// UPRIGHT: csCovered and the kernels among cards alone, for a frame whose cards are all parallel to the picture.
+//
 // GIVEN: the views are products of other nodes (view3d/shutter.h's engine.shutter.lookup): their light in the stored view's
 // form, and each pixel's surfaces, from which their motion and nearness come. MOTION: the part that needs no light.
 //
@@ -169,6 +171,12 @@ struct CardsRef {
         DescriptorHandle<Texture2D<float4>> front;
     };
     View views[3];
+    // And which of the cards that lean lie behind them; only where some do.
+    struct Behind {
+        DescriptorHandle<Texture2D<uint>> of;
+        uint2 pad;
+    };
+    Behind behind[3];
 };
 CardsRef* cardsRef() { return (CardsRef*)((uint4*)((OverlayRef*)(g.views + 3) + kOverlays) + 1); }  // behind the Filter
 Cards* cardsOf() { return cardsRef()->cards; }
@@ -178,11 +186,12 @@ uint slotOf(uint view, uint layer, uint whole, uint tile) { return ((layer * 2u 
 
 #ifndef GIVEN
 // ---- the cards' part of a tile
-// The ranks (moment_cards.slang) of all that a tile's reads can meet in the views, the least and the most of them.
-uint2 ranksAbout(Cards* cards, uint tile, bool see) {
+// The ranks (moment_cards.slang) of all that a tile's reads can meet in the views, the least and the most of them; and of the
+// cards that lean those behind something of it, and those behind all.
+uint4 ranksAbout(Cards* cards, uint tile, bool see) {
     const uint2 tiles = g.p->tiles;
     const float2 at = float2(tile % tiles.x, tile / tiles.x);
-    uint2 all_ = uint2(kRankMask, 0u);
+    uint4 all_ = uint4(kRankMask, 0u, 0u, 0xffffu);
     const bool one = (g.kinds[tile] & (kOne | kHeld)) != 0u;  // the first view's, for all of the shutter
     for (uint view = 0; view < (one ? 1u : g.p->views); ++view) {
         const float4 time = g.views[view].time;
@@ -201,9 +210,9 @@ uint2 ranksAbout(Cards* cards, uint tile, bool see) {
                     for (int y = lo.y; y <= hi.y; ++y)
                         for (int x = lo.x; x <= hi.x; ++x) {
                             const uint t = uint(y) * tiles.x + uint(x);
-                            uint span = cards->count | cards->count << 16u;  // of what was not drawn
+                            uint2 span = uint2(cards->count | cards->count << 16u, 0u);  // of what was not drawn
                             if (view == 0u || (g.kinds[t] & kSecond) != 0u) span = cards->spans[view * tileCount() + t];
-                            all_ = uint2(min(all_.x, span & 0xffffu), max(all_.y, span >> 16u));
+                            all_ = uint4(min(all_.x, span.x & 0xffffu), max(all_.y, span.x >> 16u), all_.z | span.y & 0xffffu, all_.w & span.y >> 16u);
                         }
                 }
             }
@@ -223,12 +232,13 @@ void csCards(uint3 id : SV_DispatchThreadID) {
     const int2 from = int2(tile % g.p->tiles.x, tile / g.p->tiles.x) * int(kTile) - int(g.p->margin);
     if (cards->words == 0u || any(from < 0) || any(from >= int2(cards->size))) return;
     const uint2 lo = uint2(from), hi = min(lo + kTile, cards->size);
-    const uint2 ranks = ranksAbout(cards, tile, (g.kinds[tile] & kSees) != 0u);
+    const uint4 ranks = ranksAbout(cards, tile, (g.kinds[tile] & kSees) != 0u);
     // The first card that hides the tile, and how far those before it go within the shutter.
     const float2 mid = 0.5 * float2(lo + hi) - 0.5;
-    uint until = ranks.y, last = ~0u;
+    const bool leaning = cards->leaningCount != 0u;
+    uint until = leaning ? cards->count : ranks.y, last = ~0u;
     float farthest = 0.0;
-    bool hides = false;
+    bool hides = false, among = false, gap = false;
     uint* bins[4];
     [ForceUnroll] for (uint b = 0; b < 4u; ++b) {
         const uint2 at = min(lo / 8u + uint2(b & 1u, b >> 1u), (cards->size - 1u) / 8u);
@@ -240,12 +250,22 @@ void csCards(uint3 id : SV_DispatchThreadID) {
             const uint k = 32u * w + firstbitlow(bits);
             bits &= bits - 1u;
             if (k >= until) break;
-            last = k;
             MomentCard* card = cards->of + k;
+            if (leaning) {
+                const uint own = card->leans;
+                if (own != 0u ? (ranks.w >> (own - 1u) & 1u) != 0u : k >= ranks.y) {  // it lies behind all of the views
+                    gap = true;
+                    continue;
+                }
+                among = among || gap || (own != 0u && (ranks.z >> (own - 1u) & 1u) != 0u);
+                if (own == 0u) among = among || k >= ranks.x;
+            } else among = k >= ranks.x;
+            last = k;
             // As far as it would at the fastest that it goes: it may turn back.
             for (uint j = 0; j + 1u < kMoments; ++j) {
                 const float4 a = card->turn[j], z = card->turn[j + 1u];
-                const float2 d = (z.xy - a.xy) * mid.x + (z.zw - a.zw) * mid.y + card->from[j + 1u] - card->from[j];
+                float2 d = (z.xy - a.xy) * mid.x + (z.zw - a.zw) * mid.y + card->from[j + 1u] - card->from[j];
+                if (card->leans != 0u) d = cardMoment(card, j + 1u).at(mid) - cardMoment(card, j).at(mid);
                 farthest = max(farthest, length(d) / length(a.xy) * float(kMoments));
             }
             if (cardHides(cards, k, lo, hi)) {
@@ -259,7 +279,7 @@ void csCards(uint3 id : SV_DispatchThreadID) {
     // by a pixel is not as sharp as one at rest. What goes faster is a wider smear, which hides wider steps.
     const uint least = uint(clamp(ceil(min(2.0 * farthest / g.p->close, max(float(kMoments), farthest / g.p->apart))), 1.0, 64.0));
     const uint n = least == 1u ? 1u : 2u << firstbithigh(least - 1u);
-    const CardTile kind = last >= ranks.x ? CardTile::AMONG : hides ? CardTile::COVER : CardTile::OVER;
+    const CardTile kind = among ? CardTile::AMONG : hides ? CardTile::COVER : CardTile::OVER;
     cards->tiles[tile] = CardWord(kind, n, farthest < kStill, last + 1u).word;
     if (kind == CardTile::AMONG) return;
     uint place;
@@ -907,11 +927,16 @@ Samples samplesAmong(uint2 xy, uint tile) {
     const DescriptorHandle<Texture2DMS<float>> depth = cardsRef()->depth;
     CardsTo cards = CardsTo();
     const float near = sheet.x;
-    const uint glass = near > 0.0 ? cardRankOf(all_, 0u, near) : kRankMask;
+    const CardPlaces places = CardPlaces(all_, xy - g.p->margin, CardWord(all_->tiles[tile]));
+    const uint glass = near > 0.0 ? places.of(cardRankOf(all_, 0u, near), cardsBehind(all_, 0u, float2(xy), cardDepthOf(all_, 0u, near)), 0.5) : kRankMask;
     if (near > 0.0) cards.ask(glass);
     uint rank[4];
     for (uint j = 0; j < 4u; ++j) {
-        rank[j] = loadMS(r.raster, int2(xy), int(j)).w == 0.0 ? all_->count : cardRank(all_, 0u, loadMS(depth, int2(xy), int(j)));
+        rank[j] = places.until;
+        if (loadMS(r.raster, int2(xy), int(j)).w != 0.0) {
+            const float z = loadMS(depth, int2(xy), int(j));
+            rank[j] = places.of(cardRank(all_, 0u, z), cardsBehind(all_, 0u, float2(xy), z), 0.5);
+        }
         cards.ask(rank[j]);
     }
     cards.walk(xy, tile, 0.5);
@@ -958,8 +983,8 @@ struct CardsOver {
 };
 
 // What the views show at a pixel at `t`, which is of view k's part of the shutter: where view `v` has the solid surface, and the transparent layer
-// over that. False: both views hide it (never with `again`).
-struct Found { uint v, seen; float2 at; Over over; Layer layer; float near; };
+// over that, at `sheet` of the view `seen`. False: both views hide it (never with `again`).
+struct Found { uint v, seen; float2 at, sheet; Over over; Layer layer; float near; };
 bool findAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, float t, inout Starts starts, inout bool moved, out Found to) {
     const ViewRef r = g.views[k];
     const bool one = kind == AMONG_CARDS && onlyFirst(tile);
@@ -967,7 +992,7 @@ bool findAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, flo
     Hit hit = {at - past(r, t) * starts.here, 0.0, starts.here};
     if (!one) hit = place<0, again>(k, tile, at, t, starts.own, starts.solid, starts.here, from);
     moved = moved || from != k || any(abs(hit.motion) > kStill);
-    to.v = from, to.seen = k, to.at = hit.at, to.over = Over.Nothing, to.near = kNone;
+    to.v = from, to.seen = k, to.at = hit.at, to.sheet = hit.at, to.over = Over.Nothing, to.near = kNone;
     to.layer = {float4(0), float3(0), 1.0};
     if (!again && from == 2u) return false;
     // csHiddenGlass and csOverGlass come to tiles that no transparent layer reaches too: those have the solid light alone.
@@ -979,7 +1004,7 @@ bool findAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, flo
     }
     const Hit on = place<1, again>(k, tile, at, t, starts.ownGlass, starts.glassy, starts.hereGlass, fromGlass);
     moved = moved || fromGlass != k || any(abs(on.motion) > kStill);
-    to.seen = fromGlass, to.near = on.near;
+    to.seen = fromGlass, to.near = on.near, to.sheet = on.at;
     // A turn for each view, since a texture's handle has to be the same for every thread that uses it. In a loop, and not
     // a branch for each, the reads are compiled once: they are most of what these kernels take to compile.
     if (on.near != kNone) {
@@ -1289,6 +1314,7 @@ void shadeTile<let kind : uint>(uint3 gid, uint3 lid, uint i) {
 #endif
 }
 #ifndef MOTION
+#ifndef UPRIGHT
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void csStill(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { shadeTile<STILL>(gid, lid, i); }
@@ -1317,6 +1343,7 @@ void csGlass(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_G
 [numthreads(16, 16, 1)]
 void csPlain(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { shadeTile<PLAIN>(gid, lid, i); }
 #endif
+#endif
 #ifndef BARE
 void shadeListed<let kind : uint, let again : bool>(uint* from, uint i) {
     if (i >= from[3]) return;
@@ -1326,12 +1353,14 @@ void shadeListed<let kind : uint, let again : bool>(uint* from, uint i) {
     else shadeOver<kind, kAgain>(tile, xy);
 }
 #ifndef GIVEN
+#ifndef UPRIGHT
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void csHidden(uint3 id : SV_DispatchThreadID) { shadeListed<GENERAL, true>(g.counts, id.x); }
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void csHiddenGlass(uint3 id : SV_DispatchThreadID) { shadeListed<GLASS, true>(g.counts, id.x); }
+#endif
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void csCovered(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { shadeTile<COVERED>(gid, lid, i); }
@@ -1357,12 +1386,14 @@ void csHiddenOverCards(uint3 id : SV_DispatchThreadID) {
 [numthreads(256, 1, 1)]
 void csOverCards(uint3 id : SV_DispatchThreadID) { shadeListed<AMONG_CARDS, false>(g.varied, id.x); }
 #endif
+#ifndef UPRIGHT
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void csOver(uint3 id : SV_DispatchThreadID) { shadeListed<GENERAL, false>(g.varied, id.x); }
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void csOverGlass(uint3 id : SV_DispatchThreadID) { shadeListed<GLASS, false>(g.varied, id.x); }
+#endif
 #endif
 #else  // MOTION
 
