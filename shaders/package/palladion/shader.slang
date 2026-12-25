@@ -489,6 +489,12 @@ static const float kRoundingOfMap = 0.014;
 // For the engine: whether code that has run gave an opacity. Code that never does leaves nothing of this behind, and so the build
 // finds out which materials can let light through.
 static bool gGaveOpacity = false;
+void giveOpacity() {
+    __target_switch {
+    case cpp: break;  // a function called from outside has no such variable on a processor
+    default: gGaveOpacity = true;
+    }
+}
 public bool gaveOpacity() { return gGaveOpacity; }
 
 // How a surface scatters light and what it emits. Made by metalRough and changed by the functions of its own, whose
@@ -537,7 +543,7 @@ public struct Material {
     public Material withOpacity(float share) {
         Material m = this;
         m.share = saturate(share);
-        gGaveOpacity = true;
+        giveOpacity();
         return m;
     }
 
@@ -673,7 +679,7 @@ public struct Answer {
     public Answer withOpacity(float share) {
         Answer a = this;
         a.share = saturate(share);
-        gGaveOpacity = true;
+        giveOpacity();
         return a;
     }
 

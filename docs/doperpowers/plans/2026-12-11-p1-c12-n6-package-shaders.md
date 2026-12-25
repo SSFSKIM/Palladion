@@ -314,6 +314,7 @@ The page is `docs/doperpowers/specs/2026-12-25-shader-in-space.md` (palladion-ar
 - 256 cells a side at 36 moments, all in 8 bits, heat and flow too, is 2.3 GB and in motion can't be told from 512 cells, **if a cell holds the mean of the light and not of the density**: the rule from one to the other is steep there. So a helper that halves a field can be given the author's rule and applies it first. Reading between places and moments keeps numbers first and light after.
 - A body reads two fields, a fine one inside a coarse one with a soft change between them, and beyond them a formula. Two `Field3` in one Params are that; the first volume is tried with it.
 - Moments are even in the film's time and not in the simulation's: with 12 of them the brightness swings by 15%, with 36 it is steady. The guide says to take them by the film's clock.
+- **Moments first, flow second.** With 12 moments two people who knew nothing of it, shown both without names, found the star carried by its flow worse than the one mixed in place ("the web of threads crumbles into speckle and re-forms"): each place goes in a straight line at its own speed over the whole step, and where threads curl within one step neighbours part. The flow helps while a step is short against the time in which the gas turns. So: the build compares the step times the flow's change from cell to cell with 1 where the field is bright, and says so above it; and `Field3.at` is tried with two or three short ways in place of one, before more moments are stored.
 
 ## A table along a surface
 
