@@ -296,7 +296,7 @@ def _joined(paths: list[Filled]) -> tuple | None:
     return (verbs, points) if len(verbs) else None
 
 
-def _flat(verbs, points, steps: int = 6) -> list[np.ndarray]:
+def _walked(verbs, points, steps: int = 6) -> list[np.ndarray]:
     """Points along the outlines of a path, each closed."""
     t = np.linspace(0, 1, steps, endpoint=False)[:, None]
     basis = np.hstack([(1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t ** 2 * (1 - t), t ** 3])
@@ -305,7 +305,7 @@ def _flat(verbs, points, steps: int = 6) -> list[np.ndarray]:
 
 def _covers(joined: tuple, lines: tuple, wide: float) -> bool:
     """Whether an outline covers another path, and `wide` around it."""
-    around, inner = _flat(*joined), _flat(*lines)
+    around, inner = _walked(*joined), _walked(*lines)
     if not inner:
         return True
     p = np.vstack(inner)

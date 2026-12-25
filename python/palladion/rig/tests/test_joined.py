@@ -64,7 +64,7 @@ def lines(source) -> list:
         if isinstance(n, N._Path2D) and _number(n, "fill_opacity")[0]:
             points = sum(np.asarray(m, float) @ begins(v).reshape(-1, 2) for m, v in n.terms) if isinstance(n, N.LinearPath) else \
                 np.asarray(n.points, float).reshape(-1, 2)
-            around = joined._flat(n.verbs, points @ M.T + t, 12)
+            around = joined._walked(n.verbs, points @ M.T + t, 12)
             out.append((np.vstack([q[:-1] for q in around]), np.vstack([q[1:] for q in around])))
     return out
 
