@@ -31,7 +31,7 @@ class VideoEnd(TimePoint):
     """The moment at which a video has played to its end, as a point of the timeline. It counts from the first item that brings the
     video on screen, which the compile finds (`timeline/footage.py`): a declared timeline is not there yet when this is made."""
 
-    def __init__(self, video: VideoMobject):
+    def __init__(self, video: _Plays):
         super().__init__(None, "start")
         self.video = video
         self.__dict__["later"] = Fraction(video.duration).limit_denominator(10 ** 9)
@@ -41,7 +41,52 @@ class VideoEnd(TimePoint):
         return f"{self.video!r}.end" + (f" {'+' if after > 0 else '-'} {abs(float(after)):g}" if after else "")
 
 
-class VideoMobject(_Picture):
+class _Plays(_Picture):
+    """A picture with a clock of its own: `playing`, and `trackers`, its speed and the second it was last told to go to."""
+
+    def __repr__(self) -> str:
+        return f"<{self._what}>"
+
+    # -- how it plays -----------------------------------------------------------------------------------
+    def set(self, *, speed=None, time=None) -> _Plays:
+        """Plays it at another speed from here on, or from another second of the file, on the timeline over a time:
+        `lake.animate.set(speed=0)`."""
+        if speed is None and time is None:
+            raise TypeError(f"{self._what}.set(speed=) or .set(time=)")
+        if speed is not None and time is not None:
+            raise ValueError(f"{self._what}.set(speed=, time=): one after the other, in two animations")
+        if speed is not None:
+            self.trackers[0].set_value(_finite(speed, f"{self._what}: speed"))
+        else:
+            self.trackers[1].set_value(time if isinstance(time, Expr) else _finite(time, f"{self._what}: time"))
+        return self
+
+    @property
+    def speed(self):
+        """How fast it plays, as it is at each moment."""
+        return self.trackers[0].get_value()
+
+    @property
+    def time(self):
+        """The second of the file that it shows, as it is at each moment."""
+        return self.trackers[2].get_value() if len(self.trackers) > 2 else self.node.fill_paint.node.footage.read("value", 0)
+
+    @property
+    def duration(self) -> float:
+        """How many seconds of the scene it plays for, at the speed it was made with."""
+        return self.playing.duration(self._what)
+
+    @property
+    def end(self) -> VideoEnd:
+        """The moment at which it has played to its end: `P.FadeOut(lake).at(lake.end - 1)`. It counts from where the video comes
+        on screen, and its speed must be the one it was made with."""
+        out = VideoEnd(self)
+        self.__dict__.setdefault("_end_asked", call_site())
+        return out
+
+
+
+class VideoMobject(_Plays):
     """A video: `lake = P.VideoMobject("lake.mp4", width=14)`, a file beside the script. A phone's works as it is. Without a size it
     is as large as fits the frame. It begins to play when it comes on screen, with its sound, and is otherwise an object as any
     other: move it, scale it into a corner, cut it to a shape with `P.Layer(lake, clip=shape)`, put it in a group. After its last
@@ -92,46 +137,6 @@ class VideoMobject(_Picture):
             return
         shown = self.playing.footage()
         self._shows(ImagePaint(None, footage=shown, type_name="Video").add(shown), 2 * x, 2 * y)
-
-    def __repr__(self) -> str:
-        return f"<{self._what}>"
-
-    # -- how it plays -----------------------------------------------------------------------------------
-    def set(self, *, speed=None, time=None) -> VideoMobject:
-        """Plays it at another speed from here on, or from another second of the file, on the timeline over a time:
-        `lake.animate.set(speed=0)`."""
-        if speed is None and time is None:
-            raise TypeError(f"{self._what}.set(speed=) or .set(time=)")
-        if speed is not None and time is not None:
-            raise ValueError(f"{self._what}.set(speed=, time=): one after the other, in two animations")
-        if speed is not None:
-            self.trackers[0].set_value(_finite(speed, f"{self._what}: speed"))
-        else:
-            self.trackers[1].set_value(time if isinstance(time, Expr) else _finite(time, f"{self._what}: time"))
-        return self
-
-    @property
-    def speed(self):
-        """How fast it plays, as it is at each moment."""
-        return self.trackers[0].get_value()
-
-    @property
-    def time(self):
-        """The second of the file that it shows, as it is at each moment."""
-        return self.trackers[2].get_value() if len(self.trackers) > 2 else self.node.fill_paint.node.footage.read("value", 0)
-
-    @property
-    def duration(self) -> float:
-        """How many seconds of the scene it plays for, at the speed it was made with."""
-        return self.playing.duration(self._what)
-
-    @property
-    def end(self) -> VideoEnd:
-        """The moment at which it has played to its end: `P.FadeOut(lake).at(lake.end - 1)`. It counts from where the video comes
-        on screen, and its speed must be the one it was made with."""
-        out = VideoEnd(self)
-        self.__dict__.setdefault("_end_asked", call_site())
-        return out
 
 
 __all__ = ["VideoMobject"]

@@ -151,6 +151,7 @@ class Scene:
         self.effects: list[shaders.Shader] = []  # done to the whole picture, in this order
         self.finish: finish.FrameFinish | None = None  # and before them (`finish.say`), by what the scene says and its film
         self.own_finish, self.film_finish = {}, {}
+        self.camera: N.Camera | None = None  # the scene's own, where views have others (package.fbs Composition.camera)
         self.in_frame: list[N.Node] = []  # the root's children that are fixed to the frame, and lie over the finish
         if _register:  # a private measurement wire is never a script to report or materialize
             _made.append(weakref.ref(self, _made.remove))
@@ -474,7 +475,7 @@ class Scene:
     # of its attributes are fixed at construction (tests enumerate both).
     _RESTORED = ("timeline", "background", "background_of", "frame_size", "_intervals", "_grouped", "_constraints", "_cues",
                  "_blobs", "_narrations", "_generated", "_sounds", "_claims", "_layout_poses", "_view_group", "effects",
-                 "finish", "own_finish", "film_finish", "in_frame",
+                 "finish", "own_finish", "film_finish", "in_frame", "camera",
                  "_default_lamps", "_fills")
     _FIXED = ("_frame", "_frame_rate", "root", "default_lights", "look", "fill_light", "default_camera", "_compiling", "_saved", "_broken")
 
@@ -2054,6 +2055,8 @@ class _Emitter:
             fb.CompositionAddFinish(b, self.node_index[id(s.finish)])
         if s._view_group is not None:  # none: no field, as before the member
             fb.CompositionAddViewGroup(b, view_group)
+        if s.camera is not None:
+            fb.CompositionAddCamera(b, self.node_index[id(s.camera)])
         if s.look not in (None, "film"):  # which a wire that states none reads as
             fb.CompositionAddLook(b, lighting.LOOKS[lighting.look(s.look)])
         composition = fb.CompositionEnd(b)

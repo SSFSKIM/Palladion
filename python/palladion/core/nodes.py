@@ -944,12 +944,12 @@ class Node:
             raise ValueError('read_box("anchor" | "points", component 0-5)')
         return read(ReadTarget(self, f"{which}_box", P.Translation, int(component), bool(captured), frame))
 
-    def read_seen(self, component: int, *, captured: bool = False) -> Expr:
+    def read_seen(self, component: int, *, captured: bool = False, through: Node | None = None) -> Expr:
         """Where the camera sees the node: components 0-5 its map from the layout to the frame, 6 how far ahead of the eye
-        it stands (package.fbs ReadChannel.Seen)."""
+        it stands (package.fbs ReadChannel.Seen). `through`, a Footage of a view: where that view's camera does, in its frame."""
         if not 0 <= component < 7:
             raise ValueError("where a node is seen has 7 components")
-        return read(ReadTarget(self, "seen", P.Translation, int(component), bool(captured)))
+        return read(ReadTarget(self, "seen", P.Translation, int(component), bool(captured), through))
 
     def read_place(self, component: int, part: Node, *, captured: bool = False) -> Expr:
         """Where the node's origin lies for `part`, in the part's own space: across (0, 1) and towards the viewer (2),

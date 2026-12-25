@@ -14,6 +14,7 @@ as the video is opaque at that moment, and silent while it is off screen or in a
 
 from __future__ import annotations
 
+import dataclasses
 import math
 import warnings
 
@@ -74,10 +75,10 @@ def emit(compiler) -> None:
     """Writes the time of every video that the scene holds."""
     from .trails import _tree
 
-    from palladion.mobject.video import VideoMobject
+    from palladion.mobject.video import _Plays
 
     handles = {id(h.trackers[2].node if len(h.trackers) > 2 else h.node.fill_paint.node.footage): h
-               for h in compiler.__dict__.get("_reached", ()) if isinstance(h, VideoMobject) and h.node.fill_paint is not None}
+               for h in compiler.__dict__.get("_reached", ()) if isinstance(h, _Plays) and h.node.fill_paint is not None}
     videos = [n for n in _tree(compiler.core.root) if isinstance(n, Footage) and "playing" in vars(n)]
     videos += [h.trackers[2].node for h in handles.values() if len(h.trackers) > 2]  # of a clip that is not bought yet
     if not videos:
@@ -87,7 +88,7 @@ def emit(compiler) -> None:
         handle = handles.get(id(n))
         clock = _Clock(compiler, moments, solved, n, n.parent.parent if isinstance(n, Footage) else handle.node, handle)
         clock.write()
-        if clock.handle is not None and clock.handle._heard is not None and compiler.only is None:
+        if clock.handle is not None and getattr(clock.handle, "_heard", None) is not None and compiler.only is None:
             _Sound(clock).write()
 
 
@@ -107,6 +108,10 @@ class _Clock:
         from .trails import entrance
 
         p = self.playing
+        if math.isinf(p.file.seconds):  # a view: the file is the scene (`mobject/inset.py`)
+            whole = _seconds(self.c._interval_frames(self.c.core.timeline, self.solved)[1] * self.c.core.frame)
+            length = whole - p.first if math.isinf(p.length) else p.length
+            p = self.playing = dataclasses.replace(p, file=dataclasses.replace(p.file, rate=float(self.c.core.frame_rate)), length=length)
         self.pieces: list[tuple[int, int | None, float]] = []  # (start, end or None, seconds into the stretch then) where its speed is 1
         self.odd: str | None = None  # how it plays where that is neither at its own speed nor held
         got = entrance(self.c, self.wearer, self.solved)
@@ -119,6 +124,10 @@ class _Clock:
         if first is not None:
             self.odd, self.begins = _IN_A_LAYER, first
         self.begins += round(p.delay * FLICKS_PER_SECOND)
+        if vars(self.footage).get("live"):  # a view at the scene's own moment, for as long as nobody says another
+            if not self._changes(self.speed) and not self._changes(self.second) and self._says_nothing() and not vars(self.footage).get("asked"):
+                return
+            self.begins = 0
         base = p.time if self.second is None else self.second.base("value")[0]
         if not self._is_number(base):
             self._show(self._held(X.lift(base) - p.first) + p.first)
@@ -129,6 +138,10 @@ class _Clock:
             return
         said = p.time is not None or base  # or `set(time=)` before the timeline
         self._show(p.first + self._place(min(max(float(base) - p.first, 0.0), p.length) if said else None))
+
+    def _says_nothing(self) -> bool:
+        """Whether its speed and its second are as they were made."""
+        return self.speed is None or self.speed.base("value")[0] == 1 and self.second.base("value")[0] == 0
 
     def _show(self, second) -> None:
         self.footage.value = second if isinstance(self.footage, Footage) else (second, 0.0)

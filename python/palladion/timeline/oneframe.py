@@ -15,9 +15,10 @@ the render key, a hash of the values drawn, with the whole scene's."""
 from __future__ import annotations
 
 from palladion.core.reach import ALL, Reached, interval_frames
+from palladion.mobject import inset
 from palladion.mobject.animate import RoleBox
 
-from .trails import TraceNode
+from .trails import TraceNode, _tree
 
 CHECKS = ("_check_stretches", "_check_tilts", "_check_clocked", "_check_member_turns", "_check_conditioning",
           "_refuse_following_functions", "never_on_screen", "check_solve", "_comes_back", "_say_what_comes_back")
@@ -49,6 +50,9 @@ class OneFrame:
             self.reached.need(view, ALL)
         if core.background_of is not None:
             self.reached.need(core.background_of, ALL)
+        if inset.views(core.root):  # what a view sees, at whatever moment
+            for n in _tree(core.root):
+                self.reached.need(n, ALL)
         for n in changed:
             self.reached.need(n, ALL)
         self.reached.run()

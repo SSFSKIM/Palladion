@@ -1032,6 +1032,8 @@ def _see(compiler, of: dict, camera) -> None:
             if e.op != Op.Read or e.owner.node is not pane and e.owner.channel != "seen":
                 return None
             r = e.owner
+            if r.channel == "seen" and r.frame is not None:  # through a view's camera, which the engine knows
+                return None
             if r.channel == "seen":
                 by = n if r.node is pane else r.node
                 if isinstance(by, Tracker) and not still:  # a value goes by the picture, as what is flat does

@@ -60,7 +60,9 @@ frame_snapshot.cpp	5504fadcb8f6d557d532f1cf12388313
 # C7 (schema 65, varies.cpp written with it): a Footage's SampleTime is read as the shutter opens, as a shader's values are, and
 # by what shows it alone: an ImagePaint that shows one varies with its picture, in its slot where nothing sets its time.
 static_path.cpp	37e057fe09b147004a6b972eba05d861
-read_dependencies	91141994ac665c0e703df85f0e8bd462
+# C7 (schema 69): a Seen read waits for the eye that it asks of, a view's where it names one (Read.frame); what varies takes a
+# read's steps from here, so it follows.
+read_dependencies	58a4f32883ddd582f2efb2edbdceaa30
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.
 progress_clip_varies	cc6e7060033d0c08750a2305370c3f0d

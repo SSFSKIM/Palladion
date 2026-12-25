@@ -1,0 +1,152 @@
+"""`P.View` (C7): what a camera sees of the scene, as an object in it."""
+
+import numpy as np
+import pytest
+
+import palladion as P
+from palladion.animation.tests.golden import Evaluated
+from palladion.ir import schema_fb as fb
+from palladion.ir.container import read
+from palladion.ir.diagnostics import DiagnosticError
+
+
+def composition(scene):
+    return fb.ScenePackage.GetRootAs(read(scene.to_wire()).ir).Composition()
+
+
+def views(comp):
+    """The Footages of the package that show a view, as (node, View)."""
+    out = []
+    for i in range(comp.NodesLength()):
+        n = comp.Nodes(i)
+        if n.KindType() == fb.NodeKind.Footage:
+            f = fb.Footage()
+            f.Init(n.Kind().Bytes, n.Kind().Pos)
+            if f.View() is not None:
+                out.append((n, f.View()))
+    return out
+
+
+def test_a_window_is_a_frame_beside_the_picture(pld_ir):
+    s = P.Scene(fps=60)
+    leaf = P.Circle(1).shift(3 * P.RIGHT)
+    window = P.Rectangle(width=2, height=1).move_to((3, 1, 0))
+    inset = P.View(window, width=5).to_corner(P.UL)
+    assert np.allclose([inset.width, inset.height], [5, 2.5])
+    s.add(leaf, window, inset)
+    inset.node.fill_paint.node.footage.key = "inset"
+    s.play(window.animate(rate_func=P.linear).shift(2 * P.LEFT))
+    comp = composition(s)
+    (_, v), = views(comp)
+    frame = comp.Nodes(v.Frame())
+    assert frame.Parent() == comp.Nodes(comp.ViewGroup()).Parent() and v.Camera() == 0xFFFFFFFF and v.Sees() is None
+    assert np.allclose([v.Size().X(), v.Size().Y()], [16, 8])
+    assert comp.Camera() == 0xFFFFFFFF
+    film = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    assert film  # the engine takes it
+
+
+def test_what_was_never_added_marks_a_place(pld_ir):
+    s = P.Scene(fps=60)
+    s.add(P.Circle(1), P.View(P.Square(2), height=3).to_corner(P.UR))
+    s.wait(1)
+    comp = composition(s)
+    (_, v), = views(comp)
+    assert comp.Nodes(v.Frame()).Parent() == 0
+    Evaluated(pld_ir.exe, s, pld_ir.tmp)
+
+
+def test_what_it_leaves_out_and_what_takes_its_place(pld_ir):
+    s = P.Scene(fps=60)
+    roof, wall, other = P.Triangle(), P.Square(), P.Circle()
+    s.add(roof, wall, P.View(exclude=roof, width=3).to_corner(P.UL), P.View(only=[wall], width=3).to_corner(P.UR))
+    s.play(P.ReplacementTransform(roof, other))
+    s.wait(1)
+    comp = composition(s)
+    (_, a), (_, b) = views(comp)
+    assert a.Sees().ButLength() >= 2 and a.Sees().OnlyLength() == 0  # the circle that the roof turns into too
+    assert b.Sees().OnlyLength() == 1 and b.Sees().ButLength() == 0
+    assert a.Size() is None and a.Frame() == 0xFFFFFFFF
+    Evaluated(pld_ir.exe, s, pld_ir.tmp)
+
+
+def test_another_camera_in_3d(pld_ir):
+    s = P.Scene(fps=60)
+    ball = P.Sphere()
+    camera = P.Camera(look_at=ball, distance=6)
+    inset = P.View(camera, width=3, height=3).to_corner(P.UR)
+    s.add(ball, inset, P.Dot(inset.project(ball)))
+    s.play(camera.animate.orbit(60 * P.DEGREES))
+    comp = composition(s)
+    (_, v), = views(comp)
+    kinds = [comp.Nodes(i).KindType() for i in range(comp.NodesLength())]
+    assert kinds.count(fb.NodeKind.Camera) == 2 and kinds[comp.Camera()] == fb.NodeKind.Camera and v.Camera() != comp.Camera()
+    assert np.allclose([v.Size().X(), v.Size().Y()], [8, 8])
+    Evaluated(pld_ir.exe, s, pld_ir.tmp)
+
+
+def test_its_moment_is_the_scenes_or_its_own(pld_ir):
+    def seconds(at, then=None, **how):
+        s = P.Scene(fps=60)
+        s.wait(1)
+        inset = P.View(width=3, **how).to_corner(P.UR)
+        s.add(P.Dot(), inset)
+        s.wait(1)
+        if then is not None:
+            s.play(inset.animate(run_time=0).set(**then))
+        s.wait(2)
+        inset.node.fill_paint.node.footage.key = "shown"
+        film = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+        return [film.prop("shown", "sample_time", round(t * 60))[0] for t in at]
+
+    s = P.Scene(fps=60)
+    s.add(P.Dot(), P.View(width=3))
+    s.wait(1)
+    (n, _), = views(composition(s))
+    assert all(n.Properties(i).Id() != fb.PropertyId.SampleTime for i in range(n.PropertiesLength()))  # the scene's own moment
+    assert np.allclose(seconds([1.5, 2, 3], then={"speed": 0}), [1.5, 2, 2])
+    assert np.allclose(seconds([1, 3], time=2, speed=0), [2, 2])
+    assert np.allclose(seconds([1, 2], speed=.5), [0, .5])
+    assert np.allclose(seconds([1, 1.5, 2.25], trim=(1, 2), loop=True), [1, 1.5, 1.25])
+    assert np.allclose(seconds([1, 3], time=P.expr.time() - .5), [.5, 2.5])
+
+
+def test_where_a_thing_is_seen_in_it(pld_ir):
+    s = P.Scene(fps=60)
+    leaf = P.Dot((3, 1, 0))
+    inset = P.View(P.Rectangle(width=4, height=2).move_to((3, 0, 0)), width=6).move_to((-3, 0, 0))
+    by_object, by_point = P.Dot(inset.project(leaf)), P.Dot(inset.project((4, 0, 0)))
+    whole = P.View(width=4).move_to((0, -3, 0))
+    small = P.Dot(whole.project(leaf))
+    s.add(leaf, inset, whole, by_object, by_point, small)
+    for name, m in {"a": by_object, "b": by_point, "c": small}.items():
+        m.node.key = name
+    s.play(P.Rotate(inset, P.PI / 2, rate_func=P.linear), leaf.animate(rate_func=P.linear).shift(P.RIGHT))
+    s.wait(1)
+    film = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+
+    def at(key, t):
+        points = film.points(key, round(t * 60))
+        return (points.min(0) + points.max(0))[:2] / 2
+
+    assert np.allclose(at("a", 0), (-3, 1.5), atol=1e-4) and np.allclose(at("b", 0), (-1.5, 0), atol=1e-4)
+    assert np.allclose(at("a", 1.5), (-4.5, 1.5), atol=1e-4) and np.allclose(at("b", 1.5), (-3, 1.5), atol=1e-4)
+    k = 4 / float(s.core.frame_size[0])
+    assert np.allclose(at("c", 1.5), (4 * k, -3 + k), atol=1e-4)
+
+
+def test_what_cannot_be_is_refused():
+    ball = P.Sphere()
+    with pytest.raises(ValueError, match="scene has no end yet"):
+        P.View(loop=True)
+    with pytest.raises(ValueError, match="keeps its proportions"):
+        P.View(width=3, height=3)
+    with pytest.raises(ValueError, match="bloom.*finished picture is the scene's"):
+        P.View(P.Camera(bloom=1))
+    with pytest.raises(TypeError, match="P.View takes a P.Camera, or an object"):
+        P.View("shots/two.py")
+    s = P.Scene()
+    s.add(ball, P.View(P.Square(), width=3))
+    s.wait(1)
+    with pytest.raises(DiagnosticError, match="a camera of its own"):
+        s.to_wire()
