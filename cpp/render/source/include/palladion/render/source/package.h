@@ -60,7 +60,8 @@ Brought join(std::span<const Brought> all);
 // `size`: the picture's, where engine.shutter may draw it: then a frame that it draws, and one whose 3D stands still, are
 // described at two moments only, a quarter and three quarters into the shutter, and the overlay is placed at as many as it
 // needs (scene/moments.h). `lit`: so are those whose light is drawn. Which frames these are follows from the frame alone.
-// `middle`: such a frame has a third step in the middle of its shutter (scene::with_middle), for one view there.
+// `middle`: such a frame has a third step in the middle of its shutter (scene::with_middle), for one view there. `still_too`: and so has one
+// whose 3D holds still (scene::middle_of_still), for what draws those from it as well, as a lens does.
 enum class Kept : std::uint8_t {
   None,
   Worlds,  // those that may have layers in the world, which are read from such pictures (add_world)
@@ -72,7 +73,7 @@ struct Blur {
   Kept kept = Kept::None;
   std::array<std::uint32_t, 2> size{};
   bool lit = false;
-  bool middle = false;
+  bool middle = false, still_too = false;
   bool operator==(const Blur&) const = default;
 };
 bool has_3d(const scene::FrameDescription&);

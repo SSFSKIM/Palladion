@@ -62,8 +62,9 @@ struct FrameData;
 /// holds what comes into the frame, as far as the draws' boxes tell; and each draw's motion in them, in px of such a view.
 struct ShutterData {
   /// `wide`: for views that other nodes draw. The margin is then one of two sizes, the usual one or the widest, so that a
-  /// shot whose motion changes keeps the memory that it has.
-  explicit ShutterData(std::shared_ptr<const FrameData>, bool wide = false);
+  /// shot whose motion changes keeps the memory that it has. `more`: px of margin beyond that, for what reads farther than
+  /// anything goes, as a lens does.
+  explicit ShutterData(std::shared_ptr<const FrameData>, bool wide = false, std::uint32_t more = 0);
   const std::shared_ptr<const FrameData> view;
   std::uint32_t margin = 0;
   std::vector<DrawMotion> motions[2];

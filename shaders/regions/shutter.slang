@@ -1157,7 +1157,7 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
     const uint2 out = xy - g.p->margin, extent = g.p->size - 2u * g.p->margin;
     if (any(xy < g.p->margin) || any(out >= extent)) return;
     if ((g.flags & 128u) != 0u) {  // trial: the tile's kind, as a colour
-        if ((g.flags & 32u) == 0u) leave(out, kind == STILL ? float3(0) : kind == PLAIN || kind == ALONG || kind == ALONG_GLASS ? float3(0, 1, 0) : kind == GENERAL ? float3(1, 0, 0) : kind == GLASS ? float3(1, 0, 1) : float3(0, 1, 1));
+        if ((g.flags & 32u) == 0u) leave(out, kind == STILL ? float3(0) : kind == PLAIN || kind == ALONG || kind == ALONG_GLASS ? float3(0, 1, 0) : kind == GENERAL ? float3(1, 0, (g.kinds[tile] & kSecond) != 0u ? 0.2 : 0.0) : kind == GLASS ? float3(1, (g.kinds[tile] & kSecond) != 0u ? 0.2 : 0.0, 1) : float3(0, 1, 1));
 #ifdef POSED
         else {
             float hider;

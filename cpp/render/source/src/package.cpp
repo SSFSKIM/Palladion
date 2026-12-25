@@ -155,7 +155,8 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
     two = std::move(placed);
   }
   const bool pictures = keeps(blur) && !two->scene3->cards.empty();  // among which the views are still two
-  return blur.middle && !still && !pictures ? scene::with_middle(*two) : two;
+  if (!blur.middle || pictures || (still && !(blur.still_too && has_3d(*two)))) return two;
+  return still ? scene::middle_of_still(*two) : scene::with_middle(*two);
 }
 
 std::shared_ptr<const scene::FrameDescription> Describer::blurred(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics) {

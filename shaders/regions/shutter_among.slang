@@ -5,7 +5,7 @@
 // layer, and what is solid under it, which about an edge is two things. They are found first, and then the pixel's cards
 // are gone through once, from the nearest, each at all of its moments. As cards mostly lie wholly before all of the views or
 // wholly behind it, that is nearly always one part, the light that the views would show without cards.
-#ifndef GIVEN  // such a frame's cards are all in its views
+#if !defined(GIVEN) && !defined(POSED)  // such a frame's cards are all in its views
 
 // Where a part lies: the pixel's next card behind it, or `until` where there is none that is seen. So what no card of this
 // pixel lies between has one place.

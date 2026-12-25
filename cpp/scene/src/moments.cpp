@@ -423,9 +423,9 @@ static Mat4 narrow(const Between::Place& m) {
 }
 
 EyeBetween::EyeBetween(const std::vector<CameraStep>& steps) : a_(steps.front()), b_(steps.back()), still_(reversed(wide(a_.view_from_world))) {
-  if (steps.size() < 2) return;
-  way_.emplace(still_, reversed(wide(b_.view_from_world)));
   zooms_ = a_.vertical_fov != b_.vertical_fov || a_.ortho_height != b_.ortho_height || a_.near != b_.near || a_.far != b_.far;
+  if (steps.size() < 2 || (!zooms_ && a_.view_from_world == b_.view_from_world)) return;
+  way_.emplace(still_, reversed(wide(b_.view_from_world)));
 }
 CameraStep EyeBetween::lens(double sixteenths) const {
   CameraStep out = a_;
@@ -438,10 +438,28 @@ CameraStep EyeBetween::lens(double sixteenths) const {
 }
 Between::Place EyeBetween::world_from_view(double sixteenths) const { return way_ ? way_->at(sixteenths) : still_; }
 
+// What lies between two follows from them, and so does its name.
+static Hash named(const Hash& of) { return list_root("palladion.scene.middle.v1", 1, {&of, 1}); }
+
+std::shared_ptr<const FrameDescription> middle_of_still(const FrameDescription& one) {
+  if (scene3_steps(one) != 1 || !one.view) throw std::invalid_argument("scene: a frame that moves has its middle between two steps");
+  auto out = std::make_shared<FrameDescription>(one);
+  auto view = std::make_shared<View>(*one.view);
+  view->steps.resize(3, view->steps.front());
+  view->hash = named(one.view->hash);
+  out->view = std::move(view);
+  if (one.scene3) {
+    auto scene = std::make_shared<Scene3>(*one.scene3);
+    scene->middle = true;
+    scene->hash = named(one.scene3->hash);
+    out->scene3 = std::move(scene);
+  }
+  seal(*out);
+  return out;
+}
+
 std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two) {
   if (moving_steps(two) != 2) throw std::invalid_argument("scene: a middle lies between two steps");
-  // What lies between two follows from them, and so does its name.
-  const auto named = [](const Hash& of) { return list_root("palladion.scene.middle.v1", 1, {&of, 1}); };
   auto out = std::make_shared<FrameDescription>(two);
   if (two.view->steps.size() == 2) {
     auto view = std::make_shared<View>(*two.view);

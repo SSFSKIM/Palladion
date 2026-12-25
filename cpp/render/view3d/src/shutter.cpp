@@ -1452,7 +1452,7 @@ bool shutter_draws(const scene::FrameDescription& d, U width, U height) {
   return true;
 }
 
-ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide) : view(std::move(data)) {
+ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide, U more) : view(std::move(data)) {
   const auto& f = *view;
   const auto& v = f.view3d;
   const U views = v.steps3d == 3 ? 1 : kViews;
@@ -1510,6 +1510,7 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide) : vie
   margin = std::min(most_margin(f.height), tiles(U(std::min(longest + 2, 65535.))) * kTile);
   if (unknown) margin = std::max(margin, usual_margin(f.height));
   if (wide) margin = margin <= usual_margin(f.height) ? usual_margin(f.height) : most_margin(f.height);
+  margin += tiles(more) * kTile;
   // The same motions where the frame begins `margin` px in: with x = x' - margin, and all of it moved by as much.
   for (auto& view_motions : motions)
     for (auto& m : view_motions)

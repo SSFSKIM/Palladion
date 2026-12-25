@@ -248,6 +248,23 @@ TEST(Between, AMiddleStepHasWhatLiesBetween) {
   EXPECT_NE(three->scene3->hash, two->scene3->hash);
   EXPECT_NE(three->digest, two->digest);
 }
+TEST(Between, AMiddleOfWhatHoldsStillMovesNothing) {
+  DescriptionBuilder b;
+  View v;
+  v.steps = {CameraStep{.view_from_world = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -10, 1}, .vertical_fov = .5f, .near = 1, .far = 100}};
+  b.view(v);
+  Draw3 still;
+  still.mesh.bytes[0] = 1, still.model = {{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}};
+  b.draw3(still);
+  const auto one = b.finish();
+  const auto three = middle_of_still(*one);
+  EXPECT_EQ(scene3_steps(*three), 3u);
+  EXPECT_TRUE(three->scene3->middle);
+  EXPECT_FALSE(EyeBetween(three->view->steps).moves());
+  EXPECT_EQ(three->scene3->draw(0).model.size(), 1u);
+  EXPECT_NE(three->digest, one->digest);
+  EXPECT_THROW(middle_of_still(*three), std::invalid_argument);
+}
 
 }  // namespace
 }  // namespace palladion::scene

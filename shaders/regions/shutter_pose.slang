@@ -387,6 +387,12 @@ bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, fl
             layer = layerOf(read(r.glass, q), display);
             over = q.none ? Over.Own : Over.Found;
             if (q.none) near = 1e30;
+        } else if (hit.any && seen == kBehind && hider > 0.0) {
+            // The layer hides with the surface behind it, and nothing has it there: both from beside.
+            seen = k;
+            hit = beside(k, slotOf(k, 0, 0, tile), at, t);
+            over = Over.Own;
+            near = keptOf(hit.z);
         } else if (hit.any) {
             // Something solid may hide the layer, or nothing of it is here: about the place each pixel has its own, where it lies
             // behind what hides it or what was found.
