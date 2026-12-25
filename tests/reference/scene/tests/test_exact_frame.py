@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 
 from palladion import InWorld, Mobject, ParametricFunction, Scene, Square, Wait
-from palladion.core import Camera, ColorBy, Density, ImagePaint, Light, PaintUse, Path, Surface, SurfaceLines
+from palladion.core import Camera, ColorBy, Density, Group, ImagePaint, Light, PaintUse, Path, Surface, SurfaceLines
 from palladion.core.nodes import SurfaceMap
 from palladion.core.tables import Copies, Table
 from palladion.ir import schema_fb as fb
@@ -277,6 +277,32 @@ def test_all_the_light(tmp_path):
     assert run.returncode == 3 and "mirrored-card" in run.stderr
     _, _, record = draw(tmp_path, *content(), InWorld(square(), key="card"), options=("--light", "all", "--cards-mirror", "--unchecked"))
     assert record["cards"] == 1 and record["cards_mirror"]
+
+
+def test_a_lamp_that_is_a_ball(tmp_path):
+    # A metre above the sheet, turned down and held to a cone, in a shade that is a group of its own: that shade takes a sun's
+    # light and none of the lamp's. Its size and its glow come through the group's transform.
+    def lamp(**kw):
+        shade = sheet("shade")
+        shade.translation, shade.emission = (0, 0, 0.25), (5.0, 5.0, 5.0)
+        housing = Group(shade)
+        light = Light(kind="ball", key="lamp", radius=0.05, cone=0.5, softness=0.5, stands_in=housing, casts_shadows=True, **kw)
+        light.color, light.power, light.translation = (1.0, 0.5, 0.25), 20.0, (0, 0, 0.5)
+        group = Group(light, housing)
+        group.scale = 2
+        return Mobject(group)
+
+    def seen_from_below(*content):  # the camera stands between the shade and the sheet
+        c = camera()
+        c.translation = (0, 0, 0.4)
+        return draw(tmp_path, sheet(), *content, c, size=(8, 8), options=("--tolerance", ".2"))[1][3, 3]
+
+    lit = np.array([1.0, .5, .25]) * 20 / (4 * math.pi) * .5 / math.pi
+    assert np.allclose(seen_from_below(lamp()), [encoded(min(v, 1)) for v in lit], atol=4e-3)
+    assert np.allclose(seen_from_below(lamp(), sun()), [encoded(min(v, 1)) for v in lit], atol=4e-3)
+    fill = Light(kind="fill", key="fill")
+    run, _, _ = draw(tmp_path, sheet(), lamp(), fill, camera())
+    assert run.returncode and "a lamp that is a ball" in run.stderr
 
 
 def test_light_and_mist_in_the_air(tmp_path):

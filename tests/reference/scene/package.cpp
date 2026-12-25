@@ -602,6 +602,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
   if (scene.generated() && scene.generated()->size()) out.undrawn["generated-video"].push_back("the composition's generated clips");
 
   std::vector<std::pair<std::uint32_t, std::size_t>> formulas;  // the node, and which body
+  std::vector<std::pair<std::size_t, std::uint32_t>> housed;    // a lamp that is a ball, and the node that it stands in
   std::vector<std::string> over, carded;                        // 2D that shows
   if (scene.effects())
     for (const std::uint32_t i : *scene.effects())
@@ -724,6 +725,13 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
             lamp.way = -unit(place.z), lamp.lumens = e[PropertyId::Power][0], lamp.two_sided = light.two_sided();
             if (lamp.lumens > 0) world.lamps.push_back(lamp);
             break;
+          case schema::LightKind::Ball: {
+            lamp.kind = Lamp::Kind::Ball, lamp.middle = place.at, lamp.way = -unit(place.z), lamp.lumens = e[PropertyId::Power][0];
+            lamp.radius = std::max(e[PropertyId::LampRadius][0], 0.0) * std::cbrt(std::fabs(place.determinant()));
+            lamp.angle = std::clamp(e[PropertyId::ConeAngle][0], 0.0, 2 * kPi), lamp.softness = std::clamp(e[PropertyId::ConeSoftness][0], 0.0, 1.0);
+            if (lamp.lumens > 0) housed.push_back({world.lamps.size(), light.stands_in()}), world.lamps.push_back(lamp);
+            break;
+          }
           case schema::LightKind::Environment:
             world.sky.overhead += color * strength, world.sky.horizon += color * strength, world.sky.ground += color * strength;
             break;
@@ -988,6 +996,11 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     world.bodies[at].shape = shape;
   }
   out.formulas = formulas.size();
+  for (const auto& [lamp, node] : housed)
+    for (std::uint32_t b = 0; b < world.bodies.size() && node != 0xFFFFFFFFu; ++b)
+      for (std::int64_t k = world.bodies[b].node; k >= 0; k = nodes.Get(std::uint32_t(k))->parent())
+        if (k == node) world.lamps[lamp].stands_in.push_back(b);
+  if (automatic && !housed.empty() && !choices.all_light) out.undrawn["automatic fill beside a lamp that is a ball: its measured form is to come"].push_back(name_of(*nodes.Get(std::uint32_t(automatic_node)), std::uint32_t(automatic_node)));
   if (automatic && !choices.all_light) {
     const Vec stated = world.fill.radiance;
     world.fill = automatic_fill(world.lamps, {lit_in(choices.primaries, vec(automatic->mean_color())), automatic->area(), vec(automatic->middle()), automatic->reach()}, now.nodes[automatic_node][PropertyId::Illuminance][0],
