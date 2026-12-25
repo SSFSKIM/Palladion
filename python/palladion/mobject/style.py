@@ -718,6 +718,9 @@ class StyleMixin:
         self._put_z_index(z_index_value)
         if self.node is not None and _handle._authored_method() in ("set_z_index", "z_index", "set"):
             self.node._z_site = X.call_site()
+            for m in self.get_family()[1:] if family else ():  # said of this one, and of them through it
+                if m.node is not None:
+                    m.node.__dict__.pop("_z_site", None)
         return self
 
     def _put_z_index(self, value) -> None:

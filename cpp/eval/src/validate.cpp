@@ -1119,25 +1119,6 @@ bool check_layers(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   const auto* timing = comp->timing();
   const std::uint32_t intervals = timing && timing->intervals() ? timing->intervals()->size() : 0;
   const std::uint32_t cues = comp->cues() ? comp->cues()->size() : 0;
-  // A node that makes one picture with the place beside `o` in it, wherever orders may have that; none that holds `i` too,
-  // whose own parents are asked for by themselves. -1 for none.
-  const auto picture_round = [&](std::uint32_t o, std::uint32_t i) -> std::int64_t {
-    std::vector<char> known(count, 0);
-    for (std::int64_t up = parent(i); up >= 0; up = parent(std::uint32_t(up))) known[std::size_t(up)] = 1;
-    std::vector<std::uint32_t> left{o};
-    while (!left.empty()) {
-      const std::uint32_t at = left.back();
-      left.pop_back();
-      if (known[at]) continue;
-      known[at] = 1;
-      if (at != o && one[at]) return at;
-      if (parent(at) >= 0) left.push_back(std::uint32_t(parent(at)));
-      if (const auto* by = nodes->Get(at)->order_by())
-        for (const schema::OrderBy* e : *by)
-          if (e->node() < count) left.push_back(e->node());
-    }
-    return -1;
-  };
 
   for (std::uint32_t i = 0; i < count; ++i) {
     const schema::Node& n = *nodes->Get(i);
@@ -1151,21 +1132,15 @@ bool check_layers(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
           if (const schema::Constant* c = p->id() == P::Brightness ? p->value_as_Constant() : nullptr;
               c && c->values() && c->values()->size() == 1 && c->values()->Get(0) > 1)
             refuse(ir::code("LAYER_INVALID"), i, name(i) + " has a brightness above 1 and stands in no world; what is flat has no light above white");
-    // What a layer shows is drawn apart from the frame, and a layer in no picture but its own: so also where an order puts it.
+    // What a layer holds is painted by itself. How two layers stand to one another each frame says (frame_layers.cpp).
     if (const auto* by = n.order_by())
       for (const schema::OrderBy* e : *by) {
         if (e->node() >= count) continue;  // check_orders'
-        const std::uint32_t o = e->node();
         const auto holder = [&](std::uint32_t at) { return parent(at) >= 0 ? layer[std::size_t(parent(at))] : -1; };
-        std::string why;
-        if (holder(i) != holder(o))
-          why = "the two do not lie in one layer; what a layer holds is painted by itself. Order nodes that lie in the same one";
-        else if (const std::int64_t picture = layer_in[i] >= 0 ? picture_round(o, i) : -1; picture >= 0)
-          why = "that place is in the picture that " + name(std::uint32_t(picture)) +
-                " makes of what it holds (by a clip, a mask, a blend, a layer_opacity, an isolate), where no layer stands, and " +
-                (layer_in[i] == i ? "it has" : name(std::uint32_t(layer_in[i])) + " in it has") + " entries of its own";
-        if (why.empty()) continue;
-        refuse(ir::code("LAYER_UNSUPPORTED"), i, name(i) + " is ordered by " + name(o) + ", and " + why);
+        if (holder(i) == holder(e->node())) continue;
+        refuse(ir::code("LAYER_UNSUPPORTED"), i,
+               name(i) + " is ordered by " + name(e->node()) + ", and the two do not lie in one layer; what a layer holds is painted by itself. "
+                                                               "Order nodes that lie in the same one");
         break;
       }
     if (const schema::SoftPicture* soft = n.kind_as_SoftPicture(); soft && soft->source() < count && layer_in[soft->source()] >= 0)

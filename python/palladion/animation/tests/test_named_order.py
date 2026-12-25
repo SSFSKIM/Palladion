@@ -1,6 +1,7 @@
 """The place beside a named object, `x.set_order(in_front_of=y)` and `x.set_order(behind=y)` (rule 5 of the core's design
 page, 2026-12-23), as an author sees it: what the engine draws at a frame, from the back to the front."""
 
+import contextlib
 import json
 import math
 import os
@@ -78,7 +79,8 @@ class Drawn:
     def name(self, k):
         while "key" not in (n := self.nodes[k]) and k:
             k = n["parent"]
-        return n.get("key", "?").split(".")[0]
+        name, *of = n.get("key", "?").split(".")
+        return name + of[-1] if of and name.startswith("pair") else name  # a piece of what several things become
 
 
 def _numbers(x):
@@ -531,27 +533,35 @@ class Refused(Exception):
 
 
 class Picture:
-    """The rules on lists of names. `kids`: what each group draws, from the back to the front, `""` the scene."""
+    """The rules on lists of names. `kids`: what each group draws, from the back to the front, `""` the scene. A pair that
+    becomes another by one morph is drawn in one group till that ends."""
 
     def __init__(self, kids, z, there):
         self.kids, self.z = {k: list(v) for k, v in kids.items()}, z
         self.home = {n: k for k, ns in kids.items() for n in ns}
         self.there, self.over = set(there), {}  # what lay over each when it left
         self.role = {}  # what each counts as, by what it took the place of
-        self.said = {}  # x -> (the names of y, whether behind), as said
+        self.said = {}  # x -> (each thing that y names, as the names of what draws it; whether behind), as said
+        self.turn = {}  # x -> when that was, counted
+        self.its = {}  # x -> the names of the one of them it is by, once that has begun
         self.by = {}  # x -> (one name, whether behind), as it is
-        self.edges = set()  # every `(x, y)` there ever was
+        self.was = {}  # the same as the moment before left it
+        self.far = {}  # x -> how it stands before the camera: a distance, "fixed", or None for flat
+        self.apart = False  # whether a morph was asked for that may be refused, for drawing in one place what lies in several
 
     # where things lie: the path from the scene down, each step `(side, z_index, place)`
     def path(self, n) -> list:
         if n in self.by:
             y, behind = self.by[n]
-            return [*self.path(y), (-1 if behind else 1, self.z.get(n, 0), self.own(n))]
+            return [*self.path(y), (-1 if behind else 1, self.height(n), self.own(n))]
         return self.own(n)
 
     def own(self, n) -> list:
         up = self.home[n]
-        return [*(self.path(up) if up else ()), (0, self.z.get(n, 0), self.kids[up].index(n))]
+        return [*(self.path(up) if up else ()), (0, self.height(n), self.kids[up].index(n))]
+
+    def height(self, n):
+        return self.z.get(n, 0) + (1000 if self.far.get(n) == "fixed" else 0)
 
     def leaves(self):
         return [n for n in self.home if n not in self.kids]
@@ -585,17 +595,15 @@ class Picture:
             left += [self.home[m]] if self.home[m] else []
         return out
 
-    def top(self, n):
+    def top(self, n, by=None):
         """The one of the scene's own in whose place `n`, one of them too, is drawn."""
+        by = self.by if by is None else by
         while True:
             while self.home[n]:
-                n = self.by[n][0] if n in self.by else self.home[n]
-            if n not in self.by:
+                n = by[n][0] if n in by else self.home[n]
+            if n not in by:
                 return n
-            n = self.by[n][0]
-
-    def lies_over(self, a, b) -> bool:
-        return self.top(a) != self.top(b) and self.own(self.top(a)) > self.own(self.top(b))
+            n = by[n][0]
 
     # what happens
     def leave(self, xs):
@@ -620,17 +628,88 @@ class Picture:
 
     def replaces(self, new, old):
         self.over[old] = self._over(old)
-        self.role[new] = self.role.get(old, {old}) | {new}
-        self.kids[""].insert(self.kids[""].index(old) + 1, new)
-        self.home[new], self.z[new] = "", self.z.get(old, 0)
-        self.there = self.there - {old} | {new}
-        for x, (ys, behind) in list(self.said.items()):
-            self.said[x] = [new if y == old else y for y in ys], behind
-        self.by = {x: (new if y == old else y, behind) for x, (y, behind) in self.by.items()}
-        for d in self.said, self.by:
-            if old in d:
-                d[new] = d[old]
-        self.said.pop(old, None)
+        self._comes_over([new], old, self.z.get(old, 0))
+        self.there.discard(old)
+        self._takes({old: [new]})
+
+    def _comes_over(self, new, old, z=None):
+        """`new` come on directly over `old`, and count as it."""
+        row = self.kids[""]
+        at = row.index(old) + 1
+        for n in new:
+            if n in row:
+                at -= row.index(n) < at
+                row.remove(n)
+        row[at:at] = new
+        for n in new:
+            self.role[n], self.home[n] = self.role.get(old, {old}) | {n}, ""
+            self.z[n] = self.z.get(n, 0) if z is None else z
+            self.there.add(n)
+
+    def _takes(self, into, stays=False, only=None):
+        """`into`: what takes the place of each; `stays`: which is there still. `only`: whose words these take over."""
+        for x in sorted(self.said, key=lambda x: -self.turn[x]):  # of two words the last
+            things, behind = self.said[x]
+            new = into.get(x, []) if only is None or x in only else []
+            has = [[y for y in t] for t in ([self.its[x]] if x in self.its else things)]
+            left = [t for t in has if not any(b in new for y in t for b in into.get(y, ()))]
+            if left:
+                if x in self.its and any(y in into for y in self.its[x]):
+                    its = self.its[x]
+                    self.its[x] = list(dict.fromkeys([*(y for y in its if stays or y not in into), *(b for y in its for b in into.get(y, ()))]))
+                    self.by.pop(x, None)
+                for n in new:
+                    if n not in self.said:
+                        self.said[n], self.turn[n] = ((things if x in self.its else left), behind), self.turn[x]
+                        if x in self.its:
+                            self.its[n] = list(self.its[x])
+        if not stays:
+            for x, (things, behind) in self.said.items():
+                self.said[x] = [[b for y in t for b in into.get(y, [y])] for t in things], behind
+            for old in into:
+                self.unsaid(old)
+
+    def pair_begins(self, group, new, old):
+        """A morph draws `new`, in one group, in the place of the first of `old` that has one of its own."""
+        row = self.kids[""]
+        own = [x for x in old if x not in self.was]
+        at = sorted(row.index(x) for x in own)
+        self.apart = self.apart or len({self.z.get(x, 0) for x in own}) > 1 or len(own) > 1 and any(
+            q in self.there and self.top(q, self.was) == q and self.z.get(q, 0) == self.z.get(own[0], 0) for q in row[at[0] + 1:at[1]])
+        first = (own or old)[0]
+        self._comes_over([group], first, self.z.get(first, 0))
+        self.there -= set(old)
+        self.kids[group] = list(new)
+        for n, x in zip(new, old):
+            self.home[n], self.z[n] = group, self.z.get(x, 0)
+        self._takes({x: [n] for x, n in zip(old, new)})
+
+    def pair_ends(self, group, new, old):
+        self._comes_over(new, group)
+        self.z.update((n, self.z[group]) for n in new if n not in self.was)
+        self.there.discard(group)
+        self.kids[""].remove(group)
+        del self.kids[group], self.home[group]
+
+    def _highest(self, old):
+        own = [x for x in old if x not in self.was]
+        return max(own or old, key=lambda x: (self.z.get(x, 0), self.kids[""].index(x)))
+
+    def cross_begins(self, group, new, old):
+        """A crossfade: `new` lie over the highest of `old`, which are there till it ends."""
+        over = self._highest(old)
+        self._comes_over(new, over, self.z.get(over, 0))
+        self._takes({x: list(new) for x in old}, stays=True)
+
+    def cross_ends(self, group, new, old):
+        over = self._highest(old)
+        self._comes_over(new, over)
+        self.z.update((n, self.z.get(over, 0)) for n in new if n not in self.was)
+        self.there -= set(old)
+        self._takes({x: list(new) for x in old}, only=())
+
+    def stand(self, x, how):
+        self.far[x] = how
 
     def moved(self, x, how):
         self.unsaid(x)
@@ -640,24 +719,57 @@ class Picture:
 
     def ordered(self, x, ys, behind):
         self.unsaid(x)
-        self.said[x] = ys, behind
+        self.said[x], self.turn[x] = ([[y] for y in ys], behind), max(self.turn.values(), default=0) + 1
 
     def unsaid(self, x):
-        self.said.pop(x, None)
-        self.by.pop(x, None)
+        for d in self.said, self.its, self.by:
+            d.pop(x, None)
 
     def begin(self):
         """Once all of a moment has happened: what is said and has not begun does, where both are there."""
-        waits = [x for x in self.said if x not in self.by and self.present(x)]
+        waits = [x for x in self.said if x not in self.its and self.present(x)]
         for x in sorted(waits, key=lambda x: len(self.said[x][0]) > 1):
-            ys, behind = self.said[x]
-            if ys := [y for y in ys if self.present(y)]:
-                ys = [y for y in ys if not any(self.inside(y, g) for g in ys)]
-                y = (min if behind else max)(ys, key=lambda y: [*self.path(y), (0, 0, 0)])
-                if self.leads(y, x) or self.within(x, y):
-                    raise Refused(x, y)
-                self.by[x] = y, behind
-                self.edges.add((x, y))
+            things = [t for t in self.said[x][0] if any(self.present(y) for y in t)]
+            if things:
+                end = self.end([self.end(t, x) for t in things], x)
+                self.its[x] = next(t for t in things if end in t)
+                self.lies(x)
+        changed = True
+        while changed:
+            changed = any([self.lies(x) for x in self.said if x in self.its and (x not in self.by or len(self.its[x]) > 1)])
+        self.was = dict(self.by)
+
+    def end(self, ys, x):
+        """Of `ys`, the one that is drawn last, or first for one that lies behind them."""
+        ys = [y for y in ys if self.present(y)] or ys
+        ys = [y for y in ys if not any(self.inside(y, g) for g in ys)]
+        return (min if self.said[x][1] else max)(ys, key=lambda y: [*self.path(y), (0, 0, 0)])
+
+    def lies(self, x) -> bool:
+        y = self.end(self.its[x], x)
+        if self.by.get(x, ("",))[0] == y:
+            return False
+        if self.leads(y, x) or self.within(x, y):
+            raise Refused(x, y)
+        self.by[x] = y, self.said[x][1]
+        return True
+
+    def layers(self) -> list:
+        """What stands in the world, from back to front. Refused where one that lies beside another by name does not stand as
+        that does."""
+        def off(n):
+            v = self.far.get(n)
+            return None if v == "fixed" else v
+
+        for x, (y, _) in self.by.items():
+            if self.shown(x) and self.shown(y) and off(x) != off(y):
+                raise Refused(x, y)
+        whose = {n: next((a for a in self.round(n) if off(a) is not None), None) for n in self.leaves()}
+        now = [n for n in self.picture() if whose[n] is not None]
+        return sorted(now, key=lambda n: -off(whose[n]))
+
+    def round(self, n) -> list:
+        return [n, *(self.round(self.home[n]) if self.home[n] else ())]
 
     def present(self, n) -> bool:
         return self.on(n) if not self.home[n] else self.present(self.home[n])
@@ -733,6 +845,21 @@ def test_random_films_against_the_rules(seed, film):
             said(n, frame)
             continue
         long = rng.randint(1, 3)
+        two = [k for k in named if k in here and k not in GROUPS and now.home[k] == "" and busy.get(k, -1) < frame]
+        if len(two) > 1 and rng.random() < .4:  # two of them become two others together
+            old, new, cross = rng.sample(two, 2), [f"pair{n}0", f"pair{n}1"], rng.random() < .5
+            for k, m in zip(old, new):
+                its[m], busy[m], now.home[m] = shape(m), frame + long, ""
+                named[named.index(k)] = m
+            here = here - set(old) | set(new)
+            items.append((P.FadeTransform if cross else rng.choice((P.ReplacementTransform, P.TransformMatchingShapes)))(
+                P.VGroup(*(its[k] for k in old)), P.VGroup(*(its[k] for k in new)), run_time=long / 10, key=f"pair{n}", rate_func=P.linear).at(frame / 10))
+            kind = "cross" if cross else "pair"
+            events += [(frame, 1, n, f"{kind}_begins", f"group{n}", new, old), (frame + long, 1, -1, f"{kind}_ends", f"group{n}", new, old)]
+            if cross:
+                unseen.add(frame)
+                fading += [(k, frame, long, *(((1, 0) if k in old else (0, 1)))) for k in (*old, *new)]
+            continue
         busy[x] = frame + long
         if x not in here:
             here.add(x)
@@ -748,7 +875,7 @@ def test_random_films_against_the_rules(seed, film):
             fading.append((x, frame, long, 1, 0))
             events.append((frame + long, 0, n, "leaves", x))
         else:
-            new = f"{x}{n}"
+            new = f"{x[0]}{n}"
             its[new] = shape(new)
             here = here - {x} | {new}
             named[named.index(x)] = new
@@ -764,21 +891,26 @@ def test_random_films_against_the_rules(seed, film):
     try:
         for f in range(end):
             now.leave([e[4] for e in left if e[0] == f and e[3] == "leaves"])
-            for e in [e for e in left if e[0] == f and e[3] != "leaves"]:
-                getattr(now, e[3])(*e[4:])
+            for ends in (True, False):
+                for e in [e for e in left if e[0] == f and e[3] != "leaves" and e[3].endswith("_ends") is ends]:
+                    getattr(now, e[3])(*e[4:])
+                now.begin()
             left = [e for e in left if e[0] > f]
-            now.begin()
             alpha = {x: a + (b - a) * (f - start) / long for x, start, long, a, b in fading if start <= f < start + long}
             want.append([(x, round(math.prod(alpha.get(n, 1) for n in now.fades(x)), 4)) for x in now.picture()])
     except Refused:
-        with pytest.raises(DiagnosticError, match="ORDER_INVALID"):
+        with pytest.raises(DiagnosticError, match="ORDER_INVALID") if not now.apart else contextlib.suppress(DiagnosticError, NotImplementedError):
             s.to_wire()
         return
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        got = film(s)
+        try:
+            got = film(s)
+        except NotImplementedError:
+            assert now.apart, script
+            return
     for f in (frames := [f for f in range(end) if f not in unseen]):
-        assert [(k, round(o, 4)) for k, o in got.at(f)] == want[f], f"{f} {script}"
+        assert [(k, round(o, 4)) for k, o in got.at(f)] == want[f], f"{f}: {got(f)}, not {' '.join(k for k, _ in want[f])}; {script}"
     f = rng.choice(frames)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")

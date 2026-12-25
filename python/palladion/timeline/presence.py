@@ -468,8 +468,8 @@ class PresenceMixin:
             if which == "start" and slot is not None and not inner and not (
                     here_at(slot, (self.item_of[id(iv)], which, order)) if stays else on_screen(slot, ("out", *instant))):
                 slot = None
-            of_several = {id(top_of(n)): top_of(n) for n in src} if stays or which == "start" and isinstance(
-                item, Morphing) else {}
+            of_several = {id(top_of(n)): top_of(n) for n in src} if stays or which == "start" and (isinstance(
+                item, Morphing) or named is not None) else {}
             if named is not None:
                 named.events.append((_Event(0.0, iv, which, item, order), "takes",
                                      (item, which, src, self._nodes_at(item, h), stays)))
@@ -788,6 +788,7 @@ class PresenceMixin:
             changes_of.setdefault(nid, []).extend(seq)
         if named is not None:
             named.events += [(e, "part", (n, how)) for moves in inner.values() for e, n, how in moves]
+            named.see()
         self.placement_ranks(placements, changes_of, z, fronts, named)
         self._order_parts([p.node for p in placements], inner)
         if named is not None:
@@ -801,6 +802,8 @@ class PresenceMixin:
         if named is None and not any(_order_said(n) for top in tops for n in _subtree(top)):
             return
         self.presence_trackers, self._canonicals = [], {}
+        if named is not None:
+            named.see()
         self.placement_ranks([_Placement(c) for c in tops], named=named)
         self._order_parts(tops, {})
         if named is not None:
@@ -1316,16 +1319,20 @@ class PresenceMixin:
                 k += 1
                 put(moved, k)
 
+        def has_own(n: Node) -> bool:
+            stand_in = isinstance(n, Morph) or n.type_name == "Morphs"  # which has its source's of before the film
+            return not stand_in and (getattr(n, "_z_said", False) or id(n) in z_given or isinstance(
+                n.base("z_index"), Expr) or n.base("z_index") != 0)
+
         def takes_z(n: Node, source: _Placement, edge: _Event) -> None:
             """`n`, in `source`'s place, has its `z_index`, unless it has said one of its own."""
             if n.casts is not None:
                 return
-            stand_in = isinstance(n, Morph) or n.type_name == "Morphs"  # which has its source's of before the film
-            said = getattr(n, "_z_said", False) or id(n) in z_given or isinstance(
-                n.base("z_index"), Expr) or n.base("z_index") != 0
-            if source.owner is not None or said and not stand_in:
+            if source.owner is not None or has_own(n):
                 return
-            v = z_of(source.node)
+            inherits(n, z_of(source.node), edge)
+
+        def inherits(n: Node, v, edge: _Event) -> None:
             if v is not z_of(n) and (isinstance(v, Expr) or v != z_of(n)):
                 zs[id(n)] = v
                 inherited.append((edge, n, v))
@@ -1333,13 +1340,15 @@ class PresenceMixin:
         def refuse_apart(p: _Placement, its: list) -> None:
             """Refuses a morph that draws in one place `its`, which lie in several. Where they only came on at
             different times it says so: from there on the morph lies where the first of them did."""
-            from palladion.morph.morphing import apart
+            from palladion.morph.morphing import Morphing, apart
 
             item, (handle, tops), bands = p.edge.item, p.family, []
             # What lies beside another by name does so in the morph as well, by itself.
             its = [q for q in its if not by_name(q.node)]
             if its and by_name(p.source):
                 p.source = its[0].node
+            if not isinstance(item, Morphing):
+                return
             for v in (z_of(q.node) for q in its):
                 if all(v is not b and (isinstance(v, Expr) or isinstance(b, Expr) or v != b) for b in bands):
                     bands.append(v)
@@ -1401,6 +1410,10 @@ class PresenceMixin:
                             over.pop(id(n), None)
                             sent.pop(id(n), None)
                 elif isinstance(what, str):
+                    if what == "takes":  # each piece of what several things become has the `z_index` of the one it was
+                        for a, b in pairs_of(arg[0], arg[1]):
+                            if (arg[1] == "start" or by_name(a)) and not has_own(b):
+                                inherits(b, z_of(a), edge)
                     named.happens(edge, what, arg)
                 else:
                     p, n = what, what.node
@@ -1597,7 +1610,7 @@ class PresenceMixin:
             x, y = at(a), at(b)
             return self._instant_order(x, y, as_written=True) or (x[3] > y[3]) - (x[3] < y[3])
 
-        first = {"out": 0, "z": 1, "front": 1, "beside": 1, "joins": 1, "part": 1, "in": 3, "takes": 4}  # at one edge of one item; a placement is 2
+        first = {"out": 0, "z": 1, "front": 1, "beside": 1, "joins": 1, "part": 1, "stands": 1, "in": 3, "takes": 4}  # at one edge of one item; a placement is 2
 
         def place(e: tuple) -> tuple:
             return e[0].order, first[e[1]] if isinstance(e[1], str) else 2

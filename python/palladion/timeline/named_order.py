@@ -46,6 +46,7 @@ class _Ordered:
     steps: list = field(default_factory=list)  # `(moment, edge, host)` for each change of it; the edge None before the film
     told: dict = field(default_factory=dict)  # a host's id -> what was said by which `node` lies beside it
     ranks: list = field(default_factory=list)  # `(edge, its place among those beside one node that are of several groups)`
+    seen: dict = field(default_factory=dict)  # `(it, whether behind it, by what was said, how things stood while both were there)`
 
     def at(self, moment: int) -> tuple | None:
         """What it lies beside at a moment."""
@@ -73,6 +74,9 @@ class NamedOrder:
         self.rows: dict[int, list] = {}  # an owner's id -> its parts, from the back to the front
         self.sent: tuple = (None, 0)  # the last that sent parts to the back, and how many it has sent
         self.events: list = []  # what presence finds as it goes through the items: `(edge, what, its arguments)`
+        self.stands: dict = {}  # how things stand before the camera (`world.ways`)
+        self.whose: dict = {}  # a node's id -> that of the object that stands so
+        self.held: dict = {}  # a node's id -> whether it is held in the frame from the start
         self.here, self.lies, self.moment = set(), None, 0
         for n, said in sorted(before, key=lambda x: x[1].turn):
             self.say([n], said, things_of(said.its))
@@ -89,10 +93,21 @@ class NamedOrder:
             return None
         return cls(compiler, before)
 
+    def see(self) -> None:
+        """Takes in how things stand before the camera, and what changes it."""
+        from palladion.mobject import world
+
+        self.stands, changes, self.whose = world.ways(self.c)
+        self.events += [(edge, "stands", x) for edge, x in changes]
+
     # -- what happens ------------------------------------------------------------------------------
     def happens(self, edge, what: str, arg: tuple) -> None:
         if what == "part":
             self._sent(edge, *arg)
+        elif what == "stands":
+            h, k, value = arg
+            was = self.stands[id(h)]
+            self.stands = {**self.stands, id(h): (value, was[1]) if k == 0 else (was[0], value)}
         elif what == "joins":  # a piece more of one that is ordered
             tops, by = arg
             for o in [o for n in by if (o := self.of.get(id(n))) is not None and o.said is not None][:1]:
@@ -117,14 +132,15 @@ class NamedOrder:
         if not source:
             return
         pairs = pairs_of(item, which)
-        whole = {id(n) for n in [*source, *(a for a, _ in pairs)]}
         gone = {id(x): x for n in [*source, *(a for a, _ in pairs)] for x in _subtree(n)}
+        whole = {id(a) for a, _ in pairs}  # what each of `tops` is ordered as; a source where it holds these, or none is known
+        whole |= {id(n) for n in source if not pairs or any(id(x) in whole for x in _subtree(n))}
 
         def out_of(n: Node) -> list:
             return _paired(n, pairs) or tops
 
         stays = stays and which == "start"
-        for o in [o for o in self.of.values() if o.said is not None]:
+        for o in sorted((o for o in self.of.values() if o.said is not None), key=lambda o: -o.said.turn):  # of two words the last
             into = out_of(o.node) if id(o.node) in whole else []
             apart = _others(o.things if o.its is None else [o.its], lambda m: out_of(m) if id(m) in gone else (), into)
             if not apart:
@@ -148,6 +164,7 @@ class NamedOrder:
         if which == "end":
             self.meanwhile = {k: x for k, x in self.meanwhile.items() if x[0] is not item}
             return
+        self.told = [n for n in self.told if not any(n is x for x in source)]  # said before: `_takes` hands it on
         starts, ends = pairs_of(item, "start"), [(b, a) for a, b in pairs_of(item, "end")]
         for n in source:
             self.meanwhile[id(n)] = item, _paired(n, starts) or tops
@@ -196,6 +213,10 @@ class NamedOrder:
         for o in self.of.values():
             if not _same(o.host, o.steps[-1][2] if o.steps else None):
                 o.steps.append((self.moment, edge, o.host))
+            if self.stands and o.host is not None and self._there(o.node) and self._there(o.host[0]):
+                ways = o.seen.setdefault((id(o.host[0]), o.host[1]), (*o.host, o.said, []))[-1]
+                if not ways or ways[-1] is not self.stands:
+                    ways.append(self.stands)
         self.moment += 1
         self._rank_groups(edge)
 
@@ -238,10 +259,12 @@ class NamedOrder:
             return n
         # Of what a Transform draws in a group of its own, the group, where that is the same place: it is no picture of
         # the author's, and `o` stays when it goes.
-        ways = [(x, self._way(x)) for x in shell.children if x.casts is None]
-        inside = [x for x, way in ways if any(m is shell for _, m in way)]
-        if id(shell) not in self.here or any(x is n for x in inside) and all(
-                (self._over(x, n) < 0) is not o.said.behind for x in inside if x is not n):
+        if id(shell) not in self.here:
+            return shell
+        there = [*shell.children, *(x.node for x in self.of.values() if x.host is not None and x.node.parent is not shell)]
+        ways = [(x, self._way(x)) for x in there if x.casts is None]
+        inside = [x for x, way in ways if any(m is shell for _, m in way) and all(m is not o.node for _, m in way)]
+        if any(x is n for x in inside) and all((self._over(x, n) < 0) is not o.said.behind for x in inside if x is not n):
             return shell
         return n
 
@@ -297,7 +320,20 @@ class NamedOrder:
 
     def _key(self, n: Node) -> tuple:
         z, at = self.lies(n)
+        if n.parent is self.root and not isinstance(z, Expr):
+            z = z + self._raised(n, z)
         return z, at if at is not None else next(k for k, x in enumerate(self._row(n.parent)) if x is n)
+
+    def _raised(self, n: Node, z) -> float:
+        """How far over its `z_index` one of the scene's own objects lies: what is fixed to the frame lies over the picture,
+        and with a negative one under it."""
+        from palladion.mobject.world import FIXED, OVER
+
+        if self.stands.get(self.whose.get(id(n)), (None,))[0] == FIXED:
+            return OVER
+        if id(n) not in self.held:
+            self.held[id(n)] = in_frame.is_held(n)
+        return 0. if not self.held[id(n)] else OVER if z >= 0 else -OVER
 
     def places(self, n: Node) -> bool:
         """Whether `n` lies beside another now."""
@@ -358,9 +394,9 @@ class NamedOrder:
             if a is self.root or any(a is b for b in _above(host)):
                 break
             if what := _acts(a):
-                refuse(f"x lies in {_name(a)}, {what}: it acts on the picture of all that the layer holds, and beside "
+                refuse(f"x lies in {_name(a)}, which has a {what}: that acts on the picture of all that the layer holds, and beside "
                        f"{_name(host)} x would be out of that picture.",
-                       f"Put the two in one layer, or give the {what.split()[-1]} to a layer that x is not in.")
+                       f"Put the two in one layer, or give the {what} to a layer that x is not in.")
         if (circle := self._circle(n, host)) is not None:
             told = [f"{_name(m)} lies {'behind' if self.of[id(m)].said.behind else 'in front of'} {_name(self.of[id(m)].host[0])} "
                     f"since {_line(self.of[id(m)].said.site)}" for m in circle]
@@ -418,6 +454,8 @@ class NamedOrder:
         for o in its:
             n = o.node
             n.__dict__["_ordered_at"] = {id(h): said.site[:2] for h, _ in n.order_by if (said := o.told.get(id(h)) or o.said)}
+            n.__dict__["_ordered_steps"] = [(k, host and (id(host[0]), host[1])) for k, _, host in o.steps]
+            n.__dict__["_ordered_while"] = [(h, behind, said.site[:2], ways) for h, behind, said, ways in o.seen.values()]
             for host, _ in n.order_by:
                 for a in _above(host):
                     if a is self.root or any(a is b for b in _above(o.node)):
@@ -438,11 +476,14 @@ class NamedOrder:
         moments = sorted(edges)
         if not (loops := _circles(hosts(moments))):
             return
-        of, stretch, since = {id(o.node): o for o in its}, {}, 0
-        of_loops = [o for o in its if id(o.node) in loops]
-        for i, k in enumerate(moments):
-            since = i if _circles(hosts(moments[since:i + 1], of_loops)) else since
-            stretch[k] = since
+        of, stretch = {id(o.node): o for o in its}, {}  # a circle, a moment -> since which moment none of the circle's is closed
+        for circle in set(loops.values()):
+            those, since = [o for o in its if loops.get(id(o.node)) == circle], 0
+            changes = {k for o in those for k, *_ in o.steps}
+            for i, k in enumerate(moments):
+                if k in changes and _circles(hosts(moments[since:i + 1], those)):
+                    since = i
+                stretch[circle, k] = since
         marks: dict = {}
 
         def stands(host, k: int):
@@ -450,12 +491,13 @@ class NamedOrder:
             if host is None or id(host[0]) not in loops or host[0].parent.KIND not in _GROUPS:
                 return host
             h, behind = host
-            key = id(h), behind, stretch[k]
+            circle = loops[id(h)]
+            key = id(h), behind, stretch[circle, k]
             if key not in marks:
                 its.append(mark := self._mark(h, behind, by := of.get(id(h))))
                 marks[key] = mark
                 if by is not None:
-                    mark.steps = moved(by, [x for x in moments if stretch[x] == stretch[k]])
+                    mark.steps = moved(by, [x for x in moments if stretch[circle, x] == key[-1]])
             return marks[key].node, behind
 
         def moved(o: _Ordered, when: list) -> list:
@@ -470,11 +512,14 @@ class NamedOrder:
         left = _circles(hosts(moments))
         for o in (o for o in said if id(o.node) in left):
             for h, _ in (h for *_, h in o.steps if h is not None and id(h[0]) in left):
-                n, other = _name(o.node), _name(next(a for a in (h, *_above(h)) if id(a) in left and a.type_name != "Mark"))
+                y = h.__dict__[in_frame._WITH][0][0][0] if h.type_name == "Mark" else h
+                n, other, part = _name(o.node), next(a for a in (h, *_above(h)) if id(a) in left and a.type_name != "Mark"), _name(y)
+                back = next((q.said for q in said if q.node is other and q.said is not None), o.said)
                 raise _refusal(
-                    next(iter(o.told.values())), o.node, f"at one time of the film {n} is ordered by a part of {other}, and at "
-                    f"another {other} by a part of {n}, and no package holds an order that goes both ways through two groups.",
-                    "Say both of one of them, `x.set_order(in_front_of=y)` and later `x.set_order(behind=y)`.")
+                    next(iter(o.told.values())), o.node, f"at one time of the film {n} is ordered by {part}, a part of {_name(other)}, and "
+                    f"at another {_name(other)} by a part of {n}, and no package holds an order that goes both ways through two groups.",
+                    f"Say the other of the part that this one names, `b.set_order("
+                    f"{'behind' if back is not None and back.behind else 'in_front_of'}=M)`, b being {part} and M {n}.")
 
     def _mark(self, h: Node, behind: bool, by: _Ordered | None) -> _Ordered:
         """A group that draws nothing, directly behind or before `h` wherever that is."""
@@ -537,25 +582,42 @@ def _same(a: tuple | None, b: tuple | None) -> bool:
     return a is b or None not in (a, b) and a[0] is b[0] and a[1] == b[1]
 
 
-def _circles(hosts: dict) -> set:
-    """The ids of the nodes that lead back to themselves, each followed to its parent and to what it lies beside: `hosts`,
-    a node's id -> `(the node, [(what it lies beside, whether behind it)])`."""
+def _circles(hosts: dict) -> dict:
+    """The nodes that lead back to themselves, by their ids, each with a number for those that lead to one another, where
+    each is followed to its parent and to what it lies beside: `hosts`, a node's id -> `(the node, [(what it lies beside,
+    whether behind it)])`."""
     def on(n: Node) -> list:
-        up = [] if n.parent is None else [n.parent]
-        return up + [h for h, _ in hosts.get(id(n), (n, ()))[1]]
+        return [*([] if n.parent is None else [n.parent]), *(h for h, _ in hosts.get(id(n), (n, ()))[1])]
 
-    def reaches(first: Node) -> bool:
-        seen, left = set(), on(first)
-        while left:
-            if (n := left.pop()) is first:
-                return True
-            if id(n) not in seen:
-                seen.add(id(n))
-                left += on(n)
-        return False
-
-    starts = {id(x): x for n, its in hosts.values() if its for h, _ in its for x in (n, h, *_above(h))}
-    return {k for k, n in starts.items() if reaches(n)}
+    # Tarjan's: a node is closed with all that were opened since it and lead no further back than it.
+    opened, back, waiting, out = {}, {}, [], {}
+    for first in [n for n, its in hosts.values() if its]:
+        if id(first) in opened:
+            continue
+        ways = [(first, iter(on(first)))]
+        opened[id(first)] = back[id(first)] = len(opened)
+        waiting.append(first)
+        while ways:
+            n, left = ways[-1]
+            m = next(left, None)
+            if m is None:
+                ways.pop()
+                if ways:
+                    up = id(ways[-1][0])
+                    back[up] = min(back[up], back[id(n)])
+                if back[id(n)] == opened[id(n)]:
+                    k = next(i for i, x in enumerate(waiting) if x is n)
+                    if len(those := waiting[k:]) > 1:
+                        out.update((id(x), opened[id(n)]) for x in those)
+                    del waiting[k:]
+                    back.update((id(x), float("inf")) for x in those)
+            elif id(m) in opened:
+                back[id(n)] = min(back[id(n)], back[id(m)])
+            else:
+                opened[id(m)] = back[id(m)] = len(opened)
+                waiting.append(m)
+                ways.append((m, iter(on(m))))
+    return out
 
 
 def _refusal(said, n: Node, why: str, fix: str) -> DiagnosticError:
@@ -563,15 +625,18 @@ def _refusal(said, n: Node, why: str, fix: str) -> DiagnosticError:
 
 
 def pairs_of(item, which: str) -> list[tuple]:
-    """Of a morph, `(node, the node that is drawn in its place)` for each pair of shapes, at its start or its end; of a
-    crossfade by pieces too."""
-    from palladion.morph.fade import FadeTransformPieces
+    """Of a morph, `(node, the node that is drawn in its place)` for each pair of shapes, at its start or its end. Of a
+    crossfade too: what comes on at its end is what its copy drew, and by pieces each takes the place of one."""
+    from palladion.morph.fade import FadeTransform, FadeTransformPieces
     from palladion.morph.matching import TransformMatchingShapes
     from palladion.morph.morphing import Morphing
 
-    if isinstance(item, FadeTransformPieces):
-        old, new = item.mobject.submobjects, (item._copies()[0] if which == "start" else item.target_mobject).submobjects
-        return [(n, m) for x, y in zip(old, new) for n in _drawn(x) for m in _drawn(y)] if len(old) == len(new) else []
+    if isinstance(item, FadeTransform):
+        old, new = (item.mobject, item._copies()[0]) if which == "start" else (item._copies()[0], item.target_mobject)
+        old, new = words.objects_in(old), words.objects_in(new)
+        if len(old) != len(new) or which == "start" and not isinstance(item, FadeTransformPieces):
+            return []
+        return [(n, m) for x, y in zip(old, new) for n in _drawn(x) for m in _drawn(y)]
     if isinstance(item, TransformMatchingShapes):
         item = item._morph if item._ready()[0] else None
     if not isinstance(item, Morphing):
@@ -597,15 +662,14 @@ def _paired(n: Node, pairs: list) -> list:
 
 
 def _acts(a: Node) -> str | None:
-    """What a group does to the picture of all it holds as one, which a part of it that lies elsewhere can't take along."""
+    """What a group has that acts on the picture of all it holds as one, which a part of it that lies elsewhere can't take
+    along."""
     if any(c.casts == "blur" and object_of(c) is a for c in (a.parent.children if a.parent is not None else ())):
-        return "which is blurred"
-    if a.group_part == fb.Part.Mask:
-        return "which is a mask"
-    for c in a.children:
+        return "blur"
+    for c in (a, *a.children):
         if c.group_part in (fb.Part.Clip, fb.Part.Mask):
-            return f"which has a {'clip' if c.group_part == fb.Part.Clip else 'mask'}"
-    return "which has a blend mode" if a.blend != fb.BlendMode.Normal else None
+            return "clip" if c.group_part == fb.Part.Clip else "mask"
+    return "blend mode" if a.blend != fb.BlendMode.Normal else None
 
 
 def _above(n: Node) -> list[Node]:
