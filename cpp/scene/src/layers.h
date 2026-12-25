@@ -129,6 +129,19 @@ class LayerRule {
   /// Whether the node, or one above it, stands beside another in the paint order of this instant (Node.order_by).
   bool beside(std::uint32_t node, const Scene& sc) const;
   Standing standing(const Listed& l, const OverlayStep& step, const Scene& sc, std::int64_t frame);
+  /// What many draws have in common, once for an instant (`instant_`): the same from node `m` up; and for how long the
+  /// strokes of a space keep their widths, empty where they don't.
+  struct Above {
+    std::uint64_t instant = 0;
+    Standing at;
+    bool whole = true;  // else what lies below decides where the walk ends
+  };
+  struct Widens {
+    std::uint64_t instant = 0;
+    Stretch frames;
+  };
+  const Above& above(std::int32_t m, std::int64_t frame);
+  const Stretch& widens(std::uint32_t space, bool in_view, const OverlayStep& step, const Scene& sc, std::int64_t frame);
   Affine2d own_place(const Scene& sc, std::int32_t node) const;  // in its parent's space
   bool inside(std::int32_t node, std::uint32_t above) const;  // or that node
   eval::Mat4 relative(const Scene& sc, std::uint32_t node, std::uint32_t space) const;  // eval::kWorldFrame: the scene
@@ -160,6 +173,9 @@ class LayerRule {
   double least_;
   eval::Shutter shutter_;
   std::vector<Held> links_, sizes_, groups_, cards_;
+  std::uint64_t instant_ = 0;
+  std::vector<Above> above_;
+  std::vector<Widens> widens_;
   std::vector<std::array<Held, 2>> world_;  // by LayerTimes::world: content, size
   // The runs of the step before, whose pictures need no search while they stay.
   struct Run {

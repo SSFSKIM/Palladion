@@ -74,6 +74,7 @@ LayerPictures::Draw cost_of(const Draw2& d, const std::array<double, 4>& box, do
 }
 
 Stretch both(const Stretch& a, const Stretch& b) { return {std::max(a.first, b.first), std::min(a.end, b.end)}; }
+constexpr Stretch kAlways{std::numeric_limits<std::int64_t>::min(), std::numeric_limits<std::int64_t>::max()};
 
 }  // namespace
 
@@ -195,13 +196,15 @@ void LayerRule::under(const eval::Shutter& shutter) {
   shutter_ = shutter;
   links_.assign(e_.nodes.size(), {}), sizes_.assign(e_.nodes.size(), {});
   groups_.assign(times_.groups.size(), {});
+  above_.assign(e_.nodes.size(), {}), widens_.assign(e_.nodes.size(), {});
   cards_.assign(o_.card_roots.size(), {}), world_.assign(times_.world.size(), {});
 }
 
 bool LayerRule::still_card(std::size_t k, std::int64_t frame) { return about((*o_.card_times)[k], cards_[k], frame).length() > kReach; }
 
 std::size_t LayerRule::bytes() const {
-  std::size_t out = sizeof *this + (links_.capacity() + sizes_.capacity() + groups_.capacity() + cards_.capacity() + 2 * world_.capacity()) * sizeof(Held);
+  std::size_t out = sizeof *this + (links_.capacity() + sizes_.capacity() + groups_.capacity() + cards_.capacity() + 2 * world_.capacity()) * sizeof(Held) +
+                    above_.capacity() * sizeof(Above) + widens_.capacity() * sizeof(Widens);
   for (const auto* runs : {&last_, &now_})
     for (const Run& r : *runs) out += sizeof(Run) + r.key.capacity() * sizeof(std::uint64_t);
   return out;
@@ -227,6 +230,33 @@ bool LayerRule::beside(std::uint32_t node, const Scene& sc) const {
   return false;
 }
 
+const LayerRule::Above& LayerRule::above(std::int32_t m, std::int64_t frame) {
+  static const Above none{0, {-1, kAlways}, true};
+  if (m < 0) return none;
+  Above& out = above_[std::size_t(m)];
+  if (out.instant == instant_) return out;
+  const Stretch& still = about(times_.links[std::size_t(m)], links_[std::size_t(m)], frame);
+  if (still.length() <= kReach) return out = {instant_, {m, kAlways}, true};
+  const Above& up = above(e_.nodes[std::size_t(m)].parent, frame);
+  const Stretch frames = both(still, up.at.frames);
+  return out = {instant_, {up.at.space, frames}, up.whole && frames.length() > kReach};
+}
+
+const Stretch& LayerRule::widens(std::uint32_t space, bool in_view, const OverlayStep& step, const Scene& sc, std::int64_t frame) {
+  Widens& out = widens_[space];
+  if (out.instant == instant_) return out.frames;
+  out = {instant_, {}};
+  const auto grown = in_view && step.header ? even_size(step.header->transform) : std::nullopt;
+  if (in_view && !(grown && std::fabs(*grown / step.header->stroke_scale - 1) <= 1e-9)) return out.frames;
+  Stretch frames = kAlways;
+  for (std::int32_t a = std::int32_t(space); a >= 0 && std::uint32_t(a) != (in_view ? e_.view_group : eval::kWorldFrame); a = e_.nodes[std::size_t(a)].parent) {
+    frames = both(frames, about(times_.sizes[std::size_t(a)], sizes_[std::size_t(a)], frame));
+    if (frames.length() <= kReach || !even_size(own_place(sc, a))) return out.frames;
+  }
+  out.frames = frames;
+  return out.frames;
+}
+
 LayerRule::Standing LayerRule::standing(const Listed& l, const OverlayStep& step, const Scene& sc, std::int64_t frame) {
   const eval::NodePrep& p = e_.nodes[l.node];
   if (p.lattice || p.clipped_curve || l.apart) return {};
@@ -235,27 +265,26 @@ LayerRule::Standing LayerRule::standing(const Listed& l, const OverlayStep& step
     if (d->place == Place::Own) return {};
     strokes = strokes || d->stroke;
   }
-  Standing out{-1, {std::numeric_limits<std::int64_t>::min(), std::numeric_limits<std::int64_t>::max()}};
-  std::int32_t m = std::int32_t(l.node);
-  for (; m >= 0; m = e_.nodes[std::size_t(m)].parent) {
-    const Stretch& still = about(times_.links[std::size_t(m)], links_[std::size_t(m)], frame);
-    const Stretch all = both(out.frames, still);
-    if (still.length() <= kReach || all.length() <= kReach) break;
-    out.frames = all;
+  Standing out{-1, about(times_.links[l.node], links_[l.node], frame)};
+  if (out.frames.length() <= kReach) return {};
+  std::int32_t m = p.parent;
+  if (const Above& up = above(m, frame); up.whole && both(out.frames, up.at.frames).length() > kReach) {
+    out.frames = both(out.frames, up.at.frames), m = up.at.space;
+  } else {
+    for (; m >= 0; m = e_.nodes[std::size_t(m)].parent) {
+      const Stretch& still = about(times_.links[std::size_t(m)], links_[std::size_t(m)], frame);
+      const Stretch all = both(out.frames, still);
+      if (still.length() <= kReach || all.length() <= kReach) break;
+      out.frames = all;
+    }
   }
-  if (m < 0 || m == std::int32_t(l.node)) return {};
+  if (m < 0) return {};
   // The view group's own size is in its step's header, which has a stroke's width too.
   const bool in_view = std::uint32_t(m) == e_.view_group || e_.nodes[std::size_t(m)].in_view;
   if (p.in_view != in_view) return {};
   if (strokes) {
-    const auto grown = in_view && step.header ? even_size(step.header->transform) : std::nullopt;
-    if (in_view && !(grown && std::fabs(*grown / step.header->stroke_scale - 1) <= 1e-9))
-      return {};
-    for (std::int32_t a = m; a >= 0 && std::uint32_t(a) != (in_view ? e_.view_group : eval::kWorldFrame); a = e_.nodes[std::size_t(a)].parent) {
-      out.frames = both(out.frames, about(times_.sizes[std::size_t(a)], sizes_[std::size_t(a)], frame));
-      if (out.frames.length() <= kReach || !even_size(own_place(sc, a)))
-        return {};
-    }
+    out.frames = both(out.frames, widens(std::uint32_t(m), in_view, step, sc, frame));
+    if (out.frames.length() <= kReach) return {};
   }
   out.space = m;
   return out;
@@ -451,6 +480,7 @@ std::shared_ptr<const OverlayStep> LayerRule::layered(const std::shared_ptr<cons
     Standing at;
   };
   std::vector<Found> runs;
+  ++instant_;
   bool open = false;  // the last run may go on
   for (std::size_t n = 0; n < all.size();) {
     std::size_t end = n + 1;
