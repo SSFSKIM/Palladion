@@ -28,6 +28,7 @@ using P = schema::PropertyId;
 using At = schema::ShaderPoint;
 using U = std::uint32_t;
 using eval::test::constant;
+using eval::test::Kind;
 using Surface = schema::SurfaceT;
 using Pictures = std::vector<std::vector<std::uint8_t>>;
 
