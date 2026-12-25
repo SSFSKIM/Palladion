@@ -602,7 +602,7 @@ U octahedral(std::array<float, 3> n) {
   return part(x) | part(y) << 16;
 }
 LightPlace at(float x, float y, float z = 0, std::array<float, 3> normal = {0, 0, 1}, float clear = 0, U whose = 0) {
-  return {{x, y, z - 20}, octahedral(normal), clear, whose, {}};  // `above` sees from 20 m up, and that is the frame's origin
+  return {{x, y, z}, octahedral(normal), clear, whose, {}};
 }
 
 // A plate over a floor, before a wide sun and two panels, along a line across the edge: near the closed form, and one place's light
