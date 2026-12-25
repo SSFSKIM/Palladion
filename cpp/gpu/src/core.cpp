@@ -2804,12 +2804,14 @@ public:
         inst.batches.fetch_add(1, std::memory_order_relaxed);
         return pl;
     }
+    uint64_t heldOf(const std::vector<std::shared_ptr<Frame>>& frames, const BudgetImpl* root, uint32_t kinds) const;
     // An admission's plan `pl` under a lowered systemBound: its memory of the kinds the bound counts, beside what other
-    // frames have of them, within the bound. A request that is larger alone waits until no other frame has any and is
-    // then held to its own size, so an estimate refuses nothing for good; the bound stays what it was. `fresh` and `taken`:
-    // its chunks of the queue's memory by kind, to be made, and taken from the idle already.
+    // frames have of them, within the bound. A request that is larger, alone or with the frames its asker holds beside it, waits
+    // until no other frame has any and is then held to their size, so an estimate refuses nothing for good; the bound stays what it was.
+    // `fresh` and `taken`: its chunks of the queue's memory by kind, to be made, and taken from the idle already.
     needplan::Plan withinSystem(BudgetImpl* root, const uint64_t parts[4], bool loan, const needplan::Plan& pl,
-                                const uint64_t (&fresh)[kMemKinds], const uint64_t (&taken)[kMemKinds]) {
+                                const uint64_t (&fresh)[kMemKinds], const uint64_t (&taken)[kMemKinds],
+                                const std::vector<std::shared_ptr<Frame>>& beside) {
         const uint32_t kinds = root->systemKinds;
         if (root->systemBound == BudgetImpl::kNotLowered || pl.outcome != needplan::Outcome::Commit) return pl;
         uint64_t mine[4] = {}, whole = 0;
@@ -2823,8 +2825,10 @@ public:
         const uint64_t active = held - std::min(held, satAdd(satAdd(p.idleOf(kinds), mineIdle), FramePool::sum(p.retiringBy, kinds)));
         needplan::Plan wait;
         wait.outcome = needplan::Outcome::Wait;
-        if (active && !BudgetImpl::within(active, whole, bound)) return wait;
-        needplan::Plan own = decideOver(root, mine, loan, std::max(bound, whole), kinds, more);
+        const bool passes = !BudgetImpl::within(active, whole, bound);
+        const uint64_t askers = passes && active ? heldOf(beside, root, kinds) : 0;
+        if (passes && active > askers) return wait;
+        needplan::Plan own = decideOver(root, mine, loan, std::max(bound, satAdd(whole, askers)), kinds, more);
         if (own.outcome != needplan::Outcome::Commit) return own;
         for (int k = 0; k < 4; ++k)
             if (!mine[k]) own.step[k] = pl.step[k], own.keep[k] = pl.keep[k];
@@ -7901,6 +7905,23 @@ void DeviceImpl::rollBackCommit(BudgetImpl* b, Commit& c, uint64_t& spec, size_t
     c.undone = true;  // its frame goes outside the lock (makeCommitted)
 }
 
+// Under the lock: the memory of `kinds` that these frames have of the root's pool, each counted once. A chunk of the queue's
+// memory that one of them holds is among it whoever else holds it too: it goes with its last holder, so not before they end.
+uint64_t DeviceImpl::heldOf(const std::vector<std::shared_ptr<Frame>>& frames, const BudgetImpl* root, uint32_t kinds) const {
+    uint64_t n = 0;
+    std::vector<const void*> seen;
+    const auto first = [&](const void* x) { return std::ranges::find(seen, x) == seen.end() && (seen.push_back(x), true); };
+    for (const auto& frame : frames) {
+        const auto* f = static_cast<const FrameImpl*>(frame.get());
+        if (!f || f->dev_ != this || f->budget_->root() != root || !first(f)) continue;
+        for (const Arena& a : f->arenas)
+            if (kinds >> int(a.alloc.kind) & 1) n = satAdd(n, a.alloc.bytes);
+        for (int i = 0; i < QueueChunk::kKinds; ++i)
+            if (const QueueChunk* c = f->queue_[i].chunk.get(); c && (kinds >> int(QueueChunk::kindOf(i)) & 1) && first(c)) n = satAdd(n, c->bytes);
+    }
+    return n;
+}
+
 Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) {
     DeviceLock l(m_);
     Admission out;
@@ -7913,10 +7934,17 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
     uint64_t asked[4];
     const std::array<uint64_t, 2> whole = queueCharge(r);
     const uint64_t sharing = satAdd(charges::frame(own, asked), satAdd(whole[0], whole[1]));  // what it needs, sharing as it asks
+    // A chunk that a frame beside this one holds stays while this one waits: it is joined, whatever its size.
+    const auto besideHolds = [&](const QueueChunk* c) {
+        return std::ranges::any_of(r.beside, [&](const std::shared_ptr<Frame>& o) {
+            const auto* f = static_cast<const FrameImpl*>(o.get());
+            return f && f->dev_ == this && (f->queue_[0].chunk.get() == c || f->queue_[1].chunk.get() == c);
+        });
+    };
     bool alone = false;
     for (int i = 0; i < QueueChunk::kKinds; ++i) {
         const QueueChunk* stands = root->pool.queue[i].turn().stands.get();
-        if (!share[i] || (queueOn_ && !(r.noLoan && stands && stands->bytes > framepool::chunkSize(share[i])))) continue;
+        if (!share[i] || (queueOn_ && !(r.noLoan && stands && stands->bytes > framepool::chunkSize(share[i]) && !besideHolds(stands)))) continue;
         uint64_t& bytes = i ? own.textures : own.scratch;
         bytes = satAdd(bytes, std::exchange(share[i], 0)), alone = true;
     }
@@ -8034,7 +8062,7 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
         if (w.idle.alloc.id) taken[size_t(kind)] += w.idle.alloc.bytes;
         else w.make = true, fresh[size_t(kind)] += charge[i], make += charge[i];
     }
-    const needplan::Plan pl = withinSystem(root, c.parts, !r.noLoan, decideRoom(root, c.parts, !r.noLoan, make), fresh, taken);
+    const needplan::Plan pl = withinSystem(root, c.parts, !r.noLoan, decideRoom(root, c.parts, !r.noLoan, make), fresh, taken, r.beside);
     const uint64_t bound = root->bound();
     if (pl.outcome != needplan::Outcome::Commit) {
         out.what = pl.outcome == needplan::Outcome::Batch
