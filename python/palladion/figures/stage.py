@@ -291,6 +291,7 @@ class Figure(Posable, SpaceHandle):
 
     def _copied(self) -> None:
         super()._copied()
+        self._walks = []  # those that are made and not played are the original's
         self.rig._figure = weakref.ref(self)
         if not SHADOW[0]:
             self._me = object()

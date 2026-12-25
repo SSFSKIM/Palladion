@@ -99,3 +99,94 @@ def test_it_sits_down_before_what_it_turned_its_back_to_and_stands_up(file):  # 
     s.play(P.Act(girl, {(0, 1): {"hips": {"at": (0, -1.6, .45)}}}))
     with pytest.raises(ValueError, match="have it stand up first"):
         s.play(P.Walk(girl, by=1))
+
+
+def ends(s, girl, tmp_path, pld_ir):  # noqa: F811
+    """Where it stands on the last frame, and how far to its left it is turned."""
+    r = values(s, tmp_path, pld_ir)[-1]
+    w = [float.fromhex(v) for v in r[girl.node.key]["world"]]
+    return np.array(w[12:14]), math.atan2(w[1], w[0])
+
+
+@pytest.mark.parametrize("way", ["one play", "moved since", "a copy"])
+def test_a_walk_begins_where_the_figure_is_then(way, file, pld_ir, tmp_path):  # noqa: F811
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0, key="girl")
+    s.add(girl)
+    if way == "one play":
+        s.play(P.Sequential(girl.animate.shift((3, 0, 0)), P.Walk(girl, to=(0, -2))))
+    elif way == "moved since":
+        w = P.Walk(girl, to=(0, -1))
+        short = w.seconds
+        girl.shift((0, 6, 0))
+        s.play(w)
+        assert w.seconds > 2 * short and w.length[1] == w.seconds
+        s.play(P.Walk(girl, to=(0, -2)))
+    else:
+        a, girl = P.Walk(girl, to=(1, 1)), girl.copy()
+        girl.node.key = "girl2"
+        girl.shift((-1, 0, 0))
+        s.add(girl)
+        s.play(a, P.Walk(girl, to=(0, -2)))
+    at, _ = ends(s, girl, tmp_path, pld_ir)
+    assert np.allclose(at, (0, -2), atol=1e-5)
+
+
+def test_a_timeline_written_as_one(file, pld_ir, tmp_path):  # noqa: F811
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0, key="girl")
+    s.add(girl)
+    second, first = P.Walk(girl, to=(-1, -2), facing=(-1, -9)), P.Walk(girl, to=(1, 1))  # made in another order than they are played
+    s.timeline = P.Sequential(first, second)
+    at, turn = ends(s, girl, tmp_path, pld_ir)
+    assert np.allclose(at, (-1, -2), atol=1e-5) and turn == pytest.approx(0, abs=1e-5)
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+    s.add(girl)
+    s.timeline = P.Sequential(girl.animate.shift((3, 0, 0)), P.Walk(girl, to=(0, -2)))
+    with pytest.raises(NotImplementedError, match="play the two one after the other"):
+        s.to_wire()
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+    s.add(girl)
+    s.timeline = P.Sequential(P.Act(girl, {1: {"hips": {"at": (0, .05, .45)}}}), P.Walk(girl, by=1))
+    with pytest.raises(ValueError, match="have it stand up first"):
+        s.to_wire()
+
+
+def test_it_may_not_sit_while_it_walks_but_as_it_has_come(file):  # noqa: F811
+    for at, fine in ((1.0, False), (9.0, True)):
+        s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+        s.add(girl)
+        walk = P.Walk(girl, to=(0, -2))
+        at = min(at, walk.seconds + .4)
+        s.play(walk, P.Act(girl, {at: {"hips": {"at": (0, -1.7, .45)}}}, within={"hips": .5}))
+        if fine:
+            s.to_wire()
+        else:
+            with pytest.raises(ValueError, match="have it stand up first"):
+                s.to_wire()
+
+
+def test_a_walk_later_in_the_film_changes_no_pose_before_it(file, pld_ir, tmp_path):  # noqa: F811
+    got = []
+    for walks in (False, True):
+        s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+        s.add(girl)
+        girl["right hand"]
+        s.play(P.Act(girl, {.5: {"right hand": {"at": "right side", "by": (-.15, -.1, .1)}}}))
+        if walks:
+            s.play(P.Walk(girl, by=1))
+        (to := tmp_path / str(walks)).mkdir()
+        rows = [[float.fromhex(v) for v in r["at right hand"]["properties"]["translation"]] for r in values(s, to, pld_ir)]
+        got += [rows[FPS // 2], rows[-1]]
+    assert np.allclose(got[2:], got[:2], atol=1e-6)
+
+
+@pytest.mark.parametrize("to", [(0, 2), (.5, 2), (1.5, 1.5), (0, -2), (.3, .1)])
+@pytest.mark.parametrize("ends", [None, 1.0])
+def test_a_body_that_cannot_turn_where_it_stands_goes_round_a_bend(to, ends):
+    path = W.driven([np.zeros(2), to], .4, ends)
+    s = np.linspace(0, path.long, 2000)
+    turn = path.turn(s)
+    assert turn[0] == pytest.approx(0, abs=.08) and np.allclose(path.place(path.long), to)
+    least = .4 if np.hypot(*to) > 1 else .05
+    assert np.abs(np.gradient(turn, s)).max() < 1.3 / least and path.long < np.hypot(*to) + 4 * math.pi * .4
+    if ends is not None:
+        assert math.remainder(turn[-1] - ends, 2 * math.pi) == pytest.approx(0, abs=.08)
