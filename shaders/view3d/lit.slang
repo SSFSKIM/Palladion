@@ -37,7 +37,7 @@ float4 surfaceLight(Lit* lit, Surface f, int2 p) {
         }
     }
     holdMaterial(d);
-    if (!f.lit) return float4(roundHalf3(d.base.rgb), 0.0);
+    if (!f.lit) return float4(roundHalf3(d.base.rgb), ownLight(chunk.looks) ? 1.0 : 0.0);
     const float3 at = surfacePoint(lit->camera, p, f);
     const float3 toEye = SHADED->step[0].camPos.w > 0.5 ? normalize(SHADED->step[0].camPos.xyz - at) : SHADED->step[0].camBack.xyz;
     bool leans = leansBy(chunk.looks);

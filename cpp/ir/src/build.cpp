@@ -550,7 +550,7 @@ bool color_ranges(PackageBuild& build, Diagnostics& diagnostics) {
   return true;
 }
 
-/// Whether every Rectangle light keeps its sides at right angles and no more lamps shine at once than are drawn (lights.h), on
+/// Whether every Rectangle light keeps its sides at right angles, every sky's picture is only turned and no more lamps shine at once than are drawn (lights.h), on
 /// the package with every bake.
 bool lamps(PackageBuild& build, Diagnostics& diagnostics) {
   if (!eval::may_misplace_lamps(build.view())) return true;

@@ -57,5 +57,8 @@
 #     A field's grain goes past its image's edges as that says of its sides, and has no alpha.
 # 62: a background that changes (Composition.background_of), a stroke's width at each point of an outline whose points
 #     move (PathVerbs.widths), and time of its own for a node and all below it (Node.shown_frame, Node.own_time).
-version = 62
-fingerprint = "6b076bcd7d382a14d1f4ae141a2411d2a8384251723d2e674fedd1d199ddf8ac"
+# 63: a picture as the sky: Light.picture, unseen and caps, and pictures of linear light in 16-bit floats (ImageData.halves).
+# 64: a mesh whose points are given at moments of time: SampledMesh with its ShapeSamples, ShapeBetween, ShapeMesh, ColorBy.of,
+#     and a Surface's SampleTime.
+version = 64
+fingerprint = "0"

@@ -28,6 +28,7 @@
 #include "node_marks.h"
 #include "polyline.h"
 #include "formulas.h"
+#include "frame_light.h"
 #include "own_time.h"
 #include "scene_impl.h"
 #include "time_changes.h"
@@ -419,6 +420,7 @@ class Preparer {
   bool own_points(std::uint32_t i, const std::string& name, const P& path, SourcePrep& p);
   bool sum(std::uint32_t i, const std::string& what, SourcePrep& p);
   bool surface(std::uint32_t i, const S::ParametricSurface& s);
+  bool shape(std::uint32_t i, const S::SampledMesh& s, std::uint32_t reads);
   bool color_by(std::uint32_t i, const S::ColorBy& c);
   /// Node i's path resource as the source of its path operations (NodePrep::ops_source); a
   /// candidate for the frame's choice of route when it can switch between the resource and its
@@ -755,13 +757,13 @@ bool Preparer::run() {
             [&](std::uint32_t m) { e_.nodes[m].in_framed_box = true; });
     }
 
-  bool three_d = false;
+  bool three_d = e_.sees_sky();
   for (std::uint32_t i = 0; i < count; ++i) {
     const NodePrep& n = e_.nodes[i];
     if (n.kind == S::NodeKind::Surface || n.kind == S::NodeKind::Density || (n.draws_2d() && n.card >= 0)) three_d = true;
   }
   if (three_d && e_.camera < 0)
-    return unsupported("the scene has 3D content (a Surface, a Density or an in-world card) and no Camera; add a Camera node", -1);
+    return unsupported("the scene has 3D content (a Surface, a Density, an in-world card or a sky's picture) and no Camera; add a Camera node", -1);
   if (!e_.unbaked.empty()) {
     // What the realizer reads (frame_snapshot.cpp): the 2D draws, the surfaces and the
     // in-world cards; and only where Tier 1 can hold a draw or a card, the camera it
@@ -1014,6 +1016,23 @@ bool Preparer::node(std::uint32_t i) {
       p.width = float(l.width()), p.height = float(l.height());
       p.two_sided = l.two_sided();
       if (const S::Vec3* c = l.mean_color(); c && l.automatic()) p.surfaces = {true, {c->x(), c->y(), c->z()}, l.area(), {l.middle()->x(), l.middle()->y(), l.middle()->z()}, l.reach()};
+      if (l.picture()) {
+        auto made = std::make_shared<NodePrep::SkyImage>();
+        const auto* data = resource<S::ImageData>(l.picture(), "picture", i, &made->image);
+        const std::string why = data ? sky_picture_problem(e_.container->resource(l.picture()->index())) : std::string();
+        if (!why.empty()) invalid(node_name(i) + ": its picture " + why, std::int32_t(i));
+        if (!data || !why.empty()) return false;
+        made->seen = !l.unseen();
+        if (l.caps())
+          for (const S::SkyCap* c : *l.caps()) {
+            const S::Vec3& to = c->direction();
+            const double length = std::hypot(to.x(), to.y(), to.z());
+            made->caps.push_back({to.x() / length, to.y() / length, to.z() / length, c->half_angle(), c->level()});
+          }
+        made->parts = sky_parts(*data, made->caps);
+        p.sky_image = std::move(made);
+        e_.sky_picture = std::int32_t(i);
+      }
       return true;
     }
     case S::NodeKind::Density: {
@@ -1466,6 +1485,10 @@ bool Preparer::geometry(std::uint32_t i) {
         if (reads & kReadsUv2) return lacks("a second set of coordinates (kReadsUv2), and a surface given as a formula has one");
         return surface(i, *ps);
       }
+      if (const S::SampledMesh* sm = s.source_as_SampledMesh()) {
+        if (reads & kReadsUv2) return lacks("a second set of (u, v), and a mesh whose points are given over time has one");
+        return shape(i, *sm, reads);
+      }
       if (const S::MeshResource* mr = s.source_as_MeshResource()) {
         ir::Hash hash;
         const auto* mesh = resource<S::MeshData>(mr->data(), "mesh", i, &hash);
@@ -1829,6 +1852,44 @@ bool Preparer::surface(std::uint32_t i, const S::ParametricSurface& s) {
   k.domain = {s.u_min(), s.u_max(), s.v_min(), s.v_max()};
   p.geometry = {NodeGeometry::Kind::Kernel, k.hash, nullptr};
   if (!p.surface_varies) p.local_bounds = surface_bounds(*p.surface, k, 0.0);
+  return true;
+}
+
+bool Preparer::shape(std::uint32_t i, const S::SampledMesh& s, std::uint32_t reads) {
+  NodePrep& p = e_.nodes[i];
+  const std::string name = node_name(i);
+  ir::Hash hash;
+  const auto* mesh = resource<S::ShapeMesh>(s.mesh(), "mesh", i, &hash);
+  if (!mesh) return false;
+  if (auto why = shape_mesh_problem(e_.container->resource(s.mesh()->index())); !why.empty()) return invalid(name + ": its mesh resource " + why, std::int32_t(i));
+  const bool uvs = mesh->uvs() && mesh->uvs()->size();
+  const S::Surface& surface = *comp_->nodes()->Get(i)->kind_as_Surface();
+  if (surface.maps() && surface.maps()->size() && !uvs) {
+    d_.add(ir::code("SURFACE_MAP_INVALID"), name + ": its mesh has no coordinates for the images on it");
+    return false;
+  }
+  if ((reads & kReadsUv) && !uvs) {
+    d_.add(ir::code("SHADER_INVALID"), name + ": its material reads (u, v), and its mesh has none");
+    return false;
+  }
+  NodePrep::ShapePrep out;
+  out.step = s.sample_step();
+  out.carried = s.between() == S::ShapeBetween::Carried;
+  out.points = mesh->points(), out.triangles = mesh->indices()->size() / 3;
+  out.vertices = mesh->vertices() && mesh->vertices()->size() ? mesh->vertices()->size() : out.points;
+  for (const S::ShapeSample* k : *s.samples()) {  // check_shapes has been over them
+    ir::Hash& block = out.blocks.emplace_back();
+    std::ranges::copy(*e_.pkg->blobs()->Get(k->points())->digest()->bytes(), block.bytes.begin());
+    Bounds& box = out.boxes.emplace_back();
+    extend(box, k->low()->x(), k->low()->y(), k->low()->z());
+    extend(box, k->high()->x(), k->high()->y(), k->high()->z());
+  }
+  p.vertex_colors = surface.shader() == 0xFFFFFFFFu && mesh->colors() && mesh->colors()->size();
+  if (const S::ColorBy* c = surface.color_by(); c && c->value() == S::SurfaceValue::Vertex) p.shape_value = c->of();
+  p.geometry = {NodeGeometry::Kind::Shape, hash};
+  p.local_bounds = out.boxes.front();
+  p.shape = std::make_shared<const NodePrep::ShapePrep>(std::move(out));
+  e_.shapes = true;
   return true;
 }
 
@@ -3297,6 +3358,22 @@ std::shared_ptr<const SourcePrep::TimedCuts> SceneEvaluator::Impl::timed_cuts(co
   return s;
 }
 
+double NodePrep::ShapePrep::along(double seconds) const {  // tables.h, RowTable's rule
+  const double flicks = std::nearbyint(seconds * double(kFlicksPerSecond));
+  const double last = double(blocks.size() - 1);
+  if (!(flicks > 0)) return 0;
+  if (flicks / double(step) >= last) return last;
+  const std::int64_t f = std::int64_t(flicks);
+  return double(f / step) + double(f % step) / double(step);
+}
+Bounds NodePrep::ShapePrep::box(double along) const {
+  const std::size_t k = std::size_t(along);
+  Bounds out = boxes[k];
+  if (const double w = along - double(k); w > 0)
+    for (int a = 0; a < 3; ++a) out.min[a] = std::lerp(out.min[a], boxes[k + 1].min[a], w), out.max[a] = std::lerp(out.max[a], boxes[k + 1].max[a], w);
+  return out;
+}
+
 void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i, std::int64_t t,
                                         const Activation& activation, bool ops,
                                         const std::shared_ptr<EvaluatedPath>* points, const Bounds* box) const {
@@ -3443,6 +3520,9 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
       n.geometry.path = slot.path;
     }
     curve_tolerance_used = tolerance;
+  } else if (p.shape) {
+    n.geometry.along = p.shape->along(n[S::PropertyId::SampleTime][0]);
+    local_bounds = p.shape->box(n.geometry.along);
   } else if (p.surface_varies) {
     local_bounds = surface_bounds(*p.surface, p.kernel, seconds, scene.reads, p.surface_reads);
   } else if (from.expr_path.per_instant) {  // C3 AD6: its points now, its live reads taken (run_step)
@@ -3642,6 +3722,7 @@ bool SceneEvaluator::bakes_available(std::span<const std::uint32_t> nodes, ir::D
 const FrameGrid& SceneEvaluator::grid() const { return impl_->grid; }
 std::int64_t SceneEvaluator::duration() const { return impl_->duration; }
 bool SceneEvaluator::draws_3d() const {
+  if (impl_->sees_sky()) return true;
   for (std::size_t i = 0; i < impl_->nodes.size(); ++i)
     if (const NodePrep& p = impl_->nodes[i]; p.kind == schema::NodeKind::Surface || p.kind == schema::NodeKind::Density || p.card == std::int32_t(i)) return true;
   return false;

@@ -2181,6 +2181,10 @@ class Surface(Node):
     cut = 0.0
     whole = None  # a function's components from before it was drawn on bit by bit: what the default lamps are fitted to
     uvs = uvs2 = tangents = values = colors = None  # of a mesh, flat arrays
+    # Of a mesh whose points are data over time (`core/shapes.py`): its record, and which of its values `color_by` "vertex" is.
+    # `mesh` and the rest then are its first moment's.
+    shape = shape_value = None
+    sample_time = Prop(P.SampleTime, 1)  # and the seconds along its samples
     base_color = Prop(P.BaseColor, 3)
     metalness = Prop(P.Metalness, 1)
     roughness = Prop(P.Roughness, 1)
@@ -2348,7 +2352,11 @@ class Light(Node):
       radians, the real sun's unless stated.
     - "rectangle": an evenly bright panel of `size=(width, height)` metres, shining along its local -Z, and along +Z too
       with `two_sided=True`; `power` in lumens, the whole panel's. `aim` turns it and finds the power.
-    - "environment": the same light from every side, `color` times `illuminance`.
+    - "environment": the same light from every side, `color` times `illuminance`; or with a `picture`, the light of a
+      photograph of all directions: 16-bit floats of linear light, twice as wide as high, the middle column along +Y, a
+      quarter of the picture further right +X, the top row +Z (`P.SkyPicture` reads one from a file). It stands behind the
+      scene unless `unseen`. `caps`: what of it its light and its mirror image leave to lamps, each a direction, half an
+      angle in radians and the luminance to which what is brighter in it is scaled down.
     - "sky": `color` overhead, `horizon` at the horizon and `ground` from below it, times `illuminance`. Of a blue
       alone it makes a day's sky: not stated, the horizon is two thirds of the way from `color` to a grey as bright as
       its strongest part, so paler and brighter, and the ground is what a grey floor sends back, three tenths of the
@@ -2370,12 +2378,14 @@ class Light(Node):
     ground = SkySide(P.GroundColor, lambda over: [0.15 * (c + h) for c, h in zip(over, _horizon(over), strict=True)])
 
     def __init__(self, *children: Node, kind: str = "directional", color=None, size=None, two_sided: bool = False,
-                 angular_size: float | None = None, horizon=None, ground=None, casts_shadows: bool | None = None, **kw):
+                 angular_size: float | None = None, horizon=None, ground=None, casts_shadows: bool | None = None,
+                 picture: np.ndarray | None = None, unseen: bool = False, caps=(), **kw):
         if kind not in LIGHT_KINDS:
             raise ValueError(f"Light(kind={kind!r}): a light is one of {', '.join(map(repr, LIGHT_KINDS))}")
         only = (("size", size is not None, ("rectangle",)), ("two_sided", two_sided, ("rectangle",)),
                 ("angular_size", angular_size is not None, ("directional",)), ("horizon", horizon is not None, ("sky",)),
-                ("ground", ground is not None, ("sky",)), ("casts_shadows", casts_shadows is not None, ("directional", "rectangle", "sky", "environment")))
+                ("ground", ground is not None, ("sky",)), ("picture", picture is not None, ("environment",)),
+                ("casts_shadows", casts_shadows is not None, ("directional", "rectangle", "sky", "environment")))
         for what, stated, kinds in only:
             if stated and kind not in kinds:
                 raise TypeError(f"Light(kind={kind!r}): {what} is of a {' or '.join(kinds)} light")
@@ -2386,6 +2396,11 @@ class Light(Node):
                 size = ()
             if len(size) != 2 or not all(math.isfinite(v) and v > 0 for v in size):
                 raise ValueError('Light(kind="rectangle"): size=(width, height), two finite lengths above 0, in metres')
+        if picture is None and (unseen or caps):
+            raise TypeError("Light(unseen=, caps=): of a light with a picture")
+        if picture is not None and (picture.dtype != np.float16 or picture.ndim != 3 or picture.shape[2] != 3 or
+                                    picture.shape[1] != 2 * picture.shape[0] or not picture.size):
+            raise ValueError(f"Light(picture=...): 16-bit floats of three colours, twice as wide as high, not {picture.shape} of {picture.dtype}")
         if angular_size is not None and not 0 <= angular_size <= math.pi:
             raise ValueError(f"Light(angular_size={angular_size!r}): how wide the sun looks, from 0 to pi radians")
         super().__init__(*children, **kw)
@@ -2393,6 +2408,8 @@ class Light(Node):
         self.angular_size = SUN_SIZE if angular_size is None else float(angular_size)
         self.size = size
         self.two_sided = bool(two_sided)
+        self.picture, self.unseen = picture, bool(unseen)
+        self.caps = tuple((*map(float, to), float(half), float(level)) for to, half, level in caps)
         if casts_shadows is None:
             from . import lighting
 
@@ -2470,10 +2487,16 @@ class Density(Node):
         if color is not None:
             self.base_color = color
 
-    def over(self, background) -> dict:
-        """What is stated of it in a scene with this background."""
+    def over(self, background, sky: Light | None = None) -> dict:
+        """What is stated of it in a scene with this background, or with this sky's picture behind it: then it is the light that
+        comes from just over the horizon, the middle one of all directions, so that no sun counts."""
         from palladion.theme.colors import srgb_to_linear
 
+        if self.of_background and sky is not None:
+            half = len(sky.picture) // 2
+            low = np.median(np.asarray(sky.picture[half - max(half // 22, 1):half], np.float64), axis=(0, 1))  # 4 degrees
+            strength = sky.read("illuminance")
+            return {P.LightColor: tuple(strength * sky.read("color", k) * float(low[k]) for k in range(3))} | self._props
         return {P.LightColor: tuple(srgb_to_linear(background))} | self._props if self.of_background else self._props
 
     @property

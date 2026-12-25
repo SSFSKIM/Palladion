@@ -115,6 +115,11 @@ inline std::vector<std::uint8_t> number_data(std::uint32_t width, std::uint32_t 
   flatbuffers::FlatBufferBuilder fbb;
   return finish(fbb, S::CreateImageDataDirect(fbb, width, height, nullptr, &numbers, channels));
 }
+/// An ImageData of 16-bit floats, three a pixel: a sky's picture.
+inline std::vector<std::uint8_t> half_data(std::uint32_t width, std::uint32_t height, const std::vector<std::uint16_t>& halves, std::uint8_t channels = 3) {
+  flatbuffers::FlatBufferBuilder fbb;
+  return finish(fbb, S::CreateImageDataDirect(fbb, width, height, nullptr, nullptr, channels, &halves));
+}
 /// How far each place of `size` is from the line x = `at`, over `width` cells: 0 and 65535 stand for -100 and 100.
 inline std::vector<std::uint8_t> line_data(std::uint32_t width, double size, double at) {
   std::vector<std::uint16_t> v;
