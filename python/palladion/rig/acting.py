@@ -23,7 +23,7 @@ from .paces import PACES, Going, Legs, Paces, blend, over
 from .places import is_place
 from .reads import current_value, now
 from .pose import Controls, Pose, _is_number, act
-from .posed import Posed
+from .posed import Posable
 from .skeleton import _list
 from .stance import EASY
 
@@ -39,7 +39,7 @@ class _Number:
         def value_at_rest(self, control) -> float:
             return 0.0
 
-    _IT, _controls = ("the value", "is"), _Controls()
+    _IT, _controls, _ACTS = ("the value", "is"), _Controls(), {"overlap": .06, "push": 0.0}
 
     def __init__(self, value: ValueTracker):
         self.value = value
@@ -59,6 +59,18 @@ class _Number:
 
     def _all_said(self) -> dict:
         return {self._IT: self.value}
+
+    def _starts(self, poses) -> Pose:
+        return self._pose_of({c for p in poses for c in p})
+
+    def _elsewhere(self, start: Pose, poses) -> None:
+        return None
+
+    def _ways_through(self, keys, start, **how) -> dict:
+        return act(keys, start, **how)
+
+    def _value_of(self, way, t) -> None:
+        return None
 
     def _value(self, control) -> ValueTracker:
         return self.value
@@ -90,22 +102,30 @@ class Act(Animation):
     A hand that the poses have at places, `{.3: {"right hand": {"at": cup}}, .9: {"right hand": {"at": "mouth"}}}`, goes from one to the
     next in an arc round its shoulder; `arc=0`: straight, along a table.
 
-    A pose names only what it moves, so another play can move the other arm at the same time."""
+    A pose names only what it moves, so another play can move the other arm at the same time.
+
+    `within`: how long a change takes at most, in seconds or as a dict by part (`...` for all others): until then what a pose moves stands
+    still, and it arrives on the pose's moment. A moment that is a pair, `{(5.2, 6.4): UP}`, says when the way to a pose begins and when it is
+    there."""
 
     _SETS_VALUES = True  # its changes say where they end: a line after it reads that (`ScriptState._decide`)
     _known = False  # whether the script has come to where it starts
     _off = {}  # what is elsewhere then than when it was made, by how much
 
-    def __init__(self, rig: Posed | ValueTracker, poses: Mapping[float, Pose | Mapping | str | float], *, overlap: float | Mapping[str, float] = .06, push: float | None = None,
-                 arc: float = 1.0, times: int = 1, run_time=None, rate_func=linear, key: str | None = None):
-        if not isinstance(rig, (Posed, ValueTracker)) or isinstance(rig, ComplexValueTracker):
+    def __init__(self, rig: Posable | ValueTracker, poses: Mapping[float, Pose | Mapping | str | float], *, overlap: float | Mapping[str, float] | None = None, push: float | None = None,
+                 arc: float = 1.0, within: float | Mapping | None = None, times: int = 1, run_time=None, rate_func=linear, key: str | None = None, **more):
+        if not isinstance(rig, (Posable, ValueTracker)) or isinstance(rig, ComplexValueTracker):
             raise TypeError(f"an act is of a P.Rig, a P.Drawings or a P.Face, which have poses, or of a P.ValueTracker, not of a {type(rig).__name__}")
         subject, rig = rig, _figure(rig)
-        push = float(isinstance(subject, Posed)) if push is None else push
-        self._moments = [(t, p if isinstance(p, Pose) else rig.pose(p)) for t, p in poses.items()]
-        for _, p in self._moments:
+        if odd := more.keys() - rig._ACTS.keys():
+            raise TypeError(f"Act({sorted(odd)[0]}=...): an act of {subject!r} takes no such word")
+        given = {k: v for k, v in {"overlap": overlap, "push": push, "within": within, **more}.items() if v is not None}
+        how = {**rig._ACTS, **{k: {**rig._ACTS[k], **v} if isinstance(v, Mapping) and isinstance(rig._ACTS.get(k), Mapping) else v for k, v in given.items()}}
+        #: Each pose with its moment, and when the way to it begins, where that is said.
+        self._moments = [(t, p if isinstance(p, Pose) else rig.pose(p), begins) for (begins, t), p in ((_moment(t), p) for t, p in poses.items())]
+        for _, p, _ in self._moments:
             rig._mine(p)
-        points = [isinstance(t, _Anchor) for t, _ in self._moments]
+        points = [isinstance(t, _Anchor) for t, _, _ in self._moments]
         self._cued = any(points)
         if self._cued and not all(points[points.index(True):]):
             raise ValueError("an act's moments after a word or an item's edge are said from one too: `voice.cue(\"bye\") + .3`; a number is "
@@ -115,17 +135,19 @@ class Act(Animation):
         if times != 1:
             self._moments = self._again(times)
         self._poses = self._timed(lambda point, last: last + 1.0)  # in some order of theirs, until the words' times are known
-        hands = dict.fromkeys(c[0] for _, p in self._moments for c, v in p.items() if c[1] == "reach" and v)
+        hands = dict.fromkeys(c[0] for _, p, _ in self._moments for c, v in p.items() if c[1] == "reach" and v)
         about = {h: at for h in hands if arc and (at := rig._round(h)) is not None}
-        self._how, self._rig = {"overlap": overlap, "push": push, "about": about, "arc": arc}, rig
-        start = rig._pose_of({c for _, p in self._moments for c in p} | {c for c in rig._all_said() if c[0] in hands and is_place(c[1])})
-        self._work_out(start)
-        for c in self._ways:  # each has its value from here on, whichever play comes first
-            rig._value(c).__dict__["_moves"] = True
+        self._how, self._rig = {**how, "about": about, "arc": arc}, rig
+        self._work_out(rig._starts([p for _, p, _ in self._moments]))
+        self._moves()
         super().__init__(subject, run_time=(0, None) if self._cued else self.seconds if run_time is None else run_time, rate_func=rate_func, key=key)
         self.suspend_mobject_updating = False
         if self._cued:
             self.until(self._moments[-1][0] + round(self.seconds - max(self._poses), 6))
+
+    def _moves(self) -> None:
+        for c in self._ways:  # each has its value from here on, whichever play comes first
+            self._rig._value(c).__dict__["_moves"] = True
 
     def _again(self, times: int) -> list:
         """The poses of so many rounds; one of 0 seconds is how the first begins."""
@@ -133,22 +155,30 @@ class Act(Animation):
             raise ValueError("an act that keeps to words goes through its poses once: leave out times=")
         if isinstance(times, bool) or not isinstance(times, (int, np.integer)) or times < 1:
             raise ValueError(f"times: how often the act goes through its poses, a whole number, not {times!r}")
-        long = max((float(t) for t, _ in self._moments), default=0.0)
-        return [(k * long + float(t), p) for k in range(times) for t, p in self._moments if t or not k]
+        long = max((float(t) for t, _, _ in self._moments), default=0.0)
+        return [(k * long + float(t), p, None if b is None else k * long + float(b)) for k in range(times) for t, p, b in self._moments if t or not k]
 
     def _timed(self, at) -> dict[float, Pose]:
         """The poses by their seconds from the act's start, `at(point, the seconds of the one before)` those of a word."""
-        out, last = {}, 0.0
-        for t, p in self._moments:
-            last = at(t, last) if isinstance(t, _Anchor) else float(t)
+        out, begins, last = {}, {}, 0.0
+        for t, p, b in self._moments:
+            before, last = last, at(t, last) if isinstance(t, _Anchor) else float(t)
+            if b is not None:
+                begins[last] = min(at(b, before) if isinstance(b, _Anchor) else float(b), last)
             if last in out:
                 raise ValueError(f"two poses of an act are at one moment, {last:g} seconds after it begins: write them as one, `A | B`")
             out[last] = p
+        self.__dict__["_begins"] = begins
         return out
 
     def _starts_here(self, state) -> None:
         """The script has come to where the act starts (`ScriptState`): what stands where every pose of it has it is no part of it,
         and another play may move that."""
+        if (stand := self._rig._elsewhere(self._start, [p for _, p, _ in self._moments])) is not None:
+            seconds = self.seconds
+            self._work_out(stand)
+            self._moves()
+            self.__dict__["seconds"] = seconds
         said = self._rig._all_said()
         # Where its hands are now goes into the ways themselves: another act, made before this one or after it, may have put them on points
         # that this one's poses don't name, and they come from those.
@@ -201,7 +231,7 @@ class Act(Animation):
     def _work_out(self, start: Pose) -> None:
         """The way of each control, those that are anywhere other than where it began (`_going`) and those that stand (`_stay`), which
         something played before the act may yet have moved."""
-        ways = {c: w for c, w in act(self._poses, start, **self._how).items() if self._rig._has(c)}
+        ways = {c: w for c, w in self._rig._ways_through(self._poses, start, begins=self._begins, **self._how).items() if self._rig._has(c)}
         self.__dict__["_start"] = start
         # What a pose at 0 says holds from the first frame, and of where a hand is, what shows nothing as the act begins is at once where it is
         # needed next (`places.through`): neither goes anywhere, and both are other than they were.
@@ -231,18 +261,24 @@ class Act(Animation):
         rig, out = self._rig, []
         if not self._ways:
             return out
-        if self._table is None:
-            t = np.linspace(0, self.seconds, math.ceil(self.seconds * RATE) + 1)
-            self.__dict__["_table"] = X.SampledTable(0.0, self.seconds, np.stack([w(t) for w in self._ways.values()], axis=1))
+        def said(w, t, i):
+            """What a way comes to at the act's second `t`: as its figure says it, or by a table of all of them."""
+            if (v := rig._value_of(w, t)) is not None:
+                return v
+            if self._table is None:
+                at = np.linspace(0, self.seconds, math.ceil(self.seconds * RATE) + 1)
+                self.__dict__["_table"] = X.SampledTable(0.0, self.seconds, np.stack([w(at) for w in self._ways.values()], axis=1))
+            return X.sampled(self._table, t, i)
+
         lands = _ends_at(self) * self.seconds
         for i, (c, w) in enumerate(self._ways.items()):
             began, first = self._start.get(c, rig._controls.value_at_rest(c)), float(min(max([1e-3, *w.times[1:2]]), self.seconds))
             new = self._at_once(c)
             left = 0.0 if new else self._off.get(c, 0.0) * float(1 - _smooth(lands / first))
 
-            def value(p, cur, i=i, began=began, first=first, new=new):
+            def value(p, cur, i=i, w=w, began=began, first=first, new=new):
                 t = self.alpha(p) * self.seconds
-                v = X.sampled(self._table, t, i)
+                v = said(w, t, i)
                 off = 0.0 if new else cur[0] - began  # what something else has made of it by then, gone by the first pose
                 if not (isinstance(off, float) and off == 0):
                     u = X.clip(t / first, 0.0, 1.0)
@@ -254,7 +290,20 @@ class Act(Animation):
 
 
 def _figure(of):
-    return of if isinstance(of, Posed) else _Number(of)
+    return of if isinstance(of, Posable) else _Number(of)
+
+
+def _moment(t) -> tuple:
+    """A pose's moment, with before it when the way to it begins, or None where that isn't said."""
+    if not isinstance(t, tuple):
+        return None, t
+    if len(t) != 2 or not all(isinstance(v, (_Anchor, int, float, np.integer, np.floating)) for v in t):
+        raise ValueError(f"an act's moment is a number of seconds, or a pair of when the way to a pose begins and when it is there, `(5.2, 6.4)`, not {t!r}")
+    if not any(isinstance(v, _Anchor) for v in t) and not 0 <= t[0] <= t[1]:
+        raise ValueError(f"an act's moment {t!r}: the way to a pose begins before it is there, and not before the act")
+    if isinstance(t[0], _Anchor) and not isinstance(t[1], _Anchor):
+        raise ValueError(f"an act's moment {t!r}: a way that begins at a word ends at one too, `voice.cue(\"bye\") + .3`")
+    return t
 
 
 def _ends_at(item) -> float:
