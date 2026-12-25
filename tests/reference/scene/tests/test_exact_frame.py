@@ -197,9 +197,9 @@ def test_a_lamp_that_is_a_ball_or_for_some_things_is_refused_by_name(tmp_path):
     ball.translation, ball.power = (0, 0, 2), 100.0
     run, _, _ = draw(tmp_path, sheet(), ball, sun(), camera())
     assert run.returncode == 3 and "lamp that is a ball: bulb" in run.stderr
-    lit = sheet()
-    for words in (dict(only=[lit]), dict(exclude=[lit]), dict(casts_shadows=[lit])):
-        some = Light(kind="directional", key="some", angular_size=0.0, **words)
+    for word in ("only", "exclude", "casts_shadows"):
+        lit = sheet()
+        some = Light(kind="directional", key="some", angular_size=0.0, **{word: [lit]})
         some.illuminance = 1.0
         run, _, _ = draw(tmp_path, lit, some, camera())
         assert run.returncode == 3 and "lamp for some things alone, or whose shadows only some throw: some" in run.stderr, run.stderr
