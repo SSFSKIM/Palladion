@@ -2,6 +2,7 @@
 // of each, for the tests on a device and on the trace.
 #pragma once
 #include <cstring>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -113,6 +114,7 @@ struct PicturesWorld {
   std::optional<graph::ResolvedPreset> preset;
   schema::PresetSettingsT settings;
   DrawnNow now = std::make_shared<std::shared_ptr<const DrawnLayers>>();
+  std::function<void(const graph::Instance&, const FrameData&)> look;  // of each run, once it is instantiated
 
   PicturesWorld(gpu::Device& d, const Options& options, bool timed = false) : device(d) {
     graph::Registry r;
@@ -191,6 +193,7 @@ inline PicturesRun run_pictures(PicturesWorld& w, const std::shared_ptr<const Dr
     for (const char* member : {"coverage2d.layer", "coverage2d.layer.groups"}) ic.demands[{kLayerKind, member, "words", w.preset->key}] = room;
   const auto in = graph::instantiate(ic);
   if (!in.instance) return out.error = in.error, out;
+  if (w.look) w.look(*in.instance, *producers.coverage);
   for (const graph::Work& work : in.instance->works)
     if (work.implementation.starts_with("coverage2d.layers")) out.member = work.implementation;
   if (!run) return out;
