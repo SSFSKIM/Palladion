@@ -8,7 +8,20 @@
 
 `L(x, v) = emission + Σ lamps and the sky ∫ f(v, l) · light(x, l) · open(x, l) · max(n·l, 0) dl + the fill's part, below`
 
-Light arrives once: no surface lights another *(for speed; the fill and the kept light of a room stand in for the rest)*. All light is multiplied by the camera's `1 / (1.2 · 2^EV100)` before the look. Everything is in linear light over sRGB's primaries, channel by channel. Camera, surface, blocker and lamp are taken at one instant, and the picture is the mean over the shutter: a moving thing's shadow on a still floor is blurred over all of it.
+Light arrives once: no surface lights another *(for speed; the fill and the kept light of a room stand in for the rest)*. All light is multiplied by the camera's `1 / (1.2 · 2^EV100)` before the look. Everything is in linear light, channel by channel, over Rec. 2020's primaries from the 52nd on ([below](#in-which-primaries)) and over sRGB's until then. Camera, surface, blocker and lamp are taken at one instant, and the picture is the mean over the shutter: a moving thing's shadow on a still floor is blurred over all of it.
+
+## In which primaries
+
+*(From the 52nd, `3d-light` and `C9`, 2026-12-25; [why](../ledgers/2026-12-25-p1-c9-render-primaries.md): with sRGB's, a teal wall under a warm lamp looks like another paint.)* Light is worked out over the primaries of Rec. 2020, whose white is daylight, D65, as sRGB's is.
+
+- **What an author writes keeps its meaning.** Every colour is stated in linear sRGB, components below 0 or above 1 allowed as before. It is made whole there (a base colour times its image times its corner's value, the mix between two corners, a palette's), and the finished colour passes the matrix once, where it enters light: a surface's base colour, a lamp's colour, emission, a sky's or an environment's, a fill's, the colours of the air, a body's `C` and a sheet's `c` and `T`, and what a package's shader answers. The matrix (linear sRGB to linear Rec. 2020, rows): .627404, .329283, .043313; .069097, .919540, .011362; .016391, .088013, .895595. White stays white and grey grey.
+- **After it come this page's rules of holding** (0 to 1, 0 and up). So a colour past sRGB, but not past Rec. 2020, is now a colour as any other, in `f0` too.
+- **Numbers by channel that are no colours pass as they are:** the mean free path `ℓ` of a body, a cover, an opacity, the part `c` that a shown light takes *(choice)*.
+- **Brightness** of light (`Y`, in `o` and wherever this page weighs light) is .2627, .6780, .0593.
+- **The look takes the light in Rec. 2020** and gives display-linear sRGB (or the output's own primaries). `film` begins there by itself.
+- **What is shown as written** doesn't pass through light and stays as it is. Where a mirror or a wall takes its colour as light, that passes the matrix as well.
+- **A painted surface** is told what arrives, and answers, in linear sRGB; the turning lies between.
+- An exact picture's record names its primaries. Pictures up to the 51st's are sRGB's and judge those engines alone.
 
 ## The surface
 
@@ -19,7 +32,7 @@ Light arrives once: no surface lights another *(for speed; the fill and the kept
 - `matte = d/π · (1 − E(v))`, where `E(v)` is the integral of `mirrored` over the half sphere: the matte part gets what the first bounce leaves, for every kind of light *(choice, as OpenPBR layers a gloss over a matte base)*.
 - A surface that is not `double_sided` is not seen from behind. A mesh's front is its local front carried along by the transform, a mirroring one too (as in glTF); a formula's is that of `S_u × S_v`.
 - Metalness, roughness and opacity are held to 0 to 1 and emission to 0 and up before anything else: the finished value at the point, after the tween or formula and after a corner's or an image's value is multiplied in. Base colour (each channel, linear) likewise, but not in the matte part `d`, which takes it as stated: above 1 *(choice; authors state such colours under light that is as much fainter)*, and with a component below 0, which is a colour past what the primaries hold. In `f0`, in a display-referred colour and in a fill's mean colour it is held to 1.
-- *Light below 0:* such a colour can make a channel of a point's radiance negative. It is averaged over pixel, lens and shutter as it is, and the look alone holds it, in the primaries the look begins with (Rec. 2020 for `film`), so a colour past sRGB keeps its hue there. The engine holds a see-through surface's radiance to 0 at each point, which is a difference at such paints alone.
+- *Light below 0:* such a colour can make a channel of a point's radiance negative. It is averaged over pixel, lens and shutter as it is, and the look alone holds it, in the primaries that light is worked out in, so a colour past sRGB keeps its hue there. The engine holds a see-through surface's radiance to 0 at each point, which is a difference at such paints alone.
 - A mesh's colours are mixed between corners in linear light, and `ColorByShare` mixes the palette's colour with `BaseColor` in linear light. A display-referred surface shows its base colour and no emission.
 - Near and far cut what the camera sees, by depth along its axis, and nothing that is in light's way. Of two opaque surfaces at one depth the later in node order is on top.
 
