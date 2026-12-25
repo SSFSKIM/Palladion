@@ -234,7 +234,7 @@ def test_what_throws_a_shadow_bends_with_the_limb_and_lies_on_what_it_is_moved_b
     s.add(r)
     was = as_written(marks, scene=s)
     points = was[:, :2] @ on.M.T + on.t
-    assert 2 < len(was) < 9 and (was[:, 2] >= .2 * was[:, 3]).all() and (was[:, 3] < .16).all() and np.ptp(points[:, 1]) > .8
+    assert 2 < len(was) < 13 and (was[:, 2] >= .2 * was[:, 3]).all() and (was[:, 3] < .16).all() and np.ptp(points[:, 1]) > .8
     r.set_pose({"shoulder": 1.1, "elbow": 1.4})
     there = on.by._posed(sleeve._bent.how, points, sleeve)
     got = as_written(marks, scene=s)

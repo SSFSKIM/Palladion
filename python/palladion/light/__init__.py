@@ -475,6 +475,7 @@ class Body:
             z = self.grid.smooth(self.whole, *own.middles())
             if self.placed[k].swells:
                 z = z + F.share(up.max(), self.whole.max()) * np.maximum(up, -3 * own.cell)
+            self.owns[k] = own, *_numbers(z)
         return self.owns[k]
 
     @functools.cached_property
