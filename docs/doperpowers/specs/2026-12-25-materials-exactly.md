@@ -7,8 +7,10 @@
 - **At each place that a sample sees.** The shader is a function of one place `x` of the surface, one instant and one direction `v` to who sees it. The picture is the mean of what it gives, over the pixel, the lens and the shutter. The code runs again for each; nothing it returns is held over.
 - **A place seen in a mirror is asked too,** with `v` towards the mirror's point, and answers what is mirrored there.
 - **As for a picture 1024 times finer a side** *(choice)*. A shader filters its own detail by what a pixel covers, which an exact picture must not see, and it may divide by it. So the changes to the next pixel (`...X`, `...Y`) are a 1024th of the picture's, never 0, and `steps` is 1024. `pixel` and `frame` are the picture's own: a line that is written as so many pixels wide, or as a share of the picture, is as wide as in the engine's.
-- **The parameters** are those of that instant. `seed` and `random` are the same everywhere.
-- **A texture** is read as the light page reads an image, at full size, linear or nearest as its sampler says: the changes are so small that no smaller copy of it is meant. One that a shader makes (`P.ShaderTexture`) is made as the engine makes it, texel by texel, in 16-bit floats or 8-bit as its format says, and then read so. A field on a grid is read linearly between its nodes.
+- **The parameters** are those of that instant.
+- **`seed`** is one 32-bit number for a shader: made from the bytes of its source and its type's name (`scene::shader_seed`, a hash's first four bytes, the lowest first), and from nothing else. So it is the same at every place and texel, in every pass, at every size and instant, and for every node that wears the shader. What differs from place to place is what the code itself gives `random`: its `cell` and `number`.
+- **A texture** is read as the light page reads an image, at full size, linear or nearest as its sampler says: the changes are so small that no smaller copy of it is meant. One that a shader makes (`P.ShaderTexture`) is made as the engine makes it, texel by texel, in 16-bit floats or 8-bit as its format says, and then read so.
+- **A grid** (`Field1` to `Field3`). Sample `i` of an axis lies at `first + i · step`, so the first and the last of `n` lie on the ends of what is covered, `(n − 1) · step` apart, and not half a cell in. `at(place)` is linear between the two samples round it along each axis (of the nearest one where the column says so), `sample(i)` a sample itself. Past the ends, each axis as the field says: it keeps the end's sample; it runs back, each end's sample once; or it starts again, and then sample `n` is sample 0, so that the period is `n · step`. Between two moments: linear; by a cubic where slopes are given; or carried along a flow, each sample's place first, then mixed. A colour is mixed multiplied by its alpha and divided by it after, and one that is encoded is made linear after that.
 
 ## What it is told (`MaterialPoint`)
 
@@ -42,7 +44,9 @@ The answer stands for the light page's inputs at `x`, before its rules of holdin
 - `withOpacity(share)`: the surface's opacity at `x` is its own times `share`.
 - `lightOnly(light)`: `L(x, v) = light`, in cd/m2, and no light that arrives is added. It lies in `S`, as all light, and nothing about the surface's matter counts but its opacity.
 
-In what arrives elsewhere the surface counts as the light page has it, by its own opacity alone: a hole that a shader cuts lets no lamp's light through yet *(the engine's rule today; the author is told so)*. An automatic fill's `mean_color` takes the colour stated beside the shader or, unsaid, the mean of the shader's own colours, whatever the code makes of them.
+**Where a ray meets it on the way of light** (all the light, in a mirror or from surface to surface), a material is asked as from the camera: `v` back along the ray, what a pixel covers at the length of the whole path, `lightOnly` and all. What it sends out is its `emission`, or the light of `lightOnly`, which then is all of it; what it hands on is by the matter that it answers there, and its opacity counts as answered. A painted surface has no matter to hand light on with, and what it shows is no light: there it is a matte surface of its own `BaseColor`, which sends out nothing of itself *(choice)*.
+
+In what the engine lets arrive elsewhere the surface counts as the light page has it, by its own opacity alone: a hole that a shader cuts lets no lamp's light through yet *(the engine's rule today; the author is told so)*. An automatic fill's `mean_color` takes the colour stated beside the shader or, unsaid, the mean of the shader's own colours, whatever the code makes of them.
 
 ## What it answers: a painted surface (`IPaintedSurface`)
 
