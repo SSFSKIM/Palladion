@@ -53,6 +53,7 @@ struct HevcCells::Impl {
     Failure failure;
     std::string error;
     Sets whole;
+    bool across = false;    // the decoder filters across the cells' edges
     std::vector<Cut> cuts;  // the first is none
     std::vector<HevcCell> places;
     std::vector<Cell> cells;   // of the last picture of cells
@@ -127,7 +128,7 @@ struct HevcCells::Impl {
             if (i && (c.at % block() || c.at < kNarrowest || c.at + kNarrowest > whole.sps.width || c.at <= cuts[i - 1].at))
                 return fail(HevcRefusal::Cells, "a cut at " + std::to_string(c.at) + " in a picture of " + std::to_string(whole.sps.width));
             const uint32_t id = i + (i >= whole.pps.id);
-            unfiltered(whole.ppsNal, whole.pps, id, c.at / block(), c.nal);
+            forCells(whole.ppsNal, whole.pps, id, c.at / block(), across, c.nal);
             if (!parse(c.nal, c.pps, failure)) return false;
             append(sets, kStartCode), append(sets, c.nal);
         }
@@ -140,7 +141,7 @@ struct HevcCells::Impl {
             return fail(HevcRefusal::Cells, name + "'s sequence parameters are not the whole pictures'");
         if (own.pps.filterAcrossSlices || own.pps.tiles) return fail(HevcRefusal::Cells, name + " is filtered across its edges, or in tiles");
         std::vector<uint8_t> renamed;
-        unfiltered(own.ppsNal, own.pps, cuts[0].pps.id, 0, renamed);
+        forCells(own.ppsNal, own.pps, cuts[0].pps.id, 0, across, renamed);
         return renamed == cuts[0].nal || fail(HevcRefusal::Cells, name + "'s picture parameters are not the whole pictures'");
     }
 
@@ -324,6 +325,7 @@ struct HevcCells::Impl {
             from = h.refsEnd;
         }
         w.copy(from, h.entriesAt.bits() - from.bits());
+        if (across && h.filtered) w.flag(true);  // across this slice's edges too
         if (cut->at) w.ue(0);  // no entry point: the slice lies in one tile
         w.copy(h.entriesAt, h.end - h.entriesAt.bits());
         w.trailing();
@@ -333,8 +335,9 @@ struct HevcCells::Impl {
     }
 };
 
-std::unique_ptr<HevcCells> HevcCells::create(std::span<const uint8_t> whole, std::span<const uint32_t> cuts, std::string* why) {
+std::unique_ptr<HevcCells> HevcCells::create(std::span<const uint8_t> whole, std::span<const uint32_t> cuts, bool across, std::string* why) {
     auto impl = std::make_unique<Impl>();
+    impl->across = across;
     impl->guarded([&](Bytes&) { return impl->create(whole, cuts); });
     if (why) *why = impl->error;
     if (impl->failure.code != HevcRefusal::None) return nullptr;

@@ -103,6 +103,7 @@ struct SliceHeader {
     BitReader orderAt, refsEnd;  // before the picture order field, and behind the reference set; unset for an IDR
     BitReader entriesAt;         // where a header in tiles counts its entry points
     uint64_t end = 0;            // the header's payload bits, without its alignment
+    bool filtered = false;       // by deblocking or by sample adaptive offset
     size_t data = 0;             // the NAL unit's first byte of slice data
 };
 
@@ -120,9 +121,9 @@ bool parse(std::span<const uint8_t> nal, const ParameterSets&, SliceHeader&, Fai
 // Appends the SPS NAL unit with a picture order field of `bits`, everything else as it was.
 void widenOrderBits(std::span<const uint8_t> nal, const Sps&, uint32_t bits, std::vector<uint8_t>& out);
 
-// Appends the PPS NAL unit, which has no tiles, under another number and without filtering across slices. With `column`,
-// the pictures have two tiles side by side, the left one so many blocks wide, and nothing is filtered across them.
-void unfiltered(std::span<const uint8_t> nal, const Pps&, uint32_t id, uint32_t column, std::vector<uint8_t>& out);
+// Appends the PPS NAL unit, which has no tiles, under another number and with filtering `across` slices or without. With
+// `column`, the pictures have two tiles side by side, the left one so many blocks wide, and across those it is the same.
+void forCells(std::span<const uint8_t> nal, const Pps&, uint32_t id, uint32_t column, bool across, std::vector<uint8_t>& out);
 // Whether two SPS NAL units differ in nothing but the size and the level.
 bool sameButSize(std::span<const uint8_t> a, const Sps&, std::span<const uint8_t> b, const Sps&);
 

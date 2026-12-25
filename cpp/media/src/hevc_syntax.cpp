@@ -303,7 +303,7 @@ void widenOrderBits(std::span<const uint8_t> nal, const Sps& s, uint32_t bits, s
     w.trailing();
 }
 
-void unfiltered(std::span<const uint8_t> nal, const Pps& p, uint32_t id, uint32_t column, std::vector<uint8_t>& out) {
+void forCells(std::span<const uint8_t> nal, const Pps& p, uint32_t id, uint32_t column, bool across, std::vector<uint8_t>& out) {
     constexpr uint64_t kHeader = 16;
     const uint64_t end = kHeader + 2 * uint32_t(std::bit_width(p.id + 1)) - 1;
     BitWriter w(out);
@@ -316,9 +316,9 @@ void unfiltered(std::span<const uint8_t> nal, const Pps& p, uint32_t id, uint32_
         w.ue(1), w.ue(0);  // two columns, one row
         w.flag(false);     // the columns are not even
         w.ue(column - 1);
-        w.flag(false);
+        w.flag(across);
     }
-    w.flag(false);
+    w.flag(across);
     w.copy(readerAt(nal, p.filterAcrossAt + 1), payloadBits(nal) - p.filterAcrossAt - 1);
     w.trailing();
 }
@@ -513,7 +513,8 @@ bool parse(std::span<const uint8_t> nal, const ParameterSets& sets, SliceHeader&
             deblockOff = r.flag();
             if (!deblockOff) r.se(), r.se();
         }
-        if (p->filterAcrossSlices && (sao || !deblockOff)) r.flag();
+        h.filtered = sao || !deblockOff;
+        if (p->filterAcrossSlices && h.filtered) r.flag();
     }
     h.entriesAt = r;
     if (p->wavefront || p->tiles) {

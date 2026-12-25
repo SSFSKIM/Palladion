@@ -6,9 +6,14 @@
 // constrainedFrame): no motion vector and no filter may cross a cell's edge. This writer cannot see a motion vector, so
 // only decoding shows a session that does not.
 //
+// Two sessions code either side of an edge with other errors, and on soft light that shows as a line. So the stream may ask
+// the decoder to filter the edge like any other between two blocks (`across`). No session knows of it: its next picture
+// refers to pixels up to four from an edge that the decoder has changed since. The filter takes no more from them than the
+// step it finds and a quantizer's own error allow, so what is off stays as small as the step was, until the next key frame.
+//
 // A picture is cut from top to bottom at most once, into two tiles, and each side into rows, a slice each. The cells may
 // change at a key frame, and one stream can hold parts of whole pictures too, from one more session. Every key frame states
-// the same parameter sets: the whole pictures' own and, under other numbers, the same without filtering across slices, once
+// the same parameter sets: the whole pictures' own and, under other numbers, the same for pictures of cells, once
 // without tiles and once for each place where a picture may be cut. So any two streams of the same settings join, whatever
 // they hold, and a stream can begin before the cells' sessions are open.
 //
@@ -36,8 +41,9 @@ class HevcCells {
 public:
     // `whole`: the parameter sets of the session for whole pictures, in Annex B. `cuts`: where a picture may be cut from top
     // to bottom, in pixels from the left: whole blocks, and at least 256 from either side (what every level allows a tile).
-    // Null, with the reason in *why, where that cannot be.
-    static std::unique_ptr<HevcCells> create(std::span<const uint8_t> whole, std::span<const uint32_t> cuts,
+    // `across`: the decoder filters across the cells' edges; without it each cell decodes to its session's own pixels. Null,
+    // with the reason in *why, where that cannot be.
+    static std::unique_ptr<HevcCells> create(std::span<const uint8_t> whole, std::span<const uint32_t> cuts, bool across,
                                              std::string* why = nullptr);
     ~HevcCells();
     HevcCells(const HevcCells&) = delete;

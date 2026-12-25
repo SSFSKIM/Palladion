@@ -647,7 +647,7 @@ private:
         Current c(cuda_);
         if (std::string why = openSession(e); !why.empty()) return why;
         std::string why;
-        const auto writer = HevcCells::create(wholeSets(), CellFit::cuts(o_.format.width), &why);
+        const auto writer = HevcCells::create(wholeSets(), CellFit::cuts(o_.format.width), true, &why);
         return writer ? writer->takes(e.sets) : why;
     }
 
@@ -684,7 +684,7 @@ private:
         h.repeatSPSPPS = 1;  // parameter sets before every key frame: the stream stands alone
         h.chromaFormatIDC = 1;
         h.inputBitDepth = h.outputBitDepth = ten ? NV_ENC_BIT_DEPTH_10 : NV_ENC_BIT_DEPTH_8;
-        // No motion and no filter crosses a cell's edge; each picture asks for it too.
+        // No motion and no filter crosses a cell's edge; each picture asks for it too. The decoder filters there.
         if (e.cell) h.enableConstrainedEncoding = h.disableDeblockAcrossSliceBoundary = 1;
         const ColourTags& tags = videoTags(f.output);
         auto& v = h.hevcVUIParameters;
@@ -1028,7 +1028,7 @@ private:
         std::string noCells;
         if (why.empty() && encoder_->limits.most) {
             const VideoFormat& f = encoder_->format();
-            cells_ = HevcCells::create(encoder_->wholeSets(), CellFit::cuts(f.width), &noCells);
+            cells_ = HevcCells::create(encoder_->wholeSets(), CellFit::cuts(f.width), true, &noCells);
             if (cells_) rule_.emplace(f.width, f.height, encoder_->limits.most, ahead(encoder_->ring()), encoder_->limits.under);
         }
         begun_ = why.empty();
@@ -1220,7 +1220,7 @@ std::string streamSettings(const LoopEncoderOptions& o) {
            " key " + std::to_string(keyInterval(o)) +
            (o.format.bits == 10 ? " main10" : "") + outputSettings(o.format) + (o.repeats ? " repeats" : " every") +
            (toldToSplit(o.format.height) ? " split" : "") +
-           (cells.most ? " cells/1 " + std::to_string(cells.most) + " under " + std::to_string(cells.under) + " ahead " +
+           (cells.most ? " cells/2 " + std::to_string(cells.most) + " under " + std::to_string(cells.under) + " ahead " +
                              std::to_string(ahead(std::max(o.ring, 1u)))
                        : "");
 }

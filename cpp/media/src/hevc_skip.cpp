@@ -208,9 +208,6 @@ bool SkipSlice::build(const Sps& s, const Pps& p, CtbRegion region, uint32_t ord
         return fail(HevcRefusal::Region, "a skip slice of " + std::to_string(columns) + "x" + std::to_string(rows) + " blocks from " +
                                              std::to_string(left) + "," + std::to_string(top) + " is not whole rows of a picture of " +
                                              std::to_string(s.ctbColumns()) + "x" + std::to_string(s.ctbRows()) + " or of its tile");
-    if (columns * rows != s.ctbs() && p.filterAcrossSlices)
-        return fail(HevcRefusal::Region, "a skip slice over part of a picture whose slices are filtered across their "
-                                         "edges");
     Sps part = s;
     part.width = std::min(columns << s.log2Ctb, s.width - (left << s.log2Ctb));
     part.height = std::min(rows << s.log2Ctb, s.height - (top << s.log2Ctb));
@@ -251,10 +248,13 @@ bool SkipSlice::build(const Sps& s, const Pps& p, CtbRegion region, uint32_t ord
     ue(3);  // two merge candidates
     ue(0);  // the picture parameter set's quantiser
     if (p.sliceChromaQp) ue(0), ue(0);
+    // Deblocking changes nothing in a picture that repeats another. Over a part of one, the edges to what has changed
+    // around it are filtered, where the stream asks for that.
+    const bool joins = p.filterAcrossSlices && columns * rows != s.ctbs();
     bool deblockOff = p.deblockOff;
     if (p.deblockOverride) {
-        u(2, 3);
-        deblockOff = true;
+        if (joins) u(1, 0);
+        else u(2, 3), deblockOff = true;
     }
     if (p.filterAcrossSlices && !deblockOff) u(1, 1);
     if (p.wavefront) {

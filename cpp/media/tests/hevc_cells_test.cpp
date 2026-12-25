@@ -106,9 +106,9 @@ const Video& video() {
     return v;
 }
 
-std::unique_ptr<HevcCells> writer() {
+std::unique_ptr<HevcCells> writer(bool across = false) {
     std::string why;
-    auto w = HevcCells::create(video().whole.sets(), kCuts, &why);
+    auto w = HevcCells::create(video().whole.sets(), kCuts, across, &why);
     EXPECT_TRUE(w) << why;
     return w;
 }
@@ -175,6 +175,42 @@ TEST(HevcCells, ACellThatIsNotConstrainedDecodesToOtherPixels) {
     size_t wrong = 0;
     for (size_t n = 0; n < kSecond; ++n) wrong += got[n] != want[j.last[n][1]];
     EXPECT_GT(wrong, 0u);
+}
+
+// Where the decoder filters across the cells' edges, a key frame changes there and nowhere else, up to four pixels from an
+// edge. What moves on takes such a pixel along, but never far off. A part of whole pictures is what it was.
+TEST(HevcCells, TheEdgesAreFilteredWhereTheStreamAsksForIt) {
+    const Video& v = video();
+    const int width = int(v.whole.at.width), height = int(v.whole.at.height);
+    const auto pictures = [&](bool across, std::vector<bool> parts) {
+        const auto w = writer(across);
+        return decodedGrey(flat(join(*w, parts).pictures));
+    };
+    const Bytes apart = pictures(false, {true, true}), joined = pictures(true, {true, true});
+    const size_t one = size_t(width) * size_t(height);
+    ASSERT_EQ(apart.size(), one * v.pictures.size());
+    ASSERT_EQ(joined.size(), apart.size());
+    for (size_t n = 0; n < v.pictures.size(); ++n) {
+        const auto& cells = v.parts[v.pictures[n].part].cells;
+        size_t changed = 0;
+        int most = 0;
+        for (int y = 0; y < height; ++y)
+            for (int x = 0; x < width; ++x) {
+                const size_t i = n * one + size_t(y) * size_t(width) + size_t(x);
+                const int by = std::abs(int(apart[i]) - int(joined[i]));
+                if (!by) continue;
+                ++changed, most = std::max(most, by);
+                if (!v.pictures[n].key) continue;
+                int near = 99;
+                for (const Stream& s : cells)
+                    if (const int l = int(s.at.left), t = int(s.at.top), r = l + int(s.at.width), b = t + int(s.at.height); x >= l && x < r && y >= t && y < b)
+                        near = std::min({l ? x - l : 99, t ? y - t : 99, r < width ? r - 1 - x : 99, b < height ? b - 1 - y : 99});
+                ASSERT_LT(near, 4) << "picture " << n << " at " << x << "," << y;
+            }
+        if (v.pictures[n].key) EXPECT_GT(changed, 100u) << "picture " << n;
+        EXPECT_LE(most, 8) << "picture " << n;
+    }
+    EXPECT_EQ(pictures(true, {false, false}), pictures(false, {false, false}));
 }
 
 TEST(HevcCells, PartsOfWholePicturesAndOfCellsAreOneStream) {
@@ -371,7 +407,7 @@ TEST(HevcCells, RefusesByName) {
     const View whole = v.whole.sets();
     const auto cut = [&](std::vector<uint32_t> at, View sets) {
         std::string why;
-        const auto w = HevcCells::create(sets, at, &why);
+        const auto w = HevcCells::create(sets, at, false, &why);
         EXPECT_EQ(why.empty(), bool(w));
         return why;
     };

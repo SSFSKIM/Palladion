@@ -713,7 +713,7 @@ TEST(HevcRepeats, ASkipSliceCoversWholeRowsOfBlocksAndIsNotFiltered) {
         EXPECT_TRUE(refused(region)) << region.left << "," << region.top << " " << region.columns << "x" << region.rows;
     pps.filterAcrossSlices = true;
     EXPECT_TRUE(slice.build(sps, pps, CtbRegion::whole(sps), sps.orderBits, failure));
-    EXPECT_TRUE(refused({0, 1, 4, 1}));
+    EXPECT_TRUE(slice.build(sps, pps, {0, 1, 4, 1}, sps.orderBits, failure)) << failure.what;
     pps.filterAcrossSlices = false, pps.tiles = true;
     EXPECT_TRUE(slice.build(sps, pps, CtbRegion{2, 1, 2, 3}, sps.orderBits, failure)) << failure.what;
 }
