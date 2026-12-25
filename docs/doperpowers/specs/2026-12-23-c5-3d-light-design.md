@@ -48,18 +48,9 @@ It is also where the engine's shading gets the form that later steps need: refle
 
 ### How far from the exact picture, place by place
 
-`benchmark-evidence-audit` scores the frames beside `C9`'s exact ones as a fitted model of people's sight would (ColorVideoVDP; 10 is no difference, 9.75 the first floor at the worst place, a tile of 90 pixels). This table gives the order of work: what is lowest is cured next, before any speed in the same part. Twelve stills of four frames a scene and two of `hub_gear`, 480 x 270, sharp; the line before the sky's cure (70b9ef0e7) and with it (`c5/sky-key-views` dfcfb2201, a trial head).
+`benchmark-evidence-audit` scores the frames beside `C9`'s exact ones as a fitted model of people's sight would (ColorVideoVDP; 10 is no difference, 9.75 the first floor at the worst place, a tile of 90 pixels). The table, its worst places with their causes, the frames in motion and at 1080p, and the way to take one stand in [`perf/c11/stretch.md`](../../../perf/c11/stretch.md). It gives the order of work here: what is lowest is cured next, before any speed in the same part.
 
-| Place | Before | Now | Cause | Who |
-|---|---:|---:|---|---|
-| `classroom`, tubes of the front chairs | 5.8 to 6.8 | 6.5 to 7.2 | polished metal: whether the mirrored direction is open changes sharply, eight numbers about the normal give an even grey | rays along the mirrored lobe, being built |
-| `classroom`, board and wall | 6.8 to 7.1 | 7.9 | blotches, cured to 1 or 2 codes; a rim along the frame about 5 codes too bright | the sky's branch |
-| `gearbox`, ring, axles, wheels behind the glass | 7.7 | 8.2 to 8.6 | the same polished metal | rays along the mirrored lobe |
-| `gearbox`, spare gear | 6.1 to 6.5 | 9.4 | cured: the mirrored sky was darkened by what is open about the normal | |
-| `hub_gear`, bright spokes on near-black | | 9.2 to 9.4 | edges; its light alone scores 9.99 | study 4 of the 3D picture |
-| `diorama` | 9.5 | 9.6 | edges; its light alone scores 9.96 | study 4 |
-
-The second column is what the 50th landed with; the table is to be taken again on that commit. The first and the third line are the mirrored rays of the 52nd. Not in it yet: films with blur, 1080p, and what the exact picture leaves out itself (a mirror shows black where something stands, not that thing).
+What it says on the fiftieth, in short: matte light is within the floor, still and moving. What is not is polished metal and water, which know how much of the sky is hidden round about and not whether the mirrored direction is open (`classroom` in motion 7.62, its worst place 5.50; `gearbox` 9.27 and 8.71): the rays along the mirrored lobe, in the 52nd. Metal that mirrors its neighbours too needs two of them in a row to come within the floor. The rest is edges and threads thinner than a pixel, study 4 of the 3D picture.
 
 ## Grounding
 
