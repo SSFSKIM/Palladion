@@ -270,7 +270,7 @@ Added added(const Unfinished& u, const Finish& f, int threads, const std::functi
   return out;
 }
 
-Finished finished(const Unfinished& u, const Finish& f, int threads, const std::function<Vec(const Vec&)>& glare_look) {
+Finished finished(const Unfinished& u, const Finish& f, int threads, const std::function<Vec(const Vec&)>& glare_look, const Output& output) {
   const std::size_t w = std::size_t(u.width), pixels = w * std::size_t(u.height);
   told(u.value, pixels * 3, "its picture"), told(u.value_error, pixels * 3, "its picture's error");
   const Added more = added(u, f, threads, glare_look);
@@ -282,7 +282,12 @@ Finished finished(const Unfinished& u, const Finish& f, int threads, const std::
     for (std::size_t x = 0; x < w; ++x) {
       const std::size_t p = std::size_t(y) * w + x;
       const double left = corner(2 * (double(x) + 0.5) / u.width - 1, j, f.corners);
-      const auto shows = [&](const Vec& light) { return code(bent(graded(f, light * left))); };
+      const auto shows = [&](const Vec& light) {
+        Vec c = graded(f, light * left, output.peak);
+        if (output.rec2020) c = to_rec2020(c);
+        if (output.bends) c = bent(c, output.peak);
+        return each(c, [&](double v) { return 255 * encode(std::clamp(v, 0.0, output.peak)); });
+      };
       const Vec light = Vec{u.value[p * 3], u.value[p * 3 + 1], u.value[p * 3 + 2]} + more.light[p], c = shows(light);
       Vec squares;
       for (std::size_t i = 0; i < 3; ++i) {

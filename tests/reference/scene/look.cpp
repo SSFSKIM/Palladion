@@ -91,17 +91,22 @@ Vec soft_1(const Vec& light, double peak) {
   const Vec x = each(kInset(positive(light)), [&](double x) { return std::pow(kSoft(std::max(x, 1e-10), peak), 1 / 2.2); });
   return held(kFilmFrom(each(positive(out(x)), [](double x) { return std::pow(x, 2.2); })), peak);
 }
-Vec film_2(const Vec& light, double peak) {
+const Matrix kP3Into{{{0.822461968714362, 0.177538031285638, 0}, {0.033194198850962, 0.966805801149038, 0}, {0.01708263072112, 0.072397440663963, 0.910519928614917}}};
+const Matrix kP3From = inverse(kP3Into);
+Vec film_2(const Vec& light, double peak, bool wide) {
   const Vec v = each(kInset(positive(light)), [&](double x) { return std::pow(kFilm(std::max(x, 1e-10), peak), 1 / 2.2); });
   const Vec f = held(kFilmFrom(each(positive(kOut(v)), [](double x) { return std::pow(x, 2.2); })), peak);
-  const Vec c = positive(kFilmFrom(light));
+  const Vec l = kFilmFrom(light), c = positive(l);
   const double m = std::max(largest(c), 1e-10), t = std::max(kFilm(m, peak), largest(f)), e = 0.06 * std::max(m - 1, 0.0);
   const Vec q = c / m, g = (q + (Vec{1, 1, 1} - q) * (e / (1 + e))) * t, root = each(q, [](double x) { return std::sqrt(x); });
-  const double hold = ease((t - 0.12) / 0.43) * (0.75 - 0.25 * ease(m - 1));
+  const double all = 0.75 - 0.25 * ease(m - 1), hold = ease((t - 0.12) / 0.43) * all;
   const double r = root.x, gr = root.y, b = root.z;
   const double hue = gr > r && r > b ? 2 - (r - b) / (gr - b) : (gr - b) / std::max(r - b, 1e-9);
   const double skin = ease((hue - 0.06) / 0.30) * ease((1.3 - hue) / 0.8) * ease(b / 0.2);
-  return f + (g - f) * (hold * (1 - skin));
+  const Vec kept = f + (g - f) * (hold * (1 - skin));
+  const double past = std::max(-std::min({l.x, l.y, l.z}), 0.0) / m;
+  if (!wide || !(past > 0)) return kept;
+  return kept + (kP3From(positive(kP3Into(l))) / m - q) * (all * past / (past + 0.05) * t / (1 + e));
 }
 const Matrix kInto = times(inverse(kRec2020), kSrgb), kFrom = times(inverse(kSrgb), kRec2020);
 }  // namespace
@@ -133,10 +138,10 @@ Look::Look(const std::string& name, const std::string& config, Primaries of_ligh
 Look::~Look() = default;
 Look::Look(Look&&) noexcept = default;
 Look::Look(const Look&) = default;
-Look Look::with(double peak, double exposure) const {
+Look Look::with(double peak, double exposure, bool wide) const {
   if (peak != 1 && !has_peaks()) throw std::runtime_error("the look '" + name_ + "' for a brighter screen: no page says what it is");
   Look out(*this);
-  out.peak_ = peak, out.exposure_ = exposure;
+  out.peak_ = peak, out.exposure_ = exposure, out.wide_ = wide;
   return out;
 }
 
@@ -147,7 +152,10 @@ Vec Look::operator()(const Vec& given) const {
     return own(given * exposure_) / exposure_;
   }
   const Vec& light = given;
-  if (name_ == "film-2" || name_ == "soft") return (name_ == "soft" ? soft_1 : film_2)(of_light_ == Primaries::Srgb ? to_rec2020(light) : light, peak_);
+  if (name_ == "film-2" || name_ == "soft") {
+    const Vec wide = of_light_ == Primaries::Srgb ? to_rec2020(light) : light;
+    return name_ == "soft" ? soft_1(wide, peak_) : film_2(wide, peak_, wide_);
+  }
   const Vec c = of_light_ == Primaries::Srgb ? light : from_rec2020(light);
   if (view_) {
     float rgb[3] = {float(c.x), float(c.y), float(c.z)};

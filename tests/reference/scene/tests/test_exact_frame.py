@@ -954,6 +954,13 @@ def test_the_finish(tmp_path):
     # One that begins within the shutter: this frame has none.
     seen, record, _ = drawn(options=("--shutter", "4"), comes={"exposure": 3})
     assert np.allclose(seen, encoded(light), atol=1e-4) and record["finish"]["is"] == "none"
+    # On PQ what is above white bends by the page's numbers, and where no finish is said it is cut off at the peak.
+    pq = ("--output", "pq")
+    seen, record, out = drawn(exposure=math.log2(3 / light), options=pq)
+    assert np.allclose(seen, encoded(3.013054), atol=1e-4) and record["output"] == "pq"
+    nits = lambda v: (np.maximum(v ** (32 / 2523) - 107 / 128, 0) / (2413 / 128 - 2392 / 128 * v ** (32 / 2523))) ** (16384 / 2610) * 1e4
+    assert np.allclose(nits(np.fromfile(out / "pq.f32", "f4")), 3.013054 * 203, rtol=2e-3)
+    assert np.allclose(drawn(options=pq)[0], encoded(light), atol=1e-4)
     # A drawing brighter than white, of which an eighth is shown; and it glows.
     lamp = lambda: square((1, 1, 1)).set_brightness(4)
     seen, _, _ = drawn(lamp, exposure=-3)
