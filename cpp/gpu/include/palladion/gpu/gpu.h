@@ -1167,9 +1167,6 @@ constexpr size_t kFrameKinds = 4;
 
 struct Reservation {
     uint64_t scratch = 0, stream = 0, readback = 0, textures = 0;
-    // The frame's share of the queue's memory ("The queue's memory", above): what one graph of it places there, by kind.
-    // Beside the parts above, never among them.
-    uint64_t queueScratch = 0, queueTextures = 0;
     std::vector<std::shared_ptr<Surface>> surfaces;  // the surfaces the frame ends in
     // An admission that takes an exact idle chunk or fresh memory for each part, never a larger idle chunk lent (its
     // batch's shortfall keeps the same rule: Release, "Room"). For a replay after an unwind a sibling's refusal caused:
@@ -1185,6 +1182,9 @@ struct Reservation {
     bool noLoan = false;
     // A retry of a refused admission presents its refusal's lineage (Admission::refused.lineage()); empty: an arrival.
     Lineage retryOf = {};
+    // The frame's share of the queue's memory ("The queue's memory", above): what one graph of it places there, by kind.
+    // Beside the parts above, never among them, nor in total().
+    uint64_t queueScratch = 0, queueTextures = 0;
     uint64_t total() const { return scratch + stream + readback + textures; }
 };
 
