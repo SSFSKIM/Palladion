@@ -61,6 +61,17 @@ table Lines {
 
 The table holds every number. A curve by formula is a table with a Formula column of the row; points are a Constant column, a simulation a Sampled one, ten thousand arcs one table and one node.
 
-**Refused by name** (`LINES_INVALID`): a table or a column that there is not; a column of another kind or width than named above; no `place`; `closed` with `dots`; `light` on a drawn one; a `most_smear` below 0 or no number; a table of more than 2^20 rows. **Not drawn yet** (`NOT_DRAWN_YET` at the evaluation of a scene): `casts_shadows`, a `BaseColor` over 0 on a line of light, a Lines under a `Copies` whose rows give it a colour.
+**Refused by name** (`LINES_INVALID`): a table or a column that there is not; a column of another kind or width than named above; no `place`; `closed` with `dots`; `light` on a drawn one; a `most_smear` below 0 or no number; a table of more than 2^20 rows. **Not drawn yet** (`NOT_DRAWN_YET`, by the package's check at the build): `casts_shadows`, a `BaseColor` over 0 on a line of light, a Lines under a `Copies` whose rows give it a colour.
 
 **Words for authors** (`C3`): `P.Curve3D(f)` is a drawn line with `stroke_width=4`; `emission=` makes it light; `thickness=` a tube, as today. `blend="plus"` or `"screen"` writes `covers = false`. `motion_blur=` is the property; a drawn line has `most_smear = 3` by itself, light has none. `along` is the length wherever it is known, or `Create` runs unevenly along a curve by formula.
+
+## How a picture takes them
+
+Each piece is drawn once for a shutter step's whole part of the shutter, as one quad over the room that it sweeps (`shaders/view3d/lines_draw.slang`), into pictures of their own beside the view: one for the lines that are light and one for those that are shown. Then they are laid over each of a pixel's samples in the order of their distance, among its glass and cards too (`lines_over.slang`). Nothing of a line is developed there. A sample keeps root `I4`'s means, and a line adds to them:
+
+- **its light, as light.** So one that passes the same place in several of the shutter's steps adds up there before the look sees it.
+- **the cover at which that was sent, `C`**: the part of the pixel that the line touches in the whole shutter. A step knows that from how the line moves within it, as if it went on so; so a line at rest is even across the pixels that it lies between, and one in motion is as bright as its light is in all.
+- **Opacity is a share of the picture**, as a surface's is: a line of light at half its opacity shows half of itself and half of what is behind it, whether that is lit or shown. Of one that only adds its light it is a share of the light.
+- **What a line is thinner than a pixel**, light has less of at each place, as a lens spreads it before the film; what is shown has fewer places.
+
+A frame with lines draws a view for each step of the shutter, each at its step's middle; `engine.shutter`, which draws two for all of them, does not take it yet. Films (surfaces that let nearly all through, folded without a list) are off in such a frame, since a line may lie before one.
