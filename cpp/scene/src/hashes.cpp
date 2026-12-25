@@ -228,6 +228,7 @@ void put_density(Encoder& e, const Density& d) {
   e.u8(std::uint8_t(d.kind)).u8(d.covers).u8(std::uint8_t(d.domain)).f32s(d.color).f32(d.amount).f32s(d.shape).count(d.pose);
   for (const Pose& p : d.pose) e.f32s(p.turn).raw(p.at.data(), sizeof p.at);
   if (d.cloud) e.hash(d.cloud->hash).u8(d.lit);
+  if (d.shader) e.hash(d.shader->hash).u8(d.boxed).f32s(d.low).f32s(d.high);
 }
 }  // namespace
 Hash clouds_hash(const Scene3& s) {
@@ -246,6 +247,12 @@ Hash clouds_light_hash(const Scene3& s, std::size_t step) {
   }
   e.hash(light_step_hash(s, step));
   if (std::ranges::any_of(s.lamps, [](const Lamp& l) { return l.kind == schema::LightKind::Rectangle; })) e.raw(s.origin.data(), sizeof s.origin);  // its place is seen from there
+  return e.done();
+}
+Hash density_hash(const Scene3& s, const Density& d) {
+  Encoder e(kDensityDomain, nullptr);
+  e.raw(s.origin.data(), sizeof s.origin);
+  put_density(e, d);
   return e.done();
 }
 Hash cloud_shapes_hash(const Scene3& s) {
@@ -273,6 +280,9 @@ Hash scene3_hash(const Scene3& s, Bytes* preimage) {
   for (const Lamp& l : s.lamps) e.f32s(l.value.at(0).direction).f32s(l.value.at(0).color).f32(l.value.at(0).strength);
   e.f32s(s.sky.at(0).overhead);
   e.raw(s.origin.data(), sizeof s.origin).hash(draws).hash(cards);
+  // Which lamps painted surfaces name, where they do.
+  for (std::size_t k = 0; k < s.lamps.size(); ++k)
+    if (s.lamps[k].named) e.u32(std::uint32_t(k)).u32(s.lamps[k].named);
   if (!usual_light(s)) {  // else the bytes from before the rest of it
     const std::size_t steps = light_steps(s).value_or(1);  // whoever takes light from outside asks this first
     e.u64(steps);
@@ -422,6 +432,10 @@ Hash shader_call_hash(const ShaderCall& c, Bytes* preimage) {
   for (const ShaderCall::Sampler& s : c.samplers) e.present(s.smooth).u8(std::uint8_t(s.u)).u8(std::uint8_t(s.v));
   if (c.point == schema::ShaderPoint::DataTexel) e.u8(std::uint8_t(c.format)).u32(c.width).u32(c.height);
   if (c.point == schema::ShaderPoint::FrameFilter) e.u8(std::uint8_t(c.reach_unit)).f32(c.reach);
+  if (c.point == schema::ShaderPoint::PaintedSurface) {
+    e.count(c.lamps);
+    for (const std::uint32_t l : c.lamps) e.u32(l);
+  }
   return e.done();
 }
 

@@ -382,11 +382,14 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       };
   }
   const bool worn = description->scene3 && std::ranges::any_of(description->scene3->runs, [](const auto& p) { return p.run->shaded; });
+  const bool asks_shaders = worn || !description->effects.empty() || (description->scene3 && !scene::space_calls(*description->scene3).empty());
   if (worn) {
     if (preset.group(view3d::kMaterialLit).empty())
       return refuse("a surface wears a shader of the package (ShaderMaterial), which this engine draws on Vulkan alone so far");
     roots.lit = true;
   }
+  if (description->scene3 && !scene::space_calls(*description->scene3).empty() && preset.group(view3d::kSpace).empty())
+    return refuse("a shader of the package draws in space (ShaderVolume), which this engine draws on Vulkan alone so far");
   regions::Producers data;
   const auto failed = [&](const std::exception& e) {
     // The mesh's loader names the content. Add its package draw(s) to the
@@ -440,7 +443,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       for (const auto& w : rows::works_of(*k.seen->scene3))
         if (std::ranges::none_of(works, [&](const auto& x) { return x->hash == w->hash; })) works.push_back(w);
   try {
-    if ((worn || !description->effects.empty()) && shaders) also = package::pictures(*description, *shaders, resources);
+    if (asks_shaders && shaders) also = package::pictures(*description, *shaders, resources);
     for (const auto& r : also) before_tables += r.contents.size();
     if (!works.empty()) {
       tables = std::make_shared<rows::Residents>(works, description);
@@ -530,7 +533,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
         const auto& m = data.view->mesh(draw);
         return rays::FrameData::Mesh{m, m.place};
       });
-    if (worn || !description->effects.empty())
+    if (asks_shaders)
       data.shaders = std::make_shared<const package::FrameData>(*description, shaders, first, data.view ? data.view->first_also() : 0, *store_,
                                                                 std::array{std::uint32_t(settings.output_width), std::uint32_t(settings.output_height)});
     if (worn) data.materials = std::make_shared<const materials::FrameData>(data.view, data.shaders);

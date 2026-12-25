@@ -25,6 +25,7 @@
 #include "palladion/render/rows/rows.h"
 #include "palladion/render/shadows/shadows.h"
 #include "palladion/render/materials/materials.h"
+#include "palladion/render/materials/space.h"
 #include "palladion/render/sky/sky.h"
 #include "palladion/render/view3d/bodies.h"
 #include "palladion/render/view3d/copies.h"
@@ -121,6 +122,7 @@ std::shared_ptr<const graph::RegistrySnapshot> add_shaders(const graph::Registry
                                                            std::shared_ptr<const package::Package> shaders) {
   graph::Registry r(base);
   package::add_shaders(r, shaders);
+  materials::add_space(r, shaders);
   materials::add_materials(r, std::move(shaders));
   return r.freeze();
 }

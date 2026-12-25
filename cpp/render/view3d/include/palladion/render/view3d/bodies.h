@@ -11,6 +11,8 @@
 //                         of sight of a picture as large as the view, or a half or a quarter of it a side, how light and
 //                         cover grow at eight places along it (shaders/view3d/body.slang)
 //
+//   engine.space          one thing that a shader of the package draws, likewise (cpp/render/materials/src/space.cpp)
+//
 // A view's last port, "bodies", has a product of the form kBodiesForm for each of these: whoever makes another gives it the
 // same form, and the air (air.h, air.slang) one more BodyArea. To the air it is a layer like a glow or a haze: a solid's
 // samples, a pane, a card and the air's other layers each ask what of it lies before them.
@@ -27,9 +29,9 @@
 namespace palladion::render::view3d {
 
 inline constexpr char kBodies[] = "engine.bodies", kCloudShapes[] = "engine.clouds.shape", kCloudNoise[] = "engine.clouds.noise", kCloudSent[] = "engine.clouds.sent",
-                      kCloudLight[] = "engine.clouds.light";
+                      kCloudLight[] = "engine.clouds.light", kSpace[] = "engine.space";
 inline constexpr char kBodiesForm[] = "bodies.v1", kCloudShapesForm[] = "clouds.shape.v4", kCloudNoiseForm[] = "clouds.noise.v1", kCloudSentForm[] = "clouds.sent.v1",
-                      kCloudLightForm[] = "clouds.light.v1", kBodiesPort[] = "bodies";
+                      kCloudLightForm[] = "clouds.light.v2", kBodiesPort[] = "bodies";
 enum BodiesComponent : std::uint32_t { BodiesWhole, BodiesPlaces };
 
 /// How the grids of a frame's clouds lie in one picture: slice beside slice, `per_row` of them.

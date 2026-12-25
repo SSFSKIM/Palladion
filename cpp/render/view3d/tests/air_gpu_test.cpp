@@ -38,6 +38,7 @@ struct Cube {
   scene::Vec4 colour;  // display-linear; shown as it is
   bool lit = false;    // or, where no lamp is, black but for what it
   scene::Vec3 sends{};  // sends out itself
+  bool card = false;    // its near side alone, as a drawing in space: where that is all of it that shows
 };
 const scene::Vec3 kBackground{.13f, .27f, .41f};
 struct AirShot {
@@ -88,6 +89,15 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
                      s.ortho ? 0 : float(kFov), s.ortho ? float(kOrtho) : 0, .1f, float(kFar)});
   b.view(v);
   for (const Cube& c : s.cubes) {
+    if (c.card) {
+      const float e = float(c.size);
+      scene::Draw2 side;
+      side.geometry = scene::GeometryRef::generated(scene::make_path32(std::vector<std::uint8_t>{0, 1, 1, 1, 4}, std::vector<scene::Vec2>{{-e, -e}, {e, -e}, {e, e}, {-e, e}}));
+      side.transform = {1, 0, 0, 1, 0, 0}, side.color = c.colour, side.opacity = 1;
+      for (std::size_t k = 0; k < 3; ++k) side.color[k] = 1.055f * std::pow(c.colour[k], 1 / 2.4f) - .055f;  // a drawing's are encoded
+      b.card({scene::Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, float(c.at[0]), float(c.at[1]), float(c.at[2] + c.size), 1}}, kShown, {side}, 700, true);
+      continue;
+    }
     scene::Draw3 d;
     d.mesh = meshes.cube;
     const auto p = placed(c.at, {c.size, c.size, c.size}, c.turn);
@@ -384,6 +394,7 @@ TEST(AirGpu, EverySurfaceIsSeenThroughWhatLiesBeforeIt) {
       {"both kinds", {with_glass(), {glow(kScene, 1.2, .6), even(kShown), low(kScene), halo(kShown)}}},
       {"a cloud over nothing", {{}, {cloud(kShown, {.9f, .92f, .95f}, .8f, kHeap)}}},
       {"a cloud and glass", {with_glass(), {cloud(kShown, {.9f, .92f, .95f}, .8f, kHeap)}}},
+      {"drawings in a cloud, and no other thing that lets light through", {{{{0, 0, -2.5}, 1.5, 0, {.9f, .4f, .3f, 1}, false, {}, true}, {{.2, .1, .5}, .6, 0, {.3f, .7f, .9f, 1}, false, {}, true}}, {cloud(kShown, {.9f, .92f, .95f}, .8f, kHeap)}}},
       {"a cloud at half the size, and glass", {with_glass(), {cloud(kShown, {.9f, .92f, .95f}, .8f, kHeap, 2)}}},
       {"a cloud of scene light, a haze and a glow", {with_glass(), {cloud(kScene, {.8f, .7f, .6f}, 1.5f, kHeap), even(kScene), glow(kScene, 1.2, .6)}}},
       {"clouds in each other, parallel lines of sight", {with_glass(), {cloud(kShown, {.9f, .4f, .2f}, 1, kHeap), cloud(kShown, {.2f, .5f, .9f}, 2, kHeap, 1, placed({.6, .3, -.8}, {.8, .5, 1.2}, .7))}, true}},
@@ -436,7 +447,8 @@ TEST(AirGpu, EverySurfaceIsSeenThroughWhatLiesBeforeIt) {
     // Samples within 2% of each other's distance have one answer, and a sheet may be thinner than that where a cube cuts it.
     const bool sheet = std::strstr(name, "sheet");
     EXPECT_LE(rms, half || sheet ? .6 : .5);
-    EXPECT_LE(wrong, half ? 150u : narrow || sheet ? 40u : 4u);
+    const bool drawn_edge = std::strstr(name, "drawings");  // four lines of sight against how much of a pixel it covers
+    EXPECT_LE(wrong, half ? 150u : narrow || sheet || drawn_edge ? 40u : 4u);
     EXPECT_LE(most, 64);
   }
   EXPECT_TRUE(tk::noErrors(*dev));

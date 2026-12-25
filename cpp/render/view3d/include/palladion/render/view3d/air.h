@@ -46,6 +46,7 @@ inline constexpr std::uint64_t kBodyTileBytes = kBodySide * kBodySide * 32;
 struct BodyArea {
   schema::RadiometricDomain domain = schema::RadiometricDomain::SceneReferred;
   bool covers = true;
+  const scene::Density* shader = nullptr;  // what a shader draws; null: clouds
   std::uint32_t divide = 1;            // pixels a texel, along a side
   std::uint32_t width = 0, height = 0; // texels
   std::uint32_t across = 0, tiles = 0; // tiles of kBodySide texels: in a row, and in all
@@ -57,7 +58,7 @@ struct BodyArea {
   float octaves() const;               // of each of the 65535 steps from near to far
 };
 /// Of a frame, an element for each of a view's bodies; of the clouds, those that are light in the scene before those that are
-/// shown as they are.
+/// shown as they are, and then each thing that a shader draws.
 std::uint32_t body_count(const scene::Scene3&);
 std::vector<BodyArea> body_areas(const scene::FrameDescription&, const AirPicture&, std::uint32_t step);
 

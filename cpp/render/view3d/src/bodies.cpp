@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <string>
 
+#include "palladion/ir/light_colour.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/regions/counters.h"
 #include "palladion/render/view3d/view.h"
@@ -209,9 +210,11 @@ double put_lamps(const scene::Scene3& s, U step, const std::array<double, 3>& mi
 // `in`: its world to its own space, by rows. `lit`: null of one that no lamp lights.
 CloudRecord record_of(const Density& d, const CloudAtlas::Grid& g, const std::array<std::array<double, 4>, 3>& in, const CloudLights& all, const CloudLights::Grid* lit) {
   CloudRecord r{};
+  auto colour = d.color;
+  if (d.domain != schema::RadiometricDomain::DisplayReferred) ir::turn_to_light(colour);
   for (std::size_t k = 0; k < 3; ++k) {
     for (std::size_t j = 0; j < 4; ++j) r.own[k][j] = float((in[k][j] - (j == 3 ? g.low[k] : 0)) / g.cell);
-    r.colour[k] = float(d.color[k]), r.cells[k] = g.cells[k], r.seed[k] = g.cloud->seed[k];
+    r.colour[k] = float(colour[k]), r.cells[k] = g.cells[k], r.seed[k] = g.cloud->seed[k];
     if (g.cloud->billow > 0) r.seed[k] = float(r.seed[k] + g.low[k] / (4. * g.cloud->billow));  // the noise stands in the cloud's space, not in its grid
   }
   r.thick = d.amount, r.per_row = g.per_row, r.at[0] = g.x, r.at[1] = g.y;
@@ -573,7 +576,7 @@ std::vector<NodeRef> add_bodies(GraphBuilder& b, const scene::FrameDescription& 
   const scene::Scene3& s = *d.scene3;
   std::vector<NodeRef> out;
   const auto areas = body_areas(d, {16, 16, 0}, step);  // whose size no kind asks
-  if (areas.empty()) return out;
+  if (areas.empty() || areas[0].shader) return out;  // clouds come first
   const CloudAtlas atlas = cloud_atlas(s);
   const Input noise = Input::of(b.add(kCloudNoise, {}));
   const Input shapes = Input::of(b.add(kCloudShapes, {Value::of(scene::cloud_shapes_hash(s)), Value::u32(atlas.width), Value::u32(atlas.height)}, {{noise}}));
@@ -585,7 +588,7 @@ std::vector<NodeRef> add_bodies(GraphBuilder& b, const scene::FrameDescription& 
     lit = scene::clouds_light_hash(s, step);
     in = Input::of(b.add(kCloudLight, {Value::of(lit), Value::u32(step), Value::u32(all.width), Value::u32(all.height())}, {{shapes}, {noise}}));
   }
-  for (U k = 0; k < areas.size(); ++k)
+  for (U k = 0; k < areas.size() && !areas[k].shader; ++k)
     out.push_back(b.add(kBodies, {Value::of(d.view->hash), Value::of(scene::clouds_hash(s)), Value::u32(step), Value::u32(k), Value::u32(areas[k].divide), Value::of(lit)}, {{shapes}, {noise}, {sent}, {in}}));
   return out;
 }
@@ -737,6 +740,16 @@ void register_bodies(Registry& r) {
     return std::vector<std::vector<Bytes>>{{0, a.places() + a.walked * kBodyTileBytes}};
   };
   add(r, std::move(walk), std::move(w));
+
+  // What a shader draws: a package brings its code, and with it the implementation.
+  NodeKind space = k;
+  space.id = kSpace;
+  PortDecl textures;
+  textures.name = "textures", textures.list = true;
+  space.inputs = {textures};
+  space.params = {param("view", ParamType::Hash), param("of", ParamType::Hash), param("call", ParamType::Hash), param("step", ParamType::U32), param("set", ParamType::U32), param("divide", ParamType::U32, true)};
+  space.output = [data](const TypeArgs& a) { return data(Grid::frame(1, a.params[5].u)); };
+  if (!r.add_kind(std::move(space), &error)) throw std::logic_error("register_bodies: " + error);
 }
 
 }  // namespace palladion::render::view3d
