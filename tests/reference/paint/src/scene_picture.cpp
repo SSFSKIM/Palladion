@@ -1296,7 +1296,8 @@ struct Maker {
       case S::NodeKind::EdgePlace:
       case S::NodeKind::Shader:
       case S::NodeKind::ShaderValue:
-      case S::NodeKind::Table: return;
+      case S::NodeKind::Table:
+      case S::NodeKind::FrameFinish: return;
       case S::NodeKind::Surface:
       case S::NodeKind::Copies:  // of surfaces
         if (of == Of::Soft || ((of == Of::Flat || of == Of::Layer) && n.opacity > 0)) refuse(i, "a surface: 3D");
@@ -1398,7 +1399,7 @@ struct Maker {
   void make(int width, int height) {
     begin();
     size(width, height);
-    if (c.finish() < c.nodes()->size()) refuse(c.finish(), "a finish on the whole frame");
+    if (of == Of::Flat && c.finish() < c.nodes()->size()) refuse(c.finish(), "a finish on the whole frame");  // before 3D it is laid by whoever draws that
     if (c.effects())
       for (std::uint32_t k : *c.effects())
         if (property(k, S::PropertyId::Visible) != 0) refuse(k, "an effect on the whole frame, by a shader of the package's own");
