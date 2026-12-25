@@ -111,12 +111,27 @@ Opens worked(uint4 w) {
     return o;
 }
 
+// A key view's light once more, by 4 x 4 of its pixels: a frame looks up a few hundred thousand places in it, and what they
+// cost is the memory that they touch. A cell is told where all of its pixels, and those next to it on its lower sides, are
+// of one thing near enough flat, and have what lies between the light at the cell's corners.
+struct KeyCell {
+    uint flat;   // the thing's normal in 28 bits, and kEven; 0: the cell isn't told
+    float at;    // its plane, as `along` has it
+};
+struct KeyCorner {
+    uint2 light, a, b;  // kAroundForm's halves and Opens'
+};
+static const uint kCell = 4u, kEven = 1u << 28;
+uint2 cellsOf(uint2 size) { return (size + kCell - 1u) / kCell; }  // and as many corners
+
 // What a frame takes from.
 struct From {
     uint2 keyK[2];     // a key view's product: its surfaces' k and light; and their places in `rest` by pixel, then those,
     uint2 keyLight[2]; // k, light and Opens together
     uint2 keyA[2], keyB[2];
     uint* keyRest[2];
+    KeyCell* keyCells[2];
+    KeyCorner* keyCorners[2];
     uint2 nowK;        // the surfaces that `now` is of, each `nowBy`th pixel's: k, `more` and `rest`; and what it holds of them
     uint2 nowMore;
     uint2 nowLight, nowA, nowB;
@@ -151,6 +166,7 @@ struct Push {
 #elif defined(KEEP)
     uint2 keptK;
     uint* keptRest;
+    KeyCell* cells;  // the corners come after them
 #else
     CastScene scene;   // all that casts
     CastScene moving;  // of that, what moves, and what stands still
@@ -427,6 +443,7 @@ struct FromKey {
     float4 light;
     Opens opens;
     float found;
+    bool even;  // it is a cell's
 };
 // The four pixels of a view about a point, and the plane that a surface must be on to be the point's.
 struct Corners {
@@ -473,12 +490,30 @@ float isIt(Corner q, Corners o, uint2 key, float3 flat, float tolerance) {
     const float w = saturate(1.0 - abs(q.into * asfloat(key.x) + q.from - o.plane) * tolerance);
     return w > 0.0 && dot(fromOctahedral(key.y, 14), flat) > .9 ? w : 0.0;
 }
+// The same out of a cell. False: it isn't told, or is another thing's.
+bool fromCell(uint j, Corners all, float3 flat, float tolerance, inout FromKey o) {
+    From* of = (From*)g.from;
+    const float2 px = max(float2(all.first) + all.part, 0.0) / float(kCell);
+    const uint2 low = uint2(px), n = cellsOf(uint2(all.wide));
+    const KeyCell cell = of->keyCells[j][low.y * n.x + low.x];
+    if ((cell.flat & kEven) == 0u || abs(all.plane - cell.at) * tolerance > 1.0 || dot(fromOctahedral(cell.flat, 14), flat) < .98) return false;
+    const float2 part = px - float2(low);
+    [ForceUnroll] for (uint c = 0; c < 4; ++c) {
+        const uint2 on = uint2(c & 1u, c >> 1);
+        const KeyCorner v = of->keyCorners[j][(low.y + on.y) * n.x + low.x + on.x];
+        const float share = (on.x != 0u ? part.x : 1.0 - part.x) * (on.y != 0u ? part.y : 1.0 - part.y);
+        o.light += aroundOf(v.light) * share;
+        o.opens.a += aroundOf(v.a) * share, o.opens.b += aroundOf(v.b) * share;
+    }
+    o.found = 1.0, o.even = true;
+    return true;
+}
 FromKey fromKey(uint j, Spot s, float tolerance) {
     From* of = (From*)g.from;
     const KeyPlace v = g.frame->key[j];
     FromKey o = {};
     const Corners all = cornersOf(v, s.at, s.flat);
-    if (!all.some) return o;
+    if (!all.some || fromCell(j, all, s.flat, tolerance, o)) return o;
     DescriptorHandle<Texture2D<uint2>> ks = DescriptorHandle<Texture2D<uint2>>(of->keyK[j]);
     DescriptorHandle<Texture2D<float4>> lights = DescriptorHandle<Texture2D<float4>>(of->keyLight[j]);
     // Its four are pixels of one flat thing nearly everywhere: then what they hold is one filtered read.
@@ -586,10 +621,11 @@ void carried(uint draw, uint triangle, inout float3 at, inout float3 flat) {
 struct Taken {
     float4 light;  // kWaits: nothing has it
     Opens opens;
+    bool even;     // the light about it changes evenly, for as far as a knot's reaches
 };
 Taken takenAt(uint2 id, Surface s) {
     SkyFrame* f = g.frame;
-    Taken o = { kNoLight, (Opens)0 };
+    Taken o = { kNoLight, (Opens)0, false };
     if (!s.lit) return o;
     const Spot spot = spotOf(id, s);
     float4 taken = 0.0;  // from a still surface; or a moving one's whole light
@@ -611,6 +647,7 @@ Taken takenAt(uint2 id, Surface s) {
     if (done) {
         o.light = taken, o.opens = less;
     } else if ((f->flags & kOpen) != 0u) {
+        o.even = !any(taken > 0.0);
         o.light = max(float4(openSky(s.normal.z), 1.0) - taken, 0.0), o.opens = plus(allOpen(1.0), less, -1.0);
     } else {
         FromKey a = {}, b = {};
@@ -626,6 +663,7 @@ Taken takenAt(uint2 id, Surface s) {
         const float ca = first ? saturate((a.found - .2) * 4.0 + .001) * (1.0 - f->weight) : 0.0, cb = second ? saturate((b.found - .2) * 4.0 + .001) * f->weight : 0.0;
         const float t = !second ? 0.0 : !first ? 1.0 : cb / (ca + cb);
         const float u = (1.0 - t) / max(a.found, 1e-6), v = t / max(b.found, 1e-6);
+        o.even = (!first || a.even) && (!second || b.even) && !any(taken > 0.0);
         o.light = max(a.light * u + b.light * v - taken, 0.0), o.opens = plus(plus(times(a.opens, u), b.opens, v), less, -1.0);
     }
     return o;
@@ -636,7 +674,7 @@ Taken takenAt(uint2 id, Surface s) {
 // look for themselves.
 //   work: a knot's surface, k's first word and its second with what it is in the four upper bits, or 0: nothing; then the
 //   list, pixel and surface, 8 bytes each
-static const uint kKnot = 1u, kKnotOwn = 2u;  // the second: its light is of its own (ofItsOwn)
+static const uint kKnot = 1u, kKnotOwn = 2u, kKnotEven = 4u;  // the second: its light is of its own (ofItsOwn); Taken::even
 uint2* knotAt(uint2 k) { return (uint2*)g.work + k.y * knotsOf().count().x + k.x; }
 uint2* missing() {
     const uint2 n = knotsOf().count();
@@ -657,7 +695,7 @@ void csKnots(uint3 id : SV_DispatchThreadID) {
     const Taken t = takenAt(p, s);
     if (t.light.x < 0.0) return;
     *to = uint4(packAround(t.light), packOpens(t.opens));
-    *knotAt(id.xy) = uint2(x.first.x, x.first.y & 0xfffffffu | knotOf(s) << 28);
+    *knotAt(id.xy) = uint2(x.first.x, x.first.y & 0xfffffffu | (knotOf(s) | (t.even ? kKnotEven : 0u)) << 28);
 }
 // Whether the four knots about a pixel are its own surface's. `is`: what they are to be, or 0: all are alike.
 bool betweenOwn(uint2 id, uint2 first, uint is) {
@@ -669,7 +707,7 @@ bool betweenOwn(uint2 id, uint2 first, uint is) {
         if (any(on > part)) continue;  // it counts for nothing there
         if (any(at >= n)) return false;
         const uint2 k = *knotAt(at);
-        if (k.y == 0u || (is != 0u && k.y >> 28 != is)) return false;
+        if (k.y == 0u || (is != 0u && (k.y >> 28 & 3u) != is)) return false;
         if (abs(along(m, float2(at * kApart) + .5, asfloat(k.x)) - m.at) * m.tolerance > 1.0 || dot(fromOctahedral(k.y, 14), m.flat) < .98) return false;
     }
     return true;
@@ -683,13 +721,16 @@ void csApart(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lan
     if (at < 4u) {
         const uint2 low = group.xy * 2u + uint2(at & 1u, at >> 1), n = knotsOf().count();
         float4 least = 1e6, most = -1e6;
+        bool even = true;
         [ForceUnroll] for (uint c = 0; c < 4; ++c) {
             const uint2 k = min(low + uint2(c & 1u, c >> 1), n - 1u);
-            if (knotAt(k)->y == 0u) continue;
+            const uint is = knotAt(k)->y;
+            if (is == 0u) continue;
+            even = even && (is >> 28 & kKnotEven) != 0u;
             const float4 v = aroundOf(knotsOf().knot(k).xy);
             least = min(least, v), most = max(most, v);
         }
-        if (any(most - least > g.frame->fine)) InterlockedOr(groupFine, 1u << at);
+        if (!even && any(most - least > g.frame->fine)) InterlockedOr(groupFine, 1u << at);
     }
     GroupMemoryBarrierWithGroupSync();
     if (all(id.xy == 0u)) {
@@ -1332,6 +1373,64 @@ void settle(bool all, uint2 id) {
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csKeep(uint3 id : SV_DispatchThreadID) { settle(true, id.xy); }
+
+// What a cell may leave out of the light: so much of the most at its corners, and so much of all there could be. A frame's
+// picture is then off by less than one of its 256 steps, in a dark room too.
+static const float kOfIt = .012, kOfAll = .001;
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csCells(uint3 id : SV_DispatchThreadID) {
+    const uint2 n = cellsOf(size());
+    if (any(id.xy >= n)) return;
+    const uint at = id.y * n.x + id.x;
+    KeyCorner* corners = (KeyCorner*)(g.cells + n.x * n.y);
+    const int2 low = int2(id.xy * kCell);
+    DescriptorHandle<Texture2D<uint2>> ks = DescriptorHandle<Texture2D<uint2>>(g.keptK);
+    float4 light[4];
+    Opens opens[4];
+    float3 flat = 0.0;
+    [ForceUnroll] for (uint c = 0; c < 4; ++c) {
+        const int2 p = min(low + int2(c & 1u, c >> 1) * int(kCell), int2(size()) - 1);
+        light[c] = lightAt(p), opens[c] = opensAt(g.openA, g.openB, p);
+        flat += fromOctahedral(ks.Load(int3(p, 0)).y, 14);
+    }
+    KeyCorner own = { packAround(light[0]), packAround(opens[0].a), packAround(opens[0].b) };
+    corners[at] = own;
+    KeyCell cell = { 0u, 0.0 };
+    g.cells[at] = cell;
+    if (any(low + int(kCell) >= int2(size())) || dot(flat, flat) < 1.0) return;
+    const SurfaceCamera c = g.frame->camera;
+    // The plane as it is read again.
+    const uint key = octahedral(normalize(flat), 14);
+    flat = fromOctahedral(key, 14);
+    const int2 middle = low + int(kCell) / 2;
+    const uint2 first = ks.Load(int3(middle, 0));
+    if (first.y >> 28 == 0u || asfloat(first.x) >= 1e30) return;
+    float2 side;
+    Plane m = planeOf(uint2(middle), uint2(first.x, key), side);
+    const float4 most = kOfIt * max(max(light[0], light[1]), max(light[2], light[3])) + kOfAll;
+    const float open = (kOfIt * max(max(opens[0].a.x, opens[1].a.x), max(opens[2].a.x, opens[3].a.x)) + kOfAll * kAllOpen) * 2.0;
+    float nearest = 1e30, furthest = -1e30;
+    for (int y = 0; y <= int(kCell); ++y)
+        for (int x = 0; x <= int(kCell); ++x) {
+            const int2 p = low + int2(x, y);
+            const uint2 k = ks.Load(int3(p, 0));
+            if (k.y >> 28 == 0u || asfloat(k.x) >= 1e30 || dot(fromOctahedral(k.y, 14), flat) < .98) return;
+            const float there = along(m, float2(p) + .5, asfloat(k.x));
+            nearest = min(nearest, there), furthest = max(furthest, there);
+            const float2 part = float2(x, y) / float(kCell);
+            const float4 share = float4((1.0 - part.x) * (1.0 - part.y), part.x * (1.0 - part.y), (1.0 - part.x) * part.y, part.x * part.y);
+            const float4 off = abs(light[0] * share.x + light[1] * share.y + light[2] * share.z + light[3] * share.w - lightAt(p));
+            if (any(off > most)) return;
+            const Opens o = opensAt(g.openA, g.openB, p);
+            const float4 a = abs(opens[0].a * share.x + opens[1].a * share.y + opens[2].a * share.z + opens[3].a * share.w - o.a);
+            const float4 b = abs(opens[0].b * share.x + opens[1].b * share.y + opens[2].b * share.z + opens[3].b * share.w - o.b);
+            if (any(a > open) || any(b > open)) return;
+        }
+    if ((furthest - nearest) * m.tolerance > 1.0) return;
+    cell.flat = key | kEven, cell.at = .5 * (nearest + furthest);
+    g.cells[at] = cell;
+}
 #else
 [shader("compute")]
 [numthreads(8, 8, 1)]

@@ -117,7 +117,7 @@ TEST(Package, Times) {
       for (const auto& [name, ns] : times) {
         const std::string node = name.substr(0, name.find('#')), pass = name.substr(std::min(name.find('.', name.find('#')), name.size()));
         of[node] += double(ns) / 1e6, sum += double(ns) / 1e6;
-        own[name.substr(0, name.size() - pass.size())] += double(ns) / 1e6;
+        own[std::getenv("EACH") ? name : name.substr(0, name.size() - pass.size())] += double(ns) / 1e6;
         one[node + pass] += double(ns) / 1e6;
       }
       const bool lit = std::ranges::any_of(times, [](const auto& t) { return t.first.starts_with(kKeyLight); });
