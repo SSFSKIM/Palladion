@@ -836,7 +836,47 @@ void letPast(Layers l, float reach, inout Met o) {
     o.fill = fill + seen * o.fill, o.through = lets(took);
 }
 #endif
-Met meet(CastScene scene, float3 from, float3 way) {
+// All of it in one traversal.
+Met meetAtOnce(CastScene scene, float3 from, float3 way) {
+    const RayDesc r = rayOf(from, way, 1e6);
+    Met o;
+    o.through = 1.0, o.far = 1e9, o.near = 1e9;
+    const float reach = g.frame->reach;
+#ifdef GLASS
+    // Layers count only before what blocks, which is known last: a few wait for it, and past those the way is asked again.
+    Layers l = noLayers();
+    RayQuery<RAY_FLAG_NONE> q;
+    q.TraceRayInline(scene, RAY_FLAG_NONE, g.frame->mask, r);
+    while (q.Proceed())
+        if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
+            const float t = q.CandidateTriangleRayT();
+            const uint take = takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectToWorld3x4(), t);
+            if (take == 0u) continue;
+            if (take >= kTakesAll) {  // it blocks, as a wall does
+                q.CommitNonOpaqueTriangleHit();
+                continue;
+            }
+            add(l, t, take, reach);
+            o.near = min(o.near, t);
+        }
+#else
+    RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
+    q.TraceRayInline(scene, RAY_FLAG_NONE, g.frame->mask, r);
+    q.Proceed();
+#endif
+    o.blocked = q.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+    if (o.blocked) o.far = q.CommittedRayT(), o.near = min(o.near, o.far);
+    o.fill = leaves(o.far, reach);
+#ifdef GLASS
+    if (l.count > 4u) l = layersTo(scene, from, way, o.far, reach);
+    letPast(l, reach, o);
+    o.layers = l;
+#endif
+    return o;
+}
+// What is opaque first, by an intersector, which is a Mac's faster way (rays/nearest.slang); then the translucent before it,
+// one by one, where the way comes by any. An RTX card takes 3 to 11 % longer over a sky by this than by one traversal.
+Met meetInTwo(CastScene scene, float3 from, float3 way) {
     const RayDesc r = rayOf(from, way, 1e6);
     Met o;
     o.through = 1.0, o.far = 1e9, o.near = 1e9;
@@ -845,7 +885,6 @@ Met meet(CastScene scene, float3 from, float3 way) {
     o.blocked = met >= 0.0;
     if (o.blocked) o.far = met;
 #ifdef GLASS
-    // What is opaque first, by the device alone; then the translucent before it, one by one, where the way comes by any.
     Layers l = noLayers();
     bool shut = false;
     if (nearGlass(from, way, o.far)) {
@@ -876,15 +915,27 @@ Met meet(CastScene scene, float3 from, float3 way) {
 #endif
     return o;
 }
+Met meet(CastScene scene, float3 from, float3 way) {
+    __target_switch {
+    case metal: return meetInTwo(scene, from, way);
+    default: return meetAtOnce(scene, from, way);
+    }
+}
 #ifdef GLASS
 // What stands in a way is what stands still there and what moves there: the layers of the one between those of the other.
-Met joined(CastScene scene, Met still, Met moving, float3 from, float3 way) {
+Met joinedOf(CastScene scene, Met still, Met moving, float3 from, float3 way) {
     if (still.layers.count + moving.layers.count > 4u) return meet(scene, from, way);
     Met o = still.far <= moving.far ? still : moving;
     o.near = min(still.near, moving.near), o.fill = leaves(o.far, g.frame->reach);
     for (uint k = 0; k < moving.layers.count; ++k) add(still.layers, moving.layers.at[k], moving.layers.take[k], g.frame->reach);
     letPast(still.layers, g.frame->reach, o);
     return o;
+}
+Met joined(CastScene scene, Met still, Met moving, float3 from, float3 way) {
+    __target_switch {
+    case metal: return joinedOf(scene, still, moving, from, way);
+    default: return meet(scene, from, way);
+    }
 }
 #endif
 
