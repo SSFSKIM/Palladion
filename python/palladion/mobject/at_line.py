@@ -472,7 +472,9 @@ def _as_it_is(h, given):
     from palladion.core.nodes import ReadTarget
     from palladion.expr.containers import expressions, mapped
 
-    mine = {id(m.node) for m in h.get_family() if m.node is not None}
+    from palladion.paint.node import lights
+
+    mine = {id(n) for m in h.get_family() if m.node is not None for n in (m.node, *lights(m.node))}
     exprs = expressions(given, [])
     if not any(e.op == X.Op.Read and id(getattr(e.owner, "node", None)) in mine for x in exprs for e in X.leaves(x)):
         return None
@@ -524,6 +526,7 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
     from palladion import expr as X
     from palladion.animation.follows import Follows, From
     from palladion.core.nodes import ReadTarget
+    from palladion.paint.node import LightPart, alike, lights
     from palladion.tex.changing import ChangeDecimalToValue
     from palladion.tex.numbers import DecimalNumber
     from palladion.timeline.mapped import _apart, _numbers, _Some
@@ -539,10 +542,12 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
     if {name, *kwargs} & {"emission", "emission_strength"}:
         from palladion.three_d.emission import apart, surfaces
 
-        for s in surfaces(h):  # the copies below have these values too
-            held = apart(s.node, type(s).__name__)
-            if state is not None:
-                state.inner(s, held[0])
+        for s in surfaces(h):
+            apart(s.node, type(s).__name__)
+    if state is not None:
+        for m in h.get_family():
+            if m.node is not None and lights(m.node):  # the copies below have these values too
+                alike(state.touch(m).node, m.node)
     if name in _CASTS:  # what it casts lies beside it, and a chain makes that
         chain = getattr(h.animate(run_time=0), name)(*args, **kwargs)
         ends = [x for v in chain._views.views.values() for x in v.__dict__.get("_cast_ends", {}).values()]
@@ -615,7 +620,7 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
     name = f"{'always.' if always else ''}{name}"
     item = Follows(h, sets, now, list(zip(families[0], families[2])), name)
     item._unknown, item._unplaced = unknown, kept
-    item = _found(item, h, name, (), {}, of=("look" if prop in _PAINT else "place" for _, _, prop, *_ in sets))
+    item = _found(item, h, name, (), {}, of=("look" if prop in _PAINT or isinstance(n, LightPart) else "place" for _, n, prop, *_ in sets))
     return item if joins is None else Regrouped(item if sets else None, h, joins, _named(now, names, of, joins))
 
 

@@ -110,6 +110,10 @@ def test_a_strength_of_a_thing_that_does_not_shine_is_refused_and_not_dropped():
         with refused("emission="):
             make()
     assert P.Sphere(emission_strength=1).emission is None
+    dark = P.Sphere(emission=P.BLACK, emission_strength=4)  # its colour is said: none
+    ball = P.Sphere(emission=P.RED, emission_strength=.5).set(emission=None)
+    dark.set(emission=ball.emission, emission_strength=ball.emission_strength)  # one's light given to another
+    assert light(dark) == (0, 0, 0) and dark.set(emission=P.RED).emission_strength == .5
     for wrong in (-1, float("nan"), float("inf")):
         with refused("from 0"):
             P.Sphere(emission=P.RED, emission_strength=wrong)
@@ -303,6 +307,94 @@ def test_a_line_after_a_play_ends_what_it_went_by(film, word, prop, early):
     assert got[FPS] == pytest.approx(.4) and max(got[FPS:2 * FPS]) > .55 and got[2 * FPS:] == pytest.approx([.25] * (len(got) - 2 * FPS))
 
 
+def goes_by_anothers(s, make, say, live, t):
+    b, c = make("b", .3), make("c", .5)
+    c.set(**say(live(b) / 2))
+    s.add(b, c)
+    s.play(b.animate.set(**say(.8)))
+    word, = say(0)
+    c.set(**say(getattr(c, word) * 1.2))
+    s.play(b.animate.set(**say(.4)))
+    s.play(c.animate.set(**say(live(b) / 2)))
+    s.play(b.animate.set(**say(.6)))
+    return b, c
+
+
+def copied_together(s, make, say, live, t):
+    b, c = make("b", .3), make("c", .5)
+    c.set(**say(live(b) / 2))
+    g = P.Group(b, c)
+    s.add(g)
+    s.play(b.animate.set(**say(.8)))
+    h = g.copy()
+    h[0].node.key, h[1].node.key = "b2", "c2"
+    s.add(h)
+    s.play(h[0].animate.set(**say(.2)))
+    return b, c, *h
+
+
+def another_words_line(s, make, say, live, t):
+    b = make("b", .3)
+    s.add(b)
+    s.play(b.animate.shift(P.UP))
+    b.animate.set(**say(.9))  # a chain that nobody plays
+    b.set(metalness=t.value)
+    live(b)
+    b.always.move_to(P.RIGHT * t.value)
+    s.play(t.animate.set_value(.6), b.animate.set(**say(.7)))
+    return b,
+
+
+def from_its_own(s, make, say, live, t):
+    b = make("b", .3)
+    s.add(b)
+    s.play(b.animate.shift(P.UP))
+    b.set(**say(live(b) + .2))
+    s.wait(.5)
+    return b,
+
+
+@pytest.mark.parametrize("script", [goes_by_anothers, copied_together, another_words_line, from_its_own])
+def test_what_goes_by_a_light_goes_as_by_a_roughness(film, script):
+    said = []
+    for word, prop in (("emission_strength", "emission"), ("roughness", "roughness")):
+        film.scene = P.Scene(fps=FPS)
+        t = P.ValueTracker(.2)
+        things = script(film.scene, lambda key, v, word=word: P.Sphere(emission=P.WHITE, key=key, **{word: v}),
+                        lambda v, word=word: {word: v}, lambda m, word=word: getattr(m.live, word), t)
+        reads = []
+        for m in things:
+            try:
+                v = getattr(m, word)
+            except DiagnosticError as e:
+                v = str(e).replace(word, "").partition(" is read after ")[2][:40]
+            reads.append("goes by a value" if isinstance(v, X.Expr) else v)
+        film.scene.wait(.2)
+        ev = golden.Evaluated(film.exe, film.scene, film.tmp)
+        said.append((reads, [[ev.prop(m.node.key, prop, f)[0] for f in range(len(ev.frames))] for m in things]))
+    assert [a == (b if isinstance(b, str) else pytest.approx(b)) for a, b in zip(said[0][0], said[1][0], strict=True)] == [True] * len(things)
+    np.testing.assert_allclose(said[0][1], said[1][1], atol=1e-6)
+
+
+def test_what_is_placed_by_a_light_is_not_placed_by_what_it_was():
+    s, ball, dot = P.Scene(), P.Sphere(emission=P.WHITE, emission_strength=.3), P.Dot3D()
+    dot.move_to(P.RIGHT * ball.live.emission_strength)
+    s.add(ball, dot)
+    s.play(ball.animate.set(emission_strength=3))
+    with pytest.raises((DiagnosticError, TypeError)):
+        float(dot.get_center()[0])
+
+
+def test_a_change_inside_a_play_that_goes_stale_is_refused_as_any_paint_is():
+    for first, then in ((dict(emission=P.PURE_RED), dict(emission=P.WHITE)), (dict(metalness=.5), dict(metalness=0))):
+        s, ball, t = P.Scene(), P.Sphere(emission=P.WHITE), P.ValueTracker(2)
+        s.add(ball)
+        word = "emission_strength" if "emission" in first else "roughness"
+        with pytest.raises(DiagnosticError, match="line of its own"):
+            s.play(P.Succession(ball.animate.set(**first), P.Do(ball.set, **then, **{word: t.value}), P.Wait(.5)))
+            s.to_wire()
+
+
 def test_a_read_that_nothing_here_can_answer_names_the_live_one():
     ball, scene = P.Sphere(emission=P.RED), P.Scene()
     scene.add(ball)
@@ -424,6 +516,7 @@ def test_a_model_brings_its_own_light_and_reads_it_back(robot, tmp_path):  # noq
     assert light(lamp) == pytest.approx((2, 1, 0)) and light(r["head"]) == (0, 0, 0)
     assert light(robot(lamps, emission_strength=0)["red"]) == (0, 0, 0)
     whole = robot(emission=P.BLUE, emission_strength=3)
+    assert robot(lamps, emission=None, unlit=True)["red"].unlit and light(robot(lamps, emission=None)["red"]) == (0, 0, 0)
     assert light(whole["head"]) == light(whole["red"]) == pytest.approx(linear(P.BLUE, 3)) and whole.emission == P.BLUE
     scene = P.Scene()
     scene.add(r)
@@ -635,7 +728,6 @@ def test_a_glow_adds_to_it_and_leaves_what_was_said(film):
     plain = P.Sphere(color=P.BLACK, emission=P.RED, emission_strength=2, key="plain")
     film.scene.add(ball, plain)
     film.scene.play(ball.animate(rate_func=P.linear).set(emission_strength=4), plain.animate(rate_func=P.linear).set(emission_strength=4))
-    film.scene.to_wire()
     assert (ball.emission, ball.emission_strength) == (P.RED, 4)
     twin = ball.copy().set(emission=P.BLUE)
     twin.node.key = "twin"
@@ -645,7 +737,6 @@ def test_a_glow_adds_to_it_and_leaves_what_was_said(film):
     np.testing.assert_allclose(got[:FPS, 0] - got[:FPS, 1], 1, atol=1e-6)  # the white that the glow brings
     assert got[-1, 2] == pytest.approx(np.array(linear(P.BLUE, 4)) + 1, abs=1e-6)
     still = P.Sphere(color=P.BLACK, emission=P.RED, glow=True)
-    P.Scene().add(still)
     s = P.Scene()
     s.add(still)
     s.to_wire()

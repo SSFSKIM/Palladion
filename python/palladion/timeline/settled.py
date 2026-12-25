@@ -184,6 +184,8 @@ class Cut:
             self.writes = list(self._writes())
 
     def _capture(self, e):
+        from palladion.paint.node import LightPart, light_with
+
         from .script_state import _contributors, _moves_whole, _placed, _placed_why
 
         if e.op != X.Op.Read:
@@ -198,6 +200,11 @@ class Cut:
         if not t.captured:
             return None  # resolve live controls together, including those in captured boxes
         h = self.handles.get(id(t.node))
+        if h is None and isinstance(t.node, LightPart) and (h := self.inner.get(id(t.node))) is not None:
+            word, own = light_with(h.node, t.node)
+            if (mark := self.state.unknown.get(id(h))) and own & mark.fields.get(word, set()):
+                raise _UNKNOWN
+            return _components(self.state.inner(h, t.node).base("value"))[t.component]
         if h is None:
             raise _UNKNOWN
         start = self.state.state(h)
@@ -328,7 +335,7 @@ class Cut:
         self.casts = []
         family = reachable([*item._handles(), *([t] if (t := vars(item).get("tracker")) is not None else ())])
         self.handles = {id(h.node): h for h in _contributors(family) if h.node is not None}
-        inner = {id(n): h for h in self.handles.values() for n in nodes_of(h.node)}
+        inner = self.inner = {id(n): h for h in self.handles.values() for n in nodes_of(h.node)}
         if chain is not None:
             for v in chain._views.views.values():
                 h = v._real
