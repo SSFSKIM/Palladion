@@ -429,10 +429,11 @@ def balls(P):
     return out
 
 
-def carried(P):
+def carried(P, broad=6):
     """The face's shapes carried to this body: a point's way there bends as the surface round it does. A lid that shuts stays outside of the ball,
-    and halfway too: `eyeBlinkLeft.mid` is what the straight way lacks."""
-    M, out = bends(P), {}
+    and halfway too: `eyeBlinkLeft.mid` is what the straight way lacks. `broad`: over how many rings that bend is taken: the lips of a face laid on
+    another are squeezed one by one, yet go as the jaw does."""
+    M, out = bends(P, broad), {}
     lips = parts_of_face(P)["mouth"]
     size = np.cbrt(np.abs(np.linalg.det(M[lips]))).mean()  # what lies in the mouth goes stiff, as much as the lips do
     for n in ("helper-upper-teeth", "helper-lower-teeth", "helper-tongue"):

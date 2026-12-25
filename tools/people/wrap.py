@@ -22,6 +22,8 @@ from people import Mesh, Person, hexed
 OVAL = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109]
 LIDS = {"R": [33, 246, 161, 160, 159, 158, 157, 173, 133, 155, 154, 153, 145, 144, 163, 7], "L": [263, 466, 388, 387, 386, 385, 384, 398, 362, 382, 381, 380, 374, 373, 390, 249]}
 IRIS = {"R": range(468, 473), "L": range(473, 478)}
+LIPS_MEET = [(95, 191), (88, 80), (178, 81), (87, 82), (14, 13), (317, 312), (402, 311), (318, 310), (324, 415)]
+LIPS = [61, 146, 91, 181, 84, 17, 314, 405, 321, 375, 291, 409, 270, 269, 267, 0, 37, 39, 40, 185, 78, 95, 88, 178, 87, 14, 317, 402, 318, 324, 308, 415, 310, 311, 312, 13, 82, 81, 80, 191]
 CHEEKS = [50, 280, 101, 330, 205, 425, 5, 195, 151, 9, 108, 337, 36, 266, 117, 346]
 THEIRS = lambda P: np.stack([P[..., 0], P[..., 2], -P[..., 1]], -1) * 10  # noqa: E731  back to the body's file
 
@@ -46,7 +48,7 @@ def shown_triangles():
 
 LID_ARCS = {"R": ([33, 246, 161, 160, 159, 158, 157, 173, 133], [33, 7, 163, 144, 145, 153, 154, 155, 133]),
             "L": ([263, 466, 388, 387, 386, 385, 384, 398, 362], [263, 249, 390, 373, 374, 380, 381, 382, 362])}
-ARC = np.linspace(0, 1, 13)
+ARC = np.linspace(0, 1, 25)
 
 
 def along(X, at=ARC):
@@ -117,14 +119,20 @@ def our_landmarks():
 
 def nearest(P, T, Q, k=12):
     """The nearest places of a surface to points: the corners of the triangle there and their shares."""
+    t, s = nearest_of(P, T, Q, k)
+    return T[t], s
+
+
+def nearest_of(P, T, Q, k=8):
+    """The same as which triangle, and the shares of its corners."""
     mid = P[T].mean(1)
-    _, near = cKDTree(mid).query(Q, k)
+    _, near = cKDTree(mid).query(Q, k, workers=8)
     a, b, c = (P[T[near, i]] for i in range(3))
     s = _closest(Q[:, None], a, b, c)
     d = np.linalg.norm((np.stack([a, b, c], 2) * s[..., None]).sum(2) - Q[:, None], axis=2)
     j = d.argmin(1)
     r = np.arange(len(Q))
-    return T[near[r, j]], s[r, j]
+    return near[r, j], s[r, j]
 
 
 def _closest(p, a, b, c):
@@ -202,6 +210,84 @@ class Face:
         self.wide = float(np.ptp(best[OVAL, 0]))
         self.picture = S.View([m], np.median(best[OVAL], 0), w * 1.7).picture
         log(f"the face is {self.wide * 100:.1f} cm wide, its landmarks agree to {np.median(spread) * 100:.1f} % of it from three sides")
+        self.see_eyes(log)
+
+    def see_eyes(self, log=print):
+        """The generated eyes: what is open between the lids, by its colours round the place where the detector sees an eye (it knows people's eyes; a
+        drawn one is taller), and the ball that what shows there lies on. Sets `.eyes`: `(middle, radius)`, and `.lids`: the two arcs of the rim."""
+        import cv2
+
+        self.eyes, self.lids = {}, {}
+        apart = np.linalg.norm(self.at[LIDS["L"]].mean(0) - self.at[LIDS["R"]].mean(0))
+        for s in ("L", "R", "L", "R"):  # twice: the second time both balls are of one size
+            rim = self.at[LIDS[s]]
+            mid, half = (rim.max(0) + rim.min(0)) / 2, np.ptp(rim[:, 0]) / 2
+            both = np.mean([r for _, r in self.eyes.values()]) if len(self.eyes) == 2 else None
+            v = S.View([self.mesh], mid, 4.4 * half, size=512, light=0)
+            n = v.size
+            y, x = np.mgrid[:n, :n]
+            poly = v.pixels(rim)[:, :2]
+            c0, u = poly.mean(0), half * v.k
+            of = np.zeros((n, n), np.uint8)
+            cv2.fillPoly(of, [cv2.convexHull(poly.astype(np.int32))], 1)
+            # The white of an eye has no colour, skin has: what is white and hangs together with what the detector saw is eye too, and what lies between.
+            lab = _lab(cv2.GaussianBlur(v.picture, (0, 0), 1.0).reshape(-1, 3) / 255.0).reshape(n, n, 3)
+            far = np.hypot(x - c0[0], y - c0[1]) / u
+            skin = np.median(lab[(far > 1.5) & (far < 1.8) & (y > c0[1])], 0)
+            white = (np.hypot(lab[..., 1], lab[..., 2]) < .38 * np.hypot(*skin[1:])) & (lab[..., 0] > .8 * skin[0]) & (far < 1.7)
+            white = cv2.morphologyEx(white.astype(np.uint8), cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * int(.035 * u) + 1,) * 2))
+            _, parts = cv2.connectedComponents(np.maximum(white, cv2.erode(of, np.ones((3, 3), np.uint8), iterations=int(.05 * u))))
+            got = (parts == parts[int(c0[1]), int(c0[0])]) & (parts > 0) | (of > 0)
+            for i in range(1, parts.max() + 1):  # white on the other side of an iris that reaches the lid
+                near = cv2.dilate(got.astype(np.uint8), np.ones((3, 3), np.uint8), iterations=int(.12 * u)) > 0
+                got |= (parts == i) & (near & (parts == i)).any()
+            share = got.sum() / max(of.sum(), 1)
+            if share > 3.2:  # the whole cheek
+                got = of > 0
+            hull = cv2.convexHull(np.argwhere(got)[:, ::-1].astype(np.int32))[:, 0].astype(float)
+            d = np.r_[0, np.cumsum(np.linalg.norm(np.diff(np.r_[hull, hull[:1]], axis=0), axis=1))]
+            ring = np.stack([np.interp(np.arange(96) / 96 * d[-1], d, np.r_[hull[:, i], hull[0, i]]) for i in (0, 1)], 1)
+            for _ in range(5):
+                ring = (np.roll(ring, 1, 0) + 2 * ring + np.roll(ring, -1, 0)) / 4
+            # Its ball: as flat as what shows there, no flatter than two of them have room for.
+            flat = ((ring - n / 2) / v.k * (1, -1))  # across and up from `mid`
+            o, wide = (flat.max(0) + flat.min(0)) / 2, np.ptp(flat[:, 0]) / 2
+            at = np.nonzero((cv2.erode(got.astype(np.uint8), np.ones((3, 3), np.uint8), iterations=int(.1 * u)) > 0).ravel() & (v.tri >= 0))[0]
+            X = v.places(v.tri[at], v.share[at]) - mid
+            best = None
+            for r in np.linspace(1.07, 1.7 if share > 1.3 else 1.2, 22) * max(wide, 1.05 * np.ptp(flat[:, 1]) / 2) if both is None else [max(both, 1.04 * wide)]:
+                if both is None and r > max(.49 * apart, 1.07 * wide):
+                    break
+                deep = X[:, 1] + np.sqrt(np.maximum(r * r - ((X[:, [0, 2]] - o) ** 2).sum(1), 0))
+                off = np.median(np.abs(deep - np.median(deep)))
+                if best is None or off < best[0] * .98:
+                    best = off, r, np.median(deep)
+            off, r, deep = best
+            c = mid + (o[0], deep, o[1])
+            depth = -np.sqrt(np.maximum((1.02 * r) ** 2 - ((flat - o) ** 2).sum(1), (.2 * r) ** 2))
+            ring = np.stack([flat[:, 0] - o[0], depth, flat[:, 1] - o[1]], 1) + c
+            slant = self.at[LIDS[s][0]] - self.at[LIDS[s][8]]
+            along_u = (ring - c)[:, [0, 2]] @ slant[[0, 2]]
+            i0, i1, bins = along_u.argmax(), along_u.argmin(), len(ring)
+            walk = lambda i, j, step: ring[[(i + step * k) % bins for k in range(((j - i) * step) % bins + 1)]]  # noqa: E731
+            one, two = walk(i0, i1, 1), walk(i0, i1, -1)
+            upper, lower = (one, two) if one[:, 2].mean() > two[:, 2].mean() else (two, one)
+            self.eyes[s], self.lids[s] = (c, r), (along(upper), along(lower))
+            if both is not None and s == "L":
+                self.eyes["R"] = self.eyes["R"][0], both  # so that the mean stays
+            if both is not None:
+                log(f"eye {s}: open {wide * 2000:.1f} wide and {np.ptp(flat[:, 1]) * 1000:.1f} high ({share:.2f} of what the detector saw), a ball of {r * 1000:.1f} mm, {off * 1000:.2f} off")
+
+    def moved(self, k, R, t):
+        """The face with its mesh elsewhere."""
+        import copy
+
+        f = copy.copy(self)
+        f.mesh = copy.copy(self.mesh)
+        go = lambda X: k * X @ R.T + t  # noqa: E731
+        f.mesh.P, f.at, f.wide = go(self.mesh.P), go(self.at), k * self.wide
+        f.eyes, f.lids = {s: (go(c), k * r) for s, (c, r) in self.eyes.items()}, {s: tuple(map(go, a)) for s, a in self.lids.items()}
+        return f
 
     @functools.cached_property
     def colours(self):
@@ -268,8 +354,184 @@ def _deep():
     return deep | alone
 
 
+@functools.lru_cache(None)
+def _lips_meet():
+    """The points of the upper lip that lie on one of the lower lip, in pairs, on to where the two become one, inside of the mouth too."""
+    P = OURS(B.base()[0])
+    c, s = our_landmarks()
+    L = (P[c] * s[..., None]).sum(1)
+    line = L[[78, 95, 88, 178, 87, 14, 317, 402, 318, 324, 308]]
+    a, b = line[:-1], line[1:]
+    q = np.unique(skin_faces())
+    v = b - a
+    t = np.clip(((P[q][:, None] - a) * v).sum(2) / (v * v).sum(1), 0, 1)
+    q = q[np.linalg.norm(P[q][:, None] - (a + t[..., None] * v), axis=2).min(1) < .011]
+    E, _ = B.edges_of(skin_faces(), len(P))
+    A = coo_matrix((np.ones(len(E)), (E[:, 0], E[:, 1])), (len(P),) * 2).tocsr()
+    A = A[q][:, q]
+    A4 = ((A + A @ A) + (A @ A) @ (A + A @ A)).tocoo()
+    close = set(zip(A4.row, A4.col))
+    N = S.normals(P, skin_triangles())
+    pairs = []
+    for i, js in enumerate(cKDTree(P[q]).query_ball_point(P[q], .0016)):
+        js = [j for j in js if j != i and (i, j) not in close and N[q[i]] @ N[q[j]] < -.2]
+        if js:
+            j = min(js, key=lambda j: np.linalg.norm(P[q[i]] - P[q[j]]))
+            pairs.append(sorted((q[i], q[j])))
+    return np.unique(np.array(pairs), axis=0)
+
+
+@functools.lru_cache(None)
+def sockets():
+    """What lies behind the lids: `(points of the first ring behind the rim, all points behind it)`. The ball fills the place, only the ring is kept."""
+    P, inner = OURS(B.base()[0]), _inside()
+    E, _ = B.edges_of(skin_faces(), len(P))
+    all_ = np.zeros(len(P), bool)
+    for c, r in B.balls(B.base()[0]).values():
+        all_ |= inner & (np.linalg.norm(P - OURS(c), axis=1) < .19 * r)
+    ring = np.zeros(len(P), bool)
+    ring[E[~inner[E[:, 0]], 1]] = True
+    return ring & all_, all_
+
+
+@functools.lru_cache(None)
+def over_ball():
+    """How far from the middle of its eye's ball each point of a lid keeps, in the ball's size: the outside of a lid lies over its edge, and that over
+    its lining, which lies on the ball."""
+    P = OURS(B.base()[0])
+    N = S.normals(P, skin_triangles())
+    out = np.full(len(P), 1.04)
+    for c, r in B.balls(B.base()[0]).values():
+        v = P - OURS(c)
+        d = np.linalg.norm(v, axis=1)
+        near = (d < .115 * r) & (np.bincount(skin_triangles().ravel(), minlength=len(P)) > 0)
+        faces = np.einsum("ni,ni->n", v, N) / np.maximum(d, 1e-9)
+        out = np.where(near, 1.002 + .038 * np.clip((faces + .1) / .8, 0, 1), out)
+    out[sockets()[1]] = .975  # what goes on behind the rim ends in the ball
+    return out
+
+
+def behind_rims(X):
+    """Values of points where each of the ring behind the lids has the mean of what it hangs on."""
+    ring, _ = sockets()
+    E, _ = B.edges_of(skin_faces(), len(X))
+    E = E[ring[E[:, 0]] & ~_inside()[E[:, 1]]]
+    X = X.copy()
+    n = np.bincount(E[:, 0], minlength=len(X))
+    for i in range(X.shape[1]):
+        X[:, i] = np.where(ring, np.bincount(E[:, 0], X[E[:, 1], i], len(X)) / np.maximum(n, 1), X[:, i])
+    return X
+
+
+@functools.lru_cache(None)
+def _bag():
+    """The inside of the mouth from three rings behind the lips on: it goes with the teeth."""
+    P, inner = OURS(B.base()[0]), _inside()
+    g = B.base()[2]
+    E, _ = B.edges_of(skin_faces(), len(P))
+    ring = np.where(inner, 99, 0)
+    for r in range(1, 5):
+        a = E[ring[E[:, 0]] == r - 1, 1]
+        ring[a[ring[a] > r]] = r
+    F = skin_faces()
+    F = F[inner[F].all(1)]
+    from scipy.sparse.csgraph import connected_components
+
+    _, of = connected_components(coo_matrix((np.ones(3 * len(F)), (F[:, :3].ravel(), F[:, 1:].ravel())), (len(P),) * 2), directed=False)
+    teeth = np.concatenate([np.unique(g[n][..., 0]) for n in ("helper-upper-teeth", "helper-lower-teeth", "helper-tongue")])
+    q = np.unique(F)
+    _, i = cKDTree(P[q]).query(P[teeth])
+    return inner & (of == np.bincount(of[q[i]]).argmax()) & (ring >= 3)
+
+
+def set_back(P, keys, log=print):
+    """The mouth's inside moved back so far that no shape of a shut mouth brings it out through the lips or the cheeks."""
+    P, g = P.copy(), B.base()[2]
+    teeth = np.unique(np.concatenate([g[n][..., 0].ravel() for n in ("helper-upper-teeth", "helper-lower-teeth")]))
+    bag = np.nonzero(_bag())[0]
+    T, most = shown_triangles(), 0.0
+    k = np.linalg.norm(np.ptp(P[teeth], axis=0)) / np.linalg.norm(np.ptp(OURS(B.base()[0])[teeth], axis=0))
+    c, s = our_landmarks()
+    lips = (P[c[LIPS]] * s[LIPS][..., None]).sum(1)
+    low, high = lips.min(0), lips.max(0)
+    for names in ((), ("mouthSmileLeft", "mouthSmileRight"), ("mouthFrownLeft", "mouthFrownRight"), ("mouthStretchLeft", "mouthStretchRight"), ("mouthRollLower", "mouthRollUpper"), ("mouthPressLeft", "mouthPressRight"), ("mouthShrugLower",)):
+        Q = P + sum((OURS(keys[n]) for n in names), np.zeros_like(P))
+        N = S.normals(Q, skin_triangles())
+        X = Q[teeth]
+        cc, ss = nearest(Q, T, X)
+        n = (N[cc] * ss[..., None]).sum(1)
+        out = np.einsum("ni,ni->n", X - (Q[cc] * ss[..., None]).sum(1), n) / np.maximum(-n[:, 1], .5)
+        most = max(most, float(np.percentile(out[n[:, 1] < -.3], 99)) + .0012 * k)
+    most = min(most, .005 * k)
+    whole = np.unique(np.concatenate([teeth, np.unique(g["helper-tongue"][..., 0]), bag]))
+    P[whole] += (0, most, 0)
+    log(f"the teeth stand {most * 1000:.1f} mm further back than a man's")
+    return P
+
+
+def follow(keys, P):
+    """The shapes of what lies in the mouth: the teeth, the tongue and the bag round them move as large as they are, whole; what lies between them and
+    the lips hangs between both. Values in the body's file's space."""
+    g, A, F = B.base()[2], B.base()[0], skin_faces()
+    teeth = np.unique(g["helper-upper-teeth"][..., 0])
+    size = np.linalg.norm(np.ptp(P[teeth], axis=0)) / np.linalg.norm(np.ptp(A[teeth], axis=0))
+    whole = np.zeros(len(P), bool)
+    whole[np.concatenate([np.unique(g[n][..., 0]) for n in ("helper-upper-teeth", "helper-lower-teeth", "helper-tongue")])] = True
+    whole |= _bag()
+    free = _inside() & ~_bag() & ~sockets()[1]
+    names, _, _, W = B.rig_of(A)
+    free &= W[:, names.index("head")] > .3
+    E, _ = B.edges_of(F, len(P))
+    w = 1 / np.maximum(np.linalg.norm(A[E[:, 0]] - A[E[:, 1]], axis=1), 1e-4)
+    G = coo_matrix((w, (E[:, 0], E[:, 1])), (len(P),) * 2).tocsr()
+    G = (diags(np.asarray(G.sum(1)).ravel() + 1e-9) - G).tocsr()
+    q, at = np.nonzero(free)[0], np.nonzero(~free)[0]
+    lu, side = splu(G[q][:, q].tocsc()), G[q][:, at]
+    for n, D0 in B.face_shapes().items():
+        if n.startswith(("mouth", "jaw", "cheek", "nose", "tongue")) and n in keys:
+            D = keys[n].copy()
+            D[whole] = size * D0[whole]
+            off = D - size * D0
+            D[q] = size * D0[q] + lu.solve(-np.asarray(side @ off[at]))
+            Q = OURS(P + D)  # and stays under the skin, as far as a little push does it
+            by = kept_inside(Q, size, 1) - Q
+            far = np.linalg.norm(by, axis=1, keepdims=True)
+            keys[n] = D + THEIRS(by * np.minimum(1, .003 * size / np.maximum(far, 1e-9)))
+    return keys
+
+
+@functools.lru_cache(None)
+def _depths():
+    """How far under the skin that is seen what lies inside starts, on the plain body."""
+    P = OURS(B.base()[0])
+    q = np.nonzero(_deep())[0]
+    q = q[q < len(P)]
+    T = shown_triangles()
+    N = S.normals(P, skin_triangles())
+    c, s = nearest(P, T, P[q])
+    return q, -np.einsum("ni,ni->n", P[q] - (P[c] * s[..., None]).sum(1), (N[c] * s[..., None]).sum(1))
+
+
+def kept_inside(P, k, rounds=3):
+    """What lies inside the head kept under its skin, as deep as on the plain body or a little less."""
+    q, deep = _depths()
+    names, _, _, W = B.rig_of(B.base()[0])
+    on = (W[q, names.index("head")] > .3) & (deep > 0)
+    q, deep = q[on], deep[on]
+    T = shown_triangles()
+    P = P.copy()
+    for _ in range(rounds):
+        N = S.normals(P, skin_triangles())
+        c, s = nearest(P, T, P[q])
+        n = (N[c] * s[..., None]).sum(1)
+        n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
+        d = -np.einsum("ni,ni->n", P[q] - (P[c] * s[..., None]).sum(1), n)
+        P[q] -= n * np.maximum(np.minimum(.6 * k * deep, .004 * k) - d, 0)[:, None]
+    return P
+
+
 def laid_on(P, face, rounds=14, log=print):
-    """Our points `P` (ours, metres) with the head laid on a face. The whole of `P` is first put there by one size, turn and shift."""
+    """Our points `P` (ours, metres) with the head laid on a face, and the size, turn and shift that first put the whole of `P` there."""
     corners, shares = our_landmarks()
     names, _, _, W = B.rig_of(B.base()[0])
     n = len(corners)
@@ -296,14 +558,29 @@ def laid_on(P, face, rounds=14, log=print):
     K = (L.T @ L).tocsr()
     on = np.nonzero(head[corners].all(1) & (np.arange(n) < 468))[0]
     A = coo_matrix((shares[on].ravel(), (np.repeat(np.arange(len(on)), 3), to[corners[on]].ravel())), (len(on), len(at))).tocsr()
-    goal, wl = face.at[on], sure[on]
+    theirs, sure = face.at[:n].copy(), sure
+    for a, b in LIPS_MEET:  # a mouth that is shut there is shut here: both lips to one line
+        if np.linalg.norm(theirs[a] - theirs[b]) < .035 * face.wide:
+            theirs[[a, b]] = (theirs[a] + theirs[b]) / 2
+            sure[[a, b]] = 1.0 if a in (95, 324) else 2.5
+    goal, wl = theirs[on], sure[on]
     wl = np.where(np.isin(on, LIDS["L"] + LIDS["R"]), 0, wl)  # the lids go by their rims
+    for s, arcs in face.lids.items():  # and where these are others than the detector took them for, what it saw next to them was set by the wrong ones
+        rim, seen_ = np.concatenate(arcs), face.at[LIDS[s]]
+        if np.ptp(rim[:, 2]) > 1.15 * np.ptp(seen_[:, 2]):
+            mid, half = (rim.max(0) + rim.min(0)) / 2, np.ptp(rim, axis=0) / 2
+            away = np.linalg.norm((goal - mid)[:, [0, 2]] / half[[0, 2]], axis=1)
+            wl *= np.clip((away - 1.25) / .5, 0, 1)
     rows, more = [A], []
     for s, arcs in our_rims().items():
         for (cr, sh), theirs in zip(arcs, LID_ARCS[s]):
             rows.append(coo_matrix((sh.ravel(), (np.repeat(np.arange(len(cr)), 3), to[cr].ravel())), (len(cr), len(at))).tocsr())
-            more.append(along(face.at[theirs]))
-    A, goal, wl = vstack(rows).tocsr(), np.concatenate([goal, *more]), np.r_[wl, np.full(sum(map(len, more)), 3.0)]
+            more.append(along(face.at[theirs]) if s not in face.lids else face.lids[s][0 if theirs is LID_ARCS[s][0] else 1])
+    zip_ = _lips_meet()
+    zip_ = zip_[(to[zip_] >= 0).all(1)]  # lips that touch go on touching, out to the corners
+    rows.append(coo_matrix((np.r_[np.ones(len(zip_)), -np.ones(len(zip_))], (np.r_[np.arange(len(zip_)), np.arange(len(zip_))], np.r_[to[zip_[:, 0]], to[zip_[:, 1]]])), (len(zip_), len(at))).tocsr())
+    more.append(P[zip_[:, 0]] - P[zip_[:, 1]])
+    A, goal, wl = vstack(rows).tocsr(), np.concatenate([goal, *more]), np.r_[wl, np.full(sum(map(len, more[:-1])), 3.0), np.full(len(zip_), 6.0)]
     # What of the mesh ours may be drawn to: what is seen from outside, dense enough.
     m = face.mesh
     T, _ = S.triangles(m)
@@ -312,7 +589,10 @@ def laid_on(P, face, rounds=14, log=print):
     near = np.linalg.norm(m.P - face.at[1], axis=1) < 1.6 * face.wide
     Q, NQ, skinny = m.P[out & near], N[out & near], face.skin[out & near]
     tree = cKDTree(Q)
-    eyes = {s: (face.at[LIDS[s]].mean(0), np.ptp(face.at[LIDS[s]][:, 0]) / 2) for s in "LR"}
+    eyes = {}
+    for s in "LR":
+        rim = np.concatenate(face.lids[s]) if s in face.lids else face.at[LIDS[s]]
+        eyes[s] = (rim.max(0) + rim.min(0)) / 2, np.ptp(rim[:, 0]) / 2, np.ptp(rim[:, 2]) / 2
     free = np.ones(len(at), bool)
     ears = np.isin(at, np.concatenate([v for q, v in B.parts_of_face(B.base()[0]).items() if q.startswith("ears")]))
     here = P[at].copy()
@@ -333,75 +613,111 @@ def laid_on(P, face, rounds=14, log=print):
             c = X - NQ[i] * off[:, None]  # to the plane of the mesh there: it may slide along
             d = dist[np.arange(len(dist)), j]
             v = free * ok.any(1) * skinny[i] * np.exp(-(d / (face.wide * (.10 - .06 * x))) ** 2) * np.where(ears, .15, 1)
-            for s, (mid, half) in eyes.items():  # the balls are none of the skin's
-                v *= np.clip((np.linalg.norm((X - mid) * (1, .7, 1.25), axis=1) / half - .75) / .4, 0, 1)
+            for s, (mid, half, tall) in eyes.items():  # the balls are none of the skin's
+                v *= np.clip((np.linalg.norm((X - mid) / (half, 1.4 * half, .5 * half + .5 * tall), axis=1) - .95) / .35, 0, 1)
         M = stiff * K + A.T @ diags(wl) @ A + pull * diags(v) + 1e-7 * diags(np.ones(len(at)))
         rhs = np.asarray(A.T @ (wl[:, None] * (goal - A @ here))) + pull * v[:, None] * (c - here)
         X = here + splu(M.tocsc()).solve(rhs)
     P0, P = P, P.copy()
     move = X - here
     P[at] = X
-    fits = np.linalg.norm(A @ X - goal, axis=1)[wl > .3] / face.wide
+    fits = np.linalg.norm(A @ X - goal, axis=1)[:-len(zip_)][wl[:-len(zip_)] > .3] / face.wide
     log(f"landmarks lie {np.median(fits) * 100:.2f} % of the face's width from theirs, skin {np.median(np.abs(off[v > .5])) / face.wide * 100:.2f} %")
     # The inside goes as a skin of soap would between its rims: nowhere further than they do.
-    q = np.nonzero(inner)[0]
+    lips = np.array(LIPS_MEET).ravel()
+    a, b = (np.concatenate([(X[corners[lips]] * shares[lips][..., None]).sum(1), (X[corners[[78, 308]]] * shares[[78, 308]][..., None]).sum(1)]) for X in (P0, P))
+    grow = np.linalg.norm(b[-2] - b[-1]) / np.linalg.norm(a[-2] - a[-1])
+    bag = _bag()
+    P[bag] = grow * (P0[bag] - a.mean(0)) * (.86, 1, 1) + b.mean(0)
+    q = np.nonzero(inner & ~bag)[0]
     E, _ = B.edges_of(skin_faces(), len(P))
     E = E[inner[E[:, 0]] & (inner | head)[E[:, 1]]]
     w = 1 / np.maximum(np.linalg.norm(P0[E[:, 0]] - P0[E[:, 1]], axis=1), 1e-5)
     G = coo_matrix((w, (E[:, 0], E[:, 1])), (len(P),) * 2).tocsr()
     G = (diags(np.asarray(G.sum(1)).ravel() + 1e-9) - G).tocsr()
-    P[q] = P0[q] + splu(G[q][:, q].tocsc()).solve(-np.asarray(G[q][:, at] @ move))
+    fixed = np.r_[at, np.nonzero(bag)[0]]
+    P[q] = P0[q] + splu(G[q][:, q].tocsc()).solve(-np.asarray(G[q][:, fixed] @ (P[fixed] - P0[fixed])))
+    P = kept_inside(P, k)
+    pairs = _lips_meet()
+    for _ in range(12):  # inside of the lips too
+        for i, j in ((0, 1), (1, 0)):
+            u, l = pairs[:, i], pairs[:, j]
+            lack = (P0[u] - P0[l]) - (P[u] - P[l])
+            soft, hard = ~head[u], ~head[l]
+            P[u] += lack * np.where(soft & hard, .5, np.where(soft, 1.0, 0.0))[:, None]
     rest = np.setdiff1d(np.arange(len(P)), skin)
     d8, i8 = cKDTree(here).query(P[rest], 8)
     q = 1 / np.maximum(d8, 1e-4) ** 2
     P[rest] += (move[i8] * q[..., None]).sum(1) / q.sum(1)[:, None] * np.exp(-(d8[:, 0] / (.35 * face.wide)) ** 2)[:, None]
-    return P, k
+    # Teeth and tongue go whole, as the lips they lie behind.
+    g = B.base()[2]
+    i = np.concatenate([np.unique(g[n][..., 0]) for n in ("helper-upper-teeth", "helper-lower-teeth", "helper-tongue")])
+    P[i] = grow * (P0[i] - a.mean(0)) + b.mean(0)
+    log(f"the teeth are {k * grow:.2f} times as large as a man's")
+    return P, (k, R, t)
+
+
+@functools.lru_cache(None)
+def roots():
+    """The point of a lid's edge that each point of the lashes stands on, by side."""
+    A, g, out = OURS(B.base()[0]), B.base()[2], {}
+    edge = np.nonzero((np.bincount(skin_triangles().ravel(), minlength=len(A)) > 0) & ~_inside())[0]
+    for s in "LR":
+        i = np.concatenate([np.unique(f[..., 0]) for k, f in g.items() if "lash" in k])
+        i = i[(A[i, 0] > 0) == (s == "L")]
+        rim = np.unique(np.concatenate([c for c, _ in our_rims()[s]]))
+        rim = np.intersect1d(rim, edge)
+        out[s] = i, rim[cKDTree(A[rim]).query(A[i], 3)[1]]
+    return out
 
 
 def balls_in(P, face, size=1.0, log=print):
-    """Each eye's ball behind the lids: a ball that the lids' rim lies on, by what shows between them where that is round."""
+    """Each eye's ball so far behind the rim of its lids that the rim lies outside of it all round, and the skin next to it clear of it too."""
     g, J = B.base()[2], B.base_joints()
-    base = B.balls(B.base()[0])
-    corners, shares = our_landmarks()
-    P = P.copy()
-    m, out = face.mesh, {}
-    T, _ = S.triangles(m)
-    N = S.normals(m.P, T)
+    base0 = OURS(B.base()[0])
+    P, out = P.copy(), {}
+    rims = {s: np.concatenate([(P[c] * w[..., None]).sum(1) for c, w in arcs]) for s, arcs in our_rims().items()}
+    apart = np.linalg.norm(rims["L"].mean(0) - rims["R"].mean(0))
+    E, k = B.edges_of(skin_faces(), len(P))
     for s in "LR":
-        rim = face.at[LIDS[s]]
-        mine0 = (OURS(B.base()[0])[corners[LIDS[s]]] * shares[LIDS[s]][..., None]).sum(1)
-        half, half0 = np.linalg.norm(rim[0] - rim[8]) / 2, np.linalg.norm(mine0[0] - mine0[8]) / 2
-        c0, r0 = OURS(base[s][0]), base[s][1] * .1
-        r = r0 / half0 * half * size
-        mid = rim.mean(0)
-        tall = np.ptp(rim[:, 2]) / 2
-        r = max(r, tall * 1.12)
-        # What shows between the lids.
-        q = (m.P - mid) / (half, 1, max(tall, 1e-6))
-        on = (np.hypot(q[:, 0], q[:, 2]) < .8) & (np.abs(m.P[:, 1] - mid[1]) < half * 1.2) & (N[:, 1] < -.2)
-        c = None
-        if on.sum() > 30:
-            X = m.P[on]
-            A = np.c_[2 * X, np.ones(len(X))]
-            z, *_ = np.linalg.lstsq(A, (X ** 2).sum(1), rcond=None)
-            rr = np.sqrt(max(z[3] + (z[:3] ** 2).sum(), 0))
-            left = np.abs(np.linalg.norm(X - z[:3], axis=1) - rr).mean() / half
-            if .8 * half < rr < 2.2 * half and left < .05 and z[1] > mid[1]:
-                c, r = z[:3], rr
-        if c is None:  # behind the rim, as deep as in life
-            ends = (rim[0] + rim[8]) / 2
-            c = np.array([mid[0], ends[1] + np.sqrt(max((1.04 * r) ** 2 - half ** 2, 0)), mid[2]])
-            front = m.P[on][:, 1].min() if on.any() else mid[1] - .1 * half
-            c[1] = min(max(c[1], front + .98 * r), front + 1.1 * r)
-        c = np.asarray(c, float)
-        k = r / r0
+        rim, (c0, r0) = rims[s], B.balls(B.base()[0])[s]
+        c0, r0 = OURS(c0), r0 * .1
+        half, tall = np.ptp(rim[:, 0]) / 2, np.ptp(rim[:, 2]) / 2
+        r = min(max(1.06 * half, 1.15 * tall) * size, .46 * apart)
+        mid = (rim.max(0) + rim.min(0)) / 2
+        q = np.minimum(((rim - mid)[:, [0, 2]] ** 2).sum(1), r ** 2)
+        c = np.array([mid[0], np.percentile(rim[:, 1] + np.sqrt((1.03 * r) ** 2 - q), 90), mid[2]])
+        if s in face.eyes:
+            c, r = face.eyes[s]
+            r = r * .995
         for n, f in g.items():
             if n.startswith(f"helper-{s.lower()}-eye"):
                 i = np.unique(f[..., 0])
-                P[i] = (OURS(B.base()[0])[i] - c0) * k + c
+                P[i] = (base0[i] - c0) * r / r0 + c
         for n, i in J.items():
             if n.startswith((f"joint-{s.lower()}-eye", f"joint-{s.lower()}-upperlid", f"joint-{s.lower()}-lowerlid")):
-                P[i] = (OURS(B.base()[0])[i] - c0) * k + c
+                P[i] = (base0[i] - c0) * r / r0 + c
+        # The skin round it stays outside of the ball: pushed there, its neighbours half as far.
+        near = np.zeros(len(P), bool)
+        near[np.unique(skin_faces())] = True
+        near &= (np.linalg.norm(P - c, axis=1) < 1.8 * r) & (P[:, 1] < c[1] - .15 * r)
+        for i in range(8):
+            v = P - c
+            d = np.linalg.norm(v, axis=1)
+            by = np.where(near & ~_inside(), np.maximum(over_ball() * r - d, 0), 0)
+            if i < 6:
+                by = np.maximum(by, .6 * near * np.bincount(E[:, 0], by[E[:, 1]], len(P)) / k)
+            P += v / np.maximum(d, 1e-9)[:, None] * by[:, None]
+        v, d = P - c, np.linalg.norm(P - c, axis=1)
+        lining = near & ~_inside() & (over_ball() < 1.012)
+        P[lining] = (c + v / np.maximum(d, 1e-9)[:, None] * (over_ball() * r)[:, None])[lining]
+        ring, _ = sockets()
+        ring = ring & (np.linalg.norm(P - c, axis=1) < 2.5 * r) & ((P[:, 0] > 0) == (c[0] > 0))
+        v = behind_rims(P) - c
+        P[ring] = (c + v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9) * .975 * r)[ring]
+        i, on = roots()[s]  # lashes on the edge that they grow from, as large as the eye is wide
+        wide0 = np.ptp(np.concatenate([(base0[q] * w[..., None]).sum(1) for q, w in our_rims()[s]])[:, 0]) / 2
+        P[i] = P[on].mean(1) + (base0[i] - base0[on].mean(1)) * half / wide0
         out[s] = c, r, half, tall
         log(f"eye {s}: a ball of {r * 1000:.1f} mm behind lids {half * 2000:.1f} wide and {tall * 2000:.1f} high")
     return P, out

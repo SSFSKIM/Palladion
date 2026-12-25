@@ -122,7 +122,7 @@ class Person:
     def __init__(self, name, **numbers):
         self.name, self.body = name, B.Body(**numbers)
         self.meshes, self.gone, self.lines = {}, np.zeros(len(self.body.P), bool), {}
-        self._skin = None
+        self._skin = self.after = None
 
     def style(self, head=1.0, hands=1.0, feet=1.0, neck=1.0, jaw=1.0, cheeks=1.0, soften=0.0, features=None, **swell):
         """Away from life: a part larger about its joint, the features of the face (`Body.features`), its small forms gone."""
@@ -152,7 +152,7 @@ class Person:
 
     @functools.cached_property
     def shapes(self):
-        return B.carried(self.body.P)
+        return self.after(B.carried(self.body.P, 40)) if self.after else B.carried(self.body.P)
 
     def _part(self, group):
         P, vt, g = self.body.P, B.base()[1], B.base()[2][group]
@@ -272,10 +272,11 @@ class Person:
         (folder / f"{folder.name}.card.toml").write_text(self.card())
         return folder
 
-    def card(self):
+    def card(self, surface=None, inside=()):
+        """`surface`: the points that are seen, where they aren't this body's; `inside`: the meshes that lie in the mouth."""
         P = OURS(self.body.P)
         skin = np.unique(B.base()[2]["body"][..., 0])
-        S = P[skin]
+        S = P[skin] if surface is None else surface
         names, _, heads, _ = self.rig
         H = dict(zip(names, OURS(heads)))
         eye, r = self.eye_L
@@ -292,7 +293,7 @@ class Person:
         num = lambda v: "[" + ", ".join(f'"{x}"' if isinstance(x, str) else f"{float(x):.4g}" for x in v) + "]"  # noqa: E731
         rows = [f"# {self.name}: made by tools/people from MakeHuman's body and its artists' packs (CC0 but where the pack says otherwise).",
                 'sides = ["L", "R"]', 'key_sides = ["Left", "Right"]', f"face_middle = {num([0, eye[1] + .03, (eye[2] + mouth) / 2 + .01])}",
-                'clear = ["cornea.L", "cornea.R"]', 'breath = ["spine02 turn.x -.025", "clavicle.* ~turn.y -.03"]', "", "[body]", 'hips = "root"',
+                'clear = ["cornea.L", "cornea.R"]', *(["inside = " + json.dumps(list(inside))] if inside else []), 'breath = ["spine02 turn.x -.025", "clavicle.* ~turn.y -.03"]', "", "[body]", 'hips = "root"',
                 'chest = [["spine05", 0.15], ["spine03", 0.25], ["spine02", 0.3], ["spine01", 0.3]]', 'neck = [["neck01", 0.5], ["neck02", 0.5]]', 'head = [["neck01", 0.12], ["neck02", 0.13], ["neck03", 0.15], ["head", 0.6]]',
                 'shoulder = "clavicle.*"', 'arm = "upperarm01.*"', 'forearm = "lowerarm01.*"', 'hand = "wrist.*"', 'leg = "upperleg01.*"', 'shin = "lowerleg01.*"', 'foot = "foot.*"', 'twist = { "lowerarm02.*" = 0.6 }', "",
                 "[eyes]", f'left = {num(["eye.L", *eye])}', f'right = {num(["eye.R", *r_eye])}', "reach = [28, 20, 24]", f"glint = [\"eye.*\", {r * 1.04:.4g}, {r * .10:.4g}]", "", "[fingers]"]
@@ -405,7 +406,7 @@ def eyeball(r, clear, look=.62, rings=28, around=32):
     V = np.concatenate(out)
     i, j = np.meshgrid(np.arange(len(a) - 1), np.arange(around), indexing="ij")
     k = (j + 1) % around
-    F = np.stack([i * around + j, i * around + k, (i + 1) * around + k, (i + 1) * around + j], -1).reshape(-1, 4)
+    F = np.stack([i * around + j, (i + 1) * around + j, (i + 1) * around + k, i * around + k], -1).reshape(-1, 4)
     rad = np.minimum(a / look * .25, .25 + (a - look) / (np.pi - look) * .24) if not clear else a / a.max() * .4
     U = np.concatenate([np.stack([.5 + q * np.cos(t), .5 + q * np.sin(t)], 1) for q in rad])
     return V, F, U[F]
