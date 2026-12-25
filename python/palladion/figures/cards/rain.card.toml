@@ -74,8 +74,8 @@ browIn = ["MSTR-Eyebrow.* ~move.x -.009"]
 noseSneer = ["ACT-Sneer.* move.y .020", "ACT-Cheek_Inner.* move.y .006"]
 cheekPuff = ["SK-Cheek_Puff.* move.y .020"]
 cheekPuffOne = ["SK-Cheek_Puff.* move.y .020"]
-# An open mouth shows the upper teeth; the lower ones stay behind the lip.
-jawOpen = ["MSTR-Jaw turn.x .35", "Teeth.B move.z .025", "Teeth.T move.z .005", "MSTR-LowerLip move.y .002"]
+# An open mouth shows the upper teeth; the lower ones stay behind the lip, and the tongue goes down and back.
+jawOpen = ["MSTR-Jaw turn.x .35", "Teeth.B move.z .025", "Teeth.T move.z .005", "MSTR-LowerLip move.y .002", "Tongue_Root move.y -.0156", "Tongue_Root move.z -.0133"]
 jawForward = ["MSTR-Jaw move.y .008"]
 jawLeft = ["MSTR-Jaw move.x .009"]
 jawRight = ["MSTR-Jaw move.x -.009"]

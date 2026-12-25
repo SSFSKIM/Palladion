@@ -469,3 +469,10 @@ def test_a_hand_goes_round_what_it_keeps_off(figure):
     assert len(way) == 1 and way[0] == pytest.approx([-.2, -.215, 1.085], abs=.04)
     assert len(round_box((-.2, -.6, .8), (-.2, -.6, 1.2), middle, np.eye(3), half)) == 2  # from right under it
     assert not len(round_box((-.2, -.5, 1.03), (.4, -.6, 1.03), middle, np.eye(3), half))  # along the top
+
+
+def test_a_word_for_both_brows_moves_both(figure):
+    """`browInnerUp` is one word, not `browIn` of a side."""
+    bones = dict.fromkeys(("brow.L", "brow.R"), {"props": {}, "parent": None})
+    c = Card({"body": {}, "face": {"browInnerUp": ["brow.* move.y .01"], "browInLeft": ["brow.L move.x .01"]}}, bones)
+    assert [at for at, *_ in c.face["browInnerUp"]] == ["brow.L|location", "brow.R|location"] and len(c.face["browInLeft"]) == 1
