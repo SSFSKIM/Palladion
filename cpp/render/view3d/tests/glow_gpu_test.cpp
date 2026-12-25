@@ -146,10 +146,9 @@ void as_its_moments(Drawer& draw, const loop::Finish& f, std::initializer_list<s
   }
 }
 
-// A lamp that crosses the frame
-// before a wall and behind a post; one that comes in late in the shutter, from farther than a view's own half needs; a wide
-// one that goes away; what the overlay gives, which stands still over a wall that moves; a pane that stands still and glows
-// before one; and one that moves behind a still pane.
+// A lamp that crosses the frame before a wall and behind a post; one that comes in late in the shutter, from farther than a view's
+// own half needs; a wide one that goes away; what the overlay gives, which stands still over a wall that moves; a pane that stands
+// still and glows before one; and one that moves behind a still pane.
 TEST(GlowGpu, OfWhatMovesIsTheMeanOfItsMoments) {
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";

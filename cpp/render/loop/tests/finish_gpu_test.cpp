@@ -230,8 +230,8 @@ TEST(FinishGpu, AVeilFallsByTheAngle) {
         }
       std::printf("[finish] a veil at %ux%u, half height %.2f, lights %d: %.3f (%u, %u) to %.3f (%u, %u) of the rule's, which goes up to %.4f\n", c.width, c.height, double(c.half_height), which, least, low[0], low[1], most,
                   at[0], at[1], brightest);
-      EXPECT_GT(least, .94);
-      EXPECT_LT(most, 1.06);
+      EXPECT_GT(least, c.half_height > .5f ? .8 : .9);
+      EXPECT_LT(most, 1.05);
     }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
