@@ -7,15 +7,15 @@ env = lambda k, d: type(d)(os.environ.get(k, d))
 
 
 class Ways(Study):
-    READ = 1.5; LEVELS = 7; patience = 75.; born = time.time()  # a turn on the shared card is 2 minutes: rows not done by then are gone on with in the next
+    READ = 1.5; LEVELS = 7; patience = env('PATIENCE', 75.); born = time.time()  # a turn on the shared card is 2 minutes: rows not done by then are gone on with in the next
     BUILD_T = env('BUILD_T', -1.)  # the time whose shapes the ways inside are found in; -1: the time drawn
     def build(s, most=env('MOST', 16384), S=env('SPOTS', 8), walks=env('WALKS', 96), M=env('ROW', 96), spacing=env('SPACING', .5)):
         """Places and rows of every thing with a medium."""
         os.makedirs(f'{ROOT}/kept', exist_ok=True); s.K = K = []; at = {}
-        for i in s.media: T = s.S.things[i]; k = at[i] = kept.Kept(s, i, spacing * max(T.mfp), most, S, walks, M) if T.same is None else kept.copied(at[T.same], i, *T.pose); K.append(k)
+        for i in s.media: T = s.S.things[i]; k = at[i] = kept.Kept(s, i, spacing * max(T.mfp), most, S, walks, M, env('RELIEF', 1) > 0) if T.same is None else kept.copied(at[T.same], i, *T.pose); K.append(k)
         s.np_ = np.cumsum([0] + [k.n for k in K]); s.S_ = S; s.M = M; s.walks = walks; cells, inc, cb = [], [], 0; pl = np.zeros(s.np_[-1], dtype=[('rest', '<f4', 3), ('obj', '<u4'), ('n', '<f4', 3), ('area', '<f4'), ('c', '<f4', 3), ('pad', '<f4')]); sp = np.zeros((s.np_[-1] * S, 4), np.uint32)
         for k, a in zip(K, s.np_):
-            q = pl[a:a + k.n]; q['rest'], q['obj'], q['n'], q['area'], q['c'] = k.P, k.i, k.N, k.area, k.colour; side = k.d * 1.25; h, o, m = kept.grid(k.P, side); h[:, 0] += sum(map(len, inc)); cells.append(h); inc.append((o + a).astype(np.uint32)); z = sp[a * S:(a + k.n) * S]; z[:, 0] = k.st.ravel() + s.nf[k.i]; z[:, 1:3] = k.sb.reshape(-1, 2).astype(np.float32).view(np.uint32)
+            q = pl[a:a + k.n]; q['rest'], q['obj'], q['n'], q['area'], q['c'] = k.P, k.i, k.N, k.area, k.colour; side = float(np.median(k.r)) * 1.2; q['pad'] = k.r * s.READ * 1.25; h, o, m = kept.grid(k.P, q['pad'].astype(float), side); h[:, 0] += sum(map(len, inc)); cells.append(h); inc.append((o + a).astype(np.uint32)); z = sp[a * S:(a + k.n) * S]; z[:, 0] = k.st.ravel() + s.nf[k.i]; z[:, 1:3] = k.sb.reshape(-1, 2).astype(np.float32).view(np.uint32)
             s.objs[k.i, 5] = [a, k.n, side, cb]; s.objs[k.i, 6, 3] = bits(m); k.side, k.m, k.cb = side, m, cb; cb += m
         s.g.update(places=s.buf(pl, 48), cells=s.buf(np.concatenate(cells), 8), inCell=s.buf(np.concatenate(inc), 4), spotsAt=s.buf(sp, 16)); s.pl = pl; s.groups()
     def groups(s):
@@ -48,6 +48,13 @@ class Ways(Study):
                 x, w = np.concatenate(ii), np.concatenate(ww); w0 = w; w = kept.smooth_far(k, x, w0, G1, G2); print(f'  {s.S.name}/{s.S.things[k.i].name}: {k.n} places {k.d * 1e3:.2f} mm apart, groups {k.nlev[1:]}, {W} walks each {time.time() - T0:.1f}s, lost {(lost0 + int(lost.to_numpy().view(np.uint32)[0])) / k.n / W:.2%}, light out / colour {(np.concatenate(tot) / k.colour).mean(0).round(3)}, entries kept {(x >= 0).sum(1).mean():.0f}, told {w0.sum((0, 1)) / np.concatenate(tot).sum(0)}, smoothed {w.sum((0, 1)) / np.concatenate(tot).sum(0)}', flush=True); np.savez(k.path, x=x, w=w); os.path.exists(part) and os.remove(part)
             z = np.load(k.path); x, w = z['x'], z['w']; g = np.where(x < k.n, x + a, np.where(x < k.n + k.nlev[1], x - k.n + k.base[1], x - k.n - k.nlev[1] + k.base[2])); I.append(np.where(x < 0, 0xffffffff, g).astype(np.uint32)); Z.append(np.concatenate([w, np.zeros((*w.shape[:2], 1), np.float32)], 2))
         s.g['rowI'] = s.buf(np.concatenate(I), 4); s.g['rowW'] = s.buf(np.concatenate(Z), 16); s.I, s.W = I, Z
+    def rows_by_formula(s):
+        I, Z = [], []
+        for k, a in zip(s.K, s.np_):
+            x, w = [], []
+            for b in range(0, k.n, 256): r = kept.by_formula(k.P, k.N, k.area, k.colour, np.array(s.S.things[k.i].mfp), b, min(256, k.n - b)); q = kept.thin(r, k.up[0], k.up[1], k.nlev[1], k.nlev[2], s.M); x.append(q[0]); w.append(q[1])
+            x, w = np.concatenate(x), np.concatenate(w); I.append(np.where(x < 0, 0xffffffff, np.where(x < k.n, x + a, np.where(x < k.n + k.nlev[1], x - k.n + k.base[1], x - k.n - k.nlev[1] + k.base[2]))).astype(np.uint32)); Z.append(np.concatenate([w, np.zeros((*w.shape[:2], 1), np.float32)], 2))
+        return dict(rowI=s.buf(np.concatenate(I), 4), rowW=s.buf(np.concatenate(Z), 16))
     def mark(s, e, n):
         if getattr(s, 'clock', None) is not None: s.clock.append(n); e.write_timestamp(s.q, len(s.clock))
     def keptlight(s, e):
@@ -61,12 +68,19 @@ class Ways(Study):
             if l < levels: s.go(e, s.kernel('detail', 'csSpread'), (s.w, s.h), {'b': [float(l), float(levels), 0., 0.]}, sD=a, sDo=b); a, b = b, a
         s.mark(e, 'fine part')
     def through(s, e, n=4, levels=None):
+        t = s.f.setdefault('sThru', s.new(s.px * 2))
+        if levels is False: s.go(e, s.kernel('kept', 'csThrough', READ=s.READ, THROUGH=1), (s.ns,), {'n': n}, sThru=t, sDet=s.f['sD0']); s.mark(e, 'other side'); return
         levels = levels or s.LEVELS; t = s.f.setdefault('sThru', s.new(s.px * 2)); s.go(e, s.kernel('kept', 'csThrough', READ=s.READ, THROUGH=1), (s.ns,), {'n': n}, sThru=t, sDet=s.f['sD0']); s.mark(e, 'other side')
         a, b = t, s.f.setdefault('sD2', s.new(s.px * 2)); c = s.f['sD1']
         for l in range(levels + 1):
             s.go(e, s.kernel('detail', 'csAddThrough'), (s.w, s.h), {'b': [float(l), float(levels), 0., 0.]}, sD=a, sThruR=t, sSum=s.f['sB'])
             if l < levels: s.go(e, s.kernel('detail', 'csSpread'), (s.w, s.h), {'b': [float(l), float(levels), 1., 0.]}, sD=a, sDo=b); a, b = b, (c if a is t else a)
         s.mark(e, 'its fine part')
+    def quick(s, e, levels=None):
+        n = levels or s.LEVELS; T = s.__dict__.setdefault('tq', [s.d.create_texture(format=f, width=s.w, height=s.h, usage=TU.unordered_access | TU.shader_resource) for f in [FM.rg32_uint] + [FM.rgba16_float] * 7]); K, D0, T0, S0, D1, T1, S1, H = T; g = lambda en, b=0., **v: s.go(e, s.kernel('fast', en), (s.w, s.h), {'b': [float(b), float(n), 0., 0.]}, **v)
+        g('csKey', outK=K, outD=D0, outT=H, outS=S0, sDetR=s.f['sD0'], sThruR=s.f['sThru']); a, b = (D0, H, S0), (D1, T1, S1)
+        for l in range(n + 1): g('csLevel', l, tK=K, tH=H, tD=a[0], tT=a[1], tS=a[2], outD=b[0], outT=b[1], outS=b[2]); a, b = b, ((D0, T0, S0) if l == 0 else a)
+        g('csPut', tK=K, tS=a[2], sOut=s.f['sB']); s.mark(e, 'fine part, both')
     def way(s, name, e=None):
         own = e is None; e = e or s.d.create_command_encoder(); s.f.setdefault('sD0', s.new(s.px * 2)); s.f.setdefault('sD1', s.new(s.px * 2)); n, _, how = name.partition(':')
         if n == 'today': s.go(e, s.kernel('ways', 'csPlain'), (s.ns,), sOut=s.f['sB'])
@@ -74,13 +88,15 @@ class Ways(Study):
         elif n == 'walk': e.clear_buffer(s.f['sB']); s.go(e, s.kernel('frame', 'csWalk'), (s.ns,), dict(n=int(how or 4), seed=77), sT=s.f['sB'])
         elif n == 'kept': s.keptlight(e)
         elif n == 'both': s.keptlight(e); s.detail(e)
+        elif n == 'formula': keep = {q: s.g[q] for q in ('rowI', 'rowW')}; s.g.update(s.formula if hasattr(s, 'formula') else s.__dict__.setdefault('formula', s.rows_by_formula())); s.keptlight(e); s.through(e); s.detail(e); s.g.update(keep)
+        elif n == 'fast': s.keptlight(e); s.through(e, int(how or 4), False); s.quick(e)
         elif n == 'all': s.keptlight(e); s.through(e, int(how or 4)); s.detail(e)
         if own: s.submit(e, True)
     def see(s, t): s.frame(t); s.view(); s.light(64)
 
 
 def crop(a, c, r): return a[max(c[1] - r[1], 0):c[1] + r[1], max(c[0] - r[0], 0):c[0] + r[0]]
-def exact(s, n, t, spp, budget=40.):
+def exact(s, n, t, spp, budget=env('EXACT_S', 40.)):
     """The exact light, two halves apart, kept on disk and added to by each run until each half has spp walks a pixel."""
     p = f'{ROOT}/truth/{n.replace("@", "-")}-{s.w}x{s.h}-{t:.4f}.npz'; os.makedirs(f'{ROOT}/truth', exist_ok=True); H = [None, None]; done = 0; T0 = time.time()
     if os.path.exists(p): z = np.load(p); done = int(z['spp']); H = [z['a'], z['b']]
@@ -105,4 +121,4 @@ def blurred(e, r):
 Ways.mask = lambda s: np.isin(s.f['sG'].to_numpy().view(np.uint32).reshape(-1, 4)[:s.px, 3].reshape(s.h, s.w), s.media) & (s.f['sP'].to_numpy().view(np.uint32).reshape(-1, 4)[:s.px, 3].reshape(s.h, s.w) != 0)
 if __name__ == '__main__':
     names = scenes.SCENES if sys.argv[1] == 'all' else sys.argv[1].split(','); spp = int(sys.argv[2]) if len(sys.argv) > 2 else 256; w, h = map(int, (sys.argv[3] if len(sys.argv) > 3 else '960x540').split('x')); t = float(sys.argv[4]) if len(sys.argv) > 4 else 1.; W = sys.argv[5].split(',') if len(sys.argv) > 5 else ['today', 'screen', 'walk:4', 'kept', 'both', 'all']
-    for n in names: report(n, W, spp, w, h, t); time.time() - Ways.born > 60 and sys.exit(3 if n != names[-1] else 0)
+    for n in names: report(n, W, spp, w, h, t); n

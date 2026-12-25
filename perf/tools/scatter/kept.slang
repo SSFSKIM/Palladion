@@ -1,6 +1,6 @@
 // Light kept by places on a thing: rows at build; light at places, its exchange and its reading in a frame.
 #include "common.slang"
-struct Place { float3 rest; uint obj; float3 n; float area; float3 colour; float pad; };
+struct Place { float3 rest; uint obj; float3 n; float area; float3 colour; float reach; };
 StructuredBuffer<Place> places;
 StructuredBuffer<uint2> cells;       // by hash: first place and count, in the order of `inCell`
 StructuredBuffer<uint> inCell;
@@ -8,8 +8,8 @@ StructuredBuffer<uint4> spotsAt;     // triangle, barycentrics as floats, lamp p
 uint cellOf(int3 q, uint m) { uint3 u = uint3(q); return ((u.x * 73856093u) ^ (u.y * 19349663u) ^ (u.z * 83492791u)) & (m - 1); }
 // P.a of these kernels: x: surfaces; b: x cell side, y cells, z spots a place, w first place of the thing
 uint nearestPlace(float3 rest, float3 n, uint first, float side, uint m, uint cellBase) {
-    int3 c = int3(floor(rest / side)); float best = 1e30; uint at = 0xffffffff;
-    for (int x = -1; x <= 1; ++x) for (int y = -1; y <= 1; ++y) for (int z = -1; z <= 1; ++z) { uint2 h = cells[cellBase + cellOf(c + int3(x, y, z), m)]; for (uint k = 0; k < h.y; ++k) { uint j = inCell[h.x + k]; float3 d = places[j].rest - rest; float r = dot(d, d) + (1 - dot(places[j].n, n)) * side * side * .32; if (r < best) { best = r; at = j; } } }
+    uint2 h = cells[cellBase + cellOf(int3(floor(rest / side)), m)]; float best = 1e30; uint at = 0xffffffff;
+    for (uint k = 0; k < h.y; ++k) { uint j = inCell[h.x + k]; float3 d = places[j].rest - rest; float q = places[j].reach, r = dot(d, d) + (1 - dot(places[j].n, n)) * q * q * .14; if (r < best) { best = r; at = j; } }
     return at;
 }
 #ifdef BUILD
@@ -57,11 +57,8 @@ StructuredBuffer<float4> sE;
 StructuredBuffer<float4> plEr, plBr;
 RWStructuredBuffer<float4> sOut, sDet;
 bool readAt(Obj o, float3 rest, float3 g, out float3 E, out float3 B) {
-    float side = o.pts.z, rho = side * READ; int3 c0 = int3(floor((rest - rho) / side)), c1 = int3(floor((rest + rho) / side)); uint m = asuint(o.mean.w), cb = uint(o.pts.w); float w = 0; E = 0; B = 0;
-    for (int x = c0.x; x <= c1.x; ++x) for (int y = c0.y; y <= c1.y; ++y) for (int z = c0.z; z <= c1.z; ++z) {
-        uint2 h = cells[cb + cellOf(int3(x, y, z), m)];
-        for (uint k = 0; k < h.y; ++k) { uint j = inCell[h.x + k]; float3 d = places[j].rest - rest; float q = 1 - dot(d, d) / (rho * rho); if (q <= 0) continue; float v = q * q * sameSide(places[j].n, g) + 1e-5 * q; E += v * plEr[j].rgb; B += v * plBr[j].rgb; w += v; }
-    }
+    uint2 h = cells[uint(o.pts.w) + cellOf(int3(floor(rest / o.pts.z)), asuint(o.mean.w))]; float w = 0; E = 0; B = 0;
+    for (uint k = 0; k < h.y; ++k) { uint j = inCell[h.x + k]; Place p = places[j]; float3 d = p.rest - rest; float q = 1 - dot(d, d) / (p.reach * p.reach); if (q <= 0) continue; float v = (q * q * sameSide(p.n, g) + 1e-5 * q) / (p.reach * p.reach); E += v * plEr[j].rgb; B += v * plBr[j].rgb; w += v; }
     if (w <= 0) return false; E /= w; B /= w; return true;
 }
 float3 restNormal(uint tri) { uint3 f = F[tri]; float3 a = R[f.x]; return normalize(cross(R[f.y] - a, R[f.z] - a)); }

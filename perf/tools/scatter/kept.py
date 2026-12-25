@@ -5,8 +5,9 @@ LEVELS = 3; K3 = nb.types.UniTuple(nb.types.int64, 3)
 
 
 @nb.njit(cache=True)
-def darts(P, N, d, order):
-    """Points of P no nearer to each other than d, where they face the same way."""
+def darts(P, N, r, order):
+    """Points of P no nearer to each other than the mean of their radii r, where they face the same way."""
+    d = r.max()
     keep = np.empty(len(P), np.int64); n = 0; q = np.floor(P / d).astype(np.int64)
     head = nb.typed.Dict.empty(K3, nb.types.int64); nxt = np.full(len(P), -1, np.int64)
     for i in order:
@@ -18,7 +19,7 @@ def darts(P, N, d, order):
                     if k in head:
                         j = head[k]
                         while j >= 0:
-                            if (P[i, 0] - P[j, 0])**2 + (P[i, 1] - P[j, 1])**2 + (P[i, 2] - P[j, 2])**2 < d * d and N[i, 0] * N[j, 0] + N[i, 1] * N[j, 1] + N[i, 2] * N[j, 2] > .3: ok = False; break
+                            if (P[i, 0] - P[j, 0])**2 + (P[i, 1] - P[j, 1])**2 + (P[i, 2] - P[j, 2])**2 < .25 * (r[i] + r[j])**2 and N[i, 0] * N[j, 0] + N[i, 1] * N[j, 1] + N[i, 2] * N[j, 2] > .3: ok = False; break
                             j = nxt[j]
                     if not ok: break
                 if not ok: break
@@ -28,6 +29,11 @@ def darts(P, N, d, order):
 def spread(V, F, n, seed):
     """n points on the triangles, even by area: triangle, barycentrics."""
     r = np.random.default_rng(seed); a = np.linalg.norm(np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]), axis=1) / 2; c = np.cumsum(a); t = np.minimum(np.searchsorted(c, (np.arange(n) + r.random(n)) / n * c[-1]), len(F) - 1); u, v = np.sqrt(r.random(n)), r.random(n); return t, np.stack([u * (1 - v), u * v], 1), c[-1]
+def by_relief(P, N, d, small):
+    """How far apart places may stand: nearer where the surface turns within that distance, further where it is flat, at about the same number in all."""
+    from scipy.spatial import cKDTree
+    n = len(P); m = min(n, 400000); s = np.linspace(0, n - 1, m).astype(int); T = cKDTree(P[s]); e, i = T.query(P[s], 28, workers=4); near = e < d; near[:, 0] = False; c = np.einsum('ik,ijk->ij', N[s], N[s][i]); same = near & (c > -.2); a = np.sqrt((np.where(same, 2 - 2 * c, 0)).sum(1) / np.maximum(same.sum(1), 1)); a = a[i[:, :12]].mean(1)  # the angle by which normals differ within d
+    f = np.clip(.16 / np.maximum(a, 1e-3), .33, 1.35); f *= math.sqrt((1 / f**2).mean()); f = np.clip(f, max(.3, .25 * small / d), 1.6); f = f[i[:, :12]].mean(1); return d * f[T.query(P, 1, workers=4)[1]]
 def on(V, F, t, b): w = np.stack([1 - b.sum(1), b[:, 0], b[:, 1]], 1); return np.einsum('ij,ijk->ik', w, V[F[t]])
 def nearest(P, N, Q, M, lead=.6):
     """For each point P the place Q nearest to it that faces its way."""
@@ -37,17 +43,17 @@ def nearest(P, N, Q, M, lead=.6):
 
 class Kept:
     """places: triangle, barycentrics, rest place and normal, spots (S a place), parents; rows: entries of light exchanged."""
-    def __init__(k, study, i, spacing=None, most=16384, S=8, walks=4096, M=96):
+    def __init__(k, study, i, spacing=None, most=16384, S=8, walks=4096, M=96, relief=False):
         T = study.S.things[i]; k.i, k.S = i, S; V, F = T.V, T.F; t0 = time.time(); area = np.linalg.norm(np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]), axis=1).sum() / 2; mfp = max(T.mfp)
-        k.d = d = max(spacing or .5 * mfp, math.sqrt(area / most * .68)); n = int(min(area / (d * d) * 30, 4e6)); t, b, _ = spread(V, F, n, 1); P = on(V, F, t, b); g = np.cross(V[F[t, 1]] - V[F[t, 0]], V[F[t, 2]] - V[F[t, 0]]); g /= np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-30)
-        q = darts(P, g, d, np.random.default_rng(2).permutation(n)); k.n = len(q); o = morton(P[q]); q = q[o]; k.P, k.N, k.tri, k.bary = P[q], g[q], t[q], b[q]; own = nearest(P, g, k.P, k.N); k.area = np.bincount(own, minlength=k.n) * area / n; k.area = np.maximum(k.area, area / n)
+        k.d = d = max(spacing or .5 * mfp, math.sqrt(area / most * .68)); n = int(min(area / (d * d) * 40, 4e6)); t, b, _ = spread(V, F, n, 1); P = on(V, F, t, b); g = np.cross(V[F[t, 1]] - V[F[t, 0]], V[F[t, 2]] - V[F[t, 0]]); g /= np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-30); r = np.full(n, d) if not relief else by_relief(P, g, d, min(T.mfp))
+        q = darts(P, g, r, np.random.default_rng(2).permutation(n)); k.n = len(q); o = morton(P[q]); q = q[o]; k.P, k.N, k.tri, k.bary, k.r = P[q], g[q], t[q], b[q], r[q]; own = nearest(P, g, k.P, k.N); k.area = np.bincount(own, minlength=k.n) * area / n; k.area = np.maximum(k.area, area / n)
         # spots: S of a place's points, the first the place itself, each as far from the others as it can be
         o = np.argsort(own, kind='stable'); st = np.searchsorted(own[o], np.arange(k.n)); cnt = np.bincount(own, minlength=k.n); k.spots = pick(P, o, st, cnt, q, S); k.st, k.sb = t[k.spots], b[k.spots]; mean_colour(study, k, T)
         # coarser levels: every 6th place or so stands for those about it
-        k.level = [np.arange(k.n)]; k.nlev = [k.n]; k.up = []; Q, M_ = k.P, k.N
-        for l in range(1, LEVELS): s = darts(Q, M_, d * 2.4**l, np.random.default_rng(l).permutation(len(Q))); s = s[np.argsort(s)]; k.up.append(nearest(Q, M_, Q[s], M_[s])); Q, M_ = Q[s], M_[s]; k.nlev.append(len(s))
+        k.level = [np.arange(k.n)]; k.nlev = [k.n]; k.up = []; Q, M_, q = k.P, k.N, k.r
+        for l in range(1, LEVELS): s = darts(Q, M_, q * 2.4**l, np.random.default_rng(l).permutation(len(Q))); s = s[np.argsort(s)]; k.up.append(nearest(Q, M_, Q[s], M_[s])); Q, M_, q = Q[s], M_[s], q[s]; k.nlev.append(len(s))
         k.t_places = time.time() - t0
-        key = f'{study.S.name}-{T.name}-{k.n}-{d:.5g}-{walks}-{M}-v2-{np.round(T.mfp, 7)}-{np.round(T.color, 4)}-{V.shape}'.replace(' ', ''); import hashlib; k.path = f'{os.path.expanduser(os.environ.get("SCATTER_ROOT", "~/3d-scatter"))}/kept/{study.S.name}-{T.name}-{hashlib.md5(key.encode()).hexdigest()[:10]}.npz'
+        key = f'{study.S.name}-{T.name}-{k.n}-{d:.5g}-{walks}-{M}-v3-{np.round(T.mfp, 7)}-{np.round(T.color, 4)}-{V.shape}-{relief}'.replace(' ', ''); import hashlib; k.path = f'{os.path.expanduser(os.environ.get("SCATTER_ROOT", "~/3d-scatter"))}/kept/{study.S.name}-{T.name}-{hashlib.md5(key.encode()).hexdigest()[:10]}.npz'
         k.walks, k.M = walks, M
 
 
@@ -122,6 +128,19 @@ def thin(rows, up0, up1, n1, n2, M):
         for j in range(n0):
             if rows[r, j, 0] + rows[r, j, 1] + rows[r, j, 2] > 0 and o1[up0[j]] and k < M: idx[r, k] = j; w[r, k] = rows[r, j]; k += 1
     return idx, w
+@nb.njit(parallel=True, cache=True)
+def by_formula(P, N, A, colour, mfp, b, n):
+    """Rows without a walk: Christensen and Burley's profile by the straight distance through the thing, as if it had no other side. For what has no time for walks."""
+    out = np.zeros((n, len(P), 3), np.float32)
+    for r in nb.prange(n):
+        i = b + r
+        for c in range(3):
+            C = min(colour[i, c], .999); k = (1.9 - C + 3.5 * (C - .8)**2) / mfp[c]; r0 = math.sqrt(A[i] / math.pi); out[r, i, c] = C * (1 - .25 * math.exp(-k * r0) - .75 * math.exp(-k * r0 / 3))
+            for j in range(len(P)):
+                if j != i:
+                    d = math.sqrt((P[i, 0] - P[j, 0])**2 + (P[i, 1] - P[j, 1])**2 + (P[i, 2] - P[j, 2])**2)
+                    if k * d < 30: out[r, j, c] = C * k * (math.exp(-k * d) + math.exp(-k * d / 3)) / (8 * math.pi * d) * A[j]
+    return out
 def gather_groups(r, b, k, G1, G2, C):
     """Adds the rows of places b.. to those of their groups, told by groups: what is far away is taken from there, where many more walks stand behind it."""
     from scipy.sparse import csr_matrix
@@ -133,11 +152,11 @@ def centres(k):
 def smooth_far(k, x, w, G1, G2, tau=4.):
     """What a place takes from far away changes slowly from place to place: it comes from the rows of the groups about it, between them by distance."""
     from scipy.spatial import cKDTree
-    c, q, a = centres(k); n1 = k.nlev[1]; G1 = G1 / np.bincount(k.up[0], minlength=n1)[:, None, None]; G2 = G2 / np.bincount(k.up[1][k.up[0]], minlength=k.nlev[2])[:, None, None]; D1, D2 = k.d * 2.4, k.d * 2.4**2; out = w.copy(); moved = 0.
+    c, q, a = centres(k); n1 = k.nlev[1]; G1 = G1 / np.bincount(k.up[0], minlength=n1)[:, None, None]; G2 = G2 / np.bincount(k.up[1][k.up[0]], minlength=k.nlev[2])[:, None, None]; D1, D2 = k.r * 2.4, k.r * 2.4**2; m1, m2 = k.d * 2.4, k.d * 2.4**2; out = w.copy(); moved = 0.
     def about(l, D): d, i = cKDTree(np.concatenate([c[l], q[l] * D], 1)).query(np.concatenate([k.P, k.N * D], 1), min(6, k.nlev[l])); s = np.maximum(1 - (d / (d[:, -1:] * 1.001 + 1e-12))**2, 0)**2 + 1e-9; return i, s / s.sum(1, keepdims=True)
-    i1, s1 = about(1, D1); i2, s2 = about(2, D2); ok = x >= 0; lev = np.where(x >= k.n + n1, 2, np.where(x >= k.n, 1, 0)); g = np.where(lev == 2, x - k.n - n1, np.where(lev == 1, x - k.n, x)); r = np.arange(k.n)[:, None]
+    i1, s1 = about(1, m1); i2, s2 = about(2, m2); ok = x >= 0; lev = np.where(x >= k.n + n1, 2, np.where(x >= k.n, 1, 0)); g = np.where(lev == 2, x - k.n - n1, np.where(lev == 1, x - k.n, x)); r = np.arange(k.n)[:, None]
     for l in (0, 1, 2):
-        m = ok & (lev == l); i, j = np.nonzero(m); e = g[i, j]; d = np.linalg.norm(c[l][e] - k.P[i], axis=1); f2 = d > tau * D2; f1 = ~f2 & (d > tau * D1) if l < 2 else np.zeros(len(d), bool)
+        m = ok & (lev == l); i, j = np.nonzero(m); e = g[i, j]; d = np.linalg.norm(c[l][e] - k.P[i], axis=1); f2 = d > tau * D2[i]; f1 = ~f2 & (d > tau * D1[i]) if l < 2 else np.zeros(len(d), bool)
         for f, G, near, sh in ((f1, G1, i1, s1), (f2, G2, i2, s2)):
             if not f.any(): continue
             ii, jj, ee = i[f], j[f], e[f]
@@ -145,6 +164,10 @@ def smooth_far(k, x, w, G1, G2, tau=4.):
             else: p1 = ee if l == 1 else k.up[0][ee] if l == 0 else None; p, part = (ee, 1.) if l == 2 else (k.up[1][p1], a[l][ee] / a[2][k.up[1][p1]])
             v = sum(G[near[ii, h], p] * sh[ii, h][:, None] for h in range(near.shape[1])); out[ii, jj] = v * (np.asarray(part).reshape(-1, 1) if np.ndim(part) else part)
     return out
-def grid(P, r):
-    """Places by cells of side r, hashed: heads (first, count) and the order."""
-    m = 1 << max(10, int(math.ceil(math.log2(len(P) * 2)))); q = np.floor(P / r).astype(np.int64).astype(np.uint32); h = ((q[:, 0] * np.uint32(73856093)) ^ (q[:, 1] * np.uint32(19349663)) ^ (q[:, 2] * np.uint32(83492791))) & np.uint32(m - 1); o = np.argsort(h, kind='stable'); c = np.bincount(h, minlength=m); return np.stack([np.r_[0, np.cumsum(c)[:-1]], c], 1).astype(np.uint32), o, m
+def grid(P, rho, side):
+    """For each cell of side `side`, by hash, the places whose reach `rho` touches it: a reader asks one cell."""
+    m = 1 << max(10, int(math.ceil(math.log2(len(P) * 8)))); lo = np.floor((P - rho[:, None]) / side).astype(np.int64); hi = np.floor((P + rho[:, None]) / side).astype(np.int64); H, J = [], []; w = (hi - lo).max(0) + 1
+    for x in range(w[0]):
+        for y in range(w[1]):
+            for z in range(w[2]): c = lo + (x, y, z); near = np.clip(P, c * side, (c + 1) * side); j = np.flatnonzero((c <= hi).all(1) & (((near - P)**2).sum(1) < rho**2)); q = c[j].astype(np.uint32); H.append(((q[:, 0] * np.uint32(73856093)) ^ (q[:, 1] * np.uint32(19349663)) ^ (q[:, 2] * np.uint32(83492791))) & np.uint32(m - 1)); J.append(j)
+    H, J = np.concatenate(H), np.concatenate(J); o = np.argsort(H, kind='stable'); c = np.bincount(H, minlength=m); return np.stack([np.r_[0, np.cumsum(c)[:-1]], c], 1).astype(np.uint32), J[o], m

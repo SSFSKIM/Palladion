@@ -7,7 +7,7 @@ todo = [(i, y) for i in range(nf) for y in W + ['exact'] if not os.path.exists(f
 if todo:
     s = Ways(n, w, h); b = s.BUILD_T if s.BUILD_T >= 0 else t0; s.frame(b); s.build(); s.frame(b); s.rows()
     for i in sorted({i for i, _ in todo}):
-        if time.time() - T0 > 80: print(f'{n}: frame {i} of {nf}, more next time', flush=True); sys.exit(3)
+        if time.time() - T0 > env('PATIENCE', 80.): print(f'{n}: frame {i} of {nf}, more next time', flush=True); sys.exit(3)
         s.see(t0 + i / s.S.fps); np.save(f'{D}/mask-{i:03d}.npy', s.mask())
         for y in W + ['exact']:
             p = f'{D}/{y.replace(":", "")}-{i:03d}.npy'

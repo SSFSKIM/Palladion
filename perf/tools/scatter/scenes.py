@@ -142,6 +142,8 @@ class Scene:
         """Her fingers with the flame right behind them: the light that comes through is most of what is seen."""
         s.rain(head=False, hair=False); c = np.array((-.110, -.505, .214))
         s.lamps = lambda t: [Lamp('ball', np.array((1., .52, .19)) * .20, at=(-.116 + .006 * math.sin(2 * t), -.468, .176), radius=.006), Lamp('rect', np.array((.4, .6, 1.)) * .9, at=c + (-.4, -.25, .3), look=c, size=(.3, .3))]
+        if 'cut' in s.how:  # her arm alone: what the rest of her body costs in places is a question of its own
+            b = s.things[0]; f = b.V[b.F].mean(1); m = (f[:, 1] < -.36) & (f[:, 0] < .02); b.F = b.F[m]
         s.sky = ((.010, .014, .024), (.006, .004, .002)); s.ev = .2; s.orbit(c + (.03, -.24, .05), c, 16, 34)
 
     def jade(s):

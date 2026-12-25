@@ -35,10 +35,10 @@ void csSpread(uint3 id : SV_DispatchThreadID) {  // one step of a filter with ho
 // The way of most engines: the light about, over what the view sees, weighed by the medium's spread and by what was found.
 #ifndef THROUGH
 StructuredBuffer<float4> sE;
-#endif
 [shader("compute")][numthreads(8, 8, 1)]
 void csScreen(uint3 id : SV_DispatchThreadID) {
     if (any(id.xy >= P.size)) return; uint i = id.y * P.size.x + id.x; if (!any1(i)) return; Surf s = surf(i); Obj o = objs[s.obj]; if (o.look.y != 1) return; float3 k = kappaOf(clamp(s.c, 0, .999), o.mfp.rgb); float R = 12 / min(k.x, min(k.y, k.z)); float3 sum = 0, all = 0; uint n = P.n; float turn = P.b.z > 0 ? 6.2831853 * frac(52.9829189 * frac(dot(float2(id.xy), float2(.06711056, .00583715)))) : 0;
     for (uint a = 0; a < n; ++a) { float u = (a + .5) / n, r = R * u * u * u, ph = a * 2.39996323 + turn; float area = 2 * 3.14159265 * r * 3 * R * u * u / n; float2 q = r / s.px * float2(cos(ph), sin(ph)); int2 c = int2(id.xy) + int2(round(q)); if (any(c < 0) || any(c >= int2(P.size))) continue; uint j = c.y * P.size.x + c.x; if (!any1(j)) continue; Surf t = surf(j); if (t.obj != s.obj) continue; float d = max(distance(t.p, s.p), .25 * s.px); float3 w = (exp(-k * d) + exp(-k * d / 3)) * k / (8 * 3.14159265 * d) * area; sum += w * sE[j].rgb; all += w; }
     sSum[i] = float4(all.x > 0 ? s.c * sum / all : s.c * sE[i].rgb, 1);
 }
+#endif
