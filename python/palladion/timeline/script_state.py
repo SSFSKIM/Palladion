@@ -904,10 +904,6 @@ class ScriptState:
             for leaf in unit:
                 leaf.held = self._held(leaf, holds, order)
                 self._fits_now(leaf, waiting)
-                if "_placements" in vars(leaf.item):
-                    from palladion.mobject import pose
-
-                    pose.begin(leaf.item, self)
                 if self._inside and leaf.decision.kind != _NOOP:
                     self._apart_from_its_whole(leaf.item)
             if len(unit) > 1 and self._from_one_start(unit, writing):
@@ -1923,11 +1919,11 @@ class ScriptState:
         for h, now in pairs:
             new = made[id(now)]
             self._inside.pop(id(h), None)
-            lost = self._wears(h, new, item)
             if not follows:
                 self.redrawn.add(id(h))
                 if h.node is not None:
                     self._drew(item, h, [new], False)
+            lost = self._wears(h, new, item)
             if h.node is not None:
                 self.memo[id(h.node)] = new.node
             mark = self.unknown.get(id(h))
@@ -1951,10 +1947,11 @@ class ScriptState:
         return target
 
     def _drew(self, item, h, shapes: list, whole: bool) -> None:
-        from palladion.mobject.pose import Drawn, place
+        """`h` is drawn as `shapes` from here on; said while its shadow is still what `item` finds."""
+        from palladion.mobject.pose import Drawn, own_after, place
 
         by, was = item._made_seq, self.drawn.get(id(h))
-        self.drawn[id(h)] = Drawn(by, list(map(place, shapes)), whole, by if "_read_at_line" not in vars(item) else was and was.of)
+        self.drawn[id(h)] = Drawn(by, list(map(place, shapes)), whole, own_after(self, item, h, whole), by if "_read_at_line" not in vars(item) else was and was.of)
 
     def _wears(self, h, new, item) -> _Unknown | None:
         """`new` is `h`'s shadow from here on, in its groups too, and in the slot it has in a layout. What it was given
@@ -1995,6 +1992,7 @@ class ScriptState:
         source, target = item.mobjects[0], item.target_mobject
         with Off():
             worn = copy_placed(self._worn(item), {})
+        self._drew(item, source, worn._carriers(), True)
         mark = _Unknown(item, f"leaves {source!r} wearing {target!r}'s points, whose members and owners are not as "
                               f"they were: read {target!r}")
         for real in reachable([source])[1:]:
@@ -2007,7 +2005,6 @@ class ScriptState:
         if (lost := self._wears(source, worn, item)) is not None:
             self._mark(source, lost)
         self.worn.add(id(source))
-        self._drew(item, source, worn._carriers(), True)
         self.redrawn.update(id(x) for x in reachable([source]))
         self.pinned.append(source)
 

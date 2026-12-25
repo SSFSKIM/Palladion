@@ -358,9 +358,11 @@ inline constexpr schema::PropertyId kEdgePlaceProps[] = {schema::PropertyId::Tra
 inline bool is_form(schema::NodeKind k) {
   return k == schema::NodeKind::Form || k == schema::NodeKind::FormLamp || k == schema::NodeKind::FormPaint || k == schema::NodeKind::FormLight;
 }
-inline constexpr schema::PropertyId kShaderProps[] = {schema::PropertyId::ShaderElement};  // of a shader's ShaderValue nodes
-/// A shader of the package, or a value of one (package.fbs Shader).
-inline bool is_shader(schema::NodeKind k) { return k == schema::NodeKind::Shader || k == schema::NodeKind::ShaderValue; }
+/// What gives a shader its fields: a ShaderValue its numbers, a SampledField the moment along its samples.
+inline schema::PropertyId given_by(schema::NodeKind k) { return k == schema::NodeKind::SampledField ? schema::PropertyId::SampleTime : schema::PropertyId::ShaderElement; }
+inline constexpr schema::PropertyId kShaderProps[] = {schema::PropertyId::ShaderElement, schema::PropertyId::SampleTime};
+/// A shader of the package, or what gives one a field (package.fbs Shader).
+inline bool is_shader(schema::NodeKind k) { return k == schema::NodeKind::Shader || k == schema::NodeKind::ShaderValue || k == schema::NodeKind::SampledField; }
 /// A node that only what uses it sees (package.fbs LinearGradient).
 inline bool is_definition(schema::NodeKind k) {
   return k == schema::NodeKind::GradientStop || k == schema::NodeKind::StopList || k == schema::NodeKind::LinearGradient ||

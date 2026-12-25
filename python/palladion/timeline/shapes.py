@@ -110,6 +110,7 @@ class Shape:
     shapes: object = None
     apart: tuple | None = None  # how far its way goes, where the object's own place goes it; `jumps`: from its first frame
     jumps: bool = False
+    went: Tracker | None = None  # how far its way goes, for what asks before it is written (`Shapes.went`)
 
     def at(self, p, index: int):
         """The progress of pair `index` at the animation's own progress `p`."""
@@ -661,6 +662,22 @@ class Shapes:
             return None
         return tuple(look)
 
+    def went(self, made: int) -> tuple:
+        """How far the way of a change of shape goes in the scene, x and y, for what is written before that is known; `made`:
+        the animation that is one, by its place among all that were made."""
+        c = self.compiler
+        item = next((it for it in c.items if it._made_seq == made), None)
+        if item is None:
+            return 0.0, 0.0
+        c.plan(item)
+        shape = next((s for s in self.all if s.item is item), None)
+        if shape is None:
+            return 0.0, 0.0
+        if shape.went is None:
+            shape.went = _held_way(shape)
+            shape.went.found_at_build = True
+        return tuple(shape.went.read("value", i) for i in range(2))
+
     def changing(self, node) -> list:
         """The animations that change what `node` draws."""
         return [p.shape.item for p in self._of.get(id(node), ())]
@@ -668,6 +685,18 @@ class Shapes:
     def changed(self, node, item) -> bool:
         """Whether `node` keeps an outline that a change of shape before `item` gave it."""
         return any(p.shape.stays and self.began(p.shape.item, item) for p in self._of.get(id(node), ()))
+
+    def gave_its_own(self, node, items) -> bool:
+        """Whether what `node` draws while `items` play is an outline that a change of shape gave it, whatever its own is
+        computed from."""
+        its = [play for play in (p.shape.item for p in self._of.get(id(node), ()) if p.shape.stays) if any(play is not x for x in items)]
+        for play in its:
+            for item in items:
+                if self.began(item, play) and not self.over(item, play):
+                    raise NotImplementedError(
+                        f"{_said(play)} gives {_name(node)}, which is drawn from what {_said(item)} moves, a shape of its own while "
+                        "that runs. Start it with that, or after it")
+        return any(not self.began(item, play) for play in its for item in items)
 
     def by(self, node, item) -> Shape | None:
         """The change of shape `item` plays, where `node` draws it as a leaf of the object, or is what its way moves."""
@@ -1197,6 +1226,8 @@ class Shapes:
         carried = {} if apart is None or shape.drawer == "source" else self._carried(shape)
         jumps = bool(beside or carried)
         shape.apart, shape.jumps = (None if carried else apart) or (0.0, 0.0), jumps
+        if shape.went is not None and apart is not None and not any(isinstance(x, Expr) for x in apart):
+            shape.went.value = apart
         taken_there = id(shape.clock.interval) in self.round  # from where it stood before it is put there
         for pair in shape.pairs if jumps else ():
             with_it = next((carried[id(n)] for n in _above(pair.node) if id(n) in carried), (False, False))
@@ -1337,8 +1368,7 @@ class Shapes:
         elif not lay:
             return (math.inf, math.inf), False
         else:  # once, for every outline and every place that goes by it
-            way = Tracker(type_name="Way")
-            way.site, way.value = shape.item.site, (0.0, 0.0)
+            way = shape.went or _held_way(shape)
             self.ways[id(way)] = way
             ends = [m or self._middle(side.values(), shape.item, True, REACH) for m, side in zip(known, sides)]
             self.compiler.change(Change(way, "value", lambda p, cur: tuple(b - a for a, b in zip(*ends, strict=True))),
@@ -1674,6 +1704,13 @@ class Shapes:
                     if not s.stays:
                         steps.append((_Event(0.0, iv, "end", s.item, k + 1), node, node.base(prop)))
                     c._write_said(node, prop, steps)
+
+
+def _held_way(shape: Shape) -> Tracker:
+    """What holds how far the way of `shape` goes."""
+    way = Tracker(type_name="Way")
+    way.site, way.value = shape.item.site, (0.0, 0.0)
+    return way
 
 
 def _comes_back(clip) -> bool:

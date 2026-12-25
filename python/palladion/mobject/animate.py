@@ -215,7 +215,7 @@ class AnimationBuilder(Animation):
         vars(replay)["_made_seq"] = self._made_seq  # the author's line, where `fills` answers
         token = PLACED_AGAIN.set(tuple(self.__dict__.get("_placed_in", ())))
         if "_placements" in vars(self):  # where `set(placement=...)` found each is to go
-            vars(replay).update(_placements_again=(self._placements, self.__dict__.get("_film")), _placements_of=self.mobject)
+            vars(replay).update(_placements_again=(self._placements, self.__dict__.get("_compiler")), _placements_of=self.mobject)
         try:
             for name, args, kwargs in self._calls:
                 getattr(replay, name)(*operand(args), **{k: operand(v) for k, v in kwargs.items()})

@@ -62,7 +62,9 @@ facts_through_reads	e1a097c9c51038fe063c24a2966c4dcb
 # them); nothing it reads moves a surface or thins it, so what changes_of asks of a step's paint stands.
 # C2 read (schema 56): a path's edge waits for its Edge's numbers, its places and its stops (gradient_follows, still.cpp and
 # presence take the same through EdgePrep::each_value).
-read_graph	c910463989b6d5e08edfce6a76b8e8d3
+# N6 (schema 58): and for the moment along the samples of the fields that shader reads (SampledField's SampleTime), by the
+# same list (NodePrep::shader_values, given_by).
+read_graph	da84bd55b353bf1b3d4030cb98cee080
 point_frames	101ec5061942aee0956cf735db185722
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b

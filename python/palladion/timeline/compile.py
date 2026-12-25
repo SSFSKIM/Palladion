@@ -185,7 +185,7 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
         return done.wire
     finally:
         for it in compiler.items:
-            vars(it).pop("_film", None)
+            vars(it).pop("_compiler", None)
         if replaced is not None:
             if "lens" in compiler.__dict__:
                 compiler.lens.close()
@@ -1988,7 +1988,7 @@ class Compiler(PresenceMixin):
         if c.silent:
             return
         self._touch(node)
-        if c.prop in TRANSFORM and not (self._reshapes and any(self.shapes.changed(node, w) for w in c.by or (self.current,))) and (
+        if c.prop in TRANSFORM and not (self._reshapes and self.shapes.gave_its_own(node, c.by or (self.current,))) and (
                 c := mapped.left_to(c, c.by or (self.current,), Node.base, self.held, self.__dict__.setdefault("_outlines", {})
                                     if self.s._script is None else self.s._script.outlines)) is None:
             return
@@ -2387,7 +2387,7 @@ class Compiler(PresenceMixin):
             return
         planned.add(id(item))
         if "_placements" in vars(item):
-            vars(item)["_film"] = self, item  # which say how what it puts back stands by then (`mobject.pose`), until `wire` ends
+            vars(item)["_compiler"] = self  # which says how what it puts back is written (`mobject.pose`), until `wire` ends
         if item.__dict__.get("_deferred"):
             self.lens.prepare(item)
         item._plan(self)

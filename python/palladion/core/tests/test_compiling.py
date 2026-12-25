@@ -17,6 +17,7 @@ from palladion.core import (Camera, Dash, Equation, ExprPath, Flex, Glyph, Grid,
                             Tracker)
 from palladion.core import nodes as N
 from palladion.core import timing as T
+from palladion.core.fields import Axis, SampledField
 from palladion.core.shaders import Shader, ShaderValue
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
@@ -143,6 +144,13 @@ def a_table() -> Table:
     return t
 
 
+def a_field() -> SampledField:
+    f = SampledField(Axis(2, 0.0, 1.0), step=100, flow="flow")
+    f.sampled("flow", 1)
+    f.sample({"flow": [[0.0, 1.0], [2.0, 3.0]]}, count=2)
+    return f
+
+
 def one_of(cls: type) -> N.Node:
     """An instance of each node class: a class missing here fails the test below."""
     s = Scene()
@@ -169,7 +177,7 @@ def one_of(cls: type) -> N.Node:
         N.FormPaint: lambda: N.FormPaint(N.Form([N.FormPiece("swell", (0, 0))], [(0, 0, 0, 1)])),
         N.Edge: lambda: N.Edge(N.EdgePlace()), N.EdgePlace: lambda: N.EdgePlace(),
         N.FormLight: lambda: N.FormLight(N.FormLamp(), N.StopList()),
-        Table: lambda: a_table(),
+        Table: lambda: a_table(), SampledField: lambda: a_field(),
         Copies: lambda: Copies(Table(1)),
         ShaderValue: lambda: ShaderValue("tint", 0, 3),
         Shader: lambda: Shader((("a.slang", "struct A {}"),), "A", textures={"grain": np.zeros((2, 3, 4), np.uint8)}, size=(4, 4)),

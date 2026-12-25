@@ -431,8 +431,7 @@ class Along:
         """Whether no value places, turns, sizes or shapes `node`."""
         if id(node) not in self.plain:
             self.plain[id(node)] = not any(isinstance(v, X.Expr) for p in PLACING for v in _components(self.base(node, p))) and \
-                not any(isinstance(e, X.Expr) for name in ("points", "components") if isinstance(
-                    v := getattr(node, name, None), tuple) for e in v)
+                not N.outline_exprs(node)
         return self.plain[id(node)]
 
     def _goes(self, r) -> bool | None:
@@ -687,7 +686,7 @@ class Move:
         middle = _middle_read(node)
         M = self._linear_now(node, inputs) if self._turns(node) else _linear_found(node)
         arm = [sum(M[i][j] * middle[j] for j in range(3)) for i in range(3)]
-        return tuple(x + (a - (m - o)) for x, a, m, o in
+        return tuple(x if m is a else x + (a - (m - o)) for x, a, m, o in
                      zip(live, arm, fn(progress, *arm), fn(progress, 0., 0., 0.), strict=True))
 
     # -- what already moves

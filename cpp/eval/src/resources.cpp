@@ -276,9 +276,10 @@ bool check_geometry_resources(const S::ScenePackage& package, std::uint32_t coun
     } else if (const S::RestMesh* net = n.kind_as_RestMesh()) {
       if (auto why = rest_mesh_refusal(*net, count, resource); !why.empty())
         refuse((n.type_name() ? n.type_name()->str() : "RestMesh") + (n.key() ? "[" + n.key()->str() + "]" : "") + " (node " + std::to_string(i) + "): " + why);
-    } else if (const S::Table* table = n.kind_as_Table()) {
-      if (const std::string why = table_data_problem(*table, {resource, count}); !why.empty()) {
-        ir::Diagnostic& d = diagnostics.add(ir::code("TABLE_INVALID"), (n.type_name() ? n.type_name()->str() : "Table") +
+    } else if (n.kind_as_Table() || n.kind_as_SampledField()) {
+      const S::Table* table = n.kind_as_Table();
+      if (const std::string why = table ? table_data_problem(*table, {resource, count}) : field_data_problem(*n.kind_as_SampledField(), {resource, count}); !why.empty()) {
+        ir::Diagnostic& d = diagnostics.add(table ? ir::code("TABLE_INVALID") : ir::code("FIELD_INVALID"), (n.type_name() ? n.type_name()->str() : S::EnumNameNodeKind(n.kind_type())) +
                                                 (n.key() ? "[" + n.key()->str() + "]" : "") + " (node " + std::to_string(i) + "): " + why);
         d.node_id = n.id();
         if (const auto* pv = n.provenance()) {
