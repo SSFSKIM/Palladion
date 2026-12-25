@@ -58,7 +58,7 @@ A form is in the coordinates of what `set_light` was called on. Typed places sta
 `shadow=` is how much of the near lamps the parts take from one another (the engine page's section 4). It is .9 by itself (palladion-architecture-design, 2026-12-25, for the owner to turn round): without it a figure is lit in pieces, in a flat style too. What an author would have to say for it is found:
 
 - **Who throws one:** the members of what is lit, each as one, on what was drawn before it. A head doesn't darken itself, for its shapes are one thing. A member of one shape that lies wholly on what is below it is a marking and throws none, nor does what is as thin as a line. `casts=` says it by hand.
-- **With what body:** up to eight capsules in each outline, chosen by how much of it they fill, which is 93 % on the figures tried. The shadow's edge comes from them, so what they leave out matters: at 87 % a wrist let light through.
+- **With what body:** the fewest capsules in each outline, up to eight, that leave nothing bare thicker than .22 of its thickest. A bar is one, a bent arm three. More of them fill it better and look worse: one that only fills a corner throws a finger beside the limb's shadow. Coarser, a wrist lets light through.
 - **How high:** a part lies on the form of what is under it, on the highest within its own thickness, and is as high over that as its outline swells. On the common swell of the whole drawing an arm is sunk in the coat and throws nothing; where the coat ends a neck would sink with it, and throw a torn edge.
 - **How far:** 3 of the thickest radius, which in a drawing reaches into the dark side; shorter, a lit strip is left between the two. Its edge begins crisp and grows by a quarter of the way.
 
