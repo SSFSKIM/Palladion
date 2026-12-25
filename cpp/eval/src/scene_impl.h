@@ -709,13 +709,33 @@ void each_taken(const std::vector<NodePrep>& nodes, std::uint32_t user, const Pa
   if (use.rest != 0xFFFFFFFFu) points(use.rest);
   for (const std::uint32_t s : use.stops) values(s, Ids(kStopProps));
   if (use.form != 0xFFFFFFFFu) {
+    const auto lies = [&](std::uint32_t n, std::int32_t common, bool apart) {  // reads.cpp `lies`
+      constexpr S::PropertyId stands[] = {S::PropertyId::WorldChoice, S::PropertyId::Distance};
+      for (const std::uint32_t from : {user, n})
+        for (std::int32_t m = std::int32_t(from); m != common; m = nodes[std::size_t(m)].parent) {
+          place(std::uint32_t(m));
+          if (apart) values(std::uint32_t(m), Ids(stands));
+        }
+    };
     values(use.node, Ids(kFormPaintProps)), values(use.form, Ids(kFormProps)), points(use.form);
     for (const PaintPrep::LightPrep& l : use.lights) {
       values(l.node, Ids(kLightProps)), values(l.lamp, Ids(kLampProps));
       for (const std::uint32_t s : l.stops) values(s, Ids(kStopProps));
-      for (const std::uint32_t from : {user, l.lamp})
-        for (std::int32_t m = std::int32_t(from); m != l.common; m = nodes[std::size_t(m)].parent) place(std::uint32_t(m));
+      lies(l.lamp, l.apart ? -1 : l.common, l.apart);
     }
+    for (const PaintPrep::CasterPrep& c : use.casters) {
+      constexpr S::PropertyId fades[] = {S::PropertyId::Opacity, S::PropertyId::Visible, S::PropertyId::LayerOpacity, S::PropertyId::Brightness};
+      lies(c.node, c.apart ? -1 : c.common, c.apart);
+      for (std::int32_t m = std::int32_t(c.node); m != c.common && !c.placed; m = nodes[std::size_t(m)].parent) values(std::uint32_t(m), Ids(fades));
+      constexpr S::PropertyId choice[] = {S::PropertyId::Choice};
+      values(c.node, Ids(choice));
+      if (c.pieces) points(c.form);
+      else nodes[c.node].any_source([&](const SourcePrep& s) {
+        if (s.fill_paint && s.fill_paint->form != 0xFFFFFFFFu) points(s.fill_paint->form);
+        return false;
+      });
+    }
+    if (use.base) each_taken(nodes, user, *use.base, values, points, place);
     return;
   }
   constexpr S::PropertyId blur[] = {S::PropertyId::BlurSigma};

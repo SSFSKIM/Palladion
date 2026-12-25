@@ -2812,7 +2812,7 @@ std::optional<Alone> alone_of(const SceneEvaluator::Impl& e, std::uint32_t sourc
 
 /// The picture as `user` paints with it: how it lies, what fades it, and by how much it is blurred.
 EvaluatedPaint picture_of(const SceneEvaluator::Impl& e, const NodePrep::PaintPrep& use, std::uint32_t user,
-                          const StepScene& scene) {
+                          const StepScene& scene, const StepScene& definition) {
   EvaluatedPaint g;
   g.source = use.source;
   g.interpolation = use.interpolation;
@@ -2874,9 +2874,10 @@ EvaluatedPaint gradient_of(const NodePrep::PaintPrep& use, const EvaluatedNode& 
 
 /// What `c` takes the lamps from `user` with as it stands (package.fbs FormCaster), or nothing.
 std::optional<EvaluatedPaint::FormCaster> caster_of(const SceneEvaluator::Impl& e, const NodePrep::PaintPrep& use, const NodePrep::PaintPrep::CasterPrep& c, std::uint32_t user,
-                                                    const StepScene& scene) {
+                                                    const StepScene& scene, const StepScene& frame) {
   EvaluatedPaint::FormCaster out;
-  const auto shows = alone_of(e, c.node, user, c.common, c.placed, scene);
+  // One that lies beside another shows as it stands in the frame, as a picture's source does.
+  const auto shows = alone_of(e, c.node, user, c.common, c.placed, c.placed ? frame : scene);
   const NodePrep& p = e.nodes[c.node];
   if (!shows || !(shows->alpha > 0) || !p.chosen(scene.node(c.node))) return std::nullopt;
   out.alpha = shows->alpha;
@@ -2918,7 +2919,7 @@ std::optional<EvaluatedPaint::FormCaster> caster_of(const SceneEvaluator::Impl& 
 }
 
 /// The light of a form as `user` paints with it (package.fbs FormPaint).
-EvaluatedPaint lit_form(const SceneEvaluator::Impl& e, const NodePrep::PaintPrep& use, std::uint32_t user, const StepScene& scene) {
+EvaluatedPaint lit_form(const SceneEvaluator::Impl& e, const NodePrep::PaintPrep& use, std::uint32_t user, const EvaluatedNode& drawn, const StepScene& scene, const StepScene& frame) {
   using P = S::PropertyId;
   EvaluatedPaint g;
   const EvaluatedNode& def = scene.node(use.node);
@@ -2929,7 +2930,7 @@ EvaluatedPaint lit_form(const SceneEvaluator::Impl& e, const NodePrep::PaintPrep
   const double own = use.place[0] * use.place[3] - use.place[1] * use.place[2];
   if (own == 0) return g;
   EvaluatedPaint::Form f = use.lit;
-  if (use.base) f.base = std::make_shared<const EvaluatedPaint>(gradient_of(*use.base, scene.node(user), scene)), f.base_at_rest = use.base->rest != 0xFFFFFFFFu;
+  if (use.base) f.base = std::make_shared<const EvaluatedPaint>(gradient_of(*use.base, drawn, scene)), f.base_at_rest = use.base->rest != 0xFFFFFFFFu;
   const auto lights = [](const auto& v) { return std::array{light_of(unit_value(v[0])), light_of(unit_value(v[1])), light_of(unit_value(v[2]))}; };
   f.shade = lights(def[P::Shade]);
   const EvaluatedNode& form = scene.node(use.form);
@@ -2976,7 +2977,7 @@ EvaluatedPaint lit_form(const SceneEvaluator::Impl& e, const NodePrep::PaintPrep
   }
   if (std::any_of(f.lights.begin(), f.lights.end(), [](const auto& l) { return l.shadowed > 0; }))
     for (const auto& c : use.casters)
-      if (auto now = caster_of(e, use, c, user, scene)) f.casters.push_back(std::move(*now));
+      if (auto now = caster_of(e, use, c, user, scene, frame)) f.casters.push_back(std::move(*now));
   if (f.casters.empty()) {
     for (EvaluatedPaint::FormLight& l : f.lights) l.shadowed = 0;
     f.shadow_reach = f.shadow_softness = f.shadow_lift = 0;
@@ -3106,7 +3107,7 @@ std::shared_ptr<const NodePaints> node_paints(const SceneEvaluator::Impl& e, std
   // What a paint takes is as it stands at its user's time (own_time.h): this scene's, or that of a view of it.
   const auto from = [&](const PaintPrep& use, const StepScene& taken) {
     EvaluatedPaint g = use.soft                  ? picture_of(e, use, i, scene, taken)
-                       : use.form != 0xFFFFFFFFu ? lit_form(e, use, i, taken)
+                       : use.form != 0xFFFFFFFFu ? lit_form(e, use, i, n, taken, scene)
                                                  : gradient_of(use, n, taken);
     if (use.rest != 0xFFFFFFFFu && g.kind != EvaluatedPaint::Kind::None && g.kind != EvaluatedPaint::Kind::Solid)  // one colour lies alike everywhere
       g.net = e.nodes[use.rest].net, g.corners = taken.node(use.rest).geometry.path;

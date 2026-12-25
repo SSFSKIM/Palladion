@@ -628,9 +628,19 @@ void expect_same_paint(const std::optional<EvaluatedPaint>& x, const std::option
   if (a.form) {
     EXPECT_EQ(a.form->marks->points, b.form->marks->points) << where;
     EXPECT_EQ(a.form->melt, b.form->melt) << where;
+    EXPECT_EQ(a.form->shade, b.form->shade) << where;
+    ASSERT_EQ(bool(a.form->base), bool(b.form->base)) << where;
+    if (a.form->base) expect_same_paint(*a.form->base, *b.form->base, where + ", under the light");
+    ASSERT_EQ(a.form->casters.size(), b.form->casters.size()) << where;
+    for (std::size_t k = 0; k < a.form->casters.size(); ++k) {
+      const auto &c = a.form->casters[k], &d = b.form->casters[k];
+      EXPECT_TRUE(c.marks->points == d.marks->points && c.place == d.place && c.rise == d.rise && c.alpha == d.alpha) << where << ", caster " << k;
+    }
     ASSERT_EQ(a.form->lights.size(), b.form->lights.size()) << where;
     for (std::size_t k = 0; k < a.form->lights.size(); ++k) {
       const auto &l = a.form->lights[k], &m = b.form->lights[k];
+      EXPECT_EQ(l.shadowed, m.shadowed) << where;
+      EXPECT_TRUE(l.on_base == m.on_base && l.factor == m.factor) << where;
       EXPECT_TRUE(l.lamp == m.lamp && l.at == m.at && l.softness == m.softness && l.gain == m.gain && l.reach == m.reach && l.stops == m.stops)
           << where << ", light " << k;
     }
@@ -795,7 +805,26 @@ TEST(OwnTime, EveryPaintIsAsInTheSceneWithoutItsLayersOwnTime) {
       over(form, P::FormMelt, first, {0.4});
       const auto skin = s.form_paint(form, {0.6, 0.4, 0.3}, up);
       over(skin, P::FillColor, second, {0.2, 0.2, 0.9});
-      for (const auto lamp : lamps) over(s.form_light(skin, lamp, lamp == lamps[1] ? within : stops, 0.2, 0.1), P::LightAt, second, {0.6});
+      for (const auto lamp : lamps) {
+        const auto light = s.form_light(skin, lamp, lamp == lamps[1] ? within : stops, 0.2, 0.1);
+        over(light, P::LightAt, second, {0.6}), over(light, P::LightShadowed, whole, {0.8});
+      }
+      // Two limbs before it, one in the layer and one outside, each with marks that move and fading in a group; and a gradient under its light.
+      over(skin, P::Shade, first, {0.5, 0.4, 0.6});
+      S::FormPaintT& paint = *s.pkg->composition->nodes[skin]->kind.AsFormPaint();
+      paint.shadow_reach = 3, paint.shadow_softness = 0.2;
+      for (const std::uint32_t from : {g, side}) {
+        const auto held = s.group(from), arm = s.group(held);
+        S::FormPieceT bone;
+        bone.from = 0, bone.to = 1;
+        const auto bones = s.form({zero.id, one.id, one.id, s.b.constant(0.3).id, sin(t * 2.0).id, one.id, value_of(s, from == g ? in : out).id, s.b.constant(0.2).id}, {bone}, arm);
+        over(arm, P::Translation, second, {0.5, 1, 0.25}), over(held, P::Opacity, first, {0.5}), over(arm, P::LayerOpacity, whole, {0.3});
+        s.cast(skin, arm, bones).raise = 0.1;
+      }
+      const auto cloth = s.gradient<S::LinearGradientT>(stops, {0, 0, 0}, {1, 0, 0});
+      over(cloth, P::GradientTo, first, {2, 1, 0});
+      paint.base = std::make_unique<S::PaintUseT>();
+      paint.base->node = cloth;
       s.paint_with(shape(), true, skin, S::PaintUnit::User, std::array<double, 6>{0.5, 0, 0, 0.5, 0.1, 0});
     }
     // A field in the layer, and one outside.
