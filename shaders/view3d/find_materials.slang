@@ -31,7 +31,8 @@ struct Find {
     Shaded* shaded;  // its step's record is followed by the draws' alone
     SurfaceCamera* camera;
     uint* tables;     // {codes, where the looks' materials begin, where their heads do, the runs each code has room for}, in
-                      // words from here; then a Code for each material, a word for each draw, 0 or 1 + its look, and those two
+                      // words from here; then a Code for each material, a word for each draw, 0 or 1 + its look, and those two,
+                      // and after the heads three rows for each look: of a cut face the way into its body's own space
     BumpCounter* pool;  // of the points, in blocks of kBlockWords
     uint* points;
     Atomic<uint>* counts;  // of each material's runs; and after them the records of `rest` that the view's would need, past `room`
@@ -78,10 +79,10 @@ MaterialPoint pointOf(Surface s, int2 p, uint reads, uint look) {
     const float3 nx = place.normal(t.normal(wx)) * side / size, ny = place.normal(t.normal(wy)) * side / size;
     at.normalX = nx - at.normal * dot(at.normal, nx), at.normalY = ny - at.normal * dot(at.normal, ny);
     const ImageHead head = ((ImageHead*)(g.tables + g.tables[2]))[look];
-    if (head.after != 0u) {  // of a cut face the corners' u, v are places in its body's own space (scene::Draw3::inside_of)
-        float3 own[3];
-        [ForceUnroll] for (uint k = 0u; k < 3u; ++k) own[k] = float3(cornerUv(head, t.vertices, t.at[k], 0u), cornerUv(head, t.vertices, t.at[k], 1u).x);
-        at.own = own[0] + (own[1] - own[0]) * w.y + (own[2] - own[0]) * w.z;
+    if (head.after != 0u) {  // a cut face (scene::Draw3::inside_of), whose triangles are too thin to tell a place by
+        let rows = g.tables + g.tables[2] + g.looks * uint(sizeof(ImageHead) / 4) + 12u * look;
+        [ForceUnroll] for (uint r = 0u; r < 3u; ++r)
+            at.own[r] = dot(float4(asfloat(rows[4u * r]), asfloat(rows[4u * r + 1u]), asfloat(rows[4u * r + 2u]), asfloat(rows[4u * r + 3u])), float4(at.position, 1.0));
         return at;
     }
     if ((reads & (kReadsUv | kReadsUv2)) == 0u) return at;

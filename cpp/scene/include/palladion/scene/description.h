@@ -487,8 +487,7 @@ struct Draw3 {
   std::optional<Vec3> cut_color;
   std::vector<CutterPlace> exact{};  // `model` as Cutter::exact is; of a draw that is cut alone
   /// Of a cut face that wears its body's `shader`, which it does unless `cut_color` states a colour that the shader's code
-  /// doesn't look at: the body's draw in the scene. Its mesh's two sets of u, v hold the place in
-  /// that one's own space then: x, y and z, 0. No FrameSnapshot holds one.
+  /// doesn't look at: the body's draw in the scene, in whose own space the shader is told its places. No FrameSnapshot holds one.
   std::optional<std::uint32_t> inside_of;
   /// Its mesh is likely this frame's alone, a cut face's: no work is worth it that pays off over many frames. In no hash.
   bool fleeting = false;

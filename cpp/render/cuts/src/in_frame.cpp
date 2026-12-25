@@ -268,8 +268,7 @@ Fineness fineness_of(const scene::FrameDescription& d, const scene::Cutter& cutt
   return {angle(1. / 256, 0.002, 0.1), angle(0.25, 0.03, 0.15)};
 }
 
-/// `wears[i]`: the face of part i carries the places in its body's own space, that of the first piece (Draw3::inside_of).
-Meshes make(schema::CutterShape shape, std::span<const Part> parts, std::span<const std::uint8_t> wears, const Fineness& fine) {
+Meshes make(schema::CutterShape shape, std::span<const Part> parts, const Fineness& fine) {
   const Faces f = faces(shape, parts, fine);
   Meshes out(parts.size());
   std::vector<U> named(f.points.size(), ~0u);
@@ -283,7 +282,6 @@ Meshes make(schema::CutterShape shape, std::span<const Part> parts, std::span<co
     if (f.ends[i] == from) continue;
     schema::MeshDataT m;
     m.indices.reserve(f.ends[i] - from);
-    const Affine back = inverse(parts[i].pieces[0].to_cutter);
     std::vector<U> used;
     Mesh mesh;
     mesh.about = about;
@@ -297,15 +295,11 @@ Meshes make(schema::CutterShape shape, std::span<const Part> parts, std::span<co
           m.positions.push_back(at), m.normals.push_back(f.normals[v][c]);
           mesh.lo[c] = std::min(mesh.lo[c], float(at)), mesh.hi[c] = std::max(mesh.hi[c], float(at));
         }
-        if (wears[i]) {
-          const Vec3 own = mapped(back, f.points[v]);
-          m.uvs.push_back(float(own[0])), m.uvs.push_back(float(own[1])), m.uvs2.push_back(float(own[2])), m.uvs2.push_back(0);
-        }
       }
       m.indices.push_back(named[v]);
     }
     for (const U v : used) named[v] = ~0u;
-    flatbuffers::FlatBufferBuilder b(m.positions.size() * (wears[i] ? 24 : 16) + m.indices.size() * 4 + 256);
+    flatbuffers::FlatBufferBuilder b(m.positions.size() * 16 + m.indices.size() * 4 + 256);
     b.Finish(schema::MeshData::Pack(b, &m));
     mesh.data = std::make_shared<const Bytes>(b.GetBufferPointer(), b.GetBufferPointer() + b.GetSize());
     mesh.hash = ir::blake3(*mesh.data);
@@ -386,7 +380,6 @@ struct Faced::Impl {
     const scene::Scene3& s = *d.scene3;
     std::vector<Whole> wholes;
     std::map<U, std::size_t> joints;
-    const auto wears = [](const Draw3& w) { return w.shader && (!w.cut_color || w.shader->uses_base); };
     const auto each_cut = [&](auto&& f) {
       for (const scene::Scene3::Placed& p : s.runs)
         for (U k = 0; p.run->cut && k < p.run->draws.size(); ++k)
@@ -499,18 +492,17 @@ struct Faced::Impl {
         }
         if (parts.empty()) continue;
         by_rank(parts);
-        scene::Encoder e("palladion.cuts.faces.v3");
+        scene::Encoder e("palladion.cuts.faces.v2");
         e.u8(std::uint8_t(cutter.shape)).raw(&fine, sizeof fine).count(parts);
-        std::vector<std::uint8_t> worn(parts.size());
         for (std::size_t n = 0; n < parts.size(); ++n) {
           const Part& p = parts[n];
-          e.u8(worn[n] = wears(s.draw(wholes[which[n]].draws[0]))).count(p.pieces);
+          e.count(p.pieces);
           for (std::size_t i = 0; i < p.pieces.size(); ++i) e.hash(shape_at(wholes[which[n]].draws[i], k).name).raw(p.pieces[i].to_cutter.data(), sizeof(Affine));
           e.raw(&p.volume, sizeof p.volume).count(p.others);
           for (const Part::Other& o : p.others) e.u8(std::uint8_t(o.shape)).raw(o.to_other.data(), sizeof o.to_other);
         }
         const ir::Hash key = e.done();
-        const auto made = meshes.get(key, [&] { return make(cutter.shape, parts, worn, fine); }, [](const Meshes& m) {
+        const auto made = meshes.get(key, [&] { return make(cutter.shape, parts, fine); }, [](const Meshes& m) {
           std::size_t n = sizeof m;
           for (const auto& i : m) n += sizeof i + (i ? i->data->size() : 0);
           return n;
@@ -551,7 +543,7 @@ struct Faced::Impl {
         face.material.emission = shines;
         face.translucent = w.translucent, face.glass = w.glass, face.domain = w.domain;
         face.double_sided = w.translucent, face.casts_shadows = w.casts_shadows, face.entity = w.entity, face.fleeting = true;
-        if (wears(w)) face.shader = w.shader, face.inside_of = f.draw;
+        if (w.shader && (!w.cut_color || w.shader->uses_base)) face.shader = w.shader, face.inside_of = f.draw;
         out.of.push_back(f.draw), out.brings.push_back(f.mesh);
       }
     }

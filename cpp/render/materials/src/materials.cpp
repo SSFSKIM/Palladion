@@ -64,6 +64,9 @@ static_assert(sizeof(Look) == 64);
 struct Run {
   U first, count;
 };
+struct Inside {  // rows: from a place in the view's space to the one in the space of the body that a cut face belongs to
+  float own[3][4];
+};
 struct Code {
   U reads, shift, runs, slabs;
 };
@@ -126,7 +129,7 @@ struct Layout {
   U rest_room = 0;
   std::vector<Code> codes;
   U slab_count = 0;
-  U codes_at = 0, heads_at = 0;  // in words from `tables`
+  U codes_at = 0, heads_at = 0, insides_at = 0;  // in words from `tables`
 };
 
 Bytes rest_room(const SizeContext& c) {
@@ -159,7 +162,8 @@ Layout layout(const FrameData& d, U width, U height, Bytes blocks, Bytes runs, B
   l.tables = l.view + sizeof(View);
   l.codes_at = U(4 + 4 * codes + draws);
   l.heads_at = U(l.codes_at + 2 * looks);  // after the looks' materials the lamps that they name
-  l.looks = align(l.tables + l.heads_at * sizeof(U) + looks * sizeof(view3d::abi::ImageHead), 16);
+  l.insides_at = U(l.heads_at + looks * (sizeof(view3d::abi::ImageHead) / sizeof(U)));  // and of cut faces their Insides
+  l.looks = align(l.tables + l.insides_at * sizeof(U) + looks * sizeof(Inside), 16);
   l.values = l.looks + looks * sizeof(Look);
   l.runs = align(l.values + d.value_words() * sizeof(U), 16);
   l.points = l.runs + codes * runs * sizeof(Run);
@@ -366,11 +370,22 @@ void cpu(const CpuContext& c, gpu::DeviceClass cls) {
     } else {
       head.across = draw.kernel.u_samples, head.down = draw.kernel.v_samples;
     }
-    head.after = draw.inside_of ? 1 : 0;  // find_materials.slang's: its u, v are places in its body's own space
+    head.after = draw.inside_of ? 1 : 0;  // find_materials.slang's: it has an Inside
     put(l.tables + l.heads_at * sizeof(U) + i * sizeof head, head);
     Look out;
     const scene::Draw3& body = draw.inside_of ? f.source->scene3->draw(*draw.inside_of) : draw;
-    put_own(scene::step_of(body.model, k).turn.data(), out.own);
+    const scene::Pose& pose = scene::step_of(body.model, k);
+    put_own(pose.turn.data(), out.own);
+    if (draw.inside_of) {
+      Inside in;
+      std::memcpy(in.own, out.own, sizeof in.own);
+      for (int r = 0; r < 3; ++r) {
+        double at = 0;
+        for (int a = 0; a < 3; ++a) at += double(out.own[r][a]) * (origin[std::size_t(a)] - pose.at[std::size_t(a)]);
+        in.own[r][3] = float(at);
+      }
+      put(l.tables + l.insides_at * sizeof(U) + i * sizeof in, in);
+    }
     const bool given = draw.inside_of && body.cut_color;
     for (std::size_t c = 0; c < 3; ++c) out.own[c][3] = given ? (*body.cut_color)[c] : body.material.base_color[c];
     out.cut = draw.inside_of ? given ? 3 : 1 : 0;
