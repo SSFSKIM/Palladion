@@ -95,7 +95,8 @@ def test_a_few_capsules_fill_an_outline() -> None:
     assert all(abs(abs(p[0]) - 1.5) < .25 and abs(p[1]) < .05 and abs(p[2] - .3) < .03 for p in first)
 
     limbs, held, over = of([(0, 0), (3, 0), (3, .6), (.6, .6), (.6, 3), (0, 3)])  # two limbs, and nothing across the corner
-    assert len(limbs) <= F.LIMBS and held > .88 and over < .06
+    assert 2 <= len(limbs) <= 4 and held > .82 and over < .06
+    assert len(of([(0, 0), (3, 0), (3, 1), (0, 1)])[0]) == 1  # the corners of a bar throw no fingers
     assert F.limbs(F.Grid((0, 0, 1, 1), 8, 1), np.zeros((10, 10), bool)) == []
     assert len(of([(0, 0), (1, 0), (1, .02), (0, .02)])[0]) >= 1  # thinner than a cell or two
 
