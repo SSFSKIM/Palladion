@@ -57,7 +57,7 @@ enum Flag : U { kLight = 1, kFilm = 2, kSpread = 4, kGrade = 8, kWide = 16 };
 constexpr U kBoth = kLight | kFilm;
 
 enum Port : U { kPicturePort, kSourcePort, kFixedPort };
-enum Param : U { kStages, kSpreads, kGrains, kValues, kSeed, kOutput, kVeils, kLook, kVeil };  // kVeil: its amount, and the camera's half height
+enum Param : U { kStages, kSpreads, kGrains, kValues, kSeed, kOutput, kVeils, kLook, kVeilNumbers };  // the last: its amount, and the camera's half height
 enum Value_ : U { kBloom, kLevel, kHalation, kContrast, kPivot, kSaturation, kShadows, kLights = kShadows + 3, kGrain = kLights + 3, kDither, kExposure, kValueCount };
 
 constexpr U groups(std::uint64_t n, U size) { return U((n + size - 1) / size); }
@@ -404,7 +404,7 @@ void upload(const CpuContext& c, const Shape& s) {
     std::memcpy(c.stream[s.spread].data(), &d, sizeof d);
   }
   if (s.veils) {
-    const auto& veil = c.nodes.front()->params[kVeil].f;
+    const auto& veil = c.nodes.front()->params[kVeilNumbers].f;
     abi::VeilBlock d = design_veil(c.width, c.height, veil[1]);
     d.amount = veil[0], d.look = c.nodes.front()->params[kLook].u;
     std::memcpy(c.stream[s.veil_block].data(), &d, sizeof d);
