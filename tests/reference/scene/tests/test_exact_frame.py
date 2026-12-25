@@ -234,7 +234,7 @@ def test_what_a_sky_sends_on(tmp_path):
 def test_a_picture_as_the_sky(tmp_path):
     # Bright below, where the camera looks, and behind a floor that is lit by the rest of it.
     picture = np.zeros((8, 16, 3), np.float16)
-    picture[:4], picture[7] = (.5, .25, .125), (.25, .5, 1)
+    picture[:4], picture[5:] = (.5, .25, .125), (.25, .5, 1)
 
     def scene(*content, options=(), **kw):
         sky = Light(kind="environment", key="sky", picture=picture, **kw)
