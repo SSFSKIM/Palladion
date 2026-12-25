@@ -264,7 +264,9 @@ std::shared_ptr<const scene::OpenedScene> built(const Ask& ask) {
 class Materials : public ::testing::Test {
  protected:
   static void SetUpTestSuite() {
-    device = gpu::testkit::open().release();
+    gpu::DeviceOptions options = gpu::testkit::options();
+    options.rays = true;  // for the shadows, where it has them
+    device = gpu::testkit::open(options).release();
   }
   static void TearDownTestSuite() { delete std::exchange(device, nullptr); }
   void SetUp() override {
@@ -751,6 +753,7 @@ TEST_F(Materials, AFadedPaintedSurfaceIsMixedAsAColour) {
 }
 
 TEST_F(Materials, AsMuchArrivesAtWhatLetsLightThrough) {
+  if (!device->facts().rays.enabled) GTEST_SKIP() << "no shadows without rays";
   // A card nearer to the camera throws its shadow on the hills; neither of the two throws one.
   const auto under = [](const std::string& type) {
     return [=](eval::test::Package& s, U hills, U card) {
