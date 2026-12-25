@@ -56,7 +56,7 @@ struct Refs {
   Address out_ow = 0, out_s = 0, out_edge = 0;
   Address glass = 0, glass_display = 0, glass_near = 0, whole_ow = 0, whole_s = 0, pane = 0, pane_discs = 0, pane_sets = 0, pane_bounds = 0;
   Address mirrored = 0, place = 0, whose = 0, pane_place = 0, pane_whose = 0, apart = 0, glow = 0, over = 0;
-  Address tint = 0, turn0 = 0, turn1 = 0, pane_tint = 0, pane_turn0 = 0, pane_turn1 = 0;
+  Address tint = 0, turn0 = 0, turn1 = 0, pane_tint = 0, pane_turn0 = 0, pane_turn1 = 0, when = 0, pane_when = 0;
   Address between = 0;
 };
 struct Push { Address refs = 0; U which = 0, pane = 0; };
@@ -168,9 +168,9 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
         reads(p, {own(Queue)}, indirect), reads(p, {own(Posed_), own(Tiles), own(Come), own(Own), in(Need, ViewLists)}), view();
         if (panes) reads(p, {own(PaneCome), own(PaneOwn), own(Pane), own(PaneDiscs), own(PaneSets), own(PaneBounds)});
         if (things) reads(p, {own(Apart), in(Mirrored, MirrorsPlace), in(Mirrored, MirrorsWhose)});
-        if (mirrors) reads(p, {in(Mirrored, MirrorsTint), in(Mirrored, MirrorsTurn0), in(Mirrored, MirrorsTurn1)});
+        if (mirrors) reads(p, {in(Mirrored, MirrorsTint), in(Mirrored, MirrorsTurn0), in(Mirrored, MirrorsTurn1), in(Mirrored, MirrorsWhen)});
         if (pane_things) reads(p, {in(PaneMirrored, MirrorsPlace), in(PaneMirrored, MirrorsWhose)});
-        if (pane_mirrors) reads(p, {in(PaneMirrored, MirrorsTint), in(PaneMirrored, MirrorsTurn0), in(PaneMirrored, MirrorsTurn1)});
+        if (pane_mirrors) reads(p, {in(PaneMirrored, MirrorsTint), in(PaneMirrored, MirrorsTurn0), in(PaneMirrored, MirrorsTurn1), in(PaneMirrored, MirrorsWhen)});
         if ((things || pane_things) && step.pass == Pass::Each) writes(p, {own(Glow), own(Over)}, ReadWrite);
         if (step.pass == Pass::Each) writes(p, {own(Near0), own(Far0), own(Sharp), own(Mid), own(None0)}, ReadWrite);
         else if (step.pass == Pass::Half) writes(p, {own(Near1), own(Far1), own(None1)});
@@ -352,7 +352,7 @@ void record(RecordContext& c) {
                handle(own(Pane)), handle(own(PaneDiscs)), handle(own(PaneSets)), handle(own(PaneBounds)),
                handle(in(Mirrored, MirrorsLight)), handle(in(Mirrored, MirrorsPlace)), handle(in(Mirrored, MirrorsWhose)), handle(in(PaneMirrored, MirrorsPlace)), handle(in(PaneMirrored, MirrorsWhose)),
                handle(own(Apart)), handle(own(Glow)), handle(own(Over)),
-               handle(in(Mirrored, MirrorsTint)), handle(in(Mirrored, MirrorsTurn0)), handle(in(Mirrored, MirrorsTurn1)), handle(in(PaneMirrored, MirrorsTint)), handle(in(PaneMirrored, MirrorsTurn0)), handle(in(PaneMirrored, MirrorsTurn1)), c.device.samplerHandle({})};
+               handle(in(Mirrored, MirrorsTint)), handle(in(Mirrored, MirrorsTurn0)), handle(in(Mirrored, MirrorsTurn1)), handle(in(PaneMirrored, MirrorsTint)), handle(in(PaneMirrored, MirrorsTurn0)), handle(in(PaneMirrored, MirrorsTurn1)), handle(in(Mirrored, MirrorsWhen)), handle(in(PaneMirrored, MirrorsWhen)), c.device.samplerHandle({})};
   const U around = data_of(c.frame).margin;
   if (const Address lists = address(in(Need, ViewLists))) r.ways = lists + kAllThings * Address(tiles(c.width + 2 * around)) * tiles(c.height + 2 * around);
   if (pane) r.place = r.pane_place, r.discs = r.pane_discs, r.sets = r.pane_sets, r.bounds = r.pane_bounds, r.own = r.pane_own, r.come = r.pane_come, r.first = r.pane_first;

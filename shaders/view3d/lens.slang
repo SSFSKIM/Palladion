@@ -74,7 +74,7 @@ struct State { uint reach, open, pad[2]; };  // how far anything of the view rea
     DescriptorHandle<FLOAT4> pane, paneDiscs; DescriptorHandle<UINT2> paneSets; DescriptorHandle<FLOAT4> paneBounds; \
     DescriptorHandle<FLOAT4> mirrored; DescriptorHandle<UINT4> place; DescriptorHandle<UINT> whose; DescriptorHandle<UINT4> panePlace; DescriptorHandle<UINT> paneWhose; \
     DescriptorHandle<FLOAT4> apart, glow, over; \
-    DescriptorHandle<FLOAT4> tint, turn0, turn1, paneTint, paneTurn0, paneTurn1; \
+    DescriptorHandle<FLOAT4> tint, turn0, turn1, paneTint, paneTurn0, paneTurn1; DescriptorHandle<FLOAT2> when, paneWhen; \
     DescriptorHandle<SamplerState> between; }
 // `rest`: engine.surfaces' records of the view; `store`: of its light, four samples each; k2 to light2: of what lies behind its nearest
 // surfaces, where that is there; `first`: the picture's tiles before their neighbours were asked, and `tiles` then; `queue`:
@@ -751,8 +751,8 @@ bool mirroredAt<let step : uint, let pane : bool>(float2 h, float2 px, float2 o,
     }
     return false;
 }
-// How a surface that mirrors lamps or a sky looks different from the k-th place's part of the lens than from its middle, at `at`.
-float3 turned<let pane : bool>(float2 at, uint k) {
+// How a surface that mirrors lamps or a sky looks different at `at` from the k-th place's part of the lens, and at its moment, than from the middle of both.
+float3 turned<let pane : bool>(float2 at, uint k, float moment) {
     Refs* r = refs();
     const SamplerState between = r->between;
     const float2 uv = at / float2(lens()->size);
@@ -760,7 +760,8 @@ float3 turned<let pane : bool>(float2 at, uint k) {
     if (tint.a <= 0.0) return 0.0;
     float4 turn;
     if (k < 4u) turn = (pane ? r->paneTurn0 : r->turn0).SampleLevel(between, uv, 0.0); else turn = (pane ? r->paneTurn1 : r->turn1).SampleLevel(between, uv, 0.0);
-    return tint.rgb * (turn[k & 3u] / max(dot(tint.rgb, float3(0.2126, 0.7152, 0.0722)), 1e-6));
+    const float2 when = (pane ? r->paneWhen : r->when).SampleLevel(between, uv, 0.0), by = onWay(when.xx, when.yy, 2.0 * moment - 1.0);
+    return tint.rgb * ((turn[k & 3u] + by.x) / max(dot(tint.rgb, float3(0.2126, 0.7152, 0.0722)), 1e-6));
 }
 // The first of what is transparent that a place sees before `shut`: its light and what it takes; and its disc.
 float4 paneOf<let step : uint>(uint tile, uint which, float4 place, float2 px, float spread, float shut, out float disc, out float moves, out bool mirrors, out Mirrored shown) {
@@ -797,7 +798,7 @@ float4 paneOf<let step : uint>(uint tile, uint which, float4 place, float2 px, f
             const float2 on = float2(levelAt(level)) + clamp(at / float(1u << level), float2(0.5), float2(all >> level) - 0.5);
             const SamplerState between = r->between;
             seen = r->pane.SampleLevel(between, on / float2(all.x + all.x / 2u, all.y), 0.0);
-            if ((r->panes & kPaneMirrors) != 0u) seen.rgb = max(seen.rgb + turned<true>(at, which), 0.0);
+            if ((r->panes & kPaneMirrors) != 0u) seen.rgb = max(seen.rgb + turned<true>(at, which, place.z), 0.0);
             mirrors = (r->panes & kPaneThings) != 0u && mirroredAt<step, true>(at, px, o, place.z, spread, float(1u << level), shown, lost);
             if (lost) { mirrors = true; shown.light = seen.rgb; }
             break;
@@ -942,7 +943,7 @@ void ask<let step : uint>(uint kind, uint group, uint thread) {
             if (!plain) light = lightOf<step>(x, spread, apart);
             const float by = left * x.a;
             left -= by;
-            if ((r->panes & kMirrors) != 0u && x.near) light.rgb = max(light.rgb + turned<false>(clamp(x.at, 0.01, float2(p->size) - 0.01), k), 0.0);
+            if ((r->panes & kMirrors) != 0u && x.near) light.rgb = max(light.rgb + turned<false>(clamp(x.at, 0.01, float2(p->size) - 0.01), k, place.z), 0.0);
             if (apart.w > kApart) {
                 Mirrored m = {};
                 bool lost = false, there = false;
