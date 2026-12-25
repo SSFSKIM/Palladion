@@ -98,9 +98,13 @@ MaterialPoint pointOf(Surface s, int2 p, uint reads, uint look) {
         uint* values = t.vertices + head.value;
         at.value = dot(w, float3(asfloat(values[t.at.x]), asfloat(values[t.at.y]), asfloat(values[t.at.z])));
     }
-    if ((reads & kReadsUv) != 0u && (head.across != 0u || head.tangent != 0u)) {
-        const float4 a = cornerTangent(head, t.vertices, t.at.x), b = cornerTangent(head, t.vertices, t.at.y), c = cornerTangent(head, t.vertices, t.at.z);
-        const float3 on = a.xyz * w.x + b.xyz * w.y + c.xyz * w.z;
+    if ((reads & kReadsUv) != 0u) {
+        float4 a;
+        float3 on;
+        if (hasTangents(head)) {
+            a = cornerTangent(head, t.vertices, t.at.x);
+            on = a.xyz * w.x + cornerTangent(head, t.vertices, t.at.y).xyz * w.y + cornerTangent(head, t.vertices, t.at.z).xyz * w.z;
+        } else a = triangleTangent(head, t, 0u), on = a.xyz;
         const float3 along = place.way(on);
         if (dot(along, along) > 0.0) at.tangent = float4(normalize(along), a.w * place.side);
     }

@@ -369,8 +369,8 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
       skin_at = residence->faces.at(draw.shape->mesh);
       const shapes::Faces faces = shapes::faces_of(residents()->layout(skin_at));
       head.uv[0] = faces.uv, head.color = faces.color;
-      if (std::ranges::any_of(draw.maps, [&](const scene::SurfaceMap& m) { return !faces.uv || m.uv_set || m.kind == schema::SurfaceMapKind::Normal; }))
-        throw std::invalid_argument("view3d: an image on a mesh whose points are data over time (entity " + std::to_string(draw.entity) + "), by coordinates or tangents that it has not");
+      if (std::ranges::any_of(draw.maps, [&](const scene::SurfaceMap& m) { return !faces.uv || m.uv_set; }))
+        throw std::invalid_argument("view3d: an image on a mesh whose points are data over time (entity " + std::to_string(draw.entity) + "), by coordinates that it has not");
     } else {
       head.across = draw.kernel.u_samples, head.down = draw.kernel.v_samples;
     }

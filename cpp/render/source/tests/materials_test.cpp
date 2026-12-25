@@ -167,6 +167,12 @@ struct Vertices : ISurfaceMaterial {
         return good ? metalRough(p.base, 0.0, 0.6) : metalRough(float3(1.0, 0.0, 1.0), 0.0, 1.0).emitting(20.0);
     }
 };
+// As a normal map of one colour has it.
+struct Leant : ISurfaceMaterial {
+    struct Params { float3 by; };
+    static const uint reads = kReadsUv;
+    static Material eval(Params p, MaterialPoint at) { return metalRough(float3(0.5, 0.5, 0.5), 0.0, 0.6).withNormal(at.tangentNormal(p.by)); }
+};
 struct Paper : IDataTexel {
     struct Params { float cells; };
     typealias Texel = float;
@@ -686,6 +692,34 @@ TEST_F(Materials, AMaterialIsToldTheColourAndTheValueOfItsVertices) {
   ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Vertices"), .corners = true}, told));
   ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Same"), .corners = true}, same));
   expect_alike(told, same);
+}
+
+TEST_F(Materials, ANormalMapLiesAlikeWithTheMeshsTangentsAndWithout) {
+  // (u, v) turned, stretched and, the second time, mirrored.
+  for (const double hand : {1., -1.}) {
+    const auto dress = [&](bool told) {
+      return [=](eval::test::Package& s, U, U card) {
+        schema::MeshDataT m;
+        m.positions = {-2, -2, 0, 2, -2, 0, 2, 2, 0, -2, 2, 0}, m.normals = {0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1};
+        m.indices = {0, 1, 2, 0, 2, 3};
+        for (int k = 0; k < 4; ++k) {
+          const double x = m.positions[3 * k], y = m.positions[3 * k + 1];
+          m.uvs.insert(m.uvs.end(), {(.6 * x + .8 * y) * .3, hand * (-.8 * x + .6 * y) * .2});
+          if (told) m.tangents.insert(m.tangents.end(), {.6, .8, 0, hand});
+        }
+        flatbuffers::FlatBufferBuilder b;
+        b.ForceDefaults(true);
+        s.resources[s.pkg->composition->nodes[card]->kind.AsSurface()->source.AsMeshResource()->data->index()] = eval::test::finish(b, schema::MeshData::Pack(b, &m));
+        const U shader = s.shader(At::SurfaceMaterial, "Leant", kLook);
+        s.shader_value(shader, "by", {.35, .5, .79});
+        s.pkg->composition->nodes[card]->kind.AsSurface()->shader = shader;
+      };
+    };
+    Pictures told, own;
+    ASSERT_NO_FATAL_FAILURE(draw({.more = dress(true)}, told));
+    ASSERT_NO_FATAL_FAILURE(draw({.more = dress(false)}, own));
+    expect_alike(told, own);
+  }
 }
 
 // Between two samples that are bent the other way each and have values on both sides of what the shader looks for.

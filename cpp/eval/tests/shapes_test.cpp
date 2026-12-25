@@ -92,7 +92,7 @@ TEST(Shapes, WhatIsWrongIsRefusedByName) {
       {"sample 3 has no box round it", [](Sheet& s) { s.shape().samples[3]->low = std::make_unique<S::Vec3>(9, 0, 0); }},
       {"names none of its mesh's values", [](Sheet& s) { s.by_value(), s.surface().color_by->of = 1; }, "SURFACE_COLOR_INVALID"},
       {"leaves its range to the build", [](Sheet& s) { s.by_value(), s.surface().color_by->automatic = true; }, "SURFACE_COLOR_INVALID"},
-      {"has an image of directions on it", [&](Sheet& s) { map(s, S::SurfaceMapKind::Normal); }, "NOT_DRAWN_YET"},
+      {"has an image of its coat's or its grain's directions on it", [&](Sheet& s) { map(s, S::SurfaceMapKind::CoatNormal); }, "NOT_DRAWN_YET"},
       {"has no coordinates for the images on it", [&](Sheet& s) { map(s, S::SurfaceMapKind::Color); }, "SURFACE_MAP_INVALID"},
       {"has a triangle with a vertex that there is not", [](Sheet&) {}, "PACKAGE_INVALID", {.indices = {0, 1, 4}}},
       {"has no points or no whole triangles", [](Sheet&) {}, "PACKAGE_INVALID", {.indices = {0, 1}}},
