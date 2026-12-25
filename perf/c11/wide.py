@@ -9,7 +9,6 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import re
-import subprocess
 
 from . import unseen_writers
 from .evidence import require
@@ -142,4 +141,4 @@ if __name__ == "__main__":
         for field, film in stage(a.tree, a.directory.resolve(), a.hosts, a.count, a.kept and json.loads((HERE/a.kept/"round.json").read_text())["films"]).items():
             print(field, "3D" if film["spatial"] else "", plain(film["title"]), sep="\t")
         for host in a.hosts:
-            subprocess.run(["ssh", host, "mkdir -p c1/c11-unseen/shots c1/c11-unseen/cache && cat > c1/c11-unseen/in-shot.sh && test -x c1/c11-unseen-tree/build/release/bin/palladion"], input=unseen_writers.IN_SHOT, text=True, check=True)
+            unseen_writers.set_up(host)
