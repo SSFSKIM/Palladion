@@ -172,12 +172,26 @@ public bool drawAlong<T : IAlongRay>(T.Params p, Ray ray, uint seed, float light
         end = gWalk.end(range, record);
         return true;
     }
+    // One without an end stops for this where nearly all of it has been met, in a power of two.
+    float stop = ray.far;
+    if (stop > 1e29) {
+        int few = -11, enough = 30;
+        [ForceUnroll] for (uint k = 0u; k < 6u; ++k) {
+            const int at = (few + enough) / 2;
+            if (enough - few < 2) continue;
+            const Along part = T.eval(p, ray.within(ray.near, exp2(float(at))), seed);
+            const bool most = coverOf(part.through) - coverOf(whole.through) < 0.002 && dot(part.light, float3(1.0)) >= 0.998 * dot(whole.light, float3(1.0));
+            if (most) enough = at;
+            else few = at;
+        }
+        stop = exp2(float(enough));
+    }
     Piece piece[kPieces];
-    [ForceUnroll] for (uint k = 0u; k < kPieces; ++k) piece[k].to = ray.far, piece[k].is = whole;
+    [ForceUnroll] for (uint k = 0u; k < kPieces; ++k) piece[k].to = stop, piece[k].is = whole;
     for (uint many = 1u; many < kPieces; ++many) {
         // The one with the most in it, light and cover each as a share of all.
         const float sum = max(whole.light.r + whole.light.g + whole.light.b, 1e-30);
-        float most = -1.0, before = ray.near, low = ray.near, high = ray.far;
+        float most = -1.0, before = ray.near, low = ray.near, high = stop;
         uint which = 0u;
         [ForceUnroll] for (uint k = 0u; k < kPieces; ++k) {
             const Along a = piece[k].is;
@@ -187,7 +201,7 @@ public bool drawAlong<T : IAlongRay>(T.Params p, Ray ray, uint seed, float light
             before = piece[k].to;
         }
         if (most <= 0.0) break;
-        const float middle = high < 1e30 ? 0.5 * (low + high) : 2.0 * low + 1.0;
+        const float middle = 0.5 * (low + high);
         const Along front = T.eval(p, ray.within(low, middle), seed), back = T.eval(p, ray.within(middle, high), seed);
         [ForceUnroll] for (uint k = kPieces - 1u; k > 0u; --k)
             if (k > which) piece[k] = piece[k - 1u];
@@ -202,7 +216,8 @@ public bool drawAlong<T : IAlongRay>(T.Params p, Ray ray, uint seed, float light
     [ForceUnroll] for (uint k = 0u; k < kPieces; ++k) {
         if (!(piece[k].to > last)) continue;
         sofar = sofar.over(piece[k].is), last = piece[k].to;
-        walk.met(min(last, 1e30) * ray.unit, float4(sofar.light * gLight, cover * (1.0 - coverOf(sofar.through))));
+        if (last >= stop) sofar = whole;
+        walk.met(last * ray.unit, float4(sofar.light * gLight, cover * (1.0 - coverOf(sofar.through))));
     }
     end = walk.end(range, record);
     return true;

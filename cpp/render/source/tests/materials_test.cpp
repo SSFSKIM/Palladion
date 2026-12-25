@@ -453,6 +453,123 @@ TEST_F(Materials, AnAnswerOfLightIsLight) {
   EXPECT_GT(apart(glows.at(0), brighter.at(0)).second, 1000u);
 }
 
+// Things in space. Mist lets through what its thickness leaves, by a formula or by a march; `cut` is the height above which it is,
+// in its own space. Line is `ink`, wherever the ray is what the interface says of a box that `turn`, `size` and `at` place.
+const std::string kSpace = R"(import palladion.space;
+struct Mist : IAlongRay {
+    struct Params { float3 ink; float thick, cut; bool walks; };
+    static Along eval(Params p, Ray ray, uint seed) {
+        const Ray in = ray.inBox(float3(-9.0, -9.0, p.cut), 9.0);
+        if (p.walks) {
+            March m = march(in, 64);
+            for (int i = 0; i < 64 && m.goes; ++i) m.add(p.ink * p.thick, p.thick);
+            return m.along;
+        }
+        if (in.empty) return Along();
+        const float left = exp(-p.thick * (in.far - in.near));
+        return Along(p.ink * (1.0 - left), left);
+    }
+};
+struct Line : IAlongRay {
+    struct Params { float3 ink; float2 turn; float3 at; float size, eye, side; };
+    static Along eval(Params p, Ray ray, uint seed) {
+        const float3 q = ray.from * p.size, eye = float3(p.turn.x * q.x - p.turn.y * q.y, p.turn.y * q.x + p.turn.x * q.y, q.z) + p.at;
+        const float3 first = ray.at(ray.near), last = ray.at(ray.far);
+        bool good = all(abs(eye - float3(0.0, 0.0, p.eye)) < 1e-3) && abs(length(ray.towards) - 1.0) < 1e-4;
+        good = good && ray.near > 0.0 && ray.near < ray.far && all(abs(first) < 1.0005) && all(abs(last) < 1.0005);
+        // A pixel is as wide there as one of the picture's middle, but for how the ray leans.
+        good = good && ray.width == 0.0 && abs(ray.pixel(p.eye / p.size) * p.size / p.side - 1.0) < 0.1 && ray.lens(ray.near) == 0.0;
+        return ray.empty ? Along() : Along(good ? p.ink : float3(1.0, 0.0, 1.0), 0.0);
+    }
+};
+)";
+/// A gas of that type in the box -1 to 1, scaled and turned, beside what stands there.
+struct Gas {
+  std::string type = "Mist";
+  std::vector<std::pair<std::string, std::vector<double>>> values;
+  double size = 1, angle = 0;
+  std::vector<double> at{0, 0, 0};
+  bool shown = false;
+  float detail = 1;
+};
+auto with(const Gas& g) {
+  return [=](eval::test::Package& s, U, U) {
+    const U n = s.density(schema::DensityKind::Shader, true), of = s.shader(At::AlongRay, g.type, kSpace);
+    for (const auto& [name, value] : g.values) s.shader_value(of, name, value);
+    schema::DensityT& d = *s.pkg->composition->nodes[n]->kind.AsDensity();
+    d.shader = of, d.detail = g.detail, d.low = std::make_unique<schema::Vec3>(-1, -1, -1), d.high = std::make_unique<schema::Vec3>(1, 1, 1);
+    s.base(n, P::Translation, constant(g.at)), s.base(n, P::Scale, constant({g.size, g.size, g.size}));
+    s.base(n, P::Rotation, constant({0, 0, std::sin(g.angle / 2), std::cos(g.angle / 2)}));
+    if (g.shown) s.pkg->composition->nodes[n]->domain = schema::RadiometricDomain::DisplayReferred;
+  };
+}
+Gas mist(bool walks, std::vector<double> at, double cut = -9) {
+  return {.values = {{"ink", {0.8, 0.5, 0.2}}, {"thick", {1.1}}, {"cut", {cut}}, {"walks", {double(walks)}}}, .at = std::move(at)};
+}
+
+TEST_F(Materials, ARayIsWhatTheInterfaceSaysAndItsColourIsShownAsWritten) {
+  constexpr double angle = 0.5, size = 0.7;
+  const double side = 2 * std::tan(35. / 360 * std::numbers::pi) * kCamera / kHigh;  // Package::camera's
+  Gas g{.type = "Line", .values = {{"ink", {0.0, 0.5, 0.0}}, {"turn", {std::cos(angle), std::sin(angle)}}, {"at", {0.3, -0.2, 0.4}}, {"size", {size}}, {"eye", {kCamera}}, {"side", {side}}}, .size = size, .angle = angle, .at = {0.3, -0.2, 0.4}, .shown = true};
+  Pictures plain, out;
+  ASSERT_NO_FATAL_FAILURE(draw({}, plain));
+  ASSERT_NO_FATAL_FAILURE(draw({.more = with(g)}, out));
+  std::size_t ink = 0, wrong = 0;
+  for (std::size_t k = 0; k + 2 < out.at(0).size(); k += out[0].size() / (kWide * kHigh)) {
+    const auto* c = &out[0][k];
+    ink += c[0] == 0 && std::abs(int(c[1]) - 188) <= 1 && c[2] == 0;  // 0.5 of linear light
+    wrong += c[0] > 200 && c[1] < 60 && c[2] > 200;
+  }
+  EXPECT_GT(ink, 500u);
+  EXPECT_EQ(wrong, 0u);
+}
+
+TEST_F(Materials, AMarchIsTheFormulaRoundWhatStandsInIt) {
+  for (const bool shown : {false, true}) {  // the hills lie half in it
+    Gas formula = mist(false, {-1.2, 0.1, 0.3}), walk = mist(true, {-1.2, 0.1, 0.3});
+    formula.shown = walk.shown = shown;
+    Pictures plain, a, b;
+    ASSERT_NO_FATAL_FAILURE(draw({}, plain));
+    ASSERT_NO_FATAL_FAILURE(draw({.more = with(formula)}, a));
+    ASSERT_NO_FATAL_FAILURE(draw({.more = with(walk)}, b));
+    const auto [most, many] = apart(a.at(0), b.at(0));
+    EXPECT_LE(most, 3) << many << " channels by more than one code";
+    EXPECT_GT(apart(plain.at(0), a.at(0)).second, 3000u);
+  }
+}
+
+TEST_F(Materials, WhatLiesInItIsSeenThroughWhatIsBeforeIt) {
+  // The floor cuts one in half. The other ends there by itself. The camera looks straight down on both.
+  for (const bool walks : {false, true}) {
+    const auto alone = [&](Gas g) {
+      return [=](eval::test::Package& s, U hills, U card) {
+        with(g)(s, hills, card);
+        for (const U n : {hills, card}) s.base(n, P::Visible, constant({0}));
+      };
+    };
+    Pictures cut, whole;
+    ASSERT_NO_FATAL_FAILURE(draw({.more = alone(mist(walks, {0, -1.4, -1.5}))}, whole));
+    ASSERT_NO_FATAL_FAILURE(draw({.more = alone(mist(walks, {0, -1.4, -1.5}, 0.0))}, cut));
+    std::size_t off = 0, there = 0;
+    const std::size_t row = whole.at(0).size() / kHigh;
+    for (std::size_t k = row * (kHigh / 2 + 4); k < whole[0].size(); ++k) off += std::abs(int(whole[0][k]) - int(cut.at(0)[k])) > 2, ++there;  // over the floor
+    EXPECT_EQ(off, 0u) << "of " << there << (walks ? ", a march" : ", a formula");
+  }
+}
+
+TEST_F(Materials, AThingInSpaceIsTheSameDrawnInPartsAndNearlySoAtHalfTheSize) {
+  Pictures whole, parts, half;
+  Gas g = mist(true, {-1.2, 0.1, 0.3});
+  ASSERT_NO_FATAL_FAILURE(draw({.more = with(g)}, whole));
+  ASSERT_NO_FATAL_FAILURE(draw({.dispatch_ns = 300'000, .more = with(g)}, parts));
+  EXPECT_EQ(whole, parts);
+  g.detail = .5f;
+  ASSERT_NO_FATAL_FAILURE(draw({.more = with(g)}, half));
+  std::size_t off = 0;
+  for (std::size_t k = 0; k < whole.at(0).size(); ++k) off += std::abs(int(whole[0][k]) - int(half.at(0)[k])) > 4;
+  EXPECT_LT(off, whole[0].size() / 50);  // the box's edges
+}
+
 TEST_F(Materials, ASurfaceThatLetsLightThroughIsRefusedByName) {
   Pictures none;
   std::string why;

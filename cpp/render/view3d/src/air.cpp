@@ -269,7 +269,7 @@ BodyArea area_of(const scene::FrameDescription& d, const AirPicture& p, U step, 
       Box box;
       if (Map in; !inverse(m, in)) continue;
       if (c.boxed) corner_bounds(corners_of(c), m, e, box, &near, &far);
-      else box.whole(), near = 0, far = 1e9;
+      else box.whole(), near = 1e-3, far = 1e9;  // the distances' logarithms have steps of 0.04% then
       shows(box);
       continue;
     }
@@ -283,7 +283,7 @@ BodyArea area_of(const scene::FrameDescription& d, const AirPicture& p, U step, 
       shows(box);
     }
   }
-  a.far = float(far > 0 ? far * (1 + 1e-6) : 1), a.near = float(std::max(near, 1e-5 * double(a.far)));
+  a.far = float(far > 0 ? far * (1 + 1e-6) : 1), a.near = float(far < 1e9 ? std::max(near, 1e-5 * double(a.far)) : near);
   // A tile of the body's covers `divide` halves of the air's.
   const U down = a.tiles / a.across;
   std::vector<bool> walked(a.tiles);

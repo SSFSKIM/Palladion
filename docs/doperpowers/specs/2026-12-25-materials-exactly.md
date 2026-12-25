@@ -56,7 +56,7 @@ It is told, beside the point, how much light arrives (`Arriving`, next section),
 
 ## What arrives at a painted surface (`Arriving`)
 
-Numbers in cd/m2 are before the exposure. `Y` is luminance (.2126, .7152, .0722). For lamp `k`: `S_k(x)` its directions as seen from `x`, `R_k(l)` its radiance along `l` by colour (0 behind a one-sided panel; a ball's times its cone's share), `open_k(x, l)` the light page's `open` for it, `c_k` the unit direction to its middle: a sun's direction, a rectangle's centre. A lamp without a width is one direction, and the integrals become its one term.
+Numbers in cd/m2 are before the exposure. `Y` is luminance (.2126, .7152, .0722). For lamp `k`: `S_k(x)` its directions as seen from `x`, `R_k(l)` its radiance along `l` by colour (0 behind a one-sided panel; a ball's times its cone's share), `open_k(x, l)` the light page's `open` for it, `c_k` the unit direction to its middle: a sun's direction, the way to a rectangle's centre or a ball's (the light page's `m`). A lamp without a width is one direction, and the integrals become its one term.
 
     E_k(x, m) = ∫ over S_k of R_k(l) · max(m·l, 0) dl                  nothing in the way
     B_k(x, m) = ∫ over S_k of R_k(l) · open_k(x, l) · max(m·l, 0) dl   with everything in the way
