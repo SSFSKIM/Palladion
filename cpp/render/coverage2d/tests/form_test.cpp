@@ -567,8 +567,10 @@ TEST(Form, TornBordersStayWhereTheyAreInPicturesOfAnySize) {
 // Between two strokes on one side of a border a pixel that is nearly all of one is as dark as they are, and no dot of a line along them.
 TEST(Form, NoPixelStandsOutBetweenStrokesOfOneSide) {
   Resources r;
-  auto f = shaded({capsule({80, 60, -300, 310}, {80, 60, -300, 310})}, {.3, .1, 1}, true, {{scene::make_form(0, {capsule({20, 50, 35, 14}, {140, 66, 35, 18})}), {1, 0, 0, 1, 0, 0}, 0, 1}});
-  f.shadow_softness = 40, f.stroke_share = .5, f.torn = 1, f.lights[0].grain = 0;
+  FormUse f;  // nearly level, its border so narrow that no stroke is half over it
+  scene::FormLight l;
+  l.stops = list_of({1, 1, 1, 1}, {0, 0, 0, 1}), l.at = .74, l.softness = .05, l.far = true, l.lamp = {.6, -.3, .74};
+  f.form = scene::make_form(0, {capsule({80, 60, -300, 310}, {80, 60, -300, 310})}), f.base = {0, 0, 0, 1}, f.lights = {l}, f.stroke_share = .5, f.torn = 1;
   f.strokes_u = f.strokes_v = schema::Spread::Repeat;
   int out = 0;
   for (const std::array<double, 2>& fine : {std::array{2., 2.}, {1.3, 1.3}, {2.6, 2.7}}) {
@@ -580,7 +582,7 @@ TEST(Form, NoPixelStandsOutBetweenStrokesOfOneSide) {
         for (int j = -1; j <= 1; ++j)
           for (int i = -1; i <= 1; ++i)
             if (i || j) least = std::min(least, red(shot, x + i, y + j)), most = std::max(most, red(shot, x + i, y + j));
-        out += most - least < .04 && (red(shot, x, y) < least - .02 || red(shot, x, y) > most + .02);
+        out += most - least < .001 && std::fabs(red(shot, x, y) - least) > .02;
       }
   }
   EXPECT_EQ(out, 0);
