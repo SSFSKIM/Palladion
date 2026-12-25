@@ -110,6 +110,7 @@ C4 edge_at(const PlacedEdge& edge, std::span<const PlacedPicture> pictures, int 
     const uint32_t v = fixed(std::clamp(share_at(2.f * t), 0.f, 1.f));
     return {v, v, v, v};
   }
+  if (!(t < .5f)) return kClear;  // past the edge's end, whatever its last colour is
   const List colours{edge.list->words.data(), edge.list->entries(), w[EDGE_BITS]};
   const F4 of = edge_colour(colours, {real(EDGE_PER), real(EDGE_START), real(EDGE_PLAIN)}, t, stretch, 0);
   const float alpha = std::clamp(of[3] * kWhole, 0.f, 1.f);

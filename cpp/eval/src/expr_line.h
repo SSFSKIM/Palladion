@@ -48,9 +48,10 @@ struct Jet {
 class LineProgram {
  public:
   /// `program` at `seconds` and `reads`, for parameters within [lo, hi]. None where the loops
-  /// written out would be longer than kMostOps.
+  /// written out would be longer than kMostOps. With `around`, a box about each read: the enclosures and
+  /// Jets are those of the program at any reads within them.
   static std::optional<LineProgram> make(const Program& program, double seconds, std::span<const double> reads,
-                                         double lo, double hi);
+                                         double lo, double hi, std::span<const Interval> around = {});
 
   /// The outputs at each t: out[k * t.size() + i] is output k at t[i].
   void points(std::span<const double> t, double* out);
@@ -61,9 +62,9 @@ class LineProgram {
   /// The outputs and their derivatives at each t: `points`' numbers, then the derivatives laid out alike.
   void knots(std::span<const double> t, double* out);
 
-  /// The parameters inside (lo, hi) at which a table (Sampled) read along the line has a knot, ascending: where the
+  /// The parameters inside (lo, hi) at which a table (Sampled, Field) read along the line has a knot, ascending: where the
   /// outputs may have a corner. Of a table read at anything but a + b Param 0, or with more knots there than
-  /// kMostKnots, none is given.
+  /// kMostKnots, none is given; nor of one whose a or b is not the same for all reads.
   std::vector<double> knots_between(double lo, double hi) const;
 
   std::size_t op_count() const { return ops_.size(); }
@@ -77,10 +78,9 @@ class LineProgram {
   struct Op {
     ExprOp op;
     std::uint8_t count;
-    std::uint32_t index;
+    OpContext context;
     std::int32_t out;
-    Ref in[3];
-    const SampledTable* table;
+    Ref in[kMostOperands];
   };
   struct Constant {
     double value;
@@ -105,6 +105,7 @@ class LineProgram {
   std::vector<Op> ops_;
   std::vector<Constant> constants_;
   std::vector<Ref> outputs_;
+  bool around_ = false;           // the constants' boxes are of many reads
   std::size_t registers_ = 1;     // register 0 is Param 0
   std::vector<double> values_;    // registers_ x kLanes
   std::vector<double> ends_;      // registers_ x 4 x kLanes

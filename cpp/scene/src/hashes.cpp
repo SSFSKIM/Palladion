@@ -213,6 +213,16 @@ bool usual_light(const Scene3& s) {
 
 }  // namespace
 
+Hash densities_hash(std::span<const Density> all, schema::Look look, Bytes* preimage) {
+  Encoder e(kDensitiesDomain, preimage);
+  e.u8(std::uint8_t(look)).count(all);
+  for (const Density& d : all) {
+    e.u8(std::uint8_t(d.kind)).u8(d.covers).u8(std::uint8_t(d.domain)).f32s(d.color).f32(d.amount).f32s(d.shape).count(d.pose);
+    for (const Pose& p : d.pose) e.f32s(p.turn).raw(p.at.data(), sizeof p.at);
+  }
+  return e.done();
+}
+
 Hash scene3_hash(const Scene3& s, Bytes* preimage) {
   PieceList list;
   for (const Scene3::Placed& p : s.runs) list.add(p.run->leaves);
@@ -224,10 +234,12 @@ Hash scene3_hash(const Scene3& s, Bytes* preimage) {
   for (const Lamp& l : s.lamps) e.f32s(l.value.at(0).direction).f32s(l.value.at(0).color).f32(l.value.at(0).strength);
   e.f32s(s.sky.at(0).overhead);
   e.raw(s.origin.data(), sizeof s.origin).hash(draws).hash(cards);
-  if (usual_light(s)) return e.done();  // the bytes from before the rest of it
-  const std::size_t steps = light_steps(s).value_or(1);  // whoever takes light from outside asks this first
-  e.u64(steps);
-  for (std::size_t k = 0; k < steps; ++k) e.hash(light_step_hash(s, k));
+  if (!usual_light(s)) {  // else the bytes from before the rest of it
+    const std::size_t steps = light_steps(s).value_or(1);  // whoever takes light from outside asks this first
+    e.u64(steps);
+    for (std::size_t k = 0; k < steps; ++k) e.hash(light_step_hash(s, k));
+  }
+  if (!s.densities.empty()) e.hash(densities_hash(s.densities, s.air_look));  // the lights before it say how many hashes are theirs
   return e.done();
 }
 
@@ -355,12 +367,18 @@ std::uint32_t shader_seed(const Hash& source, std::string_view type_name, Bytes*
   return std::uint32_t(h.bytes[0]) | std::uint32_t(h.bytes[1]) << 8 | std::uint32_t(h.bytes[2]) << 16 | std::uint32_t(h.bytes[3]) << 24;
 }
 
+Hash field_sample_hash(const FieldSample& s, const Hash& values, Bytes* preimage) {
+  Encoder e(kFieldSampleDomain, preimage);
+  e.hash(values).u8(s.bits).u8(s.width).u32(s.count[0]).u32(s.count[1]).u32(s.count[2]).u32(s.across);
+  return e.done();
+}
+
 Hash shader_call_hash(const ShaderCall& c, Bytes* preimage) {
   Encoder e(kShaderCallDomain, preimage);
   e.u8(std::uint8_t(c.point)).hash(c.program).count(c.values);
   for (const std::uint32_t v : c.values) e.u32(v);
   e.count(c.textures);
-  for (const ShaderCall::Texture& t : c.textures) e.present(bool(t.made)).hash(t.made ? t.made->hash : t.image);
+  for (const ShaderCall::Texture& t : c.textures) e.present(bool(t.made)).hash(t.made ? t.made->hash : t.sample ? t.sample->hash : t.image);
   e.count(c.samplers);
   for (const ShaderCall::Sampler& s : c.samplers) e.present(s.smooth).u8(std::uint8_t(s.u)).u8(std::uint8_t(s.v));
   if (c.point == schema::ShaderPoint::DataTexel) e.u8(std::uint8_t(c.format)).u32(c.width).u32(c.height);
