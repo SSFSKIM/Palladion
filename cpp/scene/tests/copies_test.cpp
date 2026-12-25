@@ -4,6 +4,7 @@
 
 #include <set>
 
+#include "around.h"
 #include "corpus.h"
 #include "palladion/eval/shaders.h"
 #include "program.h"
@@ -178,6 +179,11 @@ TEST(SceneCopies, WhatTheirMaterialIsCalledWithByTheRowIsInTheirFrame) {
     });
     EXPECT_EQ(copied, 2u);
     EXPECT_EQ(single, 1u);
+    // What stands still there, for the light from all round, has its places alone.
+    detail::only_still(*d, std::vector<std::uint8_t>(3, 1))->scene3->each_draw([&](std::uint32_t, const Draw3& x) {
+      EXPECT_FALSE(x.shader);
+      EXPECT_FALSE(x.copied && (x.copied->looks || !x.copied->params.empty()));
+    });
     all.push_back(d->scene3->hash);
   }
   EXPECT_NE(all[0], all[1]);

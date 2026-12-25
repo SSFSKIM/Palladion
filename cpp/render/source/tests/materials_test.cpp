@@ -97,6 +97,20 @@ struct Flat : IPaintedSurface {
     static const uint lamps = 0u;
     static Answer eval(Params p, MaterialPoint at, Arriving light) { return shown(p.ink).withOpacity(p.share); }
 };
+// The same of what arrives at it, by a surface that lets no light through and by one that could.
+struct Reached : IPaintedSurface {
+    struct Params { float none; };
+    static const uint reads = 0u;
+    static const uint lamps = 0u;
+    static float3 seen(Arriving light) { return float3(light.together.value, light.open.value, 0.2); }
+    static Answer eval(Params p, MaterialPoint at, Arriving light) { return shown(seen(light)); }
+};
+struct ReachedThrough : IPaintedSurface {
+    struct Params { float none; };
+    static const uint reads = 0u;
+    static const uint lamps = 0u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) { return shown(Reached.seen(light)).withOpacity(1.0); }
+};
 // Green before a lamp that shines the other way.
 struct Behind : IPaintedSurface {
     struct Params { float least; };
@@ -733,6 +747,38 @@ TEST_F(Materials, AFadedPaintedSurfaceIsMixedAsAColour) {
       mixed += std::abs(c[0] - 139) <= 2 && std::abs(c[1] - 108) <= 2 && std::abs(c[2] - 151) <= 2;
     }
     EXPECT_GT(mixed, 800u) << (two_views ? "from two views" : "sharp");
+  }
+}
+
+TEST_F(Materials, AsMuchArrivesAtWhatLetsLightThrough) {
+  // Under a card that throws a shadow: neither of the two throws one.
+  const auto under = [](const std::string& type) {
+    return [=](eval::test::Package& s, U hills, U card) {
+      for (const U n : {hills, card}) {
+        const U shader = s.shader(At::PaintedSurface, type, kLook);
+        s.shader_value(shader, "none", {0});
+        s.pkg->composition->nodes[n]->kind.AsSurface()->shader = shader;
+        s.pkg->composition->nodes[n]->kind.AsSurface()->casts_shadows = false;
+      }
+      const U over = s.mesh(0);
+      s.resources.back() = card_mesh();
+      s.pkg->composition->nodes[over]->kind.AsSurface()->double_sided = true;
+      s.base(over, P::Translation, constant({-0.4, 0.3, 1.6})), s.base(over, P::Scale, constant({0.3, 0.3, 0.3}));
+    };
+  };
+  for (const bool two_views : {false, true}) {
+    SCOPED_TRACE(two_views ? "from two views" : "sharp");
+    const Ask ask{.moves = two_views, .steps = two_views ? 4u : 1u, .frames = two_views ? 2u : 1u, .two_views = two_views};
+    Pictures opaque, through;
+    Ask of = ask;
+    of.more = under("Reached");
+    ASSERT_NO_FATAL_FAILURE(draw(of, opaque));
+    of.more = under("ReachedThrough");
+    ASSERT_NO_FATAL_FAILURE(draw(of, through));
+    for (std::size_t k = 0; k < opaque.size(); ++k) {
+      const auto [most, many] = apart(opaque[k], through[k]);
+      EXPECT_LT(many, opaque[k].size() / 50) << "frame " << k << ": by up to " << most;
+    }
   }
 }
 
