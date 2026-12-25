@@ -1486,6 +1486,7 @@ struct CpuExecutor::Impl {
         bool clip = false;
         for (; g < groups.size() && groups[g].first <= i; ++g) clip = clip || (groups[g].first == i && groups[g].clipped);
         if (clip || !draws[i].visible) continue;
+        if (soft || own) (soft ? *soft : *own).look(out.paints_[i], out.placed_.pictures);
         if (auto tiles = paint_tiles(out.paints_[i], of, {0, draws[i].ty0, TX, draws[i].ty1 + 1})) heads[i].tiles = &told.emplace_back(std::move(*tiles));
       }
     }

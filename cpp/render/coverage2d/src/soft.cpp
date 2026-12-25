@@ -13,6 +13,7 @@
 #include <stdexcept>
 
 #include "palladion/ir/soft_reach.h"
+#include "palladion/render/coverage2d/paint_tiles.h"
 #include "palladion/render/coverage2d/layer_read.h"
 #include "palladion/render/coverage2d/layer_view.h"
 #include "palladion/render/coverage2d/outline.h"
@@ -364,6 +365,7 @@ struct SoftStore::Impl {
   ImageStore images;
   std::mutex boxes_mutex;
   std::unordered_map<ir::Hash, std::optional<Box>, NameHash> boxes;
+  std::unordered_map<ir::Hash, std::shared_ptr<const AlphaMap>, NameHash> alphas;
 };
 
 SoftStore::SoftStore(size_t bytes) : impl_(std::make_shared<Impl>()) { impl_->limit = bytes; }
@@ -520,6 +522,19 @@ std::shared_ptr<const Later<Cells>> SoftStore::later(CellsJob job, const CpuReso
   return std::make_shared<Later<Cells>>(name, W, H, words, [store = *this, job = std::move(job), resources]() mutable { return store.get(job, resources); });
 }
 
+void SoftStore::look(const Paint& paint, std::vector<PlacedPicture>& pictures, const ResidentPlaces* resident) {
+  if (paint.kind() != PAINT_PICTURE || paint.edge || paint.net || paint.what & (PICTURE_POINTS | PICTURE_INVERSE)) return;
+  PlacedPicture& at = pictures[paint.gradient];
+  const auto of = [&](const std::shared_ptr<const Later<Cells>>& picture) -> std::shared_ptr<const AlphaMap> {
+    if (!picture) return nullptr;
+    if (!resident || !resident->contains(picture->name)) (void)**picture;
+    std::lock_guard lock(impl_->boxes_mutex);
+    const auto it = impl_->alphas.find(picture->name);
+    return it == impl_->alphas.end() ? nullptr : it->second;
+  };
+  at.alphas = of(at.kept), at.own_alphas = of(at.narrow);
+}
+
 std::shared_ptr<const Cells> SoftStore::get(const CellsJob& job, const CpuResources& resources) {
   Impl& s = *impl_;
   const ir::Hash name = job.name();
@@ -539,6 +554,14 @@ std::shared_ptr<const Cells> SoftStore::get(const CellsJob& job, const CpuResour
   std::call_once(entry->once, [&] {
     auto cells = std::make_shared<Cells>(make());
     cells->name = name;
+    if (!job.points) {
+      const Cells& c = *cells;
+      const auto any = [&](uint32_t x, uint32_t y) { return c.colour ? c.at(x, y, 0) | c.at(x, y, 1) | c.at(x, y, 2) | c.at(x, y, 3) : c.at(x, y, 3); };
+      auto alphas = std::make_shared<const AlphaMap>(c.width, c.height, any, 65535);
+      std::lock_guard lock(s.boxes_mutex);
+      if (s.alphas.size() >= 1 << 13) s.alphas.clear();
+      s.alphas.insert_or_assign(name, std::move(alphas));
+    }
     entry->cells = std::move(cells);
     ++s.made;
     std::vector<std::shared_ptr<Impl::Entry>> gone;  // freed outside the lock

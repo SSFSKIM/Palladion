@@ -136,7 +136,7 @@ struct PlacedPicture {
   std::shared_ptr<const Later<Cells>> kept, narrow;  // either may be missing
   std::shared_ptr<const Later<Cells>> points;        // the narrow one's alphas at the four positions, with PICTURE_POINTS
   std::array<std::shared_ptr<const Later<ImageCopy>>, 2> copies;  // of an image, whose place it then is
-  std::shared_ptr<const AlphaMap> alphas;            // of an image with alpha: how those lie
+  std::shared_ptr<const AlphaMap> alphas, own_alphas;  // how those of an image with some, or of `kept`, and of `narrow` lie, where that is known
   std::shared_ptr<const Later<FieldCells>> cells;    // of a field's set, whose place it then is
   std::shared_ptr<const ColourList> list;            // of a field's first set
   uint32_t net = 0;                                  // the same: 1 + its place among the nets

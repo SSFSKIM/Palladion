@@ -105,6 +105,41 @@ void tell_image(const Paint& p, const PlacedPicture& picture, Teller& to) {
   });
 }
 
+// Of a blurred picture: where none of the cells that are read has anything.
+void tell_picture(const Paint& p, const PlacedPicture& picture, Teller& to) {
+  if (p.what & (PICTURE_POINTS | PICTURE_INVERSE)) return;
+  const auto& w = picture.place;
+  const bool kept = p.what & PICTURE_KEPT, own = p.what & PICTURE_OWN && w[PICTURE_EXTENT];
+  if ((kept && !picture.alphas) || (own && !picture.own_alphas)) return;
+  std::array<double, 4> turn{};
+  std::array<double, 2> from{}, on{};
+  if (kept) {
+    for (size_t i = 0; i < 4; ++i) turn[i] = real(w[PICTURE_TURN + i]);
+    for (size_t i = 0; i < 2; ++i) from[i] = real(w[PICTURE_FROM + i]), on[i] = real(w[PICTURE_STEP + i]) * double(w[PICTURE_READS] - 1);
+  }
+  const std::array corner{double(int32_t(w[PICTURE_CORNER])), double(int32_t(w[PICTURE_CORNER + 1]))};
+  to.tell([&](const Pixels& q) {
+    uint8_t all = AlphaMap::kAllSeen;
+    bool seen = false;
+    if (kept) {  // three cells from the place on, and one more for its rounding
+      std::array<double, 2> low, high;
+      for (size_t i = 0; i < 2; ++i) {
+        const double ax = turn[i] * q[0], bx = turn[i] * q[2], ay = turn[2 + i] * q[1], by = turn[2 + i] * q[3];
+        low[i] = from[i] + std::min(ax, bx) + std::min(ay, by) + std::min(on[i], 0.) - 1, high[i] = from[i] + std::max(ax, bx) + std::max(ay, by) + std::max(on[i], 0.) + 3;
+      }
+      const uint8_t in = picture.alphas->in(low[0], low[1], high[0], high[1]);
+      seen = in & AlphaMap::kSeen, all &= in;
+    }
+    if (own) {
+      const uint8_t in = picture.own_alphas->in(q[0] - corner[0], q[1] - corner[1], q[2] - corner[0], q[3] - corner[1]);
+      const bool out = q[0] < corner[0] || q[1] < corner[1] || q[2] - corner[0] >= picture.own_alphas->width() || q[3] - corner[1] >= picture.own_alphas->height();
+      const bool past = q[2] < corner[0] || q[3] < corner[1] || q[0] - corner[0] >= picture.own_alphas->width() || q[1] - corner[1] >= picture.own_alphas->height();
+      seen = seen || (!past && in & AlphaMap::kSeen), all = out ? 0 : all & in;
+    }
+    return !seen ? InTile::Nothing : all & AlphaMap::kAllSeen ? kNever : InTile::Some;
+  });
+}
+
 // Of a gradient that has no colour up to a place, or from one on.
 void tell_gradient(const Paint& p, const PlacedGradient& g, Teller& to) {
   if (PAINT_SPREAD(p.what) != SPREAD_PAD || (p.kind() == PAINT_RADIAL && p.what & PLACE_OUTSIDE)) return;
@@ -140,10 +175,11 @@ void tell_gradient(const Paint& p, const PlacedGradient& g, Teller& to) {
 
 std::optional<PaintTiles> paint_tiles(const Paint& p, const Paints& of, std::array<int, 4> box) {
   if (box[2] <= box[0] || box[3] <= box[1] || p.edge || p.net) return std::nullopt;
-  if (p.kind() != PAINT_IMAGE && p.kind() != PAINT_LINEAR && p.kind() != PAINT_RADIAL) return std::nullopt;
+  if (p.kind() != PAINT_IMAGE && p.kind() != PAINT_PICTURE && p.kind() != PAINT_LINEAR && p.kind() != PAINT_RADIAL) return std::nullopt;
   Teller out{{box, {}}};
   out.to.words.resize(size_t(out.to.pitch()) * size_t(box[3] - box[1]));
   if (p.kind() == PAINT_IMAGE) tell_image(p, of.pictures[p.gradient], out);
+  else if (p.kind() == PAINT_PICTURE) tell_picture(p, of.pictures[p.gradient], out);
   else tell_gradient(p, of.gradients[p.gradient], out);
   if (!out.any) return std::nullopt;
   return std::move(out.to);
