@@ -135,12 +135,13 @@ requirements and never relaxes a plan.
   `pld_rust_staticlib` (`cmake/Palladion.cmake`). Children never edit the top-level
   `CMakeLists.txt` or `cmake/`.
 - All C, C++ and Objective-C++ code compiles with `-ffp-contract=off -fno-fast-math` (root `I3`).
-- One compiler cache (sccache) per machine, whose C and C++ objects are each checkout's own. Sharing them between
-  checkouts is an option that is off (`PALLADION_SCCACHE_SHARED`, `cmake/Palladion.cmake`, with the reason). What the
-  shader tools and the Rust crate make is shared. A build must not run while its checkout changes (a sync, a
-  `git checkout`, an edit): the cache then keeps the new text's object under the old text's key.
-  - `pld_source_paths` (`cmake/Palladion.cmake`) gives a definition that holds the checkout's absolute path to the one
-    source that reads it, not to a target of many: a compile that is told such a path can be shared with nobody.
+- The compiler cache (sccache) and what it holds are shared by every checkout on a machine: a C++
+  file compiled in one is not compiled again in another whose preprocessed source and options are
+  the same. `cmake/sccache-launch` gives the cache one self-contained text for each compile, with paths
+  relative to the build directory.
+  A definition that holds the checkout's absolute path (`-DX="${CMAKE_SOURCE_DIR}/..."`) keeps its
+  file out of the sharing: give it to the one source that reads it, with `pld_source_paths`
+  (`cmake/Palladion.cmake`), not to a target of many.
   - An incremental build trusts the dependencies each compile recorded.
   - The `build` and `build-sanitize` jobs end with `tools/lib/py tools/lib/check_build_deps.py
     build/<preset>`, which fails if any recorded dependency lies outside this checkout, the
