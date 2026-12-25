@@ -26,11 +26,11 @@ T = X.time()
 beats = 1 + .10*X.sin(2.1*T) + .04*X.sin(8.3*T + 1) + .03*X.sin(13.1*T)      # it is alive: a slow breath, and a flicker over it
 HOLD = (0, -.24, .918)                                       # where she opens her hands
 ball = P.Sphere(radius=.0030, color="#fff8e0", glow=P.Glow(strength=(9*lit.value + .05)*beats, size=.016, color="#ffd98a", white=1))   # a small white-hot core
+star = P.Group(ball).move_to(HOLD)
 def haze(k, far, size, strength, turn):                      # and light about it, more on one side than on the other, which goes slowly round
-    a = turn*T + 2.1*k
-    return P.Halo((HOLD[0] + far*X.cos(a), HOLD[1] + far*X.sin(a), HOLD[2] + .6*far*X.sin(1.3*a + k)), radius=size*(1 + .10*X.sin(2.1*T + k)), color="#ffb84e", strength=strength*lit.value*beats)
-star = P.Group(ball, haze(0, 0, .055, .55, 0), haze(1, .010, .026, .8, .7), haze(2, .013, .020, .6, -.5), haze(3, .008, .034, .5, .4))
-ball.move_to(HOLD)
+    a, c = turn*T + 2.1*k, ball.live.get_center()
+    return P.Halo((c[0] + far*X.cos(a), c[1] + far*X.sin(a), c[2] + .6*far*X.sin(1.3*a + k)), radius=size*(1 + .10*X.sin(2.1*T + k)), color="#ffb84e", strength=strength*lit.value*beats)
+hazes = [haze(0, 0, .055, .55, 0), haze(1, .010, .026, .8, .7), haze(2, .013, .020, .6, -.5), haze(3, .008, .034, .5, .4)]
 ball.casts_shadows = False
 def thrown(to, lux, size=.055):                               # the star is the light: on each face, and on the palm it lies in
     light = Light(kind="rectangle", size=(size, size), casts_shadows=True, color="#ffbe66")
@@ -104,7 +104,7 @@ SHOTS = {"both": dict(look_at=(0, -.05, 1.075), distance=2.35, azimuth=-90*D, el
 def cut(name, at):
     return view.animate(run_time=0).set(**SHOTS[name]).at(at)
 view.set(**SHOTS["both"])
-scene.add(wall, pane, *bars, *sky, *sides, *stools, table, star, rain, seed, *lights, *on_faces)
+scene.add(wall, pane, *bars, *sky, *sides, *stools, table, star, *hazes, rain, seed, *lights, *on_faces)
 scene.play(P.Sequential(P.Wait(.9), l1, P.Wait(.35), l2, P.Wait(.6), l3, P.Wait(4.0), l4, P.Wait(.7), l5, P.Wait(2.8)),
            P.Act(rain, RAIN), P.Act(seed, SEED),
            *(P.Says(rain, l) for l in (l1, l3, l5)), *(P.Says(seed, l) for l in (l2, l4)), *(P.Hears(seed, l) for l in (l1, l3, l5)), *(P.Hears(rain, l) for l in (l2, l4)),
