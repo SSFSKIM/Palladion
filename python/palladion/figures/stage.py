@@ -3,6 +3,7 @@ meshes that the rig bends (`record.py`)."""
 
 from __future__ import annotations
 
+import copy
 import functools
 import hashlib
 import os
@@ -155,6 +156,7 @@ class Figure(Posable, SpaceHandle):
                 self._drawn.append(s)
                 node.add(s)
         super().__init__(node)
+        self.rig._figure = weakref.ref(self)
         self.alive = self._own(ValueTracker(float(alive)))
 
     def __repr__(self) -> str:
@@ -166,8 +168,15 @@ class Figure(Posable, SpaceHandle):
         return self.plain.sheet(*args, **how)
 
     def act(self, poses, **how):
-        """The act by itself, for pictures of it: `girl.act(poses).strip(4, 7, .125, path="strip.png")`. `P.Act(girl, poses)` plays it."""
-        return self.plain.act(poses, **how)
+        """The act by itself, for pictures of it: `girl.act(poses).strip(4, 7, .125, path="strip.png")`. `P.Act(girl, poses)` plays it. What poses name
+        of the scene is where it is at this line of the script."""
+        here = copy.copy(self.plain)
+        here._standing(*self._stands_at())
+        return here.act(poses, **how)
+
+    def words(self) -> str:
+        """What poses may say of it: `print(girl.words())`."""
+        return self.plain.words()
 
     # -- where it is -----------------------------------------------------------------------
     def _points(self):
@@ -178,6 +187,7 @@ class Figure(Posable, SpaceHandle):
 
     def _copied(self) -> None:
         super()._copied()
+        self.rig._figure = weakref.ref(self)
         for p in self._parts.values():
             p._parents[id(self)] = weakref.ref(self)
         self._unsettled = True
@@ -327,10 +337,17 @@ class Figure(Posable, SpaceHandle):
 
     def _part_now(self, name: str) -> np.ndarray:
         """Where a part of it is at this line of the script, unrest and breath apart."""
+        A, b = self._stands_at()
+        return A @ self._bone_now(name)[0, :3, 3] + b
+
+    def _bone_now(self, name: str) -> np.ndarray:
         values, _ = self._numbered(dict(self._starts([])))
         bone, M = self._goes_with(name)
-        A, b = self._stands_at()
-        return A @ (self.plain.rig(self.plain.said(values, 1), 1).matrix(bone) @ M)[0, :3, 3] + b
+        return self.plain.rig(self.plain.said(values, 1), 1).matrix(bone) @ M
+
+    def _numbers_now(self, part: int) -> np.ndarray:
+        """What its rig says of a part at this line of the script, as `_reads` has it (`rig.reads` asks)."""
+        return record.of_part(self._bone_now([p.name for p in self._parts.values()][part]))[0]
 
     def _looks_back(self, at) -> bool:
         """Whether what a goal is on goes, through what others look at or reach for, by where this figure's head is turned."""
@@ -482,6 +499,8 @@ def _look(file, node, name, slot):
     encoded = lambda c: tuple(float(v) for v in np.where(np.asarray(c, float) <= .0031308, 12.92 * np.asarray(c, float), 1.055 * np.maximum(np.asarray(c, float), 0) ** (1 / 2.4) - .055))  # noqa: E731
     color = _picture(file, own, look.get("alpha") is not None) if own in file.pictures else encoded(k.get("color", tint[:3]))
     surface_look(node, "Figure", material=None, color=color, default=(.6, .6, .6), metalness=float(k.get("metal", 0.0)), roughness=rough)
+    if look.get("alpha") == "mix" and own in file.pictures:  # `engine.shapes` doesn't draw such a picture under lamps yet: what shines on an eye, a veil
+        node.visible = False
     if "cornea" in name:
         node.opacity = .12
     elif own not in file.pictures and tint[3] < 1:

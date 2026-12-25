@@ -20,7 +20,7 @@ from . import draft, files, sheet
 from . import turns as T
 from .card import Card, add
 from .tape import np
-from .words import HANDS, Goal, SolidControls, face_of
+from .words import BODY, HANDS, SIDED, WHOLE, Goal, SolidControls, face_of
 
 _D = math.pi / 180
 #: How far an eye goes from straight ahead, in degrees, before the head has to help: aside, up, down. A card may say its own.
@@ -57,7 +57,11 @@ class Figure:
             places=self.own_places, own=self.rig.bones,
             words=c.own, has=c.face, key_sides=tuple(c.key_sides.values()))
         self.stands = self._controls.pose(c.data.get("stands", {}))
-        self.at, self.facing = np.asarray(place, float), facing
+        self._standing(turned(facing, 0, 0)[0], place)
+
+    def _standing(self, A, b):
+        """Has it stand so in the scene: `A` its size and turn, `b` its place."""
+        self._to_own = numpy.linalg.inv(numpy.asarray(A, float)), numpy.asarray(b, float)
 
     def _place(self, v):
         bone, *p = v
@@ -295,7 +299,8 @@ class Figure:
         if isinstance(goal.at, str):
             return self.own_places[goal.at](S)
         p = np.stack([values["place", (goal, i)] for i in range(3)], -1) if callable(goal.at) else np.asarray(goal.at, float)
-        return np.broadcast_to((p - self.at) @ T.about(2, np.array([self.facing]))[0], (S.n, 3))
+        A, b = self._to_own
+        return np.broadcast_to((p - b) @ A.T, (S.n, 3))
 
     # -- looks -----------------------------------------------------------------------------
     def middle(self, S):
@@ -404,6 +409,23 @@ class Figure:
     def state(self, pose=None, t=0.0):
         """The rig in a pose alone, for a question or a picture."""
         return Acting(self, {0: pose or {}}, alive=0).state(np.atleast_1d(t))
+
+    def words(self) -> str:
+        """What poses may say of it, in one text to read: its expressions, the shapes of each feature that it can show, its hands and feet and the
+        places of its own that they go to."""
+        c, says = self._controls, {}
+        says["face"] = c.whole["face"]
+        for part in ("eyes", "brows", "mouth"):
+            says[part] = [n for n in c.shapes[part] if n == "rest" or not c.lacks(part, n)]
+        says["one side"] = [f"{s} {n}" for n in ("eye", "brow") for s in ("left", "right")]
+        says["its own of the face"] = sorted(c.words)
+        says["single controls of the face"] = [n for n in (*SIDED, *WHOLE) if not c.lacks(n)]
+        says["body"] = [n for n in BODY if n in self.card.body] + ["left shoulder", "right shoulder"] * ("shoulder" in self.card.body)
+        says["hands and feet"] = c.limbs
+        says["how a hand is held"] = HANDS if c.hands else ()
+        says["places"] = self.own_places
+        low, high = self.size
+        return "\n".join([f"{self.name}, {high[2] - low[2]:.2f} m tall as it stands", *(f"{n}: {', '.join(v)}" for n, v in says.items() if v)])
 
     # -- pictures --------------------------------------------------------------------------
     @functools.cached_property

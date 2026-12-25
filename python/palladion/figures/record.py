@@ -188,6 +188,12 @@ def _upright(M):
     return np.stack([a, b, c], -1), size, skew
 
 
+def of_part(M):
+    """The thirteen numbers that a frame is read as: its place, its turn (w first), its size and how far it leans."""
+    R, size, skew = _upright(M[:, :3, :3])
+    return np.concatenate([M[:, :3, 3], T.to_quat(R), size, skew], 1)
+
+
 class Recording:
     """The program of a figure for some scene. `inputs`: names and values at rest of what a scene tells; `make(told)` gives the rig's state for
     them; `meshes`: which are drawn; `bones`: those whose places something reads, by name, or `{name: (bone, a 4 x 4, whether as it is in `still`)}` for a frame that goes with one."""
@@ -221,9 +227,7 @@ class Recording:
             for b in bones:
                 of, at, apart = bones[b] if isinstance(bones, dict) else (b, None, False)
                 M = (other if apart else S).matrix(of)
-                M = M if at is None else M @ at
-                R, size, skew = _upright(M[:, :3, :3])
-                tape.output(("bone", b), np.concatenate([M[:, :3, 3], T.to_quat(R), size, skew], 1))
+                tape.output(("bone", b), of_part(M if at is None else M @ at))
         self.program, self.meshes, self.bones = tape.program(), list(meshes), list(bones)
         self.leans = self._leaning()
         self.joints = {n: len(K.meshes[n].joints) + bool(K.meshes[n].loose.any()) for n in meshes}

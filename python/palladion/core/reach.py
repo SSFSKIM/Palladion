@@ -28,7 +28,7 @@ from palladion.expr import Expr, Graph, Op
 from . import nodes as N
 from . import timing as T
 from .bounds import Bounds
-from .rigs import Rig
+from .rigs import Bent, Rig
 from .shaders import Shader
 from .tables import Table
 
@@ -414,7 +414,7 @@ class Reached:
             self._read(n, _exprs(n.expressions()), t, t)
         if isinstance(n, Rig):
             self._read(n, _exprs(n.expressions()), t, t)
-        if (bent := getattr(n, "bent", None)) is not None:
+        if isinstance(bent := getattr(n, "bent", None), Bent):
             self.need(bent.rig, t)
         if n.NAMES:  # what paints it; of a picture, all that its source draws
             for c in n.named():

@@ -73,8 +73,10 @@ class FigureFile:
 @functools.lru_cache(4)
 def opened(name):
     """A figure by name: a folder, or one of `PALLADION_FIGURES`."""
-    for p in (Path(name), *(Path(d) / name for d in os.environ.get("PALLADION_FIGURES", "~/.local/share/palladion/figures").split(os.pathsep))):
-        p = p.expanduser()
+    among = [Path(d).expanduser() for d in os.environ.get("PALLADION_FIGURES", "~/.local/share/palladion/figures").split(os.pathsep)]
+    for p in (Path(name).expanduser(), *(d / name for d in among)):
         if (p / f"{p.name}.rig.json").exists():
             return FigureFile(p)
-    raise FileNotFoundError(f"no figure is called {name!r}: neither a folder with {name}.rig.json nor one in PALLADION_FIGURES")
+    there = sorted({f.parent.name for d in among for f in d.glob("*/*.rig.json")})
+    raise FileNotFoundError(f"no figure is called {name!r}: it is a folder with a {Path(name).name}.rig.json in it, or the name of one in {', '.join(map(str, among))} (PALLADION_FIGURES), "
+                            f"where {', '.join(there) + ' are' if there else 'none is'}")
