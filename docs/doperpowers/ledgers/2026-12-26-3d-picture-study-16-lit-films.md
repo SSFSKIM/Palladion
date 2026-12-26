@@ -1,6 +1,6 @@
 # The 3D picture, study 16: what stands between lit 3D films and their aim
 
-**In short:** light is 57% of these films' time. Read from stated instants 16, 8 and 4 frames apart (form A) it falls from 10.7 to about 3.8 ms a frame and holds as still as today's, a fast crowd included; the frame falls from 20.8 to about 13.9 ms. With all else that is promised about 9 ms remain, so the aim of 3.3 to 5.0 isn't reached by light alone: what isn't light is 9.6 ms (sections 8 to 10).
+**In short:** light is 57% of these films' time. Read from stated instants 16, 8 and 4 frames apart (form A) it falls from 10.7 to 4.1 to 4.9 ms a frame by the sum of its parts and holds as still as today's, a fast crowd included; the frame falls from 20.8 to 14 to 15 ms. With all else that is promised 9 to 10 ms remain, so the aim of 3.3 to 5.0 isn't reached by light alone: what isn't light is 9.6 ms (sections 8 to 10).
 
 Written as it goes, 25 and 26 December 2026, on the 51st's head (`c12/on-51st`), branch `scratch/lit-films`. The aim is section 1's of the [design page](../specs/2026-12-24-c12-3d-picture-design.md): five minutes of 1080p60 with blur in 60 s under one sun and 90 s under three large lamps, which is 3.3 and 5.0 ms a frame on one L4. Eight shots by authors nobody knew take 389 s, 21.6 ms a frame.
 
@@ -256,25 +256,35 @@ A half key asks about .4 of the places. **It swings a little more than today in 
 
 ms a frame at each film's clock. Counts over the whole films with the form that holds still (levels 16, 8, 4, closed, never by one key alone, with margin), lamps and sky apart. "Light" is lamps and sky without the sky's key views, on both sides. The parts in brackets: fresh places, keys, reading.
 
-| light | today | A | and fresh at 2 × 2 | and half keys | whole frame: today | A | with both |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| down_landscape | 6.1 | 1.9 (.3 1.1 .5) | 1.8 | 1.5 | 16.0 | 11.8 | 11.4 |
-| lens_aperture | 6.6 | 1.6 (.3 .9 .4) | 1.6 | 1.2 | 13.8 | 8.8 | 8.4 |
-| before_play | 15.2 | 5.0 (1.8 2.4 .7) | 4.3 | 3.1 | 25.7 | 15.5 | 13.6 |
-| after_rain | 14.0 | 4.7 (1.4 2.3 .9) | 4.3 | 3.1 | 23.6 | 14.3 | 12.7 |
-| saddle | 4.1 | 1.3 (.1 .7 .5) | 1.3 | 1.1 | 14.1 | 11.3 | 11.1 |
-| hub_gear | 16.6 | 9.1 (4.2 3.9 1.1) | 7.3 | 5.2 | 31.8 | 24.3 | 20.4 |
-| reading_room | 13.7 | 4.0 (.7 2.3 1.0) | 3.9 | 2.8 | 23.8 | 14.1 | 12.9 |
-| container_port | 8.9 | 2.9 (.7 1.4 .7) | 2.8 | 2.1 | 17.3 | 11.3 | 10.5 |
-| **mean** | **10.7** | **3.8** (1.2 1.9 .7) | 3.4 | 2.5 | **20.8** | **13.9** | 12.7 |
+| light | today | A | with fresh at 2 × 2 and half keys | whole frame: today | A | with both |
+|---|---:|---:|---:|---:|---:|---:|
+| down_landscape | 6.1 | 1.9 to 2.0 (.3 1.1 .5) | 1.6 | 16.0 | 11.8 to 11.9 | 11.5 |
+| lens_aperture | 6.6 | 1.6 to 1.8 (.3 .9 .4) | 1.3 to 1.4 | 13.8 | 8.8 to 9.0 | 8.5 to 8.6 |
+| before_play | 15.2 | 5.3 to 6.1 (2.1 2.5 .7) | 3.5 to 3.9 | 25.7 | 15.8 to 16.6 | 14.0 to 14.4 |
+| after_rain | 14.0 | 5.2 to 8.7 (1.9 2.4 .9) | 3.7 to 5.6 | 23.6 | 14.8 to 18.3 | 13.3 to 15.2 |
+| saddle | 4.1 | 1.4 (.1 .7 .5) | 1.1 | 14.1 | 11.4 | 11.1 |
+| hub_gear | 16.6 | 9.7 to 11.5 (4.7 3.9 1.1) | 6.0 to 6.8 | 31.8 | 24.9 to 26.7 | 21.2 to 22.0 |
+| reading_room | 13.7 | 4.3 (1.0 2.3 1.0) | 3.2 | 23.8 | 14.4 | 13.3 |
+| container_port | 8.9 | 3.1 to 3.8 (.9 1.5 .7) | 2.3 to 2.8 | 17.3 | 11.5 to 12.2 | 10.7 to 11.2 |
+| **mean** | **10.7** | **4.1 to 4.9** (1.4 1.9 .7) | 2.8 to 3.3 | **20.8** | **14.2 to 15.1** | 12.9 to 13.4 |
+
+The two ends are the sky's: at the lower one a fresh place costs it what it costs the lamps' new kernels in proportion, at the upper one it asks every touched tile whole. **Places lie in more tiles than their number says:** `container_port`'s first lamp asks 5% of the places and 32% of the tiles, half of these for four places or fewer. A first sum of mine took every fresh place as part of a full tile and came to 3.8.
+
+| touched, % of places / % of tiles | down_landscape | lens_aperture | before_play | after_rain | saddle | hub_gear | reading_room | container_port |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| any lamp | 6 / 9 | 4 / 7 | 42 / 49 | 19 / 38 | 12 / 12 | 61 / 74 | 35 / 44 | 19 / 29 |
+| sky | 1 / 2 | 1 / 4 | 26 / 34 | 16 / 37 | 10 / 11 | 22 / 37 | | 6 / 16 |
+| of it shown by no two keys | 0 | 0 | 19 | 9 | 10 | 16 and 12 | 21 | 2 |
+
+So a tile with a few fresh places should ask for these alone and take the rest from the keys, which its images hold already. That is worth up to .9 ms on average and 3.5 in `after_rain`.
 
 These are sums and not a film that was drawn. What is behind them:
 
-- **Measured:** today; the counts; a fresh tile of the lamps at 1.3 (3d-light's kernels: 1.14 and 1.46); the reading: 1.44 ms pixel by pixel, 1.12 by whole tiles whose verdict is given beforehand, **.74 with 16 bytes a pixel**. An earlier sum of mine had .4 for it, which nothing reached.
-- **Aimed at:** a fresh tile of the sky at 1.5 (today 2.9).
+- **Measured:** today; the counts; a fresh place of the lamps (3d-light's kernels: 1.14 and 1.46 times one in a whole view in full tiles, 1.7 and 2.8 with one place in eight; between them a tile with m fresh places is taken as 8.7 + 1.16 m); the reading: 1.44 ms pixel by pixel, 1.12 by whole tiles whose verdict is given beforehand, **.74 with 16 bytes a pixel**. An earlier sum of mine had .4 for it, which nothing reached.
+- **Aimed at:** a fresh place of the sky at 1.5 in a full tile (today 2.9).
 - **Assumed:** things that change shape and copies are found in the keys as rigid ones are (3d-light has that lookup; the trial asks them all fresh). A key has a frame's rays. With half keys, films without a count of their own have 20% uneven, and a finished form asks no more places fresh than with whole keys.
-- **With today's kernels A gains nothing:** 10.7 ms of light, as today. Without the lookup of what changes shape it stays at 5.5. Both belong in its first version.
-- **The worst stretch.** Counted in runs of 8 frames, one every 8 seconds of film, A's light at its worst is 1.1 to 1.4 times its mean (about 6.6 in `before_play`, 6.3 in `after_rain`). Today's whole frame, in runs every 40 frames, is at worst 1.1 to 1.7 times its mean, 2.5 in `lens_aperture`.
+- **With today's kernels A gains nothing:** 10.7 ms of light, as today. Without the lookup of what changes shape about 2 ms more are asked. Both belong in its first version.
+- **The worst stretch.** Counted in runs of 8 frames, one every 8 seconds of film, A's light at its worst is 1.1 to 1.4 times its mean (about 6.8 in `before_play`, 7 in `after_rain`, at the lower end). Today's whole frame, in runs every 40 frames, is at worst 1.1 to 1.7 times its mean, 2.5 in `lens_aperture`.
 
 **Which films it serves.** Best where the camera goes and things rest or go slowly. `hub_gear` is the hard kind: teeth turning under large lamps; 28% of its lamps' places differ even between keys 4 frames apart.
 
@@ -304,13 +314,13 @@ These are sums and not a film that was drawn. What is behind them:
 
 ## 10. What I recommend
 
-**The aim, 3.3 ms under one sun and 5.0 under three large lamps, isn't reached by any form measured or bounded here.** With A complete, half keys, one view, a surface found once and the lean kernels, the eight films come to about 9 ms a frame on average (light 2.5, the sky's views .5, all else about 6): 389 s become about 170. Even with light for nothing the rest is over the budget. No picture is given up for that: A's error is today's or smaller, and today's fold and edges stay.
+**The aim, 3.3 ms under one sun and 5.0 under three large lamps, isn't reached by any form measured or bounded here.** With A complete, half keys, one view, a surface found once and the lean kernels, the eight films come to 9 to 10 ms a frame on average (light 2.8 to 3.3, the sky's views .5, all else about 6): 389 s become 170 to 190. Even with light for nothing the rest is over the budget. No picture is given up for that: A's error is today's or smaller, and today's fold and edges stay.
 
-1. **Build A**, whole keys, with the lookup of what changes shape and the list kernels in its first version. 20.8 → 13.9 ms. Serves all films with lamps or a sky, `hub_gear`'s kind least.
+1. **Build A**, whole keys, with the lookup of what changes shape and the list kernels in its first version. 20.8 → 14.2 to 15.1 ms. Serves all films with lamps or a sky, `hub_gear`'s kind least.
 2. **One view and a surface found once**, which go on already. They take about 2.5 ms of what isn't light, on average.
 3. **The lean kernels** for triangles, normals and shading: about 1 ms.
-4. **Fresh places at 2 × 2** after that: .4 ms on average, 1.8 in `hub_gear`. Its test is right in all but one place in 2,500.
-5. **Half keys** when it is known why they swing more: .9 ms.
+4. **Fresh places at 2 × 2** after that: .4 to .7 ms on average, 2 to 3 in `hub_gear`. Its test is right in all but one place in 2,500.
+5. **Half keys** when it is known why they swing more: .9 to 1.0 ms.
 6. **To be studied, since nothing promises to shorten them:** the material itself (.95), the scene's structure for rays (.61), `hub_gear`'s blur (4.4 in that film), authors' effects (1.2 in `reading_room`).
 
 **Not answered:** 4K; one dense shape that changes, whose structure for rays would be needed at keys alone; how many more keys a grid costs that starts anew with each animation; the scene's word on what repeats (without it `wheel`'s kind of film swings badly, so A must not be the default for such scenes); and form A has never been timed as a whole in its final shape.
