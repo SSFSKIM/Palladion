@@ -59,6 +59,7 @@ bool knownOf(inout Known k) {
     }
     return false;
 }
+float3 lightThere(Known k) { return surfaceLight(litOf(SHADED), k.at, k.q).rgb; }
 float3 lightAt(Piece t, float2 at, Known k) {
     Lit* lit = litOf(SHADED);
     const float3 world = t.place.point(t.t.point(t.t.shares(at, pictureSize())));
@@ -67,13 +68,13 @@ float3 lightAt(Piece t, float2 at, Known k) {
     if (t.t.front == t.place.mirrored) f.normal = -f.normal;
     f.depth = dot(SHADED->step[0].camPos.xyz - world, SHADED->step[0].camBack.xyz);
     Look d;
-    bool leans;
+    bool leans, alone;
     float open;
-    const Scattering s = scatteringOf(lit, f, k.q, d, leans, open);
-    const Arriving arriving = { lit->shares, k.at, k.q, true };  // of the light from all round as much as one that faces this way would have
+    const Scattering s = scatteringOf(lit, f, k.q, d, leans, open, alone);
+    if (alone) return lightThere(k);  // its shader has said its light, or its picture
+    const ArrivesAt arriving = { lit->shares, k.at, k.q, true };  // of the light from all round as much as one that faces this way would have
     return litLight(lit, s, SHADED->step[0].env.rgb, open, arriving);
 }
-float3 lightThere(Known k) { return surfaceLight(litOf(SHADED), k.at, k.q).rgb; }
 #else
 bool knownOf(inout Known k) { return true; }
 float3 lightAt(Piece t, float2 at, Known k) {
@@ -102,10 +103,10 @@ void csShade(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     const uint n = 64u * (gid.y * kEdgeRow + gid.x) + lane;
     if (n >= g.open->count) return;
     const EdgeAnew it = anewOf(g.open)[n];
-    const EdgePixel t = openPixels()[it.pixel & 0x3ffffffu];
+    const EdgePixel t = openPixels()[it.pixel & (kEdgeAnewPixels - 1u)];
     const int2 p = int2(t.at & 0xffffu, t.at >> 16u);
     Known known;
-    known.q = p + int2(it.pixel >> 26u & 3u, it.pixel >> 28u & 3u) - 1, known.sample = it.pixel >> 30u;
+    known.q = p + int2(it.pixel >> 24u & 7u, it.pixel >> 27u & 7u) - 2, known.sample = it.pixel >> 30u;
     EdgeShare* shares = sharesOf(g.parts, g.frame->pixels);
     uint4* words = (uint4*)shares + it.light;
     const uint2 places = shares[it.share].places;

@@ -1,6 +1,7 @@
 // What the passes that clean a sharp picture's edges leave each other (cpp's edge_step.h says what they do and in which order).
 #pragma once
 #include "sample_layout.slang"
+#include "edge_surfaces.slang"
 
 // Of the frame, after the step's records: cpp's abi::EdgeFrame. Then the meshes' rings, an EdgeRing each, and the tables of
 // the look (finished.slang).
@@ -14,7 +15,10 @@ struct EdgeFrame {
     float pixel;        // SurfaceCamera::pixel, and
     float perspective;  // its
     uint shades;        // whether a surface that no sample sees may be shaded as shade.slang does
-    uint pad[3];
+    float exposure;     // the finish's, by which the look sees the light (graph::look_param)
+    float2 disc;        // of a view that a lens looks through: a thing's disc in px is disc.x depth + disc.y. Else 0 and 0
+    // Its cleaned pixels' records go on with their surfaces then (EdgeSurface), and it asks each for its light, not for its picture.
+    bool lens() { return disc.x != 0.0; }
 };
 // Where the triangles on the other sides of a triangle's three are.
 struct EdgeRing {
@@ -68,9 +72,22 @@ uint countOf(EdgePixel t) { return t.count & 0xffffu; }
 struct EdgeParts { uint shares, pad[3]; };
 struct EdgeShare {
     uint2 places;
-    uint by;    // which of the pixel's own samples see it: what they show is its light. 0: none does,
-    uint lent;  // and four words of light, as a sample stores them, lie after all of the pixel's shares, so many by four on
+    uint of;      // `by`: which of the pixel's own samples see it: what they show is its light. 0: none does, or it is shaded anew, and four words
+    float depth;  // of light, as a sample stores them, lie after all of the pixel's shares, `lent` by four on. And its draw, one more; 0: the background
+    uint by() { return of & 15u; }
+    uint lent() { return of >> 4u & 15u; }
+    uint draw() { return of >> 8u; }
 };
+EdgeShare shareOf(uint2 places, uint by, uint lent, uint draw, float depth) { return { places, by | lent << 4u | draw << 8u, depth }; }
+// The surfaces that edges_shade.slang shades anew, after their list.
+struct EdgeAnew {
+    uint pixel;  // of the pixels to be cleaned; and from bit 24 on whose arrivals it has, as they are: of the pixel so many to the right and
+    uint share;  // down, two less, three bits each, and its sample. Which of all shares it is
+    uint light;  // and where its four words of light are among them, which are that sample's until then
+    uint id;     // the triangle that has most of it
+};
+static const uint kEdgeAnewPixels = 1u << 24u;
+EdgeAnew* anewOf(EdgeList* list) { return (EdgeAnew*)(list + 1); }
 // A triangle over its tile: a side is a function of (x, y, 1), in pixels from the tile's corner, not below zero inside,
 // and `z` the raster's depth.
 struct EdgePlane {

@@ -158,7 +158,7 @@ Line lineOf(uint set, float t, float2 px, float2 o) {
     const float2 far = float2(still.x * v.y - u.y * still.y, u.x * still.y - still.x * v.x) * one;
     const float2 grows = float2(by.x * v.y - u.y * by.y, u.x * by.y - by.x * v.x) * one;
     Line l;
-    l.a = one == 0.0 ? float2(kNowhere) : far + grows * (p->depth.x + p->depth.y * p->focus);
+    l.a = one == 0.0 ? float2(kNoPlace) : far + grows * (p->depth.x + p->depth.y * p->focus);
     l.b = grows * p->depth.y / p->kr;
     return l;
 }

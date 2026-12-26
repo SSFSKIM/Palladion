@@ -45,7 +45,7 @@ struct Mirrors {
 float brightness(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
 struct Mirrored { float3 light; float near; uint gives; };  // `gives`: the lamps that give some of it
 struct Arrives { float share[9]; float3 about; Opens opens; bool some; };  // of each lamp, and of the sky: what the surface has of them wherever it is seen from
-Arrives arrivesAt(Lit* lit, Scattering s, Arriving arriving) {
+Arrives arrivesAt(Lit* lit, Scattering s, ArrivesAt arriving) {
     Arrives o = {};
     for (uint k = 0; k < min(lit->lamps, 9u); ++k) o.share[k] = arriving.share(k);
     if ((lit->kinds & 1u << kLampSky) != 0u) {
@@ -166,9 +166,9 @@ bool shines(int2 p, out Shines o, out Seen_ v) {
     const Surface f = surfaceAt(lit->surfaces, p, 0u);
     if (!f.lit) return false;
     Look d;
-    bool leans;
+    bool leans, alone;
     float open;
-    const Scattering s = scatteringOf(lit, f, p, d, leans, open);
+    const Scattering s = scatteringOf(lit, f, p, d, leans, open, alone);
     if (wearsShader(d)) return false;
     const SurfaceCamera camera = *lit->camera;
     const float distance = length(s.position - camera.origin);
@@ -177,7 +177,7 @@ bool shines(int2 p, out Shines o, out Seen_ v) {
     // Where the lobe is wider than the lens looks from the surface, what is mirrored stays with it; and so with what the shutter turns.
     const float wide = max(2.0 * s.width, 1e-5), sees = at->radius / distance / wide;
     if (sees <= kNarrow && !moving) return false;
-    const Arriving arriving = { lit->shares, f, p, leans };
+    const ArrivesAt arriving = { lit->shares, f, p, leans };
     const Arrives arrives = arrivesAt(lit, s, arriving);
     const Mirrored shows = mirroredBy(lit, s, open, arrives);
     const float bright = brightness(shows.light), much = saturate(d.base.a);  // of glass, what its layer has

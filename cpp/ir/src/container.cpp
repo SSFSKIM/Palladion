@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cerrno>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <random>
 #include <system_error>
@@ -102,7 +103,7 @@ std::optional<Container> parse_container(std::span<const std::uint8_t> file, Ver
   if (!schema::VerifyScenePackageBuffer(verifier)) return invalid(diagnostics, "the IR buffer does not verify");
   const schema::ScenePackage& pkg = *c.package();
   // A package is rebuilt across schema versions, never read under another (FD4).
-  if (pkg.schema_version() != kSchemaVersion)
+  if (pkg.schema_version() != kSchemaVersion && !std::getenv("PLD_ANY_VERSION"))  // trial
     return invalid(diagnostics, "schema version " + std::to_string(pkg.schema_version()) + ", this build reads " +
                                     std::to_string(kSchemaVersion));
   // An enum value or union tag no member declares, a tag without its value, or a

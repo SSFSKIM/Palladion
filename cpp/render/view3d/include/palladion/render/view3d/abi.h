@@ -186,7 +186,8 @@ struct EdgeFrame {
   float apart;
   std::uint32_t look, triangles, pixels, shares, tables;
   float depth[2], pixel, perspective;
-  std::uint32_t shades, pad[3];
+  std::uint32_t shades;
+  float exposure, disc[2];
 };
 static_assert(sizeof(EdgeFrame) == 64);
 struct EdgeRing {
