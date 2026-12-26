@@ -13,7 +13,7 @@ import numpy as np
 #: How far round from its usual side an elbow is tried.
 ROUND_TO = np.linspace(-1.5, 1.5, 13)
 #: What counts: a wrist that bends past what is easy (to the palm or the back, to a side), by the square; a lower arm rolled past that; an elbow that goes round from its usual side; an upper arm that is raised.
-BENT, ASIDE, ROLLED, ROUND, RAISED = 1.5, 3.5, 2.2, .22, .5
+BENT, ASIDE, ROLLED, ROUND, RAISED = 1.5, 3.5, 2.2, .22, 1.3
 #: How far each of these is easy, in radians.
 EASY_BENT, EASY_ASIDE, EASY_ROLLED = .25, .15, .9
 #: What a hand's length more than the arm is long costs, one that the arm is in a body, and that it hides a face altogether.
