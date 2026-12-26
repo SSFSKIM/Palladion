@@ -1,6 +1,7 @@
 """Axes in space: the map between their numbers and the scene, and words that stay beside them whoever looks."""
 
 import math
+import re
 from pathlib import Path
 
 import numpy as np
@@ -323,3 +324,13 @@ def test_the_guides_scene_is_the_example_the_gate_draws():
     guide = (root / "docs/authoring.md").read_text().split("## A scene in 3D")[1].split("```python\n")[1].split("```")[0]
     example = (root / "examples/disc_method/scene.py").read_text().replace("  # noqa: E402", "")
     assert example.replace('if __name__ == "__main__":\n    P.run(scene)', "P.run(scene)").endswith(guide)
+
+
+def test_what_the_guide_writes_of_curves_and_axes_can_be_written():
+    text = (Path(__file__).resolve().parents[4] / "docs/authoring.md").read_text().split("## A scene in 3D")[1]
+    said = [code for word in ("Curves", "Axes") for code in re.findall("`([^`]+)`", text.split(f"\n- **{word}")[1].split("\n")[0])]
+    names = dict(P=P, X=X, points=[(0, 0, 0), (1, 0, 1), (1, 2, 0)], a=(0, 0, 0), b=(1, 1, 1), ax=P.ThreeDAxes(grid=True),
+                 track=P.Curve3D(lambda t: (t, t * t, 0)), share=P.ValueTracker(.5))
+    made = [eval(code, names) for code in said if re.match(r"(P|ax|track)\.", code)]
+    assert len(made) == 10
+    assert names["ax"].grid.get_stroke_width() == 1.5
