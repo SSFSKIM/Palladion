@@ -17,4 +17,5 @@ if [ $what = motion ] || [ $what = all ]; then
   vs=c4.bends,c4.bends.whole.met,c8.bends.whole.met,c4.bends.whole.met.sheet
   nice ./cells src/scenes.txt motion out column_large_lamp,hand_large_lamp,sky_wall,leaves_large_lamp back 10 $vs >> motion.jsonl
   for by in camera light; do nice ./cells src/scenes.txt motion out column_large_lamp,column_small_lamp,near_lamp,glancing_80_turned,hand_sun,sky_wall,threads,star $by 10 $vs >> motion.jsonl; done
+  for by in back light; do nice ./cells src/scenes.txt motion out column_large_lamp,hand_sun $by 6 c4.spread25.whole.met.r16,c4.spread25.whole.met.r32,c8.spread25.whole.met.r32 >> motion.jsonl; done
 fi

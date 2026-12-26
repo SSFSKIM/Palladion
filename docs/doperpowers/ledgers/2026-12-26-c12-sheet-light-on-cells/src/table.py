@@ -1,8 +1,9 @@
-"""table.py RESULTS.jsonl [scene]: the lines of `cells still` as a table: errors, then for each lamp cells split and places."""
+"""table.py RESULTS.jsonl[.gz] [scene]: the lines of `cells still` as a table: errors, then for each lamp cells split and places."""
+import gzip
 import json
 import sys
 
-for line in open(sys.argv[1]):
+for line in (gzip.open if sys.argv[1].endswith("gz") else open)(sys.argv[1], "rt"):
     if line[0] != "{":
         continue
     d = json.loads(line)
