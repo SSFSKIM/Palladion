@@ -239,8 +239,9 @@ public uint seenWord(float4 seen) {
 }
 public float4 ofSeenWord(uint w) { return float4(uint4(w, w >> 8, w >> 16, w >> 24) & 255u) / 255.0; }
 // The point a part of a pixel aside, on the surface's plane. What an author reads of the pixel's size stays the pixel's.
-public MaterialPoint pointAside(MaterialPoint at, float2 way, float finer) {
+public MaterialPoint pointAside(MaterialPoint at, MaterialView* view, float2 way, float finer) {
     at.position += at.positionX * way.x + at.positionY * way.y;
+    if (view->perspective != 0.0) at.toEye = normalize(view->origin + view->scene - at.position);
     at.own += at.ownX * way.x + at.ownY * way.y;
     at.normal = normalize(at.normal + at.normalX * way.x + at.normalY * way.y);
     at.uv += at.uvX * way.x + at.uvY * way.y, at.uv2 += at.uv2X * way.x + at.uv2Y * way.y;

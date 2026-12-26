@@ -280,7 +280,7 @@ std::string shipped_surface(const Kernel& k, const std::string& values, const st
          "    const float pldFiner = pldInner ? 0.25 : pldAgain ? 0.5 : 1.0;\n"
          "    MaterialPoint at = pldHere;\n"
          "    float2 pldWay = 0.0;\n"
-         "    if (pldAside) pldWay = pldAgain ? againWay(pldWord, pldPlace) : probeWay(pldTo), at = pointAside(at, pldWay, pldFiner);\n" +
+         "    if (pldAside) pldWay = pldAgain ? againWay(pldWord, pldPlace) : probeWay(pldTo), at = pointAside(at, pldPush.view, pldWay, pldFiner);\n" +
          (!painted ? "    const Material answer = " + material + ";\n" :
          "    uint* pldLight = pldFrom + materialPointWords(" + reads + ");\n"
          "    float pldLasts = 1.0;\n"

@@ -51,7 +51,7 @@ struct Ruled : ISurfaceMaterial {
 };
 struct Told : ISurfaceMaterial {
     struct Params { float rough; float3 base; float metal; float2 turn; float3 at; float size, eye; bool formula; };
-    static const uint reads = kReadsUv;
+    static const uint reads = kReadsUv | kAskedOnce;  // another place of a pixel may lie past the fold or the border
     static float3 placed(Params p, float3 q) { return float3(p.turn.x * q.x - p.turn.y * q.y, p.turn.y * q.x + p.turn.x * q.y, q.z) * p.size; }
     static bool near(float3 a, float3 b, float off) { return all(abs(a - b) <= off); }
     static Material eval(Params p, MaterialPoint at) {
@@ -84,7 +84,7 @@ struct Open : ISurfaceMaterial {
         good = good && (p.moves || near(at.position, placed(p, at.own) + p.at, 2e-4 + pixel));
         if (!at.cut) return good && !at.insideGiven && (p.moves || over < 1e-3 + pixel) ? metalRough(p.skin, 0.0, p.rough) : metalRough(float3(1.0, 0.0, 1.0), 0.0, 1.0).emitting(20.0);
         good = good && (p.moves || abs(over) < 2e-3) && near(at.normal, p.out, 1e-3) && near(at.flatNormal, p.out, 1e-3) && at.front;
-        good = good && all(abs(at.own) <= float3(1.0, 0.7, 0.5) + 1e-3);
+        good = good && all(abs(at.own) <= float3(1.0, 0.7, 0.5) + 1e-3 + pixel / p.size);  // a place of its pixel may lie past its border
         good = good && all(at.uv == 0.0) && all(at.uvX == 0.0) && all(at.uv2 == 0.0) && at.tangent.w == 0.0 && at.insideGiven == p.given;
         return good ? metalRough(p.given ? at.base : p.flesh, 0.0, p.rough) : metalRough(float3(1.0, 0.0, 1.0), 0.0, 1.0).emitting(20.0);
     }
@@ -358,7 +358,7 @@ struct MatterTold : IMatter {
     struct Params { float3 base; float wide, second; float3 low, high; };
     static Matter at(Params p, InsidePoint at, uint seed) {
         bool good = at.depth == 0.0 && abs(at.seconds - p.second) < 1e-5 && seed != 0u;
-        good = good && all(at.place >= p.low) && all(at.place <= p.high) && at.width > 0.3 * p.wide && at.width < 3.0 * p.wide;
+        good = good && all(at.place >= p.low - at.width) && all(at.place <= p.high + at.width) && at.width > 0.3 * p.wide && at.width < 3.0 * p.wide;
         Matter m;
         if (good) m.color = p.base;
         else m.light = 20.0;
