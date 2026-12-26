@@ -45,6 +45,38 @@ def pieces(faces: np.ndarray, of: np.ndarray, cut: np.ndarray) -> np.ndarray:
     return connected_components(coo_matrix((np.ones(len(same)), (f[same], f[same + 1])), (m, m)), directed=False)[1]
 
 
+def parted(points: np.ndarray, faces: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Which of the points each of the new ones is, and the triangles: the same skin where no edge has more than two triangles, as a cloth's may not: of several walls that meet in one edge the two that go
+    on most smoothly stay together, and the others get points of their own there."""
+    E, of, count = edges_of(faces, len(points))
+    if (count <= 2).all():
+        return np.arange(len(points)), faces
+    N = _unit(_across(points, faces))
+    side = np.repeat(np.arange(len(faces)), 3)
+    up = (faces < np.roll(faces, -1, 1)).reshape(-1)
+    order = np.argsort(of.reshape(-1), kind="stable")
+    begin = np.append(0, np.cumsum(count))
+    links = [(order[begin[e]], order[begin[e] + 1]) for e in np.flatnonzero(count == 2)]
+    for e in np.flatnonzero(count > 2):
+        h = order[begin[e]:begin[e + 1]]
+        i, j = np.triu_indices(len(h), 1)
+        best = np.argmax((N[side[h[i]]] * N[side[h[j]]]).sum(1) - 4 * (up[h[i]] == up[h[j]]))
+        links.append((h[i[best]], h[j[best]]))
+    a, b = np.array(links, np.int64).reshape(-1, 2).T
+    # The corners of the triangles, each with those at the same point that lie across an edge that stays.
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    ends = lambda h: (h, h // 3 * 3 + (h % 3 + 1) % 3)  # noqa: E731
+    (a0, a1), (b0, b1) = ends(a), ends(b)
+    flat = faces.reshape(-1)
+    same = flat[a0] == flat[b0]
+    x, y = np.concatenate([a0, a1]), np.concatenate([np.where(same, b0, b1), np.where(same, b1, b0)])
+    _, whose = connected_components(coo_matrix((np.ones(len(x)), (x, y)), (len(flat), len(flat))), directed=False)
+    _, first, new = np.unique(whose, return_index=True, return_inverse=True)
+    return flat[first], new.reshape(-1, 3)
+
+
 def _unit(v: np.ndarray) -> np.ndarray:
     return v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-300)
 
@@ -120,6 +152,9 @@ class Onto:
 def even(points: np.ndarray, faces: np.ndarray, spacing: float, lines: np.ndarray | None = None, rounds: int = 6) -> Even:
     """`lines`: edges of the old mesh, two points each, that stay: the borders of a picture's coordinates, of colours. Rims stay by themselves."""
     P0, F0 = np.asarray(points, float), np.asarray(faces, np.int64)
+    if lines is None:  # which are named by their points
+        apart, F0 = parted(P0, F0)
+        P0 = P0[apart]
     n0 = len(P0)
     E, of, count = edges_of(F0, n0)
     cut = count != 2
@@ -383,6 +418,8 @@ def even(points: np.ndarray, faces: np.ndarray, spacing: float, lines: np.ndarra
         if not needles().any() or not any([draw_together(rng), turn(rng), shave()]):
             break
 
+    apart, F = parted(P, F)  # nor have those that were made
+    P = P[apart]
     N = np.zeros_like(P)
     across = _across(P, F)
     for k in range(3):
