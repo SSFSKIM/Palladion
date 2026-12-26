@@ -397,7 +397,6 @@ void register_lit_kind(Registry& r) {
   knots.name = "knots", knots.kind = gpu::SlotKind::Bytes, knots.record_bytes = 16;
   first.defined_by = a.defined_by = b.defined_by = others.defined_by = "knots";
   require(r.add_form({.id = kKnottedForm, .components = {first, a, b, others, knots}, .rounding = "", .lies_as_inputs = true}, &error));
-  first.defined_by = "", a.defined_by = others.defined_by = "light";
   Component made;
   made.name = "first", made.format = gpu::Format::RGBA32Uint, made.usage = gpu::kTexSampled | gpu::kTexStorage | gpu::kTexCopySrc;
   Component made_others;
