@@ -140,8 +140,9 @@ public MaterialPoint heldPoint(MaterialPoint at, uint reads, uint none) {
 // mean is their answer. The run of such points is marked kAgain, with whose material it is, and says which of its list; two
 // words each: where the point is, and what againWord has.
 
-// The four samples that see the surface, and where the place of its point is, as packS has it (surfaces.slang).
-public uint againWord(uint samples, uint at) { return samples | at << 4; }
+// The four samples that see the surface, where the place of its point is, as packS has it (surfaces.slang), and whether four places are
+// enough, as where the answers bend a little.
+public uint againWord(uint samples, uint at, bool few) { return samples | at << 4 | (few ? 1u << 7 : 0u); }
 static const float2 kFourSamples[4] = { float2(.375, .125), float2(.875, .375), float2(.125, .625), float2(.625, .875) };
 float2 pointOfWord(uint word) {
     const uint at = word >> 4 & 7u;
@@ -155,7 +156,7 @@ public uint againPlaces(uint word) {
     uint places = 0u;
     [ForceUnroll] for (uint k = 0u; k < 4u; ++k)
         if ((word >> k & 1u) != 0u) places |= 15u << 4u * k;
-    return places;
+    return (word >> 7 & 1u) != 0u ? places & 0x4182u : places;  // of each quarter the one next to its sample
 }
 // The way to place `k` from the surface's point, in pixels. No two are in one sixteenth of the pixel's width or height.
 public float2 againWay(uint word, uint k) {
@@ -163,7 +164,7 @@ public float2 againWay(uint word, uint k) {
     return (cell + float2(cell.y + 0.5, 3.5 - cell.x) / 4.0) / 4.0 - pointOfWord(word);
 }
 // How much finer than the pixel one of them is.
-public static const float kAgainFiner = 0.25;
+public float againFiner(uint word) { return (word >> 7 & 1u) != 0u ? 0.5 : 0.25; }
 // What no pixel's own answer tells: a line much thinner than a pixel lies between their middles, and one that comes and goes as the
 // camera moves is the worst there is. So a point is asked at a second place of its pixel too, only to see whether the answers part. The
 // place is another for each of four by four pixels, so that a line of a quarter of a pixel's width, whichever way it runs, is met by one

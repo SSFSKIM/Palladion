@@ -61,28 +61,34 @@ bool beside(Surfaces surfaces, int2 p, uint2 mine, out float4 answer) {
     return false;
 }
 float most(float4 v) { return max(max(abs(v.x), abs(v.y)), max(abs(v.z), abs(v.w))); }
-static const float kBend = 2.5 / 255.0;
-// Whether `here` is off the straight line between its two neighbours. One alone tells no slope from an edge: only what is small is let be.
-bool bends(float4 here, bool hasA, float4 a, bool hasB, float4 b) {
-    if (hasA && hasB) return most(a + b - 2.0 * here) > 2.0 * kBend || most(a - here) > 24.0 * kBend;
-    return (hasA && most(a - here) > 2.0 * kBend) || (hasB && most(b - here) > 2.0 * kBend);
+// In codes: less is nothing that anybody sees, and up to the second a pixel's error is as small with four places.
+static const float kBend = 4.0, kFew = 24.0;
+// How far `here` is off the straight line between its two neighbours. One alone tells no slope from an edge.
+float bend(float4 here, bool hasA, float4 a, bool hasB, float4 b) {
+    const float x = hasA ? most(a - here) : 0.0, y = hasB ? most(b - here) : 0.0, one = max(x, y);
+    if (hasA && hasB) {
+        const float bent = 0.5 * most(a + b - 2.0 * here);
+        return one > 0.25 ? max(bent, 0.5 * one) : bent;
+    }
+    return 0.5 * one;
 }
-
 // Whether one of the pixels about `p` has two answers that part (probeWay): the pixel itself, those beside it and corner to corner, and
 // the next after those beside it, which is as far as a thin line goes unseen by any.
 bool parts(int2 p) {
     const uint around[5] = { 0x4u, 0xeu, 0x1fu, 0xeu, 0x4u };  // of five pixels in a row, two to the left on
+    const uint across = (uint(sizeOf().x) + 31u) / 32u;
+    uint met = 0u;
     [ForceUnroll] for (int y = 0; y < 5; ++y) {
         const int row = p.y + y - 2;
         if (row < 0 || row >= sizeOf().y) continue;
-        [ForceUnroll] for (int x = 0; x < 5; ++x) {
-            const int2 q = int2(p.x + x - 2, row);
-            if ((around[y] >> uint(x) & 1u) == 0u || q.x < 0 || q.x >= sizeOf().x) continue;
-            const uint2 at = markOf(uint2(q), uint(sizeOf().x));
-            if ((g.marks[at.x] & at.y) != 0u) return true;
-        }
+        const uint* words = g.marks + uint(row) * across;
+        const uint at = uint(p.x) / 32u, bit = uint(p.x) & 31u;
+        uint five = bit < 2u ? words[at] << (2u - bit) : words[at] >> (bit - 2u);
+        if (bit < 2u && at > 0u) five |= words[at - 1u] >> (30u + bit);
+        if (bit > 29u && at + 1u < across) five |= words[at + 1u] << (34u - bit);
+        met |= five & around[y];
     }
-    return false;
+    return met != 0u;
 }
 
 [shader("compute")]
@@ -112,16 +118,25 @@ void csBends(uint3 group : SV_GroupID, uint i : SV_GroupIndex) {
     }
     if (k >= count) return;
     const float4 here = seen(k == 0u ? g.first.Load(int3(p, 0)) : g.others[s.index]);
-    const uint2 mine = whose(s.triangle);
+    const bool parted = parts(p);
     float4 a, b, c, d;
+    // Most pixels are as those beside them, whosever they are.
+    if (!parted && count == 1u && all(p > 0) && all(p + 1 < sizeOf())) {
+        a = seen(g.first.Load(int3(p - int2(1, 0), 0))), b = seen(g.first.Load(int3(p + int2(1, 0), 0)));
+        c = seen(g.first.Load(int3(p - int2(0, 1), 0))), d = seen(g.first.Load(int3(p + int2(0, 1), 0)));
+        if (max(max(most(a - here), most(b - here)), max(most(c - here), most(d - here))) * 255.0 < kBend) return;
+    }
+    const uint2 mine = whose(s.triangle);
     const bool hasA = beside(surfaces, p - int2(1, 0), mine, a), hasB = beside(surfaces, p + int2(1, 0), mine, b);
     const bool hasC = beside(surfaces, p - int2(0, 1), mine, c), hasD = beside(surfaces, p + int2(0, 1), mine, d);
-    if (!parts(p) && !bends(here, hasA, a, hasB, b) && !bends(here, hasC, c, hasD, d) && (hasA || hasB || hasC || hasD)) return;
+    const bool alone = !hasA && !hasB && !hasC && !hasD;
+    const float bent = 255.0 * max(bend(here, hasA, a, hasB, b), bend(here, hasC, c, hasD, d));
+    if (!parted && !alone && bent < kBend) return;
     uint* counts = (uint*)g.view + (g.view->againListed + g.code);
     const uint place = ((Atomic<uint>*)counts)->add(1u), room = g.view->againRoom;
     if (place >= room) return;  // the frame is drawn again
     uint* entry = g.points + (g.view->again + 2u * (room * g.code + place));
-    entry[0] = at, entry[1] = againWord(s.samples, countbits(s.seen) == countbits(s.samples) ? 0u : 1u + firstbitlow(s.seen));
+    entry[0] = at, entry[1] = againWord(s.samples, countbits(s.seen) == countbits(s.samples) ? 0u : 1u + firstbitlow(s.seen), !parted && !alone && bent < kFew);
     if (place % kRunPoints != 0u) return;
     const uint next = place / kRunPoints;
     const MaterialRun one = { next, kAgain | g.code };

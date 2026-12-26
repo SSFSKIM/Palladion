@@ -192,7 +192,7 @@ std::string painted_answers(const Kernel& k) {
          "    uint pldPlaces = pldAgain ? againPlaces(pldWord) : pldPush.marks != nullptr && (pldTo & kOfRest) == 0u ? 3u : 1u;\n"
          "    const uint pldFirst = pldPlaces;\n"
          "    Answer pldOne;\n"
-         "    const float pldFiner = pldAgain ? kAgainFiner : 1.0;\n"
+         "    const float pldFiner = pldAgain ? againFiner(pldWord) : 1.0;\n"
          "    [loop] while (pldPlaces != 0u) {\n"
          "    MaterialPoint at = pldAt;\n"
          "    float2 pldWay = 0.0;\n"

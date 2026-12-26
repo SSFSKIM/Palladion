@@ -539,6 +539,19 @@ TEST_F(Materials, APaintedSurfaceShowsItsColourWhateverTheExposure) {
 
 TEST_F(Materials, AHardEdgeInAMaterialIsDrawnWithoutSteps) {
   const auto none = [](eval::test::Package&) -> std::vector<U> { return {}; };
+  // Compared well inside the two surfaces: at their borders the exact one looks past them.
+  Pictures flat;
+  ASSERT_NO_FATAL_FAILURE(draw({.more = kPaint("Flat", Values{{"ink", {0, 1, 0}}, {"share", {1}}}, +none)}, flat));
+  const std::size_t each = flat.at(0).size() / (kWide * kHigh);
+  const auto inside = [&](std::size_t pixel) {
+    const std::size_t x = pixel % kWide, y = pixel / kWide;
+    if (!x || !y || x + 1 == kWide || y + 1 == kHigh) return false;
+    for (std::size_t k = 0; k < 9; ++k) {
+      const std::uint8_t* c = flat[0].data() + ((y + k / 3 - 1) * kWide + x + k % 3 - 1) * each;
+      if (c[0] || c[1] != 255 || c[2]) return false;
+    }
+    return true;
+  };
   for (const auto& [name, values, rms] : {std::tuple{"wide", Values{{"rings", {1.7}}, {"cells", {1.3}}, {"line", {0}}}, 2.0}, {"fine", Values{{"rings", {6}}, {"cells", {4}}, {"line", {0}}}, 3.0},
                                           {"with thin lines", Values{{"rings", {1.7}}, {"cells", {1.3}}, {"line", {0.011}}}, 3.0}}) {
     Pictures drawn, exact;
@@ -546,12 +559,14 @@ TEST_F(Materials, AHardEdgeInAMaterialIsDrawnWithoutSteps) {
     ASSERT_NO_FATAL_FAILURE(draw({.more = kPaint("BoardExactly", values, +none)}, exact));
     double sum = 0;
     std::size_t many = 0, off = 0;
+    double most = 0;
     for (std::size_t k = 0; k < drawn.at(0).size(); ++k) {
+      if (!inside(k / each)) continue;
       const double d = double(drawn[0][k]) - exact.at(0).at(k);
-      sum += d * d, many += d != 0, off += std::abs(d) > 24;
+      sum += d * d, many += d != 0, off += std::abs(d) > 24, most = std::max(most, std::abs(d));
     }
     const double found = std::sqrt(sum / double(std::max<std::size_t>(many, 1)));
-    std::printf("[edges] %s: %.2f rms of 255 over %zu channels that differ, %zu by more than 24, the most %d\n", name, found, many, off, apart(drawn[0], exact[0]).first);
+    std::printf("[edges] %s: %.2f rms of 255 over %zu channels that differ, %zu by more than 24, the most %.0f\n", name, found, many, off, most);
     EXPECT_LE(found, rms) << name;
   }
 }

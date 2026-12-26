@@ -4,6 +4,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <stdexcept>
@@ -199,6 +200,7 @@ Bytes point_ps(const FrameData& d, U code, gpu::DeviceClass cls) {
   return Bytes(std::min<long double>(fs / 1000 + 1, 1e18L));
 }
 bool painted(const FrameData& d, U code) { return row_of(d, code).point() == S::ShaderPoint::PaintedSurface; }
+bool edge_mode(int bit) { static const int m = std::getenv("PLD_EDGES") ? std::atoi(std::getenv("PLD_EDGES")) : 0; return (m & bit) != 0; }  // TRIAL
 std::string too_dear(const FrameData& d, U code) {
   return "the shader \"" + d.shaders().package().shaders()[d.codes()[code]].name + "\" may take " + std::to_string(row_of(d, code).operations()) + " operations and " +
          std::to_string(row_of(d, code).texture_reads()) + " texel reads at one point, more than this machine's GPU is given time for; lower the limits of its loops";
@@ -367,7 +369,7 @@ Sizes sizes(const SizeContext& c, gpu::DeviceClass cls) {
   // room is as large, so there is a bound on them all: what is past it lies in the pool, in runs of the group that found it.
   const Bytes list_room = listed ? 1 : std::max<Bytes>(std::min(most_listed(pixels, d.codes().size()), c.learned[3].value_or(pixels <= 1u << 20 ? pixels : pixels / 8)), 1);
   // Points of one shader that are asked again, of any: along the edges in a material, at a guess at first.
-  const Bytes again = asks_again(node) ? std::max<Bytes>(std::min(4 * pixels, c.learned[4 + (places_of(node) != 0) + changes_in(node)].value_or(std::max<Bytes>(pixels / 16, 1024))), 1) : 0;
+  const Bytes again = asks_again(node) && !edge_mode(1) ? std::max<Bytes>(std::min(4 * pixels, c.learned[4 + (places_of(node) != 0) + changes_in(node)].value_or(std::max<Bytes>(pixels / 16, 1024))), 1) : 0;
   if (blocks * kBlockWords + d.codes().size() * (list_room + 2 * again) + further * kFurtherStride > UINT32_MAX) {
     s.error = "the points of a view's surfaces that wear shaders exceed what is numbered";
     return s;
@@ -384,10 +386,10 @@ Sizes sizes(const SizeContext& c, gpu::DeviceClass cls) {
   s.slots[Made] = d.made().size() * sizeof(Bytes);
   s.slots[Slabs] = l.slab_count * sizeof(Slab), s.slots[Fit] = sizeof(Slab);
   s.slots[Changes] = further ? sizeof(ShareChanges) : 0;
-  s.slots[Again] = l.again_slab_count * sizeof(Slab);
+  s.slots[Again] = asks_again(node) ? std::max(l.again_slab_count, 1u) * sizeof(Slab) : 0;
   if (!lit) s.absent = {Fit};
-  s.slots[Marks] = l.again_slab_count ? marks_bytes(c.width, c.height) : 0;
-  if (!l.again_slab_count) s.absent.insert(s.absent.end(), {Again, Marks});
+  s.slots[Marks] = asks_again(node) ? marks_bytes(c.width, c.height) : 0;
+  if (!asks_again(node)) s.absent.insert(s.absent.end(), {Again, Marks});
   if (!further) s.absent.push_back(Changes);
   s.slots[Initial] = l.slabs + s.slots[Slabs] + s.slots[Fit] + s.slots[Again];
   s.slots[Work] = l.again_runs + d.codes().size() * l.again_run_room * sizeof(Run);
@@ -429,7 +431,7 @@ Sizes sizes(const SizeContext& c, gpu::DeviceClass cls) {
   s.counts = {{listed ? "batches" : "rows", listed ? groups : c.height, 1}, {"pixels", listed ? rest : pixels, listed ? kBatch : c.width}, {"slabs", l.slab_count, 1}, {"operations", operations, most_operations}, {"reads", reads, most_reads},
               {"blocks", blocks, std::nullopt}, {"runs", runs, std::nullopt}, {"rest", rest, std::nullopt}, {"further", further, std::nullopt}, {"lists", list_room, std::nullopt}, {"again", again, std::nullopt}, {"bound", c.dispatch_bound_ps, std::nullopt},
               {"places", std::max<Bytes>(l.places, 1), std::nullopt}};
-  if (again) {
+  if (asks_again(node)) {
     s.counts.push_back({"again slabs", std::max(l.again_slab_count, 1u), 1});
     s.counts.push_back({"again operations", twice_operations, twice_most_operations});
     s.counts.push_back({"again reads", twice_reads, twice_most_reads});
@@ -756,14 +758,14 @@ void record(RecordContext& c, const Impl& im) {
     return;
   }
   if (at == InitializeAgain) {
-    if (l.again_slab_count) c.list.copy(c.pass, l.slabs + c.sizes.slots[Slabs] + c.sizes.slots[Fit], 0, c.sizes.slots[Again]);
+    c.list.copy(c.pass, l.slabs + c.sizes.slots[Slabs] + c.sizes.slots[Fit], 0, c.sizes.slots[Again]);
     return;
   }
   if (at == ClearMarks) {
-    if (l.again_slab_count) c.list.fill(c.pass, 0, c.sizes.slots[Marks], 0);
+    c.list.fill(c.pass, 0, c.sizes.slots[Marks], 0);
     return;
   }
-  if ((at == Bend || at == Repeat) && !l.again_slab_count) return;
+
   if (at == ClearPlaces) {
     c.list.fill(c.pass, 0, head_at(room) + sizeof(shadows::LightPlacesHead), 0);
     return;
@@ -794,6 +796,7 @@ void record(RecordContext& c, const Impl& im) {
   auto* e = c.open();
   if (!e) return;
   const Bytes work = e->address(c.uses[0][0]);
+  if (((at == Bend || at == Repeat) && !l.again_slab_count) || (at == Repeat && edge_mode(4)) || (at == Bend && edge_mode(8))) return e->end();
   if (at == Handles) {
     const TableRow row = c.table(*e);
     if (row.bytes.empty()) return;  // the recording has stopped
@@ -945,7 +948,7 @@ void record(RecordContext& c, const Impl& im) {
       if (place < 0 || im.pipeline[std::size_t(place)] < 0) throw std::logic_error("the shader \"" + shader.name + "\" is not among those its registry was made for");
       const Bytes record = slab * sizeof(Slab);
       const ShadePush push{work + l.points, work + l.runs + (of.runs + ((slab - of.slabs) << of.shift)) * sizeof(Run), work + l.looks, work + l.view,
-                           e->address(c.uses[1][through(node) ? 0 : U(view3d::MaterialsRest)]), slabs + record, l.twice.empty() || !l.twice[code].count ? 0 : e->address(of_slot(SlotRef::own(Marks))), c.width, 0, through(node) ? 0 : e->handle(c.uses[1][view3d::MaterialsFirst])};
+                           e->address(c.uses[1][through(node) ? 0 : U(view3d::MaterialsRest)]), slabs + record, l.twice.empty() || !l.twice[code].count || edge_mode(2) ? 0 : e->address(of_slot(SlotRef::own(Marks))), c.width, 0, through(node) ? 0 : e->handle(c.uses[1][view3d::MaterialsFirst])};
       gpu::Pipeline* const pipeline = c.pipelines[std::size_t(im.pipeline[std::size_t(place)])];
       if (of.reads & kPainted) {
         e->dispatchIndirect(pipeline, &push, sizeof push, c.uses[2][0], record);
