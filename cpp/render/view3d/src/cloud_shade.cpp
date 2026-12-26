@@ -280,7 +280,7 @@ Sizes sizes(const SizeContext& c) {
   s.slots = {all.maps.size() * (sizeof(CloudRecord) + sizeof(ShadeRecord))};
   Bytes texels = 0;
   for (const auto& m : all.maps) texels += Bytes(m.width) * m.height;
-  s.counts = {{"texels", texels, std::nullopt}};
+  s.counts = {{"shaded", texels, std::nullopt}};
   return s;
 }
 void cpu(const CpuContext& c) {
@@ -327,12 +327,18 @@ std::optional<NodeRef> add_cloud_shades(GraphBuilder& b, const scene::FrameDescr
   return b.add(kCloudShade, {Value::of(mine), Value::u32(step), Value::u32(all.width), Value::u32(all.height)}, {{shapes}, {noise}});
 }
 
-void register_cloud_shades(Registry& r) {
+void ensure_cloud_shade_form(Registry& r) {
+  if (r.form(kCloudShadeForm)) return;
   std::string error;
-  const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_cloud_shades: " + error); };
   Component shade;
   shade.name = "shade", shade.format = gpu::Format::RGBA16Float, shade.usage = gpu::kTexSampled | gpu::kTexStorage | gpu::kTexCopySrc;
-  require(r.add_form({.id = kCloudShadeForm, .components = {shade}, .rounding = ""}, &error));
+  if (!r.add_form({.id = kCloudShadeForm, .components = {shade}, .rounding = ""}, &error)) throw std::logic_error("ensure_cloud_shade_form: " + error);
+}
+
+void register_cloud_shades(Registry& r) {
+  ensure_cloud_shade_form(r);
+  std::string error;
+  const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_cloud_shades: " + error); };
   NodeKind k;
   k.id = kCloudShade, k.stage = Stage::Data, k.reuse = Reuse::Shared;
   PortDecl shapes, noise;
@@ -364,7 +370,7 @@ void register_cloud_shades(Registry& r) {
       p.name = level ? "clouds' shade, smaller" : "clouds' shade", p.kind = gpu::PassKind::Compute;
       p.uses = {{SlotRef::own(0), Read, cs}, {SlotRef::output(), level ? ReadWrite : Write, cs}};
       if (!level) p.uses.push_back({SlotRef::input(0), Read, cs}), p.uses.push_back({SlotRef::input(1), Read, cs});
-      p.cost = Cost{Cost::Fs::fs(5'000'000'000), {}, {{"texels", Cost::Fs::fs(level ? 200 : 20'000)}}, 32};  // provisional
+      p.cost = Cost{Cost::Fs::fs(5'000'000'000), {}, {{"shaded", Cost::Fs::fs(level ? 200 : 20'000)}}, 32};  // provisional
       f.passes.push_back(std::move(p));
     }
     return f;
