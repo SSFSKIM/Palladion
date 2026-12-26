@@ -366,10 +366,10 @@ void record(RecordContext& c) {
     else c.list.fill(c.pass, 0, what == Of::Own ? kOwnHead : kTileHead, 0);
     return;
   }
-  // Where what is translucent isn't clear, one kernel asks all of the single places' rays, and else two.
-  if (std::string_view(s.entry) == "csFew" && !s.glass && some_glass(n) && !behind(n, c.frame)) return;
   gpu::PassEncoder* e = c.open();
   if (!e) return;
+  // Where what is translucent isn't clear, one kernel asks all of the single places' rays, and else two.
+  if (std::string_view(s.entry) == "csFew" && !s.glass && some_glass(n) && !behind(n, c.frame)) return void(e->end());
   Push p{};
   U sizes = 0;
   const std::vector<Used> used = uses_of(s, n.inputs.at(kScenes).size());
