@@ -155,7 +155,6 @@ class Views : public ::testing::TestWithParam<const char*> {
   static void TearDownTestSuite() { delete std::exchange(device, nullptr); }
   void SetUp() override {
     if (!device) GTEST_SKIP() << "no device";
-    if (device->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on Vulkan alone so far";
   }
 
   struct Given final : loop::JobSource {
