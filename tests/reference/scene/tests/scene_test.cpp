@@ -2437,7 +2437,7 @@ TEST(ExactScene, APictureAsTheSky) {
   Sky as;
   as.pictures = {{std::make_shared<const SkyPicture>(8, 512, rising), {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {1, 1, 1}}};
   const auto [over, level, under] = as.as_three();
-  EXPECT_NEAR(over.x, 0.7, 2e-3), EXPECT_NEAR(level.y, 0.2, 2e-3), EXPECT_NEAR(under.z, 0.1, 2e-3);
+  EXPECT_LT(largest(Vec{over.x, level.y, under.z} - Vec{0.7, 0.2, 0.1}), 2e-3);
   const auto brought = [](const World& at) {
     const Stage stage(at);
     Vec sum;
