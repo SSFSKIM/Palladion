@@ -357,15 +357,15 @@ inline std::int32_t scene_camera(const schema::Composition& comp) {
 }
 /// What something is seen by: a Camera and the group whose transform is its in the frame, 0xFFFFFFFF where there is none, and
 /// how high the frame is.
-struct Eye {
+struct Viewer {
   std::uint32_t camera = 0xFFFFFFFFu, group = 0xFFFFFFFFu;
   double height = 0;
 };
 /// The one that the scene's frame is seen by; that its layers are laid out for (Composition.laid_for); and that a Seen
 /// read's place is told by, `through` a Footage's view (Read.frame) or the scene's own.
-Eye eye_of(const schema::Composition& comp);
-Eye laid_for(const schema::Composition& comp);
-Eye asked_of(const schema::Composition& comp, std::uint32_t through);
+Viewer eye_of(const schema::Composition& comp);
+Viewer laid_for(const schema::Composition& comp);
+Viewer asked_of(const schema::Composition& comp, std::uint32_t through);
 /// Whether a node counts in its parent's box and layout (package.fbs Part).
 inline bool takes_room(schema::Part part) { return part == schema::Part::Content || part == schema::Part::Source; }
 /// The nearest node that is `user` or above it and also `source` or above it (each parent before its children), or -1.
