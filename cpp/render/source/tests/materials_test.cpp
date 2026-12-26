@@ -226,7 +226,9 @@ std::shared_ptr<const scene::OpenedScene> built(const Ask& ask) {
 class Materials : public ::testing::Test {
  protected:
   static void SetUpTestSuite() {
-    device = gpu::testkit::open().release();
+    gpu::DeviceOptions options = gpu::testkit::options();
+    options.rays = true;  // for what hides a light, where it has them
+    device = gpu::testkit::open(options).release();
   }
   static void TearDownTestSuite() { delete std::exchange(device, nullptr); }
   void SetUp() override {
