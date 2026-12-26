@@ -320,6 +320,7 @@ struct Planes {
     uint edge[kItems];    // halves, where that grows,
     uint2 lit[kItems];    // halves, its light,
     float seen[kItems];   // and how much of it is seen
+    float odds[kItems];   // by which its covers in the looks are to grow, so that together they are the pixel's
     uint order[kItems];   // from the front
 
     __init(uint* words_, uint* found_, uint2 pixel_) {
@@ -493,43 +494,72 @@ struct Planes {
             first[i] = levelFirst(P[PLANE_SHARP_CORNER / 4].zw, kinds[i]);
         }
     }
-    // How much a plane covers in a look, where that grows, and how near it is there.
-    [mutating] void at<let SMEARS : bool>(uint i, PixelLook l) {
+    // Where a look meets a plane: the place in its picture; and how near it is there.
+    float2 meets<let SMEARS : bool>(uint i, PixelLook l, out float nearness) {
         uint4* P = planeOf(items[i].which);
         const float3 far = asfloat(P[PLANE_FAR / 4]).xyz;
         const float4 disc = asfloat(P[PLANE_DISC / 4]);
-        const uint4 sharp = P[PLANE_SHARP / 4], where = P[PLANE_SHARP_CORNER / 4];
-        const float2 q = float2(pixel) + l.pixel - 0.5f;
-        float2 p = SMEARS ? along(q, ways[i].xy, ways[i].zw, l.moment) : q;
+        const float2 q = float2(pixel) + l.pixel - 0.5f, p = SMEARS ? along(q, ways[i].xy, ways[i].zw, l.moment) : q;
         const float r = linear(disc.xyz, p) / (1.0f + dot(l.lens, disc.xy));
         const float2 off = l.lens * clamp(r, -disc.w, disc.w);
-        p -= off, near[i] = linear(far, q - off) + linear(gainsOf(P), float2(pixel)) * (l.moment - 0.5f);
-        // Evenly over the cell in which it lies, and no steeper than that it stays between nothing and all, so that the looks in a
-        // cell have its cover together.
+        nearness = linear(far, q - off) + linear(gainsOf(P), float2(pixel)) * (l.moment - 0.5f);
+        return p - off;
+    }
+    // Between four cells there: how much it covers, where that grows, and its light.
+    float between<let LIT : bool>(uint i, float2 p, out float2 grows, out float3 light) {
+        uint4* P = planeOf(items[i].which);
+        const uint4 sharp = P[PLANE_SHARP / 4], where = P[PLANE_SHARP_CORNER / 4];
         const uint2 size = levelSize(where.zw, kinds[i]);
-        const float2 at = (p - float2(int2(where.xy)) + 0.5f) / float(1u << kinds[i]), low = floor(at), f = at - low - 0.5f;
-        const int2 c = int2(low);
+        const float2 at = (p - float2(int2(where.xy)) + 0.5f) / float(1u << kinds[i]) - 0.5f, low = floor(at), f = at - low;
         const bool coloured = (flagsOfPlane(P) & PLANE_IS_COLOURED) != 0u;
         uint2* cells = planeCells((uint*)g.products[sharp.x], where.zw) + first[i];
         const uint covers = coloured ? levelFirst(where.zw, sharp.y + 1u) : 0u;  // from a cell's light to what it covers of each colour
-        float v = 0.0f;
-        float2 grows = float2(0.0f);
-        float3 light = float3(0.0f);
-        [ForceUnroll] for (uint k = 0u; k < 5u; ++k) {  // itself, left, right, above, below
-            const int2 to = int2(k == 1u ? -1 : k == 2u ? 1 : 0, k == 3u ? -1 : k == 4u ? 1 : 0), one = c + to;
+        float4 v = float4(0.0f);
+        light = float3(0.0f);
+        [ForceUnroll] for (uint k = 0u; k < 4u; ++k) {
+            const uint2 to = uint2(k & 1u, k >> 1);
+            const int2 one = int2(low) + int2(to);
             if (any(one < 0) || any(one >= int2(size))) continue;
             const uint cell = uint(one.y) * size.x + uint(one.x);
             const uint2 word = cells[covers + cell];
-            const float2 last = unpackHalf2(word.y), two = unpackHalf2(word.x);
-            const float is = coloured ? (1.0f / 3.0f) * (two.x + two.y + last.x) : last.y;
-            if (k == 0u) {
-                v = is, light = halves4(coloured ? cells[cell] : word).xyz;
-            } else grows += 0.5f * is * float2(to);
+            const float2 last = unpackHalf2(word.y);
+            if (coloured) {
+                const float2 two = unpackHalf2(word.x);
+                v[k] = (1.0f / 3.0f) * (two.x + two.y + last.x);
+            } else v[k] = last.y;
+            if (LIT) light += (to.x != 0u ? f.x : 1.0f - f.x) * (to.y != 0u ? f.y : 1.0f - f.y) * halves4(coloured ? cells[cell] : word).xyz;
         }
-        const float steep = length(grows), room = max(min(v, 1.0f - v), 0.0f);
-        e[i] = v + dot(grows, f) * min(1.0f, 2.0f * room / max(abs(grows.x) + abs(grows.y), 1e-6f));
+        const float2 down = lerp(v.xz, v.yw, f.x), across = v.yw - v.xz;
+        grows = float2(lerp(across.x, across.y, f.y), down.y - down.x);
+        return lerp(down.x, down.y, f.y);
+    }
+    // Sixty-four looks are a few hundredths off of what all rays would find covered, which would stand as bars in a wide soft edge
+    // over another. So the odds of each cover grow by one factor, for all looks of a plane to have its smooth cover together. Edges
+    // that lie over one another then hide just as much as they should, and those that close stay closed.
+    [mutating] void fit<let SMEARS : bool>() {
+        for (uint i = 0u; i < many; ++i) {
+            const float whole = covered(i);
+            odds[i] = 1.0f;
+            if (items[i].mask != 0u || !(whole > 1e-3f) || whole >= 0.9995f) continue;
+            float all = 0.0f, gives = 0.0f;
+            for (uint l = 0u; l < kLooks; ++l) {
+                float nearness;
+                float2 grows;
+                float3 light;
+                const float v = between<false>(i, meets<SMEARS>(i, pixelLook(l), nearness), grows, light);
+                all += v, gives += v * (1.0f - v);
+            }
+            odds[i] = exp(clamp((float(kLooks) * whole - all) / max(gives, 1e-3f), -2.0f, 2.0f));
+        }
+    }
+    [mutating] void at<let SMEARS : bool>(uint i, PixelLook l) {
+        float2 grows;
+        float3 light;
+        const float v = between<true>(i, meets<SMEARS>(i, l, near[i]), grows, light);
+        e[i] = covered(i) >= 0.9995f ? 1.0f : v * odds[i] / (1.0f + v * (odds[i] - 1.0f));
         // An edge covers all or nothing within a cell or two; what is half clear changes slowly.
-        const float2 n = steep > 1e-4f ? grows * (saturate(steep / max(room, 1e-3f)) / steep) : float2(0.0f);
+        const float steep = length(grows), room = max(min(v, 1.0f - v), 1e-3f);
+        const float2 n = steep > 1e-4f && e[i] < 1.0f ? grows * (saturate(steep / room) / steep) : float2(0.0f);
         edge[i] = packHalf2(n.x, n.y);
         shines(i, light * (v > 0.0f ? e[i] / v : 1.0f));
     }
@@ -591,7 +621,10 @@ struct Planes {
     // Lays all that is open.
     [mutating] void resolve<let TURNS : bool, let BLURS : bool, let SMEARS : bool>(inout Laid s) {
         const bool looks = opens();
-        if (looks) prepare<TURNS, BLURS, SMEARS>();
+        if (looks) {
+            prepare<TURNS, BLURS, SMEARS>();
+            fit<SMEARS>();
+        }
         // At last what no look met, and all where none was asked: by the means alone.
         for (uint l = looks ? 0u : kLooks; l <= kLooks; ++l) {
             uint only = 0xFFFFFFFFu;
