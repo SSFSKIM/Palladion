@@ -336,7 +336,14 @@ def sky_of(said, light: str | None = None) -> Sky | None:
         return said
     if isinstance(said, os.PathLike) or isinstance(said, str) and "." in said:
         return SkyPicture(said)
-    return Sky(said)
+    try:
+        return Sky(said)
+    except ValueError as e:
+        if not isinstance(said, str) or said.startswith("#"):
+            raise
+        raise ValueError(f"Scene(sky={said!r}): there is no such sky, and no colour of that name either. By name there are "
+                         f"{' and '.join(repr(k) for k in NAMED)}; any hour is `sky=P.ClearSky(elevation=30*P.DEGREES)`, by the sun's height, with "
+                         "thin high clouds `clouds=.4`") from e
 
 
 __all__ = ["ClearSky", "Sky", "SkyPicture", "sky_of"]

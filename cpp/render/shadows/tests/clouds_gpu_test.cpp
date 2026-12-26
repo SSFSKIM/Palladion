@@ -233,7 +233,7 @@ TEST(CloudShadowsGpu, AShadowIsWhatTheCloudLetsBy) {
     return sun({to[0] / n, to[1] / n, to[2] / n}, angle);
   };
   shots["low"] = {{kLand}, {puff(20, {0, 0, 40})}, {real({.5f, .2f, 1})}, 140};
-  shots["high"] = {{kLand}, {puff(20, {-300, -100, 600})}, {real({.5f, .2f, 1})}, 200};
+  shots["high"] = {{kLand}, {puff(20, {300, 120, 600})}, {real({.5f, .2f, 1})}, 200};
   shots["wide sun"] = {{kLand}, {puff(20, {0, 0, 80})}, {real({.3f, .1f, 1}, .15f)}, 200};
   shots["two suns"] = {{kLand}, {puff(20, {0, 0, 50})}, {real({.8f, .2f, 1}), real({-.8f, .1f, 1}, .03f)}, 200};
   shots["panel"] = {{kLand}, {puff(1, {0, 0, 4})}, {panel(12, 1.5f, 1)}, 14};
@@ -249,6 +249,11 @@ TEST(CloudShadowsGpu, AShadowIsWhatTheCloudLetsBy) {
   const std::vector<Box> room{kLand, {{-3, 1, 1}, {.5f, .5f, 1}}, {{2, -2, .6f}, {.6f, .6f, .6f}}};
   shots["ball"] = {{kLand}, {puff(1, {0, 0, 4})}, {ball({1, 0, 12}, .4f)}, 14};
   shots["balls and a sun"] = {room, {puff(1, {0, 0, 4})}, {ball({4, 0, 12}, .4f), real({-.3f, .4f, 1}), ball({-5, 2, 9}, .2f)}, 14, {}, true};
+  // One too weak beside the other for its edges to show, behind a field of posts: the tiles know it by their blocks of 4 x 4 pixels.
+  std::vector<Box> posts{kLand};
+  for (int k = 0; k < 144; ++k) posts.push_back({{float(k % 16) * 1.5f - 11, float(k / 16) * 1.5f - 6, .5f}, {.2f, .2f, .5f}});
+  shots["a weak ball"] = {posts, {puff(1, {0, 0, 4})}, {ball({3, 0, 12}, .4f), real({-.3f, .4f, 1})}, 14, {}, true};
+  shots["a weak ball"].lamps[0].value.values[0].strength = 12;
   const char* out = std::getenv("PLD_CLOUD_SHADOWS");  // where pictures of them go
   for (const auto& [name, shot] : shots) {
     ASSERT_NO_FATAL_FAILURE(shaded(w, describe(shot), shot.solids)) << name;

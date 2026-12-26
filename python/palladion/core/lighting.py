@@ -122,7 +122,7 @@ def is_a_picture(order: list[tuple[N.Node, int]], camera: N.Node | None = None, 
     film's finish of itself (`finish.OF_A_LIT_SCENE`). Drawings aren't, nor surfaces that keep their own colours, nor
     `clean_mathematics`; nor a page whose solids are seen in a view alone (`P.View`), by the scene's `camera` and its `frame`. Asked
     once, of the whole scene, before any of it is drawn."""
-    if not any(_lit_solids(order)) and not any(_cloud(n) and n.domain != fb.RadiometricDomain.DisplayReferred for n, _ in order) or clean_mathematics(order):
+    if not any(_lit_solids(order)) and not any(_lit_solids(order, clouds=True)) or clean_mathematics(order):
         return False
     return not any("seeing" in vars(n) for n, _ in order) or _in_the_frame(order, camera, frame)
 
@@ -225,12 +225,12 @@ def clean_mathematics(order: list[tuple[N.Node, int]]) -> bool:
     return all(n is floor or id(n) in far and far[id(n)][1] <= 0.25 * widest for n in meshes)
 
 
-def _lit_solids(order: list[tuple[N.Node, int]]) -> list[N.Surface | None]:
-    """Each node of `order` that is a surface on which light falls, None for any other."""
+def _lit_solids(order: list[tuple[N.Node, int]], clouds: bool = False) -> list[N.Surface | None]:
+    """Each node of `order` that is a surface on which light falls, None for any other; or of its `clouds`."""
     out, domains = [], []
     for n, parent in order:
         domains.append(n.domain or (domains[parent] if parent >= 0 else 0))
-        out.append(n if isinstance(n, N.Surface) and domains[-1] != fb.RadiometricDomain.DisplayReferred else None)
+        out.append(n if (_cloud(n) if clouds else isinstance(n, N.Surface)) and domains[-1] != fb.RadiometricDomain.DisplayReferred else None)
     return out
 
 

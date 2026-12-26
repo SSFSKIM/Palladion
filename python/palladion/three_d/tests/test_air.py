@@ -176,6 +176,9 @@ def test_a_cloud_alone_is_lit_and_finished_as_a_solid_is():
 
     assert of(P.Cloud()) == of(P.Sphere()) and of(P.Cloud())[0]
     assert of(P.Haze(half_at=9)) == of() == ([], False)
+    shown = P.Group(P.Cloud())
+    shown.node.domain = fb.RadiometricDomain.DisplayReferred
+    assert of(shown) == of()
 
 
 def test_a_heap_stands_on_its_base_and_a_tower_is_as_high_as_it_says():

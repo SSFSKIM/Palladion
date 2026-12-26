@@ -1427,7 +1427,7 @@ struct ShaderModule {
 };
 
 // The value a pipeline gives one of its module's constants, in its 32 bits (a bool: 0 or 1). One that it doesn't name has the
-// value it is written with in the module, and naming one that the module lacks is refused.
+// value it is written with in the module; naming one that the module lacks, or one twice, is refused.
 struct ConstantValue {
     std::string name;
     uint32_t value = 0;
