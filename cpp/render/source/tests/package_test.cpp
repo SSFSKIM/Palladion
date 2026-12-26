@@ -584,6 +584,9 @@ struct Drawn : IPaintedSurface {
         ctx.registry = registry;
         ctx.preset = preset.get();
         ctx.frame = frame->contexts[0]->context();
+        ctx.frame_at = [&](std::int32_t offset) -> const void* {  // what a package's material mirrors is shared with the frames beside this one
+          return frame->neighbours.empty() || !frame->neighbours[0].contains(offset) ? nullptr : frame->neighbours[0].at(offset)->context();
+        };
         ctx.node_frame = [&](const ir::Hash& node) -> const void* {
           const auto it = frame->others.find(node);
           return it == frame->others.end() ? nullptr : it->second->context();

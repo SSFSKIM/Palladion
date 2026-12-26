@@ -17,6 +17,9 @@ namespace tk = gpu::testkit;
   PLD_GPU_OPEN(dev, dev##Options);                  \
   if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts()); \
   if (const auto why = view3d::test::surfaces_refusal(*dev); !why.empty()) GTEST_SKIP() << why;
+// What serves the shaders that a package's surfaces wear, which a Mac draws none of, and the second view of a shutter.
+#define PLD_VULKAN_ALONE(dev) \
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
 
 // 1,024 rays a surface to compare with are some billions in a submission: seconds on a Mac without hardware for rays and
 // on a processor, whose watchdogs end them. The shares beside them are the same kernels', which the other tests ask there.
@@ -1000,6 +1003,7 @@ LightPlace at(float x, float y, float z = 0, std::array<float, 3> normal = {0, 0
 // goes over evenly to the next one's.
 TEST(PlacedLight, IsTheShareOfTheLampThatIsSeenFromThere) {
   PLD_SHADOWS_OPEN(dev);
+  PLD_VULKAN_ALONE(dev);
   World w(*dev);
   w.ask->width = 64, w.ask->height = 36;
   for (U k = 0; k < 4000; ++k) w.ask->places.push_back(at(-.9f + .00045f * float(k), .02f));
@@ -1041,6 +1045,7 @@ TEST(PlacedLight, IsTheShareOfTheLampThatIsSeenFromThere) {
 // from the lamp's side, and a slab then stands in its way; by a panel's back nothing comes.
 TEST(PlacedLight, StartsClearOfItsSurfaceOnTheLampsSide) {
   PLD_SHADOWS_OPEN(dev);
+  PLD_VULKAN_ALONE(dev);
   World w(*dev);
   w.ask->width = 64, w.ask->height = 36;
   w.ask->places = {at(.5f, .5f), at(.5f, .5f, -.004f), at(.5f, .5f, -.004f, {0, 0, 1}, .01f), at(.5f, .5f, -.004f, {0, 0, -1}, .01f),
@@ -1059,6 +1064,7 @@ TEST(PlacedLight, StartsClearOfItsSurfaceOnTheLampsSide) {
 // Over a shutter: a thing that goes past shades what stands still for a part of it, and what it carries with it as if both stood.
 TEST(PlacedLight, GoesWithWhatItIsOn) {
   PLD_SHADOWS_OPEN(dev);
+  PLD_VULKAN_ALONE(dev);
   World w(*dev);
   w.ask->width = 64, w.ask->height = 36, w.ask->whole = true, w.ask->step = 4;
   Box slab{{-.8f, 0, .3f}, {.3f, .3f, .05f}}, roof{{-.8f, 0, .5f}, {.1f, .3f, .01f}};
@@ -1089,6 +1095,7 @@ TEST(PlacedLight, GoesWithWhatItIsOn) {
 // A place's light hangs on nothing but itself: not on how many there are, their order, or what came before.
 TEST(PlacedLight, IsTheSameWhateverItsNumber) {
   PLD_SHADOWS_OPEN(dev);
+  PLD_VULKAN_ALONE(dev);
   std::mt19937 random(5);
   const auto u = [&](float a, float b) { return a + (b - a) * float(random() >> 8) / float(1 << 24); };
   std::vector<LightPlace> places;
@@ -1122,6 +1129,7 @@ TEST(PlacedLight, IsTheSameWhateverItsNumber) {
 // mean. Under one that stands nothing changes, however soft its edge; and where no surface answers light nothing is asked.
 TEST(LampChanges, AreTheLeastAndTheGreatestShare) {
   PLD_SHADOWS_OPEN(dev);
+  PLD_VULKAN_ALONE(dev);
   const auto answers = std::make_shared<scene::ShaderCall>();
   answers->point = schema::ShaderPoint::PaintedSurface;
   for (const float wide : {.001f, .4f}) {
@@ -1192,6 +1200,7 @@ TEST(LampChanges, AreTheLeastAndTheGreatestShare) {
 // A lamp that turns within the shutter throws a shadow that is there and gone though no thing moves.
 TEST(LampChanges, GoByTheLampToo) {
   PLD_SHADOWS_OPEN(dev);
+  PLD_VULKAN_ALONE(dev);
   World w(*dev);
   w.ask->width = 320, w.ask->height = 180, w.ask->whole = true, w.ask->changes = true;
   ASSERT_NO_FATAL_FAILURE(w.open(8));

@@ -2420,6 +2420,9 @@ void MtlList::buildBottom(std::span<const BottomView> builds) {
         MTLAccelerationStructureDescriptor* d = bottomDescriptor(*v.desc, &v.triangles);
         id<MTLBuffer> scratch = bufferOf(v.scratch.slot.buffer);
         const uint64_t at = v.scratch.slot.offset + v.scratch.offset;
+        // Refits of one encoder run at once and disturb one another: in one run of fifty of seven at a time, one left holes that
+        // rays go through, copies and fences or not. One after another, none did in a thousand (the same machine).
+        if (from && i) endBuildEncoder(), e = buildEncoder();
         if (from)
             [e refitAccelerationStructure:into->object descriptor:d destination:into->object scratchBuffer:scratch scratchBufferOffset:at];
         else
