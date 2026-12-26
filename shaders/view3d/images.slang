@@ -1,10 +1,12 @@
 // What the images on a surface (package.fbs, SurfaceMap) make of it at a place of the picture: its colour and alpha, its
 // roughness and metalness, the way it faces, how much of the light from all sides arrives, and what it gives off; the
 // lines on it (SurfaceLines); and the colours that its corners have, or that the numbers there stand for. Every path that shades a triangle asks here.
+// The colours of a lit surface go in as stated and come out as light.
 //
 // A draw's images are entries among the draws' records (abi.h, ImageHead and SurfaceImage): the first is of what its
 // corners hold, and one follows for each kind in meta.x, in the order of the kinds, and one for the lines. A draw without images has the first one, too, where kFlagMore is set.
 #pragma once
+#include "palladion/light_colour.slang"
 #include "corners.slang"
 #include "surface_image.slang"
 static const uint kImageKinds = 63u;  // of meta.x >> 2
@@ -141,10 +143,14 @@ PER_PIXEL float3 skyAlong(SurfaceImage m, float3 way, float3 wx, float3 wy) {
 
 // `d` gets what its images say at `p`, in pixels of a picture of `size`; params.z the share of the light from all
 // sides that does not arrive. True where an image leans the surface: `normal` is then its normal in the scene.
+PER_PIXEL bool wearImagesAt(inout Look d, Placed place, DrawRec* draws, Corners t, float3 past, float3 wx, float3 wy, out float3 normal);
 PER_PIXEL bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t, float2 p, float2 size, out float3 normal) {
     float3 wx, wy, w = sharesAt(t, p, size, wx, wy);
-    const float3 past = w;
-    w = max(w, 0.0);  // a pixel's centre may lie outside of what it sees
+    return wearImagesAt(d, place, draws, t, w, wx, wy, normal);
+}
+// The same where the corners' shares are `past`, averaged over what `wx` and `wy` change them by.
+PER_PIXEL bool wearImagesAt(inout Look d, Placed place, DrawRec* draws, Corners t, float3 past, float3 wx, float3 wy, out float3 normal) {
+    float3 w = max(past, 0.0);  // a pixel's centre may lie outside of what it sees
     w /= max(w.x + w.y + w.z, 1e-30);
     normal = 0.0;
 
@@ -152,7 +158,7 @@ PER_PIXEL bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t,
     const ImageHead head = *(ImageHead*)entry;
     if (head.sky != 0u) {  // past its edge a face of the box goes on to where the next one's points lie the same way
         const SurfaceImage m = entry[1];
-        d.base.rgb = d.emission.rgb * skyAlong(m, t.point(past), t.point(wx), t.point(wy));
+        d.base.rgb = toLight(d.emission.rgb * skyAlong(m, t.point(past), t.point(wx), t.point(wy)));  // radiance, as it was stated
         return false;
     }
     if (head.value != 0u) {
@@ -221,6 +227,7 @@ PER_PIXEL bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t,
                 break;
             case ImageKind::Emission:
                 d.emission.rgb *= c.rgb;
+                if (emissionTurnsAtPixel(d.meta.x)) d.emission.rgb = toLight(d.emission.rgb);
                 break;
             default: break;
         }
@@ -236,5 +243,6 @@ PER_PIXEL bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t,
         const float along = linesCover(at.x, float2(dx.x, dy.x), l.width), across = linesCover(at.y, float2(dx.y, dy.y), l.width);
         d.base.rgb = lerp(d.base.rgb, l.color, (along + across - along * across) * l.opacity);
     }
+    if (lookTurnsAtPixel(d.meta.x)) d.base.rgb = toLight(d.base.rgb);  // whole now
     return leans;
 }

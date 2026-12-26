@@ -22,24 +22,94 @@ std::vector<U> casting_lamps(const scene::Scene3& s) {
   for (U k = 0; k < s.lamps.size(); ++k) {
     const scene::Lamp& l = s.lamps[k];
     const bool shines = std::ranges::any_of(l.value.values, [](const auto& v) { return !ir::same_light(v, scene::LampValue{}); });
-    if (l.casts_shadows && shines && (l.kind == schema::LightKind::Directional || l.kind == schema::LightKind::Rectangle)) out.push_back(k);
+    if (l.casts_shadows && shines && ir::is_lamp(l.kind)) out.push_back(k);
   }
   return out;
 }
 
+bool has(const scene::Scene3& s, schema::LightKind kind) {
+  return std::ranges::any_of(s.lamps, [&](const scene::Lamp& l) { return l.kind == kind; });
+}
 bool has_panel(const scene::Scene3& s) {
-  return std::ranges::any_of(s.lamps, [](const scene::Lamp& l) { return l.kind == schema::LightKind::Rectangle; });
+  return std::ranges::any_of(s.lamps, [](const scene::Lamp& l) { return l.kind != schema::LightKind::Directional; });
 }
 bool needs_lit(const scene::Scene3& s) {
-  return has_panel(s) || std::ranges::any_of(s.lamps, [](const scene::Lamp& l) {
+  return has_panel(s) || reach_bytes(s) || std::ranges::any_of(s.lamps, [](const scene::Lamp& l) {
            return l.kind == schema::LightKind::Directional && l.angular_size != 0 && l.angular_size != float(ir::kSunAngularSize);
          });
 }
 
-U shares_where(const scene::Scene3& s) {
-  U out = 0, at = 0;
-  for (const U lamp : casting_lamps(s)) out |= ++at << 4 * lamp;
+namespace {
+// Whether a draw is in a lamp's way, by its row; what the lamp stands in is in it, and its rays go on through that.
+bool in_way(const scene::Scene3& s, U lamp, U draw) {
+  return s.lamps_of.empty() || (s.lamps_at(draw).casts >> lamp & 1) || std::ranges::binary_search(s.lamps[lamp].stands_in, draw);
+}
+// Whether two lamps have the same in their way. Draws are looked at only where their row doesn't tell.
+bool same_way(const scene::Scene3& s, U a, U b) {
+  const bool stands = !s.lamps[a].stands_in.empty() || !s.lamps[b].stands_in.empty();
+  for (std::size_t r = 0; r < s.draw_lamps.size(); ++r) {
+    const std::uint64_t casts = s.draw_lamps[r].casts;
+    const bool alike = (casts >> a & 1) == (casts >> b & 1);
+    if (alike && ((casts >> a & 1) || !stands)) continue;
+    if (!stands) return false;
+    for (U d = 0; d < s.draw_count; ++d)
+      if (s.lamps_of[d] == r + 1 && in_way(s, a, d) != in_way(s, b, d)) return false;
+  }
+  return true;
+}
+}  // namespace
+
+std::vector<std::vector<U>> share_nodes(const scene::Scene3& s) {
+  std::vector<std::vector<U>> out;
+  for (const U lamp : casting_lamps(s)) {
+    const auto at = std::ranges::find_if(out, [&](const std::vector<U>& node) { return node.size() < kNodeLamps && same_way(s, node[0], lamp); });
+    if (at == out.end()) out.push_back({lamp});
+    else at->push_back(lamp);
+  }
   return out;
+}
+std::vector<std::uint8_t> share_casters(const scene::Scene3& s, std::span<const U> lamps) {
+  if (s.lamps_of.empty()) return {};
+  std::vector<std::uint8_t> out(s.draw_count);
+  for (U d = 0; d < s.draw_count; ++d) out[d] = in_way(s, lamps[0], d);
+  if (std::ranges::all_of(out, [](std::uint8_t in) { return in != 0; })) out.clear();
+  return out;
+}
+
+std::array<U, 2> shares_where(const scene::Scene3& s) {
+  std::array<U, 2> out{};
+  U node = 0;
+  for (const auto& lamps : share_nodes(s)) {
+    for (U k = 0; k < lamps.size(); ++k)
+      if (lamps[k] < 8) out[lamps[k] >> 2] |= (1 + kNodeLamps * node + k) << 8 * (lamps[k] & 3);
+    ++node;
+  }
+  return out;
+}
+
+namespace {
+constexpr std::size_t kReachRows = 2;  // reach.slang's
+bool lights_apart(const scene::Scene3& s) {
+  return std::ranges::any_of(s.draw_lamps, [&](const ir::DrawLamps& r) { return r.lights != ir::all_lamps(s.lamps.size()); });
+}
+}  // namespace
+std::size_t reach_bytes(const scene::Scene3& s) {
+  return lights_apart(s) ? (4 * (kReachRows + 4 * (1 + s.draw_lamps.size())) + 2 * s.lamps_of.size() + 15) / 16 * 16 : 0;
+}
+void put_reach(const scene::Scene3& s, std::byte* to) {
+  if (!lights_apart(s)) return;
+  const std::size_t rows = s.draw_lamps.size() + 1;
+  std::vector<U> words(kReachRows + 4 * rows);
+  words[0] = U(words.size());
+  for (std::size_t r = 0; r < rows; ++r) {
+    const std::uint64_t all = ir::all_lamps(s.lamps.size());
+    const ir::DrawLamps at = r ? s.draw_lamps[r - 1] : ir::DrawLamps{all, all};
+    const U row[4]{U(at.lights), U(at.lights >> 32), U(at.casts), U(at.casts >> 32)};
+    std::ranges::copy(row, words.begin() + std::ptrdiff_t(kReachRows + 4 * r));
+  }
+  std::memset(to, 0, reach_bytes(s));
+  std::memcpy(to, words.data(), words.size() * 4);
+  std::memcpy(to + words.size() * 4, s.lamps_of.data(), s.lamps_of.size() * 2);
 }
 
 namespace lit_step {
@@ -49,14 +119,20 @@ struct Round {  // LitRound there
   Bytes rest = 0, part = 0, a = 0, b = 0;  // an address, handles; 0: all of it arrives
   U room = 0, pad = 0;                     // records of the first
 };
+struct Mirror {  // LitMirror there
+  Bytes rest = 0, first = 0;
+  U room = 0, pad[3] = {};
+};
 struct Lit {
   Bytes camera = 0;
   U lamps = 0, kinds = 0;
   Surfaces surfaces;
   LampShares shares;
   Round around;
-  U material_room = 0, pad = 0;                 // records of the next
+  U material_room = 0;                          // records of the next
+  U reach = 0;                                  // bytes from `camera`
   Bytes material_rest = 0, material_first = 0;  // an address, a handle
+  Mirror mirror;
 };
 static_assert(sizeof(Lit) == kLitWords * sizeof(Bytes));
 struct FrontLit {  // Front there, by a draw's class (surfaces.h, kFrontSurfaces)
@@ -65,6 +141,7 @@ struct FrontLit {  // Front there, by a draw's class (surfaces.h, kFrontSurfaces
   Round around[2];
 };
 static_assert(sizeof(FrontLit) == kFrontWords * sizeof(Bytes));
+constexpr U kCone = 1u << 7;   // of Lit::kinds: a ball is held to a cone
 constexpr U kFront = 1u << 8;  // of Lit::kinds: its class 0, and the next bit its class 1
 
 // The classes whose nearest surfaces the frame has, in order: a product each in the port.
@@ -74,10 +151,10 @@ std::vector<U> classes(const FrameData& f) {
     if (f.front(glass != 0).count || f.front_copies(glass != 0)) out.push_back(glass);
   return out;
 }
-constexpr U kSeen[] = {SurfacesK, SurfacesS, SurfacesMore, SurfacesRest}, kShare[] = {LampSharesLight, LampSharesRest}, kRound[] = {AroundLightPart, AroundA, AroundB, AroundRest}, kMade[] = {MaterialsFirst, MaterialsRest};
+constexpr U kSeen[] = {SurfacesK, SurfacesS, SurfacesMore, SurfacesRest}, kShare[] = {LampSharesLight, LampSharesRest}, kRound[] = {AroundLightPart, AroundA, AroundB, AroundRest}, kMirror[] = {MirrorLight, MirrorRest}, kMade[] = {MaterialsFirst, MaterialsRest};
 
 void read(PassTemplate& pass, const NodeShape& node, U port, std::span<const U> components, U stage) {
-  if (port >= node.inputs.size()) return;  // engine.lit3d.wide's has no fifth
+  if (port >= node.inputs.size()) return;  // engine.lit3d.wide's has no sixth
   for (U e = 0; e < node.inputs[port].size(); ++e)
     for (const U component : components) pass.uses.push_back({SlotRef::input(port, std::int32_t(e), component), gpu::Access::Read, stage});
 }
@@ -87,6 +164,7 @@ void uses(PassTemplate& pass, const NodeShape& node) {
   read(pass, node, Seen, kSeen, gpu::kStageCompute);
   read(pass, node, Shares, kShare, gpu::kStageCompute);
   read(pass, node, AllRound, kRound, gpu::kStageCompute);
+  read(pass, node, Mirrored, kMirror, gpu::kStageCompute);
   read(pass, node, Materials, kMade, gpu::kStageCompute);
 }
 void front_uses(PassTemplate& pass, const NodeShape& node, U stage) {
@@ -96,9 +174,11 @@ void front_uses(PassTemplate& pass, const NodeShape& node, U stage) {
 }
 
 std::string refusal(const SizeContext& c, const FrameData& f) {
-  const std::size_t have = c.nodes.front()->inputs.at(Shares).size(), want = (casting_lamps(*f.source->scene3).size() + kNodeLamps - 1) / kNodeLamps;
+  const std::size_t have = c.nodes.front()->inputs.at(Shares).size(), want = share_nodes(*f.source->scene3).size();
   if (const std::size_t n = c.nodes.front()->inputs.at(AllRound).size(); n > (f.view3d.around.empty() ? 0u : 1u))
     return "a lit view has " + std::to_string(n) + " products of the light from all round, which its frame does not say it has";
+  if (const auto& in = c.nodes.front()->inputs; in.at(Mirrored).size() > in[AllRound].size())
+    return "a lit view has " + std::to_string(in[Mirrored].size()) + " products of what is mirrored of the light from all round, and " + std::to_string(in[AllRound].size()) + " of that light";
   if (const auto& in = c.nodes.front()->inputs; in.size() > Front) {
     const std::size_t front = in[Front].size(), shares = in[FrontShares].size(), around = in[FrontAround].size();
     if (front && front != classes(f).size())
@@ -111,23 +191,29 @@ std::string refusal(const SizeContext& c, const FrameData& f) {
 }
 
 std::string needed(const FrameData& f) {
-  return has_panel(*f.source->scene3) ? "tier1.lamps: a Rectangle light is drawn where shadows are, by engine.lit3d alone" : "";
+  return has_panel(*f.source->scene3) ? "tier1.lamps: a Rectangle or a Ball light is drawn where shadows are, by engine.lit3d alone" : "";
 }
 
 namespace {
 bool lobes(const FrameData& f) { return has_panel(*f.source->scene3) || !f.view3d.around.empty(); }
 }  // namespace
 
-Bytes bytes(const FrameData& f) {
+namespace {
+// Before the reach of the lamps, which comes last.
+Bytes plain_bytes(const FrameData& f) {
   return sizeof(SurfaceCamera) + f.view3d.lights * sizeof(light::LampRecord) + (f.view3d.around.empty() ? 0 : sizeof(AroundLight)) +
          (lobes(f) ? light::lobe_table().size_bytes() : 0);
 }
+}  // namespace
+Bytes bytes(const FrameData& f) { return plain_bytes(f) + reach_bytes(*f.source->scene3); }
+Bytes reach_at(const FrameData& f) { return reach_bytes(*f.source->scene3) ? plain_bytes(f) : 0; }
 
 bool whole(const FrameData& f) { return needs_lit(*f.source->scene3); }
 WholeAt whole_at(const FrameData& f, Bytes records) {
   WholeAt out;
   out.lamps = U(records + sizeof(SurfaceCamera));
-  if (lobes(f)) out.lobes = U(records + bytes(f) - light::lobe_table().size_bytes());
+  if (lobes(f)) out.lobes = U(records + plain_bytes(f) - light::lobe_table().size_bytes());
+  if (reach_bytes(*f.source->scene3)) out.reach = U(records + plain_bytes(f));
   return out;
 }
 
@@ -142,15 +228,21 @@ void put(const FrameData& f, U k, U light, U width, std::byte* to) {
     const auto& d = step.lightDir[l];
     const auto& e = step.lightE[l];
     const scene::Lamp& of = f.source->scene3->lamps[l];
+    // Where it stands: at a step at which it is out, as in the mean of the steps, where it was or will be.
+    const scene::LampValue* v = &of.value.at(std::min(light, f.view3d.steps3d - 1));
+    if (ir::same_light(*v, scene::LampValue{})) v = &*std::ranges::find_if_not(of.value.values, [](const auto& x) { return ir::same_light(x, scene::LampValue{}); });
+    const light::Vec3 much{e[0], e[1], e[2]};
     const light::LampRecord lamp =
-        of.kind == schema::LightKind::Rectangle
-            ? light::rectangle(of.value.at(std::min(light, f.view3d.steps3d - 1)).place, of.width, of.height, of.two_sided, {e[0], e[1], e[2]}, 1, 1)
-            : light::directional({d[0], d[1], d[2]}, {e[0], e[1], e[2]}, 1, of.angular_size, 1);
+        of.kind == schema::LightKind::Rectangle ? light::rectangle(v->place, of.width, of.height, of.two_sided, much, 1, 1)
+        : of.kind == schema::LightKind::Ball
+            ? light::ball(v->at, v->radius, {-v->direction[0], -v->direction[1], -v->direction[2]}, v->angle, v->softness, much, 1, 1)
+            : light::directional({d[0], d[1], d[2]}, much, 1, of.angular_size, 1);
     std::memcpy(to, &lamp, sizeof lamp);
     to += sizeof lamp;
   }
   if (!f.view3d.around.empty()) std::memcpy(to, &f.view3d.around.at(light), sizeof(AroundLight)), to += sizeof(AroundLight);
-  if (const auto table = light::lobe_table(); lobes(f)) std::memcpy(to, table.data(), table.size_bytes());
+  if (const auto table = light::lobe_table(); lobes(f)) std::memcpy(to, table.data(), table.size_bytes()), to += table.size_bytes();
+  put_reach(*f.source->scene3, to);
 }
 
 std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const FrameData& f, Bytes camera) {
@@ -160,8 +252,13 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
   };
   Lit lit;
   lit.camera = camera, lit.lamps = f.view3d.lights;
-  if (has_panel(*f.source->scene3)) lit.kinds |= 1u << light::kRectangle;
+  if (has(*f.source->scene3, schema::LightKind::Rectangle)) lit.kinds |= 1u << light::kRectangle;
+  if (has(*f.source->scene3, schema::LightKind::Ball)) lit.kinds |= 1u << light::kSphere;
+  const auto cone = [](const scene::LampValue& v) { return v.direction != scene::Vec3{}; };
+  if (std::ranges::any_of(f.source->scene3->lamps, [&](const scene::Lamp& l) { return l.kind == schema::LightKind::Ball && std::ranges::any_of(l.value.values, cone); }))
+    lit.kinds |= kCone;
   if (!f.view3d.around.empty()) lit.kinds |= 1u << light::kSky;
+  if (reach_bytes(*f.source->scene3)) lit.reach = U(plain_bytes(f));
   const auto& in = c.nodes.front()->inputs;
   const auto surfaces = [&](U port, U k) {
     return Surfaces{e.address(use(port, k, SurfacesRest)), e.handle(use(port, k, SurfacesK)), e.handle(use(port, k, SurfacesS)), e.handle(use(port, k, SurfacesMore))};
@@ -185,6 +282,10 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
   if (std::ranges::contains(c.tmpl.uses, SlotRef::input(Seen, 0, SurfacesRest), &UseTemplate::slot)) lit.surfaces = surfaces(Seen, 0);  // engine.shutter.glass reads their raster alone
   lit.shares = shares(Shares, 0, U(in.at(Shares).size()));
   if (!in.at(AllRound).empty()) lit.around = round(AllRound, 0);
+  if (!in.at(Mirrored).empty()) {
+    const U rest = use(Mirrored, 0, MirrorRest);
+    lit.mirror = {e.address(rest), e.handle(use(Mirrored, 0, MirrorLight)), U(bytes_of(rest) / kMirrorBytes)};
+  }
   // A kind that has these ports and others of its own (engine.shutter's glass) has something else there.
   if (in.size() > Materials && !in[Materials].empty() && c.nodes.front()->kind->inputs[Materials].name == kMaterialsPort) {
     const U rest = use(Materials, 0, MaterialsRest);
@@ -233,17 +334,21 @@ void register_lit_kind(Registry& r) {
   Component made_others;
   made_others.name = "rest", made_others.kind = gpu::SlotKind::Bytes, made_others.record_bytes = 16, made_others.defined_by = "first";
   require(r.add_form({.id = kMaterialsForm, .components = {made, made_others}, .rounding = "", .lies_as_inputs = true}, &error));
+  others.record_bytes = kMirrorBytes;
+  a.name = "near", a.format = gpu::Format::R16Float;
+  require(r.add_form({.id = kMirrorForm, .components = {first, others, a}, .rounding = "", .lies_as_inputs = true}, &error));
   NodeKind k;
   k.id = kLit;
   k.stage = view->stage, k.conversion = view->conversion;
-  PortDecl seen, shares, around, front, front_shares, front_around;
+  PortDecl seen, shares, around, mirrored, front, front_shares, front_around;
   seen.name = "seen";
   shares.name = "shares", shares.list = true;
   around.name = "around", around.list = true;
+  mirrored.name = "mirrored", mirrored.list = true;
   front.name = "front", front.list = true;
   front_shares.name = "front_shares", front_shares.list = true;
   front_around.name = "front_around", front_around.list = true;
-  k.inputs = {view->inputs.at(0), seen, shares, around, front, front_shares, front_around};
+  k.inputs = {view->inputs.at(0), seen, shares, around, mirrored, front, front_shares, front_around};
   k.params = view->params, k.output = view->output;
   k.ids = view->ids, k.reuse = view->reuse;
   NodeKind wide = k, shaded = k;

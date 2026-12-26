@@ -154,16 +154,12 @@ LoopGpu& loop_gpu(const std::filesystem::path& cache_root) {
 
 }  // namespace
 
-bool loop_traces_rays([[maybe_unused]] const std::filesystem::path& cache_root) {
-#ifdef __APPLE__
-  return false;
-#else
+bool loop_traces_rays(const std::filesystem::path& cache_root) {
   try {
     return loop_gpu(cache_root).device->facts().rays.enabled;
   } catch (const JobError&) {  // no device: the present renderer draws, or says why not
     return false;
   }
-#endif
 }
 
 namespace {

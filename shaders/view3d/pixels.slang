@@ -13,8 +13,10 @@ uint4 filmOver(uint4 words, float4 film) {
     if (film.a == 0.0) return words;
     const float through = 1.0 - film.a;
     const float4 o = float4(unpackHalf2(words.x), unpackHalf2(words.y)) * through;
-    const float3 l = float3(unpackHalf2(words.z), unpackHalf2(words.w).x) * through + film.rgb;
-    return uint4(packHalf2(o.r, o.g), packHalf2(o.b, o.a + film.a), packHalf2(l.r, l.g), packHalf2(l.b, 0.0));
+    const float2 last = unpackHalf2(words.w);
+    const float3 l = float3(unpackHalf2(words.z), last.x) * through + film.rgb;
+    const float c = last.y > 0.0 ? through * last.y + (o.a + film.a) * lightLuminance(film.rgb) : 0.0;  // endSample's
+    return uint4(packHalf2(o.r, o.g), packHalf2(o.b, o.a + film.a), packHalf2(l.r, l.g), packHalf2(l.b, c));
 }
 #endif
 
@@ -52,7 +54,7 @@ void resolvePixel(int2 p, bool alone = false) {
 [numthreads(64, 1, 1)]
 void csLeftPixels(uint3 t : SV_DispatchThreadID) {
     int2 p;
-    if (leftPixel(gRes.left, t.xy, p)) resolvePixel(p);
+    if (leftPixel(gRes.left, t.xy, gRes.width, gRes.firstRow, p)) resolvePixel(p);
 }
 #else
 // A kernel that asks what the air holds does every pixel itself.
@@ -77,7 +79,7 @@ bool resolveWhole(int2 p) {
 #ifndef VIEW_OPAQUE_ONLY
     w = filmOver(w, film);
 #endif
-    storeEnd(p, float4(unpackHalf2(w.x), unpackHalf2(w.y)), float3(unpackHalf2(w.z), unpackHalf2(w.w).x), 0u, draw != 0u ? (draw - 1u) << 16 : kNoDraw, false);
+    storeEnd(p, float4(unpackHalf2(w.x), unpackHalf2(w.y)), float3(unpackHalf2(w.z), unpackHalf2(w.w).x), unpackHalf2(w.w).y, 0u, draw != 0u ? (draw - 1u) << 16 : kNoDraw, false);
     return true;
 }
 #endif

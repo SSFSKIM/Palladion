@@ -10,10 +10,13 @@
 #include <string>
 #include <vector>
 
+#include "choose.h"
 #include "exact.h"
+#include "palladion/graph/neighbours.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/loop/outputs.h"
+#include "palladion/render/sky/mirror.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
 #include "palladion/render/view3d/raster_outputs.h"
@@ -22,11 +25,13 @@ namespace palladion::render::sky::test {
 
 struct FramesAsk {
   std::uint32_t width = 1920, height = 1080, steps = 1;
-  std::string group{};  // for all the kinds; the engine's own where empty; or "exact.<rays>" (exact.h)
+  std::string group{};  // choose.h's; or "exact.<rays>" (exact.h)
   std::uint32_t workers = 0, window = 0;        // 0: the engine's
   bool film = false;  // of more steps than one: blurred as a film's frames are, from two views and over half of each
   std::function<void(std::uint32_t at, std::span<const std::uint8_t> rgba)> deliver;
   float angle = 180;  // of a film's shutter
+  std::string mirror{};  // one of mirror.h's qualities; the engine's own where empty
+  bool beside = true;    // what is mirrored is shared with the frames beside each
 };
 struct FramesMade {
   std::string failure;            // "" where all came out
@@ -50,8 +55,14 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
   loop::EngineJob job = source::make_job(device, ir::blake3(std::span<const std::uint8_t>()), "preview", [&](schema::PresetT& preset) {
     auto& s = *preset.settings;
     s.output_width = ask.width, s.output_height = ask.height, s.shutter_steps = ask.steps, s.shutter_angle = ask.film ? ask.angle : s.shutter_angle;
+    for (auto& line : preset.class_preferences) {
+      if (!ask.mirror.empty() && (line->node == kSkyMirror || line->node == kMirrorRays)) line->implementations = {ask.mirror};
+      if (line->node == graph::kRecord && !ask.beside) line->implementations.clear();
+      if (line->node == graph::kRecord && ask.beside && !ask.mirror.empty()) line->implementations = {ask.mirror};
+    }
+    if (!many) return choose(preset, ask.group);
     for (auto& line : preset.class_preferences)
-      if (!ask.group.empty() && (line->node == kSkyLight || (!many && (line->node == kSkyNow || line->node == kKeyLight)))) line->implementations = {ask.group};
+      if (line->node == kSkyLight) line->implementations = {ask.group};
   }, parts);
   loop::EngineOptions options;
   options.poolThreads = ask.workers;

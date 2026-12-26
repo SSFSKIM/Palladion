@@ -909,8 +909,8 @@ TEST(TraceLoop, RingConsumerThatNeverReleases) {
 namespace palladion::render::loop {
 namespace {
 
-// A plan with nodes of other frames is refused by name until the loop builds neighbour contexts (S11): rendered with
-// this frame's data under a neighbour's key it would be wrong.
+// A plan with nodes of other frames whose data the description doesn't bring is refused by name (S11): rendered with this
+// frame's data under a neighbour's key it would be wrong.
 TEST(TraceLoop, OffsetPlanRefusedByName) {
   Rig r(0, 0, 3, 0, [](const graph::RegistrySnapshot& s) {
     return graph::test::today_3d_window(s, 1, 2, 1, graph::SceneFrames{0, 10});
