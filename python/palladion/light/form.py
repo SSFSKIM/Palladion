@@ -227,8 +227,9 @@ def share(own: float, whole: float) -> float:
 
 # -- brush marks --------------------------------------------------------------------------------------------------------
 #: How long and how wide the marks of a brush are, from the first laid to the last, of the size it was chosen for, and how often
-#: they cover the drawing: large ones, and smaller ones here and there over them.
-MARKS = (.105, .027, 2.2), (.072, .0185, 1.3), (.043, .013, .6)
+#: they cover the drawing: large ones, and smaller ones here and there over them. Three times as long as they are wide: one that lies along
+#: a border of light takes it as a whole, and a longer one shows there as a straight band.
+MARKS = (.079, .027, 2.2), (.054, .0185, 1.3), (.032, .013, .6)
 #: What is left of a mark between later ones is no narrower than twice this, of the same size.
 THIN = .0018
 #: And one of which less than this is left, in squares of that size, goes: an eighth of the smallest.

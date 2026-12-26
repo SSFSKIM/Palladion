@@ -600,7 +600,8 @@ class Node:
                 elif named is not None and (new := made.get(id(named))) is not None:
                     setattr(c, name, new)
             if isinstance(c, FormPaint):
-                c.casters = tuple(replace(by, node=made.get(id(by.node), by.node), form=made.get(id(by.form), by.form)) for by in c.casters)
+                c.casters = tuple(replace(by, node=made.get(id(by.node), by.node), form=made.get(id(by.form), by.form), picture=made.get(id(by.picture), by.picture),
+                                                  lamp=made.get(id(by.lamp), by.lamp)) for by in c.casters)
             if c.order_by:  # beside the copy of a node copied with it
                 c.order_by = tuple((made.get(id(o), o), behind) for o, behind in c.order_by)
         for c in readers:
@@ -1311,13 +1312,21 @@ class FormLamp(_Paint):
 class FormCaster:
     """What takes the lamps from a FormPaint (package.fbs FormCaster): the capsules of `form`, in `node`'s coordinates, or without
     one those of the form that `node`'s fill is lit by; `up` is added to their heights, which are over what they lie on where
-    it `lies`. `filled`: it is there as far as its fill is."""
+    it `lies`. `filled`: it is there as far as its fill is. Or a `picture` of `node`, tinted: a flat thing that takes them by what it
+    covers, `height` over `node`'s plane, or over whatever it is moved before where it `lies`, with a shadow no longer than `far` where that
+    isn't 0, both in the units of what `node` stands in, whatever its own scale is; as an `inverse` it takes what the picture leaves. Its
+    `node` may be what is painted, or hold it. With a `lamp` it takes that one alone, and wholly."""
 
     node: Node
     form: Form | None = None
     up: float = 0.0
     filled: bool = False
     lies: bool = False
+    picture: SoftPicture | None = None
+    height: float = 0.0
+    far: float = 0.0
+    inverse: bool = False
+    lamp: FormLamp | None = None
 
 
 class FormPaint(_Paint):
@@ -1343,7 +1352,7 @@ class FormPaint(_Paint):
         self.base_paint, self.shade_sheen = base, float(shade_sheen)
 
     def named(self) -> list[Node]:
-        return super().named() + [n for c in self.casters for n in (c.node, c.form) if n is not None]
+        return super().named() + [n for c in self.casters for n in (c.node, c.form, c.picture, c.lamp) if n is not None]
 
 
 class FormLight(Node):

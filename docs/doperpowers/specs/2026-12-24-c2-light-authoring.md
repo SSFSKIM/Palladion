@@ -75,6 +75,18 @@ A form is in the coordinates of what `set_light` was called on. Typed places sta
 
 A lamp that a hand holds is let by the hand and by what else it touches; the engine does that.
 
+## How much of the light reaches a part
+
+`mouth.set_light(share=.4)`: the inside of a mouth, a cave, a room behind a window, what is under a cloak. A form says how a place is turned to the lamp and `casts=` what stands before it; neither says that a part lies in a hollow, into which little light finds its way from any side. In the flat drawing that is a dark colour, and light undid it: an open mouth was as bright as the cheeks.
+
+- It is said of the part, not of the light: with no lamp named, before or after the figure is lit, and kept when it is lit anew. `Face` says it of its own mouth, .4 inside, .5 for the tongue and .7 for the teeth (tried at .35, .6 and 1 on the boy's face with a lamp passing).
+- What is said of one shape and what is said of a figure or a group are two numbers, and count one times the other: a face under a hood keeps the dark of its mouth.
+- It is a factor on the gain of every lamp, as if each were weaker there: hot light goes first, then the light, the seam last. A factor on how much each covers would only have made all three thinner.
+- The shade is darker too, down to `HOLLOW` = .4 of itself where none of the lamps' light comes: what lights a shade comes from all round, and a hollow sees little of that. Without it a mouth on the dark side was as light as the cheek.
+- Above 1 it takes more light than the rest, and the shade stays.
+
+A later form could work the share out: a hollow of a depth that the author says, whose own rim takes the lamp from the near side and leaves the far wall lit, moving as the lamp moves. It needs one more reading of the shape's own picture of heights where the way to the lamp leaves the hollow, in the engine. For eyes' sockets, arches, windows and caves that is worth having; for a mouth the number does.
+
 ## Not yet
 
 Refused by name, or left flat with a warning in a lit group:

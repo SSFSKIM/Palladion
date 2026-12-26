@@ -179,7 +179,7 @@ class NetStore {
  public:
   explicit NetStore(size_t bytes = size_t(64) << 20);
   // As place_net gives it.
-  std::optional<PlacedNet> get(const scene::Rest& rest, const scene::Affine2d& px, int width, int height);
+  std::optional<PlacedNet> get(const scene::Rest& rest, const scene::Affine2d& px, int width, int height, bool smooth);
   uint64_t made() const;
 
  private:
@@ -187,16 +187,17 @@ class NetStore {
   std::shared_ptr<Impl> impl_;
 };
 // `px` takes the draw's geometry to pixels. Nullopt: no triangle of it has an area, and it paints nothing.
-std::optional<PlacedNet> place_net(const scene::Rest& rest, const scene::Affine2d& px, int width, int height);
+// `smooth`: how places at rest go by a pixel changes from corner to corner (NET_SMOOTH), as a form under light needs it.
+std::optional<PlacedNet> place_net(const scene::Rest& rest, const scene::Affine2d& px, int width, int height, bool smooth);
 // A step's nets. One that several draws name in one place is there once.
 class Nets {
  public:
-  // 1 + its place in `placed`; 0: it paints nothing. `kept`: where it is looked for before it is made.
-  uint32_t add(const scene::Rest& rest, const scene::Affine2d& px, int width, int height, NetStore* kept = nullptr);
+  // 1 + its place in `placed`; 0: it paints nothing. `smooth`: as place_net's. `kept`: where it is looked for before it is made.
+  uint32_t add(const scene::Rest& rest, const scene::Affine2d& px, int width, int height, bool smooth = false, NetStore* kept = nullptr);
   std::vector<PlacedNet> placed;
 
  private:
-  std::vector<std::tuple<ir::Hash, scene::Affine2d, uint32_t>> known_;
+  std::vector<std::tuple<ir::Hash, scene::Affine2d, bool, uint32_t>> known_;
 };
 
 struct Placed;

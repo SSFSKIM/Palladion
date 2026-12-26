@@ -813,16 +813,22 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
   // A SoftPicture's source: what its place holds, drawn in its own space (package.fbs SoftPicture): it and its subtree,
   // but for what may stand elsewhere, and whatever may stand beside a node in there. A clip or a mask counts here, and a
   // Source below it does not: it is painted there no more than anywhere.
+  // `at`: whose Content step follows it, the source's own, or where it shades a form its SoftPicture's: there the forms in it are
+  // what they cover alone (package.fbs FormCaster), and wait for nothing that lights or shades them, which may be made of it.
   std::vector<char> pictured(count, 0);
   const auto up = [&](std::uint32_t m) { return comp->nodes()->Get(m)->parent(); };
-  const auto picture = [&](std::uint32_t source) {
-    if (pictured[source]) return;
-    pictured[source] = 1;
+  std::function<void(std::size_t, std::uint32_t, bool)> takes_paints;
+  const auto is_lit = [&](std::uint32_t m) {
+    return std::ranges::any_of(paint_uses(*comp->nodes()->Get(m)), [&](const S::PaintUse* use) { return use->node() < count && comp->nodes()->Get(use->node())->kind_as_FormPaint(); });
+  };
+  const auto picture = [&](std::uint32_t source, std::uint32_t at) {
+    if (pictured[at]) return;
+    pictured[at] = 1;
     constexpr S::PropertyId drawn[] = {S::PropertyId::StrokeScale,  S::PropertyId::FillColor,     S::PropertyId::FillOpacity,
                                        S::PropertyId::StrokeColor, S::PropertyId::StrokeOpacity, S::PropertyId::StrokeWidth};
     constexpr S::PropertyId below[] = {S::PropertyId::Opacity, S::PropertyId::Visible, S::PropertyId::LayerOpacity,
                                        S::PropertyId::ZIndex, S::PropertyId::PaintRank, S::PropertyId::Brightness};
-    const std::size_t s = shown(source);
+    const std::size_t s = shown(at);
     std::set<std::uint32_t> above;  // the nodes above some of them that are none of them: a place that goes through them
     std::set<std::uint32_t> held;
     const std::vector<std::uint32_t> inside = may_hold(source, painted_children, ordered);
@@ -830,7 +836,8 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     for (const std::uint32_t m : inside) {
       wait(s, m, drawn);
       waits_for(s, geometry(m));
-      if (uses_paint(*comp->nodes()->Get(m))) waits_for(s, gradient(m));
+      if (at != source && is_lit(m)) takes_paints(s, m, true);
+      else if (uses_paint(*comp->nodes()->Get(m))) waits_for(s, gradient(m));
       if (m != source) wait(s, m, below), wait_place(s, m);
       if (ordered.empty()) continue;
       const std::int32_t common = common_above(m, source, up);  // -1, or a node that holds both
@@ -896,8 +903,109 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
       if (const std::int32_t l = apart ? layer_holding(*comp, from) : -1; l >= 0) wait(s, std::uint32_t(l), kStandProps);
     }
   };
+  // What step `s` waits for of the paints of `i`: its own Gradient step for all they are, and one for a picture that shades a
+  // form for what they cover (`covers`).
+  takes_paints = [&](std::size_t s, std::uint32_t i, bool covers) {
+    waits_for(s, geometry(i));
+    if (const std::uint32_t shader = material_of(*comp->nodes()->Get(i)); shader < count && comp->nodes()->Get(shader)->kind_as_Shader()) {
+      for (const std::uint32_t one : shaders_of(*comp, shader))
+        for (const std::uint32_t c : children[one])
+          if (comp->nodes()->Get(c)->kind_as_ShaderValue()) waits_for(s, prop(c, S::PropertyId::ShaderElement));
+      for (const std::uint32_t f : fields_of(*comp, shader)) waits_for(s, prop(f, S::PropertyId::SampleTime));
+    }
+    auto uses = paint_uses(*comp->nodes()->Get(i));
+    for (std::size_t k = 0, own = uses.size(); k < own; ++k)  // and what lies under a form's lights
+      if (const S::FormPaint* lit = uses[k]->node() < count ? comp->nodes()->Get(uses[k]->node())->kind_as_FormPaint() : nullptr; lit && lit->base()) uses.push_back(lit->base());
+    // The picture of a node, as `i` paints with it or is shaded by it (`shades`).
+    const auto shows = [&](std::uint32_t at, const S::SoftPicture& soft, bool shades) {
+      const std::uint32_t source = soft.source();
+      for (S::PropertyId p : kImageProps) waits_for(s, prop(at, p));
+      waits_for(s, prop(at, S::PropertyId::BlurSigma));
+      waits_for(s, shown(shades ? at : source));
+      picture(source, shades ? at : source);
+      const std::int32_t common = common_above(i, source, up);
+      for (std::int32_t m = std::int32_t(i); m != common; m = up(std::uint32_t(m))) wait_place(s, std::uint32_t(m));
+      constexpr S::PropertyId fades[] = {S::PropertyId::Opacity, S::PropertyId::Visible, S::PropertyId::LayerOpacity,
+                                         S::PropertyId::Brightness};
+      for (std::int32_t m = std::int32_t(source); m != common; m = up(std::uint32_t(m)))
+        wait_place(s, std::uint32_t(m)), wait(s, std::uint32_t(m), fades);
+      layers(s, i, source);
+    };
+    for (const S::PaintUse* use : uses) {
+      if (use->node() >= count) continue;  // validation refuses it
+      if (const S::SoftPicture* soft = comp->nodes()->Get(use->node())->kind_as_SoftPicture()) {
+        if (soft->source() < count) shows(use->node(), *soft, false);
+      } else if (comp->nodes()->Get(use->node())->kind_as_ImagePaint())
+        for (S::PropertyId p : kImageProps) waits_for(s, prop(use->node(), p));
+      else
+        for (S::PropertyId p : kGradientProps) waits_for(s, prop(use->node(), p));
+      if (const S::ImagePaint* image = comp->nodes()->Get(use->node())->kind_as_ImagePaint(); image && image->footage() < count)
+        waits_for(s, prop(image->footage(), S::PropertyId::SampleTime));
+      if (comp->nodes()->Get(use->node())->kind_type() == S::NodeKind::FieldPaint) {
+        for (S::PropertyId p : kFieldProps) waits_for(s, prop(use->node(), p));
+        for (std::uint32_t c : children[use->node()])
+          for (S::PropertyId p : kSetProps) waits_for(s, prop(c, p));
+      }
+      if (const S::FormPaint* lit = comp->nodes()->Get(use->node())->kind_as_FormPaint()) {
+        waits_for(s, prop(use->node(), S::PropertyId::Opacity));
+        if (covers) continue;  // its base is a use of its own above
+        wait(s, use->node(), kFormPaintProps);
+        if (lit->form() < count) wait(s, lit->form(), kFormProps), waits_for(s, geometry(lit->form()));
+        for (std::uint32_t c : children[use->node()]) {
+          const S::FormLight* light = comp->nodes()->Get(c)->kind_as_FormLight();
+          if (!light) continue;
+          wait(s, c, kLightProps);
+          if (light->stops() < count)
+            for (std::uint32_t stop : children[light->stops()]) wait(s, stop, kStopProps);
+          const std::uint32_t lamp = light->lamp();
+          if (lamp >= count) continue;
+          wait(s, lamp, kLampProps);
+          lies(s, lamp, i, lit_above(i, lamp, up));
+        }
+        for (std::uint32_t k = 0; lit->casters() && k < lit->casters()->size(); ++k) {
+          const S::FormCaster& c = *lit->casters()->Get(k);
+          if (c.node() >= count || (c.node() == i && c.picture() >= count)) continue;
+          const std::int32_t common = common_above(i, c.node(), up);
+          lies(s, c.node(), i, common);
+          if (common == std::int32_t(c.node())) wait_place(s, c.node());  // its own size (scene_impl.h CasterIn::unit)
+          if (const std::uint32_t ground = lit->ground(); c.lies() && ground < count) waits_for(s, geometry(ground));
+          constexpr S::PropertyId fades[] = {S::PropertyId::Opacity, S::PropertyId::Visible, S::PropertyId::LayerOpacity};
+          for (std::int32_t m = std::int32_t(c.node()); m != common; m = up(std::uint32_t(m))) wait(s, std::uint32_t(m), fades);
+          layers(s, i, c.node());
+          if (c.filled()) waits_for(s, prop(c.node(), S::PropertyId::FillOpacity));
+          const S::Node& caster = *comp->nodes()->Get(c.node());
+          if (is_slot(caster)) waits_for(s, prop(c.node(), S::PropertyId::Choice));
+          if (c.picture() < count) {
+            if (const S::SoftPicture* soft = comp->nodes()->Get(c.picture())->kind_as_SoftPicture(); soft && soft->source() < count) shows(c.picture(), *soft, true);
+            continue;
+          }
+          if (c.form() < count) {
+            waits_for(s, geometry(c.form()));
+            continue;
+          }
+          for (const S::PaintUse* of : fill_forms(*comp, caster))
+            if (const std::uint32_t form = comp->nodes()->Get(of->node())->kind_as_FormPaint()->form(); form < count) waits_for(s, geometry(form));
+        }
+      }
+      const std::uint32_t list = stops_of(*comp->nodes()->Get(use->node()));
+      if (list >= count) continue;
+      for (std::uint32_t c : children[list])
+        for (S::PropertyId p : kStopProps) waits_for(s, prop(c, p));
+    }
+    if (const std::uint32_t e = edge_of(*comp->nodes()->Get(i)); e < count) {
+      wait(s, e, kEdgeProps);
+      for (std::uint32_t c : children[e])
+        if (comp->nodes()->Get(c)->kind_type() == S::NodeKind::EdgePlace) wait(s, c, kEdgePlaceProps);
+      if (const std::uint32_t list = stops_of(*comp->nodes()->Get(e)); list < count)
+        for (std::uint32_t c : children[list]) wait(s, c, kStopProps);
+    }
+    if (const S::Path2D* path = comp->nodes()->Get(i)->kind_as_Path2D())
+      each_drawing(*path, [&](const auto& drawing) {
+        if (drawing.rest() < count) waits_for(s, geometry(drawing.rest()));
+      });
+  };
   for (std::uint32_t i = 0; stands && i < count; ++i)
-    if (has_layers(*comp->nodes()->Get(i))) picture(i);
+    if (has_layers(*comp->nodes()->Get(i))) picture(i, i);
   std::vector<std::vector<std::size_t>> read_deps(read_count);
   // The nodes under a box read in a frame whose geometry steps need not wait for their
   // transforms: their points do not follow their current placement (not a curve; a
@@ -930,97 +1038,7 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     // So is a redraw slot's: its Choice selects the alternate drawn.
     if (is_glyph(*comp->nodes()->Get(i)) || is_slot(*comp->nodes()->Get(i)))
       waits_for(geometry(i), prop(i, S::PropertyId::Choice));
-    if (uses_paint(*comp->nodes()->Get(i))) {
-      waits_for(gradient(i), geometry(i));
-      if (const std::uint32_t shader = material_of(*comp->nodes()->Get(i)); shader < count && comp->nodes()->Get(shader)->kind_as_Shader()) {
-        for (const std::uint32_t s : shaders_of(*comp, shader))
-          for (const std::uint32_t c : children[s])
-            if (comp->nodes()->Get(c)->kind_as_ShaderValue()) waits_for(gradient(i), prop(c, S::PropertyId::ShaderElement));
-        for (const std::uint32_t f : fields_of(*comp, shader)) waits_for(gradient(i), prop(f, S::PropertyId::SampleTime));
-      }
-      auto uses = paint_uses(*comp->nodes()->Get(i));
-      for (std::size_t k = 0, own = uses.size(); k < own; ++k)  // and what lies under a form's lights
-        if (const S::FormPaint* lit = uses[k]->node() < count ? comp->nodes()->Get(uses[k]->node())->kind_as_FormPaint() : nullptr; lit && lit->base()) uses.push_back(lit->base());
-      for (const S::PaintUse* use : uses) {
-        if (use->node() >= count) continue;  // validation refuses it
-        if (comp->nodes()->Get(use->node())->kind_as_ImagePaint() || comp->nodes()->Get(use->node())->kind_as_SoftPicture())
-          for (S::PropertyId p : kImageProps) waits_for(gradient(i), prop(use->node(), p));
-        else
-          for (S::PropertyId p : kGradientProps) waits_for(gradient(i), prop(use->node(), p));
-        if (const S::ImagePaint* image = comp->nodes()->Get(use->node())->kind_as_ImagePaint(); image && image->footage() < count)
-          waits_for(gradient(i), prop(image->footage(), S::PropertyId::SampleTime));
-        if (const S::SoftPicture* soft = comp->nodes()->Get(use->node())->kind_as_SoftPicture(); soft && soft->source() < count) {
-          const std::size_t s = gradient(i);
-          const std::uint32_t source = soft->source();
-          waits_for(s, prop(use->node(), S::PropertyId::BlurSigma));
-          waits_for(s, shown(source));
-          picture(source);
-          const std::int32_t common = common_above(i, source, up);
-          for (std::int32_t m = std::int32_t(i); m != common; m = up(std::uint32_t(m))) wait_place(s, std::uint32_t(m));
-          constexpr S::PropertyId fades[] = {S::PropertyId::Opacity, S::PropertyId::Visible, S::PropertyId::LayerOpacity,
-                                             S::PropertyId::Brightness};
-          for (std::int32_t m = std::int32_t(source); m != common; m = up(std::uint32_t(m)))
-            wait_place(s, std::uint32_t(m)), wait(s, std::uint32_t(m), fades);
-          layers(s, i, source);
-        }
-        if (comp->nodes()->Get(use->node())->kind_type() == S::NodeKind::FieldPaint) {
-          for (S::PropertyId p : kFieldProps) waits_for(gradient(i), prop(use->node(), p));
-          for (std::uint32_t c : children[use->node()])
-            for (S::PropertyId p : kSetProps) waits_for(gradient(i), prop(c, p));
-        }
-        if (const S::FormPaint* lit = comp->nodes()->Get(use->node())->kind_as_FormPaint()) {
-          const std::size_t s = gradient(i);
-          wait(s, use->node(), kFormPaintProps);
-          if (lit->form() < count) wait(s, lit->form(), kFormProps), waits_for(s, geometry(lit->form()));
-          const auto up = [&](std::uint32_t m) { return comp->nodes()->Get(m)->parent(); };
-          for (std::uint32_t c : children[use->node()]) {
-            const S::FormLight* light = comp->nodes()->Get(c)->kind_as_FormLight();
-            if (!light) continue;
-            wait(s, c, kLightProps);
-            if (light->stops() < count)
-              for (std::uint32_t stop : children[light->stops()]) wait(s, stop, kStopProps);
-            const std::uint32_t lamp = light->lamp();
-            if (lamp >= count) continue;
-            wait(s, lamp, kLampProps);
-            lies(s, lamp, i, lit_above(i, lamp, up));
-          }
-          for (std::uint32_t k = 0; lit->casters() && k < lit->casters()->size(); ++k) {
-            const S::FormCaster& c = *lit->casters()->Get(k);
-            if (c.node() >= count || c.node() == i) continue;
-            const std::int32_t common = common_above(i, c.node(), up);
-            lies(s, c.node(), i, common);
-            if (const std::uint32_t ground = lit->ground(); c.lies() && ground < count) waits_for(s, geometry(ground));
-            constexpr S::PropertyId fades[] = {S::PropertyId::Opacity, S::PropertyId::Visible, S::PropertyId::LayerOpacity};
-            for (std::int32_t m = std::int32_t(c.node()); m != common; m = up(std::uint32_t(m))) wait(s, std::uint32_t(m), fades);
-            layers(s, i, c.node());
-            if (c.filled()) waits_for(s, prop(c.node(), S::PropertyId::FillOpacity));
-            const S::Node& caster = *comp->nodes()->Get(c.node());
-            if (is_slot(caster)) waits_for(s, prop(c.node(), S::PropertyId::Choice));
-            if (c.form() < count) {
-              waits_for(s, geometry(c.form()));
-              continue;
-            }
-            for (const S::PaintUse* of : fill_forms(*comp, caster))
-              if (const std::uint32_t form = comp->nodes()->Get(of->node())->kind_as_FormPaint()->form(); form < count) waits_for(s, geometry(form));
-          }
-        }
-        const std::uint32_t list = stops_of(*comp->nodes()->Get(use->node()));
-        if (list >= count) continue;
-        for (std::uint32_t c : children[list])
-          for (S::PropertyId p : kStopProps) waits_for(gradient(i), prop(c, p));
-      }
-      if (const std::uint32_t e = edge_of(*comp->nodes()->Get(i)); e < count) {
-        wait(gradient(i), e, kEdgeProps);
-        for (std::uint32_t c : children[e])
-          if (comp->nodes()->Get(c)->kind_type() == S::NodeKind::EdgePlace) wait(gradient(i), c, kEdgePlaceProps);
-        if (const std::uint32_t list = stops_of(*comp->nodes()->Get(e)); list < count)
-          for (std::uint32_t c : children[list]) wait(gradient(i), c, kStopProps);
-      }
-      if (const S::Path2D* path = comp->nodes()->Get(i)->kind_as_Path2D())
-        each_drawing(*path, [&](const auto& drawing) {
-          if (drawing.rest() < count) waits_for(gradient(i), geometry(drawing.rest()));
-        });
-    }
+    if (uses_paint(*comp->nodes()->Get(i))) takes_paints(gradient(i), i, false);
     if (is_morph(*comp->nodes()->Get(i)))
       for (S::PropertyId p : kMorphStyleProps)
         waits_for(prop(i, p), prop(i, S::PropertyId::MorphProgress));

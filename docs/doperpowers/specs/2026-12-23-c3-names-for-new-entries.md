@@ -207,6 +207,8 @@ hair  = P.Strands(points, thickness=.0002, color="#2a1a12", specular=0)   # take
 - `specular` and `diffuse` are shares, 1 as it comes, and a lamp's own numbers (rule 4). They are the words that Blender, USD and glTF have, so no `gloss` beside them. On a surface `specular=` scales what `roughness` spreads; a matt thing is `specular=0`, and never a guess at `metalness`.
 - A lamp that shines all round is `P.Lamp(candle, radius=.03)`, above.
 
+**How much of the light reaches a part of a drawing** (2026-12-26, C2, for the 53rd). `mouth.set_light(share=.4)`, with no lamp named, is said of a part that lies in a hollow, before or after its figure is lit: it takes from the shade as from the lamps' light. `share=door.value` follows a value. A depth that shades by itself will be said by the part's form, as `P.Dent` is, and `share` then overrules it.
+
 A thing that shines lights what is about it, without a word, from the 52nd; `lights_others=False` leaves it seen to shine only, as `casts_shadows=False` leaves it seen and without a shadow (3d-light).
 
 **A turn in space** (2026-12-25; C4 builds it for the 52nd). `P.turn(angle, axis)`, `P.turn(x=tangent, z=normal)`: where the thing's own axes point, the first exactly, the second as nearly as it can, one alone by the shortest way; of arrays, a row each. It takes the place of `P.quaternion`, and wherever a turn is taken a 3 × 3 rotation matrix is too, its columns the thing's own axes in the world. For a camera there is `up=` beside `look_at`, in place of `roll`: `scene.camera.set(at=p, look_at=p + forward, up=up)`, also from arrays. `thing.turn_to(turn)` turns a thing to it from how it was made, at a line, in `.animate` and in `.always` (C3, after the change of shape).

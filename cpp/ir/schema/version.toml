@@ -66,5 +66,6 @@
 #     shadow_spread and ground, FormCaster.lies; LightShadowed. FormPaint.torn: borders of light that run along strokes.
 # 69: the W3C document's other blend modes: BlendMode.ColorDodge, ColorBurn, HardLight, Difference, Exclusion, Hue, Saturation,
 #     Color, Luminosity and PlusLighter.
-version = 69
-fingerprint = "cb7c4a457b479860e79155cc69784a9e9887a39625654f10bd8e79cf39e08f87"
+# 70: what is flat shades a form by its picture: FormCaster.picture and height.
+version = 70
+fingerprint = "ad839f6ec8c38ed92b8dd7a197a51f3b0506bee315ccafc157879915e45c0b55"

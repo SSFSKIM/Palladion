@@ -269,6 +269,20 @@ class Posed(Posable, Layer):
         """Whether a path of it throws a shadow, in light. What throws none is a body by itself."""
         return True
 
+    def _layer(self, path) -> tuple | None:
+        """Of what is laid on one another on it and throws shadows there, in light: what names the layer that a path is of, and how high over the lowest
+        that lies. None for what takes none and throws none."""
+        return None
+
+    def _overhang(self) -> float:
+        """How high these layers lie over what they stand before, a head's chin over its neck, where they throw their outline."""
+        return 0.0
+
+    def _ridges(self, holds: Callable) -> list:
+        """What stands out of the lowest of these layers by itself and shades the rest of it, in light: each by places along it in the drawing, (x, y), how
+        thick it is there, and how much higher than what the light has there. `holds`: whether that layer covers a place."""
+        return []
+
     def _stuff(self, path) -> str | None:
         """What a path of it is, for light on it that isn't told: one of `light.STUFFS`."""
         return None
@@ -281,10 +295,10 @@ class Posed(Posable, Layer):
     def _sheet(self, name) -> Sheet:
         raise NotImplementedError
 
-    @property
-    def bends_by_sheet(self) -> bool:
-        """Whether its outlines go as its sheets do to the last bit, and not about so."""
-        return True
+    def _by_itself(self, how) -> Sequence | None:
+        """None where what is bent by `how` goes as its sheet does to the last bit. What goes about so, or moves on what does, has here where it
+        comes to in all that it does: a ring of places round it, as it lies on the sheet, for each of some poses of that. Empty: nobody knows."""
+        return None
 
     def _bind(self) -> None:
         for j in self._places.values():

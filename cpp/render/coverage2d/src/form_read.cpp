@@ -84,12 +84,24 @@ struct Reader {
     return {base + by * h, by * (u * ux + v * vx), by * (u * uy + v * vy), by * (ax * ux + bx * vx), by * (ay * ux + by_ * vx), by * (ay * uy + by_ * vy)};
   }
 
-  // How much of a light from (lx, ly, lz), or along that where it is `far`, what stands before the place takes (package.fbs
-  // FormPaint). `there`: how much of that is there.
-  float shadow(const uint32_t* cell, float x, float y, float z, float lx, float ly, float lz, bool far, float& there) const {
+  // How much of a light what stands before a place takes, and how much of that is there.
+  struct Shade {
+    float taken = 0, there = 1;
+  };
+  struct Behind {  // one thing after another
+    float left = 1, all = 0, whole = 0;
+    void take(float takes, float alpha) { left = left * (1.f - takes), all = all + takes, whole = whole + takes * alpha; }
+    Shade shade() const {
+      const float taken = 1.f - left;
+      return {taken, std::max(all > 0.f ? whole * inverse(all) : 1.f, taken)};
+    }
+  };
+  // Of the one from (lx, ly, lz), or along that where it is `far`: by what takes every lamp, and by the `own_count` flat things from
+  // `own` on that take this one alone (package.fbs FormPaint, FormCaster).
+  std::array<Shade, 2> shadow(const uint32_t* cell, float x, float y, float z, float lx, float ly, float lz, bool far, uint32_t own, uint32_t own_count) const {
     const float per = real(FORM_CAST), left = real(FORM_CAST + 1), less = real(FORM_CAST + 2), end = far ? 1.0e30f : 1.f;
     const float vx = far ? lx : lx - x, vy = far ? ly : ly - y, vz = far ? lz : lz - z, across = length(vx, vy);
-    float left_of = 1, all = 0, whole = 0;
+    std::array<Behind, 2> behind;
     for (uint32_t k = 0; k < cell[1]; ++k) {
       const uint32_t* c = w + w[FORM_CASTERS] + size_t(CAST_WORDS) * w[w[FORM_CAST_LIST] + cell[0] + k];
       const auto v = [&](size_t at) { return std::bit_cast<float>(c[at]); };
@@ -115,12 +127,27 @@ struct Reader {
         const float s = std::clamp(((with * along - ((ox * bx + oy * by) + oz * bz) * per_axis) * per_axis) * inverse(level), 0.f, 1.f);
         much = std::max(std::max(much, ball(1.f)), ball(s));
       }
-      const float takes = v(CAST_ALPHA) * much;
-      left_of = left_of * (1.f - takes), all = all + takes, whole = whole + takes * v(CAST_ALPHA);
+      behind[0].take(v(CAST_ALPHA) * much, v(CAST_ALPHA));
     }
-    const float taken = 1.f - left_of;
-    there = std::max(all > 0.f ? whole * inverse(all) : 1.f, taken);
-    return taken;
+    // `whole`: 1 where neither the reach nor how near it is makes it less.
+    const auto flat = [&](uint32_t k, float whole, Behind& to) {
+      const uint32_t* c = w + w[FORM_FLATS] + size_t(FLAT_WORDS) * k;
+      const auto v = [&](size_t at) { return std::bit_cast<float>(c[at]); };
+      const float high = v(FLAT_HIGH) - v(FLAT_STANDS) * z, back = v(FLAT_INVERSE);  // over the place
+      const bool through = vz > high * 0x1p-12f || v(FLAT_FAR) > 0.f;  // else the way there never comes to it
+      if (!(high > 0.f && (through || back > 0.f))) return;
+      const float up = std::max(vz, 0.f) * inverse(high), side = across * v(FLAT_FAR);
+      const float t = inverse_root((up * up + side * side) + 0x1p-60f), px = x + t * vx, py = y + t * vy;
+      const float free = far ? 1.f : std::clamp(2.f - 2.f * t, 0.f, 1.f);  // less where the lamp comes down to it
+      const float shows = coverage_at(pictures[c[FLAT_PICTURE] / (PICTURE_WORDS / 4)], (v(FLAT_TURN) * px + v(FLAT_TURN + 2) * py) + v(FLAT_FROM), (v(FLAT_TURN + 1) * px + v(FLAT_TURN + 3) * py) + v(FLAT_FROM + 1));
+      const float seen = back + (1.f - 2.f * back) * (through ? shows : 0.f);
+      const float over = std::max(std::min(high * per, 1.f), whole);  // from nothing where it touches the place
+      const float reaches = std::max(std::clamp(left - (t * across) * less, 0.f, 1.f), std::max(back, whole));
+      to.take(v(FLAT_ALPHA) * (((seen * free) * over) * reaches), v(FLAT_ALPHA));
+    };
+    for (uint32_t k = 0; k < w[FORM_FLAT_COUNT]; ++k) flat(k, 0, behind[0]);
+    for (uint32_t k = own; k < own + own_count; ++k) flat(k, 1, behind[1]);
+    return {behind[0].shade(), behind[1].shade()};
   }
 
   Bump at(uint32_t begin, uint32_t count, float x, float y, float fx, float fy) const {
@@ -236,8 +263,8 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
       for (size_t i = 0; i < 3; ++i) sum[i] = own_colour.times(real(FORM_SHADE + i), real(FORM_SHADE + 3), i) * own_colour.alpha;
     }
     const float turns = torn_per != 0.f ? 1.f : kept;  // what is torn has the form's own slope between its strokes
-    uint32_t cast = 0;  // the cells that `taken` is by
-    float taken = 0, there = 1;
+    uint32_t cast = 0;  // the cells that `shade` is by
+    std::array<Reader::Shade, 2> shade;
     for (uint32_t k = 0; k < w[FORM_COUNT]; ++k) {
       const uint32_t* l = w + w[FORM_LIGHTS] + size_t(LIGHT_WORDS) * k;
       const auto v = [&](size_t at) { return std::bit_cast<float>(l[at]); };
@@ -254,15 +281,16 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
       if ((l[LIGHT_WHAT] & LIGHT_SHADED) && share > 0.f) {
         if (l[LIGHT_CAST] != cast) {
           cast = l[LIGHT_CAST];
-          taken = reader.shadow(w + cast + (c - (w + FORM_HEADER)), sx_, sy_, sz + real(FORM_CAST + 3), v(LIGHT_LAMP), v(LIGHT_LAMP + 1), v(LIGHT_LAMP + 2), (l[LIGHT_WHAT] & LIGHT_FAR) != 0, there);
+          shade = reader.shadow(w + cast + (c - (w + FORM_HEADER)), sx_, sy_, sz + real(FORM_CAST + 3), v(LIGHT_LAMP), v(LIGHT_LAMP + 1), v(LIGHT_LAMP + 2), (l[LIGHT_WHAT] & LIGHT_FAR) != 0, l[LIGHT_OWN], l[LIGHT_OWN_COUNT]);
         }
-        float takes = taken;
-        if (torn_per != 0.f) {
-          const float t = std::min(taken * inverse(there), 1.f) - .5f, room = 1.f - (4.f * t) * t, rough = (torn * v(LIGHT_GRAIN)) * room;
+        const auto takes = [&](const Reader::Shade& of) {
+          if (torn_per == 0.f) return of.taken;
+          const float t = std::min(of.taken * inverse(of.there), 1.f) - .5f, room = 1.f - (4.f * t) * t, rough = (torn * v(LIGHT_GRAIN)) * room;
           const float per_wide = std::max(std::min(torn_per, inverse(length((real(FORM_CAST_PIXEL) * apart) * room, rough * mixed) + 0x1p-20f)), 1.f);
-          takes = there * std::clamp((t + rough * grain) * per_wide + .5f, 0.f, 1.f);
-        }
-        share = share * (1.f - v(LIGHT_SHADOWED) * takes);
+          return of.there * std::clamp((t + rough * grain) * per_wide + .5f, 0.f, 1.f);
+        };
+        share = share * (1.f - v(LIGHT_SHADOWED) * takes(shade[0]));
+        if (l[LIGHT_OWN_COUNT]) share = share * (1.f - takes(shade[1]));
       }
       if (!(share > 0.f)) continue;
       const float q = (nx * lx + ny * ly) + nz * lz, q0 = (-(own.x * per) * lx + -(own.y * per) * ly) + per * lz;
