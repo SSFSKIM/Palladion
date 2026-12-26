@@ -426,6 +426,7 @@ void register_lit_kind(Registry& r) {
   looks = entries, looks.name = "looks";
   require(r.add_form({.id = kThroughForm, .components = {heads, entries, looks}, .rounding = "", .lies_as_inputs = true}, &error));
   others.record_bytes = kMirrorBytes;
+  first.defined_by = "", a.defined_by = others.defined_by = "light";
   a.name = "near", a.format = gpu::Format::R16Float;
   require(r.add_form({.id = kMirrorForm, .components = {first, others, a}, .rounding = "", .lies_as_inputs = true}, &error));
   NodeKind k;

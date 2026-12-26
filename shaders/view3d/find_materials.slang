@@ -63,8 +63,8 @@ MaterialPoint pointOf(Surface s, int2 p, uint reads, uint look) {
     const Chunk chunk = chunkOf(SHADED, s.triangle);
     const Placed place = placeOf(chunk);
     const Corners t = cornersOf(s.triangle, chunk, place);
-    float3 wx, wy, w = max(sharesAt(t, float2(p) + s.place, pictureSize(), wx, wy), 0.0);  // the surface's point may lie past its edge
-    w /= max(w.x + w.y + w.z, 1e-30);
+    float3 wx, wy, w = sharesAt(t, float2(p) + s.place, pictureSize(), wx, wy);
+    w = nearestIn(w, wx, wy);  // the surface's point may lie past its edge
     MaterialPoint at = {};
     at.position = surfacePoint(g.camera, p, s);
     at.own = t.point(w);
