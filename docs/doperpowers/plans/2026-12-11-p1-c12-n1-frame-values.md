@@ -38,6 +38,7 @@ C++ code holding a built package opens it once and asks any worker thread for an
 - [x] (2026-12-24) What a card shows is one object while it stands (`D24`), and the first frames of a video outline each stroke once between them: for the fiftieth.
 - [x] (2026-12-25) A curve that moves is cut once for eight frames (`D25`): for the fifty-first.
 - [ ] Curves of one formula evaluated and outlined by a kernel ("Next: moving curves by a kernel", below). First its arithmetic, by itself.
+  - [ ] Strokes' smooth sides cut by the front passes (`D27`): #1104, for the fifty-third.
 
 ## Decisions
 
@@ -340,6 +341,28 @@ At 256 the processors hold the rate, sharp and blurred. The video lies above the
 
 A curve at rest costs about 0.1 µs a frame more, to learn that it rests: some 3% of describing `orbits`, whose 240 curves are played from tables.
 
+### D27: the smooth sides of a stroke are cut by the front passes
+
+(`D26`, the arithmetic, is in #1070.) Outlining was 8.3 of the 10.3 ms that laying out 256 moving curves cost a thread. An outline now says of each smooth side which cubic it lies beside, half the width and in how many equal steps to cut it (`curve::Stroker::sides`); the kernels make the chords, and the CPU executor makes the same ones from the same text (`coverage2d/stroke_sides.h`). The rule itself is in the 2D function's spec, *Strokes*.
+
+- **No pass of its own and no outline in GPU memory.** The front passes cut curves into chords already, so a side is one more kind of verb there. A formula's kernel then has cubics to write, and nothing of strokes.
+- **The inner ends are made after the draw's last map.** Made before it, they are rounded where the zoom magnifies them: an edge is off by 0.06 px at a zoom of 300 and 0.2 px at 1,000, for a tolerance of 0.025. Made after it, they are off by less than 0.0002 px at 2,000.
+- **The number of steps is found on the host,** in the outline's own space, and holds at any map the outline is kept for. So the kernels take no root for it, and the bounds know it exactly.
+- **What has no smooth side stays with the stroker:** joins, caps, cusps, bends about as tight as half the width, and strokes whose width varies.
+- **The oracle has its own copy of the formula** (`tests/stroke_lists.h`), so that one mistake in the shared text shows.
+- **The new kernel text has not run on Metal,** where the node draws by the CPU executor. The branch that brings the front passes there has to compare it.
+
+One thread of a Linux build host, 1080p, ms a frame:
+
+| | laying out, before | now | the CPU executor's whole frame, before | now |
+|---|---:|---:|---:|---:|
+| 16 moving curves | 1.05 | 0.28 | 17.7 | 13.0 |
+| 256 moving curves | 11.5 | 2.4 | 153 | 106 |
+| `fourier` | 0.19 | 0.15 | 1.6 | 1.3 |
+| `illustration` | 0.69 | 0.70 | 32.3 | 32.2 |
+
+Where the walk leaves out what is hidden (`seen.h`), it makes the chords too, so it gains less: 26.1 to 17.7 ms at 256 curves, and `illustration` went from 4.1 to 4.5.
+
 ## Contracts (`NX1`, `NX2`, `NX9`)
 
 Read by `N3`, `N4`, `N5`, `C2`, `C4` and `C5`. A change to one is an epoch change and goes through the composite's writer.
@@ -504,7 +527,7 @@ A hundred to three hundred curves of one formula is an ordinary picture: a flow,
 - **The plan of a curve stands for a run of 8 frames (`D25`):** the parameters of its pieces, where runs start, how each piece is reached, and for each eight pieces their box, the bound on the second difference with its sum, most and sum of roots, and the largest and least control difference along each axis, as `PathWords::Groups` has them. All come from the intervals that make the cuts. A frame brings the formula's inputs, the map and the paint.
 - **A pass before the 2D passes writes the paths** into a slot of their own, in the words that those passes read; a bit in `Draw::path` says which slot. Strokes, morphs and text along a curve can share this way in. Numbers of verbs and points are known before any dispatch, so there is no counting on the GPU.
 - **The bounds are promises,** and one found above its promise is a defect: they must hold for the kernel's rounded numbers. The curve's whole box costs the most when it is loose, since every tile in it takes 24 bytes and an entry whether or not the curve touches it. A tile takes 512 entries before the step is refused, so 300 curves over one plot fit and 600 do not, whoever makes them.
-- **A stroke is written as contours of lines** by the rules of `curve/stroke.h`: a point and a slope at each chord's own parameter, half the width to either side. A corner needs a join, and where the radius falls below half the width a plain outline can leave a hole: those curves stay with the processor at first.
+- **A stroke is written as its cubics,** which the front passes cut on both sides (`D27`). A corner needs a join, and a bend about as tight as half the width needs the stroker: those curves stay with the processor at first.
 - **A path made so is named by its key,** the plan's hash and its inputs' bits, with its number of points beside it, as a kind of its own in `GeometryRef`. A curve at rest keeps its key across runs (`D25` has that).
 
 `D25` keeps this possible: the cuts are flat arrays that no instant changes, points and slopes are asked at each parameter apart from the others, and everything the intervals say is said when the cuts are made. The arrays are private to `cpp/eval/`, so the groups' bounds are added when the kernel needs them.
