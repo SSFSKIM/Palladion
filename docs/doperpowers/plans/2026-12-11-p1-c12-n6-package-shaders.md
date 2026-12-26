@@ -275,10 +275,10 @@ The number and the form are agreed with palladion-architecture-design, whose the
 
 | ms a frame, means of 208 to 288 frames, 1080p with blur, palladion-l4: before / after | down_landscape | container_port | after_rain | saddle |
 |---|---|---|---|---|
-| `find materials` | 1.34 / 0.23 | 1.10 / 0.20 | 1.23 / 0.20 | 0.81 / 0.18 |
-| `materials`, the authors' code | 1.03 / 0.52 | 1.01 / 0.62 | 0.96 / 0.60 | 1.86 / 1.76 |
-| `engine.materials` + `engine.surfaces`, all views | 4.61 / 3.01 | 3.02 / 1.75 | 3.71 / 2.28 | 3.60 / 2.94 |
-| the same, the first view alone | 3.80 / 2.27 | 2.41 / 1.28 | 2.93 / 1.57 | 3.12 / 2.44 |
+| `find materials` | 1.34 / 0.23 | 1.10 / 0.20 | 1.10 / 0.20 | 0.76 / 0.16 |
+| `materials`, the authors' code | 1.03 / 0.52 | 1.01 / 0.62 | 0.96 / 0.60 | 1.86 / 1.73 |
+| `engine.materials` + `engine.surfaces`, all views | 4.61 / 2.98 | 3.02 / 1.74 | 3.58 / 2.29 | 3.55 / 2.81 |
+| the same, the first view alone | 3.81 / 2.26 | 2.41 / 1.28 | 2.80 / 1.57 | 3.07 / 2.38 |
 
 What was weighed: 
 - *The surfaces' pass hands on the corners' weights* (a trial whose kernel got weights, their changes and the side for nothing, so a bound): 0.00 to 0.08 ms less in `materials`, before anything is paid for writing them. Not built.
