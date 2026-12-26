@@ -21,7 +21,7 @@ from .tape import np
 #: the thumb lies beside the first; open, they are a little apart and not quite straight.
 HANDS: dict[str, dict] = {
     **DRAWN,
-    "relaxed": dict(index=(.20, .30, .14), middle=(.27, .37, .18), ring=(.34, .44, .21), pinky=(.40, .48, .23), thumb=(.04, .34, .22), spread=.02),
+    "relaxed": dict(index=(.14, .23, .10), middle=(.19, .28, .12), ring=(.24, .33, .15), pinky=(.28, .38, .17), thumb=(.02, .40, .20), spread=.02),
     "open": dict(index=(.0, .10, .06), middle=(.05, .14, .08), ring=(.07, .16, .09), pinky=(.05, .17, .10), thumb=(-.12, -.04, .02), spread=.11),
 }
 #: And a loose one that goes up, its palm shown to somebody.
