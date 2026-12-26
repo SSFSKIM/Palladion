@@ -518,7 +518,7 @@ struct Exposure {
     // Of kPixel, how the light (its luminance) goes on from column to column and from row to row of the four texels about it. What changes
     // from one instant to the next and is the same over the shutter, as a pattern that goes by, needs no places.
     float across, down;
-    float way;    // how far what is seen goes while the shutter is open, px
+    float way;    // how far the fastest of what is seen goes over the whole shutter, px
     float bare;   // and for how much of the time nothing half transparent is before it
     bool missed;  // something went by between the instants
 };
@@ -533,18 +533,20 @@ Exposure unexposed() {
 //
 // The cover at which light was sent (place_picture.slang's C) is a place's, which a thing has or has not, and a read has only the texels' mean of
 // it: half, of a lamp half a pixel wide. So where that goes by, and the pixel's light is as much on every side, each place had all of
-// the lamp for a part of the time, and C is the light. Where the light ends in the pixel, a part of its places had none.
+// the lamp for a part of the time, and C is the light. Where the light ends in the pixel, or goes by no more than half of one, a part of its places
+// had none.
 float3 onePicture(Exposure e, float m, out bool near) {
-    const float half = 0.5 * (abs(e.across) + abs(e.down)), light = lightLuminance(e.all.s.xyz), even = saturate(1.0 - 3.0 * half / max(light, 1e-20));
+    const float half = 0.5 * (abs(e.across) + abs(e.down)), light = lightLuminance(e.all.s.xyz), even = saturate(1.0 - 3.0 * half / max(light, 1e-20)) * saturate(2.0 * e.way - 1.0);
     Parts all = e.all;
     all.s.w = lerp(all.s.w, max(all.s.w, light), even * saturate(e.bare / m));
     const float3 seen = placePicture(all, m);
-    near = !e.missed && apartOnScreen(max(light - half, 0.0), light + half, m / exposureOfLook(), seen) * saturate(1.0 - e.way / g.p->slow) <= g.p->apartOnScreen;
+    near = !e.missed && apartOnScreen(max(light - half, 0.0), light + half, m / exposureOfLook(), seen) * saturate(1.0 - e.way / max(g.p->slow, 1e-6)) <= g.p->apartOnScreen;
     return seen;
 }
 // One instant's part of the exposure, `share` of it. During it the cards in front of all that the views show let `through`
-// so much, `uneven` the variance of that within it, and what is seen goes `way` px on the screen.
-struct Moment { float share; float through; float uneven; float2 way; };
+// so much, `uneven` the variance of that within it, and what is seen goes `way` px on the screen; over all
+// of the shutter it would go `whole` of them.
+struct Moment { float share; float through; float uneven; float2 way; float whole; };
 // An instant's light in the picture's form. `parted`: c and d are O with W and S already.
 Parts placeFrom(float4 c, float3 d, float through, bool parted, float uneven = 0.0) {
     if (!parted) apart(c, d);
@@ -692,13 +694,13 @@ void expose<let layered : bool, let places : uint>(Source from, float2 at, Momen
         bool shows, bare;
         readAt<layered>(from, at, c, d, across, down, shows, bare);
         if (bare && moment.through == 1.0) sum.bare += moment.share;
-        sum.way += length(moment.way);
+        sum.way = max(sum.way, moment.whole);
         if (from.there(clamped(at))) {  // what has no samples left has no places of its own
             sum.across += moment.share * moment.through * across;
             sum.down += moment.share * moment.through * down;
             // What is display-referred is averaged alike either way. But where it goes farther than a read reaches, one read a moment
             // leaves a comb of whatever is thin.
-            sum.missed = sum.missed || (shows && dot(moment.way, moment.way) > kFarWay * kFarWay);
+            sum.missed = sum.missed || (shows && g.p->slow > 0.0 && dot(moment.way, moment.way) > kFarWay * kFarWay);
         }
         gather(sum.all, placeFrom(c, d, moment.through, layered, moment.uneven), moment.share);
     }
@@ -1203,7 +1205,7 @@ bool findAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, flo
 bool lightAt<let kind : uint, let again : bool, let places : uint>(uint k, uint tile, float2 at, float t, float lasts, float share, float2 through, inout Starts starts, inout bool moved, uint of, inout Exposure sum) {
     const ViewRef r = g.views[k];
     const float interval = lasts / (r.time.z - r.time.y);
-    Moment moment = {share, through.x, through.y, interval * starts.here};
+    Moment moment = {share, through.x, through.y, interval * starts.here, length(starts.here) / (r.time.z - r.time.y)};
     if (kind == PLAIN || kind == ALONG_GLASS || (g.kinds[tile] & kOne) != 0u) {
         moved = moved || any(abs(starts.here) > kStill);
         const float2 place = at - past(r, t) * starts.here;
@@ -1214,6 +1216,7 @@ bool lightAt<let kind : uint, let again : bool, let places : uint>(uint k, uint 
     Found found;
     if (!findAt<kind, again>(k, tile, at, t, starts, moved, found)) return false;
     moment.way = interval * found.motion;  // the views' intervals are as long as each other
+    moment.whole = length(found.motion) / (r.time.z - r.time.y);
     [loop] for (uint v = 0; v < (again ? 3u : 2u); ++v) {
         if (v != found.v) continue;
         expose<kind == GLASS, places>(sourceOf(g.views[v], found.at, found.over, found.layer, found.near, samplesThere<again>(v)), found.at, moment, of, sum);
