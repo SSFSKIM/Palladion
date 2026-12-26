@@ -579,6 +579,17 @@ class Features:
         w["shut"] = w["shut"] + blink
         return w
 
+    def comes_to(self, part: str, much: float) -> list[tuple[dict, np.ndarray]]:
+        """Where the outlines of a part come to on the form in each of its shapes, `much` of it: the pose, and the places in the head's own space. An
+        eye's with its lids up, down and shut as well; its iris is seen in it alone."""
+        ways, out = [p.draws for p in self.pieces if p.part == part and isinstance(p.draws, Alike)], []
+        for n in (None, *ways[0].names[1:]):
+            told = {k: much * (k == n) for k in ways[0].names[1:]}
+            each = [self._lids(dict(told), up, shut, np) for up, shut in ((0, 0), (1, 0), (-1, 0), (0, 1))] if part.endswith("eye") else [told]
+            out.append(({} if n is None else {(part, ("drawing", n)): much}, np.concatenate(
+                [d.columns[0] + sum(float(w[k]) * c for k, c in zip(d.names[1:], d.columns[1:]) if w[k]) for d in ways for w in each])))
+        return out
+
     def iris(self, part: str) -> Iris:
         return next(p.draws for p in self.pieces if p.part == part and isinstance(p.draws, Iris))
 
