@@ -64,7 +64,7 @@ def across(color, place, half, facing=(-.55, .1, -.83), strength=1.7):
 
 def light_on(middle, spread, peak):
     """The light on a surface, to lie over it: `middle` is the place nearest to the lamp, where it is `peak`; a `spread` further
-    a quarter of that is left. It is larger than any surface here: cut both by one clip, for two edges at one outline would leave a rim of paint without light."""
+    a quarter of that is left. It is larger than any surface here: one clip cuts both."""
     out = 9.0
     r = out * np.linspace(0, 1, 22) ** 1.8
     stops = {float(a / out): shown(NIGHT + GLOW * peak * (spread ** 2 / (spread ** 2 + a ** 2)) ** 2) for a in r}
