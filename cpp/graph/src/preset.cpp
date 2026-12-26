@@ -76,6 +76,15 @@ std::optional<schema::PresetT> builtin_preset(std::string_view name, const Regis
       // One group per kind with a member on every class: the first whose members need nothing, else the first. A
       // device that cannot run it fails to resolve rather than switching to another group.
       for (const std::string& kind : registry.implemented_kinds()) {
+        const auto left_out = [&](const schema::ClassPreferenceT& line) { return line.node == kind && line.implementations.empty(); };
+        if (std::ranges::any_of(registry.preferences(), left_out)) {  // on one class: on every one, as the rest of this preset
+          for (gpu::DeviceClass c : kClasses) {
+            auto line = std::make_unique<schema::ClassPreferenceT>();
+            line->node = kind, line->device_class = schema_class(c);
+            p.class_preferences.push_back(std::move(line));
+          }
+          continue;
+        }
         std::vector<std::string> groups;  // in registration order
         for (const auto& ip : registry.implementations())
           if (const Implementation& i = *ip; i.kind == kind && std::find(groups.begin(), groups.end(), i.group_id()) == groups.end())
@@ -226,6 +235,7 @@ std::optional<ResolvedPreset> resolve_preset(const schema::PresetT& preset, cons
     if (!implemented) continue;
     auto it = lines.find(kind);
     if (it == lines.end()) return fail(error, name + " has no " + on + " line for kind '" + kind + "'");
+    if (it->second->implementations.empty()) continue;  // left out: a graph that holds one has no implementation of it
     // The first group with a member on the class ("first within the class's guarantees"); its needs are then checked,
     // and a later entry is never taken.
     const std::string* chosen = nullptr;

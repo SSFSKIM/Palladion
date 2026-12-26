@@ -2297,7 +2297,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
     coverage2d::ensure_layer_form(r);
     i.forms.inputs.push_back({coverage2d::kLayerForm});
   }
-  if (lit) i.forms.inputs.insert(i.forms.inputs.end(), {{kSurfacesForm, kDrawnForm}, {kLampSharesForm}, {kAroundForm, kKnottedForm}, {kSurfacesForm}, {kLampSharesForm}, {kAroundForm, kKnottedForm}});
+  if (lit) i.forms.inputs.insert(i.forms.inputs.end(), {{kSurfacesForm, kDrawnForm}, {kLampSharesForm}, {kAroundForm, kKnottedForm}, {kMirrorForm}, {kSurfacesForm}, {kLampSharesForm}, {kAroundForm, kKnottedForm}});
   if (materials) i.forms.inputs.insert(i.forms.inputs.end(), {{kMaterialsForm}, {kThroughForm}});
   ensure_bodies_form(r);
   i.forms.inputs.resize(lit ? (materials ? lit_step::Materials + 2u : U(lit_step::Materials)) : kPicturePort + 1);

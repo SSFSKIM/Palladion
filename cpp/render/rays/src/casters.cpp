@@ -396,6 +396,7 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
   for (const auto& w : out->works) e.hash(w->hash);
   for (const CopiesOf& c : out->copies) e.raw(&c, sizeof c);
   out->key = e.done();
+  out->next = same.next;
   out->description = std::move(d);
   return out;
 }

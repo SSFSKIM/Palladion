@@ -123,6 +123,15 @@ struct Behind : IPaintedSurface {
         return panel.arrives.value == 0.0 && panel.facing.value > p.least && panel.light.x == 0.0 ? shown(float3(0.0, 1.0, 0.0)) : shown(float3(1.0, 0.0, 1.0));
     }
 };
+// How much of the light from all round is not hidden; blue where none of it is told.
+struct Open : IPaintedSurface {
+    struct Params { float none; };
+    static const uint reads = 0u;
+    static const uint lamps = 0u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) {
+        return shown(light.around.y > 0.0 ? float3(light.open.value, 0.0, 0.0) : float3(0.0, 0.0, 1.0));
+    }
+};
 struct Glows : IPaintedSurface {
     struct Params { float3 light; };
     static const uint reads = 0u;
@@ -168,13 +177,13 @@ struct Vertices : ISurfaceMaterial {
         return good ? metalRough(p.base, 0.0, 0.6) : metalRough(float3(1.0, 0.0, 1.0), 0.0, 1.0).emitting(20.0);
     }
 };
-// Tells whether the hills' points at rest are where their u and v say, and change to the next pixel as those do.
+// Tells whether the hills' points at rest are where their u and v say, and change to the next pixel as those do, to `near` of it.
 struct AtRest : ISurfaceMaterial {
-    struct Params { float3 base; };
+    struct Params { float3 base; float near; };
     static const uint reads = kReadsUv;
     static Material eval(Params p, MaterialPoint at) {
         bool good = all(abs(at.uv * 4.0 - 2.0 - at.own.xy) < 2e-3) && abs(at.own.z - 0.2 * sin(3.0 * at.own.x) * sin(2.0 * at.own.y)) < 0.01;
-        const float off = 1e-4 + 0.01 * (length(at.ownX) + length(at.ownY));
+        const float off = 1e-4 + p.near * (length(at.ownX) + length(at.ownY));
         good = good && all(abs(at.uvX * 4.0 - at.ownX.xy) < off) && all(abs(at.uvY * 4.0 - at.ownY.xy) < off);
         return good ? metalRough(p.base, 0.0, 0.6) : metalRough(float3(1.0, 0.0, 1.0), 0.0, 1.0).emitting(20.0);
     }
@@ -294,7 +303,7 @@ class Materials : public ::testing::Test {
  protected:
   static void SetUpTestSuite() {
     gpu::DeviceOptions options = gpu::testkit::options();
-    options.rays = true;  // for the shadows, where it has them
+    options.rays = true;  // for what hides a light, where it has them
     device = gpu::testkit::open(options).release();
   }
   static void TearDownTestSuite() { delete std::exchange(device, nullptr); }
@@ -533,6 +542,40 @@ TEST_F(Materials, NothingArrivesOfAPanelSeenFromBehind) {
   EXPECT_EQ(wrong, 0u);
 }
 
+TEST_F(Materials, PaintIsToldOfTheLightFromAllRound) {
+  if (!device->facts().rays.enabled) GTEST_SKIP() << "nothing hides a sky without rays";
+  // Under a sky and a fill the painted hills are open, but where a card lies close over them.
+  for (const bool moves : {false, true}) {
+    std::array<std::size_t, 2> hidden{}, open{};
+    for (const bool over : {false, true}) {
+      SCOPED_TRACE((moves ? "moving" : "still") + std::string(over ? ", under a card" : ""));
+      Ask ask{.moves = moves, .steps = moves ? 4u : 1u, .frames = moves ? 2u : 1u};
+      ask.more = [&](eval::test::Package& s, U hills, U) {
+        const U sky = s.light(0, schema::LightKind::Sky), fill = s.light(0, schema::LightKind::Fill);
+        s.base(sky, P::LightColor, constant({.4, .6, 1})), s.base(sky, P::HorizonColor, constant({.7, .8, 1})), s.base(sky, P::GroundColor, constant({.3, .3, .3}));
+        s.base(sky, P::Illuminance, constant({1})), s.base(fill, P::Illuminance, constant({.3}));
+        const U shader = s.shader(At::PaintedSurface, "Open", kLook);
+        s.shader_value(shader, "none", {0});
+        s.pkg->composition->nodes[hills]->kind.AsSurface()->shader = shader;
+        if (!over) return;
+        const U card = s.mesh(0);
+        s.resources.back() = card_mesh();
+        s.pkg->composition->nodes[card]->kind.AsSurface()->double_sided = true;
+        s.base(card, P::Translation, constant({-1.7, -0.6, 0.25})), s.base(card, P::Scale, constant({0.2, 0.2, 0.2}));
+      };
+      Pictures out;
+      ASSERT_NO_FATAL_FAILURE(draw(ask, out));
+      for (std::size_t k = 0, each = out.at(0).size() / (kWide * kHigh); k + 2 < out[0].size(); k += each) {
+        const std::uint8_t* c = out[0].data() + k;
+        if (c[1] > 8 || c[2] > 8) continue;
+        hidden[over] += c[0] > 40 && c[0] < 200, open[over] += c[0] > 235;
+      }
+    }
+    EXPECT_GT(open[0], 1000u);
+    EXPECT_GT(hidden[1], hidden[0] + 100);
+  }
+}
+
 TEST_F(Materials, AnAnswerOfLightIsLight) {
   const auto none = [](eval::test::Package&) -> std::vector<U> { return {}; };
   const Values light = {{"light", {0.8, 0.2, 0.05}}};
@@ -759,6 +802,9 @@ TEST_F(Materials, AMaterialIsToldTheColourAndTheValueOfAMeshThatBends) {
       const U at_rest = s.shader(At::SurfaceMaterial, type == "Same" ? "Same" : "AtRest", kLook);
       s.shader_value(at_rest, "base", {0.5, 0.3, 0.3});
       if (type == "Same") s.shader_value(at_rest, "metal", {0}), s.shader_value(at_rest, "rough", {0.6});
+      // What doesn't bend follows from the pixel's plane, which is the mean of several triangles' where it shows them; u and v
+      // are of one of them.
+      else s.shader_value(at_rest, "near", {bent ? 0.01 : 0.3});
       s.pkg->composition->nodes[hills]->kind.AsSurface()->shader = at_rest;
       st::Mesh mesh = st::grid(kCells, kCells);
       schema::SampledMeshT of;
