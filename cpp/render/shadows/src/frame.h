@@ -37,11 +37,15 @@ struct Frame {
   std::uint32_t sheer;  // whether anything translucent casts: 1; and 2 more where some of it moves in the shutter
   std::uint32_t reach, insides;  // bytes from here to put_reach's words, or of many lamps to many.cpp's Many, and to put_insides'; 0: none
   std::uint32_t answers;  // bytes from here to put_answers' words, or 0
+  std::uint32_t asked, asked_many, none[2];  // bytes from here to a list of tiles that alone are asked, and how many
   CastLamp lamp[kMoments][kNodeLamps];
   CastPoint point[2][kPoints];
 };
-static_assert(sizeof(Frame) == 64 + 80 + 64 * 24 + 32 * 512);
+static_assert(sizeof(Frame) == 64 + 96 + 64 * 24 + 32 * 512);
 
+/// TRIAL: tiles to ask anew once a view is whole, four words each: column | row << 16, the scene's lamps, a bit each, and 64 of their places.
+struct Fresh { std::vector<std::uint32_t> words; };
+Fresh& fresh_tiles();
 /// A lamp as it stands at a shutter step.
 CastLamp cast_lamp(const scene::Lamp&, std::size_t step);
 

@@ -102,6 +102,14 @@ TEST(Package, LampShares) {
   }
   Opened o;
   ASSERT_NO_FATAL_FAILURE(opened(w, args.at(1), o));
+  // FRESH: a file of tiles to ask anew once the view is whole (frame.h's Fresh, a count before them).
+  if (const char* at = std::getenv("FRESH")) {
+    std::ifstream in(at, std::ios::binary);
+    U many = 0;
+    in.read(reinterpret_cast<char*>(&many), 4);
+    fresh_tiles().words.resize(4 * std::size_t(many));
+    in.read(reinterpret_cast<char*>(fresh_tiles().words.data()), std::streamsize(16 * std::size_t(many)));
+  }
   const auto report = [&] {
     std::string out;
     for (const auto& [name, words] : w.reports)
@@ -154,7 +162,7 @@ TEST(Package, LampShares) {
         of[pass] += double(ns) / 1e6;
         if (!pass.starts_with("shadows.")) continue;
         all += double(ns) / 1e6;
-        of["node" + name.substr(name.find('#'), name.find('.', name.find('#')) - name.find('#'))] += double(ns) / 1e6;
+        of[(pass.starts_with("shadows.fresh") ? "fresh" : "node") + name.substr(name.find('#'), name.find('.', name.find('#')) - name.find('#'))] += double(ns) / 1e6;
       }
       of["shadows"] = all;
       for (const auto& [name, ms] : of) took[name].push_back(ms);

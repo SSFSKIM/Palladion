@@ -68,6 +68,8 @@ struct ShadowFrame {
     uint insides;   // bytes from here to a word for each draw, whose bits are of the lamps that it isn't in the way of; 0: none
     uint answers;   // bytes from here to view3d::chunk_draws' words, but of each chunk whether its draw answers light by colours of
                     // its own (scene::answers_light); 0 where none does. In MANY its ManyThing says so
+    uint asked;     // bytes from here to a list of 8 x 8 tiles, of askedMany (shared_rays.slang, askedAt)
+    uint askedMany, none0, none1;
     CastLamp lamp[kNodeLamps * kMoments];
     CastPoint point[2][kPoints];  // for a sun or a ball, over a disc; for a rectangle
 };

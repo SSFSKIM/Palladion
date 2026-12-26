@@ -52,6 +52,10 @@ bool casts(const scene::FrameDescription& d) {
 
 std::string group_of(const Rays& r) { return "shared_rays." + std::to_string(r.shared) + "." + std::to_string(r.own); }
 
+Fresh& fresh_tiles() {
+  static Fresh f;
+  return f;
+}
 CastLamp cast_lamp(const scene::Lamp& l, std::size_t step) {
   // One that is out at a step is nowhere then: where it is at the first that it shines at.
   const auto dark = [](const scene::LampValue& v) { return ir::same_light(v, scene::LampValue{}); };
