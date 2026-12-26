@@ -1,5 +1,7 @@
 """Solids as objects: where Python says they are, against the points they are drawn by, live or not."""
 
+import math
+
 import numpy as np
 import pytest
 
