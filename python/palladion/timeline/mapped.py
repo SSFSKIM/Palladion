@@ -500,6 +500,8 @@ class Along:
         if id(node) not in self.touched:
             acts = np.zeros(3, dtype=bool)
             for prop, c in self.moves[id(node)][1].items():
+                if c.silent:
+                    continue
                 if prop not in ("translation", "scale"):
                     acts = _EVERY
                     break
@@ -569,9 +571,9 @@ def left_to(c, writers, base, held=lambda node, prop, at: None, drawings=None, o
             continue
         if (along := vars(w).get("_along")) is None or along.moves is not moves:
             w._along = along = Along(moves, base, drawings, partial(held, at=w), outlines)
-        changes = moves[id(c.node)][1]
+        changes = {p for p, change in moves[id(c.node)][1].items() if not change.silent}
         said.append((w, along.left_alone(c.node, sizes="scale" in changes,
-                                         turns=bool(changes.keys() & {"angle", "rotation"}))))
+                                         turns=bool(changes & {"angle", "rotation"}))))
     if all(goes is None for _, goes in said):
         return c
     w, goes = next(x for x in said if x[1] is not None)
@@ -629,7 +631,8 @@ class Move:
         from palladion.mobject.animate import AnimationBuilder
 
         self.writer, self.base, self.clocks = writer, base, clocks
-        self.moves = (writer if isinstance(writer, AnimationBuilder) or chain is None else chain)._moved
+        moves = (writer if isinstance(writer, AnimationBuilder) or chain is None else chain)._moved
+        self.moves = {k: (n, {p: c for p, c in of.items() if not c.silent}) for k, (n, of) in moves.items()}
         self.drawings = drawings or (lambda r: [r.node])
         self.tries = None
 
@@ -644,17 +647,31 @@ class Move:
         if let_go := self._let_go(c):
             return tuple(map(X.lift, fn(progress, *(node.read(prop, i, captured=True) if i in let_go else v
                                                     for i, v in enumerate(live))))), inputs
+        if c.form is not None and c.form.general and prop != "translation":  # its turn, its lean and its size say each other
+            out = X.replace_leaves(out, lambda e: self._live_input(node, e, inputs))
         if c.keeps:  # it says what the property is to follow, whatever else of the move that moves
             return out, inputs
         already = self._already(node, prop)
         if already.any():
-            self._check_apart(c, out, already)
+            self._check_apart(c, out, already, inputs)
         if prop == "translation" and not already.all():
             out = self._own_place(node, fn, progress, out, inputs)
         held = live
         if prop == "translation" and already.any() and self._turns_or_sizes(node):
             held = self._in_place(node, fn, progress, live, inputs)
         return tuple(x if a else v for x, v, a in zip(held, out, already, strict=True)), inputs
+
+    @staticmethod
+    def _live_input(node, e, inputs):
+        """What a captured read of `node`'s own turn, lean or size is as the move finds it at each instant."""
+        if e.op != X.Op.Read or not e.owner.captured or e.owner.node is not node or e.owner.channel != "property":
+            return None
+        key = node, node.property_names()[e.owner.property], e.owner.component
+        if key[1] not in LINEAR:
+            return None
+        if key not in inputs:
+            inputs.append(key)
+        return X.param(inputs.index(key) + 1)
 
     def _turns_or_sizes(self, node) -> bool:
         """Whether the move turns or sizes `node` itself, and not only what it takes its turn and its size from."""
@@ -690,9 +707,11 @@ class Move:
             out |= _apart(*t.both(base, but=node))
         return out
 
-    def _check_apart(self, c, out, already) -> None:
+    def _check_apart(self, c, out, already, inputs) -> None:
         """Refuses a map that takes a free coordinate from one that follows something: that one has
         been moved already, and where it was is not held anywhere."""
+        moved = [self._already(n, prop)[i] for n, prop, i in inputs]
+
         def mixes(seed, p) -> bool:
             some = _Some(seed)
 
@@ -700,7 +719,7 @@ class Move:
                 def leaf(e):
                     if e.op == X.Op.Param and e.index == 0:
                         return p
-                    return some.leaf(e) + (shift if e.op == X.Op.Param and already[e.index - 1] else 0.)
+                    return some.leaf(e) + (shift if e.op == X.Op.Param and moved[e.index - 1] else 0.)
 
                 return _numbers(out, leaf)
 
@@ -745,7 +764,7 @@ class Move:
     def _linear_now(self, node, inputs, found=()) -> np.ndarray:
         """The linear part of `node` as the move finds it at each instant, of parameters added to `inputs`; its sizes in
         `found` as they were captured."""
-        from palladion.mobject.frame import matmul3, matrix
+        from palladion.mobject.frame import lean_matrix, leans, matmul3, matrix
         from palladion.mobject.values import fold
 
         def now(prop, i):
@@ -761,8 +780,10 @@ class Move:
         a = now("angle", 0)
         c, s = X.cos(a), X.sin(a)
         turn = np.array([[c, -s, 0.], [s, c, 0.], [0., 0., 1.]], dtype=object)
-        return matmul3(matmul3(matrix([now("rotation", i) for i in range(4)]), turn),
-                       np.diag(np.array([now("scale", i) for i in range(3)], dtype=object)))
+        turned = matmul3(matrix([now("rotation", i) for i in range(4)]), turn)
+        if leans(skew := [now("skew", i) for i in range(3)]):
+            turned = matmul3(turned, lean_matrix(skew))
+        return matmul3(turned, np.diag(np.array([now("scale", i) for i in range(3)], dtype=object)))
 
     def _middle(self, main) -> list | None:
         """The middle of the object whose node is `main`, as a point `main` carries; None where that is its origin. Of
@@ -1228,10 +1249,15 @@ class _Before:
             owner = owner.parent
         within = {id(n): self.copies[id(n)] for n in family if id(n) in self.copies}
 
-        def carried(e):  # what the clip's own node moves: its items, and the box of a row it is in
-            if e.op == X.Op.Read and e.owner.captured and id(e.owner.node) in within:
-                r = e.owner
+        def carried(e):  # what the clip's own node moves: its items, the box of a row it is in, and what stands as it does
+            if e.op != X.Op.Read or not e.owner.captured:
+                return None
+            r = e.owner
+            if id(r.node) in within:
                 return X.read(replace(r, node=within[id(r.node)], frame=r.frame and within.get(id(r.frame), r.frame)))
+            if r.channel not in ("property", "world") and self._reached(r, None, set()):
+                return X.read(replace(r, node=self._copy(r), frame=r.frame and self.copies[id(r.frame)]))
+            return None
 
         def before(v):
             exprs = v if isinstance(v, tuple) else (v,)
@@ -1369,7 +1395,7 @@ class Bindings:
                     f"{_called(item)} changes it, and nothing says which of the two is first. "
                     f"{c.put_in_order(item, x)}", *item.site[:2])
         live = self._made_live(node, prop) if found is None else found
-        return _Said(live and prop != "value", later, False)  # a tracker's own assignments take over from its driver
+        return _Said(live and not (prop == "value" and node.takes_over), later, False)  # a tracker's own assignments take over from its driver
 
     def _made_live(self, node, prop) -> bool:
         from .compile import resumes_binding
@@ -1415,6 +1441,20 @@ class Maps:
         binding from there on."""
         writer = None if mode != "MAP" else next(iter(c.by), compiler.current)
         self.edits.setdefault(id(interval), (interval, []))[1].append((compiler.current, c, writer, fn, mode))
+
+    def leave_out(self, change, interval) -> tuple:
+        """Takes off the record of `change` over `interval`."""
+        edits = self.edits[id(interval)][1]
+        out = edits.pop(next(i for i, x in enumerate(edits) if x[1] is change))
+        if not edits:
+            del self.edits[id(interval)]
+        return out
+
+    def over(self, change, interval, span, value) -> None:
+        """Has the edit `change`, recorded over `interval`, run over `span` instead, as `value(p, current)` says it."""
+        item, c, writer, _, mode = self.leave_out(change, interval)
+        self.edits.setdefault(id(span), (span, []))[1].append((
+            item, replace(c, value=value, finish=None), writer, lambda p, *cur: value(p, cur), mode))
 
     def apply(self, compiler):
         now, clocks, held = {}, set(), []  # each binding as the edits so far leave it; what holds their inputs
@@ -1555,8 +1595,11 @@ class Maps:
                 for a in writers[:i]:
                     if a is not b and not compiler.before(a, b) and not compiler.before(b, a) and not self._asked(
                             compiler, node, prop, a, b):
+                        from palladion.paint.node import as_said
+
+                        of, word = as_said(node, prop)
                         raise DiagnosticError(
-                            "PROPERTY_CONFLICT", f"Two clips move {node.key or node.type_name}'s {prop} at once, which "
+                            "PROPERTY_CONFLICT", f"Two clips move {of.key or of.type_name}'s {word} at once, which "
                             f"follows a value. {compiler.put_in_order(a, b)}", *b.site[:2])
 
     @staticmethod

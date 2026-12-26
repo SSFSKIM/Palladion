@@ -160,6 +160,7 @@ def _grid():
 KEPT = {
     "a whole-plane shift": lambda p: [p.animate(run_time=1).shift(C.RIGHT)],
     "a whole-plane scale and turn": lambda p: [p.animate(run_time=1).scale(2).rotate(0.3)],
+    "a turn, then a stretch": lambda p: [p.rotate(0.3).stretch(2, 0).animate(run_time=1).stretch(2, 1)],
     "Create": lambda p: [PAL.Create(p, run_time=1)],
     "FadeOut of the plane": lambda p: [PAL.FadeOut(p, run_time=1)],
     "a camera move": None,
@@ -198,7 +199,6 @@ CAUSES = {
     "a warp of the plane's lines": (lambda p: ([m.apply_function(lambda q: q + 0.1 * q * q)
                                                 for m in p.family_members_with_points()], scene_with(p))[1],
                                     "not where its lattice line is"),
-    "a shear": (lambda p: (p.rotate(0.3), p.stretch(2, 0), scene_with(p))[2], "cannot hold"),
     "a warp clip": (lambda p: scene_with(p, PAL.ApplyPointwiseFunction(lambda q: q + 0.1 * q * q, p, run_time=1)),
                     "warp"),
     "one line's colour, stated": (lambda p: (p.background_lines[3].set_color("#FC6255"), scene_with(p))[1],

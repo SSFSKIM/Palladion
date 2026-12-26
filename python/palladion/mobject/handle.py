@@ -82,6 +82,8 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
     _VECTOR = False  # a VMobject in Manim's sense: a VGroup may hold it
     _VECTOR_MEMBERS = False  # a VGroup: its submobjects are VMobjects
     _VALUE = False  # a number the scene reads (`ValueTracker`): it belongs to what it is added to, and is no part of it
+    _draws_nothing: str | None = None  # of one that is never seen: what to write where an animation is to bring it on
+    _FOLLOWS: tuple = ()  # its attributes that name what it only follows, and its copy goes on following
     trackers: tuple = ()  # the values added to this object, in order: a copy of it has its own, which its parts follow
     # The attributes a read of its place may settle on it (a typeset's centring and ink),
     # which an undone edit that read elsewhere in its layout puts back (`membership._Undo`).
@@ -329,6 +331,8 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
                 raise TypeError(f"a value is no part of an object: `group.add(tracker)` makes it belong to one (it is then in "
                                 f"`group.trackers`, and a copy of the group has its own), where {m!r} stands among the members "
                                 f"(at index {i})")
+            if getattr(m, "_draws_nothing", None):
+                raise TypeError(f"{m!r} is no part of an object: {m._draws_nothing}")
             if not isinstance(m, Mobject) or (self._VECTOR_MEMBERS and not m._VECTOR):
                 if isinstance(m, Node):
                     raise TypeError(f"{type(self).__name__} takes handles, not core nodes: wrap it as Mobject(node)")

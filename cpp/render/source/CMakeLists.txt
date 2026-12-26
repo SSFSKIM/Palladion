@@ -4,7 +4,7 @@ pld_library(pld_package_source SOURCES src/package.cpp src/setup.cpp src/film.cp
   DEPS pld_world2d pld_overlay2d pld_coverage2d_frame pld_coverage2d_node pld_view3d_raster_outputs pld_view3d pld_render_materials pld_render_rays pld_render_shadows pld_render_sky pld_loop_outputs pld_loop_fused_outputs pld_loop_mix pld_loop_finish pld_view3d_glow pld_view3d_meter)
 
 pld_test(pld_package_source_test SOURCES tests/package_test.cpp
-  DEPS pld_package_source pld_exprnodes pld_ir_build pld_overlay2d pld_coverage2d_frame pld_coverage2d_node pld_view3d pld_render_shadows pld_gpu_trace pld_loop_engine pld_loop_outputs pld_loop_sinks pld_loop_finish pld_view3d_glow pld_view3d_meter)
+  DEPS pld_package_source pld_exprnodes pld_ir_build pld_overlay2d pld_coverage2d_frame pld_coverage2d_node pld_view3d pld_render_shadows pld_gpu_trace pld_loop_engine pld_loop_outputs pld_loop_sinks pld_loop_finish pld_view3d_glow pld_view3d_meter pld_daemon_build)
 target_include_directories(pld_package_source_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
 pld_test(pld_film_source_test SOURCES tests/film_test.cpp
   DEPS pld_package_source pld_exprnodes pld_ir_build pld_overlay2d pld_coverage2d_frame pld_coverage2d_node pld_gpu_trace pld_loop_engine pld_loop_mix pld_loop_sinks pld_daemon_build)
@@ -16,6 +16,15 @@ pld_test(pld_materials_gpu_test SOURCES tests/materials_test.cpp
 target_include_directories(pld_materials_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
 if(APPLE)  # Metal reads its validation switches when the process starts
   set_tests_properties(pld_materials_gpu_test PROPERTIES ENVIRONMENT
+    "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
+endif()
+# Frames that share their light with those beside them.
+pld_test(pld_source_neighbours_gpu_test SOURCES tests/neighbours_test.cpp
+  DEPS pld_package_source pld_exprnodes pld_ir_build pld_gpu_testkit pld_loop_engine pld_loop_mix pld_loop_sinks pld_loop_neighbours_check_shaders pld_view3d pld_overlay2d pld_coverage2d_node
+  LABELS gpu)
+target_include_directories(pld_source_neighbours_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
+if(APPLE)
+  set_tests_properties(pld_source_neighbours_gpu_test PROPERTIES ENVIRONMENT
     "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
 endif()
 add_test(NAME pld_classroom_rate_report_test COMMAND "${Python3_EXECUTABLE}" -m unittest discover

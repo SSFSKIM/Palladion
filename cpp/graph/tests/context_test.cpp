@@ -149,7 +149,7 @@ TEST(Contexts, ANodeReadsItsOwnButThroughAPortOfWholePictures) {
   const Graph two = w.both(a, 0, chain(*w.snapshot(), {{"t.tint", tint(.2f)}}), 1);
   GraphBuilder b(*w.snapshot());
   b.picture(b.graft(two));
-  refused(b, "wiring", "a grafted picture reads a node of another frame or context");
+  refused(b, "wiring", "a grafted picture reads a node of another context");
 }
 
 // Each work has its own context's data, a fused form's too; none is taken from one context into another.
@@ -231,6 +231,22 @@ TEST(Contexts, ANeighbourIsOfItsContext) {
     EXPECT_EQ(wk.frame, &data[n.context][n.frame == 0]) << wk.implementation;
   }
   EXPECT_EQ(seen.size(), 4u);
+
+  // A node that is made from data of its own has that as a neighbour's too, and the neighbour's others have the neighbour's.
+  int own = 0;
+  const auto before = std::ranges::find_if(p.plan->nodes, [&](const PlanNode& n) { return n.context == 0 && n.frame == -1; }) - p.plan->nodes.begin();
+  const ir::Hash of = g.nodes()[p.canonical.graph_node[std::size_t(before)]].hash;
+  ctx.node_frame = [&](const ir::Hash& node) -> const void* { return node == of ? &own : nullptr; };
+  const Instantiated with = instantiate(ctx);
+  ASSERT_TRUE(with.instance) << with.error;
+  int made = 0;
+  for (const Work& wk : with.instance->works) {
+    const PlanNode& n = p.plan->nodes[wk.node];
+    const bool its = std::ptrdiff_t(wk.node) == before;
+    made += its;
+    EXPECT_EQ(wk.frame, its ? static_cast<const void*>(&own) : &data[n.context][n.frame == 0]) << wk.implementation;
+  }
+  EXPECT_EQ(made, 1);
 }
 
 }  // namespace

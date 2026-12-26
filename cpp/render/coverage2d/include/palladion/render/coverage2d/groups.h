@@ -22,8 +22,10 @@
 //  * The END of a level applies its fragments, in their order, to the set
 //    below, each on its own samples: colour x m x opacity, by the blend mode;
 //    a colour of zero is left out. At a 3D position the group lets through
-//    1 - m (1 - prod) opacity. The entity of the last draw in it over the
-//    first position stands, but where m is 0 there; a mask's own never does.
+//    1 - m (1 - prod) opacity. The entity of the last draw in it over any
+//    of them stands, but where m is 0 at all; a mask's own never does. (So
+//    where both edges cross one pixel, it may be of a draw that the mask
+//    lets through at none.)
 //  * SAMPLED tiles: a pixel is complex from one touching draw on, not two,
 //    where the folded list holds a luminance mask or a blend that is not
 //    linear in the colours it takes (linear_blend). A mean of what lies below

@@ -1277,7 +1277,6 @@ public:
         error = "the backend has no tile kernels";
         return nullptr;
     }
-    virtual bool savePipelines() { return false; }  // Device's: under no lock of the core's
     // The value a shader's DescriptorHandle<T> takes for a texture object (sampled, or storage).
     virtual uint64_t textureHandle(uint64_t texture, bool storage) = 0;
     // A Timestamp pass's value, once its submission completed: 0 for none (refused), kTimestampNotYet while its check

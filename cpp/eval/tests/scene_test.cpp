@@ -526,7 +526,7 @@ TEST(SceneEvaluation, ACurveThatFollowsATravelIsDrawnAsItWasAfterALongerLead) {
     const std::int64_t t = e.grid().frame_start(f);
     std::vector<double> values(p.curve_split->instant.output_count()), out;
     p.curve_split->instant.evaluate(Point{FrameGrid::seconds(t), {}, e.evaluate(t).reads}, std::span<double>(values));
-    if (const auto cuts = impl.timed_cuts(p, t, values, p.last->exponent))
+    if (const auto cuts = impl.timed_cuts(p, t, values, p.last->latest().exponent))
       for (const Interval& v : cuts->around) out.push_back(v.lo), out.push_back(v.hi);
     return out;
   };
