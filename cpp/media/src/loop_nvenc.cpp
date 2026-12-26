@@ -463,17 +463,18 @@ public:
     }
 
     // Queues picture `frame`, the surface's contents, with the sessions of `which`: a bit for each, the whole picture's
-    // the lowest, quantised `finer` than most. Empty, or why it was refused: then nothing of the encoder's holds the surface,
-    // or it is lost.
-    std::string submit(Slot& s, uint64_t frame, bool key, uint32_t which, uint32_t finer) {
+    // the lowest. Those of `fine` quantise it finer. Empty, or why it was refused: then nothing of the encoder's holds the
+    // surface, or it is lost.
+    std::string submit(Slot& s, uint64_t frame, bool key, uint32_t which, uint32_t fine) {
         Current c(cuda_);
         bool any = false;
         for (size_t i = 0; i < sessions_.size(); ++i) {
             if (!(which >> i & 1)) continue;
             Session& e = sessions_[i];
             std::string why;
-            if (e.finer != finer) {  // the session goes on: what it coded stays its reference
-                quantise(e, finer);
+            const uint32_t by = fine >> i & 1 ? finer() : 0;
+            if (e.finer != by) {  // the session goes on: what it coded stays its reference
+                quantise(e, by);
                 why = reconfigure(e, false);
             }
             if (why.empty()) why = submit(e, s, s.places[i], frame, key);
@@ -998,8 +999,11 @@ public:
                              (rule_ && rule_->restarts());
             // Frames whose keys differ and whose pictures don't: only their rows can tell.
             if (!at && !key && encoder_->repeats() && shows(o)) {
-                hold(q);
-                continue;
+                q.still = rests(n);
+                if (!q.still) {
+                    hold(q);
+                    continue;
+                }
             }
             if (key) key_ = first;
             last_ = first;
@@ -1069,6 +1073,7 @@ private:
         bool again = false;             // an earlier picture is of the same surface
         bool last = true;               // the surface goes back once this picture's bitstream is here
         bool ends = false;              // its part
+        bool still = false;             // it shows what the one before does, to be coded finer
         bool equal = false;             // no picture for the encoder, and no surface: `count` more of the one before
         std::shared_ptr<const Seats> seats;  // a picture of cells: its part's
     };
@@ -1076,6 +1081,21 @@ private:
     // Whether a commit shows what the last picture does.
     bool shows(const render::loop::Output& o) const {
         return o.rows && shownRows_ && *o.rows == *shownRows_;
+    }
+    // Whether so many frames count as standing: a fifth of a second or more.
+    bool stands(uint64_t frames) const {
+        const VideoFormat& f = encoder_->format();
+        return frames * 5 * f.rate.den >= f.rate.num;
+    }
+    // Whether the last picture, or a cell of it, is to be coded once more, finer, now that it stands for `n` frames more.
+    // Not while the choice of cells holds it: it takes them for its own.
+    bool rests(uint32_t n) {
+        if (rule_ && rule_->newest()) return false;
+        bool due = false;
+        for (const Shown& c : shown_) due |= c.coarse && stands(c.frames + n);
+        if (!due)
+            for (Shown& c : shown_) c.frames += n;
+        return due;
     }
     // The last picture stands for these frames too, and their own surface is free at once. The committer's own.
     void hold(Queued q) {
@@ -1113,11 +1133,23 @@ private:
         const uint64_t cpu = threadCpu();
         std::string why;
         uint64_t moving = 0;
-        // What is looked at for longest: a key frame's picture, which stays wherever nothing moves in its part, and one that
-        // stands for a fifth of a second or more, as far as is known now: by its commit, and by equal ones that came while the
-        // choice of cells held it.
-        const VideoFormat& f = encoder_->format();
-        const uint32_t finer = key || uint64_t(q.count) * 5 * f.rate.den >= f.rate.num ? encoder_->finer() : 0;
+        // Finer is what is looked at for longest: a key frame's picture, which stays wherever nothing moves in its part, and one
+        // that stands for a fifth of a second or more, as far as is known now: by its commit, and by equal ones that came while
+        // the choice of cells held it. A cell that has come to rest while others move is coded once more for it, and so is a
+        // picture that turns out to stand.
+        const uint32_t finer = encoder_->finer();
+        const bool stand = key || q.still || stands(q.count);
+        if (key) shown_.assign(cells ? cells->size() : 1, {});
+        uint32_t fine = 0, rested = 0;  // cells
+        for (size_t i = 0; i < shown_.size(); ++i) {
+            Shown& c = shown_[i];
+            const bool moved = !cells || changed >> i & 1;
+            c.frames = moved ? q.count : c.frames + q.count;
+            if (moved) c.coarse = finer && !stand;
+            else if (c.coarse && stands(c.frames)) c.coarse = false, rested |= 1u << i;
+            if (moved ? stand : rested >> i & 1) fine |= 1u << i;
+        }
+        changed |= rested;
         if (cells && key) {
             auto seats = std::make_shared<Seats>(Seats{cells, {}});
             why = encoder_->seat(*seats, finer);
@@ -1127,9 +1159,11 @@ private:
             why = encoder_->fresh(finer);
         }
         q.which = cells ? 0 : 1;
+        uint32_t finely = cells ? 0 : fine;  // sessions
         if (cells) q.seats = seats_;
-        for (size_t i = 0; cells && i < cells->size(); ++i) q.which |= (changed >> i & 1) << seats_->session[i];
-        if (why.empty()) why = encoder_->submit(encoder_->slots[q.index], q.first, key, q.which, finer);
+        for (size_t i = 0; cells && i < cells->size(); ++i)
+            q.which |= (changed >> i & 1) << seats_->session[i], finely |= (fine >> i & 1) << seats_->session[i];
+        if (why.empty()) why = encoder_->submit(encoder_->slots[q.index], q.first, key, q.which, finely);
         {
             std::lock_guard l(m_);
             stats_.submitNs += since(t);
@@ -1139,6 +1173,7 @@ private:
                 stats_.inHalves += cells && halves;
                 stats_.inCells += cells && !halves;
                 stats_.cells += halves ? 0 : uint32_t(std::popcount(changed));
+                stats_.rested += uint32_t(std::popcount(rested));
                 stats_.cellsMoveNs += moving;
                 queue_.push_back(q);
                 stats_.mostQueued = std::max(stats_.mostQueued, ++encoding_);
@@ -1362,6 +1397,12 @@ private:
     std::optional<CellRule<Queued>> rule_;
     std::vector<CellRule<Queued>::Planned> planned_;
     std::shared_ptr<const Seats> seats_;
+    // What each cell of the part shows, or the whole picture: for how many frames so far, and whether finer would be better.
+    struct Shown {
+        uint64_t frames = 0;
+        bool coarse = false;
+    };
+    std::vector<Shown> shown_;
     uint32_t leant_ = 0;  // the cells that sessions were asked for
     bool cellsRefused_ = false;
     size_t cellsOpen_ = 0;
@@ -1382,7 +1423,7 @@ std::string streamSettings(const LoopEncoderOptions& o) {
     const CellLimits cells = cellLimits(o);
     const Quantizer q = quantizer(o.qp, o.format);
     return "loop/3 nvenc hevc p1 hq qp " + std::to_string(q.qp) + (q.chroma ? " chroma " + std::to_string(q.chroma) : "") +
-           (q.finer ? " finer " + std::to_string(q.finer) : "") +
+           (q.finer ? " finer/2 " + std::to_string(q.finer) : "") +
            " key " + std::to_string(keyInterval(o)) +
            (o.format.bits == 10 ? " main10 left" : "") + outputSettings(o.format) + (o.repeats ? " repeats" : " every") +
            (toldToSplit(o.format.height) ? " split" : "") +

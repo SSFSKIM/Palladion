@@ -1161,8 +1161,66 @@ TEST_F(Encode, TheLoopsSinkWritesKeyFramesAndStandingPicturesFiner) {
         }
         EXPECT_TRUE(pictures == first.pictures) << "after a stream whose last picture stood for " << last;
     }
-    EXPECT_NE(streamSettings(CellsVideo::options(true, 10)).find(" finer 9"), std::string::npos);
+    EXPECT_NE(streamSettings(CellsVideo::options(true, 10)).find(" finer/2 9"), std::string::npos);
     EXPECT_EQ(streamSettings(CellsVideo::options(true, 8)).find(" finer"), std::string::npos);
+}
+
+// What comes to rest is made finer a fifth of a second later, whether the rest of the picture moves on or not.
+TEST_F(Encode, TheLoopsSinkCodesWhatComesToRestOnceMoreFiner) {
+    if (!hardware()) GTEST_SKIP() << "no hardware encoder hand-off on this device";
+    if (!kCells) GTEST_SKIP() << "this encoder's quality is its own for every picture";
+    // Grain of its own for each of a box's pictures: nothing predicts it, so each has its quantiser's error.
+    const auto grain = [](CellsVideo& v, const CellsVideo::Box& b, const std::function<uint32_t(uint32_t)>& of) {
+        for (uint32_t n = 0; n < v.frames(); ++n)
+            for (uint32_t y = b.top; y < b.bottom; ++y)
+                for (uint32_t x = b.left; x < b.right; ++x) {
+                    uint8_t& p = v.nv12[n * v.size() + size_t(y) * v.width + x];
+                    p = uint8_t(std::clamp(int(p) + int(((y * v.width + x) * 2654435761u ^ (of(n) * 40503u + x + y) * 2246822519u) >> 13 & 31) - 16, 16, 235));
+                }
+    };
+    const auto each = [](uint32_t n) {
+        std::vector<uint32_t> s(n);
+        std::iota(s.begin(), s.end(), 0u);
+        return s;
+    };
+    LoopEncoderOptions o = CellsVideo::options(true, 10, 1920, 1080);
+    o.keyframeInterval = 120;
+    const std::string file = g.out + "/loop-rests.mp4";
+    {  // two boxes, areas 0 and 27, of which the first stops with picture 20 and the second goes on
+        CellsVideo v{10, 1920, 1080, {}, {}};
+        const CellsVideo::Box stops{0, 0, 480, 135}, goes{1440, 810, 1920, 945};
+        for (uint32_t i = 0; i < 48; ++i) v.add(i <= 20 ? std::vector{stops, goes} : std::vector{goes});
+        grain(v, stops, [](uint32_t n) { return std::min(n, 20u); });
+        grain(v, goes, [](uint32_t n) { return n; });
+        const CellsRun r = cellsRun(v, o, file);
+        ASSERT_EQ(r.written, 48u);
+        EXPECT_EQ(r.stats.inCells, 48u);
+        EXPECT_EQ(r.stats.rested, 1u) << "once";
+        const auto areas = areasPsnr(file, v, each(48));
+        ASSERT_EQ(areas.size(), 48u);
+        EXPECT_LT(areas[30][0], areas[20][0] + 1) << "still as it was coded in motion";
+        EXPECT_GT(areas[31][0], areas[20][0] + 5) << "the twelfth picture that shows it";
+        EXPECT_GT(areas[47][0], areas[20][0] + 5);
+        EXPECT_LT(areas[47][27], areas[20][27] + 1) << "what moves is as before";
+        EXPECT_TRUE(cellsRun(v, o, file).pictures == r.pictures) << "two runs differ";
+    }
+    // Everything stops, and a commit comes for each frame all the same.
+    for (const uint32_t height : {1080u, 720u}) {
+        SCOPED_TRACE(height);
+        CellsVideo v{10, height * 16 / 9, height, {}, {}};
+        for (uint32_t i = 0; i < 48; ++i) v.add(i <= 20 ? std::vector{v.all()} : std::vector<CellsVideo::Box>{});
+        grain(v, v.all(), [](uint32_t n) { return std::min(n, 20u); });
+        o.format.width = v.width, o.format.height = height;
+        const CellsRun r = cellsRun(v, o, file);
+        ASSERT_EQ(r.written, 48u);
+        EXPECT_EQ(r.stats.coded, 22u);
+        EXPECT_EQ(r.stats.equal, 26u);
+        const auto areas = areasPsnr(file, v, each(48));
+        ASSERT_EQ(areas.size(), 48u);
+        EXPECT_LT(std::ranges::min(areas[30]), std::ranges::min(areas[20]) + 1);
+        EXPECT_GT(std::ranges::min(areas[31]), std::ranges::min(areas[20]) + 5);
+        EXPECT_GT(std::ranges::min(areas[47]), std::ranges::min(areas[20]) + 5);
+    }
 }
 
 // No chunk of one output is taken for another's, and no file holds two.
