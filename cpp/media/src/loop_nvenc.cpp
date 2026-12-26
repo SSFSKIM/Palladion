@@ -458,8 +458,8 @@ public:
     // of the file, were not the same each time.
     std::string fresh(uint32_t finer) {
         Current c(cuda_);
-        if (sessions_[0].used) quantise(sessions_[0], finer);
-        return sessions_[0].used ? restart(sessions_[0]) : std::string();
+        quantise(sessions_[0], finer);
+        return restart(sessions_[0]);
     }
 
     // Queues picture `frame`, the surface's contents, with the sessions of `which`: a bit for each, the whole picture's
@@ -510,14 +510,15 @@ public:
     uint32_t finer() const { return quantizer(o_.qp, o_.format).finer; }
 
 private:
-    // With the session's size as it is now: its next picture is a key frame, and nothing refers back.
     // How much finer than the stream's constant quantiser the next pictures are, from the next change of the session's settings on.
     void quantise(Session& e, uint32_t finer) const {
         e.finer = finer;
         const uint32_t all = quantizer(o_.qp, o_.format).qp, qp = all - std::min(finer, all);
         e.config.presetCfg.rcParams.constQP = {qp, qp, qp};
     }
+    // With the session's size as it is now: its next picture is a key frame, and nothing refers back.
     std::string restart(Session& e) { return reconfigure(e, true); }
+    // Without a reset what the session coded stays its reference.
     std::string reconfigure(Session& e, bool reset) {
         NV_ENC_RECONFIGURE_PARAMS r{NV_ENC_RECONFIGURE_PARAMS_VER};
         r.reInitEncodeParams = e.init;
@@ -1113,7 +1114,8 @@ private:
         std::string why;
         uint64_t moving = 0;
         // What is looked at for longest: a key frame's picture, which stays wherever nothing moves in its part, and one that
-        // stands for a fifth of a second or more.
+        // stands for a fifth of a second or more, as far as is known now: by its commit, and by equal ones that came while the
+        // choice of cells held it.
         const VideoFormat& f = encoder_->format();
         const uint32_t finer = key || uint64_t(q.count) * 5 * f.rate.den >= f.rate.num ? encoder_->finer() : 0;
         if (cells && key) {

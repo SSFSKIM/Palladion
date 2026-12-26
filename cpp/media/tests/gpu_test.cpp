@@ -1138,6 +1138,27 @@ TEST_F(Encode, TheLoopsSinkWritesKeyFramesAndStandingPicturesFiner) {
         for (const uint32_t still : {0u, 6u})
             for (const uint32_t other : {2u, 3u, 4u, 5u, 8u}) EXPECT_GT(worst[still], worst[other] + 4) << still << " against " << other;
     }
+    // Whole pictures of an encoder that ended its stream before at either quantiser are those of a new one.
+    CellsVideo small{10, 1280, 720, {}, {}}, other{10, 1280, 720, {}, {}};
+    for (uint32_t i = 0; i < 9; ++i) small.add({small.all()}), other.add({other.all()});
+    for (uint8_t& b : other.nv12) b = uint8_t(255 - b);
+    const LoopEncoderOptions o = CellsVideo::options(false, 10, 1280, 720);
+    const std::string file = g.out + "/loop-finer-small.mp4";
+    const CellsRun first = cellsRun(small, o, file, counts);
+    for (const uint32_t last : {1u, 30u}) {
+        loopfeed::Feeder feeder(o, g.validation);
+        ASSERT_EQ(feeder.why(), "");
+        std::vector<std::vector<uint8_t>> pictures;
+        std::string failure;
+        for (const CellsVideo* now : {&other, &small}) {
+            pictures.clear();
+            feeder.rows = now->rows;
+            feeder.sink.bytes = [&](uint32_t, std::span<const uint8_t> b) { pictures.emplace_back(b.begin(), b.end()); };
+            feeder.run(now->samples(), file, loopfeed::Fault::None, &failure, now == &small ? counts : std::vector<uint32_t>{1, 1, 1, 1, 1, 1, 1, 1, last});
+            EXPECT_EQ(failure, "");
+        }
+        EXPECT_TRUE(pictures == first.pictures) << "after a stream whose last picture stood for " << last;
+    }
     EXPECT_NE(streamSettings(CellsVideo::options(true, 10)).find(" finer 9"), std::string::npos);
     EXPECT_EQ(streamSettings(CellsVideo::options(true, 8)).find(" finer"), std::string::npos);
 }
