@@ -10,25 +10,27 @@ A lava stream, molten metal in a mould, a neon sign on a driving car, a lit scre
 
 ## What it reaches
 
-In short: far steadier than the rivals and without their gross faults, but **not yet a few ms**. It takes 9 to 26 ms for a frame of 1920 × 1080 on an L4 ([cost](#cost)), and it leaves [visible faults in some places](#where-it-fails).
+In short: **3.5 to 6.6 ms for a frame of 1920 × 1080 on an L4** ([cost](#cost)), with nearly the picture of the full form, in which every pixel asks for itself (9 to 26 ms, and that with coarser maps). It is far steadier than the rivals and without their gross faults; [some faults are left](#where-it-fails).
 
-Quarters of a 1080p picture, pixel for pixel. *Error:* mean / worst hundredth / worst place. *Steps:* how much the error changes from frame to frame, over 15 pixels, on surfaces at rest: worst hundredth / worst place. The light tree has about the same rays and the same filter. Exact light drawn twice with other rays differs by .003 to .1 in the mean, and by up to .3 / .6 in steps.
+Quarters of a 1080p picture, pixel for pixel. *Error:* mean / worst hundredth / worst place. *Steps:* how much the error changes from frame to frame, over 15 pixels, on surfaces at rest, 12 frames: worst hundredth / worst place. *Full* is the form with 4 rays at every pixel. The light tree has about the full form's rays and its kind of filter.
 
-| | the form | *fast* | light tree | steps, form | *fast* | tree |
-|---|---|---|---|---|---|---|
-| lava stream, legs of a man | .74 / 2.2 / 4.7 | .75 / 2.2 / 4.3 | .82 / 3.8 / 20 | .71 / 1.2 | .84 / 1.6 | 3.6 / 15 |
-| lava stream, the man | .27 / 1.3 / 2.5 | .29 / 1.4 / 2.8 | .62 / 2.2 / 36 | .63 / 1.6 | .81 / 1.9 | 2.6 / 24 |
-| hollow filling with bronze | .99 / 3.3 / 3.7 | .99 / 3.3 / 3.8 | 2.4 / 10 / 13 | .39 / .43 | .41 / .45 | 6.8 / 7.4 |
-| screen before a face | .11 / .38 / 1.1 | .11 / .41 / 1.0 | .17 / 3.6 / 20 | .11 / .28 | .15 / .37 | .30 / 2.2 |
-| neon on a driving car | .49 / 1.6 / 3.7 | .50 / 1.6 / 4.1 | .68 / 3.7 / 9.4 | 1.8 / 4.8 | 1.8 / 4.8 | 10 / 26 |
-| fire in a room | .17 / .47 / .89 | .17 / .49 / 1.1 | .14 / 1.1 / 2.2 | .19 / .36 | .26 / .49 | .48 / .74 |
-| cracks in a floor | .58 / 2.5 / 6.0 | .66 / 2.7 / 6.2 | .99 / 3.9 / 8.7 | .68 / 1.5 ¹ | | 2.9 / 5.5 |
-| swarm of 500 | .15 / .83 / 1.8 | .17 / .89 / 1.6 | .53 / 3.4 / 13 | .61 / 1.2 | .63 / 1.3 | 4.5 / 9.4 |
-| fingers round a coil | .63 / 3.0 / 5.3 | .63 / 3.0 / 6.2 | 1.0 / 10 / 80 | .58 / 1.3 | .60 / 1.3 | 7.8 / 32 |
+| | the form | *fast* | full | light tree | steps, form | *fast* | full | tree |
+|---|---|---|---|---|---|---|---|---|
+| lava stream, legs of a man | .70 / 2.2 / 4.5 | .72 / 2.2 / 4.8 | .70 / 2.2 / 4.8 | .82 / 3.8 / 20 | .81 / 1.5 | 1.0 / 2.2 | .75 / 1.4 | 3.6 / 15 |
+| lava stream, the man | .36 / 1.6 / 3.3 | .39 / 1.7 / 3.3 | .34 / 1.4 / 3.0 | .62 / 2.2 / 36 | .77 / 2.0 | 1.0 / 2.3 | .63 / 1.5 | 2.6 / 24 |
+| hollow filling with bronze | .85 / 2.9 / 3.3 | .85 / 2.9 / 3.4 | .84 / 2.8 / 3.2 | 2.4 / 10 / 13 | .39 / .43 | .41 / .45 | .39 / .42 | 6.8 / 7.4 |
+| screen before a face | .11 / .34 / .87 | .11 / .35 / 1.2 | .10 / .29 / .89 | .17 / 3.6 / 20 | .14 / .33 | .18 / .46 | .12 / .30 | .30 / 2.2 |
+| neon on a driving car | .52 / 1.7 / 3.7 | .56 / 2.0 / 3.8 | .51 / 1.6 / 3.3 | .68 / 3.7 / 9.4 | 1.8 / 3.6 | 1.8 / 3.6 | 1.8 / 3.6 | 10 / 26 |
+| fire in a room | .18 / .48 / .79 | .19 / .53 / .88 | .19 / .46 / .80 | .14 / 1.1 / 2.2 | .24 / .50 | .31 / .63 | .18 / .35 | .48 / .74 |
+| cracks in a floor | .56 / 2.4 / 5.3 | .64 / 2.8 / 5.6 | .52 / 2.4 / 5.4 | .99 / 3.9 / 8.7 | .75 / 1.4 | 1.0 / 1.9 | .70 / 1.6 | 3.5 / 6.7 |
+| swarm of 500 | .15 / .79 / 2.3 | .19 / .92 / 2.5 | .14 / .81 / 1.7 | .53 / 3.4 / 13 | .57 / 1.0 | .64 / 1.1 | .53 / .94 | 4.5 / 9.4 |
+| fingers round a coil | .59 / 3.0 / 7.0 | .62 / 3.1 / 6.9 | .58 / 2.9 / 5.3 | 1.0 / 10 / 80 | .59 / 1.4 | .61 / 1.5 | .55 / 1.2 | 7.8 / 32 |
 
-¹ Measured before the last two changes (filter by rows and columns, cells opened by weight).
+Exact light drawn twice with other rays differs by up to .3 / .6 in steps, the swarm most.
 
-*fast* is 2 rays in place of 4, and 8 of a pixel's own in place of 16. The last three scenes were made after the form stood. The first pictures of cracks and swarm were taken with nothing changed; the form was then mended where they, and the fingers, showed it wrong.
+*fast* is 4 rays a place in place of 8. It saves only .2 to 1.0 ms, for up to .28 more in the steps' worst hundredth, so 8 is the default at every level where the 5 ms are there at all.
+
+The last three scenes were made after the form stood. The first pictures of cracks and swarm were taken with nothing changed; the form was then mended where they, and the fingers, showed it wrong.
 
 ## The passes
 
@@ -46,7 +48,12 @@ Quarters of a 1080p picture, pixel for pixel. *Error:* mean / worst hundredth / 
 
 **Reading a neighbour's light.** A place counts if it lies on the pixel's plane (within one and a half pixel steps) and its normal agrees by .6. Its light is turned to the pixel's normal by `(w·n + .1) / (w·n_place + .1)`, with w the mean way its light comes from. If that factor leaves ½ to 2, the pixel goes on the list.
 
-**The list** takes the entry that the engine's lists of fresh places use (`c5/fresh-path`): `x | y << 16`, then surface (2 bits), step (2), part (8). Glow is one more part. Widths come from this same frame's rays, never from the frame before.
+**The list** takes the entry that the engine's lists of fresh places use (`c5/fresh-path`): `x | y << 16`, then surface (2 bits), step (2), part (8). Glow is one more part. What a builder of that list should know:
+
+- Widths come from this same frame's rays, never from the frame before.
+- The kernel that reads the neighbours finds the pixels that fail, and writes the list.
+- What a place stores is not free of the normal. The factor above turns it, so that normals agreeing by .6 are enough.
+- Tracing is cheap here and choosing the target is dear. Any part with many sources should look at that first.
 
 A cell is *opened* (its halves taken instead) when size / distance > .15 / √(its part of the place's light / .05), the root held between ¼ and 3. A cell cut by the lit place's horizon counts as 2.5 times nearer. The finest cells nearer than size / distance = .35 go over to their faces by corners (Lambert's formula).
 
@@ -67,6 +74,22 @@ Each cell of the place's sum has a part `p` of its light. With `m` rays to spend
 **Within the cell** the ray goes to one of its maps, by what each sends that way (the binary search), and there to one of the 8 kept places. This is where the time was: finding the target by a walk down the tree took 7 of 7.3 ms, tracing the rays .3.
 
 **Close by** (under 16 cm, wholly under 8 cm) the map of a whole cell says too little: the ray walks down to the cell's own faces, looks at the body too, and the map's loss is left out.
+
+### An open shutter
+
+The cells and maps stand at the shutter's middle. With the shutter open for half of a frame that is enough. In the table, *exact, middle* is exact light at the middle alone: all that a perfect method would lose by it. Judged against the mean of exact light at 32 moments, at places carried with their surfaces; quarters of 1080p.
+
+| | exact, middle | the form | with two moments |
+|---|---|---|---|
+| neon car, open ½ frame: error | .07 / .49 / 1.3 | .61 / 3.6 / 7.2 | .63 / 3.6 / 7.2 |
+| steps | .28 / .43 | 2.2 / 4.5 | 2.2 / 4.5 |
+| swarm, open ½ frame: error | .06 / .35 / .86 | .17 / .90 / 1.6 | .17 / .95 / 1.9 |
+| steps | .27 / .56 | .76 / 1.1 | .78 / 1.2 |
+| neon car, open 2 frames: error | .27 / 6.1 / 7.5 | .69 / 5.2 / 8.3 | .66 / 3.8 / 8.3 |
+| steps | 3.6 / 3.8 | 2.8 / 6.5 | 2.7 / 6.5 |
+| swarm, open 2 frames: error | .09 / .49 / .95 | .17 / .85 / 1.5 | .17 / .96 / 3.4 |
+
+*Two moments* takes the closed form where a cell stands at ±.289 of the shutter from the middle, and gives each ray one of 8 moments. It pays only where the shutter stays open far longer than a camera's; it makes the places' pass 17 to 44 % dearer. **Leave it out at first.** The record has room for it: a cell's mean move, 12 bytes.
 
 ## How far rays may be shared
 
@@ -92,7 +115,7 @@ This piece stands by itself: it takes any filtered share of light (lamps, mirror
 6. The pixel's half width is the smaller of this and the usual one (.2 of the edge's mean width, at most 24).
 7. **Where it is under 20 px, the pixel casts rays of its own (16 when this was measured, 8 now) and halves the width.** Without this the bend is seen but the few rays left in the window are too noisy.
 
-**What it buys:** at that foot the worst place falls from 13.1 to 7.5, in the scene's 1080p quarter from 14.2 to 6.6, and the steps in motion from .76 / 2.0 to .68 / 1.5. In the other scenes the mean stayed or fell. **What it costs:** passes 1 to 5 .4 to 1.4 ms at 1080p, and rule 7's own rays: 3 to 16 % of the lit pixels over a whole 1080p picture, up to 62 % where fingers fill it.
+**What it buys:** at that foot the worst place falls from 13.1 to 7.5, in the scene's 1080p quarter from 14.2 to 6.6, and the steps in motion from .76 / 2.0 to .68 / 1.5. In the other scenes the mean stayed or fell. **What it costs:** passes 1 to 5 .1 to .6 ms at 1080p over one pixel in four, and rule 7's own rays: 2 to 10 % of the lit pixels over a whole 1080p picture.
 
 In the cracks' quarter a limit of 12 px in place of 20 cuts the pixels that ask from 7.3 % to .9 %, for a worst place of 7.5 in place of 6.4. Filtering by rows and then columns, each with its pixel's own width, is as good as the full window (.592 → .618 in the scene that lost most).
 
@@ -102,7 +125,7 @@ In the cracks' quarter a limit of 12 px in place of 20 cuts the pixels that ask 
 - **The map asks about blockers within 2 cm, the picture's rays end 2 cm short.** Otherwise a surface that touches the body is asked by nobody or twice.
 - **What the body hides of itself comes from the maps alone.** Asked by the picture's rays it boiled.
 - **A ray to a place under the horizon says nothing**: neither asked nor seen. Counted as arriving it lit the dark edges of fingers round a coil (worst place 14 → 5).
-- **Rays start off the surface, and are aimed from there.** Aimed from the surface itself, slanting faces shaded themselves.
+- **Rays start off the surface, and are aimed from there.** Aimed from the surface itself, slanting faces shaded themselves. The kernels here lift by a fixed .1 mm; in the engine, call `rayBegins` (`shaders/view3d/surfaces.slang`, on `c5/ray-start` for the 53rd), as lamps, sky and mirrored rays do.
 - **Asked and seen are weighed the same**, by channel. Any other quotient changes the light's colour or its sum.
 - **The pattern of pixels is 64 × 64.** One of 8 × 8 showed.
 - **One share for the whole body is enough.** Eight shares for eight parts of the swarm: .457 → .452.
@@ -110,7 +133,9 @@ In the cracks' quarter a limit of 12 px in place of 20 cuts the pixels that ask 
 
 ## Shiny surfaces
 
-With a lobe of width α the cut is held under .6 α, and the lobe is widened by half of size² / distance². The lobe's share is kept apart from the matte one: `lasked`, `lseen`. Tested for roughness .3, .45 and .6, metals among them. Error by scene (stream, hollow, neon, 480 × 270): .52 / 2.7 / 7.2, 1.1 / 5.5 / 7.2, .45 / 4.5 / 8.2; the tree's worst places are 45 to 78. It takes 1.3 to 2 times the cells. The kernels don't have it, so its time isn't known. Smoother surfaces are not this form's: they need rays of their own that follow the mirror.
+Only the full form has this ([`lit_cells`](glow.cpp)); the short form and the kernels light matte surfaces alone. With a lobe of width α the cut is held under .6 α, and the lobe is widened by half of size² / distance². The lobe's share is kept apart from the matte one: `lasked`, `lseen`. Tested for roughness .3, .45 and .6, metals among them. Error by scene (stream, hollow, neon, 480 × 270): .52 / 2.7 / 7.2, 1.1 / 5.5 / 7.2, .45 / 4.5 / 8.2; the tree's worst places are 45 to 78. It takes 1.3 to 2 times the cells.
+
+Reading a neighbour's lobe is a different thing from reading its matte light, since a lobe changes with the normal far faster. The closed form costs little, so a builder should try it at every pixel and read only the share from the places. Neither that nor its time has been tried. Smoother surfaces are not this form's: they need rays of their own that follow the mirror.
 
 ## Light thrown on
 
@@ -133,13 +158,17 @@ The table of ways is large: 4 bytes × 256 × places, so 187 MB for the stream a
 | record | bytes | how many |
 |---|---|---|
 | face: corners, emission | 48 | faces of the body, by frame |
-| cell | 96, and 40 for the walk that finds the cut, and 4 | 60 to 100 000 here |
-| map: light sent and hidden, by direction, with a border | 1 000 | one a cell of 8 cm or larger: 7 to 10 000 |
-| kept places of a map, 8 a direction | 6 100 (as 32-bit floats; 16-bit offsets from the cell would halve it) | one a cell of 8 cm: 4 to 5 000 |
-| list of a tile's cells | 4 a cell | at most 192 a tile |
-| by pixel: light, closeness and widths, asked, seen, twice | 8 each | |
+| cell | 96, and 40 for the walk that finds the cut | 60 to 100 000 here |
+| span: a cell's number, and which maps it holds | 12 | one a cell |
+| running sums of a map | 64 × 4, and 64 × 20 by channel while they are made | one a cell of 4 cm |
+| map: light sent and hidden, by direction, with a border | 1 000 | one a cell of 4 cm or larger |
+| kept places of a map, 8 a direction | 6 100 (32-bit floats; 16-bit offsets from the cell would halve it) | one a cell of 4 cm |
+| tile: two lists | 32, and 4 a cell | at most 384 cells a list |
+| place: light, way, asked, seen, share | 8 each; widths 4 | one in 4 pixels |
+| pixel: light, number on the list | 8, 4 | |
+| listed pixel: entry, light, asked, seen | 8, 28, 16 | 1 to 10 % of the lit pixels |
 
-Cracks, the largest: 14 MB of cells, 10 of maps, 31 of kept places. Stream: 2.9, 1.3, 4.0.
+Cracks, the largest: 14 700 cells of 4 cm; 14 MB of cells, 30 of maps, 90 of kept places. Stream (2 700 of 4 cm): 3, 6 and 17. Each of the other four: under 17 MB in all.
 
 - For a face: emission by frame. For a density (fire): cells of its own grid enter as faces that shine all ways; the maps' rays are weakened by what the density swallows.
 - The body's own frame, by frame of the film.
@@ -148,56 +177,70 @@ Cracks, the largest: 14 MB of cells, 10 of maps, 31 of kept places. Stream: 2.9,
 
 ## Cost
 
-1920 × 1080 on an L4, ms. The run had the card with other jobs beside it (busy 15 % of the time), so these are close, not times for the record. The two filter passes were timed in a later run, after a mend.
+1920 × 1080 on an L4, ms, the least of 40 frames, all in one run. The card had other jobs beside it (busy 12 % of the time), so these are close, not times for the record; an earlier run on a card busy 61 % gave the same within .2.
 
 | pass | stream | hollow | cracks | swarm | neon | near |
 |---|---|---|---|---|---|---|
-| maps | .5 | .2 | .5 | .4 | .1 | .7 |
-| tile cut | 1.7 | 1.6 | 2.0 | 1.6 | 1.4 | .5 |
-| sparse rays | 3.0 | 1.6 | 2.0 | 3.9 | 1.4 | 2.5 |
-| light and rays | 13.0 | 3.2 | 6.7 | 16.6 | 4.8 | 6.3 |
-| the filter's widths | 1.4 | .5 | .4 | 1.2 | 1.1 | .9 |
-| own rays | 2.6 | 1.3 | 3.1 | 1.3 | 1.6 | 10.4 |
-| filter | 1.6 | .7 | .6 | 1.3 | 1.3 | .9 |
-| **all** | **24** | **9** | **15** | **26** | **12** | **22** |
-| rays a lit pixel | 5.8 | 2.6 | 3.3 | 5.4 | 4.6 | 5.4 |
-| cells a tile | 20 | 36 | 92 | 100 | 17 | 10 |
+| maps | .46 | .27 | 1.24 | .25 | .10 | .40 |
+| their running sums, the atlas | .09 | .08 | .34 | .08 | .08 | .03 |
+| tile cut | .35 | .47 | .64 | .61 | .33 | .29 |
+| **places**: light and 8 rays | 1.72 | 1.65 | 1.95 | 3.42 | 1.20 | 3.56 |
+| blocks, bend, wide | .61 | .32 | .14 | .47 | .50 | .46 |
+| across, down | .58 | .52 | .23 | .27 | .53 | .36 |
+| read | .27 | .26 | .15 | .17 | .28 | .20 |
+| **own**: listed pixels | .96 | 1.02 | 1.36 | .57 | .40 | 1.22 |
+| their rows and columns | .13 | .09 | .07 | .05 | .07 | .06 |
+| **all** | **5.2** | **4.7** | **6.1** | **5.9** | **3.5** | **6.6** |
+| *fast* | 4.9 | 4.4 | 5.9 | 5.5 | 3.3 | 5.5 |
+| the full form, maps of 8 cm | 24 | 9 | 15 | 26 | 12 | 22 |
+| rays a lit pixel | 2.7 | 1.6 | 1.1 | 2.1 | 1.9 | 2.1 |
+| listed, of the lit pixels | 10 % | 5 % | 7 % | 2 % | 5 % | 4 % |
+| cells a tile | 22 | 38 | 118 | 112 | 18 | 10 |
 | cells / faces | 22 k / 127 k | 13 k / 31 k | 100 k / 95 k | 7 k / 40 k | 2.5 k / 5 k | 63 / 3.4 k |
-
-*fast*: at most 16.5 for the stream, 8.2 for the hollow, 12.4 for the cracks, 11.4 for the neon, timed on a busy card; swarm and near were disturbed too much to say.
 
 **Not in these times:** sorting and summing the cells, building the body's structure, lobes, fire, light thrown on.
 
-The card gives what the processor gives: against exact light the means of the two lie within .13 in every quarter, the card's the better where they lie furthest apart (it cuts finer, by tile).
+The card gives what the processor gives: beside exact light the means of the two lie within .07 in every quarter. Its worst hundredth is the larger in the hollow: 3.7 against 2.6.
 
-**The rays are the cost.** With none, the light pass takes 1 to 3 ms (swarm about 6). Ways down, none of them tried:
+**Where the time was, and is.** A ray's target was found by a walk down the tree, step by step in a memory that every lane reads elsewhere: 7 of 7.3 ms in the stream, with the rays' tracing only .3. The running sums took that away. What is left at the places is the closed form over a tile's cells (swarm: 112 of them) and the first ray's fixed cost: 1 ray takes 1.1 ms in the stream where 8 take 1.7. So fewer rays no longer save much. The next gains, none tried:
 
-- The sparse rays are thrown away after they have said where rays disagree. Counted as their pixels' own they would save up to a fifth of the rays.
-- The tile cut walks the tree from its root for each tile. Starting from a cut for 64 × 64 pixels should take most of its 1.6 ms.
-- Close to the body each own ray asks two structures (near: 10 ms). The body's own hiding there changes slowly over the surface.
-- Rays for every second pixel. On the processor 1 ray in place of 4 raises the mean by 10 to 30 % and the steps from 1.3 to 2.3.
+- Fewer cells a tile for swarm and cracks: their lists serve 16 × 16 pixels at two depths.
+- Maps only for what has changed. A stiff body's maps change only where a resting thing comes within 2 cm: the neon's and the swarm's could be kept.
+- Close by, each ray still asks two structures and walks to a face: most of what `near` costs.
 
 ## Where it fails
 
-- **Thin tubes that hide one another** (neon on the driving car): steps of 1.8 / 4.8. The maps are the cause: cells of 8 cm are too coarse for tubes of 15 mm. Rays that ask the body itself bring .28 / .49. **Maps for cells of 4 cm** (`maps=1`) bring 1.7 / 2.4, and lower the error of the neon (.56 → .50) and of the cracks (.58 → .51) as well. They take up to 4 times the maps' rays and bytes. I recommend them for the highest preset; the times above are with 8 cm.
-- **Behind the cracks, at the wall's foot**: a thin bright line is left, up to 7.5. About 5 of it is there without any filter: the 8 kept places of a map stand for a cell of 8 cm, and its nearest part hides first. Maps of 4 cm bring that 5 to 3.
-- **The hollow**: 6.9 in the worst hundredth of the small picture, along the floor's far edge, seen at a grazing angle. A cut three times finer takes a third off and needs six times the cells.
-- **Fingers 2 cm from a coil**: 5 at 1080p, at their edges.
-- **A fire**: the tree's mean is better (.16 against .21 in the small picture), its worst place is not (7.1 against 2.7).
+- **Thin tubes that hide one another** (neon on the driving car): steps of 1.8 / 3.6, the largest of all scenes, the same with every pixel asking. The maps are the cause, though they are for cells of 4 cm now; with 8 cm it was 1.8 / 4.8. Rays that ask the body itself bring .28 / .49. In stills side by side with exact light I don't see it.
+- **Hard edges cast by thin tubes**, on the wall behind the car: ragged by a pixel or two, with a faint red and blue fringe. Seen in a still enlarged four times.
+- **Behind the cracks, at the wall's foot**: a thin line is left, up to 5.3.
+- **The hollow**: 7.2 in the worst hundredth of the small picture, along the floor's far edge, seen at a grazing angle. A cut three times finer takes a third off and needs six times the cells.
+- **Fingers 2 cm from a coil**: 7 at 1080p, at their edges.
+- **A fire**: the tree's mean is better (.16 against .27 in the small picture), its worst place is not (7.1 against 3.3).
 
 ## Not proven
 
-- **That nobody notices it in motion.** Steps were measured, and stills looked at; nobody has yet watched the films at full size. 1.8 / 4.8 beside the neon car may well be seen.
-- **A few ms.** See the cost.
-- A shutter that is open while the body moves. The cells of one moment are used for the frame.
+- **That nobody notices it in motion.** The session that asked for this study watched films of the full form (16 frames of the neon, swarm, stream and fingers, beside exact light) and could not tell them apart. Films of the short form are made, but only their stills were looked at. All are quarters of a 1080p picture; no long shot has been watched, and the owner has seen none.
+- **The engine's own picture of a moving body under an open shutter.** Tested is how the light on resting and carried places blurs. For a body whose faces are other ones in each frame (lava) there is no move to take, so it was not tested at all.
+- **Several samples a pixel.** The passes here work on one surface a pixel. An edge pixel with two surfaces would put its second on the list; what that adds isn't known.
 - Things that move fast between body and surface, beyond the walkers and the hand here.
 - Bodies of more than about 130 000 faces, or more than one body: several go into one tree, but each with its own frame needs a tree of trees.
 - The sort and the sums of the cells on a card.
-- Mirror-like surfaces, glass, light inside skin and smoke.
+- 4K. Places are one in four pixels whatever the size, so about four times the picture's passes should be expected.
+- Lobes in the short form, mirror-like surfaces, glass, light inside skin and smoke.
 
 ## What was tried and dropped
 
-17 and 64 balls that follow the shape, each with its true shadow (480 × 270: worst place 9 to 51). A light tree with the same rays and the same filter: its worst places are 2 to 80 at 1080p, and its steps are 2 to 20 times larger. Blocks of faces by index. Rays that ask about the body too. Closed forms put right by their own rays. Aiming at a cell's middle. Terms of the first order for a cell's lean. Maps of 12 and 16 directions a side (1 % less bias, 4 times the memory). Maps for cells of 16 cm. Shares by groups.
+**For the picture.** 17 and 64 balls that follow the shape, each with its true shadow (480 × 270: worst place 9 to 51). A light tree with the same rays and the same filter: its worst places are 2 to 80 at 1080p, and its steps are 2 to 20 times larger. Blocks of faces by index. Rays that ask about the body too. Closed forms put right by their own rays. Aiming at a cell's middle. Terms of the first order for a cell's lean. Maps of 12 and 16 directions a side (1 % less bias, 4 times the memory). Maps for cells of 16 cm, and of 8 (the neon's steps 4.8 for 3.6, half the memory). Shares by groups.
+
+**For the time.**
+
+- Stopping early where a pixel's first rays all agree: as costly in the picture as fewer rays, and slower on the card.
+- Half of a place's rays as any-hit, in a second turn: slower.
+- One of 8 kept places for a larger cell, in place of the running sum: steps from .8 to 2.6.
+- 16 rays a place: steps from .81 to .74 only.
+- Filters up to 48 pixels: no gain.
+- Listing pixels where the places' light is uneven: no gain, more rays.
+- One list a tile: at outlines the near thing's cells lie at the bound and the far one is too coarse, 23 in the worst place of the neon.
 
 ## Taken from others
 
@@ -215,11 +258,11 @@ The card gives what the processor gives: against exact light the means of the tw
 `./setup.sh` once on a Linux machine with Embree, then through [`run.sh`](run.sh) (`GLOW_HOST` names the machine):
 
 ```
-./run.sh compare.py SCENE [--big X,Y] [--ways places,tree] [--gloss .3,.45,.6]   errors and a sheet of pictures
-./run.sh moves.py SCENE TIME [--big X,Y] [--hold]                                steadiness
+./run.sh compare.py SCENE [--big X,Y] [--ways glow,places,tree] [--gloss .3,.45,.6 --ways places]   errors and a sheet of pictures
+./run.sh moves.py SCENE TIME [--big X,Y] [--hold]                                steadiness, and the film
+./run.sh shutter.py SCENE TIME [--open .5] [--big X,Y]                           an open shutter over a moving body
 ./run.sh thrown.py SCENE                                                         light thrown on
-./run.sh foot.py                                                                 the wall's foot: which part went wrong
-./run.sh card_data.py SCENE TIME; card.sh SCENE... [--fast]; card_check.py       the card
+./run.sh card_data.py SCENE TIME; card.sh [--fast] [--parts] SCENE...; card_check.py       the card
 ```
 
-`big.sh`, on the machine itself, draws the tables of this page. Scenes: `hollow`, `stream`, `screen`, `neon`, `fire`; then `cracks`, `swarm`, `near`, made after the form stood. `places` in [`compare.py`](compare.py) is the form, with its settings.
+`big.sh`, on the machine itself, draws the tables of this page. Scenes: `hollow`, `stream`, `screen`, `neon`, `fire`; then `cracks`, `swarm`, `near`, made after the form stood. In [`compare.py`](compare.py), `glow` is the form, `glow4` *fast*, `places` the full form, `tree` the light tree, each with its settings.

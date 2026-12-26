@@ -1495,18 +1495,14 @@ extern "C" void lit_cells(World* w, const Spot* s, int W, int H, const Set* set_
 
 // ---- The same light from fewer places. One pixel of each 2 x 2 takes the light and some rays; how far its rays may be shared is found as before. Where that is far, the pixels between read their neighbours' light; where it isn't, or where no neighbour lies on their surface, they go on a list and ask for themselves.
 struct Coarse {
-    int rays = 4;          // of a place
-    int own = 16;          // of a pixel on the list, at most
-    int early = 4;         // after so many a pixel stops whose rays all say the same as the places about it; 0: never
+    int rays = 8;          // of a place; the fast form: 4
+    int own = 8;           // of a pixel on the list
     float dense = 20;      // pixels: under this width a pixel is on the list
     float bend = .1f, sure = 1;
-    float alike = .9f;     // of normals
+    float alike = .6f;     // of normals
     float reach = .2f;
     float widest = 24;
-    float closer = .15f;   // a place of whose light more than this is close asks for itself; over 1: never
-    int alone = 16;        // rays of a pixel with no place on its surface
-    float turned = 0;
-    float uneven = 1e9f;   // a pixel is on the list too where the light of the places about it differs by more than this part
+    float turned = .5f;    // a pixel whose light changes by more than this, or its inverse, on being turned to its normal is on the list
 };
 extern "C" void lit_coarse(World* w, const Spot* s, int W, int H, const Set* set_, const Coarse* how_, float* matte_, uint8_t* kind, double* stats) {
     const Set set = *set_;
@@ -1518,16 +1514,15 @@ extern "C" void lit_coarse(World* w, const Spot* s, int W, int H, const Set* set
     std::vector<Place> at(N2);
     std::atomic<long long> cast{0}, lit{0}, listed{0}, sums{0}, castOwn{0};
     const V* moves = shutter_.n ? shutter_.moves : nullptr;
-    auto ask = [&](int i, uint32_t share, const Parts& p, float many, float after, uint32_t salt, V& asked, V& seen, float& n, float& narrow, float& stopped, long long& rays) {
+    auto ask = [&](int i, uint32_t share, const Parts& p, float many, uint32_t salt, V& asked, V& seen, float& n, float& narrow, float& stopped, long long& rays) {
         int turn = int(share * 5 % 16);
         for (int k = 0; k < p.n; ++k) {
             const Part& a = p.p[k];
-            const float want = many * a.c / p.c, had = after * a.c / p.c;
+            const float want = many * a.c / p.c;
             const uint32_t id = cs.cell[a.cell].id ^ salt;
             const float t = std::fmod(radical(share) + turned(id), 1.f), mc = grey(a.m) / std::max(grey(p.m), 1e-20f);
             const V whole = a.m * (1 / std::max(grey(a.m), 1e-20f));
             for (int r = 0; r < 64 && r + t < want; ++r) {
-                if (r + t < had) continue;
                 V tint = whole;
                 const int moment = shutter_.n ? turn++ % shutter_.n : 0;  // each ray looks at a moment of its own
                 const World* world = shutter_.n ? shutter_.world[moment] : w;
@@ -1572,7 +1567,7 @@ extern "C" void lit_coarse(World* w, const Spot* s, int W, int H, const Set* set
             o.w[0] = o.wx > 0 ? 3.46f * std::sqrt(std::max(form(p.ways, ax * (1 / o.wx)), 1e-10f)) / o.wx : 0;
             o.w[1] = o.wy > 0 ? 3.46f * std::sqrt(std::max(form(p.ways, ay * (1 / o.wy)), 1e-10f)) / o.wy : 0;
             if (p.c <= 0) continue;
-            ask(o.px, longShare(x, y), p, float(how.rays), 0, 0, o.asked, o.seen, o.n, o.narrow, o.stopped, r);
+            ask(o.px, longShare(x, y), p, float(how.rays), 0, o.asked, o.seen, o.n, o.narrow, o.stopped, r);
         }
         cast += r;
     });
@@ -1651,8 +1646,7 @@ extern "C" void lit_coarse(World* w, const Spot* s, int W, int H, const Set* set
             const float fast = stopped > 0 ? narrow / stopped : 0, ux = sum > 0 ? sum / sx : 1e9f, uy = sum > 0 ? sum / sy : 1e9f;
             const float ex = fast > 0 ? o.w[0] / fast : 1e9f, ey = fast > 0 ? o.w[1] / fast : 1e9f;
             const bool bends = std::min(ux, uy) < how.dense;
-            dense[y * w2 + x] = stopped > 0 && (bends || std::min(ex, ey) < 3 || o.close >= how.closer);
-            if (o.close >= how.closer) dense[y * w2 + x] = 1;
+            dense[y * w2 + x] = stopped > 0 && (bends || std::min(ex, ey) < 3);
             o.w[0] = std::max(std::min(std::clamp(how.reach * ex, 1.f, how.widest), ux * (bends ? .5f : 1)), 1.f);
             o.w[1] = std::max(std::min(std::clamp(how.reach * ey, 1.f, how.widest), uy * (bends ? .5f : 1)), 1.f);
         }
@@ -1680,13 +1674,11 @@ extern "C" void lit_coarse(World* w, const Spot* s, int W, int H, const Set* set
     std::vector<int> mine(W * H, -1);
     std::vector<int> list;
     std::vector<V> read(W * H);
-    std::vector<uint8_t> alone(W * H, 0);
-    auto from = [&](int i, V& light, V& share, V& all, bool& edge) {
+    auto from = [&](int i, V& light, bool& edge) {
         const int x = i % W, y = i / W;
         float sum = 0;
-        light = share = all = {};
+        light = {};
         edge = false;
-        float least = 1e30f, most = 0;
         for (int v = -1; v <= 1; ++v) for (int u = -1; u <= 1; ++u) {
             const int X = x / 2 + u, Y = y / 2 + v;
             if (X < 0 || Y < 0 || X >= w2 || Y >= h2) continue;
@@ -1697,23 +1689,19 @@ extern "C" void lit_coarse(World* w, const Spot* s, int W, int H, const Set* set
             if (dense[Y * w2 + X]) edge = true;
             const float h = dot(q.way, s[q.px].n), k = (std::max(dot(q.way, s[i].n), 0.f) + .1f) / (std::max(h, 0.f) + .1f);
             if (k < how.turned || k > 1 / how.turned) edge = true;  // turned so far that it has to look for itself
-            const float g = grey(q.m) * k;
-            if (dx <= 2 && dy <= 2) least = std::min(least, g), most = std::max(most, g);
-            light += q.m * q.share * (f * k), all += q.m * (f * k), share += q.share * f, sum += f;
+            light += q.m * q.share * (f * k), sum += f;
         }
-        if (most > least * (1 + how.uneven)) edge = true;
-        if (sum > 0) light = light * (1 / sum), share = share * (1 / sum), all = all * (1 / sum);
+        if (sum > 0) light = light * (1 / sum);
         return sum;
     };
     for (int i = 0; i < W * H; ++i) {
         if (s[i].id < 0) continue;
-        V l, sh, all;
+        V l;
         bool edge;
-        const float sum = from(i, l, sh, all, edge);
+        const float sum = from(i, l, edge);
         read[i] = l;
         if (sum <= 0 || edge) mine[i] = int(list.size()), list.push_back(i);
         if (kind) kind[i] = sum <= 0 ? 2 : edge ? 1 : 0;
-        alone[i] = sum <= 0;
     }
     listed = (long long)list.size();
     std::vector<Own> own(list.size());
@@ -1728,22 +1716,7 @@ extern "C" void lit_coarse(World* w, const Spot* s, int W, int H, const Set* set
             o.m = p.m;
             if (p.c <= 0) continue;
             float narrow = 0, stopped = 0;
-            const uint32_t salt = 0x9e37u;
-            const float first = how.early > 0 ? float(how.early) : float(how.own);
-            ask(i, longShare(x, y), p, first, 0, salt, o.asked, o.seen, o.n, narrow, stopped, r);
-            if (alone[i] && how.alone <= how.early) continue;
-            if (how.early > 0 && how.early < how.own) {
-                V l, sh, all;
-                bool edge;
-                const float about = from(i, l, sh, all, edge), mineS = grey(o.seen) / std::max(grey(o.asked), 1e-20f);
-                if (about > 0 && o.n > 0 && (stopped == 0 || stopped == o.n) && std::abs(mineS - grey(sh)) < .02f) continue;
-                Own again;  // more rays than before hold the first ones
-                again.m = p.m;
-                long long r2 = 0;
-                ask(i, longShare(x, y), p, float(how.own), 0, salt, again.asked, again.seen, again.n, narrow, stopped, r2);
-                r += std::max<long long>(r2 - (long long)o.n, 0);
-                o = again;
-            }
+            ask(i, longShare(x, y), p, float(how.own), 0x9e37u, o.asked, o.seen, o.n, narrow, stopped, r);
         }
         cast += r, castOwn += r;
     });

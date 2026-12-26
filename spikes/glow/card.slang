@@ -20,8 +20,7 @@ struct Args {
     float open, corners, astride, close, near, fair, fairMost, fairLeast;
     uint rays, ownRays;
     float reach, widest, bend, sure, dense, least, alike;
-    uint tile, placeRays, early, part, listed, dry, half_;
-    float uneven;
+    uint tile, placeRays, part, listed, dry;
     uint mapsAll, moves;
     float3 from, right, up, ahead;
 };
@@ -346,7 +345,7 @@ float meets(RaytracingAccelerationStructure s, float3 o, float3 d, float near, f
     return q.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? q.CommittedRayT() : 1e30;
 }
 struct Heard { float3 m, way, asked, seen; float narrow, stopped, count, close; float2 wide; };
-struct Pick { uint cell; float u, weight, few; float3 tint; };
+struct Pick { uint cell; float u, weight; float3 tint; };
 // What a ray to a cell finds: how far it came (1e30: all the way) and what part of the light it lets by.
 float2 sent(Pick a, float3 at, float3 n, float3 gn, bool any_, out float far, out bool under) {
     const float3 from = at + gn * 1e-4;
@@ -367,8 +366,8 @@ float2 sent(Pick a, float3 at, float3 n, float3 gn, bool any_, out float far, ou
     }
     return float2(hit, open);
 }
-// A place's light with nothing else in the way, and of its cells about `many` asked by rays; as sumCells and ask in glow.cpp. The cells it asks are those whose part lies over a number that belongs to place and cell. early: so many first; where they all say `about`, no more.
-Heard look(uint2 px, uint sh, uint many, uint early, float about, uint salt, bool first) {
+// A place's light with nothing else in the way, and of its cells about `many` asked by rays; as sumCells and ask in glow.cpp. The cells it asks are those whose part lies over a number that belongs to place and cell.
+Heard look(uint2 px, uint sh, uint many, uint salt, bool first) {
     Heard o = {};
     const float3 at = tAt[px].xyz, n = tN[px].xyz, gn = tG[px].xyz;
     const uint at_ = 2 * (px.y / g.tile * ((g.size.x + g.tile - 1) / g.tile) + px.x / g.tile);
@@ -408,36 +407,23 @@ Heard look(uint2 px, uint sh, uint many, uint early, float about, uint salt, boo
     float3 tint_;
     uint picks = 0;
     for (uint k = 0; k < l.y; ++k) {
-        const float part_ = c[k] * by, want = many * part_, want1 = early * part_;
+        const float part_ = c[k] * by, want = many * part_;
         const uint i = tileList[l.x + k], id = spans[i].id ^ salt;
         const float t = frac(r0 + turned(id));
         if (t >= want) continue;
-        const float weight = part_ / min(want, 1) / (want > 1 ? ceil(want - t) : 1), few = part_ / min(want1, 1) / (want1 > 1 ? ceil(want1 - t) : 1), u = r1 + turned(id + 7);
+        const float weight = part_ / min(want, 1) / (want > 1 ? ceil(want - t) : 1), u = r1 + turned(id + 7);
         if (picks < 16) tint_ = cells[i].light / max(grey(cells[i].light), 1e-20);
-        for (uint r = 0; float(r) + t < want && picks < 16; ++r) { Pick a; a.cell = i, a.u = frac(u + r * .618034), a.weight = weight, a.few = float(r) + t < want1 ? few : 0, a.tint = tint_; pick[picks++] = a; }
+        for (uint r = 0; float(r) + t < want && picks < 16; ++r) { Pick a; a.cell = i, a.u = frac(u + r * .618034), a.weight = weight, a.tint = tint_; pick[picks++] = a; }
     }
-    // the first ones first
-    float open[16];
-    [ForceUnroll] for (uint turn = 0; turn < 2; ++turn) {
-        for (uint k = 0; k < picks; ++k) {
-            if ((pick[k].few > 0) == (turn == 1)) continue;
-            float far;
-            bool under;
-            const float2 x = sent(pick[k], at, n, gn, !first || (g.half_ != 0 && (k & 1) != 0), far, under);
-            open[k] = under ? -1 : x.y;
-            if (under) continue;
-            o.count += 1;
-            if (x.x < 1e29) o.narrow += 1 / max(x.x, 1e-4) - 1 / far, o.stopped += 1;
-        }
-        const bool done = turn == 1 || (o.count > 0 && (o.stopped == 0 || o.stopped == o.count) && abs((o.stopped == 0 ? 1 : 0) - about) < .02);
-        if (!done) continue;
-        for (uint k = 0; k < picks; ++k) {
-            const float w = turn == 1 ? pick[k].weight : pick[k].few;
-            if (w <= 0 || open[k] < 0) continue;
-            const float3 tint = pick[k].tint * w;
-            o.asked += tint, o.seen += tint * open[k];
-        }
-        break;
+    for (uint k = 0; k < picks; ++k) {
+        float far;
+        bool under;
+        const float2 x = sent(pick[k], at, n, gn, !first, far, under);
+        if (under) continue;
+        o.count += 1;
+        if (x.x < 1e29) o.narrow += 1 / max(x.x, 1e-4) - 1 / far, o.stopped += 1;
+        const float3 tint = pick[k].tint * pick[k].weight;
+        o.asked += tint, o.seen += tint * x.y;
     }
     return o;
 }
@@ -451,7 +437,7 @@ void csPlaces(uint3 id : SV_DispatchThreadID) {
     float which = 0;
     for (uint k = 0; k < 4 && which == 0; ++k) { const uint2 p = id.xy * 2 + uint2((first ^ k) & 1, (first ^ k) >> 1); if (all(p < g.size) && tDeep[p] > 0) which = 1 + (first ^ k); }
     Heard h = {};
-    if (which > 0) h = look(pixelOf(id.xy, which), share(id.xy), g.placeRays, g.placeRays, 2, 0, true);
+    if (which > 0) h = look(pixelOf(id.xy, which), share(id.xy), g.placeRays, 0, true);
     oWhole[id.xy] = float4(h.m, which), oWay[id.xy] = float4(h.way, h.count), oAsked[id.xy] = float4(h.asked, h.narrow), oSeen[id.xy] = float4(h.seen, h.stopped), oWide[id.xy] = h.wide;
 }
 
@@ -581,13 +567,13 @@ void csDown(uint3 id : SV_DispatchThreadID) {
     oShare[id.xy] = float4(o, 0);
 }
 // Each pixel: read from the places about it that lie on its surface, each turned to the pixel's own normal; or put on the list, where none does or where the places say that it asks for itself.
-float readAt(uint2 px, out float3 light, out float share_, out bool alone) {
-    light = 0, share_ = 0, alone = false;
+float readAt(uint2 px, out float3 light, out bool alone) {
+    light = 0, alone = false;
     const float z = tDeep[px], tol = stepAt(px);
     const float3 n = tTurn[px].xyz, gn = tG[px].xyz;
     const float a = dot(through(px), gn) * z;
     const int2 half_ = int2(g.size + 1) / 2;
-    float sum = 0, least = 1e30, most = 0;
+    float sum = 0;
     for (int y = -1; y <= 1; ++y) for (int x = -1; x <= 1; ++x) {
         const int2 q = int2(px / 2) + int2(x, y);
         if (any(q < 0) || any(q >= half_)) continue;
@@ -603,12 +589,9 @@ float readAt(uint2 px, out float3 light, out float share_, out bool alone) {
         const float3 way = tWay[q].xyz, s = tShare[q].rgb;
         const float k = (max(dot(way, n), 0) + .1) / (max(dot(way, turn), 0) + .1);
         alone |= k < .5 || k > 2;  // turned so far that it has to look for itself
-        const float lum = grey(m.rgb) * k;
-        if (all(d >= .5)) least = min(least, lum), most = max(most, lum);
-        light += m.rgb * s * (f * k), share_ += grey(s) * f, sum += f;
+        light += m.rgb * s * (f * k), sum += f;
     }
-    if (most > least * (1 + g.uneven)) alone = true;
-    if (sum > 0) light /= sum, share_ /= sum;
+    if (sum > 0) light /= sum;
     return sum;
 }
 groupshared uint found;
@@ -620,7 +603,7 @@ void csRead(uint3 id : SV_DispatchThreadID, uint index : SV_GroupIndex) {
     float3 light = 0;
     bool mine = false;
     uint at = 0;
-    if (some) { float s; bool alone; mine = readAt(id.xy, light, s, alone) <= 0 || alone; if (mine) InterlockedAdd(found, 1, at); }
+    if (some) { bool alone; mine = readAt(id.xy, light, alone) <= 0 || alone; if (mine) InterlockedAdd(found, 1, at); }
     GroupMemoryBarrierWithGroupSync();
     uint many = found;
     if (index == 0 && many > 0) { uint from; InterlockedAdd(counts[0], many, from); found = from; }
@@ -636,11 +619,7 @@ void csOwn(uint3 id : SV_DispatchThreadID) {
     if (id.x >= g.listed) return;
     const uint at = listed[id.x].x;
     const uint2 p = uint2(at & 0xffff, at >> 16);
-    float3 light;
-    float about;
-    bool alone;
-    if (readAt(p, light, about, alone) <= 0) about = 2;
-    const Heard h = look(p, share(p), about > 1.5 ? 4 : g.ownRays, g.early, about, 0x9e37u, false);
+    const Heard h = look(p, share(p), g.ownRays, 0x9e37u, false);
     Own o;
     o.whole = h.m, o.asked[0] = pack(h.asked.x, h.asked.y), o.asked[1] = pack(h.asked.z, h.count), o.seen[0] = pack(h.seen.x, h.seen.y), o.seen[1] = pack(h.seen.z, h.stopped);
     ownOut[id.x] = o;

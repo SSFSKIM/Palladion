@@ -4,33 +4,16 @@ import argparse
 from glow import *
 
 BASE = dict(open=.25, corners=.35, reach=.2)
+# The full form: every pixel asks for itself. The short one ("glow") takes its cells, maps and widths, and asks at one pixel in four.
 PLACES = dict(finest=0, maps=1, maprays=16, open=.15, corners=.35, reach=.2, widest=24, sharp=.6, bend=.1, sure=1., dense=20., own=16, apart=1, fair=.05, fairMost=4., fairLeast=3.)
 WAYS = dict(
-    form=BASE, soft=BASE | dict(open=.3, soft=.4), coarse=dict(open=.35, corners=.5), fine=dict(open=.15, corners=.25),
-    r8=BASE | dict(rays=8), rest=BASE | dict(settle=0),
-    reach15=BASE | dict(reach=.15), least2=BASE | dict(least=2.), few40=BASE | dict(few=40.), own64=BASE | dict(own=64), even2=BASE | dict(even=.2), wide12=BASE | dict(widest=12),
-    raw=BASE | dict(filter=0, own=0, settle=0), own=BASE | dict(filter=0, own=64, settle=0),
-    mine=BASE | dict(ratio=0), tree=BASE | dict(open=1e9, corners=0, ratio=0, classic=1, settle=0),
-    places=PLACES, p8=PLACES | dict(groups=8), pr8=PLACES | dict(rays=8), p8r8=PLACES | dict(rays=8, groups=8), pcoarse=PLACES | dict(open=.25), pfine=PLACES | dict(open=.1), psoft=PLACES | dict(open=.2, soft=.4),
-    pgrey=PLACES | dict(colour=0), pc0=PLACES | dict(close=0.), pc24=PLACES | dict(close=.24), pc16o64=PLACES | dict(own=64), sharp6=PLACES | dict(sharp=.6), sharp24=PLACES | dict(sharp=2.4), sharp99=PLACES | dict(sharp=99.), ph=PLACES | dict(held=1), ph16=PLACES | dict(held=1, maps=1), m2=PLACES | dict(maps=2), w8=PLACES | dict(widest=8), pr8o64=PLACES | dict(rays=8, own=64), po64=PLACES | dict(own=64), pc5=PLACES | dict(corners=.5), pc2=PLACES | dict(corners=.2),
-    pnomap=PLACES | dict(maprays=0), pmap3=PLACES | dict(maps=3), pmaps8=PLACES | dict(maprays=8), pmap1=PLACES | dict(maps=1), pmore=PLACES | dict(maprays=64), pfinest1=PLACES | dict(finest=1), pown=PLACES | dict(settle=0, rays=64, own=0, reach=0.),
-    apart=PLACES | dict(apart=1), was=PLACES | dict(bend=0., dense=0., own=32),
-    f1=PLACES | dict(fair=.02), f2=PLACES | dict(fair=.05), f3=PLACES | dict(fair=.02, fairMost=6., fairLeast=3.), f4=PLACES | dict(open=.25, fair=.02, fairMost=3., fairLeast=3.), f5=PLACES | dict(open=.2, fair=.05, fairMost=4., fairLeast=3.),
-    r1=PLACES | dict(rays=1), r2=PLACES | dict(rays=2), r1o8=PLACES | dict(rays=1, own=8), r2o8=PLACES | dict(rays=2, own=8), r1f=PLACES | dict(rays=1, few=100.), r1s=PLACES | dict(rays=1, sure=.7),
-    fast=PLACES | dict(rays=2, own=8),
-    old=PLACES | dict(bend=0., dense=0., own=32, apart=0, fair=0., faces=0, weigh=0), oldf=PLACES | dict(faces=0), oldw=PLACES | dict(weigh=0), oldc=PLACES | dict(fair=0.),
-    x6=PLACES | dict(close=.5), x7=PLACES | dict(open=.05), x8=PLACES | dict(corners=.02, open=.05, close=99., settle=0, rays=128, own=0, filter=0, reach=0., apart=0), pmore1=PLACES | dict(maps=1, maprays=64),
-    x1=PLACES | dict(corners=.1), x2=PLACES | dict(corners=.02), x3=PLACES | dict(corners=.02, open=.05), x4=PLACES | dict(settle=0, rays=128, own=0, filter=0, reach=0.), x5=PLACES | dict(corners=.02, open=.03, close=.5, settle=0, rays=256, own=0, filter=0, reach=0.),
-    n12c32=PLACES | dict(bend=.1, sure=1., dense=12., close=.32), n12f1=PLACES | dict(bend=.1, sure=1., dense=12., finest=0, corners=.2),
-    n20=PLACES | dict(bend=.1, sure=1., dense=20.), n20o16=PLACES | dict(bend=.1, sure=1., dense=20., own=16), n12=PLACES | dict(bend=.1, sure=1., dense=12.), n20s2=PLACES | dict(bend=.1, sure=2., dense=20.),
-    glow=PLACES | dict(how=dict(rays=8)), glow4=PLACES | dict(how=dict(rays=4)),
+    glow=PLACES | dict(how=dict(rays=8)), glow4=PLACES | dict(how=dict(rays=4)), places=PLACES,
+    raw=PLACES | dict(settle=0, own=0, filter=0, reach=0., rays=128),  # its cells and maps alone: many rays, no filter
+    tree=BASE | dict(open=1e9, corners=0, ratio=0, classic=1, settle=0),
     balls17=17, balls64=64)
 
 
 def way(w, name, lobes=False):
-    if isinstance(name, str) and name.startswith("wide"):
-        L.wide(ctypes.c_float(float(name[4:])))
-        name = "sharp6"
     k = WAYS[name] if isinstance(name, str) else name
     if isinstance(k, dict):
         k = dict(k)
@@ -45,7 +28,7 @@ def way(w, name, lobes=False):
 
 if __name__ == "__main__":
     a = argparse.ArgumentParser()
-    a.add_argument("scene"), a.add_argument("--times"), a.add_argument("--crop", default="0,0,1,1"), a.add_argument("--ways", default="places,pr8,pmap3,pmap1,pmaps8,pfine,pown"), a.add_argument("--size", default="480x270"), a.add_argument("--big", help="a corner x,y of the 1080p picture (0 to .75): that quarter by quarter, pixel for pixel")
+    a.add_argument("scene"), a.add_argument("--times"), a.add_argument("--crop", default="0,0,1,1"), a.add_argument("--ways", default="glow,glow4,places,tree"), a.add_argument("--size", default="480x270"), a.add_argument("--big", help="a corner x,y of the 1080p picture (0 to .75): that quarter by quarter, pixel for pixel")
     a.add_argument("--exact", type=int, default=16384), a.add_argument("--out", default=""), a.add_argument("--order", type=int, default=1), a.add_argument("--block", type=int, default=64), a.add_argument("--sheet", type=int, default=2), a.add_argument("--gloss", help="roughnesses, dealt to the scene's colours in turn; every third is a metal")
     o = a.parse_args()
     s = scenes.SCENES[o.scene]()
