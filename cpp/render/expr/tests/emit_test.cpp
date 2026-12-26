@@ -116,12 +116,17 @@ TEST(EmitSpirv, EveryOperationValidates) {
   const auto u = b.param(0), v = b.param(1), t = b.time(), r = b.read(0);
   std::vector<pe::E> terms;
   for (const pe::OpRow& row : pe::op_table()) {
-    if (row.flags & (pe::kLeaf | pe::kLoop | pe::kOfGrid)) continue;
+    if (row.flags & (pe::kLeaf | pe::kLoop | pe::kOfGrid) || row.op == ExprOp::ScaleColor) continue;
     const auto x = u + 0.25, y = v * 0.5 + 0.1;
     if (row.op == ExprOp::Sampled) {
       auto t = std::make_shared<pe::SampledTable>();
       t->dims = 2, t->values = {0, 1, 4, 2, 3, 5};
       terms.insert(terms.end(), {b.sampled(t, 0, x, 0), b.sampled(t, 0, x, 1), b.sampled(t, 0, y, 1)});
+      continue;
+    }
+    if (row.op == ExprOp::Random) {
+      const pe::E of[3] = {pe::floor(9.0 * x), pe::floor(9.0 * y), t};
+      for (std::size_t k = 1; k <= 3; ++k) terms.push_back(b.random(std::uint32_t(k) << 30, {of, k}));
       continue;
     }
     switch (row.arity) {

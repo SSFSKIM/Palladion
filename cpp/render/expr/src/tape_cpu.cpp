@@ -40,6 +40,26 @@ float mod_value(float a, float b, float& k) {
   return r == 0.0f ? (std::signbit(b) ? -0.0f : 0.0f) : r;
 }
 
+// The nearest whole number modulo 2^32, and the hash of three (codegen.cpp's whole_bits and chance are the same).
+std::uint32_t whole_bits(float x) {
+  const float n = std::floor(x + 0.5f), size = std::fabs(n);
+  const std::uint32_t bits = std::uint32_t(size - std::floor(size * 0x1p-32f) * 0x1p32f);
+  return n < 0.0f ? 0u - bits : bits;
+}
+float chance(std::uint32_t seed, float x, float y, float z) {
+  if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) return std::nanf("");
+  std::uint32_t a = whole_bits(x) ^ seed, b = whole_bits(y), c = whole_bits(z) ^ (seed * 0x85ebca6bu);
+  const auto stir = [&] {
+    const std::uint32_t bc = b * c, ca = c * a, ab = a * b;
+    a += bc, b += ca, c += ab;
+  };
+  a = a * 1664525u + 1013904223u, b = b * 1664525u + 1013904223u, c = c * 1664525u + 1013904223u;
+  stir();
+  a ^= a >> 16, b ^= b >> 16, c ^= c >> 16;
+  stir();
+  return float(a >> 8) * 0x1p-24f;
+}
+
 // A column of a table at A (codegen.cpp's sampled is the same): `h` its header, `t` the words that it counts in.
 R sampled(std::span<const std::uint32_t> t, const std::uint32_t* h, const R& A) {
   const auto at = [&](std::uint32_t k) { return std::bit_cast<float>(t[h[0] + k]); };
@@ -165,6 +185,7 @@ TapeResult run_tape(std::span<const std::uint32_t> t, float u, float v, std::spa
             o.v = std::isnan(A.v) ? A.v : std::isnan(B.v) ? B.v : o.v;
           } break;
           case ExprOp::Sampled: o = sampled(t, &t[w[2]], A); break;
+          case ExprOp::Random: o.v = chance((w[1] >> 16) | (w[2] & 0xFFFF0000u), A.v, B.v, C.v); break;
           case ExprOp::Lt: o.v = A.v < B.v ? 1.0f : 0.0f; break;
           case ExprOp::Le: o.v = A.v <= B.v ? 1.0f : 0.0f; break;
           case ExprOp::Eq: o.v = A.v == B.v ? 1.0f : 0.0f; break;

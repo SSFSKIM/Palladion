@@ -143,6 +143,27 @@ TEST(Tape, ModWithinS5Tolerance) {
   }
 }
 
+/// Chance has the operation table's own bits, for whole numbers of any sign that f32 has.
+TEST(Tape, RandomIsTheTablesToTheBit) {
+  pe::Builder b;
+  const pe::E n[3] = {b.param(0), b.param(1), -b.param(1)};
+  const std::uint32_t outputs[3] = {b.random(0xFFFF0001u, {n, 1}).id, b.random(12345u, {n, 2}).id, b.random(7u, n).id};
+  std::string error;
+  const auto l = lower(b.graph, outputs, 2, error);
+  ASSERT_TRUE(l) << error;
+  const auto tape = compile_tape(*l, error);
+  ASSERT_TRUE(tape) << error;
+  const auto program = pe::Program::compile(b.graph, outputs, 2, error);
+  ASSERT_TRUE(program) << error;
+  for (const double x : {0., 1., -1., 77., -4096., 16777216., 3e9, -5e9, 1e15, 2.4, -2.5}) {
+    const double at[2] = {double(float(x)), double(float(x / 2))};
+    double want[3];
+    program->evaluate(pe::Point{0, at}, want);
+    const TapeResult got = run_tape(tape->words, float(at[0]), float(at[1]), {});
+    for (int k = 0; k < 3; ++k) EXPECT_EQ(double(got.p[std::size_t(k)]), want[k]) << x << " " << k;
+  }
+}
+
 /// A plot of `f` of the parameter over [u0, u1].
 pe::testing::ReferenceExpr plot(const char* id, double u0, double u1, const std::function<pe::E(pe::Builder&, pe::E)>& f) {
   pe::testing::ReferenceExpr e;

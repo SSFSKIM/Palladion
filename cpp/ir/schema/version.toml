@@ -64,5 +64,7 @@
 # 67: a painted surface: ShaderPoint.PaintedSurface, Shader.lamps, BakedShader.lamps.
 # 69: where a Table stands along its samples is its node's SampleTime, as a SampledField's is, and no longer an expression
 #     of its own (Table.sample_time).
-version = 69
-fingerprint = "ac42dbc6397473e4f186c121d13ddd7174d4a8c1c43ffe75ed158cea91b02892"
+# 70: one scale from value to colour: ColorScale with its ScaleRange and ScaleSpacing, ExprOp.ScaleColor, ColorBy.scale. And
+#     chance in a formula: ExprOp.Random.
+version = 70
+fingerprint = "8dbdc3dafe7bf937577dfbe7e2722bda2a698c6c13d66f92ed88a5d453135cec"

@@ -61,7 +61,9 @@
 # C3 (Table's SampleTime; N1's read of it is owed): copies follow where their tables stand along the samples, in
 # static_path.cpp, in the read graph, in varies.cpp and in presence.cpp alike; the Copies' Geometry step finds it, as its own time
 # sees it, and the writer takes the rows there (EvaluatedNode::along, Writer::step).
-frame_snapshot.cpp	69fc6c244316c3f4c9b0550a59c54df7
+# C3 (schema 70; N1's read of it is owed): a snapshot of a scene with a ColorScale is refused by name, and nothing else of the file
+# changes; the description's oracle alone holds the writer to a surface's scale and to what is not drawn for want of a colour.
+frame_snapshot.cpp	5e319107b4af70cde950f4223675a986
 # C7 (schema 65, varies.cpp written with it): a Footage's SampleTime is read as the shutter opens, as a shader's values are, and
 # by what shows it alone: an ImagePaint that shows one varies with its picture, in its slot where nothing sets its time.
 static_path.cpp	b8fe5aea455c8547b44299b728fbde20
@@ -89,7 +91,9 @@ facts_through_reads	96f52c4618a2869465d7f670be122c69
 # has both).
 # C7 (schema 65, varies.cpp written with it): an ImagePaint waits for its Footage's SampleTime (kFootageProps, given_by), and a
 # shader that reads one does by the list of its fields'.
-read_graph	a628d261bfa90cc4a5050da1b639a6ce
+# C3 (schema 70; N1's read of it is owed): a surface coloured by a ColorScale waits, as its paint, for that scale's ScaleRange
+# (gradient_follows by NodePrep::shader_values, the same list varies.cpp takes); no surface moves or thins by it.
+read_graph	a3e6b63dc038e826763fec9719815c59
 point_frames	9627fd6f8811129b3784611e7effeac3
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b

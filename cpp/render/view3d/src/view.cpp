@@ -358,7 +358,7 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
     } else {
       head.across = draw.kernel.u_samples, head.down = draw.kernel.v_samples;
     }
-    head.lines = draw.lines.has_value(), head.sky = scene::shows_sky(draw);
+    head.more = (draw.lines ? abi::kLinesFollow : 0) | (scene::shows_sky(draw) ? abi::kShowsSky : 0);
     if (const auto& by = draw.color_by; by && by->value > schema::SurfaceValue::Z) {
       if (by->value == schema::SurfaceValue::Vertex) {
         head.value = mesh(on.draw).skin.value, head.stride = 1;
@@ -367,6 +367,11 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
       }
       const auto place = scene::value_place(*by);
       head.scale = place[0], head.shift = place[3];
+    }
+    if (head.list = on.scale; head.list) {
+      const auto place = scene::scale_place(*draw.color_by).value_or(scene::ScalePlace{});
+      head.scale = place.scale, head.shift = place.shift;
+      if (!head.value) head.stride = std::uint32_t(draw.color_by->value);
     }
     heads_.emplace_back(on.first, head);
     std::uint32_t entry = on.first;
