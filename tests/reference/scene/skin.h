@@ -27,7 +27,8 @@ class Skin {
  public:
   /// Walls of two bodies nearer than this, as a share of the whole's size, are flush: neither is skin.
   static constexpr double kFlush = 2e-6;
-  /// Of triangles whose fronts look outwards; a place that they wind around more than zero times lies inside.
+  /// Of triangles whose fronts look outwards; a place that they wind around more than zero times lies inside. Throws where
+  /// they leave more open than the cracks between surfaces that are cut into triangles each by itself.
   explicit Skin(std::vector<Triangle> triangles, int threads = 1);
   /// How often they wind around a place that lies on none of them.
   int winds(const Vec& p) const;
@@ -48,6 +49,8 @@ class Skin {
     explicit Boxes(std::vector<Triangle> of);
     void part(std::size_t at, std::uint32_t first, std::uint32_t last);
   };
+  int winds(const Vec& p, const Vec& along) const;  // as a ray that way tells, which has length 1
+  void closed() const;
   void cut(const Triangle& t, std::vector<Triangle>& out) const;
   Tree tree_;
   Boxes all_, skin_;

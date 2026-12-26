@@ -1433,7 +1433,11 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
           all.push_back({a, turned ? c : b, turned ? b : c, 0, std::uint32_t(all.size())});
         }
       }
-      made.skin = std::make_shared<const Skin>(std::move(all), choices.threads);
+      try {
+        made.skin = std::make_shared<const Skin>(std::move(all), choices.threads);
+      } catch (const std::runtime_error& e) {
+        throw Refused(world.bodies[first].name + ": how deep a place lies in " + e.what());
+      }
       kept = std::move(made);
     }
     world.bodies[first].skin = kept.skin;

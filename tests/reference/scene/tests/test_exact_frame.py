@@ -816,17 +816,22 @@ scene.camera.set(look_at=(0, 0, 0), distance=3, azimuth=-90 * P.DEGREES, elevati
 scene.wait(1)
 P.run(scene)
 """
-    def drawn(name, scene):
+    def drawn(name, scene, refused=None):
         (tmp_path / name).mkdir()
         (tmp_path / name / "ground.slang").write_text((tmp_path / "ground.slang").read_text())
         out = tmp_path / name / "out"
         run = subprocess.run([os.environ["PLD_EXACT_FRAME"], built(tmp_path / name, scene), "--frame", "30", "--size", "80x80", "--threads", "2", "--out", out, "--surface", "matte", "--look", "none", "--unchecked"],
                              capture_output=True, text=True)
+        if refused: assert run.returncode == 3 and all(word in run.stderr for word in refused), run.stderr
+        if refused: return
         assert run.returncode == 0, run.stderr
         return np.fromfile(out / "picture.f32", "<f4").reshape(80, 80, 3)
 
     picture, lit = drawn("all", scene), 2 / math.pi / 1.2
     alone = drawn("alone", scene.replace("scene.add(ball, box, fruit, lit, rind,", "scene.add(ball,"))  # nothing beside it wears a shader
+    # Said to be closed, and without one of its sides: how deep a place lies in it, nobody can say.
+    drawn("open", scene.replace("rind = P.Box(0.3, 0.2, 0.3, ", "rind = P.Mesh([(-.2, -.2, -.2), (.2, -.2, -.2), (0, .2, -.2), (0, 0, .2)], [(0, 2, 1), (0, 1, 3), (1, 2, 3)], closed=True, key='bowl', "),
+          refused=("bowl", "a body whose surfaces are not closed"))
     half = float(encoded(np.array(0.5 * lit)))
     full = float(encoded(np.array(lit)))
     shines = float(encoded(np.array(0.3 / 1.2)))  # of the inside, on top of what the surface's shader says

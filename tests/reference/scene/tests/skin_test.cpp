@@ -122,6 +122,45 @@ TEST(ExactSkin, BeginsWhereAGapGrowsTooWide) {
     }
 }
 
+/// About z from 0 to `height`, its side in `sides` parts and either end in as many as is said, or left out by 0.
+std::vector<Triangle> cylinder(double radius, double height, int sides, int bottom, int top) {
+  std::vector<Triangle> out;
+  const auto on = [&](int k, int of, double z) { return Vec{radius * std::cos(2 * kPi * (k % of) / of), radius * std::sin(2 * kPi * (k % of) / of), z}; };
+  for (int k = 0; k < sides; ++k) {
+    const Vec a = on(k, sides, 0), b = on(k + 1, sides, 0), c = on(k + 1, sides, height), d = on(k, sides, height);
+    out.push_back({a, b, c}), out.push_back({a, c, d});
+  }
+  for (int k = 0; k < bottom; ++k) out.push_back({{}, on(k + 1, bottom, 0), on(k, bottom, 0)});
+  for (int k = 0; k < top; ++k) out.push_back({{0, 0, height}, on(k, top, height), on(k + 1, top, height)});
+  return out;
+}
+
+TEST(ExactSkin, RefusesWhatIsNotClosed) {
+  std::vector<Triangle> box;
+  add(box, {{0, 0, 0}, {1, .6, .5}});
+  EXPECT_NO_THROW(Skin{box});
+  std::vector<Triangle> open = box, sheet(box.begin() + 2, box.begin() + 4), turned = box;
+  open.erase(open.begin() + 2, open.begin() + 4);  // its top
+  std::swap(turned[2].b, turned[2].c);
+  EXPECT_THROW(Skin{open}, std::runtime_error);
+  EXPECT_THROW(Skin{sheet}, std::runtime_error);
+  EXPECT_THROW(Skin{turned}, std::runtime_error);
+  EXPECT_THROW(Skin{cylinder(.4, 1, 64, 64, 0)}, std::runtime_error);
+  EXPECT_THROW(Skin{cylinder(.02, 1, 64, 64, 0)}, std::runtime_error);  // a long tube, open at one end
+  // A side and its ends, whose corners lie apart: hairs of light come through, and it is closed.
+  const Skin skin(cylinder(.4, 1, 96, 64, 80));
+  std::mt19937 luck(9);
+  std::uniform_real_distribution<double> any(0, 1);
+  for (int k = 0; k < 500; ++k) {
+    const double r = .45 * any(luck), turn = 2 * kPi * any(luck), z = 1.2 * any(luck) - .1;
+    const double is = std::max({r - .4, -z, z - 1}), beside = std::hypot(std::max(r - .4, 0.0), std::max({-z, z - 1, 0.0}));
+    if (std::fabs(is) < 2e-3) continue;
+    const Vec p{r * std::cos(turn), r * std::sin(turn), z};
+    EXPECT_EQ(skin.winds(p), is < 0) << r << " " << z;
+    EXPECT_NEAR(skin.far(p), is < 0 ? -is : beside, 1e-3) << r << " " << z;
+  }
+}
+
 TEST(ExactSkin, ARayThroughASharedEdgePassesOnce) {
   // Whichever corner each triangle begins with, and where the weights are no numbers that add up to 1.
   const std::array<Vec, 3> one{Vec{0, 1, 0}, {0, 0, 0}, {1, 1, 0}}, other{Vec{0, 0, 0}, {1, 0, 0}, {1, 1, 0}};
