@@ -25,10 +25,12 @@ from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold
 from palladion.timeline.stepped import Stepped
 
+from . import holding
 from .bend import TOLERANCE, Marks, bendables, widths_cut
 from .chain import Chain
 from .drawn import Drawings
 from .gaze import GAZE
+from .hands import DrawnHands
 from .head import Acting
 from .loose import Stage, bone
 from .paces import Legs
@@ -53,7 +55,7 @@ END = .25
 HINGES, NEAR = ("elbow", "knee"), .3
 
 
-class Rig(Sees):
+class Rig(DrawnHands, Sees):
     """A figure with joints. `joints`: a place for each name, in the picture. `chains`: each a name and the joints along it, every
     joint hanging from the one before: `{"arm": "chest shoulder elbow hand"}`. `sides`: the chains there are two of; the figure
     faces us, a joint typed at positive x is its left one, and the right one is its mirror picture. `profile="right"`: it is
@@ -96,6 +98,10 @@ class Rig(Sees):
         self._laid: dict[tuple, tuple] = {}  # along chains: the way that all of one lies on it, by what it was made for, and what lies there, as drawn
         self._bends: dict[str, tuple] = {}  # the side an elbow or a knee goes to, where somebody has said it: whether, and which
         self._walks: list = []  # its walks as they were written (`acting.Walk`)
+        self._grips: dict = {}  # what its hands are for what they hold (`hands`)
+        self._aims: dict[str, ValueTracker] = {}  # and what each hand's own turn is told against, of those that hold something at some time
+        self._on_held: dict[tuple, Pair] = {}  # where a hand is on a thing that some hand holds
+        self._turns: Mapping = {}  # how far each joint turns what hangs from it, as the expressions are made
         self._sole, self._limbs = sole if sole is None or isinstance(sole, Sole) else Sole(*sole), None
         super().__init__(key=key, **layer)
         if art is not None:
@@ -108,17 +114,20 @@ class Rig(Sees):
                        for i, j in enumerate(j for j in self.skeleton.find(name) if self.skeleton.parent[j]) if self._springs(c, how)}
         self._swings = {j: tuple(self._own(ValueTracker(0.0)) for _ in range(3)) for j in self._loose}
         self._bind()
+        self._finds_fingers()
+        holding._FIGURES.add(self)
         self._members_changed()
         if art is not None:
             self._take(art, parts)
 
     # -- what it is made of --------------------------------------------------------------
     _TYPE = "Rig"
-    _KEPT = (*Posed._KEPT, "_marks", "_steps", "_bends", "_late", "_breath")
+    _KEPT = (*Posed._KEPT, "_marks", "_steps", "_bends", "_late", "_breath", "_aims", "_on_held")
 
     def _copied(self) -> None:
         super()._copied()
         if not SHADOW[0]:
+            self._owns_none()
             for h in self._bending:
                 bent_by(h, h._bent.to(self))
 
@@ -259,6 +268,8 @@ class Rig(Sees):
         c, row = self._controls, part._row
         if name is None:
             return
+        if name in c.curls:
+            raise ValueError(f"{name!r} has fingers of its own, which poses curl: drawings of the hand besides would be said by the same words; give these a name of their own, `add(..., name=...)`")
         if name in self._sets:
             raise ValueError(f"{name!r} has drawings already: give these a name of their own, `add(..., name=...)`")
         if row is not None and row[0] in ("turn", "stretch") and name in self.skeleton.rest:
@@ -503,6 +514,10 @@ class Rig(Sees):
             if kind == "moved":
                 out_by[name] = v
                 return v
+            if kind == "aims":
+                if name in self._aims:
+                    write(self._aims[name].node, "value", (v[0], 0.0))
+                return v
             if kind == "place":
                 write(node, "translation", (*v, 0.0))
                 return node.read("translation", 0), node.read("translation", 1)
@@ -575,9 +590,10 @@ class Rig(Sees):
             x, y = out.shift.get(s.root, (0.0, 0.0))
             out.shift[s.root] = x, y + down
         flat = {leg[2] for leg in self._limbs.legs} if self._limbs is not None else ()
+        self._turns = self._curled(out.turn)
 
         def hold(end: str, to, much) -> None:
-            mine = Reach(end, to, weight=much, bend=None if end in held and end in flat else self._side_said(end), turn=0.0 if end in flat else None)
+            mine = Reach(end, to, weight=much, bend=None if end in held and end in flat else self._side_said(end), turn=0.0 if end in flat else None, **self._reaching(end))
             held[end] = mine if (before := held.get(end)) is None else _both(before, mine)
 
         for end in [c[0] for c in self._said if c[1] == "reach" and c[0] not in self._marks]:
@@ -878,7 +894,7 @@ def _both(walks: Reach, own: Reach) -> Reach:
     return Reach(walks.end, tuple(mix(a, b) for a, b in zip(walks.to, own.to)), weight=much,
                  bend=side if callable(side) or side is None else walks.bend if own.bend is None else mix(walks.bend, own.bend), soft=mix(walks.soft, own.soft),
                  turn=None if walks.turn is None else walks.turn * (1 - share), cut=walks.cut,
-                 eases=None if walks.eases is None else (walks.eases[0], walks.eases[1] * (1 - share)))
+                 eases=None if walks.eases is None else (walks.eases[0], walks.eases[1] * (1 - share)), part=own.part or walks.part, level=own.level or walks.level)
 
 
 __all__ = ["Rig", "Limb", "Joint", "Mark"]

@@ -141,7 +141,7 @@ act.strip(4, 7, .125, path="strip.png")                              # and what 
 - **What a face hasn't is said, and the rest plays:** "this figure's face has no `mouthLeft`" is a warning, so one script serves several figures.
 - **`view`:** a sheet or strip `of` the face, the body, a hand or a place ("mouth").
 
-**As built in step 3** (`figures/stage.py`, `figures/holding.py`):
+**As built in step 3** (`figures/stage.py`, `rig/holding.py`):
 
 - **`within` and moments that are pairs are `P.Act`'s** (`rig/pose.py`), for drawn figures too; a solid one has the times above unless told.
 - **A program is made for what is said, not for how much or where.** Goals that lie in the scene are inputs by number, so an edit of times, amounts and places meets the program of the run before, which is kept with the skins under the cache (`results/figures/`). Rain's scene takes 12 s to build the first time and 2 s after such an edit.
