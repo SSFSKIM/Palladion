@@ -46,6 +46,8 @@ ALLOWED: dict[tuple[str, str], str] = {
     ("timeline/mapped.py", "_constraints"): "a public read of the scene's constraints (C1)",
     # Presence's check of an object kept off: where a pose of the layout may move a node it reads.
     ("timeline/presence.py", "_layout_poses"): "a public read of the scene's layout poses (C1)",
+    # The names of things in 3D: whether the scene has any time of its own, or is still.
+    ("three_d/labels.py", "_intervals"): "a public read of whether the scene has intervals (C1)",
     # A text written on its own lines for the wire: the poses that name it name its group.
     ("layout/lettered.py", "_layout_poses"): "a public way to name another node in the scene's layout poses (C1)",
 }

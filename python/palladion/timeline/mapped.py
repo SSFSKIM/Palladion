@@ -961,13 +961,14 @@ def moves_what_swings(writer, c) -> bool:
         not _held_clips(c.node) or _by_middle(c))
 
 
-def ends_as_it_starts(c) -> bool:
-    """Whether the edit `c` leaves its property as it found it, whatever that is: an entrance, an accent."""
+def ends_as_it_starts(c, at: float = 1.) -> bool:
+    """Whether the edit `c` leaves its property as it found it, whatever that is: an entrance, an accent. `at`: whether it
+    has it so at that progress."""
     for seed in (1, 2):
         some = _Some(seed)
         cur = tuple(some(i) for i in range(getattr(type(c.node), c.prop).components))
         try:
-            end = c.value(1., cur) if c.finish is None else c.finish(cur)
+            end = c.value(at, cur) if c.finish is None or at < 1. else c.finish(cur)
             if _apart(_numbers(end if isinstance(end, (tuple, list)) else [end], some.leaf), np.array(cur)).any():
                 return False
         except (TypeError, ValueError, AttributeError, ArithmeticError):

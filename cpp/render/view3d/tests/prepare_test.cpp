@@ -165,7 +165,7 @@ TEST(View3dPrepare, AScaleIsHeldOnceAndByItsStops) {
   EXPECT_NE(p.images[0].scale, 0u);
   EXPECT_EQ(p.images[0].scale, p.images[1].scale);
   EXPECT_NE(p.images[0].scale, p.images[2].scale);
-  EXPECT_EQ(p.record_count, 1 + 2 * 2 + 1u);  // six entries each, four to a record, and what the draws have on them
+  EXPECT_EQ(p.record_count, 1 + 2 * 2 + 3u);  // six entries each, four to a record, and a record for what each draw has on it
   for (uint32_t i = 0; i < 3; ++i) EXPECT_FALSE(p.list->flags[i] & kFlagColoured) << i;
   const auto entry = [&](uint32_t e) { return std::span(p.records[p.images[0].scale + e / 4].mvp + 4 * (e % 4), 4); };
   EXPECT_EQ(entry(0)[0], 3);

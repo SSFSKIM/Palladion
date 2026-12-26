@@ -13,7 +13,8 @@
 // that blends otherwise than normally with what is below its layer.
 //
 // A layer that stands in the world (description.h SeenLayer) is one picture already, however it moves. It is kept where
-// all that it shows holds still in its own space, whenever it is blurred, smeared, or worth kLeastSeen reads; and
+// all that it shows holds still in its own space, the blurred drawings in it and what they are made of too,
+// whenever it is blurred, smeared, or worth kLeastSeen reads; and
 // a layer in the frame where it is worth WorkerOptions::layer_least.
 #pragma once
 #include <algorithm>

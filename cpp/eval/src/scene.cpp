@@ -716,7 +716,8 @@ bool Preparer::run() {
     e_.reach = NodeReach::of(pkg, d_);
     if (!e_.reach) return false;
     std::vector<std::uint32_t> targets;
-    for (const auto& u : e_.unbaked) targets.push_back(u.node);
+    for (const auto& u : e_.unbaked)
+      if (!u.planned) targets.push_back(u.node);
     e_.masked = e_.reach->reaching(targets);
     e_.box_masked = e_.masked;  // parents precede children: one pass from the last node up
     for (std::uint32_t i = count; i-- > 0;)
@@ -2258,13 +2259,14 @@ bool Preparer::tracks() {
           auto r = resolved_.find({t, c});
           preds[c] = r == resolved_.end() ? -1 : r->second;
           auto it = bakes_.find({t, c});
-          if (it == bakes_.end() && e_.step_stage && clip.content_as_StepClip()->source() != S::StepSource::Traced) {
+          const bool planned = clip.content_as_StepClip()->source() == S::StepSource::Planned;
+          if (it == bakes_.end() && e_.step_stage && !planned && clip.content_as_StepClip()->source() != S::StepSource::Traced) {
             // An external piece (step_bake.h): its samples are the builder's, and it has no step.
             ce.store = std::int32_t(e_.step_samples.size());
             e_.step_samples.emplace_back();
             break;
           }
-          if (it == bakes_.end() && e_.step_stage) {
+          if (it == bakes_.end() && e_.step_stage && !planned) {
             // The step stage's own (step_bake.h): read from the samples it writes, its step
             // compiled for it (progress, the previous sample, elapsed seconds, the frame period).
             const S::ExprRef* step = clip.content_as_StepClip()->step();
@@ -2279,14 +2281,15 @@ bool Preparer::tracks() {
             break;
           }
           if (it == bakes_.end() && e_.defer_missing_bakes) {
-            // Nothing stands in for the bake (EvaluatorOptions): NaN, refused where reached, as a Spring's.
-            const std::vector<double> nan(out.components, std::numeric_limits<double>::quiet_NaN()), none;
+            // Nothing stands in for the bake (EvaluatorOptions): NaN, refused where reached, as a Spring's. The plan of
+            // names sees each of its own values at 1 (package.fbs Names).
+            const std::vector<double> nan(out.components, planned ? 1 : std::numeric_limits<double>::quiet_NaN()), none;
             flatbuffers::FlatBufferBuilder fbb;
             fbb.ForceDefaults(true);
             fbb.Finish(S::CreateBakedTrackDataDirect(fbb, e_.grid.frame_start(1), out.components, &nan, &none));
             e_.nan_bakes.emplace_back(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
             ce.baked = flatbuffers::GetRoot<S::BakedTrackData>(e_.nan_bakes.back().data());
-            e_.unbaked.push_back({tr.node(), t, c, tr.property(), S::ClipContent::StepClip});
+            e_.unbaked.push_back({tr.node(), t, c, tr.property(), S::ClipContent::StepClip, planned});
             break;
           }
           if (it == bakes_.end())
@@ -2300,7 +2303,14 @@ bool Preparer::tracks() {
                                " Flicks apart, not a frame's " + std::to_string(F),
                            std::int32_t(tr.node()));
           const std::int64_t frames = (ce.end - ce.start) / F, samples = data.values()->size() / data.dims();
-          if (samples != frames + 1)
+          const std::uint32_t jumps = data.jumps() ? data.jumps()->size() : 0;
+          if (planned ? data.first() < 0 || data.first() + samples > frames + 1 : data.first() != 0 || jumps != 0)
+            return invalid(what() + ": its bake's samples do not lie in it, or one of a clip that no plan writes says where they do",
+                           std::int32_t(tr.node()));
+          for (std::uint32_t k = 0; k < jumps; ++k)
+            if (data.jumps()->Get(k) >= samples || (k && data.jumps()->Get(k) <= data.jumps()->Get(k - 1)))
+              return invalid(what() + ": its bake's jumps are not samples of it in order", std::int32_t(tr.node()));
+          if (!planned && samples != frames + 1)
             return invalid(what() + ": its bake has " + std::to_string(samples) + " samples, not one per frame of its " +
                                std::to_string(frames) + " and its start (" + std::to_string(frames + 1) + ")",
                            std::int32_t(tr.node()));
@@ -3986,7 +3996,8 @@ void set_layout(SceneEvaluator& scene, std::uint32_t node,
   e.forget_instants();
 }
 
-bool SceneEvaluator::Impl::missing_bakes(std::span<const std::uint32_t> from, ir::Diagnostics& d, bool all) const {
+bool SceneEvaluator::Impl::missing_bakes(std::span<const std::uint32_t> from, ir::Diagnostics& d, bool all,
+                                         std::span<const std::uint32_t> placed) const {
   const auto* nodes = pkg->composition()->nodes();
   auto name = [&](std::uint32_t i) {
     const S::Node& n = *nodes->Get(i);
@@ -3995,7 +4006,7 @@ bool SceneEvaluator::Impl::missing_bakes(std::span<const std::uint32_t> from, ir
     return s + " (node " + std::to_string(i) + ")";
   };
   bool ok = true;
-  const std::optional<NodeReach::Chains> chains = all ? std::nullopt : std::optional(reach->chains(from));
+  const std::optional<NodeReach::Chains> chains = all ? std::nullopt : std::optional(reach->chains(from, placed));
   for (const Unbaked& u : unbaked) {
     const std::vector<std::uint32_t> chain = chains ? chains->to(u.node) : std::vector<std::uint32_t>{u.node};
     if (chain.empty()) continue;
@@ -4004,7 +4015,9 @@ bool SceneEvaluator::Impl::missing_bakes(std::span<const std::uint32_t> from, ir
     std::string message = name(u.node) + "." + std::string(info ? info->name : "?") + " follows a " +
                           (u.kind == S::ClipContent::StepClip ? "StepClip" : "Spring") + " (Composition.tracks[" +
                           std::to_string(u.track) + "] clip " + std::to_string(u.clip) + ") that is not baked yet: " +
-                          (u.kind == S::ClipContent::StepClip ? "step clips" : "springs") + " are baked after this stage";
+                          (u.planned ? "names are placed when all else is known"
+                           : u.kind == S::ClipContent::StepClip ? "step clips are baked after this stage"
+                                                                : "springs are baked after this stage");
     if (chain.size() > 1) {
       std::string path;
       for (std::uint32_t x : chain) path += (path.empty() ? "" : " -> ") + name(x);

@@ -3,7 +3,7 @@
 // The renderer owns its frames, its encoders and its frame slots (FD7 rule 2). For each frame, in order, the caller
 // calls record() with the frame's final target and an open encoder of the main queue whose commands are ordered after
 // the frame's writes to that target: the frame's last encoder, or one begun after the renderer returned the frame
-// (FrameRenderer::finish(), frame.h), which is what the one production caller, the daemon's encode job, does. The
+// (FrameRenderer::finish(), frame.h), which is what the one production caller, the daemon's chunk_encode job, does. The
 // sink records its own passes into that encoder (on both platforms a GPU conversion into the encoder's 4:2:0 layout)
 // and, on the hardware paths, the hand-off (FD7 rule 3). After Device::submit of that encoder the caller passes the
 // serial to submitted(). finish() ends the stream. One thread calls record, submitted and finish.
@@ -121,7 +121,7 @@ struct HardwareSinkOptions {
     // VideoToolbox's kVTCompressionPropertyKey_Quality in (0, 1]. The sink has one setting for every session it
     // opens, so the owner's ruling of 2026-12-11 for master encodes, "Fast mode + higher quality", holds for all of
     // them, preview encodes included (the gate's `examples` job and the runner's `--encode` go through the daemon's
-    // encode job and this sink): speed priority on (vt_sink.mm), Quality 0.9, real-time off. NVENC stays at P1 and
+    // chunk_encode job and this sink): speed priority on (vt_sink.mm), Quality 0.9, real-time off. NVENC stays at P1 and
     // `qp`.
     double quality = 0.9;
     uint32_t qp = 20;                 // NVENC's constant QP
