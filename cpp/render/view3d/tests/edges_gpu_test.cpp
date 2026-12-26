@@ -161,9 +161,55 @@ TEST_F(Edges, AreAsExactAsManySamples) {
   }
   EXPECT_LT(got[1].rms, .33 * got[0].rms);
   EXPECT_LT(got[2].rms, .28 * got[0].rms);
-  U worse = 0;  // and nowhere further off than the samples were: the small ball's pixels are too crowded, and stay
+  U worse = 0;  // and nowhere further off than the samples were: the small ball's pixels are too crowded, and stay as they were
   for (std::size_t k = 0; k < got[2].each.size(); ++k) worse += got[2].each[k] > got[0].each[k] + 8;
   EXPECT_EQ(worse, 0u);
+}
+
+// A solid of a few pixels whose triangles are far smaller than one: no sample sees most of them, and nobody names them. Its
+// pixels stay as the samples have them, so that it keeps its light.
+TEST_F(Edges, ASmallSolidOfManyTrianglesKeepsItsLight) {
+  Things t;
+  t.eye();
+  const double px = 9. * 2 * std::tan(.5 * 50 * M_PI / 180) / kHeight;
+  t.sheet({-12, -8, -1}, {24, 0, 0}, {0, 16, 0}, {.05, .05, .08});
+  constexpr std::array radii{.5, .75, 1., 1.5, 2., 3.};  // pixels
+  constexpr U kEach = 12, kApart = 20;
+  const auto at = [&](U row, U k) {
+    return std::pair{(kApart * (k + .5) + 24) + .29 * k + .13 * row, (kApart * (row + .5) + 20) + .17 * k + .31 * row};  // in the picture, each elsewhere within its pixel
+  };
+  for (U row = 0; row < radii.size(); ++row)
+    for (U k = 0; k < kEach; ++k) {
+      const auto [x, y] = at(row, k);
+      t.ball({(x - kWidth / 2.) * px, (kHeight / 2. - y) * px, 0}, radii[row] * px, 24, {.9, .85, .8});
+    }
+  const U all = t.frames(1);
+  t.t().root = all;
+  const auto scene = t.open();
+  ASSERT_TRUE(scene);
+  const auto lights = [&](float contrast) {
+    std::array<double, radii.size()> out{};
+    std::vector<Picture> p;
+    draw(scene, tk::options(), {.width = kWidth, .height = kHeight, .edges = contrast}, {0}, p);
+    if (IsSkipped() || p.empty() || p[0].empty()) return out;
+    const auto green = [&](U x, U y) { return light(p[0][(std::size_t(y) * kWidth + x) * 4 + 1] / 255.); };
+    for (U row = 0; row < radii.size(); ++row)
+      for (U k = 0; k < kEach; ++k) {
+        const auto [x, y] = at(row, k);
+        for (U v = U(y) - 7; v <= U(y) + 7; ++v)
+          for (U u = U(x) - 7; u <= U(x) + 7; ++u) out[row] += green(u, v) - green(U(x) - 8, U(y) - 8);
+      }
+    return out;
+  };
+  const auto samples = lights(0);
+  if (IsSkipped()) return;
+  for (const float contrast : {16.f, 2.f}) {
+    const auto now = lights(contrast);
+    for (U row = 0; row < radii.size(); ++row) {
+      std::printf("[edges] %-9s balls of %.1f pixels: %.3f of the light that the samples have\n", edge_group(contrast).c_str(), 2 * radii[row], now[row] / samples[row]);
+      EXPECT_NEAR(now[row] / samples[row], 1, .1) << radii[row] << " pixels, " << edge_group(contrast);
+    }
+  }
 }
 
 // While things move, with a frame of many edges after one of few: each picture is the same whatever was drawn before it,
