@@ -395,6 +395,44 @@ TEST_F(PlanesGpu, SidesThatMeetAddUp) {
   }
 }
 
+/// Two wide soft edges that pass over one another by a tenth of a pixel a frame, on an even ground: one set of looks for all
+/// pixels errs alike in neighbours, which would stand in the blur as contours and crawl.
+TEST_F(PlanesGpu, SoftEdgesPassOverOneAnotherWithoutSteps) {
+  constexpr int kAcross = 240, kDown_ = 135, kFrames = 8;
+  for (const bool same : {false, true}) {  // two that come from both sides, or a nearer one before a larger
+    std::vector<double> before;
+    double most = 0, contour = 0, crawl = 0;
+    for (int f = 0; f < kFrames; ++f) {
+      const std::string name = std::string("soft edges, ") + (same ? "one before another " : "from both sides ") + std::to_string(f);
+      const double by = f * .1 * 8 / kDown_;
+      const Filmed film({name.c_str(), [&](Town& t) {
+                           t.box(t.layer(30), 0, 0, 40, 20, {.5, .5, .5});
+                           t.box(t.plane(16, {0, 0}, turned(1, .5)), same ? -4 : 4.1, 0, 8, 20, {.9, .9, .85});
+                           t.box(t.plane(12, {0, 0}, turned(1, -.4)), -4 + by, 0, 8, 20, {.05, .05, .1});
+                           t.s.base(t.camera, P::Aperture, kit::constant({1.2})), t.s.base(t.camera, P::FocusDistance, kit::constant({40}));
+                         }});
+      const Frame d = film.described();
+      ASSERT_TRUE(d);
+      stage->resources = film.resources();
+      const Picture got = stage->draw(d, kAcross, kDown_), want = kept(name, kAcross, kDown_, [&] { return film.exact(kAcross, kDown_, .02); });
+      keep(name + "-gpu", got), keep(name + "-exact", want);
+      std::vector<double> off;
+      for (int x = 0; x < kAcross; ++x) {
+        const std::size_t i = std::size_t(4 * (kDown_ / 2 * kAcross + x));
+        off.push_back(255 * (encoded(got.at[i]) - encoded(want.at[i])));
+        most = std::max(most, std::fabs(off.back()));
+        if (x) contour = std::max(contour, std::fabs(off[std::size_t(x)] - off[std::size_t(x) - 1]));
+        if (f) crawl = std::max(crawl, std::fabs(off.back() - before[std::size_t(x)]));
+      }
+      before = std::move(off);
+    }
+    std::printf("soft edges, %-19s off by %.2f codes, %.2f from pixel to pixel, %.2f from frame to frame\n", same ? "one before another:" : "from both sides:", most, contour, crawl);
+    EXPECT_LE(most, 3);
+    EXPECT_LE(contour, .6);
+    EXPECT_LE(crawl, .4);
+  }
+}
+
 /// A soft shadow and a sharp patch on paving, out of focus: at rest, sliding, and in the frame in which the sliding begins. What
 /// slides has a picture of its own, and is blurred by itself: that may not show where it begins.
 TEST_F(PlanesGpu, WhatBeginsToSlideKeepsItsShade) {
