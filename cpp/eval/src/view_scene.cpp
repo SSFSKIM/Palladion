@@ -6,6 +6,7 @@
 #include <string>
 #include <utility>
 
+#include "palladion/eval/finish.h"
 #include "palladion/eval/reads.h"
 #include "palladion/ir/container.h"
 
@@ -392,6 +393,38 @@ std::optional<std::vector<std::uint8_t>> view_scene(const S::ScenePackage& pkg, 
   fbb.ForceDefaults(true);
   fbb.Finish(S::ScenePackage::Pack(fbb, made.get()), S::ScenePackageIdentifier());
   return std::vector<std::uint8_t>(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
+}
+
+std::vector<std::uint32_t> views_past_white(const S::ScenePackage& pkg) {
+  std::vector<std::uint32_t> out;
+  const S::Composition& comp = *pkg.composition();
+  const std::uint32_t count = comp.nodes() ? comp.nodes()->size() : 0;
+  for (std::uint32_t i = 0; i < count; ++i)
+    if (view_of(comp, i)) out.push_back(i);
+  if (out.empty()) return out;
+  const Tree t(comp);
+  std::vector<char> bright(count, 0);
+  if (may_shine(comp)) {
+    for (std::uint32_t i = 0; i < count; ++i)
+      if (shines(t.node(i))) t.under(i, bright, 1);
+    if (const auto* tracks = comp.tracks())
+      for (const S::Track* x : *tracks)
+        if (x->property() == P::Brightness && x->node() < count) t.under(x->node(), bright, 1);
+  }
+  std::vector<S::RadiometricDomain> domain(count);
+  for (std::uint32_t i = 0; i < count; ++i) {
+    const S::Node& n = t.node(i);
+    domain[i] = n.domain() != S::RadiometricDomain::Inherit || n.parent() < 0 ? n.domain() : domain[std::size_t(n.parent())];
+    const bool solid = n.kind_as_Surface() || n.kind_as_Density();
+    bright[i] = bright[i] || t.stands[i] || domain[i] == S::RadiometricDomain::SceneReferred || (solid && domain[i] == S::RadiometricDomain::Inherit);
+  }
+  std::erase_if(out, [&](std::uint32_t v) {
+    const std::vector<char> seen = seen_of(t, v);
+    for (std::uint32_t i = 0; i < count; ++i)
+      if (seen[i] && bright[i] && draws(t.node(i))) return false;
+    return true;
+  });
+  return out;
 }
 
 }  // namespace palladion::eval

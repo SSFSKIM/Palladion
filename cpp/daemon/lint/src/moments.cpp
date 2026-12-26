@@ -126,7 +126,8 @@ void each_look(const S::Composition& c, const eval::SceneEvaluator& evaluator, s
         continue;
       }
       for (double v : s.nodes[i].world) seen_from = mix(seen_from, v);
-      for (P p : {P::VerticalFov, P::OrthoHeight, P::ExposureEv100, P::LightColor, P::Illuminance, P::Power, P::HorizonColor, P::GroundColor})
+      for (P p : {P::VerticalFov, P::OrthoHeight, P::ExposureEv100, P::LightColor, P::Illuminance, P::Power, P::HorizonColor, P::GroundColor, P::LampRadius, P::ConeAngle, P::ConeSoftness,
+                  P::LightSpecular, P::LightDiffuse})
         for (double v : s.nodes[i][p]) seen_from = mix(seen_from, v);
     }
     // What a clip, a mask or a fade does to the picture of everything in its group.

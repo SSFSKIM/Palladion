@@ -8,6 +8,7 @@
 #include "palladion/gpu/testkit.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/surfaces.h"
+#include "palladion/scene/hashes.h"
 #include "palladion/shaders/pld_view3d_control_shaders.h"
 #include "raster_frames.h"
 
@@ -361,6 +362,104 @@ TEST(LitGpu, APanelFarOffIsASun) {
     // where a hill sees it flat; a box that has none before the camera shows the rest of the light.
     EXPECT_LT(apart, (scene.hills || scene.formula || scene.translucent ? .1 : .02) * light);
     EXPECT_GT(light, 100.);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Where the second lamp lights only some of the draws, and in another picture only the others, the two add up to one that it
+// lights whole and one that it doesn't light, at every sample, through whatever is seen there.
+TEST(LitGpu, ALampLightsOnlyWhatItIsFor) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Reader read(*dev);
+  for (const auto& [name, scene, ask] : kCases) {
+    if (scene.air) continue;
+    SCOPED_TRACE(name);
+    const auto desc = describe(meshes, scene, ask.width, ask.height);
+    const U things = desc->scene3->draw_count + U(desc->scene3->cards.size());
+    // `which`: 1 the odd draws, 2 the even ones, 3 all.
+    const auto unlit = [&](U which) {
+      auto d = std::make_shared<scene::FrameDescription>(*desc);
+      auto s = std::make_shared<scene::Scene3>(*desc->scene3);
+      s->draw_lamps = {{1, 3}};
+      for (U k = 0; k < things; ++k) s->lamps_of.push_back(which >> (k & 1 ? 0 : 1) & 1);
+      s->hash = scene::scene3_hash(*s);
+      d->scene3 = s;
+      return std::shared_ptr<const scene::FrameDescription>(d);
+    };
+    std::vector<Pixel> all, none, some, others;
+    ASSERT_NO_FATAL_FAILURE(read(desc, meshes, ask, all));
+    ASSERT_NO_FATAL_FAILURE(read(unlit(3), meshes, ask, none));
+    ASSERT_NO_FATAL_FAILURE(read(unlit(1), meshes, ask, some));
+    ASSERT_NO_FATAL_FAILURE(read(unlit(2), meshes, ask, others));
+    U wrong = 0, apart[2]{};
+    for (std::size_t i = 0; i < all.size(); ++i)
+      for (U j = 0; j < 4; ++j)
+        for (U c = 0; c < 7; ++c) {
+          const double whole = all[i].samples[j][c], dark = none[i].samples[j][c], a = some[i].samples[j][c], b = others[i].samples[j][c];
+          apart[0] += std::abs(a - whole) > .02, apart[1] += std::abs(b - whole) > .02;
+          if (std::abs(a + b - whole - dark) > 4e-3 * (std::abs(whole) + std::abs(dark)) + 1e-5 && ++wrong <= 6)
+            ADD_FAILURE() << "pixel " << i % (ask.width + 2 * ask.margin) << "," << i / (ask.width + 2 * ask.margin) << " sample " << j << " part " << c << ": " << a << " + " << b << " for " << whole << " + " << dark;
+        }
+    std::printf("[lit] %s: %u and %u parts of samples without the second lamp's light, %u wrong\n", name, apart[0], apart[1], wrong);
+    EXPECT_EQ(wrong, 0u);
+    EXPECT_GT(apart[0], 40u);
+    EXPECT_GT(apart[1], 40u);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// The picture is linear in what the second lamp, the sky and the fill give each of a surface's two parts: with both factors at
+// once it is what each part has alone, added up.
+TEST(LitGpu, APartOfALightIsTakenByItsOwnFactor) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Reader read(*dev);
+  for (const auto& [name, scene, ask] : kCases) {
+    if (scene.air || scene.steps > 1) continue;
+    for (const bool round : {false, true}) {
+      SCOPED_TRACE(std::string(name) + (round ? ", from all round" : ", a lamp"));
+      const auto desc = describe(meshes, scene, ask.width, ask.height);
+      const auto with = [&](float matte, float mirrored) {
+        auto d = std::make_shared<scene::FrameDescription>(*desc);
+        auto s = std::make_shared<scene::Scene3>(*desc->scene3);
+        if (round) {
+          scene::SkyValue sky{{.3f, .5f, 1}, {.6f, .6f, .7f}, {.2f, .15f, .1f}};
+          sky.mirrored = {sky.overhead, sky.horizon, sky.ground}, sky.apart = 1;
+          for (auto* part : {&sky.overhead, &sky.horizon, &sky.ground}) for (float& v : *part) v *= matte;
+          for (auto& part : sky.mirrored) for (float& v : part) v *= mirrored;
+          s->sky.values = {sky};
+          s->fill.values = {{{.2f * matte, .1f * matte, .1f * matte}, {0, 0, -.3f}, {.2f * mirrored, .1f * mirrored, .1f * mirrored}, 1}};
+        } else {
+          for (scene::LampValue& v : s->lamps[1].value.values) v.specular = mirrored, v.diffuse = matte;
+        }
+        s->hash = scene::scene3_hash(*s);
+        d->scene3 = s;
+        return std::shared_ptr<const scene::FrameDescription>(d);
+      };
+      std::vector<Pixel> dark, matte, glints, both;
+      ASSERT_NO_FATAL_FAILURE(read(with(0, 0), meshes, ask, dark));
+      ASSERT_NO_FATAL_FAILURE(read(with(1, 0), meshes, ask, matte));
+      ASSERT_NO_FATAL_FAILURE(read(with(0, 1), meshes, ask, glints));
+      ASSERT_NO_FATAL_FAILURE(read(with(.3f, 1.7f), meshes, ask, both));
+      U wrong = 0, shown[2]{};
+      for (std::size_t i = 0; i < both.size(); ++i)
+        for (U j = 0; j < 4; ++j)
+          for (U c = 0; c < 7; ++c) {
+            const double none = dark[i].samples[j][c], a = matte[i].samples[j][c] - none, b = glints[i].samples[j][c] - none, got = both[i].samples[j][c];
+            shown[0] += a > .02, shown[1] += b > .02;
+            const double want = none + .3 * a + 1.7 * b;
+            if (std::abs(got - want) > 4e-3 * (std::abs(none) + std::abs(a) + 2 * std::abs(b)) + 1e-5 && ++wrong <= 6)
+              ADD_FAILURE() << "pixel " << i % (ask.width + 2 * ask.margin) << "," << i / (ask.width + 2 * ask.margin) << " sample " << j << " part " << c << ": " << got << " for " << want
+                            << " (" << none << " + .3 of " << a << " + 1.7 of " << b << ")";
+          }
+      std::printf("[lit] %s, %s: %u parts of samples with matte light and %u with glints, %u wrong\n", name, round ? "from all round" : "a lamp", shown[0], shown[1], wrong);
+      EXPECT_EQ(wrong, 0u);
+      EXPECT_GT(shown[0], 100u);
+      EXPECT_GT(shown[1], 20u);
+    }
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

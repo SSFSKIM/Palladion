@@ -161,10 +161,14 @@ void flatsOver(int2 p, inout uint4 words[4]) {
         if ((fold.changed >> s & 1u) == 0u) continue;
         const uint4 w = words[s];
         const float4 ow = float4(unpackHalf2(w.x), unpackHalf2(w.y));
-        const float3 l = float3(unpackHalf2(w.z), unpackHalf2(w.w).x);
+        const float2 last = unpackHalf2(w.w);
+        float3 l = float3(unpackHalf2(w.z), last.x);
+        float sent = last.y;
         const float left = fold.left[s];
-        const float3 o = fold.light[s] + left * ow.rgb, r = left * l;
-        words[s] = uint4(packHalf2(o.r, o.g), packHalf2(o.b, left * ow.w), packHalf2(r.r, r.g), packHalf2(r.b, 0.0));
+        const float3 o = fold.light[s] + left * ow.rgb;
+        overItsOwn(l, sent, ow, float4(o, left * ow.w));
+        const float3 r = left * l;
+        words[s] = uint4(packHalf2(o.r, o.g), packHalf2(o.b, left * ow.w), packHalf2(r.r, r.g), packHalf2(r.b, left * left * sent));
     }
 }
 // Where the pixel has a list they join it, in any order: how many links they add. They take the places that are left

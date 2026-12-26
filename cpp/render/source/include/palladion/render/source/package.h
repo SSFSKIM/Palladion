@@ -162,7 +162,9 @@ class InSteps final {
   // One shot's, whose frames `of` has under its name; both may be nothing.
   InSteps(std::shared_ptr<InSteps> of, std::string shot) : of_(std::move(of)), shot_(std::move(shot)) {}
   void add(const std::string& why, std::size_t steps, const std::string& frame);
-  // A warning for each reason, once.
+  // The views of a scene that may hold more than an sRGB screen shows, in a video that goes brighter than its white.
+  void white(const scene::OpenedScene& scene);
+  // A warning for each reason and each such view, once.
   void tell(ir::Diagnostics&);
 
  private:
@@ -171,10 +173,12 @@ class InSteps final {
     std::set<std::tuple<std::string, std::size_t, std::string>> names;  // shot, length and name of a frame, which may be made more than once
   };
   void add(const std::string& why, std::size_t steps, const std::string& shot, const std::string& frame);
+  void white(const scene::OpenedScene& scene, const std::string& shot);
   const std::shared_ptr<InSteps> of_;
   const std::string shot_;
   std::mutex mutex_;
   std::map<std::string, Frames> why_;
+  std::map<std::tuple<std::string, std::string, std::uint32_t, std::uint64_t>, std::string> white_;  // shot, file, line and entity: the node's name
 };
 
 // From a frame's description to what the loop draws of it: its graph, the plan of that, and what its nodes read on the
@@ -195,6 +199,9 @@ class FrameMaker final {
   std::shared_ptr<loop::Described> make(
       std::string name, const std::function<std::shared_ptr<const scene::FrameDescription>(ir::Diagnostics&)>& describe,
       regions::ResourceFn resources, const Brought& brought, bool alone = false, std::uint32_t beside = 1) const;
+
+  // Tells whoever asked what the views of a scene that it draws leave out (InSteps::white).
+  void tell_white(const scene::OpenedScene& scene) const;
 
   const graph::TodayRoots& roots() const { return roots_; }
   const schema::PresetSettingsT& settings() const { return *preset_->table.settings; }

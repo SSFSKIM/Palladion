@@ -170,6 +170,82 @@ TEST(SceneView, WhatIsLeftOutAsksForNoViewOfItsOwn) {
   EXPECT_FALSE(view_in(view->frame));
 }
 
+// What a lamp is for holds in a view as in the scene, of the lamps that the view has. Whatever it leaves out, a lamp, a fill or
+// a solid, is as if it weren't there: the light from all round isn't darkened for a fill that is not seen.
+TEST(SceneView, ItsLampsLightWhatTheyAreFor) {
+  using Ids = std::vector<std::uint32_t>;
+  const auto things = [](Ids only, Ids but) {
+    auto out = std::make_unique<S::ThingsT>();
+    out->only = std::move(only), out->but = std::move(but);
+    return out;
+  };
+  const auto made = [&](bool view) {
+    Package s{60, 1};
+    Spans span{s, {}};
+    const std::uint32_t camera = s.camera();
+    s.base(camera, P::Translation, constant({0, 0, 9}));
+    const auto u = s.b.param(0), v = s.b.param(1);
+    const auto sheet = [&](double x) { return s.surface(0, u * 2.0 + x, v * 2.0, 0. * u, 4); };
+    const std::uint32_t ball = sheet(-3), floor = sheet(0), wall = view ? sheet(3) : 0;
+    const std::uint32_t lamp = s.light();
+    S::LightT& l = *s.pkg->composition->nodes[lamp]->kind.AsLight();
+    l.lights = things({ball}, {}), l.casts = things({floor}, {});
+    const std::uint32_t sky = s.light(0, S::LightKind::Environment);
+    s.pkg->composition->nodes[sky]->kind.AsLight()->casts_shadows = false;
+    if (!view) s.light();  // for all of it
+    if (view) {
+      const std::uint32_t other = s.light(), fill = s.light(0, S::LightKind::Fill);
+      s.base(other, P::Illuminance, constant({3}));
+      s.light();
+      S::ViewT seen;
+      seen.camera = s.camera();
+      s.base(seen.camera, P::Translation, constant({0, 0, 9}));
+      seen.sees = things({}, {other, fill, wall});
+      const std::uint32_t inset = s.path(0, unit_square());
+      styled(s, inset);
+      s.paint_with(inset, true, s.video_paint(s.view(std::move(seen))), S::PaintUnit::Box);
+    }
+    span.finish(12);
+    const auto built = build(s);
+    ir::Diagnostics d;
+    auto o = built ? OpenedScene::open(built->file, d) : nullptr;
+    EXPECT_TRUE(o) << messages(d);
+    if (view && o) EXPECT_EQ(eval::views_past_white(*o->container().package()).size(), 1u);
+    return o;
+  };
+  const auto scene = made(true), alone = made(false);
+  ASSERT_TRUE(scene && alone);
+  const Frame own = described(scene, 6), want = described(alone, 6);
+  EXPECT_EQ(own->scene3->lamps.size(), 3u);
+  ASSERT_TRUE(view_in(own));
+  const Scene3 &a = *view_in(own)->frame->scene3, &b = *want->scene3;
+  ASSERT_EQ(b.lamps.size(), 2u);
+  ASSERT_EQ(a.lamps.size(), 2u);
+  EXPECT_FALSE(b.lamps_of.empty());
+  EXPECT_TRUE(a.draw_lamps == b.draw_lamps);
+  EXPECT_EQ(a.lamps_of, b.lamps_of);
+  for (std::size_t k = 0; k < 2; ++k) EXPECT_TRUE(a.lamps[k].value == b.lamps[k].value) << k;
+  EXPECT_TRUE(a.sky == b.sky);
+  EXPECT_TRUE(a.fill == b.fill);
+  EXPECT_FALSE(own->scene3->fill == a.fill);  // the scene's own is darkened
+}
+
+// Under a finish a drawing may be brighter than white. In a view it is white, and that is known of the view.
+TEST(SceneView, WhatIsBrighterThanWhiteEndsThere) {
+  for (const bool bright : {false, true}) {
+    Scene2 s;
+    if (bright) s.s.base(s.thing, P::Brightness, constant({3}));
+    s.s.base(s.s.picture_finish({}, std::uint32_t(-1)), P::Bloom, constant({1}));
+    const auto o = s.open();
+    ASSERT_TRUE(o);
+    const Frame at = described(o, 6);
+    ASSERT_TRUE(view_in(at));
+    EXPECT_EQ(at->overlay[0]->draws[0]->brightness, bright ? 3 : 1);
+    EXPECT_EQ(view_in(at)->frame->overlay[0]->draws[0]->brightness, 1);
+    EXPECT_EQ(eval::views_past_white(*o->container().package()).size(), bright);
+  }
+}
+
 TEST(SceneView, WhatItIsRefusedFor) {
   const auto refused = [](const std::function<void(Scene2&, S::ViewT&)>& change, const std::string& code) {
     Scene2 s;
