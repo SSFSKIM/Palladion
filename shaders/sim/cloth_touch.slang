@@ -294,17 +294,21 @@ void clothTouch(uint i : SV_DispatchThreadID) {
     }
     const float room = length(d);
     if (room < 2 * G.gap) {
+        const bool a = id.x >= G.cloth, b = id.w >= G.cloth, tight = a || b || room < .5 * G.gap;
         const uint r = uint(room / (G.gap * 1e-6)) + 8;  // nothing is ever held for good
-        const float near = 2 - room / G.gap;
-        float3 goes = 0;
-        bool body = false;
-        for (int j = 0; j < 4; j++)
-            if (id[j] >= G.cloth) goes += abs(c[j]) * v[j], body = true;
-        const int4 ride = int4(int3(round(clamp(goes, -200, 200) / kRide * near)), int(near * 1000));
+        int4 ride = 0;
+        if (tight) {  // how the two sides go together, or the body alone; what is nearest counts most
+            float3 of0 = 0, of1 = 0;
+            for (int j = 0; j < 4; j++)
+                if (c[j] > 0) of0 += c[j] * v[j]; else of1 -= c[j] * v[j];
+            const float3 goes = a ? of0 : b ? of1 : .5 * (of0 + of1);
+            const float most = clamp(G.gap * G.gap / max(room * room, 1e-20), 1, 100);
+            ride = int4(int3(round(clamp(goes, -100, 100) / kRide * most)), int(most * 100));
+        }
         for (int j = 0; j < 4; j++)
             if (id[j] < G.cloth) {
-                InterlockedMin(G.room[id[j]], r);
-                if (body && any(goes != 0)) for (int e = 0; e < 4; e++) InterlockedAdd(G.ride[4 * id[j] + e], ride[e]);
+                InterlockedMin(G.room[2 * id[j] + (tight ? 0 : 1)], r);
+                if (tight) for (int e = 0; e < 4; e++) InterlockedAdd(G.ride[4 * id[j] + e], ride[e]);
             }
     }
     // A point's share is by all the pairs about to push it, so that they don't all push with full force in the step they meet.

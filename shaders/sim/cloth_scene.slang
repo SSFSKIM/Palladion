@@ -40,14 +40,14 @@ struct Scene {
     V3* push;         // what a period keeps: gravity, air
     float* w;         // 1 / mass, 0 of what is held
     V3* from;         // where in u each cloth point began the period
-    uint* room;       // how far the nearest thing is from what the point belongs to, in millionths of the gap, and a few more
+    uint* room;       // two a cloth point: how far the nearest thing is from what the point belongs to, in millionths of the gap and a few more, of what is very near or a body, and of the rest
     uint* pairs;      // two a pair of tiles
     uint* table;      // where each pair of the last period lies: a hash of its four points gives its number + 1
     Box* boxes;
     Lump* lumps;
     Rope* rope;       // of each cloth point
     int* crowd;       // twelve a cube of space, in millionths of a side of it: how much cloth lies there and which way it faces, a symmetric 3 x 3 of areas times normals twice; the sum of areas times normals; that of areas times speeds, a tenth as finely
-    int* ride;        // four a cloth point: the speed of the bodies near it, each as much as it is near, and how much that is in all
+    int* ride;        // four a cloth point: how what is very near and bodies go together with it, each as much as it is near, and how much that is in all
     uint* away;       // of a body's point, 1: its skin has folded into itself there, no obstacle
     // What never changes.
     float* free;      // 1 / mass of each point that nothing holds
@@ -132,5 +132,5 @@ float3 bodyAt(uint i, float t) {
 }
 static const int kCrowd = 32;  // cubes along each axis before they come round again: some five times the cloth's own side
 uint cube(int3 c) { return 12 * uint((c.x & (kCrowd - 1)) + kCrowd * ((c.y & (kCrowd - 1)) + kCrowd * (c.z & (kCrowd - 1)))); }
-static const float kRide = 1e-4;  // m/s
+static const float kRide = 1e-3;  // m/s
 float3 going(uint v) { return v < G.cloth ? of(G.way[v]) : of(G.S0[v].v); }

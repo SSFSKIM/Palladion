@@ -4,7 +4,6 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
-#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <map>
@@ -36,6 +35,8 @@ constexpr double kMostGap = .0025, kGapShare = .33;  // metres kept between two 
 constexpr double kAhead = .5;       // of the spacing: how far a point may leave its straight way in a period before the step is done again with shorter ones
 constexpr double kAir = 1.2;        // kg/m3
 constexpr double kAcross = .5 * kAir * 1.6, kAlong = .5 * kAir * .05;  // clothFeel says what becomes of the first at larger angles
+constexpr double kLean = .5, kStand = .9;  // how a wind presses on a sheet by what it is in the large: by the angle, and by its square
+constexpr double kEven = .7;  // how much of a wind goes by the cloth in the large, against the trianglex27s own face
 constexpr double kCrowd = .15, kMostCrowd = .4;  // the side of the cubes in which layers share the wind: of the side of a square as large as the cloth, and metres at most
 constexpr std::uint32_t kCrowdEvery = 4;  // periods
 constexpr std::uint64_t kCrowdBytes = 12ull * 4 * 32 * 32 * 32;
@@ -312,7 +313,7 @@ class ClothSolver final : public Solver {
         make_room(), restore(state), course_ = course, cut(course.periods);
         card_->save();
       }
-      card_->fill(o_.F, 16ull * points_, 0), card_->fill(o_.ride, 16ull * points_, 0), card_->fill(o_.room, 4ull * points_, ~0u);
+      card_->fill(o_.F, 16ull * points_, 0), card_->fill(o_.ride, 16ull * points_, 0), card_->fill(o_.room, 8ull * points_, ~0u);
     }
     measures_.shortest = h_ / course_.periods;
     // Periods stay as short as the last step needed, and are tried longer after four steps that went well, or after twice as
@@ -430,7 +431,7 @@ class ClothSolver final : public Solver {
     o_.hits0 = of(28ull * most_hits_), o_.hits1 = of(28ull * most_hits_);
     const std::uint64_t kept = at;
     table_ = std::bit_ceil(2 * most_hits_);
-    o_.F = of(16 * n), o_.push = of(12 * n), o_.w = of(4 * n), o_.from = of(12 * n), o_.room = of(4 * n), o_.pairs = of(8ull * most_pairs_), o_.table = of(4ull * table_), o_.boxes = of(68ull * f_.all_tiles), o_.rope = of(28 * n), o_.crowd = of(kCrowdBytes), o_.ride = of(16 * n);
+    o_.F = of(16 * n), o_.push = of(12 * n), o_.w = of(4 * n), o_.from = of(12 * n), o_.room = of(8 * n), o_.pairs = of(8ull * most_pairs_), o_.table = of(4ull * table_), o_.boxes = of(68ull * f_.all_tiles), o_.rope = of(28 * n), o_.crowd = of(kCrowdBytes), o_.ride = of(16 * n);
     for (Slot& s : slots_) {
       s.holds.assign(f_.bending.size(), {}), s.whole = false;
       if (!f_.bending.empty()) s.at = of(12ull * f_.body_points), s.speed = of(12ull * f_.body_points);
@@ -489,7 +490,7 @@ class ClothSolver final : public Solver {
     const std::uint64_t all = points_ + f_.body_points;
     card_->fill(o_.S0, 24 * all, 0), card_->fill(o_.S1, 24 * all, 0), card_->fill(o_.X, 12 * all, 0), card_->fill(o_.many, 4ull * points_, 16);
     card_->fill(o_.way, 12ull * points_, 0), card_->fill(o_.loose, 8ull * points_, 0), card_->fill(o_.stored, 12ull * points_, std::bit_cast<std::uint32_t>(kFar));
-    card_->fill(o_.count, 64, 0), card_->fill(o_.F, 16ull * points_, 0), card_->fill(o_.ride, 16ull * points_, 0), card_->fill(o_.room, 4ull * points_, ~0u);
+    card_->fill(o_.count, 64, 0), card_->fill(o_.F, 16ull * points_, 0), card_->fill(o_.ride, 16ull * points_, 0), card_->fill(o_.room, 8ull * points_, ~0u);
   }
   // The arguments by which the pairs that there are will be read.
   void ready() {
@@ -519,7 +520,7 @@ class ClothSolver final : public Solver {
     s.kWarp = float(kSoft * b.stretch_warp), s.kWeft = float(kSoft * b.stretch_weft), s.kShear = float(kSoft * b.shear), s.squeeze = float(kSqueeze), s.damp = float(kDamp * h_ / small_);
     s.foldDamp = f_.folding > 0 ? float(std::min(b.loss, .4 / (h_ / small_ * f_.folding * f_.folding))) : 0;
     s.dt = dt_, s.gap = float(f_.gap), s.slack = float(f_.ahead), s.mu = float(b.friction), s.hard = float(kHard), s.soak = float(kSoak);
-    s.airN = float(kAcross), s.airT = float(kAlong), s.lean = float(.5 * kAir * (std::getenv("LEAN") ? std::atof(std::getenv("LEAN")) : .5)), s.stand = float(.5 * kAir * .9), s.crowded = float(f_.crowded), s.even = std::getenv("EVEN") ? float(std::atof(std::getenv("EVEN"))) : .7f, s.quantum = quantum_, s.still = float(kStill), s.calm = calm_, s.space = given_.space;
+    s.airN = float(kAcross), s.airT = float(kAlong), s.lean = float(.5 * kAir * kLean), s.stand = float(.5 * kAir * kStand), s.crowded = float(f_.crowded), s.even = float(kEven), s.quantum = quantum_, s.still = float(kStill), s.calm = calm_, s.space = given_.space;
     std::copy(given_.winds.begin(), given_.winds.end(), s.winds);
     std::memcpy(to.data(), &s, sizeof s);
     if (!given_.holds.empty()) std::memcpy(to.data() + sizeof s, given_.holds.data(), given_.holds.size() * sizeof(ClothHold));

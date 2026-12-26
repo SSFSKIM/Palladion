@@ -69,19 +69,21 @@ void clothMove(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {
             const float far = length(d);
             if (r.far >= 0 && far > r.far) sv = (a + d * (r.far / far) - su) / G.dt;
         }
-        // No point goes further in a step than .45 of the way to the nearest thing: two sides that come together so never meet. Beside a
-        // body that moves that is seen from the body, or it would run over what it is about to push.
-        const uint r = G.room[v];
-        if (r != ~0u) {
-            const float far = .45 * (r * (G.gap * 1e-6)), go = G.dt * length(sv);
-            if (G.ride[4 * v + 3] > 0) {
-                const float3 ride = float3(G.ride[4 * v], G.ride[4 * v + 1], G.ride[4 * v + 2]) * (1000 * kRide / float(G.ride[4 * v + 3]));
-                const float past = G.dt * length(sv - ride);
-                if (past > far) sv = ride + (sv - ride) * (far / past);
-            } else if (go > far) sv *= far / go;
+        // No point goes further in a step than .45 of the way to the nearest thing: two sides that come together so never meet. What is
+        // very near, and a body, goes its way too, and that is seen from how the two go: else a body would run over what it is about to
+        // push, and layers that are wrung tight could no longer turn together.
+        const uint r0 = G.room[2 * v], r1 = G.room[2 * v + 1];
+        if (r0 != ~0u && G.ride[4 * v + 3] > 0) {
+            const float3 ride = float3(G.ride[4 * v], G.ride[4 * v + 1], G.ride[4 * v + 2]) * (100 * kRide / float(G.ride[4 * v + 3]));
+            const float far = .45 * (r0 * (G.gap * 1e-6)), go = G.dt * length(sv - ride);
+            if (go > far) sv = ride + (sv - ride) * (far / go);
+        }
+        if (r1 != ~0u) {
+            const float far = .45 * (r1 * (G.gap * 1e-6)), go = G.dt * length(sv);
+            if (go > far) sv *= far / go;
         }
     }
-    G.room[v] = ~0u, G.many[v] = uint(G.F[4 * v + 3]);
+    G.room[2 * v] = ~0u, G.room[2 * v + 1] = ~0u, G.many[v] = uint(G.F[4 * v + 3]);
     for (uint k = 0; k < 4; k++) G.F[4 * v + k] = 0, G.ride[4 * v + k] = 0;
     su += G.dt * sv;
     State s;
