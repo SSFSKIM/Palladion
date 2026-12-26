@@ -1030,11 +1030,12 @@ TEST_F(Materials, MovingCopiesKeepTheLightOfTheirOwnMarksAcrossSteps) {
   of_nodes.copies = false;
   Ask ask{.steps = 8, .frames = 2};
   Pictures copies, nodes, again;
-  ASSERT_NO_FATAL_FAILURE(draw(of_rows.open(ask.frames), ask, copies));
+  const auto rows = of_rows.open(ask.frames);
+  ASSERT_NO_FATAL_FAILURE(draw(rows, ask, copies));
   ASSERT_NO_FATAL_FAILURE(draw(of_nodes.open(ask.frames), ask, nodes));
   expect_near(copies, nodes);
   ask.dispatch_ns = 200'000;
-  ASSERT_NO_FATAL_FAILURE(draw(of_rows.open(ask.frames), ask, again));
+  ASSERT_NO_FATAL_FAILURE(draw(rows, ask, again));
   EXPECT_EQ(again, copies);
 }
 

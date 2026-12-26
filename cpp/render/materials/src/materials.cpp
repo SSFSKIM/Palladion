@@ -335,8 +335,16 @@ void tile_addresses(RecordContext& c, gpu::Pipeline* pipeline, const FrameData& 
   e->end();
 }
 
-U places_of(const FrameData& d, const void* frame) {
-  return d.copied() && !d.view().view3d.list->copied.empty() ? view3d::Copies::of_frame(frame, d.view()).head.places : 0;
+// No inverse matrices or row parameters for copies of the other raster. The
+// compact place numbers themselves are shared across both, and must not change.
+U places_of(const FrameData& d, const void* frame, bool listed) {
+  if (!d.copied() || d.view().view3d.list->copied.empty()) return 0;
+  const auto& scene = *d.view().source->scene3;
+  if (std::ranges::none_of(d.view().view3d.list->copied, [&](const auto& x) {
+        const auto& draw = scene.draw(x.draw);
+        return draw.shader && draw.translucent == listed;
+      })) return 0;
+  return view3d::Copies::of_frame(frame, d.view()).head.places;
 }
 
 // Of the records but a pixel's first: the others of `seen`, or of see-through fragments all.
@@ -395,7 +403,7 @@ Layout layout_of(const Context& c, const Sizes& s, gpu::DeviceClass cls) {
   // As `sizes` had it: the counts carry the rooms, so that an attempt's CPU work and its recording see one layout.
   const auto total = [&](std::string_view name) { return std::ranges::find(s.counts, name, &Count::name)->total; };
   const FrameData& d = data_of(c.frame);
-  return layout(d, tiled(*c.nodes.front()) ? U(total("places")) : places_of(d, c.frame), total("blocks"), total("runs"), total("rest"), total("further"), total("lists"), lit(*c.nodes.front()), total("bound"), cls);
+  return layout(d, U(total("copies")), total("blocks"), total("runs"), total("rest"), total("further"), total("lists"), lit(*c.nodes.front()), total("bound"), cls);
 }
 
 U widest(const FrameData& d, bool through) {
@@ -468,7 +476,7 @@ Sizes sizes(const SizeContext& c, gpu::DeviceClass cls) {
     s.error = "the points of a view's surfaces that wear shaders exceed what is numbered";
     return s;
   }
-  const U copies = tiled(node) ? U(std::min<Bytes>(rest, std::max<Bytes>(c.learned[2].value_or(32768), 1))) : places_of(d, c.frame);
+  const U copies = tiled(node) ? U(std::min<Bytes>(rest, std::max<Bytes>(c.learned[2].value_or(32768), 1))) : places_of(d, c.frame, listed);
   const Layout l = layout(d, copies, blocks, runs, rest, further, list_room, lit, c.dispatch_bound_ps, cls);
   if ((l.points - l.looks) / sizeof(U) > UINT32_MAX) s.error = "the materials of a frame's copies take more than is numbered";
   if (!s.error.empty()) return s;
@@ -478,11 +486,12 @@ Sizes sizes(const SizeContext& c, gpu::DeviceClass cls) {
     s.slots[Records] = lit_step::bytes(d.view());
     s.slots[Addresses] = s.slots[Meshes] = tile_table(d);
   } else {
-  s.slots[Step] = view.slots[0] + sizeof(view3d::SurfaceCamera), s.slots[Records] = view.slots[1], s.slots[Addresses] = view.slots[id_step::kAddresses], s.slots[Meshes] = view.slots[view3d::raster_step::kMeshes];
-  if (lit) {
-    s.slots[Records] += lit_step::bytes(d.view());
-    for (const U k : {Addresses, Meshes}) s.slots[k] += lit_step::head_words(node) * sizeof(Bytes);
-  }
+    s.slots[Step] = view.slots[0] + sizeof(view3d::SurfaceCamera), s.slots[Records] = view.slots[1];
+    s.slots[Addresses] = view.slots[id_step::kAddresses], s.slots[Meshes] = view.slots[view3d::raster_step::kMeshes];
+    if (lit) {
+      s.slots[Records] += lit_step::bytes(d.view());
+      for (const U k : {Addresses, Meshes}) s.slots[k] += lit_step::head_words(node) * sizeof(Bytes);
+    }
   }
   s.slots[Made] = d.made().size() * sizeof(Bytes);
   s.slots[Slabs] = l.slab_count * sizeof(Slab), s.slots[Fit] = sizeof(Slab);
@@ -522,7 +531,7 @@ Sizes sizes(const SizeContext& c, gpu::DeviceClass cls) {
   if (!s.extents.empty()) s.extents.resize(s.slots.size(), {0, 0});
   s.counts = {{listed ? "batches" : "rows", listed ? groups : c.height, 1}, {"pixels", listed ? rest : pixels, listed ? kBatch : c.width}, {"slabs", l.slab_count, 1}, {"operations", operations, most_operations}, {"reads", reads, most_reads},
               {"blocks", blocks, std::nullopt}, {"runs", runs, std::nullopt}, {"rest", rest, std::nullopt}, {"further", further, std::nullopt}, {"lists", list_room, std::nullopt}, {"bound", c.dispatch_bound_ps, std::nullopt},
-              {"places", std::max<Bytes>(l.places, 1), std::nullopt}};
+              {"places", std::max<Bytes>(l.places, 1), std::nullopt}, {"copies", l.places, std::nullopt}};
   if (listed) s.counts.push_back({"view pixels", pixels, c.width});
   if (stated) s.counts.push_back({"stated", places, std::nullopt});
   return s;
@@ -801,7 +810,8 @@ void cpu(const CpuContext& c, gpu::DeviceClass cls) {
     word(U(l.codes_at + d.looks().size()) + i, named);
     view3d::abi::ImageHead head{};
     const scene::Draw3& draw = f.source->scene3->draw(look.draw);
-    if (!tiles && draw.kind == scene::Draw3::Kind::Mesh) {
+    if (tiles) {  // the points are given by two sides, not by a mesh
+    } else if (draw.kind == scene::Draw3::Kind::Mesh) {
       const auto& skin = f.mesh(look.draw).skin;
       head.uv[0] = skin.uv, head.uv[1] = skin.uv2, head.tangent = skin.tangent, head.color = skin.color, head.value = skin.value, head.stride = 1;
     } else {
