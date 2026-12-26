@@ -28,10 +28,11 @@ void keepGap(uint edge, float3 gap) {
 
 // Of a view that a lens looks through, a thing further out of focus than this is the mean of many of its pixels, and so are its edges.
 static const float kEdgeSoft = 3.0;  // px of disc
-bool sharpAt(int2 p) {
+static const float kGapSoft = 1.0;   // and one whose places aren't seen apart any more
+float softAt(int2 p) {
     float disc = 1e9;
     [ForceUnroll] for (int s = 0; s < 4; ++s) disc = min(disc, abs(g.frame->disc.x * loadMS(g.depth, p, s) + g.frame->disc.y));
-    return disc < kEdgeSoft;
+    return disc;
 }
 // Two lights that both show white look alike, but not where a lens has spread them.
 bool dazzles(float4 light[2]) { return g.frame->lens() && lightLuminance(light[1].rgb) > 1.5 * max(lightLuminance(light[0].rgb), 1.0); }
@@ -65,7 +66,7 @@ void csApart(uint3 t : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint lane : 
         }
         // Two triangles of one surface mostly show nearly the same light, and that shows without the look: a colour that
         // changes by a share of itself changes by about half of that here.
-        lit = !lens && any(light[1] > 0.0), open = dazzles(light);
+        lit = any(light[1] > 0.0) && (!lens || softAt(p) < kGapSoft), open = dazzles(light);
         asks = lit && differ(ow, light, 1.0 / 256.0) ? kPlacesAsk | kPixelAsk : differ(ow, light, share) ? kPlacesAsk : 0u;
     }
     // What is narrower than the way from one pixel's samples to the next one's may lie between them, where neither pixel's own tell of it: a bevel
@@ -80,8 +81,8 @@ void csApart(uint3 t : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint lane : 
             if (differ(ow, light, share)) asks |= kPixelAsk | kBesideAsk << k, open = open || dazzles(light);
         }
         if (lens && asks != 0u) {
-            if (!sharpAt(p)) open = false, asks = 0u;
-            if (open) asks = 0u;
+            if (softAt(p) > kEdgeSoft) open = false, asks = 0u;
+            if (open && !lit) asks = 0u;
         }
         if (asks != 0u) InterlockedAdd(groupAsked, countbits(asks), mine);
     }

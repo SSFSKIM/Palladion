@@ -21,7 +21,9 @@ enum Pass : U { ClearMost, ClearTiles, FindEdges, OpenThem };
 struct Push {
   float kr, focus;
   U size[2];
-  Address edges, most, tiles, k = 0, motion = 0;
+  Address edges, most, tiles;
+  U all[2]{};
+  Address k = 0, motion = 0;
 };
 static_assert(sizeof(Push) == shaders::push::lens_open::g::size);
 
@@ -62,6 +64,7 @@ void record(RecordContext& c) {
   const auto& f = regions::FrameContext::from(c.frame);
   const Discs lens = *discs_of(camera_of(c.frame, 1), f.producers.view->height);
   Push p{float(lens.kr), float(lens.focus), {c.width, c.height}, by.address(edges_out()), by.address(SlotRef::own(Most)), by.if_named(tiles_out())};
+  p.all[0] = std::getenv("PLD_OPENALL") != nullptr;  // trial
   if (c.template_index == FindEdges) p.k = by.handle(seen()), p.motion = by.handle(motion());
   const U side = c.template_index == FindEdges ? 16 : 8, across = c.template_index == FindEdges ? c.width : tiles(c.width), down = c.template_index == FindEdges ? c.height : tiles(c.height);
   e->dispatch(c.pipelines[c.template_index - FindEdges], &p, sizeof p, (across + side - 1) / side, (down + side - 1) / side);

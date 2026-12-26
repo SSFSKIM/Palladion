@@ -41,10 +41,11 @@ struct Numbers {  // Lens
   float open[2], middle[2], close[2], pad1[2]{};
   float background[4];
   std::array<std::array<float, 4>, kSmall> small;
-  std::array<std::array<float, 4>, 16 * kLensPlaces> where;
-  std::array<std::array<float, 4>, 8 * kLensPlaces> fewer;
+  std::array<std::array<std::array<std::array<float, 4>, 16 * kLensPlaces>, 3>, 3> where;
+  std::array<U, 4> count{2, 4, 8, 0};
+  std::array<float, 4> levels{.085f, .18f, 8, 256};
 };
-inline constexpr Address kGo = 48, kOwnBytes = 32 + kOwnPoses * kGo, kBlockBytes = 32, kCome = 4 + 20 * kFew, kTileBytes = 32, kState = 32;
+inline constexpr Address kGo = 48, kOwnBytes = 48 + kOwnPoses * kGo, kBlockBytes = 32, kCome = 4 + 20 * kFew, kTileBytes = 32, kState = 32;
 inline constexpr Address kLists = 2 * kClasses /* the classes, in the place of the first what is in focus; and once more: what is in focus and goes far, and those under something transparent */, kQueueHead = 16 * kLists, kRecord = 64;  // kRecord: of a stored view
 
 enum Slot : U { Values, Posed_, Chunks, Table, Near, Far, Disc, Sets, Bounds, Own, Come, First, Tiles, Queue, State,
@@ -165,7 +166,8 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
         if (step.pane ? pane_things : things) reads(p, {in(step.pane ? PaneMirrored : Mirrored, MirrorsPlace)});
         break;
       case Pass::Goes:
-        reads(p, {own(Posed_), in(Need, ViewLists), own(step.pane ? PaneDiscs : Disc), own(step.pane ? PaneSets : Sets)});
+        reads(p, {own(Posed_), in(Need, ViewLists), own(step.pane ? PaneDiscs : Disc), own(step.pane ? PaneSets : Sets), own(step.pane ? Pane : Near)});
+        if (!step.pane) reads(p, {own(Far)});
         writes(p, {own(step.pane ? PaneOwn : Own), own(State)}, ReadWrite);
         break;
       case Pass::Blocks: writes(p, {own(step.pane ? PaneOwn : Own)}, ReadWrite); break;
@@ -197,7 +199,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
         pixel = 1'000'000;
         break;
       case Pass::Together:
-        reads(p, {own(Tiles), own(State), in(Light, Ow), in(Light, S)});
+        reads(p, {own(Tiles), own(State), own(Disc), own(Near), own(Far), own(Sets), own(Come), in(Light, Ow), in(Light, S), in(Light, Edge), in(Light, Store), in(Need, ViewMotion)});
         if (panes) reads(p, {in(Glass, GlassNear), in(Glass, GlassOw), in(Glass, GlassS), own(PaneFocus), own(PaneCome)});
         for (U s = Near0; s <= FocusMore; ++s) reads(p, {own(s)});
         if (things || pane_things) reads(p, {own(Glow), own(Over)});
@@ -240,7 +242,7 @@ Sizes sizes(const SizeContext& c) {
   const U width = c.width + 2 * data.margin, height = c.height + 2 * data.margin, wide = whole(width), high = whole(height);
   const Address picture = Address(tiles(c.width)) * tiles(c.height), view = Address(tiles(width)) * tiles(height);
   s.slots.assign(kSlots, 0), s.extents.assign(kSlots, {0, 0});
-  s.slots[Values] = sizeof(Numbers), s.slots[Posed_] = motion_bytes(data, 0), s.slots[Chunks] = (2 + Address(data.view->triangle_ids().chunks)) * 4;
+  s.slots[Values] = sizeof(Numbers) + (std::getenv("PLD_PUT") ? Address(c.width) * c.height * 16 : 0), s.slots[Posed_] = motion_bytes(data, 0), s.slots[Chunks] = (2 + Address(data.view->triangle_ids().chunks)) * 4;
   s.slots[Table] = sizeof(Refs);
   for (U k : {Near, Far, Disc, Sets}) s.extents[k] = {wide + wide / 2, high};
   s.extents[Bounds] = {wide / 2, high};
@@ -318,6 +320,40 @@ const std::array<std::array<float, 4>, 16 * kLensPlaces>& where(U n) {  // for n
   return n == kLensPlaces ? all : half;
 }
 
+// Trial: PLD_TABLES=directory: the tables of files k0.2 to k2.8 there, by the pixel.
+const std::array<std::array<std::array<std::array<float, 4>, 16 * kLensPlaces>, 3>, 3>& tables() {
+  static const auto all = [] {
+    std::array<std::array<std::array<std::array<float, 4>, 16 * kLensPlaces>, 3>, 3> out{};
+    const char* said = std::getenv("PLD_TABLES");
+    const auto points = lens_points();
+    for (U k = 0; k < 3; ++k) for (U l = 0; l < 3; ++l) {
+      const U n = 2u << l;
+      std::vector<std::array<float, 4>> at(16 * n);
+      FILE* in = std::fopen((std::string(said ? said : "t2") + "/k" + std::to_string(k) + "." + std::to_string(n)).c_str(), "r");
+      if (!in) throw std::runtime_error("no table");
+      for (auto& p : at) if (std::fscanf(in, "%f %f %f", &p[0], &p[1], &p[2]) != 3) throw std::runtime_error("a short table");
+      std::fclose(in);
+      // As many of them to each of engine.lens.mirrors' points.
+      const auto far = [&](U i, U j) { return std::pow(at[i][0] - points[j][0], 2) + std::pow(at[i][1] - points[j][1], 2); };
+      std::vector<U> whose(16 * n);
+      for (U i = 0; i < 16 * n; ++i) whose[i] = i % 8;
+      for (bool better = true; better;) {
+        better = false;
+        for (U a = 0; a < 16 * n; ++a) for (U b = 0; b < a; ++b) if (far(a, whose[b]) + far(b, whose[a]) < far(a, whose[a]) + far(b, whose[b]) - 1e-9) std::swap(whose[a], whose[b]), better = true;
+      }
+      for (U i = 0; i < 16 * n; ++i) at[i][3] = float(whose[i]);
+      for (U y = 0; y < 4; ++y) for (U x = 0; x < 4; ++x) {
+        const U ex = (x ^ y) & 3, turn = (ex & 1) | (y & 1) << 1 | (ex & 2) << 1 | (y & 2) << 2;
+        std::vector<std::array<float, 4>> mine(at.begin() + (y * 4 + x) * n, at.begin() + (y * 4 + x + 1) * n);
+        std::ranges::sort(mine, {}, [](const auto& p) { return p[3]; });
+        std::ranges::copy(mine, out[k][l].begin() + turn * n);
+      }
+    }
+    return out;
+  }();
+  return all;
+}
+
 // Small discs over the pixels, and short ways, up to those of lens.slang's kSmallMost and kWayMost: what is as wide there, by the mean of its
 // square, as the disc or the way itself. A pixel d away from the middle of a disc has as much of it as r + .5 - d says, from 0 to 1; of a way, by
 // how far it is from the way.
@@ -377,8 +413,13 @@ void upload(const CpuContext& c) {
     const double v = c.nodes.front()->params[Background].f[k], a = std::abs(v);
     n.background[k] = float(std::copysign(std::min(a <= .04045 ? a / 12.92 : std::pow((a + .055) / 1.055, 2.4), 65504.), v));
   }
-  n.where = where(kLensPlaces), n.small = small();
-  std::ranges::copy_n(where(kLensPlaces / 2).begin(), n.fewer.size(), n.fewer.begin());
+  n.small = small();
+  n.where = tables();
+  if (const char* said = std::getenv("PLD_LEVELS")) std::sscanf(said, "%f,%f,%f,%f", &n.levels[0], &n.levels[1], &n.levels[2], &n.levels[3]);  // trial
+  if (const char* put = std::getenv("PLD_PUT")) {  // trial: the light in place of what the lens makes of it
+    if (auto* from = std::fopen(put, "rb")) n.pad0 = 40, (void)std::fread(c.stream[Values].data() + sizeof n, 16, std::size_t(f.width()) * f.height(), from), std::fclose(from);
+  }
+  if (const char* debug = std::getenv("PLD_DBG")) n.pad0 = U(std::atoi(debug));  // trial
   std::memcpy(c.stream[Values].data(), &n, sizeof n);
   put_motions(data, 0, {width, height}, c.stream[Posed_]);
   const auto chunks = chunk_draws(*data.view);

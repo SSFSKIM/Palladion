@@ -27,8 +27,13 @@ struct Piece {
     Placed place;
     Corners t;
     float3 n[3];
+    // Of one that is seen nearly edge on they mean nothing, and are its middle's.
+    float3 sharesAt(float2 at) {
+        const float3 w = t.shares(at, pictureSize());
+        return all(abs(w) < 100.0) ? w : float3(1.0 / 3.0);
+    }
     float3 normalAt(float2 at) {
-        const float3 w = t.shares(at, pictureSize()), v = n[0] * w.x + n[1] * w.y + n[2] * w.z;
+        const float3 w = sharesAt(at), v = n[0] * w.x + n[1] * w.y + n[2] * w.z;
         return v / max(length(v), 1e-30);
     }
 };
@@ -110,7 +115,7 @@ Arrives arrivesAt(Known k, uint draw) {
 }
 float3 lightAt(Piece t, float2 at, Known k, Arrives arriving, float apart) {
     Lit* lit = litOf(SHADED);
-    const float3 world = t.place.point(t.t.point(t.t.shares(at, pictureSize())));
+    const float3 world = t.place.point(t.t.point(t.sharesAt(at)));
     Surface f = k.at;
     f.triangle = t.id, f.place = at - float2(k.q), f.normal = t.normalAt(at);
     if (t.t.front == t.place.mirrored) f.normal = -f.normal;
@@ -130,7 +135,7 @@ Arrives arrivesAt(Known k, uint draw) { return {}; }
 float3 lightAt(Piece t, float2 at, Known k, Arrives arriving, float apart) {
     Look d = lookOf(t.chunk);
     d.meta.y = t.place.mirrored ? 1u : 0u;
-    const float3 w = max(t.t.shares(at, pictureSize()), 0.0), on = t.t.point(w / (w.x + w.y + w.z));
+    const float3 w = max(t.sharesAt(at), 0.0), on = t.t.point(w / (w.x + w.y + w.z));
     d.base.rgb = surfaceColour(d, d.meta.w == 0u ? 0.0 : dot(d.base.rgb, on) + d.params.y);
     float3 normal = t.normalAt(at), leant;
     if (hasImages(t.chunk.looks) && wearImages(d, t.place, SHADED->draws, t.t, at, pictureSize(), leant)) normal = leant;
@@ -215,6 +220,7 @@ void csShade(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     }
     if (weighs <= 0.0) return;
     float3 light = sum / weighs;
+    if (!all(light < 1e30)) return;  // no number
     const uint4 was = *words;
     // Before which something stands, or which is seen through the air: what is other in the surface's light is so by as much as is seen of it.
     if (was.x != 0u || was.y != packHalf2(0.0, 1.0) || unpackHalf2(was.w).y != 0.0) {

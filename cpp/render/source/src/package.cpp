@@ -172,9 +172,8 @@ static std::shared_ptr<const scene::FrameDescription> trial_lens(std::shared_ptr
   if (!lens || !d || !d->view || d->view->steps.empty() || d->view->steps.front().projection != schema::Projection::Perspective || std::sscanf(lens, "%f,%f", &radius, &focus) != 2) return d;
   auto seen = std::make_shared<scene::View>(*d->view);
   if (each) {
-    static std::atomic<std::uint32_t> turn{0};
     const std::size_t n = scene::scene3_steps(*d);
-    const std::uint32_t mine = turn++;
+    const std::uint32_t mine = eval::trial_turn;
     if (seen->steps.size() == 1) seen->steps.resize(n, seen->steps.front());
     for (std::size_t k = 0; k < n; ++k) {
       scene::CameraStep& c = seen->steps[k];
@@ -276,11 +275,10 @@ std::shared_ptr<const scene::FrameDescription> Describer::blurred(std::int64_t f
   auto out = at_two(frame, blur, why);
   if (!out) {
     static const bool parts = std::getenv("PLD_PARTS") != nullptr;  // trial
-    static std::atomic<std::uint32_t> part{0};
-    if (parts) eval::trial_part = std::fmod(.5 + (part++) * .6180339887498949, 1.);
+    if (parts) eval::trial_part = std::fmod(.5 + eval::trial_turn * .6180339887498949, 1.);
     out = worker_.describe(frame, blur.shutter, diagnostics, keeps(blur), blur.cards);
     eval::trial_part = -1;
-    if (blur.shutter.steps >= 8 && !diagnostics.has_errors()) out = trial_lens(std::move(out), true);
+    if (blur.shutter.steps >= 2 && !diagnostics.has_errors()) out = trial_lens(std::move(out), true);
   }
   // Without a shutter a frame is seen at one moment, and through an open lens as one view alone draws it.
   if (blur.middle && blur.shutter.steps == 1 && out && !diagnostics.has_errors() && has_3d(*out) && scene::scene3_steps(*out) == 1) {
@@ -448,6 +446,7 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
     result->refusal = std::move(why);
     return result;
   };
+  eval::trial_turn = pos;
   if (stream != 0 || pos >= runs_.size())
     return refused("no package frame at stream " + std::to_string(stream) + ", position " + std::to_string(pos));
   const std::int64_t frame = runs_[pos].first;
@@ -821,7 +820,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   std::size_t asked = 0;
   for (const auto& r : also) asked += r.contents.size();
   // A view whose edges are cleaned reads which triangles lie beside each.
-  roots.edges = has_3d(*description) && (graph::views_of(*description, roots) == graph::Views::One || (description->scene3->middle && roots.lit)) && view3d::edge_contrast(preset, roots.lit) > 0;
+  static const bool sampled = std::getenv("PLD_SAMPLED") != nullptr;  // trial: a lens's view without its edges by area
+  roots.edges = !(sampled && roots.lens) && has_3d(*description) && (graph::views_of(*description, roots) == graph::Views::One || (description->scene3->middle && roots.lit)) && view3d::edge_contrast(preset, roots.lit) > 0;
   if (roots.edges) {
     auto more = view3d::edge_requests(*description->scene3, resources);
     also.insert(also.end(), std::make_move_iterator(more.begin()), std::make_move_iterator(more.end()));
