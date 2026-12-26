@@ -25,7 +25,7 @@ if __name__ == "__main__":
     points, faces, normals = thing(P.__file__ and __file__.rsplit("/", 1)[0] + "/" + E("THING"))
     eyes, fov = cameras(points)
     at, far, az, el = eyes[0]
-    scene = P.Scene(fps=1, aspect=1.0, camera=P.Camera(look_at=at, distance=far, azimuth=az * D, elevation=el * D, fov=fov * D, near=.01), background="#c8cacd", look="film")
+    scene = P.Scene(fps=1, aspect=1.0, camera=P.Camera(look_at=at, distance=far, azimuth=az * D, elevation=el * D, fov=fov * D, near=.01), background="#c8cacd", look="vivid")
     model = P.Model(E("THING"), height=1)
     model.move_to((0, 0, model.get_depth() / 2))
     scene.add(model, P.Mobject(Light(kind="fill", color="#ffffff")))
