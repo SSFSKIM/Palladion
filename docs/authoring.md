@@ -433,7 +433,7 @@ P.run(scene)
 - **What is painted in perspective already stays as it is painted**: say how far away its edges are, and it moves rightly with the camera: `houses.at_distance(left=6, right=60)` is a wall, `road.at_distance(bottom=3, top=80)` a road, `water.at_distance(below=2)` a level floor whose horizon is the camera's, `shadow.at_distance(on=water)` lies on it, and `girl.stand_on(water)` stands where she is painted. Say these before the camera first moves.
 - **A card turns in the world**: `door.at_distance(12)`, then `door.animate.rotate(-80*P.DEGREES, axis=P.UP, about_edge=P.LEFT)` opens it towards us. Without a distance the same words squash the drawing, as they always did.
 - **`floor.point_at((3, 12))`** is where a place of a plan is seen, for a label, an arrow or `camera.focus`.
-- On a floor, a wall or a turned card only fills and strokes of one colour are drawn yet; a picture, a gradient or a glow there is refused at its line. What stands upright may have them all.
+- A floor, a wall or a turned card takes every paint but a shader's: a picture, a gradient, a soft edge, a shadow, a glow. `P.ImageMobject("paving.png", height=30).lay_flat(below=1.6)` is a painted floor; it needs about as many pixels as it is wide on the screen where it is nearest.
 
 ## A shot of a few seconds
 

@@ -190,6 +190,65 @@ TEST_F(PlanesGpu, WhileTheShutterIsOpenPlanesGoByTheirOwnMaps) {
         }, 10, 8}, kSame, 60);  // the cover of each goes to its own side of the line, its colour is the pixel's mean: a pattern's hidden part mixes in
 }
 
+/// Pictures, gradients, glows, soft edges, blurs and groups, on what lies and on what leans.
+TEST_F(PlanesGpu, EveryPaintLiesAndLeansAsItIsDrawn) {
+  struct Case {
+    const char* name;
+    std::function<void(Town&)> make;
+    double mean = kSame, high = 13;
+  };
+  const auto street = [](Town& t) {
+    const auto floor = t.floor();
+    t.flags(floor, -14, -6, 14, 34, 2, kStone, kDark);
+    return floor;
+  };
+  const auto adds = [](Town& t, std::uint32_t node) { t.s.pkg->composition->nodes[node]->blend = S::BlendMode::Plus; };
+  const auto dusk = [](Town& t) { return t.s.stop_list({{0, kInk}, {.3, kBlue}, {.7, {.9, .45, .3}}, {1, {1, .9, .6}}}); };
+  constexpr double kSmall = 21;  // an image seen small has the edges between its tiles from its coarser copies, as on a card
+  const std::vector<Case> cases{
+      {"a picture on a floor", [&](Town& t) { t.painted(t.floor(), 0, 9, 24, 30, t.tiles(), true); }, kSame, kSmall},
+      {"a picture on a wall that sweeps by", [&](Town& t) { street(t), t.painted(t.plane(12, {-3, 0}, turned(1, 1.1)), -1, 0, 14, 8, t.tiles(), true); }, kSame, kSmall},
+      {"a gradient along a floor", [&](Town& t) { t.painted(t.floor(), 0, 14, 30, 40, t.s.gradient<S::LinearGradientT>(dusk(t), {-.2, -1, 0}, {.2, 1, 0})); }},
+      {"a gradient up a wall that sweeps by", [&](Town& t) { street(t), t.painted(t.plane(12, {-3, 0}, turned(1, 1.1)), -1, 0, 14, 8, t.s.gradient<S::LinearGradientT>(dusk(t), {-1, -1, 0}, {1, 1, 0})); }},
+      {"a pool of light on a floor",
+       [&](Town& t) {
+         const auto pool = t.lies(street(t));
+         const auto glow = t.s.stop_list({{0, {.6, .4, .15}, 1}, {.4, {.4, .22, .07}, .6}, {1, {.2, .1, .02}, 0}});
+         t.painted(pool, 0, 5, 12, 12, t.s.gradient<S::RadialGradientT>(glow, {0, 0, 0}, {0, 0, 1})), adds(t, pool);
+       }},
+      {"what ends softly, on a floor and on a wall",
+       [&](Town& t) {
+         const auto stain = t.lies(street(t)), wall = t.plane(12, {2, 0}, turned(1, -.9));
+         t.s.edge_with(t.box(stain, -2, 5, 5, 8, kInk, .8), t.s.edge(.5));
+         t.s.edge_with(t.box(wall, 2, 0, 6, 4, kRed), t.s.edge(.3));
+       }},
+      {"a blurred shadow beside what throws it",
+       [&](Town& t) {
+         const auto on = t.lies(street(t));
+         const auto shadow = t.s.whole_picture(on, 0, .7);
+         const auto thing = t.box(on, -1, 4, 3, 4, kGreen);
+         t.s.base(shadow, P::FillColor, kit::constant({kInk[0], kInk[1], kInk[2]}));
+         t.s.paint_with(shadow, true, t.s.soft_picture(thing, {.5, .5}, true), S::PaintUnit::User, std::array<double, 6>{1, 0, 0, 1, 1.5, 1});
+       }},
+      {"half-clear parts of one drawing on a wall",
+       [&](Town& t) {
+         street(t);
+         const auto wall = t.plane(12, {0, 0}, turned(1, .9)), both = t.s.group(wall);
+         t.s.base(both, P::LayerOpacity, kit::constant({.6}));
+         t.box(both, -1, 0, 5, 4, kRed), t.box(both, 1, -1, 4, 3, kBlue), t.painted(both, 2, 1, 3, 2, t.tiles(64, 4), true);
+       }},
+  };
+  for (const Case& c : cases)
+    for (const char* how : {"sharp", "soft", "in a travel"}) {
+      const bool soft = how[1] == 'o', moves = how[0] == 'i';
+      near({(std::string(c.name) + ", " + how).c_str(), [&](Town& t) {
+              c.make(t);
+              if (soft) t.s.base(t.camera, P::Aperture, kit::constant({.3})), t.s.base(t.camera, P::FocusDistance, kit::constant({25}));
+              if (moves) travels(t, {-1, 0, 20}, {1, 0, 18});
+            }, 10, moves ? 8u : 1u}, c.mean, c.high);
+    }
+}
+
 /// A sign that begins upright as it was seen on its wall is, at that moment, the picture of the wall; and it stands among the
 /// others as an upright layer does.
 TEST_F(PlanesGpu, WhatIsTakenOffItsWallIsAsItWasSeen) {

@@ -204,14 +204,7 @@ def _root(ground):
 # What the engine does not lay on a plane yet (cpp/render/world2d/src/planes.cpp), by what it is a use of, and what is there instead.
 # This is the one place that says so: when a paint is drawn there, its line goes.
 _NOT_YET = {
-    "ImagePaint": ("a picture", "draw it as shapes, `P.trace(\"floor.png\")`"),
-    "LinearGradient": ("a gradient", "lay a few strips of one colour each"),
-    "RadialGradient": ("a gradient", "lay a few rings of one colour each"),
-    "SoftPicture": ("a shadow, a glow or a blur", "lay a shape of one half-clear colour there"),
-    "FormPaint": ("a paint lit by lamps", "give it one colour"),
-    "FieldPaint": ("a paint that flows between shapes", "give it one colour"),
-    "Shader": ("a shader's paint", "give it one colour"),
-    "Edge": ("a soft or a drawn edge", "leave its edge sharp"),
+    "Shader": ("a shader's paint", "draw the picture it makes once and lay that, `P.ImageMobject(\"floor.png\")`"),
     "brightness": ("a part that is brighter than white", "let the whole of it shine, `P.Layer(*parts).set_brightness(2)`, or lay that part beside "
                    "the others on its own"),
 }
@@ -238,7 +231,7 @@ def refuse_paints(h, word: str, site) -> None:
             if what is not None:
                 from .world import _refuse
 
-                _refuse(f"{word}(...): {named(h)}{'' if part is None else f', by {named(part)} in it,'} is drawn with {what}, and on a plane only fills and strokes of one colour, no brighter than white, are drawn yet: {instead}. "
+                _refuse(f"{word}(...): {named(h)}{'' if part is None else f', by {named(part)} in it,'} is drawn with {what}, which is not drawn on a plane yet: {instead}. "
                         "Upright, `x.at_distance(d)` and `x.stand_on(ground)`, it is drawn as it is", site)
 
 
