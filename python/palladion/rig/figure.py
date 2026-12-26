@@ -405,7 +405,7 @@ class Rig(Stages, Sees):
         """Lays outlines along a chain. **All that lies on one bends in one way**, or a lace would slide on its shoe: a way that does for all, and where
         one comes that needs more, farther across, past the last joint, the others are bent by that way too. `st`: the stance it was drawn in; `own`: whose alone
         the way is. Gives the way."""
-        names, rest = self._along(chain), self._rest if st is None else st.rest.__getitem__
+        names, rest = self._to_foot(self._along(chain), st), self._rest if st is None else st.rest.__getitem__
         if np.size(round) not in (1, len(names) - 2):
             raise ValueError(f"round: what lies on {chain!r} bends at {_list(names[1:-1])}: give one number, or {len(names) - 2} of them")
         asked = None if round is None else tuple(np.broadcast_to(np.asarray(round, float), (len(names) - 2,)).tolist())

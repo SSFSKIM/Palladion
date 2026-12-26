@@ -176,6 +176,17 @@ class Stages:
         """The joints, and marks, that what lies on a chain or on a way through some goes by."""
         return self._lines.get(chain) or self.skeleton.along(chain)
 
+    def _to_foot(self, names: tuple, st: Stance | None) -> tuple:
+        """The joints that a limb seen from another side bends at. Its foot goes on past the last of them as it is drawn there: as it turns toward us the toes
+        come nearer to the heel over the paper, which no bend at the ankle does."""
+        if st is None or st.view is None:
+            return names
+        try:
+            foot = next((leg[-1] for leg in self.limbs.legs if leg[-1] in names[2:-1]), None)
+        except ValueError:
+            return names
+        return names if foot is None else names[:names.index(foot) + 1]
+
     def _of_way(self, chain: str) -> set:
         """The joints of the figure that move it."""
         if chain in self._lines:

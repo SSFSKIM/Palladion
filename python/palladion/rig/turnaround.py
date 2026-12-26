@@ -411,8 +411,8 @@ def _towards(seen: tuple, i: int, j: int, yaw: float, meets: np.ndarray) -> dict
     marks = [tuple(seen[k].place(n, yaw) + _whole(meets, k, yaw) for k in (i, j)) for n in KNOWN
              if all(s.own(n) in s.view._known and (not n.endswith("eye") or s.own(n) in s.view._shows) for s in (seen[i], seen[j]))]
     out: dict = {True: {}, False: {}}
-    hides = {i: _far_ear(seen[i], 1), j: _far_ear(seen[j], -1)}
-    seen_ = lambda k, what, p: p if hides[k] is None or what != "head" else p.but(hides[k])  # noqa: E731
+    ears = {i: _far_ear(seen[i], 1), j: _far_ear(seen[j], -1)}
+    seen_ = lambda k, what, p: p if ears[k] is None or what != "head" else p.but(ears[k].flat)  # noqa: E731
     parts = {k: {what: [(lies[k][how], seen_(k, what, p)) for how, p in shown[k] if _part(how) == what] for what in PARTS} for k in (i, j)}
     both = [what for what in PARTS if parts[i][what] and parts[j][what]]
     if (nose := _nose(seen, lies, parts, i, j)) is not None:
@@ -424,7 +424,7 @@ def _towards(seen: tuple, i: int, j: int, yaw: float, meets: np.ndarray) -> dict
                 about = np.concatenate([shape.points for _, shape, *_ in seen[k].view._art[how]])
                 if found is not None:
                     its = min((h for h in lies[other] if _part(h) == what), key=lambda h: (h[2] == "body", abs(h[0] - how[0]), (h[2] is None) != (how[2] is None)))
-                    out[k == i][how] = toward(lies[k][how], lies[other][its], found, way, about, hides[k] if what == "head" else None), True, its
+                    out[k == i][how] = toward(lies[k][how], lies[other][its], found, way, about, ears[k] if what == "head" else None), True, its
                 elif what == "behind":  # it goes out of sight behind what there is of the other
                     whole = met(*([*parts[n]["behind"], *parts[n]["head"], *parts[n]["hair"]] for n in (i, j)), outline=True)
                     before = [(parts[other][p], founds[p]) for p in ("head", "hair") if founds[p] is not None]
@@ -437,8 +437,6 @@ def _towards(seen: tuple, i: int, j: int, yaw: float, meets: np.ndarray) -> dict
 PARTS = "head", "hair", "behind"
 #: Places of a face that are known to be the same in both.
 KNOWN = "right eye", "left eye", "mouth", "right corner", "left corner", "chin"
-#: A view as near as this to straight on, from before or behind, has both ears.
-EARS = .4
 
 
 def _nose(seen: tuple, lies: dict, parts: dict, i: int, j: int) -> tuple | None:
@@ -468,21 +466,8 @@ def _tip(view: Face, painted: Sequence[Painted]) -> np.ndarray | None:
 
 
 def _far_ear(s: _Seen, way: int):
-    """What takes the ear that goes out of sight as the head turns on, `way` 1 to positive x, to the edge of the face before it, in a view that shows both; None
-    in another."""
-    if abs(math.sin(s.at)) > math.sin(EARS):
-        return None
-    (x, y), (a, b, _), side, k = s.view.form.centre, s.view.form.radii, way * s.way, s.view.form.upright
-
-    def hides(points: np.ndarray) -> np.ndarray:
-        rim = a * np.sqrt(np.clip(1 - np.abs((points[:, 1] - y) / b) ** k, 0, 1))
-        past = side * (points[:, 0] - x) - rim
-        up = np.abs((points[:, 1] - y) / b + .1)  # as high as ears are, and not of the jaw below them
-        out = points.copy()
-        out[:, 0] -= side * .92 * np.where((past > 0) & (rim > 0), past, 0) * np.clip((.65 - up) / .2, 0, 1)
-        return out
-
-    return hides
+    """The ear that goes out of sight behind the cheek as the head turns on, `way` 1 to positive x; None where a view has none there."""
+    return None if s.view._edge is None else s.view._edge.ears.get(way * s.way)
 
 
 def _part(how: tuple) -> str:
