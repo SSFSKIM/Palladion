@@ -223,13 +223,15 @@ bool taken(Ways ways, Guide u, float3 of, out float3 way) {
 Beams* beamsTold() { return (Beams*)((Cell*)(g.heard + kCells) + kCells); }
 float* falls() { return (float*)((Beams*)(g.cells + kCells) + 1); }
 Beams* beamsKnown() { return (Beams*)(g.cells + kCells); }
-struct Falling {           // of a place under a directional lamp
+struct Falling {           // of a place under a lamp that is no place, along the way to somewhere on its disc
     uint name, at;
-    float thick;           // how thickly rays lie across the lamp's way
+    float thick;           // how thickly rays lie across that way
 };
-Falling fallingAt(Lamp l, float3 at, bool known) {
+bool isFar(Lamp l) { return l.kind == kLampDirectional || l.kind == kLampSun; }
+Falling fallingAt(Lamp l, float3 way, float3 at, bool known) {
     const float3x3 axes = axesAbout(l.at);
-    const Beam b = beamOf(mul(axes, at - g.frame->moment[0].camera.origin).xy);
+    const float3 to = mul(axes, at - g.frame->moment[0].camera.origin), slant = mul(axes, way);
+    const Beam b = beamOf(to.xy - slant.xy * (to.z / slant.z));
     Falling o = { b.name, placeOf(b.name), 0.0 };
     if (known && beamsKnown()->name[o.at] == b.name) o.thick = (falls()[o.at] - (o.at != 0u ? falls()[o.at - 1u] : 0.0)) / (b.side * b.side);
     return o;
@@ -250,6 +252,7 @@ struct Walk {
     uint step;
     uint told;                  // of whom the light that the next thing sends is told: a cell's part, counted from 1
     float ahead;                // and what of it is known already
+    float3 trial;
     float density;              // how thickly the ways lie along which it came; 0: it came from the eye
     Found found;
 };
@@ -278,7 +281,7 @@ Walk begun(uint2 p, uint n) {
     const float along = length(w.way);
     w.way /= along, w.towards = w.way;
     w.begin = w.path.moment->near * along, w.end = w.path.moment->far * along;
-    w.part = 1.0, w.glint = 0.0, w.step = 0u, w.told = 0u, w.ahead = 0.0, w.density = 0.0;
+    w.part = 1.0, w.glint = 0.0, w.step = 0u, w.told = 0u, w.ahead = 0.0, w.density = 0.0, w.trial = 0.0;
     w.found = { 0.0, f->background.rgb, false };
     return w;
 }
@@ -313,7 +316,7 @@ float3 lookedAt(Met m, Ways ways, Guide guide, Lamp* lamps, LobeTableAt table, P
         const float leaving = -dot(flat, way);
         if (!(leaving > 0.0) || dot(way, m.flat) <= 0.0) continue;
         const float3 sent = sendsAlong(ways, way).light();
-        const float width = float(one.look >> 16u) / 65535.0, a2 = width * width, z = saturate(dot(flat, normalize(lamp.at - way))), d = z * z * (a2 - 1.0) + 1.0;
+        const float width = float(one.look >> 16u) / 65535.0, a2 = width * width, z = saturate(dot(flat, normalize(normalIn(one.from) - way))), d = z * z * (a2 - 1.0) + 1.0;
         const float from = float(one.look & 255u) / 255.0 / kLampPi + float(one.look >> 8u & 255u) / 255.0 * a2 / (kLampPi * d * d) * .25;
         const float one_ = lightLuminance(sent) * from * leaving / far2 * one.over;
         if (!(one_ > 0.0)) continue;
@@ -330,12 +333,14 @@ float3 lookedAt(Met m, Ways ways, Guide guide, Lamp* lamps, LobeTableAt table, P
     const float3 way = to / far;
     Hit h = { 1.0, 1.0, 1.0, far, there.draw, there.triangle, there.corner, float3x4(there.placed[0], there.placed[1], there.placed[2]), there.instance };
     Met y = metAt(h, m.from, way, 0.0);
-    const float falls = dot(y.flat, lamp.at), leaving = -dot(y.flat, way);
+    const float3 off = normalIn(one.from);
+    if (lamp.kind == kLampSun) lamp.light = sunRadiance(lamp) * sunWide(lamp);
+    const float thick = fallingAt(lamp, off, y.from, true).thick, falls = dot(y.flat, off), leaving = -dot(y.flat, way);
     if (y.shown || !(falls > 0.0) || !(leaving > 0.0)) return 0.0;
+    lamp.at = off, lamp.kind = kLampDirectional;
     const LampLight light = lampLight<kLitLamps>(y.s, lobeOf(y.s, table), lamp);
     const Sends sends = sendsAlong(ways, guide, way);
     if (!(light.cosine > 0.0) || !(sends.density > 0.0)) return 0.0;
-    const float thick = fallingAt(lamp, y.from, true).thick;
     if (!(thick > 0.0)) return 0.0;
     const float3 got = sends.light() * light.total() * (leaving / (far * far) / falls * all / (float(kLooks) * mine) * (1.0 - m.shut));
     if (!any(got > 0.0) || !sees(m.from, way, far * .9999, path)) return 0.0;
@@ -386,6 +391,11 @@ bool follow(inout Walk w) {
     float sentOn = lightLuminance(m.s.emitted) + lightLuminance(max(lobe.matte + lobe.reflected * lobe.bounces, 0.0)) * guide.light;
     const float2 of = w.path.numbers.pair(at), chance = w.path.numbers.pair(at + 1u);
 
+    if ((f->tried & 0xf0u) != 0u && w.step == 0u) {
+        w.trial = (f->tried & 16u) != 0u ? float3(guide.light) : (f->tried & 32u) != 0u ? float3(guide.share) : (f->tried & 64u) != 0u ? float3(g.cells != nullptr ? g.cells[guide.cell].heard / 1000.0 : 0.0)
+            : float3(g.lit != nullptr ? fallingAt(lamps[0], lamps[0].at, m.from, true).thick : 0.0);
+        if (g.cells == nullptr) w.trial = unitOf(scattered);  // or places without grain would get no more
+    }
     // One lamp: of those so far, each as likely as what it brings.
     float all = 0.0, brought = 0.0, pick = w.path.numbers.pair(at + 3u).x;
     uint which = 0u;
@@ -409,8 +419,8 @@ bool follow(inout Walk w) {
             const float by = to.density == 0.0 ? 1.0 / share : counts(share * to.density, sends.density) / (share * to.density);
             const float3 light = sent * (by * arriving(lamps[which], which, m, to, w.path));
             float mine = 1.0;
-            if (w.density > 0.0 && lamps[which].kind == kLampDirectional && any(light != 0.0)) {  // a place that this lamp shines on
-                const Falling falling = fallingAt(lamps[which], m.from, g.lit != nullptr);
+            if (w.density > 0.0 && isFar(lamps[which]) && any(light != 0.0)) {  // a place that this lamp shines on
+                const Falling falling = fallingAt(lamps[which], to.way, m.from, g.lit != nullptr);
                 const float whole = lightLuminance(w.part * light);
                 InterlockedAdd(beamsTold()->light[falling.at], uint(clamp(whole, 0.0, kBeamMost) * kBeamUnit + unitOf(scattered)));
                 InterlockedMax(beamsTold()->name[falling.at], falling.name);
@@ -477,7 +487,7 @@ void csPaths(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint inde
     Walk w = begun(p, n);
     for (;;) {
         if (follow(w)) continue;
-        const float3 got = select(isfinite(w.found.light), w.found.light, 0.0);
+        const float3 got = (g.frame->tried & 0xf0u) != 0u ? w.trial : select(isfinite(w.found.light), w.found.light, 0.0);
         // An array that a number indexes would lie in the slowest memory an L4 has.
         [ForceUnroll] for (uint q = 0u; q < 4u; ++q)
             if (q == (n & 3u)) light.of[q] += float4(got, w.found.lit ? 1.0 : 0.0), shown.of[q] += float4(w.found.shown, 0.0);
@@ -516,19 +526,19 @@ void csFall(uint3 id : SV_DispatchThreadID) {
     TracedMoment* now = &f->moment[min(uint(numbers.pair(2u).x * float(f->steps)), f->steps - 1u)];
     const Lamp lamp = ((Lamp*)(MET_WORDS + now->lamps))[0];
     LitHit there = {};
-    if (name != 0u && sums[kBeams - 1u] > 0.0 && lamp.kind == kLampDirectional) {
+    if (name != 0u && sums[kBeams - 1u] > 0.0 && isFar(lamp)) {
         const float3x3 axes = axesAbout(lamp.at);
         Path path;
         path.numbers = numbers, path.bit = now->bit, path.moment = now;
-        const float3 from = g.frame->moment[0].camera.origin + mul(float3(inBeam(name, numbers.pair(1u)), 1000.0), axes);
-        const Hit h = firstOn(from, -lamp.at, 0.0, 1e6, path, 0x99u);
+        const float3 off = lampWay(lamp, 0.0, numbers.pair(3u)).way, from = g.frame->moment[0].camera.origin + mul(float3(inBeam(name, numbers.pair(1u)), 0.0), axes) + off * 1000.0;
+        const Hit h = firstOn(from, -off, 0.0, 1e6, path, 0x99u);
         if (h.far < 1e9) {
-            const Met m = metAt(h, from, -lamp.at, 0.0);
-            const float thick = fallingAt(lamp, m.from, true).thick;
+            const Met m = metAt(h, from, -off, 0.0);
+            const float thick = fallingAt(lamp, off, m.from, true).thick;
             if (!m.shown && thick > 0.0) {
                 const LobeTableAt table = { (uint4*)(MET_WORDS + f->lobes) };
                 const Lobe lobe = lobeOf(m.s, table);
-                o.at = from - lamp.at * h.far, o.normal = packedNormal(m.flat), o.over = 1.0 / thick;
+                o.from = packedNormal(off), o.at = from - off * h.far, o.normal = packedNormal(m.flat), o.over = 1.0 / thick;
                 o.look = uint(saturate(lightLuminance(lobe.matte)) * 254.0 + 1.0) | uint(saturate(lightLuminance(m.s.f0)) * 254.0 + 1.0) << 8u | uint(saturate(m.s.width) * 65535.0) << 16u;
                 there.placed[0] = h.placed[0], there.placed[1] = h.placed[1], there.placed[2] = h.placed[2], there.draw = h.draw, there.triangle = h.triangle, there.corner = h.corner, there.instance = h.instance;
             }

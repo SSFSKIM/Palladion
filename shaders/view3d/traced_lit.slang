@@ -18,7 +18,8 @@ struct LitPlace {               // a place that a ray found, as much of it as sa
     uint normal;           // its triangle's, on the lamp's side: 16 bits each of an octahedron
     float over;            // 1 over how thickly rays lie there, to the unit of area across them
     uint look;             // how bright its matte colour is, what it mirrors of light from straight ahead, and how wide: 8, 8 and 16 bits
-    uint pad[2];
+    uint from;             // the way to where on the lamp's disc the ray began, as `normal`
+    uint pad;
 };
 struct LitHit {            // and all of it
     float4 placed[3];      // by rows
