@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "package.h"
+#include "palladion/reference/picture.h"
 #include "palladion/eval/reads.h"
 #include "palladion/eval/shaders.h"
 #include "palladion/eval/tables.h"

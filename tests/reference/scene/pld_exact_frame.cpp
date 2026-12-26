@@ -29,7 +29,7 @@ namespace {
 using reference::Refused;
 
 /// Rises with every change of a definition or of what is drawn.
-constexpr const char* kRenderer = "exact-3d 28";
+constexpr const char* kRenderer = "exact-3d 29";
 
 const char* kUsage =
     "usage: pld-exact-frame PACKAGE --frame N --size WxH --out DIR [options]\n"
@@ -603,10 +603,12 @@ int run(int argc, char** argv) {
   for (std::size_t l = 1; l < looks.size(); ++l) ask.also.push_back(&looks[l]);
   ask.covered = linear;
   scene::Picture picture = flat ? flat_of(instants, ask.only, true) : drawn_of(all, view, ask);
-  const scene::Picture before_finish = picture;
-  const std::shared_ptr<scene::Unfinished> unfinished = picture.unfinished;
+  scene::Picture before_finish = picture;
+  std::shared_ptr<scene::Unfinished> unfinished = picture.unfinished;
   std::vector<float> fixed;  // the mean composite of what lies over the finish, and its error
-  if (finish) {
+  const auto finish_it = [&] {
+    if (!finish) return;
+    fixed.clear();
     if (!flat) {
       const scene::Camera& c = all.stages[all.stages.size() / 2]->world().camera;
       unfinished->half_tan = c.perspective ? c.height / 2 : 0.2;
@@ -636,7 +638,19 @@ int run(int argc, char** argv) {
         }
       picture.value = std::move(f.value), picture.error = std::move(f.error);
     } else if (lies_over && !still) throw Refused("a part of a frame with a finish, over which something changes while the shutter is open");
+  };
+  finish_it();
+  // A finish or an effect may make more of an error than it was: then the frame without 3D is drawn again, closer.
+  const double tolerance = ask.tolerance;
+  for (int round = 0; round < 3 && flat && finish && ask.only.empty(); ++round) {
+    double worst = 0;
+    for (const float e : picture.error) worst = std::max(worst, double(e));  // of one that is none, nothing
+    if (!(worst > tolerance)) break;
+    ask.tolerance *= std::clamp(0.7 * tolerance / worst, 1.0 / 16, 0.5);
+    picture = flat_of(instants, ask.only, true), before_finish = picture, unfinished = picture.unfinished;
+    finish_it();
   }
+  ask.tolerance = tolerance;
   if (flat) reading.traced = std::size_t(drawing.traced), reading.traced_departure = drawing.traced_departure;
 
   // What more points do not better: every sixteenth pixel again with twice the instants, a formula's triangles twice as

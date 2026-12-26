@@ -1,5 +1,6 @@
 // The finish against the tables of C4's page (docs/doperpowers/specs/2026-12-26-c4-finish.md), and what a drawn frame gives to it
 // against sums by hand.
+#include <random>
 #include <gtest/gtest.h>
 
 #include "finish.h"
@@ -324,6 +325,67 @@ TEST(ExactFinish, ACaptionThatComesWithinTheShutter) {
   lay_fixed(f, 0, instants, 0.25);
   EXPECT_NEAR(double(f.value[0]), encode(decode(0.5) / 64), 1e-6);
   EXPECT_NEAR(double(f.error[0]), 0.25 + 255 * (encode(decode(0.5 + 1.0 / 255) / 64) - encode(decode(0.5) / 64)), 1e-3);
+}
+
+TEST(ExactFinish, EffectsOfAnAuthorsOwn) {
+  constexpr int w = 64, h = 36;
+  constexpr std::size_t n = std::size_t(w) * h;
+  Unfinished u;
+  u.width = w, u.height = h, u.cells = cells_for(h);
+  std::mt19937 random(5);
+  std::uniform_real_distribution<float> any(0.05f, 0.9f);
+  for (std::size_t i = 0; i < n * 3; ++i) u.value.push_back(any(random)), u.value_error.push_back(0.002f * any(random));
+  // One that changes nothing leaves the picture as it was, and what it is off by about so.
+  const Finish finish{.exposure = 1, .corners = 0.4, .contrast = 1.2, .saturation = 1.1};
+  const Finished plain = finished(u, finish, 2), same = finished(u, finish, 2, nullptr, {}, [](const std::vector<float>& light) { return light; });
+  for (std::size_t i = 0; i < n * 3; ++i) {
+    ASSERT_NEAR(plain.value[i], same.value[i], 2e-6);
+    ASSERT_GE(same.error[i], 0.99 * plain.error[i]);
+    ASSERT_LE(same.error[i], 2.5 * plain.error[i] + 1e-3);  // of channels that are off alike, and not each by itself
+  }
+  // It is given light that nothing holds, before the bend: twice as bright, and brighter than white is bent.
+  const Finished twice = finished(u, {}, 2, nullptr, {}, [](std::vector<float> light) {
+    for (float& v : light) v *= 2;
+    return light;
+  });
+  for (std::size_t p = 0; p < n; ++p) {
+    const Vec c = bent(Vec{u.value[p * 3], u.value[p * 3 + 1], u.value[p * 3 + 2]} * 2);
+    ASSERT_NEAR(twice.value[p * 3], encode(std::clamp(c.x, 0.0, 1.0)), 1e-5);
+  }
+  // One that sharpens, and one that takes its colours from elsewhere: what a pixel is off by comes from others. Of pictures that are off by chance as they
+  // say, most are within twice what the finished one states.
+  const Effects sharpens = [](const std::vector<float>& light) {
+    std::vector<float> out(light.size());
+    for (int y = 0; y < h; ++y)
+      for (int x = 0; x < w; ++x)
+        for (int k = 0; k < 3; ++k) {
+          const auto at = [&](int a, int b) { return light[std::size_t(std::clamp(b, 0, h - 1) * w + std::clamp(a, 0, w - 1)) * 3 + std::size_t(k)]; };
+          out[std::size_t(y * w + x) * 3 + std::size_t(k)] = 9 * at(x, y) - 2 * (at(x - 1, y) + at(x + 1, y) + at(x, y - 1) + at(x, y + 1));
+        }
+    return out;
+  };
+  const Effects moves = [](const std::vector<float>& light) {
+    std::vector<float> out(light.size());
+    for (std::size_t p = 0; p < n; ++p) std::copy_n(&light[(p * 37 % n) * 3], 3, &out[p * 3]);
+    return out;
+  };
+  for (const Effects& effect : {sharpens, moves}) {
+    const Finished stated = finished(u, {}, 2, nullptr, {}, effect);
+    std::normal_distribution<float> chance;
+    std::size_t over = 0, all = 0;
+    double most = 0;
+    for (int k = 0; k < 6; ++k) {
+      Unfinished other = u;
+      for (std::size_t i = 0; i < n * 3; ++i) other.value[i] += chance(random) * u.value_error[i];
+      const Finished then = finished(other, {}, 2, nullptr, {}, effect);
+      for (std::size_t i = 0; i < n * 3; ++i) {
+        const double off = 255 * std::fabs(double(then.value[i]) - stated.value[i]);
+        if (stated.error[i] > 1e-3) ++all, over += off > 2 * stated.error[i], most = std::max(most, off / stated.error[i]);
+      }
+    }
+    EXPECT_GT(all, n) << "nothing is stated";
+    EXPECT_LT(double(over), 0.05 * double(all)) << most;
+  }
 }
 
 TEST(ExactFinish, WhatADrawnFrameGives) {
