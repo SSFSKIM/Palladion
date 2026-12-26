@@ -133,6 +133,11 @@ TEST_F(PlanesGpu, OutOfFocusEachPlaceOfAPlaneHasItsOwnDisc) {
           t.box(shadow, 0, 4, 6, 6, kInk, .5, .4), t.box(patch, 3, 2, 3, 5, kRed), lens(t, .4, 25);
           t.s.pkg->composition->nodes[shadow]->blend = S::BlendMode::Multiply;
         }}, .3, 13);
+  // One tile holds what is sharp and what is very soft.
+  near({"a steep wall, sharp in the middle", [&](Town& t) {
+          street(t), lens(t, 1.2, 12);
+          t.flags(t.plane(12, {0, 0}, turned(1, 1.42)), -8, -2.8, 8, 2.8, .4, kBlue, kStone);
+        }}, .35, 13);
   near({"two soft planes through one another", [&](Town& t) {
           t.flags(t.plane(14, {0, 0}, turned(1, .9)), -6, -3, 6, 3, 1, kRed, kStone), t.flags(t.plane(14, {0, 0}, turned(1, -.7)), -6, -3, 6, 3, 1, kBlue, kDark);
           lens(t, .5, 20);
@@ -161,6 +166,13 @@ TEST_F(PlanesGpu, WhileTheShutterIsOpenPlanesGoByTheirOwnMaps) {
           t.s.tween(door, P::PlaneTurn, t.span(0, 20), turned(1, -1), turned(1, 1.4));
           t.flags(door, -2, -3, 2, 3, 1, kRed, kStone);
         }, 10, 8}, .3, 16);
+  // Edge-on in the middle of the shutter, it is seen before and after.
+  near({"a door that turns past its edge", [&](Town& t) {
+          const auto door = t.layer(12);
+          t.set(door, S::LayerPlane::InPlan, {0, 0});
+          t.s.tween(door, P::PlaneTurn, t.span(8, 4), turned(1, kDown * -1 - .9), turned(1, kDown * -1 + .7));
+          t.box(t.layer(20), 0, 0, 20, 4, kStone), t.flags(door, -2, -3, 2, 3, 1, kRed, kDark);
+        }, 10, 8}, .3, 60);
   near({"a soft floor in a travel", [&](Town& t) { street(t), lens(t, .4, 16), travels(t, {-1, 0, 20}, {1, 0, 18}); }, 10, 8}, .3, 13);
   // While nothing of the pane changes, its place among the layers does.
   for (const double angle : {0., .3})
