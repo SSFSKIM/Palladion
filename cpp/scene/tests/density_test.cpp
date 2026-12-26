@@ -232,6 +232,7 @@ TEST(SceneDensity, ACloudOfRowsThatGoAbout) {
   const std::vector<std::uint32_t> second{1};
   s.samples(sampled, {{0, 0, 1, 2, 0, 1}});
   s.samples(sampled, {{4, 0, 1}}, 1, &second);
+  s.along(sampled, s.b.time());  // whose samples lie farther apart than others'
   const auto formed = s.table(3);
   const E row = s.b.param(0), time = s.b.time();
   s.formula(formed, "place", {row, time * 0.0, time}, S::ColumnKind::Place);

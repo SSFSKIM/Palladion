@@ -582,9 +582,9 @@ TEST(AirBodies, AStepReadsNoWalkThatSeesNothing) {
       ASSERT_EQ(walk.step, of[k].step);
       ASSERT_EQ(walk.list, of[k].list) << k;
       const bool shows = std::ranges::count(of[k].shows, true);
-      if (shows) ASSERT_GT(walk.walked, 0u) << k;
+      if (shows) ASSERT_FALSE(walk.nothing) << k;
       if (shows && of[k].step != k) ASSERT_EQ(walk.list.size(), walk.tiles) << k;
-      unseen += !walk.walked && of[k].step != k, one += shows && of[k].step != k, ++all;
+      unseen += walk.nothing && of[k].step != k, one += shows && of[k].step != k, ++all;
     }
   };
   for (const auto& d : {cloud(kShown, {1, 1, 1}, 1, ball), box})
