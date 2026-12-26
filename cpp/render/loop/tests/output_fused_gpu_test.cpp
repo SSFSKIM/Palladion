@@ -121,7 +121,7 @@ std::shared_ptr<const RegistrySnapshot> registry(FusedOutput form, bool tiled, b
     });
     NodeKind k = *r.kind(kFinishSource);
     k.id = kGlow, k.inputs.clear(), k.params.clear();
-    ASSERT_TRUE(r.add_kind(std::move(k), &why)) << why;
+    EXPECT_TRUE(r.add_kind(std::move(k), &why)) << why;
     producer(r, kGlow, kGlowSource, "csGlow", [](RecordContext& c, gpu::PassEncoder* e) {
       const OverlayPush p{e->address(c.uses[0][0]), U(glow_source_bytes(c.width, c.height) / 12), 1, 0};
       e->dispatch(c.pipelines[0], &p, sizeof p, (p.width + 63) / 64);
