@@ -88,4 +88,4 @@
 # 88: what a view can show. A place beside the scene: Group.space (Space). Other values of trackers: View.given is drawn, and what
 #     the build bakes for it is GivenBakes, Baked.given. Another scene, whose built package is a resource of this one: View.shot.
 version = 88
-fingerprint = "c8a9bf5fabf18ca88f5dc85e17888b98031045882d4e3c3e147572ff0a6b4c23"
+fingerprint = "34c8b7644e21e1243131320c309ab21bac49e009bac7c0f010becc29b8ff3c7d"
