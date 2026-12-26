@@ -399,6 +399,9 @@ class _Drawn:
         v = self.instead[prop] if prop in self.instead else self.read(self.node, prop)
         return v[0] if isinstance(v, tuple) and len(v) == 1 else v
 
+    def is_unturned(self) -> bool:
+        return False  # not known without all that is read
+
 
 def _through(M, v) -> list:
     return [_dot(row, v) for row in np.asarray(M).tolist()]
