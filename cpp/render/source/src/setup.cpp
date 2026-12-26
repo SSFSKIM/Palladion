@@ -153,6 +153,17 @@ std::shared_ptr<const graph::RegistrySnapshot> add_meter(const graph::RegistrySn
   return r.freeze();
 }
 
+std::shared_ptr<const graph::RegistrySnapshot> add_layers(const graph::RegistrySnapshot& base) {
+  graph::Registry r(base);
+  std::string why;
+  const auto prefer = [&](const char* kind) {
+    if (!r.prefer(kind, gpu::DeviceClass::VulkanCore, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
+  };
+  if (!base.kind(coverage2d::kLayerKind)) coverage2d::register_layer2d(r), prefer(coverage2d::kLayerKind);  // cards have it
+  coverage2d::register_parts2d(r), prefer(coverage2d::kPartsKind);
+  return r.freeze();
+}
+
 std::shared_ptr<const graph::RegistrySnapshot> add_world(const graph::RegistrySnapshot& base) {
   graph::Registry r(base);
   std::string why;
@@ -184,11 +195,6 @@ std::shared_ptr<const graph::ResolvedPreset> make_preset(std::string_view name, 
   }
   if (change) change(*preset);
   loop::choose_output(*preset);
-  // A master has every edge clean that a viewer can see.
-  if (name.starts_with("master-"))
-    for (auto& line : preset->class_preferences)
-      if (view3d::cleans(line->node) && line->implementations == std::vector{view3d::edge_group(view3d::kEdgeContrasts[0])})
-        line->implementations = {view3d::edge_group(2)};
   std::string why;
   auto resolved = graph::resolve_preset(*preset, registry, device.deviceClass(), device.facts(), &why);
   if (!resolved) throw std::runtime_error(why);

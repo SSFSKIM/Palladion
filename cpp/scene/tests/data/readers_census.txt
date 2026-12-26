@@ -25,6 +25,7 @@ cpp/eval/src/lattice_lines.cpp 0
 cpp/eval/src/lights.cpp 2
 cpp/eval/src/morph_bake.cpp 4
 cpp/eval/src/names.cpp 1
+cpp/eval/src/on_screen.cpp 2
 cpp/eval/src/path_ops.cpp 0
 cpp/eval/src/plot.cpp 0
 cpp/eval/src/polyline.h 0

@@ -21,6 +21,7 @@
 
 #include "palladion/daemon/jobs/build.h"
 #include "palladion/daemon/lint/lint.h"
+#include "palladion/daemon/lint/motion.h"
 #include "palladion/daemon/lint/storyboard.h"
 #include "palladion/daemon/jobs/schema_id.h"
 #include "palladion/daemon/jobs/wire/jobs_generated.h"
@@ -1039,8 +1040,12 @@ JobReply sheet_job(const JobRequest& q, std::optional<Painter> asked_for, bool a
   const bool named = r.frames() && r.frames()->size();
   std::int64_t first = 0, last = open_now[0]->frame_count() - 1;  // of the even cells
   std::uint64_t asked = 0;
+  // The cells that stay empty before a part that begins a row.
+  const auto to_row = [across = std::uint64_t(std::max(1u, r.columns()))](const W::SheetPart& p, std::uint64_t at) {
+    return p.new_row() ? (across - at % across) % across : 0;
+  };
   if (parts) {
-    for (const W::SheetPart* p : *parts) asked += mixes(*p) ? p->mixed()->size() : p->frames()->size();
+    for (const W::SheetPart* p : *parts) asked += to_row(*p, asked) + (mixes(*p) ? p->mixed()->size() : p->frames()->size());
   } else {
     const bool ranged = !named && (r.first_frame() != 0 || r.last_frame() != -1);
     if (ranged) first = r.first_frame();
@@ -1060,6 +1065,7 @@ JobReply sheet_job(const JobRequest& q, std::optional<Painter> asked_for, bool a
   std::optional<SheetGrid> grid;
   std::vector<std::uint8_t> sheet;
   std::vector<std::int64_t> frames;  // each cell's, of the packages so far
+  std::uint32_t empty = 0;           // cells before those of the part at hand
   std::string cells_json;
   std::uint64_t rendered = 0, cached = 0;
   std::uint32_t errors = 0;  // of the packages closed
@@ -1101,7 +1107,8 @@ JobReply sheet_job(const JobRequest& q, std::optional<Painter> asked_for, bool a
       return eval::FrameGrid::seconds(open_now[package(i)]->evaluator().grid().frame_start(shown[i]));
     };
     const auto* labels = part ? part->labels() : nullptr;
-    const std::uint32_t before = std::uint32_t(frames.size());
+    if (part) empty += std::uint32_t(to_row(*part, frames.size() + empty));
+    const std::uint32_t before = std::uint32_t(frames.size()) + empty;
     std::uint32_t index = 0;
     const auto deliver = [&](const Picture& f) {
       const std::uint32_t cell = before + index;
@@ -1113,7 +1120,7 @@ JobReply sheet_job(const JobRequest& q, std::optional<Painter> asked_for, bool a
       });
       if (grid->strip)
         draw_caption(labels ? labels->Get(index)->str()
-                            : caption_text(r.first_cell() + cell, shown[index], seconds(index)),
+                            : caption_text(r.first_cell() + cell - empty, shown[index], seconds(index)),
                      sheet, grid->width, grid->x(cell), grid->y(cell) + grid->cell_h, cw);
       ++index;
     };
@@ -1347,6 +1354,32 @@ JobReply storyboard_job(const JobRequest& q) {
   b.add_page(lint::kStoryboardPage);
   b.add_job_seconds(seconds_since(job_start));
   return reply_of(fbb, b.Finish());
+}
+
+JobReply motion_job(const JobRequest& q) {
+  const auto job_start = std::chrono::steady_clock::now();
+  const W::MotionRequest& r = request<W::MotionRequest>(q);
+  ir::Diagnostics d;
+  flatbuffers::FlatBufferBuilder fbb;
+  std::unique_ptr<dl::PackageFrames> pkg = open_package(q, r, d);
+  lint::Motion motion;
+  if (pkg) {
+    require_frames(*pkg, "motion");
+    const std::int64_t frames = pkg->frame_count(), last = r.last_frame() == -1 ? frames - 1 : r.last_frame();
+    if (r.first_frame() < 0 || last < r.first_frame() || last >= frames)
+      throw JobError("frames " + std::to_string(r.first_frame()) + " to " + std::to_string(last) + " are not a run of the scene's " +
+                     std::to_string(frames) + " frames");
+    motion = lint::motion(*pkg->container().package()->composition(), pkg->evaluator(), r.first_frame(), last);
+  }
+  std::vector<std::int64_t> frames;
+  std::vector<float> picture, part;
+  std::vector<std::int32_t> which;
+  for (const lint::Motion::Step& s : motion.steps)
+    frames.push_back(s.frame), picture.push_back(s.picture), part.push_back(s.part), which.push_back(s.which);
+  std::vector<flatbuffers::Offset<W::MotionPart>> parts;
+  for (const lint::Motion::Part& p : motion.parts) parts.push_back(W::CreateMotionPartDirect(fbb, p.name.c_str(), p.where.c_str()));
+  const auto oc = outcome(fbb, pkg != nullptr, d);
+  return reply_of(fbb, W::CreateMotionReplyDirect(fbb, oc, &frames, &picture, &part, &which, &parts, seconds_since(job_start)));
 }
 
 JobReply dump_job(const JobRequest& q) {
@@ -1602,6 +1635,7 @@ void register_jobs(JobRegistry& registry) {
   // so the request's hash does not fix the bytes it writes (Y8's condition for Replay::Yes).
   registry.add_flatbuffer<W::DumpRequest>("dump", Replay::No, dump_job, Lane::Processor);
   registry.add_flatbuffer<W::StoryboardRequest>("storyboard", Replay::No, storyboard_job, Lane::Processor);  // as a dump
+  registry.add_flatbuffer<W::MotionRequest>("motion", Replay::Yes, motion_job, Lane::Processor);
   registry.add_flatbuffer<W::BlobsRequest>("blobs", Replay::Yes, blobs_job, Lane::Processor);
   registry.add_flatbuffer<W::PickRequest>("pick", Replay::Yes, painted<W::PickRequest, pick_job>, Lane::Picture);
   registry.add_flatbuffer<W::MeterRequest>("meter", Replay::Yes, meter_job, Lane::Picture);

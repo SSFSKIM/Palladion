@@ -123,7 +123,7 @@ Outline outline_of(const Box& b) {
   return out;
 }
 
-Outline Ink::outline(const eval::EvaluatedScene& s, std::uint32_t i) {
+Outline Ink::outline(const eval::EvaluatedScene& s, std::uint32_t i, const eval::Mat4& m) {
   using K = eval::NodeGeometry::Kind;
   const eval::EvaluatedNode& node = s.nodes[i];
   Outline out;
@@ -148,7 +148,6 @@ Outline Ink::outline(const eval::EvaluatedScene& s, std::uint32_t i) {
     }
   }
   if (const auto* path = nodes_[i]->kind_as_Path2D()) out.even_odd = path->fill_rule() == S::FillRule::EvenOdd;
-  const eval::Mat4& m = node.world;
   std::erase_if(out, [&](Contour& c) {
     for (Point& p : c.points) {
       p = {m[0] * p[0] + m[4] * p[1] + m[12], m[1] * p[0] + m[5] * p[1] + m[13]};
@@ -196,8 +195,7 @@ std::vector<std::uint32_t> Ink::cover(const eval::EvaluatedScene& s, std::uint32
   return hidden;
 }
 
-eval::EvaluatedScene seen_at(const eval::SceneEvaluator& evaluator, const S::Composition& c, std::int64_t flicks) {
-  eval::EvaluatedScene s = evaluator.evaluate(flicks);
+std::vector<double> faded(const eval::SceneEvaluator& evaluator, const S::Composition& c, const eval::EvaluatedScene& s) {
   const std::vector<eval::Ordered> ordered = eval::ordered_nodes(c);
   const eval::Beside beside(ordered, [&](std::uint32_t i) -> const eval::EvaluatedNode& { return s.nodes[i]; });
   const auto parent = [&](std::uint32_t i) { return c.nodes()->Get(i)->parent(); };
@@ -219,8 +217,15 @@ eval::EvaluatedScene seen_at(const eval::SceneEvaluator& evaluator, const S::Com
       layer[i] = own(i) * layer[std::size_t(parent(i))];
       there[i] = there[std::size_t(parent(i))];
     }
-    s.nodes[i].opacity *= layer[i] * there[i];
   }
+  for (std::size_t i = 0; i < layer.size(); ++i) layer[i] *= there[i];
+  return layer;
+}
+
+eval::EvaluatedScene seen_at(const eval::SceneEvaluator& evaluator, const S::Composition& c, std::int64_t flicks) {
+  eval::EvaluatedScene s = evaluator.evaluate(flicks);
+  const std::vector<double> left = faded(evaluator, c, s);
+  for (std::size_t i = 0; i < left.size(); ++i) s.nodes[i].opacity *= left[i];
   return s;
 }
 

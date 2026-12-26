@@ -28,6 +28,7 @@ pld_library(pld_eval
           src/lights.cpp
           src/names.cpp
           src/sight.cpp
+          src/on_screen.cpp
           src/paint_order.cpp
           src/shaders.cpp
           src/finish.cpp

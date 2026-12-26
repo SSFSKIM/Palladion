@@ -662,7 +662,7 @@ TEST(Jobs, TheLaneOfEachJob) {
     of[registry.find(name)->lane].push_back(name);
     EXPECT_EQ(registry.find(name)->patient != Patient::No, registry.find(name)->lane == Lane::Device) << name;
   }
-  EXPECT_EQ(of[Lane::Processor], (Names{"blobs", "build", "dump", "lint", "storyboard"}));
+  EXPECT_EQ(of[Lane::Processor], (Names{"blobs", "build", "dump", "lint", "motion", "storyboard"}));
   EXPECT_EQ(of[Lane::Picture], (Names{"frame", "keys", "meter", "pick", "sheet"}));
   EXPECT_EQ(of[Lane::Device], (Names{"chunk_encode", "chunk_plan", "render"}));
 }

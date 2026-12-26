@@ -221,14 +221,20 @@ bool usual_light(const Scene3& s) {
 Hash cloud_hash(const Cloud& c, Bytes* preimage) {
   Encoder e(kCloudDomain, preimage);
   e.count(c.balls);
-  for (const Cloud::Ball& b : c.balls) e.f32s(b.at).f32(b.radius);
+  for (const Cloud::Ball& b : c.balls) e.f32s(b.at).f32(b.radius).f32(b.flat).f32(b.thin);
+  e.f32(c.billow).f32(c.floor).u8(c.ages);
+  if (c.ages) e.f32s(c.low).f32s(c.high);
+  if (c.billow > 0) {
+    for (const Cloud::Ball& b : c.balls) e.f32(b.lumps).f32(b.torn).f32(b.sheet).f32s(b.moved);
+    e.f32(c.lump).f32(c.soft).f32(c.torn).f32s(c.wind).f32s(c.seed);
+  }
   return e.done();
 }
 namespace {
 void put_density(Encoder& e, const Density& d) {
   e.u8(std::uint8_t(d.kind)).u8(d.covers).u8(std::uint8_t(d.domain)).f32s(d.color).f32(d.amount).f32s(d.shape).count(d.pose);
   for (const Pose& p : d.pose) e.f32s(p.turn).raw(p.at.data(), sizeof p.at);
-  if (d.cloud) e.hash(d.cloud->hash);
+  if (d.cloud) e.hash(d.cloud->hash).u8(d.lit).u64(d.lamps);
   if (d.shader) e.hash(d.shader->hash).u8(d.boxed).f32s(d.low).f32s(d.high);
 }
 }  // namespace
@@ -238,6 +244,31 @@ Hash clouds_hash(const Scene3& s) {
   for (const Density& d : s.densities)
     if (d.kind == Density::Kind::Cloud) put_density(e, d);
   return e.done();
+}
+Hash clouds_light_hash(const Scene3& s, std::size_t step) {
+  Encoder e(kCloudsLightDomain, nullptr);
+  std::uint64_t asked = 0;
+  for (const Density& d : s.densities) {
+    if (d.kind != Density::Kind::Cloud || !d.lit) continue;
+    asked |= d.lamps;
+    const Pose& p = d.pose.size() == 1 ? d.pose[0] : d.pose.at(step);
+    e.hash(d.cloud->hash).u64(d.lamps).f32s(d.color).f32(d.amount).f32s(p.turn).raw(p.at.data(), sizeof p.at);
+  }
+  // The lamps that some cloud asks for, by where they stand in the scene: a camera that goes about changes none of it.
+  for (std::size_t k = 0; k < s.lamps.size(); ++k) {
+    const Lamp& l = s.lamps[k];
+    const LampValue& v = l.value.at(step);
+    if (!(asked >> k & 1)) continue;
+    e.u64(k).u8(std::uint8_t(l.kind)).f32s(v.direction).f32s(v.color).f32(v.strength);
+    if (l.kind == schema::LightKind::Rectangle) e.f32(l.width).f32(l.height).u8(l.two_sided).raw(v.place.data(), 12 * sizeof(float));
+    if (l.kind == schema::LightKind::Ball) e.f32(v.radius).f32(v.angle).f32(v.softness);
+    if (l.kind == schema::LightKind::Directional) continue;
+    const Vec3d at = lamp_place(s, l.kind == schema::LightKind::Ball ? v.at.data() : v.place.data() + 12);
+    e.raw(at.data(), sizeof at);
+  }
+  const SkyValue& sky = s.sky.at(step);
+  const FillValue& fill = s.fill.at(step);
+  return e.f32s(sky.overhead).f32s(sky.horizon).f32s(sky.ground).f32s(fill.color).f32s(fill.lean).done();
 }
 Hash density_hash(const Scene3& s, const Density& d) {
   Encoder e(kDensityDomain, nullptr);
