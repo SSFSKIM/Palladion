@@ -1076,6 +1076,9 @@ bool Preparer::node(std::uint32_t i) {
     case S::NodeKind::Edge:
     case S::NodeKind::EdgePlace:
     case S::NodeKind::SampledField:
+    case S::NodeKind::Wind:
+    case S::NodeKind::Pin:
+    case S::NodeKind::Bake:
     case S::NodeKind::FrameFinish:
     case S::NodeKind::Footage:
       return true;

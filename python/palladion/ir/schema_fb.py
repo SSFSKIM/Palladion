@@ -266,6 +266,9 @@ class PropertyId(object):
     AnisotropyTurn = 83
     Sheen = 84
     SheenRoughness = 85
+    Velocity = 86
+    Gusts = 87
+    Slack = 88
 
 
 # What a Read reads of a node (C3 AD6), at the instant being evaluated.
@@ -571,6 +574,17 @@ class ColumnSource(object):
     Formula = 2
 
 
+class BakeSolver(object):
+    NONE = 0
+    ClothSolver = 1
+
+
+class BakeInput(object):
+    NONE = 0
+    BakeWind = 1
+    BakePin = 2
+
+
 class NodeKind(object):
     NONE = 0
     Group = 1
@@ -614,6 +628,9 @@ class NodeKind(object):
     Density = 39
     FrameFinish = 40
     Footage = 41
+    Wind = 42
+    Pin = 43
+    Bake = 44
 
 
 # How 2D content sits in the frame. Inherit takes the parent's; a root that
@@ -8717,6 +8734,741 @@ def CopiesAddWhich(builder, which):
     builder.PrependUint32Slot(5, which, 4294967295)
 
 def CopiesEnd(builder):
+    return builder.EndObject()
+
+
+
+# Air that moves, everywhere: how fast is its Velocity, and its Gusts. It draws nothing; what gives way to it is what names it.
+# It turns by itself, in lumps that go along with it: two things in one wind feel the same gust, one after the other.
+class Wind(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = Wind()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsWind(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def WindBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # Wind
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # Wind
+    def Lumps(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 1.5
+
+def WindStart(builder):
+    builder.StartObject(1)
+
+def WindAddLumps(builder, lumps):
+    builder.PrependFloat64Slot(0, lumps, 1.5)
+
+def WindEnd(builder):
+    return builder.EndObject()
+
+
+
+# What holds some points of a thing to something, by its Strength and its Slack. It draws nothing, and what it holds, and to
+# what, stands where it is named (BakePin): so that one pin may let go of several things at once.
+class Pin(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = Pin()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsPin(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def PinBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # Pin
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+def PinStart(builder):
+    builder.StartObject(0)
+
+def PinEnd(builder):
+    return builder.EndObject()
+
+
+
+# A simulation: something each of whose moments follows from the one before, worked out once and kept
+# (docs/doperpowers/specs/2026-12-25-bakes.md). It draws nothing. What is drawn are the nodes that it gives, whose samples are as
+# an author's own; a frame reads those and never this. The script writes each with one sample, the start, and the build puts
+# those in their place that have been worked out so far. After the last of them a thing holds still.
+#
+# Step n leads from moment n - 1 to moment n; `settle` of them come before sample 0, at the moments before `begin`.
+class Bake(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = Bake()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsBake(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def BakeBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # Bake
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # Bake
+    def SolverType(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # Bake
+    def Solver(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            from flatbuffers.table import Table
+            obj = Table(bytearray(), 0)
+            self._tab.Union(obj, o)
+            return obj
+        return None
+
+    # Bake
+    def Reads(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = BakeRead()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Bake
+    def ReadsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Bake
+    def ReadsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        return o == 0
+
+    # Bake
+    def Space(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # Bake
+    def Carry(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 1.0
+
+    # Bake
+    def Gravity(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Vec3()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Bake
+    def Begin(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
+        return 0
+
+    # Bake
+    def Step(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
+        return 0
+
+    # Bake
+    def Steps(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # Bake
+    def Settle(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # Bake
+    def Moments(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 1
+
+    # Bake
+    def Gives(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # Bake
+    def GivesAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint32Flags, o)
+        return 0
+
+    # Bake
+    def GivesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Bake
+    def GivesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
+        return o == 0
+
+    # Bake
+    def Run(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(28))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Hash256()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Bake
+    def Done(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(30))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+def BakeStart(builder):
+    builder.StartObject(14)
+
+def BakeAddSolverType(builder, solverType):
+    builder.PrependUint8Slot(0, solverType, 0)
+
+def BakeAddSolver(builder, solver):
+    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(solver), 0)
+
+def BakeAddReads(builder, reads):
+    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(reads), 0)
+
+def BakeStartReadsVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def BakeAddSpace(builder, space):
+    builder.PrependUint32Slot(3, space, 4294967295)
+
+def BakeAddCarry(builder, carry):
+    builder.PrependFloat64Slot(4, carry, 1.0)
+
+def BakeAddGravity(builder, gravity):
+    builder.PrependStructSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(gravity), 0)
+
+def BakeAddBegin(builder, begin):
+    builder.PrependInt64Slot(6, begin, 0)
+
+def BakeAddStep(builder, step):
+    builder.PrependInt64Slot(7, step, 0)
+
+def BakeAddSteps(builder, steps):
+    builder.PrependUint32Slot(8, steps, 0)
+
+def BakeAddSettle(builder, settle):
+    builder.PrependUint32Slot(9, settle, 0)
+
+def BakeAddMoments(builder, moments):
+    builder.PrependUint8Slot(10, moments, 1)
+
+def BakeAddGives(builder, gives):
+    builder.PrependUOffsetTRelativeSlot(11, flatbuffers.number_types.UOffsetTFlags.py_type(gives), 0)
+
+def BakeStartGivesVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def BakeAddRun(builder, run):
+    builder.PrependStructSlot(12, flatbuffers.number_types.UOffsetTFlags.py_type(run), 0)
+
+def BakeAddDone(builder, done):
+    builder.PrependUint32Slot(13, done, 0)
+
+def BakeEnd(builder):
+    return builder.EndObject()
+
+
+
+# One thing that a run reads of the scene, at its moments: what it is to the solver says its kind.
+class BakeRead(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = BakeRead()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsBakeRead(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def BakeReadBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # BakeRead
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # BakeRead
+    def WhatType(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # BakeRead
+    def What(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            from flatbuffers.table import Table
+            obj = Table(bytearray(), 0)
+            self._tab.Union(obj, o)
+            return obj
+        return None
+
+    # BakeRead
+    def To(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+def BakeReadStart(builder):
+    builder.StartObject(3)
+
+def BakeReadAddWhatType(builder, whatType):
+    builder.PrependUint8Slot(0, whatType, 0)
+
+def BakeReadAddWhat(builder, what):
+    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(what), 0)
+
+def BakeReadAddTo(builder, to):
+    builder.PrependUint32Slot(2, to, 4294967295)
+
+def BakeReadEnd(builder):
+    return builder.EndObject()
+
+
+
+class BakeWind(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = BakeWind()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsBakeWind(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def BakeWindBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # BakeWind
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # BakeWind
+    def Node(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+def BakeWindStart(builder):
+    builder.StartObject(1)
+
+def BakeWindAddNode(builder, node):
+    builder.PrependUint32Slot(0, node, 0)
+
+def BakeWindEnd(builder):
+    return builder.EndObject()
+
+
+
+# Points that are held, each to the place that it has at the first moment, which goes along with a node.
+class BakePin(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = BakePin()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsBakePin(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def BakePinBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # BakePin
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # BakePin
+    def Node(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # BakePin
+    def Points(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = ResourceRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # BakePin
+    def With(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+def BakePinStart(builder):
+    builder.StartObject(3)
+
+def BakePinAddNode(builder, node):
+    builder.PrependUint32Slot(0, node, 0)
+
+def BakePinAddPoints(builder, points):
+    builder.PrependStructSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(points), 0)
+
+def BakePinAddWith(builder, with_):
+    builder.PrependUint32Slot(2, with_, 4294967295)
+
+def BakePinEnd(builder):
+    return builder.EndObject()
+
+
+
+# Cloth: sheets whose every small piece answers to being stretched, sheared and bent as its fabric does.
+class ClothSolver(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = ClothSolver()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsClothSolver(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def ClothSolverBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # ClothSolver
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # ClothSolver
+    def Parts(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = ClothPart()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # ClothSolver
+    def PartsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # ClothSolver
+    def PartsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        return o == 0
+
+    # ClothSolver
+    def Calm(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+def ClothSolverStart(builder):
+    builder.StartObject(2)
+
+def ClothSolverAddParts(builder, parts):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(parts), 0)
+
+def ClothSolverStartPartsVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def ClothSolverAddCalm(builder, calm):
+    builder.PrependFloat64Slot(1, calm, 0.0)
+
+def ClothSolverEnd(builder):
+    return builder.EndObject()
+
+
+
+# A cloth: its mesh is the ShapeMesh of the node it is for, each 64 of whose points lie together.
+class ClothPart(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = ClothPart()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsClothPart(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def ClothPartBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # ClothPart
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # ClothPart
+    def Pattern(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = ResourceRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # ClothPart
+    def Start(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = ResourceRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # ClothPart
+    def Fabric(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = Fabric()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # ClothPart
+    def Layers(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = ResourceRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+def ClothPartStart(builder):
+    builder.StartObject(4)
+
+def ClothPartAddPattern(builder, pattern):
+    builder.PrependStructSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(pattern), 0)
+
+def ClothPartAddStart(builder, start):
+    builder.PrependStructSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(start), 0)
+
+def ClothPartAddFabric(builder, fabric):
+    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(fabric), 0)
+
+def ClothPartAddLayers(builder, layers):
+    builder.PrependStructSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(layers), 0)
+
+def ClothPartEnd(builder):
+    return builder.EndObject()
+
+
+
+# What a fabric is by measure: along the warp and along the weft.
+class Fabric(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = Fabric()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsFabric(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def FabricBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # Fabric
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # Fabric
+    def Weight(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # Fabric
+    def StretchWarp(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # Fabric
+    def StretchWeft(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # Fabric
+    def Shear(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # Fabric
+    def BendWarp(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # Fabric
+    def BendWeft(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # Fabric
+    def Friction(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # Fabric
+    def Loss(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+def FabricStart(builder):
+    builder.StartObject(8)
+
+def FabricAddWeight(builder, weight):
+    builder.PrependFloat64Slot(0, weight, 0.0)
+
+def FabricAddStretchWarp(builder, stretchWarp):
+    builder.PrependFloat64Slot(1, stretchWarp, 0.0)
+
+def FabricAddStretchWeft(builder, stretchWeft):
+    builder.PrependFloat64Slot(2, stretchWeft, 0.0)
+
+def FabricAddShear(builder, shear):
+    builder.PrependFloat64Slot(3, shear, 0.0)
+
+def FabricAddBendWarp(builder, bendWarp):
+    builder.PrependFloat64Slot(4, bendWarp, 0.0)
+
+def FabricAddBendWeft(builder, bendWeft):
+    builder.PrependFloat64Slot(5, bendWeft, 0.0)
+
+def FabricAddFriction(builder, friction):
+    builder.PrependFloat64Slot(6, friction, 0.0)
+
+def FabricAddLoss(builder, loss):
+    builder.PrependFloat64Slot(7, loss, 0.0)
+
+def FabricEnd(builder):
     return builder.EndObject()
 
 

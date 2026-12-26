@@ -16,6 +16,7 @@
 #include <string_view>
 #include <vector>
 
+#include "palladion/eval/bakes.h"
 #include "palladion/eval/copies.h"
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/glyph_nodes.h"
@@ -491,7 +492,10 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     case schema::PropertyId::LightGain: return kind != schema::NodeKind::FormLamp && kind != schema::NodeKind::FormLight;
     case schema::PropertyId::LightAt:
     case schema::PropertyId::LightSoftness: return kind != schema::NodeKind::FormLight;
-    case schema::PropertyId::Strength: return kind != schema::NodeKind::Density;
+    case schema::PropertyId::Strength: return kind != schema::NodeKind::Density && kind != schema::NodeKind::Pin;
+    case schema::PropertyId::Velocity:
+    case schema::PropertyId::Gusts: return kind != schema::NodeKind::Wind;
+    case schema::PropertyId::Slack: return kind != schema::NodeKind::Pin;
     case schema::PropertyId::WorldChoice:
     case schema::PropertyId::Distance: return !n.world() || n.world()->size() == 0;
     case schema::PropertyId::FocusDistance:
@@ -565,7 +569,11 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       continue;
     }
     if (id == P::Strength) {
-      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): strength", " is a Density's", "");
+      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): strength", " is a Density's or a Pin's", "");
+      continue;
+    }
+    if (id == P::Velocity || id == P::Gusts || id == P::Slack) {
+      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name), id == P::Slack ? " is a Pin's" : " is a Wind's", "");
       continue;
     }
     if (id == P::FieldOffset || id == P::FieldSoftness || id == P::FieldWeight) {
@@ -2687,6 +2695,9 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       case schema::NodeKind::EdgePlace:
       case schema::NodeKind::Table:
       case schema::NodeKind::SampledField:
+      case schema::NodeKind::Wind:
+      case schema::NodeKind::Pin:
+      case schema::NodeKind::Bake:
       case schema::NodeKind::Footage:
       case schema::NodeKind::FlexContainer:
       case schema::NodeKind::GridContainer:
@@ -3194,6 +3205,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   members = check_finish(pkg, diagnostics) && members;
   members = check_tables(pkg, diagnostics) && members;
   members = check_fields(pkg, diagnostics) && members;
+  members = check_bakes(pkg, diagnostics) && members;
   members = check_path_ops(pkg, diagnostics) && members;
   members = check_morphs(pkg, diagnostics) && members;
   members = check_trails(pkg, diagnostics) && members;  // C3 V7 (trail.h)

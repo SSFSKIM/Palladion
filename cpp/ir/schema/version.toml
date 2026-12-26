@@ -73,5 +73,7 @@
 # 71 (likewise): a shader's surface below Copies with values of the row, a copy's own Opacity, and a shader's surface that lets
 #     light through (no new fields).
 # 72 (likewise): a surface that shuts a space in, which a camera inside sees from within: Surface.closed, closed_box.
-version = 72
-fingerprint = "9c126338a4b2d9a3a0f3092ebd9484209ec72deb52c1073fc180b701b6587917"
+# 73 (likewise): simulations: Bake with its BakeSolver (ClothSolver, ClothPart, Fabric) and what it reads (BakeRead, BakeInput,
+#     BakeWind, BakePin), Wind and Pin with Velocity, Gusts and Slack, and a Pin's Strength.
+version = 73
+fingerprint = "fccc87b0b2f09fdaaa645b44519bd614310290f24926f35ecd5ce49d9ec356c6"
