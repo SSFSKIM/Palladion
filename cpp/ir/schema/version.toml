@@ -86,4 +86,4 @@
 # 79 (likewise): smoke: DensityKind.Gas with its GasOf (GasMoment), and what works it out: GasSolver (GasSource) in BakeSolver,
 #     Vent with Heat and Outward, and BakeVent.
 version = 79
-fingerprint = "0"
+fingerprint = "4fbff006b0069b1f4a7a4106326b9f8087600ff5a8465beb154e912ef6abf316"
