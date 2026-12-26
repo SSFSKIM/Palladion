@@ -62,6 +62,7 @@ TEST(Package, Times) {
   source::Parts parts;
   const source::Brought brought = source::brought_by(scene);
   const U steps = number(4, 1);
+  parts.mirrors = !std::getenv("QUICK");  // as --light quick
   parts.lit = !std::getenv("UNLIT"), parts.two_views = steps > 1, parts.rows = brought.rows, parts.shaders = brought.shaders, parts.formulas = brought.formulas;
   const bool compiled = std::ranges::any_of(brought.formulas->surfaces(), [](const auto& s) { return s.error.empty() && !s.tape_error.empty(); });  // as the daemon has it
   const char* const named = std::getenv("PLD_PRESET");
