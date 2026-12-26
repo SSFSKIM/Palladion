@@ -129,14 +129,17 @@ class _Leaf:
 
 
 def _leave_the_same(a, b) -> bool:
-    """Whether two lists of cuts leave the same numbers."""
+    """Whether two lists of cuts leave the same, what follows a value included."""
+    from .mapped import _apart, _numbers, _Some
+
     def left(cuts):
         return {(id(h) if isinstance(prop, str) else prop, prop if isinstance(prop, str) else None, style): value
                 for cut in cuts for h, prop, value, style in cut.writes}
 
     a, b = left(a), left(b)
     return a.keys() == b.keys() and all(
-        x is y or None not in (x, y) and abs(x - y) < 1e-9 for k in a for x, y in zip(a[k], b[k], strict=True))
+        x is y or None not in (x, y) and not _apart(*(_numbers([v], _Some(0).leaf) for v in (x, y))).any()
+        for k in a for x, y in zip(a[k], b[k], strict=True))
 
 
 class _Uses:
@@ -1462,7 +1465,9 @@ class ScriptState:
         first = min(map(min, ways))
         ways = [[(at - first) // order.core.frame for at in way] for way in ways]
         for i, (leaf, u) in enumerate(edits):
-            leaf.spans, leaf.looks = [(way[i], way[i] + lengths[i]) for way in ways], u.own or bool(u.reads)
+            leaf.spans = [(way[i], way[i] + lengths[i]) for way in ways]
+            leaf.looks = u.own or bool(u.reads) or not _paints_only(leaf.item) and any(  # a shift in what another turns or sizes
+                v is not u and not u.above.isdisjoint(v.writes) for v in uses)
         return True
 
     def _go_along(self, leaves) -> bool:
