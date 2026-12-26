@@ -166,3 +166,76 @@ def test_a_picture_lies_where_it_is_put():
 def test_nothing_cannot_be_laid():
     with pytest.raises(ValueError, match="nothing in it"):
         lay(Shape(disc(1)), Shape(disc(-1)))
+
+
+def test_separate_pieces_go_with_those_beside_them():
+    two = lambda r, q: Shape(both(disc(r, (-.65, 0)), disc(q, (.65, 0))))  # noqa: E731
+    laid = lay(two(.49, .48), two(.48, .49))
+    assert np.abs(laid.same([(-.65, 0), (.65, 0)]) - [(-.65, 0), (.65, 0)]).max() < .02
+    assert laid.apart[0] < .02 and len(laid.outline) == 2
+
+
+def test_a_small_piece_that_both_have_stays():
+    dotted = both(disc(.75, (-.2, 0)), disc(.075, (1, 0)))
+    for other in dotted, both(disc(.76, (-.2, 0)), disc(.08, (1.02, 0))):
+        laid = lay(Shape(dotted), Shape(other))
+        assert laid.alone == [] and len(laid.outline) == 2 and laid.sure([(1, 0)])[0] > .8
+
+
+def test_thin_ones_that_do_not_meet_are_told():
+    line = lambda y: Shape(stroke((-1, y), (1, y), .008))  # noqa: E731
+    laid = lay(line(.4), line(-.4))
+    assert laid.apart[0] > .4 or np.abs(laid.way([(0, .4)])[0, 1]) < .02
+
+
+def test_what_goes_is_hidden_even_where_little_hides_it():
+    bars = both(*(stroke((-1, y), (1, y), .025) for y in (-.6, -.2, .2, .6)))
+    laid = lay(Shape(both(bars, disc(.17))), Shape(bars))
+    for part in laid.alone:
+        gone = part.root + part.small * (laid.way(part.line, part.of) - part.root) + part.away
+        assert (bars(gone) > -.02).all()
+
+
+def test_marks_that_turn_a_drawing_turn_it():
+    marks = [((-.5, 0), (.5, 0)), ((.5, 0), (-.5, 0))]
+    laid = lay(Shape(HAND), Shape(HAND), marks=marks)
+    assert np.abs(laid.same([(-.5, 0), (.5, 0)]) - [(.5, 0), (-.5, 0)]).max() < .1
+    laid = lay(Shape(disc(1)), Shape(disc(1)), marks=marks)
+    assert np.abs(laid.same([(-.5, 0), (0, .3)]) - [(.5, 0), (0, -.3)]).max() < .02 and laid.apart[0] < .02
+    assert np.abs(laid.way([(1, 0)], 0, .5) - laid.way([(-1, 0)], 1, .5)).max() < .02
+
+
+def test_a_strong_bend_is_undone_as_well():
+    laid = lay(Shape(disc(1)), Shape(disc(1)), marks=[((-.75, 0), (.4, 0))])
+    p = np.random.default_rng(4).uniform(-.6, .6, (100, 2))
+    assert np.abs(laid.same(laid.same(p, 0), 1) - p).max() < .1 * CELL
+    other = lay(Shape(disc(1)), Shape(disc(1)), marks=[((.4, 0), (-.75, 0))])
+    assert np.array_equal(laid.same(p, 0), other.same(p, 1))
+
+
+def test_two_that_lie_far_from_each_other_are_brought_together():
+    laid = lay(Shape(HAND), Shape(lambda p: HAND((p - (30, 4)) / 2) * 2, box=(27.4, 1.4, 32.6, 6.6)))
+    p = np.array([(0, 0), (0, 1), (-.8, .5)])
+    assert np.abs(laid.same(p) - (2 * p + (30, 4))).max() < .05
+    assert np.abs(laid.way(p, 0, 0) - p).max() < 1e-6 and laid.apart[0] < .02
+
+
+def test_a_part_with_a_hole_says_so():
+    ring = lambda p: np.maximum(np.minimum(disc(1)(p), -disc(.5)(p)), disc(.25)(p))  # noqa: E731
+    part, = lay(Shape(disc(1)), Shape(ring)).alone
+    hole, = part.holes
+    assert part.of == 0 and np.linalg.norm(hole, axis=1).mean() == pytest.approx(.25, abs=.03)
+
+
+def test_half_clear_is_as_sure_as_whole():
+    laid = lay(Shape(disc(1), much=.4), Shape(disc(1), much=.4))
+    assert laid.sure([(0, 0), (.5, .5)]).min() > .9
+
+
+def test_a_picture_reaches_to_its_border():
+    strip = Picture(np.full((1, 40, 4), 255, np.uint8))
+    laid = lay(strip, strip)
+    line, = laid.outline
+    assert np.allclose([*line.min(0), *line.max(0)], (0, 0, 40, 1), atol=.1)
+    small = Picture(np.full((100, 100, 4), 255, np.uint8), ((1e-5, 0), (0, 1e-5)))
+    assert small((0, 0), 1.0, (4, 4)).shape == (4, 4, 4)
