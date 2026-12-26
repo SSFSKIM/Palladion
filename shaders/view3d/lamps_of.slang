@@ -225,10 +225,10 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, 
     const Round from = arriving.around(lit, s.normal.z);
     // What rays have found is a coat's where there is one (mirror.slang), and its own under that as far as it is as smooth.
     const float4 asked = arriving.mirrored(lit);
-    float own = s.widthAlong > 0.0 ? 0.0 : 1.0;
+    float own = 1.0;
     if (lies) {
         over = layersOver(s, layers);
-        if (over.coated > 0.0) own *= saturate(2.0 - .5 * max(s.width / over.coat.width, over.coat.width / s.width)) * saturate(20.0 * dot(over.coat.normal, s.normal) - 19.0);
+        if (over.coated > 0.0) own = s.widthAlong > 0.0 ? 0.0 : saturate(2.0 - .5 * max(s.width / over.coat.width, over.coat.width / s.width)) * saturate(20.0 * dot(over.coat.normal, s.normal) - 19.0);
     }
     light += allRound(around, (lit->kinds & kApart) != 0u, glints, s, lobe, from, float4(asked.rgb, asked.w * own)) * open;
     if (lies) {

@@ -222,10 +222,10 @@ Asking askingOf(uint2 p, Surface f) {
     }
 #ifdef VIEW_LAYERS
     // A coat's rays, where there is one: it is the smooth one, and what lies under it takes what they find as far as it mirrors
-    // alike (lamps_of.slang's allRound). A gloss drawn out one way has no rays of its own yet.
+    // alike (lamps_of.slang's allRound). A gloss drawn out one way asks where the narrower of its widths would.
     const float3 matte = s.diffuse;
     if (sHeld.coat > 0.0) s = layersOver(s, sHeld).coat, s.f0 *= sHeld.coat, s.f90 *= sHeld.coat;
-    else if (sHeld.anisotropy > 0.0) return o;
+    else s = drawnOut(s, sHeld);
     Lobe lobe = lobeOf(s);
     if (sHeld.coat > 0.0) lobe.matte = matte;
 #else
@@ -292,23 +292,48 @@ uint sharedExponent(float3 c) {
 float3 fromSharedExponent(uint w) { return float3(uint3(w, w >> 9, w >> 18) & 511u) * powerOfTwo(int(w >> 27) - 24); }
 
 float smith(float a2, float z) { return .5 * sqrt(1.0 + a2 * max(1.0 / (z * z) - 1.0, 0.0)) - .5; }
+#ifdef VIEW_LAYERS
+// A lobe that may be drawn out along the first of its axes.
+float smith(float2 wide, float3 way) {
+    const float2 side = way.xy * wide;
+    return .5 * sqrt(1.0 + dot(side, side) / (way.z * way.z)) - .5;
+}
+#define SMITH(m, way) smith(m.wide, way)
+#define WIDE(m, s) m.wide
+#else
+#define SMITH(m, way) smith(m.a2, way.z)
+#define WIDE(m, s) s.width
+#endif
 struct Mirrors {  // a surface's lobe, to take ways from
     float3x3 axes;
     float3 eye, stretched, flat;
     float a2, mine;
+#ifdef VIEW_LAYERS
+    float2 wide;
+#endif
 };
 Mirrors mirrorsOf(Scattering s, float3 flat) {
     Mirrors o;
     o.axes = openFrame(s.normal), o.flat = flat;
+#ifdef VIEW_LAYERS
+    const bool drawn = s.widthAlong > 0.0;
+    if (drawn) o.axes = float3x3(s.along, cross(s.normal, s.along), s.normal);
+    o.wide = drawn ? float2(s.widthAlong, s.width) : float2(s.width);
+#endif
     const float3 eye = mul(o.axes, s.toEye);
     o.eye = normalize(float3(eye.xy, max(eye.z, 1e-3)));
-    o.a2 = s.width * s.width, o.mine = smith(o.a2, o.eye.z);
-    o.stretched = normalize(float3(o.eye.xy * s.width, o.eye.z));
+    o.a2 = s.width * s.width, o.mine = SMITH(o, o.eye);
+    o.stretched = normalize(float3(o.eye.xy * WIDE(o, s), o.eye.z));
     return o;
 }
 // How thickly the ways that wayOf takes lie about one, `slope` half way to it; and what the surface mirrors of the light along it,
 // as far as that is more than wayOf's `share` for one way.
 float densityOf(Mirrors m, float3 slope) {
+#ifdef VIEW_LAYERS
+    const float3 e = float3(slope.xy / m.wide, slope.z);
+    const float square = dot(e, e);
+    return 1.0 / (3.14159265 * m.wide.x * m.wide.y * square * square) / ((1.0 + m.mine) * 4.0 * m.eye.z);
+#endif
     const float d = slope.z * slope.z * m.a2 + dot(slope.xy, slope.xy);  // the usual form's 1 is lost beside a mirror's a2
     return m.a2 / (3.14159265 * d * d) / ((1.0 + m.mine) * 4.0 * m.eye.z);
 }
@@ -316,13 +341,13 @@ float densityOf(Mirrors m, float3 slope) {
 bool wayOf(Mirrors m, Scattering s, float2 u, out float3 way, out float3 share, out float density) {
     const float z = (1.0 - u.y) * (1.0 + m.stretched.z) - m.stretched.z, turn = 6.28318531 * u.x, side = sqrt(saturate(1.0 - z * z));
     const float3 c = float3(side * cos(turn), side * sin(turn), z) + m.stretched;
-    const float3 slope = normalize(float3(c.xy * s.width, max(c.z, 1e-6)));
+    const float3 slope = normalize(float3(c.xy * WIDE(m, s), max(c.z, 1e-6)));
     const float with = max(dot(m.eye, slope), 0.0);
     const float3 local = 2.0 * with * slope - m.eye;
     way = 0.0, share = 0.0, density = densityOf(m, slope);
     if (local.z <= 0.0) return false;
     const float edge = 1.0 - with, edge2 = edge * edge;
-    share = (s.f0 + (s.f90 - s.f0) * (edge2 * edge2 * edge)) * ((1.0 + m.mine) / (1.0 + m.mine + smith(m.a2, local.z)));
+    share = (s.f0 + (s.f90 - s.f0) * (edge2 * edge2 * edge)) * ((1.0 + m.mine) / (1.0 + m.mine + SMITH(m, local)));
     way = normalize(mul(local, m.axes));
     // Under the triangle's own plane there is only the surface itself, which a smooth normal does not have there.
     const float under = dot(way, m.flat);
@@ -338,7 +363,7 @@ float3 shareOf(Mirrors m, Scattering s, float3 way, out float density) {
     const float3 slope = normalize(local + m.eye);
     const float edge = 1.0 - max(dot(m.eye, slope), 0.0), edge2 = edge * edge;
     density = densityOf(m, slope);
-    return (s.f0 + (s.f90 - s.f0) * (edge2 * edge2 * edge)) * ((1.0 + m.mine) / (1.0 + m.mine + smith(m.a2, local.z)));
+    return (s.f0 + (s.f90 - s.f0) * (edge2 * edge2 * edge)) * ((1.0 + m.mine) / (1.0 + m.mine + SMITH(m, local)));
 }
 
 // ---- what a thing sends ---------------------------------------------------------------------------------------------
