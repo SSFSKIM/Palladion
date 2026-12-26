@@ -334,10 +334,17 @@ void register_lit_kind(Registry& r) {
   k.inputs = {view->inputs.at(0), seen, shares, around, front, front_shares, front_around};
   k.params = view->params, k.output = view->output;
   k.ids = view->ids, k.reuse = view->reuse;
-  NodeKind wide = k, shaded = k;
-  require(r.add_kind(std::move(k), &error));
   PortDecl materials;
   materials.name = lit_step::kMaterialsPort, materials.list = true;
+  if (const NodeKind* of = r.kind(kClean))
+    for (const bool made : {false, true}) {
+      NodeKind clean = k;
+      clean.id = made ? kMaterialLitClean : kLitClean, clean.params = of->params;
+      if (made) clean.inputs.push_back(materials);
+      require(r.add_kind(std::move(clean), &error));
+    }
+  NodeKind wide = k, shaded = k;
+  require(r.add_kind(std::move(k), &error));
   shaded.id = kMaterialLit;
   shaded.inputs.push_back(materials);
   const NodeKind* surfaces = r.kind(kWideSurfaces);

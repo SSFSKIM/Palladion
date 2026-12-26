@@ -330,11 +330,17 @@ void hide(uint2 xy) { list(g.counts, xy); }  // where the counts were
 
 // ---------------------------------------------------------------- the lookup
 // With ONE_LIGHT defined (shutter_one.slang) no surface is display-referred: `ow` holds a pixel's radiance and the coverage of what has it, `s` is not
-// bound, and the rest of the pixel is background.
-#ifdef ONE_LIGHT
+// bound, and the rest of the pixel is background. With NO_LIGHT every surface is: `ow` holds what is shown, `s` is not bound, and shutter_no_light.slang has
+// the picture's kernels.
+#if defined(ONE_LIGHT) || defined(NO_LIGHT)
 static const bool kTwoLights = false;
 #else
 static const bool kTwoLights = true;
+#endif
+#ifdef NO_LIGHT
+static const bool kLit = false;
+#else
+static const bool kLit = true;
 #endif
 #ifdef BARE
 static const bool kBare = true;  // for tiles that no overlay has anything in
@@ -343,7 +349,7 @@ static const bool kBare = false;
 #endif
 bool oneLight() { return !kTwoLights; }
 void apart(inout float4 ow, inout float3 s) {
-    if (!oneLight()) return;
+    if (!oneLight() || !kLit) return;
     s = ow.xyz;
     ow.xyz = (1.0 - ow.w) * float3(g.tables[0], g.tables[1], g.tables[2]);
 }
@@ -422,10 +428,10 @@ Cubic cubicAt(float2 at) {
     return r;
 }
 int3 texel(Cubic q, uint j) { return int3(clamp(q.at + int2(j & 3u, j >> 2u), int2(0), int2(g.p->size) - 1), 0); }
+bool innermost(uint j) { return j == 5u || j == 6u || j == 9u || j == 10u; }  // of the 16, the four about the place
 float weight(Cubic q, uint j) { return q.x[j & 3u] * q.y[j >> 2u]; }
 // The sum of such a read, kept between the least and the most of the four pixels about the place: beside something very
 // bright the cubic would leave a dark line. `both`: there is an `s` to add.
-bool innermost(uint j) { return j == 5u || j == 6u || j == 9u || j == 10u; }  // of a cubic read's pixels, the four about the place
 struct Read { float4 c, low, high; float3 d, lowS, highS; };
 Read reading() { return {float4(0), float4(1e30), float4(-1e30), float3(0), float3(1e30), float3(-1e30)}; }
 void add<let both : bool>(inout Read r, Cubic q, uint j, float4 c, float3 d) {
@@ -500,6 +506,9 @@ void sampleOf(ViewRef r, int3 on, uint j, bool whole, out float4 c, out float3 d
 #endif
 }
 
+// `places` of a kernel: made for one read alone, for places alone, or for both.
+static const uint ONE_READ = 0u, PLACES = 1u, BOTH = 2u;
+#ifndef NO_LIGHT
 // ---------------------------------------------------------------- a pixel's light over the shutter
 // Each of the pixel's four places has its own, since a place's light goes through the view before the pixel is averaged. A kernel sums one
 // of them at a time (place_picture.slang's IPlaces says why), or what one read for all four gives, which most pixels need no more than.
@@ -509,7 +518,7 @@ struct Exposure {
     // Of kPixel, how the light (its luminance) goes on from column to column and from row to row of the four texels about it. What changes
     // from one instant to the next and is the same over the shutter, as a pattern that goes by, needs no places.
     float across, down;
-    float way;    // how far what is seen goes while the shutter is open, px
+    float way;    // how far the fastest of what is seen goes over the whole shutter, px
     float bare;   // and for how much of the time nothing half transparent is before it
     bool missed;  // something went by between the instants
 };
@@ -524,18 +533,20 @@ Exposure unexposed() {
 //
 // The cover at which light was sent (place_picture.slang's C) is a place's, which a thing has or has not, and a read has only the texels' mean of
 // it: half, of a lamp half a pixel wide. So where that goes by, and the pixel's light is as much on every side, each place had all of
-// the lamp for a part of the time, and C is the light. Where the light ends in the pixel, a part of its places had none.
+// the lamp for a part of the time, and C is the light. Where the light ends in the pixel, or goes by no more than half of one, a part of its places
+// had none.
 float3 onePicture(Exposure e, float m, out bool near) {
-    const float half = 0.5 * (abs(e.across) + abs(e.down)), light = lightLuminance(e.all.s.xyz), even = saturate(1.0 - 3.0 * half / max(light, 1e-20));
+    const float half = 0.5 * (abs(e.across) + abs(e.down)), light = lightLuminance(e.all.s.xyz), even = saturate(1.0 - 3.0 * half / max(light, 1e-20)) * saturate(2.0 * e.way - 1.0);
     Parts all = e.all;
     all.s.w = lerp(all.s.w, max(all.s.w, light), even * saturate(e.bare / m));
     const float3 seen = placePicture(all, m);
-    near = !e.missed && apartOnScreen(max(light - half, 0.0), light + half, m / exposureOfLook(), seen) * saturate(1.0 - e.way / g.p->slow) <= g.p->apartOnScreen;
+    near = !e.missed && apartOnScreen(max(light - half, 0.0), light + half, m / exposureOfLook(), seen) * saturate(1.0 - e.way / max(g.p->slow, 1e-6)) <= g.p->apartOnScreen;
     return seen;
 }
 // One instant's part of the exposure, `share` of it. During it the cards in front of all that the views show let `through`
-// so much, `uneven` the variance of that within it, and what is seen goes `way` px on the screen.
-struct Moment { float share; float through; float uneven; float2 way; };
+// so much, `uneven` the variance of that within it, and what is seen goes `way` px on the screen; over all
+// of the shutter it would go `whole` of them.
+struct Moment { float share; float through; float uneven; float2 way; float whole; };
 // An instant's light in the picture's form. `parted`: c and d are O with W and S already.
 Parts placeFrom(float4 c, float3 d, float through, bool parted, float uneven = 0.0) {
     if (!parted) apart(c, d);
@@ -553,6 +564,7 @@ uint placeNear(float2 at) {
     const uint2 square = uint2(frac(at) * 4.0);
     return 0xfe7a5240u >> 2u * (4u * square.y + square.x) & 3u;
 }
+#endif
 
 // The transparent layer's light at a place, and what it takes of the light behind it.
 struct Layer { float4 ow; float3 s; float through; };
@@ -638,6 +650,7 @@ Source sourceOf(ViewRef r, float2 at, Over over, Layer layer, float near, uint k
     const Source from = {r, over, layer, near, kept};
     return from;
 }
+#ifndef NO_LIGHT
 // One read for the whole pixel, and how its light goes on across the four texels about the place, among which the pixel lies.
 // `shows`: whether what is display-referred differs among the sixteen that it reads.
 void readAt<let layered : bool>(Source from, float2 at, out float4 c, out float3 d, out float across, out float down, out bool shows, out bool bare) {
@@ -663,9 +676,7 @@ void readAt<let layered : bool>(Source from, float2 at, out float4 c, out float3
 static const float kFarWay = 1.5;  // px
 // An instant's light at a pixel, or at one of its places, which sees the view at `at`: by one read, or for a place by the sample
 // that is there. A sample is of one surface, where a texel's mean or a read between texels has light that no surface has.
-// `places`: whether the kernel is made for one read alone, for places alone, or has both. A place takes the samples on the way that what it sees
-// goes during the instant, a quarter of a pixel apart as they lie.
-static const uint ONE_READ = 0u, PLACES = 1u, BOTH = 2u;
+// A place takes the samples on the way that what it sees goes during the instant, a quarter of a pixel apart as they lie.
 void expose<let layered : bool, let places : uint>(Source from, float2 at, Moment moment, uint place, inout Exposure sum) {
     float4 c;
     float3 d;
@@ -683,17 +694,18 @@ void expose<let layered : bool, let places : uint>(Source from, float2 at, Momen
         bool shows, bare;
         readAt<layered>(from, at, c, d, across, down, shows, bare);
         if (bare && moment.through == 1.0) sum.bare += moment.share;
-        sum.way += length(moment.way);
+        sum.way = max(sum.way, moment.whole);
         if (from.there(clamped(at))) {  // what has no samples left has no places of its own
             sum.across += moment.share * moment.through * across;
             sum.down += moment.share * moment.through * down;
             // What is display-referred is averaged alike either way. But where it goes farther than a read reaches, one read a moment
             // leaves a comb of whatever is thin.
-            sum.missed = sum.missed || (shows && dot(moment.way, moment.way) > kFarWay * kFarWay);
+            sum.missed = sum.missed || (shows && g.p->slow > 0.0 && dot(moment.way, moment.way) > kFarWay * kFarWay);
         }
         gather(sum.all, placeFrom(c, d, moment.through, layered, moment.uneven), moment.share);
     }
 }
+#endif
 // The transparent layer about a place that has the surface as near as `near`. Where something solid is before it the layer
 // has nothing, though the surface goes on behind: such pixels are left out. `none`: all of them are.
 struct Shares { int3 at[4]; float share[4]; bool none; };
@@ -854,15 +866,22 @@ Hit place<let layer : uint, let again : bool>(uint k, uint tile, float2 at, floa
     const float2 beside = motionAt<layer>(r, hit.at);
     hit.motion = beside;
     if (layer == 1u) hit.near = nearOf(r, at, hit.at);
+    if (layer == 1u) return hit;
+    // What is seen here goes behind something there, in both views, and at `t` it has come out. It isn't what hides it: its
+    // light is that of the view under it, else its own as it is seen here.
+    const float near = nearAt<layer>(r, at), there = nearAt<layer>(r, hit.at);
+    const bool comes = behind(near, there);
+    if (comes) hit = {at, near, here};
     // More of the object that hides it, which is turning; or what lies behind it, which the layer under it has at the place
     // itself, and which is as far from there as the two have moved apart.
-    Hit under;
-    if (layer == 0u && underThere(again) && abs(f) * distance(beside, here) > g.p->tolerance && behind(nearAt<layer>(r, hit.at), nearAt<layer>(r, at))) {
+    if (underThere(again) && abs(f) * distance(beside, here) > g.p->tolerance && (comes || behind(there, near))) {
+        const float2 farther = comes ? here : beside;
         const float gone = past(g.views[0], t);
+        Hit under;
         if (!again) {
-            openAround(at - gone * beside);
+            openAround(at - gone * farther);
             from = 2u;
-        } else if (lookUnder(at, gone, beside, under)) {
+        } else if (lookUnder(at, gone, farther, under) && !(comes && behind(under.near, near))) {  // a thing that hides a part of itself isn't there at all
             from = 2u;
             return under;
         }
@@ -912,7 +931,7 @@ void stillSample(bool glass, uint2 xy, uint j, out float4 ow, out float3 s) {
 void storedPixel(float4 a, float3 b, out float4 ow, out float3 s) {
     ow = a;
     s = b;
-    if ((g.flags & SHARP_ONE) == 0u) return;
+    if ((g.flags & SHARP_ONE) == 0u || !kLit) return;
     s = ow.xyz;
     ow.xyz = (1.0 - ow.w) * float3(g.tables[0], g.tables[1], g.tables[2]);
 }
@@ -940,6 +959,7 @@ Samples samplesOf<let glass : bool>(uint2 xy) {
     [ForceUnroll] for (uint j = 0; j < 4u; ++j) stillSample(glass, xy, j, to.ow[j], to.s[j]);
     return to;
 }
+#ifndef NO_LIGHT
 // The places of a pixel over which nothing moves, behind cards that let `through` so much of it all along, and its variance.
 // `glass`: with what is transparent before it. A field, and not the type's: slangc took StillPlaces<false> for one made by an expression
 // of the kernel's kind.
@@ -974,6 +994,7 @@ struct RunOf<P : IPlaces> : IPlaces {
         return sum;
     }
 };
+#endif
 
 // Whether the first view is enough for a tile: all of it moves alike there, or nothing.
 bool onlyFirst(uint tile) { return (g.kinds[tile] & (kOne | kHeld)) != 0u; }
@@ -1178,12 +1199,13 @@ bool findAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, flo
     }
     return true;
 }
+#ifndef NO_LIGHT
 // Adds a pixel's light at `t`, `share` of what is summed; `lasts`: how much of the shutter that stands for; the cards over
 // all of the views let `through` so much then, and its variance. `of`: the place, or kPixel.
 bool lightAt<let kind : uint, let again : bool, let places : uint>(uint k, uint tile, float2 at, float t, float lasts, float share, float2 through, inout Starts starts, inout bool moved, uint of, inout Exposure sum) {
     const ViewRef r = g.views[k];
     const float interval = lasts / (r.time.z - r.time.y);
-    Moment moment = {share, through.x, through.y, interval * starts.here};
+    Moment moment = {share, through.x, through.y, interval * starts.here, length(starts.here) / (r.time.z - r.time.y)};
     if (kind == PLAIN || kind == ALONG_GLASS || (g.kinds[tile] & kOne) != 0u) {
         moved = moved || any(abs(starts.here) > kStill);
         const float2 place = at - past(r, t) * starts.here;
@@ -1194,12 +1216,14 @@ bool lightAt<let kind : uint, let again : bool, let places : uint>(uint k, uint 
     Found found;
     if (!findAt<kind, again>(k, tile, at, t, starts, moved, found)) return false;
     moment.way = interval * found.motion;  // the views' intervals are as long as each other
+    moment.whole = length(found.motion) / (r.time.z - r.time.y);
     [loop] for (uint v = 0; v < (again ? 3u : 2u); ++v) {
         if (v != found.v) continue;
         expose<kind == GLASS, places>(sourceOf(g.views[v], found.at, found.over, found.layer, found.near, samplesThere<again>(v)), found.at, moment, of, sum);
     }
     return true;
 }
+#endif
 uint instants(uint k, uint tile) { return g.kinds[tile] >> (8u * k) & 0xffu; }
 // Into how many each of those `n` is parted for a pixel's place, whose light is no read about it but a sample, so that something thin
 // that crosses it in between is missed: no farther apart than two thirds of a pixel, and closer where all goes but a part of one. `lasts`: how
@@ -1272,6 +1296,9 @@ void codes(uint2 tile, uint i) {
 #else
 void leave(uint2 out, float3 linear) { g.picture[out] = roundHalf4(float4(linear, 1)); }
 #endif
+#ifdef NO_LIGHT
+#include "shutter_no_light.slang"
+#else
 void readAlong<let whole : bool>(ViewRef r, DescriptorHandle<SamplerState> between, float2 on, out float4 c, out float3 d) {
     d = float3(0);
 #ifdef GIVEN
@@ -1564,6 +1591,7 @@ float3 stillOver<P : IPlaces>(P still, uint2 out, uint width) {
     }
     return picture;
 }
+#endif
 #ifdef GIVEN
 static const bool kAgain = true;  // the layer under the nearest surfaces is there already
 #else
@@ -1577,12 +1605,18 @@ void shadeTile<let kind : uint>(uint3 gid, uint3 lid, uint i) {
     if (i == 0u) groupLate = 0u;
     GroupMemoryBarrierWithGroupSync();
 #endif
+#ifndef NO_LIGHT
     if (kind == STILL) {
         const StillSquare square = { tile * kTile, tile.y * g.p->tiles.x + tile.x };
         bySquare(square, lid.xy, i);
-    } else shade<kind, kAgain>(tile.y * g.p->tiles.x + tile.x, tile * kTile + lid.xy);
+    } else
+#endif
+    shade<kind, kAgain>(tile.y * g.p->tiles.x + tile.x, tile * kTile + lid.xy);
 #ifdef CODES
     GroupMemoryBarrierWithGroupSync();
+#ifdef NO_LIGHT
+    codes(tile, i);
+#else
     if (kind == STILL || groupLate == 0u) {
         codes(tile, i);
         return;
@@ -1591,6 +1625,7 @@ void shadeTile<let kind : uint>(uint3 gid, uint3 lid, uint i) {
     const uint2 out = tile * kTile + lid.xy;
     if (inPicture(out)) g.picture[out - g.p->margin] = float4(left, 1);
     if (i == 0u) fileLate(tile);
+#endif
 #endif
 }
 #ifndef MOTION
@@ -1629,8 +1664,16 @@ void shadeListed<let kind : uint, let again : bool, let places : uint>(uint* fro
     if (i >= from[3]) return;
     const uint word = from[kPixelHead + i];
     const uint2 xy = uint2(word & 0xffffu, word >> 16u);
-    shadeOver<kind, again || kAgain, places>(xy.y / kTile * g.p->tiles.x + xy.x / kTile, xy);
+    const uint tile = xy.y / kTile * g.p->tiles.x + xy.x / kTile;
+#ifdef NO_LIGHT
+    if (again) shade<kind, true>(tile, xy);
+    else
+#endif
+    shadeOver<kind, again || kAgain, places>(tile, xy);
 }
+#ifdef NO_LIGHT
+void shadePlaces<let kind : uint>(uint first, uint i) {}  // no pixel is left to it
+#else
 // The pixels of askPlaces, a thread for each place: with more than one of them it would hold more, and wait for the longest.
 groupshared float3 placeShown[4u * kPlacesGroup];
 groupshared uint placeHidden[kPlacesGroup];
@@ -1663,6 +1706,7 @@ void shadePlaces<let kind : uint>(uint first, uint i) {
     if (placeHidden[mine] != 0u) hide(xy);
     else leave(out, underOverlay(((placeShown[i] + placeShown[i + 1u]) + placeShown[i + 2u]) + placeShown[i + 3u], ov));
 }
+#endif
 #ifndef GIVEN
 #ifndef UPRIGHT
 [shader("compute")]

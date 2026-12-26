@@ -94,13 +94,13 @@ Light composed(uint2 at, uint2 xy, bool inFrame, float least) {
         to.plain = false;
         return to;
     }
+    const float4 shares = sampleShares(ov);
     Places places;
     // Two calls: threads of one group that take one view and the other must not share a texture's handle.
     if ((gLight.flags & GLASS) != 0u && gLight.glassNear.Load(int3(at, 0)).y != 0.0) {
         const View whole = { gLight.glassSamples, gLight.glassStored, 1u, gLight.glassOw, gLight.glassS, gLight.glassEdge };
-        places = contribution(whole, at);
-    } else places = contribution(solidView(), at);
-    const float4 shares = sampleShares(ov);
+        places = contribution(whole, at, shares);
+    } else places = contribution(solidView(), at, shares);
     const float2 bright = mostOf(places, shares);
     // What can't glow is most of a frame.
     if ((bright.x + LOOK_MOST * bright.y) * gLight.exposure <= least && all(ov.o == 0.0)) return to;

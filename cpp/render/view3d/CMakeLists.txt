@@ -8,8 +8,8 @@ target_include_directories(pld_view3d_prepare PRIVATE ../tier1/src)
 pld_test(pld_view3d_prepare_test SOURCES tests/prepare_test.cpp DEPS pld_view3d_prepare pld_perf_w3d)
 pld_test(pld_view3d_plane_place_test SOURCES tests/plane_place_test.cpp DEPS pld_view3d_prepare)
 
-pld_library(pld_view3d SOURCES src/view.cpp src/tile.cpp src/shutter.cpp src/shutter_motion.cpp src/shutter_glass.cpp src/shutter_lookup.cpp src/tile_sort.cpp src/codes_step.cpp src/moment_step.cpp src/surfaces.cpp src/lit.cpp src/images_step.cpp src/takes.cpp src/copies.cpp src/card_pictures.cpp PUBLIC_DEPS pld_motion_composite pld_view3d_prepare pld_view3d_mesh pld_coverage2d_node
-  DEPS pld_view3d_shaders pld_view3d_exact_shaders pld_shutter_shaders pld_light pld_render_pictures pld_loop_outputs pld_rows)
+pld_library(pld_view3d SOURCES src/view.cpp src/tile.cpp src/edge_step.cpp src/shutter.cpp src/shutter_motion.cpp src/shutter_glass.cpp src/shutter_lookup.cpp src/tile_sort.cpp src/codes_step.cpp src/moment_step.cpp src/surfaces.cpp src/lit.cpp src/images_step.cpp src/takes.cpp src/copies.cpp src/card_pictures.cpp PUBLIC_DEPS pld_motion_composite pld_view3d_prepare pld_view3d_mesh pld_coverage2d_node
+  DEPS pld_view3d_shaders pld_view3d_exact_shaders pld_view3d_edge_shaders pld_shutter_shaders pld_light pld_render_pictures pld_loop_outputs pld_rows)
 pld_test(pld_view3d_record_test SOURCES tests/record_test.cpp DEPS pld_view3d pld_perf_w3d pld_gpu_trace)
 
 # What bloom and halation start from in a frame with 3D (glow.h).
@@ -38,6 +38,11 @@ pld_test(pld_view3d_surfaces_gpu_test SOURCES tests/surfaces_gpu_test.cpp DEPS $
 pld_test(pld_view3d_lit_gpu_test SOURCES tests/lit_gpu_test.cpp DEPS ${_raster_deps} pld_view3d_control_shaders LABELS gpu)
 # Cards read as pictures (card_pictures.h), against the same drawn from their paths and against a frame of many more pixels.
 pld_test(pld_view3d_cards_gpu_test SOURCES tests/cards_gpu_test.cpp DEPS ${_raster_deps} LABELS gpu)
+# Edges by the area of each surface, through the frame loop.
+pld_test(pld_view3d_edges_gpu_test SOURCES tests/edges_gpu_test.cpp DEPS pld_render_sky pld_sky_check_shaders pld_package_source pld_loop_engine
+  pld_loop_outputs pld_loop_fused_outputs pld_loop_sinks pld_view3d_raster_outputs pld_view3d pld_ir_build pld_eval pld_gpu_testkit LABELS gpu)
+target_include_directories(pld_view3d_edges_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
+set_tests_properties(pld_view3d_edges_gpu_test PROPERTIES TIMEOUT 600)
 # Light and mist in the air, against small steps on the processor.
 pld_test(pld_view3d_air_gpu_test SOURCES tests/air_gpu_test.cpp DEPS ${_raster_deps} pld_view3d_glow LABELS gpu)
 # Images on surfaces, by every path that shades one.

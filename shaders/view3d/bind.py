@@ -190,7 +190,7 @@ PER_PIXEL uint coverAt(uint triangle, float4 pos) {
     emit("view_ids", (here / "ids.slang").read_text())
     emit("view_ids_over", "#define VIEW_IDS\n#define VIEW_OVER\n" + (here / "ids.slang").read_text())
     emit("view_ids_under", "#define VIEW_IDS\n#define VIEW_UNDER\n" + (here / "ids.slang").read_text())
-    for name in ("surfaces", "find_surfaces", "lit", "lamps_of", "arriving", "lit_through", "whole_lamps", "corners", "images", "find_materials", "painted_points"):
+    for name in ("edge_types", "edges", "edges_plane", "finished", "surfaces", "find_surfaces", "lit", "lamps_of", "arriving", "lit_through", "whole_lamps", "corners", "images", "find_materials", "painted_points"):
         emit(name, (here / f"{name}.slang").read_text())
     emit("find_painted", "#define VIEW_PAINTED\n" + (here / "find_materials.slang").read_text())
     opaque = replace(read("opaque"), "    Look d = lookOf(i.draw);", "    Look d = lookAt(i);")
@@ -395,6 +395,18 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     parts += (("_air", "AIR"),)
     for name in [*LIT, *(f"{form}lit_materials{around}_air" for form in ("", "opaque_") for around in ("", "_around"))]:
         emit(f"view_{name}", lit + "".join(f"#define VIEW_{on}\n" for at, on in parts if at in name) + shallow)
+    # The passes that clean a picture's edges (view.cpp's kinds with edges).
+    pattern = (here / "../../cpp/render/coverage2d/include/palladion/render/coverage2d/sample_layout.h").read_text()
+    xs, ys = ([int(v) for v in pattern.split(f"{n}[64] = {{")[1].split("}")[0].split(",")] for n in ("kG2SampleX", "kG2SampleY"))
+    quarters = [sum(1 << k for k in range(64) if (xs[k] >= 64) + 2 * (ys[k] >= 64) == q) for q in range(4)]
+    if any(q.bit_count() != 16 for q in quarters):
+        raise ValueError("a quarter of a pixel has not sixteen places")
+    emit("sample_layout", pattern + "".join(f"static const uint2 kPlaceQuarter{q} = uint2({m & 0xffffffff:#x}u, {m >> 32:#x}u);\n" for q, m in enumerate(quarters)) + "".join(
+        f"static const uint2 kPlace{axis}[7] = {{{', '.join(f'uint2({m & 0xffffffff:#x}u, {m >> 32:#x}u)' for m in (sum(1 << k for k in range(64) if at[k] >> b & 1) for b in range(7)))}}};  // whose position there has bit b\n"
+        for axis, at in (("X", xs), ("Y", ys))))
+    for name in ("pick", "name", "areas", "store"):
+        emit(f"edges_{name}", (here / f"edges_{name}.slang").read_text())
+    emit("edges_many", "#define EDGES_MANY\n" + (here / "edges_name.slang").read_text())
     emit("view_opaque_resolve", "#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow + '#include "samples.slang"\n')
     emit("view_poison", "#define VIEW_RESOLVE\n#define VIEW_POISON_EXTERIOR\n" + lists)
     emit("view_poison_shade", ids + "#define VIEW_RESOLVE\n#define VIEW_POISON_EXTERIOR\n" + shallow)
