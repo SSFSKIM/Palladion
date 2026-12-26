@@ -602,7 +602,8 @@ class Figure(Hands, Posable, SpaceHandle):
             fitted, no = start.get((hand, ("fitted",)), 0.0) > .5, {(hand, ("fitted",)): 0.0}
             has, moments = self._in_hands(start, when).get(hand), sorted(plain)
             now_ = {k: v for k, v in start.items() if k[0] == hand and isinstance(k[1], tuple) and k[1][0] in ("drawing", "curl", "joint", "leans")}
-            free = no | {(hand, ("joint", f, k)): 0.0 for f, bones in shape.bones.items() for k in range(len(bones) * (1 + shape.wraps))} | ({(hand, ("leans", i)): 0.0 for i in range(3)} if hand in c.hands else {})
+            free = no | {(hand, ("joint", f, k)): 0.0 for f, bones in shape.bones.items() for k in range(len(bones) * (1 + shape.wraps))}
+            upright = {(hand, ("leans", i)): 0.0 for i in range(3)} if hand in c.hands else {}
             loose = free | ({(hand, k): v for (_, k), v in c.pose({hand: "relaxed"}).items()} if hand in c.hands else {})
             lost = sorted((u, what) for what, u in self._taken_from(hand, takes, late, when))
             if fitted and has is None and moments and any(k[0] == "holds" and k[1][0].hands[k[1][1] - 1][1] == hand for k in start) and not any(v > .5 and isinstance(g.at, Follows) for g, v in of(start, "on").items()):
@@ -618,7 +619,16 @@ class Figure(Hands, Posable, SpaceHandle):
                     if takes_it is not None and not again:
                         self._refits[hand, t] = fit, fits
                     if fits is None:
-                        if fitted and (of(says, "curl") or any(of(says, "drawing").values()) or (hand, ("off",)) in says and has is None or has is None and (got or any(of(says, "on").values()))):
+                        lets_go = bool(got) and got[-1] is None and fitted
+                        if any(now_.get(k) for k in upright) and not lets_go and has is None and (any(of(says, "on").values()) or (hand, ("off",)) in says):
+                            says |= upright  # it goes elsewhere
+                            now_ = {**now_, **upright}
+                        if lets_go and not of(says, "curl") and not any(of(says, "drawing").values()):  # it has it until there, and opens then
+                            says |= now_
+                            v = t + min(.35, .5 * (after - t))
+                            plain[v] = {**loose, **plain.get(v, {})}
+                            fitted = False
+                        elif fitted and (of(says, "curl") or any(of(says, "drawing").values()) or (hand, ("off",)) in says and has is None or has is None and (got or any(of(says, "on").values()))):
                             own = of(says, "curl")
                             says |= {**(loose if not any(of(says, "drawing").values()) else free), **{(hand, ("curl", f)): v for f, v in own.items()}}
                             fitted = False
