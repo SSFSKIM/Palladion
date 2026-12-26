@@ -562,9 +562,9 @@ std::shared_ptr<const scene::OpenedScene> moving_layer(bool stands, double shine
   const auto view = p.group(), layer = p.group(view), square = p.path(layer, eval::test::unit_square());
   p.pkg->composition->view_group = view;
   p.base(square, P::FillOpacity, constant({1}));
-  for (int i = 0; i < 24; ++i) {  // enough of the frame, covered often enough, for a kept picture to be worth its reads
+  for (int i = 0; i < 24; ++i) {  // enough soft edges for a kept picture to be worth its reads
     const auto more = p.path(layer, eval::test::unit_square());
-    p.base(more, P::Scale, constant({7, 7, 1}));
+    p.edge_with(more, p.edge(.3));
     p.base(more, P::FillOpacity, constant({1}));
     p.base(more, P::Translation, constant({.1 * i - 1, .05 * i, 0}));
   }

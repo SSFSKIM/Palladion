@@ -290,6 +290,8 @@ class Writer {
   /// run()'s frame `d` with its kept layers in place of their draws (layers.h), and what of its cards stands still; null
   /// where it has none of either.
   std::shared_ptr<const FrameDescription> layered(const std::shared_ptr<const FrameDescription>& d) const;
+  /// Whether layered()'s overlay has a kept picture.
+  bool keeps_overlay() const { return std::ranges::any_of(layered_, [](const auto& s) { return s != nullptr; }); }
   /// The curves a draw of run() read while they were incomplete, in the order the snapshot names
   /// them: each path read from the scene of its shutter step while it was the frame's (a held
   /// frame's one scene).

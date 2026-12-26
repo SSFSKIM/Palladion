@@ -194,8 +194,8 @@ std::vector<DrawGroup> LayerRule::groups(const eval::GroupRuns& runs, const Scen
 }
 
 const Stretch& Held::about(const StillTimes& times, const eval::Shutter& shutter, std::int64_t frame) {
-  const bool there = frames.length() > 0 ? frames.first <= frame && frame < frames.end : asked == frame;
-  if (!known || !there) *this = {times.about(frame, shutter, kFar), frame, true};
+  if (asked <= frame && frame < moves_to) return frames = moving(frame, shutter);
+  if (!(frames.first <= frame && frame < frames.end)) asked = moves_to = frame, frames = times.about(frame, shutter, kFar, &moves_to);
   return frames;
 }
 
@@ -223,7 +223,7 @@ void LayerRule::under(const eval::Shutter& shutter) {
 std::size_t LayerRule::bytes() const {
   std::size_t out = sizeof *this + (links_.capacity() + sizes_.capacity() + groups_.capacity() + 2 * world_.capacity()) * sizeof(Held) +
                     above_.capacity() * sizeof(Above) + widens_.capacity() * sizeof(Widens) +
-                    memo_.listed.capacity() * sizeof(Listed) + memo_.drawn.capacity() * sizeof(memo_.drawn[0]) + memo_.runs.capacity() * sizeof(Found) +
+                    memo_.listed.capacity() * sizeof(Listed) + resident_kinds_.capacity() * sizeof(resident_kinds_[0]) + memo_.runs.capacity() * sizeof(Found) +
                     memo_.moving.capacity() * sizeof(memo_.moving[0]) + memo_.widened.capacity() * sizeof(Memo::Widened);
   for (const auto* runs : {&last_, &now_})
     for (const Run& r : *runs) out += sizeof(Run) + r.key.capacity() * sizeof(std::uint64_t);
@@ -509,25 +509,42 @@ std::shared_ptr<const OverlayStep> LayerRule::kept_content(std::uint32_t node, c
   return make_overlay_step(std::move(draws), {made}, std::nullopt);
 }
 
-bool LayerRule::holds(std::span<const Listed> all, const OverlayStep& step, const Scene& sc, std::int64_t frame) {
-  bool same = memo_.known && std::ranges::equal(memo_.listed, all);
-  if (!same) memo_.listed.assign(all.begin(), all.end()), memo_.drawn.resize(all.size());
-  for (std::size_t n = 0; n < all.size(); ++n) {
-    std::uint32_t is = std::uint32_t(step.draws[all[n].first]->geometry.kind) << 5;
-    for (const Draw2* d : step.draws.subspan(all[n].first, all[n].count))
-      is |= (d->place == Place::Own) | (d->stroke ? 2u : 0) | (d->blend != S::BlendMode::Normal ? 4u : 0) | (d->blend == S::BlendMode::Plus ? 8u : 0) | (d->brightness > 1 ? 16u : 0);
-    same = same && memo_.drawn[n] == is;
-    memo_.drawn[n] = std::uint16_t(is);
+std::uint16_t LayerRule::kind_of(std::span<const Draw2* const> draws) {
+  std::uint32_t is = draws.empty() ? 0 : std::uint32_t(draws[0]->geometry.kind) << 5;
+  for (const Draw2* d : draws)
+    is |= (d->place == Place::Own) | (d->stroke ? 2u : 0) | (d->blend != S::BlendMode::Normal ? 4u : 0) | (d->blend == S::BlendMode::Plus ? 8u : 0) | (d->brightness > 1 ? 16u : 0);
+  return std::uint16_t(is);
+}
+
+std::uint16_t LayerRule::kind_of_resident(std::size_t k, std::span<const Draw2* const> draws) {
+  if (resident_kinds_.empty()) resident_kinds_.resize(o_.run_nodes.size());
+  std::uint16_t& out = resident_kinds_[k];
+  if (!out) out = std::uint16_t(kind_of(draws) + 1);
+  return std::uint16_t(out - 1);
+}
+
+bool LayerRule::all_move(std::int64_t frame) {
+  if (memo_.moves.first <= frame && frame < memo_.moves.end) return true;
+  Stretch moves{frame, std::numeric_limits<std::int64_t>::max()};
+  for (const auto& [times, held] : memo_.moving) {
+    if (about(*times, *held, frame).length() > kReach) return false;
+    moves.end = std::min(moves.end, held->until());
   }
+  memo_.moves = moves;
+  return true;
+}
+
+bool LayerRule::holds(std::span<const Listed> all, const OverlayStep& step, const Scene& sc, std::int64_t frame) {
+  const bool same = memo_.known && std::ranges::equal(memo_.listed, all);
+  if (!same) memo_.listed.assign(all.begin(), all.end());
   ++instant_;
-  return same && memo_.frames.first <= frame && frame < memo_.frames.end &&
-         std::ranges::all_of(memo_.moving, [&](const auto& m) { return about(*m.first, *m.second, frame).length() <= kReach; }) &&
+  return same && memo_.frames.first <= frame && frame < memo_.frames.end && all_move(frame) &&
          std::ranges::all_of(memo_.widened, [&](const Memo::Widened& w) { return widens(w.space, w.in_view, step, sc, frame) == w.frames; });
 }
 
 void LayerRule::find_runs(std::span<const Listed> all, const OverlayStep& step, const Scene& sc, std::int64_t frame) {
   ++instant_;
-  memo_.known = true, memo_.frames = kAlways, memo_.moving.clear(), memo_.widened.clear(), memo_.runs.clear();
+  memo_.known = true, memo_.frames = kAlways, memo_.moves = {}, memo_.moving.clear(), memo_.widened.clear(), memo_.runs.clear();
   // Groups are taken by the nodes above each: its caller leaves out a step in which one stands beside another (Writer::layer).
   std::vector<Found>& runs = memo_.runs;
   bool open = false;  // the last run may go on
