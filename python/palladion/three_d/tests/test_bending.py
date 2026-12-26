@@ -1,0 +1,311 @@
+"""`bent_by`: what a script says of a thing that bends, and what the package then holds of each surface, copy and rider in it."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+
+import palladion as P
+from palladion.core import Group, Light, Node, Surface
+from palladion.core import scene as core_scene
+from palladion.core.lighting import _Start
+from palladion.core.meshes import divided
+from palladion.core.tables import Copies
+from palladion.expr import Op
+from palladion.mobject import bending
+
+X = P.expr
+
+
+class At(_Start):
+    """The value of what is written at a moment, clips left out: each surface and rider where the authored values have it."""
+
+    def __init__(self, t: float = 0.0, place=None, row=None):
+        super().__init__()
+        self.t, self.at, self.row = t, place, row
+
+    def value(self, e, frame):
+        if e.op == Op.Time:
+            return np.float64(self.t)
+        if e.op == Op.Param and self.at is not None:
+            return np.float64(self.at[e.index])
+        if e.op == Op.Column:
+            table, c = e.owner.table, e.owner.table.columns[e.owner.column]
+            return np.float64(c.values[self.row, e.owner.component]) if c.values is not None else \
+                At(self.t, (self.row, self.row, 0), self.row).at_start(c.formula[e.owner.component])
+        if e.op == Op.Read and e.owner.channel == "world":
+            return self.world(e.owner.node, e.owner.frame)[e.owner.component % 4, e.owner.component // 4]
+        return super().value(e, frame)
+
+    def world(self, n, top=None):
+        out = np.eye(4)
+        while n is not None and n is not top:
+            out = self.placed(n) @ out
+            n = n.parent
+        return out
+
+
+def written(scene, monkeypatch) -> list[Node]:
+    """The nodes of the tree that the wire is written from."""
+    kept: list = []
+
+    def keep(self, **_):
+        stack = [self.root]
+        while stack:
+            kept.append(stack.pop())
+            stack.extend(kept[-1].children)
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as m:
+        m.setattr(core_scene.Scene, "to_wire", keep)
+        m.setattr(core_scene.Scene, "_restore", lambda self, saved: None)
+        with pytest.raises(KeyboardInterrupt):
+            scene.to_wire()
+    return kept
+
+
+def bent(n, p, t: float = 0.0) -> np.ndarray:
+    """Where what is at `p` in the space of `n` goes in the scene."""
+    to = [At(t, p).at_start(e) for e in n.bend] if n.bend else p
+    return (At(t).world(n) @ [*to, 1])[:3]
+
+
+def surface(nodes, name: str):
+    return next(n for n in nodes if isinstance(n, Surface) and n.type_name == name)
+
+
+def wave(x, y, z):
+    return x, y + .1 * z, z + .4 * X.sin(1.2 * x - 3 * X.time())
+
+
+def by_hand(p, t: float = 0.0):
+    x, y, z = p
+    return np.array([x, y + .1 * z, z + .4 * math.sin(1.2 * x - 3 * t)])
+
+
+def test_each_surface_goes_where_the_map_says_in_the_scenes_coordinates(monkeypatch) -> None:
+    scene = P.Scene()
+    box = P.Box(2, 1, .5).rotate(.4, P.RIGHT).move_to((1, 2, .3))
+    sheet = P.ParametricSurface(lambda u, v: (u, v, u * v), u_range=(-1, 1), v_range=(-1, 1)).shift(P.LEFT)
+    town = P.Group(box, P.Group(sheet))
+    town.bent_by(wave)
+    scene.add(town)
+    nodes = written(scene, monkeypatch)
+    for name in ("Box", "ParametricSurface"):
+        n = surface(nodes, name)
+        for p in ((.2, -.3, .4), (0, 0, 0)):
+            for t in (0, .7):
+                before = (At().world(n) @ [*p, 1])[:3]
+                assert np.allclose(bent(n, p, t), by_hand(before, t), atol=1e-9)
+    assert surface(nodes, "ParametricSurface").shape is None and surface(nodes, "Box").shape is not None
+
+
+def test_a_bending_goes_along_with_what_is_moved_afterwards(monkeypatch) -> None:
+    for alone in (False, True):
+        scene = P.Scene()
+        box = P.Box(2, 1, .5).move_to((1, 2, .3))
+        town = box if alone else P.Group(box)
+        at = (.2, -.3, .4)
+        n = box.node
+        before = (At().world(n) @ [*at, 1])[:3]
+        town.bent_by(wave)
+        town.rotate(.5, P.OUT, about_point=P.ORIGIN).shift((0, 3, 1))
+        scene.add(town)
+        c, s = math.cos(.5), math.sin(.5)
+        there = np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]]) @ by_hand(before) + (0, 3, 1)
+        assert np.allclose(bent(surface(written(scene, monkeypatch), "Box"), at), there, atol=1e-9), alone
+
+
+def test_the_part_first_then_the_whole_line_after_line(monkeypatch) -> None:
+    scene = P.Scene()
+    inner = P.Group(P.Box(1, 1, 1).shift(P.RIGHT))
+    outer = P.Group(inner)
+    outer.bent_by(lambda x, y, z: (2 * x, y, z))
+    outer.bent_by(lambda x, y, z: (x, y, z + x))
+    inner.bent_by(lambda x, y, z: (x + 1, y, z))
+    scene.add(outer)
+    n = surface(written(scene, monkeypatch), "Box")
+    assert np.allclose(bent(n, (.5, 0, 0)), (5, 0, 5))  # 1.5, then 2.5, then 5
+
+
+def test_straight_again_and_bit_by_bit(monkeypatch) -> None:
+    scene = P.Scene()
+    box = P.Box(1, 1, 1)
+    town = P.Group(box)
+    scene.add(town)
+    scene.play(town.animate.bent_by(wave), run_time=1)
+    town.bent_by(None)
+    scene.wait(1)
+    nodes = written(scene, monkeypatch)
+    n = surface(nodes, "Box")
+    assert np.allclose(bent(n, (.2, .3, .4)), (.2, .3, .4))  # before the play
+    shares = [m for m in nodes if m.type_name == "Tracker" and m.clips("value")]
+    assert len(shares) == 1 and len(shares[0].clips("value")) == 2
+    share, = shares
+    share._clips = []
+    share.value = (.5, 0)
+    assert np.allclose(bent(n, (.2, .3, .4), .3), (np.array((.2, .3, .4)) + by_hand((.2, .3, .4), .3)) / 2)
+
+
+def test_what_is_never_bent_costs_nothing(monkeypatch) -> None:
+    scene = P.Scene()
+    town = P.Group(P.Box(1, 1, 1))
+    town.bent_by(wave)
+    town.bent_by(None)
+    scene.add(town)
+    n = surface(written(scene, monkeypatch), "Box")
+    assert n.bend == () and n.shape is None
+
+
+def test_riders_keep_their_shape_and_turn_with_the_ground(monkeypatch) -> None:
+    turn = lambda x, y, z: (x * X.cos(x) - z * X.sin(x), y, x * X.sin(x) + z * X.cos(x))  # noqa: E731
+    scene = P.Scene()
+    tower = P.Group(P.Box(.2, .2, 1).move_to((1, 0, .5)), P.Sphere(radius=.2).move_to((1, 0, 1.2)))
+    lamp = P.Mobject(Light(kind="rectangle", size=(.2, .2)))
+    lamp.shift((0, 0, 2))
+    town = P.Group(P.Box(3, 3, .1), tower, lamp)
+    town.bent_by(turn, stiff=tower)
+    scene.add(town)
+    nodes = written(scene, monkeypatch)
+    ones = [next(n for n in nodes if n is m.node) for m in (*tower, lamp)]
+    for n in ones:
+        assert isinstance(n.parent, Group) and not getattr(n, "bend", ())
+        W = At().placed(n.parent)
+        assert np.allclose(W[:3, :3] @ W[:3, :3].T, np.eye(3), atol=1e-6) and np.linalg.det(W[:3, :3]) > 0
+    assert np.allclose(At().placed(ones[0].parent), At().placed(ones[1].parent), atol=1e-9)  # one piece
+    # At x = 0 this map turns by nothing and leaves the lamp's place, but leans it by its slope: x to z, by how far up it is.
+    assert np.allclose(At().world(ones[2])[:3, 3], (0, 0, 2), atol=1e-9)
+    held = np.array((1, 0, (.5 + 1.2) / 2))
+    x, y, z = held
+    to = (x * math.cos(x) - z * math.sin(x), y, x * math.sin(x) + z * math.cos(x))
+    assert np.allclose((At().placed(ones[0].parent) @ [*held, 1])[:3], to, atol=1e-6)
+
+
+def test_copies_ride_by_their_places_and_turns(monkeypatch) -> None:
+    scene = P.Scene()
+    at = np.array([(0., 0, 0), (1, 2, .5), (-2, 0, 1)])
+    turns = P.quaternion(np.array([0, .5, 1.]), P.UP)
+    trees = P.Copies(P.Cone(.1, .4), P.Rows(place=at, turn=turns)).shift(P.RIGHT)
+    wood = P.Group(trees)
+    k = .3
+    wood.bent_by(lambda x, y, z: (x * X.cos(k) + z * X.sin(k), y, z * X.cos(k) - x * X.sin(k)))  # a turn, which it is to find again
+    scene.add(wood)
+    n = next(n for n in written(scene, monkeypatch) if isinstance(n, Copies))
+    columns = {c.name: c for c in n.table.columns}
+    assert columns["place"].values is not None and n.by["place"] != "place"
+    q = P.quaternion(k, P.UP)
+    for row in range(3):
+        value = lambda word: np.array([At(row=row).at_start(e) for e in columns[n.by[word]].formula])  # noqa: E731, B023
+        x, y, z = at[row] + (1, 0, 0)
+        there = np.array((x * math.cos(k) + z * math.sin(k), y, z * math.cos(k) - x * math.sin(k)))
+        assert np.allclose(value("place") + (1, 0, 0), there, atol=1e-9)
+        want = P.quaternion(k + [0, .5, 1.][row], P.UP)
+        assert min(np.abs(value("turn") - want).max(), np.abs(value("turn") + want).max()) < 1e-6, q
+
+
+def test_the_turn_of_a_slope() -> None:
+    rng = np.random.default_rng(1)
+    for i in range(40):
+        q = rng.normal(size=4)
+        q /= np.linalg.norm(q)
+        R = np.array([[float(v) for v in r] for r in bending._matrix(tuple(q))])
+        S = rng.normal(size=(3, 3)) * .3
+        S = np.eye(3) + (S + S.T) / 2
+        if np.linalg.eigvalsh(S).min() < .2:
+            continue
+        got = np.array([float(X.lift(v)) for v in bending.turned([tuple(c) for c in (R @ S).T])])
+        assert min(np.abs(got - q).max(), np.abs(got + q).max()) < 1e-5
+    flat = bending.turned([(1., 0., 0.), (0., 1., 0.), (0., 0., 0.)])  # a sheet's map that leaves z out
+    assert np.allclose([float(X.lift(v)) for v in flat], (0, 0, 0, 1), atol=1e-6)
+
+
+def test_who_looks_at_a_bent_thing_sees_it_where_it_is(monkeypatch) -> None:
+    scene = P.Scene()
+    ball = P.Sphere(radius=.5).move_to((1, 0, 0))
+    town = P.Group(ball)
+    town.bent_by(lambda x, y, z: (x, y, z + 3))
+    follower = P.Sphere(radius=.1)
+    follower.always.move_to(ball)
+    within = P.Sphere(radius=.1)
+    within.always.move_to(ball)
+    town.add(within)
+    scene.add(town, follower)
+    nodes = written(scene, monkeypatch)
+    outside, inside = (next(n for n in nodes if n is m.node) for m in (follower, within))
+    reads = lambda n: [e for e in n._props[0] if isinstance(e, X.Expr)]  # noqa: E731
+    assert any(X.holds(e, Op.Read) for e in reads(outside))
+    boxed = lambda e: float(X.replace_leaves([e], lambda leaf: {0: .5, 1: -.5, 2: -.5, 3: 1.5, 4: .5, 5: .5}[leaf.owner.component]  # noqa: E731
+                                             if leaf.op == Op.Read else None)[0])
+    assert boxed(outside._props[0][2]) == pytest.approx(3) and boxed(inside._props[0][2]) == pytest.approx(0)
+
+
+def test_a_mesh_is_cut_finer_without_gaps() -> None:
+    scene_box = P.Box(1, 1, 1).node.mesh
+    points, tri = scene_box[0].reshape(-1, 3), scene_box[1].reshape(-1, 3)
+    p, t, (n,) = divided(points, tri, [scene_box[2].reshape(-1, 3)], .13)
+    edge = np.linalg.norm(p[t] - p[np.roll(t, 1, 1)], axis=2)
+    assert edge.max() <= .13 and len(t) > 500
+    area = lambda p, t: np.linalg.norm(np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]]), axis=1).sum() / 2  # noqa: E731
+    assert area(p, t) == pytest.approx(area(points, tri))
+    turned = lambda p, t: np.einsum("ij,ij->", np.cross(p[t[:, 1]], p[t[:, 2]]), p[t[:, 0]]) / 6  # noqa: E731
+    assert turned(p, t) == pytest.approx(turned(points, tri))
+    _, name = np.unique(p.round(12), axis=0, return_inverse=True)  # every side of a triangle has another on it, the other way
+    ends = np.concatenate([name.reshape(-1)[t[:, [i, (i + 1) % 3]]] for i in range(3)])
+    assert {tuple(e) for e in ends} == {tuple(e[::-1]) for e in ends}
+    assert np.allclose(np.linalg.norm(n, axis=1), 1)
+    same = divided(points, tri, [None], 99.)
+    assert np.array_equal(same[1], tri) and same[2] == [None]
+
+
+def test_what_is_wrong_is_said() -> None:
+    town = P.Group(P.Box(1, 1, 1))
+    with pytest.raises(TypeError, match="give it a function"):
+        town.bent_by(3)
+    with pytest.raises(ValueError, match="gives 2 numbers"):
+        town.bent_by(lambda x, y, z: (x, y))
+    with pytest.raises(ValueError, match="is no part of"):
+        town.bent_by(wave, stiff=P.Box(1, 1, 1))
+    with pytest.raises(TypeError, match="nothing stiff"):
+        town.bent_by(None, stiff=town[0])
+    with pytest.raises(TypeError, match="is a drawing"):
+        P.Square().bent_by(wave)
+
+
+def test_a_copy_has_a_bending_of_its_own(monkeypatch) -> None:
+    scene = P.Scene()
+    town = P.Group(P.Box(1, 1, 1))
+    town.bent_by(lambda x, y, z: (x, y, z + 1))
+    other = town.copy().shift(P.RIGHT * 3)
+    town.bent_by(None)
+    scene.add(town, other)
+    boxes = [n for n in written(scene, monkeypatch) if isinstance(n, Surface)]
+    assert sorted(tuple(np.round(bent(n, (0, 0, 0)), 9)) for n in boxes) == [(0, 0, 0), (3, 0, 1)]
+
+
+def test_after_a_play_it_begins_there_and_a_copy_too(monkeypatch) -> None:
+    scene = P.Scene()
+    box = P.Box(1, 1, 1)
+    town = P.Group(box)
+    scene.add(town)
+    scene.play(town.animate.shift(P.RIGHT), run_time=1)
+    town.bent_by(lambda x, y, z: (x, y, z + x))
+    scene.wait(1)
+    other = town.copy()
+    scene.add(other)
+    scene.play(town.animate.shift(P.UP), run_time=1)
+    nodes = written(scene, monkeypatch)
+    assert sum(bool(n.bend) for n in nodes if isinstance(n, Surface)) == 2
+    single = P.Scene()
+    ball = P.Box(1, 1, 1)
+    single.add(ball)
+    single.play(ball.animate.shift(P.RIGHT), run_time=1)
+    ball.bent_by(lambda x, y, z: (x, y, z + x))  # whose x is 1 at its middle there
+    single.wait(1)
+    n = surface(written(single, monkeypatch), "Box")
+    share = next(e.owner.node for e in bending._reads(n.bend) if e.owner.channel == "property")
+    share._clips = []
+    share.value = (1.0, 0)
+    to = [At(0, (0, 0, 0)).at_start(e) for e in n.bend]
+    assert np.allclose(to, (0, 0, 1))

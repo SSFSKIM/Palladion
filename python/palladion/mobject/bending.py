@@ -93,6 +93,7 @@ def bent_by(h, f, stiff=None):
     b = Bend(tuple(to), ValueTracker(0 if view else 1), stood, parts, call_site(), _MADE[0])
     ANY[0] = True
     real.__dict__["_bends"] = [*real.__dict__.get("_bends", ()), b]
+    _in_shadow(real, b)
     for m in real.get_family()[1:]:  # which is what the film holds where `scene.add(*town)` is written: they keep it
         held = m.__dict__.setdefault("_bent_in", [])
         if all(x is not real for x in held):
@@ -100,6 +101,20 @@ def bent_by(h, f, stiff=None):
     if view:
         h._vs.view(b.share).set_value(1)
     return h
+
+
+def _in_shadow(h, b: Bend) -> None:
+    """The copy of `h` that says how the plays so far left it, from which a copy at a later line is made, has the bending too."""
+    from .copying import _copy_value, copy_node, shadowing
+    from .plain_reads import Off
+
+    if (state := at_line.script()) is None or not state.shadowed(h):
+        return
+    seen = state.state(h)
+    with Off(), shadowing():
+        if seen.node is None and h.node is not None:
+            seen.node = copy_node(h.node, state.memo)
+        seen.__dict__["_bends"] = [*seen.__dict__.get("_bends", ()), _copy_value(b, state.memo)]
 
 
 def _stiff(h, stiff) -> tuple:
@@ -140,10 +155,6 @@ def _stands(h) -> tuple | None:
         if not isinstance(h, Group):
             raise TypeError(f"bent_by: {h!r} holds nothing that is bent: say it of a P.Group")
         h.node = GroupNode()
-        if (state := at_line.script()) is not None and (seen := state.state(h)) is not h and seen.node is None:
-            from .copying import copy_node
-
-            seen.node = copy_node(h.node, state.memo)
         return None
     if h.node.KIND in _FLAT:
         raise TypeError(f"bent_by: {h!r} is a drawing: `x.apply_function(f)` bends the points of one. A thing in space is bent, "
