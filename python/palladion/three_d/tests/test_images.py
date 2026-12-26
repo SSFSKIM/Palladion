@@ -217,7 +217,7 @@ def test_roughness_and_metalness_are_animated_as_numbers():
 def test_how_much_white_gloss_a_surface_has_is_a_number_or_an_image():
     grey = np.stack([np.full((2, 3), v, np.uint8) for v in (10, 20, 30)], -1)
     plain, told, worn = P.Sphere(), P.Box(specular=.25), P.Sphere(specular=P.ImagePaint(grey), roughness=P.ImagePaint(picture()))
-    assert (plain.specular, told.specular) == (1, .25) and fb.PropertyId.Specular not in plain.node._props
+    assert (plain.specular, told.specular) == (1, .25) and "specular" not in plain.node.stated_properties()
     gloss = {m.kind: m for m in worn.node.maps}["specular"].paint.node.pixels
     assert (gloss[..., :3] == 255).all() and (gloss[..., 3] == 20).all() and worn.specular.pixels.shape == (2, 3, 4)
     alpha = P.ImagePaint(picture(a=90))
