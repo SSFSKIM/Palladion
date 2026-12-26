@@ -979,7 +979,9 @@ class Figure:
 
     @functools.cached_property
     def _leg(self):
-        """How long a leg is, foot to hip, as it stands."""
+        """How long a leg is, foot to hip, as it stands; without legs by those names, of what it stands on, or as high as its hips are."""
+        if not {"leg", "foot"} <= set(self.card.body):
+            return min((float(x.top[2] - x.end[2]) for x in self.legs), default=max(float(self.rig.bones[self.card.body["hips"]]["rest"][2, 3]), 1e-3) if "hips" in self.card.body else 1.0)
         at = [self.rig.bones[self.card.side(self.card.body[k], "left")]["rest"][2, 3] for k in ("leg", "foot")]
         return float(at[0] - at[1])
 
@@ -1864,6 +1866,8 @@ def shifts(t, figure):
     if {"leg", "foot", "hips"} <= set(figure.card.body):
         hands["gaze", ("hips sway", 0)] = how["weight"] * (.95 + .05 * looks.sway(t, seed + 61, .8))
         hands |= {("gaze", ("stands", s, k)): how[s, k] for s in SIDES for k in standing.FEET}
+    elif "hips" in figure.card.body and len(figure.legs) > 2:  # on four it leans over to one side
+        hands["gaze", ("hips sway", 0)] = .9 * how["weight"]
     if figure._controls.hands:
         hands |= {("gaze", ("stands", s, k)): how[s, k] for s in SIDES for k in standing.HANDS}
     return hands | {("gaze", ("chest sway", k)): a * looks.sway(t, seed + 11 + k, f) + b * settles(t - .1, seed + at, g) for k, (a, f, b, at, g) in enumerate(((.010, .5, .014, 67, .8), (.007, .6, .010, 73, .6), (.009, .4, .0, 61, 1.0)))} | {
