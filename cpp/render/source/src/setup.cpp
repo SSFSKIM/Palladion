@@ -166,10 +166,10 @@ std::shared_ptr<const graph::RegistrySnapshot> add_world(const graph::RegistrySn
   return r.freeze();
 }
 
-std::shared_ptr<const graph::RegistrySnapshot> add_two_views(const graph::RegistrySnapshot& base) {
+std::shared_ptr<const graph::RegistrySnapshot> add_two_views(const graph::RegistrySnapshot& base, bool middle) {
   graph::Registry r(base);
   const auto kinds = r.implemented_kinds();
-  const view3d::ShutterOptions with{.cards = std::ranges::find(kinds, coverage2d::kCardsKind) != kinds.end()};
+  const view3d::ShutterOptions with{.middle = middle, .cards = std::ranges::find(kinds, coverage2d::kCardsKind) != kinds.end()};
   register_two_views(r, with), view3d::register_shutter_codes(r, with);
   return r.freeze();
 }

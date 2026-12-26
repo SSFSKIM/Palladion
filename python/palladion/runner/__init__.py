@@ -265,6 +265,7 @@ class _Parser(argparse.ArgumentParser):
 LOOKS = ("film", "vivid", "soft")  # palladion/ir/look.h's
 MOVING_PLACES = ("resting", "full", "none")  # the same
 EDGES = ("samples", "areas", "every")  # the same
+BLUR_VIEWS = ("two", "one")  # the same
 OUTPUT_TRANSFORMS = ("sRGB", "Rec.709", "Display P3", "PQ")  # palladion/ir/output_transform.h's
 FILM_LOOK = "PALLADION_FILM_LOOK"  # in the environment of a film's scene: the look of one that states none
 FILM_FINISH = "PALLADION_FILM_FINISH"  # and what the film says is done to the whole picture (`core/finish.py` film_text)
@@ -321,6 +322,8 @@ def _parser(strict: bool) -> _Parser:
                    help="how the edges of solids are drawn where a frame is sharp (on Linux): by four samples a pixel (samples, the "
                         "default of a video and of every picture that shows one), by how much of the pixel each surface has where the edge "
                         "can be seen (areas), or so at every edge (every, a still's of a master preset; the cleanest and slowest for a final video)")
+    p.add_argument("--blur-views", choices=BLUR_VIEWS, default=None,
+                   help="how many views of a 3D scene its motion blur is made from, on Linux: two, the default, or one, which is on trial")
     p.add_argument("--out", default=None, help="output directory (default <stem>.out beside the script)")
     p.add_argument("--no-cache", action="store_true",
                    help="read and write neither the frame cache, the chunk store nor the results P.cached keeps")
@@ -621,6 +624,7 @@ class Runner:
     look: str = ""  # --look, of every picture too; the scene's own when empty
     moving_places: str = ""  # --moving-places, the preset's when empty
     edges: str = ""  # --edges, a picture's or a video's when empty
+    blur_views: str = ""  # --blur-views, two when empty
     report: dict = field(default_factory=lambda: {"format": "palladion.run-report/0", "jobs": [], "client": []})
     client: Client | None = None
     label: str = ""
@@ -767,7 +771,7 @@ class Runner:
     def _settings(self, b: flatbuffers.Builder, preset: str, size: tuple[int, int], *, blurred: bool = True) -> int:
         name, overlay = b.CreateString(preset), b.CreateString(os.environ.get("PALLADION_2D", ""))
         look = b.CreateString(self.look)
-        places, edges = b.CreateString(self.moving_places), b.CreateString(self.edges)
+        places, edges, views = (b.CreateString(x) for x in (self.moving_places, self.edges, self.blur_views))
         J.RenderSettingsStart(b)
         J.RenderSettingsAddPreset(b, name)
         J.RenderSettingsAddWidth(b, size[0])
@@ -778,6 +782,7 @@ class Runner:
         J.RenderSettingsAddLook(b, look)
         J.RenderSettingsAddMovingPlaces(b, places)
         J.RenderSettingsAddEdges(b, edges)
+        J.RenderSettingsAddBlurViews(b, views)
         return J.RenderSettingsEnd(b)
 
     def render(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, reuse: bool = True,
@@ -1197,6 +1202,7 @@ class Runner:
         cmd += ["--look", self.look] if self.look else []
         cmd += ["--moving-places", self.moving_places] if self.moving_places else []
         cmd += ["--edges", self.edges] if self.edges else []
+        cmd += ["--blur-views", self.blur_views] if self.blur_views else []
         cmd += [] if cache else ["--no-cache"]
         cmd += ["--cache-write"] if cache_write else []
         for r in (self, self.peer, _measuring):  # they ask for nothing meanwhile, and the daemon would wait a while to be sure
@@ -1771,7 +1777,8 @@ def runner_of(scene, flags: argparse.Namespace, script_path: Path, out: Path) ->
         return runner
     runner = Runner(out=out, stem=script_path.stem, project=_project_root(script_path.parent), blob_root=blob_root,
                     needs_blobs=bool(core.blobs), shutter=(flags.shutter_angle, flags.shutter_steps),
-                    look=flags.look or "", moving_places=flags.moving_places or "", edges=flags.edges or "")
+                    look=flags.look or "", moving_places=flags.moving_places or "", edges=flags.edges or "",
+                    blur_views=flags.blur_views or "")
     if _run is not None and _run[4].first is not None:  # begun by the plays of a scene that is not the one run
         _run[4].first.stop()
         _run[4].first = None

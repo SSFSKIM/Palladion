@@ -33,7 +33,7 @@ def test_the_2d_function_asked_for_is_in_the_request(monkeypatch):
     for value in ("", "coverage2d"):
         monkeypatch.setenv("PALLADION_2D", value)
         b = flatbuffers.Builder(64)
-        b.Finish(runner.Runner._settings(SimpleNamespace(shutter=(90, 0), look="", moving_places="", edges=""), b, "preview", (64, 36)))
+        b.Finish(runner.Runner._settings(SimpleNamespace(shutter=(90, 0), look="", moving_places="", edges="", blur_views=""), b, "preview", (64, 36)))
         settings = runner.J.RenderSettings.GetRootAs(bytes(b.Output()), 0)
         assert (settings.Overlay().decode(), settings.Preset(), settings.Height(), settings.ShutterAngle()) == (value, b"preview", 36, 90)
 
@@ -64,6 +64,16 @@ def test_how_edges_are_drawn_is_in_the_request():
         run = runner.Runner(Path(), "", Path(), edges=runner.main_flags(flags).edges or "")
         b.Finish(run._settings(b, "preview", (64, 36)))
         assert runner.J.RenderSettings.GetRootAs(bytes(b.Output()), 0).Edges().decode() == edges
+
+
+def test_from_how_many_views_blur_is_made_is_in_the_request():
+    header = (Path(__file__).parents[4] / "cpp/ir/include/palladion/ir/look.h").read_text()
+    assert tuple(re.findall(r'BlurViewsName\{BlurViews::\w+, "(\w+)"', header)) == runner.BLUR_VIEWS
+    for flags, views in (([], ""), (["--blur-views", "one"], "one")):
+        b = flatbuffers.Builder(64)
+        run = runner.Runner(Path(), "", Path(), blur_views=runner.main_flags(flags).blur_views or "")
+        b.Finish(run._settings(b, "preview", (64, 36)))
+        assert runner.J.RenderSettings.GetRootAs(bytes(b.Output()), 0).BlurViews().decode() == views
 
 
 def test_the_looks_are_the_engines():
