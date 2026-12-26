@@ -85,7 +85,7 @@ void csSheetCells(uint3 group : SV_GroupID, uint3 at : SV_GroupThreadID) {
     if (!gather(shows(kSheetTile * tile + at.xy), 8u * at.y + at.x) || any(at.xy > 1u)) return;
     // Each of the four tiles about a corner writes the same.
     const uint2 corner = tile + at.xy;
-    (&g.cells->first)[s.place(corner)] = placeAt(float2(kSheetTile * corner), float(kSheetTile));
+    placeList(g.cells)[s.place(corner)] = placeAt(float2(kSheetTile * corner), float(kSheetTile));
 }
 
 static const float kDisagree = .25;
@@ -93,7 +93,7 @@ static const uint kNarrowEdge = kEdgeAlike + 2u;  // to twice a tile's longer si
 bool cantAnswer(Sheet s, uint2 tile) {
     const uint4 place = uint4(s.place(tile), s.place(tile + uint2(1, 0)), s.place(tile + uint2(0, 1)), s.place(tile + 1u));
     [ForceUnroll] for (uint k = 0; k < 4; ++k)
-        if ((&g.cells->first)[place[k]].whose == kNotAsked) return true;
+        if (placeList(g.cells)[place[k]].whose == kNotAsked) return true;
     for (uint node = 0; node < g.frame->nodes; ++node) {
         uint* shares = (uint*)g.products[g.shares + node];
         for (uint lamp = 0; lamp < 3u; ++lamp) {
@@ -136,5 +136,5 @@ void csSheetPixels(uint3 group : SV_GroupID, uint3 at : SV_GroupThreadID) {
         }
     }
     GroupMemoryBarrierWithGroupSync();
-    if (groupFirst != ~0u && sheetAsks(o, lane)) (&g.pixels->first)[groupFirst + sheetRank(o, lane)] = placeAt(float2(p) + .5, 1.0);
+    if (groupFirst != ~0u && sheetAsks(o, lane)) placeList(g.pixels)[groupFirst + sheetRank(o, lane)] = placeAt(float2(p) + .5, 1.0);
 }

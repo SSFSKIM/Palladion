@@ -10,8 +10,9 @@ struct LightPlace {
 static const uint kNotAsked = 0xffffffffu;  // nobody reads it: its shares are 0
 // `groups`: of 64 places, and where they are more than kPlaceRow groups in rows of so many. `rays`: a place's and lamp's, the few and,
 // in the upper half, the many, multiples of 64; or 0 for placed.slang's own.
-struct LightPlaces { uint3 groups; uint count; uint rays; uint pad[3]; LightPlace first; };
+struct LightPlaces { uint3 groups; uint count; uint rays; uint pad[3]; };  // and then the places
 static const uint kPlaceRow = 1024u;  // merge_places.slang writes by it
+LightPlace* placeList(LightPlaces* head) { return (LightPlace*)(head + 1); }
 
 // Ways along the plane that `normal` is of, which is as fromOctahedral has it.
 float3 placeSide(float3 normal) { return normalize(abs(normal.z) < .9 ? cross(float3(0, 0, 1), normal) : cross(float3(1, 0, 0), normal)); }

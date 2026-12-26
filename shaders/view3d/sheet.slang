@@ -39,7 +39,7 @@ uint sheetRank(SheetTile t, uint lane) {
     return lane < 32u ? countbits(t.bits.x & below) : countbits(t.bits.x) + countbits(t.bits.y & below);
 }
 // The table lies after the pixels' places, for which there is so much room.
-SheetTile* sheetTiles(LightPlaces* pixels, uint room) { return (SheetTile*)(&pixels->first + room); }
+SheetTile* sheetTiles(LightPlaces* pixels, uint room) { return (SheetTile*)(placeList(pixels) + room); }
 uint sheetRoom(LightPlaces* pixels) { return pixels->pad[0]; }
 
 // How much of a node's lamp arrives at a place.

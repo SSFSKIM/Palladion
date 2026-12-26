@@ -96,7 +96,7 @@ void csPlaced(uint3 id : SV_DispatchThreadID) {
     if (i == 0u) gPlaced.list[4] = gPlaced.room, gPlaced.list[5] = gPlaced.places->count;
     if (i >= min(gPlaced.places->count, gPlaced.room)) return;
     ShadowFrame* f = gPlaced.frame;
-    const LightPlace place = (&gPlaced.places->first)[i];
+    const LightPlace place = placeList(gPlaced.places)[i];
     if (place.whose == kNotAsked) {
         gPlaced.shares[2u * i] = gPlaced.shares[2u * i + 1u] = 0u;
         return;
@@ -138,7 +138,7 @@ void csMany(uint3 group : SV_GroupID, uint thread : SV_GroupIndex) {
     float narrow = 1e30, side = 0.0;
     if (on) {
         ShadowFrame* f = gPlaced.frame;
-        const Spot s = spotAt(f, (&gPlaced.places->first)[i]);
+        const Spot s = spotAt(f, placeList(gPlaced.places)[i]);
         side = sqrt(max(dot(s.across, s.across), dot(s.down, s.down)));
         const uint many = manyRays();
         for (uint k = 0; k < many / 64u; ++k) {
