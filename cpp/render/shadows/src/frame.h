@@ -34,7 +34,7 @@ struct Frame {
   std::uint32_t apart;  // rays that ask it apart from what is opaque, or 0
   float glass_hi[3];
   std::uint32_t moves;  // bytes from here to put_after's second part
-  std::uint32_t sheer;  // whether anything translucent casts
+  std::uint32_t sheer;  // whether anything translucent casts: 1; and 2 more where some of it moves in the shutter
   std::uint32_t reach, insides;  // bytes from here to put_reach's words, and to put_insides'; 0: none
   std::uint32_t answers;  // bytes from here to put_answers' words, or 0
   CastLamp lamp[kMoments][kNodeLamps];
@@ -85,8 +85,12 @@ std::vector<std::uint32_t> lights_of(const scene::Scene3&, std::span<const std::
 /// Whether some of the lamps are not for everything.
 bool lights_some(const scene::Scene3&, std::span<const std::uint32_t> lamps);
 
+/// Whether a lamp that casts differs within the shutter: a shadow then goes past though no thing does.
+bool lamps_move(const scene::FrameDescription&);
+
 /// The draws that answer light by colours of their own (scene::answers_light): their colours step where a shadow's edge is, so
 /// what is left of its grain shows, and they may shine where the lamp stands behind them. Those are asked from its side.
+/// Where copies are among them, draw_count too, which stands for every copy.
 std::vector<std::uint32_t> answering(const scene::Scene3&);
 /// Of each of view3d::chunk_draws' chunks whether its draw is one of them; a multiple of 16 bytes, given back.
 std::size_t put_answers(std::span<const std::uint32_t> draws, std::span<const std::uint32_t> chunks, std::byte* to);

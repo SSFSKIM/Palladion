@@ -1,4 +1,3 @@
-//! targets spirv
 // The light from all round of every surface by many rays of its own, for the tests and for pictures to compare with: a
 // pass asks 64 more of each, and for its Opens 64 of its own, evenly over the half sphere. Which one it is, is in `edge`;
 // the sums are in `work`, four a surface.

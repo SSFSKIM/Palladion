@@ -101,6 +101,9 @@ struct TodayRoots {
     std::vector<Input> casts;
   };
   std::function<Placed(GraphBuilder&, std::uint32_t step, bool whole)> placed{};
+  /// Of the light that `around` said it of, what a surface mirrors, by rays along its lobe (cpp/render/sky/mirror.h), for the
+  /// opaque surfaces of a view alone. `formulas`: the scene's surfaces given as a formula; `shares`: what `shares` gave; `light`: the step whose light it is.
+  std::function<std::optional<NodeRef>(GraphBuilder&, const std::vector<Input>& formulas, NodeRef surfaces, const std::vector<Input>& shares, NodeRef around, const std::vector<Input>& materials, std::uint32_t step, std::uint32_t light, bool whole)> mirrored{};
   /// Where either is: they are asked again for the view's nearest transparent surfaces that are lit, an engine.surfaces.front
   /// of those that fade and one of those of glass, where the step has them.
   /// The edges of a sharp frame's 3D, which is one view, are cleaned: by the kinds of cpp/render/view3d that have .clean at
@@ -127,6 +130,12 @@ struct TodayRoots {
   /// A frame that is measured, not shown: engine.meter's numbers are in the place of its picture (render/view3d/meter.h),
   /// before its effects and its finish. Asked for without two views.
   bool measured = false;
+  /// Not 0: the 3D is drawn with all of its light, by so many samples a pixel over the whole shutter (cpp/render/traced), in one
+  /// view that `traced` adds. The frame is then described with all_light, and none of what stands for that light is asked for.
+  std::uint32_t samples = 0;
+  /// Of its sums, the first so many: a part of the picture, which nobody is shown (cpp/render/source/sums.h). ~0: all of them.
+  std::uint32_t sums = ~0u;
+  std::function<NodeRef(GraphBuilder&, const std::vector<Input>& formulas)> traced{};
 };
 
 /// The roots of `roots` on `picture`: one node for each output asked for, each reading it, and the ids, of `ids` where that

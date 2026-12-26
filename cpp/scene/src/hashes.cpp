@@ -116,6 +116,7 @@ std::size_t draw3_length(const Draw3& d) {
   if (!d.cut_by.empty()) n += 8 + 4 * d.cut_by.size() + 1 + 12 + 4 + 8 + sizeof(CutterPlace) * d.exact.size();
   if (d.shader) n += 32;
   if (d.inside_of) n += 4;
+  if (d.material.specular != 1) n += 4;
   if (d.copied) n += 32 + 4 + 8 + sizeof(Mat4) * d.copied->below.size() + 1 + (d.copied->looks ? 32 + sizeof d.copied->own : 0) + (d.copied->params.empty() ? 0 : 8 + sizeof(Copied::Param) * d.copied->params.size());
   return (n + 63) / 64 * 64;
 }
@@ -141,7 +142,7 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
   vec(d.model);
   const Material& m = d.material;
   put(m.base_color), put(m.metalness), put(m.roughness), put(m.emission);
-  byte(d.translucent), byte(unsigned(d.domain) | (d.shader ? 2u : 0u) | (d.cut_by.empty() ? 0u : 4u) | (d.inside_of ? 8u : 0u));
+  byte(d.translucent), byte(unsigned(d.domain) | (d.shader ? 2u : 0u) | (d.cut_by.empty() ? 0u : 4u) | (d.inside_of ? 8u : 0u) | (m.specular != 1 ? 16u : 0u));
   byte((d.double_sided ? 1u : 0u) | (d.casts_shadows ? 2u : 0u) | (d.color_by ? 4u : 0u) | (d.maps.empty() ? 0u : 8u) | (d.glass ? 16u : 0u) |
        (d.lines ? 32u : 0u) | (d.vertex_colors ? 64u : 0u) | (d.copied ? 128u : 0u));
   if (const auto& c = d.color_by) {
@@ -160,6 +161,7 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
   if (!d.cut_by.empty()) vec(d.cut_by), byte((d.body ? 1u : 0u) | (d.cut_color ? 2u : 0u)), put(d.cut_color.value_or(Vec3{})), put(d.joint), vec(d.exact);
   if (d.shader) put(d.shader->hash);
   if (d.inside_of) put(*d.inside_of);
+  if (m.specular != 1) put(m.specular);
   if (const auto& c = d.copied) {
     put(c->places->hash), put(c->child), vec(c->below), byte((c->looks ? 1u : 0u) | (c->params.empty() ? 0u : 2u));
     if (c->looks) put(c->looks->hash), put(c->own);
@@ -210,7 +212,7 @@ namespace {
 bool usual_light(const Scene3& s) {
   const auto usual = [](const Lamp& l) {
     return l.kind == schema::LightKind::Directional && l.angular_size == float(ir::kSunAngularSize) && l.casts_shadows &&
-           l.width == 0 && l.height == 0 && !l.two_sided && l.value.steps.empty();
+           l.width == 0 && l.height == 0 && !l.two_sided && l.value.steps.empty() && l.value.at(0).specular == 1 && l.value.at(0).diffuse == 1;
   };
   const SkyValue& sky = s.sky.at(0);
   return std::all_of(s.lamps.begin(), s.lamps.end(), usual) && s.sky.steps.empty() && s.fill.dark() && !s.picture &&
@@ -308,6 +310,7 @@ Hash light_step_hash(const Scene3& s, std::size_t step, Bytes* preimage) {
     const LampValue& v = l.value.at(step);
     e.u8(std::uint8_t(l.kind)).f32(l.angular_size).f32(l.width).f32(l.height).u8(l.two_sided ? 1 : 0).u8(l.casts_shadows ? 1 : 0);
     e.f32s(v.direction).f32s(v.place).f32s(v.color).f32(v.strength);
+    if (v.specular != 1 || v.diffuse != 1) e.raw("parts", 5).f32(v.specular).f32(v.diffuse);
     if (l.kind != schema::LightKind::Ball) continue;
     e.f32s(v.at).f32(v.radius).f32(v.angle).f32(v.softness).count(l.stands_in);
     for (const std::uint32_t d : l.stands_in) e.u32(d);
@@ -315,6 +318,8 @@ Hash light_step_hash(const Scene3& s, std::size_t step, Bytes* preimage) {
   const SkyValue& sky = s.sky.at(step);
   e.f32s(sky.overhead).f32s(sky.horizon).f32s(sky.ground).f32s(s.fill.at(step).color);
   if (s.fill.at(step).lean != Vec3{}) e.f32s(s.fill.at(step).lean);
+  if (sky.apart != 0) e.raw("sky apart", 9).f32s(sky.mirrored[0]).f32s(sky.mirrored[1]).f32s(sky.mirrored[2]);
+  if (s.fill.at(step).apart != 0) e.raw("fill apart", 10).f32s(s.fill.at(step).mirrored);
   if (s.picture) {
     e.raw("picture", 7).hash(s.picture->image).u8(s.picture->seen ? 1 : 0).count(s.picture->caps);
     for (const SkyPicture::Cap& c : s.picture->caps) e.f32s(c.direction).f32(c.half_angle).f32(c.level);

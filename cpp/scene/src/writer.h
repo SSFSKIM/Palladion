@@ -256,6 +256,7 @@ struct FrameContext {
   bool oracle = false;
   bool time = false;  // WorkerOptions::time_steps: the range tests timed too
   bool stretch_bound = true;  // WorkerOptions::stretch_bound
+  bool all_light = false;     // WorkerOptions::all_light
   /// Under the self-check: the full evaluation at each scene's instant, which every exact world made on
   /// demand is compared with bit for bit (D19); empty, each is evaluated when needed.
   std::span<const EvaluatedScene> full;

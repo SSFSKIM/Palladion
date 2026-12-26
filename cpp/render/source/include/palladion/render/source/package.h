@@ -84,6 +84,7 @@ struct Blur {
   bool middle = false;
   bool beside = false;  // a frame may share its light with those beside it (graph/neighbours.h)
   bool cards = false;
+  bool all_light = false;  // scene::WorkerOptions'
   bool operator==(const Blur&) const = default;
 };
 bool has_3d(const scene::FrameDescription&);
@@ -104,6 +105,7 @@ class Describer {
   std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, const Blur&, ir::Diagnostics&);
   // The memory of its descriptions, to count once it is gone too.
   std::shared_ptr<const scene::FrameBlocks> blocks() const { return worker_.blocks(); }
+  bool all_light() const { return all_light_; }
 
  private:
   // Null where the frame has to be described at every step.
@@ -113,6 +115,7 @@ class Describer {
   std::shared_ptr<const scene::OpenedScene> scene_;
   scene::Worker worker_;
   std::map<ir::Hash, std::optional<std::array<float, 4>>> extents_;  // of the paths that moved
+  bool all_light_ = false;
   bool flat_ = false;  // the last frame had nothing in the 3D pass: tried first at the next
 };
 
@@ -198,13 +201,17 @@ class FrameMaker final {
   std::shared_ptr<loop::Described> make(
       std::string name, const std::function<std::shared_ptr<const scene::FrameDescription>(ir::Diagnostics&)>& describe,
       regions::ResourceFn resources, const Brought& brought, bool alone = false) const;
-  // A frame it made that has a record, with the records of those beside it. `frames`: by graph::kRecordOffsets; null outside the scene.
-  std::shared_ptr<loop::Described> beside(const loop::Described& own, std::span<const std::shared_ptr<const loop::Described>> frames) const;
+  // `own`, the scene's frame `frame` as it made it, which has a record, with the records of those beside it. `frames`: by graph::kRecordOffsets; null outside the scene.
+  std::shared_ptr<loop::Described> beside(const loop::Described& own, std::span<const std::shared_ptr<const loop::Described>> frames, std::int64_t frame) const;
 
   const graph::TodayRoots& roots() const { return roots_; }
   const schema::PresetSettingsT& settings() const { return *preset_->table.settings; }
   // How a frame that it makes is described.
-  Blur blur() const { return blur_of(*preset_, *registry_, flat_ != nullptr, layers_ ? whose_ : Kept::None, roots_.two_views && !roots_.ids); }
+  Blur blur() const {
+    Blur out = blur_of(*preset_, *registry_, flat_ != nullptr, layers_ ? whose_ : Kept::None, roots_.two_views && !roots_.ids && !roots_.samples);
+    if (roots_.samples) out.all_light = true, out.beside = false;
+    return out;
+  }
   const std::shared_ptr<coverage2d::OutlineStore>& outlines() const { return outlines_; }
 
  private:
