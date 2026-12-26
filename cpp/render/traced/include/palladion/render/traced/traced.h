@@ -48,12 +48,14 @@ struct State {
 };
 std::uint64_t told_bytes(std::uint32_t sums);
 /// When a sum is good enough: no place but one in a thousand is off by more than `codes`, or a pixel has `samples` in the mean, or no
-/// place is off at all, which more samples would not change. What isn't asked for is 0.
+/// place is off at all, which more samples would hardly change. What isn't asked for is 0. Of its grain a sum says something once every
+/// place has the kFewest samples that it gets in any case (traced_sums.slang): of a large picture's, that is the second.
 struct Enough {
   float codes = 0;
   std::uint32_t samples = 0;
   explicit operator bool() const { return codes > 0 || samples; }  // whether all the light is asked for
-  bool operator()(const State::After& a) const { return a.worst <= codes || (samples && a.samples >= float(samples)); }
+  bool operator()(const State::After& a) const { return (a.worst <= codes && a.samples > kFewest - .5f) || (samples && a.samples >= float(samples)); }
+  static constexpr float kFewest = 8;
 };
 /// After so many sums a frame ends, whatever it is off by: `samples` a pixel of this size in the mean, about.
 std::uint32_t most_sums(std::uint32_t width, std::uint32_t height, std::uint32_t samples);

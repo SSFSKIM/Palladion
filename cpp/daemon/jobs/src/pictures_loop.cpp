@@ -275,8 +275,10 @@ class LoopPictures final : public PicturePath {
     if (thrown) std::rethrow_exception(thrown);
     run.refuse_failure();
     for (std::uint32_t k = 0; from.sums && stats && k < count; ++k) {
-      if (const auto light = from.sums->state(k)) stats->light_grain = std::max(stats->light_grain, light->worst), stats->light_samples = std::max(stats->light_samples, light->samples);
-      short_ += from.sums->ended_short(k);
+      const auto light = from.sums->state(k);
+      if (!light) continue;
+      stats->light_grain = std::max(stats->light_grain, light->worst), stats->light_samples = std::max(stats->light_samples, light->samples);
+      if (const auto met = from.sums->met(k); met != source::SumsSource::Met::Yes) (met == source::SumsSource::Met::Ended ? ended_ : found_late_).add(*light);
     }
   }
 
@@ -347,9 +349,15 @@ class LoopPictures final : public PicturePath {
         stats.readback_bytes += rgba8.size() * (entity_ ? 2 : 1);
       }, &stats);
     }
-    if (short_ && by_.light.codes > 0)
-      d.add(ir::code("LIGHT_GRAIN_LEFT"), std::to_string(short_) + (short_ == 1 ? " picture was" : " pictures were") + " given out with places that are off by up to " + tenth(stats.light_grain) + " codes, after " +
-                                              std::to_string(std::lround(stats.light_samples)) + " samples a pixel; " + tenth(by_.light.codes) + " were asked for");
+    const auto left = [&](const Left& l, const char* why) {
+      if (!l.pictures) return;
+      const std::string codes = tenth(by_.light.codes) + " codes", samples = std::to_string(by_.light.samples) + " samples a pixel";
+      d.add(ir::code("LIGHT_GRAIN_LEFT"), std::to_string(l.pictures) + (l.pictures == 1 ? " picture was" : " pictures were") + " given out with places that are off by up to " + tenth(l.worst) + " codes, after " +
+                                              std::to_string(std::lround(l.samples)) + " samples a pixel" + (l.pictures == 1 ? "" : " at the least") + ", where " +
+                                              (by_.light.codes > 0 && by_.light.samples ? codes + " or " + samples : by_.light.codes > 0 ? codes : samples) + " were asked for: " + why);
+    };
+    left(ended_, "a picture of this size gets no more");
+    left(found_late_, "the last of them met light that none before had; asked for with less grain, it goes on from there");
     by_.refuse_on_errors();
     by_.in_steps->tell(d);
     return stats;
@@ -365,7 +373,13 @@ class LoopPictures final : public PicturePath {
   const std::filesystem::path blobs_;
   const bool entity_, opening_;
   const bool measured_;
-  std::uint32_t short_ = 0;  // pictures with all of their light that ended before they were good enough
+  // Pictures with all of their light that aren't what was asked for: how many, the furthest off and the fewest samples.
+  struct Left {
+    std::uint32_t pictures = 0;
+    float worst = 0, samples = 0;
+    void add(const render::traced::State& s) { samples = pictures++ ? std::min(samples, s.samples) : s.samples, worst = std::max(worst, s.worst); }
+  };
+  Left ended_, found_late_;
   LoopRequest by_;
   std::unique_lock<std::mutex> threads_{by_.g.threads_use, std::defer_lock};
   PictureMaker m_;

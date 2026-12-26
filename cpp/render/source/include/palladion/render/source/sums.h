@@ -14,7 +14,6 @@
 #include <memory>
 #include <mutex>
 #include <optional>
-#include <set>
 #include <vector>
 
 #include "palladion/render/loop/engine.h"
@@ -45,8 +44,10 @@ class SumsSource final : public loop::JobSource {
   void begin(std::function<void(loop::StreamMore)> more);
   /// What the sum of a frame's picture said of itself; none of a frame that has none, and before its picture is given out.
   std::optional<traced::State> state(std::uint32_t frame) const;
-  /// Whether a frame ended as its last sum did, though none was good enough.
-  bool ended_short(std::uint32_t frame) const;
+  /// Whether a frame's picture is what was asked for, once it is given out: the sum after one that was good enough is made without a look at
+  /// what it tells, and may have met light that no sum before it had; or a frame ended with its last sum, though none was good enough.
+  enum class Met { Yes, LightFoundLate, Ended };
+  Met met(std::uint32_t frame) const;
   std::shared_ptr<const loop::Described> describe(std::uint32_t stream, std::uint32_t pos) override;
   std::uint32_t frames(std::uint32_t stream, std::uint32_t pos) const override;  // 0 but for a frame's picture
   void told(std::uint32_t stream, std::uint32_t pos, std::span<const std::byte> words) override;
@@ -71,7 +72,6 @@ class SumsSource final : public loop::JobSource {
   std::uint32_t steps_ = 0;             // its positions so far
   std::map<std::uint32_t, std::uint32_t> begun_;  // by frame
   std::map<std::uint32_t, traced::State> states_;
-  std::set<std::uint32_t> short_;
   std::function<void(loop::StreamMore)> more_;
 };
 

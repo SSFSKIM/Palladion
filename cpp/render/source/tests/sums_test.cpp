@@ -22,11 +22,12 @@ struct Named final : loop::JobSource {
 // A film whose sums are off by 8, 4, 2.7 ... codes; `stood`: how many of each frame's were made before, of which the last three are in the store.
 struct Job {
   std::vector<U> stood;
+  std::vector<float> off;  // by how much instead, one for each sum; the last goes on
   std::vector<std::string> made;
   U told = 0;
   loop::StreamMore more;
   std::unique_ptr<SumsSource> source;
-  Job(std::vector<bool> has, traced::Enough enough, U most = 100, std::vector<U> stand = {}) : stood(std::move(stand)) {
+  Job(std::vector<bool> has, traced::Enough enough, U most = 100, std::vector<U> stand = {}, std::vector<float> by = {}) : stood(std::move(stand)), off(std::move(by)) {
     source = std::make_unique<SumsSource>(SumsSource::With{
         .of = [](U sums) { return std::make_shared<Named>(sums); }, .has = std::move(has), .enough = enough, .most = most,
         .standing = [this](const loop::Described& d) {
@@ -36,6 +37,7 @@ struct Job {
     more.positions = source->positions();
     source->begin([this](loop::StreamMore m) { more = std::move(m); });
   }
+  float after(U sums) const { return off.empty() ? 8.f / float(sums) : off[std::min<std::size_t>(sums, off.size()) - 1]; }
   // The next position, as an engine with a window of two would: described before the one before it has told.
   void run() {
     std::vector<std::string> names;
@@ -46,10 +48,10 @@ struct Job {
       if (names[told].starts_with("9:")) break;
       std::vector<std::byte> words(traced::told_bytes(sums));
       traced::State s;
-      s.parts = sums, s.worst = 8.f / float(sums), s.samples = 10.f * float(sums);
+      s.parts = sums, s.worst = after(sums), s.samples = 4.f * float(sums);
       std::memcpy(words.data(), &s, sizeof s);
       for (U k = 0; k < sums; ++k) {
-        const traced::State::After a{8.f / float(k + 1), 10.f * float(k + 1)};
+        const traced::State::After a{after(k + 1), 4.f * float(k + 1)};
         std::memcpy(words.data() + sizeof s + k * sizeof a, &a, sizeof a);
       }
       source->told(0, told++, words);
@@ -66,11 +68,11 @@ TEST(SumsSource, AFrameIsTheSumAfterTheFirstThatIsGoodEnough) {
   EXPECT_TRUE(job.more.last);
   EXPECT_EQ(job.source->frames(0, 9), 2u);
   ASSERT_TRUE(job.source->state(1));
-  EXPECT_FALSE(job.source->ended_short(1));
+  EXPECT_EQ(job.source->met(1), SumsSource::Met::Yes);
   EXPECT_EQ(job.source->state(1)->parts, 4u);
 }
 TEST(SumsSource, OrWhenItHasSoManySamples) {
-  Job job({true}, {.1f, 20});
+  Job job({true}, {.1f, 8});
   job.run();
   EXPECT_EQ(job.made, (Names{"0:1", "0:2", "0:3", "0:3!"}));
 }
@@ -78,8 +80,28 @@ TEST(SumsSource, OneThatIsNeverGoodEnoughEnds) {
   Job job({true}, {.1f, 0}, 4);
   job.run();
   EXPECT_EQ(job.made, (Names{"0:1", "0:2", "0:3", "0:4", "0:4", "0:4!"}));
-  EXPECT_TRUE(job.source->ended_short(0));
+  EXPECT_EQ(job.source->met(0), SumsSource::Met::Ended);
   EXPECT_TRUE(job.more.last);
+}
+// Samples that a place gets in any case may meet light where the first of them met none (Enough::kFewest).
+TEST(SumsSource, NoGrainInTooFewSamplesIsNoEnd) {
+  Job dark({true}, {0, 100}, 9, {}, {0, 3, 2});
+  dark.run();
+  EXPECT_EQ(dark.made.back(), "0:9!");
+  EXPECT_EQ(dark.source->met(0), SumsSource::Met::Ended);
+  Job even({true}, {0, 100}, 9, {}, {0});
+  even.run();
+  EXPECT_EQ(even.made, (Names{"0:1", "0:2", "0:3", "0:3!"}));
+  EXPECT_EQ(even.source->met(0), SumsSource::Met::Yes);
+}
+TEST(SumsSource, APictureThatIsOffByMoreThanTheSumBeforeItIsToldOf) {
+  Job job({true}, {2, 0}, 100, {}, {5, 1.9f, 4});
+  job.run();
+  EXPECT_EQ(job.made, (Names{"0:1", "0:2", "0:3", "0:3!"}));
+  EXPECT_EQ(job.source->met(0), SumsSource::Met::LightFoundLate);
+  Job near({true}, {2, 0}, 100, {}, {5, 1.9f, 2.1f});
+  near.run();
+  EXPECT_EQ(near.source->met(0), SumsSource::Met::Yes);
 }
 TEST(SumsSource, FramesWithoutLightAreOnePositionEach) {
   Job job({false, false, true, false}, {8, 0});

@@ -37,5 +37,5 @@ fix = "Change what the message names, where the video can do without it. Else ha
 
 [LIGHT_GRAIN_LEFT]
 severity = "warning"
-summary = "A picture with all of its light (--light all) still has more grain in some places than was asked for, after as many samples as a picture takes: light that is hard to find, as what a small bright thing throws through glass or off polished metal."
+summary = "A picture with all of its light (--light all) still has more grain in some places than was asked for, or fewer samples: after as many as a picture of its size gets, or because the last of them met light that none before had. Such light is hard to find, as what a small bright thing throws through glass or off polished metal."
 fix = "Ask for more grain (--light-grain), or make the light easier to find: a larger lamp, a rougher metal, a lamp of the kinds that are drawn in place of a small surface that glows."
