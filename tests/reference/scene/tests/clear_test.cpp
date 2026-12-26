@@ -367,9 +367,11 @@ TEST(ExactClear, TheFillLosesWhatItKeeps) {
   const Mean m = seen(Stage(w), 1 << 14);
   EXPECT_NEAR(m.radiance.x, 0.5, 1e-3);
   // What is mirrored at its faces is not kept: F_e of what is black within, and of one that leaves some a little more.
-  EXPECT_NEAR(m.radiance.z, 0.5 * 0.0918, 0.004);
-  EXPECT_GT(m.radiance.y, 0.5 * 0.35);
-  EXPECT_LT(m.radiance.y, 0.5 * 0.55);
+  // The floor answers what arrives as it does under anything that stands near.
+  const auto answers = [](double open) { return 0.5 * open / (1 - 0.9 * 0.5 * (1 - open)); };
+  EXPECT_NEAR(m.radiance.z, answers(0.0918), 0.004);
+  EXPECT_GT(m.radiance.y, answers(0.35));
+  EXPECT_LT(m.radiance.y, answers(0.55));
 }
 
 TEST(ExactClear, AMirrorBelowIt) {

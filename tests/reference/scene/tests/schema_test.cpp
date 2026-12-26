@@ -41,7 +41,8 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
                 "order_by", "world", "cut_by"}},
       {"Surface", {"source", "double_sided", "color_by", "lines", "casts_shadows", "maps", "cut", "shader", "lights_others", "strand", "scale_tilt",
                    "body", "body_with", "inside", "at_rest",  // of what a Cutter leaves
-                   "closed", "closed_box"}},
+                   "closed", "closed_box", "clear"}},
+      {"ClearBody", {"ior", "depth", "thin"}},
       {"ColorBy", {"value", "formula", "palette", "interpolation", "automatic", "low", "high",
                    "scale",  // refused
                    "of"}},   // of a SampledMesh, which is refused
