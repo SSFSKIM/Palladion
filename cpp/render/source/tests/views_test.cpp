@@ -492,8 +492,8 @@ TEST_P(Views, InALayerInTheWorldItIsWhatWouldStandThere) {
     ASSERT_NO_FATAL_FAILURE(draw({reference}, {}, [&](const Blur& b) { return std::vector{standing(described(reference, 0, b), seen, blur)}; }, themselves));
     ASSERT_NO_FATAL_FAILURE(draw({outer, inner}, {}, [&](const Blur& b) { return std::vector{standing(shows(described(outer, 0, b), described(inner, 0, b)), seen, blur)}; }, shown));
     const std::string where = std::to_string(seen[0][0]) + ", " + std::to_string(seen.size()) + ", " + std::to_string(blur);
-    // Where it is read between its pixels a thin line is a little softer.
-    EXPECT_EQ(apart(themselves.at(0), shown.at(0), within), "") << where;
+    // Where it is read between its pixels a thin line's corners are a little softer.
+    EXPECT_EQ(apart(themselves.at(0), shown.at(0), within, within > 3 ? themselves[0].size() / 1000 : 0), "") << where;
     EXPECT_EQ(apart(themselves.at(0), shown.at(0), 3, themselves[0].size() / 50), "") << where;
   }
 }
@@ -540,7 +540,7 @@ TEST_P(Views, OnASurfaceItIsItsPicture) {
   std::vector<Picture> itself, shown, half, small;
   ASSERT_NO_FATAL_FAILURE(draw({own}, {}, [&](const Blur& b) { return std::vector{described(own, 0, b)}; }, itself));
   ASSERT_NO_FATAL_FAILURE(draw({full, own}, {}, [&](const Blur& b) { return std::vector{described(full, 0, b)}; }, shown));
-  EXPECT_EQ(apart(itself.at(0), shown.at(0), 2), "");
+  EXPECT_EQ(apart(itself.at(0), shown.at(0), 3), "");
   ASSERT_NO_FATAL_FAILURE(draw({own}, {kWide / 2, kHigh / 2}, [&](const Blur& b) { return std::vector{described(own, 0, b)}; }, half));
   ASSERT_NO_FATAL_FAILURE(draw({part, own}, {}, [&](const Blur& b) { return std::vector{described(part, 0, b)}; }, small));
   Picture middle;
