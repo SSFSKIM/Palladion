@@ -60,6 +60,8 @@ uint misplaced(uint start, uint i) {
 #endif
 uint foldOrder(uint start, uint count, uint s, TAIL_ACC acc) {
     uint layers = 0;
+    Held held;
+    held.count = 0u;
     Frag last;
     last.z = 2.0; last.id = last.rg = last.ba = 0;
     for (uint i = 0; i < count; ++i) {
@@ -67,9 +69,10 @@ uint foldOrder(uint start, uint count, uint s, TAIL_ACC acc) {
         if ((groupNode[at] & (1u << s)) == 0) continue;
         const Frag f = fragmentAt(at, s);
         if (sameKey(last, f)) continue;
-        layerOn(acc, f);
+        hold(held, acc, f, touchingAt(asfloat(groupDepth[4 * at]), asfloat(groupDepth[4 * at + 1]), asfloat(groupDepth[4 * at + 2]), asfloat(groupDepth[4 * at + 3])));
         ++layers;
         last = f;
     }
+    holdLast(held, acc);
     return layers;
 }

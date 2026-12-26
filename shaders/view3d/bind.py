@@ -73,7 +73,7 @@ def generate(old, out):
     emit("palladion/light_colour", (old / "../common/palladion/light_colour.slang").read_text())
     emit("palladion/looks", (old / "../common/palladion/looks.slang").read_text())
     emit("half16", (old / "half16.slang").read_text())
-    for name in ("depth", "card_map"):
+    for name in ("depth", "card_map", "held"):
         emit("tier1_" + name, read(name))
     # The glass of engine.shutter wants the nearest layer's depth beside its draw: the depth as a half above the draw's
     # code, so that the largest is the nearest, and of equal ones the later draw.
@@ -376,7 +376,7 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     for name in ("tail_order", "fours_order", "tail_route", "tail_enqueue", "resolve_pixel", "resolve_store",
                  "pixels", "lists", "samples", "left_over"):
         emit(name, (here / f"{name}.slang").read_text())
-    shallow = resolve[:resolve.index("// A 32-lane group")] + '#include "pixels.slang"\n'
+    shallow = replace(resolve[:resolve.index("// A 32-lane group")], '#define LAY under\n#include "tier1_held.slang"\n', "") + '#include "pixels.slang"\n'
     shallow = replace(shallow, "guard < kMaxWalk", "guard < kReg")
     shallow = replace(shallow, "page < (kMaxWalk + kReg - 1) / kReg", "page < 1")
     lists = shallow + '#include "lists.slang"\n'

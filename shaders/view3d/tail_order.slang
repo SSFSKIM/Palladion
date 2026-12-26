@@ -97,6 +97,8 @@ void tailCompare(uint pair, uint span, uint step, uint s) {
 #endif
 uint tailFold(uint s, uint limit, TAIL_ACC acc) {
     uint layers = 0;
+    Held held;
+    held.count = 0u;
     Frag prev;
     prev.z = 2.0;
     prev.id = prev.ba = prev.rg = 0;
@@ -106,10 +108,11 @@ uint tailFold(uint s, uint limit, TAIL_ACC acc) {
         if ((tailMask(n) & (1u << s)) == 0) continue;
         Frag f = tailFrag(n, s);
         if (!sameKey(prev, f)) {
-            layerOn(acc, f);
+            hold(held, acc, f, touchingAt(asfloat(tailKeys[n]), asfloat(tailKeys[n + 1]), asfloat(tailKeys[n + 2]), asfloat(tailKeys[n + 3])));
             ++layers;
             prev = f;
         }
     }
+    holdLast(held, acc);
     return layers;
 }

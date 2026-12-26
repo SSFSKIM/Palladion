@@ -1,6 +1,8 @@
 // Tier 1's fused resolve (variant abuf_px_cs; tier1_opaque.slang states the whole path): the lists and
 // the opaque pass in, Y10 out.
 #include "tier1_list.slang"
+#define LAY under
+#include "tier1_held.slang"
 
 // The fused resolve: the lists and the opaque pass in, Y10 out.
 struct ResolveParams {
@@ -27,12 +29,12 @@ ParameterBlock<ResolveParams> gRes;
 
 static const int kReg = 8;  // one page of fragments, indexed statically after unrolling
 
-bool readNode(uint n, uint s, out Frag f, out uint next) {
+bool readNode(uint n, uint s, out Frag f, out float near, out uint next) {
     uint b = n * 8;
     next = gRes.nodes[b];
     float zc = asfloat(gRes.nodes[b + 1]);
     float2 dz = float2(asfloat(gRes.nodes[b + 2]), asfloat(gRes.nodes[b + 3]));
-    f.z = sampleDepthAt(zc, dz, s);
+    f.z = sampleDepthAt(zc, dz, s), near = touching(zc, dz);
     f.id = gRes.nodes[b + 4];
     f.rg = gRes.nodes[b + 5];
     f.ba = gRes.nodes[b + 6];
@@ -49,30 +51,34 @@ uint compositeList(uint head, uint s, inout Acc acc, out bool cut) {
     uint layers = 0;
     Frag last;
     last.z = 2.0; last.id = 0xFFFFFFFFu; last.rg = 0xFFFFFFFFu; last.ba = 0xFFFFFFFFu;
+    Held held;
+    held.count = 0u;
     for (int page = 0; page < (kMaxWalk + kReg - 1) / kReg; ++page) {
         Frag a[kReg];
-        [ForceUnroll] for (int k = 0; k < kReg; ++k) a[k] = last;
+        float near[kReg];
+        [ForceUnroll] for (int k = 0; k < kReg; ++k) a[k] = last, near[k] = 0.0;
         int n = 0;
         uint cur = head;
         for (int guard = 0; guard < kMaxWalk && cur != 0; ++guard) {
             Frag f;
             uint next;
-            bool mine = readNode(cur, s, f, next);
+            float touches;
+            bool mine = readNode(cur, s, f, touches, next);
             cur = next;
             if (!mine || (page > 0 && (!inFront(last, f) || sameKey(f, last)))) continue;
             int pos = 0;
             [ForceUnroll] for (int k = 0; k < kReg; ++k) if (k < n && inFront(a[k], f)) ++pos;
-            [ForceUnroll] for (int j = kReg - 1; j > 0; --j) if (j > pos && j <= n) a[j] = a[j - 1];
-            [ForceUnroll] for (int j = 0; j < kReg; ++j) if (j == pos) a[j] = f;
+            [ForceUnroll] for (int j = kReg - 1; j > 0; --j) if (j > pos && j <= n) a[j] = a[j - 1], near[j] = near[j - 1];
+            [ForceUnroll] for (int j = 0; j < kReg; ++j) if (j == pos) a[j] = f, near[j] = touches;
             ++n;  // count all candidates, even those that sorted beyond this page
         }
         if (cur != 0) { cut = true; return 0; }
-        [ForceUnroll] for (int k = 0; k < kReg; ++k) {
-            if (k < n && (k == 0 || !sameKey(a[k], a[k - 1]))) { under(acc, a[k]); ++layers; }
-        }
+        for (int k = 0; k < min(n, kReg); ++k)
+            if (k == 0 || !sameKey(a[k], a[k - 1])) hold(held, acc, a[k], near[k]), ++layers;
         if (n <= kReg) break;
         last = a[kReg - 1];
     }
+    holdLast(held, acc);
     return layers;
 }
 

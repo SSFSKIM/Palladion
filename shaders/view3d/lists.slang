@@ -1,6 +1,7 @@
 // The pixels with a list of at most eight links, from their queue: a thread a sample, eight pixels to a group. firstRow
 // is the page's tickets and width the first one's place in words, as tail.slang's.
 groupshared uint groupWords[8 * 20];
+#include "resolve_store.slang"
 #ifdef VIEW_PLACES
 #include "seen.slang"
 groupshared float seenDepth[4 * 64];
@@ -9,6 +10,7 @@ groupshared uint seenMask[64];  // a fragment's place, and then its samples
 static const uint kNowhere = 0xffffffffu;
 uint foldSeen(uint start, uint count, uint s, inout Acc acc) {
     Frag a[kReg];
+    float near[kReg];
     uint n = 0u;
     for (uint i = 0u; i < count; ++i) {
         const uint at = start + i;
@@ -17,17 +19,20 @@ uint foldSeen(uint start, uint count, uint s, inout Acc acc) {
         f.z = seenDepth[4u * at + s], f.id = seenId[at], f.rg = seenRg[at], f.ba = seenBa[at];
         uint pos = 0u;
         [ForceUnroll] for (uint k = 0u; k < kReg; ++k) if (k < n && inFront(a[k], f)) ++pos;
-        [ForceUnroll] for (uint j = kReg - 1u; j > 0u; --j) if (j > pos && j <= n) a[j] = a[j - 1u];
-        [ForceUnroll] for (uint j = 0u; j < kReg; ++j) if (j == pos) a[j] = f;
+        const float touches = touchingAt(seenDepth[4u * at], seenDepth[4u * at + 1u], seenDepth[4u * at + 2u], seenDepth[4u * at + 3u]);
+        [ForceUnroll] for (uint j = kReg - 1u; j > 0u; --j) if (j > pos && j <= n) a[j] = a[j - 1u], near[j] = near[j - 1u];
+        [ForceUnroll] for (uint j = 0u; j < kReg; ++j) if (j == pos) a[j] = f, near[j] = touches;
         ++n;
     }
     uint layers = 0u;
-    [ForceUnroll] for (uint k = 0u; k < kReg; ++k)
-        if (k < n && (k == 0u || !sameKey(a[k], a[k - 1u]))) layerOn(acc, a[k]), ++layers;
+    Held held;
+    held.count = 0u;
+    for (uint k = 0u; k < min(n, kReg); ++k)
+        if (k == 0u || !sameKey(a[k], a[k - 1u])) hold(held, acc, a[k], near[k]), ++layers;
+    holdLast(held, acc);
     return layers;
 }
 #endif
-#include "resolve_store.slang"
 
 [shader("compute")]
 [numthreads(32, 1, 1)]
