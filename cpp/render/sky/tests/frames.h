@@ -37,6 +37,7 @@ struct FramesMade {
   std::uint32_t key_lights = 0;   // key views lit
   std::uint64_t room = 0;         // bytes of the frame pool that the largest of the frames took, all of its units
   std::uint64_t shared = 0;       // and of the queue's memory, which frames in flight share
+  std::uint64_t least = ~0ull;    // of both together, what the frame took that took the least
   std::uint64_t taken = 0;        // the most that the frame budget had lent
   std::uint32_t again = 0;        // frames drawn again
   std::vector<std::uint32_t> again_at;  // and which, by their place in the list
@@ -73,11 +74,14 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
   options.onInstance = [&](loop::JobId, std::uint32_t at, bool again, const graph::Instance& i) {
     std::uint32_t lit = 0;
     std::uint64_t room = 0, shared = 0;
-    for (const graph::Unit& u : i.units) room += u.reservation.total(), shared += u.reservation.queueScratch + u.reservation.queueTextures;
+    gpu::Reservation all;
+    for (const graph::Unit& u : i.units) all.also(u.reservation);
+    room = all.total(), shared = all.queueScratch + all.queueTextures;
     for (const graph::Unit& u : i.units)
       for (const std::uint32_t w : u.works) lit += !i.works[w].nodes.empty() && i.works[w].nodes[0]->kind->id == kKeyLight;
     const std::lock_guard lock(m);
     out.key_lights += lit, out.room = std::max(out.room, room), out.shared = std::max(out.shared, shared);
+    out.least = std::min(out.least, room + shared);
     out.again += again;
     if (again) out.again_at.push_back(at);
     capacities = i.capacities;

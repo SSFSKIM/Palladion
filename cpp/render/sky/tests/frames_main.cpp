@@ -79,8 +79,9 @@ int main(int argc, char** argv) try {
   }
   std::string again;
   for (const U at : made.again_at) again += (again.empty() ? "" : ",") + std::to_string(asked[at]);
-  std::printf("{\"frames\":%zu,\"seconds\":%.3f,\"key_views\":%zu,\"lit\":%u,\"room_mb\":%.0f,\"shared_mb\":%.0f,\"taken_mb\":%.0f,\"again\":%u,\"again_at\":[%s]}\n", asked.size(), made.seconds,
-              keys.size(), made.key_lights, double(made.room) / (1 << 20), double(made.shared) / (1 << 20), double(made.taken) / (1 << 20), made.again, again.c_str());
+  std::printf("{\"frames\":%zu,\"seconds\":%.3f,\"key_views\":%zu,\"lit\":%u,\"room_mb\":%.0f,\"shared_mb\":%.0f,\"least_mb\":%.0f,\"taken_mb\":%.0f,\"again\":%u,\"again_at\":[%s]}\n", asked.size(), made.seconds,
+              keys.size(), made.key_lights, double(made.room) / (1 << 20), double(made.shared) / (1 << 20), double(made.least) / (1 << 20),
+              double(made.taken) / (1 << 20), made.again, again.c_str());
   device->wait(device->mark());
   return 0;
 } catch (const std::exception& e) {
