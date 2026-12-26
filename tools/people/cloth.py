@@ -50,7 +50,8 @@ def parts(m, lab, skin, joints, height, wear, log=print):
     of[skin > .5] = 0
     J = lambda n: (joints[n + ".L"] + joints[n + ".R"]) / 2  # noqa: E731
     hip, knee, foot, top = J("upperleg01"), J("lowerleg01"), J("foot"), J("upperarm01")
-    of[(P[:, 2] < foot[2] + .02 * height) & (skin <= .5)] = 1
+    feet = np.concatenate([joints[f"foot.{s}"] + x * (joints[f"toes.{s}"] - joints[f"foot.{s}"]) for s in "LR" for x in np.linspace(-.25, 1.4, 8)[:, None]]).reshape(-1, 3)
+    of[(P[:, 2] < foot[2] + .02 * height) & (skin <= .5) & (cKDTree(feet[:, :2]).query(P[:, :2])[0] < .042 * height)] = 1
     found = {}
     middle = hip * .5 + top * .5
     out = P - np.array([0, 1, 0]) * middle[1]
@@ -65,6 +66,7 @@ def parts(m, lab, skin, joints, height, wear, log=print):
         seeds = (np.abs(P[:, 0] - at[0]) < .05 * height) & (np.abs(P[:, 2] - at[2]) < .03 * height) & (N[:, 1] > .5) & (P[:, 1] > middle[1])
         if not seeds.any():
             continue
+        seeds &= P[:, 1] > np.percentile(P[seeds, 1], 75)  # the outermost there: what is worn under it has a back too
         tone = np.median(lab[seeds], 0)
         ok = (np.linalg.norm((lab - tone) / (2.2, 1, 1), axis=1) < 17) & (of != 0)
         on = _grown(ok, T, len(P), seeds)
@@ -77,7 +79,7 @@ def parts(m, lab, skin, joints, height, wear, log=print):
         log(f"the {w}, of {stuff}: {on.sum()} points, down to {low / height:.2f} of the height")
     cloak = of >= 4
     # A skirt spans the legs: in the middle between them there is cloth in front or behind, down to its hem.
-    mid = (np.abs(P[:, 0] - (knee[0] + hip[0]) / 2) < .006 * height) & ~cloak & (of != 0) & (P[:, 2] < hip[2] - .02 * height)
+    mid = (np.abs(P[:, 0] - (knee[0] + hip[0]) / 2) < .006 * height) & ~cloak & (of != 0) & (of != 3) & (P[:, 2] < hip[2] - .02 * height)
     hem = hip[2]
     for front in (True, False):
         z = np.sort(P[mid & ((P[:, 1] < knee[1]) == front), 2])[::-1]
@@ -100,11 +102,12 @@ def parts(m, lab, skin, joints, height, wear, log=print):
         np.maximum.at(far, (ia[body], iz[body]), r[body])
         far = np.maximum(far, np.maximum(np.roll(far, 1, 0), np.roll(far, -1, 0)))
         below = P[:, 2] < hip[2]
-        outer = (r > far[ia, iz] - .022 * height) & ((N[:, 0] * np.cos(a) + N[:, 1] * np.sin(a)) > -.15)
+        out_ = N[:, 0] * np.cos(a) + N[:, 1] * np.sin(a)
+        outer = (r > far[ia, iz] - .05 * height) & (out_ > -.15)
         waist = hip[2] + .10 * height
         on = body & (of == 2) & (P[:, 2] >= hem - .004 * height) & (~below | outer) & ((P[:, 2] < waist) | (HANGS[w] == "all"))
         of[on] = n
-        of[body & (of == 2) & below & (P[:, 2] >= hem - .004 * height) & ~outer] = 3
+        of[body & (of == 2) & below & (P[:, 2] >= hem - .004 * height) & (out_ < -.15)] = 3
         found[w] = words[w]
         log(f"the {w}, of {words[w]}: {on.sum()} points, down to {hem / height:.2f} of the height")
     # A triangle is what most of its corners are; and the borders without crumbs.
@@ -136,10 +139,12 @@ def under(P, D, names, skin_of, deep=.004, log=print):
         same = np.einsum("nkj,nj->nk", N[i], n) > .2
         out = np.where(same, np.einsum("nkj,nkj->nk", X[:, None] - V[i], N[i]), -9.0)
         out = np.where(same.any(1), np.max(out, 1), -9.0)
-        push = np.clip(out + deep, 0, .03)
+        push = np.where(d[:, 0] < .06, np.clip(out + deep, 0, .03), 0)
         if r < 6:
             push = np.maximum(push, .5 * (A @ push))
         X = X - n * push[:, None]
+        far = np.linalg.norm(X - P[used], axis=1, keepdims=True)
+        X = P[used] + (X - P[used]) * np.minimum(1, .04 / np.maximum(far, 1e-9))
     E = np.sort(np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]]), 1)
     open_ = (np.unique(E, axis=0, return_counts=True)[1] != 2).sum()
     log(f"the body under it: {len(X)} points, {(push > .001).sum()} still not inside, {open_} open edges")
@@ -165,6 +170,10 @@ def neck(under, face, colour):
 
 def told_again(old, faces, m):
     """The parts of a mesh's triangles, for the same surface in other triangles, `m`."""
-    middles = lambda P, T: P[T].mean(1)  # noqa: E731
-    P, T = old
-    return faces[cKDTree(middles(P, T)).query(middles(m.P, S.triangles(m)[0]))[1]]
+    def seen(P, T):
+        n = np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]])
+        return P[T].mean(1), n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
+    (A, NA), (B_, NB) = seen(*old), seen(m.P, S.triangles(m)[0])
+    d, i = cKDTree(A).query(B_, 12)
+    same = np.einsum("nkj,nj->nk", NA[i], NB) > .3  # a skirt's inner side lies a few millimetres from its outer one
+    return faces[i[np.arange(len(i)), np.where(same.any(1), same.argmax(1), 0)]]

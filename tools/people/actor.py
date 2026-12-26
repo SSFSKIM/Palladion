@@ -701,7 +701,7 @@ def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=Non
     for m in (h.face, *(v.mesh for v in ours.values())):
         m.pictures["flesh"] = np.full((8, 8), 255, np.uint8)
     p.flesh, p.lit = face.wide / .145, ["face", "head", "figure", *(["neck"] if "neck" in p.meshes else []), *ours]
-    p.under = cloth.under(Q, D[:, :len(DA[0])], list(p.rig[0])[:len(DA[0])], [HM, body, h.face], log=log)
+    p.under = cloth.under(Q, D[:, :len(DA[0])], list(p.rig[0])[:len(DA[0])], [HM, body, h.face, *(v.mesh for v in ours.values())], log=log)
     throat = (fleshy(HM) > .5) & (HM.P[:, 2] < face.at[152][2])
     if (neck := cloth.neck(p.under, face, paint.rgb(.5 * flesh + .5 * np.median(W._lab(face_colours(HM))[throat], 0) if throat.any() else flesh))) is not None:
         p.meshes["neck"] = neck
