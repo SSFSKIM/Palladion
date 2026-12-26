@@ -38,6 +38,7 @@ static_assert(sizeof(GridPush) == spread_push::g::size);
 static_assert(offsetof(GridPush, veil) == spread_push::g::offset::veil);
 static_assert(offsetof(GridPush, input) == spread_push::g::offset::input);
 static_assert(offsetof(GridPush, near) == spread_push::g::offset::near);
+static_assert(sizeof(GridPush) == shaders::push::finish_veil::g::size);
 struct GrainPush {
   std::uint64_t tile;
   U seed;
@@ -245,10 +246,12 @@ const float* values(const Node& n) { return n.params[kValues].f.data(); }
 // The pipelines before the finishing pass's own.
 enum Pipeline : U { kSplat, kDown, kAcross, kBlur, kGather, kGatherVeil, kVeilWidePipe, kVeilPipe, kGrainPipe, kPipelines };
 void add_pipelines(Executable& x, const std::string& id) {
-  const auto spread = shaders::finish_spread(), grain = shaders::finish_grain();
+  const auto spread = shaders::finish_spread(), veil = shaders::finish_veil(), grain = shaders::finish_grain();
   x.modules.push_back(spread);
+  x.modules.push_back(veil);
   x.modules.push_back(grain);
-  for (const char* entry : {"csSplat", "csDown", "csBlurAcross", "csBlur", "csGather", "csGatherVeil", "csVeilWide", "csVeil"}) x.pipelines.push_back(gpu::ComputePipelineDesc{spread, entry, id + "." + entry});
+  for (const char* entry : {"csSplat", "csDown", "csBlurAcross", "csBlur", "csGather", "csGatherVeil"}) x.pipelines.push_back(gpu::ComputePipelineDesc{spread, entry, id + "." + entry});
+  for (const char* entry : {"csVeilWide", "csVeil"}) x.pipelines.push_back(gpu::ComputePipelineDesc{veil, entry, id + "." + entry});
   x.pipelines.push_back(gpu::ComputePipelineDesc{grain, "csGrain", id + ".csGrain"});
 }
 

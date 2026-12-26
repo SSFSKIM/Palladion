@@ -241,6 +241,30 @@ def test_a_picture_of_lit_things_has_a_films_finish_and_mathematics_on_a_bare_pa
     assert {**first, "fixed": 0} == {**got, "fixed": 0}
 
 
+def test_before_a_pale_page_the_corners_stay(finishes):
+    def corners(background, *things):
+        s = P.Scene(fps=10, background=background)
+        s.add(stone(), *things)
+        s.wait(1)
+        return finishes(s, 5)[0][0].get("vignette")
+
+    assert not corners("#f2efe8") and not corners(P.WHITE)
+    assert corners("#101820") and corners(P.WHITE, P.Box(90, 90, .1).shift(2 * P.IN))  # a ground is a place
+    assert not corners(P.WHITE, P.Box(3, 3, .1).shift(2 * P.IN))
+
+
+@pytest.mark.skipif(not hasattr(P, "View"), reason="there are no views yet")
+def test_a_page_whose_solids_a_view_alone_shows_has_none():
+    def has(*under, at=(0, 0, 0)):
+        thing = P.Cube().shift(at)
+        view = P.View(P.Camera(look_at=thing, distance=6), width=4, height=3).to_corner(P.UR)
+        return "FrameFinish" in Model(scene(thing, *under, view).to_wire()).types
+
+    page = P.Rectangle(width=16, height=9, fill_color=P.WHITE, fill_opacity=1)
+    assert has() and has(page.copy().scale(.5))
+    assert not has(page) and not has(at=(0, 60, 0))
+
+
 @pytest.mark.parametrize("words, says", [
     ({"bloom": -1}, "camera.bloom=-1: 0 or more"), ({"contrast_around": 0}, "above 0"), ({"grain": "much"}, "a number, or a value that changes"),
     ({"blooom": 1}, "Camera has no 'blooom'.*bloom"), ({"tint_darks": "greeen"}, "greeen"),

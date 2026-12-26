@@ -57,8 +57,8 @@ class Set:
 SETS = {
     # One strong warm lamp from the side, which shows form, and a cool edge from behind, wide, so that the second shadow that it
     # throws towards the camera is too soft to be seen.
-    "day": Set((Far("main", -65, 30, 4.0, (1.0, .94, .86), .3), Far("edge", 140, 22, 1.2, (.55, .72, 1.0), .4)),
-               least=(.2, (.80, .87, 1.0))),
+    "day": Set((Far("main", -65, 30, 4.0, (1.0, .94, .86), .3), Far("edge", 120, 22, 1.2, (.55, .72, 1.0), .4)),
+               least=(.35, (.80, .87, 1.0))),
     # Even and nearly white, for colours that are read: the main lamp high behind the subject, an edge from the other side and a
     # soft light beside the camera.
     "clean": Set((Far("main", -141, 57, 4.0, (1.0, .94, .86), .61),
