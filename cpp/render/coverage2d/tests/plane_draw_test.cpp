@@ -225,6 +225,18 @@ TEST(PlaneDraw, TheHorizonCutsASoftFillAndAWholeBlur) {
   }
 }
 
+// Flat drawings filter codes. Give the flat reader the image's light as codes, then compare in light.
+double light(double c) { return c <= .04045 ? c / 12.92 : std::pow((c + .055) / 1.055, 2.4); }
+std::vector<uint8_t> in_light(const ir::Hash& image) {
+  const auto* data = flatbuffers::GetRoot<schema::ImageData>(testing::scene_images(image).data());
+  std::vector<uint8_t> v(data->pixels()->begin(), data->pixels()->end());
+  for (size_t i = 0; i < v.size(); ++i)
+    if (i % 4 != 3) v[i] = uint8_t(std::lround(255 * light(v[i] / 255.)));
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(schema::CreateImageData(b, data->width(), data->height(), b.CreateVector(v)));
+  return {b.GetBufferPointer(), b.GetBufferPointer() + b.GetSize()};
+}
+
 TEST(PlaneDraw, APaintInThePicturesPlaneIsAsFlat) {
   constexpr uint32_t W = 200, H = 120;
   const CpuResources images = [](const ir::Hash& h) { return testing::scene_images(h); };
@@ -241,11 +253,18 @@ TEST(PlaneDraw, APaintInThePicturesPlaneIsAsFlat) {
       content->hash = scene::card_content_hash(content->draws, {});
       SoftStore soft;
       const auto drawing = plane_drawing(*content, map, {0, 0, W, H}, images);
-      const Cells flat = draw_cells({content, {c, -s, -s, -c, .5 * W, .5 * H}, W, H, {true, false, 0}, {}, {}}, images, soft);
+      const bool colour = d->picture && !d->picture->soft && !d->picture->tinted;
+      const auto linear = colour ? in_light(d->picture->image) : std::vector<uint8_t>{};
+      const CpuResources flat_images = [&](const ir::Hash& h) {
+        return colour && h == d->picture->image ? std::span<const uint8_t>(linear) : testing::scene_images(h);
+      };
+      const Cells flat = draw_cells({content, {c, -s, -s, -c, .5 * W, .5 * H}, W, H, {true, false, 0}, {}, {}}, flat_images, soft);
       const Cells got = draw_cells({drawing->content, {1, 0, 0, 1, 0, 0}, W, H, {true, false, 0}, {}, {}}, images, soft);
       double square = 0, most = 0, all = 0;
       for (uint32_t i = 0; i < 4 * W * H; ++i) {
-        const double a = got.at(i / 4 % W, i / 4 / W, i % 4) / 257., b = flat.at(i / 4 % W, i / 4 / W, i % 4) / 257.;
+        const uint32_t x = i / 4 % W, y = i / 4 / W;
+        const double code = got.at(x, y, i % 4) / 257., alpha = got.at(x, y, 3) / 257.;
+        const double a = colour && i % 4 != 3 && alpha > 0 ? alpha * light(code / alpha) : code, b = flat.at(x, y, i % 4) / 257.;
         square += (a - b) * (a - b), most = std::max(most, std::fabs(a - b)), all += b;
       }
       shown += all > 0;
