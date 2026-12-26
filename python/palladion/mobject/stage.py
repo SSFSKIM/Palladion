@@ -78,8 +78,11 @@ class Stage(Owner):
         from palladion.animation.remove import Remove
 
         if name == "add" and args:
+            new = [m for m in args if of(m) is not self]
             self.add(*args)
-            return Add(*args)
+            made = Add(*args)
+            made._structural = lambda: new  # on it for the whole film, and seen from here on
+            return made
         return Remove(*args) if name == "remove" and args else None
 
     @property
