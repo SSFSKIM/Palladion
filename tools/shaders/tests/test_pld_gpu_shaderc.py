@@ -368,12 +368,12 @@ TILED = """
 //! metal mod_tile.metal
 //! metal-entry fragment fsAdd gDraw
 //! metal-entry tile tkFold gDraw
-struct Other { uint* d; };
+struct Other { uint* other; };
 [[vk::push_constant]] ConstantBuffer<Other> gOther;
 struct DrawPush { uint* d; float z; uint n; };
 [[vk::push_constant]] ConstantBuffer<DrawPush> gDraw;
 export uint mixed(uint a, uint b) { return a * 31u + b; }
-[shader("compute")] [numthreads(1, 1, 1)] void csOther(uint3 t : SV_DispatchThreadID) { gOther.d[0] = 1; }
+[shader("compute")] [numthreads(1, 1, 1)] void csOther(uint3 t : SV_DispatchThreadID) { gOther.other[0] = 1; }
 [shader("vertex")] float4 vsMain(uint vid : SV_VertexID) : SV_Position { return float4(0, 0, gDraw.z, 1); }
 """
 TILED_METAL = """
