@@ -85,30 +85,44 @@ The error against 192 rays, and how much it changes from a frame to the next, ov
 The tiles of 12 pixels whose error jumps most, looked at beside the exact picture:
 
 1. **Places at half the size agreed because their own filter had made them alike.** Rays that neighbours share are put together by a filter; beside a limb a dark line of four pixels came out as a pale strip of twelve, and its four places agree on the strip. So at half the size all but the widest edges are now asked for by each place alone (`ShadowFrame::open` .95 in place of .5). It costs .05 to .3 ms.
-2. **A shadow narrower than a place, where one thing touches another.** The two places on the farther thing are lit, the other two show the nearer thing, and between them lies one dark pixel that nobody asked. So where a place shows what stands before a surface's plane, that surface asks for itself (a 17th bit of the joins). Not yet measured.
+2. **A shadow narrower than a place, where one thing touches another.** The two places on the farther thing are lit, the other two show the nearer thing, and between them lies one dark pixel that nobody asked. So where a place shows what stands before a surface's plane, that surface asks for itself (a 17th bit of the joins). It costs .2 to .9 ms.
 3. **Wide soft edges**, some 25 pixels and more: a place's points are spread over twice the picture, and what they are uneven by with them. This is what 1080p has today, at less than its size. Left as it is.
 
-12-pixel tiles whose error ever jumps by more than 4 codes, over 8 frames, with cure 1 (cure 2 to come):
+12-pixel tiles whose error ever jumps by more than 4 codes, of 57,600, over 8 frames (`hub_gear` 4):
 
-| | today's 4K | limit .12, before | limit .12 | limit .06 | today's 1080p |
-|---|---:|---:|---:|---:|---:|
-| gearbox 1000 | 61 | 260 | 224 | 128 | 670 |
-| classroom 290 | 4 | 99 | 90 | 80 | 166 |
+| | today's 4K | limit .12, neither cure | cure 1, limit .12 | cure 1, limit .06 | **both, limit .06** | today's 1080p |
+|---|---:|---:|---:|---:|---:|---:|
+| gearbox 1000 | 61 | 260 | 224 | 128 | **113** | 670 |
+| classroom 290 | 4 | 99 | 90 | 80 | **77** | 166 |
+| container_port 1750 | 54 | | | | **75** | 1823 |
+| hub_gear 1050 | 0 | 0 | | | **0** | 1 |
+
+And the stills, percent of the pixels off by more than 4, 8 and 16 codes:
+
+| | today's 4K | both cures, limit .06 |
+|---|---|---|
+| container_port 1750 | .70, .37, .13 | .82, .35, .12 |
+| hub_gear 1050 | .15, .06, .013 | .13, .04, .009 |
+| gearbox 1000 | .98, .29, .061 | 1.25, .31, .043 |
+| classroom 100 | .71, .32, .068 | .73, .34, .071 |
+
+- **With both cures it is today's 4K picture, but for soft edges, whose error is a little larger and moves over a dozen pixels.** `container_port` was the worst before: twice as many pixels off by more than 16 codes.
+- The card failed once while these ran, by another program. Today's rows came out as in the runs before, to the last digit; the trial's are to be run again with the next build.
 
 ### Times
 
 The lamps' shares alone, one step a frame, palladion-l4, the middle of 40 frames, ms:
 
-| | 1080p | 4K today | limit .25, places looked for by each node | joins, limit .12 | joins, limit .06, cure 1 |
-|---|---:|---:|---:|---:|---:|
-| container_port | 3.46 | 9.24 | 6.81 | 6.81 | 7.09 |
-| hub_gear, 3 nodes | 5.13 | 13.62 | 11.47 | 9.55 | 9.70 |
-| classroom | 1.46 | 4.48 | 4.78 | 4.39 | 4.70 |
-| gearbox | 6.13 | 22.27 | 9.52 | 10.25 | 12.71 |
+| | 1080p | 4K today | limit .25, places looked for by each node | joins, limit .12 | cure 1, limit .06 | both, limit .06 |
+|---|---:|---:|---:|---:|---:|---:|
+| container_port | 3.46 | 9.24 | 6.81 | 6.81 | 7.09 | 7.32 |
+| hub_gear, 3 nodes | 5.13 | 13.62 | 11.47 | 9.55 | 9.70 | 10.61 |
+| classroom | 1.46 | 4.48 | 4.78 | 4.39 | 4.70 | 5.09 |
+| gearbox | 6.13 | 22.27 | 9.52 | 10.25 | 12.71 | 13.35 |
 
 - Of these, once a view: the surfaces at half the size .55 to .74, the joins .68 to .82 (a tile looks up each place once; 1.2 when each pixel did). A node reads in .3 to .4.
 - **One node alone hardly pays for the two passes that are once a view** (`classroom`). They pay when all of a pixel's shading uses them: section 5.
-- Own rays at 4K are now the greatest part: 1.2 to 4.5 ms at limit .06.
+- Own rays at 4K are now the greatest part: 1.8 to 5.2 ms. Half of `gearbox`'s come from slopes that are only steep. Where the sixteen places about a pixel lie on a line, what is read between them is right however steep it is; built (5c9d49d91c), not yet measured.
 
 ## 4. Blur: the look-up along the motion is a quarter of it
 
