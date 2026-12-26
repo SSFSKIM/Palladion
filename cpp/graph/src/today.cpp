@@ -272,6 +272,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       const NodeRef seen = b.add(over ? "engine.surfaces.drawn" : "engine.surfaces", what, {surfaces});
       const std::uint32_t step = steps3 == 1 ? 0 : std::uint32_t(k);
       auto [shares, around] = arriving(seen, step, lamps_alone);
+      if (roots.trial.saw) roots.trial.saw(seen, shares, around);
       std::array<std::vector<Input>, 3> front;
       if (!shares.empty() || !around.empty()) front = fronts("engine.surfaces.front", seen, what, step, lamps_alone);
       std::vector<Input> made;
@@ -354,15 +355,17 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     const auto lit = [&](NodeRef seen, std::uint32_t step, First* taken = nullptr) {
       std::optional<NodeRef> kept;
       if (roots.trial.kept) kept = roots.trial.kept(b, seen, step);
+      const NodeRef all = seen;
       if (kept && roots.trial.mask) seen = roots.trial.mask(b, seen, *kept);
       auto [shares, around] = arriving(seen, step, true, taken);
+      if (kept && roots.trial.light) seen = all, roots.trial.light(b, seen, *kept, shares, around);
       shaded = shaded || !shares.empty() || !around.empty();
       std::vector<Input> made;
       if (!worn.empty()) made = materials(true, what(step), seen, shares, around, steps / 2);
       std::vector<std::vector<Input>> of{surfaces, {Input::of(seen)}, std::move(shares), std::move(around)};
       if (!worn.empty()) of.resize(7), of.push_back(std::move(made));
       const NodeRef own = b.add(worn.empty() ? "engine.lit3d.wide" : "engine.lit3d.materials.wide", {Value::of(view.hash), Value::of(s3.hash), Value::u32(step), Value::u32(steps / 2)}, std::move(of));
-      return Input::of(kept ? roots.trial.merge(b, *kept, own) : own);
+      return Input::of(kept && roots.trial.merge ? roots.trial.merge(b, *kept, own) : own);
     };
     // What is transparent in a view, by itself; `opened`: the tiles it is drawn in, or none for all.
     const bool layered = !s3.cards.empty() || std::ranges::any_of(s3.runs, [](const auto& placed) { return placed.run->opaque < placed.run->draws.size(); });

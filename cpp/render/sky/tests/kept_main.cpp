@@ -3,6 +3,8 @@
 //
 //   pld-lit-kept PACKAGE OUT FIRST-LAST[/EVERY]
 //       OUT.jsonl: a line a frame, as pld-lit-film's, and the pixels taken by level; a line a key. EVERY: runs of 12.
+//   PLD_FORM=light|colour  what is read: how much of each lamp and of the light from all round arrives; or the pixel's whole colour
+//   PLD_WITNESS=.06    of the light: what a place in 4 x 4 may be off by (0: none is asked; with PLD_MASK=0), PLD_REACH=1: tiles about it
 //   PLD_LEVELS=16,8,4  the distances of the keys, the coarse first; "none": today's frame
 //   PLD_MASK=1         what is taken is neither lit nor shaded (0: it is, and the pictures are put together after it)
 //   PLD_KEY_SIZE=2     the keys' sides, in the picture's     PLD_KEY_RAYS=fine|frame
@@ -41,6 +43,14 @@ struct MergePush { A store, out_store, kept, ow, light, edge, out_ow, out_light,
 struct CarryPush { A bytes, k, s, ow, light, colour, plane; U width, height; };
 struct CountPush { A words, k, kept; U width, height; };
 static_assert(sizeof(KeepPush) == check::push::study_keep::g::size && sizeof(MaskPush) == check::push::study_keep::m::size && sizeof(MergePush) == check::push::study_keep::n::size);
+struct LightKeepPush { A f, others, out_rest, k, s, more, plane_a, shares_a, round_a, plane_b, shares_b, round_b, kept, shares, round; U which, room; };
+struct DecidePush { A kept, shares, round, own[3], part, out_kept; U width, height, nodes, has_round; float threshold; U reach, turn, pad; };
+struct SharesPush { A rest, kept_rest, out_rest, k, more, kept, shares, own, out_shares; U width, height, room, which; };
+struct RoundPush { A rest, kept_rest, out_rest, k, more, kept, round, part, a, b, out_part, out_a, out_b; U width, height, room, pad; };
+struct LightCarryPush { A bytes, k, own[3], part, a, b, plane, shares, round; U width, height, nodes, has_round; };
+namespace light_push = check::push::study_light_keep;
+static_assert(sizeof(LightKeepPush) == light_push::g::size && sizeof(DecidePush) == light_push::d::size && sizeof(SharesPush) == light_push::h::size && sizeof(RoundPush) == light_push::r::size &&
+              sizeof(LightCarryPush) == light_push::c::size);
 static_assert(sizeof(CarryPush) == check::push::study_keep::c::size && sizeof(CountPush) == check::push::study_keep::h::size);
 
 struct Key {
@@ -52,8 +62,9 @@ struct Trial {
   std::vector<std::int64_t> levels;
   std::int64_t last = 0;
   U width = 1920, height = 1080, key_size = 1, nonce = 0;
-  bool sharp = false, show = false, mask = true, count = false;
-  float threshold = 2;
+  bool sharp = false, show = false, mask = true, count = false, light = false;
+  float threshold = 2, witness = 0;
+  U reach = 1;
   std::map<std::int64_t, Key> keys;
   // Of a frame: its keys, and by level which two.
   std::vector<std::int64_t> keys_of(std::int64_t f, std::vector<std::array<U, 2>>* pairs = nullptr) const {
@@ -74,6 +85,8 @@ struct Trial {
 };
 
 constexpr char kKey[] = "study.key", kKept[] = "study.kept", kMask[] = "study.mask", kMerge[] = "study.merge", kTake[] = "study.take";
+constexpr char kLightKey[] = "study.light_key", kLightKept[] = "study.light_kept", kDecide[] = "study.decide", kSharesOf[] = "study.shares", kRoundOf[] = "study.round", kLightTake[] = "study.light_take";
+constexpr char kLightKeyForm[] = "study.light_key.v1", kLightKeptForm[] = "study.light_kept.v1", kLightTakeForm[] = "study.light_take.v1";
 constexpr char kKeyForm[] = "study.key.v1", kKeptForm[] = "study.kept.v1", kTakeForm[] = "study.take.v1";
 
 using D3 = std::array<double, 3>;
@@ -147,6 +160,68 @@ void register_trial(Registry& r, std::shared_ptr<Trial> t) {
   const auto module = check::study_keep();
   const auto pipeline = [&](const char* entry) { return gpu::ComputePipelineDesc{module, entry, std::string("study.") + entry}; };
 
+  const std::function<Sizes(const SizeContext&)> keep_sizes = [t](const SizeContext& c) {
+      const auto& d = *regions::FrameContext::from(c.frame).description;
+      Sizes s;
+      const A chunks = view3d::chunk_draws(*regions::FrameContext::from(c.frame).producers.view).size();
+      s.slots = {sizeof(KeepFrame) + 4 * ((chunks + 3) / 4 * 4) + A(d.scene3->draw_count + 1) * 48 * std::max<std::size_t>(c.nodes[0]->inputs.at(1).size(), 1), 48, 48};
+      return s;
+    };
+  const std::function<void(const CpuContext&)> keep_cpu = [t](const CpuContext& c) {
+      const auto& frame = regions::FrameContext::from(c.frame);
+      const auto& d = *frame.description;
+      const auto& s = *d.scene3;
+      const auto& view = *frame.producers.view;
+      const auto& p = c.nodes[0]->params;
+      const std::int64_t f = std::int64_t(p[0].u);
+      const U step = p[1].u;
+      std::vector<std::array<U, 2>> pairs;
+      const auto keys = t->keys_of(f, &pairs);
+      const auto chunks = view3d::chunk_draws(view);
+      auto of = std::make_unique<KeepFrame>();
+      std::memset(of.get(), 0, sizeof *of);
+      const auto& cameras = d.view->steps;
+      of->camera = view3d::surface_camera(cameras[std::min<std::size_t>(step, cameras.size() - 1)], view.width, view.height, (c.width - view.width) / 2);
+      of->width = c.width, of->height = c.height, of->draws = s.draw_count, of->sharp = t->sharp, of->threshold = t->threshold, of->least = .25f;
+      of->chunks_at = sizeof(KeepFrame) / 4, of->matrices_at = of->chunks_at + U((chunks.size() + 3) / 4 * 4);
+      // Both views are lit as at the shutter's middle.
+      for (std::size_t l = 0; l < pairs.size(); ++l) {
+        const double a = double(keys[pairs[l][0]]), b = double(keys[pairs[l][1]]);
+        of->level[l][0] = b > a ? float(std::clamp((double(f) + .25 - a) / (b - a), 0., 1.)) : 0.f;
+      }
+      auto* out = reinterpret_cast<std::uint8_t*>(c.stream[0].data());
+      std::memcpy(out + 4 * of->chunks_at, chunks.data(), 4 * chunks.size());
+      auto* m = reinterpret_cast<float (*)[4]>(out + 4 * of->matrices_at);
+      const auto mine = names(s);
+      for (std::size_t k = 0; k < keys.size(); ++k) {
+        const Key& key = t->keys.at(keys[k]);
+        const auto& theirs = *key.of->scene3;
+        const auto camera = view3d::surface_camera(key.of->view->steps.at(0), key.width, key.height);
+        of->key[k] = place_of(camera);
+        std::vector<float> rows(12 * (s.draw_count + 1), 0.f);
+        const auto all = names(theirs);
+        std::vector<std::int32_t> where(s.draw_count, -1);
+        for (const auto& [name, i] : mine)
+          if (const auto it = all.find(name); it != all.end()) where[i] = std::int32_t(it->second);
+        bool copies_go = false;
+        s.each_draw([&](U i, const scene::Draw3& a) {
+          if (a.copied) copies_go |= scene::rows_move(a) || !(a.model.at(0) == a.model.at(a.model.size() - 1));
+          if (where[i] < 0) return;
+          const scene::Draw3& b = theirs.draw(U(where[i]));
+          if (a.kind != b.kind || a.mesh != b.mesh) return;
+          carry(Space(a.model.at(std::min<std::size_t>(step, a.model.size() - 1))), origin_of(s), Space(b.model.at(0)), origin_of(theirs), reinterpret_cast<float (*)[4]>(rows.data() + 12 * i));
+        });
+        if (!copies_go) {
+          scene::Pose still{};
+          for (int x = 0; x < 3; ++x) still.turn[5 * x] = 1;
+          const Space rest(still);
+          carry(rest, origin_of(s), rest, origin_of(theirs), reinterpret_cast<float (*)[4]>(rows.data() + 12 * s.draw_count));
+        }
+        std::memcpy(m + 3 * (s.draw_count + 1) * k, rows.data(), rows.size() * 4);
+      }
+      std::memcpy(out, of.get(), sizeof *of);
+    };
+
   {  // A key's picture, from the frame that drew it.
     NodeKind k;
     k.id = kKey, k.stage = Stage::Data, k.params = {word("frame"), word("width", true), word("height", true), word("nonce")}, k.reuse = Reuse::Shared;
@@ -214,67 +289,8 @@ void register_trial(Registry& r, std::shared_ptr<Trial> t) {
       return f;
     };
     i.exec.outputs = [](const SizeContext&) { return std::vector<std::vector<A>>{{0}}; };
-    i.exec.sizes = [t](const SizeContext& c) {
-      const auto& d = *regions::FrameContext::from(c.frame).description;
-      Sizes s;
-      const A chunks = view3d::chunk_draws(*regions::FrameContext::from(c.frame).producers.view).size();
-      s.slots = {sizeof(KeepFrame) + 4 * ((chunks + 3) / 4 * 4) + A(d.scene3->draw_count + 1) * 48 * std::max<std::size_t>(c.nodes[0]->inputs.at(1).size(), 1), 48, 48};
-      return s;
-    };
-    i.exec.cpu = [t](const CpuContext& c) {
-      const auto& frame = regions::FrameContext::from(c.frame);
-      const auto& d = *frame.description;
-      const auto& s = *d.scene3;
-      const auto& view = *frame.producers.view;
-      const auto& p = c.nodes[0]->params;
-      const std::int64_t f = std::int64_t(p[0].u);
-      const U step = p[1].u;
-      std::vector<std::array<U, 2>> pairs;
-      const auto keys = t->keys_of(f, &pairs);
-      const auto chunks = view3d::chunk_draws(view);
-      auto of = std::make_unique<KeepFrame>();
-      std::memset(of.get(), 0, sizeof *of);
-      const auto& cameras = d.view->steps;
-      of->camera = view3d::surface_camera(cameras[std::min<std::size_t>(step, cameras.size() - 1)], view.width, view.height, (c.width - view.width) / 2);
-      of->width = c.width, of->height = c.height, of->draws = s.draw_count, of->sharp = t->sharp, of->threshold = t->threshold, of->least = .25f;
-      of->chunks_at = sizeof(KeepFrame) / 4, of->matrices_at = of->chunks_at + U((chunks.size() + 3) / 4 * 4);
-      // Both views are lit as at the shutter's middle.
-      for (std::size_t l = 0; l < pairs.size(); ++l) {
-        const double a = double(keys[pairs[l][0]]), b = double(keys[pairs[l][1]]);
-        of->level[l][0] = b > a ? float(std::clamp((double(f) + .25 - a) / (b - a), 0., 1.)) : 0.f;
-      }
-      auto* out = reinterpret_cast<std::uint8_t*>(c.stream[0].data());
-      std::memcpy(out + 4 * of->chunks_at, chunks.data(), 4 * chunks.size());
-      auto* m = reinterpret_cast<float (*)[4]>(out + 4 * of->matrices_at);
-      const auto mine = names(s);
-      for (std::size_t k = 0; k < keys.size(); ++k) {
-        const Key& key = t->keys.at(keys[k]);
-        const auto& theirs = *key.of->scene3;
-        const auto camera = view3d::surface_camera(key.of->view->steps.at(0), key.width, key.height);
-        of->key[k] = place_of(camera);
-        std::vector<float> rows(12 * (s.draw_count + 1), 0.f);
-        const auto all = names(theirs);
-        std::vector<std::int32_t> where(s.draw_count, -1);
-        for (const auto& [name, i] : mine)
-          if (const auto it = all.find(name); it != all.end()) where[i] = std::int32_t(it->second);
-        bool copies_go = false;
-        s.each_draw([&](U i, const scene::Draw3& a) {
-          if (a.copied) copies_go |= scene::rows_move(a) || !(a.model.at(0) == a.model.at(a.model.size() - 1));
-          if (where[i] < 0) return;
-          const scene::Draw3& b = theirs.draw(U(where[i]));
-          if (a.kind != b.kind || a.mesh != b.mesh) return;
-          carry(Space(a.model.at(std::min<std::size_t>(step, a.model.size() - 1))), origin_of(s), Space(b.model.at(0)), origin_of(theirs), reinterpret_cast<float (*)[4]>(rows.data() + 12 * i));
-        });
-        if (!copies_go) {
-          scene::Pose still{};
-          for (int x = 0; x < 3; ++x) still.turn[5 * x] = 1;
-          const Space rest(still);
-          carry(rest, origin_of(s), rest, origin_of(theirs), reinterpret_cast<float (*)[4]>(rows.data() + 12 * s.draw_count));
-        }
-        std::memcpy(m + 3 * (s.draw_count + 1) * k, rows.data(), rows.size() * 4);
-      }
-      std::memcpy(out, of.get(), sizeof *of);
-    };
+    i.exec.sizes = keep_sizes;
+    i.exec.cpu = keep_cpu;
     i.exec.record = [](RecordContext& c) {
       const auto& n = *c.nodes[0];
       const U levels = n.params[2].u;
@@ -396,6 +412,235 @@ void register_trial(Registry& r, std::shared_ptr<Trial> t) {
     };
     ASSERT_NO_FATAL_FAILURE(add(r, std::move(k), std::move(i)));
   }
+
+  // ---- The light alone.
+  ASSERT_TRUE(r.add_form({kLightKeyForm, {texture("plane", gpu::Format::RG32Uint), texture("shares", gpu::Format::RGBA32Uint), texture("round", gpu::Format::RGBA32Uint)}, ""}, &why)) << why;
+  Component rest;
+  rest.name = "rest", rest.kind = gpu::SlotKind::Bytes, rest.record_bytes = 32;
+  ASSERT_TRUE(r.add_form({kLightKeptForm, {texture("kept", gpu::Format::RGBA16Float), texture("shares", gpu::Format::RGBA32Uint), texture("round", gpu::Format::RGBA32Uint), rest}, ""}, &why)) << why;
+  words.record_bytes = 48;
+  ASSERT_TRUE(r.add_form({kLightTakeForm, {words}, ""}, &why)) << why;
+  const auto light_module = check::study_light_keep();
+  const auto light_pipeline = [&](const char* entry) { return gpu::ComputePipelineDesc{light_module, entry, std::string("study.light.") + entry}; };
+  constexpr auto kRestRoom = [](U width, U height) { return A(width) * height / 2; };
+  {  // A key, from the frame that made it.
+    NodeKind k;
+    k.id = kLightKey, k.stage = Stage::Data, k.params = {word("frame"), word("width", true), word("height", true), word("nonce")}, k.reuse = Reuse::Shared;
+    k.output = [](const TypeArgs& a) {
+      ProductType p{Domain::Data, Structure::PerPixel, Coverage::None, {}};
+      p.raster.grid = Grid::extent(a.params[1].u, a.params[2].u);
+      return p;
+    };
+    Implementation i;
+    i.id = "store", i.forms = {kLightKeyForm, "", {}};
+    i.exec.modules = {light_module}, i.exec.pipelines = {light_pipeline("csStore")};
+    i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.cpu = true;
+      f.slots = {{"bytes", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
+      PassTemplate p;
+      p.name = "study.store", p.uses = {{SlotRef::own(0), Read, cs}};
+      for (U c = 0; c < 3; ++c) p.uses.push_back({SlotRef::output(Port::Main, c), Write, cs});
+      f.passes = {p};
+      return f;
+    };
+    i.exec.outputs = [](const SizeContext&) { return std::vector<std::vector<A>>{{0, 0, 0}}; };
+    i.exec.sizes = [](const SizeContext& c) { Sizes s; s.slots = {A(c.width) * c.height * 48}; return s; };
+    i.exec.cpu = [t](const CpuContext& c) {
+      const Key& key = t->keys.at(std::int64_t(c.nodes[0]->params[0].u));
+      std::memcpy(c.stream[0].data(), key.bytes.data(), key.bytes.size());
+    };
+    i.exec.record = [](RecordContext& c) {
+      auto* e = c.open();
+      if (!e) return;
+      LightCarryPush p{};
+      p.bytes = e->address(c.uses[0][0]), p.plane = e->handle(c.uses[1][0]), p.shares = e->handle(c.uses[2][0]), p.round = e->handle(c.uses[3][0]), p.width = c.width, p.height = c.height;
+      e->dispatch(c.pipelines[0], &p, sizeof p, groups(c.width), groups(c.height));
+      e->end();
+    };
+    ASSERT_NO_FATAL_FAILURE(add(r, std::move(k), std::move(i)));
+  }
+  {  // What the keys say of the view's surfaces.
+    NodeKind k;
+    k.id = kLightKept, k.stage = Stage::Data, k.inputs = {port("seen"), port("keys", true)};
+    k.params = {word("frame"), word("step"), word("levels", true), word("pairs", true), word("count", true), word("nonce")};
+    k.output = as_port(0);
+    Implementation i;
+    i.id = "keep", i.forms = {kLightKeptForm, "", {{view3d::kSurfacesForm, view3d::kDrawnForm}, {kLightKeyForm}}};
+    i.exec.modules = {light_module}, i.exec.pipelines = {light_pipeline("csKeep")};
+    i.exec.plan = [](std::span<const NodeShape> n, const PlanContext&) {
+      Fragment f;
+      f.cpu = true;
+      f.slots = {{"values", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"counts"}, {"taken", gpu::SlotKind::Bytes, gpu::Memory::Readback}};
+      const U levels = n[0].param("levels")->u, pairs = n[0].param("pairs")->u;
+      for (U l = 0; l < levels; ++l) {
+        PassTemplate p;
+        p.name = "study.keep " + std::to_string(l);
+        p.uses = {{SlotRef::own(0), Read, cs}};
+        for (U c = 0; c < 4; ++c) p.uses.push_back({SlotRef::input(0, 0, c), Read, cs});
+        for (U c = 0; c < 4; ++c) p.uses.push_back({SlotRef::output(Port::Main, c), l ? ReadWrite : Write, cs});
+        const std::int32_t a = pairs >> 8 * l & 15, b = pairs >> (8 * l + 4) & 15;
+        for (U c = 0; c < 3; ++c) p.uses.push_back({SlotRef::input(1, a, c), Read, cs});
+        if (a != b) for (U c = 0; c < 3; ++c) p.uses.push_back({SlotRef::input(1, b, c), Read, cs});
+        f.passes.push_back(std::move(p));
+      }
+      return f;
+    };
+    i.exec.outputs = [=](const SizeContext& c) { return std::vector<std::vector<A>>{{0, 0, 0, kRestRoom(c.width, c.height) * 32}}; };
+    i.exec.sizes = keep_sizes, i.exec.cpu = keep_cpu;
+    i.exec.record = [=](RecordContext& c) {
+      auto* e = c.open();
+      if (!e) return;
+      const auto h = [&](U u) { return e->handle(c.uses[u][0]); };
+      const U l = c.template_index, a = c.nodes[0]->params[3].u >> 8 * l & 15, b = c.nodes[0]->params[3].u >> (8 * l + 4) & 15, second = a == b ? 9 : 12;
+      LightKeepPush p{e->address(c.uses[0][0]), e->address(c.uses[4][0]), e->address(c.uses[8][0]), h(1), h(2), h(3), h(9), h(10), h(11), h(second), h(second + 1), h(second + 2), h(5), h(6), h(7),
+                      l | a << 8 | b << 16 | U(l == 0) << 24, U(kRestRoom(c.width, c.height))};
+      e->dispatch(c.pipelines[0], &p, sizeof p, groups(c.width), groups(c.height));
+      e->end();
+    };
+    ASSERT_NO_FATAL_FAILURE(add(r, std::move(k), std::move(i)));
+  }
+  {  // Whether it holds: the witnesses.
+    NodeKind k;
+    k.id = kDecide, k.stage = Stage::Data, k.inputs = {port("seen"), port("kept"), port("shares", true), port("around", true)}, k.output = as_port(0);
+    k.params = {word("turn"), word("count", true), word("nonce")};
+    Implementation i;
+    i.id = "decide", i.forms = {kKeptForm, "", {{view3d::kSurfacesForm, view3d::kDrawnForm}, {kLightKeptForm}, {view3d::kLampSharesForm}, {view3d::kAroundForm}}};
+    i.exec.modules = {light_module, module}, i.exec.pipelines = {light_pipeline("csDecide"), pipeline("csCount")};
+    i.exec.plan = [](std::span<const NodeShape> n, const PlanContext&) {
+      Fragment f;
+      f.slots = {{"counts"}, {"taken", gpu::SlotKind::Bytes, gpu::Memory::Readback}};
+      PassTemplate p, z, m, q;
+      p.name = "study.decide";
+      for (U c = 0; c < 3; ++c) p.uses.push_back({SlotRef::input(1, 0, c), Read, cs});
+      p.uses.push_back({SlotRef::output(), Write, cs});
+      for (U k = 0; k < n[0].inputs[2].size(); ++k) p.uses.push_back({SlotRef::input(2, std::int32_t(k), 0), Read, cs});
+      if (!n[0].inputs[3].empty()) p.uses.push_back({SlotRef::input(3, 0, 0), Read, cs});
+      f.passes = {p};
+      if (n[0].param("count")->u) {
+        z.name = "study.count", z.kind = gpu::PassKind::Fill, z.uses = {{SlotRef::own(0), Write, cp}};
+        m.name = "study.count", m.uses = {{SlotRef::own(0), ReadWrite, cs}, {SlotRef::input(0, 0, view3d::SurfacesK), Read, cs}, {SlotRef::output(), Read, cs}};
+        q.name = "study.count", q.kind = gpu::PassKind::Copy, q.uses = {{SlotRef::own(0), Read, cp}, {SlotRef::own(1), Write, cp}};
+        f.passes.insert(f.passes.end(), {z, m, q});
+      }
+      return f;
+    };
+    i.exec.outputs = [](const SizeContext&) { return std::vector<std::vector<A>>{{0}}; };
+    i.exec.sizes = [](const SizeContext&) { Sizes s; s.slots = {48, 48}; return s; };
+    i.exec.record = [t](RecordContext& c) {
+      if (c.template_index == 1) return void(c.list.fill(c.pass, 0, 48, 0));
+      if (c.template_index == 3) return void(c.list.copy(c.pass, 0, 0, 48));
+      auto* e = c.open();
+      if (!e) return;
+      const auto h = [&](U u) { return e->handle(c.uses[u][0]); };
+      if (c.template_index == 2) {
+        CountPush p{e->address(c.uses[0][0]), h(1), h(2), c.width, c.height};
+        e->dispatch(c.pipelines[1], &p, sizeof p, groups(c.width), groups(c.height));
+        return void(e->end());
+      }
+      const auto& n = *c.nodes[0];
+      const U nodes = U(n.inputs[2].size()), round = n.inputs[3].empty() ? 0 : 1;
+      DecidePush p{h(0), h(1), h(2), {h(1), h(1), h(1)}, h(0), h(3), c.width, c.height, nodes, round, t->witness, t->reach, n.params[0].u, 0};
+      for (U k = 0; k < nodes; ++k) p.own[k] = h(4 + k);
+      if (round) p.part = h(4 + nodes);
+      e->dispatch(c.pipelines[0], &p, sizeof p, groups(c.width), groups(c.height));
+      e->end();
+    };
+    ASSERT_NO_FATAL_FAILURE(add(r, std::move(k), std::move(i)));
+  }
+  {  // The lamps' shares of both.
+    NodeKind k;
+    k.id = kSharesOf, k.stage = Stage::Data, k.inputs = {port("seen"), port("kept"), port("light"), port("own")}, k.output = as_port(0), k.params = {word("which")};
+    Implementation i;
+    i.id = "shares", i.forms = {view3d::kLampSharesForm, "", {{view3d::kSurfacesForm, view3d::kDrawnForm}, {kKeptForm}, {kLightKeptForm}, {view3d::kLampSharesForm}}};
+    i.exec.modules = {light_module}, i.exec.pipelines = {light_pipeline("csShares")};
+    i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      PassTemplate p;
+      p.name = "study.shares";
+      p.uses = {{SlotRef::input(0, 0, view3d::SurfacesK), Read, cs}, {SlotRef::input(0, 0, view3d::SurfacesMore), Read, cs}, {SlotRef::input(1), Read, cs}, {SlotRef::input(2, 0, 1), Read, cs}, {SlotRef::input(2, 0, 3), Read, cs},
+                {SlotRef::input(3, 0, 0), Read, cs}, {SlotRef::input(3, 0, 1), Read, cs}, {SlotRef::output(Port::Main, 0), Write, cs}, {SlotRef::output(Port::Main, 1), Write, cs}};
+      f.passes = {p};
+      return f;
+    };
+    i.exec.outputs = [=](const SizeContext& c) { return std::vector<std::vector<A>>{{0, kRestRoom(c.width, c.height) * 4}}; };
+    i.exec.sizes = [](const SizeContext&) { return Sizes{}; };
+    i.exec.record = [=](RecordContext& c) {
+      auto* e = c.open();
+      if (!e) return;
+      const auto h = [&](U u) { return e->handle(c.uses[u][0]); };
+      SharesPush p{e->address(c.uses[6][0]), e->address(c.uses[4][0]), e->address(c.uses[8][0]), h(0), h(1), h(2), h(3), h(5), h(7), c.width, c.height, U(kRestRoom(c.width, c.height)), c.nodes[0]->params[0].u};
+      e->dispatch(c.pipelines[0], &p, sizeof p, groups(c.width), groups(c.height));
+      e->end();
+    };
+    ASSERT_NO_FATAL_FAILURE(add(r, std::move(k), std::move(i)));
+  }
+  {  // The light from all round of both.
+    NodeKind k;
+    k.id = kRoundOf, k.stage = Stage::Data, k.inputs = {port("seen"), port("kept"), port("light"), port("own")}, k.output = as_port(0);
+    Implementation i;
+    i.id = "round", i.forms = {view3d::kAroundForm, "", {{view3d::kSurfacesForm, view3d::kDrawnForm}, {kKeptForm}, {kLightKeptForm}, {view3d::kAroundForm}}};
+    i.exec.modules = {light_module}, i.exec.pipelines = {light_pipeline("csRound")};
+    i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      PassTemplate p;
+      p.name = "study.round";
+      p.uses = {{SlotRef::input(0, 0, view3d::SurfacesK), Read, cs}, {SlotRef::input(0, 0, view3d::SurfacesMore), Read, cs}, {SlotRef::input(1), Read, cs}, {SlotRef::input(2, 0, 2), Read, cs}, {SlotRef::input(2, 0, 3), Read, cs}};
+      for (U k = 0; k < 4; ++k) p.uses.push_back({SlotRef::input(3, 0, k), Read, cs});
+      for (U k = 0; k < 4; ++k) p.uses.push_back({SlotRef::output(Port::Main, k), Write, cs});
+      f.passes = {p};
+      return f;
+    };
+    i.exec.outputs = [=](const SizeContext& c) { return std::vector<std::vector<A>>{{0, 0, 0, kRestRoom(c.width, c.height) * view3d::kAroundBytes}}; };
+    i.exec.sizes = [](const SizeContext&) { return Sizes{}; };
+    i.exec.record = [=](RecordContext& c) {
+      auto* e = c.open();
+      if (!e) return;
+      const auto h = [&](U u) { return e->handle(c.uses[u][0]); };
+      RoundPush p{e->address(c.uses[8][0]), e->address(c.uses[4][0]), e->address(c.uses[12][0]), h(0), h(1), h(2), h(3), h(5), h(6), h(7), h(9), h(10), h(11), c.width, c.height, U(kRestRoom(c.width, c.height)), 0};
+      e->dispatch(c.pipelines[0], &p, sizeof p, groups(c.width), groups(c.height));
+      e->end();
+    };
+    ASSERT_NO_FATAL_FAILURE(add(r, std::move(k), std::move(i)));
+  }
+  {  // A key's light taken from the frame that makes it.
+    NodeKind k;
+    k.id = kLightTake, k.stage = Stage::Frame, k.conversion = Conversion::Ingest, k.inputs = {port("surfaces"), port("shares", true), port("around", true)}, k.params = {word("nonce")};
+    Raster raster;
+    raster.grid = Grid::frame();
+    k.output = fixed({Domain::DisplayLinear, Structure::PerPixel, Coverage::None, raster});
+    Implementation i;
+    i.id = "take", i.forms = {kLightTakeForm, "", {{view3d::kSurfacesForm, view3d::kDrawnForm}, {view3d::kLampSharesForm}, {view3d::kAroundForm}}};
+    i.exec.modules = {light_module}, i.exec.pipelines = {light_pipeline("csTake")};
+    i.exec.plan = [](std::span<const NodeShape> n, const PlanContext&) {
+      Fragment f;
+      f.slots = {{"found"}};
+      PassTemplate p, q;
+      p.name = "study.take";
+      p.uses = {{SlotRef::own(0), Write, cs}, {SlotRef::input(0, 0, view3d::SurfacesK), Read, cs}};
+      for (U k = 0; k < n[0].inputs[1].size(); ++k) p.uses.push_back({SlotRef::input(1, std::int32_t(k), 0), Read, cs});
+      if (!n[0].inputs[2].empty()) for (U k = 0; k < 3; ++k) p.uses.push_back({SlotRef::input(2, 0, k), Read, cs});
+      q.name = "study.take", q.kind = gpu::PassKind::Copy, q.uses = {{SlotRef::own(0), Read, cp}, {SlotRef::output(), Write, cp}};
+      f.passes = {p, q};
+      return f;
+    };
+    i.exec.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{A(c.width) * c.height * 48}}; };
+    i.exec.sizes = [](const SizeContext& c) { Sizes s; s.slots = {A(c.width) * c.height * 48}; return s; };
+    i.exec.record = [](RecordContext& c) {
+      if (c.template_index) return void(c.list.copy(c.pass, 0, 0, c.sizes.slots[0]));
+      auto* e = c.open();
+      if (!e) return;
+      const auto h = [&](U u) { return e->handle(c.uses[u][0]); };
+      const U nodes = U(c.nodes[0]->inputs[1].size()), round = c.nodes[0]->inputs[2].empty() ? 0 : 1;
+      LightCarryPush p{};
+      p.bytes = e->address(c.uses[0][0]), p.k = h(1), p.width = c.width, p.height = c.height, p.nodes = nodes, p.has_round = round;
+      for (U k = 0; k < nodes; ++k) p.own[k] = h(2 + k);
+      if (round) p.part = h(2 + nodes), p.a = h(3 + nodes), p.b = h(4 + nodes);
+      e->dispatch(c.pipelines[0], &p, sizeof p, groups(c.width), groups(c.height));
+      e->end();
+    };
+    ASSERT_NO_FATAL_FAILURE(add(r, std::move(k), std::move(i)));
+  }
 }
 
 TEST(Package, Kept) {
@@ -414,7 +659,9 @@ TEST(Package, Kept) {
   t->width = U(std::stoul(size)), t->height = U(std::stoul(size.substr(size.find('x') + 1)));
   t->last = scene->duration() - 1, t->key_size = U(std::stoul(text("PLD_KEY_SIZE", "1")));
   t->sharp = text("PLD_SHARP", "0") == "1", t->show = text("PLD_SHOW", "0") == "1", t->mask = text("PLD_MASK", "1") == "1", t->count = text("PLD_COUNT", "1") == "1";
-  t->threshold = std::stof(text("PLD_THRESHOLD", "2"));
+  t->light = text("PLD_FORM", "light") == "light";
+  t->threshold = std::stof(text("PLD_THRESHOLD", t->light ? ".03" : "2"));
+  t->witness = std::stof(text("PLD_WITNESS", "0")), t->reach = U(std::stoul(text("PLD_REACH", "1")));
   if (levels != "none") {
     std::stringstream list(levels);
     for (std::string p; std::getline(list, p, ',');) t->levels.push_back(std::stoll(p));
@@ -454,7 +701,9 @@ TEST(Package, Kept) {
 
   source::Study study;
   study.casters = [](const auto&, const auto&) { return std::vector<std::shared_ptr<const rays::Casters>>{}; };
+  std::vector<Input> saw_surfaces, saw_shares, saw_around;
   study.add = [&](GraphBuilder& b, const graph::Seen& seen, const std::shared_ptr<const scene::FrameDescription>&) {
+    if (t->light) return b.add(kLightTake, {Value::u32(++t->nonce)}, {saw_surfaces, saw_shares, saw_around});
     return b.add(kTake, {Value::u32(++t->nonce)}, {{Input::of(b.add(view3d::kSurfaces, seen.what, {seen.surfaces}))}, {seen.view}});
   };
   const auto store = std::make_shared<view3d::TestStore>(*dev);
@@ -520,19 +769,35 @@ TEST(Package, Kept) {
   }
   graph::TodayRoots roots{{pictures.empty() ? graph::OutputKind::Nv12 : graph::OutputKind::Rgba8}, false, false, steps > 1 && !each};
   std::int64_t at = 0;
-  const auto keep = [&](const std::shared_ptr<Trial>& t) {
+  if (!t->levels.empty()) {
     roots.trial.kept = [&, t](GraphBuilder& b, NodeRef seen, U step) {
       std::vector<std::array<U, 2>> pairs;
       std::vector<Input> keys;
-      for (const std::int64_t k : t->keys_of(at, &pairs)) keys.push_back(Input::of(b.add(kKey, {Value::u32(U(k)), Value::u32(t->width * t->key_size), Value::u32(t->height * t->key_size), Value::u32(0)}, {})));
+      for (const std::int64_t k : t->keys_of(at, &pairs)) keys.push_back(Input::of(b.add(t->light ? kLightKey : kKey, {Value::u32(U(k)), Value::u32(t->width * t->key_size), Value::u32(t->height * t->key_size), Value::u32(0)}, {})));
       U word = 0;
       for (std::size_t l = 0; l < pairs.size(); ++l) word |= (pairs[l][0] | pairs[l][1] << 4) << 8 * l;
-      return b.add(kKept, {Value::u32(U(at)), Value::u32(step), Value::u32(U(pairs.size())), Value::u32(word), Value::u32(t->count), Value::u32(++t->nonce)}, {{Input::of(seen)}, std::move(keys)});
+      return b.add(t->light ? kLightKept : kKept, {Value::u32(U(at)), Value::u32(step), Value::u32(U(pairs.size())), Value::u32(word), Value::u32(t->count), Value::u32(++t->nonce)}, {{Input::of(seen)}, std::move(keys)});
     };
-    if (t->mask) roots.trial.mask = [](GraphBuilder& b, NodeRef seen, NodeRef kept) { return b.add(kMask, {}, {{Input::of(seen)}, {Input::of(kept)}}); };
-    roots.trial.merge = [t](GraphBuilder& b, NodeRef kept, NodeRef lit) { return b.add(kMerge, {Value::u32(t->show)}, {{Input::of(kept)}, {Input::of(lit)}}); };
-  };
-  if (!t->levels.empty()) keep(t);
+    if (t->light) {
+      const auto decide = [&, t](GraphBuilder& b, NodeRef seen, NodeRef kept, std::vector<Input> shares, std::vector<Input> around) {
+        return b.add(kDecide, {Value::u32(U(at)), Value::u32(t->count), Value::u32(++t->nonce)}, {{Input::of(seen)}, {Input::of(kept)}, std::move(shares), std::move(around)});
+      };
+      // With PLD_MASK=1 what is read is not asked again. With witnesses all of it is, so that the picture is the form's and the time is not.
+      auto known = std::make_shared<std::optional<NodeRef>>();
+      if (t->mask) roots.trial.mask = [=](GraphBuilder& b, NodeRef seen, NodeRef kept) {
+        *known = decide(b, seen, kept, {}, {});
+        return b.add(kMask, {}, {{Input::of(seen)}, {Input::of(**known)}});
+      };
+      roots.trial.light = [=](GraphBuilder& b, NodeRef seen, NodeRef kept, std::vector<Input>& shares, std::vector<Input>& around) {
+        const NodeRef taken = t->mask ? **known : decide(b, seen, kept, shares, around);
+        for (std::size_t k = 0; k < shares.size(); ++k) shares[k] = Input::of(b.add(kSharesOf, {Value::u32(U(k))}, {{Input::of(seen)}, {Input::of(taken)}, {Input::of(kept)}, {shares[k]}}));
+        for (Input& a : around) a = Input::of(b.add(kRoundOf, {}, {{Input::of(seen)}, {Input::of(taken)}, {Input::of(kept)}, {a}}));
+      };
+    } else {
+      if (t->mask) roots.trial.mask = [](GraphBuilder& b, NodeRef seen, NodeRef kept) { return b.add(kMask, {}, {{Input::of(seen)}, {Input::of(kept)}}); };
+      roots.trial.merge = [t](GraphBuilder& b, NodeRef kept, NodeRef lit) { return b.add(kMerge, {Value::u32(t->show)}, {{Input::of(kept)}, {Input::of(lit)}}); };
+    }
+  }
   const double warm = std::stod(text("PLD_WARM", "0"));
   const auto all = [&](std::int64_t f, bool says) {
     at = f;
@@ -540,14 +805,15 @@ TEST(Package, Kept) {
       if (t->keys.contains(k)) continue;
       std::ostringstream line;
       source::study() = &study;
-      const graph::TodayRoots of{{}, false, false, false};
+      graph::TodayRoots of{{}, false, false, false};
+      of.trial.saw = [&](NodeRef seen, const std::vector<Input>& shares, const std::vector<Input>& around) { saw_surfaces = {Input::of(seen)}, saw_shares = shares, saw_around = around; };
       draw(k, key_preset, key_pipelines, of, &line);
       source::study() = nullptr;
       ASSERT_FALSE(testing::Test::HasFatalFailure());
       ASSERT_TRUE(shown->scene3);
       Key& key = t->keys[k];
       key.width = t->width * t->key_size, key.height = t->height * t->key_size, key.of = shown;
-      ASSERT_EQ(bytes.size(), std::size_t(key.width) * key.height * 16);
+      ASSERT_EQ(bytes.size(), std::size_t(key.width) * key.height * (t->light ? 48 : 16));
       key.bytes = bytes;
       if (says) out << "{\"key\":" << k << "," << line.str() << "}\n";
     }

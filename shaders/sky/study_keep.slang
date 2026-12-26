@@ -4,18 +4,7 @@
 // skips them; and the picture put together (csMerge). csTake and csStore carry a key from the frame that drew it to those that read it.
 #include "../view3d/surfaces.slang"
 
-struct KeyPlace {
-    SurfaceCamera camera;
-    float4 from, ahead, x, y;
-};
-struct Keep {
-    SurfaceCamera camera;     // of the view, its margin in it
-    uint width, height, draws, chunksAt;   // in words from here
-    uint matricesAt, sharp;                // three rows of four for each draw and then one for the copies, a key after the other
-    float threshold, least;
-    float4 level[8];          // x: how far between the two it lies
-    KeyPlace key[16];
-};
+#include "study_keys.slang"
 struct Push {
     Keep* f;
     DescriptorHandle<Texture2D<uint2>> k;
@@ -33,30 +22,13 @@ float3 code(float3 v) {
     v = saturate(v);
     return 255.0 * select(v <= .0031308, 12.92 * v, 1.055 * pow(max(v, 1e-9), 1.0 / 2.4) - .055);
 }
-// Whether texel `q` of a key shows the surface: at the point `at` with the normal `flat`.
-bool same(Keep* f, uint key, uint2 kk, int2 q, float3 at, float3 flat, float side) {
-    const float depth = asfloat(kk.x);
-    if (dot(fromOctahedral(kk.y & 0xfffffffu, 14), flat) < .9) return false;
-    const float2 px = float2(q) + .5;
-    const SurfaceCamera c = f->key[key].camera;
-    const float3 aside = c.across * px.x + c.down * px.y;
-    return abs(dot(c.origin + c.ahead * depth + aside * (c.perspective != 0.0 ? depth : 1.0) - at, flat)) < 1.5 * side;
-}
 // What key `key` shows at the surface: its colour, and how much of the four texels about it is that surface.
 float4 readKey(Keep* f, uint key, DescriptorHandle<Texture2D<float4>> colour, DescriptorHandle<Texture2D<uint2>> plane, uint draw, float3 point, float3 normal) {
-    float4* m = (float4*)((uint*)f + f->matricesAt) + 3u * (key * (f->draws + 1u) + draw);
-    if (all(m[0] == 0.0)) return 0.0;
-    const float4 one = float4(point, 1.0);
-    const float3 at = float3(dot(m[0], one), dot(m[1], one), dot(m[2], one));
-    const float3 flat = normalize(float3(dot(m[0].xyz, normal), dot(m[1].xyz, normal), dot(m[2].xyz, normal)));
-    const KeyPlace p = f->key[key];
-    const float3 way = at - p.from.xyz;
-    const float deep = p.camera.perspective != 0.0 ? dot(way, p.ahead.xyz) : 1.0;
-    if (!(deep > 0.0)) return 0.0;
-    const float2 px = float2(dot(way, p.x.xyz), dot(way, p.y.xyz)) / deep;
-    const int2 size = int2(p.camera.width, p.camera.height);
-    if (any(px < 0.0) || any(px >= float2(size))) return 0.0;
-    const float side = p.camera.perspective != 0.0 ? p.camera.pixel * deep : p.camera.pixel;
+    float3 at, flat;
+    float2 px;
+    float side;
+    if (!placed(f, key, draw, point, normal, at, flat, px, side)) return 0.0;
+    const int2 size = int2(f->key[key].camera.width, f->key[key].camera.height);
     const float2 t = px - .5, base = floor(t), w = t - base;
     float4 sum = 0.0;
     for (uint i = 0; i < 4; ++i) {

@@ -112,6 +112,10 @@ struct TodayRoots {
     std::function<NodeRef(GraphBuilder&, NodeRef seen, std::uint32_t step)> kept;
     std::function<NodeRef(GraphBuilder&, NodeRef seen, NodeRef kept)> mask;
     std::function<NodeRef(GraphBuilder&, NodeRef kept, NodeRef lit)> merge;
+    // Or the light alone comes from elsewhere: `light` puts into the lists what arrives, of the pixels kept and of the others. And
+    // `saw` is told what arrives in a view of a frame without two.
+    std::function<void(GraphBuilder&, NodeRef seen, NodeRef kept, std::vector<Input>& shares, std::vector<Input>& around)> light;
+    std::function<void(NodeRef seen, const std::vector<Input>& shares, const std::vector<Input>& around)> saw;
   } trial{};
 };
 
