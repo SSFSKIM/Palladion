@@ -10,6 +10,7 @@ from palladion.theme.colors import BLUE, WHITE
 from palladion.theme.colors import color as _color
 
 from .coloring import SurfaceHandle, _refuse, say_closed, surface_look
+from .materials import refuse_beside
 
 
 def _linear(colors) -> np.ndarray:

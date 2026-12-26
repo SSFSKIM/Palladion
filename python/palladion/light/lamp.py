@@ -104,8 +104,9 @@ class Lamp(Dot):
     itself, and is a power from then on: a lamp that moves away lights less, and a panel that grows lights about the same, more
     softly. `power=` in lumens (a panel) or `illuminance=` in lux says in units how it is made, and `strength` goes on top.
 
-    What it lights casts shadows, the softer the larger the lamp is; `casts_shadows=False` leaves them out, for the whole film. A
-    little light from all round, which `P.Scene(fill_light=0)` takes away, keeps them from being black.
+    What it lights casts shadows, the softer the larger the lamp is; `casts_shadows=False` leaves them out, for the whole film. In
+    them is what the lit things throw back, and under lamps far away alone a little daylight too: under a panel alone they are deep, and
+    want a second lamp or a sky. `P.Scene(fill_light=2)` is twice as much of both, 0 none.
 
     `specular=` and `diffuse=` multiply, each by itself, what glints of its light and what of it lights matte things: with
     `diffuse=0` it only sets glints, as an eye light does, and with `specular=0` it fills without a spot on what is polished.

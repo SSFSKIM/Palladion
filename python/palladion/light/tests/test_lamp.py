@@ -115,7 +115,7 @@ def test_what_a_lamp_is_follows_from_its_words(film) -> None:
     close(panel.at, (-3, -4, 5)), close(panel.size, (2, 1))
     close(panel.way, np.array((3, 4, -5)) / math.sqrt(50)), close(panel.across[2], 0)
     close(sun.way, np.array((.8, .5, -.6)) / math.sqrt(1.25)), close(sun.angular_size, N.SUN_SIZE)
-    close(sun.illuminance, 4), close(panel.color, WHITE), close(sun.color, WHITE)
+    close(sun.illuminance, ONE), close(panel.color, WHITE), close(sun.color, WHITE)
 
 
 @pytest.mark.parametrize("words, match", [
@@ -170,7 +170,7 @@ def test_a_word_of_another_lamp_is_refused_where_it_is_set() -> None:
 @pytest.mark.parametrize("size, at", [((2, 1), (-3, -4, 5)), ((8, 6), (0, -1, 2)), (.3, (0, 0, 9))])
 def test_one_is_four_lux_on_what_it_is_aimed_at(film, size, at) -> None:
     f = film(scene_of(P.Box(.01, .01, .01), P.Lamp(at, size=size, aim=(1, 0, 0))))
-    close(f.light().lux((1, 0, 0)), 4, 2e-2)
+    close(f.light().lux((1, 0, 0)), ONE, 2e-2)
 
 
 def test_unaimed_it_shines_at_the_middle_of_what_the_camera_first_sees(film) -> None:
@@ -181,7 +181,7 @@ def test_unaimed_it_shines_at_the_middle_of_what_the_camera_first_sees(film) -> 
     middle = np.array((0, 0, 1))
     for frame in (0, 3):
         light = f.light(frame)
-        close(light.way, (middle - light.at) / np.linalg.norm(middle - light.at)), close(light.lux(middle), 4, 2e-2)
+        close(light.way, (middle - light.at) / np.linalg.norm(middle - light.at)), close(light.lux(middle), ONE, 2e-2)
 
 
 def test_said_in_units(film) -> None:
@@ -211,7 +211,7 @@ def test_its_strength_is_a_share_of_what_it_is_made_in(film) -> None:
                 told.set(**{unit: 5})
     f = film(s)
     shines = lambda frame: [x.illuminance if x.kind == SUN else x.power if k == 0 else x.lux((0, 0, 0)) for k, x in enumerate(f.lights(frame))]  # noqa: E731
-    close(shines(0), (150, 5, 2, 30, 10, 0), 2e-2), close(shines(2), (75, 2.5, 1, 15, 10, 5), 2e-2)
+    close(shines(0), (150, 5, ONE / 2, 30, 10, 0), 2e-2), close(shines(2), (75, 2.5, ONE / 4, 15, 10, 5), 2e-2)
     close(shines(4), (0, 0, 0, 60, 10, 10), 5e-2), close(shines(8), (1200, 0, 0, 60, 10, 10), 5e-2)
 
 
@@ -220,7 +220,7 @@ def test_drawings_alone_know_the_units_too(film) -> None:
     lamps = P.Lamp(direction=(1, 0, 1), illuminance=8, strength=.5), P.Lamp((0, 0, 4), size=(1, 1), aim=(0, 0, 0), illuminance=8)
     f = film(scene_of(*(P.Circle(1, color=P.RED, fill_opacity=1).set_light(x) for x in lamps)))
     forms = [str(n["id"]) for n in f.ev.nodes if n["kind"]["type"] == "FormLamp"]
-    close(sorted(float.fromhex(f.ev.frames[0][k]["properties"]["light_gain"][0]) for k in forms), (1, 2))
+    close(sorted(float.fromhex(f.ev.frames[0][k]["properties"]["light_gain"][0]) for k in forms), (4 / ONE, 8 / ONE))
 
 
 def test_it_is_a_power_from_then_on(film) -> None:
@@ -230,9 +230,9 @@ def test_it_is_a_power_from_then_on(film) -> None:
     s.play(lamp.animate(rate_func=linear).set(strength=.5))
     f = film(s)
     first = f.light(0)
-    close(first.lux((0, 0, 0)), 4, 2e-2)
+    close(first.lux((0, 0, 0)), ONE, 2e-2)
     close(f.light(3).power, first.power), close(f.light(3).at, (0, 0, 7))
-    assert f.light(3).lux((0, 0, 0)) < 4 * .4
+    assert f.light(3).lux((0, 0, 0)) < ONE * .4
     close(f.light(6).power, first.power * .75), close(f.light(7).power, first.power * .625)
 
 
@@ -241,7 +241,7 @@ def test_one_lamp_says_nothing_of_another(film) -> None:
     key = lambda: P.Lamp((-3, -4, 5), size=(2, 1), aim=(0, 0, 0))  # noqa: E731
     alone = film(scene_of(P.Box(), key())).light()
     both = film(scene_of(P.Box(), key(), P.Lamp((3, -4, 5), size=(2, 1), aim=(0, 0, 0), strength=3))).lights()
-    close(both[0].power, alone.power), close(both[1].lux((0, 0, 0)), 12, 6e-2)
+    close(both[0].power, alone.power), close(both[1].lux((0, 0, 0)), 3 * ONE, 6e-2)
 
 
 # -- its numbers are its own -----------------------------------------------------------------------------------------------
@@ -261,11 +261,11 @@ def test_every_number_is_said_in_each_way(film) -> None:
     s.wait(.5)
     f = film(s)
     panel, far = f.lights(0)
-    close(panel.lux((1, 0, 0)), 12, 6e-2), close(panel.size, (2, 1)), close(far.angular_size, .05)
-    close(far.way, np.array((0, -1, -1)) / math.sqrt(2)), close(far.illuminance, 2)
+    close(panel.lux((1, 0, 0)), 3 * ONE, 6e-2), close(panel.size, (2, 1)), close(far.angular_size, .05)
+    close(far.way, np.array((0, -1, -1)) / math.sqrt(2)), close(far.illuminance, ONE / 2)
     mid, far = f.lights(2)
     close(mid.size, (3, 2)), close(mid.power, panel.power * 2 / 3), close(mid.way, np.array((.5, 0, .5 - 4)) / math.hypot(.5, 3.5))
-    close(far.illuminance, 4 * (.5 + .25 * math.sin(np.pi / 4))), close(far.way, -np.array((.5, .5, .5)) / math.sqrt(.75))
+    close(far.illuminance, ONE * (.5 + .25 * math.sin(np.pi / 4))), close(far.way, -np.array((.5, .5, .5)) / math.sqrt(.75))
     last = f.lights(5)[0]
     close(last.size, (2, 2)), close(last.way, (0, 0, -1)), close(last.power, panel.power / 3)
 
@@ -279,7 +279,7 @@ def test_its_strength_is_a_tracker_as_well(film) -> None:
     lamp.strength *= 2
     s.wait(.5)
     f = film(s)
-    close([f.light(k).lux((0, 0, 0)) for k in (0, 2, 5)], (8, 12, 48), .3)
+    close([f.light(k).lux((0, 0, 0)) for k in (0, 2, 5)], (2 * ONE, 3 * ONE, 12 * ONE), .3)
 
 
 def test_what_a_lamp_says_is_read_back() -> None:
@@ -410,7 +410,7 @@ def test_it_follows_the_object_it_is_aimed_at(film) -> None:
     s = scene_of(ball, lamp)
     s.play(ball.animate(rate_func=linear).move_to((-3, 2, 1)))
     f = film(s)
-    close(f.light(0).lux((1, 0, 0)), 4, 2e-2)
+    close(f.light(0).lux((1, 0, 0)), ONE, 2e-2)
     for frame, at in ((0, (1, 0, 0)), (2, (-1, 1, .5))):
         light = f.light(frame)
         close(light.way, (np.array(at) - light.at) / np.linalg.norm(np.array(at) - light.at)), close(light.across[2], 0)
@@ -489,7 +489,7 @@ def test_its_light_goes_up_and_down_with_it(film) -> None:
     s.wait(.5)
     f = film(s)
     got = [f.light(k).lux((0, 0, 0)) for k in range(len(f.ev.frames))]
-    close(got, [0, 0, 0, 1, 2, 3, 4, 3.5, 3, 2.5, 2, 1.5, 1, .5, 0, 0, 0], 2e-2)
+    close(np.array(got) / ONE, [0, 0, 0, .25, .5, .75, 1, .875, .75, .625, .5, .375, .25, .125, 0, 0, 0], 5e-3)
 
 
 def test_it_comes_on_after_a_play_and_goes(film) -> None:
@@ -504,7 +504,7 @@ def test_it_comes_on_after_a_play_and_goes(film) -> None:
     s.wait(.5)
     f = film(s)
     assert [f.light(k).on for k in range(10)] == [False] * 4 + [True] * 4 + [False] * 2
-    close(f.light(4).lux((4, 0, 0)), 4, 2e-2), close(f.light(6).power, f.light(4).power)
+    close(f.light(4).lux((4, 0, 0)), ONE, 2e-2), close(f.light(6).power, f.light(4).power)
 
 
 def test_one_carried_about_before_it_comes_on_is_measured_where_it_does(film) -> None:
@@ -515,7 +515,7 @@ def test_one_carried_about_before_it_comes_on_is_measured_where_it_does(film) ->
     s.play(P.FadeIn(lamp))
     s.play(ball.animate.shift((0, 0, 3)))
     f = film(s)
-    close(f.light(8).lux((0, 0, 0)), 4, 2e-2), close(f.light(11).power, f.light(8).power)
+    close(f.light(8).lux((0, 0, 0)), ONE, 2e-2), close(f.light(11).power, f.light(8).power)
 
 
 def test_one_that_comes_from_elsewhere_is_measured_where_it_was_put(film) -> None:
@@ -523,7 +523,7 @@ def test_one_that_comes_from_elsewhere_is_measured_where_it_was_put(film) -> Non
     s = scene_of(P.Box(.01, .01, .01))
     s.play(P.FadeIn(lamp, shift=(0, 0, -3), scale=.5))
     s.play(lamp.animate.shift((0, 0, 3)))
-    close(film(s).light(4).lux((0, 0, 0)), 4, 2e-2)
+    close(film(s).light(4).lux((0, 0, 0)), ONE, 2e-2)
 
 
 def test_a_copy_is_a_lamp_of_its_own(film) -> None:
@@ -533,7 +533,7 @@ def test_a_copy_is_a_lamp_of_its_own(film) -> None:
     s.play(b.animate(rate_func=linear).set(strength=0, aim=(1, 0, 0)))
     f = film(s)
     one, two = f.lights(0)
-    close((one.lux((0, 0, 0)), two.lux((0, 0, 0))), (4, 8), 5e-2), close(two.at, (0, 3, 4))
+    close((one.lux((0, 0, 0)), two.lux((0, 0, 0))), (ONE, 2 * ONE), 5e-2), close(two.at, (0, 3, 4))
     one, two = f.lights(2)
     close((one.power, two.power), (f.lights(0)[0].power, f.lights(0)[1].power / 2)), close(one.way, (0, 0, -1))
 
@@ -615,7 +615,7 @@ def test_a_lamp_in_a_layer_goes_as_it_does(film) -> None:
     s.play(P.FadeOut(room, rate_func=linear))
     f = film(s)
     close(f.light(2).at, (0, -4 / math.sqrt(2), 4 / math.sqrt(2))), close(f.light(4).at, (0, -4, 0)), close(f.light(4).way, (0, 1, 0))
-    close([f.light(k).lux((0, 0, 0)) for k in (0, 4, 6)], (4, 4, 2), 2e-2)
+    close([f.light(k).lux((0, 0, 0)) for k in (0, 4, 6)], (ONE, ONE, ONE / 2), 2e-2)
 
 
 def test_a_lamp_does_not_turn_into_another() -> None:
@@ -637,9 +637,8 @@ def test_a_lamp_fades_into_another(film) -> None:
     s.wait(.5)
     f = film(s)
     lux = [sum(lamp.lux((0, 0, 0)) for lamp in f.lights(k)) for k in range(10)]
-    one = ONE
-    close((lux[0], lux[4], lux[8]), (one, 2 * one, one), 2e-2)
-    assert min(lux) > .9 * one, lux
+    close((lux[0], lux[4], lux[8]), (ONE, 2 * ONE, ONE), 2e-2)
+    assert min(lux) > .9 * ONE, lux
 
 
 def test_a_panel_has_a_place_in_the_world_and_no_distance() -> None:
