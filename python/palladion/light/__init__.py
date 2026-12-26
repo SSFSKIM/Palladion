@@ -98,7 +98,7 @@ class Lamp(Dot):
                          stroke_opacity=1, stroke_width=0, color=color, key=key)
         if follows:
             self.always.move_to(at)
-        self.far = at is None
+        self.far, self._from = at is None, None
         self.strength = ValueTracker(_number("a lamp's strength", strength))
         lamp = self._lamp = FormLamp(far=self.far)
         if self.far:
@@ -121,6 +121,21 @@ class Lamp(Dot):
             self.node.add(self.soft.node)
 
     @property
+    def direction(self) -> _Direction:
+        """Where the light of one far away comes from, a tracker: `sun.direction.animate.set_value((.3, .5, .7))` has it go there on the
+        shortest way round."""
+        if not self.far:
+            raise AttributeError("a lamp that is at a place has no direction: it shines to all sides, `lamp.animate.shift(...)` moves it")
+        if self._from is None:
+            v = self._lamp.base("translation")
+            if any(map(is_expr, v)):
+                raise AttributeError("this lamp's direction follows values already: animate those")
+            self._from = _Direction(v)
+            self._lamp.translation = self._from.value
+            self.node.add(self._from.node)
+        return self._from
+
+    @property
     def through(self):
         """What it shines through, or None."""
         return next((s._submobjects[0] for s in self._screens if s.word == "through"), None)
@@ -129,6 +144,24 @@ class Lamp(Dot):
     def behind(self):
         """What it shines past, or None."""
         return next((s._submobjects[0] for s in self._screens if s.word == "behind"), None)
+
+
+class _Direction(ValueTracker):
+    """A direction (x, y, z), kept as how far round the upright it is turned from us and how high it comes from: between two of them light
+    goes round, and never through the middle."""
+
+    def _components(self, value) -> tuple:
+        x, y, z = (float(v) for v in value)
+        if not (long := math.hypot(x, y, z)):
+            raise ValueError("a direction is where light comes from, not (0, 0, 0)")
+        was = self.node.__dict__.get("_round", 0.0)
+        turn = math.atan2(x, z) if math.hypot(x, z) > 1e-9 * long else was  # straight above it is turned as it was
+        self.node._round = turn = turn + math.tau * round((was - turn) / math.tau)
+        return turn, math.asin(max(min(y / long, 1), -1))
+
+    def _of(self, components: tuple) -> tuple:
+        turn, high = components
+        return X.cos(high) * X.sin(turn), X.sin(high), X.cos(high) * X.cos(turn)
 
 
 @dataclass(frozen=True)

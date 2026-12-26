@@ -171,3 +171,15 @@ def test_what_cannot_be_is_said() -> None:
     with pytest.raises(NotImplementedError, match="on a ground alone"):
         pane().set_light(P.Lamp((0, 0)), casts=P.Glass(pane()))
     assert space.Thing(None, np.array([(0, 0), (1, .2), (.5, 3)])).rests().tolist() == [[0, 0], [1, .2]]
+
+
+def test_the_sun_goes_round_and_not_through_the_middle() -> None:
+    sun = P.Lamp(direction=(.5, .5, -1))
+    sun.direction.set_value((-.5, .5, -1))  # past behind us, the short way
+    turn, high = (float(v) for v in sun.direction.node.base("value"))
+    assert abs(turn) > math.pi and high == pytest.approx(math.asin(.5 / math.sqrt(1.5)))
+    assert [as_it_begins(v) for v in sun._lamp.base("translation")] == pytest.approx(np.array((-.5, .5, -1)) / math.sqrt(1.5))
+    with pytest.raises(AttributeError, match="has no direction"):
+        P.Lamp((0, 0)).direction
+    with pytest.raises(AttributeError, match="follows values already"):
+        P.Lamp(direction=(P.ValueTracker(1).value, 0, 1)).direction

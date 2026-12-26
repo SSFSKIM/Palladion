@@ -779,7 +779,7 @@ P.run(scene)
 
 - **`P.Lamp(candle, front=1.4)`** is where the candle is, that far in front of the picture: near it, and it lights an edge; further, and it lights the front. **`P.Lamp(direction=(-.8, .5, .3))`** is far away on that side, a moon or a sun. A lamp isn't seen, and needn't be added to the scene: draw the flame.
 - **`fox.set_light(lamp, moon)`** lights every filled shape of a drawing, a group or an artwork you brought in. The first lamp counts: from it come a border where light turns, the light, and hot light. The colours follow from each shape's own, at every place of it, so a gradient, a picture or a brush texture is lit as it is painted, `set_color` goes on working, and an eye stays dark. A second lamp that is far away also draws a thin edge on its side.
-- `color=` is the lamp's and `shade=` the colour of what no lamp reaches. `lamp.front`, `.strength` and `.reach` (where it is half as strong) are trackers, and a lamp fades and moves as a dot does.
+- `color=` is the lamp's and `shade=` the colour of what no lamp reaches. `lamp.front`, `.strength` and `.reach` (where it is half as strong) are trackers, and of one far away `sun.direction`, `sun.direction.animate.set_value((.7, .5, .3))`, and a lamp fades and moves as a dot does.
 - **`stuff="skin"`**, `"hair"`, `"cloth"` or `"fur"` has the borders painted as on that: wide and calm on skin, in flat dabs on hair and cloth, in fine hairs on fur. A `P.Face` and a `P.Head` are skin by themselves, and what is laid before them, behind them or `loose` is hair. For a drawing of several colours say it for each: `stuff={"#c98a5a": "skin", "#efe7d6": "hair"}`. `palette=` and `form=` take that too, and the drawing stays one body.
 - `fox.light.more` brings the light further round him, `fox.light.edge` makes its borders wider; both are trackers. `grain=` and `brush=` make them rougher, and `torn=`, from 0 up, has them end in whole brush marks, as a painter leaves them: a border of light or of a shadow breaks into dabs, each on one side of it. `torn=0` gives soft painted borders, `grain=0, brush=0` clean ones.
 - By hand: `palette=P.Palette(shade="#46263f", seam="#b23f1e", light="#ea8a42", hot="#ffc684")`, and a form of what the drawing doesn't say, `form=P.Form(P.Ball(head, .5), P.Capsule(chin, nose, (.2, .08), height=(.3, .5)), P.Dent(eye, .12, .1), melt=.06)`. A piece's place is a point or an object, which it follows.
@@ -800,8 +800,7 @@ from palladion import expr as X
 scene = P.Scene()
 panes = P.VGroup(*(P.Square(1.4, fill_opacity=1) for _ in range(6))).arrange_in_grid(3, 2, buff=.2)
 panes.apply_matrix([[1, .25], [0, 1]]).shift(1.2*P.LEFT)
-turn = P.ValueTracker(0)
-moon = P.Lamp(direction=(-.8 + turn.value, .5, .6), color="#9fbcff", through=panes)
+moon = P.Lamp(direction=(-.8, .5, .6), color="#9fbcff", through=panes)
 
 wall = P.Rectangle(width=16, height=9, fill_color="#7a6a58", fill_opacity=1, stroke_width=0)
 ball = P.Circle(1.3, fill_color="#c98a5a", fill_opacity=1, stroke_width=0)
@@ -809,7 +808,7 @@ wall.set_light(moon, form=P.Flat(-1.5))   # level, and that far behind the ball
 ball.set_light(moon)
 
 scene.add(wall, ball)
-scene.play(turn.animate.set_value(.5), run_time=3)   # the light wanders through the room
+scene.play(moon.direction.animate.set_value((-.3, .5, .6)), run_time=3)   # the light wanders through the room
 P.run(scene)
 ```
 
@@ -839,7 +838,7 @@ P.VGroup(wall, floor).set_light(sun, form={"#6e4a30": ground, "#8d7a68": ground.
 boy.set_light(sun)
 
 scene.add(wall, floor, boy)
-scene.play(sun.animate.set(direction=(.7, .5, .6)), run_time=4)    # his shadow goes round him, over the floor and up the wall
+scene.play(sun.direction.animate.set_value((.7, .5, .6)), run_time=4)    # his shadow goes round him, over the floor and up the wall
 P.run(scene)
 ```
 

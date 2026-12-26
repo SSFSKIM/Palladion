@@ -17,7 +17,7 @@ moon = P.Lamp(direction=(-.8, .5, .5), color="#7fa4ff", through=panes)
 room = P.Rectangle(width=14, height=8, fill_color="#6b5a4a", fill_opacity=1)
 room.set_light(moon, form=P.Flat(-1.5))              # a wall, a unit and a half behind the man
 man.set_light(moon)
-scene.play(moon.animate.set(direction=(-.3, .5, .7)), run_time=6)       # the light wanders through the room
+scene.play(moon.direction.animate.set_value((-.3, .5, .7)), run_time=6)       # the light wanders through the room
 
 # 2. Blinds that close over a face.
 gaps = P.VGroup(*(P.Rectangle(width=8, height=.22, fill_opacity=1) for _ in range(12))).arrange(P.DOWN, buff=.2)
