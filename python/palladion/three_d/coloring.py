@@ -1,5 +1,5 @@
 """What every 3D surface is as an object: its place and size, and what an author says of its colour, one `color=`, or
-`color_by=` with a `palette=` and a `color_range=`."""
+`color_by=` with a `palette=` and a `color_range=`, or with a `ColorScale` as its palette."""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ from palladion.mobject.owner import Owner
 from palladion.paint.node import shaded
 from palladion.theme.colors import srgb_to_linear
 from palladion.theme.colors import color as _color
+from palladion.scale import ColorScale
 from palladion.theme.palettes import DEFAULT_PALETTE, palette_stops
 
 from .depth import Deep
@@ -98,7 +99,7 @@ class SurfaceHandle(Deep, SpaceHandle):
     """A lit surface. `get_center`, `width`, `depth` and the rest answer from the points it is drawn by; one that
     changes shape answers through `.live`."""
 
-    _deep, _inner = None, False  # by a formula (`depth.py`), and whether its place is one in the object that it is a part of
+    _deep = None  # by a formula (`depth.py`)
 
     def _points(self) -> np.ndarray:
         """Its own points, n x 3, before its node's transform."""
@@ -137,18 +138,26 @@ class SurfaceHandle(Deep, SpaceHandle):
         shares = self.__dict__.get("_shares")
         if shares is None:
             shares = ValueTracker(0), ValueTracker(1)
-            uncover(self.node, repr(self), *(s.value for s in shares))
-            if self.node.lines is not None:  # they stay where they are on what is there
-                self.node.trim_start, self.node.trim_end = (s.value for s in shares)
-            part = X.trace(self._part(shares[0].value, shares[1].value), 2)
-            self._whole = self.node.whole = self.node.components
-            self._shares, self.node.components = shares, part
+            self._uncovers(*(s.value for s in shares))
+            self._shares = shares
         return [Change(t.node, "value", lambda p, cur, f=f: (f(p), 0.0))
                 for t, f in zip(shares, (start, end), strict=True) if f is not None]
+
+    def _uncovers(self, start, end) -> None:
+        """Has it be there from the share `start` of its u range to `end`."""
+        uncover(self.node, repr(self), start, end)
+        if self.node.lines is not None:  # they stay where they are on what is there
+            self.node.trim_start, self.node.trim_end = start, end
+        part = X.trace(self._part(start, end), 2)
+        self._whole = self.node.whole = self.node.components
+        self.node.components = part
 
     def _copied(self) -> None:
         super()._copied()
         renew(self.node)
+
+    def _of_a_surface(self, name: str) -> None:
+        """Refuses `name`, a word for surfaces, on what is drawn as none (`lines.LineHandle`)."""
 
     def _shine(self, name: str):
         image = shone(self.node, name)
@@ -158,18 +167,20 @@ class SurfaceHandle(Deep, SpaceHandle):
 
     def _free(self, name: str) -> None:
         super()._free(name)
-        if self.node.shader is not None and name != "material":
+        if self.node.shader is not None and name != "material" and not (self.node.shader.matter and name in ("metalness", "roughness")):
             refuse_beside(type(self).__name__, name, self.node.shader)
 
     def _set_shine(self, name: str, value) -> None:
         self._free(name)
+        if self.node.shader is not None and isinstance(value, ImagePaint):
+            refuse_beside(type(self).__name__, name, self.node.shader)
         shine(self.node, type(self).__name__, getattr(self, "_closes", (False, False)), **{name: value})
 
     @property
     def color_by(self):
         """What number it is coloured by: "height", "x" or "y", "formula" for a function of u and v, "vertex" for a mesh's
         own, or None for one that has a colour."""
-        by = self.node.color_by
+        by = getattr(self.node, "color_by", None)
         return by and {"z": "height"}.get(by.value, by.value)
 
     @color_by.setter
@@ -179,6 +190,7 @@ class SurfaceHandle(Deep, SpaceHandle):
         if is_view(self) or _IN_CALL and stepping.CALL.get() is not None:
             raise NotImplementedError("a surface keeps the number it is coloured by while the scene plays: give it `color_by=` a function "
                                       "of u and v that reads a `ValueTracker`, and animate that")
+        self._of_a_surface("color_by")
         _guard_edit(self)
         if self.node.shader is not None:
             refuse_beside(type(self).__name__, "color_by", self.node.shader)
@@ -316,7 +328,11 @@ class SurfaceHandle(Deep, SpaceHandle):
         lean(self.node, type(self).__name__, "occlusion", value, getattr(self, "_closes", (False, False)))
 
     def _put_cut_color(self, color) -> None:
-        self.node.cut_color, self._style["cut_color"] = srgb_to_linear(color), color
+        self.node.cut_color, self._style["cut_color"], self.node.inside = srgb_to_linear(color), color, None
+
+    def _put_matter(self, matter) -> None:
+        self.node.made_inside(matter._inside())
+        self._style.pop("cut_color", None)
 
     @property
     def closed(self) -> bool:
@@ -353,7 +369,7 @@ class SurfaceHandle(Deep, SpaceHandle):
     def lights_others(self) -> float:
         """How much its emission lights other things, over what is seen of it: 1 as it is, 0 not at all, more than 1 as film crews
         hide a lamp behind what glows."""
-        return self.node.lights_others
+        return getattr(self.node, "lights_others", 0.0)
 
     @lights_others.setter
     def lights_others(self, value) -> None:
@@ -363,6 +379,8 @@ class SurfaceHandle(Deep, SpaceHandle):
         from palladion.mobject.at_line import FilmHolds
         from palladion.mobject.handle import _guard_edit, is_view
 
+        if value or name != "casts_shadows":
+            self._of_a_surface(name)
         if is_view(self):
             raise FilmHolds(f"{self._real!r}: {what} holds for the whole film: say {name}= where it "
                             "is made, or show a copy that says otherwise in its place")
@@ -528,20 +546,23 @@ def surface_look(node, what: str, *, material, color, default, color_by=None, pa
                  roughness=0.5, specular=1.0, normal=None, occlusion=None, emission=None, emission_strength=1, unlit: bool = False,
                  closes=(False, False), **over) -> None:
     """What `node` is made of: a `ShaderMaterial`, or its colour and how it shines, each a number or an image, and what lies over
-    it (`images.OVER`)."""
+    it (`images.OVER`); or a `ShaderMatter`, which says no more than its colour, how it shines and a light of its own."""
     if material is None:
         surface_color(node, what, color=color, default=default, color_by=color_by, palette=palette, color_range=color_range, closes=closes)
         finish(node, what, metalness=metalness, roughness=roughness, specular=specular, normal=normal, occlusion=occlusion, emission=emission,
                emission_strength=emission_strength, unlit=unlit, closes=closes, **over)
         return
+    polished = getattr(getattr(material, "node", None), "matter", False)
     beside = {"color": isinstance(color, ImagePaint), "color_by": color_by is not None, "palette": palette is not None,
-              "color_range": color_range is not None, "metalness": isinstance(metalness, ImagePaint) or metalness != 0.0,
-              "roughness": isinstance(roughness, ImagePaint) or roughness != 0.5, "normal": normal is not None,
-              "specular": isinstance(specular, ImagePaint) or specular != 1.0,
-              "occlusion": occlusion is not None, "emission": emission is not None, "unlit": unlit, **dict.fromkeys(over, True)}
+              "color_range": color_range is not None, "metalness": isinstance(metalness, ImagePaint) or not polished and metalness != 0.0,
+              "roughness": isinstance(roughness, ImagePaint) or not polished and roughness != 0.5, "normal": normal is not None,
+              "specular": isinstance(specular, ImagePaint) or specular != 1.0, "occlusion": occlusion is not None,
+              "emission": isinstance(emission, ImagePaint) or not polished and emission is not None, "unlit": unlit, **dict.fromkeys(over, True)}
     if (stated := [name for name, is_stated in beside.items() if is_stated]):
         refuse_beside(what, stated[0], material)
     wear_material(node, what, material, srgb_to_linear(_color(default)) if getattr(material, "_own", False) and default != "height" else (0.5, 0.5, 0.5))
+    if polished:
+        finish(node, what, metalness=metalness, roughness=roughness, emission=emission, emission_strength=emission_strength, closes=closes)
     if color is not None:
         node.base_color = srgb_to_linear(_color(color))
 
@@ -566,6 +587,14 @@ def surface_color(node, what: str, *, color, default, color_by, palette, color_r
         node.base_color = srgb_to_linear(_color(color))
         return
     value = _value(node, color_by, what)
+    if isinstance(palette, ColorScale):
+        if color_range is not None:
+            _refuse(f"{what}(palette={palette!r}, color_range=...): the scale has the range of its own, one for all that wears it: "
+                    "`P.ColorScale(..., range=(0, 40))`")
+        node.color_scale, stops = palette.node, palette.node.stops
+        node.color_by = ColorBy(value, stops)
+        node.base_color = srgb_to_linear(palette.missing or (0.5, 0.5, 0.5))
+        return
     try:
         stops, pairs = palette_stops(DEFAULT_PALETTE if palette is None else palette)
     except (ValueError, TypeError) as e:

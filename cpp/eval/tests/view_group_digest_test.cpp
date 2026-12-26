@@ -33,9 +33,9 @@ TEST(ViewGroup, WithoutAViewGroupTheSnapshotsAreUnchanged) {
               sharp.keys.c_str(), blurred.snapshots.c_str(), blurred.keys.c_str(), ir::blake3(b->file).hex().c_str(),
               b->container->package()->schema_version());
   EXPECT_EQ(sharp.snapshots, "49d190704473e8294b9532d6cd15b769ac6afe9538185da0f4756415b32dffef");
-  EXPECT_EQ(sharp.keys, "1fca43ee1eeaa779956c313adb867a2bed34f8a95237385b3d924335d1015502");
+  EXPECT_EQ(sharp.keys, "3e094fa40f5b35e606496c60f0099f73f8a7da2617da984dd2963cbaaa5228ad");
   EXPECT_EQ(blurred.snapshots, "fd97444cd888a9dc0473124558784f933a7aa1b8894ec8fbdfa1a6c9773320e6");
-  EXPECT_EQ(blurred.keys, "81975abcb903848067d7939f9b52e2e421a143fae6922435264dca5a0fcfeb3b");
+  EXPECT_EQ(blurred.keys, "b3cb14ce7d973d115d68ac2c696bf80d6bd704bb969aa17afb457f844185fa30");
 }
 
 }  // namespace

@@ -10,6 +10,7 @@
 import palladion.shader;
 import palladion.graph.material_points;
 import palladion.gpu.bump;
+import palladion.gpu.push;
 #include "palladion/msaa.slang"
 #include "scene_types.slang"
 #include "half16.slang"
@@ -48,6 +49,7 @@ struct Find {
                         // handles say nothing
     uint room;          // records that there will be for `rest`'s
     uint looks;         // how many: after their materials the lamps that each one's shader names lie, four places of 8 bits
+    [MayBeNull] uint* moved;  // moved_place.slang's words, or null
     DescriptorHandle<Texture2D<uint2>> k;
     DescriptorHandle<Texture2D<uint2>> s;
     DescriptorHandle<Texture2D<uint>> more;
@@ -229,7 +231,7 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, ui
             const uint target = k == 0u ? materialTarget(p) : kOfRest | s.index;
 #endif
             const Chunk chunk = chunkOf(SHADED, s.triangle);
-            const MaterialPoint at = pointOf(SHADED, chunk, (ImageHead*)(g.tables + g.tables[2]) + (look[k] - 1u), s, surfacePoint(g.camera, p, s), p, reads);
+            const MaterialPoint at = pointOf(SHADED, chunk, (ImageHead*)(g.tables + g.tables[2]) + (look[k] - 1u), s, surfacePoint(g.camera, p, s), p, reads, kThrough ? 0u : movedWord(g.moved, uint2(pictureSize()), s, p));
             writeMaterialPoint(to, reads, target, isCopy(SHADED, s.triangle) ? g.tables[4] + chunk.place : look[k] - 1u, at);
             const PaintedAsk ask = { p, k, kNone };
             writePaintedAsk(to + own, ask);

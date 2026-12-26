@@ -273,10 +273,10 @@ std::vector<uint32_t> pack_cards(PreparedView& p, const scene::Scene3& s, const 
       p.entities.push_back(d.entity ? d.entity : card.entity);
       std::shared_ptr<const SlugShape> shape;
       try {
-        if (d.picture) throw std::invalid_argument("a picture as paint on a card is not drawn yet");
-        if (d.gradient) throw std::invalid_argument("a gradient on a card is not drawn yet");
-        if (d.blend != schema::BlendMode::Normal) throw std::invalid_argument("a blend mode on a card is not drawn yet");
-        if (d.stroke || d.paint != scene::PaintKind::Solid) throw std::invalid_argument("cards require solid fills");
+        if (only_as_picture({&d, 1}, card.content->groups))
+          throw std::invalid_argument("only a card's picture has a stroke, a gradient, an image or another paint, a soft edge, a blend mode or a group that shows as one, and here "
+                                      "the card is drawn from its paths: in a moving frame that is drawn step by step, as one with light or mist in its air is, of a scene-referred card, where entities are requested, "
+                                      "or where the frame's cards have more on them than its pictures hold");
         for (float v : {d.color[0], d.color[1], d.color[2], d.color[3], d.opacity})
           if (!(v >= 0 && v <= 1)) throw std::invalid_argument("colour or opacity outside [0, 1]");
         shape = shapes.get(d.geometry.hash, [&] { return outline(d.geometry, resources); });
@@ -511,7 +511,7 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
     if (!placed.run->coloured) continue;
     for (std::size_t i = 0; i < placed.run->draws.size(); ++i) {
       const scene::Draw3& draw = placed.run->draws[i];
-      if (!draw.color_by) continue;
+      if (!draw.color_by || draw.color_by->scale) continue;
       auto at = std::ranges::find_if(lists, [&](const auto* d) { return alike(*d, draw); });
       if (at == lists.end()) at = lists.insert(at, &draw);
       look_at(p, placed, r, i).meta[3] = p.record_count + uint32_t(at - lists.begin()) * kColourRecords;
@@ -519,11 +519,21 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
   }
   const uint32_t first_colour = p.record_count;
   p.record_count += uint32_t(lists.size()) * kColourRecords;
+  std::vector<std::vector<std::array<float, 4>>> scales;  // and each distinct scale
+  std::vector<uint32_t> scale_at;
+  const auto scale_of = [&](const scene::Draw3& d) -> uint32_t {
+    if (!d.color_by || !d.color_by->scale) return 0;
+    auto list = scene::scale_list(*d.color_by, d.material.base_color);
+    const size_t at = size_t(std::ranges::find(scales, list) - scales.begin());
+    if (at == scales.size()) scale_at.push_back(p.record_count), p.record_count += uint32_t(list.size() + 3) / 4, scales.push_back(std::move(list));
+    return scale_at[at];
+  };
   const uint32_t before_images = p.record_count;
   for (size_t r = 0; r < s.runs.size(); ++r)
     for (uint32_t i = 0; (s.runs[r].run->images || s.runs[r].run->cut) && i < s.runs[r].run->draws.size(); ++i)
       if (const auto& d = s.runs[r].run->draws[i]; !d.maps.empty() || says_more(d) || !d.cut_by.empty() || !d.marks.empty()) {
-        p.images.push_back({s.runs[r].first + i, p.record_count * kImagesARecord});
+        const uint32_t scale = scale_of(d);  // before the draw's own
+        p.images.push_back({s.runs[r].first + i, p.record_count * kImagesARecord, scale});
         look_at(p, s.runs[r], r, i).meta[0] |= p.record_count << kFirstImageFrom;
         const uint32_t entries = before_marks(d) + (d.marks.empty() ? 0 : 1 + 4 * uint32_t(d.marks.size()));
         p.record_count += (entries + kImagesARecord - 1) / kImagesARecord;
@@ -582,6 +592,10 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
         std::copy_n(table[e].data(), 4,
                     p.records[size_t(k) * p.record_count + first_colour + l * kColourRecords + e / 4].mvp + 4 * (e % 4));
   }
+  for (size_t l = 0; l < scales.size(); ++l)
+    for (uint32_t k = 0; k < p.steps3d; ++k)
+      for (size_t e = 0; e < scales[l].size(); ++e)
+        std::copy_n(scales[l][e].data(), 4, p.records[size_t(k) * p.record_count + scale_at[l] + e / 4].mvp + 4 * (e % 4));
   std::vector<double> margins(p.glyphs.size());
   for (uint32_t k = 0; k < p.steps3d; ++k) {
     const auto& cam = at_step(view.steps, k);
@@ -702,7 +716,7 @@ PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSe
   const auto& s = *desc.scene3;
   if (s.lamps.size() > ir::kMostLamps) throw std::invalid_argument("tier1.lamps: more than " + std::to_string(ir::kMostLamps) + " lamps");
   // The high 16 bits of a fragment key are the draw; 0xFFFFFFFF means no draw.
-  if (s.draw_count + s.cards.size() + (s.densities.empty() ? 0 : 1) > 65535) throw std::invalid_argument("tier1: more than 65535 mesh and card draws");
+  if (s.draw_count + s.cards.size() + (asks_air(desc) ? 1 : 0) > 65535) throw std::invalid_argument("tier1: more than 65535 mesh and card draws");
   const auto width = settings.output_width, height = settings.output_height;
   if (!width || !height) throw std::invalid_argument("view3d: empty output extent");
   if (!s.cards.empty() && (width > 65536 || height > 65536)) throw std::invalid_argument("view3d: card anchor exceeds 16 bits");
@@ -711,7 +725,7 @@ PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSe
   if (p.steps3d > 2 && !s.middle && p.steps3d != settings.shutter_steps) throw std::invalid_argument("view3d: shutter step count mismatch");
   p.lights = uint32_t(s.lamps.size());
   p.draw_count = s.draw_count + uint32_t(s.cards.size());
-  if (!s.densities.empty()) p.air_draw = p.draw_count, p.air_look = air_look(desc, settings);
+  if (asks_air(desc)) p.air_draw = p.draw_count, p.air_look = air_look(desc, settings);
   p.list = list ? std::move(list) : std::make_shared<const DrawList>(DrawList::of(s, p.steps3d));
   const auto slots = pack_cards(p, s, resources, shapes, pictured);
   if (p.air_draw) p.entities.push_back(0);
@@ -913,13 +927,13 @@ static uint32_t flags_of(const scene::Draw3& d) {
 }
 // Beside a chunk's run.
 // The look of a shader's surface doesn't say that it is painted, by which it is told to be one (images.slang, wearsShader): its chunks do.
-static uint32_t chunk_flags(const scene::Draw3& d) { return flags_of(d) | (d.color_by ? kFlagColoured : 0u) | (d.marks.empty() ? 0u : kFlagMore); }
+static uint32_t chunk_flags(const scene::Draw3& d) { return flags_of(d) | (d.color_by && !d.color_by->scale ? kFlagColoured : 0u) | (d.marks.empty() ? 0u : kFlagMore); }
 abi::Look look_of(const scene::Draw3& d) {
   abi::Look l{};
   const auto& mat = d.material;
   std::copy_n(mat.base_color.data(), 4, l.base);
   if (colours_turn(d)) ir::turn_to_light(l.base);
-  if (d.color_by) {
+  if (d.color_by && !d.color_by->scale) {
     const auto place = scene::value_place(*d.color_by);
     std::copy_n(place.data(), 3, l.base);
     l.params[1] = place[3];
@@ -1007,22 +1021,33 @@ std::vector<std::vector<DrawMotion>> prepare_motions(const scene::FrameDescripti
   std::vector<std::vector<DrawMotion>> out(parts.size(), std::vector<DrawMotion>(d.scene3->draw_count + d.scene3->cards.size()));
   std::vector<Way> ways;
   for (const ViewPart& part : parts) ways.emplace_back(d, width, height, part);
+  // Under a camera that moves, all that stands still has one motion.
+  std::vector<DrawMotion> still;
+  if (d.view->steps.size() > 1)
+    for (const Way& way : ways)
+      for (int e = 0; e < 2; ++e) {
+        auto& rows = (e ? still.back() : still.emplace_back()).end[e];
+        put_rows<3>({rows[0], rows[1], rows[2]}, way.there[e], identity(), way.unview);
+      }
   each_placed(*d.scene3, [&](size_t i, uint32_t places, const auto& model) {
     const bool moves = places > 1;
-    if (!moves && d.view->steps.size() == 1) return;
+    if (!moves) {
+      for (size_t k = 0; k < still.size(); ++k) out[k][i] = still[k];
+      return;
+    }
     std::optional<scene::Between> between;
-    if (moves && ways.front().two) between.emplace(model(0).m, model(places - 1).m);
+    if (ways.front().two) between.emplace(model(0).m, model(places - 1).m);
     for (size_t k = 0; k < ways.size(); ++k) {
       const Way& way = ways[k];
       // One that has no size where the view sees it shows nowhere in it, and has no motion: its matrix has no inverse.
       const auto side = [&](uint32_t step) { return scene::largest_side(model(step).m); };
       if (moves && !between && side(way.part.at) <= scene::kNoSide * std::max(side(way.part.from), side(way.part.to))) continue;
       M4 now;  // the world to the draw's own
-      if (moves && !between) now = inverse(M4{scene::thickened(model(way.part.at).m)});
+      if (!between) now = inverse(M4{scene::thickened(model(way.part.at).m)});
       for (int e = 0; e < 2; ++e) {
         auto& rows = out[k][i].end[e];
         put_rows<3>({rows[0], rows[1], rows[2]}, way.there[e],
-                    !moves ? identity() : between ? M4{between->way(way.own, way.end[e])} : mul(place_at(model, places, way.part.at, e ? way.part.to : way.part.from), now), way.unview);
+                    between ? M4{between->way(way.own, way.end[e])} : mul(place_at(model, places, way.part.at, e ? way.part.to : way.part.from), now), way.unview);
       }
     }
   });
@@ -1089,9 +1114,10 @@ std::vector<DrawList::Surface> DrawList::surfaces_of(const scene::Scene3& s, uin
   std::ranges::sort(out, {}, &Surface::draw);
   return out;
 }
-// Light of the other kind in the air before a film would make it one of two fragments (see_through.slang).
+// Light of the other kind in the air before a film would make it one of two fragments (see_through.slang); and a line may lie
+// before it.
 bool DrawList::takes_films(const scene::Scene3& s) {
-  return std::ranges::none_of(s.densities, [](const scene::Density& d) { return d.domain == schema::RadiometricDomain::DisplayReferred; });
+  return s.lines.empty() && std::ranges::none_of(s.densities, [](const scene::Density& d) { return d.domain == schema::RadiometricDomain::DisplayReferred; });
 }
 DrawList::Part DrawList::part(const scene::Draw3& d) const {
   if (!d.translucent) return Part::Opaque;
@@ -1115,7 +1141,7 @@ uint32_t DrawList::rows_of(const scene::Draw3& d) {
 
 DrawList DrawList::of(const scene::Scene3& s, uint32_t steps3d) {
   DrawList l;
-  l.films_taken = takes_films(s);
+  l.films_taken = takes_films(s), l.lines = !s.lines.empty();
   l.meshes.reserve(s.draw_count), l.entities.reserve(s.draw_count), l.parts_.reserve(s.draw_count), l.flags.reserve(s.draw_count);
   l.display.resize((s.draw_count + 31) / 32), l.runs.reserve(s.runs.size());
   for (const auto& placed : s.runs) l.runs.push_back(placed.first);
@@ -1190,6 +1216,9 @@ namespace {
 double unit_ahead(const M4& world) { return std::hypot(world.at(0, 2), world.at(1, 2), world.at(2, 2)); }
 }  // namespace
 
+bool only_as_picture(std::span<const scene::Draw2> draws, std::span<const scene::DrawGroup> groups) {
+  return !groups.empty() || std::ranges::any_of(draws, [](const scene::Draw2& d) { return d.paint != scene::PaintKind::Solid || d.stroke || d.edge || d.blend != schema::BlendMode::Normal; });
+}
 double unit_ahead(const scene::CameraStep& c) { return unit_ahead(inverse(of(c.view_from_world))); }
 
 SurfaceCamera surface_camera(const scene::CameraStep& c, uint32_t width, uint32_t height, uint32_t margin) {

@@ -7,8 +7,10 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <vector>
 
+#include "palladion/eval/shaders.h"
 #include "palladion/eval/tables.h"
 #include "palladion/scene/description.h"
 #include "program.h"
@@ -26,8 +28,11 @@ struct FieldPrep {
     schema::ColumnKind kind;
     std::uint8_t width;
     std::uint32_t rate;
+    std::int32_t maker = -1;  // of a Made one, its place in ShaderPlan::shaders
+    std::array<float, 4> least{}, greatest{};
   };
   std::vector<Column> columns;
+  bool copied = false;              // whether a made column has smaller copies
   FieldSample shape;                // of each sample, but for where it lies
   std::vector<Hash> resources;      // the package's, by their index
   /// Those that frames asked for already, by column and sample.
@@ -51,6 +56,8 @@ struct ShaderPrep {
     std::uint8_t size = 1;
     bool held = false;  // to [low, high]
     double low = 0, high = 0;
+    enum Whose : std::uint8_t { Scene, Way, Light, Rest } whose = Scene;  // or what whoever asks a Matter states of the body (Stated)
+    std::uint8_t row = 0;  // of Rest
   };
   std::vector<Value> values;
   std::vector<std::int32_t> made;  // per texture, the place in ShaderPlan::shaders of what makes it, or -1
@@ -65,14 +72,23 @@ struct ShaderPrep {
   std::vector<std::pair<std::uint32_t, std::uint32_t>> footage;
 };
 
+/// A group of textures that a surface's kernel reads (eval::KernelInfo::Field).
+struct KernelField {
+  std::shared_ptr<const FieldPrep> field;
+  std::uint32_t column = 0;
+};
+
 struct ShaderPlan {
   std::span<const eval::NodePrep> nodes;
   std::vector<ShaderPrep> shaders;     // each after those whose textures it reads
   std::vector<std::uint32_t> effects;  // the scene's, by their places there
+  std::map<std::uint32_t, std::vector<KernelField>> surfaces;  // by node, as its KernelInfo has them
   std::map<std::uint32_t, std::uint32_t> lamps;  // Lamp::named of the Light nodes that they name
   std::int64_t place(std::uint32_t node) const;  // of a Shader node, there; or -1
   /// Where in the values that Shader node `node` is called with those of ShaderValue node `value` begin, and how many they are.
   std::array<std::uint32_t, 2> words(std::uint32_t node, std::uint32_t value) const;
+  /// Likewise of the light that the body states (Stated::light): none of a type that always says its own.
+  std::array<std::uint32_t, 2> light_words(std::uint32_t node) const;
 };
 
 /// Nothing, with the diagnostics, where the build has not compiled one of them. It keeps `e`'s nodes in view: `e` outlives it.
@@ -84,8 +100,20 @@ using PropertyAt = std::function<double(std::uint32_t node, S::PropertyId proper
 /// What the frame whose first instant `value` tells of does to its whole picture. False in `finite` where a value or a reach is
 /// no finite number: a frame with one has no picture.
 std::vector<std::shared_ptr<const ShaderCall>> effects_at(const ShaderPlan& plan, const PropertyAt& value, bool& finite);
+/// What holds for a whole body, for a Matter that leaves it unsaid (package.fbs, `inside.way`, `inside.light` and `inside.rest`): how far light goes in
+/// it, in metres of the body at rest, and the light it sends; and where the surface lies in the body at rest (eval::RestPlace). A Matter that never leaves it unsaid is given none of it, so that its call
+/// is the same whatever a body states. Its colour is not here: a surface's is its own BaseColor (Draw3::material).
+struct Stated {
+  std::array<double, 3> way{}, light{};
+  eval::RestPlace rest = eval::kRestPlace;
+};
 /// The call that gives a surface its material then: that of Shader node `node`, which the plan holds. A value that is no finite
 /// number is said in the call (ShaderCall::finite).
-std::shared_ptr<const ShaderCall> material_at(const ShaderPlan& plan, std::uint32_t node, const PropertyAt& value);
+std::shared_ptr<const ShaderCall> material_at(const ShaderPlan& plan, std::uint32_t node, const PropertyAt& value, const Stated& stated = {});
+
+/// Adds what surface `node`'s kernel reads of fields then, eval::KernelInfo::texture_count of them. `tables` are the outputs of
+/// KernelInfo::values.
+void surface_fields_at(const ShaderPlan& plan, std::uint32_t node, const eval::KernelInfo& kernel, std::span<const double> tables, const PropertyAt& value,
+                       std::vector<FrameTexture>& out);
 
 }  // namespace palladion::scene::detail

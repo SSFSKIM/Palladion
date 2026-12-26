@@ -36,7 +36,7 @@ struct Record {
   std::uint32_t leaves = 0, aux = 0, uv = 0;
   std::uint32_t first[2] = {0, 0};
   std::uint32_t main = 0, seam = 0;
-  std::uint32_t pad = 0;
+  std::uint32_t textures = 0;  // the first of its own among the handles of its node's pass, step after step
 };
 static_assert(sizeof(Record) == 24 * 4);
 
@@ -54,6 +54,8 @@ struct FrameData {
     std::uint64_t bytes = 0;      // the product's
     std::uint64_t units[2] = {0, 0};  // the axes' extents
     std::uint64_t leaves = 0;         // the words of all of them
+    std::vector<scene::FrameTexture> textures;  // the entries', step after step, as Record::textures counts them
+    std::vector<ir::Hash> made;                 // of those that the frame makes, each once: the node's inputs (groups.h, made_of)
     /// Of meshes that bend (engine.bend): an entry for each one's each step, with its leaves of that step alone. A record's `uv`
     /// is where in what it goes on from the step's points lie, in words. Entries point at these, so it moves and is never copied.
     std::vector<std::unique_ptr<const scene::Kernel>> steps{};

@@ -511,6 +511,9 @@ def wide(h) -> float:
 def refuse_glow(h) -> None:
     from .curve import Curve3D
 
+    if h._is_line():
+        raise NotImplementedError(f"{h!r} has no glow of its own: give it light, emission=P.YELLOW with emission_strength=4, and what is "
+                                  "above 1 blooms, where the frame has a bloom; or lay a P.Halo(center, radius) where it should shine")
     if isinstance(h, Curve3D):
         raise NotImplementedError(f"{h!r} has no glow yet, which would follow it along its length: lay a P.Halo(center, radius) where "
                                   "it should shine")
@@ -570,5 +573,5 @@ def tie_glow(h, casts) -> None:
             light = [v + X.minimum(strength, 2.0) * _OWN * c for v, c in zip(light, own)]
         if not cast.fixed[0]:  # of no colour of its own
             halo.base_color = tuple(src.read("base_color", k) for k in range(3))
-    if src.shader is None and not shines_by_image(src):
+    if (src.shader is None or src.shader.matter) and not shines_by_image(src):  # what a Matter leaves unsaid is the body's
         with_glow(src, light)

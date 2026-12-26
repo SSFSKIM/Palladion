@@ -69,9 +69,10 @@ struct MirrorTable {
   A material_rest, material_first;
   U material_room, round_size;  // the last: of the picture, for the knots, width | height << 16
   A knots;                      // the round's, or 0
+  A moved;
   A rows;
 };
-static_assert(sizeof(MirrorTable) == 88 + 128 + 8 + sizeof(view3d::LampShares) + sizeof(view3d::ManyShares) + 104);
+static_assert(sizeof(MirrorTable) == 88 + 128 + 8 + sizeof(view3d::LampShares) + sizeof(view3d::ManyShares) + 112);
 constexpr A kRay = 16, kKept = 20, kSide = 20, kTold = 32;  // bytes of Ray, Kept, Side, Told there
 struct Push {
   A frame, shaded, own, rays, more, table, kept, sides, tiles;
@@ -130,6 +131,7 @@ Fragment plan(std::span<const NodeShape> nodes, bool own) {
     p.uses = std::move(uses);
     p.uses.push_back({SlotRef::own(Values), Read, cs});
     for (const U part : {view3d::SurfacesK, view3d::SurfacesS, view3d::SurfacesMore, view3d::SurfacesRest}) p.uses.push_back({SlotRef::input(Seen, 0, part), Read, cs});
+    if (!n.inputs[Formulas].empty()) p.uses.push_back({SlotRef::input(Seen, 0, view3d::SurfacesMoved), Read, cs});
     for (U e = 0; e < n.inputs[Shares].size(); ++e)
       for (U part = 0; part < (n.inputs[Shares][e].form == view3d::kManySharesForm ? 3 : 2); ++part) p.uses.push_back({SlotRef::input(Shares, std::int32_t(e), part), Read, cs});
     if (!n.inputs[Round].empty())
@@ -350,6 +352,7 @@ void record(RecordContext& c, bool own) {
     const auto made = [](U part) { return SlotRef::input(Materials, 0, part); };
     to.material_rest = address(made(view3d::MaterialsRest)), to.material_first = handle(made(view3d::MaterialsFirst)), to.material_room = U(bytes_of(find(made(view3d::MaterialsRest))) / 16);
   }
+  if (const U moved = find(seen(view3d::SurfacesMoved)); moved < c.tmpl.uses.size() && bytes_of(moved) > sizeof(U)) to.moved = address(seen(view3d::SurfacesMoved));  // else a word that says nothing
   if (lit) {
     to.round_room = U(bytes_of(find(round(view3d::AroundRest))) / view3d::kAroundBytes);
     const auto& of = c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + find(round(view3d::AroundLightPart))].slot].texture;

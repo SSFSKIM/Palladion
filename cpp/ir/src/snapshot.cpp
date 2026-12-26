@@ -216,7 +216,7 @@ struct Checker {
   }
 
   /// The groups of a step's draws: runs that nest, each with an effect, and no border of a mask crossed.
-  template <class Step>  // an overlay's, or a layer in the world
+  template <class Step>  // an overlay's, a card, or a layer in the world
   void groups(const At& path, const Step& s) {
     const auto* v = s.groups();
     if (!v) return;
@@ -532,6 +532,7 @@ struct Checker {
         matrices(card(".plane"), t.cards()->Get(i)->plane());
         domain(card(".domain"), t.cards()->Get(i)->domain());
         draws2d(card(".draws"), t.cards()->Get(i)->draws());
+        groups(card(".groups"), *t.cards()->Get(i));
         // A card's draw has `transform` as its map to scene units (snapshot.fbs Draw2D.scene_map).
         if (const auto* v = t.cards()->Get(i)->draws())
           for (flatbuffers::uoffset_t k = 0; k < v->size(); ++k)
@@ -624,8 +625,8 @@ struct Checker {
     if (!grain && f.time() != 0) fail(at(".time"), "stated without grain");
     if (f.overlay_above() && !f.above_white()) fail(at(".overlay_above"), "stated where the picture may not pass white");
     const S::OverlayStep* s = f.fixed();
-    if (!spreads && !(f.glare() > 0) && !(f.vignette() > 0) && !tints && !grain && f.contrast() == 1 && f.saturation() == 1 && f.exposure() == 1 && (s || !f.above_white()))
-      fail(at, "changes nothing; the section is then absent, or only says that the picture may pass white");
+    if (!spreads && !(f.glare() > 0) && !(f.vignette() > 0) && !tints && !grain && f.contrast() == 1 && f.saturation() == 1 && f.exposure() == 1 && !s && !f.above_white())
+      fail(at, "changes nothing; the section is then absent, or only says what lies over it, or that the picture may pass white");
     if (!s) return;
     const At fixed = at(".fixed");
     if (!s->draws() || s->draws()->size() == 0) return fail(fixed(".draws"), "none; the step is then absent");

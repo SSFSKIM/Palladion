@@ -7,7 +7,7 @@ struct TrianglesOf : IDrawOf {
 // A see-through fragment as a surface: its triangle's plane, and its point in the middle of its samples.
 Surface throughSurface(ThroughEntry e, uint index) {
     Surface s;
-    s.triangle = e.triangle, s.index = index, s.samples = s.seen = e.samples, s.lit = true;
+    s.triangle = e.triangle, s.index = index, s.samples = s.seen = e.samples, s.lit = true, s.lift = .1;
     float2 sum = 0.0;
     [ForceUnroll] for (uint k = 0u; k < 4u; ++k)
         if ((e.samples >> k & 1u) != 0u) sum += kSurfaceSamples[k];
@@ -22,7 +22,8 @@ Surface throughSurface(ThroughEntry e, uint index) {
     if (dot(s.flat, SHADED->step[0].camPos.w > 0.5 ? eye : SHADED->step[0].camBack.xyz) < 0.0) s.flat = -s.flat;
     const float3 n = place.normal(t.normal(w));
     s.normal = n / max(length(n), 1e-30);
-    if (t.front == place.mirrored) s.normal = -s.normal;
+    s.back = t.front == place.mirrored;
+    if (s.back) s.normal = -s.normal;
     return s;
 }
 #ifdef PAINTED_POINTS

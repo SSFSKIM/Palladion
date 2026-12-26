@@ -622,3 +622,10 @@ def test_no_uv_is_no_places():
     with pytest.raises(TypeError, match="say how many"):
         P.Rows.on(P.Sphere(), uv=None, where=lambda r: r.normal[2] > 0)
     assert P.Rows.on(P.Sphere(), 7, uv=None).count == 7
+
+
+def test_a_place_before_an_edge_goes_to_the_side_that_faces_it() -> None:
+    asked = {(2.65, -2, .3): (0, -1, 0), (1, -.19, .3): (-1, 0, 0), (2.66, -.19, 5): (0, 0, 1)}
+    rows = P.Rows.on(P.Box(.9, .36, 1.6).move_to((3.12, 0, 0)), at=list(asked))
+    for k, side in enumerate(asked.values()):
+        assert np.allclose(of(rows, "normal", k), side), k

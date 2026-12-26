@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "../src/frame_light.h"
+#include "palladion/eval/sent_light.h"
 #include "palladion/ir/light.h"
 #include "palladion/ir/snapshot.h"
 #include "scene_build.h"
@@ -244,6 +245,48 @@ TEST(Lights, AStatedFillIsItsOwnColour) {
   EXPECT_EQ(root(bytes).tier1()->sent(), nullptr) << "nobody asked for it";
 }
 
+// What shines lights what is round it where some light of the scene throws shadows, or there is none but it. Where none throws any, it
+// is only seen, and the scene has the same light from all round with it as without: none.
+TEST(Lights, AGlowLightsOthersWhereSomeLightThrowsShadows) {
+  struct Case {
+    const char* what;
+    bool measured, said;
+    std::function<void(Package&)> lights;
+    bool throws = true;  // on others
+  };
+  const auto lamp = [](K kind, bool casts) {
+    return [=](Package& s) { light_of(s, s.light(0, kind)).casts_shadows = casts; };
+  };
+  for (const Case& c : {Case{"alone", true, false, [](Package&) {}}, Case{"a sun that casts", true, false, lamp(K::Directional, true)}, Case{"a sun that casts none", false, true, lamp(K::Directional, false)},
+                        Case{"an environment that casts none", false, true, lamp(K::Environment, false)}, Case{"a sky that casts", true, false, lamp(K::Sky, true)},
+                        Case{"an automatic fill beside a sun that casts none", true, false, [&](Package& s) { automatic(s), lamp(K::Directional, false)(s); }},
+                        Case{"a sun that casts none, and it lights nothing by its own word", false, false, lamp(K::Directional, false), false}})
+    for (const bool shines : {true, false}) {
+      Package s;
+      s.camera();
+      s.base(1, P::Translation, constant({0, 0, 5}));
+      const auto floor = s.mesh(0), lantern = s.mesh(0);
+      s.base(floor, P::Scale, constant({6, 6, 1}));
+      s.base(lantern, P::Translation, constant({0, 0, 1}));
+      s.pkg->composition->nodes[lantern]->kind.AsSurface()->lights_others = c.throws ? 1 : 0;
+      if (shines) s.base(lantern, P::Emission, constant({.01, .01, .008}));
+      s.t().root = s.frames(1);
+      c.lights(s);
+      ir::Diagnostics said;
+      const auto b = ir::build_package(s.wire(), said);
+      ASSERT_TRUE(b) << c.what << messages(said);
+      const auto package = ir::parse_container(b->file, ir::Verify::Full, said);
+      ASSERT_TRUE(package) << c.what << messages(said);
+      const auto& baked = *package->package()->baked();
+      const bool asked = c.measured && (shines || std::string_view(c.what) == "a sky that casts" || std::string_view(c.what).starts_with("an automatic"));
+      EXPECT_EQ(baked.sent_light() != nullptr, asked) << c.what << shines;
+      EXPECT_EQ(said.contains("GLOW_LIGHTS_NOTHING"), c.said && shines) << c.what << messages(said);
+      EXPECT_FALSE(said.has_errors());
+      if (asked && shines)
+        EXPECT_TRUE(std::ranges::any_of(*baked.sent_light()->lights(), [](const S::SentLightKey* k) { return k->of() == S::SentLightOf::Glow || k->of() == S::SentLightOf::Shine; })) << c.what;
+    }
+}
+
 // With suns alone an eighth of what they give comes from far off as well, in a clear sky's colour. Beside a fill that the author
 // states it does not: that is then all there is from far off.
 TEST(Lights, AStatedFillStandsBesideAnAutomaticOneInThePlaceOfDaylight) {
@@ -474,6 +517,7 @@ TEST(Lights, WhatNothingDrawsYetIsRefusedByName) {
     const std::string said = refusal(s);
     EXPECT_NE(said.find(says), std::string::npos) << says << "\n  said: " << said;
   };
+  with("states inside_share, which nothing draws yet", [](Package& s, std::uint32_t n, S::SurfaceT&) { s.base(n, P::InsideShare, constant({0})); });
   with("coat is a Surface's", [](Package& s, std::uint32_t, S::SurfaceT&) { s.base(s.light(0, K::Directional), P::Coat, constant({1})); });
   with("sheen_roughness is a Surface's", [](Package& s, std::uint32_t, S::SurfaceT&) { s.base(s.light(0, K::Directional), P::SheenRoughness, constant({1})); });
   with("light_specular is a Light's", [](Package& s, std::uint32_t n, S::SurfaceT&) { s.base(n, P::LightSpecular, constant({0})); });
@@ -697,6 +741,71 @@ TEST(Lights, EveryKindIsDrawn) {
     ir::Diagnostics d;
     EXPECT_TRUE(ir::build_package(s.wire(), d)) << angle << ": " << messages(d);
   }
+}
+
+// What a Cutter took from a body sends no light on and is in none's way, and the face that it leaves does as any skin: an orange block that
+// is cut lights its surroundings as one that was made as large as what is left, whatever shape cuts it there.
+TEST(SentLight, ABodyThatIsCutSendsOnWhatIsLeftOfIt) {
+  const auto sent = [](std::optional<S::CutterShape> by, double until, std::array<double, 3> inside = {.9, .4, .05}, bool of = false) {
+    Package s;
+    const auto eye = s.camera();
+    s.base(eye, P::Translation, constant({0, 0, 9}));
+    const auto block = [&](std::array<double, 3> low, std::array<double, 3> high, std::vector<double> color) {
+      std::vector<double> p;
+      for (int k = 0; k < 8; ++k)
+        for (std::size_t a = 0; a < 3; ++a) p.push_back((k >> a & 1) ? high[a] : low[a]);
+      const auto n = s.mesh(0);
+      s.resources.back() = mesh_data(p, {0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5});
+      s.pkg->composition->nodes[n]->domain = S::RadiometricDomain::SceneReferred;
+      s.base(n, P::BaseColor, constant(color));
+      return n;
+    };
+    block({-6, -4, -1}, {6, 4, 0}, {.7, .7, .7});
+    block({1.4, -1.5, 0}, {1.6, 1.5, 2.5}, {.7, .7, .7});  // which the cut faces
+    const auto solid = block({-1, -1, 0}, {until, 1, 2}, {.9, .4, .05});
+    s.pkg->composition->nodes[solid]->kind.AsSurface()->body = true;
+    if (by) {
+      S::CutterT c;
+      c.shape = *by;
+      S::NodeKindUnion k;
+      k.Set(std::move(c));
+      const auto cutter = s.add(std::move(k), 0, "Cutter");
+      const double size = *by == S::CutterShape::Box ? 10 : 2000;
+      if (*by == S::CutterShape::HalfSpace) s.base(cutter, P::Rotation, constant({.5, .5, .5, .5})), s.base(cutter, P::Translation, constant({.2, 0, 0}));  // its z along x
+      else s.base(cutter, P::Scale, constant({size, size, size})), s.base(cutter, P::Translation, constant({.2 + size / 2, 0, 0}));
+      s.pkg->composition->nodes[solid]->cut_by = {cutter};
+      s.base(solid, P::CutColor, constant(of ? std::vector<double>{1, 0, 0} : std::vector<double>{inside[0], inside[1], inside[2]}));
+    }
+    if (of) {  // by an Inside, which goes before CutColor
+      S::NodeKindUnion k;
+      k.Set(S::InsideT{});
+      const auto in = s.add(std::move(k), 0, "Inside");
+      s.shader_value(in, "color", {inside[0], inside[1], inside[2]});
+      s.pkg->composition->nodes[solid]->kind.AsSurface()->inside = in;
+    }
+    s.base(s.light(0, K::Sky), P::Illuminance, constant({1}));
+    s.t().root = s.frames(1);
+    const auto b = build(s);
+    ir::Diagnostics d;
+    const auto open = b ? ir::parse_container(b->file, ir::Verify::Full, d) : std::nullopt;
+    const auto out = open ? bake_sent_light(*open, d, {.threads = 4, .most_places = 1}) : std::nullopt;
+    EXPECT_TRUE(out && out->places.size() == 1) << messages(d);
+    return out ? out->numbers : std::vector<SentLight::Place>{};
+  };
+  // By the light of the sky, how far two are from each other, as a part of the one.
+  const auto apart = [](const std::vector<SentLight::Place>& a, const std::vector<SentLight::Place>& b) {
+    double off = 0, all = 0;
+    for (std::size_t i = 0; i < 3 && i < std::min(a.size(), b.size()); ++i)
+      for (std::size_t c = 0; c < 3; ++c)
+        for (std::size_t k = 0; k < 4; ++k) off += std::abs(double(a[i][c][k] - b[i][c][k])), all += std::abs(double(b[i][c][k]));
+    return off / all;
+  };
+  const auto made = sent(std::nullopt, .2), whole = sent(std::nullopt, 1);
+  EXPECT_GT(apart(whole, made), .05);
+  for (const auto by : {S::CutterShape::HalfSpace, S::CutterShape::Box, S::CutterShape::Ball, S::CutterShape::Cylinder}) EXPECT_LT(apart(sent(by, 1), made), .01) << S::EnumNameCutterShape(by);
+  const auto blue = sent(S::CutterShape::HalfSpace, 1, {0, 0, 1});
+  EXPECT_GT(apart(blue, made), .01) << "the face is in the colour that the body has inside";
+  EXPECT_LT(apart(sent(S::CutterShape::HalfSpace, 1, {0, 0, 1}, true), blue), 1e-6);
 }
 
 }  // namespace

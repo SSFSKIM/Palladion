@@ -39,7 +39,7 @@ struct Parts {
   // And whether polished surfaces mirror what stands about them (sky::kSkyMirror, Vulkan alone). Without, they show the
   // sky, the lamps and the mean of the measured light at their place, as on a Mac.
   bool mirrors = true;
-  // And those that one with TodayRoots::cards asks for (Vulkan alone, with "coverage2d").
+  // And those that one with TodayRoots::cards asks for (with "coverage2d").
   bool cards = true;
   // And with rays, those that one with TodayRoots::samples asks for: all of the light, followed to its end.
   bool traced = false;
@@ -53,6 +53,8 @@ struct Parts {
   bool layers = false;
   // Of the one scene that a program draws (SceneWorkers::brought): add_rows' tables, null for none.
   std::shared_ptr<const rows::Package> rows{};
+  std::shared_ptr<const package::Package> shaders{};  // and add_shaders' own, by make_job
+  std::shared_ptr<const exprnodes::Package> formulas{};  // and add_kernels', by make_job: a `master` preset asks for them
 };
 
 // Every node, form and output a package's frames use on a device class, frozen. Of the surfaces given as a formula, only

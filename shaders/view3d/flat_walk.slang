@@ -50,6 +50,9 @@ struct Flat {
 #endif
     float depth(uint s) { return s < 4u ? sampleDepthAt(z.x, z.yz, s) : z.x; }
 };
+#ifdef VIEW_AIR
+static float flatFrom = -1.0, flatTo = 2.0;  // only those whose depth lies between are asked for
+#endif
 // Its own opaque tiles hold their samples themselves.
 Flat flatAt(uint k, int2 p, FlatGround ground) {
     CardPicture* cards = cardPictures(gRes.shaded);
@@ -61,6 +64,9 @@ Flat flatAt(uint k, int2 p, FlatGround ground) {
 #endif
     if ((f.spot.word & 7u) == LAYER_EMPTY) return f;
     f.z = c.depthThere(float2(p) + 0.5);
+#ifdef VIEW_AIR
+    if (!(f.z.x >= flatFrom && f.z.x < flatTo)) return f;
+#endif
     [ForceUnroll] for (uint s = 0; s < 4; ++s) {
         const float at = f.depth(s);
         if (!(at >= 0.0 && at <= 1.0)) continue;  // nearer or farther than the camera sees
@@ -90,6 +96,7 @@ struct FlatFold {
         const uint m = f.samples & samples & open;
         if (m == 0u) return;
         const float4 v = flatLight(f);
+        if (all(v == 0.0)) return;  // beside its paths, in a tile that they cross
         changed |= m;
         [ForceUnroll] for (uint s = 0; s < 4; ++s) {
             if ((m >> s & 1u) == 0u) continue;
@@ -144,18 +151,30 @@ bool foldFlat(int2 p, FlatGround ground, uint at, uint samples, inout FlatFold f
     }
     return true;
 }
-void flatsOver(int2 p, inout uint4 words[4]) {
+// Whether a card may show there.
+bool flatsNear(int2 p) {
     CardDraws* draws = cardDraws(gRes.shaded, cardPictures(gRes.shaded)[0]);
-    if (draws->words == 0u) return;
+    if (draws->words == 0u) return false;
     FlatBits bits = FlatBits(draws, p);
-    if (!bits.more()) return;
+    return bits.more();
+}
+// Whether any shows; `left` is what they let through at each sample.
+bool flatsOver(int2 p, inout uint4 words[4], out float4 left) {
+    left = 1.0;
+    CardDraws* draws = cardDraws(gRes.shaded, cardPictures(gRes.shaded)[0]);
+    if (draws->words == 0u) return false;
+    FlatBits bits = FlatBits(draws, p);
+    if (!bits.more()) return false;
     const FlatGround ground = FlatGround(p);
     FlatFold fold = FlatFold();
     if (bits.last() < draws->ordered) {  // their records are in order at every pixel
         while (fold.open != 0u && bits.more()) fold.under(flatAt(bits.next(), p, ground), 15u);
-    } else if (!foldFlat(p, ground, 4u, 15u, fold)) {
-        fold = FlatFold();
-        for (uint s = 0; s < 4; ++s) foldFlat(p, ground, s, 1u << s, fold);
+    } else {
+        // For the pixel, and where that doesn't do for each sample: from one place in the kernel.
+        [loop] for (uint n = 0; n < 5u; ++n) {
+            if (n == 1u) fold = FlatFold();
+            if (foldFlat(p, ground, n == 0u ? 4u : n - 1u, n == 0u ? 15u : 1u << (n - 1u), fold) && n == 0u) break;
+        }
     }
     [ForceUnroll] for (uint s = 0; s < 4; ++s) {
         if ((fold.changed >> s & 1u) == 0u) continue;
@@ -164,12 +183,18 @@ void flatsOver(int2 p, inout uint4 words[4]) {
         const float2 last = unpackHalf2(w.w);
         float3 l = float3(unpackHalf2(w.z), last.x);
         float sent = last.y;
-        const float left = fold.left[s];
-        const float3 o = fold.light[s] + left * ow.rgb;
-        overItsOwn(l, sent, ow, float4(o, left * ow.w));
-        const float3 r = left * l;
-        words[s] = uint4(packHalf2(o.r, o.g), packHalf2(o.b, left * ow.w), packHalf2(r.r, r.g), packHalf2(r.b, left * left * sent));
+        const float through = fold.left[s];
+        left[s] = through;
+        const float3 o = fold.light[s] + through * ow.rgb;
+        overItsOwn(l, sent, ow, float4(o, through * ow.w));
+        const float3 r = through * l;
+        words[s] = uint4(packHalf2(o.r, o.g), packHalf2(o.b, through * ow.w), packHalf2(r.r, r.g), packHalf2(r.b, through * through * sent));
     }
+    return fold.changed != 0u;
+}
+bool flatsOver(int2 p, inout uint4 words[4]) {
+    float4 left;
+    return flatsOver(p, words, left);
 }
 // Where the pixel has a list they join it, in any order: how many links they add. They take the places that are left
 // (fragments.slang), and what is over takes nodes, eight at a time

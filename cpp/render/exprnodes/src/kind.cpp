@@ -15,7 +15,15 @@ void register_kind(Registry& r) {
   ParamDecl surfaces;
   surfaces.name = "surfaces";
   surfaces.type = ParamType::Hash;
-  k.params = {surfaces};
+  ParamDecl textured;
+  textured.name = "textured";
+  textured.type = ParamType::Bool;
+  textured.shape = true;
+  k.params = {surfaces, textured};
+  PortDecl fields;
+  fields.name = "fields";
+  fields.list = true;
+  k.inputs = {fields};
   k.output = fixed(ProductType{Domain::Data, Structure::Records, Coverage::None, {}});
   k.ids = false;
   k.reuse = Reuse::Shared;
@@ -27,6 +35,7 @@ void register_kind(Registry& r) {
   points.name = "points";
   points.domain = Domain::Data, points.structure = Structure::Records;
   bend.inputs = {points};
+  bend.params.resize(1);  // it reads no pictures
   bend.params[0].name = "shapes";
   std::string error;
   if (!r.add_kind(std::move(k), &error) || !r.add_kind(std::move(bend), &error)) throw std::logic_error("exprnodes: " + error);
