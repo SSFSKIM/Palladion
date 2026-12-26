@@ -33,9 +33,9 @@ OFTEN = 12
 #: How far from straight up a limb's outside may face and still hold something, as its cosine: some 70 degrees.
 STEEP = .34
 #: How stiff what lies is, of its bones' weight: cloth and rope fall in a bow over an edge, and not in a corner.
-BENDS = .4
+BENDS = .6
 #: How far a bone may be folded back on the one before it (radians).
-FOLD = 2.4
+FOLD = 2.0
 #: How far off something may be for a bone to be kept from going into it in the same step, and how far a step at most puts it out, both of a bone's length.
 REACH, PUSH = .3, .3
 #: What stands end on to a thing gives way as if it leaned by this much, as its sine: a rope that comes down on the floor doesn't stand on it. `SOFT`: what gives when a push finds
@@ -71,11 +71,13 @@ class On(NamedTuple):
 
 
 class Hangs(NamedTuple):
-    """How a chain hangs, each at the frame before and at this one: the place of its root in the scene, how far what carries it has turned, and how far from there the pose has each bone."""
+    """How a chain hangs, each at the frame before and at this one: the place of its root in the scene, how far what carries it has turned, how far from there the pose has each bone,
+    and how much of what carries it is the pose of the joint that it hangs from."""
 
     root: tuple
     carrier: tuple
     lies: Sequence[tuple]
+    posed: tuple = (0.0, 0.0)
 
 
 #: How many numbers the state has of a bone: its swing (`loose.Swung`), then what it lies on, 1 for the first of these, with a bit above that for each that it has been off; where it is held on that, in
@@ -160,7 +162,8 @@ def step(bones: Sequence[tuple], how: Spring, hangs: Hangs, linear: tuple, tilt,
     def small(k, *st):
         swung, held, lies = [st[SWUNG * i:SWUNG * (i + 1)] for i in range(n)], [st[SWUNG * n + LIES * i:SWUNG * n + LIES * (i + 1)] for i in range(n)], []
         between = lambda p, s=(k + 1) / many: p[0] + s * (p[1] - p[0])  # noqa: E731
-        root, before, asked = tuple(map(between, hangs.root)), tuple(between(p, k / many) for p in hangs.root), 0.0
+        root, before = tuple(map(between, hangs.root)), tuple(between(p, k / many) for p in hangs.root)
+        asked = m.minimum(abs(between(hangs.posed)) / ASKS, 1.0)
         for turn in hangs.lies:
             asked = m.maximum(asked, m.minimum(abs(between(turn)) / ASKS, 1.0))
             lies.append(limp * st[-1] * (1 - asked))
@@ -320,11 +323,12 @@ DRAWN = .5
 
 class Hung(NamedTuple):
     """A loose chain of a figure as its expressions have it: each bone at rest, what it hangs from (`skeleton.Placed`), how far the pose has it, its three trackers (`loose.bone`), how thick what is
-    drawn on it is there, and how far it had turned as the film begins."""
+    drawn on it is there, and how far it had turned as the film begins. `posed`: how far the pose turns the joint that it hangs from."""
 
     bones: list
     root: tuple
     carrier: object
+    posed: object
     lies: list
     nodes: list
     thick: list
@@ -353,8 +357,8 @@ def writes(chain: Hung, how: Spring, stage: Stage, linear: tuple, ons: Callable[
             return [v for two in zip(values[::2], values[1::2]) for v in kept(*two)]
 
         root = stage.out(*chain.root)
-        before = was([*root, chain.carrier, *chain.lies])
-        hangs = Hangs(tuple(zip(before[:2], root)), (before[2], chain.carrier), list(zip(before[3:], chain.lies)))
+        before = was([*root, chain.carrier, chain.posed, *chain.lies])
+        hangs = Hangs(tuple(zip(before[:2], root)), (before[2], chain.carrier), list(zip(before[4:], chain.lies)), (before[3], chain.posed))
         its = [v if lands.thick is None else lands.thick for v in chain.thick]
         lying = [(c, [OVER * v * size for v in its]) for c in ons(OVER * min(its) * at_first(size, 1.0))]
         if (y := floor()) is not None:

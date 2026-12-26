@@ -600,7 +600,7 @@ class Rig(Sees):
         placed = s.placed(moves, keep=keep, loose={j: loose(j, *how) for j, how in self._loose.items()})
         for name, bones in hung.items():
             on, ground, lands = self._lands[name]
-            chain = Hung([b for b, *_ in bones], (bones[0][1].x, bones[0][1].y), bones[0][1].turn, [v for _, _, v, _ in bones], [v for *_, v in bones], self._thick(name, len(bones)))
+            chain = Hung([b for b, *_ in bones], (bones[0][1].x, bones[0][1].y), bones[0][1].turn, moves.turn.get(s.along(name)[0], 0.0), [v for _, _, v, _ in bones], [v for *_, v in bones], self._thick(name, len(bones)))
             stepped = Stepped(steps_of(chain, self._loose[s.along(name)[1]][1], stage, tuple(self.node.read_world(i) for i in (0, 1, 4, 5)),
                                        functools.partial(self._lain_on, name, on), functools.partial(self._floor, ground), lands))
             for t in (n for *_, nodes in bones for n in nodes):
