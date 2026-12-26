@@ -13,6 +13,7 @@ import pytest
 import palladion as P
 from palladion.core.tests.test_order_and_skew import film, pld_ir  # noqa: F401  (fixtures)
 
+from ..reads import now
 from .test_figure import girl, keys, values, watched
 
 FPS = 24
@@ -203,6 +204,29 @@ def test_it_lies_over_the_palm_and_under_the_thumb(film) -> None:
     assert set(seen) == {before, held}
     k = [i for i, p in enumerate(seen) if p == held]
     assert k == list(range(k[0], k[-1] + 1)) and .4 * FPS < 2 * k[0] < .78 * FPS and 2.22 * FPS < 2 * k[-1] < 2.9 * FPS
+
+
+def test_what_goes_from_one_to_another_lies_in_the_hand_that_has_it(film) -> None:
+    s, a, b = P.Scene(fps=FPS), with_thumbs("a"), with_thumbs("b")
+    b.stretch(-1, 0, about_point=P.ORIGIN).shift((-2.3, 0, 0))
+    cup = P.Square(.2, key="cup", fill_opacity=1).move_to((-1.2, 2.6, 0))
+    s.add(cup, a, b)
+    s.play(P.Act(a, {.8: {R: {"at": cup, "holds": cup}}, 3.4: {R: {"at": None}}}), P.Act(b, {2.0: {R: {"at": cup, "holds": cup}}, 2.8: {R: {"at": (-1.3, 2.7)}}}))
+    draws, of = film(s), ("cup", "a r palm", "a r thumb", "b r palm", "b r thumb")
+    assert painted(draws, 2, *of) == "cup a r palm a r thumb b r palm b r thumb"
+    assert painted(draws, 30, *of) == "a r palm cup a r thumb b r palm b r thumb"
+    assert painted(draws, 84, *of) == "a r palm a r thumb b r palm cup b r thumb"  # once the other has let go and gone
+
+
+@pytest.mark.parametrize("how", ("as drawn", "mirrored"))
+def test_a_hand_points_where_it_is_told_whatever_its_forearm_does(how) -> None:
+    g, s = STANDS[how](girl()), P.Scene(fps=FPS)
+    s.add(g)
+    x, y = reach(g)
+    for at, way, angle in (((x, y + .8), "up", 90), ((x + .1, y + .5), "in", 0), ((x, y + .6), (1, 1), 45)):
+        s.play(P.Act(g, {.6: {R: {"at": (x, y + .3)}}, 1.2: {R: {"at": at, "fingers": way}}}))
+        t = float(now([g._places[R].node.read("angle")], "a hand")[0]) + g._way_drawn(R)  # as the figure has it, whose right hand is on our left
+        assert math.degrees(math.remainder(t - math.radians(angle), 2 * math.pi)) == pytest.approx(0, abs=.5), way
 
 
 def test_two_hands_on_one_thing_have_their_thumbs_over_it(film) -> None:
