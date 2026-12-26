@@ -19,7 +19,7 @@ import math
 import numpy as np
 
 from palladion import expr as X
-from palladion.core import Camera, FormLamp, Light, Tracker, lighting
+from palladion.core import Camera, FormLamp, Light, Shader, ShaderValue, Tracker, lighting
 from palladion.core import nodes as N
 from palladion.core.scene import SceneInvalid
 from palladion.core.tables import Copies
@@ -47,16 +47,16 @@ _PLACING = ("translation", "rotation", "angle", "scale", "skew")
 
 _UNTURNED = {"rotation": (0.0, 0.0, 0.0, 1.0), "angle": 0.0}
 
-_PANEL = "`P.Lamp((-3, -4, 5), size=(2, 1), aim=clock)`"
-_FAR = "`P.Lamp(direction=(-.8, -.5, .6))`"
-_NO_UNITS = f"a lamp without a size= lights drawings, which know no units: strength= says how strong it is. For solids, {_PANEL}"
+PANEL = "`P.Lamp((-3, -4, 5), size=(2, 1), aim=clock)`"
+FAR = "`P.Lamp(direction=(-.8, -.5, .6))`"
+_NO_UNITS = f"a lamp without a size= lights drawings, which know no units: strength= says how strong it is. For solids, {PANEL}"
 # Why a word is not of a lamp, by what the lamp is: at a place ("near"), far away ("far"), a panel.
 _NOT_OF = {
     "far": {
         "aim": "a lamp far away shines from its `direction` everywhere. One that shines at a thing stands at a place and has a "
-               f"size=: {_PANEL}",
+               f"size=: {PANEL}",
         "size": "a lamp far away has no size: angular_size= says how wide it looks, in radians. A panel stands at a place: "
-                f"{_PANEL}",
+                f"{PANEL}",
         "front": "front= is of a lamp at a place, how far that is before the picture; the third number of a direction says it of one far away",
         "reach": "reach= is of a lamp at a place: one far away is as strong everywhere",
         "power": "a lamp far away has no power of its own: illuminance= says what it gives a surface that faces it, in lux"},
@@ -66,12 +66,12 @@ _NOT_OF = {
         "reach": "a panel's light weakens with the distance by itself: reach= is of a lamp for drawings alone",
         "angular_size": "how wide a panel is its size= says, in units of the scene; angular_size= is of a lamp far away"},
     "near": {
-        "direction": f"a lamp is what it was made as: one far away is {_FAR}",
-        "aim": f"a lamp that shines at a thing has a size=: {_PANEL}",
-        "size": f"a lamp is what it was made as: say size= where it is made, {_PANEL}",
-        "angular_size": f"angular_size= is of a lamp far away, {_FAR[:-2]}, angular_size=.05)`",
+        "direction": f"a lamp is what it was made as: one far away is {FAR}",
+        "aim": f"a lamp that shines at a thing has a size=: {PANEL}",
+        "size": f"a lamp is what it was made as: say size= where it is made, {PANEL}",
+        "angular_size": f"angular_size= is of a lamp far away, {FAR[:-2]}, angular_size=.05)`",
         "power": _NO_UNITS, "illuminance": _NO_UNITS,
-        "casts_shadows": f"a lamp without a size= lights drawings, which cast none. For solids, {_PANEL}"},
+        "casts_shadows": f"a lamp without a size= lights drawings, which cast none. For solids, {PANEL}"},
 }
 _UNITS = ("power", "illuminance")
 
@@ -118,7 +118,7 @@ class Lamp(Dot):
                                         ("illuminance", illuminance), ("front", front), ("reach", reach), ("angular_size", angular_size),
                                         ("casts_shadows", casts_shadows)) if v is not None}
         if at is None and size is not None and direction is None:
-            raise ValueError(f"a panel stands at a place: {_PANEL}")
+            raise ValueError(f"a panel stands at a place: {PANEL}")
         if (at is None) == (direction is None):
             raise ValueError("a lamp is at a place, `P.Lamp(candle, front=1.5)`, or shines from a direction, "
                              "`P.Lamp(direction=(-.8, .5, .3))`: say one of the two")
@@ -348,7 +348,7 @@ class Lamp(Dot):
         from .mirror import seen_in
 
         if self._kind == "near":
-            raise ValueError(f"mirror_in is for a lamp that lights solids, {_PANEL}")
+            raise ValueError(f"mirror_in is for a lamp that lights solids, {PANEL}")
         how = "captured" if is_view(self) else "live" if isinstance(thing, Mobject) and is_view(thing) else "numbers"
         spot, way = seen_in(thing, at, camera, how)
         if not is_view(self):
@@ -523,7 +523,9 @@ def stand(compiler) -> None:
             if t.node.parent is lamp.node:  # one that something reads comes back by itself
                 lamp.node.children.remove(t.node)
                 t.node.parent = None
+    made: dict[int, Light] = {}  # by the id of the lamp's node
     if lighting.first_lit(order) is None:
+        _tell(core, order, made)
         return
     of_drawings, used = compiler.__dict__.get("_for_drawings", ()), {id(lamp) for lamp in uses}
     eye = None
@@ -532,7 +534,7 @@ def stand(compiler) -> None:
             continue
         if lamp._kind == "near":
             if id(lamp) not in used and lamp._front.base == 1.5 and lamp._reach.base == 0:
-                raise SceneInvalid(f"a lamp for solids has a size=, {_PANEL}, or is far away, {_FAR}: this one lights drawings alone, "
+                raise SceneInvalid(f"a lamp for solids has a size=, {PANEL}, or is far away, {FAR}: this one lights drawings alone, "
                                    "those it is given to, `fox.set_light(lamp)`. A small ball of light, radius=, comes with the local lamps",
                                    lamp.node.site)
             continue
@@ -542,13 +544,52 @@ def stand(compiler) -> None:
                                "at in spots))`", lamp.node.site)
         _refuse_flat(lamp)
         at = _Place(compiler, lamp)
-        core.root.add(at.light())
+        core.root.add(light := at.light())
+        made[id(lamp.node)] = light
         if id(lamp) in used:
             eye = eye or _Eye(core, order)
             eye.show(lamp, at)
         else:
             lamp.node.children.remove(lamp._lamp)
             lamp._lamp.parent = None
+    _tell(core, order, made)
+
+
+def told_of() -> None:
+    """A material is told of a lamp."""
+    _MADE[0] = True
+
+
+def _tell(core, order, made: dict) -> None:
+    """Has the materials that are told of lamps (`ShaderMaterial(lamps=)`) name the lights of these. A thing that was copied with a lamp
+    (`copying._name`) goes by the copy where that is on the scene: it then wears a shader of its own, whose numbers are the other's."""
+    lit = {id(n) for n, _ in order if isinstance(n, Light)}
+    worn: dict = {}
+    for n, _ in order:
+        of = getattr(n, "shader", None)
+        if of is None or not of.lamps:
+            continue
+        copied, lights = {id(a): b for a, b in n.__dict__.get("_palladion_lamps", ())}, []
+        for lamp in of.lamps:
+            found = (made.get(id(x), x if id(x) in lit else None) for x in (copied.get(id(lamp)), lamp))
+            if (light := next((x for x in found if x is not None), None)) is None:
+                raise SceneInvalid(f"{of.type_name} {of.type_of!r} follows the lamp made at {lamp.site[0]}:{lamp.site[1]}, which is not in the "
+                                   "scene: add it, `scene.add(lamp)`", of.site)
+            lights.append(light)
+        worn.setdefault(id(of), (of, {}))[1].setdefault(tuple(map(id, lights)), (tuple(lights), []))[1].append(n)
+    for of, by in worn.values():
+        (first, _), *others = by.values()
+        for lights, wearers in others:
+            values = [ShaderValue(v.field, v.element, v.size) for v in of.children]
+            for one, v in zip(values, of.children, strict=True):
+                one.value, one.site = _own(v, "value"), v.site
+            own = Shader(of.source, of.type_of, *values, textures=of.textures, samplers=of.samplers, material=True, lamps=lights,
+                         type_name=of.type_name)
+            own.site = of.site
+            for n in wearers:
+                n.shader = own
+        core.enroll(of)
+        of.lamps = first
 
 
 def settle(core, compiler) -> None:

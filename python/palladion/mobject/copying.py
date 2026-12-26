@@ -205,6 +205,10 @@ def _name(memo: dict) -> None:
                 n.edged = edged.under(memo)
             if (lamp := n.__dict__.get("_palladion_lamp")) is not None:
                 n._palladion_lamp = memo.get(id(lamp), lamp)
+            if (worn := n.__dict__.get("shader")) is not None and worn.lamps and not SHADOW[0]:  # its lamps that were copied with it
+                had = {id(a): b for a, b in n.__dict__.get("_palladion_lamps", ())}
+                now = [(a, had.get(id(a), a)) for a in worn.lamps]
+                n._palladion_lamps = tuple((a, memo.get(id(b), b)) for a, b in now)
             for name in n.NAMES:
                 use = getattr(n, name)
                 at = use.node if isinstance(use, PaintUse) else use
