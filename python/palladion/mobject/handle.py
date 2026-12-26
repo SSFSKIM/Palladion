@@ -54,7 +54,7 @@ from palladion.core.nodes import Morph, _Path2D
 from . import at_line, in_frame
 from . import manim_math as mm
 from .effects import EffectsMixin
-from .membership import follow, link, linked
+from .membership import follow, link, linked, reading
 from .placement import Placement
 from . import stepping as _stepping
 from .stepping import CALL
@@ -1076,6 +1076,8 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
     `add` converts the incoming node's transform) passes."""
     if _IN_CALL and (call := CALL.get()) is not None:  # a base edit no primitive journals, in a baked call
         call.refuse_edit(handle, "the members" if membership else f"the base ({_authored_method()})")
+    if reading.groups:  # an asker's own way of a read edits something
+        reading.groups.clear()
     if _QUIET[0]:
         return
     at_line.stop(handle)

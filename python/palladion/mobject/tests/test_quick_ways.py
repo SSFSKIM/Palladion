@@ -517,6 +517,20 @@ def test_a_class_that_stretches_its_own_way_is_asked() -> None:
     assert Mine(width=3, height=1).width == pytest.approx(6)
 
 
+def test_a_class_that_reads_its_own_way_is_asked_for_its_size() -> None:
+    class Doubled(P.Rectangle):
+        def _point_groups(self, anchors):
+            return [(2 * a, off) for a, off in super()._point_groups(anchors)]
+
+    assert Doubled(width=4, height=1).width == pytest.approx(4)
+
+
+def test_a_masked_point_is_read_component_by_component() -> None:
+    v = np.ma.array([1.0, 3.0, 2.0], mask=[False, True, False])
+    with pytest.warns(UserWarning, match="masked element"):
+        assert np.isnan(values.as_point(v)[1])
+
+
 # -- several reads of one object by one asker -----------------------------------------------
 
 def test_what_one_asker_looks_at_is_worked_out_once_and_not_kept(monkeypatch) -> None:
@@ -529,6 +543,17 @@ def test_what_one_asker_looks_at_is_worked_out_once_and_not_kept(monkeypatch) ->
         assert group.get_right()[0] == pytest.approx(9.08)
     group[0].scale(2)
     assert group.height == pytest.approx(4) and reading.groups is None
+
+
+def test_a_read_that_edits_is_seen_by_the_next_one() -> None:
+    class Shy(VGroup):
+        def get_critical_point(self, direction):
+            if super().get_critical_point(P.ORIGIN)[0] < 3:
+                self[0].shift(3 * P.RIGHT)
+            return super().get_critical_point(direction)
+
+    low, _, high = Shy(P.Square()).get_bounding_box()
+    assert (low[0], high[0]) == (pytest.approx(2), pytest.approx(4))
 
 
 # -- numbers among numbers --------------------------------------------------------------------

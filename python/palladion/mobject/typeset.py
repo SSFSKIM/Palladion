@@ -397,7 +397,8 @@ class Typeset(VectorFamily, Mobject):
             return True
         request, em = made[1]
         try:
-            same = asks_still(self.node, self._KIND, request) and em == self.node.style.font_size
+            same = (asks_still(self.node, self._KIND, request) if type(self)._request is Typeset._request
+                    else self._request() == request) and em == self.node.style.font_size
         except Exception:
             return False  # measured again, which reports it
         provider = current_measure_provider()

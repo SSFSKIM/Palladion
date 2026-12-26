@@ -167,3 +167,21 @@ def test_a_node_asks_still_what_it_asked_until_one_of_its_inputs_changes() -> No
             if name != "text" or field in ("source", "weight", "italic", "font_family"):
                 changed(t, field, value)
             assert asks_still(t.node, kind, request) == (node_request(t.node, kind) == request), (name, field)
+
+
+def test_a_class_that_asks_its_own_way_is_measured_by_what_it_asks() -> None:
+    class Other(Text):
+        says = "small"
+
+        def _request(self):
+            return dataclasses.replace(super()._request(), source=self.says)
+
+    class ByLength(RecordedBoxes):
+        def ink_box(self, request):
+            return 0.0, 0.0, float(len(request.source)), 1.0
+
+    with using_measure_provider(ByLength()):
+        t = Other("words")
+        narrow = t.width
+        t.says = "longer text"
+        assert t.width > narrow

@@ -275,9 +275,9 @@ def as_point(v, what: str = "a point"):
     if isinstance(v, Vector):
         comps = list(v)
     elif isinstance(v, np.ndarray) and v.dtype != object:
-        if v.dtype == float and v.shape == (3,):
+        if v.dtype == float and v.shape == (3,) and type(v) in (np.ndarray, Static):
             return np.array(v).view(Static)
-        comps = v.astype(float).reshape(-1).tolist()
+        comps = list(v.astype(float).reshape(-1))
     else:
         try:
             comps = list(v)

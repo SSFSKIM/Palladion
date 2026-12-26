@@ -839,7 +839,7 @@ class VMobject(VectorFamily, Mobject):
 
     def _plain_points(self) -> np.ndarray | None:
         P = self._pts
-        if P.dtype == object or self._submobjects or _own_way(type(self), _READ_BY):
+        if P.dtype == object or self._submobjects or self._bent is not None or _own_way(type(self), _READ_BY):
             return None
         return P if self.node.is_unplaced() and owner_of(self) is None else None  # not in a stepped bake's call either
 
@@ -863,7 +863,7 @@ class VMobject(VectorFamily, Mobject):
     def _size_at_once(self, width, height) -> bool:
         """`stretch_to_fit_width` and `stretch_to_fit_height` of a new shape, by numbers, as one edit."""
         if (_IN_CALL or type(width) not in _NUMBERS or type(height) not in _NUMBERS or not len(self._pts)
-                or not self._takes_points() or _own_way(type(self), _SIZED_BY)):
+                or not self._takes_points() or _own_way(type(self), _SIZED_BY) or self._plain_points() is None):
             return False
         P, ends = self._pts, mm.anchor_rows(len(self._pts))
         for dim, length in enumerate((width, height)):
