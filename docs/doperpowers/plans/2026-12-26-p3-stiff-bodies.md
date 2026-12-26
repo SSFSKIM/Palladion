@@ -101,7 +101,7 @@ Speed on an L4 beside other jobs: twenty blocks and a ball, 4 s of film in 2.5 s
 
 **What a run is worked out from.** All is read from the scene as it is before anything of the run is there, so nothing of it may go by what a run gives (`check_bake_reads`, by steps, reads and rows of tables). One way round is right and allowed: while a thing is held it is where its lead is, so its lead may go by it (`ball.animate.move_to`), and by others of the run that are held as long (`led_by_others`, which the job asks). What takes steps (a spring that follows, an updater) is worked out before any run, so it can't follow what a run gives; it is refused by name, in the check for what the package declares and at the step stage for what a script asks as it runs. **The gain ahead:** run these tracks after the rows are filled; then springs and updaters follow what falls.
 
-*Not done yet, each refused by name:* `.hold()` after a release, things that touch figures, cloths or copies (`touches=P.Copies`, a Galton board), things in a space that moves, `together=` after a play, parts that move or change their shape within a loose thing, a size that changes, followers that take steps. *Not done and not said:* a wind doesn't move them; a copy of a loose thing isn't loose.
+*Not done yet, each refused by name:* `.hold()` after a release, things that touch figures or copies (`touches=P.Copies`, a Galton board), things in a space that moves, `together=` after a play, parts that move or change their shape within a loose thing, a size that changes, followers that take steps. *Not done and not said:* a wind doesn't move them; a copy of a loose thing isn't loose.
 
 ## Cloth and stiff bodies in one run (step 4, on `p3/together`)
 
@@ -116,9 +116,17 @@ Speed on an L4 beside other jobs: twenty blocks and a ball, 4 s of film in 2.5 s
 
 *Known, and to be gained later:* a step whose small steps were too long is begun anew as a whole, where stiff bodies alone go on from the last good period. Cloth under a load stretches four times too much (`kSoft`, chosen for cloth that carries itself): a tablecloth of cotton pulled from under cups snaps back and throws them; one of silk works as it does in life.
 
-**What comes next** (design, not built):
+**What is tied together pulls both ways** (`ClothPin.stiff`, `kTied`). A pin's places may be those of a body: a point that is held there gives the body all that pulls at it, at that place, and one on a rope what the rope pulls with. The held point goes with the body in the same small step, so a crate under a parachute, or a flag on a pole that falls, needs nothing of its own.
 
-- *Schema:* the cloth's Bake names the Bake of the stiff bodies in whose run it is worked out (`with`), and both give what they give: samples of a shape, and a table. Those of the bodies' things and touched surfaces that the cloth names in its own reads are what it meets (`Together.meets`); what only the cloth names stays an obstacle of its own, a figure's skin too.
-- *The job:* one run of two Bakes, worked out in the bodies' space. The cloth's start, pins and winds are brought there by where its node lies, which must stand still in that space; what is drawn goes back into the node's own space as a sample is packed (rows of three by four in the cloth's record, beside `unit`).
-- *Words:* none new. `P.Cloth(..., touches=[cups])`, where cups are loose, or `P.Loose(cups, touches=[table, cloth])`: either makes it one run. Both steps are one: the finer of the two, up to 60 a second.
-- *After that:* pins on a loose thing, that pull it too (a flag on a falling pole, a sack, a hammock's rope); several cloths in a run; figures that push things; `.hold()`; `P.Push`.
+**The schema, the job and the words as built:**
+
+- *Schema:* the cloth's Bake names the Bake of the stiff bodies in whose run it is worked out (`Bake.with`), and both give what they give: samples of a shape, and a table. Those of the bodies' things that the cloth names in its own reads are what it meets; what only the cloth names stays an obstacle of its own. A `BakePin` whose `with` goes with one of the things is a tie to it.
+- *The job:* one run of two Bakes (`ClothRun` and `StiffRun` in `cpp/daemon/jobs/src/bakes.cpp`), worked out in the bodies' space and shown as "Cloth with Loose". The cloth's start, pins and winds are brought there by where its node lies, which must stand still in that space; what is drawn goes back into the node's own space as a sample is packed (`Cloth.home`). The run's name hangs on all of both, so a new colour works nothing out and a heavier cup works out both.
+- *Words:* none new. `P.Cloth(..., touches=[cups])`, where cups are loose, `P.Loose(cups, touches=[table, cloth])`, or a pin to a loose thing: any of them makes it one run (`core/bakes.py`, `_together`). Both steps are one, the finer of the two, up to 60 a second.
+- *Kept between steps*, beside places and speeds: how each led body was led and where it stood (`Stood`). A body at rest wakes when what it rests on goes.
+
+*Refused by name:* several cloths in a run, a cloth that meets two `P.Loose`, a cloth whose own node moves, one hung from points of a loose skin.
+
+*Known, and to be gained later:* what hangs from a cloth bobs on without losing height, since nothing in the cloth loses what a load puts into it (with `kSoft`, one piece of work).
+
+**What comes next:** several cloths in a run; figures that push things; `.hold()`; `P.Push`.
