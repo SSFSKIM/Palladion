@@ -839,8 +839,8 @@ class Camera(FrameCamera, Mobject):
 
     def _reach_out(self) -> None:
         """What is drawn is no nearer than `near` and no farther than `far`. Where none of them is said, nothing is too far, and
-        the near end leaves room for how near the camera comes to what it looks at, as far as the script tells; and to anything
-        else that it passes and would cut."""
+        the near end leaves room for how near the camera comes to what it looks at, as far as the script tells; and to any
+        solid else that it passes and would cut, unless it goes through one, which it is to cut (`nearest.nearest`)."""
         node, far = self.node, self._values["distance"]
         if node.near != 0.1 or self._ends:
             return

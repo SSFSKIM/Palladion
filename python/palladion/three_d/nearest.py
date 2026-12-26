@@ -148,6 +148,7 @@ def _through(way: Way, solid: Solid) -> bool:
     """Whether `way` goes through a side of `solid`. True as well where that would take long to find out."""
     back = np.linalg.inv(solid.place)
     size = float(np.linalg.norm((solid.high - solid.low) * np.linalg.norm(solid.place[:3, :3], axis=0)))
+
     def close(a, b, by=0.0):
         """Which pieces, `by` thick, may touch the box."""
         a, b = (x @ back[:3, :3].T + back[:3, 3] for x in (a, b))

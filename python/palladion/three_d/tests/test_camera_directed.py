@@ -303,6 +303,85 @@ def test_what_the_camera_goes_through_and_what_is_far_leave_the_near_end() -> No
     told.add(P.Sphere(radius=.01).shift((.04, 0, 1)))
     told.play(told.camera.animate.set(at=(0, 10, 1)))
     assert near_end(told) == .05
+
+
+def test_a_camera_that_goes_through_one_thing_shows_it_no_closer_for_the_sake_of_another() -> None:
+    wall, room = P.Box(4, .2, 4).shift((0, 0, 1)), P.Box(40, 40, 40)
+
+    def of(*things, **camera) -> float:
+        s = beside(P.Sphere(radius=.01).shift((.04, -5, 1)), *(x.copy() for x in things), **camera)
+        s.play(s.camera.animate.set(at=(0, 10, 1)))
+        return near_end(s)
+
+    assert of() < .02 and of(room) < .02, "the room it stands in all the while is no wall"
+    assert of(wall) == .1 and of(room, wall) == .1
+    assert of(room, at=(0, -30, 1)) == .1, "it comes in through the wall"
+    arch = P.Torus(major_radius=3, minor_radius=.5).rotate(P.PI / 2, axis=P.RIGHT).shift((0, 0, 1))
+    assert of(arch) < .02, "through a ring is through nothing"
+
+
+def test_the_near_end_goes_by_the_way_as_the_camera_goes_it(poses) -> None:
+    """Whatever the moves are, each frame's camera lies on the way that was looked at."""
+    from palladion.three_d.camera import Camera
+
+    found = []
+    s = scene()
+    ball = P.Sphere(radius=.3).shift((1, 0, 0))
+    s.add(ball)
+    c = s.camera
+    c.set(distance=9, azimuth=.3, elevation=.4)
+    for move in (lambda: c.animate.orbit(2, .3), lambda: c.animate.set(distance=3, azimuth=0), lambda: c.animate.set(look_at=(0, 1, 2), distance=8),
+                 lambda: c.animate.travel(2, 1), lambda: c.animate.set(at=(4, -5, 2)), lambda: c.animate.set(look_at=ball),
+                 lambda: P.MoveAlongPath(c, [(4, -5, 2), (5, 0, 3), (2, 6, 1), (0, 9, 0)]),
+                 lambda: c.animate(rate_func=P.there_and_back).orbit(1), lambda: c.animate.set(distance=.5)):
+        s.play(move(), run_time=1)
+    s.wait(.1)
+    whole = Camera._whole_way
+
+    def looked_at(self, moves) -> list:
+        ways = whole(self, moves)
+        found.append([w.at(np.linspace(w.shares[0], w.shares[-1], 4097)) for w in ways])
+        return ways
+
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(Camera, "_whole_way", looked_at)
+        eyes, _ = poses(s, *range(91))
+    lies = []
+    for eye in eyes:
+        off = np.inf
+        for p in found[0]:
+            a, b = (p[:-1], p[1:]) if (p[1:] != p[:-1]).any() else (p, p)
+            t = np.clip(((eye - a) * (b - a)).sum(1) / np.maximum(((b - a) ** 2).sum(1), 1e-300), 0, 1)
+            off = min(off, np.linalg.norm(a + (b - a) * t[:, None] - eye, axis=1).min())
+        lies.append(off)
+    assert max(lies) < 1e-4
+
+
+@pytest.mark.parametrize("film", [
+    lambda c, s: s.play(c.animate.set(at=(0, 10, 1)), c.animate(run_time=.5).travel(0, 1)),
+    lambda c, s: c.set(at=(0, -10 + X.time(), 1))])
+def test_a_way_that_the_script_does_not_tell_leaves_the_near_end(film) -> None:
+    s = beside(P.Sphere(radius=.01).shift((.04, 0, 1)))
+    film(s.camera, s)
+    s.wait(.1)
+    assert near_end(s) == .1
+
+
+def test_a_camera_at_rest_and_one_from_far_away_are_seen_to_be_near() -> None:
+    still = beside(P.Sphere(radius=.01).shift((.04, -9.97, 1)))
+    still.wait(1)
+    assert .001 < near_end(still) < .012
+    turns = beside(P.Sphere(radius=.01).shift((.04, -9.97, 1)))
+    turns.play(turns.camera.animate.set(look_at=(50, -10, 1)))
+    assert .001 < near_end(turns) < .012
+    comes = beside(P.Sphere(radius=1), at=(0, -1e7, 0), look_at=(0, 50, 0))
+    comes.play(comes.camera.animate(run_time=2).set(at=(0, -1 - 1e-4, 0)))
+    assert 1e-5 < near_end(comes) < 3e-5
+    round_it = beside(P.Sphere(radius=.01).shift((5.03, 0, 0)), at=(0, -5, 0), look_at=(0, 0, 0))
+    round_it.play(round_it.camera.animate.orbit(350 * D))
+    assert .003 < near_end(round_it) < .005, "on the arc, where no chord comes"
+
+
 def test_what_is_every_animations_is_the_cameras_too(monkeypatch) -> None:
     from palladion.timeline.animation import Animation
 
