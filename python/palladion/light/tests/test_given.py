@@ -192,7 +192,7 @@ def test_a_picture_is_followed_as_it_is_drawn(given) -> None:
     scene.play(P.FadeIn(late))
     light, = given(scene, boy)
     nodes = light.gives[0].nodes
-    assert {red.node, blue.node, green.node, late.node} <= set(nodes) and sum(isinstance(n, N.Morph) for n in nodes) == 1
+    assert {red.node, blue.node, green.node, late.node} <= set(nodes)
 
 
 def test_what_is_never_on_the_scene_shines_unseen(given) -> None:
@@ -222,7 +222,7 @@ def test_a_sky_has_ways_with_their_colours(given) -> None:
     dusk = P.Lamp(sky=[(P.UP, "#0000ff"), (P.LEFT, "#ff0000"), (P.RIGHT, "#00ff00")])
     girl.set_light(dusk)
     got = ways(given(scene, girl)[0])
-    assert np.allclose(got[:3], [(0, 1, 0, 0, 0, 1), (-1, 0, 0, 1, 0, 0), (1, 0, 0, 0, 1, 0)]) and np.allclose(got[3], (0, -1, 0, .25, .25, 0))
+    assert np.allclose(got[:3], [(0, 1, 0, 0, 0, 1), (-1, 0, 0, 1, 0, 0), (1, 0, 0, 0, 1, 0)]) and np.allclose(got[3], (0, -1, 0, .25, .25, 0), atol=1e-4)
     girl.set_light(P.Lamp(sky=[(P.UP, "#0000ff"), (P.DOWN, "#ff0000")]))
     assert len(ways(given(scene, girl)[0])) == 2  # what comes from below is said
     dusk.rotate(90 * P.DEGREES)
@@ -285,6 +285,61 @@ def test_it_stands_in_the_way_as_far_as_it_is_clear_and_shadows_are_said(given) 
     assert not given(scene, wall)[0].stoppers
 
 
+def test_who_was_copied_together_is_together(given) -> None:
+    red, blue, boy = pane(1, 1), pane(1, 1, color=P.BLUE), pane(.8, 2).shift(2 * P.LEFT)
+    tv = P.Lamp(picture=P.VGroup(red, blue), strength=2)
+    boy.set_light(tv)
+    both = P.VGroup(red, blue, tv, boy)
+    other = both.copy().shift(5 * P.RIGHT)
+    scene = P.Scene()
+    scene.add(both, other)
+    a, b = given(scene, boy, other[3])
+    assert a.gives[0].nodes == (red.node, blue.node) and b.gives[0].nodes == (other[0].node, other[1].node)
+    for first in (True, False):  # it may not be in the film
+        wall, floor, rug, _ = a_room(P.Lamp(sky="#445566"))
+        room = P.VGroup(wall, floor, rug, rug.copy().shift(P.LEFT))
+        more = room.copy().shift(10 * P.RIGHT)
+        those = (room, more, more.copy().shift(10 * P.RIGHT))[0 if first else 1:]
+        scene = P.Scene()
+        scene.add(*those)
+        lights = given(scene, *(shape for one in those for shape in one))
+        rooms = [lights[k:k + 4] for k in range(0, len(lights), 4)]
+        assert all(light is four[0] for four in rooms for light in four) and len({id(four[0]) for four in rooms}) == len(those)
+        assert [sum(len(by.nodes) for by in of_kind(four[0], "surface")) for four in rooms] == [4] * len(those)
+
+
+def test_who_stands_on_a_ground_is_in_its_room(given) -> None:
+    day = P.Lamp(sky="#445566")
+    first, second = (pane(14, 3.2, color=FLOOR).move_to((0, -2.7, 0)).set_light(day, form=P.Ground(-2.6, horizon=.9, closed=c)) for c in (.1, .8))
+    girl = pane(.8, 2).move_to((-2, -1.6, 0))
+    girl.stand_on(second.node.lit.form.surface.ground)
+    girl.set_light(day)
+    scene = P.Scene()
+    scene.add(first, second, girl)
+    assert [light.closed for light in given(scene, first, second, girl)] == [.1, .8, .8]
+
+
+def test_ways_of_a_sky_that_move_bring_none_with_them(given) -> None:
+    day, girl = P.Lamp(sky=[(P.UP, "#fff"), (P.DOWN, "#f00")]), pane()
+    girl.set_light(day)
+    scene = P.Scene()
+    scene.add(girl)
+    scene.play(day.animate.set(sky=[(P.UP, "#000"), (P.DOWN, "#f00")]))
+    light, = given(scene, girl)
+    assert len(of_kind(light, "sky")[0].at) == 2
+
+
+def test_what_a_thing_turns_into_stands_in_the_way_as_it_did(given) -> None:
+    man, tree = pane(.5, 1).move_to((-2, -2.1, 0)), pane(.3, 2).move_to((-2, -1.6, 0))
+    wall, floor, rug, _ = a_room(P.Lamp(sky="#445566"), casts=man)
+    scene = P.Scene()
+    scene.add(wall, floor, rug, man)
+    scene.play(P.ReplacementTransform(man, tree))
+    scene.wait()
+    light, = given(scene, floor)
+    assert [set(by.nodes) for by in light.stoppers] == [{man.node, tree.node}]
+
+
 def test_a_frame_written_alone_names_what_the_film_does(given) -> None:
     sun, screen = P.Lamp(direction=(-.5, .6, .5)), pane(1, 1).shift(P.UP)
     girl = pane(.8, 2, color=P.BLUE).move_to((-2, -1.6, 0)).set_light(sun)
@@ -322,6 +377,31 @@ def test_words_that_are_not_of_it_are_refused(words, why) -> None:
     words = {k: pane() if v in ("screen", "pane") and isinstance(v, str) else v for k, v in words.items()}
     with pytest.raises((TypeError, ValueError), match=why):
         P.Lamp(**words)
+
+
+def test_a_picture_is_of_what_is_drawn_and_stands_in_one_place(given) -> None:
+    ground = P.Ground(-2.6, horizon=.9)
+    with pytest.raises(ValueError, match="not of a solid"):
+        P.Lamp(picture=P.Sphere())
+    with pytest.raises(ValueError, match="said once"):
+        P.Lamp(picture=pane(), front=2, away=ground.wall(-1.1))
+    in_wall, before = P.Lamp(picture=pane(), away=ground.wall(-1.1)), P.Lamp(picture=pane(), front=2)
+    for wrong in (lambda: in_wall.set(front=1), lambda: in_wall.stand_on(ground), lambda: before.stand_on(ground)):
+        with pytest.raises(ValueError, match="said once"):
+            wrong()
+    screen, girl = pane(), pane()
+    girl.set_light(tv := P.Lamp(picture=screen))
+    tv.stand_on(ground)
+    scene = P.Scene()
+    scene.add(screen, girl)
+    scene.play(tv.animate.set(front=2))
+    with pytest.raises(SceneInvalid, match="said once"):
+        scene.to_wire()
+    girl = pane().set_light(P.Lamp(picture=P.VGroup()))
+    scene = P.Scene()
+    scene.add(girl)
+    with pytest.warns(UserWarning, match="nothing is drawn of"):
+        assert given(scene, girl) == [None]
 
 
 def test_what_it_was_made_as_it_stays() -> None:

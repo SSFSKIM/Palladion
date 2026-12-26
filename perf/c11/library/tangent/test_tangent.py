@@ -22,7 +22,7 @@ def test_secants_measure_speed_in_data_space_and_stop_inside_the_axes(h, speed, 
     np.testing.assert_allclose(line.get_end(), ax.c2p(right, 20 + (right - 2) * speed))
 
 
-def test_sweep_hits_the_movie_readout_then_morphs_the_last_tenth():
+def test_sweep_hits_the_movie_readout_then_the_last_tenth_changes_shape():
     # The wire exposes the actual rate curves without a renderer or a font install.
     with using_measure_provider(FakeStructures()):
         scene = shot.build()
@@ -38,12 +38,12 @@ def test_sweep_hits_the_movie_readout_then_morphs_the_last_tenth():
     assert f"{shot.speed(h):.2f}" == "22.57"
     h, _ = m.clip_value(sweep, 1., state)
     assert f"{shot.speed(h):.2f}" == "20.10"
-    progress = [c for (_, prop), clips in m.tracks.items()
-                if prop == fb.PropertyId.MorphProgress for c in clips]
+    progress = [c for (node, prop), clips in m.tracks.items()
+                if m.types[node] == "Progress" and prop == fb.PropertyId.Value for c in clips]
     assert progress
     for c in progress:
         assert m.labels[c.interval] == "settle"
-        assert m.clip_value(c, .5, (0.,)) == pytest.approx((.5,))
+        assert m.clip_value(c, .5, (0., 0.))[0] == pytest.approx(.5)
 
 
 @pytest.mark.skipif(not all(p.exists() for p in suite.TOOLS), reason="release tools")

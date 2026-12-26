@@ -19,15 +19,18 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.core import Group, WideGiver, WideLight, WideStopper
+from palladion.core.scene import SceneInvalid
 from palladion.ground import Eye, Space
 from palladion.ir import schema_fb as fb
 from palladion.mobject.frame import add, linear_of, mul, standing
+from palladion.mobject.style import is_solid
 from palladion.mobject.values import fold, is_expr
 from palladion.paint import node as _paint
+from palladion.rig.reads import as_it_begins
 
 from . import _box, _empty, _goes_with, _paint_of, _seen, _size_of
 from .ground import STILL, Floor, OnSurface, Sheet, _now, _sheet, _shows, applied, maps_of
-from .lamp import Lamp, _linear
+from .lamp import DRAWN_ALONE, ONE_PLACE, Lamp, _linear
 
 #: How many times the light that a surface is drawn with it gives back: a drawing holds a patch of sun under white, where in a room it is
 #: many times too bright for the eye that sees the corner.
@@ -45,10 +48,10 @@ FLAT = Space(Eye(0.0, 0.0, 0.0), np.array([0.0, 1.0, 0.0]), np.array([0.0, 0.0, 
 
 
 class Home:
-    """The room that what is lit is of, where it is a copy, and which one that is a copy `of`; None for the first."""
+    """The room that what is lit is of, where it is a copy, which one that is a copy `of`, None for the first, and which copy `made` it, by its number."""
 
-    def __init__(self, of: Home | None):
-        self.of = of
+    def __init__(self, of: Home | None, made: int):
+        self.of, self.made = of, made
 
 
 def gives_of(node):
@@ -86,17 +89,26 @@ def _handles(lamp: Lamp) -> list:
     return list({id(m): m for m in (*shows.members, *shows.handle.get_family())}.values())
 
 
+def _ever(nodes, after: dict, named=()) -> list:
+    """Some nodes, and what is drawn in the place of one that has turned into another, `after` it, but for what is `named` by itself."""
+    out = list(nodes)
+    had = {*named, *map(id, out)}
+    for n in out:
+        for x in after.get(id(n), ()):
+            if id(x) not in had:
+                had.add(id(x))
+                out.append(x)
+    return out
+
+
 def _pictured(lamp: Lamp, after: dict, there: set) -> tuple:
-    """The nodes that ever draw it: its members, and what is drawn in the place of one while it turns into another and then, `after` it. One that lies
+    """The nodes that ever draw it: its members, and what is drawn in the place of one that has turned into another, `after` it. One that lies
     in another of them goes with that."""
-    nodes = {id(m.node): m.node for m in _handles(lamp) if m.node is not None and not isinstance(m, Lamp)}
-    more = list(nodes.values())
-    for n in more:
-        for x in (x for pair in after.get(id(n), ()) for x in pair):
-            if x is not None and id(x) not in nodes:
-                nodes[id(x)] = x
-                more.append(x)
-    out = []
+    handles = _handles(lamp)
+    if any(map(is_solid, handles)):
+        raise SceneInvalid(DRAWN_ALONE, lamp.node.site)
+    more = _ever({id(m.node): m.node for m in handles if m.node is not None and not isinstance(m, Lamp)}.values(), after)
+    nodes, out = set(map(id, more)), []
     for n in more:
         up = n.parent
         while up is not None and id(up) not in nodes:
@@ -174,16 +186,24 @@ def _rooms(root, floors: list[Floor], there: set) -> dict:
         by.setdefault((id(f.surface.ground), f.node.lit.home), []).append(f)
         if not f.surface.is_level and id(f.node) in there:
             walls.add(id(f.surface.ground))
-    for (ground, home), some in sorted(by.items(), key=lambda b: _depth(b[0][1])):
-        of = home
-        while of is not None and (of is home or (ground, of) not in by):
-            of = of.of
-        if home is None or (ground, of) not in by or of is home:
-            continue
-        first = by[ground, of]
-        if _is_a_part(some, first):
-            first += some
-            some = by[ground, home] = first
+    at_once: dict = {}
+    for (ground, home), some in sorted(((k, v) for k, v in by.items() if k[1] is not None), key=lambda b: (b[0][1].made, _depth(b[0][1]))):
+        at_once.setdefault((home.made, ground), []).append((home, some))
+    for (_, ground), copied in at_once.items():  # what one copy made is of one room if what it copied was
+        rooms: dict = {}
+        for home, some in copied:
+            of = home.of
+            while of is not None and (ground, of) not in by:
+                of = of.of
+            first = by.get((ground, of))
+            rooms.setdefault(id(first), (first, []))[1].append((home, some))
+        for first, those in rooms.values():
+            if first is None:  # it isn't in the film, and the planes say it
+                first = those[0][1]
+                by |= {(ground, home): _joined(some, first) for home, some in those[1:]}
+                continue
+            some = _joined([f for _, part in those for f in part], first)
+            by |= {(ground, home): some for home, _ in those}
     out: dict = {}
     for some in {id(v): v for v in by.values()}.values():
         ground = some[0].surface.ground
@@ -195,6 +215,14 @@ def _rooms(root, floors: list[Floor], there: set) -> dict:
 
 def _depth(home: Home | None) -> int:
     return 0 if home is None else 1 + _depth(home.of)
+
+
+def _joined(some: list[Floor], room: list[Floor]) -> list[Floor]:
+    """The room that copies of some of a `room` are of: that one, or theirs."""
+    if not _is_a_part(some, room):
+        return some
+    room += some
+    return room
 
 
 def _is_a_part(some: list[Floor], room: list[Floor]) -> bool:
@@ -274,7 +302,7 @@ class _Numbers(list):
 
 def _much(lamp: Lamp):
     """How strong a picture or a sky is, as far as its lamp is there (`Lamp.__init__` has it so for the others)."""
-    out = lamp._much.value
+    out = lamp._strength.value
     for name in ("opacity", "visible", "stroke_opacity"):
         out = mul(out, _still_or_read(lamp.node, name))
     return out
@@ -290,6 +318,11 @@ def _value(tracker):
     return tracker.node.read("value", 0) if tracker.node.clips("value") or is_expr(v) else float(v)
 
 
+def _begins(tracker) -> float:
+    v = tracker.node.base("value")[0]
+    return as_it_begins(v) if is_expr(v) else float(v)
+
+
 def _sky(lamp: Lamp, room: Room, numbers: _Numbers) -> WideGiver:
     """Light from all round: the ways that are said, a horizon as `ROUND` of them, and below it, where none is said, half of what the horizon has."""
     much, space = _much(lamp), room.space
@@ -297,6 +330,8 @@ def _sky(lamp: Lamp, room: Room, numbers: _Numbers) -> WideGiver:
     up, front = space.up, space.front
     if lamp._sky_form == "ways":
         said = [[_value(t) for t in them] for them in lamp._sky_ways]
+        # For the whole film as it begins: a way that goes up or down in it brings and takes no light at once.
+        below = any(_share([_begins(t) for t in them], up) < -.5 for them in lamp._sky_ways)
         lies = None if room.frame.node is None else _times(_turn_of(room.frame.node), _evened(room.frame.inner[:4]))  # the room, in the scene
         turned = _times(_back(lies), _turn_of(lamp.node))
         if turned is not None:
@@ -304,12 +339,10 @@ def _sky(lamp: Lamp, room: Room, numbers: _Numbers) -> WideGiver:
             said = [(add(mul(a, x), mul(c, y)), add(mul(b, x), mul(d, y)), z) for x, y, z in said]
         ways = list(zip(said, colors))
         high = [_share(way, up) for way in said]
-        if not any(not is_expr(h) and h < -.5 for h in high):
+        if not below:
             level = [_level(h) for h in high]
-            if all(not is_expr(v) and v < 1e-6 for v in level):
-                level = [1.0] * len(level)
             whole = functools.reduce(add, level)
-            ways.append((-up, [fold(.5 * functools.reduce(add, (mul(v, c[k]) for v, c in zip(level, colors))) / (X.maximum(whole, 1e-6) if is_expr(whole) else whole))
+            ways.append((-up, [fold(.5 * functools.reduce(add, (mul(v, c[k]) for v, c in zip(level, colors))) / whole)
                                for k in range(3)]))
     else:
         above, horizon = colors[0], colors[-1]
@@ -325,8 +358,9 @@ def _share(way, up):
 
 
 def _level(high):
+    """How much a way counts for the horizon: where all go straight up or down, as much each."""
     left = 1.0 - mul(high, high)
-    return X.sqrt(X.maximum(left, 0.0)) if is_expr(left) else math.sqrt(max(left, 0.0))
+    return X.sqrt(X.maximum(left, 1e-8)) if is_expr(left) else math.sqrt(max(left, 1e-8))
 
 
 def _space_of(lamp: Lamp, sheets: dict) -> Space | None:
@@ -379,7 +413,12 @@ def stand(compiler, nodes: list, floors: list[Floor], at: dict, shown: dict, aft
         lamps = tuple({id(lamp): lamp for lamp in lit.wide}.values())
         for lamp in lamps:
             if lamp._kind == "picture" and id(lamp) not in pictures:
+                if id(lamp) in shown and lamp.said_far:
+                    raise SceneInvalid(ONE_PLACE, lamp.node.site)
                 pictures[id(lamp)] = _pictured(lamp, after, there)
+                if not pictures[id(lamp)]:
+                    warnings.warn(f"P.Lamp(picture=...): nothing is drawn of {lamp.picture!r}, so {_paint._named(node)} has no light of it. "
+                                  "Put in it what shines", stacklevel=2)
         lamps = tuple(lamp for lamp in lamps if lamp._kind == "sky" or pictures[id(lamp)])
         room = room_of.get(id(node)) or _room_of(node, at.get(id(node)), rooms)
         if room is None:
@@ -389,7 +428,7 @@ def stand(compiler, nodes: list, floors: list[Floor], at: dict, shown: dict, aft
             room = in_space(sheet.floor.space if sheet is not None else next((s for lamp in lamps if (s := _space_of(lamp, shown)) is not None), FLAT))
         if not lamps and (_gives_none(room) or id(node) in room_of and not room.closed and len(room.planes) == 1):
             continue
-        paint.wide = _light(room, lamps, pictures, shown, there)
+        paint.wide = _light(room, lamps, pictures, shown, after, there)
     for figure in {id(n.lit.figure): n.lit.figure for n in nodes if "light_gives" in n.__dict__}:
         some = [n for n in nodes if id(n.lit.figure) == figure]
         if not any(isinstance(n.lit.form, OnSurface) for n in some):
@@ -403,6 +442,8 @@ def _gives_none(room: Room) -> bool:
 def _room_of(node, sheet: Sheet | None, rooms: list[Room]) -> Room | None:
     """The room of what is no surface: where it stands, or of those that a lamp of its own lights the one that has gone the same way as it, and in which it is."""
     if sheet is not None:
+        if sheet.floor.node is not None and (stood := node.__dict__.get("stood")) is not None and sheet.floor.surface.ground is not stood.on.ground:
+            return None  # on that one nothing is lit
         return next((r for r in rooms if any(f.node is sheet.floor.node for f in r.floors)), None)
     lit, goes = node.lit, maps_of(node)[2]
     mine = {id(lamp) for lamp in (*lit.lamps, *lit.wide)}
@@ -417,7 +458,7 @@ def _room_of(node, sheet: Sheet | None, rooms: list[Room]) -> Room | None:
     return min(of, key=far)[1]
 
 
-def _light(room: Room, lamps: tuple, pictures: dict, shown: dict, there: set) -> WideLight:
+def _light(room: Room, lamps: tuple, pictures: dict, shown: dict, after: dict, there: set) -> WideLight:
     """The light of a room and what shines there."""
     key = tuple(sorted(map(id, lamps)))
     if key in room.lights:
@@ -431,22 +472,23 @@ def _light(room: Room, lamps: tuple, pictures: dict, shown: dict, there: set) ->
             continue
         sheet = room.sheet(_stands(lamp, shown, room), (_space_of(lamp, shown) or room.space).eye.rows)
         gives.append(WideGiver("picture", (numbers.put(mul(SHINES, _much(lamp))),), pictures[id(lamp)], sheet))
-    light = room.lights[key] = WideLight(numbers, gives, _stoppers(room, there), factor=factor, closed=room.closed)
+    light = room.lights[key] = WideLight(numbers, gives, _stoppers(room, after, there), factor=factor, closed=room.closed)
     room.group.add(light)
     return light
 
 
-def _stoppers(room: Room, there: set) -> list[WideStopper]:
-    """What stands in the way: what throws its shadow on a surface, each part of it as clear as it is."""
+def _stoppers(room: Room, after: dict, there: set) -> list[WideStopper]:
+    """What stands in the way: what throws its shadow on a surface, each part of it as clear as it is, and so what is drawn in its place `after` it."""
     if "stoppers" not in room.__dict__:
         room.stoppers, sheets = [], {}
         for f in (room.frame, *room.floors):
             for sheet in _paint_of(f.node).laid if f.node is not None else ():
                 if f.node.lit.said.shades():
                     sheets.setdefault(sheet.thing.key, (sheet, f.node.lit.said.shadow))
+        named = {id(n) for sheet, _ in sheets.values() for _, nodes in sheet.thing.parts for n in nodes}
         for sheet, shadow in sheets.values():
             for clear, nodes in sheet.thing.parts:
-                nodes = tuple(n for n in nodes if id(n) in there and _shows(n))
+                nodes = tuple(n for n in _ever(nodes, after, named) if id(n) in there and _shows(n))
                 if nodes:
                     much = _value(shadow)
                     room.stoppers.append(WideStopper(nodes, room.sheet(sheet.plane, sheet.floor.space.eye.rows, (much, 0.0, 0.0, 0.0 if clear is None else clear))))

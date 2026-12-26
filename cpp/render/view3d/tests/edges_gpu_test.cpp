@@ -1,0 +1,298 @@
+// A sharp frame's edges by the area of each surface (view.h, kClean), through the frame loop: against the same frame drawn
+// eight times as fine, and the same bytes whoever draws it.
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <set>
+
+#include "../../sky/tests/frames.h"
+#include "palladion/gpu/testkit.h"
+#include "scene_build.h"
+
+namespace palladion::render::view3d::test {
+namespace {
+namespace tk = gpu::testkit;
+namespace S = schema;
+using eval::test::constant;
+using P = schema::PropertyId;
+using U = std::uint32_t;
+using Three = std::array<double, 3>;
+
+struct Things : eval::test::Package {
+  S::RadiometricDomain domain = S::RadiometricDomain::DisplayReferred;
+  U mesh(const std::vector<double>& p, const std::vector<U>& t, Three color, double opacity = 1) {
+    S::MeshResourceT m;
+    m.data = std::make_unique<S::ResourceRef>(ref(eval::test::mesh_data(p, t)));
+    S::SurfaceT s;
+    s.source.Set(std::move(m));
+    s.double_sided = true;
+    S::NodeKindUnion k;
+    k.Set(std::move(s));
+    const U n = add(std::move(k), 0, "Mesh", S::Embedding::Inherit, domain);
+    base(n, P::BaseColor, constant({color[0], color[1], color[2]}));
+    if (opacity < 1) base(n, P::Opacity, constant({opacity}));
+    return n;
+  }
+  /// A parallelogram from a corner along two sides.
+  U sheet(Three at, Three a, Three b, Three color, double opacity = 1) {
+    std::vector<double> p;
+    for (int k = 0; k < 4; ++k)
+      for (int i = 0; i < 3; ++i) p.push_back(at[i] + (k & 1 ? a[i] : 0) + (k & 2 ? b[i] : 0));
+    return mesh(p, {0, 1, 2, 1, 3, 2}, color, opacity);
+  }
+  static void rounded(Three at, double r, U rows, std::vector<double>& p, std::vector<U>& t) {
+    for (U y = 0; y <= rows; ++y)
+      for (U x = 0; x <= 2 * rows; ++x) {
+        const double a = M_PI * y / rows, b = M_PI * x / rows;
+        p.insert(p.end(), {at[0] + r * std::sin(a) * std::cos(b), at[1] + r * std::sin(a) * std::sin(b), at[2] + r * std::cos(a)});
+      }
+    for (U y = 0; y < rows; ++y)
+      for (U x = 0; x < 2 * rows; ++x) {
+        const U i = y * (2 * rows + 1) + x, j = i + 2 * rows + 1;
+        t.insert(t.end(), {i, j, i + 1, i + 1, j, j + 1});
+      }
+  }
+  U ball(Three at, double r, U rows, Three color) {
+    std::vector<double> p;
+    std::vector<U> t;
+    rounded(at, r, rows, p, t);
+    return mesh(p, t, color);
+  }
+  void eye() {
+    const U c = camera();
+    base(c, P::Translation, constant({0, 0, 9}));
+    base(c, P::ExposureEv100, constant({0}));
+  }
+  std::shared_ptr<const scene::OpenedScene> open() {
+    const auto built = eval::test::build(*this);
+    EXPECT_TRUE(built);
+    ir::Diagnostics d;
+    auto o = built ? scene::OpenedScene::open(built->file, d) : nullptr;
+    EXPECT_TRUE(o) << eval::test::messages(d);
+    return o;
+  }
+};
+
+using Picture = std::vector<std::uint8_t>;
+double light(double v) { return v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4); }
+double shown(double v) { return v <= .0031308 ? v * 12.92 : 1.055 * std::pow(v, 1 / 2.4) - .055; }
+
+constexpr U kWidth = 320, kHeight = 176, kFine = 8;
+
+class Edges : public ::testing::Test {
+ protected:
+  void draw(const std::shared_ptr<const scene::OpenedScene>& scene, const gpu::DeviceOptions& options, sky::test::FramesAsk ask, const std::vector<std::int64_t>& frames,
+            std::vector<Picture>& out, bool rays = false) {
+    gpu::DeviceOptions o = options;
+    o.rays = true;
+    PLD_GPU_OPEN(dev, o);
+    if (rays && !dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+    out.assign(frames.size(), {});
+    ask.deliver = [&](U at, std::span<const std::uint8_t> b) { out[at].assign(b.begin(), b.end()); };
+    const auto made = sky::test::make_frames(*dev, std::make_shared<source::SceneWorkers>(scene), frames, ask);
+    EXPECT_TRUE(tk::noErrors(*dev)) << (dev->errorCount() ? dev->errors(0).incidents.at(0).text : "");
+    ASSERT_EQ(made.failure, "");
+  }
+  struct Error { double rms = 0, worst = 0; U pixels = 0, x = 0, y = 0; std::vector<double> each; };
+  // Of the samples alone, and of the areas from 16 and from 2 on, against the frame drawn finer, its light averaged: everywhere that the
+  // picture has an edge, and at the worst pixel.
+  void errors(const std::shared_ptr<const scene::OpenedScene>& scene, std::vector<Error>& got) {
+    std::vector<Picture> fine, now;
+    ASSERT_NO_FATAL_FAILURE(draw(scene, tk::options(), {.width = kWidth * kFine, .height = kHeight * kFine, .edges = 0.f}, {0}, fine));
+    if (IsSkipped()) return;
+    std::vector<double> truth(std::size_t(kWidth) * kHeight * 3);
+    for (U y = 0; y < kHeight * kFine; ++y)
+      for (U x = 0; x < kWidth * kFine; ++x)
+        for (U c = 0; c < 3; ++c) truth[(std::size_t(y / kFine) * kWidth + x / kFine) * 3 + c] += light(fine[0][(std::size_t(y) * kWidth * kFine + x) * 4 + c] / 255.) / (kFine * kFine);
+    for (double& v : truth) v = 255 * shown(v);
+    const auto off = [&](U x, U y, U c, U u, U v) { return std::abs(truth[(std::size_t(y) * kWidth + x) * 3 + c] - truth[(std::size_t(v) * kWidth + u) * 3 + c]); };
+    const auto error = [&](const Picture& p) {
+      Error e;
+      double sum = 0;
+      for (U y = 1; y + 1 < kHeight; ++y)
+        for (U x = 1; x + 1 < kWidth; ++x) {
+          double most = 0, step = 0;
+          for (U c = 0; c < 3; ++c) {
+            most = std::max({most, off(x, y, c, x + 1, y), off(x, y, c, x - 1, y), off(x, y, c, x, y + 1), off(x, y, c, x, y - 1)});
+            step = std::max(step, std::abs(truth[(std::size_t(y) * kWidth + x) * 3 + c] - p[(std::size_t(y) * kWidth + x) * 4 + c]));
+          }
+          e.each.push_back(step);
+          if (step > e.worst) e.worst = step, e.x = x, e.y = y;
+          if (most > 16) sum += step * step, ++e.pixels;
+        }
+      e.rms = std::sqrt(sum / std::max(e.pixels, 1u));
+      return e;
+    };
+    // To look at: $PLD_KEEP/<which>.rgba, the truth too.
+    const auto keep = [](const Picture& p, const std::string& name) {
+      const char* to = std::getenv("PLD_KEEP");
+      std::FILE* f = to ? std::fopen((std::string(to) + "/" + name + ".rgba").c_str(), "wb") : nullptr;
+      if (f) std::fwrite(p.data(), 1, p.size(), f), std::fclose(f);
+    };
+    keep(fine[0], "truth");
+    for (const float contrast : {0.f, 16.f, 2.f}) {
+      ASSERT_NO_FATAL_FAILURE(draw(scene, tk::options(), {.width = kWidth, .height = kHeight, .edges = contrast}, {0}, now));
+      got.push_back(error(now[0]));
+      keep(now[0], edge_group(contrast));
+      std::printf("[edges] %-9s %5.2f steps of 255 at %u pixels with an edge, at most %5.1f at (%u, %u)\n", edge_group(contrast).c_str(), got.back().rms, got.back().pixels,
+                  got.back().worst, got.back().x, got.back().y);
+    }
+  }
+};
+
+TEST_F(Edges, AreAsExactAsManySamples) {
+  Things t;
+  t.eye();
+  const double px = 9. * 2 * std::tan(.5 * 50 * M_PI / 180) / kHeight;  // about a pixel's side at z = 0
+  t.sheet({-12, -8, -1}, {24, 0, 0}, {0, 16, 0}, {.9, .88, .8});
+  // Sheets that lean, cut through each other and lie behind one another.
+  t.sheet({-6, -2.5, 0}, {2.6, .7, .6}, {-.4, 3.1, 0}, {.1, .12, .3});
+  t.sheet({-5, -1.5, .5}, {3.1, .4, -1.2}, {.3, 2.2, .2}, {.9, .3, .1});
+  // Narrower than a pixel, and near the others' edges.
+  for (int k = 0; k < 5; ++k) t.sheet({-1.5 + .5 * k, -3, .2}, {(.25 + .3 * k) * px, 0, 0}, {.8, 5.6, .1 * k}, {.15, .05 + .1 * k, .2});
+  // Two in one plane: the later drawn is seen.
+  t.sheet({2, -3, 0}, {1.6, .3, 0}, {-.2, 1.7, 0}, {.2, .5, .9});
+  t.sheet({2.7, -2.4, 0}, {1.6, -.3, 0}, {.3, 1.5, 0}, {.95, .8, .2});
+  // Many triangles to a pixel, in a small ball and at a larger one's rim.
+  t.ball({3, 1, .3}, 2.2 * px, 24, {.7, .1, .2});
+  t.ball({5, 1.8, .3}, 24 * px, 60, {.1, .5, .4});
+  // And what lets light through lies over them all.
+  t.sheet({-4, .6, 2}, {8, .5, 0}, {.1, .9, 0}, {.2, .3, .9}, .4);
+  const U all = t.frames(1);
+  t.t().root = all;
+  const auto scene = t.open();
+  ASSERT_TRUE(scene);
+
+  std::vector<Error> got;
+  ASSERT_NO_FATAL_FAILURE(errors(scene, got));
+  if (IsSkipped()) return;
+  EXPECT_LT(got[1].rms, .33 * got[0].rms);
+  EXPECT_LT(got[2].rms, .28 * got[0].rms);
+  U worse = 0;  // and nowhere further off than the samples were: the small ball's pixels are too crowded, and stay as they were
+  for (std::size_t k = 0; k < got[2].each.size(); ++k) worse += got[2].each[k] > got[0].each[k] + 8;
+  EXPECT_EQ(worse, 0u);
+}
+
+// A round thing whose triangles are each of one of many meshes, as one is that has a mesh for each of its colours: at its rim a pixel's
+// samples miss most of the pieces, and none leads to another. Then the pixels are about what the samples made of them, and what lies behind
+// doesn't show through.
+TEST_F(Edges, AThingOfManyPiecesKeepsItsRim) {
+  Things t;
+  t.eye();
+  const double px = 9. * 2 * std::tan(.5 * 50 * M_PI / 180) / kHeight;
+  t.sheet({-12, -8, -1}, {24, 0, 0}, {0, 16, 0}, {.05, .05, .08});
+  constexpr U kMeshes = 24;
+  std::vector<double> p;
+  std::vector<U> all;
+  t.rounded({0, 0, .3}, 70 * px, 90, p, all);
+  std::array<std::vector<U>, kMeshes> each;
+  for (std::size_t k = 0; k < all.size(); k += 3) {
+    auto& to = each[(U(k / 3) * 2654435761u >> 8) % kMeshes];
+    to.insert(to.end(), {all[k], all[k + 1], all[k + 2]});
+  }
+  for (U k = 0; k < kMeshes; ++k) t.mesh(p, each[k], {.7 + .01 * k, .5, .3});
+  t.t().root = t.frames(1);
+  const auto scene = t.open();
+  ASSERT_TRUE(scene);
+  std::vector<Error> got;
+  ASSERT_NO_FATAL_FAILURE(errors(scene, got));
+  if (IsSkipped()) return;
+  for (std::size_t k = 1; k < got.size(); ++k) EXPECT_LT(got[k].rms, 1.05 * got[0].rms);
+}
+
+// A solid of a few pixels whose triangles are far smaller than one: no sample sees most of them, and nobody names them. Its
+// pixels stay as the samples have them, so that it keeps its light.
+TEST_F(Edges, ASmallSolidOfManyTrianglesKeepsItsLight) {
+  Things t;
+  t.eye();
+  const double px = 9. * 2 * std::tan(.5 * 50 * M_PI / 180) / kHeight;
+  t.sheet({-12, -8, -1}, {24, 0, 0}, {0, 16, 0}, {.05, .05, .08});
+  constexpr std::array radii{.5, .75, 1., 1.5, 2., 3.};  // pixels
+  constexpr U kEach = 12, kApart = 20;
+  const auto at = [&](U row, U k) {
+    return std::pair{(kApart * (k + .5) + 24) + .29 * k + .13 * row, (kApart * (row + .5) + 20) + .17 * k + .31 * row};  // in the picture, each elsewhere within its pixel
+  };
+  for (U row = 0; row < radii.size(); ++row)
+    for (U k = 0; k < kEach; ++k) {
+      const auto [x, y] = at(row, k);
+      t.ball({(x - kWidth / 2.) * px, (kHeight / 2. - y) * px, 0}, radii[row] * px, 24, {.9, .85, .8});
+    }
+  const U all = t.frames(1);
+  t.t().root = all;
+  const auto scene = t.open();
+  ASSERT_TRUE(scene);
+  const auto lights = [&](float contrast) {
+    std::array<double, radii.size()> out{};
+    std::vector<Picture> p;
+    draw(scene, tk::options(), {.width = kWidth, .height = kHeight, .edges = contrast}, {0}, p);
+    if (IsSkipped() || p.empty() || p[0].empty()) return out;
+    const auto green = [&](U x, U y) { return light(p[0][(std::size_t(y) * kWidth + x) * 4 + 1] / 255.); };
+    for (U row = 0; row < radii.size(); ++row)
+      for (U k = 0; k < kEach; ++k) {
+        const auto [x, y] = at(row, k);
+        for (U v = U(y) - 7; v <= U(y) + 7; ++v)
+          for (U u = U(x) - 7; u <= U(x) + 7; ++u) out[row] += green(u, v) - green(U(x) - 8, U(y) - 8);
+      }
+    return out;
+  };
+  const auto samples = lights(0);
+  if (IsSkipped()) return;
+  for (const float contrast : {16.f, 2.f}) {
+    const auto now = lights(contrast);
+    for (U row = 0; row < radii.size(); ++row) {
+      std::printf("[edges] %-9s balls of %.1f pixels: %.3f of the light that the samples have\n", edge_group(contrast).c_str(), 2 * radii[row], now[row] / samples[row]);
+      EXPECT_NEAR(now[row] / samples[row], 1, .1) << radii[row] << " pixels, " << edge_group(contrast);
+    }
+  }
+}
+
+// While things move, with a frame of many edges after one of few: each picture is the same whatever was drawn before it,
+// how many at once, and what its memory held.
+TEST_F(Edges, TheSameBytesWhoeverDraws) {
+  for (const bool lit : {false, true}) {
+    Things t;
+    t.eye();
+    if (lit) t.domain = S::RadiometricDomain::SceneReferred, t.base(t.light(), P::Illuminance, constant({4}));
+    t.sheet({-12, -8, -1}, {24, 0, 0}, {0, 16, 0}, {.7, .7, .7});
+    const U all = t.frames(16), late = t.frames(8);
+    t.t().root = t.par({all, late});
+    for (int k = 0; k < 24; ++k) {
+      const U n = k % 6 ? t.sheet({-1, -.3, 0}, {2, .1 * (k % 5), .3}, {.2, .02 * (1 + k % 4), 0}, {.1 + .03 * k, .5, .9 - .03 * k}, k % 5 ? 1 : .5)
+                        : t.ball({0, 0, 0}, .1 + .1 * k / 6, 20 + 10 * k / 6, {.9, .2 + .02 * k, .1});
+      const double x = -5 + .45 * k, y = 2 - .17 * k;
+      t.base(n, P::Translation, constant({40, y, .05 * k}));  // out of the picture until it comes
+      t.tween(n, P::Translation, k % 2 ? late : all, constant({k % 2 ? 40 : x, y, .05 * k}), constant({x + 1, y + .4, .05 * k}));
+    }
+    const auto scene = t.open();
+    ASSERT_TRUE(scene);
+    std::vector<std::int64_t> order;
+    for (std::int64_t f = 0; f < 16; ++f) order.push_back(f);
+    for (const float contrast : {16.f, 2.f}) {
+      std::vector<Picture> want, now;
+      const auto same = [&](const char* how, gpu::DeviceOptions options, const std::vector<std::int64_t>& frames, U threads, U window) {
+        ASSERT_NO_FATAL_FAILURE(draw(scene, options, {.width = 640, .height = 360, .workers = threads, .window = window, .edges = contrast}, frames, now, lit));
+        if (IsSkipped()) return;
+        std::string other;
+        for (std::size_t k = 0; k < frames.size(); ++k)
+          if (now[k] != want[std::size_t(frames[k])]) other += " " + std::to_string(frames[k]);
+        EXPECT_EQ(other, "") << how << ", " << edge_group(contrast) << (lit ? ", lit" : "");
+      };
+      const gpu::DeviceOptions plain = tk::options();
+      ASSERT_NO_FATAL_FAILURE(draw(scene, plain, {.width = 640, .height = 360, .edges = contrast}, order, want, lit));
+      if (IsSkipped()) return;
+      EXPECT_EQ(std::set<Picture>(want.begin(), want.end()).size(), order.size());
+      ASSERT_NO_FATAL_FAILURE(same("one at a time", plain, order, 1, 1));
+      ASSERT_NO_FATAL_FAILURE(same("backwards", plain, {order.rbegin(), order.rend()}, 0, 0));
+      ASSERT_NO_FATAL_FAILURE(same("alone", plain, {13}, 0, 0));
+      for (const U pattern : {0x7f7fffffu, ~0u}) {
+        gpu::DeviceOptions poisoned = plain;
+        poisoned.poison = true, poisoned.poisonPattern = pattern;
+        ASSERT_NO_FATAL_FAILURE(same("poisoned", poisoned, order, 0, 0));
+      }
+    }
+  }
+}
+
+}  // namespace
+}  // namespace palladion::render::view3d::test

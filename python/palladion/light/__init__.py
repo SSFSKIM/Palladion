@@ -10,6 +10,7 @@ to know nothing of light."""
 from __future__ import annotations
 
 import functools
+import itertools
 import math
 import warnings
 from dataclasses import dataclass, field, replace
@@ -21,7 +22,7 @@ import numpy as np
 from palladion import expr as X
 from palladion.core import Form as FormNode
 from palladion.core import FormCaster, FormLight, FormPaint, FormPiece, GradientStop, ImagePaint, PaintUse, Path, SoftPicture, StopList
-from palladion.core.nodes import MIXES, Flex, Grid, Morph
+from palladion.core.nodes import MIXES, Flex, Grid
 from palladion.core.scene import SceneInvalid
 from palladion.expr import Expr, call_site
 from palladion.ground import Surface
@@ -803,7 +804,8 @@ class Lit:
 
         lamps, wide = (tuple(memo.get(id(lamp), lamp) for lamp in some) for some in (self.lamps, self.wide))
         figure = memo.setdefault(("figure", id(self.figure)), object())
-        home = memo.setdefault(("home", id(self.home)), Home(self.home))
+        made = memo["copied"] if "copied" in memo else memo.setdefault("copied", next(_COPIES))
+        home = memo.setdefault(("home", id(self.home)), Home(self.home, made))
         return replace(self, lamps=lamps, wide=wide, home=home, form=self.form and self.form._under(memo), figure=figure,
                        others=tuple((memo.get(id(node), node), on) for node, on in self.others), things=[once(t, memo) for t in self.things])
 
@@ -839,6 +841,7 @@ class Lit:
 
 
 _ANY = False  # whether anything was ever lit here
+_COPIES = itertools.count()  # for each copy that takes light along
 _PLACES = "translation", "rotation", "angle", "skew", "scale"
 
 
@@ -960,8 +963,6 @@ def stand(compiler) -> None:
     nodes = [n for n in _under(core.root) if n.__dict__.get("lit") is not None]
     if not any(n.lit.wide or isinstance(n.lit.form, OnSurface) or "light_gives" in n.__dict__ for n in nodes):
         return
-    from palladion.mobject.effects import turned_into
-
     from . import given
 
     floors, at, shown = compiler.__dict__.get("_spaces", ([], {}, {}))
@@ -971,10 +972,13 @@ def stand(compiler) -> None:
             node.light_known = True
         more = _in_spaces(core, late, core.root)
         floors, at, shown = floors + more[0], at | more[1], shown | more[2]
+    after: dict = {}
+    for n, source in compiler.shapes.in_place() if "shapes" in compiler.__dict__ else ():
+        after.setdefault(id(source), []).append(n)
     order = _painted(core.root)
     nodes.sort(key=lambda n: order[id(n)])
     there = {id(n) for n in nodes}
-    given.stand(compiler, nodes, sorted((f for f in floors if id(f.node) in there), key=lambda f: order[id(f.node)]), at, shown, turned_into(order))
+    given.stand(compiler, nodes, sorted((f for f in floors if id(f.node) in there), key=lambda f: order[id(f.node)]), at, shown, after)
 
 
 def _look(nodes: list, scene) -> None:
@@ -1075,10 +1079,6 @@ def settle(core, nets: dict) -> None:
         return
     nodes, kept, bare, shone, late = _under(core.root), [], {}, set(), []
     lit = {id(n) for n in nodes if n.__dict__.get("lit") is not None}
-    for node in nodes if lit else ():
-        if isinstance(node, Morph) and any(id(n) in lit for n in (node.source, node.target)):
-            raise SceneInvalid("a shape with light on it does not turn into another yet, for its form would have to: fade from one to "
-                               "the other, `P.FadeOut(a)` and `P.FadeIn(b)`, or take the light off, `a.set_light(None)`", node.site)
     for node in nodes:
         if id(node) not in lit:
             continue
@@ -1328,14 +1328,16 @@ def _in_spaces(core, nodes: list, *tops) -> tuple[list, dict, dict]:
 
 def _stands_in(node, sheets: dict, floors: list, stands: Callable) -> Sheet | None:
     """The sheet in which what is lit stands, for the light on itself: the one of the shadow it throws, or where it was said to (`stand_on`)."""
+    said = node.__dict__.get("stood")
+    elsewhere = lambda f: said is not None and f.surface.ground is not said.on.ground  # noqa: E731
     if some := sheets.get(id(node)):
-        return next((sheet for sheet in some if sheet.floor.surface.is_level), some[0])
-    if (said := node.__dict__.get("stood")) is None:
+        return min(some, key=lambda sheet: (elsewhere(sheet.floor), not sheet.floor.surface.is_level))
+    if said is None:
         return None
     if (key := ("said", id(said))) not in sheets:
         space, lies = said.on.ground.space(), maps_of(node)[2]
         # A copy of a room and of who stands in it have gone the same way since they were lit.
-        floor = min((f for f in floors if alike(f.space, space)), key=lambda f: (round(float(np.abs(np.subtract(f.goes, lies)).max()), 6), not f.surface.is_level),
+        floor = min((f for f in floors if alike(f.space, space)), key=lambda f: (elsewhere(f), round(float(np.abs(np.subtract(f.goes, lies)).max()), 6), not f.surface.is_level),
                     default=Floor(None, space))
         sheets[key] = Sheet(floor, stands(Thing(said.drawing, np.array(said.began) if said.began else _some(node))), floors)
     return sheets[key]
