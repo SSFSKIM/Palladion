@@ -44,7 +44,7 @@ _NO_EDITS = {"copy", "split", "length_over_dim", "point_from_proportion", "propo
 _READS = ("_", "get_", "has_", "is_", "throw_")
 IN_PLACE = {"__iadd__", "__isub__", "__imul__", "__itruediv__", "__ifloordiv__", "__imod__", "__ipow__"}
 _INSTALLED: weakref.WeakSet = weakref.WeakSet()  # the classes `install` has been through
-_STANDS = {"at_distance", "move_to_distance", "fix_in_frame", "unfix_from_frame"}  # before the camera
+_STANDS = {"at_distance", "lay_flat", "lay_on", "stand_on", "move_to_distance", "fix_in_frame", "unfix_from_frame"}  # before the camera
 _NOTHING = {"insert", "shuffle", "invert", "shuffle_submobjects"}  # Manim's give None
 
 
@@ -812,6 +812,12 @@ def _rotate(h, angle, axis=None, *, about_point=None, about_edge=None):
 
     if axis is None or np.abs(np.asarray(axis, dtype=float)[:2]).max() <= 1e-9:
         return None
+    if "_stands" in h.__dict__:
+        from . import planes
+
+        if planes.is_card(h):
+            tracker, by = planes.turned(h, angle, axis, about_point, about_edge)
+            return change(tracker, "increment_value", (by,))
     from palladion.animation import Rotate, Rotating
 
     if about_edge is None or about_point is not None:

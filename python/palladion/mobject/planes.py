@@ -7,7 +7,8 @@ cards beside the upright ones of `world.py`, whose entries these are (package.fb
   what lies on it is drawn in the same numbers, a place `at=` is one of them, and what moves in it moves in units of the world.
   So it is with one that stands `at=` a place: it is drawn in units of the world, about its foot.
 - **As seen, nothing is moved:** the plane alone is found, by the places of the drawing in the frame and how far they are said
-  to be."""
+  to be.
+- **Where its edges and its foot are is taken as the words are said:** what is moved after that has moved there."""
 
 from __future__ import annotations
 
@@ -38,8 +39,9 @@ class OnPlane:
     site: tuple
     on: Mobject | None = None
     height: float | None = None  # of a level plane, over the eye
-    near: float = 0.0  # how far ahead of the eye a plan's lower edge is
-    ends: tuple | None = None  # of one seen by two distances: "left" or "bottom", and both
+    near: float = 0.0  # how far ahead of the eye a plan's (0, 0) is
+    ends: tuple | None = None  # of one seen by two distances: "left" or "bottom", and of each the place in the layout and how far it is
+    places: tuple = ()  # of one that is seen: in the layout, those by which it may stand
     foot: tuple | None = None
     at: tuple | None = None  # the trackers of a place of the ground's plan, and of a height over it
     turns: tuple | None = None  # of a card: the axis, the point it goes round, and the tracker of the angle
@@ -77,6 +79,17 @@ def _height(word: str, below, above) -> float:
         raise TypeError(f"{word}(below=1.6) is a floor, 1.6 under the eye where the camera first stands, and {word}(above=3) a ceiling: "
                         "say one of the two")
     return -_number(below, f"{word}(below=...)", 0) if above is None else _number(above, f"{word}(above=...)", 0)
+
+
+def _sides(h, word: str, *sides) -> list:
+    """The middles of these sides of the box of `h`, in numbers, as it is on the first frame."""
+    from palladion.three_d.facing import starts
+
+    out = [starts(h.get_critical_point(np.array([*d, 0.0]))[:2]) for d in sides]
+    if any(p is None or not np.isfinite(p).all() for p in out):
+        raise ValueError(f"{word}: {h!r} is put there by the edges of its drawing, and the script does not know where they are on the first "
+                         "frame: place it by numbers before this")
+    return [tuple(map(float, p)) for p in out]
 
 
 def _lay(h, said: OnPlane, motion_blur, word: str) -> Mobject:
@@ -196,21 +209,24 @@ def seen_on_plane(h, given: dict, motion_blur) -> Mobject:
         raise TypeError(f"{word}: a plane is said by one of these: left= and right=, a wall, by how far its two edges are; bottom= and top=, "
                         "a floor or a ramp, by its; below= or above=, level, by how far under or over the eye; on=, the plane of a ground")
     _first_camera(word)
+    middle, = _sides(h, word, (0, 0))
     if said[0] == "on":
-        return _lay(h, OnPlane("seen", site, on=given["on"]), motion_blur, word)
+        return _lay(h, OnPlane("seen", site, on=given["on"], places=(middle,)), motion_blur, word)
     if said[0] in ("below", "above"):
-        return _lay(h, OnPlane("seen", site, height=_height("at_distance", given["below"], given["above"])), motion_blur, word)
+        height = _height("at_distance", given["below"], given["above"])
+        return _lay(h, OnPlane("seen", site, height=height, places=(*_sides(h, word, (0, -1 if height < 0 else 1)), middle)), motion_blur, word)
     side = "left" if "left" in said else "bottom"
     ends = tuple(_number(given[n], f"at_distance({n}=...)", 0) for n in _SIDES[side])
     if ends[0] == ends[1]:
         raise ValueError(f"{word}: both are {ends[0]:g} away, so it leans nowhere: write x.at_distance({ends[0]:g})")
-    return _lay(h, OnPlane("seen", site, ends=(side, *ends)), motion_blur, word)
+    at = _sides(h, word, *((-1, 0), (1, 0)) if side == "left" else ((0, -1), (0, 1)))
+    return _lay(h, OnPlane("seen", site, ends=(side, *zip(at, ends, strict=True)), places=(middle,)), motion_blur, word)
 
 
 def lay_flat(h, below=None, above=None, near=0.0, motion_blur=None) -> Mobject:
     _no_view(h, "lay_flat")
-    said = OnPlane("plan", call_site(), height=_height("lay_flat", below, above), near=_number(near, "lay_flat(near=...)"))
-    return _lay(h, said, motion_blur, "lay_flat")
+    height, near = _height("lay_flat", below, above), _number(near, "lay_flat(near=...)")
+    return _lay(h, OnPlane("plan", call_site(), height=height, near=near - _sides(h, "lay_flat(...)", (0, -1))[0][1]), motion_blur, "lay_flat")
 
 
 def lay_on(h, ground, motion_blur=None) -> Mobject:
@@ -240,6 +256,8 @@ def stand_on(h, ground, at=None, foot=None, above=None, motion_blur=None) -> Mob
         foot = tuple(_number(v, "stand_on(foot=...)") for v in np.asarray(foot, dtype=object).reshape(-1)[:2])
         if len(foot) != 2:
             raise ValueError(f"stand_on(foot={foot!r}): the point of the drawing that is on the ground")
+    else:
+        foot, = _sides(h, "stand_on(...)", (0, -1))
     return _lay(h, OnPlane("stands", call_site(), on=ground, foot=foot, at=place), motion_blur, "stand_on")
 
 
@@ -330,6 +348,27 @@ def copied(new, memo: dict) -> None:
     new._on_plane = replace(said, at=said.at and mine(said.at), turns=said.turns and (*said.turns[:2], *mine(said.turns[2:])), laid=mine(said.laid))
 
 
+def rotate(h, angle, axis, about_point, about_edge) -> Mobject:
+    """`x.rotate(...)`, and under `.animate`."""
+    from .handle import is_view
+
+    tracker, by = turned(h, angle, axis, about_point, about_edge)
+    if not is_view(h):
+        at_line.stop(h)
+    (h._vs.view(tracker) if is_view(h) else tracker).increment_value(by)
+    return h
+
+
+def part_of(whole, new) -> None:
+    """`new`, the copy of a part of `whole`, is where that part is."""
+    said = of(whole)
+    if said.flat:
+        new._on_plane = OnPlane(said.how, said.site, on=whole, places=said.places)
+    else:
+        new._on_plane = said
+        copied(new, {})
+
+
 def companions(h) -> tuple:
     """Its values, which a copy has of its own."""
     said = vars(h).get("_on_plane")
@@ -352,7 +391,10 @@ def point_at(h, place) -> Vector:
                          "stands `at=` a place; where the middle of anything is seen says `scene.camera.project(x)`")
     x, y = (fold(v) for v in tuple(place)[:2])
     tx, ty, size = (t.value for t in said.laid)
-    return seen_at(world.seen_node(vars(h).get("_real", h)), add(mul(size, x), tx), add(mul(size, y), ty))
+    seen = seen_at(world.seen_node(vars(h).get("_real", h)), add(mul(size, x), tx), add(mul(size, y), ty))
+    out = Spot([*world.on_glass(None, seen[0], seen[1]), 0.0])
+    out.ahead = seen.ahead
+    return out
 
 
 def seen_at(node, x, y) -> Spot:
@@ -485,19 +527,6 @@ class Planes:
 
         _refuse(message, said.site)
 
-    def edges(self, h, said: OnPlane, *sides) -> list:
-        """The middles of the sides of the box of `h` on the first frame, in numbers."""
-        from palladion.three_d.facing import starts
-
-        try:
-            out = [starts(h.get_critical_point(np.array([*d, 0.0]))[:2]) for d in sides]
-        except (TypeError, ValueError, NotImplementedError):
-            out = [None]
-        if any(p is None or not np.isfinite(p).all() for p in out):
-            self.refuse(said, f"{h!r} is put on a plane by the edges of its drawing, and the script does not know where they are on the first "
-                              "frame: place it by numbers first")
-        return [np.array([float(v) for v in p]) for p in out]
-
     def flat(self, ground) -> Flat:
         """The plane of what lies on it."""
         ground = _root(ground)
@@ -508,14 +537,11 @@ class Planes:
     def _flat(self, h, said: OnPlane) -> Flat:
         eye = self.eye
         if said.ends is None:
-            at = said.height * eye.up
-            if said.how == "plan" and not isinstance(h, Ground):
-                at = at + (said.near - self.edges(h, said, (0, -1))[0][1]) * eye.level
-            return Flat(at, eye.right, eye.level)
-        side, *far = said.ends
-        if min(far) <= eye.on:
+            return Flat(said.height * eye.up + said.near * eye.level, eye.right, eye.level)
+        side, *ends = said.ends
+        if min(far for _, far in ends) <= eye.on:
             self.refuse(said, f"{h!r} has an edge behind the eye, which camera.frame has {eye.on:g} ahead of the camera on the first frame")
-        a, b = map(eye.place, self.edges(h, said, *((-1, 0), (1, 0)) if side == "left" else ((0, -1), (0, 1))), far)
+        a, b = (eye.place(*end) for end in ends)
         along = eye.up if side == "left" else eye.right
         across = b - a - np.dot(b - a, along) * along
         across = across / np.linalg.norm(across)
@@ -525,6 +551,8 @@ class Planes:
         """Where `h` is, and what takes it there."""
         out = self._stands(h, said) if said.how == "stands" else Laid(
             "in_plan", anchor=said.turns[1], turn=_about(said.turns)) if said.how == "card" else self._lies(h, said)
+        if out.plane != "upright":
+            refuse_paints(h, {"plan": "lay_flat", "seen": "at_distance"}.get(said.how, "rotate"), said.site)
         if out.shift is not None:
             for tracker, v in zip(said.laid, (*out.shift, out.size), strict=True):
                 tracker.node.value = v, 0.0
@@ -534,14 +562,12 @@ class Planes:
         eye, flat = self.eye, self.flat(h)
         if said.how == "seen":
             if said.on is not None:
-                return Laid("as_seen", said.on, True, tuple(self.edges(h, said, (0, 0))[0].tolist()))
-            under = said.height is None or said.height < 0
-            places = self.edges(h, said, *((0, 0),) if said.ends else ((0, -1 if under else 1), (0, 0)))
-            at, far = next(((p, d) for p in places if (d := flat.meets(eye, p)) is not None), (None, None))
+                return Laid("as_seen", said.on, True, said.places[0])
+            at, far = next(((p, d) for p in said.places if (d := flat.meets(eye, p)) is not None), (None, None))
             if at is None:
-                self.refuse(said, f"{h!r} is painted as a plane {'under' if under else 'over'} the eye, and lies wholly on the other side of the "
-                                  f"horizon, at {eye.horizon[1]:g}, where no such plane is seen: move it, or shift the lens")
-            return Laid("as_seen", anchor=tuple(at.tolist()), distance=far, turn=flat.turn())
+                self.refuse(said, f"{h!r} is painted as a plane {'over' if (said.height or 0) > 0 else 'under'} the eye, and lies wholly on the other "
+                                  f"side of the horizon, at {eye.horizon[1]:g}, where no such plane is seen: move it, or shift the lens")
+            return Laid("as_seen", anchor=at, distance=far, turn=flat.turn())
         # Where it is as far as the frame a unit of it is one of the frame, and its group is a shift alone.
         far = eye.on + eye.lens / eye.zoom
         if abs(flat.v[2]) > 1e-3:
@@ -559,7 +585,7 @@ class Planes:
 
     def _stands(self, h, said: OnPlane) -> Laid:
         eye, flat = self.eye, self.flat(said.on)
-        foot = np.array(said.foot) if said.foot is not None else self.edges(h, said, (0, -1))[0]
+        foot = np.array(said.foot)
         if said.at is None:
             far = flat.meets(eye, foot)
             if far is None:

@@ -548,6 +548,11 @@ class Camera(FrameCamera, Mobject):
 
     def _ahead(self, of, said: str):
         """How far ahead of the camera `of` stands: a distance, a point of the world, or an object. `said`: what gives it."""
+        if (ahead := getattr(of, "ahead", None)) is not None and isinstance(of, world.planes.Spot):
+            self._glass()
+            return ahead
+        if (on := world.planes.of(of) if isinstance(of, Mobject) else None) is not None and on.flat:
+            _refuse(f"{said}: a plane is near at one side and far at the other: name a place of it, `x.point_at((3, 12))`, or what stands on it")
         if _drawn(of):
             self._glass()
             return world.seen_node(vars(of).get("_real", of)).read_seen(6)
@@ -1191,6 +1196,9 @@ class Camera(FrameCamera, Mobject):
         """Where the point `p` of the layout is seen, `of`, a flat drawing, being laid out there."""
         self._glass()
         node = world.seen_node(vars(of).get("_real", of))
+        if world.on_plane(vars(of).get("_real", of)):
+            seen = world.planes.seen_at(node, p[0], p[1])
+            return point([*world.on_glass(self._scene, seen[0], seen[1]), 0.0])
         a, b, c, d, e, f = (node.read_seen(i) for i in range(6))
         x, y = world.on_glass(self._scene, a * p[0] + c * p[1] + e, b * p[0] + d * p[1] + f)
         return point([x, y, 0.0])

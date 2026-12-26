@@ -51,6 +51,12 @@ class _Turn(Recorded):
         # About OUT or IN the recorded chain turns each node's angle; about any other axis
         # the turn is written directly (`changes`).
         self._axis = a / np.linalg.norm(a) if abs(a[0]) > _TOL or abs(a[1]) > _TOL else None
+        if self._axis is not None and "_stands" in getattr(mobject, "__dict__", ()):
+            from palladion.mobject.planes import is_card
+
+            if is_card(mobject):
+                raise NotImplementedError(f"{type(self).__name__}({mobject!r}, axis=...): what stands at a distance turns there as a card by "
+                                          "`x.animate.rotate(angle, axis=P.UP, about_edge=P.LEFT)`")
 
     def _record(self, target) -> None:
         if self._axis is None:  # about OUT or IN: the turn on the chain

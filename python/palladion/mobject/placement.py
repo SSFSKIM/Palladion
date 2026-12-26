@@ -45,6 +45,7 @@ from . import handle as _handle
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
+_FLIPS = [0]  # calls of `flip` under way
 
 # Set while a placement follows something at each instant: under `always`, or where what it
 # places against varies (a `.live` view's box, a point that follows a value). There a handle
@@ -631,6 +632,11 @@ class Placement:
 
     def rotate(self, angle, axis=C.OUT, *, about_point=None, about_edge=None) -> Placement:
         a, axis_ = _value(angle, "rotate"), _direction(axis)
+        if (axis_[0] or axis_[1]) and "_stands" in vars(vars(self).get("_real", self)) and not _FLIPS[0]:
+            from . import planes
+
+            if planes.is_card(self):
+                return planes.rotate(self, a, axis_, about_point, about_edge)
         if is_expr(a):
             if _IN_CALL and CALL.get() is not None:
                 raise TypeError(f"rotate by {a._shown()} inside an updater: there a value is the frame's number, read as "
@@ -651,7 +657,11 @@ class Placement:
             call.turning.pop()
 
     def flip(self, axis=C.UP, *, about_point=None, about_edge=None) -> Placement:
-        return self.rotate(C.TAU / 2, axis, about_point=about_point, about_edge=about_edge)
+        _FLIPS[0] += 1  # of the drawing itself, at a distance too
+        try:
+            return self.rotate(C.TAU / 2, axis, about_point=about_point, about_edge=about_edge)
+        finally:
+            _FLIPS[0] -= 1
 
     def stretch(self, factor, dim: int, *, about_point=None, about_edge=None) -> Placement:
         f = _value(factor, "stretch")
