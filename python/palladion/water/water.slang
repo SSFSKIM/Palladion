@@ -177,39 +177,43 @@ struct BeforeCopies : IDataPasses {
 
 // ---- Foam's drawing --------------------------------------------------------------------------------------------------
 
+// What is drawn by chance is drawn by this and not by the seed of a pass, which another text of this file changes: a sea keeps
+// its foam.
+static const uint kDraws = 7u;
+
 // Threads round cells of three sizes, and a fine grain; it repeats.
 struct Lace : IDataTexel {
     struct Params { [Range(2, 32)] int cells; };
     typealias Texel = float4;
-    static float walls(float2 uv, int cells, uint seed, uint number) {
+    static float walls(float2 uv, int cells, uint number) {
         const float2 at = uv * float(cells);
         const int2 q = int2(floor(at));
         float2 near = 9.0;
         for (int k = 0; k < 9; ++k) {
             const int2 c = q + int2(k % 3 - 1, k / 3 - 1);
             const int3 w = int3((c.x + cells) % cells, (c.y + cells) % cells, 0);
-            const float2 d = float2(c) + 0.1 + 0.8 * float2(random(seed, number, w), random(seed, number + 1u, w)) - at;
+            const float2 d = float2(c) + 0.1 + 0.8 * float2(random(kDraws, number, w), random(kDraws, number + 1u, w)) - at;
             const float r = length(d);
             if (r < near.x) near = float2(r, near.x);
             else if (r < near.y) near.y = r;
         }
         return near.y - near.x;
     }
-    static float cloud(float2 uv, int cells, uint seed, uint number) {
+    static float cloud(float2 uv, int cells, uint number) {
         const float2 at = uv * float(cells);
         const int2 q = int2(floor(at));
         const float2 f = at - floor(at), t = f * f * (3.0 - 2.0 * f);
         float4 v;
-        for (int k = 0; k < 4; ++k) v[k] = random(seed, number, int3((q.x + (k & 1)) % cells, (q.y + (k >> 1)) % cells, 0));
+        for (int k = 0; k < 4; ++k) v[k] = random(kDraws, number, int3((q.x + (k & 1)) % cells, (q.y + (k >> 1)) % cells, 0));
         return lerp(lerp(v.x, v.y, t.x), lerp(v.z, v.w, t.x), t.y);
     }
     static float4 eval(Params p, uint2 xy, uint2 extent, uint seed) {
         const float2 uv = (float2(xy) + 0.5) / float2(extent);
         const int n = max(p.cells, 2);
-        const float2 bent = uv + 0.35 / float(n) * (float2(cloud(uv, 2 * n, seed, 20u), cloud(uv, 2 * n, seed, 21u)) - 0.5)
-                               + 0.12 / float(n) * (float2(cloud(uv, 7 * n, seed, 22u), cloud(uv, 7 * n, seed, 23u)) - 0.5);
-        const float a = walls(bent, n, seed, 1u), b = walls(bent, n * 5 / 2, seed, 3u), c = walls(bent, n * 6, seed, 5u);
-        return float4(a, b, c, cloud(uv, 24 * n, seed, 30u) * 0.5 + cloud(uv, 48 * n, seed, 31u) * 0.5);
+        const float2 bent = uv + 0.35 / float(n) * (float2(cloud(uv, 2 * n, 20u), cloud(uv, 2 * n, 21u)) - 0.5)
+                               + 0.12 / float(n) * (float2(cloud(uv, 7 * n, 22u), cloud(uv, 7 * n, 23u)) - 0.5);
+        const float a = walls(bent, n, 1u), b = walls(bent, n * 5 / 2, 3u), c = walls(bent, n * 6, 5u);
+        return float4(a, b, c, cloud(uv, 24 * n, 30u) * 0.5 + cloud(uv, 48 * n, 31u) * 0.5);
     }
 };
 
@@ -379,18 +383,18 @@ struct Water : ISurfaceMaterial {
     }
 
     // Rings that drops leave: the slopes at a place, of drops that fall one in a cell and a turn, at a place and a moment of its own.
-    static float2 rings(Params p, float2 x, uint seed) {
+    static float2 rings(Params p, float2 x) {
         float2 up = 0.0;
         for (int k = 0; k < 18; ++k) {
             const int layer = k / 9;
             const float cell = layer == 0 ? 0.21 : 0.13, turn = layer == 0 ? 0.7 : 0.45;
             const float2 at = x / cell + float(layer) * 0.37;
             const int2 c = int2(floor(at)) + int2(k % 3 - 1, (k / 3) % 3 - 1);
-            const float lag = random(seed, 40u + uint(layer), int3(c, 0)), since = p.rain.y / turn + lag;
+            const float lag = random(kDraws, 40u + uint(layer), int3(c, 0)), since = p.rain.y / turn + lag;
             const int n = int(floor(since));
-            if (random(seed, 42u + uint(layer), int3(c, n)) > p.rain.x) continue;
+            if (random(kDraws, 42u + uint(layer), int3(c, n)) > p.rain.x) continue;
             const float age = (since - float(n)) * turn;
-            const float2 d = (at - float2(c) - 0.15 - 0.7 * float2(random(seed, 44u, int3(c, n)), random(seed, 45u, int3(c, n)))) * cell;
+            const float2 d = (at - float2(c) - 0.15 - 0.7 * float2(random(kDraws, 44u, int3(c, n)), random(kDraws, 45u, int3(c, n)))) * cell;
             const float r = length(d), far = r - 0.26 * age;
             up += d / max(r, 1e-4) * (0.55 * cos(330.0 * far) * exp(-900.0 * far * far - 5.0 * age) * smoothstep(0.0, 0.06, age));
             up += d * (90.0 * sin(70.0 * age) * exp(-9000.0 * r * r - 22.0 * age));  // where it fell the water goes down, and up again
@@ -459,7 +463,7 @@ struct Water : ISurfaceMaterial {
         const float narrow = min(length(right), length(below)), wide = max(length(right), length(below));
         if (p.rain.x > 0.0) {
             const float sharp = resolved(0.02, sqrt(narrow * wide));
-            if (sharp > 0.0) up += rings(p, stands, 7u) * sharp;
+            if (sharp > 0.0) up += rings(p, stands) * sharp;
             o.fine += 0.02 * p.rain.x * (1.0 - sharp * sharp);
         }
         if (p.shaped != 0) {
