@@ -698,12 +698,12 @@ std::optional<NodeRef> Lit::add(GraphBuilder& b, NodeRef surfaces, U step, bool 
   }
   const std::vector<Value> values_of{Value::of(through), Value::f32(d_->around->reach), values(true), Value::u32(step), Value::boolean(whole), Value::f32(opacity), Value::boolean(alone), Value::u32(divide_),
                 Value::u32(by_), Value::u32(from), Value::of(places)};
-  const NodeRef whole = b.add(kSkyLight, values_of, {{Input::of(surfaces)}, {Input::of(all)}, keys, moving, seen, copied, {}, {}});
+  const NodeRef everywhere = b.add(kSkyLight, values_of, {{Input::of(surfaces)}, {Input::of(all)}, keys, moving, seen, copied, {}, {}});
   const char* const trial = std::getenv("PLD_FRESH");
-  if (!trial) return whole;
+  if (!trial) return everywhere;
   const std::vector<Input> fresh{Input::of(b.add("check.fresh", {Value::u32(U(std::stoul(trial)))}, {{Input::of(surfaces)}}))};
   std::vector<Input> kept;
-  if (!std::getenv("PLD_LONE")) kept.push_back(Input::of(whole));
+  if (!std::getenv("PLD_LONE")) kept.push_back(Input::of(everywhere));
   return b.add(kSkyLight, values_of, {{Input::of(surfaces)}, {Input::of(all)}, keys, moving, seen, copied, fresh, kept});
 }
 
