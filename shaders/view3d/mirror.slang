@@ -1363,7 +1363,16 @@ void csSpread(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
                     }
                     if (least < 1e8) turns += least / float(g.frame->grid * g.frame->grid);
                 }
-            if (best < 0 || g.frame->own != 0u && away[best] > 9.0 * (v.s.width * v.s.width + turns)) {
+            // Along a tube's edge a pixel turns away faster than the places say. The next one serves there all the same: a few rays of its
+            // own would draw the edge in dots.
+            bool stands = best >= 0;
+            if (stands && g.frame->own != 0u && away[best] > 9.0 * (v.s.width * v.s.width + turns)) {
+                const int2 q = mid + int2(best % 3, best / 3) - 1;
+                const float3 lean = fromOctahedral(g.sides[uint(q.y) * places().x + uint(q.x)].normal, 16) - v.s.normal;
+                const float most = min(.1 + 3.0 * v.s.width, .5);
+                stands = dot(lean, lean) < most * most;
+            }
+            if (!stands) {
                 if (g.frame->own != 0u) list(p, k, raysOwn());
                 else {
                     keep(p, f.index, 0.0);
