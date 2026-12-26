@@ -1,6 +1,6 @@
 # Triangles by the picture
 
-Step 7a.3 of the [3D picture's design](2026-12-24-c12-3d-picture-design.md); row 5 of [dense shapes](../ledgers/2026-12-25-dense-shapes.md). By `gpu-driven-rendering`, 2026-12-25. Status: **tried outside the engine and changed by it ([the trial](../ledgers/2026-12-25-triangles-by-the-picture-trial.md), where the figures are). Step 1, the moved hit, is built and stays; the rest is not.** First user: `C5-water`'s open sea.
+Step 7a.3 of the [3D picture's design](2026-12-24-c12-3d-picture-design.md); row 5 of [dense shapes](../ledgers/2026-12-25-dense-shapes.md). By `gpu-driven-rendering`, 2026-12-25. Status: **tried outside the engine and changed by it ([the trial](../ledgers/2026-12-25-triangles-by-the-picture-trial.md), where the figures are). Steps 1 to 3 are built and stay: the moved hit, the bound, and `resolution="auto"` for bounded and closed ranges. Large ranges and the default are not.** First user: `C5-water`'s open sea.
 
 ## What it is for
 
@@ -90,6 +90,18 @@ The formula is asked once, at `stand(p)`, so points never leave the surface. Thi
 
 **Outside the picture** tolerance and smallest cell grow to 16 times over 20 degrees, so shadows and mirrors have the surface at a small price. The raster takes the patches inside the view, which come first in the list.
 
+**As built** (2026-12-26; figures in [the trial's ledger](../ledgers/2026-12-25-triangles-by-the-picture-trial.md#steps-2-and-3-in-the-engine)). An author writes `resolution="auto"`; the package then says how many of the coarsest patches lie along u and along v (`ParametricSurface.u_patches`, `v_patches`), and each frame's description gets its patches from them, the camera and the picture's height (`cpp/render/patches`, applied where `render/source` describes a frame). `engine.expr_patches` (`shaders/exprnodes/patches.slang`) places the samples, has them evaluated by the same evaluators as a grid's, and makes the one closed skin that raster, rays and the moved hit read. Where it differs from the page above:
+- *A table point holds two numbers and no curves:* L, and W, how much its tile's parts count in its place. Both are mixed evenly.
+- *The bounds of a long formula are taken over fixed half seconds of its time,* not over a moment, so frames share them. Which half second follows from the frame's time alone.
+- *The card slides, not the evaluating kernel:* a pass writes u and v of every sample first. The evaluators know nothing of patches, so whoever answers for a place later has only to answer.
+- *Where levels change quickly a sliver may turn over* in u and v as its points slide. It is wound by what it is.
+- *A picture of more than 28,000 patches (14 million triangles) gets a wider smallest cell,* by the root of how far past it asked.
+- *At a range's end that closes,* the edge there has the other end's positions to the bit, and keeps its own normals. At a pole the mesh's normal stands where the formula's is a rounding of nought.
+- *The rays' structure* is refitted in every frame from one of a flat arrangement of so many patches, which no frame has a say in. The list of patches follows Hilbert's curve, on the surface as in the plane, so what lies together there does here.
+- *Smallest cell:* 4 pixels where a preset compiles kernels (the masters), 8 where it interprets (the previews).
+- *They keep an even grid of 129 x 129:* a surface with an image that lets light through (a ray finds the image's place by the grid's numbers), and a formula that can't be bounded.
+- *A surface at rest under a moving camera* is cut, evaluated and refitted anew in each frame, for .1 to .9 ms where a stated grid costs nothing after its first. The stretches of step 4 are for that.
+
 **Where it loses.** What is at about one distance everywhere takes fewer points by an even grid: a sphere a third, the storm from above four fifths. **So a surface that a small even grid serves keeps one:** the same bound gives that grid's cell from the nearest that the camera comes in the stretch, and the smaller count wins. Decided for a stretch of the shot, never for a frame. *(Not tried.)*
 
 **The author's words.** A formula needs none. Of a part that can't be bounded (a texture made on the card, a map by a shader) its author states what it lies between, and "off by at most `rough * cell`, nothing finer than `finest`". Too small a `rough` breaks the tolerance unseen.
@@ -115,11 +127,11 @@ Points with place and normal, and indices, as today ([posed points](2026-12-25-s
 | | What | What it must show |
 |---|---|---|
 | 1 *(built, but in the views as they are)* | **The moved hit,** for formula surfaces with the grids they have, in the one view | the conditions at the end of part one; the storm's formula with half its rows and columns no worse than today's in full |
-| 2 | **The bound,** in the evaluator beside its ranges, for every operation, and through a chain. Of use at once: the build says where a stated grid is too coarse for its camera, and by how much | no error above it on the trial's surfaces but for the stretch of a slid triangle (1.4 times at worst); its time for 4,225 tiles (compiled, 1 to 2 ms of one core; above half a millisecond a frame it takes only the widths it needs, more workers, or the card) |
-| 3 | **Table, patches, slide,** bounded and closed ranges: `resolution="auto"` in the core. `C5-water`'s sheet and three films' surfaces as scenes | the trial's errors and counts; no crack to the bit; a flight, a zoom and a morph beside the exact surface |
+| 2 *(built)* | **The bound,** in the evaluator beside its ranges, for every operation, and through a chain. Of use at once: the build says where a stated grid is too coarse for its camera, and by how much | no error above it on the trial's surfaces but for the stretch of a slid triangle (1.4 times at worst); its time for 4,225 tiles (compiled, 1 to 2 ms of one core; above half a millisecond a frame it takes only the widths it needs, more workers, or the card) |
+| 3 *(built)* | **Table, patches, slide,** bounded and closed ranges: `resolution="auto"` in the core. `C5-water`'s sheet and three films' surfaces as scenes | the trial's errors and counts; no crack to the bit; a flight, a zoom and a morph beside the exact surface |
 | 4 | **Large ranges:** whole numbers for u and v, what lies outside the picture, speeds, stretches of a shot, the choice of an even grid. **Built solids too** (wanted after the 53rd landing): below | the sea to the horizon; a stretch's change that nobody sees |
 | 5 | Whether it becomes what a surface without a stated resolution does | pictures, by the owner of the words |
 
 **Built solids** (`P.Sphere` and the like, tubes, rounded boxes, extrusions) take their sides from their radius in metres: `sides_for` in `python/palladion/three_d/shapes.py`, 24 to 512 for a picture 8 units high. C4's camera work found what that costs: a ball of 2 micrometres seen from near has 24 sides, and its outline is 1.6 pixels off at 360 lines and 9 at 2160 (their figures). They want the same choice, by the picture. Open: whether such a solid becomes a formula's surface, which then has patches or an even grid as any other, or stays a mesh whose sides the bound chooses for a stretch of the shot.
 
-**Jumps** (`where`, `floor`) are drawn as today, a wall one cell wide. **Not decided:** cells longer one way than the other (a tube), and a smallest cell that counts how flat a far sea lies to the eye, where a factor of several may be had.
+**Jumps** (`where`, `floor`) are drawn as today, a wall one cell wide. **Not decided:** cells longer one way than the other (a tube), and a smallest cell that counts how flat a far sea lies to the eye, where a factor of several may be had. A crease is up to 2 pixels off (4 with cells of 8), since no cell goes under the smallest: a cell might there, if so few do that they cost nothing.
