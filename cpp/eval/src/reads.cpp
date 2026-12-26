@@ -935,6 +935,7 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
             if (comp->nodes()->Get(c)->kind_as_ShaderValue()) waits_for(gradient(i), prop(c, S::PropertyId::ShaderElement));
         for (const std::uint32_t f : fields_of(*comp, shader)) waits_for(gradient(i), prop(f, S::PropertyId::SampleTime));
       }
+      if (const std::uint32_t scale = scale_of(*comp->nodes()->Get(i)); scale < count) waits_for(gradient(i), prop(scale, S::PropertyId::ScaleRange));
       auto uses = paint_uses(*comp->nodes()->Get(i));
       for (std::size_t k = 0, own = uses.size(); k < own; ++k)  // and what lies under a form's lights
         if (const S::FormPaint* lit = uses[k]->node() < count ? comp->nodes()->Get(uses[k]->node())->kind_as_FormPaint() : nullptr; lit && lit->base()) uses.push_back(lit->base());

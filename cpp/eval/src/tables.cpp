@@ -12,6 +12,7 @@
 
 #include "palladion/eval/copies.h"
 #include "palladion/eval/fields.h"
+#include "palladion/eval/scales.h"
 #include "palladion/eval/time.h"
 
 namespace palladion::eval {
@@ -297,9 +298,11 @@ bool check_column_reads(const S::ScenePackage& pkg, const Graph& graph, ir::Diag
   const auto* nodes = comp ? comp->nodes() : nullptr;
   const auto* reads = comp ? comp->column_reads() : nullptr;
   bool ok = true;
-  const auto wrong = [&](std::uint32_t node, const std::string& what, bool grid = false) {
-    if (node < size_of(nodes) && nodes->Get(node)->kind_as_SampledField()) grid = true;
-    refuse(d, grid ? ir::code("FIELD_INVALID") : ir::code("TABLE_INVALID"), *comp, node, what);
+  const auto wrong = [&](std::uint32_t node, const std::string& what, ExprOp of = ExprOp::Column) {
+    const S::NodeKind kind = node < size_of(nodes) ? nodes->Get(node)->kind_type() : S::NodeKind::NONE;
+    if (kind == S::NodeKind::SampledField) of = ExprOp::Field;
+    if (kind == S::NodeKind::ColorScale) of = ExprOp::ScaleColor;
+    refuse(d, of == ExprOp::Field ? ir::code("FIELD_INVALID") : of == ExprOp::ScaleColor ? ir::code("SCALE_INVALID") : ir::code("TABLE_INVALID"), *comp, node, what);
     ok = false;
   };
   for (std::uint32_t r = 0; r < size_of(reads); ++r) {
@@ -313,6 +316,10 @@ bool check_column_reads(const S::ScenePackage& pkg, const Graph& graph, ir::Diag
       else if (x.component() >= f->columns()->Get(x.column())->width())
         wrong(x.table(), what + "reads component " + std::to_string(x.component()) + " of " + named(*comp, x.table()) + "'s " +
                              column_name(*f->columns(), x.column()) + ", which is " + std::to_string(f->columns()->Get(x.column())->width()) + " wide");
+    } else if (x.table() < size_of(nodes) && nodes->Get(x.table())->kind_as_ColorScale()) {
+      if (x.column() != 0 || x.component() > 3)
+        wrong(x.table(), what + "reads component " + std::to_string(x.component()) + " of column " + std::to_string(x.column()) + " of " +
+                             named(*comp, x.table()) + ", a ColorScale: it has one column, a colour and its opacity");
     } else if (!t) {
       wrong(x.table(), what + "reads " + named(*comp, x.table()) + " which is no Table");
     } else if (x.column() >= size_of(t->columns()) && x.component() != kRowItself && x.component() != kRowNumber) {
@@ -325,16 +332,19 @@ bool check_column_reads(const S::ScenePackage& pkg, const Graph& graph, ir::Diag
   }
   for (std::uint32_t i = 0; i < graph.nodes.size(); ++i) {
     const ExprNode& n = graph.nodes[i];
-    if (n.op != ExprOp::Column && n.op != ExprOp::Field) continue;
+    if (n.op != ExprOp::Column && n.op != ExprOp::Field && n.op != ExprOp::ScaleColor) continue;
     const std::string what = "expression node " + std::to_string(i) + " reads ";
     if (n.index >= size_of(reads)) {
-      wrong(kNone, what + "Composition.column_reads[" + std::to_string(n.index) + "], which does not exist", n.op == ExprOp::Field);
+      wrong(kNone, what + "Composition.column_reads[" + std::to_string(n.index) + "], which does not exist", n.op);
       continue;
     }
     const std::uint32_t of = reads->Get(n.index)->table();
     if (of >= size_of(nodes)) continue;  // said above
     const S::SampledField* f = nodes->Get(of)->kind_as_SampledField();
-    if ((f != nullptr) != (n.op == ExprOp::Field))
+    const bool scale = nodes->Get(of)->kind_type() == S::NodeKind::ColorScale;
+    if (scale != (n.op == ExprOp::ScaleColor))
+      wrong(of, what + (scale ? "a row or a place of " + named(*comp, of) + ", which has colours by value" : "a colour of " + named(*comp, of) + ", which is no ColorScale"), n.op);
+    else if ((f != nullptr) != (n.op == ExprOp::Field))
       wrong(of, what + (f ? "a row of " : "a place of ") + named(*comp, of) + ", which has " + (f ? "places" : "rows"));
     else if (f && n.args.size() != size_of(f->axes()) + 1)
       wrong(of, what + named(*comp, of) + " by " + std::to_string(n.args.size()) + " numbers; it takes one for each of its " +
@@ -830,6 +840,8 @@ std::optional<RowTables> RowTables::open(const S::ScenePackage& pkg, const Graph
       (n.op == ExprOp::Sampled ? n.resource : n.index) = std::uint32_t(formula->leaves.size());
       formula->leaves.push_back(leaf);
     });
+    part.scales = graph.scales;  // by the package's numbers, which go with the leaves: a kernel and a key have the colours
+    part = without_scales(part, formula->outputs);
     Preimage whole("palladion.table.formula");
     for (std::uint32_t o : formula->outputs) whole.u32(o);
     formula->graph = whole.hash(ir::blake3(serialize(part))).done();

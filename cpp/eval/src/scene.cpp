@@ -22,6 +22,7 @@
 #include "palladion/eval/resources.h"
 #include "palladion/eval/properties.h"
 #include "palladion/eval/reads.h"
+#include "palladion/eval/scales.h"
 #include "palladion/eval/shaders.h"
 #include "palladion/eval/tracks.h"
 #include "palladion/eval/validate.h"
@@ -1072,6 +1073,10 @@ bool Preparer::node(std::uint32_t i) {
     case S::NodeKind::FrameFinish:
     case S::NodeKind::Footage:
       return true;
+    case S::NodeKind::ColorScale:
+      e_.scales = true;
+      if (const auto scale = ColourScale::of(*comp_, i); scale && !scale->none()) e_.colourless = true;
+      return true;
     case S::NodeKind::Copies: {
       const S::Copies& c = *n.kind_as_Copies();
       p.copies = std::make_shared<const NodePrep::CopiesPrep>(NodePrep::CopiesPrep{c.table(), nullptr, nullptr, {}});  // copies() has the rest
@@ -1164,6 +1169,7 @@ bool Preparer::paints(std::uint32_t i) {
     for (const std::uint32_t f : fields_of(*comp_, shader)) p.shader_values.push_back(f);
     std::sort(p.shader_values.begin(), p.shader_values.end());
   }
+  if (const std::uint32_t scale = scale_of(*comp_->nodes()->Get(i)); scale != 0xFFFFFFFFu) e_.nodes[i].shader_values = {scale};
   if (!path && !(surface && surface->maps())) return true;
   bool ok = true;
   const auto grained = [&](const S::PaintUse* use, EvaluatedPaint::Grain& to) {
@@ -1895,6 +1901,18 @@ Graph extract(const Graph& graph, std::span<const NodeFacts> facts, std::span<co
   return out;
 }
 
+/// The number at output `x` of a kernel's graph as a scale is asked for it, where a kernel gives only what is finite: held
+/// within 1e30, and past every number where it is none (what scene::ValueColor calls no value).
+std::uint32_t told(Graph& kernel, std::uint32_t x) {
+  const auto put = [&](ExprOp op, std::uint32_t a, std::uint32_t b = kNone, std::uint32_t c = kNone, double value = 0) {
+    kernel.nodes.push_back({.op = op, .type = op_row(op).result == Operand::Bool ? ExprType::Bool : ExprType::F64, .a = a, .b = b, .c = c, .value = value});
+    return std::uint32_t(kernel.nodes.size() - 1);
+  };
+  const std::uint32_t most = put(ExprOp::Const, kNone, kNone, kNone, 1e30), least = put(ExprOp::Const, kNone, kNone, kNone, -1e30);
+  const std::uint32_t none = put(ExprOp::Const, kNone, kNone, kNone, 3e38);
+  return put(ExprOp::Select, put(ExprOp::Eq, x, x), put(ExprOp::Min, put(ExprOp::Max, x, least), most), none);
+}
+
 /// check_colors (validate.cpp) holds what a ColorBy may be; here is what this version draws of it.
 bool Preparer::color_by(std::uint32_t i, const S::ColorBy& c) {
   auto out = std::make_shared<NodePrep::ColorByPrep>();
@@ -1906,8 +1924,16 @@ bool Preparer::color_by(std::uint32_t i, const S::ColorBy& c) {
       for (const S::ColorRange* r : *baked->color_ranges())
         if (r->node() == i) low = r->low(), high = r->high();
   out->low = float(low), out->high = float(high);
-  for (const S::PaletteStop* s : *c.palette())
-    out->stops.push_back({float(s->place()), {float(s->color().x()), float(s->color().y()), float(s->color().z())}});
+  if (c.scale() != kNone) {
+    const auto scale = ColourScale::of(*comp_, c.scale());
+    if (!scale) return invalid(node_name(i) + ": it is coloured by a scale without colours", std::int32_t(i));
+    const auto f32s = [](const std::array<double, 3>& v) { return std::array<float, 3>{float(v[0]), float(v[1]), float(v[2])}; };
+    out->interpolation = scale->interpolation();
+    for (const ColourScale::Stop& s : scale->stops()) out->stops.push_back({float(s.place), f32s(s.colour)});
+    out->scale.emplace(scale->spacing() == S::ScaleSpacing::Ratio, scale->none() ? std::optional(f32s(*scale->none())) : std::nullopt);
+  }
+  for (std::uint32_t k = 0; c.palette() && k < c.palette()->size(); ++k)
+    if (const S::PaletteStop* s = c.palette()->Get(k)) out->stops.push_back({float(s->place()), {float(s->color().x()), float(s->color().y()), float(s->color().z())}});
   if (c.value() == S::SurfaceValue::Formula) {
     const std::uint32_t outputs[] = {c.formula()};
     out->formula = compile(outputs, 2, [&] { return node_name(i) + "'s colour"; }, std::int32_t(i));
@@ -1934,10 +1960,14 @@ bool Preparer::surface(std::uint32_t i, const S::ParametricSurface& s) {
 
   std::vector<std::uint32_t> renumbered, values;
   KernelInfo& k = p.kernel;
-  const Graph kernel = extract(e_.graph, facts_, all, e_.container->resources, renumbered, k.leaves, values);
+  Graph kernel = extract(e_.graph, facts_, all, e_.container->resources, renumbered, k.leaves, values);
   if (std::ranges::any_of(kernel.nodes, [](const ExprNode& e) { return e.op == ExprOp::Field; }))
     return unsupported(name + ": its formula reads a field at a place that differs over the surface, which is not drawn yet; "
                               "read it at one place, or give the heights as a mesh", std::int32_t(i));
+  if (std::ranges::any_of(kernel.nodes, [](const ExprNode& e) { return e.op == ExprOp::ScaleColor; }))
+    return unsupported(name + ": its formula takes the colour of a ColorScale at a value that differs over the surface, which is "
+                              "not drawn; colour the surface by the scale itself, which takes the number there", std::int32_t(i));
+  if (all.size() > 3 && e_.nodes[i].color_by->scale) renumbered[3] = told(kernel, renumbered[3]);
   std::vector<std::uint8_t> bytes = serialize(kernel);
   if (!values.empty()) {
     k.values = compile(values, 0, [&] { return name + "'s surface, the tables it reads"; }, std::int32_t(i));

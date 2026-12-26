@@ -25,8 +25,10 @@ std::uint64_t operations_of(const expr::Lowered& l) {
   for (std::size_t s = 0; s < l.scopes.size(); ++s) {
     const expr::Scope& sc = l.scopes[s];
     std::uint64_t per = sc.nodes.size();
-    for (std::uint32_t x : sc.nodes)
+    for (std::uint32_t x : sc.nodes) {
       if (l.graph.nodes[x].op == eval::ExprOp::Sampled) per += 16;  // its place in the table, four samples and two mixes
+      if (l.graph.nodes[x].op == eval::ExprOp::Random) per += 24;   // three numbers made whole, and pcg3d
+    }
     if (sc.loop != eval::kNone && sc.parent != eval::kNone) {
       times[s] = sat_mul(times[sc.parent], l.graph.nodes[sc.loop].index);
       per = sat_add(per, l.graph.nodes[sc.loop].args.size() / 2 + 1);  // the state moves and the loop's control

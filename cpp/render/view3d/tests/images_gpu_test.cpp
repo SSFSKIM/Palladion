@@ -5,6 +5,7 @@
 #include <functional>
 #include <numbers>
 
+#include "palladion/eval/scales.h"
 #include "palladion/gpu/testkit.h"
 #include "raster_frames.h"
 
@@ -676,6 +677,115 @@ TEST(ImagesGpu, ANumberOfItsOwnColoursASurface) {
         b.color_by->low = 0;
         EXPECT_GT(most(films.picture(s, {b}, path.how), want), 8) << "the number does not show";
       }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// The colours of a scale on a surface are those that a formula reads from it (eval/scales.h), at every number: by the point's
+// own place and by a number at its corners, evenly and by ratio, with ways between colours and with edges, backwards, with
+// a share, and where there is no number to show.
+TEST(ImagesGpu, AScalesColoursAreThoseAFormulaReads) {
+  PLD_GPU_OPEN(dev, tk::options());
+  Films films(*dev);
+  Sheets s;
+  using Mix = schema::Interpolation;
+  using Stops = std::vector<scene::GradientStop>;
+  const Stops ways{{0, {0, 0, .3f, 1}}, {.3f, {.1f, .6f, .8f, 1}}, {.55f, {.95f, .9f, .2f, 1}}, {1, {.8f, 0, 0, 1}}};
+  const Stops bands{{0, {.8f, .1f, .1f, 1}}, {.25f, {.8f, .1f, .1f, 1}}, {.25f, {.1f, .7f, .3f, 1}}, {.7f, {.1f, .7f, .3f, 1}}, {.7f, {.2f, .3f, .9f, 1}}, {1, {1, 1, .8f, 1}}};
+  struct Case {
+    const char* name;
+    Stops stops;
+    float left, right, low, high;  // the numbers at the sheet's sides, and the range
+    bool ratio = false;
+    Mix mix = Mix::OkLab;
+    float share = 1;
+  };
+  const Case cases[] = {{"even", ways, -1.2f, 1.1f, -1, 1},
+                        {"encoded", ways, -1.2f, 1.1f, -1, 1, false, Mix::Encoded},
+                        {"linear", ways, -1.2f, 1.1f, -1, 1, false, Mix::Linear},
+                        {"backwards", ways, -1.2f, 1.1f, 1, -1},
+                        {"no width", ways, -1, 1, .5f, .5f},
+                        {"one colour", {{0, {.3f, .6f, .1f, 1}}}, -1, 1, 0, 1},
+                        {"half", ways, -1.2f, 1.1f, -1, 1, false, Mix::OkLab, .5f},
+                        {"bands", bands, -1.2f, 1.1f, -1, 1},
+                        {"bands backwards", bands, -1.2f, 1.1f, 1, -1},
+                        {"by ratio", ways, -20, 1100, 1, 1000, true},
+                        {"by ratio, backwards", ways, 3, 1100, 1000, 1, true},
+                        {"by ratio, below nothing", ways, -1000, 20, -1, -1000, true},
+                        {"bands by ratio", bands, 3, 1100, 1, 1000, true},
+                        {"no range by ratio", ways, 1, 2, 0, 10, true}};
+  const std::vector<double> p{-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0}, n{0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1};
+  const std::vector<U> at{0, 1, 2, 0, 2, 3};
+  constexpr double kNone[3] = {.5, .05, .5}, kBase[3] = {.1, .2, .3};
+  bool first = true;  // the first path has them all, the others one of each kind
+  for (const Path& path : paths(*dev)) {
+    for (const Case& c : cases)
+      for (const bool corners : {false, true}) {
+        const std::string_view named = c.name;
+        const bool kind = named == "even" || named == "bands" || named == "by ratio";
+        if (corners ? !kind : !(first || kind || named == "half")) continue;
+        SCOPED_TRACE(std::string(path.name) + ", " + c.name + (corners ? ", a number at each corner" : ", its place"));
+        // By its place the sheet is as wide as its numbers, and the camera sees it as wide as ever.
+        std::vector<double> q = p, value;
+        for (std::size_t i = 0; i < 4; ++i) {
+          value.push_back(p[3 * i] < 0 ? c.left : c.right);
+          if (!corners) q[3 * i] = value.back();
+        }
+        flatbuffers::FlatBufferBuilder fb;
+        fb.Finish(schema::CreateMeshDataDirect(fb, &q, &n, nullptr, &at, corners ? &value : nullptr));
+        scene::Draw3 d = sheet(s.keep(fb), false);
+        if (!corners) {
+          d.model[0].turn[0] = 3 / (c.right - c.left);
+          d.model[0].at[0] = -1.5 * (c.right + c.left) / (c.right - c.left);
+        }
+        d.translucent = path.lists;
+        for (std::size_t k = 0; k < 3; ++k) d.material.base_color[k] = float(kBase[k]);
+        d.color_by = scene::ValueColor{corners ? schema::SurfaceValue::Vertex : schema::SurfaceValue::X, c.low, c.high, scene::make_stop_list(c.stops, c.mix, false), c.share};
+        d.color_by->scale = scene::ValueColor::Scale{c.ratio, {float(kNone[0]), float(kNone[1]), float(kNone[2])}};
+        const Bytes got = films.picture(s, {d}, path.how);
+        ASSERT_FALSE(got.empty());
+        std::vector<eval::ColourScale::Stop> stops;
+        for (const auto& x : c.stops) stops.push_back({x.place, {x.color[0], x.color[1], x.color[2]}});
+        const eval::ColourScale scale(stops, c.mix, c.ratio ? schema::ScaleSpacing::Ratio : schema::ScaleSpacing::Even, std::nullopt);
+        const bool edges = std::string_view(c.name).starts_with("bands");
+        double worst = 0;
+        for (int x = 25; x < 71; ++x) {
+          double want[3]{};
+          const int parts = edges ? 256 : 1;
+          for (int i = 0; i < parts; ++i) {
+            const double number = c.left + (c.right - c.left) * (x + (i + .5) / parts - 24) / 48;
+            const auto colour = scale.at(scale.place(number, c.low, c.high));
+            for (std::size_t k = 0; k < 3; ++k) want[k] += (kBase[k] + ((colour[3] > 0 ? linear_of(colour[k]) : kNone[k]) - kBase[k]) * c.share) / parts;
+          }
+          for (const int y : {9, 31, 32, 54})
+            for (std::size_t k = 0; k < 3; ++k) worst = std::max(worst, std::abs(encoded(want[k]) * 255 - got[(std::size_t(y) * kWidth + std::size_t(x)) * 4 + k]));
+        }
+        std::printf("[images] %-8s %-24s %s: %.3f codes\n", path.name, c.name, corners ? "corners" : "place  ", worst);
+        // A code is rounded to the nearest; what is see-through keeps its colour's root in nine bits.
+        EXPECT_LE(worst, .5 + (path.lists ? .4 : .08) + (edges ? .5 : 0));
+      }
+    first = false;
+  }
+  // By the number a formula gives at each place, and where that has none.
+  scene::Draw3 ring;
+  ring.kind = scene::Draw3::Kind::Kernel;
+  ring.kernel = {s.ring, s.ring_outputs, 1, {.4f}, 65, 17, {0, 1, 0, 1}};
+  ring.model = {scene::Mat4{1.2f, 0, 0, 0, 0, 1.2f, 0, 0, 0, 0, 1.2f, 0, 0, 0, 0, 1}};
+  ring.domain = schema::RadiometricDomain::DisplayReferred;
+  ring.material = {{1, 1, 1, 1}, 0, 0, {}};
+  ring.double_sided = true;
+  for (const Path& path : paths(*dev)) {
+    SCOPED_TRACE(path.name);
+    ring.translucent = path.lists;
+    scene::Draw3 a = ring;
+    a.color_by = scene::ValueColor{schema::SurfaceValue::X, -.8f, .9f, scene::make_stop_list(ways, Mix::OkLab, false)};
+    a.color_by->scale = scene::ValueColor::Scale{};
+    scene::Draw3 b = a;
+    b.color_by->value = schema::SurfaceValue::Formula, b.color_by->output = s.ring_outputs[0];
+    const Bytes want = films.picture(s, {a}, path.how), have = films.picture(s, {b}, path.how);
+    std::size_t off = 0;
+    for (std::size_t i = 0; i < want.size() && i < have.size(); ++i) off += std::abs(int(have[i]) - int(want[i])) > 1;
+    EXPECT_LT(off, want.size() / 200);
+  }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
