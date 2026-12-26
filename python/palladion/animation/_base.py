@@ -61,11 +61,14 @@ plays at the wrapper's rate and length, so progress is read in `changes()` (or
 
 from __future__ import annotations
 
+from palladion.expr import Expr
+from palladion.mobject.animate import _recorded
+from palladion.mobject.handle import Mobject
 from palladion.mobject.lag import is_typeset
+from palladion.mobject.values import as_point
 from palladion.rate import smooth
 from palladion.timeline.animation import Animation
 from palladion.timeline.composition import Succession
-from palladion.mobject.animate import _recorded
 
 
 class ScoreValue:
@@ -91,12 +94,6 @@ class ScoreValue:
         return _recorded(value)
 
     def __set__(self, item, value):
-        from palladion.mobject.animate import _recorded
-
-        from palladion.expr import Expr
-        from palladion.mobject.handle import Mobject
-        from palladion.mobject.values import as_point
-
         if self.vector and value is not None and not isinstance(value, (Mobject, Expr)):
             value = as_point(value, self.name)
         vars(item)[self.name] = _recorded(value)
@@ -155,6 +152,8 @@ class ManimAnimation(HandOver, Animation):
             refuse_lag(type(self).__name__, lag_ratio, self._NO_LAG)
         self.reverse_rate_function, self.name = reverse_rate_function, name
         self.remover, self.introducer = remover, introducer
+        if (introducer or remover) and (unseen := next((m for m in self.mobjects if m._draws_nothing), None)) is not None:
+            raise TypeError(f"{type(self).__name__}({unseen!r}): {unseen._draws_nothing}")
         if suspend_mobject_updating is not None:
             self.suspend_mobject_updating = suspend_mobject_updating
 
@@ -183,7 +182,7 @@ class ManimAnimation(HandOver, Animation):
         return (*own, *self.__dict__.get("_introduces_too", ()))
 
     def removes(self):
-        return self.mobjects if self.remover else ()
+        return self.mobjects if self.remover and not self._called_off else ()
 
 
 _GROUP_KEYWORDS = {"reverse_rate_function": False, "name": None, "remover": False, "suspend_mobject_updating": None,

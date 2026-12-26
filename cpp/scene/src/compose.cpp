@@ -106,6 +106,7 @@ class Flat {
     std::vector<std::shared_ptr<const void>> blocks{std::move(laid_), over};  // the step holds its own
     d.world.clear();
     d.overlay = {make_overlay_step(std::move(order), std::move(blocks), over->header)};
+    d.keeps_none = false;  // a layer's own content may be a kept picture
     if (!groups_.empty()) d.overlay[0] = with_groups(std::move(d.overlay[0]), std::move(groups_));
     if (needs_base(d)) d.overlay[0] = with_base(std::move(d.overlay[0]), d.view->background);
     seal(d);

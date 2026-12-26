@@ -51,36 +51,45 @@ struct Seen {
   std::array<Nine, 2> ways{};
   std::array<double, 3> gains{};
 };
+/// One that turns past its edge while the shutter is open, or that the eye goes through, is seen from both of its sides, and in
+/// between it is a line: no map takes one of its pictures to the other. It is then what is seen of it from the side that is seen
+/// for longer, as if the shutter were open meanwhile.
 std::optional<Seen> seen_in_the_middle(const scene::Card& card, const scene::View& view, int width, int height) {
   const std::size_t steps = std::max(card.plane.size(), view.steps.size());
   const double unit = double(view.frame_size[1]) / height;
   // In pixels, from the first one's middle, y down.
   const auto by_pixel = [&](const scene::Linear2& f) { return std::array<double, 3>{f.x * unit, -f.y * unit, f.at(.5 * (1 - width) * unit, .5 * (height - 1) * unit)}; };
-  std::vector<Nine> back;  // by step: from the pixels to the drawing, times the determinant
-  std::vector<std::array<double, 3>> fars;
+  struct Step {
+    int side = 0;  // 0: from its edge
+    Nine m{};
+    std::array<double, 3> far{}, disc{};
+  };
+  std::vector<Step> all(steps);
+  for (std::size_t step = 0; step < steps; ++step) {
+    const auto at = scene::plane_seen(card, view, step);
+    if (!at) continue;
+    Step& s = all[step];
+    for (std::size_t k = 0; k < 3; ++k) {
+      const double w = at->to_picture[6 + k];
+      s.m[k] = at->to_picture[k] / unit + .5 * (width - 1) * w, s.m[3 + k] = -at->to_picture[3 + k] / unit + .5 * (height - 1) * w, s.m[6 + k] = w;
+    }
+    s.side = determinant(s.m) < 0 ? -1 : 1;
+    s.far = by_pixel(at->nearness), s.disc = by_pixel({at->blur.x / unit, at->blur.y / unit, at->blur.one / unit});
+  }
+  std::size_t first = 0, many = 0;  // the longest run from one side; of two, the later
+  for (std::size_t from = 0, to; from < steps; from = to) {
+    for (to = from + 1; to < steps && all[to].side == all[from].side;) ++to;
+    if (all[from].side && to - from >= many) first = from, many = to - from;
+  }
+  if (!many) return std::nullopt;
   Nine to{};
   std::array<double, 3> third{};
   Seen out;
-  for (std::size_t step = 0; step < steps; ++step) {
-    const bool middle = step == (steps - 1) / 2 || step == steps / 2;
-    const auto at = scene::plane_seen(card, view, step);
-    if (!at && middle) return std::nullopt;  // from its edge
-    const auto& plane = card.plane[std::min(step, card.plane.size() - 1)];
-    const auto far = at ? by_pixel(at->nearness) : fars.empty() ? std::array<double, 3>{} : fars.back();
-    Nine m;
-    if (at)
-      for (std::size_t k = 0; k < 3; ++k) {
-        const double w = at->to_picture[6 + k];
-        m[k] = at->to_picture[k] / unit + .5 * (width - 1) * w, m[3 + k] = -at->to_picture[3 + k] / unit + .5 * (height - 1) * w, m[6 + k] = w;
-      }
-    back.push_back(at ? adjoint(m) : back.empty() ? Nine{} : back.back()), fars.push_back(far);
-    for (const std::size_t half : {(steps - 1) / 2, steps / 2}) {
-      if (step != half) continue;
-      for (std::size_t k = 0; k < 9; ++k) to[k] += .5 * m[k];
-      for (std::size_t k = 0; k < 3; ++k) third[k] += .5 * double(plane[k == 2 ? 15 : 4 * k + 3]), out.far[k] += .5 * far[k];
-      const auto disc = by_pixel({at->blur.x / unit, at->blur.y / unit, at->blur.one / unit});
-      for (std::size_t k = 0; k < 3; ++k) out.disc[k] += .5 * disc[k];
-    }
+  for (const std::size_t half : {first + (many - 1) / 2, first + many / 2}) {
+    const Step& s = all[half];
+    const auto& plane = card.plane[std::min(half, card.plane.size() - 1)];
+    for (std::size_t k = 0; k < 9; ++k) to[k] += .5 * s.m[k];
+    for (std::size_t k = 0; k < 3; ++k) third[k] += .5 * double(plane[k == 2 ? 15 : 4 * k + 3]), out.far[k] += .5 * s.far[k], out.disc[k] += .5 * s.disc[k];
   }
   const double area = determinant(to);
   if (!(area != 0) || !std::isfinite(area)) return std::nullopt;
@@ -91,9 +100,12 @@ std::optional<Seen> seen_in_the_middle(const scene::Card& card, const scene::Vie
   out.map.keep = {before, out.map.w};
   if (third[0] != 0 || third[1] != 0) out.map.keep.push_back(third);
   out.ways.fill({1, 0, 0, 0, 1, 0, 0, 0, 1});
-  if (steps < 2) return out;
-  Nine middle = back[(steps - 1) / 2];
-  for (std::size_t k = 0; k < 9; ++k) middle[k] = .5 * (middle[k] + back[steps / 2][k]);
+  if (many < 2) return out;
+  std::vector<Nine> back;  // by step: from the pixels to the drawing, times the determinant
+  std::vector<std::array<double, 3>> fars;
+  for (std::size_t k = first; k < first + many; ++k) back.push_back(adjoint(all[k].m)), fars.push_back(all[k].far);
+  Nine middle = back[(many - 1) / 2];
+  for (std::size_t k = 0; k < 9; ++k) middle[k] = .5 * (middle[k] + back[many / 2][k]);
   const auto ends = at_the_ends(back, middle);
   // In the middle it is the picture's own places: so by what takes it to those, for the means of two steps are no inverse of
   // one another to the last digit.

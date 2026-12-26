@@ -72,7 +72,7 @@ std::vector<MoverBox> boxes_at(const scene::FrameDescription& d, std::uint32_t s
   Box all;
   for (const scene::Around::Box& b : d.around->moving) {
     const scene::Draw3& w = d.scene3->draw(b.draw);
-    if (!rays::Casters::blocks(w, true)) continue;
+    if (!rays::Casters::blocks(w)) continue;
     const scene::Mat4 m = seen_from(w.model.at(w.model.size() == 1 ? 0 : step), d.scene3->origin);
     Thing t{{m[12], m[13], m[14]}, {}, {}, 1 / std::max(b.loose, 1 / kMostFelt)};
     for (int a = 0; a < 3; ++a) {
@@ -228,8 +228,34 @@ void put_points(Frame& f) {
   std::ranges::copy(all, f.point);
 }
 
+void put_glass(const view3d::FrameData& view, Frame& f) {
+  constexpr double kFar = 1e30;
+  std::ranges::fill(f.glass_lo, float(kFar)), std::ranges::fill(f.glass_hi, float(-kFar));
+  const scene::Scene3& s = *view.source->scene3;
+  for (std::uint32_t i = 0; i < s.draw_count; ++i) {
+    const scene::Draw3& d = s.draw(i);
+    if ((!d.translucent && !scene::has_holes(d)) || !rays::Casters::blocks(d)) continue;
+    regions::Box local;  // of a formula surface's reach the CPU knows nothing
+    local.lo.fill(float(-kFar)), local.hi.fill(float(kFar));
+    if (d.kind == scene::Draw3::Kind::Mesh) local = view.mesh(i).bounds;
+    for (std::uint32_t at = 0; at < d.model.size(); ++at) {
+      const scene::Mat4 m = seen_from(d.model.at(at), s.origin);
+      for (int r = 0; r < 3; ++r) {
+        double lo = m[12 + r], hi = lo;
+        for (int k = 0; k < 3; ++k) {
+          const double a = m[4 * k + r] * local.lo[k], b = m[4 * k + r] * local.hi[k];
+          lo += std::min(a, b), hi += std::max(a, b);
+        }
+        // What a ray's floats and the device's own are out by, and never without a thickness.
+        const double more = 1e-4 * std::max({std::abs(lo), std::abs(hi), hi - lo}) + 1e-6;
+        f.glass_lo[r] = std::min(f.glass_lo[r], float(std::max(lo - more, -kFar))), f.glass_hi[r] = std::max(f.glass_hi[r], float(std::min(hi + more, kFar)));
+      }
+    }
+  }
+}
+
 view3d::Takes taken_by(const scene::Scene3& s) {
-  return view3d::takes_of(s, [](const scene::Draw3& d) { return rays::Casters::blocks(d, true); });
+  return view3d::takes_of(s, rays::Casters::blocks);
 }
 
 }  // namespace palladion::render::sky

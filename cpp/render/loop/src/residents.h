@@ -22,7 +22,7 @@ class Residents final : public ResidentStore {
  public:
   // `limit`: the core's (Config::residentLimit). `staged`: as on a device that maps no resident memory, for tests on one
   // that does.
-  Residents(gpu::Device& dev, std::uint64_t limit, bool staged) : dev_(dev), limit_(limit) {
+  Residents(gpu::Device& dev, std::uint64_t limit, bool staged) : dev_(dev), limit_(limit), shared_limit_(dev.derivedBudget().limit()) {
     if (staged) staged_ = true;
     else learnStaged();
   }
@@ -33,6 +33,7 @@ class Residents final : public ResidentStore {
   std::uint64_t sampler(const gpu::SamplerDesc& s) const override { return dev_.samplerHandle(s); }
 
   std::uint64_t limit() const override { return limit_; }
+  std::uint64_t shared_limit() const override { return shared_limit_; }
 
   // The core's name for a set, which keeps the set. Null for a set of another store.
   std::shared_ptr<const RangeSet> rangeSet(const std::shared_ptr<const ResidentSet>&) const;
@@ -72,7 +73,7 @@ class Residents final : public ResidentStore {
   bool staged();
 
   gpu::Device& dev_;
-  const std::uint64_t limit_;
+  const std::uint64_t limit_, shared_limit_;
   std::optional<bool> staged_;  // resident memory is not mapped: one answer for good, since the core keeps it by range
   mutable std::mutex m_;
   std::condition_variable measuredCv_;

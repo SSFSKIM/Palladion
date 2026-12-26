@@ -260,7 +260,7 @@ std::uint32_t lit(World& w, std::uint32_t parent, std::uint32_t lamp) {
   const auto n = s.path(parent, path_data({V::MoveTo, V::LineTo, V::LineTo, V::Close}, {0, 0, 1, 0, 0, 1}));
   const E zero = s.b.constant(0), one = s.b.constant(1);
   const auto paint = s.form_paint(s.form({zero.id, zero.id, zero.id, one.id}, {S::FormPieceT{}}), {1, 0, 0});
-  s.form_light(paint, lamp, s.stop_list({{0, {1, 1, 1}}, {1, {0, 0, 0}}}));
+  s.base(s.form_light(paint, lamp, s.stop_list({{0, {1, 1, 1}}, {1, {0, 0, 0}}})), P::LightShadowed, constant({1}));
   s.base(n, P::FillOpacity, constant({1}));
   s.paint_with(n, true, paint);
   return n;
@@ -287,6 +287,11 @@ TEST(PlaceInRead, IsWhereALampStandsForAFormInAnotherLayer) {
   // Two points of the space that the sun lies in: its direction, there.
   const auto from = w.at(held, {0, 0, 0}), to = w.at(held, {3, 0, 4});
   const auto at_from = w.holder(from, C::PlaceIn, part), at_to = w.holder(to, C::PlaceIn, part);
+  // What shades a form lies as a lamp does: its origin, and a point one along its y.
+  const auto cast = w.at(held, {1, 0.5, 2});
+  const auto unit = s.form({s.b.constant(0).id, s.b.constant(0).id, s.b.constant(0).id, s.b.constant(1).id}, {S::FormPieceT{}});
+  for (const auto to : {by_lamp, beside}) s.cast(s.pkg->composition->nodes[to]->kind.AsPath2D()->fill_paint->node, cast, unit);
+  const auto along = w.holder(w.at(held, {1, 1.5, 2}), C::PlaceIn, part);
   const Shown shown(w);
   ASSERT_TRUE(shown.e);
   for (const int f : {0, 13}) {
@@ -304,6 +309,13 @@ TEST(PlaceInRead, IsWhereALampStandsForAFormInAnotherLayer) {
     for (double& v : d) v *= 5 / x;
     near(far, d, "far");
     near(light(beside).lamp, {3, 0, 4}, "in the same layer");
+    const auto cast_on = [&](std::uint32_t n) { return sc.nodes[n].paints->fill->form->casters.at(0); };
+    const auto shades = cast_on(by_lamp), here = cast_on(beside);
+    const auto o = shown.place(place, f), y = shown.place(along, f);
+    near({shades.place[4], shades.place[5], shades.rise}, o, "what shades it");
+    EXPECT_NEAR(shades.place[2], y[0] - o[0], 1e-9);
+    EXPECT_NEAR(shades.place[3], y[1] - o[1], 1e-9);
+    near({here.place[4], here.place[5], here.rise}, {1, 0.5, 2}, "in the same layer");
   }
 }
 
@@ -701,6 +713,54 @@ TEST(LayerPlanes, ReadsFollowThePlane) {
     EXPECT_NEAR(back[0], -off[0] / 0.6, 1e-9);
     EXPECT_NEAR(back[1], -off[1] / 0.6, 1e-9);
     EXPECT_NEAR(back[2], (foot[2] - 8) / 0.6, 1e-9);
+  }
+}
+
+/// A form that something in another layer lights, and shades, has it where a PlaceIn read says it is, on planes that turn and
+/// that lie on one another. In scenes of their own, since a read would make the light wait for what it itself doesn't ask for.
+TEST(LayerPlanes, WhatLightsAndShadesFollowsThePlanes) {
+  const auto turn = [](double angle) { return constant({std::sin(angle / 2), 0, 0, std::cos(angle / 2)}); };
+  const auto fill = [&](World& w, bool asked) {
+    Package& s = w.s;
+    const auto card = w.layer(14), cover = s.group(w.view);
+    std::array<std::uint32_t, 2> out{};
+    const std::array<double, 3> at{2, 1, 0.5};
+    for (const int k : {0, 1}) {
+      const auto from = k ? card : cover, user = w.at(k ? cover : card, {1, 0.5, 0}), there = w.at(from, at);
+      if (asked) {
+        out[std::size_t(k)] = w.holder(there, C::PlaceIn, user);
+        continue;
+      }
+      const auto n = out[std::size_t(k)] = lit(w, user, s.form_lamp(at, from));
+      const E zero = s.b.constant(0), large = s.b.constant(100);  // so that it comes near
+      s.cast(s.pkg->composition->nodes[n]->kind.AsPath2D()->fill_paint->node, there, s.form({zero.id, zero.id, zero.id, large.id}, {S::FormPieceT{}}));
+    }
+    const auto floor = w.layer(10);  // stated last, after all that waits for how it stands
+    auto& nodes = s.pkg->composition->nodes;
+    w.entry(cover), s.base(cover, P::WorldChoice, constant({1}));
+    nodes[floor]->world[0]->plane = nodes[cover]->world[0]->plane = S::LayerPlane::InPlan;
+    nodes[floor]->world[0]->anchor = std::make_unique<S::Vec2>(0, -3);
+    nodes[cover]->world[0]->on = floor, nodes[cover]->world[0]->on_as = S::OnLayer::Lies;
+    s.base(floor, P::PlaneTurn, turn(-1.4));
+    s.tween(floor, P::PlaneTurn, w.after(4, 12), turn(-1.4), turn(-0.8));
+    return out;
+  };
+  World asks, lights;
+  const auto places = fill(asks, true), parts = fill(lights, false);
+  const Shown said(asks), shown(lights);
+  ASSERT_TRUE(said.e && shown.e);
+  for (const int f : {18, 9, 0}) {
+    const auto sc = shown.e->evaluate(shown.e->grid().frame_start(f));
+    for (const std::size_t k : {0, 1}) {
+      const auto want = said.place(places[k], f);
+      const auto& paints = sc.nodes[parts[k]].paints;
+      ASSERT_TRUE(paints && paints->fill && paints->fill->form) << k << " at " << f;
+      const auto& form = *paints->fill->form;
+      ASSERT_TRUE(form.lights.size() == 1 && form.casters.size() == 1) << k << " at " << f << ": " << form.lights.size() << " lights, " << form.casters.size() << " shades";
+      near(form.lights[0].lamp, want, "its lamp " + std::to_string(k) + " at " + std::to_string(f));
+      const auto& by = form.casters[0];
+      near({by.place[4], by.place[5], by.rise}, want, "what shades it " + std::to_string(k) + " at " + std::to_string(f));
+    }
   }
 }
 

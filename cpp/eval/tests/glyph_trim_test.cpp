@@ -275,9 +275,9 @@ TEST(GlyphTrim, APackageWithNoTrimKeepsItsBytesAndKeys) {
               sharp.keys.c_str(), blurred.snapshots.c_str(), blurred.keys.c_str(), ir::blake3(b->file).hex().c_str(),
               b->container->package()->schema_version());
   EXPECT_EQ(sharp.snapshots, "77bedf6935102cba90188116f4051ebf82d4d10060f037f4184fdf0720b33517");
-  EXPECT_EQ(sharp.keys, "061f71876e317d10c6fe6819dac829172d1cfa31b3883b22fe45a6049c149bee");
+  EXPECT_EQ(sharp.keys, "274d1fbe8113889fd8a35b948625117891b979436c19e1a620ab18b88b47b9a6");
   EXPECT_EQ(blurred.snapshots, "2abe7f93c317bfb2cd79e2590272b1773ec389944c9b986b95b0a3bc4c031702");
-  EXPECT_EQ(blurred.keys, "bb883da52ff61bedb6a1eac6df6e1fc32730e70f31c102f837fa52ad1c7f3241");
+  EXPECT_EQ(blurred.keys, "02742eeb4046da6b062616c1a86ef3e879cd1417a31adda96df16bd0616f1d13");
 }
 
 TEST(GlyphTrim, OnlyAResourceWhoseRouteCanSwitchIsACandidate) {

@@ -26,8 +26,8 @@ class Order {
   Order(const World& world, const std::vector<std::vector<std::size_t>>& drawings, const std::vector<std::optional<Stance>>& stances, double s);
   /// The light of pixel (i, j) over `behind` from what is shown there `of` each layer that is on no plane, by its index, and of
   /// each drawing, after all of the world's layers. `off` grows by what it may be off by, in
-  /// codes, where it had to look at rays one by one.
-  std::array<double, 3> light(int i, int j, const std::vector<Shown>& of, const std::array<double, 3>& behind, double& off) const;
+  /// codes, where it had to look at rays one by one. `meet` is set where its rays see more than one order.
+  std::array<double, 3> light(int i, int j, const std::vector<Shown>& of, const std::array<double, 3>& behind, double& off, std::uint8_t& meet) const;
 
  private:
   struct Ground {                     // a drawing

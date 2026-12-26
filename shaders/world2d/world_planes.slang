@@ -9,6 +9,10 @@
 // product of 1 - a: the plane's light counts m times, all behind it but those figures' own light goes through 1 - S m g of it,
 // and m grows to 1 as they pass.
 //
+// What a plane covers says neither how much light it has, for light is also added where nothing covers, nor what still passes
+// it, for a figure's own light passes its ground. So a plane has three accounts, and is done with when all are closed: of its
+// light, what has been given; of its cover, what has been shown; and whether a figure is owed its way.
+//
 // While the shutter is open a plane moves by a map with nine numbers, along a parabola between its three places as every layer
 // does. Its light and its share are means over the shutter, each by itself.
 #pragma once
@@ -92,7 +96,7 @@ uint foundPlane(uint p, uint2 tile) {
         const float2 mid = float2(16u * tile) + 7.5f;
         // Over the pixels, and as far again as those reach who see it there.
         const float wide = 7.5f * (abs(far.x) + abs(far.y)), radius = min(abs(linear(disc.xyz, mid)) + 7.5f * (abs(disc.x) + abs(disc.y)), disc.w);
-        const float past = length(far.xy) * (radius + 1.0f) + 0.6f * (abs(linear(gainsOf(P), mid)) + abs(g.layers != 0u ? runningNears(g.layers - 1u) : 0.0f)), t = linear(far, mid);
+        const float past = length(far.xy) * (radius + 1.0f) + 0.6f * (abs(linear(gainsOf(P), mid)) + asfloat(P[PLANE_PASSING / 4].w)), t = linear(far, mid);
         low = slotAt(t - wide - past, 0u, g.layers), high = slotAt(t + wide + past, low, g.layers);
     }
     return low << (4 + PLANE_COUNT) | high << 4 | is;
@@ -129,6 +133,12 @@ struct MovingPlane : IMoves {
     }
 };
 
+// The part of a line through `centre` along `ahead` that lies over a plane's picture. Past it there is nothing to read; and on a
+// way of many frames, as of what turns past its edge, a column would be so long that one read of the picture filled it.
+float2 overPicture(uint4* P, float2 centre, float2 ahead) {
+    const float2 low = float2(int2(P[0].xy)) - 1.0f - centre, high = low + float2(16u * P[0].zw) + 2.0f, a = low * ahead, b = high * ahead;
+    return float2(min(a.x, b.x) + min(a.y, b.y), max(a.x, b.x) + max(a.y, b.y));
+}
 // The lines of flags are sharp across the way they go, and a read between two pixels would blur them there: twice, for a line of
 // reads along the way crosses the rows of pixels, and a pixel's own line lies between two of those. So the reads of what goes
 // nearly along the rows of the picture, or its columns, lie on its pixels, and a pixel goes from row to row on its way.
@@ -148,6 +158,8 @@ bool onPixels(MovingPlane m, float2 corner, float grain, inout Path p) {
     }
     if (stray > kStray) return false;
     p.ahead = ahead;
+    const float2 over = overPicture(m.P, p.centre, ahead);
+    if (max(s.x, over.x) < min(s.y, over.y)) s = float2(max(s.x, over.x), min(s.y, over.y));
     const float across = dot(p.centre, side), at = dot(p.centre, ahead);
     p.dr = 1.0f, p.r0 = floor(across + r.x + 0.01f) - 1.0f - across;
     p.rows = uint(ceil(r.y - p.r0 - 0.01f)) + 3u;
@@ -159,6 +171,19 @@ bool onPixels(MovingPlane m, float2 corner, float grain, inout Path p) {
     p.each = min(uint(p.ds), max(2u * kMostReads / (p.rows * p.cols), 1u));
     p.shared = true;
     return true;
+}
+// A path whose reads lie nowhere but over the picture, as finely as so many allow.
+void onlyOver(uint4* P, float grain, inout Path p) {
+    const float2 over = overPicture(P, p.centre, p.ahead);
+    const float from = max(p.s0, over.x), to = min(p.s0 + float(p.cols) * p.ds, over.y);
+    if (!p.shared || !(from < to) || to - from > 0.75f * float(p.cols) * p.ds) return;
+    const uint fits = min(kReads / p.rows, (kSums / p.rows - 1u) * kBlock);
+    const float at = dot(p.centre, p.ahead);
+    p.ds = clamp((to - from) / float(min(fits - 3u, 48u)), 0.5f * grain, p.ds);
+    p.s0 = floor((at + from) / p.ds - 0.499f) * p.ds - at;
+    p.cols = min(uint(ceil((to - p.s0) / p.ds + 0.499f)), fits);
+    p.blocks = (p.cols + kBlock - 1u) / kBlock;
+    p.each = min(max(uint(ceil(p.ds / grain - 0.01f)), 1u), max(kMostReads / (p.rows * p.cols), 1u));
 }
 // The mean over a half of the way of pixel q, from a to b.
 float4 halfWay(Path p, bool whole, float2 o, float2 a, float2 b) {
@@ -185,6 +210,7 @@ void meanOfPlane<let SMEARS : bool>(uint p, uint2 pixel, uint2 corner, uint lane
         const float grain = max(0.5f * min(least, disc.w), 1.0f);
         Path path = pathOf(moves, float2(corner), grain);
         moves.whole = onPixels(moves, float2(corner), grain, path);
+        if (!moves.whole) onlyOver(P, grain, path);
         const float2 back = planeGain(P, 0u, q), on = planeGain(P, 1u, q);
         [loop] for (uint set = 0u; set < ((flags & PLANE_IS_COLOURED) != 0u ? 2u : 1u); ++set) {
             moves.set = set;
@@ -246,6 +272,15 @@ float3 coverBeside<C : ICover>(C of, float2 line, float2 deep, float3 mean, floa
     const float3 v = of.at(own ? line + deep : line - deep);
     return own ? v : saturate((mean - (1.0f - f) * v) / f);
 }
+// Of one of two planes that cross under a pixel, what it covers where it is in front, the part f of the looks; and which part of
+// its light is from there. Where it covers nothing, and adds light all the same, that is as even as the looks are.
+struct OwnSide { float3 covers, light; };
+OwnSide ownSide(float3 mean, float3 deep, float f) {
+    OwnSide s;
+    s.covers = max(min(mean, f * deep), mean - (1.0f - f));
+    s.light = select(mean > 1e-6f, s.covers / max(mean, 1e-6f), float3(f));
+    return s;
+}
 // Two planes of mean cover `a` and `b` that cross under a pixel, whose looks find the first in front in the part f of them.
 // Walls end where they meet: what of each covers is then on the side where it is in front, and laid over the other as if
 // they had nothing to do with one another they would let the background through all along the corner. So the cover of each
@@ -254,25 +289,25 @@ float3 coverBeside<C : ICover>(C of, float2 line, float2 deep, float3 mean, floa
 struct Meeting {
     float3 first, second;  // how much of its light comes past the other,
     float3 more;           // and what they let through together, beyond the product of what each does;
-    float3 firstFront;     // what the first covers on its own side; and of how much of what lies behind the second, beyond what
-    float3 after;          // that lets through as a whole, its light comes past that
+    float3 after;          // and of how much of what lies behind the second, beyond what that lets through as a whole, its light
+                           // comes past the first
     float firstBehind, secondBehind;  // how much of each lies behind the other
     uint a, b;
 };
 static const uint kMet = 3u;  // pairs under one pixel that are told apart: a corner of a room has three
-Meeting meet(float3 a, float3 b, float3 deepA, float3 deepB, float f) {
+Meeting meet(float3 a, float3 b, OwnSide inA, OwnSide inB, float f) {
     const float h = 1.0f - f;
-    const float3 a1 = max(min(a, f * deepA), a - h), b1 = max(min(b, h * deepB), b - f), a2 = a - a1, b2 = b - b1;
+    const float3 a1 = inA.covers, b1 = inB.covers, a2 = a - a1, b2 = b - b1;
     const float3 pastA = saturate(1.0f - a1 / f), pastB = saturate(1.0f - b1 / h);
     Meeting m;
-    m.firstFront = a1, m.after = pastB / max(1.0f - b, 1e-4f);
-    m.first = (a1 + a2 * pastB) / max(a, 1e-6f), m.second = (b1 + b2 * pastA) / max(b, 1e-6f);
+    m.after = pastB / max(1.0f - b, 1e-4f);
+    m.first = lerp(pastB, float3(1.0f), inA.light), m.second = lerp(pastA, float3(1.0f), inB.light);
     m.firstBehind = dot(a2, float3(1.0f)) / max(dot(a, float3(1.0f)), 1e-6f), m.secondBehind = dot(b2, float3(1.0f)) / max(dot(b, float3(1.0f)), 1e-6f);
     m.more = f * pastA * saturate(1.0f - b2 / f) + h * pastB * saturate(1.0f - a2 / h) - (1.0f - a) * (1.0f - b);
     return m;
 }
 
-static const uint kOpen = 6u;
+static const uint kOpen = 6u;  // told apart at a pixel; beyond them two are laid on one another (Planes::squeeze)
 struct OpenPlane {
     uint which;
     uint name;      // PLANE_NAME
@@ -280,7 +315,9 @@ struct OpenPlane {
     float3 light;
     float3 covers;  // g
     float laid;     // S
-    float3 shown;   // of g, what has been laid: S g but where a layer meets the plane
+    float3 given;   // of its light, the part that has been laid: S but where a layer meets the plane,
+    float3 shown;   // and of g, S g but there
+    bool owed;      // a figure is still to come that stands on it, and adds light or may
     float after;    // of the light that is still to come, what comes past the layers that met it, over what they let through
     float3 lets;    // and the same of all that is behind them and the plane
     float rest;     // m
@@ -296,7 +333,7 @@ struct Planes {
     uint2 pixel;
     uint before;     // all that may lie in front of so many layers is open, or was
     uint many;
-    OpenPlane open[kOpen];
+    OpenPlane open[kOpen + 1u];
 
     __init(uint* words_, uint* found_, uint2 pixel_) {
         words = words_, found = found_, pixel = pixel_, before = 0xFFFFFFFFu, many = 0u;
@@ -316,15 +353,17 @@ struct Planes {
             if ((words[p] & SEEN_HIDES) != 0u && lowOf(words[p]) > most && !waits(p)) most = lowOf(words[p]);
         return most;
     }
-    // m: of its figures among the first `count` layers.
-    float restOf<let TURNS : bool, let BLURS : bool, let SMEARS : bool>(uint p, uint count) {
+    // m: of its figures among the first `count` layers; and whether one is owed its way.
+    float restOf<let TURNS : bool, let BLURS : bool, let SMEARS : bool>(uint p, uint count, out bool owed) {
         float m = 1.0f;
+        owed = false;
         if ((flagsOfPlane(planeOf(p)) & PLANE_IS_GROUND) == 0u) return m;
         const float2 q = float2(pixel);
         for (uint k = 0u; k < min(count, highOf(words[p])); ++k) {
             if (standsOn(k) != nameOf(planeOf(p)) || !shows(k)) continue;
             uint4* L = layerOf(k);
             const uint4 head = L[WORLD_FLAGS / 4];
+            owed = owed || (head.x & (WORLD_IS_PLUS | WORLD_IS_ADDING | WORLD_IS_LEANING)) != 0u;
             if ((head.x & WORLD_IS_PLUS) != 0u) continue;
             float a = 0.0f;
             if ((head.x & WORLD_IS_LEANING) != 0u) a = coverOfPlane<SMEARS>(head.y, q);
@@ -346,18 +385,51 @@ struct Planes {
         float4 cells[2];
         meanOfPlane<SMEARS>(p, pixel, corner, lane, cells);
         if (all(cells[0] == 0.0f) && all(cells[1] == 0.0f)) return;
-        if (many == kOpen) {  // more than are told apart: the first one is all laid
-            s.left *= (1.0f - open[0].covers) * open[0].lets;
-            for (uint i = 1u; i < kOpen; ++i) open[i - 1u] = open[i];
-            --many;
-        }
         OpenPlane o;
         o.which = p, o.name = nameOf(P), o.word = words[p], o.light = cells[0].xyz;
         o.covers = (flags & PLANE_IS_COLOURED) != 0u ? cells[1].xyz : float3(cells[0].w);
-        o.laid = 0.0f, o.shown = float3(0.0f), o.after = 1.0f, o.lets = float3(1.0f), o.rest = restOf<TURNS, BLURS, SMEARS>(p, count);
+        o.laid = 0.0f, o.given = o.shown = float3(0.0f), o.after = 1.0f, o.lets = float3(1.0f), o.rest = restOf<TURNS, BLURS, SMEARS>(p, count, o.owed);
         o.near = linear(far, q), o.slope = far.xy, o.past = far.xy * clamp(linear(disc.xyz, q), -disc.w, disc.w), o.gains = linear(gainsOf(P), q);
         open[many++] = o;
+        if (many > kOpen) squeeze(s);
     }
+    // Makes one of two open planes, of which nothing has been laid yet: the farther laid behind the nearer. That is what the
+    // picture has where the nearer hides it, or where nothing lies between them; such are taken first, of those the farthest.
+    // If there are none, what is laid farthest is laid whole. No light is lost.
+    [mutating] void squeeze(inout Laid s) {
+        uint near = many, far = many, best = 3u;
+        for (uint j = 0u; j < many; ++j) {
+            const OpenPlane b = open[j];
+            if (!untouched(b)) continue;
+            uint i = many, is = 3u;
+            for (uint n = 0u; n < many; ++n) {
+                const OpenPlane a = open[n];
+                if (n == j || a.near < b.near || (a.near == b.near && a.which < b.which)) continue;  // it is behind this one
+                if (untouched(a) && all(a.covers >= 1.0f)) i = n, is = 0u;
+                else if (is != 0u && (i == many || a.near < open[i].near)) i = n, is = 1u;
+            }
+            if (i == many || !untouched(open[i])) continue;
+            if (is != 0u && slotAt(b.near, 0u, g.layers) != slotAt(open[i].near, 0u, g.layers)) is = 2u;
+            if (is < best || (is == best && b.near < open[far].near)) best = is, near = i, far = j;
+        }
+        if (best < 3u) {
+            const float3 through = 1.0f - open[near].covers;
+            open[near].light += through * open[far].light, open[near].covers = 1.0f - through * (1.0f - open[far].covers);
+        } else {
+            far = 0u;
+            float3 veil = float3(1.0f);
+            for (uint i = 1u; i < many; ++i)
+                if (open[i].laid > open[far].laid) far = i;
+            for (uint i = 0u; i < many; ++i)
+                if (i != far) veil *= 1.0f - open[i].rest * open[i].shown;
+            const OpenPlane o = open[far];
+            s.light += (s.mean * o.rest * o.after) * s.left * veil * (1.0f - o.given) * o.light;
+            s.left *= (1.0f - o.covers) * o.lets;
+        }
+        --many;
+        for (uint i = far; i < many; ++i) open[i] = open[i + 1u];
+    }
+    static bool untouched(OpenPlane o) { return o.laid == 0.0f && o.rest >= 1.0f && !o.owed; }
     // How much of what is nearer by `d` here is in front, where that grows by `slope` a pixel, by `past` across the lens and by
     // `gains` while the shutter is open.
     static float front(float d, float2 slope, float2 past, float gains) {
@@ -396,12 +468,12 @@ struct Planes {
             return veil;
         }
         // A floor that ends at a wall which faces the camera closes the corner with it as with one on a plane.
-        float3 shown[kOpen];
+        float3 shown[kOpen], gives[kOpen];
         float past[kOpen];
         uint faces = 0u;
         for (uint i = 0u; i < many; ++i) {
             const OpenPlane o = open[i];
-            shown[i] = max(o.shown, now[i] * o.covers), past[i] = o.after;
+            shown[i] = max(o.shown, now[i] * o.covers), gives[i] = max(o.given, now[i]), past[i] = o.after;
             const float f = now[i], steep = dot(o.slope, o.slope);
             if (!(LAYER && b > 0.0f && f > 1e-3f && f < 1.0f - 1e-3f && o.rest >= 1.0f && steep > 0.0f) || o.name == own) continue;
             if (LAYER) {
@@ -412,8 +484,9 @@ struct Planes {
                 first.p = o.which;
                 LayerCover<TURNS, BLURS> second;
                 second.top = uint(k), second.mask = mask;
-                const Meeting m = meet(o.covers, float3(b), coverBeside(first, line, ahead, o.covers, f), coverBeside(second, line, -ahead, float3(b), 1.0f - f), f);
-                shown[i] = max(o.shown, m.firstFront);
+                const OwnSide its = ownSide(o.covers, coverBeside(first, line, ahead, o.covers, f), f);
+                const Meeting m = meet(o.covers, float3(b), its, ownSide(float3(b), coverBeside(second, line, -ahead, float3(b), 1.0f - f), 1.0f - f), f);
+                shown[i] = max(o.shown, its.covers), gives[i] = max(o.given, its.light);
                 faces |= 1u << i;
                 veil *= m.second;
                 // Of what comes behind the layer.
@@ -438,13 +511,14 @@ struct Planes {
                 const float2 ahead = (deep / sqrt(steep)) * slope;
                 PlaneCover first, second;
                 first.p = a.which, second.p = b.which;
-                met[meets] = meet(a.covers, b.covers, coverBeside(first, line, ahead, a.covers, f), coverBeside(second, line, -ahead, b.covers, 1.0f - f), f);
+                met[meets] = meet(a.covers, b.covers, ownSide(a.covers, coverBeside(first, line, ahead, a.covers, f), f),
+                                  ownSide(b.covers, coverBeside(second, line, -ahead, b.covers, 1.0f - f), 1.0f - f), f);
                 met[meets].a = i, met[meets++].b = j;
             }
         for (uint i = 0u; i < many; ++i) {
             const OpenPlane o = open[i];
             if (now[i] <= o.laid) continue;
-            float3 v = (o.rest * past[i]) * ((shown[i] - o.shown) / max(o.covers, 1e-6f));
+            float3 v = (o.rest * past[i]) * (gives[i] - o.given);
             uint done = 1u << i;
             float before_[kOpen];  // how much of each plane lies before this one's light
             for (uint n = 0u; n < meets; ++n) {
@@ -479,8 +553,8 @@ struct Planes {
         uint kept = 0u;
         for (uint i = 0u; i < many; ++i) {
             OpenPlane o = open[i];
-            o.laid = now[i], o.shown = shown[i];
-            if (o.laid >= 1.0f && o.rest >= 1.0f) {
+            o.laid = now[i], o.given = gives[i], o.shown = shown[i];
+            if (o.laid >= 1.0f && o.rest >= 1.0f && !(o.owed && k >= 0)) {
                 s.left *= (1.0f - o.covers) * o.lets;
                 continue;
             }
@@ -497,8 +571,8 @@ struct Planes {
         uint kept = 0u;
         for (uint i = 0u; i < many; ++i) {
             OpenPlane o = open[i];
-            if (o.name == own && o.rest < 1.0f) o.rest = restOf<TURNS, BLURS, SMEARS>(o.which, k);
-            if (o.rest >= 1.0f && o.laid >= 1.0f) s.left *= (1.0f - o.covers) * o.lets;
+            if (o.name == own && (o.rest < 1.0f || o.owed)) o.rest = restOf<TURNS, BLURS, SMEARS>(o.which, k, o.owed);
+            if (o.rest >= 1.0f && o.laid >= 1.0f && !o.owed) s.left *= (1.0f - o.covers) * o.lets;
             else open[kept++] = o;
         }
         many = kept;

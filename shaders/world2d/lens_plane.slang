@@ -7,6 +7,9 @@
 // The rows' sums come from running sums, which a group of 16 x 16 pixels shares, over cells of its own: of a pixel, or so large
 // that the widest disc in it reaches PLANE_REACH of them, made from the finest halving that isn't coarser than half of one.
 // So a wide disc is always as many cells across, and those change evenly from tile to tile.
+//
+// Of a steep plane one tile holds what is sharp and what is very soft. Where a pixel's own disc is but a few of the group's
+// cells, it reads for itself, from cells as large as its own disc asks for.
 #include "../../cpp/render/world2d/include/palladion/render/world2d/world_layout.h"
 #include "../tier1/half16.slang"
 #include "plane_levels.slang"
@@ -118,6 +121,54 @@ float4 slightlyBlurred(uint2 at, float r) {
     return clamp(sum, least, most);  // beside an edge the curve goes past what is there
 }
 
+float4 cellAt(uint2* cells, uint2 size, int2 at) {
+    return all(at >= 0) && all(uint2(at) < size) ? halves4(cells[uint(at.y) * size.x + uint(at.x)]) : float4(0.0f);
+}
+// The blur of a pixel by its own reads: at `pixel` of the picture, by a disc of r px that grows by `slope` a pixel. `first`: the
+// picture's cells, of all levels.
+float4 byItself(uint2* first, int2 pixel, float r, float2 slope) {
+    const float small = saturate((kSmallMost - r) / (kSmallMost - kSmall));
+    float4 v = float4(0.0f);
+    if (small > 0.0f) {
+        const float k = min(8.0f * r, 15.999f), f = frac(k);
+        const uint low = 10u * uint(k);
+        const uint2 size = levelSize(g.tiles, 0u);
+        float4 sum = float4(0.0f), least = float4(1e30f), most = float4(0.0f);
+        for (int y = -3; y <= 3; ++y)
+            for (int x = -3; x <= 3; ++x) {
+                const uint i = uint(max(abs(x), abs(y))), j = uint(min(abs(x), abs(y))), w = low + i * (i + 1u) / 2u + j;
+                const float4 cell = cellAt(first, size, pixel + int2(x, y));
+                sum += lerp(kSmallDisc[w], kSmallDisc[w + 10u], f) * cell;
+                if (i <= 1u) least = min(least, cell), most = max(most, cell);
+            }
+        v = small * clamp(sum, least, most);
+    }
+    if (small < 1.0f) {
+        const uint level = min(uint(log2(max(0.5f * r, 1.0f)) + 1e-4f), g.levels);  // from two to four of its cells
+        const float cell = float(1u << level), open = 1.0f - dot(slope, slope);
+        const uint2 size = levelSize(g.tiles, level);
+        uint2* cells = first + levelFirst(g.tiles, level);
+        // As `blurred` has it: what a cell spreads, and the soft edge below as much again, is of the disc.
+        const float own = sqrt(max((max(r, kSmall) * max(r, kSmall) + 1.0f / 3.0f) / (cell * cell) - 2.0f / 3.0f, 0.5f));
+        const float2 at = (float2(pixel) + 0.5f) / cell - 0.5f, mid = at + (own / open) * slope;
+        // The ellipse is longer by 1 / sqrt(open) along the slope than across.
+        const float2 half_ = (own / open) * sqrt(open + slope * slope) + 1.0f;
+        const int2 a = int2(ceil(mid - half_)), b = int2(floor(mid + half_));
+        float4 sum = float4(0.0f);
+        float weight = 0.0f;
+        for (int y = a.y; y <= b.y; ++y)
+            for (int x = a.x; x <= b.x; ++x) {
+                const float2 d = float2(float(x), float(y)) - at;
+                const float there = own + dot(slope, d), in = saturate(there + 0.5f - length(d));
+                if (in <= 0.0f || there <= 0.0f) continue;
+                const float w = in / (there * there * there);
+                weight += w, sum += w * cellAt(cells, size, int2(x, y));
+            }
+        v += (1.0f - small) * sum * (1.0f / max(weight, 1e-20f));
+    }
+    return v;
+}
+
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void lensPlane(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
@@ -187,10 +238,12 @@ void lensPlane(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
             if (r > g.disc.w) r = g.disc.w, slope = float2(0.0f);
             const float2 at = (float2(in) + 0.5f) / cell + float(PLANE_REACH), place = turned ? at.yx : at;
             const float small = cell == 1.0f ? saturate((kSmallMost - r) / (kSmallMost - kSmall)) : 0.0f;
+            const float alone = cell > 1.0f ? saturate(3.0f - r / (0.75f * cell)) : 0.0f;  // up to one and a half of the group's cells, and none from two and a quarter on
             v = float4(0.0f);
             if (small > 0.0f) v = small * slightlyBlurred(uint2(place), r);
             // The cells spread by themselves, and stand for the pixel's square.
-            if (small < 1.0f) v += (1.0f - small) * blurred(place, sqrt(max((max(r, kSmall) * max(r, kSmall) + 1.0f / 3.0f) / (cell * cell) - 2.0f / 3.0f, 0.5f)), turned ? slope.yx : slope, window);
+            if (small < 1.0f && alone < 1.0f) v += (1.0f - small) * blurred(place, sqrt(max((max(r, kSmall) * max(r, kSmall) + 1.0f / 3.0f) / (cell * cell) - 2.0f / 3.0f, 0.5f)), turned ? slope.yx : slope, window);
+            if (alone > 0.0f) v = lerp(v, byItself(planeCells(g.from, g.tiles) + set * total, start + int2(in), r, slope), alone);
             // The weights add up to one but for their rounding.
             if (set == 0u) v.w = v.w > 1.0f - 1.0f / 2048.0f ? 1.0f : v.w;
             else v = select(v > 1.0f - 1.0f / 2048.0f, float4(1.0f), v);

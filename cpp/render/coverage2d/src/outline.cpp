@@ -32,8 +32,8 @@ curve::Cap cap(schema::LineCap c) {
 }
 
 // Frame units, y up from the middle, to px, y down from the corner.
-std::array<double, 6> device(const scene::Affine2d& m, double px, int width, int height) {
-  return {px * m[0], -px * m[1], px * m[2], -px * m[3], px * m[4] + .5 * width, .5 * height - px * m[5]};
+std::array<double, 6> device(const scene::Affine2d& m, double px, int width, int height, const std::array<double, 2>& aside) {
+  return {px * m[0], -px * m[1], px * m[2], -px * m[3], px * m[4] + .5 * width + aside[0], .5 * height + aside[1] - px * m[5]};
 }
 
 // The draw's transform before it is narrowed, where the description has that.
@@ -72,15 +72,15 @@ double camera_step(double k) {
 }
 
 LastMap fill_map(const scene::Draw2& d, const std::optional<scene::OverlayHeader>& header, float px, int width,
-                 int height) {
+                 int height, const std::array<double, 2>& aside) {
   const auto t = scene::composed_transform(d, header);
-  const curve::Affine view{px, 0, 0, -px, float(width) * .5f, float(height) * .5f};
+  const curve::Affine view{px, 0, 0, -px, float(width) * .5f + float(aside[0]), float(height) * .5f + float(aside[1])};
   return last_map(view * curve::Affine{t[0], t[1], t[2], t[3], t[4], t[5]},
-                  device(widest(d, header), px, width, height), width, height);
+                  device(widest(d, header), px, width, height, aside), width, height);
 }
 
 void plan_stroke(const scene::Draw2& d, const std::optional<scene::OverlayHeader>& header, const scene::Path32& path,
-                 float px, int width, int height, float tolerance, StrokePlan& out) {
+                 float px, int width, int height, float tolerance, StrokePlan& out, const std::array<double, 2>& aside) {
   auto& [key, to_px] = out;
   auto& s = key.shape;
   key.kind = d.geometry.kind;
@@ -102,7 +102,7 @@ void plan_stroke(const scene::Draw2& d, const std::optional<scene::OverlayHeader
     s.tolerance = float(tolerance / step);
     s.closing = float(kCairoStep / step);
     // The camera between two frames whose y points down.
-    const auto to = device(m, at, width, height);
+    const auto to = device(m, at, width, height, aside);
     to_px = last_map({float(h[0]), float(-h[1]), float(-h[2]), float(h[3]), float(to[4]), float(to[5])},
                      {h[0], -h[1], -h[2], h[3], to[4], to[5]}, width, height);
   } else {
@@ -111,8 +111,8 @@ void plan_stroke(const scene::Draw2& d, const std::optional<scene::OverlayHeader
     s.width = scene::composed_width(d, header) * px;
     s.tolerance = tolerance;
     s.closing = kCairoStep;
-    const auto to = device(widest(d, header), px, width, height);
-    to_px = last_map({1, 0, 0, 1, px * t[4] + float(width) * .5f, -px * t[5] + float(height) * .5f},
+    const auto to = device(widest(d, header), px, width, height, aside);
+    to_px = last_map({1, 0, 0, 1, px * t[4] + float(width) * .5f + float(aside[0]), -px * t[5] + float(height) * .5f + float(aside[1])},
                      {1, 0, 0, 1, to[4], to[5]}, width, height);
   }
   const auto u = scene::scene_units_map(d);

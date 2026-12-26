@@ -303,14 +303,22 @@ void widenOrderBits(std::span<const uint8_t> nal, const Sps& s, uint32_t bits, s
     w.trailing();
 }
 
-void unfiltered(std::span<const uint8_t> nal, const Pps& p, uint32_t id, std::vector<uint8_t>& out) {
+void forCells(std::span<const uint8_t> nal, const Pps& p, uint32_t id, uint32_t column, bool across, std::vector<uint8_t>& out) {
     constexpr uint64_t kHeader = 16;
     const uint64_t end = kHeader + 2 * uint32_t(std::bit_width(p.id + 1)) - 1;
     BitWriter w(out);
     w.copy(BitReader(nal), kHeader);
     w.ue(id);
-    w.copy(readerAt(nal, end), p.filterAcrossAt - end);
-    w.flag(false);
+    w.copy(readerAt(nal, end), p.tilesAt - end);
+    w.flag(column != 0);
+    w.flag(p.wavefront);
+    if (column) {
+        w.ue(1), w.ue(0);  // two columns, one row
+        w.flag(false);     // the columns are not even
+        w.ue(column - 1);
+        w.flag(across);
+    }
+    w.flag(across);
     w.copy(readerAt(nal, p.filterAcrossAt + 1), payloadBits(nal) - p.filterAcrossAt - 1);
     w.trailing();
 }
@@ -397,8 +405,16 @@ bool parse(std::span<const uint8_t> nal, Pps& p, Failure& fail) {
     p.weighted = r.flag();
     r.flag();  // weighted biprediction
     p.losslessBlocks = r.flag();
-    if (r.flag()) return fail(Tiles, "the pictures are coded in tiles");
+    p.tilesAt = r.bits();
+    p.tiles = r.flag();
     p.wavefront = r.flag();
+    if (p.tiles) {
+        const uint32_t columns = r.ue(), rows = r.ue();
+        if (columns > 19 || rows > 21 || !(columns + rows)) return fail(Malformed, "the count of tiles is out of range");
+        if (!r.flag())
+            for (uint32_t i = 0; i < columns + rows; ++i) r.ue();
+        r.flag();  // filtering across tiles
+    }
     p.filterAcrossAt = r.bits();
     p.filterAcrossSlices = r.flag();
     if (r.flag()) {  // deblocking control
@@ -497,11 +513,13 @@ bool parse(std::span<const uint8_t> nal, const ParameterSets& sets, SliceHeader&
             deblockOff = r.flag();
             if (!deblockOff) r.se(), r.se();
         }
-        if (p->filterAcrossSlices && (sao || !deblockOff)) r.flag();
+        h.filtered = sao || !deblockOff;
+        if (p->filterAcrossSlices && h.filtered) r.flag();
     }
-    if (p->wavefront) {
+    h.entriesAt = r;
+    if (p->wavefront || p->tiles) {
         const uint32_t rows = r.ue();
-        if (rows >= s->ctbRows()) {
+        if (rows >= (p->tiles ? s->ctbs() : s->ctbRows())) {
             if (r.ok()) return fail(Malformed, "a slice has more entry points than coding tree rows");
         } else if (rows) {
             const uint32_t width = r.ue() + 1;

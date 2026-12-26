@@ -84,12 +84,12 @@ struct SeeingCamera {
 };
 
 /// The eye itself with the picture's own axes: a point `x` right, `y` up and `z` ahead of it is seen at lens (x, y) / z + shift.
-struct Eye {
+struct Eyepoint {
   Vec3d at{}, right{1, 0, 0}, up{0, 0, 1}, ahead{0, 1, 0};
   double lens = 0;
   Vec2d shift{};
 };
-Eye eye_of(const SeeingCamera& camera);
+Eyepoint eye_of(const SeeingCamera& camera);
 
 /// A plane in the world: where its own origin is, and one unit of each of its coordinates, at right angles. What is `w` times
 /// `origin` + x `u` + y `v` is seen by the camera at see(plane, camera)'s place.
@@ -211,9 +211,10 @@ struct StandingLayer {
   double along = 0;
 };
 StandingLayer standing(const LaidOut& l, double distance, double z);
+/// Whether both stand on one plane, to one part in 10^9: at one distance, whichever way the camera has turned since.
+bool on_one_plane(const StandingLayer& a, const StandingLayer& b);
 /// The layers from back to front, by their places in `layers`, which is in paint order: the farther first. Those on one
-/// plane, to one part in 10^9, lie together at the place of the farthest of them, in paint order, also once the camera
-/// has turned.
+/// plane lie together at the place of the farthest of them, in paint order.
 std::vector<std::uint32_t> back_to_front(std::span<const StandingLayer> layers);
 
 }  // namespace palladion::eval

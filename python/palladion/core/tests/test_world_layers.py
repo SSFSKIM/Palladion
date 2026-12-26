@@ -136,6 +136,8 @@ def test_what_is_not_on_the_scene_is_named() -> None:
         s.to_wire()
     with pytest.raises(ValueError, match="stands in"):
         WorldLayer(START, "nowhere")
+    with pytest.raises(ValueError, match="names it: on="):
+        WorldLayer(START, plane="in_plan", lies=True)
 
 
 def keys(pld_ir, folder, wire: bytes, frames: str) -> list[str]:

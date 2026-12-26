@@ -1059,7 +1059,7 @@ def test_an_anchored_updater_item_is_refused_and_the_remedy_builds(emitting, kin
     d, f = dot("d"), mover()
     attach, item = items(d, f)
     text = re.escape(item._text())
-    getattr(item, anchor)(0.5 if anchor == "at" else 1.0)
+    getattr(item, anchor)(0.5)
     tl = [Wait(0.5), item, Wait(0.5)] if kind == "add" else [attach, Wait(0.5), item, Wait(0.5)]
     with pytest.raises(UpdaterRefused, match=rf"^{text} at .* is placed with \.{anchor}\. Put {text} between two "
                                              rf"children of the scene's root Sequential\.$"):
@@ -1110,13 +1110,13 @@ def test_a_value_set_by_call_updater_holds_through_a_frozen_play(suspending, pld
 def test_a_views_refusal_names_the_updaters_call(emitting):
     sq = Square(0.5)
 
-    def tilt(m, dt):
-        m.rotate(.5).stretch(1 + dt, 0)
+    def warp(m, dt):
+        m.apply_function(lambda p: p)
 
-    sq.add_updater(tilt)
+    sq.add_updater(warp)
     with pytest.raises(NotImplementedError) as e:
         scene(sq, timeline=Sequential(Wait(0.5))).to_wire()
-    assert str(e.value).startswith("the updater tilt calls rotate at test_updater_emit.py:")
+    assert str(e.value).startswith("the updater warp calls apply_function at test_updater_emit.py:")
     assert ".animate" not in str(e.value)
 
 
@@ -1140,15 +1140,21 @@ def test_a_turn_and_a_size_given_as_a_matrix_step_as_rotate_and_scale(emitting, 
     assert abs(ev.prop("a", "angle", 3)[0]) > .2
 
 
-@pytest.mark.parametrize("matrix", [[[1, .1], [0, 1]], [[0, 1], [1, 0]]], ids=["a lean", "a mirror aslant"])
-def test_a_matrix_no_node_holds_is_refused_by_name_in_an_updater(emitting, matrix):
-    sq = Square(0.5)
-    if matrix[0][0]:
-        sq.add_updater(lambda m, dt: m.apply_matrix([[1, .1], [0, 1]]))
-    else:
-        sq.add_updater(lambda m, dt: m.apply_matrix([[0, 1], [1, 0]]))
-    with pytest.raises(UpdaterRefused, match="leans or mirrors it aslant.*`rotate`.*`ApplyMatrix"):
-        scene(sq, timeline=Sequential(Wait(0.5))).to_wire()
+LEANS = {"a lean": (lambda m, dt: m.apply_matrix([[1, .1], [0, 1]]), [[1, .1], [0, 1]]),
+         "a mirror aslant": (lambda m, dt: m.apply_matrix([[0, 1], [1, 0]]), [[0, 1], [1, 0]]),
+         "a stretch": (lambda m, dt: m.stretch(1.1, 0, about_point=C.ORIGIN), [[1.1, 0], [0, 1]])}
+
+
+@pytest.mark.parametrize("name", LEANS)
+def test_a_step_leans_its_object_on_from_where_it_stands(emitting, pld_ir, tmp_path, name):
+    """Turned before, so that a stretch leans it too."""
+    step, matrix = LEANS[name]
+    sq = Square(0.5).rotate(.4)
+    sq.node.key = "sq"
+    sq.add_updater(step)
+    ev = golden.Evaluated(pld_ir, scene(sq, timeline=Sequential(Wait(0.5))), tmp_path)
+    for frame in range(int(FPS / 2) - 1):
+        np.testing.assert_allclose(ev.points("sq", frame + 1)[:, :2], ev.points("sq", frame)[:, :2] @ np.transpose(matrix), atol=1e-9)
 
 
 def test_an_object_never_on_the_scene_is_not_updated(emitting, steps):
@@ -1881,9 +1887,9 @@ def test_an_animation_of_the_stepped_property_is_refused_by_clause_5(suspending)
              r"key='d'>'s family\.$")
 
 
-REPLACED = (r"the updater move, attached to .* at test_updater_emit\.py:\d+, steps .*, which "
-            r"ReplacementTransform\(.*\) at test_updater_emit\.py:\d+ morphs into its result: the emitter steps no "
-            r"morph's result\. Put AddUpdater\(.*, move\) after the ReplacementTransform at "
+REPLACED = (r"^the updater move, attached to (.*) at test_updater_emit\.py:\d+, steps \1, and "
+            r"ReplacementTransform\(\1, (.*)\) at test_updater_emit\.py:\d+ puts \2 in its place, so what it does to "
+            r"\1 is not seen from there on\. Put AddUpdater\(\2, move\) after the ReplacementTransform at "
             r"test_updater_emit\.py:\d+\.$")
 
 
@@ -2319,32 +2325,34 @@ def test_a_matched_parts_read_during_its_play_by_a_stateful_write_is_refused_and
     assert id(part.node) in drawn_reads[id(e.node)]
 
 
-def _copied(tgt_text, src, tgt, root="TransformFromCopy"):
-    return _site(
-        f"the updater chase, attached to <Dot key='e'> at @, reads {tgt_text} while TransformFromCopy({src!r}, "
-        f"{tgt!r}) at @ draws it through its morph, and its write carries the value from frame to frame, so it "
-        f"keeps after the play what it read there: Manim's {tgt_text} starts at {src!r}'s place and style and "
-        "morphs to its own, and here it holds its own from the play's first frame. Attach the updater chase with "
-        f"AddUpdater(<Dot key='e'>, chase) after the {root} at @.")
+def _middle(points) -> float:
+    return (points[:, 0].min() + points[:, 0].max()) / 2
 
 
-def test_a_copys_target_read_during_its_play_by_a_stateful_write_is_refused_and_the_remedy_builds(
-        suspending, drawn_reads):
+def _chases(ev, drawn: str, rests: float) -> None:
+    """At every frame `e` has moved by (`drawn`'s middle as that frame draws it - itself) times the frame period: a
+    shape on its way, which comes to rest at `rests`, is chased where it is seen."""
+    xs = [x(ev, "e", k) for k in range(len(ev.frames))]
+    at = [_middle(ev.points(drawn, k)) for k in range(len(ev.frames))]
+    for k in range(1, len(xs)):
+        assert xs[k] == pytest.approx(xs[k - 1] + (at[k] - xs[k - 1]) * DT, abs=1e-9), k
+    assert len({round(a, 6) for a in at}) >= 3 and xs[-1] != xs[0]
+    assert at[-1] == pytest.approx(rests, abs=1e-9)
+
+
+@pytest.mark.parametrize("nested", [False, True], ids=["alone", "nested"])
+def test_a_copys_target_is_chased_where_it_is_seen(nested, suspending, pld_ir, tmp_path):
+    """Manim's target of a `TransformFromCopy` starts at its source's place and style and changes to its own, and a
+    stateful write reads it on the way."""
     from palladion.morph import TransformFromCopy
 
     src, tgt = _ends()
     e = dot("e")
     e.add_updater(_chaser(tgt))
-    with pytest.raises(UpdaterRefused, match=_copied(repr(tgt), src, tgt)):
-        scene(src, e, timeline=Sequential(TransformFromCopy(src, tgt), Wait(0.5))).to_wire()
-    src, tgt = _ends()
-    e = dot("e")
-
-    def chase(m, dt):
-        m.shift((tgt.get_center() - m.get_center()) * dt)
-
-    scene(src, e, timeline=Sequential(TransformFromCopy(src, tgt), AddUpdater(e, chase), Wait(0.5))).to_wire()
-    _reads_only(drawn_reads, e, tgt, src)
+    play = TransformFromCopy(src, tgt)
+    ev = golden.Evaluated(pld_ir, scene(src, e, timeline=Sequential(
+        Sequential(Wait(0.2), play) if nested else play, Wait(0.5))), tmp_path)
+    _chases(ev, "tgt", rests=2.0)
 
 
 @pytest.mark.xfail(strict=True, reason="named limit: a read of the follower is a Read of its own node (V1's "
@@ -2388,10 +2396,13 @@ def _remedied(kind):
 
 @pytest.mark.parametrize("kind", ["after", "during", "copy"])
 def test_each_drawn_elsewhere_remedy_reads_the_target_frame_by_frame(kind, suspending, pld_ir, tmp_path):
-    """The remedy's read is the target's value: every frame the chaser moves, it moves by
-    (target - itself) times the frame period."""
+    """The remedy's read is the target as drawn: every frame the chaser moves, it moves by
+    (target - itself) times the frame period. The target stands in the source's place from the
+    play's start, so a chaser at work through the play follows it there, as Manim's follows the source."""
     s, tx = _remedied(kind)
     ev = golden.Evaluated(pld_ir, s, tmp_path)
+    if kind == "after":
+        return _chases(ev, "tgt", rests=tx)
     xs = [x(ev, "e", k) for k in range(len(ev.frames))]
     moved = [(a, b) for a, b in zip(xs, xs[1:]) if b != a]
     assert len(moved) >= 3
@@ -2400,17 +2411,20 @@ def test_each_drawn_elsewhere_remedy_reads_the_target_frame_by_frame(kind, suspe
 
 
 def test_a_nested_play_names_the_root_child_to_attach_after_and_the_remedy_builds(suspending):
-    from palladion.morph import TransformFromCopy
-
     src, tgt = _ends()
     e = dot("e")
-    e.add_updater(_chaser(tgt))
-    with pytest.raises(UpdaterRefused, match=_copied(repr(tgt), src, tgt, root="Sequential")):
-        scene(src, e, timeline=Sequential(Sequential(Wait(0.2), TransformFromCopy(src, tgt)), Wait(0.5))).to_wire()
+    e.add_updater(_chaser(src))
+    with pytest.raises(UpdaterRefused, match=_after(src, tgt, "chase")):
+        scene(src, e, timeline=Sequential(Sequential(Wait(0.2), ReplacementTransform(src, tgt)), Wait(0.5))).to_wire()
+    src, tgt = _ends()
+    e, f = dot("e"), _chaser(src)
+    with pytest.raises(UpdaterRefused, match=_during(src, tgt, root="Sequential")):
+        scene(src, e, timeline=Sequential(AddUpdater(e, f), Sequential(Wait(0.2), ReplacementTransform(src, tgt)),
+                                          RemoveUpdater(e, f), Wait(0.5))).to_wire()
     src, tgt = _ends()
     e = dot("e")
-    scene(src, e, timeline=Sequential(Sequential(Wait(0.2), TransformFromCopy(src, tgt)), AddUpdater(e, _chaser(tgt)),
-                                      Wait(0.5))).to_wire()
+    scene(src, e, timeline=Sequential(Sequential(Wait(0.2), ReplacementTransform(src, tgt)),
+                                      AddUpdater(e, _chaser(tgt)), Wait(0.5))).to_wire()
 
 
 def _faded(fill=1.0):
@@ -3848,18 +3862,69 @@ def test_a_no_dt_recurrence_over_a_lone_wait_steps_every_frame(emitting, pld_ir,
         assert x(ev, "d", k) == pytest.approx(0.1 * k, abs=1e-12)
 
 
-@pytest.mark.parametrize("when", ["during", "later_move", "reverse"])
+@pytest.mark.parametrize("when", ["chased", "followed", "later_move", "reverse"])
 @pytest.mark.usefixtures("suspending")
-def test_persistent_transform_updater_does_not_direct_the_read_to_its_target(when):
+def test_an_updater_reads_a_transformed_object_as_it_is_drawn(when, pld_ir, tmp_path):
+    """`Transform` changes the object itself, so an updater that reads it finds what the frame draws: on its way,
+    after the play, through a later move and under `reverse_rate_function`."""
     from palladion.morph import Transform
 
     src, tgt = _ends()
     e = dot("e")
-    e.add_updater(_chaser(src) if when == "during" else _follower(src))
+    e.add_updater(_chaser(src) if when == "chased" else _follower(src))
     play = Transform(src, tgt, reverse_rate_function=when == "reverse")
-    later = {"during": [], "later_move": [src.animate.shift(C.RIGHT)], "reverse": [Wait(0.5)]}
-    with pytest.raises(UpdaterRefused) as error:
-        scene(src, e, timeline=Sequential(play, *later[when])).to_wire()
-    message = str(error.value)
-    assert "Transform(" in message and "morphed shape" in message and "cannot represent" in message
-    assert "instead" not in message and "Attach " not in message
+    then = src.animate.shift(C.RIGHT) if when == "later_move" else Wait(0.5)
+    ev = golden.Evaluated(pld_ir, scene(src, e, timeline=Sequential(play, then)), tmp_path)
+    if when == "chased":
+        return _chases(ev, "src", rests=2.0)
+    for k in range(1, len(ev.frames)):  # an updater is first called for the frame after the first
+        drawn, above = ev.points("src", k), ev.points("e", k)
+        assert _middle(above) == pytest.approx(_middle(drawn), abs=1e-9), k
+        assert above[:, 1].min() == pytest.approx(drawn[:, 1].max() + C.DEFAULT_MOBJECT_TO_MOBJECT_BUFFER, abs=1e-9), k
+    assert _middle(drawn) == pytest.approx({"followed": 2.0, "later_move": 3.0, "reverse": 0.0}[when], abs=1e-9)
+
+
+class Follow:
+    """An updater that is an object: what it follows, and how far above."""
+
+    def __init__(self, dot, by=1.):
+        self.dot, self.by = dot, by
+
+    def __call__(self, m):
+        m.move_to(self.dot.get_center() + C.UP * self.by)
+
+
+class Rise:
+    speed = 2.
+
+    def __call__(self, m, dt):
+        m.shift(C.UP * self.speed * dt)
+
+
+def test_an_object_that_is_called_is_an_updater_like_a_function(pld_ir, tmp_path):
+    a, b, d = dot("a"), dot("b"), dot("d")
+    s = Scene(fps=FPS)
+    s.add(d, a, b)
+    follow = Follow(d)
+    a.add_updater(follow)
+    b.add_updater(Rise())
+    s.play(d.animate(run_time=.5).shift(C.RIGHT))
+    a.remove_updater(follow)
+    s.play(d.animate(run_time=.5).shift(C.RIGHT))
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    for f in range(1, 6):
+        np.testing.assert_allclose(ev.prop("a", "translation", f), np.add(ev.prop("d", "translation", f), C.UP), atol=1e-6)
+    np.testing.assert_allclose(ev.prop("a", "translation", 9), [1, 1, 0], atol=1e-6)
+    np.testing.assert_allclose(ev.prop("b", "translation", 9), [0, 1.8, 0], atol=1e-6)
+
+
+def test_an_object_called_inside_an_updater_is_called(pld_ir, tmp_path):
+    class Height:
+        def __call__(self, x):
+            return x * 2
+
+    a, d, high = dot("a"), dot("d"), Height()
+    s = Scene(fps=FPS)
+    s.add(d, a)
+    t = updaters.trace(lambda m: m.move_to([0, high(d.get_y()), 0]), a, dt=DT)
+    assert (id(a.node), "translation") in t.writes

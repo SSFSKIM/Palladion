@@ -69,7 +69,7 @@ Drawn drawn_by(const std::optional<Drawn>& before, const SeeingCamera& camera) {
 
 }  // namespace
 
-Eye eye_of(const SeeingCamera& c) {
+Eyepoint eye_of(const SeeingCamera& c) {
   const Vec2d across = c.across();
   const Vec3d by = of_axes(c, {across[0], across[1], -c.ahead_by()});
   const auto axis = [&](const Vec2d& of) { return of_axes(c, {of[0], of[1], 0}); };
@@ -93,7 +93,7 @@ bool flattens(const Homography& h) {
 }
 
 Homography see(const WorldPlane& p, const SeeingCamera& c) {
-  const Eye eye = eye_of(c);
+  const Eyepoint eye = eye_of(c);
   Homography out;
   const auto column = [&](std::size_t k, const Vec3d& v) {
     const double z = dot(v, eye.ahead);
@@ -104,7 +104,7 @@ Homography see(const WorldPlane& p, const SeeingCamera& c) {
 }
 
 std::optional<Homography> meet(const WorldPlane& p, const SeeingCamera& c, const Homography& frame, double unit) {
-  const Eye eye = eye_of(c);
+  const Eyepoint eye = eye_of(c);
   const Vec3d back{eye.at[0] - p.origin[0], eye.at[1] - p.origin[1], eye.at[2] - p.origin[2]};
   const Vec3d n{p.u[1] * p.v[2] - p.u[2] * p.v[1], p.u[2] * p.v[0] - p.u[0] * p.v[2], p.u[0] * p.v[1] - p.u[1] * p.v[0]};
   const double off = -dot(n, back);  // the plane's distance from the eye, along its normal
@@ -246,7 +246,7 @@ std::optional<LaidOut> lay_out(const Drawn& before, const Vec2d& anchor, const S
 }
 
 std::array<std::array<double, 4>, 3> facing(const Homography& seen, const SeeingCamera& camera, double z) {
-  const Eye eye = eye_of(camera);
+  const Eyepoint eye = eye_of(camera);
   std::array<std::array<double, 4>, 3> out;
   for (std::size_t c = 0; c < 3; ++c) {
     const double w = seen.m[3 * c + 2], x = (seen.m[3 * c] - eye.shift[0] * w) / eye.lens, y = (seen.m[3 * c + 1] - eye.shift[1] * w) / eye.lens;
@@ -408,22 +408,22 @@ StandingLayer standing(const LaidOut& l, double distance, double z) {
   return {z, c.ahead, dot(c.at, c.ahead) + c.ahead_by() + distance};
 }
 
+bool on_one_plane(const StandingLayer& a, const StandingLayer& b) {
+  constexpr double kSame = 1e-9;
+  return std::fabs(a.along - b.along) <= kSame * std::max({1.0, std::fabs(a.along), std::fabs(b.along)}) &&
+         std::fabs(a.ahead[0] - b.ahead[0]) <= kSame && std::fabs(a.ahead[1] - b.ahead[1]) <= kSame &&
+         std::fabs(a.ahead[2] - b.ahead[2]) <= kSame;
+}
+
 std::vector<std::uint32_t> back_to_front(std::span<const StandingLayer> layers) {
   struct Plane {
     double z = 0;
     std::vector<std::uint32_t> layers;
   };
-  constexpr double kSame = 1e-9;
   std::vector<Plane> planes;
   for (std::uint32_t i = 0; i < layers.size(); ++i) {
     const StandingLayer& l = layers[i];
-    const auto same = [&](const Plane& p) {
-      const StandingLayer& o = layers[p.layers[0]];
-      return std::fabs(l.along - o.along) <= kSame * std::max({1.0, std::fabs(l.along), std::fabs(o.along)}) &&
-             std::fabs(l.ahead[0] - o.ahead[0]) <= kSame && std::fabs(l.ahead[1] - o.ahead[1]) <= kSame &&
-             std::fabs(l.ahead[2] - o.ahead[2]) <= kSame;
-    };
-    auto it = std::find_if(planes.begin(), planes.end(), same);
+    auto it = std::find_if(planes.begin(), planes.end(), [&](const Plane& p) { return on_one_plane(l, layers[p.layers[0]]); });
     if (it == planes.end()) it = planes.insert(planes.end(), {l.z, {}});
     it->z = std::max(it->z, l.z);
     it->layers.push_back(i);

@@ -51,12 +51,13 @@
 #define PLANE_SLOT 12     // whole: of one as far off everywhere, how many of the layers are behind it
 #define PLANE_NAME 13     // whole: the same, above 0, for all pictures of one plane, of which a later one lies on those before it
 #define PLANE_PRODUCT 14  // whole: which of the products it is
+#define PLANE_PASSING 15  // the most that 1 / z of any layer gains while the shutter is open
 // Of one that moves while the shutter is open: what takes a pixel, (x, y, 1), to where the middle's picture shows what it sees at
 // the opening, times a third number, by three rows of four; then the same at the closing. The first three rows' last
 // numbers are what 1 / z gains meanwhile, as PLANE_FAR has it.
 #define PLANE_BACK 16
 #define PLANE_ON 28
-#define PLANE_IS_LEVEL 1    // as far off everywhere
+#define PLANE_IS_LEVEL 1    // as far off everywhere, and no layer goes through it while the shutter is open
 #define PLANE_IS_COLOURED 2 // it lets through more of one colour than of another
 #define PLANE_IS_GROUND 4   // a layer that is drawn stands on it
 #define PLANE_IS_SMEARED 8

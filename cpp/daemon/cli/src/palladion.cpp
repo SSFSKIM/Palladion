@@ -2,35 +2,44 @@
 // that starts from a .pldn, with no Python; it never renders in process (the daemon owns the
 // device, the pipelines and the caches, and one rendering executable keeps FD6's build id true).
 //
-//   palladion render <package> [--preset NAME] [--size WxH] [LOOK] [BLUR] [--out DIR] [--frames LIST]
+//   palladion render <package> [--preset NAME] [--size WxH] [LOOK] [BLUR] [LIGHT] [--out DIR] [--frames LIST]
 //                    [--no-reuse] [--entity] [--no-cache]
-//   palladion sheet  <package> [--preset NAME] [--size WxH] [LOOK] [BLUR] [--out PNG] [--frames LIST] [--cells N]
+//   palladion sheet  <package> [--preset NAME] [--size WxH] [LOOK] [BLUR] [LIGHT] [--out PNG] [--frames LIST] [--cells N]
 //                    [--no-cache]
-//   palladion encode <package> [--preset NAME] [--size WxH] [LOOK] [BLUR] [--out FILE] [--sink hardware|readback|nv12]
-//                    [--frames LIST] [--no-cache] [--cache-write]
-//   palladion master <package> [--preset NAME] [--size WxH] [LOOK] [BLUR] [--out FILE] [--sink hardware|readback]
+//   palladion master <package> [--preset NAME] [--size WxH] [LOOK] [BLUR] [LIGHT] [--out FILE] [--sink hardware|readback]
 //                    [--bits 8|10] [--output-transform NAME] [--loudness LUFS] [--no-cache] [--cache-write] [--json]
 //                    [--project DIR] [--package-hash HEX] [--build-id HEX]
 //                    [--chunks DIR ...] [--accept-build HEX ...]
-//   palladion chunks <package> --out DIR [--frame-range A:B] [--preset NAME] [--size WxH] [LOOK] [BLUR]
+//   palladion chunks <package> --out DIR [--frame-range A:B] [--preset NAME] [--size WxH] [LOOK] [BLUR] [LIGHT]
 //                    [--sink hardware|readback] [--bits 8|10] [--output-transform NAME] [--no-cache] [--cache-write]
 //                    [--package-hash HEX]
-//   palladion frame  <package> --preset NAME [--size WxH] [LOOK] [BLUR] --frame DESCRIPTOR --png PATH [--no-cache]
-//   palladion keys   <package> --preset NAME [--size WxH] [LOOK] [BLUR] --frames FILE
+//   palladion frame  <package> --preset NAME [--size WxH] [LOOK] [BLUR] [LIGHT] --frame DESCRIPTOR --png PATH [--no-cache]
+//   palladion keys   <package> --preset NAME [--size WxH] [LOOK] [BLUR] [LIGHT] --frames FILE
 //   palladion lint   <package>
-//   palladion storyboard <package> [--every SECONDS] [--preset NAME] [--size WxH] [LOOK] [BLUR] [--out DIR] [--no-cache]
+//   palladion storyboard <package> [--every SECONDS] [--preset NAME] [--size WxH] [LOOK] [BLUR] [LIGHT] [--out DIR] [--no-cache]
 //   palladion dump   <package> [--out FILE] [--frames LIST]
 //   palladion blobs  <package>
-//   palladion pick   <package> --frame N --at X,Y [--at X,Y ...] [--preset NAME] [--size WxH] [LOOK] [BLUR]
+//   palladion pick   <package> --frame N --at X,Y [--at X,Y ...] [--preset NAME] [--size WxH] [LOOK] [BLUR] [LIGHT]
 //   palladion preview <script> [--at SECONDS] [--no-sheet] [the script's other flags]
 //   palladion blob-root
 //   palladion daemon start|stop|status [--wait SECONDS]
 //
-// BLUR is [--shutter-angle DEGREES] [--shutter-steps N]. --shutter-angle draws motion blur of that shutter length, 1 to
+// BLUR is [--shutter-angle DEGREES] [--shutter-steps N] [--moving-places NAME]. --shutter-angle draws motion blur of that shutter length, 1 to
 // 360 degrees: 180 is a film camera's, 360 the whole frame. --shutter-steps, 1 to 8, asks for plain steps instead, for
 // whoever wants a certain number of them: over the angle, or over 180 degrees with none given. One step is no blur. With
 // neither, master and chunks of a finished preset (master-1080p, master-4k) draw the frames that have 3D in them with 180
-// degrees, what lies over the 3D included, where the frame loop draws them on Linux. All else is sharp.
+// degrees, what lies over the 3D included, where the frame loop draws them on Linux. All else is sharp. --moving-places says
+// where the edges of what moves in 3D are developed place by place (preset.fbs, MovingPlaces).
+//
+// LIGHT is [--light quick|full] or [--light all [--light-samples N]]. quick leaves out what polished surfaces mirror of the
+// things beside them: metal and gloss then show the sky, the lamps and the light's mean at their place, as on a Mac. It is for
+// looks while working; its frames and chunks are never full's. full is what is drawn where nothing is said.
+//
+// --light all draws 3D with all of its light: every way that light takes from surface to surface is
+// followed to its end, by N samples a pixel, 1024 where nothing is said. A picture takes seconds to minutes and has a grain that
+// goes as N grows; four times as many leave half of it. Fill lights, which stand for that light, are left out. A frame that
+// shows what isn't followed yet is refused by name (ALL_LIGHT_UNSUPPORTED). For render, frame, sheet and storyboard, by the frame loop on
+// Linux with a GPU that traces rays.
 //
 // render writes raw frames to DIR/frames/ and DIR/frames.json (default <package>.render/).
 // Each entry of frames.json names its frame, file, frame_key, render_key and BLAKE3 (with "same_as" for a
@@ -39,18 +48,18 @@
 // sheet writes a PNG of stills, twelve or --cells, spread evenly over the scene. With --frames, each
 // has its number, frame and time under it: a run A-B gives even ones from A to B, all of a run no
 // longer than that, and any other list its own frames.
-// encode writes a video (default <package>.mp4 from the hardware sink, <package>.mkv from the
-// readback sink, lossless) and FILE.json listing each frame's render key.
 // storyboard (--every: a picture each that many seconds, not the settled ones) writes DIR/<stem>.storyboard.md and, twelve cells a page, <stem>.storyboard.<page>.png
 // (default DIR: the package's): every picture the scene settles into, its texts and its actions.
-// master writes the finished video (master.h): what encode writes, with the package's narration
+// master writes the finished video (master.h; default scene.mp4 for scene.pldn from the hardware sink, scene.mkv from the
+// readback sink, lossless) and FILE.json listing each frame's render key, with the package's narration
 // mixed in at -14 LUFS (or --loudness), and its captions beside it when the narration has words
 // (scene.vtt for scene.mp4, scene.mkv.vtt for scene.mkv). It needs the package's narration in the blob store. --json prints
 // what it did as one JSON object; --project names the project whose cache it uses (default: the
 // package's); --package-hash refuses a file that holds another package than the caller built, and
 // --build-id a palladiond of another build. --hold makes everything and gives the files their names only at the line
 // "publish" on standard input, which stays open; at any other, or at its end before that, the run stops and an earlier
-// video stays (master.h).
+// video stays (master.h). What it says on standard error may wait for its end, but for the lines that begin with "note"
+// and a tab: why it takes long.
 // Both take a film as well (cpp/daemon/cli/film.h), a list of packages: one video, its frames counted from the first
 // shot's first, its sound mixed once.
 // --bits: of the video's samples. 10 (HEVC Main 10) shows slow gradients without bands, on players that know it, and is
@@ -60,8 +69,8 @@
 // are the loop's or fail.
 // --output-transform: what the video's samples are, and its tags with them: sRGB (the default), Rec.709 (gamma 2.4, for
 // whoever is told to deliver that), "Display P3" or PQ (HDR10: graphics white at 203 nits, the peak at 1,000). All but sRGB
-// have 10 bits, come from the hardware sink and are the frame loop's or fail, and PQ of a scene with 3D light is refused
-// until its looks are made. The picture is the same one in each: no colour outside sRGB can be written yet.
+// have 10 bits, come from the hardware sink and are the frame loop's or fail. The picture is the same one in each but for
+// 3D light on PQ: from a middle grey up its looks open to the display's peak (docs/doperpowers/specs/2026-12-25-c4-film-look.md).
 // The frame loop draws master's video, or the present renderer where the loop does not (FRAME_LOOP_REFUSED says why, and
 // --json's "renderer" who drew); $PALLADION_FRAME_PATH=loop or =present names one, and chunks goes by the same rule
 // (ipc/frame_path.h). --cache-write asks for the present one, whose frame cache it fills.
@@ -79,7 +88,8 @@
 // "frame_key", "render_key", "render_epoch", "preset_key", "source", "tier1", "renderer"};
 // DESCRIPTOR is an index or a descriptor of the index form {"v": 1, "frame": N} (an anchor is resolved by keys,
 // whose row gives its index; no command renders by anchor).
-// LOOK is [--look NAME]: 3D light by this look, whatever the package or its film states: film, vivid or soft
+// LOOK is [--look NAME] [--edges NAME]. --edges says how the edges of solids are drawn where a frame is sharp (jobs.fbs).
+// --look draws 3D light by this look, whatever the package or its film states: film, vivid or soft
 // (palladion/ir/look.h). Flat 2D colours are the same bytes in all of them.
 // --no-cache: the job neither reads nor writes the frame cache under the cache root (FD14), nor
 // master the chunk store beside it, <cache root>/chunks, which holds at most 8 GB
@@ -144,30 +154,35 @@ using namespace cli::io;
 constexpr int kOk = 0, kError = 1, kUsage = 2, kDaemon = 3;
 
 const char* kUsageText =
-    "usage: palladion render <package> [--preset NAME] [--size WxH] [LOOK] [BLUR] [--out DIR] [--frames LIST] [--no-reuse] "
+    "usage: palladion render <package> [--preset NAME] [--size WxH] [LOOK] [BLUR] [LIGHT] [--out DIR] [--frames LIST] [--no-reuse] "
     "[--entity] [--no-cache]\n"
-    "       palladion sheet  <package> [--preset NAME] [--size WxH] [LOOK] [BLUR] [--out PNG] [--frames LIST] [--cells N] [--no-cache]\n"
-    "       palladion encode <package> [--preset NAME] [--size WxH] [LOOK] [BLUR] [--out FILE] [--sink hardware|readback|nv12] "
-    "[--frames LIST] [--no-cache] [--cache-write]\n"
-    "       palladion master <package|film> [--preset NAME] [--size WxH] [LOOK] [BLUR] [--out FILE] [--sink hardware|readback] "
+    "       palladion sheet  <package> [--preset NAME] [--size WxH] [LOOK] [BLUR] [LIGHT] [--out PNG] [--frames LIST] [--cells N] [--no-cache]\n"
+    "       palladion master <package|film> [--preset NAME] [--size WxH] [LOOK] [BLUR] [LIGHT] [--out FILE] [--sink hardware|readback] "
     "[--bits 8|10] [--output-transform NAME] [--loudness LUFS] [--no-cache] [--cache-write] [--json] [--hold] [--project DIR] [--package-hash HEX] [--build-id HEX] "
     "[--chunks DIR ...] [--accept-build HEX ...]\n"
-    "       palladion chunks <package|film> --out DIR [--frame-range A:B] [--preset NAME] [--size WxH] [LOOK] [BLUR] "
+    "       palladion chunks <package|film> --out DIR [--frame-range A:B] [--preset NAME] [--size WxH] [LOOK] [BLUR] [LIGHT] "
     "[--sink hardware|readback] [--bits 8|10] [--output-transform NAME] [--no-cache] [--cache-write] [--package-hash HEX]\n"
-    "       palladion frame  <package> --preset NAME [--size WxH] [LOOK] [BLUR] --frame DESCRIPTOR --png PATH [--no-cache]\n"
-    "       palladion keys   <package> --preset NAME [--size WxH] [LOOK] [BLUR] --frames FILE\n"
+    "       palladion frame  <package> --preset NAME [--size WxH] [LOOK] [BLUR] [LIGHT] --frame DESCRIPTOR --png PATH [--no-cache]\n"
+    "       palladion keys   <package> --preset NAME [--size WxH] [LOOK] [BLUR] [LIGHT] --frames FILE\n"
     "       palladion lint   <package>\n"
-    "       palladion storyboard <package> [--every SECONDS] [--preset NAME] [--size WxH] [LOOK] [BLUR] [--out DIR] [--no-cache]\n"
+    "       palladion storyboard <package> [--every SECONDS] [--preset NAME] [--size WxH] [LOOK] [BLUR] [LIGHT] [--out DIR] [--no-cache]\n"
     "       palladion dump   <package> [--out FILE] [--frames LIST]\n"
     "       palladion blobs  <package>\n"
-    "       palladion pick   <package> --frame N --at X,Y [--at X,Y ...] [--preset NAME] [--size WxH] [LOOK] [BLUR]\n"
+    "       palladion pick   <package> --frame N --at X,Y [--at X,Y ...] [--preset NAME] [--size WxH] [LOOK] [BLUR] [LIGHT]\n"
     "       palladion preview <script> [--at SECONDS] [--no-sheet] [the script's other flags]\n"
     "       palladion blob-root\n"
     "       palladion daemon start|stop|status [--wait SECONDS]\n"
     "LOOK:  [--look film|vivid|soft] how 3D light becomes colour (default: each scene's own); flat 2D colours are the same in all\n"
+    "       [--edges samples|areas|every] the edges of solids where a frame is sharp: by four samples a pixel (the default), by how\n"
+    "       much of the pixel each surface has where the edge can be seen, or so at every edge (slower); on Linux\n"
     "BLUR:  [--shutter-angle DEGREES] motion blur of that shutter length, 1 to 360 (360: the whole frame)\n"
     "       [--shutter-steps N] plain steps, 1 to 8, for a certain number of them (over 180 degrees without an angle);\n"
-    "       1: no blur. With neither, frames with 3D or a layer in the world have 180 degrees in a video of a master preset on Linux, no others\n";
+    "       1: no blur. With neither, frames with 3D or a layer in the world have 180 degrees in a video of a master preset on Linux, no others\n"
+    "       [--moving-places resting|full|none] whether the pixel at a bright edge in 3D is developed place by place: only where it\n"
+    "       moves by little (the default), everywhere (smoother streaks for finals, slower), or not at all\n"
+    "LIGHT: [--light quick|full] quick: metal and gloss mirror none of the things beside them, for looks while working (default: full)\n"
+    "       [--light all [--light-samples N]] 3D with every way of its light followed to its end, by N samples a pixel (1024): seconds\n"
+    "       to minutes a picture, on Linux with a GPU that traces rays; not for encode, master, chunks and pick\n";
 
 struct Usage : std::runtime_error {
   using std::runtime_error::runtime_error;
@@ -178,11 +193,16 @@ struct Args {
   fs::path package, out, frames_file, blob_root, png;
   std::string preset = "preview", look, frames, sink = "hardware", descriptor;
   bool cache = true;
-  bool cache_write = false;  // encode: also write the frame cache (it reads it whenever on)
+  bool cache_write = false;  // master, chunks: also write the frame cache (they read it whenever on)
   std::uint32_t width = 0, height = 0, cells = 12;
   std::uint32_t bits = 0;  // master, chunks; 0: the preset's
   std::string output_transform;  // master, chunks; empty: sRGB
   std::uint32_t shutter_angle = 0, shutter_steps = 0;  // 0: not given
+  std::string moving_places;  // empty: the preset's
+  std::string edges;          // empty: by samples (jobs.fbs)
+  std::string light;  // "full", as when empty, or "quick"
+  bool all_light = false;
+  std::uint32_t light_samples = 0;  // 0: not given
   bool reuse = true, entity = false, preset_given = false;
   double wait = 10;
   double every = 0;  // storyboard; 0: the frames the scene settles into
@@ -253,8 +273,7 @@ Args parse(int argc, char** argv) {
     }
     else if (s == "--sink") {
       a.sink = value();
-      if (a.sink != "hardware" && a.sink != "readback" && a.sink != "nv12")
-        throw Usage("--sink takes hardware, readback or nv12, got " + a.sink);
+      if (a.sink != "hardware" && a.sink != "readback") throw Usage("--sink takes hardware or readback, got " + a.sink);
     }
     else if (s == "--bits") {
       const std::string v = value();
@@ -274,6 +293,19 @@ Args parse(int argc, char** argv) {
       a.height = positive(v.substr(x + 1), "--size");
     } else if (s == "--shutter-angle") a.shutter_angle = up_to(360, value(), s);
     else if (s == "--shutter-steps") a.shutter_steps = up_to(8, value(), s);
+    else if (s == "--moving-places") {
+      a.moving_places = value();
+      if (!palladion::ir::moving_places_of(a.moving_places))
+        throw Usage("--moving-places takes one of " + std::string(palladion::ir::kMovingPlacesNames) + ", got " + a.moving_places);
+    }
+    else if (s == "--edges") {
+      a.edges = value();
+      if (!palladion::ir::edges_of(a.edges)) throw Usage("--edges takes one of " + std::string(palladion::ir::kEdgesNames) + ", got " + a.edges);
+    } else if (s == "--light") {
+      const std::string v = value();
+      if (v != "all" && v != "quick" && v != "full") throw Usage("--light takes all, quick or full, got " + v);
+      a.all_light = v == "all", a.light = a.all_light ? "" : v;
+    } else if (s == "--light-samples") a.light_samples = up_to(1 << 20, value(), s);
     else if (s == "--out") a.out = value();
     else if (s == "--blob-root") a.blob_root = value();
     else if (s == "--frame") {
@@ -330,13 +362,16 @@ Args parse(int argc, char** argv) {
     a.sub = pos[1];
   } else if (a.command == "render" || a.command == "sheet" || a.command == "keys" || a.command == "lint" ||
              a.command == "dump" || a.command == "storyboard" || a.command == "blobs" || a.command == "pick" ||
-             a.command == "encode" || a.command == "frame" || a.command == "master" || a.command == "chunks") {
+             a.command == "frame" || a.command == "master" || a.command == "chunks") {
     if (pos.size() != 2) throw Usage("palladion " + a.command + " takes one package");
     a.package = fs::absolute(pos[1]).lexically_normal();
   } else {
     throw Usage("unknown command " + a.command);
   }
   if (a.every > 0 && a.command != "storyboard") throw Usage("--every is for palladion storyboard");
+  if (a.light_samples && !a.all_light) throw Usage("--light-samples is for --light all");
+  if (const std::string& c = a.command; a.all_light && c != "render" && c != "sheet" && c != "frame" && c != "keys" && c != "storyboard")
+    throw Usage("--light all is for pictures: palladion render, sheet, frame, keys and storyboard");
   if (a.bits && a.command != "master" && a.command != "chunks") throw Usage("--bits is for palladion master and chunks");
   if (!a.output_transform.empty() && a.command != "master" && a.command != "chunks")
     throw Usage("--output-transform is for palladion master and chunks: every other picture is sRGB");
@@ -406,7 +441,8 @@ std::string write_json(const cli::json::Value& v) {
 
 flatbuffers::Offset<W::RenderSettings> settings(flatbuffers::FlatBufferBuilder& b, const Args& a) {
   return W::CreateRenderSettingsDirect(b, a.preset.c_str(), a.width, a.height, palladion::daemon::ipc::overlay_from_env().c_str(),
-                                       a.shutter_angle, a.shutter_steps, a.look.c_str());
+                                       a.shutter_angle, a.shutter_steps, a.look.c_str(), nullptr, a.moving_places.c_str(), a.edges.c_str(), a.all_light ? a.light_samples ? a.light_samples : 1024 : 0,
+                                       a.light.c_str());
 }
 
 fs::path project_of(const fs::path& p) {
@@ -492,29 +528,6 @@ int keys(cli::Client& c, const Args& a) {
   return kOk;
 }
 
-int encode(cli::Client& c, const Args& a) {
-  const fs::path out = a.out.empty() ? fs::path(a.package.string() + (a.sink == "readback" ? ".mkv" : a.sink == "nv12" ? ".nv12" : ".mp4"))
-                                     : fs::absolute(a.out);
-  const std::vector<std::int64_t> frames = a.frames.empty() ? std::vector<std::int64_t>{} : frame_list(a.frames);
-  flatbuffers::FlatBufferBuilder b;
-  b.Finish(W::CreateEncodeRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(),
-                                        package_hash(a).c_str(), settings(b, a), out.c_str(), a.sink.c_str(), &frames,
-                                        a.cache, a.cache_write));
-  const cli::Reply reply = c.call("encode", bytes(b));
-  const auto* r = reply_as<W::EncodeReply>(reply);
-  const bool ok = print_outcome(r->outcome());
-  if (ok)
-    std::printf("encoded %llu frames (%llu rendered, %llu reused, %llu cached) at %ux%u, %u/%u fps, through the %s "
-                "sink on %s into %s; frame bytes read on the CPU %llu, cache readback bytes %llu, typeset calls %llu, "
-                "backend errors %u\n",
-                (unsigned long long)r->frames(), (unsigned long long)r->rendered(), (unsigned long long)r->reused(),
-                (unsigned long long)r->cached(), r->width(), r->height(), r->rate_num(), r->rate_den(),
-                r->sink() ? r->sink()->c_str() : "", r->device() ? r->device()->c_str() : "", out.c_str(),
-                (unsigned long long)r->frame_bytes_read_on_cpu(), (unsigned long long)r->cache_readback_bytes(),
-                (unsigned long long)r->typeset_calls(), r->backend_errors());
-  return ok && r->backend_errors() == 0 ? kOk : kError;
-}
-
 // scene.pldn's and scene.film.json's video is scene.mp4.
 fs::path video_name(const fs::path& package) {
   const fs::path stem = package.stem();
@@ -523,7 +536,6 @@ fs::path video_name(const fs::path& package) {
 
 int chunks(cli::Client& c, const Args& a, const fs::path& cache_root) {
   if (a.out.empty()) throw Usage("palladion chunks needs --out DIR");
-  if (a.sink == "nv12") throw Usage("palladion chunks encodes: --sink takes hardware or readback");
   const auto start = std::chrono::steady_clock::now();
   cli::PictureOptions o;
   cli::Film shown;  // or a package, as its one shot
@@ -551,7 +563,7 @@ int chunks(cli::Client& c, const Args& a, const fs::path& cache_root) {
   }
   o.preset = a.preset, o.look = a.look, o.sink = a.sink, o.width = a.width, o.height = a.height;
   o.shutter_angle = a.shutter_angle, o.shutter_steps = a.shutter_steps, o.bits = a.bits;
-  o.output_transform = a.output_transform;
+  o.output_transform = a.output_transform, o.moving_places = a.moving_places, o.edges = a.edges, o.light = a.light;
   o.cache = a.cache, o.cache_write = a.cache_write;
   if (a.cache) o.store = cache_root / "chunks";
   o.out = fs::absolute(a.out).lexically_normal();
@@ -764,6 +776,9 @@ int main(int argc, char** argv) {
   }
   try {
     cli::ClientOptions o;
+    o.note = [&](const std::string& what) {
+      std::fprintf(stderr, "%spalladion: %s: %s\n", a.hold ? "note\t" : "", a.command.c_str(), what.c_str());
+    };
     if (!a.package.empty())
       o.roots = cli::Roots::for_project(a.project.empty() ? project_of(a.package) : a.project,
                                         a.package.parent_path(), a.blob_root);
@@ -776,11 +791,9 @@ int main(int argc, char** argv) {
     if (a.command == "dump") return dump(c, a);
     if (a.command == "blobs") return blobs(c, a);
     if (a.command == "pick") return pick(c, a);
-    if (a.command == "encode") return encode(c, a);
     if (a.command == "frame") return frame(c, a);
     if (a.command == "chunks") return chunks(c, a, o.roots.cache);
     if (a.command == "master") {
-      if (a.sink == "nv12") throw Usage("palladion master writes a video: --sink takes hardware or readback");
       cli::MasterOptions m;
       m.package = a.package;
       m.out = a.out.empty() ? a.package.parent_path() / video_name(a.package).concat(a.sink == "readback" ? ".mkv" : ".mp4")
@@ -791,7 +804,7 @@ int main(int argc, char** argv) {
       m.build_id = a.expected_build;
       m.preset = a.preset, m.look = a.look, m.width = a.width, m.height = a.height;
       m.shutter_angle = a.shutter_angle, m.shutter_steps = a.shutter_steps, m.bits = a.bits;
-      m.output_transform = a.output_transform;
+      m.output_transform = a.output_transform, m.moving_places = a.moving_places, m.edges = a.edges, m.light = a.light;
       m.sink = a.sink, m.cache = a.cache, m.cache_write = a.cache_write;
       m.loudness = a.loudness, m.json = a.json, m.hold = a.hold;
       m.chunk_dirs = a.chunk_dirs, m.accepted_builds = a.accepted_builds;

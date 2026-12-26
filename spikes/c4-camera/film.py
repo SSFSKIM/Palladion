@@ -11,10 +11,13 @@ a firefly glows. Returns sRGB codes 0 to 1, or with peak=1000/203 the light for 
 The order: exposure; the look (`film`, `vivid`, `soft`); bloom and halation, which start from the same light under the look as a screen 100
 times as bright as white would show it (a flame 90 times white keeps a glow so; a look that ends at 5 takes it away); grade; the bend of what is above white; grain. The lens and the
 shutter aren't here: take the renderer's own (README.md).
+
+FILM_CUPY=1 in the environment does the same on an NVIDIA card through CuPy, several times as fast; `film` then returns a CuPy array.
 """
-import math, sys
+import math, os, sys
 from dataclasses import dataclass
-import numpy as np
+if os.environ.get("FILM_CUPY"): import cupy as np
+else: import numpy as np
 
 GLOWS_TO = 100.0           # the peak of the look that bloom starts from, the same for every output
 LUMA = np.array([.2126, .7152, .0722])
@@ -36,13 +39,16 @@ def dec(x):
     return np.sign(x) * np.where(a <= .04045, a / 12.92, ((a + .055) / 1.055) ** 2.4)
 
 
-# ---- the look: spikes/c4-pq-looks/looks.py on c4/pq-looks, which says why; at peak 1 the engine's of today
+# ---- the looks: vivid and soft after spikes/c4-pq-looks/looks.py on c4/pq-looks, film by its page
 
 def _curve(name, x):
     power, low, high = AGX[name]
     t = np.clip((np.log2(np.maximum(x, 1e-10)) - low) / (high - low), 0, 1); y = np.zeros_like(t)
     for c in FIT: y = y * t + c
     return np.maximum(y, 0) ** (power * 2.2)
+
+
+def _ease(x): x = np.clip(x, 0, 1); return x * x * (3 - 2 * x)
 
 
 def _long(name, x, peak):
@@ -55,12 +61,18 @@ def shown(light, look="film", peak=1.0):
     if look == "vivid":
         c = np.maximum(light, 0); low = c.min(-1, keepdims=True); c = c - np.where(low < .08, low - 6.25 * low * low, .04)
         top = c.max(-1, keepdims=True); d = peak - .76; to = np.where(top >= .76, peak - d * d / (np.maximum(top, .76) + d - .76), top)
-        white = 1 - 1 / (.15 * (top - to) + 1); c = c * np.divide(to, top, out=np.ones_like(top), where=top > 0)
+        white = 1 - 1 / (.15 * (top - to) + 1); c = c * (to / np.where(top > 0, top, 1))
         return np.clip(c + (to - c) * white, 0, peak)
-    x = np.maximum(np.maximum(light @ TO_2020.T, 0) @ INSET.T, 1e-10); up = np.maximum(x, .18)
-    c = np.where(x > .18, _long(look, up, peak) * (_curve(look, up) / _long(look, up, 1.0)) ** (1 / peak ** 2), _curve(look, x)) ** (1 / 2.2)
+    curve = lambda v: _curve(look, v) if peak == 1 else np.where(v > .18, _long(look, np.maximum(v, .18), peak), _curve(look, v))
+    wide = light @ TO_2020.T; c = curve(np.maximum(np.maximum(wide, 0) @ INSET.T, 1e-10)) ** (1 / 2.2)
     if look == "film": c = c @ FILM.T
-    return np.clip(np.maximum(c @ OUTSET.T, 0) ** 2.2 @ np.linalg.inv(TO_2020).T, 0, peak)
+    f = np.clip(np.maximum(c @ OUTSET.T, 0) ** 2.2 @ np.linalg.inv(TO_2020).T, 0, peak)
+    if look != "film": return f
+    # Strong colours keep their own: docs/doperpowers/specs/2026-12-25-c4-film-look.md, of light within sRGB.
+    c = np.maximum(light, 0); m = np.maximum(c.max(-1, keepdims=True), 1e-10); q = c / m; t = np.maximum(curve(m), f.max(-1, keepdims=True)); e = .06 * np.maximum(m - 1, 0)
+    r, g, b = (np.sqrt(q)[..., i:i + 1] for i in range(3)); hue = (g - b) / np.maximum(r - b, 1e-9); hue = np.where((g > r) & (r > b), 2 - (r - b) / np.maximum(g - b, 1e-9), hue)
+    skin = _ease((hue - .06) / .3) * _ease((1.3 - hue) / .8) * _ease(b / .2); h = _ease((t - .12) / .43) * (.75 - .25 * _ease(m - 1)) * (1 - skin)
+    return f + h * (t * (q + (1 - q) * e / (1 + e)) - f)
 
 
 # ---- the finish: cpp/render/loop/include/palladion/render/loop/finish.h on c4/finish
@@ -78,11 +90,21 @@ class Finish:
     grain: float = 0.0
 
 
+def _fast(n):
+    """The next length of factors 2, 3 and 5: a prime one takes several times as long."""
+    while True:
+        m = n
+        for p in (2, 3, 5):
+            while m % p == 0: m //= p
+        if m == 1: return n
+        n += 1
+
+
 def _gauss(a, sigma):
     """Without light past the edge, and how much of each pixel's width lies inside."""
     r = int(math.ceil(4.5 * sigma)); k = np.exp(-.5 * (np.arange(-r, r + 1) / sigma) ** 2); k /= k.sum(); inside = []
     for ax in (0, 1):
-        n = a.shape[ax]; L = n + 2 * r; sh = [1, 1, 1]; sh[ax] = -1
+        n = a.shape[ax]; L = _fast(n + 2 * r); sh = [1, 1, 1]; sh[ax] = -1
         f = np.fft.rfft(k, L).reshape(sh); a = np.take(np.fft.irfft(np.fft.rfft(a, L, axis=ax) * f, L, axis=ax), np.arange(r, r + n), axis=ax)
         inside.append(np.convolve(np.ones(n), k)[r:r + n])
     return a, np.outer(*inside)[..., None]
@@ -94,6 +116,16 @@ def spread(a, widths, H):
     for sigma, share in widths:
         g, w = _gauss(a, sigma * H); out = out + share * (g + (1 - w) * far)
     return np.maximum(out, 0)
+
+
+def bend(x, peak):
+    """What is above white, on a screen of `peak`: shaders/loop/finish_picture.slang's shownLight. On PQ the bend is late, since the look has
+    brought 3D to the peak already."""
+    most = x.max(-1, keepdims=True); over = np.maximum(most - 1, 0); room = peak - 1
+    late = (lambda v: 1 + (v - 1) / (1 + (np.maximum(v - 1, 0) / room) ** 4) ** .25) if room > .01 else (lambda v: np.ones_like(v))
+    each = np.maximum(x, 0) + .035 * over * np.exp(-over / 40); each = np.where(each > 1, late(each), each); top = late(np.maximum(most, 1))
+    held = top * (1 - (1 - np.maximum(x, 0) / np.maximum(most, 1)) * np.exp(-.35 * (np.maximum(most, 1) / top - 1)))
+    return np.where(over > 0, each + .5 * np.exp(-over / 3) * (held - each), x)
 
 
 def film(light, f=Finish(), look="film", exposure=0.0, peak=1.0, seed=0):
@@ -108,9 +140,7 @@ def film(light, f=Finish(), look="film", exposure=0.0, peak=1.0, seed=0):
     if f.contrast != 1: x = x * (np.maximum((x @ LUMA)[..., None], 1e-6) / f.pivot) ** (f.contrast - 1)
     if f.saturation != 1: l = (x @ LUMA)[..., None]; x = l + f.saturation * (x - l)
     if any(f.shadows) or any(f.lights): e = enc(x); l = np.clip(e @ LUMA, 0, 1)[..., None]; x = dec(e + (1 - l) ** 3 * np.array(f.shadows) + l * l * np.array(f.lights))
-    over = np.maximum(x.max(-1, keepdims=True) - 1, 0); y = np.maximum(x, 0) + .035 * over * np.exp(-over / 40); room = peak - 1
-    y = np.where(y > 1, 1 + room * (1 - 1 / (1 + (y - 1) / room)), y) if room > .01 else np.minimum(y, 1)
-    e = enc(np.where(over > 1e-6, y, x))
+    e = enc(bend(x, peak))
     if f.grain:
         g = np.random.default_rng(seed).standard_normal(x.shape); g = .75 * 1.7 * g.mean(-1, keepdims=True) + .25 * g; s = .62 * max(H, .7); g = _gauss(g, s)[0] * 2
         m = np.clip(e.mean(-1, keepdims=True), 0, 1); e = e + .8 * f.grain * (.35 + 2.6 * m * (1 - m)) * g
@@ -126,7 +156,7 @@ def main(argv):
         setattr(f, k, tuple(float(n) for n in v.split(",")) if k in ("shadows", "lights") else float(v))
     b = oiio.ImageBuf(src); assert not b.has_error, b.geterror(); p = film(np.asarray(b.get_pixels(oiio.FLOAT)), f, look, exposure, seed=seed)
     # Spread among neighbours what 8 bits are too coarse for, or dark air shows bands.
-    p = np.clip(p + (np.random.default_rng(seed + 1).random(p.shape[:2] + (1,)) - .5) / 255, 0, 1).astype(np.float32)
+    p = np.clip(p + (np.random.default_rng(seed + 1).random(p.shape[:2] + (1,)) - .5) / 255, 0, 1).astype(np.float32); p = p.get() if hasattr(p, "get") else p
     o = oiio.ImageBuf(oiio.ImageSpec(p.shape[1], p.shape[0], 3, oiio.UINT8)); o.set_pixels(oiio.ROI(), np.ascontiguousarray(p)); assert o.write(out), o.geterror()
 
 

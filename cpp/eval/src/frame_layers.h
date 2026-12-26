@@ -9,6 +9,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -130,6 +131,11 @@ class FrameLayers {
   std::optional<Drawing> drawing(std::uint32_t l, double width);
   /// Plane::map from the places at each moment, or at the middle for one that is sharp.
   std::vector<Mat4> over_the_shutter(bool sharp, const std::function<std::optional<Mat4>(std::int64_t)>& map_at);
+  /// Where the copies of `node`, a Copies of 2D nodes, stand at `t`, and which of its children each shows.
+  CopiedRows copied(std::uint32_t node, std::int64_t t);
+  /// The one move, in the layer's own space, that takes all of what layer l shows from where it stands in the middle of the shutter to
+  /// where it stands at `t`: a group's, which is written on each of its parts. The identity where they part.
+  std::array<double, 6> together(std::uint32_t l, std::int64_t t);
 
   const SceneEvaluator::Impl& e_;
   const bool whole_;
@@ -140,6 +146,8 @@ class FrameLayers {
     double stroke = 1;
   };
   Own own(std::uint32_t node, const EvaluatedScene& sc) const;
+  /// What node `node` is painted beside, by its order in the middle of the shutter; null: its own place.
+  const Ordered::Entry* beside(std::uint32_t node);
   /// The layers in the world that are shown, in paint order.
   std::vector<std::uint32_t> shown();
   /// The layer whose plane layer l is on, by the entries in force; and whether that one is smeared.
@@ -167,6 +175,7 @@ class FrameLayers {
     std::optional<std::optional<SeeingCamera>> camera;
   };
   std::vector<Instant> instants_;
+  std::map<std::pair<std::uint32_t, std::int64_t>, RowColumns::Kept> rows_;  // copied's, by the node and the instant
   std::vector<std::pair<std::uint32_t, std::string>> faults_;
 };
 
@@ -174,6 +183,12 @@ class FrameLayers {
 std::vector<std::int64_t> frame_instants(const SceneEvaluator::Impl& e, std::int64_t frame, const Shutter& shutter);
 /// The last instant that frame `frame` may read of the scene.
 std::int64_t last_instant(const SceneEvaluator::Impl& e, std::int64_t frame, const Shutter& shutter);
+
+/// What is wrong with the size of the 2D camera's frame where `scale` is its view group's (H over the frame's height), or
+/// nothing. A size that follows a value may come to 0 or below, which no build knows.
+std::string frame_size_fault(const SceneEvaluator::Impl& e, double scale);
+/// The diagnostic of a frame refused for it, which is then its only one.
+void frame_size_refused(const SceneEvaluator::Impl& e, std::int64_t frame, const std::string& what, ir::Diagnostics& diagnostics);
 
 /// The diagnostics of a frame that its layers refuse; `blends`: a flat drawing blends otherwise than by Normal and Plus
 /// with a world behind it.

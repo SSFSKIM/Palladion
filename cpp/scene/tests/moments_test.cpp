@@ -4,7 +4,9 @@
 
 #include <cmath>
 
+#include "palladion/scene/hashes.h"
 #include "palladion/scene/moments.h"
+#include "palladion/scene/rest.h"
 
 namespace palladion::scene {
 namespace {
@@ -130,6 +132,20 @@ TEST(SceneMoments, WhatADrawIsPaintedWithMovesToo) {
   EXPECT_EQ(moments(*two({painted(0, GeometryRef::whole())}, {painted(.5, GeometryRef::whole())})).size(), 8u);
 }
 
+// And one by a shader whose values change has the frame described at each step.
+TEST(SceneMoments, AShadersValuesAreOtherThings) {
+  const auto shaded = [](std::uint32_t value, double x) {
+    Draw2 d = square(x);
+    d.paint = PaintKind::Shader, d.color = {0, 0, 0, 1};
+    auto call = std::make_shared<ShaderCall>();
+    call->hash.bytes[0] = std::uint8_t(value);
+    d.shader = make_shader_use({std::move(call), {1, 0, 0, 1, 0, 0}, {0, 0, 1, 1}, {}});
+    return d;
+  };
+  EXPECT_EQ(moments(*two({shaded(1, 0)}, {shaded(1, .5)})).size(), 8u);
+  EXPECT_TRUE(moments(*two({shaded(1, 0)}, {shaded(2, 0)})).empty());
+}
+
 TEST(SceneMoments, WhatTurnsGoesOnItsCircle) {
   const auto arm = [](double t) {
     Draw2 d = square(0);
@@ -235,6 +251,34 @@ TEST(Between, WhatHasNoTurnIsStillSomewhere) {
   EXPECT_NEAR(Between(facing(0), facing(1)).at(8)[0], .5, 1e-12);
 }
 
+TEST(Between, TwoMomentsDoNotTellWhenSomethingComesOrGoes) {
+  // Of the three sizes at the one moment and at the other.
+  const auto tells = [](const Vec3& a, const Vec3& b, bool card = false) {
+    const auto place = [](const Vec3& by) { return Mat4{0, by[0], 0, 0, -by[1], 0, 0, 0, 0, 0, by[2], 0, 3, 0, 0, 1}; };
+    DescriptionBuilder d;
+    d.view(View{});
+    Draw3 still;
+    still.mesh.bytes[0] = 1, still.model = {place({})};  // hidden all the while
+    d.draw3(still);
+    if (card) {
+      d.card({place(a), place(b)}, schema::RadiometricDomain::DisplayReferred, {square(0)});
+    } else {
+      still.model = {place(a), place(b)};
+      d.draw3(still);
+    }
+    return !comes_or_goes(*d.finish()->scene3);
+  };
+  for (const bool card : {false, true}) {
+    EXPECT_FALSE(tells({}, {1, 1, .2f}, card));
+    EXPECT_FALSE(tells({.3f, .3f, .3f}, {}, card));
+    EXPECT_FALSE(tells({1e-4f, 1e-4f, 1e-4f}, {1, 1, 1}, card));
+    EXPECT_FALSE(tells({0, 0, 1}, {1, 1, 1}, card)) << "a line shows as little as a point";
+    EXPECT_TRUE(tells({.05f, .05f, .05f}, {1, 1, 1}, card));
+    EXPECT_TRUE(tells({1, 1, 0}, {1, 1, 1}, card)) << "a flat thing shows";
+    EXPECT_TRUE(tells({}, {}, card));
+  }
+}
+
 TEST(Between, AMiddleStepHasWhatLiesBetween) {
   DescriptionBuilder b;
   View v;
@@ -258,6 +302,124 @@ TEST(Between, AMiddleStepHasWhatLiesBetween) {
   EXPECT_EQ(three->scene3->cards[0].plane[1][12], 1);
   EXPECT_NE(three->scene3->hash, two->scene3->hash);
   EXPECT_NE(three->digest, two->digest);
+}
+
+TEST(ShapeChanges, ByItsLeavesOrByAFieldThatAShaderMakes) {
+  const auto field = [](std::uint8_t of) {
+    auto f = std::make_shared<MadeField>();
+    f->hash.bytes[0] = of;
+    FrameTexture t;
+    t.field = std::move(f);
+    return t;
+  };
+  Draw3 d;
+  d.kind = Draw3::Kind::Kernel;
+  EXPECT_FALSE(shape_changes(d));
+  d.kernel.leaf_count = 1, d.kernel.params = {2, 2};
+  EXPECT_FALSE(shape_changes(d));
+  d.kernel.params[1] = 3;
+  EXPECT_TRUE(shape_changes(d));
+  d.kernel.leaf_count = 0, d.kernel.params.clear();  // a sea under a camera that stands still has no leaf that moves
+  d.kernel.texture_count = 1, d.kernel.textures = {field(1), field(1)};
+  EXPECT_FALSE(shape_changes(d));
+  d.kernel.textures[1] = field(2);
+  EXPECT_TRUE(shape_changes(d));
+}
+
+// The light of a frame at two moments, held still at its mean over eight steps: each colour weighs by how much of it there is, a
+// sun that turns stands halfway, and a lamp that is out at both moments stands where it shines, seen from the frame's own origin.
+TEST(StillLight, IsTheMeanOfEveryStep) {
+  const auto turned = [](double a, float x) {
+    const float c = float(std::cos(a)), s = float(std::sin(a));
+    return Mat4{c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, x, 0, 3, 1};
+  };
+  struct Of {
+    Within<LampValue> sun, panel;
+    Within<SkyValue> sky;
+    Within<FillValue> fill;
+    Vec3d origin;
+    Within<LampValue> ball;
+    Within<PictureValue> picture;
+    Within<ir::SentValue> sent;
+  };
+  const auto frame = [&](const Of& of) {
+    DescriptionBuilder b;
+    b.view(View{}), b.origin(of.origin);
+    Draw3 still;
+    still.mesh.bytes[0] = 1, still.model = {Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}};
+    b.draw3(still);
+    b.lamp({.value = of.sun});
+    b.lamp({.kind = schema::LightKind::Rectangle, .angular_size = 0, .width = 1, .height = 2, .value = of.panel});
+    b.lamp({.value = {{{{0, 0, 1}, {}, {1, 1, 1}, 5}}, {}}});
+    b.lamp({.kind = schema::LightKind::Ball, .angular_size = 0, .value = of.ball});
+    b.sky(of.sky), b.fill(of.fill);
+    SkyPicture picture;
+    picture.image.bytes[0] = 7, picture.value = of.picture;
+    b.sent({.places = {{0, 0, 0}, {1, 0, 0}}, .reaches = {1, 1}, .light = of.sent});
+    b.sky(picture);
+    return b.finish();
+  };
+  const auto ball = [](float x, float radius, float strength, float specular = 1) { return LampValue{{0, 0, 1}, {}, {1, 1, 1}, strength, {x, 0, 3}, radius, radius + 1, radius / 2, specular}; };
+  const auto round = [](double a) {
+    const float c = float(std::cos(a)), s = float(std::sin(a));
+    return std::array<float, 9>{c, s, 0, -s, c, 0, 0, 0, 1};
+  };
+  const auto sent = [](float much) {
+    ir::SentValue v;
+    v.at[1][2][0] = much;
+    return v;
+  };
+  const LampValue east{{1, 0, 0}, {}, {1, 0, 0}, 1}, north{{0, 1, 0}, {}, {0, 1, 0}, 3};
+  // The sky flashes at the fourth of the eight steps alone, which neither moment sees.
+  const auto two = frame({.sun = {{east, north}, {0, 1}},
+                          .panel = {{{{}, turned(0, 2), {1, 1, 1}, 4}, {{}, turned(1, 4), {1, 1, 1}, 4}}, {0, 1}},
+                          .sky = {{{{1, 0, 0}, {2, 0, 0}, {3, 0, 0}}}, {}},
+                          .fill = {{{{1, 1, 1}, {0, 0, 1}, 1}, {{3, 3, 3}}}, {0, 1}},
+                          .origin = {10, 0, 0},
+                          .ball = {{ball(1, .25f, 10, 2), ball(3, .75f, 10, 0)}, {0, 1}},
+                          .picture = {{{{1, 1, 1}, round(.2)}, {{3, 1, 1}, round(.6)}}, {0, 1}},
+                          .sent = {{sent(2), sent(4)}, {0, 1}}});
+  const auto every = frame({.sun = {{east, north}, {0, 0, 0, 0, 1, 1, 1, 1}},
+                            .panel = {{{{}, turned(-.25, 1.5f), {1, 1, 1}, 4}, {{}, turned(1.25, 4.5f), {1, 1, 1}, 4}}, {0, 0, 0, 0, 1, 1, 1, 1}},
+                            .sky = {{{{1, 0, 0}, {2, 0, 0}, {3, 0, 0}}, {{9, 0, 0}, {10, 0, 0}, {11, 0, 0}}}, {0, 0, 0, 1, 0, 0, 0, 0}},
+                            .fill = {{{{1, 1, 1}, {0, 0, 1}, 1}, {{3, 3, 3}}}, {0, 0, 0, 0, 1, 1, 1, 1}},
+                            .origin = {12, 0, 0},
+                            .ball = {{ball(-1, .25f, 10, 2), ball(1, .75f, 30, 0)}, {0, 0, 0, 0, 1, 1, 1, 1}},
+                            .picture = {{{{1, 1, 1}, round(.2)}, {{3, 1, 1}, round(.6)}, {{11, 1, 1}, round(.6)}}, {0, 0, 0, 1, 1, 1, 1, 2}},
+                            .sent = {{sent(2), sent(4)}, {0, 0, 0, 0, 1, 1, 1, 1}}});
+  const auto one = with_still_light(*two, *every);
+  const Scene3& s = *one->scene3;
+  EXPECT_EQ(light_steps(s), 1u);
+  const LampValue& sun = s.lamps[0].value.at(0);
+  const float half = float(std::sqrt(.5));
+  for (std::size_t k = 0; k < 3; ++k) EXPECT_NEAR(sun.direction[k], (Vec3{half, half, 0})[k], 1e-6);
+  EXPECT_EQ(sun.strength, 2);
+  EXPECT_EQ(sun.color, (Vec3{.25f, .75f, 0}));
+  const LampValue& panel = s.lamps[1].value.at(0);
+  for (std::size_t k = 0; k < 16; ++k) EXPECT_NEAR(panel.place[k], turned(.5, 3)[k], 1e-6) << k;
+  EXPECT_TRUE(ir::square_panel(panel.place));
+  EXPECT_EQ(panel.strength, 4);
+  EXPECT_TRUE(ir::same_light(s.lamps[2].value.at(0), two->scene3->lamps[2].value.at(0)));
+  const LampValue& bulb = s.lamps[3].value.at(0);
+  EXPECT_EQ(bulb.at, (Vec3{2, 0, 3}));
+  EXPECT_EQ(bulb.radius, .5f);
+  EXPECT_EQ(bulb.angle, 1.5f);
+  EXPECT_EQ(bulb.softness, .25f);
+  EXPECT_EQ(bulb.strength, 20);
+  ASSERT_TRUE(s.picture);
+  EXPECT_EQ(s.picture->value.at(0).color, (Vec3{3.25f, 1, 1}));
+  for (std::size_t k = 0; k < 9; ++k) EXPECT_NEAR(s.picture->value.at(0).turn[k], round(.4)[k], 1e-6) << k;
+  EXPECT_EQ(s.sky.at(0).overhead, (Vec3{2, 0, 0}));
+  EXPECT_EQ(s.sky.at(0).ground, (Vec3{4, 0, 0}));
+  EXPECT_EQ(s.fill.at(0).color, (Vec3{2, 2, 2}));
+  EXPECT_EQ(s.fill.at(0).mirrored, (Vec3{1.5f, 1.5f, 2})) << "of a step that says nothing of it, what the matte part gets";
+  EXPECT_EQ(s.fill.at(0).apart, 1);
+  EXPECT_EQ(s.sky.at(0).apart, 0);
+  EXPECT_EQ(s.sent.light.at(0).at[1][2][0], 3);
+  EXPECT_EQ(bulb.specular, .5f) << "by how much light each step is of";
+  EXPECT_EQ(s.hash, scene3_hash(s));
+  EXPECT_NE(one->digest, two->digest);
+  EXPECT_EQ(with_still_light(*one, *one)->digest, one->digest) << "one that holds still is as it was";
 }
 
 TEST(Between, ALensMovesAsTheCameraDoes) {

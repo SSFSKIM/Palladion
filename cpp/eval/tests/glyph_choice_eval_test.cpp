@@ -167,7 +167,7 @@ TEST(GlyphChoiceEval, OnlyAChoiceValidationDeferredIsCheckedAtTheBake) {
 }
 
 TEST(GlyphChoiceEval, ABuildThatSkipsTheBakeStageIsRefusedForAnUncheckedDeferredChoice) {
-  // finish() refuses a deferred choice no bake stage checked, as it refuses a Morph with no bake:
+  // finish() refuses a deferred choice no bake stage checked, as it refuses a captured outline with no bake:
   // without the check, an invalid constant choice would close into a package that
   // draws nothing and says nothing. A bake before the typesetting has bound the glyph checks
   // nothing and leaves it owed; the bake after it empties the list, and then the build closes.
@@ -585,9 +585,9 @@ TEST(GlyphChoiceEval, WithoutAlternatesOrAChoiceTheSnapshotsAndKeysAreUnchanged)
               sharp.keys.c_str(), blurred.snapshots.c_str(), blurred.keys.c_str(), ir::blake3(b->file).hex().c_str(),
               b->container->package()->schema_version());
   EXPECT_EQ(sharp.snapshots, "541ece2d01fd91fc0c245cb5e93d50397645a1d0dde5ba3c831aca29d8ed8ccf");
-  EXPECT_EQ(sharp.keys, "8194f77f4e7f53ef7b1785937f5c644c2c42fd36199046aa822b0eea65290a46");
+  EXPECT_EQ(sharp.keys, "0ca14050939e098cc931e4918334ea4975a8e7634d0bbcbcc4eff23b56ec69f4");
   EXPECT_EQ(blurred.snapshots, "b413e988fd93c2d064c02103a20ed4925f982d795c3ed682c1def701b3fd3c18");
-  EXPECT_EQ(blurred.keys, "14718e0acad5bb45526e0abc717b7de2abbf07b76d95970b4712db59efee918c");
+  EXPECT_EQ(blurred.keys, "3a13b05eadf05b853f94e2ddff51cc37d2b1e7aa37604dcaaf7b0d23409f8ed8");
 }
 
 }  // namespace
