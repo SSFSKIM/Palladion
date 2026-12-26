@@ -1,0 +1,299 @@
+// What gives off light, cut into pieces no longer than a cell of its body's (cpp/ir glow.h has the rule), each with the light
+// that it gives as other things get it, and the key that says in which cell it lies. Counted first and then made, a piece a
+// lane, so that a wall of two triangles is as quick as a mesh of as many pieces.
+//
+// It fetches triangles as every kernel does: a vertex is six words, its place first; a mesh's, a formula's of the frame or a
+// posed one's alike. A copy's place comes from its row.
+#include "../common/palladion/light_colour.slang"
+#include "../rays/let_by.slang"
+#include "cell.slang"
+
+struct Shine {              // a draw that gives off light; cpp/render/glow's
+    float* vertices;
+    uint* indices;
+    RayImage* image;        // what its light is multiplied by, or null
+    float* light;           // of copies that have their own: three a row, or null
+    uint* takes;            // from where its word names images and cutters
+    float* rows;            // of copies: twelve a row, or null
+    uint* which;            // and which child each row shows
+    float own[12];          // to its body's own frame: from the mesh, or from where the rows' matrices lead
+    float below[12];        // of copies, from the mesh to where those begin
+    float glow[3];          // linear, as it is stated with `turns`, else light
+    float part;             // of it that reaches others: lights_others times its opacity
+    uint first, triangles;  // its triangles' numbers over all of these, row after row
+    uint body, child;
+    uint take;              // what it lets by (view3d/takes.h)
+    uint flags;
+    uint every;             // one triangle of so many stands for them: a mesh so fine that all of them would be too many
+    uint pad;
+};
+static const uint kBothSides = 1, kTurns = 2, kImageUv2 = 4;  // `flags`
+struct Body {
+    float place[12];
+    float perHalf, side;
+    uint bits, mask;
+};
+struct Build {
+    Shine* shines;
+    Body* bodies;
+    uint* tried;       // kSizes words a block of triangles: how many pieces at each size; then where the block's begin
+    uint* starts;      // by triangle: its first piece, and after the last how many there are
+    uint* args;        // four words: the dispatch over the pieces
+    Piece* pieces;     // as they are made
+    uint64_t* keys;
+    Piece* sorted;     // and in the order of their cells
+    uint* order;
+    uint shineCount, triangles, room;
+    uint bits;         // of a place, three times: below the body's
+};
+struct Push {
+    Build* build;
+    uint of;     // csSorted: how many pieces there are, by address
+    uint pad;
+};
+[[vk::push_constant]] ConstantBuffer<Push> g;
+
+static const uint kTriangles = 256;  // a block
+static const uint kSizes = 6;        // sides that are tried: 1, 2, 4, 8 and 16 times a cell's, and none, which cuts nothing
+
+typedef float Rows[12];
+float3 pointBy(Rows m, float3 p) { return float3(dot(float3(m[0], m[1], m[2]), p) + m[3], dot(float3(m[4], m[5], m[6]), p) + m[7], dot(float3(m[8], m[9], m[10]), p) + m[11]); }
+float3 wayBy(Rows m, float3 p) { return float3(dot(float3(m[0], m[1], m[2]), p), dot(float3(m[4], m[5], m[6]), p), dot(float3(m[8], m[9], m[10]), p)); }
+
+struct Cut {  // ir::GlowCut
+    float3 corner[3];
+    uint first;    // which of the triangle's corners the first is
+    float across;
+    uint rows;
+};
+uint partsOf(float length_) { return uint(clamp(ceil(length_ - 1e-3), 1.0, 4096.0)); }
+Cut cutOf(float3 a, float3 b, float3 c, float side) {
+    const float3 facing = float3(length(c - b), length(a - c), length(b - a)) / side;
+    Cut o;
+    o.first = facing.x <= facing.y && facing.x <= facing.z ? 0 : facing.y <= facing.z ? 1 : 2;
+    if (o.first == 0) o.corner[0] = a, o.corner[1] = b, o.corner[2] = c, o.across = facing.x, o.rows = partsOf(max(facing.y, facing.z));
+    else if (o.first == 1) o.corner[0] = b, o.corner[1] = c, o.corner[2] = a, o.across = facing.y, o.rows = partsOf(max(facing.z, facing.x));
+    else o.corner[0] = c, o.corner[1] = a, o.corner[2] = b, o.across = facing.z, o.rows = partsOf(max(facing.x, facing.y));
+    return o;
+}
+uint columnsOf(Cut c, uint row) { return partsOf(c.across * (float(row + 1) / float(c.rows))); }
+uint piecesOf(Cut c, uint row) { return row != 0 ? 2 * columnsOf(c, row) : columnsOf(c, row); }
+uint piecesOf(Cut c) {
+    uint all = 0;
+    for (uint row = 0; row < c.rows; ++row) all += piecesOf(c, row);
+    return all;
+}
+
+struct Face {  // a triangle of a shine
+    float3 corner[3];    // in its body's own frame
+    uint3 at;            // its corners' numbers in the mesh
+    uint number, row;    // in the mesh; of a copy
+    bool turned;         // its second and third corner were changed over, as its place mirrors it
+    bool there;
+};
+uint shineOf(Build* b, uint triangle) {
+    uint lo = 0, hi = b->shineCount;
+    while (hi - lo > 1) {
+        const uint m = (lo + hi) / 2;
+        if (b->shines[m].first <= triangle) lo = m; else hi = m;
+    }
+    return lo;
+}
+float3 vertexOf(Shine* s, uint k) { return float3(s->vertices[6 * k], s->vertices[6 * k + 1], s->vertices[6 * k + 2]); }
+Face faceOf(Shine* s, uint triangle) {
+    Face o;
+    const uint n = triangle - s->first, each = (s->triangles + s->every - 1) / s->every;
+    o.row = n / each, o.number = (n % each) * s->every, o.there = true;
+    o.at = uint3(s->indices[3 * o.number], s->indices[3 * o.number + 1], s->indices[3 * o.number + 2]);
+    float3 p[3] = { vertexOf(s, o.at.x), vertexOf(s, o.at.y), vertexOf(s, o.at.z) };
+    if (s->rows != nullptr) {
+        Rows m;
+        for (uint k = 0; k < 12; ++k) m[k] = s->rows[12 * o.row + k];
+        o.there = s->which[o.row] == s->child;
+        for (uint k = 0; k < 3; ++k) p[k] = pointBy(s->own, pointBy(m, pointBy(s->below, p[k])));
+        const float3 x = wayBy(s->own, wayBy(m, wayBy(s->below, float3(1, 0, 0)))), y = wayBy(s->own, wayBy(m, wayBy(s->below, float3(0, 1, 0)))), z = wayBy(s->own, wayBy(m, wayBy(s->below, float3(0, 0, 1))));
+        o.turned = dot(cross(x, y), z) < 0;
+    } else {
+        for (uint k = 0; k < 3; ++k) p[k] = pointBy(s->own, p[k]);
+        o.turned = dot(cross(wayBy(s->own, float3(1, 0, 0)), wayBy(s->own, float3(0, 1, 0))), wayBy(s->own, float3(0, 0, 1))) < 0;
+    }
+    if (o.turned) { const float3 q = p[1]; p[1] = p[2], p[2] = q; }
+    o.corner[0] = p[0], o.corner[1] = p[1], o.corner[2] = p[2];
+    const float3 n_ = cross(p[1] - p[0], p[2] - p[0]);
+    const float twice = dot(n_, n_);
+    o.there = o.there && twice > 0 && twice < 1e30;  // no number is not
+    return o;
+}
+// How large a cut's side is at a size, in cells; the last cuts nothing.
+float sideAt(uint size) { return size + 1 < kSizes ? float(1u << size) : 1e30; }
+uint countOf(Build* b, uint triangle, uint size) {
+    Shine* s = b->shines + shineOf(b, triangle);
+    const Face f = faceOf(s, triangle);
+    if (!f.there) return 0;
+    return piecesOf(cutOf(f.corner[0], f.corner[1], f.corner[2], b->bodies[s->body].side * sideAt(size))) * ((s->flags & kBothSides) != 0 ? 2 : 1);
+}
+
+groupshared uint gTried[kSizes];
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void csTry(uint3 group: SV_GroupID, uint lane: SV_GroupIndex) {
+    Build* b = g.build;
+    const uint t = group.x * kTriangles + lane;
+    if (lane < kSizes) gTried[lane] = 0;
+    GroupMemoryBarrierWithGroupSync();
+    if (t < b->triangles) {
+        Shine* s = b->shines + shineOf(b, t);
+        const Face f = faceOf(s, t);
+        if (f.there)
+            for (uint k = 0; k < kSizes; ++k)
+                InterlockedAdd(gTried[k], piecesOf(cutOf(f.corner[0], f.corner[1], f.corner[2], b->bodies[s->body].side * sideAt(k))) * ((s->flags & kBothSides) != 0 ? 2 : 1));
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (lane < kSizes) b->tried[group.x * (kSizes + 1) + lane] = gTried[lane];
+}
+
+groupshared uint gSum[512];
+uint before(uint lane, uint own) {
+    gSum[lane] = own;
+    uint half_ = 0;
+    for (uint by = 1; by < 256; by *= 2) {
+        GroupMemoryBarrierWithGroupSync();
+        const uint v = gSum[half_ + lane] + (lane >= by ? gSum[half_ + lane - by] : 0);
+        half_ ^= 256;
+        gSum[half_ + lane] = v;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    return gSum[half_ + lane] - own;
+}
+
+// The smallest size at which all pieces have room, and where each block's begin.
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void csChoose(uint lane: SV_GroupIndex) {
+    Build* b = g.build;
+    const uint blocks = (b->triangles + kTriangles - 1) / kTriangles, each = (blocks + 255) / 256, first = lane * each, end = min(first + each, blocks);
+    if (lane < kSizes) gTried[lane] = 0;
+    GroupMemoryBarrierWithGroupSync();
+    for (uint k = 0; k < kSizes; ++k) {
+        uint own = 0;
+        for (uint j = first; j < end; ++j) own += b->tried[j * (kSizes + 1) + k];
+        InterlockedAdd(gTried[k], own);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    uint size = 0;
+    while (size + 1 < kSizes && gTried[size] > b->room) ++size;
+    uint own = 0;
+    for (uint j = first; j < end; ++j) own += b->tried[j * (kSizes + 1) + size];
+    uint sum = before(lane, own);
+    for (uint j = first; j < end; ++j) {
+        const uint of = b->tried[j * (kSizes + 1) + size];
+        b->tried[j * (kSizes + 1) + kSizes] = sum;
+        sum += of;
+    }
+    if (lane != 0) return;
+    const uint all = min(gTried[size], b->room);
+    b->starts[b->triangles] = all, b->starts[b->triangles + 1] = size;
+    b->args[0] = (all + 63) / 64, b->args[1] = 1, b->args[2] = 1, b->args[3] = 0;
+}
+
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void csStarts(uint3 group: SV_GroupID, uint lane: SV_GroupIndex) {
+    Build* b = g.build;
+    const uint t = group.x * kTriangles + lane;
+    const uint own = t < b->triangles ? countOf(b, t, b->starts[b->triangles + 1]) : 0;
+    const uint had = before(lane, own);
+    if (t < b->triangles) b->starts[t] = b->tried[group.x * (kSizes + 1) + kSizes] + had;
+}
+
+// What an image says at a place of a triangle, `wide` across.
+float3 pictured(RayImage* h, Face f, float2 corner, float area, float wide) {
+    const SurfaceImage m = h->image;
+    float2 a, b, c;
+    if (h->across != 0) {  // a formula's: its cells in rows
+        const uint cell = f.number >> 1, first = cell / (h->across - 1) * h->across + cell % (h->across - 1);
+        uint second = first + 1, third = first + h->across + 1;
+        if ((f.number & 1) != 0) second = third, third = first + h->across;
+        if (h->indices != 0) { const uint other = second; second = third, third = other; }
+        const float2 sides = 1.0 / float2(h->across - 1, h->down - 1);
+        a = float2(first % h->across, first / h->across) * sides, b = float2(second % h->across, second / h->across) * sides - a, c = float2(third % h->across, third / h->across) * sides - a;
+    } else {
+        float2* uv = (float2*)(h->mesh + h->uv);
+        a = uv[f.at.x], b = uv[f.at.y] - a, c = uv[f.at.z] - a;
+    }
+    const float2 s = float2(dot(m.u.xy, b), dot(m.v.xy, b)), t = float2(dot(m.u.xy, c), dot(m.v.xy, c)), n = texelsOf(m);
+    const float texels = sqrt(abs(s.x * t.y - s.y * t.x) * n.x * n.y / max(2 * area, 1e-30));  // to a metre
+    return nonuniform(m.image).SampleLevel(nonuniform(m.sampler), imageAt(m, a + b * corner.x + c * corner.y), log2(max(wide * texels, 1.0))).rgb;
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csPieces(uint3 id: SV_DispatchThreadID) {
+    Build* b = g.build;
+    if (id.x >= b->starts[b->triangles]) return;
+    uint lo = 0, hi = b->triangles;
+    while (hi - lo > 1) {  // the last that begins there or before: those without a piece begin where the next does
+        const uint m = (lo + hi) / 2;
+        if (b->starts[m] <= id.x) lo = m; else hi = m;
+    }
+    const uint triangle = lo;
+    Shine* s = b->shines + shineOf(b, triangle);
+    const Face f = faceOf(s, triangle);
+    const Body body = b->bodies[s->body];
+    const Cut cut = cutOf(f.corner[0], f.corner[1], f.corner[2], body.side * sideAt(b->starts[b->triangles + 1]));
+    uint k = id.x - b->starts[triangle];
+    const bool both = (s->flags & kBothSides) != 0, back = both && (k & 1) != 0;
+    if (both) k >>= 1;
+    uint row = 0;
+    for (uint many = piecesOf(cut, 0); row + 1 < cut.rows && k >= many; many = piecesOf(cut, row)) k -= many, ++row;
+    // Its corners by how far along from the first corner and how far over from the second to the third.
+    const float many = float(columnsOf(cut, row)), near = float(row) / float(cut.rows), far = float(row + 1) / float(cut.rows);
+    const uint column = row != 0 ? k / 2 : k;
+    const float left = float(column) / many, right = float(column + 1) / many;
+    float2 at[3] = { float2(near, left), float2(far, left), float2(far, right) };
+    if (row != 0 && (k & 1) != 0) at[1] = float2(far, right), at[2] = float2(near, right);
+    float3 q[3];
+    float2 middle = 0;  // how much the cut's second and third corner count there
+    for (uint c = 0; c < 3; ++c) {
+        const float2 w = float2(at[c].x * (1 - at[c].y), at[c].x * at[c].y);
+        q[c] = cut.corner[0] + (cut.corner[1] - cut.corner[0]) * w.x + (cut.corner[2] - cut.corner[0]) * w.y;
+        middle += w / 3;
+    }
+    if (back) { const float3 o = q[1]; q[1] = q[2], q[2] = o; }
+    // The middle as the mesh's own corners have it, for what is on the surface there.
+    const float3 w = float3(1 - middle.x - middle.y, middle);
+    float3 by = cut.first == 0 ? w : cut.first == 1 ? w.zxy : w.yzx;
+    if (f.turned) by = by.xzy;
+    const float3 mid = (q[0] + q[1] + q[2]) * (1.0 / 3.0), n = cross(q[1] - q[0], q[2] - q[0]);
+    const float wide = sqrt(length(n));
+    float3 light = float3(s->glow[0], s->glow[1], s->glow[2]);
+    if (s->light != nullptr) {
+        const float3 v = float3(s->light[3 * f.row], s->light[3 * f.row + 1], s->light[3 * f.row + 2]);
+        if (all((asuint(v) & 0x7F800000u) != 0x7F800000u)) light = (s->flags & kTurns) != 0 ? v : toLight(v);
+    }
+    if (s->image != nullptr) light *= pictured(s->image, f, by.yz, length(cross(f.corner[1] - f.corner[0], f.corner[2] - f.corner[0])) / 2, wide);
+    if ((s->flags & kTurns) != 0) light = toLight(light);
+    light *= s->part;
+    if (imaged(s->take)) {  // holes, and what an image leaves of it
+        const float3 p = vertexOf(s, f.at.x) * by.x + vertexOf(s, f.at.y) * by.y + vertexOf(s, f.at.z) * by.z;
+        float3x4 placed;
+        placed[0] = float4(s->own[0], s->own[1], s->own[2], s->own[3]), placed[1] = float4(s->own[4], s->own[5], s->own[6], s->own[7]), placed[2] = float4(s->own[8], s->own[9], s->own[10], s->own[11]);
+        light *= 1 - lets(takenAt(uint64_t(s->takes), s->take, f.number, by.yz, p, placed, wide));
+    }
+    Piece p;
+    for (uint c = 0; c < 3; ++c) { const float3 v = pointBy(body.place, q[c]); p.corner[3 * c] = v.x, p.corner[3 * c + 1] = v.y, p.corner[3 * c + 2] = v.z; }
+    light = max(light, 0.0);
+    p.light[0] = light.x, p.light[1] = light.y, p.light[2] = light.z;
+    b->pieces[id.x] = p;
+    const uint3 where = uint3(clamp(floor(mid * body.perHalf), 0.0, float((1u << body.bits) - 1)));
+    uint64_t key = uint64_t(s->body);
+    for (uint bit = b->bits; bit-- > 0;) key = key << 3 | uint64_t((where.z >> bit & 1) << 2 | (where.y >> bit & 1) << 1 | (where.x >> bit & 1));
+    b->keys[id.x] = grey(light) > 0 ? key : ~uint64_t(0);
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csSorted(uint3 id: SV_DispatchThreadID) {
+    Build* b = g.build;
+    if (id.x < b->starts[b->triangles]) b->sorted[id.x] = b->pieces[b->order[id.x]];
+}

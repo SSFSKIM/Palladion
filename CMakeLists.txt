@@ -26,6 +26,8 @@ set(PALLADION_DIRECTORIES
   cpp/render/tier1 cpp/render/frame                 # K6
   cpp/render/view3d                                 # N4 3D producer (C12)
   cpp/render/rays                                   # C5 the scene for rays
+  cpp/render/cells                                  # many small things summed up in cells (C5)
+  cpp/render/glow                                   # what gives off light lights the scene (C5)
   cpp/render/shadows                                # C5 shadows
   cpp/render/sky                                    # C5 light from all round
   cpp/render/traced                                 # C12 all the light, by paths

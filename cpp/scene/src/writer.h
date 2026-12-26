@@ -480,6 +480,8 @@ class Writer {
   /// step is taken.
   void tier1_first();
   std::shared_ptr<const Scene3> tier1();
+  /// Which of its draws give off light that reaches others, once they are all in it and lights show.
+  void glows(Scene3& t);
   std::optional<Draw3> draw3d(const Scene& sc, std::uint32_t i);
   /// Whether frames share part x of the 3D objects: nothing of it changes from this one's opening to its last step (D21).
   bool shares_run3(std::uint32_t x) const;
@@ -637,6 +639,11 @@ class Writer {
     std::vector<Mat4> below;
   };
   std::vector<Copied3> copied3_;
+  struct Glowing3 {  // a glowing body of which the frame may show something: its place at each step
+    std::uint32_t body = 0;
+    std::vector<Pose> place;
+  };
+  std::vector<Glowing3> glowing3_;  // by body
   struct Placed {  // a card's transform per step
     std::uint32_t node = 0;
     std::vector<Mat4> per_step;

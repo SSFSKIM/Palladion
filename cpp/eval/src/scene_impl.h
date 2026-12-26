@@ -39,6 +39,7 @@
 #include "palladion/eval/properties.h"
 #include "palladion/eval/reads.h"
 #include "palladion/eval/scene.h"
+#include "palladion/eval/glows.h"
 #include "palladion/eval/sent_light.h"
 #include "palladion/eval/tables.h"
 #include "palladion/eval/trail.h"
@@ -1159,6 +1160,7 @@ struct SceneEvaluator::Impl {
   Graph graph;
   std::shared_ptr<const RowTables> rows;  // of a package with copies
   std::shared_ptr<const SentLight> sent;  // what the surfaces send on, where the build measured it
+  std::shared_ptr<const Glows> glows;     // the bodies that give off light; null: none
   std::vector<NodeFacts> facts;  // of the graph's nodes (validate)
   std::vector<NodePrep> nodes;
   LampReach lamp_reach;

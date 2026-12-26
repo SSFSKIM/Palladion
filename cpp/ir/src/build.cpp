@@ -9,6 +9,7 @@
 
 #include "palladion/eval/bake.h"
 #include "palladion/eval/color_range.h"
+#include "palladion/eval/glows.h"
 #include "palladion/eval/lights.h"
 #include "palladion/eval/sent_light.h"
 #include "palladion/eval/morph_bake.h"
@@ -136,7 +137,7 @@ std::optional<PackageBuild> PackageBuild::from_wire(std::span<const std::uint8_t
         (baked && (count(baked->solved()) || count(baked->resolved_from()) || count(baked->tracks()) ||
                    count(baked->typeset()) || count(baked->layout()) || count(baked->layout_travel()) ||
                    count(baked->morphs()) || count(baked->trails()) || count(baked->color_ranges()) ||
-                   count(baked->shaders()) || baked->shader_build() || baked->sent_light()))) {
+                   count(baked->shaders()) || baked->shader_build() || baked->sent_light() || baked->glows()))) {
       invalid(diagnostics, "the wire carries baked results or an entity table, which only the build writes (FD4)");
       return std::nullopt;
     }
@@ -590,6 +591,25 @@ bool sent_light(PackageBuild& build, Diagnostics& diagnostics, unsigned threads)
   return true;
 }
 
+/// The bodies that give off light (glows.h), on the package with every other bake: writes `baked.glows`.
+bool glows(PackageBuild& build, Diagnostics& diagnostics) {
+  if (!eval::wants_glows(build.view())) return true;
+  const auto so_far = build.closed_so_far(diagnostics);
+  if (!so_far) return false;
+  std::optional<Container> package = parse_container(so_far->file, Verify::Structure, diagnostics);
+  if (!package) return false;
+  package->verified = Verify::Full;  // its hashes were computed from these bytes just now
+  const auto found = eval::bake_glows(*package, diagnostics);
+  if (!found) return false;
+  if (found->bodies.empty()) return true;
+  auto out = std::make_unique<schema::GlowsT>();
+  for (const eval::Glows::Body& b : found->bodies) out->bodies.push_back(schema::GlowBody(b.frame, b.bits, schema::Vec3(b.low[0], b.low[1], b.low[2]), b.side, b.light));
+  for (const eval::Glows::Of& s : found->surfaces) out->surfaces.push_back(schema::GlowSurface(s.node, s.body));
+  out->cells = found->cells, out->pieces = found->pieces;
+  baked(build).glows = std::move(out);
+  return true;
+}
+
 }  // namespace
 
 bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads, eval::StepCallout* step_callout,
@@ -606,6 +626,7 @@ bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads,
   if (!color_ranges(build, diagnostics)) return false;
   if (!lamps(build, diagnostics)) return false;
   if (!sent_light(build, diagnostics, threads)) return false;
+  if (!glows(build, diagnostics)) return false;
 
   // A glyph's constant choice that reads a world or a box, which validation could not evaluate
   // (C3 AD9): on the package laid out and typeset, with the bakes written.

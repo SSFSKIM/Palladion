@@ -117,7 +117,7 @@ std::shared_ptr<const FrameDescription> without_light(std::shared_ptr<const Fram
   out->around = nullptr;
   auto dark = std::make_shared<Scene3>(*d->scene3);  // its draws' runs are shared
   dark->lamps.clear();
-  dark->sky = {}, dark->fill = {};
+  dark->sky = {}, dark->fill = {}, dark->glow = {};
   for (Scene3::Placed& p : dark->runs)
     if (shaded(p)) {
       BlockArray<Draw3> plain = p.run->draws;

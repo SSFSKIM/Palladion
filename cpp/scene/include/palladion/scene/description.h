@@ -715,6 +715,29 @@ struct SkyPicture {
   Within<PictureValue> value;
 };
 
+/// What a frame shows of the things that give off light and reach others with it (package.fbs Glows). A body's cells rest in
+/// a frame of its own, unscaled, whose origin is the low corner of the box round it.
+struct Glow {
+  struct Body {
+    std::uint32_t number = 0;  // among all of the film's, near ones beside each other
+    std::uint32_t rank = 0;    // among them by the most light that each gives, from 0
+    std::uint32_t bits = 1;    // 2^bits halves of cells hold it along each axis
+    float side = 1;            // of a cell, a power of two
+    std::vector<Pose> place;   // of that frame, per shutter step or one: a turn and a place alone
+    bool operator==(const Body&) const = default;
+  };
+  /// A draw of the frame that belongs to a body: Material::emission times throws, with its image and each copy's own, is
+  /// its light. A lamp that stands in it gives that light in its place, and then it is not here.
+  struct Of {
+    std::uint32_t draw = 0, body = 0;  // the numbers of a draw and of one of `bodies`
+    bool operator==(const Of&) const = default;
+  };
+  std::vector<Body> bodies;  // by number: those with a draw here
+  std::vector<Of> draws;     // by draw
+  std::uint32_t cells = 0, pieces = 0;  // about the most of a frame of the film
+  bool any() const { return !draws.empty(); }
+};
+
 /// The 3D section (Tier1Section).
 ///
 /// A draw's number is its place over all the runs in order, and the cards' follow the draws'. A draw that
@@ -745,6 +768,7 @@ struct Scene3 {
   std::vector<ir::DrawLamps> draw_lamps;
   std::vector<std::uint16_t> lamps_of;
   std::vector<Density> densities;
+  Glow glow;  // no FrameSnapshot holds one
   /// The frame's look, where the view develops light because of them (develops), else Film.
   schema::Look air_look = schema::Look::Film;
   /// Of three steps the second lies in the middle of the shutter, between the two moments that the frame is described at

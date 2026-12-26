@@ -481,6 +481,14 @@ void Writer::sections_at(const Scene& sc) {
     boxes3_.resize(own3_.size());
     for (std::size_t j = 0; j < own3_.size(); ++j) hold(boxes3_[j], node(sc, own3_[j]).local_bounds);
   }
+  for (Glowing3& g : glowing3_) {
+    const eval::Glows::Body& b = e_.glows->bodies[g.body];
+    const eval::Mat4 m = eval::resting(b.frame == eval::kWorldFrame ? kIdentity : world(at(sc, b.frame), Reader::W9));
+    Pose& p = g.place.emplace_back(Mat4{});
+    for (std::size_t k = 0; k < 12; ++k) p.turn[k] = f32(m[k]);
+    p.turn[15] = 1;
+    for (std::size_t k = 0; k < 3; ++k) p.at[k] = m[12 + k] + m[k] * b.low[0] + m[4 + k] * b.low[1] + m[8 + k] * b.low[2];
+  }
   for (Kernel3& kd : kernels3_) kernel_slice(sc, kd.node, kd.params);
   for (Shape3& s : shapes3_) s.along.push_back(node(sc, s.node).geometry.along);
   for (Rows3& r : rows3_) step(r.places, sc, r.node);
@@ -3391,7 +3399,7 @@ void Writer::tier1_opening(const Scene& s0) {
   scene3_ = std::make_shared<Scene3>();
   boxes_ = std::ranges::any_of(o_.lights, [&](std::uint32_t i) {
     return !ir::is_lamp(prep(i).light) || prep(i).stands_in >= 0;
-  }) || !e_.lamp_reach.sort.empty();
+  }) || !e_.lamp_reach.sort.empty() || e_.glows;
   Scene3& t = *scene3_;
   for (std::uint32_t x = 0; x < o_.parts3.parts.size(); ++x) {
     if (shares_run3(x)) {
@@ -3463,7 +3471,20 @@ void Writer::tier1_first() {
     if (r.part >= 0 && !r.shared)
       if (const auto& shown = shared_run3(std::uint32_t(r.part))->made) r.shared = {shown, shown->run.get()}, r.shown = shown.get();
   shows3_ = !scene3_->cards.empty() || !scene3_->densities.empty() || sees_sky(*scenes_[0]) || std::ranges::any_of(runs3_, &Run::shows);
+  glowing3_.clear();
   if (!shows3_) return;
+  if (e_.glows) {
+    const auto shines = [&](std::uint32_t i) {
+      if (const eval::Glows::Of* of = e_.glows->of(i)) glowing3_.push_back({of->body, {}});
+    };
+    for (const std::uint32_t i : own3_) shines(i);
+    for (const Run& r : runs3_)
+      if (r.shown)
+        for (const Drawn3& d : r.shown->drawn) shines(d.node);
+    std::ranges::sort(glowing3_, {}, &Glowing3::body);
+    const auto twice = std::ranges::unique(glowing3_, {}, &Glowing3::body);
+    glowing3_.erase(twice.begin(), twice.end());
+  }
   light_->clear();
   // Nothing needs these two to be the opening's, so they cost no evaluation there: every place in the frame counts from the
   // one origin, and the exposure is one number.
@@ -3610,6 +3631,7 @@ std::shared_ptr<const Scene3> Writer::tier1() {
       if (o_.shaders)
         if (const auto named = o_.shaders->lamps.find(l.node); named != o_.shaders->lamps.end()) t.lamps.back().named = named->second;
     }
+    glows(t);
     t.sky = std::move(light.sky);
     t.fill = std::move(light.fill);
     t.sent = std::move(light.sent);
@@ -3621,6 +3643,27 @@ std::shared_ptr<const Scene3> Writer::tier1() {
   }
   t.hash = scene3_hash(t);
   return std::move(scene3_);
+}
+
+void Writer::glows(Scene3& t) {
+  if (glowing3_.empty()) return;
+  std::vector<std::int32_t> place(e_.glows->bodies.size(), -1);  // of each body in `t.glow.bodies`: -2 where the frame shows it
+  t.each_draw([&](std::uint32_t k, const Draw3& d) {
+    const eval::Glows::Of* of = e_.glows->of(drawn_[k].node);
+    const bool own = d.copied && d.copied->own[3] != eval::kNone;  // a copy may shine where the others don't
+    if (!of || !(d.material.throws > 0) || (d.material.emission == Vec3{} && !own)) return;
+    t.glow.draws.push_back({k, of->body}), place[of->body] = -2;
+  });
+  if (!t.glow.any()) return;
+  for (Glowing3& g : glowing3_) {
+    if (place[g.body] != -2) continue;
+    const eval::Glows::Body& b = e_.glows->bodies[g.body];
+    place[g.body] = std::int32_t(t.glow.bodies.size());
+    if (std::ranges::all_of(g.place, [&](const Pose& p) { return same_bits(p, g.place[0]); })) g.place.resize(1);
+    t.glow.bodies.push_back({g.body, b.rank, b.bits, float(b.side), std::move(g.place)});
+  }
+  for (Glow::Of& of : t.glow.draws) of.body = std::uint32_t(place[of.body]);
+  t.glow.cells = e_.glows->cells, t.glow.pieces = e_.glows->pieces;
 }
 
 std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
@@ -3653,7 +3696,7 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
   d.material.roughness = f32(n[P::Roughness][0]);
   d.material.specular = f32(std::max(n[P::Specular][0], 0.0));
   d.material.emission = {f32(emission[0]), f32(emission[1]), f32(emission[2])};
-  if (d.material.emission != Vec3{} && p.shader < 0) d.material.throws = p.lights_others;
+  if ((d.material.emission != Vec3{} || (p.copied >= 0 && e_.rows->own(i, P::Emission) != eval::kNone)) && p.shader < 0) d.material.throws = p.lights_others;
   if (const float share = p.color_by ? f32(clamp01(n[P::ColorByShare][0])) : 0; share > 0) {
     const eval::NodePrep::ColorByPrep& by = *p.color_by;
     if (share == 1) d.material.base_color = {0, 0, 0, alpha};

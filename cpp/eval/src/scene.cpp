@@ -621,6 +621,7 @@ bool Preparer::run() {
   {
     std::string error;
     e_.sent = held_sent_light(*e_.container, error);
+    if (error.empty()) e_.glows = held_glows(*e_.container, error);
     if (!error.empty()) return invalid(error);
   }
   e_.nodes.resize(count);

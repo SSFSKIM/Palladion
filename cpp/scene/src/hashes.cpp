@@ -303,14 +303,25 @@ Hash uncut_scene_hash(const Scene3& s, Bytes* preimage) {
   return e.done();
 }
 
-}  // namespace
-
-Hash scene3_hash(const Scene3& s, Bytes* preimage) {
+Hash cut_scene_hash(const Scene3& s, Bytes* preimage) {
   if (s.cutters.empty()) return uncut_scene_hash(s, preimage);  // the bytes from before them
   const Hash whole = uncut_scene_hash(s, nullptr);
   Encoder e("palladion.scene.cutters.v1", preimage);
   e.hash(whole).count(s.cutters);
   for (const Cutter& c : s.cutters) e.u8(std::uint8_t(c.shape)).count(c.place).raw(c.place.data(), sizeof(Pose) * c.place.size()).count(c.exact).raw(c.exact.data(), sizeof(CutterPlace) * c.exact.size());
+  return e.done();
+}
+
+}  // namespace
+
+Hash scene3_hash(const Scene3& s, Bytes* preimage) {
+  if (!s.glow.any()) return cut_scene_hash(s, preimage);
+  const Hash whole = cut_scene_hash(s, nullptr);
+  Encoder e("palladion.scene.glow.v1", preimage);
+  e.hash(whole).u32(s.glow.cells).u32(s.glow.pieces).count(s.glow.bodies);
+  for (const Glow::Body& b : s.glow.bodies) e.u32(b.number).u32(b.rank).u32(b.bits).f32(b.side).count(b.place).raw(b.place.data(), sizeof(Pose) * b.place.size());
+  e.count(s.glow.draws);
+  for (const Glow::Of& of : s.glow.draws) e.u32(of.draw).u32(of.body);
   return e.done();
 }
 
