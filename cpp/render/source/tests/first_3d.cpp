@@ -278,6 +278,7 @@ int main(int argc, char** argv) try {
   const auto build = ir::blake3(ir::read_file(argv[0], why).value());
   gpu::DeviceOptions options;
   options.validation = !trace && !timed && !lengthy;
+  options.rays = std::getenv("PLD_RAYS");  // where it has them, as the daemon's: shadows, light from all round, mirrored rays
   options.submissionTiming = mode == "profile" || mode == "passes";
   if (mode == "lavapipe" || lengthy) options.adapter = "llvmpipe";
   // About six frames of eight views, at 64 bytes a pixel for so small a view.
