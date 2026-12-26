@@ -43,18 +43,19 @@ namespace palladion::render::exprnodes { class Package; }
 namespace palladion::render::sky {
 
 /// A key view's product. Inputs: the key view's surfaces (view3d::key_surfaces) and the structure of what stands still.
-///   k      RG32Uint     a pixel's first surface, as engine.surfaces' k
-///   light, open, open 2  what arrives there, as view3d::kAroundForm's
-///   rest   words        by pixel, where its other surfaces begin; then those, k and all of that, six words each
+///   pixels  words  a pixel's first surface, as engine.surfaces' k, and what arrives there, as view3d::kAroundForm's `rest`
+///                  (around.slang, KeyPixel)
+///   rest    words  by pixel, where its other surfaces begin; then those, k and all of that, six words each
+///   cells   words  by 4 x 4 pixels, what a frame needs of them where the light changes evenly (around.slang, KeyPatch)
 inline constexpr char kKeyLight[] = "engine.key_light";
-inline constexpr char kKeyForm[] = "key_light.v3";
-enum KeyComponent : std::uint32_t { KeyK, KeyLightPart, KeyA, KeyB, KeyRest };
+inline constexpr char kKeyForm[] = "key_light.v4";
+enum KeyComponent : std::uint32_t { KeyPixels, KeyRest, KeyCells };
 /// Of what moves in a view, in view3d::kAroundForm, its raster half a key view's: what it takes from a still surface near it,
 /// or what arrives at a moving one, as the part of each light that an open surface there has. Inputs: the view's surfaces,
 /// and the structures of all that is in the light's way (rays::Casters), of what moves of it and of what
 /// does not.
 inline constexpr char kSkyNow[] = "engine.sky_now";
-/// A frame's, in view3d::kAroundForm, for engine.lit3d. Inputs: its surfaces; the structure of all that is in the way; its
+/// A frame's, in view3d::kKnottedForm, for engine.lit3d. Inputs: its surfaces; the structure of all that is in the way; its
 /// key views' light; where something moves, a kSkyNow's, and the surfaces that this is of where they are not the first.
 inline constexpr char kSkyLight[] = "engine.sky_light";
 
@@ -99,8 +100,16 @@ class Lit {
   /// frame with copies, the view's engine.copies.
   std::optional<graph::NodeRef> add(graph::GraphBuilder&, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity = 1, bool nearest = false,
                                     const graph::TodayRoots::FirstView* first = nullptr, std::optional<graph::NodeRef> copies = {});
+  /// mirror.h's node, for the opaque surfaces of a view of which `add` made `around`; none where nothing in the frame is polished
+  /// enough. `formulas`: the frame's surfaces given as a formula. `shares`: the view's products of its lamps' shares. `light`: the step whose light it is; `whole`: as `add` had it.
+  /// `casters`: by view3d::share_nodes, the scenes of what throws these lamps' shadows, opaque and not, where there are. All of a frame's views read the record
+  /// that the first one asked for makes, those of another step one of their own before it, and where the preset has a group for graph::kRecord those of the frames beside it.
+  std::optional<graph::NodeRef> mirror(graph::GraphBuilder&, const std::vector<graph::Input>& formulas, graph::NodeRef surfaces, const std::vector<graph::Input>& shares, graph::NodeRef around, const std::vector<graph::Input>& materials,
+                                       std::uint32_t step, std::uint32_t light, bool whole, std::span<const std::array<std::optional<graph::NodeRef>, 2>> casters = {});
   /// The data of the nodes that are not made from the frame's own (loop::Described::others), once the graph is built.
   /// `formulas`: the scene's, for the key views' own surfaces; `rows`: the values of the frame's tables, the key views' among them, or none. `kept`: the key views' data by what they are of, for frames near one another to share.
+  /// What stands in this light's way, for Producers::around; none where no node of `mirror`'s reads it.
+  std::shared_ptr<const rays::FrameData> around(const std::shared_ptr<const view3d::FrameData>& view) const;
   using Contexts = std::map<ir::Hash, std::shared_ptr<const regions::FrameContext>>;
   Contexts contexts(const graph::Graph&, const std::shared_ptr<const view3d::FrameData>& view, const regions::ResourceFn&,
                     const std::shared_ptr<const exprnodes::Package>& formulas, const std::shared_ptr<const rows::FrameData>& rows, KeptViews&) const;
@@ -124,6 +133,8 @@ class Lit {
   std::vector<Key> keys_;
   std::map<std::uint32_t, Moving> now_;  // by the surfaces' node
   std::optional<graph::NodeRef> all_at_, moving_at_, still_at_;
+  std::optional<std::pair<graph::NodeRef, std::uint32_t>> record_;  // mirror's, and the step that it is of
+  bool beside_ = false;
 };
 
 /// The last key views' data. Thread-safe.

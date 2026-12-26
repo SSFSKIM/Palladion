@@ -461,15 +461,7 @@ void sent_on(World& world, const ir::Container& package, const eval::SceneEvalua
   world.fill.reach = sent->near;
   for (std::size_t k = 0; k < sent->places.size(); ++k) world.fill.places.push_back({{sent->places[k][0], sent->places[k][1], sent->places[k][2]}, sent->reaches[k], {}});
   // Where between two moments it is.
-  const std::int64_t frame = evaluator.grid().frame_at(now.time);
-  std::size_t from = 0;
-  while (from + 1 < sent->frames.size() && sent->frames[from + 1] <= frame) ++from;
-  std::size_t to = from;
-  double on = 0;
-  if (from + 1 < sent->frames.size() && frame >= sent->frames[from] && sent->frames[from + 1] - sent->frames[from] > 1) {
-    const double a = double(evaluator.grid().frame_start(sent->frames[from])), b = double(evaluator.grid().frame_start(sent->frames[from + 1]));
-    to = from + 1, on = (double(now.time) - a) / (b - a);
-  }
+  const auto [from, to, on] = sent->between(evaluator.grid(), now.time);
   using Of = eval::SentLight::Of;
   for (std::size_t l = 0; l < sent->lights.size(); ++l) {
     const auto& light = sent->lights[l];

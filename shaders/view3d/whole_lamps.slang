@@ -14,7 +14,7 @@ PER_PIXEL float3 wholeRadiance<let NL : int>(Look d, float3 world, float3 nIn, b
     case metal:
         if (gScene.step.whole != 0u) {
             float3 n = normalize(nIn);
-            if (front == (d.meta.y != 0u)) n = -n;
+            if (front == mirrors(d)) n = -n;
             const float3 toEye = gScene.step.camPos.w > 0.5 ? normalize(gScene.step.camPos.xyz - world) : gScene.step.camBack.xyz;
             const Scattering s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, world, n, toEye, specularOf(d));
             Lobe lobe = lobeOf(s);

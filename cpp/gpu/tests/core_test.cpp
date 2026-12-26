@@ -5130,7 +5130,15 @@ TEST(TextureBorder, ATextureLargerThanItIsRefusedByName) {
     EXPECT_EQ(r->state(), RecordingState::Refused);
     EXPECT_TRUE(r->refused().never());
     EXPECT_NE(r->refusal().find(named), std::string::npos) << r->refusal();
+    d.height = 4;
+    range = f.d().allocateTexture(f.d().residentBudget(), d, "padded");
+    EXPECT_EQ(range->state(), RangeState::Refused);
+    EXPECT_NE(range->refusal().find(named), std::string::npos) << range->refusal();
+    auto product = f.d().product(f.d().derivedBudget(), {{SlotKind::Texture, 0, d, "t"}}, "padded");
+    EXPECT_EQ(product->state(), ProductState::Refused);
+    EXPECT_NE(product->refusal().find(named), std::string::npos) << product->refusal();
     f.t->scriptFootprint(0);
+    EXPECT_EQ(f.d().allocateTexture(f.d().residentBudget(), d, "within")->state(), RangeState::Allocated);
 }
 
 TEST(TextureBorder, IsAPowerOfTwoOfAtLeast64KiB) {

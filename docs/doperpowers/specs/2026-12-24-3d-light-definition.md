@@ -266,6 +266,10 @@ Two more checks. In light that is even from all sides a body of `C → 1` (`a = 
 
 Along a ray from the camera the surfaces are met in their true order. Each gives `opacity · L` and lets `1 − opacity` of what is behind it through, its highlight included in what its opacity scales *(choice; glass and water with a coat of their own come later, under "Water and glass" in the 3D light design)*. A display-referred surface gives its own colour in place of `L`, into `O` and not into `S`. Surfaces at the same depth lie in the order of `I4`'s `(depth, draw, sub-element)`. Behind all of them is the background, in `O`.
 
+Each is lit from the side that it is seen from, its normal turned to the camera, by what reaches it there through every see-through thing on the way, its own thing's other side included: light on a pane's far side has gone through the near one and is `1 − opacity` of what fell on that, wherever the lamp stands, and a lamp behind the pane lights neither side. In all the light, light that goes through a thing also leaves it on the other side (translucency comes with "Water and glass").
+
+*What the engine draws faster:* it finds what arrives for the nearest see-through surface of a pixel, and gives the far side of the same thing that times `1 − opacity` (a lamp that stands in the thing: whole). Pane and ball are then within a code of the exact picture (they were up to 6 and 17 codes too light). At every other see-through surface all of the light arrives. So a second pane of opacity .35 behind a first is up to 21 codes too light where the first shades it, and a shell of two walls of .35 up to 42, since three of its four surfaces have more in their way than the engine counts.
+
 ## Clear things that bend light (`clear`; coming, 53rd)
 
 *(From `Palladion-advisor`'s study 14 of the 3D picture, 2026-12-26; its agent builds the engine's form on `c12/clear-solids`. No picture is judged by this yet.)* Glass, water, ice, gems, amber: a closed thing that is seen into, and that light goes through straight between its faces. It is neither a see-through surface, which bends nothing, nor a body that light wanders in.
@@ -306,7 +310,6 @@ Along a ray from the camera the surfaces are met in their true order. Each gives
 | 2.42 | .21254 | .86554 | .19931 | .27049 | .46184 | 1 | .30504 |
 
 **What the engine's first form leaves out,** to be stated with its error against the above: a lamp's rays are asked straight, so a clear thing blocks a lamp that stands outside it as an opaque one does, and its thrown light is worked out by itself and laid on; for a lamp that stands within, the clear thing is a veil of its mean share and colour, unbent, with no shadow of its own; to the sky and to the measured fill it is such a veil too; and the measured fill doesn't count thrown light yet.
-
 ## Light and mist in the air
 
 What a density is and what it sends stands in `C12-densities`' [page](2026-12-24-c12-densities-design.md), section "Exactly" (on `c12/bodies` until it lands). Two things that it leaves to this page (`exact-3d` asked, 2026-12-25):

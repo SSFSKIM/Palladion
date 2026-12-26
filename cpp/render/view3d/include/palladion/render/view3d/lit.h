@@ -5,7 +5,8 @@
 //
 //   inputs   the scene's surfaces given as a formula, as engine.view3d has them; engine.surfaces' product for the same view
 //            and step; the products that hold lamps' shares, in order, or none; and how much of the light from all round
-//            arrives (cpp/render/sky), or nothing, where nothing is in its way. Then the same of the nearest transparent
+//            arrives (cpp/render/sky), or nothing, where nothing is in its way; and what rays have found of the part that is
+//            mirrored, or nothing. Then the first three of these four of the nearest transparent
 //            surfaces, or nothing: engine.surfaces.front's products, those that fade before those of glass, where the frame
 //            has them (FrameData::front); the products of lamps' shares made from the first, then from the second; and of
 //            the light from all round, one each
@@ -42,7 +43,25 @@ enum LampSharesComponent : std::uint32_t { LampSharesLight, LampSharesRest };
 ///   rest          16 bytes     the other surfaces', all three, by Surface::index
 inline constexpr char kAroundForm[] = "around.v3";
 enum AroundComponent : std::uint32_t { AroundLightPart, AroundA, AroundB, AroundRest };
+/// The same where a pixel's first surface is told at a knot in 4 x 4 pixels (Knots, there), which makes a frame's: the
+/// textures have it only where the last component says that the pixel is not between four of its own surface.
+///   knots         16 bytes     by 8 x 8 pixels two words, a bit a pixel, and then the knots
+inline constexpr char kKnottedForm[] = "around.knots.v1";
+inline constexpr std::uint32_t AroundKnots = AroundRest + 1, kKnotsApart = 4;
+constexpr std::uint64_t knots_bytes(std::uint64_t width, std::uint64_t height) {
+  return 16 * ((((width + 7) / 8) * ((height + 7) / 8) + 1) / 2 + ((width - 1) / kKnotsApart + 1) * ((height - 1) / kKnotsApart + 1));
+}
 inline constexpr std::uint32_t kAroundBytes = 16;  // of a record of the last
+/// What the things about a surface send to it where it mirrors them, less what they keep out of the sky and of a fill, as a light
+/// equal on all sides (cpp/render/sky/mirror.h); and how much that counts beside what kAroundForm says of the place: 0 where nothing
+/// asked.
+///   light  RGBA16Float  a pixel's first surface
+///   rest   8 bytes      the other surfaces', four halves, by Surface::index
+///   near   R16Float     of a pixel's first surface, for a lens: one over how far off those things stand, a mean by how much light
+///                       each sends; 0 where none does
+inline constexpr char kMirrorForm[] = "mirrored.v4";
+enum MirrorComponent : std::uint32_t { MirrorLight, MirrorRest, MirrorNear };
+inline constexpr std::uint32_t kMirrorBytes = 8;
 inline constexpr std::uint32_t kNodeLamps = 3, kMostNodes = 8;  // lamps a node, nodes a frame
 /// arrives.slang's.
 struct LampShares {

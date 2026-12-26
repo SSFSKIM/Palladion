@@ -311,13 +311,7 @@ class LightSteps {
   void send(std::int64_t time, const std::vector<std::array<double, 3>>& given, double scale) {
     const SentLight& s = *e_.sent;
     const std::size_t places = s.places.size(), lights = s.lights.size();
-    const std::int64_t frame = e_.grid.frame_at(time);
-    const std::size_t next = std::size_t(std::ranges::upper_bound(s.frames, frame) - s.frames.begin()), one = next ? next - 1 : 0;
-    double share = 0;
-    if (next && next < s.frames.size() && s.frames[next] - s.frames[one] > 1) {
-      const double from = double(e_.grid.frame_start(s.frames[one])), to = double(e_.grid.frame_start(s.frames[next]));
-      share = (double(time) - from) / (to - from);
-    }
+    const auto [one, next, share] = s.between(e_.grid, time);
     std::array<std::array<std::array<double, SentLight::kNumbers>, 3>, ir::kMostSentPlaces> sum{};
     for (std::size_t l = 0; l < lights; ++l)
       for (std::size_t c = 0; c < 3; ++c) {
@@ -325,7 +319,7 @@ class LightSteps {
         const double much = given[from_[l]][c] * (shines ? 1 : scale);
         if (much == 0) continue;
         for (std::size_t k = 0; k < places; ++k) {
-          const auto &a = s.at(one, l, k)[c], &b = s.at(share > 0 ? next : one, l, k)[c];
+          const auto &a = s.at(one, l, k)[c], &b = s.at(next, l, k)[c];
           for (std::size_t x = 0; x < SentLight::kNumbers; ++x) sum[k][c][x] += much * (double(a[x]) + (double(b[x]) - double(a[x])) * share);
         }
       }

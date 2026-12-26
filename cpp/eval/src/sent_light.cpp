@@ -1477,6 +1477,18 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
   for (const V3& p : places.at) out.places.push_back({p.x + gather.origin()[0], p.y + gather.origin()[1], p.z + gather.origin()[2]});
   out.reaches = places.reach;
   for (Moment& m : kept) out.frames.push_back(m.in.frame), out.numbers.insert(out.numbers.end(), m.numbers.begin(), m.numbers.end());
+  // Where the numbers change, every frame says whether anything has moved since the one before.
+  if (kept.size() > 1) {
+    std::size_t before = gather.at(kept.front().in.frame).stamp;
+    for (std::int64_t f = kept.front().in.frame + 1, from = f - 1; f <= kept.back().in.frame; ++f) {
+      const std::size_t now = gather.at(f).stamp;
+      if (now != before) from = f;
+      else if (!out.rests.empty() && out.rests.back()[0] == from) out.rests.back()[1] = f;
+      else out.rests.push_back({from, f});
+      before = now;
+    }
+    took(times.gathered);
+  }
   took(times.fitted);
   for (Moment& m : kept)
     if (options.check) {
@@ -1487,6 +1499,20 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
   times.triangles = std::uint32_t(gather.triangles()), times.moments = std::uint32_t(kept.size());
   if (options.times) *options.times = times;
   return out;
+}
+
+SentLight::Between SentLight::between(const FrameGrid& grid, std::int64_t time) const {
+  const std::size_t next = std::size_t(std::ranges::upper_bound(frames, grid.frame_at(time)) - frames.begin()), one = next ? next - 1 : 0;
+  if (!next || next == frames.size() || frames[next] - frames[one] < 2) return {one, one, 0};
+  const std::int64_t from = grid.frame_start(frames[one]), to = grid.frame_start(frames[next]);
+  // Of the time up to t, that in which nothing rests; the last frame of a rest is of it whole.
+  double gone = double(time - from), all = double(to - from);
+  for (auto r = std::ranges::lower_bound(rests, frames[one], {}, [](const auto& x) { return x[1]; }); r != rests.end() && (*r)[0] < frames[next]; ++r) {
+    const std::int64_t a = std::max(from, grid.frame_start((*r)[0])), b = std::min(to, grid.frame_start((*r)[1] + 1));
+    all -= double(b - a), gone -= double(std::clamp(time, a, b) - a);
+  }
+  if (!(all > 0) || !(gone > 0)) return {one, one, 0};
+  return {one, next, gone / all};
 }
 
 std::shared_ptr<const SentLight> held_sent_light(const ir::Container& package, std::string& error) {
@@ -1515,6 +1541,10 @@ std::shared_ptr<const SentLight> held_sent_light(const ir::Container& package, s
   }
   out->frames.assign(s->frames()->begin(), s->frames()->end());
   if (std::ranges::adjacent_find(out->frames, std::ranges::greater_equal{}) != out->frames.end()) return wrong("has moments that are not ascending");
+  for (std::uint32_t k = 0; s->rests() && k + 1 < s->rests()->size(); k += 2) out->rests.push_back({s->rests()->Get(k), s->rests()->Get(k + 1)});
+  if (s->rests() && (s->rests()->size() % 2 || std::ranges::any_of(out->rests, [](const auto& r) { return r[1] <= r[0]; }) ||
+                     std::ranges::adjacent_find(out->rests, [](const auto& a, const auto& b) { return b[0] <= a[1]; }) != out->rests.end()))
+    return wrong("has rests that are not stretches one after another");
   const auto* numbers = s->numbers()->index() < package.resources.size() ? flatbuffers::GetRoot<S::ColumnData>(package.resource(s->numbers()->index()).data()) : nullptr;
   const std::size_t n = out->frames.size() * out->lights.size() * out->places.size();
   if (!numbers || !numbers->singles() || numbers->singles()->size() != 3 * kNumbers * n) return wrong("has not fifteen numbers for each moment, light and place");

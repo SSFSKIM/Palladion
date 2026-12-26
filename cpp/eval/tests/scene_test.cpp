@@ -2254,6 +2254,7 @@ TEST(FrameKeys, EverySemanticSnapshotFieldChangesTheKeyAndEntityIdsDoNot) {
   all.erase("palladion.schema.OverlayStep.base");  // of a frame without 3D alone (paint_test.cpp)
   // Nor may a layer in the world stand beside 3D: cpp/scene's bridge_test.cpp flips its bytes and key_contract.h its key.
   std::erase_if(all, [](const std::string& f) {
+    if (f.starts_with("palladion.schema.SentAround.") || f == "palladion.schema.Tier1Section.sent") return true;  // held and flipped there, too
     return f.starts_with("palladion.schema.WorldSection.") || f.starts_with("palladion.schema.SeenLayer.") ||
            f.starts_with("palladion.schema.LayerMap.") || f == "palladion.schema.FrameSnapshot.world";
   });
