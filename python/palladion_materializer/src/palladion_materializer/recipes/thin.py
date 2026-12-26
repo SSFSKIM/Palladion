@@ -117,18 +117,27 @@ def fewer(g: Glb, all_: list[Piece], faces: list[np.ndarray], own: list[bool], m
     wide = max(e.shape[1] for e in extra)
     others = np.concatenate([np.pad(e, ((0, 0), (0, wide - e.shape[1]))) for e in extra]) if wide else None
     points, tris = np.concatenate(points), np.concatenate(tris)
-    of = np.searchsorted([s for s, _ in back], tris[:, 0], side="right") - 1
-    times = np.array([p.times for p in all_])
-    aim = most * len(tris) // int(times[of].sum())
-    for options in (0, 0, 0, meshopt.PERMISSIVE):
-        got, strayed = meshopt.thinned(points, tris, aim, attributes=others, options=options | meshopt.PRUNE | meshopt.REGULARIZE_LIGHT)
-        of = np.searchsorted([s for s, _ in back], got[:, 0], side="right") - 1
-        many = int(times[of].sum())
-        if many <= most:
+    starts, times = [s for s, _ in back], np.array([p.times for p in all_])
+    piece = lambda t: np.searchsorted(starts, t[:, 0], side="right") - 1  # noqa: E731
+    names = list(dict.fromkeys(p.drawn.part for p in all_))
+    part = np.array([names.index(p.drawn.part) for p in all_])
+    there, options, alone = part[piece(tris)], meshopt.PRUNE | meshopt.REGULARIZE_LIGHT, []
+    aim = most * len(tris) // int(times[piece(tris)].sum())
+    for again in range(6):
+        few = [meshopt.thinned(points, t, min(len(t), max(24, most // 50)), attributes=others, options=options)[0]
+               for t in (tris[there == k] for k in alone)]
+        got, strayed = meshopt.thinned(points, tris[~np.isin(there, alone)], max(aim - sum(map(len, few)), 0), attributes=others, options=options)
+        got = np.concatenate([got, *few])
+        many = int(times[piece(got)].sum())
+        lost = sorted(set(there.tolist()) - set(part[piece(got)].tolist()))
+        if many <= most and not lost:
             break
-        aim = int(aim * min(most / many, 1) * 0.99)
+        alone += lost  # so small beside the rest that it went as a whole: it is thinned by its own measure
+        if many > most:
+            aim, options = int(aim * most / many * 0.99), options | (meshopt.PERMISSIVE if again > 1 else 0)
     else:
         raise NotMade(f"it can't be thinned below {many} triangles, and the limit is {most}: its pieces are too many to join")
+    of = piece(got)
     if strayed > ANOTHER * whole_size:
         raise NotMade(f"{len(tris)} triangles, and the limit is {most}: so few would stray from it by {strayed / whole_size:.0%} of its size")
     return [first[got[of == i] - s] for i, (s, first) in enumerate(back)], strayed

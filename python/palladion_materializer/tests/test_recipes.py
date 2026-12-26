@@ -401,6 +401,13 @@ def test_parts_and_materials_stay_themselves_and_share_the_limit(tmp_path):
     assert lamp.mirrored and room(lamp.points - lamp.points.mean(0), lamp.faces) < 0  # its node turns it over, as it did
 
 
+def test_a_small_part_is_not_lost_when_much_is_thinned(tmp_path):
+    bead = ball(8, 0.004, (0, 0, 1.1))[:2]
+    source = file(tmp_path / "in.glb", *(dict(points=p, faces=f, name=n) for n, (p, f) in (("ball", ball(64)[:2]), ("bead", bead))))
+    done, _ = made(tmp_path / "job", source, limits(300))
+    assert [p["name"] for p in done["media"]["parts"]] == ["ball", "bead"] and done["media"]["triangles"] <= 300
+
+
 def test_what_cannot_be_kept_within_the_limits_is_refused_with_the_reason(tmp_path):
     p, f, _ = ball()
     source = file(tmp_path / "in.glb", {"points": p, "faces": f})
