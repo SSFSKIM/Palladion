@@ -93,7 +93,7 @@ struct MirrorTable {
     LampShares shares;   // how much of each lamp arrives in the view; where `where` is 0 there are none
     Record* record;      // what csTell writes
     DescriptorHandle<WTexture2D<float>> near;
-    Record* of[5];       // what csFind reads
+    Record* of[6];       // what csFind reads: this view's own, where it has one, and the frame's and its neighbours'
     // What a package's shaders make of the surfaces that wear one, as Lit has it; with VIEW_MATERIALS.
     uint4* materialRest;
     DescriptorHandle<Texture2D<uint4>> materialFirst;
