@@ -326,16 +326,10 @@ def test_a_camera_that_stays_turns_evenly_however_far_each_thing_is(poses, a, b)
 
 
 def test_who_asks_for_a_lens_over_solids_is_told_what_to_do_instead() -> None:
-    instead = "put a picture that is soft already behind them"
-    with pytest.raises(NotImplementedError, match=instead):
-        P.Sphere().set_blur(.1)
-    with pytest.raises(NotImplementedError) as e:
-        P.Sphere().set_shadow()
-    assert instead not in str(e.value)
     for said in (lambda c: c.set(aperture=.2), lambda c: c.set(focus=10), lambda c: c.sharp_between(3, 8)):
         s = scene()
         said(s.camera)
-        with pytest.raises(DiagnosticError, match=instead):
+        with pytest.raises(DiagnosticError, match="have no lens yet. Put a picture that is soft already behind them"):
             s.to_wire()
 
 

@@ -1186,9 +1186,8 @@ class Camera(FrameCamera, Mobject):
                 continue
             word = f"camera.{name}(...)" if name in ("travel", "sharp_between") else f"camera.{name}"
             if solid and name in ("aperture", "focus", "sharp_between"):
-                from palladion.mobject.effects import NO_LENS
-
-                _refuse(f"{word} acts on drawings that have a distance, and this scene holds solids. {NO_LENS}", site)
+                _refuse(f"{word} acts on drawings that have a distance, and this scene holds solids, which have no lens yet. Put a "
+                        "picture that is soft already behind them: `P.Box(16, .1, 9, color=P.ImagePaint(\"soft.png\"))`", site)
             _refuse(f"{word} acts on what stands in the world, and " + (
                 "of a 3D scene it is not built yet: it acts on drawings that have a distance" if solid else
                 "nothing in this scene does: give the drawings it is for a distance, `hills.at_distance(60)`; to move over a "
