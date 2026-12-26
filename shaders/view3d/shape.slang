@@ -26,6 +26,8 @@ struct ShapePush {
     uint bits;
     float scale;
     uint under;
+    float ahead;   // below 0: as beneath; the steps are a quarter of the shutter before the view's and one after it
+    uint none;
     DescriptorHandle<Texture2D<float2>> nearest;
     DescriptorHandle<Texture2D<uint2>> given;
 };
@@ -89,7 +91,13 @@ Corner vsShape(uint v : SV_VertexID) {
     if (!placed(g.now, chunk.place, p, now)) return o;
     o.pos = g.ends->clip[0] * now.x + g.ends->clip[1] * now.y + g.ends->clip[2] * now.z + g.ends->clip[3];
     float3 from = now, to = now;  // one that is not there at an end stays where the view has it
-    placed(g.from, chunk.place, p, from), placed(g.to, chunk.place, p, to);
+    const bool had = placed(g.from, chunk.place, p, from), has = placed(g.to, chunk.place, p, to);
+    if (g.ahead < 0.0) {
+        if (!had) from = 2.0 * now - to;
+        if (!has) to = 2.0 * now - from;
+        const float3 a = from - now, b = to - now;
+        from = now + 3.0 * a + b, to = now + 3.0 * b + a;
+    }
     o.from = ended(from, g.ends->from), o.to = ended(to, g.ends->to);
     const bool mirrored = (g.now[chunk.place].word & 1u) != g.ends->mirrored;
     o.faces = chunk.draw << 2 | ((chunk.places & kFlagDoubleSided) != 0u ? 0u : mirrored ? 1u : 2u);

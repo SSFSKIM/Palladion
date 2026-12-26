@@ -267,7 +267,7 @@ float nearestAt(PoseRows* rows, One a, float2 at) {
         for (uint e = 0; e < (goesStraight(a.set) ? 3u : 5u); e += goesStraight(a.set) ? 2u : 1u) {
             const PoseRows r = poseAt(rows, a.set, goesStraight(a.set) ? 0.5 * float(e) : 0.25 * float(e));
             const float2 from = comes(r, at, a.near);
-            if (from.x != kNowhere) near = max(near, goes(r, from, a.near).z);
+            if (from.x != kNoPlace) near = max(near, goes(r, from, a.near).z);
         }
     return a.set == kNothing ? -1.0 : near * 1.01;
 }

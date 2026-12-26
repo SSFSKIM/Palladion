@@ -40,6 +40,10 @@ bool bends(uint set) { return set >= kBending; }
 // nine degrees leaves 0.8 px at 1000 px from its axis.)
 bool goesStraight(uint set) { return posesIn(set) <= 3u; }
 
+// A thing's surface goes on from one of its samples to the next where their depths differ by less than one object's own would
+// (things that hold still together before a moving camera are one, a cube and the ground that it stands on).
+bool goesOn(float away, float other) { return abs(away - other) <= 0.02 * max(away, other); }  // distances, or one over them
+
 // A pixel as a view keeps it for this: the raster's depth of its nearest surface as a float's bits, but for the last four, which
 // say which of the pixel's four samples that surface's thing has; and the set.
 uint2 keepShown(float depth, uint samples, uint set) { return uint2((asuint(depth) & ~15u) | samples, set); }
@@ -64,7 +68,7 @@ float3 goes(PoseRows r, float2 at, float depth) {
     const float w = max(1.0 + dot(r.w, p), 1e-3);  // behind the camera there: far off
     return float3(at.x + dot(r.x, p), at.y + dot(r.y, p), depth + dot(r.depth, p)) / w;
 }
-static const float kNowhere = -1e6;
+static const float kNoPlace = -1e6;
 // The place of the view that is at `there` then, if the view has its thing in the depth `depth` there.
 float2 comes(PoseRows r, float2 there, float depth) {
     const float2 a = float2(1.0 + r.x.x - there.x * r.w.x, r.x.y - there.x * r.w.y);
@@ -72,7 +76,7 @@ float2 comes(PoseRows r, float2 there, float depth) {
     const float w = 1.0 + r.w.z * depth + r.w.w;
     const float2 c = float2(there.x * w - r.x.z * depth - r.x.w, there.y * w - r.y.z * depth - r.y.w);
     const float det = a.x * b.y - a.y * b.x;
-    if (abs(det) < 1e-6) return float2(kNowhere);  // seen edge-on then
+    if (abs(det) < 1e-6) return float2(kNoPlace);  // seen edge-on then
     const float2 at = float2(c.x * b.y - a.y * c.y, a.x * c.y - c.x * b.x) / det;
-    return dot(r.w.xy, at) + w > 1e-3 ? at : float2(kNowhere);
+    return dot(r.w.xy, at) + w > 1e-3 ? at : float2(kNoPlace);
 }

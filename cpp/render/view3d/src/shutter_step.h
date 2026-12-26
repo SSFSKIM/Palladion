@@ -50,10 +50,13 @@ struct Push {
   Address tables = 0, params = 0, views = 0, counts = 0, over = 0, given = 0, lists = 0, kinds = 0, overlay = 0, queue = 0;
   U flags = 0, which = 0;
   Address overlays = 0, varied = 0;
-  Address picture = 0;
+  Address picture = 0, drawn = 0;
 };
 struct OverlayPush { Address to = 0, pixels = 0, tiles = 0; };
 inline constexpr U kUnder = 8, kDisplayGlass = 16, kKept = 64;  // flags
+// The pixels that are drawn after the others (shutter.slang's list, askPlaces and fileLate), and where a list's dispatch is.
+inline constexpr Address kPixelHead = 48, kLateTiles = 16, kPlaces = 32;
+constexpr Address pixels_bytes(U width, U height, Address tiles = 0) { return kPixelHead + (Address(width) * height + tiles) * 4; }
 // A given view's ViewRef.
 struct GivenRef {
   float at = 0, from = 0, until = 0, none = 0;
@@ -139,6 +142,7 @@ struct PosedMoved {
   float depth[2];
   U flags, count;
   Address tiles;  // csMovedUnder's
+  Address copies;
   Address k, s, more, near, motion, shapes = 0, deep = 0;
 };
 // shutter_pose.slang's PosedRef, of a given view.
@@ -154,7 +158,9 @@ static_assert(sizeof(PosedRef) == 112);
 inline U tiles(U pixels) { return (pixels + kTile - 1) / kTile; }
 // The widest margin of a view, 256 px at 4K, in whole tiles, and what one has that a surface of unknown extent is in.
 inline U usual_margin(U height) { return tiles((48 * height + 1079) / 1080) * kTile; }
-inline float tolerance(U height) { return 4 * float(height) / 2160; }  // px between motions that count as one
+// px between motions that count as one, over a view's part of the shutter: twice as much took a fence and the sky behind it for
+// one thing, and its bars went the sky's way.
+inline float tolerance(U height) { return 2 * float(height) / 2160; }
 // Which lights a frame's surfaces send: radiance and what is shown as it is; or radiance alone (shutter.slang's ONE_LIGHT)
 // or the other alone (NO_LIGHT), and then a pixel's fits one texture.
 enum class Lights : U { Two, Lit, Shown };
@@ -212,7 +218,7 @@ void put_motions(const ShutterData&, U view, std::array<U, 2> extent, std::span<
 // and the surfaces' pipeline is that one's.
 void record_shapes(graph::RecordContext&, gpu::Pipeline* surfaces, gpu::Pipeline* copies, U view, U steps, U width, U height, bool translucent, U under = 0);
 void shape_uses(graph::PassTemplate&, const graph::NodeShape&, U stage = gpu::kStageVertex | gpu::kStageIndirect);  // the surfaces', after the first four
-gpu::RenderPipelineDesc shape_pipeline(bool ways = false), shape_copies_pipeline();
+gpu::RenderPipelineDesc shape_pipeline(bool ways = false), shape_copies_pipeline(bool ways = false);
 /// Of a frame's copies, where the chunks are that follow `count` others in the triangles' numbers. All there are where nothing is copied.
 struct CopiedChunks {
   U count = ~0u;

@@ -9,7 +9,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <filesystem>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -104,7 +103,7 @@ Rgb pbr_neutral(Rgb c) {
 
 std::string config_path(const char* config) {
   if (std::string_view(config).starts_with("ocio://")) return config;
-  return (std::filesystem::path(__FILE__).parent_path() / "../../../.." / config).lexically_normal().string();
+  return std::string(PLD_SOURCE_ROOT "/") + config;
 }
 
 const OcioView* find_ocio(const std::string& name) {

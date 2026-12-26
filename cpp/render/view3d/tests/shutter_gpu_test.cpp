@@ -37,7 +37,11 @@ struct Drawer {
       ask.pools = {{"nodes", A(width) * height * 16}, {"tail32", 60'000}, {"tail128", 60'000}, {"tail512", 20'000}, {"lists", A(width) * height}};
     const bool one = two_views && middle && s.steps == 8 && !s.dims;
     if (one && wide && behind) ask.behind = 0.f;
-    if (two_views && two_moments && s.steps == 8) s.steps = 2, s.overlays = 8;
+    if (two_views && two_moments && s.steps == 8) {
+      Shutter two = s;
+      two.steps = 2, two.overlays = 8;
+      if (!scene::comes_or_goes(*shutter_frame(meshes, two, width, height)->scene3)) s = two;  // as render/source describes it
+    }
     [&] {
       auto described = shutter_frame(meshes, s, width, height);
       if (one) described = scene::with_middle(*described);
@@ -263,6 +267,25 @@ TEST_P(ShutterGpu, WiresThatCrossThePictureLeaveNoComb) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// What is hidden by a scale of 0 and comes within the shutter has no motion out of a point: a line that is drawn on in
+// stretches, the frame in which one node takes the place of them all, and, as ever, a thing that does shrink to nothing.
+TEST_P(ShutterGpu, WhatAppearsDoesNotGrowOutOfAPoint) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  set(draw);
+  // Out of a point they were .40 to .45, .65 and, by two moments, 1.74. The line's last 9 px, which come into sight after the
+  // first view, are seen a frame later (shutter.h): that is what is left of the second. What shrinks has a size at both of two
+  // moments, which don't tell when it is gone: it goes on as it went, through nothing and out again.
+  for (const auto& [appears, most] : {std::pair{1, .3}, {2, .56}, {3, GetParam() == Views::OfTwoMoments ? .6 : .42}}) {
+    const auto [ours, steps] = from_exposure(draw, {.appears = appears});
+    std::printf("[shutter] what appears, %d: rms from 64 steps: two views %.3f, eight steps %.3f\n", appears, ours, steps);
+    EXPECT_LT(ours, most);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // A camera that goes round: the ground goes by faster than what stands before it, and comes out from under that at one side
 // between the views' instants, where both have it hidden. It is the ground that is seen then.
 TEST_P(ShutterGpu, WhatComesOutFromUnderAThingIsNotThatThing) {
@@ -276,6 +299,24 @@ TEST_P(ShutterGpu, WhatComesOutFromUnderAThingIsNotThatThing) {
   // It was 2.8. Described at two moments alone, so wide a turn of the camera is taken for a straight way.
   // Given views have the lit frames' kernels, whose places read samples where a read between texels goes by an edge.
   EXPECT_LT(ours, (GetParam() == Views::OfTwoMoments ? 1.05 : GetParam() == Views::Given ? .75 : .7) * steps);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A fence that runs away from the camera: bars as thin as a px and as near each other, before a sky that goes by hardly
+// faster than they do.
+TEST_P(ShutterGpu, AFenceKeepsItsBars) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  set(draw);
+  const auto [ours, steps] = from_exposure(draw, {.fence = true});
+  // Of light, which the look bends, the mean of eight pictures is no picture of a longer exposure: that is held against eight steps.
+  const Shutter light{.fence = true, .sends = true};
+  const double sent = rms(draw(light, true), draw(light));
+  std::printf("[shutter] fence: rms from 64 steps: two views %.3f, eight steps %.3f; of light, two views from eight steps %.3f\n", ours, steps, sent);
+  EXPECT_LT(ours, 1.5);  // 1.66 where motions 2 px apart count as one; of light 2.16
+  EXPECT_LT(sent, 1.85);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
@@ -667,6 +708,70 @@ TEST_P(ShutterGpu, ALampThatCrossesIsTheMeanOfItsPlacesPictures) {
         std::fflush(stdout);
         if (way == 0) EXPECT_LT(ours.most, 1.5);
       }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Wherever between the borders of the tiles a lamp stands, its streak is the same, and so is what it uncovers: tiles choose how
+// they are read by themselves, and what both views hide is drawn over the first one's samples in some of them.
+TEST_P(ShutterGpu, ALampsStreakIsTheSameWhereverTheTilesLie) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  set(draw);
+  constexpr double px = 45;
+  constexpr U kFrom = 200;
+  const auto frame = [&](U steps, U right, U down) {
+    scene::DescriptionBuilder b;
+    scene::View v;
+    v.frame_size = {8.f * float(kWidth) / float(kHeight), 8.f};
+    v.exposure_ev100 = cf::kit::Scene::unit_exposure_ev100();
+    v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -9, 1}, schema::Projection::Orthographic, 0, 8, .1f, 100.f});
+    b.view(v);
+    const auto box = [&](double x0, double x1, double y0, double y1, float z, scene::Vec3 light, double way, double turn = 0) {
+      scene::Draw3 d;
+      d.mesh = meshes.cube;
+      const float c = float(std::cos(turn)), s = float(std::sin(turn)), w = float((x1 - x0) / 2 / px), h = float((y1 - y0) / 2 / px);
+      for (U k = 0; k < steps; ++k)
+        d.model.push_back(scene::Mat4{w * c, w * s, 0, 0, -h * s, h * c, 0, 0, 0, 0, .1f, 0,
+                                      float(((x0 + x1) / 2 + right + way * (k + .5) / steps - kWidth / 2.) / px), float((kHeight / 2. - (y0 + y1) / 2 - down) / px), z, 1});
+      d.domain = schema::RadiometricDomain::SceneReferred, d.material = {{0, 0, 0, 1}, 0, 1, light};
+      b.draw3(d);
+    };
+    // A lamp goes 40 px to the right; what is behind its left edge is free from .8 of the shutter on, and goes back. And a thin one at a slope.
+    box(kFrom, kFrom + 150, 90, 170, 0, {24, 18, 11}, 40);
+    box(kFrom + 40, kFrom + 68, 70, 190, -3, {.3f, .02f, .02f}, -6);
+    box(kFrom + 20, kFrom + 140, 240, 242, 0, {24, 18, 11}, 20, .3);
+    return b.finish();
+  };
+  const U described = draw.two_moments ? 2 : 8;
+  const auto many = draw.of(frame(64, 0, 0), 64, false, kLook);
+  double least = 1e30, most = 0;
+  // Each pixel of the lamp comes once to every column and every row of a tile: what a tile's border does shows in the columns or rows there.
+  std::array<std::array<std::array<double, 2>, 16>, 2> by{};
+  for (U k = 0; k < 16; ++k) {
+    const U right = k, down = k * 5 % 16;
+    const auto two = draw.of(frame(described, right, down), described, true, kLook);
+    double sum = 0;
+    for (U y = 60; y < 280; ++y)
+      for (U x = kFrom - 10; x < kFrom + 210; ++x)
+        for (U c = 0; c < 3; ++c) {
+          const int v = two[(std::size_t(y + down) * kWidth + x + right) * 4 + c], want = many[(std::size_t(y) * kWidth + x) * 4 + c];
+          const double off = v - want, n = 220. * 220 * 3;
+          sum += off * off / n;
+          for (auto* of : {&by[0][(x + right) % 16], &by[1][(y + down) % 16]}) (*of)[0] += off / n, (*of)[1] += off * off / n;
+        }
+    least = std::min(least, std::sqrt(sum)), most = std::max(most, std::sqrt(sum));
+  }
+  std::printf("[shutter] a lamp at sixteen places among the tiles: rms %.3f to %.3f\n", least, most);
+  EXPECT_LT(most, 1.05 * least + .02);
+  for (const auto& lines : by) {
+    std::array<double, 4> range{1e30, -1e30, 1e30, 0};
+    for (const auto& [mean, square] : lines) range = {std::min(range[0], mean), std::max(range[1], mean), std::min(range[2], std::sqrt(square)), std::max(range[3], std::sqrt(square))};
+    std::printf("[shutter] by the %s of a tile: %.3f to %.3f codes too bright, rms %.3f to %.3f\n", &lines == &by[0] ? "columns" : "rows", range[0], range[1], range[2], range[3]);
+    EXPECT_LT(range[1] - range[0], .1);
+    EXPECT_LT(range[3], 1.1 * range[2] + .02);
+  }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

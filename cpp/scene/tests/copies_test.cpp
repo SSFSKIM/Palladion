@@ -5,6 +5,7 @@
 #include <set>
 
 #include "corpus.h"
+#include "palladion/scene/moments.h"
 #include "program.h"
 #include "table_build.h"
 
@@ -110,6 +111,26 @@ TEST(SceneCopies, AFrameIsAnotherWhereItsRowsAre) {
   EXPECT_EQ(described(w, moving, 4)->scene3->draw(0).copied->places->steps, 4u);
   EXPECT_EQ(described(w, moving, 4)->scene3->runs[0].run->steps, 4u);
   EXPECT_EQ(described(w, after, 4)->scene3->draw(0).copied->places->steps, 1u);
+}
+
+TEST(SceneCopies, AMiddleHasTheRowsOfAllThreeMoments) {
+  Field s;
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto o = open(*built);
+  ASSERT_TRUE(o);
+  Worker w(o);
+  const std::int64_t moving = at_sample(*o, 1.2);
+  const auto two = described(w, moving, 2), three = described(w, moving, 3);
+  ASSERT_TRUE(two && three);
+  const auto middle = with_middle(*two, three.get());
+  ASSERT_TRUE(middle);
+  const Run3& run = *middle->scene3->runs[0].run;
+  EXPECT_TRUE(run.copied);
+  EXPECT_EQ(run.steps, 3u);
+  EXPECT_EQ(run.draws[0].copied->places->hash, three->scene3->draw(0).copied->places->hash);
+  EXPECT_NE(middle->scene3->hash, two->scene3->hash);
+  EXPECT_FALSE(with_middle(*two)) << "the rows at the middle don't follow from those at the two";
 }
 
 TEST(SceneCopies, WhatWorksARowOutIsFollowedToItsNodes) {

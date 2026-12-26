@@ -73,13 +73,26 @@ class Color(tuple):
 class LiveColor(tuple):
     """A colour that follows a value: red, green and blue, sRGB-encoded, at least one of them an
     expression. `interpolate_color(a, b, x.value)` and `expr.where(x.value > 0, a, b)` give one, and
-    every colour setter takes it. It has no hex form and no colour arithmetic, which are of numbers."""
+    every colour setter takes it. It mixes as a fixed colour does (`interpolate`, `darker`, `lighter`, `invert`), and has no hex form
+    and no colour arithmetic, which are of numbers."""
 
     def __new__(cls, value):
         rgb = tuple(value)
         if len(rgb) != 3:
             raise ValueError(f"a colour has 3 components, got {len(rgb)}")
         return super().__new__(cls, rgb)
+
+    def interpolate(self, other, alpha) -> LiveColor:
+        return _mixed(self, other, alpha)
+
+    def darker(self, blend: float = 0.2) -> LiveColor:
+        return _mixed(self, BLACK, blend)
+
+    def lighter(self, blend: float = 0.2) -> LiveColor:
+        return _mixed(self, WHITE, blend)
+
+    def invert(self) -> LiveColor:
+        return LiveColor(1.0 - c for c in self)
 
     def __getattr__(self, name: str):
         if hasattr(ManimColor, name):
@@ -120,8 +133,22 @@ def color(value) -> ManimColor:
     if isinstance(value, Color):
         return ManimColor._of(value, 1.0)
     if isinstance(value, str):
-        return ManimColor._of(Color(value), 1.0) if _HEX.match(value) else ManimColor(value)
+        return ManimColor._of(Color(value), 1.0) if _HEX.match(value) else ManimColor(value) if is_color(value) else _of_token(value)
     return ManimColor._of(Color(value), 1.0)
+
+
+def is_color(word: str) -> bool:
+    """Whether a word is a colour by itself: a hex form or a colour's name."""
+    return _HEX.match(word) is not None or word.upper() in COLORS or bool(re.search(_MANIM_HEX, word))
+
+
+def _of_token(word: str):
+    """The colour that a word names in the scene's theme (`theme.tokens`), which follows the theme."""
+    from .tokens import has, named, unknown
+
+    if not has(word):
+        raise ValueError(f"Color {word} not found: {unknown(word, colors=True)}")
+    return named(word, "a colour", "colour")
 
 
 def _refuse_gradient(value):
@@ -484,6 +511,7 @@ def interpolate_color(color1: ParsableManimColor, color2: ParsableManimColor, al
     """`color1.interpolate(color2, alpha)`: over red, green, blue and alpha in encoded sRGB. An `alpha`
     that follows a value gives a colour that follows it (`LiveColor`); outside 0 to 1 it goes past
     the two colours, as numbers do."""
+    color1, color2 = (color(c) if isinstance(c, str) else c for c in (color1, color2))
     if _varies(alpha) or isinstance(color1, LiveColor):
         return _mixed(color1, color2, alpha)
     return ManimColor(color1).interpolate(color2, alpha)

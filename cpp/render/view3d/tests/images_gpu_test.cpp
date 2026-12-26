@@ -1,7 +1,9 @@
 // What images on a surface make of it (images.slang), on a GPU: each against the picture that the same material or the same
 // normals give without one, and a colour against the image itself; by every path that shades a triangle.
+#include <bit>
 #include <deque>
 #include <functional>
+#include <numbers>
 
 #include "palladion/gpu/testkit.h"
 #include "raster_frames.h"
@@ -95,6 +97,9 @@ class Films {
     float sky = 1, sun = 1;
   };
   Bytes picture(const Meshes& meshes, const std::vector<scene::Draw3>& draws, How how) {
+    return picture(meshes, show(draws, how.steps, how.sky, how.sun), how);
+  }
+  Bytes picture(const Meshes& meshes, std::shared_ptr<const scene::FrameDescription> shown, How how) {
     Bytes out;
     Ask ask;
     ask.width = kWidth, ask.height = kHeight, ask.steps = how.steps, ask.fused = how.fused, ask.two_views = how.two_views;
@@ -102,11 +107,16 @@ class Films {
     // More than a first view of so few pixels is given, so that a surface in the lists is whole at once.
     ask.pools = {{"nodes", A(kWidth) * kHeight * 16}, {"tail32", 60'000}, {"lists", A(kWidth) * kHeight}};
     // Surfaces one behind another may ask for more, once.
-    for (std::size_t known = 0; known != ask.pools.size() && !::testing::Test::HasFatalFailure();) {
+    std::size_t known = 0;
+    for (int asked = 0; known != ask.pools.size() && !::testing::Test::HasFatalFailure(); ++asked) {
+      if (asked == 4) {
+        ADD_FAILURE() << "it asks for more every time: " << ask.pools.back().first << " " << ask.pools.back().second;
+        break;
+      }
       known = ask.pools.size();
       Frame f;
       [&] {
-        ASSERT_NO_FATAL_FAILURE(instantiate_frame(dev_, reg_, pl_, show(draws, how.steps, how.sky, how.sun), meshes, store_, ask, f));
+        ASSERT_NO_FATAL_FAILURE(instantiate_frame(dev_, reg_, pl_, shown, meshes, store_, ask, f));
         ASSERT_NO_FATAL_FAILURE(run(dev_, nullptr, f, out, nullptr, &ask.pools));
       }();
     }
@@ -193,6 +203,99 @@ TEST(ImagesGpu, AColourIsTheImageAtEachPlace) {
             }
           }
         EXPECT_EQ(worst, 0);
+      }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A sky's picture behind everything: each pixel has what lies its way, wherever the camera looks and however the sky is turned.
+TEST(ImagesGpu, ASkysPictureLiesAllRound) {
+  PLD_GPU_OPEN(dev, tk::options());
+  Films films(*dev);
+  Sheets s;
+  constexpr int kWide = 64, kHigh = 32;
+  // Below where the look bends it, and one channel dark, so that the look leaves the others alone.
+  const auto value = [](int x, int y, int c) { return c == 1 ? 0 : .05 + .6 * double((x * 37 + y * 59 + c * 23) % 64) / 63; };
+  std::vector<std::uint16_t> halves;
+  for (int y = 0; y < kHigh; ++y)
+    for (int x = 0; x < kWide; ++x)
+      for (int c = 0; c < 3; ++c) halves.push_back(std::bit_cast<std::uint16_t>(_Float16(value(x, y, c))));
+  flatbuffers::FlatBufferBuilder fb;
+  fb.Finish(schema::CreateImageDataDirect(fb, kWide, kHigh, nullptr, nullptr, 3, &halves));
+  using V = std::array<double, 3>;
+  const auto cross = [](const V& a, const V& b) { return V{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; };
+  // The sky's three axes in the world: as it is, and turned about two others than the vertical.
+  const double r = std::sqrt(.5), q = std::sqrt(3) / 2;
+  const std::array<V, 3> upright{V{1, 0, 0}, V{0, 1, 0}, V{0, 0, 1}}, turned{V{r, r * .5, r * q}, V{-r, r * .5, r * q}, V{0, -q, .5}};
+  const std::pair<V, V> looks[] = {{{0, 1, 0}, {0, 0, 1}}, {{1, 0, 0}, {0, 0, 1}}, {{0, -1, 0}, {0, 0, 1}}, {{-1, 0, 0}, {0, 0, 1}},
+                                   {{0, 0, 1}, {0, 1, 0}}, {{0, 0, -1}, {r, r, 0}}};
+  const auto image = s.keep(fb);
+  const auto drawn = [&](const V& ahead, const V& up, const std::array<V, 3>& axes, U steps, bool pane) {
+    const V right = cross(ahead, up);
+    scene::DescriptionBuilder b;
+    scene::View v;
+    v.background = {.13f, .27f, .41f};
+    v.frame_size = {12, 8};
+    scene::CameraStep c;
+    c.projection = schema::Projection::Perspective, c.vertical_fov = float(std::numbers::pi / 2), c.near = .1f, c.far = 1000;
+    for (std::size_t k = 0; k < 3; ++k)
+      c.view_from_world[4 * k] = float(right[k]), c.view_from_world[4 * k + 1] = float(up[k]), c.view_from_world[4 * k + 2] = float(-ahead[k]);
+    c.view_from_world[15] = 1;
+    v.steps.push_back(c);
+    if (steps > 1) c.view_from_world[12] = 1e-6f, v.steps.resize(steps, c);
+    b.view(v);
+    scene::Draw3 sky;
+    sky.mesh = scene::sky_box();
+    scene::Mat4 m{};
+    for (std::size_t a = 0; a < 3; ++a)
+      for (std::size_t k = 0; k < 3; ++k) m[4 * a + k] = float(axes[a][k] * 400);
+    m[15] = 1;
+    sky.model = {m};
+    sky.material = {{0, 0, 0, 1}, 0, 0, {1.2f, 1.2f, 1.2f}};  // the exposure takes 1.2 off
+    sky.maps.push_back({Kind::Emission, image, {1, 0, 0, 1, 0, 0}, schema::Spread::Repeat, schema::Spread::Pad});
+    b.draw3(sky);
+    if (pane) {  // half of it is taken by black glass
+      scene::Draw3 d = sheet(s.square({0, 0, 1}, false), false);
+      scene::Mat4 at{};
+      for (std::size_t k = 0; k < 3; ++k)
+        at[k] = float(right[k] * 20), at[4 + k] = float(up[k] * 20), at[8 + k] = float(-ahead[k]), at[12 + k] = float(ahead[k] * 5);
+      at[15] = 1;
+      d.model = {at};
+      d.material.base_color = {0, 0, 0, .5f}, d.translucent = true;
+      b.draw3(d);
+    }
+    return b.finish();
+  };
+  for (const Path& path : paths(*dev))
+    for (const auto& axes : {upright, turned})
+      for (const auto& [ahead, up] : looks) {
+        SCOPED_TRACE(std::string(path.name) + (axes == turned ? ", turned" : "") + ", towards " + std::to_string(ahead[0]) + " " + std::to_string(ahead[1]) + " " + std::to_string(ahead[2]));
+        const Bytes got = films.picture(s, drawn(ahead, up, axes, path.how.steps, path.lists), path.how);
+        ASSERT_FALSE(got.empty());
+        const V right = cross(ahead, up);
+        int worst = 0;
+        for (int y = 0; y < int(kHeight); ++y)
+          for (int x = 0; x < int(kWidth); ++x) {
+            const double a = (x + .5 - kWidth / 2.) / (kHeight / 2.), e = (kHeight / 2. - y - .5) / (kHeight / 2.);
+            V way{}, own{};
+            for (std::size_t k = 0; k < 3; ++k) way[k] = ahead[k] + right[k] * a + up[k] * e;
+            for (std::size_t k = 0; k < 3; ++k) own[k] = axes[k][0] * way[0] + axes[k][1] * way[1] + axes[k][2] * way[2];
+            const double length = std::hypot(own[0], own[1], own[2]), high = std::acos(own[2] / length);
+            if (std::min(high, std::numbers::pi - high) < .5) continue;  // where the columns meet a pixel covers more than one
+            const double u = (.5 + std::atan2(own[0], own[1]) / (2 * std::numbers::pi)) * kWide - .5, w = high / std::numbers::pi * kHigh - .5;
+            const int i = int(std::floor(u)), j = int(std::floor(w));
+            for (int c = 0; c < 3; ++c) {
+              double want = 0;
+              for (int k = 0; k < 4; ++k)
+                want += (k & 1 ? u - i : 1 - u + i) * (k & 2 ? w - j : 1 - w + j) *
+                        value((i + (k & 1) + kWide) % kWide, std::clamp(j + (k >> 1), 0, kHigh - 1), c);
+              want *= path.lists ? .5 : 1;
+              const double have = got[(std::size_t(y) * kWidth + std::size_t(x)) * 4 + std::size_t(c)] / 255.;
+              // The filter's weights have 8 bits each way.
+              const double room = 1 / 128.;
+              worst += have > encoded(want + room) + 1.25 / 255 || have < encoded(std::max(want - room, 0.)) - 1.25 / 255;
+            }
+          }
+        EXPECT_LE(worst, 20);
       }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

@@ -146,10 +146,10 @@ bool shownThen<let kind : uint, let again : bool>(uint k, uint tile, float2 at, 
     float2 goes;
     if (kind == PLAIN || kind == ALONG_GLASS || (g.kinds[tile] & kOne) != 0u) {
         moved = moved || any(abs(starts.here) > kStill);
-        m = { { at - past(r, t) * starts.here, 0.0, 0.0, kNothing, true }, kind == GLASS ? Over.Whole : Over.Nothing, noLayer(), 0.0 };
+        m = { { at - past(r, t) * starts.here, 0.0, 0.0, kNothing, true }, kind == GLASS ? Over.Whole : Over.Nothing, noLayer(), 0.0, 0.0, k };
         goes = interval * starts.here;
     } else {
-        if (!middleAt<kind>(k, tile, at, t, lasts, share, 1.0, starts, moved, m, sum)) return true;
+        if (!middleAt<kind>(k, tile, at, t, lasts, share, starts, moved, m, sum)) return true;
         goes = m.hit.any ? interval * r.motion0.Load(clamped(m.hit.at)) : float2(0);
     }
     float its;
@@ -158,7 +158,7 @@ bool shownThen<let kind : uint, let again : bool>(uint k, uint tile, float2 at, 
         float3 d;
         backgroundLight<kind == GLASS>(m.over, m.layer, c, d);
         sum += share * c.xyz;
-    } else if (kind == GLASS) sum += share * shownOf<true>(sourceOf(r, m.hit.at, m.over, m.layer, m.near, false), m.hit.at, goes, {Take.All, float2(0), 0.0}, its);
+    } else if (kind == GLASS) sum += share * shownOf<true>(sourceOf(r, m.hit.at, m.over, m.layer, m.near, kNowhere), m.hit.at, goes, {Take.All, float2(0), 0.0}, its);
     else if (longWay(goes)) sum += share * shownAlong<false>(r, m.hit.at - 0.5 * goes, m.hit.at + 0.5 * goes);
     else sum += share * shownAbout<false>(r, m.hit.at);
     return true;
@@ -196,7 +196,7 @@ bool shownThen<let kind : uint, let again : bool>(uint k, uint tile, float2 at, 
     if (kind == PLAIN || kind == ALONG_GLASS || (g.kinds[tile] & kOne) != 0u) {
         moved = moved || any(abs(starts.here) > kStill);
         const float2 place = at - f * starts.here, goes = interval * starts.here;
-        const Source from = {r, Over.Whole, noLayer(), 0.0, false};
+        const Source from = {r, Over.Whole, noLayer(), 0.0, kNowhere};
         if (kind == GLASS) sum += share * shownOf<true>(from, place, goes, {Take.All, float2(0), 0.0}, its);
         else if (longWay(goes)) sum += share * shownAlong<false>(r, place - 0.5 * goes, place + 0.5 * goes);
         else sum += share * shownAbout<false>(r, place);
@@ -215,7 +215,7 @@ bool shownThen<let kind : uint, let again : bool>(uint k, uint tile, float2 at, 
         const bool edge = longWay(goes) && !allGoesBy(of, found.at, goes, found.motion);
         near = solidNear(of, clamped(found.at));
         const Taken taken = {edge ? Take.Unhidden : Take.All, found.motion, near};
-        if (kind == GLASS || edge) seen = shownOf<kind == GLASS>(sourceOf(of, found.at, found.over, found.layer, found.near, false), found.at, goes, taken, its);
+        if (kind == GLASS || edge) seen = shownOf<kind == GLASS>(sourceOf(of, found.at, found.over, found.layer, found.near, kNowhere), found.at, goes, taken, its);
         else if (longWay(goes)) seen = shownAlong<false>(of, found.at - 0.5 * goes, found.at + 0.5 * goes);
         else seen = shownAbout<false>(of, found.at);
     }
@@ -223,7 +223,7 @@ bool shownThen<let kind : uint, let again : bool>(uint k, uint tile, float2 at, 
     float2 place, goes;
     Taken passing = {Take.Itself, float2(0), near};
     if (passes(r, starts, at, f, interval, found.motion, passing, place, goes)) {
-        const float3 light = shownOf<kind == GLASS>(sourceOf(r, place, found.over, found.layer, found.near, false), place, goes, passing, its);
+        const float3 light = shownOf<kind == GLASS>(sourceOf(r, place, found.over, found.layer, found.near, kNowhere), place, goes, passing, its);
         seen = lerp(seen, light, its);
     }
     sum += share * seen;
@@ -232,11 +232,7 @@ bool shownThen<let kind : uint, let again : bool>(uint k, uint tile, float2 at, 
 
 #endif
 // The picture of a run of steps from their mean, under the overlay: closeRun without a look.
-float3 closeShown(float3 shown, OverlayRec ov) {
-    if (ov.a == 1.0) return srgbDecode(ov.o);
-    if (ov.a == 0.0 && all(ov.o == 0.0)) return shown;
-    return overlayOver(ov.o, ov.a, shown);
-}
+float3 closeShown(float3 shown, OverlayRec ov) { return ov.a == 1.0 ? srgbDecode(ov.o) : underOverlay(shown, ov); }
 float3 shownUnder(Samples c, OverlayRec ov) {
     const float4 q = sampleShares(ov);
     float3 sum = float3(0);
@@ -264,7 +260,7 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
         for (uint k = 1; k < overlays(); ++k) varies = varies || any(overlayOf(k * kOverlays / overlays(), out, extent.x) != raw);
         if (varies) {
             if (!again) list(g.varied, xy);
-            else if (kind != AMONG_CARDS && kind != AMONG_STILL) shadeOver<kind, true>(tile, xy);  // among cards those are csHiddenOverCards'
+            else shadeOver<kind, true>(tile, xy);
             return;
         }
     } else if (g.overlay != nullptr) raw = overlayRecord(g.overlay, (uint4*)g.over, out, extent.x);
@@ -307,7 +303,7 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
             Starts starts = startsOf<kind>(k, tile, xy);
             for (uint i = 0; i < n; ++i) {
                 float through = 1.0;
-                if (over) through = cards.through(part.x + share * float(i) / float(n), part.x + share * float(i + 1u) / float(n));
+                if (over) through = cards.through(part.x + share * float(i) / float(n), part.x + share * float(i + 1u) / float(n)).x;
                 if (!shownThen<kind, again>(k, tile, at, part.x + share * (float(i) + 0.5) / float(n), lasts, lasts * through, starts, moved, sum)) hidden = true;
             }
         }

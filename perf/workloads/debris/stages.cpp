@@ -24,8 +24,10 @@
 //
 // STEPS is the shutter's: 1, 8, 8v for eight steps from two views (view3d/shutter.h), 8m from one in the middle, or `film`, what a finished video has
 // of itself (cpp/daemon/jobs/src/loop_request.cpp, blur_of): 8v for a frame with 3D in it, and 1 for one without. One JSON
-// object on standard output. With CARDS in the environment the cards are read as pictures (view3d/card_pictures.h), and
-// their layers kept; DUMP names a file that gets the frames' RGBA; with SAME all of them are the first.
+// object on standard output. With PATHS in the environment the cards are drawn from their paths, and not read as pictures
+// (view3d/card_pictures.h); with TAPE the preset is `preview`, whose formulas the interpreter works out and not kernels of
+// their own; with TIER0 the 2D is drawn by today's function; DUMP names a file that gets the frames' RGBA. PLD_SIZES=<MB> says what of
+// a frame's memory is that large.
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -101,7 +103,7 @@ struct Row {
   void print() { std::cout << out.str() << "}" << std::endl; }
 };
 
-bool cards_read() { return std::getenv("CARDS") != nullptr; }
+bool cards_read() { return std::getenv("PATHS") == nullptr; }
 struct Given {
   std::string mode, package;
   U first = 0, count = 0, width = 0, height = 0, steps = 1;
@@ -132,7 +134,7 @@ class Jobs {
     auto& base = bases_[g.two_views + g.middle];
     if (!base) {
       source::Parts parts;
-      parts.overlay = "coverage2d", parts.two_views = g.two_views, parts.middle = g.middle, parts.layers = parts.cards = cards_read();
+      parts.overlay = std::getenv("TIER0") ? "tier0" : "coverage2d", parts.two_views = g.two_views, parts.middle = g.middle, parts.cards = cards_read();
       parts.rays = device_.facts().rays.enabled;
       base = source::make_registry(device_.deviceClass(), parts);
     }
@@ -140,8 +142,9 @@ class Jobs {
     loop::EngineJob& job = made.job;
     job.registry = source::add_kernels(*base, brought.formulas);
     if (brought.shaders) job.registry = source::add_shaders(*job.registry, brought.shaders);
+    if (brought.rows) job.registry = source::add_rows(*job.registry, brought.rows);
     const auto preset = [&](U steps) {
-      return source::make_preset("master-1080p", *job.registry, device_, [&](schema::PresetT& p) {
+      return source::make_preset(std::getenv("TAPE") ? "preview" : "master-1080p", *job.registry, device_, [&](schema::PresetT& p) {
         p.settings->output_width = g.width, p.settings->output_height = g.height;
         p.settings->shutter_steps = steps, p.settings->shutter_angle = steps > 1 ? 180 : 360;
         if (timed) source::rate::time_nodes(p);
@@ -162,7 +165,6 @@ class Jobs {
 };
 
 using Scene = std::shared_ptr<const scene::OpenedScene>;
-source::Blur blur_of(const Given& g, const schema::PresetSettingsT& settings) { return {eval::Shutter::of(settings), g.film}; }
 
 // What the frames hold, at one of them: a scene that draws nothing, or not as many as its row says, is seen here.
 void holds(const scene::FrameDescription& d, Row& row) {
@@ -189,7 +191,7 @@ void frames_made(const Given& g, const Scene& scene, Row& row) {
   loop::Engine engine(*device, {});
   const source::FrameMaker maker(made.job.registry, made.job.preset, engine.residents(), roots_of(g, graph::OutputKind::Surface),
                                  source::ViewBounds::Whole, {}, {}, made.flat);
-  const auto blur = blur_of(g, *made.job.preset->table.settings);
+  const auto blur = maker.blur();
   const regions::ResourceFn resources = [scene](const ir::Hash& id) { return scene->evaluator().resource(id).value_or(std::span<const std::uint8_t>{}); };
   source::Describer worker(scene);
   view3d::ShapeCache shapes;
@@ -381,6 +383,27 @@ void drawn(const Given& g, const std::string& mode, gpu::Device& device, Jobs& j
   loop::EngineOptions options;
   options.poolThreads = g.pool;
   if (passes) options.onContext = [](graph::InstanceContext& c) { c.time_each_dispatch = true; };
+  // PLD_SIZES=<MB>: on standard error what of a frame's memory is that large, by the names of its slots, the largest first. It is
+  // told before the engine says whether the frame has room.
+  if (const char* const least = std::getenv("PLD_SIZES")) {
+    options.onInstance = [least = std::stoull(least) << 20, told = std::make_shared<std::atomic<U>>(0)](loop::JobId, U pos, bool, const graph::Instance& i) {
+      if (told->fetch_add(1) > 1) return;  // the first, and what it became
+      std::vector<std::pair<std::uint64_t, std::string>> large;
+      std::uint64_t all = 0;
+      for (const graph::Unit& u : i.units)
+        for (std::size_t k = 0; k < u.graph.slots.size(); ++k) {
+          const gpu::SlotDecl& slot = u.graph.slots[k];
+          const std::uint64_t bytes = slot.kind == gpu::SlotKind::Texture ? gpu::textureBytes(slot.texture) : slot.bytes;
+          all += bytes;
+          if (bytes >= least) large.emplace_back(bytes, k < u.labels.slots.size() ? u.labels.slots[k] : "");
+        }
+      std::ranges::sort(large, std::greater());
+      std::ostringstream out;
+      out << "position " << pos << ", " << i.units.size() << " units, slots of " << all / 1e6 << " MB\n";
+      for (const auto& [bytes, name] : large) out << "  " << double(bytes) / 1e6 << " MB  " << name << "\n";
+      std::fputs(out.str().c_str(), stderr);
+    };
+  }
   source::rate::GpuTimes times(device);
   times.hook(options);
   std::optional<source::rate::PassTimes> spent;
