@@ -347,7 +347,7 @@ float3 lookedAt(Met m, Ways ways, Guide guide, Lamp* lamps, LobeTableAt table, P
     return got * counts(float(kLooks) * thick * falls, sends.density * leaving / (far * far));
 }
 // As far as the next surface, and what that sends. False: it ends there.
-bool follow(inout Walk w) {
+bool follow1(inout Walk w) {
     TracedFrame* f = g.frame;
     TracedMoment* now = w.path.moment;
     if (w.step == kMostSteps) return false;
@@ -391,11 +391,6 @@ bool follow(inout Walk w) {
     float sentOn = lightLuminance(m.s.emitted) + lightLuminance(max(lobe.matte + lobe.reflected * lobe.bounces, 0.0)) * guide.light;
     const float2 of = w.path.numbers.pair(at), chance = w.path.numbers.pair(at + 1u);
 
-    if ((f->tried & 0xf0u) != 0u && w.step == 0u) {
-        w.trial = (f->tried & 16u) != 0u ? float3(guide.light) : (f->tried & 32u) != 0u ? float3(guide.share) : (f->tried & 64u) != 0u ? float3(g.cells != nullptr ? g.cells[guide.cell].heard / 1000.0 : 0.0)
-            : float3(g.lit != nullptr ? fallingAt(lamps[0], lamps[0].at, m.from, true).thick : 0.0);
-        if (g.cells == nullptr) w.trial = unitOf(scattered);  // or places without grain would get no more
-    }
     // One lamp: of those so far, each as likely as what it brings.
     float all = 0.0, brought = 0.0, pick = w.path.numbers.pair(at + 3u).x;
     uint which = 0u;
@@ -464,6 +459,14 @@ bool follow(inout Walk w) {
     return true;
 }
 
+bool follow(inout Walk w) {
+    const float3 before = w.found.light;
+    const uint step = w.step, tried = g.frame->tried >> 4u & 15u;
+    const bool on = follow1(w);
+    if (tried != 0u && (tried < 8u ? step == tried : step >= tried - 8u)) w.trial += w.found.light - before;  // what is found at that step alone, or from it on
+    return on;
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csPaths(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint index : SV_GroupIndex) {
@@ -487,7 +490,9 @@ void csPaths(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint inde
     Walk w = begun(p, n);
     for (;;) {
         if (follow(w)) continue;
-        const float3 got = (g.frame->tried & 0xf0u) != 0u ? w.trial : select(isfinite(w.found.light), w.found.light, 0.0);
+        const uint tried = g.frame->tried >> 4u & 15u;
+        if (tried != 0u) w.found.light = w.trial;
+        const float3 got = select(isfinite(w.found.light), w.found.light, 0.0);
         // An array that a number indexes would lie in the slowest memory an L4 has.
         [ForceUnroll] for (uint q = 0u; q < 4u; ++q)
             if (q == (n & 3u)) light.of[q] += float4(got, w.found.lit ? 1.0 : 0.0), shown.of[q] += float4(w.found.shown, 0.0);

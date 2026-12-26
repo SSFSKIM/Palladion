@@ -353,7 +353,7 @@ void record(RecordContext& c) {
   if (pass != Paths && pass != Fall) {
     const auto& back = background_of(*view_of(c.frame).source->view);
     const SumsPush p{sum(Light), shown ? sum(Shown) : 0, sum(Squares), sum(PlacesOf), sum(StateOf), before(Light), shown ? before(Shown) : 0, before(Squares), before(PlacesOf), before(StateOf), own(More), own(Pieces), own(Work),
-                     kSamples, c.width | c.height << 16, n.params[kLook].u | first_samples(c.width, c.height) << 8, {back[0], back[1], back[2]}};
+                     kSamples, c.width | c.height << 16, (tried("PLD_RELATIVE", 0) > 0 ? 7u : n.params[kLook].u) | first_samples(c.width, c.height) << 8, {back[0], back[1], back[2]}};
     const U wide = (c.width + 7) / 8, high = (c.height + 7) / 8;
     gpu::Pipeline* const by = pipelines[3 + (pass < Paths ? pass - Begin : pass - Measure + 2)];
     if (pass == Begin || pass == Measure) e->dispatch(by, &p, sizeof p, wide, high);
