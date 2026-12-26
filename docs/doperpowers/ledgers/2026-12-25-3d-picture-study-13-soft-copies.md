@@ -122,25 +122,40 @@ This reference was chosen after the first one, 64 such jittered steps, had put t
 
 **The bar:** no further from it than eight plain steps are in the same case, over the whole frame. The limit is measured in the test and never set from what the copies reach.
 
+The limit is no less than half a step: a right picture is 0.29 off by its rounding to 8 bits alone, and the eight steps less, since they are rounded as the reference's own steps are. The reference itself isn't rounded.
+
 Root of the mean square in steps of 255, 256x144, L40S, copies on one view / eight steps:
 
-- no further: still 2.5/3.4, still light 2.1/3.1, still behind glass 2.5/3.4, over things at rest 1.7/2.2, light 3.8/3.9, light with glass 4.6/4.6
-- further, by the view's own fault (a turning cube uncovers what one view has not seen; where the view is right without copies, they are nearer than eight steps): moving 3.2/2.6, glass 3.9/2.9, cards 3.2/2.7, a solid panel through the crowd 3.0/2.7, a clear one 2.8/2.4, both kinds of light 4.3/3.5, a turning camera 2.2/1.8
+- no further: still 2.5/3.4, still light 2.1/3.1, still behind glass 2.4/3.4, over things at rest 1.7/2.2, light 3.8/3.9, light with glass 4.6/4.6, marks flat on a floor 2.7/2.7, the same at rest 2.8/2.9, large puffs at rest 0.43/0.33 (under the half step)
+- further, by the view's own fault (a turning cube uncovers what one view has not seen; where the view is right without copies, they are nearer than eight steps): moving 3.2/2.6, glass 3.9/2.9, cards 3.2/2.7, a solid panel through the crowd 3.0/2.7, a clear one 2.7/2.4, both kinds of light 4.3/3.5, a turning camera 2.2/1.8
 - the same, by less: overlays 1.8/1.7, overlays with glass 2.3/1.9
-- further, by the copies' own fault: coarse 1.5/0.4
+- further, by the copies' own part and the view's: large leaning puffs 0.87/0.38, the same all facing the camera 0.78/0.38
 
-**What is wrong with the coarse case** (40 copies as large as the picture, soft, leaning). The copies' own error where the view is right, eight steps 0.20 in all but the last:
+**Two faults behind the first numbers** (large puffs were at 1.5, at rest at 0.6):
 
-| | leaning | all facing the camera |
+1. *The look saw dimmed light.* `C`, by which the look knows how light was sent, is at each instant the cover times the light. A copy that is shown as it is dims both, so it leaves `C` its square and not itself. Without that the view ran on light that copies had dimmed: a bright lit wall behind puffs came out up to 7 steps too bright, a dark one too dark. Found by working the frame out on the CPU: the reference agreed with it to half a step, the copies didn't at any choice of what hides what.
+2. *The order.* See below.
+
+**The order, counted in a film that others made** (C5's painted bay, 17,000 to 18,000 strokes seen, all composited on the CPU at 960x540 in the order of their depth at each pixel, and in cheaper orders; colours from the film's own picture):
+
+| | frame 124 | frame 48 | pieces, frame 124 |
+|---|---|---|---|
+| by the distance of their middles | 8.6 | 8.0 | 17,234 |
+| cut into parts of 8 px, each by its middle | 8.4 | 7.6 | 78,138 |
+| cut along squares of 64 px, by the depth in the square's middle | 1.8 | 1.3 | 28,735 |
+| squares of 32 px | 1.3 | 1.5 | 42,718 |
+| squares of 16 px | 1.3 | 1.4 | 77,695 |
+
+- By their middles 9 to 12% of the pixels gave more than a fifth of themselves to the wrong stroke, in all seven frames counted. 98 to 99% of that comes from the 1,828 strokes that lie flat on the water; the leaves, which lean over one another, add next to nothing.
+- Size is not the reason, the place of comparison is. Two marks on a floor lie millimetres apart and metres deep, so their depths tell which is on top only at one common place. That is why parting them does nothing and one grid for all does.
+- Against it speak small steep things, whose planes run off far on the way to a square's middle: tumbling leaves of 22 px go from 0.7 by their middles to 1.4 with squares of 32 px, and to 0.6 with squares of 8.
+
+So copies longer than 16 px whose depth isn't one all over are cut along one grid over the picture, in the same sort; the grid is the finest of 8, 16, 32, 64 and 128 px (twice that in the coarse layer) for which there is room. No list for each cell is built. What is left of the order is stairs of 8 or 16 px along the line where two puffs pass through each other.
+
+**The bay's brightness** (0.9 of a step brighter than by eight steps, 2.3 in the water) is today's fault, not the copies'. Held against the exact picture of the same package, worked out on the CPU at 16 places a pixel and 64 instants, 1080p, whole frame, frame 6:
+
+| | copies on one view | eight steps |
 |---|---|---|
-| as it is, cells of 4 x 4 px | 1.46 | 0.69 |
-| cells of one pixel | 1.42 | 0.60 |
-| no copy in the coarse layer | 1.38 | 0.50 |
+| bay | 0.74, mean -0.06 | 2.58, mean -0.94 |
 
-- The larger part goes when nothing leans. Copies are laid by the distance of their middles, and only those over half opaque are parted where they cross, which these soft ones never are.
-- The coarse layer itself costs little here. It hides its copies by the solids' own motion since `94354cb9ea`; before that this case was at 1.55.
-- 0.50 is left with neither, and 0.53 (eight steps 0.15) in a frame where nothing moves at all. It isn't explained.
-
-These numbers replace a first split that was made with a deliberate fault of a test still built in.
-
-**Not known yet:** why the painted bay comes out 0.9 of a step brighter than by eight steps (2.3 in the water), and any time in the engine.
+Where a card gives off light by the picture that is its opacity too, today's path reads the picture's colour and its opacity apart, each filtered by itself, and multiplies them. The black under texels that nobody sees comes into the colour, and every stroke gets a dark rim. The copies read light times opacity in one.
