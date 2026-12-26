@@ -2506,6 +2506,7 @@ class CutterPlace(Group):
 
     mesh: tuple | None = None
     color_by = None
+    sides_stated = False
 
     @classmethod
     def of(cls, node: Node) -> None:
