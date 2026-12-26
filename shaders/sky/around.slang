@@ -1360,6 +1360,7 @@ float3 openAt(bool all, Pixel x, int2 p, uint k) { return all ? 0.0 : openSky(su
 static const float kFull = .8;   // of the filter's window along a line pair: under it a surface asks for itself
 static const uint kCalm = 16u;   // rays that all agree are enough to ask no more
 
+static const uint kThin = 1u << 10;  // most of what is beside it is another thing
 // Which of its surfaces ask, 0 for one that doesn't: `own`'s second word, k | how it shares on << 2 | sets of 16 rays << 4, 0 for all.
 uint4 lonely(bool all, uint2 id) {
     uint4 out = 0u;
@@ -1377,7 +1378,7 @@ uint4 lonely(bool all, uint2 id) {
         float2 side;
         const Plane m = planeOf(id, key, side);
         float2 low = openness(unpackFound(g.work[workAt(p, own)])), high = low, cover = 1.0, part[2];
-        uint many = 1u;
+        uint many = 1u, beside = 0u;  // of the four pixels next to it, those that show the same surface
         [ForceUnroll] for (uint axis = 0; axis < 2; ++axis) {
             const int2 way = axis == 0u ? int2(1, 0) : int2(0, 1);
             Reach r = reachOf(wide, side[axis]);
@@ -1389,6 +1390,7 @@ uint4 lonely(bool all, uint2 id) {
                 uint index;
                 float w;
                 if (!matching(m, q, index, w)) continue;
+                if (abs(t) == 1) ++beside;
                 Found of;
                 if (!lent<false>(all, q, index, asks, open, false, of)) continue;
                 const float2 v = openness(of);
@@ -1404,19 +1406,18 @@ uint4 lonely(bool all, uint2 id) {
         if (!any(lone)) continue;
         // A floor seen flat has its neighbours along its rows, a leg along its columns: it goes on sharing that way.
         const bool row = ::all(part[0] >= .9 || !lone), column = ::all(part[1] >= .9 || !lone);
-        out[k] = k | (row ? 1u : column ? 2u : 3u) << 2 | 1u << 9;
+        out[k] = k | (row ? 1u : column ? 2u : 3u) << 2 | (beside < 3u ? kThin : 0u) | 1u << 9;
     }
     return out;
 }
-// Where most of a tile's surfaces ask, as in grass and far leaves, one shows for a pixel or less and the eye has the mean of them:
-// those of a key view then send fewer rays each, so that the tile sends no more than about SkyFrame::fine of them, but 16 at least.
+// Where many of a tile's surfaces show for a pixel or two alone, as in grass and far leaves, the eye has the mean of them: those of a key view then send fewer rays each, so that the tile sends no more than about SkyFrame::fine of them, but 16 at least.
 // At an edge few ask, and send all.
 groupshared uint groupLone;
 void alone(bool all, uint2 id, uint at) {
     if (at == 0u) groupLone = 0u;
     GroupMemoryBarrierWithGroupSync();
     const uint4 mine = lonely(all, id);
-    InterlockedAdd(groupLone, uint(mine.x != 0u) + uint(mine.y != 0u) + uint(mine.z != 0u) + uint(mine.w != 0u));
+    InterlockedAdd(groupLone, uint((mine.x & kThin) != 0u) + uint((mine.y & kThin) != 0u) + uint((mine.z & kThin) != 0u) + uint((mine.w & kThin) != 0u));
     GroupMemoryBarrierWithGroupSync();
     const float each = g.frame->fine / float(max(groupLone, 1u));
     const uint sets = !all || each >= float(g.frame->own) ? 0u : each >= 48.0 ? uint(each / 64.0 + .5) * 4u : each >= 24.0 ? 2u : 1u;
@@ -1427,7 +1428,7 @@ void alone(bool all, uint2 id, uint at) {
         if (o >= g.frame->list) continue;
         if ((o & 63u) == 0u) InterlockedAdd(g.own[kBandSizes + 4u * min(o / (all ? kBand : kFrameBand), (all ? kBands : kFrameBands) - 1u)], 1u);
         g.own[kOwnHead + 2u * o] = id.x | id.y << 16;
-        g.own[kOwnHead + 2u * o + 1u] = mine[k] & 15u | sets << 4;
+        g.own[kOwnHead + 2u * o + 1u] = mine[k] & 15u | ((mine[k] & kThin) != 0u ? sets << 4 : 0u);
     }
 }
 [shader("compute")]
