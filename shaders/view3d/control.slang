@@ -72,6 +72,7 @@ void csGlass(uint3 t : SV_DispatchThreadID) {
 }
 
 // What the readers of a view's surfaces (surfaces.slang) get, kSurfaceWords a surface after a pixel's count.
+#include "palladion/tile_light.slang"
 #include "surfaces.slang"
 struct SurfacesArgs {
     SurfaceCamera* camera;
@@ -183,7 +184,7 @@ struct ViewArgs {
 void csView(uint3 t : SV_DispatchThreadID) {
     if (any(t.xy >= gView.size)) return;
     const int2 p = int2(t.xy);
-    float* to = gView.words + 37u * (t.y * gView.size.x + t.x);
+    float* to = gView.words + 38u * (t.y * gView.size.x + t.x);
     const uint edge = gView.edge.Load(int3(p, 0));
     for (uint j = 0; j < 4; ++j) {
         float4 ow = gView.ow.Load(int3(p, 0)), s = gView.light.Load(int3(p, 0));
@@ -203,4 +204,5 @@ void csView(uint3 t : SV_DispatchThreadID) {
             if ((f.samples >> j & 1u) != 0u) to[32u + j] = k == 0u ? 1.0 : float(f.index + 2u);
     }
     to[36] = float(n);
+    to[37] = asfloat(gView.store[lightTile(t.xy, gView.size.x)]);
 }

@@ -54,6 +54,7 @@ void storePixel(uint4 words[4], int2 p, uint front) {
             own = base / 16u + 1u;
         }
     }
+    raiseLight(g.store, uint2(p), gScene.step[0].size.x, brightOf(whole, ow.rgb, sm));
     g.outOW.Store(p, ow);
     g.outS.Store(p, float4(sm, ow.w));
     g.outEdge.Store(p, own);

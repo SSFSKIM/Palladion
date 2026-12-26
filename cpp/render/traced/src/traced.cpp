@@ -276,10 +276,12 @@ Fragment show_plan(std::span<const NodeShape>) {
   PassTemplate show{"light.show", gpu::PassKind::Compute};
   for (const U part : {Light, Shown, Told}) show.uses.push_back({SlotRef::input(0, 0, part), Read, cs});
   for (U part = 0; part < 4; ++part) show.uses.push_back({SlotRef::output(graph::Port::Main, part), Write, cs});
-  f.passes = {std::move(show)};
+  show.uses.back().access = ReadWrite;  // whose first words are cleared
+  f.passes = {{"clear light", gpu::PassKind::Fill, 0, Axis::None, {{SlotRef::output(graph::Port::Main, 3), Write, gpu::kStageCopy}}, {}, {}}, std::move(show)};
   return f;
 }
 void record_show(RecordContext& c) {
+  if (c.template_index == 0) return void(c.list.fill(c.pass, 0, light_words(c.width, c.height) * 4, 0));
   gpu::PassEncoder* e = c.open();
   if (!e) return;
   const Node& n = *c.nodes[0];
@@ -431,7 +433,7 @@ void register_traced(Registry& r) {
   x.modules = {shaders::traced_show()};
   x.pipelines = {gpu::ComputePipelineDesc{x.modules[0], "csShow", "traced.show"}};
   x.plan = [](std::span<const NodeShape> nodes, const PlanContext&) { return show_plan(nodes); };
-  x.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{0, 0, 0, A(c.width) * c.height * 64}}; };
+  x.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{0, 0, 0, (light_records(c.width, c.height) + A(c.width) * c.height) * 64}}; };
   x.sizes = [](const SizeContext&) { return Sizes{}; };
   x.record = record_show;
   require(r.add_implementation(std::move(i), &error));
