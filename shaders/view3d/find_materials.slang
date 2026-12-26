@@ -88,7 +88,8 @@ static const bool kThrough = true;
 static const uint kAcross = 32768u;
 // The crowd has already found each copy once. Every texel is a surface:
 // its own coordinates, footprint and UVs come from the two sides of the tile.
-void writeTile(uint* to, uint index, uint look, uint reads, uint own) {
+void writeTile(uint* to, uint index, uint look, uint told, uint own) {
+    const uint reads = told & 255u;
     const uint i = tileOf(g.tiles, g.blocks, index);
     const CrowdTile t = crowdTiles(g.tiles)[i];
     const TileShape shape = g.draws[look].shape;
@@ -119,6 +120,7 @@ void writeTile(uint* to, uint index, uint look, uint reads, uint own) {
     tileFootprint(to, step.x * t.across, step.y * t.up);
     const PaintedAsk ask = { int2(0), 0u, kNone };
     writePaintedAsk(to + own, ask);
+    if ((told & kStatesPlace) != 0u) writePlaceNormal(to + own, cross(shape.place[1].xyz, shape.place[2].xyz));
 }
 
 #elif defined(VIEW_THROUGH)
@@ -271,7 +273,7 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, ui
 #endif
             if (gPool == kNone) continue;
 #ifdef VIEW_TILES
-            writeTile(g.points + gPool + before[k] * words, from + k, look[k] - 1u, reads, own);
+            writeTile(g.points + gPool + before[k] * words, from + k, look[k] - 1u, c.reads, own);
 #else
 #ifdef VIEW_THROUGH
             uint* to = g.points + gPool + before[k] * words;
@@ -291,10 +293,12 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, ui
             const uint target = k == 0u ? materialTarget(p) : kOfRest | s.index;
 #endif
             const Chunk chunk = chunkOf(SHADED, s.triangle);
-            const MaterialPoint at = pointOf(SHADED, chunk, (ImageHead*)(g.tables + g.tables[2]) + (look[k] - 1u), s, surfacePoint(g.camera, p, s), p, reads);
+            float3 ownNormal;
+            const MaterialPoint at = pointOf(SHADED, chunk, (ImageHead*)(g.tables + g.tables[2]) + (look[k] - 1u), s, surfacePoint(g.camera, p, s), p, reads, ownNormal);
             writeMaterialPoint(to, reads, target, isCopy(SHADED, s.triangle) ? g.tables[4] + chunk.place : look[k] - 1u, at);
             const PaintedAsk ask = { p, k, kNone };
             writePaintedAsk(to + own, ask);
+            if ((c.reads & kStatesPlace) != 0u) writePlaceNormal(to + own, ownNormal);
 #endif
 #endif
         }

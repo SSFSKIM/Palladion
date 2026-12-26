@@ -81,10 +81,26 @@ struct Mark : ILitAtPlace {
         return shown(float3(light.lamps[0].facing.value, light.lamps[0].arrives.value, p.ink));
     }
 };
+struct Gleam : ILitAtPlace {
+    struct Params { float size; float ink; };
+    static const uint reads = 0u;
+    static const uint lamps = 1u;
+    static LightPlace place(Params p, PlacePoint at) {
+        LightPlace o;
+        o.own = 0.0, o.normal = at.normal, o.clear = 0.0;
+        return o;
+    }
+    static Answer eval(Params p, MaterialPoint at, Arriving light) {
+        // The stated place is outside the only unnamed lamp's cone. Even
+        // where the pixel would straddle its rim the mark sees none of it.
+        return shown(float3(light.highlight.xy, light.unshaded.x + light.rest.x));
+    }
+};
 )";
 
 // ---- The scene: cards that lie flat, one for each row, which wear Print or Mark ----------------------------------------------
 
+enum class Probe { Ordinary, Turning, Gleam };
 enum Child : U { Print, Mark };
 struct Row {
   Child child;
@@ -93,12 +109,13 @@ struct Row {
   std::array<double, 2> ink;
   double share;           // Print's
   double mark, mark_ink;  // Mark's
+  bool thin = false;      // zero thickness, but both sides still have length
 };
-constexpr std::array<Row, 5> kRows{{{Print, {-1.5, 0.8, 0}, 0.5, 0.3, {2, 3}, 0.25, 0.5, 9},
+constexpr std::array<Row, 5> kRows{{{Print, {-1.5, 0.8, 0}, 0.5, 0.3, {2, 3}, 0.25, 0.5, 9, true},
                                     {Mark, {1.5, 0.7, 0.1}, 0.6, -0.5, {8, 8}, 0.9, 0.5, 0.25},
                                     {Print, {-1.4, -0.8, 0.2}, 0.7, 1.1, {5, 7}, 1, 0.5, 9},
                                     {Mark, {1.6, -0.9, 0}, 0.5, 2, {8, 8}, 0.9, 0.4, 0.75},
-                                    {Mark, {0, -0.3, 0}, 0.9, 0.4, {8, 8}, 0.9, 0.3, 0.5}}};
+                                    {Mark, {0, -0.3, 0}, 0.9, 0.4, {8, 8}, 0.9, 0.3, 0.5, true}}};
 constexpr Place3 kLamp{0.3, 0.2, 1.6};
 constexpr double kLampSide = 0.4, kSheet = 0.8;  // the panel's side; how high a sheet lies that covers all of x < 0
 
@@ -125,7 +142,7 @@ struct Cards : eval::test::Rows {
     resources.back() = std::move(bytes);
     return n;
   }
-  std::shared_ptr<const scene::OpenedScene> open(bool shadows) {
+  std::shared_ptr<const scene::OpenedScene> open(bool shadows, Probe probe) {
     t().root = frames(2);
     base(camera(), P::Translation, constant({0, 0, 7}));
     // Put the named panel after an entire group of unused shadow casters. Pruning
@@ -142,6 +159,11 @@ struct Cards : eval::test::Rows {
     base(lamp, P::Power, constant({100})), base(lamp, P::LightColor, constant({1, 1, 1}));
     base(lamp, P::Translation, constant({kLamp[0], kLamp[1], kLamp[2]}));
 
+    if (probe == Probe::Gleam) {
+      const U ball = light(0, schema::LightKind::Ball);
+      base(ball, P::Translation, constant({kRows[4].at[0] + .501, kRows[4].at[1], 1}));
+      base(ball, P::Power, constant({100})), base(ball, P::ConeAngle, constant({2 * std::atan(.5)}));
+    }
     const U of = table(U(kRows.size()));
     std::vector<double> places;
     std::vector<float> turns;
@@ -160,7 +182,14 @@ struct Cards : eval::test::Rows {
     };
     schema::CopiesT c;
     c.table = of, c.place = 0, c.turn = 1;
-    c.size = numbers("size", 1, [](const Row& r, U) { return r.size; });
+    c.size = numbers("size", 3, [probe](const Row& r, U k) { return k == 2 && r.thin && probe == Probe::Ordinary ? 0.0 : r.size; });
+    if (probe == Probe::Turning) {
+      // At 1/4 and 3/4 of the frame the row is just shy of half a turn apart.
+      const U angle = numbers("angle", 1, [](const Row& r, U) { return r.roll; });
+      const auto half = .5 * b.column(reads(of, angle)) + (b.time() * 60. - .5) * (std::acos(-1.) - .0004);
+      c.turn = U(this->of(of).columns.size());
+      formula(of, "swing", {b.constant(0), b.constant(0), sin(half), cos(half)}, Kind::Turn);
+    }
     c.which = numbers("which", 1, [](const Row& r, U) { return double(r.child); });
     const U ink = numbers("ink", 2, [](const Row& r, U k) { return r.ink[k]; }), share = numbers("share", 1, [](const Row& r, U) { return r.share; });
     const U mark = numbers("mark", 1, [](const Row& r, U) { return r.mark; }), mark_ink = numbers("tone", 1, [](const Row& r, U) { return r.mark_ink; });
@@ -168,7 +197,7 @@ struct Cards : eval::test::Rows {
     kind.Set(std::move(c));
     const U copies = add(std::move(kind), 0, "Copies");
 
-    const U print = shader(schema::ShaderPoint::PaintedSurface, "Print", kLook), marks = shader(schema::ShaderPoint::PaintedSurface, "Mark", kLook);
+    const U print = shader(schema::ShaderPoint::PaintedSurface, "Print", kLook), marks = shader(schema::ShaderPoint::PaintedSurface, probe == Probe::Gleam ? "Gleam" : "Mark", kLook);
     shader_of(marks).lamps = {lamp};
     const auto by_row = [&](U shader, const char* field, U column, U width) {
       const U v = shader_value(shader, field, std::vector<double>(width, 0));
@@ -187,7 +216,14 @@ struct Cards : eval::test::Rows {
       corners.insert(corners.end(), own.begin(), own.end()), uvs.insert(uvs.end(), uv.begin(), uv.end());
     }
     for (const U look : {print, marks}) {  // Child's order
-      auto& card = *pkg->composition->nodes[flat(copies, mesh_of(corners, uvs))]->kind.AsSurface();
+      const U n = flat(copies, mesh_of(corners, uvs));
+      auto& card = *pkg->composition->nodes[n]->kind.AsSurface();
+      if (probe == Probe::Gleam && look == marks) {
+        const auto red = b.column(reads(of, mark_ink)), green = 1. - red;
+        base(n, P::BaseColor, eval::test::expr({red.id, green.id, b.constant(0).id}));
+        base(n, P::Metalness, eval::test::expr({(red + green).id}));
+        base(n, P::Roughness, eval::test::expr({b.column(reads(of, mark)).id}));
+      }
       card.shader = look, card.casts_shadows = false;
     }
     if (shadows) flat(0, mesh_of({-6, -6, kSheet, 0, -6, kSheet, 0, 6, kSheet, -6, 6, kSheet}, {0, 0, 1, 0, 1, 1, 0, 1}));
@@ -315,9 +351,9 @@ class MaterialTiles : public ::testing::Test {
   }
 
   /// The scene's one frame, prepared as a film's is.
-  void prepare(bool shadows) {
+  void prepare(bool shadows, Probe probe = Probe::Ordinary) {
     shadows_ = shadows;
-    const auto opened = Cards().open(shadows);
+    const auto opened = Cards().open(shadows, probe);
     ASSERT_TRUE(opened);
     workers_ = std::make_shared<SceneWorkers>(opened);
     ASSERT_TRUE(workers_->brought.shaders && workers_->brought.rows);
@@ -329,8 +365,9 @@ class MaterialTiles : public ::testing::Test {
     std::string why;
     registry_ = r.freeze(&why);
     ASSERT_TRUE(registry_) << why;
-    preset_ = make_preset("preview", *registry_, *device, [](schema::PresetT& p) {
-      p.settings->output_width = 160, p.settings->output_height = 90, p.settings->shutter_steps = 1;
+    preset_ = make_preset("preview", *registry_, *device, [probe](schema::PresetT& p) {
+      p.settings->output_width = 160, p.settings->output_height = 90, p.settings->shutter_steps = probe == Probe::Turning ? 2 : 1;
+      p.settings->shutter_angle = 360;
     });
     pipelines_ = begin_pipelines(*registry_, *preset_, *device);
     store_ = std::make_shared<view3d::TestStore>(*device);
@@ -568,6 +605,24 @@ TEST_F(MaterialTiles, EachTexelIsWhatItsShaderSaysThere) {
   // And a frame may ask for none.
   ASSERT_NO_FATAL_FAILURE(run({}, other, 64));
   EXPECT_TRUE(other.empty());
+}
+
+TEST_F(MaterialTiles, TheTileSurvivesHalfATurn) {
+  ASSERT_NO_FATAL_FAILURE(prepare(false, Probe::Turning));
+  std::vector<Record> all;
+  ASSERT_NO_FATAL_FAILURE(run(kTiles, all));
+  check(kTiles, all, false);
+}
+
+TEST_F(MaterialTiles, APolishedMarkSeesItsOwnFinishAndNoLightOutsideACone) {
+  ASSERT_NO_FATAL_FAILURE(prepare(false, Probe::Gleam));
+  std::vector<Record> all;
+  constexpr std::array<Tile, 3> tiles{{{1, 1, 1}, {3, 1, 1}, {4, 1, 1}}};
+  ASSERT_NO_FATAL_FAILURE(run(tiles, all));
+  const auto at = [&](U i, U channel) { return std::bit_cast<float>(all.at(i)[1 + channel]); };
+  EXPECT_GT(at(0, 1), 1.5 * at(0, 0));  // green metal
+  EXPECT_GT(at(1, 0), 1.5 * at(1, 1));  // red metal
+  EXPECT_EQ(at(2, 2), 0.0f);             // just beyond the rim
 }
 
 TEST_F(MaterialTiles, AMarkIsToldTheShadowAtItsPlace) {

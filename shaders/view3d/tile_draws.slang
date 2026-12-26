@@ -6,9 +6,9 @@ struct TileShape {
 struct TileDraw {
     float* matrices;
     float* values;
-    uint stride, steps, params, color;
+    uint stride, steps, params, pad;
     TileShape shape;
     float over[9], below[9];
-    uint pad[2];
+    uint own[5], align;
     Look look;
 };

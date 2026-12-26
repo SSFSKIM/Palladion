@@ -17,6 +17,7 @@ struct Place {
     uint word;      // bit 0: it mirrors; bit 1: it is not at the same place at every step (copied.slang); then the row
 };
 struct Look { float base[4], emission[4], params[4]; uint meta[4]; };  // of the draws' records, with the roughness in emission[3], the metalness in params[0]
+#include "copy_finish.slang"
 struct Draw {
     uint* which;      // which child each row shows (rows.h), at the first step
     float* matrices;  // where each stands: three rows of four
@@ -225,23 +226,7 @@ void copiesWrite(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     }
     for (uint s = 0; moves && s < head.steps; ++s) places[s * head.places + place].word |= 2;
     if (((d.chunk.looks ^ d.chunk.places) >> kRunFrom) == 0) {  // it has a look of its own, by its place
-        Look look = d.look;
-        for (uint k = 0; k < 3; ++k) {
-            if (d.own[0] != kNone) look.base[k] = d.values[d.own[0] + 3 * row + k];
-            if (d.own[3] != kNone) look.emission[k] = d.values[d.own[3] + 3 * row + k];
-        }
-        const uint flags = look.meta[0];
-        if (d.own[0] != kNone && (flags & LOOK_SHOWN) == 0u && !lookTurnsAtPixel(flags)) {
-            const float3 light = toLight(float3(look.base[0], look.base[1], look.base[2]));
-            for (uint k = 0; k < 3; ++k) look.base[k] = light[k];
-        }
-        if (d.own[3] != kNone && (flags & LOOK_SHOWN) == 0u && !emissionTurnsAtPixel(flags)) {
-            const float3 light = toLight(float3(look.emission[0], look.emission[1], look.emission[2]));
-            for (uint k = 0; k < 3; ++k) look.emission[k] = light[k];
-        }
-        if (d.own[1] != kNone) look.params[0] = d.values[d.own[1] + row];
-        if (d.own[2] != kNone) look.emission[3] = d.values[d.own[2] + row];
-        if (d.own[4] != kNone) look.base[3] *= saturate(d.values[d.own[4] + row]);
+        const Look look = finishOf(d.look, d.own, d.values, row);
         ((Look*)(gPush.out + head.looksAt))[place] = look;
     }
     if (head.ownStride != 0) {

@@ -6,6 +6,9 @@ import palladion.graph.material_points;
 #include "crowd_tiles.h.slang"
 #include "tile_draws.slang"
 #include "copy_values.slang"
+#include "palladion/light_colour.slang"
+#include "surface_image.slang"
+#include "copy_finish.slang"
 #include "row_stands.h.slang"
 
 struct Push {
@@ -50,17 +53,20 @@ void csTileCopies(uint3 id : SV_DispatchThreadID) {
     [ForceUnroll] for (uint k = 0; k < 3; ++k) p.high[k] = g.shaded->step->originHigh[k], p.low[k] = g.shaded->step->originLow[k] + at[k];
     p.word = uint(dot(cross(axis[0], axis[1]), axis[2]) < 0.0);
     g.shaded->runs[0].places[i] = p;
-    g.shaded->runs[0].looks[i] = d.look;
+    g.shaded->runs[0].looks[i] = finishOf(d.look, d.own, d.values, tile.row);
     const Chunk chunk = { tile.draw, i, 0u, 0u, 0u, 0u, 1u };
     g.shaded->copies[i] = chunk;
 
     MaterialLook o = g.worn[look];
     const Wear w = ((Wear*)(g.tables + g.wears))[look];
-    const float3 x = cross(axis[1], axis[2]), y = cross(axis[2], axis[0]), z = cross(axis[0], axis[1]);
-    const float volume = dot(axis[0], x), one = volume != 0.0 && isfinite(1.0 / volume) ? 1.0 / volume : 0.0;
-    o.own[0].xyz = x * one, o.own[1].xyz = y * one, o.own[2].xyz = z * one;
-    if (d.color != 0xffffffffu) {
-        [ForceUnroll] for (uint k = 0; k < 3; ++k) o.own[k].w = d.values[d.color + 3u * tile.row + k];
+    // Only the two sides of a texel go back through this map. A card
+    // with zero thickness still has a perfectly good inverse on its plane.
+    const float3 n = cross(tile.across, tile.up);
+    const float one = 1.0 / max(dot(n, n), 1e-30);
+    const float3 across = cross(tile.up, n) * one, up = cross(n, tile.across) * one;
+    [ForceUnroll] for (uint k = 0; k < 3; ++k) {
+        o.own[k].xyz = d.shape.place[1][k] * across + d.shape.place[2][k] * up;
+        if (d.own[0] != 0xffffffffu) o.own[k].w = d.values[d.own[0] + 3u * tile.row + k];
     }
     if (w.count != 0u) {
         uint* words = (uint*)g.worn;

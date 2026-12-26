@@ -16,4 +16,3 @@ uint bitsOf(Field f, float v) {
     default: return v == 0.0 ? 0u : asuint((f.how & kColour) != 0u ? decoded(v) : v);
     }
 }
-

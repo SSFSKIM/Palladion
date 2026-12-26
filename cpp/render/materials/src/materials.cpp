@@ -234,14 +234,14 @@ struct Layout {
 // the place at which a stroke asks for light need not lie on its card.
 struct TileDraw {
   Bytes matrices, values;
-  U stride, steps, params, color;
+  U stride, steps, params, pad;
   float place[3][4];
   std::array<std::array<scene::Vec2, 3>, 2> uv;
   float over[9], below[9];
-  U pad[2];
+  U own[5], align;
   view3d::abi::Look look;
 };
-static_assert(sizeof(TileDraw) == 272);
+static_assert(sizeof(TileDraw) == 288);
 struct TilePush {
   Bytes shaded, tiles, draws, tables, worn, reported;
   U draw_at, wears, first, values, stride, room;
@@ -316,12 +316,13 @@ void tile_addresses(RecordContext& c, gpu::Pipeline* pipeline, const FrameData& 
     const auto where = rows::layout_of(*copy.places);
     t.matrices = input(*copy.places) + 4 * where.matrices;
     t.stride = U(where.matrices_of(1) - where.matrices), t.steps = where.steps;
-    t.color = UINT32_MAX;
+    std::ranges::fill(t.own, UINT32_MAX);
     if (copy.looks) {
       const auto values = rows::layout_of(*copy.looks);
       const auto& plan = copy.looks->ask->plan;
       t.values = input(*copy.looks);
-      if (copy.own[0] != UINT32_MAX) t.color = U(values.kept.at(copy.own[0]));
+      for (std::size_t j = 0; j < copy.own.size(); ++j)
+        if (copy.own[j] != UINT32_MAX) t.own[j] = U(values.kept.at(copy.own[j]));
       t.params = U((params_at - kTileHead) / 4) + 2 * params;
       for (const auto& p : copy.params) {
         const view3d::abi::CopyParam param{U(values.kept.at(p.value) + p.component), plan.values.at(plan.wanted.at(p.value)).width};

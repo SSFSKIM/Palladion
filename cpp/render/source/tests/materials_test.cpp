@@ -148,6 +148,21 @@ struct Marks : ILitAtPlace {
         return shown(still ? float3(sun.arrives.value, 0.1 + 0.8 * random(1u, 0, cell), 0.1 + 0.8 * random(1u, 1, cell)) : float3(1.0, 0.0, 1.0));
     }
 };
+// On a spinning plane the normal in the copy's own space stays +Z.
+struct Rolling : ILitAtPlace {
+    struct Params { float tolerance; };
+    static const uint reads = 0u;
+    static const uint lamps = 1u;
+    static LightPlace place(Params p, PlacePoint at) {
+        LightPlace o;
+        o.own = 0.0, o.clear = 0.0;
+        o.normal = length(at.normal.xy) < p.tolerance ? at.normal : -at.normal;
+        return o;
+    }
+    static Answer eval(Params p, MaterialPoint at, Arriving light) {
+        return shown(light.lamps[0].facing.value > 0.5 ? float3(0.0, 1.0, 1.0) : float3(1.0, 0.0, 1.0));
+    }
+};
 // Under a turning lamp the mark is shown red or green, never a mixture of the two.
 struct Compass : ILitAtPlace {
     struct Params { float threshold; };
@@ -254,10 +269,10 @@ struct Ask {
 };
 
 /// `corners`: with a colour and a value of each of its vertices, by which an engine's own surface is coloured too.
-std::vector<std::uint8_t> card_mesh(bool corners = false) {
+std::vector<std::uint8_t> card_mesh(bool corners = false, bool flat = false) {
   schema::MeshDataT m;
   // Two triangles that meet at an edge and lean from each other, of one side each.
-  m.positions = {-2, -2, 0, 2, -2, 0.4, 2, 2, 0, -2, 2, 0.4};
+  m.positions = {-2, -2, 0, 2, -2, flat ? 0. : 0.4, 2, 2, 0, -2, 2, flat ? 0. : 0.4};
   m.indices = {0, 1, 2, 0, 2, 3};
   for (int k = 0; corners && k < 4; ++k) {
     const double x = m.positions[3 * k], y = m.positions[3 * k + 1];
@@ -617,6 +632,7 @@ void of_marks(eval::test::Package& s, U sun, std::initializer_list<U> nodes, dou
 struct Swarm : eval::test::Rows {
   static constexpr U kRows = 12;
   bool copies = true, told = false, moves = false, clear = false;  // clear: each as much as its row says
+  bool rolling = false;
   bool marks = false;  // painted in brush marks, in the soft shadow of a card that stands still
   bool beside = false;  // the floor goes along, whatever the copies do
   U sun = 0;
@@ -629,12 +645,18 @@ struct Swarm : eval::test::Rows {
 
   std::uint32_t card(U parent) {
     const U n = mesh(parent);
-    resources.back() = card_mesh();
+    resources.back() = card_mesh(false, rolling);
     pkg->composition->nodes[n]->kind.AsSurface()->double_sided = true;
     return n;
   }
   /// The value of each field, by the row's columns or by the numbers of row `k`.
   U material(const std::function<schema::ValueUnion(int column, U width)>& of) {
+    if (rolling) {
+      const U shader = this->shader(At::PaintedSurface, "Rolling", kLook);
+      shader_of(shader).lamps = {sun};
+      shader_value(shader, "tolerance", {.00001});
+      return shader;
+    }
     if (marks) {
       const U shader = this->shader(At::PaintedSurface, "Marks", kLook);
       shader_of(shader).lamps = {sun};
@@ -673,6 +695,7 @@ struct Swarm : eval::test::Rows {
     const U floor = surface(0, u * 14.0 - 7.0, v * 9.0 - 5.0, b.constant(-1.5), 2);
     base(floor, P::BaseColor, constant({0.4, 0.4, 0.45}));
     if (beside) tween(floor, P::Translation, span, constant({0, 0, 0}), constant({0.2, 0, 0}));
+    if (rolling) sun = light();
     if (marks) sun = in_soft_shadow(*this, {-0.6, -0.4, 1.4});
     const auto drift = [&](U n) { if (moves) tween(n, P::Translation, span, constant({0, 0, 0}), constant({0.7, 0.2, 0})); };
     if (copies) {
@@ -697,6 +720,7 @@ struct Swarm : eval::test::Rows {
       kind.Set(std::move(c));
       const U n = add(std::move(kind), 0, "Copies");
       drift(n);
+      if (rolling) tween(n, P::Rotation, span, constant({0, 0, 0, 1}), constant({0, 0, 1, 0}));
       const U shader = material([&](int column, U width) {
         std::vector<U> out;
         for (U x = 0; x < width; ++x) out.push_back(b.column(reads(rows, U(column), x)).id);
@@ -1020,6 +1044,22 @@ TEST_F(Materials, AMarkHasOneLightFromEdgeToEdge) {
     EXPECT_GT(whole, 30u);
     EXPECT_GT(half, 4u);
     EXPECT_GT(tones.size(), 5u);
+  }
+}
+
+TEST_F(Materials, ASpinningCopyKeepsTheNormalOfItsMark) {
+  Swarm s;
+  s.rolling = true;
+  Pictures out;
+  ASSERT_NO_FATAL_FAILURE(draw(s.open(2), Ask{.steps = 8, .frames = 2}, out));
+  for (const auto& image : out) {
+    U right = 0, wrong = 0;
+    for (std::size_t i = 0, stride = image.size() / (kWide * kHigh); i + 2 < image.size(); i += stride) {
+      right += image[i] < 8 && image[i + 1] > 245 && image[i + 2] > 245;
+      wrong += image[i] > 245 && image[i + 1] < 8 && image[i + 2] > 245;
+    }
+    EXPECT_EQ(wrong, 0u);
+    EXPECT_GT(right, 40u);
   }
 }
 

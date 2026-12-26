@@ -340,7 +340,7 @@ float3 restLight(Lit* lit, int2 p, Surface f, LitSpot spot, uint named, Scatteri
     Lobe white = lobeOf(s);
     white.matte = 1.0;
     const uint2 mine = lampsFor(lit, drawOf(SHADED, f.triangle));
-    const PixelOn pixel = pixelOn(lit, s.position, f.flat);
+    const PixelOn pixel = spot.stated ? pointOn() : pixelOn(lit, s.position, f.flat);
     float3 light = 0.0;
     for (uint k = 0u; k < lit->lamps; ++k) {
         if ((named >> k & 1u) != 0u || !hasLamp(mine, k)) continue;
@@ -365,7 +365,7 @@ float3 highlight(Lit* lit, int2 p, Surface f, LitSpot spot, Scattering s, inout 
     Lamp* lamps = spot.lamps(lit);
     const Lobe lobe = mirrorOf(lit, s);
     const uint2 mine = lampsFor(lit, drawOf(SHADED, f.triangle));
-    const PixelOn pixel = pixelOn(lit, s.position, f.flat);
+    const PixelOn pixel = spot.stated ? pointOn() : pixelOn(lit, s.position, f.flat);
     float3 light = 0.0;
     for (uint k = 0u; k < lit->lamps; ++k) {
         if (!hasLamp(mine, k)) continue;
@@ -387,7 +387,7 @@ Amount shine<let Longer : bool>(Lit* lit, int2 p, Surface f, LitSpot spot, inout
     Lamp* lamps = spot.lamps(lit);
     const Lobe lobe = mirrorOf(lit, s), toX = mirrorOf(lit, x), toY = mirrorOf(lit, y);
     const uint2 mine = lampsFor(lit, drawOf(SHADED, f.triangle));
-    const PixelOn pixel = pixelOn(lit, s.position, f.flat);
+    const PixelOn pixel = spot.stated ? pointOn() : pixelOn(lit, s.position, f.flat);
     Amount light = Amount(0.0);
     for (uint k = 0u; k < lit->lamps; ++k) {
         if (!hasLamp(mine, k)) continue;

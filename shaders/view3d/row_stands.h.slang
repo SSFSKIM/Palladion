@@ -30,9 +30,19 @@ Stands between(Stands a, Stands b, float f) {
     if (abs(dot(r[0], r[1])) + abs(dot(r[1], r[2])) + abs(dot(r[2], r[0])) > 1e-2 || abs(dot(r[0], r[0]) - 1) + abs(dot(r[1], r[1]) - 1) > 1e-2) return o;  // it is no turn
     const float3 axis = 0.5 * float3(r[2].y - r[1].z, r[0].z - r[2].x, r[1].x - r[0].y);
     const float sine = length(axis), cosine = 0.5 * (r[0].x + r[1].y + r[2].z - 1);
-    if (sine < 1e-3) return o;  // straight is then within a millionth of its size
+    if (cosine > 0.0 && sine < 1e-3) return o;  // straight is then within a millionth of its size
     const float angle = atan2(sine, cosine) * f, si = sin(angle), co = cos(angle), by = pow(s, f);
-    const float3 n = axis / sine;
+    float3 n;
+    if (cosine >= 0.0) n = axis / sine;
+    else {
+        // As in scene::Between, the symmetric part minus cosine I is
+        // (1 - cosine) n nᵀ. Its longest column stays well conditioned
+        // near a half turn. At exactly half, choose its positive sign.
+        const uint k = r[0].x >= r[1].y && r[0].x >= r[2].z ? 0u : r[1].y >= r[2].z ? 1u : 2u;
+        float3 along = 0.5 * (r[k] + float3(r[0][k], r[1][k], r[2][k]));
+        along[k] -= cosine;
+        n = normalize(along) * (dot(along, axis) < 0.0 ? -1.0 : 1.0);
+    }
     o.x = by * (a.x * co + cross(n, a.x) * si + n * (dot(n, a.x) * (1 - co)));
     o.y = by * (a.y * co + cross(n, a.y) * si + n * (dot(n, a.y) * (1 - co)));
     o.z = by * (a.z * co + cross(n, a.z) * si + n * (dot(n, a.z) * (1 - co)));

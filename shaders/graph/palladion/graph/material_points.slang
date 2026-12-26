@@ -284,12 +284,15 @@ public Arriving readArriving(uint* from, uint reads, MaterialNormals n, float ex
 // It lies where what arrives there will: two words for who works that out (shaders/view3d/painted_asks.slang), and then the
 // author's answer as it was given.
 
-public PlacePoint placePointOf(MaterialPoint at, MaterialLook look) {
+// Save the mesh normal where the author's answer will go. Turning a packed
+// world normal back to the mesh would give one mark several normals as it spins.
+public void writePlaceNormal(uint* arriving, float3 n) {
+    arriving[2] = asuint(n.x), arriving[3] = asuint(n.y), arriving[4] = asuint(n.z);
+}
+public PlacePoint placePointOf(MaterialPoint at, uint* arriving) {
     PlacePoint o;
-    // Normals go by the inverse transpose of what places go by, and `look.own` is the inverse for the way back: so its cofactors.
-    const float3 a = look.own[0].xyz, b = look.own[1].xyz, c = look.own[2].xyz, n = at.front ? at.normal : -at.normal;
-    const float3 x = cross(b, c), turned = float3(dot(x, n), dot(cross(c, a), n), dot(cross(a, b), n)) * (dot(a, x) < 0.0 ? -1.0 : 1.0);
-    o.own = at.own, o.normal = turned / max(length(turned), 1e-30);
+    const float3 n = asfloat(uint3(arriving[2], arriving[3], arriving[4]));
+    o.own = at.own, o.normal = n / max(length(n), 1e-30);
     o.uv = at.uv, o.uv2 = at.uv2, o.color = at.color, o.value = at.value;
     return o;
 }
