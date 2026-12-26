@@ -24,7 +24,7 @@ public struct MaterialView {
     public uint heads;    // where the ImageHeads of the draws' looks lie, in words from the draws' words
     public uint copies;   // the first of the looks that places of copies have
     public uint through;  // 1: of its see-through fragments
-    public uint pad3;
+    public uint none;     // 0
 };
 // Of a surface.
 public struct MaterialLook {
@@ -108,17 +108,19 @@ public void writeMaterialPoint(uint* to, uint reads, uint target, uint look, Mat
     if ((reads & kReadsValue) != 0u) to[n] = asuint(at.value);
 }
 
-// A point that was never written, held to as many bits.
-public MaterialPoint heldPoint(MaterialPoint at, uint reads) {
+// A point that was never written, held to as many bits as one that was. `none` is 0, and no compiler knows it: where the two
+// halves of a pair of words are seen to undo each other a driver leaves both out, and the numbers keep bits that they lose elsewhere.
+float2 heldHalves(float a, float b, uint none) { return fromHalves(halves(a, b) ^ none); }
+public MaterialPoint heldPoint(MaterialPoint at, uint reads, uint none) {
     at.flatNormal = fromOctahedral(octahedral(at.flatNormal)), at.normal = fromOctahedral(octahedral(at.normal));
-    const float2 a = fromHalves(halves(at.normalX.x, at.normalX.y)), b = fromHalves(halves(at.normalX.z, at.normalY.x)), c = fromHalves(halves(at.normalY.y, at.normalY.z));
+    const float2 a = heldHalves(at.normalX.x, at.normalX.y, none), b = heldHalves(at.normalX.z, at.normalY.x, none), c = heldHalves(at.normalY.y, at.normalY.z, none);
     at.normalX = float3(a, b.x), at.normalY = float3(b.y, c);
     if ((reads & kReadsUv) != 0u) {
-        at.uvX = fromHalves(halves(at.uvX.x, at.uvX.y)), at.uvY = fromHalves(halves(at.uvY.x, at.uvY.y));
+        at.uvX = heldHalves(at.uvX.x, at.uvX.y, none), at.uvY = heldHalves(at.uvY.x, at.uvY.y, none);
         at.tangent = float4(fromOctahedral(octahedral(at.tangent.xyz)), at.tangent.w > 0.0 ? 1.0 : at.tangent.w < 0.0 ? -1.0 : 0.0);
     }
-    if ((reads & kReadsUv2) != 0u) at.uv2X = fromHalves(halves(at.uv2X.x, at.uv2X.y)), at.uv2Y = fromHalves(halves(at.uv2Y.x, at.uv2Y.y));
-    if ((reads & kReadsColor) != 0u) at.color = float4(fromHalves(halves(at.color.x, at.color.y)), fromHalves(halves(at.color.z, at.color.w)));
+    if ((reads & kReadsUv2) != 0u) at.uv2X = heldHalves(at.uv2X.x, at.uv2X.y, none), at.uv2Y = heldHalves(at.uv2Y.x, at.uv2Y.y, none);
+    if ((reads & kReadsColor) != 0u) at.color = float4(heldHalves(at.color.x, at.color.y, none), heldHalves(at.color.z, at.color.w, none));
     return at;
 }
 

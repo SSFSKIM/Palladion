@@ -126,6 +126,7 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, ui
             return;
         }
     }
+    GroupMemoryBarrierWithGroupSync();  // before the next turn writes what this one read
 #endif
     for (uint turn = 0u; turn < 256u; ++turn) {  // a turn for each material that the group shows
         if (i == 0u) {

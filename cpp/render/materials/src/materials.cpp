@@ -79,7 +79,7 @@ struct View {
   U pad1 = 0;
   float scene[3];
   U pad2 = 0;
-  U heads = 0, copies = 0, through = 0, pad3 = 0;
+  U heads = 0, copies = 0, through = 0, none = 0;
 };
 static_assert(sizeof(View) == 96);
 struct Look {

@@ -47,6 +47,6 @@ public FoundPoint foundPoint(uint* shaded, MaterialView* view, uint* points, uin
     const float2 at = float2(p) + on.place;
     const float3 aside = view->across * at.x + view->down * at.y;
     const float3 position = view->origin + view->ahead * on.depth + aside * (view->perspective != 0.0 ? on.depth : 1.0);
-    o.at = heldPoint(pointOf(v, chunk, (ImageHead*)(draws + view->heads) + look, on, position, p, reads), reads);
+    o.at = heldPoint(pointOf(v, chunk, (ImageHead*)(draws + view->heads) + look, on, position, p, reads), reads, view->none);
     return o;
 }
