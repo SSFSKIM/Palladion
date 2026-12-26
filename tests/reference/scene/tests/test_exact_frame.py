@@ -221,8 +221,8 @@ def test_a_frame_without_3d(tmp_path):
 
 
 def test_a_lid_under_a_sky(tmp_path):
-    def room():
-        sky = Light(kind="environment", key="sky")
+    def room(casts):
+        sky = Light(kind="environment", key="sky", casts_shadows=casts)
         sky.color, sky.illuminance = (1.0, 1.0, 1.0), 0.4
         lid = Surface(positions=[(x, y, 5) for x, y, _ in SHEET["positions"]], indices=SHEET["indices"], key="lid")
         lid.base_color = (0.0, 0.0, 0.0)
@@ -230,8 +230,22 @@ def test_a_lid_under_a_sky(tmp_path):
         floor.base_color, floor.metalness, floor.roughness = (1.0, 1.0, 1.0), 1.0, 0.0
         return draw(tmp_path, floor, lid, sky, camera(), options=("--surface", "defined"))
 
-    _, picture, record = room()  # a black lid sends nothing on, and keeps all of it off
+    _, picture, _ = room(False)  # everywhere, while nothing else comes from all round
+    assert np.allclose(picture, encoded(0.4), atol=4e-3)
+    _, picture, record = room(True)  # a black lid sends nothing on, and keeps all of it off
     assert np.allclose(picture, 0, atol=4e-3) and record["fill_rule"] == "measured 52" and "sky_sent_on" not in record
+
+
+def test_the_daylight_of_an_automatic_fill(tmp_path):
+    # In the open an even surface has it whole beside its sun: an eighth of what that gives, from all round, in a sky's colour.
+    far = 2.0 / np.pi / 8 * np.array([.70, 1.036, 1.53])
+    for options in ((), ("--light", "all")):
+        _, picture, _ = draw(tmp_path, sheet(), sun(), Light(kind="fill", key="fill"), camera(), options=("--surface", "matte", *options))
+        assert np.allclose(picture, encoded(.5 * (2.0 / np.pi + far)), atol=6e-3)
+    stated = Light(kind="fill", key="fill", color=(1.0, 1.0, 1.0))
+    stated.illuminance = .3
+    _, picture, _ = draw(tmp_path, sheet(), sun(), stated, camera(), options=("--surface", "matte"))
+    assert np.allclose(picture, encoded(.5 * (2.0 / np.pi + .3)), atol=4e-3)
 
 
 def test_a_picture_as_the_sky(tmp_path):
