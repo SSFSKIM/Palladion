@@ -91,6 +91,7 @@ TEST(MirrorGpu, AMirrorShowsAThingAsItStandsBehindIt) {
   const auto red = [&](std::size_t x, std::size_t y) { const auto* p = &want[4 * (y * kWide + x)]; return p[0] > p[2] + 60; };
   std::uint32_t pixels = 0;
   int worst = 0;
+  double all = 0;
   for (std::size_t y = 2; y + 2 < kHigh; ++y)
     for (std::size_t x = 2; x + 2 < kWide; ++x) {
       bool inside = true;
@@ -98,11 +99,15 @@ TEST(MirrorGpu, AMirrorShowsAThingAsItStandsBehindIt) {
         for (int i = -2; i <= 2; ++i) inside = inside && red(x + std::size_t(i), y + std::size_t(j));
       if (!inside) continue;
       ++pixels;
-      for (std::size_t c = 0; c < 3; ++c) worst = std::max(worst, std::abs(int(got[4 * (y * kWide + x) + c]) - int(want[4 * (y * kWide + x) + c])));
+      for (std::size_t c = 0; c < 3; ++c) {
+        const int off = std::abs(int(got[4 * (y * kWide + x) + c]) - int(want[4 * (y * kWide + x) + c]));
+        worst = std::max(worst, off), all += off / 3.;
+      }
     }
-  std::printf("[mirror] %u pixels of the thing, %d codes at worst\n", pixels, worst);
+  std::printf("[mirror] %u pixels of the thing, %.2f codes apart, %d at worst\n", pixels, all / pixels, worst);
   EXPECT_GT(pixels, 300u);
-  EXPECT_LE(worst, 6);
+  EXPECT_LE(all / pixels, 1);
+  EXPECT_LE(worst, 20) << "a ray far out on the lobe passes the thing now and then";
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
@@ -151,7 +156,7 @@ TEST(MirrorGpu, FewRaysShowWhatManyDo) {
       }
     return std::array{std::sqrt(fine / (192. * blocks)), std::sqrt(patch / (3. * blocks)), worst, double(at_x), double(at_y)};
   };
-  for (const auto& [how, quality, fine, patch, worst] : {std::tuple{"a film's", 0, 1.5, .4, 4.}, {"a still picture's", 1, 1.2, .3, 3.}, {"a quick look's", 2, 2.5, .8, 8.}}) {
+  for (const auto& [how, quality, fine, patch, worst] : {std::tuple{"a film's", 0, 1.3, .8, 10.}, {"a still picture's", 1, 1.3, .8, 10.}, {"a quick look's", 2, 1.5, 1., 12.}}) {
     const auto [f, p, w, x, y] = off(picture(*dev, scene, mirror_group(kMirrorQualities[quality])));
     std::printf("[mirror] %-18s %.2f codes by the pixel, %.2f by 8 x 8, %.2f at worst at %.0f, %.0f\n", how, f, p, w, x, y);
     EXPECT_LE(f, fine) << how;

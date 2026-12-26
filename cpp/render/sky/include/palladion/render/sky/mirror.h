@@ -30,8 +30,8 @@ struct MirrorQuality {
   std::uint32_t first, own, times, steps, least, seen;
 };
 /// What a film is drawn with; the most, for a still picture; the least; and one that tests hold the others to.
-inline constexpr MirrorQuality kMirrorQualities[] = {{1, 4, 1, 8, 10, 30}, {1, 4, 4, 8, 10, 10}, {1, 0, 1, 2, 100, 0}, {64, 0, 1, 8, 0, 0}};
-std::string mirror_group(const MirrorQuality&);  // "1.4.1.8.10.30"
+inline constexpr MirrorQuality kMirrorQualities[] = {{1, 4, 1, 8, 10, 50}, {1, 4, 4, 8, 10, 10}, {1, 0, 1, 2, 100, 0}, {64, 0, 1, 8, 0, 0}};
+std::string mirror_group(const MirrorQuality&);  // "1.4.1.8.10.50"
 
 /// After register_sky.
 void register_mirror(graph::Registry&);
