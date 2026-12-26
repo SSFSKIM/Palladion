@@ -1569,16 +1569,14 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       if (below_of(world.air[a].node, light.stands_in())) lamp.stands_in_air.push_back(a), world.air[a].pictures = true;
   }
   world.all_light = choices.all_light, world.primaries = choices.primaries;
-  // A sky or an environment that casts sends light on though no fill asks for it. One that doesn't is everywhere, unless there
-  // is a fill. And under suns with nothing else about them an automatic fill has a little light of its own, from far off.
-  bool skies = false, casts = false, stated = false, filled = false;
+  // A sky or an environment that casts sends light on though no fill asks for it. And under suns with nothing else about them an automatic fill has a little light of its own, from far off.
+  bool skies = false, casts = false, stated = false;
   for (const schema::Node* n : nodes)
     if (const schema::Light* l = n->kind_as_Light()) {
       const bool sky = l->kind() == schema::LightKind::Sky || l->kind() == schema::LightKind::Environment, fill = l->kind() == schema::LightKind::Fill;
-      skies = skies || sky, casts = casts || (sky && l->casts_shadows()), filled = filled || fill, stated = stated || (fill && !l->automatic());
+      skies = skies || sky, casts = casts || (sky && l->casts_shadows()), stated = stated || (fill && !l->automatic());
       if (fill && l->automatic()) automatic = l;
     }
-  world.sky_kept_off = choices.all_light || casts || filled;
   const eval::EvaluatedNode* own = automatic_node ? &now.nodes[*automatic_node] : nullptr;
   const double scale = automatic ? own ? (*own)[PropertyId::Illuminance][0] : 0 : casts ? 1 : 0;
   Vec far;
@@ -1594,6 +1592,9 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     const Vec stated_light = world.fill.radiance;
     sent_on(world, package, evaluator, now, then, given, scale, far);
     fill_mirrored += world.fill.radiance - stated_light;
+    // A sky that casts nothing is everywhere, while nothing else comes from all round.
+    const auto shines = [](const Fill::Place& p) { return p.sent != Fill::Sent{}; };
+    world.sky_kept_off = casts || largest(world.fill.radiance) > 0 || largest(fill_mirrored) > 0 || std::any_of(world.fill.places.begin(), world.fill.places.end(), shines);
   }
   if (weighed) world.sky_mirrored = sky_mirrored, world.fill_mirrored = fill_mirrored;
   if (choices.fill_reach) world.fill.reach = *choices.fill_reach;
