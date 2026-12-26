@@ -70,9 +70,14 @@ void register_overlay(graph::Registry& r, const std::string& name, bool layers, 
       if (!r.prefer(kind, gpu::DeviceClass::VulkanCore, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
 }
 
+bool reads_cards(const graph::RegistrySnapshot& r) {
+  const auto kinds = r.implemented_kinds();
+  return std::ranges::find(kinds, coverage2d::kCardsKind) != kinds.end();
+}
+
 void register_two_views(graph::Registry& r, const view3d::ShutterOptions& with) {
   view3d::register_shutter(r, with);
-  if (r.kind(view3d::kWideLit)) view3d::register_shutter_lookup(r);
+  if (r.kind(view3d::kWideLit)) view3d::register_shutter_lookup(r, with);
 }
 
 }  // namespace
@@ -100,7 +105,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
   // A Mac's device that was not opened for rays draws the lamps without their shadows, by engine.view3d.
   if (parts.lit && (parts.rays || cls == gpu::DeviceClass::VulkanCore)) {
     view3d::register_surfaces_kind(r), view3d::register_surfaces(r);
-    view3d::register_lit_kind(r), view3d::register_lit(r);
+    view3d::register_lit_kind(r), view3d::register_lit(r, view3d::ViewStorage::Stored, view3d::TileResolve::PerFrame, cards);
     if (parts.rays) rays::register_rays(r), shadows::register_shadows(r), view3d::register_key_surfaces(r), sky::register_sky(r);
     // Its kernels are not on Metal yet: there polished things mirror the sky and the lamps alone.
     if (parts.rays && parts.mirrors && cls == gpu::DeviceClass::VulkanCore) sky::register_mirror(r);
@@ -143,7 +148,7 @@ std::shared_ptr<const graph::RegistrySnapshot> add_shaders(const graph::Registry
   graph::Registry r(base);
   package::add_shaders(r, shaders);
   materials::add_space(r, shaders);
-  materials::add_materials(r, shaders);
+  materials::add_materials(r, shaders, reads_cards(base));
   if (shaders && std::ranges::any_of(shaders->shaders(), [](const auto& s) { return eval::on_surface(s.point); })) sky::add_mirror_materials(r);
   return r.freeze();
 }
@@ -209,8 +214,7 @@ std::shared_ptr<const graph::RegistrySnapshot> add_planes(const graph::RegistryS
 
 std::shared_ptr<const graph::RegistrySnapshot> add_two_views(const graph::RegistrySnapshot& base) {
   graph::Registry r(base);
-  const auto kinds = r.implemented_kinds();
-  const view3d::ShutterOptions with{.cards = std::ranges::find(kinds, coverage2d::kCardsKind) != kinds.end()};
+  const view3d::ShutterOptions with{.cards = reads_cards(base)};
   register_two_views(r, with), view3d::register_shutter_codes(r, with);
   return r.freeze();
 }

@@ -1024,16 +1024,19 @@ void each_taken(const std::vector<NodePrep>& nodes, std::uint32_t user, const Pa
   if (use.form != 0xFFFFFFFFu) {
     const auto lies = [&](std::uint32_t n, std::int32_t common, bool apart) {  // reads.cpp
       constexpr S::PropertyId stands[] = {S::PropertyId::WorldChoice, S::PropertyId::Distance};
+      const bool sheets = nodes[user].card != nodes[n].card;  // each up to its own (sheets_of)
       for (const std::uint32_t from : {user, n})
-        for (std::int32_t m = std::int32_t(from); m != common; m = nodes[std::size_t(m)].parent) {
+        for (std::int32_t m = std::int32_t(from), to = sheets ? nodes[from].card : common; m != to; m = nodes[std::size_t(m)].parent) {
           place(std::uint32_t(m));
-          if (apart) values(std::uint32_t(m), Ids(stands));
+          if (apart && !sheets) values(std::uint32_t(m), Ids(stands));
         }
     };
     values(use.node, Ids(kFormPaintProps)), values(use.form, Ids(kFormProps)), points(use.form);
     for (const PaintPrep::LightPrep& l : use.lights) {
       values(l.node, Ids(kLightProps)), values(l.lamp, Ids(kLampProps));
       for (const std::uint32_t s : l.stops) values(s, Ids(kStopProps));
+      constexpr S::PropertyId direction[] = {S::PropertyId::Translation};
+      if (l.light.far) values(l.lamp, Ids(direction));  // wherever it stands (reads.cpp)
       lies(l.lamp, l.apart ? -1 : l.common, l.apart);
     }
     for (const PaintPrep::CasterPrep& c : use.casters) {
@@ -1584,22 +1587,22 @@ struct SceneEvaluator::Impl {
   /// The place of `lamp`'s origin, by how the two lie.
   std::array<double, 3> place_by(const std::array<Lying, 2>& two, std::uint32_t lamp, const StepScene& scene, const Activation& activation) const;
   /// A FormLamp in the space of `part`: a near one's place, and what a unit of its own is there; a far one's direction, as
-  /// long as its Translation. Under `common`, a node that holds both or -1, or, where they lie apart (reads.h lie_apart), as
-  /// place_in has it. NaN where the part has no size.
+  /// long as its Translation. `under`: the nodes that the lamp and the part are placed under for one another, one that holds both
+  /// or the sheet of each (reads.h sheets_of), or nothing where they lie apart (lie_apart), as place_in has it. NaN where the part has no size.
   struct LampIn {
     std::array<double, 3> at;
     double unit = 1;
   };
-  /// How `caster`'s space lies in that of `part`, under `common` as a lamp_in's: its map, and how high its origin stands over it.
+  /// How `caster`'s space lies in that of `part`, `under` as a lamp_in's: its map, and how high its origin stands over it.
   /// NaN as there.
   struct CasterIn {
     std::array<double, 6> place{};
     double height = 0;
   };
-  CasterIn caster_in(std::uint32_t caster, std::uint32_t part, std::optional<std::int32_t> common, const StepScene& scene) const;
-  /// The two under `common`, or, without one, each as `lying` has it.
-  std::optional<std::array<Lying, 2>> two_of(std::uint32_t n, std::uint32_t part, std::optional<std::int32_t> common, const StepScene& scene) const;
-  LampIn lamp_in(std::uint32_t lamp, bool far, std::uint32_t part, std::optional<std::int32_t> common, const StepScene& scene) const;
+  CasterIn caster_in(std::uint32_t caster, std::uint32_t part, std::optional<std::array<std::uint32_t, 2>> under, const StepScene& scene) const;
+  /// The two, each in its space of `under`, or, without them, as `lying` has it.
+  std::optional<std::array<Lying, 2>> two_of(std::uint32_t n, std::uint32_t part, std::optional<std::array<std::uint32_t, 2>> under, const StepScene& scene) const;
+  LampIn lamp_in(std::uint32_t lamp, bool far, std::uint32_t part, std::optional<std::array<std::uint32_t, 2>> under, const StepScene& scene) const;
   /// A Seen read (package.fbs). NaN where the frame could not show it.
   std::array<double, 10> seen(std::uint32_t node, std::uint32_t through, const StepScene& scene) const;
   /// Every layout made, refused by name where one is none, or begins as seen where the film shows another entry just before.

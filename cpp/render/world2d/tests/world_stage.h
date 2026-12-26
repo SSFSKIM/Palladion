@@ -158,7 +158,7 @@ class Stage {
     const regions::FrameContext context(d, *p->settings, resources, std::move(data));
     std::optional<graph::WorldInputs> inputs;
     if (world) inputs = world_inputs(*world);
-    auto built = graph::build_today(*d, *reg, {{graph::OutputKind::Rgba8}, false, false}, read, {}, nullptr, {}, inputs ? &*inputs : nullptr);
+    auto built = graph::build_today(*d, *reg, {{graph::OutputKind::Rgba8}, false, false}, read, {}, {}, {}, inputs ? &*inputs : nullptr);
     must(built.graph.has_value(), built.errors.empty() ? "" : built.errors[0].to_string());
     const auto canonical = graph::canonical(*built.graph);
     const auto lowered = graph::lower(canonical.shape, *preset, *reg);
