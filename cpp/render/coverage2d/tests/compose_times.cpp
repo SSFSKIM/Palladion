@@ -69,7 +69,7 @@ std::vector<std::pair<const char*, parts::Timed>> prices(const bin::Upload& u) {
   using namespace parts;
   std::vector<std::pair<const char*, Timed>> out;
   for (const auto& [kernel, name] : {std::pair{BinDraws, "draws"}, {BinPrep, "bases"}, {BinCurves, "chords"}, {BinCount, "count"}, {BinRows, "rows"}, {BinScan, "offsets"}, {BinPlace, "place"},
-                                     {Records, "records"}, {FineOne, "tiles"}, {FineBatch, "batches"}, {FineAny, "any"}, {FlatIds, "flat_ids"}, {FoldTiles, "fold"}, {FoldDeep, "fold_deep"}, {CoverDraws, "cover"},
+                                     {Records, "records"}, {FineOne, "tiles"}, {FineBatch, "batches"}, {FineAny, "any"}, {FlatIds, "flat_ids"}, {FoldTiles, "fold"}, {FoldDeep, "fold_deep"}, {FoldAny, "fold_any"}, {CoverDraws, "cover"},
                                      {CoverPixels, "pixels"}, {CoverDeep, "cover_deep"}, {LayTiles, "lay"}, {Edged, "levels"}})
     if (u.folds || kernel < kKernels) out.push_back({name, timed(kernel, u)});
   return out;
@@ -159,9 +159,9 @@ int main(int argc, char** argv) try {
         if (k) continue;
         const auto& u = front->upload;
         std::printf("{\"file\": \"%s\", \"height\": %u, \"arm\": \"%s\", \"front_refusal\": \"%s\", \"draws\": %zu, \"paths\": %zu, "
-                    "\"path_bytes\": %llu, \"work_bytes\": %llu, \"verbs\": %u, \"chords\": %u, \"tile_segments\": %u, \"path_tiles\": %u, \"incidences\": %u, \"edged\": %llu, \"edge_pixels\": %llu, \"held\": %u, \"covers\": %u, \"pixels\": %u, \"step_words\": %u, \"steps_weight\": %llu, \"max_steps_weight\": %llu, \"path_words\": %u, \"max_chords\": %u, \"max_incidences\": %u, \"max_width\": %u, \"rank_pairs\": %u, \"entries\": %u, \"table_bytes\": %zu, \"first_us\": %.0f}\n",
+                    "\"path_bytes\": %llu, \"work_bytes\": %llu, \"verbs\": %u, \"chords\": %u, \"tile_segments\": %u, \"path_tiles\": %u, \"incidences\": %u, \"edged\": %llu, \"edge_pixels\": %llu, \"held\": %u, \"covers\": %u, \"pixels\": %u, \"step_words\": %u, \"steps_weight\": %llu, \"max_steps_weight\": %llu, \"path_words\": %u, \"max_chords\": %u, \"max_incidences\": %u, \"max_width\": %u, \"deep_tiles\": %u, \"room_words\": %u, \"rank_pairs\": %u, \"entries\": %u, \"table_bytes\": %zu, \"first_us\": %.0f}\n",
                     name.c_str(), size.height, how, u.refusal.c_str(), u.draws.size(), u.paths.size(), 4ull * u.path_words,
-                    4ull * u.bounds.work_words, u.bounds.verbs, u.bounds.chords, u.bounds.max_tile_segments, u.bounds.path_tiles, u.bounds.incidences, (unsigned long long)u.bounds.edged, (unsigned long long)u.bounds.edge_pixels, u.bounds.held, u.bounds.covers, u.bounds.pixels, u.bounds.step_words, (unsigned long long)u.bounds.steps_weight, (unsigned long long)u.bounds.max_steps_weight, u.path_words, u.bounds.max_chords, u.bounds.max_incidences, u.bounds.max_width, u.bounds.rank_pairs, u.bounds.max_entries, 4 * u.table_words(), least);
+                    4ull * u.bounds.work_words, u.bounds.verbs, u.bounds.chords, u.bounds.max_tile_segments, u.bounds.path_tiles, u.bounds.incidences, (unsigned long long)u.bounds.edged, (unsigned long long)u.bounds.edge_pixels, u.bounds.held, u.bounds.covers, u.bounds.pixels, u.bounds.step_words, (unsigned long long)u.bounds.steps_weight, (unsigned long long)u.bounds.max_steps_weight, u.path_words, u.bounds.max_chords, u.bounds.max_incidences, u.bounds.max_width, u.bounds.deep_tiles, u.bounds.room_words, u.bounds.rank_pairs, u.bounds.max_entries, 4 * u.table_words(), least);
       }
       std::printf("{\"file\": \"%s\", \"height\": %u, \"arm\": \"%s\", \"priced\": {", name.c_str(), size.height, how);
       for (const auto& [pass, t] : prices(f.data->front(frame->overlay[0]->hash, regions::FrameContext(frame, f.settings, resources))->upload))

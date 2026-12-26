@@ -197,8 +197,7 @@ NodeKind world_kind(bool planes) {
 Implementation world_member(bool planes, const Options& options) {
   Implementation i;
   i.kind = planes ? kWorld2dPlanes : kWorld2d, i.id = i.group = kGroup;
-  i.classes = {gpu::DeviceClass::VulkanCore};
-  if (!planes) i.classes.push_back(gpu::DeviceClass::AppleTile);
+  i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
   i.forms = {regions::kWorldPicture, "", {{coverage2d::kLayerForm}, {kCopyForm}, {coverage2d::kLayersForm}}};
   if (planes) i.forms.inputs.push_back({kPlaneForm});
   const auto module = planes ? shaders::world2d_planes() : shaders::world2d();
@@ -339,9 +338,9 @@ void register_world2d(Registry& r, const Options& options) {
 void register_planes2d(Registry& r, const Options& options) {
   add_planes(r);
   std::string error;
-  if (!r.add_kind(world_kind(true), &error) || !r.add_implementation(world_member(true, options), &error) ||
-      !r.prefer(kWorld2dPlanes, gpu::DeviceClass::VulkanCore, {kGroup}, &error))
-    throw std::logic_error("world2d: " + error);
+  if (!r.add_kind(world_kind(true), &error) || !r.add_implementation(world_member(true, options), &error)) throw std::logic_error("world2d: " + error);
+  for (const auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
+    if (!r.prefer(kWorld2dPlanes, cls, {kGroup}, &error)) throw std::logic_error("world2d: " + error);
 }
 
 }  // namespace palladion::render::world2d
