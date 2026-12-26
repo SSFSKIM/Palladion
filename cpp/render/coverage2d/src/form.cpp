@@ -5,8 +5,8 @@
 #include <stdexcept>
 
 #include "form.h"
-#include "reads.h"
 #include "wide.h"
+#include "reads.h"
 #include "palladion/eval/scene.h"
 #include "palladion/render/coverage2d/maps.h"
 #include "palladion/render/coverage2d/image.h"
@@ -147,7 +147,9 @@ bool daylight(PlacedForm& f) {
   for (size_t k = 0; k < 4; ++k) if (std::abs(at(FORM_TURN + k)) > 256.f) return false;
   for (size_t k = 0; k < 3; ++k) if (std::abs(at(plane + k)) > 2.f) return false;
   if (std::abs(at(plane + PIECE_BY + 2)) > 2.f) return false;
-  bool even = true;
+  // The direction of a far lamp is still constant under wide light. Its
+  // colour can be prepared, but the light under it varies across the plane.
+  bool even = !f.wide;
   for (size_t i = 0; i < f.lists.size(); ++i) {
     const size_t l = w[FORM_LIGHTS] + i * LIGHT_WORDS;
     const auto v = [&](size_t k) { return at(l + k); };
@@ -156,6 +158,7 @@ bool daylight(PlacedForm& f) {
       continue;
     }
     if (w[l + LIGHT_WHAT] & LIGHT_SHADED) even = false;
+    if (w[l + LIGHT_WHAT] & LIGHT_ON_BASE) continue;  // needs its original LIGHT_FACTOR
     const float q = (at(plane) * v(0) + at(plane + 1) * v(1)) + at(plane + 2) * v(2);
     const float slope = reads::length(0, 0), by = reads::inverse(std::max(v(LIGHT_SOFTNESS), 0x1p-20f));
     const float t = std::clamp((v(LIGHT_AT) - q) * by, -0x1p20f, 0x1p20f);
@@ -585,10 +588,13 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
   }
   p.gradient = uint32_t(to.forms.size());
   p.what |= PAINT_FORM | PAINT_RARE | ((out.under ? out.under->opaque() : f.base[3] == 1) && a == 1 && p.blend() == BLEND_NORMAL ? PAINT_OPAQUE : 0);
-  if (!net && !out.under && !w[FORM_STROKES]) {
+  // In a lit tile the solid row travels with the form; there is no
+  // second paint to evaluate before looking up the field.
+  const bool direct = !out.under || (out.wide && out.under->plain());
+  if (!net && direct && !w[FORM_STROKES]) {
     p.what |= FORM_SIMPLE;
     if (DIRECT_FORM(p.what) && daylight(out)) p.what |= FORM_EVEN;
-  } else if (!out.under && std::ranges::none_of(casts_at, [](uint32_t x) { return x != 0; })) p.what |= FORM_BRUSH;
+  } else if (direct && std::ranges::none_of(casts_at, [](uint32_t x) { return x != 0; })) p.what |= FORM_BRUSH;
   to.forms.push_back(std::move(out));
   return p;
 }

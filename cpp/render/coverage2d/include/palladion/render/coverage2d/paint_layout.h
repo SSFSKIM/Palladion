@@ -44,7 +44,7 @@
 // Of those with PAINT_RARE, the ones that the kernels for images and blurred pictures don't know either: a net, a field, a
 // form, a soft edge, and a gradient with a light of its own or a grain. And of any draw a blend that few have (BLEND_FURTHER).
 #define PAINT_DRAWN(what) (((what) & 15u) >= PAINT_FIELD || ((what) & (PAINT_BENT | PAINT_EDGE | PAINT_PLACED)) != 0u || BLEND_FURTHER(PAINT_BLEND(what)))
-// A single opaque form over a whole tile, without another paint under its lights. A soft edge or a group
+// A single opaque form over a whole tile, with at most a solid under its lights. A soft edge or a group
 // that took it over drops PAINT_OPAQUE. The two specializations are exclusive; zero takes the general path.
 #define FORM_SIMPLE 0x10000u  // no strokes or net
 #define FORM_BRUSH 0x20000u   // no shadow casters

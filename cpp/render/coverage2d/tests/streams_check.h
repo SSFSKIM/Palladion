@@ -100,6 +100,12 @@ inline Seen check_streams(const CpuStep& step) {
       const uint32_t lights = form.words[FORM_LIGHTS];
       const auto row = [&](uint32_t k) { return form.under && k >= FORM_ROW && k < FORM_ROW + PAINT_WORDS; };
       if (form.under) hold(words[FORM_ROW + PAINT_WHAT] == form.under->what && words[FORM_ROW + PAINT_ENTITY] == form.under->entity, "what lies under a form differs");
+      if (form.wide) {
+        hold(!EVEN_PAINT(p[PAINT_WHAT]), "a varying wide field was treated as constant");
+        if (draws[i].opaque() && !draws[i].net && !words[FORM_STROKES] &&
+            form.under && form.under->plain())
+          hold(DIRECT_FORM(p[PAINT_WHAT]) == FORM_SIMPLE, "a solid wide receiver missed the lit kernel");
+      }
       if (form.wide)
         hold(std::ranges::any_of(lists.paints.wide, [&](const auto& job) {
           return job.field == form.wide && words[FORM_WIDE] == 1 + job.output;

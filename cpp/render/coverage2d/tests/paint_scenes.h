@@ -554,6 +554,16 @@ class PaintScenes {
       f.form = scene::make_form(0,{part});
       f.surface = std::make_shared<const scene::FormSurface>(scene::FormSurface{scene::PaintKind::Solid,{.8f,.67f,.81f,1}});
       f.shade = {.1,.08,.02};
+      if (plane) {
+        // A far lamp can prepare its border, not the varying light below it.
+        // A lamp tinted by the underpaint needs the factor as well.
+        scene::FormLight light;
+        light.far = true, light.lamp = {0.,.8,.6}, light.at = .55, light.softness = .2;
+        light.stops = scene::make_stop_list({{0,{1,.4f,.1f,.35f}},{1,{.1f,.3f,.7f,.25f}}},schema::Interpolation::Encoded,false);
+        f.lights.push_back(light);
+        light.on_base = true, light.factor = {.2,.4,.7};
+        f.lights.push_back(light);
+      }
       f.wide = std::make_shared<const scene::WideUse>(scene::WideUse{room,{1,0,0,1,0,0},{0,0,0,1}});
       d.paint = scene::PaintKind::Form, d.color = {0,0,0,1}, d.form = scene::make_form_use(std::move(f));
       scene::DescriptionBuilder db;
@@ -562,6 +572,17 @@ class PaintScenes {
       db.view(view);
       db.overlay_step({d});
       out.push_back({plane ? "forms wide plane" : "forms wide figure", db.finish(), 162, 108});
+      if (!plane) {
+        auto brushed = *d.form;
+        brushed.strokes = scene_image(2);
+        brushed.strokes_place = {1.7,0,.2,-1.5,-3,2};
+        brushed.stroke_reach = .4, brushed.stroke_share = .7;
+        d.form = scene::make_form_use(std::move(brushed));
+        scene::DescriptionBuilder mixed;
+        mixed.view(view);
+        mixed.overlay_step({d});
+        out.push_back({"forms wide brush", mixed.finish(), 162, 108});
+      }
     }
     // Alone over the whole frame, and nothing but a blend above an empty rest.
     for (const auto kind : {scene::PaintKind::Linear, scene::PaintKind::Radial}) {

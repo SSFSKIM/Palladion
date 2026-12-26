@@ -414,7 +414,10 @@ uint4 formAt<let DIRECT : uint>(uint* table, uint4* places, Row row, uint2 pixel
     // What the own normal gains along the form's axes, less its part along itself.
     const float2 self = ((own.g.x * own.c.xy + own.g.y * own.c.yz) * per) * per;
     Surface surface = { float3(0.0f), 0.0f, 0.0f };
-    if (DIRECT == 0u && w[FORM_UNDER] != 0u) surface = surfaceOf(under);
+    if (w[FORM_UNDER] != 0u) {
+        // A direct tile has either no underpaint, or a solid one.
+        surface = surfaceOf(DIRECT == 0u ? under : ((uint4*)w)[FORM_ROW / 4]);
+    }
     float4 shown = float4(0.0f);
     [loop] for (uint i = 0u; i < many; ++i) {
         float3 n = n0;
@@ -445,7 +448,7 @@ uint4 formAt<let DIRECT : uint>(uint* table, uint4* places, Row row, uint2 pixel
             }
         }
         float4 sum = asfloat(((uint4*)w)[FORM_BASE / 4]);
-        if (DIRECT == 0u && w[FORM_UNDER] != 0u) {
+        if (w[FORM_UNDER] != 0u) {
             const float4 shade = asfloat(((uint4*)w)[FORM_SHADE / 4]);
             [branch] if (w[FORM_WIDE] != 0u) {
                 uint* field = (uint*)places + (w[FORM_WIDE] - 1u);
@@ -511,7 +514,7 @@ uint4 formAt<let DIRECT : uint>(uint* table, uint4* places, Row row, uint2 pixel
                 one = edgeColour(List(table + third[LIGHT_LIST % 4], what >> 8), ends, t, wide, rough);
             }
             // On the paint under it: as far as what it lies on covers, whose alpha stays.
-            if (DIRECT == 0u && (what & LIGHT_ON_BASE) != 0u) one.xyz = surface.times(asfloat(l[LIGHT_FACTOR / 4])) * (one.w * sum.w);
+            if ((what & LIGHT_ON_BASE) != 0u) one.xyz = surface.times(asfloat(l[LIGHT_FACTOR / 4])) * (one.w * sum.w);
             const float much = share * kWhole;  // through glass each colour has its own
             const float3 of = much * glass, less = (what & LIGHT_ADD) != 0u ? float3(1.0f) : 1.0f - of * one.w;
             sum.xyz = of * one.xyz + less * sum.xyz;
