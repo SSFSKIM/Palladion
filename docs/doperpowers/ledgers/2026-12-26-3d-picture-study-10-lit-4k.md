@@ -210,7 +210,7 @@ The sky's light is still asked at every pixel (it has knots already), and so is 
 
 ### What came of it: shading at half the size doesn't pay
 
-Six stills at 4K, one step, the same frame by three ways: as today; with the lamps' shares alone at half the size (section 3); and with the light as well (this section). Milliseconds of the lamps, the passes at half the size, the rays of those that ask for themselves, and shading, together (palladion-l4-spot, other jobs on the card a tenth of the time; the passes that no way changes agreed to 1 or 2% between the three):
+Six stills at 4K, one step, the same frame by three ways: as today; with the lamps' shares alone at half the size (section 3); and with the light as well (this section). Milliseconds of the lamps, the passes at half the size, the rays of those that ask for themselves, and shading, together (a third NVIDIA L4 host, other jobs on the card a tenth of the time; the passes that no way changes agreed to 1 or 2% between the three):
 
 | | today | shares at half | light at half too |
 |---|---:|---:|---:|
@@ -233,7 +233,7 @@ And of the lamps' part alone: it pays where lamps are dear (`gearbox` 6.1 ms, `h
 
 Branch `c12/n4-lamps-by-places`, on the 52nd's own `csFirst` (`PLD_BY_SOME`). One pixel in 2 x 2 sends its first ray to the lamps, another one of the four from place to place so that every row and column of a tile has two; the others on its plane take what it found. Tiles whose rays differ, in them or in the two blocks about them, then send all that they lack. Everything after that runs as it did.
 
-4K stills, one step, palladion-l4-spot, all lamps' passes in ms, today / trial, and of it the first pass and the tiles that lack rays:
+4K stills, one step, a third NVIDIA L4 host, all lamps' passes in ms, today / trial, and of it the first pass and the tiles that lack rays:
 
 | | all | first | lacking |
 |---|---:|---:|---:|
