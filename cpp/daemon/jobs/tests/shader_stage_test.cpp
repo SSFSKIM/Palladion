@@ -222,6 +222,25 @@ TEST(ShaderStage, WhatABodyIsMadeOfIsTriedInTheBody) {
   EXPECT_NE(refused(std::move(beyond)).find("the square root of a negative number"), std::string::npos);
   EXPECT_NE(refused(std::move(late)).find("after 3 s"), std::string::npos);
   EXPECT_NE(refused(carved("at.depth", ", 0.004")).find("NOT_DRAWN_YET"), std::string::npos);
+  // A formula's body reaches as far as the formula, over the whole film: 0 to 2 by 0 to 4 by 0 to 10.
+  const auto formed = [](const std::string& says, bool nowhere = false) {
+    Film f;
+    et::Package& s = f.s;
+    s.camera();
+    const std::uint32_t of = s.shader(At::Matter, "Rust", "import palladion.shader;\nstruct Rust : IMatter {\n    struct Params { float deep; };\n    static Matter at(Params p, InsidePoint at, uint seed) {\n        return Matter(" + says + ");\n    }\n};\n");
+    s.shader_value(of, "deep", {0.1});
+    const std::uint32_t sheet = s.surface(0, s.b.param(0) * 2.0, s.b.param(1) * 2.0, nowhere ? palladion::eval::log(s.b.param(0) * -1.0 - 1.0) : s.b.param(0) * s.b.time() * 0.0 + s.b.param(1) * 5.0, 5);
+    s.pkg->composition->nodes[sheet]->kind.AsSurface()->shader = of;
+    f.grade = of;
+    return f;
+  };
+  Film reached = formed("sqrt(1.01 - abs(at.place) / float3(2.0, 4.0, 10.0))");
+  EXPECT_TRUE(build(reached, none)) << said(none);
+  const std::string far = refused(formed("sqrt(9.0 - at.place.z)"));
+  EXPECT_NE(far.find("the square root of a negative number"), far.npos) << far;
+  EXPECT_EQ(far.find("was not known"), far.npos) << far;
+  const std::string unknown = refused(formed("sqrt(at.place)", true));
+  EXPECT_NE(unknown.find("how far the body reaches was not known"), unknown.npos) << unknown;
 }
 
 TEST(ShaderStage, AFaultIsToldWhereItIs) {

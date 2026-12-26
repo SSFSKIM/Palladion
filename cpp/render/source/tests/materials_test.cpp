@@ -665,6 +665,7 @@ struct Swarm : eval::test::Rows {
   static constexpr U kRows = 12;
   bool copies = true, told = false, moves = false, clear = false;  // clear: each as much as its row says
   bool marks = false;  // painted in brush marks, in the soft shadow of a card that stands still
+  bool carved = false;  // out of a Matter, each with a metal, a polish and a light of its own
   bool beside = false;  // the floor goes along, whatever the copies do
   U sun = 0;
   static double share(U k) { return 0.3 + 0.05 * k; }
@@ -673,6 +674,8 @@ struct Swarm : eval::test::Rows {
   static std::vector<double> at(U k) { return {-3.3 + 1.32 * (k % 6), k < 6 ? 0.8 : -0.8, 0.05 * k}; }
   static std::vector<double> base_of(U k) { return {root10(200 + 60 * k), root10(500), root10(900 - 50 * k)}; }
   static double rough(U k) { return (100. + 10 * k) / 255; }
+  static double metal(U k) { return k % 3 == 0 ? 1 : 0; }
+  static std::vector<double> glow(U k) { return {k % 2 ? 0.2 : 0., 0.02 * k, 0.}; }
 
   std::uint32_t card(U parent) {
     const U n = mesh(parent);
@@ -688,13 +691,15 @@ struct Swarm : eval::test::Rows {
       shader_value(shader, "size", {1.0}), shader_value(shader, "least", {0.2}), shader_value(shader, "salt", {0});
       return shader;
     }
-    const U shader = this->shader(At::SurfaceMaterial, told ? "Told" : "Same", kLook);
+    const U shader = this->shader(carved ? At::Matter : At::SurfaceMaterial, carved ? "MatterSame" : told ? "Told" : "Same", kLook);
     const auto give = [&](const char* field, int column, U width) {
       const U v = shader_value(shader, field, std::vector<double>(width, 0));
       pkg->composition->nodes[v]->properties.clear();
       base(v, P::ShaderElement, of(column, width));
     };
-    give("base", 0, 3), give("rough", 1, 1);
+    give("base", 0, 3);
+    if (carved) return shader;
+    give("rough", 1, 1);
     shader_value(shader, "metal", {0});
     if (!told) return shader;
     give("turn", 2, 2), give("size", 3, 1), give("at", 4, 3);
@@ -758,6 +763,17 @@ struct Swarm : eval::test::Rows {
         constants(rows, "share", Kind::Number, 1, all);
         base(of, P::Opacity, eval::test::expr({b.column(reads(rows, 7, 0)).id}));
       }
+      if (carved) {
+        std::vector<float> metals, roughs, glows;
+        for (U k = 0; k < kRows; ++k) {
+          metals.push_back(float(metal(k))), roughs.push_back(float(rough(k)));
+          for (const double x : glow(k)) glows.push_back(float(x));
+        }
+        constants(rows, "metal", Kind::Number, 1, metals), constants(rows, "polish", Kind::Number, 1, roughs), constants(rows, "glow", Kind::Light, 3, glows);
+        base(of, P::Metalness, eval::test::expr({b.column(reads(rows, 7, 0)).id}));
+        base(of, P::Roughness, eval::test::expr({b.column(reads(rows, 8, 0)).id}));
+        base(of, P::Emission, eval::test::expr({b.column(reads(rows, 9, 0)).id, b.column(reads(rows, 9, 1)).id, b.column(reads(rows, 9, 2)).id}));
+      }
     } else {
       const U all = group();
       drift(all);
@@ -771,6 +787,7 @@ struct Swarm : eval::test::Rows {
         pkg->composition->nodes[n]->kind.AsSurface()->shader = shader;
         base(n, P::Translation, constant(at(k))), base(n, P::Scale, constant({size(k), size(k), size(k)}));
         base(n, P::Rotation, constant({0, 0, std::sin(angle(k) / 2), std::cos(angle(k) / 2)}));
+        if (carved) base(n, P::Metalness, constant({metal(k)})), base(n, P::Roughness, constant({rough(k)})), base(n, P::Emission, constant(glow(k)));
         if (clear) base(n, P::Opacity, constant({share(k)})), pkg->composition->nodes[n]->kind.AsSurface()->casts_shadows = false;
       }
     }
@@ -809,6 +826,17 @@ TEST_F(Materials, ACopyWearsTheMaterialWithItsRowsNumbers) {
         expect_near(copies, same);
       }
     }
+}
+
+TEST_F(Materials, ACopyOfWhatIsCarvedHasItsRowsPolishAndLight) {
+  Pictures copies, nodes, plain;
+  Swarm of_rows, of_nodes, same;
+  of_rows.carved = of_nodes.carved = true, of_nodes.copies = false;
+  ASSERT_NO_FATAL_FAILURE(draw(of_rows.open(1), {}, copies));
+  ASSERT_NO_FATAL_FAILURE(draw(of_nodes.open(1), {}, nodes));
+  expect_near(copies, nodes);
+  ASSERT_NO_FATAL_FAILURE(draw(same.open(1), {}, plain));  // neither metal nor light
+  EXPECT_GT(apart(copies.at(0), plain.at(0)).second, copies.at(0).size() / 50);
 }
 
 TEST_F(Materials, TheMarksOfACopyGoWithIt) {

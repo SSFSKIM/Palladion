@@ -1102,7 +1102,7 @@ std::string matter_says(const std::string& text, std::vector<std::uint32_t> word
   EXPECT_EQ(c->ended, wire::Ended::Well);
   return c->checked ? said(c->checked->messages) : "no answer";
 }
-constexpr std::uint32_t kReadsDepth = 1u << 5, kGivesWay = 1u << 27;
+constexpr std::uint32_t kReadsDepth = 1u << 5, kUsesBase = 1u << 25, kGivesWay = 1u << 27;
 
 TEST(ShadercMatter, WhatItLooksAtIsFoundInItsCode) {
   struct Case {
@@ -1112,12 +1112,12 @@ TEST(ShadercMatter, WhatItLooksAtIsFoundInItsCode) {
   };
   const Case cases[] = {
       // A colour alone: opaque unless the body states a way.
-      {"        return Matter(p.x * noise(seed, at.place, at.width));", 0, {"inside.way", "inside.light"}},
+      {"        return Matter(p.x * noise(seed, at.place, at.width));", 0, {"inside.rest", "inside.way", "inside.light"}},
       {"        return Matter(saturate(at.depth / p.x));", kReadsDepth, {"inside.way", "inside.light"}},
-      {"        Matter m;\n        m.light = p.x * at.seconds;\n        return m;", 0, {"at.seconds", "inside.way"}},
-      {"        return Matter(p.x, 1.0 / max(at.place.x, 0.0));", kGivesWay, {"inside.light"}},
+      {"        Matter m;\n        m.light = p.x * at.seconds;\n        return m;", kUsesBase, {"at.seconds", "inside.way"}},
+      {"        return Matter(p.x, 1.0 / max(at.place.x, 0.0));", kGivesWay, {"inside.rest", "inside.light"}},
       {"        return Matter(0.0, p.x, 0.0);", kGivesWay, {}},
-      {"        Matter m;\n        if (at.place.x > 0.0) m.color = p.x;\n        else m.light = p.x;\n        return m;", 0, {"inside.way", "inside.light"}},
+      {"        Matter m;\n        if (at.place.x > 0.0) m.color = p.x;\n        else m.light = p.x;\n        return m;", kUsesBase, {"inside.rest", "inside.way", "inside.light"}},
       // It says a way at some places only, and the body's stands at the others.
       {"        Matter m = Matter(p.x);\n        if (at.depth > 0.1) m.way = 0.01;\n        return m;", kReadsDepth | kGivesWay, {"inside.way", "inside.light"}},
   };
@@ -1147,6 +1147,10 @@ TEST(ShadercMatter, WhatItCannotBeIsToldAtTheLine) {
   EXPECT_NE(below.find("it is how far light goes there before it meets something, 0 for what is opaque (at ("), below.npos) << below;
   const std::string none = matter_says(made_of("        return Matter(\n            sqrt(-p.x));"));
   EXPECT_NE(none.find("look.slang:5: returns what is no number (NaN), from the square root of a negative number"), none.npos) << none;
+  const std::string dark = matter_says(made_of("        return Matter(0.5, 0.0, at.place.x);"));
+  EXPECT_NE(dark.find("look.slang:3: says a `light` of -"), dark.npos) << dark;
+  // A log's rings are asked at its middle by nobody: no pixel falls on it.
+  EXPECT_EQ(matter_says(made_of("        return Matter(0.5 + 0.5 * normalize(at.place));")), "");
   // What the scene gives counts: only after a second or two is this one no number.
   const std::string late = made_of("        return Matter(sqrt(1.0 - at.seconds));");
   EXPECT_EQ(matter_says(late, {bits(1)}, {.5, 0, 0, 0, 0, 0, 0}), "");
@@ -1250,8 +1254,9 @@ TEST(ShadercTables, WhatABodyIsMadeOfHasThemToo) {
   ASSERT_EQ(said(r->compiled->messages), "");
   ASSERT_EQ(r->compiled->codes.size(), 2u);
   read_in_place(*r->compiled->codes[0], *r->compiled->codes[1]);
-  ASSERT_EQ(r->compiled->fields.size(), 5u);
-  EXPECT_EQ(r->compiled->fields[3]->name, "at.seconds");
+  ASSERT_EQ(r->compiled->fields.size(), 6u);
+  EXPECT_EQ(r->compiled->fields[3]->name, "inside.rest");
+  EXPECT_EQ(r->compiled->fields[4]->name, "at.seconds");
   const auto says = [](const std::string& of, float x, float row = 0.5f) {
     const auto c = matter(of);
     if (c->compiled->codes.empty()) return said(c->compiled->messages);

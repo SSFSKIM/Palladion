@@ -215,6 +215,7 @@ struct PlaceAsked {
 };
 PlaceAsked place_asked(std::uint32_t k, const std::vector<float>& box, const std::vector<float>& inside) {
   Random r{hashed(k, 3, 23)};
+  static constexpr float kMiddle[] = {0.501f, 0.502f, 0.5015f};  // not 0 itself, where no pixel falls: a log's rings are normalize(at.place)'s
   static constexpr float kSizes[] = {1, 0.05f, 10, 1000}, kSteps[] = {0.002f, 0, 0.05f, 0.0001f, 0.7f};
   std::array<float, 3> low, high;
   low.fill(-kSizes[k % 4] / 2), high.fill(kSizes[k % 4] / 2);
@@ -224,13 +225,14 @@ PlaceAsked place_asked(std::uint32_t k, const std::vector<float>& box, const std
   float least = INFINITY;
   for (std::size_t a = 0; a < 3; ++a) {
     const float wide = high[a] - low[a];
-    at[a] = low[a] + wide * (k == 0 ? 0.5f : k == 1 ? 0.999f : r.unit());
+    at[a] = low[a] + wide * (k == 0 ? kMiddle[a] : k == 1 ? 0.999f : r.unit());
     least = std::min(least, wide);
   }
   const float depth = k % 4 == 1 ? 0 : least / 2 * r.unit() * r.unit(), width = least * kSteps[k % 5];
   for (std::size_t a = 0; a < 3; ++a) o.words[kInPlace + a] = bits(at[a]);
   o.words[kInWidth] = bits(width), o.words[kInDepth] = bits(depth), o.words[kInOne] = 1;
   std::size_t from = 0;
+  for (std::uint32_t c = 0; c < 3; ++c) o.words[kInColor + c] = bits(0.5f);
   for (const auto& f : kInsideFields)
     for (std::uint32_t c = 0; c < f.size; ++c, ++from)
       if (from < inside.size()) o.words[f.word + c] = bits(inside[from]);
@@ -706,7 +708,7 @@ class Check {
     out_->steps += o.steps;
     ++out_->runs;
     if (shader_.absent()) return;
-    const std::string where = inside() ? place_asked(p[0], q_.box, shader_.moment().inside).where + (with.empty() ? "" : ", with " + with) : on_surface(q_.point) || space() ? (space() ? ray_asked(p[0], q_.box).where : surface_point(p[0], q_.reads).where) + (with.empty() ? "" : ", with " + with) : "at " + std::string(shader_.effect() ? "pixel " : "texel ") + std::to_string(p[0]) + ", " + std::to_string(p[1]) + " of " + std::to_string(q_.width) + " x " +
+    const std::string where = inside() ? place_asked(p[0], q_.box, shader_.moment().inside).where + (q_.extent_known ? "" : "; how far the body reaches was not known") + (with.empty() ? "" : ", with " + with) : on_surface(q_.point) || space() ? (space() ? ray_asked(p[0], q_.box).where : surface_point(p[0], q_.reads).where) + (with.empty() ? "" : ", with " + with) : "at " + std::string(shader_.effect() ? "pixel " : "texel ") + std::to_string(p[0]) + ", " + std::to_string(p[1]) + " of " + std::to_string(q_.width) + " x " +
                               std::to_string(q_.height) + (shader_.effect() && colour < kColours ? ", on the colour " + colour_text(p, colour) : "") + (with.empty() ? "" : ", with " + with);
     judge(o, where, shader_.effect());
   }
@@ -724,6 +726,8 @@ class Check {
     }
     if (const float way = real(o.bits[kSaidWay]); inside() && way < 0)
       return say({{}, "says a `way` of " + shown(way) + "; it is how far light goes there before it meets something, 0 for what is opaque"}, where);
+    if (const float light = real(o.bits[kSaidLight]); inside() && light < 0)
+      return say({{}, "says a `light` of " + shown(light) + "; what is dark sends none, 0"}, where);
     if (const float share = real(o.bits[3]); space() && share < 0)
       return say({{}, share < -1.5f ? "sends light below 0; what is dark lets less through" : "lets a share through that is not between 0, a wall, and 1, nothing there"}, where);
     if (const float alpha = real(o.bits[3]); colour && !(alpha >= -0.002f && alpha <= 1.002f))

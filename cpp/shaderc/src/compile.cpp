@@ -682,7 +682,11 @@ class Job {
     out_->operations = all.operations, out_->texture_reads = all.reads;
     if (!all.faults.empty()) return;
     const std::vector<bool> used = pushed_leaves_read(*m, with);
-    out_->reads = (used[kInDepth] ? kReadsDepth : 0) | (used[kInOne] ? kGivesWay : 0);
+    out_->reads = (used[kInDepth] ? kReadsDepth : 0) | (used[kInOne] ? kGivesWay : 0) | (used[kInColor] || used[kInColor + 1] || used[kInColor + 2] ? kUsesBase : 0);
+    if (used[kInPlace] || used[kInPlace + 1] || used[kInPlace + 2] || used[kInWidth]) {
+      out_->fields.push_back(std::make_unique<wire::FieldT>()), tables_.emplace_back();
+      out_->fields.back()->name = kRestField, out_->fields.back()->type = kFloat, out_->fields.back()->size = 4, out_->fields.back()->elements = 3;
+    }
     for (const auto& f : kInsideFields) {
       if (std::none_of(used.begin() + f.word, used.begin() + f.word + f.size, [](bool b) { return b; })) continue;
       out_->fields.push_back(std::make_unique<wire::FieldT>()), tables_.emplace_back();

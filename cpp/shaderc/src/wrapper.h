@@ -68,16 +68,18 @@ enum PointWord : std::uint32_t { kPointFront = 33, kPointUv = 34, kPointUv2 = 40
 enum RayWord : std::uint32_t { kRayFrom = 0, kRayTowards = 3, kRayNear = 6, kRayFar, kRayWidth, kRaySpread, kRayOpening, kRaySharp, kRayFirst, kRaySeed, kRayAsks, kRayWords };  // kRayAsks: 1 where the kernel is to say whether it is asked once
 
 /// What a Matter is told: a place, how wide what is asked for is, the time, the depth; then what holds for the whole body where the type
-/// doesn't say it, its way and its light (its colour is a surface's own); and one word that is always 1, which only code that can say a way looks at.
-enum InsideWord : std::uint32_t { kInPlace = 0, kInWidth = 3, kInSeconds, kInDepth, kInWay, kInLight = 9, kInOne = 12, kInsideWords };
-/// Of `reads` in what is baked (palladion/eval/shaders.h): it looks at the depth, and it can say a way.
-constexpr std::uint32_t kReadsDepth = 1u << 5, kGivesWay = 1u << 27;
+/// doesn't say it, its way, its light and its colour; and one word that is always 1, which only code that can say a way looks at.
+enum InsideWord : std::uint32_t { kInPlace = 0, kInWidth = 3, kInSeconds, kInDepth, kInWay, kInLight = 9, kInColor = 12, kInOne = 15, kInsideWords };
+/// Of `reads` in what is baked (palladion/eval/shaders.h): it looks at the depth, it can say a way, and it can leave its colour unsaid.
+constexpr std::uint32_t kReadsDepth = 1u << 5, kGivesWay = 1u << 27, kUsesBase = 1u << 25;
 /// What of it the kernels that are shipped are given with the values of Params, as fields after them, each only where the type looks at it.
-/// No field of Params has a dot.
+/// No field of Params has a dot. The colour comes with the look of the surface that asks.
 constexpr struct {
   const char* name;
   std::uint32_t size, word;
 } kInsideFields[] = {{"at.seconds", 1, kInSeconds}, {"inside.way", 3, kInWay}, {"inside.light", 3, kInLight}};
+/// And of one that looks at its place or its width, how the surface that asks lies in the body at rest: three rows of a matrix (eval::AtRest).
+constexpr const char* kRestField = "inside.rest";
 inline bool engines(const wire::FieldT& f) { return f.name.find('.') != std::string::npos; }
 
 struct Block {
@@ -129,7 +131,7 @@ std::string wrapper(const Kernel& kernel, const std::vector<std::unique_ptr<wire
 std::string place_wrapper(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables, bool far);
 /// Of a Matter, the one that asks it at a place, which is examined. It stores MatterSaid.
 std::string matter_wrapper(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables);
-enum MatterSaid : std::uint32_t { kSaidWay };  // a float: the least of its way
+enum MatterSaid : std::uint32_t { kSaidWay = 0, kSaidLight = 3 };  // floats: the least of its way, and of its light
 /// And of the kernels that are compiled with it those that ask it, each with a wrapper of its own, by its place here (Compile.asks):
 /// whoever gets below a skin in a way of its own is another. `fields` are those of Params and those of kInsideFields that the type
 /// looks at.

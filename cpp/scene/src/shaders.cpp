@@ -99,6 +99,10 @@ std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagno
           p.values[first] = {i, f->type(), f->size(), false, 0, 0, name == eval::kInsideWayField ? ShaderPrep::Value::Way : ShaderPrep::Value::Light};
           continue;
         }
+        if (name == eval::kInsideRestField) {
+          for (std::uint8_t r = 0; r < f->elements(); ++r) p.values[first + r] = {i, f->type(), f->size(), false, 0, 0, ShaderPrep::Value::Rest, r};
+          continue;
+        }
         for (const std::uint32_t n : e.nodes[i].children)
           if (const S::ShaderValue* v = comp.nodes()->Get(n)->kind_as_ShaderValue(); v && text(v->field()) == name)
             p.values[first + v->element()] = {n, f->type(), f->size(), f->range() != nullptr, f->range() ? f->range()->x() : 0, f->range() ? f->range()->y() : 0};
@@ -115,10 +119,19 @@ std::int64_t ShaderPlan::place(std::uint32_t node) const {
   return at == shaders.end() ? -1 : at - shaders.begin();
 }
 
+std::array<std::uint32_t, 2> ShaderPlan::light_words(std::uint32_t node) const {
+  std::uint32_t at = 0;
+  for (const ShaderPrep::Value& v : shaders[std::size_t(place(node))].values) {
+    if (v.from == ShaderPrep::Value::Light) return {at, v.size};
+    at += v.size;
+  }
+  return {at, 0};
+}
+
 std::array<std::uint32_t, 2> ShaderPlan::words(std::uint32_t node, std::uint32_t value) const {
   std::uint32_t at = 0;
   for (const ShaderPrep::Value& v : shaders[std::size_t(place(node))].values) {
-    if (v.node == value) return {at, v.size};
+    if (v.node == value && v.from == ShaderPrep::Value::Scene) return {at, v.size};
     at += v.size;
   }
   return {at, 0};
@@ -156,7 +169,7 @@ struct Calls {
     bool finite = true;
     for (const ShaderPrep::Value& v : p.values)
       for (std::uint32_t x = 0; x < v.size; ++x) {
-        double given = v.from == ShaderPrep::Value::Way ? stated.way[x] : v.from == ShaderPrep::Value::Light ? stated.light[x] : value(v.node, S::PropertyId::ShaderElement, x);
+        double given = v.from == ShaderPrep::Value::Way ? stated.way[x] : v.from == ShaderPrep::Value::Light ? stated.light[x] : v.from == ShaderPrep::Value::Rest ? stated.rest[4 * v.row + x] : value(v.node, S::PropertyId::ShaderElement, x);
         finite = finite && std::isfinite(given) && (v.type != S::ShaderFieldType::Float || std::isfinite(float(given)));
         if (v.held) given = std::isnan(given) ? v.low : std::clamp(given, v.low, v.high);  // the checker counted loops by it
         c->values.push_back(std::isfinite(given) ? eval::field_bits(v.type, given) : 0);

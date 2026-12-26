@@ -388,13 +388,11 @@ class ShaderMatter(_Shader):
     It belongs to the body and not to its skin: rock keeps its layers when it is moved, turned or bent. The fields are given and
     animated as a `ShaderEffect`'s, and what many bodies share is one thing.
 
-    As a surface's `material=` it is what the surface was carved out of: a bust of marble, whose veins go on where it is cut. The
-    engine lights it, as polished as the surface says. Only what is opaque is drawn so.
+    How it shines belongs to the skin. As a surface's `material=` it would be what the surface was carved out of, and is refused by name until
+    a surface can say where it lies in its body.
 
     `finest` is for one that light goes through: the shortest way, in metres, on which what it says changes. Nothing thinner is sure to be
     met; left out, it is a 64th of the body's longest side."""
-
-    _own = False  # it says its colour itself (ShaderMaterial)
 
     def __init__(self, file, type_name: str, *, finest: float | None = None, values=None, key: str | None = None, **fields):
         cls = type(self).__name__
@@ -405,24 +403,37 @@ class ShaderMatter(_Shader):
         if finest is not None and (isinstance(finest, (bool, Expr)) or not isinstance(finest, (int, float, np.integer, np.floating)) or not 0 < finest < float("inf")):
             raise ValueError(f"{cls}(finest={finest!r}): a length in metres above 0, which holds for the whole film")
         super().__init__(file, type_name, values, fields, key=key, matter=True, clock=True)
-        self.__dict__["finest"] = None if finest is None else float(finest)
+        # Whether the colour can be the body's own (ShaderMaterial): not where each Matter of the source is made with one.
+        self.__dict__.update(finest=None if finest is None else float(finest), _own=_leaves_color([text for _, text in self.node.source], type_name))
 
     _bounces = ShaderMaterial._bounces
+
+
+def _said_by(text: str, type_name: str, interfaces: str) -> str:
+    """The code of a Slang text without what its other types of `interfaces` say, which `type_name` does not call."""
+    text = re.sub(r"//[^\n]*|/\*.*?\*/", " ", text, flags=re.S)
+    for other in reversed(list(re.finditer(rf"\bstruct\s+(\w+)\s*:\s*(?:{interfaces})\b[^{{]*", text))):
+        if other[1] != type_name:
+            depth, end = 0, other.end()
+            while end < len(text):
+                depth += {"{": 1, "}": -1}.get(text[end], 0)
+                end += 1
+                if depth == 0:
+                    break
+            text = text[:other.start()] + text[end:]
+    return text
+
+
+def _leaves_color(texts, type_name: str) -> bool:
+    """Whether the matter `type_name` of these Slang files makes a Matter that may be left without a colour: `Matter m;`, `Matter()`. The build
+    finds that out from the code (eval/shaders.h, kUsesBase), and later than the script needs it."""
+    return any(re.search(r"\bMatter\s+\w+\s*(?:[;,\[]|=\s*\{)|\bMatter\s*\(\s*\)|\(\s*Matter\s*\)", _said_by(t, type_name, "IMatter")) for t in texts)
 
 
 def _reads_base(texts, type_name: str) -> bool:
     """Whether the material `type_name` of these Slang files reads its point's `base`, by itself or by a function that they hold."""
     for text in texts:
-        text = re.sub(r"//[^\n]*|/\*.*?\*/", " ", text, flags=re.S)
-        for other in reversed(list(re.finditer(r"\bstruct\s+(\w+)\s*:\s*(?:ISurfaceMaterial|IPaintedSurface)\b[^{]*", text))):
-            if other[1] != type_name:
-                depth, end = 0, other.end()
-                while end < len(text):
-                    depth += {"{": 1, "}": -1}.get(text[end], 0)
-                    end += 1
-                    if depth == 0:
-                        break
-                text = text[:other.start()] + text[end:]
+        text = _said_by(text, type_name, "ISurfaceMaterial|IPaintedSurface")
         points = set(re.findall(r"\bMaterialPoint\s+(\w+)", text))
         if points and re.search(rf"\b(?:{'|'.join(points)})\s*\.\s*base\b", text):
             return True

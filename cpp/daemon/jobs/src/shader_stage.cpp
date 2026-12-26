@@ -13,6 +13,7 @@
 #include <tuple>
 
 #include "palladion/curve/shape_key.h"
+#include "palladion/eval/color_range.h"
 #include "palladion/eval/scene.h"
 #include "palladion/eval/shaders.h"
 #include "palladion/eval/tables.h"
@@ -110,19 +111,21 @@ void say(ir::Diagnostics& d, const ir::DiagnosticCode& code, const S::Node& node
 
 /// Of a Matter's fields those that its Params doesn't have (package.fbs BakedShader.fields).
 bool engines(const W::FieldT& f) { return f.name.find('.') != f.name.npos; }
-/// Their numbers, taken out of a call's words, with 0 for those that the type doesn't look at: CheckValues.inside.
+/// Their numbers, taken out of a call's words, with 0 for those that the type doesn't look at: CheckValues.inside. How the surface lies
+/// in its body isn't among them: the trial asks at places of the body at rest.
 std::vector<float> taken_out(std::vector<std::uint32_t>& words, const W::CompiledT& code) {
   std::vector<float> out;
   std::map<std::string, std::vector<float>> told;
   std::size_t at = 0;
   for (const auto& f : code.fields) {
     if (!eval::holds_numbers(S::ShaderFieldType(f->type))) continue;
+    const std::size_t n = std::size_t(f->size) * f->elements;
     if (!engines(*f)) {
-      at += std::size_t(f->size) * f->elements;
+      at += n;
       continue;
     }
-    for (std::size_t k = 0; k < f->size; ++k) told[f->name].push_back(std::bit_cast<float>(words[at + k]));
-    words.erase(words.begin() + std::ptrdiff_t(at), words.begin() + std::ptrdiff_t(at + f->size));
+    for (std::size_t k = 0; k < n; ++k) told[f->name].push_back(std::bit_cast<float>(words[at + k]));
+    words.erase(words.begin() + std::ptrdiff_t(at), words.begin() + std::ptrdiff_t(at + n));
   }
   for (const auto& [name, size] : {std::pair{eval::kSecondsField, 1}, {eval::kInsideWayField, 3}, {eval::kInsideLightField, 3}}) {
     auto& of = told[name];
@@ -325,16 +328,25 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
     return at->second;
   };
   // Of a shader that draws in space, the box round those of all things that it draws; none where one of them is everywhere. Of what
-  // bodies are made of the box round those whose shapes are meshes, and none where one is a formula's.
-  const auto box_of = [&](std::uint32_t row) {
+  // bodies are made of the box round those whose reach is known, at rest and in metres (eval::AtRest); `known` is false where one's is not.
+  const auto box_of = [&](std::uint32_t row, bool& known) {
     std::vector<float> box;
-    for (const S::Node* n : *comp.nodes()) {
+    for (std::uint32_t node = 0; node < comp.nodes()->size(); ++node) {
+      const S::Node* n = comp.nodes()->Get(node);
       if (const S::Surface* s = n->kind_as_Surface(); s && s->shader() != 0xFFFFFFFFu && eval::baked_shader(pkg, s->shader()) == std::int64_t(row)) {
-        const S::MeshResource* mesh = s->source_as_MeshResource();
-        const auto* at = mesh ? flatbuffers::GetRoot<S::MeshData>(container->resource(mesh->data()->index()).data())->positions() : nullptr;
-        if (!at || at->size() < 3) return std::vector<float>();
+        const auto own = eval::surface_extent(*container, *scene, node);
+        if (!own) {
+          known = false;
+          continue;
+        }
         if (box.empty()) box = {INFINITY, INFINITY, INFINITY, -INFINITY, -INFINITY, -INFINITY};
-        for (std::uint32_t k = 0; k < at->size(); ++k) box[k % 3] = std::min(box[k % 3], float(at->Get(k))), box[3 + k % 3] = std::max(box[3 + k % 3], float(at->Get(k)));
+        const eval::AtRest rest = eval::kAtRest;
+        for (int corner = 0; corner < 8; ++corner)
+          for (int r = 0; r < 3; ++r) {
+            double at = rest[std::size_t(4 * r + 3)];
+            for (int a = 0; a < 3; ++a) at += rest[std::size_t(4 * r + a)] * (*own)[std::size_t(a + (corner >> a & 1) * 3)];
+            box[std::size_t(r)] = std::min(box[std::size_t(r)], float(at)), box[std::size_t(3 + r)] = std::max(box[std::size_t(3 + r)], float(at));
+          }
         continue;
       }
       const S::Density* a = n->kind_as_Density();
@@ -386,7 +398,7 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
     q->lamps = code.lamps;
     q->examined_place = code.examined_place;
     q->frame_height = frame_height;
-    if (c.point == S::ShaderPoint::AlongRay || c.point == S::ShaderPoint::Matter) q->box = box_of(c.shader);
+    if (c.point == S::ShaderPoint::AlongRay || c.point == S::ShaderPoint::Matter) q->box = box_of(c.shader, q->extent_known);
     std::tie(q->width, q->height) = texel ? std::pair(c.width, c.height) : tried(code.passes.empty() ? 360 : 36);
     q->seed = c.seed;
     q->format = std::uint8_t(c.format);
