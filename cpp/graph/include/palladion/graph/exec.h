@@ -136,6 +136,10 @@ struct Form {
   // A frame that makes such products makes many, each with much scratch: the scheduler lets its own unit write them
   // (Resolution::own_unit), so that they share it, also where other frames wait for them. No key or plan has this.
   bool together = false;
+  /// What comes later goes on from it: a product of the form is stored whenever a frame ends in it and there is room, though no
+  /// other position wants it yet. Made from another of the form, it stands for that one too, which then is the first to make
+  /// room (engine.h, "What is stored"). No key or plan has this.
+  bool for_later = false;
   bool operator==(const Form&) const = default;
 };
 

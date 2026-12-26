@@ -170,3 +170,15 @@ def test_what_has_no_glow_yet_says_so():
         P.Curve3D([(0, 0, 0), (1, 1, 1), (2, 0, 0)]).set_glow()
     with pytest.raises(NotImplementedError, match="2D"):
         P.Sphere().set_shadow()
+
+
+def test_a_point_of_light_is_one_word_in_space_and_on_a_drawing():
+    star = P.PointSource((1, 2, 0), 40, "#cfe0ff")
+    assert star.strength == 40 and tuple(star.get_center()) == (1, 2, 0) and star.width == 0
+    (got,) = packed(star, play=[star.animate.set(strength=1e6)])
+    assert got["kind"] == fb.DensityKind.Point and got[fb.PropertyId.Strength] == [40] and got[fb.PropertyId.LightColor] == linear("#cfe0ff")
+    # What stands for it in a flat scene is no part of it that a word reaches.
+    (dot,) = star.node.children
+    assert dot.casts and star.copy().node.children[0] is not dot
+    with pytest.raises(DiagnosticError):
+        P.PointSource(strength=-1)

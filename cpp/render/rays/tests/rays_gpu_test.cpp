@@ -5,6 +5,7 @@
 #include <random>
 #include <set>
 
+#include "block_build.h"
 #include "oracle.h"
 #include "palladion/render/loop/engine.h"
 #include "scenes.h"
@@ -107,6 +108,98 @@ TEST(SceneRaysGpu, RaysMeetALargeSurfaceHoweverItIsBuilt) {
       w.chooser.name = way;
       ASSERT_NO_FATAL_FAILURE(expect_the_scene(w, d, std::to_string(steps) + " steps, " + way));
       w.resolver.forget();
+    }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A mesh whose points are data over time is met at each moment where the plain mesh is that has its points then: small ones of one
+// node, one large enough to be refitted from its structure at rest, and one that holds still.
+TEST(SceneRaysGpu, RaysMeetPosedMeshesWhereTheirPointsAre) {
+  PLD_RAYS_OPEN(dev);
+  namespace st = shapes::testing;
+  auto blobs = std::make_shared<st::Blobs>();
+  std::map<ir::Hash, std::vector<std::uint8_t>> own;
+  const regions::ResourceFn both = [&](const ir::Hash& h) { return own.contains(h) ? std::span<const std::uint8_t>(own.at(h)) : meshes()(h); };
+  const auto wave = [](const st::Mesh& m, U across, U down, double at) {
+    st::Sample s;
+    s.place_form = ir::PlaceForm::Floats, s.speed_form = ir::SpeedForm::Floats;
+    for (U i = 0; i < m.points; ++i) {
+      const double x = 2. * (i % (across + 1)) / across - 1, y = 2. * (i / (across + 1)) / down - 1, a = 4 * x + 6 * at;
+      s.places.push_back({x + at, y, .4 * std::sin(a) * std::cos(3 * y)}), s.speeds.push_back({1, 0, 2.4 * std::cos(a) * std::cos(3 * y)});
+    }
+    return s;
+  };
+  const auto shape = [&](const st::Mesh& m, const std::vector<st::Sample>& samples, std::vector<scene::Shape::At> at) {
+    scene::Shape s;
+    const auto raw = m.bytes();
+    s.mesh = ir::blake3(raw), own[s.mesh] = raw;
+    for (const auto& k : samples) s.samples.push_back(blobs->add(st::block(k)));
+    s.at = std::move(at), s.middle = s.at[0], s.step = .5f, s.carried = true;
+    s.points = m.points, s.vertices = m.vertex_count(), s.triangles = U(m.indices.size() / 3);
+    s.rest = blobs->add(st::block(samples[0]));
+    return s;
+  };
+  const st::Mesh small = st::grid(24, 24), large = st::grid(90, 70);
+  ASSERT_GE(large.indices.size() / 3, shapes::kRestFrom);
+  for (const U steps : {1u, 4u}) {
+    SCOPED_TRACE(std::to_string(steps) + " steps");
+    World w(*dev, nullptr, steps);
+    w.blobs = blobs;
+    ASSERT_NO_FATAL_FAILURE(w.open());
+    std::vector<scene::Shape::At> along;
+    for (U k = 0; k < steps; ++k) along.push_back({0, 1, (float(k) + .5f) / float(steps)});
+    const std::vector<std::pair<scene::Shape, const st::Mesh*>> of{
+        {shape(small, {wave(small, 24, 24, 0), wave(small, 24, 24, .5)}, along), &small},
+        {shape(large, {wave(large, 90, 70, 0), wave(large, 90, 70, .5)}, along), &large},
+        {shape(small, {wave(small, 24, 24, 1)}, {{0, 0, 0}}), &small},
+        {shape(small, {wave(small, 24, 24, .5), wave(small, 24, 24, 0)}, along), &small}};
+    const std::vector<scene::Mat4> places{turned(.4f, -2.2f, .9f, 0, 1.2f), turned(.2f, .8f, -.4f, -1, 1.9f), turned(1.f, 1.9f, 1.3f, 1, .9f), turned(.7f, -1.5f, -1.3f, .5f, 1.1f, -1)};
+    std::vector<scene::Draw3> posed;
+    for (std::size_t i = 0; i < of.size(); ++i) {
+      posed.push_back(draw(of[i].first.mesh, {places[i]}, i == 3));
+      posed[i].kind = scene::Draw3::Kind::Shape, posed[i].shape = std::make_shared<const scene::Shape>(of[i].first);
+    }
+    posed.push_back(draw(meshes().cube, {turned(.3f, 0, 0, 2, .5f)}));
+    const auto shown = frame(posed);
+    for (const bool kept : {false, true}) {
+      w.resolver.forget();
+      w.resolver.policy = kept ? std::function<Answer(const ProductRequest&)>([](const ProductRequest&) { return Answer::Keep; }) : nullptr;
+      for (U k = 0; k < steps; ++k) {
+        SCOPED_TRACE((kept ? "kept, step " : "published, step ") + std::to_string(k));
+        std::vector<scene::Draw3> plain = posed;
+        for (std::size_t i = 0; i < of.size(); ++i) {
+          const scene::Shape& s = of[i].first;
+          std::vector<double> p;
+          for (const st::Vertex& v : st::posed(*of[i].second, s, s.at[std::min<std::size_t>(k, s.at.size() - 1)], *blobs))
+            for (const double x : v.place) p.push_back(float(x));
+          flatbuffers::FlatBufferBuilder fb;
+          fb.Finish(schema::CreateMeshDataDirect(fb, &p, nullptr, nullptr, &of[i].second->indices));
+          const std::span<const std::uint8_t> raw(fb.GetBufferPointer(), fb.GetSize());
+          const auto name = ir::blake3(raw);
+          own[name].assign(raw.begin(), raw.end());
+          plain[i].kind = scene::Draw3::Kind::Mesh, plain[i].mesh = name, plain[i].shape = nullptr;
+        }
+        auto rays = Rays(5).from_camera(*shown->view, 6000);
+        U moment = 0;
+        while (moment_step(moment, steps) != k) ++moment;
+        for (Ray& r : rays) r.mask = 1u << moment;
+        w.ask->rays = rays;
+        ASSERT_NO_FATAL_FAILURE(w.frame(shown, both, formulas(shown)));
+        const std::vector<Hit> got = w.ask->hits;
+        const auto beside = frame(plain);
+        ASSERT_NO_FATAL_FAILURE(w.frame(beside, both, formulas(beside)));
+        std::array<U, 6> met{};
+        U other = 0;
+        for (std::size_t r = 0; r < got.size(); ++r) {
+          const Hit &a = got[r], &b = w.ask->hits[r];
+          ++met[a.draw];
+          other += a.draw != b.draw || a.layers != b.layers || std::abs(a.at - b.at) > 1e-4f * std::max(1.f, b.at);
+        }
+        std::printf("[rays] posed, %u steps, step %u: of %zu rays %u, %u and %u met one, %u met otherwise than plain meshes\n", steps, k, got.size(), met[1], met[2], met[3], other);
+        for (const U i : {1, 2, 3, 5}) EXPECT_GT(met[i], 50u) << i;
+        EXPECT_LE(other, got.size() / 500);  // rays by an edge
+      }
     }
   }
   EXPECT_TRUE(tk::noErrors(*dev));
@@ -268,7 +361,8 @@ TEST(SceneRaysGpu, CopiesAreMetWhereSuchThingsAre) {
     ASSERT_NO_FATAL_FAILURE(w.open());
     const auto copied = frame(draws), alone = frame(each);
     const auto casters = Casters::of(copied, steps);
-    ASSERT_EQ(casters->instances, 1 + kRows * (moving ? 4 * 8 : 2 * 8 + 2));
+    // A row shows one of three children, so theirs share its places; the first has a second mesh.
+    ASSERT_EQ(casters->instances, 1 + kRows * (moving ? 2 * 8 : 8 + 1));
     for (const auto answer : {Answer::Publish, Answer::Keep}) {
       w.resolver.forget();
       w.resolver.policy = [=](const ProductRequest&) { return answer; };
