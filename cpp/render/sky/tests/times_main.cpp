@@ -84,6 +84,11 @@ TEST(Package, Times) {
     job.preset = source::make_preset(named ? named : "preview", *job.registry, *dev, change);
     job.pipelines = source::warm_pipelines(*job.registry, *job.preset, *dev, job.pipelines.get());
   }
+  if (scene->may_finish()) {
+    job.registry = source::add_finish(*job.registry);
+    job.preset = source::make_preset("preview", *job.registry, *dev, change);
+    job.pipelines = source::warm_pipelines(*job.registry, *job.preset, *dev, job.pipelines.get());
+  }
   const auto store = std::make_shared<view3d::TestStore>(*dev);
   source::PackageSource source(std::make_shared<source::SceneWorkers>(scene), frames, job.registry, job.preset, store,
                                graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false, steps > 1}, source::ViewBounds::Whole, source::Positions::Frames);
