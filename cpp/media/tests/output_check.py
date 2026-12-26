@@ -196,9 +196,9 @@ def pictures(stream: bytes) -> list[tuple[bool, int, int]]:
 # PQ's codes are so coarse for an eye that a patch coded one or two off is past 1. That is the encoder's scatter and no wrong
 # conversion: an L40S at 1080p had these many colours past 1 of 4,160 at five settings (luma's quantiser/chroma's), other
 # colours at each, at a mean of 0.19 to 0.21: 14/11 one (1.463), 14/8 one, 15/9 two, 15/9 with key frames 9 finer three, 16/10
-# with key frames 9 finer 22 (3.0). Nobody sees 1.5 on a single colour, so one of the random ones in a thousand may be past 1, up to 2, and none of the
-# palette's. A wrong matrix, range or transfer moves many colours, the palette's too, and is still caught. Don't tighten this
-# for one colour, nor loosen it for more: that many are a quantiser too coarse
+# with key frames 9 finer 22 (3.0). Nobody sees 1.5 on a single colour, so one of the random ones in a thousand may be past 1,
+# up to 2, and none of the palette's. A wrong matrix, range or transfer moves many colours, the palette's too, and is still
+# caught. Don't tighten this for one colour, nor loosen it for more: that many are a quantiser too coarse
 # (docs/doperpowers/plans/2026-12-24-c12-n4-encoder-quality.md, "PQ").
 STRAY = 1000
 
