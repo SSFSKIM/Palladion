@@ -218,10 +218,10 @@ def main() -> int:
         for name, parts in {"apart": [("one", 0, length), ("other", 0, length), ("one", 3, 9), ("other", 6, length)],
                             "turned": [("other", 0, length), ("one", 0, length)]}.items():
             path = film(name, [shot(f"{n}-{i}", apart[n], x, y) for i, (n, x, y) in enumerate(parts)])
-            told, _, _ = bench.master(path, scratch / f"{name}.mkv", "--sink", "readback")
+            told, _, _ = bench.master(path, scratch / f"{name}.mkv", "--sink", "readback", "--no-cache")  # drawn, not the parts it has
             got, want = frame_md5(scratch / f"{name}.mkv"), [h for n, x, y in parts for h in theirs[n][x:y]]
-            hold(got == want and len(set(want)) > length,
-                 f"shots of nothing in common, {[n for n, *_ in parts]}: each draws its own ({told['encode']['renderer']}; "
+            hold(got == want and len(set(want)) > length and told["encode"]["rendered"] == len(want),
+                 f"shots of nothing in common, {[n for n, *_ in parts]}: each draws its own ({told['encode']['renderer']}, {told['encode']['rendered']} drawn; "
                  f"{sum(g != w for g, w in zip(got, want, strict=False))} of {len(want)} frames differ)")
 
         # The finished video, and what later films of the same shots cost.
