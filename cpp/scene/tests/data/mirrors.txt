@@ -76,7 +76,9 @@ frame_snapshot.cpp	82913a8a10a1a819a6dc4c09f6b735a8
 # (Node.at_opening) does not vary within one; from frame to frame varies.cpp asks whether its own time rests (OwnTimes::rests).
 # N6 read (schema 71): a Density that a shader draws is read at the opening like any other (Gradient's step), and a snapshot
 # refuses every Density, so varies.cpp has nothing to follow.
-static_path.cpp	d053e6d10cbc99bab742b8ea2da232c8
+# C12-densities (schema 77): a Cloud stands by the rows of its table as a Copies does (NodePrep::uses_rows), in static_path.cpp, the
+# read graph, varies.cpp and presence.cpp alike; and its Age and its rows are read at the opening like all of a Density.
+static_path.cpp	24322f5a0776b11e9ac96c791d1222a8
 # PC read (schema 76): a read of a rig's number waits for the inputs that reach it (rig_waits), and a surface that a rig bends for all that
 # its rig is told; varies.cpp takes such a read as one that varies always.
 # C7 (schema 76): a Seen read waits for the eye that it asks of, a view's where it names one (Read.frame); what varies takes a
@@ -116,7 +118,8 @@ facts_through_reads	96f52c4618a2869465d7f670be122c69
 # C3 maps (schema 76): a path's paint step waits for the values of the shaders that paint it, by the same list
 # (NodePrep::shader_values), which varies.cpp takes through gradient_follows, those under a form's lights too (paint_uses_under, as
 # each_paint has them); they move and thin no path.
-read_graph	ef7b935ce69948b402d580f4f96fe54d
+# C12-densities (schema 77): a Cloud's step waits for its table's rows and for where the table stands, as a Copies' does (uses_rows).
+read_graph	32e26feb04302f8c0550f6eff178e783
 point_frames	9627fd6f8811129b3784611e7effeac3
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
@@ -151,5 +154,6 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # PC read (schema 76): a mesh that a rig bends takes its numbers from the rig's row, which follows from what the rig is told alone; it goes
 # through no memo, and what a frame says of it is writer.cpp's bent_at.
 run_geometry	aba86f65c06463b47fee16ac029feb2e
-run_step's geometry case	52580a7cff3f74fd5fb7e38d0787c542
+# C12-densities (schema 77): and so does a Cloud's; a Cloud draws nothing in 2D either.
+run_step's geometry case	afa66adf39cd21561d35b0ee991980cf
 warp	4f932bc16783ca59422dd96c69fcdee8

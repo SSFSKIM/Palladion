@@ -94,6 +94,7 @@
 #     Seen read, Composition.camera and laid_for (Eye).
 #     Drawings on planes (LayerPlane, OnLayer, WorldLayer.plane, on, on_as; PlaneTurn), and the lens of a frame's camera
 #     (CameraStep.shift, aperture, focus).
-# 77: groups, blends and every paint on a card (InWorldCard.groups in the snapshot).
-version = 77
-fingerprint = "684f05aee1a885b4325c50ade0392cd845ce8c431da04c1beab2a03f80c1958e"
+# 77: clouds: DensityKind.Cloud, CloudOf (balls of mist by the rows of a Table), Density.detail, low and high of one, and Age.
+# 78: groups, blends and every paint on a card (InWorldCard.groups in the snapshot).
+version = 78
+fingerprint = "1b8bbc835c1f562a1a0e3e890a2224f84bba7d71a6954507d7cefa66e078e695"
