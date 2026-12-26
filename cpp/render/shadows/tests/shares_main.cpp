@@ -102,11 +102,19 @@ TEST(Package, LampShares) {
   }
   Opened o;
   ASSERT_NO_FATAL_FAILURE(opened(w, args.at(1), o));
+  // LEFT: a file of who is left to be asked once the view is whole (some.h's Left::tiles, a count before them).
+  if (const char* at = std::getenv("LEFT")) {
+    std::ifstream in(at, std::ios::binary);
+    U many = 0;
+    in.read(reinterpret_cast<char*>(&many), 4);
+    w.ask->left->tiles.resize(4 * std::size_t(many));
+    in.read(reinterpret_cast<char*>(w.ask->left->tiles.data()), std::streamsize(16 * std::size_t(many)));
+  }
   const auto report = [&] {
     std::string out;
     for (const auto& [name, words] : w.reports)
-      if (name.starts_with("shared_rays") && words.size() > 19)
-        out += ",\"" + name + "\":{\"own\":" + std::to_string(words[3] + words[19]) + ",\"rest\":" + std::to_string(words[4]) + ",\"rooms\":[" + std::to_string(words[6]) + "," + std::to_string(words[7]) + "]}";
+      if (name.starts_with("shared_rays") && words.size() > 23)
+        out += ",\"" + name + "\":{\"own\":" + std::to_string(words[3] + words[19]) + ",\"alone\":" + std::to_string(words[23]) + ",\"rest\":" + std::to_string(words[4]) + ",\"rooms\":[" + std::to_string(words[6]) + "," + std::to_string(words[7]) + "]}";
     return out;
   };
   if (look) {
@@ -152,7 +160,9 @@ TEST(Package, LampShares) {
       for (const auto& [name, ns] : w.times) {
         const std::string pass = name.substr(name.find('.', name.find('#')) + 1);  // kind#node.pass
         of[pass] += double(ns) / 1e6;
-        if (pass.starts_with("shadows.")) all += double(ns) / 1e6;
+        if (!pass.starts_with("shadows.")) continue;
+        all += double(ns) / 1e6;
+        of[(pass.starts_with("shadows.on.") ? "on" : "node") + name.substr(name.find('#'), name.find('.', name.find('#')) - name.find('#'))] += double(ns) / 1e6;
       }
       of["shadows"] = all;
       for (const auto& [name, ms] : of) took[name].push_back(ms);
