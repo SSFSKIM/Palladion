@@ -73,8 +73,9 @@ struct TodayRoots {
   bool lit = false;
   /// The width and height of the two views that `two_views` takes, margin and all, where they are nodes of their own
   /// (view3d::ShutterData, made with `wide`): engine.shutter.lookup draws the frame then, `lit` or not, over
-  /// engine.lit3d.wide's views. Zeros: engine.shutter draws them itself.
+  /// engine.lit3d.wide's views. Zeros: engine.shutter draws them itself, but no frame that has lines.
   std::array<std::uint32_t, 2> wide{};
+  std::uint32_t margin = 0;  // how much of that lies past each side of the picture, for a frame that has lines
   /// Where `lit`: adds, for the view over `surfaces`, an engine.surfaces, the nodes that say how much of each lamp arrives
   /// there (cpp/render/shadows), in the order engine.lit3d reads them. The view is that of a step of the 3D section, and
   /// what arrives is of that step alone or, `whole`, the mean over all of them: where only lamps change, and for `wide`,
@@ -182,8 +183,8 @@ struct Seen {
   /// Of `view`: what engine.view3d is given of it, its parameters and the scene's surfaces, for who draws the same view for more.
   Params what{};
   std::vector<Input> surfaces{};
-  /// The picture itself, where it holds the pictures of the frame's lines, which are in none of the views (engine.shutter.lookup.lined).
-  Input lined = Input::absent();
+  /// The pictures of the frame's lines over the whole shutter, which are in none of the views (engine.lines.drawn).
+  std::vector<Input> lined{};
 };
 /// What finishes a frame's picture (loop::add_finish over the description's): given the composite, what adds the package's
 /// effects over a picture, and what the composite saw, it returns what is shown. Of a frame without 3D only

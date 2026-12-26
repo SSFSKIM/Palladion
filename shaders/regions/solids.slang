@@ -4,8 +4,8 @@
 // First a tile answers, from what the views hold wherever its pixels may look (csSpans, csReach): what lies before or behind all of that needs no more.
 // A pixel's own distances are looked up in the tiles that some reader asks for (csGather, csSolids).
 //
-//   solid   of two by two pictures, for each quarter of the shutter one: how near the solid thing is in the middle of its first half, and of its second, each at
-//           another of the pixel's four places; 1 / distance along the view, 0 where nothing is
+//   solid   of two pictures side by side, for each half of the shutter one: how near the solid thing is in the middle of each eighth, each at one of the pixel's
+//           four places; 1 / distance along the view, 0 where nothing is
 //   veil    of two pictures side by side, for two quarters each: how near the nearest thing is that is seen through, and what comes through all of it
 //
 // Known: how a thing's distance changes nobody has kept where it changes its shape or lines of sight are parallel; it stays as the view has it then. And what is
@@ -108,7 +108,7 @@ void csSolids(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
     const uint2 xy = out + g.p->margin;
     const uint tile = xy.y / kTile * g.p->tiles.x + xy.x / kTile, word = g.kinds[tile];
     const bool still = (word & 0xffffu) == 0u, one = onlyFirst(tile);
-    float solid[8];
+    float4 solid[2];
     float4 veil[2];
     Starts starts;
     [loop] for (uint m = 0; m < 8u; ++m) {
@@ -125,8 +125,8 @@ void csSolids(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
                 on = at - f * motionAt<0>(r, at);
                 on = at - f * motionAt<0>(r, on);
             } else if (!still) on = place<0, false>(v, tile, at, t, starts.own, starts.solid, starts.here, from).at;
-            solid[m] = solidNearest(from, on, t);
-        } else solid[m] = 0.0;
+            solid[m / 4u][m % 4u] = solidNearest(from, on, t);
+        }
         if (half == 0u) continue;
         float2 its = float2(0.0, 1.0);
         if ((asked & ASKS_VEIL) != 0u && (word & kSees) != 0u) {
@@ -157,6 +157,6 @@ void csSolids(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
         else veil[q >> 1u].zw = its;
     }
     if ((asked & ASKS_SOLID) != 0u)
-        [ForceUnroll] for (uint q = 0; q < 4u; ++q) g.solid[out + size * uint2(q & 1u, q >> 1u)] = float2(solid[2u * q], solid[2u * q + 1u]);
+        g.solid[out] = solid[0], g.solid[out + uint2(size.x, 0u)] = solid[1];
     if ((asked & ASKS_VEIL) != 0u) g.veil[out] = veil[0], g.veil[out + uint2(size.x, 0u)] = veil[1];
 }

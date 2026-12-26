@@ -36,8 +36,8 @@ struct LightParams {
     DescriptorHandle<Texture2D<float4>> glassLight;    // the transparent layer alone: its radiance, and the coverage of what has it
     DescriptorHandle<Texture2D<float4>> glassDisplay;  // with GLASS_DISPLAY, its display-linear light, and what it takes of the light behind it
     float range;                                       // what makes glassNear's depth the raster's (view3d/draw_code.slang)
-    uint lines;                                        // the lines, which are in none of the views: 1, some are light; 2, some are shown as they are
-    DescriptorHandle<Texture2D<float4>> linesLight, linesLightMore, linesShown, linesShownMore;  // cpp's loop::kLinedPicture
+    uint pad;
+    LinedRef lines;                                    // the lines, which are in none of the views
 };
 struct LightPush {
     uint64_t p;       // LightParams: Metal takes no pushed pointer to handles
@@ -85,13 +85,6 @@ float3 bareOf(Places p, float4 q) {
     return sum;
 }
 View solidView() { const View v = { gLight.samples, gLight.stored, 1u, gLight.ow, gLight.s, gLight.edge }; return v; }
-LineSpot linesAt(uint which, int2 p) {
-    if ((gLight.lines >> which & 1u) == 0u) return (LineSpot)0;
-    const int3 at = int3(p, 0);
-    const float4 m = which == 0u ? gLight.linesLightMore.Load(at) : gLight.linesShownMore.Load(at);
-    if (m.a <= 0.0) return (LineSpot)0;
-    return lineSpot(which == 0u ? gLight.linesLight.Load(at) : gLight.linesShown.Load(at), m);
-}
 // `least`: what is under it need not be known. `lined`: with the lines, of which `drawn` are shown as they are.
 Light composed(uint2 at, uint2 xy, bool inFrame, float least, bool lined, LineSpot lines, LineSpot drawn) {
     const uint width = gLight.extent & 0xffffu;
@@ -304,9 +297,17 @@ void moved<let VEIL : bool>(uint3 t) {
         float4 veil = VEIL ? glareOf(light.all, light.allBare) : float4(0.0);
         // The lines' pictures are of the whole shutter, as far as they go in it: what they add stays where they are, and what they hide of the rest
         // goes on without it.
-        if (gLight.lines != 0u && all(xy >= 0) && all(xy < extent)) {
-            const LineSpot lines = linesAt(0u, xy), drawn = linesAt(1u, xy);
-            if (lines.area > 0.0 || drawn.area > 0.0) {
+        if (gLight.lines.pictures != 0u && all(xy >= 0) && all(xy < extent)) {
+            LinedRef* ref = &gLight.lines;
+            LineSpot lines, drawn;
+            float2 behind;
+            const bool some = lineSpot(ref, 0u, xy, float2(0.0, 1.0), lines, behind.x), other = lineSpot(ref, 1u, xy, float2(0.0, 1.0), drawn, behind.y);
+            if (some || other) {
+                // What lies behind the transparent layer hides nothing of its light.
+                if (layered && any(behind > 0.0)) {
+                    const float2 much = 1.0 - behind * layerPart(uint2(on));
+                    lines.cover *= much.x, drawn.cover *= much.y;
+                }
                 const Light lined = lightAt(uint2(on), uint2(xy), true, VEIL ? min(gLight.level, 1.0) : gLight.level, true, lines, drawn);
                 const float4 whole = min(glowOf(lined.all, levelOf(lined.ink), 1.0 - lined.ink), 200.0);
                 still.add(at, max(whole - glow, 0.0), float2(0.0), float2(0.0));

@@ -18,7 +18,7 @@ struct Push {
     uint* ends;
     uint* bases;
     uint* sorted;
-    DescriptorHandle<Texture2D<float2>> solid;  // regions/solids.slang's, of two by two pictures: a quarter each, and in it two moments
+    DescriptorHandle<Texture2D<float4>> solid;  // regions/solids.slang's, of two pictures side by side: for half of the shutter each, one over the distance at four moments
     DescriptorHandle<Texture2D<float4>> veil;   // of two pictures side by side: for two quarters each, one over the distance, and what comes through
     DescriptorHandle<RWTexture2D<float4>> part0, part1, part2, part3, more;
     uint width, height;
@@ -90,11 +90,16 @@ float4 quarters(uint flags, Box b, float d0, float v, float bend, float t0, floa
     return parts * 4.0;
 }
 
-// The solid thing at a pixel in an eighth of the shutter: one over its distance.
-float solidAt(uint2 pixel, float time) {
-    const uint m = uint(clamp(8.0 * time, 0.0, 7.0)), q = m >> 1u;
-    const float2 z = g.solid.Load(int3(pixel + uint2(g.width, g.height) * uint2(q & 1u, q >> 1u), 0));
-    return (m & 1u) != 0u ? z.y : z.x;
+// Of the solid thing at a pixel, which is there in the shutter's eighths, at four times.
+float4 solidAt(float4 first, float4 second, float4 time) {
+    const uint4 m = uint4(clamp(8.0 * time, 0.0, 7.0));
+    float4 to;
+    [ForceUnroll] for (uint q = 0; q < 4u; ++q) {
+        const float4 of = m[q] < 4u ? first : second;
+        const float2 two = (m[q] & 2u) != 0u ? of.zw : of.xy;
+        to[q] = (m[q] & 1u) != 0u ? two.y : two.x;
+    }
+    return to;
 }
 
 // A group is one of a tile's eight blocks, of whose entries each says whether it touches that.
@@ -229,8 +234,8 @@ void csLay(uint3 gid : SV_GroupID, uint3 id : SV_DispatchThreadID) {
             const float4 from = float4(0.0, 0.25, 0.5, 0.75);
             const float4 la = max(min(p.y, from + 0.125) - max(p.x, from), 1e-6), lb = max(min(p.y, from + 0.25) - max(p.x, from + 0.125), 1e-6);
             if ((word & ENTRY_HIDDEN) != 0u) {
-                float4 za, zb;
-                [ForceUnroll] for (uint q = 0; q < 4u; ++q) za[q] = solidAt(pixel, qa[q]), zb[q] = solidAt(pixel, qb[q]);
+                const float4 first = g.solid.Load(int3(pixel, 0)), second = g.solid.Load(int3(pixel + uint2(size.x, 0u), 0));
+                const float4 za = solidAt(first, second, qa), zb = solidAt(first, second, qb);
                 const float4 sees = (la * select(fa * za <= 1.00001, 1.0, 0.0) + lb * select(fb_ * zb <= 1.00001, 1.0, 0.0)) / (la + lb);
                 seen = max(max(sees.x, sees.y), max(sees.z, sees.w));
                 parts *= sees;
