@@ -131,8 +131,8 @@ void whose(const ir::Container& package, const eval::SceneEvaluator& evaluator, 
     std::string said = f.called + ": " + area(f) + " is like neither the frame before nor the one after, which are alike";
     ir::Diagnostic& d = diagnostics.add(*ir::find_diagnostic_code("FRAME_ALONE"), "");
     d.time_start = grid.frame_start(f.frame), d.time_end = grid.frame_start(f.frame + 1);
-    if (f.cut || f.frame == 0 || f.frame + 1 == evaluator.duration()) {
-      d.message = said + "; the shot begins or ends there, so look at the cut";
+    if (!f.beside.empty() || f.frame == 0 || f.frame + 1 == evaluator.duration()) {
+      d.message = said + "; " + (f.beside.empty() ? "the scene's first or last frame" : f.beside) + " is there, so look at that";
       continue;
     }
     const std::array<EvaluatedScene, 3> s = {evaluator.evaluate(grid.frame_start(f.frame - 1)), evaluator.evaluate(grid.frame_start(f.frame)),

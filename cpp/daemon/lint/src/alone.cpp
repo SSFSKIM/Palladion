@@ -6,6 +6,7 @@
 namespace palladion::daemon::lint {
 namespace {
 
+constexpr std::uint32_t kPlaceWidth = 128, kPlaceHeight = 16;  // row_hashes.h
 // A place is out of line in a frame where it is this many codes from what it is in either frame beside it, and those two are
 // within a third of that of each other.
 constexpr int kOutOfLine = 8;
@@ -118,8 +119,9 @@ std::vector<Alone> frames_alone(const SmallFilm& film) {
       for (std::uint32_t x = 0; x < film.across; ++x) {
         if (!it[std::size_t(y) * film.across + x]) continue;
         ++counted;
-        a.left = std::min(a.left, double(x) / film.across), a.right = std::max(a.right, double(x + 1) / film.across);
-        a.top = std::min(a.top, double(y) / film.down), a.bottom = std::max(a.bottom, double(y + 1) / film.down);
+        const auto part = [](std::uint32_t place, std::uint32_t size, std::uint32_t of) { return std::min(1.0, double(place) * size / of); };
+        a.left = std::min(a.left, part(x, kPlaceWidth, film.width)), a.right = std::max(a.right, part(x + 1, kPlaceWidth, film.width));
+        a.top = std::min(a.top, part(y, kPlaceHeight, film.height)), a.bottom = std::max(a.bottom, part(y + 1, kPlaceHeight, film.height));
       }
     a.by = double(all) / counted;
     found.push_back(a);

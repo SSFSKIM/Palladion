@@ -682,7 +682,7 @@ bool master(Client& client, const MasterOptions& o) {
     if (ok) {
       std::vector<std::string> said;
       try {
-        said = whose_alone(client, plan->film, plan->one, alone.get());
+        said = whose_alone(client, plan->film, plan->one, plan->rate, alone.get());
       } catch (const std::exception& e) {  // the video is made, and is what it is
         std::fprintf(stderr, "palladion: whether a frame of the video stands alone was not found out: %s\n", e.what());
       }

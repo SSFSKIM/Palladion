@@ -121,10 +121,16 @@ def _files(diagnostics: list[dict], script: Path) -> tuple[list[Path | None], li
 
 def accepted_of_a_video(diagnostics: list[dict], scripts: Iterable[Path]) -> list[dict]:
     """Of all an encode said, what it found of its video (`OF_A_VIDEO`), each marked that one of the scripts of its shots
-    accepts. What the scripts' other comments accept is lint's to find."""
+    accepts: its own, or that of a module, which any of them may. What the scripts' other comments accept is lint's to find."""
+    from palladion.core.scene import _site_path
+
     found = [d for d in diagnostics if d["code"] in OF_A_VIDEO]
-    for script in dict.fromkeys(scripts) if found else ():
-        found = [d if "accepted" in d else marked for d, marked in zip(found, accept(found, script))]
+    names = {s: _site_path(str(s.resolve())) for s in scripts} if found else {}
+    for script, name in names.items():
+        others = set(names.values()) - {name}
+        its = [k for k, d in enumerate(found) if "accepted" not in d and d.get("file") not in others]
+        for k, marked in zip(its, accept([found[k] for k in its], script)):
+            found[k] = marked
     return found
 
 

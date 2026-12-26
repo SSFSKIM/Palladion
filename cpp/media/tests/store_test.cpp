@@ -117,6 +117,9 @@ TEST_F(Store, AFileBesideAnEntrysGoesWhereItGoes) {
     ASSERT_TRUE(store.publish(std::move(*s), "k", "stream.hevc", {{"beside", "small"}}, &error)) << error;
     ASSERT_TRUE(mine.link(store, "k", &error)) << error;
     EXPECT_EQ(text(mine.dir() / "k" / "small"), "h");
+    fs::remove(store.dir() / "k" / "small");  // without it the entry is as good
+    ASSERT_TRUE(mine.link(store, "k", &error)) << error;
+    EXPECT_FALSE(fs::exists(mine.dir() / "k" / "small"));
 }
 
 TEST_F(Store, TheBoundTakesWhatWasUsedLongestAgo) {

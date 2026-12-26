@@ -54,6 +54,18 @@ def test_what_an_encode_finds_is_accepted_there_and_not_missed_by_lint(script):
     assert [(d["line"], d.get("accepted")) for d in out] == [(1, "the lightning"), (9, None)]
 
 
+def test_a_shots_script_does_not_accept_anothers_of_the_same_name(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    scripts = [tmp_path / d / "scene.py" for d in ("a", "b")]
+    for s, text in zip(scripts, ("flash = Rectangle()  # lint: ok FRAME_ALONE the lightning\n", "flash = Rectangle()\n")):
+        s.parent.mkdir()
+        s.write_text(text)
+    from palladion.core.scene import _site_path
+
+    of = [{**found("FRAME_ALONE", 1), "message": "Rectangle (scene.py:1) is there", "file": _site_path(str(s.resolve()))} for s in scripts]
+    assert [d.get("accepted") for d in accepted_of_a_video(of, scripts)] == ["the lightning", None]
+
+
 def test_one_comment_accepts_one_finding_unless_it_says_which(script):
     """Every label of a scene may come from one helper line: accepting one is not accepting the next."""
     pair = [{**found("TEXT_STRUCK", 1), "message": m} for m in ('Line "needle" runs through "5"',

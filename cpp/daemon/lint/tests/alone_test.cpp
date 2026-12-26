@@ -38,7 +38,7 @@ struct Film {
       for (std::uint32_t x = x0; x < x0 + across; ++x) frames[std::size_t(frame)][(plane * kDown + y) * kAcross + x] += std::uint8_t(by);
   }
   std::vector<lint::Alone> found() const {
-    return lint::frames_alone({.across = kAcross, .down = kDown, .frame = [&](std::int64_t n) { return std::span<const std::uint8_t>(frames[std::size_t(n)]); },
+    return lint::frames_alone({.across = kAcross, .down = kDown, .width = 1920, .height = 1080, .frame = [&](std::int64_t n) { return std::span<const std::uint8_t>(frames[std::size_t(n)]); },
                                .frames = std::int64_t(frames.size())});
   }
 };
@@ -66,8 +66,8 @@ TEST(Alone, AWrongTileIsSaidWithItsPlaceInLumaOrInColour) {
     EXPECT_EQ(found[0].frame, 1);
     EXPECT_DOUBLE_EQ(found[0].left, 4. / 15);
     EXPECT_DOUBLE_EQ(found[0].right, 6. / 15);
-    EXPECT_DOUBLE_EQ(found[0].top, 20. / 68);
-    EXPECT_DOUBLE_EQ(found[0].bottom, 36. / 68);
+    EXPECT_DOUBLE_EQ(found[0].top, 20. * 16 / 1080);
+    EXPECT_DOUBLE_EQ(found[0].bottom, 36. * 16 / 1080);
   }
 }
 
@@ -169,8 +169,8 @@ TEST(Whose, WhatIsSetAsTheFrameEndsIsNamed) {
 }
 
 TEST(Whose, AtACutNobodyIsBlamed) {
-  const auto cut = whose([](et::Package& p, std::uint32_t, std::uint32_t) { p.t().root = p.frames(60); }, {.frame = 20, .cut = true, .called = "frame 20"});
-  EXPECT_NE(cut.at(0).message.find("look at the cut"), std::string::npos) << cut[0].message;
+  const auto cut = whose([](et::Package& p, std::uint32_t, std::uint32_t) { p.t().root = p.frames(60); }, {.frame = 20, .beside = "a cut", .called = "frame 20"});
+  EXPECT_NE(cut.at(0).message.find("; a cut is there, so look at that"), std::string::npos) << cut[0].message;
 }
 
 }  // namespace

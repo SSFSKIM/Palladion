@@ -45,6 +45,7 @@ std::vector<lint::Alone> alone_in(const Film& film, const std::vector<Picture>& 
   for (const Piece& p : pieces)
     if (const auto first = media::SmallFrames::read(p.file)) {
       small.across = first->width(), small.down = first->height();
+      small.width = pictures[0].width, small.height = pictures[0].height;
       break;
     }
   small.frame = [&](std::int64_t n) -> std::span<const std::uint8_t> {
@@ -62,12 +63,12 @@ std::vector<lint::Alone> alone_in(const Film& film, const std::vector<Picture>& 
   return small.across ? lint::frames_alone(small) : std::vector<lint::Alone>();
 }
 
-std::vector<std::string> whose_alone(Client& client, const Film& film, bool one, const std::vector<lint::Alone>& alone) {
+std::vector<std::string> whose_alone(Client& client, const Film& film, bool one, media::Rate rate, const std::vector<lint::Alone>& alone) {
   std::vector<std::string> out;
   const std::vector<Film::Part> parts = film.parts();
   struct Asked {
     std::int64_t frame;
-    bool cut;
+    std::string beside;
     const lint::Alone* a;
   };
   std::map<std::size_t, std::vector<Asked>> by_shot;
@@ -79,16 +80,17 @@ std::vector<std::string> whose_alone(Client& client, const Film& film, bool one,
     const std::int64_t in = a.frame - part->at;
     if (part->passage) {
       const Film::Mixed m = film.mixed(film.passages[part->index])[std::size_t(in)];
-      by_shot[m.shot].push_back({m.frame, false, &a});
+      by_shot[m.shot].push_back({m.frame, film.called(film.passages[part->index]), &a});
     } else {
       const Film::Shot& s = film.shots[part->index];
       const std::int64_t frame = a.frame - s.clock();
-      by_shot[part->index].push_back({frame, (frame == s.first && s.at > 0) || (frame + 1 == s.end && s.at + s.frames() < film.frames()), &a});
+      const bool cut = (frame == s.first && s.at > 0) || (frame + 1 == s.end && s.at + s.frames() < film.frames());
+      by_shot[part->index].push_back({frame, cut ? "a cut" : "", &a});
     }
   }
   const auto at = [&](std::int64_t frame) {
     char b[64];
-    std::snprintf(b, sizeof b, "frame %lld (%.2f s)", static_cast<long long>(frame), double(frame) * film.rate_den / film.rate_num);
+    std::snprintf(b, sizeof b, "frame %lld (%.2f s)", static_cast<long long>(frame), double(frame) * rate.den / rate.num);
     return std::string(b);
   };
   for (const auto& [shot, frames] : by_shot) {
@@ -98,7 +100,7 @@ std::vector<std::string> whose_alone(Client& client, const Film& film, bool one,
     for (const Asked& f : frames) {
       const W::AloneArea area(float(f.a->left), float(f.a->top), float(f.a->right), float(f.a->bottom));
       const std::string called = at(f.a->frame) + (one ? "" : " of the film, " + at(f.frame) + " of \"" + s.name + "\"");
-      asked.push_back(W::CreateAloneFrameDirect(b, f.frame, f.cut, &area, called.c_str()));
+      asked.push_back(W::CreateAloneFrameDirect(b, f.frame, f.beside.c_str(), &area, called.c_str()));
     }
     b.Finish(W::CreateLintRequestDirect(b, jobs::kJobsSchemaId, s.package.c_str(), s.package_hash.c_str(), &asked));
     const Reply reply = client.call("lint", bytes(b));

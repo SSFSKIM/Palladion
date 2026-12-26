@@ -15,7 +15,8 @@ namespace palladion::daemon::lint {
 
 /// A film's frames made small: each the means of its places, three planes one after another, in codes of 8 bits.
 struct SmallFilm {
-  std::uint32_t across = 0, down = 0;  // places
+  std::uint32_t across = 0, down = 0;    // places
+  std::uint32_t width = 0, height = 0;   // of a frame, in pixels: the last places end with it
   /// Frame `n`'s, or nothing where it isn't known. Asked for in order, each a few times.
   std::function<std::span<const std::uint8_t>(std::int64_t n)> frame;
   std::int64_t frames = 0;

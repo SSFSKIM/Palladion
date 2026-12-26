@@ -8,6 +8,7 @@
 #include "palladion/daemon/cli/client.h"
 #include "palladion/daemon/cli/film.h"
 #include "palladion/daemon/lint/alone.h"
+#include "palladion/media/video.h"
 
 namespace palladion::daemon::cli {
 
@@ -16,7 +17,7 @@ namespace palladion::daemon::cli {
 std::vector<lint::Alone> alone_in(const Film& film, const std::vector<Picture>& pictures);
 
 /// What the daemon finds of them in the scenes that show them, as diagnostics (JSON objects). `one`: the film is one scene,
-/// whose frames are the video's.
-std::vector<std::string> whose_alone(Client& client, const Film& film, bool one, const std::vector<lint::Alone>& alone);
+/// whose frames are the video's. `rate`: the video's.
+std::vector<std::string> whose_alone(Client& client, const Film& film, bool one, media::Rate rate, const std::vector<lint::Alone>& alone);
 
 }  // namespace palladion::daemon::cli

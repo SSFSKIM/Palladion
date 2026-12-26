@@ -237,7 +237,7 @@ table KeysReply {
 struct AloneArea { left: float; top: float; right: float; bottom: float; }  // in parts of the picture
 table AloneFrame {
   frame: long;           // of the scene
-  cut: bool = false;     // the frame before it or after it is another shot's
+  beside: string;        // a cut next to it, or the passage it is in, for the message
   area: AloneArea;
   called: string;        // how the message names the frame
 }

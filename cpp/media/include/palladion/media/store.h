@@ -4,7 +4,7 @@
 //   <dir>/<key>/record     "palladion.entry/1", then "name value" lines: `key`, `file`, `bytes`, `digest` (the BLAKE3-256
 //                          of the file) and what its maker says of it; last `check`, the same of the lines before it
 //   <dir>/<key>/<beside>   where a maker's fact `beside` names one: a second file that goes where the entry goes. Nobody
-//                          checks it but its reader, and the bound does not count it
+//                          checks it but its reader, for whom it may be missing, and the bound does not count it
 //
 // that appears by one rename, so a kill leaves a whole entry or none. Entries are never changed; `record`'s modification
 // time is when one was last used. Under <cache root>/chunks/:
