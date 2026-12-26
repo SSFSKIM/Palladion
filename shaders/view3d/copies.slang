@@ -4,6 +4,7 @@
 //
 // A unit is 64 rows of one draw. Its passes: copiesTest, one unit a group; the counts of all units before each one, in
 // blocks of 256 (copiesBlocks, copiesStarts, copiesBefore); copiesWrite, one unit a group; copiesArguments.
+import palladion.gpu.push;
 #include "../common/palladion/light_colour.slang"
 #include "surface_image.slang"
 static const uint kFold = 32768;  // workgroups along x

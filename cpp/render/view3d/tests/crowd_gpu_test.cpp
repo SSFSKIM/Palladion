@@ -2,6 +2,7 @@
 // picture worked out in double at many moments and places in each pixel, where every copy lies in its true order.
 #include "crowd_flock.h"
 #include "palladion/gpu/testkit.h"
+#include "palladion/ir/light_colour.h"
 
 namespace palladion::render::view3d::raster_test {
 namespace {
@@ -249,6 +250,10 @@ class CrowdOnTheGpu : public ::testing::Test {
             D4 c = s.picture.read(u, 1 - v);
             for (int j = 0; j < 3; ++j) c[j] *= s.opacity * (lights ? kGives[j] : tint[row][j]);
             c[3] *= s.opacity;
+            if (lights) {  // a colour that is stated, on its way into light
+              const D3 light = ir::to_light(D3{c[0], c[1], c[2]});
+              for (int j = 0; j < 3; ++j) c[j] = light[j];
+            }
             const double part = what == Of::All ? 1 : what == Of::TimesOwn ? c[3] : lights == (what == Of::Light);
             for (int j = 0; j < 3; ++j) c[j] *= part;
             if (c[3] > 0) hits[(std::size_t(y / int(m)) * s.width + std::size_t(x / int(m))) * m * m + std::size_t(y % int(m)) * m + std::size_t(x % int(m))].push_back({z, c});
@@ -448,16 +453,28 @@ class CrowdOnTheGpu : public ::testing::Test {
     while (grid < abi::kCrowdGrids && out.found.cells[grid] > crowd.head.room) ++grid;
     const double f = focal(s), cx = s.width / 2., cy = s.height / 2.;
     std::vector<std::map<std::pair<U, U>, U>> listed(s.rows * draws);  // by squares; of a whole one, one far off
+    std::vector<U> rows(n), of_rank(out.found.seen, ~0u), rank_of(listed.size(), ~0u);  // which row each is, by its place; and what the list calls it
     constexpr std::pair<U, U> kWhole{1u << 20, 0};
     U pieces = 0;
     double last = 1e30;
     for (U i = 0; i < n; ++i) {
       const float* at = words + std::size_t(i) * crowd.stride();
-      U draw, row, cell;
-      std::memcpy(&draw, at + 9 * poses + 7, 4), std::memcpy(&row, at + 9 * poses + 11, 4), std::memcpy(&cell, at + 9 * poses + 12, 4);
+      U draw, rank, cell, row = 0;
+      std::memcpy(&draw, at + 9 * poses + 4, 4), std::memcpy(&rank, at + 9 * poses + 5, 4), std::memcpy(&cell, at + 9 * poses + 6, 4);
       draw &= 0x7FFFFFFF;
       ASSERT_LT(draw, draws);
-      ASSERT_LT(row, s.rows);
+      for (double least = 1e30, far; const U r : std::views::iota(0u, s.rows)) {
+        const auto& [o, a, b] = all[draw * poses].of[r];
+        far = 0;
+        for (int j = 0; j < 3; ++j) far += std::abs(at[j] - o[j] - a[j]) + std::abs(at[3 + j] - b[j]);
+        if (far < least) least = far, row = r;
+      }
+      rows[i] = row;
+      ASSERT_LT(rank, out.found.seen);  // each copy that is seen has one number, whichever piece it is
+      if (of_rank[rank] == ~0u) of_rank[rank] = draw * s.rows + row;
+      if (rank_of[draw * s.rows + row] == ~0u) rank_of[draw * s.rows + row] = rank;
+      ASSERT_EQ(of_rank[rank], draw * s.rows + row);
+      ASSERT_EQ(rank_of[draw * s.rows + row], rank);
       const std::pair<U, U> square = cell ? std::pair{(cell - 1) & 0x7FFF, (cell - 1) >> 15} : kWhole;
       ASSERT_EQ(listed[draw * s.rows + row][square]++, 0u) << row;
       for (U p = 0; p < poses; ++p)
@@ -496,9 +513,9 @@ class CrowdOnTheGpu : public ::testing::Test {
       const double side = [&] {  // the coarse ones' squares are twice as wide
         for (U k = out.found.fine; cut(i) && k < n; ++k) {
           const float* at = words + std::size_t(k) * crowd.stride();
-          U draw, its;
-          std::memcpy(&draw, at + 9 * poses + 7, 4), std::memcpy(&its, at + 9 * poses + 11, 4);
-          if ((draw & 0x7FFFFFFF) == i / s.rows && its == row) return 16 << grid;
+          U draw;
+          std::memcpy(&draw, at + 9 * poses + 4, 4);
+          if ((draw & 0x7FFFFFFF) == i / s.rows && rows[k] == row) return 16 << grid;
         }
         return 8 << grid;
       }();

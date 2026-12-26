@@ -4,6 +4,7 @@
 #include <functional>
 #include <numbers>
 #include <random>
+#include <ranges>
 
 #include "palladion/render/rows/rows.h"
 #include "palladion/render/view3d/crowd.h"

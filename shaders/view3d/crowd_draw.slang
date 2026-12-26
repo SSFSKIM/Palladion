@@ -7,6 +7,7 @@
 //
 // The slices lie beside one another in one target, an instance each. All passes have one vertex shader, so that a copy's
 // depth is the same number in all of them.
+import palladion.gpu.push;
 #include "crowd_over.slang"
 #include "crowd_colour.slang"
 struct Push {
