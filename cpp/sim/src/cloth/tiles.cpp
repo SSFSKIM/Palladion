@@ -258,7 +258,13 @@ std::vector<std::array<double, 4>> folds_of(const ClothMesh& m, const Edges& edg
   }
   for (std::size_t f = 0; f < m.faces.size(); ++f) whole += area_of(m, f);
   const double det = k[0][0] * k[1][1] - k[0][1] * k[1][0], least = .15 * std::min(warp, weft);
-  const double d0 = std::max((warp * whole * k[1][1] - weft * whole * k[0][1]) / det, least), d1 = std::max((weft * whole * k[0][0] - warp * whole * k[1][0]) / det, least);
+  double d0 = (warp * whole * k[1][1] - weft * whole * k[0][1]) / det, d1 = (weft * whole * k[0][0] - warp * whole * k[1][0]) / det;
+  if (!(std::abs(det) > 1e-9 * (k[0][0] + k[0][1]) * (k[1][0] + k[1][1]))) {
+    // Hinges of one direction alone, as two triangles have, don't tell the two apart: they stay to each other as the fabric's do.
+    const double a = k[0][0] * warp + k[0][1] * weft, c = k[1][0] * warp + k[1][1] * weft, s = a * a + c * c > 0 ? whole * (warp * a + weft * c) / (a * a + c * c) : 0;
+    d0 = s * warp, d1 = s * weft;
+  }
+  d0 = std::max(d0, least), d1 = std::max(d1, least);
   for (std::size_t h = 0; h < count; ++h) {
     double r = std::sqrt((d0 * way[h][1] * way[h][1] + d1 * way[h][0] * way[h][0]) / area[h]);
     if (!m.layers.empty()) {

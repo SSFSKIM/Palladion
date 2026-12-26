@@ -59,6 +59,22 @@ TEST(Rigs, BendAMeshAndAreReadByAnyNode) {
   }
 }
 
+TEST(Rigs, OnTheWayFromTheirRestTakeAllThatGoesWithThem) {
+  BentSheet s;
+  const std::uint32_t held = s.group(0);
+  s.base(held, P::Rotation, expr({s.number(1).id, s.number(2).id, s.number(3).id, s.number(0).id}));
+  const auto built = build(s);
+  ASSERT_TRUE(built && built->container);
+  const auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  for (const double told : {0., .5, 1.}) {
+    const auto scene = e->evaluate_as(s.mesh, 60 * s.frame, told);
+    const double angle = .5 * told;
+    EXPECT_NEAR(scene.nodes[held][P::Rotation][0], std::sin(angle / 2), 1e-9);
+    EXPECT_NEAR(e->skin_inputs(s.mesh, scene)[24], angle, 1e-6);
+  }
+}
+
 TEST(Rigs, WhatIsWrongIsRefusedByName) {
   struct Case {
     const char* what;

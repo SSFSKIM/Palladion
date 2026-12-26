@@ -139,7 +139,7 @@ class Times {
  public:
   Times(const eval::SceneEvaluator& e, std::vector<std::uint32_t> nodes, std::vector<std::pair<std::uint32_t, S::PropertyId>> values, std::vector<std::uint32_t> there,
         std::vector<std::uint32_t> shown, std::vector<std::uint32_t> formulas, const S::Bake& run, std::function<std::pair<std::int64_t, double>(std::int64_t)> told = [](std::int64_t t) { return std::pair{t, 1.}; })
-      : told_(std::move(told)), e_(e), as_(run.gives()->Get(0)), metres_(run.metres()), nodes_(std::move(nodes)), values_(std::move(values)), there_(std::move(there)), shown_(std::move(shown)), formulas_(std::move(formulas)) {}
+      : told_(std::move(told)), e_(e), as_(run.gives()->Get(0)), metres_(run.metres()), nodes_(std::move(nodes)), values_(std::move(values)), there_(std::move(there)), shown_(std::move(shown)), formulas_(std::move(formulas)), rests_(run.from_rest()) {}
   void want(std::int64_t t) { at_.try_emplace(t); }
   void look() {  // at the moments that were asked for since the last time
     std::vector<std::pair<const std::int64_t, Seen>*> all;
@@ -149,7 +149,7 @@ class Times {
     const auto work = [&] {
       for (std::size_t i; (i = next.fetch_add(1)) < all.size();) {
         const auto [when, told] = told_(all[i]->first);
-        const eval::EvaluatedScene s = e_.evaluate_as(as_, when);  // in the time of the layer it lies in: one that goes slowly moves slowly
+        const eval::EvaluatedScene s = e_.evaluate_as(as_, when, told);  // in the time of the layer it lies in: one that goes slowly moves slowly
         for (const std::uint32_t n : nodes_) {
           Mat4& m = all[i]->second.world.emplace_back(s.nodes[n].world);
           if (metres_ != 1)
@@ -160,7 +160,7 @@ class Times {
         for (const std::uint32_t n : shown_) all[i]->second.shown.push_back(s.nodes[n].visible);
         for (const std::uint32_t n : formulas_) {
           all[i]->second.formulas.push_back(e_.surface_points_inputs(n, s));
-          if (const std::vector<float> bent = e_.skin_inputs(n, s, told); !bent.empty()) all[i]->second.formulas.back().assign(bent.begin(), bent.end());
+          if (const std::vector<float> bent = e_.skin_inputs(n, s); !bent.empty()) all[i]->second.formulas.back().assign(bent.begin(), bent.end());
         }
       }
     };
@@ -174,7 +174,7 @@ class Times {
   const std::map<std::int64_t, Seen>& all() const { return at_; }
   /// Of node `i` of those asked for, whether until `last` it is ever elsewhere than at `first`: also where it is back at each end of a step.
   bool goes(std::size_t i, std::int64_t first, std::int64_t last) const {
-    if (e_.stands_still(nodes_[i])) return false;
+    if (!rests_ && e_.stands_still(nodes_[i])) return false;  // what goes with a figure's bones comes from its rest with it
     const auto from = at_.find(first);
     return std::any_of(from, at_.upper_bound(last), [&](const auto& m) { return !alike(m.second.world[i], from->second.world[i]); });
   }
@@ -187,6 +187,7 @@ class Times {
   const std::vector<std::uint32_t> nodes_;
   const std::vector<std::pair<std::uint32_t, S::PropertyId>> values_;
   const std::vector<std::uint32_t> there_, shown_, formulas_;
+  const bool rests_;
   std::map<std::int64_t, Seen> at_;
 };
 
@@ -413,9 +414,9 @@ struct Moment {
 void points_of(const Setup& u, const Bent& b, const Moment& m, std::vector<V3>& at, std::vector<V3>* speed) {
   if (!b.mesh) {
     const auto points = [&](std::int64_t t) {
-      const eval::EvaluatedScene s = u.evaluator.evaluate_as(u.bake.gives()->Get(0), u.seen(t));
+      const eval::EvaluatedScene s = u.evaluator.evaluate_as(u.bake.gives()->Get(0), u.seen(t), u.told(t));
       if (!b.skin) return u.evaluator.surface_points(b.node, s);
-      const std::vector<float> at = u.evaluator.skin_points(b.node, u.evaluator.skin_inputs(b.node, s, u.told(t)));
+      const std::vector<float> at = u.evaluator.skin_points(b.node, u.evaluator.skin_inputs(b.node, s));
       return std::vector<double>(at.begin(), at.end());
     };
     const std::vector<double> here = points(m.at), there = speed && m.beside != m.at ? points(m.beside) : here;
@@ -642,7 +643,8 @@ std::unique_ptr<sim::Plan> cloth_run(const Setup& u, const S::ClothSolver& solve
     }
     cloth.pins.push_back(std::move(pin));
     pins.push_back(p.node());
-    with.push_back(p.with() == kNone || p.with() == b.space() ? -1 : std::int32_t(nodes.size()));
+    // What leads it is a place of its own in the run's space, also where it is that space: its points move in there.
+    with.push_back(p.with() == kNone || (p.with() == b.space() && !p.among()) ? -1 : std::int32_t(nodes.size()));
     if (with.back() >= 0) nodes.push_back(p.with());
   }
   for (const std::uint32_t q : bodies) with.push_back(std::int32_t(nodes.size())), nodes.push_back(q);
@@ -678,7 +680,7 @@ std::unique_ptr<sim::Plan> cloth_run(const Setup& u, const S::ClothSolver& solve
   if (!winds.empty())
     for (const std::int64_t t : frames) see.want(t);
   // How fast what moves goes where a step begins and where it ends.
-  if (!bent.empty() || !leads.empty() || std::ranges::any_of(nodes, [&](std::uint32_t n) { return !u.evaluator.stands_still(n); }))
+  if (!bent.empty() || !leads.empty() || b.from_rest() || std::ranges::any_of(nodes, [&](std::uint32_t n) { return !u.evaluator.stands_still(n); }))
     for (std::uint32_t n = 0; n < u.last(); ++n) see.want(u.moment(n) + little), see.want(u.moment(n + 1) - little);
   see.look();
   std::vector<char> goes(nodes.size(), 0);

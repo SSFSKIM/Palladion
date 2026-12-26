@@ -471,6 +471,8 @@ struct EvaluatedScene {
   /// Whether all that a step waits for has run before it. Where only what a frame shows does (cpp/scene's workers), what a
   /// domain sees outside it is taken from a view though it may stand at the scene's own time.
   bool waited = true;
+  /// How far what the rigs are told is on the way from its rest to what the scene says, from 0 to 1 (evaluate_as).
+  double told = 1;
 };
 
 struct Memo;  // captures.h
@@ -598,8 +600,9 @@ class SceneEvaluator {
   EvaluatedScene evaluate(std::int64_t flicks) const;
 
   /// The scene as `node` sees it when its own time (package.fbs Node.shown_frame) is `flicks`: `evaluate` in a package
-  /// where it has none.
-  EvaluatedScene evaluate_as(std::uint32_t node, std::int64_t flicks) const;
+  /// where it has none. `told`: how far the rigs' inputs are on the way from their rest to what the scene tells them, from 0 to 1, and
+  /// so all that goes with a rig's bones.
+  EvaluatedScene evaluate_as(std::uint32_t node, std::int64_t flicks, double told = 1) const;
   /// The instant, in Flicks, at which `node` is evaluated in `scene`: the scene's, or its own.
   std::int64_t time_of(std::uint32_t node, const EvaluatedScene& scene) const;
   /// Whether every node's own time is a time at every frame of the scene (OWN_TIME_INVALID, at the first where one isn't),
@@ -673,8 +676,8 @@ class SceneEvaluator {
   /// units. None for any other node.
   std::vector<double> surface_points(std::uint32_t node, const EvaluatedScene& scene) const;
   /// Of a mesh that a rig bends (package.fbs SkinnedMesh), what its skin's stages take in `scene`, as NodeGeometry::bent has it; empty for
-  /// any other node. `told`: how far the rig's inputs are on the way from their rest to what the scene tells them, from 0 to 1.
-  std::vector<float> skin_inputs(std::uint32_t node, const EvaluatedScene& scene, double told = 1) const;
+  /// any other node.
+  std::vector<float> skin_inputs(std::uint32_t node, const EvaluatedScene& scene) const;
   /// And its points for such numbers, x, y, z each, in its own units.
   std::vector<float> skin_points(std::uint32_t node, std::span<const float> inputs) const;
   /// By which function they are given, whatever it reads, and from which numbers in `scene`: two surfaces of one function, one grid

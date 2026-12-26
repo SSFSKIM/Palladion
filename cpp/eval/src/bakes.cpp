@@ -201,7 +201,8 @@ bool check_bake_reads(const S::ScenePackage& pkg, const Graph& graph, const Read
     };
     const auto surface = [&](std::uint32_t node) {
       ask(node, K::Transform);
-      if (nodes.Get(node)->kind_as_Surface()->source_as_ParametricSurface()) ask(node, K::Geometry);
+      const S::Surface& s = *nodes.Get(node)->kind_as_Surface();
+      if (s.source_as_ParametricSurface() || s.source_as_SkinnedMesh()) ask(node, K::Geometry);  // its points go by what its formula, or its rig, reads
       else ask(node, K::Property, P::SampleTime);
     };
     ask(b->space() < nodes.size() ? b->space() : b->gives()->Get(0), K::Transform);
@@ -211,7 +212,7 @@ bool check_bake_reads(const S::ScenePackage& pkg, const Graph& graph, const Read
         ask(w->node(), K::Property, P::Velocity), ask(w->node(), K::Property, P::Gusts), ask(w->node(), K::Paint);
       } else if (const S::BakePin* p = r.what_as_BakePin()) {
         ask(p->node(), K::Property, P::Strength), ask(p->node(), K::Property, P::Slack);
-        if (p->with() < nodes.size()) ask(p->with(), K::Transform);
+        if (p->with() < nodes.size()) p->among() ? surface(p->with()) : ask(p->with(), K::Transform);
       } else if (const S::BakeBody* q = r.what_as_BakeBody()) {
         surface(q->node());
       } else if (const S::BakeVent* v = r.what_as_BakeVent()) {

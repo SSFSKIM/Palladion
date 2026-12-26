@@ -6,11 +6,13 @@ figure stands at rest, for that is how its clothes were made to fit."""
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
 from dataclasses import dataclass
 
 import numpy as np
 
-from palladion.three_d.even import Onto, edges_of, even, finer, laid_flat, pieces, stands_over
+from palladion.three_d.even import Onto, edges_of, even, finer, laid_flat, pieces, sewn_up, stands_over
 
 from . import record
 from .files import UNDER as BODY
@@ -290,6 +292,16 @@ class Garment:
     over: np.ndarray
 
 
+@dataclass
+class Made:
+    """What is drawn of a garment where its maker has given it a thickness, or hidden some of it under what lies over it: other points than its guide's."""
+
+    points: np.ndarray
+    outer: np.ndarray  # triangles
+    inner: np.ndarray  # the other wall, and what joins the two at the rims
+    uv: np.ndarray  # a corner of the outer's and then of the inner's
+
+
 def _corner_uv(mesh: dict) -> np.ndarray:
     return np.asarray(mesh["Uvs"], float).reshape(-1, 2)[np.asarray(mesh["Indices"]).reshape(-1, 3)]
 
@@ -298,13 +310,13 @@ def _faces(mesh: dict) -> np.ndarray:
     return np.asarray(mesh["Vertices"], np.int64)[np.asarray(mesh["Indices"], np.int64).reshape(-1, 3)]
 
 
-def garment(P: np.ndarray, F: np.ndarray, lining: np.ndarray, uv: np.ndarray, spacing: float, body: tuple[np.ndarray, np.ndarray, np.ndarray] | None, waist: np.ndarray | None = None) -> Garment:
+def garment(P: np.ndarray, F: np.ndarray, lining: np.ndarray, uv: np.ndarray, spacing: float, body: tuple[np.ndarray, np.ndarray, np.ndarray] | None, waist: np.ndarray | None = None, made: Made | None = None) -> Garment:
     """`P`, `F`: the guide at rest and those of its triangles that are the garment's outside, `lining` those that are its inside; `uv` a corner of both.
     `body`: what it lies on at rest, its points, its triangles and which of these hold it where it is close. `waist`: edges of the guide along which it is
-    sewn to the rest of the skin that it is cut out of."""
+    sewn to the rest of the skin that it is cut out of. `made`: what is drawn of it, where that isn't the guide itself."""
     from scipy.spatial import cKDTree
 
-    e = even(P, F, spacing)
+    e = even(P, sewn_up(P, F), spacing)
     flat = laid_flat(e.points, e.faces, np.tile((0., 0., -1.), (len(e.faces), 1)))
     E, _, count = edges_of(e.faces, len(e.points))
     rim = E[count == 1]
@@ -324,6 +336,8 @@ def garment(P: np.ndarray, F: np.ndarray, lining: np.ndarray, uv: np.ndarray, sp
         close = (off < FREE) & holds[by]
         far[close] = np.minimum(far[close], np.maximum(off[close] - CLOSE, 0) * FREE / (FREE - CLOSE))
     held, guide = np.flatnonzero(np.isfinite(far)), F
+    if made is not None:
+        P, F, lining, uv = made.points, made.outer, made.inner, made.uv
     # It is drawn as finely as it folds: a figure's own mesh has only as many points as its shape asks for.
     side = np.repeat((0., 1.), (len(F), len(lining)))[:, None, None] * np.ones((1, 3, 1))
     still = np.zeros(len(P), bool)
@@ -351,7 +365,7 @@ def garment(P: np.ndarray, F: np.ndarray, lining: np.ndarray, uv: np.ndarray, sp
     # A lining lies on the wall. What else there is under it, as a skin made by a machine has, a lid at the hem, a wall between the legs, would be drawn in shreds: it is left out.
     lies = np.zeros(len(P), bool)
     lies[used] = (beside < .003) & (np.abs(over[:, 2]) < THICK)
-    drawn = np.append(np.ones(len(F), bool), lies[lining].all(1))
+    drawn = np.append(np.ones(len(F), bool), np.ones(len(lining), bool) if made is not None else lies[lining].all(1))
     wall = np.zeros(len(P), bool)
     wall[F.reshape(-1)] = True
     lost = wall[used] & ~lies[used]  # and a fold of the wall itself that no even mesh of so few points has lies flat on it
@@ -359,7 +373,8 @@ def garment(P: np.ndarray, F: np.ndarray, lining: np.ndarray, uv: np.ndarray, sp
         by, share = Onto(e.points, e.faces, .5 * spacing)(P[used][lost])
         on[lost], over[lost] = e.faces[by], np.concatenate([share[:, 1:], np.zeros((len(share), 1))], 1)
     # Nor are crumbs of a skin that hang on nothing.
-    crumb = pieces(all_[drawn], edges_of(all_[drawn], len(P))[1], np.zeros(3 * len(all_), bool))
+    hung = sewn_up(P, all_[drawn])
+    crumb = pieces(hung, edges_of(hung, len(P))[1], np.zeros(3 * len(all_), bool))
     size = np.bincount(crumb, np.linalg.norm(np.cross(P[all_[drawn, 1]] - P[all_[drawn, 0]], P[all_[drawn, 2]] - P[all_[drawn, 0]]), axis=1) / 2)
     drawn[drawn] = size[crumb] > min(CRUMB, .5 * size.max())
     some = np.unique(all_[drawn])
@@ -408,6 +423,12 @@ def _off_line(ends: np.ndarray, p: np.ndarray, spacing: float) -> np.ndarray:
     return cKDTree((x + t * (y - x)).reshape(-1, 3)).query(p)[0]
 
 
+def skin_of(file, mesh: str) -> record.Skin:
+    """A mesh of the figure's as it is, with the coordinates of its picture."""
+    look = file.looks.get(mesh, {})
+    return record.skin(file.skins, mesh, None, look.get("low", (0, 0)), look.get("tiles", (1, 1)))
+
+
 def cut_out(s: record.Skin, keep: np.ndarray) -> bytes:
     """The bytes of a skin's mesh with some of its triangles alone."""
     m = dict(s.mesh[0])
@@ -423,7 +444,7 @@ class Worn:
 
     name: str
     mesh: str  # the figure's that it is, or is cut out of
-    keep: bytes | None  # of that mesh what stays, where it is cut out
+    keep: np.ndarray | None  # which of its triangles stay, where it is cut out
     cloth: Garment
     guide: tuple[str, bytes | None, int]
     meets: list[tuple[str, bytes | None, int]]
@@ -472,7 +493,7 @@ def _as_it_stands(file, name: str, levels: int):
     m = K.mesh(name)
     P = K.points(name, file.rig({}, 1), "cage")[0]
     P = record._moved(m.own[0] if m.own else None, P)
-    look = file.looks.get(name, {})
+    look = file.looks.get(m.of, {})
     sizes, corners, own = K.cage(name)
     uv = (m.uv[own] - look.get("low", (0, 0))) / look.get("tiles", (1, 1))
     if levels and any(s["kind"] == "subdivide" for s in m.meta["stages"]):
@@ -480,6 +501,25 @@ def _as_it_stands(file, name: str, levels: int):
         P, uv, sizes, corners = way(P), _finer(sizes, uv, levels), way.sizes, way.corners
     fan = _fans(sizes)
     return P, corners[fan], uv[fan]
+
+
+def _as_made(file, name: str, levels: int) -> Made | None:
+    """The same of a garment with its thickness and without what is hidden of it; None where it has neither, and is as its guide is."""
+    K = file.skins
+    m, sizes = K.mesh(name), K.cage(name)[0]
+    if not m.hidden.any() and not any(s["kind"] == "solidify" for s in m.meta["stages"]):
+        return None
+    P, F, uv = _as_it_stands(file, name, levels)
+    # The outer wall's faces come first (`Skins.cage`), and each has given one for each of its corners, and those four each.
+    outer = int((np.bincount(np.repeat(np.arange(len(m.face_sizes)), m.face_sizes), m.hidden[m.corners]) == 0).sum())
+    if levels:
+        face, by = np.repeat(np.arange(len(sizes)), sizes), 4 ** (levels - 1)
+        fan = _fans(np.full(len(face) * by, 4))[:, 0] // 4 // by
+        face = face[fan]
+    else:
+        face = np.repeat(np.arange(len(sizes)), sizes)[_fans(sizes)[:, 0]]
+    out = face < outer
+    return Made(P, F[out], F[~out], np.concatenate([uv[out], uv[~out]]))
 
 
 def _fans(sizes: np.ndarray) -> np.ndarray:
@@ -494,7 +534,32 @@ def _bared(file, name: str) -> tuple[dict, dict]:
     A["hidden"], A["slot"] = np.zeros(m.n, bool), np.zeros(len(m.face_sizes), np.int32)
     for i, k in enumerate(m.keys):
         A[f"key{i}.at"], A[f"key{i}.by"] = k[4], k[5]
-    return A, m.meta | {"stages": [s for s in m.meta["stages"] if s["kind"] not in ("mask", "solidify")]}
+    return A, m.meta | {"of": name, "stages": [s for s in m.meta["stages"] if s["kind"] not in ("mask", "solidify")]}
+
+
+@contextlib.contextmanager
+def _bare(file, name: str):
+    """The name of such a one while something is asked of it: its points are those that its weights are of."""
+    K = file.skins
+    K.hide(whole := f"cloth: all of {name}", *_bared(file, name))
+    try:
+        yield whole
+    finally:
+        del K.unseen[whole]
+
+
+def _hidden(K, unseen: dict, role: str, got: tuple[dict, dict]) -> str:
+    """Takes a mesh that is made for a garment among the figure's, and among the garment's own `unseen`. Its name is what it is for and what it is: the figure's file
+    is every figure's of that name, and its skins and its programs are kept by their names, so that another spacing's is another."""
+    A, meta = got
+    what = hashlib.sha256(repr(meta).encode())
+    for k in sorted(A):
+        what.update(f"{k} {A[k].dtype} {A[k].shape}".encode() + np.ascontiguousarray(A[k]).tobytes())
+    name = f"{role} {what.hexdigest()[:12]}"
+    unseen[name] = got
+    if name not in K.unseen:
+        K.hide(name, *got)
+    return name
 
 
 def _met(file, name: str, spacing: float, only: np.ndarray | None = None, but: tuple[dict, set] | None = None) -> tuple[dict, dict] | None:
@@ -503,15 +568,13 @@ def _met(file, name: str, spacing: float, only: np.ndarray | None = None, but: t
     K = file.skins
     m = K.mesh(name)
     levels = min(1, max((int(s["levels"]) for s in m.meta["stages"] if s["kind"] == "subdivide"), default=0))
-    A, meta = _bared(file, name)
-    K.hide(whole := f"cloth: all of {name}", A, meta)
-    P, F, _ = _as_it_stands(file, whole, levels)
     W = np.zeros((m.n, len(m.meta["groups"])))
     np.add.at(W, (m.weight_point, m.weight_group), m.weight)
-    if levels:
-        W = K.division(whole, levels)(W)
-    del K.unseen[whole]
-    F = F if only is None else F[only]
+    with _bare(file, name) as whole:
+        P, F, _ = _as_it_stands(file, whole, levels)
+        if levels:
+            W = K.division(whole, levels)(W)
+    F = sewn_up(P, F if only is None else F[only])
     if but:
         F = F[(W @ _under(m.meta["groups"], *but))[F].sum(1) < 1.5]
     if not len(F):
@@ -544,7 +607,8 @@ def _mitten(plain, hand: str, meshes, spacing: float) -> tuple[dict, dict] | Non
     file, S, some = plain.file, plain.state(), []
     for name in meshes:
         m = file.skins.meshes[name]
-        P = record._moved(m.own[0] if m.own else None, file.skins.points(name, S, "cage")[0])
+        with _bare(file, name) as whole:
+            P = record._moved(m.own[0] if m.own else None, file.skins.points(whole, S, "cage")[0])
         some.append(P[_led_by(m, plain.rig.bones, {hand}) > .5])
     P = np.concatenate(some) if some else np.zeros((0, 3))
     if len(P) < 8:
@@ -588,11 +652,9 @@ def dressed(plain, name: str, says: dict, spaced, meshes) -> Worn:
     part, whole = says.get("part"), "part" not in says and "mesh" in says
     levels = max((int(s["levels"]) for s in m.meta["stages"] if s["kind"] == "subdivide"), default=0)
     if whole:
-        guide = f"cloth: {mesh}"
-        A, meta = _bared(file, mesh)
-        K.hide(guide, A, meta)
-        unseen[guide] = A, meta
+        guide = _hidden(K, unseen, f"cloth: {mesh}, as its guide", _bared(file, mesh))
         P, F, uv = _as_it_stands(file, guide, levels)
+        made = _as_made(file, mesh, levels)
         cut, keep, waist = np.ones(len(F), bool), None, None
         gone = ~cut
         guide = guide, None, levels
@@ -600,21 +662,22 @@ def dressed(plain, name: str, says: dict, spaced, meshes) -> Worn:
     else:
         if levels:
             raise NotImplementedError(f"the garment {name!r} of {plain.name!r} is a part of {mesh!r}, whose faces are divided: make it a mesh of its own")
-        look = file.looks.get(mesh, {})
-        s = record.skin(K, mesh, None, look.get("low", (0, 0)), look.get("tiles", (1, 1)))
+        s, made = skin_of(file, mesh), None
         P, F, uv = s.rest, _faces(s.mesh[0]), _corner_uv(s.mesh[0])
-        named = m.meta.get("parts")
+        S = sewn_up(P, F)  # what hangs together, whatever is shaded sharp
+        stands, head, named = legs_of(card, B), card.body.get("head"), m.meta.get("parts")
+        neck = float(np.asarray(B[head[0][0]]["rest"], float)[2, 3]) if head else float(P[:, 2].max())
+        found = None if stands is None or part is not None and BODY in K.unseen else skirt(P, S, stands, neck)
         if part is not None:
             if not named or not {part} <= set(named):
                 raise KeyError(f"the garment {name!r} of {plain.name!r}: {mesh!r} has no part {part!r}; it has {', '.join(named or ('none',))}")
             face = np.repeat(np.arange(len(m.face_sizes)), m.face_sizes)[_fans(m.face_sizes)[:, 0]]
             of = np.asarray(m.part)[face]
             cut, gone = of == named.index(part), of == (named.index("inside") if "inside" in named else -1)
+            if found is not None:  # legs under it, where it is what goes round them
+                across = np.linalg.norm(np.cross(P[F[:, 1]] - P[F[:, 0]], P[F[:, 2]] - P[F[:, 0]]), axis=1)
+                found = found if across[found.cloth & cut].sum() > .5 * across[found.cloth].sum() else None
         else:
-            stands = legs_of(card, B)
-            head = card.body.get("head")
-            neck = float(np.asarray(B[head[0][0]]["rest"], float)[2, 3]) if head else float(P[:, 2].max())
-            found = None if stands is None else skirt(P, F, stands, neck)
             if found is None:
                 raise ValueError(f"{plain.name!r} wears no skirt or gown: nothing of {mesh!r} goes round both its legs at once")
             cut, gone = found.cloth.copy(), found.gone.copy()
@@ -628,29 +691,26 @@ def dressed(plain, name: str, says: dict, spaced, meshes) -> Worn:
                 same = (ways[left] * ways[cut][by]).sum(1) > 0
                 cut[left[on & same]] = True
                 gone[left[on & ~same]] = True
-            whole_ = pieces(F[cut], edges_of(F[cut], len(P))[1], np.zeros(3 * len(F), bool))
+            whole_ = pieces(S[cut], edges_of(S[cut], len(P))[1], np.zeros(3 * len(F), bool))
             size = np.bincount(whole_, np.linalg.norm(np.cross(P[F[cut, 1]] - P[F[cut, 0]], P[F[cut, 2]] - P[F[cut, 0]]), axis=1))
             lone = np.flatnonzero(cut)[(size < .05 * size.max())[whole_]]
             cut[lone], gone[lone] = False, True
             left = ~cut & ~gone  # shreds of it that no level met would stay in the air, led by their bones
-            shred = pieces(F[left], edges_of(F[left], len(P))[1], np.zeros(3 * len(F), bool))
+            shred = pieces(S[left], edges_of(S[left], len(P))[1], np.zeros(3 * len(F), bool))
             size = np.bincount(shred, np.linalg.norm(np.cross(P[F[left, 1]] - P[F[left, 0]], P[F[left, 2]] - P[F[left, 0]]), axis=1) / 2)
             hangs = np.zeros(len(P), bool)
-            hangs[F[cut].reshape(-1)] = True
-            gone[left] = (size < 3 * CRUMB)[shred] & (np.bincount(shred, hangs[F[left]].any(1)) > 0)[shred]
-            if BODY not in K.unseen:
-                A, meta = stand_ins(card, stands, found, float(plain.size[1][2] - plain.size[0][2]))
-                K.hide(LEGS, A, meta)
-                unseen[LEGS] = A, meta
-        E, of_, _ = edges_of(F, len(P))
+            hangs[S[cut].reshape(-1)] = True
+            gone[left] = (size < 3 * CRUMB)[shred] & (np.bincount(shred, hangs[S[left]].any(1)) > 0)[shred]
+        under = BODY if BODY in K.unseen else None if found is None else _hidden(K, unseen, LEGS, stand_ins(card, stands, found, float(plain.size[1][2] - plain.size[0][2])))
+        E, of_, _ = edges_of(S, len(P))
         inside, outside = np.zeros(len(E), bool), np.zeros(len(E), bool)
         inside[of_[cut]], outside[of_[~cut & ~gone]] = True, True
         waist, rest = E[inside & outside], F[~cut & ~gone]
         if part is None:
             waist = waist[P[waist][..., 2].mean(1) > found.waist - .03]
         # What stays goes on for a little way under the cloth, so that nothing is seen between the two.
-        under = cut & (_off_line(P[waist], P[F].mean(1), .01) < .012) if len(waist) else ~cut & False
-        keep, guide = cut_out(s, ~cut & ~gone | under), (mesh, cut_out(s, cut), 0)
+        below = cut & (_off_line(P[waist], P[F].mean(1), .01) < .012) if len(waist) else ~cut & False
+        keep, guide = ~cut & ~gone | below, (mesh, cut_out(s, cut), 0)
     spacing, draft = spaced(_area(P, F[cut]))
     meets, holds = [], []
     near = P[np.unique(F[cut])]
@@ -664,15 +724,12 @@ def dressed(plain, name: str, says: dict, spaced, meshes) -> Worn:
         if far.any():
             mine = np.zeros(len(F), bool)
             mine[np.flatnonzero(~cut & ~gone)[far]] = True
-            n = f"cloth: {mesh} beside {name}"
             if (beside := _met(file, mesh, max(spacing, .012), mine, (B, hands))) is not None:
-                unseen[n] = beside
-                K.hide(n, *beside)
-                meets.append((n, None, 0))
-        under = BODY if BODY in K.unseen else LEGS
-        U = K.unseen[under]
-        meets.append((under, None, 0))
+                meets.append((_hidden(K, unseen, f"cloth: {mesh} beside {name}", beside), None, 0))
+        if under is not None:
+            meets.append((under, None, 0))
         if under == BODY:
+            U = K.unseen[under]
             holds.append((U.points, U.corners.reshape(-1, 3), _led_by(U, B, legs)))
     normal = np.zeros_like(P)
     for k in range(3):
@@ -691,27 +748,24 @@ def dressed(plain, name: str, says: dict, spaced, meshes) -> Worn:
             outside = ((some[close] - near[at[close]]) * normal[at[close]]).sum(1)
             if np.median(outside) > 0:
                 continue  # it lies over the garment
-        n = f"cloth: {other}"
         if (got := _met(file, other, max(spacing, .008), but=(B, hands))) is None:
             continue
-        K.hide(n, *got)
-        if other not in file.apart:  # those are met as the scene's own solids that they are
-            unseen[n] = got
+        # Those that are apart are met as the scene's own solids that they are.
+        n = _hidden(K, unseen if (its := other not in file.apart) else {}, f"cloth: {other}", got)
+        if its:
             meets.append((n, None, 0))
         if whole and close.any():
             Q, T, _ = _as_it_stands(file, n, 0)
             holds.append((Q, T, _led_by(K.unseen[n], B, legs)))
     for hand in sorted(hands):
         if (got := _mitten(plain, hand, dict.fromkeys((mesh, *meshes)), max(.6 * spacing, .008))) is not None:
-            unseen[n := f"cloth: {hand}"] = got
-            K.hide(n, *got)
-            meets.append((n, None, 0))
+            meets.append((_hidden(K, unseen, f"cloth: {hand}, as a mitten", got), None, 0))
     body = None
     if holds:
         start = np.cumsum([0, *(len(q) for q, *_ in holds)])
         held = [by[T].max(1) < .5 for _, T, by in holds]
         body = np.concatenate([q for q, *_ in holds]), np.concatenate([T + a for (_, T, _), a in zip(holds, start)]), np.concatenate(held)
-    cloth = garment(P, F[cut], F[gone], np.concatenate([uv[cut], uv[gone]]), spacing, body, waist)
+    cloth = garment(P, F[cut], F[gone], np.concatenate([uv[cut], uv[gone]]), spacing, body, waist, made)
     _come_out(cloth, [_as_it_stands(file, n, by)[:2] for n, _, by in meets])
     return Worn(name, mesh, keep, cloth, guide, meets, unseen, draft)
 

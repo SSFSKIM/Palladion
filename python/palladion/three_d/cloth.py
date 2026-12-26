@@ -13,6 +13,7 @@ import numpy as np
 from palladion import expr as X
 from palladion.core import Node, Surface, bakes, invocation, shapes
 from palladion.core.bakes import Fabric as FabricNumbers
+from palladion.core.nodes import SURFACE_MAPS
 from palladion.mobject import at_line
 from palladion.mobject.handle import Mobject
 from palladion.mobject.tracker import ValueTracker
@@ -176,10 +177,7 @@ class Cloth(SurfaceHandle):
         touched = _nodes(touches) or ()
         if not all(isinstance(t, Node) for t in touched):
             _refuse(f"P.{what}(touches={touches!r}): solids and meshes of the scene, one or a list")
-        if is_expr(inertia) or not 0 <= inertia <= 1:
-            _refuse(f"P.{what}(inertia={inertia!r}): a number from 0 to 1")
-        if hem is not None and (is_expr(hem) or not (math.isfinite(hem) and hem >= 0)):
-            _refuse(f"P.{what}(hem={hem!r}): metres, a number not below 0")
+        numbers_said(what, inertia=inertia, hem=hem, spacing=spacing)
         self.fabric = fabric if isinstance(fabric, Fabric) else Fabric(fabric)
         made = None
         if isinstance(node := getattr(cut_out, "node", None), Surface):
@@ -205,6 +203,8 @@ class Cloth(SurfaceHandle):
                                  apart=made is not None, over=over)
         surface_look(node, what, material=material, color=color, default=WHITE, color_by=None, palette=None, color_range=None, metalness=metalness,
                      roughness=roughness, normal=normal, occlusion=occlusion)
+        if made is not None and color is None and material is None:
+            _pictured(node, cut_out.node)
         if opacity is not None:
             node.opacity = opacity
         super().__init__(node)
@@ -452,11 +452,23 @@ class _Sewn:
     over: np.ndarray
 
 
+def _pictured(node, own) -> None:
+    """Gives a cloth the picture that the mesh wears that it is made of, and the holes that this cuts."""
+    maps = [m for m in own.maps if m.kind in ("color", "cut") and m.uv_set == 0]
+    if not any(m.kind == "color" for m in maps):
+        return
+    paints = {id(m.paint.node): m.paint.node for m in maps}
+    for k, paint in paints.items():
+        node.add(at := paint.copy())
+        paints[k] = at
+    node.maps = tuple(sorted([*(replace(m, paint=replace(m.paint, node=paints[id(m.paint.node)])) for m in maps), *node.maps], key=lambda m: SURFACE_MAPS[m.kind]))
+    node.base_color, node.cut = own.base("base_color"), own.cut
+
+
 def _sewn(what: str, thing, spacing, fabric: Fabric) -> _Sewn:
     """A mesh or a formula's surface, where it stands in the scene, is the shape that the cloth has unstrained."""
     from .even import even, finer, laid_flat, stands_over, welded
 
-    _spacing_said(what, spacing)
     node = thing.node
     if node.mesh is not None:
         faces, uvs = node.mesh[1].reshape(-1, 3).astype(np.int64), None if node.uvs is None else np.asarray(node.uvs, float).reshape(-1, 2)
@@ -477,7 +489,7 @@ def _sewn(what: str, thing, spacing, fabric: Fabric) -> _Sewn:
     area = float(np.linalg.norm(np.cross(P[F[:, 1]] - P[F[:, 0]], P[F[:, 2]] - P[F[:, 0]]), axis=1).sum() / 2)
     if not area > 0:
         _refuse(f"P.{what}(mesh): its triangles have no area")
-    spacing, draft = _spacing_for(what, area, fabric, spacing)
+    spacing, draft = spacing_for(what, area, fabric, spacing)
     e = even(P, F, spacing)
     D, T, uvs = finer(P, F, uvs[left], 1.5 * spacing)
     way = np.zeros_like(D)
@@ -487,12 +499,18 @@ def _sewn(what: str, thing, spacing, fabric: Fabric) -> _Sewn:
     return _Sewn(e.points, e.faces, flat, draft, area, D, T, uvs, *stands_over(e.points, e.faces, D, way, .5 * spacing)[:2])
 
 
-def _spacing_said(what: str, spacing) -> None:
-    if spacing is not None and not (isinstance(spacing, (int, float)) and math.isfinite(spacing) and spacing > 0):
+def numbers_said(what: str, *, inertia=1, hem=None, spacing=None) -> None:
+    """Refuses numbers of a cloth, or of a figure's garment, that are none."""
+    number = lambda v: isinstance(v, (int, float, np.number)) and math.isfinite(v)  # noqa: E731
+    if not (number(inertia) and 0 <= inertia <= 1):
+        _refuse(f"P.{what}(inertia={inertia!r}): a number from 0 to 1")
+    if hem is not None and not (number(hem) and hem >= 0):
+        _refuse(f"P.{what}(hem={hem!r}): metres, a number not below 0")
+    if spacing is not None and not (number(spacing) and spacing > 0):
         _refuse(f"P.{what}(spacing={spacing!r}): metres, a number above 0")
 
 
-def _spacing_for(what: str, area: float, fabric: Fabric, spacing) -> tuple[float, bool]:
+def spacing_for(what: str, area: float, fabric: Fabric, spacing) -> tuple[float, bool]:
     if spacing is not None and 2 / 3**.5 * area / spacing**2 > 2_000_000:
         _refuse(f"P.{what}(spacing={spacing:g}): that is more than two million points")
     return spaced_for(area, fabric, spacing)
@@ -500,7 +518,6 @@ def _spacing_for(what: str, area: float, fabric: Fabric, spacing) -> tuple[float
 
 def _cut(what: str, shape, width, height, depth, spacing, fabric: Fabric) -> tuple[np.ndarray, np.ndarray, np.ndarray, bool]:
     """Its points in space, its triangles, its points in the plane of the cloth, warp along x, and whether it is a draft."""
-    _spacing_said(what, spacing)
     if shape is None:
         said = {k: v for k, v in (("width", width), ("height", height), ("depth", depth)) if v is not None}
         if len(said) != 2 or any(is_expr(v) or not math.isfinite(v) or v <= 0 for v in said.values()):
@@ -523,7 +540,7 @@ def _cut(what: str, shape, width, height, depth, spacing, fabric: Fabric) -> tup
     area = 2 * max(areas) - sum(areas)  # one outline, and holes in it
     if not area > 0:
         _refuse(f"P.{what}(shape): one closed outline, and holes in it if there are some, that encloses some cloth")
-    spacing, draft = _spacing_for(what, area, fabric, spacing)
+    spacing, draft = spacing_for(what, area, fabric, spacing)
     if shape is not None:
         rims = [_spaced(r, spacing) for r in rims]
     pattern, faces = cut.cut(rims, spacing)

@@ -413,6 +413,29 @@ def test_a_scene_without_cloth_has_nothing_of_it(monkeypatch):
         draped.to_wire(at=0)
 
 
+def test_a_mesh_gives_its_picture_to_the_cloth_that_is_made_of_it():
+    v, f = np.array([(0, 0, 0), (1, 0, 0), (1, 0, 1), (0, 0, 1)], float), np.array([(0, 1, 2), (0, 2, 3)])
+    pixels = np.full((8, 8, 4), 200, np.uint8)
+    pixels[..., 3] = 255
+    mesh = P.Mesh(v, f, uvs=v[:, [0, 2]], color=P.ImagePaint(pixels))
+    flag = P.Cloth(mesh, spacing=.1)
+    (m,), = [flag.node.maps]
+    assert m.kind == "color" and m.paint.node.parent is flag.node and m.paint.node is not mesh.node.maps[0].paint.node
+    assert not P.Cloth(mesh, spacing=.1, color="#ff0000").node.maps
+    s = P.Scene()
+    s.add(flag)
+    s.wait(.5)
+    assert Package(s).count("Bake") == 1
+
+
+def test_two_rims_that_lie_on_each_other_are_one_and_what_only_touches_is_two():
+    from palladion.three_d.even import edges_of, sewn_up
+
+    v = np.array([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (1, 0, 0), (2, 0, 0), (2, 1, 0), (1, 1, 0), (2, 1, 0), (3, 1, 0), (3, 2, 0)], float)
+    f = np.array([(0, 1, 2), (0, 2, 3), (4, 5, 6), (4, 6, 7), (8, 9, 10)])
+    got = sewn_up(v, f)
+    assert (edges_of(got, len(v))[2] == 2).sum() == 3 and len(np.unique(got)) == 9
+
 def test_walls_that_meet_in_one_edge_are_parted():
     from palladion.three_d.even import edges_of, even
 

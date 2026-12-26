@@ -13,6 +13,7 @@
 #include "bakes.h"
 #include "palladion/ir/shape_block.h"
 #include "palladion/sim/cloth.h"
+#include "rig_build.h"
 
 namespace {
 
@@ -506,6 +507,49 @@ E box_of(Flag& f, std::uint32_t node, std::uint32_t component) {
   return f.b.read(std::uint32_t(f.pkg->composition->reads.size() - 1));
 }
 
+/// Has its left edge sewn to a surface: each of its points to the first of that surface's.
+void led_by(Flag& f, std::uint32_t node) {
+  std::vector<std::uint32_t> among(3 * f.nz, 0);
+  std::vector<float> shares;
+  for (std::uint32_t k = 0; k < f.nz; ++k) shares.insert(shares.end(), {1, 0, 0});
+  flatbuffers::FlatBufferBuilder fbb;
+  f.held().with = node;
+  f.held().among = std::make_unique<S::ResourceRef>(f.ref(palladion::eval::test::finish(fbb, S::CreateRowListDirect(fbb, &among))));
+  f.held().shares = std::make_unique<S::ResourceRef>(f.ref(palladion::eval::test::column_data(shares)));
+}
+
+TEST(Bakes, ItMayBeSewnToWhatItLiesIn) {
+  Flag f(kStart);
+  const std::uint32_t node = f.surface(0, f.b.param(0), f.b.param(1), f.b.time() * f.b.constant(.1) + f.b.constant(2));
+  f.base(node, P::Translation, constant({3, 0, 0}));
+  led_by(f, node), f.run().space = node;
+  const Built b = packed(f);
+  ir::Diagnostics d;
+  const auto evaluator = palladion::eval::SceneEvaluator::create(*b.container, d);
+  const auto blobs = j::blobs_at(starts().at);
+  std::vector<j::detail::BakeRun> runs;
+  ASSERT_TRUE(evaluator && j::detail::bake_runs(*b.container->package(), *b.container, *evaluator, *blobs, d, runs)) << messages(d);
+  const auto bends = sim::cloth_bends(*runs[0].plan, 6 + 9);
+  ASSERT_EQ(bends.size(), 1u);
+  EXPECT_NEAR(bends[0][1].at.at(0)[0], 0, 1e-6);  // in the space itself, wherever that stands
+  EXPECT_NEAR(bends[0][1].at.at(0)[2], 2 + .1 * 9 / 30, 1e-5);
+}
+
+TEST(Bakes, WhatGoesWithAFiguresBonesComesFromItsRestWithThem) {
+  const auto box = [](double told, bool from_rest) {
+    return names_with([&](Flag& f) {
+      const std::uint32_t rig = palladion::eval::test::add_bent(f, f.b.constant(told)).first, hand = body(f, false);
+      std::erase_if(f.pkg->composition->nodes[hand]->properties, [](const auto& p) { return p->id == P::Translation; });
+      f.base(hand, P::Translation, expr({(palladion::eval::test::rig_number(f, rig, 1) * f.b.constant(.2)).id, f.b.constant(0).id, f.b.constant(0).id}));
+      f.run().from_rest = from_rest;
+    });
+  };
+  const auto stands = box(0, true), comes = box(1, true);
+  EXPECT_GE(shared(stands, comes), 1u);  // they begin alike
+  EXPECT_LT(shared(stands, comes), 6u);
+  EXPECT_EQ(shared(box(0, false), box(1, false)), 0u);
+}
+
 TEST(Bakes, NothingThatActsOnItMayGoByWhereItsPointsAre) {
   {
     Flag f(kStart);
@@ -522,6 +566,18 @@ TEST(Bakes, NothingThatActsOnItMayGoByWhereItsPointsAre) {
     f.base(between, P::Translation, expr({box_of(f, f.cloth, 0).id, f.b.constant(0).id, f.b.constant(2).id}));
     f.held().with = between;
     EXPECT_NE(refused(f).find("is worked out from where Group"), std::string::npos) << refused(f);
+  }
+  const auto lies_on = [](Flag& f, std::uint32_t node) { led_by(f, node); };
+  {  // the points that it is sewn to
+    Flag f(kStart);
+    lies_on(f, f.surface(0, f.b.param(0), f.b.param(1), box_of(f, f.cloth, 5)));
+    EXPECT_NE(refused(f).find("is worked out from the shape of Surface"), std::string::npos) << refused(f);
+  }
+  for (const bool sewn : {false, true}) {  // and what a rig is told that bends what it is sewn to, or touches
+    Flag f(kStart);
+    const std::uint32_t mesh = palladion::eval::test::add_bent(f, box_of(f, f.cloth, 5)).second;
+    sewn ? lies_on(f, mesh) : touch(f, mesh);
+    EXPECT_NE(refused(f).find("is worked out from the shape of Mesh"), std::string::npos) << refused(f);
   }
   {  // whoever only goes by where it is hung, or is drawn by its box, is no matter
     Flag f(kStart);
