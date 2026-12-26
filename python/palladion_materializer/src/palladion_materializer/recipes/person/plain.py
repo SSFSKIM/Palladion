@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 
 from ..rays import dot, unit
-from .surface import Near, filled, mean_of, normals, step
+from .surface import Near, edges, mean_of, step
 
 LIDS = {"left": ([263, 466, 388, 387, 386, 385, 384, 398, 362], [263, 249, 390, 373, 374, 380, 381, 382, 362]),
         "right": ([33, 246, 161, 160, 159, 158, 157, 173, 133], [33, 7, 163, 144, 145, 153, 154, 155, 133])}  # upper and lower, from the outer corner
@@ -98,6 +98,14 @@ class Lids:
         y, z = v @ self.f, v @ self.u
         return (v @ self.a - self.ends[0]) / self.ends[1], np.arctan2(z, y), np.hypot(y, z)
 
+    def seen(self, v):
+        """Places (from the ball's middle) as one sees them from in front, taken to lie on the lids: along, and as an angle."""
+        x, z = v @ self.a, v @ self.u
+        deep = np.sqrt(np.maximum((1.03 * self.r) ** 2 - x * x, (.35 * self.r) ** 2))
+        t, h = (x - self.ends[0]) / self.ends[1], np.arcsin(np.clip(z / deep, -.94, .94))
+        o = np.argsort(t)
+        return t[o], h[o]
+
     def back(self, t, h, rho):
         s = self.ends[0] + t * self.ends[1]
         return self.c + s[:, None] * self.a + (rho * np.cos(h))[:, None] * self.f + (rho * np.sin(h))[:, None] * self.u
@@ -171,10 +179,23 @@ class Face:
         soft = lambda name: np.asarray(m @ d[name][self.used].astype(float))  # noqa: E731
         self.inner, self.lining, self.edge = soft("inner") > .5, soft("lining"), soft("edge")
         self.mean = mean_of(quads, len(self.points))
+        # The bag of the mouth goes whole with the teeth from some way behind the lips on.
+        lips = self.points[:, 2] < d["balls"][0, 2] - 1.6 * d["balls"][0, 3]
+        self.deep = step(self._behind(self.inner & lips), .004, .012)
         self.marks = d["marks"], d["marks_share"].astype(float)
         self.eyes = [Lids(self, k) for k in (0, 1)]
         for e, name in zip(self.eyes, ("Left", "Right")):
             e.made(self, name)
+
+    def _behind(self, which: np.ndarray) -> np.ndarray:
+        """How far each of these points lies behind the others, along the skin."""
+        from scipy.sparse import coo_matrix
+        from scipy.sparse.csgraph import dijkstra
+
+        e = edges(self.three)
+        far, n = np.linalg.norm(self.points[e[:, 0]] - self.points[e[:, 1]], axis=1), len(self.points)
+        g = coo_matrix((np.r_[far, far], (np.r_[e[:, 0], e[:, 1]], np.r_[e[:, 1], e[:, 0]])), (n, n)).tocsr()
+        return np.where(which, dijkstra(g, indices=np.flatnonzero(~which), min_only=True, limit=.05), 0)
 
     def marks_of(self, which=slice(None), points=None) -> np.ndarray:
         """Where the detector's marks lie on it."""
