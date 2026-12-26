@@ -234,6 +234,7 @@ class Text(GlyphTypeset):
         self._init_glyph_typeset(apply_style(node, color=current_theme().color if color is None else color, fill_opacity=1.0, stroke_width=0.0),
                                  glyph_trim_mode=glyph_trim_mode)
         self.text, self._font_size = text, font_size
+        self._face_given = dict(font=font, weight=weight, slant=slant)  # as given: a number beside it in a line has it too
         self._parts = self._own_parts()
         self._selections_hear = True
         self._self_ref = Ref(self)

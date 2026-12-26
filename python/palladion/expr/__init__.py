@@ -708,13 +708,21 @@ def sign(a) -> Expr:
     return where(a > 0, 1.0, where(a < 0, -1.0, a * 0.0 + 0.0))  # the last: 0, and NaN for a NaN
 
 
-def smoothstep(a, *, over=(0, 1)) -> Expr:
-    """From 0 to 1 as `a` goes over the range `over`, starting and ending at rest, and held beyond it:
-    `X.smoothstep(distance, over=(3, 1))` is 0 from 3 away on, and 1 within 1."""
+def smoothstep(*args, over=None) -> Expr:
+    """From 0 to 1 as a value goes over a range, starting and ending at rest, and held beyond it, as in every shading
+    language: `X.smoothstep(1, 3, distance)` is 0 within 1, and 1 from 3 away on; `X.smoothstep(3, 1, distance)` is the other
+    way round. `X.smoothstep(a)` goes over 0 to 1, `X.smoothstep(a, over=(1, 3))` over the range named."""
+    if len(args) not in (1, 3) or len(args) == 3 and over is not None:
+        raise TypeError("smoothstep takes where it begins, where it ends and the value, `X.smoothstep(1, 3, distance)`; or the "
+                        "value alone, which goes from 0 to 1 or over the range named, `X.smoothstep(distance, over=(1, 3))`")
+    over = args[:2] if len(args) == 3 else (0, 1) if over is None else tuple(over)
     lo, hi = (_f64(v) for v in over)
     if lo is hi:
-        raise ValueError(f"smoothstep goes over a range between two different values, not {tuple(over)!r}")
-    t = clip((_f64(a) - lo) / (hi - lo), 0.0, 1.0)
+        raise ValueError(f"smoothstep goes over a range between two different values, not {over!r}")
+    if len(args) == 3 and lo.op != Op.Const and hi.op == Op.Const and _f64(args[2]).op == Op.Const:  # as `clip` has it
+        raise ValueError(f"the value stands last in smoothstep, `X.smoothstep({hi.value:g}, {_f64(args[2]).value:g}, value)`: here "
+                         "it is a number, and where it begins is what changes")
+    t = clip((_f64(args[-1]) - lo) / (hi - lo), 0.0, 1.0)
     return t * t * (3.0 - 2.0 * t)
 
 

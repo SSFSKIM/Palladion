@@ -265,8 +265,6 @@ def _values(cast: Cast, spec, names=None) -> list:
 # -- how they follow from the numbers --------------------------------------------------------------------------------------
 def tie(h) -> None:
     """Writes how the pictures of `h` follow from its numbers and from where it stands now."""
-    from .embed import _card_above
-
     casts = h.__dict__.get("_casts")
     if not casts or h.node is None:
         return
@@ -278,9 +276,8 @@ def tie(h) -> None:
     for kind in casts:
         if casts[kind]:
             _refuse_apart(h, kind)
-    if _card_above(src) is not None:
-        raise NotImplementedError(f"{h!r} lies on a plane in the 3D world, where there is no shadow, glow or blur yet: take it "
-                                  "away, or lay the object flat on the screen")
+    if any(casts.values()) and _is_on_a_card(src):
+        refuse_on_a_card(h, [kind for kind in casts if casts[kind]])
     size = [measure(src, k) for k in (0, 1)]
     away = None
     for cast in _all(casts):
@@ -674,11 +671,13 @@ def _refuse(h, kind: str) -> None:
     from .membership import owner_of
 
     if h.node is None:
+        if solid := next((m for m in h.get_family() if m.node is not None and m.node.KIND in _SOLID), None):
+            _refuse_solid(h, kind, solid)
         raise ValueError(f"{h!r} has no picture of its own to {'blur' if kind == 'blur' else 'give a ' + kind}: put its members "
                          f"in a `P.Layer(...)`, which has one, or say it of each member")
     if h.node.KIND in _SOLID:
         if kind != "glow" or h.node.KIND != fb.NodeKind.Surface:
-            raise NotImplementedError(f"{h!r}: a {kind} is of what is drawn in 2D")
+            _refuse_solid(h, kind, h)
         from palladion.three_d.air import refuse_glow
 
         return refuse_glow(h)
@@ -688,6 +687,35 @@ def _refuse(h, kind: str) -> None:
     if isinstance(owner_of(h), Typeset):
         raise NotImplementedError(f"{h!r} is a part of {owner_of(h)!r}, which is drawn as one: say `set_{kind}` of the whole, or "
                                   f"of a copy of the part laid over it")
+
+
+def _refuse_solid(h, kind: str, solid) -> None:
+    """`h`, a solid or a group with `solid` in it."""
+    if solid.node.KIND != fb.NodeKind.Surface:
+        raise NotImplementedError(f"{h!r}: a {kind} is of what is drawn in 2D")
+    if kind == "blur":
+        raise NotImplementedError(
+            f"{h!r}: solids have no lens yet, so none is drawn out of focus. Paint what lies behind the others soft: a card there, "
+            "`P.InWorld(P.Rectangle(width=40, height=24, stroke_width=0, fill_opacity=1, fill_color=P.RadialGradient(\"#5b7894\", "
+            "\"#1a2430\")))`, or one that wears a picture which is soft itself, `fill_color=P.ImagePaint(\"soft.png\")`")
+    if kind == "glow":
+        raise ValueError(f"{h!r} is several solids, and each glows by itself: `for solid in group: solid.set_glow()`")
+    raise NotImplementedError(f"{h!r}: a solid's shadow is thrown by the scene's lamps, unless it says `casts_shadows=False`; "
+                              "`set_shadow` is for what is drawn in 2D")
+
+
+def _is_on_a_card(node) -> bool:
+    """Whether a node lies on a plane in the 3D world, or is one, as far as the tree is made."""
+    from .embed import _PLANAR_IN_WORLD, _card_above
+
+    return node.embedding == _PLANAR_IN_WORLD or _card_above(node) is not None
+
+
+def refuse_on_a_card(h, kinds) -> None:
+    raise NotImplementedError(f"{h!r} lies on a plane in the 3D world, where there is no shadow, glow or blur yet: take it away, or "
+                              "lay the object flat on the screen" + (
+                                  "; what is to look soft there is painted so, `fill_color=P.RadialGradient(...)` or "
+                                  "`P.ImagePaint(\"soft.png\")`" if "blur" in kinds else ""))
 
 
 def _refuse_clip(h, kind: str) -> None:
@@ -812,6 +840,8 @@ class EffectsMixin:
                                       f"`set_{kind}({'...' if kind == 'blur' else 'blur=t.value' if kind == 'shadow' else 'strength=t.value'})`")
         real = self._real if is_view(self) else self
         _refuse(real, kind)
+        if given is not False and real.node.KIND not in _SOLID and _is_on_a_card(real.node):
+            refuse_on_a_card(real, (kind,))
         if not is_view(self):
             _guard_edit(self)
         ends = say(real, kind, given, changes, later=is_view(self))
