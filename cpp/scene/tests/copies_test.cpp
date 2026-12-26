@@ -790,7 +790,7 @@ TEST(FlatCopies, KnowWhichOfThemIsDrawnByItsPoints) {
   // scene: one is cut at the end of frame 3 alone, one from within frame 5 on, one at the end of 6, another at that of 7,
   // and one in the middle of 9. Nothing else ever changes.
   for (const bool as_copies : {true, false})
-    for (const int where : {0, 1, 2, 3}) {
+    for (const int where : {0, 1, 2, 3, 4}) {
       RowsOf r;
       r.rows = 3;
       r.made = [](Twice& t, std::uint32_t at, std::optional<std::uint32_t>) {
@@ -803,6 +803,12 @@ TEST(FlatCopies, KnowWhichOfThemIsDrawnByItsPoints) {
       };
       Twice t(r, as_copies, [&](Twice& x) {
         if (where == 0) return x.s.group();
+        if (where == 4) {
+          const std::uint32_t mover = x.s.path(0, unit_square());
+          styled(x.s, mover);
+          x.s.tween(mover, P::Translation, x.span(1, 12), constant({0, 0, 0}), constant({1, 0, 0}));
+          return x.s.group();
+        }
         if (where == 3) return before_a_camera(x);
         const std::uint32_t view = x.s.group();
         x.s.pkg->composition->view_group = view;
@@ -826,7 +832,7 @@ TEST(FlatCopies, KnowWhichOfThemIsDrawnByItsPoints) {
             Worker alone(o);
             const auto walked = described(w, f, steps), fresh = described(alone, f, steps);
             ASSERT_TRUE(walked && fresh);
-            EXPECT_EQ(walked->digest, fresh->digest) << (as_copies ? "copies" : "ordinary nodes") << ", " << (where == 0 ? "flat" : where == 1 ? "in the world" : where == 2 ? "fixed to the frame" : "under a camera that moves")
+            EXPECT_EQ(walked->digest, fresh->digest) << (as_copies ? "copies" : "ordinary nodes") << ", " << (where == 0 ? "flat" : where == 1 ? "in the world" : where == 2 ? "fixed to the frame" : where == 3 ? "under a camera that moves" : "beside one that moves")
                                                      << ": frame " << f << " at " << steps << " steps";
           }
         }
