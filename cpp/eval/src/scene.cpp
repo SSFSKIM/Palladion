@@ -1216,7 +1216,6 @@ bool Preparer::node(std::uint32_t i) {
       const S::Density& a = *n.kind_as_Density();
       p.density = {a.kind(), a.covers(), a.kind() == S::DensityKind::Halo || a.kind() == S::DensityKind::Cone || a.kind() == S::DensityKind::Shaft ? float(a.core()) : 0, float(a.height()), std::uint32_t(std::floor(1 / a.detail() + .5)), a.low() != nullptr, {}, {}};
       if (a.low()) p.density.low = {float(a.low()->x()), float(a.low()->y()), float(a.low()->z())}, p.density.high = {float(a.high()->x()), float(a.high()->y()), float(a.high()->z())};
-      e_.densities = true;
       return true;
     }
     case S::NodeKind::Path2D:

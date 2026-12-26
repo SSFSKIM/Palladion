@@ -71,6 +71,11 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
       if (line->node == kSkyLight) line->implementations = {ask.group};
   };
   loop::EngineJob job = source::make_job(device, ir::blake3(std::span<const std::uint8_t>()), "preview", change, parts);
+  if (workers->scene->may_finish()) {
+    job.registry = source::add_finish(*job.registry);
+    job.preset = source::make_preset("preview", *job.registry, device, change);
+    job.pipelines = source::warm_pipelines(*job.registry, *job.preset, device, job.pipelines.get());
+  }
   if (const auto shaders = workers->brought.shaders) {
     job.registry = source::add_shaders(*job.registry, shaders);
     job.preset = source::make_preset("preview", *job.registry, device, change);
