@@ -1704,7 +1704,8 @@ bool check_marks(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   const schema::Composition* comp = pkg.composition();
   const auto* nodes = comp ? comp->nodes() : nullptr;
   bool ok = true;
-  const std::uint32_t intervals = comp && comp->intervals() ? comp->intervals()->size() : 0, cues = comp && comp->cues() ? comp->cues()->size() : 0;
+  const auto* timing = comp ? comp->timing() : nullptr;
+  const std::uint32_t intervals = timing && timing->intervals() ? timing->intervals()->size() : 0, cues = comp && comp->cues() ? comp->cues()->size() : 0;
   for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
     const schema::Node& n = *nodes->Get(i);
     const schema::SurfaceMark* m = n.kind_as_SurfaceMark();

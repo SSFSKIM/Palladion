@@ -1091,6 +1091,51 @@ TEST(SceneHashes, TheLinesOnASurfaceAreHashedWhole) {
   for (const std::size_t end : {0, 1}) another([end](SurfaceLines& l) { l.part[end] = .5f; });
 }
 
+/// So is all that is said of what lies painted on a draw, and where it lies.
+TEST(SceneHashes, AMarkIsHashedWhole) {
+  Draw3 d = World().m;
+  Mark mark;
+  mark.color = {.5f, .2f, .1f}, mark.size = {1, 2}, mark.near = -1, mark.far = 1, mark.full = .5f, mark.none = .2f;
+  mark.image = SurfaceMap{};
+  const CutterPlace here{1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0};
+  const auto of = [&](const Mark& m) {
+    Draw3 x = d;
+    x.marks = {{std::make_shared<const Mark>(m), {here}, false}};
+    return x;
+  };
+  std::set<Hash> seen{draw3_hash(d), draw3_hash(of(mark))};
+  const auto another = [&](auto change) {
+    Mark m = mark;
+    change(m);
+    EXPECT_TRUE(seen.insert(draw3_hash(of(m))).second) << seen.size();
+  };
+  for (const std::size_t c : {0, 1, 2}) another([c](Mark& m) { m.color[c] += .1f; }), another([c](Mark& m) { m.emission[c] += .1f; });
+  another([](Mark& m) { m.opacity = .5f; });
+  another([](Mark& m) { m.metalness = 1; });
+  another([](Mark& m) { m.roughness = .3f; });
+  another([](Mark& m) { m.coat = 1; });
+  another([](Mark& m) { m.coat_roughness = .3f; });
+  for (bool Mark::*b : {&Mark::colors, &Mark::metals, &Mark::roughens, &Mark::glows, &Mark::coats, &Mark::sheer, &Mark::multiplies, &Mark::shades}) another([b](Mark& m) { m.*b = !(m.*b); });
+  another([](Mark& m) { m.sides = S::MarkSides::Both; });
+  for (const std::size_t c : {0, 1}) another([c](Mark& m) { m.size[c] = 5; });
+  for (float Mark::*v : {&Mark::near, &Mark::far, &Mark::soft, &Mark::full, &Mark::none}) another([v](Mark& m) { m.*v += .125f; });
+  another([](Mark& m) { m.image.reset(); });
+  another([](Mark& m) { m.image->to_image[4] = .5f; });
+  another([](Mark& m) { m.image->alpha = !m.image->alpha; });
+  another([](Mark& m) { m.image->pixelated = !m.image->pixelated; });
+  const auto elsewhere = [&](auto change) {
+    Draw3 x = of(mark);
+    change(x);
+    EXPECT_TRUE(seen.insert(draw3_hash(x)).second);
+  };
+  elsewhere([](Draw3& x) { x.marks[0].into[0][9] = 1e-9; });
+  elsewhere([](Draw3& x) { x.marks[0].into.push_back(x.marks[0].into[0]); });
+  elsewhere([](Draw3& x) { x.marks[0].from_scene = true; });
+  elsewhere([](Draw3& x) { x.marks.push_back(x.marks[0]); });
+  elsewhere([](Draw3& x) { x.sheet = true; });
+  elsewhere([](Draw3& x) { x.shared_fade = .5f; });
+}
+
 /// Every field of a cut, and where a cutter stands, makes another scene; one that nothing names too, and a scene without a
 /// cutter is hashed as before there were any (the goldens).
 TEST(SceneHashes, ACutIsHashedWhole) {

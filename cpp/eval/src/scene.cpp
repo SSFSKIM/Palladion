@@ -940,7 +940,7 @@ bool Preparer::marks(const S::ScenePackage& pkg) {
     const S::SurfaceMark* m = nodes.Get(i)->kind_as_SurfaceMark();
     if (!m) continue;
     const S::Thrown& from = *m->source_as_Thrown();  // checked at validation
-    Impl::Mark mark;
+    SceneEvaluator::Impl::Mark mark;
     mark.node = i;
     const auto* sv = pkg.baked() ? pkg.baked()->solved() : nullptr;
     if (m->laid_at()) mark.laid_at = moment_of(*m->laid_at(), pkg, sv && sv->size() ? std::span<const S::SolvedInterval>(sv->Get(0), sv->size()) : std::span<const S::SolvedInterval>{});

@@ -576,6 +576,34 @@ P.run(scene)
 - **What a row has:** `place`, `normal`, `turn`, `uv`, `chance` (its own number from 0 to 1), `r.random("tilt")` (more of them, one for every name; every row of a table has them), `grown` (how much the thing has grown since that line), `part` (which of a group's things it lies on, from 0) and `own` (its place in that thing's own space), the thing's `value` and `color` there, and a simulation's own numbers by name, `r.foam`. `size=` is how large each is as the thing stands at that line, and it grows with the thing. State `place`, `turn` or `normal` and it takes the place of ours: `place=lambda r: r.place + r.chance * r.normal`.
 - **They go by the thing alone:** add both to the scene and move the thing. They lie on it as it stands at that line, so make the rows after it has its shape.
 
+### Paint a mark onto a thing
+
+`P.Mark(what, on=, at=, width=)` paints a picture or a colour onto things of the 3D scene, at one place: a label, a name, a stain, a stripe that runs over a wall and its door. It has no thickness, follows any form, needs no u and v, and goes along with what it lies on.
+
+```python
+import numpy as np
+import palladion as P
+
+scene = P.Scene()
+wall, door = P.Box(6, .3, 3, color=P.GREY_B), P.Box(1.2, .36, 2.2, color=P.TEAL_D).shift(1.6 * P.RIGHT + .4 * P.IN)
+jar = P.Cylinder(radius=.5, height=1.4, color=P.GOLD, metalness=1, roughness=.3).move_to((-1.2, -1.6, -.8))
+checks = np.zeros((8, 16, 4), np.uint8) + 255
+checks[(np.arange(8)[:, None] // 2 + np.arange(16) // 2) % 2 == 0, :3] = (190, 40, 50)
+stripe = P.Mark(P.ORANGE, on=[wall, door], at=(0, -1, .2), width=5, height=.25, soft=.02)
+label = P.Mark(P.ImagePaint(checks), on=jar, at=(-1.2, -3, -.8), width=.7)
+wet = P.Mark("#9a8f86", on=wall, at=(-2, -1, .8), width=1.4, height=.9, soft=.3, sheer=True, coat=1, blend="multiply")
+scene.add(wall, door, jar, stripe, label, wet)
+scene.play(door.animate.shift(.8 * P.LEFT), P.Rotate(jar, P.PI / 2, axis=P.OUT), run_time=2)
+P.run(scene)
+```
+
+- **Where it lies:** where `at`, a point, is nearest to the thing, facing out there. `up=` is the way its top points, up in the scene unless you say. `facing=P.OUT` says which way it faces instead, as if it were thrown onto the thing from there: with `at=` or without, and a colour with no width then lies on all that faces that way, as snow does. It reaches as far before and behind its place as it is large, so that what stands behind has none, or `depth=`. On what turns away it thins out, from 60 to 80 degrees.
+- **What it lies on:** `on=` is a solid, a mesh, a model, a group or a list of them; without it, all solids. Two that touch carry one mark over their seam, and each keeps its part when they go apart.
+- **It sticks** from the line that made it, or last put it somewhere: things take it along. With `sticks=False` it stays where it is and things pass under it, as under a pattern of light. The mark itself moves too: `label.animate.shift(.2 * P.OUT)`, `P.FadeIn(label)`, `.animate.set_color(...)`.
+- **What it is made of:** paint, which hides what is below, matte unless `roughness=`, `metalness=`, `coat=`, `coat_roughness=` or `emission=` say otherwise. `color=` tints a picture; where the picture is clear, the thing shows. `sheer=True` changes only what you state and lets the rest show: varnish is `P.Mark(None, on=table, at=p, width=1, sheer=True, coat=1)`. `blend="multiply"` darkens what is below, as a stain does; with `sticks=False` it is a drawn shadow.
+- **One over another:** the later one is on top, or the one with the higher `set_z_index`. On glass a mark hides what is behind it and is in the glass's shadow. An open sheet has it on the side it faces, `side="back"` or `"both"`.
+- Not drawn yet, and refused by name: drawings, videos and curves as a mark, `around=True`, and marks that stick to what bends or changes its shape; those with `sticks=False` lie on such a thing too.
+
 ### Bend all of it at once
 
 `town.bent_by(f, stiff=[...])` bends whatever a group holds. `f(x, y, z)` gives the place where what is at x, y, z goes; say it once, and ground, houses, trees and signs follow:
