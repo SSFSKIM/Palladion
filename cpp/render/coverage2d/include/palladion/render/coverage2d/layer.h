@@ -102,11 +102,15 @@ class LayerData {
   static std::shared_ptr<const LayerData> make(std::vector<std::shared_ptr<const scene::PictureContent>> contents,
                                                std::shared_ptr<LayerStore> store = nullptr, std::shared_ptr<bin::PathStore> paths = nullptr,
                                                std::shared_ptr<SoftStore> soft = nullptr,
-                                               std::span<const std::shared_ptr<const LayerData>> from = {}, const LayerResidents* lie = nullptr);
+                                               std::span<const std::shared_ptr<const LayerData>> from = {}, const LayerResidents* lie = nullptr,
+                                               bool whole = false);
   ~LayerData();
   std::shared_ptr<const LayerFacts> facts(const LayerName&, const CpuResources&) const;  // null: the frame has no such content
   const LayerInput* build(const LayerName&, const CpuResources&) const;  // null: the frame has no such content
   const LayerInput* find(const LayerName&) const;                        // null: not built
+  // Whether a content's parts have the room of the most that they can take from the start (`whole`, here or of one that this
+  // was made `from`). Else a part that turns out larger is made again, and with it all that its unit makes.
+  bool whole(const ir::Hash& content) const;
   const std::shared_ptr<const loop::ResidentSet>& residents() const { return residents_; }  // the frame's; null: none
   // What a part is laid out as, `window` of it; `known`: what is known of the part, or null.
   static LayerInput lay_out(const LayerName&, const std::shared_ptr<const scene::PictureContent>&, const CpuResources&, LayerCells&, bin::PathStore*,
@@ -116,6 +120,7 @@ class LayerData {
   struct Slot;
   LayerData();
   std::vector<std::shared_ptr<const scene::PictureContent>> contents_;
+  std::vector<ir::Hash> whole_;
   std::shared_ptr<LayerStore> store_;
   std::shared_ptr<bin::PathStore> paths_;
   std::shared_ptr<SoftStore> soft_;

@@ -564,6 +564,11 @@ TEST(CoverageNode, AFrameReadsNoMoreThanItsShareOfMemory) {
       bytes += takes, own[n.content == contents[1]->hash] += takes;
     }
   ASSERT_LT(own[1], own[0]);
+  // They have that room from the start, also where they are joined with a frame's others, whose parts begin with less.
+  const auto other = make.content(30, 3, true, false);
+  const auto joined = LayerData::make({contents[0], contents[1], other}, store, nullptr, nullptr, {&all.data, 1});
+  for (const auto& c : contents) EXPECT_TRUE(all.data->whole(c->hash) && joined->whole(c->hash));
+  EXPECT_FALSE(joined->whole(other->hash));
   EXPECT_EQ(read(bytes, store).size(), 2u);
   EXPECT_EQ(read(bytes - 1, store), std::vector{contents[1]->hash});
   EXPECT_EQ(read(bytes - 1, std::make_shared<LayerStore>()), std::vector{contents[1]->hash});

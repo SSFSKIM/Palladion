@@ -7,6 +7,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstring>
+#include <iterator>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -156,13 +157,15 @@ LayerData::~LayerData() = default;
 std::shared_ptr<const LayerData> LayerData::make(std::vector<std::shared_ptr<const scene::PictureContent>> contents,
                                                  std::shared_ptr<LayerStore> store, std::shared_ptr<bin::PathStore> paths,
                                                  std::shared_ptr<SoftStore> soft, std::span<const std::shared_ptr<const LayerData>> from,
-                                                 const LayerResidents* lie) {
+                                                 const LayerResidents* lie, bool whole) {
   std::shared_ptr<LayerData> out(new LayerData);
   out->contents_ = std::move(contents), out->paths_ = std::move(paths);
   out->store_ = store ? std::move(store) : std::make_shared<LayerStore>();
   out->soft_ = soft ? std::move(soft) : std::make_shared<SoftStore>();
+  if (whole) std::ranges::transform(out->contents_, std::back_inserter(out->whole_), [](const auto& c) { return c->hash; });
   for (const auto& other : from) {
     if (!other) continue;
+    out->whole_.insert(out->whole_.end(), other->whole_.begin(), other->whole_.end());
     std::lock_guard lock(other->mutex_);
     for (const auto& s : other->slots_)
       if (s->ready && std::ranges::none_of(out->slots_, [&](const auto& have) { return have->name == s->name; })) out->slots_.push_back(s);
@@ -176,6 +179,8 @@ std::shared_ptr<const LayerData> LayerData::make(std::vector<std::shared_ptr<con
   for (const auto& s : out->slots_) s->input.upload.paints.reside(out->resident_);  // the frame's others name no set, and make nothing
   return out;
 }
+
+bool LayerData::whole(const ir::Hash& content) const { return std::ranges::find(whole_, content) != whole_.end(); }
 
 std::shared_ptr<const LayerFacts> LayerData::facts(const LayerName& name, const CpuResources& resources) const {
   return store_->facts(name, [&]() -> std::shared_ptr<const LayerFacts> {
@@ -315,7 +320,7 @@ bool too_much(const std::vector<std::shared_ptr<const scene::PictureContent>>& c
     }
   return drawn.size() > before;
 }
-// At the most: a part that asked for more than its first size has the room of the largest that is made with it.
+// The room that they have (LayerData::whole).
 uint64_t part_bytes(const LayerFacts& f) { return 4 * (uint64_t(f.place.first()) + std::max(f.words, f.most_words)); }
 
 // Layers without parts: one of them is not for the front passes.
@@ -368,7 +373,7 @@ FrameReads read_layers(const scene::FrameDescription& frame, int width, int heig
   for (;;) {
     FrameReads out{frame_layers(frame, width, height, resources, store->cells(), true, drawn), nullptr, nullptr, drawn};
     if (!out.layers) return out;
-    if (!data) data = LayerData::make(out.layers->contents, store, paths, soft);
+    if (!data) data = LayerData::make(out.layers->contents, store, paths, soft, {}, nullptr, true);
     out.data = data;
     std::vector<LayerName> names;  // once each: a product that two nodes read is held once
     const auto add = [&](const StepLayers& s) {
