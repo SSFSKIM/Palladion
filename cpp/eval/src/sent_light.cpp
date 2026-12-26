@@ -20,6 +20,7 @@
 #include "frame_light.h"
 #include "rays.h"
 #include "scene_impl.h"
+#include "palladion/ir/shape_block.h"
 
 namespace palladion::eval {
 namespace {
@@ -185,6 +186,14 @@ struct Eye {
   float exposure = 1;
 };
 struct Sky3 { std::array<V3, 3> part; };
+/// What a shape has at a moment whose points are data over time (SampledMesh) or bent by a rig (SkinnedMesh).
+struct Pose {
+  Shape* shape = nullptr;
+  std::uint32_t node = 0;
+  double along = 0;                                // in samples
+  std::shared_ptr<const std::vector<float>> bent;  // or this
+  std::vector<double> scale;                       // scale_now
+};
 struct Instant {
   std::int64_t frame = 0;
   std::vector<Look> looks;
@@ -200,6 +209,7 @@ struct Instant {
   Eye eye;
   std::size_t stamp = 0;                                  // of all that the numbers follow
   std::map<std::uint32_t, float> shown;  // how much of each surface shows
+  std::vector<Pose> poses;
 };
 
 std::size_t stir(std::size_t h, std::size_t v) { return (h ^ v) * 0x100000001b3ull + (h >> 29); }
@@ -207,8 +217,8 @@ std::size_t stir(std::size_t h, V3 v) { return stir(stir(stir(h, std::bit_cast<s
 
 class Gatherer {
  public:
-  Gatherer(const ir::Container& package, const SceneEvaluator& evaluator, unsigned threads)
-      : package_(package), evaluator_(evaluator), e_(impl_of(evaluator)), threads_(threads) {
+  Gatherer(const ir::Container& package, const SceneEvaluator& evaluator, unsigned threads, const ir::Blobs* blobs)
+      : package_(package), evaluator_(evaluator), e_(impl_of(evaluator)), threads_(threads), blobs_(blobs) {
     const auto& nodes = *package.package()->composition()->nodes();
     if (const auto* size = package.package()->composition()->frame_size(); size && size->y() > 0) aspect_ = size->x() / size->y();
     for (std::uint32_t i = 0; i < nodes.size(); ++i)
@@ -281,7 +291,18 @@ class Gatherer {
       for (const std::uint32_t c : by) out.stamp = stir(out.stamp, std::size_t(c) + 1);
     return out;
   }
-  void grow(Instant& in) const {
+  /// The points of the instant's poses, which `at` leaves out: a film has as many poses as frames, and rays are sent at few.
+  void fill(const Instant& in) {
+    for (const Pose& pose : in.poses) {
+      if (pose.shape->points.empty()) make(pose);
+      if (pose.shape->sides.empty()) pose.shape->ready(threads_);
+    }
+  }
+  void release(const Instant& in) {
+    for (const Pose& pose : in.poses) *pose.shape = {};
+  }
+  void grow(Instant& in) {
+    fill(in);
     std::vector<Extent> boxes(in.bodies.size());
     each(in.bodies.size(), in.bodies.size() > 500 ? threads_ : 1, [&](std::size_t i) {
       const Body& b = in.bodies[i];
@@ -476,6 +497,76 @@ class Gatherer {
     return shapes_.back().get();
   }
 
+  /// The shape of a SampledMesh or a SkinnedMesh as it is now, one for each pose that is ever asked for. Its points come with fill.
+  Shape* posed(std::uint32_t i, const NodePrep& p, const EvaluatedNode& n, Instant& out) {
+    if (p.shape && !blobs_) return nullptr;
+    Pose pose{nullptr, i, n.geometry.along, n.geometry.bent, scale_now(p, n)};
+    std::vector<double> of{pose.along};
+    of.insert(of.end(), pose.scale.begin(), pose.scale.end());
+    if (pose.bent) of.insert(of.end(), pose.bent->begin(), pose.bent->end());
+    Shape*& held = posed_[{i, ir::blake3({reinterpret_cast<const std::uint8_t*>(of.data()), of.size() * sizeof(double)})}];
+    if (!held) shapes_.push_back(std::make_unique<Shape>()), held = shapes_.back().get();
+    pose.shape = held;
+    if (p.body && !p.cut_by.empty() && held->points.empty()) make(pose);  // its cut faces have the mean of its colours
+    out.poses.push_back(std::move(pose));
+    return held;
+  }
+  void make(const Pose& pose) const {
+    const NodePrep& p = e_.nodes[pose.node];
+    const auto bytes = evaluator_.resource(p.geometry.resource);
+    if (!bytes) return;
+    const auto& m = *flatbuffers::GetRoot<S::ShapeMesh>(bytes->data());
+    const std::size_t points = m.points(), vertices = m.vertices() && m.vertices()->size() ? m.vertices()->size() : points;
+    std::vector<V3> places(points);
+    std::vector<double> values;
+    const std::uint32_t value = p.color_by && p.color_by->value == S::SurfaceValue::Vertex && p.shape ? p.shape_value : kNone;
+    if (p.shape) try {
+        const NodePrep::ShapePrep& s = *p.shape;
+        const std::size_t first = std::min(std::size_t(pose.along), s.blocks.size() - 1), next = std::min(first + 1, s.blocks.size() - 1);
+        const double w = next > first ? pose.along - double(first) : 0, h = FrameGrid::seconds(s.step);
+        std::string why;
+        const auto from = blobs_->open(s.blocks[first]), to = w > 0 ? blobs_->open(s.blocks[next]) : from;
+        const auto a = ir::shape_head(from.bytes, from.bytes.size(), why), b = ir::shape_head(to.bytes, to.bytes.size(), why);
+        if (!a || !b || a->points != points || b->points != points) return;
+        if (value < 4) values.resize(points);
+        for (std::uint32_t i = 0; i < points; ++i) {
+          const ir::ShapePoint x = ir::shape_point(*a, from.bytes.data(), i), y = w > 0 ? ir::shape_point(*b, to.bytes.data(), i) : x;
+          const auto at = [&](std::size_t k) {  // shapes.slang's way between them
+            const double u = x.place[k], v = y.place[k];
+            if (!s.carried) return float(u + (v - u) * w);
+            return float((2 * w * w * w - 3 * w * w + 1) * u + (w * w * w - 2 * w * w + w) * h * x.speed[k] + (3 * w * w - 2 * w * w * w) * v + (w * w * w - w * w) * h * y.speed[k]);
+          };
+          places[i] = {at(0), at(1), at(2)};
+          if (value < 4) values[i] = x.values[value] + (double(y.values[value]) - x.values[value]) * w;
+        }
+      } catch (const std::runtime_error&) {
+        return;  // the build says by itself which blob is missing
+      }
+    else if (p.skin && pose.bent) {
+      std::vector<float> out;
+      pose_skin(*p.skin->data, *pose.bent, out);
+      if (out.size() < 3 * points) return;
+      for (std::size_t i = 0; i < points; ++i) places[i] = {out[3 * i], out[3 * i + 1], out[3 * i + 2]};
+    } else return;
+    Shape& shape = *pose.shape;
+    shape.points.resize(vertices);
+    const auto point = [&](std::size_t k) { return vertices == points && !(m.vertices() && m.vertices()->size()) ? std::uint32_t(k) : (*m.vertices())[std::uint32_t(k)]; };
+    for (std::size_t k = 0; k < vertices; ++k) shape.points[k] = places[point(k)];
+    if (const auto* t = m.indices())
+      for (std::uint32_t k = 0; k + 2 < t->size(); k += 3) shape.triangles.push_back({(*t)[k], (*t)[k + 1], (*t)[k + 2]});
+    if (const auto* c = m.colors(); c && vertices && c->size() >= 3 * vertices) {
+      const std::uint32_t wide = c->size() >= 4 * vertices ? 4 : 3;
+      for (std::uint32_t k = 0; k < vertices; ++k) shape.colors.push_back({(*c)[k * wide], (*c)[k * wide + 1], (*c)[k * wide + 2]});
+    }
+    if (p.color_by) {
+      shape.colors.clear();
+      const std::size_t of = std::size_t(p.color_by->value);
+      for (std::size_t k = 0; k < vertices; ++k) shape.colors.push_back(palette(*p.color_by, of < 3 ? double(shape.points[k][int(of)]) : values.empty() ? 0 : values[point(k)], pose.scale));
+    }
+    if (const auto* uv = m.uvs(); uv && !p.maps.empty() && uv->size() == 2 * vertices)
+      for (std::uint32_t k = 0; k < vertices; ++k) shape.uvs[0].push_back({(*uv)[2 * k], (*uv)[2 * k + 1]});
+  }
+
   Shape* formula(std::uint32_t i, const NodePrep& p, const EvaluatedScene& now) {
     std::vector<double> inputs = evaluator_.surface_inputs(i, now);
     if (p.color_by && p.color_by->formula) inputs.push_back(FrameGrid::seconds(now.time));
@@ -612,7 +703,7 @@ class Gatherer {
       const NodePrep& p = e_.nodes[i];
       const EvaluatedNode& n = now.nodes[i];
       if (!n.visible || !opacity_shows(n.opacity)) continue;
-      Shape* shape = p.surface ? formula(i, p, now) : p.mesh ? mesh(i, p, n) : nullptr;
+      Shape* shape = p.surface ? formula(i, p, now) : p.mesh ? mesh(i, p, n) : p.shape || p.skin ? posed(i, p, n, out) : nullptr;
       if (!shape) continue;
       out.looks.push_back(look(i, p, n));
       const std::uint32_t l = std::uint32_t(out.looks.size() - 1);
@@ -691,6 +782,7 @@ class Gatherer {
   const SceneEvaluator& evaluator_;
   const SceneEvaluator::Impl& e_;
   unsigned threads_;
+  const ir::Blobs* blobs_;
   double aspect_ = 16. / 9;
   bool placed_ = false;
   std::array<double, 3> origin_{};
@@ -699,6 +791,7 @@ class Gatherer {
   std::map<std::uint32_t, std::size_t> bounding_;  // by the first Surface of a body that is cut: how many bound it
   std::vector<std::unique_ptr<Shape>> shapes_;  // all of them stay: an instant's bodies name them
   std::vector<Shape*> fresh_;
+  std::map<std::pair<std::uint32_t, ir::Hash>, Shape*> posed_;  // by the node, and what its pose follows
   std::map<std::pair<ir::Hash, std::uint32_t>, std::pair<std::vector<double>, Shape*>> meshes_;  // with what a scale on it follows (scale_now)
   std::map<std::uint32_t, std::pair<std::vector<double>, Shape*>> formulas_;
   std::map<std::pair<ir::Hash, bool>, std::shared_ptr<const Picture>> pictures_;
@@ -1547,7 +1640,7 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
     const auto now = Clock::now();
     of += std::chrono::duration<double>(now - began).count(), began = now;
   };
-  Gatherer gather(package, *evaluator, threads);
+  Gatherer gather(package, *evaluator, threads, options.blobs);
   SentLight out;
   out.lights = gather.lights();
   const std::size_t lights = out.lights.size();
@@ -1572,6 +1665,7 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
     }
     times.points += std::uint32_t(m.seen.size());
     m.seen.open_by(near);
+    gather.release(m.in);
     took(times.traced);
   };
   std::vector<Moment> looks;
@@ -1620,6 +1714,7 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
   Places places;
   Numbers one;
   double lacked = 0;
+  gather.fill(looks[0].in);
   for (std::uint32_t n = 1; n <= options.most_places; n *= 4) {
     Places more = Places::among(all, tones, n, threads);
     if (n > 1) more.look(Tracer(looks[0].in), all.x, all.n, threads);
@@ -1629,6 +1724,7 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
     times.lacked.push_back(now);
     if (n == 1 || beside(lacked, now) > kEnough) places = std::move(more), one = of.numbers(), lacked = now;
   }
+  gather.release(looks[0].in);
   took(times.fitted);
 
   std::vector<Moment> kept;
@@ -1723,6 +1819,7 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
   took(times.fitted);
   for (Moment& m : kept)
     if (options.check) {
+      gather.fill(m.in);
       Seen closer = look_about(m.in, m.in.eye, 1u << 20, 4096, options.check, threads);
       closer.open_by(near);
       times.against.push_back(lacks(places, m.numbers, closer, much, 0, 1, threads));

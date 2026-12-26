@@ -203,7 +203,7 @@ struct Film : eval::test::Package {
       if (shapes) base(n, P::SampleTime, expr({later ? b.time().id : (b.time() + kStep).id}));
     }
     settle();
-    const auto built = eval::test::build(*this);
+    const auto built = eval::test::build(*this, {}, blobs.get());
     EXPECT_TRUE(built);
     ir::Diagnostics d;
     auto o = built ? scene::OpenedScene::open(built->file, d) : nullptr;

@@ -4,6 +4,11 @@
 
 #include <cmath>
 #include <functional>
+#include <cstring>
+#include <map>
+#include <memory>
+#include <optional>
+#include <stdexcept>
 #include <numbers>
 #include <string>
 #include <utility>
@@ -11,7 +16,9 @@
 
 #include "../src/frame_light.h"
 #include "palladion/eval/sent_light.h"
+#include "palladion/ir/blobs.h"
 #include "palladion/ir/light.h"
+#include "palladion/ir/shape_block.h"
 #include "palladion/ir/snapshot.h"
 #include "scene_build.h"
 
@@ -754,6 +761,94 @@ TEST(SentLight, ABodyThatIsCutSendsOnWhatIsLeftOfIt) {
   EXPECT_GT(apart(whole, made), .05);
   for (const auto by : {S::CutterShape::HalfSpace, S::CutterShape::Box, S::CutterShape::Ball, S::CutterShape::Cylinder}) EXPECT_LT(apart(sent(by, 1), made), .01) << S::EnumNameCutterShape(by);
   EXPECT_GT(apart(sent(S::CutterShape::HalfSpace, 1, {0, 0, 1}), made), .01) << "the face is in the colour that the body has inside";
+}
+
+// A body whose points are data over time sends light on, and is in its way, as the plain mesh that has the same points then; where it
+// moves, more than one moment is measured. Without its blobs it is left out, and the build goes on.
+TEST(SentLight, ABodyWhosePointsAreDataSendsOnAsAPlainMesh) {
+  using Corners = std::vector<std::array<double, 3>>;
+  struct Blocks final : ir::Blobs {
+    std::map<ir::Hash, std::vector<std::uint8_t>> all;
+    Held open(const ir::Hash& id, bool) const override {
+      const auto it = all.find(id);
+      if (it == all.end()) throw std::runtime_error("no blob");
+      return {it->second, nullptr};
+    }
+  };
+  const std::vector<std::uint32_t> faces{0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5};
+  const auto corners = [](double x) {
+    Corners p;
+    for (int k = 0; k < 8; ++k) p.push_back({(k & 1 ? 1 : -1) + x, k & 2 ? 1. : -1., k & 4 ? 2. : 0.});
+    return p;
+  };
+  const auto flat = [](const Corners& p) {
+    std::vector<double> out;
+    for (const auto& c : p) out.insert(out.end(), c.begin(), c.end());
+    return out;
+  };
+  enum class As { Plain, Data, Lost };
+  // The block stands at `along` samples from x = -4 to x = 4, or goes there within the film.
+  const auto sent = [&](As as, std::optional<double> along) {
+    Package s;
+    Blocks blobs;
+    s.base(s.camera(), P::Translation, constant({0, 0, 9}));
+    const auto body = [&](std::vector<double> p, std::vector<double> color) {
+      const auto n = s.mesh(0);
+      s.resources.back() = mesh_data(p, faces);
+      s.pkg->composition->nodes[n]->domain = S::RadiometricDomain::SceneReferred;
+      s.base(n, P::BaseColor, constant(color));
+      return n;
+    };
+    body({-6, -4, -1, 6, -4, -1, -6, 4, -1, 6, 4, -1, -6, -4, 0, 6, -4, 0, -6, 4, 0, 6, 4, 0}, {.7, .7, .7});
+    const auto block = body(flat(corners(-4 + 8 * along.value_or(0))), {.9, .4, .05});
+    if (as != As::Plain) {
+      flatbuffers::FlatBufferBuilder fbb;
+      S::SampledMeshT m;
+      m.mesh = std::make_unique<S::ResourceRef>(s.ref(finish(fbb, S::CreateShapeMeshDirect(fbb, 8, &faces))));
+      m.sample_step = kFlicksPerSecond, m.between = S::ShapeBetween::Mixed;
+      std::vector<std::pair<ir::Hash, S::ShapeSampleT>> samples;
+      for (const double x : {-4., 4.}) {
+        std::vector<float> places;
+        for (const double v : flat(corners(x))) places.push_back(float(v));
+        ir::ShapeHead h{};
+        std::memcpy(h.magic, ir::kShapeMagic, sizeof h.magic);
+        h.points = 8, h.places = ir::PlaceForm::Floats, h.places_at = sizeof h, h.bytes = sizeof h + 4 * places.size();
+        for (std::size_t a = 0; a < 3; ++a) h.low[a] = places[a], h.high[a] = places[21 + a];
+        std::vector<std::uint8_t> bytes(h.bytes);
+        std::memcpy(bytes.data(), &h, sizeof h), std::memcpy(bytes.data() + sizeof h, places.data(), 4 * places.size());
+        S::ShapeSampleT of;
+        of.low = std::make_unique<S::Vec3>(h.low[0], h.low[1], h.low[2]), of.high = std::make_unique<S::Vec3>(h.high[0], h.high[1], h.high[2]);
+        samples.emplace_back(ir::blake3(bytes), std::move(of));
+        blobs.all.emplace(samples.back().first, std::move(bytes));
+      }
+      for (const auto& [id, bytes] : blobs.all) {  // the table is in order
+        auto b = std::make_unique<S::BlobT>();
+        b->digest = std::make_unique<S::BlobDigest>(S::BlobHashAlgorithm::Sha256, flatbuffers::make_span(id.bytes)), b->size = bytes.size(), b->role = "shape";
+        for (auto& k : samples)
+          if (k.first == id) k.second.points = std::uint32_t(s.pkg->blobs.size());
+        s.pkg->blobs.push_back(std::move(b));
+      }
+      for (auto& k : samples) m.samples.push_back(std::make_unique<S::ShapeSampleT>(std::move(k.second)));
+      s.pkg->composition->nodes[block]->kind.AsSurface()->source.Set(std::move(m));
+      s.base(block, P::SampleTime, along ? constant({*along}) : s.expr({s.b.time().id}));
+    }
+    s.base(s.light(0, K::Sky), P::Illuminance, constant({1}));
+    s.t().root = s.frames(along ? 1 : 60);
+    const ir::Blobs* given = as == As::Lost ? nullptr : &blobs;
+    const auto b = build(s, {}, given);
+    ir::Diagnostics d;
+    const auto open = b ? ir::parse_container(b->file, ir::Verify::Full, d) : std::nullopt;
+    const auto out = open ? bake_sent_light(*open, d, {.threads = 4, .blobs = given, .most_places = 4}) : std::nullopt;
+    EXPECT_TRUE(out) << messages(d);
+    return out.value_or(SentLight{});
+  };
+  const auto same = [](const SentLight& a, const SentLight& b) { return a.places == b.places && a.numbers.size() == b.numbers.size() && std::memcmp(a.numbers.data(), b.numbers.data(), a.numbers.size() * sizeof a.numbers[0]) == 0; };
+  const SentLight plain = sent(As::Plain, .25);
+  EXPECT_FALSE(plain.places.empty());
+  EXPECT_TRUE(same(sent(As::Data, .25), plain));
+  EXPECT_FALSE(same(sent(As::Data, .75), plain));
+  EXPECT_FALSE(same(sent(As::Lost, .25), plain));
+  EXPECT_GT(sent(As::Data, std::nullopt).frames.size(), 1u) << "it goes from one end to the other";
 }
 
 }  // namespace
