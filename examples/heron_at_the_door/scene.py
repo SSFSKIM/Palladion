@@ -44,7 +44,7 @@ def cut(at, shot):
 
 view.set(**WIDE)
 scene.add(floor, back, *side, board, *legs, mug, kettle, nurse, heron, *lights)
-scene.play(P.Walk(nurse, to=(-.42, .12), facing=kettle),
+scene.play(P.Wait(9), P.Walk(nurse, to=(-.42, .12), facing=kettle),
            P.Act(nurse, {0: {"gaze": kettle},
                          sees - .5: {"right hand": {"at": kettle, "by": (0, 0, .13), "palm": "down", "hold": .8}},
                          looks: {"gaze": {"at": heron["head"], "head": .8}},

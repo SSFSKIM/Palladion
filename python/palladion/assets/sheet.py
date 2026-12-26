@@ -24,7 +24,7 @@ def scene_of(file: str | Path, body: str | None = None) -> P.Scene:
     main = next(iter(sorted(at.glob("*.glb"))), None) if at.is_dir() else at
     if main is None:
         raise SystemExit(f"{file}: no GLB in it")
-    scene = P.Scene(fps=12, background="#6d7075")
+    scene = P.Scene(fps=12, theme=P.Theme(pixel_width=1080, pixel_height=1080), background="#6d7075")
     scene.add(P.Mobject(_fill()))
     if body is None:
         _thing(scene, P.Model(str(main)))
@@ -79,7 +79,7 @@ def _figure(scene, it, body: str) -> None:
     size, ground = max(float(b - a) for a, b in zip(low, high)), float(low[2])
     _lamps(scene, 1.4 * size, middle)
     scene.add(P.Box(12 * size, 12 * size, .02 * size, color="#7a7d82", roughness=.9).move_to((x, y, ground - .01 * size)), it)
-    whole = dict(look_at=middle, distance=4.0 * size, fov=20 * D, elevation=8 * D)
+    whole = dict(look_at=middle, distance=3.3 * size, fov=20 * D, elevation=8 * D)
     face = dict(look_at=it["head"], fov=20 * D, elevation=3 * D, distance=(.9 if body == "person" else 1.5) * size)
     acts, shots = {}, []
 
@@ -89,7 +89,7 @@ def _figure(scene, it, body: str) -> None:
         if pose:
             acts[now - .5] = pose
         if after:
-            acts[now + .4] = after
+            acts[now + .9] = after
         shots.append(shot | dict(azimuth=azimuth * D))
 
     known = {k: v.split(", ") for k, _, v in (line.partition(": ") for line in it.words().splitlines()[1:])}
@@ -108,9 +108,9 @@ def _figure(scene, it, body: str) -> None:
         else:
             cell(face, -90, {"head": {"turn": .5, "tilt": .15}}, {"head": {"turn": 0, "tilt": 0}})
         there = (x - .10 * size, float(low[1]) - .15 * size, ground + .74 * size)
-        hand = dict(look_at=there, fov=20 * D, distance=.75 * size, elevation=12 * D)
+        hand = dict(look_at=there, fov=20 * D, distance=.85 * size, elevation=12 * D)
         cell(hand, -150, {"right hand": {"at": there, "palm": "in", "fingers": "forward", "open": 1}})
-        cell(hand, -150, {"right hand": {"at": there, "palm": "in", "fingers": "forward", "open": 0, "fist": 1}}, {"right hand": {"at": "right side", "fist": 0}})
+        cell(hand, -150, {"right hand": {"at": there, "palm": "in", "fingers": "forward", "open": 0, "fist": 1}}, {"right hand": {"at": "right side", "fist": 0, "relaxed": 1}})
         cell(whole, -60, {"left hand": {"at": (x + .12 * size, y - .1 * size, ground + 1.12 * size), "palm": "forward", "fingers": "up"}}, {"left hand": {"at": "left side"}})
         seat = P.Box(.26 * size, .22 * size, .27 * size, color="#55585e").move_to((x, y + .16 * size, ground + .135 * size))
         plays.append(P.Add(seat).at(EVERY * len(shots) - 1.4))
@@ -123,12 +123,12 @@ def _figure(scene, it, body: str) -> None:
             cell(whole, -40, {word: 1}, {word: 0})
     stands = EVERY * len(shots) - 1.1
     walks = "left foot" in known.get("its own limbs", known.get("hands and feet", ()))
-    going = [whole | dict(look_at=it["hips"], azimuth=a * D) for a in (-30, -150)] if walks else []
     scene.play(P.Wait(stands), P.Act(it, acts), *plays, *_shots(scene, shots))
-    if walks:
-        view = scene.camera
-        cuts = [view.animate(run_time=0).set(**s).at(EVERY * (len(shots) + k) - .4) for k, s in enumerate(going)]
-        scene.play(P.Walk(it, by=2.4 * size), *cuts)
+    if walks:  # two shots of where it is then: the camera stays where a part of a figure was, and doesn't follow it
+        far, long, view = 2.1 * size, 3.9, scene.camera
+        one, two = (whole | dict(look_at=(x, y - far * (EVERY * k + 1.1) / long, middle[2]), azimuth=a * D) for k, a in ((0, -30), (1, -150)))
+        view.set(**one)
+        scene.play(P.Walk(it, by=far, run_time=long), view.animate(run_time=0).set(**two).at(EVERY * (len(shots) + 1) - .4))
 
 
 def main(argv: list[str] | None = None) -> int:
