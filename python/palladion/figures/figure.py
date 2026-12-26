@@ -56,6 +56,8 @@ STEPS, ROUND, TURN_ABOUT = (.22, .20), (.92, .86), .22
 ONE_STEP, FIRST_STEP, ONE_OVER = .42, .21, .58
 #: How high a foot is lifted for that at most, in legs, how far its tip hangs, in radians, how far the hips go over the foot that stays and how far down.
 STEP_UP, TIP_HANGS, OVER_IT, DOWN_FOR_IT = .095, .38, .66, .022
+#: From how far down, in legs, and over how much more, a hand that hangs lies on the knee of one who squats.
+ON_KNEE = .32, .34
 #: How an arm that hangs comes after its body, and a limb of a figure's own.
 ARM_SWINGS = Spring(.95, .32, limit=.45, inertia=1.4)
 #: How much further a head comes round, as a share of its share, to a thing that it goes on looking at, and in how many seconds: at first a look is the eyes'.
@@ -594,10 +596,14 @@ class Figure:
                 if walks and kind == "hand" and g.at == f"{side} side":
                     way, lower, much = walking.swung(self, side, *(walks.get(k, 0.0) + 0.0 * by[:, 0] for k in ("arm", "elbow")), n)
                     p, swings = p + way, (share * much, lower)
-                if kind == "hand" and sits is not None and g.at == f"{side} side" and self._thigh(side):
-                    on, fore, down = self._lap(side, S, sits)
-                    lies = np.clip((sits - .15) / .85, 0.0, 1.0)[:, None]
-                    lies = lies * lies * (3 - 2 * lies)
+                if kind == "hand" and g.at == f"{side} side" and self._thigh(side):
+                    on, fore, down, lies = self._knee(side, S, sits, steps)
+                    if sits is not None:
+                        on_, fore_, down_ = self._lap(side, S, sits)
+                        much = np.clip((sits - .15) / .85, 0.0, 1.0)[:, None]
+                        much = much * much * (3 - 2 * much)
+                        lies = much + (1 - much) * lies
+                        on, fore, down = (a + much / np.maximum(lies, 1e-6) * (b - a) for a, b in ((on, on_), (fore, fore_), (down, down_)))
                     p, lap = p + lies * (on - p), (share * lies, fore, down)
                 if kind == "foot" and g is not goals[-1][0] and not isinstance(g.at, str):  # its sole is there, and on top of a thing
                     p = p + np.array([0.0, 0.0, float(stands[2])]) + np.stack([0.0 * by[:, 0], 0.0 * by[:, 0], np.broadcast_to(np.asarray(values.get((limb, ("half", g, 2)), 0.0), float), (n,))], 1)
@@ -1009,6 +1015,27 @@ class Figure:
         up = T.unit(up - fore * fore[:, 2:])
         across = np.cross(up, fore)  # to its right
         return hip + fore * (.48 * long) + up * (thick + .03 * long), T.unit(fore + .22 * x * across), -T.unit(up + .15 * x * across)
+
+    def _knee(self, side, S, sits, steps):
+        """The same of a hand that lies on the knee of one who squats, and how much it does: from a third of a leg down on, and not of one who walks."""
+        x = 1.0 if side == "left" else -1.0
+        hip, foot = (self.card.side(self.card.body[k], side) for k in ("leg", "foot"))
+        long, shin, thick = self._thigh(side)
+        at, stands = S.matrix(hip)[:, :3, 3], self.rig.bones[foot]["rest"][:3, 3]
+        n = len(at)
+        down = (float(self.rig.bones[hip]["rest"][2, 3]) - at[:, 2]) / self._leg
+        lies = np.clip((down - ON_KNEE[0]) / ON_KNEE[1], 0.0, 1.0) * (1.0 - steps.get(("held", ""), 0.0)) * (1.0 - (np.clip(6 * sits, 0.0, 1.0) if sits is not None else 0.0))
+        to = stands + np.stack([steps.get((f"{side} foot", k), 0.0) + 0.0 * down for k in "xyz"], 1) - at
+        far = np.sqrt((to * to).sum(-1) + 1e-12)
+        to = to / far[:, None]
+        H = S.matrix(self.card.body["hips"])[:, :3, :3] @ self.rig.bones[self.card.body["hips"]]["rest"][:3, :3].T
+        ahead = T.unit(H @ np.array([.10 * x, -1.0, 0.0]) + np.array([.10 * x, -1.0, 0.0]))
+        ahead = T.unit(ahead - to * (ahead * to).sum(-1)[:, None])
+        cos = np.clip((long * long + far * far - shin * shin) / (2 * long * far), -1.0, 1.0)
+        fore = to * cos[:, None] + ahead * np.sqrt(1.0 - cos * cos + 1e-9)[:, None]
+        up = T.unit(np.array([0.0, 0.0, 1.0]) - fore * fore[:, 2:] + 1e-6 * ahead)
+        across = np.cross(up, fore)
+        return at + fore * (.80 * long) + up * (.8 * thick + .03 * long), T.unit(fore + .3 * x * across - .3 * up), -T.unit(up + .15 * x * across), (lies * lies * (3 - 2 * lies))[:, None]
 
     def where(self, goal: Goal, S, values: Mapping, n=None):
         """A goal's place in the figure's own space, for each moment."""

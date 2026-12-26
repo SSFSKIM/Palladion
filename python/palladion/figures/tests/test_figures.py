@@ -621,6 +621,18 @@ def test_who_waits_stands_on_one_leg_and_changes_by_steps(figure):
     assert np.allclose(again.matrix("leftFoot")[:, :3, 3], S.matrix("leftFoot")[:3, :3, 3], atol=3e-4)
 
 
+def test_a_hand_that_nothing_is_said_of_lies_on_the_knee_of_one_who_squats(figure):
+    leg = figure._leg
+    act = figure.act({0: {}, (.2, 1.4): {"hips": {"shift": (0, -.05 * leg, -.6 * leg)}}, (1.8, 3): {"hips": {"shift": (0, 0, 0)}}}, alive=0, seconds=3.4)
+    t = np.arange(0, 3.4, 1 / 60)
+    S = act.state(t)
+    for s in ("left", "right"):
+        hand, knee = (S.matrix(f"{s}{b}")[:, :3, 3] for b in ("Hand", "LowerLeg"))
+        k = int(1.6 * 60)
+        assert np.linalg.norm(hand[k] - knee[k]) < .45 * leg and hand[k, 2] > knee[k, 2] and np.linalg.norm(hand[0] - knee[0]) > np.linalg.norm(hand[k] - knee[k])
+        assert np.allclose(hand[-1], hand[0], atol=1e-3) and np.linalg.norm(np.diff(hand, axis=0), axis=1).max() < .04
+
+
 def test_a_head_goes_on_to_what_it_goes_on_looking_at(figure):
     """At first a look is the eyes' for a good part; after a second or two the head has it. A share of none stays none."""
     for share, more in ((.45, True), (0, False)):
