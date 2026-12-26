@@ -59,7 +59,7 @@ def test_a_window_is_drawn_where_its_light_falls(shaded) -> None:
     assert window.height == 2 and bars.height == .5  # as far as it is wide; as it was said
     for at in ((0, 0), (1.3, -.4), (-5, 2)):
         assert np.allclose(throws(window, (-.6, 0, .8), True, at), at) and np.allclose(throws(bars, (2, 1, 2), False, at), at)
-    on_man, on_wall = (WAS[id(by.picture)][2][0] for by in (window, again))
+    on_man, on_wall = (as_it_begins(WAS[id(by.picture)][2][0]) for by in (window, again))
     assert on_man < module.through.SOFT * module.through._thick(np.zeros((0, 2)), far._screens[0]) / 2 < on_wall and .8 < on_wall / on_man * 2 / 3.5 < 1.2
     assert far.through.get_center()[0] == 1 and far.behind is None and len(near.behind) == 2
 
