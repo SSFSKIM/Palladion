@@ -181,9 +181,12 @@ class Way:
             elif len(on) < 2 and along is not None:  # straight up or down, it comes round on the way
                 turn = ends * G._smooth(s / long)
         turn = turn - turn[0] * (1 - G._smooth(t / .3))  # a bend's first piece is turned already
-        place = path.place(over_ground) + (P[0, :2] if len(on) < 2 and not back else 0)
-        if lead.any():
-            place = place + (lead if back else 0) - np.einsum("nij,j->ni", _about(turn)[:, :2, :2], lead)
+
+        def stands(far, turn):
+            """Where it is so far along its way."""
+            place = path.place(far) + (P[0, :2] if len(on) < 2 and not back else 0)
+            return place + (lead if back else 0) - np.einsum("nij,j->ni", _about(turn)[:, :2, :2], lead) if lead.any() else place
+        place = stands(over_ground, turn)
         if axle > 1e-6 and not back:  # what follows a point of the way with its axle behind that
             turn = self._towed(place, axle, turn[0])
         self.ground, high = None, 0 * t
@@ -192,7 +195,7 @@ class Way:
             self.ground = lambda x, y: float(ground(x, y)) - level
             high = np.array([self.ground(*p) for p in place])
             if hops is not None:  # in the air it goes from where it was to where it lands, whatever lies between
-                lies = np.r_[0.0, [np.interp(b, t, high) for _, b in self.leaps]]
+                lies = np.r_[0.0, [self.ground(*p) for p in stands(self.falls, np.interp([b for _, b in self.leaps], t, turn))]] if self.leaps else [0.0]
                 high = sum(((v - u) * np.clip((t - a) / (b - a), 0, 1) for (a, b), u, v in zip(self.leaps, lies, lies[1:])), 0 * t)
             elif self.legs and not rolls:  # a body on legs goes over an edge before and after it, and begins and ends where the ground is
                 near = G._smooth(np.minimum(t, t[-1] - t) / .3)
@@ -281,7 +284,7 @@ class Way:
             u = np.clip((t - a) / (b - a), 0, 1)
             s, up, turn = s + (f - was) * u, up + 4 * h * u * (1 - u), turn + (r - round_) * G._smooth(u)
             was, round_ = f, r
-        self.leaps = list(zip(leaves, lands))
+        self.leaps, self.falls = list(zip(leaves, lands)), falls
         at, v = [0.0], [0.0]
         for i, (a, b) in enumerate(self.leaps):
             at += [a - .3 * down[0] if not i else (self.leaps[i - 1][1] + a) / 2, a + .12 * fly[i], a + .55 * fly[i], b - .02 * fly[i]]
@@ -349,8 +352,8 @@ class Way:
             return behind
         before = driven(points[:-1], R) if len(points) > 2 else None
         at, h, to = points[-2], 0.0 if before is None else before.comes_in, points[-1]
-        late, r, ways = 0.0 if before is None else float(_wrapped(h - comes(before))), _widest(at, h, to, R), []
-        for r, s, e in ((r * k, s, e) for k in NARROWS for s in (1, -1) for e in (1, -1)):
+        late, widest, ways = 0.0 if before is None else float(_wrapped(h - comes(before))), _widest(at, h, to, R), []
+        for r, s, e in ((widest * k, s, e) for k in NARROWS for s in (1, -1) for e in (1, -1)):
             tries = np.linspace(-1.5, 1.5, 121)
             for _ in range(3):  # where it comes round to what it is to be, looked for ever finer
                 long, one, a, two = _bends(at, h, to, r, s, ends + tries, e)

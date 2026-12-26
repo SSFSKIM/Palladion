@@ -267,11 +267,20 @@ class Figure(Hands, Posable, SpaceHandle):
     def sheet(self, says=None, *args, **how):
         """A page of its face in each word it knows, or in those of `says` (`figures.Figure.sheet`), what they look at and reach for where it is at this line."""
         if says is not None:
-            says, (A, b) = {n: self.pose(p) for n, p in says.items()}, self._stands_at()
-            seen = {n: p.get(("gaze", "at")) for n, p in says.items()}
-            goals = [g for g in dict.fromkeys([*(look[0] for look in seen.values() if look), *(g for p in says.values() for g in _goals(p))]) if g is not None and callable(g.at)]
-            over = {g: Goal(tuple(np.linalg.solve(A, np.asarray(self._goal_now(g, {}), float) - b))) for g in goals}
-            says = {n: Pose({_with(w, over): (over.get(v[0], v[0]), *v[1:]) if w == ("gaze", "at") else v for w, v in p.items()}, self._controls) for n, p in says.items()}
+            says, (A, b), it = {n: self.pose(p) for n, p in says.items()}, self._stands_at(), self._controls
+
+            def here(p):
+                """A pose whose goals in the scene are places of the figure's own."""
+                look = p.get(("gaze", "at"))
+                goals = [g for g in dict.fromkeys([*(look[:1] if look else ()), *_goals(p)]) if g is not None and not isinstance(g.at, str)]
+                over = {g: Goal(tuple(np.linalg.solve(A, np.asarray(self._goal_now(g, {}), float) - b))) for g in goals}
+                for g, o in over.items():
+                    o.point = g.point
+                out = {_with(w, over): (over.get(v[0], v[0]), *v[1:]) if w == ("gaze", "at") else v for w, v in p.items()}
+                for n, w in {(n, w[:2]): None for n, w in out if isinstance(w, tuple) and w[0] == "half"}:
+                    out |= {(n, (*w, i)): x for i, x in enumerate(_along(A.T, [out.get((n, (*w, i)), 0.0) for i in range(3)]))}
+                return Pose(out, it)
+            says = {n: here(p) for n, p in says.items()}
         return self.plain.sheet(says, *args, **how)
 
     def act(self, poses, **how):
@@ -530,7 +539,7 @@ class Figure(Hands, Posable, SpaceHandle):
         now_at = {w: v for w, v in start.items() if w[0] == "gaze" and isinstance(w[1], tuple) and v > .5}
         first = next((w[1][1] for w in now_at if w[1][0] == "eyes"), None)
         head, share = next((w[1][1:] for w in now_at if w[1][0] == "head"), (first, 0.0))
-        trunk = next((w[1][1:] for w in now_at if w[1][0] == "body"), (head, share))
+        trunk = next((w[1][1:] for w in now_at if w[1][0] == "body"), (None, 0.0) if any(w[1][0] == "head" for w in now_at) else (head, share))
         seen.sort(key=lambda g: g[0])
         began = [(0.0, (first, share, True, share))] if head == first else [(0.0, (head, share, True, share)), (0.0, (first, None, True, None))]  # its eyes left what its head is still turned to
         anew = seen and seen[0][0] <= 0 and seen[0][1][1] is not None  # looks from its first moment on
@@ -788,9 +797,12 @@ class Figure(Hands, Posable, SpaceHandle):
         values |= {("walk", n): v for n, v in self._turned_now().items()}
         return self.plain.rig(self.plain.said(values, 1, looks=not still, goes=still is not True), 1)
 
-    def _feet_now(self) -> dict:
-        """How far its feet have gone round with a look at this line of the script, `{leg: (x, y, turn)}`."""
+    def _feet_now(self, beside=()) -> dict:
+        """How far its feet have gone round with a look at this line of the script, `{leg: (x, y, turn)}`. `beside`: acts of it that go on in the same play,
+        each with the second of it that this is at."""
         values = {c: v for c, v in self._starts([]).items() if c[0] != "holds"}
+        for act, t in beside:
+            values |= {c: float(np.asarray(way(np.array([t])))[0]) for c, way in act._ways.items() if c[0] != "holds"}
         if not any(c[0] == "gaze" and isinstance(c[1], tuple) and c[1][0] in ("head", "body") and c[1][1] is not None and v > 1e-6 for c, v in values.items()):
             return {}
         _looks_ahead(values)
@@ -1018,7 +1030,7 @@ def _looks_ahead(told: dict) -> bool:
     any_ = False
     for which, ahead in (("eyes", ("eyes", None)), ("head", ("head", None, 0.0)), ("body", ("body", None, 0.0))):
         shares = [v for (n, w), v in told.items() if n == "gaze" and isinstance(w, tuple) and w[0] == which and w != ahead]
-        if shares:
+        if shares or any_ and which == "body":  # a body that has never come along with a look stays where it is
             told["gaze", ahead], any_ = 1.0 - sum(shares), True
     return any_
 

@@ -18,6 +18,7 @@ import contextlib
 import heapq
 import weakref
 from collections import Counter
+from fractions import Fraction
 
 from palladion.expr import call_site
 from palladion.ir.diagnostics import DiagnosticError
@@ -296,6 +297,8 @@ def _values_only(item) -> tuple[set, set]:
     from palladion.core import Tracker
     from palladion.mobject.animate import AnimationBuilder
 
+    if getattr(type(item), "_COMES_BACK", False):  # what it says: values of the line's own
+        return {id(item), *(id(h.node) for h in item._written())}, set()
     if getattr(type(item), "_SETS_VALUES", False):
         return {id(h.node) for h in item._written()}, set()
     if getattr(type(item), "_SETS_PLACE", False):  # a figure's walk: its steps, and where it stands, which is no act's of it
@@ -309,6 +312,27 @@ def _values_only(item) -> tuple[set, set]:
     if not all(isinstance(c.node, Tracker) or c.node is item.mobjects[0].node and _only_shifts(item) for c in changes):
         return set(), set()
     return {id(c.node) for c in changes}, _values_read([c.destination for c in changes])
+
+
+def _of_a_figure(item) -> bool:
+    """Whether a leaf changes how a figure is posed, or where one stands."""
+    from palladion.mobject.animate import AnimationBuilder
+
+    kind = type(item)
+    return getattr(kind, "_SETS_VALUES", False) or getattr(kind, "_SETS_PLACE", False) or kind is AnimationBuilder and getattr(item.mobjects[0], "_SETS_VALUES", False)
+
+
+def _poses(item) -> bool:
+    """Whether a leaf `_of_a_figure` changes how that is posed."""
+    from palladion.core import Tracker
+    from palladion.mobject.animate import AnimationBuilder
+
+    if type(item) is not AnimationBuilder:
+        return not getattr(type(item), "_SETS_PLACE", False)
+    try:
+        return any(isinstance(c.node, Tracker) for c in item.changes())
+    except (TypeError, ValueError, NotImplementedError):
+        return True
 
 
 def _values_read(values) -> set:
@@ -542,6 +566,8 @@ class ScriptState:
         # id(layout container) -> why an item's is not. Its other items keep their slots, so
         # only a read of the container itself is refused for it.
         self.item_unknown: dict[int, _Unknown] = {}
+        self.poses_unknown: dict[int, _Unknown] = {}  # id(a figure) -> what left its pose not known, whatever else is not known of it
+        self._acting: tuple = (), None  # the leaves of the play that is taken, and their order
         self.cut = None  # the edit being taken (`settled.Cut`): a box is then read where it starts
         self._over: tuple = ({}, 0)  # the pinned objects by the ids of their nodes, and how many of them are in it
         self._lengths: list = []  # how many flicks each play lasts, or None (`_time`)
@@ -761,6 +787,8 @@ class ScriptState:
         from palladion.mobject.membership import reachable
 
         mark = _Unknown(item, why, reads, remedy)
+        if _of_a_figure(item) and _poses(item):
+            self.poses_unknown.setdefault(id(getattr(h, "_itself", h)), mark)
         for real in reachable([h]):
             self._mark(real, mark)
         self._mark_above(h, mark)
@@ -940,7 +968,10 @@ class ScriptState:
                 comes(self.plays, 0.0 if order is None else self._since(leaf, order), lambda point: self._about(point, order))
         waiting = self._fits(acting, order)
         filled = self._filled()
+        clock = order if order is None or not any(_of_a_figure(leaf.item) for leaf in acting) else self._clocked(item, order)
+        self._acting, settled = (acting, clock), []  # what figures of this play come to, for those that begin after it: the others start from what it was
         for unit in units:
+            settled = self._publish(settled, unit[0] if len(unit) == 1 and _of_a_figure(unit[0].item) else None, clock)
             if self._filled() != filled:  # an earlier leaf filled a slot
                 unit = [self._refilled(leaf) for leaf in unit]
             for leaf in unit:
@@ -954,9 +985,56 @@ class ScriptState:
                     self._tangle(leaf, *leaf.tangle)
                 elif self._settle(leaf):
                     cut = self._prepared(leaf, writing)
-                    if cut is not None:
+                    if cut is not None and _of_a_figure(leaf.item):
+                        settled.append((leaf, cut))
+                    elif cut is not None:
                         cut.publish()
+        self._publish(settled, None, clock)
+        self._acting = (), None
         self._answers.clear()
+
+    def _clocked(self, play, order):
+        """The order of a play that knows its second of the scene too, where something in it is `.at` one."""
+        from palladion.core.timing import FLICKS_PER_SECOND
+
+        from .animation import Item
+        from .order import Order
+
+        anchored = lambda item: any(isinstance(p, (int, float, Fraction)) for p in (item._at, item._until)) or any(isinstance(x, Item) and anchored(x) for x in getattr(item, "items", ()))  # noqa: E731
+        if not anchored(play):
+            return order
+        try:
+            since = self._time()
+        except _ValueUnknown:
+            return order
+        out = Order(play, self._scene().core)
+        out._same(("time",), (id(play), "start"), round(since * FLICKS_PER_SECOND))
+        return out
+
+    @staticmethod
+    def _ended(leaf, other, order) -> bool:
+        """Whether a leaf of the play has ended as another begins."""
+        a, b = leaf.place, other.place
+        return order.before(a, b) or order.has_words and not order.before(b, a) and order.by_words().before(a, b)
+
+    def _publish(self, settled: list, leaf, order) -> list:
+        """Has the script know the ends in `settled`, `[(a leaf, its cut)]`: of those that are over as a leaf begins, or of all. The rest comes back."""
+        left = []
+        for x, cut in settled:
+            if leaf is None or self._ended(x, leaf, order):
+                cut.publish()
+            else:
+                left.append((x, cut))
+        return left
+
+    def beside(self, item) -> list:
+        """What else of this play goes on as one of its animations begins, and since when at the least: `[(that, seconds)]`."""
+        acting, order = self._acting
+        this = next((leaf for leaf in acting if leaf.item is item), None)
+        if this is None or order is None:
+            return []
+        begins = self._since(this, order)
+        return [(leaf.item, begins - at) for leaf in acting if leaf is not this and not self._ended(leaf, this, order) and (at := self._since(leaf, order)) < begins]
 
     @staticmethod
     def _about(point, order) -> float:
@@ -1749,6 +1827,8 @@ class ScriptState:
                 return _partway(r)
             return _Decision.partial(_touched(item), _POINTS, "leaves its points aligned to another shape's, which "
                                                               "this build does not follow at the script's line")
+        if getattr(kind, "_COMES_BACK", False):
+            return _NOOP_DECISION
         if getattr(kind, "_SETS_VALUES", False) or getattr(kind, "_SETS_PLACE", False):  # values, each with where it is as the play ends (`Change.destination`), and a place
             r = _ends(item, 1.0, end)
             return _NOOP_DECISION if r == 0.0 else _partway(r) if r is None or end is not None and r != 1.0 else \
@@ -1830,9 +1910,8 @@ class ScriptState:
         return True
 
     def pose_unknown(self, h) -> _Unknown | None:
-        """What left the pose of a figure not known here: an act of it. Where it stands may be unknown for other reasons, and its pose goes on being known."""
-        mark = self.unknown.get(id(h))
-        return mark if mark is not None and getattr(type(mark.item), "_SETS_VALUES", False) else None
+        """What left the pose of a figure not known here. Where it stands may be unknown for other reasons, and its pose goes on being known."""
+        return self.poses_unknown.get(id(getattr(h, "_itself", h)))
 
     def _left(self, h) -> str:
         """The earlier play that left `h` (a member, or an owner above it) not known, its

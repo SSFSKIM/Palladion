@@ -216,6 +216,15 @@ def test_what_steers_looks_at_last_where_it_is_told():
         P.Walk(cart(), by=-1, facing=1.0)
 
 
+def test_what_steers_comes_to_a_place_on_either_side_alike_by_no_narrower_bends_than_allowed(monkeypatch):
+    from palladion.figures import walking
+
+    radii, bends = [], walking._bends
+    monkeypatch.setattr(walking, "_bends", lambda at, h, to, r, *how: radii.append(r) or bends(at, h, to, r, *how))
+    left, right = (P.Walk(cart(), to=(x * 1.5, -1.0), facing=x * .3)._way for x in (1, -1))
+    assert left.s[-1] == pytest.approx(right.s[-1], abs=1e-3) and min(radii) >= walking.NARROWS[-1] * max(radii) - 1e-9
+
+
 def stool(n=3):
     bones, limbs = {"hub": (0, 0, .8)}, {}
     for i in range(n):
@@ -249,6 +258,12 @@ def test_what_hops_up_a_step_is_on_the_ground_as_it_lands():
     for k, (a, b) in enumerate(way.leaps):
         assert np.interp(b, way.times, z) == pytest.approx(.1 * (k + 1), abs=.02) and np.interp(a, way.times, z) == pytest.approx(.1 * k, abs=.02)
     assert np.abs(np.diff(z)).max() < .035
+
+
+def test_a_hop_onto_an_edge_ends_on_it():
+    f = P.Figure.made("spring", {"foot": (0, 0, 0)}, parts={"foot": P.Box(.2, .2, .2).shift((0, 0, .1))}, goes={"hops": {"each": .4, "high": .3}})
+    way = P.Walk(f, by=.4, ground=lambda x, y: .2 if y <= -.4 + 1e-9 else 0.0)._way
+    assert way.far[0][2] == pytest.approx(.2) and way.rows["place", "z"][-1] == pytest.approx(.2)
 
 
 @pytest.mark.parametrize("hops", [True, {}])
