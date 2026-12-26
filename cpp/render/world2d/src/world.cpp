@@ -525,7 +525,7 @@ bool has_planes(const scene::FrameDescription& frame) {
 bool world_alone(const scene::FrameDescription& frame) {
   if (!frame.scene3) return !frame.world.empty();
   const scene::Scene3& s = *frame.scene3;
-  return (!frame.world.empty() || has_planes(frame)) && s.runs.empty() && s.densities.empty() && !scene::lit(s) &&
+  return (!frame.world.empty() || has_planes(frame)) && s.runs.empty() && s.densities.empty() && s.lines.empty() && !scene::lit(s) &&
          std::ranges::all_of(s.cards, [](const scene::Card& c) { return c.layer.has_value(); });
 }
 
