@@ -208,6 +208,18 @@ The kernel for tiles where nothing moves gave 0.3 to 0.4 of that by itself: 14% 
 
 Steps 1, 2 and `engine.shutter`'s landed switched off and were switched on together (2026-12-25), after four shots of the owner's films had been compared at 1080p with frames of 64 moments, with 4K frames averaged down, and in motion. Lit frames read them too since 2026-12-26 (rule 14).
 
+## Found, and left for later
+
+Each is small in the picture or in time today, and can be changed without another part knowing.
+
+- *Cards over the cleaned edges.* `engine.lit3d` lays the cards of pixels without films over its picture before the edges are cleaned. Where a card's border crosses the outline of a surface behind it, a pixel wholly under the card can take a sliver of light, less than a sample's quarter, from its uncovered neighbour. Cleaned first and covered after, it could not; surfaces that no sample sees could be shaded behind cards again, and cards' own borders, which are exact already, would open no pixels to clean. `csCardsOver` must then read a cleaned pixel's gap and write it anew. `engine.view3d` lays its cards in the resolve, and a film over an outline does the same there.
+- *Resolve.* Its dispatches are priced by the picture's size. Where cards' lists are long they should be split by what they read.
+- *Kept lines thinner than a pixel* and the lines of a form alias a little, flat as on a card: a mean over the pixel instead of its places' values cures both.
+- *A kept upright card with paints* differs by up to 88 of 255 from the flat drawing at single pixels, where two paths' borders share a pixel.
+- *More than 32 leaning planes over each other* share a bit of the mask, which costs time and not the picture.
+- *Small cards at rest* (axis numbers) are a product each. One product could hold many.
+- *A leaning painted plane* draws its paths' content per frame from a copy of `card.content->draws`; the copy can go.
+
 ## Accepted when
 
 - `cats` takes 1.6 ms a picture at 1080p on an L4 (with the formula surfaces' node), or a measurement says what stops it.

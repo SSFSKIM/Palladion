@@ -491,7 +491,10 @@ TEST_F(PackageTest, ALampsShadowsAreInTheGraphOfADeviceWithRays) {
   EXPECT_FALSE(unasked.contains("engine.scene_rays") || unasked.contains("engine.lamp_shares"));
   const auto [too, same] = graph_of(p, gpu::DeviceClass::AppleTile, true);
   EXPECT_EQ(too, "");
-  EXPECT_EQ(same, nodes);
+  auto uncleaned = nodes;  // the edges' passes are Vulkan's
+  uncleaned.erase("engine.surfaces.drawn"), uncleaned.erase(view3d::kLitClean);
+  uncleaned.insert({"engine.surfaces", view3d::kLit});
+  EXPECT_EQ(same, uncleaned);
   const auto [mac, there] = graph_of(p, gpu::DeviceClass::AppleTile, false);
   EXPECT_EQ(mac, "");
   EXPECT_TRUE(there.contains("engine.view3d") && !there.contains("engine.lit3d"));
@@ -777,7 +780,7 @@ TEST_F(PackageTest, ACardAmongLitSurfacesIsReadAsAPictureHoweverTheFrameIsDrawn)
   constexpr auto c = gpu::DeviceClass::VulkanCore;
   struct Case { const char* name; std::uint32_t steps; bool moves, dims; const char* view; bool turned = false; };
   for (const Case& one : {Case{"sharp", 1, true, true, view3d::kLitClean}, {"moving", 8, true, false, "engine.shutter.lookup"},
-                          {"dimming", 8, false, true, "engine.lit3d"}, {"stretched and turned", 1, false, false, view3d::kLitClean, true}}) {
+                          {"dimming", 8, false, true, view3d::kLitClean}, {"stretched and turned", 1, false, false, view3d::kLitClean, true}}) {
     SCOPED_TRACE(one.name);
     eval::test::Package p;
     p.base(p.camera(), P::Translation, constant({0, 0, 10}));
