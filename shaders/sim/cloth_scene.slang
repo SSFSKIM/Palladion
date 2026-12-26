@@ -180,6 +180,13 @@ float3 twistOf(uint o, float3 arm, float3 f) {
     const float3 l = back(G.stiff.poses[o].r, cross(arm, f));
     return l + turned(-of(G.stiff.bodies[o].d), l);
 }
+/// That a spring pulls at such a body so and so hard for every metre: how much faster that has it swing, squared.
+void swings(uint o, float3 arm, float3 n, float spring) {
+    if (G.waits != 0 || !freeOf(G.stiff, o)) return;
+    const Body b = G.stiff.body[o];
+    const float3 l = twistOf(o, arm, n);
+    InterlockedAdd(G.stiff.sums[13 * o + 12], int(min(spring * (b.im + dot(l * l, of(b.ii))) / kRate, 2.1e9 / max(G.stiff.among[o], 1))));
+}
 static const float kEase = .015625;
 static const float kRide = 1e-3;  // m/s
 static const int kWide = 65536;

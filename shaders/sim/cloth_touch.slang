@@ -278,9 +278,13 @@ float3 skin(uint v) {  // which way it faces at a point, of a body
 /// as they would by the step's end (`eases`), not as they do at its beginning: one that is held between a cup and a table swings a hundred times in a step.
 void between(uint4 id, float4 c, float3 n, float dist, float3 v[4], float4 w, inout float3 rub, uint o, float3 q) {
     const bool body = o != ~0u, free = body && G.waits == 0 && freeOf(G.stiff, o);
-    float iw = 0, yields = 0, mu = G.mu;
-    for (int j = 0; j < 4; j++)
-        if (id[j] < G.cloth) iw += c[j] * c[j] * (w[j] > 0 ? w[j] : 1 / G.mass);  // one that is held bears as the others do
+    float iw = 0, yields = 0, mu = G.mu, own = 0, tied = 0;
+    for (int j = 0; j < 4; j++) {
+        if (id[j] >= G.cloth) continue;
+        iw += c[j] * c[j] * (w[j] > 0 ? w[j] : 1 / G.mass);  // one that is held bears as the others do
+        own += abs(c[j]);
+        if (w[j] <= 0 && G.tied[id[j]] != 0) tied += abs(c[j]);
+    }
     float3 arm = 0;
     Body b;
     if (body) {
@@ -293,7 +297,14 @@ void between(uint4 id, float4 c, float3 n, float dist, float3 v[4], float4 w, in
         }
     }
     const bool fixed = body || id.x >= G.cloth || id.w >= G.cloth;
-    const float h = G.dt, gap = G.gap, A = G.hard / (G.beat * G.beat) / (iw + yields);
+    // Where it is tied to a body it lies on that one's skin, or right between that and the next, which touch each other by themselves: there it is no more
+    // than a mark on the body, and is pushed the less the nearer it is to that.
+    const float share = fixed ? 1 - tied / max(own, 1e-9) : 1;
+    if (share <= 0) {
+        rub = 0;
+        return;
+    }
+    const float h = G.dt, gap = G.gap, A = share * G.hard / (G.beat * G.beat) / (iw + yields);
     const float3 rv = v[0] * c.x + v[1] * c.y + v[2] * c.z + v[3] * c.w;
     const float vn = dot(rv, n), near = clamp(.25 * gap / max(dist, 1e-5 * gap), 1, dist > 0 ? 1e4 : 6);
     const float3 vt = rv - vn * n;
@@ -313,7 +324,11 @@ void between(uint4 id, float4 c, float3 n, float dist, float3 v[4], float4 w, in
     const float unit = 1 / (G.mass * kEase);
     for (int j = 0; j < 4; j++) {
         if (w[j] <= 0) {
-            if (id[j] < G.cloth && G.tied[id[j]] != 0) give(id[j], push * c[j]);  // which hands it on
+            if (id[j] < G.cloth && G.tied[id[j]] != 0) {  // it hands that on to the body that it is tied to, and with that how fast it makes it swing
+                give(id[j], push * c[j]);
+                const Pin p = G.pins[min(G.tied[id[j]], G.pinN) - 1];
+                swings(p.led & 0x7FFFFFFF, armTo(of(p.at), p.led & 0x7FFFFFFF), n, (K + hold) * c[j] * c[j]);
+            }
             continue;
         }
         give(id[j], push * c[j]);
@@ -326,7 +341,7 @@ void between(uint4 id, float4 c, float3 n, float dist, float3 v[4], float4 w, in
     InterlockedMax(G.stiff.stirred[o], 1u);
     if (!free) return;
     const float reach = G.stiff.shapes[b.shape].reach * b.size;
-    InterlockedAdd(G.stiff.sums[13 * o + 12], int(min((K + hold) * yields / kRate, 2.1e9 / max(G.stiff.among[o], 1))));
+    swings(o, arm, n, K + hold);
     const float3 back3 = id.x >= G.cloth ? push : -push;
     giveBody(o, back3 * b.im, twistOf(o, arm, back3) * of(b.ii) * reach);
 }
@@ -507,7 +522,9 @@ void clothRecall(uint2 id2 : SV_DispatchThreadID) {
     const uint4 k = name(list()[i]);
     for (int j = 0; j < 4; j++) {
         const uint v = k[j] & 0x7FFFFFFFu;
-        if (v < G.cloth) InterlockedAdd(G.among[v], 1);
+        if (v >= G.cloth) continue;
+        InterlockedAdd(G.among[v], 1);
+        if (G.stiff != nullptr && G.tied[v] != 0) InterlockedAdd(G.stiff.among[G.pins[min(G.tied[v], G.pinN) - 1].led & 0x7FFFFFFF], 1);  // which is told how it swings
     }
     const uint o = (k.x & 0x7FFFFFFFu) >= G.cloth ? k.x & 0x7FFFFFFFu : k.w;
     if (o >= G.cloth && stiffAt(o)) InterlockedAdd(G.stiff.among[holdOf(o - G.base)], 1);

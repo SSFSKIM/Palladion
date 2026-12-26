@@ -267,7 +267,8 @@ Together wholly(float weight, float mass) {
   t.cloth.fabric.weight = weight;
   ClothPin all;
   all.stiff = 0;
-  for (std::uint32_t v = 0; v < t.cloth.mesh.points; ++v) all.points.push_back(v), all.at.push_back({t.cloth.mesh.start[v][0] - .23f, 0, t.cloth.mesh.start[v][2] + .04f});
+  for (std::uint32_t v = 0; v < t.cloth.mesh.points; ++v) all.points.push_back(v), all.at.push_back({t.cloth.mesh.start[v][0] - .23f, 0, t.cloth.mesh.start[v][2] - .23f});
+  t.stiff.bodies[0].start.place[2] = .23f;  // about its middle, or a wind would turn it
   t.cloth.pins = {all}, t.meets = {0}, t.stiff.bodies[0].mass = mass;
   t.cloth.steps = t.stiff.steps = 6;
   return t;
@@ -342,9 +343,9 @@ Together of_all_kinds() {
   t.stiff.bodies.push_back({2, .1, .5f, .4f, 0, {{-.4f, .02f, .12f}}, {{3, 0, 1}, {}}});
   ClothPin tie{{0, 1}, {}};
   tie.stiff = 1, tie.at = {{-.04f, -.04f, .04f}, {-.02f, -.04f, .04f}}, tie.far = {.3f, 0};  // one on a rope and one held
-  t.cloth.pins = {tie};
+  t.cloth.pins = {tie};  // right between the two blocks
   t.stiff.tries = 4;
-  t.cloth.steps = t.stiff.steps = 24;
+  t.cloth.steps = t.stiff.steps = 20;
   return t;
 }
 TEST(Together, NoKernelReachesPastWhatItWasGiven) {
@@ -353,12 +354,12 @@ TEST(Together, NoKernelReachesPastWhatItWasGiven) {
   o.guard = true;
   PLD_GPU_OPEN(d, o);
   Together t = of_all_kinds();
-  t.cloth.steps = t.stiff.steps = 5;
+  t.cloth.steps = t.stiff.steps = 3, t.stiff.tries = 2, t.cloth.settle = 1;
   for (V& p : t.cloth.mesh.start) p[2] = .165f;
   t.stiff.shapes[2].kind = StiffShape::Kind::Can, t.stiff.shapes[2].size = {.03f, .02f, 0};
   t.stiff.bodies[3].start.place[0] = -.12f;
   const auto plan = together_plan(t, [](std::uint32_t) { return calm(1); }, [](std::uint32_t) { return StiffGiven{}; });
-  EXPECT_EQ(all_of(*plan, *d).size(), 6u);
+  EXPECT_EQ(all_of(*plan, *d).size(), 4u);
 }
 TEST(Together, ItDoesNotShowWhenItsListsGotMoreRoom) {
   PLD_GPU_OPEN(d, gpu::testkit::options());

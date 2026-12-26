@@ -23,8 +23,7 @@ void pulls(uint o, float3 arm, float3 f, float swing) {
     if (G.waits != 0 || !freeOf(G.stiff, o)) return;
     const Body b = G.stiff.body[o];
     const float3 l = twistOf(o, arm, f);
-    const float s = dot(f, f), yields = b.im + (s > 0 ? dot(l * l, of(b.ii)) / s : 0);
-    InterlockedAdd(G.stiff.sums[13 * o + 12], int(min(swing * yields / kRate, 2.1e9 / max(G.stiff.among[o], 1))));
+    swings(o, arm, normalize(f + 1e-30), swing);
     giveBody(o, f * b.im, l * of(b.ii) * (G.stiff.shapes[b.shape].reach * b.size));
 }
 void moved<let Both : bool>(uint3 gid, uint l) {
