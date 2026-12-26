@@ -1,4 +1,5 @@
 #include "palladion/eval/reads.h"
+#include "palladion/eval/copies.h"
 
 #include <algorithm>
 #include <bit>
@@ -683,6 +684,8 @@ std::optional<std::vector<NodeFacts>> facts_through_reads(const S::ScenePackage&
           [&](std::uint32_t node, S::PropertyId p) { of_own(node, p, t); },
           [&](std::uint32_t node) {
             of_roots(roots.of_geometry(node), t);
+            if (const auto from = roots.tables.find(node); from != roots.tables.end())  // where its rows lie among samples
+              for (const std::uint32_t table : from->second) of_own(table, S::PropertyId::SampleTime, t);
             // A StepTrail's range moves with time over its clips (trail.h), with no expression of its own.
             if (const S::Path2D* path = comp->nodes()->Get(node)->kind_as_Path2D();
                 path && path->source_type() == S::PathSource::StepTrail)
@@ -803,11 +806,14 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     for (const S::Track* tr : *tracks)
       for (std::uint32_t c = 0; tr->clips() && c < tr->clips()->size() && !external; ++c)
         if (const auto* st = tr->clips()->Get(c)->content_as_StepClip())
-          external = st->source() != S::StepSource::Traced;
+          external = st->source() != S::StepSource::Traced && st->source() != S::StepSource::Planned;
   bool rows = false;  // copies, which come after where the tables of their rows stand, which may be later nodes
   for (std::uint32_t i = 0; i < count && !rows; ++i) rows = comp->nodes()->Get(i)->kind_as_Copies() != nullptr;
   bool stands = false;  // a node with entries: its layout is made at its moment, from a part of the scene (captures.h)
   for (std::uint32_t i = 0; i < count && !stands; ++i) stands = has_layers(*comp->nodes()->Get(i));
+  // Copies of 2D nodes: their Copies draws what lies below it, so its Content step follows it all, and its rows.
+  const std::vector<char> flat = comp ? flat_copies(*comp) : std::vector<char>{};
+  const bool copied = std::ranges::find(flat, char(1)) != flat.end();
   if ((reads == nullptr || reads->size() == 0) && !captures && !gradients && ordered.empty() && !external && !rows &&
       !stands) {  // node by node, as without reads
     out.order = std::move(natural);
@@ -840,7 +846,7 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
   found.reserve(steps);
   const auto waits_for = [&](std::size_t step, std::size_t dep) { found.emplace_back(std::uint32_t(step), std::uint32_t(dep)); };
   const auto children = content_of(*comp);
-  std::vector<std::vector<std::uint32_t>> painted_children(gradients || stands ? count : 0);  // each node's but for Sources
+  std::vector<std::vector<std::uint32_t>> painted_children(gradients || stands || copied ? count : 0);  // each node's but for Sources
   for (std::uint32_t i = 0; i < painted_children.size(); ++i)
     if (const S::Node& n = *comp->nodes()->Get(i); n.parent() >= 0 && n.part() != S::Part::Source)
       painted_children[std::size_t(n.parent())].push_back(i);
@@ -934,8 +940,8 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
           if (known.insert(e->node()).second) over.push_back(e->node());
     }
   };
-  for (std::uint32_t i = 0; stands && i < count; ++i)
-    if (has_layers(*comp->nodes()->Get(i))) picture(i);
+  for (std::uint32_t i = 0; (stands || copied) && i < count; ++i)
+    if (has_layers(*comp->nodes()->Get(i)) || flat[i]) picture(i);
   std::vector<std::vector<std::size_t>> read_deps(read_count);
   // The nodes under a box read in a frame whose geometry steps need not wait for their
   // transforms: their points do not follow their current placement (not a curve; a
@@ -1322,7 +1328,7 @@ constexpr std::uint32_t kUnseen = 0xFFFFFFFFu, kStart = 0xFFFFFFFEu;
 // the frame, so it reads NaN when its node is masked, which it is when an ancestor above
 // the frame reaches an unbaked value: here a read's target brings all its ancestors,
 // whatever its frame, and a node its placing values' targets in any frame.
-NodeReach::Chains NodeReach::chains(std::span<const std::uint32_t> from) const {
+NodeReach::Chains NodeReach::chains(std::span<const std::uint32_t> from, std::span<const std::uint32_t> placed) const {
   // Breadth first from every node of `from` at once, each node's first visitor kept.
   Chains out;
   out.by_.assign(parent_.size(), kUnseen);
@@ -1333,6 +1339,10 @@ NodeReach::Chains NodeReach::chains(std::span<const std::uint32_t> from) const {
     queue.push_back(x);
   };
   for (std::uint32_t n : from) visit(n, kStart);
+  if (!place_.empty())
+    for (std::uint32_t n : placed)
+      for (std::int32_t m = std::int32_t(n); m >= 0; m = parent_[std::uint32_t(m)])
+        for (const ReadTarget& x : place_[std::uint32_t(m)]) visit(x.node, kStart);
   for (std::size_t k = 0; k < queue.size(); ++k) {
     const std::uint32_t m = queue[k];
     if (parent_[m] >= 0) visit(std::uint32_t(parent_[m]), m);

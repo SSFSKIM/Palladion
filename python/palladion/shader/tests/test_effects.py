@@ -14,6 +14,7 @@ import pytest
 import palladion as pl
 from palladion.core import Light
 from palladion.core.shaders import source_bytes
+from palladion.expr import Expr
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
@@ -123,6 +124,79 @@ def test_updaters_move_the_fields_of_effects_and_of_their_textures():
     s.play(x.animate.set_value(1))
     w = Wire(s)
     assert {w.table(n, fb.ShaderValue).Field() for n, p in w.tracks if p == NUMBERS} == {b"radius", b"cell"}
+
+
+HOLDS_NUMBERS = {  # each kind that has fields: how one is made, and how its number is read and set
+    "an effect": (lambda: smear(radius=.2), lambda e: e.radius, lambda e, v: e.set(radius=v)),
+    "an effect's reach": (lambda: smear(reach=.2), lambda e: e.reach, lambda e, v: e.set(reach=v)),
+    "a texture": (lambda: pl.ShaderTexture(LOOK, "Paper", size=(8, 8), cell=.2), lambda t: t.cell, lambda t, v: t.set(cell=v)),
+    "a material": (lambda: pl.ShaderMaterial(LOOK.with_name("stone.slang"), "Marble", grain=.2, stone=pl.WHITE, vein=pl.BLUE, polish=.5),
+                   lambda m: m.grain, lambda m, v: m.set(grain=v)),
+    "a painted material": (lambda: pl.PaintedMaterial("#c79db4", fill=.2), lambda m: m.fill, lambda m, v: m.set(fill=v)),
+    "a tracker": (lambda: pl.ValueTracker(.2), lambda t: t.get_value(), lambda t, v: t.set_value(v)),  # which all go by
+}
+
+
+@pytest.mark.parametrize("kind", HOLDS_NUMBERS)
+def test_a_read_after_a_play_answers_with_what_it_left(kind):
+    make, read, put = HOLDS_NUMBERS[kind]
+    s, x = pl.Scene(fps=10), make()
+    dot, box = pl.Dot((read(x), 0, 0)), pl.Square()
+    s.add(dot, box)
+    if isinstance(x, pl.ShaderMaterial):
+        s.add(pl.Sphere(material=x))
+    elif isinstance(x, (pl.ShaderEffect, pl.ShaderTexture)):
+        s.camera.add_effects(x if isinstance(x, pl.ShaderEffect) else grade(paper=x))
+    s.play(box.animate.shift(pl.UP))
+    assert dot.get_x() == pytest.approx(.2), "which nothing changed yet"
+    s.play(put(x.animate, .8))
+    assert dot.get_x() == pytest.approx(.8) and pl.Dot((read(x), 1, 0)).get_y() == 1
+    put(x, .4)
+    assert dot.get_x() == pytest.approx(.4), "a line after a play"
+    s.play(put(x.animate, .7), box.animate.shift(pl.RIGHT))
+    assert dot.get_x() == pytest.approx(.7), "beside another"
+    s.play(put(x.animate(rate_func=lambda t: .5 * t), .9))
+    assert isinstance(dot.get_x(), Expr), "where the play leaves it is not known here, and it is read as it goes on"
+    s.to_wire()
+
+
+def test_a_field_that_a_play_leaves_alone_is_read_beside_it():
+    s, look, box = pl.Scene(fps=10), pl.PaintedMaterial("#c79db4", fill=.2, softness=.07), pl.Square()
+    s.add(box, pl.Sphere(material=look))
+    s.play(look.animate.set(fill=.8), box.animate.shift((look.softness, 0, 0)))
+    assert box.get_x() == pytest.approx(.07)
+    s.play(look.animate.set(fill=.3), box.animate.shift((look.fill, 0, 0)))
+    with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN"):
+        box.get_x()
+
+
+@pytest.mark.parametrize("made", ["before the word", "after the word", "a second when it is gone"])
+@pytest.mark.parametrize("then", ["nothing more", "in front of it", "to the front"])
+def test_what_goes_and_comes_back_has_its_place_beside_an_effect(made, then):
+    """The effect had a place in the order of the picture, which its node refused, and the scene was not built."""
+    s, look = pl.Scene(fps=10), smear()
+    word, box, dot = pl.Square(key="word"), pl.Square(key="box"), pl.Dot(key="dot")
+    if made == "before the word":
+        s.camera.add_effects(look)
+    s.add(word, dot)
+    if made != "before the word":
+        s.camera.add_effects(look)
+    s.play(pl.FadeOut(word))
+    if made == "a second when it is gone":
+        s.camera.add_effects(smear(radius=.2))
+    s.play(pl.FadeIn(box))
+    if then == "to the front":
+        s.bring_to_front(dot)
+    s.play(pl.FadeIn(word))
+    if then == "in front of it":
+        dot.set_order(in_front_of=word)
+    s.wait(.5)
+    w = Wire(s)
+    assert len(w.effects) == 1 + (made == "a second when it is gone")
+    ranked = {n for n, p in w.tracks if p == fb.PropertyId.PaintRank}
+    stated = {i for i, n in enumerate(w.nodes) for k in range(n.PropertiesLength()) if n.Properties(k).Id() == fb.PropertyId.PaintRank}
+    kinds = {w.nodes[i].KindType() for i in ranked | stated}
+    assert ranked and fb.NodeKind.Shader not in kinds
 
 
 def test_a_field_set_on_a_line_after_a_play_holds_from_there():
@@ -349,7 +423,11 @@ def test_what_is_no_colour_is_told_what_one_is():
     (lambda s, e: smear(radius=[[1, 2], [1]]), ValueError, "rows of as many each"),
     (lambda s, e: smear(radius=None), TypeError, "not NoneType"),
     (lambda s, e: smear(photo="nowhere.png"), FileNotFoundError, "nowhere.png"),
-    (lambda s, e: smear(photo=np.zeros((2, 2, 4))), ValueError, "of uint8, not"),
+    (lambda s, e: smear(photo=np.zeros((2, 2, 5), np.uint8)), ValueError, "1 to 4 numbers"),
+    (lambda s, e: smear(photo=np.zeros((2, 2, 5))), ValueError, "1 to 4 numbers"),
+    (lambda s, e: smear(photo=np.zeros((2, 16385, 1))), ValueError, "at most 16384"),
+    (lambda s, e: smear(photo=np.full((2, 2, 1), np.nan)), ValueError, "a number that is none"),
+    (lambda s, e: smear(photo=np.full((2, 2, 1), 2**24 + 1)), ValueError, "above 16,777,216"),
     (lambda s, e: smear(photo=e), TypeError, "ShaderTexture"),
     (lambda s, e: pl.ShaderTexture(LOOK, "Paper", size=(0, 4)), ValueError, "1 to 16384"),
     (lambda s, e: pl.ShaderEffect("look.slang", "Smear"), FileNotFoundError, "tests/look.slang"),
@@ -404,6 +482,34 @@ def test_a_picture_is_read_from_its_file(tmp_path):
     (tmp_path / "text.png").write_text("no picture")
     with pytest.raises(ValueError, match="is not a picture"):
         smear(photo=str(tmp_path / "text.png"))
+
+
+def test_a_table_of_numbers_arrives_as_it_is(tmp_path):
+    """An array of floats for a Tex2D: every bit of it, whatever a picture's colours, copies and alpha are."""
+    (tmp_path / "look.slang").write_text("""import palladion.shader;
+struct Look : IFrameEffect {
+    struct Params { float2 rows[3]; Tex2D wall, table; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) {
+        return float4(c.rgb * p.table.Load(int3(at.pixel % int2(3, 2), 0)).x + float3(p.rows[at.pixel.x % 3], p.wall.Load(int3(0)).y), c.a);
+    }
+};
+""")
+    single = np.float32([[.1, -2e-30, 3e30], [1 / 3, 7, -0.]])
+    half = np.float16([[[.1, 2]], [[-3, 6e-8]]])
+    for given, held in (single, single), (single[..., None], single), (single.astype(np.float64), single), (half, half), (np.uint16([[1, 65535]]), np.float32([[1, 65535]])):
+        s = pl.Scene()
+        e = pl.ShaderEffect(tmp_path / "look.slang", "Look", rows=np.arange(6.).reshape(3, 2), wall=half, table=given)
+        s.camera.add_effects(e, e.copy())
+        s.wait(1)
+        w = Wire(s)
+        textures = {t.Field().decode(): t for t in (w.shader(w.effects[0]).Textures(i) for i in range(2))}
+        assert w.shader(w.effects[1]).Textures(1).Node() == textures["table"].Node()  # a copy reads the same one
+        grid = w.table(textures["table"].Node(), fb.SampledField)
+        assert [grid.Axes(i).Count() for i in range(grid.AxesLength())] == [held.shape[1], held.shape[0]]
+        data = fb.ColumnData.GetRootAs(w.wire.resources[grid.Columns(textures["table"].Column()).Data().Index()][1])
+        got = data.HalvesAsNumpy() if held.dtype == np.float16 else data.SinglesAsNumpy()
+        assert got.tobytes() == held.tobytes()
+        assert w.fields(w.effects[0]) == {("rows", 0): (0, 1), ("rows", 1): (2, 3), ("rows", 2): (4, 5)}
 
 
 def test_a_source_has_the_bytes_the_daemon_writes_for_a_file_that_was_saved():

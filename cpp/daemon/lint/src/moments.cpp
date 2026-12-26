@@ -3,9 +3,13 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <map>
+#include <set>
 
 #include "ink.h"
+#include "palladion/eval/copies.h"
 #include "palladion/eval/reads.h"
+#include "palladion/eval/shaders.h"
 #include "sweep.h"
 
 namespace palladion::daemon::lint {
@@ -64,7 +68,7 @@ std::uint64_t look(const eval::EvaluatedNode& n) {
   if (!solid && !eval::fill_shows(n[P::FillOpacity][0]) && !eval::stroke_shows(width, n[P::StrokeOpacity][0])) return 0;
   std::uint64_t h = mix(mix(std::uint64_t(n.geometry.kind), n.opacity), width);
   for (double v : n.world) h = mix(h, v);
-  for (P p : solid ? std::initializer_list<P>{P::BaseColor, P::ColorByShare, P::Emission, P::Metalness, P::Roughness}
+  for (P p : solid ? std::initializer_list<P>{P::BaseColor, P::CutColor, P::ColorByShare, P::Emission, P::Metalness, P::Roughness}
                    : std::initializer_list<P>{P::FillColor, P::FillOpacity, P::StrokeColor, P::StrokeOpacity})
     for (double v : n[p]) h = mix(h, v);
   if (n.paints) {
@@ -85,8 +89,37 @@ std::uint64_t look(const eval::EvaluatedNode& n) {
   return h | 1;
 }
 
+// A number that a shader of the scene's own is given: of a field, the moment of a field's samples or of a video, or how far
+// the shader reaches. What is drawn of it is not known here; that it is another number is. It counts while the shader draws:
+// as an effect that is on, or on a surface that is drawn, itself or by a texture that such a one reads.
+struct Given {
+  P what;
+  std::set<std::uint32_t> effects, wearers;
+};
+std::map<std::uint32_t, Given> given_to_shaders(const S::Composition& c) {
+  const auto& nodes = *c.nodes();
+  std::map<std::uint32_t, Given> out;
+  std::map<std::uint32_t, std::vector<std::uint32_t>> values;  // by shader
+  for (std::uint32_t i = 0; i < nodes.size(); ++i)
+    if (nodes[i]->kind_type() == S::NodeKind::ShaderValue && nodes[i]->parent() >= 0) values[std::uint32_t(nodes[i]->parent())].push_back(i);
+  const auto add = [&](std::uint32_t shader, std::set<std::uint32_t> Given::* by, std::uint32_t user) {
+    const auto tell = [&](std::uint32_t node, P what) { (out.try_emplace(node, Given{what, {}, {}}).first->second.*by).insert(user); };
+    for (const std::uint32_t s : eval::shaders_of(c, shader)) {
+      tell(s, P::ShaderReach);
+      for (const std::uint32_t v : values[s]) tell(v, P::ShaderElement);
+    }
+    for (const std::uint32_t f : eval::fields_of(c, shader)) tell(f, eval::given_by(nodes[f]->kind_type()));
+  };
+  if (c.effects())
+    for (const std::uint32_t e : *c.effects()) add(e, &Given::effects, e);
+  for (std::uint32_t i = 0; i < nodes.size(); ++i)
+    if (const std::uint32_t shader = eval::material_of(*nodes[i]); shader < nodes.size()) add(shader, &Given::wearers, i);
+  return out;
+}
+
 // What each node looks like at the k-th of `count` frames, `frame(k)`, 0 when it is not seen, given to
-// `take(k, looks)` on a few threads. `framed`: nor when it is flat and outside the frame.
+// `take(k, looks, told)` on a few threads. `framed`: nor when it is flat and outside the frame. `told`, by the node that
+// gives it, is what the scene's own shaders are given.
 template <class Frame, class Take>
 void each_look(const S::Composition& c, const eval::SceneEvaluator& evaluator, std::size_t count, const Frame& frame,
                bool framed, const Take& take) {
@@ -96,6 +129,7 @@ void each_look(const S::Composition& c, const eval::SceneEvaluator& evaluator, s
   std::vector<std::uint32_t> roots, view;  // `view`: what every solid's picture depends on
   std::vector<std::uint32_t> acts;          // the nodes that are, or lie in, a clip or a mask, or fade what they draw as one
   std::vector<char> in_part(n, 0), fades(n, 0);
+  const std::vector<char> copies = eval::flat_copies(c);
   if (const auto* tracks = c.tracks())
     for (const S::Track* t : *tracks)
       if (t->property() == P::LayerOpacity && t->node() < n) fades[t->node()] = 1;
@@ -103,17 +137,20 @@ void each_look(const S::Composition& c, const eval::SceneEvaluator& evaluator, s
     const std::int32_t up = nodes[i]->parent();
     if (up >= 0) below[std::size_t(up)].push_back(i);
     in_part[i] = !eval::takes_room(nodes[i]->part()) || (up >= 0 && in_part[std::size_t(up)]);
-    if (nodes[i]->part() == S::Part::Source) {
-      // no frame paints it: a change of it shows in what the pictures of it paint
+    if (nodes[i]->part() == S::Part::Source || (up >= 0 && copies[std::size_t(up)])) {
+      // no frame paints it: a change of it shows in what the pictures of it paint, or in its copies
     } else if (up < 0)
       roots.push_back(i);
     else if (nodes[i]->part() == S::Part::Content)  // nobody sees a clip's or a mask's ink, only what it leaves
       children[std::size_t(up)].push_back(i);
     if (in_part[i] || fades[i]) acts.push_back(i);
-    if (nodes[i]->kind_type() == S::NodeKind::Camera || nodes[i]->kind_type() == S::NodeKind::Light) view.push_back(i);
+    if (nodes[i]->kind_type() == S::NodeKind::Camera || nodes[i]->kind_type() == S::NodeKind::Light ||
+        nodes[i]->kind_type() == S::NodeKind::Cutter)
+      view.push_back(i);
   }
 
   const std::vector<eval::Ordered> ordered = eval::ordered_nodes(c);
+  const std::map<std::uint32_t, Given> given = given_to_shaders(c);
 
   const eval::FrameGrid& grid = evaluator.grid();
   in_parallel(count, [&] { return Ink(evaluator, c); }, [&](std::size_t k, Ink& ink) {
@@ -121,12 +158,12 @@ void each_look(const S::Composition& c, const eval::SceneEvaluator& evaluator, s
     std::vector<std::uint64_t> out(n);
     std::uint64_t seen_from = 0;
     for (std::uint32_t i : view) {
-      if (nodes[i]->kind_type() == S::NodeKind::Light && !s.nodes[i].visible) {  // an unlit lamp, whatever it does
+      if (nodes[i]->kind_type() != S::NodeKind::Camera && !s.nodes[i].visible) {  // an unlit lamp, or what cuts nothing, whatever it does
         seen_from = mix(seen_from, std::uint64_t(0));
         continue;
       }
       for (double v : s.nodes[i].world) seen_from = mix(seen_from, v);
-      for (P p : {P::VerticalFov, P::OrthoHeight, P::ExposureEv100, P::LightColor, P::Illuminance, P::Power, P::HorizonColor, P::GroundColor})
+      for (P p : {P::VerticalFov, P::OrthoHeight, P::ExposureEv100, P::LightColor, P::Illuminance, P::Power, P::HorizonColor, P::GroundColor, P::LampRadius, P::ConeAngle, P::ConeSoftness})
         for (double v : s.nodes[i][p]) seen_from = mix(seen_from, v);
     }
     // What a clip, a mask or a fade does to the picture of everything in its group.
@@ -157,6 +194,18 @@ void each_look(const S::Composition& c, const eval::SceneEvaluator& evaluator, s
     std::vector<std::pair<std::uint32_t, Box>> under;  // flat nodes painted so far
     for (std::uint32_t i : paint_order(children, roots, ordered, s)) {
       const eval::EvaluatedNode& x = s.nodes[i];
+      if (nodes[i]->kind_as_Copies() && x.visible && eval::opacity_shows(x.opacity)) {  // by its rows, and what they copy
+        std::uint64_t w[4], h = mix(std::uint64_t(1), x.opacity);
+        const ir::Hash rows = evaluator.copied_rows(i, s);
+        static_assert(sizeof rows.bytes == sizeof w);
+        std::memcpy(w, rows.bytes.data(), sizeof w);
+        for (std::uint64_t v : w) h = mix(h, v);
+        for (double v : x.world) h = mix(h, v);
+        for (const std::uint32_t m : eval::may_hold(i, below, {})) h = mix(h, look(s.nodes[m]));
+        if (!effect.empty()) h = mix(h, effect[i]);
+        out[i] = h | 1;
+        continue;
+      }
       std::uint64_t h = look(x);
       if (!h) continue;
       if (!effect.empty() && effect[i]) h = mix(h, effect[i]) | 1;
@@ -183,7 +232,16 @@ void each_look(const S::Composition& c, const eval::SceneEvaluator& evaluator, s
       for (std::uint32_t u : ink.cover(s, i, under)) out[u] = 0;
       under.emplace_back(i, b);
     }
-    take(k, std::move(out));
+    std::vector<std::pair<std::uint32_t, std::uint64_t>> told;
+    for (const auto& [node, g] : given) {
+      if (std::none_of(g.effects.begin(), g.effects.end(), [&](std::uint32_t e) { return s.nodes[e].visible; }) &&
+          std::none_of(g.wearers.begin(), g.wearers.end(), [&](std::uint32_t w) { return out[w]; }))
+        continue;
+      std::uint64_t h = 1;
+      for (double v : s.nodes[node][g.what]) h = mix(h, v);
+      told.emplace_back(node, h | 1);
+    }
+    take(k, std::move(out), told);
   });
 }
 
@@ -193,10 +251,13 @@ std::vector<Stretch> stills(const ir::Container& package, const eval::SceneEvalu
                             double least) {
   const S::Composition* c = package.package()->composition();
   if (!c || !c->nodes()) return {};
+  std::vector<std::uint64_t> shaders;  // what they are told in the pictures last taken
   auto pictures = [&](std::size_t count, const auto& frame) {
     std::vector<std::uint64_t> out(count);
-    each_look(*c, evaluator, count, frame, true, [&](std::size_t k, const std::vector<std::uint64_t>& looks) {
+    shaders.assign(count, 0);
+    each_look(*c, evaluator, count, frame, true, [&](std::size_t k, const std::vector<std::uint64_t>& looks, const auto& told) {
       for (std::uint64_t h : looks) out[k] = mix(out[k], h);
+      for (const auto& [node, h] : told) shaders[k] = mix(mix(shaders[k], std::uint64_t(node)), h);
     });
     return out;
   };
@@ -218,7 +279,8 @@ std::vector<Stretch> stills(const ir::Container& package, const eval::SceneEvalu
     for (std::size_t f = 0, to; f < every.size(); f = to) {
       to = f + 1;
       while (to < every.size() && every[to] == every[f]) ++to;
-      out.push_back({first + std::int64_t(f), first + std::int64_t(to) - 1});
+      out.push_back({first + std::int64_t(f), first + std::int64_t(to) - 1,
+                     std::any_of(shaders.begin() + std::ptrdiff_t(f), shaders.begin() + std::ptrdiff_t(to), [&](std::uint64_t h) { return h != shaders[f]; })});
     }
   }
   return out;
@@ -235,7 +297,8 @@ std::vector<std::int64_t> settled_frames(const ir::Container& package, const eva
   auto frame = [&](std::size_t k) { return k < tenths ? instants.frame(k) : instants.frames - 1; };
   const std::size_t samples = tenths + (instants.frame(tenths - 1) != instants.frames - 1);
   std::vector<std::vector<std::uint64_t>> looks(samples);  // by instant, by node; last, the picture with nothing in it
-  each_look(*c, evaluator, samples, frame, false, [&](std::size_t k, std::vector<std::uint64_t>&& seen) {
+  each_look(*c, evaluator, samples, frame, false, [&](std::size_t k, std::vector<std::uint64_t>&& seen, const auto& told) {
+    for (const auto& [node, h] : told) seen[node] = h;  // a definition has no look of its own
     seen.push_back(std::none_of(seen.begin(), seen.end(), [](std::uint64_t h) { return h; }));
     looks[k] = std::move(seen);
   });

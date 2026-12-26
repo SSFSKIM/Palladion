@@ -63,7 +63,7 @@ import numpy as np
 from palladion import expr as X
 from palladion.compat import idioms
 from palladion.core import PLACING
-from palladion.core.nodes import ReadTarget, own_drawing
+from palladion.core.nodes import CutterPlace, ReadTarget, own_drawing
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir.schema_fb import PropertyId
 from palladion.paint import node as _gradients
@@ -86,10 +86,11 @@ from . import style as _style
 from .lowering import _check_edit, _from_current, _placement_changes, _toward, _toward_arc
 from .frame import in_plane, tilts
 from .spin import lie_flat
-from .placement import OWN_READS_LIVE
+from .placement import OWN_READS_LIVE, _box_extremum
 from .style import STROKE_WIDTH_UNIT, _is_zero, _one_value, _paint_color, undrawn_field
 from .values import Lin, as_point, fold, is_expr, lin_mid, lin_reduce, lin_sub, point, split_constant
-from .membership import members_now
+from .membership import members_now, owner_of
+from .cuts import is_cutter
 from .handle import Mobject
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
@@ -115,10 +116,11 @@ VIEW_BOOKKEEPING = frozenset(("_submobjects", "_parents", "_taken_by", "_style",
                               "_points", "_z_index", "_visible", "node", "_vs", "_real", "_ops", "_paint", "_values",
                               "_turned", "_members_seen", "_made_from", "_on_demand", "_drawn_whole",
                               "_members_view", "_own_paint", "_casts", "_said_casts", "_cast_ends", "_cast_nodes",
-                              "_casts_become", "_says", "_laid_under", "_laid_over", "_own_time", "_said_time"))
+                              "_casts_become", "_says", "_laid_under", "_laid_over", "_cut_along", "_cut_said", "_own_time", "_said_time"))
 # The commonest types of a handle's attributes, none of which holds a handle (`_Views._rebound`).
 _ENDS = "ends", "pose"  # edits of a view that leave it at a place of their own, which nothing after them in the chain reads
 _HOLDS_NOTHING = frozenset((type(None), bool, int, float, str, bytes, np.ndarray))
+_HOLDERS = frozenset((dict, list, tuple, set, frozenset))
 # Manim's methods that place or transform the handle as a whole: on a container, its own node,
 # which carries its members (every other call of a chain is taken to edit the family).
 NODE_ONLY = frozenset((
@@ -638,8 +640,6 @@ class AnimationBuilder(Animation):
     def _handles(self) -> list:
         real = self.mobjects[0]
         named = [a for _, args, kwargs in self._calls for a in (*args, *kwargs.values())]
-        from .handle import Mobject
-
         flat = []
         for a in named:
             flat.extend(a if isinstance(a, (list, tuple)) else [a])
@@ -849,6 +849,9 @@ class RoleBox(ReadTarget):
         return stood[self.epoch] if self.epoch < len(stood) else self.role
 
 
+FLOWS = [False]  # whether this process has made a `Flow`: until then nothing is searched for one
+
+
 class _Views:
     """The views of one `.animate` chain (reads captured when it starts, edits recorded)
     or of `mob.live` (reads of the engine's state at each instant, no edits): one view
@@ -885,8 +888,6 @@ class _Views:
 
     def viewed(self, arg):
         """An argument as a method of a view takes it: a handle (or a list of them) as its view."""
-        from .handle import Mobject
-
         if isinstance(arg, Mobject) and not isinstance(arg, _View):
             return self.view(arg)
         if isinstance(arg, (list, tuple)) and any(isinstance(a, Mobject) for a in arg):
@@ -983,14 +984,16 @@ class _Views:
         of the view never reaches a real member: every handle in a public attribute, a
         family member's (`only`, ids) in a private one. A container that holds such a
         handle and cannot be rebuilt is refused before the method runs."""
-        if type(val) in _HOLDS_NOTHING:
+        kind = type(val)
+        if kind in _HOLDS_NOTHING:
             return val
         Mobject = _mobject()
         if isinstance(val, Mobject):
             return val if isinstance(val, _View) or (only is not None and id(val) not in only) else self.view(val)
-        if isinstance(val, (str, bytes, bytearray)) or not isinstance(val, (Mapping, Sequence, Set)):
+        if kind not in _HOLDERS and (isinstance(val, (str, bytes, bytearray))
+                                     or not isinstance(val, (Mapping, Sequence, Set))):
             return val
-        if isinstance(val, Mapping):
+        if kind is dict or isinstance(val, Mapping):
             items = [(k, self._rebound(x, only)) for k, x in val.items()]
             changed = any(x is not val[k] for k, x in items)
         else:
@@ -1160,8 +1163,6 @@ class _View:
     def _edits_so_far(self) -> list:
         """The chain's edits that carry this carrier's box, in the order written: its own and the moves of the
         owners it is drawn inside. Refuses those after which no box of it is known."""
-        from .membership import owner_of
-
         tree, h = set(), self._real
         while (o := owner_of(h)) is not None:
             tree.add(id(o))
@@ -1209,8 +1210,10 @@ class _View:
         """The box (`"anchor"` or `"points"`) of this carrier's node and descendants as the
         chain has it so far: captured at the start, then the recorded edits, its own and the
         moves of the owners it is drawn inside, in the order written."""
+        if (course := self._real.node.__dict__.get("course")) is not None:  # what flows along a line is where that is
+            return course.box(self, which)
         ops = self._edits_so_far()
-        lo, hi = self._turned_box(which, ops) if self._turned else self._edited_box(which, ops, role)
+        lo, hi = self._turned_box(which, ops) if self._turned or is_cutter(self._real) else self._edited_box(which, ops, role)
         for d, middle in (self._where_followed(which) if ops else ()):
             half = mul(0.5, lin_sub(hi[d], lo[d]).value())
             lo[d], hi[d] = _lin_add(middle, mul(-1.0, half)), _lin_add(middle, half)
@@ -1312,6 +1315,9 @@ class _View:
 
         lo = [edge(d) for d in range(3)]
         hi = [edge(d + 3) for d in range(3)]
+        for h in self._flows() if node.children else ():  # and the lines of what flows in it, which the engine's box goes by things of
+            low, high = self._vs.view(h)._box(which)
+            lo, hi = [lin_reduce([a, b], True) for a, b in zip(lo, low, strict=True)], [lin_reduce([a, b], False) for a, b in zip(hi, high, strict=True)]
         for op in ops:
             if op[0] in _ENDS:
                 raise _after_ends(self)
@@ -1331,11 +1337,13 @@ class _View:
                     lo[d], hi[d] = (a, b) if k >= 0 else (b, a)
         return lo, hi
 
+    def _flows(self) -> list:
+        """What flows along a line in what this owner draws."""
+        return [] if not FLOWS[0] else [h for h in self._real.get_family() if h.node is not None and h.node is not self._real.node and "course" in h.node.__dict__]
+
     def _owner_views(self) -> list:
         """The chain's views of the owners above this one: by the scene's tree, and by the
         chain's own adoptions (a container's view that holds this one, `_pose_members`)."""
-        from .membership import owner_of
-
         out, seen, frontier = [], set(), [self]
         while frontier:
             x = frontier.pop()
@@ -1413,7 +1421,8 @@ class _View:
             raise NotImplementedError(
                 "TRANSFORM_LIVE: an empty collection has no live box to follow. "
                 "Start it with a VectorizedPoint, or use get_center() without .live for the origin.")
-        return [c._box(which, role=self._real) for c in carriers if "_in_no_box" not in vars(c._real)]  # a witness (`ScriptState`)
+        return [c._box(which, role=self._real) for c in carriers if "_in_no_box" not in vars(c._real)  # a witness (`ScriptState`)
+                and (c._real is self._real or not is_cutter(c._real))]
 
     def _scene_groups(self, anchors: bool) -> list:
         """While `put_start_and_end_on` reads a line's ends (`_captured_ends`): the path's
@@ -1962,6 +1971,8 @@ class _View:
                                           f"{value!r}) are not drawn by the package: draw lines over it, or leave the "
                                           "width 0")
             self._style[name] = value  # a stroke of width 0: its colour and opacity draw nothing
+        elif isinstance(self.node, CutterPlace):  # it is not drawn, whatever its colours
+            self._style[name] = value
         elif self.node is not None and not real._owns_members():
             raise NotImplementedError(f"`.animate` paints {real!r}: a {self.node.type_name} node has no {name} the "
                                       "package draws: paint the shapes it holds instead")
@@ -2059,6 +2070,13 @@ class _View:
             raise NotImplementedError(f"`.animate` sets the {name} of {self._real!r}: from a number to a number, not from or "
                                       f"to an image yet. Give it the image before the timeline, `it.set({name}=...)`")
         self._values[name] = (fold(value),)
+
+    def _put_cut_color(self, color) -> None:
+        """The colour of its cut faces (`mobject/cuts.py`)."""
+        from .cuts import from_own
+
+        from_own(self._real)
+        self._values["cut_color"] = tuple(srgb_to_linear(color))
 
     # -- the clips ----------------------------------------------------------------------------
     def _changes(self, builder: AnimationBuilder, index: int, count: int) -> list[Change]:
@@ -2463,8 +2481,6 @@ def _lin_affine(a: Lin, k, about) -> Lin:
 
 
 def _extremum(boxes, dim: int, key) -> Lin:
-    from .placement import _box_extremum
-
     return _box_extremum(boxes, dim, key)
 
 

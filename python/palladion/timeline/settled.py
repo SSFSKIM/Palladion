@@ -22,6 +22,7 @@ from palladion import expr as X
 from palladion.core import Tracker
 from palladion.mobject import plain_reads
 from palladion.mobject.animate import AnimationBuilder, _StyleRead
+from palladion.mobject.cuts import counted
 from palladion.mobject.effects import restate
 from palladion.mobject.handle import settling
 from palladion.core.properties import LINEAR, UNPLACED
@@ -314,8 +315,7 @@ class Cut:
 
     def _capture(self, e):
         from palladion.paint.node import LightPart, light_with
-
-        from .script_state import _contributors, _moves_whole, _placed, _placed_why
+        from palladion.timeline.script_state import _contributors, _moves_whole, _placed, _placed_why
 
         if e.op != X.Op.Read:
             return None
@@ -366,7 +366,7 @@ class Cut:
         # component whose capture could not be proved.
         world = t.channel == "world"
         linear = world and t.component < 12
-        for x in _contributors([h] if world else reachable([h])):
+        for x in _contributors([h] if world else counted(h, reachable([h]))):
             mark = self.state.unknown.get(id(x))
             if mark and mark.fields.keys() & TRANSFORM:
                 if not (linear and not mark.fields.keys() & (TRANSFORM - {"translation"})):
@@ -379,7 +379,10 @@ class Cut:
         elif world:
             value = _world(start, t.component)
         elif t.channel in ("points_box", "anchor_box"):
-            value = plain_reads._box_component(start, t.channel, t.component)
+            whole = id(start), t.channel  # read once for its six components, the edit's start being one state
+            if whole not in self.cache:
+                self.cache[whole] = start, plain_reads._box_groups(start, t.channel)
+            value = plain_reads._box_component(start, t.channel, t.component, self.cache[whole][1])
         else:
             raise _UNKNOWN
         self.cache[t] = value = self._as_found(value)
@@ -470,18 +473,22 @@ class Cut:
         form.general = not form.short or bool(form.own & own) or any(form.above & x for x in above)
         form.flat = form.flat and not (own | (frozenset() if form.card else frozenset().union(*above))) & {TILTED, DEEP}
 
+    def _base(self, node, prop):
+        """What `node`'s `prop` is, or goes by, as the edit finds it: of what it leaves alone too, which a play before may have
+        put elsewhere than beside what it was made to follow."""
+        if (h := self.handles.get(id(node))) is None and (h := self.state.of_node(node)) is not None and prop in getattr(
+                self.state.unknown.get(id(h)), "fields", ()):
+            return node.base(prop)
+        return (node if h is None else self.state.state(h).node).base(prop)
+
     def _map(self, h, change, item):
         """Resolve captures at this cut, but keep the map's input live."""
         from palladion.mobject.values import fold
 
-        def binding(node, prop):
-            x = self.handles.get(id(node))
-            return (node if x is None else self.state.state(x).node).base(prop)
-
         def value(p, *cur):
             return change.value(p, cur)
 
-        edit, inputs = Move(item, change.chain, binding).expression(change, value, 1.)
+        edit, inputs = Move(item, change.chain, self._base).expression(change, value, 1.)
 
         def substitute(e):
             if e.op == X.Op.Param:
@@ -490,7 +497,7 @@ class Cut:
                 mark = self.state.unknown.get(id(x)) if x is not None else None
                 if mark and i in mark.fields.get(prop, ()):
                     raise _UNKNOWN
-                return _components(binding(node, prop))[i]
+                return _components(self._base(node, prop))[i]
 
         for v in edit:
             try:
@@ -540,16 +547,12 @@ class Cut:
                 for prop in v.__dict__.get("_undrawn_paint", ()):
                     record, key = undrawn_field(v, prop)
                     yield h, prop, tuple(map(self._number, _components(record[key]))), True
-        def base(node, prop):
-            h = self.handles.get(id(node))
-            return (node if h is None else self.state.state(h).node).base(prop)
-
         changes = item.changes()
         for form in {id(c.form): c.form for c in changes if c.form is not None}.values():
             self._settle(form)
         for change in changes:
-            if change.prop in TRANSFORM and not change.silent and id(self.handles.get(id(change.node))) not in self.state.redrawn and (change := left_to(
-                    change, (item,), base, outlines=self.state.outlines)) is None:
+            if change.prop in TRANSFORM and not change.silent and id(self.handles.get(id(change.node))) not in (
+                    self.state.redrawn) and (change := left_to(change, (item,), self._base, outlines=self.state.outlines)) is None:
                 continue  # its outline is drawn from what goes along
             if change.node.casts is not None or change.node.parent is not None and change.node.parent.casts is not None:
                 continue  # of a shadow, a glow or a blur: said again of the state (`publish`)

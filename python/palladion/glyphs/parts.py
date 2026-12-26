@@ -37,6 +37,7 @@ from palladion.expr import call_site
 from palladion.mobject.collection import VGroup
 from palladion.mobject.frame import frame_of
 from palladion.mobject.handle import Mobject, is_taken, is_view, settling, take_with
+from palladion.mobject.membership import scene_linear
 from palladion.mobject.typeset import refuse_turned
 from palladion.mobject.values import fold
 from palladion.mobject.vector import VectorFamily
@@ -142,14 +143,18 @@ class TypesetGlyph(VectorFamily, Mobject):
         """A read of this glyph's own geometry (its typeset's whole read takes `_ink_groups`)."""
         return self._ink_groups(anchors)
 
-    def _ink_groups(self, anchors: bool) -> list:
+    def _ink_groups(self, anchors: bool, above: list | None = None) -> list:
         """Its ink box's corners: refused, as the whole equation's are, when the box is
-        turned to the scene off a quarter turn (the corners stick out past the outline)."""
+        turned to the scene off a quarter turn (the corners stick out past the outline).
+        `above`: a list that a read of all the glyphs gives to each, to hold the `scene_linear` they share."""
         if self.item.ink is None:
             return []
         eq, frame = self._equation, frame_of(self)
         if not self.item.rule:  # a rule's ink box is its outline: its turned corners are its extent
-            refuse_turned(self, frame.M, lambda: f"{type(eq).__name__} {eq.node.source!r}")
+            above = [] if above is None else above
+            if not above:
+                above.append(scene_linear(self))
+            refuse_turned(self, frame.M, lambda: f"{type(eq).__name__} {eq.node.source!r}", above[0])
         return self._local_groups(frame)
 
     def _has_own_points(self) -> bool:
@@ -170,7 +175,7 @@ class TypesetGlyph(VectorFamily, Mobject):
         return [Change(self.node, prop, lambda p, cur, f=f: (f(p),)) for prop, f in ends if f is not None]
 
     def _shift_own(self, v) -> None:
-        frame_of(self).edit(np.identity(3), None, v)
+        frame_of(self).edit(None, None, v)
 
     def _affine_own(self, func, L, about) -> None:
         if L is None:

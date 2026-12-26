@@ -90,7 +90,7 @@ void tell_refusal(const std::string& why) {
 
 // Whether a package's pictures by the present renderer would leave out shadows that the loop draws here. Then what the loop
 // refuses of it stops.
-bool stops(const ChunkAsk& a, const ChunkPackage& p) { return !p.facts.casts.empty() && loop_traces_rays(a.q.roots.cache); }
+bool stops(const ChunkAsk& a, const ChunkPackage& p) { return !p.facts.casts.empty() && loop_traces_rays(); }
 // What a video of another output than sRGB cannot be asked with, by name. It has 10 bits and is the frame loop's or nobody's.
 void require_output(const ChunkAsk& a, const std::string& by, bool cache_write) {
   const ir::OutputTransform output = output_name(a.settings);
@@ -102,9 +102,6 @@ void require_output(const ChunkAsk& a, const std::string& by, bool cache_write) 
   if (a.bits == 8) refuse("has samples of 10 bits, not 8");
   if (by == kPresent) refuse("is the frame loop's to draw; the present renderer draws sRGB alone");
   if (cache_write) refuse("fills no frame cache, which holds the present renderer's sRGB pictures");
-  if (output != ir::OutputTransform::Pq) return;
-  for (const ChunkPackage& p : a.packages)
-    if (p.facts.light) refuse("cannot show the 3D light of " + p.file.path.string() + ": " + std::string(ir::kNoPqSceneLight));
 }
 
 // `stand_in`: whether the present renderer is asked where the loop refuses; else there is no path then.
@@ -128,7 +125,7 @@ Drawn path_of(ChunkAsk a, const flatbuffers::String* asked, bool cache_write, bo
   const bool its_overlay = !overlay.empty() && overlay != ipc::kTodaysOverlay;  // a 2D function asked for by name: the loop's or nobody's
   // What only the loop draws goes to it whether or not a frame cache is asked for, and of a film's shots those that hold it.
   const bool needed = by.empty() && std::ranges::any_of(a.packages, [&](const ChunkPackage& p) {
-    return !the_loops_alone(p.facts, [&] { return loop_traces_rays(a.q.roots.cache); }).empty();
+    return !the_loops_alone(p.facts, [&] { return loop_traces_rays(); }).empty();
   });
   const bool ten = a.sink == "hardware" && finished(a.settings);  // its samples' bits, unless the request says
   const bool sooner = !its_overlay && !(ten && chosen_here && !kPresentStreamsTen) &&  // not at the price of two bits
@@ -377,6 +374,11 @@ class PlannedFiles final : public ChunkSupply {
   };
   const std::deque<Made>& made() const { return files_; }
 
+  std::vector<Stretch> film() const override {
+    std::vector<Stretch> out;
+    for (const PlanAhead::Part& p : parts_) out.push_back({p.package, p.first, p.count, p.mixed});
+    return out;
+  }
   std::vector<render::source::Brought> brought() override { return plan_.brought(); }
   std::vector<ChunkFile*> take(std::chrono::milliseconds most) override {
     std::vector<ChunkFile*> out;
@@ -538,6 +540,7 @@ JobReply film_encode_job(const JobRequest& q, const W::ChunkEncodeRequest& r) {
     b.add_rendered(counts.rendered);
     b.add_reused(counts.reused);
     b.add_bitstream_bytes(counts.bitstream_bytes);
+    b.add_frame_bytes_read_on_cpu(counts.frame_bytes_read_on_cpu);
     b.add_typeset_calls(typeset_calls_on_this_thread() - calls);
     b.add_backend_errors(path.errors());
     b.add_store_error(se);

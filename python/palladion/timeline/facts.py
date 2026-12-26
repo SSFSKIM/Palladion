@@ -277,6 +277,10 @@ class Facts:
         self.swaps = [[_Swap(leaf.item, *x) for x in swaps(leaf.item)] for leaf in leaves]
         self.coming = [(_family([w.old]).keys(), w.new) for its in self.swaps for w in its]  # what may go in it, what then comes
         self.threads = self._threads()
+        self.last = {}  # id -> the last thing in this play that began to take it off, or to bring it on
+        ways = [getattr(leaf.item, "remover", False) for leaf in leaves
+                if getattr(leaf.item, "remover", False) or getattr(leaf.item, "introducer", False)]
+        self.both_ways = len(ways) > 1 and any(ways)
         self.brought = {k for leaf in leaves if self.threads and getattr(leaf.item, "introducer", False)
                         for k in _family(leaf.item.mobjects)}
         said = [s for i, leaf in enumerate(leaves) for s in self._says(i, leaf, order)]
@@ -424,9 +428,11 @@ class Facts:
             say(2, self._again, joins, rank=_COMES, sets={("who", k): object() for k in self._lots(self._ever(joins))})
         if joins:
             say(6, self._come, joins, joins, sets=_all("stage", _family(joins), True), edge="end")
+        if self.both_ways and (its := given if getattr(item, "remover", False) else mobjects if getattr(item, "introducer", False) else ()):
+            say(4, self._begin, its, sets=_all("way", self._ever(its), item), own=True)
         if gone := [*(given if getattr(item, "remover", False) else ()), *leaves]:
             say(3, self._go, gone, isinstance(item, Remove), sets=_all("stage", self._ever(gone), False),
-                asks=self._asks_who(gone), edge="end")
+                asks=(*self._asks_who(gone), *(_all("way", self._ever(gone), None) if self.both_ways else ())), edge="end")
         return sorted(out, key=lambda s: s.turn[-1])
 
     def _may_be_there(self, swaps) -> bool:
@@ -485,10 +491,15 @@ class Facts:
         self.here |= family.keys()
         self.seen |= family.keys()
 
+    def _begin(self, handles) -> None:
+        """`self.by` begins to take `handles` off, or to bring them on."""
+        self.last.update(dict.fromkeys(self._its(handles), self.by))
+
     def _go(self, handles, itself: bool, unasked=None) -> None:
+        """What brings one of `handles` on again, or takes it off itself, before this is done, has it (`takeover.Returns`)."""
         if itself:  # `scene.remove(a)` takes nothing off where all of `a` was replaced, which the build says
             handles = [h for h in handles if self.members.replaced(h, self) is None]
-        self._off(self._its(handles, itself=itself))
+        self._off({k: h for k, h in self._its(handles, itself=itself).items() if self.last.get(k, self.by) is self.by})
 
     def _off(self, family) -> None:
         self.pinned.update(family)

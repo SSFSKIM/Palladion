@@ -656,8 +656,8 @@ Err b_atan2(const Dual* x, const Err* e, const Dual& r, const OpContext&) {
   Err o;
   o.v = ((std::fabs(X.v) + EX.v) * EY.v + (std::fabs(Y.v) + EY.v) * EX.v) / (gx * gx + gy * gy) +
         inverse_trig_error(r.v);
-  // The cut along the negative x axis: y may change sign where x may be negative.
-  if (EY.v > 0 && std::fabs(Y.v) <= EY.v && X.v - EX.v < 0) o.v += 2 * kPi;
+  // The cut along the negative x axis: y may change sign where x may be negative, and -0 has none in f32 (f32.h).
+  if ((EY.v > 0 || std::signbit(Y.v)) && std::fabs(Y.v) <= EY.v && X.v - EX.v < 0) o.v += 2 * kPi;
   // r' = (x y_d - y x_d) / s over s' >= the least s within reach, the products'
   // joint terms and roundings at the f32 operands' magnitudes included. f32 forms
   // s from two squares, each of which may be flushed to zero (or held subnormal)
@@ -1215,14 +1215,14 @@ Err b_field(const Dual*, const Err*, const Dual&, const OpContext&) { return unb
 double v_scale(const double* x, const OpContext& n) {
   if (!n.scale) return Interval::kNaN;
   const ColourScale& s = *n.scale->scale;
-  return s.at(s.place(x[0], x[1], x[2]))[n.scale->component];
+  return s.colour(x[0], x[1], x[2])[n.scale->component];
 }
 Dual d_scale(const Dual* x, const OpContext& n) {
   if (!n.scale) return {Interval::kNaN, {}};
   const ColourScale& s = *n.scale->scale;
   const double v = x[0].v, low = x[1].v, high = x[2].v, t = s.place(v, low, high);
   std::array<double, 4> slope;
-  Dual r{s.at(t, &slope)[n.scale->component], {}};
+  Dual r{s.colour(v, low, high, &slope)[n.scale->component], {}};
   if (!(t > 0 && t < 1) || low == high || slope[n.scale->component] == 0) return r;  // held at an end, or none
   const bool ratio = s.spacing() == schema::ScaleSpacing::Ratio;
   const double width = ratio ? std::log(high / low) : high - low;
@@ -1245,9 +1245,14 @@ Err b_scale(const Dual*, const Err*, const Dual&, const OpContext&) { return unb
 
 // ------------------------------------------------------------------ chance
 
-/// The nearest whole number, modulo 2^32.
+/// The nearest whole number; x + 0.5 would be rounded itself where x is large.
+double nearest(double x) {
+  const double under = std::floor(x);
+  return x - under >= 0.5 ? under + 1 : under;
+}
+/// It modulo 2^32.
 std::uint32_t whole(double x) {
-  const double n = std::floor(x + 0.5), m = std::fmod(n, 0x1p32);
+  const double m = std::fmod(nearest(x), 0x1p32);
   return std::uint32_t(std::int64_t(m));  // of a negative one, two's complement
 }
 /// palladion.shader random(seed, 0, int3(a, b, c)): PCG's three-dimensional hash.
@@ -1277,7 +1282,7 @@ Interval i_random(const Interval* x, const OpContext& n) {
     marks = inherit(marks, {x[k]});
     at[k] = x[k].lo;
     endless |= !std::isfinite(x[k].lo) || !std::isfinite(x[k].hi);
-    one &= std::floor(x[k].lo + 0.5) == std::floor(x[k].hi + 0.5);
+    one &= nearest(x[k].lo) == nearest(x[k].hi);
   }
   if (one && !endless) return inherit(Interval::point(v_random(at, n)), {marks});
   Interval r{0, 1 - 0x1p-24, true, endless};

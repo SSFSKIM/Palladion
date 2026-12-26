@@ -56,6 +56,7 @@ table Submit {
   roots: Roots;
   payload: [ubyte];  // the job's own message, verified by the job's verifier before queuing
   resources: [uint64];
+  notes: bool;       // the client takes Notes of it, and sets no deadline
 }
 
 // Client to daemon: withdraw the request if it is still queued. The daemon decides
@@ -84,6 +85,14 @@ table Queued {
 // beside it, so another client's job may run on a parked job's time (contract Y8).
 table Started {
   request: uint64;
+}
+
+// Daemon to client: why the job that runs takes longer than it would, or that this is over, for the person who
+// waits. Between its Started and its Result, and only for a request that asks for them: to any other client the first
+// byte after Started is its answer's. A client that shows nothing of them loses nothing.
+table Note {
+  request: uint64;
+  text: string;
 }
 
 enum JobStatus : ubyte {
@@ -165,7 +174,7 @@ table Value {
   payload: [ubyte];
 }
 
-union Body { Hello, Welcome, Refused, Submit, Queued, Started, Result, ProtocolError, Withdraw, Call, Turn, Value }
+union Body { Hello, Welcome, Refused, Submit, Queued, Started, Result, ProtocolError, Withdraw, Call, Turn, Value, Note }
 
 table Message {
   body: Body;

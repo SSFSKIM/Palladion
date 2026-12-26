@@ -192,8 +192,9 @@ class _Reading:
 
         self.method, self.site, self.root = method, X.call_site(), root
         # the author called the read itself (not a method that reads it and folds in more of
-        # the handle's state, as a number line's `n2p` folds its range): only that is served
-        self.direct = _authored_method() == method
+        # the handle's state, as a number line's `n2p` folds its range): only that is served, and what a place along the line
+        # (`curve.live.at`) goes by, which is of the points alone
+        self.direct = _authored_method() in (method, "at")
         self.staged: list = []  # (node, Read)
 
 

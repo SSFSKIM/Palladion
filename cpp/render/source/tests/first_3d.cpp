@@ -147,6 +147,7 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
       else loop::register_output_kinds(r), loop::register_fused_outputs(r), view3d::register_raster_outputs(r);
       loop::register_finish(r), view3d::register_glow_light(r);
     };
+  parts.rays = parts.lit && d.facts().rays.enabled;
   if (const char* overlay = std::getenv("PLD_OVERLAY")) parts.overlay = overlay;  // as in tests/warm.cpp
   // No persistent cache. The witness binary embeds its shader pack and colour code.
   const auto change = [&](schema::PresetT& preset) {
@@ -156,6 +157,7 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
     settings.shutter_steps = steps;
     require(settings.samples_3d == 4 && settings.view_transform.empty() && settings.output_transform == "sRGB",
             "expected 4x AgX to sRGB");
+    if (const char* output = std::getenv("PLD_OUTPUT")) settings.output_transform = output;  // of a timed run to surfaces: "PQ"
     if (mode == "passes") source::rate::time_nodes(preset);
   };
   loop::EngineJob job = source::make_job(d, build, "preview", change, parts);
@@ -277,6 +279,7 @@ int main(int argc, char** argv) try {
   const auto build = ir::blake3(ir::read_file(argv[0], why).value());
   gpu::DeviceOptions options;
   options.validation = !trace && !timed && !lengthy;
+  options.rays = std::getenv("PLD_RAYS") != nullptr;  // shadows and the sky's light, as a film has them
   options.submissionTiming = mode == "profile" || mode == "passes";
   if (mode == "lavapipe" || lengthy) options.adapter = "llvmpipe";
   // About six frames of eight views, at 64 bytes a pixel for so small a view.

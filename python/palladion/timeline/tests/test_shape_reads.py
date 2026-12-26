@@ -163,3 +163,114 @@ def test_a_part_that_changed_its_shape_goes_on_with_its_layer(change, pld_ir, tm
     ev = Evaluated(pld_ir, s, tmp_path)
     for x, at in zip("ab", said):
         assert np.allclose(at, middle(ev.points(x, len(ev.frames) - 1)), atol=2e-3)
+
+
+# -- where the script and the film would have to work out the same twice -------------------------------
+LAYERS = {
+    "moved": lambda a: P.Layer(a).shift(2 * P.UP),
+    "turned": lambda a: P.Layer(a).rotate(P.PI / 2),
+    "sized": lambda a: P.Layer(a).scale(2).shift(P.RIGHT),
+    "leant": lambda a: P.Layer(a).rotate(.6, axis=P.RIGHT).shift(P.UP),
+    "in another": lambda a: P.Layer(P.Layer(a).rotate(.5)).shift(P.UP).scale(1.5),
+    "in a group": lambda a: P.Layer(P.VGroup(a, P.Dot().shift(P.DOWN))).rotate(.3).shift(P.UP),
+    "stretched": lambda a: P.Layer(a).stretch(2, 0).rotate(.3)}
+
+
+@pytest.mark.parametrize("made", LAYERS)
+@pytest.mark.parametrize("target", ("free", "in a layer"))
+def test_a_part_of_a_layer_is_read_and_edited_after_a_change_where_the_film_has_it(tmp_path, pld_ir, made, target) -> None:
+    from palladion.animation.tests.ink import middle, run
+
+    s, a, b = P.Scene(fps=10), P.Square().shift(.5 * P.LEFT), P.Circle().shift(2 * P.RIGHT)
+    s.add(w := LAYERS[made](a))
+    if target != "free":
+        P.Layer(b).shift(P.DOWN).rotate(.4)
+    s.play(P.Transform(a, b), run_time=.2)
+    assert np.allclose(a.get_center(), b.get_center(), atol=1e-9)
+    a.shift(P.RIGHT)
+    read = [a.get_center(), w.get_center()]
+    s.wait(.1)
+    ev = run(s, tmp_path, pld_ir)
+    assert np.allclose([middle(ev, len(ev.frames) - 1, x) for x in (a, w)], read, atol=1e-5)
+    assert np.allclose(read[0], b.get_center() + P.RIGHT, atol=1e-9)
+
+
+def of_values():
+    k = P.stops({0: .2, 2: .8})
+    free, lit = P.Square().shift((k, 0, 0)), P.Square()
+    lit.set_brightness(k)
+    yield free, P.Circle()
+    yield lit, P.Circle()
+    yield P.Square(fill_opacity=k), P.Circle()
+    yield P.Square(), P.Circle().shift((k, 0, 0))
+
+
+@pytest.mark.parametrize("case", range(4))
+def test_an_end_that_follows_a_value_leaves_the_object_unread(case) -> None:
+    a, b = [*of_values()][case]
+    s = P.Scene(fps=10)
+    s.add(a, b)
+    s.play(P.Transform(a, b))
+    with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN.*follows a value"):
+        a.get_center()
+    s.to_wire()
+
+
+def test_a_change_in_a_layer_with_a_time_of_its_own_leaves_it_unread() -> None:
+    s = P.Scene(fps=10)
+    s.add(w := P.Layer(a := P.Square(), delay=.5))
+    s.play(P.Transform(a, P.Circle().shift(2 * P.RIGHT)))
+    for x in (a, w):
+        with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN"):
+            x.get_center()
+
+
+def test_a_paint_that_goes_by_the_one_before_leaves_it_unread_beside_a_change() -> None:
+    for edit, known in ((lambda a: a.animate.scale(2, scale_stroke=True), False), (lambda a: a.animate.fade(.5), False),
+                        (lambda a: a.animate.fade_to(P.GREEN, .5), False), (lambda a: a.animate.scale(2), True),
+                        (lambda a: a.animate.set_color(P.GREEN), True)):
+        s = P.Scene(fps=10)
+        s.add(a := P.Square(stroke_width=2))
+        s.play(P.Transform(a, P.Circle(stroke_width=10)), edit(a))
+        if known:
+            assert a.get_stroke_width() == 10
+        else:
+            with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN"):
+                a.get_stroke_width()
+
+
+def test_a_part_that_an_earlier_change_took_is_not_known_again() -> None:
+    a, b = P.Square().shift(P.LEFT), P.Square().shift(P.RIGHT)
+    s, h = P.Scene(fps=10), P.VGroup(a, b)
+    s.add(h)
+    s.play(P.Transform(h, P.VGroup(P.Circle())))
+    s.play(P.Transform(h, P.VGroup(P.Square().shift(3 * P.LEFT), P.Square().shift(4 * P.RIGHT))))
+    assert np.allclose(h.get_center(), [.5, 0, 0])
+    with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN"):
+        b.get_center()
+    s.play(b.animate.shift(P.UP))
+    with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN"):
+        h.get_center()
+
+
+@pytest.mark.parametrize("n", (1, 2))
+def test_an_object_that_became_a_group_is_painted_at_a_line(tmp_path, pld_ir, n) -> None:
+    from palladion.animation.tests.ink import ink, run
+
+    s, a = P.Scene(fps=10), P.Square(fill_opacity=1)
+    s.add(a)
+    s.play(P.Transform(a, P.VGroup(*(P.Circle(fill_opacity=1).shift(k * P.RIGHT) for k in range(n)))), run_time=.2)
+    a.set_color(P.RED)
+    s.wait(.1)
+    ev = run(s, tmp_path, pld_ir)
+    seen = ink(ev, len(ev.frames) - 1, a)
+    want = [int(P.RED.to_hex()[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+    assert len(seen) == n and all(np.allclose([look[:3], look[4:7]], [want, want], atol=1e-6) for _, _, look in seen)
+
+
+def test_a_group_with_a_member_in_a_layer_of_another_time_is_unread() -> None:
+    s, h = P.Scene(fps=10), P.VGroup(P.Square(), P.Square().shift(P.RIGHT))
+    s.add(P.Layer(h, delay=.2))
+    s.play(P.Transform(h, P.Circle().shift(P.UP)))
+    with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN"):
+        h.get_center()

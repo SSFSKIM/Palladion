@@ -24,6 +24,7 @@
 #include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/regions/composite.h"
 #include "palladion/render/regions/counters.h"
+#include "palladion/render/view3d/bodies.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/raster_outputs.h"
 #include "palladion/render/view3d/surfaces.h"
@@ -103,6 +104,7 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool ras
   exprnodes::register_tape(r);
   register_engine_forms(r);
   register_graph_tuning(r);
+  register_bodies(r);
   register_view3d(r, ViewStorage::Stored, CountLinks::Granted, TileResolve::PerFrame, true, Layers::TileMemory);
   if (both_sorts) register_other_tail_sort(r);
   regions::register_composite(r);
@@ -252,6 +254,7 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
       d.entity = samples;
       if (scene.images)
         for (const auto kind : schema::EnumValuesSurfaceMapKind()) {
+          if (kind > schema::SurfaceMapKind::Cut) break;  // not drawn yet
           scene::SurfaceMap m;
           m.kind = kind, m.image = meshes.pattern;
           m.to_image = {1, 0, 0, -1, 0, 1};
@@ -318,6 +321,7 @@ struct Ask {
   bool wide = false;       // or by engine.shutter.lookup
   bool lit = false;        // the views are engine.lit3d's, all of the light arriving
   const char* transform = "AgX", *output = "sRGB";
+  schema::MovingPlaces places = schema::MovingPlaces::resting;
   std::vector<std::pair<std::string, A>> pools;  // of the views' lists, by the capacity's name
   std::string view;  // the member of engine.view3d to draw with, or the device's
   enum class Cards { Paths, Pictures, PicturesUnordered } cards = Cards::Paths;  // the last: each pixel puts them in order
@@ -378,6 +382,7 @@ inline void preset_of(const gpu::Device& d, const RegistrySnapshot& reg, const A
   p->settings->shutter_steps = ask.steps;
   p->settings->samples_3d = 4;
   p->settings->view_transform = ask.transform;
+  p->settings->moving_places = ask.places;
   p->settings->output_transform = ask.output;
   if (ask.output != std::string("sRGB"))
     for (auto& line : p->class_preferences)
@@ -451,6 +456,8 @@ inline void build_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnap
   if (ask.two_views) producers.shutter = std::make_shared<const ShutterData>(producers.view, ask.wide, bool(ask.finish));
   TodayRoots roots{{kind_of(ask.form)}, false, ask.ids, ask.two_views};
   roots.lit = ask.lit;
+  roots.bodies = [&](GraphBuilder& b, std::uint32_t step) { return add_bodies(b, *desc, step); };
+  roots.walk_of = [&](std::uint32_t body, std::uint32_t step) { return walk_of(*desc, body, step); };
   if (ask.two_views && ask.wide && shutter_draws(*desc, ask.width, ask.height)) roots.wide = {ask.width + 2 * producers.shutter->margin, ask.height + 2 * producers.shutter->margin};
   f.built = build_today(*desc, *reg, roots, {}, kept, drawn ? &*drawn : nullptr, {}, nullptr, ask.finish);
   ASSERT_TRUE(f.built.graph) << f.built.errors.at(0).message;
@@ -513,7 +520,7 @@ inline void run(gpu::Device& d, gpu::trace::TraceDevice* trace, Frame& f, std::v
           const auto verdict = judge(*f.inst.instance, n, event.segment(), *raw);
           again |= verdict.retry;
           EXPECT_FALSE(verdict.reject);
-          for (const auto& [i, demand] : std::span(verdict.demands).first(verdict.count))
+          for (const auto& [i, demand] : verdict.demands)
             if (demands) demands->emplace_back(f.inst.instance->capacities.at(i).role, demand), f.capacities.learn(f.inst.instance->capacities.at(i), demand);
           const Work& w = f.inst.instance->works[j.work];
           for (const loop::RowCells& of : loop::kRowCells)

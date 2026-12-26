@@ -190,6 +190,20 @@ def test_the_rows_of_a_figures_copy_are_worked_out_from_what_is_the_copys() -> N
     s.to_wire()
 
 
+def test_what_stands_at_one_of_the_copies_is_read_after_a_play_where_that_has_come_to() -> None:
+    k, s = P.ValueTracker(0), P.Scene(fps=10)
+    many = P.Copies(P.Cube(1), P.Rows(3, place=lambda r: (k.value * r.number, 1, 0)))
+    dot = P.Dot(many[1].get_center())
+    s.add(many, dot)
+    s.play(k.animate.set_value(2))
+    assert tuple(dot.get_center()) == (2, 1, 0)
+    s.play(many.animate.shift(P.UP))
+    assert tuple(dot.get_center()) == (2, 2, 0)
+    many.shift(P.RIGHT)
+    assert tuple(dot.get_center()) == (3, 2, 0)
+    s.to_wire()
+
+
 def test_rows_copied_with_what_stands_by_them_are_its_rows_in_any_order() -> None:
     rows = P.Rows.from_samples(1, dict(place=np.arange(4.)[:, None, None] * [[1., 0, 0]]))
     field = P.Copies(P.Cube(1), rows)
@@ -267,3 +281,15 @@ def test_a_fill_reads_a_row_that_reads_another_table() -> None:
 def test_a_mesh_may_let_light_through() -> None:
     glass = P.Mesh([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2)], opacity=.5)
     assert np.allclose(glass.node.base("opacity"), .5)
+
+
+def test_a_copy_lets_as_much_light_through_as_its_row_says() -> None:
+    rows = P.Rows(place=AT, tint=[P.RED, P.GREEN, P.BLUE], share=[.2, .5, 1])
+    s = P.Scene()
+    s.add(P.Copies(lambda r: P.Sphere(color=r.tint, opacity=r.share), rows))
+    s.wait(1)
+    ball = next(n for n in nodes_of(s) if n.KindType() == fb.NodeKind.Surface)
+    given = {ball.Properties(k).Id(): ball.Properties(k).ValueType() for k in range(ball.PropertiesLength())}
+    assert given[fb.PropertyId.Opacity] == given[fb.PropertyId.BaseColor] == fb.Value.ExprRef
+    with refused("TABLE_INVALID", "opacity=r.share"):
+        P.Rows(place=AT, tint=[P.ManimColor([1, 0, 0, .3])] * 3)

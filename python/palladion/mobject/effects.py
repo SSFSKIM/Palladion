@@ -652,8 +652,9 @@ def _refuse(h, kind: str) -> None:
     if h.node is None:
         if solid := next((m for m in h.get_family() if m.node is not None and m.node.KIND in _SOLID), None):
             _refuse_solid(h, kind, solid)
+        one = len(h._submobjects) == 1
         raise ValueError(f"{h!r} has no picture of its own to {'blur' if kind == 'blur' else 'give a ' + kind}: put its members "
-                         f"in a `P.Layer(...)`, which has one, or say it of each member")
+                         f"in a `P.Layer(...)`, which has one, or say it of {f'what it holds, `group[0].set_{kind}(...)`' if one else 'each member'}")
     if h.node.KIND in _SOLID:
         if kind != "glow" or h.node.KIND != fb.NodeKind.Surface:
             _refuse_solid(h, kind, h)
@@ -668,15 +669,16 @@ def _refuse(h, kind: str) -> None:
                                   f"of a copy of the part laid over it")
 
 
+_SOFT = "a thin wall that wears a picture which is soft itself, `P.Box(16, .1, 9, color=P.ImagePaint(\"soft.png\"))`"
+
+
 def _refuse_solid(h, kind: str, solid) -> None:
     """`h`, a solid or a group with `solid` in it."""
     if solid.node.KIND != fb.NodeKind.Surface:
         raise NotImplementedError(f"{h!r}: a {kind} is of what is drawn in 2D")
     if kind == "blur":
         raise NotImplementedError(
-            f"{h!r}: solids have no lens yet, so none is drawn out of focus. Paint what lies behind the others soft: a card there, "
-            "`P.InWorld(P.Rectangle(width=40, height=24, stroke_width=0, fill_opacity=1, fill_color=P.RadialGradient(\"#5b7894\", "
-            "\"#1a2430\")))`, or one that wears a picture which is soft itself, `fill_color=P.ImagePaint(\"soft.png\")`")
+            f"{h!r}: solids have no lens yet, so none is drawn out of focus. Paint what lies behind the others soft: {_SOFT}")
     if kind == "glow":
         raise ValueError(f"{h!r} is several solids, and each glows by itself: `for solid in group: solid.set_glow()`")
     raise NotImplementedError(f"{h!r}: a solid's shadow is thrown by the scene's lamps, unless it says `casts_shadows=False`; "
@@ -693,8 +695,7 @@ def _is_on_a_card(node) -> bool:
 def refuse_on_a_card(h, kinds) -> None:
     raise NotImplementedError(f"{h!r} lies on a plane in the 3D world, where there is no shadow, glow or blur yet: take it away, or "
                               "lay the object flat on the screen" + (
-                                  "; what is to look soft there is painted so, `fill_color=P.RadialGradient(...)` or "
-                                  "`P.ImagePaint(\"soft.png\")`" if "blur" in kinds else ""))
+                                  f". What is to look soft in that world is painted so: {_SOFT}" if "blur" in kinds else ""))
 
 
 def _refuse_clip(h, kind: str) -> None:

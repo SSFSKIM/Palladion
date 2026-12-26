@@ -189,9 +189,9 @@ scene::Pose Places::at(std::uint32_t moment) const {
   return way_ ? way_->pose((2 * n + 1) * 8 / moments_) : draw_.model.at(n);
 }
 
-bool Casters::blocks(const scene::Draw3& d, bool blockers) {
+bool Casters::blocks(const scene::Draw3& d) {
   if (d.translucent && d.material.base_color[3] < kFaint) return false;
-  return d.domain == schema::RadiometricDomain::SceneReferred && (d.casts_shadows || (blockers && !d.translucent));
+  return d.domain == schema::RadiometricDomain::SceneReferred && d.casts_shadows;
 }
 
 std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDescription> d, std::uint32_t steps,
@@ -209,7 +209,7 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
   out->moments = moments;
   std::array<std::unordered_map<ir::Hash, std::uint32_t, HashOfHash>, 2> meshes;  // of what is opaque or not: a mesh's structure
   const auto takes = [&](std::uint32_t i) {
-    return blocks(*draws[i], choice.blockers) && (choice.only.empty() || choice.only[i]) &&
+    return blocks(*draws[i]) && (choice.only.empty() || choice.only[i]) &&
            (choice.kind == Kind::Both || solid(*draws[i]) == (choice.kind == Kind::Opaque));
   };
   std::unordered_map<std::uint32_t, Streams> streams;
@@ -220,9 +220,13 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
       ++node;
     }
   }
-  const Alike same = alike(draws, streams, choice.bytes, takes);
+  // What a lamp stands in is a structure by itself, so that a ray of that lamp's can tell that it met it.
+  std::vector<std::uint8_t> apart(draws.size());
+  for (const scene::Lamp& l : d->scene3->lamps)
+    for (const std::uint32_t i : l.stands_in) apart.at(i) = 1;
+  const Alike same = alike(draws, streams, choice.bytes, [&](std::uint32_t i) { return takes(i) && !apart[i]; });
   std::size_t moving = 0;
-  for (const scene::Draw3* draw : draws) moving += blocks(*draw, choice.blockers) && draw->model.size() > 1;
+  for (const scene::Draw3* draw : draws) moving += blocks(*draw) && draw->model.size() > 1;
   out->placed.reserve(draws.size() + moving * (moment_steps(steps, moments).size() - 1));
   for (std::uint32_t i = 0; i < draws.size(); ++i) {
     const scene::Draw3& draw = *draws[i];
@@ -399,7 +403,9 @@ NodeRef add_scene(GraphBuilder& b, const Casters& c) {
   for (const Casters::Node& n : c.nodes) {
     const Casters::Part& p = c.parts[n.parts[0]];
     if (p.mesh) {
-      parts.push_back(Input::of(b.add(kMeshRays, {Value::of(n.hash), Value::boolean(p.opaque), Value::u32(std::uint32_t(p.more.size()) + 1)})));
+      // Only one mesh that stays is made compact: it costs the first frame that has it another round.
+      const bool fleeting = c.description->scene3->draw(p.draw).fleeting;
+      parts.push_back(Input::of(b.add(kMeshRays, {Value::of(n.hash), Value::boolean(p.opaque), Value::u32(fleeting ? 0 : std::uint32_t(p.more.size()) + 1)})));
     } else {
       std::uint32_t count = 0;
       for (const std::uint32_t k : n.parts) count += std::uint32_t(c.parts[k].sheets.size());
@@ -446,13 +452,17 @@ FrameData::FrameData(std::vector<std::shared_ptr<const Casters>> s, std::shared_
     }
   }
   constexpr float kFar = 1e30f;
-  translucent_.lo.fill(kFar), translucent_.hi.fill(-kFar);
+  for (regions::Box* box : {&translucent_, &moving_}) box->lo.fill(kFar), box->hi.fill(-kFar);
   for (const auto& c : scenes) {
-    if (std::ranges::any_of(c->copies, [&](const CopiesOf& at) { return !c->parts[c->structures[at.what & 0xffffff].part].opaque; }))
-      translucent_.lo.fill(-kFar), translucent_.hi.fill(kFar);  // where they are is the GPU's to know
+    const auto opaque = [&](std::uint32_t what) { return c->parts[c->structures[what & 0xffffff].part].opaque; };
+    const auto moves = [](std::uint32_t index) { return index >> 24 != 0xff; };  // it is there at some moments alone
+    for (const CopiesOf& at : c->copies) {  // where they are is the GPU's to know
+      if (!opaque(at.what)) translucent_.lo.fill(-kFar), translucent_.hi.fill(kFar);
+      if (moves(at.index)) moving_.lo.fill(-kFar), moving_.hi.fill(kFar);
+    }
     for (const Placed& at : c->placed) {
       const Casters::Part& p = c->parts[c->structures[at.what & 0xffffff].part];
-      if (p.opaque) continue;
+      if (p.opaque && !moves(at.index)) continue;
       regions::Box local;
       if (p.mesh) {
         const std::vector<Mesh>& of = meshes_.at(p.meshes);
@@ -471,8 +481,9 @@ FrameData::FrameData(std::vector<std::shared_ptr<const Casters>> s, std::shared_
         }
         // What a ray's floats and the device's own are out by, and never without a thickness.
         const double more = 1e-4 * std::max({std::abs(lo), std::abs(hi), hi - lo}) + 1e-6;
-        translucent_.lo[r] = std::min(translucent_.lo[r], float(std::max(lo - more, -double(kFar))));
-        translucent_.hi[r] = std::max(translucent_.hi[r], float(std::min(hi + more, double(kFar))));
+        const float low = float(std::max(lo - more, -double(kFar))), high = float(std::min(hi + more, double(kFar)));
+        if (!p.opaque) translucent_.lo[r] = std::min(translucent_.lo[r], low), translucent_.hi[r] = std::max(translucent_.hi[r], high);
+        if (moves(at.index)) moving_.lo[r] = std::min(moving_.lo[r], low), moving_.hi[r] = std::max(moving_.hi[r], high);
       }
     }
   }

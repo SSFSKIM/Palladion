@@ -466,8 +466,8 @@ class Scene:
 
     def _append(self, item, site) -> None:
         from palladion.mobject.handle import take
-        from .animation import _take_tree
-        from .script_state import ScriptState
+        from palladion.timeline.animation import _take_tree
+        from palladion.timeline.script_state import ScriptState
 
         stack = [item]
         while stack:  # each item of the play names it: an edit of what it took says so
@@ -1150,6 +1150,9 @@ class Scene:
             camera._begin(layers)
         if camera is not None and camera._posed and not any(m is camera for m in self._handles):
             self._handles.append(camera)  # there from the first frame, as the scene's own camera is
+        from palladion.mobject.cuts import standing
+
+        self._handles += standing(self._handles, self._timeline_handles())  # as is what cuts from where it stands
         if (sky := self.__dict__.get("sky")) is not None:
             from palladion.three_d.sky import Sky
 

@@ -2929,8 +2929,9 @@ def _read_alone(u: _Updater, dt: float, tops: set) -> None:
 
 
 # palladion's own files that make and read the trace's views: their touches of a real handle
-# are the views' own (`_RealReads`)
-_VIEW_FILES = tuple(f"{_PKG}{p}" for p in ("mobject/animate.py", "animation/updaters.py"))
+# are the views' own (`_RealReads`). `flow/spot.py` answers a view's `at` from the line's own points, and `three_d/copies.py` one
+# copy's place from its row, under the transform at each moment.
+_VIEW_FILES = tuple(f"{_PKG}{p}" for p in ("mobject/animate.py", "animation/updaters.py", "flow/spot.py", "three_d/copies.py"))
 
 
 _WATCH: list = [None]  # the current trace's `_RealReads`, while its call runs

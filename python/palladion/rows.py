@@ -71,7 +71,7 @@ def _is_color(v) -> bool:
 
 
 _CLEAR = ("has a colour that lets light through, and a row's colour does not say how much yet.",
-          "Give the colours without an opacity, and leave a copy out by `shown`.")
+          "Give the colours without an opacity and that as a column of its own, `opacity=r.share` on the thing, or leave a copy out by `shown`.")
 
 
 def _array(name: str, given) -> tuple[str, np.ndarray]:
@@ -228,6 +228,9 @@ class Rows(AlongSamples):
     `Rows(4000, place=lambda bird: path(P.expr.time() - 0.01*bird.number))`. Of a row it reads `row.number`, `row.count` and
     the other columns by name. Only a table without any array needs the number of rows.
 
+    A hole in the data, nan or None in a column of your own, is no value: `heat(row.depth)` has the `missing=` colour of its scale
+    there, and a copy that is placed or sized by it isn't drawn.
+
     Copies take some names by themselves: `place`; `turn`, an angle about z or the four numbers that `quaternion(angle, axis)`
     gives; `size`, one number or one along each axis; `shown`; `which`, of several things, from 0.
 
@@ -311,6 +314,17 @@ class Rows(AlongSamples):
             plain = [n for n, k in there.items() if n not in _KINDS and self.table.columns[k].kind == "number"]
             self.table.claims = claims.of_columns("Rows(...)", source, unit, there, plain)
 
+    def _hole(self, name: str, a: np.ndarray) -> bool:
+        """Whether some rows have no number there (nan), which a column of the author's own may leave open."""
+        if a.dtype.kind != "f" or np.isfinite(a).all():
+            return False
+        at, own = tuple(np.argwhere(~np.isfinite(a))[0]), name not in (*_KINDS, "size")
+        if not own or np.isinf(a).any():
+            _refuse(f"Rows({name}=...): row {at[0]} has {a[at]:g} there, " +
+                    ("and a column holds numbers, or nan where a row has none." if own else f"and what is drawn for it needs its {name}."),
+                    "Leave those rows out, by `shown=` or in the arrays, or give them a number.")
+        return True
+
     @property
     def table(self) -> Table:
         """The record."""
@@ -337,6 +351,12 @@ class Rows(AlongSamples):
         a = a.reshape(self.count, -1)
         if not 1 <= a.shape[1] <= 4:
             _refuse(f"Rows({name}=...): {a.shape[1]} numbers a row; at most 4.", "Give the rest a column of its own.")
+        if self._hole(name, a):  # a table holds numbers: where there is none it has a 0, and beside it whether there is one
+            of, wide, cell = name, a.shape[1], self.table.cell
+            self.table.constant(f"{of} there", np.isfinite(a))
+            self.table.holes = {*getattr(self.table, "holes", ()), of}
+            self._formulas[of] = lambda _: [X.where(cell(f"{of} there", k) > 0.5, cell(f"{of} known", k), np.nan) for k in range(wide)]
+            name, a = f"{of} known", np.nan_to_num(a, nan=0.0)
         self.table.constant(name, a.astype(np.float32) if kind in ("turn", "color") or name == "size" else a, kind)
 
     def _sampled(self, moved: dict, there, arrays: dict) -> None:
@@ -358,6 +378,14 @@ class Rows(AlongSamples):
         there = None if there is None else np.asarray(there, bool)
         if there is not None and there.shape != (moments, self.count):
             _refuse(f"Rows.from_samples(there=...): {there.shape}, and there are {moments} moments of {self.count} rows.")
+        for name, a in values.items():
+            lost = ~np.isfinite(a).all(axis=2) if a.dtype.kind == "f" else np.zeros(1, bool)
+            if there is not None:
+                lost = lost & there
+            if lost.any():
+                k, row = np.argwhere(lost)[0]
+                _refuse(f"Rows.from_samples: {name.split()[0]} of row {row} at moment {k} is not a finite number.",
+                        "Say which rows are there at which moments: there=np.isfinite(...).")
         first = 0
         while first < moments:  # those that follow one another and have the same rows, together
             end = first + 1

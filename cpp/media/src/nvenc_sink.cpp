@@ -30,7 +30,7 @@ VideoFormat eightBits(VideoFormat f) {
 class NvencSink final : public FrameSink {
 public:
     NvencSink(Device& dev, const HardwareSinkOptions& o)
-        : dev_(dev), o_(o), pitch_((o.format.width + 255) / 256 * 256), convert_(dev, eightBits(o.format), pitch_) {
+        : dev_(dev), o_(o), pitch_((o.format.width + 255) / 256 * 256), convert_(dev, eightBits(o.format), pitch_, videoTags(o.format).chromaLocation == 0) {
         if (!convert_.ok()) {
             fail(convert_.error);
             return;
@@ -233,7 +233,7 @@ private:
         h.chromaFormatIDC = 1;
         h.inputBitDepth = NV_ENC_BIT_DEPTH_8;
         h.outputBitDepth = ten ? NV_ENC_BIT_DEPTH_10 : NV_ENC_BIT_DEPTH_8;
-        const ColourTags& tags = videoTags(f.output);
+        const ColourTags tags = videoTags(f);
         auto& v = h.hevcVUIParameters;
         v.videoSignalTypePresentFlag = 1;
         v.videoFormat = NV_ENC_VUI_VIDEO_FORMAT_UNSPECIFIED;

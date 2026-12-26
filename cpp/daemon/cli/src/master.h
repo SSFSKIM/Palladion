@@ -18,12 +18,13 @@ struct MasterOptions {
   std::string package_hash;            // refused unless the file holds this package; empty: whatever it holds
   std::string build_id;                // refused through a daemon of another build; empty: any
   std::string preset, look, sink;
+  std::string moving_places;  // empty: the preset's
   std::uint32_t width = 0, height = 0;
   std::uint32_t bits = 0;    // of the picture's samples (PictureOptions::bits)
   std::string output_transform;  // of the video; empty: sRGB
   std::uint32_t shutter_angle = 0, shutter_steps = 0;  // as given; 0: not
   bool cache = true;         // false: neither the frame cache nor the chunk store is read or written
-  bool cache_write = false;  // frames too, as `encode` has it
+  bool cache_write = false;  // the present renderer's frames too, read back for its frame cache
   double loudness = -14;
   std::vector<std::filesystem::path> chunk_dirs;  // of chunks made elsewhere (PictureOptions::from)
   std::vector<std::string> accepted_builds;       // and the engine builds they may be of
@@ -33,7 +34,7 @@ struct MasterOptions {
   bool hold = false;
 };
 
-/// Writes `out`, `out`.json (its frames' render keys, as the encode job lists them, and its chunks)
+/// Writes `out`, `out`.json (its frames' render keys and its chunks)
 /// and, when the package's narration has words, its captions beside it (scene.vtt for scene.mp4,
 /// scene.mkv.vtt for scene.mkv); captions an earlier run left for it go. What the chunk store has
 /// is joined as it is, and what this run makes is kept there, so a run that was killed is gone on

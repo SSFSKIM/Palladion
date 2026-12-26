@@ -41,6 +41,8 @@ class FrameBlock {
     static_assert(alignof(T) <= kAlign);
     return static_cast<T*>(take(n * sizeof(T), alignof(T)));
   }
+  /// What was taken last is free again from `end` on.
+  void give_back(void* end);
   /// `made`, a value in this block that shares something from outside it: destroyed when the block is let go.
   template <class T>
   void owns(T* made) {

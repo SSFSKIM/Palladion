@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 
 from palladion.core import Light, Shader, ShaderValue
-from palladion.core.fields import FieldColumn, SampledField
+from palladion.core.fields import Axis, FieldColumn, SampledField
 from palladion.core.shaders import REACH_UNITS, WRAPS, Sampler
 from palladion.expr import Expr, _internal, call_site, where
 from palladion.field import Field, for_shader
@@ -100,6 +100,24 @@ def _field_names(cls: str, file, type_name: str, values, given: dict) -> set:
     return set()
 
 
+def _reads_texture(made, type_name: str, name: str) -> bool:
+    """Whether `Params` declares the field as a Tex2D: of an array with two sides that is a table of one number a texel, and
+    else it is the rows of an array or of a matrix."""
+    for _, text in made:
+        text = re.sub(r"//[^\n]*|/\*.*?\*/", " ", text, flags=re.S)
+        if (of := _inside(rf"\bstruct\s+{type_name}\b[^{{;]*{{", text)) and (params := _inside(r"\bstruct\s+Params\b[^{;]*{", of)):
+            return re.search(rf"\bTex2D\s+(?:\w+\s*,\s*)*{name}\s*[;,=]", params) is not None
+    return False
+
+
+def _table(values: np.ndarray) -> FieldColumn:
+    """A table as the engine takes it, exact and with no smaller copies: numbers on a grid whose places are its texels."""
+    height, width = values.shape[:2]
+    field = SampledField(Axis(width, 0.0, 1.0), Axis(height, 0.0, 1.0), type_name="Table")
+    field.constant("numbers", values)
+    return field.column("numbers")
+
+
 def _inside(opening: str, text: str) -> str | None:
     """What stands between the brace that `opening` ends with and the one that closes it."""
     if (at := re.search(opening, text)) is None:
@@ -167,8 +185,9 @@ class _Shader(Mobject):
                 reads[name], textures[name] = value, value.node
             elif isinstance(value, os.PathLike) or isinstance(value, str) and Path(value).suffix.lower() in source.PICTURES:
                 textures[name] = source.pixels(source.found(value, what, site), what)
-            elif isinstance(value, np.ndarray) and value.ndim == 3:
-                textures[name] = source.checked(value, what)
+            elif isinstance(value, np.ndarray) and (value.ndim == 3 or value.ndim == 2 and _reads_texture(made, type_name, name)):
+                value = value if value.ndim == 3 else value[..., None]
+                textures[name] = source.checked(value, what) if value.dtype == np.uint8 and value.shape[2] in (3, 4) else _table(source.table(value, what))
             elif (grid := for_shader(value, what)) is not None:
                 reads[name], textures[name] = grid
             elif isinstance(value, FieldColumn):
@@ -178,7 +197,7 @@ class _Shader(Mobject):
             elif isinstance(value, _Shader):
                 raise TypeError(f"{what}: {'an effect is done to a picture' if isinstance(value, ShaderEffect) else 'a material is what a surface is made of'}"
                                 "; what a shader reads is a ShaderTexture")
-            elif name == "lamps" and any(isinstance(n, Light) or isinstance(n, Mobject) and isinstance(n.node, Light) for n in (value if isinstance(value, (list, tuple)) else [value])):
+            elif name == "lamps" and any(isinstance(getattr(n, "node", n), Light) or hasattr(getattr(n, "node", None), "_palladion_lamp") for n in (value if isinstance(value, (list, tuple)) else [value])):
                 raise TypeError(f"{what}: {type_name} declares a field `lamps` of its own, so this is that field's value and no lamp. For the lamps "
                                 "that it is told of give the field in values={'lamps': ...}: beside it lamps= is the engine's word; or rename the field")
             else:
@@ -316,12 +335,13 @@ class ShaderEffect(_Shader):
         scene.camera.add_effects(grade)
         scene.play(grade.animate.set(amount=.8))
 
-    Each field of the type's `Params` is given by its name: a number, a colour, a vector or an array of numbers (a list), a
-    matrix or an array of vectors (a list of its rows), a picture (its path, or a height x width x 4 array of uint8), a
-    `ShaderTexture`, a `ShaderSampler`, or a `Field` or one column of it, `gas["heat"]`, for a `Field2<float>` or the like. Any
-    name will do, also a word of the engine's own, such as `reach`: the field goes first, and the engine's word is meant only
-    where the field is given in `values={"reach": 2}`. `grade.amount` reads one as it changes, for another object's expression,
-    and so does `grade.value("amount")`; one that holds numbers can move, a picture can't.
+    Each field of the type's `Params` is given by its name, also where that is a word of the engine's own, such as `reach`: the field goes
+    first, and the engine's word is meant only where the field is given in `values={"reach": 2}`. A field takes a number, a colour, a vector
+    (up to 4 numbers), an array of numbers (a list), a matrix or an array of vectors (a list of its rows), a picture (its path, or a height x
+    width x 4 array of uint8), a table of numbers (an array of floats, height x width x 1 to 4), a `ShaderTexture`, a `ShaderSampler`, or a
+    `Field` or one column of it, `gas["heat"]`, for a `Field2<float>` or the like.
+    `grade.amount` reads one as it changes, for another object's expression, and so does `grade.value("amount")`; one that holds numbers can
+    move, a picture can't.
 
     An IFrameFilter reads the pixels round its own, as far as its `reach`: in the frame's units, or with
     `reach_unit="pixels"` in pixels of whatever size is drawn. Leave an effect that does nothing for a while out of the
@@ -384,14 +404,17 @@ class ShaderMaterial(_Shader):
 
     It is the whole look: a surface that wears one takes no `color_by=`, no image, no `roughness=`. A `color=` beside it is the
     one colour that the light it throws back onto its neighbours has; left out, that is the mean of the material's colours.
-    The surface keeps its shape and its shadow, and is opaque.
+    The surface keeps its shape. It is opaque unless the material says otherwise (`.withOpacity(share)`) or the surface has an
+    `opacity` below 1. One whose material can let light through throws no shadow.
 
     An IPaintedSurface in its place answers the light itself: it is told how much arrives at each point, and says what the
-    picture shows there. `lamps=` names those that it is told of apart, suns and rectangles, one or a list of up to four:
+    picture shows there. `lamps=` names those that it is told of apart, one `P.Lamp` far away or a panel, or a core `Light` that is
+    a sun, a rectangle or a ball, or a list of up to four:
 
+        sun = P.Lamp(direction=(-.8, -.5, .6))
         wall = P.ShaderMaterial("bay.slang", "Wall", lamps=sun, shade="#463e73")
 
-    `P.PaintedMaterial` is one ready made."""
+    A copy of a thing and its lamp together is told of the copied lamp. `P.PaintedMaterial` is one ready made."""
 
     def __init__(self, file, type_name: str, *, lamps=(), values=None, key: str | None = None, **fields):
         cls = type(self).__name__
@@ -399,11 +422,7 @@ class ShaderMaterial(_Shader):
         for name in _field_names(cls, file, type_name, values, said | ({} if key is None else {"key": key})):
             fields[name] = lamps if name == "lamps" else key
         lamps, key = (() if "lamps" in fields else lamps), (None if "key" in fields else key)
-        lamps = [n.node if isinstance(n, Mobject) else n for n in ([lamps] if isinstance(lamps, (Light, Mobject)) else lamps)]
-        for lamp in lamps:
-            if not isinstance(lamp, Light) or lamp.light_kind not in (fb.LightKind.Directional, fb.LightKind.Rectangle):
-                raise TypeError(f"{cls}(lamps=...): a sun or a rectangle, `Light(kind=\"directional\")`, not " + (
-                    "a light from all round" if isinstance(lamp, Light) else type(lamp).__name__))
+        lamps = [_followed(cls, n) for n in ([lamps] if isinstance(lamps, (Light, Mobject)) else lamps)]
         if len(lamps) > 4 or len({id(lamp) for lamp in lamps}) != len(lamps):
             raise ValueError(f"{cls}(lamps=...): up to four lamps, each once")
         super().__init__(file, type_name, values, fields, key=key, material=True, lamps=lamps)
@@ -415,6 +434,22 @@ class ShaderMaterial(_Shader):
         """The colours, sRGB, whose mean the light that it throws back has; none: the surface's own."""
         given = [self.fields[name][0].node.base("value")[:3] for name, kind in self._kinds.items() if kind == "colour"]
         return [c for c in given if not any(isinstance(v, Expr) for v in c)]
+
+
+def _followed(cls: str, lamp):
+    """The node of a lamp that a material is told of: a `P.Lamp`'s own, for which its light on solids then stands (`light/lamp.py`)."""
+    from palladion.light.lamp import FAR, PANEL, Lamp, told_of
+
+    these = f"of the lamps that light solids: one far away, {FAR}, or a panel, {PANEL}"
+    node = lamp.node if isinstance(lamp, Mobject) else lamp
+    if isinstance(lamp, Lamp):
+        if lamp._kind == "near":
+            raise TypeError(f"{cls}: this lamp lights drawings alone. A material is told {these}")
+    elif not isinstance(node, Light) or node.light_kind not in (fb.LightKind.Directional, fb.LightKind.Rectangle, fb.LightKind.Ball):
+        raise TypeError(f"{cls}: a material is told {these}; not of " + (
+            "a light from all round" if isinstance(node, Light) else type(lamp).__name__))
+    told_of()
+    return node
 
 
 def _reads_base(texts, type_name: str) -> bool:
@@ -444,6 +479,7 @@ class PaintedMaterial(ShaderMaterial):
     """A 3D surface as a painter has it: colours that you choose for its shade and its light, each going over into the next at
     an edge.
 
+        sun = P.Lamp(direction=(-.8, -.5, .6))
         wall.set(material=P.PaintedMaterial("#c79db4", lamp=sun))
         wall.set(material=P.PaintedMaterial("#c79db4", lamp=sun, shade="#463e73"))
         wall.set(material=P.PaintedMaterial(["#6a5c90", "#8f7cab", "#c79db4", "#ffd9a6", "#ffeec4"], edges=[.10, .36, .62, .93], lamp=sun))
@@ -452,7 +488,7 @@ class PaintedMaterial(ShaderMaterial):
     as in a drawing under a lamp (`set_light`). Without a colour it is the surface's own `color=`. A list of two to eight is all
     of them, the deepest shade first.
 
-    `lamp`: the sun or the rectangle whose light and shadow it follows; unsaid, that of all lamps together. How light a place
+    `lamp`: the `P.Lamp`, far away or a panel, whose light and shadow it follows; unsaid, that of all lamps together. How light a place
     is goes from 0 to 1: `fill` where no lamp reaches it, less where things close it in, and 1 where a lamp falls on it
     straight. `edges` says at which lightness each colour goes over into the next (unsaid, evenly spread), `softness` over how
     much of it, and `grain` how far a little unevenness, fixed to the thing, moves the edges.

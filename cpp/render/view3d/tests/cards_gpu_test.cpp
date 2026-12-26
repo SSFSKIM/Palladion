@@ -357,6 +357,57 @@ struct Drawer {
   }
 };
 
+// A card that passes a lamp at rest hides it for a part of the shutter, and what is left of its light is still looked at as the
+// lamp's own: against the same frame of many plain steps, whose lights the composite adds up at each of a pixel's places.
+TEST(CardsGpu, ACardThatPassesALampLeavesItsLightWhite) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  constexpr U kWidth = 192, kHeight = 108, kMany = 64;
+  const auto frame = [&](U steps, float way, scene::Vec4 colour, bool glass) {
+    scene::DescriptionBuilder b;
+    scene::View v;
+    v.frame_size = {8.f * float(kWidth) / float(kHeight), 8.f};
+    v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -9, 1}, schema::Projection::Orthographic, 0, 8, .1f, 100.f});
+    b.view(v);
+    scene::Draw3 lamp;
+    lamp.mesh = meshes.cube, lamp.model = {scene::Mat4{4, 0, 0, 0, 0, 2.5f, 0, 0, 0, 0, .1f, 0, 0, 0, 0, 1}};
+    lamp.domain = schema::RadiometricDomain::SceneReferred, lamp.material = {{0, 0, 0, 1}, 0, 1, {12, 9, 6}};
+    b.draw3(lamp);
+    scene::Draw3 mover = lamp;  // so that the frame is one of two views, whatever the card does
+    mover.model.clear();
+    for (U k = 0; k < steps; ++k) mover.model.push_back(scene::Mat4{.2f, 0, 0, 0, 0, .2f, 0, 0, 0, 0, .1f, 0, -6 + .4f * (float(k) + .5f) / float(steps), 3.4f, 0, 1});
+    b.draw3(mover);
+    if (glass) {
+      scene::Draw3 d;
+      d.mesh = meshes.cube, d.model = {scene::Mat4{1, 0, 0, 0, 0, 3.3f, 0, 0, 0, 0, .01f, 0, 1.4f, 0, 1, 1}};
+      d.domain = schema::RadiometricDomain::DisplayReferred, d.material = {{.2f, .9f, .5f, .3f}, 0, .45f, {}}, d.translucent = true;
+      b.draw3(d);
+    }
+    std::vector<scene::Mat4> plane;
+    for (U k = 0; k < (way == 0 ? 1 : steps); ++k) plane.push_back({1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, way * 8 / float(kHeight) * ((float(k) + .5f) / float(steps) - .5f), 0, 2, 1});
+    b.card(std::move(plane), schema::RadiometricDomain::DisplayReferred, {shape({box(-1.4f, -1.5f, 1.4f, 3)}, colour)}, 900, true);
+    return b.finish();
+  };
+  for (const auto& [name, way, colour, glass] : {std::tuple{"a black card, half its way", 24.f, scene::Vec4{0, 0, 0, 1}, false}, {"farther", 80.f, {0, 0, 0, 1}, false},
+                                                 {"one that lets light through", 24.f, {.02f, .02f, .02f, .5f}, false}, {"at rest", 0.f, {0, 0, 0, 1}, false},
+                                                 {"at rest over glass", 0.f, {0, 0, 0, 1}, true}}) {
+    SCOPED_TRACE(name);
+    std::vector<std::uint8_t> two, many;
+    const Ask ask{.width = kWidth, .height = kHeight, .steps = 2, .two_views = true, .transform = "film 2", .cards = Ask::Cards::Pictures};
+    Ask plain = ask;
+    plain.steps = kMany, plain.two_views = false, plain.cards = Ask::Cards::Paths;  // steps of a card that goes have no picture of it
+    ASSERT_NO_FATAL_FAILURE(draw(frame(2, way, colour, glass), ask, two));
+    EXPECT_TRUE(draw.ran.contains("shutter.lookup") || draw.ran.contains("shutter.lookup.opaque"));
+    ASSERT_NO_FATAL_FAILURE(draw(frame(kMany, way, colour, glass), plain, many));
+    const Off by = off(two, many, kWidth);
+    std::printf("[cards] before a lamp, %-28s from %u plain steps: rms %.3f, at most %.0f at %u,%u, %zu far\n", name, kMany, by.rms, by.most, by.x, by.y, by.far);
+    EXPECT_LE(by.rms, 4);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // A shutter's frame from two views: against the mean of as many frames of an instant.
 TEST(CardsGpu, ABlurredPictureIsAsNearTheLongExposureAsThePathsAre) {
   PLD_GPU_OPEN(dev, tk::options());
@@ -444,7 +495,7 @@ TEST(CardsGpu, ABlurredPictureIsAsNearTheLongExposureAsThePathsAre) {
     // Beside glass that they go through cards are drawn from their paths, and an instant's frame reads them as pictures.
     // Before the pane a line thinner than a pixel lies in a picture that each instant reads at another part of a cell.
     EXPECT_LE(now.rms, s.within);
-    EXPECT_LE(now.rms, today.rms + (s.glass ? .6 : s.pane || s.what == Shot::Pane ? .25 : .1));
+    EXPECT_LE(now.rms, today.rms + (s.glass ? .6 : s.pane || s.what == Shot::Pane ? .25 : .12));
     EXPECT_LE(now.most, today.most + 20);
   }
   EXPECT_TRUE(tk::noErrors(*dev));

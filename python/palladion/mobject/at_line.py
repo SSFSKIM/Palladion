@@ -60,7 +60,7 @@ class FilmHolds(NotImplementedError):
 def script():
     """The script state (`timeline.script_state`) of the scene whose play came before this line, or None:
     before a play, and in the package's own work."""
-    from .handle import _QUIET
+    from palladion.mobject.handle import _QUIET
 
     state = plain_reads.HOOK[0]
     if (state is None or plain_reads._OFF or _IN_CALL and CALL.get() is not None or _QUIET[0] or TRACING.traces
@@ -263,6 +263,10 @@ def item_of(fn, args, kwargs):
             made = h._list_item(name, args)
         elif isinstance(h, CameraFrame) and callable(getattr(type(cut := h.animate(run_time=0)), name, None)):
             made = getattr(cut, name)(*args, **kwargs)
+        elif isinstance(h, Mobject) and name == "cut_by":
+            from .cuts import line
+
+            made = line(h, args, within=True, **(kwargs or {}))
         elif isinstance(h, Mobject) and hasattr(getattr(type(h), name, None), "_at_line"):
             made = change(h, name, args, kwargs) if name not in _MEMBERS or getattr(h, "LAYS_OUT", False) else Regrouped
         else:
@@ -484,7 +488,7 @@ def _each(v, f):
 
 
 # -- a value from here on --------------------------------------------------------------------------
-_NOT_FOLLOWED = {"visible", "z_index", "set_z_index", "add_updater", "remove_updater", "become", "set_order", "attach_to",
+_NOT_FOLLOWED = {"visible", "z_index", "set_z_index", "add_updater", "remove_updater", "become", "set_order", "cut_by", "attach_to",
                  "detach"} | _MEMBERS | _STANDS
 _CASTS = {"set_shadow", "set_glow", "set_blur"}
 
@@ -541,6 +545,8 @@ def _paints_what_follows(chain) -> bool:
         if v._real.node is None:
             continue
         node = (v._real if state is None else state.state(v._real)).node
+        if node is None:  # a play made a group of it
+            continue
         own = v._material()
         if any(_follows(node, MATERIAL_PAINT.get(p, p) if own else p) for p in v._paint if p in _PAINT) or \
                 own and any(_follows(node, p) for p in v._values):
@@ -955,7 +961,18 @@ def _stands(name: str):
     return item
 
 
-_NAMED = {"become": _become, "set_value": _set_value, "increment_value": _increment_value, "rotate": _rotate,
+def _leaving(says: bool):
+    """`flow.stop()` and `flow.start()`: an animation's `start` is a moment of it, so a chain says them by what they set."""
+    return lambda h: h.animate(run_time=0).set(leaving=says) if hasattr(type(h), "leaving") else None
+
+
+def _cut_by(h, *cutter, **said):
+    from .cuts import line
+
+    return line(h, cutter, **said)
+
+
+_NAMED = {"start": _leaving(True), "stop": _leaving(False), "become": _become, "cut_by": _cut_by, "set_value": _set_value, "increment_value": _increment_value, "rotate": _rotate,
           "rotate_about_origin": _rotate_about_origin, "put_at_tip": _put_at_tip, "add_updater": _updaters("AddUpdater"), "remove_updater": _updaters("RemoveUpdater"),
           "clear_updaters": _updaters("ClearUpdaters"), "suspend_updating": _updaters("SuspendUpdating"),
           "resume_updating": _updaters("ResumeUpdating"), "attach_to": _attached, "detach": _attached,

@@ -15,6 +15,8 @@ take colours, in intervals that overlap as they fall. `Film` says what each fram
 whole drew beside that part stays the whole's), play accents, which leave a paint as they found it and play on what a
 change makes of it, let a paint start on a change's first frame, take the same few paints again and again, and have
 outlines that reach far out, as a graph with a pole does. A way goes between middles taken within `REACH` of the scene's.
+In `Leaning` and `WideLeaning` scripts things are stretched and leaned too, before, while and after they turn and change
+shape: the outlines between two are those of the frame it begins on, and what the leaf does goes on them from there.
 """
 
 import math
@@ -26,6 +28,7 @@ import pytest
 import palladion as P
 from palladion import rate as R
 from palladion.animation.tests import golden
+from palladion.ir.diagnostics import DiagnosticError
 
 FPS, FRAMES = 10, 40
 PROPS = {"fill_color": 3, "fill_opacity": 1, "stroke_color": 3, "stroke_opacity": 1, "stroke_width": 1}
@@ -41,10 +44,15 @@ RATES = {"linear": lambda t: t, "smooth": smooth}
 REACH = 1024.
 
 
+def one(a, b):
+    """Whether Manim takes points for one: by how far out they lie."""
+    return all(np.all(np.abs(x - y) <= 1e-6 + 1e-5 * np.abs(y)) for x, y in ((np.real(a), np.real(b)), (np.imag(a), np.imag(b))))
+
+
 def contours(points):
     """The runs of cubic curves (n x 4 of complex points) that follow one another."""
     c = points.reshape(-1, 4)
-    cuts = [0, *(i for i in range(1, len(c)) if abs(c[i, 0] - c[i - 1, 3]) > 1e-6), len(c)]
+    cuts = [0, *(i for i in range(1, len(c)) if not one(c[i - 1, 3], c[i, 0])), len(c)]
     return [c[a:b] for a, b in zip(cuts, cuts[1:], strict=False)]
 
 
@@ -69,7 +77,7 @@ def split(curves, n):
 def stripped(c):
     """A contour without the curves at its end that go nowhere."""
     n = len(c)
-    while n > 1 and np.abs(c[n - 1] - c[n - 2, 3]).max() < 1e-6:
+    while n > 1 and one(c[n - 1], c[n - 2, 3]):
         n -= 1
     return c[:n]
 
@@ -112,11 +120,33 @@ def shares(r, arc):
     return 1 - c1, c1
 
 
-class Move:
-    """A map z -> grow(k) (z - pivot) + pivot + go(k) of every leaf of `of`, from `span.start` on."""
+class Map:
+    """z -> a z + c conj(z) + b: where a point of the plane goes that is turned, sized, stretched, leaned and moved."""
 
-    def __init__(self, of, span, go=lambda k: 0., grow=None, pivot=0.):
-        self.of, self.span, self.go, self.grow, self.pivot = of, span, go, grow, pivot
+    def __init__(self, a=1., c=0., b=0.):
+        self.a, self.c, self.b = a, c, b
+
+    def __call__(self, z):
+        return self.a * z + self.c * np.conj(z) + self.b
+
+    def after(self, m):
+        return Map(self.a * m.a + self.c * np.conj(m.c), self.a * m.c + self.c * np.conj(m.a), self(m.b))
+
+    def back(self, w):
+        w = w - self.b
+        return (np.conj(self.a) * w - self.c * np.conj(w)) / (abs(self.a) ** 2 - abs(self.c) ** 2)
+
+    @staticmethod
+    def matrix(xx, xy, yx, yy):
+        return Map((xx + yy + 1j * (yx - xy)) / 2, (xx - yy + 1j * (yx + xy)) / 2)
+
+
+class Move:
+    """What `grow(k)`, a `Map`, does about `pivot`, and then `go(k)`, to every leaf of `of` from `span.start` on. The
+    pivot goes along with what else moves the object, but one `held` to a place in the scene."""
+
+    def __init__(self, of, span, go=lambda k: 0., grow=None, pivot=0., held=False):
+        self.of, self.span, self.go, self.grow, self.pivot, self.held = of, span, go, grow, pivot, held
 
 
 class Leaf:
@@ -133,21 +163,20 @@ class Leaf:
         return 1. if span is None else span.at(k) if comes else 1 - span.at(k) if k < span.end else 1.
 
     def chain(self, k, upto=None, of=None, without=lambda m: False):
-        """`(a, b)`: where z of its own coordinates stands at frame `k` is a z + b; by the moves before `upto`
-        alone, and of these by those of all of `of`."""
-        a, b = 1., 0.
+        """The `Map` of its own coordinates to where they stand at frame `k`; by the moves before `upto` alone, and
+        of these by those of all of `of`."""
+        out = Map()
         for m in self.moves:
             if m is upto:
                 break
             if of is not None and not of <= m.of or without(m):
                 continue
-            grow, go = (1. if m.grow is None else m.grow(k)), m.go(k)
-            pivot = m.pivot
-            if m.grow is not None:
-                (x, y), (x0, y0) = (self.chain(t, m, m.of) for t in (max(k, m.span.start), m.span.start))
-                pivot = x * (pivot - y0) / x0 + y
-            a, b = grow * a, grow * (b - pivot) + pivot + go
-        return a, b
+            grow, pivot = Map() if m.grow is None else m.grow(k), m.pivot
+            if m.grow is not None and not m.held:
+                now, then = (self.chain(t, m, m.of) for t in (max(k, m.span.start), m.span.start))
+                pivot = now(then.back(pivot))
+            out = Map(grow.a, grow.c, pivot - grow(pivot) + m.go(k)).after(out)
+        return out
 
     def take(self, move):
         """`move` in the order the moves start, a part's before the whole's."""
@@ -178,8 +207,7 @@ class Piece:
         return next(f for s, f in reversed(self.outlines) if s <= k)(k)
 
     def drawn(self, k):
-        a, b = self.place(k)
-        return a * self.own(k) + b
+        return self.place(k)(self.own(k))
 
     def place(self, k):
         return self.leaf.chain(k, without=self.stays_behind)
@@ -225,12 +253,15 @@ class Film:
         return out
 
     # -- what a script does
-    def move(self, leaves, span, *, by=0., turn=0., size=1.):
+    def move(self, leaves, span, *, by=0., turn=0., size=1., to=None, about=None):
+        """`to`: a matrix `(xx, xy, yx, yy)` that every point goes straight to its image by."""
         k = span.start
-        pivot = middle([p.drawn(k) for p in self.its(leaves, k)])
+        pivot = middle([p.drawn(k) for p in self.its(leaves, k)]) if about is None else about
         grow = None if turn == 0 and size == 1 else \
-            lambda k: np.exp(1j * turn * span.at(k)) * (1 + (size - 1) * span.at(k))
-        move = Move(frozenset(map(id, leaves)), span, lambda k: span.at(k) * by, grow, pivot)
+            lambda k: Map(np.exp(1j * turn * span.at(k)) * (1 + (size - 1) * span.at(k)))
+        if to is not None:
+            grow = lambda k: Map.matrix(*(i + span.at(k) * (x - i) for x, i in zip(to, (1, 0, 0, 1), strict=True)))  # noqa: E731
+        move = Move(frozenset(map(id, leaves)), span, lambda k: span.at(k) * by, grow, pivot, about is not None)
         for leaf in leaves:
             leaf.take(move)
 
@@ -276,7 +307,7 @@ class Film:
         for side in sides:
             which = np.arange(n) * len(side) // n
             pairs.append([(side[i], j > 0 and which[j - 1] == i) for j, i in enumerate(which)])
-        way = 0. if lag else middle([p.drawn(s) for p in sides[1]], REACH) - middle([p.drawn(s) for p in sides[0]], REACH)
+        way = 0. if lag and n > 1 else middle([p.drawn(s) for p in sides[1]], REACH) - middle([p.drawn(s) for p in sides[0]], REACH)
         looks = [[{q: np.asarray(p.seen(q, s, False) if copy and stays else p.look(q, s)) * (0. if copy and q.endswith("opacity") else 1.) for q in PROPS}
                   for p, copy in side] for side in pairs]
         outlines = [aligned(a.drawn(s), b.drawn(s)) for (a, _), (b, _) in zip(*pairs, strict=True)]
@@ -284,15 +315,15 @@ class Film:
             self._stop(leaves, s)
         for j in range(n):
             (host, copy), other_copy = pairs[not stays][j], pairs[stays][j][1]
-            a, b = host.place(s)
-            p, q = ((z - b) / a for z in (outlines[j][0] + (0. if stays else way), outlines[j][1] - (way if stays else 0.)))
+            place = host.place(s)
+            p, q = outlines[j][0] + (0. if stays else way), outlines[j][1] - (way if stays else 0.)
 
             def progress(k, j=j):
                 return span.at(k, j, n, lag)
 
-            def between(k, p=p, q=q, progress=progress):
+            def between(k, p=p, q=q, progress=progress, place=place):
                 c0, c1 = shares(progress(k), arc)
-                return c0 * p + c1 * q
+                return place.back(c0 * p + c1 * q)
 
             begins = {x: [(-1, None, looks[0][j][x])] for x in PROPS}
             if copy:
@@ -363,6 +394,7 @@ class Script:
     """One random script, said to the SDK and to the model at once."""
 
     OBJECTS, PLAYS, PARTS = 3, (2, 6), (0, 0, 1, 2, 3)
+    MOVES = "shift", "turn", "size"
 
     def __init__(self, seed, *, overlaps=False):
         self.rng = rng = random.Random(seed)
@@ -396,10 +428,10 @@ class Script:
     def act(self, start):
         rng = self.rng
         i, frames, rate = rng.randrange(len(self.objects)), rng.randint(3, 12), rng.choice(("linear", "smooth"))
-        what = rng.choice(("transform", "transform", "replace", "shift", "turn", "size", "colour"))
+        what = rng.choice(("transform", "transform", "replace", *self.MOVES, "colour"))
         span, kw = Span(start, frames, rate), {"run_time": frames / FPS, "rate_func": getattr(R, rate)}
         (handle, leaves), its = self.objects[i], [i]
-        moves = what in ("shift", "turn", "size")
+        moves = what in self.MOVES
         if self.whole is not None and moves and rng.random() < .5:
             handle, leaves, its = self.whole, [x for _, ls in self.objects for x in ls], [*range(len(self.objects))]
 
@@ -441,10 +473,22 @@ class Script:
             f = rng.uniform(.4, 2.)
             self.plays.append((start, handle.animate(**kw).scale(f)))
             self.film.move(leaves, span, size=f)
+        elif what == "stretch":
+            f, axis = rng.choice((.4, .7, 1.4, 2.)), rng.randrange(2)
+            self.plays.append((start, handle.animate(**kw).stretch(f, axis)))
+            self.film.move(leaves, span, to=(1., 0., 0., f) if axis else (f, 0., 0., 1.))
+        elif what == "lean":
+            m, at = (1., rng.uniform(-.8, .8), rng.uniform(-.4, .4), 1.), complex(rng.uniform(-2, 2), rng.uniform(-2, 2))
+            self.plays.append((start, handle.animate(**kw).apply_matrix([m[:2], m[2:]], about_point=(at.real, at.imag, 0.))))
+            self.film.move(leaves, span, to=m, about=at)
         else:
             rgb = np.array(colour(rng)) / 255
             self.plays.append((start, handle.animate(**kw).set_color(code(rgb))))
             self.film.colour(leaves, span, {"fill_color": rgb, "stroke_color": rgb})
+
+
+class Leaning(Script):
+    MOVES = "shift", "turn", "turn", "stretch", "lean"
 
 
 FEW = [(255, 80, 80), (70, 90, 255), (40, 200, 90)]
@@ -454,6 +498,7 @@ class Wide(Script):
     """Scripts of the other kinds of plays too, on few frames, so that plays start together and paints come again."""
 
     OBJECTS, PLAYS, PARTS = 2, (8, 14), (0, 1, 2, 2, 3, 3)
+    GROWS = "size", "turn"
 
     def __init__(self, seed):
         self.often = random.Random(seed).sample(range(1, FRAMES - 12), 4)
@@ -531,9 +576,9 @@ class Wide(Script):
             handle, leaves = handle[j], [leaves[j]]
             if leaves[0].pieces[0].nothing is not None:
                 return None
-        does = rng.choice(("shift", "size", "turn", "colour", "change", "change") if what == "part" else
-                          ("colour",) if what == "colour" else ("shift", "size", "turn", "to"))
-        if does in ("size", "turn") and what == "part" and len(leaves[0].pieces) > 1:
+        does = rng.choice(("shift", *self.GROWS, "colour", "change", "change") if what == "part" else
+                          ("colour",) if what == "colour" else ("shift", *self.GROWS, "to"))
+        if does in self.GROWS and what == "part" and len(leaves[0].pieces) > 1:
             does = "shift"  # else refused by name: what the whole drew beside it would turn with it
         if self.busy(i, start, "colour", "accent") if does == "colour" else self.busy(i, start, "move"):
             return None
@@ -565,6 +610,10 @@ class Wide(Script):
         elif does == "turn":
             self.film.move(leaves, span, turn=v.real)
             play = P.Rotate(handle, v.real, **kw)
+        elif does == "stretch":
+            f, axis = 1.2 + .4 * v.real, int(v.imag > 0)
+            self.film.move(leaves, span, to=(1., 0., 0., f) if axis else (f, 0., 0., 1.))
+            play = handle.animate(**kw).stretch(f, axis)
         else:
             self.film.move(leaves, span, size=1.2 + .4 * v.real)
             play = handle.animate(**kw).scale(1.2 + .4 * v.real)
@@ -573,6 +622,11 @@ class Wide(Script):
     def say(self, span, i, what, play):
         self.said.append((what, i, span.start, span.end))
         self.plays.append((span.start, play))
+
+
+class WideLeaning(Wide):
+    MOVES = Leaning.MOVES
+    GROWS = "size", "turn", "turn", "stretch", "stretch"
 
 
 # -- the engine's side ---------------------------------------------------------------------------
@@ -612,9 +666,15 @@ def apart(got, want):
 
 
 def check(seed, pld_ir, tmp_path, kind=Script, **kw):
-    """The script, and the worst of its frames: `(points, paint, frame)`."""
+    """The script, and the worst of its frames: `(points, paint, frame)`; none where it turns or sizes what goes to another
+    shape part by part, which is refused by name."""
     script = kind(seed, **kw)
-    ev = golden.Evaluated(pld_ir, script.scene, tmp_path)
+    try:
+        ev = golden.Evaluated(pld_ir, script.scene, tmp_path)
+    except DiagnosticError as e:
+        if "Leave out lag_ratio" in str(e) and any(what in ("transform", "replace") and more[1] for what, _, _, _, _, *more in script.said):
+            return script, (0., 0., 0)
+        raise
     return script, max((*apart(drawn(ev, k), script.film.drawn(k)), -k) for k in range(FRAMES))
 
 
@@ -633,4 +693,10 @@ def test_and_one_whose_moves_overlap(seed, pld_ir, tmp_path) -> None:
 @pytest.mark.parametrize("seed", range(60))
 def test_and_one_of_every_kind_of_play(seed, pld_ir, tmp_path) -> None:
     script, (points, look, k) = check(seed, pld_ir, tmp_path, Wide)
+    assert points < 1e-9 and look < 1e-9, (-k, script.said)
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_and_one_that_stretches_and_leans_what_turns_and_changes_shape(seed, pld_ir, tmp_path) -> None:
+    script, (points, look, k) = check(seed, pld_ir, tmp_path, Leaning if seed % 2 else WideLeaning, **({"overlaps": True} if seed % 4 == 1 else {}))
     assert points < 1e-9 and look < 1e-9, (-k, script.said)

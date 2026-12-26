@@ -8,11 +8,13 @@ import palladion.shader;
 #include "lamps_of.slang"
 
 struct ArrivesAt : IArriving {
-    LampShares shares;
+    Lit* lit;
     Surface at;
     int2 p;
     bool leans;  // an image or a shader leans the surface from its normal
-    float share(uint lamp) { return lampArrives(shares, p, at, lamp); }
+    float share(uint lamp) {
+        return shareAt(lit, lamp, p, at);
+    }
 #ifdef VIEW_AROUND
     Round around(Lit* lit, float up) { return roundIn(lit->around, p, at, leans, up); }
 #endif
@@ -30,8 +32,8 @@ Scattering scatteringOf(Lit* lit, Surface f, int2 p, out Look d, out bool leans,
         const Placed place = placeOf(chunk);
         const Corners t = cornersOf(f.triangle, chunk, place);
         if (d.meta.w != 0u) {
-            float3 w = max(t.shares(float2(p) + f.place, pictureSize()), 0.0);
-            d.base.rgb = surfaceColour(d, dot(d.base.rgb, t.point(w / (w.x + w.y + w.z))) + d.params.y);
+            float3 wx, wy, w = sharesAt(t, float2(p) + f.place, pictureSize(), wx, wy);
+            d.base.rgb = surfaceColour(d, dot(d.base.rgb, t.point(nearestIn(w, wx, wy))) + d.params.y);
         }
         float3 leant;
         if (hasImages(chunk.looks) && wearImages(d, place, SHADED->draws, t, float2(p) + f.place, pictureSize(), leant)) {
@@ -76,8 +78,8 @@ float4 surfaceLight(Lit* lit, Surface f, int2 p) {
     if (alone) return float4(roundHalf3(d.emission.rgb), d.emission.w);
 #endif
     if (!f.lit) return float4(roundHalf3(d.base.rgb), ownLight(chunkOf(SHADED, f.triangle).looks) ? 1.0 : 0.0);
-    const ArrivesAt arriving = { lit->shares, f, p, leans };
-    return float4(roundHalf3(litLight(lit, s, SHADED->step[0].env.rgb, open, arriving)), 1.0);
+    const ArrivesAt arriving = { lit, f, p, leans };
+    return float4(roundHalf3(litLight(lit, s, f.flat, SHADED->step[0].env.rgb, open, drawOf(SHADED, f.triangle), arriving)), 1.0);
 }
 
 // Of a pixel whose four samples see one surface, or nothing: what litSamples gives of each. False for another pixel.

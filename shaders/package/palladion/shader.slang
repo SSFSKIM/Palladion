@@ -19,6 +19,7 @@
 //        lerp(mean, pattern, resolved(period, max(length(at.positionX), length(at.positionY))))
 //  - Colours are linear light in the sRGB primaries, but for a paint's, which are sRGB-encoded.
 module shader;
+#include "palladion/light_colour.slang"
 
 [__AttributeUsage(_AttributeTargets.Var)]
 public struct ColorAttribute {}
@@ -38,14 +39,37 @@ public float resolved(float period, float step) { return saturate(0.5 * period /
 // A random number in [0, 1) for each cell of a grid, the same bits on every machine. `number` tells apart what draws from
 // one seed: let it be a value of Params, or two shapes with one paint have the same grain. A grain that looks alike at
 // every size has cells of the frame's units: int3(int2(floor(at.position / size)), 0).
-public float random(uint seed, uint number, int3 cell) {
+public float random(uint seed, uint number, int3 cell) { return random3(seed, number, cell).x; }
+public float3 random3(uint seed, uint number, int3 cell) {  // three of them at once
     uint3 v = uint3(cell) ^ uint3(seed, number * 0x9e3779b9u, seed * 0x85ebca6bu + number);
     // PCG's three-dimensional hash (Jarzynski and Olano, "Hash Functions for GPU Rendering", 2020).
     v = v * 1664525u + 1013904223u;
     v += v.yzx * v.zxy;
     v ^= v >> 16u;
     v += v.yzx * v.zxy;
-    return float(v.x >> 8) * 0x1p-24;
+    return float3(v >> 8) * 0x1p-24;
+}
+
+// Clouds, smoke, marble, worn paint: a field that goes smoothly up and down about once a unit, 0 to 1 and 0.5 in the mean, with
+// no direction or grid to be seen (Perlin's, 1985). Of several `octaves`, up to 8, each is twice as fine as the one before it and half
+// as strong; those finer than `width`, how wide a pixel or a step is there, fade out and are not worked out. What scales the
+// place scales the width: noise(seed, 3.0 * at.own, 3.0 * width, 5).
+public float noise(uint seed, float3 at, float width = 0.0, int octaves = 1) {
+    float sum = 0.0, share = 1.0;
+    for (int k = 0; k < 8 && k < octaves; ++k) {
+        const float seen = resolved(1.0, width);
+        if (seen <= 0.0) break;
+        const float3 cell = floor(at), t = at - cell, w = t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+        float here = 0.0;
+        [ForceUnroll] for (uint c = 0u; c < 8u; ++c) {
+            const int3 corner = int3(int(c & 1u), int(c >> 1 & 1u), int(c >> 2));
+            const float3 side = select(corner == int3(1), w, 1.0 - w);
+            here += side.x * side.y * side.z * dot(random3(seed, uint(k), int3(cell) + corner) * 2.0 - 1.0, t - float3(corner));
+        }
+        sum += share * seen * here;
+        at *= 2.0, width *= 2.0, share *= 0.5;
+    }
+    return saturate(0.5 + 0.85 * sum);
 }
 
 // sRGB's curve and its inverse, for each part of a colour: carried on above 1, and below 0 the same curve turned over. What
@@ -437,6 +461,9 @@ public struct MaterialPoint {
     public float3 flatNormal;                      // the triangle's, likewise
     public float3 toEye;                           // unit, back to who sees the point: the camera, or a mirror
     public bool front;                             // the side the triangle faces
+    public bool cut;                               // it lies inside the thing, where that is cut open: `own` is the place there, and
+                                                   // what is read of the mesh is 0
+    public bool insideGiven;                       // then: `inside=` is stated, and `base` is that colour
     public float2 uv, uvX, uvY;                    // kReadsUv
     public float2 uv2, uv2X, uv2Y;                 // kReadsUv2
     public float4 color;                           // kReadsColor
@@ -447,9 +474,11 @@ public struct MaterialPoint {
     // For the engine: the mesh's tangent in the scene, and its (u, v)'s hand, 1 or -1, turned over by a transform that
     // mirrors; a hand of 0 where the mesh has none.
     public float4 tangent;
+    public float steps;                            // for the engine: how many of ...X and ...Y go to a pixel: 1, and 1024 where a
+                                                   // place is asked for without its pixel (docs/doperpowers/specs/2026-12-25-materials-exactly.md)
 
     // The metres that a pixel covers here, along the way it covers most.
-    public property float pixel { get { return sqrt(max(dot(positionX, positionX), dot(positionY, positionY))); } }
+    public property float pixel { get { return steps * sqrt(max(dot(positionX, positionX), dot(positionY, positionY))); } }
 
     // A picture upright over (u, v) from 0 to 1, v upwards, filtered to what the pixel covers. (`nonuniform`: one dispatch shades
     // surfaces whose textures differ.)
@@ -510,7 +539,7 @@ public struct Material {
     internal float share;
 
     // Light of its own, in cd/m2.
-    [mutating] internal void emit(float3 light) { radiance = max(light, 0.0); }
+    [mutating] internal void emit(float3 light) { radiance = light; }
     public Material emitting(float3 light) {
         Material m = this;
         m.emit(light);
@@ -555,22 +584,24 @@ public struct Material {
         return m;
     }
 
-    // For the engine: the 16 bytes a surface's material is handed on in, `exposure` times its radiance.
+    // For the engine: the 16 bytes a surface's material is handed on in, as light: turned to its primaries, and only then held
+    // to what each can be; `exposure` times its radiance.
     public uint4 packed(float exposure) {
-        if (alone) return packedLight(radiance * exposure, share);
-        const uint3 b = uint3(sqrt(base) * 1023.0 + 0.5);
+        const float3 light = toLight(radiance) * exposure;
+        if (alone) return packedLight(light, share);
+        const uint3 b = uint3(sqrt(saturate(toLight(base))) * 1023.0 + 0.5);
         const uint4 u = uint4(float4(metal, roughness, bends ? sqrt(saturate(bent.spread)) : 0.0, open) * 255.0 + 0.5);
         const uint flags = bends ? kBends : 0u;
         uint last = bends ? octahedral(bent.direction, kHalfFine) : 0u;
         if (share < 1.0) last = 1u << 31 | (bends ? octahedral(bent.direction, kHalfCoarse) | uint(share * 127.0 + 0.5) << 24 : uint(share * 65535.0 + 0.5));
-        return uint4(b.x | b.y << 10 | b.z << 20 | flags << 30, u.x | u.y << 8 | u.z << 16 | u.w << 24, sharedExponent(radiance * exposure), last);
+        return uint4(b.x | b.y << 10 | b.z << 20 | flags << 30, u.x | u.y << 8 | u.z << 16 | u.w << 24, sharedExponent(max(light, 0.0)), last);
     }
 }
 
 // A metal (1) or not (0), rough (1) or polished (0). `base` is the colour of what it sends back.
 public Material metalRough(float3 base, float metal, float roughness) {
     Material m;
-    m.base = saturate(base);
+    m.base = base;
     m.metal = saturate(metal);
     m.roughness = saturate(roughness);
     m.radiance = 0.0;
@@ -646,7 +677,10 @@ public struct ArrivingLamp {
 }
 public static const uint kMostLamps = 4u;
 
-// What arrives at a point of a surface. Every light is linear and in cd/m2, whatever the camera's exposure.
+// What arrives at a point of a surface. Every light is linear and in cd/m2, whatever the camera's exposure, in the sRGB
+// primaries as every colour here. Light can be more saturated than those hold, a red lamp's on red say: a part of it is then
+// a little below 0. So take a power or a root of max(light, 0.0), and let a step() go by an Amount: those are made of the
+// light itself and are never below 0.
 public struct Arriving {
     public ArrivingLamp lamps[kMostLamps];  // those that the scene names (`lamps=[sun]`), in that order
     public Amount together;   // of all lamps, named or not, their shadows and angles in it: 1 is what the strongest alone gives a
@@ -689,7 +723,7 @@ public struct Answer {
 
     // For the engine: the 16 bytes that it is handed on in.
     public uint4 packed(float exposure) {
-        return light ? packedLight(colour * exposure, share) : packedShown(colour, share);
+        return light ? packedLight(toLight(colour) * exposure, share) : packedShown(colour, share);
     }
 }
 // A linear colour as the picture is to show it: no look and no exposure changes it, as they change none of a drawing. Brighter
@@ -710,6 +744,23 @@ public Answer asLight(float3 amount) {
     return a;
 }
 
+// For the engine: an answer that is the one for a share 1 - w of the shutter, and for the rest the other. Of a drawing's colour and of
+// light there is no middle: the longer one stands.
+public Answer mixedAnswers(Answer a, Answer b, float w) {
+    const bool later = w > 0.5;
+    if (a.light != b.light) {
+        Answer o = a;
+        if (later) o = b;
+        o.share = lerp(a.share, b.share, w);
+        return o;
+    }
+    const float2 covers = float2((1.0 - w) * a.share, w * b.share);
+    const float all = covers.x + covers.y;
+    a.colour = all > 0.0 ? (covers.x * a.colour + covers.y * b.colour) / all : a.colour;
+    a.share = all;
+    return a;
+}
+
 // A surface that is painted: what it shows follows from how much light arrives there, by a rule of the author's. A shade with a
 // colour of its own, a shadow with a drawn edge. Nothing is added to the answer, and glass, air, bloom and focus lie over it as
 // over anything else. `reads` is of kReads*; `lamps` is how many the scene names, 0 to 4. In a blurred frame it is asked once, for
@@ -719,6 +770,47 @@ public interface IPaintedSurface {
     static const uint reads;
     static const uint lamps;
     static Answer eval(Params p, MaterialPoint at, Arriving light);
+}
+
+// A painted surface whose light is told at a place that it says: the middle of a brush mark, of a tile, of a leaf. Every pixel that
+// says one place is told the same light, that of the place and not the pixel's own. So a mark has one tone from edge to edge,
+// holds still from frame to frame, and changes as a whole as the sun goes round:
+//
+//     struct Strokes : ILitAtPlace {
+//         struct Params { float size; [Color] float3 shade, light; }
+//         static const uint reads = 0, lamps = 1;
+//         static LightPlace place(Params p, PlacePoint at) {
+//             const float3 middle = (floor(at.own / p.size) + 0.5) * p.size;
+//             return { ontoSurface(at, middle, 0.01), at.normal, 0.02 };  // on the surface, or it is in its own shadow
+//         }
+//         static Answer eval(Params p, MaterialPoint at, Arriving light) {
+//             return shown(lerp(p.shade, p.light, light.lamps[0].lit.value));
+//         }
+//     }
+//
+// `eval` runs at each pixel as ever, and its Arriving is the place's but for `open` and `around`, which stay the pixel's; no amount of
+// a place has a slope. `place` is told nothing that hangs on who looks: a mark that did would swim.
+public interface ILitAtPlace : IPaintedSurface {
+    static LightPlace place(Params p, PlacePoint at);
+}
+public struct PlacePoint {
+    public float3 own, normal;  // in the surface's own space, the normal unit and of its front
+    public float2 uv, uv2;      // kReadsUv, kReadsUv2
+    public float4 color;        // kReadsColor
+    public float value;         // kReadsValue
+}
+public struct LightPlace {
+    public float3 own, normal;  // likewise; the normal of any length. Seen from behind, the engine turns it over
+    public float clear;         // metres along the normal, 0 or more: what stands nearer throws no shadow on it, the surface itself most of all
+}
+
+// A mark's middle, which mostly lies beside the surface, moved along the normal onto it. Every pixel works that out from its own
+// point, and all of a mark have to say one place to the last bits or so, or each is a place of its own, with its own light and at the
+// cost of its own rays: so the way is held to steps of `step`, a tenth of a mark say, in the surface's own space. The normal, too, has
+// to be the mark's and not the pixel's: on what is round, one that follows from `middle`.
+public float3 ontoSurface(PlacePoint at, float3 middle, float step) {
+    const float3 out = normalize(at.normal);
+    return middle + out * (rint(dot(at.own - middle, out) / step) * step);
 }
 
 // ---- For the engine: a packed material read again ------------------------------------------------------------------

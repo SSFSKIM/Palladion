@@ -106,8 +106,9 @@ enum SurfaceValue : ubyte { X = 0, Y = 1, Z = 2, Formula = 3, Vertex = 4 }
 /// up. Rectangle: an evenly bright panel, `width` by `height` in its local XY plane, that shines along its local -Z;
 /// its transform's scale counts towards its size. Sky: light by the height above the horizon alone, from LightColor
 /// overhead and HorizonColor to GroundColor below. Fill: the same light from every side, which only what is near
-/// darkens; an artist's, not of the world. A composition has one Sky or any Environments, and one Fill.
-enum LightKind : ubyte { Directional = 0, Environment = 1, Rectangle = 2, Sky = 3, Fill = 4 }
+/// darkens; an artist's, not of the world. Ball: a lamp at a place, evenly bright all round, whose light may be held to a
+/// cone about its local -Z. A composition has one Sky or any Environments, and one Fill.
+enum LightKind : ubyte { Directional = 0, Environment = 1, Rectangle = 2, Sky = 3, Fill = 4, Ball = 5 }
 
 /// How scene light becomes a picture's colours, by name (palladion/ir/look.h). Display-referred content is the same
 /// under each.
