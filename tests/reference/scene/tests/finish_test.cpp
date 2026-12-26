@@ -87,7 +87,7 @@ TEST(ExactFinish, ManyPlacesInAPixel) {
     const Screens s = screens("film-2", output);
     const Look own = look.with(output.peak, 1, pq), bright = look.with(100, 1);
     Unfinished u = black(side, side, f);
-    for (float& v : u.bloom) v = 0.5f;
+    for (float& v : u.bloom) v = 0.5f / float(u.cells * u.cells);
     std::vector<std::vector<std::pair<Vec, Vec>>> places(side * side);
     u.seen_count.clear(), u.seen_from.clear();
     for (std::size_t p = 0; p < places.size(); ++p) {
@@ -120,7 +120,7 @@ TEST(ExactFinish, ManyPlacesInAPixel) {
         squares += off * off, stated += error * error, most = std::max(most, std::fabs(off) / error);
       }
     }
-    EXPECT_LT(squares, 1.5 * stated) << pq;
+    EXPECT_LT(squares, 1.5 * stated) << pq << ": off by " << std::sqrt(squares / (3 * side * side)) << " codes, stated " << std::sqrt(stated / (3 * side * side));
     EXPECT_GT(squares, 0.02 * stated) << pq;  // and it is no loose bound
     EXPECT_LT(stated / (3 * side * side), 1) << pq;
     EXPECT_LT(most, 5) << pq;
