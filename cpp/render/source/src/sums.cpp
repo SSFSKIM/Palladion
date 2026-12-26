@@ -63,11 +63,11 @@ U SumsSource::begun(U stream, U frame) {
     if (const auto found = begun_.find(frame); found != begun_.end()) return found->second;
   }
   U sums = 0;
-  for (U asked = std::min(64u, with_.most);; asked = asked > with_.most / 8 ? with_.most : 8 * asked) {
-    const auto whole = of(asked)->describe(stream, frame);
-    if (whole && whole->refusal.empty()) sums = with_.standing(*whole);
-    if (sums < asked || asked == with_.most) break;
-  }
+  const auto standing = [&](U of_first) {
+    const auto d = of(of_first)->describe(stream, frame);
+    return d && d->refusal.empty() ? with_.standing(*d) : loop::Engine::Standing{};
+  };
+  if (const U ever = standing(1).ever) sums = standing(std::min(ever, with_.most)).now;
   std::lock_guard l(m_);
   return begun_.try_emplace(frame, sums).first->second;
 }

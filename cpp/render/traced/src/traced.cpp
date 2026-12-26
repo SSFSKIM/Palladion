@@ -12,6 +12,7 @@
 #include "../../view3d/src/images_step.h"
 #include "../../view3d/src/lit_step.h"
 #include "palladion/graph/forms.h"
+#include "palladion/ir/look.h"
 #include "palladion/render/exprnodes/form.h"
 #include "palladion/render/light/lamps.h"
 #include "palladion/render/rays/met.h"
@@ -79,7 +80,8 @@ static_assert(sizeof(State) == 32);
 // A node's samples of all pixels together, about: 60 to 120 ms of an L4 for three scenes, and what an edit waits for.
 constexpr U kSamples = 16 << 20;
 static_assert(kPieces >= 2 * kSamples / 64 / kPiece);  // each place's last may be a small one
-// Of each pixel by the first node: enough to tell how far off eight by eight of them are, and for a large picture as many as it has time for.
+// Of each pixel by the first node: enough to tell how far off eight by eight of them are, and for a large picture as many as it has time for:
+// the second node brings each place to eight (traced_sums.slang, kFewest).
 U first_samples(A width, A height) { return U(std::clamp<A>(kSamples / (width * height), 4, 8)) / 4 * 4; }
 A places_of(A width, A height) { return ((width + 7) / 8) * ((height + 7) / 8); }
 
@@ -362,7 +364,10 @@ U at_once(U width, U height, A limit) {
   return U(std::clamp<A>(limit / 4 * 3 / sum, 1, 3) - 1);  // the rest is for the scene's structures; two keep the card busy: a part is long
 }
 A told_bytes(U sums) { return sizeof(State) + sizeof(State::After) * A(sums); }
-U most_sums(U width, U height, U samples) { return U(std::clamp<A>((A(width) * height * samples + kSamples - 1) / kSamples, 8, 1 << 14)); }
+U most_sums(U width, U height, U samples) {
+  const U doublings = std::bit_width(samples);  // no place gets more at once than it had
+  return U(std::min<A>((A(width) * height * samples + kSamples - 1) / kSamples + doublings, 1 << 14));
+}
 
 std::string refusal(const scene::FrameDescription& d) {
   const scene::Scene3& s = *d.scene3;
@@ -401,7 +406,7 @@ std::vector<std::shared_ptr<const rays::Casters>> Things::all() const {
   return out;
 }
 
-NodeRef add_view(GraphBuilder& b, const scene::FrameDescription& d, const Things& things, const std::vector<Input>& formulas, U sums) {
+NodeRef add_view(GraphBuilder& b, const scene::FrameDescription& d, const Things& things, const std::vector<Input>& formulas, std::string_view view_transform, U sums) {
   const auto scene = [&](const std::shared_ptr<const rays::Casters>& c) { return c ? std::vector{Input::of(rays::add_scene(b, *c))} : std::vector<Input>{}; };
   if (!things.seen) throw std::invalid_argument("ALL_LIGHT_UNSUPPORTED: a frame whose 3D shows no surface");
   const auto seen = scene(things.seen), casters = scene(things.casters.opaque), veils = scene(things.casters.translucent);
@@ -409,10 +414,13 @@ NodeRef add_view(GraphBuilder& b, const scene::FrameDescription& d, const Things
   const bool shown = shows_some(*d.scene3);
   const ir::Hash through = taken_by(*d.scene3).hash;
   const std::vector<Input> rows = rays::met::add_looks(b, *d.scene3);
+  schema::Look look = schema::Look::Film;
+  for (const ir::Look& l : ir::kLooks)
+    if (l.view_transform == ir::shown_by(view_transform, d.view->look)) look = l.id;
   std::vector<Input> before;
   sums = std::max(sums, 1u);
   for (U part = 0; part < sums; ++part)
-    before = {Input::of(b.add(kLightSum, {Value::of(d.view->hash), Value::of(d.scene3->hash), Value::u32(steps / 2), Value::of(through), Value::boolean(shown), Value::u32(U(d.view->look)), Value::u32(part)},
+    before = {Input::of(b.add(kLightSum, {Value::of(d.view->hash), Value::of(d.scene3->hash), Value::u32(steps / 2), Value::of(through), Value::boolean(shown), Value::u32(U(look)), Value::u32(part)},
                               {formulas, seen, casters, veils, rows, before}))};
   return b.add(kView, {Value::f32s(background_of(*d.view)), Value::boolean(shown), Value::u32(sums)}, {before});
 }

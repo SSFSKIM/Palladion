@@ -19,7 +19,7 @@ struct Named final : loop::JobSource {
   }
   U frames(U, U pos) const override { return pos + 1; }
 };
-// A film whose sums are off by 8, 4, 2.7 ... codes; `stood`: how many of each frame's are in the store.
+// A film whose sums are off by 8, 4, 2.7 ... codes; `stood`: how many of each frame's were made before, of which the last three are in the store.
 struct Job {
   std::vector<U> stood;
   std::vector<std::string> made;
@@ -30,8 +30,8 @@ struct Job {
     source = std::make_unique<SumsSource>(SumsSource::With{
         .of = [](U sums) { return std::make_shared<Named>(sums); }, .has = std::move(has), .enough = enough, .most = most,
         .standing = [this](const loop::Described& d) {
-          const U sums = U(std::stoul(d.name.substr(d.name.find(':') + 1)));
-          return d.frameKey < stood.size() ? std::min(stood[d.frameKey], sums) : 0;
+          const U sums = U(std::stoul(d.name.substr(d.name.find(':') + 1))), far = d.frameKey < stood.size() ? stood[d.frameKey] : 0;
+          return loop::Engine::Standing{sums + 3 > far ? std::min(far, sums) : 0, far};
         }});
     more.positions = source->positions();
     source->begin([this](loop::StreamMore m) { more = std::move(m); });

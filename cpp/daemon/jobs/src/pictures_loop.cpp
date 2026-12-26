@@ -1,5 +1,6 @@
 // Pictures drawn by the frame loop (picture_path.h, loop_request.h): one job, its frames read back in order.
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cstring>
 #include <exception>
@@ -42,7 +43,7 @@ class LoopPictures final : public PicturePath {
     // How good a picture is to be is in no product's key: a better one goes on from where that ended.
     ir::Hash epoch = by_.render_epoch;
     if (by_.light) {
-      const std::string text = epoch.hex() + " light within " + std::to_string(by_.light.codes) + " codes or by samples " + std::to_string(by_.light.samples);
+      const std::string text = epoch.hex() + " light within " + std::to_string(std::bit_cast<std::uint32_t>(by_.light.codes)) + " or by samples " + std::to_string(by_.light.samples);
       epoch = ir::blake3({reinterpret_cast<const std::uint8_t*>(text.data()), text.size()});
     }
     m_ = {epoch, by_.preset->key, by_.device, by_.preset->table.settings->output_width,

@@ -545,7 +545,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   if (roots.sums && has_3d(*description)) {
     things = traced::Things::of(description, mesh_bytes);
     if (!things->seen) things.reset();
-    else roots.traced = [&](graph::GraphBuilder& b, const std::vector<graph::Input>& formulas) { return traced::add_view(b, *description, *things, formulas, roots.sums); };
+    else roots.traced = [&](graph::GraphBuilder& b, const std::vector<graph::Input>& formulas) { return traced::add_view(b, *description, *things, formulas, settings.view_transform, roots.sums); };
   }
   if (!roots.sums && description->around && registry_->kind(sky::kSkyLight)) {
     roots.lit = true;

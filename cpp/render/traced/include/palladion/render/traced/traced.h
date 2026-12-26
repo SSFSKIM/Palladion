@@ -21,6 +21,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "palladion/graph/graph.h"
@@ -46,13 +47,13 @@ struct State {
   };
 };
 std::uint64_t told_bytes(std::uint32_t sums);
-/// When a sum is good enough: no place but one in a thousand is off by more than `codes`, or a pixel has `samples` in the mean.
-/// What isn't asked for is 0.
+/// When a sum is good enough: no place but one in a thousand is off by more than `codes`, or a pixel has `samples` in the mean, or no
+/// place is off at all, which more samples would not change. What isn't asked for is 0.
 struct Enough {
   float codes = 0;
   std::uint32_t samples = 0;
   explicit operator bool() const { return codes > 0 || samples; }  // whether all the light is asked for
-  bool operator()(const State::After& a) const { return (codes > 0 && a.worst <= codes) || (samples && a.samples >= float(samples)); }
+  bool operator()(const State::After& a) const { return a.worst <= codes || (samples && a.samples >= float(samples)); }
 };
 /// After so many sums a frame ends, whatever it is off by: `samples` a pixel of this size in the mean, about.
 std::uint32_t most_sums(std::uint32_t width, std::uint32_t height, std::uint32_t samples);
@@ -71,8 +72,9 @@ struct Things {
   std::vector<std::shared_ptr<const rays::Casters>> all() const;  // `seen` first: of a regions::Producers' rays it is the first scene
 };
 /// The view of the first so many of a frame's sums, one at least. `formulas`: the surfaces given as a formula, as graph::formula_surfaces adds
-/// them. The frame must show some surface.
-graph::NodeRef add_view(graph::GraphBuilder&, const scene::FrameDescription&, const Things&, const std::vector<graph::Input>& formulas, std::uint32_t sums);
+/// them. `view_transform`: the preset's, which may show the frame by another look than its own (ir::shown_by): grain is judged as that
+/// shows it. A finish's exposure is not in it: pictures that differ in that alone share their sums. The frame must show some surface.
+graph::NodeRef add_view(graph::GraphBuilder&, const scene::FrameDescription&, const Things&, const std::vector<graph::Input>& formulas, std::string_view view_transform, std::uint32_t sums);
 
 /// After view3d's and rays' kinds. Vulkan with rays alone.
 void register_traced(graph::Registry&);

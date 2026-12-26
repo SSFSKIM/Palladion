@@ -297,11 +297,14 @@ class Engine {
   // Failure::Instantiation, by name).
   Failure failure(JobId job);
   std::string failureText(JobId job);
-  // How much of what a description makes for later (graph::Form::for_later) is there to go on from: how many products were made,
-  // each from the one before, up to the last one that is stored and trusted; 0: none is. Of several such chains, the least.
+  // How much of what a description makes for later (graph::Form::for_later) is there to go on from, `now`: how many products were
+  // made, each from the one before, up to the last one that is stored and trusted; 0: none is. A store lets the older ones of a chain
+  // go first, so a description that ends before those that are left finds none. `ever`: how far the chain was asked for so far, by any
+  // description, however short this one is: whoever wants to know what is there asks with one as long as that. Of several chains, the least.
   // `preset`, `registry`, `epoch`: its job's. For a source whose positions leave such products to the next one (frames() is 0):
   // of a job that was stopped and is asked for again, those before that one have nothing left to make. Any thread.
-  std::uint32_t standing(const Described& d, const graph::ResolvedPreset& preset, const graph::RegistrySnapshot& registry, const ir::Hash& epoch) const;
+  struct Standing { std::uint32_t now = 0, ever = 0; };
+  Standing standing(const Described& d, const graph::ResolvedPreset& preset, const graph::RegistrySnapshot& registry, const ir::Hash& epoch) const;
   // Whether an error of the kind that can end a job as Impossible or Instantiation came up in it: an answer the layer's
   // contract rules out, state the engine should have had, or a source or a loader that threw. Where none did, what the job
   // asked for is what ended it, and another renderer may well draw it.
@@ -661,6 +664,7 @@ class Engine {
   };
   std::shared_ptr<TicketCounts> productTickets_ = std::make_shared<TicketCounts>();
   std::atomic<std::size_t> discardedHolds_{0};
+  std::map<ir::Hash, std::uint32_t> ever_;  // under eM_, by the key of a chain's first product: Standing::ever
   std::multimap<AttemptId, std::shared_ptr<Kept>> kept_;  // under eM_: output holds out of their units' tracks
   gpu::Budget* masterBudget_ = nullptr;  // the master class's child of the frame budget, under an edit reserve
   std::thread sampler_;  // the load sampler while a ceiling is set; the reserve's linger tick

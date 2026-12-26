@@ -33,7 +33,7 @@ class SumsSource final : public loop::JobSource {
     std::uint32_t most = 1;
     /// How many sums of a description are in the store (loop::Engine::standing, with the job's own); none: a frame that was begun
     /// before is made from the beginning.
-    std::function<std::uint32_t(const loop::Described&)> standing{};
+    std::function<loop::Engine::Standing(const loop::Described&)> standing{};
     /// What each sum of a frame says of itself as it is done, on the stream's thread.
     std::function<void(std::uint32_t frame, const traced::State&)> heard{};
   };

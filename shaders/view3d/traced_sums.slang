@@ -20,6 +20,7 @@
 //
 // The list's order is the card's and changes no byte: a place's samples hang on nothing but its own number, and are added in their order.
 #include "palladion/looks.slang"
+#include "common/palladion/even_numbers.slang"
 #include "view3d/traced_state.slang"
 
 struct Sums {
@@ -46,11 +47,14 @@ struct Sums {
 uint2 size() { return uint2(g.size & 0xffffu, g.size >> 16); }
 uint2 across() { return (size() + 7u) / 8u; }
 
-// By how much one place's samples are more, to come down to `level`: a multiple of four, one for each quarter of a pixel.
+// By how much one place's samples are more, to come down to `level`: a multiple of four, one for each quarter of a pixel. Every place
+// comes to kFewest, however little it seems to be off: light that its samples haven't met is in no spread of theirs.
+static const uint kFewest = 8u;
 uint wanted(Patch p, float level) {
-    if (!(p.round > level)) return 0u;
+    const uint least = p.samples < kFewest ? kFewest - p.samples : 0u;
+    if (!(p.round > level)) return least;
     const float by = p.round / level;
-    return clamp((uint(float(p.samples) * min(by * by - 1.0, 1.0)) + 3u) / 4u * 4u, 4u, max(p.samples, 4u));
+    return max(least, clamp((uint(float(p.samples) * min(by * by - 1.0, 1.0)) + 3u) / 4u * 4u, 4u, max(p.samples, 4u)));
 }
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -167,7 +171,8 @@ void csRound(uint3 id : SV_DispatchThreadID) {
     for (int y = max(here.y - 1, 0); y <= min(here.y + 1, int(places.y) - 1); ++y)
         for (int x = max(here.x - 1, 0); x <= min(here.x + 1, int(places.x) - 1); ++x) most = max(most, g.places[y * places.x + x].off);
     const float off = g.places[at].off;
-    g.places[at].round = max(off, kRound * most);
+    // A thousandth apart at most, or places that are all equally far off could only get samples all at once, or none.
+    g.places[at].round = max(off, kRound * most) * (1.0 + unitOf(scatterBits(at)) / 1024.0);
     if (off > 1.0 / 32.0) InterlockedAdd(g.work->off[binOf(off)], 1u);
     const uint2 end = min(uint2(here) * 8u + 8u, size()) - uint2(here) * 8u;
     const uint all = g.places[at].samples * end.x * end.y;
