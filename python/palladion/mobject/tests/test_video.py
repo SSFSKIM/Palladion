@@ -338,6 +338,8 @@ def test_a_paint_has_the_clock_of_what_wears_it(files, seconds):
         P.Sphere(roughness=P.VideoPaint("lake.mp4"))
     with pytest.raises(ValueError, match="own colours"):
         P.VideoPaint("lake.mp4", color=P.RED)
+    with pytest.raises(ValueError, match="painted whole so far"):
+        P.VideoPaint("lake.mp4", crop=(0, 0, 4, 4))
 
 
 def test_in_a_layer_with_time_of_its_own_it_goes_by_that(files, seconds):

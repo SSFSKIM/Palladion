@@ -104,7 +104,7 @@ def script_of(site: tuple):
 class VideoPaint(ImagePaint):
     """A video as a colour: `P.Box(4, .1, 2.2, color=P.VideoPaint("lake.mp4"))` is a screen on which it plays, and
     `P.Circle(fill_color=P.VideoPaint("lake.mp4"), fill_opacity=1)` a round window. It lies as an `ImagePaint` does and takes the same
-    words, but `color=`; of a surface it is the colour alone. It is silent.
+    words, but `color=` and `crop=`; of a surface it is the colour alone. It is silent.
 
     It begins when what wears it comes on screen, and goes on whatever becomes of that. `trim=(2, 5.5)` plays those seconds of the
     file, `(2, None)` from there to its end, where it stays on its last frame. `speed=.5` is half as fast and -1 backwards,
@@ -114,6 +114,8 @@ class VideoPaint(ImagePaint):
     def __init__(self, video, *, trim=None, speed=1, loop=False, delay=0, time=None, color=None, **place):
         if color is not None:
             raise ValueError("a video is painted in its own colours: color= is an ImagePaint's")
+        if place.get("crop") is not None:
+            raise ValueError("a video is painted whole so far: crop= is an ImagePaint's")
         self._says = {"trim": trim, "speed": speed, "loop": loop, "delay": delay, "time": time}
         super().__init__(video, **place)
 
