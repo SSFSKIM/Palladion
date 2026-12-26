@@ -1,7 +1,8 @@
-// A surface's points as an author's material is handed them (C12 N6, M7): engine.materials' first pass writes each in a pool
-// of words, and the kernel round the author's code reads them. A package's code reads this layout, and is drawn by engines
-// built after it: what changes it is another version, in the kernel's name (cpp/shaderc/src/wrapper.cpp). A painted surface's
-// point is followed by what arrives there, for a kernel of a name of its own.
+// A surface's points as an author's material is handed them (C12 N6, M7). engine.materials' first pass lists where each material
+// shows, and the kernel round the author's code finds the point there (found_points.slang). A painted surface's points other
+// kernels read too, so that pass writes each in a pool of words, followed by what arrives there. A package's code reads this
+// layout, and is drawn by engines built after it: what changes it is another version, in the kernel's name
+// (cpp/shaderc/src/wrapper.cpp).
 module material_points;
 import palladion.shader;
 #include "palladion/light_colour.slang"
@@ -19,6 +20,11 @@ public struct MaterialView {
     public uint pad1;
     public float3 scene;
     public uint pad2;
+    // For found_points.slang.
+    public uint heads;    // where the ImageHeads of the draws' looks lie, in words from the draws' words
+    public uint copies;   // the first of the looks that places of copies have
+    public uint through;  // 1: of its see-through fragments
+    public uint pad3;
 };
 // Of a surface.
 public struct MaterialLook {
@@ -28,12 +34,21 @@ public struct MaterialLook {
     public uint lamps;     // that a painted surface names: their places among the frame's, eight bits each
     public uint pad;
 };
-// Points of one material, one after another.
+// Points of one material, one after another: painted surfaces' as writeMaterialPoint has them; of others a word each, which
+// materialPlace makes, or kThroughWords, which writeThrough does.
 public struct MaterialRun {
-    public uint first;  // in words of the pool
-    public uint count;  // to kRunPoints
+    public uint first;  // in words of the pool; of a whole tile its corner, as a word
+    public uint count;  // to kRunPoints; and kWholeTile where they are the first surfaces of all of eight by eight pixels, which nobody lists
 };
-public static const uint kRunPoints = 64u;
+public static const uint kRunPoints = 64u, kWholeTile = 1u << 31;
+// The surface `k` of a pixel.
+public uint materialPlace(int2 pixel, uint k) { return uint(pixel.x) | uint(pixel.y) << 15 | k << 30; }
+// A see-through fragment: its pixel, the triangle and the samples that see it, the plane it lies on, and its place among them all.
+public static const uint kThroughWords = 5u;
+public void writeThrough(uint* to, int2 pixel, float depth, float3 flat, uint samples, uint triangle, uint index) {
+    to[0] = uint(pixel.x) | uint(pixel.y) << 16, to[1] = asuint(depth), to[2] = octahedral(flat) | samples << 28, to[3] = triangle, to[4] = index;
+}
+public float3 throughFlat(uint* from) { return fromOctahedral(from[2] & 0xfffffffu); }
 
 // How many words a point has: what the material reads of the mesh comes after the rest, in the order of the bits.
 public uint materialPointWords(uint reads) {
@@ -91,6 +106,20 @@ public void writeMaterialPoint(uint* to, uint reads, uint target, uint look, Mat
     }
     if ((reads & kReadsColor) != 0u) to[n] = halves(at.color.x, at.color.y), to[n + 1u] = halves(at.color.z, at.color.w), n += 2u;
     if ((reads & kReadsValue) != 0u) to[n] = asuint(at.value);
+}
+
+// A point that was never written, held to as many bits.
+public MaterialPoint heldPoint(MaterialPoint at, uint reads) {
+    at.flatNormal = fromOctahedral(octahedral(at.flatNormal)), at.normal = fromOctahedral(octahedral(at.normal));
+    const float2 a = fromHalves(halves(at.normalX.x, at.normalX.y)), b = fromHalves(halves(at.normalX.z, at.normalY.x)), c = fromHalves(halves(at.normalY.y, at.normalY.z));
+    at.normalX = float3(a, b.x), at.normalY = float3(b.y, c);
+    if ((reads & kReadsUv) != 0u) {
+        at.uvX = fromHalves(halves(at.uvX.x, at.uvX.y)), at.uvY = fromHalves(halves(at.uvY.x, at.uvY.y));
+        at.tangent = float4(fromOctahedral(octahedral(at.tangent.xyz)), at.tangent.w > 0.0 ? 1.0 : at.tangent.w < 0.0 ? -1.0 : 0.0);
+    }
+    if ((reads & kReadsUv2) != 0u) at.uv2X = fromHalves(halves(at.uv2X.x, at.uv2X.y)), at.uv2Y = fromHalves(halves(at.uv2Y.x, at.uv2Y.y));
+    if ((reads & kReadsColor) != 0u) at.color = float4(fromHalves(halves(at.color.x, at.color.y)), fromHalves(halves(at.color.z, at.color.w)));
+    return at;
 }
 
 float3 own(MaterialLook look, float3 way) { return float3(dot(look.own[0].xyz, way), dot(look.own[1].xyz, way), dot(look.own[2].xyz, way)); }
