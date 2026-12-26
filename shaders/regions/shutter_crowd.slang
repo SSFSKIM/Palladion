@@ -92,6 +92,16 @@ static Crowd gCrowd;
 static Film gBehind = kNoFilm;            // at the moment that is looked up, and
 static float2 gPane = float2(1.0, 0.0);   // what the transparent layer lets through then, and how much its light covers
 
+// Adds what the coarse layer shows before something solid, `share` of the pixel's: before whatever lets it through, and behind that.
+void addLow(CrowdRef ref, float2 at, float solid, float pane, float share, inout Film before, inout Film behind) {
+    CrowdHead* head = ref.head;
+    const uint holds = head->holds & ~kHoldsSecond;
+    const bool still = head->poses < 2u;
+    const float far = solid > 0.0 ? crowdDistance(head, solid) : 1e30, near = pane > 0.0 ? min(crowdDistance(head, pane), far) : far;
+    gather(before, filmOf(crowdLow(head, ref.low, at, near), float4(0), holds, still, head->own), share);
+    if (pane > 0.0) gather(behind, filmOf(crowdLowBetween(head, ref.low, at, near, far), float4(0), holds, still, head->own), share);
+    else gather(behind, kNoFilm, share);
+}
 void crowdAt<let glass : bool>(uint2 xy) {
     const CrowdRef ref = *crowdRef();
     CrowdHead* head = ref.head;
@@ -103,10 +113,15 @@ void crowdAt<let glass : bool>(uint2 xy) {
     if (glass && parted) pane = g.views[0].near1.Load(int3(xy, 0)).x;
     Film low = kNoFilm, lowBehind = kNoFilm;
     if ((ref.flags & kCrowdLow) != 0u) {
-        const float solid = shownDepth(posedOf(0).shown.Load(int3(xy, 0)));
-        const float far = solid > 0.0 ? crowdDistance(head, solid) : 1e30, near = pane > 0.0 ? min(crowdDistance(head, pane), far) : far;
-        low = filmOf(crowdLow(head, ref.low, at, near), float4(0), holds & ~kHoldsSecond, still, head->own);
-        if (pane > 0.0) lowBehind = filmOf(crowdLowBetween(head, ref.low, at, near, far), float4(0), holds & ~kHoldsSecond, still, head->own);
+        low = lowBehind = { float4(0), float4(0), 0.0, 0.0 };
+        const uint2 own = posedOf(0).shown.Load(int3(xy, 0));
+        const float share = own.y == kNothing ? 1.0 : 0.25 * float(countbits(own.x & 15u));
+        addLow(ref, at, shownDepth(own), pane, share, low, lowBehind);
+        if (share < 1.0) {  // past its edge the farthest thing beside it
+            float past = shownDepth(own);
+            [ForceUnroll] for (int k = 0; k < 4; ++k) past = min(past, shownDepth(posedOf(0).shown.Load(clamped(float2(xy) + 0.5 + float2(int2(k & 1, 1 - (k & 1)) * (1 - (k & 2)))))));
+            addLow(ref, at, past, pane, 1.0 - share, low, lowBehind);
+        }
     }
     gCrowd.slices = head->slices;
     gCrowd.bare = low;

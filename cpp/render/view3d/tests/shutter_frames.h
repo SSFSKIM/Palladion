@@ -35,7 +35,6 @@ struct Shutter {
   bool beside = false;    // a bright wall that goes right, from behind a dark still pane to beside it, and bars before both that go up
   bool haze = false;      // mist in the air
   std::function<void(scene::DescriptionBuilder&, std::span<const float> times)> more{};  // of the room: what is drawn after it, at the shutter's own times
-  float jitter = 0;       // radians that a pixel is wide: each step looks from another place in it, so that all together have its area
 };
 
 inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes& meshes, const Shutter& s, U width, U height) {
@@ -51,18 +50,6 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
     if (s.ortho) v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, s.upward ? 0 : .6f * t, s.upward ? -.6f * t : 0, -9, 1}, schema::Projection::Orthographic, 0, 8, .1f, 12000.f});
     else v.steps.push_back({{std::cos(a), 0, std::sin(a), 0, 0, 1, 0, 0, -std::sin(a), 0, std::cos(a), 0, 0, 0, -9, 1},
                             schema::Projection::Perspective, .9f, 0, .1f, 100.f});
-  }
-  if (s.jitter > 0) {
-    if (v.steps.size() == 1) v.steps.resize(times.size(), v.steps[0]);
-    for (std::size_t k = 0; k < v.steps.size(); ++k) {
-      const auto part = [&](double by) { const double x = by * double(k + 1); return s.jitter * float(x - std::floor(x) - .5); };
-      const float x = part(.7548776662466927), y = part(.5698402909980532);
-      auto& m = v.steps[k].view_from_world;
-      for (std::size_t c = 0; c < 4; ++c) {
-        const float a = m[4 * c], e = m[4 * c + 1], z = m[4 * c + 2];
-        m[4 * c] = a - x * z, m[4 * c + 1] = e - y * z, m[4 * c + 2] = z + x * a + y * e;
-      }
-    }
   }
   b.view(v);
   if (s.haze) b.density({scene::Density::Kind::Haze, true, schema::RadiometricDomain::SceneReferred, {.4f, .5f, .7f}, .04f, {}, {{}}, {}});

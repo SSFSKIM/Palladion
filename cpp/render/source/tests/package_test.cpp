@@ -26,6 +26,7 @@
 #include "palladion/render/shadows/shadows.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
+#include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/crowd.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/shutter.h"
@@ -455,7 +456,7 @@ std::pair<std::string, std::set<std::string>> graph_of(eval::test::Package& p, g
   auto device = gpu::trace::TraceDevice::running(c);
   loop::Engine engine(*device, {});
   Parts parts;
-  parts.rays = rays, parts.two_views = blurred;
+  parts.rays = rays, parts.two_views = blurred, parts.rows = shared->brought.rows;
   const auto registry = make_registry(c, parts);
   auto facts = gpu::trace::factsFor(c);
   facts.rays.enabled = rays;
@@ -504,6 +505,7 @@ TEST_F(PackageTest, CopiesOfAFlatPictureAreLaidOnOneView) {
       for (int k = 0; k < 2; ++k) samples(rows, {{0, 0, moves ? .1 * k : 0, 1, 1, 0}});
       schema::CopiesT c;
       c.table = rows, c.place = 0;
+      if (solid) constants(rows, "which", eval::test::Kind::Whole, 1, {0, 1}), c.which = 1;
       schema::NodeKindUnion u;
       u.Set(std::move(c));
       const auto copies = add(std::move(u), 0, "Copies");
@@ -524,13 +526,13 @@ TEST_F(PackageTest, CopiesOfAFlatPictureAreLaidOnOneView) {
     Leaves p(moves, pane, solid, seen);
     const auto [refusal, nodes] = graph_of(p, cls, false, {}, blurred);
     EXPECT_EQ(refusal, "");
-    EXPECT_EQ(nodes.contains(view3d::kCrowdList), nodes.contains(view3d::crowd_kind(false, false)) || nodes.contains(view3d::crowd_kind(false, true)));
+    EXPECT_EQ(nodes.contains(view3d::kCrowdList), nodes.contains(view3d::crowd_kind(true, false)) || nodes.contains(view3d::crowd_kind(true, true)));
     return nodes;
   };
   for (const bool moves : {false, true})
     for (const bool pane : {false, true}) {
       const auto nodes = of(moves, pane);
-      EXPECT_TRUE(nodes.contains(view3d::crowd_kind(false, pane))) << moves << pane;
+      EXPECT_TRUE(nodes.contains(view3d::crowd_kind(true, pane))) << moves << pane;
       EXPECT_TRUE(nodes.contains(view3d::kShutterLookup)) << moves << pane;
       EXPECT_EQ(nodes.contains(view3d::kCrowdHides), moves) << pane;
       EXPECT_FALSE(nodes.contains(view3d::kCopies)) << moves << pane;

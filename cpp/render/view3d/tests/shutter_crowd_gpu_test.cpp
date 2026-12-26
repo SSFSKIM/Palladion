@@ -1,6 +1,6 @@
 // Whole frames of a moving shutter with copies of flat pictures laid on one view in its middle (engine.shutter.lookup over
-// engine.crowd), against the frame of many plain steps in which each copy is drawn among everything else, each step
-// from another place in the pixels, and beside them the eight steps that such a frame has otherwise.
+// engine.crowd), against the frame of many plain steps, three times as fine, in which each copy is drawn among everything
+// else, and beside them the eight steps that such a frame has otherwise.
 #include <future>
 
 #include "crowd_flock.h"
@@ -17,6 +17,8 @@ struct Case {
   const char* name;
   Shot shot{};
   Shutter shutter{};
+  double gate = 0;  // how far a panel in the middle of the copies goes to the right in the shutter; 0: there is none
+  bool clear = false;  // it lets them through
   double mean = 3, worst = 60;  // steps of 255: the root of the mean square and the largest, of what the copies change
 };
 void PrintTo(const Case& c, std::ostream* to) { *to << c.name; }
@@ -39,16 +41,24 @@ class CopiesOverAShutter : public ::testing::TestWithParam<Case> {
     tk::drain(dev_);
   }
   enum class How { Steps, OneView };
-  /// `spread`: the steps look from places all over the pixel, or else as they are.
-  void draw(const Case& c, How how, U steps, bool copies, bool spread, std::vector<std::uint8_t>& out) {
+  void draw(Case c, How how, U steps, bool copies, std::vector<std::uint8_t>& out, U fine = 1) {
+    c.shot.width *= fine, c.shot.height *= fine;
     Shutter s = c.shutter;
     const bool still = !c.shot.moves;
-    if (spread) s.jitter = 2 * std::tan(kFov / 2) / float(c.shot.height);
     s.steps = how == How::OneView ? still ? 1 : 2 : steps, s.overlays = how == How::OneView ? 8 : 0;
-    if (copies)
-      s.more = [&](scene::DescriptionBuilder& b, std::span<const float> times) {
+    s.more = [&](scene::DescriptionBuilder& b, std::span<const float> times) {
+      if (c.gate > 0) {
+        scene::Draw3 d;
+        d.mesh = meshes_.cube;
+        for (const float t : times) d.model.push_back(scene::Mat4{1.2f, 0, 0, 0, 0, 2, 0, 0, 0, 0, .05f, 0, float(c.gate) * (t - .5f), 0, 1.5f, 1});
+        d.domain = S::RadiometricDomain::DisplayReferred;
+        d.material = {{.5f, .1f, .6f, c.clear ? .5f : 1.f}, 0, .45f, {}};
+        d.translucent = c.clear;
+        b.draw3(std::move(d));
+      }
+      if (copies)
         for (scene::Draw3& d : flocked_->draws(c.shot, times)) b.draw3(std::move(d));
-      };
+    };
     std::shared_ptr<const scene::FrameDescription> desc = shutter_frame(meshes_, s, c.shot.width, c.shot.height);
     const ResourceFn resources = [&](const ir::Hash& h) { return meshes_(h); };
     FlatPictures flat;
@@ -58,7 +68,7 @@ class CopiesOverAShutter : public ::testing::TestWithParam<Case> {
       desc = scene::scene3_steps(*desc) == 1 ? scene::middle_of_still(*desc) : scene::with_middle(*desc);
     }
     Ask ask{.width = c.shot.width, .height = c.shot.height, .steps = steps, .two_views = how == How::OneView, .wide = how == How::OneView, .lit = true};
-    ask.pools = {{"nodes", A(c.shot.width) * c.shot.height * 64}, {"tail32", 60'000}, {"tail128", 60'000}, {"tail512", 20'000}, {"lists", 4 * A(c.shot.width) * c.shot.height}};
+    ask.pools = {{"nodes", A(c.shot.width) * c.shot.height * (fine > 1 ? 24 : 64)}, {"tail32", 60'000 * fine * fine}, {"tail128", 60'000 * fine * fine}, {"tail512", 20'000 * fine * fine}, {"lists", 4 * A(c.shot.width) * c.shot.height}};
     ask.more = [&](const auto& d, const auto&, TestStore& store, regions::Producers& producers, TodayRoots& roots) {
       const auto works = rows::works_of(*d->scene3);
       if (works.empty()) return;
@@ -88,9 +98,25 @@ class CopiesOverAShutter : public ::testing::TestWithParam<Case> {
       ASSERT_EQ(made.get_future().get(), "");
     }
     if (how == How::OneView) ASSERT_EQ(f.ran().contains("shutter.given.middle.rigid"), true);
-    if (how == How::OneView && copies) ASSERT_TRUE(f.ran().contains(crowd_kind(CrowdPlan::of(*desc, 1, 1).more, c.shutter.glass || c.shutter.cards)));
+    if (how == How::OneView && copies) ASSERT_TRUE(f.ran().contains(crowd_kind(CrowdPlan::of(*desc, 1, 1).more, c.shutter.glass || c.shutter.cards || c.clear)));
     ASSERT_NO_FATAL_FAILURE(run(*dev_, nullptr, f, out));
     out.resize(std::size_t(c.shot.width) * c.shot.height * 4);
+  }
+  /// The frame of 64 steps with nine pixels for each one: each reads a picture over an area of its own size, so one of the frame's
+  /// has nearly the mean over its area and no more.
+  static constexpr U kFine = 3;
+  void truth(const Case& c, bool copies, std::vector<std::uint8_t>& out) {
+    std::vector<std::uint8_t> fine;
+    ASSERT_NO_FATAL_FAILURE(draw(c, How::Steps, c.shot.moves || c.shutter.way != 0 ? 64 : 1, copies, fine, kFine));
+    const std::size_t w = c.shot.width, h = c.shot.height;
+    out.assign(w * h * 4, 255);
+    for (std::size_t y = 0; y < h; ++y)
+      for (std::size_t x = 0; x < w; ++x)
+        for (std::size_t k = 0; k < 3; ++k) {
+          double sum = 0;
+          for (std::size_t q = 0; q < kFine * kFine; ++q) sum += linear_of(fine[((y * kFine + q / kFine) * w * kFine + x * kFine + q % kFine) * 4 + k] / 255.);
+          out[(y * w + x) * 4 + k] = std::uint8_t(std::lround(255 * encoded(sum / (kFine * kFine))));
+        }
   }
   struct Off { double mean = 0, worst = 0; };
   static Off off(const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b) {
@@ -141,11 +167,11 @@ TEST_P(CopiesOverAShutter, AreThePictureOfManySteps) {
   }
   const bool still = !c.shot.moves;
   std::vector<std::uint8_t> bare, exact, exact_bare, eight, one;
-  ASSERT_NO_FATAL_FAILURE(draw(c, How::OneView, 8, true, false, one));
-  ASSERT_NO_FATAL_FAILURE(draw(c, How::OneView, 8, false, false, bare));
-  ASSERT_NO_FATAL_FAILURE(draw(c, How::Steps, 64, true, true, exact));
-  ASSERT_NO_FATAL_FAILURE(draw(c, How::Steps, 64, false, true, exact_bare));
-  ASSERT_NO_FATAL_FAILURE(draw(c, How::Steps, still ? 1 : 8, true, false, eight));
+  ASSERT_NO_FATAL_FAILURE(draw(c, How::OneView, 8, true, one));
+  ASSERT_NO_FATAL_FAILURE(draw(c, How::OneView, 8, false, bare));
+  ASSERT_NO_FATAL_FAILURE(truth(c, true, exact));
+  ASSERT_NO_FATAL_FAILURE(truth(c, false, exact_bare));
+  ASSERT_NO_FATAL_FAILURE(draw(c, How::Steps, still ? 1 : 8, true, eight));
   for (const auto& [of, picture] : {std::pair{"one", &one}, {"exact", &exact}, {"eight", &eight}, {"bare", &bare}, {"exact_bare", &exact_bare}}) keep((std::string(c.name) + "-" + of).c_str(), c.shot, *picture);
   const Off mine = off(one, exact), room = off(bare, exact_bare), today = off(eight, exact), changed = off(exact, exact_bare);
   std::printf("%-22s one view %.2f, at most %.0f; without copies %.2f, at most %.0f; eight steps %.2f, at most %.0f; the copies change %.1f\n", c.name, mine.mean, mine.worst, room.mean, room.worst, today.mean, today.worst, changed.mean);
@@ -158,7 +184,7 @@ Shot still(Shot s = {}) { return s.moves = false, s; }
 Shot lit(Shot s = {}) { return s.shown = false, s.light = true, s; }
 INSTANTIATE_TEST_SUITE_P(Rooms, CopiesOverAShutter,
                          ::testing::Values(Case{"still", still(), {.way = 0}}, Case{"still_light", still(lit({.opacity = .7})), {.way = 0}}, Case{"still_glass", still(), {.way = 0, .glass = true}},
-                                           Case{"moving", {}, {}}, Case{"over_things_at_rest", {}, {.way = 0}}, Case{"glass", {}, {.glass = true}}, Case{"cards", {}, {.cards = true, .wall = true}},
+                                           Case{"moving", {}, {}}, Case{"over_things_at_rest", {}, {.way = 0}}, Case{"glass", {}, {.glass = true}}, Case{"cards", {}, {.cards = true, .wall = true}}, Case{.name = "gate", .shot = {.large = .5}, .shutter = {.way = 0}, .gate = 2.5}, Case{.name = "clear_gate", .shot = {.large = .5}, .shutter = {.way = 0}, .gate = 2.5, .clear = true},
                                            Case{"overlays", {}, {.moving_overlay = true}}, Case{"overlays_glass", {}, {.moving_overlay = true, .glass = true}}, Case{"light", lit({.opacity = .7, .gives = 5}), {}},
                                            Case{"light_glass", lit({.gives = 5}), {.glass = true}}, Case{"both", {.rows = 80, .light = true}, {.glass = true}}, Case{"camera", {.shift = .1}, {.pan = true}},
                                            Case{"coarse", {.rows = 40, .picture = puff(), .large = 3, .shift = .15, .spin = .1, .lean = .05}, {.glass = true}}),
