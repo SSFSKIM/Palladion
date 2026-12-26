@@ -549,6 +549,8 @@ class Walk(Animation):
         # One made before the last one has been played goes on from where that will end.
         self._begin(last._after() if last is not None and not last._known else self._stands())
         rig._walks.append(self)
+        if ground is not None:  # what hangs down to it is told how high it is by the walk
+            rig._unsettled = True
         for n in self._moving:
             rig._step(n)
         super().__init__(rig, run_time=self.seconds if run_time is None else run_time, rate_func=rate_func, key=key)

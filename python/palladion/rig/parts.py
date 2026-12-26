@@ -182,9 +182,13 @@ def outline_of(path: VMobject) -> tuple[np.ndarray, np.ndarray]:
     return np.asarray(path.node.verbs), np.asarray(path.node.points, float).reshape(-1, 2)
 
 
+#: How many places along a curve tell where it goes.
+AT = 9
+
+
 def all_along(verbs, points) -> np.ndarray:
-    """Places all along an outline, eight to each of its curves."""
-    t = np.linspace(0, 1, 9)[:, None]
+    """Places all along an outline, `AT` to each of its curves, the ends of it among them."""
+    t = np.linspace(0, 1, AT)[:, None]
     by = np.stack([(1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t * t * (1 - t), t ** 3])
     return np.concatenate([np.einsum("ktj,nkd->ntd", by, c).reshape(-1, 2) for c, _ in cubics(verbs, points)] or [np.zeros((0, 2))])
 
