@@ -27,6 +27,16 @@ def strand(points=7, sides=3, bend=.55, thin=.018):
     return ring.reshape(-1, 3), np.array(F)
 
 
+def leaf(rows=6, wide=.42, bend=.22):
+    """A feather or a scale along z from 0 to 1, across y, its hollow side towards the skin (-x is up): points, triangles, and where on it each lies."""
+    t = np.linspace(0, 1, rows + 1)
+    w = wide * np.sqrt(np.clip(t * 1.6 + .08, 0, 1)) * np.sqrt(np.clip((1 - t ** 3.2), 0, 1))
+    y = np.linspace(-1, 1, 5)
+    P_ = np.stack([np.stack([bend * tt ** 2 + .35 * (ww * y) ** 2 / wide, ww * y, tt + 0 * y], 1) for tt, ww in zip(t, w)])
+    F = [q for i in range(rows) for j in range(4) for q in ((i * 5 + j, i * 5 + j + 1, i * 5 + j + 6), (i * 5 + j, i * 5 + j + 6, i * 5 + j + 5))]
+    return P_.reshape(-1, 3), np.array(F)
+
+
 def pixels(path):
     from palladion.paint.images import ImagePaint
     return np.asarray(ImagePaint(str(path)).pixels)[..., :3]
@@ -52,6 +62,16 @@ def thing(folder, height=1.0, seen=1.0, coat=True, thick=.0005, deep=1.0, rough=
     skin = P.Mesh(form["points"] * height, d["faces"], normals=form["normals"], uvs=uv, **look | surface)
     if c is None:
         return P.Group(skin)
+    if "along" in c.files:
+        many = min(len(c["size"]), int(len(c["size"]) * min(1.0, float(np.median(c["size"])) * seen * high / 6)))  # one of six pixels at least
+        points, faces = leaf()
+        wear = lambda r: P.Mesh(points, faces, double_sided=True, material=P.ShaderMaterial("made.slang", "Leaf", colour=f"{name}/{colour}", at0=(r.u0, r.u1), along=(r.v0, r.v1), across=(r.w0, r.w1),  # noqa: E731
+                                                                                            skin=(r.n0, r.n1, r.n2), rough=rough, deep=float(deep), own=.55))
+        up = lambda x, v, i: 1 - x if (v, i) == ("uv", 1) else -x if i == 1 and v != "skin" else x  # the engine's v runs upwards  # noqa: E731
+        rows = P.Rows(place=c["place"][:many] * height, turn=c["turn"][:many], size=c["size"][:many] * height,
+                      **{f"{n}{i}": up(c[v][:many, i], v, i) for n, v, w in (("u", "uv", 2), ("v", "along", 2), ("w", "across", 2), ("n", "skin", 3)) for i in range(w)})
+        print(f"{folder.name}: {many} leaves")
+        return P.Group(skin, P.Copies(wear, rows))
     own = 2 * thick * seen * high  # pixels
     wider = max(1.0, .7 / own)
     many = int(len(c["size"]) / wider)

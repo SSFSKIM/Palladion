@@ -108,7 +108,7 @@ def turned(x, z):
     return Rotation.from_matrix(R).as_quat()
 
 
-def coat(folder, many=200000, long=LONG, short=SHORT, seed=1, tuft=.35, calm=60, beard=False):
+def coat(folder, many=200000, long=LONG, short=SHORT, seed=1, tuft=.35, calm=60, beard=False, leaf=False):
     from PIL import Image
     from scipy.spatial import cKDTree
     folder, rng = Path(folder), np.random.default_rng(seed)
@@ -124,6 +124,8 @@ def coat(folder, many=200000, long=LONG, short=SHORT, seed=1, tuft=.35, calm=60,
     back = back.reshape(-1)
     whole = back[faces]
     whole = whole[(whole[:, 0] != whole[:, 1]) & (whole[:, 1] != whole[:, 2]) & (whole[:, 2] != whole[:, 0])]
+    if leaf or many < 20000:  # what still shows between them keeps its form
+        calm = 0
     round_, own = smoothed(points[first], whole, calm, .505), np.clip(3 * onto.sampled(bare, *uv.T) - .5, 0, 1)[first]
     for _ in range(12):  # the border between the two is wide
         own = own + .5 * (np.bincount(whole.ravel(), own[np.roll(whole, 1, 1)].ravel(), len(own))[:, None] / np.bincount(whole.ravel(), minlength=len(own)).clip(1)[:, None] - own) if own.max() > 0 else own
@@ -170,7 +172,9 @@ def coat(folder, many=200000, long=LONG, short=SHORT, seed=1, tuft=.35, calm=60,
     line *= np.sign((line * away).sum(1, keepdims=True) + 1e-9)
 
     comb = flat(away * .6 + line * known[:, None] + .22 * rng.normal(size=(many, 3)), n)
-    lift = rng.uniform(.3, .75, (many, 1))
+    if leaf:  # feathers and scales lie close, one way
+        comb, tuft = flat(away + 1.2 * line * known[:, None] + .1 * rng.normal(size=(many, 3)), n), 0
+    lift = rng.uniform(.3, .75, (many, 1)) if not leaf else rng.uniform(.16, .30, (many, 1))
     way = n * lift + comb * (1 - .4 * lift)
     way /= np.linalg.norm(way, axis=1, keepdims=True)
 
@@ -201,6 +205,14 @@ def coat(folder, many=200000, long=LONG, short=SHORT, seed=1, tuft=.35, calm=60,
         x = flat(np.array([0, 0, -1.0]) + 0 * way, way)
         grey = np.repeat(rng.choice([.55, .3, .04], len(p), p=[.6, .2, .2])[:, None], 3, 1)
         out = {k: np.concatenate([v, out[k]]) for k, v in dict(place=p, turn=turned(x, way), size=length, root=grey, tip=grey, skin=m).items()}  # first, so that they stay when there are fewer
+    if leaf:  # each wears the piece of the skin's picture that it lies on: how the picture runs along it and across it
+        T, B, U, V = points[b] - points[a], points[c] - points[a], uv[b] - uv[a], uv[c] - uv[a]
+        m = np.cross(T, B)
+        m /= np.maximum((m * m).sum(1, keepdims=True), 1e-20)
+        r1, r2 = np.cross(B, m)[f], np.cross(m, T)[f]  # the shares of T and B in a way over the triangle
+        runs = lambda d: (r1 * d).sum(1)[:, None] * U[f] + (r2 * d).sum(1)[:, None] * V[f]  # noqa: E731
+        along, across = flat(way, n), np.cross(n, flat(way, n))
+        out |= dict(uv=at.copy(), along=runs(along) * size[:, None], across=runs(across) * size[:, None])
     out |= dict(points=points, normals=normals)
     np.savez(folder / "coat.npz", **{k: v.astype(np.float32) for k, v in out.items()})
     print(f"{folder.name}: {many} strands, {size.min():.4f} to {size.max():.4f} of its height, lines known for {(known > .3).mean() * 100:.0f}%")
@@ -209,7 +221,7 @@ def coat(folder, many=200000, long=LONG, short=SHORT, seed=1, tuft=.35, calm=60,
 if __name__ == "__main__":
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("folders", nargs="+"), a.add_argument("--many", type=int, default=200000), a.add_argument("--long", type=float, default=LONG), a.add_argument("--short", type=float, default=SHORT)
-    a.add_argument("--whiskers", action="store_true")
+    a.add_argument("--whiskers", action="store_true"), a.add_argument("--leaf", action="store_true", help="feathers or scales in place of hairs")
     a = a.parse_args()
     for folder in a.folders:
-        coat(folder, a.many, a.long, a.short, beard=a.whiskers)
+        coat(folder, a.many, a.long, a.short, beard=a.whiskers, leaf=a.leaf)

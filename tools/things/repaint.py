@@ -54,8 +54,9 @@ SPOT = "Turn this sheet of photographs into a sheet of black pictures, in exactl
 OF_KIND = {"animal": ["the eyes", "the bare inside of the ears"]}
 
 
-def redrawn(text, view, models, mask, seed, prefix, wide, high, cut=True):
-    """The graph. `mask`: a picture in ComfyUI's input folder, white where it may paint; `cut`: also what of the new picture is the thing."""
+def redrawn(text, view, models, mask, seed, prefix, wide, high, cut=True, keep=0):
+    """The graph. `mask`: a picture in ComfyUI's input folder, white where it may paint; `cut`: also what of the new picture is the thing.
+    `keep`: how much of the way from noise is left out, so that everything stays where the view has it and only what is fine is new."""
     g = Graph()
     unet = g("UNETLoader", unet_name="flux-2-klein-4b-fp8.safetensors", weight_dtype="default")
     clip = g("CLIPLoader", clip_name="qwen_3_4b_fp8_mixed.safetensors", type="flux2", device="default")
@@ -70,8 +71,11 @@ def redrawn(text, view, models, mask, seed, prefix, wide, high, cut=True):
     start = g("EmptyFlux2LatentImage", width=wide, height=high, batch_size=1)
     if mask:
         start = g("SetLatentNoiseMask", samples=first, mask=g("LoadImageMask", image=mask, channel="red"))
+    sigmas = g("Flux2Scheduler", steps=8 if keep else 4, width=wide, height=high)
+    if keep:
+        sigmas, start = g("SplitSigmasDenoise", sigmas=sigmas, denoise=1 - keep)[1], first
     out = g("SamplerCustomAdvanced", noise=g("RandomNoise", noise_seed=seed), guider=g("CFGGuider", model=unet, positive=yes, negative=no, cfg=1.0),
-            sampler=g("KSamplerSelect", sampler_name="euler"), sigmas=g("Flux2Scheduler", steps=4, width=wide, height=high), latent_image=start)  # fmt: skip
+            sampler=g("KSamplerSelect", sampler_name="euler"), sigmas=sigmas, latent_image=start)  # fmt: skip
     image = g("VAEDecode", samples=out, vae=vae)
     saved = [g("SaveImage", images=image, filename_prefix=prefix).node]
     if cut:
@@ -207,11 +211,11 @@ class Painter:
         picture(image).convert("RGB").save(ROOT / "in" / f"{self.name}-{name}.png") if not isinstance(image, Image.Image) else image.convert("RGB").save(ROOT / "in" / f"{self.name}-{name}.png")
         return f"{self.name}-{name}.png"
 
-    def best(self, text, view, models, mask, there, wide, high, prefix, good, seeds, judge=None):
+    def best(self, text, view, models, mask, there, wide, high, prefix, good, seeds, judge=None, keep=0):
         """The first picture whose outline is the mesh's, or the best of `seeds`."""
         found = None
         for seed in range(1, seeds + 1):
-            g, (a, b) = redrawn(text, view, models, mask, seed, f"repaint/{self.name}-{prefix}", wide, high)
+            g, (a, b) = redrawn(text, view, models, mask, seed, f"repaint/{self.name}-{prefix}", wide, high, keep=keep)
             files = self.comfy.run(g)
             new, cut = Image.open(files[a][0]).convert("RGB"), np.asarray(Image.open(files[b][0]).convert("L")) / 255.
             same = judge(new, cut) if judge else agree(cut, there)
@@ -274,10 +278,10 @@ class Painter:
         picture(view).save(self.folder / f"{k}-was.png"), new.save(self.folder / f"{k}.png")
         self.laid(camera, new, there, f"side {side[0]:.0f}:{side[1]:.0f}, outline {same:.3f}", f"{k}.png", good=same)
 
-    def shot(self, k, camera, good=.9, seeds=2, high=1536):
+    def shot(self, k, camera, good=0, seeds=1, high=1536, keep=.5):
         """From near by: all of it is drawn again, finer than what is there."""
         view, there, _ = self.thing.drawn(camera, self.now, high)
-        same, new, cut = self.best(NEAR.format(what=self.what), self.put(view, "now"), [], None, there, high, high, f"shot{k}", good, seeds)
+        same, new, cut = self.best(NEAR.format(what=self.what), self.put(view, "now"), [], None, there, high, high, f"shot{k}", good, seeds, keep=keep)
         new = toned(registered(new, view, there), view, there)
         picture(view).save(self.folder / f"shot{k}-was.png"), new.save(self.folder / f"shot{k}.png")
         self.laid(camera, new, there, f"shot {k}, outline {same:.3f}", f"shot{k}.png", good=1, over=True)
@@ -406,7 +410,7 @@ def main():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("words", type=Path), a.add_argument("names", nargs="+"), a.add_argument("--size", type=int, default=4096), a.add_argument("--high", type=int, default=1024)
     a.add_argument("--sheet", default="0:8,60:8,-60:8,180:15,120:8,-120:8"), a.add_argument("--sides", default="0:8,50:8,-50:8,100:8,-100:8,145:8,-145:8,180:25,0:60")
-    a.add_argument("--shots", type=Path, help="{name: [{eye, to, half}, ...]}: places near by, in the thing's own space"), a.add_argument("--do", default="all", choices=("all", "paint", "shots", "bare"), help="paint; shots: only from near by, on what is painted; bare: the light taken out"), a.add_argument("--card-gb", type=float, default=8)
+    a.add_argument("--shots", type=Path, help="{name: [{eye, to, half}, ...]}: places near by, in the thing's own space"), a.add_argument("--do", default="all", choices=("all", "paint", "shots", "bare"), help="paint; shots: only from near by, on what is painted; bare: the light taken out"), a.add_argument("--keep", type=float, default=.5), a.add_argument("--card-gb", type=float, default=8)
     a = a.parse_args()
     who = tomllib.loads(a.words.read_text())
     shots = json.loads(a.shots.read_text()) if a.shots else {}
@@ -425,7 +429,7 @@ def main():
                 for k, side in enumerate(pairs(a.sides)):
                     p.side(k, side)
             for k, s in enumerate(shots.get(n, [])):
-                p.shot(k, onto.looking(s["eye"], s["to"], s["half"]))
+                p.shot(k, onto.looking(s["eye"], s["to"], s["half"]), keep=a.keep)
             if a.do != "shots" and (words := who[n].get("parts", OF_KIND.get(who[n]["kind"]))):
                 p.parts(pairs(a.sheet), words)
                 if who[n]["kind"] == "animal":

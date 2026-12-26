@@ -38,3 +38,24 @@ struct Juicy : IPaintedSurface {
         return asLight(c * sum + glint);
     }
 };
+
+// A feather or a scale that wears the piece of the skin's picture it lies on, so the pattern stays; its own are the shaft, the barbs and the rim.
+struct Leaf : ISurfaceMaterial {
+    struct Params {
+        [Color] Tex2D colour; Sampler s;
+        float2 at0, along, across; float3 skin; float rough, deep, own;
+    };
+    static const uint reads = 0u;
+    static Material eval(Params p, MaterialPoint at) {
+        const float t = at.own.z, y = at.own.y;
+        MaterialPoint q = at;
+        q.uv = p.at0 + p.along * t - p.across * y;
+        q.uvX = p.along * at.ownX.z - p.across * at.ownX.y;
+        q.uvY = p.along * at.ownY.z - p.across * at.ownY.y;
+        float3 c = pow(max(q.sample(p.colour, p.s).xyz, 0.0), p.deep);
+        const float seen = resolved(0.05, max(length(at.ownX), length(at.ownY)));
+        const float barb = sin(125.0 * (t - 0.8 * abs(y)));
+        c *= lerp(1.0, 0.88 + 0.12 * barb, seen) * lerp(0.6, 1.0, smoothstep(0.0, 0.45, t)) * (1.0 - 0.25 * seen * (1.0 - smoothstep(0.0, 0.03, abs(y))));
+        return metalRough(c, 0.0, p.rough).withNormal(normalize(lerp(p.skin, at.normal, p.own)));
+    }
+};
