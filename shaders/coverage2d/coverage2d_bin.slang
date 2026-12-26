@@ -657,7 +657,8 @@ void binScan(uint lid : SV_GroupIndex) {
     put(4,B_LIVE,carry2);
     put(4,B_SCAN_DEPTH,blocks);
     if (carry > regCap(R_ENT)) fail(4);
-    gCtr[K_ARGS] = carry2;
+    const uint parts = max(pc.first,1u);  // in how many dispatches P6 draws them
+    gCtr[K_ARGS] = (carry2+parts-1u)/parts;
     gCtr[K_ARGS+1] = gCtr[K_ARGS+2] = 1u;
   }
 }

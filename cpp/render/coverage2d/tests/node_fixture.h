@@ -532,7 +532,7 @@ inline Pixels finished(const NodeFrame& f) {
 }
 
 // Lines of `points` that turn about inside 40 pixels of a 1080p frame.
-inline Frame knots(uint32_t points, uint32_t copies = 1) {
+inline std::vector<scene::Draw2> knot_draws(uint32_t points, uint32_t copies) {
   std::vector<uint8_t> verbs(points, uint8_t(curve::Verb::Line));
   std::vector<scene::Vec2> at(points);
   verbs.at(0) = uint8_t(curve::Verb::Move);
@@ -543,9 +543,53 @@ inline Frame knots(uint32_t points, uint32_t copies = 1) {
   for (uint32_t k = 0; k < copies; ++k)
     draws.push_back(overlay2d::test::fill(path, {1, 0, 0, 1, 64.f * float(k % 28) - 900, 64.f * float(k / 28 % 16) - 480},
                                           {.9f, .5f, .2f, 1}, .7f, k + 1, schema::FillRule::EvenOdd));
+  return draws;
+}
+inline Frame knots(uint32_t points, uint32_t copies = 1, bool held = false) {
   scene::DescriptionBuilder b;
   b.view(overlay2d::test::view(1920, 1080));  // a pixel a unit
-  b.overlay_step(std::move(draws));
+  std::vector<scene::DrawGroup> groups;
+  if (held) groups.push_back({.first = 0, .last = copies, .opacity = .6f});
+  b.overlay_step(knot_draws(points, copies), std::nullopt, std::nullopt, std::move(groups));
+  return b.finish();
+}
+
+// A heap in each of `tiles` tiles of a 1080p frame: `depth` draws there, each a polygon of `points` corners that lies in the
+// tile (at most `radius` from its middle), and all of a draw's one path. `held`: in a group whose tiles the passes of steps
+// that fold take the coverage of. `heavy`: under them one of 300 corners in each tile, more than the batches take. Of no
+// corners each draw covers the whole frame.
+struct Heaps {
+  uint32_t depth = 1, points = 4, tiles = 1;
+  float radius = 7;
+  bool held = false, heavy = false;
+};
+inline Frame heaps(const Heaps& h) {
+  const auto [depth, corners, tiles, radius, held, heavy] = h;
+  std::vector<scene::Draw2> draws;
+  for (uint32_t k = 0; k < depth + heavy; ++k) {
+    const uint32_t points = heavy && !k ? 300 : corners;
+    if (!points) {
+      draws.push_back(overlay2d::test::fill(scene::make_path32({0, 1, 1, 1, 4}, {{-999, -999}, {999, -999}, {999, 999}, {-999, 999}}), {1, 0, 0, 1, 0, 0}, {.9f, .5f, .01f * float(k % 100), .5f}, .1f, k + 1));
+      continue;
+    }
+    std::vector<uint8_t> verbs;
+    std::vector<scene::Vec2> at;
+    for (uint32_t t = 0; t < tiles; ++t) {
+      const float x = 16.f * float(t % 120) - 952, y = 532 - 16.f * float(t / 120), r = radius * (.4f + .6f * std::abs(std::sin(.7f * float(k) + float(t))));
+      for (uint32_t i = 0; i < points; ++i) {
+        const float a = 6.2831853f * float(i) / float(points) + .3f * float(k);
+        verbs.push_back(uint8_t(i ? curve::Verb::Line : curve::Verb::Move));
+        at.push_back({x + r * std::cos(a) + .4f * std::sin(3.f * float(k)), y + r * std::sin(a)});
+      }
+      verbs.push_back(uint8_t(curve::Verb::Close));
+    }
+    draws.push_back(overlay2d::test::fill(scene::make_path32(std::move(verbs), std::move(at)), {1, 0, 0, 1, 0, 0}, {.9f, .5f, .01f * float(k % 100), .5f}, .7f, k + 1));
+  }
+  std::vector<scene::DrawGroup> groups;
+  if (held) groups.push_back({.first = 0, .last = uint32_t(draws.size()), .opacity = .6f});
+  scene::DescriptionBuilder b;
+  b.view(overlay2d::test::view(1920, 1080));
+  b.overlay_step(std::move(draws), std::nullopt, std::nullopt, std::move(groups));
   return b.finish();
 }
 

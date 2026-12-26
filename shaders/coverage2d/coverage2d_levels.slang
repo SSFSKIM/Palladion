@@ -50,6 +50,7 @@ struct Simple {
 };
 
 void levelsTile<let N : uint, let RARE : bool, let DRAWN : bool>(uint3 group, uint lane) {
+    if (elsewhere(group)) return;
     const bool value = g.one != 0u;
     const uint slot = value ? 256u * group.x + lane : slotOf(group), q = value ? 0u : lane;
     if (slot >= (value ? g.tiles[g.one] : g.count)) return;
@@ -147,6 +148,7 @@ struct Complex {
 };
 
 void levelsComplexTile<let N : uint, let RARE : bool, let DRAWN : bool>(uint3 group, uint lane) {
+    if (elsewhere(group)) return;
     const uint slot = slotOf(group);
     if (slot >= g.count) return;
     let pair = g.tiles + g.list + 2u * (g.begin + slot);

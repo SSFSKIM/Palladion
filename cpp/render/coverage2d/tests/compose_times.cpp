@@ -4,10 +4,15 @@
 // run it alone on the machine, with the clocks held (tools/measure
 // --hold-clocks), without validation (PALLADION_GPU_NO_VALIDATION=1).
 //
-//   pld-n5-compose-times LAPS PACKAGES|- [CAPTURE...|knot:POINTS[xCOPIES]...|paint:NAME|FILE.draws|FILE.blurs|FILE.wire...]
+//   pld-n5-compose-times LAPS PACKAGES|- [CAPTURE...|knot:POINTS[xCOPIES][:held]...|heap:DEPTHxPOINTSxTILES[xRADIUS][:heavy][:held]...|any:KIND:DRAWS[:HEIGHT]...|paint:NAME|FILE.draws|FILE.blurs|FILE.wire...]
 //
 // A knot is a line of POINTS turning about inside 40 pixels, so all of it is in
 // a few tiles: the front passes' slowest kernel. COPIES of it are apart.
+//
+// heap:DEPTHxPOINTSxTILES[xRADIUS] is DEPTH draws in each of TILES tiles, a polygon of POINTS corners each (heaps), or with
+// 0 corners over the whole frame; :heavy, with one of 300 in each tile below them; :held, in a group, as a knot may be too.
+// any:KIND:DRAWS is a frame of so many draws in any paint, most of them of KIND: blends, soft, images,
+// fields, nets, forms or edges (PaintScenes::scene); in a frame of few tiles, HEIGHT pixels high, it shows what a deep tile takes by itself.
 //
 // paint:NAME is one of kPaints: gradients and blends over whole frames, beside
 // the same frame in solid colours.
@@ -15,16 +20,22 @@
 // FILE.wire may end in :1080 or :2160 for that height alone, and in :gradients or :pictures for a frame that has plain
 // colours in their place.
 //
+// PLD_N5_PARTS=K draws each of the front passes' lists in K dispatches, whatever its price asks (front_cost.h), and
+// PLD_N5_PART=PASS:I only the I-th of that pass's (any:0): what a single one lasts. The frame is then not a picture.
+//
 // A line per file, scale and arm: least, median and p90 of LAPS, over the
 // whole node and over each of its passes, in microseconds; before them the frame's
-// own counts. No ids are asked for, as in a video. The pictures lie in resident
+// own counts, and what the front passes are priced at on apple_tile: by pass, in how many dispatches, and the longest one's
+// microseconds. No ids are asked for, as in a video, but with PLD_N5_IDS. The pictures lie in resident
 // memory, or with PLD_N5_UPLOAD in the frame's own.
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <map>
 
 #include "../../view3d/tests/store.h"
+#include "../src/front_cost.h"
 #include "blurs_file.h"
 #include "cpu_corpus.h"
 #include "draws_file.h"
@@ -52,6 +63,16 @@ double at(std::vector<uint64_t> v, double q) {
   return v.empty() ? -1 : double(v[size_t(q * double(v.size() - 1) + .5)]) / 1000;
 }
 
+std::vector<std::pair<const char*, parts::Timed>> prices(const bin::Upload& u) {
+  using namespace parts;
+  std::vector<std::pair<const char*, Timed>> out;
+  for (const auto& [kernel, name] : {std::pair{BinDraws, "draws"}, {BinPrep, "bases"}, {BinCurves, "chords"}, {BinCount, "count"}, {BinRows, "rows"}, {BinScan, "offsets"}, {BinPlace, "place"},
+                                     {Records, "records"}, {FineOne, "tiles"}, {FineBatch, "batches"}, {FineAny, "any"}, {FlatIds, "flat_ids"}, {FoldTiles, "fold"}, {FoldDeep, "fold_deep"}, {CoverDraws, "cover"},
+                                     {CoverPixels, "pixels"}, {CoverDeep, "cover_deep"}, {LayTiles, "lay"}, {Edged, "levels"}})
+    if (u.folds || kernel < kKernels) out.push_back({name, timed(kernel, u)});
+  return out;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) try {
@@ -74,7 +95,9 @@ int main(int argc, char** argv) try {
   std::vector<Warm> warm;
   for (const Arm& a : arms) {
     Options o;
-    o.members = a.members, o.front_from = 0;
+    o.members = a.members, o.front_from = 0, o.steps_everywhere = true;
+    if (const char* parts = std::getenv("PLD_N5_PARTS")) o.front_parts = uint32_t(std::stoul(parts));
+    if (const char* part = std::getenv("PLD_N5_PART")) o.front_part.emplace("coverage2d." + std::string(part).substr(0, std::string_view(part).find(':')), uint32_t(std::stoul(std::strchr(part, ':') + 1)));
     auto reg = test::registry(o);
     auto pipelines = graph::Pipelines::warm(*reg, *device, nullptr, &why);
     if (!pipelines) throw std::runtime_error(why);
@@ -91,7 +114,7 @@ int main(int argc, char** argv) try {
       for (int each = 0; each < 2; ++each) {
         pair[size_t(each)] = std::make_unique<test::NodeFrame>(
             *device, warm[i].reg, frame, resources, size, 1,
-            test::Tuning{{"timed", 1}}, nullptr, warm[i].pipelines, false, LightSteps::Cpu, store);
+            test::Tuning{{"timed", 1}}, nullptr, warm[i].pipelines, std::getenv("PLD_N5_IDS") != nullptr, LightSteps::Cpu, store);
         pair[size_t(each)]->ic.time_each_pass = each == 1;
       }
     }
@@ -131,10 +154,14 @@ int main(int argc, char** argv) try {
         if (k) continue;
         const auto& u = front->upload;
         std::printf("{\"file\": \"%s\", \"height\": %u, \"front_refusal\": \"%s\", \"draws\": %zu, \"paths\": %zu, "
-                    "\"path_bytes\": %llu, \"work_bytes\": %llu, \"verbs\": %u, \"chords\": %u, \"tile_segments\": %u, \"path_tiles\": %u, \"incidences\": %u, \"entries\": %u, \"table_bytes\": %zu, \"first_us\": %.0f}\n",
+                    "\"path_bytes\": %llu, \"work_bytes\": %llu, \"verbs\": %u, \"chords\": %u, \"tile_segments\": %u, \"path_tiles\": %u, \"incidences\": %u, \"edged\": %llu, \"edge_pixels\": %llu, \"held\": %u, \"covers\": %u, \"pixels\": %u, \"step_words\": %u, \"steps_weight\": %llu, \"max_steps_weight\": %llu, \"path_words\": %u, \"max_chords\": %u, \"max_incidences\": %u, \"max_width\": %u, \"rank_pairs\": %u, \"entries\": %u, \"table_bytes\": %zu, \"first_us\": %.0f}\n",
                     name.c_str(), size.height, u.refusal.c_str(), u.draws.size(), u.paths.size(), 4ull * u.path_words,
-                    4ull * u.bounds.work_words, u.bounds.verbs, u.bounds.chords, u.bounds.max_tile_segments, u.bounds.path_tiles, u.bounds.incidences, u.bounds.max_entries, 4 * u.table_words(), least);
+                    4ull * u.bounds.work_words, u.bounds.verbs, u.bounds.chords, u.bounds.max_tile_segments, u.bounds.path_tiles, u.bounds.incidences, (unsigned long long)u.bounds.edged, (unsigned long long)u.bounds.edge_pixels, u.bounds.held, u.bounds.covers, u.bounds.pixels, u.bounds.step_words, (unsigned long long)u.bounds.steps_weight, (unsigned long long)u.bounds.max_steps_weight, u.path_words, u.bounds.max_chords, u.bounds.max_incidences, u.bounds.max_width, u.bounds.rank_pairs, u.bounds.max_entries, 4 * u.table_words(), least);
       }
+      std::printf("{\"file\": \"%s\", \"height\": %u, \"priced\": {", name.c_str(), size.height);
+      for (const auto& [pass, t] : prices(f.data->front(frame->overlay[0]->hash, regions::FrameContext(frame, f.settings, resources))->upload))
+        std::printf("%s\"%s\": [%u, %.1f]", pass == std::string_view("draws") ? "" : ", ", pass, t.parts, double(t.ns) / 1000);
+      std::printf("}}\n");
       std::printf("{\"file\": \"%s\", \"height\": %u, \"front_host_us\": %.0f, \"describe_us\": %.0f}\n", name.c_str(), size.height, least, named);
     }
     const StepData* s = frames[0][0]->data->find(frame->overlay[0]->hash);
@@ -211,7 +238,27 @@ int main(int argc, char** argv) try {
       continue;
     }
     if (unsigned points = 0, copies = 1; std::sscanf(file.c_str(), "knot:%ux%u", &points, &copies) >= 1) {
-      measure(file, test::knots(points, copies), kSizes[0], [](const palladion::ir::Hash&) { return std::span<const uint8_t>{}; });
+      measure(file, test::knots(points, copies, file.ends_with(":held")), kSizes[0], [](const palladion::ir::Hash&) { return std::span<const uint8_t>{}; });
+      continue;
+    }
+    if (test::Heaps h; std::sscanf(file.c_str(), "heap:%ux%ux%ux%f", &h.depth, &h.points, &h.tiles, &h.radius) >= 3) {
+      h.held = file.find(":held") != std::string::npos, h.heavy = file.find(":heavy") != std::string::npos;
+      measure(file, test::heaps(h), kSizes[0], [](const palladion::ir::Hash&) { return std::span<const uint8_t>{}; });
+      continue;
+    }
+    if (file.starts_with("any:")) {
+      const auto end = file.find(':', 4);
+      const std::string kind = file.substr(4, end - 4);
+      unsigned draws = 0, height = 0;
+      std::sscanf(file.c_str() + end, ":%u:%u", &draws, &height);
+      const auto is = [&](const char* name) { return kind == name; };
+      for (auto size : kSizes) {
+        if (height && size.height > 1080) break;
+        if (height) size = {height * 16 / 9, height};
+        const auto s = palladion::render::coverage2d::testing::PaintScenes(9).scene(file, int(size.width), int(size.height), int(draws), true, false, is("soft"), is("images"),
+                                                                                 is("fields"), is("nets"), is("forms"), is("edges"));
+        measure(file, s.frame, size, palladion::render::coverage2d::testing::scene_images);
+      }
       continue;
     }
     if (file.ends_with(".draws")) {

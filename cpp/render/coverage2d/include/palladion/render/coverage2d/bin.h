@@ -103,6 +103,10 @@ struct Push {
   uint32_t first = 0, count = UINT32_MAX;  // logical range for a cut
 };
 
+// How many times as long as a solid or a gradient a picture or a paint with PAINT_RARE is composited (Bounds::steps_weight), and
+// one of PAINT_DRAWN.
+inline constexpr uint32_t kRareWeight = 2, kDrawnWeight = 4;
+
 // All units of work are before the opaque cut. The groups, padding included,
 // are of P0, P1, P2's two halves (a lane a verb, then a chord), P3, P4 and P5
 // (rows, then chords). Steps charge chord emission, clip visits and replay of
@@ -118,10 +122,14 @@ struct Bounds {
   // gradient can. All the rest are one value, their neighbours' cells next to them too.
   uint32_t edge_tiles{}, shaded_tiles{};
   uint32_t window_edges{}, window_shaded{};  // the same among the tiles that are drawn
+  uint64_t edged{}, edge_pixels{};  // over the draws, the tiles that an edge of one lies in, and the pixels that it touches
   // Of a step that folds: what its folded lists take, and by path tile the
   // edges whose coverage is taken by itself, their pixels, and the records
   // made of them (bin_layout.h).
   uint32_t step_words{}, held{}, covers{}, pixels{}, heads{}, chunk_words{}, cover_words{};
+  // The steps of the tiles that can be held, each counted as often as compositing it takes longer than a solid's or a
+  // gradient's, of all of them and of the one with the most.
+  uint64_t steps_weight{}, max_steps_weight{};
 };
 using TileWindow = std::array<uint32_t, 4>;  // C_WINDOW
 struct Upload {

@@ -54,9 +54,6 @@ struct LayerInput {
   std::shared_ptr<const LayerWords> words;  // or what it is, if it is packed there
 };
 
-// Whether the front passes draw kept layers on a class.
-constexpr bool layers_by_front(gpu::DeviceClass) { return true; }
-
 // Of the contents and parts that a render's frames named, by their names, so that a frame that only reads a layer lays
 // nothing out; and the threads that lay out the many parts of a frame that makes them. Shared by its workers. Bounded: once
 // a table is full another starts, and what is still found is copied.
@@ -68,10 +65,10 @@ class LayerStore {
   void keep(const LayerName&, std::shared_ptr<const LayerFacts>);
   uint64_t laid_out() const;  // parts, so far
   const std::shared_ptr<LayerCells>& cells() const;  // for frame_layers
-  // Where the front passes don't run, every part is drawn and packed by the CPU (LayerFacts::packed). By who knows the
-  // device, before the first part; a store is of one device's.
+  // What device draws the parts: on apple_tile the CPU draws and packs those that the front passes would take too long for
+  // (LayerFacts::packed). Said by who knows it, before the first part; a store is of one device's.
   void draw_on(gpu::DeviceClass);
-  bool all_packed() const;
+  std::optional<gpu::DeviceClass> device_class() const;
   // f(i) of every i below n, on threads of the store's own beside this one; alone on this one while another call has them.
   void share(size_t n, const std::function<void(size_t)>& f);
 
@@ -92,9 +89,9 @@ class LayerData {
   std::shared_ptr<const LayerFacts> facts(const LayerName&, const CpuResources&) const;  // null: the frame has no such content
   const LayerInput* build(const LayerName&, const CpuResources&) const;  // null: the frame has no such content
   const LayerInput* find(const LayerName&) const;                        // null: not built
-  // What a part is laid out as, `window` of it; `known`: what is known of the part, or null.
+  // What a part is laid out as, `window` of it, for a device of that class; `known`: what is known of the part, or null.
   static LayerInput lay_out(const LayerName&, const std::shared_ptr<const scene::PictureContent>&, const CpuResources&, LayerCells&, bin::PathStore*,
-                            SoftStore*, const LayerFacts* known, const LayerPlace* window = nullptr, bool packed = false);
+                            SoftStore*, const LayerFacts* known, const LayerPlace* window = nullptr, std::optional<gpu::DeviceClass> device = {});
 
  private:
   struct Slot;

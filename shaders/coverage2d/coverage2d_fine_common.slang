@@ -20,21 +20,22 @@ struct FinePush {
   uint* pattern;
   uint* cover;  // of a step with groups (bin_layout.h)
   uint width, height;
-  uint hard;  // bit 0: of the tiles left to the last kernel. From bit 16 on, in how many parts a list is drawn (0: at once), and before that which this is
+  uint hard;  // bit 0: of the tiles left to the last kernel. The others: which part of a list is drawn (coverage2d_parts.slang)
   uint fault, writeIds, zero;
   DescriptorHandle<WTexture2D<uint>> ids;
 };
 [[vk::push_constant]] ConstantBuffer<FinePush> g;
 
 #include "coverage2d_grid.slang"
+#include "coverage2d_parts.slang"
 #define G2_AREA_UNIT (65536 / G2_GRID)
 #define FINE_ENT G2_MAX_ENT
 #define gWork g.work
 #define gDraws g.draws
 uint cU(uint i) { return g.constants[i]; }
 uint at(uint region, uint stride, uint i, uint j) { return cU(C_REG+2u*region)+i*stride+j; }
-// Whether a group of a list is another part's. A GPU that stops a long dispatch is given a list in several.
-bool elsewhere(uint group) { return (g.hard >> 16u) != 0u && group % (g.hard >> 16u) != (g.hard >> 1u & 0x7fffu); }
+bool elsewhere(uint group) { return elsewhere(g.hard,group); }
+uint placed(uint group) { return placed(g.hard,group); }
 bool failed() {
   uint e = 0u;
   [ForceUnroll] for (uint i=0u; i<6u; ++i) e |= g.report[K_ERROR+i];

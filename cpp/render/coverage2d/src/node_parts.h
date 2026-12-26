@@ -100,8 +100,10 @@ bool folds_of(const Draws& draws, std::span<const scene::DrawGroup> groups) {
 graph::Implementation front_member(const Options&, bool folds);
 // The member for a step that is cut into runs and the kept layers about them (stack.cpp).
 graph::Implementation stack_member();
-// What the front passes work on.
+// What the front passes work on, and the first of them, if any, that would draw it for longer at once than the graph lets a
+// dispatch last on apple_tile (front_cost.h).
 std::vector<graph::Count> front_counts(const bin::Upload&);
+const char* too_long(const bin::Upload&);
 // The same of engine.layer2d.
 graph::Implementation layer_member(const Options&, bool folds);
 graph::Implementation packed_layer_member();

@@ -530,6 +530,7 @@ struct Summary {
     const auto most = [&](float size) { return times(4,plus(sat(Wide(std::min(way/size,4e9f))),plus(path.lines,1))); };
     last.edges = std::min({all,met,most(16)});
     last.pixels = std::min(times(256,last.edges),most(1));
+    b.edged += last.edges, b.edge_pixels += last.pixels;
   }
   void bin(const Draw& d, const PathWords& path) {
     const std::span<const U> w = path.words;
@@ -656,8 +657,10 @@ struct Summary {
     const auto common = [](const Rect& a, const Rect& b) { return Rect{std::max(a.x,b.x),std::max(a.y,b.y),std::min(a.r,b.r),std::min(a.b,b.b)}; };
     const auto stays = staying(t,paints);
     std::vector<In> in(t.groups.size());
-    std::vector<int64_t> of_borders, of_levels;
+    std::vector<int64_t> of_borders, of_levels, of_steps;
     Difference borders(frame.r,frame.b,of_borders), levels(frame.r,frame.b,of_levels);  // and in `levels` the tiles of painted draws
+    Difference steps(frame.r,frame.b,of_steps);
+    const auto weight_of = [](const Paint& p) { return PAINT_DRAWN(p.what) ? kDrawnWeight : p.pictured() || (p.what & PAINT_RARE) ? kRareWeight : 1u; };
     U border_words = 0;
     for (size_t g=0; g<t.groups.size(); ++g) {
       const Group& it = t.groups[g];
@@ -689,10 +692,12 @@ struct Summary {
     for (U d=0; d<of.size(); ++d) {
       if (t.is_clip(d)) continue;
       bool painted = !paints[d].plain();
-      for (U i=t.paint[d], end = d+1 < of.size() ? t.paint[d+1] : U(paints.size()); i<end; ++i) painted |= !paints[i].plain();
+      U weight = weight_of(paints[d]);
+      for (U i=t.paint[d], end = d+1 < of.size() ? t.paint[d+1] : U(paints.size()); i<end; ++i) painted |= !paints[i].plain(), weight = std::max(weight,weight_of(paints[i]));  // one of them is drawn
       if (painted) levels.insert(of[d].box,1);
+      steps.insert(of[d].box,weight);
     }
-    for (Difference* d : {&borders,&levels,&clips}) d->sum();
+    for (Difference* d : {&borders,&levels,&clips,&steps}) d->sum();
     // The tiles that can be held, summed from the frame's corner.
     const size_t stride = size_t(frame.r)+1;
     std::vector<U> held(stride*(size_t(frame.b)+1));
@@ -700,6 +705,10 @@ struct Summary {
       if (Wide(borders.at(x,y))+draws.at(x,y) > G2_MOST_STEPS) throw Refused{"P5 steps"};
       const bool level = levels.at(x,y), clip = clips.at(x,y);
       const size_t at = size_t(y)*stride+size_t(x);
+      if (level || clip) {
+        const uint64_t weight = steps.at(x,y)+uint64_t(borders.at(x,y));
+        b.steps_weight += weight, b.max_steps_weight = std::max(b.max_steps_weight,weight);
+      }
       held[at+stride+1] = held[at+stride]+held[at+1]-held[at]+(level || clip);
     }
     const auto within = [&](const Rect& r) -> U {
