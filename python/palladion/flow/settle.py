@@ -249,14 +249,12 @@ def _seen(node) -> Expr:
 def _refuse_bent(compiler, course) -> None:
     """Refuses a path whose shape an animation changes while things flow along it, or before that: Python has the shape it was made
     with."""
-    from palladion.morph.transform import Transform
-
     shown = None
     for way in course.ways:
         writers = [] if way.node is None else [(it, True) for it in compiler.writers(way.node, "geometry")] if hasattr(compiler, "authors") else []
         for it in getattr(compiler, "items", ()) if way.node is not None else ():
-            if not getattr(it, "animations", None) and hasattr(it, "replaces") and any(h.node is way.node for h in _bends(it)):
-                writers.append((it, type(it) is Transform))  # any other leaves another object in its place, which has its own shape
+            if getattr(it, "_changes_shape", False) and any(h.node is way.node for h in _bends(it)):
+                writers.append((it, getattr(it, "_stays", False)))  # any other leaves another object in its place, which has its own shape
         for w, stays in writers:
             interval = compiler.intervals.get(id(w))
             if interval is not None:
@@ -312,11 +310,11 @@ def _moved_by(compiler, these: list, others: list) -> list:
 
 def _bends(item) -> list:
     """The objects in whose place an animation draws one shape that becomes another."""
-    from palladion.morph.transform import Transform
+    from palladion.morph.kin import TransformFromCopy
 
-    found = [h for pair in item.replaces() for h in pair if h is not None]
-    target = getattr(item, "target_mobject", None)
-    return found if not found or target is None or type(item) is Transform else [*found, target]
+    a, b = getattr(item, "mobject", None), getattr(item, "target_mobject", None)
+    ends = (a,) if getattr(item, "_stays", False) else (b,) if isinstance(item, TransformFromCopy) else (a, b)
+    return [h for end in ends if end is not None for h in end.get_family()]
 
 
 def _shown(node, frames: dict) -> list:

@@ -246,14 +246,6 @@ TEST(Copies, WhatCannotBeCopiedIn2DYetIsRefusedByName) {
          s.pkg->composition->reads.push_back(std::move(r));
          s.base(s.other, P::StrokeOpacity, expr({s.b.read(0).id}));
        }},
-      {"takes its style from it, which is one for all copies", [](Flat& s) {
-         s.grey(s.square, P::FillColor);
-         S::MorphT m;
-         m.source = s.square, m.target = s.other;
-         S::PathSourceUnion u;
-         u.Set(std::move(m));
-         s.path2d(s.inner, std::move(u), "Morph");
-       }},
       {"which is one for all copies yet", [](Flat& s) { s.grey(s.other, P::FillColor), s.paint_with(s.square, true, s.soft_picture(s.inner, {.1, .1})); }},
       {"and an animation of it", [](Flat& s) { s.grey(s.square, P::Opacity), s.tween(s.square, P::Opacity, s.frames(5), constant({0}), constant({1})); }},
       {"are drawn yet in 2D", [](Flat& s) { s.of(s.table).rows = kMostFlatCopies + 1, s.of(s.table).columns.clear(), s.of_copies().place = s.of_copies().which = kNone, s.of_node(s.inner).parent = std::int32_t(s.square); }},

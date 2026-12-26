@@ -102,7 +102,6 @@ std::string not_its_own_2d(const S::Composition& comp, const S::Node& n, S::Prop
            "groups can be so yet, and place, turn and size by the table's columns";
   if (id == P::Opacity) return {};
   const S::Path2D* path = n.kind_as_Path2D();
-  if (path && path->source_type() == S::PathSource::Morph) return ", and a morph takes its style from its ends";
   std::string why;
   if (path)
     each_drawing(*path, [&](const auto& drawing) {
@@ -269,12 +268,6 @@ bool check_copies(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostic
       refuse(ir::code("NOT_DRAWN_YET"), e.node(), "has a " + std::string(S::EnumNamePropertyId(e.property())) + " that each copy has its own of, and something "
                                                       "follows it, which has no one value; follow what the column is worked out from");
   }
-  for (std::uint32_t i = 0; i < count; ++i)
-    if (const S::Path2D* path = nodes->Get(i)->kind_as_Path2D(); const S::Morph* m = path ? path->source_as_Morph() : nullptr)
-      for (const auto& [node, property] : own)
-        if ((node == m->source() || node == m->target()) && property != S::PropertyId::Opacity)
-          refuse(ir::code("NOT_DRAWN_YET"), node, "has a " + std::string(S::EnumNamePropertyId(property)) + " that each copy has its own of, and " + named(*comp, i) +
-                                                      " takes its style from it, which is one for all copies");
   // A picture of nodes is made once for all copies: of what is copied it shows nothing that a row decides.
   const auto up = [&](std::uint32_t m) { return nodes->Get(m)->parent() < std::int32_t(m) ? nodes->Get(m)->parent() : -1; };
   for (std::uint32_t i = 0; i < count; ++i)

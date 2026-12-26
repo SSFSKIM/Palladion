@@ -158,7 +158,7 @@ def looked(seed: int, film) -> None:
         size = np.linalg.norm(got[f"size{k}"], axis=1)
         at = got[f"on{k}"] + p.offset * size[:, None, None] * got[f"left{k}"]
         off = np.linalg.norm(got[f"scene{k}"] - got[f"on{k}"], axis=2)
-        near = 5e-3 if type(p.wire) is P.VMobject else 2e-4  # both cut a corner by less than what lies between two samples of the line
+        near = 5e-3 if type(p.wire) in (P.VMobject, P.CubicBezier) else 2e-4  # both cut a sharp turn by less than two samples lie apart
         assert off[p.since:] == pytest.approx(np.broadcast_to(abs(p.offset) * size[:, None], off.shape)[p.since:], abs=near), k
         if type(p.wire) in (P.Line, P.Circle):
             assert got[f"scene{k}"][p.since:] == pytest.approx(at[p.since:], abs=5e-3), k
