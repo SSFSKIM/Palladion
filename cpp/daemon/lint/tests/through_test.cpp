@@ -7,6 +7,7 @@
 
 #include "palladion/daemon/lint/lint.h"
 #include "scene_build.h"
+#include "table_build.h"
 
 namespace {
 
@@ -162,6 +163,37 @@ TEST(Through, OnceForThePartsOfAGroup) {
   const auto d = found(p);
   ASSERT_EQ(d.size(), 1u);
   EXPECT_NE(d[0].message.find("2 more pairs"), std::string::npos) << d[0].message;
+}
+
+TEST(Through, OneCopyThroughAnother) {
+  et::Rows p;
+  camera(p);
+  // A row lies across the other's way, a quarter turned, and the other goes through it.
+  const double q = std::sqrt(.5);
+  const std::uint32_t table = p.table(2);
+  p.formula(table, "place", {p.b.param(0) * (p.b.time() * 6 - 3), p.b.constant(0), p.b.constant(1)}, S::ColumnKind::Place);
+  p.constants(table, "turn", S::ColumnKind::Turn, 4, {0, 0, float(q), float(q), 0, 0, 0, 1});
+  p.constants(table, "size", S::ColumnKind::Number, 1, {1, .6f});
+  S::CopiesT c;
+  c.table = table, c.place = 0, c.turn = 1, c.size = 2;
+  S::NodeKindUnion k;
+  k.Set(std::move(c));
+  box(p, 2, .2, 2, p.add(std::move(k), 0, "Copies"));
+  const auto d = found(p);
+  ASSERT_EQ(d.size(), 1u);
+  EXPECT_NE(d[0].message.find("copy 1 of"), std::string::npos) << d[0].message;
+  EXPECT_NE(d[0].message.find("copy 0 of"), std::string::npos) << d[0].message;
+}
+
+TEST(Through, ASurfaceWhoseFormulaMovesIt) {
+  et::Package p;
+  camera(p);
+  box(p, 1, .6, .6);
+  p.t().root = p.seq({p.frames(kSecond)});
+  auto& b = p.b;
+  const std::uint32_t sheet = p.surface(0, b.time() * 4 - 2, b.param(0) * 2 - 1, b.param(1) - 1);
+  p.pkg->composition->nodes[sheet]->kind.AsSurface()->double_sided = true;
+  EXPECT_EQ(found(p).size(), 1u);
 }
 
 }  // namespace
