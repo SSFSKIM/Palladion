@@ -17,7 +17,7 @@ constexpr U kWidth = 640, kHeight = 360, kMoments = 32;
 struct Box {
   scene::Vec3 at, half, way{};
   scene::Vec4 colour{0, 0, 0, 1};
-  float emits = 0;
+  float emits = 0, slope = 0;
 };
 struct Shot {
   std::vector<Box> boxes;
@@ -51,7 +51,7 @@ std::shared_ptr<const scene::FrameDescription> frame(const Meshes& meshes, const
     d.transform = {1, 0, 0, 1, 0, 0};
     d.color = c.colour, d.opacity = 1;
     std::vector<scene::Mat4> plane;
-    for (const float t : times) plane.push_back({1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, c.at[0] + c.way[0] * t, c.at[1] + c.way[1] * t, c.at[2] + c.way[2] * t, 1});
+    for (const float t : times) plane.push_back({1, 0, c.slope, 0, 0, 1, 0, 0, 0, 0, 1, 0, c.at[0] + c.way[0] * t, c.at[1] + c.way[1] * t, c.at[2] + c.way[2] * t, 1});
     if (c.way == scene::Vec3{}) plane.resize(1);
     b.card(std::move(plane), schema::RadiometricDomain::DisplayReferred, {d}, 0, true);
   }
@@ -205,6 +205,19 @@ TEST(GlowGpu, CardsHideWhatGlowsInTheirTurn) {
   as_its_moments(draw, veil, {
       {"a card whose veil begins before its bloom", {{{{-1, 0, 1}, {.3f, 3, .1f}, {}, kBlack}}, false, {{{-2, .5f, 0}, {.8f, .5f, 0}, {3, 0, 0}, {1, .9f, .7f, 1}}}}},
   }, 16, .15);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+TEST(GlowGpu, ALeaningCardTravelsWithTheLampItHides) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  Drawer draw(*dev);
+  loop::Finish bloom;
+  bloom.bloom = 1, bloom.bloom_from = .1f;
+  const Shot shot{{{{-2, 0, 0}, {.2f, .2f, .05f}, {4, 0, 0}, kBlack, 4}}, false, {{{-2, 0, .6f}, {1.4f, 1, 0}, {4, 0, 0}, kBlack, 0, -.8f}}};
+  const auto bare = draw.blurred(shot, {});
+  EXPECT_EQ(*std::ranges::max_element(bare), 0.);
+  EXPECT_EQ(apart(draw.blurred(shot, bloom), bare).most, 0.);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

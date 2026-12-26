@@ -6,6 +6,7 @@
 #include "palladion/scene/moments.h"
 #include "../../../gpu/tests/builder.h"
 #include "palladion/shaders/pld_shutter_shaders.h"
+#include "palladion/render/view3d/copies.h"
 #include "shutter_frames.h"
 
 namespace palladion::render::view3d::raster_test {
@@ -394,6 +395,29 @@ void ask_all(gpu::Device& d, const std::shared_ptr<const RegistrySnapshot>& reg,
         const Work& w = f.inst.instance->works[p.work];
         passes.insert(w.implementation + ": " + w.fragment->passes[p.tmpl].name);
       }
+}
+
+// On a tie with a copied triangle the draw number comes through the address table.
+TEST(Slots, CardPassesReadWhatTheirAddressesPointTo) {
+  const auto reg = registry(false);
+  const auto* lit = reg->implementation(kLit, lit_implementation(gpu::DeviceClass::VulkanCore));
+  ASSERT_TRUE(lit);
+  NodeShape view;
+  view.kind = kLit;
+  for (const auto& forms : lit->forms.inputs) {
+    auto& port = view.inputs.emplace_back();
+    if (std::ranges::find(forms, kCopiesForm) != forms.end()) port.push_back({.form = kCopiesForm});
+    else if (std::ranges::find(forms, coverage2d::kLayerForm) != forms.end() || view.inputs.size() == 2) port.push_back({.form = forms.front()});
+  }
+  const auto plan = lit->exec.plan({&view, 1}, {});
+  const auto step = std::ranges::find(plan.slots, "step", &SlotTemplate::role);
+  ASSERT_NE(step, plan.slots.end());
+  for (const std::string name : {"sort cards", "join cards", "cards over"}) {
+    const auto pass = std::ranges::find(plan.passes, name, &PassTemplate::name);
+    ASSERT_NE(pass, plan.passes.end()) << name;
+    const auto want = name == "sort cards" ? SlotRef::own(U(step - plan.slots.begin())) : SlotRef::input(0);
+    EXPECT_TRUE(std::ranges::any_of(pass->uses, [&](const UseTemplate& u) { return u.slot == want && u.access == gpu::Access::Read && (u.stages & gpu::kStageCompute); })) << name;
+  }
 }
 
 TEST(Slots, NoPassOfTheShutterAsksForOneThatItDoesNotNameOrHave) {
