@@ -1,4 +1,5 @@
 #include "palladion/eval/scene.h"
+#include "palladion/eval/sent_light.h"
 
 #include <algorithm>
 #include <atomic>
@@ -603,6 +604,11 @@ bool Preparer::run() {
     if (!rows) return invalid(error);
     e_.rows = std::make_shared<const RowTables>(std::move(*rows));
   }
+  {
+    std::string error;
+    e_.sent = held_sent_light(*e_.container, error);
+    if (!error.empty()) return invalid(error);
+  }
   e_.nodes.resize(count);
   if (const auto* entities = pkg.entities())
     for (std::uint32_t k = entities->size(); k-- > 1;) {  // entry 0 is the null entity
@@ -1113,10 +1119,10 @@ bool Preparer::node(std::uint32_t i) {
       if (p.light == S::LightKind::Directional) p.angular_size = float(l.angular_size());
       p.width = float(l.width()), p.height = float(l.height());
       p.two_sided = l.two_sided();
+      p.automatic = l.automatic();
       if (n.properties())
         for (const S::Property* v : *n.properties()) p.parted = p.parted || v->id() == S::PropertyId::LightSpecular || v->id() == S::PropertyId::LightDiffuse;
       if (p.light == S::LightKind::Ball && l.stands_in() < e_.nodes.size()) p.stands_in = std::int32_t(l.stands_in());
-      if (const S::Vec3* c = l.mean_color(); c && l.automatic()) p.surfaces = {true, {c->x(), c->y(), c->z()}, l.area(), {l.middle()->x(), l.middle()->y(), l.middle()->z()}, l.reach()};
       if (l.picture()) {
         auto made = std::make_shared<NodePrep::SkyImage>();
         const auto* data = resource<S::ImageData>(l.picture(), "picture", i, &made->image);
@@ -1578,6 +1584,7 @@ bool Preparer::geometry(std::uint32_t i) {
       const S::Surface& s = *n.kind_as_Surface();
       p.double_sided = s.double_sided();
       p.casts_shadows = s.casts_shadows();
+      p.lights_others = s.lights_others();
       if (s.color_by() && !color_by(i, *s.color_by())) return false;
       if (const S::SurfaceLines* l = s.lines(); l && s.shader() == 0xFFFFFFFFu)  // a shader gives all of a look
         p.lines = NodePrep::LinesPrep{l->u(), l->v(), {float(l->color()->x()), float(l->color()->y()), float(l->color()->z()), float(l->opacity())}, float(l->width())};

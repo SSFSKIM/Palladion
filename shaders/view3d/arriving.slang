@@ -191,15 +191,16 @@ Amount lampShare(Lit* lit, int2 p, Surface s, inout Near near, uint lamp) {
 AroundLight* aroundOf(Lit* lit) { return (AroundLight*)((Lamp*)(lit->camera + 1) + lit->lamps); }
 #ifdef VIEW_ALL_ROUND
 bool hasRound(Lit* lit) { return (lit->kinds & 1u << kLampSky) != 0u; }
-float3 roundLight(AroundLight* c, Round r, float3 normal) {
+// `at`: where. It is taken to be a middling grey, as what it wears is not asked here: that says how much a hollow's sides send it.
+float3 roundLight(AroundLight* c, Round r, float3 at, float3 normal) {
     const float3 even = c->overhead.rgb * r.part.x + c->horizon.rgb * r.part.y + c->ground.rgb * r.part.z;
-    return even + c->fill.rgb * (max(1.0 + dot(c->lean.xyz, normal), 0.0) * r.part.w);
+    return even + filled(c, r, at, normal, .5);
 }
 struct KeptRound : IKept {
     Lit* lit;
-    float3 normal;
+    float3 place, normal;
     float whole;
-    float at(int2 p, Surface s) { return lightLuminance(roundLight(aroundOf(lit), roundIn(lit->around, p, s, false, normal.z), normal)) / whole; }
+    float at(int2 p, Surface s) { return lightLuminance(roundLight(aroundOf(lit), roundIn(lit->around, p, s, false, normal.z), place, normal)) / whole; }
     bool same(int2 q, float here) {
         Surface first = (Surface)0;
         first.normal = first.flat = normal, first.lit = true, first.index = kFirstSurface;
@@ -211,9 +212,10 @@ struct KeptRound : IKept {
 Amount openness(Lit* lit, int2 p, Surface s, inout Near near) {
 #ifdef VIEW_ALL_ROUND
     if (!hasRound(lit) || uint64_t(lit->around.rest) == 0u) return Amount(1.0);
-    const float whole = lightLuminance(roundLight(aroundOf(lit), allArrives(s.normal.z), s.normal));
+    const float3 place = surfacePoint(lit->camera, p, s);
+    const float whole = lightLuminance(roundLight(aroundOf(lit), allArrives(s.normal.z), place, s.normal));
     if (!(whole > 0.0) || !s.lit) return Amount(1.0);
-    const KeptRound kept = { lit, s.normal, whole };
+    const KeptRound kept = { lit, place, s.normal, whole };
     return fitted(lit, p, s, near, kept, 2u, 0.05).held(0.0, 1.0);
 #else
     return Amount(1.0);
@@ -222,7 +224,7 @@ Amount openness(Lit* lit, int2 p, Surface s, inout Near near) {
 // What a white matte surface sends of it.
 float3 aroundLight(Lit* lit, int2 p, Surface s, float3 normal) {
 #ifdef VIEW_ALL_ROUND
-    if (hasRound(lit)) return roundLight(aroundOf(lit), roundIn(lit->around, p, s, any(normal != s.normal), normal.z), normal);
+    if (hasRound(lit)) return roundLight(aroundOf(lit), roundIn(lit->around, p, s, any(normal != s.normal), normal.z), surfacePoint(lit->camera, p, s), normal);
 #endif
     return SHADED->step[0].env.rgb;
 }

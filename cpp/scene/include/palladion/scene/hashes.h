@@ -198,11 +198,11 @@ Hash densities_hash(std::span<const Density> all, schema::Look look, Bytes* prei
 /// H("palladion.scene.light-step.v1", vec(u8 kind, f32 angular_size, f32 width, f32 height, u8 two_sided, u8 casts_shadows, f32x3
 ///   direction, f32x16 place, f32x3 color, f32 strength, where they aren't both 1 the letters "parts", f32 specular and f32
 ///   diffuse, and of a Ball f32x3 at, f32 radius, f32 angle, f32 softness,
-///   vec(u32 stands_in)), f32x9 sky, f32x3 fill, and f32x3 its lean where it has one, where what is
-///   mirrored of them is another light the letters "sky apart" and f32x9, "fill apart" and f32x3, and of a sky's picture where it has
-///   one its 7 letters "picture", its hash, u8 seen, vec(f32x5 cap) and f32x12 its value): the light at one shutter step,
-///   by the values it has there and not by their places among the frame's, so that two steps' are equal exactly when
-///   their light is.
+///   vec(u32 stands_in)), f32x9 sky, f32x3 fill, where what is mirrored of them is another light the letters "sky apart" and f32x9,
+///   "fill apart" and f32x3, and where the surfaces send light on the places' count, f32 near and of each
+///   f32x3 place, f32 reach and f32x15 what it has, and of a sky's picture where it has one its 7 letters "picture", its hash,
+///   u8 seen, vec(f32x5 cap) and f32x12 its value): the light at one shutter step, by the values it has there and not by their
+///   places among the frame's, so that two steps' are equal exactly when their light is.
 Hash light_step_hash(const Scene3& s, std::size_t step, Bytes* preimage = nullptr);
 
 /// An overlay step's list, L2("palladion.scene.draw2-list.v1", Q(its records in resolved paint

@@ -10,6 +10,7 @@
 #include <flatbuffers/flatbuffers.h>
 
 #include "palladion/ir/verifier.h"
+#include "palladion/ir/snapshot.h"
 #include "palladion/scene/compose.h"
 #include "palladion/scene/hashes.h"
 
@@ -275,10 +276,25 @@ class Reader {
     Within<FillValue> r;
     r.values.clear();
     if (f.values())
-      for (const S::Vec3f* v : *f.values()) r.values.push_back({vec(*v), {}});
-    if (const auto* lean = f.lean(); lean && lean->size() == r.values.size())  // else the validation refuses it
-      for (flatbuffers::uoffset_t i = 0; i < lean->size(); ++i) r.values[i].lean = vec(*lean->Get(i));
+      for (const S::Vec3f* v : *f.values()) r.values.push_back({vec(*v)});
     if (!within(r, f.steps(), "tier1.fill")) return std::nullopt;
+    return r;
+  }
+
+  std::optional<ir::SentAround> sent(const S::SentAround& s) {
+    ir::SentAround r;
+    if (s.places())
+      for (const S::Vec3f* p : *s.places()) r.places.push_back(vec(*p));
+    if (!s.reaches() || s.reaches()->size() != r.places.size()) return fail("tier1.sent.reaches: not one for each place"), std::nullopt;
+    r.reaches.assign(s.reaches()->begin(), s.reaches()->end()), r.near = s.near(), r.light.values.clear();
+    const std::size_t each = 3 * ir::SentValue::kNumbers * r.places.size(), n = s.values() ? s.values()->size() : 0;
+    if (!each || r.places.size() > ir::kMostSentPlaces || n % each) return fail("tier1.sent.values: not fifteen for each place of a value"), std::nullopt;
+    for (std::size_t from = 0; from < n; from += each) {
+      ir::SentValue v;
+      for (std::size_t i = 0; i < each; ++i) v.at[i / (3 * ir::SentValue::kNumbers)][i / ir::SentValue::kNumbers % 3][i % ir::SentValue::kNumbers] = s.values()->Get(flatbuffers::uoffset_t(from + i));
+      r.light.values.push_back(v);
+    }
+    if (!within(r.light, s.steps(), "tier1.sent")) return std::nullopt;
     return r;
   }
 
@@ -477,6 +493,11 @@ std::shared_ptr<const FrameDescription> describe_snapshot(const S::FrameSnapshot
     if (!fill) return nullptr;
     out.fill(std::move(*fill));
   }
+  if (const S::SentAround* s = tier1->sent()) {
+    auto sent = in.sent(*s);
+    if (!sent) return nullptr;
+    out.sent(std::move(*sent));
+  }
   if (const auto* draws = tier1->draws())
     for (flatbuffers::uoffset_t k = 0; k < draws->size(); ++k) {
       auto d = in.draw3(*draws->Get(k), "tier1.draws[" + std::to_string(k) + "]");
@@ -598,10 +619,9 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
     if (!t->fill.dark()) {
       s.tier1->fill = std::make_unique<S::FillLightT>();
       for (const FillValue& v : t->fill.values) s.tier1->fill->values.push_back(*vec3f(v.color));
-      if (std::ranges::any_of(t->fill.values, [](const FillValue& v) { return v.lean != Vec3{}; }))
-        for (const FillValue& v : t->fill.values) s.tier1->fill->lean.push_back(*vec3f(v.lean));
       s.tier1->fill->steps = t->fill.steps;
     }
+    if (!t->sent.places.empty()) s.tier1->sent = ir::sent_table(t->sent);
     t->each_draw([&](std::uint32_t number, const Draw3& r) {
       auto draw = std::make_unique<S::Tier1DrawT>();
       draw->entity = r.entity;

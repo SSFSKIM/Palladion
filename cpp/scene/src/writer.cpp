@@ -458,7 +458,7 @@ void Writer::sections_at(const Scene& sc) {
       sky3_.push_back({reach, {eye[12], eye[13], eye[14]}});
     }
     camera_steps_.push_back(step);
-    light_->add(origin_, [&](std::uint32_t i) -> const EvaluatedNode& { return node(sc, i); },
+    light_->add(sc.time, origin_, [&](std::uint32_t i) -> const EvaluatedNode& { return node(sc, i); },
                 [&](std::uint32_t i) -> const eval::Mat4& { return world(at(sc, i), Reader::W9); });
   }
 }
@@ -3325,6 +3325,8 @@ void Writer::tier1_opening(const Scene& s0) {
   }
   for (const std::uint32_t i : o_.densities)
     if (auto a = density(s0, i)) airs3_.push_back(i), t.densities.push_back(std::move(*a));
+  if (!light_) light_.emplace(e_, o_.lights);
+  light_->open([&](std::uint32_t i) -> const EvaluatedNode& { return node(s0, i); });
 }
 
 void Writer::tier1_first() {
@@ -3348,8 +3350,7 @@ void Writer::tier1_first() {
       if (const auto& shown = shared_run3(std::uint32_t(r.part))->made) r.shared = {shown, shown->run.get()}, r.drawn = &shown->drawn;
   shows3_ = !scene3_->cards.empty() || !scene3_->densities.empty() || sees_sky(*scenes_[0]) || std::ranges::any_of(runs3_, &Run::shows);
   if (!shows3_) return;
-  if (light_) light_->clear();
-  else light_.emplace(e_, o_.lights);
+  light_->clear();
   // Nothing needs these two to be the opening's, so they cost no evaluation there: every place in the frame counts from the
   // one origin, and the exposure is one number.
   const Scene& s0 = *scenes_[0];
@@ -3479,6 +3480,7 @@ std::shared_ptr<const Scene3> Writer::tier1() {
     }
     t.sky = std::move(light.sky);
     t.fill = std::move(light.fill);
+    t.sent = std::move(light.sent);
     if (e_.sky_picture >= 0 && !light.picture.dark()) {
       const eval::NodePrep::SkyImage& of = *prep(std::uint32_t(e_.sky_picture)).sky_image;
       SkyPicture& sky = t.picture.emplace(SkyPicture{of.image, of.seen, {}, std::move(light.picture)});

@@ -56,8 +56,11 @@ def panel(name):
 
 
 lamps = [panel(name) for name in LAMPS]
-fill = Light(kind="fill", key="fill")  # what the room sends back, darker where things are close
-fill.color, fill.illuminance = (0.95, 0.96, 1.0), 0.10
+fill = Light(kind="fill", key="fill")  # what the room and the gears send back, as the build measures it
+haze = Light(kind="fill", key="haze", color=(0.95, 0.96, 1.0))  # a little even light beside it, so that the far wall isn't black
+haze.illuminance = 0.10
+eye = view.camera()
+eye.exposure = 0.5
 
 # ---------------------------------------------------------------- materials
 STEEL = dict(colour="#c2c7cd", metalness=0.9, roughness=0.32)
@@ -256,7 +259,7 @@ words = [Text("4.5 turns in,", font_size=36, key="in").move_to((-5.35, 1.75, 0))
          Text("1 turn out", font_size=36, key="out").move_to((-5.53, 1.2, 0)),
          MathTex(r"1 + \frac{56}{16} = 4.5", font_size=40, key="ratio").move_to((-5.45, 0.1, 0))]
 
-scene.add(*(Mobject(n) for n in (*still, *moving, view.camera(), *lamps, fill)), *words)
+scene.add(*(Mobject(n) for n in (*still, *moving, eye, *lamps, fill, haze)), *words)
 scene.timeline = Wait(LENGTH, key="length")
 
 if __name__ == "__main__":

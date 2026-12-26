@@ -86,11 +86,20 @@ SurfaceCamera surface_camera(const scene::CameraStep&, std::uint32_t width, std:
 // The raster's depth at such a depth d: x + y / d in perspective, x + y * d else.
 std::array<float, 2> raster_depth(const scene::CameraStep&);
 
-// The light from all round at a step, pre-exposed, and the fill's lean (ir::FillValue): lit.slang's. The fourth of each is 0.
+// The light from all round at a step, pre-exposed, and what the surfaces send on (ir::SentValue): lamps_of.slang's. All floats: add_mean_light.
 struct AroundLight {
-  float overhead[4], horizon[4], ground[4], fill[4], lean[4];
+  float overhead[4], horizon[4], ground[4], fill[4];  // the fourth of `fill`: how many places there are
+  float middle[4], finer[4], first[4], slabs[4];      // lamps_of.slang has the slab of a point
+  std::uint64_t near[3][ir::kSentSlabs];              // which places reach into a slab
+  float at[ir::kMostSentPlaces][4];                   // where, view-relative; 1 over the square of how far one counts
+  float place[ir::kMostSentPlaces][16];               // four numbers a colour; the fifth of each colour, 0
 };
-static_assert(sizeof(AroundLight) == 80);
+// What is mirrored of it, where that is another light than the matte parts get: around_light.slang's. `sent` and `along`, by axis: of
+// what the surfaces send on, for who darkens nothing (ir::OpenLight).
+struct GlintLight {
+  float overhead[4], horizon[4], ground[4], fill[4], sent[4], along[3][4];
+};
+static_assert(sizeof(AroundLight) == 128 + 24 * ir::kSentSlabs + 80 * ir::kMostSentPlaces);
 
 // A card's, its depth plane or a glyph's map (card.h); and what holds the colours and the images of surfaces.
 struct DrawRecord {
@@ -199,7 +208,7 @@ struct PreparedView {
   std::vector<StepUniforms> steps;
   // As many where the frame says how much light arrives from all round (scene::Around), else none.
   std::vector<AroundLight> around;
-  std::vector<AroundLight> glints;  // as many: what is mirrored, where that is another light than the matte parts get; else none
+  std::vector<GlintLight> glints;  // as many: what is mirrored, where that is another light than the matte parts get; else none
   // The surfaces: of the scene's runs, in their order, the places and the looks that are not kept. The places are `steps3d`
   // times so many, or once where nothing moves.
   struct Run {

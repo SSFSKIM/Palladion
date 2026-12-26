@@ -451,6 +451,7 @@ struct Checker {
       if (has_lamps) fail(at(".lamps"), dark);
       if (t.sky()) fail(at(".sky"), dark);
       if (t.fill()) fail(at(".fill"), dark);
+      if (t.sent()) fail(at(".sent"), dark);
     }
     const At lamps = at(".lamps");
     if (has_lamps)
@@ -467,12 +468,25 @@ struct Checker {
       Within<FillValue> w;
       w.values.clear();
       if (f->values())
-        for (const S::Vec3f* v : *f->values()) w.values.push_back({floats(*v), {}});
-      if (const auto* lean = f->lean(); lean && lean->size() != w.values.size())
-        fail(at(".fill.lean"), "not one for each value");
-      else if (lean)
-        for (flatbuffers::uoffset_t i = 0; i < lean->size(); ++i) w.values[i].lean = floats(*lean->Get(i));
+        for (const S::Vec3f* v : *f->values()) w.values.push_back({floats(*v)});
       within(at(".fill"), w, f->steps());
+    }
+    if (const S::SentAround* s = t.sent()) {
+      const At sent = at(".sent");
+      const std::size_t places = s->places() ? s->places()->size() : 0, each = 3 * SentValue::kNumbers * places, all = s->values() ? s->values()->size() : 0;
+      if (!places || places > kMostSentPlaces) fail(sent(".places"), "not 1 to " + std::to_string(kMostSentPlaces) + " places");
+      else if (all % each) fail(sent(".values"), "not fifteen numbers for each place of a value");
+      else {
+        if (!s->reaches() || s->reaches()->size() != places) fail(sent(".reaches"), "not one for each place");
+        else if (std::ranges::any_of(*s->reaches(), [](float r) { return !(r > 0) || !std::isfinite(r); })) fail(sent(".reaches"), "one that is not finite and above 0");
+        if (!(s->near() > 0) || !std::isfinite(s->near())) fail(sent(".near"), "not finite and above 0");
+        for (const S::Vec3f* p : *s->places())
+          if (!std::isfinite(p->x()) || !std::isfinite(p->y()) || !std::isfinite(p->z())) return fail(sent(".places"), "a place that is not finite");
+        Within<SentValue> w;
+        w.values.assign(all / each, {});
+        for (std::size_t i = 0; i < all; ++i) w.values[i / each].at[i % each / (3 * SentValue::kNumbers)][i / SentValue::kNumbers % 3][i % SentValue::kNumbers] = s->values()->Get(flatbuffers::uoffset_t(i));
+        within(sent, w, s->steps());
+      }
     }
     {
       std::vector<DrawLamps> rows;
@@ -636,6 +650,16 @@ std::unique_ptr<S::SkyLightT> even_sky(const std::array<float, 3>& radiance) {
   const S::Vec3f r(radiance[0], radiance[1], radiance[2]);
   sky->values.push_back(S::SkyValue(r, r, r));
   return sky;
+}
+
+std::unique_ptr<S::SentAroundT> sent_table(const SentAround& s) {
+  auto out = std::make_unique<S::SentAroundT>();
+  for (const auto& p : s.places) out->places.push_back(S::Vec3f(p[0], p[1], p[2]));
+  out->reaches = s.reaches, out->near = s.near, out->steps = s.light.steps;
+  for (const SentValue& v : s.light.values)
+    for (std::size_t k = 0; k < s.places.size(); ++k)
+      for (const auto& four : v.at[k]) out->values.insert(out->values.end(), four.begin(), four.end());
+  return out;
 }
 
 Diagnostics validate_snapshot(const S::FrameSnapshot& snapshot, std::uint32_t shutter_steps, SnapshotChecks checks) {

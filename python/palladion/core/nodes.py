@@ -2188,6 +2188,7 @@ class Surface(Node):
     function that reads time() or a tracker.
 
     `casts_shadows` False: it keeps no light out, a lamp's or the sky's. It is seen, and lit, as any other.
+    `lights_others`: how much its emission lights other things, over what is seen of it. 0 (or False): it is only seen.
 
     `maps`: the images on it (SurfaceMap), in the order of SURFACE_MAPS, each on an ImagePaint that is in the scene, as a
     child of the surface is. A mesh lies them by `uvs`, two numbers for each position, v upwards, or by `uvs2`; a normal's
@@ -2220,12 +2221,12 @@ class Surface(Node):
     trim_end = Prop(P.TrimEnd, 1)
     specular = Prop(P.Specular, 1)  # how much white gloss it has: 1 that of paint, glass or skin; a metal has its own
     coat, coat_roughness, anisotropy, anisotropy_turn = _Later(), _Later(), _Later(), _Later()
-    sheen, sheen_roughness, strand, scale_tilt, lights_others = _Later(), _Later(), _Later(), _Later(), _Later()
+    sheen, sheen_roughness, strand, scale_tilt = _Later(), _Later(), _Later(), _Later()
 
     def __init__(self, fn: Callable | None = None, *children: Node, u_range=(0.0, 1.0), v_range=(0.0, 1.0),
                  samples=None, positions=None, indices=None, normals=None, crease: float | None = None,
                  mesh: tuple | None = None, double_sided: bool = False, color_by: ColorBy | None = None,
-                 lines: SurfaceLines | None = None, casts_shadows: bool = True, resolution=None, uvs=None, uvs2=None,
+                 lines: SurfaceLines | None = None, casts_shadows: bool = True, lights_others: float = 1, resolution=None, uvs=None, uvs2=None,
                  tangents=None, values=None, colors=None, **kw):
         if resolution is not None:
             if samples is not None:
@@ -2238,6 +2239,7 @@ class Surface(Node):
         self.color_by = color_by
         self.lines = lines
         self.casts_shadows = bool(casts_shadows)
+        self.lights_others = thrown(lights_others)
         if mesh is not None:  # checked by its maker, and shared: many surfaces hold the same three arrays
             self.mesh, self.uvs, self.uvs2, self.tangents = mesh, uvs, uvs2, tangents
         elif fn is not None:
@@ -2366,6 +2368,14 @@ class Camera(Node):
 LIGHT_KINDS = {"directional": fb.LightKind.Directional, "environment": fb.LightKind.Environment,
                "rectangle": fb.LightKind.Rectangle, "sky": fb.LightKind.Sky, "fill": fb.LightKind.Fill, "ball": fb.LightKind.Ball}
 SUN_SIZE = 0.0093  # the real sun's, radians across (package.fbs Light.angular_size)
+
+
+def thrown(value) -> float:
+    """How much of what is seen of its glow a thing throws."""
+    out = float(value)
+    if not 0 <= out < float("inf"):
+        raise ValueError(f"lights_others={value!r}: how much a glow lights other things is 0 or more")
+    return out
 
 
 def _things(what: str, things) -> tuple[Node, ...] | None:
