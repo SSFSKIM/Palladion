@@ -1067,7 +1067,8 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     for (const std::uint32_t from : {part, n}) {
       const std::int32_t to = apart ? std::int32_t(layout_space(*comp, from)) : common;  // kWorldFrame is -1
       for (std::int32_t m = std::int32_t(from); m != to; m = up(std::uint32_t(m))) wait_place(s, std::uint32_t(m));
-      if (const std::int32_t l = apart ? layer_holding(*comp, from) : -1; l >= 0) wait(s, std::uint32_t(l), kStandProps);
+      if (!apart) continue;
+      for (const std::uint32_t l : layers_under(*comp, from)) each_stand_prop(*comp, l, [&](S::PropertyId p) { waits_for(s, prop(l, p)); });
     }
   };
   for (std::uint32_t i = 0; (stands || copied) && i < count; ++i)
