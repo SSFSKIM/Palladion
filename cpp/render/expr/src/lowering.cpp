@@ -409,7 +409,7 @@ static std::optional<Lowered> lowered(const eval::Graph& graph, std::span<const 
   };
   std::vector<std::vector<std::uint32_t>> order;
   for (std::uint32_t s = 0; s < out.scopes.size(); ++s) order.push_back(lightest_order(out, s));
-  const bool taped = !rows && !out.textures;
+  const bool taped = !rows && !arguments && !out.textures;
   const std::uint32_t own = taped ? tape_registers(out) : 0;
   put(order);
   if (taped && tape_registers(out) > own) put(order);
