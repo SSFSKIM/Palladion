@@ -267,9 +267,9 @@ std::string shipped_surface(const Kernel& k, const std::string& values, const st
          "    if (pldHas != pldPoint) {\n"
          "        pldHas = pldPoint;\n" +
          of("        pldFrom = pldPush.points + pldAt;\n        const MaterialLook look = pldPush.looks[pldFrom[1] & 0x7fffffffu];\n",
-            "        FoundPoint pldFound;\n") + (painted ? "" :
+            "        FoundPoint pldFound;\n") + (painted ? std::string() :
          "        if (pldAgain) pldFound = foundAt(pldPush.shaded, pldPush.view, pldPush.draws, pldAt, " + reads + ", " + surfaces + ";\n"
-         "        else pldFound = foundPoint(pldPush.shaded, pldPush.view, pldPush.points, pldPush.draws, run, i, " + reads + ", " + surfaces + ";\n"
+         "        else pldFound = foundPoint(pldPush.shaded, pldPush.view, pldPush.points, pldPush.draws, run, i, " + reads + ", " + surfaces + ";\n" +
          std::string(face ? "        " : "        const MaterialLook ") + "look = pldPush.looks[pldFound.look];\n") +
          (face ? "        " : "        PldValues* ") + "pldValues = (PldValues*)((uint*)pldPush.looks + look.values);\n" + k.asked + fill +
          (painted ? "        pldHere = readMaterialPoint(pldFrom, " + reads + ", pldPush.view, look), pldTo = pldFrom[0];\n"

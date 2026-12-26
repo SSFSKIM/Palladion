@@ -82,7 +82,6 @@ enum Slot : U { Step, Records, Addresses, Meshes, Initial, Work, Report, Made, S
 // what the rays to them read, find and list, group by group of the lamps (shadows/placed.h).
 enum PlaceSlot : U { Places, Shares, Asking, Casters };
 template <class N>
-template <class N>
 U slot_of(const N& node, PlaceSlot s) { return kSlots + U(through(node)) + s - (shared(node) && s >= Asking ? 2 : 0); }
 template <class N>
 U marks_at(const N& n) { return through(n) ? U(view3d::ThroughMarks) : U(view3d::MaterialsMarks); }

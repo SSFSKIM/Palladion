@@ -563,7 +563,8 @@ class MaterialTiles : public ::testing::Test {
     for (const graph::Verdict& v : verdicts) {
       ASSERT_FALSE(v.broken_fit) << v.broken_fit->what << ": " << v.broken_fit->reported << " of " << v.broken_fit->promised;
       ASSERT_FALSE(v.stray) << "a demand of no capacity";
-      for (U k = 0; v.retry && k < v.count; ++k) capacities.learn(instance.capacities[v.demands[k].first], v.demands[k].second);
+      if (v.retry)
+        for (const auto& [at, demand] : v.demands) capacities.learn(instance.capacities[at], demand);
       again = again || v.retry;
     }
     if (!again) ASSERT_EQ(failed, "");

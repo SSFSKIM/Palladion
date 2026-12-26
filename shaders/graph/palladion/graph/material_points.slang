@@ -202,7 +202,7 @@ public void addPacked(inout AnswersMean m, uint4 v) {
     const float2 a = fromHalves(v.x), b = fromHalves(v.y), c = fromHalves(v.z);
     m.shown += float3(a, b.x), m.light += float3(b.y, c), m.covers += fromHalves(v.w);
 }
-public struct PackedMaterials { uint4 a, b; };
+public struct PackedMaterials { public uint4 a, b; };
 public PackedMaterials packedMean(MaterialsMean m) {
     const PackedMaterials o = { uint4(halves(m.scattered.x, m.scattered.y), halves(m.scattered.z, m.mirrored.x), halves(m.mirrored.y, m.mirrored.z), halves(m.light.x, m.light.y)),
                                 uint4(halves(m.light.z, m.normal.x), halves(m.normal.y, m.normal.z), halves(m.more.x, m.more.y), halves(m.more.z, m.more.w)) };
