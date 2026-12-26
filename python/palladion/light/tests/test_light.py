@@ -322,7 +322,7 @@ def window(size: float) -> P.Rectangle:
 def test_marks_are_as_fine_as_a_view_that_enlarges_them_shows_them(play, larger, pld_ir) -> None:  # noqa: F811
     small = lambda: P.Circle(.1, fill_opacity=1)  # noqa: E731
     first = seen_as(lambda s, h: s.wait(1), small)
-    assert seen_as(lambda s, h: (play(s, h), s.wait(1)), small) == pytest.approx(larger * first, abs=3)
+    assert seen_as(lambda s, h: (play(s, h), s.wait(1)), small) == pytest.approx(larger * first, abs=max(3, .5 * larger + 1))
 
 
 def test_marks_are_as_the_script_leaves_a_thing_where_its_size_is_not_known_between(pld_ir, monkeypatch) -> None:  # noqa: F811

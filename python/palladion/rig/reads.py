@@ -49,9 +49,9 @@ def now(values, what: str, later: float = 0.0) -> np.ndarray:
 
 def is_scene(node) -> bool:
     """Whether what lies in a node has the scene's coordinates: its root's, and the 2D camera's view of it."""
-    from palladion.timeline.view import VIEW_TYPE
+    from palladion.timeline.view import _View  # whose type name a `P.View` has too
 
-    return _is_root(node) or node.type_name == VIEW_TYPE and node.parent is not None and _is_root(node.parent)
+    return _is_root(node) or isinstance(node, _View) and node.parent is not None and _is_root(node.parent)
 
 
 def as_it_begins(value, instead: Mapping | None = None) -> float:
