@@ -321,8 +321,8 @@ def _parser(strict: bool) -> _Parser:
                         "moves by little (resting, the default), everywhere (full: smoother streaks for finals, slower) or not (none)")
     p.add_argument("--edges", choices=EDGES, default=None,
                    help="how the edges of solids are drawn where a frame is sharp (on Linux): by four samples a pixel (samples, the "
-                        "default of a video and of every picture that shows one), by how much of the pixel each surface has where the edge "
-                        "can be seen (areas), or so at every edge (every, a still's of a master preset; the cleanest and slowest for a final video)")
+                        "default), by how much of the pixel each surface has where the edge can be seen (areas), or so at every edge "
+                        "(every; the cleanest and slowest)")
     p.add_argument("--light", choices=LIGHTS, default=None,
                    help="quick: metal and gloss mirror none of the things beside them and show the sky, the lamps and the "
                         "light's mean at their place, for looks while working (default: full)")
@@ -625,7 +625,7 @@ class Runner:
     shutter: tuple[int, int] = (0, 0)  # --shutter-angle and --shutter-steps, 0 where not given: of every picture
     look: str = ""  # --look, of every picture too; the scene's own when empty
     moving_places: str = ""  # --moving-places, the preset's when empty
-    edges: str = ""  # --edges, a picture's or a video's when empty
+    edges: str = ""  # --edges, by samples when empty
     light: str = ""  # --light, full when empty
     report: dict = field(default_factory=lambda: {"format": "palladion.run-report/0", "jobs": [], "client": []})
     client: Client | None = None

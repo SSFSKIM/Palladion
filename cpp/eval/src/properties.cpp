@@ -111,6 +111,9 @@ constexpr PropertyInfo kRows[] = {
     {P::PlaneTurn, "plane_turn", 4, {0, 0, 0, 1}},
     {P::Glare, "glare", 1, {0}},
     {P::Vignette, "vignette", 1, {0}},
+    {P(91), "", 0, {}},  // of others, whose names come with them
+    {P(92), "", 0, {}},
+    {P::Age, "age", 1, {1}},
 };
 
 constexpr bool in_order() {
