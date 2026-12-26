@@ -146,7 +146,7 @@ PER_PIXEL Chunk chunkAt(uint triangle) { return gScene.chunks[triangle >> gScene
 PER_PIXEL Look lookAt(VSOut i) {
     const Chunk chunk = chunkAt(i.triangle);
     Look d = lookOf(gScene.runs, chunk.looks, lookIn(chunk), gScene.step);
-    d.meta.y = (i.faces & kFacesMirrored) != 0u ? 1u : 0u;
+    d.meta.y |= (i.faces & kFacesMirrored) != 0u ? 1u : 0u;
 #ifdef VIEW_WHOLE_LAMPS
     shadingThing(i.draw);
 #endif

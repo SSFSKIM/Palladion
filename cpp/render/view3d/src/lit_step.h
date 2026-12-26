@@ -45,7 +45,7 @@ void put(const FrameData&, std::uint32_t step, std::uint32_t light, std::uint32_
 /// lamps_of.slang's Lit, which a pass with `uses` and `front_uses` writes before the view's Shaded, and before it, where the
 /// node has any of the last three ports, its Front, and before that a Lit for each class where it makes looks of such: so many
 /// words of 8 bytes.
-inline constexpr std::uint32_t kLitWords = 35, kFrontWords = 54;
+inline constexpr std::uint32_t kLitWords = 36, kFrontWords = 56;
 template <class Node>
 std::uint32_t head_words(const Node& n) { return kLitWords + (n.inputs.size() <= Front || n.inputs[Front].empty() ? 0 : kFrontWords + (makes_through(kind_of(n)) ? 2 * kLitWords : 0)); }
 std::vector<std::uint64_t> head(const graph::RecordContext&, const gpu::PassEncoder&, const FrameData&, std::uint64_t camera);

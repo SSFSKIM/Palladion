@@ -104,13 +104,23 @@ uint packLight(float3 v, uint along = 0u) {
     return u.x | u.y << 10 | u.z << 20 | along << 30;
 }
 float3 lightOf(uint w) { return float3(w & 1023u, w >> 10 & 1023u, w >> 20 & 1023u) * (1.0 / 1023.0); }
-// Three widths as the upper bits of halves, 11, 11 and 10; more than none stays so.
+// Three widths as the upper bits of halves, ten each; more than none stays so.
 uint packWidth(float3 w) {
-    const uint3 h = uint3(f2h(w.x), f2h(w.y), f2h(w.z)) >> uint3(4u, 4u, 5u);
+    const uint3 h = uint3(f2h(w.x), f2h(w.y), f2h(w.z)) >> 5;
     const uint3 u = select(w > 0.0, max(h, uint3(1u)), uint3(0u));
-    return u.x | u.y << 11 | u.z << 22;
+    return u.x | u.y << 10 | u.z << 20;
 }
-float3 widthOf(uint w) { return float3(h2f((w & 2047u) << 4), h2f((w >> 11 & 2047u) << 4), h2f((w >> 22) << 5)); }
+float3 widthOf(uint w) { return float3(h2f((w & 1023u) << 5), h2f((w >> 10 & 1023u) << 5), h2f((w >> 20 & 1023u) << 5)); }
+// And from csRest on, in the same place and form, how much light each lamp's rays of a surface stand for: what neighbours'
+// shares are put together by. Two rays to the dim side of a near lamp say less of it than two to its bright side, and a plain
+// mean of the shares made shadows there lighter than they are. A lamp that the surface has asked for itself has none.
+static const uint kWeighs = 1u << 30;
+static const float kUnknown = 1e-9;  // packed as the least that is more than none, 2e-6
+// `none`: of a surface that has no such word, or a lamp that has no weight there.
+float3 weighs(uint w, float3 none) {
+    const float3 v = widthOf(w);
+    return select((w & kWeighs) != 0u && v > 2e-6, v, none);
+}
 
 // A pixel's surfaces: the first by one load, the others only where there are more.
 struct Pixel {
@@ -202,10 +212,11 @@ void setSeen(uint2 tile, uint at, float3 low, float3 high, uint mark) {
     lowHigh(quarter, low, high);
     if (all(b < blocks())) write(seen, int2(b), packSeen(low.x, high.x) | packSeen(low.y, high.y) << 10 | packSeen(low.z, high.z) << 20 | mark);
 }
-void keepWidth(int2 p, uint index, float3 width) {
-    if (index == kFirstSurface) write(width, p, packWidth(width));
-    else if (roomFor(index)) g.spare[2u * index + 1u] = packWidth(width);
+void keepWord(int2 p, uint index, uint word) {
+    if (index == kFirstSurface) write(width, p, word);
+    else if (roomFor(index)) g.spare[2u * index + 1u] = word;
 }
+void keepWidth(int2 p, uint index, float3 width) { keepWord(p, index, packWidth(width)); }
 #ifndef GLASS
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -290,7 +301,7 @@ void csThrough(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at 
     }
     setSeen(tile, at, low, high, kSeenThrough);
 }
-// Where all of it is clear and nothing moves (behind() of cpp/render/shadows/src/node.cpp): the same, by a kernel that knows no
+// Where all of it is clear (behind() of cpp/render/shadows/src/node.cpp): the same, by a kernel that knows no
 // images; and what the glass lets by is kept apart too, so that kernels without GLASS can ask all other rays (csRestBehind).
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -311,14 +322,33 @@ void csClear(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : 
             float3 light = lightOf(ownLight(p, s.index)), width = widthOf(k == 0u ? readBack(width, p) : roomFor(s.index) ? g.spare[2u * s.index + 1u] : 0u), by = 1.0;
             for (uint j = 0; j < f->lamps; ++j) {
                 if (!everFaces(f, j, spot)) continue;
-                const CastPoint a = pointFor(f, j, spot, k0);
-                const float3 from = spot.start(a.pixel);
-                const CastLamp l = lampAt(f, j, a);
-                const float side = sideTo(l, spot);
-                float far, weight, hit = 0.0;
-                const float3 way = towards(l, from, a.lamp, spot.normal * side, far, weight);
-                if (weight <= 0.0) continue;
-                by[j] = letByClear(g.glass, f, l.inside, from + spot.lift * side, above(way, spot.flat * side), max(far - spot.off, 0.0), f->mask, hit);
+                const CastLamp l = lampAt(f, j, pointFor(f, j, spot, k0));
+                float far = 0.0, hit = 0.0, sent = 0.0, past = 0.0;
+#ifdef MOVES
+                // Of two rays each is of one half of the shutter; one is enough where all stands still.
+                const uint rays = (f->sheer & 2u) != 0u || f->turning != 0u || spot.mover != 0u || spot.only < kMoments ? f->rays : 1u;
+#else
+                const uint rays = 1u;
+#endif
+                for (uint t = 0; t < rays; ++t) {
+                    const CastPoint a = pointFor(f, j, spot, pointOf(share, t ^ firstOf(share, f->rays)));
+                    const Spot then = spotThen(f, spot, momentOf(a));
+                    const float3 from = then.start(a.pixel);
+                    const CastLamp at = lampAt(f, j, a);
+                    const float side = sideTo(at, then);
+                    float weight;
+                    const float3 way = towards(at, from, a.lamp, then.normal * side, far, weight);
+                    if (weight <= 0.0) continue;
+#ifdef MOVES
+                    const uint mask = 1u << momentOf(a);
+#else
+                    const uint mask = f->mask;
+#endif
+                    past += weight * letByClear(g.glass, f, at.inside, from + then.lift * side, above(way, then.flat * side), max(far - then.off, 0.0), mask, hit);
+                    sent += weight;
+                }
+                if (sent <= 0.0) continue;
+                by[j] = past / sent;
                 if (light[j] > 0.0 && hit > 0.0) width[j] = edgeOf(l, hit, far);
                 light[j] *= by[j];
                 if ((mine >> j & 1u) != 0u) low[j] = min(low[j], light[j]), high[j] = max(high[j], light[j]);
@@ -391,7 +421,7 @@ void restTile<let behind : bool>(uint3 group, uint3 lane, uint at) {
             for (uint k = 0; f->answers != 0u && k < x.count; ++k)
                 if (answersLight(f, surfaceIn(x, p, k))) InterlockedOr(groupAnswers, 1u);
             const Surface s = surfaceIn(x, p, 0u);
-            const float3 width = widthOf(read(width, p));
+            const float3 width = widthOf(readBack(width, p));
             if (s.lit && any(width > 0.0)) {
                 const Spot spot = spotOf(f, id, s);
                 const float2 side = float2(length(spot.across), length(spot.down));
@@ -413,8 +443,8 @@ void restTile<let behind : bool>(uint3 group, uint3 lane, uint at) {
             const Spot spot = spotOf(f, id, s);
             const uint asks = lamps & lightsOf(f, s.triangle);
             const float3 light0 = lightOf(ownLight(p, s.index));
-            const float3 width0 = widthOf(k == 0u ? read(width, p) : roomFor(s.index) ? g.spare[2u * s.index + 1u] : 0u);
-            float3 light = 1.0, width = 0.0;
+            const float3 width0 = widthOf(k == 0u ? readBack(width, p) : roomFor(s.index) ? g.spare[2u * s.index + 1u] : 0u);
+            float3 light = 1.0, width = 0.0, weight = kUnknown;
             const float3 lets = letsPast(p, s.index, some);
             for (uint j = 0; j < f->lamps; ++j) {
                 if (!everFaces(f, j, spot)) continue;
@@ -449,10 +479,11 @@ void restTile<let behind : bool>(uint3 group, uint3 lane, uint at) {
                 } else
 #endif
                 for (uint t = 1; t < rays; ++t) ask(g.scene, g.glass, f, j, spot, pointFor(f, j, spot, pointOf(share, (t ^ first))), o);
-                if (o.sent > 0.0) light[j] = o.arrived / o.sent * lets[j];
+                if (o.sent > 0.0) light[j] = o.arrived / o.sent * lets[j], weight[j] = o.sent / float(rays);
                 if (o.met > 0.0) width[j] = o.width / o.met;
             }
             keepLight(p, s.index, packLight(light));
+            keepWord(p, s.index, packWidth(weight) | kWeighs);
             low = min(low, light), high = max(high, light);
             widths += width, met += select(width > 0.0, float3(1.0), float3(0.0));
         }
@@ -650,13 +681,13 @@ void csAlone(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
     }
 }
 
-// Whole light or none, by a quarter of the rays, one to each quarter of the lamp, and by those that the surface asked
+// All or none of the light for a quarter of the rays, one to each quarter of the lamp, and for those that the surface asked
 // before: the others would say so too. In a second view it has asked none, and behind glass asked `apart` those hold the
-// glass's part: half of the rays then.
+// glass's part: half of the rays then. And half of them where it is what a thing lets by that light falls through: at the
+// edge of such a shade a quarter agreed too often, and drew it too large.
 bool settledBy(uint asked, Asked o, float before, bool apart) {
-    if ((asked != kFirstOwn && asked != 2u * kFirstOwn) || o.sent <= 0.0) return false;
-    const bool none = o.arrived == 0.0, whole = o.arrived >= .9999 * o.sent;
-    return asked == kFirstOwn ? g.spare != nullptr && (none && before <= 0.0 || whole && !apart && before >= .9999) : none || whole;
+    if ((asked != kFirstOwn && asked != 2u * kFirstOwn) || o.sent <= 0.0 || o.mixed) return false;
+    return asked != kFirstOwn || g.spare != nullptr && (o.first <= 0.0 ? before <= 0.0 : !apart && o.first >= 1.0 && before >= .9999);
 }
 
 // A surface's own rays draw the edge that crosses its pixel, so they need all of the pixel that is on it: from between the
@@ -747,8 +778,8 @@ void ownRays<let behind : bool>() {
             continue;
         }
         keepLight(p, index, packLight(light, what >> 5 & 3u));
-        if (index == kFirstSurface) write(width, p, what >> 2 & 7u);
-        else if (roomFor(index)) g.spare[2u * index + 1u] = what >> 2 & 7u;
+        const float3 w = weighs(index == kFirstSurface ? readBack(width, p) : roomFor(index) ? g.spare[2u * index + 1u] : 0u, kUnknown);
+        keepWord(p, index, packWidth(select(bool3((what & 4u) != 0u, (what & 8u) != 0u, (what & 16u) != 0u), float3(0.0), w)) | kWeighs);
     }
 }
 [shader("compute")]
@@ -763,9 +794,10 @@ void csOwnBehind() { ownRays<true>(); }
 // the first for itself, and the other's few rays are nothing without the neighbours'.
 bool3 shares<let down : bool>(int2 p, uint index, uint goes) {
     if (goes == 0u || goes == (down ? 2u : 1u)) return true;
-    const uint asked = index == kFirstSurface ? read(width, p) : roomFor(index) ? g.spare[2u * index + 1u] : 7u;
-    return bool3((asked & 1u) == 0u, (asked & 2u) == 0u, (asked & 4u) == 0u);
+    return widthOf(index == kFirstSurface ? read(width, p) : roomFor(index) ? g.spare[2u * index + 1u] : 0u) > 0.0;
 }
+
+float3 weighsAt(int2 p, uint index, float3 none) { return weighs(index == kFirstSurface ? read(width, p) : roomFor(index) ? g.spare[2u * index + 1u] : 0u, none); }
 
 void gather<let down : bool>(uint group, uint2 lane) {
     if (!inList(group, down ? kEdge : kNear, g.seen)) return;
@@ -786,14 +818,18 @@ void gather<let down : bool>(uint group, uint2 lane) {
             const Plane m = planeOf(id, keyIn(x, k), side, along);
             const Reach r = reachOf(width * along[down ? 1 : 0], down ? side.y : side.x);
             const int far = any(r.nine > 0.0) ? 4 : any(r.five > 0.0) ? 2 : 1;
-            float3 sum = lightOf(kept) * 2.0, all = 2.0;
+            // The second pass has means of many rays, whose own weights differ too little to matter.
+            // A neighbour without a weight is taken as this surface; and where this one has none, all count alike: a weight is
+            // an amount of light, which goes with the lamp's distance, and says nothing beside a number that is none.
+            const float3 known = down ? float3(0.0) : weighsAt(p, index, 0.0), mine = select(known > 0.0, known, float3(1.0));
+            float3 all = 2.0 * mine, sum = lightOf(kept) * all;
             for (int t = -far; t <= far; ++t) {
                 const int2 q = p + way * t;
                 if (t == 0 || any(q < 0) || any(q >= int2(size()))) continue;
                 uint near;
                 float w;
                 if (!matching(m, q, near, w)) continue;
-                const float3 f = w * weightAt(r, abs(t));
+                const float3 f = w * weightAt(r, abs(t)) * (down ? float3(1.0) : select(known > 0.0, weighsAt(q, near, mine), float3(1.0)));
                 sum += lightOf(down ? keptBetween(q, near) : keptLight(q, near)) * f;
                 all += f;
             }

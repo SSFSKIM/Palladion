@@ -61,7 +61,7 @@ struct ShadowFrame {
                     // every ray that nothing opaque ends does
     float3 glassHi;
     uint moves;     // bytes from here to what moves
-    uint sheer;     // whether anything translucent casts
+    uint sheer;     // whether anything translucent casts: 1; and 2 more where some of it moves in the shutter
     uint reach;     // bytes from here to view3d::chunk_draws' words with, in the place of a draw's number, which of the node's
                     // lamps light it, a bit each; 0: all of them everything
     uint insides;   // bytes from here to a word for each draw, whose bits are of the lamps that it isn't in the way of; 0: none
@@ -421,6 +421,8 @@ float edgeOf(CastLamp l, float hit, float far) {
 // What a surface's rays to a lamp have found.
 struct Asked {
     float arrived, sent;  // light, of what could arrive
+    float first;          // what the first ray let by, and whether another did otherwise
+    bool mixed;
     float width, met;     // the widths of the edges of what stood in the way, added up, and of how many rays
     bool glass;           // of a kernel that cannot ask what is translucent (no GLASS): some ray met it, and should have
 };
@@ -455,6 +457,8 @@ void ask<let what : Asks = Asks::Both, let near : bool = true, let Look : bool =
 #ifndef GLASS
     if (Look && v > 0.0 && f->sheer != 0u && nearGlass(f, from, dir, far - s.off)) o.glass = o.glass || meetsGlass(glass, from, dir, max(far - s.off, 0.0), mask);
 #endif
+    if (o.sent == 0.0) o.first = v;
+    else if (abs(v - o.first) > 1e-3) o.mixed = true;
     o.arrived += weight * v;
     o.sent += weight;
     if (hit > 0.0) o.width += edgeOf(l, hit, far), o.met += 1.0;

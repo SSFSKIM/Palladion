@@ -45,6 +45,7 @@ kind of figure carries](confidence.md) has the rest, and what nothing here cover
 | Kind | Question | Page |
 |---|---|---|
 | **Scenes by new authors** | What does somebody get whose scene nobody here has seen? | [thirteen shots on the forty-seventh](unseen-1.md), [how such a set is drawn, written and read](unseen.md) |
+| | What do light from all round and lamps' shadows cost them? | [nine films on the fiftieth](unseen-1-light.md) |
 | | What did a landing change for them, once they were known? | [the forty-ninth](unseen-1-49.md), [the forty-eighth](unseen-1-48.md) |
 | **Our own scenes** | What is in the library, and what does each shot ask of a renderer? | [library](library/README.md) |
 | | Does the present renderer's lead hold on shots it wasn't tuned on? | [43 shots](renderer-transfer.md) |
