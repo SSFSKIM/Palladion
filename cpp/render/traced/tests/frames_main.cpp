@@ -4,7 +4,7 @@
 //       GOOD: so many samples a pixel in the mean, or with a c after it: off by so many codes (traced.h, Enough); FRAMES: first-last or a,b,c;
 //       STEPS of the shutter, over ANGLE degrees.
 //       Writes the frames one after another to OUT, and a line of JSON on standard output for each, with the hash of its bytes, and for all.
-//       PLD_TRACED_WHOLE: so many sums of each frame as one work; PLD_TRACED_ATTEMPTS: tells each position's works
+//       PLD_TRACED_WHOLE: so many sums of each frame as one work; PLD_TRACED_ATTEMPTS: tells each position's works; PLD_TRACED_HEARD: what each sum says of itself
 #include <cstdio>
 #include <iostream>
 #include <sstream>
@@ -61,6 +61,11 @@ int main(int argc, char** argv) try {
   require(to == "-" || out, "cannot write " + to);
   bool written = true;
   ask.deliver = [&](U, std::span<const std::uint8_t> b) { written = written && (!out || std::fwrite(b.data(), 1, b.size(), out) == b.size()); };
+  if (std::getenv("PLD_TRACED_HEARD"))
+    ask.heard = [begun = std::chrono::steady_clock::now()](U at, const traced::State& s) {
+      const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - begun).count();
+      std::fprintf(stderr, "%7.3f s: frame %u, sum %u: %.1f samples a pixel, off by %.3f at worst and %.3f in all at %u places, level %.3f\n", seconds, at, s.parts, s.samples, s.worst, s.whole, s.places, s.level);
+    };
   const auto made = traced::test::make_frames(*device, workers, asked, ask);
   require(made.failure.empty(), made.failure);
   require(written, "cannot write " + to);

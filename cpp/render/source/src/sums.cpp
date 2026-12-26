@@ -94,6 +94,7 @@ void SumsSource::told(U, U pos, std::span<const std::byte> words) {
   traced::State state;
   if (words.size() < sizeof state) throw std::logic_error("a sum told less than it has to");
   std::memcpy(&state, words.data(), sizeof state);
+  if (with_.heard) with_.heard(a.frame, state);
   if (a.sums) return void(states_[a.frame] = state);
   if (a.frame != frame_) return;  // its picture is on its way already
   if (words.size() < traced::told_bytes(state.parts)) throw std::logic_error("a sum told less than it has to");

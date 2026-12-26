@@ -27,6 +27,7 @@ struct FramesAsk {
   std::uint32_t at_once = 0;  // not 0: each frame's first so many sums as one work, and not one after another (source/sums.h)
   loop::Class cls = loop::Class::Master;
   std::function<void(std::uint32_t at, std::span<const std::uint8_t> rgba)> deliver;
+  std::function<void(std::uint32_t at, const State&)> heard;  // of each sum on the way
 };
 struct FramesMade {
   std::string failure;          // "" where all came out
@@ -97,7 +98,7 @@ class Frames {
     if (ask.enough && !ask.at_once) {
       const auto standing = [this, preset = job.preset, registry = job.registry, epoch = job.renderEpoch](const loop::Described& d) { return engine_->standing(d, *preset, *registry, epoch); };
       sums = std::make_shared<source::SumsSource>(source::SumsSource::With{
-          .of = of, .has = std::vector<bool>(frames.size(), true), .enough = ask.enough, .most = most_sums(ask.width, ask.height, 1 << 20), .standing = standing});
+          .of = of, .has = std::vector<bool>(frames.size(), true), .enough = ask.enough, .most = most_sums(ask.width, ask.height, 1 << 20), .standing = standing, .heard = ask.heard});
       job.spec.streams.push_back({sums->positions(), 0});
       job.spec.streams[0].open = true;
       job.spec.window = at_once(ask.width, ask.height, device_.derivedBudget().limit());
