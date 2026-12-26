@@ -121,7 +121,7 @@ class _Shader(Mobject):
                                  f"values={{{name!r}: ...}}, and read it as value({name!r})")
         fields = {**(values or {}), **fields}
         site = call_site()[0]
-        made = source.closure(source.found(file, f"{cls}'s first argument", site))
+        made = file if isinstance(file, tuple) else source.closure(source.found(file, f"{cls}'s first argument", site))  # or the texts themselves, of our own
         kinds, rows, reads, textures, samplers = {}, {}, {}, {}, {}
         for name, value in fields.items():
             what = f"{cls}({name}=...)"

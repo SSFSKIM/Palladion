@@ -53,6 +53,13 @@ def test_the_land_is_there_under_a_ground_and_a_coloured_country_over_it() -> No
     assert earth["Brazil"].get_fill_opacity() == .6
 
 
+def test_a_coast_is_drawn_over_numbers_and_the_net_over_the_ground() -> None:
+    world = P.WorldMap("equal earth", ground=P.FieldPaint(P.Field(np.zeros((4, 8)), y=(67, -67), x=(-157, 158))), graticule=True)
+    parts = world._earth._submobjects
+    assert parts.index(world.ground) < parts.index(world.graticule) < parts.index(world.borders) and world.coast in parts
+    assert P.WorldMap("equal earth").__dict__.get("_coast") is None
+
+
 def test_a_line_of_a_country_is_there_once_it_is_given_one() -> None:
     korea = P.Globe()["Korea"]
     assert korea.get_stroke_opacity() == 0
