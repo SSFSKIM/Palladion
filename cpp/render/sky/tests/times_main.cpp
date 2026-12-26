@@ -55,7 +55,7 @@ TEST(Package, Times) {
   source::Parts parts;
   const U steps = number(4, 1);
   parts.lit = !std::getenv("UNLIT"), parts.two_views = steps > 1, parts.rows = source::brought_by(scene).rows;
-  loop::EngineJob job = source::make_job(*dev, ir::Hash{}, "preview", [&](schema::PresetT& preset) {
+  const std::function<void(schema::PresetT&)> change = [&](schema::PresetT& preset) {
     auto& s = *preset.settings;
     s.output_width = number(2, 1920), s.output_height = number(3, 1080), s.shutter_steps = steps, s.shutter_angle = steps > 1 ? 180 : s.shutter_angle;
     choose(preset, group);
@@ -66,7 +66,13 @@ TEST(Package, Times) {
       if (const char* const beside = std::getenv("BESIDE"); beside && std::string_view(beside) == "0") line->implementations.clear();
       else if (mirror) line->implementations = {mirror};
     }
-  }, parts);
+  };
+  loop::EngineJob job = source::make_job(*dev, ir::Hash{}, "preview", change, parts);
+  if (const auto shaders = source::brought_by(scene).shaders) {
+    job.registry = source::add_shaders(*job.registry, shaders);
+    job.preset = source::make_preset("preview", *job.registry, *dev, change);
+    job.pipelines = source::warm_pipelines(*job.registry, *job.preset, *dev, job.pipelines.get());
+  }
   const auto store = std::make_shared<view3d::TestStore>(*dev);
   source::PackageSource source(std::make_shared<source::SceneWorkers>(scene), frames, job.registry, job.preset, store,
                                graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false, steps > 1}, source::ViewBounds::Whole, source::Positions::Frames);
