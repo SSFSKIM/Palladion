@@ -376,7 +376,7 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     for name in ("tail_order", "fours_order", "tail_route", "tail_enqueue", "resolve_pixel", "resolve_store",
                  "pixels", "lists", "samples", "left_over"):
         emit(name, (here / f"{name}.slang").read_text())
-    shallow = replace(resolve[:resolve.index("// A 32-lane group")], '#define LAY under\n#include "tier1_held.slang"\n', "") + '#include "pixels.slang"\n'
+    shallow = replace(resolve[:resolve.index("// A 32-lane group")], '#include "tier1_held.slang"\n', "") + '#include "pixels.slang"\n'
     shallow = replace(shallow, "guard < kMaxWalk", "guard < kReg")
     shallow = replace(shallow, "page < (kMaxWalk + kReg - 1) / kReg", "page < 1")
     lists = shallow + '#include "lists.slang"\n'

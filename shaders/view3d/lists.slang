@@ -27,9 +27,13 @@ uint foldSeen(uint start, uint count, uint s, inout Acc acc) {
     uint layers = 0u;
     Held held;
     held.count = 0u;
-    for (uint k = 0u; k < min(n, kReg); ++k)
-        if (k == 0u || !sameKey(a[k], a[k - 1u])) hold(held, acc, a[k], near[k]), ++layers;
-    holdLast(held, acc);
+    n = min(n, kReg);
+    for (uint k = 0u; k <= n; ++k) {
+        if (k != 0u && k != n && sameKey(a[k], a[k - 1u])) continue;
+        const uint out = k == n ? held.count : leaves(held, a[k]);
+        for (uint j = 0u; j < out; ++j) layerOn(acc, held.all[j]);
+        if (k != n) hold(held, out, a[k], near[k]), ++layers;
+    }
     return layers;
 }
 #endif

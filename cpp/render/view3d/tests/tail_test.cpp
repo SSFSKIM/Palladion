@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstdint>
 #include <numeric>
 #include <random>
@@ -33,6 +34,11 @@ float sampleDepthAt(float centre, float2 slope, uint s) {
   constexpr float2 offsets[] = {{-.125f,-.375f}, {.375f,-.125f}, {-.375f,.125f}, {.125f,.375f}};
   return std::clamp(centre + slope.x * offsets[s].x + slope.y * offsets[s].y, 0.f, 1.f);
 }
+
+float touching(float centre, float2 slope) { return (std::fabs(slope.x) + std::fabs(slope.y)) * 0x1p-8f + std::fabs(centre) * 0x1p-20f; }
+using std::min;
+#define HELD Held&
+#include "tier1_held.slang"
 
 struct { std::vector<uint> nodes; } gRes;
 uint groupWords[4096];
@@ -161,6 +167,50 @@ void check(uint n, uint limit, uint seed, bool coincident, bool four = false) {
     ASSERT_EQ(acc.seen, want) << "sample " << s;
     ASSERT_EQ(gRes.nodes, before) << "node pool is read-only during resolve";
   }
+}
+
+// Fragments of one plane with these slopes, `at` so many times apart what touches from the plane, in the order of the depth sort.
+std::vector<uint> laid(std::vector<std::pair<uint, float>> those, float2 slope = {1e-3f, 2e-3f}) {
+  const float near = touching(.5f, slope);
+  Held held;
+  held.count = 0;
+  std::vector<Frag> all, out;
+  for (const auto& [draw, at] : those) all.push_back({.5f + at * near, draw << 16, uint(all.size()), 0});
+  std::ranges::sort(all, inFront);
+  for (std::size_t k = 0; k <= all.size(); ++k) {
+    const uint gone = k == all.size() ? held.count : leaves(held, all[k]);
+    out.insert(out.end(), held.all, held.all + gone);
+    if (k < all.size()) hold(held, gone, all[k], touchingAt(sampleDepthAt(all[k].z, slope, 0), sampleDepthAt(all[k].z, slope, 1), sampleDepthAt(all[k].z, slope, 2), sampleDepthAt(all[k].z, slope, 3)));
+  }
+  std::vector<uint> names;
+  for (const Frag& f : out) names.push_back((f.id >> 16) * 10 + f.rg);  // the draw, and which of `those`
+  return names;
+}
+
+TEST(ViewTail, OfThoseThatTouchTheLaterDrawIsInFront) {
+  using Names = std::vector<uint>;
+  EXPECT_EQ(laid({{1, .4f}, {2, -.4f}}), (Names{21, 10}));  // nearer by less than what touches
+  EXPECT_EQ(laid({{1, -.4f}, {2, .4f}}), (Names{21, 10}));
+  EXPECT_EQ(laid({{1, .8f}, {2, -.8f}}), (Names{10, 21}));  // and by more
+  EXPECT_EQ(laid({{3, .3f}, {3, -.3f}}), (Names{30, 31}));  // two faces of one thin plate
+  EXPECT_EQ(laid({{3, .3f}, {3, -.3f}, {1, 0}}), (Names{30, 31, 12}));
+  EXPECT_EQ(laid({{3, .3f}, {3, -.3f}, {5, 0}}), (Names{52, 30, 31}));
+  // Each touches the next, and the last not the first: the group is what touches the nearest.
+  EXPECT_EQ(laid({{1, .9f}, {2, .1f}, {3, -.7f}}), (Names{21, 10, 32}));
+  EXPECT_EQ(laid({{1, .9f}, {2, .1f}, {3, -.7f}, {4, -1.5f}}), (Names{21, 10, 43, 32}));
+  // Whichever way rounding turns them, one order.
+  for (uint seed = 0; seed < 64; ++seed) {
+    std::mt19937 rng(seed);
+    std::vector<std::pair<uint, float>> those;
+    for (uint draw = 1; draw <= kHeld; ++draw) those.emplace_back(draw, float(rng() % 900) / 1000 - .45f);
+    EXPECT_EQ(laid(those), (Names{43, 32, 21, 10})) << seed;
+  }
+  // More than are held: each still once.
+  std::vector<std::pair<uint, float>> many;
+  for (uint draw = 1; draw <= 9; ++draw) many.emplace_back(draw, .05f * float(draw % 3));
+  auto all = laid(many);
+  std::ranges::sort(all);
+  EXPECT_EQ(all, (Names{10, 21, 32, 43, 54, 65, 76, 87, 98}));
 }
 
 TEST(ViewTail, OneOrderServesTheSamplesItIsRightForAndTheOthersAreSortedAgain) {

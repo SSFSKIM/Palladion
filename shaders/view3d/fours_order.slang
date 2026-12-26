@@ -64,15 +64,18 @@ uint foldOrder(uint start, uint count, uint s, TAIL_ACC acc) {
     held.count = 0u;
     Frag last;
     last.z = 2.0; last.id = last.rg = last.ba = 0;
-    for (uint i = 0; i < count; ++i) {
-        const uint at = start + groupOrder[start + i] - 1;
-        if ((groupNode[at] & (1u << s)) == 0) continue;
+    for (uint i = 0; i <= count; ++i) {
+        const bool over = i == count;
+        const uint at = over ? start : start + groupOrder[start + i] - 1;
+        if (!over && (groupNode[at] & (1u << s)) == 0) continue;
         const Frag f = fragmentAt(at, s);
-        if (sameKey(last, f)) continue;
-        hold(held, acc, f, touchingAt(asfloat(groupDepth[4 * at]), asfloat(groupDepth[4 * at + 1]), asfloat(groupDepth[4 * at + 2]), asfloat(groupDepth[4 * at + 3])));
+        if (!over && sameKey(last, f)) continue;
+        const uint out = over ? held.count : leaves(held, f);
+        for (uint j = 0; j < out; ++j) layerOn(acc, held.all[j]);
+        if (over) break;
+        hold(held, out, f, touchingAt(asfloat(groupDepth[4 * at]), asfloat(groupDepth[4 * at + 1]), asfloat(groupDepth[4 * at + 2]), asfloat(groupDepth[4 * at + 3])));
         ++layers;
         last = f;
     }
-    holdLast(held, acc);
     return layers;
 }

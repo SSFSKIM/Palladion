@@ -100,4 +100,4 @@ add_test(NAME pld_view3d_trace_test COMMAND pld-view3d-pixels
 pld_test(pld_view3d_tile_class_test SOURCES tests/tile_class_test.cpp DEPS pld_view3d)
 target_include_directories(pld_view3d_tile_class_test PRIVATE "${CMAKE_SOURCE_DIR}/shaders/regions" "${CMAKE_SOURCE_DIR}/shaders/common")
 pld_test(pld_view3d_tail_test SOURCES tests/tail_test.cpp)
-target_include_directories(pld_view3d_tail_test PRIVATE "${CMAKE_SOURCE_DIR}/shaders/view3d")
+target_include_directories(pld_view3d_tail_test PRIVATE "${CMAKE_SOURCE_DIR}/shaders/view3d" "${CMAKE_SOURCE_DIR}/shaders/tier1")

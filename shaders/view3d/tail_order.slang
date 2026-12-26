@@ -102,17 +102,23 @@ uint tailFold(uint s, uint limit, TAIL_ACC acc) {
     Frag prev;
     prev.z = 2.0;
     prev.id = prev.ba = prev.rg = 0;
-    for (uint i = 0; i < limit; ++i) {
-        uint n = groupWords[i];
-        if (n == 0) break;
-        if ((tailMask(n) & (1u << s)) == 0) continue;
-        Frag f = tailFrag(n, s);
-        if (!sameKey(prev, f)) {
-            hold(held, acc, f, touchingAt(asfloat(tailKeys[n]), asfloat(tailKeys[n + 1]), asfloat(tailKeys[n + 2]), asfloat(tailKeys[n + 3])));
+    bool over = false;
+    for (uint i = 0; !over; ++i) {
+        const uint n = i < limit ? groupWords[i] : 0;
+        over = n == 0;
+        Frag f = prev;
+        if (!over) {
+            if ((tailMask(n) & (1u << s)) == 0) continue;
+            f = tailFrag(n, s);
+            if (sameKey(prev, f)) continue;
+        }
+        const uint out = over ? held.count : leaves(held, f);
+        for (uint j = 0; j < out; ++j) layerOn(acc, held.all[j]);
+        if (!over) {
+            hold(held, out, f, touchingAt(asfloat(tailKeys[n]), asfloat(tailKeys[n + 1]), asfloat(tailKeys[n + 2]), asfloat(tailKeys[n + 3])));
             ++layers;
             prev = f;
         }
     }
-    holdLast(held, acc);
     return layers;
 }

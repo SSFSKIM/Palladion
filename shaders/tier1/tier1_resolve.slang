@@ -1,7 +1,6 @@
 // Tier 1's fused resolve (variant abuf_px_cs; tier1_opaque.slang states the whole path): the lists and
 // the opaque pass in, Y10 out.
 #include "tier1_list.slang"
-#define LAY under
 #include "tier1_held.slang"
 
 // The fused resolve: the lists and the opaque pass in, Y10 out.
@@ -73,12 +72,17 @@ uint compositeList(uint head, uint s, inout Acc acc, out bool cut) {
             ++n;  // count all candidates, even those that sorted beyond this page
         }
         if (cur != 0) { cut = true; return 0; }
-        for (int k = 0; k < min(n, kReg); ++k)
-            if (k == 0 || !sameKey(a[k], a[k - 1])) hold(held, acc, a[k], near[k]), ++layers;
-        if (n <= kReg) break;
+        const bool ends = n <= kReg;
+        for (int k = 0; k < min(n, kReg) + (ends ? 1 : 0); ++k) {
+            const bool over = k == n;
+            if (k != 0 && !over && sameKey(a[k], a[k - 1])) continue;
+            const uint out = over ? held.count : leaves(held, a[k]);
+            for (uint j = 0u; j < out; ++j) under(acc, held.all[j]);
+            if (!over) hold(held, out, a[k], near[k]), ++layers;
+        }
+        if (ends) break;
         last = a[kReg - 1];
     }
-    holdLast(held, acc);
     return layers;
 }
 
