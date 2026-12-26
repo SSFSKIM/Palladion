@@ -181,7 +181,9 @@ def test_a_feature_has_the_form_of_all_the_head_that_it_moves_on() -> None:
 def test_less_light_reaches_the_inside_of_a_mouth() -> None:
     head = face()
     head["teeth"].set_light(share=.9)
-    head.set_light(P.Lamp((2, 2)))
+    head.set_light(P.Lamp((2, 2)), share=.5)
+    with pytest.raises(NotImplementedError, match="is a place, and nothing is drawn by it"):
+        head["mouth"].set_light(share=.2)
     scene = P.Scene()
     scene.add(head)
 

@@ -328,21 +328,27 @@ def lit(h, lamps: tuple, form, palette, shade, more, edge, grain, brush, torn, s
 
 
 def reached(h, share) -> None:
-    """Says how much of the light reaches the shapes of an object, whatever they are or will be lit by."""
+    """Says how much of the light reaches the shapes of an object, whatever they are or will be lit by. A shape keeps what is said of
+    itself alone, and what is said of more, one times the other."""
     from palladion.mobject.effects import _refuse
 
     share = _number("the share of the light that reaches it", share)
-    if not (shapes := _shapes(h)):
+    if isinstance(h, Place):
+        raise NotImplementedError(f"{h!r} is a place, and nothing is drawn by it: say `share=` of what is drawn there, as of "
+                                  "`face[\"mouth inside\"]`, `face[\"tongue\"]` and `face[\"teeth\"]`")
+    if not (shapes := [m for m in _shapes(h) if not isinstance(m, Place)]):
         if h.node is not None:
             _refuse(h, "light")
         raise NotImplementedError(f"{h!r} has no shapes, and light is on shapes: a text or an image has none yet")
     for m in shapes:
-        m.node.light_share = share
+        own, whole = m.node.__dict__.get("light_share", (1.0, 1.0))
+        m.node.light_share = (share, whole) if m is h and len(shapes) == 1 else (own, share)
 
 
 def _share_of(node):
     """How much of the light reaches a shape; None where all of it does."""
-    share = node.__dict__.get("light_share", 1.0)
+    own, whole = node.__dict__.get("light_share", (1.0, 1.0))
+    share = own * whole
     return share if is_expr(share) or share != 1 else None
 
 
@@ -1117,17 +1123,17 @@ def _now(node) -> tuple:
 
 def _on(node, paint) -> None:
     """Has the light on a shape shine on what is there, or on nothing where a palette says it all."""
-    lit = paint.by
+    lit, dark = paint.by, lambda c: c[:3]  # noqa: E731
+    if (share := _share_of(node)) is not None:
+        around = HOLLOW + (1 - HOLLOW) * (X.minimum(share, 1.0) if is_expr(share) else min(share, 1.0))
+        dark = lambda c: tuple(v * around for v in c[:3])  # noqa: E731
     if lit.palette is None:
         paint.fill_color, own = _now(node), node.fill_paint
         if own is not None:  # it lies as it did on the shape
             paint.base_paint = own if not callable(own.place) else replace(own, place=lambda _: own.placed(node))
-        paint.shade, paint.shade_sheen = lit.said.shade[:3], F.SHADE_SHEEN
-        if (share := _share_of(node)) is not None:
-            around = HOLLOW + (1 - HOLLOW) * (X.minimum(share, 1.0) if is_expr(share) else min(share, 1.0))
-            paint.shade = tuple(v * around for v in paint.shade)
+        paint.shade, paint.shade_sheen = dark(lit.said.shade), F.SHADE_SHEEN
         return
-    paint.fill_color = lit.palette.shade[:3]
+    paint.fill_color = dark(lit.palette.shade)
     for light in (c for c in paint.children if isinstance(c, FormLight) and c.on_base is not None):
         # Another lamp shines on the shape's own colour, which the palette's shade has taken the place of.
         color = tuple(map(fold, F.shone_on(_now(node), light.lamp.fill_color, light.on_base)))

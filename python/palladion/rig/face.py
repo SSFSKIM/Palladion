@@ -504,6 +504,8 @@ class Features:
                 return s["lower"]
             lip = along(curve(s["lower"]), 16)[0]
             ends = [np.argmin(np.linalg.norm(lip - p, axis=1)) for p in s["tongue"][[0, -1]]]
+            if aside:  # there it goes on past the front of the jaw, where the drawing ends
+                ends[front] = [0, len(lip) - 1][front]
             at = np.linspace(*ends, len(s["lower"]))
             return np.stack([np.interp(at, np.arange(len(lip)), lip[:, k]) for k in (0, 1)], axis=1) - (0, .25 * high)
 
