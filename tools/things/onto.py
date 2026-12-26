@@ -1,7 +1,7 @@
 """Pictures of a thing from known sides laid onto its mesh as one texture.
 
     layers = onto.Layers(points, faces, normals, uv, size)
-    layers.add(camera, picture)                 one after the other
+    layers.add(camera, picture, cut)            one after the other; `camera` by `camera(...)` or `looking(...)`
     colours, sure = layers.texture(under)       by texel
 
 Each texel takes its fine part from the one view that sees it best and its broad part from all that see it, so that nothing is doubled where
@@ -24,6 +24,15 @@ def camera(points, side, up, fov=14.0):
     right = np.cross((0, 0, 1.0), back)
     right /= np.linalg.norm(right)
     return mid + back * far, right, np.cross(back, right), back, float(np.tan(np.radians(fov / 2)))
+
+
+def looking(eye, to, half):
+    """From a place towards another; `half`: half the picture's width at a distance of 1."""
+    eye, back = np.asarray(eye, float), np.asarray(eye, float) - np.asarray(to, float)
+    back /= np.linalg.norm(back)
+    right = np.cross((0, 0, 1.0), back)
+    right /= np.linalg.norm(right)
+    return eye, right, np.cross(back, right), back, float(half)
 
 
 def seen(p, eye, right, over, back, half):
@@ -114,16 +123,6 @@ def sampled(picture, x, y):
     return (p[j, i] * (1 - a) + p[j, i + 1] * a) * (1 - b) + (p[j + 1, i] * (1 - a) + p[j + 1, i + 1] * a) * b
 
 
-def outside(picture, tolerance=14):
-    """Where a picture shows its plain ground."""
-    from scipy import ndimage as I
-    c = picture.astype(float)
-    edge = np.concatenate([c[:8].reshape(-1, 3), c[:, :8].reshape(-1, 3), c[:, -8:].reshape(-1, 3), c[-8:].reshape(-1, 3)])
-    parts, _ = I.label(np.abs(c - np.median(edge, 0)).max(2) < tolerance)
-    rim = np.unique(np.r_[parts[0], parts[-1], parts[:, 0], parts[:, -1]])
-    return np.isin(parts, rim[rim > 0])
-
-
 class Layers:
     """Pictures of a thing from known sides laid onto its texture, one after the other. `uv` runs downwards, as glTF has it."""
 
@@ -141,13 +140,15 @@ class Layers:
         self.fine, self.low = np.zeros((many, 3), np.float32), np.zeros((many, 3), np.float32)
         self.scale = np.ptp(points, axis=0).max()
 
-    def add(self, camera, picture, inset=3, light=0.0):
-        """Lays one picture; `light`: how much darker it was drawn where the thing turns away, which is taken out again. Returns the share seen by now."""
+    def add(self, camera, picture, cut, inset=3, light=0.0, much=1.0, over=False):
+        """Lays one picture. `cut`: where in it the thing is. `light`: how much darker it was drawn where the thing turns away, which is taken out
+        again. `much`: how far it is trusted beside others. `over`: it is finer than what lies there and takes its place, but for the broad
+        colours. Returns the share seen by now."""
         from scipy import ndimage as I
         high = picture.shape[0]
         s = seen(self.points, *camera)
         z = depths(s[:, :2] * high, s[:, 2], self.faces, high)
-        inner = I.distance_transform_edt(~(outside(picture) | ~np.isfinite(z)))
+        inner = I.distance_transform_edt(np.pad(cut & np.isfinite(z), 1, constant_values=not over))[1:-1, 1:-1]
         back = np.where(np.isfinite(z), z, 1e3)
         behind = back - I.minimum_filter(back, 7) > .03 * self.scale  # just beside a nearer edge, whose colours may have run over
         near = I.distance_transform_edt(inner <= inset, return_indices=True)[1]
@@ -160,11 +161,22 @@ class Layers:
         way /= np.linalg.norm(way, axis=1, keepdims=True)
         face = (way * self.n).sum(1)
         weight = np.where((q[:, 2] < z[iy, ix] + .006 * self.scale) & (face > .15), np.clip((face - .15) / .85, 0, 1) ** 2, 0)
+        weight *= much
+        if over:  # the picture's own border is no outline of the thing
+            weight *= np.clip(np.minimum(np.minimum(x, 1 - x), np.minimum(y, 1 - y)) / .06, 0, 1)
+        weight = np.where((x > 0) & (x < 1) & (y > 0) & (y < 1), weight, 0)
         weight *= np.clip(inner[iy, ix] / 6, 0, 1) * np.where(behind[iy, ix], .2, 1)
         here = np.flatnonzero(weight > 1e-4)
         up = 1 / (1 - light + light * np.clip(self.n[here] @ camera[3], 0, 1))[:, None]
         take, broadly = sampled(colours, x[here], y[here]) * up, sampled(soft, x[here], y[here]) * up
         w = weight[here]
+        if over:
+            s = np.clip(w / .15, 0, 1)[:, None]
+            self.fine[here] = self.fine[here] * (1 - s) + (take - broadly) * s
+            self.best[here] = np.maximum(self.best[here], w)
+            self.low[here] += .3 * (w ** .5)[:, None] * broadly
+            self.total[here] += .3 * w ** .5
+            return (self.best > .02).mean()
         self.low[here] += (w ** .5)[:, None] * broadly
         self.total[here] += w ** .5
         better = w > self.best[here]
