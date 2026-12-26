@@ -160,7 +160,7 @@ bool check_copies(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostic
                                                  ", and only meshes can be copied yet: solids, models, curves through points");
     }
     if (const S::Surface* f = n.kind_as_Surface(); over[i] >= 0 && f && f->source_as_SampledMesh())
-      refuse(ir::code("NOT_DRAWN_YET"), i, "is a mesh whose points are given over time below " + named(*comp, std::uint32_t(over[i])) +
+      refuse(ir::code("NOT_DRAWN_YET"), i, "is a mesh whose points are given over time below " + check.named(std::uint32_t(over[i])) +
                                                ", and only meshes that keep their shape can be copied yet");
     const S::Copies* c = n.kind_as_Copies();
     if (!c) continue;
