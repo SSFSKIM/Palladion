@@ -8,7 +8,7 @@ struct EdgeFrame {
     uint2* half;        // half planes over the 64 places, by the way they face and by how far the pixel's middle lies in
     float apart;        // from how much on what a pixel's samples show differs visibly (OKLab times 100)
     uint look;
-    uint triangles, pixels, shares;  // the pools' room
+    uint triangles, pixels, unused;  // the pools' room
     uint tables;        // words from the end of this
     float2 depth;       // Lit::depth's
     float pixel;        // SurfaceCamera::pixel, and
@@ -44,9 +44,10 @@ uint listed(EdgeList* list, uint more, uint per) {
 
 // After a view's report, and read back with it: how much of the pools was asked for.
 struct EdgeCounts {
-    uint asked[3];  // of triangles, pixels and shares
-    uint cut;       // tiles that have more triangles in reach than they may name
-    uint room[4];   // of the three
+    uint2 asked;  // of triangles and pixels
+    uint2 room;   // of the two
+    uint cut;     // tiles that have more triangles in reach than they may name
+    uint pad[3];
 };
 
 // For each tile of the view which of its pixels, row after row, have samples that differ visibly, two words. Then the open
@@ -55,23 +56,13 @@ struct EdgeTile {
     uint tile, pad;
     uint2 open;    // its pixels that may have to be cleaned
 };
-// The pixels to be cleaned, after their list and this:
+// The pixels that are cleaned, after their list and this:
 struct EdgeNamed { uint triangles, cut, pad[2]; };
-struct EdgePixel {
+struct EdgeCleaned {
     uint at;       // x | y << 16
-    uint first;    // the triangles that touch it, a number each in the pool of EdgePlanes: words of that pool too
-    uint count;    // how many, and:
-    uint pad;
-};
-static const uint kEdgeSky = 1u << 31u;  // a sample round it sees nothing opaque
-uint countOf(EdgePixel t) { return t.count & 0xffffu; }
-// And of each its surfaces, after this: a word that says where they begin and in the upper four bits how many, 0 to leave the
-// pixel as it is. Then the surfaces.
-struct EdgeParts { uint shares, pad[3]; };
-struct EdgeShare {
-    uint2 places;
-    uint by;    // which of the pixel's own samples see it: what they show is its light. 0: none does,
-    uint lent;  // and four words of light, as a sample stores them, lie after all of the pixel's shares, so many by four on
+    uint edge;     // what the view's textures are to hold of it: where its record is,
+    uint2 ow, s;   // and its mean light, in halves
+    uint2 pad;
 };
 // A triangle over its tile: a side is a function of (x, y, 1), in pixels from the tile's corner, not below zero inside,
 // and `z` the raster's depth.
@@ -85,8 +76,6 @@ struct EdgePlane {
     float3 z;
     uint flags;  // kPlane...
 };
-uint* partsOf(EdgeParts* p) { return (uint*)(p + 1); }
-EdgeShare* sharesOf(EdgeParts* p, uint room) { return (EdgeShare*)(partsOf(p) + (room + 3u) / 4u * 4u); }
 static const uint kPlaneOpen = 2u;    // the one across its side c is not named; twice this: a; four times: b
 static const uint kPlaneLast = 16u;   // there is none across its side c, where the mesh ends; and twice and four times this
 static const uint kPlaneLeaves = 1u;  // an image cuts holes into it, or it is a card's: a pixel with it stays as it is

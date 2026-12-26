@@ -36,6 +36,7 @@ struct FramesAsk {
   float angle = 180;  // of a film's shutter
   std::string mirror{};  // one of mirror.h's qualities; the engine's own where empty
   bool beside = true;    // what is mirrored is shared with the frames beside each
+  bool measured = false;  // engine.meter's numbers in the pictures' place (view3d/meter.h)
 };
 struct FramesMade {
   std::string failure;            // "" where all came out
@@ -50,7 +51,7 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
   FramesMade out;
   const std::uint32_t many = ask.group.starts_with("exact.") ? std::uint32_t(std::stoul(ask.group.substr(6))) : 0;
   source::Parts parts;
-  parts.lit = true, parts.two_views = ask.film, parts.rows = workers->brought.rows, parts.shaders = workers->brought.shaders, parts.formulas = workers->brought.formulas;
+  parts.overlay = "coverage2d", parts.lit = true, parts.two_views = ask.film, parts.rows = workers->brought.rows, parts.shaders = workers->brought.shaders, parts.formulas = workers->brought.formulas;
   const char* const named = std::getenv("PLD_PRESET");
   if (many)
     parts.outputs = [&](graph::Registry& r) {
@@ -73,6 +74,11 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
   loop::EngineJob job = source::make_job(device, ir::blake3(std::span<const std::uint8_t>()), named ? named : "preview", change, parts);
   if (workers->scene->may_finish()) {
     job.registry = source::add_finish(*job.registry);
+    job.preset = source::make_preset(named ? named : "preview", *job.registry, device, change);
+    job.pipelines = source::warm_pipelines(*job.registry, *job.preset, device, job.pipelines.get());
+  }
+  if (ask.measured) {
+    job.registry = source::add_meter(*job.registry);
     job.preset = source::make_preset(named ? named : "preview", *job.registry, device, change);
     job.pipelines = source::warm_pipelines(*job.registry, *job.preset, device, job.pipelines.get());
   }
@@ -104,8 +110,10 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
     out.key_lights += lit, out.room = std::max(out.room, room);
   };
   loop::Engine engine(device, options);
-  auto source = std::make_shared<source::PackageSource>(workers, frames, job.registry, job.preset, engine.residents(),
-                                                        graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false, ask.film}, source::ViewBounds::Whole, source::Positions::Frames);
+  graph::TodayRoots roots{{graph::OutputKind::Rgba8}, false, false, ask.film};
+  roots.measured = ask.measured;
+  auto source = std::make_shared<source::PackageSource>(workers, frames, job.registry, job.preset, engine.residents(), std::move(roots), source::ViewBounds::Whole,
+                                                        source::Positions::Frames);
   out.bytes.resize(frames.size());
   media::LoopRawSinkOptions raw;
   raw.format = {ask.width, ask.height, {60, 1}};

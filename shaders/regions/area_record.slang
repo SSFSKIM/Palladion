@@ -18,25 +18,33 @@ struct AreaShares {
     float4 own;    // of the four samples
     float fifth;   // of what none of them sees,
     uint nearest;  // and the sample that is nearest to that
+    uint surface;  // for each of the four the first of them that sees the same surface, two bits each
 };
 AreaShares areaShares(uint4* record) {
     const uint4 w = record[kAreaShares];
-    const AreaShares s = { float4(unpackHalf2(w.x), unpackHalf2(w.y)), unpackHalf2(w.z).x, w.z >> 16u & 3u };
+    const AreaShares s = { float4(unpackHalf2(w.x), unpackHalf2(w.y)), unpackHalf2(w.z).x, w.z >> 16u & 3u, w.z >> 19u & 255u };
     return s;
 }
-uint4 packShares(AreaShares s, bool gap) { return uint4(packHalf2(s.own.x, s.own.y), packHalf2(s.own.z, s.own.w), packHalf2(s.fifth, 0.0) | s.nearest << 16u | (gap ? kHasGap : 0u), 0u); }
+uint4 packShares(AreaShares s, bool gap) { return uint4(packHalf2(s.own.x, s.own.y), packHalf2(s.own.z, s.own.w), packHalf2(s.fifth, 0.0) | s.nearest << 16u | (gap ? kHasGap : 0u) | s.surface << 19u, 0u); }
 
 // What of each is let through by an overlay that covers `b` at the samples and `a` of the pixel. It lies over the surfaces of the
-// samples that it covers, and over no more of them than `a`: a bright rim beyond a drawing's edge stays. What it covers beyond them no
-// sample knows of, so that lies over what no sample sees: a drawing that ends where a bright solid does hides all of it, however its
-// edge runs between the samples.
+// samples that it covers, over what no sample sees as it does over the sample nearest to that, and over no more of them than `a`.
+// Where they have more, a surface with samples beside the overlay gives way first, since that much of it is seen to lie elsewhere,
+// then what no sample sees, and last those whose samples it covers all: a drawing that ends where a bright solid does hides the
+// solid, and a bright rim beyond a drawing's edge stays. What it covers beyond them all is of what no sample sees.
 AreaShares areasUnder(AreaShares s, float4 b, float a) {
     AreaShares u = s;
-    const float known = dot(s.own, b);
-    u.own = s.own * (1.0 - b * (known > a ? a / known : 1.0));
-    u.fifth = clamp(s.fifth - (a - known), 0.0, s.fifth);
+    const float top = 0.999 * max(max(b.x, b.y), max(b.z, b.w));
+    float4 beside = 0.0;
+    [ForceUnroll] for (uint k = 0; k < 4; ++k) [ForceUnroll] for (uint j = 0; j < 4; ++j)
+        if ((s.surface >> (2u * k) & 3u) == (s.surface >> (2u * j) & 3u) && b[j] < top) beside[k] = 1.0;
+    const float4 under = s.own * b;
+    const float loose = dot(under, beside), firm = dot(under, 1.0 - beside), unseen = s.fifth * b[s.nearest];
+    const float more = loose + firm + unseen - a, first = clamp(more, 0.0, loose), then = clamp(more - first, 0.0, unseen), last = clamp(more - first - then, 0.0, firm);
+    u.own = max(s.own - under * (beside * (loose > 0.0 ? 1.0 - first / loose : 0.0) + (1.0 - beside) * (firm > 0.0 ? 1.0 - last / firm : 0.0)), 0.0);
+    u.fifth = clamp(s.fifth - (unseen - then) - max(-more, 0.0), 0.0, s.fifth);
     float left = u.own.x + u.own.y + u.own.z + u.own.w + u.fifth;
-    if (!(left > 0.0)) u = s, left = s.own.x + s.own.y + s.own.z + s.own.w + s.fifth;
+    if (!(left > 1e-4)) u = s, left = s.own.x + s.own.y + s.own.z + s.own.w + s.fifth;
     u.own /= left, u.fifth /= left;
     return u;
 }

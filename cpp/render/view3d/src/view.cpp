@@ -709,7 +709,7 @@ edge_step::Own edges_own(bool lists, bool lit, bool pictures) {
                    .counts = edge_counts(lists), .report = lists ? U(offsetof(Report, samples)) : 0};
   o.lit = lit;
   o.ids = lit ? SlotRef::input(lit_step::Seen, 0, DrawnIds) : SlotRef::own(DrawId);
-  o.depth = lit ? SlotRef::input(lit_step::Seen, 0, DrawnDepth) : SlotRef::own(Depth);
+  if (lit) o.left = SlotRef::own(lists ? LeftOver : LeftOverOpaque);
   if (lists) o.films = SlotRef::own(FilmLight);
   return o;
 }
@@ -1538,7 +1538,8 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
     if (c.template_index < from + edge_step::kPasses) {
       const auto& f = frame(c.frame);
       const auto pipelines = images_step::of_frame(c, !f.view3d.images.empty()).subspan(edges, edge_step::kPipelines);
-      return edge_step::record(c, c.template_index - from, edges_own(lists, lit, pictures), edges_at(f, lit), lists && blends_films(c.sizes), pipelines);
+      // Kernels that ask the air shade every pixel themselves (pixels.slang).
+      return edge_step::record(c, c.template_index - from, edges_own(lists, lit, pictures), {edges_at(f, lit), lists && blends_films(c.sizes), lit && !in_air(f, c.pipelines)}, pipelines);
     }
     c.template_index -= edge_step::kPasses;
   }
@@ -2456,7 +2457,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
       to.modules.push_back(module), to.pipelines.push_back(gpu::ComputePipelineDesc{module, "csLeftPixels", name + ".left"});
   };
   const U cleaning = clean ? U(x.pipelines.size()) : 0;
-  if (clean) edge_step::add_pipelines(x);
+  if (clean) edge_step::add_pipelines(x, !lit);
   using LitModules = std::array<std::shared_ptr<const gpu::ShaderModule>, kLitFor - 1>;
   // With a package's materials suns alone save nothing: its own kernels are for any lamps.
   if (lit) add_lit(x, materials ? LitModules{shaders::view_lit_materials(), shaders::view_lit_materials_around(), shaders::view_lit_materials_around()}
@@ -2497,7 +2498,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
           gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csPixels" : "csResolve", "view3d.resolve.opaque"},
           gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csPixelsLimited" : "csLimited", "view3d.resolve.opaque.limited"},
           gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csTilePixels" : "csTiles", "view3d.resolve.opaque.tiles"}, x.pipelines[CutMesh]};
-      if (clean) edge_step::add_pipelines(exec);
+      if (clean) edge_step::add_pipelines(exec, !lit);
       if (lit) add_lit(exec, materials ? LitModules{shaders::view_opaque_lit_materials(), shaders::view_opaque_lit_materials_around(), shaders::view_opaque_lit_materials_around()}
                                        : LitModules{shaders::view_opaque_lit_suns(), shaders::view_opaque_lit_around(), shaders::view_opaque_lit_around_suns()}, "view3d.resolve.opaque");
       if (shaded) exec.modules.push_back(shaders::addresses()), exec.pipelines.push_back(id_step::addresses_pipeline());

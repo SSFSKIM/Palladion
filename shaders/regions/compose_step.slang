@@ -107,7 +107,7 @@ struct StoredPlaces : IPlaces {
     // What each counts for under the overlay.
     AreaShares shares(OverlayRec ov) {
         if (lights == 5u) return areasUnder(areaShares(samples), ov.b, ov.a);
-        const AreaShares s = { sampleShares(ov), 0.0, 0u };
+        const AreaShares s = { sampleShares(ov), 0.0, 0u, 0u };
         return s;
     }
     // The same lights as four: a look is taken of each that has a share. Samples of one surface are one, and the first of them that

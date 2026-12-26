@@ -62,6 +62,7 @@ TEST(Package, Times) {
   source::Parts parts;
   const source::Brought brought = source::brought_by(scene);
   const U steps = number(4, 1);
+  parts.overlay = "coverage2d";  // as a film has it
   parts.lit = !std::getenv("UNLIT"), parts.two_views = steps > 1, parts.rows = brought.rows, parts.shaders = brought.shaders, parts.formulas = brought.formulas;
   const char* const named = std::getenv("PLD_PRESET");
   const std::function<void(schema::PresetT&)> change = [&](schema::PresetT& preset) {

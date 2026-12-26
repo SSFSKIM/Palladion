@@ -18,7 +18,7 @@ foreach(name opaque build_metal card_build_metal resolve
 endforeach()
 # What cleans the edges of a sharp picture: apart, for these read the looks (finished.slang), as the composite does.
 set(_edges "")
-foreach(name pick name many areas store)
+foreach(name pick tile tile_shades many many_shades publish)
   list(APPEND _edges "${_gen}/edges_${name}.slang")
 endforeach()
 # bind.py's SHADES, but for the two that are exact.
@@ -73,7 +73,7 @@ add_custom_command(OUTPUT ${_modules} ${_layered} ${_edges} ${_mirror} ${_layere
           card_cells.slang card_picture.slang moment_cards.slang card_moments.slang flat_walk.slang card_tiles.slang sort_cards.slang ../coverage2d/coverage2d_layer.slang
           ../../cpp/render/coverage2d/include/palladion/render/coverage2d/layer_layout.h
           ../../cpp/render/view3d/include/palladion/render/view3d/turning.h
-          edge_types.slang edges.slang edges_plane.slang edges_pick.slang edges_name.slang edges_areas.slang edges_store.slang finished.slang
+          edge_types.slang edges.slang edges_plane.slang edges_pick.slang edges_tile.slang edges_publish.slang finished.slang
           ../../cpp/render/coverage2d/include/palladion/render/coverage2d/sample_layout.h
           open.slang tile_draw.slang tile_fold.slang tile_draw.metal tile_fold.metal glass_pixel.slang glass_samples.slang shape.slang fragments.slang place_build.slang see_through.slang seen.slang film_over.slang ../regions/distinct.slang ../regions/overlay_record.slang ../regions/area_record.slang ../regions/alike.slang
           shares.slang surface_place.slang formula_table.slang formula_tiles.slang formula_hits.slang formula_hits_tape.slang formula_place.slang place_check.slang place_check_tape.slang moved_place.slang way_of.slang VERBATIM)

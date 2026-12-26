@@ -1,9 +1,5 @@
 // What the passes that find a sharp picture's edges share (cpp's edge_step.h says what they do and in which order).
 //
-// A tile of 8 x 8 pixels in which some are to be cleaned, an open one, gathers the triangles that its samples and those one
-// pixel round it see, with their neighbours in the mesh. Each open pixel then finds which of them is nearest at each of 64
-// places, and of whom each surface has its light.
-//
 // The includer has scene_types.slang and shade.slang, with SHADED a Shaded*.
 #pragma once
 #include "edge_types.slang"
@@ -13,9 +9,9 @@ struct Edges {
     uint2* tiles;         // of each its pixels whose samples differ
     EdgeList* open;
     EdgeList* many;       // those of them with many triangles
-    EdgeList* pixels;
-    uint* triangles;      // of each tile the EdgePlanes, and then which of them touch each pixel
-    EdgeParts* parts;
+    EdgeList* pixels;     // that are cleaned
+    uint* triangles;      // the EdgePlanes of tiles with many; to csApartLeft the pixels that the resolve left (left_over.slang)
+    BumpCounter* report;  // of the records (tier1_list.slang)
     uint from, to;        // the pixels that the view has: x, and y in the high half
     uint2 films;          // the films' texture (see_through.slang), or all ones
     uint* store;          // the samples of the pixels that have a record: sixteen words from 16 (edge - 1) on
@@ -23,16 +19,14 @@ struct Edges {
     DescriptorHandle<Texture2D<float4>> s;
     DescriptorHandle<Texture2D<uint>> edge;
     DescriptorHandle<Texture2DMS<uint>> ids;
-    DescriptorHandle<Texture2DMS<float>> depth;
 };
 [[vk::push_constant]] ConstantBuffer<Edges> g;
 
 uint2 tilesOf() { return (g.shaded->step[0].size.xy + 7u) / 8u; }
 EdgeTile* openTiles() { return (EdgeTile*)(g.open + 1); }
 EdgeNamed* named() { return (EdgeNamed*)(g.pixels + 1); }
-EdgePixel* openPixels() { return (EdgePixel*)(named() + 1); }
+EdgeCleaned* cleanedPixels() { return (EdgeCleaned*)(named() + 1); }
 EdgePlane* planes() { return (EdgePlane*)g.triangles; }
-static const uint kTouches = 16u;  // in the place of a plane
 int2 cornerOf(uint tile) { const uint across = tilesOf().x; return int2(tile % across, tile / across) * 8; }
 #include "surfaces.slang"  // octahedral
 bool has(int2 p) { return all(p >= int2(g.from & 0xffffu, g.from >> 16u)) && all(p < int2(g.to & 0xffffu, g.to >> 16u)); }

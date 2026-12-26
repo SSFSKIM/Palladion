@@ -67,18 +67,20 @@ namespace edge_step {
 namespace {
 using enum gpu::Access;
 constexpr U cs = gpu::kStageCompute, copy = gpu::kStageCopy, ind = gpu::kStageIndirect;
-enum Pass : U { ClearOpen, ClearMany, ClearPicked, ClearParts, Apart, FindOpen, Name, NameMany, Areas, Store };
-static_assert(Store + 1 == kPasses && Store - Apart + 1 == kPipelines);
+enum Pass : U { ClearTiles, ClearOpen, ClearMany, ClearCleaned, Apart, FindOpen, Tile, TileMany, Publish };
+static_assert(Publish + 1 == kPasses);
+enum Pipeline : U { ApartAll, ApartLeft, OpenTiles, TileFew, TileOfMany, PublishAll };
+static_assert(PublishAll + 1 == kPipelines);
 static_assert(sizeof(abi::EdgeCounts) == kCountsBytes);
-using Block = shaders::push::edges_areas::g;
+using Block = shaders::push::edges_tile::g;
 static_assert(sizeof(abi::Edges) == Block::size && offsetof(abi::Edges, many) == Block::offset::many && offsetof(abi::Edges, triangles) == Block::offset::triangles &&
-              offsetof(abi::Edges, from) == Block::offset::from && offsetof(abi::Edges, films) == Block::offset::films && offsetof(abi::Edges, store) == Block::offset::store && offsetof(abi::Edges, depth) == Block::offset::depth);
-using StoreBlock = shaders::push::edges_store::g;
-static_assert(sizeof(abi::EdgesStore) == StoreBlock::size && offsetof(abi::EdgesStore, report) == StoreBlock::offset::report && offsetof(abi::EdgesStore, edge) == StoreBlock::offset::edge);
+              offsetof(abi::Edges, from) == Block::offset::from && offsetof(abi::Edges, films) == Block::offset::films && offsetof(abi::Edges, store) == Block::offset::store && offsetof(abi::Edges, ids) == Block::offset::ids);
+using PublishBlock = shaders::push::edges_publish::g;
+static_assert(sizeof(abi::EdgesPublish) == PublishBlock::size && offsetof(abi::EdgesPublish, cleaned) == PublishBlock::offset::pixels && offsetof(abi::EdgesPublish, edge) == PublishBlock::offset::edge);
 
-constexpr U kList = 16, kNamed = 16, kPartsHead = 16, kPixel = 16, kTile = 16, kPlane = 64, kShare = 16;
-constexpr const char* kRoom[] = {"edge triangles", "edge pixels", "edge parts"};
-enum Room : U { Triangle, Pixel, Part };
+constexpr U kList = 16, kNamed = 16, kTile = 16, kPlane = 64, kCleaned = 32;
+constexpr const char* kRoom[] = {"edge triangles", "edge pixels"};
+enum Room : U { Triangle, Pixel };
 Bytes room(const Sizes& s, U which) { return std::ranges::find(s.counts, kRoom[which], &Count::name)->total; }
 Bytes tiles(U width, U height) { return Bytes((width + 7) / 8) * ((height + 7) / 8); }
 
@@ -89,7 +91,7 @@ U y10(const char* name) {
 }
 }  // namespace
 
-std::vector<SlotTemplate> slots() { return {{"edge tiles"}, {"edge tiles open"}, {"edge tiles with many"}, {"edge pixels"}, {"edge triangles"}, {"edge parts"}}; }
+std::vector<SlotTemplate> slots() { return {{"edge tiles"}, {"edge tiles open"}, {"edge tiles with many"}, {"edge pixels"}, {"edge triangles"}}; }
 std::vector<std::string> capacities() { return {kRoom, kRoom + kCapacities}; }
 
 std::vector<PassTemplate> passes(const NodeShape& view, const Own& o) {
@@ -102,34 +104,31 @@ std::vector<PassTemplate> passes(const NodeShape& view, const Own& o) {
     p.uses.insert(p.uses.end(), more.begin(), more.end());
     return p;
   };
-  const auto stored = [&](PassTemplate& p) {
-    for (const char* component : {"ow", "s", "edge", "store"}) p.uses.push_back(out(component, Read));
-  };
   std::vector<PassTemplate> all;
-  for (const Slot s : {Open, Many, Picked, Parts})
+  for (const Slot s : {Tiles, Open, Many, Cleaned})
     all.push_back({"clear " + slots()[s].role, gpu::PassKind::Fill, 0, Axis::None, {own(s, Write, copy)}, {}, {}});
-  all.push_back(compute("edges apart", {own(Tiles, Write, cs), out("ow", Read), out("s", Read), out("edge", Read), out("store", ReadWrite)}));
+  all.push_back(compute("edges apart", {own(Tiles, ReadWrite, cs), out("ow", Read), out("s", Read), out("edge", Read), out("store", ReadWrite)}));
+  if (o.left) all.back().uses.push_back({*o.left, Read, cs | ind});
   all.push_back(compute("edges open", {own(Tiles, Read, cs), own(Open, ReadWrite, cs)}));
-  all.push_back(compute("edges name", {own(Open, Read, cs | ind), own(Many, ReadWrite, cs), own(Picked, ReadWrite, cs), own(Triangles, Write, cs), {o.ids, Read, cs}}));
-  all.push_back(compute("edges name many", {own(Many, Read, cs | ind), own(Picked, ReadWrite, cs), own(Triangles, ReadWrite, cs), {o.ids, Read, cs}}));
-  for (PassTemplate* p : {&all[Name], &all[NameMany]})
+  all.push_back(compute("edges tile", {own(Open, Read, cs | ind), own(Many, ReadWrite, cs)}));
+  all.push_back(compute("edges tile many", {own(Many, Read, cs | ind), own(Triangles, Write, cs)}));
+  for (PassTemplate* p : {&all[Tile], &all[TileMany]}) {
+    p->uses.insert(p->uses.end(), {own(Cleaned, ReadWrite, cs), {o.ids, Read, cs}, node(o.counters, ReadWrite), out("ow", Read), out("s", Read), out("edge", Read), out("store", ReadWrite)});
+    if (o.films) p->uses.push_back({*o.films, Read, cs});
     for (U e = 0; e < view.inputs.at(0).size(); ++e)  // the surfaces given as a formula, whose triangles it reads too
       if (view.inputs[0][e].first_same == e) p->uses.push_back({SlotRef::input(0, std::int32_t(e)), Read, cs});
-  all.push_back(compute("edges areas", {own(Picked, Read, cs | ind), own(Triangles, Read, cs), own(Parts, ReadWrite, cs), {o.ids, Read, cs}, {o.depth, Read, cs}}));
-  stored(all.back());
-  if (o.films) all.back().uses.push_back({*o.films, Read, cs});
-  all.push_back({"edges store", gpu::PassKind::Compute, 0, Axis::None,
-                 {node(o.records, Read), own(Picked, Read, cs | ind), own(Parts, Read, cs), node(o.counters, ReadWrite), out("ow", ReadWrite), out("s", ReadWrite), out("edge", ReadWrite), out("store", ReadWrite)}, {}, {}});
+  }
+  all.push_back({"edges publish", gpu::PassKind::Compute, 0, Axis::None,
+                 {node(o.records, Read), own(Cleaned, Read, cs | ind), node(o.counters, ReadWrite), out("ow", ReadWrite), out("s", ReadWrite), out("edge", ReadWrite)}, {}, {}});
   // Provisional: the L4's times of the spike (docs/doperpowers/ledgers/2026-12-24-3d-picture-study-4-edges.md), rounded up. A
   // pass over a list is priced as if all of its pool were asked for.
   using Price = Cost::Fs;
   const auto fixed = Price::fs(5'000'000'000);
   all[Apart].cost = Cost{fixed, {}, {{"pixels", Price::fs(100'000)}}};
   all[FindOpen].cost = Cost{fixed, {}, {{"pixels", Price::fs(10'000)}}};
-  all[Name].cost = Cost{fixed, {}, {{kRoom[Triangle], Price::fs(2'000'000)}}};
-  all[NameMany].cost = all[Name].cost;
-  all[Areas].cost = Cost{fixed, {}, {{kRoom[Pixel], Price::fs(3'000'000)}}};
-  all[Store].cost = Cost{fixed, {}, {{kRoom[Pixel], Price::fs(2'000'000)}}};
+  all[Tile].cost = Cost{fixed, {}, {{kRoom[Pixel], Price::fs(5'000'000)}}};
+  all[TileMany].cost = Cost{fixed, {}, {{kRoom[Triangle], Price::fs(2'000'000)}}};
+  all[Publish].cost = Cost{fixed, {}, {{kRoom[Pixel], Price::fs(200'000)}}};
   return all;
 }
 
@@ -140,21 +139,19 @@ void sizes(const SizeContext& c, U first, Sizes& s) {
     const auto& was = c.learned[first + k];
     return was ? *was + *was / 4 : fresh;
   };
-  const Bytes open = std::clamp<Bytes>(learned(Pixel, first_room(pixels, 12, 120)), 64, pixels);
-  const Bytes triangles = std::max<Bytes>(learned(Triangle, first_room(pixels, 6, 180)), 64);
-  const Bytes parts = std::clamp<Bytes>(learned(Part, 3 * open), 64, 8 * pixels);
-  if (triangles >= Bytes(1) << 28 || parts >= Bytes(1) << 28) {
-    s.error = "the picture's edges have more triangles or parts than their lists count";
+  const Bytes cleaned = std::clamp<Bytes>(learned(Pixel, first_room(pixels, 12, 120)), 64, pixels);
+  const Bytes triangles = std::max<Bytes>(learned(Triangle, first_room(pixels, 40, 8)), 64);
+  if (triangles >= Bytes(1) << 26) {
+    s.error = "the picture's edges have more triangles than their list counts";
     return;
   }
   const Bytes all = tiles(c.width, c.height);
   s.slots.push_back(8 * all);
   s.slots.push_back(kList + kTile * all);
   s.slots.push_back(kList + kTile * all);
-  s.slots.push_back(kList + kNamed + kPixel * open);
+  s.slots.push_back(kList + kNamed + kCleaned * cleaned);
   s.slots.push_back(kPlane * triangles);
-  s.slots.push_back(kPartsHead + 4 * ((open + 3) / 4 * 4) + kShare * parts);
-  const Bytes rooms[] = {triangles, open, parts};
+  const Bytes rooms[] = {triangles, cleaned};
   for (U k = 0; k < kCapacities; ++k) s.counts.push_back({kRoom[k], rooms[k], std::nullopt});
 }
 
@@ -174,7 +171,7 @@ void put_frame(const CpuContext& c, const FrameData& f, float contrast, bool sha
   const auto& residents = *f.residents();
   const Residence& at = *f.residence;
   if (at.half == Residence::kNowhere || at.rings.size() != f.set->meshes.size()) throw std::invalid_argument("view3d: a view with edges, whose frame has not asked for what they read (edge_requests)");
-  const abi::EdgeFrame frame{residents.address(at.half), contrast > 0 ? contrast : std::numeric_limits<float>::max(), look, U(room(c.sizes, Triangle)), U(room(c.sizes, Pixel)), U(room(c.sizes, Part)),
+  const abi::EdgeFrame frame{residents.address(at.half), contrast > 0 ? contrast : std::numeric_limits<float>::max(), look, U(room(c.sizes, Triangle)), U(room(c.sizes, Pixel)), 0,
                              U(rings(f) * sizeof(abi::EdgeRing) / 4), {depth[0], depth[1]}, camera.pixel,
                              camera.perspective, shades && f.source->scene3->densities.empty(), graph::look_exposure(c.nodes.front()->params.back().u), peak, {}};
   std::memcpy(to, &frame, sizeof frame), to += sizeof frame;
@@ -195,7 +192,7 @@ void judge(Judgement& j, std::span<const std::byte> bytes, U first) {
   abi::EdgeCounts counts{};
   if (bytes.size() >= sizeof counts) std::memcpy(&counts, bytes.data(), sizeof counts);
   if (std::getenv("PLD_EDGE_SAY"))
-    std::fprintf(stderr, "[edges] %u triangles, %u pixels, %u parts, %u tiles cut\n", counts.asked[0], counts.asked[1], counts.asked[2], counts.cut);
+    std::fprintf(stderr, "[edges] %u triangles, %u pixels, %u tiles cut\n", counts.asked[0], counts.asked[1], counts.cut);
   for (U k = 0; k < kCapacities; ++k) {
     // Where pixels or triangles found no room, what comes after them was asked for less than it needs.
     if (counts.asked[k] > counts.room[k]) j.overflowed(first + k, counts.asked[k]);
@@ -203,17 +200,18 @@ void judge(Judgement& j, std::span<const std::byte> bytes, U first) {
   }
 }
 
-void add_pipelines(Executable& x) {
+void add_pipelines(Executable& x, bool shades) {
   using Module = std::shared_ptr<const gpu::ShaderModule>;
-  const Module pick = shaders::edges_pick(), name = shaders::edges_name(), many = shaders::edges_many(), areas = shaders::edges_areas(), store = shaders::edges_store();
-  x.modules.insert(x.modules.end(), {pick, name, many, areas, store});
-  const std::array<std::pair<Module, const char*>, kPipelines> all{{{pick, "csApart"}, {pick, "csOpen"}, {name, "csName"}, {many, "csName"}, {areas, "csAreas"}, {store, "csStore"}}};
+  const Module pick = shaders::edges_pick(), tile = shades ? shaders::edges_tile_shades() : shaders::edges_tile(), many = shades ? shaders::edges_many_shades() : shaders::edges_many(),
+               publish = shaders::edges_publish();
+  x.modules.insert(x.modules.end(), {pick, tile, many, publish});
+  const std::array<std::pair<Module, const char*>, kPipelines> all{{{pick, "csApart"}, {pick, "csApartLeft"}, {pick, "csOpen"}, {tile, "csTile"}, {many, "csTile"}, {publish, "csPublish"}}};
   for (const auto& [module, entry] : all) x.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, std::string("view3d.edges.") + entry});
 }
 
-void record(RecordContext& c, U pass, const Own& o, Bytes frame, bool films, std::span<gpu::Pipeline* const> pipelines) {
-  if (pass <= ClearParts) {
-    c.list.fill(c.pass, 0, pass == ClearPicked ? kList + kNamed : kList, 0);
+void record(RecordContext& c, U pass, const Own& o, const Now& now, std::span<gpu::Pipeline* const> pipelines) {
+  if (pass <= ClearCleaned) {
+    c.list.fill(c.pass, 0, pass == ClearTiles ? 8 * tiles(c.width, c.height) : pass == ClearCleaned ? kList + kNamed : kList, 0);
     return;
   }
   auto* e = c.open();
@@ -230,26 +228,28 @@ void record(RecordContext& c, U pass, const Own& o, Bytes frame, bool films, std
   };
   const auto own = [&](Slot s) { return address(SlotRef::own(o.first + s)); };
   const auto out = [&](const char* component) { return SlotRef::output(Port::Main, y10(component)); };
-  const Bytes counters = address(SlotRef::own(o.counters)), counts = counters ? counters + o.counts : 0, records = address(SlotRef::own(o.records)) + frame;
-  gpu::Pipeline* const pipeline = pipelines[pass - Apart];
-  if (pass == Store) {
-    e->bump({U(find(SlotRef::own(o.counters))), o.report, U(c.sizes.output_bytes[0][y10("store")] / 4), 32, 0, gpu::BumpForm::Guarded});
-    const abi::EdgesStore push{records, counts, own(Picked), own(Parts), counters + o.report, address(out("store")), handle(out("ow")), handle(out("s")), handle(out("edge"))};
-    e->dispatchIndirect(pipeline, &push, sizeof push, c.uses[find(SlotRef::own(o.first + Picked))][0], 0);
+  const auto indirect = [&](U pipeline, const auto& push, const SlotRef& list) { e->dispatchIndirect(pipelines[pipeline], &push, sizeof push, c.uses[find(list)][0], 0); };
+  const Bytes counters = address(SlotRef::own(o.counters)), records = address(SlotRef::own(o.records)) + now.frame;
+  if (pass == Publish) {
+    const abi::EdgesPublish push{records, counters + o.counts, own(Cleaned), handle(out("ow")), handle(out("s")), handle(out("edge"))};
+    indirect(PublishAll, push, SlotRef::own(o.first + Cleaned));
     e->end();
     return;
   }
   const auto& need = c.needed;
   const Bytes shaded = address(SlotRef::own(o.shaded)) + (o.lit ? lit_step::head_words(*c.nodes.front()) * sizeof(Bytes) : 0);
-  const abi::Edges push{shaded, records, own(Tiles), own(Open), own(Many), own(Picked), own(Triangles), own(Parts), need.x | need.y << 16, (need.x + need.width) | (need.y + need.height) << 16,
-                        films && pass == Areas ? handle(*o.films) : ~Bytes{0}, address(out("store")), handle(out("ow")), handle(out("s")), handle(out("edge")), handle(o.ids), handle(o.depth)};
-  if (pass == Apart) {
-    e->dispatch(pipeline, &push, sizeof push, (c.width + 7) / 8, (c.height + 7) / 8);
-  } else if (pass == FindOpen) {
-    e->dispatch(pipeline, &push, sizeof push, U((tiles(c.width, c.height) + 63) / 64));
-  } else {
-    const std::size_t list = find(SlotRef::own(o.first + (pass == Name ? Open : pass == NameMany ? Many : Picked)));
-    e->dispatchIndirect(pipeline, &push, sizeof push, c.uses[list][0], 0);
+  const abi::Edges push{shaded, records, own(Tiles), own(Open), own(Many), own(Cleaned), pass == Apart && now.left ? address(*o.left) : own(Triangles), counters ? counters + o.report : 0,
+                        need.x | need.y << 16, (need.x + need.width) | (need.y + need.height) << 16,
+                        now.films ? handle(*o.films) : ~Bytes{0}, address(out("store")), handle(out("ow")), handle(out("s")), handle(out("edge")), handle(o.ids)};
+  switch (pass) {
+    case Apart:
+      if (now.left) indirect(ApartLeft, push, *o.left);
+      else e->dispatch(pipelines[ApartAll], &push, sizeof push, (c.width + 7) / 8, (c.height + 7) / 8);
+      break;
+    case FindOpen: e->dispatch(pipelines[OpenTiles], &push, sizeof push, U((tiles(c.width, c.height) + 63) / 64)); break;
+    default:
+      e->bump({U(find(SlotRef::own(o.counters))), o.report, U(c.sizes.output_bytes[0][y10("store")] / 4), 32 * 7, 0, gpu::BumpForm::Guarded});
+      indirect(pass == Tile ? TileFew : TileOfMany, push, SlotRef::own(o.first + (pass == Tile ? Open : Many)));
   }
   e->end();
 }

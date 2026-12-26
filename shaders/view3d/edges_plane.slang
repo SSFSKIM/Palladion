@@ -14,27 +14,48 @@ Numbered numbered(uint id) {
     return n;
 }
 bool hasSides(Chunk c) { return c.mesh != kCardChunk; }
-// The three across its sides, by the frame's numbers, from its first corner to its second, on to the third, and back; its own where there
-// is none.
-uint3 beside(uint id, Numbered n) {
-    if (!hasSides(n.chunk)) return uint3(id);
-    const EdgeRing ring = ringsOf(g.frame)[n.chunk.mesh];
-    if (uint64_t(ring.sides) != 0u) {
-        uint* at = ring.sides + 3u * n.own;
-        return n.first + uint3(at[0], at[1], at[2]);
-    }
-    // Both triangles of a cell begin at its lower left corner (expr_interp.slang). The first has the lower and the right side, the second
-    // the upper and the left one, and between them is the way to the upper right corner: a triangle's first side where the domain runs
-    // that way round, and else its last.
-    const uint cell = n.own >> 1u, x = cell % ring.across;
-    uint* corner = ((Mesh*)(g.shaded + 1))[n.chunk.mesh].indices + 3u * n.own;
-    const bool first = (n.own & 1u) == 0u, slanting = corner[1] - corner[0] == ring.across + 2u;
+// All that is asked of a triangle. Each turn of reading says where the next one reads, and waits for the card's memory; so what can be
+// read together stands together, before anything asks for it.
+struct TriangleRead {
+    Numbered n;
+    Placed place;
+    float3 p[3];
+    uint3 beside;  // the three across its sides, by the frame's numbers, from its first corner to its second, on to the third, and back; its own where there is none
+};
+// Of a formula's surface: both triangles of a cell begin at its lower left corner (expr_interp.slang). The first has the lower and the right
+// side, the second the upper and the left one, and between them is the way to the upper right corner: a triangle's first side where the
+// domain runs that way round, and else its last.
+uint3 besideInCells(uint id, uint own, EdgeRing ring, bool slanting) {
+    const uint cell = own >> 1u, x = cell % ring.across;
+    const bool first = (own & 1u) == 0u;
     const uint across = first ? id + 1u : id - 1u;
     const uint row = first ? (cell >= ring.across ? id + 1u - 2u * ring.across : id) : (cell + ring.across < ring.cells ? id - 1u + 2u * ring.across : id);
     const uint column = first ? (x + 1u < ring.across ? id + 3u : id) : (x > 0u ? id - 3u : id);
     // Of the two that aren't slanting the middle one is the right side or the upper one.
     const uint middle = first ? column : row, other = first ? row : column;
     return slanting ? uint3(across, middle, other) : uint3(other, middle, across);
+}
+TriangleRead readOf(uint id) {
+    TriangleRead r;
+    r.n = numbered(id), r.beside = id;
+    r.place = {};
+    [ForceUnroll] for (uint k = 0; k < 3; ++k) r.p[k] = float3(0.0);
+    const Chunk c = r.n.chunk;
+    if (!hasSides(c)) return r;
+    const Run run = g.shaded->runs[c.places >> kRunFrom];
+    const Mesh mesh = ((Mesh*)(g.shaded + 1))[c.mesh];
+    const EdgeRing ring = ringsOf(g.frame)[c.mesh];
+    uint* corner = mesh.indices + 3u * r.n.own;
+    const uint3 at = uint3(corner[0], corner[1], corner[2]);
+    uint3 sides = uint3(0u);
+    if (uint64_t(ring.sides) != 0u) {
+        uint* side = ring.sides + 3u * r.n.own;
+        sides = uint3(side[0], side[1], side[2]);
+    }
+    [ForceUnroll] for (uint k = 0; k < 3; ++k) r.p[k] = words3(mesh.vertices + 6u * at[k]);
+    r.place = placedAt(run.places + (c.place - run.first), g.shaded->step);
+    r.beside = uint64_t(ring.sides) != 0u ? r.n.first + sides : besideInCells(id, r.n.own, ring, at.y - at.x == ring.across + 2u);
+    return r;
 }
 
 struct SetUp {
@@ -47,21 +68,14 @@ float3 aboutPixel(float4 q, int2 p) {
     const float2 px = 2.0 / pictureSize();
     return float3((q.xy - (float2(p) * px * float2(1.0, -1.0) + float2(-1.0, 1.0)) * q.w) * float2(1.0, -1.0) / px, q.w);
 }
-void positionsOf(Numbered n, out float3 p[3]) {
-    const Mesh mesh = ((Mesh*)(g.shaded + 1))[n.chunk.mesh];
-    uint* at = mesh.indices + 3u * n.own;
-    [ForceUnroll] for (uint k = 0; k < 3; ++k) p[k] = words3(mesh.vertices + 6u * at[k]);
-}
 // Whether a triangle's corners wind as a front face's do.
-bool frontOf(uint id, int2 corner) {
-    const Numbered n = numbered(id);
-    const Placed place = placeOf(n.chunk);
-    float3 p[3], v[3];
-    positionsOf(n, p);
-    [ForceUnroll] for (uint k = 0; k < 3; ++k) v[k] = aboutPixel(clipAt(g.shaded->step, place.point(p[k])), corner);
+bool frontOf(TriangleRead r, int2 corner) {
+    float3 v[3];
+    [ForceUnroll] for (uint k = 0; k < 3; ++k) v[k] = aboutPixel(clipAt(g.shaded->step, r.place.point(r.p[k])), corner);
     return dot(v[0], cross(v[1], v[2])) < 0.0;
 }
-SetUp setUp(uint id, Numbered n, int2 corner) {
+SetUp setUp(uint id, TriangleRead r, int2 corner) {
+    const Numbered n = r.n;
     SetUp o = {};
     o.plane.id = 0u, o.touch = 0u;
     if (!hasSides(n.chunk)) {
@@ -70,9 +84,8 @@ SetUp setUp(uint id, Numbered n, int2 corner) {
         o.touch = ~0u;
         return o;
     }
-    const Placed place = placeOf(n.chunk);
-    float3 p[3];
-    positionsOf(n, p);
+    const Placed place = r.place;
+    const float3 p[3] = r.p;
     float3 v[3];
     float3 z;
     [ForceUnroll] for (uint k = 0; k < 3; ++k) {
