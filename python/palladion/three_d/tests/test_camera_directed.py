@@ -258,3 +258,48 @@ def test_the_end_that_is_read_of_it_is_the_real_one(poses) -> None:
     eyes, frames = poses(s, 0, 30, 40)
     assert frames[1][:, 2] == pytest.approx((np.sin(60 * D), -np.cos(60 * D), 0), abs=1e-4)
     assert eyes[1][2] == pytest.approx(0, abs=1e-4) and eyes[2][2] == pytest.approx(2, abs=1e-4)  # with what it looks at
+
+
+# -- how near it comes to anything ---------------------------------------------------------------------------
+def near_end(s) -> float:
+    s.to_wire()
+    return s.camera.node.near
+
+
+def beside(*things, **camera):
+    s = P.Scene(fps=30)
+    s.add(*things)
+    s.camera.set(**{"at": (0, -10, 1), "look_at": (0, 50, 1), **camera})
+    return s
+
+
+def test_the_near_end_goes_by_the_nearest_thing_on_the_way() -> None:
+    grain = P.Sphere(radius=1e-6).shift((0, 0, 1))
+    s = beside(grain)
+    s.play(s.camera.animate.set(at=(0, -1e-5, 1 + 2e-6)))
+    assert 1e-7 < near_end(s) < 4e-6
+    past = beside(P.Sphere(radius=.01).shift((.04, 0, 1)))
+    past.play(past.camera.animate.set(at=(0, 10, 1)))
+    assert .003 < near_end(past) < .012, "between two moments that are looked at"
+    planet = beside(P.Sphere(radius=6.4e6), look_at=(0, 0, 0), at=(0, -2e7, 0))
+    planet.play(planet.camera.animate.set(at=(0, -6.4e6 - .5, 0)))
+    planet.play(planet.camera.animate.set(at=(0, -6.4e6 - .02, 0)))
+    assert near_end(planet) < .01
+
+
+def test_what_the_camera_goes_through_and_what_is_far_leave_the_near_end() -> None:
+    wall, room = P.Box(4, .2, 4).shift((0, 0, 1)), P.Box(40, 40, 40)
+    s = beside(wall, room, P.Sphere().shift((3, 0, 1)))
+    s.play(s.camera.animate.set(at=(0, 10, 1)))
+    assert near_end(s) == .1
+    thin = beside(P.Box(4, 1e-4, 4).shift((0, .1, 1)))
+    thin.play(thin.camera.animate.set(at=(0, 10, 1)))
+    assert near_end(thin) == .1, "a wall between two of the moments"
+    close = P.Sphere(radius=.01).shift((.04, 0, 1))
+    going = beside(close)
+    going.play(going.camera.animate.set(at=(0, 10, 1)), close.animate.shift(P.OUT))
+    assert near_end(going) == .1, "one that moves isn't known where it is"
+    told = P.Scene(camera=P.Camera(at=(0, -10, 1), look_at=(0, 50, 1), near=.05))
+    told.add(P.Sphere(radius=.01).shift((.04, 0, 1)))
+    told.play(told.camera.animate.set(at=(0, 10, 1)))
+    assert near_end(told) == .05

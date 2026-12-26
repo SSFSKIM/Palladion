@@ -838,7 +838,8 @@ class Camera(FrameCamera, Mobject):
 
     def _reach_out(self) -> None:
         """What is drawn is no nearer than `near` and no farther than `far`. Where none of them is said, nothing is too far, and
-        the near end leaves room for how near the camera comes, as far as the script tells."""
+        the near end leaves room for how near the camera comes to what it looks at, as far as the script tells; and to anything
+        else that it passes and would cut."""
         node, far = self.node, self._values["distance"]
         if node.near != 0.1 or self._ends:
             return
@@ -856,6 +857,26 @@ class Camera(FrameCamera, Mobject):
             node.near = 0.1 * min(known) / _NEAR_BY
         if 4.0 * max(known, default=20) > CameraNode.UNENDING:
             node.far = 4.0 * max(known)
+        if (way := self._whole_way(moves)) is not None:
+            from .nearest import boxes, nearest
+
+            # What is so near aside in the picture is nearer ahead: 0.4 of it in the corner of a wide one.
+            least = nearest(way, boxes(self._scene.core.root, self._animated()), node.near / 0.4)
+            node.near = min(node.near, least / _NEAR_BY if least < math.inf else node.near)
+
+    def _whole_way(self, moves) -> np.ndarray | None:
+        """Where it stands, from its first place through each of its moves, one after the other. None where that follows what is
+        known only as the film plays."""
+        moves, of = _as_they_start(moves, self._scene)[0] if moves else [], []
+        s = self._pose(self._levelled_base)
+        of += s.stands
+        for i, m in enumerate(moves):
+            course = Course(self, s, moves[i:i + 1], None)
+            for p in np.linspace(0, 1, 49)[1:].tolist():
+                of += course._step(s, m, p).stands
+            s = course.settled()
+        found = L.over_time(of, np.zeros(1), self._animated())
+        return None if found is None else found.reshape(-1, 3)
 
     def _starts(self, angles) -> list:
         """Where the point it looks at is on the first frame, what it travels before that included, the way it looks then."""
