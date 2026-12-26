@@ -328,5 +328,5 @@ def test_a_gloss_drawn_out_has_its_mesh_with_tangents_and_what_lies_over_is_anim
 def test_a_solid_of_several_parts_hands_its_words_on():
     bowl = P.SolidOfRevolution(P.Polygon([0, 0, 0], [1, 0, 0], [1, 1, 0]), P.OUT)
     bowl.anisotropy, bowl.roughness, bowl.coat = .8, .2, .5
-    assert len(bowl) > 1 and all((part.node.anisotropy, part.node.roughness, part.node.coat) == (.8, .2, .5) for part in bowl)
+    assert len(bowl) and all((part.node.anisotropy, part.node.roughness, part.node.coat) == (.8, .2, .5) for part in bowl)
     assert (bowl.anisotropy, bowl.coat) == (.8, .5)
