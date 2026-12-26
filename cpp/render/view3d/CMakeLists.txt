@@ -26,7 +26,7 @@ set(_raster_deps pld_view3d_raster_outputs pld_loop_outputs pld_loop_output_refe
 pld_test(pld_view3d_raster_test SOURCES tests/raster_test.cpp DEPS ${_raster_deps})
 pld_test(pld_view3d_raster_gpu_test SOURCES tests/raster_gpu_test.cpp DEPS ${_raster_deps} pld_graph_reuse_check pld_view3d_shaders LABELS gpu)
 # A moving shutter from two views (shutter.h): which frames take it, and its picture.
-pld_test(pld_view3d_shutter_test SOURCES tests/shutter_test.cpp DEPS ${_raster_deps})
+pld_test(pld_view3d_shutter_test SOURCES tests/shutter_test.cpp DEPS ${_raster_deps} pld_shutter_shaders)
 pld_test(pld_view3d_shutter_gpu_test SOURCES tests/shutter_gpu_test.cpp DEPS ${_raster_deps} pld_closedform LABELS gpu)
 # The glow of 3D (glow.h) of frames that move, against the mean of many moments.
 pld_test(pld_view3d_glow_gpu_test SOURCES tests/glow_gpu_test.cpp DEPS ${_raster_deps} pld_view3d_glow LABELS gpu)

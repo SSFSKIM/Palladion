@@ -19,6 +19,11 @@
 #include "palladion/render/coverage2d/node.h"
 #include "palladion/render/coverage2d/soft.h"
 
+namespace palladion::render::loop {
+class ResidentSet;
+class ResidentStore;
+}
+
 namespace palladion::render::coverage2d {
 
 class FrameParts;
@@ -62,7 +67,15 @@ class LayerStore {
   explicit LayerStore(size_t most = 4096);
   ~LayerStore();
   std::shared_ptr<const LayerFacts> facts(const LayerName&) const;
-  void keep(const LayerName&, std::shared_ptr<const LayerFacts>);
+  using Pictures = std::vector<std::shared_ptr<const PictureWords>>;
+  // `Pictures`: that its paints read. They hold the package they are made from, so they are known here only while a frame has them.
+  void keep(const LayerName&, std::shared_ptr<const LayerFacts>, const Pictures& = {});
+  // facts(), or else what `lay_out` says, which one caller at a time runs for a name: the frames that are begun together
+  // name the same new parts, and the others wait for the first one's. Nothing is kept here of what it says.
+  std::shared_ptr<const LayerFacts> facts(const LayerName&, const std::function<std::shared_ptr<const LayerFacts>()>& lay_out);
+  // Those of a part that may not have been made yet, for the asker to hold: for the first kBegun after it was laid out, a frame each; then none.
+  Pictures begun(const LayerName&) const;
+  static constexpr uint32_t kBegun = 32;  // more than the frames that a render has begun at once
   uint64_t laid_out() const;  // parts, so far
   const std::shared_ptr<LayerCells>& cells() const;  // for frame_layers
   // f(i) of every i below n, on threads of the store's own beside this one; alone on this one while another call has them.
@@ -73,6 +86,15 @@ class LayerStore {
   std::unique_ptr<Impl> impl_;
 };
 
+// Where the pictures that paint a frame's parts are to lie: in the device's resident memory, once for all the parts and frames
+// that read them, rather than with each part's upload. `parts`: those the frame reads. The others go with the part, as do
+// those of a part that is made again after an eviction; the words are the same.
+struct LayerResidents {
+  loop::ResidentStore& store;
+  uint64_t room;  // bytes of that memory they may take
+  std::span<const LayerName> parts;
+};
+
 // The layers a frame may make or read. A part is laid out when its node is sized, or where the store has no facts of it.
 // `from`: what others of the frame's have laid out, which this one then has too.
 class LayerData {
@@ -80,11 +102,12 @@ class LayerData {
   static std::shared_ptr<const LayerData> make(std::vector<std::shared_ptr<const scene::PictureContent>> contents,
                                                std::shared_ptr<LayerStore> store = nullptr, std::shared_ptr<bin::PathStore> paths = nullptr,
                                                std::shared_ptr<SoftStore> soft = nullptr,
-                                               std::span<const std::shared_ptr<const LayerData>> from = {});
+                                               std::span<const std::shared_ptr<const LayerData>> from = {}, const LayerResidents* lie = nullptr);
   ~LayerData();
   std::shared_ptr<const LayerFacts> facts(const LayerName&, const CpuResources&) const;  // null: the frame has no such content
   const LayerInput* build(const LayerName&, const CpuResources&) const;  // null: the frame has no such content
   const LayerInput* find(const LayerName&) const;                        // null: not built
+  const std::shared_ptr<const loop::ResidentSet>& residents() const { return residents_; }  // the frame's; null: none
   // What a part is laid out as, `window` of it; `known`: what is known of the part, or null.
   static LayerInput lay_out(const LayerName&, const std::shared_ptr<const scene::PictureContent>&, const CpuResources&, LayerCells&, bin::PathStore*,
                             SoftStore*, const LayerFacts* known, const LayerPlace* window = nullptr);
@@ -96,6 +119,9 @@ class LayerData {
   std::shared_ptr<LayerStore> store_;
   std::shared_ptr<bin::PathStore> paths_;
   std::shared_ptr<SoftStore> soft_;
+  std::shared_ptr<const loop::ResidentSet> residents_;
+  ResidentPlaces resident_;
+  LayerStore::Pictures begun_;  // for the frames after this one, which may make the same parts
   mutable std::mutex mutex_;
   mutable std::vector<std::shared_ptr<Slot>> slots_;
 };

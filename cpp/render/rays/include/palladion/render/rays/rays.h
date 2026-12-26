@@ -38,8 +38,9 @@
 // takes. Without blur a ray may use any mask but 0.
 //
 // Nodes, all of data and all Shared, so that a frame or a worker reads what another built:
-//   kMeshRays     a mesh's structure, by the mesh's hash: compacted where it is published and large enough to be worth
-//                 the frame's one retry that this costs the first time. Or that of several, by all of theirs: as built,
+//   kMeshRays     a mesh's structure, by the mesh's hash: compacted where it is published and large enough. The first
+//                 time its compacted size isn't known, so it is stored as built, and the store is told what it would
+//                 take (graph::Verdict::smaller). Or that of several, by all of theirs: as built,
 //                 since which meshes stand together can change as things come and go.
 //   kSurfaceRays  a formula surface's structures or those of several, one for each step that a moment shows, from their
 //                 places in the product of the node that evaluates them. Small ones that have to be structures of their own

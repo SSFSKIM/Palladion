@@ -49,6 +49,19 @@ def test_no_lamp_where_light_falls_on_nothing_or_none_is_wanted():
     assert keys(surface(), fill_light=0) == [KEY + name for name in ("key", "rim", "fill")]
 
 
+def test_what_stands_where_only_the_engine_knows_is_left_out_with_all_it_holds():
+    """A label at a solid stands so, and the scene stopped with an error of NumPy's."""
+    def lit(name=None):
+        s, ball, group = Scene(), surface(key="ball"), Group(Group(surface()))
+        s.add(Camera(), ball)
+        if name:
+            setattr(group, name, (ball.read_world(12), 0, 0) if name == "translation" else ball.read_world(12))
+            s.add(group)
+        return [toward(n) for n in lamps(s)]
+
+    assert lit("translation") == lit("angle") == lit()
+
+
 def toward(n) -> tuple:
     held = [p for p in (n.Properties(i) for i in range(n.PropertiesLength())) if p.Id() == fb.PropertyId.Rotation]
     if not held:  # as it is unset: straight down
@@ -178,6 +191,16 @@ def test_the_lamps_fit_what_the_camera_first_sees():
         assert to == pytest.approx((at[0] + 50, at[1] - 20, at[2] + 3)) and same == pytest.approx(power)
     behind = surface(u_range=(300, 400), v_range=(-1, 1))
     assert set_of(1.0, (0.0, 0.0, 0.0), behind) == one
+
+
+def test_what_stands_by_the_box_of_another_is_lit_as_well():
+    """Where it is only the engine knows: the lamps fit the rest."""
+    s, one, beside = Scene(), surface(), Group(Group(surface()))
+    beside.translation = one.read_box("points", 3), 0.0, 0.0
+    s.add(one, beside)
+    alone = Scene()
+    alone.add(surface())
+    assert [toward(n) for n in lamps(s)] == [toward(n) for n in lamps(alone)]
 
 
 def test_the_key_alone_casts_shadows():
