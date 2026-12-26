@@ -47,6 +47,7 @@ struct Goes {
   double astray = std::numeric_limits<double>::infinity();  // at every instant, to the nearer of its places at the two ends
   bool jumps = false;    // it may go from one place to another at once
   bool present = true;   // false: it isn't shown at any instant of the span
+  bool always = false;   // it is shown at each of them
   Bounds box;            // of all that it covers over the span, as it is seen from there; nothing where not known
   std::string why;       // Unknown: the node and what of it isn't enclosed
 };
@@ -56,6 +57,8 @@ struct Goes {
 struct Seen {
   std::uint32_t node = 0;
   std::uint32_t from = 0xFFFFFFFFu;  // the world
+  /// How it is turned and scaled alone, as if its origin stayed: of a lamp whose light comes from far away.
+  bool turned_alone = false;
 };
 
 /// Thread-safe, one answer at a time. It reads a built package with its bakes.

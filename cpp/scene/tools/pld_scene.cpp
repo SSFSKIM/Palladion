@@ -68,9 +68,11 @@
 //   pld-scene runs <package> [--steps n] [--frames a:b]
 //       The runs of frames the opened scene proves equal (OpenedScene::runs) and what listing them costs, beside a
 //       proof per pair of neighbours (holds_between); exits 1 where the two differ. Untimed figures.
-//   pld-scene light-keys <package> [--spans]
+//   pld-scene light-keys <package> [--spans] [--strays]
 //       The key frames that the light of the scene's 3D is read from (light_keys.h): how many at the coarsest level beside
-//       a plain grid, its rests and how long they are, the frames too near two jumps for any, and the spans.
+//       a plain grid, its rests and how long they are, the frames too near two jumps for any, and the spans. With --strays
+//       what is on its way between each two of them (light_scene.h Strays), by the pair: how many, of how many the way is
+//       not known, the farthest of the others and why the first unknown is.
 //   pld-scene layers <package> [--steps n] [--frames a:b]
 //       What the frames keep as pictures while it moves (Worker::describe's `layers`): a line for each stretch of
 //       frames that keep the same, with the draws each picture stands for; and what the choice costs. Untimed figures.
@@ -78,6 +80,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <ctime>
 #include <cstdio>
 #include <cstring>
@@ -102,6 +105,7 @@
 #include "palladion/scene/encoder.h"
 #include "palladion/scene/frame_program.h"
 #include "palladion/scene/light_keys.h"
+#include "palladion/scene/light_scene.h"
 #include "palladion/scene/hashes.h"
 #include "palladion/scene/verify.h"
 #include "../src/blake3_many.h"
@@ -128,7 +132,7 @@ Args parse(int argc, char** argv) {
     if (s.rfind("--", 0) == 0) {
       const bool flag = s == "--all-modes" || s == "--every-step" || s == "--no-shortcut" || s == "--no-memo" ||
                         s == "--empty-memos" || s == "--no-stretch" || s == "--production-only" || s == "--no-formulas" || s == "--counts" ||
-                        s == "--no-gate" || s == "--spans";
+                        s == "--no-gate" || s == "--spans" || s == "--strays";
       a.opt[s] = flag || i + 1 >= argc ? "" : argv[++i];
     } else {
       a.pos.push_back(s);
@@ -302,6 +306,19 @@ int light_keys_cmd(const Args& a) {
               (long long)((frames - 1 + keys.apart() - 1) / keys.apart() + 1), ms);
   if (a.opt.contains("--spans"))
     for (const auto& s : keys.spans()) std::printf("%lld %lld%s%s\n", (long long)s.first, (long long)s.last, s.rests ? " rests" : "", s.asks ? " asks" : "");
+  if (a.opt.contains("--strays")) {
+    const scene::LightScenes scenes(opened, {1});
+    const std::vector<std::int64_t> at = keys.coarsest();
+    for (std::size_t k = 0; k + 1 < at.size(); ++k) {
+      if (keys.of(at[k] + 1).levels == 0 || keys.of(at[k] + 1).at[0].before == keys.of(at[k] + 1).at[0].after) continue;
+      const auto from = std::chrono::steady_clock::now();
+      const auto s = scenes.between(at[k], at[k + 1]);
+      const double took = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count();
+      const std::size_t unknown = std::size_t(std::ranges::count_if(s->all, [](const auto& x) { return !std::isfinite(x.astray); }));
+      std::printf("%lld %lld: %zu, unknown %zu, farthest %.4g, %.2f ms%s%s\n", (long long)at[k], (long long)at[k + 1], s->all.size(), unknown,
+                  unknown < s->all.size() ? s->all[unknown].astray : 0., took, unknown ? ": " : "", unknown ? s->all[0].why.c_str() : "");
+    }
+  }
   return 0;
 }
 

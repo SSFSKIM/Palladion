@@ -4,6 +4,7 @@
 #pragma once
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "palladion/eval/scene.h"
@@ -22,6 +23,25 @@ struct LightScene {
   Vec3d origin{};  // its own, in the world
 };
 
+/// What is on its way between two frames' instants, of the surfaces and lamps by which a light's arrival changes. Two key
+/// frames that agree on a place tell nothing of what lay in between, if something may have gone through its light meanwhile
+/// and been out of it at both. How far that could be is a proof over the whole span (eval/over.h); a picture is none.
+struct Strays {
+  struct One {
+    std::uint32_t node = 0;    // its place in Composition.nodes
+    std::uint32_t entity = 0;  // Draw3::entity, Lamp::entity
+    bool lamp = false;
+    /// At every instant between: how far from the nearer of its places at the two ends any point of it is, at most, in the scene's lengths.
+    /// Of a lamp it is what lies one length before it, so that a turn counts; of one far away that alone.
+    /// Infinite where that is not known, or it isn't there all along or changes its shape, for the reason `why`.
+    double astray = 0;
+    eval::Bounds box;  // of all that it goes through, in the world; empty where not known
+    std::string why;
+  };
+  std::vector<One> all;  // who goes the farthest, first; what rests all along is left out
+  double most() const { return all.empty() ? 0 : all.front().astray; }
+};
+
 /// The light scenes of an opened scene, each described once for all who ask while it is kept. Any thread.
 class LightScenes {
  public:
@@ -33,6 +53,8 @@ class LightScenes {
   /// Of any frame of the scene, a key or not; null where it can't be described. A lamp that gives no light at that instant is
   /// in it where it changes in any way as near as a coarsest pair of keys reaches, since a frame there may be in its light.
   std::shared_ptr<const LightScene> at(std::int64_t frame) const;
+  /// Of the two frames' instants and all between them, `from` before `to`; worked out once for all who ask while it is kept.
+  std::shared_ptr<const Strays> between(std::int64_t from, std::int64_t to) const;
   /// How many were described so far.
   std::uint64_t made() const;
 

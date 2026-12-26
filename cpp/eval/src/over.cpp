@@ -85,6 +85,7 @@ struct Over::Impl {
     std::optional<Places> out;
     if (e) out = e->placed(of.node, of.from, t0, t1 + 1, d);
     if (!out && reason) *reason = e ? said(d) : why;
+    if (out && of.turned_alone) std::fill(out->begin() + 12, out->begin() + 15, Interval::of(0, 0));
     return out;
   }
 };
@@ -103,7 +104,7 @@ Goes Over::goes(const Seen& thing, const Bounds& of, std::int64_t t0, std::int64
   if (t1 < t0) std::swap(t0, t1);
   if (RangeEvaluator* e = impl_->get()) {
     ir::Diagnostics d;
-    if (const auto shown = e->visible(thing.node, t0, t1 + 1, d)) out.present = shown->may;
+    if (const auto shown = e->visible(thing.node, t0, t1 + 1, d)) out.present = shown->may, out.always = shown->always;
   }
   parts = std::uint32_t(std::clamp<std::int64_t>(parts, 1, std::max<std::int64_t>(t1 - t0, 1)));
   const auto first = impl_->places(thing, t0, t0, &out.why), last = first ? impl_->places(thing, t1, t1, &out.why) : std::nullopt;

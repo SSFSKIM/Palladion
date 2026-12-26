@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <numbers>
 #include <random>
 
 #include "around.h"
@@ -263,6 +264,47 @@ TEST(SceneLightScene, ItIsOfTheMiddleOfAnOpenShutter) {
   const LightScenes open(o, {8, 180}), sharp(o, {1});
   const auto x = [&](const LightScenes& of, std::int64_t f) { return of.at(f)->seen->scene3->draw(1).model.at(0).at[0]; };
   EXPECT_NEAR(x(open, 40), x(sharp, 40) + .25 * (x(sharp, 41) - x(sharp, 40)), 1e-9);
+}
+
+// What goes and what comes back between two key frames, whatever these show; and what rests isn't told of.
+TEST(SceneLightScene, ItTellsWhatStraysBetweenTwoKeys) {
+  Room s;
+  const auto slides = s.thing(-3, 0, 1), turns = s.thing(4, 0, 1), blinks = s.thing(0, 4, 1), comes = s.thing(0, -4, 1), sun = s.light();
+  s.thing(0, 0, 2);
+  const double turn = 2 * std::numbers::pi;
+  s.slide(slides, 0, 16, {-3, 0, 1}, {3, 0, 1});
+  s.tween(turns, P::Angle, s.span(32, 16), constant({0}), constant({turn}));
+  s.base(blinks, P::Visible, constant({0}));
+  s.tween(blinks, P::Visible, s.span(70, 0), constant({0}), constant({1}));
+  s.tween(blinks, P::Visible, s.span(74, 0), constant({1}), constant({0}));
+  s.base(comes, P::Visible, constant({0}));
+  s.tween(comes, P::Visible, s.span(88, 0), constant({0}), constant({1}));
+  s.tween(sun, P::Rotation, s.span(96, 16), constant({0, 0, 0, 1}), constant({std::sin(turn / 8), 0, 0, std::cos(turn / 8)}));
+  const auto o = s.open(200);
+  ASSERT_TRUE(o);
+  const LightScenes scenes(o, {1});
+  const auto one = [&](std::int64_t from, std::int64_t to) {
+    const auto all = scenes.between(from, to);
+    EXPECT_EQ(all, scenes.between(from, to)) << "worked out once";
+    EXPECT_EQ(all->all.size(), 1u) << from;
+    return all->all.empty() ? Strays::One{} : all->all[0];
+  };
+  const Strays::One slid = one(0, 16), turned = one(32, 48), blinked = one(64, 80), came = one(80, 95), swung = one(96, 112);
+  EXPECT_EQ(slid.node, slides);
+  EXPECT_GE(slid.astray, 3 - 1e-9);  // the middle of its way, or more by as much as the rules over intervals add
+  EXPECT_LT(slid.astray, 4.5);
+  EXPECT_EQ(turned.node, turns);
+  EXPECT_GE(turned.astray, 2 * std::sqrt(2) - 1e-9) << "its ends show it at one place, and its far corner went about it";
+  EXPECT_LT(turned.astray, 6);
+  EXPECT_EQ(blinked.node, blinks);
+  EXPECT_TRUE(std::isinf(blinked.astray));
+  EXPECT_FALSE(blinked.why.empty());
+  EXPECT_EQ(came.node, comes);
+  EXPECT_LT(came.astray, 1e-6);
+  EXPECT_TRUE(swung.lamp);
+  EXPECT_GE(swung.astray, 2 * std::sin(turn / 16) - 1e-9);
+  EXPECT_TRUE(scenes.between(120, 136)->all.empty());
+  EXPECT_EQ(scenes.between(120, 136)->most(), 0);
 }
 
 // What moves for a while is still before and after: the key views of the rests hold it, those of its move do not, and a

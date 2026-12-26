@@ -3,20 +3,64 @@
 #include <algorithm>
 #include <array>
 #include <deque>
+#include <functional>
 #include <future>
+#include <limits>
 #include <mutex>
 #include <optional>
 #include <utility>
 
+#include "palladion/eval/over.h"
 #include "palladion/scene/frame_program.h"
 #include "program.h"
 
 namespace palladion::scene {
 
+namespace {
+
+/// The last `most` of what is made by a key, each made once for all who ask for it meanwhile.
+template <class Key, class T>
+class Kept {
+ public:
+  explicit Kept(std::size_t most) : most_(most) {}
+  template <class Make>
+  std::shared_ptr<const T> get(const Key& key, Make&& make) {
+    std::promise<std::shared_ptr<const T>> making;
+    Made made;
+    std::pair<Key, Made> gone;  // let go outside the lock
+    {
+      const std::lock_guard lock(mutex_);
+      if (const auto it = std::ranges::find(kept_, key, &std::pair<Key, Made>::first); it != kept_.end()) {
+        made = it->second;
+        std::rotate(it, it + 1, kept_.end());
+      } else {
+        kept_.emplace_back(key, making.get_future().share());
+        if (kept_.size() > most_) gone = std::move(kept_.front()), kept_.pop_front();
+      }
+    }
+    if (made.valid()) return made.get();
+    try {
+      std::shared_ptr<const T> out = make();
+      making.set_value(out);
+      return out;
+    } catch (...) {
+      making.set_exception(std::current_exception());
+      throw;
+    }
+  }
+
+ private:
+  using Made = std::shared_future<std::shared_ptr<const T>>;
+  const std::size_t most_;
+  std::mutex mutex_;
+  std::deque<std::pair<Key, Made>> kept_;  // the last asked for last
+};
+
+constexpr std::uint32_t kParts = 8;  // into which a span is cut: how close the figures of what turns come to what it does
+
+}  // namespace
+
 struct LightScenes::Impl {
-  // Those of the pairs that frames being drawn read, at every level, and what lies within them.
-  static constexpr std::size_t kKept = 64;
-  using Made = std::shared_future<std::shared_ptr<const LightScene>>;
   struct Lamp {
     std::uint32_t node = 0;
     bool always = false;
@@ -26,13 +70,23 @@ struct LightScenes::Impl {
   eval::Shutter shutter;
   LightKeys keys;
   std::vector<Lamp> lamps;
+  /// A surface or a lamp of which anything ever changes that light's arrival goes by.
+  struct Mover {
+    std::uint32_t node = 0;
+    bool lamp = false;
+    detail::Varies::Changes any, shape;
+  };
+  std::vector<Mover> movers;
+  eval::Over over;
+  // Those of the pairs that frames being drawn read, at every level, and what lies within them.
+  Kept<std::int64_t, LightScene> scenes{64};
+  Kept<std::pair<std::int64_t, std::int64_t>, Strays> strays{64};
   std::mutex mutex;
-  std::deque<std::pair<std::int64_t, Made>> kept;  // the last asked for last
   std::vector<Worker> idle;
   std::uint64_t made = 0;
 
   Impl(std::shared_ptr<const OpenedScene> s, const eval::Shutter& of, const LightKeyRules& rules)
-      : scene(std::move(s)), shutter(of.at_middle()), keys(LightKeys::of_scene(*scene, rules)) {
+      : scene(std::move(s)), shutter(of.at_middle()), keys(LightKeys::of_scene(*scene, rules)), over(std::shared_ptr<const ir::Container>(scene, &scene->container())) {
     const OpenedScene::Impl& o = scene->impl();
     const eval::FrameGrid& grid = o.evaluator->grid();
     const std::int64_t last = std::max<std::int64_t>(scene->duration(), 1) - 1;
@@ -50,6 +104,65 @@ struct LightScenes::Impl {
       }
       if (l.always || !l.changes.empty()) lamps.push_back(std::move(l));
     }
+    const std::size_t lit = nodes.size();
+    for (const std::uint32_t i : o.parts3.nodes)
+      if (o.e->nodes[i].casts_shadows && o.e->nodes[i].domain != schema::RadiometricDomain::DisplayReferred) nodes.push_back(i);
+    auto any = o.varies->changes_of(nodes), shape = o.varies->changes_of(nodes, {}, true);
+    for (std::size_t k = 0; k < nodes.size(); ++k)
+      if (any[k].always || !any[k].at.empty()) movers.push_back({nodes[k], k < lit, std::move(any[k]), std::move(shape[k])});
+  }
+
+  static bool within(const detail::Varies::Changes& c, std::int64_t t0, std::int64_t t1) {
+    return c.always || std::ranges::any_of(c.at, [&](const auto& x) { return x.first <= t1 && t0 < x.last; });
+  }
+
+  std::shared_ptr<const Strays> stray(std::int64_t from, std::int64_t to) {
+    constexpr double kFar = std::numeric_limits<double>::infinity();
+    const OpenedScene::Impl& o = scene->impl();
+    const std::int64_t t0 = o.evaluator->step_times(from, shutter).front(), t1 = o.evaluator->step_times(to, shutter).front();
+    std::optional<eval::EvaluatedScene> then;  // at t0, for the box of what has another shape at another time
+    auto out = std::make_shared<Strays>();
+    for (const Mover& m : movers) {
+      if (!within(m.any, t0, t1)) continue;
+      const eval::NodePrep& p = o.e->nodes[m.node];
+      eval::Seen seen{m.node};
+      Strays::One one{m.node, p.entity, m.lamp, kFar, {}, {}};
+      eval::Bounds box;
+      if (m.lamp) {
+        // Its corners and what lies one length before it, since a turn moves its light too. Of one far away its direction alone.
+        seen.turned_alone = p.light == schema::LightKind::Directional;
+        const double w = seen.turned_alone ? 0 : p.width / 2, h = seen.turned_alone ? 0 : p.height / 2;
+        box = p.light == schema::LightKind::Ball ? eval::Bounds{{0, 0, 0}, {0, 0, 0}} : eval::Bounds{{-w, -h, -1}, {w, h, seen.turned_alone ? -1. : 0.}};
+      } else if (p.copied >= 0) {
+        one.why = "how far its copies go is not known";
+      } else if (within(m.shape, t0, t1)) {
+        one.why = "its shape changes";
+      } else if (!m.shape.always && m.shape.at.empty()) {
+        box = o.resident.nodes[m.node].local_bounds;
+      } else {
+        if (!then) then = o.e->evaluate(t0);
+        box = then->nodes[m.node].local_bounds;
+      }
+      if (one.why.empty()) {
+        const eval::Goes g = over.goes(seen, box, t0, t1, kParts);
+        if (!g.present || (g.does == eval::Does::Rests && g.always)) continue;
+        one.why = g.why;
+        if (g.does != eval::Does::Unknown) {
+          one.box = seen.turned_alone ? eval::Bounds{} : g.box;
+          one.astray = g.astray;
+          if (!g.always) {
+            // All that it reached lies as near as it ever goes to a place where one end shows it, if one alone does. If both do, it was gone
+            // in between, and if none does, it was there.
+            const bool first = over.goes(seen, box, t0, t0).always, last = over.goes(seen, box, t1, t1).always;
+            one.astray = first != last ? g.apart : kFar;
+            if (first == last) one.why = first ? "it may be gone in between" : "it may be there in between alone";
+          }
+        }
+      }
+      if (one.astray > 0) out->all.push_back(std::move(one));
+    }
+    std::ranges::stable_sort(out->all, std::greater{}, &Strays::One::astray);
+    return out;
   }
 
   std::vector<std::uint32_t> dark(std::int64_t frame) const {
@@ -90,29 +203,11 @@ std::uint64_t LightScenes::made() const {
 }
 
 std::shared_ptr<const LightScene> LightScenes::at(std::int64_t frame) const {
-  std::promise<std::shared_ptr<const LightScene>> making;
-  Impl::Made made;
-  std::pair<std::int64_t, Impl::Made> gone;  // let go outside the lock
-  {
-    const std::lock_guard lock(i_->mutex);
-    auto& kept = i_->kept;
-    if (const auto it = std::ranges::find(kept, frame, &std::pair<std::int64_t, Impl::Made>::first); it != kept.end()) {
-      made = it->second;
-      std::rotate(it, it + 1, kept.end());
-    } else {
-      kept.emplace_back(frame, making.get_future().share());
-      if (kept.size() > Impl::kKept) gone = std::move(kept.front()), kept.pop_front();
-    }
-  }
-  if (made.valid()) return made.get();
-  try {
-    auto out = i_->describe(frame);
-    making.set_value(out);
-    return out;
-  } catch (...) {
-    making.set_exception(std::current_exception());
-    throw;
-  }
+  return i_->scenes.get(frame, [&] { return i_->describe(frame); });
+}
+std::shared_ptr<const Strays> LightScenes::between(std::int64_t from, std::int64_t to) const {
+  if (to < from) std::swap(from, to);
+  return i_->strays.get({from, to}, [&] { return i_->stray(from, to); });
 }
 
 }  // namespace palladion::scene
