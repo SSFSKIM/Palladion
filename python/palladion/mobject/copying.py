@@ -60,8 +60,8 @@ def copy_node(node: Node, memo: dict) -> Node:
 def _unowned(node: Node) -> None:
     """A copy's owner, if any, registers itself, and no hand has it that has the original."""
     node.__dict__.pop("_palladion_owner", None)
-    if not SHADOW[0]:
-        node.__dict__.pop("_lent", None)
+    if not SHADOW[0] and (of := node.__dict__.pop("_lent", None)) is not None:
+        of.lets(node)
 
 
 def _copy_value(v, memo: dict):

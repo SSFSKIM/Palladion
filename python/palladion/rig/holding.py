@@ -22,6 +22,7 @@ on its way, each says for itself (`Hands._foresees`, `_gripped`, `_brings`)."""
 
 from __future__ import annotations
 
+import contextlib
 import itertools
 import math
 import sys
@@ -51,6 +52,9 @@ _ANY = [False]  # whether a hand of this process has ever held anything: who hol
 TOOK, LEFT, IN, AT, GRIP, USE = "took", "left", "in", "at", "grip", "use"
 _LIES = (0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0)
 REST = {TOOK: (0.0,), LEFT: (0.0,), IN: _LIES, AT: _LIES, GRIP: (0.0,) * 12, USE: (0.0,) * 10}
+#: Of a thing whose own place goes by another's, a cup on a tray: whether it does so again since the hand put it down, and of each node of it where it was by
+#: itself as the hand took it, and where what it goes by would have had it as that put it down (`Held._ride`).
+RIDE = "ride"
 #: And what the film has of the thing: which hand has it, how it lies there, where it lies by itself; where it was in the frame before, and how far that
 #: was from where the still twin of the hand had it; and the taking of each hand in the frame before.
 WHO, SEEN, OFF, WAS = "who", "seen", "off", "was"
@@ -249,6 +253,9 @@ class Held:
         self.meant: dict = {}
         self.asked: set = set()  # by which twins of the hand that has it its place is being asked
         self.bare = False  # while its own place is asked, whatever hand has it
+        self.foreseen: tuple | None = None  # while others ask for a later second of an act: how it is moved then
+        self.rest = dict(REST)
+        self.rides: list = []  # the nodes of it whose place goes by something else, each with that place, and as the script has it after what it has played
         self.box = _box(thing)
         self.size = .5 * math.hypot(*self.box) if self.box else 0.0
         self.values: dict = {}  # (a hand's number, which, i): a tracker
@@ -256,6 +263,76 @@ class Held:
         self._stepped = Stepped(self._kept, hold=True)
         for t in self.kept.values():
             t.node._stepped = self._stepped
+        self._ride()
+
+    def _ride(self) -> None:
+        """What stands on a thing that moves goes with that until a hand takes it from there, and again once it is put back: a hand's way and the tray's
+        are not both its. So its own place is what it goes by only while it does; meanwhile it is where it was as it was taken."""
+        for h in self.thing().get_family():
+            if h.node is None or membership.owner_of(h) is not None and h is not self.thing() or any(h.node is n for n, *_ in self.rides):
+                continue
+            if not _supports(place := h.node.base("translation"), h):
+                continue
+            j = len(self.rides)
+            for i in range(1 + 6 * j if j else 0, 7 + 6 * j):
+                t = self.kept[RIDE, i] = ValueTracker(float(i == 0))
+                t.node._stepped = self._stepped
+                t.node._says_now = lambda i=i: (self.rides_now()[i], 0.0)
+            for i in range(4):
+                self.kept[AT, 3 + i].node._says_now = lambda i=i: (self._put_now()[i], 0.0)
+            node, *shadow = both(h.node)
+            self.rides.append((node, place, shadow[0].base("translation") if shadow else place))
+            self.rest[RIDE] = (0.0,) * (1 + 6 * len(self.rides))
+            self.values |= {(n, RIDE, i): ValueTracker(0.0) for n in range(1, len(self.hands) + 1) for i in range(len(self.rest[RIDE])) if (n, RIDE, i) not in self.values}
+            for n in (node, *shadow):
+                n.translation = self._own_place(j, n.base("translation"))
+
+    def _own_place(self, j: int, place) -> tuple:
+        """Where one of its nodes is by itself, `place` being where what it goes by has it."""
+        ride = lambda i: self.kept[RIDE, i].node.read("value", 0)  # noqa: E731
+        q = self._pose(AT)[1]
+        goes = turned((q[0], -q[1], -q[2], -q[3]), tuple(p - ride(4 + 6 * j + i) for i, p in enumerate(place)))  # as it lies now, turned as it was put down
+        return tuple(ride(1 + 6 * j + i) + X.where(ride(0) > .5, v, 0.0) for i, v in enumerate(goes))
+
+    def rides_now(self) -> list:
+        """What is known of that at this line of the script, as `RIDE` has it."""
+        return once((id(self), "rides"), self._rides_now)
+
+    def _rides_now(self) -> list:
+        if not (last := (n := self.who_now()) or self._number(self._last())):
+            return [1.0, *[0.0] * (len(self.rest[RIDE]) - 1)]
+        row = now([self._value(last, RIDE, i) for i in range(len(self.rest[RIDE]))], "where a thing is by itself").tolist()
+        return [0.0 if n else row[0], *row[1:]]
+
+    def _put_now(self) -> list:
+        n = self.who_now() or self._number(self._last())
+        return now([self._value(n, AT, 3 + i) for i in range(4)], "how a thing lies").tolist() if n else list(_LIES[3:])
+
+    def places_now(self) -> list:
+        """Where each of its nodes that go by something else is by itself at this line, and where that has it, one after the other."""
+        return [now(v, "a place").tolist() for j, (_, _, place) in enumerate(self.rides) for v in (self._own_place(j, place), place)]
+
+    def lets(self, node) -> None:
+        """A copy of a node of it goes by nothing of this one's: what is known of its own place is in numbers there."""
+        if not self.rides:
+            return
+        by = {(id(self.kept[RIDE, i].node), 0): v for i, v in enumerate(self.rides_now())} | {(id(self.kept[AT, 3 + i].node), 0): v for i, v in enumerate(self._put_now())}
+
+        def known(e):
+            return by.get((id(e.owner.node), e.owner.component)) if e.op == X.Op.Read and e.owner.channel == "property" else None
+
+        node.translation = tuple(fold(v) for v in X.replace_leaves(node.base("translation"), known))
+
+    def back_on(self, lies: tuple, own: list) -> bool:
+        """Whether it is put back on what its place went by, and goes with that again: it `lies` so then, its nodes being at `own` by themselves, and is
+        no farther from that than it was as it stood there, but for its own size."""
+        on_ = {id(h): h for _, place, _ in self.rides for h in _supports(place, self.thing())}
+        then = [_corners(h) for h in on_.values()]
+        with moved_so(dict.fromkeys(of for of in all_held() if of.foreseen is not None)):  # as it is at this line
+            middle, (now_, by), was = self.own(self.thing().get_center), np.mean(np.reshape(self.places_now(), (-1, 2, 3)), axis=0), [_corners(h) for h in on_.values()]
+        put = np.array(moved(lies, middle + np.mean(own, axis=0) - now_))
+        far = lambda p, box: float(np.linalg.norm(np.maximum(0.0, np.maximum(box[:3] - p, p - box[3:]))))  # noqa: E731
+        return any(far(put, b) <= far(middle + by - now_, a) + self.size + 1e-9 for a, b in zip(was, then))
 
     def _kept(self, dt: float) -> list:
         """The steps of one updater. In the frame after another hand has it, or none, how it lies there is worked out from where hand and thing were as
@@ -282,6 +359,12 @@ class Held:
         calm = self._along(enumerate(self.hands, 1), True)
         out += [(self.kept[SEEN, i].node, lambda s, v=v: (v, 0.0)) for i, v in enumerate((*there[0], *there[1]))]
         out += [(self.kept[OFF, i].node, lambda s, v=a - b: (v, 0.0)) for i, (a, b) in enumerate(zip(self.seen(there), self.seen(calm)))]  # of its middle, for a hand may be turned otherwise too
+        if self.rides:
+            again = X.lift(0.0)
+            for n in range(1, len(self.hands) + 1):
+                again = X.where(X.eq(was, float(n)), self._value(n, RIDE, 0), again)
+            rows = [X.where(who > .5, 0.0, again), *(v for j, (_, place, _) in enumerate(self.rides) for v in (*self._own_place(j, place), *place))]
+            out += [(self.kept[RIDE, i].node, lambda s, v=v: (X.where(changed, v, s.value[0]), 0.0)) for i, v in enumerate(rows)]
         for n, (f, hand) in enumerate(self.hands, 1):
             if (KEEP, n, 0) in self.kept:
                 as_taken = changed & X.eq(who, float(n))
@@ -296,7 +379,7 @@ class Held:
                 return i
         self.hands.append((weakref.ref(figure), hand))
         n = len(self.hands)
-        self.values |= {(n, k, i): ValueTracker(v) for k, vs in REST.items() for i, v in enumerate(vs)}
+        self.values |= {(n, k, i): ValueTracker(v) for k, vs in self.rest.items() for i, v in enumerate(vs)}
         self.kept[WAS, n] = ValueTracker(0.0)
         self.kept[WAS, n].node._stepped = self._stepped
         figure._at_hand(hand)
@@ -311,7 +394,7 @@ class Held:
 
     def begins(self) -> None:
         """Before the first frame it is as it was given: in the hand that has it then, or where that put it."""
-        at = lambda n, which: [float(fold(self.values[n, which, i].node.base("value")[0])) for i in range(len(REST[which]))]  # noqa: E731
+        at = lambda n, which: [float(fold(self.values[n, which, i].node.base("value")[0])) for i in range(len(self.rest[which]))]  # noqa: E731
         count = range(1, len(self.hands) + 1)
         took, who = max(((at(n, TOOK)[0], n) for n in count), default=(0.0, 0))
         left, put = max(((at(n, LEFT)[0], n) for n in count), default=(0.0, 0))
@@ -320,6 +403,9 @@ class Held:
         for which, vs in ((WHO, [who]), (HAD, [put]), (IN, at(who, IN) if who else _LIES), (AT, at(put, AT) if put else _LIES)):
             for i, v in enumerate(vs):
                 self.kept[which, i].node.value = (float(v), 0.0)
+        if self.rides and (last := who or put):
+            for i, v in enumerate(at(last, RIDE)):
+                self.kept[RIDE, i].node.value = (0.0 if who and not i else v, 0.0)
         for n in count:
             self.kept[WAS, n].node.value = (at(n, TOOK)[0], 0.0)
             if (KEEP, n, 0) in self.kept:
@@ -430,7 +516,7 @@ class Held:
 
     def now(self, still=False) -> tuple:
         """How it is moved at this line of the script."""
-        return once((id(self), "lies", still), lambda: self._now(still))
+        return self.foreseen if self.foreseen is not None else once((id(self), "lies", still), lambda: self._now(still))
 
     def _now(self, still) -> tuple:
         if still in self.asked:  # what a hand of its holder is on goes by where the thing lay, or it would go by itself
@@ -511,7 +597,7 @@ class Hands:
         return it._said[control]
 
     def _at_rest(self, control) -> float:
-        return REST[control[1][2]][control[1][3]] if control[0] == "holds" else super()._at_rest(control)
+        return control[1][0].rest[control[1][2]][control[1][3]] if control[0] == "holds" else super()._at_rest(control)
 
     def _by_order(self) -> dict:
         return {"when": When(self._itself)}
@@ -640,7 +726,7 @@ class Hands:
         it = self._itself
         has, steps, lies = self._in_hands(start, when), {}, {}
         self._taken_at = {}  # where each thing is as a hand takes it: `{(the hand, the pose's second): (the thing's `holding`, its place)}`
-        value = lambda of, hand, which: [steps[c][-1][1] if (c := ("holds", (of, of.number(it, hand), which, i))) in steps else start.get(c, r) for i, r in enumerate(REST[which])]  # noqa: E731
+        value = lambda of, hand, which: [steps[c][-1][1] if (c := ("holds", (of, of.number(it, hand), which, i))) in steps else start.get(c, r) for i, r in enumerate(of.rest[which])]  # noqa: E731
 
         def step(t, of, hand, which, values):
             for i, v in enumerate(values):
@@ -691,6 +777,12 @@ class Hands:
             """The second at which a hand has the thing no more, for all that this figure does."""
             return min((t for t, h, what in takes if t > after and (h == hand or what is not None and held(what.of) is of)), default=math.inf)
 
+        def lies_then(of, comes, stands) -> tuple | None:
+            """How something that hands move is moved at a second of this act, as far as it is known by then; None where that is as it is at this line."""
+            if (hand := next((h for h, o in has.items() if o is of), None)) is not None:
+                return on(ahead.at(hand, stands), pose(value(of, hand, IN)))
+            return lies.get(of) or (with_another(of, comes) or (None,))[0]
+
         ahead = self._foresees(plain, start, through)
         for hand, of in has.items():
             on_its_way(hand, of, -1.0, next_of(hand, of, -1.0))
@@ -703,6 +795,11 @@ class Hands:
                     lies[old] = on(ahead.at(hand, stands), pose(value(old, hand, IN)))
                     step(comes, old, hand, AT, [*lies[old][0], *lies[old][1]])
                     step(comes, old, hand, LEFT, value(old, hand, TOOK))
+                    if old.rides:
+                        own = [value(old, hand, RIDE)[1 + 6 * j:4 + 6 * j] for j in range(len(old.rides))]
+                        with moved_so({o: lie for o in rides_on(old) if (lie := lies_then(o, comes, stands)) is not None}):
+                            there = [p.tolist() for p in (now(place, "a place") for *_, place in old.rides)]
+                            step(comes, old, hand, RIDE, [float(old.back_on(lies[old], own)), *(v for pair in zip(own, there) for p in pair for v in p)])
                     known[old] = comes
                 step(comes, old, hand, TOOK, [0])
             if what is None:
@@ -737,6 +834,8 @@ class Hands:
             step(comes, of, hand, AT, [x for v in there for x in v])
             step(comes, of, hand, GRIP, self._gripped(stands, hand, what, of, hand_at, there))
             step(comes, of, hand, USE, REST[USE])
+            if of.rides:
+                step(comes, of, hand, RIDE, value(of, other, RIDE) if other is not None else [0.0, *(v for p in of.places_now() for v in p)])
             step(comes, of, hand, TOOK, [number])
             lies[of], has[hand], known[of] = there, of, comes
             self._taken_at[hand, t] = of, there
@@ -747,7 +846,7 @@ class Hands:
             n = of.number(it, hand)
 
             def where(s, of=of, n=n, hand=hand):
-                row = lambda which: [Steps(steps[c])(s) if (c := ("holds", (of, n, which, i))) in steps else start.get(c, r) for i, r in enumerate(REST[which])]  # noqa: E731
+                row = lambda which: [Steps(steps[c])(s) if (c := ("holds", (of, n, which, i))) in steps else start.get(c, r) for i, r in enumerate(of.rest[which])]  # noqa: E731
                 if row(TOOK)[0] > 0:
                     return on(ahead.at(hand, ahead.then(s)), pose(row(IN)))
                 return pose(row(AT)) if row(LEFT)[0] > 0 and s >= comes else None
@@ -775,6 +874,35 @@ def held(thing) -> Held | None:
             return got
         thing = membership.owner_of(thing)
     return None
+
+
+def _supports(place, thing) -> list:
+    """The things of the scene by which a place goes, wherever they are: not what it is told by numbers that change, which are its author's."""
+    out, own = {}, {id(h.node) for h in thing.get_family()}
+    for e in X.leaves(*(v for v in place if isinstance(v, X.Expr))):
+        t = e.owner if e.op == X.Op.Read else None
+        if t is None or t.captured or t.channel not in ("world", "anchor_box", "points_box") or id(t.node) in own:
+            continue
+        if (h := getattr(t, "group", None) or getattr(t.node, "_palladion_owner", None)) is not None:
+            out[id(h)] = h
+    return list(out.values())
+
+
+def _corners(thing) -> np.ndarray:
+    return now([v for k in (-1.0, 1.0) for v in tuple(thing.get_critical_point((k, k, k)))[:3]], "how far a thing goes")
+
+
+@contextlib.contextmanager
+def moved_so(those: Mapping):
+    """While it is asked how things are, as if these, `{what is known of a thing: how it is moved}`, were so already."""
+    was = {of: of.foreseen for of in those}
+    for of, how in those.items():
+        of.foreseen = how
+    try:
+        yield
+    finally:
+        for of, how in was.items():
+            of.foreseen = how
 
 
 def of_point(point) -> Held | None:
@@ -813,6 +941,7 @@ def holding(thing) -> Held:
         if "_lent" in thing.__dict__ and got.thing() is not thing and got.hands:
             raise NotImplementedError(f"{thing!r} is in {got.thing()!r}, which a hand takes as a whole somewhere in the script: let hands take that, or never that and each of its members by itself")
         if "_lent" not in thing.__dict__ or got.thing() is thing:
+            got._ride()
             return got
     if membership.scene_affine(thing) is not None:
         a, b = membership.scene_affine(thing)

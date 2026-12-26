@@ -192,6 +192,7 @@ class Figure(Hands, Posable, SpaceHandle):
     maker has it. `girl.sheet(path=...)` draws every word it knows, `girl.act(poses).strip(path=...)` an act before it is played."""
 
     _ACTS = {"overlap": OVERLAP, "push": 0.0, "within": WITHIN, "blinks": ()}
+    _RESTS_WITHIN = True
     _KEPT = (*Posable._KEPT, "alive", "blinking", "eye_light", "_parts", "_swings", "_lines", "_tracks", "_steps")
 
     def __init__(self, name: str, *, alive: float = 1.0, blinking: float = 1.0, eye_light: float = 1.0, levels: int | None = None, loose=None, key: str | None = None):

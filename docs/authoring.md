@@ -940,7 +940,7 @@ scene.play(P.Act(smith, {.8: {"right hand": {"at": mug, "holds": mug}},         
 
 | Of | There is |
 |---|---|
-| a `P.Face`, `"happy"` or some of several, `{"happy": .5, "shy": .4}` | `"calm"` `"content"` `"happy"` `"laughing"` `"excited"` `"amazed"` `"surprised"` `"proud"` `"tender"` `"shy"` `"mischievous"` `"winking"` `"determined"` `"suspicious"` `"confused"` `"worried"` `"afraid"` `"sad"` `"crying"` `"in pain"` `"sulking"` `"angry"` `"disgusted"` `"bored"` `"sleepy"` |
+| a `P.Face`, `"happy"` or some of several, `{"happy": .5, "shy": .4}` | `"calm"` `"content"` `"happy"` `"laughing"` `"excited"` `"amazed"` `"surprised"` `"proud"` `"tender"` `"shy"` `"mischievous"` `"winking"` `"determined"` `"suspicious"` `"confused"` `"worried"` `"afraid"` `"sad"` `"crying"` `"in pain"` `"sulking"` `"angry"` `"disgusted"` `"bored"` `"sleepy"` `"curious"` `"thinking"` `"doubtful"` `"hopeful"` `"awed"` `"moved"` `"relieved"` |
 | its `"eyes"`, or `"left eye"` | `"rest"` `"wide"` `"smile"` `"glad"` `"low"` `"narrow"` `"shut"` `"angry"` `"sad"` |
 | its `"brows"`, or `"left brow"` | `"rest"` `"up"` `"glad"` `"lazy"` `"low"` `"angry"` `"sad"` `"afraid"` |
 | its `"mouth"` | `"rest"` `"smile"` `"grin"` `"laugh"` `"frown"` `"smirk"` `"sly"` `"pout"` `"sneer"` `"press"` `"snarl"` `"oh"` `"wail"` `"yawn"` |

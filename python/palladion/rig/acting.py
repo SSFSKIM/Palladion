@@ -43,6 +43,7 @@ class _Number:
         def value_at_rest(self, control) -> float:
             return 0.0
 
+    _RESTS_WITHIN = False
     _IT, _controls, _ACTS = ("the value", "is"), _Controls(), {"overlap": .06, "push": 0.0}
 
     def _change(self) -> dict:
@@ -151,6 +152,7 @@ class Act(Animation):
     _off = {}  # what is elsewhere then than when it was made, by how much
     #: The seconds of it that are played, where all of it has to come to rest in them (`_second`).
     _given: float | None = None
+    _made = None  # the length it was made with, where that is its poses', and of one on words how long it goes on after the last
     _rests_after = False  # whether what hasn't come to rest at its end does so after it: where it is a play by itself
 
     def __init__(self, rig: Posable | ValueTracker, poses: Mapping[float, Pose | Mapping | str | float | list] | list, *, overlap: float | Mapping[str, float] | None = None, push: float | None = None,
@@ -186,8 +188,9 @@ class Act(Animation):
         self.suspend_mobject_updating = False
         if self._cued:
             self.until(self._moments[-1].at + self._after())
+            self.__dict__["_made"] = self._after()
         elif run_time is None:
-            self.__dict__["_given"] = self.seconds
+            self.__dict__.update(_given=self.seconds, _made=self.length)
 
     def _moves(self) -> None:
         for c in self._ways:  # each has its value from here on, whichever play comes first
@@ -305,6 +308,8 @@ class Act(Animation):
             stand = self._rig._pose_of(places)
             if any(abs(v - self._start.get(c, 0.0)) > 1e-12 for c, v in stand.items()):
                 self._work_out(Pose({**self._start, **stand}, self._start.of, self._start.figure))
+        if self._rig._RESTS_WITHIN:
+            self._lasts_until_it_rests()
         at = {c: float(now([current_value(said[c])], "an act")[0]) for c in (*self._ways, *self._stay) if c in said and not self._new(c)}
         self._off = {c: v - self._start.get(c, 0.0) for c, v in at.items() if abs(v - self._start.get(c, 0.0)) > 1e-12}
         self._take({c for c in self._stay if c in self._off})
@@ -312,6 +317,18 @@ class Act(Animation):
         from .misses import misses
 
         self.__dict__["_short"] = misses(self)
+
+    def _lasts_until_it_rests(self) -> None:
+        """Of a figure that comes to rest within its act: as it begins elsewhere than when it was made that may take longer. The act is as long where nothing
+        is timed by its length yet; else it comes to its end in the time there is."""
+        play = _script()._play
+        may = self is play or type(play) in (Parallel, Sequential) and any(x is self for x in play.items)
+        if self._cued:
+            if may:
+                self.__dict__.update(_until=self._until + (self._after() - self._made), _made=self._after())
+        elif self._made is not None and self.length == self._made:
+            made = ("fixed", self.seconds) if may and self._until is None else self._made
+            self.__dict__.update(length=made, _made=made, _given=float(made[1]))
 
     def _has_played(self) -> None:
         """The script has come past the play that the act is in: a hand that stopped short as all else was before is said to if it does as all is now."""
@@ -340,7 +357,7 @@ class Act(Animation):
         self.__dict__.update(_ways={**self._going, **{c: w for c, w in self._stay.items() if c in stays}}, _table=None)
 
     def _plan(self, compiler) -> None:
-        self.__dict__["_rests_after"] = id(self) in compiler.intervals and self.rate_func is linear
+        self.__dict__["_rests_after"] = id(self) in compiler.intervals and self.rate_func is linear and not self._rig._RESTS_WITHIN
         self._time_words(compiler)
         if not self._known:  # in a timeline written as one: what something else may move is taken along
             said = self._rig._all_said()
@@ -366,10 +383,17 @@ class Act(Animation):
                 raise ValueError(f"{point!r} comes {-t:.2f} seconds before the act begins")
             return max(t, 0.0)
 
-        self.__dict__["_poses"] = self._timed(at)  # what the compile finds out, and no edit of a script's
-        self._work_out(self._start)
-        lasts = (ends - begins) / second
-        self.__dict__.update({"seconds": lasts, "_given": lasts})  # a whole number of frames
+        was = self._poses
+        self.__dict__["_poses"] = poses = self._timed(at)  # what the compile finds out, and no edit of a script's
+        if self._known and "when" in self._how and self._by_hands() and len(was) == len(poses) and max(abs(a - b) for a, b in zip(was, poses)) < 1e-3:
+            self.__dict__["_poses"] = was  # what stood round it as it took things is known no more, and it was right about when
+        else:
+            self._work_out(self._start)
+        lasts = (ends - begins) / second  # a whole number of frames
+        if self._rig._RESTS_WITHIN and all(abs(float(w(lasts)) - float(w(self.seconds))) < NEAR for w in self._ways.values()):
+            self.__dict__["seconds"] = lasts  # what that leaves out of its end is nothing, or it is fitted in
+        else:
+            self.__dict__.update({"_given": lasts} if self._rig._RESTS_WITHIN else {"seconds": lasts, "_given": lasts})
 
     def _work_out(self, start: Pose) -> None:
         """The way of each control, those that are anywhere other than where it began (`_going`) and those that stand (`_stay`), which
@@ -382,7 +406,8 @@ class Act(Animation):
         # needed next (`places.through`): neither goes anywhere, and both are other than they were.
         going = {c: w for c, w in ways.items() if np.any(w.values != w.values[0]) or w.values[0] != start.get(c, self._rig._controls.value_at_rest(c))}
         whole = max([self._ends, *(float(w.times[-1]) for w in going.values())])
-        seconds = max(self._ends, float(max(self._poses))) or whole or 1.0
+        last = float(max(self._poses))
+        seconds = (whole or last if self._rig._RESTS_WITHIN else max(self._ends, last) or whole) or 1.0
         kept = {} if "_ways" not in self.__dict__ else {c for c in self._ways if c not in self._going}
         self.__dict__.update(_going=going, _stay={c: w for c, w in ways.items() if c not in going}, seconds=seconds, _whole=max(whole, seconds))
         self._take(kept)

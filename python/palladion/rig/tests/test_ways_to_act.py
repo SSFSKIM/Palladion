@@ -17,7 +17,7 @@ from .test_gaze import Seen, subject
 from .test_head import face
 
 FPS = 24
-REST = 1.0  # what comes after an act: time for all of it to have come
+REST = 1.25  # what comes after an act: time for all of it to have come, a head that sets out after the eyes last
 
 
 class Case:

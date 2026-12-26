@@ -141,8 +141,8 @@ def test_a_timeline_written_as_one(file, pld_ir, tmp_path):  # noqa: F811
     s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
     s.add(girl)
     s.timeline = P.Sequential(girl.animate.shift((3, 0, 0)), P.Walk(girl, to=(0, -2)))
-    with pytest.raises(NotImplementedError, match="play the two one after the other"):
-        s.to_wire()
+    (after := tmp_path / "after").mkdir()
+    assert np.allclose(ends(s, girl, after, pld_ir)[0], (0, -2), atol=1e-5)  # from where the change before it left the girl
     s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
     s.add(girl)
     s.timeline = P.Sequential(P.Act(girl, {1: {"hips": {"at": (0, .05, .45)}}}), P.Walk(girl, by=1))
