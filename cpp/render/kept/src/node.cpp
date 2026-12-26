@@ -413,22 +413,18 @@ NodeRef add_kept(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surf
 void register_kept(Registry& r) {
   std::string error;
   const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_kept: " + error); };
-  const auto form = [&](const char* id, std::initializer_list<const char*> names, bool lies) {
+  const auto form = [&](const char* id, std::initializer_list<const char*> names) {
     Form f;
-    f.id = id, f.lies_as_inputs = lies;
+    f.id = id, f.lies_as_inputs = false;
     for (const char* name : names) {
       Component c;
       c.name = name, c.kind = gpu::SlotKind::Bytes, c.record_bytes = 4;
       f.components.push_back(c);
     }
-    // What a view says of a place that is asked, and past its lists' ends, is nothing: the bits tell.
-    if (lies)
-      for (std::size_t k = 1; k < f.components.size(); ++k) f.components[k].defined_by = "asked";
     require(r.add_form(std::move(f), &error));
   };
-  form(kLightKeyForm, {"lamps", "round"}, false);
-  form(kLightSpanForm, {"map"}, false);
-  form(kLightKeptForm, {"asked", "shares", "shares_rest", "knots", "round", "round_rest"}, true);
+  form(kLightKeyForm, {"lamps", "round"});
+  form(kLightSpanForm, {"map"});  // kLightKeptForm is register_sky's: its reader comes first
 
   const auto port = [](const char* name, bool records = false, bool is_list = false) {
     PortDecl p;

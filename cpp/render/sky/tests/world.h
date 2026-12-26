@@ -209,7 +209,7 @@ struct World {
     ASSERT_TRUE(light);
     if (goes_on) {
       const auto most = b.add(kSomeKept, {Value::u32(asked), Value::u32(asked_side)}, {{Input::of(surfaces)}, {Input::of(*light)}});
-      light = lit.add(b, surfaces, step, whole, 1, false, nullptr, {}, Lit::Goes{most, as_key});
+      light = lit.add(b, surfaces, step, whole, 1, false, nullptr, {}, Lit::Goes{most, U(view3d::share_nodes(*desc->scene3).size()), as_key});
       ASSERT_TRUE(light);
     }
     b.picture(b.add(kRead, {}, {{Input::of(*light)}}));

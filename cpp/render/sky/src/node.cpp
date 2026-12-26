@@ -29,7 +29,7 @@ using enum gpu::Access;
 
 // `kReach` is below 0 where there is no sky, and only what stands within it is looked for.
 // Parameters: of a key view's node the first two; of what moves without the last two; of a frame's all.
-enum : U { kThrough, kReach, kValues, kStep, kWhole, kOpacity, kAlone, kDivide, kBy, kFrom, kPlaces };
+enum : U { kThrough, kReach, kValues, kStep, kWhole, kOpacity, kAlone, kDivide, kBy, kFrom, kPlaces, kNodesBefore };
 enum Port : U { Seen, Scenes, Keys, Now, NowSeen, Copied, Kept };  // a frame's has all, the others two
 
 // around.slang's, by what a module is built for.
@@ -53,10 +53,10 @@ struct From {  // a row of its pass's table
   A copies;
   view3d::abi::CopiedPlaces places;
   U draws, pad;
-  A knots, asked, round;
+  A knots, asked, kept_knots, round, kept_rest;
   U kept_room, pad2;
 };
-static_assert(sizeof(From) == 248 && offsetof(From, places) == 128);  // around.slang's placesOf
+static_assert(sizeof(From) == 264 && offsetof(From, places) == 128);  // around.slang's placesOf
 static_assert(sizeof(Push) == shaders::push::around::g::size && sizeof(PushKeep) == shaders::push::around_keep::g::size &&
               sizeof(PushTake) == shaders::push::around_take::g::size);
 // around.slang's: a band of the surfaces that ask for themselves is a dispatch, and has its arguments in the head of `own`.
@@ -148,10 +148,8 @@ std::vector<Step> make(Form form, bool held, bool goes_on) {
     ask("ask", "csAskMoved", "csAlone", "csOwnMoved", "csAcross", "csDown", {{Scene, Read}, {Of::Moving, Read}, {Still, Read}});
   } else if (goes_on) {
     out.push_back({"clear", "", {}, 0, {{Edge, Write}}, gpu::PassKind::Fill});
-    out.push_back({"take knots", "", {}, 0, {{KeptKnots, Read}, {Knots, Write}}, gpu::PassKind::Copy});
-    out.push_back({"take rest", "", {}, 0, {{KeptOthers, Read}, {Rest, Write}}, gpu::PassKind::Copy});
     out.push_back({"take", "csTakeKept", Module::Take, 8,
-                   with(opens, {{Values, Read}, {Table, Read}, {Asked, Read}, {KeptKnots, Read}, {KeptRound, Read}, {KeptOthers, Read}, {Knots, Read}, {Tiles, ReadWrite}, {Own, ReadWrite}, {Light, Write}})});
+                   with(opens, {{Values, Read}, {Table, Read}, {Asked, Read}, {KeptKnots, Read}, {KeptRound, Read}, {KeptOthers, Read}, {Knots, Write}, {Rest, Write}, {Tiles, ReadWrite}, {Own, ReadWrite}, {Light, Write}})});
     ask("ask", "csAskFresh", "csAlone", "csOwnSome", "csAcross", "csDown", {{Scene, Read}});
   } else {
     out.push_back({"clear", "", {}, 0, {{Work, Write}}, gpu::PassKind::Fill});
@@ -397,7 +395,7 @@ void record(RecordContext& c) {
     return;
   }
   if (s.kind == gpu::PassKind::Copy) {
-    c.list.copy(c.pass, 0, 0, s.uses[1].what == Of::Report ? kReportBytes : std::min(slot_bytes(0), slot_bytes(1)));
+    c.list.copy(c.pass, 0, 0, kReportBytes);
     return;
   }
   gpu::PassEncoder* e = c.open();
@@ -457,8 +455,8 @@ void record(RecordContext& c) {
       from.copies = address(SlotRef::input(Copied)), from.places = view3d::Copies::of_frame(c.frame, view_of(c.frame)).seen_at(n.params[kStep].u, then);
     }
     if (goes_on(n)) {
-      from.asked = a(Of::Asked) + kept::asked_of_round(c.width, c.height, U(view3d::share_nodes(*regions::FrameContext::from(c.frame).description->scene3).size()));
-      from.round = a(Of::KeptRound), from.kept_room = U(kept::round_room(bytes_of(slot(Of::KeptOthers))));
+      from.asked = a(Of::Asked) + kept::asked_of_round(c.width, c.height, n.params[kNodesBefore].u);
+      from.kept_knots = a(Of::KeptKnots), from.round = a(Of::KeptRound), from.kept_rest = a(Of::KeptOthers), from.kept_room = U(kept::round_room(bytes_of(slot(Of::KeptOthers))));
     }
     if (!row.bytes.empty()) std::memcpy(row.bytes.data(), &from, sizeof from);
     p.take = {a(Of::Values), a(Of::Tiles), a(Of::Own), a(Of::Work), a(Of::Edge), a(Of::Others), a(Of::Rest), row.address, part, h(Of::Light), h(Of::OpenA), h(Of::OpenB), h(Of::K), h(Of::S), h(Of::More)};
@@ -631,6 +629,12 @@ Lit Lit::of(std::shared_ptr<const scene::FrameDescription> d, const ResolvedPres
   return l;
 }
 
+std::optional<NodeRef> Lit::whole(GraphBuilder& b, NodeRef surfaces) {
+  if (!all_) return std::nullopt;
+  if (!all_at_) all_at_ = rays::add_scene(b, *all_);
+  return b.add(kKeyLight, {Value::of(through_hash(*d_->scene3)), Value::f32(d_->around->sky ? d_->around->reach : -d_->around->reach)}, {{Input::of(surfaces)}, {Input::of(*all_at_)}});
+}
+
 std::optional<NodeRef> Lit::add(GraphBuilder& b, NodeRef surfaces, U step, bool whole, float opacity, bool nearest, const TodayRoots::FirstView* first, std::optional<NodeRef> copies, std::optional<Goes> goes) {
   if (!all_) return std::nullopt;
   if (!all_at_) all_at_ = rays::add_scene(b, *all_);
@@ -703,7 +707,7 @@ std::optional<NodeRef> Lit::add(GraphBuilder& b, NodeRef surfaces, U step, bool 
   if (goes) kept.push_back(Input::of(goes->kept));
   return b.add(goes && goes->key ? kSkyLightOfKey : kSkyLight,
                {Value::of(through), Value::f32(d_->around->sky ? d_->around->reach : -d_->around->reach), values(true), Value::u32(step), Value::boolean(whole), Value::f32(opacity), Value::boolean(alone), Value::u32(divide_),
-                Value::u32(by_), Value::u32(from), Value::of(places)},
+                Value::u32(by_), Value::u32(from), Value::of(places), Value::u32(goes ? goes->nodes : 0)},
                {{Input::of(surfaces)}, {Input::of(all)}, keys, moving, seen, copied, kept});
 }
 
@@ -816,15 +820,14 @@ void register_sky(Registry& r) {
     Form form;
     Quality quality;  // where a preset names none
   };
-  if (!r.form(kept::kLightKeptForm)) {  // whoever comes first says it: kept.h's
-    std::vector<Component> of;
-    for (const char* name : {"asked", "shares", "shares rest", "knots", "round", "round rest"}) {
-      Component c;
-      c.name = name, c.kind = gpu::SlotKind::Bytes, c.record_bytes = 4;
-      of.push_back(c);
-    }
-    require(r.add_form({kept::kLightKeptForm, of, "", false}, &error));
+  std::vector<Component> kept;  // engine.light_kept's: kept.h. What it says of a place that is asked is nothing: the bits tell
+  for (const char* name : {"asked", "shares", "shares_rest", "knots", "round", "round_rest"}) {
+    Component c;
+    c.name = name, c.kind = gpu::SlotKind::Bytes, c.record_bytes = 4;
+    if (!kept.empty()) c.defined_by = "asked";
+    kept.push_back(c);
   }
+  require(r.add_form({.id = kept::kLightKeptForm, .components = kept, .rounding = "", .lies_as_inputs = true}, &error));
   for (const auto& [id, form, preferred] : {Kind{kKeyLight, Form::Key, kKeyQuality}, Kind{kSkyNow, Form::Moving, kQualities[0]}, Kind{kSkyLight, Form::Frame, kQualities[0]}, Kind{kSkyLightOfKey, Form::Frame, kKeyQuality}}) {
     const bool key = form == Form::Key;
     NodeKind k;
@@ -847,7 +850,7 @@ void register_sky(Registry& r) {
     };
     param("through", ParamType::Hash), param("reach", ParamType::F32);
     if (!key) param("values", ParamType::Hash), param("step", ParamType::U32), param("whole", ParamType::Bool), param("opacity", ParamType::F32), param("alone", ParamType::Bool), param("divide", ParamType::U32), param("by", ParamType::U32);
-    if (form == Form::Frame) param("from", ParamType::U32), param("places", ParamType::Hash);
+    if (form == Form::Frame) param("from", ParamType::U32), param("places", ParamType::Hash), param("nodes before", ParamType::U32);
     k.output = as_port(0);  // as large as the surfaces
     if (form == Form::Moving)
       k.output = [as = as_port(0)](const TypeArgs& a) {
