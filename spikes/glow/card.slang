@@ -20,13 +20,17 @@ struct Args {
     float open, corners, astride, close, near, fair, fairMost, fairLeast;
     uint rays, ownRays;
     float reach, widest, bend, sure, dense, least, alike;
-    uint tile, placeRays, early, part, listed;
+    uint tile, placeRays, early, part, listed, dry, half_;
+    float uneven;
+    uint mapsAll;
     float3 from, right, up, ahead;
 };
 ConstantBuffer<Args> g;
 StructuredBuffer<Cell> cells;
 StructuredBuffer<Walk> walk;
-StructuredBuffer<uint> ids;
+struct Span { uint id, from, to; };  // a cell's own number; and which of the cells' own maps it holds: they follow one another
+StructuredBuffer<Span> spans;
+StructuredBuffer<float> run;     // by direction and own map: what this map and all before it send there, as one number
 StructuredBuffer<Tri> tris;
 StructuredBuffer<float3> points;
 StructuredBuffer<uint> npoints;
@@ -154,9 +158,11 @@ Part part(Cell k, float3 at, float3 n) {
     o.c = grey(o.m);
     return o;
 }
-float3 side(int2 p, int2 by, float3 at, float3 n) {
-    for (int k = 1; k >= -1; k -= 2) { const int2 q = p + by * k; if (any(q < 0) || any(q >= int2(g.size))) continue; const float4 x = tAt[q]; if (x.w == 0) continue; const float3 d = x.xyz - at; if (abs(dot(d, n)) < .35 * length(d) + 1e-5) return d * k; }
-    return 0;
+float3 side(int2 p, int2 by, float3 at, float3 n) {  // to the nearer of the two pixels beside it that may lie on its surface
+    float3 best = 0;
+    float least = 1e30;
+    for (int k = 1; k >= -1; k -= 2) { const int2 q = p + by * k; if (any(q < 0) || any(q >= int2(g.size))) continue; const float4 x = tAt[q]; if (x.w == 0) continue; const float3 d = x.xyz - at; const float l = length(d); if (abs(dot(d, n)) < .35 * l + 1e-5 && l < least) best = d * k, least = l; }
+    return best;
 }
 // The cells of a tile: one cut of the tree, fine enough for each of its pixels.
 static const uint kMost = 192, kQueue = 1024;
@@ -260,16 +266,43 @@ float brings(uint i, float3 x, float3 n) {
     const float s = (k.map >> 30 & 1) != 0 ? mapAt(k.map & 0x3fffffff, -to, far, 0).w : grey(k.light) * facesOf(k, to);
     return s * (max(dot(to, n), 0) + .3 * k.size / far) / d2;
 }
+// About the same for a cell with a map, by one look at it.
+float bringsAbout(uint i, float3 x, float3 n) {
+    const Walk k = walk[i];
+    const float3 d = k.mid - x;
+    const float d2 = max(dot(d, d), 1e-8), far = sqrt(d2);
+    const uint map = k.map & 0x3fffffff, across = g.atlas / (g.ways + 2);
+    const uint2 q = min(uint2(octaOf(-d / far) * g.ways), g.ways - 1);
+    const float4 s = sends.Load(int3(uint2(map % across, map / across) * (g.ways + 2) + 1 + q, 0));
+    return (grey(s.rgb) + 1e-9) * (max(dot(d, n) / far, 0) + .3 * k.size / far) / d2;
+}
 float sendsTo(Tri t, float3 x, float3 n, float size) { const float3 d = t.a - x; const float d2 = max(dot(d, d), 1e-8); return grey(t.e) * max(-dot(cross(t.b - t.a, t.c - t.a), d), 0) * (max(dot(d, n), 0) + .1 * size) / (d2 * d2); }
+// The place in a cell that a ray goes to: a map of the cell's by what each sends that way, then one of the places whose light got out there.
+float3 aimAt(uint i, float u, float3 x) {
+    const float3 mid = walk[i].mid;
+    const Span k = spans[i];
+    const uint2 q = min(uint2(octaOf(normalize(x - mid)) * g.ways), g.ways - 1);
+    const uint d = q.y * g.ways + q.x, row = d * (g.own + 1);
+    uint lo = k.from, hi = k.to;
+    float before = run[row + lo], after = run[row + hi];
+    if (after <= before) return mid;
+    const float want = lerp(before, after, u);
+    while (hi - lo > 1) { const uint m = (lo + hi) / 2; const float r = run[row + m]; if (r <= want) lo = m, before = r; else hi = m, after = r; }
+    const uint at = lo * g.ways * g.ways + d, many = npoints[at];
+    if (many == 0) return mid;
+    return points[at * g.kept + min(uint(saturate((want - before) / max(after - before, 1e-20)) * many), many - 1)];
+}
 float3 placeIn(uint i, float u, float3 x, float3 n, bool close) {
-    if ((cells[i].map & 0x3fffffff) < g.own && !close) i = cells[i].mapOf;
+    if (!close && g.dry != 2) return aimAt(i, u, x);
+    if ((walk[i].map & 0x3fffffff) < g.own && !close) i = cells[i].mapOf;
     [loop] for (;;) {
-        const Cell k = cells[i];
-        if ((k.map >> 31) != 0) { if (close) break; }
-        if (!close && (k.map >> 30 & 1) != 0 && (k.map & 0x3fffffff) < g.own) {
-            const uint2 q = min(uint2(octaOf(normalize(x - k.mid)) * g.ways), g.ways - 1);
-            const uint at = ((k.map & 0x3fffffff) * g.ways + q.y) * g.ways + q.x, many = npoints[at];
-            if (many == 0) return k.mid;
+        const uint map = walk[i].map;
+        if ((map >> 31) != 0) { if (close) break; }
+        if (!close && (map >> 30 & 1) != 0 && (map & 0x3fffffff) < g.own) {
+            const float3 mid = walk[i].mid;
+            const uint2 q = min(uint2(octaOf(normalize(x - mid)) * g.ways), g.ways - 1);
+            const uint at = ((map & 0x3fffffff) * g.ways + q.y) * g.ways + q.x, many = npoints[at];
+            if (many == 0) return mid;
             float by[8], sum = 0;
             for (uint j = 0; j < many; ++j) { const float3 d = points[at * g.kept + j] - x; const float d2 = max(dot(d, d), 1e-8); by[j] = max(dot(d, n), 0) / (d2 * sqrt(d2)), sum += by[j]; }
             uint j = min(uint(u * many), many - 1);
@@ -277,7 +310,8 @@ float3 placeIn(uint i, float u, float3 x, float3 n, bool close) {
             return points[at * g.kept + j];
         }
         const uint l = i + 1, r = walk[l].skip;
-        const float a = brings(l, x, n), e = brings(r, x, n), f = a + e > 0 ? a / (a + e) : .5;
+        const bool about = (walk[l].map >> 30 & 1) != 0 && (walk[r].map >> 30 & 1) != 0;
+        const float a = about ? bringsAbout(l, x, n) : brings(l, x, n), e = about ? bringsAbout(r, x, n) : brings(r, x, n), f = a + e > 0 ? a / (a + e) : .5;
         if (u < f) u /= f, i = l; else u = (u - f) / max(1 - f, 1e-9), i = r;
         u = min(u, .999999);
     }
@@ -289,6 +323,7 @@ float3 placeIn(uint i, float u, float3 x, float3 n, bool close) {
     return k.mid;
 }
 float meets(RaytracingAccelerationStructure s, float3 o, float3 d, float near, float far, bool any_ = false) {
+    if (g.dry == 1) return 1e30;
     RayDesc r = {o, near, d, max(far, near)};
     if (any_) {
         RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
@@ -302,11 +337,11 @@ float meets(RaytracingAccelerationStructure s, float3 o, float3 d, float near, f
     return q.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? q.CommittedRayT() : 1e30;
 }
 struct Heard { float3 m, way, asked, seen; float narrow, stopped, count, close; float2 wide; };
-struct Pick { uint cell; float u, weight, few; };
+struct Pick { uint cell; float u, weight, few; float3 tint; };
 // What a ray to a cell finds: how far it came (1e30: all the way) and what part of the light it lets by.
 float2 sent(Pick a, float3 at, float3 n, float3 gn, bool any_, out float far, out bool under) {
     const float3 from = at + gn * 1e-4;
-    const Cell q = cells[a.cell];
+    const Walk q = walk[a.cell];
     const float dist = length(q.mid - at), near = (q.map & 0x3fffffff) < g.own ? saturate(2 - 2 * dist / g.close) : 0;
     const float3 to = placeIn(a.cell, a.u, at, n, near > 0) - from;
     far = length(to);
@@ -319,7 +354,7 @@ float2 sent(Pick a, float3 at, float3 n, float3 gn, bool any_, out float far, ou
     float open = hit < 1e29 ? 0 : 1;
     if (open > 0 && near > 0) {
         const float self = meets(body, from, e, 0, far * .9998 - 1e-5, any_);
-        if (self < 1e29) { hit = self, open = 0; if (near < 1) { const Part p = part(q, at, n); open = p.out * (1 - near) / (p.out + (1 - p.out) * near); } }
+        if (self < 1e29) { hit = self, open = 0; if (near < 1) { const Part p = part(cells[a.cell], at, n); open = p.out * (1 - near) / (p.out + (1 - p.out) * near); } }
     }
     return float2(hit, open);
 }
@@ -352,14 +387,16 @@ Heard look(uint2 px, uint sh, uint many, uint early, float about, uint salt, boo
     }
     const float r0 = radical(sh), r1 = second(sh);
     Pick pick[16];
+    float3 tint_;
     uint picks = 0;
     for (uint k = 0; k < l.y; ++k) {
         const float part_ = c[k] * by, want = many * part_, want1 = early * part_;
-        const uint i = tileList[l.x + k], id = ids[i] ^ salt;
+        const uint i = tileList[l.x + k], id = spans[i].id ^ salt;
         const float t = frac(r0 + turned(id));
         if (t >= want) continue;
         const float weight = part_ / min(want, 1) / (want > 1 ? ceil(want - t) : 1), few = part_ / min(want1, 1) / (want1 > 1 ? ceil(want1 - t) : 1), u = r1 + turned(id + 7);
-        for (uint r = 0; float(r) + t < want && picks < 16; ++r) { Pick a; a.cell = i, a.u = frac(u + r * .618034), a.weight = weight, a.few = float(r) + t < want1 ? few : 0; pick[picks++] = a; }
+        if (picks < 16) tint_ = cells[i].light / max(grey(cells[i].light), 1e-20);
+        for (uint r = 0; float(r) + t < want && picks < 16; ++r) { Pick a; a.cell = i, a.u = frac(u + r * .618034), a.weight = weight, a.few = float(r) + t < want1 ? few : 0, a.tint = tint_; pick[picks++] = a; }
     }
     // the first ones first
     float open[16];
@@ -368,7 +405,7 @@ Heard look(uint2 px, uint sh, uint many, uint early, float about, uint salt, boo
             if ((pick[k].few > 0) == (turn == 1)) continue;
             float far;
             bool under;
-            const float2 x = sent(pick[k], at, n, gn, !first, far, under);
+            const float2 x = sent(pick[k], at, n, gn, !first || (g.half_ != 0 && (k & 1) != 0), far, under);
             open[k] = under ? -1 : x.y;
             if (under) continue;
             o.count += 1;
@@ -379,7 +416,7 @@ Heard look(uint2 px, uint sh, uint many, uint early, float about, uint salt, boo
         for (uint k = 0; k < picks; ++k) {
             const float w = turn == 1 ? pick[k].weight : pick[k].few;
             if (w <= 0 || open[k] < 0) continue;
-            const float3 light = cells[pick[k].cell].light, tint = light / max(grey(light), 1e-20) * w;
+            const float3 tint = pick[k].tint * w;
             o.asked += tint, o.seen += tint * open[k];
         }
         break;
@@ -532,7 +569,7 @@ float readAt(uint2 px, out float3 light, out float share_, out bool alone) {
     const float3 n = tTurn[px].xyz, gn = tG[px].xyz;
     const float a = dot(through(px), gn) * z;
     const int2 half_ = int2(g.size + 1) / 2;
-    float sum = 0;
+    float sum = 0, least = 1e30, most = 0;
     for (int y = -1; y <= 1; ++y) for (int x = -1; x <= 1; ++x) {
         const int2 q = int2(px / 2) + int2(x, y);
         if (any(q < 0) || any(q >= half_)) continue;
@@ -546,9 +583,13 @@ float readAt(uint2 px, out float3 light, out float share_, out bool alone) {
         if (abs(dot(through(p), gn) * tDeep[p] - a) > tol || dot(turn, n) < g.alike) continue;
         alone |= tWide[q].x < 0;
         const float3 way = tWay[q].xyz, s = tShare[q].rgb;
-        const float k = clamp((max(dot(way, n), 0) + .1) / (max(dot(way, turn), 0) + .1), .3, 3);
+        const float k = (max(dot(way, n), 0) + .1) / (max(dot(way, turn), 0) + .1);
+        alone |= k < .5 || k > 2;  // turned so far that it has to look for itself
+        const float lum = grey(m.rgb) * k;
+        if (all(d >= .5)) least = min(least, lum), most = max(most, lum);
         light += m.rgb * s * (f * k), share_ += grey(s) * f, sum += f;
     }
+    if (most > least * (1 + g.uneven)) alone = true;
     if (sum > 0) light /= sum, share_ /= sum;
     return sum;
 }
@@ -581,7 +622,7 @@ void csOwn(uint3 id : SV_DispatchThreadID) {
     float about;
     bool alone;
     if (readAt(p, light, about, alone) <= 0) about = 2;
-    const Heard h = look(p, share(p), about > 1.5 ? g.early : g.ownRays, g.early, about, 0x9e37u, false);
+    const Heard h = look(p, share(p), about > 1.5 ? 4 : g.ownRays, g.early, about, 0x9e37u, false);
     Own o;
     o.whole = h.m, o.asked[0] = pack(h.asked.x, h.asked.y), o.asked[1] = pack(h.asked.z, h.count), o.seen[0] = pack(h.seen.x, h.seen.y), o.seen[1] = pack(h.seen.z, h.stopped);
     ownOut[id.x] = o;
@@ -672,4 +713,52 @@ void csMaps(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint d : S
     }
     const float l = all / g.raysOfMap;
     mapOut[(group.x * 64 + d) * 2] = float4(sum * open / g.raysOfMap, back * l), mapOut[(group.x * 64 + d) * 2 + 1] = far * l;
+}
+
+// ---- From the cells' own maps to all: running sums by direction, in three steps; a larger cell's map is a difference of two.
+struct Row { float4 a; float b; };  // what gets out, by channel; what more reaches a place before the part that hides it; that times its distance
+StructuredBuffer<float4> mapIn;
+RWStructuredBuffer<Row> rowsOut;
+StructuredBuffer<Row> rowsIn;
+RWStructuredBuffer<Row> partsOut;
+StructuredBuffer<Row> partsIn;
+RWStructuredBuffer<float> runOut;
+static const uint kRun = 128;
+Row rowAt(uint map, uint d) { Row o; o.a = mapIn[(map * 64 + d) * 2], o.b = mapIn[(map * 64 + d) * 2 + 1].x; return o; }
+[shader("compute")] [numthreads(64, 1, 1)]
+void csRunParts(uint3 group : SV_GroupID, uint d : SV_GroupIndex) {
+    Row o = {};
+    for (uint m = group.x * kRun; m < min((group.x + 1) * kRun, g.own); ++m) { const Row r = rowAt(m, d); o.a += r.a, o.b += r.b; }
+    partsOut[group.x * 64 + d] = o;
+}
+[shader("compute")] [numthreads(64, 1, 1)]
+void csRun(uint3 group : SV_GroupID, uint d : SV_GroupIndex) {
+    Row o = {};
+    for (uint k = 0; k < group.x; ++k) { const Row r = partsIn[k * 64 + d]; o.a += r.a, o.b += r.b; }
+    const uint first = group.x * kRun;
+    if (first == 0) rowsOut[d] = o, runOut[d * (g.own + 1)] = 0;
+    for (uint m = first; m < min(first + kRun, g.own); ++m) {
+        const Row r = rowAt(m, d);
+        o.a += r.a, o.b += r.b;
+        rowsOut[(m + 1) * 64 + d] = o, runOut[d * (g.own + 1) + m + 1] = grey(o.a.rgb) + 1e-3 * o.a.w;
+    }
+}
+StructuredBuffer<uint> mapCell;  // by map, whose
+RWTexture2D<float4> sendsOut;
+RWTexture2D<float> hiddenOut;
+[shader("compute")] [numthreads(10, 10, 1)]
+void csAtlas(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
+    const uint map = group.x;
+    if (map >= g.mapsAll) return;
+    // the border: over an edge the octahedron folds
+    int2 q = int2(lane.xy) - 1;
+    const int w = int(g.ways);
+    if (q.x < 0 || q.x >= w) q = int2(clamp(q.x, 0, w - 1), w - 1 - q.y);
+    if (q.y < 0 || q.y >= w) q = int2(w - 1 - q.x, clamp(q.y, 0, w - 1));
+    const uint d = uint(q.y * w + q.x), across = g.atlas / (g.ways + 2);
+    Row o;
+    if (map < g.own) o = rowAt(map, d);
+    else { const Span k = spans[mapCell[map]]; const Row a = rowsIn[k.from * 64 + d], b = rowsIn[k.to * 64 + d]; o.a = max(b.a - a.a, 0), o.b = max(b.b - a.b, 0); }
+    const uint2 to = uint2(map % across, map / across) * (g.ways + 2) + lane.xy;
+    sendsOut[to] = o.a, hiddenOut[to] = o.b;
 }

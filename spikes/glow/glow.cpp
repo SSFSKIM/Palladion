@@ -857,6 +857,8 @@ struct Cells {
     std::vector<V> tints;       // their colours, by one number of light
     std::vector<V> points;      // of the maps of the cells themselves (not of sums): by direction, some of the places whose light got out there; the picture's rays go to these
     std::vector<uint8_t> npoints;
+    std::vector<float> run;     // by direction and own map: what this map and all before it send there, as one number. Own maps are numbered in the tree's order, so a larger cell has some that follow one another
+    std::vector<int> from, to;  // which, by cell
     int own = 0;
     int maps = 0;
 };
@@ -955,6 +957,13 @@ extern "C" int cells_make(World* w, int finest, int maps, int rays) {
             out = sum * (open / rays), c.hidden[size_t(m) * dirs + d] = {back * lum, far * lum, 0};
         }
     });
+    c.run.assign(size_t(own + 1) * dirs, 0);
+    for (int d = 0; d < dirs; ++d) { double sum = 0; for (int m = 0; m < own; ++m) { const size_t i = size_t(m) * dirs + d; sum += c.npoints[i] ? grey(c.sends[i]) + 1e-3 * c.hidden[i].x : 0; c.run[size_t(d) * (own + 1) + m + 1] = float(sum); } }
+    c.from.assign(c.cell.size(), 0), c.to.assign(c.cell.size(), 0);
+    for (int i = int(c.cell.size()) - 1; i >= 0; --i) {
+        const Cell& k = c.cell[i];
+        if (k.map < own) c.from[i] = k.map, c.to[i] = k.map + 1; else c.from[i] = c.from[k.child[0]], c.to[i] = c.to[k.child[1]];
+    }
     for (int i = int(c.cell.size()) - 1; i >= 0; --i) {
         const Cell& k = c.cell[i];
         if (k.map < own) continue;
@@ -987,6 +996,7 @@ extern "C" void cells_write(float* cell, float* sends, float* hidden, float* poi
     }
     memcpy(sends, c.sends.data(), c.sends.size() * 12), memcpy(hidden, c.hidden.data(), c.hidden.size() * 12), memcpy(points, c.points.data(), c.points.size() * 12), memcpy(npoints, c.npoints.data(), c.npoints.size());
 }
+extern "C" void cells_spans(int* o) { for (size_t i = 0; i < cells_.cell.size(); ++i) o[2 * i] = cells_.from[i], o[2 * i + 1] = cells_.to[i]; }
 extern "C" void cells_boxes(float* box) { for (size_t i = 0; i < cells_.cell.size(); ++i) { const Node& q = cells_.cell[i].of; const float v[6] = {q.low.x, q.low.y, q.low.z, q.high.x, q.high.y, q.high.z}; memcpy(box + 6 * i, v, sizeof v); } }
 extern "C" void body_write(World* w, float* corners, float* light) { for (size_t i = 0; i < w->body.count; ++i) memcpy(corners + 9 * i, &w->body.tri[i].a, 36), memcpy(light + 3 * i, &w->body.tri[i].e, 12); }
 extern "C" void cells_info(double* o) { o[0] = cells_.cell.size(), o[1] = cells_.maps, o[2] = 0, o[3] = cells_.own; for (auto& c : cells_.cell) o[2] += c.leaf; }
@@ -1139,13 +1149,42 @@ static float bringsTo(const Cells& c, int i, V x, V n) {
     const float sends = k.mapped ? grey(letsOut(c, k.map, to * -1, far)) : k.of.w * facesOf(k.of, to);
     return sends * (std::max(dot(to, n), 0.f) + .3f * k.of.size / far) / d2;
 }
-static int set_weigh = 1;
+static int set_weigh = 1, straight_ = 1;
+extern "C" void straight(int n) { straight_ = n; }
 extern "C" void weigh(int n) { set_weigh = n; }
+// About the same for a cell with a map, by one look at it: enough for the walk.
+static float bringsAbout(const Cells& c, int i, V x, V n) {
+    const Cell& k = c.cell[i];
+    const V d = k.of.mid - x;
+    const float d2 = std::max(dot(d, d), 1e-8f), far = std::sqrt(d2);
+    float u, v;
+    octaOf(d * (-1 / far), u, v);
+    return (grey(c.sends[size_t(k.map) * kWays * kWays + std::min(int(v * kWays), kWays - 1) * kWays + std::min(int(u * kWays), kWays - 1)]) + 1e-9f) * (std::max(dot(d, n) / far, 0.f) + .3f * k.of.size / far) / d2;
+}
 static V placeIn(const Body& b, const Cells& c, int i, float u, V x, V n, bool close, V& tint) {
     auto below = [&](int i) { return c.cell[i].map < c.own; };
+    if (straight_ && !close) {  // a map of the cell's run by what each sends this way, then one of its places
+        float p, q;
+        octaOf(unit(x - c.cell[i].of.mid), p, q);
+        const int d = std::min(int(q * kWays), kWays - 1) * kWays + std::min(int(p * kWays), kWays - 1);
+        const float* run = &c.run[size_t(d) * (c.own + 1)];
+        int lo = c.from[i], hi = c.to[i];
+        const float base = run[lo], all = run[hi] - base;
+        if (all <= 0) return c.cell[i].of.mid;
+        const float want = base + u * all;
+        while (hi - lo > 1) { const int m = (lo + hi) / 2; if (run[m] <= want) lo = m; else hi = m; }
+        const size_t at = size_t(lo) * kWays * kWays + d;
+        if (!c.npoints[at]) return c.cell[i].of.mid;
+        u = std::clamp((want - run[lo]) / std::max(run[lo + 1] - run[lo], 1e-20f), 0.f, .999999f);
+        const size_t k = at * kKept + std::min(int(u * c.npoints[at]), int(c.npoints[at]) - 1);
+        tint = c.tints[k];
+        return c.points[k];
+    }
     if (below(i) && !close) i = c.mapOf[c.cell[i].map];
     while (!c.cell[i].leaf && !(c.cell[i].mapped && below(i))) {
-        const float a = bringsTo(c, c.cell[i].child[0], x, n), e = bringsTo(c, c.cell[i].child[1], x, n), f = a + e > 0 ? a / (a + e) : .5f;
+        const int l = c.cell[i].child[0], r = c.cell[i].child[1];
+        const bool about = c.cell[l].mapped && c.cell[r].mapped;
+        const float a = about ? bringsAbout(c, l, x, n) : bringsTo(c, l, x, n), e = about ? bringsAbout(c, r, x, n) : bringsTo(c, r, x, n), f = a + e > 0 ? a / (a + e) : .5f;
         if (u < f) u = u / f, i = c.cell[i].child[0]; else u = (u - f) / std::max(1 - f, 1e-9f), i = c.cell[i].child[1];
         u = std::min(u, .999999f);
     }
@@ -1466,6 +1505,8 @@ struct Coarse {
     float widest = 24;
     float closer = .15f;   // a place of whose light more than this is close asks for itself; over 1: never
     int alone = 16;        // rays of a pixel with no place on its surface
+    float turned = 0;
+    float uneven = 1e9f;   // a pixel is on the list too where the light of the places about it differs by more than this part
 };
 extern "C" void lit_coarse(World* w, const Spot* s, int W, int H, const Set* set_, const Coarse* how_, float* matte_, uint8_t* kind, double* stats) {
     const Set set = *set_;
@@ -1505,10 +1546,12 @@ extern "C" void lit_coarse(World* w, const Spot* s, int W, int H, const Set* set
             }
         }
     };
-    auto stepOf = [&](int i, int dx, int dy) {
+    auto stepOf = [&](int i, int dx, int dy) {  // to the nearer of the two pixels beside it that may lie on its surface: at an outline the other lies far behind
         const int x = i % W, y = i / W;
-        for (int k : {1, -1}) { const int X = x + k * dx, Y = y + k * dy; if (X < 0 || Y < 0 || X >= W || Y >= H) continue; const Spot& q = s[Y * W + X]; if (q.id < 0) continue; const V d = q.at - s[i].at; if (std::abs(dot(d, s[i].g)) < .35f * len(d) + 1e-5f) return d * float(k); }
-        return V{};
+        V best;
+        float least = 1e30f;
+        for (int k : {1, -1}) { const int X = x + k * dx, Y = y + k * dy; if (X < 0 || Y < 0 || X >= W || Y >= H) continue; const Spot& q = s[Y * W + X]; if (q.id < 0) continue; const V d = q.at - s[i].at; const float l = len(d); if (std::abs(dot(d, s[i].g)) < .35f * l + 1e-5f && l < least) best = d * float(k), least = l; }
+        return best;
     };
     // The places.
     rows(h2, [&](int y) {
@@ -1643,6 +1686,7 @@ extern "C" void lit_coarse(World* w, const Spot* s, int W, int H, const Set* set
         float sum = 0;
         light = share = all = {};
         edge = false;
+        float least = 1e30f, most = 0;
         for (int v = -1; v <= 1; ++v) for (int u = -1; u <= 1; ++u) {
             const int X = x / 2 + u, Y = y / 2 + v;
             if (X < 0 || Y < 0 || X >= w2 || Y >= h2) continue;
@@ -1651,9 +1695,13 @@ extern "C" void lit_coarse(World* w, const Spot* s, int W, int H, const Set* set
             const float dx = std::abs(q.px % W - x), dy = std::abs(q.px / W - y), f = std::max(2.5f - dx, 0.f) * std::max(2.5f - dy, 0.f);
             if (f <= 0 || !same(i, q.px, q.tol, how.alike)) continue;
             if (dense[Y * w2 + X]) edge = true;
-            const float h = dot(q.way, s[q.px].n), k = std::clamp((std::max(dot(q.way, s[i].n), 0.f) + .1f) / (std::max(h, 0.f) + .1f), .3f, 3.f);
+            const float h = dot(q.way, s[q.px].n), k = (std::max(dot(q.way, s[i].n), 0.f) + .1f) / (std::max(h, 0.f) + .1f);
+            if (k < how.turned || k > 1 / how.turned) edge = true;  // turned so far that it has to look for itself
+            const float g = grey(q.m) * k;
+            if (dx <= 2 && dy <= 2) least = std::min(least, g), most = std::max(most, g);
             light += q.m * q.share * (f * k), all += q.m * (f * k), share += q.share * f, sum += f;
         }
+        if (most > least * (1 + how.uneven)) edge = true;
         if (sum > 0) light = light * (1 / sum), share = share * (1 / sum), all = all * (1 / sum);
         return sum;
     };

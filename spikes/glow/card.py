@@ -8,7 +8,7 @@ here = Path(__file__).parent
 d = spy.create_device(type=spy.DeviceType.vulkan, include_paths=[str(here)])
 print(d.info.adapter_name, flush=True)
 U, FM = spy.BufferUsage, spy.Format
-prog = {n: d.create_compute_kernel(d.load_program("card.slang", [n])) for n in ("csMaps", "csTiles", "csPlaces", "csBlocks", "csBend", "csWide", "csAcross", "csDown", "csRead", "csOwn", "csOwnAcross", "csOwnDown")}
+prog = {n: d.create_compute_kernel(d.load_program("card.slang", [n])) for n in ("csMaps", "csRunParts", "csRun", "csAtlas", "csTiles", "csPlaces", "csBlocks", "csBend", "csWide", "csAcross", "csDown", "csRead", "csOwn", "csOwnAcross", "csOwnDown")}
 
 
 def buf(a, stride):
@@ -131,6 +131,9 @@ def run(z):
     for i in np.flatnonzero((maps >> 30 & 1) & ((maps & 0x3fffffff) < own)):
         mc[maps[i] & 0x3fffffff] = (cell[i, :3], *cell.view(np.uint32)[i, 29:31], (0, 0, 0))
     lit = z["id"] >= 0
+    of_map = np.zeros(len(sends), np.uint32)
+    for i in np.flatnonzero(maps >> 30 & 1):
+        of_map[maps[i] & 0x3fffffff] = i
     on = lit.astype(np.float32)[..., None]
     f4 = lambda a, w: np.ascontiguousarray(np.concatenate([a, w], -1), np.float32)
     b = z["tri"].reshape(-1, 3)
@@ -139,10 +142,10 @@ def run(z):
     rest, body = structure(z["rest_v"], z["rest_t"]), structure(b, np.arange(len(b)).reshape(-1, 3))
     cells, walk = packed(cell, z["box"])
     linear = d.create_sampler(min_filter=spy.TextureFilteringMode.linear, mag_filter=spy.TextureFilteringMode.linear)
-    R = dict(cells=buf(cells, 96), walk=buf(walk, 40), ids=buf(cell.view(np.uint32)[:, 28].copy(), 4), tris=buf(np.concatenate([z["tri"], z["light"]], 1), 48), points=buf(z["points"].reshape(-1, 3), 12), npoints=buf(z["count"].astype(np.uint32).ravel(), 4), rest=rest[0], body=body[0],
-             sends=tex(side, side, FM.rgba16_float, atlas(bordered(sends), side).astype(np.float16)), hidden=tex(side, side, FM.r16_float, atlas(bordered(z["hidden"][..., 1].reshape(-1, 8, 8)), side).astype(np.float16)), full=tex(160, 160, FM.r16_float, short()), linear_=linear,
+    R = dict(cells=buf(cells, 96), walk=buf(walk, 40), spans=buf(np.stack([cell.view(np.uint32)[:, 28], z["spans"][:, 0], z["spans"][:, 1]], 1).astype(np.uint32), 12), tris=buf(np.concatenate([z["tri"], z["light"]], 1), 48), points=buf(z["points"].reshape(-1, 3), 12), npoints=buf(z["count"].astype(np.uint32).ravel(), 4), rest=rest[0], body=body[0],
+             full=tex(160, 160, FM.r16_float, short()), linear_=linear,
              tAt=tex(W, H, FM.rgba32_float, f4(z["at"], on)), tG=tex(W, H, FM.rgba32_float, f4(z["g"], on)), tN=tex(W, H, FM.rgba32_float, f4(z["n"], on)), tDeep=tex(W, H, FM.r32_float, deep), tTurn=tex(W, H, FM.rgba8_snorm, np.round(np.clip(f4(z["n"], on), -1, 1) * 127).astype(np.int8)), mapCells=buf(mc, 32))
-    g = dict(size=[W, H], cells=n, own=own, ways=8, kept=8, atlas=side, raysOfMap=16, open=.15, corners=.35, astride=2.5, close=.16, near=.02, fair=.05, fairMost=4, fairLeast=3, reach=.2, widest=24, bend=.1, sure=1, dense=20, least=3, alike=.6, tile=8 if "--small" in FLAGS else 16, placeRays=4 if FAST else 8, ownRays=8, early=4, part=0, listed=0)
+    g = dict(size=[W, H], cells=n, own=own, ways=8, kept=8, atlas=side, raysOfMap=16, open=.15, corners=.35, astride=2.5, close=.16, near=.02, fair=.05, fairMost=4, fairLeast=3, reach=.2, widest=24, bend=.1, sure=1, dense=20, least=3, alike=.6, tile=8 if "--small" in FLAGS else 16, placeRays=4 if FAST else 8, ownRays=8, early=0, part=0, listed=0, dry=0, half_=0, uneven=1e9, mapsAll=len(sends))
     g |= {k: [float(x) for x in v] for k, v in zip(("from", "right", "up", "ahead"), cam)}
     half, HW, HH, BW, BH = FM.rgba16_float, (W + 1) // 2, (H + 1) // 2, (W + 3) // 4, (H + 3) // 4
     whole, way, asked, seen, asked2, seen2, share = (tex(HW, HH, half) for _ in range(7))
@@ -174,17 +177,26 @@ def run(z):
         least[called or name] = min(t)
 
     T = dict(tile=tile, tileList=tiles)
-    if own:
-        go("csMaps", (own * 64, 1), mapOut=maps_)
+    go("csMaps", (own * 64, 1), mapOut=maps_)
+    parts = (own + 127) // 128
+    some, rows_, run_ = room(parts * 64, 20), room((own + 1) * 64, 20), room((own + 1) * 64, 4)
+    sends_, hidden_ = tex(side, side, half), tex(side, side, FM.r16_float)
+    go("csRunParts", (parts * 64, 1), mapIn=maps_, partsOut=some)
+    go("csRun", (parts * 64, 1), mapIn=maps_, partsIn=some, rowsOut=rows_, runOut=run_)
+    go("csAtlas", (len(sends) * 10, 10), mapIn=maps_, rowsIn=rows_, mapCell=buf(of_map, 4), sendsOut=sends_, hiddenOut=hidden_)
+    want = atlas(bordered(sends), side)
+    got = sends_.to_numpy().astype(np.float32)
+    print(f"   all maps beside the processor: {np.abs(got - want).sum() / want.sum() * 100:.2f} %")
+    R |= dict(sends=sends_, hidden=hidden_, run=run_)
     go("csTiles", (TW * TH * 64, 1), reset=counts, tileOut=tile, tileCells=tiles, counts=counts)
     if "--parts" in FLAGS:
-        for k in (1, 4):
-            go("csPlaces", (HW, HH), called=f"(places with {k} rays)", but=dict(placeRays=k), oWhole=whole, oWay=way, oAsked=asked, oSeen=seen, oWide=spread, **T)
+        for k, b in (("1 ray", dict(placeRays=1)), ("4", dict(placeRays=4)), ("6", dict(placeRays=6)), ("8 not traced", dict(dry=1)), ("8 by the walk", dict(dry=2))):
+            go("csPlaces", (HW, HH), called=f"(places, {k})", but=b, oWhole=whole, oWay=way, oAsked=asked, oSeen=seen, oWide=spread, **T)
     go("csPlaces", (HW, HH), oWhole=whole, oWay=way, oAsked=asked, oSeen=seen, oWide=spread, **T)
     of = dict(tWhole=whole, tWay=way, tAsked=asked, tSeen=seen)
     go("csBlocks", (BW, BH), blocksOut=block, **of)
     go("csBend", (BW, BH), blocks=block, oBend=bend)
-    go("csWide", (HW, HH), blocks=block, tBend=bend, tSpread=spread, oWide=wide)
+    go("csWide", (HW, HH), blocks=block, tBend=bend, tSpread=spread, tWay=way, oWide=wide)
     go("csAcross", (HW, HH), tWide=wide, oAsked=asked2, oSeen=seen2, **of)
     of |= dict(tAsked=asked2, tSeen=seen2, tWide=wide)
     go("csDown", (HW, HH), oShare=share, **of)
@@ -194,6 +206,8 @@ def run(z):
     if few:
         g["listed"], full = few, ((few + 63) // 64 * 64, 1)
         own_, sums = room(few, 28), room(few, 16)
+        if "--parts" in FLAGS:
+            go("csOwn", full, called="(own not traced)", but=dict(dry=1), listed=list_, ownOut=own_, **T, **of)
         go("csOwn", full, listed=list_, ownOut=own_, **T, **of)
         go("csOwnAcross", full, listed=list_, ownIn=own_, sumOut=sums, tIndex=index, **of)
         go("csOwnDown", full, listed=list_, ownIn=own_, sumIn=sums, tIndex=index, oLit=lit_, **of)

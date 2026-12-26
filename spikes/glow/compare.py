@@ -25,6 +25,12 @@ WAYS = dict(
     n20=PLACES | dict(bend=.1, sure=1., dense=20.), n20o16=PLACES | dict(bend=.1, sure=1., dense=20., own=16), n12=PLACES | dict(bend=.1, sure=1., dense=12.), n20s2=PLACES | dict(bend=.1, sure=2., dense=20.),
     c4=PLACES | dict(how={}), c8=PLACES | dict(how=dict(rays=8)), c4n=PLACES | dict(how=dict(early=0)), c4d12=PLACES | dict(how=dict(dense=12.)), c8d12=PLACES | dict(how=dict(rays=8, dense=12.)),
     c4m=PLACES | dict(how=dict(closer=2.)), c4a=PLACES | dict(how=dict(alike=.75)), c4o=PLACES | dict(how=dict(alone=4)), c4x=PLACES | dict(how=dict(closer=2., alike=.6, alone=4)), c8x=PLACES | dict(how=dict(rays=8, closer=2., alike=.6, alone=4)), c8y=PLACES | dict(how=dict(rays=8, closer=2., alike=.6, alone=4, own=8)),
+    c8z=PLACES | dict(how=dict(rays=8, closer=2., alike=.6, alone=4, own=8, early=0, uneven=1e9)),
+    c8u2=PLACES | dict(how=dict(rays=8, closer=2., alike=.6, alone=4, own=8, early=0, uneven=.2)),
+    c8u1=PLACES | dict(how=dict(rays=8, closer=2., alike=.6, alone=4, own=8, early=0, uneven=.1)),
+    c6u2=PLACES | dict(how=dict(rays=6, closer=2., alike=.6, alone=4, own=8, early=0, uneven=.2)),
+    c8walk=PLACES | dict(straight=0, how=dict(rays=8, closer=2., alike=.6, alone=4, own=8, early=0)),
+    c8t0=PLACES | dict(how=dict(rays=8, closer=2., alike=.6, alone=4, own=8, early=0, turned=0.)), c8t7=PLACES | dict(how=dict(rays=8, closer=2., alike=.6, alone=4, own=8, early=0, turned=.7)),
     c4y=PLACES | dict(how=dict(rays=4, closer=2., alike=.6, alone=4, own=8)), c6y=PLACES | dict(how=dict(rays=6, closer=2., alike=.6, alone=4, own=8)),
     balls17=17, balls64=64)
 
@@ -36,7 +42,7 @@ def way(w, name, lobes=False):
     k = WAYS[name] if isinstance(name, str) else name
     if isinstance(k, dict):
         k = dict(k)
-        L.faces(k.pop("faces", 1)), L.weigh(k.pop("weigh", 1))
+        L.straight(k.pop("straight", 1)), L.faces(k.pop("faces", 1)), L.weigh(k.pop("weigh", 1))
     if isinstance(k, int):
         w.stats = {}
         return w.balls(k)
