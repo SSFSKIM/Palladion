@@ -38,6 +38,7 @@ struct ImageSides {
   ir::Hash image;
   schema::Spread u = schema::Spread::Pad, v = schema::Spread::Pad;
   bool spread = false;
+  bool light = false;  // colour on a plane: two words a pixel, in linear light
   bool operator==(const ImageSides&) const = default;
 };
 
