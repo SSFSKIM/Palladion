@@ -5,6 +5,7 @@ static const uint LINE_NONE = 0xFFFFFFFFu;
 static const uint LINE_PLACE = 0u, LINE_SHOWN = 1u, LINE_START = 2u, LINE_END = 3u;  // scene::Lines::Of
 static const uint LINE_LINE = 4u, LINE_WIDTH = 5u, LINE_COLOR = 6u, LINE_LIGHT = 7u, LINE_ALONG = 8u;
 static const uint LINE_DOTS = 1u, LINE_CLOSED = 2u, LINE_COVERS = 4u, LINE_SPACE = 8u, LINE_LIT = 16u, LINE_ENCODED = 32u, LINE_ALPHA = 64u;
+static const uint LINE_COMES = 128u;  // one picture has the whole shutter, and rows may be there for a part of it
 static const uint LINE_CAP = 8u;  // the bits from here on: LineCap
 
 struct LinesHead {

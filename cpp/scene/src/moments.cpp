@@ -316,36 +316,45 @@ double largest_side(const std::array<double, 16>& m) {
   return most;
 }
 
-// Whether a value of a work's plan may be another at another step.
-static bool changes(const eval::RowWork& w, std::uint32_t value) {
-  using Of = eval::RowPlan::Value::Of;
-  if (w.steps < 2 || value == eval::kNone) return false;
-  const auto& values = w.ask->plan.values;
-  const eval::RowPlan::Value& v = values[value];
-  if (v.of == Of::Stored) {
-    const eval::RowTable* const t = w.tables->table(v.table);
-    if (!t || !t->sampled(v.column)) return false;
-    const auto first = w.moment(0, v.table);
-    for (std::uint32_t k = 1; k < w.steps; ++k)
-      if (const auto m = w.moment(k, v.table); m.k != first.k || m.share != first.share) return true;
-    return false;
+bool rows_come_or_go(const Lines& l) {
+  // Of each value of a work's plan, whether it may be another at another step, and whether a row may have it at one and not at another.
+  struct Changes { std::vector<char> values, rows; };
+  const auto of = [](const eval::RowWork& w) {
+    using Of = eval::RowPlan::Value::Of;
+    const auto& values = w.ask->plan.values;
+    Changes to{std::vector<char>(values.size()), std::vector<char>(values.size())};
+    const std::size_t all = w.leaves.size() / std::max(w.steps, 1u);
+    std::size_t from = 0;
+    for (std::size_t i = 0; i < values.size(); ++i) {  // each after what it uses
+      const eval::RowPlan::Value& v = values[i];
+      const eval::RowTable* const t = v.of == Of::Row || v.of == Of::Stored ? w.tables->table(v.table) : nullptr;
+      const auto first = t ? w.moment(0, v.table) : eval::RowTable::Moment{};
+      for (std::uint32_t k = 1; k < w.steps; ++k) {
+        if (t && t->samples() > 0) {
+          const auto m = w.moment(k, v.table);
+          if (!(t->rows_key(m) == t->rows_key(first))) to.rows[i] = to.values[i] = true;
+          if (v.of == Of::Stored && t->sampled(v.column) && (m.k != first.k || m.share != first.share)) to.values[i] = true;
+        }
+        for (std::size_t n = from; n < from + v.leaves.size(); ++n)
+          if (w.leaves[k * all + n] != w.leaves[n]) to.values[i] = true;
+      }
+      from += v.leaves.size();
+      for (const auto& u : v.uses)
+        if (to.values[u.value]) to.values[i] = true;
+      if (v.itself != eval::kNone && to.values[v.itself]) to.values[i] = to.rows[i] = true;
+    }
+    return to;
+  };
+  const auto any = [](const std::vector<char>& in, std::uint32_t value) { return value != eval::kNone && in[value]; };
+  if (l.places && l.places->steps > 1) {
+    const Changes its = of(*l.places);
+    const auto& wanted = l.places->ask->plan.wanted;
+    if (any(its.rows, wanted[l.values[Lines::Place]]) || (l.values[Lines::Shown] != Lines::kNone && any(its.values, wanted[l.values[Lines::Shown]]))) return true;
   }
-  if (v.of != Of::Formula) return false;
-  std::size_t from = 0;
-  for (std::uint32_t k = 0; k < value; ++k) from += values[k].leaves.size();
-  const std::size_t all = w.leaves.size() / w.steps;
-  for (std::uint32_t k = 1; k < w.steps; ++k)
-    for (std::size_t n = from; n < from + v.leaves.size(); ++n)
-      if (w.leaves[k * all + n] != w.leaves[n]) return true;
-  return std::ranges::any_of(v.uses, [&](const auto& u) { return changes(w, u.value); });
-}
-// Whether a row of theirs may be there at one step and not at another: by what says so of it, or of its copies.
-static bool rows_come_or_go(const Lines& l) {
-  const auto is = [](const std::shared_ptr<const eval::RowWork>& w, std::uint32_t value) { return w && value != eval::kNone && (changes(*w, value) || changes(*w, w->ask->plan.values[value].itself)); };
-  if (l.places && l.values[Lines::Shown] != Lines::kNone && is(l.places, l.places->ask->plan.wanted[l.values[Lines::Shown]])) return true;
-  if (!l.copied || !l.copied->places || !l.copied->places->ask->placing) return false;
+  if (!l.copied || !l.copied->places || l.copied->places->steps < 2 || !l.copied->places->ask->placing) return false;
+  const Changes its = of(*l.copied->places);
   const eval::Placing& p = *l.copied->places->ask->placing;
-  return is(l.copied->places, p.shown) || is(l.copied->places, p.which);
+  return any(its.values, p.shown) || any(its.values, p.which) || any(its.values, p.itself) || any(its.rows, p.place) || any(its.rows, p.turn) || any(its.rows, p.size);
 }
 bool comes_or_goes(const Scene3& s) {
   const auto one = [](const auto& places, const auto& turn) {
