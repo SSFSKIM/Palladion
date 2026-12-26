@@ -804,7 +804,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
   const U pixel = pixel_fs(apple);
   auto& resolve = f.passes[Resolve];
   resolve.cut = CutAxis{"rows", 1, std::nullopt};
-  resolve.cost = Cost{fixed, {}, {{"pixels", Price::fs(pixel)}}, airy ? 2u : 1u};  // the tiles with something in their air, and the others
+  resolve.cost = Cost{fixed, {}, {{"pixels", Price::fs(pixel)}}, airy ? 3u : 1u};  // the tiles with bodies in their air, those with something else there, and the others
   f.passes[Arguments].cut = CutAxis{"pages", 1, std::nullopt};
   // Provisional: the M2 Pro 4K × 64 pressure run (984a28be2) took
   // 9.959 us for 22 pages, above the generic dispatch overhead.

@@ -139,6 +139,9 @@ struct ManyPush {
 [[vk::push_constant]] ConstantBuffer<ManyPush> gMany;
 static const uint kNoShares = ~0u;  // nothing else is in any lamp's way: `tables` holds nothing yet
 groupshared uint gsDark, gsAlone;
+// Of the lamps that the tile's blocks of 4 x 4 speak for, a bit of those that are dark (by their places in Clouded::lamps); and of each block how
+// many of its pixels were asked and how much they lost of each, in 1023rds.
+groupshared uint gsWeak, gsAsking[4], gsLost[4][6];
 groupshared ManyTile gsWas, gsTile;
 uint2 slotBits(uint k, uint v) { return k < 3u ? uint2(v << (10u * k), 0u) : uint2(0u, v << (10u * (k - 3u))); }
 
@@ -167,15 +170,21 @@ void csCloudsMany(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint
     Here h = hereAt(f, id.xy, gMany.others, gMany.k, gMany.s, gMany.more, gMany.pictures, gMany.linear);
     if (all(id.xy == 0u)) gMany.head[1] = f->room, gMany.head[3] = gMany.aloneRoom;
     if (at == 0u) gsDark = gsAlone = 0u;
+    if (at < 4u) {
+        gsAsking[at] = 0u;
+        [ForceUnroll] for (uint j = 0u; j < kLamps; ++j) gsLost[at][j] = 0u;
+    }
     h.asks(at);
     const int2 p = h.p;
     float by[4][6];
+    bool asking = false;
     [ForceUnroll] for (uint k = 0u; k < 4u; ++k) {
         [ForceUnroll] for (uint j = 0u; j < kLamps; ++j) by[k][j] = 1.0;
         if (k >= h.count) continue;
         const Surface s = surfaceAt(h.seen, p, k);
         if (!s.lit) continue;
         h.lets(s, by[k]);
+        if (k == 0u) asking = true;
         uint dark = 0u;
         [ForceUnroll] for (uint j = 0u; j < kLamps; ++j) dark |= by[k][j] < 0.9995 ? 1u << j : 0u;
         if (dark != 0u) InterlockedOr(gsDark, dark);
@@ -188,15 +197,22 @@ void csCloudsMany(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint
         if (none) t.open = ~0u;
         else t = *tile;
         gsWas = t;
+        gsWeak = 0u;
         for (uint bits = gsDark; bits != 0u; bits &= bits - 1u) {
             const uint lamp = f->lamps[firstbitlow(bits)];
             if (hasLamp(t.open, lamp)) named(t, lamp);
+            else if (hasLamp(t.part, lamp)) gsWeak |= bits & (~bits + 1u);
         }
         gsTile = t;
         if (gsDark != 0u || none) *tile = t;
     }
     GroupMemoryBarrierWithGroupSync();
     const ManyTile was = gsWas;
+    if (gsWeak != 0u && asking) {
+        const uint block = (at >> 2 & 1u) | (at >> 5 & 1u) << 1;
+        InterlockedAdd(gsAsking[block], 1u);
+        for (uint bits = gsWeak; bits != 0u; bits &= bits - 1u) InterlockedAdd(gsLost[block][firstbitlow(bits)], uint(saturate(1.0 - by[0][firstbitlow(bits)]) * 1023.0 + 0.5));
+    }
     if (h.count == 0u && all(id.xy < uint2(f->camera.width, f->camera.height))) gMany.first.Store(p, none ? 0u : gMany.firstShares.Load(int3(p, 0)));
     for (uint k = 0u; k < h.count; ++k) {
         const Surface s = surfaceAt(h.seen, p, k);
@@ -238,6 +254,16 @@ void csCloudsMany(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint
         else if (s.index < f->room) gMany.rest[s.index] = word;
     }
     GroupMemoryBarrierWithGroupSync();
+    if (at < 4u && gsWeak != 0u && gsAsking[at] != 0u) {  // the four bits that a block has of each
+        uint* blocks = (uint*)(gMany.tables + gMany.across * ((f->camera.height + 7u) / 8u));
+        uint* own = blocks + kLampBlockWords * ((2u * group.y + (at >> 1)) * 2u * gMany.across + 2u * group.x + (at & 1u));
+        for (uint bits = gsWeak; bits != 0u; bits &= bits - 1u) {
+            const uint j = firstbitlow(bits), lamp = f->lamps[j], turn = 4u * (lamp & 7u), had = own[2u + (lamp >> 3)] >> turn & 15u;
+            if (had < 2u) continue;  // not known, or none
+            const float left = 1.0 - float(gsLost[at][j]) / (1023.0 * float(gsAsking[at]));
+            own[2u + (lamp >> 3)] = own[2u + (lamp >> 3)] & ~(15u << turn) | (1u + uint(float(had - 1u) * left + 0.5)) << turn;
+        }
+    }
     if (at == 0u && gsRest != 0u) InterlockedMax(gMany.head[0], gsRest);
     if (at == 0u && gsAlone != 0u) InterlockedMax(gMany.head[2], gsAlone);
 }

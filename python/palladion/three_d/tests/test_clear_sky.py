@@ -76,3 +76,9 @@ def test_a_day_outside_and_a_sunset_go_by_a_word():
 def test_what_is_refused(said, says):
     with pytest.raises(ValueError, match=says):
         pl.ClearSky(**said)
+
+
+def test_a_sky_that_no_word_names_says_which_do():
+    with pytest.raises(ValueError, match="'clear' and 'sunset'"):
+        pl.Scene(sky="noon")
+    assert not isinstance(pl.Scene(sky="#88aacc").sky, pl.ClearSky)

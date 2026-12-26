@@ -96,6 +96,10 @@ struct BodyTexels {
         const float4 end = body.whole.Load(int3(p, 0));
         first = second = float4(0);
         if (!any(end > 0.0)) return;
+        if (!(a > 0.0) && b >= far) {  // all of it, as before the open sky
+            second = end;
+            return;
+        }
         uint* r = record(p);
         const float from = range.at(r[0] & 0xffffu), to = range.at(r[0] >> 16);
         first = a >= to ? end : float4(0), second = b >= to ? end : float4(0);
