@@ -31,8 +31,10 @@ struct Random {
 };
 
 /// Frames of 24 by 16 pixels, by their seeds; `pixels` of each. `long_points`: a point takes long, so fewer of them. `meeting`:
-/// pixels in which drawings on planes meet others, where there are any.
-inline void agree(const std::function<World(std::uint64_t, bool)>& random_world, std::uint64_t first, int count, bool moves, int pixels, bool long_points = false, bool meeting = false) {
+/// pixels in which drawings on planes meet others, where there are any. `seeds`: these in place of `count` from `first` on.
+inline void agree(const std::function<World(std::uint64_t, bool)>& random_world, std::uint64_t first, int count, bool moves, int pixels, bool long_points = false, bool meeting = false,
+                  const std::vector<std::uint64_t>& seeds = {}) {
+  if (!seeds.empty()) count = int(seeds.size());
   count = (count + kShare - 1) / kShare;
   if (const char* more = std::getenv("PALLADION_EXACT_CASES")) count = std::atoi(more);
   if (const char* one = std::getenv("PALLADION_EXACT_SEED")) first = std::uint64_t(std::atoll(one));
@@ -49,7 +51,7 @@ inline void agree(const std::function<World(std::uint64_t, bool)>& random_world,
   for (unsigned t = 0; t < std::max(1u, std::thread::hardware_concurrency() / 8); ++t)
     pool.emplace_back([&] {
       for (int c; (c = next.fetch_add(1)) < count;) {
-        const std::uint64_t seed = first + std::uint64_t(c);
+        const std::uint64_t seed = std::getenv("PALLADION_EXACT_SEED") == nullptr && std::size_t(c) < seeds.size() ? seeds[std::size_t(c)] : first + std::uint64_t(c);
         const World w = random_world(seed, moves);
         if (std::getenv("PALLADION_EXACT_SHOW") != nullptr)
           for (const WorldLayer& l : w.layers) {
