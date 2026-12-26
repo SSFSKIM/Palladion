@@ -36,11 +36,3 @@ float3 shownLab(float3 picture) {
     return 100.0 * float3(dot(m, float3(0.2104542553, 0.7936177850, -0.0040720468)), dot(m, float3(1.9779984951, -2.4285922050, 0.4505937099)),
                           dot(m, float3(0.0259040371, 0.7827717662, -0.8086757660)));
 }
-// Such a colour in 32 bits, ten of them for how light it is.
-static const uint3 kShownMost = uint3(1023u, 2047u, 2047u);
-uint packShown(float3 lab) {
-    const uint3 v = uint3(clamp(float3(lab.x * 10.0, (lab.y + 50.0) * 20.0, (lab.z + 50.0) * 20.0), 0.0, float3(kShownMost)) + 0.5);
-    return v.x | v.y << 10u | v.z << 21u;
-}
-uint3 unpackShown(uint w) { return uint3(w & 1023u, w >> 10u & 2047u, w >> 21u); }
-static const float3 kShownStep = float3(0.1, 0.05, 0.05);
