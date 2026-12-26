@@ -265,6 +265,9 @@ _CONTAINERS = (fb.NodeKind.FlexContainer, fb.NodeKind.GridContainer)
 _OWN = object()
 
 
+_UPRIGHT = [[1.0, 0.0], [0.0, 1.0], [0.0, 0.0]]
+
+
 def refuse_turned(handle, M: np.ndarray, what: str, above=_OWN) -> None:
     """Refuses a read of the extent of ink given as an upright box, mapped by `M` in
     `handle`'s frame (a typeset's whole ink, or one glyph's). Manim reduces the glyphs'
@@ -287,6 +290,8 @@ def refuse_turned(handle, M: np.ndarray, what: str, above=_OWN) -> None:
             "(`about_point=...`), or read it where it is needed as the scene plays, by `.live` (`x.live.get_center()`)")
     if C.dtype == float:  # numbers: read one by one, which for six of them is quicker
         rows = C.tolist()
+        if rows == _UPRIGHT:
+            return
         tol = 1e-12 * max([abs(v) for row in rows for v in row])
         if not any([abs(x) > tol and abs(y) > tol for x, y in rows]):
             return

@@ -60,7 +60,7 @@ class FilmHolds(NotImplementedError):
 def script():
     """The script state (`timeline.script_state`) of the scene whose play came before this line, or None:
     before a play, and in the package's own work."""
-    from .handle import _QUIET
+    from palladion.mobject.handle import _QUIET
 
     state = plain_reads.HOOK[0]
     if (state is None or plain_reads._OFF or _IN_CALL and CALL.get() is not None or _QUIET[0] or TRACING.traces

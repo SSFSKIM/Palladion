@@ -24,7 +24,7 @@ from palladion.theme import constants as C
 
 from . import manim_math as mm
 from .frame import mul
-from .placement import plain_scale
+from .placement import _direction, plain_scale
 from .values import fold, is_expr
 
 
@@ -51,11 +51,15 @@ class VectorFamily:
         return self if is_expr(a) else self.rotate_sheen_direction(float(a), axis)
 
     def rotate_sheen_direction(self, angle, axis=C.OUT, family: bool = True):
-        from .placement import _direction
-
         axis = _direction(axis)
+        turn = None  # one for all of the family
         for m in (self.get_family() if family else [self]):
-            m.sheen_direction = mm.rotate_vector(m.sheen_direction, angle, axis)
+            if len(d := m.sheen_direction) != 3:
+                m.sheen_direction = mm.rotate_vector(d, angle, axis)
+                continue
+            if turn is None:
+                turn = mm.rotation_matrix(angle, axis)
+            m.sheen_direction = turn @ d
         return self
 
     def change_anchor_mode(self, mode: str):

@@ -872,14 +872,22 @@ def note_change(handle) -> None:
 _QUIET = [0]  # > 0 while the SDK itself settles a base (the hand-over, a typeset node's centring)
 
 
-@contextlib.contextmanager
-def settling():
-    """Base edits the SDK makes on the author's behalf (the hand-over) are not the author's."""
-    _QUIET[0] += 1
-    try:
-        yield
-    finally:
+class _Settling:
+    """`settling`: a class, as a generator's context costs more than what most of them hold."""
+
+    def __enter__(self) -> None:
+        _QUIET[0] += 1
+
+    def __exit__(self, *exc) -> None:
         _QUIET[0] -= 1
+
+
+_SETTLING = _Settling()  # it holds nothing: one for all
+
+
+def settling() -> _Settling:
+    """Base edits the SDK makes on the author's behalf (the hand-over) are not the author's."""
+    return _SETTLING
 
 
 _EMITTING = [0]  # > 0 while a scene's clips are written, after the hand-over settled its tree
@@ -939,9 +947,10 @@ def _register_taker(h) -> None:
     refs = _TAKEN_NODES.get(node)
     if refs is None:
         refs = _TAKEN_NODES[node] = []
-    refs[:] = [r for r in refs if r() is not None]
-    if any(r() is h for r in refs):
-        return
+    elif refs:
+        refs[:] = [r for r in refs if r() is not None]
+        if any([r() is h for r in refs]):
+            return
     node_ref = weakref.ref(node)
 
     def gone(r, refs=refs, node_ref=node_ref) -> None:

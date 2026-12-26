@@ -184,7 +184,7 @@ class Cut:
             self.writes = list(self._writes())
 
     def _capture(self, e):
-        from .script_state import _contributors, _moves_whole, _placed, _placed_why
+        from palladion.timeline.script_state import _contributors, _moves_whole, _placed, _placed_why
 
         if e.op != X.Op.Read:
             return None

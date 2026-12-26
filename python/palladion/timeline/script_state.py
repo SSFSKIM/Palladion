@@ -637,7 +637,7 @@ class ScriptState:
         exprs = expressions(values, [])
         if not exprs:
             return
-        from .presence import _read_targets, _stated_exprs, _subtree
+        from palladion.timeline.presence import _read_targets, _stated_exprs, _subtree
 
         while exprs:
             targets = _read_targets([e for e in exprs if id(e) not in self._walked])
@@ -658,7 +658,7 @@ class ScriptState:
         `subjects` reach where that holds a part of an equation with no page yet, else None."""
         from palladion.mobject.tracker import ValueTracker
 
-        from .presence import _stated_exprs, _subtree
+        from palladion.timeline.presence import _stated_exprs, _subtree
 
         reach, cold = _reach_uncompiled(subjects)
         for h in reach:

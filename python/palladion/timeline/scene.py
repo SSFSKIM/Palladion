@@ -420,11 +420,11 @@ class Scene:
 
     def _append(self, item, site) -> None:
         from palladion.mobject.handle import take
-        from .animation import _take_tree
-        from .script_state import ScriptState
+        from palladion.timeline.animation import _take_tree
+        from palladion.timeline.script_state import ScriptState
 
         if self._script is not None and self._script.facts.unlisted:
-            from .regroup import list_anew
+            from palladion.timeline.regroup import list_anew
 
             for named in list_anew(self._script, item):
                 self._at_line(named)
