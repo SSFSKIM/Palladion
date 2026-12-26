@@ -1293,6 +1293,13 @@ def _stand(core, nodes: list) -> None:
     lie = [node for node in nodes if isinstance(node.lit.form, Surface)]
     if not lie:
         return
+    for node in lie:
+        for n in (node, *(n for thing in node.lit.things for n in thing.nodes)):
+            while n is not None:
+                if n.world:
+                    raise SceneInvalid(f"{_paint._named(node)} is lit as a ground that is drawn in perspective, by its painter's eye, and {_paint._named(n)} has a "
+                                       "distance, by the camera's: light doesn't go between the two yet. Take the distance off, or give that a `P.CastShadow(...)`", node.site)
+                n = n.parent
     painted, sheets = _painted(core.root), {}
     lie.sort(key=lambda n: painted[id(n)])
     shown = [(node.lit.form, functools.partial(_holds_place, node)) for node in lie]
