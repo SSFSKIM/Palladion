@@ -45,6 +45,7 @@ class OnPlane:
     foot: tuple | None = None
     at: tuple | None = None  # the trackers of a place of the ground's plan, and of a height over it
     turns: tuple | None = None  # of a card: the axis, the point it goes round, and the tracker of the angle
+    went: list = field(default_factory=list)  # where it was sent: of each the place, the height, None as it was, and the line
     laid: tuple = field(default_factory=lambda: tuple(ValueTracker(v) for v in (0.0, 0.0, 1.0)))  # of its group: the shift, the size
 
     @property
@@ -54,6 +55,12 @@ class OnPlane:
 
 def of(h) -> OnPlane | None:
     return vars(vars(h).get("_real", h)).get("_on_plane")
+
+
+def named(h) -> str:
+    """It, in a message: what it is, and of how many."""
+    said = repr(h)
+    return said if len(said) < 60 else f"<{type(h).__name__} of {len(h.get_family()) - 1} things>"
 
 
 class _Level(Mobject):
@@ -129,7 +136,7 @@ def _sides(h, word: str, *sides) -> list:
         h = h.clip
     out = [starts(h.get_critical_point(np.array([*d, 0.0]))[:2]) for d in sides]
     if any(p is None or not np.isfinite(p).all() for p in out):
-        raise ValueError(f"{word}: {h!r} is put there by the edges of its drawing, and the script does not know where they are on the first "
+        raise ValueError(f"{word}: {named(h)} is put there by the edges of its drawing, and the script does not know where they are on the first "
                          "frame: place it by numbers before this")
     return [tuple(map(float, p)) for p in out]
 
@@ -167,21 +174,21 @@ def _is_ground(h, said: OnPlane, word: str) -> None:
                         "gives one")
     if of(ground) is None or not of(ground).flat:
         whole = _holder(ground)
-        raise ValueError(f"{word}(...): {ground!r} is no ground. " + (
-            f"It is a part of {whole!r}: name that" if whole is not None and of(whole) is not None else
+        raise ValueError(f"{word}(...): {named(ground)} is no ground. " + (
+            f"It is a part of {named(whole)}: name that" if whole is not None and of(whole) is not None else
             "Lay it down first, `ground.lay_flat(below=1.6)`, or take `P.Ground(below=1.6)`; what belongs to a card goes into one "
             "group with it"))
     up = ground
     while up is not None:
         if up is h:
-            raise ValueError(f"{word}(...): {h!r} would be on itself")
+            raise ValueError(f"{word}(...): {named(h)} would be on itself")
         up = of(up).on
-    if of(_root(ground)).how == "seen":
+    if of(ground).how == "seen":
         if said.how == "plan":
-            raise ValueError(f"{word}(...): {ground!r} is painted as it is seen, so it has no plan to draw on. Paint this as it is seen too, "
-                             "`x.at_distance(on=floor)`")
+            raise ValueError(f"{word}(...): {named(ground)} is painted as it is seen, so it has no plan to draw on. Paint this as it is seen too, "
+                             "`x.at_distance(on=floor)`, or lay it on a plan under that")
         if said.at is not None:
-            raise ValueError(f"{word}(..., at=...): {ground!r} is painted as it is seen, and has no plan to count in. Leave `at` out, for one who "
+            raise ValueError(f"{word}(..., at=...): {named(ground)} is painted as it is seen, and has no plan to count in. Leave `at` out, for one who "
                              "is drawn where he stands, or name `P.Ground(below=...)` at the same height")
 
 
@@ -214,6 +221,7 @@ def refuse_paints(h, word: str, site) -> None:
 
     tops = [] if isinstance(h, _Level) else family_nodes([h], word)
     for n in [n for top in tops for n in _below(top)]:
+        part = next((m for m in h.get_family()[1:] if m.node is n), None)
         for use in (getattr(n, "fill_paint", None), getattr(n, "stroke_paint", None), getattr(n, "shader", None), getattr(n, "edge", None)):
             if use is None:
                 continue
@@ -222,17 +230,20 @@ def refuse_paints(h, word: str, site) -> None:
             if what is not None:
                 from .world import _refuse
 
-                _refuse(f"{word}(...): {h!r} is drawn with {what}, and on a plane only fills and strokes of one colour are drawn yet: {instead}. "
+                _refuse(f"{word}(...): {named(h)}{'' if part is None else f', by {named(part)} in it,'} is drawn with {what}, and on a plane only fills and strokes of one colour are drawn yet: {instead}. "
                         "Upright, `x.at_distance(d)` and `x.stand_on(ground)`, it is drawn as it is", site)
 
 
 def _first_camera(what: str) -> None:
     """Refuses what counts from the picture of a camera that has moved."""
     from palladion.plot.camera import CameraFrame
-    from palladion.three_d.camera import Camera
+    from palladion.three_d.camera import Camera, CameraMove
 
     def moves(it) -> bool:
-        return isinstance(getattr(it, "_view", None), Camera) or isinstance(getattr(it, "_frame", None), CameraFrame) or any(
+        view = getattr(it, "_view", None)
+        if isinstance(it, CameraMove) and (it._by, it._way, it._to_place, it._to_turn, it._to_up) == (None,) * 5:
+            return not it._ends.keys() <= {t for n, t in view._lens.items() if n in ("focus", "aperture")}  # these move nothing
+        return isinstance(view, Camera) or isinstance(getattr(it, "_frame", None), CameraFrame) or any(
             map(moves, (*getattr(it, "items", ()), *getattr(it, "animations", ()))))
 
     if (state := at_line.script()) is not None and any(map(moves, state._scene()._timeline_items())):
@@ -298,7 +309,7 @@ def stand_on(h, ground, at=None, foot=None, above=None, motion_blur=None) -> Mob
         if not _goes_there(h, ground, foot, motion_blur):
             raise NotImplementedError("`.animate.stand_on(ground, at=(x, y))` walks on the ground on which one stands `at=` a place already: say that "
                                       "before, `boy.stand_on(square, at=(3, 12))`, with its foot and its motion_blur")
-        for tracker, value in _goes(of(h), at, above):
+        for tracker, value in _goes(of(h), at, above, call_site()):
             h._vs.view(tracker).set_value(value)
         return h
     at_line.stop(h)
@@ -342,10 +353,11 @@ def _goes_there(h, ground, foot, motion_blur) -> bool:
         foot is None and motion_blur is None)
 
 
-def _goes(said: OnPlane, at, above) -> list:
+def _goes(said: OnPlane, at, above, site) -> list:
     """The trackers that change, and what to."""
     if at is None and above is None:
         raise TypeError("stand_on(ground, at=(x, y)): where on it")
+    said.went.append((None if at is None else _place(at), None if above is None else _value(above, "above"), site))
     return [*zip(said.at, _place(at) if at is not None else ()), *([(said.at[2], _value(above, "above"))] if above is not None else [])]
 
 
@@ -354,13 +366,13 @@ def line(h, ground, at=None, foot=None, above=None, motion_blur=None):
     from palladion.timeline.animation import Parallel
 
     if _painted(ground):
-        raise NotImplementedError(f"stand_on(...) after a play: {h!r} is on the film already, and what stands on a painted ground does from the first "
+        raise NotImplementedError(f"stand_on(...) after a play: {named(h)} is on the film already, and what stands on a painted ground does from the first "
                                   "frame on. Say it before a play shows it")
     ground = level(ground, "stand_on(...)")
     if not _goes_there(h, ground, foot, motion_blur):
-        raise NotImplementedError(f"stand_on(...) after a play: {h!r} is on the film already. One that stands `at=` a place of this ground goes to "
+        raise NotImplementedError(f"stand_on(...) after a play: {named(h)} is on the film already. One that stands `at=` a place of this ground goes to "
                                   "another by it; else say it before a play shows it")
-    return Parallel(*(at_line.change(t, "set_value", (v,)) for t, v in _goes(of(h), at, above)))
+    return Parallel(*(at_line.change(t, "set_value", (v,)) for t, v in _goes(of(h), at, above, call_site())))
 
 
 def is_card(h) -> bool:
@@ -370,7 +382,7 @@ def is_card(h) -> bool:
         return False
     if (now := vars(real).get("_restood")) is not None:
         if now == "world":
-            raise NotImplementedError(f"rotate(..., axis=...) of {real!r}, which was given its distance after a play: a card turns in the world where "
+            raise NotImplementedError(f"rotate(..., axis=...) of {named(real)}, which was given its distance after a play: a card turns in the world where "
                                       "it has stood at one distance from its first frame on. Say `x.at_distance(d)` before a play shows it, or turn "
                                       "the drawing before it gets its distance")
         return False
@@ -382,7 +394,7 @@ def turned(h, angle, axis, about_point, about_edge) -> tuple:
     from palladion.three_d.facing import starts
 
     real = vars(h).get("_real", h)
-    said, word = of(real), f"rotate(..., axis=...) of {real!r}"
+    said, word = of(real), f"rotate(..., axis=...) of {named(real)}"
     if said is not None and said.flat:
         raise NotImplementedError(f"{word}, which lies on a plane: it turns in that plane, `x.rotate(angle)`; a plane that tips over is not built "
                                   "yet, but for a card, `door.at_distance(12).rotate(angle, axis=P.UP)`")
@@ -422,7 +434,7 @@ def copied(new, memo: dict) -> None:
     def mine(trackers) -> tuple:  # as they are at this line
         return tuple(memo.get(id(t)) or ValueTracker((t if state is None else state.state(t)).base) for t in trackers)
 
-    new._on_plane = replace(said, at=said.at and mine(said.at), turns=said.turns and (*said.turns[:2], *mine(said.turns[2:])), laid=mine(said.laid))
+    new._on_plane = replace(said, went=list(said.went), at=said.at and mine(said.at), turns=said.turns and (*said.turns[:2], *mine(said.turns[2:])), laid=mine(said.laid))
 
 
 def rotate(h, angle, axis, about_point, about_edge) -> Mobject:
@@ -464,7 +476,7 @@ def point_at(h, place) -> Vector:
 
     said = of(h)
     if said is None or said.how in ("seen", "card"):
-        raise ValueError(f"point_at({place!r}): {h!r} has no plan of its own. That is what `lay_flat`, `lay_on` and `P.Ground` give, and one that "
+        raise ValueError(f"point_at({place!r}): {named(h)} has no plan of its own. That is what `lay_flat`, `lay_on` and `P.Ground` give, and one that "
                          "stands `at=` a place; where the middle of anything is seen says `scene.camera.project(x)`")
     x, y = (fold(v) for v in tuple(place)[:2])
     tx, ty, size = (t.value for t in said.laid)
@@ -623,7 +635,7 @@ class Planes:
             return Flat(said.height * eye.up + said.near * eye.level, eye.right, eye.level)
         side, *ends = said.ends
         if min(far for _, far in ends) <= eye.on:
-            self.refuse(said, f"{h!r} has an edge behind the eye, which camera.frame has {eye.on:g} ahead of the camera on the first frame")
+            self.refuse(said, f"{named(h)} has an edge behind the eye, which camera.frame has {eye.on:g} ahead of the camera on the first frame")
         a, b = (eye.place(*end) for end in ends)
         along = eye.up if side == "left" else eye.right
         across = b - a - np.dot(b - a, along) * along
@@ -635,8 +647,11 @@ class Planes:
         up = h
         while (on := of(up).on) is not None:
             if of(on) is None or not of(on).flat:
-                self.refuse(said, f"{h!r} is on {on!r}, which has been taken off its plane since: lay that down again, `ground.lay_flat(below=1.6)`, "
+                self.refuse(said, f"{named(h)} is on {named(on)}, which has been taken off its plane since: lay that down again, `ground.lay_flat(below=1.6)`, "
                                   "or name another ground")
+            if of(up).how == "plan" and of(on).how == "seen":
+                self.refuse(of(up), f"{named(up)} is a plan, and {named(on)} on which it was laid has been painted as it is seen since: lay it on another ground, or "
+                                    "say `x.at_distance(on=floor)`")
             up = on
         out = self._stands(h, said) if said.how == "stands" else Laid(
             "in_plan", anchor=said.turns[1], turn=_about(said.turns)) if said.how == "card" else self._lies(h, said)
@@ -654,7 +669,7 @@ class Planes:
                 return Laid("as_seen", said.on, True, said.places[0])
             at, far = next(((p, d) for p in said.places if (d := flat.meets(eye, p)) is not None), (None, None))
             if at is None:
-                self.refuse(said, f"{h!r} is painted as a plane {'over' if (said.height or 0) > 0 else 'under'} the eye, and lies wholly on the other "
+                self.refuse(said, f"{named(h)} is painted as a plane {'over' if (said.height or 0) > 0 else 'under'} the eye, and lies wholly on the other "
                                   f"side of the horizon, at {eye.horizon[1]:g}, where no such plane is seen: move it, or shift the lens")
             return Laid("as_seen", anchor=at, distance=far, turn=flat.turn())
         # Where it is as far as the frame a unit of it is one of the frame, and its group is a shift alone.
@@ -667,7 +682,7 @@ class Planes:
             by = eye.place(eye.horizon, far) - flat.at
             at = np.array([np.dot(by, flat.u), np.dot(by, flat.v)])
         else:
-            self.refuse(said, f"{h!r} lies where the camera does not look on the first frame")
+            self.refuse(said, f"{named(h)} lies where the camera does not look on the first frame")
         size, there = eye.size(far), eye.layout(flat.at + at[0] * flat.u + at[1] * flat.v)
         shift, anchor = tuple((there - size * at).tolist()), tuple(there.tolist())
         if said.on is not None:
@@ -680,7 +695,7 @@ class Planes:
         if said.at is None:
             far = flat.meets(eye, foot)
             if far is None:
-                self.refuse(said, f"stand_on(...): {h!r} has its foot at {foot[1]:g} in the frame, where {said.on!r} is not seen, since its horizon is at "
+                self.refuse(said, f"stand_on(...): {named(h)} has its foot at {foot[1]:g} in the frame, where {named(said.on)} is not seen, since its horizon is at "
                                   f"{eye.horizon[1]:g}. Move it, or say `foot=` or `at=`")
             return Laid("upright", said.on, False, tuple(foot.tolist()), distance=far)
         from palladion.core.lighting import _Unknown
@@ -690,16 +705,20 @@ class Planes:
         try:
             begins = np.array([_at_start(v) for v in values])
         except _Unknown:
-            self.refuse(said, f"stand_on(..., at=...): {h!r} begins at a place that is known only as the film plays: let it begin at one in numbers")
+            self.refuse(said, f"stand_on(..., at=...): {named(h)} begins at a place that is known only as the film plays: let it begin at one in numbers")
         ways = np.stack([flat.u, flat.v, eye.up])
         first = flat.at + begins @ ways
         if first[2] - max(eye.on, 0.0) <= 1e-9:
-            self.refuse(said, f"stand_on(..., at=({begins[0]:g}, {begins[1]:g})): that is not ahead of the eye on the first frame, where {h!r} is laid "
+            self.refuse(said, f"stand_on(..., at=({begins[0]:g}, {begins[1]:g})): that is not ahead of the eye on the first frame, where {named(h)} is laid "
                               "out: let it begin farther on")
-        for c in said.at[1].node.clips():
-            if isinstance(c.end, tuple) and not is_expr(to := fold(c.end[0])) and first[2] + (to - begins[1]) * ways[1][2] <= 1e-9:
-                self.refuse(said, f"stand_on(..., at=(..., {to:g})) goes behind where the camera first stands, and no place there is drawn yet: let {h!r} "
-                                  "end before it, or start the camera farther back")
+        now = list(begins)
+        for at, above, site in said.went:
+            now = [*(at or now[:2]), now[2] if above is None else above]
+            if not any(map(is_expr, now)) and (flat.at + np.array(now) @ ways)[2] <= 1e-9:
+                from .world import _refuse
+
+                _refuse(f"stand_on(..., at=({now[0]:g}, {now[1]:g})) goes behind where the camera first stands, and no place there is drawn yet: let {named(h)} "
+                        "end before it, or start the camera farther back", site)
         size, there = eye.size(first[2]), eye.layout(first)
         off = [0.0, 0.0, 0.0]  # how far from there it is at each moment: across, up and ahead
         for tracker, value, begin, way in zip(said.at, values, begins, ways, strict=True):
@@ -712,7 +731,7 @@ class Planes:
         if said.turns is None:
             return Laid("upright", said.on, False, tuple(there.tolist()), shift, size, distance)
         if any(map(is_expr, off[:2])):
-            self.refuse(said, f"{h!r} is turned in the world and walks to a side: one that is turned goes only straight on, away from the camera or "
+            self.refuse(said, f"{named(h)} is turned in the world and walks to a side: one that is turned goes only straight on, away from the camera or "
                               "towards it, yet. Draw it as it looks from there, `x.flip()` for the other side, in place of the turn")
         hinge = there + size * (np.array(said.turns[1]) - foot)
         return Laid("in_plan", None, False, tuple(hinge.tolist()), shift, size, distance, _about(said.turns))

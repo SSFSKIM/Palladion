@@ -452,6 +452,75 @@ def test_a_painted_ground_is_for_flat_pictures() -> None:
     assert "stood" in vars(y.node) and "stood" not in vars(y.stand_on(P.Ground(below=1), at=(0, 5)).node)
 
 
+def test_a_label_named_before_the_drawing_is_laid_down_goes_with_it() -> None:
+    def mark(first: bool) -> list:
+        x, m = card(at=(1, 0)), P.Dot()
+        s = scene(x, m)
+        for step in (lambda: m.always.move_to(s.camera.project(x)), lambda: x.lay_flat(below=1, near=6))[::1 if first else -1]:
+            step()
+        s.to_wire(last=True)
+        return [repr(v) for v in m.node.base("translation")]
+
+    assert mark(True) == mark(False) and "seen[9]" in mark(True)[0]
+
+
+def test_where_one_goes_is_judged_by_place_and_height_together() -> None:
+    def film(*ways, height=6):
+        ground = P.Ground(below=1)
+        x = card().stand_on(ground, at=(0, 10), above=height)
+        s = scene(x, elevation=30 * D)
+        for way in ways:
+            s.play(x.animate.stand_on(ground, **way))
+        return s
+
+    film(dict(at=(0, 2), above=0)).to_wire()
+    for ways, height in (((dict(above=40),), 0), ((dict(at=(0, 2)),), 6), ((dict(at=(0, 60)), dict(above=40), dict(at=(0, 2))), 0)):
+        with pytest.raises(DiagnosticError, match="behind where the camera first stands"):
+            film(*ways, height=height).to_wire()
+
+
+def test_a_ground_stays_while_something_lies_on_it() -> None:
+    def film(*off):
+        ground = card(6, 30).lay_flat(below=1)
+        cover = card().lay_on(ground)
+        s = scene(ground, cover)
+        s.wait()
+        for k in off:
+            s.wait() if k == 2 else (ground, cover)[k].at_distance(None)
+        s.wait()
+        return s
+
+    for off in ((1, 0), (0, 1), (1,), (1, 2, 0)):
+        film(*off).to_wire()
+    with pytest.raises(DiagnosticError, match="still lies on it"):
+        film(0, 2, 1).to_wire()
+    late = film(0)
+    with pytest.raises(DiagnosticError, match="still lies on it") as e:
+        late.to_wire()
+    assert e.value.file.endswith("test_on_planes.py")
+    shade = card(at=(0, -2)).at_distance(on=(ground := P.Ground(below=1)))
+    with pytest.raises(ValueError, match="no plan to draw on"):
+        card().lay_on(shade)
+    tile, under = card(), card(6, 30).lay_flat(below=1)
+    tile.lay_on(under)
+    under.move_to((0, -3, 0)).at_distance(on=ground)
+    with pytest.raises(DiagnosticError, match="as it is seen since"):
+        scene(tile, under).to_wire()
+
+
+def test_a_focus_pull_moves_no_camera_and_a_long_group_is_named_short() -> None:
+    s = scene(card().at_distance(10))
+    s.play(s.camera.animate.set(focus=8, aperture=.2))
+    s.add(card().at_distance(left=3, right=20))
+    s.play(s.camera.animate.set(focus=3, fov=1))
+    with pytest.raises(NotImplementedError, match="has moved"):
+        card().at_distance(left=3, right=20)
+    s.to_wire()
+    boards = P.VGroup(*(card() for _ in range(40)), card(fill_color=P.LinearGradient("#000000", "#ffffff")))
+    with pytest.raises(DiagnosticError, match=r"<VGroup of 41 things>, by <Rectangle> in it, is drawn with a gradient"):
+        boards.lay_flat(below=1)
+
+
 def test_the_guides_scene(monkeypatch) -> None:
     text = (Path(__file__).parents[4] / "docs/authoring.md").read_text().split("### Grounds to stand on")[1]
     seen = []

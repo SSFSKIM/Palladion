@@ -97,8 +97,7 @@ def _refuse(message: str, site=None, code: str = "LAYER_UNSUPPORTED", fix: str |
     raise DiagnosticError(code, message, *(call_site() if site is None else site)[:2], fix=fix)
 
 
-def _said(h) -> str:
-    return repr(h)
+_said = planes.named
 
 
 # -- what an author says ---------------------------------------------------------------------------
@@ -603,7 +602,7 @@ def place(compiler) -> None:
     laid = planes.Planes(scene)
     for x in layers:
         _write(compiler, x, moves, laid)
-    _on_grounds(layers)
+    _on_grounds(compiler, layers)
     _refuse_across(root, layers)
     if not world and camera is not None:
         camera._without_layers(root)
@@ -1019,9 +1018,10 @@ def _refuse_across(root: Node, layers: list) -> None:
                         line, fix="Say the order of the whole, or put both into it.")
 
 
-def _on_grounds(layers: list) -> None:
+def _on_grounds(compiler, layers: list) -> None:
     """Names the ground of each that is on one, now that all have their nodes."""
-    by = {id(x.handle): x.node for x in layers}
+    holder = {id(x.handle): x for x in layers}
+    by = {k: x.node for k, x in holder.items()}
     for x in layers:
         if x.laid is None or x.laid.on is None or x.node is None:
             continue
@@ -1029,6 +1029,12 @@ def _on_grounds(layers: list) -> None:
         if ground is None or not ground.world:
             _refuse(f"{_said(x.handle)} is on {_said(x.laid.on)}, which is nowhere in the scene: add that too, `scene.add(...)`; hidden, it is a ground "
                     "as well", x.site)
+        off = next((k for k, (s, _) in enumerate(holder[id(x.laid.on)].steps) if s.stands != WORLD), None) if x.laid.lies else None
+        if off is not None:
+            gone = holder[id(x.laid.on)].steps[off][0]
+            if not any(s.stands != WORLD and _at_once(compiler, gone, s) for s, _ in x.steps):
+                _refuse(f"{_said(x.laid.on)} goes back into the picture here, and {_said(x.handle)} still lies on it: take that off too, before this line, or "
+                        "fade the ground out in its place, `P.FadeOut(...)`", gone.site)
         first, *later = x.node.world
         x.node.world = (replace(first, on=ground, lies=x.laid.lies), *later)
 
@@ -1178,7 +1184,7 @@ def _moment(compiler, first: Standing):
 
 
 def _at_once(compiler, a, b) -> bool:
-    """Whether nothing takes time between two items."""
+    """Whether nothing takes time between two items; so it is, too, where `b` comes before `a`."""
     from palladion.timeline.order import length
 
     kids = compiler._root_children()[0]
@@ -1271,7 +1277,7 @@ def _see(compiler, of: dict, camera) -> None:
         if not whole and (of or not still or shifted) or now is not rolled and (is_expr(now) or now != rolled):
             known.update((id(v), X.lift(w)) for v, w in zip(values, by(), strict=True) if is_expr(v))
     for x in of.values():
-        if (said := planes.of(x.handle)) is not None and said.turns is not None:
+        if x.laid is not None and x.laid.plane != "upright":
             known.update((id(v), X.lift(w)) for m in x.handle.get_family() for h, values, by in m.__dict__.get("_read_upright", ()) if h is m
                          for v, w in zip(values, by(), strict=True))
     pane = scene.__dict__.get("_glass")

@@ -191,7 +191,8 @@ class Ground(Surface):
         super().__init__(self, Space.ground, True)
 
     def space(self, scene=None) -> Space:
-        """Who sees it, and how it lies there. One in the world is seen by the camera of `scene`, as that first stands."""
+        """Who sees it, and how it lies there. One in the world is seen by the camera of `scene`, as that first stands:
+        this is asked in the compile, for how a camera looks that nobody has told is settled there."""
         if self.below is not None and scene is not None:
             from palladion.mobject.planes import space_of
 
