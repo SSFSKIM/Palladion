@@ -176,9 +176,9 @@ struct From {
     uint4* knots;      // the product's (Knots::at)
 };
 CopiedPlaces* placesOf(From* f) { return (CopiedPlaces*)(uint64_t(f) + 128u); }  // Metal takes no field's address
-struct Push<Light, Still> {
+struct Push<Light> {
     SkyFrame* frame;
-    uint* lists;    // kHead words, then three lists of tiles
+    uint* lists;    // kHead words, then three lists of tiles; of a frame's, among the former where its knots are
     uint* own;      // kOwnHead words, then the surfaces that ask for themselves, two words each
     uint4* work;    // Found by pixel and then by Surface::index; as much again between the filter's two passes; and as much as
                     // that for their Opens. csKnots says what a frame's first have in it
@@ -206,24 +206,19 @@ struct Push<Light, Still> {
 #if !defined(TAKE) && !defined(KEEP)
     CastScene scene;   // all that casts
     CastScene moving;  // of that, what moves, and what stands still
-    Still still;       // of a frame's view, its knots in place of the last
+    CastScene still;
 #endif
 };
-[[vk::push_constant]] ConstantBuffer<Push<uint2, CastScene>> g;
+[[vk::push_constant]] ConstantBuffer<Push<uint2>> g;
 
 #ifndef KEEP
 // A frame's knots; of another view none.
+static const uint kKnotsAt = 14u;  // of `lists`: csApart says there where they are, for the kernels with rays, whose block is full
 static const uint kKnotted = 16u;  // of SkyFrame::flags
 #ifdef TAKE
 uint4* knotted() { return ((From*)g.from)->knots; }
 #else
-[[vk::push_constant]] ConstantBuffer<Push<uint2, uint4*>> gKnots;  // the block once more, for Metal: they stand in `still`
-uint4* knotted() {
-    __target_switch {
-    case metal: return gKnots.still;
-    default: return (uint4*)(uint64_t(uint2(g.still).x) | uint64_t(uint2(g.still).y) << 32);
-    }
-}
+uint4* knotted() { return *(uint4**)(g.lists + kKnotsAt); }
 #endif
 Knots knotsOf() {
     Knots o = { knotted(), uint2(g.frame->camera.width, g.frame->camera.height) };
@@ -232,7 +227,7 @@ Knots knotsOf() {
 bool isBetween(int2 p) { return (g.frame->flags & kKnotted) != 0u && !knotsOf().apart(p); }
 // The words of a handle are a texture to read or to write, as the pass has it. In Metal no words are one: there the block
 // once more has it as what it is, and it may be read as one to write.
-[[vk::push_constant]] ConstantBuffer<Push<DescriptorHandle<RWTexture2D<float4>>, CastScene>> gMetal;
+[[vk::push_constant]] ConstantBuffer<Push<DescriptorHandle<RWTexture2D<float4>>>> gMetal;
 [ForceInline] float4 load(uint2 words, DescriptorHandle<RWTexture2D<float4>> texture, int2 p) {
     __target_switch {
     case metal: return texture.Load(p);
@@ -843,6 +838,7 @@ void csApart(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lan
     if (all(id.xy == 0u)) {
         openLists();
         g.own[kMissing + 1u] = g.own[kMissing + 2u] = 1u;
+        *(uint4**)(g.lists + kKnotsAt) = knotted();
     }
     uint from = 0u, count = 0u, its = 0u;  // the first of the pixel's surfaces that look for themselves, and their place in the list
     if (all(id.xy < size())) {

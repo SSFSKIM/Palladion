@@ -444,7 +444,6 @@ void record(RecordContext& c) {
     p.rays = {a(Of::Values), a(Of::Tiles), a(Of::Own), a(Of::Work), a(Of::Edge), a(Of::Others), a(Of::Rest), h(Of::Light), h(Of::OpenA), h(Of::OpenB), h(Of::K), h(Of::S), h(Of::More), h(Of::Scene), 0, 0};
     if (n.inputs[Scenes].size() > 1)
       p.rays.moving = handle(SlotRef::input(Scenes, first(Scenes, 1))), p.rays.still = handle(SlotRef::input(Scenes, first(Scenes, 2)));
-    if (form == Form::Frame) p.rays.still = a(Of::Knots);
     if (s.over >= kOwnBand) p.rays.edge = (s.over - kOwnBand) / 16;
     if (key) p.rays.light = p.rays.a = p.rays.b = p.rays.rest = 0;
     if (over != Over::Whole) {  // a part's place (around.slang, inList)
