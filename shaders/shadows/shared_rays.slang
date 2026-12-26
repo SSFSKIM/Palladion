@@ -358,7 +358,8 @@ void csBegin(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
 void csGather(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
     if (!theTile(group.xy, at, id.xy)) return;
     const uint w = left().wordOf(id.xy);
-    uint2 bits = uint2(g.tiles[w] | g.tiles[w + 2u] | g.tiles[w + 4u], g.tiles[w + 1u] | g.tiles[w + 3u] | g.tiles[w + 5u]);
+    uint* of = left().at;
+    const uint2 bits = uint2(of[w] | of[w + 2u] | of[w + 4u], of[w + 1u] | of[w + 3u] | of[w + 5u]);
     const uint many = countbits(bits.x) + countbits(bits.y);
     if (many > ((g.frame->knobs >> 8) != 0u ? g.frame->knobs >> 8 : 16u) || many > kFewRoom) {
         list(kWhole, id.xy);
