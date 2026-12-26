@@ -28,7 +28,7 @@ from . import looking, marks, outline
 from . import projection as pr
 from .areas import Areas, Lines, ball, net
 from .coloring import Data
-from .ground import GroundPicture, _Relief, ground_of, maps_for
+from .ground import GroundPicture, _Numbers, _Relief, ground_of, maps_for
 from .lands import Lands
 from .looking import Aim, share
 from .marks import MapLabel, MapPin, MapPoint, Way
@@ -288,12 +288,14 @@ class WorldMap(Landed, Layer):
         self._earth.set_clip(self._edge)
         self._earth._filling = True
         self.add(self._air, self._earth)
+        if ground is not None:
+            self.lay(ground)
+        if self.ground is not None and isinstance(self.ground._said, _Numbers):  # numbers cover what tells land from sea
+            self.coast  # noqa: B018
         if graticule:
             self.graticule  # noqa: B018
         if rivers:
             self.rivers  # noqa: B018
-        if ground is not None:
-            self.lay(ground)
         if relief is not False and relief is not None:
             self._mountains = _Relief(None if relief is True else relief)
             self.relief  # noqa: B018
@@ -381,7 +383,8 @@ class WorldMap(Landed, Layer):
 
     @property
     def coast(self) -> MapPath:
-        """The line between land and sea, which a map draws once it is asked for: `world.coast.set_stroke(P.WHITE, 1)`."""
+        """The line between land and sea, which a map draws once it is asked for: `world.coast.set_stroke(P.WHITE, 1)`. One made with
+        `ground=P.FieldPaint(...)` draws it from the start."""
         return self._part("_coast", lambda: MapPath("the coast", self, lambda: self.atlas.lines("coast", self.region and frozenset(self.region)), stroke_color=self._colors["line"],
                                                     stroke_width=1.0, fill_opacity=0), self.borders)
 
@@ -436,9 +439,10 @@ class WorldMap(Landed, Layer):
 
     @property
     def graticule(self) -> MapPath:
-        """The lines of the Earth's own net, every 15 degrees, once asked for: over the sea and under the land."""
+        """The lines of the Earth's own net, every 15 degrees, once asked for: over the sea and under the land, and over a ground
+        that is there by then."""
         return self._part("_graticule", lambda: MapPath("the graticule", self, net, stroke_color=self._colors["line"], stroke_width=.8,
-                                                        stroke_opacity=.35, fill_opacity=0), self._rest)
+                                                        stroke_opacity=.35, fill_opacity=0), self.borders if self._grounds else self._rest)
 
     # -- its view -------------------------------------------------------------------------------------------------------
     def _places(self, look):
