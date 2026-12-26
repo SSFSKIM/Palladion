@@ -58,6 +58,7 @@ class _Shared:
     scene: dict
     uses: list[str]
     lock_dir: Path
+    scene_lock: Path
     materializer: Materializer
 
     @classmethod
@@ -69,12 +70,14 @@ class _Shared:
         if own is None or own.stem != manifest["scene"]:
             raise MaterializerError(PROJECT_MISMATCH, f"the build declares assets of the project in {manifest['scene']}.py, and "
                                     f"palladion.json names {own.name if own else 'no script of its assets'}")
-        return cls(manifest, b.manifest, list(b.manifest.get("uses", ())), lock_dir_for(own), m)
+        return cls(manifest, b.manifest, list(b.manifest.get("uses", ())), lock_dir_for(own), Path(lock_dir), m)
 
     def check(self) -> None:
         """Before anything is spent in either scope: no id is both's, and the script says the same to every scene."""
         ids = {r["id"] for r in self.manifest["requests"]}
-        if both := sorted(ids & {r["id"] for r in self.scene["requests"]}):
+        held = LockDirectory(self.scene_lock)
+        scenes = {r["id"] for r in self.scene["requests"]} | set(held.asset_ids() if held.header_path.is_file() else ())
+        if both := sorted(ids & scenes):
             raise MaterializerError(ASSET_SCOPE_CONFLICT, f"{', '.join(both)}: declared by {self.manifest['scene']}.py for the "
                                     f"project and by scene {self.scene['scene']}; give the scene's another id", ids=tuple(both))
         if lost := sorted(set(self.uses) - ids):
