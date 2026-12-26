@@ -714,7 +714,7 @@ Taken takenAt<let Quick : bool>(uint2 id, Surface s) {
         }
         // The two tell of one light, which stands still: where one alone tells of it at once, that is enough.
         const bool first = a.found > .2, second = b.found > .2;
-        if (Quick && ((g.frame->fine == 6.0 && (a.unknown || b.unknown)) || (g.frame->fine == 4.0 && first && second && any(abs(a.light - b.light) > .1)))) {
+        if (Quick && ((g.frame->fine == 10.0 && (a.unknown || b.unknown)) || (g.frame->fine == 4.0 && first && second && any(abs(a.light - b.light) > .1)))) {
             o.light = kWaits, o.unknown = true;
             return o;
         }
@@ -792,6 +792,7 @@ struct Between {
 };
 groupshared Between groupBetween[4];
 groupshared uint groupApart[2], groupFine, groupMany, groupFirst;
+float nearIn(float was, float turned) { return g.frame->fine == 7.0 || g.frame->fine == 10.0 ? .1 + 2.5 * turned : g.frame->fine == 9.0 ? .25 + 2.5 * turned : was; }
 // Whether the four knots about a pixel are its own surface's. `is`: what they are to be, or 0: all are alike.
 bool betweenOwn(uint2 id, uint2 lane, uint2 first, uint is) {
     const uint2 low = lane / kApart, part = lane - low * kApart;
@@ -802,7 +803,7 @@ bool betweenOwn(uint2 id, uint2 lane, uint2 first, uint is) {
         if (any(on > part)) continue;  // it counts for nothing there
         const uint2 k = groupKnot[at.y * 3u + at.x];
         if (k.y == 0u || (is != 0u && (k.y >> 28 & 3u) != is)) return false;
-        if (abs(along(m, float2(id - part + on * kApart) + .5, asfloat(k.x)) - m.at) * m.tolerance > 1.0 || dot(fromOctahedral(k.y, 14), m.flat) < .98) return false;
+        if (abs(along(m, float2(id - part + on * kApart) + .5, asfloat(k.x)) - m.at) * m.tolerance > nearIn(1.0, length(fromOctahedral(k.y, 14) - m.flat)) || dot(fromOctahedral(k.y, 14), m.flat) < .98) return false;
     }
     return true;
 }
@@ -831,7 +832,7 @@ void csApart(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lan
                 continue;
             }
             even = even && (k.y >> 28 & kKnotEven) != 0u;
-            flat = flat && (k.y ^ one.y) << 2 == 0u && abs(along(m, float2((low + on) * kApart) + .5, asfloat(k.x)) - m.at) * m.tolerance < .5;
+            flat = flat && (k.y ^ one.y) << 2 == 0u && abs(along(m, float2((low + on) * kApart) + .5, asfloat(k.x)) - m.at) * m.tolerance < nearIn(.5, 0.0);
             const float4 v = aroundOf(knotsOf().knot(low + on).xy);
             least = min(least, v), most = max(most, v);
         }
@@ -861,7 +862,7 @@ void csApart(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lan
                 const float2 px = float2(p) + .5;
                 const float aside = of.plane.y * px.x + of.plane.z * px.y, depth = asfloat(first.x);
                 const float there = g.frame->camera.perspective != 0.0 ? depth * (of.plane.x + aside) : depth * of.plane.x + aside;
-                between = of.flat != 0u && (of.flat ^ first.y) << 4 == 0u && (is == 0u || (of.flat >> 28 & 3u) == is) && abs(there - of.at) * of.tolerance < .5;
+                between = of.flat != 0u && (of.flat ^ first.y) << 4 == 0u && (is == 0u || (of.flat >> 28 & 3u) == is) && abs(there - of.at) * of.tolerance < nearIn(.5, 0.0);
                 if (!between) between = betweenOwn(id.xy, lane.xy, first, is);
             }
             if (between) {
