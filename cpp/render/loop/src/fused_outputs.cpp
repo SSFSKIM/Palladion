@@ -331,7 +331,8 @@ FusedForm fused_output(FusedOutput o) {
   f.exec.modules = {module};
   if (squares(o)) f.exec.modules.push_back(shaders::fused_squares());
   for (auto& p : fused_pass::pipelines(o, module, f.id)) f.exec.pipelines.push_back(std::move(p));
-  if (squares(o)) f.exec.pipelines.push_back({shaders::fused_squares(), bits_of(o) == 10 ? "csSquareBlocks10" : "csSquareBlocks", f.id + ".stored"});
+  if (squares(o))
+    f.exec.pipelines.push_back(gpu::ComputePipelineDesc{shaders::fused_squares(), bits_of(o) == 10 ? "csSquareBlocks10" : "csSquareBlocks", f.id + ".stored"});
   f.exec.plan = [o](std::span<const NodeShape> nodes, const PlanContext& pc) { return plan(o, nodes.front(), pc); };
   f.exec.sizes = [o](const SizeContext& c) { return sizes(o, c); };
   f.exec.cpu = [o](const CpuContext& c) { fused_pass::upload(o, c, 0); };
