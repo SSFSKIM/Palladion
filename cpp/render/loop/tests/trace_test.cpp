@@ -3686,15 +3686,15 @@ TEST(TraceLoop, AnEditReadsTheViewsOfTheOneBefore) {
   EXPECT_EQ(w.draws("standin.abuf"), kSteps) << "a master drew a view an edit had stored";
 }
 
-// A run of equal frames: the first may keep what it draws, since nothing else is known to want it yet; the second stores
-// it, and the rest read it.
-TEST(TraceLoop, AHeldRunDrawsItsSharedProductsAtMostTwice) {
+// A run of equal frames: the first stores what it draws, since the next has said by then that it wants it, and the rest read
+// it. In a window of one nobody has, so the first may keep it and the second stores it.
+TEST(TraceLoop, AHeldRunDrawsItsSharedProductsOnce) {
   for (const std::uint32_t window : {1u, 3u}) {
     SCOPED_TRACE("window " + std::to_string(window));
     ShotRig w;
     const auto sink = w.add(1, Class::Master, 1, 12, window, kStill, kStill);
     w.delivered(1, *sink, 12);
-    EXPECT_LE(w.draws("standin.abuf"), 2u);
+    EXPECT_LE(w.draws("standin.abuf"), window == 1 ? 2u : 1u);
     const Engine::KeptAsks asks = w.r.engine->keptAsks(1);
     std::printf("[trace] HeldRun window %u: view drawn %u; kept products asked for again: %llu while their "
                 "keeper was live, %llu after\n",
@@ -5458,15 +5458,16 @@ TEST(TraceLoop, AStreamsFirstFrameGoesAlone) {
   for (const std::uint32_t window : {4u, 16u, 26u}) {
     SCOPED_TRACE(window);
     std::mutex m;
-    std::vector<std::uint32_t> began, byThen;  // the positions described, in order: all, and by the first frame's end
+    std::vector<std::uint32_t> began;  // the positions described, in order
+    std::set<std::uint32_t> byThen;    // those whose frames were made by the first one's end
     std::uint32_t draws = 0;                   // of the first frame
     ShotRig w;
     w.r.gpu->decide = [&](const std::vector<SubmittedSegment>& segs) {
       Decision d;
       if (segs.front().pos) return d;
-      std::this_thread::sleep_for(20ms);  // an open window would be described meanwhile
+      std::this_thread::sleep_for(20ms);  // an open window's frames would be made meanwhile
+      for (const ShotRig::Made& x : w.of(1)) byThen.insert(x.pos);
       std::lock_guard l(m);
-      byThen = began;
       d.overflow = draws < 2;
       d.scale = 64 << draws++;
       return d;
@@ -5484,7 +5485,7 @@ TEST(TraceLoop, AStreamsFirstFrameGoesAlone) {
     w.delivered(1, *sink, 40);
     std::lock_guard l(m);
     EXPECT_EQ(draws, 3u);
-    EXPECT_EQ(byThen, std::vector<std::uint32_t>{0});
+    EXPECT_EQ(byThen, std::set<std::uint32_t>{0});
     EXPECT_EQ(began.size(), 40u);
   }
 }
@@ -5632,7 +5633,7 @@ TEST(TraceLoop, OneFrameWaitsBehindTheRunningOne) {
 
 // The pool takes an edit's tasks before a master's that have waited longer: with both threads held inside a master's
 // descriptions and the rest of its window queued, the edit that comes then is described next. (The master's first
-// position passes: its window opens behind it.)
+// two positions pass: its window opens behind them.)
 TEST(TraceLoop, AnEditsTasksGoFirst) {
   struct Gated final : JobSource {
     std::shared_ptr<JobSource> of;
@@ -5641,7 +5642,7 @@ TEST(TraceLoop, AnEditsTasksGoFirst) {
     std::vector<JobId>* began = nullptr;
     std::atomic<std::size_t>* free = nullptr;
     std::shared_ptr<const Described> describe(std::uint32_t s, std::uint32_t pos) override {
-      if (job == 1 && pos == 0) return of->describe(s, pos);
+      if (job == 1 && pos < 2) return of->describe(s, pos);
       std::size_t at = 0;
       {
         std::lock_guard l(*m);

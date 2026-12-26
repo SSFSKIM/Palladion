@@ -331,6 +331,7 @@ enum class Mutation : std::uint8_t {
   JudgedBeforeTrust,         // a frame too large as it is fails though it reads what isn't trusted yet     -> progress
   WalksAgainAtOnce,          // ... or walks again before that is trusted                                   -> walks
   WalksBeforeDescribed,      // a frame's walk doesn't wait for the wants of an earlier one               -> order
+  FirstWalksUntold,          // ... nor a stream's first for those of the next                            -> order
   GivenForgotten,            // a frame that doesn't make what it was given keeps the claim to it           -> claims
   GivenPastItsWalk,          // a frame is given what its walk has already passed without the store       -> walks
   PackedAgain,               // a position that lost its work to another's rejection is packed again     -> progress
@@ -947,7 +948,9 @@ struct Config {
   // A stream starts with one position, which so gets the pool's and the GPU's first turn, and its window opens once a
   // round of that position is clean. A frame can overflow several times over, each time by a pool that the one before
   // hid, so a scene whose sizes nobody has learned loses one frame to them and not a window of them. On in the engine;
-  // off in the model's worlds that need several positions to start together.
+  // off in the model's worlds that need several positions to start together. A master's first frame walks once the next one
+  // is described: what the two share it then stores, and keeps to itself only what is its own. An edit's doesn't wait, since
+  // its first picture is what an author waits for. The rest of the window is described while the first is on the GPU.
   bool firstAlone = false;
   // How many frames are enough before one of a shape that has not been told of (Event::enough). 0: as many as there are.
   std::uint32_t untold = 0;
@@ -1601,6 +1604,7 @@ class Core {
   void commitHeads();
   void startAttempts();
   bool windowOpen(const Stream& st, std::uint32_t end) const;  // Config::firstAlone
+  bool behindNext(const Attempt& a) const;                     // ... whether the first frame waits for the next one's wants
   // StreamSpec::starts: whether `pos` waits for the verdict of the start before it, and whether `a` is one others wait for.
   bool behindStart(const Stream& st, std::uint32_t pos) const;
   bool leadsShot(const Attempt& a) const;

@@ -391,15 +391,18 @@ TEST(Model, TwoJobsShareOneDevice) {
   expectComplete(r);
 }
 
-// first-alone (Config::firstAlone, the engine's setting): a stream's first position is described and made alone, and the
-// next one begins at its clean verdict. An overflow of the first, whose retry goes alone too, and an edit that arrives at
-// any point, before that verdict too, find the same end.
-WorldConfig firstAlone(bool edit) {
-  WorldConfig w = world(edit ? "first-alone/edit" : "first-alone/overflow", 2);
+// first-alone (Config::firstAlone, the engine's setting): a stream's first position is made alone, and the next one begins at
+// its clean verdict. An overflow of the first, whose retry goes alone too, and an edit that arrives at any point, before that
+// verdict too, find the same end. The next is described meanwhile, however late that comes, and the first walks after it (told).
+WorldConfig firstAlone(const std::string& what) {
+  WorldConfig w = world("first-alone/" + what, what == "told" ? 3 : 2);
   w.core.firstAlone = true;
   w.jobs.push_back(job(1, 2, 1, 0, 2));
-  if (edit) {
+  if (what == "edit") {
     w.jobs.push_back(editJob(2, 1, 1, true));
+  } else if (what == "told") {
+    for (PositionPlan& p : w.jobs[0].positions) p.reads = {kK}, p.describedLate = true;
+    w.products[kK] = UnitPlan{};
   } else {
     w.jobs[0].positions[0].frame.overflow = true;
     w.jobs[0].positions[0].frame.demand = 2;
@@ -407,17 +410,18 @@ WorldConfig firstAlone(bool edit) {
   return w;
 }
 TEST(Model, AStreamsFirstPositionStartsAlone) {
-  for (const bool edit : {false, true}) {
-    const Result r = run(firstAlone(edit));
+  for (const std::string what : {"overflow", "edit", "told"}) {
+    const Result r = run(firstAlone(what));
     ASSERT_TRUE(r.ok) << r.violation;
     expectComplete(r);
-    EXPECT_GT(edit ? r.witness.lateJobs : r.witness.retries, 0u);
-    EXPECT_EQ(r.witness.ends, std::set<std::string>{edit ? "none;none;" : "none;"});
+    if (what != "told") EXPECT_GT(what == "edit" ? r.witness.lateJobs : r.witness.retries, 0u);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{what == "edit" ? "none;none;" : "none;"});
   }
 }
-TEST(Mutant, WindowOpensAtOnce) { expectRed(firstAlone(false), Mutation::WindowOpensAtOnce, "window:"); }
-TEST(Mutant, WindowOpensAtSubmit) { expectRed(firstAlone(false), Mutation::WindowOpensAtSubmit, "window:"); }
-TEST(Mutant, WindowOpensAtRetry) { expectRed(firstAlone(false), Mutation::WindowOpensAtRetry, "window:"); }
+TEST(Mutant, WindowOpensAtOnce) { expectRed(firstAlone("overflow"), Mutation::WindowOpensAtOnce, "window:"); }
+TEST(Mutant, WindowOpensAtSubmit) { expectRed(firstAlone("overflow"), Mutation::WindowOpensAtSubmit, "window:"); }
+TEST(Mutant, FirstWalksUntold) { expectRed(firstAlone("told"), Mutation::FirstWalksUntold, "order:"); }
+TEST(Mutant, WindowOpensAtRetry) { expectRed(firstAlone("overflow"), Mutation::WindowOpensAtRetry, "window:"); }
 
 // enough (Event::enough): how many frames keep the GPU busy falls while more of them are under way, or rises again. A frame
 // begins only where fewer than that before it are unfinished; what is under way stays, and so does the winner's turn beside

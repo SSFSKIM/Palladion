@@ -226,6 +226,7 @@ const char* name(Mutation m) {
     case Mutation::JudgedBeforeTrust: return "judged-before-trust";
     case Mutation::WalksAgainAtOnce: return "walks-again-at-once";
     case Mutation::WalksBeforeDescribed: return "walks-before-described";
+    case Mutation::FirstWalksUntold: return "first-walks-untold";
     case Mutation::GivenForgotten: return "given-forgotten";
     case Mutation::GivenPastItsWalk: return "given-past-its-walk";
     case Mutation::HostsBehindLater: return "hosts-behind-later";
@@ -5523,7 +5524,7 @@ bool Core::advance(Attempt& a, bool winner) {
       if (!winner && !mayTake(a, Take::Walk)) return false;
       if (!takeSurface(a, winner)) return false;
       if (!takeSet(a, winner)) return false;
-      if (behindWants(a)) return false;
+      if (behindWants(a) || behindNext(a)) return false;
       a.phase = Phase::Instantiating;
       a.kept.clear();
       a.req = next();
@@ -5613,8 +5614,14 @@ bool Core::windowOpen(const Stream& st, std::uint32_t end) const {
   if (a && a->death == Death::None &&
       (a->phase >= opens || (config_.mutation == Mutation::WindowOpensAtRetry && a->rounds.size() > 1))) return true;
   for (std::uint32_t p = 1; p < end; ++p)
-    if (const Position& later = st.positions[p]; later.describing || later.described) return true;
+    if (const Position& later = st.positions[p]; later.tried) return true;
   return false;
+}
+
+bool Core::behindNext(const Attempt& a) const {
+  const Stream& st = streams_[a.stream];
+  return config_.firstAlone && !a.pos && a.cls == Class::Master && st.positions.size() > 1 && st.positions[1].describing &&
+         config_.mutation != Mutation::FirstWalksUntold;
 }
 
 // More would wait their turn on the GPU with their memory held, and be thrown away when an author edits. The streams of a
@@ -5677,7 +5684,7 @@ bool Core::passedByStart(const Attempt& a) const {
 
 void Core::startAttempts() {
   // One position: described first, then given an attempt.
-  const auto startAt = [&](JobId jid, std::uint32_t si, std::uint32_t p) {
+  const auto startAt = [&](JobId jid, std::uint32_t si, std::uint32_t p, bool begins = true) {
     Stream& st = streams_[si];
     Position& pos = st.positions[p];
     if (pos.committed || pos.stopped || pos.current || pos.returning) return;
@@ -5694,7 +5701,7 @@ void Core::startAttempts() {
       }
       return;
     }
-    if (behindStart(st, p) || (config_.mutation != Mutation::BeginsPastEnough && enoughBefore(si, p))) return;
+    if (!begins || behindStart(st, p) || (config_.mutation != Mutation::BeginsPastEnough && enoughBefore(si, p))) return;
     Attempt a;
     a.id = ++nextAttempt_;
     a.job = jid;
@@ -5735,19 +5742,28 @@ void Core::startAttempts() {
     return;
   }
   // The nearest to their heads first, whichever stream they are of (enoughBefore).
-  std::vector<std::pair<std::uint32_t, std::uint32_t>> open;  // the streams that have positions to give, and how far each goes
+  struct Open {  // a stream that has positions to give, how many from its head, and how many of them begin
+    std::uint32_t stream = 0, described = 0, begun = 0;
+  };
+  std::vector<Open> open;
   std::uint32_t furthest = 0;
   for (const std::uint32_t si : openStreams_) {
     const Stream& st = streams_[si];
     const Job& j = jobs_.at(st.job);
     if (j.stopped || st.finishing || st.finished) continue;
-    std::uint32_t end = std::min<std::uint32_t>(std::uint32_t(st.positions.size()), st.head + j.spec.window);
-    if (st.head + 1 < end && !windowOpen(st, end)) end = st.head + 1;
-    if (st.head < end) open.emplace_back(si, end - st.head), furthest = std::max(furthest, end - st.head);
+    const std::uint32_t end = std::min<std::uint32_t>(std::uint32_t(st.positions.size()), st.head + j.spec.window);
+    if (st.head >= end) continue;
+    const std::uint32_t n = end - st.head;
+    const bool narrow = n > 1 && !windowOpen(st, end);
+    // While the first is alone: a master's next, whose wants it waits for, and the rest once the first is on the GPU, where they
+    // take no thread from it.
+    const Attempt* first = narrow ? attempt(st.positions[0].current) : nullptr;
+    const std::uint32_t told = !narrow || (first && first->phase >= Phase::Submitted) ? n : j.spec.cls == Class::Master ? 2 : 1;
+    open.push_back({si, told, narrow ? 1 : n}), furthest = std::max(furthest, told);
   }
   for (std::uint32_t d = 0; d < furthest; ++d)
-    for (const auto& [si, n] : open)
-      if (d < n) startAt(streams_[si].job, si, streams_[si].head + d);
+    for (const Open& o : open)
+      if (d < o.described) startAt(streams_[o.stream].job, o.stream, streams_[o.stream].head + d, d < o.begun);
 }
 
 void Core::commitHeads() {

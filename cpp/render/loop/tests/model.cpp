@@ -3267,7 +3267,13 @@ void World::apply(Core& core, const Action& a) {
       if (cfg.core.mastersAhead) editStep(core, e, out);
       if (cfg.core.firstAlone && violation.empty())
         for (const Effect& x : out) {
-          if (x.kind != Effect::Kind::Describe) continue;
+          if (x.kind == Effect::Kind::Instantiate && !x.pos && jobPlan(x.job).spec.cls == Class::Master && attemptsBegun.count(x.att) == 0) {
+            const auto next = [&](const auto& y, auto kind) { return y.kind == kind && y.stream == x.stream && y.pos == 1; };
+            if (std::ranges::any_of(pool, [&](const Effect& y) { return next(y, Effect::Kind::Describe); }) ||
+                std::ranges::any_of(events, [&](const Event& y) { return next(y, Event::Kind::Described); }))
+              violation = "order: the first position walks before the next has said what it wants";
+          }
+          if (x.kind != Effect::Kind::Guard || x.flag) continue;
           const auto [head, phase] = core.head(x.stream);
           std::uint32_t& begun = begunTo[x.stream];
           if (x.pos && !head && !begun && (phase < Phase::Final || phase > Phase::Committed)) {
