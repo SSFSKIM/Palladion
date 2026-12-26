@@ -2065,7 +2065,8 @@ def _look(file, node, name, slot, clear=False, inside=()):
         rough = max(rough, .6) if isinstance(rough, float) else .6
     encoded = lambda c: tuple(float(v) for v in np.where(np.asarray(c, float) <= .0031308, 12.92 * np.asarray(c, float), 1.055 * np.maximum(np.asarray(c, float), 0) ** (1 / 2.4) - .055))  # noqa: E731
     color = _picture(file, own, look.get("alpha") is not None, (name, inside) if name in inside else None) if own in file.pictures else encoded(k.get("color", tint[:3]))
-    surface_look(node, "Figure", material=None, color=color, default=(.6, .6, .6), metalness=float(k.get("metal", 0.0)), roughness=rough)
+    surface_look(node, "Figure", material=None, color=color, default=(.6, .6, .6), metalness=float(k.get("metal", 0.0)), roughness=rough,
+                 normal=_picture(file, f"{name}/normal", False) if f"{name}/normal" in file.pictures else None)
     if "glows" in look:
         node.emission, node.casts_shadows = tuple(look["glows"]), False  # a lamp set in it is not shut in
     if look.get("alpha") == "mix" and own in file.pictures:  # `engine.shapes` doesn't draw such a picture under lamps yet: what shines on an eye, a veil
