@@ -1107,7 +1107,7 @@ class ScriptState:
             for leaf in unit:
                 leaf.held = self._held(leaf, holds, order)
                 self._fits_now(leaf, waiting)
-                if self._inside and leaf.decision.kind != _NOOP:
+                if self.worn and leaf.decision.kind != _NOOP:
                     self._apart_from_its_whole(leaf.item)
             self.along.before(unit)
             if (len(unit) > 1 or unit[0].spans) and self._together(unit, writing):
@@ -2163,8 +2163,11 @@ class ScriptState:
         the build, so a read of the whole is not answered here from then on."""
         from palladion.mobject.membership import reachable
 
-        its = {id(x) for h in _touched(item) for x in reachable([h])}
-        for whole in {id(w): w for k in its if (w := self._inside.get(k)) is not None and id(w) not in its}.values():
+        found = [x for h in _touched(item) for x in reachable([h])]
+        its = {id(x) for x in found}
+        wholes = [w for k in its if (w := self._inside.get(k)) is not None]  # and of letters, which none had asked for by then
+        wholes += [o for o in _contributors(found) if id(o) in self.worn]
+        for whole in {id(w): w for w in wholes if id(w) not in its}.values():
             self._mark(whole, _Unknown(item, f"acts on a part of {whole!r} alone, whose parts are not those it was made with "
                                              "since a play gave it another form", _PAINT if _paints_only(item) else None,
                                        remedy=f"Read {whole!r} before that line, or act on the whole of it. "))
@@ -2567,7 +2570,8 @@ class ScriptState:
         whole = False  # a read a placement leaves answered, of an object it moves as a whole
         for x, mark in self._marks(family):
             edit, placing = self._copying
-            if mark.refuses(name, h, x) and not (placing and (
+            letter = id(x) in self.worn and not any(x is y for y in family)  # `h` is a part of what looks like another now
+            if (letter or mark.refuses(name, h, x)) and not (placing and (
                     mark.reads is _POINTS or x is h and self.unplaced(h) and len(mark.fields) == 1)):
                 _refuse_unknown(h, name, x, mark, edit)
             partly = True
