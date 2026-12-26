@@ -35,9 +35,9 @@ from palladion.rig.points import Place
 from palladion.rig.sheet import Lying, _keeper, _top, at_rest, bring, cuts, lying, ride
 
 from . import form as F
-from .through import Stood, screens
+from .through import Stood, _plain, _thick, screens
 
-__all__ = ["Lamp", "Palette", "Form", "Ball", "Capsule", "Dent", "Flat", "Hollow"]
+__all__ = ["Lamp", "Palette", "Form", "Ball", "Capsule", "Dent", "Flat", "Hollow", "Ground", "Glass"]
 
 # The key lamp's borders: where each lies in how far a place is turned to the lamp, how wide it is, how strong the lamp must
 # be for it (LightGain, cut), and how much it covers.
@@ -82,7 +82,11 @@ class Lamp(Dot):
     `through=panes`: it lights only where the panes are, as through a window, and `behind=leaves`: only where they aren't. Either
     is drawn where that light or shade is to fall on the picture as the film begins, isn't seen itself, and moves and turns as any
     object does; the lamp's own moves carry the light over what it falls on. It stands `away` before the picture: half of the way to a
-    near lamp, and for a far one as far as it is wide. `soft`, a tracker too, is how wide its edge is, in how thick its shapes are, and wider on what lies farther from it."""
+    near lamp, and for a far one as far as it is wide. `soft`, a tracker too, is how wide its edge is, in how thick its shapes are, and wider on what lies farther from it.
+
+    In a drawing that has a `P.Ground`, `front=ground.under(foot)` is how far away a lamp is that stands or hangs over that place, what it shines
+    through is drawn where its light falls on the floor or the wall that is there, `away=ground.wall(-1)` has that stand in the wall, a
+    window that is in the picture, and `soft` of a lamp without one is how much wider the edges of shadows get for each unit they come."""
 
     def __init__(self, at=None, *, direction=None, front=1.5, color=F.LAMP, strength=1.0, reach=None, through=None, behind=None, away=None, soft=None, key: str | None = None):
         if (at is None) == (direction is None):
@@ -104,12 +108,15 @@ class Lamp(Dot):
             far = X.sqrt(x * x + y * y + z * z)
             lamp.translation = (x / far, y / far, z / far)
         else:
-            self.front = ValueTracker(_number("how far a lamp is before the picture", front, None))
+            self.over = front.ground if isinstance(front, Under) else None
+            self.front = ValueTracker(_number("how far a lamp is before the picture", front.z if self.over else front, None))
             self.reach = ValueTracker(0.0 if reach is None else _number("a lamp's reach", reach))
             lamp.translation, lamp.reach = (0.0, 0.0, self.front.value), self.reach.value
         lamp.gain = self.strength.value * self.node.read("opacity") * self.node.read("visible") * self.node.read("stroke_opacity")
         self.node.add(lamp, self.strength.node, *(() if self.far else (self.front.node, self.reach.node)))
-        self._screens, self.soft = screens(through, behind, away, soft, z if self.far else None)
+        self._screens, self.soft = screens(through, behind, away, soft)
+        #: What the edge of a shadow in a space gains for each unit it comes (`ground.Sheet`).
+        self.spreads = SPREADS if self._screens or self.soft is None else self.soft.value
         if self.soft is not None:
             self.node.add(self.soft.node)
 
@@ -278,6 +285,9 @@ class Hollow(Form):
         return _swelled(body.sunk(k, k, self.depth), _paint._inverse(place))
 
 
+from .ground import CRISP, SPREADS, Glass, Ground, Sheet, Surface, Under, shone, things, throws  # noqa: E402  (they are forms as those above)
+
+
 # -- light on an object ----------------------------------------------------------------------------------------------------
 @dataclass
 class Light:
@@ -389,14 +399,29 @@ def lit(h, lamps: tuple, form, palette, shade, more, edge, grain, brush, torn, s
     said = {id(m.node): (a, b, c or (_WALL if isinstance(a, Flat) else _as_known(m))) for m, a, b, c in zip(shapes, *said)}
     out = Light(lamps, ValueTracker(_number("more light", more, None)), ValueTracker(_number("a light's edge", edge)),
                 ValueTracker(_number("how much of the light a shadow takes", shadow)), tuple(_one_color("the shade", shade)))
+    named = [] if casts is None else [casts] if isinstance(casts, (Mobject, Glass)) else list(casts)
     grain, brush, torn = (float(_number(what, v)) for what, v in (("a light's grain", grain), ("its brush", brush), ("how torn its borders are", torn)))
-    objects, others = _objects(h, shapes, casts)
+    objects, others = _objects(h, shapes, None if casts is None else [c.thing if isinstance(c, Glass) else c for c in named])
     level = {id(m.node) for m in shapes if isinstance(said[id(m.node)][0], Flat)}  # a wall is no part of the body that stands before it
     bodies = [body for some in ([m for m in shapes if id(m.node) not in level], *([m] for m in shapes if id(m.node) in level)) if some for body in _as_drawn(some, objects)]
     if odd := next((p for body in bodies for p in body.placed if not p.lines and (said[id(p.node)][0] is None or isinstance(said[id(p.node)][0], Hollow))), None):
         raise NotImplementedError(f"{_paint._named(odd.node)} has no fixed outline to swell into a form: say its form, `set_light(lamp, form=P.Form(...))`")
     light_bodies(bodies, said, out, grain, brush, torn, others)
+    if any(isinstance(a, Surface) for a, *_ in said.values()):
+        stand = things(named, _outline_places)
+        for m in shapes:
+            if isinstance(m.node.lit.form, Surface):
+                m.node.lit.things = stand
+    elif odd := next((c for c in named if isinstance(c, Glass)), None):
+        raise NotImplementedError(f"P.Glass({odd.thing!r}) throws its colours on a ground alone, `set_light(lamp, form=P.Ground(...), casts=...)`")
     return out
+
+
+def _outline_places(h) -> np.ndarray:
+    """The points of what is drawn, in the scene, as the film begins."""
+    from palladion.rig.reads import as_it_begins
+
+    return np.array([[as_it_begins(v) if isinstance(v, Expr) else float(v) for v in p] for p in h.get_all_points()[:, :2]]).reshape(-1, 2)
 
 
 def reached(h, share) -> None:
@@ -437,9 +462,8 @@ def _objects(h, shapes: list, casts) -> tuple[dict, list[Lit]]:
     for k, member in enumerate(h._submobjects):
         out.update({id(m.node): (k + 1, None) for m in member.get_family() if id(m.node) in out})
     if casts is not None:
-        named = [casts] if isinstance(casts, Mobject) else list(casts)
         out = {n: (k, False) for n, (k, _) in out.items()}
-        for k, member in enumerate(named):
+        for k, member in enumerate(casts):
             every = _shapes(member) if isinstance(member, Mobject) and not isinstance(member, Place) else []  # a joint is only a place
             if not every:
                 raise ValueError(f"casts= names what throws a shadow, and {member!r} has no shapes")
@@ -787,7 +811,7 @@ class Lit:
     own coordinates to the drawing's when it was lit, and `verbs` and `points` were its outline then, None for one that a figure
     bent, which nothing edits. `figure`: the same for all that was lit at once, and another for that of a copy; `others`: what else
     throws its shadow on it, its node and how it lies. What is there for its shadow alone has a body and a place. `sunk`: the hollow that
-    it is or lies in, by which shape of the body that is, and how deep."""
+    it is or lies in, by which shape of the body that is, and how deep. `things`: what throws its shadow on it in a space (`ground.Thing`)."""
 
     body: Body
     k: int
@@ -805,13 +829,14 @@ class Lit:
     figure: object = None
     others: tuple = ()
     sunk: tuple | None = None
+    things: Sequence = ()
 
     def under(self, memo: dict) -> Lit:
         """It on a copy that `memo` made: lit by the lamps copied with it, and by the same ones where they weren't."""
         lamps = tuple(memo.get(id(lamp), lamp) for lamp in self.lamps)
         figure = memo.setdefault(("figure", id(self.figure)), object())
         return replace(self, lamps=lamps, form=self.form and self.form._under(memo), figure=figure,
-                       others=tuple((memo.get(id(node), node), on) for node, on in self.others))
+                       others=tuple((memo.get(id(node), node), on) for node, on in self.others), things=[t.under(memo) for t in self.things])
 
     def now(self, node) -> tuple:
         """The map from the node's own coordinates to the drawing's as it was lit. An edit since, or a copy placed elsewhere,
@@ -1062,13 +1087,14 @@ def settle(core, nets: dict) -> None:
             if not lamp.far and isinstance(lamp.node, Path) and not isinstance(lamp.node.points, tuple):
                 p = np.asarray(lamp.node.points).reshape(-1, 2)
                 x, y = (p.min(0) + p.max(0)) / 2
-                lamp._lamp.translation = (float(x), float(y), lamp.front.value)
+                lamp._lamp.translation = (float(x), float(y), lamp.front.value) if lamp.over is None else _over(lamp, float(x), float(y))
             lamp._lamp.fill_color = _now(lamp.node)
         node.rest = at_rest(core, node, nets)
         _on(node, paint)
         node.fill_paint = PaintUse(paint, unit="user" if node.rest is None else "rest")
     nodes = [n for n in nodes if id(n) in lit and n.fill_paint is not None and isinstance(n.fill_paint.node, FormPaint)]
     _cast(core, nodes)
+    _stand(core, nodes)
     _let_through(core, nodes)
     _share(nodes)
     if bare := [_paint._named(n) for said, n in bare.items() if said not in shone]:
@@ -1077,6 +1103,15 @@ def settle(core, nets: dict) -> None:
     if kept:
         warnings.warn(f"set_light: {', '.join(sorted(set(kept)))} keep their gradient or picture and are not lit, for the palette has "
                       "all colours of the light: leave `palette=` out, and the lamps shine on what is there", stacklevel=2)
+
+
+def _over(lamp, x: float, y: float) -> tuple:
+    """Where a lamp is that is drawn in a space, over a place of its ground, in the lamp's own coordinates, its drawn middle at (x, y)."""
+    a, b, c, d, e, f = (lamp.node.read_world(k) for k in (0, 1, 4, 5, 12, 13))
+    z, area = lamp.front.value, a * d - b * c
+    at = a * x + c * y + e, b * x + d * y + f
+    u, v = (p - q for p, q in zip(lamp.over.eye.at(*at, z), at))
+    return x + (d * u - c * v) / area, y + (a * v - b * u) / area, z / X.sqrt(abs(area))
 
 
 def _share(nodes: list) -> None:
@@ -1133,7 +1168,7 @@ def _cast(core, nodes: list) -> None:
     drawings: dict = {}
     for node in nodes:
         on = node.lit
-        if on.said.shades() and on.body.filled[on.k] and any(not lamp.far for lamp in on.lamps):
+        if on.said.shades() and on.body.filled[on.k] and (on.things or any(not lamp.far for lamp in on.lamps)):
             drawings.setdefault(id(on.figure), []).append((node, on))
     painted, same, made = _painted(core.root) if drawings else {}, {}, {}
 
@@ -1176,7 +1211,9 @@ def _cast(core, nodes: list) -> None:
             flats = [FormCaster(picture.source, picture=picture, height=LAYER_LIES * high, lies=True, far=LAYER_FAR * LAYER_LIES * high) for name, high in over.items()
                      if (picture := _outline_of(*layers[of][name], name, made))]
             ridges = _ridges(core, *lowest[of][1:], made) if layer is not None and not layer[1] and id(node) in lit and of in lowest else ()
-            if others or flats or ridges:
+            if on.things and id(node) in lit:
+                on.things_limbs = [t for t in thrown if t.of != of]
+            elif (others or flats or ridges) and any(not lamp.far for lamp in on.lamps):
                 paint = node.fill_paint.node
                 reach = max([SHADOW_REACH * t.thick / body.scale for t in others] + [LAYER_REACH * c.height for c in flats] + [c.reach for c in ridges]) * size
                 paint.casters = (*(t.caster(lies=not isinstance(on.form, Flat) and (body.thing is not None or t.of[0] != id(body))) for t in others), *flats, *(c.caster for c in ridges))
@@ -1200,8 +1237,66 @@ def _cast(core, nodes: list) -> None:
                     high = SHEET_LIES * float(max(np.ptp(np.vstack(all_of), 0)))
                     shapes = [node] if body.thing is None else [n for n, filled in zip(body.nodes, body.filled) if filled]
                     throws, wide = functools.partial(_sheet, shapes, high * size, throws, made.setdefault((id(body), id(node), "sheet"), {})), high * LAYER_REACH / SHADOW_REACH
-                thrown.append(_Thrown(of, throws, wide * body.scale, goes, _box(all_of, m), wide * _size_of(m), body.turns))
+                thrown.append(_Thrown(of, throws, wide * body.scale, goes, _box(all_of, m), wide * _size_of(m), body.turns, node))
 
+
+
+#: How wide a straight edge is that is as soft as a Gaussian of width 1.
+_RAMP = 12 ** .5
+
+
+def _stand(core, nodes: list) -> None:
+    """Has what stands on a ground take the lamps from what lies in that space, and be lit where it stands."""
+    lie = [node for node in nodes if isinstance(node.lit.form, Surface)]
+    sheets: dict = {}
+    shown = [(node.lit.form, functools.partial(_holds_place, node)) for node in lie]
+    for node in lie:
+        lit = node.lit
+        if not lit.things or not lit.said.shades():
+            continue
+        stand = []
+        for thing in lit.things:
+            if (key := (id(thing.node), id(lit.form.ground))) not in sheets:
+                sheets[key] = Sheet(core.root, thing, lit.form, shown)
+            stand.append(sheets[key])
+        limbs: dict = {}
+        for t in lit.__dict__.pop("things_limbs", ()):
+            up = t.node
+            while up is not None and not any(thing.node is up for thing in lit.things):
+                up = up.parent
+            if up is not None and (by := t.caster(lies=False)).picture is None:
+                limbs.setdefault(id(up), []).append(by)
+        paint = node.fill_paint.node
+        paint.casters = throws(stand, limbs, lit.lamps, lit.said.shadow.value)
+        size = _size_of(_paint._inverse(lit.now(node)))
+        big = max(t.size for t in lit.things)
+        paint.shadow = 0.0, _RAMP * CRISP * big * size, 0.0, _RAMP * max(_begun(lamp.spreads) for lamp in lit.lamps)
+        if _top(lit.said.shadow.node) is not core.root:
+            core.root.add(lit.said.shadow.node)
+        for light in (c for c in paint.children if isinstance(c, FormLight)):
+            light.shadowed = lit.said.shadow.value
+    for sheet in [s for s in sheets.values() if s.stood is not None]:
+        below = {id(n) for n in _under(sheet.thing.node)}
+        for node in nodes:
+            if id(node) in below and not isinstance(node.lit.form, Surface):
+                node.fill_paint.node.stands = sheet.stood
+
+
+def _begun(v) -> float:
+    from palladion.rig.reads import as_it_begins
+
+    return as_it_begins(v) if isinstance(v, Expr) else float(v)
+
+
+def _holds_place(node, at) -> bool:
+    """Whether a lit shape is drawn over a place of the picture, as it was lit."""
+    lit, holds = node.lit, 0
+    for p in lit.body.lines[lit.k]:
+        q = np.roll(p, -1, 0)
+        up = (p[:, 1] > at[1]) != (q[:, 1] > at[1])
+        with np.errstate(all="ignore"):
+            holds += int((up & (at[0] < p[:, 0] + (at[1] - p[:, 1]) * (q[:, 0] - p[:, 0]) / (q[:, 1] - p[:, 1]))).sum())
+    return holds % 2 == 1
 
 
 def _let_through(core, nodes: list) -> None:
@@ -1216,8 +1311,12 @@ def _let_through(core, nodes: list) -> None:
         lit, casters = node.lit, []
         for lamp in lit.lamps:
             if id(lamp) not in screens:
-                screens[id(lamp)] = [Stood(core.root, lamp, screen) for screen in lamp._screens]
-            if screens[id(lamp)]:
+                lie = [n for n in nodes if lamp in n.lit.lamps]
+                spaced = any(isinstance(n.lit.form, Surface) for n in lie) or any(isinstance(s.away, Surface) for s in lamp._screens)
+                screens[id(lamp)] = [_in_space(core.root, lamp, screen, lie, highs) if spaced else Stood(core.root, lamp, screen) for screen in lamp._screens]
+            if screens[id(lamp)] and isinstance(screens[id(lamp)][0], FormCaster):
+                casters += screens[id(lamp)]
+            elif screens[id(lamp)]:
                 high = lit.form.height if isinstance(lit.form, Flat) else highs.get(id(lit.figure), 0.0)
                 casters += [stood.takes(0.0 if is_expr(high) else high) for stood in screens[id(lamp)]]
         if lit.sunk is not None and (rim := by_place.get((id(lit.figure), id(lit.body), lit.sunk[0]))) is not None:
@@ -1238,6 +1337,27 @@ def _let_through(core, nodes: list) -> None:
         if casters:
             paint = node.fill_paint.node
             paint.casters = (*paint.casters, *casters)
+
+
+def _in_space(core_root, lamp, screen, lie: list, highs: dict) -> FormCaster:
+    """What a lamp shines through that lights a space (`ground.shone`), of which `lie` are the shapes."""
+    lit = []
+    for node in lie:
+        form, lines = node.lit.form, node.lit.body.lines[node.lit.k]
+        p = np.vstack(lines) if lines else np.zeros((1, 2))
+        p = p[np.unique(np.linspace(0, len(p) - 1, 33).astype(int))]
+        if isinstance(form, Surface):
+            lit.append((form, functools.partial(_holds_place, node), np.array([form.drawn(*map(float, q)) for q in p])))
+            continue
+        z = float(_begun(form.height)) if isinstance(form, Flat) else highs.get(id(node.lit.figure), 0.0)
+        if (on := node.fill_paint.node.stands) is not None:
+            eye = next(n.lit.form for n in lie if isinstance(n.lit.form, Surface)).ground.eye
+            z += -_begun(on.components[3])
+            p = np.array([eye.at(*map(float, q), z)[:2] for q in p])
+        lit.append((None, None, np.column_stack([p, np.full(len(p), z)])))
+    points = _outline_places(screen)
+    plain = screen.word == "behind" or _plain(screen)
+    return shone(core_root, lamp, screen, points, lamp.soft.value * _thick(points, screen) / 2, lit, plain)
 
 
 def _depth(node) -> float:
@@ -1302,6 +1422,7 @@ class _Thrown(NamedTuple):
     box: tuple | None
     beside: float
     turns: tuple = ()
+    node: object = None
 
 
 def _outline_of(high: float, node, name, made: dict) -> SoftPicture | None:

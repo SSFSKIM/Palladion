@@ -28,16 +28,14 @@ from . import form as F
 SOFT = .12
 
 
-def screens(through, behind, away, soft, high) -> tuple[tuple[_Screen, ...], ValueTracker | None]:
-    """What a lamp shines through and past, and how soft the edge of its light is; `high` the third number of the direction of one far away."""
+def screens(through, behind, away, soft) -> tuple[tuple[_Screen, ...], ValueTracker | None]:
+    """What a lamp shines through and past, and how soft the edge of its light is, or of the shadows of one that has neither."""
     out = tuple(_Screen(what, word, away) for word, what in (("through", through), ("behind", behind)) if what is not None)
-    if not out and (away is not None or soft is not None):
-        raise ValueError("away= and soft= are said of what a lamp shines `through=` or `behind=`")
-    if out and high is not None and not is_expr(high) and high <= 0:
-        raise ValueError("what a lamp shines through stands before the picture: say a direction from there, its third number above 0")
+    if not out and away is not None:
+        raise ValueError("away= is said of what a lamp shines `through=` or `behind=`")
     if through is not None:
         _asked(through)
-    return out, ValueTracker(SOFT if soft is None else _number("how soft its edge is", soft)) if out else None
+    return out, ValueTracker(SOFT if soft is None else _number("how soft its edge is", soft)) if out or soft is not None else None
 
 
 def _asked(through) -> None:
@@ -87,7 +85,9 @@ class _Screen(Layer):
         super().__init__(what)
         self.node.group_part, self.node.type_name = fb.Part.Source, "Screen"
         self.word = word
-        self.away = None if away is None else _number("how far away it stands", away)
+        from . import Flat
+
+        self.away = away if away is None or isinstance(away, Flat) else _number("how far away it stands", away)
         if is_expr(self.away):
             raise NotImplementedError("how far away it stands doesn't change: the lamp moves, or what is given does")
 
@@ -106,7 +106,7 @@ class Stood:
         if not lamp.far:
             x, y = x + e, y + f
         if z <= 0:
-            raise SceneInvalid("what a lamp shines through stands between it and the picture, and as the film begins this one isn't before the picture", lamp.node.site)
+            raise SceneInvalid("what a lamp shines through stands between it and the picture, and as the film begins this one isn't before the picture; in a room seen towards a horizon, `form=P.Ground(...)`, light may come from behind", lamp.node.site)
         if lamp.far:
             self.away = screen.away if screen.away is not None else float(np.ptp(points, 0).max()) if len(points) else 1.0
             self.at, self.size = (x / z * self.away, y / z * self.away), 1.0
