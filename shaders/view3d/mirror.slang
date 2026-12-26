@@ -539,18 +539,20 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
                 facing += c.fill.rgb;
                 // What stands near is lit by what comes in past it, on another of its ways: out of a gap by one or two, out of a drawer
                 // by many, each time less and more of the things' own colour.
-                float3 comes = skyAlong(c, to) * met.through + facing * met.fill, sends = met.before, at = m.from, along = to;
+                float past = met.fill * min(met.far / g.frame->reach, 1.0);
+                float3 comes = skyAlong(c, to) * met.through + facing * past, sends = met.before, at = m.from, along = to;
                 for (uint k = 0; k < 3u && met.far < g.frame->reach; ++k) {
                     const Met next = metAt(met, at, along, met.far * .3);
                     const float3 of = min(next.s.diffuse + next.s.f0, 1.0);
-                    const float left = 1.0 - met.fill, stays = left * max(of.r, max(of.g, of.b));
+                    const float left = 1.0 - past, stays = left * max(of.r, max(of.g, of.b));
                     if (u.next().x >= stays) break;
                     sends *= of * (left / stays);
                     const float2 b = u.next();
                     const float s = sqrt(b.x), angle = 6.28318531 * b.y;
                     at = next.from, along = above(normalize(mul(float3(s * cos(angle), s * sin(angle), sqrt(max(1.0 - b.x, 1e-6))), openFrame(next.s.normal))), next.flat);
                     met = hitOf(at, along, moment, .3);
-                    comes += sends * (skyAlong(c, along) * met.through + facing * met.fill);
+                    past = met.fill * min(met.far / g.frame->reach, 1.0);
+                    comes += sends * (skyAlong(c, along) * met.through + facing * past);
                 }
                 return light + round * lobe.matte * comes / (1.0 - mirrors);
             }
