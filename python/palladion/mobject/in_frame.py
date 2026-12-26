@@ -184,7 +184,8 @@ def sides(root: Node) -> list[Node]:
 
 def _never_drawn(n: Node) -> bool:
     """Whether `n` is there only for the build to read (a `Transform`'s target)."""
-    return n.base("visible") == 0 and not n.clips("visible")
+    shows = n.base("visible")
+    return isinstance(shows, (int, float)) and shows == 0 and not n.clips("visible")
 
 
 def _morphs(trees: dict, top_of: dict, held: dict) -> None:

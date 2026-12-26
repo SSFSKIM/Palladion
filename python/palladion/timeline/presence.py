@@ -1342,6 +1342,8 @@ class PresenceMixin:
                     lent_z.pop(id(arg[0]), None)
                     z_given.add(id(arg[0]))
                 elif what == "own z":
+                    if named is not None:
+                        named.itself(arg)
                     if id(arg) in lent_z:
                         zs[id(arg)] = lent_z.pop(id(arg))
                         inherited.append((edge, arg, zs[id(arg)]))
@@ -1388,6 +1390,8 @@ class PresenceMixin:
                                 own = [writes[id(a)][-1] for a, b in pairs_of(edge.item, edge.which) if b is n and id(a) in writes]
                                 its = own or [q for q in its if not by_name(q.node)] or its
                             p.source = max(its, key=lambda q: (level(q)[0] or 0., stack.index(q))).node
+                    elif p.until is not None and by_name(p.source) and not p.inner:
+                        p.source = named.stood(edge.item, p.source, n)
                     seq = writes.get(id(p.source), ()) if p.source is not None else ()
                     prior = seq[-1] if seq else None
                     p.owner = None if prior is None else prior.owner

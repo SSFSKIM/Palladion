@@ -70,6 +70,7 @@ class NamedOrder:
         self.of: dict[int, _Ordered] = {}  # by the node's id
         self.now: dict[int, list] = {}  # node id -> the nodes that took its place
         self.meanwhile: dict[int, tuple] = {}  # the id of a node at an end of a swap that plays -> `(it, what is drawn for it)`
+        self.own: dict[int, tuple] = {}  # node id -> `(what it was told itself, the objects that names)`, while it is what it comes out of
         self.told: list = []  # the nodes of which something was said since the last moment
         self.rows: dict[int, list] = {}  # an owner's id -> its parts, from the back to the front
         self.sent: tuple = (None, 0)  # the last that sent parts to the back, and how many it has sent
@@ -119,6 +120,7 @@ class NamedOrder:
 
     def say(self, nodes, said, things) -> None:
         for n in nodes:
+            self.own.pop(id(n), None)
             if n.casts is None:  # what an object casts goes with it (`effects.gather`)
                 o = self.of[id(n)] = self.of.pop(id(n), None) or _Ordered(n)  # in the order in which they are said
                 o.said, o.things, o.its, o.fresh = said, things, None, True
@@ -135,6 +137,11 @@ class NamedOrder:
         if not source:
             return
         pairs = pairs_of(item, which)
+        if which == "start" and pairs:  # till it is itself (`itself`) it lies where that one lay
+            for n in (n for _, n in pairs if (o := self.of.get(id(n))) is not None and o.said is not None):
+                mine = self.of[id(n)].said, self.of[id(n)].things
+                self.say([n], None, [])
+                self.own[id(n)] = mine
         gone = {id(x): x for n in [*source, *(a for a, _ in pairs)] for x in _subtree(n)}
         whole = {id(a) for a, _ in pairs}  # what each of `tops` is ordered as; a source where it holds these, or none is known
         whole |= {id(n) for n in source if not pairs or any(id(x) in whole for x in _subtree(n))}
@@ -156,6 +163,21 @@ class NamedOrder:
                 self._lies_as(n, o, o.things if o.its is not None else apart)
         if not stays:
             self.now.update((k, out_of(n)) for k, n in gone.items())
+
+    def itself(self, n: Node) -> None:
+        """`n` has turned into itself: what it was told before holds, where nothing else was said of it since."""
+        if (own := self.own.get(id(n))) is not None:
+            self.say([n], *own)
+
+    def stood(self, item, x: Node, n: Node) -> Node:
+        """In whose place `n`, which comes out of `x`, finds it: in `x`'s own, or, where that lies beside another that `n`
+        takes the place of as well, in that one's."""
+        pairs = pairs_of(item, "start")
+        source = {id(a) for h in item.mobjects for a in _drawn(h)} if pairs else ()
+        while (o := self.of.get(id(x))) is not None and o.host is not None and id(o.host[0]) in source and not any(
+                a is o.host[0] and b is not n for a, b in pairs):
+            x = o.host[0]
+        return x
 
     def _lies_as(self, n: Node, o: _Ordered, things: list | None = None) -> None:
         """`n` is ordered as `o` is, unless it was told a place of its own."""
