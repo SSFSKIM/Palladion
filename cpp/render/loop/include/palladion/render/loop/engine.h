@@ -375,7 +375,6 @@ class Engine {
   void learnTiming(const Event& e);
   void learnFits(const Event& e);
   void learnSettled(const Event& e);
-  std::uint64_t shapeOf(const std::shared_ptr<const graph::Plan>& plan);  // planHash, under its lock
   Estimates::Key estimateKey(const std::shared_ptr<const graph::Plan>& plan, const graph::Instance& inst,
                              std::uint32_t unit);
   std::uint64_t planHash(const std::shared_ptr<const graph::Plan>& plan);  // under estM_
@@ -599,11 +598,14 @@ class Engine {
   };
   static constexpr std::uint32_t kFitsAfterOverflow = 16;
   std::map<std::string, Fits, std::less<>> fits_;  // under eM_
-  // By a plan's hash, whether its last frame was good as first drawn. The next then keeps nothing for a retry but its roots
-  // (graph::InstanceContext::keep_roots_only), so that the rest shares memory. The first frame of a plan, and the first
-  // after one that was drawn again, keep it all, unless no second would then fit beside it.
-  static constexpr std::size_t kShapes = 4096;
-  std::unordered_map<std::uint64_t, bool> settled_;  // under eM_
+  // By what a frame's sizes are learned by, its shot's name and the forms of its products: whether the last such frame was
+  // good as first drawn. The next then keeps nothing for a retry but its roots (graph::InstanceContext::keep_roots_only),
+  // so that the rest shares memory. A shot's first frame, and the first after one that was drawn again, keep it all,
+  // unless no second would then fit beside it.
+  using Shape = std::pair<std::string, std::set<std::string>>;
+  static Shape shapeOf(const Described& d);
+  static constexpr std::size_t kShapes = 1024;
+  std::map<Shape, bool> settled_;  // under eM_
   std::shared_ptr<Residents> residents_;
   // Lineages (gpu.h, Lineage): what a refused admission or creation handed back, presented by its retry so that the
   // layer tells a retry from an arrival (only a retry carrying its lineage can be answered Never). Kept from a Wait to

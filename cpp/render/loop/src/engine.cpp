@@ -1541,23 +1541,19 @@ void Engine::learnFits(const Event& e) {
 void Engine::learnSettled(const Event& e) {
   const bool again = e.kind == Event::Kind::SegmentDone && e.retry;
   if (!again && !(e.kind == Event::Kind::RecordingDone && e.outcome == Outcome::Completed && !e.retry && e.round == 0)) return;
-  std::shared_ptr<const graph::Plan> plan;
-  {
-    std::lock_guard l(eM_);
-    const auto at = atts_.find(e.att);
-    if (at == atts_.end() || e.round >= at->second->rounds.size()) return;
-    if (at->second->rounds[e.round]->units.at(e.unit).kind != graph::Unit::Kind::Frame) return;
-    plan = at->second->described->plan;
-  }
-  const std::uint64_t shape = shapeOf(plan);
   std::lock_guard l(eM_);
+  const auto at = atts_.find(e.att);
+  if (at == atts_.end() || e.round >= at->second->rounds.size()) return;
+  if (at->second->rounds[e.round]->units.at(e.unit).kind != graph::Unit::Kind::Frame) return;
+  Shape shape = shapeOf(*at->second->described);
   if (settled_.size() >= kShapes && !settled_.count(shape)) settled_.clear();
-  settled_[shape] = !again;
+  settled_[std::move(shape)] = !again;
 }
 
-std::uint64_t Engine::shapeOf(const std::shared_ptr<const graph::Plan>& plan) {
-  std::lock_guard l(estM_);
-  return planHash(plan);
+Engine::Shape Engine::shapeOf(const Described& d) {
+  Shape out{d.sizedAs, {}};
+  for (const auto& p : d.plan->products) out.second.insert(p.form);
+  return out;
 }
 
 bool Engine::mayHost(const AttRt& a, Key key) const {
@@ -3049,7 +3045,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
     sized = of;
   }
   if (!retry) {
-    const std::uint64_t shape = shapeOf(desc->plan);
+    const Shape shape = shapeOf(*desc);
     std::lock_guard l(eM_);
     const auto was = settled_.find(shape);
     ctx.keep_roots_only = was != settled_.end() && was->second;

@@ -4731,9 +4731,9 @@ TEST(TraceLoop, AKeptViewThatOverflowsRetriesItsFrame) {
   }
 }
 
-// A plan's first frame keeps its products for a retry, and so does the first after one that was drawn again; the others keep
+// A shot's first frame keeps its products for a retry, and so does the first after one that was drawn again; the others keep
 // their roots alone, and so do all where two that keep everything would not fit at once. Each is delivered either way.
-TEST(TraceLoop, AFrameKeepsForARetryWhereItsPlanIsNotSettled) {
+TEST(TraceLoop, AFrameKeepsForARetryWhereItsShotIsNotSettled) {
   std::uint64_t limit = 0;
   for (const bool tight : {false, true}) {
     SCOPED_TRACE(tight ? "tight" : "roomy");
@@ -4762,7 +4762,7 @@ TEST(TraceLoop, AFrameKeepsForARetryWhereItsPlanIsNotSettled) {
       EXPECT_EQ(kept, std::vector<std::uint32_t>(6, kept[0])) << "two that keep everything do not fit";
       continue;
     }
-    EXPECT_GT(kept[0], kept[1]) << "the plan's first";
+    EXPECT_GT(kept[0], kept[1]) << "the shot's first";
     EXPECT_EQ(kept[2], kept[1]);
     EXPECT_EQ(kept[3], kept[0]) << "the first after one drawn again";
     EXPECT_EQ(kept[4], kept[1]);
