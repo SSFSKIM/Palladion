@@ -22,6 +22,15 @@ pld_test(pld_views_gpu_test SOURCES tests/views_test.cpp
   DEPS pld_package_source pld_ir_build pld_eval_testing pld_coverage2d_frame pld_view3d pld_gpu_testkit pld_loop_engine pld_loop_sinks
   LABELS gpu)
 target_include_directories(pld_views_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
+# Frames that share their light with those beside them.
+pld_test(pld_source_neighbours_gpu_test SOURCES tests/neighbours_test.cpp
+  DEPS pld_package_source pld_exprnodes pld_ir_build pld_gpu_testkit pld_loop_engine pld_loop_mix pld_loop_sinks pld_loop_neighbours_check_shaders pld_view3d pld_overlay2d pld_coverage2d_node
+  LABELS gpu)
+target_include_directories(pld_source_neighbours_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
+if(APPLE)
+  set_tests_properties(pld_source_neighbours_gpu_test PROPERTIES ENVIRONMENT
+    "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
+endif()
 add_test(NAME pld_classroom_rate_report_test COMMAND "${Python3_EXECUTABLE}" -m unittest discover
   -s "${CMAKE_CURRENT_SOURCE_DIR}/tests" -p "test_*.py")
 
