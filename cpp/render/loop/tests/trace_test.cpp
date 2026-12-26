@@ -2783,9 +2783,11 @@ TEST(TraceLoop, WhatAFilmWillDrawWithLaterIsMadeBeforeItComesThere) {
   all.insert(late.begin(), late.end());
   EXPECT_TRUE(h.device.await_held(0).empty()) << "to ask what a frame uses makes nothing";
   {
-    const PipelinesAhead ahead(*h.r.engine, job, 40, 2);
+    std::promise<void> seen;
+    const PipelinesAhead ahead(*h.r.engine, job, 40, 2, [&] { seen.set_value(); });  // once: a promise takes no second
     const std::multiset<std::string> held = h.device.await_held(all.size());
     EXPECT_EQ(std::set(held.begin(), held.end()), all);
+    EXPECT_EQ(seen.get_future().wait_for(10s), std::future_status::ready);
   }
   h.device.let(all);
   h.r.engine->add(std::move(job));

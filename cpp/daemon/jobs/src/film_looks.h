@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "chunk_path.h"
+#include "palladion/ir/hash.h"
 #include "palladion/render/source/film.h"
 
 namespace palladion::daemon::jobs::detail {
@@ -20,5 +21,9 @@ struct FilmLooks {
 // one. `shot_of`: a shot of a package, with no frame yet.
 FilmLooks film_looks(std::span<const ChunkSupply::Stretch> film, std::int64_t closest,
                      const std::function<render::source::Shot(std::uint32_t package)>& shot_of);
+
+// What a look at a stretch finds, by name: the same wherever that is, for one `maker` (all else that its frames are drawn
+// with). `package`: the hash of each.
+ir::Hash looked_at(const ChunkSupply::Stretch&, const ir::Hash& maker, const std::function<ir::Hash(std::uint32_t package)>& package);
 
 }  // namespace palladion::daemon::jobs::detail

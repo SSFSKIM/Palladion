@@ -39,4 +39,21 @@ FilmLooks film_looks(std::span<const ChunkSupply::Stretch> film, std::int64_t cl
   return out;
 }
 
+ir::Hash looked_at(const ChunkSupply::Stretch& s, const ir::Hash& maker, const std::function<ir::Hash(std::uint32_t)>& package) {
+  std::vector<std::uint8_t> b(maker.bytes.begin(), maker.bytes.end());
+  const auto add = [&](std::uint32_t of, std::int64_t first, std::int64_t count) {
+    const ir::Hash h = package(of);
+    b.insert(b.end(), h.bytes.begin(), h.bytes.end());
+    for (const std::int64_t x : {first, count})
+      for (int shift = 0; shift < 64; shift += 8) b.push_back(std::uint8_t(std::uint64_t(x) >> shift));
+  };
+  if (s.mixed.empty()) add(s.package, s.first, s.count);
+  else {  // the pictures that are mixed: by how much, or over which colour, changes nothing of what draws them
+    const W::MixedFrame& m = s.mixed[s.mixed.size() / 2];
+    if (m.weight_num() < m.weight_den()) add(m.package(), m.frame(), -1);
+    if (m.over() == W::Over::Picture) add(m.over_package(), m.over_frame(), -2);
+  }
+  return ir::blake3(b);
+}
+
 }  // namespace palladion::daemon::jobs::detail

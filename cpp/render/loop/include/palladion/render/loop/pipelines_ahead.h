@@ -6,6 +6,7 @@
 #pragma once
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -21,8 +22,9 @@ std::vector<std::int64_t> places_to_look(std::int64_t count, std::int64_t closes
 class PipelinesAhead {
  public:
   // `like`: the film's job, but for its source, whose `positions` are the frames to look at, in order, and nothing else's.
-  // The engine outlives this. Nothing starts where the set is complete.
-  PipelinesAhead(const Engine& engine, EngineJob like, std::uint32_t positions, std::uint32_t threads);
+  // The engine outlives this. Nothing starts where the set is complete. `all`: called on one of its threads once every
+  // position has been looked at, and never where that doesn't happen.
+  PipelinesAhead(const Engine& engine, EngineJob like, std::uint32_t positions, std::uint32_t threads, std::function<void()> all = {});
   ~PipelinesAhead();  // stops: waits for the frames being looked at
 
  private:
@@ -30,7 +32,8 @@ class PipelinesAhead {
   const Engine& engine_;
   const EngineJob job_;
   const std::uint32_t positions_;
-  std::atomic<std::uint32_t> next_{0};
+  const std::function<void()> all_;
+  std::atomic<std::uint32_t> next_{0}, looked_{0};
   std::atomic<bool> stop_{false};
   std::vector<std::thread> threads_;
 };

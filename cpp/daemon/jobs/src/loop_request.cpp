@@ -120,6 +120,11 @@ LoopGpu& loop_gpu() {
   if (device->errorCount())
     throw JobError("the device reported " + std::to_string(device->errorCount()) + " error(s) while it was created");
   g.device = std::move(device);
+#ifdef __APPLE__
+  g.keeps = true;  // the system does
+#else
+  g.keeps = !o.pipelineCache.empty();
+#endif
   std::thread([&g = g] { rest(g); }).detach();
   return g;
 }
