@@ -20,6 +20,7 @@
 #include "palladion/eval/loose_curves.h"
 #include "speech.h"
 #include "sweep.h"
+#include "through.h"
 
 namespace palladion::daemon::lint {
 
@@ -596,6 +597,51 @@ void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, i
   }
 
   dead_air(package, evaluator, diagnostics);
+
+  // -- solids that go through each other ---------------------------------------------------------
+  // One for two things: copies of one Copies and parts of one group are one, and so is what one line makes.
+  const auto thing = [&](std::uint32_t i) {
+    std::uint32_t up = i;
+    for (std::int32_t p = std::int32_t(i); p >= 0; p = e.nodes[std::uint32_t(p)]->parent())
+      if (e.nodes[std::uint32_t(p)]->kind_type() == S::NodeKind::Copies) up = std::uint32_t(p);
+    if (up == i && e.nodes[i]->parent() >= 0 && e.nodes[std::uint32_t(e.nodes[i]->parent())]->parent() >= 0) up = std::uint32_t(e.nodes[i]->parent());
+    const std::string line = e.where(up);
+    return std::pair(line, line.empty() ? up : 0u);
+  };
+  std::map<std::pair<std::pair<std::string, std::uint32_t>, std::pair<std::string, std::uint32_t>>, std::vector<Through>> together;
+  std::vector<const std::vector<Through>*> worst_first;
+  for (const Through& t : through(package, evaluator)) {
+    const auto [at, fresh] = together.try_emplace(std::minmax(thing(t.a.node), thing(t.b.node)));
+    at->second.push_back(t);
+    if (fresh) worst_first.push_back(&at->second);
+  }
+  const auto solid = [&](const SolidKey& k) {
+    std::uint32_t copies = k.node;
+    for (std::int32_t p = std::int32_t(k.node); p >= 0; p = e.nodes[std::uint32_t(p)]->parent())
+      if (e.nodes[std::uint32_t(p)]->kind_type() == S::NodeKind::Copies) copies = std::uint32_t(p);
+    const auto at = [&](std::uint32_t i) { return e.name(i) + (e.where(i).empty() ? "" : " (" + e.where(i) + ")"); };
+    if (k.row != SolidKey::kNoRow) return "copy " + std::to_string(k.row) + " of " + at(copies);
+    const std::int32_t up = e.nodes[k.node]->parent();
+    const bool grouped = up >= 0 && e.nodes[std::uint32_t(up)]->parent() >= 0 && e.where(std::uint32_t(up)) != e.where(k.node);
+    return at(k.node) + (grouped ? " of " + at(std::uint32_t(up)) : "");
+  };
+  for (const std::vector<Through>* pairs : worst_first) {
+    const Through& t = pairs->front();
+    char b[256];
+    const double aspect = double(c->frame_size()->x()) / double(c->frame_size()->y());
+    std::snprintf(b, sizeof b, " from frame %lld to %lld, worst at frame %lld (%.2f s): they meet along %.0f %% of the picture's height, %.0f %% deep, "
+                               "%.0f %% of the way across the picture and %.0f %% down",
+                  static_cast<long long>(t.first), static_cast<long long>(t.last), static_cast<long long>(t.worst),
+                  eval::FrameGrid::seconds(grid.frame_start(t.worst)), 100 * t.line, 100 * t.deep, 100 * (t.x / aspect + .5), 100 * (.5 - t.y));
+    std::string more;
+    if (pairs->size() > 1) {
+      std::int64_t first = t.first, last = t.last;
+      for (const Through& o : *pairs) first = std::min(first, o.first), last = std::max(last, o.last);
+      more = "; so do " + std::to_string(pairs->size() - 1) + " more pairs of theirs, frames " + std::to_string(first) + " to " + std::to_string(last);
+    }
+    ir::Diagnostic& d = report("GOES_THROUGH", t.a.node, solid(t.a) + " goes through " + solid(t.b) + b + more, t.first, t.last);
+    d.measured = t.line, d.threshold = .03;
+  }
 
   // -- never seen -------------------------------------------------------------------------------
   struct Line {

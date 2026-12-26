@@ -36,6 +36,11 @@ severity = "warning"
 summary = "An element stands somewhere else from one frame to the next, with no motion leading there or away."
 fix = "Start the motion where the element stands, or move it with an animation; where the cut is meant, say so. The message gives the frame: look at it and the one before."
 
+[GOES_THROUGH]
+severity = "warning"
+summary = "Two solids that stood apart go through each other where the camera sees it: one comes out on the other side."
+fix = "Lead one of them round the other, let it stop before, or move it later; the message names both, the frame where it is worst and the place in the picture. Look at that frame and its neighbours."
+
 [ACCEPTANCE_UNUSED]
 severity = "warning"
 summary = "A `# lint: ok` comment accepts nothing: lint reports no finding of that code at its statement."

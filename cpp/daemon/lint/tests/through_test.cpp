@@ -1,0 +1,155 @@
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <functional>
+#include <memory>
+#include <vector>
+
+#include "palladion/daemon/lint/lint.h"
+#include "scene_build.h"
+
+namespace {
+
+namespace lint = palladion::daemon::lint;
+namespace ir = palladion::ir;
+namespace S = palladion::schema;
+namespace et = palladion::eval::test;
+using et::constant;
+using P = S::PropertyId;
+
+constexpr std::int64_t kSecond = 60;
+
+std::uint32_t mesh(et::Package& p, const std::vector<double>& points, const std::vector<std::uint32_t>& corners, std::uint32_t parent = 0) {
+  const std::uint32_t n = p.mesh(parent);
+  p.pkg->composition->nodes[n]->kind.AsSurface()->source.AsMeshResource()->data = std::make_unique<S::ResourceRef>(p.ref(et::mesh_data(points, corners)));
+  return n;
+}
+
+/// A box about its own origin, its faces to the outside.
+std::uint32_t box(et::Package& p, double x, double y, double z, std::uint32_t parent = 0) {
+  std::vector<double> points;
+  for (int k = 0; k < 8; ++k) points.insert(points.end(), {k & 1 ? x / 2 : -x / 2, k & 2 ? y / 2 : -y / 2, k & 4 ? z / 2 : -z / 2});
+  return mesh(p, points, {0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4, 2, 6, 7, 2, 7, 3, 0, 4, 6, 0, 6, 2, 1, 3, 7, 1, 7, 5}, parent);
+}
+
+/// A sheet in the plane of x and y, facing up.
+std::uint32_t sheet(et::Package& p, double x, double y) {
+  return mesh(p, {-x / 2, -y / 2, 0, x / 2, -y / 2, 0, x / 2, y / 2, 0, -x / 2, y / 2, 0}, {0, 1, 2, 0, 2, 3});
+}
+
+/// A camera at (6, -9, 5), z up, looking at the origin.
+void camera(et::Package& p) {
+  const double back[3] = {6 / std::sqrt(142.), -9 / std::sqrt(142.), 5 / std::sqrt(142.)};
+  const double l = std::hypot(back[0], back[1]), right[3] = {-back[1] / l, back[0] / l, 0};
+  const double up[3] = {back[1] * right[2] - back[2] * right[1], back[2] * right[0] - back[0] * right[2], back[0] * right[1] - back[1] * right[0]};
+  const double w = std::sqrt(1 + right[0] + up[1] + back[2]) / 2;
+  const std::uint32_t c = p.camera();
+  p.base(c, P::Translation, constant({6, -9, 5}));
+  p.base(c, P::Rotation, constant({(up[2] - back[1]) / (4 * w), (back[0] - right[2]) / (4 * w), (right[1] - up[0]) / (4 * w), w}));
+  p.base(c, P::VerticalFov, constant({.7}));
+}
+
+ir::Diagnostics lint_of(et::Package& p) {
+  ir::Diagnostics d;
+  auto built = et::build(p);
+  if (!built) return d;
+  auto e = et::evaluator(*built);
+  if (e) lint::lint(*built->container, *e, d);
+  return d;
+}
+std::vector<ir::Diagnostic> found(et::Package& p) {
+  std::vector<ir::Diagnostic> out;
+  const ir::Diagnostics d = lint_of(p);
+  EXPECT_FALSE(d.has_errors()) << et::messages(d);
+  for (const ir::Diagnostic& x : d.items())
+    if (x.code->code == "GOES_THROUGH") out.push_back(x);
+  return out;
+}
+
+/// `node` goes from x = `from` to x = `to` in a second, and stays there for two.
+void go(et::Package& p, std::uint32_t node, double from, double to, double y = 0, double z = 0) {
+  const std::uint32_t first = p.frames(kSecond), rest = p.frames(2 * kSecond);
+  p.t().root = p.seq({first, rest});
+  p.tween(node, P::Translation, first, constant({from, y, z}), constant({to, y, z}));
+}
+
+TEST(Through, APlateThatGoesThroughAWall) {
+  et::Package p;
+  camera(p);
+  const std::uint32_t wall = box(p, .3, 3, 2), plate = box(p, 1, .1, 1);
+  p.pkg->composition->nodes[wall]->provenance = et::at_line(12);
+  p.pkg->composition->nodes[plate]->provenance = et::at_line(34);
+  go(p, plate, -3, 3, 0, 1);  // along the upper edge of the wall, where one sees it from both sides
+  const auto d = found(p);
+  ASSERT_EQ(d.size(), 1u);
+  EXPECT_EQ(d[0].line, 34u);
+  EXPECT_NE(d[0].message.find(":12)"), std::string::npos) << d[0].message;
+  EXPECT_GT(d[0].measured, .03);
+  EXPECT_GE(d[0].time_start, 0);
+}
+
+TEST(Through, NotWhatOnlyDipsIn) {
+  et::Package p;
+  camera(p);
+  box(p, 2, 3, 2);
+  const std::uint32_t plate = box(p, 1, .1, 1);
+  const std::uint32_t in = p.frames(kSecond), out = p.frames(kSecond);
+  p.t().root = p.seq({in, out});
+  p.tween(plate, P::Translation, in, constant({3, 0, 1}), constant({1.2, 0, 1}));
+  p.tween(plate, P::Translation, out, constant({1.2, 0, 1}), constant({3, 0, 1}));
+  EXPECT_TRUE(found(p).empty());
+}
+
+TEST(Through, NotWhatComesToRestThere) {
+  et::Package p;
+  camera(p);
+  box(p, .3, 3, 2);
+  go(p, box(p, 1, .1, 1), -3, 0, 0, 1);
+  EXPECT_TRUE(found(p).empty());
+}
+
+TEST(Through, NotWhatStandsInEachOtherFromTheStart) {
+  et::Package p;
+  camera(p);
+  box(p, .3, 3, 2);
+  go(p, box(p, 1, .1, 1), 0, 3, 0, 1);
+  EXPECT_TRUE(found(p).empty());
+}
+
+TEST(Through, NotWhatFallsIntoTheGround) {
+  for (const bool ground : {true, false}) {
+    et::Package p;
+    camera(p);
+    const std::uint32_t floor = sheet(p, 8, 8);
+    if (!ground) p.base(floor, P::Rotation, constant({0, std::sqrt(.5), 0, std::sqrt(.5)}));  // stands on its edge: a curtain
+    const std::uint32_t ball = box(p, .8, .8, .8);
+    const std::uint32_t t = p.frames(kSecond);
+    p.t().root = p.seq({t});
+    p.tween(ball, P::Translation, t, ground ? constant({0, 0, 2}) : constant({2, -4, 0}), ground ? constant({0, 0, -2}) : constant({-2, -4, 0}));
+    EXPECT_EQ(found(p).empty(), ground);
+  }
+}
+
+TEST(Through, NotWhatNobodySees) {
+  et::Package p;
+  camera(p);
+  box(p, .3, 3, 2);
+  go(p, box(p, 1, .1, 1), -3, 3, 0, 1);
+  const std::uint32_t screen = box(p, 6, .1, 6);
+  p.base(screen, P::Translation, constant({2, -4, 2}));
+  EXPECT_TRUE(found(p).empty());
+}
+
+TEST(Through, OnceForThePartsOfAGroup) {
+  et::Package p;
+  camera(p);
+  const std::uint32_t wall = p.group(0), flock = p.group(0);
+  box(p, .3, 3, 2, wall);
+  for (const double y : {-1., 0., 1.}) p.base(box(p, 1, .1, 1, flock), P::Translation, constant({0, y, 0}));
+  go(p, flock, -3, 3, 0, 1);
+  const auto d = found(p);
+  ASSERT_EQ(d.size(), 1u);
+  EXPECT_NE(d[0].message.find("2 more pairs"), std::string::npos) << d[0].message;
+}
+
+}  // namespace

@@ -1,7 +1,7 @@
 # cpp/daemon/lint/ — owner C8 (C1's K9 before it): lint, a scene's settled frames, and the layout
 # dump palladion.layout/1, all over the evaluated scene.
-pld_library(pld_daemon_lint SOURCES src/lint.cpp src/ink.cpp src/jump.cpp src/dump.cpp src/moments.cpp src/storyboard.cpp src/claims.cpp PUBLIC_DEPS pld_eval pld_ir)
-pld_test(pld_daemon_lint_test SOURCES tests/lint_test.cpp tests/jump_test.cpp tests/storyboard_test.cpp DEPS pld_daemon_lint pld_ir_build)
+pld_library(pld_daemon_lint SOURCES src/lint.cpp src/ink.cpp src/jump.cpp src/dump.cpp src/moments.cpp src/storyboard.cpp src/claims.cpp src/solids.cpp src/through.cpp PUBLIC_DEPS pld_eval pld_ir)
+pld_test(pld_daemon_lint_test SOURCES tests/lint_test.cpp tests/jump_test.cpp tests/storyboard_test.cpp tests/through_test.cpp DEPS pld_daemon_lint pld_ir_build)
 target_include_directories(pld_daemon_lint_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
 
 # G5's converter: a frame's evaluated 2D overlay as PDL for K4's exact-area reference
