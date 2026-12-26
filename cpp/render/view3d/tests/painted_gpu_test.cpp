@@ -98,11 +98,12 @@ std::shared_ptr<const scene::FrameDescription> describe(const Drawing& d, const 
 
 double light(double e) { return e <= .04045 ? e / 12.92 : std::pow((e + .055) / 1.055, 2.4); }
 double shown(double l) { return l <= .0031308 ? 12.92 * l : 1.055 * std::pow(l, 1 / 2.4) - .055; }
-// The light of the flat drawing where the picture's pixels see it, over the background.
-std::vector<double> seen(const c2::Cells& all, U fine, const Pose& p) {
+// The light of the flat drawing where the picture's pixels see it, over the background; `whole`: whether all of a pixel sees it.
+std::vector<double> seen(const c2::Cells& all, U fine, const Pose& p, std::vector<bool>* whole = nullptr) {
   constexpr U kEach = 12;
   const scene::Mat4 m = plane_of(p);
   std::vector<double> out(3 * W * H);
+  if (whole) whole->assign(W * H, true);
   std::vector<double> known(65536);
   for (U k = 0; k < 65536; ++k) known[k] = light(k / 65535.);
   for (U y = 0; y < H; ++y)
@@ -118,6 +119,7 @@ std::vector<double> seen(const c2::Cells& all, U fine, const Pose& p) {
           const double u = m[0] * q[0] + m[1] * q[1] + m[2] * q[2], v = m[4] * q[0] + m[5] * q[1] + m[6] * q[2];
           const double cx = .5 * all.width + u * fine, cy = .5 * all.height - v * fine;
           const bool on = t > 0 && cx >= 0 && cy >= 0 && cx < all.width && cy < all.height;
+          if (whole && !on) (*whole)[std::size_t(y) * W + x] = false;
           const double let = on ? 1 - all.at(U(cx), U(cy), 3) / 65535. : 1;
           for (U k = 0; k < 3; ++k) sum[k] += (on ? known[all.at(U(cx), U(cy), k)] : 0) + let * light(std::array{.13, .27, .41}[k]);
         }
@@ -248,7 +250,14 @@ TEST(PaintedGpu, LitStrokesOnALeaningCardAreTheCpus) {
     if (!only(d.name)) continue;
     SCOPED_TRACE(d.name);
     d.content->draws = {c2::testing::lit_strokes(variant, 40)}, d.content->hash = scene::card_content_hash(d.content->draws, {});
-    const c2::Cells all = flat(d, kWide, kWide, kFine, images);
+    const c2::Cells all = flat(d, kWide, kWide, kFine, images), one = flat(d, W, H, 1, images);
+    double level = 0;  // how far the flat drawing at the picture's own scale is from the fine one
+    const std::vector<double> facing = seen(all, kFine, Pose{0, 0});
+    for (std::size_t i = 0; i < facing.size(); ++i) {
+      const double by = one.at(U(i / 3 % W), U(i / 3 / W), U(i % 3)) / 257. - 255 * shown(facing[i]);
+      level += by * by / double(facing.size());
+    }
+    level = std::sqrt(level);
     for (const Pose& p : {Pose{40, 12}, Pose{62, -20}}) {
       const auto frame = describe(d, p);
       const auto cards = card_pictures(*frame, W, H, images, std::make_shared<c2::LayerCells>());
@@ -257,16 +266,25 @@ TEST(PaintedGpu, LitStrokesOnALeaningCardAreTheCpus) {
       ASSERT_TRUE(card.light && card.rows.empty());
       c2::SoftStore soft;
       const c2::Cells cells = c2::drawn_cells({card.content, card.to, W, H, {true, false, 0}, {}, {}}, images, soft);
-      std::vector<double> same(3 * W * H), want = seen(all, kFine, p);
-      for (std::size_t i = 0; i < same.size(); ++i) same[i] = cells.at(U(i / 3 % W), U(i / 3 / W), U(i % 3)) / 257.;
-      for (double& v : want) v = 255 * shown(v);
+      std::vector<bool> whole;
+      std::vector<double> same(3 * W * H), want = seen(all, kFine, p, &whole);
       std::vector<std::uint8_t> got;
       ASSERT_NO_FATAL_FAILURE(draw(frame, got));
+      // A pixel that the drawing's far edge parts, or that sees more than was drawn flat, isn't compared.
+      std::size_t compared = 0;
+      for (std::size_t i = 0; i < same.size(); ++i) {
+        const U x = U(i / 3 % W), y = U(i / 3 / W);
+        const double is = got[i / 3 * 4 + i % 3];
+        same[i] = cells.at(x, y, 3) == 65535 ? cells.at(x, y, U(i % 3)) / 257. : is;
+        want[i] = whole[i / 3] ? 255 * shown(want[i]) : is;
+        compared += whole[i / 3];
+      }
+      EXPECT_GT(compared, same.size() * 3 / 4);
       const std::string name = d.name + " " + std::to_string(int(p.lean));
       const Off cpu = off(name + " cpu", got, same), light = off(name, got, want);
-      std::printf("[painted] %-14s: %.3f of 255 rms, %.1f at %u,%u to the CPU; %.3f rms to the flat drawing\n", name.c_str(), cpu.rms, cpu.most, cpu.x, cpu.y, light.rms);
-      EXPECT_LE(cpu.most, 1.1);  // nothing here covers a pixel in part
-      EXPECT_LT(light.rms, 5);
+      std::printf("[painted] %-14s: %.3f of 255 rms, %.1f at %u,%u to the CPU; %.3f rms to the flat drawing, which is off by %.3f itself\n", name.c_str(), cpu.rms, cpu.most, cpu.x, cpu.y, light.rms, level);
+      EXPECT_LE(cpu.most, 1.1);
+      EXPECT_LT(light.rms, 1.3 * level + 3.5);  // as plane_draw_test.cpp has it: strokes finer than a pixel are read as one, flat ones too
     }
   }
   EXPECT_TRUE(tk::noErrors(*dev));
