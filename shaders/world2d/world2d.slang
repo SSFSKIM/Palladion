@@ -31,16 +31,15 @@ uint across() { return (g.width + kTile - 1u) / kTile; }
 uint wordsEach() { return (g.layers + 7u) / 8u; }
 
 #include "world_shutter.slang"
-// How often a lens's copies are read in a part of the shutter: a read takes sixteen cells of the finest one. On a very long
-// way they lie further apart.
-uint readsFor(uint4* L, float way) {
+// How many cells of the finest of its copies a way crosses.
+float cellsOn(uint4* L, float way) {
     float most = 0.0f;  // cells to a pixel, squared
     for (uint c = 0u; c < 2u; ++c)
         if ((L[WORLD_FLAGS / 4].x & (uint(WORLD_IS_COPY) << c)) != 0u) {
             const float4 turn = asfloat(L[(WORLD_COPY + COPY_WORDS * c + COPY_TURN) / 4]);
             most = max(most, 0.5f * dot(turn, turn));
         }
-    return clamp(uint(ceil(way * sqrt(most) * (1.0f / 16.0f))), 1u, 4u);
+    return way * sqrt(most);
 }
 
 // ---- What shows under a tile --------------------------------------------------------------------------------------
@@ -150,15 +149,18 @@ void find(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
 //  * in a tile with two that move otherwise the shutter is so many parts. In each the layers lie on one another, by their
 //    means over it, and then the parts are averaged. One that moves alone, over what stands still, needs no parts.
 static const uint kParts = 16u;
+// What a pixel's layers so far let through in each part, 16 bits of it, two parts to a word. It lies here because a card has
+// no registers for sixteen numbers that are found by an index: they would halve how many tiles it works on at once.
+groupshared uint sPart[256u * kParts / 2u];
 
 struct Laid {
     float3 light;
     float3 left;         // what the layers so far let through, but for the parts' shares;
     bool even;           // which are one as long as all let through the same,
     float mean;          // and their mean
-    float part[kParts];
-    __init() {
-        light = float3(0.0f), left = float3(1.0f), even = true, mean = 1.0f;
+    uint lane;           // whose parts in sPart
+    __init(uint lane_) {
+        light = float3(0.0f), left = float3(1.0f), even = true, mean = 1.0f, lane = lane_;
     }
     // A layer that is the same over the shutter, or its mean where that does as well.
     [mutating] void lay(float4 v, bool multiplies) {
@@ -167,20 +169,24 @@ struct Laid {
     }
     [mutating] void open() {
         if (even)
-            for (uint i = 0u; i < kParts; ++i) part[i] = 1.0f;
+            for (uint i = 0u; i < kParts / 2u; ++i) sPart[256u * i + lane] = ~0u;
         even = false, mean = 0.0f;
     }
     // One read of a layer, for `many` parts from `from` on. The factors of one that multiplies are a colour for all parts and
     // a grey for each.
     [mutating] void layPart(float4 v, bool multiplies, uint from, uint many, inout float3 factors) {
-        const float3 factor = v.xyz + (1.0f - v.w);
+        const float3 factor = min(v.xyz + (1.0f - v.w), 1.0f);  // one that brightens does it where nothing moves otherwise
         const float lets = multiplies ? (1.0f / 3.0f) * (factor.x + factor.y + factor.z) : 1.0f - v.w;
-        float before = 0.0f, after = 0.0f;
-        for (uint i = from; i < from + many; ++i) {
-            before += part[i];
-            part[i] *= lets;
-            after += part[i];
+        float before = 0.0f, after = 0.0f;  // in 65535ths
+        for (uint i = from & ~1u; i < from + many; i += 2u) {
+            const uint word = sPart[128u * i + lane];
+            const float2 was = float2(float(word & 0xFFFFu), float(word >> 16));
+            const bool2 is = uint2(i, i + 1u) >= from && uint2(i, i + 1u) < from + many;
+            const float2 now = select(is, floor(was * lets + 0.5f), was);
+            sPart[128u * i + lane] = uint(now.x) | uint(now.y) << 16;
+            before += (is.x ? was.x : 0.0f) + (is.y ? was.y : 0.0f), after += (is.x ? now.x : 0.0f) + (is.y ? now.y : 0.0f);
         }
+        before *= 1.0f / 65535.0f, after *= 1.0f / 65535.0f;
         if (multiplies) factors += (1.0f / float(kParts)) * float(many) * factor;
         else light += (1.0f / float(kParts)) * before * left * v.xyz;
         mean += (1.0f / float(kParts)) * after;
@@ -243,7 +249,7 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool, let SHARES :
         if (shares != SHARES) return;
         several = moving > 1u && g.alone == 0u;
     }
-    Laid s = Laid();
+    Laid s = Laid(lane);
     if (!inside) s.left = float3(0.0f);
     for (uint k = g.layers; k > 0u;) {
         const Group of = Group(found, k);
@@ -260,9 +266,12 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool, let SHARES :
             if (!SHARES || !of.shares()) {
                 if (open) {
                     // Alone, along its own way: a picture itself in a few reads, and the lens's copies by the card's filter.
-                    const float path = (length(back) + length(on)) / grain;
-                    const uint parts = of.pictures ? (fine ? stepsFor(min(pathIn(L, float2(corner) + 7.5f, grain), 8.0f)) : 4u) : fine ? max(stepsFor(path), 4u) : 4u;
-                    const uint reads = of.pictures || !fine ? 1u : readsFor(L, (length(back) + length(on)) / float(parts));
+                    const float way = length(back) + length(on), cells = cellsOn(L, way);
+                    // A read of a copy takes sixteen cells along a straight line; on a very long way they lie further apart.
+                    uint parts = 4u, reads = 1u;
+                    if (of.pictures) parts = fine ? stepsFor(min(pathIn(L, float2(corner) + 7.5f, grain), 8.0f)) : 4u;
+                    else if (apart) parts = max(stepsFor(way / grain), 4u), reads = clamp(uint(ceil(cells / float(16u * parts))), 1u, 4u);
+                    else if (fine) parts = clamp(uint(ceil(max(0.25f * cells, sqrt(2.0f * length(back + on) / grain)))), 1u, 32u);
                     const float step = 1.0f / float(parts * reads);
                     float4 mean = float4(0.0f);
                     float3 factors = float3(0.0f);
