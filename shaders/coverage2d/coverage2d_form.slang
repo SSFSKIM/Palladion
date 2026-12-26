@@ -449,7 +449,7 @@ uint4 formAt(uint* table, uint4* places, Row row, uint2 pixel, RestPlace p, uint
             const float4 shade = asfloat(((uint4*)w)[FORM_SHADE / 4]);
             [branch] if (w[FORM_WIDE] != 0u) {
                 uint* field = (uint*)places + (w[FORM_WIDE] - 1u);
-                const float3 light = float3(wideAt(field, out_.x, out_.y, n, 0u), wideAt(field, out_.x, out_.y, n, 1u), wideAt(field, out_.x, out_.y, n, 2u));
+                const float3 light = wideRead(field, out_, n);
                 const float3 glow = min(shade.xyz * (surface.b + shade.w * surface.s) + surface.b * light, float3(1.0f));
                 sum = float4(float3(codeOf(glow.x), codeOf(glow.y), codeOf(glow.z)) * surface.alpha, surface.alpha);
             } else sum = float4(surface.times(shade) * surface.alpha, surface.alpha);
