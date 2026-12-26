@@ -68,4 +68,4 @@
 #     What surfaces send on of the light: SentLight, Baked.sent_light and Surface.lights_others. In a snapshot the same.
 # 69 (the number is given at the merge): clear solids: Surface.clear (ClearBody).
 version = 69
-fingerprint = "efe3e75e7c466d8cea5668f7649680789e899414df11bb387c9868aaa15c3ce0"
+fingerprint = "36bbb5a587e0a8bebec8dce98a82d806e5106162aa45318b4587e37f613d1aef"
