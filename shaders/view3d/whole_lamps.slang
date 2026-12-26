@@ -26,7 +26,7 @@ PER_PIXEL float3 wholeRadiance<let NL : int>(Look d, float3 world, float3 nIn, b
             if ((gScene.step.whole & 1u) == 0u) {
                 light += evenLight(s, lobe, openLight(n) * (1.0 - d.params.z)).total();
             } else {  // what is mirrored of it is another light, which lies after the table
-                const AroundLight glints = *(AroundLight*)(uint64_t(gScene.draws) + uint64_t(gScene.step.lobes + 16384u));
+                const GlintLight glints = *(GlintLight*)(uint64_t(gScene.draws) + uint64_t(gScene.step.lobes + 16384u));
                 light += (lobe.matte * openLight(n) + withBounces(lobe.reflected, lobe.bounces) * openAround(glints, n)) * (1.0 - d.params.z);
             }
             Lamp* lamps = (Lamp*)(uint64_t(gScene.draws) + uint64_t(gScene.step.whole & ~1u));

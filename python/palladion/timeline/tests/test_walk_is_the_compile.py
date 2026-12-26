@@ -60,7 +60,8 @@ def tree(rng: random.Random, values: dict, keys: str = "uvw", depth: int = 3, he
         if held and rng.random() < .3:
             it = rng.choice(parts)
             other = [x for x in parts if x is not it]
-            it.at(rng.choice([rng.choice((.5, 1, 2.35, 4)), *(x.end for x in other), *(x.start + .35 for x in other)]))
+            point = rng.choice([rng.choice((.5, 1, 2.35, 4)), *(x.end for x in other), *(x.start + .35 for x in other)])
+            it.at(point) if rng.random() < .7 else it.until(point)
         return (P.Sequential if kind == "in turn" else P.Parallel)(*parts)
     how, rate = {"run_time": rng.choice((.35, .8, 1.5, 2.33))} if rng.random() < .4 else {}, rng.choice(RATES)
     if any(isinstance(x, P.AnimationGroup) for x in parts) and rng.random() < .95:  # the build plays most of these at their own pace alone

@@ -211,7 +211,7 @@ static std::optional<std::vector<Shown>> describe_each(const std::shared_ptr<con
   const eval::Shutter shutter = blur.only_3d && !scene->draws_3d() && !scene->has_world() ? eval::Shutter{} : blur.shutter;
   const auto describe = [&](std::size_t t) {
     try {
-      render::source::Describer worker(scene, {.memo_entries = 1024, .memo_bytes = std::size_t(8) << 20});
+      render::source::Describer worker(scene, {.memo_entries = 1024, .memo_bytes = std::size_t(8) << 20, .all_light = blur.all_light});
       for (std::size_t first; !failed && (first = next.fetch_add(block)) < frames.size();)
         for (std::size_t i = first; i < std::min(first + block, frames.size()) && !failed; ++i) {
           if (i > first && scene->holds_between(frames[i - 1], frames[i], shutter)) {
@@ -384,7 +384,7 @@ std::string loop_only(const schema::ScenePackage& package) {
     return "node " + std::to_string(i) + (n.key() ? " ('" + n.key()->str().substr(0, 60) + "')" : "") + does +
            ", which only the frame loop draws";
   };
-  const auto finish = [](schema::PropertyId id) { return id == schema::PropertyId::LightSpecular || id == schema::PropertyId::LightDiffuse || id == schema::PropertyId::Specular; };
+  const auto finish = [](schema::PropertyId id) { return id == schema::PropertyId::LightSpecular || id == schema::PropertyId::LightDiffuse || (id >= schema::PropertyId::Specular && id <= schema::PropertyId::SheenRoughness); };
   const std::string parts = " states its gloss by itself", shines = " has a brightness", fades = " fades what it holds as one picture";
   const auto is_one = [](const schema::Property& p) {  // and makes no group (ir::isolates)
     const auto* c = p.value_as_Constant();
@@ -403,11 +403,14 @@ std::string loop_only(const schema::ScenePackage& package) {
       return it(i, " is painted by a gradient or a picture");
     if (const auto* s = n.kind_as_Surface(); s && s->maps() && s->maps()->size()) return it(i, " has an image on it");
     if (n.kind_as_Density()) return it(i, " is light or mist in the air");
+    if (n.kind_as_Lines()) return it(i, " is lines in space");
     if (const auto* s = n.kind_as_Surface(); s && s->shader() != 0xFFFFFFFFu) return it(i, " wears a shader");
     if (n.kind_as_Copies()) return it(i, " draws copies");
+    if (n.kind_as_ColorScale()) return it(i, " is a scale from value to colour");
     if (const auto* s = n.kind_as_Surface(); s && s->color_by() && s->color_by()->value() > schema::SurfaceValue::Z)
       return it(i, " has a colour by a number of its own");
     if (const auto* s = n.kind_as_Surface(); s && s->lines()) return it(i, " has lines drawn on it");
+    if (n.cut_by() && n.cut_by()->size()) return it(i, " is cut open");
     if (n.properties())
       for (const schema::Property* p : *n.properties()) {
         if (p->id() == schema::PropertyId::LayerOpacity && !is_one(*p)) return it(i, fades);

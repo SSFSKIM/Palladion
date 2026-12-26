@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <vector>
@@ -24,18 +25,24 @@ struct Drawing {
   std::uint64_t dispatch_ns = 0;  // 0: the preset's
   std::string overlay = "tier0";  // Parts::overlay and layers
   bool layers = false;
+  bool rays = true;        // where the device has them
+  bool two_views = false;  // a frame of several steps is blurred from two views of it
+  std::shared_ptr<const ir::Blobs> blobs = nullptr;  // of the points that are data over time
 };
 
 /// The scene's first frames, or into `refused` why there are none.
 inline void draw_frames(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& scene, const Drawing& ask, Pictures& out, std::string* refused = nullptr) {
   using namespace std::chrono_literals;
   using U = std::uint32_t;
-  const auto workers = std::make_shared<SceneWorkers>(scene);
+  Brought brought = brought_by(scene);
+  if (ask.blobs) brought.blobs = ask.blobs;
+  const auto workers = std::make_shared<SceneWorkers>(scene, brought);
   Parts parts;
-  parts.rays = device.facts().rays.enabled;
+  parts.rays = ask.rays && device.facts().rays.enabled, parts.two_views = ask.two_views;
   parts.overlay = ask.overlay, parts.layers = ask.layers;
   auto registry = make_registry(device.deviceClass(), parts);
   if (workers->brought.shaders) registry = add_shaders(*registry, workers->brought.shaders);
+  if (workers->brought.rows) registry = add_rows(*registry, workers->brought.rows);
   if (workers->brought.world) registry = add_world(*registry);
   if (workers->brought.finish) registry = add_finish(*registry);
   const auto preset = make_preset("preview", *registry, device, [&](schema::PresetT& p) {
@@ -54,7 +61,7 @@ inline void draw_frames(gpu::Device& device, const std::shared_ptr<const scene::
   job.registry = registry, job.preset = preset;
   job.pipelines = begin_pipelines(*registry, *preset, device);
   job.renderEpoch = render_epoch({}, *registry, device);
-  const auto source = std::make_shared<PackageSource>(workers, frames, registry, preset, engine.residents());
+  const auto source = std::make_shared<PackageSource>(workers, frames, registry, preset, engine.residents(), graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false, ask.two_views});
   job.spec.id = 1;
   job.spec.streams.push_back({source->positions(), 0});
   job.source = source;
@@ -70,6 +77,14 @@ inline void draw_frames(gpu::Device& device, const std::shared_ptr<const scene::
   for (const gpu::Incident& i : device.errors(errors).incidents) ADD_FAILURE() << i.codeName << ": " << i.text;
   if (refused) *refused = engine.failureText(1);
   else ASSERT_EQ(engine.failure(1), loop::Failure::None) << engine.failureText(1);
+  if (const char* to = std::getenv("PLD_KEEP"))  // the pictures, in the order they are drawn, to look at
+    for (const auto& picture : out) {
+      static int number = 0;
+      const std::string test = ::testing::UnitTest::GetInstance()->current_test_info()->name();
+      std::ofstream file(std::string(to) + "/" + test + "." + std::to_string(number++) + ".ppm", std::ios::binary);
+      file << "P6 " << ask.width << " " << ask.height << " 255\n";
+      for (std::size_t k = 0, each = picture.size() / (std::size_t(ask.width) * ask.height); k + 2 < picture.size(); k += each) file.write(reinterpret_cast<const char*>(picture.data()) + k, 3);
+    }
 }
 
 /// The most two pictures are apart in a channel, and how many channels are apart by more than one code.
@@ -82,11 +97,12 @@ inline std::pair<int, std::size_t> apart(const std::vector<std::uint8_t>& a, con
   }
   return {most, many};
 }
+/// Two kernels of one formula, compiled each by itself, round their light apart: by one code, and one channel of 10,000 by two.
 inline void expect_alike(const Pictures& a, const Pictures& b) {
   ASSERT_EQ(a.size(), b.size());
   for (std::size_t k = 0; k < a.size(); ++k) {
     const auto [most, many] = apart(a[k], b[k]);
-    EXPECT_LE(most, 1) << "frame " << k << ": " << many << " channels of " << a[k].size() << " by more than one code";
+    EXPECT_LE(most, many * 10'000 <= a[k].size() ? 2 : 1) << "frame " << k << ": " << many << " channels of " << a[k].size() << " by more than one code";
   }
 }
 

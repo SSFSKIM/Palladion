@@ -16,10 +16,12 @@
 #include <utility>
 
 #include "palladion/ir/container.h"
+#include "palladion/scene/clouds.h"
 #include "palladion/scene/frame_program.h"
 #include "frame_layers.h"
 #include "palladion/scene/rest.h"
 #include "around.h"
+#include "cloud_rows.h"
 #include "program.h"
 #include "shaders.h"
 #include "still.h"
@@ -37,6 +39,24 @@ double ms_since(Clock::time_point t0) {
 std::size_t scene_bytes(const eval::EvaluatedScene& s) {
   return s.nodes.capacity() * sizeof(eval::EvaluatedNode) + s.reads.capacity() * sizeof(double) +
          s.has_read.capacity() + s.in_frame.size() * (sizeof(eval::Mat4) + 32);
+}
+
+/// What there is of the Cloud at node i before a frame asks (Impl::clouds).
+void open_cloud(OpenedScene::Impl& o, std::uint32_t i) {
+  const eval::SceneEvaluator::Impl& e = *o.e;
+  const eval::NodePrep& p = e.nodes[i];
+  OpenedScene::Impl::CloudUse use;
+  use.from = first_places(*e.rows, *p.density.cloud);
+  if (p.density.boxed) use.always = CloudBox{p.density.low, p.density.high};
+  const auto [time, reads] = e.taken_by(i, o.resident);
+  const auto& along = o.resident.nodes[i].along;
+  Puffs now = puffs_at(*e.rows, *p.density.cloud, {time, reads, along ? std::span<const double>(*along) : std::span<const double>{}}, use.from);
+  if (!p.density.cloud->time && !along) {
+    const auto same = std::ranges::find_if(o.clouds, [&](const auto& x) { return x.second.cloud && *x.second.puffs == now; });
+    if (same != o.clouds.end()) use.puffs = same->second.puffs, use.cloud = same->second.cloud;
+    else use.puffs = std::make_shared<const Puffs>(std::move(now)), use.cloud = std::make_shared<const Cloud>(cloud_of(*use.puffs));
+  }
+  o.clouds.emplace(i, std::move(use));
 }
 
 /// The paint order's skeleton, its segments and the tables its movers are placed by (Impl::paint_list), laid out as
@@ -105,7 +125,7 @@ class Skeleton {
     std::vector<std::uint32_t> constant;
     const std::size_t first = o_.movers.size();
     for (std::uint32_t i : siblings) {
-      if (nodes_[i].part == schema::Part::Source) continue;  // no frame paints it
+      if (nodes_[i].part == schema::Part::Source || nodes_[i].sourced) continue;  // no frame paints it, but where it is shown or copied
       if (moves_[i]) {
         set_aside(i);
       } else if (!away_[i]) {
@@ -189,6 +209,7 @@ std::vector<ir::Hash> OpenedScene::meshes() const {
 }
 
 bool OpenedScene::may_finish() const { return impl_->e->finish >= 0 || impl_->e->above_white; }
+bool OpenedScene::may_layer() const { return impl_->e->overlaid; }
 bool OpenedScene::has_finish() const { return impl_->e->finish >= 0; }
 bool OpenedScene::draws_3d() const { return impl_->evaluator->draws_3d(); }
 bool OpenedScene::has_world() const { return impl_->e->in_world; }
@@ -214,8 +235,8 @@ std::vector<OpenedScene::Formula> OpenedScene::formulas() const {
 std::vector<std::shared_ptr<const eval::RowAsk>> OpenedScene::row_asks() const {
   std::vector<std::shared_ptr<const eval::RowAsk>> out;
   for (const auto& n : impl_->e->nodes)
-    if (n.copies)
-      for (const auto& ask : {n.copies->places, n.copies->looks})
+    if (const eval::NodePrep::RowsPrep* rows = n.by_rows())
+      for (const auto& ask : {rows->places, rows->looks})
         if (ask) out.push_back(ask);
   return out;
 }
@@ -352,8 +373,18 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
     if (p.kind == schema::NodeKind::Surface) o.parts3.nodes.push_back(i);
     if (p.card == std::int32_t(i)) o.card_roots.push_back(i);
     if (p.kind == schema::NodeKind::Light) o.lights.push_back(i);
-    if (p.kind == schema::NodeKind::Density) o.densities.push_back(i);
+    if (p.kind == schema::NodeKind::Cutter) o.cutters.push_back(i);
+    if (p.body_with != eval::kNone && !std::ranges::binary_search(o.joints, p.body_with)) o.joints.insert(std::ranges::upper_bound(o.joints, p.body_with), p.body_with);
+    if (e.holds_density(i)) o.densities.push_back(i);
+    if (p.space_lines) o.lines.push_back(i);
+    if (p.density.cloud) open_cloud(o, i);
   }
+  std::vector<char> ages(o.clouds.empty() ? 0 : count, 0);  // whose Age isn't 1 for good
+  for (const auto& [i, cloud] : o.clouds) ages[i] = o.resident.nodes[i][schema::PropertyId::Age][0] != 1;
+  for (std::uint32_t s = 0; !o.clouds.empty() && s < e.order.size(); ++s)
+    if (const detail::EvalStep& step = e.order[s]; step.kind == detail::EvalStep::Kind::Property && step.property == schema::PropertyId::Age && o.varies->step_ever(s)) ages[step.node] = 1;
+  for (auto& [i, cloud] : o.clouds)
+    if (ages[i] && !cloud.always && cloud.cloud) cloud.always = cloud_box(*cloud.puffs);
   const std::span<const char> varying = o.varies->nodes_varying();
   std::vector<char> drawn_varying(varying.begin(), varying.end());  // what is copied, with the rows that it is copied for
   for (const std::uint32_t i : o.parts3.nodes)
@@ -391,10 +422,10 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
   o.draw_slot.assign(count, -1);
   o.geometry_slot.assign(count, -1);
   o.constant_geometry.assign(count, 0);
-  const bool contents = e.pictures || !e.layers.empty();
+  const bool contents = e.pictures || !e.layers.empty() || std::ranges::any_of(e.nodes, &eval::NodePrep::flat_copies);
   if (contents) o.picture_slot.assign(count, -1);
   for (std::uint32_t i = 0; contents && i < count; ++i)
-    if (e.nodes[i].pictured || e.nodes[i].layered) o.picture_slot[i] = std::int32_t(o.picture_slots++);
+    if (e.nodes[i].pictured || e.nodes[i].layered || e.nodes[i].flat_copies()) o.picture_slot[i] = std::int32_t(o.picture_slots++);
   for (const eval::NodePrep& p : e.nodes) {
     if (!p.net || o.nets.contains(p.net)) continue;
     const auto& xy = *p.net->places();
@@ -406,16 +437,16 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
   bool overlay_resident = o.order_static && e.layers.empty();
   for (std::uint32_t i = 0; i < count; ++i) {
     const eval::NodePrep& p = e.nodes[i];
-    if (!p.draws_2d()) continue;
+    if (!p.paints_2d()) continue;
     const std::int32_t g = geometry_step[i];
     const bool geometry_varies = g >= 0 && o.varies->step_ever(std::uint32_t(g));
     // A geometry step whose sources N1 states an input list for goes through the worker's memo
     // (D7; worker.cpp geometry_key): a curve (not under a box read in a frame, whose stretch is
-    // its locals'), a per-instant ExprPath or LinearPath, a switch, a morph, or a trim or dash, with no warp. Anything
-    // else is run as it is (D3).
+    // its locals'), a per-instant ExprPath or LinearPath, a node with alternates, or a trim or dash, with no warp.
+    // Anything else is run as it is (D3).
     const bool warped = p.track[std::size_t(schema::PropertyId::Geometry)] >= 0;
     if (geometry_varies && !warped && !p.surface && e.masked.empty() && !(p.samples_curve() && p.in_framed_box) &&
-        (p.per_instant() || p.switches || p.morph || p.ops.any || p.curve))
+        (p.per_instant() || !p.alternates.empty() || p.path_ops() || p.samples_curve()))
       o.geometry_slot[i] = std::int32_t(o.geometry_slots++);
     if (p.embedding != schema::Embedding::Screen || p.sourced) continue;
     o.record_resident[i] = !o.varies->node_varies(i) && !(p.lattice && view_moves);
@@ -476,7 +507,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
       o.above_view[std::size_t(m)] = 1;
     for (std::uint32_t i = 0; i < count; ++i) {
       const eval::NodePrep& p = e.nodes[i];
-      if (!p.draws_2d() || p.embedding != schema::Embedding::Screen || !p.in_view || p.lattice || p.clipped_curve)
+      if (!p.paints_2d() || p.embedding != schema::Embedding::Screen || !p.in_view || p.lattice || p.clipped_curve)
         continue;
       bool still = true;  // no layout pose or travel from the node up to just below the group
       for (std::int32_t m = std::int32_t(i); still && m >= 0 && std::uint32_t(m) != e.view_group;
@@ -524,7 +555,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
         if (x == sg.end) break;
         const std::uint32_t i = list[x].node;
         const eval::NodePrep& p = e.nodes[i];
-        const bool draws = p.draws_2d() && p.embedding == schema::Embedding::Screen;
+        const bool draws = p.paints_2d() && p.embedding == schema::Embedding::Screen;
         if (visibility_varies[i]) {
           flush(run_at);
           open_checks.emplace_back(list[x].end, o.walk.size());
@@ -566,7 +597,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
       for (const Impl::Walk& w : o.walk) {
         const eval::NodePrep& p = e.nodes[w.index];
         const bool member = w.kind != Impl::Walk::Kind::Run && o.inexact[w.index] && !o.record_resident[w.index] &&
-                            p.draws_2d() && p.embedding == schema::Embedding::Screen;
+                            p.paints_2d() && p.embedding == schema::Embedding::Screen;
         if (!member) {
           close();
           continue;
@@ -796,6 +827,7 @@ std::shared_ptr<const detail::ResidentHold> OpenedScene::Impl::hold(std::shared_
   epoch = resident_epoch.load(std::memory_order_relaxed);
   h->generation = resident_set;
   h->held3.resize(parts3.parts.size());
+  h->inside3.resize(parts3.parts.size());
   h->held_cards.resize(card_roots.size());
   resident_holds.push_back(h);
   return h;

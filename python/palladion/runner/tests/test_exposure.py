@@ -88,7 +88,7 @@ def test_watching_leaves_the_wire_as_it_is_and_nothing_behind() -> None:
     assert core.WRITTEN_CHECKS == before
 
 
-def answered(capsys, thing: str = "", frame: dict | None = None, **reply) -> tuple[bool | None, str, dict]:
+def answered(capsys, thing: str = "", frame: dict | None = None, air: bool = False, **reply) -> tuple[bool | None, str, dict]:
     """What is printed of the daemon's `reply`: about `thing`, or by itself after the drawn `frame`."""
     asked = {}
 
@@ -106,10 +106,10 @@ def answered(capsys, thing: str = "", frame: dict | None = None, **reply) -> tup
         return bytes(b.Output()), .01
 
     r = SimpleNamespace(report={"jobs": [{"job": "build", "rate": [30, 1], "frames": 90}, {"job": "frame", **(frame or {})}]}, package_hash="ab", _job=job,
-                        _settings=lambda *a, **k: runner.Runner._settings(SimpleNamespace(look="", shutter=(180, 0)), *a, **k),
+                        _settings=lambda *a, **k: runner.Runner._settings(SimpleNamespace(look="", moving_places="", edges="", light="", shutter=(180, 0)), *a, **k),
                         _record=lambda job, dt, oc, extra: asked.update(extra))
     if frame is None:
-        ok = exposure.measure(r, "x.pldn", "preview", (0, 0), Fraction(3, 2), thing, [4, 9] if thing else [])
+        ok = exposure.measure(r, "x.pldn", "preview", (0, 0), Fraction(3, 2), thing, [4, 9] if thing else [], air)
     else:
         ok = exposure.suggest(r, "x.pldn", "preview", Fraction(3, 2))
     return ok, capsys.readouterr().err, asked
@@ -182,7 +182,7 @@ def test_only_a_scene_with_solids_and_no_exposure_of_its_own_is_told(capsys) -> 
     glowing.to_wire()
     assert exposure.unstated(glowing)
     assert not exposure.unstated(scene(P.Circle()))
-    plain, dark = scene(P.Sphere(key="ball")), scene(P.Sphere(key="ball"), exposure=0)
+    plain, dark = scene(P.Sphere(key="ball"), finish=None), scene(P.Sphere(key="ball"), finish=None, exposure=0)
     assert not exposure.unstated(dark)
     assert b"palladion.finish" not in dark.to_wire() and b"palladion.finish" not in plain.to_wire()  # and costs nothing
     core = Camera()
@@ -191,3 +191,18 @@ def test_only_a_scene_with_solids_and_no_exposure_of_its_own_is_told(capsys) -> 
     faded = scene(P.Sphere())
     faded.play(faded.camera.animate.set(exposure=-12))
     assert not exposure.unstated(faded)
+
+
+def test_light_in_the_air_isnt_counted_so_the_measure_isnt_told_unasked_and_says_so_when_asked(capsys) -> None:
+    def scene(*things):
+        s = P.Scene()
+        s.add(P.Sphere(), *things)
+        return s
+
+    for air in (P.Haze(half_at=20), P.LightCone((0, 0, 4), (0, 0, 0)), P.Group(P.Halo()), P.Cloud("cumulus")):
+        misty = scene(air)
+        assert exposure.in_the_air(misty) and not exposure.unstated(misty), air
+    for clear in (scene(), scene(P.PointSource((0, 0, 3)))):
+        assert not exposure.in_the_air(clear) and exposure.unstated(clear)
+    assert "in the air aren't counted" not in answered(capsys, "clock", Exposure=2.9)[1]
+    assert "in the air aren't counted" in answered(capsys, "clock", air=True, Exposure=2.9)[1]

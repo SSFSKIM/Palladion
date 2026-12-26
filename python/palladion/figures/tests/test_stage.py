@@ -7,6 +7,7 @@ import pytest
 import palladion as P
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
 from palladion.figures import stage, vrm
+from palladion.rig.tests.test_figure import girl as drawn
 from palladion.rig.tests.test_figure import values
 
 from .test_figures import small
@@ -37,7 +38,7 @@ def test_an_act_in_a_scene_is_the_plain_one(file, pld_ir, tmp_path):  # noqa: F8
     s.wait(.3)
     rows = values(s, tmp_path, pld_ir)
     act = girl.act(POSES, alive=0, blinks=(.5,))
-    S = act.state(np.minimum(np.arange(len(rows)) / round(play.seconds * FPS), 1) * play.seconds)  # a play lasts whole frames
+    S = act.state(np.arange(len(rows)) / round(play.seconds * FPS) * play.seconds)  # a play lasts whole frames, and it comes to rest after it
     for name in girl._parts:
         bone, M = girl._goes_with(name)
         off = np.abs(spots(rows, girl, name) - (S.matrix(bone) @ M)[:, :3, 3]).max(1)
@@ -65,9 +66,21 @@ def test_it_goes_on_from_where_it_is_wherever_it_stands(file, pld_ir, tmp_path):
     assert not any(v for (n, w), v in girl.get_pose().items() if n == "gaze" and w[0] == "eyes")
     s.wait(.2)
     at = [scene(p) for p in spots(values(s, tmp_path, pld_ir), girl, "right hand")]
-    assert np.allclose(at[12], scene((-.2, -.3, 1.3)), atol=1e-4)
+    assert np.allclose(at[12], scene((-.2, -.3, 1.3)) + P.smooth(.1) * np.array((-.05, .05, -.1)), atol=1e-4)  # the thing has set out by then
     assert np.allclose(at[-1], scene((-.2, -.3, 1.3)) + (-.05, .05, -.1), atol=1e-4)
     assert hand is girl["right hand"]
+
+
+def test_it_stands_beside_a_drawn_one(file, pld_ir, tmp_path):  # noqa: F811
+    """Both are bent by a rig: what a drawn one's gradients need is not asked of a solid one."""
+    s, solid, flat = P.Scene(fps=FPS), P.Figure(file, alive=0), drawn()
+    flat.add(P.Square(.3, fill_opacity=1).set_fill(P.LinearGradient(P.RED, P.BLUE)).move_to(flat["left elbow"]), on="left arm")
+    s.add(solid, flat)
+    solid["head"]
+    flat.set_pose({"left elbow": 1.2})
+    s.play(P.Act(solid, {.5: {"head": {"turn": .4}}}), flat.animate.set_pose({"left elbow": .3}))
+    turned = spots(values(s, tmp_path, pld_ir), solid, "head")
+    assert len(turned) > 1 and np.isfinite(turned).all()
 
 
 def test_a_copy_is_another_figure(file, pld_ir, tmp_path):  # noqa: F811

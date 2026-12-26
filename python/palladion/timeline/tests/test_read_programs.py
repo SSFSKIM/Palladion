@@ -158,7 +158,7 @@ def test_an_instant_scale_of_a_new_shape_keeps_its_place(pld_ir):
 
 
 def test_words_that_slip_keep_two_steps_on_two_frames(pld_ir):
-    """The read took the first step's operand before the second moved it, and the build keeps that."""
+    """The first waits for what is before it, and the second comes at its own moment: the read finds the frames that the film has, and has nothing wait."""
     from palladion_materializer.blobstore.local import BlobStore
 
     s = P.Scene(fps=10)
@@ -170,7 +170,7 @@ def test_words_that_slip_keep_two_steps_on_two_frames(pld_ir):
     s.play(voice, P.Sequential(P.Wait(.5), a.animate(run_time=0).move_to(b).at(word)),
            b.animate(run_time=0).shift(P.UP).at(word + .2))
     got = a.get_center()
-    np.testing.assert_allclose(got, (1, 0, 0), atol=1e-9)
+    np.testing.assert_allclose(got, (1, 1, 0), atol=1e-9)
     s.wait(.1)
     with pytest.warns(UserWarning, match="one"):
         ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)

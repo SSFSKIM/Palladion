@@ -42,6 +42,7 @@ class When:
         self._given: dict[int, object] = {}  # id(what is played for an item) -> the item
         self._all: list = []  # what the ids are of, which a play may hold only while it is taken (`delays.settled`)
         self._held = False  # whether anything is held to a moment
+        self._gives = False  # whether something has to give way for what ends at a moment and is as long as it is: the solve says what
         self.on_grid = True  # whether every length up to its end, from the scene's begin, is a whole number of frames
         self._near = True  # whether each length is the whole number of frames nearest to it: the solve gives one more or less to what must meet
         kept = _STAND_INS.set(self._stands)
@@ -49,11 +50,13 @@ class When:
             self._index(tree, None, 0)
             self._near = not self._held
             for _ in range(8):  # one may be held to what comes after it in the tree
-                was, near = dict(self._frames), self._near
+                was, near, self._gives = dict(self._frames), self._near, False
                 self._lay(tree, 0, 0)
                 if near == self._near and (not self._held or was == self._frames):
                     break
             else:  # it goes round, or is pushed on and on
+                self._gives = True
+            if self._gives:
                 self._frames = {k: (b, o, math.inf, math.inf) for k, (b, o, *_) in self._frames.items()}
         finally:
             _STAND_INS.reset(kept)
@@ -177,7 +180,12 @@ class When:
             n, by, asks = self._animation(stand, at, later)
             over, more = at + n, later + by
         if item._until is not None:
-            over, more = _later((over, 0 if self._stretches(stand) else more), self.point(item._until))
+            moment, by = self.point(item._until)
+            if stretches := self._stretches(stand):
+                more = 0
+            # Else what is before it is longer, or, where it ends later than another thing that it has to end with, that one is.
+            self._gives |= not stretches and (over < moment + by or isinstance(item._until, TimePoint) and over + more > moment)
+            over, more = _later((over, more), (moment, by))
         self._is(stand, at, over, later, more)
         return over, more, asks
 

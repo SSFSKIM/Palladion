@@ -648,33 +648,61 @@ TEST(LayoutAvoid, AnObstacleThatFollowsASpringIsRefusedWithItsChain) {
   }
 }
 
-// A Morph is baked after layout: an obstacle that is one, or holds one, is refused by the range
-// evaluator by name, and the refusal is passed on naming the avoiding node and the obstacle.
-TEST(LayoutAvoid, AnObstacleThatHoldsAMorphIsRefusedByName) {
+// A change of shape is captured by the bake stage, after layout: the pass has the evaluator make the outline, so an
+// obstacle is avoided as what it draws. A square up and to the right of the label becomes one that stands at UR, over
+// frames 5 to 35: the label takes DR, where without the change it takes UR.
+TEST(LayoutAvoid, AnObstacleThatChangesItsShapeIsAvoidedAsItIsDrawn) {
+  for (const bool changes : {false, true}) {
+    SCOPED_TRACE(changes);
+    et::Package p;
+    const std::uint32_t g = p.group(), from = square(p, 0.3, {3, 3}, g), to = square(p, 0.5, kUR);
+    p.base(to, P::Visible, et::constant({0}));
+    const std::uint32_t go = p.frames(30);
+    std::vector<std::uint32_t> all{p.frames(5), go, p.frames(5)};
+    if (changes) all.insert(all.begin() + 1, p.become(from, {to}, go));
+    p.t().root = p.seq(all);
+    const std::uint32_t label = square(p, 0.2);
+    avoid(p, label, {kUR, kDR}, {g});
+    ir::Diagnostics d;
+    auto x = run(p, d);
+    ASSERT_TRUE(x) << et::messages(d);
+    expect_origins(*x, label, {{0, changes ? kDR : kUR}});
+  }
+}
+
+// The end of a change is where the pass put it: a square becomes the label before it, which avoids too and is placed
+// at x = 3 first, so the later label, which avoids the square, finds x = 3 taken.
+TEST(LayoutAvoid, AnOutlineIsTakenFromWhereAnAvoidingNodeWasPlaced) {
   et::Package p;
-  const std::uint32_t iv = p.frames(30);
-  p.t().root = p.seq({iv, p.frames(5)});
-  const std::uint32_t from = square(p, 0.3, {-3, -3}), to = square(p, 0.5, {-3, -3});
-  const std::uint32_t g = p.group();
-  S::MorphT m;
-  m.source = from;
-  m.target = to;
-  m.interval = iv;
-  S::Path2DT path;
-  path.source.Set(std::move(m));
-  S::NodeKindUnion k;
-  k.Set(std::move(path));
-  p.add(std::move(k), g, "Morph");
-  const std::uint32_t label = square(p, 0.2);
-  avoid(p, label, {kUR}, {g});
+  const std::uint32_t first = square(p, 0.2), o = square(p, 0.2, {0, 50});
+  const std::uint32_t go = p.frames(10), now = p.become(o, {first}, go);
+  p.t().root = p.seq({p.frames(5), now, go, p.frames(5)});
+  const std::uint32_t second = square(p, 0.2);
+  avoid(p, first, {{3, 0}}, {});
+  avoid(p, second, {{3, 0.3}, {0, 0}}, {o});
+  ir::Diagnostics d;
+  auto x = run(p, d);
+  ASSERT_TRUE(x) << et::messages(d);
+  expect_origins(*x, first, {{0, {3, 0}}});
+  expect_origins(*x, second, {{0, {0, 0}}});
+  EXPECT_EQ(jl::last_avoid_work().scenes, 1u);
+}
+
+// A label that changes its shape itself: what it becomes is taken from where it stands, and that is what the pass is
+// choosing. Refused by name.
+TEST(LayoutAvoid, ALabelThatAvoidsAndChangesItsShapeIsRefusedByName) {
+  et::Package p;
+  const std::uint32_t label = square(p, 0.2), to = square(p, 0.4, {-3, -3}), o = square(p, 0.3, {3, 3});
+  const std::uint32_t go = p.frames(10), now = p.become(label, {to}, go);
+  p.t().root = p.seq({p.frames(5), now, go, p.frames(5)});
+  avoid(p, label, {kUR, kDR}, {o});
   ir::Diagnostics d;
   EXPECT_FALSE(run(p, d));
-  const auto m2 = messages_of(d, "BAKE_INPUT_UNAVAILABLE");
   print(d);
-  ASSERT_FALSE(m2.empty()) << et::messages(d);
-  EXPECT_TRUE(has(m2[0], "avoidance of Path (node 5")) << m2[0];
-  EXPECT_TRUE(has(m2[0], "with Group (node 3") && has(m2[0], "as its obstacle")) << m2[0];
-  EXPECT_TRUE(has(m2[0], "Morph (node 4)")) << m2[0];
+  const auto m = messages_of(d, "LAYOUT_UNSUPPORTED");
+  ASSERT_FALSE(m.empty()) << et::messages(d);
+  EXPECT_TRUE(has(m[0], "avoidance of Path (node 1")) << m[0];
+  EXPECT_TRUE(has(m[0], "it changes its shape, and what it becomes is taken from where it stands")) << m[0];
 }
 
 // ------------------------------------------------------------------ 7. no candidate

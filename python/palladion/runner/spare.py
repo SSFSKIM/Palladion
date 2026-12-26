@@ -54,9 +54,9 @@ EACH: str
 # missing here is loaded from disk when it is asked for; one too many costs only memory. A module comes
 # with all that the first here to load it brings, so what a script imports by itself comes first.
 EXTRAS = ("palladion.narration", "palladion.runner.measure", "palladion.runner.first", "palladion.runner.early",
-          "palladion.timeline.oneframe",
+          "palladion.timeline.oneframe", "palladion.core.default_light",
           "palladion.timeline.view", "palladion.plot.camera", "palladion.generation", "palladion.generation.lock",
-          "palladion.expr.containers", "palladion.timeline.lens",
+          "palladion.expr.containers", "palladion.timeline.lens", "palladion.timeline.shapes",
           "palladion.animation.captured", "palladion.animation.running", "palladion.animation.entropy", "palladion.animation.bake",
           "palladion.animation.callform", "palladion.timeline.script_state", "palladion.timeline.order",
           "palladion.timeline.settled", "palladion.timeline.asked", "palladion.timeline.regroup",

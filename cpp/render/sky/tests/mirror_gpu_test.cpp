@@ -6,8 +6,8 @@
 
 #include "frames.h"
 #include "palladion/gpu/testkit.h"
-#include "scene_build.h"
 #include "surfaces_here.h"
+#include "table_build.h"
 
 namespace palladion::render::sky::test {
 namespace {
@@ -26,9 +26,9 @@ using V = std::array<double, 3>;
   if (const auto why = view3d::test::surfaces_refusal(*dev); !why.empty()) GTEST_SKIP() << why;
 
 /// A floor, which the camera, along -z, sees from above; and what stands about it.
-struct Room : eval::test::Package {
+struct Room : eval::test::Rows {
   static constexpr double kFloor = -.6;
-  std::uint32_t block(V at, V half, V color, double metal, double rough, V glow = {}) {
+  std::uint32_t block(V at, V half, V color, double metal, double rough, V glow = {}, std::uint32_t parent = 0) {
     std::vector<double> p;
     for (int k = 0; k < 8; ++k)
       for (int a = 0; a < 3; ++a) p.push_back((k >> a & 1) ? 1 : -1);
@@ -40,13 +40,37 @@ struct Room : eval::test::Package {
     s.double_sided = true;
     S::NodeKindUnion k;
     k.Set(std::move(s));
-    const auto n = add(std::move(k), 0, "Mesh", S::Embedding::Inherit, S::RadiometricDomain::SceneReferred);
+    const auto n = add(std::move(k), parent, "Mesh", S::Embedding::Inherit, S::RadiometricDomain::SceneReferred);
     base(n, P::Translation, constant({at[0], at[1], at[2]})), base(n, P::Scale, constant({half[0], half[1], half[2]}));
     base(n, P::BaseColor, constant({color[0], color[1], color[2]})), base(n, P::Metalness, constant({metal})), base(n, P::Roughness, constant({rough}));
     if (glow != V{}) base(n, P::Emission, constant({glow[0], glow[1], glow[2]}));
     return n;
   }
   std::uint32_t floor(double rough) { return block({0, kFloor - .5, 0}, {6, .5, 6}, {1, 1, 1}, 1, rough); }
+  /// Three blocks, each of its own colour and glow: things of their own, or copies of one.
+  void three(bool copies) {
+    const V half{.35, .3, .3};
+    const std::vector<double> at{-1.4, -.1, 0, 0, -.1, -.3, 1.4, -.1, .2};
+    const std::vector<float> colour{.8f, .1f, .1f, .1f, .6f, .2f, .2f, .3f, .9f}, glow{.6f, .12f, .06f, 0, 0, 0, .05f, .1f, .6f};
+    const auto of = [](const auto& v, std::size_t k) { return V{double(v[3 * k]), double(v[3 * k + 1]), double(v[3 * k + 2])}; };
+    if (!copies) {
+      for (std::size_t k = 0; k < 3; ++k) block(of(at, k), half, of(colour, k), 0, 1, of(glow, k));
+      return;
+    }
+    const auto rows = table(3);
+    column(rows, "at", eval::test::Kind::Place, 3, S::ColumnSource::Sampled);
+    constants(rows, "colour", eval::test::Kind::Color, 3, colour), constants(rows, "glow", eval::test::Kind::Color, 3, glow);
+    for (int k = 0; k < 4; ++k) samples(rows, {at});
+    S::CopiesT c;
+    c.table = rows, c.place = 0;
+    S::NodeKindUnion k;
+    k.Set(std::move(c));
+    const auto n = block({}, half, {1, 1, 1}, 0, 1, {}, add(std::move(k), 0, "Copies"));
+    auto& has = pkg->composition->nodes[n]->properties;
+    std::erase_if(has, [](const auto& p) { return p->id == P::BaseColor; });
+    const auto read = [&](std::uint32_t of_, std::uint32_t part) { return b.column(reads(rows, of_, part)).id; };
+    base(n, P::BaseColor, eval::test::expr({read(1, 0), read(1, 1), read(1, 2)})), base(n, P::Emission, eval::test::expr({read(2, 0), read(2, 1), read(2, 2)}));
+  }
   Room() {
     const auto eye = camera();
     base(eye, P::Translation, constant({0, .4, 6})), base(eye, P::ExposureEv100, constant({0}));
@@ -67,9 +91,9 @@ struct Room : eval::test::Package {
 constexpr V kGlow{.6, .12, .06};
 using Picture = std::vector<std::uint8_t>;
 constexpr std::uint32_t kWide = 320, kHigh = 180;
-Picture picture(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& scene, const std::string& mirror = {}) {
+Picture picture(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& scene, const std::string& mirror = {}, std::uint32_t wide = kWide, std::uint32_t high = kHigh) {
   Picture out;
-  FramesAsk ask{.width = kWide, .height = kHigh, .deliver = [&](std::uint32_t, std::span<const std::uint8_t> b) { out.assign(b.begin(), b.end()); }};
+  FramesAsk ask{.width = wide, .height = high, .deliver = [&](std::uint32_t, std::span<const std::uint8_t> b) { out.assign(b.begin(), b.end()); }};
   ask.mirror = mirror;
   const FramesMade made = make_frames(d, std::make_shared<source::SceneWorkers>(scene), {0}, ask);
   EXPECT_EQ(made.failure, "");
@@ -109,6 +133,27 @@ TEST(MirrorGpu, AMirrorShowsAThingAsItStandsBehindIt) {
   EXPECT_GT(pixels, 300u);
   EXPECT_LE(all / pixels, 1.5);
   EXPECT_LE(worst, 25) << "a ray far out on the lobe passes the thing now and then";
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+TEST(MirrorGpu, EachCopyIsMirroredWithItsOwnLook) {
+  PLD_MIRROR_OPEN(dev);
+  Room things, copies;
+  things.floor(.05), things.three(false), copies.floor(.05), copies.three(true);
+  const auto as_things = things.open(), as_copies = copies.open();
+  ASSERT_TRUE(as_things && as_copies);
+  const Picture want = picture(*dev, as_things), got = picture(*dev, as_copies);
+  ASSERT_EQ(got.size(), std::size_t(kWide) * kHigh * 4);
+  ASSERT_EQ(want.size(), got.size());
+  double all = 0;
+  int worst = 0;
+  for (std::size_t k = 0; k < got.size(); ++k) {
+    const int off = std::abs(int(got[k]) - int(want[k]));
+    worst = std::max(worst, off), all += off;
+  }
+  std::printf("[mirror] copies beside things: %.4f codes apart, %d at worst\n", all / double(got.size()), worst);
+  EXPECT_LT(all / double(got.size()), .05);
+  EXPECT_LE(worst, 24) << "a ray at the edge of a thing goes past it in one of the two";
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
@@ -164,6 +209,35 @@ TEST(MirrorGpu, FewRaysShowWhatManyDo) {
     EXPECT_LE(p, patch) << how;
     EXPECT_LE(w, worst) << how;
   }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Of a larger picture one place in several pixels sends rays, and those between take theirs of the places about them. Where a thing
+// stands on what mirrors it, some of those have met it close by and some have met nothing: no place's own pixel stands out for that.
+TEST(MirrorGpu, NoPixelStandsOutFromAllAboutIt) {
+  PLD_MIRROR_OPEN(dev);
+  Room room;
+  room.floor(.22);
+  for (int k = 0; k < 5; ++k) room.block({-2. + k, Room::kFloor + .15, .6 * (k % 2)}, {.12, .15, .12}, {.02, .02, .02}, 0, .9);
+  const auto scene = room.open();
+  ASSERT_TRUE(scene);
+  constexpr std::uint32_t kWider = 1440, kHigher = 810;
+  const Picture p = picture(*dev, scene, {}, kWider, kHigher);
+  ASSERT_EQ(p.size(), std::size_t(kWider) * kHigher * 4);
+  const auto grey = [&](std::size_t x, std::size_t y) { const auto* q = &p[4 * (y * kWider + x)]; return int(q[0]) + q[1] + q[2]; };
+  std::uint32_t dots = 0;
+  for (std::size_t y = 1; y + 1 < kHigher; ++y)
+    for (std::size_t x = 1; x + 1 < kWider; ++x) {
+      int least = 999, most = -999;
+      for (int k = 0; k < 9; ++k)
+        if (k != 4) {
+          const int by = grey(x + std::size_t(k % 3) - 1, y + std::size_t(k / 3) - 1) - grey(x, y);
+          least = std::min(least, by), most = std::max(most, by);
+        }
+      dots += least > 24 || most < -24;  // eight codes a channel
+    }
+  std::printf("[mirror] %u pixels stand out from all eight about them\n", dots);
+  EXPECT_LE(dots, 3u);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
