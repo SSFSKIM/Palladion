@@ -1068,8 +1068,9 @@ struct Strokes : ILitAtPlace {
     static const uint reads = 0;
     static const uint lamps = 1;
     static LightPlace place(Params p, PlacePoint at) {
-        const float3 middle = (floor(at.own / p.size) + 0.5) * p.size;  // the mark's middle, in the thing's own space
-        return { middle, at.normal, 0.05 };  // 0.05: what is nearer than 5 cm throws no shadow on it, the thing itself most of all
+        const float3 middle = (floor(at.own / p.size) + 0.5) * p.size;  // the mark's middle, in the thing's own space,
+        const float3 on = middle - at.normal * dot(middle - at.own, at.normal);  // and on the surface
+        return { on, at.normal, 0.02 };  // 0.02: what is nearer than 2 cm throws no shadow on it, the thing itself most of all
     }
     static Answer eval(Params p, MaterialPoint at, Arriving light) {
         return shown(lerp(p.shade, p.light, light.lamps[0].lit.value));
@@ -1078,6 +1079,7 @@ struct Strokes : ILitAtPlace {
 ```
 
 - `PlacePoint` has `own`, `normal`, `uv`, `uv2`, `color` and `value`: what belongs to the thing. What hangs on who looks isn't there, or the marks would swim as the camera moves.
+- **Put the place on the surface**, as `on` does for a flat face; on a ball it is `normalize(middle)`, and the normal too. A place under the surface lies in the thing's own shadow: single marks go dark in full light.
 - Say the same place from every pixel of a mark: a middle from a grid, a cell or a table, never one worked out from the pixel. A place of its own for each pixel is right too, and dear.
 - `light.open` and `light.around` stay the pixel's own; give the marks' borders a wobble of their own in `eval`.
 

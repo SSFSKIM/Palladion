@@ -778,7 +778,7 @@ public interface IPaintedSurface {
 //         static const uint reads = 0, lamps = 1;
 //         static LightPlace place(Params p, PlacePoint at) {
 //             const float3 middle = (floor(at.own / p.size) + 0.5) * p.size;
-//             return { middle, at.normal, 0.05 };
+//             return { middle - at.normal * dot(middle - at.own, at.normal), at.normal, 0.02 };  // on the surface, or it is in its own shadow
 //         }
 //         static Answer eval(Params p, MaterialPoint at, Arriving light) {
 //             return shown(lerp(p.shade, p.light, light.lamps[0].lit.value));
