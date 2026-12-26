@@ -285,10 +285,10 @@ class Posed(Posable, Layer):
     def _sheet(self, name) -> Sheet:
         raise NotImplementedError
 
-    @property
-    def bends_by_sheet(self) -> bool:
-        """Whether its outlines go as its sheets do to the last bit, and not about so."""
-        return True
+    def _by_itself(self, how) -> Sequence | None:
+        """None where what is bent by `how` goes as its sheet does to the last bit. What goes about so, or moves on what does, has here where it
+        comes to in all that it does: a ring of places round it, as it lies on the sheet, for each of some poses of that. Empty: nobody knows."""
+        return None
 
     def _bind(self) -> None:
         for j in self._places.values():
