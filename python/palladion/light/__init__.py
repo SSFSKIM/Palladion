@@ -943,13 +943,39 @@ def _same(n) -> tuple | None:
 
 
 def _painted(root) -> dict:
-    """Which of the nodes under it is painted when, the first of all 0, by where they begin."""
-    out, stack = {}, [root]
+    """Which of the nodes under it is painted when, the first of all 0, by where they begin. One that lies beside another (`Node.order_by`), a cup in a hand,
+    has its place there, whenever it does."""
+    beside: dict = {}  # a host's id -> the nodes that lie right behind it, and right before it
+    apart, stack = {}, [root]
     while stack:
         node = stack.pop()
+        stack.extend(node.children)
+        if node.order_by and (at := _beside(node)) is not None:
+            beside.setdefault(id(at[0]), ([], []))[not at[1]].append(node)
+            apart[id(node)] = node
+    out, stack = {}, [*((n, False) for n in apart.values()), (root, False)]  # those too, last, whose host is not there
+    while stack:
+        node, itself = stack.pop()
+        if id(node) in out:
+            continue
+        behind, over = beside.get(id(node), ((), ()))
+        if behind and not itself:
+            stack += [(node, True), *((n, False) for n in reversed(behind))]
+            continue
         out[id(node)] = len(out)
-        stack.extend(reversed(sorted(node.children, key=lambda c: tuple(0 if isinstance(v, Expr) else float(v) for v in (c.base("z_index"), c.base("paint_rank"))))))
+        its = sorted(node.children, key=lambda c: tuple(0 if isinstance(v, Expr) else float(v) for v in (c.base("z_index"), c.base("paint_rank"))))
+        stack += [(n, False) for n in reversed([*(c for c in its if id(c) not in apart), *over])]
     return out
+
+
+def _beside(node) -> tuple | None:
+    """What a node lies beside, and whether behind that, of all that it may (`Node.order_by`); None where that is its own place."""
+    if (said := vars(node).get("_lies_by")) is not None:
+        return said
+    k = node.base("paint_order")
+    if isinstance(k, Expr) or not k and not node.clips("paint_order"):
+        return None
+    return node.order_by[int(k) - 1] if k else node.order_by[-1]
 
 
 def _cast(core, nodes: list) -> None:

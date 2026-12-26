@@ -955,6 +955,9 @@ class ScriptState:
                     if cut is not None:
                         cut.publish()
         self._answers.clear()
+        for leaf in acting:
+            if (then := getattr(leaf.item, "_has_played", None)) is not None:
+                then()
 
     @staticmethod
     def _about(point, order) -> float:

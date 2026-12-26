@@ -1,0 +1,78 @@
+"""A hand or a foot that is told to be where its limb does not reach: it goes nearly straight towards it and stops, and no still says that this was not
+meant. So an act says it, by the hand, the moment and how far off it is.
+
+What an act takes a hand to is known only as the film goes, for a cup may come nearer while the arm goes out. It is looked at twice, with all else as it is
+before the act's play and as it is after that (`Act._starts_here`, `Act._has_played`), and said where the hand falls short by both."""
+
+from __future__ import annotations
+
+import math
+import warnings
+from typing import Mapping
+
+import numpy as np
+
+from palladion import expr as X
+
+from .reads import now
+
+#: What a hand may be off by, as a share of its limb's length: one that comes to its last tenth slows down and is a little short by that alone
+#: (`Reach.soft`), which nobody sees.
+SEEN = .05
+#: How long after its moment a hand is looked at again, in seconds: the joints that carry it come a little later.
+LATER = .3
+
+
+class ReachWarning(UserWarning):
+    """A hand or a foot is told to be where it does not reach."""
+
+
+def misses(act, only: Mapping | None = None) -> dict:
+    """How far each hand stops short of where a pose of `act` has it, all else being as it is at this line of the script: `{(hand, second): (how far, how
+    long its limb is)}` in the scene's units, for those it can be seen of. `only`: of these."""
+    figure, out = act._rig._itself, {}
+    s, moments = getattr(figure, "skeleton", None), sorted(act._poses)
+    if s is None:
+        return out
+    ways = {**act._stay, **act._ways}
+    for hand in dict.fromkeys(c[0] for p in act._poses.values() for c, v in p.items() if c[1] == "reach" and v and c[0] in s.rest):
+        its = [t for t in moments if (hand, "reach") in act._poses[t]]
+        for t in its:
+            if act._poses[t][hand, "reach"] != 1 or only is not None and (hand, t) not in only:
+                continue
+            until = next((u for u in its if u > t), math.inf)
+            off = min((_off(figure, hand, ways, u) for u in dict.fromkeys((t, min(t + LATER, .5 * (t + until))))), key=lambda o: o[0])
+            if off[0] > SEEN * off[1]:
+                out[hand, t] = off
+    return out
+
+
+def _off(figure, hand: str, ways: Mapping, t: float) -> tuple[float, float]:
+    """How far a hand then is from where it is told to be, and the length of its limb."""
+    figure._settle()
+    s, (to, much) = figure.skeleton, figure._placing(hand)
+    node, world = figure._places[hand].node, [figure.node.read_world(i) for i in (0, 1, 4, 5)]
+    turn, part = node.read("angle"), figure._reaching(hand).get("part", (0.0, 0.0))
+    c, d = X.cos(turn), X.sin(turn)
+    at = [node.read("translation", i) + v for i, v in enumerate((c * part[0] - d * part[1], d * part[0] + c * part[1]))]
+    instead = {figure._said[k].node.read("value", 0).owner: float(w(np.array([t]))[0]) for k, w in ways.items() if k in figure._said}
+    x, y, tx, ty, much, a, b, m, n = now([*at, *to, much, *world], "where a hand is", instead=instead).tolist()
+    long = sum(math.hypot(*s.bone(j)) for j in (hand, s.parent[hand]))
+    dx, dy = tx - x, ty - y
+    return much * math.hypot(a * dx + m * dy, b * dx + n * dy), long * math.sqrt(abs(a * n - b * m))
+
+
+def warn(act, found: Mapping) -> None:
+    from palladion.timeline.presence import _site
+
+    who, says = act._rig._itself, []
+    for (hand, t), (off, long) in found.items():
+        says.append(f"{hand!r} at {t:g} s stops {off:.2g} short of where it is told to be ({off / long:.0%} of its limb)")
+    if says:
+        its = next(iter(found))[0]
+        warnings.warn_explicit(ReachWarning(
+            f"{who!r} does not reach: {'; '.join(says)}. Take the figure nearer, lean it or shift its shoulder or hips towards that, or let the thing come to "
+            f"the hand: what is drawn to `figure[{its!r}].live.get_center()` is where that is"), ReachWarning, *_site(act))
+
+
+__all__ = ["ReachWarning", "misses", "warn"]

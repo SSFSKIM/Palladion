@@ -58,7 +58,7 @@
 # And how bright a flat draw may be: scene_impl.h overlay_light, which both use.
 # C3 read (layers ordered by name): the comment at paint()'s apart(i) alone, changed alike in writer.cpp; what is written is
 # the same.
-frame_snapshot.cpp	5504fadcb8f6d557d532f1cf12388313
+frame_snapshot.cpp	69fc6c244316c3f4c9b0550a59c54df7
 # C7 (schema 65, varies.cpp written with it): a Footage's SampleTime is read as the shutter opens, as a shader's values are, and
 # by what shows it alone: an ImagePaint that shows one varies with its picture, in its slot where nothing sets its time.
 static_path.cpp	7dc1336d384bcf2685f15937c075b105

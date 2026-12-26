@@ -87,6 +87,7 @@ def _paint(nodes: list[Node], hands: list[_Hand], near: dict, core) -> None:
             at = it.where(lies > .5, float(node.beside(whole)), it.where(lies < -.5, float(node.beside(_before(whole), behind=False)), at))
             order = it.where(near[h], at, order)
         node.paint_order = order
+        node.__dict__["_lies_by"] = node.order_by[int(within[-1][1]) - 1]  # as shadows have it that parts throw on one another (`light._painted`)
     last = nodes[-1]
     for h in hands if last.order_by and all(n.order_by for n in nodes) else ():
         later = [near[g] for g in hands if g.rank > h.rank]
@@ -105,7 +106,8 @@ def _after(node: Node, h: _Hand, when) -> None:
     for n in parts:
         if not _goes_by(node, n):
             was = n.base("paint_order") if n.order_by else 0.0
-            n.paint_order = X.where(when & (abs(h.figure._says(h.name, "lies")) < .5), float(n.beside(node)), was)
+            k = n.beside(node)
+            n.paint_order, n.__dict__["_lies_by"] = X.where(when & (abs(h.figure._says(h.name, "lies")) < .5), float(k), was), n.order_by[k - 1]
 
 
 def _order(n: Node):

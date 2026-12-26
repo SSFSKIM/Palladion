@@ -269,6 +269,16 @@ class Act(Animation):
         self._off = {c: v - self._start.get(c, 0.0) for c, v in at.items() if abs(v - self._start.get(c, 0.0)) > 1e-12}
         self._take({c for c in self._stay if c in self._off})
         self.__dict__["_known"] = True
+        from .misses import misses
+
+        self.__dict__["_short"] = misses(self)
+
+    def _has_played(self) -> None:
+        """The script has come past the play that the act is in: a hand that stopped short as all else was before is said to if it does as all is now."""
+        if short := self.__dict__.pop("_short", None):
+            from .misses import misses, warn
+
+            warn(self, misses(self, short))
 
     def _goes_from(self, stand: Pose, state) -> None:
         """Its ways from where the figure stands as it begins, elsewhere than when it was made: they may take longer. The act is as long as they take
