@@ -136,6 +136,16 @@ TEST(Finish, TheGridsSpreadLightAsItsDefinitionDoes) {
   EXPECT_LE(most, 4.0);
 }
 
+// The frame's border gets nothing back of the glow of a lamp that stands beside it: over black it falls all the way out.
+TEST(Finish, ALampsGlowFallsToTheFramesBorder) {
+  const U width = 480, height = 540;
+  std::vector<reference::Glowing> px(std::size_t(width) * height, reference::Glowing{});
+  for (U y = 268; y < 272; ++y)
+    for (U x = 60; x < 64; ++x) px[std::size_t(y) * width + x] = {900, 900, 900, 899};
+  const reference::Light glow = reference::glow_gridded(width, height, reference::records_of(width, height, px), 1, 1);
+  for (U x = 1; x < 60; ++x) EXPECT_GE(glow.at(x, 270)[0], .995 * glow.at(x - 1, 270)[0]) << x;
+}
+
 TEST(Finish, GrainIsAlikeAtEverySizeOfThePicture) {
   // The mean over what a pixel of 1080 lines covers, or the picture itself where it is smaller.
   const auto at = [](U height) {
