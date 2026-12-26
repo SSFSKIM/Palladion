@@ -318,7 +318,7 @@ Implementation member(const Implementation& like, ViewStorage storage) {
     p.module = draw, p.vertex = vertex, p.fragment = fragment, p.label = std::string("view3d.") + fragment;
     p.samples = 4;
     p.depth = gpu::Format::Depth32Float, p.depthCompare = gpu::CompareOp::GreaterEqual, p.depthWrite = solid;
-    p.colors = {{.format = gpu::Format::RGBA32Uint}, {.format = gpu::Format::RGBA32Uint, .writeMask = solid ? 0u : 0xFu}};
+    p.colors = {{.format = gpu::Format::RGBA32Uint}, {.format = gpu::Format::RGBA32Uint}};
     return p;
   };
   x.pipelines = {pipeline("vsMesh", "fsTileSolid", true), pipeline("vsMesh", "fsTileSolidCut", true),
