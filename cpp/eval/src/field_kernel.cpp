@@ -20,7 +20,6 @@ struct Reader {
   Builder& b;
   const GridField& f;
   std::uint32_t first;  // of its textures, kFieldTextures' order
-  bool copies;          // whether they have smaller copies
 
   /// A place in steps from the first sample of each axis, and a level of the copies: the size of its cells in samples.
   struct Place {
@@ -210,7 +209,7 @@ Graph with_fields(const Graph& kernel, std::span<std::uint32_t> outputs, const s
     const KernelReading& of = use->second.of;
     const KernelInfo::Field& x = fields[use->second.field];
     const GridField& f = *of.field;
-    const Reader r{b, f, x.first, f.made(of.column)};
+    const Reader r{b, f, x.first};
     Reader::Place p;
     for (std::uint32_t a = 0; a < f.axes(); ++a)
       p.q[a] = min(max((E{&b, to[node.args[a]]} - f.axis(a).first) / f.axis(a).step, b.constant(-kMostPlace)), b.constant(f.axis(a).count + kMostPlace));
@@ -227,10 +226,10 @@ Graph with_fields(const Graph& kernel, std::span<std::uint32_t> outputs, const s
     } else {
       // The mean over a cell: of the two levels of copies about its size, as FieldGrid.mean has it.
       const E width = E{&b, to[node.args.back()]};
-      std::uint32_t most = 1;
+      std::array<std::uint32_t, 3> count{1, 1, 1};
       E cells = b.constant(1);
-      for (std::uint32_t a = 0; a < f.axes(); ++a) cells = max(cells, abs(width / f.axis(a).step)), most = std::max(most, f.axis(a).count);
-      const double levels = std::bit_width(most - 1);
+      for (std::uint32_t a = 0; a < f.axes(); ++a) cells = max(cells, abs(width / f.axis(a).step)), count[a] = f.axis(a).count;
+      const double levels = GridCopies::of(GridTexture::of(count)).levels;
       if (levels == 0) {
         v = told([&](std::uint32_t j) { return r.at(of.column, j, p, w, false); });
       } else {

@@ -1187,11 +1187,7 @@ bool display_glass(const void* frame) {
 }
 bool changes(const scene::Draw3& d) {
   if (d.copied) return scene::rows_move(d);
-  if (d.kind != scene::Draw3::Kind::Kernel) return false;
-  const auto& k = d.kernel;
-  for (std::size_t i = k.leaf_count; i < k.params.size(); ++i)
-    if (std::memcmp(&k.params[i], &k.params[i - k.leaf_count], sizeof k.params[i])) return true;
-  return false;
+  return scene::shape_changes(d);
 }
 std::uint64_t changing_shapes(const scene::Scene3& s) {
   std::uint64_t n = 0;

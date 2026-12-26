@@ -260,5 +260,27 @@ TEST(Between, AMiddleStepHasWhatLiesBetween) {
   EXPECT_NE(three->digest, two->digest);
 }
 
+TEST(ShapeChanges, ByItsLeavesOrByAFieldThatAShaderMakes) {
+  const auto field = [](std::uint8_t of) {
+    auto f = std::make_shared<MadeField>();
+    f->hash.bytes[0] = of;
+    FrameTexture t;
+    t.field = std::move(f);
+    return t;
+  };
+  Draw3 d;
+  d.kind = Draw3::Kind::Kernel;
+  EXPECT_FALSE(shape_changes(d));
+  d.kernel.leaf_count = 1, d.kernel.params = {2, 2};
+  EXPECT_FALSE(shape_changes(d));
+  d.kernel.params[1] = 3;
+  EXPECT_TRUE(shape_changes(d));
+  d.kernel.leaf_count = 0, d.kernel.params.clear();  // a sea under a camera that stands still has no leaf that moves
+  d.kernel.texture_count = 1, d.kernel.textures = {field(1), field(1)};
+  EXPECT_FALSE(shape_changes(d));
+  d.kernel.textures[1] = field(2);
+  EXPECT_TRUE(shape_changes(d));
+}
+
 }  // namespace
 }  // namespace palladion::scene

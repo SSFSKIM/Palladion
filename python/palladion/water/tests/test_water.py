@@ -221,3 +221,14 @@ def test_the_ground_is_a_function_of_arrays_or_a_formula():
     assert _heights(lambda a, b: .3 * np.sin(a) - .1 * b, x, y) == pytest.approx(want)
     assert _heights(lambda a, b: .3 * pl.expr.sin(a) - .1 * b, x, y) == pytest.approx(want)
     assert _heights(lambda a, b: -2.0, x, y) == pytest.approx(np.full(x.shape, -2.0))
+
+
+def test_a_sea_that_a_play_brings_in_has_its_sky_and_the_camera_is_left_as_it_was():
+    s = pl.Scene(fps=10)
+    s.camera.set(look_at=(0, 0, 0), distance=60)
+    sea = Sea(4)
+    far, asked = s.camera.node.far, sea.point_at((1, 2))
+    s.play(pl.FadeIn(sea))
+    s.to_wire()
+    assert isinstance(s.sky, pl.ClearSky)
+    assert s.camera.node.far == far and sea._story.asks[0][2].node.value[0] == 0.0 and len(asked) == 3

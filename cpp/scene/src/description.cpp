@@ -253,6 +253,15 @@ std::vector<Section> sections(const FrameDescription& d) {
 
 bool lit(const Scene3& s) { return !s.lamps.empty() || !s.sky.dark() || !s.fill.dark() || s.picture; }
 
+bool shape_changes(const Draw3& d) {
+  if (d.kind != Draw3::Kind::Kernel) return false;
+  const Kernel& k = d.kernel;
+  for (std::size_t i = k.leaf_count; i < k.params.size(); ++i)
+    if (std::memcmp(&k.params[i], &k.params[i - k.leaf_count], sizeof k.params[i])) return true;
+  for (std::size_t i = k.texture_count; i < k.textures.size(); ++i)
+    if (!(texture_hash(k.textures[i]) == texture_hash(k.textures[i - k.texture_count]))) return true;
+  return false;
+}
 bool rows_move(const Draw3& d) { return d.copied && (d.copied->places->steps > 1 || d.copied->below.size() > 1); }
 
 std::size_t moving_steps(const FrameDescription& d) {

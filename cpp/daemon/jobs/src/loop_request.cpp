@@ -511,6 +511,11 @@ LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
     lap("formulas");
   }
   out.epoch = render::package::render_epoch(render_epoch, brought.shaders.get());
+  if (kernels_ && preset->table.settings->expr_evaluator != schema::ExprEvaluator::Kernel) {  // another evaluator than the preset's: frames of their own
+    std::vector<std::uint8_t> all(out.epoch.bytes.begin(), out.epoch.bytes.end());
+    all.push_back('k');
+    out.epoch = ir::blake3(all);
+  }
   if (brought.finish || brought.shaders || brought.measured) {
     const auto with = [&](std::shared_ptr<const graph::RegistrySnapshot> registry) {
       if (brought.finish) registry = source::add_finish(*registry);

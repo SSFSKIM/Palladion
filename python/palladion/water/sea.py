@@ -293,6 +293,7 @@ class Sea(SurfaceHandle):
         tiles, seas = self._tiles()
         asked = self._asked_tile()
         depth = min(states[0].depth, 1e5)
+        self.__dict__["_as_asked"] = [(up.node, up.node.value) for *_, up in story.asks]
         for x, y, up in story.asks:
             groups = self._groups(afloat.Body())
             up.node.value = up._components(self._moves(groups, lean=True)(*afloat.rest(self._moves(groups), x, y))[2])
@@ -304,11 +305,19 @@ class Sea(SurfaceHandle):
             drawn = story.once(("drawn", len(states), len(story.asked), sun, id(given)), lambda: self._drawn(scene, tiles, seas, asked, depth, now, sun, given))
             self.__dict__["_as_said"] = self.node.components, self.node.shader
             self.node.components, self.node.shader = drawn
+            eye = scene.camera.node
+            if not isinstance(eye.far, (int, float)) or eye.far < 2e5:  # it sees the horizon
+                self.__dict__["_as_far"] = eye, eye.far
+                eye.far = 2e5
 
     def _taken_away(self) -> None:
         """What was made of it for a film goes again, and what a script has said of it stands."""
         if (said := self.__dict__.pop("_as_said", None)) is not None:
             self.node.components, self.node.shader = said
+        for node, value in self.__dict__.pop("_as_asked", ()):
+            node.value = value
+        if (far := self.__dict__.pop("_as_far", None)) is not None:
+            far[0].far = far[1]
 
     def _drawn(self, scene, tiles, seas, asked, depth, now, sun, given) -> tuple:
         """The sheet's formula, and what it looks like."""
@@ -419,8 +428,6 @@ class Sea(SurfaceHandle):
         w, h = scene.core.frame_size
         half = X.tan(0.5 * node.read("vertical_fov"))
         looks = (camera.azimuth, camera.elevation, half, half * (w / h))
-        if not isinstance(node.far, (int, float)) or node.far < 2e5:
-            node.far = 2e5
         return [node.read("translation", k) for k in range(3)], looks
 
     def _sun(self, scene) -> tuple:
@@ -540,7 +547,8 @@ def _place(lay: dict, u, v, nu: int, nv: int):
 def begin(scene) -> None:
     """A sea lies before the camera, so a scene that shows one has a camera of its own from the start. And half of what one
     sees of water is the sky: a scene that says nothing about light has a clear one with a few clouds, and its sun."""
-    handles = reachable(list(scene._handles))
+    shown = [*scene._handles, *scene._timeline_handles()]
+    handles = reachable(shown)
     here = [sea for sea in list(_ALL) if any(m is sea for m in handles)]
     if not here:
         return
@@ -548,7 +556,7 @@ def begin(scene) -> None:
     ours = here[0]._story.kept.get("sky")
     if scene.sky is not None and scene.sky is not ours:
         return
-    lit = any(isinstance(n, Light) for m in scene._handles if m is not ours and m.node is not None for n, _ in lighting.preorder(m.node))
+    lit = any(isinstance(n, Light) for m in shown if m is not ours and m.node is not None for n, _ in lighting.preorder(m.node))
     if lit and ours is not None:
         scene._handles[:] = [m for m in scene._handles if m is not ours]
         scene.sky = None

@@ -68,4 +68,4 @@
 #     What surfaces send on of the light: SentLight, Baked.sent_light and Surface.lights_others. In a snapshot the same.
 # 68, too: numbers on a grid that a shader makes as a frame needs them: ColumnSource.Made, Column.maker, least and greatest.
 version = 68
-fingerprint = "efe3e75e7c466d8cea5668f7649680789e899414df11bb387c9868aaa15c3ce0"
+fingerprint = "ae007cc9056c0b72e33dd8873d5fc195b308c961eaa302a6be60b871df88b6be"
