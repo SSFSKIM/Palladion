@@ -559,15 +559,21 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       casters = shadows::scenes_of(description, std::uint32_t(scene::scene3_steps(*description)), choice);
       if (std::ranges::none_of(casters, [](const rays::Scenes& s) { return s.opaque || s.translucent; })) casters.clear();
     }
+    // The trial's: light at half the size; or, by "shares", the lamps' shares alone.
+    static const bool trial = std::getenv("PLD_COARSER") != nullptr, shares_alone = trial && std::string_view(std::getenv("PLD_COARSER")) == "shares";
     if (!casters.empty())
       roots.shares = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity,
                           const graph::TodayRoots::FirstView* first) {
         cast_by(b);
         if (first) return shadows::add_shares_from_first(b, *description, surfaces, step, first->at.value_or(first->surfaces), first->shares, first->step, scenes, opacity, first->at ? 2 : 1);
+        if (shares_alone && opacity == 1 && registry_->kind(shadows::kCoarser)) {
+          const graph::NodeRef small = shadows::add_coarser(b, *description, surfaces, step);
+          const auto coarse = shadows::add_shares(b, *description, small, scenes, step, whole, opacity, 2);
+          return shadows::add_shares_from_coarser(b, *description, surfaces, small, coarse, scenes, step, whole, opacity);
+        }
         return shadows::add_shares(b, *description, surfaces, scenes, step, whole, opacity);
       };
-    static const bool trial = std::getenv("PLD_COARSER") != nullptr;
-    if (trial && !casters.empty() && registry_->kind(view3d::kLightPlaces)) {
+    if (trial && !shares_alone && !casters.empty() && registry_->kind(view3d::kLightPlaces)) {
       roots.coarse = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole) -> std::optional<graph::TodayRoots::Coarse> {
         cast_by(b);
         const graph::NodeRef small = shadows::add_coarser(b, *description, surfaces, step);

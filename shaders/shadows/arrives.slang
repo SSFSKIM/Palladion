@@ -12,6 +12,9 @@ struct LampShares {
     uint pad;
     LampShare part[8];
 };
+// Of a word asked at half the view's size: an edge crosses its place that is narrower than two such, so what it tells holds
+// for no pixel in it. (All ones: nothing was asked, and all arrives.)
+bool narrowIn(uint word) { return word >> 30 == 3u && word != ~0u; }
 // A reader takes a lamp's place out of LampShares::where (`word`: its where[lamp >> 2]) and, where that is not 0 and the surface is
 // lit, the product and the share it names; elsewhere all of the light arrives. It reads those words alone and copies no table.
 uint lampPlace(uint word, uint lamp) { return word >> (8u * (lamp & 3u)) & 255u; }

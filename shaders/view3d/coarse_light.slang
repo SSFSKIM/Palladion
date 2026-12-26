@@ -101,7 +101,17 @@ Sent sentBy(Lit* lit, Scattering s, float3 flat, float3 env, float open, uint th
 // What of a surface's look the light at a place holds for: its normal in 22 bits, and its roughness in ten.
 uint lookOfPlace(Scattering s) { return octahedral(s.normal, 11) | uint(saturate(sqrt(s.width)) * 1023.0 + .5) << 22; }
 
+bool narrowAt(Lit* lit, int2 q, Surface c) {
+    uint nodes = 0u;
+    for (uint k = 0; k < lit->lamps; ++k) nodes |= 1u << ((lampPlace(lit->shares.where[k >> 2], k) + 2u) / 3u);
+    for (nodes >>= 1u; nodes != 0u; nodes &= nodes - 1u) {
+        const LampShare share = lit->shares.part[firstbitlow(nodes)];
+        if (narrowIn(c.index == kFirstSurface ? share.first.Load(int3(q, 0)) : c.index < lit->shares.room ? share.rest[c.index] : ~0u)) return true;
+    }
+    return false;
+}
 uint4 placeLight(Lit* lit, int2 q, Surface c) {
+    if (narrowAt(lit, q, c)) return uint4(0u, 0u, 0u, 2u);
     // A pixel of the four that shows this very surface says what it wears.
     for (uint k = 0; k < 4; ++k) {
         const int2 p = q * 2 + int2(k & 1u, k >> 1);
@@ -172,6 +182,7 @@ float4 answerOf(Lit* lit, Surface f, int2 p, uint word) {
             const uint at = g.coarseMore.Load(int3(q, 0)) + which - 2u;
             v = at < g.lightRoom ? g.lightRest[at] : 0u;
         }
+        if (v.w == 2u) return asks;
         if (v.w == 0u) continue;
         const float w = ((k & 1u) != (uint(p.x) & 1u) ? 3.0 : 1.0) * ((k >> 1) != (uint(p.y) & 1u) ? 3.0 : 1.0);
         const float3 one = s.diffuse * unpackLight(v.x) + straight * unpackLight(v.y);

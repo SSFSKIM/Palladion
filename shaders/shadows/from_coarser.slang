@@ -3,6 +3,7 @@
 // light between the pixels that answer for it, and the list of those that ask for themselves (shared_rays.slang's csOwn).
 // Where a lamp's shares there differ by more than `spread` its edge is too narrow for them; where none answers nobody knows.
 #include "trace.slang"
+#include "arrives.slang"
 
 static const uint kCountAt = 12u, kLitAt = 15u, kBesideAt = 16u;  // joins.slang's
 
@@ -40,6 +41,7 @@ uint takenOf(uint word, int2 p, out uint asks) {
     const int2 corner = (p - 1) >> 1;
     uint3 low = 1023u, high = 0u, sum = 0u;
     uint weight = 0u;
+    bool narrow = false;
     [ForceUnroll] for (uint k = 0; k < 4; ++k) {
         const uint which = word >> 3u * k & 7u;
         if (which == 0u) continue;
@@ -50,12 +52,13 @@ uint takenOf(uint word, int2 p, out uint asks) {
             const uint at = gTake.wasMore.Load(int3(q, 0)) + which - 2u;
             v = at < gTake.wasRoom ? gTake.wasRest[at] : ~0u;
         }
+        narrow = narrow || narrowIn(v);
         const uint3 one = uint3(v & 1023u, v >> 10 & 1023u, v >> 20 & 1023u);
         // The pixel's middle lies a quarter of the way between two of theirs.
         const uint w = ((k & 1u) != (uint(p.x) & 1u) ? 3u : 1u) * ((k >> 1) != (uint(p.y) & 1u) ? 3u : 1u);
         low = min(low, one), high = max(high, one), sum += one * w, weight += w;
     }
-    if (weight == 0u || (word >> kBesideAt & 1u) != 0u) asks = 7u;
+    if (weight == 0u || narrow || (word >> kBesideAt & 1u) != 0u) asks = 7u;
     if (weight == 0u) return ~0u;
     const uint3 u = (sum + weight / 2u) / weight;
     const bool3 apart = float3(high - low) > gTake.spread * 1023.0;

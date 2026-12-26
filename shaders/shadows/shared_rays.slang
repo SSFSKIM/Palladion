@@ -730,6 +730,7 @@ void ownRays<let behind : bool>() {
     uint left = 0u, j = 0u, asked = 0u;  // its lamps still to ask, the one asked now, and that one's rays so far
     Spot spot = {};
     float3 light = 0.0, lets = 1.0;
+    bool narrow = false;  // of a view at half its size: an edge crosses this place that is narrower than two of them
     Asked o = {}, by = {};
     for (;;) {
         if (left == 0u) {
@@ -749,7 +750,7 @@ void ownRays<let behind : bool>() {
             const uint goes = what >> 5 & 3u;
             asks = f->own, set = goes == 1u ? px.x & 3u : goes == 2u ? px.y & 3u : 0u;
             for (uint k = 0; k < f->lamps; ++k) if ((what >> (2u + k) & 1u) != 0u && everFaces(f, k, spot)) left |= 1u << k;
-            j = firstbitlow(left), asked = 0u, o = {}, by = {};
+            j = firstbitlow(left), asked = 0u, o = {}, by = {}, narrow = false;
         }
         if (left != 0u) {
             const CastPoint a = pointAt(f, pointsFor(f->lamp[j]), (16u * set + (asked < asks ? asked : asked - asks)) & (kPoints - 1u), spot);
@@ -770,6 +771,7 @@ void ownRays<let behind : bool>() {
             if (asked < all) continue;
             if (by.sent > 0.0) o.arrived *= by.arrived / by.sent;
             light[j] = o.sent > 0.0 ? o.arrived / o.sent * lets[j] : 1.0;
+            narrow = narrow || (o.met > 0.0 && o.arrived > .02 * o.sent && o.width < 2.0 * o.met * max(length(spot.across), length(spot.down)));
             left &= left - 1u, j = firstbitlow(left), asked = 0u, o = {}, by = {};
             if (left != 0u) continue;
         }
@@ -777,7 +779,9 @@ void ownRays<let behind : bool>() {
             keepLight(p, index, packLight(light));
             continue;
         }
-        keepLight(p, index, packLight(light, what >> 5 & 3u));
+        // Its light is then told as such (arrives.slang's narrowIn), since four places in a thin thing's shadow may agree and be wrong.
+        const uint goes = what >> 5 & 3u;
+        keepLight(p, index, packLight(light, f->by == 1u ? goes : narrow ? 3u : goes == 3u ? 1u : goes));
         const float3 w = weighs(index == kFirstSurface ? readBack(width, p) : roomFor(index) ? g.spare[2u * index + 1u] : 0u, kUnknown);
         keepWord(p, index, packWidth(select(bool3((what & 4u) != 0u, (what & 8u) != 0u, (what & 16u) != 0u), float3(0.0), w)) | kWeighs);
     }

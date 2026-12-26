@@ -38,7 +38,7 @@ struct Frame {
   std::uint32_t reach, insides;  // bytes from here to put_reach's words, and to put_insides'; 0: none
   std::uint32_t answers;  // bytes from here to put_answers' words, or 0
   float open;             // how open the filter's window is where a surface no longer asks for itself
-  std::uint32_t pad[3];
+  std::uint32_t by, pad[2];
   CastLamp lamp[kMoments][kNodeLamps];
   CastPoint point[2][kPoints];
 };

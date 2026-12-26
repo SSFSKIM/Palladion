@@ -262,6 +262,7 @@ A upload(const CpuContext& c, const Rays& rays, std::size_t scenes, U own, U cop
   // at none of them. So there all but the widest edges are asked for by each place alone.
   static const char* open = std::getenv("PLD_COARSER_OPEN");  // the trial's
   f.open = by == 1 ? .5f : open ? std::strtof(open, nullptr) : .95f;
+  f.by = by;
   f.solid = scenes == 2 || (scenes && !some_glass(n)), f.sheer = some_glass(n);
   put_glass(regions::FrameContext::from(c.frame).producers.rays.get(), f);
   f.room = U(c.sizes.output_bytes[0][kRest] / 4);

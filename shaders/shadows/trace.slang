@@ -68,7 +68,8 @@ struct ShadowFrame {
     uint answers;   // bytes from here to view3d::chunk_draws' words, but of each chunk whether its draw answers light by colours of
                     // its own (scene::answers_light); 0 where none does
     float open;     // shared_rays.slang's csAlone: how open the filter's window is where a surface no longer asks for itself
-    uint pad0, pad1, pad2;
+    uint by;        // how many of the view's pixels a pixel here is wide
+    uint pad0, pad1;
     CastLamp lamp[kNodeLamps * kMoments];
     CastPoint point[2][kPoints];  // for a sun or a ball, over a disc; for a rectangle
 };
