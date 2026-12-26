@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <set>
 
 #include "id_step.h"
 #include "palladion/graph/graph.h"
@@ -26,9 +27,15 @@ struct Range {
 };
 static_assert(sizeof(Range) == 64);
 constexpr U kKeepsCorners = UINT32_MAX, kLists = 32, kHead = 4;
-// The most that one formula may do at a place; one that does more keeps its corners' normals. On an L4 at 1200 MHz a sea of 24
-// waves takes its own kernel 2 ms at 1080p, and the interpreter 45, which would be most of a preview's frame.
+// The most that one formula may do at a place; one that does more keeps its corners' normals, and its film costs nothing for it.
+// By the interpreter, and by a kernel of its own, for which a card has 255 registers a thread: what doesn't fit goes to memory
+// and back, and past what the compiler can still arrange, nearly every value does. On an L4 at 1200 MHz, before a formula's
+// operations were put in the order that holds the fewest numbers (expr's lightest_order), the hits of a sea at 1080p took
+// 4.2 ms with 48 waves, whose place held 298 numbers at once; 6.1 with 64, which held 394; 12 with 80, which held 490; and 368
+// with 96, which held 586. A sum holds some 25 now whatever its length, and costs by its instructions alone: 10 ms with 96
+// waves, of 7,904.
 constexpr Bytes kMostOperations = 16'384, kMostInstructions = 96;
+constexpr U kMostHeld = 400, kMostCode = 16'384;
 struct Table {
   Bytes all;
   U first, count;
@@ -64,9 +71,14 @@ FormulaHits FormulaHits::tape() {
 FormulaHits FormulaHits::kernels(const exprnodes::Package& package) {
   FormulaHits h;
   h.modules_ = {shaders::formula_tiles()};
-  for (const exprnodes::Surface& s : package.surfaces())
-    if (s.lowered && s.slopes && s.operations <= kMostOperations && h.kernel_of_.try_emplace(s.structure, U(h.kernel_of_.size())).second)
-      h.modules_.push_back(exprnodes::place_module(*shaders::formula_hits(), *s.lowered));
+  std::set<ir::Hash> seen;
+  for (const exprnodes::Surface& s : package.surfaces()) {
+    if (!s.lowered || !s.slopes || s.operations > kMostOperations || !seen.insert(s.structure).second) continue;
+    auto module = exprnodes::place_module(*shaders::formula_hits(), *s.lowered);
+    if (const exprnodes::PlaceCost cost = exprnodes::place_cost(*module); cost.held > kMostHeld || cost.instructions > kMostCode) continue;
+    h.kernel_of_.emplace(s.structure, U(h.kernel_of_.size()));
+    h.modules_.push_back(std::move(module));
+  }
   return h;
 }
 std::vector<PipelineDesc> FormulaHits::pipelines() const {
@@ -78,7 +90,7 @@ std::optional<U> FormulaHits::answers(const exprnodes::Surface& s) const {
   if (!s.lowered || !s.slopes) return {};
   if (tape_) return s.tape.empty() || s.tape_operations > kMostInstructions ? std::nullopt : std::optional(0u);
   const auto it = kernel_of_.find(s.structure);
-  return it == kernel_of_.end() || s.operations > kMostOperations ? std::nullopt : std::optional(it->second);
+  return it == kernel_of_.end() ? std::nullopt : std::optional(it->second);
 }
 
 struct FormulaHits::Work {

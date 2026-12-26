@@ -5,6 +5,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 
 #include "spirv_target.h"
 
@@ -140,6 +141,46 @@ std::shared_ptr<const gpu::ShaderModule> place_module(const gpu::ShaderModule& h
   std::memcpy(m->spirv.data(), words.data(), m->spirv.size());
   m->msl.clear();
   return m;
+}
+
+PlaceCost place_cost(const gpu::ShaderModule& module) {
+  std::vector<std::uint32_t> words(module.spirv.size() / 4);
+  std::memcpy(words.data(), module.spirv.data(), module.spirv.size());
+  const std::vector<At> all = instructions(words);
+  std::uint32_t function = 0;
+  for (const At& i : all)
+    if (i.op == OpName && std::strstr(reinterpret_cast<const char*>(i.words + 2), kPlaceFunction)) function = i.words[1];
+  const auto from = std::ranges::find_if(all, [&](const At& i) { return i.op == OpFunction && i.words[2] == function; });
+  if (!function || from == all.end()) throw std::logic_error(std::string("exprnodes: a module without ") + kPlaceFunction);
+  const std::span body(from, std::ranges::find(from, all.end(), OpFunctionEnd, &At::op));
+
+  // From where to where each value is held. An address is worked out where it is read, and is none.
+  struct Held {
+    std::size_t from, to;
+  };
+  std::unordered_map<std::uint32_t, Held> values;
+  std::unordered_map<std::uint32_t, std::size_t> labels;
+  std::vector<std::pair<std::size_t, std::uint32_t>> loops;  // where each begins, and its merge's label
+  PlaceCost out;
+  for (std::size_t k = 0; k < body.size(); ++k) {
+    const At& i = body[k];
+    if (i.op == OpLabel) labels[i.words[1]] = k;
+    if (i.op == OpLoopMerge) loops.emplace_back(k, i.words[1]);
+    for (std::uint32_t w = 1; w < i.size; ++w)
+      if (const auto it = values.find(i.words[w]); it != values.end()) it->second.to = k;
+    if (const std::uint32_t id = result_of(i); id && i.op != OpLabel && i.op != OpFunction && i.op != OpPtrAccessChain) values[id] = {k, k}, ++out.instructions;
+  }
+  // What a loop reads of before it is held until the loop is done: the inner ones first, which an outer one encloses.
+  for (auto it = loops.rbegin(); it != loops.rend(); ++it) {
+    const std::size_t end = labels.at(it->second);
+    for (auto& [id, v] : values)
+      if (v.from < it->first && v.to > it->first && v.to < end) v.to = end;
+  }
+  std::vector<std::int32_t> more(body.size() + 1, 0);
+  for (const auto& [id, v] : values) ++more[v.from], --more[v.to];
+  std::int32_t now = 0;
+  for (const std::int32_t m : more) now += m, out.held = std::max(out.held, std::uint32_t(std::max(now, 0)));
+  return out;
 }
 
 }  // namespace palladion::render::exprnodes

@@ -90,7 +90,7 @@ struct Scope {
   std::uint32_t loop = kNone;    // the Loop node (graph index) whose body this is; kNone at the top
   std::uint32_t parent = kNone;  // the enclosing scope
   std::uint32_t depth = 0;       // loops enclosing the body (1 for a body at the top)
-  std::vector<std::uint32_t> nodes;  // graph indices evaluated here, in topological order
+  std::vector<std::uint32_t> nodes;  // graph indices evaluated here, operands first (lightest_order)
   /// Per graph node: whether it is evaluated in this scope.
   std::vector<std::uint8_t> member;
   /// Per graph node evaluated here: tangent t may be non-zero where bit t is set.
@@ -143,6 +143,15 @@ struct Lowered {
 /// above `params`, or a Sampled node whose table is not bound or has more than 2^24 samples.
 std::optional<Lowered> lower(const eval::Graph& graph, std::span<const std::uint32_t> outputs, std::uint32_t params,
                              std::string& error);
+
+/// The nodes of a scope in an order in which few of their values are held at once: `lower` leaves every scope in it, so that the
+/// kernels and the tape work a formula out in one order. The graph's own has all of one output before the next, and what both
+/// read is held meanwhile: of a sum of a hundred waves six hundred numbers, where a card has 255 registers and the tape 64. It
+/// is the graph's own order where none that is tried holds less, and depends on nothing but the graph. Every operation of a
+/// scope is pure, whatever its place, so a formula's values are the same in any order.
+std::vector<std::uint32_t> lightest_order(const Lowered& lowered, std::uint32_t scope);
+/// How many numbers a scope's nodes hold at once at most, in the order that they are in, tangents counted.
+std::uint64_t held_at_once(const Lowered& lowered, std::uint32_t scope);
 
 /// Whether its derivatives say more of the shape that is meant than the normals at a grid's corners. Not where it reads
 /// samples along the surface (Sampled, at a place that u or v changes): between two of them it goes straight, and its slope is
