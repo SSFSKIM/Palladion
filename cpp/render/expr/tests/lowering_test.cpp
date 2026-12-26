@@ -16,6 +16,7 @@
 #include "palladion/eval/testing/reference_exprs.h"
 #include "palladion/render/expr/columns.h"
 #include "palladion/render/expr/lowering.h"
+#include "palladion/render/expr/tape.h"
 
 namespace pe = palladion::eval;
 using namespace palladion::render::expr;
@@ -289,6 +290,46 @@ TEST(Order, WhatIsHeldAtOnceDoesNotGrowWithASum) {
   EXPECT_EQ(held_at_once(waves(1000), 0), held_at_once(waves(24), 0));
   // By halves, x, y and z do not meet at each wave, and no order is known to hold few: it is still lighter than as written.
   for (const int many : {24, 1000}) EXPECT_LT(held_at_once(waves(many, true), 0), as_written(waves(many, true)) * 2 / 3);
+}
+
+// Of a formula that the interpreter can draw in the graph's order, no other order may need registers that it doesn't have. Loops
+// are the hard case: what one leaves has other names, its LoopResults, which are no work and still numbers held.
+TEST(Order, NoFormulaNeedsMoreRegistersThanInTheGraphsOwn) {
+  for (const int loops : {4, 70})
+    for (const int waves : {0, 3, 9, 24})
+      for (const int states : {1, 2})
+        for (const bool together : {false, true}) {  // every loop before the sums, or each beside its own
+          pe::Builder b;
+          const auto u = b.param(0), v = b.param(1), t = b.time();
+          const auto loop = [&](int k) {
+            std::vector<pe::E> init{b.constant(0)};
+            if (states == 2) init.push_back(u * (.3 * k + 1));
+            const auto r = b.loop(3 + k % 4, init, [&](pe::E i, std::span<const pe::E> s) {
+              std::vector<pe::E> next{s[0] + pe::sin(u * (.1 * k + .2) + i * v)};
+              if (states == 2) next.push_back(s[1] * v);
+              return next;
+            });
+            return states == 2 ? r[0] * r[1] : r[0];
+          };
+          std::vector<pe::E> all;
+          for (int k = 0; together && k < loops; ++k) all.push_back(loop(k));
+          const auto angle = [&](int k) { return u * (.31 * k) + v * (.17 * k) - t * (.7 * k); };
+          auto x = u, y = v, z = b.constant(0);
+          for (int k = 0; k < loops; ++k) x = x + (together ? all[k] : loop(k));
+          for (int k = 1; k <= waves; ++k) x = x + pe::sin(angle(k)) * (.01 / k);
+          for (int k = 1; k <= waves; ++k) y = y + pe::sin(angle(k)) * (.02 / k);
+          for (int k = 1; k <= waves; ++k) z = z + pe::cos(angle(k)) * (.03 / k);
+          std::string err;
+          auto l = lower(b.graph, std::vector<std::uint32_t>{x.id, y.id, z.id}, 2, err);
+          ASSERT_TRUE(l) << err;
+          const std::uint32_t now = tape_registers(*l);
+          const std::uint64_t held = held_at_once(*l, 0);
+          for (auto& s : l->scopes) std::ranges::sort(s.nodes);
+          const std::string what = std::to_string(loops) + " loops of " + std::to_string(states) + (together ? " together, " : ", ") + std::to_string(waves) + " waves";
+          EXPECT_LE(now, tape_registers(*l)) << what;
+          EXPECT_LE(held, held_at_once(*l, 0)) << what;
+          if (together) EXPECT_GE(held_at_once(*l, 0), std::uint64_t(loops)) << what;
+        }
 }
 
 TEST(Order, ANodeComesAfterWhatItReads) {

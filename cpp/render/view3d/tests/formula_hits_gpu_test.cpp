@@ -12,6 +12,7 @@
 #include <random>
 #include <unistd.h>
 
+#include "../src/formula_hits.h"
 #include "fixtures.h"
 #include "palladion/eval/expr_program.h"
 #include "palladion/gpu/testkit.h"
@@ -154,6 +155,62 @@ TEST(FormulaPlace, AKernelWithAFormulasOwnInstructionsIsValid) {
     ++n;
   }
   EXPECT_GT(n, 20u);
+}
+
+// Two surfaces of one structure, whose operations differ since the constants of one are all the same: the bound on operations lies
+// between them, and what each gets doesn't depend on the other being there.
+TEST(FormulaPlace, ASurfacesHitsAreItsOwnWhoeverStandsBesideIt) {
+  en::test::Resources resources;
+  const auto made = [&](std::uint32_t trips, bool alike) {
+    eval::Builder b;
+    const auto u = b.param(0), v = b.param(1);
+    auto z = b.loop(trips, {u}, [&](eval::E, std::span<const eval::E> s) { return std::vector<eval::E>{s[0] * v}; })[0];
+    for (int k = 0; k < 40; ++k) z = k % 2 ? z * (alike ? 1.5 : 1.5 + k) : z + (alike ? 1.5 : 1.5 + k);
+    const ir::Hash h = resources.add(b.graph);
+    return en::SurfaceKey{h, {u.id, v.id, z.id}};
+  };
+  const auto open = [&](std::vector<en::SurfaceKey> keys) {
+    return en::Package::open([&](const ir::Hash& of) { return std::span<const std::uint8_t>(resources.bytes.at(of)); }, keys);
+  };
+  const auto operations = [&](std::uint32_t trips, bool alike) { return open({made(trips, alike)})->surfaces()[0].operations; };
+  constexpr std::uint64_t kMost = 16'384;  // formula_hits.cpp's
+  const std::uint64_t base = operations(1, true), more = operations(2, true) - base;
+  const std::uint32_t trips = std::uint32_t(1 + (kMost - base) / more);
+  ASSERT_LE(operations(trips, true), kMost);
+  ASSERT_GT(operations(trips, false), kMost);
+  const en::SurfaceKey less = made(trips, true), past = made(trips, false);
+  const auto answers = [&](const std::vector<en::SurfaceKey>& keys) {
+    const auto package = open(keys);
+    const FormulaHits hits = FormulaHits::kernels(*package);
+    std::vector<bool> out;
+    for (const en::Surface& s : package->surfaces()) out.push_back(hits.answers(s).has_value());
+    return out;
+  };
+  {
+    const auto both = open({less, past});
+    ASSERT_EQ(both->surfaces()[0].structure, both->surfaces()[1].structure);
+  }
+  EXPECT_EQ(answers({less}), std::vector<bool>({true}));
+  EXPECT_EQ(answers({past}), std::vector<bool>({false}));
+  EXPECT_EQ(answers({less, past}), std::vector<bool>({true, false}));
+  EXPECT_EQ(answers({past, less}), std::vector<bool>({false, true}));
+}
+
+// Loops one after another hold little: a variable of a later one is not held during the ones before it, though a function names
+// all of its variables at its head.
+TEST(FormulaPlace, AHundredLoopsInARowHoldAsLittleAsAFew) {
+  const auto held = [](int loops) {
+    eval::Builder b;
+    const auto u = b.param(0), v = b.param(1);
+    auto z = u;
+    for (int k = 0; k < loops; ++k) z = b.loop(3, {z}, [&](eval::E i, std::span<const eval::E> s) { return std::vector<eval::E>{s[0] * v + i * (.1 * k + 1)}; })[0];
+    const Answers a(en::test::make_case("loops", std::move(b), {u.id, v.id, z.id}, 8, 8, {0, 1, 0, 1}, {}));
+    const en::PlaceCost cost = en::place_cost(*a.module(false));
+    EXPECT_EQ(en::place_cost(*a.module(false), cost.instructions - 1).held, 0u);
+    EXPECT_EQ(en::place_cost(*a.module(false), cost.instructions).held, cost.held);
+    return cost.held;
+  };
+  EXPECT_LE(held(100), held(4) + 4);
 }
 
 TEST(FormulaPlaceGpu, BothEvaluatorsAnswerWithTheFormulasPlaceAndSlopes) {

@@ -75,7 +75,7 @@ FormulaHits FormulaHits::kernels(const exprnodes::Package& package) {
   for (const exprnodes::Surface& s : package.surfaces()) {
     if (!s.lowered || !s.slopes || s.operations > kMostOperations || !seen.insert(s.structure).second) continue;
     auto module = exprnodes::place_module(*shaders::formula_hits(), *s.lowered);
-    if (const exprnodes::PlaceCost cost = exprnodes::place_cost(*module); cost.held > kMostHeld || cost.instructions > kMostCode) continue;
+    if (const exprnodes::PlaceCost cost = exprnodes::place_cost(*module, kMostCode); cost.held > kMostHeld || cost.instructions > kMostCode) continue;
     h.kernel_of_.emplace(s.structure, U(h.kernel_of_.size()));
     h.modules_.push_back(std::move(module));
   }
@@ -88,6 +88,8 @@ std::vector<PipelineDesc> FormulaHits::pipelines() const {
 }
 std::optional<U> FormulaHits::answers(const exprnodes::Surface& s) const {
   if (!s.lowered || !s.slopes) return {};
+  // By this surface alone: another of the same structure may have fewer, since a structure doesn't say which constants are one.
+  if (!tape_ && s.operations > kMostOperations) return {};
   if (tape_) return s.tape.empty() || s.tape_operations > kMostInstructions ? std::nullopt : std::optional(0u);
   const auto it = kernel_of_.find(s.structure);
   return it == kernel_of_.end() ? std::nullopt : std::optional(it->second);
