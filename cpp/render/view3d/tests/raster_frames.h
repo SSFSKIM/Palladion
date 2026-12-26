@@ -44,11 +44,13 @@ struct OverlayPush {
   A records;
   U width, height;
   A tiles;  // of motion.overlay.v2; the other kernel has none
-  U shift = 0, pad = 0;
+  U shift = 0, fine = 0;
 };
 static_assert(sizeof(OverlayPush) == loop::check::push::check::gOverlay::size);
 
 /// The overlay as motion.overlay.v1, or with `tiled` as v2, of the same records.
+/// `fine`: px a side that show what one of the picture's does, asked for each frame.
+inline U overlay_fine = 1;
 inline void register_overlay(Registry& r, bool tiled) {
   Implementation i;
   i.kind = "engine.overlay2d";
@@ -80,7 +82,7 @@ inline void register_overlay(Registry& r, bool tiled) {
     U shift = 0;
     for (const auto& o : regions::FrameContext::from(c.frame).description->overlay)
       if (o->hash == c.nodes.front()->params[0].hash && !o->draws.empty()) shift = 3 * U(std::lround(100 * (1 - o->draws[0]->opacity)));
-    const OverlayPush p{e->address(u[tiled ? U(regions::OverlayPixels) : 0]), c.width, c.height, tiled ? e->address(u[regions::OverlayTiles]) : 0, shift};
+    const OverlayPush p{e->address(u[tiled ? U(regions::OverlayPixels) : 0]), c.width, c.height, tiled ? e->address(u[regions::OverlayTiles]) : 0, shift, overlay_fine};
     const U group = tiled ? regions::kOverlayTile : 8;
     e->dispatch(c.pipelines[0], &p, sizeof p, (c.width + group - 1) / group, (c.height + group - 1) / group);
     e->end();

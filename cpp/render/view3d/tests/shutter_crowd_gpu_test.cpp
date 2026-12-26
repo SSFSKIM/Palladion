@@ -19,7 +19,7 @@ struct Case {
   Shutter shutter{};
   double gate = 0;  // how far a panel in the middle of the copies goes to the right in the shutter; 0: there is none
   bool clear = false;  // it lets them through
-  double own = 0;  // steps of 255, the root of the mean square that the copies may be off; 0: as much as the eight steps are
+  bool sharp = false;  // none goes to the coarse layer
 };
 void PrintTo(const Case& c, std::ostream* to) { *to << c.name; }
 
@@ -42,7 +42,7 @@ class CopiesOverAShutter : public ::testing::TestWithParam<Case> {
   }
   enum class How { Steps, OneView };
   void draw(Case c, How how, U steps, bool copies, std::vector<std::uint8_t>& out, U fine = 1) {
-    c.shot.width *= fine, c.shot.height *= fine;
+    c.shot.width *= fine, c.shot.height *= fine, overlay_fine = fine;
     Shutter s = c.shutter;
     const bool still = !c.shot.moves;
     s.steps = how == How::OneView ? still ? 1 : 2 : steps, s.overlays = how == How::OneView ? 8 : 0;
@@ -63,7 +63,13 @@ class CopiesOverAShutter : public ::testing::TestWithParam<Case> {
     const ResourceFn resources = [&](const ir::Hash& h) { return meshes_(h); };
     FlatPictures flat;
     if (how == How::OneView) {
-      if (copies) desc = scene::with_crowds(*desc, [&](const scene::Draw3& d) { return flat.of(d, resources); });
+      if (copies) desc = scene::with_crowds(*desc, [&](const scene::Draw3& d) {
+        auto of = flat.of(d, resources);
+        if (!of || !c.sharp) return of;
+        auto fine = std::make_shared<scene::FlatPicture>(*of);
+        fine->soft = 0;
+        return std::shared_ptr<const scene::FlatPicture>(std::move(fine));
+      });
       ASSERT_TRUE(desc);
       desc = scene::scene3_steps(*desc) == 1 ? scene::middle_of_still(*desc) : scene::with_middle(*desc);
     }
@@ -104,10 +110,9 @@ class CopiesOverAShutter : public ::testing::TestWithParam<Case> {
   }
   /// The frame of 64 steps with nine pixels for each one: each reads a picture over an area of its own size, so one of the frame's
   /// has nearly the mean over its area and no more.
-  static constexpr U kFinest = 3;
+  static constexpr U kFine = 3;
   void truth(const Case& c, bool copies, std::vector<std::uint8_t>& out) {
     std::vector<std::uint8_t> fine;
-    const U kFine = c.shutter.moving_overlay ? 1 : kFinest;  // that one is made for a picture's own size
     ASSERT_NO_FATAL_FAILURE(draw(c, How::Steps, c.shot.moves || c.shutter.way != 0 ? 64 : 1, copies, fine, kFine));
     const std::size_t w = c.shot.width, h = c.shot.height;
     out.assign(w * h * 4, 255);
@@ -186,19 +191,22 @@ TEST_P(CopiesOverAShutter, AreThePictureOfManySteps) {
   std::printf("%-22s one view %.2f, at most %.0f; without copies %.2f, at most %.0f; eight steps %.2f, at most %.0f; where the view is right, %.0f%%: %.2f, at most %.0f, and eight steps %.2f, at most %.0f; the copies change %.1f\n", c.name, mine.mean, mine.worst, room.mean, room.worst, today.mean,
               today.worst, 100 * own.share, own.mean, own.worst, its.mean, its.worst, changed.mean);
   EXPECT_GT(changed.mean, 5) << "the copies are hardly seen";
-  const double most = c.own > 0 ? c.own : its.mean;
-  EXPECT_LE(own.mean, most);
-  EXPECT_LE(mine.mean, std::hypot(room.mean, most) + .5);
+  // The limit is the eight steps' own error in the same case, over the whole frame. The mask passes nothing: it says where to look.
+  EXPECT_LE(mine.mean, today.mean) << (own.mean <= its.mean ? "the excess is the view's: where that is right without copies, they are nearer than eight steps" : "the excess is the copies' own");
 }
 
 Shot still(Shot s = {}) { return s.moves = false, s; }
 Shot lit(Shot s = {}) { return s.shown = false, s.light = true, s; }
 INSTANTIATE_TEST_SUITE_P(Rooms, CopiesOverAShutter,
                          ::testing::Values(Case{"still", still(), {.way = 0}}, Case{"still_light", still(lit({.opacity = .7})), {.way = 0}}, Case{"still_glass", still(), {.way = 0, .glass = true}},
-                                           Case{"moving", {}, {}}, Case{"over_things_at_rest", {}, {.way = 0}}, Case{"glass", {}, {.glass = true}}, Case{"cards", {}, {.cards = true}}, Case{.name = "gate", .shot = {.large = .5}, .shutter = {.way = 0}, .gate = 2.5}, Case{.name = "clear_gate", .shot = {.large = .5}, .shutter = {.way = 0}, .gate = 2.5, .clear = true, .own = 1.75},
-                                           Case{.name = "overlays", .shutter = {.moving_overlay = true}, .own = 1.8}, Case{.name = "overlays_glass", .shutter = {.moving_overlay = true, .glass = true}, .own = 1.8}, Case{"light", lit({.opacity = .7, .gives = 5}), {}},
+                                           Case{"moving", {}, {}}, Case{"over_things_at_rest", {}, {.way = 0}}, Case{"glass", {}, {.glass = true}}, Case{"cards", {}, {.cards = true}}, Case{.name = "gate", .shot = {.large = .5}, .shutter = {.way = 0}, .gate = 2.5}, Case{.name = "clear_gate", .shot = {.large = .5}, .shutter = {.way = 0}, .gate = 2.5, .clear = true},
+                                           Case{.name = "overlays", .shutter = {.moving_overlay = true}}, Case{.name = "overlays_glass", .shutter = {.moving_overlay = true, .glass = true}}, Case{"light", lit({.opacity = .7, .gives = 5}), {}},
                                            Case{"light_glass", lit({.gives = 5}), {.glass = true}}, Case{"both", {.rows = 80, .light = true}, {.glass = true}}, Case{"camera", {.shift = .1}, {.pan = true}},
-                                           Case{.name = "coarse", .shot = {.rows = 40, .picture = puff(), .large = 3, .shift = .15, .spin = .1, .lean = .05}, .shutter = {.glass = true}, .own = 2}),
+                                           Case{.name = "coarse", .shot = {.rows = 40, .picture = puff(), .large = 3, .shift = .15, .spin = .1, .lean = .05}, .shutter = {.glass = true}},
+                                           Case{.name = "coarse_as_sharp", .shot = {.rows = 40, .picture = puff(), .large = 3, .shift = .15, .spin = .1, .lean = .05}, .shutter = {.glass = true}, .sharp = true},
+                                           Case{.name = "coarse_facing", .shot = {.rows = 40, .picture = puff(), .large = 3, .shift = .15, .spin = 0, .lean = 0}, .shutter = {.glass = true}},
+                                           Case{.name = "coarse_facing_as_sharp", .shot = {.rows = 40, .picture = puff(), .large = 3, .shift = .15, .spin = 0, .lean = 0}, .shutter = {.glass = true}, .sharp = true},
+                                           Case{.name = "coarse_facing_still", .shot = {.rows = 40, .moves = false, .picture = puff(), .large = 3, .spin = 0, .lean = 0}, .shutter = {.way = 0}, .sharp = true}),
                          [](const auto& p) { return std::string(p.param.name); });
 
 }  // namespace
