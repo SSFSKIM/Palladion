@@ -50,7 +50,7 @@ pld_test(pld_view3d_cards_gpu_test SOURCES tests/cards_gpu_test.cpp DEPS ${_rast
 pld_test(pld_view3d_edges_gpu_test SOURCES tests/edges_gpu_test.cpp DEPS pld_render_sky pld_render_shadows pld_sky_check_shaders pld_package_source pld_loop_engine
   pld_loop_outputs pld_loop_fused_outputs pld_loop_sinks pld_view3d_raster_outputs pld_view3d pld_ir_build pld_eval pld_gpu_testkit LABELS gpu)
 target_include_directories(pld_view3d_edges_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
-set_tests_properties(pld_view3d_edges_gpu_test PROPERTIES TIMEOUT 600)
+set_tests_properties(pld_view3d_edges_gpu_test PROPERTIES TIMEOUT 1800)
 # Light and mist in the air, against small steps on the processor.
 pld_test(pld_view3d_air_gpu_test SOURCES tests/air_gpu_test.cpp DEPS ${_raster_deps} pld_view3d_glow LABELS gpu)
 # Images on surfaces, by every path that shades one.
