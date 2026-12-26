@@ -15,10 +15,13 @@ struct Box {
   bool holds(const Vec& p) const { return p.x > low.x && p.x < high.x && p.y > low.y && p.y < high.y && p.z > low.z && p.z < high.z; }
 };
 
-void add(std::vector<Triangle>& to, const Box& b, const Place& at = {}) {
+/// `turned`: each side is cut in two along its other diagonal.
+void add(std::vector<Triangle>& to, const Box& b, const Place& at = {}, bool turned = false) {
   const auto corner = [&](int k) { return at.point({k & 1 ? b.high.x : b.low.x, k & 2 ? b.high.y : b.low.y, k & 4 ? b.high.z : b.low.z}); };
-  for (const auto& f : {std::array{0, 2, 3, 1}, {4, 5, 7, 6}, {0, 1, 5, 4}, {2, 6, 7, 3}, {0, 4, 6, 2}, {1, 3, 7, 5}})
+  for (auto f : {std::array{0, 2, 3, 1}, {4, 5, 7, 6}, {0, 1, 5, 4}, {2, 6, 7, 3}, {0, 4, 6, 2}, {1, 3, 7, 5}}) {
+    if (turned) f = {f[1], f[2], f[3], f[0]};
     to.push_back({corner(f[0]), corner(f[1]), corner(f[2])}), to.push_back({corner(f[0]), corner(f[2]), corner(f[3])});
+  }
 }
 void add_ball(std::vector<Triangle>& to, const Vec& at, double radius, int rows) {
   const auto on = [&](int u, int v) {
@@ -95,6 +98,28 @@ TEST(ExactSkin, AsTheAuthorsOwnQuestionAnswers) {
     inside += in;
   }
   EXPECT_GT(inside, 200);
+}
+
+TEST(ExactSkin, BeginsWhereAGapGrowsTooWide) {
+  // One box over another, whose floor rises by 6e-6 along x: as far as the gap counts as none, neither wall is skin.
+  const double limit = (Skin::kFlush * length({1, 1, 2}) - 1e-6) / 6e-6;
+  for (const bool lower : {false, true})
+    for (const bool upper : {false, true}) {
+      std::vector<Triangle> all;
+      add(all, {{0, 0, 0}, {1, 1, 1}}, {}, lower);
+      const std::size_t from = all.size();
+      add(all, {{0, 0, 1}, {1, 1, 2}}, {}, upper);
+      for (std::size_t k = from; k < all.size(); ++k)
+        for (Vec* p : {&all[k].a, &all[k].b, &all[k].c})
+          if (p->z == 1) p->z += 1e-6 + 6e-6 * p->x;
+      double begins[2] = {1, 1}, area[2] = {0, 0};
+      for (const Triangle& t : Skin(all).skin()) {
+        const Vec n = cross(t.b - t.a, t.c - t.a) / 2;
+        if (std::fabs(t.a.z - 1) > 1e-4 || std::fabs(n.z) < .5 * length(n)) continue;
+        begins[n.z > 0] = std::min({begins[n.z > 0], t.a.x, t.b.x, t.c.x}), area[n.z > 0] += length(n);
+      }
+      for (int k = 0; k < 2; ++k) EXPECT_NEAR(begins[k], limit, 1e-4) << lower << upper << k, EXPECT_NEAR(area[k], 1 - limit, 1e-4) << lower << upper << k;
+    }
 }
 
 TEST(ExactSkin, ARayThroughASharedEdgePassesOnce) {

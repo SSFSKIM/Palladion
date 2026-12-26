@@ -174,10 +174,17 @@ void Skin::cut(const Triangle& t, std::vector<Triangle>& out) const {
       const Vec* corner[3] = {&o.a, &o.b, &o.c};
       double over[3];
       for (int c = 0; c < 3; ++c) over[c] = dot(*corner[c] - t.a, up);
-      if (std::max({std::fabs(over[0]), std::fabs(over[1]), std::fabs(over[2])}) <= flush_) {  // flush with it, or itself
-        for (int c = 0; c < 3; ++c) add({flat(*corner[c]), flat(*corner[(c + 1) % 3])});
-        continue;
+      // What of it is flush with the plane: all of it, as of itself, a part, as of one that rises slowly, or next to nothing.
+      Flat near[6];
+      int sides = 0;
+      for (int c = 0; c < 3; ++c) {
+        const double a = over[c], b = over[(c + 1) % 3], first = a < b ? -flush_ : flush_;
+        if (std::fabs(a) <= flush_) near[sides++] = flat(*corner[c]);
+        for (const double limit : {first, -first})
+          if ((a < limit && b > limit) || (a > limit && b < limit)) near[sides++] = flat(*corner[c] + (*corner[(c + 1) % 3] - *corner[c]) * ((a - limit) / (a - b)));
       }
+      for (int k = 0; k < sides; ++k) add({near[k], near[(k + 1) % sides]});
+      if (std::max({std::fabs(over[0]), std::fabs(over[1]), std::fabs(over[2])}) <= flush_) continue;
       Flat met[4];
       int count = 0;
       for (int c = 0; c < 3; ++c) {
