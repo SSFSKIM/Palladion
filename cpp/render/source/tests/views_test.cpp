@@ -561,8 +561,8 @@ TEST_P(Views, APackagesInsetShowsItsSolidsThroughAnotherCamera) {
       return out;
     };
     EXPECT_LE(most(alone[0]), 1) << all_round;
-    // The light that surfaces send on is measured at places that all of a scene's cameras see, so where there is some, a scene with
-    // one camera more has it measured at others.
+    // The light that surfaces send on is measured where a scene's own camera looks (eval/src/sent_light.cpp), and through no view's. So where
+    // there is some, the scene that has the other camera for its own has it measured at other places.
     EXPECT_LE(most(own[0]), all_round ? 5 : 1) << all_round;
     EXPECT_GT(*std::ranges::max_element(own[0]) - int(own[0][0]), 60);
   }
