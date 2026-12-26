@@ -120,7 +120,7 @@ class Rig(Sees):
 
     # -- what it is made of --------------------------------------------------------------
     _TYPE = "Rig"
-    _KEPT = (*Posed._KEPT, "_marks", "_steps", "_bends", "_late", "_breath")
+    _KEPT = (*Posed._KEPT, "_marks", "_steps", "_bends", "_late", "_breath", "_lands")
 
     def _copied(self) -> None:
         super()._copied()
@@ -175,22 +175,24 @@ class Rig(Sees):
             raise KeyError(e.args[0] + more) from None
         raise KeyError(f"{name!r} is no joint, mark, chain or named part")
 
-    def lands(self, chain: str, *, on=None, ground: bool | float = True, rub: float = .8, limp: float | None = None, thick: float | None = None) -> "Rig":
+    def lands(self, chain: str, *, on=None, ground: bool | float = True, rub: float = 1.5, limp: float | None = None, thick: float | None = None) -> "Rig":
         """Has a loose chain land on what is under it and lie there: `hedda.lands("scarf")`, thrown up by a pose, falls over her head and stays until something pulls it off.
 
         `on`: what it can lie on, by itself the figure's own body, head and arms: names of its parts, joints and chains, and any other object, `on=["head", "coat", cushion]`. It lies on what
         faces up of it. What it lay before as it was drawn, a scarf before the chest, it isn't held by until it has been off it once. `ground`: how high the floor is; True: where the
-        figure's soles are as the film begins; False: none. `rub`: how much it takes to pull it along, 0 slides; `limp`: how far it hangs there by its whole weight, 1 as cloth
+        figure's soles are as the film begins; False: none. `rub`: how much it takes to pull it along, 0 slides, 1.5 is wool on hair; `limp`: how far it hangs there by its whole weight, 1 as cloth
         and rope, 0 as a tail that keeps its bend; `thick`: how far from its middle it lies on things, as wide as it is drawn unless given."""
-        names = self._sided(chain)
-        for name in names:
+        family = set(map(id, self.get_family()))
+        # A copy of the figure lies on its own parts, and on the same other things.
+        things = None if on is None else tuple(v if isinstance(v, str) or id(v) in family else lambda v=v: v for v in (on if isinstance(on, (list, tuple)) else (on,)))
+        for name in self._sided(chain):
             joints = self.skeleton.along(name)[1:]
             if not all(j in self._loose for j in joints):
                 raise ValueError(f"lands: {name!r} hangs on no spring: Rig(..., loose={{{chain!r}: P.Spring(1.6, .25)}})")
             how = self._loose[joints[0]][1]
             if rub < 0 or limp is not None and not 0 <= limp <= 1:
                 raise ValueError(f"lands: rub is 0 or more and limp between 0 and 1, not {rub} and {limp}")
-            self._lands[name] = (None if on is None else tuple(on) if isinstance(on, (list, tuple)) else (on,)), ground, \
+            self._lands[name] = things, ground, \
                 Lands(float(rub), min(1.0, 4 * how.weight) if limp is None else float(limp), thick)
         self._before_edit(self)
         self._unsettled = True
@@ -198,22 +200,30 @@ class Rig(Sees):
 
     def _lain_on(self, chain: str, on: tuple | None, thick: float = 0.0) -> list:
         """The capsules of what a chain may lie on, in the scene as the film has them. `thick`: how thick it lies."""
-        own, limbs = set(self.skeleton.along(chain)[1:]), self.skeleton.limbs()
+        (fixed, *own), limbs = self.skeleton.along(chain), self.skeleton.limbs()
 
-        def theirs(h) -> bool:
-            """Whether a path of the figure belongs to what the chain may lie on when nobody says: not itself, no hand, no leg, nothing else that hangs loose."""
+        def moved_by(h) -> set:
+            """The joints that a path of the figure goes with."""
             how, holder = getattr(h, "_bent", None), h
             if how is not None and how.by() is self:
-                names = {*(how.how[0] if isinstance(how.how[0], tuple) else self.skeleton.along(how.how[0])[1:] if how.how[0] in self.skeleton.chains else ())}
-            else:
-                while holder is not None and not isinstance(holder, Carried):
-                    holder = owner_of(holder)
-                if holder is None:
-                    return False
-                names = {holder._joint.name}
-            if on is None and names & self._loose.keys():
+                return {*(how.how[0] if isinstance(how.how[0], tuple) else self.skeleton.along(how.how[0])[1:] if how.how[0] in self.skeleton.chains else ())}
+            while holder is not None and not isinstance(holder, Carried):
+                holder = owner_of(holder)
+            return set() if holder is None else {holder._joint.name}
+
+        drawn = set().union(*map(moved_by, self.get_family()))
+        while fixed not in drawn and self.skeleton.parent[fixed]:
+            fixed = self.skeleton.parent[fixed]
+
+        def theirs(h) -> bool:
+            """Whether a path of the figure belongs to what the chain may lie on: not itself, and when nobody says, no hand, no leg, nothing else that hangs loose
+            and not what it hangs from, hair on a head: that carries it already."""
+            names, bends = moved_by(h), getattr(h, "_bent", None) is not None
+            if not names:
                 return False
-            return not names & own and (on is not None or not names <= limbs or how is not None and any(n.split()[-1] in ("shoulder", "elbow") for n in names))
+            if on is None and (names & self._loose.keys() or names == {fixed}):
+                return False
+            return names.isdisjoint(own) and (on is not None or not names <= limbs or bends and any(n.split()[-1] in ("shoulder", "elbow") for n in names))
 
         def _above(m) -> list:
             out = []
@@ -223,8 +233,7 @@ class Rig(Sees):
 
         mine, others = [], []
         for what in ((self,) if on is None else on):
-            if isinstance(what, str):
-                what = self[what]
+            what = self[what] if isinstance(what, str) else what if isinstance(what, Mobject) else what()
             if isinstance(what, Joint):
                 paths = [m for held in what.rig.get_family() if isinstance(held, Carried) and held._joint is what for m in held.get_family()]
             else:
@@ -600,7 +609,7 @@ class Rig(Sees):
         placed = s.placed(moves, keep=keep, loose={j: loose(j, *how) for j, how in self._loose.items()})
         for name, bones in hung.items():
             on, ground, lands = self._lands[name]
-            chain = Hung([b for b, *_ in bones], (bones[0][1].x, bones[0][1].y), bones[0][1].turn, moves.turn.get(s.along(name)[0], 0.0), [v for _, _, v, _ in bones], [v for *_, v in bones], self._thick(name, len(bones)))
+            chain = Hung(name, [b for b, *_ in bones], (bones[0][1].x, bones[0][1].y), bones[0][1].turn, moves.turn.get(s.along(name)[0], 0.0), [v for _, _, v, _ in bones], [v for *_, v in bones], self._thick(name, len(bones)))
             stepped = Stepped(steps_of(chain, self._loose[s.along(name)[1]][1], stage, tuple(self.node.read_world(i) for i in (0, 1, 4, 5)),
                                        functools.partial(self._lain_on, name, on), functools.partial(self._floor, ground), lands))
             for t in (n for *_, nodes in bones for n in nodes):

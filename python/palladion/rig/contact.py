@@ -98,7 +98,7 @@ def at_first(value, instead=None):
     """What a value is as the film begins, `instead` where that isn't known as it is written."""
     try:
         return as_it_begins(X.lift(value))
-    except (DiagnosticError, ValueError, TypeError):
+    except (DiagnosticError, NotImplementedError, ValueError, TypeError):
         return instead
 
 
