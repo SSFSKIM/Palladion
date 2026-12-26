@@ -593,7 +593,9 @@ TEST(LitGpu, AGlintNarrowerThanAPixelIsAsBrightAsItsPlaces) {
       least = std::min(least, sum / want), most = std::max(most, sum / want);
     }
     std::printf("[lit] %s: a small picture has from %.4f to %.4f of a large one's light, %.4f of it in other pixels\n", name, least, most, off / all);
-    EXPECT_GT(least, .95), EXPECT_LT(most, 1.05), EXPECT_LT(off, .1 * all);
+    EXPECT_GT(least, .95);
+    EXPECT_LT(most, 1.05);
+    EXPECT_LT(off, .1 * all);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
