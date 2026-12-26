@@ -193,7 +193,10 @@ class Store:
                 raise
         except OSError as e:
             raise Refused(f"it can't be written to {self.root} ({e.strerror})") from None
-        self._make_room(size, self._most())
+        try:
+            self._make_room(size, self._most())
+        except OSError:  # a folder that can't be listed, or one that is being emptied: the next one written looks again
+            self._held = None
 
     def _make_room(self, more: int, most: int) -> None:
         if self._held is not None and self._held + more <= most:

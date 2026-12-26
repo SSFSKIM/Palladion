@@ -322,6 +322,18 @@ def test_where_nothing_can_be_kept_it_is_laid_each_time(scene, tmp_path, monkeyp
     assert scene()[1] == 1 and scene()[1] == 1 and not scene.files()
 
 
+def test_a_folder_that_cannot_be_tidied_stops_nothing(scene, monkeypatch):
+    from palladion.results import store
+
+    def refuse(*_):
+        raise PermissionError(13, "not yours")
+
+    with monkeypatch.context() as m:
+        m.setattr(store.os, "scandir", refuse)
+        assert scene()[1] == 1
+    assert scene()[1] == 0
+
+
 def test_the_oldest_go_when_there_are_too_many(scene, monkeypatch):
     import os
 
