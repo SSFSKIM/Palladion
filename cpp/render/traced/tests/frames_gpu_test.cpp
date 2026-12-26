@@ -219,46 +219,50 @@ TEST(TracedFrames, TheSameBytesHoweverASumIsMade) {
   const std::vector<std::int64_t> two{3, 9};
   FramesAsk ask;
   ask.enough = {0, 512}, ask.steps = 2;
-  const auto parts = parts_of(ask.width, ask.height, ask.samples);
-  const U each = parts.back(), twice = parts[0];  // two positions that begin at once may both make the first of theirs
-  ASSERT_GE(parts.size(), 4u);
   gpu::DeviceOptions options = tk::options();
   options.rays = true;
   std::vector<ir::Hash> want, longer;
+  std::vector<U> each;  // how many sums a frame took
   FramesMade made;
   FramesAsk more = ask;  // for what has to last a while
-  more.samples = 4 * ask.samples;
+  more.enough.samples *= 4;
   {
     PLD_GPU_OPEN(dev, options);
     if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
     {
       Frames engine(*dev, workers);
-      FramesAsk whole = ask;
-      whole.in_parts = false;
-      made = engine.draw(1, two, whole);
-      ASSERT_EQ(made.failure, "");
-      EXPECT_EQ(engine.sums(1), 2 * each);
-      want = made.bytes;
-      EXPECT_NE(want[0], want[1]);
-    }
-    {
-      Frames engine(*dev, workers);
       made = engine.draw(1, two, ask);
       ASSERT_EQ(made.failure, "");
-      EXPECT_EQ(made.bytes, want) << "in parts";
-      EXPECT_LE(engine.sums(1), 2 * each + twice) << "a part did not go on from the one before";
+      want = made.bytes;
+      EXPECT_NE(want[0], want[1]);
+      ASSERT_EQ(made.states.size(), 2u);
+      for (const State& s : made.states) each.push_back(s.parts), EXPECT_GE(s.samples, 512);
+      ASSERT_GE(each[0], 5u);
+      EXPECT_LE(engine.sums(1), each[0] + each[1] + 2) << "a sum did not go on from the one before";  // two that begin at once may both make the first
       made = engine.draw(2, two, ask);
       EXPECT_EQ(made.bytes, want) << "again";
       EXPECT_EQ(engine.sums(2), 0u);
       made = engine.draw(3, two, more);
       EXPECT_EQ(made.failure, "");
-      EXPECT_LE(engine.sums(3), 2 * 3 * each + twice) << "a picture of more samples did not go on from the one of fewer";
       longer = made.bytes;
+      ASSERT_EQ(made.states.size(), 2u);
+      EXPECT_LE(engine.sums(3), made.states[0].parts - each[0] + made.states[1].parts - each[1]) << "a better picture did not go on from the good one";
+      made = engine.draw(4, two, ask);
+      EXPECT_EQ(made.bytes, want) << "after a better one, whose sums are what the store has";
+    }
+    for (U k = 0; k < 2; ++k) {
+      Frames engine(*dev, workers);
+      FramesAsk whole = ask;
+      whole.at_once = each[k];
+      made = engine.draw(1, {two[k]}, whole);
+      ASSERT_EQ(made.failure, "");
+      EXPECT_EQ(engine.sums(1), each[k]);
+      EXPECT_EQ(made.bytes[0], want[k]) << "as one work";
     }
     // Something else asked for while a sum is on its way.
     {
       FramesAsk plain = ask;
-      plain.samples = 0, plain.cls = loop::Class::Edit;
+      plain.enough = {}, plain.cls = loop::Class::Edit;
       const auto alone = make_frames(*dev, workers, {5}, plain);
       ASSERT_EQ(alone.failure, "");
       Frames engine(*dev, workers);
@@ -272,19 +276,19 @@ TEST(TracedFrames, TheSameBytesHoweverASumIsMade) {
       engine.end(1, made);
       EXPECT_EQ(edit.bytes, alone.bytes) << "drawn beside a sum";
       EXPECT_EQ(made.bytes, longer) << "with something drawn in between, and from the beginning";
-      EXPECT_LT(at, 2 * 4 * each) << "the edit waited for the whole of both frames";
+      EXPECT_LT(at, engine.sums(1)) << "the edit waited for the whole of both frames";
     }
     // Stopped, and asked for again.
     {
       Frames engine(*dev, workers);
       engine.on_sums = [&](loop::JobId job, U at) {
-        if (job == 1 && at == 2) engine.engine().cancel(1);
+        if (job == 1 && at == 3) engine.engine().cancel(1);
       };
       engine.begin(1, {two[0]}, ask, made), engine.end(1, made);
       EXPECT_NE(made.failure, "");
       made = engine.draw(2, {two[0]}, ask);
       EXPECT_EQ(made.bytes[0], want[0]) << "stopped and asked for again";
-      EXPECT_LE(engine.sums(2), each - parts[0]) << "it did not go on from where it was";
+      EXPECT_LE(engine.sums(2), each[0] - 2) << "it did not go on from where it was";
     }
     EXPECT_TRUE(tk::noErrors(*dev));
   }
@@ -296,13 +300,13 @@ TEST(TracedFrames, TheSameBytesHoweverASumIsMade) {
     PLD_GPU_OPEN(dev, small);
     Frames engine(*dev, workers);
     engine.on_sums = [&](loop::JobId job, U at) {
-      if (job == 1 && at == 2) engine.engine().cancel(1);
+      if (job == 1 && at == 3) engine.engine().cancel(1);
     };
     engine.begin(1, {two[0]}, ask, made), engine.end(1, made);
     EXPECT_NE(made.failure, "");
     made = engine.draw(2, two, ask);
     EXPECT_EQ(made.bytes, want) << "with room for two sums";
-    EXPECT_LE(engine.sums(2), 2 * each - parts[0]) << "it did not go on from where it was";
+    EXPECT_LE(engine.sums(2), each[0] + each[1] - 2) << "it did not go on from where it was";
     EXPECT_TRUE(tk::noErrors(*dev));
   }
   // Whatever the memory held before.
@@ -313,6 +317,53 @@ TEST(TracedFrames, TheSameBytesHoweverASumIsMade) {
     EXPECT_EQ(make_frames(*dev, workers, two, ask).bytes, want) << "poisoned";
     EXPECT_TRUE(tk::noErrors(*dev));
   }
+}
+
+// A picture says by how much it may be off, and is off by about that much: held against one of far more samples, place by place.
+TEST(TracedFrames, APictureIsOffByWhatItSays) {
+  gpu::DeviceOptions options = tk::options();
+  options.rays = true;
+  PLD_GPU_OPEN(dev, options);
+  if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+  const auto scene = Film().room();
+  ASSERT_TRUE(scene);
+  Frames engine(*dev, std::make_shared<source::SceneWorkers>(scene));
+  FramesAsk ask;
+  ask.enough = {4, 0}, ask.steps = 2;
+  Pixels seen;
+  seen.keep(ask);
+  const auto made = engine.draw(1, {3}, ask);
+  ASSERT_EQ(made.failure, "");
+  ASSERT_EQ(made.states.size(), 1u);
+  const State says = made.states[0];
+  EXPECT_LE(says.worst, 4);
+  const std::vector<std::uint8_t> picture = seen.bytes;
+  ask.enough = {.4f, 0};
+  const auto exact = engine.draw(2, {3}, ask);
+  ASSERT_EQ(exact.failure, "");
+  ASSERT_EQ(picture.size(), seen.bytes.size());
+  double all = 0;
+  U places = 0, beyond = 0;
+  for (U y = 0; y < ask.height; y += 8)
+    for (U x = 0; x < ask.width; x += 8) {
+      double sum = 0;
+      U n = 0;
+      for (U j = y; j < std::min(y + 8, ask.height); ++j)
+        for (U i = x; i < std::min(x + 8, ask.width); ++i, ++n) {
+          const std::size_t at = 4 * (std::size_t(j) * ask.width + i);
+          double by = 0;
+          for (const auto& [c, part] : {std::pair{0, .2126}, std::pair{1, .7152}, std::pair{2, .0722}}) by += part * (picture[at + c] - double(seen.bytes[at + c]));
+          sum += by * by;
+        }
+      const double off = sum / n;
+      all += off, ++places, beyond += off > 1.25 * 1.25 * 16;
+    }
+  const double whole = std::sqrt(all / says.places);
+  std::printf("[traced] %.1f samples a pixel: it says %.2f at worst and %.2f in all, and is off by %.2f in all, by more than 5 at %u of %u places; the exact one had %.0f samples\n",
+              says.samples, says.worst, says.whole, whole, beyond, places, exact.states.at(0).samples);
+  EXPECT_NEAR(whole / says.whole, 1, .25);
+  EXPECT_LE(beyond, places / 200);
+  EXPECT_TRUE(tk::noErrors(*dev));
 }
 
 // A white thing gives back all that comes to it, what it doesn't mirror it scatters, and that is the same from every side however

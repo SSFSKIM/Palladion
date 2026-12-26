@@ -705,7 +705,7 @@ TEST(JobsGpu, AllTheLightIsForPicturesAndNamesWhatItCannotFollow) {
   };
   const auto few = draw(plain, plain_hash, 16), more = draw(plain, plain_hash, 64), again = draw(plain, plain_hash, 16), without = draw(plain, plain_hash, 0, "loop");
   EXPECT_EQ(again, few);
-  draw(plain, plain_hash, 2048);  // of many parts, more than are described at once
+  draw(plain, plain_hash, 2048);  // of many sums, more than are described at once
   {  // several frames are described by another worker than one: with the same light
     flatbuffers::FlatBufferBuilder b;
     const std::vector frames{W::CreateFrameDescriptor(b, 0), W::CreateFrameDescriptor(b, 1)};
