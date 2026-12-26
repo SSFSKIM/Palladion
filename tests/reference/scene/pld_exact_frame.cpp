@@ -170,7 +170,7 @@ int finish_of_parts(const std::string& from, const std::string& out, int threads
   u.height = height;
   if (u.width <= 0 || height <= 0 || std::size_t(height) * std::size_t(u.width) != pixels || u.cells != scene::cells_for(height)) throw std::runtime_error("these are not the parts of one whole frame");
   const scene::Output output = screen == "pq" ? scene::Output::pq(bends) : scene::Output{.bends = bends};
-  std::unique_ptr<eval::OpenedPackage> opened;  // what its effects read lies in it
+  std::shared_ptr<const eval::OpenedPackage> opened;  // what its effects read lies in it
   scene::EffectsAt by;
   if (effects) {
     if (package.empty()) throw Refused("the parts of a frame that the package's own shaders change: name the package beside --finish-of");
