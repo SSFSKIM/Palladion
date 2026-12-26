@@ -42,6 +42,7 @@ Then both together, on four of them (`fourier`, `physics`, `rotation`, `vector_s
 
 - **A key frame,** and **a picture that stands for a fifth of a second or more,** are quantised 9 finer. Both are known when the picture is handed over, by its commit, so the bytes stay the same from run to run. (A picture that turns out to stand because later commits show the same is known in time only while the choice of cells holds it back, at the start of a part.)
 - **Each session's constant quantiser is set before such a picture and set back after it** (`nvEncReconfigureEncoder`, no reset). It costs no time that can be measured: 600 pictures, every second one finer, take 609.8 ms for 609.6. The parameter sets of the stream don't change, so parts still join.
+- **Whole videos take no longer.** `palladion-l4`, median of five, before and now: nine at 1080p (26,500 pictures) 26.57 and 24.14 s together, of which 2.2 s is `kirchhoff`'s own scatter; three at 4K 8.95 and 8.98 s. Their files are 6% and 8% larger. `projectile`, the smallest at 0.8 Mbit/s, is 22% larger, the most of them.
 - NVENC's other way, a map of differences given with a picture (`NV_ENC_QP_MAP_DELTA`), isn't usable for single pictures: the driver goes on using an old map for later pictures that come without one.
 - 8 bits and PQ stay as they are, not measured. VideoToolbox has one quality for all pictures of a session in the mode that we use.
 
