@@ -460,6 +460,19 @@ TEST(CoverageNode, ALongListIsDrawnInPartsOnAppleTile) {
   }
 }
 
+// A group a tile in foldAny: a part past the last tile can do no work. Depth alone is not parallelism.
+TEST(CoverageNode, DeepFoldsHaveNoEmptyParts) {
+  for (const uint32_t tiles : {1u, 8u, 32u}) {
+    const auto u = upload_of(heaps({.depth = 720, .tiles = tiles, .radius = .5f, .held = true}));
+    ASSERT_TRUE(u) << u.refusal;
+    ASSERT_EQ(u.bounds.deep_tiles, tiles);
+    const auto fold = parts::timed(parts::FoldAny, u);
+    EXPECT_LE(fold.parts, tiles);
+    EXPECT_GT(fold.ns, 2'131'700u);  // least time for one of these tiles alone on an M2 Pro
+    EXPECT_LT(fold.ns, graph::kAppleTileHardDispatchNs);
+  }
+}
+
 // A kept layer with a tile that would take too long by itself, which no parts help, is drawn by the CPU there, and by the front
 // passes elsewhere; and so is one that a frame makes for itself alone.
 TEST(CoverageNode, ALayerTooLongForAppleTileIsTheCpus) {

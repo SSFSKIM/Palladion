@@ -162,11 +162,11 @@ int main(int argc, char** argv) try {
                     "\"path_bytes\": %llu, \"work_bytes\": %llu, \"verbs\": %u, \"chords\": %u, \"tile_segments\": %u, \"path_tiles\": %u, \"incidences\": %u, \"edged\": %llu, \"edge_pixels\": %llu, \"held\": %u, \"covers\": %u, \"pixels\": %u, \"step_words\": %u, \"steps_weight\": %llu, \"max_steps_weight\": %llu, \"path_words\": %u, \"max_chords\": %u, \"max_incidences\": %u, \"max_width\": %u, \"deep_tiles\": %u, \"room_words\": %u, \"rank_pairs\": %u, \"entries\": %u, \"table_bytes\": %zu, \"first_us\": %.0f}\n",
                     name.c_str(), size.height, how, u.refusal.c_str(), u.draws.size(), u.paths.size(), 4ull * u.path_words,
                     4ull * u.bounds.work_words, u.bounds.verbs, u.bounds.chords, u.bounds.max_tile_segments, u.bounds.path_tiles, u.bounds.incidences, (unsigned long long)u.bounds.edged, (unsigned long long)u.bounds.edge_pixels, u.bounds.held, u.bounds.covers, u.bounds.pixels, u.bounds.step_words, (unsigned long long)u.bounds.steps_weight, (unsigned long long)u.bounds.max_steps_weight, u.path_words, u.bounds.max_chords, u.bounds.max_incidences, u.bounds.max_width, u.bounds.deep_tiles, u.bounds.room_words, u.bounds.rank_pairs, u.bounds.max_entries, 4 * u.table_words(), least);
+        std::printf("{\"file\": \"%s\", \"height\": %u, \"arm\": \"%s\", \"priced\": {", name.c_str(), size.height, how);
+        for (const auto& [pass, t] : prices(u))
+          std::printf("%s\"%s\": [%u, %.1f]", pass == std::string_view("draws") ? "" : ", ", pass, t.parts, double(t.ns) / 1000);
+        std::printf("}}\n");
       }
-      std::printf("{\"file\": \"%s\", \"height\": %u, \"arm\": \"%s\", \"priced\": {", name.c_str(), size.height, how);
-      for (const auto& [pass, t] : prices(f.data->front(frame->overlay[0]->hash, regions::FrameContext(frame, f.settings, resources))->upload))
-        std::printf("%s\"%s\": [%u, %.1f]", pass == std::string_view("draws") ? "" : ", ", pass, t.parts, double(t.ns) / 1000);
-      std::printf("}}\n");
       std::printf("{\"file\": \"%s\", \"height\": %u, \"arm\": \"%s\", \"front_host_us\": %.0f, \"describe_us\": %.0f}\n", name.c_str(), size.height, how, least, named);
     }
     const StepData* s = frames[0][0]->data->find(frame->overlay[0]->hash);
