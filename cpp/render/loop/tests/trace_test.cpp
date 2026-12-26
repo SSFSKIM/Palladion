@@ -3060,6 +3060,7 @@ struct ShotRig {
     std::map<std::string, std::uint64_t> demands;  // of its views' capacities, by role
     std::vector<ir::Hash> keys;                    // of its products
     std::vector<std::string> stored;               // the implementations that made what it put into the store
+    std::uint32_t kept = 0;                        // slots its frame's unit keeps for a retry
   };
   struct Asked {  // the capacities of a view as it was sized
     std::optional<std::uint64_t> nodes, store;
@@ -3133,12 +3134,13 @@ struct ShotRig {
       o.publishAll = false;
       o.poolThreads = kPools;
       o.onInstance = [this](JobId job, std::uint32_t pos, bool retry, const graph::Instance& i) {
-        Made x{job, pos, retry, std::uint32_t(i.units.size()), 0, 0, {}, {}, {}, {}};
+        Made x{job, pos, retry, std::uint32_t(i.units.size()), 0, 0, {}, {}, {}, {}, 0};
         for (const auto& [id, demand] : i.demands) x.demands[id.role] = demand;
         for (const graph::ProductAnswer& a : i.answers) x.keys.push_back(a.key);
         for (const graph::Unit& u : i.units) {
           if (u.kind == graph::Unit::Kind::Producer) x.stored.push_back(i.works[u.works.back()].implementation);
           x.recycled += u.recycling.views;
+          if (u.kind == graph::Unit::Kind::Frame) x.kept += std::uint32_t(std::ranges::count_if(u.graph.slots, &gpu::SlotDecl::kept));
           x.declined += u.recycling.declined;
           x.charge += r.w.td->device().frameCharge(u.reservation);
         }
@@ -4726,6 +4728,46 @@ TEST(TraceLoop, AKeptViewThatOverflowsRetriesItsFrame) {
     std::uint32_t retries = 0;
     for (const ShotRig::Made& x : w.of(1)) retries += x.retry;
     EXPECT_GE(retries, 1u);
+  }
+}
+
+// A plan's first frame keeps its products for a retry, and so does the first after one that was drawn again; the others keep
+// their roots alone, and so do all where two that keep everything would not fit at once. Each is delivered either way.
+TEST(TraceLoop, AFrameKeepsForARetryWhereItsPlanIsNotSettled) {
+  std::uint64_t limit = 0;
+  for (const bool tight : {false, true}) {
+    SCOPED_TRACE(tight ? "tight" : "roomy");
+    gpu::DeviceOptions device;
+    device.budgets.frame = limit;
+    ShotRig w(false, device);
+    std::atomic<bool> forced{false};
+    w.r.gpu->decide = [&](const std::vector<SubmittedSegment>& segs) {
+      Decision d;
+      for (const SubmittedSegment& s : segs)
+        if (s.pos == 2 && !s.readbacks.empty() && !forced.exchange(true)) d.overflow = true;
+      return d;
+    };
+    const auto sink = w.add(1, Class::Master, /*steps=*/4, /*positions=*/6, /*window=*/1, kMoving, kStill);
+    w.delivered(1, *sink, 6);
+    ASSERT_TRUE(forced);
+    std::vector<std::uint32_t> kept(6);
+    std::uint64_t charge = 0;
+    std::uint32_t again = 0;
+    for (const ShotRig::Made& x : w.of(1)) {
+      if (x.retry) again += 1, EXPECT_EQ(x.kept, kept[x.pos]) << "a retry goes as its attempt does";
+      else kept[x.pos] = x.kept, charge = std::max(charge, x.charge);
+    }
+    EXPECT_GE(again, 1u);
+    if (tight) {
+      EXPECT_EQ(kept, std::vector<std::uint32_t>(6, kept[0])) << "two that keep everything do not fit";
+      continue;
+    }
+    EXPECT_GT(kept[0], kept[1]) << "the plan's first";
+    EXPECT_EQ(kept[2], kept[1]);
+    EXPECT_EQ(kept[3], kept[0]) << "the first after one drawn again";
+    EXPECT_EQ(kept[4], kept[1]);
+    EXPECT_EQ(kept[5], kept[1]);
+    limit = charge * 7 / 4;
   }
 }
 
