@@ -29,7 +29,7 @@ struct Motion {
   float S = 0, quiet = 0;
 };
 struct Pose {
-  float r[9], go;
+  float r[9], go, fast;
   V3 low, high;
 };
 struct Touch {
@@ -43,17 +43,17 @@ struct Led {
   std::array<float, 4> q0{}, r0{}, q1{}, r1{};
   V3 push{}, twist{};
 };
-static_assert(sizeof(Body) == 48 && sizeof(Shape) == 100 && sizeof(Motion) == 84 && sizeof(Pose) == 64 && sizeof(Touch) == 40 && sizeof(Led) == 140);
+static_assert(sizeof(Body) == 48 && sizeof(Shape) == 100 && sizeof(Motion) == 84 && sizeof(Pose) == 68 && sizeof(Touch) == 40 && sizeof(Led) == 140);
 
 struct Scene {
-  std::uint64_t bodies, hits0, hits1, count, before, poses, sums, stirred, among, strayed, pairs, table, placed;
+  std::uint64_t bodies, hits0, hits1, count, before, poses, sums, stirred, near, among, strayed, pairs, table, placed;
   std::uint64_t body, shapes, parts, grids, roles, led, turns;
   std::uint32_t bodyN, tableN, maxPairs, maxHits;
   V3 gravity;
   float dt, T, allow;
-  std::uint32_t most, wake, none;
+  std::uint32_t most, wake, trying;
 };
-static_assert(sizeof(Scene) == 20 * 8 + 4 * 4 + 9 * 4 + 4);
+static_assert(sizeof(Scene) == 21 * 8 + 4 * 4 + 9 * 4 + 4);
 
 struct Push {
   std::uint64_t scene = 0;

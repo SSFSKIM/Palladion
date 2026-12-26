@@ -185,7 +185,7 @@ StiffGiven given_of(std::span<const std::uint8_t> in) {
 // ---- On the card ----------------------------------------------------------------------------------------------------
 
 struct Kernels {
-  std::shared_ptr<gpu::Pipeline> begin, pairs, args, find, remember, recall, touch, move, end, back, stay;
+  std::shared_ptr<gpu::Pipeline> begin, widen, pairs, args, find, remember, recall, touch, move, end, back, stay;
 };
 Kernels kernels_on(gpu::Device& d) {
   const auto make = [&](std::shared_ptr<const gpu::ShaderModule> m, const char* entry) {
@@ -194,7 +194,7 @@ Kernels kernels_on(gpu::Device& d) {
     return p;
   };
   using namespace shaders;
-  return {make(stiff_move(), "stiffBegin"), make(stiff_touch(), "stiffPairs"), make(stiff_touch(), "stiffArgs"), make(stiff_touch(), "stiffFind"), make(stiff_touch(), "stiffRemember"), make(stiff_touch(), "stiffRecall"),
+  return {make(stiff_move(), "stiffBegin"), make(stiff_move(), "stiffWiden"), make(stiff_touch(), "stiffPairs"), make(stiff_touch(), "stiffArgs"), make(stiff_touch(), "stiffFind"), make(stiff_touch(), "stiffRemember"), make(stiff_touch(), "stiffRecall"),
           make(stiff_touch(), "stiffTouch"), make(stiff_move(), "stiffMove"), make(stiff_move(), "stiffEnd"), make(stiff_move(), "stiffBack"), make(stiff_move(), "stiffStay")};
 }
 
@@ -245,7 +245,8 @@ class StiffSolver final : public Solver {
     measures_ = {};
     float swing = 0;
     bool hard = false;
-    if (course_.awake || wake_ || moves_) {
+    const bool trying = at_ < f_.tries;
+    if (course_.awake || (!trying && (wake_ || moves_))) {
       card_->save();
       const auto undo = [&] {
         turn_ = turn, course_ = before, how_.clear();
@@ -379,7 +380,7 @@ class StiffSolver final : public Solver {
     o_.bodies = of(sizeof(Motion) * n), o_.count = of(64), o_.hits0 = of(sizeof(Touch) * std::uint64_t(most_hits_)), o_.hits1 = of(sizeof(Touch) * std::uint64_t(most_hits_));
     const std::uint64_t kept = at;
     table_ = std::bit_ceil(2 * most_hits_);
-    o_.placed = of(sizeof(Motion) * n), o_.before = of(sizeof(Motion) * n), o_.poses = of(sizeof(Pose) * n), o_.sums = of(52 * n), o_.stirred = of(4 * n), o_.among = of(4 * n), o_.strayed = of(4 * n);
+    o_.placed = of(sizeof(Motion) * n), o_.before = of(sizeof(Motion) * n), o_.poses = of(sizeof(Pose) * n), o_.sums = of(52 * n), o_.stirred = of(4 * n), o_.near = of(4 * n), o_.among = of(4 * n), o_.strayed = of(4 * n);
     o_.pairs = of(8ull * most_pairs_), o_.table = of(4ull * table_);
     Card::Sizes s;
     s.state = at, s.kept = kept, s.record = sizeof(Scene) + (4 * n + 15) / 16 * 16 + sizeof(Led) * n;
@@ -448,11 +449,11 @@ class StiffSolver final : public Solver {
     Scene s{};
     const auto state = [&](std::uint64_t at) { return p.state + at; };
     s.bodies = state(o_.bodies), s.hits0 = state(o_.hits0), s.hits1 = state(o_.hits1), s.count = state(o_.count), s.before = state(o_.before), s.poses = state(o_.poses), s.sums = state(o_.sums);
-    s.stirred = state(o_.stirred), s.among = state(o_.among), s.strayed = state(o_.strayed), s.pairs = state(o_.pairs), s.table = state(o_.table), s.placed = state(o_.placed);
+    s.stirred = state(o_.stirred), s.near = state(o_.near), s.among = state(o_.among), s.strayed = state(o_.strayed), s.pairs = state(o_.pairs), s.table = state(o_.table), s.placed = state(o_.placed);
     s.body = p.constant + f_.at.body, s.shapes = p.constant + f_.at.shapes, s.parts = p.constant + f_.at.parts, s.grids = p.constant + f_.at.grids;
     s.roles = p.record + sizeof(Scene), s.led = s.roles + (4ull * n_ + 15) / 16 * 16, s.turns = p.turns;
     s.bodyN = n_, s.tableN = table_, s.maxPairs = most_pairs_, s.maxHits = most_hits_;
-    s.gravity = given_.gravity, s.T = float(h_ / f_.periods), s.dt = float(h_ / f_.periods / (kSmall << course_.level)), s.allow = kAllow, s.most = course_.level >= kFinest, s.wake = wake_;
+    s.gravity = given_.gravity, s.T = float(h_ / f_.periods), s.dt = float(h_ / f_.periods / (kSmall << course_.level)), s.allow = kAllow, s.most = course_.level >= kFinest, s.wake = wake_, s.trying = at_ < f_.tries;
     std::memcpy(to.data(), &s, sizeof s);
     if (roles_.size() == n_) std::memcpy(to.data() + sizeof s, roles_.data(), 4ull * n_);
     else std::memset(to.data() + sizeof s, 0, 4ull * n_);
@@ -491,13 +492,15 @@ class StiffSolver final : public Solver {
       p.at = (j - first) * subs + 1, p.last = j == 0;
       p.a[0] = float(h_), p.a[1] = float(double(j) / f_.periods), p.a[2] = float(double(j + 1) / f_.periods);
       push(k_.begin, p, {groups_});
-      p.last = 0, p.which = 2;
+      p.last = 0, p.which = 1;
+      push(k_.pairs, p, {n_}), push(k_.widen, p, {groups_});
+      p.which = 2;
       push(k_.args, p, {1}, true);
       card_->fill(o_.table, 4ull * table_, 0);
       turn_ ^= 1;
       push(k_.remember, p, {1, 1});
-      push(k_.pairs, p, {n_});
       p.which = 0;
+      push(k_.pairs, p, {n_});
       push(k_.args, p, {1}, true);
       push(k_.find, p, {1, 0});
       p.which = 1;
@@ -522,7 +525,7 @@ class StiffSolver final : public Solver {
   std::shared_ptr<gpu::ResidentRange> constant_;
   std::unique_ptr<Card> card_;
   struct {
-    std::uint64_t bodies, hits0, hits1, count, before, poses, sums, stirred, among, strayed, pairs, table, placed;
+    std::uint64_t bodies, hits0, hits1, count, before, poses, sums, stirred, near, among, strayed, pairs, table, placed;
   } o_{};
   std::uint32_t most_pairs_ = 0, most_hits_ = 0, table_ = 0;
   Course course_;

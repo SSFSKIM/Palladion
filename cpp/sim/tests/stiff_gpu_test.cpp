@@ -10,6 +10,7 @@
 #include "palladion/gpu/testkit.h"
 #include "palladion/sim/run.h"
 #include "palladion/sim/stiff.h"
+#include "turned.h"
 
 namespace palladion::sim {
 namespace {
@@ -140,6 +141,58 @@ TEST(Stiff, WhatIsLedCarriesWhatStandsOnItAndLetsItGo) {
   const double t = 10 * h;
   EXPECT_NEAR(at[30][1].at[2], .5 - .5 * 9.81 * t * t, 2e-3) << "and both fall";
   EXPECT_NEAR(at[30][1].at[0] - at[20][1].at[0], .1 * w * std::sin(w * 20 * h) * t, 2e-3) << "on the way that it had";
+}
+
+// A cup by its faces, whose inside is a place, and marbles that fall into it.
+Stiff cup(std::uint32_t steps) {
+  Stiff s = floor();
+  s.shapes.push_back(testing::turned({{0, 0}, {.05, 0}, {.06, .12}, {.055, .12}, {.0455, .005}, {0, .005}}, 48)), s.shapes.push_back(ball(.012f));
+  s.bodies.push_back({1, .3, .4f, .2f, 0, {}, {}});
+  for (int i = 0; i < 9; ++i) s.bodies.push_back({2, .018, .3f, .4f, 1e-4f, {{.026f * float(i % 3 - 1), .026f * float(i / 3 - 1), .05f + .004f * float(i)}}, {}});
+  s.steps = steps, s.tries = 2;
+  return s;
+}
+TEST(Stiff, MarblesStayInACup) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  const auto plan = stiff_plan(cup(45), [](std::uint32_t) { return StiffGiven{}; });
+  const auto at = all_of(*plan, *d);
+  EXPECT_NEAR(at.back()[1].at[2], 0, 1e-3);
+  for (std::size_t i = 2; i < at.back().size(); ++i) {
+    const auto& p = at.back()[i].at;
+    EXPECT_GT(p[2], .005f + .0115f) << i;
+    EXPECT_LT(p[2], .06f) << i;
+    EXPECT_LT(std::hypot(p[0], p[1]), .043f) << i;
+  }
+}
+
+// Two that were put into each other are parted, and not shot apart.
+TEST(Stiff, WhatWasPutIntoAnotherIsParted) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  Stiff s = floor();
+  s.shapes.push_back(box(.05f, .05f, .05f));
+  s.bodies.push_back({1, .5, .5f, .2f, 0, {{0, 0, .05f}}, {}});
+  s.bodies.push_back({1, .5, .5f, .2f, 0, {{.097f, .04f, .05f}}, {}});
+  s.bodies.push_back({1, .5, .5f, .2f, 0, {{1, 0, .05f}}, {}});  // far into each other: whatever becomes of those, it is slow
+  s.bodies.push_back({1, .5, .5f, .2f, 0, {{1.085f, .01f, .05f}}, {}});
+  s.steps = 40;
+  const auto plan = stiff_plan(s, [](std::uint32_t) { return StiffGiven{}; });
+  const auto at = all_of(*plan, *d);
+  float fast = 0;
+  for (const auto& m : at)
+    for (std::size_t i = 1; i < m.size(); ++i) fast = std::max(fast, std::hypot(m[i].speed[0], m[i].speed[1], m[i].speed[2]));
+  EXPECT_LT(fast, .3f);
+  EXPECT_NEAR(at.back()[2].at[0] - at.back()[1].at[0], .102, 4e-3);
+}
+
+// Every access that a kernel makes, held to what it was given: Vulkan's validation layer, asked for by the environment, as it
+// takes minutes.
+TEST(Stiff, NoKernelReachesPastWhatItWasGiven) {
+  if (!std::getenv("PLD_SIM_GUARD")) GTEST_SKIP() << "PLD_SIM_GUARD=1 asks for it";
+  gpu::DeviceOptions o = gpu::testkit::options();
+  o.guard = true;
+  PLD_GPU_OPEN(d, o);
+  EXPECT_EQ(all_of(*stiff_plan(cup(3), [](std::uint32_t) { return StiffGiven{}; }), *d).size(), 4u);
+  EXPECT_EQ(d->errorCount(), 0u);
 }
 
 TEST(Stiff, StoppedAndGoneOnWithItIsTheSame) {

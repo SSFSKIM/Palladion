@@ -53,14 +53,25 @@ void stiffBegin(uint i : SV_DispatchThreadID) {
     p.r[3] = 2 * (x * y + w * z), p.r[4] = 1 - 2 * (x * x + z * z), p.r[5] = 2 * (y * z - w * x);
     p.r[6] = 2 * (x * z - w * y), p.r[7] = 2 * (y * z + w * x), p.r[8] = 1 - 2 * (x * x + y * y);
     const float g = max(length(of(G.gravity)), 10);
-    p.go = max((length(of(m.v)) + length(of(m.w)) * s.reach + g * G.T) * G.T * 1.2 + s.reach * 1e-3, G.strayed[i]);
+    p.fast = length(of(m.v)) + length(of(m.w)) * s.reach;
+    p.go = max((p.fast + g * G.T) * G.T * 1.2 + s.reach * 1e-3, G.strayed[i]);
     const float3 mid = .5 * (of(s.from) + of(s.till)), half = .5 * (of(s.till) - of(s.from)), c = of(m.X) + rows(p.r, mid);
     const float3 e = float3(dot(abs(float3(p.r[0], p.r[1], p.r[2])), half), dot(abs(float3(p.r[3], p.r[4], p.r[5])), half), dot(abs(float3(p.r[6], p.r[7], p.r[8])), half)) + p.go + .05 * s.soft;
     p.low = to(c - e), p.high = to(c + e);
     if (away || !all(abs(c) < 1e6)) p.low = to(kFar), p.high = to(-kFar);  // not there, or no number: near nothing
     G.poses[i] = p;
     for (uint k = 0; k < 13; k++) G.sums[13 * i + k] = 0;
-    G.stirred[i] = 0, G.among[i] = 0;
+    G.stirred[i] = 0, G.among[i] = 0, G.near[i] = 0;
+}
+
+// Who is hit goes as fast as what hits it, and its edges faster: it is looked for as far as that, or most periods would be done twice.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void stiffWiden(uint i : SV_DispatchThreadID) {
+    if (i >= G.bodyN || halted() || !free(i)) return;
+    const float go = 2.5 * asfloat(G.near[i]) * G.T, more = go - G.poses[i].go;
+    if (!(more > 0)) return;
+    G.poses[i].go = go, G.poses[i].low = to(of(G.poses[i].low) - more), G.poses[i].high = to(of(G.poses[i].high) + more);
 }
 
 [shader("compute")]
@@ -120,6 +131,12 @@ void stiffMove(uint i : SV_DispatchThreadID) {
     }
 }
 
+bool inPlace(uint i, Motion m) {  // whether it is still where it was put, as far as anybody sees
+    const Motion p = G.placed[i];
+    const Shape s = G.shapes[G.body[i].shape];
+    const float4 d = times(float4(p.Q[0], -p.Q[1], -p.Q[2], -p.Q[3]), times(turnOf(m), whole(of(m.d))));
+    return all(of(p.v) == 0) && all(of(p.w) == 0) && length((of(m.X) - of(p.X)) + (of(m.u) - of(p.u))) + 2 * length(d.yzw) * s.reach < .75 * s.soft;
+}
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void stiffEnd(uint i : SV_DispatchThreadID) {
@@ -129,7 +146,8 @@ void stiffEnd(uint i : SV_DispatchThreadID) {
     G.strayed[i] = 0;
     if (P.last == 0) return;  // nothing more is asked but as a step ends
     const Motion m = G.bodies[i];
-    if (free(i) && m.quiet < kRest) InterlockedAdd(G.count[AWAKE], 1u);
+    if (howOf(i) == 2) return;
+    if (free(i) && (G.trying != 0 ? inPlace(i, m) : m.quiet < kRest)) InterlockedAdd(G.count[AWAKE], 1u);
     InterlockedMax(G.count[FAST], asuint(length(of(m.v)) + length(of(m.w)) * G.shapes[G.body[i].shape].reach));
 }
 
@@ -148,12 +166,6 @@ void stiffStay(uint i : SV_DispatchThreadID) {
     if (i >= G.bodyN) return;
     const Motion m = settled(G.bodies[i]);
     Motion p = G.placed[i];
-    if (free(i) && all(of(p.v) == 0) && all(of(p.w) == 0)) {
-        const Shape s = G.shapes[G.body[i].shape];
-        const float4 d = times(float4(p.Q[0], -p.Q[1], -p.Q[2], -p.Q[3]), turnOf(m));
-        const float gone = length((of(m.X) - of(p.X)) + (of(m.u) - of(p.u))) + 2 * length(d.yzw) * s.reach;
-        const float fast = length(of(m.v)) + length(of(m.w)) * s.reach;
-        if (gone < 2 * s.soft && fast < 10 * kSlow) p.quiet = 2 * kRest;
-    }
+    if (free(i) && inPlace(i, m) && length(of(m.v)) + length(of(m.w)) * G.shapes[G.body[i].shape].reach < 60 * kSlow) p.quiet = 2 * kRest;
     G.bodies[i] = p;
 }

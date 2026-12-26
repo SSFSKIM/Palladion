@@ -6,7 +6,7 @@
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
-void stiffPairs(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {
+void stiffPairs(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {  // `which` 1: only how fast those are that may meet
     const uint i = gid.x;
     if (i >= G.bodyN || halted()) return;
     const float3 low = of(G.poses[i].low), high = of(G.poses[i].high);
@@ -15,6 +15,10 @@ void stiffPairs(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {
     for (uint j = i + 1 + l; j < n; j += 64) {
         const float3 lo = of(G.poses[j].low), hi = of(G.poses[j].high);
         if (any(lo > high) || any(low > hi) || (!loose && !free(j))) continue;
+        if (P.which == 1) {
+            InterlockedMax(G.near[i], asuint(G.poses[j].fast)), InterlockedMax(G.near[j], asuint(G.poses[i].fast));
+            continue;
+        }
         uint at;
         InterlockedAdd(G.count[0], 1u, at);
         if (at < G.maxPairs) G.pairs[2 * at] = i, G.pairs[2 * at + 1] = j;
@@ -174,6 +178,7 @@ void stiffTouch(uint2 id2 : SV_DispatchThreadID) {
     q = back(pb.r, X + rows(pa.r, own)) + back(pb.r, u + rows(pa.r, turned(da, own))), q += turned(-db, q);
     LOOK(t.s)
     float far = farFrom(sb, q, g);
+    const float there = far;
     if (drawn(p)) {  // it goes to where on it is nearest
         float s = t.s;
         if (p.bend > 0) {
@@ -198,7 +203,7 @@ void stiffTouch(uint2 id2 : SV_DispatchThreadID) {
         } else {
             float3 e = back(pb.r, rows(pa.r, of(p.u) + turned(da, of(p.u))));
             e += turned(-db, e);
-            const float s1 = saturate(t.s - far * dot(g, e) / dot(e, e));
+            const float s1 = saturate(t.s - abs(far) * dot(g, e) / dot(e, e));
             if (abs(s1 - t.s) * length(e) > 1e-3 * sa.soft) {
                 s = s1;
                 LOOK(s)
@@ -206,10 +211,12 @@ void stiffTouch(uint2 id2 : SV_DispatchThreadID) {
             }
         }
         t.s = s;
+        if (t.over > 0) t.over += max(there - far, 0);  // that it looks elsewhere puts nobody deeper
     }
 #undef LOOK
-    t.over = max(t.over - kPart * G.dt, 0);
-    const float r = sa.soft, d = p.r - far - t.over;
+    const float r = sa.soft;
+    if (t.over > 0) t.over = max(t.over - kPart * G.dt, max(p.r - far - .15 * r, 0));
+    const float d = p.r - far - t.over;
     const float3 own1 = g + turned(db, g), n = rows(pb.r, own1), ca = arm - n * (far + .5 * d), cb = ca + X + u;
     const float3 wa = of(a.w) + turned(da, of(a.w)), wb = of(b.w) + turned(db, of(b.w));
     const float3 v = of(a.v) + cross(rows(pa.r, wa), ca) - of(b.v) - cross(rows(pb.r, wb), cb);
@@ -242,7 +249,8 @@ void stiffTouch(uint2 id2 : SV_DispatchThreadID) {
     }
     t.loss += (kLoss - t.loss) * h / kSettle;
     const float S = max(a.S, Sa) + max(b.S, Sb), w = sqrt(S), tau = 2 * t.loss / (w * (1 + 2 * t.loss * w * h));  // only what is lost knows of the step's length
-    const float f = max(0, base * r * kGive * (soft - 1) - K * tau * vn);
+    float f = max(0, base * r * kGive * (soft - 1) - K * tau * vn);
+    if (t.over > 0) f *= saturate(1 - vn / kPart);
     // It rubs: a spring from where it took hold, and past the friction's limit that goes along.
     const float3 vt = v - n * vn;
     float3 rub = back(pb.r, vt);

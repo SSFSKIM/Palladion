@@ -27,7 +27,7 @@ struct Motion {
     float S;        // the sum of how fast its pushes would make it swing, squared, of the last small step
     float quiet;    // seconds that it has been slow; kRest and more: it rests, and nothing of it changes until it is stirred
 };
-struct Pose { float r[9]; float go; V3 low, high; };  // the rows of what Q turns; how far it is looked for in this period; the box round where that may be
+struct Pose { float r[9]; float go, fast; V3 low, high; };  // the rows of what Q turns; how far it is looked for in this period; how fast its fastest place goes; the box round where that may be
 struct Touch { uint a, b, part; float s, loss, was, over; V3 rub; };  // a's part against b's skin. s: where along the part. was: how hard it pushed when both last moved, 0: not at all. loss: below 0, they don't touch. rub: how far a was dragged along b since it took hold, in b's axes. over: how deep it already was when they were put there, of which less and less is let be
 struct Led { uint how; V3 x0, v0, x1, v1; float q0[4], r0[4], q1[4], r1[4]; V3 push, twist; };  // how: 0 loose, 1 led, 2 away
 
@@ -40,6 +40,7 @@ struct Scene {
     Pose* poses;
     int* sums;        // thirteen a body: what its pushes come to, three of speed and three of spin, in the fine part and in 65536ths; and `S`
     uint* stirred;    // of each, whether something woke it
+    uint* near;       // of each, how fast the fastest goes that may meet it in this period
     uint* among;      // of each, how many touches it is in
     float* strayed;   // of each, how far it went in the try before this one, where that was further than it was looked for
     uint* pairs;      // two a pair
@@ -60,10 +61,10 @@ struct Scene {
     float allow;
     uint most;        // 1: steps are as short as they get, and are taken as they come
     uint wake;        // 1: what rests is stirred as the step begins
-    uint none;
+    uint trying;      // 1: before the story, to see what stays where it was put
 };
 // Counts: 0 pairs, 1 and 2 the most of pairs and touches, 7 touches, 11 the table was too small; from when on something was not to go on: 3 a step too
-// long, 4 a body that strayed, 5 a list that ran over; 6 periods that are done; 8 the fastest swing, times the step's length, squared; 9 bodies awake;
+// long, 4 a body that strayed, 5 a list that ran over; 6 periods that are done; 8 the fastest swing, times the step's length, squared; 9 bodies awake, or while it is tried, still where they were put;
 // 10 the fastest speed; 12 bodies that are no numbers; 13 the deepest; 14 how many places touch; 15 the touches of the last period
 static const uint HARD = 3, STRAY = 4, OVER = 5, DONE = 6, SWING = 8, AWAKE = 9, FAST = 10, WRONG = 12, DEEP = 13, NEAR = 14, LAST = 15;
 
