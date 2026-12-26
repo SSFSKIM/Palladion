@@ -230,6 +230,7 @@ struct World {
   std::shared_ptr<const rows::Package> tables;   // of the frames' copies
   std::shared_ptr<const ir::Blobs> blobs;        // of the frames' meshes whose points are data over time
   bool ids = false;                              // with an ids root on it
+  bool apart = false;                            // and what isn't opaque in a scene by itself, asked by a second of its kind
   /// Of the last frame: its instances, first attempt first, and each pass's name and nanoseconds where it was timed.
   std::vector<Instance> attempts;
   std::vector<std::pair<std::string, A>> times;
@@ -275,8 +276,11 @@ struct World {
             bool output = false) const {
     Casters::Choice choice;
     choice.bytes = [&](const ir::Hash& mesh) { return resources(mesh).size(); };
+    if (apart) choice.kind = Casters::Kind::Opaque;
     const auto casters = Casters::of(desc, steps, moments, choice);
     ASSERT_TRUE(casters);
+    choice.kind = Casters::Kind::Translucent;
+    const auto rest = apart ? Casters::of(desc, steps, moments, choice) : nullptr;
     m.casters = casters;
     GraphBuilder b(*registry);
     const NodeRef scene = add_scene(b, *casters);
@@ -284,6 +288,7 @@ struct World {
     if (streams) products = formula_surfaces(b, *desc->scene3), m.streamed = exprnodes::groups_of(*desc->scene3);
     const NodeRef cast = b.add(asker, {Value::u32(camera)}, {{Input::of(scene)}, products});
     b.picture(cast);
+    if (rest) b.root(RootKind::Output, b.add(kHits, {}, {{Input::of(b.add(asker, {Value::u32(camera + 1)}, {{Input::of(add_scene(b, *rest))}, {}}))}}));
     if (ids) b.root(RootKind::Ids, cast);
     if (output) b.root(RootKind::Output, b.add(kHits, {}, {{Input::of(cast)}}));
     auto built = b.build();
@@ -296,8 +301,10 @@ struct World {
 
     std::vector<ir::Hash> named;
     std::map<U, U> place_of;
-    for (const Casters::Part& p : casters->parts)
-      for (U k = 0; p.mesh && k <= p.more.size(); ++k) place_of[p.draw_of(k)] = U(named.size()), named.push_back(desc->scene3->draw(p.draw_of(k)).mesh);
+    const auto scenes = rest ? std::vector{casters, rest} : std::vector{casters};
+    for (const auto& s : scenes)
+      for (const Casters::Part& p : s->parts)
+        for (U k = 0; p.mesh && k <= p.more.size(); ++k) place_of[p.draw_of(k)] = U(named.size()), named.push_back(desc->scene3->draw(p.draw_of(k)).mesh);
     if (!named.empty()) m.residents = view3d::resident_meshes(meshes, named, resources);
     regions::Producers producers;
     const scene::Scene3* const all = desc->scene3.get();
@@ -312,7 +319,7 @@ struct World {
       producers.rows = std::make_shared<const rows::FrameData>(rows::FrameData{tables, works, std::move(held)});
     }
     producers.expressions = exprnodes::FrameData::make(*desc, std::move(formulas));
-    producers.rays = std::make_shared<const FrameData>(std::vector{casters}, m.residents, [&](U draw) {
+    producers.rays = std::make_shared<const FrameData>(scenes, m.residents, [&](U draw) {
       const U place = m.residents->place(place_of.at(draw));
       return FrameData::Mesh{view3d::packed_mesh(m.residents->layout(place)), place};
     });

@@ -16,9 +16,9 @@
 //   (evaluate_opening). The exposure is the first step's, which needs no evaluation, and so is the
 //   background where it changes. A lamp, the sky and the fill hold the distinct values they take
 //   over the steps (frame_light.h).
-// - Tier 1 is view-relative: the world's axes with the origin at the camera's position at
-//   the first step, as the camera and every place in the frame count from the same origin,
-//   whichever it is. A frame with no Tier-1 draw and no card holds the empty
+// - Tier 1 is view-relative: the world's axes with the origin next to the camera's position at
+//   the first step (lens.h counted_from), as the camera and every place in the frame count from
+//   the same origin, whichever it is. A frame with no Tier-1 draw and no card holds the empty
 //   section, a zero exposure and the sentinel camera.
 // - 2D draws, in paint order (siblings by z_index, then by paint_rank, ties in node order;
 //   a node before its children; a node its order places beside another there: paint_order.h):
@@ -421,8 +421,8 @@ class Realizer {
       e.evaluate_opening(opens, steps_);
     }
     if (e.camera >= 0) {
-      const Mat4& cam = steps_.scenes[0].nodes[std::size_t(e.camera)].world;
-      origin_ = {cam[12], cam[13], cam[14]};
+      const EvaluatedNode& cam = steps_.scenes[0].nodes[std::size_t(e.camera)];
+      origin_ = counted_from(cam.world, nearest_height(e.nodes[std::size_t(e.camera)].projection, cam));
     }
     // A resource under path operations goes out by its hash only when every step draws it so;
     // with one scene, each draw is that scene's own route, as on a card, drawn at the opening alone.
