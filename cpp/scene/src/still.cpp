@@ -70,13 +70,16 @@ void StillFinder::take_place(std::uint32_t node, bool scene) {
     });
 }
 
-void StillFinder::take_paint(std::uint32_t node) {
+void StillFinder::take_paint(std::uint32_t node, bool own) {
+  bool fades = true;  // whether the Opacity there reaches what the node draws (EvaluatedNode::within)
   for (std::int32_t m = std::int32_t(node); m >= 0; m = e_.nodes[std::size_t(m)].parent) {
     if (alone_ && std::uint32_t(m) == space_) return take_properties(space_, std::span<const P>({P::StrokeScale}));
     take_of(std::uint32_t(m), [&](const EvalStep& s) {
       return s.kind == Kind::Paint ||
-             (s.kind == Kind::Property && among(s.property, kPaintProps) && !(s.property == P::StrokeScale && s.node == scaled_));
+             (s.kind == Kind::Property && among(s.property, kPaintProps) && !(s.property == P::StrokeScale && s.node == scaled_) && (fades || s.property != P::Opacity));
     });
+    const eval::NodePrep& p = e_.nodes[std::size_t(m)];
+    if (own && (!eval::takes_room(p.part) || (p.parent >= 0 && e_.nodes[std::size_t(p.parent)].fades))) fades = false;
   }
 }
 
@@ -153,7 +156,7 @@ void StillFinder::changes_of(std::span<const std::uint32_t> nodes, const Varies:
       return s.kind != Kind::Transform && !(s.kind == Kind::Property && among(s.property, kTransformProps));
     });
     take_place(n, p.clipped_curve || p.lattice);  // one cut to the view and a lattice are made for where they stand in the scene
-    take_paint(n);
+    take_paint(n, link_);
     for (std::int32_t m = std::int32_t(n); m >= 0 && (alone_ || std::uint32_t(m) != space_); m = e_.nodes[std::size_t(m)].parent) {
       if (std::uint32_t(m) != space_) take_properties(std::uint32_t(m), kOrderProps);
       if (const std::int32_t mask = e_.nodes[std::size_t(m)].mask; mask >= 0) take_paint(std::uint32_t(mask));
@@ -179,6 +182,14 @@ void StillFinder::changes_of(std::span<const std::uint32_t> nodes, const Varies:
 StillTimes StillFinder::find(std::span<const std::uint32_t> nodes, std::uint32_t space, std::uint32_t scaled) {
   space_ = space, scaled_ = scaled, alone_ = false;
   return found(nodes);
+}
+
+StillTimes StillFinder::find_link(std::uint32_t node, std::uint32_t scaled) {
+  link_ = true;
+  const std::int32_t up = e_.nodes[node].parent;
+  StillTimes out = find({&node, 1}, up < 0 ? eval::kWorldFrame : std::uint32_t(up), scaled);
+  link_ = false;
+  return out;
 }
 
 StillTimes StillFinder::find_layer(std::span<const std::uint32_t> nodes, std::uint32_t layer) {
@@ -210,11 +221,10 @@ StillTimes StillFinder::size(std::uint32_t node) {
   return joined();
 }
 
-StillTimes StillFinder::find_group(std::uint32_t node) {
+StillTimes StillFinder::find_mask(std::uint32_t node) {
   ++search_;
   found_.clear();
   space_ = scaled_ = eval::kWorldFrame, alone_ = false;
-  take_properties(node, std::span<const P>({P::LayerOpacity}));
   for (std::int32_t m = e_.nodes[node].mask; m >= 0; m = e_.nodes[std::size_t(m)].parent) take_properties(std::uint32_t(m), std::span<const P>({P::Visible}));
   walk();
   out_ = found_.scene;

@@ -12,6 +12,10 @@
 // grow with its space; what lies off the plane of a space that leans out of the frame's; and a draw that blends otherwise
 // than normally with what is below its layer.
 //
+// A group (groups.h) goes whole into a picture where all of it holds still. Where that is still in the group's own space,
+// as the group moves or fades, its fade is no part of the picture but the opacity of the one draw. Of any other group what
+// holds still is kept in it: its pictures are draws of that group, cut, masked, faded and blended by the frame.
+//
 // A layer that stands in the world (description.h SeenLayer) is one picture already, however it moves. It is kept where
 // all that it shows holds still in its own space, the blurred drawings in it and what they are made of too,
 // whenever it is blurred, smeared, or worth kLeastSeen reads; and
@@ -35,12 +39,12 @@
 
 namespace palladion::scene::detail {
 
-/// Per node, when it changes in the space of its parent (StillFinder::find of it alone), and when the size changes that it
+/// Per node, when it changes in the space of its parent (StillFinder::find_link), and when the size changes that it
 /// gives to its own space. Made once for a scene, at the first frame that asks for layers.
 struct LayerTimes {
   explicit LayerTimes(const OpenedScene::Impl& o);
   std::vector<StillTimes> links, sizes;
-  std::vector<StillTimes> groups;  // by Impl::grouped, when its fading changes or whether its mask is shown
+  std::vector<StillTimes> masks;  // by Impl::grouped, when it changes whether its mask is shown
   /// Of a layer in the world, by Impl::layers: what it shows in its own space, and the size of that space (StillFinder).
   struct World {
     StillTimes content, size;
@@ -165,10 +169,12 @@ class LayerRule {
     std::uint64_t instant = 0;
     Stretch frames;
   };
-  /// A run of draws that may be a layer: whole groups, and draws in none.
+  /// A run of draws that may be a layer: whole groups, and draws in none, of those that group `around` holds.
   struct Found {
     std::size_t first, end;  // in the list
     Standing at;
+    std::int32_t around;  // in Impl::grouped; -1: the frame
+    std::int32_t whole;   // the one group that it is, where that is its space, or -1: what fades it is the draw's
     std::vector<LayerPictures::Draw> draws;         // what they take, from the first frame that asks
     std::shared_ptr<const LayerPictures> pictures;  // made for the first that may read them
     double under = 0;  // `grown` (LayerPictures::worth) up to which it isn't worth reading
@@ -193,6 +199,8 @@ class LayerRule {
   bool all_move(std::int64_t frame);  // memo_.moving
   bool holds(std::span<const Listed> all, const OverlayStep& step, const Scene& sc, std::int64_t frame);  // memo_, whose list is `all` from here on
   void find_runs(std::span<const Listed> all, const OverlayStep& step, const Scene& sc, std::int64_t frame);
+  /// Of draws [first, last) of the list, all that group `around` holds.
+  void find_among(std::span<const Listed> all, std::size_t first, std::size_t last, std::int32_t around, const OverlayStep& step, std::int64_t frame);
   const Above& above(std::int32_t m, std::int64_t frame);
   const Stretch& widens(std::uint32_t space, bool in_view, const OverlayStep& step, const Scene& sc, std::int64_t frame);
   Affine2d own_place(const Scene& sc, std::int32_t node) const;  // in its parent's space
@@ -211,14 +219,20 @@ class LayerRule {
     std::vector<std::array<double, 4>> boxes;    // and by draw
     std::vector<LayerPictures::Draw> draws;
   };
+  /// Whose groups a picture has: those below group `around`, and where it is of one node, `source`, that one without its
+  /// fade and its blend. `alone`: of a layer in the world, whose own groups alone count.
+  struct Of {
+    std::int32_t around = -1, source = -1;
+    bool alone = false;
+  };
   Laid lay(std::span<const Listed> nodes, std::uint32_t space, Widths widths, const OverlayStep& step, const Scene& sc, bool alone) const;
-  std::shared_ptr<const LayerPictures> pictures(std::span<const Listed> nodes, std::uint32_t space, Widths widths, const OverlayStep& step, const Scene& sc, std::int64_t frame, bool alone) const;
+  std::shared_ptr<const LayerPictures> pictures(std::span<const Listed> nodes, std::uint32_t space, Widths widths, const OverlayStep& step, const Scene& sc, std::int64_t frame, Of of) const;
   /// Those that are held for `key`, else made (LayerRule::pictures's arguments).
-  std::shared_ptr<const LayerPictures> made_for(const SharedLayers::Key& key, std::span<const Listed> nodes, std::uint32_t space, Widths widths, const OverlayStep& step, const Scene& sc, std::int64_t frame, bool alone, bool check);
-  /// Whether nodes [first, end) of `all` blend with what is below them otherwise than normally.
+  std::shared_ptr<const LayerPictures> made_for(const SharedLayers::Key& key, std::span<const Listed> nodes, std::uint32_t space, Widths widths, const OverlayStep& step, const Scene& sc, std::int64_t frame, Of of, bool check);
+  /// Whether any of them, or a group below `stop` that holds one, blends with what is below it otherwise than normally.
   bool blends(std::span<const Listed> nodes, const OverlayStep& step, std::int32_t stop) const;
-  /// Whether any of them, or a group that holds one, adds its light to what lies below.
-  bool adds(std::span<const Listed> nodes, const OverlayStep& step) const;
+  /// Whether any of them, or such a group, adds its light to what lies below.
+  bool adds(std::span<const Listed> nodes, const OverlayStep& step, std::int32_t stop) const;
   /// `alone`: the node whose content holds them, -1 for the frame's.
   std::vector<DrawGroup> groups(const eval::GroupRuns& runs, const Scene& sc, std::int64_t frame, std::int32_t alone = -1) const;
   /// Of the groups it lies in, in Impl::grouped, below `stop`; -1: none.
@@ -234,11 +248,12 @@ class LayerRule {
   double least_;
   eval::Shutter shutter_;
   std::span<const Hash> drawn_;
-  std::vector<Held> links_, sizes_, groups_;
+  std::vector<Held> links_, sizes_, masks_;
   std::uint64_t instant_ = 0;
   std::vector<Above> above_;
   std::vector<Widens> widens_;
   Memo memo_;
+  std::vector<Standing> stands_;  // of the list that find_runs has
   std::vector<std::uint16_t> resident_kinds_;  // kind_of_resident's, one above each; 0: not asked yet
   std::vector<std::array<Held, 2>> world_;  // by LayerTimes::world: content, size
   // The runs of the step before, whose pictures need no search while they stay.

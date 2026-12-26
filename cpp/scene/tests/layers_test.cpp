@@ -51,7 +51,12 @@ struct Laid {
 Laid laid_out(const OverlayStep& s) {
   Laid out;
   std::vector<std::uint32_t> at;  // where each of its draws begins
-  std::vector<std::pair<std::uint32_t, const PictureContent*>> pictures;
+  struct Picture {
+    std::uint32_t first;
+    const PictureContent* content;
+    float opacity;
+  };
+  std::vector<Picture> pictures;
   for (const Draw2* d : s.draws) {
     at.push_back(std::uint32_t(out.draws.size()));
     if (!kept(*d)) {
@@ -61,7 +66,7 @@ Laid laid_out(const OverlayStep& s) {
     const PictureUse& use = *d->picture;
     const Affine2d to = composed_affine(
         d->place == Place::InView ? composed_affine(s.header->transform, d->placement) : Affine2d{1, 0, 0, 1, 0, 0}, use.place);
-    pictures.emplace_back(at.back(), use.soft->content.get());
+    pictures.push_back({at.back(), use.soft->content.get(), d->opacity});
     for (Draw2 c : use.soft->content->draws) {
       const Affine2d own{c.transform[0], c.transform[1], c.transform[2], c.transform[3], c.transform[4], c.transform[5]};
       const Affine2d m = composed_affine(to, own);
@@ -76,12 +81,27 @@ Laid laid_out(const OverlayStep& s) {
     g.first = at[g.first], g.last = at[g.last], g.mask_first = at[g.mask_first];
     out.groups.push_back(g);
   }
-  for (const auto& [first, c] : pictures)
+  for (const auto& [first, c, opacity] : pictures) {
+    if (opacity != 1) out.groups.push_back({.first = first, .last = first + std::uint32_t(c->draws.size()), .opacity = opacity});
     for (DrawGroup g : c->groups) {
       g.first += first, g.last += first, g.mask_first += g.mask == MaskKind::None ? 0 : first;
       out.groups.push_back(g);
     }
-  std::ranges::sort(out.groups, [](const DrawGroup& a, const DrawGroup& b) { return std::tuple(a.first, ~a.last) < std::tuple(b.first, ~b.last); });
+  }
+  std::ranges::stable_sort(out.groups, [](const DrawGroup& a, const DrawGroup& b) { return std::tuple(a.first, ~a.last) < std::tuple(b.first, ~b.last); });
+  // One about another over the same draws, of which one only fades it, is one.
+  const auto fades = [](const DrawGroup& g) { return !g.clipped && g.mask == MaskKind::None && g.blend == S::BlendMode::Normal; };
+  std::vector<DrawGroup> one;
+  for (const DrawGroup& g : out.groups) {
+    if (one.empty() || one.back().first != g.first || one.back().last != g.last || !(fades(g) || fades(one.back()))) {
+      one.push_back(g);
+      continue;
+    }
+    DrawGroup both = fades(g) ? one.back() : g;
+    both.opacity = one.back().opacity * g.opacity, both.isolate = one.back().isolate || g.isolate;
+    one.back() = both;
+  }
+  out.groups = std::move(one);
   return out;
 }
 
@@ -108,6 +128,7 @@ void expect_laid(const OverlayStep& layered, const OverlayStep& plain, const std
   for (std::size_t n = 0; n < a.groups.size(); ++n) {
     DrawGroup x = a.groups[n], y = b.groups[n];
     if (x.mask == MaskKind::None) x.mask_first = y.mask_first = 0;
+    if (std::fabs(x.opacity - y.opacity) < 1e-6f) x.opacity = y.opacity;
     ASSERT_TRUE(x == y) << what << ", group " << n;
   }
 }
@@ -257,7 +278,7 @@ TEST(SceneLayers, WholeGroupsGoAndWhatBlendsWithTheGroundStays) {
   const auto got = frames_of(told(s, span, 60), "groups");
   ASSERT_EQ(got.size(), 60u);
   EXPECT_EQ(got[10], (Sizes{9, 2}));
-  EXPECT_EQ(got[32], (Sizes{5, 2})) << "the person whose arm fades is drawn, all of it";
+  EXPECT_EQ(got[32], (Sizes{5, 2, 2})) << "of the person whose arm fades what stands beside it is kept, in the person's cut";
 }
 
 // A picture that is cut, faded or masked as one and moves as one, as an imported drawing's page does, with what is blurred
@@ -281,9 +302,74 @@ TEST(SceneLayers, AGroupThatMovesItselfIsOneWithItsEffects) {
   s.tween(page, P::LayerOpacity, span(30, 10), constant({0.5}), constant({1}));
   const auto got = frames_of(told(s, span, 90), "a page");
   ASSERT_EQ(got.size(), 90u);
-  EXPECT_EQ(got[10], Sizes{6});
-  EXPECT_EQ(got[35], Sizes{}) << "it fades as a whole";
-  EXPECT_EQ(got[60], Sizes{6});
+  for (const Sizes& f : got) EXPECT_EQ(f, Sizes{6});
+}
+
+// A scene goes over into the next while the camera moves on: each is one picture all the while, faded by its one draw,
+// whether what fades is the layer itself or what is above it.
+TEST(SceneLayers, AGroupThatFadesIsOnePictureThatFades) {
+  for (const P by : {P::LayerOpacity, P::Opacity}) {
+    Package s;
+    Spans span{s, {}};
+    const auto view = s.group(), above = s.group(view), first = s.group(above), second = s.group(above), plain = s.group(above);
+    s.pkg->composition->nodes[first]->isolate = s.pkg->composition->nodes[second]->isolate = true;
+    s.tween(view, P::Translation, span(0, 60), constant({0, 0, 0}), constant({3, 1, 0}));
+    for (int k = 0; k < 3; ++k) sheet(s, first), sheet(s, second);
+    const auto inner = s.group(second);
+    s.pkg->composition->nodes[inner]->isolate = true;
+    s.base(inner, P::Opacity, constant({.7}));
+    sheet(s, inner), sheet(s, plain), sheet(s, plain);
+    s.tween(first, by, span(20, 20), constant({1}), constant({0}));
+    if (by == P::Opacity) s.tween(above, by, span(25, 10), constant({1}), constant({0.5}));  // and all of it
+    s.tween(second, by, span(20, 20), constant({0}), constant({1}));
+    const auto got = frames_of(told(s, span, 60), by == P::Opacity ? "opacity" : "layer opacity");
+    ASSERT_EQ(got.size(), 60u);
+    EXPECT_EQ(got[10], Sizes{9});
+    EXPECT_EQ(got[22], (Sizes{3, 4, 2}));
+    EXPECT_EQ(got[30], (by == P::Opacity ? Sizes{3, 4} : Sizes{3, 4, 2})) << "two draws that lie over each other don't fade as one";
+    EXPECT_EQ(got[50], Sizes{9});
+  }
+}
+
+// A shot of several planes, each with its own speed, that an iris opens on and that fades: its planes are kept, and are
+// cut and faded with what is drawn between them.
+TEST(SceneLayers, WhatMovesInsideAGroupIsKeptInIt) {
+  Package s;
+  Spans span{s, {}};
+  auto& nodes = s.pkg->composition->nodes;
+  const auto shot = s.group();
+  nodes[shot]->isolate = true;
+  const auto iris = s.path(shot, unit_square());
+  nodes[iris]->part = S::Part::Clip;
+  s.tween(iris, P::Scale, span(0, 30), constant({1, 1, 1}), constant({12, 8, 1}));
+  const auto plane = [&](double by) {
+    const auto g = s.group(shot);
+    s.tween(g, P::Translation, span(0, 60), constant({0, 0, 0}), constant({by, 0, 0}));
+    for (int k = 0; k < 4; ++k) sheet(s, g);
+    return g;
+  };
+  plane(1);
+  const auto figure = sheet(s, shot, 0, .2);
+  s.tween(figure, P::Angle, span(0, 60), constant({0}), constant({3}));
+  const auto lit = plane(2);
+  nodes[lit]->blend = S::BlendMode::Screen;  // it blends as one, and what it holds is kept in it
+  const auto mask = s.group(shot);
+  nodes[mask]->part = S::Part::Mask, nodes[shot]->mask_kind = S::MaskKind::Luminance;
+  s.tween(mask, P::Translation, span(0, 60), constant({-1, 0, 0}), constant({1, 0, 0}));
+  for (int k = 0; k < 3; ++k) sheet(s, mask);
+  s.tween(shot, P::LayerOpacity, span(30, 30), constant({1}), constant({0}));
+  const auto t = told(s, span, 60);
+  const auto got = frames_of(t, "a shot");
+  ASSERT_EQ(got.size(), 60u);
+  for (const Sizes& f : got) EXPECT_EQ(f, (Sizes{4, 4, 3}));
+  Worker w(t.scene, {.layer_least = 1.2});
+  const auto step = described(w, 45, true)->overlay[0];
+  ASSERT_EQ(step->draws.size(), 5u) << "the iris, two planes, the figure and the mask";
+  ASSERT_EQ(step->groups.size(), 2u);
+  const DrawGroup &a = step->groups[0], &b = step->groups[1];
+  EXPECT_EQ(std::tuple(a.first, a.last, a.mask_first, a.clipped), std::tuple(0u, 5u, 4u, true));
+  EXPECT_NEAR(a.opacity, .5, .02);
+  EXPECT_EQ(std::tuple(b.first, b.last, b.blend), std::tuple(3u, 4u, S::BlendMode::Screen));
 }
 
 // A camera that zooms scales the strokes of a masked page too, which its header says beside the picture.
