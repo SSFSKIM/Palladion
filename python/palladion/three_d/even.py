@@ -46,23 +46,33 @@ def pieces(faces: np.ndarray, of: np.ndarray, cut: np.ndarray) -> np.ndarray:
 
 
 def parted(points: np.ndarray, faces: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Which of the points each of the new ones is, and the triangles: the same skin where no edge has more than two triangles, as a cloth's may not: of several walls that meet in one edge the two that go
-    on most smoothly stay together, and the others get points of their own there."""
-    E, of, count = edges_of(faces, len(points))
-    if (count <= 2).all():
-        return np.arange(len(points)), faces
+    """Which of the points each of the new ones is, and the triangles: the same skin where no edge has more than two triangles, and those turn one way, as a cloth's have to: of several walls that meet
+    in one edge the two that go on most smoothly stay together, and the others get points of their own there."""
     N = _unit(_across(points, faces))
-    side = np.repeat(np.arange(len(faces)), 3)
-    up = (faces < np.roll(faces, -1, 1)).reshape(-1)
-    order = np.argsort(of.reshape(-1), kind="stable")
-    begin = np.append(0, np.cumsum(count))
-    links = [(order[begin[e]], order[begin[e] + 1]) for e in np.flatnonzero(count == 2)]
-    for e in np.flatnonzero(count > 2):
-        h = order[begin[e]:begin[e + 1]]
-        i, j = np.triu_indices(len(h), 1)
-        best = np.argmax((N[side[h[i]]] * N[side[h[j]]]).sum(1) - 4 * (up[h[i]] == up[h[j]]))
-        links.append((h[i[best]], h[j[best]]))
-    a, b = np.array(links, np.int64).reshape(-1, 2).T
+
+    def meet(F, n):
+        """Of each edge that is not as it should be the triangles' sides there, those that stay together before the others; and the sides of the sound ones, two each."""
+        _, of, count = edges_of(F, n)
+        up = (F < np.roll(F, -1, 1)).reshape(-1)
+        order = np.argsort(of.reshape(-1), kind="stable")
+        begin = np.append(0, np.cumsum(count))
+        two = begin[:-1][count == 2]
+        sound = up[order[two]] != up[order[two + 1]]
+        odd = []
+        for e in np.sort(np.concatenate([np.flatnonzero(count > 2), np.flatnonzero(count == 2)[~sound]])):
+            h = order[begin[e]:begin[e + 1]]
+            i, j = np.triu_indices(len(h), 1)
+            how = (N[h[i] // 3] * N[h[j] // 3]).sum(1) - 4 * (up[h[i]] == up[h[j]])
+            best = np.argmax(how)
+            stay = (i[best], j[best]) if how[best] > -2 else (0,)
+            odd.append((h[list(stay)], np.delete(h, stay)))
+        return np.stack([order[two[sound]], order[two[sound] + 1]], 1), odd
+
+    links, odd = meet(faces, len(points))
+    if not odd:
+        return np.arange(len(points)), faces
+    links = np.concatenate([links, *(stay[None] for stay, _ in odd if len(stay) == 2)])
+    a, b = links.T
     # The corners of the triangles, each with those at the same point that lie across an edge that stays.
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
@@ -75,22 +85,33 @@ def parted(points: np.ndarray, faces: np.ndarray) -> tuple[np.ndarray, np.ndarra
     _, whose = connected_components(coo_matrix((np.ones(len(x)), (x, y)), (len(flat), len(flat))), directed=False)
     _, first, new = np.unique(whose, return_index=True, return_inverse=True)
     at, F = flat[first], new.reshape(-1, 3)
-    # Walls that also hang together round both ends of the edge still share it: of all but two the triangle there lets go of one of its ends.
-    while True:
-        E, of, count = edges_of(F, len(at))
-        if (count <= 2).all():
-            return at, F
-        order = np.argsort(of.reshape(-1), kind="stable")
-        begin = np.append(0, np.cumsum(count))
-        flat, up = F.reshape(-1).copy(), (F < np.roll(F, -1, 1)).reshape(-1)
-        for e in np.flatnonzero(count > 2):
-            h = order[begin[e]:begin[e + 1]]
-            i, j = np.triu_indices(len(h), 1)
-            best = np.argmax((N[h[i] // 3] * N[h[j] // 3]).sum(1) - 4 * (up[h[i]] == up[h[j]]))
-            for k in np.delete(h, (i[best], j[best])):
+    # Walls that also hang together round both ends of the edge still share it: of all but those that stay the triangle there lets go of one of its ends.
+    while (odd := meet(F, len(at))[1]):
+        flat = F.reshape(-1).copy()
+        for _, others in odd:
+            for k in others:
                 at = np.append(at, at[flat[k]])
                 flat[k] = len(at) - 1
         F = flat.reshape(-1, 3)
+    return at, F
+
+
+def turned_against(faces: np.ndarray, n: int) -> np.ndarray:
+    """Which triangles to turn over for all that hang together to face one way: the fewer of them. None of a sheet that has but one side."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    _, of, count = edges_of(faces, n)
+    up, m = (faces < np.roll(faces, -1, 1)).reshape(-1), len(faces)
+    order = np.argsort(of.reshape(-1), kind="stable")
+    two = np.append(0, np.cumsum(count))[:-1][count == 2]
+    a, b = order[two], order[two + 1]
+    if (up[a] != up[b]).all():
+        return np.zeros(m, bool)
+    f, g, other = a // 3, b // 3, m * (up[a] == up[b])  # each triangle twice, as it is and turned over
+    k, whose = connected_components(coo_matrix((np.ones(2 * len(f)), (np.concatenate([f, f + m]), np.concatenate([g + other, g + m - other]))), (2 * m, 2 * m)), directed=False)
+    as_is = np.bincount(whose[:m], minlength=k)
+    return (whose[:m] != whose[m:]) & (as_is[whose[m:]] > as_is[whose[:m]])
 
 
 def _unit(v: np.ndarray) -> np.ndarray:
@@ -168,6 +189,8 @@ class Onto:
 def even(points: np.ndarray, faces: np.ndarray, spacing: float, lines: np.ndarray | None = None, rounds: int = 6) -> Even:
     """`lines`: edges of the old mesh, two points each, that stay: the borders of a picture's coordinates, of colours. Rims stay by themselves."""
     P0, F0 = np.asarray(points, float), np.asarray(faces, np.int64)
+    over = turned_against(F0, len(P0))
+    F0 = np.where(over[:, None], F0[:, [0, 2, 1]], F0)
     if lines is None:  # which are named by their points
         apart, F0 = parted(P0, F0)
         P0 = P0[apart]
@@ -444,7 +467,8 @@ def even(points: np.ndarray, faces: np.ndarray, spacing: float, lines: np.ndarra
     for k in range(3):
         np.add.at(N, F[:, k], across)
     on, share = onto(P, _unit(N))
-    return Even((share[..., None] * P0[F0[on]]).sum(1), F, on, share, piece, old_piece)
+    points = (share[..., None] * P0[F0[on]]).sum(1)
+    return Even(points, F, on, np.where(over[on][:, None], share[:, [0, 2, 1]], share), piece, old_piece)
 
 
 def welded(points: np.ndarray, faces: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
