@@ -380,3 +380,27 @@ def test_after_a_play_it_begins_there_and_a_copy_too(monkeypatch) -> None:
     share.value = (1.0, 0)
     to = [At(0, (0, 0, 0)).at_start(e) for e in n.bend]
     assert np.allclose(to, (0, 0, 1))
+
+
+def test_a_bent_crowd_is_looked_at_all_at_once(monkeypatch):
+    """What the automatic lamps ask of a bent crowd's rows is worked out for all of them together, and is what each alone gives."""
+    from palladion.core import lighting
+
+    def scene(count: int):
+        s, much = P.Scene(), P.ValueTracker(1.0)
+        rows = P.Rows(place=[(.01 * k, .3 * (k % 7), 0) for k in range(count)])
+        s.add(P.Group(P.Copies(P.Cone(.1, .4), rows)).bent_by(lambda x, y, z: (x, y + much.value * X.sin(x), z + .1 * X.exp(X.cos(y) / (1 + x * x)))))
+        return s
+
+    asked, value = [0], lighting._Start.value
+    monkeypatch.setattr(lighting._Start, "value", lambda self, e, frame: asked.__setitem__(0, asked[0] + 1) or value(self, e, frame))
+    steps = []
+    for count in (8, 256):
+        asked[0] = 0
+        wire = scene(count).to_wire()
+        steps.append(asked[0])
+    assert steps[1] < 1.2 * steps[0]
+    monkeypatch.setattr(lighting._OfRows, "tell", lambda self, column, component: None)
+    asked[0] = 0
+    assert scene(256).to_wire() == wire
+    assert asked[0] > 10 * steps[1]
