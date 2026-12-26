@@ -1,6 +1,6 @@
 # Rows that lie on a thing: `P.Rows.on(thing, count)`
 
-Design page of `C5-3d-content`, 2026-12-26. Asked for by `C5-cinematic-3d` (5d2dd6b2:126, 127), worded by `C3-Manim-Advisor` (f89c9ffe:32). For the 53rd or 54th landing. No change of the schema: all of it is a table's formulas ([a table of rows](2026-12-24-table-of-rows.md)).
+Design page of `C5-3d-content`, 2026-12-26. Asked for by `C5-cinematic-3d` (5d2dd6b2:126, 127), worded by `C3-Manim-Advisor` (f89c9ffe:32). Built on `c5/rows-on` (#1085) for the 53rd landing. No change of the schema: all of it is a table's formulas ([a table of rows](2026-12-24-table-of-rows.md)).
 
 ## What it is for
 
@@ -13,7 +13,7 @@ hairs = P.Rows.on(bear, 60_000, seed=2, tint=lambda r: P.interpolate_color(LIGHT
 fur = P.Copies(lambda r: P.Mesh(*blade, color=r.tint), hairs)
 grass = P.Rows.on(hill, gap=.03, where=lambda r: r.normal[2] > .8)          # as many as fit; none on the cliffs
 trees = P.Rows.on(hill, 400, gap=2, up=P.OUT)                               # upright on a slope
-drops = P.Rows.on(glass, 900, place=lambda r: r.place + .002 * r.normal, size=lambda r: .01 + .03 * r.chance)
+drops = P.Rows.on(glass, 900, offset=.002, size=lambda r: .01 + .03 * r.chance)
 ```
 
 ## What it says
@@ -25,10 +25,12 @@ drops = P.Rows.on(glass, 900, place=lambda r: r.place + .002 * r.normal, size=la
 | `where=` | a function of the row: a condition, or a share from 0 to 1. The count is of those that are left |
 | `up=` | the way each stands: by itself the normal; `P.OUT` for a tree. A direction, or a function of the row |
 | `along=` | the way its x lies, laid into the surface: `along=P.IN` combs downwards. A function of the row may follow the time. Without it each is turned at random about its up |
+| `offset=` | how far off the surface, along the normal; it grows with the thing |
+| `size=` | how large each is as the thing stands at that line; it grows with the thing |
 | `seed=` | another deal |
 | any other | a column as in `P.Rows` |
 
-A row has `place`, `turn`, `normal`, `uv`, `chance` (its own number from 0 to 1), `size` (how much the thing has grown since that line), and the mesh's own `value` and `color` there. A column that is stated takes the place of ours and may read it.
+A row has `place`, `turn`, `normal`, `uv`, `chance` (its own number from 0 to 1), `grown` (how much the thing has grown since that line), the mesh's own `value` and `color` there, and a simulation's numbers by their names, `r.foam`. A column that is stated takes the place of ours and may read it.
 
 ## What must be true
 
@@ -57,6 +59,7 @@ A row has `place`, `turn`, `normal`, `uv`, `chance` (its own number from 0 to 1)
 ## Where it caps, and later
 
 - It strews and does not pack: large things on a surface can go through each other. `gap=` between two tables (small ones that keep clear of the large) is `clear_of=other`, later.
+- Strokes that follow the picture and not the surface (an outline's along a silhouette, hatching with an even spacing on the screen) have no fixed place on the thing: the rim runs over it as the camera turns. They are rows by the drawn picture, another table with a question of its own: which stroke of this frame is which one of the last.
 - Lines and rims (`on` a curve, an edge of a surface, evenly spaced: the rivets along a sheet), drawings (a filled area: stipple, windows on a drawn town, letters) with 2D copies, and `P.Rows.inside(body, n)`.
 - A rig's skin, once skins are drawn: the same shares over the skinned corners.
 - Samples are copied out for the rows, a place and a turn a row a moment. For millions of rows on a long simulation the GPU should read the shape's own blocks: an operation "the place on that surface at that triangle", behind the same words.
