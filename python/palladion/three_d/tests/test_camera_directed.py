@@ -211,8 +211,8 @@ def test_a_picture_speed_goes_with_a_way_and_gives_in_to_a_run_time() -> None:
 @pytest.mark.parametrize("wrong, says", [
     (lambda s: s.camera.animate(run_time=1, picture_speed=.2), "State one"), (lambda s: s.camera.animate(picture_speed=0), "above 0"),
     (lambda s: s.play(s.camera.animate(picture_speed=.2).set(bloom=1)), "moves no picture"),
-    (lambda s: s.play(P.Succession(s.camera.animate().orbit(1), s.camera.animate(picture_speed=.2).set(distance=3))) or s.to_wire(), "one after the other"),
-    (lambda s: s.play(P.MoveAlongPath(s.camera, [(0, -9, 0), (0, 9, 0)])) or s.to_wire(), "through what the camera looks at")])
+    (lambda s: s.play(P.Succession(s.camera.animate().orbit(1), s.camera.animate(picture_speed=.2).set(distance=3))) and s.to_wire(), "one after the other"),
+    (lambda s: s.play(P.MoveAlongPath(s.camera, [(0, -9, 0), (0, 9, 0)])) and s.to_wire(), "through what the camera looks at")])
 def test_a_pace_said_wrongly_is_refused(wrong, says) -> None:
     with pytest.raises(DiagnosticError, match=says):
         wrong(scene(at=(0, -10, 2)))
