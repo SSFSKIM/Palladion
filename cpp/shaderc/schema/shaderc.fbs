@@ -21,6 +21,7 @@ table Compile {
   matter:bool;         // what a body is made of
   asks:uint = 1;       // then: which of the kernels that ask it are to be made, a bit for each of wrapper.h's kAskers
   seed:uint;           // and its random numbers' source, which is in the code (scene/hashes.h, shader_seed)
+  paint:bool;          // a shape's
   formulas:[Formula];  // for each field of Params that is a formula and is given
 }
 

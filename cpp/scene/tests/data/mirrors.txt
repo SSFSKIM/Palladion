@@ -31,6 +31,11 @@
 # draws, materials, cards and what the cards show) is written of its opening, evaluated apart where that differs
 # (worker.cpp State::open, varies.cpp opening_steps); each step's values, the origin and the exposure come from the steps.
 # C5 read (schema 55): a snapshot refuses copies by name, and holds none; what an ancestor's copies vary by is varies.cpp's own.
+# C3 (the change of shape; N1's read of it is owed): Morph is gone, and with it a style from a bake. A PathSwitch and a Glyph
+# draw one of several sources, each with a look of its own: the writers, the memo's key and the reach of a stroke take the
+# drawn one's (SourcePrep, NodePrep::drawn). A box of one drawing (Read.drawing) waits for what that drawing reads. After its
+# span a change reruns nothing in the evaluator, where varies.cpp still runs its geometry step, whose memo gives the held
+# path. Whether a plot is cut to the view is a question of the instant (NodePrep::clipped, which both writers ask).
 # C4 read (schema 54): a draw's brightness beside its opacity (static_path.cpp, writer.cpp painted); the layers of
 # Node.world, whose instants, maps and order both writers take from cpp/eval/src/frame_layers.h, and what they show
 # (writer.cpp content_walk, world_layers, apart_draws). What a Seen or a PlaceIn read waits for: varies.cpp has both.
@@ -58,25 +63,50 @@
 # And how bright a flat draw may be: scene_impl.h overlay_light, which both use.
 # C3 read (layers ordered by name): the comment at paint()'s apart(i) alone, changed alike in writer.cpp; what is written is
 # the same.
+# What the scene's surfaces send on (SentAround): written by cpp/eval/src/frame_light.h for both writers, of the light as the frame
+# opens and at each step; a fill leans no more.
 # C3 (Table's SampleTime; N1's read of it is owed): copies follow where their tables stand along the samples, in
 # static_path.cpp, in the read graph, in varies.cpp and in presence.cpp alike; the Copies' Geometry step finds it, as its own time
 # sees it, and the writer takes the rows there (EvaluatedNode::along, Writer::step).
+# C4: a frame is refused where the camera's frame has no width and height above 0 (frame_layers.h frame_size_fault, which
+# both use; writer.cpp run, worker.cpp describe_in).
 # A Ball, and lamps for some things: the realizer names the draws that a lamp stands in and which lamps are for which draw and
 # card, as the writer's tier1 does.
-frame_snapshot.cpp	5ccc28698b6b1b31d79ede0a8169c22e
+# C12 lines read (schema 75): a snapshot of a scene with lines in its space is refused, before the copies are; what a Lines
+# shows at the opening (kLineLooks) varies beside its place and its share, and its rows as a Copies' do (varies.cpp).
+# C12 lines with C3 (schema 75; N1's read of it is owed): the rows of a Lines are followed to where their tables stand as a Copies' are,
+# by the same rule in every place named above and in read_graph and run_step's geometry case below.
+# C3 (schema 70; N1's read of it is owed): a snapshot of a scene with a ColorScale is refused by name, and nothing else of the file
+# changes; the description's oracle alone holds the writer to a surface's scale and to what is not drawn for want of a colour.
+# C5 read (schema 72): a draw that shuts a space in is double-sided while the camera is in it at a step (eval/inside.h, which
+# both ask): writer.cpp decides it once the steps are taken, for its own draws and for a run that frames share (seen_run3).
+frame_snapshot.cpp	d416028412cd3e972fbc1be17e267c8a
 # C7 (schema 65, varies.cpp written with it): a Footage's SampleTime is read as the shutter opens, as a shader's values are, and
 # by what shows it alone: an ImagePaint that shows one varies with its picture, in its slot where nothing sets its time.
 # C12 (schema 68, varies.cpp written with it): a step that sees outside its domain only what goes by the film's frame
 # (Node.at_opening) does not vary within one; from frame to frame varies.cpp asks whether its own time rests (OwnTimes::rests).
 # N6 read (schema 71): a Density that a shader draws is read at the opening like any other (Gradient's step), and a snapshot
 # refuses every Density, so varies.cpp has nothing to follow.
-static_path.cpp	4130d438e7629225367ddce3683e4bed
-read_dependencies	91141994ac665c0e703df85f0e8bd462
+# C12 lines on the 52nd (schema 75): both of the above, and nothing in either asks the other: a Lines has no Gradient step, and the
+# rows of a shader's values are a Copies' looks, whose step is its Geometry, as before.
+# C12-densities (schema 77): a Cloud stands by the rows of its table as a Copies does (NodePrep::uses_rows), in static_path.cpp, the
+# read graph, varies.cpp and presence.cpp alike; and its Age and its rows are read at the opening like all of a Density.
+static_path.cpp	84a5e3be31f08777c1b3a3fabe52204c
+# PC read (schema 76): a read of a rig's number waits for the inputs that reach it (rig_waits), and a surface that a rig bends for all that
+# its rig is told; varies.cpp takes such a read as one that varies always.
+# C7 (schema 76): a Seen read waits for the eye that it asks of, a view's where it names one (Read.frame); what varies takes a
+# read's steps from here, so it follows.
+# C4 read (planes): the lens of a camera step (lens.h), which both writers take and compare alike;
+# a snapshot refuses a layer on a plane by name. A Seen or a PlaceIn read also waits for the turn of its layer's plane and
+# for the grounds that it lies on (layers_under), which varies.cpp has from the read graph.
+read_dependencies	dbfc474db1f1f122638816155640ecc6
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.
 progress_clip_varies	cc6e7060033d0c08750a2305370c3f0d
 # C2 read (schema 42): a box read counts its group's content, no clip or mask of it; both regions take content_of.
-facts_through_reads	96f52c4618a2869465d7f670be122c69
+# C3 read (copies of 2D nodes, c3/flow-engine): the rows of a flat Copies are its Content step's own geometry; where they lie
+# among samples it has the time of its tables' SampleTime, whose steps varies.cpp finds before the Copies' Geometry step.
+facts_through_reads	68c9757661347612169bef00115c0211
 # N1 D2 read (c12/n1-eval-open): read_graph orders its steps through earliest_ready_order, the heap's order exactly,
 # and walks only the roots that reach a read; every edge, every step's reads and the order are the same.
 # C2 read: a SoftPicture's own transform joins what its step follows (gradient_follows, which varies.cpp uses, and presence).
@@ -91,14 +121,25 @@ facts_through_reads	96f52c4618a2869465d7f670be122c69
 # presence take the same through EdgePrep::each_value).
 # N6 (schema 58): and for the moment along the samples of the fields that shader reads (SampledField's SampleTime), by the
 # same list (NodePrep::shader_values, given_by).
+# C3 read (copies of 2D nodes, c3/flow-engine): a flat Copies' Content step waits for its rows and for every step of what is
+# below it, as a layer's; varies.cpp takes both (follows, geometry_time_). Read again as it met schema 67: the two stand side by side.
 # C3 names (schema 73): a step clip that the build's plan of names writes (StepSource.Planned) is no external piece: its samples
 # are the package's, as a traced one's, and nothing is read for them.
 # C2 read (light on a painted surface): a form's light waits for the paint under it as its user would (NodePrep::each_paint
 # has both).
 # C7 (schema 65, varies.cpp written with it): an ImagePaint waits for its Footage's SampleTime (kFootageProps, given_by), and a
 # shader that reads one does by the list of its fields'.
-read_graph	e8abd68ceaf3b681cf3daaee603d3a6d
-point_frames	9627fd6f8811129b3784611e7effeac3
+# C3 (schema 74; N1's read of it is owed): a surface coloured by a ColorScale waits, as its paint, for that scale's ScaleRange
+# (gradient_follows by NodePrep::shader_values, the same list varies.cpp takes); no surface moves or thins by it.
+# C3 (c3/flow as it met schema 74): a flat Copies follows where its tables stand along the samples as one of solids does.
+# C2 read (schema 76): a form's light waits for its casters' fades, fills and places, and for their forms, which
+# PictureWaits carries to varies.cpp and still.cpp as its lamps'; and a paint's step for the form that they lie on.
+# C3 maps (schema 76): a path's paint step waits for the values of the shaders that paint it, by the same list
+# (NodePrep::shader_values), which varies.cpp takes through gradient_follows, those under a form's lights too (paint_uses_under, as
+# each_paint has them); they move and thin no path.
+# C12-densities (schema 77): a Cloud's step waits for its table's rows and for where the table stands, as a Copies' does (uses_rows).
+read_graph	a11317b1cafca852342474c91ca11fe6
+point_frames	101ec5061942aee0956cf735db185722
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # N1 D2 read (#619): the opened scene fixes the curve's range and cuts for the node.
@@ -121,8 +162,17 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # and the cuts it was made of, as before; the memo's key names the same three.
 # C2 read (schema 66): of a node with time of its own those runs are of that time (ReadsAhead::node), and the memo's key asks
 # for them at it.
+# C3 maps read (schema 76): a MappedPath is another source made at its instant: per_instant(), source_timed() and the reads of its
+# formula hold for it as for a sum's, so the key has them; its path is the value.
 # C3 (Copies' tables; N1's read of it is owed): a Copies' step leaves where its tables stand in the node (EvaluatedNode::along); no memo
 # holds it, for a memo holds only what draws in 2D (open.cpp geometry_slot).
-run_geometry	ac5cead816e11b8ff351704594d401a1
-run_step's geometry case	52580a7cff3f74fd5fb7e38d0787c542
+# C5 read (schema 74): a mesh whose points are given over time stands where its SampleTime says, a geometry property here as
+# there (program.h); it goes through no memo, and what a frame says of it is writer.cpp's shape_at.
+# C2 read (what lies on a lit form): the box of a node that is asked only for what comes near it is that of its control points, which
+# the memo's value holds as it does the tight one; which of the two is known at the opening.
+# PC read (schema 76): a mesh that a rig bends takes its numbers from the rig's row, which follows from what the rig is told alone; it goes
+# through no memo, and what a frame says of it is writer.cpp's bent_at.
+run_geometry	b977e477d1e296e8c0906e487181cf92
+# C12-densities (schema 77): and so does a Cloud's; a Cloud draws nothing in 2D either.
+run_step's geometry case	c2904eb7028a9f95b6de50bbd0c26253
 warp	4f932bc16783ca59422dd96c69fcdee8

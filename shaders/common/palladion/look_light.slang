@@ -13,6 +13,10 @@ static const uint LOOK_FILM = 0u, LOOK_VIVID = 1u, LOOK_SOFT = 2u;  // palladion
 // No light x gives a channel above this times x's largest, which are over other primaries (film the most, 2.63): what is dimmer than a level by it need not be asked.
 static const float LOOK_MOST = 2.7;
 
+// Light before the look in sRGB's primaries, which flat colours have, and back.
+float3 sceneInSrgb(float3 light) { return fromLight(light); }
+float3 srgbInScene(float3 light) { return toLight(light); }
+
 float3 lookLight(uint look, float3 light) {
     if (look == LOOK_VIVID) return vividLook(light, PEAK_GLOW);
     return look == LOOK_SOFT ? softLook(light, PEAK_GLOW) : filmLook(light, PEAK_GLOW, false);

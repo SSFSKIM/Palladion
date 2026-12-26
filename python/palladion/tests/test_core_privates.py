@@ -32,9 +32,6 @@ ALLOWED: dict[tuple[str, str], str] = {
     # #84's membership snapshot: every set property of each node in the trees a
     # conversion touches, restored when it fails.
     ("mobject/membership.py", "_props"): "a public read/write of a node's set properties (C1)",
-    # #84's `frame.authored`: the object a node stores for a property, whose identity tells a
-    # typeset's centring from a later write of equal numbers (`Node.base` builds a new value).
-    ("mobject/frame.py", "_props"): "a public read of the object a node stores for a property (C1)",
     # What a room of a changing item was measured from: the stored objects, whose identity tells an edit.
     ("layout/rooms.py", "_props"): "a public read of the object a node stores for a property (C1)",
     # The freeze's motion check: where a pose of the layout may move a node a path's points read.
@@ -49,6 +46,8 @@ ALLOWED: dict[tuple[str, str], str] = {
     ("timeline/mapped.py", "_constraints"): "a public read of the scene's constraints (C1)",
     # Presence's check of an object kept off: where a pose of the layout may move a node it reads.
     ("timeline/presence.py", "_layout_poses"): "a public read of the scene's layout poses (C1)",
+    # The names of things in 3D: whether the scene has any time of its own, or is still.
+    ("three_d/labels.py", "_intervals"): "a public read of whether the scene has intervals (C1)",
     # A text written on its own lines for the wire: the poses that name it name its group.
     ("layout/lettered.py", "_layout_poses"): "a public way to name another node in the scene's layout poses (C1)",
 }

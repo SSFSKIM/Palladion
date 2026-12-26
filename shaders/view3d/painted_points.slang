@@ -19,7 +19,7 @@ float3 matteLight(Lamp lamp, float3 at, float3 normal, PixelOn pixel) {
 // `from`: where the eye sees it, which is not where it is lit, for one that states a place.
 Scattering seenFrom(Look d, float3 at, float3 normal, float3 from, Footprint turns) {
     const float3 toEye = SHADED->step[0].camPos.w > 0.5 ? normalize(SHADED->step[0].camPos.xyz - from) : SHADED->step[0].camBack.xyz;
-    Scattering s = metalRough(d.base.rgb, d.params.x, d.emission.w, 0.0, at, normal, toEye);
+    Scattering s = metalRough(d.base.rgb, d.params.x, d.emission.w, 0.0, at, normal, toEye, specularOf(d));
     s.width = widthInPixel(s.width, turns);
     return s;
 }
@@ -37,7 +37,7 @@ Arriving arrivingAt<let Longer : bool>(Lit* lit, int2 p, Surface s, MaterialPoin
     if (spot.stated) at.normalX = at.normalY = 0.0;
     Near near = nearOf(lit);
     float strongest = 0.0;
-    uint mine = 0u;    // a bit for each lamp that is named
+    uint2 mine = 0u;   // a bit for each lamp that is named
     float3 sum = 0.0;  // of the light by its luminance, and its slope
     const uint2 forIt = lampsFor(lit, drawOf(SHADED, s.triangle));
     const PixelOn pixel = spot.stated ? pointOn() : pixelOn(lit, at.position, s.flat);
@@ -53,9 +53,10 @@ Arriving arrivingAt<let Longer : bool>(Lit* lit, int2 p, Surface s, MaterialPoin
         const float strong = lightLuminance(light), facing = dot(spot.normal, way), falls = lightLuminance(matteLight(lamp, from, spot.normal, pixel));
         strongest = max(strongest, strong);
         const bool named_here = any(which == k);
-        mine |= named_here ? 1u << k : 0u;
+        if (named_here) mine |= lampBit(k);
         if (!named_here) o.unshaded += light;
-        if (!named_here && (falls <= 0.0 || (uses & kUsesTogether) == 0u)) continue;
+        // The varied one is found here for all that reads it below, `together` or not.
+        if (!named_here && !(Longer && k == varied.lamp) && (falls <= 0.0 || (uses & kUsesTogether) == 0u)) continue;
         // None of a lamp that sends nothing this way, such as a panel seen from behind: its shares are 1, as of all that is not asked.
         Amount share = strong > 0.0 ? lampShare<Longer>(lit, p, s, spot, near, k, fits) : Amount(0.0);
         const bool varies = Longer && k == varied.lamp;

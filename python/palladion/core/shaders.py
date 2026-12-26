@@ -44,8 +44,8 @@ class Shader(Tracker):
     """The type `type_of` of `source` (pairs of a path and its text, the type's own file first), called with its
     ShaderValue children, `textures` (by field: another Shader that makes one, a Footage, a column of a SampledField, or pixels, height
     by width by 4 bytes of encoded sRGB and straight alpha) and `samplers` (by field), and `formulas` (by field: how many numbers it takes, and its outputs over them and what the field's own
-    ShaderValues, `<field>.given`, give). With a `size` it makes a texture, and with `material` it is
-    what surfaces are made of, a painted one told apart of `lamps`, Light nodes; with `matter` what a body is made of inside, with
+    ShaderValues, `<field>.given`, give). With a `size` it makes a texture, with `material` it is
+    what surfaces are made of, a painted one told apart of `lamps`, Light nodes, with `paint` what paths are painted with (PaintUse); with `matter` what a body is made of inside, with
     `space` it draws something in space (Density); else it is done to a picture, and `value` is then its reach, where it states one, in
     `reach_unit`."""
 
@@ -53,13 +53,13 @@ class Shader(Tracker):
     value = Prop(P.ShaderReach, 1)
 
     def __init__(self, source: tuple, type_of: str, *values: ShaderValue, textures: dict | None = None,
-                 samplers: dict | None = None, formulas: dict | None = None, size: tuple[int, int] | None = None, material: bool = False, space: bool = False, matter: bool = False, lamps=(),
+                 samplers: dict | None = None, formulas: dict | None = None, size: tuple[int, int] | None = None, material: bool = False, paint: bool = False, space: bool = False, matter: bool = False, lamps=(),
                  reach_unit: int = fb.ReachUnit.Frame, **kw):
         super().__init__(*values, **kw)
         self.source, self.type_of = tuple(source), type_of
         self.textures, self.samplers = dict(textures or {}), dict(samplers or {})
         self.formulas = dict(formulas or {})
-        self.size, self.material, self.space, self.matter, self.reach_unit = size, material, space, matter, reach_unit
+        self.size, self.material, self.paint, self.space, self.matter, self.reach_unit = size, material, paint, space, matter, reach_unit
         self.lamps = tuple(lamps)
 
     def makers(self) -> list[Tracker]:
@@ -93,7 +93,7 @@ def _refuse_drawn(scene, n: Shader) -> None:
     from palladion.core.scene import SceneInvalid
 
     what = f"{n.type_name} {n.type_of!r}"
-    if n.size is None and not n.material and not n.space and not n.matter and not any(n is e for e in scene.effects):
+    if n.size is None and not n.material and not n.paint and not n.space and not n.matter and not any(n is e for e in scene.effects):
         raise SceneInvalid(f"{what} is done to a picture and draws nothing of its own: put it on the camera, "
                            "`scene.camera.add_effects(effect)`, in place of adding or playing it as an object", n.site)
     clip = next((c for c in n._clips if c.prop is not Shader.value), None)
@@ -105,6 +105,7 @@ def _refuse_drawn(scene, n: Shader) -> None:
     raise SceneInvalid(f"{what} {how}: a shader is no object of the picture. Its fields are what changes, "
                        "`grade.animate.set(amount=1)`" + (
                            ", and a surface that wears it is what comes and goes" if n.material else ", and the body that is made of it is what comes and goes" if n.matter else ", and the thing that it draws is what comes and goes" if n.space else
+                           ", and the shape that it paints is what comes and goes" if n.paint else
                            ", and `scene.camera.add_effects` and `remove_effects` put an effect on and leave it out"), clip.site if clip is not None else n.site)
 
 
@@ -169,7 +170,7 @@ def write(emitter, n) -> tuple[int, int]:
             b.PrependUint32(emitter.node_index[id(lamp)])
         lamps = b.EndVector()
     fb.ShaderStart(b)
-    fb.ShaderAddPoint(b, fb.ShaderPoint.SurfaceMaterial if n.material else fb.ShaderPoint.AlongRay if n.space else fb.ShaderPoint.Matter if n.matter else
+    fb.ShaderAddPoint(b, fb.ShaderPoint.SurfaceMaterial if n.material else fb.ShaderPoint.Paint if n.paint else fb.ShaderPoint.AlongRay if n.space else fb.ShaderPoint.Matter if n.matter else
                       fb.ShaderPoint.FrameEffect if n.size is None else fb.ShaderPoint.DataTexel)
     fb.ShaderAddSource(b, fb.CreateResourceRef(b, source))
     fb.ShaderAddTypeName(b, type_of)

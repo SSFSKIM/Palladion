@@ -26,6 +26,7 @@ from collections.abc import Iterator
 
 import numpy as np
 
+_FLOAT = frozenset((float,))
 _HEX = re.compile(r"^#?([0-9a-fA-F]{6})$")
 _MANIM_HEX = re.compile("((?<=#)|(?<=0x))[A-F0-9]{3,8}", re.IGNORECASE)  # Manim's `re_hex`
 
@@ -127,6 +128,8 @@ def _live(value) -> bool:
         return True
     if isinstance(value, (ManimColor, str)) or not isinstance(value, (tuple, list, np.ndarray)) or len(value) != 3:
         return False
+    if _FLOAT.issuperset(map(type, value)):
+        return False
     from palladion.expr import Expr
 
     return any(isinstance(c, Expr) for c in value)
@@ -140,6 +143,8 @@ def color(value) -> ManimColor:
         return value
     if getattr(value, "stops", None) is not None:
         _refuse_gradient(value)
+    if isinstance(value, LiveColor):
+        return value
     if _live(value):
         return LiveColor(value)
     if isinstance(value, Color):

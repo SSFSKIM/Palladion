@@ -35,7 +35,7 @@ using Reply = std::shared_ptr<const W::ReplyT>;
 static_assert(int(S::ShaderFieldType::Float) == 0 && int(S::ShaderFieldType::Bool) == 3 && int(S::ShaderFieldType::Texture) == 4 &&
               int(S::ShaderFieldType::TextureUint) == 5 && int(S::ShaderFieldType::Sampler) == 6 && int(S::ShaderFieldType::Field1) == 7 && int(S::ShaderFieldType::Field3) == 9);
 static_assert(int(S::ShaderPoint::DataTexel) == 0 && int(S::ShaderPoint::FrameEffect) == 1 && int(S::ShaderPoint::FrameFilter) == 2 &&
-              int(S::ShaderPoint::SurfaceMaterial) == 3 && int(S::ShaderPoint::PaintedSurface) == 4 && int(S::ShaderPoint::AlongRay) == 6 && int(S::ShaderPoint::Matter) == 7);
+              int(S::ShaderPoint::SurfaceMaterial) == 3 && int(S::ShaderPoint::PaintedSurface) == 4 && int(S::ShaderPoint::Paint) == 5 && int(S::ShaderPoint::AlongRay) == 6 && int(S::ShaderPoint::Matter) == 7);
 static_assert(int(S::TexelFormat::Half) == 0 && int(S::TexelFormat::Half4) == 2 && int(S::TexelFormat::Float) == 3 && int(S::TexelFormat::Uint) == 6 && int(S::TexelFormat::Uint4) == 8);
 
 std::atomic<std::uint64_t> g_asked{0};
@@ -246,17 +246,17 @@ std::uint64_t ShaderStage::asked() { return g_asked.load(std::memory_order_relax
 
 ShaderStage::ShaderStage(ir::PackageBuild& build) {
   const S::Composition& comp = *build.view().composition();
-  std::set<std::tuple<ir::Hash, std::string, ir::Hash, bool, bool, bool, bool, bool>> had;
+  std::set<std::tuple<ir::Hash, std::string, ir::Hash, bool, bool, bool, bool, bool, bool>> had;
   std::optional<eval::Graph> whole;
   keys_.resize(comp.nodes()->size());
   for (std::uint32_t i = 0; i < comp.nodes()->size(); ++i) {
     const S::Shader* s = comp.nodes()->Get(i)->kind_as_Shader();
     if (!s) continue;
-    const bool texel = s->point() == S::ShaderPoint::DataTexel, material = is_material(s->point()), space = s->point() == S::ShaderPoint::AlongRay, matter = s->point() == S::ShaderPoint::Matter;
+    const bool texel = s->point() == S::ShaderPoint::DataTexel, material = is_material(s->point()), space = s->point() == S::ShaderPoint::AlongRay, matter = s->point() == S::ShaderPoint::Matter, paint = s->point() == S::ShaderPoint::Paint;
     const ir::Hash hash = ir::blake3(build.resource(s->source()->index()));  // two nodes may hold one text twice
     const std::vector<eval::FieldFormula> formulas = eval::formulas_of(comp, i, whole);
     const ir::Hash key = keys_[i] = eval::formula_key(formulas);
-    if (!had.insert({hash, s->type_name()->str(), key, texel, texel && full(s->format()), material, space, matter}).second) continue;
+    if (!had.insert({hash, s->type_name()->str(), key, texel, texel && full(s->format()), material, paint, space, matter}).second) continue;
     Source& x = sources_.emplace_back();
     x.source = s->source()->index();
     x.hash = hash;
@@ -264,7 +264,7 @@ ShaderStage::ShaderStage(ir::PackageBuild& build) {
     x.formulas = key;
     x.texel = texel;
     x.full = texel && full(s->format());
-    x.material = material, x.space = space, x.matter = matter;
+    x.material = material, x.space = space, x.matter = matter, x.paint = paint;
     x.node = i;
     auto q = std::make_shared<W::RequestT>();
     q->compile = std::make_unique<W::CompileT>();
@@ -272,12 +272,14 @@ ShaderStage::ShaderStage(ir::PackageBuild& build) {
       q->compile->files.push_back(std::make_unique<W::FileT>());
       q->compile->files.back()->path = f->path()->str();
       q->compile->files.back()->text = f->text() ? f->text()->str() : "";
+      if (q->compile->files.back()->text.find("// advice: off\n") != std::string::npos) x.quiet.insert(f->path()->str());
     }
     x.file = q->compile->files[0]->path;
     q->compile->type_name = x.type;
     q->compile->texel = x.texel;
     q->compile->full = x.full;
     q->compile->material = x.material;
+    q->compile->paint = x.paint;
     q->compile->space = x.space;
     q->compile->matter = x.matter;
     if (matter) q->compile->seed = scene::shader_seed(hash, x.type);
@@ -322,7 +324,7 @@ bool ShaderStage::write(ir::PackageBuild& build, ir::Diagnostics& d) {
     }
     for (const auto& m : x.got->compiled->messages) {
       ok = ok && !m->error;
-      if (!told.emplace(x.hash, m->file, m->line, m->text).second) continue;
+      if (!told.emplace(x.hash, m->file, m->line, m->text).second || (!m->error && x.quiet.contains(m->file))) continue;
       say(d, m->error ? ir::code("SHADER_SOURCE") : ir::code("SHADER_ADVICE"), node, m->text, m->file, m->line);
     }
     if (!ok) continue;
@@ -399,7 +401,7 @@ bool ShaderStage::write(ir::PackageBuild& build, ir::Diagnostics& d) {
     const ir::Hash hash = ir::blake3(build.resource(s->source->index()));
     const auto x = std::find_if(sources_.begin(), sources_.end(), [&](const Source& y) {
       return y.hash == hash && y.type == s->type_name && y.formulas == keys_[i] && y.texel == (s->point == S::ShaderPoint::DataTexel) && y.full == (y.texel && full(s->format)) &&
-             y.space == (s->point == S::ShaderPoint::AlongRay) && y.matter == (s->point == S::ShaderPoint::Matter) && y.material == is_material(s->point);
+             y.space == (s->point == S::ShaderPoint::AlongRay) && y.matter == (s->point == S::ShaderPoint::Matter) && y.material == is_material(s->point) && y.paint == (s->point == S::ShaderPoint::Paint);
     });
     const W::CompiledT& c = *x->got->compiled;
     s->source = std::make_unique<S::ResourceRef>(x->source);  // the one its row names
@@ -436,7 +438,7 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
   const auto source_of = [&](const scene::ShaderCall& c) {
     return std::find_if(sources_.begin(), sources_.end(), [&](const Source& x) {
       return x.type == row_of(c).type_name()->string_view() && x.formulas == eval::key_of(row_of(c).formula_key()) && x.texel == (c.point == S::ShaderPoint::DataTexel) && x.full == (x.texel && full(c.format)) &&
-             x.material == is_material(c.point) && x.space == (c.point == S::ShaderPoint::AlongRay) && x.matter == (c.point == S::ShaderPoint::Matter) &&
+             x.material == is_material(c.point) && x.space == (c.point == S::ShaderPoint::AlongRay) && x.matter == (c.point == S::ShaderPoint::Matter) && x.paint == (c.point == S::ShaderPoint::Paint) &&
              x.hash == container->resources[row_of(c).source()->index()].hash;
     });
   };
@@ -534,6 +536,13 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
       const auto& t = c.textures[k];
       given.textures.push_back(std::make_unique<W::CheckTextureT>());
       if (t.made) given.textures.back()->maker = self(self, *t.made, tables);
+      if (t.field) {  // its maker is asked by itself; what it gives is held to these
+        auto& to = *given.textures.back();
+        const eval::GridCopies shape = eval::GridCopies::of(eval::GridTexture::of({t.field->maker->width, t.field->maker->height, 1}));
+        to.width = shape.width, to.height = shape.height;
+        const std::size_t parts = std::array{1, 2, 4}[std::size_t(t.field->maker->format) % 3];
+        to.least.assign(t.field->least.begin(), t.field->least.begin() + std::ptrdiff_t(parts)), to.greatest.assign(t.field->greatest.begin(), t.field->greatest.begin() + std::ptrdiff_t(parts));
+      }
       if (t.sample && !grids[k]) {
         given.textures.back()->table = table(*t.sample, tables);
       } else if (t.sample) {
@@ -593,6 +602,7 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
       continue;
     }
     for (const auto& m : r->checked->messages) {
+      if (!m->error && x.quiet.contains(m->file)) continue;
       say(d, m->error ? ir::code("SHADER_SOURCE") : ir::code("SHADER_ADVICE"), node, "\"" + x.type + "\" " + m->text, m->file, m->line);
       ok = ok && !m->error;
     }

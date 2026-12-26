@@ -47,14 +47,17 @@ inline constexpr std::size_t kChunkBytes = 1024;
 /// One record's encoding at `out`; its length (at most kRecordMax).
 using RecordEncoder = std::function<std::size_t(std::size_t record, std::uint8_t* out)>;
 
-/// A record's paint kind, 8 where a brightness follows its opacity, and its blend mode in the high four bits (none for
-/// Normal).
+/// A record's paint kind, 8 where a brightness follows its opacity, and its blend mode's low four bits (none for
+/// Normal) in the high ones; what is above them lies in rule_byte.
 inline std::uint8_t paint_byte(const Draw2& d) {
   return std::uint8_t(unsigned(d.paint) | unsigned(d.brightness != 1) << 3 | unsigned(d.blend) << 4);
 }
 
-/// Its fill rule, and in the highest bit whether its paint lies at rest.
-inline std::uint8_t rule_byte(const Draw2& d) { return std::uint8_t(unsigned(d.fill_rule) | unsigned(bool(d.rest)) << 7); }
+/// Its fill rule, in bits 5 and 6 its blend mode's fifth and sixth, and in the highest whether its paint lies at rest.
+inline std::uint8_t rule_byte(const Draw2& d) {
+  static_assert(unsigned(schema::BlendMode::MAX) < 64);
+  return std::uint8_t(unsigned(d.fill_rule) | unsigned(d.blend) >> 4 << 5 | unsigned(bool(d.rest)) << 7);
+}
 
 /// How a gradient goes on, and in the highest bit whether it has a grain.
 inline std::uint8_t spread_byte(const Gradient& g) { return std::uint8_t(unsigned(g.spread) | unsigned(g.grain.strength != 0) << 7); }
