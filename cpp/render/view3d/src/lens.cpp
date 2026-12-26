@@ -269,86 +269,18 @@ Sizes sizes(const SizeContext& c) {
   return s;
 }
 
-// The places of 4 x 4 pixels, kLensPlaces of each: of the lens one run of an even sequence, and moments. The k-th points of all 16 lie near
-// each other, so that threads side by side read side by side. A pixel's own moments are spread evenly over the shutter and have nothing
-// to do with where its points lie.
-std::array<std::array<float, 4>, 16 * kLensPlaces> places(U n) {
-  constexpr double kPi = std::numbers::pi;
-  std::array<std::array<float, 4>, 16 * kLensPlaces> out{};
-  std::uint64_t seed = 12345;
-  const auto below = [&](std::size_t m) { return seed = seed * 6364136223846793005ull + 1442695040888963407ull, std::size_t((seed >> 33) % m); };
-  for (U turn = 0; turn < 16; ++turn) {
-    std::vector<std::array<double, 2>> mine;
-    for (U k = 0; k < n; ++k) {
-      const double i = turn * n + k, x = 2 * std::fmod(.5 + i * .7548776662466927, 1.) - 1, y = 2 * std::fmod(.5 + i * .5698402909980532, 1.) - 1;
-      const bool wide = std::abs(x) > std::abs(y);
-      const double r = wide ? x : y, a = r == 0 ? 0 : wide ? kPi / 4 * (y / x) : kPi / 2 - kPi / 4 * (x / y);
-      mine.push_back({r * std::cos(a), r * std::sin(a)});
-    }
-    const std::span at(out.data() + turn * n, n);
-    for (U k = 0; k < n; ++k) {  // each takes, of those left, the one nearest to the first pixel's
-      const auto far = [&](const std::array<double, 2>& p) { return turn ? std::hypot(p[0] - out[k][0], p[1] - out[k][1]) : 0; };
-      const auto best = turn ? std::ranges::min_element(mine, {}, far) : mine.begin();
-      at[k] = {float((*best)[0]), float((*best)[1]), 0, 0};
-      mine.erase(best);
-    }
-    std::array<U, kLensPlaces> now{}, kept{};
-    for (U k = 0; k < n; ++k) now[k] = k;
-    double least = 1e9;
-    for (U t = 0; t < 4000; ++t) {
-      for (std::size_t k = n; k > 1; --k) std::swap(now[k - 1], now[below(k)]);
-      double sx = 0, sy = 0, sr = 0, s2 = 0;
-      for (U k = 0; k < n; ++k) {
-        const double w = (now[k] + .5) / n - .5, x = at[k][0], y = at[k][1];
-        sx += w * x, sy += w * y, sr += w * (x * x + y * y), s2 += (w * w - 1. / 12) * (x + y);
-      }
-      if (const double bad = std::abs(sx) + std::abs(sy) + .5 * std::abs(sr) + .5 * std::abs(s2); bad < least) least = bad, kept = now;
-    }
-    for (U k = 0; k < n; ++k) at[k][2] = float((kept[k] + ((turn % 4) * 4 + turn / 4 + .5) / 16) / n);
-  }
-  return out;
-}
+#include "lens_places.inc"
 
-const std::array<std::array<float, 4>, 16 * kLensPlaces>& where(U n) {  // for n of them: kLensPlaces or half as many
-  const auto of = [](U n) {
-    auto out = places(n);
-    const auto points = lens_points();
-    for (auto& at : out) at[3] = float(std::ranges::min_element(points, {}, [&](const auto& p) { return std::hypot(p[0] - at[0], p[1] - at[1]); }) - points.begin());
-    return out;
-  };
-  static const auto all = of(kLensPlaces), half = of(kLensPlaces / 2);
-  return n == kLensPlaces ? all : half;
-}
-
-// Trial: PLD_TABLES=directory: the tables of files k0.2 to k2.8 there, by the pixel.
-const std::array<std::array<std::array<std::array<float, 4>, 16 * kLensPlaces>, 3>, 3>& tables() {
-  static const auto all = [] {
-    std::array<std::array<std::array<std::array<float, 4>, 16 * kLensPlaces>, 3>, 3> out{};
-    const char* said = std::getenv("PLD_TABLES");
-    const auto points = lens_points();
-    for (U k = 0; k < 3; ++k) for (U l = 0; l < 3; ++l) {
-      const U n = 2u << l;
-      std::vector<std::array<float, 4>> at(16 * n);
-      FILE* in = std::fopen((std::string(said ? said : "t2") + "/k" + std::to_string(k) + "." + std::to_string(n)).c_str(), "r");
-      if (!in) throw std::runtime_error("no table");
-      for (auto& p : at) if (std::fscanf(in, "%f %f %f", &p[0], &p[1], &p[2]) != 3) throw std::runtime_error("a short table");
-      std::fclose(in);
-      // As many of them to each of engine.lens.mirrors' points.
-      const auto far = [&](U i, U j) { return std::pow(at[i][0] - points[j][0], 2) + std::pow(at[i][1] - points[j][1], 2); };
-      std::vector<U> whose(16 * n);
-      for (U i = 0; i < 16 * n; ++i) whose[i] = i % 8;
-      for (bool better = true; better;) {
-        better = false;
-        for (U a = 0; a < 16 * n; ++a) for (U b = 0; b < a; ++b) if (far(a, whose[b]) + far(b, whose[a]) < far(a, whose[a]) + far(b, whose[b]) - 1e-9) std::swap(whose[a], whose[b]), better = true;
-      }
-      for (U i = 0; i < 16 * n; ++i) at[i][3] = float(whose[i]);
-      for (U y = 0; y < 4; ++y) for (U x = 0; x < 4; ++x) {
-        const U ex = (x ^ y) & 3, turn = (ex & 1) | (y & 1) << 1 | (ex & 2) << 1 | (y & 2) << 2;
-        std::vector<std::array<float, 4>> mine(at.begin() + (y * 4 + x) * n, at.begin() + (y * 4 + x + 1) * n);
-        std::ranges::sort(mine, {}, [](const auto& p) { return p[3]; });
-        std::ranges::copy(mine, out[k][l].begin() + turn * n);
-      }
-    }
+// The places of 4 x 4 pixels, by how far apart those stand that ask (one, two or four pixels) and by how many each has (2, 4 or 8). All of the 16
+// are one set, whose mean over any window of 4 x 4 is even at every disc and every way: shaders/view3d/lens_places/anneal.cpp says how so.
+using Places = std::array<std::array<std::array<std::array<float, 4>, 16 * kLensPlaces>, 3>, 3>;
+const Places& tables() {
+  static const Places all = [] {
+    Places out{};
+    for (U k = 0; k < 3; ++k)
+      for (U l = 0; l < 3; ++l)
+        for (U i = 0; i < 16 * kLensPlaces; ++i)
+          for (U a = 0; a < 4; ++a) out[k][l][i][a] = float(kLensTables[k][l][i][a]) * (a < 3 ? 1e-4f : 1.f);
     return out;
   }();
   return all;
@@ -498,13 +430,7 @@ bool lens_things() {
   return on;
 }
 std::array<std::array<float, 2>, 8> lens_points() {
-  static_assert(kLensPlaces == 8);
-  static const auto all = places(kLensPlaces);
-  std::array<std::array<float, 2>, 8> out{};
-  for (U turn = 0; turn < 16; ++turn)
-    for (U k = 0; k < kLensPlaces; ++k)
-      for (U a = 0; a < 2; ++a) out[k][a] += all[turn * kLensPlaces + k][a] / 16;
-  return out;
+  return {{{.0078f, -.0156f}, {-.3798f, -.6659f}, {-.7107f, .2696f}, {.4079f, -.5562f}, {-.0043f, .5868f}, {-.1688f, -.1349f}, {.0607f, .3062f}, {.6519f, .0657f}}};
 }
 
 std::optional<Discs> discs_of(const scene::CameraStep& c, std::uint32_t height) {
