@@ -12,7 +12,8 @@ struct LineQuick {
     float4 on;      // which share of the piece is beside a pixel: dot(xy, x) - z; and QUICK_…
     uint4 color;    // two for each end: light times opacity, and the opacity, as halves
     float4 more;    // how much farther away it is at the close; 1 over the focal length; how much wider it is at the second end; the share of the shutter it is seen for
-    float4 box;     // the pixel's square seen along it (Box)
+    float3 box;     // the pixel's square seen along it (Box)
+    uint bend;      // QUICK_BENDS: two halves, by how much its way at either end goes to the side: at t it is t (1 - t) of that beside the straight one
     float4 ends;    // where its line begins along it at the opening and at the close; how long that is then
     float2 during;  // from when to when it is there
     uint first;     // where the records of its other times begin
@@ -27,7 +28,8 @@ static const uint QUICK_ROUND = 64u;     // an end of it is so wide and so slow 
 static const uint QUICK_POINT = 128u;    // it is shorter than a pixel
 static const uint QUICK_PARALLEL = 256u; // lines of sight are parallel
 static const uint QUICK_COLOR = 512u;    // its colour between its ends is none that lies evenly between theirs
-static const uint QUICK_CAP = 10u, QUICK_CAP2 = 12u;  // the bits from here on: how either end is cut
+static const uint QUICK_BENDS = 1024u;   // it goes to the side by a bend
+static const uint QUICK_CAP = 11u, QUICK_CAP2 = 13u;  // the bits from here on: how either end is cut
 
 // An entry of a tile's list: the piece, by its place in the order in which they are laid; which of its times (2 bits); whether something solid may
 // hide it there; and a bit for each 8 by 4 pixels of the tile that it can touch.

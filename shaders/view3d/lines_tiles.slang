@@ -2,8 +2,8 @@
 // straight piece is set up once for all of the shutter (csSet), and goes into the tiles of 16 pixels that it can touch in it: csSet counts them,
 // csScan and csBases sum, csFill writes, and csOrder puts the nearest first. What lies behind all that is solid in a tile goes into none.
 //
-// A pixel wants a piece that goes evenly from the opening to the close. One that turns round, or that goes by a bend, is cut into two or four times of
-// the shutter, in each of which it goes as straight as that.
+// A pixel wants a piece whose ends and joints go evenly from the opening to the close, and it to the side by a bend at the most. One that turns
+// round, or that goes otherwise, is cut into two or four times of the shutter, in each of which it goes so.
 import palladion.gpu.push;
 #include "lines_piece.slang"
 #include "lines_tiles.h.slang"
@@ -73,7 +73,7 @@ float3 passes(float3 j, float s, float t, float ta, float tb, out bool rises) {
 float2 turnedAs(float2 v, float2 from, float2 u) { return v * dot(from, u) + across(v) * dot(across(from), u); }
 
 // The record of the time from ta to tb, at whose ends the line stands as p and q say.
-void put(uint to, uint k, Piece i, Stand s, Ends e, Pose1 p, Pose1 q, float ta, float tb, float bends, uint first, uint times) {
+void put(uint to, uint k, Piece i, Stand s, Ends e, Pose1 p, Pose1 q, float ta, float tb, float2 bends, uint first, uint times) {
     LineQuick o = (LineQuick)0;
     LineRoom room = (LineRoom)0;
     LinesHead* h = g.head;
@@ -85,9 +85,12 @@ void put(uint to, uint k, Piece i, Stand s, Ends e, Pose1 p, Pose1 q, float ta, 
     const bool flips = dot(p.n.xy, q.n.xy) < 0.0;
     if (flips) q = turned(q);
     const float2 middleN = normalize(p.n.xy + q.n.xy);
-    const float3 n0 = p.n - (q.n - p.n) * (ta * over), n1 = n0 + (q.n - p.n) * over;
+    float3 n0 = p.n - (q.n - p.n) * (ta * over), n1 = n0 + (q.n - p.n) * over;
+    // Of the same bend its straight way, from what it is in that time.
+    const float bend = 0.5 * (bends.x + bends.y), side = 0.25 * (tb - ta) * (tb - ta) * max(abs(bends.x), abs(bends.y));
+    n0.z += bend * ta * tb, n1.z += bend * (1.0 - ta) * (1.0 - tb);
     const float2 e0 = p.ends - (q.ends - p.ends) * (ta * over), e1 = e0 + (q.ends - p.ends) * over;
-    o.opens = float4(n0, R + 0.75 + bends), o.shuts = float4(n1, i.z.z);
+    o.opens = float4(n0, R + 0.75 + 0.25 * max(abs(bends.x), abs(bends.y))), o.shuts = float4(n1, i.z.z);
     o.ends = float4(e0.x, e1.x, e0.y - e0.x, e1.y - e1.x);
     uint f = perspective ? 0u : QUICK_PARALLEL;
     // Its joints' planes, which turn with it. Of one that hardly does they are the middle's, so that the two pieces of a joint have the same.
@@ -105,7 +108,7 @@ void put(uint to, uint k, Piece i, Stand s, Ends e, Pose1 p, Pose1 q, float ta, 
     if (times == 1u && to == k) o.on.xyz = float3(alongOf(i.lm.xy), i.lm.w) / max(i.ja.w, 1e-3);
     else o.on.xyz = float3(bc, dot(bc, pb)) / (long * long);
     const Box box = square(middleN);
-    o.box = float4(box.p, box.q, box.k, 0.0);
+    o.box = float3(box.p, box.q, box.k), o.bend = packHalf2(bends.x, bends.y);
     o.more = float4(i.more.y, 1.0 / focal, i.z.w - i.z.z, 2.0 * i.more.w), o.during = during, o.first = first;
     o.part = packHalf2(i.light.z, i.light.w);
     const float4 ca = colorAt(i, i.light.z), cb = colorAt(i, i.light.w);
@@ -122,7 +125,8 @@ void put(uint to, uint k, Piece i, Stand s, Ends e, Pose1 p, Pose1 q, float ta, 
         const float v = abs(dot(n1.xy - n0.xy, x) - (n1.z - n0.z));
         least = min(least, v), most = max(most, v);
     }
-    if (least > 8.0) f |= QUICK_FAST;
+    if (any(bends != 0.0)) f |= QUICK_BENDS;
+    else if (least > 8.0) f |= QUICK_FAST;
     const float longest = max(max(e.len0, e.lenm), e.len1);
     const bool point = longest < 1.0;
     const uint cap = point ? 1u : i.flags >> LINE_CAP & 3u, cap1 = e.sharpB ? 1u : cap, cap2 = e.sharpC ? 1u : cap;
@@ -142,7 +146,7 @@ void put(uint to, uint k, Piece i, Stand s, Ends e, Pose1 p, Pose1 q, float ta, 
         return;
     }
     // Where it is: about its ends at both ends of that time, those of its line where these are its own.
-    const float hw = R + 0.75 + bends;
+    const float hw = R + 0.75 + side;
     const float2 u = bc.x == 0.0 && bc.y == 0.0 ? alongOf(middleN) : bc / long, n = across(u);
     float2 lo = float2(1e9), hi = float2(-1e9);
     const float2 at = 0.5 * (pb + pc);
@@ -243,20 +247,21 @@ void csSet(uint3 id : SV_DispatchThreadID) {
     // How far from half-way between the ends of the shutter it is in the middle: across, its joints, and its ends.
     const float2 nb = float2(dot(i.l0.xy, s.Bm) - i.l0.z, dot(i.l1.xy, s.Bm) - i.l1.z), nc = float2(dot(i.l0.xy, s.Cm) - i.l0.z, dot(i.l1.xy, s.Cm) - i.l1.z);
     const float most = max(abs(nb.y - nb.x), abs(nc.y - nc.x)), turns = min(dot(i.l0.xy, i.lm.xy), dot(i.l1.xy, i.lm.xy));
-    float bends = 0.5 * max(abs(nb.x + nb.y), abs(nc.x + nc.y));
-    float off = max(bends, 0.5 * max(i.ja.z > -1e8 ? abs(i.way.x + i.way.y) : 0.0, i.jb.z < 1e8 ? abs(i.way.z + i.way.w) : 0.0));
+    float2 bends = -2.0 * float2(nb.x + nb.y, nc.x + nc.y);
+    if (max(abs(bends.x), abs(bends.y)) < max(0.25, 0.04 * most)) bends = float2(0.0);
+    float off = max(0.05 * max(abs(bends.x), abs(bends.y)), 0.5 * max(i.ja.z > -1e8 ? abs(i.way.x + i.way.y) : 0.0, i.jb.z < 1e8 ? abs(i.way.z + i.way.w) : 0.0));
     if (max(e.len0, e.len1) < kEndless) {  // the ends' own way
         const float reach = max(i.z.z, i.z.w) + 3.0 + most;
         if (min(e.arc0, e.arc1) < reach || min(e.len0 - e.arc0 - i.jb.w, e.len1 - e.arc1 - i.more.x) < reach) off = max(off, max(abs(e.arcm - 0.5 * (e.arc0 + e.arc1)), abs(e.lenm - 0.5 * (e.len0 + e.len1))));
     }
-    uint times = turns < 0.9 || off > 2.0 ? 4u : off > 0.12 ? 2u : 1u, first = 0u;
+    uint times = turns < 0.9 || off > 2.0 ? 4u : off > 0.5 ? 2u : 1u, first = 0u;
     if (times > 1u) {
         InterlockedAdd(g.lists->times, times - 1u, first);
         if (first + times - 1u > g.lists->timesRoom) times = 1u, first = 0u;  // the frame is drawn again, with room for them
         else first += h->points;
     }
     if (times == 1u) {
-        put(k, k, i, s, e, poseAt(s.sB0, s.sC0, s.u0, e.arc0, e.len0, e), poseAt(s.sB1, s.sC1, s.u1, e.arc1, e.len1, e), 0.0, 1.0, min(bends, 4.0), 0u, 1u);
+        put(k, k, i, s, e, poseAt(s.sB0, s.sC0, s.u0, e.arc0, e.len0, e), poseAt(s.sB1, s.sC1, s.u1, e.arc1, e.len1, e), 0.0, 1.0, bends, 0u, 1u);
         return;
     }
     Pose1 last = poseAt(s.sB0, s.sC0, s.u0, e.arc0, e.len0, e);
@@ -264,7 +269,7 @@ void csSet(uint3 id : SV_DispatchThreadID) {
         const float t = float(j) / float(times);
         const float2 b = bent(s.sB0, s.Bm, s.sB1, t), c = bent(s.sC0, s.Cm, s.sC1, t);
         const Pose1 now = poseAt(b, c, j == times ? s.u1 : way(b, c, s.um), bent(e.arc0, e.arcm, e.arc1, t), max(bent(e.len0, e.lenm, e.len1, t), 0.0), e);
-        put(j == 1u ? k : first + j - 2u, k, i, s, e, last, now, float(j - 1u) / float(times), t, 0.25 * min(bends, 4.0) / float(times), first, times);
+        put(j == 1u ? k : first + j - 2u, k, i, s, e, last, now, float(j - 1u) / float(times), t, times == 4u ? float2(0.0) : bends, first, times);
         last = now;
     }
 }

@@ -67,11 +67,11 @@ struct Strips<let FAST : bool> {
     }
     static float passed(Box b, float x, float r) { return sum(b, x + r) - sum(b, x - r); }
 };
-// Of each quarter, how much of it and of the pixel a strip covers that goes by from t0 to t1.
-float4 quarters(bool fast, Box b, float d0, float v, float t0, float t1, float w) {
+// Of each quarter, how much of it and of the pixel a strip covers that goes by from t0 to t1; `bend`: LineQuick's, at the pixel.
+float4 quarters(uint flags, Box b, float d0, float v, float bend, float t0, float t1, float w) {
     const float4 to = clamp(float4(0.25, 0.5, 0.75, 1.0), t0, t1);
     float4 parts;
-    if (fast) {
+    if ((flags & QUICK_FAST) != 0u) {
         float before = Strips<true>::passed(b, d0 + v * t0, w);
         [ForceUnroll] for (uint q = 0; q < 4u; ++q) {
             const float now = Strips<true>::passed(b, d0 + v * to[q], w);
@@ -79,42 +79,36 @@ float4 quarters(bool fast, Box b, float d0, float v, float t0, float t1, float w
         }
         return parts * (4.0 / v);
     }
-    if (abs(v) < 0.1) return strip(b, d0 + 0.5 * v * (t0 + t1), w) * 4.0 * (to - float4(t0, to.xyz));
-    float before = Strips<false>::passed(b, d0 + v * t0, w);
+    if (max(abs(v), abs(bend)) < 0.1) return strip(b, d0 + 0.5 * v * (t0 + t1), w) * 4.0 * (to - float4(t0, to.xyz));
+    // Straight on within each.
+    float x0 = d0 + t0 * (v + bend * (1.0 - t0)), before = Strips<false>::passed(b, x0, w), from = t0;
     [ForceUnroll] for (uint q = 0; q < 4u; ++q) {
-        const float now = Strips<false>::passed(b, d0 + v * to[q], w);
-        parts[q] = now - before, before = now;
+        const float x1 = d0 + to[q] * (v + bend * (1.0 - to[q])), now = Strips<false>::passed(b, x1, w), step = x1 - x0;
+        parts[q] = (abs(step) < 0.01 ? strip(b, 0.5 * (x0 + x1), w) : (now - before) / step) * (to[q] - from);
+        x0 = x1, before = now, from = to[q];
     }
-    return parts * (4.0 / v);
+    return parts * 4.0;
 }
 
+// The solid thing at a pixel in an eighth of the shutter: one over its distance.
+float solidAt(uint2 pixel, float time) {
+    const uint m = uint(clamp(8.0 * time, 0.0, 7.0)), q = m >> 1u;
+    const float2 z = g.solid.Load(int3(pixel + uint2(g.width, g.height) * uint2(q & 1u, q >> 1u), 0));
+    return (m & 1u) != 0u ? z.y : z.x;
+}
+
+// A group is one of a tile's eight blocks, of whose entries each says whether it touches that.
 [shader("compute")]
-[numthreads(256, 1, 1)]
-void csLay(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
-    const uint2 size = uint2(g.width, g.height), tiles = tilesOf(size);
-    if (gid.x >= tiles.x || gid.y >= tiles.y) return;
-    // Threads that go together have pixels that lie together.
-    const uint tile = gid.y * tiles.x + gid.x, block = lane / 32u, own = 1u << (ENTRY_BLOCKS + block);
-    const uint2 pixel = gid.xy * kSide + uint2(8u * (block / 4u) + lane % 8u, 4u * (block % 4u) + lane / 8u % 4u);
+[numthreads(8, 4, 1)]
+void csLay(uint3 gid : SV_GroupID, uint3 id : SV_DispatchThreadID) {
+    const uint2 size = uint2(g.width, g.height), pixel = id.xy;
+    if (any(pixel >= size)) return;
+    const uint tile = gid.y / 4u * tilesOf(size).x + gid.x / 2u, own = 1u << (ENTRY_BLOCKS + 4u * (gid.x % 2u) + gid.y % 4u);
     const float2 x = float2(pixel) + 0.5;
     const uint2 list = listOf(g.ends, g.bases, g.lists->entriesRoom, tile);
     float3 light[4] = { float3(0.0), float3(0.0), float3(0.0), float3(0.0) };
     float4 open = float4(1.0), more = float4(0.0);
     const uint asked = g.asked[tile];
-    float4 solidA = float4(0.0), solidB = float4(0.0);  // one over the distance, in the middle of each quarter's halves
-    if ((asked & ASKS_SOLID) != 0u && all(pixel < size)) {
-        [ForceUnroll] for (uint q = 0; q < 4u; ++q) {
-            const float2 z = g.solid.Load(int3(pixel + size * uint2(q & 1u, q >> 1u), 0));
-            solidA[q] = z.x, solidB[q] = z.y;
-        }
-    }
-#ifdef VEILS
-    float4 veil = float4(0.0), through = float4(1.0);
-    if ((asked & ASKS_VEIL) != 0u && all(pixel < size)) {
-        const float4 a = g.veil.Load(int3(pixel, 0)), b = g.veil.Load(int3(pixel + uint2(size.x, 0u), 0));
-        veil = float4(a.xz, b.xz), through = float4(a.yw, b.yw);
-    }
-#endif
     [loop] for (uint e = list.x; e < list.y; ++e) {
         const uint word = g.sorted[e];
         if ((word & own) == 0u) continue;
@@ -187,13 +181,24 @@ void csLay(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
             }
         }
         const bool fast = (flags & QUICK_FAST) != 0u;
-        const float4 box = loadAligned<16>(&at->box);
+        const float4 box = loadAligned<16>((float4*)&at->box);
         const Box square_ = { box.x, box.y, box.z };
-        float4 parts = quarters(fast, square_, d0, v, t0, t1, w);
+        // The middle of its way across, and how long that is.
+        float bend = 0.0, dm = d0 + v * 0.5 * (lasts.x + lasts.y), goes = abs(v) * (lasts.y - lasts.x);
+        if ((flags & QUICK_BENDS) != 0u) {
+            const float2 both = unpackHalf2(asuint(box.w));
+            bend = lerp(both.x, both.y, share);
+            const float top = clamp(0.5 + 0.5 * v / (abs(bend) > 1e-3 ? bend : 1e-3), lasts.x, lasts.y);
+            const float3 xs = d0 + float3(lasts, top) * (v + bend * (1.0 - float3(lasts, top)));
+            const float least = min(min(xs.x, xs.y), xs.z), far = max(max(xs.x, xs.y), xs.z);
+            if (least > r + 0.75 || far < -r - 0.75) continue;
+            dm = 0.5 * (least + far), goes = far - least;
+        }
+        float4 parts = quarters(flags, square_, d0, v, bend, t0, t1, w);
         // Its line's other pieces pass there before it and after it. Over one another they leave what the line as a whole leaves, of which this piece has its
         // share.
         if ((flags & QUICK_HIDES) != 0u && (t0 > is.x || t1 < is.y)) {
-            const float4 all_ = min(quarters(fast, square_, d0, v, is.x, is.y, w) * scale, 0.98), part = parts * scale;
+            const float4 all_ = min(quarters(flags, square_, d0, v, bend, is.x, is.y, w) * scale, 0.98), part = parts * scale;
             parts = select(all_ > part, (1.0 - pow(1.0 - all_, part / max(all_, 1e-6))) / scale, parts);
         }
         if (disc >= 0.0) parts = lerp(parts * scale, disc * 4.0 * (clamp(float4(0.25, 0.5, 0.75, 1.0), t0, t1) - clamp(float4(0.0, 0.25, 0.5, 0.75), t0, t1)) * thin, wide);
@@ -201,11 +206,10 @@ void csLay(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
         const float c = dot(parts, float4(0.25));
         if (c <= 0.0) continue;
         // How much of the pixel it touches in the shutter, and how much longer than the mean of the places that it touches those see it that see it longest.
-        const float goes = abs(v) * (lasts.y - lasts.x), dm = d0 + v * 0.5 * (lasts.x + lasts.y);
         float area = clamp((fast ? saturate(dm + r + 0.5 * goes + 0.5) - saturate(dm - r - 0.5 * goes + 0.5) : strip(square_, dm, r + 0.5 * goes)) * whole, 1e-4, 1.0);
         const float both = clamp(c / max(thin, 1e-3), 1e-4, area);
         area = max(lerp(area, min(both / max(t1 - t0, 0.05), 1.0), 1.0 - smoothstep(0.0, 0.5, goes)), both);  // at rest its end covers a part of the pixel, for all the time
-        const float high = min(max(min(most, 2.0 * r / max(abs(v), 1e-3)) * area / both, 1.0), 2.0);
+        const float high = min(max(min(most, 2.0 * r / max(goes, 1e-3)) * area / both, 1.0), 2.0);
         // How far away it is there: its front, which lies before its middle by half of its width.
         const float between = lerp(a.w, b.w, share);
         const bool parallel_ = (flags & QUICK_PARALLEL) != 0u;
@@ -213,29 +217,27 @@ void csLay(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
         const float2 nearer = parallel_ ? float2(1.0, r * its.y) : float2(1.0 - r * its.y, 0.0);
         float seen = 1.0, behind = 0.0;
 #ifdef VEILS
-        if ((asked & (ASKS_VEIL | ASKS_SOLID)) != 0u) {
+        if ((asked & ASKS_VEIL) != 0u || (word & ENTRY_HIDDEN) != 0u) {
 #else
         if ((word & ENTRY_HIDDEN) != 0u) {
 #endif
             // Over the shutter's halves of a quarter, as long as it is beside the pixel in each. One that is seen for a part of the shutter has its own quarters of that.
             const float4 qa = (float4(0.0625, 0.3125, 0.5625, 0.8125) - 0.5) * its.w + 0.5, qb = (float4(0.1875, 0.4375, 0.6875, 0.9375) - 0.5) * its.w + 0.5;
-            float4 za = solidA, zb = solidB;
-            if (its.w < 0.999) {
-                const float eight[8] = { solidA.x, solidB.x, solidA.y, solidB.y, solidA.z, solidB.z, solidA.w, solidB.w };
-                [ForceUnroll] for (uint q = 0; q < 4u; ++q) za[q] = eight[uint(clamp(8.0 * qa[q], 0.0, 7.0))], zb[q] = eight[uint(clamp(8.0 * qb[q], 0.0, 7.0))];
-            }
             const float4 fa = (z + its.x * (qa - 0.5)) * nearer.x - nearer.y, fb_ = (z + its.x * (qb - 0.5)) * nearer.x - nearer.y;
             const float inv = 1.0 / (abs(v) > 1e-3 ? v : 1e-3), q0 = (-r - 0.5 - d0) * inv, q1 = (r + 0.5 - d0) * inv;
             const float2 p = clamp(float2(min(q0, q1), max(q0, q1)), t0, t1);
             const float4 from = float4(0.0, 0.25, 0.5, 0.75);
             const float4 la = max(min(p.y, from + 0.125) - max(p.x, from), 1e-6), lb = max(min(p.y, from + 0.25) - max(p.x, from + 0.125), 1e-6);
             if ((word & ENTRY_HIDDEN) != 0u) {
+                float4 za, zb;
+                [ForceUnroll] for (uint q = 0; q < 4u; ++q) za[q] = solidAt(pixel, qa[q]), zb[q] = solidAt(pixel, qb[q]);
                 const float4 sees = (la * select(fa * za <= 1.00001, 1.0, 0.0) + lb * select(fb_ * zb <= 1.00001, 1.0, 0.0)) / (la + lb);
                 seen = max(max(sees.x, sees.y), max(sees.z, sees.w));
                 parts *= sees;
             }
 #ifdef VEILS
             if ((asked & ASKS_VEIL) != 0u) {
+                const float4 one = g.veil.Load(int3(pixel, 0)), two = g.veil.Load(int3(pixel + uint2(size.x, 0u), 0)), veil = float4(one.xz, two.xz), through = float4(one.yw, two.yw);
                 const float4 over = select((fa * la + fb_ * lb) / (la + lb) * veil > 1.0, 1.0, 0.0), was = parts;
                 parts *= lerp(1.0, through, over);
                 behind = dot(was, over) / max(dot(was, float4(1.0)), 1e-20);
@@ -258,7 +260,6 @@ void csLay(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
         const float front = ((z + its.x * (0.5 * (t0 + t1) - 0.5)) * nearer.x - nearer.y) * 0.999;
         more += float4(high, behind, clamp(front, 0.0, 65024.0), 1.0) * (area * (1.0 - more.w));
     }
-    if (any(pixel >= size)) return;
     g.part0[pixel] = float4(min(light[0], 65024.0), 1.0 - open.x);
     g.part1[pixel] = float4(min(light[1], 65024.0), 1.0 - open.y);
     g.part2[pixel] = float4(min(light[2], 65024.0), 1.0 - open.z);
