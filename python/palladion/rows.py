@@ -203,6 +203,7 @@ class Row:
     def __getattr__(self, name: str):
         if name.startswith("_"):
             raise AttributeError(name)
+        name = self._rows._named(name)
         kind, width = self._rows._column(name)
         values = [self._read(name, k) for k in range(width)]
         if kind == "color":
@@ -239,6 +240,8 @@ class Rows:
     columns are in: the storyboard lists them, and nothing drawn depends on them. `rows["depth"]` names a column, for
     `scene.claim(..., about=rows["depth"])`."""
 
+    lies_on: tuple = ()  # the surfaces that its places are on (`on`)
+
     def __init__(self, count: int | None = None, *, numbers=None, source=None, unit=None, **columns):
         self._make(count, numbers, columns, None, source, unit)
 
@@ -254,6 +257,28 @@ class Rows:
         self = cls.__new__(cls)
         self._make(None, numbers, columns, (fps, samples, there, time), source, unit)
         return self
+
+    @staticmethod
+    def on(thing, count=None, *, gap=None, where=None, up=None, along=None, seed: int = 0, source=None, unit=None, **columns) -> Rows:
+        """Rows that lie on a thing, strewn over it by its area, and stay on it as it moves, turns, grows and bends:
+
+            hairs = P.Rows.on(bear, 60_000, tint=lambda r: P.interpolate_color(LIGHT, DARK, r.chance))
+            fur = P.Copies(lambda r: P.Mesh(*blade, color=r.tint), hairs)
+            grass = P.Rows.on(hill, gap=.03, where=lambda r: r.normal[2] > .8)   # as many as fit, none on the cliffs
+            trees = P.Rows.on(hill, 400, gap=2, up=P.OUT)                        # upright on a slope
+
+        `thing` is a solid, a mesh, a model or a part of it, a formula's surface, or a group of them, as it stands at this line.
+        `gap`: how near two may come; without a count as many as fit. `where`: a condition, or a share from 0 to 1.
+        By itself each stands along the normal, turned at random about it: `up=` is another way to stand, and `along=` the way its
+        x lies, `along=P.IN` combs downwards. Both are a direction, or a function of the row, which may follow the time. `seed`
+        deals anew; the first of a larger count are always the same ones.
+
+        A row has `place`, `turn`, `normal`, `uv`, `chance` (its own number from 0 to 1), `size` (how much the thing has grown
+        since this line), and the `value` and `color` that the thing has there. The other columns are as in `Rows`, and one
+        of these names takes the place of ours, which it may read: `place=lambda r: r.place + .02 * r.normal`."""
+        from palladion.three_d.strewn import on
+
+        return on(thing, count, gap=gap, where=where, up=up, along=along, seed=seed, source=source, unit=unit, **columns)
 
     def _make(self, count, numbers, columns: dict, sampled, source, unit) -> None:
         given = dict(columns)
@@ -372,12 +397,21 @@ class Rows:
             _refuse(f"these rows have no column {name!r}: they have {', '.join(self.columns()) or 'none'}.")
         return c.kind, c.width
 
+    def _named(self, name: str) -> str:
+        """The column that a row reads by `name`."""
+        return name
+
     def columns(self) -> list[str]:
         """The names of its columns."""
         return [c.name for c in self.table.columns if " " not in c.name] + [n for n in self._formulas if n not in self._making]
 
+    def _word(self, name: str) -> str:
+        """The word that says what is in the column `name`."""
+        return name
+
     def _formula(self, name: str, v) -> None:
-        kind = _KINDS.get(name, "number")
+        word = self._word(name)
+        kind = _KINDS.get(word, "number")
         if _is_color(v):
             v = _color(v)
             if isinstance(v, ManimColor) and v.to_rgba()[3] < 1:
@@ -385,9 +419,9 @@ class Rows:
             kind, v = "color", tuple(v)[:3]
         elif not isinstance(v, (tuple, list, np.ndarray)):
             v = (v,)
-        v = [X.lift(x) for x in (as_point(v, f"Rows({name}=...)") if name == "place" else v)]
+        v = [X.lift(x) for x in (as_point(v, f"Rows({name}=...)") if word == "place" else v)]
         v = [X.where(x, 1.0, 0.0) if x.type == Type.Bool else x for x in v]
-        if name == "turn" and len(v) == 1:
+        if word == "turn" and len(v) == 1:
             v = list(quaternion(v[0]))
         if not 1 <= len(v) <= 4:
             _refuse(f"Rows({name}=...) gives {len(v)} numbers for a row; at most 4.")

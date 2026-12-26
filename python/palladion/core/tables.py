@@ -213,6 +213,7 @@ class Copies(Node):
     KIND = fb.NodeKind.Copies
     NAMES = ("table",)
     COLUMNS = ("place", "turn", "size", "shown", "which")
+    lies_on: tuple = ()  # the surfaces that its places are on, wherever it stands itself (three_d/strewn.py)
 
     def __init__(self, table: Table, *children: Node, place: str | None = None, turn: str | None = None, size: str | None = None,
                  shown: str | None = None, which: str | None = None, **kw):
