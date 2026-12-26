@@ -257,7 +257,7 @@ class _SlotGlyph(TexGlyph):
     def _point_groups(self, anchors: bool) -> list:
         self._refuse_read()
 
-    def _ink_groups(self, anchors: bool) -> list:
+    def _ink_groups(self, anchors: bool, above: list | None = None) -> list:
         self._refuse_read()
 
     def _local_groups(self) -> list:

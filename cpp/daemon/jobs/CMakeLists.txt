@@ -9,7 +9,7 @@ find_package(flatbuffers CONFIG REQUIRED)
 
 pld_library(pld_daemon_build SOURCES src/build.cpp src/layout.cpp src/layout_css.cpp src/layout_items.cpp
   src/layout_poses.cpp src/layout_state.cpp src/layout_text.cpp src/layout_avoid.cpp
-  src/opened_packages.cpp src/publish_order.cpp src/saved_shaders.cpp src/shader_stage.cpp
+  src/opened_packages.cpp src/publish_order.cpp src/saved_shaders.cpp src/shader_stage.cpp src/squeeze.cpp
   DEPS pld_shaderc pld_scene pld_typeset pld_curve pld_daemon_item_outline pld_daemon_font_files pld_eval PUBLIC_DEPS pld_ir_build pld_ir)
 
 pld_test(pld_daemon_build_test SOURCES tests/build_test.cpp tests/layout_test.cpp tests/layout_bytes_test.cpp
@@ -114,6 +114,12 @@ pld_test(pld_daemon_jobs_test SOURCES tests/jobs_test.cpp tests/plan_ahead_test.
   pld_exprnodes_layout pld_package_source)  # as frame_keys.h includes it
 target_include_directories(pld_daemon_jobs_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests"
   "${CMAKE_CURRENT_SOURCE_DIR}/src")  # frame_files.h
+# How a plan keeps up with a draw, timed without one.
+add_executable(pld-plan-times EXCLUDE_FROM_ALL tests/plan_times.cpp)
+target_include_directories(pld-plan-times PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(pld-plan-times PRIVATE pld_daemon_jobs pld_exprnodes_layout pld_package_source)
+target_compile_options(pld-plan-times PRIVATE -Wall -Wextra)
+set_target_properties(pld-plan-times PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 pld_test(pld_daemon_jobs_gpu_test SOURCES tests/jobs_gpu_test.cpp tests/cache_jobs_gpu_test.cpp
   DEPS pld_daemon_jobs pld_ir_build pld_typeset pld_media pld_package_source pld_loop_outputs LABELS gpu)
 target_include_directories(pld_daemon_jobs_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests"

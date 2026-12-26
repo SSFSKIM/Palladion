@@ -17,6 +17,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -31,6 +32,7 @@
 #include "palladion/render/source/setup.h"
 #include "palladion/render/tier0/thread_pool.h"
 #include "render_job.h"
+#include "squeeze.h"
 
 namespace palladion::daemon::jobs::detail {
 
@@ -84,11 +86,18 @@ class Presence {
   bool alone_ = false;
 };
 
+class LoopRequest;
+
 struct LoopGpu {
   std::unique_ptr<gpu::Device> device;
   Presence presence;  // each request is in for its whole life
   std::atomic<std::chrono::steady_clock::duration> last_video{};  // when it had made one (loop_draws_pictures)
-  std::atomic<const char*> held{nullptr};  // the job that the load guard may hold back, which the log then names
+  // The request whose job the load guard may hold back: it is told, by the engine's thread, and may be over by then.
+  struct Held {
+    std::mutex m;
+    const LoopRequest* request = nullptr;
+    std::optional<bool> told;  // the last it was told: whether it is held back
+  } held;
 
   std::mutex m;  // what is below: each of it is stable once made, but for a thread that is alone
   std::map<Drawing::Name, Drawing> drawings;  // each made when first asked for
@@ -162,6 +171,10 @@ class LoopRequest {
   render::loop::EngineJob job_of(const Making&, std::shared_ptr<render::loop::JobSource>, std::uint32_t positions,
                                  std::shared_ptr<render::loop::Sink>, render::loop::Class = render::loop::Class::Master) const;
 
+  // Why the job takes longer, or that it no longer does, for who waits for it and for the log: a clause whose subject is
+  // the job. Any thread, while the request is there.
+  void note(const std::string& what) const;
+
   // Errors the backend has reported since the request began.
   std::uint32_t errors() const { return std::uint32_t(g.device->errorCount() - errors_); }
   void refuse_on_errors() const;
@@ -192,6 +205,7 @@ class Running {
   render::loop::JobId add(render::loop::EngineJob job);
   void extend(render::loop::JobId, std::uint32_t had, render::loop::StreamMore);  // its first stream, which had so many positions
   void wait();    // until the last job has ended
+  void look();    // tells the request where its frames wait for memory; to be called now and then
   void settle();  // until nothing of any is left: ends the daemon where that does not come
   // Throws where this job did not end well, or the last one where none is named. A LoopRefusal where it asked for what the
   // loop cannot make, or never has the memory for, and nothing failed (loop::Engine::faulted).
@@ -201,6 +215,7 @@ class Running {
  private:
   LoopRequest& by_;
   std::vector<render::loop::JobId> jobs_;
+  Squeeze squeeze_;
 };
 
 }  // namespace palladion::daemon::jobs::detail

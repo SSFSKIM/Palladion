@@ -5130,7 +5130,15 @@ TEST(TextureBorder, ATextureLargerThanItIsRefusedByName) {
     EXPECT_EQ(r->state(), RecordingState::Refused);
     EXPECT_TRUE(r->refused().never());
     EXPECT_NE(r->refusal().find(named), std::string::npos) << r->refusal();
+    d.height = 4;
+    range = f.d().allocateTexture(f.d().residentBudget(), d, "padded");
+    EXPECT_EQ(range->state(), RangeState::Refused);
+    EXPECT_NE(range->refusal().find(named), std::string::npos) << range->refusal();
+    auto product = f.d().product(f.d().derivedBudget(), {{SlotKind::Texture, 0, d, "t"}}, "padded");
+    EXPECT_EQ(product->state(), ProductState::Refused);
+    EXPECT_NE(product->refusal().find(named), std::string::npos) << product->refusal();
     f.t->scriptFootprint(0);
+    EXPECT_EQ(f.d().allocateTexture(f.d().residentBudget(), d, "within")->state(), RangeState::Allocated);
 }
 
 TEST(TextureBorder, IsAPowerOfTwoOfAtLeast64KiB) {
@@ -6173,6 +6181,56 @@ TEST(FramePool, ABatchRetiresTheLeastRecentlyUsedChunksUpToItsShortfall) {
     EXPECT_EQ(f.t->framePool().idleBytes, 256 * KiB);
     Admission again = f.d().admit(f.d().frameBudget(), unit), beside = f.d().admit(f.d().frameBudget(), unit);
     EXPECT_TRUE(again.frame && beside.frame) << again.what << beside.what;
+}
+
+// Which idle chunks a batch frees: the least recently used first until they cover the shortfall, but none that the rest
+// cover it without. So small chunks a loop takes in every frame stay when a large one is needed, however old they are at
+// that moment, and a large one that nothing uses any more goes before a small one in use that would just cover it.
+TEST(FramePool, ABatchFreesNoChunkThatTheOthersCoverItsShortfallWithout) {
+    namespace np = detail::needplan;
+    using detail::MemKind;
+    const auto freed = [](uint64_t shortfall, std::vector<np::Idle> idle, uint64_t keepScratch = 0) {
+        np::Plan p;
+        p.outcome = np::Outcome::Batch, p.shortfall = shortfall, p.keep[0] = keepScratch;
+        std::vector<size_t> v = np::victims(p, idle);
+        std::sort(v.begin(), v.end());
+        return v;
+    };
+    const np::Idle s1{MemKind::Stream, 300, 1}, s2{MemKind::Stream, 1000, 2}, large{MemKind::Textures, 30000, 3};
+    EXPECT_EQ(freed(20000, {s1, s2, large}), std::vector<size_t>{2}) << "small ones went with the large one that covers";
+    EXPECT_EQ(freed(900, {s1, s2, large}), std::vector<size_t>{1}) << "an older small one covers: the large one stays";
+    EXPECT_EQ(freed(200, {s1, s2, large}), std::vector<size_t>{0});
+    EXPECT_EQ(freed(31000, {s1, s2, large}), (std::vector<size_t>{1, 2}));
+    // The stale one is the oldest: it goes, and what the loop takes every frame stays.
+    EXPECT_EQ(freed(900, {{MemKind::Textures, 30000, 1}, {MemKind::Stream, 1000, 2}}), std::vector<size_t>{0});
+    // Of two that either could stay, the one used later does.
+    EXPECT_EQ(freed(60500, {{MemKind::Scratch, 30000, 1}, {MemKind::Scratch, 30000, 2}, {MemKind::Textures, 40000, 3}}), (std::vector<size_t>{0, 2}));
+    // What the plan keeps never goes, whatever covers.
+    EXPECT_EQ(freed(900, {{MemKind::Scratch, 1000, 1}, {MemKind::Stream, 600, 2}, {MemKind::Stream, 700, 3}}, 1000), (std::vector<size_t>{1, 2}));
+}
+
+// The same on a device: at its bound, a request that needs a large chunk's room frees that chunk alone, and the small
+// stream chunks, idle for longer, serve the next frame without a make.
+TEST(FramePool, ABatchForALargeChunkLeavesTheSmallIdleOnes) {
+    DeviceOptions o;
+    o.budgets.frame = 8 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget& fb = f.d().frameBudget();
+    auto small = f.admit(0, 256 * KiB), large = f.admit(4 * MiB);
+    ASSERT_TRUE(small && large);
+    small->release(), large->release();
+    Reservation other;
+    other.textures = 5 * MiB;
+    Admission w = f.d().admit(fb, other);
+    ASSERT_FALSE(w.frame || w.refused.never()) << w.what;
+    const Reclaimed r = f.d().reclaim();
+    EXPECT_EQ(r.frameBytes[size_t(FrameKind::Scratch)], 4 * MiB);
+    EXPECT_EQ(r.frameBytes[size_t(FrameKind::Stream)], 0u) << "a small chunk went that the large one made needless";
+    w = f.d().admit(fb, other);
+    ASSERT_TRUE(w.frame) << w.what;
+    const uint64_t made = f.t->framePool().made;
+    EXPECT_TRUE(f.admit(0, 256 * KiB));
+    EXPECT_EQ(f.t->framePool().made, made);
 }
 
 // A chunk an admission makes outside the lock is its own until its frame takes it: another call's refusal at the bound

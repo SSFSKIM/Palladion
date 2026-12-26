@@ -55,7 +55,7 @@ from palladion.core import Equation, Flex, Grid, GridTrack, Node, Path, Text
 from palladion.core.nodes import ITEM_ALIGN, _Paint
 from palladion.expr import Expr
 from palladion.ir import schema_fb as fb
-from palladion.mobject.membership import is_item_group, owner_of, reachable
+from palladion.mobject.membership import is_item_group, owner_of, reachable, reading
 from palladion.mobject.typeset import (MeasureProviderUnset, RecordedBoxes, Typeset, TypesetRequest, node_request,
                                        measure_provider)
 from palladion.mobject.values import fold, is_expr
@@ -648,8 +648,14 @@ def solve(container, subject: str) -> dict[int, LayoutBox]:
     """The solved box of every node in `container`'s layout tree, by `id` of the core node,
     asked of the measure provider once per state of the tree. `subject` names what is read,
     for the message when there is no provider to ask."""
+    if reading.trees and (kept := reading.trees.get(id(chain(container)[-1]))) is not None:
+        return kept[3]
     nodes, result = _solved(container, subject)
-    return {id(n): b for n, b in zip(nodes, result.boxes, strict=True)}
+    boxes = {id(n): b for n, b in zip(nodes, result.boxes, strict=True)}
+    if reading.trees is not None:
+        root = chain(container)[-1]
+        reading.trees[id(root)] = root, nodes, result, boxes
+    return boxes
 
 
 def placed_ink(text):
@@ -667,6 +673,8 @@ def placed_ink(text):
 
 def _solved(container, subject):
     root = chain(container)[-1]
+    if reading.trees and (kept := reading.trees.get(id(root))) is not None:
+        return kept[1:3]
     request, nodes = _describe(root)
     provider, request = _prepared(request, nodes)
     cached = _SOLVED.get(root)

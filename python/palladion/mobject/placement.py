@@ -34,7 +34,7 @@ from . import manim_math as mm
 from . import at_line, plain_reads
 from .frame import Placed, add, affine_vector, inverse, less, mul, taken_in, turned
 from .membership import (item_group, item_group_above, keeps_shape, member_read, members_now, owner_of, reachable,
-                         scene_affine, scene_linear, to_scene)
+                         scene_affine, scene_linear, steady, to_scene)
 from . import stepping as _stepping
 from .slots import note_edit, note_shift
 from .stepping import CALL
@@ -202,10 +202,11 @@ class Placement:
         return self._base_box("points") is not None or self._base_box("anchor") is not None
 
     def _boundary_groups(self, carriers: list | None = None) -> list:
-        if self._BOUNDARY_ANCHORS:  # a VMobject: the anchors of its family
-            return [g for m in (self._carriers(reads=True) if carriers is None else carriers)
-                    for g in m._placed_groups(True)]
-        return self._all_groups()
+        with steady():
+            if self._BOUNDARY_ANCHORS:  # a VMobject: the anchors of its family
+                return [g for m in (self._carriers(reads=True) if carriers is None else carriers)
+                        for g in m._placed_groups(True)]
+            return self._all_groups()
 
     def _all_groups(self, skip: frozenset = frozenset()) -> list:
         """Manim's `get_all_points`: own points, then each submobject's, a member reached
@@ -423,7 +424,8 @@ class Placement:
     def _reduced(self, take_min: bool, dim: int) -> Lin:
         if _IN_CALL and (call := CALL.get()) is not None:
             return call.reduced(self, take_min, dim)
-        v = self._reduce_across_dimension(take_min, dim)
+        with steady():
+            v = self._reduce_across_dimension(take_min, dim)
         return Lin(0.0) if v is None else v
 
     def reduce_across_dimension(self, reduce_func, dim: int):
@@ -434,7 +436,8 @@ class Placement:
     def length_over_dim(self, dim: int):
         if (own := self._plain_points()) is not None:
             return float(own[:, dim].max()) - float(own[:, dim].min()) if len(own) else 0.0
-        return lin_sub(self._reduced(False, dim), self._reduced(True, dim)).value()
+        with steady():
+            return lin_sub(self._reduced(False, dim), self._reduced(True, dim)).value()
 
     @property
     def width(self):

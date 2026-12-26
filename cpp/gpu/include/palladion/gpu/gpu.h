@@ -957,7 +957,8 @@ struct SurfaceAnswer {
 // new (fresh == 0: exact matches and loans only, which a pool over a lowered limit still serves) or held + fresh <= L
 // (the fewest loans first). Else Batch when retiring idle chunks it keeps none of could make one fit (its bytes neither
 // idle nor kept, plus its fresh bytes, within L) and the frees already started do not: it sends exactly the shortfall
-// to their free, the least recently used first, and returns holding nothing. Else Wait.
+// to their free, the least recently used first but none that the others cover it without, and returns holding nothing. Else
+// Wait.
 // A commit is atomic: under the hold that decided it, the call takes its exact chunks and loans, counts all its fresh
 // bytes in `held` (one reservation, for one call), charges its budget chain and holds its surfaces; only the makes
 // are left, outside the lock, no room returned between them. Only the device refusing a make, or a limit lowered

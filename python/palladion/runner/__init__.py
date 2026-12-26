@@ -1187,7 +1187,9 @@ class Held:
 
     def __init__(self, command: list[str], environment: dict[str, str], package: Path):
         self.began, self.package = time.perf_counter(), package
-        self._said = tempfile.TemporaryFile("w+")  # shown only if it is the run's
+        # Shown only if it is the run's. A file: at a pipe that nobody reads any more it would end before it has tidied up.
+        self._said = tempfile.TemporaryFile()
+        self._shown, self._rest = 0, b""
         try:
             self._process = subprocess.Popen(command, env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                              stderr=self._said, text=True, process_group=0)
@@ -1196,26 +1198,52 @@ class Held:
             raise
 
     def publish(self, package: Path) -> subprocess.CompletedProcess | None:
-        """Gives the word, and waits for its end; `package` is the name its messages should have for its own.
-        None when it failed."""
+        """Gives the word, and waits for its end; `package` is the name its messages should have for its own. What it
+        says of why it takes long is shown as it comes, the rest once it has ended well. None when it failed."""
         p = self._process
         with contextlib.suppress(BrokenPipeError):  # it has failed
             p.stdin.write("publish\n")
             p.stdin.flush()
-        text = p.stdout.read()  # its input stays open: the end of it, if this process goes now, is a refusal still
-        p.wait()
+        over = threading.Event()
+
+        def notes() -> None:
+            while not over.wait(.2):
+                self._show(package)
+
+        shows = threading.Thread(target=notes, daemon=True)
+        shows.start()
+        try:
+            text = p.stdout.read()  # its input stays open: the end of it, if this process goes now, is a refusal still
+            p.wait()
+        finally:
+            over.set()
+            shows.join()
         p.stdout.close()
         with contextlib.suppress(BrokenPipeError):
             p.stdin.close()
         self.failed = p.returncode != EXIT_OK
         if not self.failed:
-            self._said.seek(0)
-            sys.stderr.write(self._said.read().replace(str(self.package), str(package)))
-            sys.stderr.flush()
+            self._show(package, whole=True)
         self._said.close()
         if self.failed:
             return None
         return subprocess.CompletedProcess(p.args, p.returncode, text)
+
+    def _show(self, package: Path, *, whole: bool = False) -> None:
+        """Its notes (`palladion master --hold` marks their lines) since the last call; `whole`: all else it said too."""
+        while data := os.pread(self._said.fileno(), 1 << 16, self._shown):  # it writes at the file's own place
+            self._shown += len(data)
+            self._rest += data
+        end = len(self._rest) if whole else self._rest.rfind(b"\n") + 1
+        kept = b""
+        for line in self._rest[:end].splitlines(keepends=True):
+            if whole or line.startswith(b"note\t"):
+                text = line.removeprefix(b"note\t").decode(errors="replace")
+                sys.stderr.write(text.replace(str(self.package), str(package)))
+            else:
+                kept += line
+        self._rest = kept + self._rest[end:]
+        sys.stderr.flush()
 
     def refuse(self) -> None:
         if self._process.poll() is None:

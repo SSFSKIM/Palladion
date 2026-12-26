@@ -607,6 +607,7 @@ class LoopChunks final : public ChunkPath {
       }
       const std::size_t before = made;
       take();
+      run.look();
       // After a file, so the first is the least it makes, and asking again gets on; or while it waits for one.
       if (stopped || (left.empty() ? closed : made == before) || !from.make_room()) continue;
       stop();  // just past a cut, so what is lost is what was drawn of the next chunk, and of the other encoder's

@@ -221,6 +221,23 @@ def test_the_spare_has_loaded_what_a_scene_of_plays_imports(bench):
     assert (code, out.splitlines()[-1:]) == (0, ["[]"]), said
 
 
+def test_a_run_in_the_spare_reads_nothing_of_the_sdk_from_disk(bench):
+    """Nor what a script's reads and layouts ask for, though the SDK opens its compiled parts by their files, which no
+    path leads to."""
+    script = bench.script("from_disk", """import importlib._bootstrap_external as B
+read, was = [], B._LoaderBasics.exec_module
+B._LoaderBasics.exec_module = lambda self, module: (read.append(module.__name__), was(self, module))[1]
+""" + BASE + """def build():
+    s = Scene(fps=30)
+    row = Flex(Text("one"), Text("two").copy(), gap=.5)
+    s.play(FadeIn(row))
+    print(row.width > 0, [name for name in read if name.startswith("palladion")])
+    return s
+""" + RUN)
+    code, out, said = bench.in_spare(lambda: bench.preview(script, "--build"))
+    assert (code, out.splitlines()[:1]) == (0, ["True []"]), said
+
+
 @pytest.mark.parametrize("spelled", ["scene.py", "./scene.py", "../process/scene.py", "link.py"])
 def test_the_script_is_named_as_the_caller_named_it(bench, spelled):
     script = bench.script("process", SCRIPTS["process"])

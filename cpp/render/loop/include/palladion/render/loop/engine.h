@@ -56,6 +56,7 @@
 // until its last recording completes, retries included, and hands InstanceContext::frame its context(); a producer gets
 // it back with FrameContext::from. Each pool thread owns one strip builder and one shape cache for its life, and the
 // loop opens a regions::WorkerScope over them around each describe, instantiate, retry and prepare, never around record.
+// Each has a builder of 2D coverage too, but that one frame of an edit at a time is made by a builder with every processor.
 //
 // Attribution is the interim one, the core's (core.h); the engine reads Device::errorCount() when asked.
 #pragma once
@@ -99,6 +100,8 @@ struct Described {
   // Of the graph's nodes that are made from another description than the frame's (graph::InstanceContext::node_frame), by
   // hash.
   std::map<ir::Hash, std::shared_ptr<const regions::FrameContext>> others;
+  // By context, the data of the frames beside it whose nodes are in the graph, by their offset (graph/neighbours.h).
+  std::vector<std::map<std::int32_t, std::shared_ptr<const regions::FrameContext>>> neighbours;
   std::shared_ptr<const graph::Graph> graph;
   std::shared_ptr<const graph::Canonical> canonical;
   std::shared_ptr<const graph::Plan> plan;
@@ -632,6 +635,8 @@ class Engine {
   };
   std::mutex estM_;
   Estimates estimates_;
+  struct Wide;
+  const std::unique_ptr<Wide> wide_;  // an edit's frame builds its 2D coverage on every processor
   std::map<const graph::Plan*, std::pair<std::weak_ptr<const graph::Plan>, std::uint64_t>> planHash_;
   std::map<gpu::Serial, Timing> timing_;
   mutable std::mutex placeM_;
