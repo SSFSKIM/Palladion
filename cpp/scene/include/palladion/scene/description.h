@@ -386,6 +386,7 @@ struct Kernel {
   /// once a camera and a picture's size have been said (render/patches), and the samples are theirs, 17 and 17 for each patch.
   /// Until then, and for who doesn't draw such, the samples are an even grid's.
   std::array<std::uint32_t, 2> bases{};
+  bool wide_cells = false;  // and its smallest cells may be twice as wide as a best picture's
   std::shared_ptr<const Patches> patches;
 };
 

@@ -138,6 +138,22 @@ TEST(Chooser, ALongFormulaHasTheFinestCells) {
   EXPECT_LT(patches("crease", 8), patches("crease", 4));
 }
 
+// An author who asked for the faster form gets the preview's cells in a master, and a preview as it is.
+TEST(Chooser, WideCellsAreThePreviews) {
+  Scenes all;
+  const auto patches = [&](const char* name, bool wide, double smallest) {
+    const Shape s = shape(name);
+    scene::Draw3 d = all.draw(s, 0);
+    d.kernel.wide_cells = wide;
+    return by_the_picture(all.frame({d}, s.flight(0)), all.find, {540, smallest})->scene3->draw(0).kernel.patches->count;
+  };
+  for (const char* const name : {"storm", "crease"}) {
+    EXPECT_LT(patches(name, true, 4), patches(name, false, 4)) << name;
+    EXPECT_EQ(patches(name, true, 8), patches(name, false, 8)) << name;
+  }
+  EXPECT_EQ(patches("crease", true, 4), patches("crease", false, 8));
+}
+
 // A model that is ten times as large and ten times as far off is the same picture.
 TEST(Chooser, AModelStandsWhereItsDrawPutsIt) {
   Scenes all;

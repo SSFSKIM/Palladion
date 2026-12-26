@@ -1184,6 +1184,7 @@ class _Emitter:
                 if patches is not None:
                     fb.ParametricSurfaceAddUPatches(b, patches[0])
                     fb.ParametricSurfaceAddVPatches(b, patches[1])
+                    fb.ParametricSurfaceAddWideCells(b, n.by_picture == "fast")
                 st, src = fb.SurfaceSource.ParametricSurface, fb.ParametricSurfaceEnd(b)
             else:
                 # What images and a shader lie by, where there are some: the same mesh without any keeps its bytes.

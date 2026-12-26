@@ -170,7 +170,8 @@ std::shared_ptr<const scene::Patches> chosen(const scene::Draw3& d, const eval::
   Rule rule;
   // Where formulas are interpreted, the light on a long one comes from its triangles' corners and not from the formula at the
   // pixel (view3d/src/formula_hits.cpp, kMostInstructions). Cells twice as wide would show there, as a rougher sea.
-  rule.smallest = of->misses->steps() >= kWaves ? std::min(choice.smallest, Rule{}.smallest) : choice.smallest;
+  constexpr double kBest = Rule{}.smallest;
+  rule.smallest = choice.smallest > kBest && of->misses->steps() >= kWaves ? kBest : k.wide_cells ? std::max(choice.smallest, 2 * kBest) : choice.smallest;
   return std::make_shared<const scene::Patches>(packed(grid_of(*of->misses, now, *kept, stand_of(d, origin), eye, rule, numbers)));
 }
 

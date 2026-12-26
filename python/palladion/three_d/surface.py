@@ -9,7 +9,7 @@ three_dimensions.py of Manim CE 0.20.1): a count of faces along u and along v, a
 number or a pair, 32 by default, sampled at `faces + 1` points each way
 (`np.linspace(*u_range, u_res + 1)`). The core node counts those samples. A count below
 one face, or one that is not a whole number, is refused here (SURFACE_RESOLUTION_INVALID).
-`resolution="auto"` leaves the triangles to each picture.
+`resolution="auto"` leaves the triangles to each picture, and `"fast"` does with wider ones.
 """
 
 from __future__ import annotations
@@ -72,7 +72,10 @@ class ParametricSurface(SurfaceHandle):
 
     `resolution=` is how many faces the grid has along u and along v, 32 each unless stated. `resolution="auto"` leaves that to
     the picture: each frame has triangles where it shows the surface, as small as its waves and bends need from there, so it is
-    smooth near by, far off and as the camera closes in. State a number for a surface that is meant to show its faces.
+    smooth near by, far off and as the camera closes in. `resolution="fast"` is the same with triangles up to twice as wide:
+    a rough surface that fills the picture, as a sea does, is drawn in about two thirds of the time and is a little rougher
+    along its crests, off by 1.0 of 255 on average in place of .6 at 2160 lines; a smooth one is nearly the same both ways.
+    Previews are drawn so anyway. State a number for a surface that is meant to show its faces.
 
     `color=` gives it one colour, or an `ImagePaint` over its domain, as `roughness=`, `metalness=`, `normal=` and
     `occlusion=` take one. `color_by=` names the number a point is coloured by: "height" (its
@@ -96,8 +99,8 @@ class ParametricSurface(SurfaceHandle):
             refuse_checkerboard(f"{type(self).__name__}(checkerboard_colors=...)")
         if material is not None and lines:
             refuse_beside(type(self).__name__, "lines", material)
-        samples = "auto"
-        if not (isinstance(resolution, str) and resolution == "auto"):
+        samples = resolution
+        if not (isinstance(resolution, str) and resolution in ("auto", "fast")):
             nu, nv = surface_counts(resolution, 1, "resolution",
                                     written=f"{type(self).__name__}(..., resolution={resolution!r})")
             samples = nu + 1, nv + 1

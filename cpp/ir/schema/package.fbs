@@ -1118,6 +1118,8 @@ table ParametricSurface {
   /// then has as many triangles as its picture shows of the surface, and the samples are an even grid's, for who can't cut it so.
   u_patches:uint (id: 9);
   v_patches:uint (id: 10);
+  /// Of such a surface: its smallest triangles are twice as wide as a best picture's, for a faster frame.
+  wide_cells:bool (id: 11);
 }
 
 /// A triangle mesh: a MeshData resource.

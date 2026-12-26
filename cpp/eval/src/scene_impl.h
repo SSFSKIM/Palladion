@@ -229,6 +229,7 @@ struct KernelInfo {
   std::shared_ptr<const Program> values;  // null where there is none
   std::uint32_t u_samples = 0, v_samples = 0;
   std::array<std::uint32_t, 2> patches{};  // of one that asks for triangles by the picture: the coarsest ones, along u and v
+  bool wide_cells = false;                 // and whether for the faster form
   std::array<double, 4> domain{};  // u_min, u_max, v_min, v_max
 };
 inline constexpr std::uint32_t kTimeLeaf = 0xFFFFFFFFu;

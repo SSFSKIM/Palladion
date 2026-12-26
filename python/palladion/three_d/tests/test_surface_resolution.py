@@ -116,16 +116,22 @@ def _patches(surface):
             of.Init(nodes.Nodes(i).Kind().Bytes, nodes.Nodes(i).Kind().Pos)
             made = fb.ParametricSurface()
             made.Init(of.Source().Bytes, of.Source().Pos)
-            return (made.USamples(), made.VSamples()), (made.UPatches(), made.VPatches())
+            return (made.USamples(), made.VSamples()), (made.UPatches(), made.VPatches()), made.WideCells()
     raise AssertionError("no surface")
 
 
 def test_auto_leaves_the_triangles_to_the_picture():
-    assert _patches(ParametricSurface(_plane, resolution=(4, 6))) == ((5, 7), (0, 0))
-    grid, patches = _patches(ParametricSurface(_plane, resolution="auto"))
+    assert _patches(ParametricSurface(_plane, resolution=(4, 6))) == ((5, 7), (0, 0), False)
+    grid, patches, wide = _patches(ParametricSurface(_plane, resolution="auto"))
+    assert not wide
     assert patches == (1, 1) and min(grid) > 100  # and an even grid for who can't
     assert _patches(ParametricSurface(lambda u, v: (u, 9 * v, 0), resolution="auto"))[1] == (1, 8)
     assert _patches(ParametricSurface(lambda u, v: (1000 * u, v, 0), resolution="auto"))[1] == (64, 1)
+
+
+def test_fast_is_auto_with_wider_cells():
+    auto, fast = (_patches(ParametricSurface(_plane, resolution=word)) for word in ("auto", "fast"))
+    assert fast == (*auto[:2], True)
 
 
 def test_the_coarsest_patches_are_about_square_whatever_the_formula_reads():
@@ -145,6 +151,7 @@ def test_the_core_node_says_auto_too():
     assert not node.by_picture and node.samples == (5, 5)
     with pytest.warns(SurfaceKeywordWarning):
         node.resolution = "auto"
-    assert node.by_picture
-    with pytest.raises(DiagnosticError, match='or "auto", not \'fine\''):
+    assert node.by_picture == "auto"
+    assert Surface(_plane, samples="fast").by_picture == "fast"
+    with pytest.raises(DiagnosticError, match='or "auto" or "fast", not \'fine\''):
         ParametricSurface(_plane, resolution="fine")

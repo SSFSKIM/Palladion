@@ -6307,8 +6307,16 @@ class ParametricSurface(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 0
 
+    # Of such a surface: its smallest triangles are twice as wide as a best picture's, for a faster frame.
+    # ParametricSurface
+    def WideCells(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
 def ParametricSurfaceStart(builder):
-    builder.StartObject(11)
+    builder.StartObject(12)
 
 def ParametricSurfaceAddX(builder, x):
     builder.PrependUint32Slot(0, x, 0)
@@ -6342,6 +6350,9 @@ def ParametricSurfaceAddUPatches(builder, uPatches):
 
 def ParametricSurfaceAddVPatches(builder, vPatches):
     builder.PrependUint32Slot(10, vPatches, 0)
+
+def ParametricSurfaceAddWideCells(builder, wideCells):
+    builder.PrependBoolSlot(11, wideCells, 0)
 
 def ParametricSurfaceEnd(builder):
     return builder.EndObject()

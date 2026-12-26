@@ -73,6 +73,6 @@
 # 71 (likewise): a shader's surface below Copies with values of the row, a copy's own Opacity, and a shader's surface that lets
 #     light through (no new fields).
 # 72 (likewise): a surface that shuts a space in, which a camera inside sees from within: Surface.closed, closed_box.
-# 73 (likewise): triangles by the picture: ParametricSurface.u_patches and v_patches.
+# 73 (likewise): triangles by the picture: ParametricSurface.u_patches, v_patches and wide_cells.
 version = 73
 fingerprint = "898a1f6afb9633e9d5ffa1f7f8c951c63864f78784fd1c25e4450424f097266a"
