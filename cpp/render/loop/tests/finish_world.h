@@ -280,7 +280,7 @@ inline std::shared_ptr<const graph::RegistrySnapshot> finish_registry(const Fini
     const auto at = stands.find(out.group);
     if (at == stands.end()) return false;
     f.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
-    if (!o.one_plane) f.exec = captured(std::move(f.exec), f.id, out.kind == output_kind_id(OutputKind::Surface10) ? 10 : 8, 1);
+    if (!o.one_plane) f.exec = captured(std::move(f.exec), f.id, out.kind == output_kind_id(OutputKind::Surface10) ? 10 : 8, std::uint32_t(f.chain.size() - 1));
     out.group = at->second;
     return true;
   });

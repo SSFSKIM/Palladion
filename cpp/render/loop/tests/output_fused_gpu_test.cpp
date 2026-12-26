@@ -13,6 +13,7 @@
 #include "palladion/graph/instance.h"
 #include "palladion/graph/plan.h"
 #include "palladion/graph/preset.h"
+#include "palladion/render/loop/finish.h"
 #include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/regions/composite.h"
 
@@ -70,9 +71,13 @@ void producer(Registry& r, const char* kind, const char* form, const char* entry
   for (auto cls : i.classes) ASSERT_TRUE(r.prefer(i.kind, cls, {i.id}, &why)) << why;
 }
 
+constexpr char kGlow[] = "check.glow source";
+std::string finished_name(FusedOutput o) { return std::string("loop.finished.") + name(o); }
+
 // With the surface kinds' two planes, or the linear ones, and engine.out.surface10 as `form` has it; the overlay as
 // motion.overlay.v1, or as v2.
-std::shared_ptr<const RegistrySnapshot> registry(FusedOutput form, bool tiled) {
+// `finishes`: also the finish, the forms that have it between the two, and a small picture for it.
+std::shared_ptr<const RegistrySnapshot> registry(FusedOutput form, bool tiled, bool finishes = false) {
   const bool one_plane = linear(form);
   Registry r;
   register_today_kinds(r);
@@ -102,6 +107,26 @@ std::shared_ptr<const RegistrySnapshot> registry(FusedOutput form, bool tiled) {
     if (linear(o) || planar(o)) f.chain.back().group = surface(kind_of(o)).id;
     EXPECT_TRUE(r.add_fused(std::move(f), &why)) << why;
   }
+  if (finishes) {
+    register_finish(r, [&](FusedForm& f) {
+      if (f.chain.size() != 3) return false;
+      for (FusedOutput o : kFusedOutputs) {
+        if (f.id != finished_name(o)) continue;
+        if (one_plane ? planar(o) : linear(o)) return false;
+        f.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
+        if (planar(o)) f.exec = captured(std::move(f.exec), f.id, bits_of(o), 2);
+        if (linear(o) || planar(o)) f.chain.back().group = surface(kind_of(o)).id;
+      }
+      return true;
+    });
+    NodeKind k = *r.kind(kFinishSource);
+    k.id = kGlow, k.inputs.clear(), k.params.clear();
+    ASSERT_TRUE(r.add_kind(std::move(k), &why)) << why;
+    producer(r, kGlow, kGlowSource, "csGlow", [](RecordContext& c, gpu::PassEncoder* e) {
+      const OverlayPush p{e->address(c.uses[0][0]), U(glow_source_bytes(c.width, c.height) / 12), 1, 0};
+      e->dispatch(c.pipelines[0], &p, sizeof p, (p.width + 63) / 64);
+    }, [](const SizeContext& c) { return std::vector<std::vector<A>>{{glow_source_bytes(c.width, c.height)}, {}}; });
+  }
   producer(r, "engine.view3d", kStoredView, "csView", [](RecordContext& c, gpu::PassEncoder* e) {
     const auto& u = c.uses[0];
     const ViewPush p{e->address(u[3]), c.width, c.height, c.width * c.height, 0, e->handle(u[0]), e->handle(u[1]), e->handle(u[2])};
@@ -129,6 +154,7 @@ struct Inputs {
   const char* transform;
   const char* output = "sRGB";
   float background = 0;  // grey, sRGB-encoded
+  bool finish = false;
 };
 
 std::shared_ptr<const scene::FrameDescription> describe(const Inputs& in, U width, U height) {
@@ -177,8 +203,23 @@ void frame(gpu::Device& dev, const std::shared_ptr<const RegistrySnapshot>& reg,
   std::string why;
   const auto preset = resolve_preset(*p, *reg, dev.deviceClass(), dev.facts(), &why);
   ASSERT_TRUE(preset) << why;
-  const auto desc = describe(in, width, height);
-  const auto built = build_today(*desc, *reg, {{kind_of(form)}, false, false});
+  auto desc = describe(in, width, height);
+  FinishBy finish;
+  if (in.finish) {
+    auto d = std::make_shared<scene::FrameDescription>(*desc);
+    auto its = std::make_shared<scene::Finish>();
+    its->exposure = 1.5f;
+    d->finish = its, d->above_white = true;
+    desc = d;
+    finish = [&](GraphBuilder& b, NodeRef light, const auto&, const std::optional<Seen>& seen) {
+      Finish f;
+      f.exposure = 1.5f, f.bloom = .2f, f.bloom_from = .6f, f.contrast = 1.2f, f.saturation = 1.1f, f.grain = .01f, f.vignette = .4f;
+      std::optional<NodeRef> fixed;
+      if (seen && seen->overlay.from == Input::From::Node) fixed = seen->overlay.node;
+      return add_finish(b, light, b.add(kGlow, {}, {}), fixed, f, {.grain_seed = 7, .above_white = true, .bits = bits_of(form), .look = in.view ? 1u : 0u});
+    };
+  }
+  const auto built = build_today(*desc, *reg, {{kind_of(form)}, false, false}, {}, {}, nullptr, {}, nullptr, finish);
   ASSERT_TRUE(built.graph) << built.errors.at(0).message;
   const Canonical canon = canonical(*built.graph);
   const Lowered lowered = lower(canon.shape, *preset, *reg);
@@ -203,13 +244,18 @@ void frame(gpu::Device& dev, const std::shared_ptr<const RegistrySnapshot>& reg,
   const Unit& unit = inst.instance->units[0];
   std::set<std::string> ran;
   chunks = 0;
-  for (const PassSite& s : unit.passes)
-    if (s.kind == PassSite::Kind::Work) {
-      const std::string& id = inst.instance->works[s.work].implementation;
-      ran.insert(id);
-      chunks += id == name(form) && s.tmpl == 0;
-    }
-  ASSERT_EQ(ran.contains(name(form)), fused);
+  const std::string one = in.finish ? finished_name(form) : name(form);
+  U coding = 0;  // the pass that writes the output, after those of the finish
+  for (int count = 0; count < 2; ++count)
+    for (const PassSite& s : unit.passes)
+      if (s.kind == PassSite::Kind::Work) {
+        const std::string& id = inst.instance->works[s.work].implementation;
+        ran.insert(id);
+        if (id != one) continue;
+        if (count) chunks += s.tmpl == coding;
+        else if (!planar(form)) coding = std::max(coding, U(s.tmpl));
+      }
+  ASSERT_EQ(ran.contains(one), fused);
   ASSERT_EQ(ran.contains("motion.composite"), !fused);
   auto a = dev.admit(dev.frameBudget(), unit.reservation);
   ASSERT_TRUE(a.frame) << a.what;
@@ -290,6 +336,34 @@ TEST(FusedOutputsGpu, EveryFormWritesTheChainsBytes) {
           if (in.view && width > 2) {  // of many colours, so that equal bytes say something
             EXPECT_GT(std::set<std::uint8_t>(chain.begin(), chain.end()).size(), 16u);
           }
+        }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// The same with a finish between the composite and the output.
+TEST(FusedOutputsGpu, AFinishedPictureIsTheChainsWhereItIsComposedToo) {
+  PLD_GPU_OPEN(dev, tk::options());
+  for (FusedOutput form : kFusedOutputs) {
+    if (wide(form)) continue;
+    const auto reg = registry(form, false, true);
+    std::string why;
+    const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
+    ASSERT_TRUE(pl) << why;
+    for (Inputs in : {Inputs{true, true, "AgX"}, {true, false, "AgX"}, {false, true, "AgX"}})
+      for (const auto& [width, height] : {std::pair<U, U>{128, 72}, {1366, 35}, {65, 33}, {17, 9}})
+        for (A ns : {0, 20'000}) {
+          in.finish = true;
+          SCOPED_TRACE(std::string(name(form)) + (in.view ? " view" : "") + (in.overlay ? " overlay " : " ") + std::to_string(width) + "x" + std::to_string(height) +
+                       " dispatch_ns " + std::to_string(ns));
+          std::vector<std::uint8_t> chain, one;
+          U chunks = 0;
+          ASSERT_NO_FATAL_FAILURE(frame(*dev, reg, pl, form, in, width, height, ns, false, chain, chunks));
+          ASSERT_NO_FATAL_FAILURE(frame(*dev, reg, pl, form, in, width, height, ns, true, one, chunks));
+          ASSERT_FALSE(chain.empty());
+          if (linear(form)) chain = tight(chain, form, width, height), one = tight(one, form, width, height);
+          EXPECT_TRUE(one == chain);
+          EXPECT_GT(std::set<std::uint8_t>(chain.begin(), chain.end()).size(), 16u);
         }
   }
   EXPECT_TRUE(tk::noErrors(*dev));

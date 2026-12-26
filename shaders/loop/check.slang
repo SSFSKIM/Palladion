@@ -149,6 +149,15 @@ void csOverlay(uint3 t : SV_DispatchThreadID) {
     if (t.x >= gOverlay.width || t.y >= gOverlay.height) return;
     gOverlay.records[t.y * gOverlay.width + t.x] = inkAt(t.xy);
 }
+// A small picture for a finish (palladion/glow_source.slang): three words a cell, some of much light and most of none.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csGlow(uint3 t : SV_DispatchThreadID) {
+    if (t.x >= gOverlay.width) return;  // of cells
+    const float bright = pcg(t.x) % 5u == 0u ? 40.0 : 0.0;
+    uint3* to = (uint3*)gOverlay.records;
+    to[t.x] = uint3(halves(bright * float4(draw(t.x, 50u), draw(t.x, 51u), draw(t.x, 52u), draw(t.x, 53u))), 0u);
+}
 // motion.overlay.v2 of the same values.
 [shader("compute")]
 [numthreads(1, 1, 1)]
