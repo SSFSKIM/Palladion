@@ -10,7 +10,7 @@ import numpy as np
 
 from palladion.core import FormCaster, Path, SoftPicture
 from palladion.core.scene import SceneInvalid
-from palladion.expr import Expr, lift
+from palladion.expr import Expr
 from palladion.ir import schema_fb as fb
 from palladion.mobject.effects import _number
 from palladion.mobject.handle import Mobject
@@ -60,7 +60,10 @@ def stood(root, lamp, screen: _Screen) -> FormCaster:
     points = screen.get_all_points()[:, :2]
     points = np.array([[as_it_begins(v) if isinstance(v, Expr) else float(v) for v in p] for p in points])
     wide = np.ptp(points, 0) if len(points) else np.ones(2)
-    x, y, z = (float(as_it_begins(lift(lamp._lamp.read_world(k)))) for k in (12, 13, 14))
+    x, y, z = (as_it_begins(v) if isinstance(v, Expr) else float(v) for v in lamp._lamp.base("translation"))
+    if not lamp.far:
+        a, b, c, d, e, f = _paint._scene_from_local(lamp.node)
+        x, y = a * x + c * y + e, b * x + d * y + f
     if z <= 0:
         raise SceneInvalid("what a lamp shines through stands between it and the picture, and as the film begins this one isn't before the picture", lamp.node.site)
     root.add(picture := SoftPicture(screen.node, tinted=True))
