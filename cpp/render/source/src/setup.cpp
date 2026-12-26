@@ -26,7 +26,9 @@
 #include "palladion/render/rows/rows.h"
 #include "palladion/render/shadows/shadows.h"
 #include "palladion/render/materials/materials.h"
+#include "palladion/render/materials/space.h"
 #include "palladion/render/sky/sky.h"
+#include "palladion/render/view3d/bodies.h"
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/glow.h"
 #include "palladion/render/view3d/lit.h"
@@ -85,6 +87,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
   view3d::register_copies_kind(r), view3d::register_copies(r);
   graph::register_engine_forms(r);
   graph::register_graph_tuning(r);
+  view3d::register_bodies(r);
   view3d::register_view3d(r, parts.reads == regions::ViewReads::ActiveTiles ? view3d::ViewStorage::Recyclable
                                                                             : view3d::ViewStorage::Stored,
                           view3d::CountLinks::Granted, view3d::TileResolve::PerFrame, cards,
@@ -132,6 +135,7 @@ std::shared_ptr<const graph::RegistrySnapshot> add_shaders(const graph::Registry
                                                            std::shared_ptr<const package::Package> shaders) {
   graph::Registry r(base);
   package::add_shaders(r, shaders);
+  materials::add_space(r, shaders);
   materials::add_materials(r, std::move(shaders), reads_cards(base));
   return r.freeze();
 }
