@@ -103,14 +103,14 @@ class Model(NamedTuple):
     kind: str
     files: tuple[str, ...]
     program: str
-    usual_s: int  # what a job takes: the estimate
+    usual_s: int  # what a job takes on a card of 24 GB: the estimate
     most_s: int  # after which it is stopped
 
 
 MODELS = {
-    "flux-2-klein-4b": Model("image", ("flux-2-klein-4b", "qwen3-4b", "flux2-vae"), "comfyui", 30, 600),
-    "pixal3d": Model("mesh", ("pixal3d", "dino-v3-l", "trellis-2-shape", "trellis-2-texture", "birefnet"), "comfyui", 240, 1500),
-    "skintokens": Model("skeleton", ("skintokens", "skintokens-vae", "qwen3-0.6b-shape", "qwen3-0.6b-saying"), "skintokens-code", 60, 3600),
+    "flux-2-klein-4b": Model("image", ("flux-2-klein-4b", "qwen3-4b", "flux2-vae"), "comfyui", 12, 600),
+    "pixal3d": Model("mesh", ("pixal3d", "dino-v3-l", "trellis-2-shape", "trellis-2-texture", "birefnet"), "comfyui", 140, 1500),
+    "skintokens": Model("skeleton", ("skintokens", "skintokens-vae", "qwen3-0.6b-shape", "qwen3-0.6b-saying"), "skintokens-code", 90, 3600),
 }
 
 
