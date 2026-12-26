@@ -80,7 +80,7 @@ def _view(emitter, n: Footage) -> int:
             raise ValueError(f"{n.label or 'a view'}: nothing of what it is to show is on the scene")
         if only and v.lamps:
             room = lighting.room_of(v.only[0])
-            only = nodes((*v.only, *(x for x in emitter.nodes if isinstance(x, Light) and (vars(x).get("stands_in") or lighting.room_of(x)) is room)))
+            only = nodes((*v.only, *(x for x in emitter.nodes if isinstance(x, Light) and (vars(x).get("_stands_on") or lighting.room_of(x)) is room)))
         if only or but:
             fb.ThingsStart(b)
             if only:

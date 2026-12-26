@@ -456,7 +456,7 @@ class Scene:
         lamps = lighting.default_lamps(own, self.fill_light) if self.default_lights else []
         for space, nodes in rooms if self.default_lights else ():
             for lamp in lighting.default_lamps(nodes, self.fill_light):
-                lamp.stands_in = space  # a node of its own, `_emit` puts it there
+                lamp._stands_on = space  # a node of its own, `_emit` puts it there
                 lamps.append(lamp)
         return lamps if camera is None else [camera, *lamps]
 
@@ -885,7 +885,7 @@ def _typed(main_file: str) -> str | None:
 
 def _stands_in(lamp: N.Light) -> N.Node | None:
     """The Space that a lamp stands in, one that the scene adds too, or None for the scene itself."""
-    return vars(lamp).get("stands_in") or lighting.room_of(lamp)
+    return vars(lamp).get("_stands_on") or lighting.room_of(lamp)
 
 
 def layout_wire(slots: list[N.Node]) -> tuple[bytes, tuple[int, ...]]:
@@ -1905,7 +1905,7 @@ class _Emitter:
             stack.extend((c, idx) for c in reversed(n.children if only is None else only.children(n)))
         for lamp in s._lamps_to_write(order if only is None else None):
             self.node_index[id(lamp)] = len(order)
-            space = vars(lamp).get("stands_in")
+            space = vars(lamp).get("_stands_on")
             order.append((lamp, 0 if space is None else self.node_index[id(space)]))
         self.nodes = [n for n, _ in order]  # holds the lamps too, so that no other object takes one's id
         # The tracks, grouped before the nodes are written: a StepTrail names its holder's track by
