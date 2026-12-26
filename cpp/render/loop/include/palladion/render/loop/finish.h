@@ -14,7 +14,7 @@
 // The spread. A width is a Gaussian's, in the frame's height, so a small preview glows like the film. A light smaller than a
 // pixel, moved by any part of one, moves its glow with it. The light that is spread is missing where it came from, as in a
 // lens: of the picture's own light, what is above the level. Past the frame's edge there is no light, and what would have come
-// from there is taken as bright as the widest spread is near it.
+// from there is taken as bright as the picture is near that place, by the least of what the widths find there.
 //
 // The veil (`glare`) is what light many times brighter than white lays over the whole picture, in an eye and in a lens. At `a`
 // degrees from light of `E`, in multiples of white times steradians, it is 10 E / (a^2 + 0.25^2): Stiles and Holladay's rule. That

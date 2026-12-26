@@ -236,13 +236,13 @@ void gather<let VEIL : bool>(uint3 t) {
     const float4 middle = readUp(g.middle, g.spread.grid[1], cell, 4.0);
     const float3 wide = readUp(g.wide, g.spread.grid[2], cell, 16.0).rgb;
     // Past the picture's edge there is no light to spread, and near it a bright picture would darken. What is missing there is
-    // taken to be as bright as the widest width's mean of the picture: an even picture stays as it is, and a lamp that touches
-    // the edge does not flare.
+    // taken to be as bright as the picture is near that place by each width's mean, by the darkest of them: an even picture
+    // stays as it is, and a lamp near the edge gets nothing back of its own glow, for the narrow width doesn't see it from there.
     const float2 at = float2(cell) + 0.5, extent = float2(g.spread.extent) / float(g.spread.cell);
     float inside[5];
     for (uint i = 0; i < 5u; ++i) inside[i] = insideOf(at, extent, g.spread.across[i].x);
-    const float3 past = wide / inside[2];
-    const float pastHot = middle.a / inside[4];
+    const float3 past = min(min(narrow.rgb / inside[0], middle.rgb / inside[1]), wide / inside[2]);
+    const float pastHot = min(narrow.a / inside[3], middle.a / inside[4]);
     const float3 bloom = (0.40 * (narrow.rgb + (1.0 - inside[0]) * past) + 0.33 * (middle.rgb + (1.0 - inside[1]) * past)) + 0.27 * (wide + (1.0 - inside[2]) * past);
     const float hot = 0.7 * (narrow.a + (1.0 - inside[3]) * pastHot) + 0.3 * (middle.a + (1.0 - inside[4]) * pastHot);
     float3 all = g.spread.bloom * bloom + (g.spread.halation * hot) * float3(1.0, 0.22, 0.04);
