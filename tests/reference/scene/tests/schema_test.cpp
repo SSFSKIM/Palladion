@@ -59,7 +59,7 @@ TEST(ExactSceneSchema, EveryValueIsKnown) {
   const std::map<std::string, Names> known = {
       {"LightKind", {"Directional", "Environment", "Rectangle", "Sky", "Fill", "Ball"}},
       {"SurfaceSource", {"NONE", "ParametricSurface", "MeshResource"}},
-      {"SurfaceMapKind", {"Color", "MetalRoughness", "Normal", "Occlusion", "Emission", "Cut", "Specular", "Coat", "CoatNormal", "Anisotropy", "Sheen"}},
+      {"SurfaceMapKind", {"Color", "MetalRoughness", "Normal", "Occlusion", "Emission", "Cut", "Specular", "Coat", "CoatNormal", "Anisotropy", "Sheen", "Inside"}},
       {"SurfaceValue", {"X", "Y", "Z", "Formula", "Vertex"}},
       {"Interpolation", {"Encoded", "Linear", "OkLab"}},
       {"Projection", {"Perspective", "Orthographic"}},
@@ -74,7 +74,7 @@ TEST(ExactSceneSchema, EveryValueIsKnown) {
         "Footage",  // its picture, which no package holds, is refused where a surface wears it
         "SubdivMesh", "VolumeField", "PointSplatCloud", "ImplicitExpr", "Sliced4D", "SpaceDescriptor", "AudioStemNode"}},  // refused
       {"PropertyId",
-       {"Translation", "Rotation", "Angle", "Scale", "Opacity", "Visible", "BaseColor", "Metalness", "Roughness", "Emission", "CutColor", "RestSize", "LightColor", "Strength",
+       {"Translation", "Rotation", "Angle", "Scale", "Opacity", "Visible", "BaseColor", "Metalness", "Roughness", "Emission", "CutColor", "RestSize", "InsideShare", "LightColor", "Strength",
         "Illuminance", "VerticalFov", "OrthoHeight", "NearClip", "FarClip", "ExposureEv100", "ColorByShare", "Power", "HorizonColor",
         "GroundColor", "LayerOpacity", "Skew", "FocusDistance", "Aperture", "LensShift",
         "LampRadius", "ConeAngle", "ConeSoftness",  // of a Ball

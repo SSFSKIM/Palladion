@@ -95,7 +95,8 @@ TEST(Cuts, WhatABodyIsMadeOfIsSaidByWhatCanSayIt) {
        }, ""},
       {"which is no Inside", [](Opened& s, std::uint32_t, S::SurfaceT& m) { m.inside = s.group; }},
       {"which is no Inside", [](Opened&, std::uint32_t, S::SurfaceT& m) { m.inside = 99; }},
-      {"bounds no body", [](Opened&, std::uint32_t, S::SurfaceT& m) { m.body = false; }},
+      {"bounds no body", [](Opened& s, std::uint32_t, S::SurfaceT& m) { m.body = false, s.node(s.group).cut_by = {s.cutters[0]}, s.node(s.solid).cut_by = {}; }},
+      {"", [](Opened& s, std::uint32_t, S::SurfaceT& m) { m.body = false, s.node(s.group).cut_by = {}, s.node(s.solid).cut_by = {}; }, ""},  // for light that wanders
       {"which is no Shader", [](Opened& s, std::uint32_t i, S::SurfaceT&) { s.node(i).kind.AsInside()->shader = s.group; }},
       {"whose type is no IMatter", [](Opened& s, std::uint32_t i, S::SurfaceT&) {
          const auto paper = s.shader(S::ShaderPoint::SurfaceMaterial, "Paper", "paper");

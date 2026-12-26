@@ -268,6 +268,7 @@ class PropertyId(object):
     SheenRoughness = 85
     CutColor = 86
     RestSize = 87
+    InsideShare = 88
 
 
 # What a Read reads of a node (C3 AD6), at the instant being evaluated.
@@ -506,7 +507,8 @@ class SurfaceSource(object):
 # opacity, its alpha: the surface is there where that is at least Surface.cut. Specular multiplies Specular by its alpha.
 # Coat multiplies Coat by its red and CoatRoughness by its green, and CoatNormal leans the coat's normal as Normal the
 # surface's own. Anisotropy multiplies Anisotropy by its blue, and its red and green, 2 rg - 1, are the way of it, turned by
-# AnisotropyTurn, in the tangent's plane. Sheen multiplies Sheen by its colour and SheenRoughness by its alpha.
+# AnisotropyTurn, in the tangent's plane. Sheen multiplies Sheen by its colour and SheenRoughness by its alpha. Inside multiplies
+# InsideShare by its red.
 class SurfaceMapKind(object):
     Color = 0
     MetalRoughness = 1
@@ -519,6 +521,7 @@ class SurfaceMapKind(object):
     CoatNormal = 8
     Anisotropy = 9
     Sheen = 10
+    Inside = 11
 
 
 # Takes away what lies inside it from the solids whose nodes name it (Node.cut_by). It draws nothing. Its node carries it:
@@ -6874,7 +6877,8 @@ class Surface(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 4294967295
 
-    # An Inside, of a Surface that states `body`: what the body is made of below its skin; else 0xFFFFFFFF.
+    # An Inside: what the body is made of below its skin; else 0xFFFFFFFF. Of a Surface that states `body`, or of a mesh with holes, as
+    # most figures are at the neck and the wrists: light that wanders in it is lost there. Such a one can't be cut (INSIDE_INVALID).
     # Surface
     def Inside(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(32))

@@ -199,10 +199,16 @@ class Check {
 
   void inside(std::uint32_t node, const std::string& what) { add(ir::code("INSIDE_INVALID"), node, name_of(comp_, node) + " " + what); }
 
+  bool is_cut(std::uint32_t i) const {
+    const S::Node& n = *nodes_.Get(i);
+    if (n.cut_by() && n.cut_by()->size()) return true;
+    return n.parent() >= 0 && std::uint32_t(n.parent()) < i && is_cut(std::uint32_t(n.parent()));
+  }
   void body(std::uint32_t i, const S::Surface& s) {
     if (s.inside() != kNoNode) {
       if (s.inside() >= nodes_.size() || !nodes_.Get(s.inside())->kind_as_Inside()) inside(i, "is made inside of " + name_of(comp_, s.inside()) + ", which is no Inside");
-      else if (!s.body()) inside(i, "is made inside of " + name_of(comp_, s.inside()) + " and bounds no body");
+      else if (s.body_with() != kNoNode) inside(i, "is made inside of " + name_of(comp_, s.inside()) + " beside others that bound its body: the first of them says it for all");
+      else if (!s.body() && is_cut(i)) inside(i, "is made inside of " + name_of(comp_, s.inside()) + " and is cut, and bounds no body: with a hole in it nothing says how far its inside goes");
     }
     if (const auto* m = s.at_rest()) {
       const auto at = [&](std::uint32_t k) { return m->Get(k); };

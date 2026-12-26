@@ -512,7 +512,8 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
       const schema::Surface* s = n.kind_as_Surface();
       return !s || !s->body();
     }
-    case schema::PropertyId::RestSize: return kind != schema::NodeKind::Surface;
+    case schema::PropertyId::RestSize:
+    case schema::PropertyId::InsideShare: return kind != schema::NodeKind::Surface;
     default: return false;
   }
 }
@@ -568,6 +569,10 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     }
     if (id == P::RestSize) {
       refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): rest_size", " is of a surface, whose body's sizes it holds", "");
+      continue;
+    }
+    if (id == P::InsideShare) {
+      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): inside_share", " is of a surface, whose skin it tells from the rest", "");
       continue;
     }
     if (id == P::BlurSigma) {
@@ -1510,7 +1515,7 @@ bool check_not_drawn_yet(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     locate(d.add(ir::code("NOT_DRAWN_YET"), "node " + std::to_string(i) + what), pkg, ctx);
     ok = false;
   };
-  const auto later = [](P id) { return id >= P::LightSpecular && id <= P::SheenRoughness; };
+  const auto later = [](P id) { return (id >= P::LightSpecular && id <= P::SheenRoughness) || id == P::InsideShare; };
   const auto states = [&](std::uint32_t i, P id) { refuse(i, " states " + std::string(property_info(id)->name) + ", which nothing draws yet"); };
   for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
     if (const auto* props = nodes->Get(i)->properties())
