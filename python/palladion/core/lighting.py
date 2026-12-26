@@ -645,6 +645,9 @@ class _OfRows(_Start):
         if e.op in (Op.Const, Op.Time, Op.Read):
             return super().value(e, frame)
         if (v := self.memo.get(id(e))) is None:
+            if e.op == Op.Select and len(arms := self._chosen(e, {id(e.args[0])})) == 1:  # all rows take the same arm
+                v = self.memo[id(e)] = self.value(arms[0], None)
+                return v
             given = [self.value(a, None) for a in e.args]
             if (rule := _AT_ONCE.get(e.op)) is not None:
                 v = rule(*given)
@@ -654,6 +657,16 @@ class _OfRows(_Start):
                 v = v if any(np.ndim(a) for a in given) else v[0]
             self.memo[id(e)] = v
         return v
+
+    def _chosen(self, x: Expr, done: set) -> tuple[Expr, ...]:
+        """As of one row; both arms where some rows take the one and some the other."""
+        if id(x.args[0]) not in done:
+            return x.args[:1]
+        try:
+            by = np.asarray(self.value(x.args[0], None)) != 0
+        except _Unknown:
+            return ()
+        return x.args[1:2] if by.all() else x.args[1:] if by.any() else x.args[2:]
 
     def read(self, column: int, component: int) -> np.ndarray:
         if component in (ROW, NUMBER) or self.table.columns[column].formula is None:

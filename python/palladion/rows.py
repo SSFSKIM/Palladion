@@ -198,7 +198,7 @@ class Row:
     def __getattr__(self, name: str):
         if name.startswith("_"):
             raise AttributeError(name)
-        name = self._rows._named(name)
+        name = self._rows._by_name(name)
         kind, width = self._rows._column(name)
         values = [self._read(name, k) for k in range(width)]
         if kind == "color":
@@ -453,7 +453,7 @@ class Rows(AlongSamples):
         _refuse("r.image(...): a picture is read where a row lies on a thing, by the thing's u and v, and these rows lie on none.",
                 "Make them by P.Rows.on(thing, ...), or read the array where the columns are made: tint=pixels[y, x] / 255.")
 
-    def _named(self, name: str) -> str:
+    def _by_name(self, name: str) -> str:
         """The column that a row reads by `name`."""
         return name
 

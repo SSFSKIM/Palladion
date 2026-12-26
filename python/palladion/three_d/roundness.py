@@ -91,17 +91,15 @@ class _Seen(NamedTuple):
 
 def _seen_from(scene) -> _Seen | None:
     """Where the camera of `scene` stands on its course, None where no place of it is known."""
-    from .camera import Camera
+    from .camera import Camera, _as_they_start
     from .course import Course
 
     camera = scene.__dict__.get("_camera_handle")
     if camera is None:
         camera, poses = None, [Camera()._pose(lambda t: fold(t.base))]
     else:
-        s = camera._pose(camera._stated_base)
-        poses, moves = [s], camera._own_moves()
-        if moves:
-            moves, _ = camera._by_start(moves)
+        s = camera._pose(camera._levelled_base)
+        poses, (moves, _) = [s], _as_they_start(camera._own_moves(), scene)
         course = Course(camera, s, moves, None)
         for m in moves:
             poses += [course._step(s, m, float(m.rate_func(k))) for k in _SHARES]
