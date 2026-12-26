@@ -356,8 +356,8 @@ def test_a_view_has_an_end_only_where_its_seconds_have():
 # -- as a colour ---------------------------------------------------------------------------------------------------------
 def test_a_view_is_the_colour_or_the_light_of_a_thing(pld_ir):
     s = P.Scene(fps=60)
-    ball = P.Sphere(.5).shift(2 * P.LEFT)
-    s.add(ball, P.PointLight())
+    ball = P.Sphere(radius=.5).shift(2 * P.LEFT)
+    s.add(ball)
     screen = P.Box(3.2, .1, 1.8, color=P.BLACK, emission=P.ViewPaint(P.Camera(look_at=ball, distance=4), ratio=16 / 9))
     poster = P.Circle(1, fill_color=P.ViewPaint(only=ball), fill_opacity=1).to_corner(P.UR)
     s.add(screen, poster)
@@ -373,8 +373,8 @@ def test_a_view_is_the_colour_or_the_light_of_a_thing(pld_ir):
 
 def test_a_view_of_a_stage_brings_the_stage(pld_ir):
     s = P.Scene(fps=60)
-    cell = P.Stage(P.Sphere(1), P.PointLight())
-    s.add(P.Box(2, .1, 2, emission=P.ViewPaint(cell)), P.PointLight())
+    cell = P.Stage(P.Sphere(radius=1))
+    s.add(P.Box(2, .1, 2, emission=P.ViewPaint(cell)))
     s.wait(1)
     assert len(views(composition(s))) == 1 and any(m is cell for m in s._handles)
     Evaluated(pld_ir.exe, s, pld_ir.tmp)
@@ -385,5 +385,7 @@ def test_what_a_painted_view_is_not():
         P.Sphere(roughness=P.ViewPaint())
     with pytest.raises(ValueError, match="own colours"):
         P.ViewPaint(color=P.RED)
+    with pytest.raises(ValueError, match="no pixels of its own"):
+        P.ViewPaint(pixelated=True)
     with pytest.raises(ValueError, match="ratio"):
         P.ViewPaint(P.Camera(), ratio=0)

@@ -185,14 +185,14 @@ class View(_Plays):
             self.set_points((at - (low + high) / 2) * (2 * x / (high[0] - low[0]), 2 * y / (high[1] - low[1]), 0))
         else:
             self.set_points_as_corners([(-x, -y, 0), (x, -y, 0), (x, y, 0), (-x, y, 0), (-x, -y, 0)])
-        self._live = not says and other is None
+        self._goes_along = not says and other is None
         shown = self._footage()
         self._shows(ImagePaint(None, footage=shown, type_name="View").add(shown), 2 * x, 2 * y)
 
     def _footage(self) -> Footage:
         """A node of the package that has its picture."""
         shown = Footage(view=Seen(), label=repr(self))
-        shown.playing, shown.seeing, shown.live, shown.shown_by = self.playing, self.seeing, self._live, self
+        shown.playing, shown.seeing, shown.live, shown.shown_by = self.playing, self.seeing, self._goes_along, self
         return shown
 
     def _stage(self) -> Stage | None:
