@@ -14,6 +14,7 @@
 #include "palladion/scene/leaf4.h"
 #include "palladion/graph/forms.h"
 #include "palladion/graph/graph.h"
+#include "palladion/graph/today.h"
 #include "palladion/render/regions/counters.h"
 #include "palladion/shaders/pld_motion_shaders.h"
 #include "palladion/shaders/pld_motion_views_shaders.h"
@@ -143,7 +144,7 @@ constexpr Cost::Fs texel_price(gpu::DeviceClass c, U closes) {
 }
 
 // The view's components that a step reads: its two pictures, its edges and its samples.
-constexpr U kStepComponents[] = {0, 1, 2, 4};
+constexpr U kStepComponents[] = {0, 1, 2, 3};
 
 // A step's overlay, by component: a use of all of them would bind a tiled overlay's two slots as one split product.
 void overlay_uses(std::vector<UseTemplate>& to, const NodeShape& node, U element, U link = 0) {
@@ -283,6 +284,7 @@ Address upload_tables(const Node& node, std::span<std::byte> to) {
     const double linear = a <= .04045 ? a / 12.92 : std::pow((a + .055) / 1.055, 2.4);
     background[i] = float(_Float16(float(std::copysign(std::min(linear, 65504.0), v))));
   }
+  background[3] = graph::look_exposure(node.params[2].u);  // read where EXPOSED is set, and by no other
   std::memcpy(to.data(), background, sizeof background);
   const auto lut_bytes = to.size() - sizeof background;
   if (lut_bytes) std::memcpy(to.data() + sizeof background, kOcio.table, lut_bytes);
@@ -330,7 +332,7 @@ void record(RecordContext& c) {
   p.extent = halves(c.width, c.height);
   p.lo = halves(rect.x0, rect.y0);
   p.hi = halves(rect.x1, rect.y1);
-  p.flags = f.view() << kViewShift | f.steps() << kStepShift;
+  p.flags = f.look() << kViewShift | f.steps() << kStepShift;
   if (!k) p.flags |= First;
   if (last) p.flags |= Last;
   if (!f.active()) p.flags |= Empty;
@@ -340,8 +342,8 @@ void record(RecordContext& c) {
     p.ow = c.handle(*e, view(0));
     p.s = c.handle(*e, view(1));
     p.edge = c.handle(*e, view(2));
-    p.samples = c.address(*e, view(4));
-    p.records = store_records(c, c.use(view(4)));
+    p.samples = c.address(*e, view(3));
+    p.records = store_records(c, c.use(view(3)));
   }
   if (const U o = element(inputs[1].size(), k); there(c, SlotRef::input(1, std::int32_t(o), OverlayPixels))) {
     p.flags |= HasOverlay;
@@ -459,7 +461,7 @@ void views_record(U views, RecordContext& c) {
     for (U step = k; step < end; ++step) {
       StepPush p{own(ViewsSteps) + (step - k) * sizeof(StepRef), 0, {}};
       if (there(c, view(step, 0)))
-        p.step = {c.address(*e, view(step, 4)), 0, 0, 0, store_records(c, c.use(view(step, 4))), 1,
+        p.step = {c.address(*e, view(step, 3)), 0, 0, 0, store_records(c, c.use(view(step, 3))), 1,
                   c.handle(*e, view(step, 0)), c.handle(*e, view(step, 1)), c.handle(*e, view(step, 2))};
       const OverlayAddress ink = overlay_of(c, *e, element(node.inputs[1].size(), step));
       p.step.overlay = ink.pixels;
@@ -479,7 +481,7 @@ void views_record(U views, RecordContext& c) {
   p.height = c.height;
   p.count = end - k;
   p.rect = rect;
-  p.flags = f.view() << kViewShift | f.steps() << kStepShift;
+  p.flags = f.look() << kViewShift | f.steps() << kStepShift;
   if (!k) p.flags |= First;
   if (last) p.flags |= Last;
   if (!f.active()) p.flags |= Empty;
@@ -540,7 +542,7 @@ Inputs inputs(const RecordContext& c, const gpu::PassEncoder& e) {
   enum : U { Tables, Ow, S, Edge, Store, Overlay };
   Inputs p;
   p.tables = e.address(c.uses[Tables][0]);
-  p.flags = static_cast<const CompositeFrame*>(c.frame)->view() << kViewShift;
+  p.flags = static_cast<const CompositeFrame*>(c.frame)->look() << kViewShift;
   if (!c.uses[Ow].empty()) {
     p.flags |= HasView;
     p.ow = e.handle(c.uses[Ow][0]);
@@ -562,7 +564,7 @@ Inputs raster_inputs(const RecordContext& c, const gpu::PassEncoder& e) {
   enum : U { Tables, Raster, Overlay };
   Inputs p;
   p.tables = e.address(c.uses[Tables][0]);
-  p.flags = static_cast<const CompositeFrame*>(c.frame)->view() << kViewShift | HasView;
+  p.flags = static_cast<const CompositeFrame*>(c.frame)->look() << kViewShift | HasView;
   p.ow = e.handle(c.uses[Raster][0]);
   if (!c.uses[Overlay].empty()) {
     const auto ink = overlay_address(c, e, Overlay);
@@ -586,18 +588,20 @@ CompositeFrame::CompositeFrame(const scene::FrameDescription& d, const schema::P
   if (shown == "test:reinhard-w4") view_ = 1;
   for (std::size_t i = 0; i < kOcio.count; ++i)
     if (shown == kOcio.views[i].name) view_ = kOcio.views[i].shader_id;
+  exposed_ = d.finish && d.finish->exposure != 1;
+  above_ = std::ranges::any_of(d.overlay, [](const auto& s) { return s && s->above; });
   if (!s.output_transform.empty()) {
     const auto output = ir::output_transform_of(s.output_transform);
     if (!output) throw std::invalid_argument("no output transform \"" + s.output_transform + "\"");
     output_ = *output;
   }
-  if (view_ > 0xff || steps_ > 0xffff) throw std::invalid_argument("view index or shutter steps exceed the composite push field");
+  if (view_ > 0x3f || steps_ > 0xffff) throw std::invalid_argument("view index or shutter steps exceed the composite push field");
   if (!view_ && d.scene3) {
     const auto scene_draw = [](const scene::Scene3::Placed& placed) { return placed.run->lit; };
     const auto scene_card = [](const scene::Card& card) {
       return card.domain == schema::RadiometricDomain::SceneReferred && card.content && !card.content->draws.empty();
     };
-    if (std::ranges::any_of(d.scene3->runs, scene_draw) || std::ranges::any_of(d.scene3->cards, scene_card))
+    if (d.scene3->lights_air() || std::ranges::any_of(d.scene3->runs, scene_draw) || std::ranges::any_of(d.scene3->cards, scene_card))
       throw std::invalid_argument("unknown view transform: " + std::string(shown));
   }
   // With a held screen overlay every pixel has exactly one run, even with
@@ -715,7 +719,7 @@ void register_composite(graph::Registry& r, ViewReads views) {
   i.kind = "engine.composite";
   i.id = "motion.composite";
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
-  i.forms = {kPicture, kPicking, {{kY10}, {kOverlay, kOverlayTiled}}};
+  i.forms = {kPicture, kPicking, {{kStoredView}, {kOverlay, kOverlayTiled}}};
   auto module = shaders::motion();
   i.exec.modules = {module};
   i.exec.pipelines = {gpu::ComputePipelineDesc{module, "csComposite", i.id},

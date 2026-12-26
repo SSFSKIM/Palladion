@@ -1,5 +1,6 @@
 // Which frames the forms that read a view's raster take, and that their recordings hold, on the trace device.
 #include "palladion/render/pictures/pictures.h"
+#include "../src/tile_step.h"
 #include "raster_frames.h"
 
 namespace palladion::render::view3d::raster_test {
@@ -104,7 +105,7 @@ TEST(RasterOutputsRegistry, EveryTargetHasMemory) {
 // Everything the form is not made for goes the way it went without it.
 TEST_P(RasterOutputs, OtherFramesGoAsBefore) {
   const auto publish = [](const ProductRequest& r) {
-    EXPECT_TRUE(r.label.starts_with(kY10)) << r.label;
+    EXPECT_TRUE(r.label.starts_with(kStoredView)) << r.label;
     return Answer::Publish;
   };
   const std::string two = loop::name(FusedOutput::Rgba8);
@@ -115,7 +116,7 @@ TEST_P(RasterOutputs, OtherFramesGoAsBefore) {
     Ran expected;
   };
   const Case cases[] = {
-      {"something translucent", {.translucent = true}, {}, {view(), two}},
+      {"something translucent", {.translucent = true}, {}, {view() + (GetParam() == gpu::DeviceClass::AppleTile ? ".tile" : ""), two}},
       {"two steps", {.steps = 2}, {.steps = 2}, {view() + ".opaque", view() + ".opaque", "motion.composite", "loop.out.rgba8"}},
       {"unfused", {}, {.fused = false}, {view() + ".opaque", "motion.composite", "loop.out.rgba8"}},
       {"a kept view", {}, {.store = publish}, {view() + ".opaque", two}},
@@ -123,6 +124,43 @@ TEST_P(RasterOutputs, OtherFramesGoAsBefore) {
   for (const Case& c : cases) {
     SCOPED_TRACE(c.what);
     EXPECT_EQ(ran(c.scene, c.ask), c.expected);
+  }
+}
+
+// A rectangle light is engine.lit3d's to draw, but for a Mac, whose members all light it whole: none leaves it out.
+TEST_P(RasterOutputs, ARectangleLightIsNotLeftOut) {
+  const bool apple = GetParam() == gpu::DeviceClass::AppleTile;
+  const Ask ask{.fused = false};
+  const auto desc = panels_for(*describe(meshes, {.translucent = true}, ask.width, ask.height));
+  const auto reg = registry(linear(ask.form), true);
+  const auto pl = Pipelines::warm(*reg, trace->device(), nullptr);
+  ASSERT_TRUE(pl);
+  std::vector<std::string> members{view()};
+  if (apple) members.push_back(view() + ".tile");
+  for (const std::string& member : members) {
+    SCOPED_TRACE(member);
+    Ask by = ask;
+    by.view = member;
+    Frame f;
+    ASSERT_NO_FATAL_FAILURE(try_frame(trace->device(), reg, pl, desc, meshes, store, by, f));
+    EXPECT_EQ(bool(f.inst.instance), apple) << f.inst.error;
+    if (apple) continue;
+    EXPECT_NE(f.inst.error.find("Rectangle light"), std::string::npos) << f.inst.error;
+  }
+}
+
+// Layers in tile memory that one buffer does not hold are drawn a band of rows after another, with ids and without.
+TEST_P(RasterOutputs, LayersInTileMemoryAreDrawnInBands) {
+  if (GetParam() != gpu::DeviceClass::AppleTile) GTEST_SKIP() << "no tile memory";
+  const Scene scene{.translucent = true};
+  for (const bool ids : {false, true}) {
+    Ask ask{.height = 128, .ids = ids, .pools = {{"nodes", 4 << 20}}, .view = view() + ".tile"};
+    regions::ProducerCounts one, bands;
+    ASSERT_TRUE(ran(scene, ask, true, &one).contains(view() + ".tile"));
+    ask.slot_bytes = 32 << 20;  // of 80 MB: three of them, and a fourth of that more
+    ASSERT_TRUE(ran(scene, ask, true, &bands).contains(view() + ".tile"));
+    EXPECT_EQ(bands.view_draws, 4 * one.view_draws);
+    EXPECT_EQ(bands.view_resolve_pixels, one.view_resolve_pixels);
   }
 }
 
@@ -164,6 +202,40 @@ TEST(RasterOutputsRegistry, EachFormStandsForTheOpaqueMemberOfItsPolicy) {
         EXPECT_EQ(check_declared_costs(*snapshot, f->classes[0]), std::vector<std::string>{});
       }
     EXPECT_EQ(found, 13u);  // the linear planes are Vulkan's alone
+  }
+}
+
+// The tile member's nodes (tile.cpp): as many as the tiles asked for and a third more where they ask alike, and no more than
+// four times that many where a few of them ask for all.
+TEST(TileNodes, AFewDeepTilesDoNotSizeEveryPart) {
+  std::vector<std::uint64_t> asked(64, 30'000);
+  const std::uint64_t alike = tile_step::nodes_needed(asked);
+  EXPECT_GE(alike, 64 * 30'000u);
+  EXPECT_LE(alike, 64 * 30'000u * 4 / 3 + 128);
+  std::ranges::fill(asked, 0);
+  EXPECT_LE(tile_step::nodes_needed(asked), 1024u);
+  asked[7] = 1'000'000;
+  const std::uint64_t one = tile_step::nodes_needed(asked);
+  EXPECT_GE(one, 1'000'000u);
+  EXPECT_LE(one, 4'000'000u);
+}
+
+// A frame whose layers one buffer does not hold is drawn in bands. What a band that ran out asks for gives more of them.
+TEST(TileNodes, MoreLayersThanABufferHoldsAreDrawnInBands) {
+  constexpr std::uint64_t most = 1'000'000;
+  const auto of = [](std::uint64_t wanted) { return tile_step::bands_of(wanted, most * 20); };
+  EXPECT_EQ(of(most).count, 1u);
+  EXPECT_EQ(of(most).nodes, most);
+  EXPECT_EQ(of(most + 1).count, 2u);
+  for (std::uint32_t bands = 2; bands < 6; ++bands) EXPECT_GT(of((most + 1) * bands).count, bands);
+  EXPECT_EQ(of(most * tile_step::kMostBands).count, tile_step::kMostBands);
+  EXPECT_EQ(of(most * tile_step::kMostBands * 2).count, tile_step::kMostBands);  // which may still do
+  // A device whose buffers may be larger than a frame should take: 30 layers of a 2160p picture, four samples a pixel.
+  for (const std::uint64_t device : {0ull, 9ull << 30}) {
+    const auto many = tile_step::bands_of(30ull * 4 * 3840 * 2160, device);
+    EXPECT_GE(many.nodes * many.count, 40ull * 3840 * 2160 * 3);
+    EXPECT_LT(many.count, tile_step::kMostBands / 2);
+    EXPECT_LE(many.nodes * 20, 1ull << 30);
   }
 }
 

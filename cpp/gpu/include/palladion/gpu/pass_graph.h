@@ -57,7 +57,7 @@ enum TextureUsage : uint32_t {
     kTexDepthTarget = 1u << 3,  // a render pass's depth attachment
     kTexCopySrc = 1u << 4,
     kTexCopyDst = 1u << 5,
-    // Lives within one pass (rule 10): memoryless on apple_tile (tile memory), ordinary memory on vulkan_core.
+    // What it holds lives within one pass (rule 10): memoryless on apple_tile (tile memory), ordinary memory on vulkan_core.
     kTexTransient = 1u << 6,
 };
 
@@ -97,7 +97,7 @@ enum Stage : uint32_t {
     kStageDepthTarget = 1u << 4,
     kStageCopy = 1u << 5,      // copies and fills
     kStageIndirect = 1u << 6,  // the arguments of an indirect draw or dispatch
-    kStageTile = 1u << 7,      // Metal: a tile kernel of a native pass
+    kStageTile = 1u << 7,      // Metal: a tile kernel of a Render or a Native pass (PassDecl::tileWidth)
     // Bits 8 and 9 are reserved for the mesh and object stages: a graph that names them is refused (rule 8).
     // Everything a Build pass does with acceleration structures: builds, refits, compacting copies, and their reads of
     // vertices, indices, transforms and instance records. A compacted size is written at kStageCopy.
@@ -193,6 +193,10 @@ struct PassDecl {
     PassKind kind = PassKind::Compute;
     uint32_t firstUse = 0, useCount = 0;  // a run of `uses`
     uint32_t flags = 0;
+    // A Render pass with a use at kStageTile: the size in pixels of the tiles its attachments are drawn in, one thread
+    // of its tile kernels (gpu.h, PassEncoder::tile) for each pixel. 16 x 16 or 32 x 16; zero for every other pass. How
+    // much a pixel of each may hold is a device's fact (DeviceFacts::tile), asked when the graph is recorded.
+    uint32_t tileWidth = 0, tileHeight = 0;
     friend bool operator==(const PassDecl&, const PassDecl&) = default;
 };
 
@@ -222,7 +226,7 @@ struct GraphLabels {
 // The graph without sizes, extents and keys: what the derivation and `validate` read, and what the memo is keyed by.
 // Exactly these enter it, as their numeric values in a fixed order: per slot its ownership, kind, memory, carried,
 // kept, produced and whether its texture is transient; per use its slot, access and stages; per pass its kind, its run
-// of uses and its flags; the lists; the segments. Adding an enumerator later never changes the shape of an existing
+// of uses, its flags and its tiles' size; the lists; the segments. Adding an enumerator later never changes the shape of an existing
 // graph. Two graphs have the same shape exactly when every one of those is equal (tests/derive_test.cpp,
 // Shape.EqualExactlyWhenTheDerivationsInputsAre).
 Hash128 shapeOf(const PassGraph&);
@@ -253,20 +257,24 @@ Hash128 shapeOf(const PassGraph&);
 //     poison mode tests that too).
 //  8. Stages by kind: a Copy or Fill uses kStageCopy only (a copy is two uses, a Read and a Write, between two byte
 //     slots or between a texture slot and a byte slot in either direction; a fill is one Write of a byte slot); a
-//     Compute pass kStageCompute and kStageIndirect; a Render pass the vertex, fragment, target and indirect stages;
-//     kStageTile appears in Native passes only. A use at a target stage is of a texture slot, and one at kStageIndirect
-//     is a Read of a byte slot. A HandOff pass's uses are encoder-surface slots, each a Read with no stage bit; every
+//     Compute pass kStageCompute and kStageIndirect; a Render pass the vertex, fragment, target, tile and
+//     indirect stages; kStageTile appears in Render and Native passes only, and a Render pass gives a tile size
+//     (PassDecl::tileWidth, 16 x 16 or 32 x 16) exactly when it has it. A use at a target stage is of a texture slot,
+//     and one at kStageIndirect is a Read of a byte slot. A HandOff pass's uses are encoder-surface slots, each a Read with no stage bit; every
 //     other use has a stage bit. A Timestamp pass has no use. No use names kStageIndex (its slot source is not built),
 //     and only a Render pass is flagged kPassIndexPinned.
 //     kStageStructure appears in Build passes only, and only a Build pass is flagged kPassBuildPinned. A Build pass's
 //     use is at kStageStructure, or a Write of a byte slot at kStageCopy (compacted sizes). A Structure slot is used in
 //     a Build pass, or as a Read at kStageCompute alone.
 //  9. A pass flagged kPassNoAddress has no use of a Bytes slot.
-// 10. A texture slot whose usage has kTexTransient is frame-local, neither kept nor carried, and used by exactly one
-//     Render or Native pass, as a Write.
+// 10. A texture slot whose usage has kTexTransient is frame-local, neither kept nor carried, and used by Render and Native
+//     passes alone, by each as a Write: what a pass left in it is gone before the next.
 std::string validate(const PassGraph&);
 // The same, naming slots and passes by their labels where `labels` has them.
 std::string validate(const PassGraph&, const GraphLabels&);
+
+// Whether a Render pass's tile kernel may be given tiles of this size (rule 8): one of the two that were measured.
+bool tileSizeStated(uint32_t width, uint32_t height);
 
 // Whether a Native pass is a render encoder (any use at a vertex, fragment, target or tile stage) or a compute one.
 // Call it: its definition may change, and a copy of it is not kept in step.

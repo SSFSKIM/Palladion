@@ -16,7 +16,7 @@ namespace palladion::render::view3d::glass_step {
 using U = std::uint32_t;
 
 /// The slots, in this order, of which the node's first is `first`; and the capacities, which are all of the node's.
-enum Slot : U { Glyphs, Curves, Words, Initial, Pools, Report, Extent, Heads, Nodes, Indirect, kSlots };
+enum Slot : U { Glyphs, Curves, Words, Initial, Pools, Report, Heads, Nodes, Indirect, kSlots };
 std::vector<graph::SlotTemplate> slots();
 std::vector<std::string> capacities();
 /// The bytes of a view's header in Pools and Report, and where in it are the resolve's report and the queues.
@@ -44,7 +44,7 @@ graph::Judgement judge(U views, std::span<const std::byte> report, bool samples 
 
 /// The pipelines: a mesh's and a card's fragments, the arguments', then a queue's each: four classes and the short lists.
 inline constexpr U kPipelines = 9;  // and last the films'
-using ExecPipeline = std::variant<gpu::ComputePipelineDesc, gpu::RenderPipelineDesc>;
+using ExecPipeline = graph::PipelineDesc;
 std::vector<ExecPipeline> pipelines(bool lit = false);
 std::vector<std::shared_ptr<const gpu::ShaderModule>> modules(bool lit = false);
 

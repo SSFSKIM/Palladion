@@ -166,6 +166,8 @@ class Expr(_NODES.Node):
             return f"sampled({self.owner!r}, {args[0] if args else '…'}, {self.index})"
         if self.op == Op.Column:
             return f"{self.owner!r} at {args[0] if args else '…'}"
+        if self.op == Op.Field:
+            return f"{self.owner!r} at ({', '.join(args)})"
         if self.op == Op.Loop:
             m = min(len(self.args) // 2, len(args))
             return f"Loop({self.index}, init=({', '.join(args[:m])}), update=({', '.join(args[m:])}))"
@@ -294,14 +296,20 @@ _CONVERSIONS = ("float()", "int()", "an integer use", "bool()", "format()", "rou
 _REACTIVE_GENERIC = "keep it an expression (attach it to a property, or use where() for a choice)"
 _REACTIVE_FORMS: dict[str, str] = {}
 
-# Two nodes of Python's own, which no package holds: the timeline's compile writes each out in the
-# engine's operations once the solve has said when everything plays (`timeline/moments.py`). `AT`
-# is its first operand as it is at the second, a time (`ago`), and `SINCE` the scene's time less
-# its owner's, a point of the timeline (`time(since=...)`). Both read the time, and their operands
-# are operands like any other, so whatever looks for what an expression reads finds it.
-AT, SINCE = 254, 255
-_OP_NAMES.update({AT: "at", SINCE: "since"})
-moments_made = False  # whether this process made either: a compile looks for them only then
+# Three nodes of Python's own, which no package holds: the timeline's compile writes each out in the
+# engine's operations once the solve has said when everything plays (`timeline/moments.py`).
+# - `AT` is its first operand as it is at the second, a time (`ago`). A third, a `DRAWN`, says which
+#   layer's part reads it there.
+# - `SINCE` is the scene's time less its owner's, a point of the timeline (`time(since=...)`).
+# - `DRAWN` is the time at which its owner, a layer that keeps time of its own (`mobject/own_time.py`'s
+#   `Keeper`), is drawn at its operand, a time around that: the layer itself (index 0, by `frames_held`),
+#   or what it holds (index 1, by the other words), whose operand is the layer's time.
+# All read the time, and their operands are operands like any other, so whatever looks for what an
+# expression reads finds it.
+DRAWN, AT, SINCE = 253, 254, 255
+_OP_NAMES.update({DRAWN: "drawn", AT: "at", SINCE: "since"})
+_MOMENTS = {DRAWN: "where a layer with time of its own is drawn", AT: "ago(...)", SINCE: "time(since=...)"}
+moments_made = False  # whether this process made one: a compile looks for them only then
 
 
 def set_reactive_form(what: str, text: str) -> None:
@@ -505,11 +513,14 @@ class SampledTable:
     steps): each part between two samples is then lit by its own slope. It changes nothing but
     that light: every value read is the same.
 
+    `source=` says where the samples are from, a name or a `P.Source`, and `unit=` what they are in ("ppm"): the storyboard
+    lists both (`palladion/claims.py`), and nothing drawn depends on them.
+
     Read with `sampled(table, x, component)`."""
 
     __slots__ = ("domain_min", "domain_max", "dims", "corners", "_values", "_bytes", "_digest")
 
-    def __init__(self, domain_min: float, domain_max: float, values, *, corners: bool = False) -> None:
+    def __init__(self, domain_min: float, domain_max: float, values, *, corners: bool = False, source=None, unit=None) -> None:
         lo, hi = float(domain_min), float(domain_max)
         vals = np.array(values, dtype=np.float64)
         if vals.ndim == 1:
@@ -530,6 +541,10 @@ class SampledTable:
         for name, v in (("domain_min", lo), ("domain_max", hi), ("dims", vals.shape[1]), ("corners", bool(corners)), ("_values", vals),
                         ("_bytes", data), ("_digest", hashlib.sha256(data).digest())):
             object.__setattr__(self, name, v)
+        if source is not None or unit is not None:
+            from palladion import claims
+
+            claims.keep(self, claims.stated("SampledTable(...)", source, unit))
 
     def __setattr__(self, name, value):
         raise AttributeError("a SampledTable is immutable")
@@ -855,7 +870,7 @@ _LOOP_LEAVES = (Op.LoopIndex, Op.LoopState)
 _KIND = {Type.F64: "number", Type.Bool: "boolean", Type.Tuple: "tuple"}
 
 
-def replace_leaves(roots, leaf: Callable, known: dict | None = None) -> tuple[Expr, ...]:
+def replace_leaves(roots, leaf: Callable, known: dict | None = None, *, done: dict | None = None) -> tuple[Expr, ...]:
     """`roots` (expressions or numbers; a number is lifted) with their leaves replaced, as
     a tuple in the roots' order.
 
@@ -881,10 +896,17 @@ def replace_leaves(roots, leaf: Callable, known: dict | None = None) -> tuple[Ex
     variables belong to loops whose bodies are being traced here, as `loop()` accepts
     them; else ValueError.
 
-    `known`: whole expressions with what takes the place of each, by id, as they stand."""
+    `known`: whole expressions with what takes the place of each, by id, as they stand.
+
+    `done`, a dictionary the caller keeps, carries what was worked out from one call to the next with the same `leaf`,
+    which then has to answer the same each time: what the expressions of many calls share is rebuilt once."""
     roots = [lift(r) for r in roots]
     got: dict[int, Expr] = {}  # a replaced leaf's replacement
-    done: dict[int, Expr] = dict(known or {})  # each node's result, the same wherever it is read
+    if done is None:
+        done = dict(known or {})  # each node's result, the same wherever it is read
+    else:
+        done.setdefault("roots", []).append(roots)  # by id, so each is to live as long as this
+        done.update(known or {})
     loops: list[Expr] = []
     # One post-order walk over the whole graph, loop bodies included: leaves are met in
     # leaves()'s order, and each node is rebuilt once from its arguments' results.
@@ -1069,7 +1091,7 @@ _EVAL = _EvalRules({
     Op.Or: lambda a, b: _f(a != 0 or b != 0), Op.Mod: _mod,
     # Before the timeline is solved, at the values a scene starts with: a value was what it starts as,
     # and what `since` names begins.
-    AT: lambda v, when: v, SINCE: lambda now: now,
+    AT: lambda v, *when: v, SINCE: lambda now: now, DRAWN: lambda now: now,
 })
 
 
@@ -1133,6 +1155,8 @@ class _Eval:
             v = self.value(e.args[1], frame) if c != 0 else self.value(e.args[2], frame)
         elif e.op == Op.LoopResult:
             v = self.loop(e.args[0], frame)[e.index]
+        elif e.op == Op.Field:
+            v = _f(e.owner.table.worked_out(e.owner, [self.value(a, frame) for a in e.args]))
         elif e.op == Op.Sampled:
             v = _sampled_value(e.owner, e.index, self.value(e.args[0], frame))
         else:
@@ -1202,18 +1226,19 @@ class Graph(_NODES.Graph):
                              "(Graph.write(b, tables)); a bare graph has no resources")
         if self.unbound is not None:
             raise ValueError("a loop variable is used outside its loop")
-        if moments_made and (e := next((e for e in self.nodes if e.op in (AT, SINCE)), None)) is not None:
-            raise NotImplementedError(f"{'ago(...)' if e.op == AT else 'time(since=...)'} in a value the timeline "
+        if moments_made and (e := next((e for e in self.nodes if e.op in _MOMENTS), None)) is not None:
+            raise NotImplementedError(f"{_MOMENTS[e.op]} in a value the timeline "
                                       "does not write out: give it to a ValueTracker, and read the tracker there")
         if self._meets(b):
             return b.ExprGraph(*self.records(tables))
         index = {id(e): i for i, e in enumerate(self.nodes)}
         read_index = {Op.Read: {r: i for i, r in enumerate(self.reads)},
                       Op.Column: {c: i for i, c in enumerate(self.columns)}}
+        read_index[Op.Field] = read_index[Op.Column]
         offs = []
         for e in self.nodes:
             ops = [index[id(x)] for x in e.args]
-            variadic = e.op == Op.Loop
+            variadic = e.op in (Op.Loop, Op.Field)
             args = b.CreateNumpyVector(np.asarray(ops, dtype=np.uint32)) if variadic else None
             slots = [self.NONE] * 3 if variadic else ops + [self.NONE] * (3 - len(ops))
             fb.ExprNodeStart(b)

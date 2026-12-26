@@ -66,6 +66,11 @@ enum ExprOp : ushort {
   Column = 41,       // `index`: an entry of Composition.column_reads. Without `a`, of the row that is being worked out (a
                      // Column's formula) or that is copied. With `a`, of the row floor(a + 0.5): NaN where there is no such
                      // row, or it is not there at that instant. It never mixes two rows
+  // Numbers on a grid (package.fbs SampledField).
+  Field = 42,        // `index`: an entry of Composition.column_reads, whose table is a SampledField. `args`: the place, a
+                     // number for each axis in its units, then the seconds along the samples (mostly a Read of the field's
+                     // SampleTime, so that a formula sees it as everything else does; another number reads another moment).
+                     // The component there, mixed between places and samples as the field says; NaN where an operand is
 }
 
 /// Tuple is a Loop's type: several values that only LoopResult reads.
@@ -80,8 +85,8 @@ table ExprNode {
   b:uint = 4294967295 (id: 3);
   c:uint = 4294967295 (id: 4);
   value:double (id: 5);   // Const only
-  index:uint (id: 6);     // Param, LoopState, Loop, LoopResult, Sampled (its component), Read, Column
-  args:[uint] (id: 7);    // Loop only
+  index:uint (id: 6);     // Param, LoopState, Loop, LoopResult, Sampled (its component), Read, Column, Field
+  args:[uint] (id: 7);    // Loop and Field only
   resource:ResourceRef (id: 8);  // Sampled only: a SampledFunction resource; in a kernel an entry of its graph's `tables`
 }
 

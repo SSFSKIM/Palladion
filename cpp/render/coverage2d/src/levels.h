@@ -197,6 +197,12 @@ class PixelWalk {
     if (levels_.size() != 1) throw std::invalid_argument("coverage2d: a begin without its end");
     return complex_ ? levels_[0].fr.mean() : levels_[0].simple;
   }
+  // Whether no further draw of this level changes an alpha, neither the pixel's nor its points'. Not of a complex pixel,
+  // and not where a mask may read colours.
+  bool full() const {
+    const Level& at = levels_.back();
+    return !complex_ && at.simple[3] == t0::kFixedOne && at.keep == std::array<float, 4>{} && std::ranges::none_of(levels_, &Level::mask);
+  }
   const Frags* fragments() const { return complex_ ? &levels_[0].fr : nullptr; }
   const std::array<float, 4>& keep() const { return levels_[0].keep; }
   uint32_t entity() const { return levels_[0].entity; }

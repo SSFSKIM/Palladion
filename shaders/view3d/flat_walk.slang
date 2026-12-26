@@ -24,6 +24,12 @@ struct FlatBits {
         bits &= bits - 1u;
         return k;
     }
+    // The last of them, of some.
+    uint last() {
+        if (top == 0u) return base + firstbithigh(bits);
+        const uint word = firstbithigh(top);
+        return 32u * word + firstbithigh(at[1u + word]);
+    }
 };
 // A pixel's opaque samples, which hide what lies behind them.
 struct FlatGround {
@@ -39,6 +45,9 @@ struct Flat {
     uint samples;
     uint draw;
     LayerSpot spot;
+#ifdef VIEW_AIR
+    int2 pixel;
+#endif
     float depth(uint s) { return s < 4u ? sampleDepthAt(z.x, z.yz, s) : z.x; }
 };
 // Its own opaque tiles hold their samples themselves.
@@ -47,16 +56,27 @@ Flat flatAt(uint k, int2 p, FlatGround ground) {
     const CardPicture c = cards[k];
     Flat f;
     f.z = float3(0), f.samples = 0u, f.draw = c.draw, f.spot = cardSpot(gRes.shaded, cards, c, uint2(p));
+#ifdef VIEW_AIR
+    f.pixel = p;
+#endif
     if ((f.spot.word & 7u) == LAYER_EMPTY) return f;
-    f.z = float3(c.depth, 0.0, 0.0);
+    f.z = c.depthThere(float2(p) + 0.5);
     [ForceUnroll] for (uint s = 0; s < 4; ++s) {
         const float at = f.depth(s);
+        if (!(at >= 0.0 && at <= 1.0)) continue;  // nearer or farther than the camera sees
         if (ground.id[s] == 0u || (ground.id[s] != c.id && (at > ground.depth[s] || (at == ground.depth[s] && c.draw > drawOf(gRes.shaded, ground.id[s]))))) f.samples |= 1u << s;
     }
     return f;
 }
 // Its light times alpha, display-linear, and its alpha.
-float4 flatLight(Flat f) { return cardLight(f.spot); }
+float4 flatLight(Flat f) {
+    float4 v = cardLight(f.spot);
+#ifdef VIEW_AIR
+    AirHead* air = viewAir();
+    v.rgb = airOnShown(air, airSum(air, float2(f.pixel) + 0.5, airDistance(air, f.z.x))).over(v.rgb, v.a);
+#endif
+    return v;
+}
 
 struct FlatFold {
     float3 light[4];
@@ -131,7 +151,7 @@ void flatsOver(int2 p, inout uint4 words[4]) {
     if (!bits.more()) return;
     const FlatGround ground = FlatGround(p);
     FlatFold fold = FlatFold();
-    if (draws->ordered != 0u) {  // their records are in order at every pixel
+    if (bits.last() < draws->ordered) {  // their records are in order at every pixel
         while (fold.open != 0u && bits.more()) fold.under(flatAt(bits.next(), p, ground), 15u);
     } else if (!foldFlat(p, ground, 4u, 15u, fold)) {
         fold = FlatFold();
