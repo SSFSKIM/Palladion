@@ -12,7 +12,9 @@
 #include <numbers>
 #include <numeric>
 #include <thread>
+#include <string_view>
 #include <tuple>
+#include <utility>
 
 #include "palladion/eval/scene.h"
 #include "palladion/ir/light.h"
@@ -178,6 +180,13 @@ class Gatherer {
 
   const std::array<double, 3>& origin() const { return origin_; }
 
+  /// What says whether the numbers may differ between two frames, and without what they would be measured from: of a formula's
+  /// surface what goes into it, of copies what decides their rows. Only to be held against other stamps from here.
+  std::size_t stamp(std::int64_t frame) {
+    stamps_ = 1;
+    const std::size_t of = at(frame).stamp;
+    return stir(of, std::exchange(stamps_, 0));
+  }
   /// All of it but the tree of its bodies (grow).
   Instant at(std::int64_t frame) {
     const EvaluatedScene now = evaluator_.evaluate(evaluator_.grid().frame_start(frame));
@@ -409,6 +418,11 @@ class Gatherer {
   Shape* formula(std::uint32_t i, const NodePrep& p, const EvaluatedScene& now) {
     std::vector<double> inputs = evaluator_.surface_inputs(i, now);
     if (p.color_by && p.color_by->formula) inputs.push_back(FrameGrid::seconds(now.time));
+    if (stamps_) {
+      stamps_ = stir(stamps_, i);
+      for (const double v : inputs) stamps_ = stir(stamps_, std::size_t(std::bit_cast<std::uint64_t>(v)));
+      return &nothing_;
+    }
     auto& [before, shape] = formulas_[i];
     if (shape && before == inputs) return shape;
     before = std::move(inputs);
@@ -528,6 +542,14 @@ class Gatherer {
       for (std::uint32_t j = i; j != node; j = std::uint32_t(e_.nodes[j].parent)) below = multiply(now.nodes[j].local, below);
       parts.push_back({i, l, e_.nodes[i].child, e_.rows->own(i, P::BaseColor), e_.rows->own(i, P::Emission), e_.rows->own(i, P::Metalness), below});
     }
+    if (stamps_) {
+      const auto key = [&](const ir::Hash& h) { stamps_ = stir(stamps_, std::hash<std::string_view>{}(std::string_view(reinterpret_cast<const char*>(h.bytes.data()), h.bytes.size()))); };
+      key(e_.rows->rows_key(c->table(), at));
+      const auto column = [&](std::uint32_t k) { if (k != kNone) key(e_.rows->key(c->table(), k, at)); };
+      for (const std::uint32_t k : {c->shown(), c->which(), c->place(), c->turn(), c->size()}) column(k);
+      for (const Part& p : parts) column(p.color), column(p.glow), column(p.metal), wear(worn.at(p.surface), p.look, p.surface, multiply(now.nodes[node].world, p.below));
+      return;
+    }
     for (std::uint32_t row = 0; row < table->rows(); ++row) {
       const auto value = [&](std::uint32_t column, std::span<double> to) { return column == kNone || e_.rows->value(c->table(), column, row, at, to); };
       double shown = 1, which = 0;
@@ -570,6 +592,8 @@ class Gatherer {
   unsigned threads_;
   double aspect_ = 16. / 9;
   bool placed_ = false;
+  std::size_t stamps_ = 0;  // not 0 while a stamp is asked for: of what is not made for it
+  Shape nothing_;
   std::array<double, 3> origin_{};
   std::vector<std::uint32_t> surfaces_, lights_, lamps_, shines_;
   std::vector<float> strong_;  // by node: the most that it shone so far
@@ -1580,9 +1604,9 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
   for (Moment& m : kept) out.frames.push_back(m.in.frame), out.numbers.insert(out.numbers.end(), m.numbers.begin(), m.numbers.end());
   // Where the numbers change, every frame says whether anything has moved since the one before.
   if (kept.size() > 1) {
-    std::size_t before = gather.at(kept.front().in.frame).stamp;
+    std::size_t before = gather.stamp(kept.front().in.frame);
     for (std::int64_t f = kept.front().in.frame + 1, from = f - 1; f <= kept.back().in.frame; ++f) {
-      const std::size_t now = gather.at(f).stamp;
+      const std::size_t now = gather.stamp(f);
       if (now != before) from = f;
       else if (!out.rests.empty() && out.rests.back()[0] == from) out.rests.back()[1] = f;
       else out.rests.push_back({from, f});
