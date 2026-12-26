@@ -295,12 +295,18 @@ class Headed:
             for n, a in lids[s].part.items():
                 if n + side in kk:
                     kk[n + side] = by(a, 0) + kk[n + side] * under[:, None]
-        # The pouch behind the lids shows nowhere through the skin.
-        pouch = np.nonzero((inner | (lining > .5)) & (eyed(Q) < 3) & (of_rim > .005) & (eyed(Q) > .97))[0]
-        tp, sp = W.nearest_of(Q, front, Q[pouch])
-        out = ((Q[pouch] - (Q[front[tp]] * sp[..., None]).sum(1)) * (S.normals(Q, front)[front[tp]] * sp[..., None]).sum(1)).sum(1) > -.004 * wide
-        bad = np.zeros(len(Q), bool)
-        bad[pouch[out]] = True
+        # Of what lies behind a lid only its thickness is kept: the ball fills the place, and a pouch made for a man's eye comes out beside a drawn one.
+        plain = M @ OURS(B.base()[0])[used]
+        behind, bad = (inner | (lining > .3) | (S.normals(plain, T)[:, 1] > .1)), np.zeros(len(Q), bool)
+        for s, arcs in W.our_rims().items():
+            loop = [(OURS(B.base()[0])[c] * w[..., None]).sum(1) for c, w in arcs]
+            c0, r = B.balls(B.base()[0])[s]
+            near = np.nonzero(behind & (np.linalg.norm(plain - OURS(c0), axis=1) < .3 * r))[0]
+            far = from_line(plain[near], np.concatenate([loop[0], loop[1][::-1], loop[0][:1]]))
+            sheet = front[~behind[front].any(1)]
+            tp, sp = W.nearest_of(Q, sheet, Q[near])
+            over = ((Q[near] - (Q[sheet[tp]] * sp[..., None]).sum(1)) * (S.normals(Q, sheet)[sheet[tp]] * sp[..., None]).sum(1)).sum(1)
+            bad[near[(far > .022 * r) | (far > .004 * r) & (over > -.0004 * wide)]] = True
         G, MU = G[~bad[G].any(1)], MU[~bad[G].any(1)]
         self.rims, on_rims = {s: lines[i, 0] for i, s in enumerate("LR")}, {k: on(d) for k, d in kk.items()}
         self.rims_go = {s: {k: d[i, 0] for k, d in on_rims.items()} for i, s in enumerate("LR")}
