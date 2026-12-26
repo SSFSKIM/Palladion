@@ -786,7 +786,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       roots.shares = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity, bool nearest,
                           const graph::TodayRoots::FirstView* first) {
         const auto& in_way = add_casters(b);
-        if (keyed && keyed->lamps && !nearest) return lamps_going_on(b, *description, surfaces, in_way, step, whole, opacity, keyed->kept(b, *description, surfaces, step, copied));
+        if (keyed && keyed->lamps && !nearest) return shadows::add_shares(b, *description, surfaces, in_way, step, whole, opacity, keyed->kept(b, *description, surfaces, step, copied));
         if (first) return shadows::add_shares_from_first(b, *description, surfaces, step, first->surfaces, first->shares, first->step, in_way, opacity);
         return shadows::add_shares(b, *description, surfaces, in_way, step, whole, opacity);
       };

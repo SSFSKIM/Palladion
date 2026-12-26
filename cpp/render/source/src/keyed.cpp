@@ -64,7 +64,7 @@ Keyed::Of Keyed::data_of(const scene::LightKeysOf& of, const LitScenes& lit, std
     data->levels.push_back({before, after, before == after ? kept::kNoMap : std::uint32_t(in_second(out.keys[before], out.keys[after])), pair.weight});
   }
   // A key none of whose lamps has anything in its way holds no share of theirs, and one of very many lamps finds them in another way.
-  out.lamps = kLampsGoOn && std::ranges::all_of(out.keys, [&](std::size_t k) { return !keys_[k].at->casters.empty() && !view3d::many_lamps(*keys_[k].at->description->scene3); });
+  out.lamps = std::ranges::all_of(out.keys, [&](std::size_t k) { return !keys_[k].at->casters.empty() && !view3d::many_lamps(*keys_[k].at->description->scene3); });
   out.round = std::ranges::all_of(out.keys, [&](std::size_t k) { return keys_[k].sky.has_value(); });
   out.data = std::move(data);
   return out;
@@ -192,7 +192,7 @@ NodeRef Keyed::light(GraphBuilder& b, std::size_t key) {
       }
     }
     std::vector<NodeRef> shares;
-    if (!at->casters.empty()) shares = lamps_going_on(b, d, surfaces, scenes, 0, false, 1, lamps);
+    if (!at->casters.empty()) shares = shadows::add_shares(b, d, surfaces, scenes, 0, false, 1, lamps);
     std::optional<NodeRef> all_round;
     if (sky && round) all_round = sky->add(b, surfaces, 0, false, 1, false, nullptr, copies, sky::Lit::Goes{*round, lamps ? std::uint32_t(kept::nodes_of(*d.scene3).size()) : 0, true});
     else if (sky) all_round = sky->whole(b, surfaces);

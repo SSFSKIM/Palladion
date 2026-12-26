@@ -827,7 +827,8 @@ void register_sky(Registry& r) {
     if (!kept.empty()) c.defined_by = "asked";
     kept.push_back(c);
   }
-  require(r.add_form({.id = kept::kLightKeptForm, .components = kept, .rounding = "", .lies_as_inputs = true}, &error));
+  if (!r.form(kept::kLightKeptForm))  // register_shadows says the same of it
+    require(r.add_form({.id = kept::kLightKeptForm, .components = kept, .rounding = "", .lies_as_inputs = true}, &error));
   for (const auto& [id, form, preferred] : {Kind{kKeyLight, Form::Key, kKeyQuality}, Kind{kSkyNow, Form::Moving, kQualities[0]}, Kind{kSkyLight, Form::Frame, kQualities[0]}, Kind{kSkyLightOfKey, Form::Frame, kKeyQuality}}) {
     const bool key = form == Form::Key;
     NodeKind k;
