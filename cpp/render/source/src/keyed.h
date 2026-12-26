@@ -31,8 +31,14 @@ inline std::vector<graph::NodeRef> lamps_going_on(graph::GraphBuilder& b, const 
 class Keyed final {
  public:
   /// Null where no key serves the frame, or none has light that is found by rays. `margin`: how far past the frame the keys see,
-  /// a side: one number for all of a film's frames, since it is in the keys' names. Throws as LitScenes::of does.
-  static std::unique_ptr<Keyed> of(const KeySource&, const LitScenes&, std::uint32_t margin, const regions::ResourceFn&, const Brought&);
+  /// a side: one number for all of a film's frames, since it is in the keys' names. `levels`: how many it reads at most, the
+  /// coarsest first (levels_for). Throws as LitScenes::of does.
+  static std::unique_ptr<Keyed> of(const KeySource&, const LitScenes&, std::uint32_t margin, std::uint32_t levels, const regions::ResourceFn&, const Brought&);
+  /// What one key of `nodes` lamps' nodes holds, of a frame of that size with that margin.
+  static std::uint64_t bytes_of(std::uint32_t width, std::uint32_t height, std::uint32_t margin, std::uint32_t nodes);
+  /// How many levels the products that frames share have room for on a device (loop::ResidentStore::shared_limit), for frames being
+  /// drawn together that stand on both sides of a key: with less a key would be made again for each of them, unseen. 0: not even one.
+  static std::uint32_t levels_for(std::uint64_t key_bytes, std::uint64_t shared_limit);
 
   bool lamps = false, round = false;  // which of the light all of its keys tell; a caller that asks for less says so before kept()
   /// The kept light of a view of `d`, whose opaque surfaces are `surfaces`, for the nodes that find the light over the same ones;

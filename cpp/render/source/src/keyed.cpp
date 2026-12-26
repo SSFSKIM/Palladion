@@ -1,7 +1,9 @@
 #include "keyed.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdlib>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -17,6 +19,11 @@ using graph::NodeRef;
 
 namespace {
 kept::Seen seen_of(const LitAt& at) { return {at.description, at.size[0], at.size[1]}; }
+// TRIAL: how many places of a tile ask at each instant between two keys.
+std::uint32_t trial_places() {
+  static const std::uint32_t places = std::getenv("PLD_BETWEEN") ? std::uint32_t(std::atoi(std::getenv("PLD_BETWEEN"))) : 1;
+  return places;
+}
 /// Where what lies between two keys begins: a rest is named by its first frame, and what goes on after it begins at its last.
 std::int64_t begins(const scene::LightKeys& keys, std::int64_t before, std::int64_t after) {
   for (const auto& s : keys.spans())
@@ -87,7 +94,7 @@ const std::vector<std::shared_ptr<const LitAt>>& Keyed::between(std::int64_t bef
     }
     return one.box.empty() || !(one.astray < reach * (camera.perspective != 0 ? std::sqrt(square) : 1));
   });
-  if (!far) return out;
+  if (!far || trial_places() == 0) return out;
   // Five and eleven sixteenths of the way between two of the coarsest: a pair half as far apart has one of them in it.
   for (const auto& s : keys.spans()) {
     if (s.rests || after <= s.first || from >= s.last) continue;
@@ -98,9 +105,20 @@ const std::vector<std::shared_ptr<const LitAt>>& Keyed::between(std::int64_t bef
   return out;
 }
 
-std::unique_ptr<Keyed> Keyed::of(const KeySource& from, const LitScenes& lit, std::uint32_t margin, const regions::ResourceFn& resources, const Brought& brought) {
+std::uint64_t Keyed::bytes_of(std::uint32_t width, std::uint32_t height, std::uint32_t margin, std::uint32_t nodes) {
+  return 16 * std::uint64_t(1 + kept::stride_of(nodes)) * (width + 2 * margin) * (height + 2 * margin);
+}
+std::uint32_t Keyed::levels_for(std::uint64_t key_bytes, std::uint64_t shared_limit) {
+  constexpr std::array<std::uint64_t, scene::kLightLevels> kAtOnce{3, 5, 8};  // by the finest level read; the rest is others'
+  std::uint32_t out = 0;
+  while (out < kAtOnce.size() && kAtOnce[out] * key_bytes <= shared_limit / 3 * 2) ++out;
+  return out;
+}
+
+std::unique_ptr<Keyed> Keyed::of(const KeySource& from, const LitScenes& lit, std::uint32_t margin, std::uint32_t levels, const regions::ResourceFn& resources, const Brought& brought) {
   if (!from.scenes) return nullptr;
-  const scene::LightKeysOf keys = from.scenes->keys().of(from.frame);
+  scene::LightKeysOf keys = from.scenes->keys().of(from.frame);
+  keys.levels = std::min(keys.levels, levels);
   if (!keys.levels) return nullptr;
   std::unique_ptr<Keyed> out(new Keyed);
   out->scenes_ = from.scenes;
@@ -122,6 +140,7 @@ NodeRef Keyed::span(GraphBuilder& b, std::size_t before, std::size_t after) {
   const NodeRef others = light(b, far), light_there = light(b, own);
   const auto& at = keys_[own].at;
   kept::SpanRules rules;
+  rules.places = trial_places();
   rules.reach = kept::reach_of(double(keys_[after].frame - begins(scenes_->keys(), keys_[before].frame, keys_[after].frame)) * scenes_->keys().sixtieths());
   Instants& in = instants(b);
   const NodeRef surfaces = in.surfaces(at);
