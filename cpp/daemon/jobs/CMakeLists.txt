@@ -7,10 +7,26 @@
 # generated module (python/palladion/runner/jobs_fb.py) comes from the same schema.
 find_package(flatbuffers CONFIG REQUIRED)
 
+# Of a surface that bends, a simulation's names hold what its points are made from and the text that makes them (src/bakes.cpp), or
+# a repair there would leave what was made of the wrong ones.
+set(_points "")
+foreach(_file daemon/jobs/src/bakes.cpp eval/src/surface_points.cpp eval/src/expr_ops.cpp eval/include/palladion/eval/expr_ops.h
+        eval/src/expr_program.cpp eval/include/palladion/eval/expr_program.h eval/src/resources.cpp
+        ir/src/shape_block.cpp ir/include/palladion/ir/shape_block.h)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/cpp/${_file}")
+  file(SHA256 "${CMAKE_SOURCE_DIR}/cpp/${_file}" _hash)
+  string(APPEND _points "${_hash}")
+endforeach()
+string(SHA256 _points "${_points}")
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/gen/palladion/daemon/jobs/points_text.h"
+  CONTENT "#pragma once\nnamespace palladion::daemon::jobs {\ninline constexpr char kPointsText[] = \"points/1 @_points@ @CMAKE_CXX_COMPILER_ID@ @CMAKE_CXX_COMPILER_VERSION@\";\n}\n" @ONLY)
+
 pld_library(pld_daemon_build SOURCES src/build.cpp src/bakes.cpp src/layout.cpp src/layout_css.cpp src/layout_items.cpp
   src/layout_poses.cpp src/layout_state.cpp src/layout_text.cpp src/layout_avoid.cpp
   src/opened_packages.cpp src/publish_order.cpp src/saved_shaders.cpp src/shader_stage.cpp
   DEPS pld_shaderc pld_scene pld_sim pld_typeset pld_curve pld_daemon_item_outline pld_daemon_font_files pld_eval PUBLIC_DEPS pld_ir_build pld_ir)
+
+target_include_directories(pld_daemon_build PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/gen")
 
 pld_test(pld_daemon_build_test SOURCES tests/build_test.cpp tests/layout_test.cpp tests/layout_bytes_test.cpp
   tests/layout_avoid_test.cpp tests/layout_items_test.cpp tests/layout_members_test.cpp tests/layout_poses_test.cpp tests/layout_state_test.cpp

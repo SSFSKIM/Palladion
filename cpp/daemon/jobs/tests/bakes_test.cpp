@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <numeric>
 
@@ -21,11 +22,13 @@ namespace S = palladion::schema;
 namespace ir = palladion::ir;
 namespace sim = palladion::sim;
 using palladion::eval::test::constant;
+using palladion::eval::test::expr;
 using palladion::eval::test::Flag;
 using palladion::eval::test::Package;
 using palladion::eval::test::Plume;
 using palladion::eval::test::messages;
 using P = S::PropertyId;
+using E = palladion::eval::Builder::E;
 
 struct Folder {
   static inline int count = 0;
@@ -287,13 +290,14 @@ TEST(Bakes, WhatBendsActsOnItByWhereItsPointsAre) {
   EXPECT_EQ(plain, names_with([](Flag& f) { f.set(sheet(f, 8), P::Visible, {0}); }));
   // One that another run gives.
   Flag f(kStart);
-  const std::uint32_t node = sheet(f, 8);
+  const std::uint32_t node = sheet(f, 1);
   S::BakeT other(f.run());
-  other.reads.pop_back(), other.gives = {node}, other.step = 2 * f.frame, other.done = 8;
+  other.reads.pop_back(), other.gives = {node}, other.step = 2 * f.frame;
+  f.pkg->composition->nodes[node]->kind.AsSurface()->source.AsSampledMesh()->between = S::ShapeBetween::Carried;
   S::NodeKindUnion k;
   k.Set(std::move(other));
   f.add(std::move(k), 0, "Other");
-  EXPECT_NE(refused(f).find("BAKE_"), std::string::npos);
+  EXPECT_NE(refused(f).find("which is worked out itself"), std::string::npos) << refused(f);
 }
 
 TEST(Bakes, WhereWhatBendsIsIsReadAsTheSceneHasIt) {
@@ -422,6 +426,143 @@ TEST(Bakes, InALayerThatGoesSlowlyItMovesSlowly) {
   EXPECT_EQ(names_with(slowed(1)), plain);
 }
 
+// A surface by a formula beside the flag, there from the start: x, y and z of u, v and the time.
+std::vector<ir::Hash> beside(const std::function<std::array<E, 3>(Flag&, E, E, E)>& points, const std::function<void(Flag&, std::uint32_t)>& more = {}) {
+  return names_with([&](Flag& f) {
+    f.run().settle = 0;
+    const auto [x, y, z] = points(f, f.b.param(0), f.b.param(1), f.b.time());
+    const std::uint32_t node = f.surface(0, x, y, z);
+    touch(f, node);
+    if (more) more(f, node);
+  });
+}
+
+TEST(Bakes, WhichNumbersOfAFormulaAreItsPlaceIsInTheNameAndItsColourIsNot) {
+  // The same sums, the same place at the start; what is its height afterwards differs.
+  const auto one = beside([](Flag&, E u, E v, E t) { return std::array{u + t * t, v, t}; }), two = beside([](Flag&, E u, E v, E t) { return std::array{u + t * t, v, t * t}; });
+  EXPECT_LE(shared(one, two), 1u);
+  const auto coloured = [&](double by) {
+    return beside([](Flag&, E u, E v, E t) { return std::array{u + t * t, v, t}; }, [by](Flag& f, std::uint32_t node) {
+      auto c = std::make_unique<S::ColorByT>();
+      c->value = S::SurfaceValue::Formula, c->formula = (f.b.param(0) * f.b.constant(by) + f.b.time()).id, c->low = 0, c->high = 1;
+      c->palette = {S::PaletteStop(0, S::Vec3(0, 0, 0)), S::PaletteStop(1, S::Vec3(1, 1, 1))};
+      f.pkg->composition->nodes[node]->kind.AsSurface()->color_by = std::move(c);
+    });
+  };
+  EXPECT_EQ(coloured(1), one); EXPECT_EQ(coloured(2), one);
+}
+
+TEST(Bakes, InALayerThatGoesSlowlyWhatBendsIsThereAtTheLayersTime) {
+  Flag f(kStart);
+  const auto below = [&](std::uint32_t node, std::vector<double> at) { f.pkg->composition->nodes[node]->parent = std::int32_t(f.pole), f.set(node, P::Translation, std::move(at)); };
+  below(f.cloth, {0, 0, 0}), below(hill(f, true), {1, 0, -2});
+  auto e = std::make_unique<S::ExprRefT>();
+  e->outputs = {(f.b.time() * f.b.constant(.5)).id};
+  f.pkg->composition->nodes[f.pole]->own_time = std::move(e);
+  const Built b = packed(f);
+  EXPECT_TRUE(b.states.at(0).own_time);
+  ir::Diagnostics d;
+  const auto evaluator = palladion::eval::SceneEvaluator::create(*b.container, d);
+  const auto blobs = j::blobs_at(starts().at);
+  std::vector<j::detail::BakeRun> runs;
+  ASSERT_TRUE(evaluator && j::detail::bake_runs(*b.container->package(), *b.container, *evaluator, *blobs, d, runs)) << messages(d);
+  const auto ends = sim::cloth_bends(*runs[0].plan, 6 + 12)[0][1];
+  for (std::size_t v = 0; v < ends.at.size(); ++v) {
+    EXPECT_NEAR(ends.at[v][2] + 2, ends.at[v][0] - 1 + .1 * 12 / 30, 1e-5) << v;
+    EXPECT_NEAR(ends.speed[v][2], .1, 1e-3) << v;
+  }
+}
+
+TEST(Bakes, WhatIsBackAtEachEndOfAStepGoesAllTheSame) {
+  const auto pole = [](double far) {
+    return names_with([far](Flag& f) {
+      f.run().settle = 0;
+      f.pkg->composition->nodes[f.pole]->properties.clear();
+      const E t = f.b.time(), z = f.b.constant(2) + f.b.constant(far) * sin(t * f.b.constant(2 * 3.14159265358979323846 * 30));
+      f.base(f.pole, P::Translation, expr({f.b.constant(-1).id, f.b.constant(0).id, z.id}));
+    });
+  };
+  EXPECT_LE(shared(pole(0), pole(.01)), 1u);
+}
+
+TEST(Bakes, ARunOfItsFirstMomentAloneCanBeSaid) {
+  for (const bool samples : {false, true}) {
+    Flag f(kStart);
+    f.run().settle = 0;
+    if (samples) sheet(f, 8);
+    else hill(f, true);
+    auto e = std::make_unique<S::ExprRefT>();
+    e->outputs = {f.b.constant(0).id};
+    f.pkg->composition->nodes[f.cloth]->own_time = std::move(e);
+    EXPECT_EQ(names(packed(f)).size(), 1u);
+  }
+}
+
+/// A read of the box of a node, its number `component`, for an expression of the package.
+E box_of(Flag& f, std::uint32_t node, std::uint32_t component) {
+  auto r = std::make_unique<S::ReadT>();
+  r->node = node, r->channel = S::ReadChannel::PointsBox, r->component = component;
+  f.pkg->composition->reads.push_back(std::move(r));
+  return f.b.read(std::uint32_t(f.pkg->composition->reads.size() - 1));
+}
+
+TEST(Bakes, NothingThatActsOnItMayGoByWhereItsPointsAre) {
+  {
+    Flag f(kStart);
+    const E z = box_of(f, f.cloth, 5);
+    f.pkg->composition->nodes[f.wind]->properties.clear();
+    f.base(f.wind, P::Velocity, expr({z.id, f.b.constant(0).id, f.b.constant(0).id})), f.base(f.wind, P::Gusts, constant({0}));
+    const std::string said = refused(f);
+    EXPECT_NE(said.find("is worked out from the Velocity of Wind"), std::string::npos) << said;
+    EXPECT_NE(said.find("the two would wait for each other"), std::string::npos) << said;
+  }
+  {  // what its pole hangs on, by way of another thing
+    Flag f(kStart);
+    const std::uint32_t between = f.group();
+    f.base(between, P::Translation, expr({box_of(f, f.cloth, 0).id, f.b.constant(0).id, f.b.constant(2).id}));
+    f.held().with = between;
+    EXPECT_NE(refused(f).find("is worked out from where Group"), std::string::npos) << refused(f);
+  }
+  {  // whoever only goes by where it is hung, or is drawn by its box, is no matter
+    Flag f(kStart);
+    const std::uint32_t label = f.group();
+    f.base(label, P::Translation, expr({box_of(f, f.cloth, 3).id, f.b.constant(0).id, f.b.constant(0).id}));
+    EXPECT_EQ(refused(f), "");
+  }
+}
+
+TEST(Bakes, WhatIsWorkedOutComesFromTheStoreAloneAndNotFromTheScript) {
+  {
+    Flag f(kStart);
+    f.run().run = std::make_unique<S::Hash256>();
+    EXPECT_NE(refused(f).find("has a simulation worked out"), std::string::npos);
+  }
+  Flag f(kStart);
+  f.run().steps = 1, f.run().done = 2;
+  f.shape().samples.push_back(std::make_unique<S::ShapeSampleT>(*f.shape().samples[0]));
+  EXPECT_NE(refused(f).find("has a simulation worked out"), std::string::npos);
+}
+
+TEST(Bakes, SamplesThatAreDamagedAreNotTakenForWhatTheyAreCalled) {
+  Flag f(kStart);
+  const std::uint32_t node = sheet(f, 9);
+  EXPECT_EQ(refused(f), "");
+  sim::Digest id{};
+  std::ranges::copy(*f.pkg->blobs[f.pkg->composition->nodes[node]->kind.AsSurface()->source.AsSampledMesh()->samples.back()->points]->digest->bytes(), id.begin());
+  const fs::path path = starts().store.path(id);
+  const auto change = [&] {  // the last byte, and again
+    std::fstream file(path, std::ios::in | std::ios::out | std::ios::binary);
+    file.seekg(-1, std::ios::end);
+    const char c = char(file.get() ^ 1);
+    file.seekp(-1, std::ios::end), file.put(c);
+  };
+  change();
+  const std::string said = refused(f);
+  change();
+  EXPECT_NE(said.find("not to its id"), std::string::npos) << said;
+  EXPECT_EQ(refused(f), "");
+}
+
 // ---- Smoke ---------------------------------------------------------------------------------------------------------------
 
 std::vector<ir::Hash> smoke_with(const std::function<void(Plume&)>& change) {
@@ -469,6 +610,29 @@ TEST(Smoke, AStepsNameHangsOnAllThatActsOnTheStepAndOnWhatCameBefore) {
   EXPECT_EQ(same_until([](Plume& f) { f.set(f.wind, P::Velocity, {3, 0, 0}); }), 1u);
   // How it is drawn costs nothing.
   EXPECT_EQ(plain, smoke_with([](Plume& f) { f.base(f.smoke, P::LightColor, constant({1, 0, 0})), f.base(f.smoke, P::Strength, constant({.3})); }));
+}
+
+TEST(Smoke, HowFaintItIsDrawnIsNoMatterToWhatComesOut) {
+  const auto plain = smoke_with([](Plume&) {});
+  EXPECT_EQ(plain, smoke_with([](Plume& f) { f.turns(f.smoke, P::Opacity, {1}, {0}, 5, 10); }));
+  EXPECT_EQ(plain, smoke_with([](Plume& f) { f.set(f.smoke, P::Opacity, {0}); }));
+  EXPECT_NE(plain, smoke_with([](Plume& f) { f.set(f.smoke, P::Visible, {0}); }));
+}
+
+TEST(Smoke, ItComesOutWithoutABreakFromAsLongBeforeItIsSeenAsItIsTold) {
+  // Seen from frame 20 to 22, and coming out for 10 frames before: as one that is seen from frame 10 to 22, and no longer.
+  const auto seen = [](std::int64_t from, double ahead, bool again = false) {
+    return smoke_with([=](Plume& f) {
+      f.run().settle = 0, f.out().ahead = ahead / 30;
+      const E frame = f.b.time() * 30. + .5, one = f.b.constant(1), none = f.b.constant(0);
+      const E late = again ? select(lt(frame, f.b.constant(26)), none, one) : none;
+      const E on = select(lt(frame, f.b.constant(double(from))), none, select(lt(frame, f.b.constant(22)), one, late));
+      f.base(f.vent, P::Visible, expr({on.id}));
+    });
+  };
+  EXPECT_EQ(shared(seen(20, 10), seen(10, 0)), 31u);
+  EXPECT_EQ(shared(seen(20, 10), seen(9, 0)), 9u);
+  EXPECT_EQ(shared(seen(20, 10), seen(20, 10, true)), 26u);  // that it is seen a second time changes nothing before
 }
 
 TEST(Smoke, ItGoesRoundWhatItIsToldAndAFloorCostsNothing) {

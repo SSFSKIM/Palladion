@@ -1,11 +1,12 @@
 # cpp/sim/ — simulations: what a run is, its names, the store's list and the loop (P3; docs/doperpowers/specs/2026-12-25-bakes.md),
 # and the solvers behind it.
 
-# A run's name holds its solver's own text, or a repaired solver would leave the cloth that the old one made.
-function(pld_solver_text out)  # the hash of what stands in the directories
+# A run's name holds its solver's own text, with what writes its samples down and what compiled both, or a repaired solver would
+# leave the cloth that the old one made. No machine, card or driver is in it: those a run may change on its way.
+function(pld_solver_text out)  # the hash of these files of cpp/
   set(hashes "")
   foreach(dir IN LISTS ARGN)
-    file(GLOB files CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/${dir}")
+    file(GLOB files CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/cpp/${dir}")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${files})
     foreach(file IN LISTS files)
       file(SHA256 "${file}" hash)
@@ -15,10 +16,11 @@ function(pld_solver_text out)  # the hash of what stands in the directories
   string(SHA256 all "${hashes}")
   set(${out} "${all}" PARENT_SCOPE)
 endfunction()
-pld_solver_text(PLD_CLOTH_HASH "cloth/*")
-pld_solver_text(PLD_GAS_HASH "gas/*" "cloth/card.*")
+set(PLD_COMPILER "${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}")
+pld_solver_text(PLD_CLOTH_HASH "sim/src/cloth/*" "ir/include/palladion/ir/shape_block.h")
+pld_solver_text(PLD_GAS_HASH "sim/src/gas/*" "sim/src/cloth/card.*" "ir/include/palladion/ir/field_block.h" "ir/src/field_block.cpp")
 file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/gen/palladion/sim/solver_text.h"
-  CONTENT "#pragma once\nnamespace palladion::sim {\ninline constexpr char kClothText[] = \"cloth/1 @PLD_CLOTH_HASH@\", kGasText[] = \"gas/1 @PLD_GAS_HASH@\";\n}\n" @ONLY)
+  CONTENT "#pragma once\nnamespace palladion::sim {\ninline constexpr char kClothText[] = \"cloth/1 @PLD_CLOTH_HASH@ @PLD_COMPILER@\", kGasText[] = \"gas/1 @PLD_GAS_HASH@ @PLD_COMPILER@\";\n}\n" @ONLY)
 
 pld_library(pld_sim
   SOURCES src/run.cpp src/cloth/card.cpp src/cloth/cloth.cpp src/cloth/tiles.cpp src/gas/bricks.cpp src/gas/distances.cpp src/gas/gas.cpp

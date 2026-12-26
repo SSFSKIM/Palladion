@@ -3,7 +3,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <iomanip>
 #include <limits>
+#include <sstream>
+#include <stdexcept>
 #include <tuple>
 
 namespace palladion::ir {
@@ -11,6 +14,7 @@ namespace palladion::ir {
 namespace {
 constexpr std::uint64_t kCells = kFieldBrick * kFieldBrick * kFieldBrick;
 constexpr std::uint64_t kPieces = 8;
+constexpr std::uint64_t kMostAcross = 65536;  // so that no product of three comes round
 }  // namespace
 
 std::optional<FieldHead> field_head(std::span<const std::uint8_t> bytes, std::uint64_t file, std::string& why) {
@@ -30,14 +34,14 @@ std::optional<FieldHead> field_head(std::span<const std::uint8_t> bytes, std::ui
   for (std::uint32_t k = 0; k < h.levels; ++k) {
     std::uint64_t box = 1;
     for (const std::uint32_t n : h.level[k].across) {
-      if (n > 65536) return refuse("has a box too large to be one");
+      if (n > kMostAcross) return refuse("has a box too large to be one");
       box *= n;
     }
-    if (box > 1u << 30 || h.level[k].bricks > box) return refuse("has more bricks than its box, or a box too large to be one");
+    if (box > kMostFieldTable || h.level[k].bricks > box) return refuse("has more bricks than its box, or a box too large to be one");
     if (h.level[k].table != table) return refuse("has a level whose table does not follow the one before");
     table += box, bricks += h.level[k].bricks;
   }
-  if (table > 1u << 30 || bricks != h.bricks) return refuse("has not as many bricks as its levels");
+  if (table > kMostFieldTable || bricks != h.bricks) return refuse("has not as many bricks as its levels");
   const auto inside = [&](std::uint64_t at, std::uint64_t all, bool there) {
     if (!there) return at == 0;
     return at >= sizeof(FieldHead) && at % 256 == 0 && at <= file && all <= file - at;
@@ -148,7 +152,21 @@ FieldFrame field_frame(std::span<const FieldPlace> bricks, float cell, std::uint
         low[a] = end == number ? x : std::min(low[a], x), high[a] = end == number ? x : std::max(high[a], x);
       }
     if (end == number) continue;
-    for (std::size_t a = 0; a < 3; ++a) v.first[a] = low[a], v.across[a] = std::uint32_t(high[a] - low[a] + 1);
+    std::uint64_t box = 1;
+    std::array<std::uint64_t, 3> across{};
+    for (std::size_t a = 0; a < 3; ++a) across[a] = std::uint64_t(std::int64_t(high[a]) - low[a] + 1), box *= std::min(across[a], kMostAcross + 1);
+    if (std::ranges::max(across) > kMostAcross || out.table.size() + box > kMostFieldTable) {
+      const auto metres = [&](std::size_t a) {
+        std::ostringstream s;
+        s << std::setprecision(3) << double(across[a]) * kFieldBrick * double(cell) * double(1u << l);
+        return s.str();
+      };
+      std::ostringstream s;
+      s << std::setprecision(3) << "it is spread over " << metres(0) << " x " << metres(1) << " x " << metres(2) << " of the scene's units, in parts whose cells are " << double(cell) * double(1u << l)
+        << " wide, more room than one can be kept in. Larger cells take less, and so do several, each for what lies together";
+      throw std::runtime_error(s.str());
+    }
+    for (std::size_t a = 0; a < 3; ++a) v.first[a] = low[a], v.across[a] = std::uint32_t(across[a]);
     v.bricks = end - number;
     out.table.resize(v.table + std::size_t(v.across[0]) * v.across[1] * v.across[2], kNoBrick);
     for (; number < end; ++number) {

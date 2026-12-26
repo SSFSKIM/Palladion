@@ -136,6 +136,7 @@ struct BakeState {
   std::uint32_t of = 0;
   std::uint32_t before = 0;  // steps still to be worked out before the first of them
   std::int64_t begin = 0, step = 0;  // Flicks: the scene's time at the first of them, and from one to the next
+  bool own_time = false;  // that is a time of its own, not the scene's
 };
 
 struct BuildOptions {

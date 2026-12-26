@@ -495,8 +495,15 @@ class BakeProgress(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 0
 
+    # BakeProgress
+    def OwnTime(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
 def BakeProgressStart(builder):
-    builder.StartObject(7)
+    builder.StartObject(8)
 
 def BakeProgressAddNode(builder, node):
     builder.PrependUint32Slot(0, node, 0)
@@ -518,6 +525,9 @@ def BakeProgressAddStep(builder, step):
 
 def BakeProgressAddBefore(builder, before):
     builder.PrependUint32Slot(6, before, 0)
+
+def BakeProgressAddOwnTime(builder, ownTime):
+    builder.PrependBoolSlot(7, ownTime, 0)
 
 def BakeProgressEnd(builder):
     return builder.EndObject()
@@ -883,8 +893,15 @@ class BakeReply(object):
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
         return 0.0
 
+    # BakeReply
+    def WaitsFor(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
 def BakeReplyStart(builder):
-    builder.StartObject(8)
+    builder.StartObject(9)
 
 def BakeReplyAddOutcome(builder, outcome):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(outcome), 0)
@@ -912,6 +929,9 @@ def BakeReplyAddDevice(builder, device):
 
 def BakeReplyAddJobSeconds(builder, jobSeconds):
     builder.PrependFloat64Slot(7, jobSeconds, 0.0)
+
+def BakeReplyAddWaitsFor(builder, waitsFor):
+    builder.PrependUOffsetTRelativeSlot(8, flatbuffers.number_types.UOffsetTFlags.py_type(waitsFor), 0)
 
 def BakeReplyEnd(builder):
     return builder.EndObject()

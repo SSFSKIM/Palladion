@@ -169,6 +169,47 @@ TEST(BakeJob, OthersWhoWaitGetTheDeviceAndSeveralFlagsGrowTogether) {
   EXPECT_LT(turns, 40);
 }
 
+TEST(BakeJob, WhoeverComesWhileAnotherIsAtWorkWaitsAndSaysSo) {
+  Studio s;
+  Flag flag(s.start(), 64, 6, 0, 5, 4);
+  s.build(flag);
+  std::ifstream in(s.pkg, std::ios::binary);
+  const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), {});
+  ir::Diagnostics d;
+  const auto c = ir::parse_container(bytes, ir::Verify::Full, d);
+  ir::Hash start;
+  std::ranges::copy(*c->package()->composition()->nodes()->Get(flag.bake)->kind_as_Bake()->run()->bytes(), start.bytes.begin());
+  {
+    palladion::sim::List other(s.daemon.roots.blobs, start);
+    ASSERT_TRUE(other.hold({}));
+    const auto& r = s.bake(std::numeric_limits<std::int64_t>::max(), .1);
+    EXPECT_TRUE(r.outcome()->ok()) << diagnostics(r.outcome());
+    EXPECT_EQ(r.waits_for()->str(), "Cloth"); EXPECT_EQ(r.worked_out(), 0u); EXPECT_FALSE(r.whole());
+  }
+  const auto& r = s.bake();
+  EXPECT_TRUE(r.whole()); EXPECT_EQ(r.worked_out(), 7u); EXPECT_EQ(r.waits_for()->str(), "");
+}
+
+TEST(BakeJob, TwoThatAreAlikeAreWorkedOutOnce) {
+  Studio s;
+  Flag flag(s.start(), 64, 6, 0, 5, 4);
+  S::NodeKindUnion k;
+  k.Set(S::SurfaceT(*flag.pkg->composition->nodes[flag.cloth]->kind.AsSurface()));
+  const std::uint32_t second = flag.add(std::move(k), 0, "Cloth");
+  flag.base(second, P::Translation, palladion::eval::test::constant({-1, 0, 2}));
+  S::BakeT run(flag.run());
+  run.gives = {second}, run.space = second;
+  flag.along_time(second);
+  k = {};
+  k.Set(std::move(run));
+  flag.add(std::move(k), 0, "Cloth");
+  s.build(flag);
+  const auto& r = s.bake();
+  EXPECT_TRUE(r.whole()) << diagnostics(r.outcome()); EXPECT_EQ(r.worked_out(), 7u); EXPECT_EQ(r.differed(), 0u);
+  s.build(flag);
+  EXPECT_EQ(s.drawn(flag.cloth), s.drawn(second));
+}
+
 TEST(BakeJob, AClothTornApartSaysWhenAndKeepsWhatWasSound) {
   Studio s;
   Flag flag(s.start(), 64, 12, 0);

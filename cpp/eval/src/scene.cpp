@@ -239,21 +239,6 @@ Bounds surface_bounds(const Program& surface, const KernelInfo& k, double second
   return b;
 }
 
-/// The points a parametric surface is drawn by, x, y and z of each: its formula over its grid.
-void surface_points(const Program& surface, const KernelInfo& k, double seconds, std::span<const double> reads,
-                    std::vector<double>& out) {
-  out.clear();
-  out.reserve(3 * std::size_t(k.u_samples) * k.v_samples);
-  for (std::uint32_t j = 0; j < k.v_samples; ++j)
-    for (std::uint32_t i = 0; i < k.u_samples; ++i) {
-      const double params[2] = {k.domain[0] + (k.domain[1] - k.domain[0]) * i / (k.u_samples - 1),
-                                k.domain[2] + (k.domain[3] - k.domain[2]) * j / (k.v_samples - 1)};
-      double xyz[3];
-      surface.evaluate(Point{seconds, params, reads}, std::span<double>(xyz, 3));
-      out.insert(out.end(), xyz, xyz + 3);
-    }
-}
-
 // ------------------------------------------------------------------ preparation
 
 class Preparer {
@@ -1980,6 +1965,15 @@ bool Preparer::surface(std::uint32_t i, const S::ParametricSurface& s) {
   p.surface_reads = reads_of(e_.graph, outputs);
 
   std::vector<std::uint32_t> renumbered, values;
+  if (all.size() > 3) {  // its points alone, for whom its colour doesn't matter
+    KernelInfo k;
+    const std::vector<std::uint8_t> bytes = serialize(extract(e_.graph, facts_, outputs, e_.container->resources, renumbered, k.leaves, values));
+    if (!values.empty() && !(k.values = compile(values, 0, [&] { return name + "'s surface, the tables it reads"; }, std::int32_t(i)))) return false;
+    k.hash = ir::blake3(bytes);
+    std::copy_n(renumbered.begin(), 3, k.outputs.begin());
+    p.points_kernel = std::make_shared<const KernelInfo>(std::move(k));
+    values.clear();
+  }
   KernelInfo& k = p.kernel;
   const Graph kernel = extract(e_.graph, facts_, all, e_.container->resources, renumbered, k.leaves, values);
   if (std::ranges::any_of(kernel.nodes, [](const ExprNode& e) { return e.op == ExprOp::Field; }))
@@ -3993,30 +3987,7 @@ void SceneEvaluator::release_scratch() const {
   drop(impl_->builder_scratch.mutex, impl_->builder_scratch.free);
 }
 
-std::vector<double> SceneEvaluator::surface_inputs(std::uint32_t node, const EvaluatedScene& scene) const {
-  return impl_->surface_values(node, scene);
-}
-
-std::vector<double> SceneEvaluator::surface_points(std::uint32_t node, const EvaluatedScene& scene) const {
-  std::vector<double> out;
-  const NodePrep& p = impl_->nodes[node];
-  if (!p.surface) return out;
-  const auto [time, reads] = impl_->taken_by(node, scene);
-  eval::surface_points(*p.surface, p.kernel, FrameGrid::seconds(time), reads, out);
-  return out;
-}
-
 bool SceneEvaluator::fades_as_one(std::uint32_t node) const { return impl_->nodes[node].fades; }
-
-std::vector<double> leaf_values(const KernelInfo& k, std::int64_t time, std::span<const double> reads) {
-  const double seconds = FrameGrid::seconds(time);
-  std::vector<double> values(k.values ? k.values->output_count() : 0), out;
-  if (k.values) k.values->evaluate(Point{seconds, {}, reads}, std::span<double>(values));
-  out.reserve(k.leaves.size());
-  for (std::uint32_t leaf : k.leaves)
-    out.push_back(leaf == kTimeLeaf ? seconds : leaf & kReadLeaf ? reads[leaf & ~kReadLeaf] : values[leaf]);
-  return out;
-}
 
 std::optional<std::span<const std::uint8_t>> SceneEvaluator::resource(const ir::Hash& hash) const {
   const auto& slots = impl_->container->resources;

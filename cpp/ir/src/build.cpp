@@ -139,6 +139,23 @@ std::optional<PackageBuild> PackageBuild::from_wire(std::span<const std::uint8_t
       invalid(diagnostics, "the wire carries baked results or an entity table, which only the build writes (FD4)");
       return std::nullopt;
     }
+    // How far a simulation is worked out the build finds in the store (cpp/daemon/jobs/src/bakes.h): the wire has the start alone.
+    if (const auto* nodes = pkg.composition() ? pkg.composition()->nodes() : nullptr)
+      for (std::uint32_t i = 0; i < nodes->size(); ++i) {
+        const schema::Bake* b = nodes->Get(i)->kind_as_Bake();
+        if (!b) continue;
+        bool more = b->run() || b->done();
+        for (std::uint32_t k = 0; b->gives() && k < b->gives()->size(); ++k) {
+          const schema::Node* to = b->gives()->Get(k) < nodes->size() ? nodes->Get(b->gives()->Get(k)) : nullptr;
+          const schema::SampledMesh* mesh = to && to->kind_as_Surface() ? to->kind_as_Surface()->source_as_SampledMesh() : nullptr;
+          const schema::GasOf* gas = to && to->kind_as_Density() ? to->kind_as_Density()->gas() : nullptr;
+          more = more || (mesh && count(mesh->samples()) > 1) || (gas && count(gas->samples()) > 1);
+        }
+        if (more) {
+          invalid(diagnostics, "node " + std::to_string(i) + ": the wire has a simulation worked out, which only the build puts in (FD4)");
+          return std::nullopt;
+        }
+      }
     // A glyph's item is bound by the build (C3 AD9): the wire leaves it unbound.
     if (const auto* nodes = pkg.composition() ? pkg.composition()->nodes() : nullptr)
       for (std::uint32_t i = 0; i < nodes->size(); ++i)

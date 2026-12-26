@@ -588,7 +588,7 @@ class Node:
         and a scene that copies nothing emits what it did before."""
         site = call_site()
         stack, out = [(self, None)], None
-        made, naming, readers = {}, [], []
+        made, naming, readers, simulated = {}, [], [], []
         while stack:  # iterative: a deep tree copies without a frame per level
             n, parent = stack.pop()
             c = object.__new__(type(n))
@@ -607,6 +607,7 @@ class Node:
                 naming.append(c)
             if c.READS:
                 readers.append(c)
+            simulated += [(c, name) for name in ("cloth", "smoke") if vars(c).get(name) is not None]
             stack.extend((ch, c) for ch in reversed(n.children))
         for c in naming:
             for name in c.NAMES:
@@ -624,6 +625,9 @@ class Node:
                 c.order_by = tuple((made.get(id(o), o), behind) for o, behind in c.order_by)
         for c in readers:
             c.copied(made)
+        for c, name in simulated:
+            from .bakes import among
+            setattr(c, name, among(vars(c)[name], made))
         return out
 
     def named(self) -> list[Node]:

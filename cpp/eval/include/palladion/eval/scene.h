@@ -656,6 +656,12 @@ class SceneEvaluator {
   /// The points of a surface that is given by a formula, in `scene`: x, y and z of each over its grid, along u first, in its own
   /// units. None for any other node.
   std::vector<double> surface_points(std::uint32_t node, const EvaluatedScene& scene) const;
+  /// By which function they are given, whatever it reads, and from which numbers in `scene`: two surfaces of one function, one grid
+  /// and the same numbers have the same points, to the bit. Neither says anything of what colours it.
+  ir::Hash surface_function(std::uint32_t node) const;
+  std::vector<double> surface_points_inputs(std::uint32_t node, const EvaluatedScene& scene) const;
+  /// Whether it is certain that `node` lies, turns and is as large in the scene at one time as at any other.
+  bool stands_still(std::uint32_t node) const;
 
   /// Whether `node` is a group whose Opacity, with what reaches it from above, fades the picture of what it holds and not
   /// each draw of it (package.fbs Opacity).

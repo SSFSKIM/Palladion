@@ -103,6 +103,17 @@ TEST(FieldBlock, LevelsGoOverIntoEachOther) {
     }
 }
 
+TEST(FieldBlock, WhatLiesTooFarApartForItsTableIsRefusedBeforeThereIsRoomForIt) {
+  const std::vector<FieldPlace> near{{{0, 0, 0}, 0}, {{300, 300, 300}, 0}}, far{{{0, 0, 0}, 0}, {{1000, 1000, 1000}, 0}}, farthest{{{-2147483647, 0, 0}, 0}, {{2147483647, 0, 0}, 0}};
+  EXPECT_EQ(field_frame(near, .0012f, 1, false).table.size(), 301u * 301 * 301);
+  for (const auto& places : {far, farthest}) try {
+      field_frame(places, .0012f, 1, false);
+      ADD_FAILURE();
+    } catch (const std::runtime_error& e) {
+      EXPECT_NE(std::string(e.what()).find("more room than one can be kept in"), std::string::npos) << e.what();
+    }
+}
+
 TEST(FieldBlock, NothingIsAFileTooAndWhatIsNoneIsRefused) {
   std::string why;
   FieldMoment empty;

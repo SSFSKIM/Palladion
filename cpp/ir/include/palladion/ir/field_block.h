@@ -36,6 +36,7 @@ namespace palladion::ir {
 
 inline constexpr char kFieldMagic[24] = "palladion.field/1";
 inline constexpr std::uint32_t kFieldBrick = 8, kMostFieldChannels = 4, kMostFieldLevels = 8, kNoBrick = 0xFFFFFFFF;
+inline constexpr std::uint64_t kMostFieldTable = std::uint64_t(1) << 26;  // words of all levels: 256 MB of them
 
 struct FieldRange {
   float low, step;
@@ -95,9 +96,10 @@ struct FieldMoment {
   bool flows = false;
   std::vector<FieldBrick> bricks;
 };
-std::vector<std::uint8_t> field_block(FieldMoment moment);
+std::vector<std::uint8_t> field_block(FieldMoment moment);  // throws as field_frame does
 
 /// The head and the table of a block whose other streams somebody else fills in: bricks stand in the order that this puts them in.
+/// Throws std::runtime_error, before it takes any room for them, where they lie so far apart that no table names them (kMostFieldTable).
 struct FieldPlace {
   std::array<std::int32_t, 3> at{};
   std::uint32_t level = 0;

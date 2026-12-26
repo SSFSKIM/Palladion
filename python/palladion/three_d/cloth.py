@@ -207,6 +207,9 @@ class Cloth(SurfaceHandle):
         """Holds an edge, a corner or a place of it, `to` an object that it then goes along with, on a rope of `slack` metres. What it gives
         back is what `release` takes."""
         node = to.node if isinstance(to, Mobject) else to
+        if to is not None and node is None:  # a group is its members, and stands nowhere itself
+            _refuse(f"Cloth.pin(to={to!r}): a group has no place of its own that a cloth could go along with. Name the one of its members that holds it, "
+                    "as (P.LEFT, ship[0]), which goes where the group goes")
         if node is not None and not isinstance(node, Node):
             _refuse(f"Cloth.pin(to={to!r}): an object of the scene")
         if (state := at_line.script()) is not None and state.holds(self) is not None:
