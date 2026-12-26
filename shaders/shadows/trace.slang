@@ -104,7 +104,7 @@ struct Spot {
     float3 across, down;  // the pixel's two sides on the surface's plane
     Within within;        // and how much of them is its own
     bool both;            // it is asked about a lamp behind it, too, as seen from there: a sheet, or what a shader may light so
-    uint own;             // of a thin sheet that light goes through 1 + its draw, or kAnyDraw; else 0
+    uint own;             // of a thin sheet that light goes through 1 + its draw, or kOfCopies; else 0
     float3 start(float2 pixel) {  // of a ray from a place in the pixel, before its lift
         const float2 o = within.at(pixel);
         return at + across * o.x + down * o.y;
@@ -133,7 +133,7 @@ uint ownOf(ShadowFrame* f, Surface s) {
 #else
     const uint draw = surfaceDraw((uint*)(uint64_t(f) + uint64_t(f->owns)), s);
 #endif
-    return draw == f->every ? kAnyDraw : 1u + draw;
+    return draw == f->every ? kOfCopies : 1u + draw;
 }
 Spot spotOf(ShadowFrame* f, uint2 p, Surface s) {
     const SurfaceCamera c = f->camera;
@@ -509,12 +509,11 @@ void ask<let what : Asks = Asks::Both, let near : bool = true, let Look : bool =
     float3 from = s.leaves(at, side);
     const float3 dir = above(way, s.flat * side);
     if (side < 0.0 && s.own != 0u) {
-        const float upTo = min(ownNear(at - s.at, s.past), far);
-        const uint own = s.own == kAnyDraw ? kAnyDraw : s.own - 1u;
+        const float upTo = min(ownNear(s.own, at - s.at, s.off), far);
         float begins = 0.0;
-        if (what != Asks::Glass && solid) begins = pastOwn(scene, own, from, dir, upTo, mask);
+        if (what != Asks::Glass && solid) begins = pastOwn(scene, s.own, from, dir, upTo, mask);
 #ifdef GLASS
-        if (what != Asks::Opaque && sheer) begins = max(begins, pastOwn(glass, own, from, dir, upTo, mask));
+        if (what != Asks::Opaque && sheer) begins = max(begins, pastOwn(glass, s.own, from, dir, upTo, mask));
 #endif
         from += dir * begins, far -= begins;
     }

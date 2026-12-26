@@ -397,7 +397,7 @@ uint drawOf(Surface s) { return drawIn(after(g.frame) + g.frame->draws, s.triang
 bool ofItsOwn(uint draw) { return draw >> 31 != 0u || (g.frame->flags & kFront) != 0u; }
 
 typedef Start Spot;
-static uint sOwn;  // of the surface that asks, where behind(): its draw, or kAnyDraw
+static uint sOwn;  // of the surface that asks, where behind(): 1 + its draw, or kOfCopies
 // Where a ray from a place in the pixel begins: at a sheet's other side, whose surface is turned over, past its own.
 float3 beginsAt(Spot s, float2 pixel) {
     if (!behind()) return s.start(pixel);
@@ -411,7 +411,7 @@ Spot spotOf(uint2 p, Surface s) {
     if (past) {
         s.flat = -s.flat, s.normal = -s.normal;
         const uint draw = drawOf(s) & 0x7fffffffu;
-        sOwn = draw == g.frame->every ? kAnyDraw : draw;
+        sOwn = draw == g.frame->every ? kOfCopies : 1u + draw;
     }
     Spot o = startOf(g.frame->camera, float2(p) + (s.place + .5 * (by - 1.0)) / by, s, facing(s.normal, s.flat), g.frame->starts == 0u ? 0.0 : asfloat(surfaceDraw(after(g.frame) + g.frame->starts, s)));
     [ForceUnroll] for (uint k = 0; k < 4; ++k) o.within.corner[k] /= by;
@@ -1149,7 +1149,7 @@ void ask(Ask whose, bool moving, Spot s, float3x3 axes, float2 turn, SkyPoint a,
         return;
     }
     float3 from = beginsAt(s, float2(a.x, a.y));
-    if (behind()) from += way * pastOwn(g.scene, sOwn, from, way, ownNear(from - s.at, s.past), g.frame->mask);
+    if (behind()) from += way * pastOwn(g.scene, sOwn, from, way, ownNear(sOwn, from - s.at, s.off), g.frame->mask);
     const float3 band = bands(way.z);
     const float reach = g.frame->reach;
     o.sum.asked += band, o.sum.whole += 1.0;

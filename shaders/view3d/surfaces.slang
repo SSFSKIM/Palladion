@@ -155,12 +155,14 @@ float rayBegins(SurfaceCamera c, float3 at, float depth, float3 across, float3 d
 // One rule for all rays that a pixel's surface sends, to lamps, to the sky and into what it mirrors: they begin between the
 // places where the pixel's samples see it, and on the side that is seen `lifted` towards the eye, by rayBegins.
 //   On the other side of a thin sheet, where light goes through, nothing is known to be free: a tenth of a pixel towards the
-// light may be past a second sheet that passes through this one, and draw a bright seam there. So these begin a fiftieth of a
-// pixel past the plane along its normal, and go on past what of the sheet's own stands up `ownNear`: the triangles beside this one
-// (rays/nearest.slang, pastOwn).
-static const float kAsidePixel = .1, kPastPixel = .02;
-// `aside`: how far from the surface's own place a ray begins.
-float ownNear(float3 aside, float past) { return 2.0 * length(aside) + past / kPastPixel; }
+// light may be past a second sheet that passes through this one, and draw a bright seam there. So these begin where the sheet is, as
+// near as floats have it, and go on past what of its own stands there: this triangle and those beside it, `ownNear` (rays/nearest.slang,
+// pastOwn).
+static const float kAsidePixel = .1;
+// `aside`: how far from the surface's own place a ray begins; `off`: rayBegins'. `whose`: 1 + a draw; or kOfCopies, whose draw nobody
+// knows here: what stands there is any's, which is gone past no further than a ray begins elsewhere.
+static const uint kOfCopies = ~0u;
+float ownNear(uint whose, float3 aside, float off) { return whose == kOfCopies ? off + .2 * length(aside) : 2.0 * length(aside) + off / kAsidePixel; }
 struct Start {
     float3 at, flat, normal;  // the surface's point; its triangle's side and the smooth one, both to where the eye is
     float3 across, down;      // the pixel's two sides on its plane,
@@ -183,7 +185,7 @@ Start startOf(SurfaceCamera c, float2 px, Surface s, float3 normal, float least)
     o.flat = s.flat, o.normal = normal, o.within = within(s);
     sides(c, way, s.depth, s.flat, o.across, o.down);
     o.off = rayBegins(c, o.at, s.depth, o.across, o.down, least), o.lift = lifted(way, s.flat, o.off);
-    o.past = max(o.off * (kPastPixel / kAsidePixel), rayBegins(c, o.at, s.depth, 0.0, 0.0, least));
+    o.past = rayBegins(c, o.at, s.depth, 0.0, 0.0, least);
     return o;
 }
 // A pixel's side at the surface's distance.
