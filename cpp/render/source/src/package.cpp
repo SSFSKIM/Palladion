@@ -250,7 +250,7 @@ static bool light_of_two(const scene::FrameDescription& d) {
 std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t frame, const Blur& blur) {
   if (!blur.size[1] || blur.shutter.steps != scene::kMostMoments || scene_->shows_world(frame)) return nullptr;
   ir::Diagnostics later;  // what is wrong is said by the description at every step
-  auto two = worker_.describe(frame, {2, blur.shutter.angle}, later, keeps(blur), blur.cards);
+  auto two = worker_.describe(frame, {2, blur.shutter.angle}, later, keeps(blur), blur.cards, drawn_);
   if (!two || later.has_errors()) return nullptr;
   if (scene::cutters_slide(*two)) return nullptr;  // each step has cut faces of its own
   const bool still = scene::scene3_steps(*two) == 1;
@@ -297,14 +297,15 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
 
 std::shared_ptr<const scene::FrameDescription> Describer::blurred(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics) {
   if (auto two = at_two(frame, blur)) return two;
-  return worker_.describe(frame, blur.shutter, diagnostics, keeps(blur), blur.cards);
+  return worker_.describe(frame, blur.shutter, diagnostics, keeps(blur), blur.cards, drawn_);
 }
 
-std::shared_ptr<const scene::FrameDescription> Describer::describe(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics) {
+std::shared_ptr<const scene::FrameDescription> Describer::describe(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics, std::span<const ir::Hash> drawn) {
   if (views_) views_->blur = blur;
+  drawn_ = drawn;
   if (!blur.only_3d || scene_->shows_world(frame)) return blurred(frame, blur, diagnostics);
   // What lies in the 3D pass is read at the frame's start under any shutter, so both descriptions answer alike.
-  if (!scene_->draws_3d()) return worker_.describe(frame, {}, diagnostics, keeps(blur), blur.cards);
+  if (!scene_->draws_3d()) return worker_.describe(frame, {}, diagnostics, keeps(blur), blur.cards, drawn_);
   if (!flat_) {
     ir::Diagnostics later;  // what is wrong at a later step than the first is nothing to a frame that has the first alone
     auto out = blurred(frame, blur, later);
@@ -313,15 +314,15 @@ std::shared_ptr<const scene::FrameDescription> Describer::describe(std::int64_t 
       return out;
     }
   }
-  auto out = worker_.describe(frame, {}, diagnostics, keeps(blur), blur.cards);
+  auto out = worker_.describe(frame, {}, diagnostics, keeps(blur), blur.cards, drawn_);
   flat_ = out && !has_3d(*out);
   if (!out || flat_) return out;
   return blurred(frame, blur, diagnostics);
 }
 
 std::shared_ptr<const scene::FrameDescription> SceneWorkers::describe(std::int64_t frame, const Blur& blur,
-                                                                     ir::Diagnostics& diagnostics) {
-  if (ahead_)
+                                                                     ir::Diagnostics& diagnostics, std::span<const ir::Hash> drawn) {
+  if (ahead_ && drawn.empty())
     if (auto made = ahead_(frame)) return made;
   std::optional<Describer> worker;
   {
@@ -338,7 +339,7 @@ std::shared_ptr<const scene::FrameDescription> SceneWorkers::describe(std::int64
     worker.emplace(scene, options);
   }
   // Don't return a worker that threw partway through advancing the scene.
-  auto description = worker->describe(frame, blur, diagnostics);
+  auto description = worker->describe(frame, blur, diagnostics, drawn);
   {
     std::lock_guard lock(mutex_);
     idle_.push_back(std::move(*worker));
@@ -521,8 +522,8 @@ std::shared_ptr<const loop::Described> PackageSource::own(std::int64_t frame) {
   }
   auto result = maker_.make(
       name,
-      [&](ir::Diagnostics& diagnostics) {
-        return workers_->describe(frame, maker_.blur(), diagnostics);
+      [&](ir::Diagnostics& diagnostics, std::span<const ir::Hash> drawn) {
+        return workers_->describe(frame, maker_.blur(), diagnostics, drawn);
       },
       resources_of(workers_->scene, workers_->footage), workers_->brought, runs_.size() == 1);
   result->sizedAs = workers_->name;
@@ -594,7 +595,7 @@ FrameMaker::FrameMaker(std::shared_ptr<const graph::RegistrySnapshot> registry,
                        std::shared_ptr<const graph::ResolvedPreset> flat, Kept whose, std::shared_ptr<InSteps> in_steps)
     : registry_(std::move(registry)), preset_(std::move(preset)), flat_(std::move(flat)), store_(std::move(store)),
       roots_(std::move(roots)), bounds_(bounds), whose_(whose == Kept::All && preset_ && !keeps_layers(*preset_) ? Kept::Worlds : whose),
-      in_steps_(std::move(in_steps)), plans_(plans ? std::move(plans) : std::make_shared<graph::PlanMemo>()),
+      layer_bytes_(kept.layer_bytes), in_steps_(std::move(in_steps)), plans_(plans ? std::move(plans) : std::make_shared<graph::PlanMemo>()),
       sizes_(std::make_shared<Sizes>()), key_views_(std::make_shared<sky::KeptViews>()), draw_sets_(std::make_shared<view3d::DrawSets>()),
       cuts_(kept.cuts ? kept.cuts : std::make_shared<cuts::Faced>()) {
   if (!registry_ || !preset_ || !preset_->table.settings || !store_)
@@ -631,7 +632,7 @@ std::shared_ptr<const FrameMaker> FrameMaker::sized(std::uint32_t width, std::ui
     out->table.settings->output_transform = ir::name(ir::OutputTransform::Srgb);
     return out;
   };
-  auto made = std::make_shared<FrameMaker>(registry_, as(preset_), store_, roots_, bounds_, OverlayStores{outlines_, paths_, soft_, layers_, cuts_}, plans_, as(flat_), whose_);
+  auto made = std::make_shared<FrameMaker>(registry_, as(preset_), store_, roots_, bounds_, OverlayStores{outlines_, paths_, soft_, layers_, cuts_, nullptr, layer_bytes_}, plans_, as(flat_), whose_);
   made->key_views_ = key_views_, made->draw_sets_ = draw_sets_;
   all.emplace_back(nth, made);
   if (all.size() > 16) all.pop_front();
@@ -639,7 +640,7 @@ std::shared_ptr<const FrameMaker> FrameMaker::sized(std::uint32_t width, std::ui
 }
 
 std::shared_ptr<loop::Described> FrameMaker::make(
-    std::string name, const std::function<std::shared_ptr<const scene::FrameDescription>(ir::Diagnostics&)>& describe,
+    std::string name, const std::function<std::shared_ptr<const scene::FrameDescription>(ir::Diagnostics&, std::span<const ir::Hash> drawn)>& describe,
     regions::ResourceFn resources, const Brought& brought, bool alone, std::uint32_t beside) const {
   // What this scene's frames read, by the decision that they are described by (Blur::kept).
   const std::shared_ptr<coverage2d::LayerStore> layers = whose_ == Kept::All || (whose_ == Kept::Worlds && brought.world) ? layers_ : nullptr;
@@ -664,21 +665,26 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       return no_output("the preset names no output kind for it");
   }
   ir::Diagnostics diagnostics;
-  auto description = describe(diagnostics);
+  auto description = describe(diagnostics, {});
   if (!description || diagnostics.has_errors()) {
     std::string why = "frame description failed";
     for (const auto& item : diagnostics.items()) why += "\n" + item.to_json();
     return refuse(why);
   }
+  // As it is drawn: with the faces of what is cut. And which entity is where depends on no light, so its passes are asked for
+  // none; and what stands in the world is the overlay's.
+  const auto drawn_as = [&](std::shared_ptr<const scene::FrameDescription> d) {
+    cuts::Faced::Frame faced = cuts_->of(std::move(d), resources, preset_->table.settings->output_height,
+                                         [&](const scene::Kernel& k, std::size_t step) { return points_of(*brought.formulas, k, step); });
+    if (roots_.ids_alone) faced.description = scene::without_light(scene::laid_flat(std::move(faced.description)));
+    return faced;
+  };
   try {
-    auto faced = cuts_->of(std::move(description), std::move(resources), preset_->table.settings->output_height,
-                           [&](const scene::Kernel& k, std::size_t step) { return points_of(*brought.formulas, k, step); });
+    auto faced = drawn_as(std::move(description));
     description = std::move(faced.description), resources = std::move(faced.resources);
   } catch (const std::invalid_argument& e) {
     return refuse(e.what());
   }
-  // Which entity is where depends on no light, so its passes are asked for none; and what stands in the world is the overlay's.
-  if (roots_.ids_alone) description = scene::without_light(scene::laid_flat(std::move(description)));
   // The views that it shows, each made as a frame of its own size is; before anything is found by the description.
   std::vector<std::shared_ptr<loop::Described>> views;
   try {
@@ -688,7 +694,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     beside *= std::uint32_t(1 + placed.shown.size());
     key_views_->beside(beside), draw_sets_->beside(beside);
     for (const auto& v : placed.shown) {
-      views.push_back(sized(v.width, v.height, views.size())->make(result->name + ", a view", [&](ir::Diagnostics&) { return v.seen; }, resources, brought, false, beside));
+      views.push_back(sized(v.width, v.height, views.size())->make(result->name + ", a view", [&](ir::Diagnostics&, std::span<const ir::Hash>) { return v.seen; }, resources, brought, false, beside));
       if (!views.back()->refusal.empty()) return result->fault = views.back()->fault, result->refusal = views.back()->refusal, result;
     }
   } catch (const std::invalid_argument& e) {
@@ -883,8 +889,22 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       world = world2d::read_world(*description, int(settings.output_width), int(settings.output_height), resources, layers, paths_, soft_, most);
       in_world = world2d::world_inputs(*world.world);
     }
-    if (layers) kept = coverage2d::read_layers(*description, int(settings.output_width), int(settings.output_height), resources, layers, paths_, soft_,
-                                                 most - std::min(most, world.bytes), alone && !preset.group(coverage2d::kPartsKind).empty());
+    const std::uint64_t flat = layer_bytes_ ? layer_bytes_ : most;
+    for (std::vector<ir::Hash> over; layers;) {
+      kept = coverage2d::read_layers(*description, int(settings.output_width), int(settings.output_height), resources, layers, paths_, soft_,
+                                     flat - std::min(flat, world.bytes), alone && !preset.group(coverage2d::kPartsKind).empty());
+      // Layers that take too much together: the frame is described with the draws of the lowest in their place.
+      const std::size_t before = over.size();
+      for (const ir::Hash& h : kept.drawn)
+        if (std::ranges::find(over, h) == over.end()) over.push_back(h);
+      if (over.size() == before) break;
+      ir::Diagnostics said;  // what it says was said of the first
+      auto again = describe(said, over);
+      if (!again || said.has_errors()) break;
+      again = place_views(drawn_as(std::move(again)).description, settings.output_width, settings.output_height).frame;
+      if (again->digest == description->digest) break;
+      description = std::move(again);
+    }
     if (painted) read = coverage2d::shaded_steps(*description, kept.layers.get(), kept.parts.get(), int(settings.output_width), int(settings.output_height), resources);
     else if (kept.layers) read = coverage2d::layered_steps(*kept.layers, kept.parts.get());
     // What draws and lights its two views as nodes of their own takes cards from their paths alone.
