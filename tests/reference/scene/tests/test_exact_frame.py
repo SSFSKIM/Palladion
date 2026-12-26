@@ -7,6 +7,7 @@ import itertools
 import json
 import math
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -1010,6 +1011,74 @@ P.run(scene)
     assert np.allclose(picture[:, 16:], encoded(tent.reshape(16, 256).mean(1)), atol=3e-3), picture[2]
 
 
+@pytest.mark.skipif("PLD_PALLADIOND" not in os.environ, reason="a shader is built by the engine's own build (PLD_PALLADIOND names palladiond)")
+def test_effects_of_a_packages_own_shaders(tmp_path):
+    # Three on a drawing: one by a pixel's own colour and place, one that looks two pixels to the right, one that isn't visible; and a caption, which in a
+    # scene without a finish lies under them, and in one with a finish at some time over them.
+    (tmp_path / "look.slang").write_text("""
+import palladion.shader;
+struct Tint : IFrameEffect {
+    struct Params { [Color] float3 ink; [Range(0, 1)] float amount; };
+    static float4 eval(Params p, FramePoint at, float4 colour, uint seed) { return float4(lerp(colour.rgb, p.ink, p.amount * step(0.0, at.position.x)), colour.a); }
+};
+struct Aside : IFrameFilter {
+    struct Params { int far; };
+    static float4 eval(Params p, FramePoint at, FrameIn frame, uint seed) { return frame.load(int2(p.far, 0)); }
+};
+""")
+    pictures = {}
+    for name, line in dict(plain="", none="scene.camera.add_effects(tint, aside)", later="scene.camera.add_effects(tint, aside)\nscene.wait(1)\nscene.play(scene.camera.animate(run_time=1).set(exposure=1))").items():
+        where = tmp_path / name
+        where.mkdir()
+        shutil.copy(tmp_path / "look.slang", where)
+        package = built(where, f"""
+import palladion as P
+scene = P.Scene(fps=4, background="#204060")
+flat = dict(fill_opacity=1, stroke_width=0)
+scene.add(P.Rectangle(width=5, height=4, fill_color=P.LinearGradient("#ff8040", "#102030"), **flat).shift(.3 * P.RIGHT))
+scene.add(P.Square(2, fill_color="#ffffff", **flat).move_to((4.5, 1, 0)).fix_in_frame())
+tint = P.ShaderEffect("look.slang", "Tint", ink="#ff0000", amount=.5)
+aside = P.ShaderEffect("look.slang", "Aside", reach=.1, far=5)
+scene.wait(1)
+{line}
+scene.wait(1)
+P.run(scene)
+""")
+        def frame(out, *options):
+            run = subprocess.run([os.environ["PLD_EXACT_FRAME"], package, "--frame", "5", "--size", "128x72", "--threads", "2", "--out", out, *options], capture_output=True, text=True)
+            assert run.returncode == 0, run.stderr
+            return np.fromfile(out / "picture.f32", "<f4").reshape(-1, 128, 3)
+        pictures[name] = frame(where / "out")
+        if name == "none":
+            record = json.loads((where / "out" / "record.json").read_text())
+            assert record["effects"] == ["Tint", "Aside"] and np.fromfile(where / "out" / "error.f32", "<f4").max() < .25
+            # In bands, and finished afterwards by the package; not without it.
+            both = where / "both" / "unfinished"
+            both.mkdir(parents=True)
+            for k, band in enumerate(("0,0,128x30", "0,30,128x42")):
+                frame(where / f"part{k}", "--crop", band)
+                for f in (where / f"part{k}" / "unfinished").iterdir():
+                    (both / f.name).write_bytes(f.read_bytes() if f.name == "about.txt" or k == 0 else (both / f.name).read_bytes() + f.read_bytes())
+            finish = [os.environ["PLD_EXACT_FRAME"], "--finish-of", both.parent, "--out", where / "of_parts"]
+            refused = subprocess.run(finish, capture_output=True, text=True)
+            assert refused.returncode == 3 and "name the package" in refused.stderr, refused.stderr
+            assert subprocess.run([finish[0], package, *finish[1:]]).returncode == 0
+            assert np.abs(np.fromfile(where / "of_parts" / "picture.f32", "<f4").reshape(72, 128, 3) - pictures[name]).max() < 1e-3
+    def effects(picture):
+        light = np.where(picture <= .04045, picture / 12.92, ((np.maximum(picture, .04045) + .055) / 1.055) ** 2.4)
+        ink = np.array([1.0, 0, 0])
+        light[:, 64:] = light[:, 64:] * .5 + ink * .5
+        x = np.minimum(np.arange(128) + 1, 127)  # .1 units are 0.9 pixels: one
+        return encoded(light[:, x])
+    # The caption too, and it is a box whose edges lie on no pixel's: 9 pixels a unit.
+    under = effects(pictures["plain"].astype(float))
+    assert np.abs(pictures["none"] - under).max() < 2e-3
+    assert np.allclose(pictures["later"][20:30, 97:112], 1, atol=1e-5) and not np.allclose(pictures["none"][20:30, 97:112], 1, atol=1e-2)
+    outside = np.ones(128, bool)
+    outside[92:116] = False
+    assert np.abs(pictures["later"] - under)[:, outside].max() < 2e-3
+
+
 # ---------------------------------------------------------------- coat, brushed metal, cloth and hair, summed here by the page
 
 def later(*words):
@@ -1285,7 +1354,7 @@ def test_the_finish(tmp_path):
     assert np.allclose(np.fromfile(tmp_path / "joined" / "picture.f32", "f4").reshape(-1, 32, 3), whole, atol=1e-3)
     # Parts whose numbers mean something else, by their form's number, are not finished.
     said = (both / "about.txt").read_text()
-    for other, why in ((said.replace("parts 2", "parts 1"), "in form 1"), (said.split("\n", 1)[1], "without a form's number")):
+    for other, why in ((said.replace("parts 3", "parts 1"), "in form 1"), (said.split("\n", 1)[1], "without a form's number")):
         (both / "about.txt").write_text(other)
         run = subprocess.run([os.environ["PLD_EXACT_FRAME"], "--finish-of", tmp_path / "both", "--out", tmp_path / "joined"], capture_output=True, text=True)
         assert run.returncode == 1 and why in run.stderr and "draw them again" in run.stderr, run.stderr
