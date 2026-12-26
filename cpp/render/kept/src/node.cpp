@@ -7,8 +7,10 @@
 
 #include "palladion/graph/graph.h"
 #include "palladion/render/kept/nodes.h"
+#include "palladion/render/rays/rays.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/rows/rows.h"
+#include "palladion/render/shadows/placed.h"
 #include "palladion/render/sky/sky.h"
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/lit.h"
@@ -163,39 +165,83 @@ void record(RecordContext& c) {
 
 namespace span {
 
-enum Port : U { Surfaces, Other, Own, Copied, Rows };
-enum Slot : U { Values, Table, Grown };
+enum Port : U { Surfaces, Other, Own, Copied, Rows, Scenes };
+enum Slot : U { Values, Table, Grown, Frames };
+enum Param : U { Reach, Seeds, Differs, Places, Opaque, Glass, Between };
+enum Pipe : U { Hold, Grow, Close, Ask, AskGlass };
 struct Head {  // span.slang's Span, before its Finder
   U nodes = 0, round = 0, reach = 0, seeds = 0;
   float differs = 0;
-  U pad[3]{};
+  U places = 0, pad[2]{};
 };
 struct Push {
   A f, t, map, grown, k, s;
 };
-static_assert(sizeof(Push) == shaders::push::span::g::size && sizeof(Head) == 32);
+struct AskPush {  // between.slang's
+  A f, t, frame, map, k, s, scene, glass;
+  U key, node;
+};
+static_assert(sizeof(Push) == shaders::push::span::g::size && sizeof(Head) == 32 && sizeof(AskPush) == shaders::push::between::g::size);
+
+/// Which instants and lamps are asked, a pass each: those with anything in their way.
+struct Asks {
+  U instant = 0, node = 0;
+  std::int32_t opaque = -1, glass = -1;  // of the port of scenes
+};
+std::vector<Asks> asks_of(U opaque, U glass) {
+  std::vector<Asks> out;
+  std::int32_t at = 0;
+  for (U k = 0; k < kMostBetween * view3d::kMostNodes; ++k) {
+    const bool has = opaque >> k & 1, sheer = glass >> k & 1;
+    if (!has && !sheer) continue;
+    Asks a{k / view3d::kMostNodes, k % view3d::kMostNodes};
+    if (has) a.opaque = at++;
+    if (sheer) a.glass = at++;
+    out.push_back(a);
+  }
+  return out;
+}
+std::vector<Asks> asks_of(const Node& n) { return asks_of(n.params[Opaque].u, n.params[Glass].u); }
+shadows::placed::How how(const Asks& a) { return {0, false, a.glass >= 0, false}; }
+const scene::FrameDescription& then_of(const FrameData& keys, const Asks& a) { return *keys.keys.at(2 + a.instant).seen; }
 
 Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
   const auto& inputs = nodes[0].inputs;
   Fragment f;
   f.cpu = true;
-  f.slots = {stream("values"), stream("table"), {"grown"}};
+  f.slots = {stream("values"), stream("table"), {"grown"}, stream("frames")};
   std::vector<UseTemplate> uses{own(Values, Read), own(Table, Read), out(0, Write), in(Surfaces, 0, view3d::SurfacesK), in(Surfaces, 0, view3d::SurfacesS)};
   for (const U port : {Other, Own})
     for (const U component : {KeyLamps, KeyRound}) uses.push_back(in(port, 0, component));
   if (!inputs[Copied].empty()) uses.push_back({SlotRef::input(Copied), Read, cs});
   for (std::size_t k = 0; k < inputs[Rows].size(); ++k) uses.push_back({SlotRef::input(Rows, std::int32_t(k)), Read, cs});
-  f.passes = {pass("light_span.hold", std::move(uses)), pass("light_span.grow", {own(Values, Read), out(0, Read), own(Grown, Write)}),
-              pass("light_span.close", {own(Values, Read), out(0, ReadWrite), own(Grown, Read)})};
-  f.passes[0].table = Table;
+  f.passes = {pass("light_span.hold", uses)};
+  uses[2] = out(0, ReadWrite), uses.push_back(own(Frames, Read));
+  for (const Asks& a : asks_of(nodes[0].param("opaque")->u, nodes[0].param("glass")->u)) {
+    std::vector<UseTemplate> more = uses;
+    for (const std::int32_t scene : {a.opaque, a.glass})
+      if (scene >= 0) more.push_back({SlotRef::input(Scenes, scene), Read, cs});
+    f.passes.push_back(pass("light_span.between", std::move(more)));
+  }
+  for (PassTemplate& p : f.passes) p.table = Table;
+  f.passes.push_back(pass("light_span.grow", {own(Values, Read), out(0, Read), own(Grown, Write)}));
+  f.passes.push_back(pass("light_span.close", {own(Values, Read), out(0, ReadWrite), own(Grown, Read)}));
   return f;
 }
+A frame_room(const FrameData& keys, const Asks& a) { return (shadows::placed::frame_bytes(then_of(keys, a), how(a)) + 255) / 256 * 256; }
 Sizes sizes(const SizeContext& c) {
   Sizes s;
   try {
     const auto& view = view_of(c.frame);
-    const auto& keys = keys_of(c.frame).keys;
-    s.slots = {sizeof(Head) + finder_bytes(view, 1), tables_bytes(view, *c.nodes[0], Copied, 0, std::span(keys).first(1)), 4 * tiles_of(c.width, c.height)};
+    const auto& keys = keys_of(c.frame);
+    const auto asks = asks_of(*c.nodes[0]);
+    A frames = 0;
+    for (const Asks& a : asks) {
+      if (2 + a.instant >= keys.keys.size() || a.instant >= keys.between.size()) throw std::invalid_argument("light from keys: a span's instants are not the node's");
+      frames += frame_room(keys, a);
+    }
+    s.slots = {sizeof(Head) + finder_bytes(view, keys.keys.size()), tables_bytes(view, *c.nodes[0], Copied, 0, keys.keys), 4 * tiles_of(c.width, c.height), frames};
+    if (asks.empty()) s.absent = {Frames};
   } catch (const std::exception& e) {
     s.error = e.what();
   }
@@ -204,36 +250,51 @@ Sizes sizes(const SizeContext& c) {
 void cpu(const CpuContext& c) {
   const Node& n = *c.nodes[0];
   const auto& view = view_of(c.frame);
-  const auto& keys = keys_of(c.frame).keys;
-  const auto &mine = *keys.at(1).seen, &other = *keys.at(0).seen;
+  const auto& keys = keys_of(c.frame);
+  const auto &mine = *keys.keys.at(1).seen, &other = *keys.keys.at(0).seen;
   Head h;
   h.nodes = U(nodes_of(*mine.scene3).size()), h.round = mine.around && other.around;
-  h.reach = n.params[0].u, h.seeds = n.params[1].u, h.differs = n.params[2].f[0];
+  h.reach = n.params[Reach].u, h.seeds = n.params[Seeds].u, h.differs = n.params[Differs].f[0], h.places = n.params[Places].u;
   std::byte* to = c.stream[Values].data();
   std::memcpy(to, &h, sizeof h);
-  put_finder(view, 0, camera_of(view, 0, c.width), std::span(keys).first(1), to + sizeof h);
-  // This key's own light is read beside the other's.
-  const U stride = stride_of(h.nodes);
-  std::memcpy(to + sizeof h + offsetof(Finder, stride) + 4, &stride, 4);
+  put_finder(view, 0, camera_of(view, 0, c.width), keys.keys, to + sizeof h);
+  A at = 0;
+  for (const Asks& a : asks_of(n)) {
+    shadows::placed::put(keys.between.at(a.instant)->context(), how(a), a.node, a.opaque >= 0, a.glass >= 0, c.stream[Frames].data() + at);
+    at += frame_room(keys, a);
+  }
 }
 void record(RecordContext& c) {
   Recorder r(c);
   if (!r.e) return;
-  Push p{};
-  p.f = r.address(SlotRef::own(Values)), p.map = r.address(SlotRef::output(graph::Port::Main, 0)), p.grown = r.address(SlotRef::own(Grown));
-  if (c.template_index == 0) {
-    p.k = r.handle(SlotRef::input(Surfaces, 0, view3d::SurfacesK)), p.s = r.handle(SlotRef::input(Surfaces, 0, view3d::SurfacesS));
-    const TableRow row = c.table(*r.e);
-    if (row.bytes.empty()) return;
-    Tables t{};
-    for (const U port : {Other, Own}) t.key[port - Other] = {r.address(SlotRef::input(port, 0, KeyLamps)), r.address(SlotRef::input(port, 0, KeyRound))};
-    put_copied(r, Copied, Rows, 0, std::span(keys_of(c.frame).keys).first(1), t, row.bytes.data() + sizeof t);
-    std::memcpy(row.bytes.data(), &t, sizeof t);
-    p.t = row.address;
-    r.e->dispatch(c.pipelines[0], &p, sizeof p, groups(c.width), groups(c.height));
-  } else {
-    r.e->dispatch(c.pipelines[c.template_index], &p, sizeof p, groups(groups(c.width)), groups(groups(c.height)));
+  const Node& n = *c.nodes[0];
+  const auto& keys = keys_of(c.frame);
+  const std::string_view name = c.tmpl.name;
+  const A values = r.address(SlotRef::own(Values)), map = r.address(SlotRef::output(graph::Port::Main, 0));
+  if (name == "light_span.grow" || name == "light_span.close") {
+    const Push p{values, 0, map, r.address(SlotRef::own(Grown)), 0, 0};
+    return r.e->dispatch(c.pipelines[name == "light_span.grow" ? Grow : Close], &p, sizeof p, groups(groups(c.width)), groups(groups(c.height)));
   }
+  const TableRow row = c.table(*r.e);
+  if (row.bytes.empty()) return;
+  Tables t{};
+  for (const U port : {Other, Own}) t.key[port - Other] = {r.address(SlotRef::input(port, 0, KeyLamps)), r.address(SlotRef::input(port, 0, KeyRound))};
+  put_copied(r, Copied, Rows, 0, keys.keys, t, row.bytes.data() + sizeof t);
+  std::memcpy(row.bytes.data(), &t, sizeof t);
+  const A k = r.handle(SlotRef::input(Surfaces, 0, view3d::SurfacesK)), s = r.handle(SlotRef::input(Surfaces, 0, view3d::SurfacesS));
+  if (c.template_index == 0) {
+    const Push p{values, row.address, map, 0, k, s};
+    return r.e->dispatch(c.pipelines[Hold], &p, sizeof p, groups(c.width), groups(c.height));
+  }
+  const auto asks = asks_of(n);
+  const Asks& a = asks.at(c.template_index - 1);
+  AskPush p{values, row.address, r.address(SlotRef::own(Frames)), map, k, s, 0, 0, 2 + a.instant, a.node};
+  for (std::size_t before = 0; before + 1 < c.template_index; ++before) p.frame += frame_room(keys, asks[before]);
+  if (a.opaque >= 0) p.scene = r.handle(SlotRef::input(Scenes, a.opaque));
+  if (a.glass >= 0) p.glass = r.handle(SlotRef::input(Scenes, a.glass));
+  if (a.opaque < 0) p.scene = p.glass;
+  if (a.glass < 0) p.glass = p.scene;
+  r.e->dispatch(c.pipelines[a.glass >= 0 ? AskGlass : Ask], &p, sizeof p, groups(groups(c.width)), groups(groups(c.height)));
 }
 
 }  // namespace span
@@ -392,9 +453,24 @@ std::vector<Input> rows_of(GraphBuilder& b, const scene::FrameDescription& d, U 
 std::vector<Input> list(const std::optional<NodeRef>& n) { return n ? std::vector{Input::of(*n)} : std::vector<Input>{}; }
 }  // namespace
 
-NodeRef add_span(GraphBuilder& b, const scene::FrameDescription& mine, NodeRef surfaces, const Seen& other, NodeRef others_light, NodeRef light, std::optional<NodeRef> copies, const SpanRules& rules) {
-  return b.add(kLightSpan, {Value::u32(rules.reach), Value::u32(rules.seeds), Value::f32(rules.differs)},
-               {{Input::of(surfaces)}, {Input::of(others_light)}, {Input::of(light)}, list(copies), rows_of(b, mine, 0, {&other, 1})});
+NodeRef add_span(GraphBuilder& b, const scene::FrameDescription& mine, NodeRef surfaces, const FrameData& keys, NodeRef others_light, NodeRef light, std::optional<NodeRef> copies,
+                 std::span<const std::vector<shadows::CastScenes>> scenes, const SpanRules& rules) {
+  if (keys.keys.size() != 2 + scenes.size() || scenes.size() > kMostBetween) throw std::invalid_argument("light from keys: a span with other instants than those it has scenes of");
+  U opaque = 0, glass = 0;
+  std::vector<Input> way;
+  std::vector<ir::Hash> then;  // where the lamps are, which no scene says
+  for (std::size_t k = 0; k < scenes.size(); ++k) {
+    if (nodes_of(*keys.keys[2 + k].seen->scene3).empty()) continue;  // very many lamps
+    for (std::size_t node = 0; node < scenes[k].size() && node < view3d::kMostNodes; ++node) {
+      const U bit = 1u << (k * view3d::kMostNodes + node);
+      if (const auto& s = scenes[k][node].opaque) opaque |= bit, way.push_back(Input::of(*s));
+      if (const auto& s = scenes[k][node].translucent) glass |= bit, way.push_back(Input::of(*s));
+    }
+    then.push_back(keys.keys[2 + k].seen->digest);
+  }
+  const ir::Hash between = then.empty() ? ir::Hash{} : ir::blake3({reinterpret_cast<const std::uint8_t*>(then.data()), then.size() * sizeof(ir::Hash)});
+  return b.add(kLightSpan, {Value::u32(rules.reach), Value::u32(rules.seeds), Value::f32(rules.differs), Value::u32(rules.places), Value::u32(opaque), Value::u32(glass), Value::of(between)},
+               {{Input::of(surfaces)}, {Input::of(others_light)}, {Input::of(light)}, list(copies), rows_of(b, mine, 0, keys.keys), std::move(way)});
 }
 
 NodeRef add_kept(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, U step, const FrameData& keys, std::span<const NodeRef> lights, std::span<const std::optional<NodeRef>> spans,
@@ -462,12 +538,14 @@ void register_kept(Registry& r) {
   {
     NodeKind k;
     k.id = kLightSpan, k.reuse = Reuse::Shared;
-    k.inputs = {port("surfaces"), port("other"), port("light"), port("copies", true, true), port("rows", true, true)};
-    k.params = {param("reach", ParamType::U32), param("seeds", ParamType::U32), param("differs", ParamType::F32)};
+    k.inputs = {port("surfaces"), port("other"), port("light"), port("copies", true, true), port("rows", true, true), port("scenes", true, true)};
+    k.params = {param("reach", ParamType::U32), param("seeds", ParamType::U32), param("differs", ParamType::F32), param("places", ParamType::U32), param("opaque", ParamType::U32, true), param("glass", ParamType::U32, true), param("between", ParamType::Hash)};
     Implementation i;
-    i.forms = {kLightSpanForm, "", {surfaces, {kLightKeyForm}, {kLightKeyForm}, {view3d::kCopiesForm}, {rows::kForm}}};
-    i.exec.modules = {shaders::span()};
+    i.forms = {kLightSpanForm, "", {surfaces, {kLightKeyForm}, {kLightKeyForm}, {view3d::kCopiesForm}, {rows::kForm}, {rays::kSceneForm}}};
+    i.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
+    i.exec.modules = {shaders::span(), shaders::between(), shaders::between_glass()};
     for (const char* entry : {"csHold", "csGrow", "csClose"}) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{i.exec.modules[0], entry, std::string("light_span.") + entry});
+    for (std::size_t m = 1; m < 3; ++m) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{i.exec.modules[m], "csBetween", "light_span.csBetween"});
     i.exec.plan = span::plan, i.exec.sizes = span::sizes, i.exec.cpu = span::cpu, i.exec.record = span::record;
     i.exec.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{4 * tiles_of(c.width, c.height)}}; };
     add(std::move(k), std::move(i));

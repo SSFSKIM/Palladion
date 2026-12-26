@@ -45,7 +45,7 @@ static const uint4 kWaits = uint4(0xbc00u, 0u, 0u, 0u), kNoLight = uint4(0u, 0xb
 // What the keys say of a surface: of its lamps the bits of those that are answered, and their shares; and of the light from all round.
 struct Told {
     uint lamps;
-    float share[kMostNodes * kNodeLamps];
+    float share[kMostNodes * kLampsOfNode];
     bool has;
     RoundLight round;
 };
@@ -54,18 +54,18 @@ Told told(int2 p, Surface s, uint lamps, bool round) {
     Finder* find = finder();
     Told o = {};
     const float3 at = surfacePoint(&find->camera, p, s);
-    const Thing thing = thingOf(find, g.t, s.triangle);
+    const Whose whose = whoseIs(find, g.t, s.triangle);
     uint left = lamps;
     bool rest = round;
     for (uint l = 0; l < f->levels && (left != 0u || rest); ++l) {
         const Level v = f->level[l];
-        const Found a = foundIn(find, g.t, v.before, thing, at, s.flat);
+        const Found a = foundIn(find, g.t, v.before, whose, at, s.flat);
         if (!a.some) continue;
         Found b = a;
         uint off = 0u;
         const bool two = v.map != kNoMap;
         if (two) {
-            b = foundIn(find, g.t, v.after, thing, at, s.flat);
+            b = foundIn(find, g.t, v.after, whose, at, s.flat);
             if (!b.some) continue;
             off = v.map == 0u ? spanAt(find, g.t->span[l], v.before, a.tile) : spanAt(find, g.t->span[l], v.after, b.tile);
         }
@@ -209,8 +209,8 @@ bool isBetween(uint2 id, uint2 lane, uint2 first) {
 
 // ---- the frame's surfaces -----------------------------------------------------------------------------------------------------------
 
-groupshared uint groupAsks[2u * kMostNodes * kNodeLamps + 2u];
-static const uint kRoundAsks = 2u * kMostNodes * kNodeLamps;
+groupshared uint groupAsks[2u * kMostNodes * kLampsOfNode + 2u];
+static const uint kRoundAsks = 2u * kMostNodes * kLampsOfNode;
 uint packLight(float3 v) {
     const uint3 u = uint3(saturate(v) * 1023.0 + 0.5);
     return u.x | u.y << 10 | u.z << 20;
@@ -252,7 +252,7 @@ void csRead(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lane
             asks |= f->lamps & ~v.lamps;
             for (uint node = 0; node < f->nodes; ++node) {
                 float3 three;
-                [ForceUnroll] for (uint k = 0; k < kNodeLamps; ++k) three[k] = s.lit && (f->lamps >> (kNodeLamps * node + k) & 1u) != 0u ? v.share[kNodeLamps * node + k] : 1.0;
+                [ForceUnroll] for (uint k = 0; k < kLampsOfNode; ++k) three[k] = s.lit && (f->lamps >> (kLampsOfNode * node + k) & 1u) != 0u ? v.share[kLampsOfNode * node + k] : 1.0;
                 const uint w = packLight(three);
                 if (n == 0u) g.shares[node * plane + pixel] = w;
                 else if (s.index < f->room) g.sharesRest[node * f->room + s.index] = w;

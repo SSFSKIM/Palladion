@@ -73,7 +73,11 @@ class Keyed final {
   graph::NodeRef span(graph::GraphBuilder&, std::size_t before, std::size_t after);
   Instants& instants(graph::GraphBuilder&);
 
+  /// The instants between two keys at which their span asks whether something goes by: none where nothing goes farther than the closing reaches.
+  const std::vector<std::shared_ptr<const LitAt>>& between(std::int64_t before, std::int64_t after, const LitScenes&, std::uint32_t margin, const regions::ResourceFn&, const Brought&);
+
   std::shared_ptr<const scene::LightScenes> scenes_;
+  std::map<std::pair<std::int64_t, std::int64_t>, std::vector<std::shared_ptr<const LitAt>>> between_;
   std::vector<Key> keys_;       // all that the frame's graph names, a finer one after those that it is found from
   Of of_;                        // the frame's own
   std::optional<Instants> instants_;

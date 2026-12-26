@@ -1,12 +1,14 @@
 #include "keyed.h"
 
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 #include <string>
 #include <utility>
 
 #include "palladion/render/shadows/shadows.h"
 #include "palladion/render/view3d/lit.h"
+#include "palladion/render/view3d/surfaces.h"
 
 namespace palladion::render::source {
 
@@ -15,6 +17,12 @@ using graph::NodeRef;
 
 namespace {
 kept::Seen seen_of(const LitAt& at) { return {at.description, at.size[0], at.size[1]}; }
+/// Where what lies between two keys begins: a rest is named by its first frame, and what goes on after it begins at its last.
+std::int64_t begins(const scene::LightKeys& keys, std::int64_t before, std::int64_t after) {
+  for (const auto& s : keys.spans())
+    if (s.rests && s.first == before && s.last < after) return s.last;
+  return before;
+}
 }  // namespace
 
 std::size_t Keyed::add(std::int64_t frame, const LitScenes& lit, std::uint32_t margin, const regions::ResourceFn& resources, const Brought& brought) {
@@ -45,12 +53,48 @@ Keyed::Of Keyed::data_of(const scene::LightKeysOf& of, const LitScenes& lit, std
   for (std::uint32_t l = 0; l < of.levels; ++l) {
     const auto& pair = of.at[l];
     const std::uint32_t before = named(pair.before), after = named(pair.after);
+    if (before != after) between(pair.before, pair.after, lit, margin, resources, brought);
     data->levels.push_back({before, after, before == after ? kept::kNoMap : std::uint32_t(in_second(out.keys[before], out.keys[after])), pair.weight});
   }
   // A key none of whose lamps has anything in its way holds no share of theirs, and one of very many lamps finds them in another way.
   out.lamps = kLampsGoOn && std::ranges::all_of(out.keys, [&](std::size_t k) { return !keys_[k].at->casters.empty() && !view3d::many_lamps(*keys_[k].at->description->scene3); });
   out.round = std::ranges::all_of(out.keys, [&](std::size_t k) { return keys_[k].sky.has_value(); });
   out.data = std::move(data);
+  return out;
+}
+
+const std::vector<std::shared_ptr<const LitAt>>& Keyed::between(std::int64_t before, std::int64_t after, const LitScenes& lit, std::uint32_t margin, const regions::ResourceFn& resources,
+                                                                const Brought& brought) {
+  const auto [it, first] = between_.try_emplace({before, after});
+  auto& out = it->second;
+  if (!first) return out;
+  const scene::LightKeys& keys = scenes_->keys();
+  const std::int64_t from = begins(keys, before, after);
+  const double sixtieths = double(after - from) * keys.sixtieths();
+  if (sixtieths <= 6) return out;
+  const LitAt& at = *keys_[add(before, lit, margin, resources, brought)].at;
+  if (at.casters.empty() || kept::nodes_of(*at.description->scene3).empty()) return out;
+  // What stays near where one of the two shows it is told by them: within half of what the closing reaches, since a shadow goes farther than
+  // what throws it.
+  const auto camera = view3d::surface_camera(at.description->view->steps.at(0), at.size[0], at.size[1]);
+  const double reach = 4 * kept::reach_of(sixtieths) * double(camera.pixel);
+  const auto strays = scenes_->between(before, after);
+  const bool far = std::ranges::any_of(strays->all, [&](const scene::Strays::One& one) {
+    double square = 0;
+    for (std::size_t k = 0; k < 3; ++k) {
+      const double eye = at.origin[k] + double(camera.origin[k]), off = std::max({one.box.min[k] - eye, eye - one.box.max[k], 0.});
+      square += off * off;
+    }
+    return one.box.empty() || !(one.astray < reach * (camera.perspective != 0 ? std::sqrt(square) : 1));
+  });
+  if (!far) return out;
+  // Five and eleven sixteenths of the way between two of the coarsest: a pair half as far apart has one of them in it.
+  for (const auto& s : keys.spans()) {
+    if (s.rests || after <= s.first || from >= s.last) continue;
+    for (std::int64_t f = std::max(from + 1, s.first); f < std::min(after, s.last) && out.size() < kept::kMostBetween; ++f)
+      if (const std::int64_t part = (f - s.first) % keys.apart() * 16 / keys.apart(); (f - s.first) % keys.apart() * 16 % keys.apart() == 0 && (part == 5 || part == 11))
+        if (auto then = lit.of(scenes_->at(f), margin, resources, brought)) out.push_back(std::move(then));
+  }
   return out;
 }
 
@@ -78,13 +122,20 @@ NodeRef Keyed::span(GraphBuilder& b, std::size_t before, std::size_t after) {
   const NodeRef others = light(b, far), light_there = light(b, own);
   const auto& at = keys_[own].at;
   kept::SpanRules rules;
-  rules.reach = kept::reach_of(double(keys_[after].frame - keys_[before].frame) * scenes_->keys().sixtieths());
+  rules.reach = kept::reach_of(double(keys_[after].frame - begins(scenes_->keys(), keys_[before].frame, keys_[after].frame)) * scenes_->keys().sixtieths());
   Instants& in = instants(b);
   const NodeRef surfaces = in.surfaces(at);
   const auto copies = in.copies(at);
   auto data = std::make_shared<kept::FrameData>();
   data->keys = {seen_of(*keys_[far].at), seen_of(*at)};
-  const NodeRef out = in.within(at, [&] { return kept::add_span(b, *at->description, surfaces, data->keys[0], others, light_there, copies, rules); });
+  std::vector<std::vector<shadows::CastScenes>> scenes;
+  if (const auto it = between_.find({keys_[before].frame, keys_[after].frame}); it != between_.end())
+    for (const auto& then : it->second) {
+      const auto of = in.scenes(then);
+      scenes.emplace_back(of.begin(), of.end());
+      data->keys.push_back(seen_of(*then)), data->between.push_back(then->context);
+    }
+  const NodeRef out = in.within(at, [&] { return kept::add_span(b, *at->description, surfaces, *data, others, light_there, copies, scenes, rules); });
   reads_.push_back({out, at, std::move(data)});
   spans_.emplace(std::pair{before, after}, out);
   return out;

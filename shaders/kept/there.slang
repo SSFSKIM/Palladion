@@ -6,7 +6,7 @@
 #include "../view3d/copied.slang"
 #include "../sky/parts.slang"
 
-static const uint kMostKeys = 6u, kMostLevels = 3u, kMostNodes = 8u, kNodeLamps = 3u;
+static const uint kMostKeys = 6u, kMostLevels = 3u, kMostNodes = 8u, kLampsOfNode = 3u;
 static const uint kNoPart = 255u;
 
 struct KeyPlace {          // there.h's
@@ -94,9 +94,9 @@ bool copyThere(Tables* t, uint copy, CopiedThere* c, out float4 row[3]) {
     }
     return true;
 }
-struct Thing { uint draw, copy; };  // whose a surface is
-Thing thingOf(Finder* f, Tables* t, uint triangle) {
-    Thing o = { drawIn((uint*)f + f->chunks, triangle), 0u };
+struct Whose { uint draw, copy; };  // the thing that a surface is of
+Whose whoseIs(Finder* f, Tables* t, uint triangle) {
+    Whose o = { drawIn((uint*)f + f->chunks, triangle), 0u };
     if (o.draw < f->draws || t->copies == nullptr) return o;
     CopiedPlaces* places = placesOf(t);
     o.copy = copyOf(t->copies, places, triangle);
@@ -104,12 +104,12 @@ Thing thingOf(Finder* f, Tables* t, uint triangle) {
     return o;
 }
 // A surface's point and plane as they are at the key's instant.
-bool thereIn(Finder* f, Tables* t, uint key, Thing thing, inout float3 at, inout float3 flat) {
-    if (thing.draw >= f->draws) return false;
-    const Carried c = *((Carried*)((uint*)f + f->carried) + f->draws * key + thing.draw);
+bool thereIn(Finder* f, Tables* t, uint key, Whose whose, inout float3 at, inout float3 flat) {
+    if (whose.draw >= f->draws) return false;
+    const Carried c = *((Carried*)((uint*)f + f->carried) + f->draws * key + whose.draw);
     if (c.there == 0u) return false;
     float4 row[3] = { c.row[0], c.row[1], c.row[2] };
-    if (c.there == 2u && !copyThere(t, thing.copy, (CopiedThere*)(t + 1) + c.copied, row)) return false;
+    if (c.there == 2u && !copyThere(t, whose.copy, (CopiedThere*)(t + 1) + c.copied, row)) return false;
     const float3x3 turn = float3x3(row[0].xyz, row[1].xyz, row[2].xyz);
     at = mul(turn, at) + float3(row[0].w, row[1].w, row[2].w);
     flat = turned(turn, flat);
@@ -118,9 +118,9 @@ bool thereIn(Finder* f, Tables* t, uint key, Thing thing, inout float3 at, inout
 
 // A key's pixel shows the place if a surface there faces as it does and lies in its plane.
 static const float kFaces = .9, kOffPlane = 1.5, kEnough = .02;
-Found foundIn(Finder* f, Tables* t, uint key, Thing thing, float3 at, float3 flat) {
+Found foundIn(Finder* f, Tables* t, uint key, Whose whose, float3 at, float3 flat) {
     Found o = {};
-    if (!thereIn(f, t, key, thing, at, flat)) return o;
+    if (!thereIn(f, t, key, whose, at, flat)) return o;
     const KeyPlace p = f->key[key];
     const float3 way = at - p.camera.origin;
     const bool perspective = p.camera.perspective != 0.0;
@@ -157,7 +157,7 @@ Found foundIn(Finder* f, Tables* t, uint key, Thing thing, float3 at, float3 fla
 }
 // How much of one of the key's lamps arrives there.
 float lampThere(Finder* f, Tables* t, uint key, Found o, uint part) {
-    const uint node = part / kNodeLamps, by = 10u * (part % kNodeLamps);
+    const uint node = part / kLampsOfNode, by = 10u * (part % kLampsOfNode);
     float sum = 0.0;
     [ForceUnroll] for (uint c = 0; c < 4; ++c) {
         if (o.share[c] == 0.0) continue;

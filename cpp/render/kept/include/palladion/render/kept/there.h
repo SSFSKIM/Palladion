@@ -14,6 +14,8 @@
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/description.h"
 
+namespace palladion::render::regions { class FrameContext; }
+
 namespace palladion::render::kept {
 
 inline constexpr std::uint32_t kMostKeys = 6, kMostLevels = 3, kNoPart = 255, kNoMap = 0xFFFFFFFFu;
@@ -23,7 +25,8 @@ struct Seen {
   std::shared_ptr<const scene::FrameDescription> seen;
   std::uint32_t width = 0, height = 0;
 };
-/// Of a view that reads keys (regions::Producers::kept). Of a span `keys` are the one that its picture is not of, and that one.
+/// Of a view that reads keys (regions::Producers::kept). Of a span `keys` are the one that its picture is not of, that one, and
+/// then the instants between them at which it asks, whose own data `between` has in the same order.
 struct FrameData {
   struct Level {
     std::uint32_t before = 0, after = 0;  // of `keys`
@@ -33,6 +36,7 @@ struct FrameData {
   };
   std::vector<Seen> keys;
   std::vector<Level> levels;  // the coarsest first
+  std::vector<std::shared_ptr<const regions::FrameContext>> between;
 };
 
 // there.slang's.

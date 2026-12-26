@@ -3,15 +3,16 @@
 // that was made later. By tile and part of the light: where the two differ in as many as `seeds` pixels by as much as an edge that
 // goes by, and what lies between such tiles. Two keys that agree on a place don't prove the time between: a strip of sun over a thing
 // that runs through it is dark at both and was lit meanwhile. But where the strip was and where it is they differ, on both
-// sides, so all between places that differ is asked too: the map is grown by a reach and shrunk again.
+// sides, so all between places that differ is asked too: the map is grown by a reach and shrunk again. What passes wholly between the
+// two marks tiles before that (between.slang).
 #include "there.slang"
 
 struct Span {
     uint nodes, round;     // the later key's: of its lamps; whether both have the light from all round
     uint reach, seeds;     // tiles; pixels of a tile
     float differs;         // of a lamp or of a part of the light from all round
-    uint pad0, pad1, pad2;
-    Finder find;           // from the later key's picture, whose surfaces are here, to the other's: key 0. `part`: that one's
+    uint places, pad1, pad2;
+    Finder find;           // from the later key's picture, whose surfaces are here, to the other's, key 0; key 1 is its own
 };
 struct Push {
     Span* f;
@@ -27,7 +28,7 @@ Finder* finder() { return (Finder*)(uint64_t(g.f) + kFindAt); }
 uint2 size() { return uint2(finder()->camera.width, finder()->camera.height); }
 uint2 tiles() { return (size() + 7u) / 8u; }
 
-static const uint kRoundAt = kMostNodes * kNodeLamps;
+static const uint kRoundAt = kMostNodes * kLampsOfNode;
 groupshared uint differ[kRoundAt + 1u];
 
 [shader("compute")]
@@ -42,14 +43,14 @@ void csHold(uint3 id : SV_DispatchThreadID, uint3 tile : SV_GroupID, uint lane :
         const uint2 k = g.k.Load(int3(p, 0));
         const Surface s = unpackSurface(k, g.s.Load(int3(p, 0)), kFirstSurface);
         if (k.y >> 28 != 0u && s.lit) {
-            const Found other = foundIn(find, g.t, 0u, thingOf(find, g.t, s.triangle), surfacePoint(&find->camera, p, s), s.flat);
+            const Found other = foundIn(find, g.t, 0u, whoseIs(find, g.t, s.triangle), surfacePoint(&find->camera, p, s), s.flat);
             if (other.some) {
                 const uint at = pixelIn(size().x, id.xy), stride = find->stride[1];
-                for (uint lamp = 0; lamp < kNodeLamps * f->nodes; ++lamp) {
-                    const uint part = partOf(find, 0u, lamp), node = lamp / kNodeLamps;
+                for (uint lamp = 0; lamp < kLampsOfNode * f->nodes; ++lamp) {
+                    const uint part = partOf(find, 0u, lamp), node = lamp / kLampsOfNode;
                     if (part == kNoPart) continue;
                     const uint4 w = g.t->key[1].lamps[at * stride + (node < 2u ? 0u : 1u + (node - 2u) / 4u)];
-                    const float own = float((node < 2u ? w[2u + node] : w[(node - 2u) & 3u]) >> 10u * (lamp % kNodeLamps) & 1023u) * (1.0 / 1023.0);
+                    const float own = float((node < 2u ? w[2u + node] : w[(node - 2u) & 3u]) >> 10u * (lamp % kLampsOfNode) & 1023u) * (1.0 / 1023.0);
                     if (abs(own - lampThere(find, g.t, 0u, other, part)) > f->differs) InterlockedAdd(differ[lamp], 1u);
                 }
                 if (f->round != 0u && apartBy(aroundOf(g.t->key[1].round[at].xy), roundThere(g.t, 0u, other).part) > f->differs) InterlockedAdd(differ[kRoundAt], 1u);
@@ -59,7 +60,7 @@ void csHold(uint3 id : SV_DispatchThreadID, uint3 tile : SV_GroupID, uint lane :
     GroupMemoryBarrierWithGroupSync();
     if (lane != 0u) return;
     uint bits = 0u;
-    for (uint lamp = 0; lamp < kNodeLamps * f->nodes; ++lamp)
+    for (uint lamp = 0; lamp < kLampsOfNode * f->nodes; ++lamp)
         if (differ[lamp] >= f->seeds) bits |= 1u << lamp;
     if (differ[kRoundAt] >= f->seeds) bits |= kRoundOff;
     g.map[tile.y * tiles().x + tile.x] = bits;
