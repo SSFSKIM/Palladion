@@ -335,6 +335,13 @@ def garment(P: np.ndarray, F: np.ndarray, lining: np.ndarray, uv: np.ndarray, sp
         off = np.linalg.norm((share[..., None] * Q[T[by]]).sum(1) - e.points, axis=1)
         close = (off < FREE) & holds[by]
         far[close] = np.minimum(far[close], np.maximum(off[close] - CLOSE, 0) * FREE / (FREE - CLOSE))
+    # A piece that nothing holds, where others are held, a scrap or a panel that hung on a leg's skin, would fall to the ground: it goes with its bones.
+    of = sewn_up(e.points, e.faces)
+    piece = np.zeros(len(e.points), int)
+    piece[e.faces] = pieces(of, edges_of(of, len(e.points))[1], np.zeros(3 * len(of), bool))[:, None]
+    loose = np.bincount(piece, np.isfinite(far)) == 0
+    if not loose.all():
+        far[loose[piece]] = 0
     held, guide = np.flatnonzero(np.isfinite(far)), F
     if made is not None:
         P, F, lining, uv = made.points, made.outer, made.inner, made.uv

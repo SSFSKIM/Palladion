@@ -282,6 +282,21 @@ def test_a_part_is_sewn_neither_to_a_shoe_nor_to_other_cloth():
     assert (np.abs(sewn[("gown",)] - .95) < .01).sum() > 20 > (np.abs(sewn[("gown", "belt")] - .95) < .01).sum()
 
 
+def test_a_scrap_that_nothing_holds_goes_with_its_bones():
+    skirt, scrap = cone(.45, .95, .30, .14), cone(.5, .6, .02, .02, n=8, m=4)
+    P0, F0 = skirt.node.mesh[0].reshape(-1, 3), skirt.node.mesh[1].reshape(-1, 3).astype(int)
+    P1, F1 = scrap.node.mesh[0].reshape(-1, 3), scrap.node.mesh[1].reshape(-1, 3).astype(int)
+    P, F = np.concatenate([P0, P1 + (.6, 0, 0)]), np.concatenate([F0, F1 + len(P0)])
+    top = np.flatnonzero(P0[:, 2] > .949)
+    waist = np.stack([top[:-1], top[1:]], 1)
+    waist = waist[np.linalg.norm(P[waist[:, 0]] - P[waist[:, 1]], axis=1) < .05]
+    g = garments.garment(P, F, F[:0], np.zeros((len(F), 3, 2)), .02, None, waist)
+    far = np.full(len(g.points), np.inf)
+    far[g.held] = g.far
+    side = g.points[:, 0] > .4
+    assert side.sum() > 10 and (far[side] == 0).all() and np.isinf(far[~side]).sum() > .5 * (~side).sum()
+
+
 def test_holds_that_would_tear_it_let_go():
     """Of a strip whose right half its guide leads 5 cm down those are left that there is cloth enough between."""
     i, j = (k.ravel() for k in np.meshgrid(np.arange(40), np.arange(10), indexing="ij"))

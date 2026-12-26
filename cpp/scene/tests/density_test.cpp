@@ -8,7 +8,7 @@
 namespace palladion::scene::test {
 namespace {
 
-using eval::test::E, eval::test::Rows;
+using eval::E, eval::test::Rows;
 
 using Kind = S::DensityKind;
 
