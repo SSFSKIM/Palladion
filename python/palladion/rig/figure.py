@@ -416,7 +416,10 @@ class Rig(Sees):
         if (pinned := self._hanging(chain, names)) is not None:
             takes = replace(takes, hem=Hem.of([p if edge is None else edge for _, p, edge, _ in reach], pinned.at, pinned.rise), pinned=pinned)
         how, had, laid, sets = self._laid.get((chain, asked), (None, None, [], []))
-        if how is None or not had.does(takes):
+        stops = had is not None and had.hangs and pinned is None  # said of this part, and so of all that lies there
+        if stops:
+            had = replace(had, hem=None, pinned=None)
+        if how is None or stops or not had.does(takes):
             takes = takes if had is None else had.and_(takes)
             how = self._new_way(chain, *self._way_along(names, asked, takes), {*(self.skeleton.own[chain] or self.skeleton.chains[chain])}, how, takes)
             here = [(h, d) for h, d in laid if h._bent is not None and h._bent.how == how and h._bent.by() is self]

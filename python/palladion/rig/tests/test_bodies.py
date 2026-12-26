@@ -331,6 +331,12 @@ def test_what_is_said_of_how_it_hangs(build: str) -> None:
         turned[name] = d.out().mean()
     assert turned["nothing"] == pytest.approx(turned["all"]) and turned["half"] == pytest.approx(turned["a word"])
     assert abs(turned["all"]) < abs(turned["half"]) < abs(turned["none"])
+    # Said of a pocket that comes last it is said of the coat as well.
+    for name, how in {"half": .5, "none": 0, "all": 1}.items():
+        d = Dressed(build)
+        d.b.add(P.Dot((*d.rest[0][3], 0), radius=1e-3 * d.thigh), on="body", hangs=how)
+        d.b.set_pose({d.b.skeleton.root: .5})
+        assert d.out().mean() == pytest.approx(turned[name], abs=.01)
 
 
 @each
