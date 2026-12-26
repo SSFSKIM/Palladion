@@ -1,6 +1,7 @@
 // The shaders a package brings with it (package.fbs Shader; C12 N6): what a scene may state of one, and what of it the
 // build has to have made.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <span>
@@ -29,8 +30,8 @@ std::vector<std::uint32_t> shaders_of(const schema::Composition& composition, st
 /// The SampledField and the Footage nodes that those read, ascending, each once.
 std::vector<std::uint32_t> fields_of(const schema::Composition& composition, std::uint32_t node);
 
-/// Whether a surface wears a shader of this point (Surface.shader).
-constexpr bool on_surface(schema::ShaderPoint p) { return p == schema::ShaderPoint::SurfaceMaterial || p == schema::ShaderPoint::PaintedSurface; }
+/// Whether a surface wears a shader of this point (Surface.shader): a material, or what a thing was carved out of.
+constexpr bool on_surface(schema::ShaderPoint p) { return p == schema::ShaderPoint::SurfaceMaterial || p == schema::ShaderPoint::PaintedSurface || p == schema::ShaderPoint::Matter; }
 /// The ShaderValue nodes that give Shader node `node` its fields' numbers, ascending; none of a node that is no Shader.
 std::vector<std::uint32_t> values_of(const schema::Composition& composition, std::uint32_t node);
 /// The Light nodes that Shader node `node` names (Shader.lamps), in its order.
@@ -45,6 +46,23 @@ enum ArrivingUses : std::uint32_t { kUsesTogether = 1u << 16, kUsesOpen = 1u << 
 inline constexpr std::uint32_t kLetsThrough = 1u << 24;
 /// Likewise: its code looks at the surface's own colour (MaterialPoint.base).
 inline constexpr std::uint32_t kUsesBase = 1u << 25;
+/// And there, of a Matter: its code looks at `at.depth`, so that whoever asks works it out; and it can say a way, so that light may get
+/// into it. Without the second it is opaque everywhere, unless the body states a way.
+inline constexpr std::uint32_t kReadsDepth = 1u << 5, kGivesWay = 1u << 27;
+/// Of either kind of a surface's and of a Matter: its code looks at the surface's own colour (MaterialPoint.base; of a Matter: it may leave
+/// its colour unsaid somewhere, which is then BaseColor). Without it BaseColor is only what indirect light goes by.
+/// The fields of a Matter's row that its Params doesn't declare (BakedShader.fields).
+inline constexpr const char *kSecondsField = "at.seconds", *kInsideWayField = "inside.way", *kInsideLightField = "inside.light", *kInsideRestField = "inside.rest";
+/// A surface's own space in that of its body at rest, in metres, three rows of four: what `inside.rest` gives, by which a kernel makes
+/// `at.place` and `at.width` of a surface's own. The one place where a body's metres come in: the trial's box goes through it too. Every
+/// surface's is this until it can state one (Surface.at_rest).
+using AtRest = std::array<double, 12>;
+/// Of what a surface states of it and the size that it has at the moment asked about (S::PropertyId::RestSize).
+inline AtRest at_rest_of(AtRest stated, double x, double y, double z) {
+  for (std::size_t c = 0; c < 4; ++c) stated[c] *= x, stated[4 + c] *= y, stated[8 + c] *= z;
+  return stated;
+}
+inline constexpr AtRest kAtRest{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
 /// The kernel in BakedShader.codes that asks a painted surface where its light is asked (palladion.shader's ILitAtPlace); only one
 /// that says has it. cpp/shaderc's wrapper.h.
 inline constexpr const char* kPlaceKernel = "light_place.v1";
