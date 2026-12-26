@@ -62,6 +62,13 @@ class Lines:
         """What says where `n` stands."""
         return [e for es in self.ways(n).values() for e in es]
 
+    def now(self, n: Node, prop: str, begun) -> tuple:
+        """What says `n`'s `prop` once the lines have been taken of which `begun` says so."""
+        said = n.base(prop)
+        for item, _ in self.of.get(id(n), ()):
+            said = next((value for _, x, name, value, _ in item._sets if x is n and name == prop and begun(item)), said)
+        return tuple(v.by if isinstance(v, From) else v for v in (said if isinstance(said, tuple) else (said,)))
+
     def ways(self, n: Node) -> dict:
         """`{(property, component): what says it}`."""
         out: dict[tuple, list] = {}

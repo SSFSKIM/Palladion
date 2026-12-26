@@ -10,6 +10,7 @@ import pytest
 
 import palladion as P
 from palladion.animation.tests.golden import Evaluated
+from palladion.ir.diagnostics import DiagnosticError
 
 TRIANGLE = np.array([[0., 0., 1.], [1., 0., 1.], [0., .6, 1.]])  # in rows, as all points and maps here are
 EVEN = np.identity(3)
@@ -22,8 +23,9 @@ def about(c, linear) -> np.ndarray:
 
 
 class Film:
-    """`h`, `c`, `d` and `k`, triangles, and `L`, a layer or a group that holds `h` and `k`. `at`: how each lies; `along`: what
-    goes along with what."""
+    """`h`, `c`, `d` and `k`, triangles, and `L`, a layer or a group that holds `h` and `k`, and what joins it, `p`. In some films
+    `w`, which an `always` keeps beside `k`. `at`: how each lies; `along`: what goes along with what; `said`: what was done, each as
+    `do` takes it."""
 
     def __init__(self, seed: int):
         self.r, self.scene, self.made, self.at = random.Random(seed), P.Scene(fps=10), {}, {}
@@ -32,28 +34,46 @@ class Film:
         for x in "hkcd":
             self.shape(x)
         self.names = {x: x for x in "hkcd"}  # what stands for each now
+        self.parts = ["h", "k"]
+        self.beside = self.r.random() < .3  # whether `w` is there
+        if self.beside:
+            self.shape("w")
+            self.names["w"] = "w"
+            self.at["w"] = self.at["w"] @ self.next_to(TRIANGLE @ self.at["w"], TRIANGLE @ self.at["k"])
+            self.made["w"].next_to(self.made["k"], P.RIGHT, buff=.25)
         self.layer = self.r.random() < .6
         self.made["L"] = (P.Layer if self.layer else P.VGroup)(self.made["h"], self.made["k"])
-        self.scene.add(self.made["L"], self.made["c"], self.made["d"])
+        self.scene.add(self.made["L"], self.made["c"], self.made["d"], *([self.made["w"]] if self.beside else ()))
+        if self.beside:
+            self.made["w"].always.next_to(self.made["k"], P.RIGHT, buff=.25)
         if self.r.random() < .5:  # from the film's start
-            self.attach()
+            self.step("attach")
         self.wait()
 
-    def shape(self, name) -> None:
-        r = self.r
-        self.at[name] = np.diag([size := r.uniform(.4, 1.2), size, 1.])
-        self.at[name][2, :2] = r.uniform(-3, 2), r.uniform(-2, 2)
+    def some(self) -> tuple:
+        """How large a triangle is, and where."""
+        return tuple(round(self.r.uniform(*ends), 2) for ends in ((.4, 1.2), (-3, 2), (-2, 2)))
+
+    def shape(self, name, its=None) -> None:
+        size, x, y = its or self.some()
+        self.at[name] = np.array([[size, 0, 0], [0, size, 0], [x, y, 1.]])
         self.made[name] = P.Polygon(*(np.array([*p, 0.]) for p in self.points(name)[:, :2]), key=name)
 
     def points(self, *names) -> np.ndarray:
         return np.concatenate([TRIANGLE @ self.at[x] for x in names])
 
     def its(self, x) -> list:
-        return [self.names[y] for y in x.replace("L", "hk")]
+        return [self.names[y] for y in x.replace("L", "".join(self.parts))]
 
     def holds(self, x):
         """The layer that holds `x`."""
         return "L" if self.layer and x in self.its("L") else None
+
+    @staticmethod
+    def next_to(mine, its) -> np.ndarray:
+        """What takes `mine`, points, to the right of `its`."""
+        (a, b), (c, d) = ((p.min(0), p.max(0)) for p in (mine, its))
+        return EVEN + np.outer([0, 0, 1], [d[0] + .25 - a[0], (c[1] + d[1] - a[1] - b[1]) / 2, 0])
 
     def wait(self) -> None:
         self.picture(self.at)
@@ -65,20 +85,28 @@ class Film:
 
     # -- what is done
     def move(self, x) -> tuple:
-        """`(what is moved, what is said of it, the map at a share of the way)`."""
-        r, (low, high) = self.r, (f(self.points(*self.its(x))[:, :2], 0) for f in (np.min, np.max))
-        c, what = (low + high) / 2, r.choice(["shift", "rotate", "scale", "stretch"])
+        """`(what is moved, how, by what)`."""
+        r, what = self.r, self.r.choice(["shift", "rotate", "scale", "stretch"])
+        if any(self.led(y, x, by_w=True) for y in self.its(x) if y in self.along):  # that would turn and go to its place both, and is
+            what = "shift"  # refused
+        return x, what, {
+            "shift": lambda: (round(r.uniform(-1, 1), 2), round(r.uniform(-1, 1), 2)), "rotate": lambda: (round(r.uniform(-1.5, 1.5), 2),),
+            "scale": lambda: (r.choice([.7, 1.3]),), "stretch": lambda: (r.choice([.7, 1.4]), r.choice([0, 1]))}[what]()
+
+    def map(self, x, what, args) -> tuple:
+        """`(what is moved, how, the map at a share of the way)`."""
+        c = np.mean([f(self.points(*self.its(x))[:, :2], 0) for f in (np.min, np.max)], 0)
         if what == "shift":
-            v = np.array([r.uniform(-1, 1), r.uniform(-1, 1)])
-            return x, what, (np.array([*v, 0.]),), lambda s: about(np.zeros(2), np.identity(2)) + np.outer([0, 0, 1], [*(v * s), 0])
+            return x, what, lambda s: about(np.zeros(2), np.identity(2)) + np.outer([0, 0, 1], [args[0] * s, args[1] * s, 0])
         if what == "scale":
-            k = r.choice([.7, 1.3])
-            return x, what, (k,), lambda s: about(c, np.identity(2) * (1 + s * (k - 1)))
+            return x, what, lambda s: about(c, np.identity(2) * (1 + s * (args[0] - 1)))
         if what == "stretch":
-            k, axis = r.choice([.7, 1.4]), r.choice([0, 1])
-            return x, what, (k, axis), lambda s: about(c, np.diag([1 + s * (k - 1) if i == axis else 1. for i in (0, 1)]))
-        a = r.uniform(-1.5, 1.5)
-        return x, what, (a,), lambda s: about(c, np.array([[np.cos(a * s), np.sin(a * s)], [-np.sin(a * s), np.cos(a * s)]]))
+            return x, what, lambda s: about(c, np.diag([1 + s * (args[0] - 1) if i == args[1] else 1. for i in (0, 1)]))
+        return x, what, lambda s: about(c, np.array([[np.cos(args[0] * s), np.sin(args[0] * s)], [-np.sin(args[0] * s), np.cos(args[0] * s)]]))
+
+    @staticmethod
+    def edit(on, what, args):
+        return getattr(on, what)(*((np.array([*args, 0.]),) if what == "shift" else args))
 
     def goes(self, moves, share) -> dict:
         """Where all lies when `moves` have come so far."""
@@ -89,11 +117,15 @@ class Film:
             group of which `x` is the first, or with `x`: it goes the way of a change of shape, and not along with the turn and the
             size that the new one has."""
             if (x, held := tuple(held)) not in by:
-                changed = next((to for _, what, _, to in moves if what == "change" and x in to), {})
+                if x == "w" and x not in self.along:
+                    k = self.names["k"]
+                    by[x, held] = self.next_to(TRIANGLE @ self.at[x], TRIANGLE @ self.at[k] @ went(k))
+                    return by[x, held]
+                changed = next((to for _, what, to in moves if what == "change" and x in to), {})
                 with_it = x in self.along and not (self.along[x] in changed)  # both changed at once: each by itself
                 on = went(self.along[x], self.group.get(x, (self.along[x],))) if with_it else went(self.holds(x)) if self.holds(x) and x not in self.along else EVEN
                 own = EVEN if x not in changed else changed[x](share)[0] if not held else self.way(changed, held, share)
-                for target, what, _, to in moves:
+                for target, what, to in moves:
                     if what == "change":
                         continue
                     mine = x in self.its(target) if x != "L" else target.startswith("L")
@@ -109,40 +141,38 @@ class Film:
         a, b = (np.concatenate([changed[x](1.)[k] for x in those if x in changed]) for k in (1, 2))
         return EVEN + np.outer([0, 0, 1], ((b.min(0) + b.max(0)) - (a.min(0) + a.max(0))) / 2 * share)
 
-    def led(self, x, target) -> bool:
-        """Whether that moves something that `x` goes along with, and so `x`."""
-        while x in self.along or self.holds(x):
-            x = self.along.get(x) or self.holds(x)
+    def led(self, x, target, by_w=False) -> bool:
+        """Whether that moves something that `x` goes along with, and so `x`. `by_w`: only by what `w` is beside."""
+        beside = False
+        while x in self.along or self.holds(x) or x == "w":
+            beside = beside or x == "w" and x not in self.along
+            x = self.along.get(x) or self.holds(x) or self.names["k"]
             if target.startswith("L") if x == "L" else x in self.its(target):
-                return True
+                return beside or not by_w
         return False
 
-    def play(self, *moves) -> None:
-        r, lasts = self.r, 2 if len(moves) > 1 else self.r.choice([0, 0, 2])
-        self.said.append((self.frame, *((x, what, args) for x, what, args, _ in moves), lasts))
+    def moved(self, *moves, lasts, line=False) -> None:
+        """`line`: said at a line, and not in a play."""
         objects = [self.made["L"] if x == "L" else P.VGroup(self.made["L"], *(self.made[self.names[y]] for y in x[1:])) if x[0] == "L" else
                    self.made[self.names[x]] if len(x) == 1 else P.VGroup(*(self.made[self.names[y]] for y in x)) for x, *_ in moves]
-        if lasts or r.random() < .3:
-            self.scene.play(*(getattr(m.animate, what)(*args) for m, (_, what, args, _) in zip(objects, moves)), run_time=lasts / 10)
+        if line:
+            self.edit(objects[0], *moves[0][1:])
         else:
-            getattr(objects[0], moves[0][1])(*moves[0][2])
+            self.scene.play(*(self.edit(m.animate, *how) for m, (_, *how) in zip(objects, moves)), run_time=lasts / 10)
+        goes = [self.map(*m) for m in moves]
         if lasts:
             self.frame += 1
-            self.picture(self.goes(moves, .5))
+            self.picture(self.goes(goes, .5))
             self.frame += 1
-        self.at.update(self.goes(moves, 1.))
+        self.at.update(self.goes(goes, 1.))
 
-    def change(self, whole: str) -> None:
-        """Gives each of `whole` another shape, or puts another in its place, at once or in a play, beside a move of one that has
+    def change(self, whole: str, how, shapes, late, lasts, *beside) -> None:
+        """Gives each of `whole` another shape, or puts another in its place, at once or in a play, `beside` a move of one that has
         nothing to do with it."""
-        r, its = self.r, [self.names[x] for x in whole]
-        how, lasts = r.choice(["become", "T", "T", "R", "R"]) if len(its) == 1 else r.choice(["T", "R"]), r.choice([0, 2, 2])
-        lasts = 0 if how == "become" else lasts
-        late = how == "R" and r.random() < .3 and not any(self.holds(x) for x in its)  # what was seen by itself joins no layer
-        news, to = [], {}
-        for x in its:
+        its, news, to = [self.names[x] for x in whole], [], {}
+        for x, shape in zip(its, shapes, strict=True):
             self.new += 1
-            self.shape(new := f"n{self.new}")
+            self.shape(new := f"n{self.new}", shape)
             news.append(new)
             now, then = self.at[x], self.at[new]
 
@@ -150,11 +180,7 @@ class Film:
                 return np.linalg.inv(now) @ ((1 - share) * now + share * then), TRIANGLE @ now, TRIANGLE @ then
 
             to[x] = goes
-        moves = [(whole, "change", (how, late), to)]
-        apart = [y for y in "hcdk" if y not in whole and not any(self.has_to_do(self.names[y], x) for x in its)]
-        if lasts and apart and r.random() < .5:
-            moves.append(self.move(r.choice(apart)))
-        self.said.append((self.frame, whole, how, news, "late" if late else "", [m[:3] for m in moves[1:]], lasts))
+        moves = [(whole, "change", to), *(self.map(*m) for m in beside)]
         a, b = (self.made[y[0]] if len(y) == 1 else P.VGroup(*(self.made[z] for z in y)) for y in (its, news))
         if late:
             self.scene.add(b)
@@ -162,7 +188,7 @@ class Film:
             a.become(b)
         else:
             self.scene.play((P.Transform if how == "T" else P.ReplacementTransform)(a, b), *(
-                getattr(self.made[self.names[x]].animate, what)(*args) for x, what, args, _ in moves[1:]), run_time=lasts / 10)
+                self.edit(self.made[self.names[x]].animate, *how) for x, *how in beside), run_time=lasts / 10)
         there = dict(self.goes(moves, 1.))
         if how == "R":
             half, went = self.goes(moves, .5), dict(zip(its, news, strict=True))
@@ -183,61 +209,97 @@ class Film:
         """Whether one of the two goes along with the other, or both with a third, or one is in what the other goes along with."""
         def chain(z) -> set:
             out = {z}
-            while z in self.along or self.holds(z):
-                z = self.along.get(z) or self.holds(z)
+            while z in self.along or self.holds(z) or z == "w":
+                z = self.along.get(z) or self.holds(z) or self.names["k"]
                 out.add(z)
             return out
 
         return bool(chain(x) & chain(y))
 
-    def attach(self) -> None:
-        x, to = self.r.choice([("c", "h"), ("c", "h"), ("d", "c"), ("d", "h"), ("c", "L")])
+    def attach(self, x, to) -> None:
         x, to = self.names[x], to if to == "L" else self.names[to]
-        self.said.append((self.frame, x, "attach_to", to))
         self.made[x].attach_to(self.made[to])
         self.along[x] = "L" if to == "L" and self.layer else self.names["h"] if to == "L" else to
         self.group.pop(x, None)
         if to == "L" and not self.layer:
             self.group[x] = self.its("L")
 
-    def step(self) -> None:
+    def detach(self, x) -> None:
+        self.made[self.names[x]].detach()
+        self.along.pop(self.names[x], None)
+
+    def joins(self, shape) -> None:
+        """One more in the layer or the group."""
+        self.new += 1
+        self.shape(new := f"n{self.new}", shape)
+        self.made["L"].add(self.made[new])
+        self.names["p"] = new
+        self.parts.append("p")
+
+    def leaves(self) -> None:
+        self.made["L"].remove(self.made[self.names.pop("p")])
+        self.parts.remove("p")
+
+    def do(self, how: str, *args, **kwargs) -> None:
+        self.said.append((how, args, kwargs))
+        getattr(self, how)(*args, **kwargs)
+
+    def step(self, how=None) -> None:
         r = self.r
-        how = r.choice(["move"] * 5 + ["change"] * 3 + ["two", "attach", "attach", "attach", "detach", "wait"])
+        how = how or r.choice(["move"] * 5 + ["change"] * 3 + ["two", "attach", "attach", "attach", "detach", "wait", "part"])
         whole = r.choice(["h", "h", "c", "c", "d", "L", "k", "hc", "Lc"])
         if how == "wait":
-            self.wait()
+            self.do("wait")
         elif how == "move":
-            self.play(self.move(whole))
+            lasts = r.choice([0, 0, 2])
+            self.do("moved", self.move(whole), lasts=lasts, line=not lasts and r.random() < .7)
         elif how == "change":
-            self.change(r.choice(["h", "h", "c", "c", "d", "k", "hc", "hk", "cd"]))
+            whole = r.choice(["h", "h", "c", "c", "d", "k", "hc", "hk", "cd"])
+            how = r.choice(["become", "T", "T", "R", "R"] if len(whole) == 1 else ["T", "R"])
+            lasts = 0 if how == "become" else r.choice([0, 2, 2])
+            its = [self.names[x] for x in whole]
+            late = how == "R" and r.random() < .3 and not any(map(self.holds, its))  # what was seen by itself joins no layer
+            apart = [y for y in "hcdk" if y not in whole and not any(self.has_to_do(self.names[y], x) for x in its)]
+            beside = [self.move(r.choice(apart))] if lasts and apart and r.random() < .5 else []
+            self.do("change", whole, how, [self.some() for _ in whole], late, lasts, *beside)
         elif how == "two":
             other = r.choice([x for x in "hcdk" if x not in whole and not (whole[0] == "L" and x in "hk")])
-            self.play(self.move(whole), self.move(other))
+            self.do("moved", self.move(whole), self.move(other), lasts=2)
         elif how == "attach":
-            self.attach()
-        else:
-            x = self.names[r.choice("cd")]
-            self.said.append((self.frame, x, "detach"))
-            self.made[x].detach()
-            self.along.pop(x, None)
+            self.do("attach", *r.choice([("c", "h"), ("c", "h"), ("d", "c"), ("d", "h"), ("c", "L"),
+                                         *([("c", "w"), ("d", "w")] if self.beside else ()), *([("d", "p")] if "p" in self.parts else ())]))
+        elif how == "detach":
+            self.do("detach", r.choice("cd"))
+        elif "p" not in self.names:
+            self.do("joins", self.some())
+        elif (p := self.names["p"]) not in self.along.values() and all(p not in its for its in self.group.values()):
+            self.do("leaves")
+
+
+def check(film, pld_ir, tmp_path, steps: int, seed: int) -> None:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        for _ in range(steps):
+            film.step()
+            for x in film.names.values():
+                has = film.points(x)[:, :2]
+                try:
+                    read = np.asarray(film.made[x].get_center(), float)[:2]
+                except DiagnosticError as e:
+                    assert film.beside and ("PLAY_READ_UNKNOWN" in str(e) or "TIME_VARYING_READ" in str(e)), (  # by an `always`
+                        seed, x, str(e), film.layer, film.said)
+                    continue
+                assert np.abs(read - (has.min(0) + has.max(0)) / 2).max() < 1e-3, (seed, x, read, film.layer, film.said)
+        film.wait()
+        ev = Evaluated(pld_ir.exe, film.scene, tmp_path, f"film{seed}")
+    for frame, its in film.pictures:
+        for x, points in its.items():
+            drawn = ev.points(x, frame)[:, :2]
+            far = max(np.abs(drawn - p).max(1).min() for p in points[:, :2])
+            assert far < 2e-3, (seed, frame, x, drawn, points[:, :2], film.layer, film.said)
 
 
 @pytest.mark.parametrize("seed", range(0, 300, 10))
 def test_what_goes_along_lies_where_the_model_has_it(seed, pld_ir, tmp_path) -> None:
     for seed in range(seed, seed + 10):
-        film = Film(seed)
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            for _ in range(10):
-                film.step()
-                x = film.r.choice([*film.names.values()])
-                has = film.points(x)[:, :2]
-                read = np.asarray(film.made[x].get_center(), float)[:2]
-                assert np.abs(read - (has.min(0) + has.max(0)) / 2).max() < 1e-3, (seed, x, read, film.layer, film.said)
-            film.wait()
-            ev = Evaluated(pld_ir.exe, film.scene, tmp_path, f"film{seed}")
-        for frame, its in film.pictures:
-            for x, points in its.items():
-                drawn = ev.points(x, frame)[:, :2]
-                far = max(np.abs(drawn - p).max(1).min() for p in points[:, :2])
-                assert far < 2e-3, (seed, frame, x, drawn, points[:, :2], film.layer, film.said)
+        check(Film(seed), pld_ir, tmp_path, 10, seed)

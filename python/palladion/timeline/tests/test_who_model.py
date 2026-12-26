@@ -95,7 +95,7 @@ class Model:
             others = [q for q in self.group if q is not p] if any(p is q for q in self.group) else []
             if x in p.was[:-1] and p.now != x and all(q.now != x for q in others):
                 k = len(p.was) - 1 - p.was[::-1].index(x)
-                p.was, p.beside = p.was[:k + 1], [*p.beside, p.now]
+                p.was, p.beside = p.was[:k + 1], [*p.beside, *p.was[k + 1:]]
 
     def replace(self, pairs: list) -> None:
         """Each `(x, what comes)` of one moment; more than one may come in the place of one."""
@@ -115,6 +115,8 @@ class Model:
                 if y not in self.said:
                     self.z[y] = zs[x]
         self.front = list(dict.fromkeys(z for y in self.front for z in to.get(y, (y,))))
+        for p in self.group:
+            p.beside = [x for x in p.beside if p.now not in to.get(x, ())]
         places = [(p, p.now) for p in [*self.names.values(), *self.group]]
         for p, now in places:
             if now in to:
@@ -122,7 +124,7 @@ class Model:
                 if any(p is q for q in self.group) and any(q is not p and q.now == y and y not in to for q in self.group):
                     continue  # the group has it already
                 p.was = p.was[:p.was.index(y) + 1] if y in p.was else [*p.was, y]
-        for y in came:
+        for y in [*came, *came]:  # one may be in the way of another until it is back itself
             self.back(y)
             self.names[y] = Place(y)
 
