@@ -1260,7 +1260,9 @@ struct SceneEvaluator::Impl {
   bool densities = false;
   /// A surface's material is a shader's, which none holds either.
   bool materials = false;
-  bool has_snapshots() const { return !pictures && !effects && !materials && !rows && !densities && sky_picture < 0; }
+  /// A surface is a clear solid, which none holds either.
+  bool clears = false;
+  bool has_snapshots() const { return !pictures && !effects && !materials && !clears && !rows && !densities && sky_picture < 0; }
   /// The scene's FrameFinish node, or -1; and by entity, whether that is of what it says is fixed to the frame (finish.h
   /// over_finish), empty for none.
   std::int32_t finish = -1;

@@ -1787,6 +1787,11 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
                     "a FrameSnapshot holds no shader; the frame program (cpp/scene) describes this package's frames");
     return std::nullopt;
   }
+  if (impl_->clears) {
+    diagnostics.add(ir::code("SURFACE_CLEAR_INVALID"),
+                    "a FrameSnapshot holds no clear solid; the frame program (cpp/scene) describes this package's frames");
+    return std::nullopt;
+  }
   // A spring or morph without its bake that the frame reaches (EvaluatorOptions::defer_missing_bakes).
   if (!impl_->unbaked.empty() && !impl_->missing_bakes(impl_->snapshot_nodes, diagnostics)) return std::nullopt;
   if (!impl_->times_known(frame_instants(*impl_, frame, shutter), frame, diagnostics)) return std::nullopt;

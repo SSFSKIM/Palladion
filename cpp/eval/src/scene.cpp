@@ -1576,7 +1576,7 @@ bool Preparer::geometry(std::uint32_t i) {
       const S::Surface& s = *n.kind_as_Surface();
       p.double_sided = s.double_sided();
       p.casts_shadows = s.casts_shadows();
-      if (const S::ClearBody* c = s.clear()) p.clear = NodePrep::ClearPrep{float(c->ior()), float(c->depth()), c->thin()};
+      if (const S::ClearBody* c = s.clear()) p.clear = NodePrep::ClearPrep{float(c->ior()), float(c->depth()), c->thin()}, e_.clears = true;
       if (s.clear() && p.domain == S::RadiometricDomain::DisplayReferred) {
         d_.add(ir::code("SURFACE_CLEAR_INVALID"), name + ": it is drawn without light (display-referred), and a clear solid is seen by the light that goes through it");
         return false;
