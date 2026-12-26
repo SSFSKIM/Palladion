@@ -1,5 +1,5 @@
-"""The boy of `turnaround.py` turns his head slowly from one side to the other and back, and stops in the middle of every change from one of his drawn views to the next, where one looks
-longest at what happens there: with a nod, a tilt and a face that acts. A development scene."""
+"""The boy of `turnaround.py` turns his head slowly from one side to the other and back, and stops in the middle of every change from one of his drawn
+views to the next, where one looks longest at what happens there: with a nod, a tilt and a face that acts. A development scene."""
 from pathlib import Path
 
 import palladion as P

@@ -1,12 +1,13 @@
 """Two views of a head that change places have each place of the one where the other has the same.
 
 **Nobody says which places those are: they are found** (`Met`). Both drawings are turned to where they change places, laid over each other and moved,
-in the large first and then finer, until what is alike lies on what is alike: an outline, a nose, an ear, a lock of hair, the shade of a cheek. The hair is laid on the
-hair and the head on the head, for the one slides over the other as they turn.
+in the large first and then finer, until what is alike lies on what is alike: an outline, a nose, an ear, a lock of hair, the shade of a cheek. The hair is
+laid on the hair and the head on the head, for the one slides over the other as they turn. Where two drawings have little in common, each keeps its own
+shape (`PULLS`).
 
-**From there each place of the one drawing is a place of the other** (`Toward`), and near the change a view goes toward the one beside it: each of its places to
-where that has its own, by half of the way when they change. So the two are one shape there, turned, nodded or tilted however they are, and what hangs as late as it is, and
-all that is left to do is to go over from the paint of the one to that of the other (`turnaround.Head`)."""
+**From there each place of the one drawing is a place of the other** (`Toward`), and near the change a view goes toward the one beside it: each of its
+places to where that has its own, by half of the way when they change. So the two are one shape there, turned, nodded or tilted however they are, and what
+hangs as late as it is, and all that is left to do is to go over from the paint of the one to that of the other (`turnaround.Head`)."""
 
 from __future__ import annotations
 

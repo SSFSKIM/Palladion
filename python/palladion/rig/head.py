@@ -91,7 +91,8 @@ class Spot(Place):
 
 class Does(NamedTuple):
     """What a face does: how its head is turned, where its eyes look, from -1 to 1, and how far its lids are down over all else they do. `lean`: how
-    far its upright line is tilted; `tall`: how much higher than drawn its mouth opens; `stands`: how far the upper end of its neck is turned in the picture and the body about its own line (`neck.Stand`)."""
+    far its upright line is tilted; `tall`: how much higher than drawn its mouth opens; `stands`: how far the upper end of its neck is turned in the
+    picture and the body about its own line (`neck.Stand`)."""
 
     turn: Turn
     look: tuple
@@ -676,7 +677,8 @@ class Face(Acting):
     def _part_of(self, *key) -> Pair:
         """A value of this view's or of one beside it by so much as it goes there (`_go`), worked out once for all that reads it: `("left", what, sides, c)` what
         is left of a value of its own that goes to those `sides`; `("to", side, whether the other's, what, c)`; `("much", side, x or y)`; `("flat", side, what,
-        c)`, what of it is aside and goes as it gets narrower, None for a place itself; and as `Ending` counts it, `("all", ...)` and `("ahead", ...)` like `"to"`, and `("steps", side, x or y)`."""
+        c)`, what of it is aside and goes as it gets narrower, None for a place itself; and as `Ending` counts it,
+        `("all", ...)` and `("ahead", ...)` like `"to"`, and `("steps", side, x or y)`."""
         if key not in self._shared:
             self._shared[key] = self._own(Pair())
         return self._shared[key]
@@ -783,7 +785,8 @@ class Face(Acting):
         for side, e in self._endings.items():
             on, of = self._next_views[side].view._live.get("mouth", ()), len(e.rest)
             there = np.zeros((n, 3 * len(on) + 2 * len(live) + 4))
-            there[at:at + of] = np.concatenate([e.theirs[:, on], e.to[:, on], np.tile(e.ahead[on], (of, 1)), e.own[:, live], -e.own[:, live], -e.apart, np.tile(e.way, (of, 1))], 1)
+            its = e.theirs[:, on], e.to[:, on], np.tile(e.ahead[on], (of, 1)), e.own[:, live], -e.own[:, live], -e.apart, np.tile(e.way, (of, 1))
+            there[at:at + of] = np.concatenate(its, 1)
             columns.append(there)
             values += [*(self._part_of(kind, side, True, "mouth", c) for kind in ("all", "to", "ahead") for c in on), *(self._pairs["mouth", c] for c in live),
                        *(self._part_of("to", side, False, "mouth", c) for c in live), *(self._part_of(kind, side, i) for kind in ("much", "steps") for i in (0, 1))]

@@ -7,11 +7,13 @@ way, so between two views both stand at the same angle where they change. Which 
 lays it out on its own drawing (`Face._lay`). So every view has the same expression, the eyes of all are on the same thing, and what hangs
 is in all of them as late, on one spring: at a change nothing starts anew.
 
-**Nobody sees the one drawing replaced by the other.** All turn about one neck, and on the way to where two change, each goes toward the other (`meets`): skin
-and hair to where the other has the same places, which are found by laying the two pictures over each other, an eye, a brow and a mouth into the other's shape,
-and what only one of them shows, a far eye, a far ear, the hair of the nape, out of sight. In the middle both are one shape, whatever the head and the face do, and
-each is as it was drawn when it is seen from its own side. There, for a few degrees of turn and not for a time, the one's paint goes over into the other's: the upper
-one comes on over the lower one, and then that goes, so nothing is seen through and a head may stop anywhere."""
+**Nobody sees the one drawing replaced by the other.** All turn about one neck, and on the way to where two change, each goes toward the other
+(`meets`): skin and hair to where the other has the same places, which are found by laying the two pictures over each other, an eye, a brow and a mouth
+into the other's shape, and what only one of them shows, a far eye, a far ear, the hair of the nape, out of sight. In the middle both are one shape,
+whatever the head and the face do, and each is as it was drawn when it is seen from its own side. There the one's paint goes over into the other's: the
+upper one comes on over the lower one, and then that goes, so nothing is seen through. It takes a quarter of a second at most and is held by nothing: two
+paintings half and half are none, and a head may stop anywhere (`Head._goes_over`). So the frame of a change goes by the frames before it, as hair on a
+spring does."""
 
 from __future__ import annotations
 
