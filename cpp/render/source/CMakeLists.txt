@@ -10,10 +10,11 @@ pld_test(pld_film_source_test SOURCES tests/film_test.cpp
   DEPS pld_package_source pld_exprnodes pld_ir_build pld_overlay2d pld_coverage2d_frame pld_coverage2d_node pld_gpu_trace pld_loop_engine pld_loop_mix pld_loop_sinks pld_daemon_build)
 target_include_directories(pld_film_source_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
 # Its scenes are built as an author's are, and drawn on lavapipe or a Linux GPU.
-pld_test(pld_materials_gpu_test SOURCES tests/materials_test.cpp
+pld_test(pld_materials_gpu_test SOURCES tests/materials_test.cpp tests/material_tiles_test.cpp
   DEPS pld_package_source pld_exprnodes pld_ir_build pld_eval_testing pld_gpu_testkit pld_loop_engine pld_loop_sinks pld_daemon_build
+    pld_view3d pld_render_materials pld_render_package pld_render_rays pld_render_shadows pld_rows
   LABELS gpu)
-target_include_directories(pld_materials_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
+target_include_directories(pld_materials_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests" "${CMAKE_SOURCE_DIR}/cpp/render/view3d/tests")
 if(APPLE)  # Metal reads its validation switches when the process starts
   set_tests_properties(pld_materials_gpu_test PROPERTIES ENVIRONMENT
     "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
