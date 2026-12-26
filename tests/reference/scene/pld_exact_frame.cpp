@@ -25,7 +25,7 @@ namespace {
 using reference::Refused;
 
 /// Rises with every change of a definition or of what is drawn.
-constexpr const char* kRenderer = "exact-3d 21";
+constexpr const char* kRenderer = "exact-3d 22";
 
 const char* kUsage =
     "usage: pld-exact-frame PACKAGE --frame N --size WxH --out DIR [options]\n"
@@ -456,7 +456,7 @@ int run(int argc, char** argv) {
     if (finish->spreads() && !looks[0].has_peaks()) throw Refused("a finish that spreads light, by the look '" + looks[0].name() + "': no page says what that is for a brighter screen");
     if (pq && !looks[0].has_peaks()) throw Refused("--output pq, by the look '" + looks[0].name() + "'");
     const double e = finish->exposure;
-    ask.glows = std::make_shared<const scene::Glows>(scene::Glows{*finish, looks[0].with(output.peak, e, pq), looks[0].has_peaks() ? looks[0].with(100, e) : looks[0].with(1, e), scene::Look("none", "", choices.primaries), output.peak});
+    ask.glows = std::make_shared<const scene::Glows>(scene::Glows{*finish, looks[0].with(output.peak, e, pq), looks[0].has_peaks() ? looks[0].with(100, e) : looks[0].with(1, e), scene::Look("none", "", choices.primaries), output.peak, choices.primaries});
   }
   const scene::Look& view = finish ? ask.glows->own : looks[0];
   for (std::size_t l = 1; l < looks.size(); ++l) ask.also.push_back(&looks[l]);

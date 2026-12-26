@@ -63,7 +63,7 @@ TEST(ExactFinish, WhatAPlaceComesTo) {
     const std::string what = std::to_string(r.light.x) + " under " + std::to_string(r.comes.x);
     const Vec y = look.with(100, 1)(r.light), x = look(r.light), wide = look.with(pq.peak, 1, true)(r.light);
     near(x, r.shows, 2e-6, what), near(wide, r.on_pq, 2e-6, what + " on PQ");
-    near(placed(ordinary.shoulder, film(), x, y, r.comes), r.after, 3e-6, what + ", after"), near(placed(bright.shoulder, film(), wide, y, r.comes), r.after_on_pq, 3e-6, what + ", after on PQ");
+    near(placed(ordinary.shoulder, film(), x, y, film().bloom_from, r.comes), r.after, 3e-6, what + ", after"), near(placed(bright.shoulder, film(), wide, y, film().bloom_from, r.comes), r.after_on_pq, 3e-6, what + ", after on PQ");
   }
   // From one screen to the other and back; and past what a lamp can show.
   for (const char* name : {"film-2", "vivid", "soft"})
@@ -73,6 +73,16 @@ TEST(ExactFinish, WhatAPlaceComesTo) {
       EXPECT_GE(s.shoulder.up(200), 200);
     }
   EXPECT_NEAR(screens("vivid").shoulder.up(1), 100, 1e-9);
+}
+
+TEST(ExactFinish, PaperIsNoLamp) {
+  EXPECT_EQ(level(0.6, 0, 0, 0.3), 0.6);
+  EXPECT_EQ(level(0.6, 0, 0, 0), 0.6);
+  EXPECT_NEAR(level(0.6, 0, 0.7, 0), 1, 1e-12);
+  EXPECT_NEAR(level(0.6, 1, 0, 5), 1, 1e-12);
+  EXPECT_NEAR(level(0.6, 0.5, 0.2, 0.6), 0.6 + 0.4 * (0.5 + 0.5 / 4), 1e-12);
+  EXPECT_EQ(level(1.2, 1, 1, 0), 1.2);
+  EXPECT_NEAR(level(0, 0, 1, 1), 0.5, 1e-12);
 }
 
 TEST(ExactFinish, ManyPlacesInAPixel) {
@@ -98,7 +108,7 @@ TEST(ExactFinish, ManyPlacesInAPixel) {
         const Pair a = at.pair(0), b = at.pair(1);
         const Vec light = Vec{a.a, a.b, b.a} * (3 * b.b);
         const auto& [x, y] = places[p].emplace_back(own(light), bright(light));
-        batches[i % 2].add(x, y), mean += x / many;
+        batches[i % 2].add({x, y, f.bloom_from}), mean += x / many;
       }
       batches[0].add(batches[1]);
       const std::size_t before = u.seen.size();
@@ -113,7 +123,7 @@ TEST(ExactFinish, ManyPlacesInAPixel) {
     double squares = 0, stated = 0, most = 0;
     for (std::size_t p = 0; p < places.size(); ++p) {
       Vec mean;
-      for (const auto& [x, y] : places[p]) mean += placed(s.shoulder, f, x, y, comes.light[p]) / many;
+      for (const auto& [x, y] : places[p]) mean += placed(s.shoulder, f, x, y, f.bloom_from, comes.light[p]) / many;
       const Vec light = bent(pq ? to_rec2020(mean) : mean, output.peak);
       for (std::size_t k = 0; k < 3; ++k) {
         const double off = 255 * (double(out.value[p * 3 + k]) - encode(std::clamp(light[int(k)], 0.0, output.peak))), error = double(out.error[p * 3 + k]);
@@ -169,7 +179,7 @@ TEST(ExactFinish, AWallKeepsItsLight) {
   const Unfinished& u = *lit.unfinished;
   const Added comes = added(u, f, kThreads, s.bright);
   const Finished out = finished(u, f, kThreads, &s);
-  const auto after = [&](double light, std::size_t p) { return placed(s.shoulder, f, look({light, light, light}), look.with(100, 1)({light, light, light}), comes.light[p]); };
+  const auto after = [&](double light, std::size_t p) { return placed(s.shoulder, f, look({light, light, light}), look.with(100, 1)({light, light, light}), f.bloom_from, comes.light[p]); };
   for (std::size_t p = 32; p < 40; ++p) {
     const double lamp = p < 36 ? 0 : p == 36 ? 0.5 : 1;
     const Vec want = after(2, p) * (1 - lamp) + after(16, p) * lamp;
@@ -370,7 +380,7 @@ TEST(ExactFinish, WhatADrawnFrameGives) {
   ask.over = {&paper};
   p = draw(lit, ask.glows->own, ask);
   // On the light the exposure comes after the two are mixed.
-  const Vec over = Vec{decode(0.1 + 0.6 * encode(1.5)), decode(0.1 + 0.6 * encode(0.5)), decode(0.1 + 0.6 * encode(0.1))} * 2, both = (gives_bloom({2, 2, 2}, 0.6) + gives_bloom(over, 0.6)) * 0.5;
+  const Vec over = Vec{decode(0.1 + 0.6 * encode(1.5)), decode(0.1 + 0.6 * encode(0.5)), decode(0.1 + 0.6 * encode(0.1))} * 2, both = (gives_bloom({2, 2, 2}, 1) + gives_bloom(over, 0.6 + 0.4 * 0.4)) * 0.5;  // by its cover each is a drawing, which glows from white on
   const std::size_t inside = 4 * 8 + 3;
   for (std::size_t k = 0; k < 3; ++k) EXPECT_NEAR(double(p.unfinished->taken[inside * 3 + k]), both[int(k)], 0.03) << k;
   // A drawing three times white, over a half of each pixel, is so before and after: nothing holds it.
@@ -383,7 +393,7 @@ TEST(ExactFinish, WhatADrawnFrameGives) {
   ask.over = {&lamps};
   p = draw(lit, ask.glows->own, ask);
   EXPECT_NEAR(double(p.unfinished->value[inside * 3]), 2 * decode((encode(3) + encode(1.5)) / 2), 0.02);
-  EXPECT_NEAR(double(p.unfinished->taken[inside * 3]), (5.4 + 2.4) / 2, 0.03);
+  EXPECT_NEAR(double(p.unfinished->taken[inside * 3]), (5 + 2.4) / 2, 0.03);
   EXPECT_NEAR(double(p.unfinished->value[2]), 2 * decode(encode(3) / 2), 1e-4);  // where nothing is behind it
   ask.over.clear();
 

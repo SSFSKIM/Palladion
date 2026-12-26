@@ -48,6 +48,7 @@ struct Glows {
   Finish finish;
   Look own, bright, bare;  // the look with the finish's exposure, the same for a screen of 100 times white, and light as it is
   double peak = 1;         // the brightest that `own` shows
+  Primaries light = Primaries::Srgb;  // of what the looks are given
 };
 
 struct Ask {
