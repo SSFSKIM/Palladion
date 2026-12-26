@@ -360,11 +360,11 @@ float3 airOnLit(AirHead* air, AirSum a, float3 light) {
 interface AirSamples { [mutating] void seen(uint those, AirSum a); }
 void samplesInAir<S : AirSamples>(AirHead* air, float2 place, float4 s, inout S samples) {
     bool4 todo = true;
-    [loop] do {
+    [loop] for (uint turn = 0; turn < 4 && any(todo); ++turn) {  // each has one at least; no more, should a distance be no number
         const float first = todo.x ? s.x : todo.y ? s.y : todo.z ? s.z : s.w;
         const bool4 those = todo && abs(s - first) <= 0.02 * abs(first);
         const float4 one = select(those, float4(1), float4(0));
         samples.seen(uint(those.x) | uint(those.y) << 1 | uint(those.z) << 2 | uint(those.w) << 3, airSum(air, place, dot(s, one) / dot(one, float4(1))));
         todo = todo && !those;
-    } while (any(todo));
+    }
 }
