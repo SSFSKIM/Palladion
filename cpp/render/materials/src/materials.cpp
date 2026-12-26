@@ -123,7 +123,7 @@ struct FindPush {
   U origin[2], end[2];
   Bytes rest;
   U room, looks = 0;
-  Bytes k, s, more;
+  Bytes moved, k, s, more;
 };
 static_assert(sizeof(FindPush) == view3d::shaders::push::find_materials::g::size && sizeof(FindPush) <= gpu::kPushBytes &&
               sizeof(FindPush) == view3d::shaders::push::find_painted::g::size && sizeof(FindPush) == view3d::shaders::push::find_through::g::size);
@@ -147,7 +147,7 @@ struct ShadePush {
   Bytes points, runs, looks, view, rest, slab, first;
 };
 struct FoundPush {
-  Bytes points, runs, looks, view, rest, slab, shaded, draws, surfaces, k, s, more, first;
+  Bytes points, runs, looks, view, rest, slab, shaded, draws, surfaces, moved, k, s, more, first;
 };
 static_assert(sizeof(FoundPush) <= gpu::kPushBytes);
 // copied_materials.slang's.
@@ -453,6 +453,8 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
   std::vector<UseTemplate> view = id_step::uses(n);
   for (UseTemplate& use : view)
     if (use.slot == own(id_step::kAddresses)) use.slot = own(Addresses);
+  // Where hits were moved to: what finds the points takes them there, in the authors' kernels too.
+  if (!listed && !n.inputs[Formulas].empty()) view.push_back({SlotRef::input(Seen, 0, view3d::SurfacesMoved), Read, cs});
   find.uses.insert(find.uses.end(), view.begin(), view.end());
   PassTemplate addresses = id_step::addresses_pass(n, {Step, Records, Addresses, Meshes});
   // What arrives at painted surfaces: first at all their points, then at those that need the longer way (gather_painted.slang).
@@ -680,6 +682,14 @@ struct Impl {
   U rays = 0;                          // the first of shadows/placed.h's
   gpu::DeviceClass cls;
 };
+// The words of where the view's hits were moved to (moved_place.slang), or 0: what is seen through keeps its triangles' places, and
+// a view that moved none has a word alone.
+Bytes moved_of(gpu::PassEncoder& e, const RecordContext& c) {
+  const auto it = std::ranges::find(c.tmpl.uses, SlotRef::input(Seen, 0, view3d::SurfacesMoved), &UseTemplate::slot);
+  if (it == c.tmpl.uses.end()) return 0;
+  const U moved = c.uses[std::size_t(it - c.tmpl.uses.begin())].at(0);
+  return c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + moved].slot].bytes > sizeof(U) ? e.address(moved) : 0;
+}
 enum Pipeline : U { CsAddresses, CsFind, CsCopied, CsGather, CsFitted, CsMerge, DrawList };  // the last of `through` alone; then the shaders'
 
 void record(RecordContext& c, const Impl& im) {
@@ -771,6 +781,7 @@ void record(RecordContext& c, const Impl& im) {
     } else {
       push.origin[1] = begin, push.end[0] = c.width, push.end[1] = end;
       push.k = e->handle(c.uses[2][0]), push.s = e->handle(c.uses[3][0]), push.more = e->handle(c.uses[4][0]), push.rest = e->address(c.uses[5][0]);
+      push.moved = moved_of(*e, c);
     }
     push.room = l.rest_room, push.looks = U(d.looks().size());
     constexpr U kAcross = 32768;  // find_materials.slang's
@@ -852,6 +863,7 @@ void record(RecordContext& c, const Impl& im) {
     if (!through(node)) {
       const auto seen = [&](U component) { return of_slot(SlotRef::input(Seen, 0, component)); };
       found.surfaces = e->address(seen(view3d::SurfacesRest)), found.k = e->handle(seen(view3d::SurfacesK)), found.s = e->handle(seen(view3d::SurfacesS)), found.more = e->handle(seen(view3d::SurfacesMore));
+      found.moved = moved_of(*e, c);
     }
     for (Bytes slab = c.chunk.begin; slab < c.chunk.end; ++slab) {
       const auto after = std::ranges::upper_bound(l.codes, U(slab), {}, &Code::slabs);
