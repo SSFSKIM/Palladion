@@ -36,15 +36,22 @@ struct ClothPin {
 
 // What a step is given. The kernels take these as they lie (shaders/sim/cloth_scene.slang).
 struct ClothGust {
-  std::array<float, 3> v0{}, v1{}, way0{}, way1{};  // a wind's velocity at both ends of the step, and how far its air has gone since the scene's time 0
+  std::array<float, 3> v0{}, v1{}, way0{}, way1{};  // a wind's velocity at both ends of the step, along the scene's axes, and how far its air has gone since the scene's time 0, less where the cloth's space stands
   float stir0 = 0, stir1 = 0, gust0 = 0, gust1 = 0, size = 1.5f;  // how far its lumps have changed; how much of its speed they are; metres of the largest
 };
 struct ClothHold {
   std::array<float, 12> at0{}, rate0{}, at1{}, rate1{};  // three rows of what takes a pin's space to the cloth's, at both ends, and their change a second
   float strength = 1;                                    // 0: it has let go
+  float slack0 = 0, slack1 = 0;                          // metres of rope between it and its points at both ends; 0 at both: none
+};
+/// The space that the cloth lies in, as it goes through the scene: its speed and its turning along its own axes, at both ends of the
+/// step and as the step before ended, and the rows of what takes its axes to the scene's. Gravity is along the scene's.
+struct ClothSpace {
+  std::array<float, 3> gravity{0, 0, -9.81f}, before{}, v0{}, v1{}, spun_before{}, spin0{}, spin1{};
+  std::array<float, 9> turn0{1, 0, 0, 0, 1, 0, 0, 0, 1}, turn1{1, 0, 0, 0, 1, 0, 0, 0, 1};
 };
 struct ClothGiven {
-  std::array<float, 3> gravity{0, 0, -9.81f};
+  ClothSpace space;
   std::vector<ClothGust> winds;   // 4 at most
   std::vector<ClothHold> holds;   // one for each pin
 };
@@ -55,6 +62,7 @@ struct Cloth {
   std::vector<ClothPin> pins;     // a point in two of them is the first one's
   double step = 1. / 60;          // seconds
   std::uint32_t steps = 1, settle = 0;
+  double unit = 1;                // metres in one of what the samples are drawn in
   double calm = 0;                // seconds from the start in which no point goes fast: for one that begins under strain
 };
 

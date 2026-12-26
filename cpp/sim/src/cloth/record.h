@@ -31,23 +31,27 @@ struct PinnedPoint {
   V3 at;
 };
 static_assert(sizeof(PointState) == 24 && sizeof(Face) == 20 && sizeof(Box) == 68 && sizeof(Lump) == 28 && sizeof(Contact) == 28 && sizeof(PinnedPoint) == 20);
-static_assert(sizeof(ClothGust) == 68 && sizeof(ClothHold) == 196);
+struct Rope {
+  V3 at, v;
+  float far;
+};
+static_assert(sizeof(ClothGust) == 68 && sizeof(ClothHold) == 204 && sizeof(ClothSpace) == 156 && sizeof(Rope) == 28);
 
 struct Scene {
   std::uint64_t S0, S1, X, many, way, loose, hits0, hits1, stored, count;
-  std::uint64_t F, push, w, from, room, pairs, table, boxes, lumps, away;
+  std::uint64_t F, push, w, from, room, pairs, table, boxes, lumps, rope, away;
   std::uint64_t free, tiles, rim, tri, hin, off, gat, otri, oedge, near, face, fold, faces, fgat, foff, pins;
   std::uint64_t holds, bodyP, bodyV, bodyP1, bodyV1, turns, out;
-  std::uint32_t tableN, points, cloth, tileN, clothTiles, bodies, maxPairs, maxHits, base, subs, pinN, windN;
+  std::uint32_t tableN, points, cloth, tileN, clothTiles, bodies, maxPairs, maxHits, base, subs, pinN, windN, ropes, none;
   float kWarp, kWeft, kShear, squeeze, damp, foldDamp;
   float dt;
   float gap, slack, mu, hard, soak;
   float airN, airT;
   float quantum, still, calm;
-  V3 gravity;
+  ClothSpace space;
   ClothGust winds[4];
 };
-static_assert(sizeof(Scene) == 43 * 8 + 12 * 4 + 17 * 4 + 12 + 4 * 68 && sizeof(Scene) % 8 == 0);
+static_assert(sizeof(Scene) == 44 * 8 + 14 * 4 + 17 * 4 + 156 + 4 * 68 && sizeof(Scene) % 8 == 0);
 
 struct Push {
   std::uint64_t scene = 0;

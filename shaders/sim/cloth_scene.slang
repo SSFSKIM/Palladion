@@ -16,8 +16,12 @@ struct Box { V3 lo0, hi0, lo1, hi1, axis; float cone, loose; };
 struct Lump { V3 n, c; float r; };     // a body's piece from afar: its area times its normals, its middle, how far it reaches
 struct Contact { uint a, b, c, d; V3 rub; };  // bit 31 of a: edges; of b: the side, of c: that a side is known. rub: how far it was dragged along since it stuck
 struct Pin { uint point, hold; V3 at; };      // a point of the cloth, which of the holds has it, and its place in that one's space
-struct Hold { float at0[12], rate0[12], at1[12], rate1[12]; float strength; };  // rows of a space at both ends of a step, and how fast they change
-struct Gust { V3 v0, v1, way0, way1; float stir0, stir1, gust0, gust1, size; };  // a wind at both ends of a step: its speed, how far its air has gone, how far its lumps have changed, how much of its speed they are, metres of the largest
+struct Hold { float at0[12], rate0[12], at1[12], rate1[12]; float strength, slack0, slack1; };  // rows of a space at both ends of a step, and how fast they change; metres that it gives way, 0 none
+struct Rope { V3 at, v; float far; };  // of a point on a rope: from its place to where the rope's end is at the period's start, how fast that goes, the rope's length; below 0: on none
+struct Gust { V3 v0, v1, way0, way1; float stir0, stir1, gust0, gust1, size; };  // a wind at both ends of a step, along the scene's axes: its speed, how far its air has gone past the cloth's space, how far its lumps have changed, how much of its speed they are, metres of the largest
+// The space that the cloth lies in, as it goes through the scene. Speeds and spins are along its own axes, `before` those with which
+// the last step ended, so that a start without a run-up is felt. turn: rows of what takes its axes to the scene's.
+struct Space { V3 gravity, before, v0, v1, spunBefore, spin0, spin1; float turn0[9], turn1[9]; };
 
 struct Scene {
     // What the state is. S0 and S1 take turns in the small steps.
@@ -41,6 +45,7 @@ struct Scene {
     uint* table;      // where each pair of the last period lies: a hash of its four points gives its number + 1
     Box* boxes;
     Lump* lumps;
+    Rope* rope;       // of each cloth point
     uint* away;       // of a body's point, 1: its skin has folded into itself there, no obstacle
     // What never changes.
     float* free;      // 1 / mass of each point that nothing holds
@@ -67,13 +72,13 @@ struct Scene {
     V3* bodyV1;
     uint* turns;      // arguments of indirect dispatches: 0 by pairs, 4 by hits
     uint* out;        // a sample in the common form, but its head
-    uint tableN, points, cloth, tileN, clothTiles, bodies, maxPairs, maxHits, base, subs, pinN, windN;
+    uint tableN, points, cloth, tileN, clothTiles, bodies, maxPairs, maxHits, base, subs, pinN, windN, ropes, none;
     float kWarp, kWeft, kShear, squeeze, damp, foldDamp;  // N/m; how much less it resists being pressed; seconds
     float dt;
     float gap, slack, mu, hard, soak;  // contact: metres kept, looked ahead, friction, stiffness and damping as shares
     float airN, airT;                  // half the air's density times a plate's numbers, across and along
     float quantum, still, calm;        // contact's smallest push. still: what cloth loses by rubbing in itself, m/s2 against its way whatever its speed. calm: the fastest a point may go, 0 no limit
-    V3 gravity;
+    Space space;
     Gust winds[4];
 };
 struct Push {

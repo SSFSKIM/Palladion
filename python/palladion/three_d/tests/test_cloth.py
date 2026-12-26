@@ -179,6 +179,18 @@ def test_a_line_after_a_play_is_a_moment_of_the_story():
     assert sum(prop == fb.PropertyId.Value for _, prop in tracks) == 3  # the wind reads three trackers
 
 
+def test_a_rope_is_paid_out_and_what_it_lies_in_may_be_left_unfelt():
+    scene = P.Scene()
+    sail = P.Cloth(width=1, height=1, spacing=.1, inertia=.25)
+    sheet = sail.pin(P.RIGHT + P.IN, slack=.1)
+    scene.add(P.Group(P.Box(), sail))
+    scene.wait(1)
+    scene.play(sheet.animate.set(slack=.5), run_time=1)
+    p = Package(scene)
+    assert p.of("Bake")[1].Carry() == .25
+    assert [p.comp.Tracks(k).Property() for k in range(p.comp.TracksLength())] == [fb.PropertyId.Slack]
+
+
 def test_a_copy_is_a_cloth_of_its_own():
     scene, pole, flag, wind = flown()
     both = P.Group(pole, flag).copy()
@@ -220,6 +232,8 @@ def test_what_holds_it_is_an_edge_a_corner_or_a_place():
     (lambda: P.Cloth(width=10, height=10, spacing=.001), "two million points"),
     (lambda: P.Cloth([(0, 0, 0), (1, 0, 0), (0, 1, 1)]), "one of the scene's planes"),
     (lambda: P.Cloth([(0, 0), (1, 0), (0, 1)], width=2), "a cut has its own size"),
+    (lambda: P.Cloth(width=1, height=1, inertia=2), "from 0 to 1"),
+    (lambda: P.Cloth(width=1, height=1).pin(P.LEFT, slack=-1), "not below 0"),
     (lambda: P.Wind((1, 2, 3, 4)), "three numbers"),
     (lambda: P.Wind(lumps=0), "a number above 0"),
 ])
@@ -230,8 +244,7 @@ def test_what_cannot_be_is_refused_by_name(make, says):
 
 def test_what_no_solver_does_yet_says_so():
     ball = P.Sphere()
-    for make in (lambda: P.Cloth(width=1, depth=1, touches=ball), lambda: P.Cloth(width=1, height=1, worn_by=ball), lambda: P.Cloth(ball),
-                 lambda: P.Cloth(width=1, height=1).pin(P.LEFT, slack=.2)):
+    for make in (lambda: P.Cloth(width=1, depth=1, touches=ball), lambda: P.Cloth(width=1, height=1, worn_by=ball), lambda: P.Cloth(ball)):
         with pytest.raises(NotImplementedError, match="yet"):
             make()
 

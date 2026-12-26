@@ -62,6 +62,12 @@ void clothMove(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {
         const float a = length(sv);
         sv *= a > 0 ? max(0, 1 - G.still * G.dt / a) : 0;
         if (G.calm > 0 && a > G.calm) sv *= G.calm / a;
+        if (G.ropes != 0) {  // a rope pulls once it is stretched out, and never pushes
+            const Rope r = G.rope[v];
+            const float3 a = of(r.at) + of(r.v) * (G.dt * (P.sub + 1)), d = su + G.dt * sv - a;
+            const float far = length(d);
+            if (r.far >= 0 && far > r.far) sv = (a + d * (r.far / far) - su) / G.dt;
+        }
         // No point goes further in a step than .45 of the way to the nearest thing: two sides that come together so never meet.
         const uint r = G.room[v];
         if (r != ~0u) {

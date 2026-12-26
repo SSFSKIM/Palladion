@@ -13,6 +13,7 @@ void clothRebase(uint v : SV_DispatchThreadID) {  // exact: what the new place c
         G.X[v] = to(x), now()[v].u = to(u);
     }
     G.from[v] = to(u), G.w[v] = G.free[v];
+    if (G.ropes != 0) G.rope[v].far = -1;
 }
 
 float3 along(float3 p0, float3 v0, float3 p1, float3 v1, float h, float t) {
@@ -31,6 +32,15 @@ void clothBodies(uint i : SV_DispatchThreadID) {
     G.X[v] = to(a), G.S0[v] = s, G.S1[v] = s;
 }
 
+float3 heldAt(uint h, float3 q, float t) {  // all points of a hold by the same mix of its rows
+    const float t2 = t * t, t3 = t2 * t;
+    float m[12];
+    for (uint k = 0; k < 12; k++) {
+        const float a = G.holds[h].at0[k];
+        m[k] = a + (G.holds[h].at1[k] - a) * (3 * t2 - 2 * t3) + (G.holds[h].rate0[k] * (t3 - 2 * t2 + t) + G.holds[h].rate1[k] * (t3 - t2)) * P.a.x;
+    }
+    return float3(m[0] * q.x + m[1] * q.y + m[2] * q.z + m[3], m[4] * q.x + m[5] * q.y + m[6] * q.z + m[7], m[8] * q.x + m[9] * q.y + m[10] * q.z + m[11]);
+}
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void clothPins(uint i : SV_DispatchThreadID) {
@@ -38,15 +48,16 @@ void clothPins(uint i : SV_DispatchThreadID) {
     const Pin p = G.pins[i];
     const uint h = p.hold;
     if (G.holds[h].strength <= 0) return;
-    const float t = P.a.z, t2 = t * t, t3 = t2 * t;  // all points of a hold by the same mix of its rows
-    float m[12];
-    for (uint k = 0; k < 12; k++) {
-        const float a = G.holds[h].at0[k];
-        m[k] = a + (G.holds[h].at1[k] - a) * (3 * t2 - 2 * t3) + (G.holds[h].rate0[k] * (t3 - 2 * t2 + t) + G.holds[h].rate1[k] * (t3 - t2)) * P.a.x;
+    const float3 e = heldAt(h, of(p.at), P.a.z), x = placeOf(p.point);
+    const float slack0 = G.holds[h].slack0, slack1 = G.holds[h].slack1;
+    if (slack0 > 0 || slack1 > 0) {
+        const float3 b = heldAt(h, of(p.at), P.a.y);
+        Rope r;
+        r.at = to(b - x), r.v = to((e - b) / P.a.w), r.far = max(lerp(slack0, slack1, P.a.z), 0);
+        G.rope[p.point] = r;
+        return;
     }
-    const float3 q = of(p.at);
-    const float3 e = float3(m[0] * q.x + m[1] * q.y + m[2] * q.z + m[3], m[4] * q.x + m[5] * q.y + m[6] * q.z + m[7], m[8] * q.x + m[9] * q.y + m[10] * q.z + m[11]);
-    now()[p.point].v = to(((e - placeOf(p.point)) - of(now()[p.point].u)) / P.a.w), G.w[p.point] = 0;
+    now()[p.point].v = to(((e - x) - of(now()[p.point].u)) / P.a.w), G.w[p.point] = 0;
 }
 
 // Air that goes along with a wind and turns by itself: the curl of a smooth random field, so that none of it is made or lost.
@@ -99,17 +110,31 @@ void clothFeel(uint v : SV_DispatchThreadID) {
     if (v >= G.cloth) return;
     State* S = now();
     float3 f = 0;
-    const float3 air = blows(placeOf(v));
+    // Seen from the space that it lies in: what of the space's own way it meets as wind, and what it feels of its starts and turns.
+    const Space o = G.space;
+    const float t = P.a.y, T = P.a.w;
+    float3 rx = lerp(float3(o.turn0[0], o.turn0[1], o.turn0[2]), float3(o.turn1[0], o.turn1[1], o.turn1[2]), t);
+    float3 ry = lerp(float3(o.turn0[3], o.turn0[4], o.turn0[5]), float3(o.turn1[3], o.turn1[4], o.turn1[5]), t);
+    rx = normalize(rx), ry = normalize(ry - rx * dot(rx, ry));
+    const float3 rz = cross(rx, ry), x = placeOf(v), sv = of(S[v].v);
+    const float3 going = lerp(of(o.v0), of(o.v1), t), spin = lerp(of(o.spin0), of(o.spin1), t);
+    float3 more = (of(o.v1) - of(o.v0)) * (P.a.z - t), spun = (of(o.spin1) - of(o.spin0)) * (P.a.z - t);
+    if (t == 0) more += of(o.v0) - of(o.before), spun += of(o.spin0) - of(o.spunBefore);
+    const float3 w0 = blows(float3(dot(rx, x), dot(ry, x), dot(rz, x)));
+    const float3 air = rx * w0.x + ry * w0.y + rz * w0.z - (going + cross(spin, x)), down = of(o.gravity);
+    float3 pull = rx * down.x + ry * down.y + rz * down.z - more / T - cross(spin, going) - cross(spun / T, x) - cross(spin, cross(spin, x));
+    const float3 c = -T * spin, cv = cross(c, sv);  // Coriolis as the turn that it is, which gives no speed
+    pull += 2 / (1 + dot(c, c)) / T * (cv + cross(c, cv));
     for (uint j = G.foff[v], e = min(G.foff[v + 1], j + 64); j < e; j++) {
-        const uint t = G.fgat[j], a = G.faces[3 * t], b = G.faces[3 * t + 1], c = G.faces[3 * t + 2];
-        const float3 n2 = cross(placeOf(b) - placeOf(a), placeOf(c) - placeOf(a));
+        const uint q = G.fgat[j], a = G.faces[3 * q], b = G.faces[3 * q + 1], d = G.faces[3 * q + 2];
+        const float3 n2 = cross(placeOf(b) - placeOf(a), placeOf(d) - placeOf(a));
         const float A = length(n2) * .5;
-        const float3 n = n2 / max(2 * A, 1e-20), r = air - (of(S[a].v) + of(S[b].v) + of(S[c].v)) / 3;
+        const float3 n = n2 / max(2 * A, 1e-20), r = air - (of(S[a].v) + of(S[b].v) + of(S[d].v)) / 3;
         const float s = length(r), rn = dot(r, n);
         f += (A / 3) * (G.airN * s * rn * n + G.airT * s * (r - rn * n));
     }
     const float w = G.w[v];
-    G.push[v] = to(of(G.gravity) + f * w);
+    G.push[v] = to(pull + f * w);
     if (w == 0) G.way[v] = S[v].v;
     // What whips is looked for further out, and what is fast may be about to.
     G.loose[2 * v] = max(.5 * G.slack, max(2 * G.loose[2 * v + 1], .15 * G.dt * G.subs * length(of(G.way[v])))), G.loose[2 * v + 1] = 0;

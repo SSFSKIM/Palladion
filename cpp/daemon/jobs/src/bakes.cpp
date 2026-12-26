@@ -10,6 +10,7 @@
 #include <set>
 #include <stdexcept>
 #include <thread>
+#include <tuple>
 
 #include "palladion/eval/time.h"
 #include "palladion/ir/schema.h"
@@ -38,11 +39,6 @@ std::string called(const S::Composition& c, std::uint32_t i) {
 
 // ---- The scene at the moments of a run -----------------------------------------------------------------------------------
 
-V3 through(const Mat4& m, const V3& v, double w) {  // a place (w = 1) or a way (0)
-  V3 out;
-  for (int r = 0; r < 3; ++r) out[r] = m[r] * v[0] + m[4 + r] * v[1] + m[8 + r] * v[2] + m[12 + r] * w;
-  return out;
-}
 Mat4 times(const Mat4& a, const Mat4& b) {
   Mat4 out;
   for (int c = 0; c < 4; ++c)
@@ -64,12 +60,55 @@ std::optional<Mat4> back(const Mat4& m) {  // of one whose last row is 0 0 0 1
   out[15] = 1;
   return out;
 }
-bool rigid(const Mat4& m) {
+// Where a space stands and how it is turned, without its scale.
+struct Pose {
+  std::array<V3, 3> turn{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};  // rows
+  V3 at{};
+};
+V3 turned(const std::array<V3, 3>& r, const V3& v) { return {r[0][0] * v[0] + r[0][1] * v[1] + r[0][2] * v[2], r[1][0] * v[0] + r[1][1] * v[1] + r[1][2] * v[2], r[2][0] * v[0] + r[2][1] * v[1] + r[2][2] * v[2]}; }
+V3 turned_back(const std::array<V3, 3>& r, const V3& v) { return {r[0][0] * v[0] + r[1][0] * v[1] + r[2][0] * v[2], r[0][1] * v[0] + r[1][1] * v[1] + r[2][1] * v[2], r[0][2] * v[0] + r[1][2] * v[1] + r[2][2] * v[2]}; }
+std::array<V3, 3> after(const std::array<V3, 3>& a, const std::array<V3, 3>& b) {  // a after b
+  std::array<V3, 3> out;
+  for (int r = 0; r < 3; ++r)
+    for (int c = 0; c < 3; ++c) out[r][c] = a[r][0] * b[0][c] + a[r][1] * b[1][c] + a[r][2] * b[2][c];
+  return out;
+}
+std::array<V3, 3> transposed(const std::array<V3, 3>& a) { return {{{a[0][0], a[1][0], a[2][0]}, {a[0][1], a[1][1], a[2][1]}, {a[0][2], a[1][2], a[2][2]}}}; }
+/// The turn, an axis times its angle, that leads from one pose to another, along the axes of either.
+V3 turn_between(const std::array<V3, 3>& a, const std::array<V3, 3>& b) {
+  const std::array<V3, 3> d = after(transposed(a), b);
+  const V3 v{(d[2][1] - d[1][2]) / 2, (d[0][2] - d[2][0]) / 2, (d[1][0] - d[0][1]) / 2};
+  const double s = std::hypot(v[0], v[1], v[2]), c = (d[0][0] + d[1][1] + d[2][2] - 1) / 2, k = s > 1e-9 ? std::atan2(s, c) / s : 1;
+  return {v[0] * k, v[1] * k, v[2] * k};
+}
+std::array<V3, 3> turn_of(const V3& v) {
+  const double angle = std::hypot(v[0], v[1], v[2]), a = angle > 1e-9 ? std::sin(angle) / angle : 1, b = angle > 1e-9 ? (1 - std::cos(angle)) / (angle * angle) : .5;
+  const auto [x, y, z] = v;
+  return {{{1 - b * (y * y + z * z), b * x * y - a * z, b * x * z + a * y}, {b * x * y + a * z, 1 - b * (x * x + z * z), b * y * z - a * x}, {b * x * z - a * y, b * y * z + a * x, 1 - b * (x * x + y * y)}}};
+}
+V3 times(const V3& v, double k) { return {v[0] * k, v[1] * k, v[2] * k}; }
+V3 plus(const V3& a, const V3& b) { return {a[0] + b[0], a[1] + b[1], a[2] + b[2]}; }
+V3 less(const V3& a, const V3& b) { return {a[0] - b[0], a[1] - b[1], a[2] - b[2]}; }
+double length(const V3& v) { return std::hypot(v[0], v[1], v[2]); }
+
+/// The pose and the scale of a node that turns, shifts and scales alike in all directions; none of any other.
+std::optional<std::pair<Pose, double>> pose_of(const Mat4& m) {
+  Pose p;
+  const double scale = std::hypot(m[0], m[1], m[2]);
+  if (!(scale > 1e-9) || !std::isfinite(scale)) return std::nullopt;
+  for (int r = 0; r < 3; ++r)
+    for (int c = 0; c < 3; ++c) p.turn[r][c] = m[4 * c + r] / scale;
   for (int a = 0; a < 3; ++a)
-    for (int b = a; b < 3; ++b) {
-      const double dot = m[4 * a] * m[4 * b] + m[4 * a + 1] * m[4 * b + 1] + m[4 * a + 2] * m[4 * b + 2];
-      if (!(std::abs(dot - (a == b)) < 1e-6)) return false;
-    }
+    for (int b = a; b < 3; ++b)
+      if (!(std::abs(p.turn[0][a] * p.turn[0][b] + p.turn[1][a] * p.turn[1][b] + p.turn[2][a] * p.turn[2][b] - (a == b)) < 1e-6)) return std::nullopt;
+  if (p.turn[0][0] * (p.turn[1][1] * p.turn[2][2] - p.turn[1][2] * p.turn[2][1]) - p.turn[0][1] * (p.turn[1][0] * p.turn[2][2] - p.turn[1][2] * p.turn[2][0]) + p.turn[0][2] * (p.turn[1][0] * p.turn[2][1] - p.turn[1][1] * p.turn[2][0]) < 0)
+    return std::nullopt;  // a mirror
+  p.at = {m[12], m[13], m[14]};
+  return std::pair{p, scale};
+}
+bool alike(const Mat4& a, const Mat4& b) {
+  for (int k = 0; k < 16; ++k)
+    if (!(std::abs(a[k] - b[k]) <= 1e-9)) return false;
   return true;
 }
 // What two sums of the same things give may differ in their last bits, and a run's name hangs on every bit: so a place counts to
@@ -81,21 +120,24 @@ constexpr double kPlace = 1. / (1 << 24), kRate = 1. / (1 << 16);
 struct Seen {
   std::vector<Mat4> world;                    // of each node asked for
   std::vector<std::array<double, 4>> values;  // of each property asked for
+  std::vector<double> there;                  // of each node asked after: 0 hidden, 1 there, and between them as it fades
 };
 class Times {
  public:
-  Times(const eval::SceneEvaluator& e, std::vector<std::uint32_t> nodes, std::vector<std::pair<std::uint32_t, S::PropertyId>> values)
-      : e_(e), nodes_(std::move(nodes)), values_(std::move(values)) {}
+  Times(const eval::SceneEvaluator& e, std::vector<std::uint32_t> nodes, std::vector<std::pair<std::uint32_t, S::PropertyId>> values, std::vector<std::uint32_t> there)
+      : e_(e), nodes_(std::move(nodes)), values_(std::move(values)), there_(std::move(there)) {}
   void want(std::int64_t t) { at_.try_emplace(t); }
-  void look() {
+  void look() {  // at the moments that were asked for since the last time
     std::vector<std::pair<const std::int64_t, Seen>*> all;
-    for (auto& entry : at_) all.push_back(&entry);
+    for (auto& entry : at_)
+      if (entry.second.world.empty() && entry.second.values.empty()) all.push_back(&entry);
     std::atomic<std::size_t> next{0};
     const auto work = [&] {
       for (std::size_t i; (i = next.fetch_add(1)) < all.size();) {
         const eval::EvaluatedScene s = e_.evaluate(all[i]->first);
         for (const std::uint32_t n : nodes_) all[i]->second.world.push_back(s.nodes[n].world);
         for (const auto& [n, p] : values_) all[i]->second.values.push_back(s.nodes[n][p]);
+        for (const std::uint32_t n : there_) all[i]->second.there.push_back(s.nodes[n].visible ? std::clamp(s.nodes[n].opacity, 0., 1.) : 0);
       }
     };
     std::vector<std::thread> beside;
@@ -111,6 +153,7 @@ class Times {
   const eval::SceneEvaluator& e_;
   const std::vector<std::uint32_t> nodes_;
   const std::vector<std::pair<std::uint32_t, S::PropertyId>> values_;
+  const std::vector<std::uint32_t> there_;
   std::map<std::int64_t, Seen> at_;
 };
 
@@ -207,47 +250,94 @@ std::unique_ptr<sim::Plan> cloth_run(const Setup& u, const S::ClothSolver& solve
   for (const std::uint32_t w : winds) values.push_back({w, S::PropertyId::Velocity}), values.push_back({w, S::PropertyId::Gusts});
   for (const std::uint32_t p : pins) values.push_back({p, S::PropertyId::Strength}), values.push_back({p, S::PropertyId::Slack});
 
-  Times see(u.evaluator, nodes, values);
-  const std::int64_t before = u.moment(0), after = u.moment(u.last()), little = std::max<std::int64_t>(b.step() / 64, 1);
-  const bool moved = std::ranges::any_of(with, [](std::int32_t w) { return w >= 0; });
-  for (std::uint32_t n = 0; n <= u.last(); ++n) {
-    see.want(u.moment(n));
-    if (moved && n < u.last()) see.want(u.moment(n) + little);  // how fast it goes where a step begins, and where it ends
-    if (moved && n > 0) see.want(u.moment(n) - little);
-  }
+  Times see(u.evaluator, nodes, values, winds);
+  const std::int64_t before = u.moment(0), after_all = u.moment(u.last()), little = std::max<std::int64_t>(b.step() / 64, 1);
+  for (std::uint32_t n = 0; n <= u.last(); ++n) see.want(u.moment(n));
   // How far the air of a wind has gone since the scene began is added up frame by frame, whatever a run's own steps are.
   const eval::FrameGrid& grid = u.evaluator.grid();
   std::vector<std::int64_t> frames{0};
   if (!winds.empty()) {
-    for (std::int64_t k = 1; grid.frame_start(k - 1) < after; ++k) frames.push_back(grid.frame_start(k));
+    for (std::int64_t k = 1; grid.frame_start(k - 1) < after_all; ++k) frames.push_back(grid.frame_start(k));
     for (std::int64_t k = -1; grid.frame_start(k + 1) > before; --k) frames.insert(frames.begin(), grid.frame_start(k));
     for (const std::int64_t t : frames) see.want(t);
   }
   see.look();
+  // How fast what moves goes where a step begins and where it ends.
+  std::vector<char> goes(nodes.size(), 0);
+  for (std::size_t i = 0; i < nodes.size(); ++i)
+    for (std::uint32_t n = 1; n <= u.last() && !goes[i]; ++n) goes[i] = !alike(see[u.moment(n)].world[i], see[before].world[i]);
+  if (std::ranges::any_of(goes, [](char g) { return g != 0; })) {
+    for (std::uint32_t n = 0; n < u.last(); ++n) see.want(u.moment(n) + little), see.want(u.moment(n + 1) - little);
+    see.look();
+  }
 
-  // The space, which has to stand still as yet.
-  const Mat4 still = space < 0 ? Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1} : see[before].world[0];
-  if (!rigid(still)) not_yet("lies in a space that is scaled or skewed, and a fabric is as thick and heavy as it is: say its size by width= and height= and leave its scale alone");
-  if (space == 0)
-    for (std::uint32_t n = 0; n <= u.last(); ++n) {
-      const Mat4& now = see[u.moment(n)].world[0];
-      for (int k = 0; k < 16; ++k)
-        if (std::abs(now[k] - still[k]) > 1e-9) not_yet("lies in something that moves at " + std::to_string(eval::FrameGrid::seconds(u.moment(n))) + " s, which is not done yet; pin it to what moves instead, and leave the cloth itself where it is");
+  // The space that the cloth lies in, in metres. What is drawn of it is scaled with it, so its size has to stay.
+  const bool sails = space == 0 && goes[0];
+  const auto space_at = [&](std::int64_t t) -> std::pair<Pose, double> {
+    if (space < 0) return {{}, 1};
+    const auto p = pose_of(see[t].world[0]);
+    if (!p) not_yet("lies in a space that is stretched, skewed or mirrored at " + std::to_string(eval::FrameGrid::seconds(t)) + " s: say its size by width= and height=, and scale it alike in all directions if at all");
+    return *p;
+  };
+  const double metres = space_at(before).second;
+  std::map<std::int64_t, Pose> real;  // where it is; while it stands still, but once
+  const auto pose = [&](std::int64_t t) -> const Pose& {
+    const std::int64_t at = sails ? t : before;
+    const auto it = real.find(at);
+    if (it != real.end()) return it->second;
+    const auto [p, scale] = space_at(at);
+    if (std::abs(scale / metres - 1) > 1e-6) not_yet("grows or shrinks at " + std::to_string(eval::FrameGrid::seconds(t)) + " s, and a fabric stays as thick and heavy as it is");
+    return real.emplace(at, p).first->second;
+  };
+  cloth.unit = metres;
+  if (metres != 1) {
+    for (auto& p : cloth.mesh.start) for (float& x : p) x = float(x * metres);
+    for (auto& p : cloth.mesh.pattern) for (double& x : p) x *= metres;
+    for (sim::ClothPin& p : cloth.pins) for (auto& at : p.at) for (float& x : at) x = float(x * metres);
+  }
+
+  // How it goes as the cloth feels it: `carry` of its speed and of its turning, along its own axes.
+  struct Way { V3 v0{}, v1{}, spin0{}, spin1{}; Pose at; };  // over the step that ends at a moment, and where that leads
+  for (std::uint32_t n = 0; sails && n <= u.last(); ++n) pose(u.moment(n));  // that it keeps its size
+  std::vector<Way> felt(u.last() + 1);
+  felt[0].at = pose(before);
+  for (std::uint32_t n = 1; n <= u.last(); ++n) {
+    Way& w = felt[n];
+    w.at = felt[n - 1].at;
+    if (!sails || b.carry() == 0) continue;
+    const std::int64_t t0 = u.moment(n - 1), t1 = u.moment(n);
+    const Pose &a = pose(t0), &c = pose(t1);
+    const double k = b.carry() / eval::FrameGrid::seconds(little);
+    const auto fast = [&](const Pose& p, const Pose& q, const Pose& axes) { return times(turned_back(axes.turn, less(q.at, p.at)), k); };
+    w.v0 = fast(a, pose(t0 + little), a), w.v1 = fast(pose(t1 - little), c, c);
+    w.spin0 = times(turn_between(a.turn, pose(t0 + little).turn), k), w.spin1 = times(turn_between(pose(t1 - little).turn, c.turn), k);
+    if (b.carry() == 1) {
+      w.at = c;
+    } else {
+      const V3 turn = turn_between(a.turn, c.turn);
+      const V3 way = turned_back(after(a.turn, turn_of(times(turn, .5))), less(c.at, a.at));
+      w.at.at = plus(w.at.at, turned(after(w.at.turn, turn_of(times(turn, .5 * b.carry()))), times(way, b.carry())));
+      w.at.turn = after(w.at.turn, turn_of(times(turn, b.carry())));
     }
-  const Mat4 into = *back(still);
+  }
+  // Speeds are taken from two places a little apart. Where one goes over into the next as smoothly as a curve does, they are one,
+  // and else it is a start, a stop or a blow.
+  for (std::uint32_t n = 1; n < u.last(); ++n)
+    for (const auto& [ends, begins, starts, stops] : {std::tuple{&Way::v1, &Way::v0, &Way::v0, &Way::v1}, std::tuple{&Way::spin1, &Way::spin0, &Way::spin0, &Way::spin1}}) {
+      V3 &p = felt[n].*ends, &q = felt[n + 1].*begins;
+      const double change = std::max(length(less(p, felt[n].*starts)), length(less(felt[n + 1].*stops, q)));
+      if (length(less(p, q)) <= .05 * change + 1e-4) p = q = times(plus(p, q), .5);
+    }
 
-  // The winds, as the space sees them.
+  // The winds, as the scene has them. One that is hidden doesn't blow, and one that fades freshens or dies down.
   struct Air { V3 way{}; double stir = 0; };  // since the scene began
   std::vector<std::map<std::int64_t, Air>> gone(winds.size());
-  const auto wind = [&](std::size_t w, std::int64_t t) { const auto& v = see[t].values[2 * w]; return V3{v[0], v[1], v[2]}; };
+  const auto wind = [&](std::size_t w, std::int64_t t) { const auto& v = see[t].values[2 * w]; return times(V3{v[0], v[1], v[2]}, see[t].there[w]); };
   const auto gust = [&](std::size_t w, std::int64_t t) { return std::max(0., see[t].values[2 * w + 1][0]); };
   const auto on = [&](std::size_t w, const Air& a, std::int64_t t0, std::int64_t t1) {
     const double h = eval::FrameGrid::seconds(t1 - t0) / 2;
     const V3 v0 = wind(w, t0), v1 = wind(w, t1);
-    Air out = a;
-    for (int k = 0; k < 3; ++k) out.way[k] += h * (v0[k] + v1[k]);
-    out.stir += h * (std::hypot(v0[0], v0[1], v0[2]) * gust(w, t0) + std::hypot(v1[0], v1[1], v1[2]) * gust(w, t1));
-    return out;
+    return Air{plus(a.way, times(plus(v0, v1), h)), a.stir + h * (length(v0) * gust(w, t0) + length(v1) * gust(w, t1))};
   };
   const auto zero = std::size_t(std::ranges::lower_bound(frames, std::int64_t(0)) - frames.begin());
   for (std::size_t w = 0; w < winds.size(); ++w) {
@@ -263,9 +353,14 @@ std::unique_ptr<sim::Plan> cloth_run(const Setup& u, const S::ClothSolver& solve
 
   // What holds the pins: how the space of each has gone since the start, as the run's own space sees it.
   std::vector<Mat4> from_start(with.size());
-  const auto seen_from = [&](std::size_t p, std::int64_t t) { return times(into, see[t].world[std::size_t(with[p])]); };
+  const auto moves = [&](std::size_t p) { return with[p] >= 0 && (goes[std::size_t(with[p])] || sails); };
+  const auto seen_from = [&](std::size_t p, std::int64_t t) {
+    const Pose& o = pose(t);
+    const V3 back = times(turned_back(o.turn, o.at), -1);
+    return times(Mat4{o.turn[0][0], o.turn[0][1], o.turn[0][2], 0, o.turn[1][0], o.turn[1][1], o.turn[1][2], 0, o.turn[2][0], o.turn[2][1], o.turn[2][2], 0, back[0], back[1], back[2], 1}, see[t].world[std::size_t(with[p])]);
+  };
   for (std::size_t p = 0; p < with.size(); ++p)
-    if (with[p] >= 0) {
+    if (moves(p)) {
       const auto turned = back(seen_from(p, before));
       if (!turned) refuse("is pinned to " + called(u.comp, nodes[std::size_t(with[p])]) + ", which has no size when it begins");
       from_start[p] = *turned;
@@ -283,46 +378,62 @@ std::unique_ptr<sim::Plan> cloth_run(const Setup& u, const S::ClothSolver& solve
     return rows(out, kRate);
   };
 
+  const auto three = [](const V3& v, double grain) { return std::array<float, 3>{float(held(v[0], grain)), float(held(v[1], grain)), float(held(v[2], grain))}; };
+  const auto nine = [](const std::array<V3, 3>& r) {
+    std::array<float, 9> out;
+    for (std::size_t k = 0; k < 9; ++k) out[k] = float(held(r[k / 3][k % 3], kPlace));
+    return out;
+  };
   std::vector<sim::ClothGiven> given(u.last() + 1);
   const S::Vec3* g = b.gravity();
-  const V3 down = through(into, g ? V3{g->x(), g->y(), g->z()} : V3{0, 0, 0}, 0);
+  std::vector<char> free(with.size(), 0);  // the pins that have let go
   for (std::uint32_t n = 1; n <= u.last(); ++n) {
     sim::ClothGiven& now = given[n];
     const std::int64_t t0 = u.moment(n - 1), t1 = u.moment(n);
-    for (int k = 0; k < 3; ++k) now.gravity[k] = float(held(down[k], kPlace));
+    const Way& way = felt[n];
+    now.space.gravity = g ? three({g->x(), g->y(), g->z()}, kPlace) : std::array<float, 3>{};
+    now.space.v0 = three(way.v0, kRate), now.space.v1 = three(way.v1, kRate), now.space.before = n > 1 ? three(felt[n - 1].v1, kRate) : now.space.v0;
+    now.space.spin0 = three(way.spin0, kRate), now.space.spin1 = three(way.spin1, kRate), now.space.spun_before = n > 1 ? three(felt[n - 1].spin1, kRate) : now.space.spin0;
+    now.space.turn0 = nine(felt[n - 1].at.turn), now.space.turn1 = nine(way.at.turn);
     for (std::size_t w = 0; w < winds.size(); ++w) {
       sim::ClothGust s;
       const Air a0 = air(w, t0), a1 = air(w, t1);
-      const V3 v0 = through(into, wind(w, t0), 0), v1 = through(into, wind(w, t1), 0);
-      const V3 w0 = through(into, a0.way, 1), w1 = through(into, a1.way, 1);
+      s.v0 = three(wind(w, t0), kRate), s.v1 = three(wind(w, t1), kRate);
       s.gust0 = float(gust(w, t0)), s.gust1 = float(gust(w, t1));
-      const bool lumps = s.gust0 > 0 || s.gust1 > 0;  // an even air is the same wherever it comes from
-      for (int k = 0; k < 3; ++k) {
-        s.v0[k] = float(held(v0[k], kRate)), s.v1[k] = float(held(v1[k], kRate));
-        if (lumps) s.way0[k] = float(held(w0[k], kRate)), s.way1[k] = float(held(w1[k], kRate));
+      if (s.gust0 > 0 || s.gust1 > 0) {  // an even air is the same wherever it comes from
+        s.way0 = three(less(a0.way, felt[n - 1].at.at), kRate), s.way1 = three(less(a1.way, way.at.at), kRate);
+        s.stir0 = float(held(a0.stir, kRate)), s.stir1 = float(held(a1.stir, kRate));
       }
-      if (lumps) s.stir0 = float(held(a0.stir, kRate)), s.stir1 = float(held(a1.stir, kRate));
       s.size = float(u.comp.nodes()->Get(winds[w])->kind_as_Wind()->lumps());
       now.winds.push_back(s);
     }
     for (std::size_t p = 0; p < with.size(); ++p) {
-      const auto& strength = see[t0].values[first_pin + 2 * p];
-      if (see[t0].values[first_pin + 2 * p + 1][0] > 0) not_yet("has a pin with slack, which is not done yet");
+      const auto value = [&](std::int64_t t, std::size_t k) { return see[t].values[first_pin + 2 * p + k][0]; };
       sim::ClothHold h;
-      h.strength = strength[0] > 0 ? 1.f : 0.f;
-      if (with[p] < 0 || h.strength == 0) {  // what has let go doesn't matter to the cloth
-        h.at0 = h.at1 = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+      h.strength = value(t0, 0) > 0 ? 1.f : 0.f;
+      h.at0 = h.at1 = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+      if (h.strength == 0) {  // what has let go doesn't matter to the cloth
+        free[p] = 1;
       } else {
-        h.at0 = rows(times(seen_from(p, t0), from_start[p]), kPlace), h.at1 = rows(times(seen_from(p, t1), from_start[p]), kPlace);
-        h.rate0 = rate(p, t0, t0 + little), h.rate1 = rate(p, t1 - little, t1);
+        if (free[p]) not_yet("has a pin that let go and takes hold again at " + std::to_string(eval::FrameGrid::seconds(t0)) + " s, which is not done yet");
+        h.slack0 = float(std::max(0., value(t0, 1))), h.slack1 = float(std::max(0., value(t1, 1)));
+        if (moves(p)) {
+          h.at0 = rows(times(seen_from(p, t0), from_start[p]), kPlace), h.at1 = rows(times(seen_from(p, t1), from_start[p]), kPlace);
+          h.rate0 = rate(p, t0, t0 + little), h.rate1 = rate(p, t1 - little, t1);
+        }
       }
       now.holds.push_back(h);
     }
-    const auto finite = [](std::span<const float> v) { return std::ranges::all_of(v, [](float x) { return std::isfinite(x); }); };
+    const auto finite = [](const auto& all) {
+      std::array<float, sizeof all / sizeof(float)> v;
+      std::memcpy(v.data(), &all, sizeof all);
+      return std::ranges::all_of(v, [](float x) { return std::isfinite(x); });
+    };
+    if (!finite(now.space)) refuse("lies in something that is nowhere at " + std::to_string(eval::FrameGrid::seconds(t1)) + " s");
     for (const sim::ClothGust& s : now.winds)
-      if (!finite({s.v0.data(), 17})) refuse("is in a wind that is no number at " + std::to_string(eval::FrameGrid::seconds(t1)) + " s");
+      if (!finite(s)) refuse("is in a wind that is no number at " + std::to_string(eval::FrameGrid::seconds(t1)) + " s");
     for (const sim::ClothHold& h : now.holds)
-      if (!finite({h.at0.data(), 49})) refuse("is pinned to something that is nowhere at " + std::to_string(eval::FrameGrid::seconds(t1)) + " s");
+      if (!finite(h)) refuse("is pinned to something that is nowhere at " + std::to_string(eval::FrameGrid::seconds(t1)) + " s");
   }
   return sim::cloth_plan(std::move(cloth), [given = std::move(given)](std::uint32_t n) { return given.at(n); });
 }

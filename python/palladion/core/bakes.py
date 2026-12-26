@@ -65,6 +65,7 @@ class Cloth:
     pattern: np.ndarray  # n x 2, or faces x 3 x 2 where a seam's two sides lie apart
     start: np.ndarray  # n x 3
     fabric: Fabric
+    inertia: float = 1.0  # how much of the way and the turning of what it lies in it feels
     settle: float | None = None  # seconds before the scene begins; None: some, where a wind blows on it
     layers: np.ndarray | None = None  # faces x 2, in the author's order
     pins: list[Pin] = field(default_factory=list)
@@ -183,6 +184,7 @@ def write(emitter, n: Tracker) -> tuple[int, int]:
     fb.BakeAddSolver(b, solver)
     fb.BakeAddReads(b, reads)
     fb.BakeAddSpace(b, space)
+    fb.BakeAddCarry(b, cloth.inertia)
     fb.BakeAddGravity(b, fb.CreateVec3(b, *GRAVITY))
     fb.BakeAddBegin(b, 0)
     fb.BakeAddStep(b, n.step)

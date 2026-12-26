@@ -2,7 +2,9 @@
 #include <gtest/gtest.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 
@@ -108,6 +110,92 @@ TEST(Cloth, AHoldThatLetsGoLeavesItToTheWind) {
   for (std::uint32_t v = 0; v < last.size(); ++v)
     if (c.mesh.start[v][0] < 1e-6) gone = std::max(gone, double(last[v].place[0]));
   EXPECT_GT(gone, .002);
+}
+
+// A flag on a ship that gathers way and turns: worked out in the scene, where the pole goes along, and in the ship, where the pole
+// stands and the flag feels what the ship does, it is one flag.
+TEST(Cloth, InAShipItFeelsWhatItDoesInTheScene) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  constexpr std::uint32_t kLong = 12;
+  constexpr double h = 1. / 60, pull = -5, turn = 9;  // m/s2; 1/s2
+  struct Ship { double c, s, x, v, spin; };
+  const auto ship = [](double t) { return Ship{std::cos(turn * t * t / 2), std::sin(turn * t * t / 2), pull * t * t / 2, pull * t, turn * t}; };
+  const auto wind = [](ClothGiven& g) { g.winds = {{{2, 3, 0}, {2, 3, 0}, {}, {}, 0, 0, 0, 0, 1.5f}}; };
+  const Cloth cut = flag(3, 2, .05, kLong);
+  const auto in_scene = cloth_plan(cut, [&](std::uint32_t n) {
+    ClothGiven g;
+    wind(g);
+    const auto rows = [](const Ship& s) { return std::array<float, 12>{float(s.c), float(-s.s), 0, float(s.x), float(s.s), float(s.c), 0, 0, 0, 0, 1, 0}; };
+    const auto rates = [](const Ship& s) { return std::array<float, 12>{float(-s.s * s.spin), float(-s.c * s.spin), 0, float(s.v), float(s.c * s.spin), float(-s.s * s.spin), 0, 0, 0, 0, 0, 0}; };
+    const Ship a = ship(h * (n - 1)), b = ship(h * n);
+    g.holds = {{rows(a), rates(a), rows(b), rates(b), 1}};
+    return g;
+  });
+  const auto in_ship = cloth_plan(cut, [&](std::uint32_t n) {
+    ClothGiven g;
+    wind(g);
+    const auto along = [](const Ship& s) { return std::array<float, 3>{float(s.c * s.v), float(-s.s * s.v), 0}; };
+    const auto rows = [](const Ship& s) { return std::array<float, 9>{float(s.c), float(-s.s), 0, float(s.s), float(s.c), 0, 0, 0, 1}; };
+    const Ship a = ship(h * (n - 1)), b = ship(h * n);
+    g.space.v0 = g.space.before = along(a), g.space.v1 = along(b), g.space.spin0 = g.space.spun_before = {0, 0, float(a.spin)}, g.space.spin1 = {0, 0, float(b.spin)};
+    g.space.turn0 = rows(a), g.space.turn1 = rows(b);
+    g.holds = {{still(), {}, still(), {}, 1}};
+    return g;
+  });
+  const Folder f;
+  EXPECT_TRUE(go(f.at, *in_scene, *d).whole); EXPECT_TRUE(go(f.at, *in_ship, *d).whole);
+  const auto a = points(f.at, drawn(f.at, *in_scene).back()), b = points(f.at, drawn(f.at, *in_ship).back());
+  const Ship s = ship(h * kLong);
+  double apart = 0, moved = 0;
+  for (std::uint32_t v = 0; v < a.size(); ++v) {
+    const auto& p = b[v].place;
+    const double x = s.c * p[0] - s.s * p[1] + s.x, y = s.s * p[0] + s.c * p[1];
+    apart += std::hypot(x - a[v].place[0], y - a[v].place[1], p[2] - a[v].place[2]) / double(a.size());
+    moved += std::hypot(p[0] - cut.mesh.start[v][0], p[1] - cut.mesh.start[v][1], p[2] - cut.mesh.start[v][2]) / double(a.size());
+  }
+  std::printf("in the mean %.2f mm apart, after it moved %.0f mm on the ship\n", 1000 * apart, 1000 * moved);
+  EXPECT_LT(apart, .002 * moved);  // later its folds fall one way or another by less than this
+}
+
+TEST(Cloth, ARopeGivesAsMuchAsItIsLongAndHaulsItIn) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  constexpr std::uint32_t kLong = 60;
+  const Cloth cut = flag(3, 2, .05, kLong);
+  const auto plan = cloth_plan(cut, [&](std::uint32_t n) {  // .1 m from the start on; hauled in over steps 30 to 50
+    ClothGiven g = windy(n);
+    const auto slack = [](std::uint32_t k) { return .1f * std::clamp(float(50 - int(k)) / 20, 0.f, 1.f); };
+    g.holds[0].slack0 = slack(n - 1), g.holds[0].slack1 = slack(n);
+    return g;
+  });
+  const Folder f;
+  EXPECT_TRUE(go(f.at, *plan, *d).whole);
+  EXPECT_EQ(d->errorCount(), 0u) << told(*d);
+  const auto all = drawn(f.at, *plan);
+  const auto farthest = [&](std::uint32_t n) {
+    const auto p = points(f.at, all[n]);
+    double far = 0;
+    for (const std::uint32_t v : cut.pins[0].points) far = std::max(far, std::hypot(p[v].place[0] - cut.mesh.start[v][0], p[v].place[1] - cut.mesh.start[v][1], double(p[v].place[2] - cut.mesh.start[v][2])));
+    return far;
+  };
+  EXPECT_GT(farthest(30), .098); EXPECT_LT(farthest(30), .1005);
+  EXPECT_LT(farthest(40), .0505);
+  EXPECT_LT(farthest(60), 2e-5);
+}
+
+TEST(Cloth, WhatIsDrawnOfItIsAsLargeAsItsSpaceSays) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  Cloth cut = flag(2, 2, .04, 3);
+  const auto plain = cloth_plan(cut, [](std::uint32_t n) { return windy(n); });
+  cut.unit = 2;
+  const auto half = cloth_plan(cut, [](std::uint32_t n) { return windy(n); });
+  const Folder f;
+  EXPECT_TRUE(go(f.at, *plain, *d).whole); EXPECT_TRUE(go(f.at, *half, *d).whole);
+  const auto a = points(f.at, drawn(f.at, *plain).back()), b = points(f.at, drawn(f.at, *half).back());
+  for (std::uint32_t v = 0; v < a.size(); v += 7)
+    for (int k = 0; k < 3; ++k) {
+      EXPECT_NEAR(a[v].place[k], 2 * b[v].place[k], 1e-6);
+      EXPECT_NEAR(a[v].speed[k], 2 * b[v].speed[k], 1e-4);
+    }
 }
 
 TEST(Cloth, NothingHangsOnWhatTheMemoryHeld) {

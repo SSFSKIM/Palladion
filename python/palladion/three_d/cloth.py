@@ -110,9 +110,10 @@ class Wind(Mobject):
 class Pin(Mobject):
     """What holds some points of a cloth: `Cloth.pin` gives it. `cloth.release(pin)` lets go."""
 
-    def __init__(self, cloth: Cloth, points: np.ndarray, to: Node | None):
+    def __init__(self, cloth: Cloth, points: np.ndarray, to: Node | None, slack):
         super().__init__(bakes.Pin(points, to, type_name="Pin"))
         self.cloth = cloth
+        self.slack = slack
 
     def _held_with(self) -> list:
         return [self.cloth]  # the film has it as soon as it has the cloth
@@ -125,6 +126,18 @@ class Pin(Mobject):
     def strength(self, value) -> None:
         self._set_number("strength", value)
 
+    @property
+    def slack(self):
+        """Metres of rope between what holds it and the cloth: 0 holds it where it is. `scene.play(pin.animate.set(slack=.5))` pays the
+        rope out, and back to 0 hauls it in."""
+        return self._get_number("slack")
+
+    @slack.setter
+    def slack(self, value) -> None:
+        if not is_expr(value) and not (math.isfinite(value) and value >= 0):
+            _refuse(f"slack={value!r}: metres, a number not below 0")
+        self._set_number("slack", value)
+
 
 class Cloth(SurfaceHandle):
     """Cloth, which hangs, flies and falls by itself: `P.Cloth(width=3, height=2, fabric="nylon", pinned=(P.LEFT, pole))`.
@@ -136,12 +149,15 @@ class Cloth(SurfaceHandle):
     along with, `(P.LEFT, pole)`; or a list of these. `cloth.pin(place, to=yard)` does the same later in the script,
     and `cloth.release(...)` lets go, at that line of the story.
 
+    In a group it is worked out in that group: `ship.add(flag)`, and it feels the ship's way as wind and its starts, stops and turns.
+    `inertia=0` leaves that out, so that the ship may be moved without working it out anew; a number between is as much of it.
+
     `settle` is how many seconds it has been moving when the scene begins; left out, two where it is pinned in a wind, which it
     then flies in already, and none else. `spacing` is how far apart its points lie, metres; left out, it comes from
     how fine the fabric folds. The colours and materials are `Mesh`'s."""
 
     def __init__(self, cut_out=None, *, width=None, height=None, depth=None, fabric="cotton", pinned=None, touches=None, worn_by=None,
-                 settle: float | None = None, spacing: float | None = None, color=None, opacity=None, roughness=.8, metalness=0.0, normal=None,
+                 inertia: float = 1, settle: float | None = None, spacing: float | None = None, color=None, opacity=None, roughness=.8, metalness=0.0, normal=None,
                  occlusion=None, material=None, key: str | None = None):
         from palladion.theme.colors import WHITE
 
@@ -149,6 +165,8 @@ class Cloth(SurfaceHandle):
         what = type(self).__name__
         if touches is not None or worn_by is not None:
             raise NotImplementedError(f"P.{what}(touches=..., worn_by=...): cloth meets itself, and nothing else yet")
+        if is_expr(inertia) or not 0 <= inertia <= 1:
+            _refuse(f"P.{what}(inertia={inertia!r}): a number from 0 to 1")
         self.fabric = fabric if isinstance(fabric, Fabric) else Fabric(fabric)
         start, faces, pattern = _cut(what, cut_out, width, height, depth, spacing, self.fabric)
         low = pattern.min(0)
@@ -160,7 +178,7 @@ class Cloth(SurfaceHandle):
         node = Surface(mesh=(start[held.numbers][held.vertices].reshape(-1), held.indices.reshape(-1).astype(np.uint32), np.zeros(0)),
                        uvs=held.uvs.reshape(-1).astype(float), double_sided=True, key=key, type_name=what)
         node.shape, node.sample_time = shape, X.time()
-        node.cloth = bakes.Cloth(pattern, start, self.fabric.numbers, None if settle is None else float(settle))
+        node.cloth = bakes.Cloth(pattern, start, self.fabric.numbers, float(inertia), None if settle is None else float(settle))
         surface_look(node, what, material=material, color=color, default=WHITE, color_by=None, palette=None, color_range=None, metalness=metalness,
                      roughness=roughness, normal=normal, occlusion=occlusion)
         if opacity is not None:
@@ -172,16 +190,15 @@ class Cloth(SurfaceHandle):
             self.pin(place, to=to)
 
     def pin(self, place, *, to=None, slack=0) -> Pin:
-        """Holds an edge, a corner or a place of it, `to` an object that it then goes along with. What it gives back is what `release` takes."""
-        if slack:
-            raise NotImplementedError("Cloth.pin(slack=...): a pin on a rope is not worked out yet; leave slack out, and it is held where it is")
+        """Holds an edge, a corner or a place of it, `to` an object that it then goes along with, on a rope of `slack` metres. What it gives
+        back is what `release` takes."""
         node = to.node if isinstance(to, Mobject) else to
         if node is not None and not isinstance(node, Node):
             _refuse(f"Cloth.pin(to={to!r}): an object of the scene")
         if (state := at_line.script()) is not None and state.holds(self) is not None:
             raise NotImplementedError("Cloth.pin after a play: what takes hold of a cloth in the middle of the story is not worked out yet. Pin it before the "
                                       "first play, and release it when it should be free")
-        pin = Pin(self, self._held_at(place), node)
+        pin = Pin(self, self._held_at(place), node, slack)
         self.node.cloth.pins.append(pin.node)
         self.pins.append(pin)
         return pin

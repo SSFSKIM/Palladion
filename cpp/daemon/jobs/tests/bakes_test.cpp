@@ -104,10 +104,11 @@ TEST(Bakes, ARunThatCannotBeIsRefusedByWhatIsWrongWithIt) {
       {[](Flag& f) { f.pkg->composition->nodes[f.pole]->parent = std::int32_t(f.pin), std::swap(f.pkg->composition->nodes[f.pole]->parent, f.pkg->composition->nodes[f.cloth]->parent), f.held().with = f.wind; }, "which holds nothing"},
       {[](Flag& f) { f.pkg->composition->nodes[f.wind]->kind.AsWind()->lumps = 0; }, "lumps of no size"},
       // And what no solver does yet, with the way beside it.
-      {[](Flag& f) { f.set(f.pin, P::Slack, {.2}); }, "BAKE_NOT_DONE_YET"},
       {[](Flag& f) { f.run().moments = 4; }, "BAKE_NOT_DONE_YET"},
-      {[](Flag& f) { f.set(f.cloth, P::Scale, {2, 2, 2}); }, "say its size by width= and height="},
-      {[](Flag& f) { f.turns(f.cloth, P::Translation, {-1, 0, 2}, {1, 0, 2}, 10, 20); }, "lies in something that moves"},
+      {[](Flag& f) { f.set(f.cloth, P::Scale, {2, 1, 1}); }, "say its size by width= and height="},
+      {[](Flag& f) { f.set(f.cloth, P::Scale, {-1, 1, 1}); }, "stretched, skewed or mirrored"},
+      {[](Flag& f) { f.turns(f.cloth, P::Scale, {1, 1, 1}, {2, 2, 2}, 10, 20); }, "grows or shrinks at"},
+      {[](Flag& f) { f.turns(f.pin, P::Strength, {0}, {1}, 10, 20); }, "takes hold again at"},
   };
   for (const auto& [change, why] : cases) {
     Flag f(kStart);
@@ -134,6 +135,9 @@ TEST(Bakes, AStepsNameHangsOnAllThatActsOnTheStepAndOnWhatCameBefore) {
   // A pin lets go at once, at the frame where it is told to.
   const std::size_t gone = same_until([](Flag& f) { f.turns(f.pin, P::Strength, {1}, {0}, 15, 16); });
   EXPECT_GE(gone, 6u + 16); EXPECT_LE(gone, 6u + 18);
+  EXPECT_EQ(same_until([](Flag& f) { f.turns(f.pin, P::Slack, {0}, {.2}, 15, 20); }), 6u + 16);
+  EXPECT_EQ(same_until([](Flag& f) { f.turns(f.wind, P::Opacity, {1}, {0}, 15, 20); }), 6u + 16);  // a wind that dies down
+  EXPECT_EQ(same_until([](Flag& f) { f.set(f.wind, P::Visible, {0}); }), 1u);
   // The scene gets longer: what there is stays.
   const auto longer = names(Flag(kStart, 64, 50));
   EXPECT_EQ(longer.size(), 57u); EXPECT_EQ(shared(plain, longer), plain.size());
@@ -156,6 +160,22 @@ TEST(Bakes, WhatDoesNotActOnAClothCostsNothing) {
   const auto in_gusts = names_with(gusty);
   EXPECT_EQ(shared(plain, in_gusts), 1u);
   EXPECT_EQ(shared(in_gusts, names_with([&](Flag& f) { gusty(f), elsewhere(f); })), 1u);  // there blow other gusts
+}
+
+TEST(Bakes, WhatLiesInAShipFeelsAsMuchOfItsWayAsItIsTold) {
+  const auto ship = [](double carry, bool sails) {
+    return names_with([=](Flag& f) {
+      f.pkg->composition->nodes[f.cloth]->parent = std::int32_t(f.pole);  // which is the ship
+      f.set(f.pole, P::Translation, {0, 0, 0});
+      f.run().carry = carry;
+      if (sails) f.turns(f.pole, P::Translation, {0, 0, 0}, {4, 0, 0}, 10, 20);
+    });
+  };
+  EXPECT_EQ(ship(0, false), ship(0, true));  // it may be moved without a new run
+  EXPECT_EQ(shared(ship(1, false), ship(1, true)), 6u + 11);
+  EXPECT_EQ(shared(ship(.5, false), ship(.5, true)), 6u + 11);
+  EXPECT_EQ(shared(ship(.5, true), ship(1, true)), 6u + 11);
+  EXPECT_EQ(ship(0, false), ship(1, false));
 }
 
 // What a run gives stands in the package in the order of its moments, whatever else the table of blobs holds, and all that names
