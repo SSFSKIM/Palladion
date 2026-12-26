@@ -29,7 +29,7 @@ struct GridsMade {
 
 /// The mean over `width` (one number, the same along every axis, in the axes' units; its sign says nothing) about `place`, each axis'
 /// own operand, of component `component` of `reading`'s column, which is constant and on one or two axes: written into `graph`, whose
-/// field entries from `next` on are free. A mean over less than a 1000th of a step is one over that. The mean of a colour with an
+/// tables from the number `next` on are free. A mean over less than a 1000th of a step is one over that. The mean of a colour with an
 /// alpha is by it.
 std::uint32_t put_mean(eval::Graph& graph, std::uint32_t& next, const eval::FieldReading& reading, std::span<const std::uint32_t> place, std::uint32_t width);
 

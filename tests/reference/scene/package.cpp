@@ -140,7 +140,7 @@ struct Departure {
 /// A cell in which it ends (a point is not finite, another is) lies as far off as it is large. `before`: what the coarser cells came
 /// to, of which those that are left as they were are not looked at again.
 Departure departure(const schema::ParametricSurface& s, const Formula& formula, const Place& place, const Camera& camera,
-                                const Choices& choices, const Cells& cells, const std::pair<const Cells*, const Departure*>& before = {}) {
+                                const Choices& choices, const Cells& cells, const std::pair<const Cells*, const Departure*>& before = {}, double enough = INFINITY) {
   const double u0 = s.u_min(), du = s.u_max() - s.u_min(), v0 = s.v_min(), dv = s.v_max() - s.v_min();
   const auto point = [&](double i, double j) { return place.point(formula.point(u0 + du * i, v0 + dv * j)); };
   const std::size_t nu = cells.u.size() - 1, nv = cells.v.size() - 1;
@@ -202,6 +202,7 @@ Departure departure(const schema::ParametricSurface& s, const Formula& formula, 
       const auto departs = [&](const Vec& p, const Vec& q, double pi, double pj, double qi, double qj) {
         double most = 0;
         for (const double f : {0.5, 0.21, 0.68}) {
+          if (most > enough) break;  // it is cut there in any case
           const Vec m = point(pi + (qi - pi) * f, pj + (qj - pj) * f), e = m - (p * (1 - f) + q * f);
           most = std::max(most, finite(e) ? length(e) * pixels(m) : length(p - q) * pixels(p));  // or it has a hole here
         }
@@ -218,7 +219,7 @@ Departure departure(const schema::ParametricSurface& s, const Formula& formula, 
 
 /// A formula's triangles, close enough that none lies `kDeparture` of a pixel from it, or the package's grid. Returns how
 /// far they do lie, in pixels, and in `cells` where it was cut.
-constexpr double kDeparture = 0.01;
+constexpr double kDeparture = 0.01, kEnough = 64 * kDeparture;  // a cell that is off by more is cut again in any case, however far it is off
 double take_formula(const schema::ParametricSurface& s, const Place& place, const Camera& camera, const Choices& choices, Cells& cells, Shape& body) {
   constexpr std::size_t kMost = std::size_t(1) << 22;  // corners
   // At least twice as fine as the engine's grid, on which a formula may be even.
@@ -229,13 +230,16 @@ double take_formula(const schema::ParametricSurface& s, const Place& place, cons
   Cells coarser;
   Departure of_those;
   for (bool last = choices.grid;;) {
-    Departure off = departure(s, *body.formula, place, camera, choices, cells, coarser.u.empty() ? std::pair<const Cells*, const Departure*>{} : std::pair<const Cells*, const Departure*>{&coarser, &of_those});
+    Departure off = departure(s, *body.formula, place, camera, choices, cells, coarser.u.empty() ? std::pair<const Cells*, const Departure*>{} : std::pair<const Cells*, const Departure*>{&coarser, &of_those}, last ? INFINITY : kEnough);
     worst = off.most();
     if (last) break;
     // Only where it is needed: a formula that ends round, as a square root does, asks for ever more there and nowhere else.
     Cells next{finer(cells.u, 2, [&](std::size_t i) { return off.u[i] > kDeparture; }), finer(cells.v, 2, [&](std::size_t j) { return off.v[j] > kDeparture; })};
     if (worst <= kDeparture || next.u.size() * next.v.size() > kMost || ++rounds == 40) {
-      if (choices.finer == 1) break;
+      if (choices.finer == 1) {
+        if (worst > kEnough) worst = departure(s, *body.formula, place, camera, choices, cells).most();  // how far in fact
+        break;
+      }
       const auto all = [](std::size_t) { return true; };
       cells = {finer(cells.u, std::size_t(choices.finer), all), finer(cells.v, std::size_t(choices.finer), all)}, last = true, coarser = {};
       continue;

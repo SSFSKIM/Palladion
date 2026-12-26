@@ -41,10 +41,10 @@ std::shared_ptr<const eval::GridField> constant(schema::SampledFieldT still, std
 /// Writes operations at the end of a graph, the same one once.
 struct Pen {
   eval::Graph& graph;
-  std::map<std::tuple<Op, std::uint32_t, std::uint32_t, std::uint32_t, double, std::uint32_t, std::vector<std::uint32_t>>, std::uint32_t> known{};
+  std::map<std::tuple<Op, std::uint32_t, std::uint32_t, std::uint32_t, double, std::uint32_t, std::uint32_t, std::vector<std::uint32_t>>, std::uint32_t> known{};
 
   std::uint32_t put(eval::ExprNode n) {
-    const auto [at, fresh] = known.try_emplace({n.op, n.a, n.b, n.c, n.value, n.index, n.args}, std::uint32_t(graph.nodes.size()));
+    const auto [at, fresh] = known.try_emplace({n.op, n.a, n.b, n.c, n.value, n.index, n.resource, n.args}, std::uint32_t(graph.nodes.size()));
     if (fresh) graph.nodes.push_back(std::move(n));
     return at->second;
   }
@@ -102,7 +102,7 @@ std::vector<Term> between(Pen& p, const Along& axis, std::uint32_t from, std::ui
 }
 
 struct Tables {
-  std::shared_ptr<const eval::GridField> grid;
+  std::shared_ptr<eval::SampledTable> table;  // four to a place, row after row, one apart: it is read at whole numbers alone
   double middle = 0;  // taken off the numbers, so that their sums stay small
 };
 
@@ -120,14 +120,7 @@ Tables tables(const Along& x, const Along& y, const std::function<double(std::ui
       if (i) n(i, j, 1) = n(i - 1, j, 1) + (n(i - 1, j, 0) + n(i, j, 0)) / 2;
       if (j) n(i, j, 2) = n(i, j - 1, 2) + (n(i, j - 1, 0) + n(i, j, 0)) / 2, n(i, j, 3) = n(i, j - 1, 3) + (n(i, j - 1, 1) + n(i, j, 1)) / 2;
     }
-  schema::SampledFieldT still;
-  for (const std::size_t count : {across, down}) {
-    auto& a = *still.axes.emplace_back(std::make_unique<schema::FieldAxisT>());
-    a.count = std::uint32_t(count), a.first = 0, a.step = 1, a.past = schema::Spread::Pad;
-  }
-  auto& c = *still.columns.emplace_back(std::make_unique<schema::ColumnT>());
-  c.name = "sums", c.kind = schema::ColumnKind::Whole, c.width = 4;  // whole: it is read at its places alone, and has no slope
-  out.grid = constant(std::move(still), std::move(v));
+  out.table = std::make_shared<eval::SampledTable>(eval::SampledTable{.domain_min = 0, .domain_max = double(across * down - 1), .dims = 4, .values = std::move(v), .corners = true});
   return out;
 }
 
@@ -135,7 +128,7 @@ struct Means {
   eval::Graph& graph;
   std::uint32_t& next;
   Pen pen{graph};
-  std::map<std::tuple<const eval::GridField*, std::uint32_t, std::uint32_t, bool>, std::pair<double, std::array<std::uint32_t, 4>>> entries{};
+  std::map<std::tuple<const eval::GridField*, std::uint32_t, std::uint32_t, bool>, std::pair<double, std::uint32_t>> entries{};  // the middle, and the table
 
   /// Of a component, or of it times the alpha.
   std::uint32_t mean(const eval::FieldReading& of, std::uint32_t component, bool weighed, std::span<const std::uint32_t> place, std::uint32_t width) {
@@ -151,8 +144,8 @@ struct Means {
         const std::size_t first = (j * row + i) * wide;
         return double(numbers[first + component]) * (weighed ? double(numbers[first + 3]) : 1);
       });
-      entry->second.first = t.middle;
-      for (std::uint32_t k = 0; k < 4; ++k) graph.fields[entry->second.second[k] = next++] = std::make_shared<const eval::FieldReading>(eval::FieldReading{t.grid, 0, k});
+      entry->second = {t.middle, next};
+      graph.tables[next++] = t.table;
     }
     std::array<std::vector<Term>, 2> along;
     along[1] = {{false, pen.number(0), pen.number(1)}};
@@ -168,13 +161,21 @@ struct Means {
       }
       along[a] = between(pen, axis[a], from, pen.add(from, w)), size = pen.mul(size, w);
     }
-    std::uint32_t sum = kNone;
-    for (const Term& x : along[0])
-      for (const Term& y : along[1]) {
-        const std::uint32_t v = pen.put({.op = Op::Field, .index = entry->second.second[(x.sum ? 1 : 0) + (y.sum ? 2 : 0)], .args = {x.at, y.at, pen.number(0)}});
-        const std::uint32_t part = pen.mul(pen.mul(x.share, y.share), v);
+    const auto total = [&](const std::vector<Term>& terms, auto&& what) {
+      std::uint32_t sum = kNone;
+      for (const Term& t : terms) {
+        const std::uint32_t part = pen.mul(t.share, what(t));
         sum = sum == kNone ? part : pen.add(sum, part);
       }
+      return sum;
+    };
+    const std::uint32_t across = pen.number(axis[0].cells + 1.);
+    const std::uint32_t sum = total(along[1], [&](const Term& y) {
+      const std::uint32_t row = pen.mul(y.at, across);
+      return total(along[0], [&](const Term& x) {
+        return pen.put({.op = Op::Sampled, .a = pen.add(row, x.at), .index = (x.sum ? 1u : 0u) + (y.sum ? 2u : 0u), .resource = entry->second.second});
+      });
+    });
     return pen.add(pen.op(Op::Div, sum, size), pen.number(entry->second.first));
   }
 
@@ -299,7 +300,7 @@ GridsMade::GridsMade(const eval::Graph& from, std::span<const std::uint32_t> wan
   graph.tables = from.tables, graph.scales = from.scales, graph.contents = from.contents, graph.fields = from.fields;
   const auto& nodes = *package.composition()->nodes();
   const auto* reads = package.composition()->column_reads();
-  std::uint32_t next = reads->size();
+  std::uint32_t next = from.tables.empty() ? 0 : from.tables.rbegin()->first + 1;
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::shared_ptr<const eval::GridField>> grids;
   Means means{graph, next};
   std::vector<std::uint32_t> to(from.nodes.size(), kNone);
@@ -397,9 +398,7 @@ Smoothed::Smoothed(const eval::Graph& from, std::span<const eval::NodeFacts> kno
       if (fresh) graph.tables[next_table++] = slopes_of(t);
       const std::uint32_t at = n.a, held = still(at);
       const auto read = [&](std::uint32_t resource) {
-        eval::ExprNode r{.op = Op::Sampled, .a = held, .index = n.index, .resource = resource};
-        graph.nodes.push_back(r);  // the pen doesn't tell two tables apart
-        return std::uint32_t(graph.nodes.size() - 1);
+        return pen.put({.op = Op::Sampled, .a = held, .index = n.index, .resource = resource});
       };
       const std::uint32_t v = read(n.resource);
       to[i] = sloped(v, within(held, read(entry->second), t.domain_min, t.domain_max), at);
