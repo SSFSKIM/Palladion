@@ -90,7 +90,7 @@ float3 spreadShown(Finish* f, float3 x, float4 glow) {
     const float h = s > 1e-4 ? shoulderUp(f, s) : max(s, 0.0), white = max(f.level, 1.0);
     const float3 own = s > 1e-4 ? x * (h / s) : x;
     // The curve is a grey's, and a colour's own is a little off it: where a surface is wide, what was near is right to the number.
-    const float lost = f.bloom * min(1.2 * max(h - f.level, 0.0), glow.w) + f.lights.w * min(1.2 * max(h - white, 0.0), max(glow.w - (white - f.level), 0.0));
+    const float lost = f.bloom * min(1.2 * glowBegins(max(h - f.level, 0.0)), glow.w) + f.lights.w * min(1.2 * max(h - white, 0.0), max(glow.w - (white - f.level), 0.0));
     const float3 up = own + (lost < to ? glow.rgb * (1.0 - lost / to) : (to - lost) * own / max(h, 1e-4));
     const float most = max(max(up.x, up.y), up.z);
     return up * (max(s + (shoulderDown(f, most) - shoulderDown(f, h)), 0.0) / max(most, 1e-6));

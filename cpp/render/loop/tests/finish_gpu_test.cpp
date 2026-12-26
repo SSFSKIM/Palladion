@@ -720,7 +720,7 @@ TEST(FinishGpu, AWallInTheLightKeepsItsBrightnessUnderBloom) {
     s.finish.bloom = .28f, s.finish.bloom_from = .6f;
     s.frame.look = 1, s.frame.bits = 16;  // no dither that one could count
     s.prepare();
-    s.records = reference::records_of(width, height, reference::glowing(bright, .6));
+    s.records = reference::records_of(width, height, reference::glowing(bright, .6, true));
     const Light got = w.light(s);
     const auto code = [&](U x) { return 255 * reference::encode(got.at(x, height / 2)[1]); };
     if (half == 0) {
@@ -735,7 +735,7 @@ TEST(FinishGpu, AWallInTheLightKeepsItsBrightnessUnderBloom) {
     const U beside = U(width / 2 + half + 2);
     std::printf("[finish] %s: %.1f in the middle, %.1f beside it, %.1f far away (%.1f); outwards it gets brighter by %.2f\n", name, code(width / 2), code(beside), code(width - 1), 255 * reference::encode(wall.shown), rises);
     EXPECT_LT(rises, 1) << name;
-    EXPECT_GT(code(beside), code(width - 1) + 3) << name;
+    EXPECT_GT(code(beside), code(width - 1) + (lamp.bright > 5 ? 3 : 1)) << name;  // what is only lit hardly glows
     EXPECT_GT(code(width / 2), 255 * reference::encode(lamp.shown) - 6) << name;
   }
   EXPECT_TRUE(tk::noErrors(*dev));

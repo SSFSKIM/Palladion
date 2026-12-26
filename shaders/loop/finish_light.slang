@@ -147,7 +147,7 @@ void light<let VEIL : bool>(uint3 t) {
         const uint2 at = uint2(k & 3u, k >> 2u), xy = cell * 4u + at;
         if (any(xy >= extent)) continue;
         const Light one = lightAt(xy + gLight.margin, xy, true, VEIL ? min(gLight.level, 1.0) : gLight.level);
-        sum.add(at, glowOf(one.all, levelOf(one.ink)));
+        sum.add(at, glowOf(one.all, levelOf(one.ink), 1.0 - one.ink));
         if (VEIL) veil.add(at, glareOf(one.all, one.allBare));
     }
     gLight.records[cell.y * across + cell.x] = sum.record();
@@ -281,10 +281,10 @@ void moved<let VEIL : bool>(uint3 t) {
         if (any(on < 0) || any(on >= view)) continue;
         const Light light = lightAt(uint2(on), uint2(xy), all(xy >= 0) && all(xy < extent), VEIL ? min(gLight.level, 1.0) : gLight.level);
         // Over 200 is brighter than any look is.
-        const float4 glow = min(glowOf(light.all, levelOf(light.ink)), 200.0);
+        const float4 glow = min(glowOf(light.all, levelOf(light.ink), 1.0 - light.ink), 200.0);
         const float4 veil = VEIL ? glareOf(light.all, light.allBare) : float4(0.0);
         if (all(glow == 0.0) && (!VEIL || all(veil == 0.0))) continue;
-        const float4 seen = light.plain ? glow : min(glowOf(light.seen, levelOf(light.seenInk)), glow);
+        const float4 seen = light.plain ? glow : min(glowOf(light.seen, levelOf(light.seenInk), 1.0 - light.seenInk), glow);
         const float4 seenVeil = !VEIL ? float4(0.0) : light.plain ? veil : min(glareOf(light.seen, light.seenBare), veil);
         if (!light.plain) {
             still.add(at, glow - seen, float2(0.0), float2(0.0));
