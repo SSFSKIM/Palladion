@@ -45,6 +45,8 @@ class Controls:
         #: The parts that a whole is of.
         self.parts = {n: tuple(self.drawings) for n in self.whole}
         self.marks: tuple[str, ...] = ()  # places a drawing bends by: a pose says how far each is out of its own
+        self.stances: dict[str, dict] = {}  # how a figure stands in the drawings it has besides its first ones (`stances`): the controls that have it stand so
+        self.left: tuple[str, ...] = ()  # parts whose drawing follows from how the figure stands, where no pose says one
         if both := {*self.drawings, *self.pairs, *self.whole} & {*self.skeleton.rest, *self.skeleton.chains}:
             raise ValueError(f"{sorted(both)[0]!r} is a joint or a chain and a part with drawings: a pose would not say which it means")
         for name, expressions in self.whole.items():
@@ -73,6 +75,10 @@ class Controls:
         an expression and `{"face": {"happy": .5, "surprised": .3}}` some way to two. `{"right hand": {"at": (2, 1)}}` is where a hand, a
         foot or a mark is (`places`), `{"gaze": {"at": clock, "head": .3}}` what the eyes are on and how much of the way the head goes with them. What comes later in the dict goes over what came before. `figure`: whose pose it is; its own points
         are meant by their names, and so by a copy's pose for the copy's."""
+        if isinstance(says, str) and says in self.stances:
+            return Pose(self.stances[says] | self.told(more, _number, figure), self, figure)
+        if isinstance(says, str) and self.stances and not self.alone:
+            raise KeyError(f"the figure is drawn in no stance {says!r}: {_near(says, self.stances)}")
         return Pose(self.told({**({self.alone: says} if self.alone and (isinstance(says, str) or _is_number(says)) else says or {}), **more}, _number, figure), self, figure)
 
     def told(self, says: Mapping[str, object], number: Callable, figure=None) -> dict:
@@ -229,11 +235,15 @@ class Controls:
                 raise KeyError(f"{part!r} stands along {along!r}: a pose says where, {{{along!r}: ...}}, or which drawing, one of {_list(names)}, "
                                f"not {v!r}")
             return {(part, ("along", along)): number(part, v)}
+        if v is None and part in self.left:
+            return {(part, ("drawing", d)): 0.0 for d in names}
         if not isinstance(v, (str, _Mapping)):
             raise TypeError(f"{part!r} is made of drawings, and a pose names one of {_list(names)}, or some with how much of each, not {v!r}")
         given = {v: 1.0} if isinstance(v, str) else {k: number(part, x) for k, x in v.items()}
         if odd := [d for d in given if d not in names]:
             raise KeyError(f"{part!r} has no drawing {odd[0]!r}: {_near(odd[0], names)}")
+        if part in self.left:  # what isn't said is left to how the figure stands
+            return {(part, ("drawing", d)): given.get(d, 0.0) for d in names}
         return {(part, ("drawing", d)): w for d, w in self.weights(names, given, whole=True).items()}
 
     @staticmethod
@@ -257,7 +267,7 @@ class Controls:
         out = {(j, k): v for j in self.skeleton.order for k, v in _REST.items() if k != "twist" or j in self.skeleton.carriers}
         out |= {(n, k): 0.0 for n in self.marks for k in "xy"} | {(n, "reach"): 0.0 for n in (*self.skeleton.ends, *self.marks)}
         for p in self.drawings:
-            out |= self._drawing(p, self.drawings[p][0], _number)
+            out |= self._drawing(p, None if p in self.left else self.drawings[p][0], _number)
         out |= {(w, ("number", n)): float(v) for w, among in self.numbers.items() for n, v in among.items()}
         return Pose(out, self)
 
@@ -269,7 +279,7 @@ class Controls:
             return _REST[what]
         if what[0] == "number":
             return float(self.numbers[name][what[1]])
-        return next(iter(self.rows[name][1].values())) if what[0] == "along" else float(self.drawings[name][0] == what[1])
+        return next(iter(self.rows[name][1].values())) if what[0] == "along" else float(name not in self.left and self.drawings[name][0] == what[1])
 
 
 class Pose(_Mapping):

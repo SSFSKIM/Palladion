@@ -1,0 +1,96 @@
+"""How one drawing of a part goes over into another, where a figure is halfway from the stance of the one to that of the other.
+
+What is asked for is one thing (`going_over`): two drawings as they lie there, each bent by its own way, and back come two ways of bending, by which each goes to where the other has the
+same places. How these are found is another matter (`meets.met` for now): whatever finds them better goes in here."""
+
+from __future__ import annotations
+
+from typing import NamedTuple, Sequence
+
+import numpy as np
+
+from palladion.core import ImagePaint
+from palladion.paint.node import _through
+
+from .bend import Bendable
+from .light import covered
+from .meets import Lies, Painted, Toward, met, toward
+from .parts import all_along
+from .skin import Together
+
+
+class Side(NamedTuple):
+    """A drawing where it is to go over into another: `way` bends it, there by `moved`, and `shows` is what it is of, back to front, each path with its outline as it was drawn."""
+
+    way: object
+    moved: np.ndarray
+    shows: Sequence[tuple[object, Bendable]]
+
+
+def going_over(a: Side, b: Side, same: Sequence[tuple] = ()) -> tuple[Toward, Toward]:
+    """The ways by which each of the two goes toward the other. `same`: places of both, as they lie there, that are known to be one."""
+    lies = [Lies(s.way, np.asarray(s.moved, float), np.eye(2), np.zeros(2)) for s in (a, b)]
+    shown = [[(l, Laid(h, shape)) for h, shape in s.shows] for l, s in zip(lies, (a, b))]
+    found = met(*shown, same)
+    about = [np.concatenate([shape.points for _, shape in s.shows]) for s in (a, b)]
+    return toward(lies[0], lies[1], found, 1, about[0]), toward(lies[1], lies[0], found, -1, about[1])
+
+
+class Laid(Painted):
+    """A path as it is painted; what is an outline with a picture laid in has the picture's colours within that outline."""
+
+    def __init__(self, h, shape):
+        super().__init__(h, shape)
+        self.inside = False
+        use = h.node.fill_paint
+        if self.use is None and use is not None and isinstance(use.node, ImagePaint) and use.unit in ("box", "user") and use.node.pixels is not None:
+            place = use.placed(h.node)
+            if use.unit == "box":
+                x0, y0, x1, y1 = _box(h, shape)
+                box = x1 - x0, 0.0, 0.0, y1 - y0, x0, y0
+                place = box if place is None else _through(box, place)
+            if isinstance(place, tuple) and len(place) == 6 and all(isinstance(v, (int, float)) for v in place):
+                self.use, self.inside = _Use(use.node, tuple(map(float, place))), True
+
+    def on(self, lies, places, low, cell, size):
+        out = super().on(lies, places, low, cell, size)
+        if not self.inside:
+            return out
+        points = (self.shape.points + self.shape.weights @ lies.moved) @ lies.M.T + lies.t
+        much = covered([(self.shape.verbs, points)], (*low, *(low + size * cell)), (int(size[1]), int(size[0])))[::-1, :, None]
+        return out / np.maximum(out[..., 3:], 1e-6) * much * (out[..., 3:] > 1e-3)
+
+
+class _Use(NamedTuple):
+    node: object
+    place: tuple
+
+
+def _box(h, shape) -> tuple:
+    """The box of an outline as it was drawn, in the path's own coordinates, which is where a picture without a size of its own lies."""
+    p = (all_along(shape.verbs, shape.points) - h._bent.t) @ np.linalg.inv(h._bent.M).T
+    return *p.min(0), *p.max(0)
+
+
+class Joined(Together):
+    """A drawing's own way of bending with those by which it goes toward others. `poses`: some values of all of it, by which outlines are cut and a net is made."""
+
+    def __init__(self, own, towards: Sequence[Toward], own_poses: Sequence[np.ndarray], there: Sequence[tuple[np.ndarray, np.ndarray]]):
+        super().__init__((own, *towards))
+        self.own = own
+        rest = [np.zeros((len(w), 2)) for w in self.ways]
+        self._poses = [np.concatenate([np.asarray(p, float), *rest[1:]]) for p in own_poses]
+        for k, (mine, theirs) in enumerate(there, 1):  # as it is where the two change places, and all the way there
+            for much in (.5, 1.0):
+                to = np.concatenate([much * np.eye(2), much * np.asarray(theirs, float) @ self.ways[k].M.T])
+                self._poses.append(np.concatenate([(1 - much) * np.asarray(mine, float), *(to if i == k else r for i, r in enumerate(rest[1:], 1))]))
+
+    @property
+    def crossing(self):
+        return getattr(self.own, "crossing", None)
+
+    def poses(self) -> list[np.ndarray]:
+        return self._poses
+
+
+__all__ = ["Joined", "Side", "going_over"]

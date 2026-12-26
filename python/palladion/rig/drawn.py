@@ -105,6 +105,7 @@ class Drawings(Posed):
         self._free: tuple | None = ()  # the marks that something moves besides, as the outlines are made for them
         self._besides: dict[str, Pair] = {}  # how far they are moved
         self._due: dict[str, Sheet] | None = None  # how each drawing bends, where its outlines are still to be worked out for it
+        self._staged = False  # whether a figure says which is seen, by the stance it is drawn in, and bends each (`staging`)
         super().__init__(key=key, **layer)
 
         first = (ALONE, ("along", self._row[0])) if self._row else None
@@ -240,7 +241,15 @@ class Drawings(Posed):
             figure._settle()
         super()._settle()
 
+    def _each_by_itself(self) -> None:
+        """A figure says from now on which of them is seen, and bends each from the stance that it is drawn in."""
+        if self.apart is None:
+            raise NotImplementedError(f"{self!r}: they have the same paths, and are one drawing between them")
+        self._staged = True
+
     def _write_out(self) -> None:
+        if self._staged:
+            return
         read = lambda t, i=0: t.node.read("value", i)  # noqa: E731
         w, first = self._weights, self.names[0]
         if self._row is not None and not w:

@@ -32,6 +32,7 @@ from .gaze import GAZE
 from .head import Acting
 from .loose import Stage, bone
 from .paces import Legs
+from .passing import Joined
 from .parts import Bent, Carried, Limb, all_along, bend, bent_by, dots, edge_of, half_stroke, map_of, outline_of, outlines, part_called
 from .places import is_place
 from .points import Joint, Mark
@@ -41,8 +42,9 @@ from .reads import Pair, by_itself, now, write
 from .sees import Sees
 from .sheet import Sheet, in_reach
 from .skeleton import SIDES, Moves, Placed, Reach, Skeleton, _cos, _list, _sin, hanging
-from .skin import Added
+from .skin import Added, OnJoint
 from .spring import Spring, following
+from .staging import ALL, COMES, Stages
 from .stance import answer
 from .trunk import Trunk, _up_from
 from .walk import Limbs, Sole
@@ -53,7 +55,7 @@ END = .25
 HINGES, NEAR = ("elbow", "knee"), .3
 
 
-class Rig(Sees):
+class Rig(Stages, Sees):
     """A figure with joints. `joints`: a place for each name, in the picture. `chains`: each a name and the joints along it, every
     joint hanging from the one before: `{"arm": "chest shoulder elbow hand"}`. `sides`: the chains there are two of; the figure
     faces us, a joint typed at positive x is its left one, and the right one is its mirror picture. `profile="right"`: it is
@@ -81,6 +83,7 @@ class Rig(Sees):
             joints = dots(joints, art)
         self.skeleton = Skeleton(joints, chains, sides, profile=profile)
         self._begin(Controls(self.skeleton))
+        self._begin_stances()
         #: A tenth of a pixel of a 4K frame that the figure fills.
         self._tolerance = min(TOLERANCE, max(np.ptp(list(self.skeleton.rest.values()), axis=0).max(), 1e-3) / 21600)
         self._columns: dict = {}  # a way of bending, and the values that its parts bend by: (a chain or marks, which of them)
@@ -212,13 +215,19 @@ class Rig(Sees):
         if name is not None and (len(parts) > 1 or name in self._drawn or name in self.skeleton.chains or
                                  name in self._places and name != on and not isinstance(parts[0], Drawings)):  # an arm's drawings go by the hand's name
             raise ValueError(f"name={name!r}: " + ("a name is one part's" if len(parts) > 1 else "the figure has something of that name"))
+        if isinstance(on, str) and on not in self._places and on not in self.skeleton.chains and self._through(on) is None:
+            self._unknown(on)
+        if staged := [m for m in parts if self._by_stance(m)]:
+            for m in staged:
+                self._add_staged(m, on, name or f"{on if isinstance(on, str) else next(iter(on))} drawing", round)
+            if parts := [m for m in parts if not any(m is x for x in staged)]:
+                self.add(*parts, on=on, round=round)
+            return self
         if isinstance(on, str) and on in self._places:
             if limbs := [m for m in parts if isinstance(m, Limb)]:
                 raise ValueError(f"{limbs[0]!r} bends along a chain, and {on!r} is a point: on= one of {_list(self.skeleton.chains)}")
             self._carry(parts, on)
         elif isinstance(on, str):
-            if on not in self.skeleton.chains:
-                self._unknown(on)
             self._add_bent(parts, on, round)
             self._along_chain.setdefault(on, []).extend(parts)
         else:
@@ -333,20 +342,39 @@ class Rig(Sees):
             raise ValueError(f"{plain[0]!r} bends along a chain, not by marks: on= one of {_list(self.skeleton.chains)}")
         super().add(*(m for m in parts if self._within(m) is None))
         for h in plain:  # it lies on the bones as they were drawn, wherever the figure is by now
-            h._along(Chain([self.skeleton.rest[j] for j in self.skeleton.along(on)], across=np.max(h.limb_width) / 2), *map_of(h, self))
+            h._along(Chain([self._rest(j) for j in self._along(on)], across=np.max(h.limb_width) / 2), *map_of(h, self))
         theirs = {id(p[0]) for d in by_marks for p in d._paths}
         paths = [(h, *outline_of(h), *map_of(h, self)) for m in parts for h in outlines(m) if id(h) not in theirs]
         paths = [(h, _Drawn(verbs, pts @ M.T + t, M, t, h.node.widths)) for h, verbs, pts, M, t in paths]
         if not isinstance(on, str):
             self._bend(paths, self._by_marks(on))
             return
-        size = self._size()
-        reach = [(isinstance(h, Limb), all_along(d.verbs, d.points), edge_of(h, d.M, d.t), half_stroke(h, d.widths) / size) for h, d in paths]
+        size, reach = self._size(), self._reaches(paths)
         for d in by_marks:
             A, b = map_of(d, self)
             reach += [(False, all_along(verbs, pts) @ A.T + b, edge_of(h, A @ M, A @ t + b), half_stroke(h, widths) / size)
                       for h, _, verbs, pts, M, t, widths in d._paths]
         self._lay(on, round, reach, paths, by_marks)
+
+    def _reaches(self, paths: Sequence[tuple]) -> list[tuple]:
+        """What each outline takes of the way it bends (`_Takes.of`)."""
+        size = self._size()
+        return [(isinstance(h, Limb), all_along(d.verbs, d.points), edge_of(h, d.M, d.t), half_stroke(h, d.widths) / size) for h, d in paths]
+
+    def _bends_in(self, parts: Sequence[Mobject], on, round, st, own) -> tuple:
+        """Has drawings that the figure has already bend from a stance, in a way of their own: the way, and each path with how it was drawn and its outline."""
+        paths = [(h, *outline_of(h), *map_of(h, self)) for m in parts for h in outlines(m)]
+        paths = [(h, _Drawn(verbs, pts @ M.T + t, M, t, h.node.widths)) for h, verbs, pts, M, t in paths]
+        if isinstance(on, str) and on in self._places:
+            way, node, turned = OnJoint(st.rest[on]), self._places[on].node, st.turn.get(on, 0.0)
+            moves = way.moves((node.read("translation", 0), node.read("translation", 1), node.read("angle") - turned))
+            self._bend(paths, how := self._new_way(on, way, moves, set(), st=st))
+            self._moved_by[how] = (on,), None, turned
+        elif isinstance(on, str):
+            how = self._lay(on, round, self._reaches(paths), paths, (), st, id(own))
+        else:
+            self._bend(paths, how := self._by_marks(on, st))
+        return how, [(h, d, shape) for (h, d), shape in zip(paths, self._last_shapes)], {}
 
     def _size(self) -> float:
         """How large the figure stands at this line, 1 where that follows a value."""
@@ -369,33 +397,41 @@ class Rig(Sees):
                 put(h.node, "widths", widths_cut(d.verbs, d.points, d.widths, shape))
             if id(h) not in there:
                 self._bending.append(h)
+        self._last_shapes = shapes
 
-    def _lay(self, chain: str, round, reach: Sequence[tuple], paths: Sequence[tuple], drawings: Sequence[Drawings]) -> None:
+    def _lay(self, chain: str, round, reach: Sequence[tuple], paths: Sequence[tuple], drawings: Sequence[Drawings], st=None, own=None) -> tuple:
         """Lays outlines along a chain. **All that lies on one bends in one way**, or a lace would slide on its shoe: a way that does for all, and where
-        one comes that needs more, farther across, past the last joint, the others are bent by that way too."""
-        names = self.skeleton.along(chain)
+        one comes that needs more, farther across, past the last joint, the others are bent by that way too. `st`: the stance it was drawn in; `own`: whose alone
+        the way is. Gives the way."""
+        names, rest = self._along(chain), self._rest if st is None else st.rest.__getitem__
         if np.size(round) not in (1, len(names) - 2):
             raise ValueError(f"round: what lies on {chain!r} bends at {_list(names[1:-1])}: give one number, or {len(names) - 2} of them")
         asked = None if round is None else tuple(np.broadcast_to(np.asarray(round, float), (len(names) - 2,)).tolist())
-        takes = _Takes.of(Chain([self.skeleton.rest[j] for j in names], round=round), names, reach, chain.startswith(SIDES))
-        how, had, laid, sets = self._laid.get((chain, asked), (None, None, [], []))
+        takes = _Takes.of(Chain([rest(j) for j in names], round=round), names, reach, chain.startswith(SIDES) or st is not None and names[-1].startswith(SIDES))
+        key = (chain, asked) if own is None else (chain, asked, st.name, own)
+        how, had, laid, sets = self._laid.get(key, (None, None, [], []))
         if how is None or not had.does(takes):
             takes = takes if had is None else had.and_(takes)
-            how = self._new_way(chain, *self._way_along(names, asked, takes), {*(self.skeleton.own[chain] or self.skeleton.chains[chain])}, how)
+            turned = 0.0 if st is None else st.turn.get(names[-1], 0.0)
+            way, moves, tip = self._way_along(names, asked, takes, rest, turned)
+            how = self._new_way(chain, way, moves, self._of_way(chain), how, st)
+            self._moved_by[how] = names, tip, turned
             here = [(h, d) for h, d in laid if h._bent is not None and h._bent.how == how and h._bent.by() is self]
             self._bend(here, how, put=write)
             for d in sets:
                 d._on_limb(self, how, names[1:])
         else:
             takes, here = had, laid
-        self._laid[chain, asked] = how, takes, [*here, *paths], [*sets, *drawings]
+        self._laid[key] = how, takes, [*here, *paths], [*sets, *drawings]
         self._bend(paths, how)
         for d in drawings:
             d._on_limb(self, how, names[1:])
+        return how
 
-    def _way_along(self, names: Sequence[str], asked, takes: "_Takes") -> tuple:
-        """The way to bend about joints for what takes so much, and its values."""
-        rest = [self.skeleton.rest[j] for j in names]
+    def _way_along(self, names: Sequence[str], asked, takes: "_Takes", rest, turned: float = 0.0) -> tuple:
+        """The way to bend about joints that are drawn at `rest(name)`, what hangs from the last one `turned`, for what takes so much, its values, and how far past
+        the last joint it goes on."""
+        rest = [rest(j) for j in names]
         nodes = [self._places[j].node for j in names]
         at, tip, across = [(n.read("translation", 0), n.read("translation", 1)) for n in nodes], None, takes.across
         if takes.past:  # a limb's drawing goes on past its last joint, a foot's past where the toes begin: they bend there
@@ -403,26 +439,30 @@ class Rig(Sees):
             tip = tuple((last * takes.past / np.hypot(*last)).tolist())
             rest.append((rest[-1][0] + tip[0], rest[-1][1] + tip[1]))
             asked = None if asked is None else (*asked, .8 * min(takes.past, float(np.hypot(*last))))
-            (x, y), c, s = at[-1], X.cos(nodes[-1].read("angle")), X.sin(nodes[-1].read("angle"))
+            angle = nodes[-1].read("angle") - turned if turned else nodes[-1].read("angle")
+            (x, y), c, s = at[-1], X.cos(angle), X.sin(angle)
             at.append((x + tip[0] * c - tip[1] * s, y + tip[0] * s + tip[1] * c))
         else:
             across = across[:len(rest) - 2]
         way = Chain(rest, round=asked, across=across, hinges=[k for k in takes.hinges if k < len(rest) - 1], edges=takes.edges[:len(across)])
-        return way, way.moves(at)
+        return way, way.moves(at), tip
 
-    def _by_marks(self, names: tuple[str, ...]) -> tuple:
-        how = next((h for h in self._columns if h[0] == names), None)
+    def _by_marks(self, names: tuple[str, ...], st=None) -> tuple:
+        how = next((h for h in self._columns if h[0] == names), None) if st is None else None
         if how is not None:
             return how
-        s, way, nodes = self.skeleton, Marks({n: self._rest(n) for n in names}), [self._places[n].node for n in names]
+        rest = self._rest if st is None else st.rest.__getitem__
+        s, way, nodes = self.skeleton, Marks({n: rest(n) for n in names}), [self._places[n].node for n in names]
         moves = [(n.read("translation", 0) - float(x), n.read("translation", 1) - float(y)) for n, (x, y) in zip(nodes, way.rest)]
         body = {n for n in names if self._on_body({*(self._marks[n].by if n in self._marks else (n,))})}
         if body:  # what the body does there is in where a mark is, and a drawing goes through its marks
             limbs = s.limbs()
             for i, n in enumerate(names):
                 if n in self._marks or n in limbs:
-                    moves[i] = tuple(v - by for v, by in zip(moves[i], self._body_goes(way.rest[i])))
-        return self._new_way(names, way, moves, {*s.carriers} if body else set())
+                    moves[i] = tuple(v - by for v, by in zip(moves[i], self._body_goes(self._rest(n))))
+        how = self._new_way(names, way, moves, {*s.carriers} if body else set(), st=st)
+        self._moved_by[how] = names, None, 0.0
+        return how
 
     def _on_body(self, joints: set[str]) -> bool:
         """Whether what goes with these joints lies on the body that carries the limbs, and on none of them."""
@@ -442,15 +482,15 @@ class Rig(Sees):
                 x, y = x + w * v.node.read("value", 0), y + w * v.node.read("value", 1)
         return x, y
 
-    def _new_way(self, on, way, moves, joints: set[str], how: tuple | None = None) -> tuple:
+    def _new_way(self, on, way, moves, joints: set[str], how: tuple | None = None, st=None) -> tuple:
         """Keeps a way of bending with its values, under a name; `how`: in the place of the one it had. `joints`: what it goes by. A drawing of the
         body goes besides with the limbs that the body carries (`trunk.Trunk`)."""
         if how is not None:
             gone = {id(v) for v in self._columns[how][1]} - {id(v) for v in self._goes_by}
             self.trackers = tuple(t for t in self.trackers if id(t) not in gone)
         how, values = how or (on, sum(h[0] == on for h in self._columns)), [self._own(Pair(x, y)) for x, y in moves]
-        if self._on_body(joints):
-            way, values = Added(way, self._trunk), [*values, *self._body_values()]
+        if self._on_body(joints) and (trunk := self._trunk_in(st)) is not None:
+            way, values = Added(way, trunk), [*values, *self._body_values()]
         self._columns[how] = way, values
         return how
 
@@ -460,7 +500,8 @@ class Rig(Sees):
     def _sheet(self, how) -> Sheet:
         way, values = self._columns[how]
         values = [(v.node.read("value", 0), v.node.read("value", 1)) for v in values]
-        own = way.first if isinstance(way, Added) else way
+        own = way.own if isinstance(way, Joined) else way
+        own = own.first if isinstance(own, Added) else own
         if isinstance(own, Chain):  # a forearm over its own upper arm
             return Sheet(way, values, _poses(way), lambda p: own.place(p)[0])
         return Sheet(way, values, _poses(way))
@@ -516,6 +557,7 @@ class Rig(Sees):
                 write(t.node, "value", v)
         for n, m in self._marks.items():
             placed[n] = Placed(*keep("place", n, self._mark_at(n, m, placed, stage)), 0.0)
+        self._write_stances()
 
     def _stage(self) -> Stage:
         """Where the figure's coordinates are in the scene, whose air and whose down what is loose on it feels."""
@@ -528,7 +570,7 @@ class Rig(Sees):
     def _mark_at(self, name: str, m: "_Hung", placed: Mapping[str, Placed], stage: Stage) -> tuple:
         """Where a mark is: with what it is on, moved in it as the pose says, on what it reaches for, and after all that if it is loose."""
         read = lambda t, i=0: t.node.read("value", i)  # noqa: E731
-        ox, oy = (read(self._said[name, k]) if (name, k) in self._said else 0.0 for k in ("x", "y"))
+        ox, oy = (read(self._said[name, k]) + v if (name, k) in self._said else v for k, v in zip("xy", self._off_there(name)))
         x = y = 0.0
         for on, share in m.by.items():
             j, (rx, ry) = placed[on], self._rest(on)
@@ -694,6 +736,11 @@ class Rig(Sees):
                 if isinstance(part := self._sets.get(hand), Drawings):
                     part._closes_by(much)
 
+    @property
+    def _ACTS(self) -> dict:
+        acts = super()._ACTS
+        return {**acts, "within": {**acts.get("within", {}), **dict.fromkeys((ALL, *self._staged), COMES)}} if self._staged else acts
+
     # -- its hands and feet --------------------------------------------------------------
     def _side(self, end: str):
         """Where the elbow goes when nobody says: an arm's of a figure that faces us hangs, any other limb's stays on the side it
@@ -855,7 +902,9 @@ def _poses(way) -> list[np.ndarray]:
     if isinstance(way, Added):
         first, second, none = _poses(way.first), way.second.poses(), [np.zeros((len(w), 2)) for w in (way.first, way.second)]
         return [np.concatenate([m, none[1]]) for m in first] + [np.concatenate([none[0], m]) for m in second]
-    return way.poses() if isinstance(way, Chain) else in_reach(way)
+    if isinstance(way, OnJoint):
+        return [way.moved((*way.rest_at, a)) for a in (-.8, .8)]
+    return way.poses() if isinstance(way, (Chain, Joined)) else in_reach(way)
 
 
 def _far(x, y, less=0.0):
