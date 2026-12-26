@@ -415,7 +415,7 @@ struct Engine::JobRt {
     std::shared_ptr<const HashedKeys> names;  // ... by their hashes
     std::map<Key, std::string> forms;  // where its frames may host products: the form of each
     bool apart = false;                // a unit for each product: its frame does not fit with them in it
-    bool permitted = false;            // it hosts all it may, seen before or not (its last ask)
+    std::optional<bool> hosts;         // it hosts all it may, seen before or not, or nothing (its last ask); else as mayHost says
   };
   std::map<std::pair<std::uint32_t, std::uint32_t>, Picks> picks;
   bool ownSizes = false;  // under eM_: an earlier job's sizes kept a frame of it from being made, or from its views
@@ -1566,14 +1566,14 @@ bool Engine::mayHost(const AttRt& a, Key key) const {
   }
   const JobRt& j = *jobs_.at(a.job);
   const auto picks = j.picks.find({a.stream, a.pos});
-  if (picks == j.picks.end() || picks->second.apart) return false;
+  if (picks == j.picks.end() || !picks->second.hosts.value_or(!picks->second.apart)) return false;
   const auto form = picks->second.forms.find(key);
   if (form == picks->second.forms.end()) return false;
   const auto of_many = [&](const std::string& id) {
     const graph::Form* made = j.job.registry ? j.job.registry->form(id) : nullptr;
     return made && made->together;
   };
-  if (picks->second.permitted) return true;
+  if (picks->second.hosts) return true;
   const bool together = of_many(form->second), edit = j.job.spec.cls == Class::Edit;
   if (!edit && !together) return false;
   const auto f = fits_.find(form->second);
@@ -3135,26 +3135,32 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
         resolver->restart(e.req);
         made = graph::instantiate(ctx);
       }
-      // The last ask: the frame writes itself all it may, seen before or not, where that asks for less than units of
-      // their own with scratch beside the frame's.
+      // The last ask: whichever asks for the least, the frame made as its other asks were, with all in it that it may
+      // write itself, seen before or not, or with units of their own for all, whose scratch lies beside its own.
       if (e.lastAsk && options_.core.mutation != Mutation::LastAskHostsAsSeen) {
+        constexpr std::uint64_t kNever = ~0ull;
         const auto asks = [&] {
+          if (!made.instance || resolver->walk.error) return kNever;
           return std::accumulate(made.instance->units.begin(), made.instance->units.end(), std::uint64_t{0},
                                  [&](std::uint64_t n, const graph::Unit& u) { return n + dev_.frameCharge(u.reservation); });
         };
-        const auto again = [&](bool permitted) {
-          made = {};
+        const auto again = [&](std::optional<bool> hosts) {
+          made = {};  // its handles go before the next walk asks
           {
             std::lock_guard l(eM_);
-            jobs_.at(e.job)->picks[{e.stream, e.pos}].permitted = permitted;
+            jobs_.at(e.job)->picks[{e.stream, e.pos}].hosts = hosts;
           }
           resolver->restart(e.req);
           make();
-          return made.instance && !resolver->walk.error;
+          return asks();
         };
-        const bool apart = made.instance && !resolver->walk.error &&
-                           std::ranges::any_of(made.instance->units, [](const graph::Unit& u) { return u.kind == graph::Unit::Kind::Producer; });
-        if (const std::uint64_t before = apart ? asks() : 0; apart && !(again(true) && asks() <= before)) again(false);
+        std::uint64_t least = asks();
+        if (least != kNever && resolver->made.size()) {
+          std::optional<bool> best, now;
+          for (const bool hosts : {false, true})
+            if (const std::uint64_t n = again(now = hosts); n < least) best = hosts, least = n;
+          if (now != best) again(best);
+        }
       }
     }
   }

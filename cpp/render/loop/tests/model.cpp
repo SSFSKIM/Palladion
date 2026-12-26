@@ -4159,10 +4159,17 @@ std::string World::check(const Core& core) const {
   if (const auto held = core.heldOut(); !held.empty() || !lostOut.empty()) {
     if (core.heldFor() && core.heldFor() != winnerPosition(core))
       return "hold: a position is held for one that is not the current winner";
-    const std::set<Core::PositionKey> now(held.begin(), held.end());
-    if (core.winnerStarved() ? !std::ranges::includes(now, lostOut) : now != lostOut)
-      return "hold: the positions held are not those that lost on the device (" + std::to_string(held.size()) +
-             " held, " + std::to_string(lostOut.size()) + " lost)";
+    std::set<Core::PositionKey> now(held.begin(), held.end());
+    // By the frame budget: one of its attempts was made to let go of what it held.
+    if (core.winnerStarved())
+      std::erase_if(now, [&](const auto& at) {
+        return !lostOut.contains(at) && std::ranges::any_of(core.attemptRecords(), [&](const auto& r) {
+          return pk(r.second.job, r.second.stream, r.second.pos) == at && r.second.cause != Cause::None;
+        });
+      });
+    if (now != lostOut)
+      return "hold: the positions held are not those that lost to the winner (" + std::to_string(held.size()) +
+             " held, " + std::to_string(lostOut.size()) + " lost on the device)";
     for (const auto& [j, st, pos] : held) {
       const AttemptId id = core.current(j, st, pos);
       if (id && !core.attemptDead(id) && core.phase(id) != Phase::Candidate)
