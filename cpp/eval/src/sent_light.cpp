@@ -30,8 +30,10 @@ using namespace rays;
 
 constexpr std::uint32_t kGrid = 65;       // of a formula's corners along u and along v at most
 constexpr std::uint32_t kTexels = 256;    // of an image along either side at most
+constexpr double kToldFrom = .25;         // from how many stops on an author is told that a scene's light has moved
 constexpr std::uint32_t kLooks = 9;       // instants that a scene is looked at to begin with
 constexpr unsigned kThreads = 16;
+constexpr std::size_t kAsked = 2048;      // points of all of them at which it is asked how far the light has moved
 constexpr std::size_t kShines = 16;       // things that change how they shine, with numbers of their own
 constexpr Mat4 kIdentity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 // Codes of 255, root mean square: what more places must bring, and what may lack at a moment by the numbers of others. The rays'
@@ -134,6 +136,8 @@ struct Instant {
   std::vector<Lamp> lamps;
   const LampReach* reach = nullptr;
   std::vector<V3> much;  // of each light, by which its numbers count
+  float fill = 0;        // an automatic fill's strength
+  V3 even;               // what comes evenly from far off beside suns alone
   std::vector<std::pair<double, std::uint32_t>> shining;  // the chances up to each body that shines and its own
   Eye eye;
   std::size_t stamp = 0;                                  // of all that the numbers follow
@@ -185,9 +189,12 @@ class Gatherer {
     eye(cam, out.eye);
     for (const std::uint32_t i : lamps_) lamp(now.nodes[i], i, out);
     std::array<V3, 3> sky{};
+    bool alone = true;
     for (const std::uint32_t i : lights_) {
       const EvaluatedNode& n = now.nodes[i];
       const auto kind = e_.nodes[i].light;
+      if (kind == S::LightKind::Fill && e_.nodes[i].automatic) out.fill = n.visible ? float(n[P::Illuminance][0]) : 0;
+      else alone = alone && ir::is_lamp(kind);
       if (!n.visible || (kind != S::LightKind::Sky && kind != S::LightKind::Environment)) continue;
       const float strength = float(n[P::Illuminance][0]);
       const bool even = kind == S::LightKind::Environment;
@@ -198,6 +205,8 @@ class Gatherer {
       }
       for (std::size_t k = 0; k < 3; ++k) sky[k] = sky[k] + to_light(own[k] * strength);
     }
+    for (std::size_t l = 0; alone && l < out.lamps.size(); ++l)
+      if (out.lamps[l].sun) out.even = out.even + to_light(V3{float(kDaylightColor[0]), float(kDaylightColor[1]), float(kDaylightColor[2])}) * (luminance(out.much[l]) * float(kDaylight) * std::numbers::inv_pi_v<float>);
     out.much.insert(out.much.end(), sky.begin(), sky.end());
     out.much.push_back({1, 1, 1}), out.much.push_back({0, 0, 0});
     for (const std::uint32_t i : shines_) out.much.push_back(now.nodes[i].visible ? to_light(v3(now.nodes[i][P::Emission])) : V3{});
@@ -239,6 +248,13 @@ class Gatherer {
     double until = 0;
     for (std::size_t i = 0; i < in.bodies.size(); ++i)
       if (power[i] > 0) in.bodies[i].chance = float(power[i] / all), until += power[i] / all, in.shining.push_back({until, std::uint32_t(i)});
+  }
+  /// Whether the scene says itself how bright its picture is.
+  bool exposed() const {
+    return std::ranges::any_of(std::array{P::ExposureEv100, P::Exposure}, [&](P id) {
+      return std::ranges::any_of(e_.nodes, [&](const NodePrep& n) { return n.base[std::size_t(id)].program || n.base[std::size_t(id)].values[0] != 0; }) ||
+             std::ranges::any_of(e_.tracks, [&](const TrackEval& t) { return t.property == id; });
+    });
   }
   std::size_t triangles() const {
     std::size_t n = 0;
@@ -742,6 +758,31 @@ struct Seen {
   }
 };
 
+/// How far off a surface at `at` a ray starts.
+float off(V3 at) { return 2e-5f + 5e-6f * std::max({std::fabs(at.x), std::fabs(at.y), std::fabs(at.z)}); }
+/// What a lamp gives a place, by which one that sends all of it on evenly is lit: how much, from where, and how far that is.
+std::tuple<float, V3, float> given(const Lamp& lamp, V3 o, V3 n, Random& r) {
+  V3 to = lamp.way;
+  float far = Extent::kFar, much = 0;
+  if (lamp.sun) much = std::max(0.f, dot(n, to)) * std::numbers::inv_pi_v<float>;
+  else if (lamp.radius >= 0) {  // of one lumen: a quarter of 1 / pi every way, but for its cone
+    const V3 middle = lamp.at - o;
+    const float square = std::max(dot(middle, middle), std::max(lamp.radius * lamp.radius, 1e-12f)), cosine = dot(unit(middle) * -1.f, lamp.way);
+    V3 side{2 * r() - 1, 2 * r() - 1, 2 * r() - 1};
+    side = side - middle * (dot(side, middle) / square);
+    const V3 q = middle + unit(side) * (lamp.radius * std::sqrt(r()));
+    far = std::sqrt(dot(q, q)), to = q * (1 / far);
+    much = std::max(0.f, dot(n, to)) * float(lamp.cone.at(double(cosine))) / (4 * square) * std::numbers::inv_pi_v<float> * std::numbers::inv_pi_v<float>;
+  } else {  // of one lumen: the light it gives is 1 / (pi area), over its sides
+    const V3 q = lamp.at + lamp.x * (2 * r() - 1) + lamp.y * (2 * r() - 1) - o;
+    far = std::sqrt(dot(q, q)), to = q * (1 / far);
+    float goes = -dot(lamp.way, to);
+    if (lamp.two_sided) goes = std::fabs(goes) / 2;
+    much = std::max(0.f, dot(n, to)) * std::max(0.f, goes) / (far * far) * std::numbers::inv_pi_v<float> * std::numbers::inv_pi_v<float>;
+  }
+  return {much, to, far};
+}
+
 /// `points` of them, evenly over the picture of `eye`; those from `first` on of a sequence that never repeats itself.
 Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uint32_t points, std::uint32_t rays, unsigned threads) {
   const Tracer tracer(in);
@@ -767,7 +808,6 @@ Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uin
       One& p = got[i];
       p = {true, from + way * seen.t, tracer.normal(seen, way), tracer.matter(seen)};
       V3* e = &sent[std::size_t(i) * lights];
-      const auto off = [](V3 at) { return 2e-5f + 5e-6f * std::max({std::fabs(at.x), std::fabs(at.y), std::fabs(at.z)}); };
       const auto evenly_about = [](V3 n, float u, float v) {  // by the cosine
         const float z = 2 * u - 1, a = 2 * std::numbers::pi_v<float> * v, s = std::sqrt(std::max(0.f, 1 - z * z));
         return unit(n + V3{s * std::cos(a), s * std::sin(a), z} * .9999f);
@@ -775,28 +815,6 @@ Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uin
       const auto turned = [&](V3 n) {
         const float u = r();
         return evenly_about(n, u, r());
-      };
-      // What a lamp gives a place, by which one that sends all of it on evenly is lit: how much, from where, and how far that is.
-      const auto given = [&](const Lamp& lamp, V3 o, V3 n) {
-        V3 to = lamp.way;
-        float far = Extent::kFar, much = 0;
-        if (lamp.sun) much = std::max(0.f, dot(n, to)) * std::numbers::inv_pi_v<float>;
-        else if (lamp.radius >= 0) {  // of one lumen: a quarter of 1 / pi every way, but for its cone
-          const V3 middle = lamp.at - o;
-          const float square = std::max(dot(middle, middle), std::max(lamp.radius * lamp.radius, 1e-12f)), cosine = dot(unit(middle) * -1.f, lamp.way);
-          V3 side{2 * r() - 1, 2 * r() - 1, 2 * r() - 1};
-          side = side - middle * (dot(side, middle) / square);
-          const V3 q = middle + unit(side) * (lamp.radius * std::sqrt(r()));
-          far = std::sqrt(dot(q, q)), to = q * (1 / far);
-          much = std::max(0.f, dot(n, to)) * float(lamp.cone.at(double(cosine))) / (4 * square) * std::numbers::inv_pi_v<float> * std::numbers::inv_pi_v<float>;
-        } else {  // of one lumen: the light it gives is 1 / (pi area), over its sides
-          const V3 q = lamp.at + lamp.x * (2 * r() - 1) + lamp.y * (2 * r() - 1) - o;
-          far = std::sqrt(dot(q, q)), to = q * (1 / far);
-          float goes = -dot(lamp.way, to);
-          if (lamp.two_sided) goes = std::fabs(goes) / 2;
-          much = std::max(0.f, dot(n, to)) * std::max(0.f, goes) / (far * far) * std::numbers::inv_pi_v<float> * std::numbers::inv_pi_v<float>;
-        }
-        return std::tuple{much, to, far};
       };
       const double at_u = double(r()), at_v = double(r());
       for (std::uint32_t k = 0; k < rays; ++k) {
@@ -855,7 +873,7 @@ Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uin
           for (std::size_t l = 0; l < L; ++l) {
             const Lamp& lamp = in.lamps[l];
             if (!lamp.lit || !tracer.lights(lamp.node, h)) continue;
-            const auto [much, to, far] = given(lamp, o, n);
+            const auto [much, to, far] = given(lamp, o, n, r);
             if (!(much > 0)) continue;
             V3 on = evenly;
             if (share > 0) {
@@ -1279,6 +1297,85 @@ double lacks(const Places& places, const Numbers& numbers, const Seen& seen, con
   return many ? std::sqrt(sum / double(many)) : 0;
 }
 
+/// What an automatic fill was before what surfaces send on was measured: light all round, of the colour and the amount that the
+/// surfaces' mean colour sends on of what the lamps give them, and a half of a sky or an environment that casts shadows.
+struct EarlierFill {
+  V3 color, middle;  // the surfaces' mean colour and middle
+  float area = 0, reach = 0;
+
+  static std::optional<EarlierFill> of(const S::ScenePackage& package, const std::array<double, 3>& origin) {
+    for (const S::Node* n : *package.composition()->nodes())
+      if (const S::Light* l = n->kind_as_Light(); l && l->automatic() && l->mean_color() && l->middle())
+        return EarlierFill{to_light({float(l->mean_color()->x()), float(l->mean_color()->y()), float(l->mean_color()->z())}),
+               {float(l->middle()->x() - origin[0]), float(l->middle()->y() - origin[1]), float(l->middle()->z() - origin[2])}, float(l->area()), float(l->reach())};
+    return std::nullopt;
+  }
+  /// The part of a lamp's light that fell on the surfaces on average.
+  float lands(const Lamp& lamp) const {
+    if (lamp.sun) return .25f;
+    if (!(area > 0)) return 0;
+    const V3 to = middle - lamp.at;
+    const float square = dot(to, to), away = std::sqrt(square), all = (lamp.radius >= 0 ? float(lamp.cone.share()) : 1) / area;
+    if (!(away > reach)) return all;
+    const float facing = dot(lamp.way, to) / away, goes = lamp.radius >= 0 ? float(lamp.cone.at(double(facing))) / 4 : lamp.two_sided ? std::fabs(facing) / 2 : std::max(facing, 0.f);
+    const float far = std::min(1 / area, goes / (4 * std::numbers::pi_v<float> * square));
+    return away >= 2 * reach ? far : all + (far - all) * (away / reach - 1);
+  }
+  /// By its place's normal: what comes from all round at an instant, and how much more of it from the way that the lamps' light goes to.
+  std::pair<V3, V3> at(const Instant& in) const {
+    V3 falls{0, 0, 0}, way{0, 0, 0};
+    float all = 0;
+    for (std::size_t l = 0; l < in.lamps.size(); ++l) {
+      const Lamp& lamp = in.lamps[l];
+      if (!lamp.lit) continue;
+      const V3 on = in.much[l] * lands(lamp);
+      const float much = luminance(on);
+      falls = falls + on, all += much;
+      if (lamp.sun) way = way - lamp.way * much;
+      else if (!lamp.two_sided && lamp.radius < 0) way = way + lamp.way * much;
+    }
+    V3 sent = color * falls;
+    const float mean = luminance(sent);
+    sent = V3{mean, mean, mean} * .75f + sent * .25f;
+    return {sent * (in.fill * std::numbers::inv_pi_v<float>), all > 0 ? way * (.5f / all) : V3{0, 0, 0}};
+  }
+};
+
+/// By how many stops each of some points of an instant is lit more than by an automatic fill of before, all its light together.
+void moved(const Instant& in, const Seen& seen, const Places& places, const Numbers& numbers, const EarlierFill& earlier, std::size_t most, std::vector<float>& stops) {
+  const Tracer tracer(in);
+  const std::size_t L = in.lamps.size(), lights = in.much.size(), step = std::max<std::size_t>((seen.size() + most - 1) / std::max<std::size_t>(most, 1), 1);
+  const std::size_t rays = seen.size() ? seen.free.size() / seen.size() : 0, K = places.at.size();
+  std::vector<float> w(K);
+  const auto [fill, lean] = earlier.at(in);
+  const V3 half = ((in.much[L] + in.much[L + 1]) * .5f + in.much[L + 2]) * .25f;  // of the skies' mean over all ways
+  for (std::size_t i = 0; i < seen.size(); i += step) {
+    Random r(i);
+    const V3 n = seen.n[i], o = seen.x[i] + n * off(seen.x[i]);
+    V3 lamps{0, 0, 0}, sky{0, 0, 0}, sent{0, 0, 0};
+    constexpr int kEach = 4;
+    for (std::size_t l = 0; l < L; ++l)
+      for (int k = 0; k < kEach && in.lamps[l].lit; ++k)
+        if (const auto [much, to, far] = given(in.lamps[l], o, n, r); much > 0 && !tracer.meet(o, to, far * .9999f, Tracer::Of::Way, r, in.lamps[l].node).any()) lamps = lamps + in.much[l] * (much / kEach);
+    for (std::size_t k = i * rays; k < (i + 1) * rays; ++k)
+      if (const float up = seen.ways[k].z; seen.free[k] == Extent::kFar) sky = sky + (up < 0 ? in.much[L + 2] : in.much[L] * up + in.much[L + 1] * (1 - up)) * (1.f / float(rays));
+    // By the places, whose numbers many rays found: the few of one point err, and more often to the dark side.
+    places.weigh(seen.x[i], w);
+    const std::array<std::array<float, kNumbers>, 3> by{counts(seen.toward[i], seen.open[i], seen.matte[i].x), counts(seen.toward[i], seen.open[i], seen.matte[i].y), counts(seen.toward[i], seen.open[i], seen.matte[i].z)};
+    for (std::size_t l = 0; l < lights; ++l)
+      for (std::size_t k = 0; k < K; ++k) {
+        const auto& f = numbers[l * K + k];
+        const auto here = [&](std::size_t c) { return std::inner_product(by[c].begin(), by[c].end(), f[c].begin(), 0.f); };
+        sent = sent + V3{here(0), here(1), here(2)} * (l < L + 3 ? in.much[l] * in.fill : l == L + 4 ? in.even * in.fill : in.much[l]) * w[k];
+      }
+    sent = {std::max(sent.x, 0.f), std::max(sent.y, 0.f), std::max(sent.z, 0.f)};
+    const V3 shade = seen.matte[i] + seen.mirror[i];
+    const V3 keeps{lifted(seen.open[i], seen.matte[i].x), lifted(seen.open[i], seen.matte[i].y), lifted(seen.open[i], seen.matte[i].z)};
+    const float now = luminance(shade * (lamps + sky + sent)), then = luminance(shade * (lamps + sky * .5f + (fill * std::max(1 + dot(lean, n), 0.f) + half) * keeps));
+    if (now > 0 && then > 0) stops.push_back(std::log2(now / then));
+  }
+}
+
 /// Whether something comes or goes at once from one instant to the next.
 bool cut_between(const Instant& a, const Instant& b) {
   const auto one = [](const Instant& in, const Instant& other) {
@@ -1419,6 +1516,10 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
   /// How much more is missing at a moment by some numbers than by its own.
   const auto worse = [&](const Moment& m, const Numbers& numbers) { return beside(lacks(places, numbers, m.seen, much, 1, 2), lacks(places, m.half, m.seen, much, 1, 2)); };
   for (Moment& m : looks) of_its_own(m);
+  std::vector<float> stops;
+  if (const auto earlier = EarlierFill::of(*package.package(), gather.origin()))
+    for (const Moment& m : looks)
+      if (!m.in.lamps.empty()) moved(m.in, m.seen, places, m.numbers, *earlier, kAsked / looks.size(), stops);
   const bool same = looks.size() == 1 || std::ranges::all_of(looks, [&](const Moment& m) { return worse(m, one) <= kNoStep; });
   if (same) {
     looks.resize(1), looks[0].numbers = one, kept = std::move(looks);
@@ -1497,6 +1598,16 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
       times.against.push_back(lacks(places, m.numbers, closer, much, 0, 1));
     }
   times.triangles = std::uint32_t(gather.triangles()), times.moments = std::uint32_t(kept.size());
+  if (!stops.empty()) {
+    std::ranges::nth_element(stops, stops.begin() + std::ptrdiff_t(stops.size() / 2));
+    times.moved = double(stops[stops.size() / 2]);
+    if (std::fabs(times.moved) >= kToldFrom && !gather.exposed()) {
+      char far[32];
+      std::snprintf(far, sizeof far, "%.1f", std::fabs(times.moved));
+      ir::Diagnostic& d = diagnostics.add(ir::code("LIGHT_MOVED"), std::string("what this scene's surfaces send on is measured now: its light is ") + far + " stops " + (times.moved < 0 ? "darker" : "brighter") + " than before");
+      d.measured = times.moved, d.threshold = kToldFrom;
+    }
+  }
   if (options.times) *options.times = times;
   return out;
 }

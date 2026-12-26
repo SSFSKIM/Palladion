@@ -584,6 +584,7 @@ class Runner:
     # The usage status of a manifest refused while the body's raise was being reported
     # (`_constructed`): the run's status, as the exit hook's is, whatever the raise.
     refused: int | None = None
+    measures: bool = False  # this run prints the exposure that suits the scene (--measure-exposure)
     said: set = field(default_factory=set)  # the lines of diagnostics this run printed, or need not: the script accepts them
     # Held while a line is recorded and while a run attaches or detaches: a line from another
     # thread's measurement lands in exactly one run's report.
@@ -675,6 +676,8 @@ class Runner:
 
     def _say(self, d: dict) -> None:
         """Prints a diagnostic, once a run: several jobs of one run can find the same."""
+        if d["code"] == "LIGHT_MOVED" and self.measures:
+            return
         if (line := _diagnostic_line(d)) not in self.said:
             self.said.add(line)
             print(line, file=sys.stderr)
@@ -1757,6 +1760,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
         from palladion.core.invocation import building
         things = None
         if flags.measure_exposure is not None:
+            runner.measures = True
             from .exposure import Things
             things = Things(scene)
         with things.watching() if things else contextlib.nullcontext(), building(scene, script_path, flags.blob_root), _builder_diagnostics(runner):

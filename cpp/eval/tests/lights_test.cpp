@@ -276,6 +276,30 @@ TEST(Lights, AStatedFillStandsBesideAnAutomaticOneInThePlaceOfDaylight) {
   }
 }
 
+// An author is told how far a scene's light has moved from what an automatic fill was before, and only where no exposure is stated.
+TEST(Lights, HowFarItMovedIsSaidOfASceneThatStatesNoExposure) {
+  for (const bool stated : {false, true}) {
+    Package s;
+    const auto eye = s.camera();  // it sees one floor in the open, whose other side the sun lights
+    s.base(1, P::Translation, constant({0, 0, 5}));
+    s.mesh(0);
+    s.t().root = s.frames(1);
+    const auto sun = s.light();
+    s.base(sun, P::Illuminance, constant({8}));
+    s.base(sun, P::Rotation, constant({1, 0, 0, 0}));
+    *automatic(s).mean_color = S::Vec3(.9, .9, .9);
+    if (stated) s.base(eye, P::ExposureEv100, constant({-1}));
+    ir::Diagnostics said;
+    ASSERT_TRUE(ir::build_package(s.wire(), said)) << messages(said);
+    ASSERT_EQ(said.contains("LIGHT_MOVED"), !stated) << messages(said);
+    if (stated) continue;
+    // Before: .9 of a quarter of the sun's, half as much again on what faces the way it goes; now: daylight.
+    const double was = ir::light_luminance(ir::to_light(std::array{.9, .9, .9})) / 4 * 1.5, is = kDaylight * ir::light_luminance(ir::to_light(kDaylightColor));
+    for (const auto& d : said.items())
+      if (d.code->code == "LIGHT_MOVED") EXPECT_NEAR(*d.measured, std::log2(is / was), .02);
+  }
+}
+
 // A sky is what is stated, whatever stands beside it: what things keep off of it is told apart (scene::Around).
 TEST(Lights, ASkyIsWholeBesideAFillToo) {
   for (const auto kind : {K::Sky, K::Environment})

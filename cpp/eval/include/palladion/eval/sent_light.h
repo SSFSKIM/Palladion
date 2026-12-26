@@ -71,6 +71,7 @@ struct SentLightOptions {
     double gathered = 0, traced = 0, fitted = 0;
     std::uint32_t triangles = 0, points = 0, moments = 0;
     double middle = 0;            // of the ways from a surface to what is there, the middle one
+    double moved = 0;             // by how many stops its light is more than with an automatic fill of before, the middle one of what is seen
     std::vector<double> nears;    // what is missing with 16 places, by the shares of that which `near` was tried at
     std::vector<double> lacked;   // about how many codes of 255 are missing with 1, 4, 16, ... places, the rays' own chance with them
     std::vector<double> against;  // and with `check` of each moment by itself, with nearly none of that
