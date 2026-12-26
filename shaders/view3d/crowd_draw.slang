@@ -41,7 +41,7 @@ struct Varying {
     nointerpolation float4 by : BY;       // CrowdHead's words of a copy
     nointerpolation float3 beside : BESIDE;
     nointerpolation float3 glow : GLOW;
-    nointerpolation uint2 what : WHAT;    // its draw; its slice, or in the coarse layer its level
+    nointerpolation uint4 what : WHAT;    // its draw; its slice, or in the coarse layer its level; which piece it is, and the bits of a square's side
 };
 // Rows by which a pixel (x, y, 1) is taken to q.
 float3x3 back(Leaf l) {
@@ -55,9 +55,8 @@ float3x3 back(Leaf l) {
     return o;
 }
 
-// A vertex of a copy, or of the piece of it that `piece` names: it is at `at`, px of the picture.
-Varying drawn(uint vertex, uint instance, out uint piece, out float2 at) {
-    piece = 0, at = 0.0;
+[shader("vertex")]
+Varying vsCrowd(uint vertex : SV_VertexID, uint instance : SV_InstanceID) {
     CrowdHead* head = gPush.head;
     const bool coarse = (gPush.flags & kCoarse) != 0;
     const uint i = vertex / 6 + (coarse ? found()->fine : gPush.batch == kWhole ? 0 : found()->first[gPush.batch]);
@@ -66,8 +65,8 @@ Varying drawn(uint vertex, uint instance, out uint piece, out float2 at) {
     o.at = float4(0, 0, -1, 1);
     o.by = float4(words[0], words[1], words[2], words[3]);
     o.beside = float3At(words + 4), o.glow = float3At(words + 8);
-    piece = asuint(words[12]);
-    o.what = uint2(asuint(words[7]) & ~kCrowdShown, coarse ? (i - found()->fine) * kCrowdLevels / found()->coarse : instance);
+    const uint piece = asuint(words[12]);
+    o.what = uint4(asuint(words[7]) & ~kCrowdShown, coarse ? (i - found()->fine) * kCrowdLevels / found()->coarse : instance, piece, 0);
     // Of the coarse layer's levels the k-th holds the copies from k N / kCrowdLevels on (crowdArguments).
     if (coarse) for (const uint n = found()->coarse; (o.what.y + 1) * n / kCrowdLevels <= i - found()->fine;) ++o.what.y;
     const uint last = head->poses - 1, p0 = coarse ? 0 : min(instance, last), p1 = coarse ? last : min(instance + 1, last);
@@ -77,10 +76,14 @@ Varying drawn(uint vertex, uint instance, out uint piece, out float2 at) {
         if (o.by.w * wears()[o.what.x].most < kWeight || side < kLeast * kLeast * from.corner.z * from.corner.z) return o;
     }
     const float2 size = float2(head->size);
-    const Swept all = sweptOver(head, from, to, 0.7 * (coarse ? float(head->coarse) : 1.0));
+    Swept all = sweptOver(head, from, to, 0.7 * (coarse ? float(head->coarse) : 1.0));
+    if (piece != 0) {
+        o.what.w = crowdCellBits(crowdGrid(head), coarse);
+        all = within(all, float2(cellOf(piece) << o.what.w), float(1u << o.what.w));
+    }
     if (!all.any) return o;
     const uint c = vertex % 6, e = c < 3 ? c : c == 3 ? 2 : c == 4 ? 1 : 3;
-    at = sweptAt(all, bool2((e & 1) != 0, (e & 2) != 0));
+    const float2 at = sweptAt(all, bool2((e & 1) != 0, (e & 2) != 0));
     o.q0 = mul(back(from), float3(at, 1)), o.q1 = mul(back(to), float3(at, 1));
     // Its place in the target.
     const uint2 beside = coarse ? head->lowBeside : head->beside, one = coarse ? head->low * head->coarse : head->size;
@@ -89,26 +92,6 @@ Varying drawn(uint vertex, uint instance, out uint piece, out float2 at) {
     if (all.behind) o.at.z = clamp(o.at.z, 0.0, 1.0);
     return o;
 }
-struct Cut {
-    Varying v;
-    float within[6] : SV_ClipDistance;  // px, to the four sides of its square, from the third on: Mesa 25.3's CPU driver cuts by none of the first two
-};
-[shader("vertex")]
-Cut vsCrowd(uint vertex : SV_VertexID, uint instance : SV_InstanceID) {
-    Cut o;
-    [ForceUnroll] for (uint k = 0; k < 6; ++k) o.within[k] = 1.0;
-    uint piece;
-    float2 at;
-    o.v = drawn(vertex, instance, piece, at);
-    if (piece != 0) {
-        const float side = float(crowdCell(crowdGrid(gPush.head), (gPush.flags & kCoarse) != 0));
-        const float2 from = side * float2(cellOf(piece));
-        const float4 all = float4(at - from, from + side - at);
-        [ForceUnroll] for (uint k = 0; k < 4; ++k) o.within[2 + k] = all[k];
-    }
-    return o;
-}
-
 // ---- how much of a stretch lies in the picture
 float halfSquare(float x) { x = max(x, 0.0); return 0.5 * x * x; }
 // The integral of a step at 0, softened over s, up to c.
@@ -195,6 +178,8 @@ float partsAt(float2 at, uint slice) {
     return gPush.then.Load(int3(hidingPixel(at) + int2(head->size * uint2(slice >> 1, 2)), 0))[slice & 1];
 }
 
+// A piece is no more of the copy than what lies in its square.
+bool mine(Varying i, float2 at) { return i.what.z == 0 || all(uint2(int2(floor(at))) >> i.what.w == cellOf(i.what.z)); }
 float2 pictureAt(float4 u, float4 v, float2 p) { return float2(dot(u.xy, p) + u.z, dot(v.xy, p) + v.z); }
 float2 pictureBy(float4 u, float4 v, float2 p) { return float2(dot(u.xy, p), dot(v.xy, p)); }
 struct Shown {
@@ -208,11 +193,11 @@ Shown shown(Varying i, float2 at, bool hides) {
     Shown r = {};
     CrowdHead* head = gPush.head;
     CrowdWear* d = wears() + i.what.x;
-    if (!(i.q0.z > 0 && i.q1.z > 0)) return r;
+    const float3 m = 0.5 * (i.q0 + i.q1), mx = ddx(m), my = ddy(m);  // before what ends some pixels of four and not others
+    if (!(i.q0.z > 0 && i.q1.z > 0) || !mine(i, at)) return r;
     const float z0 = 1 / i.q0.z, z1 = 1 / i.q1.z;
     const int known = hides ? seenAtOnce(at, min(z0, z1), max(z0, z1), i.what.y) : 1;
     if (known == 0) return r;
-    const float3 m = 0.5 * (i.q0 + i.q1), mx = ddx(m), my = ddy(m);
     const float2 uv = m.xy / m.z, x = (mx.xy - uv * mx.z) / m.z, y = (my.xy - uv * my.z) / m.z;
     const uint flags = d->flags;
     const float2 texel = 1.0 / max(float2(d->u.w, d->v.w), 1.0);
@@ -321,7 +306,7 @@ void fsNearest(Varying i) {
     const float2 p = q.xy / q.z;
     CrowdWear* d = wears() + i.what.x;
     const float2 x = ddx(p), y = ddy(p);
-    if (any(p < 0.0) || any(p > 1.0)) discard;
+    if (any(p < 0.0) || any(p > 1.0) || !mine(i, ownPlace(i, false))) discard;
     float a = i.by.w;
     if ((d->flags & kCrowdPicture) != 0) a *= nonuniform(d->picture).SampleGrad(nonuniform(d->read), pictureAt(d->u, d->v, p), pictureBy(d->u, d->v, x), pictureBy(d->u, d->v, y)).a;
     if (a < kWeight) discard;

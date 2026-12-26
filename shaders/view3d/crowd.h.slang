@@ -102,7 +102,8 @@ uint crowdGrid(CrowdHead* head) {
     while (k < kCrowdGrids && f->cells[k] > head->room) ++k;
     return k;
 }
-uint crowdCell(uint grid, bool coarse) { return (coarse ? 16u : 8u) << grid; }  // px
+uint crowdCellBits(uint grid, bool coarse) { return (coarse ? 4u : 3u) + grid; }  // 2 to it px are a square's side
+uint crowdCell(uint grid, bool coarse) { return 1u << crowdCellBits(grid, coarse); }
 uint cellWord(uint2 cell) { return 1u + cell.x + (cell.y << 15); }  // of a record; 0: it is whole
 uint2 cellOf(uint word) { return uint2((word - 1u) & 0x7FFFu, (word - 1u) >> 15); }
 float2 crowdOnto(CrowdHead* head, float3 p) { return p.xy / p.z * head->focal + head->middle; }
@@ -158,4 +159,12 @@ bool reaches(Swept s, float2 from, float side) {
     const float2 m = from + 0.5 * side, at = float2(dot(m, s.u), dot(m, float2(-s.u.y, s.u.x)));
     const float half = 0.5 * side * (abs(s.u.x) + abs(s.u.y));
     return all(at + half > s.lo) && all(at - half < s.hi);
+}
+// The part of it that spans a square: past that at its corners, where it lies aslant.
+Swept within(Swept s, float2 from, float side) {
+    const float2 m = from + 0.5 * side, at = float2(dot(m, s.u), dot(m, float2(-s.u.y, s.u.x)));
+    const float half = 0.5 * side * (abs(s.u.x) + abs(s.u.y));
+    s.lo = max(s.lo, at - half), s.hi = min(s.hi, at + half);
+    s.any = s.any && all(s.hi > s.lo);
+    return s;
 }
