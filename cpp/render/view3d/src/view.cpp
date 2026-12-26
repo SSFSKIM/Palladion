@@ -12,6 +12,7 @@
 #include <optional>
 #include <stdexcept>
 #include <unordered_map>
+#include <utility>
 
 #include "palladion/graph/forms.h"
 #include "palladion/graph/graph.h"
@@ -1106,13 +1107,14 @@ Bytes queues(const SizeContext& c, bool apple, bool shaded, Sizes& s, Bytes tran
 // abi::EdgeFrame's place among a view's records: after all else.
 Bytes edges_at(const FrameData& f, bool lit) { return ((lit ? numbered_records(f) + lit_step::bytes(f) : whole_records(f)) + 15) & ~Bytes(15); }
 // The air of a view of one step, behind its uniforms and before the tiles listed there. Of such a view every tile that it
-// resolves is listed: first those that have something in the air, which alone are worth the kernel that asks for it.
+// resolves is listed: first those that have a body in the air and those that have something else there, which alone are worth
+// the kernels that ask for it.
 AirPicture air_picture(const FrameData& f, U width, U height) { return {width, height, raster_step::target_of(f, width, height).margin}; }
 Bytes air_of(const FrameData& f, U width, U height) { return air_bytes(*f.source, air_picture(f, width, height)); }
 Bytes tile_bytes(const void* context, U width, U height, TileResolve choice) {
   const auto listed = listed_tiles(context, choice).size();
   if (frame(context).source->scene3->densities.empty()) return listed_bytes(listed);
-  return listed_bytes(listed ? listed : std::size_t((width + 7) / 8) * ((height + 7) / 8)) + (abi::kTilesPerRow - 1) * sizeof(U);
+  return listed_bytes(listed ? listed : std::size_t((width + 7) / 8) * ((height + 7) / 8)) + 2 * (abi::kTilesPerRow - 1) * sizeof(U);  // three lists
 }
 
 // Films (see_through.slang) are blended where nothing asks which entity a pixel shows.
@@ -1251,7 +1253,7 @@ void prepare_step(const CpuContext& c, bool lists, bool lit, TileResolve choice,
     put_air(*f.source, picture, k, v.air_draw, v.air_look, U(table_words(f) - body_words(f)), behind.first(air));
     behind = behind.subspan(air), written += air;
     const auto split = air_tiles(*f.source, picture, k, tiles);
-    list(split.some), list(split.none);
+    list(split.bodies), list(split.some), list(split.none);
   } else {
     list(tiles);
   }
@@ -1454,8 +1456,18 @@ bool draw_chunks(RecordContext& c, gpu::PassEncoder& e, const raster_step::Pipel
 enum Pipeline : U { OpaqueMesh, BuildMesh, BuildCards, ResolveLists, MakeArguments, FirstTail, FoldLists = FirstTail + 4, LimitedResolve, ListedResolve, CutMesh, BlendFilms,
                     SortTiles, CardSurfaces, JoinLists, CardResolve,  // the last with its other two, as ResolveLists, LimitedResolve, ListedResolve
                     OpaqueCutMesh = 4 };
-// How far on in a frame's pipelines (images_step::of_frame) those lie that know what the air holds: 0 where it holds nothing.
-U in_air(const FrameData& f, std::span<gpu::Pipeline* const> pipelines) { return f.source->scene3->densities.empty() ? 0 : U(pipelines.size() / 2); }
+// Of a frame whose air holds something, each of its pipelines (images_step::of_frame) is there three times (images_step::with_air):
+// `part` of them that don't ask the air, as many that do, and those that find bodies there as well. `all`: where those begin that
+// know everything that the frame's air holds.
+struct InAir {
+  U part, all;
+};
+InAir in_air(const FrameData& f, std::span<gpu::Pipeline* const> pipelines) {
+  const auto& s = *f.source->scene3;
+  if (s.densities.empty()) return {U(pipelines.size()), 0};
+  const U part = U(pipelines.size() / 3);
+  return {part, body_count(s) ? 2 * part : part};
+}
 // engine.lit3d's resolves once more, before the last: whole, limited, by tiles, for each of LitFor's frames past the first; and then what
 // does the pixels that they leave, for a frame without light from all round and for one with it.
 enum LitFor : U { Suns = 1, Around = 2, kLitFor = 4 };
@@ -1507,7 +1519,7 @@ void join_cards(RecordContext& c) {
   push.step = addr(0), push.draws = addr(1), push.heads = addr(2), push.nodes = addr(3), push.report = addr(4) + offsetof(Report, samples);
   push.opaque_color = addr(5), push.opaque_draw = e->handle(c.uses[6][0]), push.opaque_depth = e->handle(c.uses[7][0]);
   push = shaded_order(push);
-  e->dispatch(c.pipelines[in_air(f, c.pipelines) + JoinLists], &push, sizeof push, (c.width + 7) / 8, (c.height + 7) / 8);
+  e->dispatch(c.pipelines[in_air(f, c.pipelines).all + JoinLists], &push, sizeof push, (c.width + 7) / 8, (c.height + 7) / 8);
   e->end();
 }
 
@@ -1551,7 +1563,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
                                                    : gpu::RenderArea{};
   const gpu::Attachment extent{.use = 10, .discard = true, .store = false};
   gpu::Attachment targets[] = {{.use = 2}, {.use = 3}, {.use = 4}};  // where a kernel shades, no colour
-  const U air = in_air(f, c.pipelines);
+  const auto [part, air] = in_air(f, c.pipelines);
   targets[shaded ? 1 : 2].store = lists || air;  // the depth, for the build and for the air before it
   const gpu::Attachment film{.use = film_use};
   auto* e = films ? c.list.render(c.pass, {&film, 1}, blended ? area : gpu::RenderArea{})
@@ -1572,8 +1584,8 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
   }
   auto* counts = regions::CounterScope::current();
   const U lit_for = (v.around.empty() ? 0 : Around) | (lit && !has_panel(*f.source->scene3) ? Suns : 0);
-  const auto lit_pipeline = [&](U from, U which) { return c.pipelines[(air ? from + air : U(c.pipelines.size())) - 1 - kLitResolves + which]; };
-  // Which of the resolves: whole, limited, by tiles. `from`: 0, or `air`.
+  const auto lit_pipeline = [&](U from, U which) { return c.pipelines[from + part - 1 - kLitResolves + which]; };
+  // Which of the resolves: whole, limited, by tiles. `from`: where its part begins (InAir).
   const auto resolver = [&](U from, U which) {
     if (pictures) return c.pipelines[from + CardResolve + which];
     if (lit && lit_for) return lit_pipeline(from, (lit_for - 1) * kResolves + which);
@@ -1640,24 +1652,24 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
         // Those of the chunk's rows; one that two chunks share is in both, and each resolves its own rows of it.
         const U across = (c.width + 7) / 8;
         push.width = U(c.chunk.begin) | U(c.chunk.end) << 16;
-        const auto draw = [&](std::span<const U> of, Bytes place, U from_air, bool always) {
+        Bytes place = air_of(f, c.width, c.height);
+        const auto draw = [&](std::span<const U> of, U part_at, bool always) {
+          const Bytes here = std::exchange(place, place + listed_bytes(of.size()));
           const auto from = std::ranges::lower_bound(of, U(c.chunk.begin) / 8 * across);
           const auto to = std::ranges::lower_bound(of, (U(c.chunk.end) + 7) / 8 * across);
           if (from == to && !always) return;
           const U count = std::max(1u, U(to - from));  // with none, a tile outside the chunk's rows
-          push.first_row = U(from - of.begin()) + U(place / sizeof(U));
+          push.first_row = U(from - of.begin()) + U(here / sizeof(U));
           if (counts) counts->view_resolve_pixels += Bytes(to - from) * 64;
-          e->dispatch(resolver(from_air, 2), &push, sizeof push, (threads == Threads::Pixels ? 1 : 8) * std::min(count, abi::kTilesPerRow),
+          e->dispatch(resolver(part_at, 2), &push, sizeof push, (threads == Threads::Pixels ? 1 : 8) * std::min(count, abi::kTilesPerRow),
                       (count + abi::kTilesPerRow - 1) / abi::kTilesPerRow);
         };
         if (air) {
           const U k = c.nodes.front()->params[2].u;
           const auto split = air_tiles(*f.source, air_picture(f, c.width, c.height), k, tiles);
-          const Bytes first = air_of(f, c.width, c.height);
-          draw(split.some, first, air, false);
-          draw(split.none, first + listed_bytes(split.some.size()), 0, false);
+          draw(split.bodies, 2 * part, false), draw(split.some, part, false), draw(split.none, 0, false);
         } else {
-          draw(tiles, 0, 0, true);
+          draw(tiles, 0, true);
         }
         e->end();
         return;
