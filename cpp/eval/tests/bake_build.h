@@ -334,6 +334,20 @@ struct Blocks : Changing {
     k.Set(std::move(its));
     return add(std::move(k), 0, "Cloth");
   }
+  /// Has a pin of its own tie these points of the cloth of Bake `its` to a node.
+  S::BakePinT& tied(std::uint32_t its, std::vector<std::uint32_t> points, std::uint32_t to) {
+    S::NodeKindUnion k;
+    k.Set(S::PinT{});
+    S::BakePinT ties;
+    ties.node = add(std::move(k), 0, "Pin"), ties.with = to;
+    base(ties.node, S::PropertyId::Strength, constant({1}));
+    flatbuffers::FlatBufferBuilder fbb;
+    ties.points = std::make_unique<S::ResourceRef>(ref(finish(fbb, S::CreateRowListDirect(fbb, &points))));
+    auto& reads = pkg->composition->nodes[its]->kind.AsBake()->reads;
+    reads.push_back(std::make_unique<S::BakeReadT>());
+    reads.back()->to = 0, reads.back()->what.Set(std::move(ties));
+    return *reads.back()->what.AsBakePin();
+  }
   std::uint32_t cloth = 0;
   S::BakePinT& held() { return *run().reads[1]->what.AsBakePin(); }
   S::BakeBodyT& on() { return *run().reads[0]->what.AsBakeBody(); }

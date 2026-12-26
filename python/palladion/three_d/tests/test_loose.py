@@ -262,6 +262,18 @@ def test_a_cloth_that_meets_none_of_them_is_a_run_of_its_own():
     assert its.With() == 0xFFFFFFFF
 
 
+def test_a_cloth_tied_to_a_loose_thing_is_in_its_run():
+    scene = P.Scene(fps=24)
+    floor, pole = P.Box(4, 4, .1).shift((0, 0, -.05)), P.Cylinder(radius=.03, height=2).shift((0, 0, 1))
+    flag = P.Cloth(width=1, height=.6, spacing=.1, pinned=(P.LEFT, pole)).shift((.55, 0, 1.6))
+    scene.add(floor, P.Loose(pole, touches=floor), flag)
+    scene.play(P.Wait(1))
+    p = Package(scene)
+    (at, _, _), (_, its, on) = pair(p)
+    tie = next(r for r in p.reads(its) if isinstance(r, fb.BakePin))
+    assert its.With() == at and not on and p.nodes[tie.With()].TypeName() == b"Cylinder"
+
+
 def test_together_they_go_in_the_finer_steps():
     scene = P.Scene(fps=60)
     ball = P.Sphere(radius=.1).shift((0, 0, 1))

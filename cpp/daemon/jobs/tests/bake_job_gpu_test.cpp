@@ -262,6 +262,20 @@ TEST(BakeJob, CopiesFallAsLargeAsEachIs) {
 }
 
 // A cloth that lies askew in its own space over two blocks: it falls on the upper, which stands, and is drawn where it is.
+/// What a drawn sample of a cloth says of its points.
+template <class File>
+std::vector<ir::ShapePoint> points(Studio& s, const File& file) {
+  palladion::sim::Digest id;
+  std::ranges::copy(file, reinterpret_cast<char*>(id.data()));
+  const palladion::sim::Store store{s.daemon.roots.blobs};
+  const auto bytes = store.get(id, fs::file_size(store.path(id))).value();
+  ir::ShapeHead h;
+  std::memcpy(&h, bytes.data(), sizeof h);
+  std::vector<ir::ShapePoint> out;
+  for (std::uint32_t v = 0; v < h.points; ++v) out.push_back(ir::shape_point(h, bytes.data(), v));
+  return out;
+}
+
 TEST(BakeJob, AClothAndWhatItFallsOnAreOneRun) {
   Studio s;
   palladion::eval::test::Blocks blocks(2, 30);
@@ -273,21 +287,27 @@ TEST(BakeJob, AClothAndWhatItFallsOnAreOneRun) {
   EXPECT_EQ(s.build(blocks).bakes()->Get(0)->done(), 31u);
   const auto files = s.drawn(blocks.cloth);
   ASSERT_EQ(files.size(), 31u);
-  const auto points = [&](std::size_t n) {
-    palladion::sim::Digest id;
-    std::ranges::copy(files[n], reinterpret_cast<char*>(id.data()));
-    const palladion::sim::Store store{s.daemon.roots.blobs};
-    const auto bytes = store.get(id, fs::file_size(store.path(id))).value();
-    ir::ShapeHead h;
-    std::memcpy(&h, bytes.data(), sizeof h);
-    std::vector<ir::ShapePoint> out;
-    for (std::uint32_t v = 0; v < h.points; ++v) out.push_back(ir::shape_point(h, bytes.data(), v));
-    return out;
-  };
-  const auto first = points(0), soon = points(3), last = points(30);
+  const auto first = points(s, files[0]), soon = points(s, files[3]), last = points(s, files[30]);
   EXPECT_NEAR(first[0].place[2], 0, 1e-4); EXPECT_NEAR(first[16].place[0], 1, 1e-4) << "in its own space";
   EXPECT_NEAR(soon[0].place[1], -9.81 * .01 / 2, 6e-3) << "down is its y"; EXPECT_NEAR(soon[0].speed[1], -.981, .06);
   EXPECT_NEAR(last[8 * 17 + 8].place[1], .4 - .5, 6e-3) << "its middle lies on the upper block"; EXPECT_LT(last[0].place[1], -.3) << "and its corners hang";
+}
+
+TEST(BakeJob, WhatIsTiedToALooseThingFallsWithIt) {
+  Studio s;
+  palladion::eval::test::Blocks blocks(2, 30);
+  const std::uint32_t middle = 8 * 17 + 8, its = blocks.covered({blocks.blocks[1]}, .7, s.start(), 64, 17);
+  blocks.tied(its, {middle}, blocks.blocks[1]);
+  s.build(blocks);
+  const auto& r = s.bake();
+  ASSERT_TRUE(r.whole()) << diagnostics(r.outcome());
+  s.build(blocks);
+  const auto files = s.drawn(blocks.cloth);
+  ASSERT_EQ(files.size(), 31u);
+  EXPECT_NEAR(points(s, files[0])[middle].place[1], 0, 1e-4);
+  const auto last = points(s, files[30]);
+  EXPECT_NEAR(last[middle].place[1], -.1, 5e-3) << "the block falls a tenth of a metre and its place over it goes along";
+  EXPECT_LT(last[0].place[1], -.3) << "and the rest hangs from there";
 }
 
 TEST(BakeJob, AClothTornApartSaysWhenAndKeepsWhatWasSound) {

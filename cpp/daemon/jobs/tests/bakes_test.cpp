@@ -974,6 +974,7 @@ TEST(Together, TheirNamesHangOnAllOfBoth) {
   EXPECT_EQ(same([](Blocks&, S::BakeT& b) { b.reads.erase(b.reads.begin()); }), 0u) << "which of them it meets";
   EXPECT_EQ(same([](Blocks& f, S::BakeT&) { f.set(f.cloth, P::Translation, {-.5, -.4, .6}); }), 0u) << "where it lies among them";
   EXPECT_EQ(same([](Blocks& f, S::BakeT&) { f.turns(f.floor, P::Translation, {0, 0, -.05}, {0, 0, .3}, 10, 20); }), 24u + 11);
+  EXPECT_EQ(same([](Blocks& f, S::BakeT&) { f.tied(std::uint32_t(f.pkg->composition->nodes.size() - 1), {0}, f.blocks[1]); }), 0u) << "what it is tied to";
   EXPECT_EQ(same([](Blocks& f, S::BakeT&) { f.set(f.cloth, P::BaseColor, {1, 0, 0}); }), plain.size());
 }
 
@@ -987,6 +988,15 @@ TEST(Together, WhatCannotBeIsRefusedByWhatIsWrongWithIt) {
       {[](Blocks& f, S::BakeT&) { f.set(f.cloth, P::Translation, {-.5, -.5, .43}); }, "inside Box at line"},
       {[](Blocks& f, S::BakeT&) { f.turns(f.cloth, P::Translation, {-.5, -.5, .6}, {0, 0, .6}, 5, 10); }, "lies in something that moves"},
       {[](Blocks& f, S::BakeT&) { f.covered({f.blocks[0]}, .8, kStart); }, "meets several cloths"},
+      {[](Blocks& f, S::BakeT&) { f.tied(std::uint32_t(f.pkg->composition->nodes.size() - 1), {0, 1}, f.blocks[1]); }, ""},
+      {[](Blocks& f, S::BakeT&) {
+         S::BakePinT& p = f.tied(std::uint32_t(f.pkg->composition->nodes.size() - 1), {0}, f.blocks[1]);
+         flatbuffers::FlatBufferBuilder fbb;
+         const std::vector<std::uint32_t> among{0, 1, 2};
+         p.among = std::make_unique<S::ResourceRef>(f.ref(finish(fbb, S::CreateRowListDirect(fbb, &among))));
+         p.shares = std::make_unique<S::ResourceRef>(f.ref(column_data(std::vector<float>{.5, .25, .25})));
+       },
+       "hangs from points of Box"},
   };
   for (const auto& [change, why] : cases) {
     Blocks f(2, 20);
