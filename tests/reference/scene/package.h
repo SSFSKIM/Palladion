@@ -34,10 +34,8 @@ struct Reading {
 };
 
 struct Choices {
-  double fill_reach = 1.2;  // metres
-  double fill_lean = 0.5;   // the light definition's g; engines before c5/fill-way have 0
+  std::optional<double> fill_reach;  // metres; without it the package's, or 1.2
   bool fill_whole = false;  // Fill::whole
-  double sky_sent_on = 0.5; // send_on's share; engines before c5/light-50 have 0
   int mirror_steps = 0;     // World::steps
   bool all_light = false;   // World::all_light: no fill, and a sky sends nothing on
   bool grid = false;        // a formula as the triangles its u_samples by v_samples make, not as itself

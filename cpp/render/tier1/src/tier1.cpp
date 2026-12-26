@@ -512,9 +512,16 @@ void light_uniforms(const S::Tier1Section& t, std::uint32_t step, double exposur
   ir::FillValue fill;
   if (const S::FillLight* f = t.fill()) {
     const std::uint32_t at = f->steps() && f->steps()->size() ? f->steps()->Get(step) : 0;
-    fill = {floats(*f->values()->Get(at)), f->lean() ? floats(*f->lean()->Get(at)) : std::array<float, 3>{}};
+    fill = {floats(*f->values()->Get(at))};
   }
-  const auto open = ir::OpenLight::of(around, fill);
+  ir::SentValue sent;
+  std::size_t places = 0;
+  if (const S::SentAround* s = t.sent()) {
+    places = s->places()->size();
+    const std::size_t from = 12 * places * (s->steps() && s->steps()->size() ? s->steps()->Get(step) : 0);
+    for (std::size_t i = 0; i < 12 * places; ++i) sent.at[i / 12][i / 4 % 3][i % 4] = s->values()->Get(flatbuffers::uoffset_t(from + i));
+  }
+  const auto open = ir::OpenLight::of(around, fill, sent, places);
   for (std::size_t c = 0; c < 3; ++c) u.env[c] = float(open.level[c] * exposure);
   for (std::size_t k = 0; k < 9; ++k) (k < kMaxLights ? u.lightDir[k][3] : u.env[3]) = float(open.slope[k / 3][k % 3] * exposure);
   const std::uint32_t lights = t.lamps() ? t.lamps()->size() : 0;
@@ -1188,7 +1195,7 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
   PreparedPtr p(new Prepared);
   p->draw_count = ndraws + ncards;
   bool per_step = view.steps()->size() > 1 || (t1.sky() && t1.sky()->values()->size() > 1) ||
-                  (t1.fill() && t1.fill()->values()->size() > 1);
+                  (t1.fill() && t1.fill()->values()->size() > 1) || (t1.sent() && t1.sent()->steps() && t1.sent()->steps()->size());
   for (uint32_t l = 0; l < nlights; ++l) per_step = per_step || t1.lamps()->Get(l)->values()->size() > 1;
   for (uint32_t c = 0; c < ncards; ++c) per_step = per_step || t1.cards()->Get(c)->plane()->size() > 1;
   for (uint32_t i = 0; i < ndraws; ++i) {

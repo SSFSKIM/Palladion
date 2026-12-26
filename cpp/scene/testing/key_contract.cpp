@@ -166,7 +166,10 @@ std::vector<std::uint8_t> rich_snapshot(bool usual_light) {
     s.tier1->fill = std::make_unique<S::FillLightT>();
     s.tier1->fill->values = {S::Vec3f(0.0625f, 0.125f, 0.25f), S::Vec3f(0.03125f, 0.0625f, 0.125f)};
     s.tier1->fill->steps = {0, 1};
-    s.tier1->fill->lean = {S::Vec3f(0.25f, -0.125f, 0.5f), S::Vec3f(0.25f, -0.125f, 0.75f)};
+    s.tier1->sent = std::make_unique<S::SentAroundT>();
+    s.tier1->sent->places = {S::Vec3f(0.25f, -0.125f, 0.5f), S::Vec3f(0.5f, 1.0f, 0.75f)}, s.tier1->sent->reaches = {0.5f, 1.5f};
+    for (int k = 0; k < 60; ++k) s.tier1->sent->values.push_back(0.0625f * float(k % 7) + 0.5f);
+    s.tier1->sent->steps = {0, 1}, s.tier1->sent->near = 0.75f;
   }
 
   auto mesh = std::make_unique<S::Tier1DrawT>();

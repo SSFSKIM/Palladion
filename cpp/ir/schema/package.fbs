@@ -2331,14 +2331,17 @@ struct SentLightKey { of:SentLightOf; node:uint; }  // the Lamp's, the Shine's; 
 
 /// What the scene's surfaces send on of its light, over every bounce, measured by the build from what the camera sees
 /// (cpp/eval sent_light.h). A surface at x that faces n gets from each light, times that light, in each colour
-///   sum over the places k of w_k (a + b . n),   w_k = v_k / sum v,   v_k = p_k / (1 + p_k |x - place_k|^2)^4,   p_k = 1 / (12 reach_k^2)
-/// with (a, b) the four numbers of the moment, the light, the place and the colour; at a time between two moments, those evenly between.
+///   min(o / .1, 1) sum over the places k of w_k (a + A / o b . t - (1 - A) c),   w_k = v_k / sum v,   v_k = p_k max(1 - p_k |x - place_k|^2, 0)^3,   p_k = 1 / (4.5 reach_k)^2
+/// (where none reaches, v_k = p_k / (1 + p_k |x - place_k|^2)^4), with (a, b, c) the five numbers of the moment, the light, the place and the colour; at a time between two moments, those evenly
+/// between. o is how open it is, 1, less where something stands nearer than `near`, and A = o / (1 - .9 m (1 - o)) what one whose
+/// matte color is m keeps of even light, as what stands there sends light on too. t is by which way that light comes: n, less 3/2 of the
+/// mean of the ways of even light, each by what is kept off along it.
 table SentLight {
   places:[Vec3] (id: 0);         // in the world, at most 64
   reaches:[float] (id: 1);       // of each, above 0
   lights:[SentLightKey] (id: 2);
   frames:[long] (id: 3);         // the moments, ascending. Of two that are neighbours the first holds until the second
-  numbers:ResourceRef (id: 4);   // a ColumnData of singles: by moment, then light, then place, then colour, then a and b
+  numbers:ResourceRef (id: 4);   // a ColumnData of singles: by moment, then light, then place, then colour, then a, b and c
   near:double = 1.2 (id: 5);     // above 0: what stands nearer to a surface than this keeps some of it off
 }
 

@@ -10,7 +10,19 @@
 #define VIEW_ALL_ROUND
 #include "sky/parts.slang"
 #endif
-struct AroundLight { float4 overhead, horizon, ground, fill, lean; };  // the last: ir::FillValue's
+static const uint kFillPlaces = 64u, kFillSlabs = 64u;  // places at most; slabs of an axis
+static const float kFillDeep = .1;  // less open than this, a surface gets of what the places say the less (ir/light.h kSentDeep)
+// What the scene's surfaces send back of its lights, as the build measured it (ir's): places in the world, each with what
+// arrives there on a surface that faces `way`: for a colour x + dot(yzw, way).
+struct FillPlace { float4 red, green, blue, less; };
+struct AroundLight {
+    float4 overhead, horizon, ground, fill;  // fill.w: how many places there are
+    // Slabs across x, y and z, finer about the middle of the places: slab (asinh((x - middle) finer) - first) slabs.
+    float4 middle, finer, first, slabs;
+    uint2 near[3u * kFillSlabs];  // by axis, then slab: a bit for each place that reaches there
+    float4 at[kFillPlaces];       // w: 1 over the square of how far a place counts
+    FillPlace place[kFillPlaces];
+};
 
 // Where a view's Rounds are (sky/parts.slang).
 struct LitRound {
@@ -76,7 +88,7 @@ float shareAt(Lit* lit, uint lamp, int2 p, Surface at) {
 uint2 lampsFor(Lit* lit, uint thing) {
     return lit->reach != 0u ? lampsThatLight((uint*)(uint64_t(lit->camera) + uint64_t(lit->reach)), thing) : uint2(~0u);
 }
-// VIEW_SUNS: a kernel of a frame of suns alone, which then reads no table and keeps few enough registers for more pixels at once.
+// VIEW_SUNS: a kernel of a frame without a rectangle or a ball, which then reads no table and keeps few enough registers for more pixels at once.
 #ifdef VIEW_SUNS
 static const uint kLitLamps = 1u << kLampDirectional | 1u << kLampSun;
 #else
@@ -111,19 +123,91 @@ struct AllArrives : IArriving {
 }
 
 #ifdef VIEW_ALL_ROUND
+// What of a fill gets to a matte surface of `color` that is `open` to so much of it: what stands in the way is lit by the fill
+// too and sends it on, taken to be of the surface's own colour, over and over. That is why the hollows of a red thing are
+// red and not grey. Fitted to crowds of balls of four colours lit with seven bounces: 3.4 codes RMS of them, 2.8 to 4.4 by
+// the crowd, where the openness alone is 4 to 34 off, too dark.
+float3 openByBounces(float open, float3 color) { return open / (1.0 - .9 * saturate(color) * (1.0 - open)); }
+
+// The places' light at a point, by how near each is: on a surface to which even light comes from `toward`, its normal where
+// all is open, `open` of it, and `keeps` with what stands near sends on; and from the way `r`. In the bottom of a joint nothing arrives.
+void sentBack(AroundLight* c, float3 at, float3 toward, float3 r, float open, float3 keeps, out float3 facing, out float3 from) {
+    float all = 0.0;
+    float4 red = 0.0, green = 0.0, blue = 0.0;
+    float3 lacks = 0.0;
+    // Of each axis the slab that the point lies in says which places reach there: a handful are in all three.
+    const float3 x = (at - c->middle.xyz) * c->finer.xyz, y = sign(x) * log(abs(x) + sqrt(x * x + 1.0));
+    const uint3 slab = uint3(clamp((y - c->first.xyz) * c->slabs.xyz, 0.0, float(kFillSlabs - 1u)));
+    uint2 left = c->near[slab.x] & c->near[kFillSlabs + slab.y] & c->near[2u * kFillSlabs + slab.z];
+    [loop] for (uint half = 0; half < 2u; ++half)
+        [loop] for (uint bits = left[half]; bits != 0u; bits &= bits - 1u) {
+            const uint k = 32u * half + firstbitlow(bits);
+            const float3 d = c->at[k].xyz - at;
+            const float t = 1.0 - dot(d, d) * c->at[k].w;
+            if (t <= 0.0) continue;
+            const FillPlace f = c->place[k];
+            const float w = c->at[k].w * t * t * t;
+            all += w, red += w * f.red, green += w * f.green, blue += w * f.blue, lacks += w * f.less.rgb;
+        }
+    if (all == 0.0) {  // beyond them all, where no camera looked when they were made
+        [loop] for (uint k = 0; k < uint(c->fill.w); ++k) {
+            const float3 d = c->at[k].xyz - at;
+            const float t = 1.0 / (1.0 + dot(d, d) * c->at[k].w), w = c->at[k].w * t * t * t * t;
+            const FillPlace f = c->place[k];
+            all += w, red += w * f.red, green += w * f.green, blue += w * f.blue, lacks += w * f.less.rgb;
+        }
+    }
+    const float3 a = float3(red.x, green.x, blue.x), along = float3(dot(red.yzw, toward), dot(green.yzw, toward), dot(blue.yzw, toward));
+    const float4 b = float4(1.0, r);
+    facing = max(a + along * keeps / max(open, 1e-4) - lacks * (1.0 - keeps), 0.0) / all * min(open / kFillDeep, 1.0);
+    from = max(float3(dot(red, b), dot(green, b), dot(blue, b)), 0.0) / all;
+}
+
+// How much of what stands about a surface is near enough to keep off a fill's light, and by which way that light comes to it.
+// Opens is told of all that stands in a sky's way, and without a sky of what does in the fill's, which is near. The near part of
+// the first lies about where all of it does.
+struct NearBy {
+    float share;
+    float3 toward;
+};
+NearBy nearBy(Round round, float3 normal) {
+    NearBy o = { 0.0, normal };
+    if (round.opens.a.x < .997 * kAllOpen || round.part.w < .997) {
+        o.share = saturate((1.0 - round.part.w) / max(1.0 - evenlyOpen(round.opens), 1e-3));
+        o.toward += (openToward(round.opens, round.about) - round.about) * o.share;
+    }
+    return o;
+}
+// What a matte surface of `color` gets of the fill and of what surfaces send on.
+float3 filled(AroundLight* c, Round round, float3 at, float3 normal, float3 color) {
+    const float3 keeps = openByBounces(round.part.w, color);
+    float3 facing = 0.0, from;
+    if (c->fill.w > 0.0) sentBack(c, at, nearBy(round, normal).toward, normal, round.part.w, keeps, facing, from);
+    return c->fill.rgb * keeps + facing;
+}
+
 // The sky and the fill, of which what `round` says arrives: of the mirrored part of the sky as much as its lobe finds open. Where
 // the shaded normal is not the one that this is told about, the eye is put where that one would mirror it alike.
 float3 allRound(AroundLight* c, Scattering s, Lobe lobe, Round round) {
     const float4 part = round.part;
     const float3 even = c->overhead.rgb * part.x + c->horizon.rgb * part.y + c->ground.rgb * part.z;
     const float3 mirrored = skyLight(s, lobe, c->overhead.rgb, c->horizon.rgb, c->ground.rgb).mirrored;
-    const float3 fill = c->fill.rgb * max(1.0 + dot(c->lean.xyz, s.normal), 0.0);
-    float3 open = 1.0;
-    if (round.opens.a.x < .997 * kAllOpen) {
+    const NearBy close = nearBy(round, s.normal);
+    float3 open = 1.0, glossily = part.w;
+    if (round.opens.a.x < .997 * kAllOpen || part.w < .997) {
         const float3 goes = s.normal * (2.0 * dot(s.normal, s.toEye)) - s.toEye, eye = round.about * (2.0 * dot(round.about, goes)) - goes;
         open = mirroredOpen(s.f0, s.width, mul(openFrame(round.about), eye), round.opens.a, round.opens.b);
+        glossily = 1.0 - .75 * (1.0 - open) * close.share;  // a mirror that has a near thing in the way sees that, which is lit less
     }
-    return lobe.matte * even + mirrored * open + evenLight(s, lobe, fill).total() * part.w;
+    const float3 keeps = openByBounces(part.w, s.diffuse);
+    float3 fill = c->fill.rgb * keeps, glossy = c->fill.rgb * glossily;
+    if (c->fill.w > 0.0) {
+        float3 facing, from;
+        sentBack(c, s.position, close.toward, s.normal * (2.0 * dot(s.normal, s.toEye)) - s.toEye, part.w, keeps, facing, from);
+        fill += facing, glossy += from * glossily;
+    }
+    const LampLight near = evenLight(s, lobe, 1.0);
+    return lobe.matte * even + mirrored * open + near.diffuse * fill + near.mirrored * glossy;
 }
 #endif
 
