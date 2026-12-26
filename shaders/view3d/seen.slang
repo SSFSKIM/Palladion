@@ -4,7 +4,7 @@
 struct Seen {
     float z;
     float2 slope;
-    uint id, rg, ba;  // as Frag's
+    uint id, rg, ba;  // as Frag's, whose alpha has the sign where the colour is shown as it is though its draw sends light
     uint mask;
 };
 uint* seenPool() { return gRes.nodes + placeWords(gScene.step[0].size.xy); }
@@ -25,6 +25,6 @@ Seen seenAt(uint place) {
         o.slope = unpackSlopes(o.z, v.z), alpha = opacityOf(v.x), c = unpackLight(v.w);
     }
     c *= alpha;
-    o.rg = packHalf2(c.r, c.g), o.ba = packHalf2(c.b, alpha);
+    o.rg = packHalf2(c.r, c.g), o.ba = packHalf2(c.b, alpha) | ((v.x & kCard) == 0u && isShown(v.w) ? 1u << 31 : 0u);
     return o;
 }

@@ -22,10 +22,10 @@ uint placeWords(uint2 size) { return 4u * kNear * cellCount(size); }  // before 
 // where shares of the largest component would leave the others a step of it.
 float powerOfTwo(int e) { return asfloat(uint(e + 127) << 23); }  // exactly, which exp2 is not everywhere
 // The mantissas have `finer` bits more; e is the exponent that they share.
-uint3 rootsOf(float3 light, int finer, out int e) {
+uint3 rootsOf(float3 light, int finer, out int e, int least = 0) {
     const float3 c = sqrt(clamp(light, 0.0, 65024.0));
     const float most = max(c.r, max(c.g, c.b));
-    e = max(-16, int(asuint(most) >> 23) - 127) + 16;
+    e = max(least - 16, int(asuint(most) >> 23) - 127) + 16;
     float unit = powerOfTwo(e - 24 - finer);
     if (uint(most / unit + 0.5) == 512u << finer) unit *= 2.0, ++e;
     return uint3(c / unit + 0.5);
@@ -37,8 +37,19 @@ uint packLight(float3 light) {
     const uint3 m = rootsOf(light, 0, e);
     return packRoots(m, e);
 }
+// A surface may show a colour as it is, display-linear, where its draw sends light: a painted one (palladion.shader's Answer).
+// No light's exponent is over 24, so the last seven say it: they stand for 14, far finer than a step of 8 bits, to 20.
+static const uint kLastOfLight = 24u;
+static const int kShownFrom = 14, kShownMore = 11;
+static const float kMostShown = 1000.0;  // times white, which blooms
+uint packShown(float3 colour) {
+    int e;
+    const uint3 m = rootsOf(min(colour, kMostShown), 0, e, kShownFrom);
+    return packRoots(m, e + kShownMore);
+}
+bool isShown(uint w) { return w >> 27 > kLastOfLight; }
 float3 unpackLight(uint w) {
-    const float3 c = float3(rootsIn(w)) * powerOfTwo(int(w >> 27) - 24);
+    const float3 c = float3(rootsIn(w)) * powerOfTwo(int(w >> 27) - (isShown(w) ? 24 + kShownMore : 24));
     return c * c;
 }
 // A card shows the colours that its author states, so its mantissas have three bits more, as fine as halves. They lie in its

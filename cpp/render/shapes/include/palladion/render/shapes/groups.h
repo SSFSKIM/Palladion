@@ -17,9 +17,9 @@ namespace palladion::render::shapes {
 
 inline constexpr std::uint32_t kNoValue = 0xFFFFFFFFu;
 
-/// Which of its values a draw's colour follows, or kNoValue.
+/// Which of its values a draw's colour follows or its shader reads, or kNoValue.
 inline std::uint32_t value_of(const scene::Draw3& d) {
-  return d.color_by && d.color_by->value == schema::SurfaceValue::Vertex ? d.color_by->output : kNoValue;
+  return d.color_by && d.color_by->value == schema::SurfaceValue::Vertex ? d.color_by->output : d.shader && d.shape ? d.shape->value : kNoValue;
 }
 inline std::uint32_t steps_of(const scene::Shape& s) { return std::uint32_t(s.at.size()); }
 /// Whether the draw is one with something to show.

@@ -1,6 +1,7 @@
 // engine.copies on a GPU: which copies it lists, in what order, with which triangles and where they stand, against the
 // rows' own values and the picture's samples, in double.
 #include <array>
+#include <bit>
 #include <random>
 
 #include "palladion/gpu/testkit.h"
@@ -148,7 +149,8 @@ class CopiesOnTheGpu : public ::testing::Test {
     std::vector<RowTables::Instant> at;
     for (U k = 0; k < c.steps; ++k) at.push_back({std::int64_t(double(table::kStep) * (.5 + .75 * k)), {}});
     const auto work = std::make_shared<const RowWork>(RowTables::work(tables, ask, at));
-    // The first two things have a colour of each row, and the second its size as its roughness; the others look alike.
+    // The first two things have a colour of each row, the first its size as its opacity and the second as its roughness; the
+    // others look alike.
     const auto kept = std::make_shared<const RowAsk>(tables->keeping(field.table, std::array{Field::kTint, Field::kSize}));
     const auto look = std::make_shared<const RowWork>(RowTables::work(tables, kept, std::span(at).first(1)));
     const auto& origin = ask->placing->origin;
@@ -202,6 +204,13 @@ class CopiesOnTheGpu : public ::testing::Test {
       copied->places = work, copied->child = t.child, copied->below = lower;
       if (i < 2) copied->looks = look, copied->own[0] = 0;
       if (i == 1) copied->own[2] = 1;
+      if (i == 0) copied->own[4] = 1;
+      if (i == 3) {  // wears a shader two of whose three numbers are the row's
+        auto call = std::make_shared<scene::ShaderCall>();
+        call->point = schema::ShaderPoint::SurfaceMaterial, call->values = {7, 8, 9};
+        d.shader = call;
+        copied->looks = look, copied->params = {{0, 1, 0}, {2, 0, 2}};
+      }
       d.copied = copied;
       d.domain = schema::RadiometricDomain::SceneReferred;
       d.material = {{.4f, .5f, .6f, 1}, 0, .4f, {}};
@@ -355,8 +364,17 @@ class CopiesOnTheGpu : public ::testing::Test {
           const abi::Look& l = looks[place];
           const auto light = ir::to_light(std::array{tint[0], tint[1], tint[2]});
           for (int a = 0; a < 3; ++a) ASSERT_NEAR(l.base[a], light[a], 1e-6) << "row " << row << " place " << place << " thing " << i << " own " << d.draw.own[0] << " values " << d.values << ": " << l.base[0] << " " << l.base[1] << " " << l.base[2] << " " << l.base[3] << " " << l.emission[3] << " of " << tint[0] << " " << tint[1] << " " << tint[2];
-          ASSERT_EQ(l.base[3], 1.f);
+          ASSERT_EQ(l.base[3], i == 0 ? float(size) : 1.f);
           ASSERT_EQ(l.emission[3], i == 1 ? float(size) : .4f);
+        }
+        ASSERT_EQ(head.own_stride, 3u);
+        const U* own = words.data() + head.own_at + place * head.own_stride;
+        ASSERT_EQ(own[0], draw);
+        if (i == 3) {
+          double tint[3], size;
+          tables->value(field.table, Field::kTint, row, at[0], tint), tables->value(field.table, Field::kSize, row, at[0], {&size, 1});
+          ASSERT_EQ(std::bit_cast<float>(own[1]), float(size)) << "row " << row;
+          ASSERT_EQ(std::bit_cast<float>(own[2]), float(tint[2])) << "row " << row;
         }
         ASSERT_EQ((d.draw.chunk.looks >> abi::kRunFrom == d.draw.chunk.places >> abi::kRunFrom), i < 2);
         for (U k = 0; k < c.steps; ++k) {
@@ -382,6 +400,7 @@ class CopiesOnTheGpu : public ::testing::Test {
       EXPECT_EQ(words[4 * k + 3], 0u);
       if (c.rows > 100) EXPECT_GT(next[k], 0u);
     }
+    EXPECT_EQ(words[abi::kCopiesShown], place);
     if (c.rows > 100) {
       EXPECT_GT(left_out, 100u);
       EXPECT_GT(place, 100u);
