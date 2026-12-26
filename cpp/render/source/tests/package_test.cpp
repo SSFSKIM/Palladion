@@ -565,6 +565,11 @@ struct Drawn : IPaintedSurface {
           const auto it = frame->others.find(node);
           return it == frame->others.end() ? nullptr : it->second->context();
         };
+        if (!frame->neighbours.empty())  // what its glossy things mirror is told by the frames beside it too
+          ctx.frame_at = [&](std::int32_t offset) -> const void* {
+            const auto it = frame->neighbours[0].find(offset);
+            return it == frame->neighbours[0].end() ? nullptr : it->second->context();
+          };
         std::string why;
         ctx.pipelines = graph::Pipelines::warm(*registry, device, nullptr, &why);
         ASSERT_TRUE(ctx.pipelines) << why;
