@@ -521,7 +521,7 @@ bool make_sound(const Plan& plan, const MasterOptions& o, const media::EntryDir&
   return true;
 }
 
-// The list of the video's frames, as the encode job writes one; a frame of a chunk made before has the source "chunk".
+// The list of the video's frames, with where each came from: "chunk" for one of a chunk made before.
 // Frames count from the video's first; a film's list says which frames are whose, and which a passage's, by the names of
 // both its shots.
 std::string listing_of(const Plan& plan, const std::vector<Picture>& pictures, const std::string& sink) {
@@ -638,7 +638,7 @@ bool master(Client& client, const MasterOptions& o) {
   };
   po.preset = o.preset, po.look = o.look, po.sink = o.sink, po.width = o.width, po.height = o.height;
   po.shutter_angle = o.shutter_angle, po.shutter_steps = o.shutter_steps, po.bits = o.bits;
-  po.output_transform = o.output_transform, po.moving_places = o.moving_places;
+  po.output_transform = o.output_transform, po.moving_places = o.moving_places, po.edges = o.edges;
   po.cache = o.cache, po.cache_write = o.cache_write;
   po.out = work->path(), po.by_epoch = true;
   if (o.cache) po.store = chunks;

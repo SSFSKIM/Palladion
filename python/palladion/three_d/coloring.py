@@ -43,6 +43,18 @@ class SpaceHandle(Mobject):
     def _point_groups(self, anchors: bool) -> list:
         return frame.map_points(self.node, self._points(), self._HULL)
 
+    def _made_at(self, p) -> tuple:
+        """The point `p` of it, as it was made, in its node's own space."""
+        return tuple(p)
+
+    def point_at(self, at):
+        """The point `at` of it, in its own space, as it was made: `ball.point_at((0, 0, 1))` is the top of a ball of radius 1,
+        wherever that goes. A point that follows it: `scene.camera.labels({skull.point_at((.2, -.9, 1.1)): "Nasal bone"})`,
+        `P.Line3D(a.point_at((1, 0, 0)), b.point_at((-1, 0, 0)))`."""
+        from .labels import point_at
+
+        return point_at(self, at)
+
     def get_critical_point(self, direction):
         from palladion.mobject.handle import is_view
         from palladion.mobject.membership import owner_of

@@ -121,6 +121,7 @@ public:
             const uint32_t end = i + 1 < ss.size() ? ss[i + 1] : uint32_t(out.lists.size());
             if (end > ss[i]) out.segments.push_back({ss[i], end - ss[i]});
         }
+        out.pieces = out.segments.size() > 1;  // a test cuts segments to submit them apart; one that does not says so
         return out;
     }
 

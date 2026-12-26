@@ -604,9 +604,13 @@ bool Varies::step_runs(const eval::ClipEval& ce, const eval::TrackEval& tr, Trac
   const std::int64_t F = frame_period_, n = (ce.end - ce.start) / F;
   const auto* v = ce.baked ? ce.baked->values() : nullptr;
   const std::size_t dims = tr.components;
-  if (!v || ce.baked->step() != F || dims == 0 || v->size() != std::size_t(n + 1) * dims) return false;
+  // A plan's samples may be of a part of its clip (resources.fbs BakedTrackData.first), outside of which it holds. That
+  // some of them hold until the next (jumps) is left out: such a frame counts as one that moves.
+  if (!v || ce.baked->step() != F || dims == 0 || v->size() == 0 || v->size() % dims != 0) return false;
+  const std::int64_t first = ce.baked->first(), last = first + std::int64_t(v->size() / dims) - 1;
+  if (first < 0 || last > n) return false;
   if (!ce.copies && tr.property == P::Rotation) return false;  // normalized between samples, copied at them
-  const double* x = v->data();
+  const double* x = v->data() - first * std::int64_t(dims);
   // Whether sample i's value and the next one's differ, or, where they are mixed, the frame between them is not one
   // value to the bit: from + (to - from) u is `from` for two equal samples unless that is -0.0.
   auto differs = [&](std::int64_t i) {
@@ -616,13 +620,13 @@ bool Varies::step_runs(const eval::ClipEval& ce, const eval::TrackEval& tr, Trac
         return true;
     return false;
   };
-  for (std::int64_t i = 0; i < n;) {
+  for (std::int64_t i = first; i < last;) {
     if (!differs(i)) {
       ++i;
       continue;
     }
     std::int64_t j = i + 1;
-    while (j < n && differs(j)) ++j;
+    while (j < last && differs(j)) ++j;
     if (ce.copies) {
       stepped.push_back({ce.start, ce.start + (i + 1) * F, ce.start + j * F, 0});
     } else {

@@ -708,13 +708,15 @@ class ClipBlend(object):
 
 
 # Who computes a StepClip's samples (C3 AD13): the step stage from its `step` (Traced), or
-# the builder at the stage's callouts (the external form below). Shipped values never
-# change meaning.
+# the builder at the stage's callouts (the external form below); or, of a Planned one, which
+# stands on a Tracker that a NamePlace or a Name of Composition.names gives, the plan of names. It
+# has no step, no reads and order 0. Shipped values never change meaning.
 class StepSource(object):
     Traced = 0
     External = 1
     Marked = 2
     MarkedWithEntryCalls = 3
+    Planned = 4
 
 
 # The state a read the builder declares or queries is taken in, at frame k (the stage
@@ -767,6 +769,15 @@ class Grounds(object):
     Staged = 4
     NotEstablished = 5
     LeftOut = 6
+
+
+# Where names stand round the things that they are the names of.
+class NameStand(object):
+    # In two columns, left and right of `around`, each level with its place or as near as the others allow. While the
+    # thing leaves the frame no room for them, as Beside.
+    Margins = 0
+    Beside = 1
+    On = 2
 
 
 # Of which light a column of SentLight.numbers says what comes back from things.
@@ -11761,6 +11772,388 @@ def ClaimEnd(builder):
 
 
 
+# What a name leads to, in one of two ways: a point of a node, which what stands before it hides; or a place in the frame
+# that Trackers give, for what is no solid. None is 0xFFFFFFFF.
+class NamePlace(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = NamePlace()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsNamePlace(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def NamePlaceBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # NamePlace
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # NamePlace
+    def Node(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # NamePlace
+    def Point(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Vec3()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # NamePlace
+    def At(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # NamePlace
+    def There(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # Trackers whose values the build writes, each by a track of one Planned StepClip.
+    # NamePlace
+    def End(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # NamePlace
+    def Seen(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # NamePlace
+    def Copy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+def NamePlaceStart(builder):
+    builder.StartObject(7)
+
+def NamePlaceAddNode(builder, node):
+    builder.PrependUint32Slot(0, node, 4294967295)
+
+def NamePlaceAddPoint(builder, point):
+    builder.PrependStructSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(point), 0)
+
+def NamePlaceAddAt(builder, at):
+    builder.PrependUint32Slot(2, at, 4294967295)
+
+def NamePlaceAddThere(builder, there):
+    builder.PrependUint32Slot(3, there, 4294967295)
+
+def NamePlaceAddEnd(builder, end):
+    builder.PrependUint32Slot(4, end, 4294967295)
+
+def NamePlaceAddSeen(builder, seen):
+    builder.PrependUint32Slot(5, seen, 4294967295)
+
+def NamePlaceAddCopy(builder, copy):
+    builder.PrependUint32Slot(6, copy, 4294967295)
+
+def NamePlaceEnd(builder):
+    return builder.EndObject()
+
+
+
+class Name(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = Name()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsName(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def NameBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # Name
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # What draws the words: its box, which their place doesn't change, is their size, and while it shows they are needed.
+    # Name
+    def Words(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # Trackers whose values the build writes, as those of a place.
+    # Name
+    def At(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # Name
+    def Show(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # Name
+    def Places(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = NamePlace()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Name
+    def PlacesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Name
+    def PlacesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        return o == 0
+
+def NameStart(builder):
+    builder.StartObject(4)
+
+def NameAddWords(builder, words):
+    builder.PrependUint32Slot(0, words, 4294967295)
+
+def NameAddAt(builder, at):
+    builder.PrependUint32Slot(1, at, 4294967295)
+
+def NameAddShow(builder, show):
+    builder.PrependUint32Slot(2, show, 4294967295)
+
+def NameAddPlaces(builder, places):
+    builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(places), 0)
+
+def NameStartPlacesVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def NameEnd(builder):
+    return builder.EndObject()
+
+
+
+# Names that the build places, over the whole of the time in which they are needed, clear of each other, of those of the
+# entries before this one and of `around`, so that each stands calmly. One that comes on elsewhere, or changes at a cut,
+# is nowhere drawn between its two places, inside a frame's shutter neither (BakedTrackData.jumps). What shows is the plan's: a name whose place is
+# hidden goes in time and comes back after it, but for one so short that it would only flash. What hides a place is the
+# scene's surfaces, each by its opacity then: not what a shader draws in space, nor 2D content on a card.
+#
+# The plan sees every value that it writes at 1. So the opacity of a surface may follow one; a camera, where a
+# named node stands or a Tracker of a place that does is refused.
+class Names(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = Names()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsNames(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def NamesBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # Names
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # Names
+    def Names(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = Name()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Names
+    def NamesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Names
+    def NamesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        return o == 0
+
+    # Names
+    def Around(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # Names
+    def AroundAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint32Flags, o)
+        return 0
+
+    # Names
+    def AroundLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Names
+    def AroundIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        return o == 0
+
+    # Names
+    def Stand(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # Names
+    def KeepsHidden(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+    # Names
+    def Area(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 8))
+        return 0
+
+    # Names
+    def AreaAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Float64Flags, o)
+        return 0
+
+    # Names
+    def AreaLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Names
+    def AreaIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        return o == 0
+
+    # Names
+    def Gap(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # Names
+    def Buff(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # Names
+    def Fade(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+def NamesStart(builder):
+    builder.StartObject(8)
+
+def NamesAddNames(builder, names):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(names), 0)
+
+def NamesStartNamesVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def NamesAddAround(builder, around):
+    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(around), 0)
+
+def NamesStartAroundVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def NamesAddStand(builder, stand):
+    builder.PrependUint8Slot(2, stand, 0)
+
+def NamesAddKeepsHidden(builder, keepsHidden):
+    builder.PrependBoolSlot(3, keepsHidden, 0)
+
+def NamesAddArea(builder, area):
+    builder.PrependUOffsetTRelativeSlot(4, flatbuffers.number_types.UOffsetTFlags.py_type(area), 0)
+
+def NamesStartAreaVector(builder, numElems):
+    return builder.StartVector(8, numElems, 8)
+
+def NamesAddGap(builder, gap):
+    builder.PrependFloat64Slot(5, gap, 0.0)
+
+def NamesAddBuff(builder, buff):
+    builder.PrependFloat64Slot(6, buff, 0.0)
+
+def NamesAddFade(builder, fade):
+    builder.PrependFloat64Slot(7, fade, 0.0)
+
+def NamesEnd(builder):
+    return builder.EndObject()
+
+
+
 class Composition(object):
     __slots__ = ['_tab']
 
@@ -12153,8 +12546,33 @@ class Composition(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 4294967295
 
+    # The names that the build places, in the order in which it does: a later entry keeps clear of the earlier ones.
+    # Composition
+    def Names(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(42))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = Names()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Composition
+    def NamesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(42))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Composition
+    def NamesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(42))
+        return o == 0
+
 def CompositionStart(builder):
-    builder.StartObject(19)
+    builder.StartObject(20)
 
 def CompositionAddNodes(builder, nodes):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(nodes), 0)
@@ -12245,6 +12663,12 @@ def CompositionAddFinish(builder, finish):
 
 def CompositionAddBackgroundOf(builder, backgroundOf):
     builder.PrependUint32Slot(18, backgroundOf, 4294967295)
+
+def CompositionAddNames(builder, names):
+    builder.PrependUOffsetTRelativeSlot(19, flatbuffers.number_types.UOffsetTFlags.py_type(names), 0)
+
+def CompositionStartNamesVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
 
 def CompositionEnd(builder):
     return builder.EndObject()
@@ -15620,8 +16044,44 @@ class BakedTrackData(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
         return o == 0
 
+    # Of a Planned StepClip, else 0 and empty. The frame of the clip at which the first sample stands: before it and after
+    # the last the nearest one holds.
+    # BakedTrackData
+    def First(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
+        return 0
+
+    # BakedTrackData
+    def Jumps(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # BakedTrackData
+    def JumpsAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint32Flags, o)
+        return 0
+
+    # BakedTrackData
+    def JumpsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # BakedTrackData
+    def JumpsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        return o == 0
+
 def BakedTrackDataStart(builder):
-    builder.StartObject(4)
+    builder.StartObject(6)
 
 def BakedTrackDataAddStep(builder, step):
     builder.PrependInt64Slot(0, step, 0)
@@ -15640,6 +16100,15 @@ def BakedTrackDataAddDerivatives(builder, derivatives):
 
 def BakedTrackDataStartDerivativesVector(builder, numElems):
     return builder.StartVector(8, numElems, 8)
+
+def BakedTrackDataAddFirst(builder, first):
+    builder.PrependInt64Slot(4, first, 0)
+
+def BakedTrackDataAddJumps(builder, jumps):
+    builder.PrependUOffsetTRelativeSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(jumps), 0)
+
+def BakedTrackDataStartJumpsVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
 
 def BakedTrackDataEnd(builder):
     return builder.EndObject()

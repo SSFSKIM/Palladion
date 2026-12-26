@@ -6,7 +6,7 @@ is an existing `.py` file Python was started on (`palladion.core.invocation.scen
 run elsewhere (`python3 -m`, `-c`, standard input, a REPL, a console script), `run` exits with
 the usage status unless it is given the script it means, `run(scene, script=...)`.
 
-    python3 scene.py [--build] [--lint] [--dump] [--sheet] [--storyboard] [--strip A-B] [--render] [--encode] [--all]
+    python3 scene.py [--build] [--lint] [--dump] [--sheet] [--storyboard] [--strip [A-B]] [--render] [--encode] [--all]
                      [--preset NAME] [--size WxH] [--look NAME] [--shutter-angle DEGREES]
                      [--shutter-steps N] [--sink hardware|readback] [--bits 8|10]
                      [--output-transform NAME] [--out DIR]
@@ -45,8 +45,9 @@ What a run leaves in `--out` (default `<script stem>.out/` beside the script):
                        time and source line, and lint's findings with the cells that show them.
                        With --every SECONDS the pictures are that far apart instead
     <stem>.sheet.png   the contact sheet (--sheet), with <stem>.sheet.png.json naming its frames
-    <stem>.strip.png   frames A to B (--strip A-B), at most twelve even ones, each with its frame and
-                       time: how something moves
+    <stem>.strip.png   how the scene moves (--strip), or its frames A to B (--strip A-B): at most twelve
+                       even ones, each with its frame, its time and how fast the picture goes; and
+                       <stem>.strip.both.png, the last strip beside this one (`runner/strip.py`)
     <stem>.frame.png   one frame (--at SECONDS), written before anything else the flags name, by
                        a copy of the process while this one builds the whole scene (`runner/first.py`). With
                        --measure-exposure, a line to paste besides, which changes no picture (`runner/exposure.py`)
@@ -73,7 +74,7 @@ The frame cache (FD6, FD14) is the present renderer's; the frame loop, which dra
 and the video ($PALLADION_FRAME_PATH, `.doperpowers/repo-facts.md`), keeps no frames. Every job of
 the present renderer that makes frames serves a frame whose render key has an
 entry under the cache root's frames/, and the sheet and render jobs write an entry for each frame
-they render, so a second run of an unchanged scene renders nothing; the encode job writes only
+they render, so a second run of an unchanged scene renders nothing; a video writes only
 with `--cache-write` (a cold write still costs too much beside an encode). `--no-cache` neither
 reads nor writes it. It holds at most 10 GB ($PALLADION_FRAME_CACHE_GB), the frames served longest ago
 going first. The cache root is $PALLADION_CACHE_DIR, else .palladion-cache/ at the project root.
@@ -172,6 +173,8 @@ from palladion.ir.diagnostics import DiagnosticError
 from . import jobs_fb as J
 from .measure import DaemonMeasure
 from .measured import Measured, _code
+from .strip import WHOLE, Motion
+from .strip import make as make_strip
 
 SCHEMA = Path(__file__).resolve().parents[3] / "cpp" / "daemon" / "jobs" / "schema" / "jobs.fbs"
 EXIT_OK, EXIT_ERROR, EXIT_USAGE, EXIT_DAEMON, EXIT_UNBOUND = 0, 1, 2, 3, 4
@@ -261,6 +264,7 @@ class _Parser(argparse.ArgumentParser):
 
 LOOKS = ("film", "vivid", "soft")  # palladion/ir/look.h's
 MOVING_PLACES = ("resting", "full", "none")  # the same
+EDGES = ("samples", "areas", "every")  # the same
 OUTPUT_TRANSFORMS = ("sRGB", "Rec.709", "Display P3", "PQ")  # palladion/ir/output_transform.h's
 FILM_LOOK = "PALLADION_FILM_LOOK"  # in the environment of a film's scene: the look of one that states none
 FILM_FINISH = "PALLADION_FILM_FINISH"  # and what the film says is done to the whole picture (`core/finish.py` film_text)
@@ -297,8 +301,9 @@ def _parser(strict: bool) -> _Parser:
         p.add_argument(flag, action="store_true", help=what)
     p.add_argument("--every", type=_step, default=0, metavar="SECONDS",
                    help="with --storyboard: a picture each that many seconds, in place of the ones the scene settles into")
-    p.add_argument("--strip", default=None, metavar="A-B",
-                   help="a sheet of frames A to B, at most twelve even ones: how something moves")
+    p.add_argument("--strip", nargs="?", const="", default=None, metavar="A-B",
+                   help="how the scene moves, or its frames A to B: at most twelve even ones, how fast the picture goes, and "
+                        "the last strip beside this one")
     p.add_argument("--preset", default="preview", help="render preset (default preview)")
     p.add_argument("--look", choices=LOOKS, default=None,
                    help="how 3D light becomes colour, whatever the scenes say (Scene(look=)): film (contrast), vivid "
@@ -312,6 +317,10 @@ def _parser(strict: bool) -> _Parser:
     p.add_argument("--moving-places", choices=MOVING_PLACES, default=None,
                    help="with motion blur, whether the pixel at a bright edge in 3D is developed place by place: only where it "
                         "moves by little (resting, the default), everywhere (full: smoother streaks for finals, slower) or not (none)")
+    p.add_argument("--edges", choices=EDGES, default=None,
+                   help="how the edges of solids are drawn where a frame is sharp (on Linux): by four samples a pixel (samples, a video's "
+                        "default), by how much of the pixel each surface has where the edge can be seen (areas, a picture's), or so at "
+                        "every edge (every, a picture's of a master preset; the cleanest and slowest for a final video)")
     p.add_argument("--out", default=None, help="output directory (default <stem>.out beside the script)")
     p.add_argument("--no-cache", action="store_true",
                    help="read and write neither the frame cache, the chunk store nor the results P.cached keeps")
@@ -428,9 +437,11 @@ def _step(text: str) -> float:
 
 
 def _strip(text: str | None) -> tuple[int, int] | None:
-    """`--strip A-B` as (A, B), None when not given. ValueError otherwise."""
+    """`--strip A-B` as (A, B), `--strip` alone as the whole scene, None when not given. ValueError otherwise."""
     if text is None:
         return None
+    if not text:
+        return WHOLE
     run = re.fullmatch(r"([0-9]+)-([0-9]+)", text, re.ASCII)
     if not run or int(run[2]) < int(run[1]) or int(run[2]) >= 1 << 31:
         raise ValueError(f"--strip takes a first and a last frame A-B, got {text!r}")
@@ -449,6 +460,15 @@ def _size(text: str | None) -> tuple[int, int]:
     if not (0 < w < SIZE_LIMIT and 0 < h < SIZE_LIMIT):
         raise ValueError(f"--size takes each of W and H from 1 to {SIZE_LIMIT - 1}, got {text!r}")
     return w, h
+
+
+def cell_source(size: tuple[int, int]) -> tuple[int, int]:
+    """The size a sheet's frames are drawn at, for cells 480 pixels wide: the smallest whole part of the output's size that
+    still has the pixels of 960 by 540. (0, 0), a preset's own, is 16 by 9 in each of them. Four times the pixels took a
+    sheet twice as long and its cells looked no better."""
+    w, h = size if all(size) else (1920, 1080)
+    part = max((k for k in range(1, max(w, h)) if k * k * 960 * 540 <= w * h and w % k == h % k == 0), default=1)
+    return w // part, h // part
 
 
 def _project_root(start: Path) -> Path:
@@ -600,6 +620,7 @@ class Runner:
     shutter: tuple[int, int] = (0, 0)  # --shutter-angle and --shutter-steps, 0 where not given: of every picture
     look: str = ""  # --look, of every picture too; the scene's own when empty
     moving_places: str = ""  # --moving-places, the preset's when empty
+    edges: str = ""  # --edges, a picture's or a video's when empty
     report: dict = field(default_factory=lambda: {"format": "palladion.run-report/0", "jobs": [], "client": []})
     client: Client | None = None
     label: str = ""
@@ -746,7 +767,7 @@ class Runner:
     def _settings(self, b: flatbuffers.Builder, preset: str, size: tuple[int, int], *, blurred: bool = True) -> int:
         name, overlay = b.CreateString(preset), b.CreateString(os.environ.get("PALLADION_2D", ""))
         look = b.CreateString(self.look)
-        places = b.CreateString(self.moving_places)
+        places, edges = b.CreateString(self.moving_places), b.CreateString(self.edges)
         J.RenderSettingsStart(b)
         J.RenderSettingsAddPreset(b, name)
         J.RenderSettingsAddWidth(b, size[0])
@@ -756,6 +777,7 @@ class Runner:
         J.RenderSettingsAddShutterSteps(b, self.shutter[1] if blurred else 0)
         J.RenderSettingsAddLook(b, look)
         J.RenderSettingsAddMovingPlaces(b, places)
+        J.RenderSettingsAddEdges(b, edges)
         return J.RenderSettingsEnd(b)
 
     def render(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, reuse: bool = True,
@@ -793,7 +815,7 @@ class Runner:
         b = flatbuffers.Builder(256)
         sid, pkg, o = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(str(out))
         ph, by = b.CreateString(self.package_hash), b.CreateString(renderer_asked())
-        st = self._settings(b, preset, size)
+        st = self._settings(b, preset, cell_source(size))
         if frames:
             J.SheetRequestStartFramesVector(b, len(frames))
             for x in reversed(frames):
@@ -821,10 +843,11 @@ class Runner:
         return self._sheet(bytes(b.Output()))
 
     def sheet_of_parts(self, parts: list[tuple[Path, str, list[int], list[str] | None] | tuple[Mixed, str]], out: Path,
-                       preset: str, size: tuple[int, int], *, cache: bool = True, first_cell: int = 1) -> bool:
+                       preset: str, size: tuple[int, int], *, cache: bool = True, first_cell: int = 1, columns: int = 4,
+                       rows: bool = False) -> bool:
         """One captioned sheet of several packages: a cell for each frame of each `(package, hash, frames, labels)`,
         in order. A label is its cell's caption; with None for `labels` a caption is as `sheet` has it, the cell's
-        number (from `first_cell`), frame and time. `(Mixed, label)` is the cell of a frame made of two pictures."""
+        number (from `first_cell`), frame and time. `rows`: each part begins a row. `(Mixed, label)` is the cell of a frame made of two pictures."""
         b = flatbuffers.Builder(1024)
 
         def vector(start, items: list, prepend) -> int:
@@ -858,16 +881,17 @@ class Runner:
             J.SheetPartAddFrames(b, fv)
             if labels is not None:
                 J.SheetPartAddLabels(b, lv)
+            J.SheetPartAddNewRow(b, rows)
             made.append(J.SheetPartEnd(b))
         pv = vector(J.SheetRequestStartPartsVector, made, b.PrependUOffsetTRelative)
-        sid, o, st = b.CreateString(_schema_id()), b.CreateString(str(out)), self._settings(b, preset, size)
+        sid, o, st = b.CreateString(_schema_id()), b.CreateString(str(out)), self._settings(b, preset, cell_source(size))
         by = b.CreateString(renderer_asked())
         J.SheetRequestStart(b)
         J.SheetRequestAddJobsSchema(b, sid)
         J.SheetRequestAddParts(b, pv)
         J.SheetRequestAddSettings(b, st)
         J.SheetRequestAddOut(b, o)
-        J.SheetRequestAddColumns(b, 4)
+        J.SheetRequestAddColumns(b, columns)
         J.SheetRequestAddCellWidth(b, 480)
         J.SheetRequestAddCache(b, cache)
         J.SheetRequestAddCaptions(b, True)
@@ -887,6 +911,28 @@ class Runner:
                                        "typeset_calls": r.TypesetCalls(), "backend_errors": r.BackendErrors(),
                                        "job_seconds": round(r.JobSeconds(), 6)})
         return bool(oc and oc.Ok()) and r.BackendErrors() == 0
+
+    def motion(self, package: Path, first: int, last: int) -> Motion | None:
+        """How fast the picture of the built scene moves between two frames (strip.py); None where the daemon refuses it."""
+        built = next(j for j in reversed(self.report["jobs"]) if j["job"] == "build")
+        b = flatbuffers.Builder(256)
+        sid, pkg, ph = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(self.package_hash)
+        J.MotionRequestStart(b)
+        J.MotionRequestAddJobsSchema(b, sid)
+        J.MotionRequestAddPackage(b, pkg)
+        J.MotionRequestAddPackageHash(b, ph)
+        J.MotionRequestAddFirstFrame(b, first)
+        J.MotionRequestAddLastFrame(b, last)
+        b.Finish(J.MotionRequestEnd(b))
+        payload, dt = self._job("motion", bytes(b.Output()), (), "MotionReply")
+        r = J.MotionReply.GetRootAs(payload, 0)
+        oc = r.Outcome()
+        self._record("motion", dt, oc, {"job_seconds": round(r.JobSeconds(), 6)})
+        if not (oc and oc.Ok()):
+            return None
+        n = r.FramesLength()
+        return Motion(Fraction(*built["rate"]), *([of(i) for i in range(n)] for of in (r.Frames, r.Picture, r.Part, r.Which)),
+                      [((p := r.Parts(i)).Name().decode(), p.Where().decode()) for i in range(r.PartsLength())])
 
     def storyboard(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, cache: bool = True,
                    every: float = 0) -> bool:
@@ -1150,6 +1196,7 @@ class Runner:
             cmd += [flag, str(value)] if value else []
         cmd += ["--look", self.look] if self.look else []
         cmd += ["--moving-places", self.moving_places] if self.moving_places else []
+        cmd += ["--edges", self.edges] if self.edges else []
         cmd += [] if cache else ["--no-cache"]
         cmd += ["--cache-write"] if cache_write else []
         for r in (self, self.peer, _measuring):  # they ask for nothing meanwhile, and the daemon would wait a while to be sure
@@ -1724,7 +1771,7 @@ def runner_of(scene, flags: argparse.Namespace, script_path: Path, out: Path) ->
         return runner
     runner = Runner(out=out, stem=script_path.stem, project=_project_root(script_path.parent), blob_root=blob_root,
                     needs_blobs=bool(core.blobs), shutter=(flags.shutter_angle, flags.shutter_steps),
-                    look=flags.look or "", moving_places=flags.moving_places or "")
+                    look=flags.look or "", moving_places=flags.moving_places or "", edges=flags.edges or "")
     if _run is not None and _run[4].first is not None:  # begun by the plays of a scene that is not the one run
         _run[4].first.stop()
         _run[4].first = None
@@ -1891,7 +1938,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
                 status = EXIT_ERROR
             if want_storyboard and not runner.storyboard(package, out, flags.preset, size, cache=cache, every=flags.every):
                 status = EXIT_ERROR
-            if strip and not runner.sheet(package, out / f"{stem}.strip.png", flags.preset, size, cache=cache, run=strip):
+            if strip and not make_strip(runner, package, out, flags.preset, size, strip, cache=cache):
                 status = EXIT_ERROR
             if want_render and not runner.render(package, out, flags.preset, size, cache=cache):
                 status = EXIT_ERROR

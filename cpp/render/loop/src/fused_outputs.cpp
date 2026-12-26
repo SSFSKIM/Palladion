@@ -21,6 +21,7 @@ using U = std::uint32_t;
 namespace bytes_push = shaders::push::fused_bytes;
 namespace planes_push = shaders::push::fused_planes;
 static_assert(sizeof(abi::FusedBytes) == bytes_push::g::size && sizeof(abi::FusedBytes) <= gpu::kPushBytes);
+static_assert(shaders::push::fused_squares::g::size == bytes_push::g::size);
 static_assert(offsetof(abi::FusedBytes, tables) == bytes_push::g::offset::tables);
 static_assert(offsetof(abi::FusedBytes, samples) == bytes_push::g::offset::samples);
 static_assert(offsetof(abi::FusedBytes, overlay) == bytes_push::g::offset::overlay);
@@ -158,7 +159,7 @@ std::vector<gpu::ComputePipelineDesc> pipelines(FusedOutput o, const std::shared
   if (o == FusedOutput::Rgba8 || o == FusedOutput::Nv12)
     out.push_back({module, o == FusedOutput::Rgba8 ? "csFusedRgba32" : "csFusedBlocks32", id + ".wide"});
   if (o == FusedOutput::Nv12) out.push_back({module, "csFusedWords", id + ".words"});
-  if (linear(o) && !wide(o)) out.push_back({module, bits_of(o) == 10 ? "csSquareBlocks10" : "csSquareBlocks", id + ".stored"});
+  if (squares(o)) out.push_back({shaders::fused_squares(), bits_of(o) == 10 ? "csSquareBlocks10" : "csSquareBlocks", id + ".stored"});
   return out;
 }
 
@@ -326,6 +327,7 @@ FusedForm fused_output(FusedOutput o) {
   if (linear(o)) f.classes = {gpu::DeviceClass::VulkanCore};
   const auto module = planar(o) ? shaders::fused_planes() : shaders::fused_bytes();
   f.exec.modules = {module};
+  if (fused_pass::squares(o)) f.exec.modules.push_back(shaders::fused_squares());
   for (auto& p : fused_pass::pipelines(o, module, f.id)) f.exec.pipelines.push_back(std::move(p));
   f.exec.plan = [o](std::span<const NodeShape> nodes, const PlanContext& pc) { return plan(o, nodes.front(), pc); };
   f.exec.sizes = [o](const SizeContext& c) { return sizes(o, c); };
