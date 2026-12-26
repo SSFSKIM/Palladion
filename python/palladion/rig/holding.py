@@ -119,7 +119,14 @@ def lay(point) -> dict | None:
     place in numbers, and is what it then is."""
     if not isinstance(point, tuple) or any(isinstance(v, X.Expr) for v in point):
         return None
-    return {of: of.now() for of in all_held() if of.hands and all(f() is not None for f, _ in of.hands)}
+    from palladion.ir.diagnostics import DiagnosticError
+
+    out = {}
+    for of in all_held():
+        if of.hands and all(f() is not None for f, _ in of.hands):
+            with contextlib.suppress(DiagnosticError):  # one that is in another scene, or of which nobody knows here where it is
+                out[of] = of.now()
+    return out
 
 
 def as_it_lay(of: "Held", when: dict | None) -> tuple:

@@ -614,7 +614,7 @@ class DrawnHands(Hands):
                 v = says[hand, "way"]
                 v = says[hand, "way"] = v if last is None else last + math.remainder(v - last, 2 * math.pi)
                 if last is None and at is None and t > 0:
-                    start._says[hand, "way"] = v
+                    plain.setdefault(0.0, {})[hand, "way"] = v
                 elif last is None and at is not None:
                     plain.setdefault(at + 2 * AT_ONCE, {})[hand, "way"] = v
                 last = v

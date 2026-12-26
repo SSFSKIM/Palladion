@@ -176,3 +176,29 @@ def test_let_go_and_nothing_else_opens_it(film) -> None:  # noqa: F811
     s.wait(.5)
     draws, of = film(s), ("rope", "coat", "g r flat", "g r palm", "g r thumb")
     assert painted(draws, 22, *of) == "coat g r palm rope g r thumb" and painted(draws, 44, *of) == "rope coat g r flat"
+
+
+def test_it_is_aimed_in_a_later_act_than_took_it(pld_ir, tmp_path) -> None:  # noqa: F811
+    """It turns to its way as it does in the act that takes it, and never the longer way round."""
+    s, g, pen = P.Scene(fps=FPS), girl(), P.Rectangle(width=.5, height=.05, key="pen").move_to((*LIES, 0))
+    s.add(g, pen, P.Dot(key="on").move_to(pen.live.get_center()))
+    s.play(P.Act(g, {.8: {R: {"at": pen, "holds": pen}}}))
+    s.play(P.Act(g, {.8: {R: {"at": (-1.0, 2.4), "with": (LIES[0] + .25, LIES[1]), "aims": "down"}}}))
+    assert np.allclose(at(pen), (-1.0, 2.65), atol=2e-3)
+    s.wait(.6)
+    x = seen(s, tmp_path, pld_ir, "on")[:, 0]
+    assert np.allclose(x[-1], (-1.0, 2.65), atol=2e-3) and np.abs(np.diff(np.unwrap(frames(s, tmp_path, pld_ir, "pen")[:, 0, 2]))).sum() < 2
+
+
+def test_a_place_on_a_thing_is_told_beside_another_scene() -> None:
+    """A script that has made one film with things in hands makes another, in which nothing is known of those."""
+    kept = []
+    for _ in range(2):
+        s, g, pen = P.Scene(fps=FPS), girl().shift((.1, 0, 0)), P.Rectangle(width=.5, height=.05).move_to((*LIES, 0))
+        s.add(g, pen)
+        s.play(P.Act(g, {.8: {R: {"at": pen, "holds": pen}}}))
+        s.play(g.animate.shift((.1, 0, 0)))
+        end = (pen.get_center() + (.25, 0, 0))[:2]
+        s.play(P.Act(g, {.8: {R: {"at": (-1.0, 2.4), "with": tuple(end), "aims": "down"}}}))
+        assert np.allclose(at(pen), (-1.0, 2.65), atol=2e-3)
+        kept.append((s, g, pen))
