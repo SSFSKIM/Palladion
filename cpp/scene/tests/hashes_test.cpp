@@ -818,9 +818,19 @@ TEST(SceneHashes, LightBeyondStillSunsIsHashedByEachStepsValues) {
       {"height", [](Scene3& s) { s.lamps[1].kind = S::LightKind::Rectangle, s.lamps[1].height = 2; }},
       {"two_sided", [](Scene3& s) { s.lamps[1].kind = S::LightKind::Rectangle, s.lamps[1].two_sided = true; }},
       {"place", [](Scene3& s) { s.lamps[1].kind = S::LightKind::Rectangle, s.lamps[1].value.values[0].place[12] = 1; }},
+      {"at", [](Scene3& s) { s.lamps[1].kind = S::LightKind::Ball, s.lamps[1].value.values[0].at = {0, 0, 1}; }},
+      {"radius", [](Scene3& s) { s.lamps[1].kind = S::LightKind::Ball, s.lamps[1].value.values[0].radius = 1; }},
+      {"angle", [](Scene3& s) { s.lamps[1].kind = S::LightKind::Ball, s.lamps[1].value.values[0].angle = 1; }},
+      {"softness", [](Scene3& s) { s.lamps[1].kind = S::LightKind::Ball, s.lamps[1].value.values[0].softness = 1; }},
+      {"stands_in", [](Scene3& s) { s.lamps[1].kind = S::LightKind::Ball, s.lamps[1].stands_in = {0}; }},
       {"horizon", [](Scene3& s) { s.sky.values[0].horizon = {1, 1, 1}; }},
       {"ground", [](Scene3& s) { s.sky.values[0].ground = {1, 1, 1}; }},
       {"fill", [](Scene3& s) { s.fill.values = {{1, 1, 1}}; }},
+      {"specular", [](Scene3& s) { s.lamps[1].value.values[0].specular = 0; }},
+      {"diffuse", [](Scene3& s) { s.lamps[1].value.values[0].diffuse = 0; }},
+      {"the sky's mirrored part", [](Scene3& s) { s.sky.values[0].apart = 1; }},
+      {"another mirrored part", [](Scene3& s) { s.sky.values[0].apart = 1, s.sky.values[0].mirrored[2] = {1, 0, 0}; }},
+      {"the fill's mirrored part", [](Scene3& s) { s.fill.values = {{{1, 1, 1}, {}, {0, 1, 0}, 1}}; }},
       {"a picture", [](Scene3& s) { s.picture = SkyPicture{filled(3), true, {}, {{{{1, 1, 1}, {1, 0, 0, 0, 1, 0, 0, 0, 1}}}, {}}}; }},
       {"another", [](Scene3& s) { s.picture = SkyPicture{filled(4), true, {}, {{{{1, 1, 1}, {1, 0, 0, 0, 1, 0, 0, 0, 1}}}, {}}}; }},
       {"unseen", [](Scene3& s) { s.picture = SkyPicture{filled(3), false, {}, {{{{1, 1, 1}, {1, 0, 0, 0, 1, 0, 0, 0, 1}}}, {}}}; }},
@@ -868,6 +878,23 @@ TEST(SceneHashes, LightBeyondStillSunsIsHashedByEachStepsValues) {
   EXPECT_EQ(hex(got), hex(p.bytes()));
 }
 
+/// Which lamp is for what is in the hash of a frame that tells of it, and in no other's.
+TEST(SceneHashes, LampsForSomeThingsAreInTheHashOfTheirFrameAlone) {
+  const World w;
+  Bytes plain, some;
+  scene3_hash(w.s, &plain);
+  Scene3 s = w.s;
+  s.draw_lamps = {{1, 3}}, s.lamps_of.assign(s.draw_count + s.cards.size(), 0), s.lamps_of[0] = 1;
+  const Hash one = scene3_hash(s, &some);
+  ASSERT_EQ(some.size(), plain.size() + 32);
+  EXPECT_TRUE(std::equal(plain.begin(), plain.end(), some.begin()));
+  std::set<Hash> seen{scene3_hash(w.s), one};
+  s.draw_lamps[0].casts = 1;
+  EXPECT_TRUE(seen.insert(scene3_hash(s)).second);
+  s.lamps_of[0] = 0, s.lamps_of.back() = 1;
+  EXPECT_TRUE(seen.insert(scene3_hash(s)).second);
+}
+
 /// The composite alone reads a look: another one is another frame, over the same view and the same 3D section.
 TEST(SceneHashes, ALookIsInTheFramesDigestAlone) {
   World w;
@@ -880,6 +907,23 @@ TEST(SceneHashes, ALookIsInTheFramesDigestAlone) {
   View v = w.v;
   v.look = S::Look::Vivid;
   EXPECT_EQ(view_hash(v), w.v.hash);
+}
+
+/// A gloss of its own is in a draw's hash, and at 1 the draw has the bytes from before there was one.
+TEST(SceneHashes, ASurfacesGlossIsInItsHash) {
+  World w;
+  Draw3 d = w.m;
+  Bytes usual, without;
+  draw3_hash(d, &usual);
+  std::set<Hash> seen = {draw3_hash(d)};
+  for (const float s : {0.f, .5f, 2.f}) {
+    d.material.specular = s;
+    EXPECT_TRUE(seen.insert(draw3_hash(d, &without)).second);
+    EXPECT_EQ(without.size(), draw3_length(d));
+  }
+  d.material.specular = 1;
+  EXPECT_EQ(draw3_hash(d, &without), draw3_hash(w.m));
+  EXPECT_EQ(without, usual);
 }
 
 /// A surface that throws no shadow is another draw.

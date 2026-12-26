@@ -2,20 +2,23 @@
 //
 //   pld-sky-times PACKAGE FRAMES [WIDTH HEIGHT [STEPS [GROUP]]]
 //       FRAMES: first-last. STEPS: past 1, blurred as a film's
-//       frames are. GROUP: one of sky.h's qualities, or of shadows.h's rays. A line of JSON on standard output: of the frames in which
+//       frames are. GROUP: choose.h's. A line of JSON on standard output: of the frames in which
 //       no key view was lit, each node's milliseconds, the middle of theirs, and each pass's; and
 //       the middle of what the key views cost, where one was; the mean of all frames, and the slowest; and how many of each kind of
 //       structure and of key views were built in one; and each node by itself, where a frame has several of a kind; and what
 //       asked for a frame again, with how much; and what each node of the last frame reported. UNLIT=1: without shadows, as if the device had no rays.
+//       MIRROR: one of mirror.h's qualities. BESIDE=0: what is mirrored is not shared with the frames beside each; else their records are kept
+//       from frame to frame, and each makes the one that is new to it.
 #include <chrono>
 #include <iostream>
 #include <map>
 #include <numeric>
 
+#include "palladion/graph/neighbours.h"
 #include "palladion/ir/container.h"
 #include "palladion/render/source/package.h"
-#include "palladion/render/shadows/shadows.h"
 #include "palladion/render/source/setup.h"
+#include "choose.h"
 #include "world.h"
 
 namespace palladion::render::sky::test {
@@ -52,13 +55,24 @@ TEST(Package, Times) {
   source::Parts parts;
   const U steps = number(4, 1);
   parts.lit = !std::getenv("UNLIT"), parts.two_views = steps > 1, parts.rows = source::brought_by(scene).rows;
-  loop::EngineJob job = source::make_job(*dev, ir::Hash{}, "preview", [&](schema::PresetT& preset) {
+  const std::function<void(schema::PresetT&)> change = [&](schema::PresetT& preset) {
     auto& s = *preset.settings;
     s.output_width = number(2, 1920), s.output_height = number(3, 1080), s.shutter_steps = steps, s.shutter_angle = steps > 1 ? 180 : s.shutter_angle;
-    for (auto& line : preset.class_preferences)
-      if (group.starts_with("shared_rays") ? (line->node == shadows::kLampSharesKind || line->node == shadows::kLampSharesFromFirst) : !group.empty() && (line->node == kSkyLight || line->node == kSkyNow || line->node == kKeyLight))
-        line->implementations = {group};
-  }, parts);
+    choose(preset, group);
+    const char* const mirror = std::getenv("MIRROR");
+    for (auto& line : preset.class_preferences) {
+      if (mirror && (line->node == kSkyMirror || line->node == kMirrorRays)) line->implementations = {mirror};
+      if (line->node != graph::kRecord) continue;
+      if (const char* const beside = std::getenv("BESIDE"); beside && std::string_view(beside) == "0") line->implementations.clear();
+      else if (mirror) line->implementations = {mirror};
+    }
+  };
+  loop::EngineJob job = source::make_job(*dev, ir::Hash{}, "preview", change, parts);
+  if (const auto shaders = source::brought_by(scene).shaders) {
+    job.registry = source::add_shaders(*job.registry, shaders);
+    job.preset = source::make_preset("preview", *job.registry, *dev, change);
+    job.pipelines = source::warm_pipelines(*job.registry, *job.preset, *dev, job.pipelines.get());
+  }
   const auto store = std::make_shared<view3d::TestStore>(*dev);
   source::PackageSource source(std::make_shared<source::SceneWorkers>(scene), frames, job.registry, job.preset, store,
                                graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false, steps > 1}, source::ViewBounds::Whole, source::Positions::Frames);
@@ -89,6 +103,7 @@ TEST(Package, Times) {
     ctx.graph = f->graph.get(), ctx.canonical = f->canonical.get(), ctx.plan = f->plan.get();
     ctx.registry = job.registry, ctx.preset = job.preset.get(), ctx.resolver = &resolver, ctx.capacities = &capacities;
     ctx.pipelines = job.pipelines, ctx.device = dev.get(), ctx.frame = f->contexts.front()->context();
+    ctx.frame_at = [&](std::int32_t offset) -> const void* { return f->neighbours.at(0).at(offset)->context(); };
     ctx.node_frame = [&](const ir::Hash& node) -> const void* {
       const auto it = f->others.find(node);
       return it == f->others.end() ? nullptr : it->second->context();

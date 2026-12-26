@@ -2117,10 +2117,17 @@ public:
         return "a texture of " + std::to_string(bytes) + " bytes is larger than " + std::to_string(border) +
                ", a border no texture may lie across on this device (DeviceLimits::textureBorder)";
     }
-    // Why this device makes no texture of `d`, whatever memory it has: msaaRefusal, borderRefusal. Empty: it does.
+    // Why this device makes no texture of `d`, whatever memory it has: msaaRefusal, borderRefusal. Empty: it does. Of a
+    // frame's texture its bytes are asked here, and what the backend places, which can be more, where it is placed
+    // (FrameImpl::allocBlock).
     std::string textureRefusal(const TextureDesc& d) const {
         std::string why = msaaRefusal(facts_, d);
         return why.empty() ? borderRefusal(textureBytes(d)) : why;
+    }
+    // The same of a texture in memory of its own (a resident one, a product's, a surface's), at the backend's size too.
+    std::string ownTextureRefusal(const TextureDesc& d) const {
+        std::string why = textureRefusal(d);
+        return why.empty() && facts_.limits.textureBorder ? borderRefusal(backend_->footprint(d).bytes) : why;
     }
     // The first frame-local texture of the graph that this device does not make (textureRefusal), and why; `why` left empty
     // when it makes them all. A product's component or a surface's plane was checked where it was made, as it is (a slot
@@ -9004,7 +9011,7 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocateTexture(Budget& budget, const
         if (!b) return refuse(foreign(budget), TA::never());
         // A texture of no texels: the budget would charge nothing for what the device allocates.
         if (bytes == 0) return refuse("texture '" + r->label_ + "' has no bytes", TA::never());
-        if (std::string m = textureRefusal(t); !m.empty())  // a texture this device makes none of
+        if (std::string m = ownTextureRefusal(t); !m.empty())  // a texture this device makes none of
             return refuse("texture '" + r->label_ + "': " + m, TA::never());
         if (!b->everFits(size))
             return refuse(tooLarge("texture '" + r->label_ + "' of " + std::to_string(size) + " bytes", b, size),
@@ -9272,7 +9279,7 @@ bool DeviceImpl::reserveProduct(ProductImpl& pr, BudgetImpl* b, Budget& budget, 
         if (std::string m = c.kind == SlotKind::Structure ? rayRefusal(facts_) : std::string(); !m.empty())
             return refuse("component '" + c.label + "' holds acceleration structures, and " + m, TA::never());
     for (const ComponentDesc& c : p->comps_)  // a texture this device makes none of
-        if (std::string m = c.kind == SlotKind::Texture ? textureRefusal(c.texture) : std::string(); !m.empty())
+        if (std::string m = c.kind == SlotKind::Texture ? ownTextureRefusal(c.texture) : std::string(); !m.empty())
             return refuse("component '" + c.label + "': " + m, TA::never());
     if (!b->everFits(total))
         return refuse(tooLarge("product '" + p->label_ + "' of " + std::to_string(total) + " bytes", b, total),
@@ -9316,7 +9323,7 @@ detail::SurfaceAnswer DeviceImpl::makeSurface(std::vector<PlaneDesc> planes, std
     // A plane this device makes no texture of: refused by name to the caller, for good (nothing to wait for). Nothing is
     // raised: with no recording in scope an error would reach submissions that have nothing to do with it.
     for (size_t i = 0; i < planes.size(); ++i)
-        if (std::string m = planes[i].kind == SlotKind::Texture ? textureRefusal(planes[i].texture) : std::string();
+        if (std::string m = planes[i].kind == SlotKind::Texture ? ownTextureRefusal(planes[i].texture) : std::string();
             !m.empty()) {
             out.refused = TA::never();
             out.what = "surface '" + label + "' plane " + std::to_string(i) + ": " + m;

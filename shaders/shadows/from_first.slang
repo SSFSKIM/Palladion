@@ -66,6 +66,7 @@ void csFromFirst(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
             const Surface s = surfaceAt(surfaces, p, k);
             uint answer = ~0u;
             if (s.lit) {
+                const uint mine = lightsOf(f, s.triangle);
                 Spot spot = spotOf(f, id.xy, s);
                 float3 flat = s.flat;
                 if (was->moves != 0u) {
@@ -115,13 +116,13 @@ void csFromFirst(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
                 if (weight > .2) {
                     const uint3 u = uint3(min(light / weight, 1023.0) + 0.5);
                     answer = u.x | u.y << 10 | u.z << 20;
-                } else {
+                } else if (mine != 0u) {
                     uint o;
                     InterlockedAdd(gFrom.own[kOwnCount], 1u, o);
                     if (o < f->list) {
                         if (opensGroup(o)) InterlockedAdd(gFrom.own[0], 1u);
                         gFrom.own[kOwnHead + 2u * o] = id.x | id.y << 16;
-                        gFrom.own[kOwnHead + 2u * o + 1u] = k | 7u << 2 | 3u << 5;
+                        gFrom.own[kOwnHead + 2u * o + 1u] = k | mine << 2 | 3u << 5;
                     }
                 }
             }

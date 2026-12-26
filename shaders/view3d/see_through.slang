@@ -45,17 +45,27 @@ void keepSeen(VSOut i, float4 seen, DepthPlane dp, uint m) {
     const uint opacity = packOpacity(seen.a);
     if (opacity != 0u) keepFragment(p, uint4(i.draw << 16 | opacity | m, asuint(z), packSlopes(z, dp.slope), packLight(seen.rgb)));
 }
-// The depth test, which leaves out what lies well behind (view.cpp's over_opaque), comes first: a shader that writes to memory
-// would otherwise run for every fragment.
-[shader("fragment")]
-[earlydepthstencil]
-void fsSee(VSOut i, bool front : SV_IsFrontFace, uint coverage : SV_Coverage) {
+void see(VSOut i, bool front, uint coverage) {
     const DepthPlane dp = depthPlane(i.clip, float2(gScene.step.size.xy));
     if (culled(i.faces, front)) return;
     if (isCut(chunkAt(i.triangle).looks)) coverage &= coverAt(i.triangle, i.pos);
     const uint m = buildMask(int2(i.pos.xy), i.draw, coverage, dp);
     if (m != 0u) keepSeen(i, seeColour(i, front, m), dp, m);
 }
+// Metal: once for each covered sample from its first atomic on, so the first of them alone keeps it (tier1_build.slang). No depth
+// test comes before it there: one that left out just that sample would take the others' fragment with it.
+#ifdef VIEW_GATED
+[shader("fragment")]
+void fsSeeGated(VSOut i, bool front : SV_IsFrontFace, uint coverage : SV_Coverage, uint sid : SV_SampleIndex) {
+    if (sid == firstCoveredSample(coverage)) see(i, front, coverage);
+}
+#else
+// The depth test, which leaves out what lies well behind (view.cpp's over_opaque), comes first: a shader that writes to memory
+// would otherwise run for every fragment.
+[shader("fragment")]
+[earlydepthstencil]
+void fsSee(VSOut i, bool front : SV_IsFrontFace, uint coverage : SV_Coverage) { see(i, front, coverage); }
+#endif
 
 // Films: radiant surfaces of so little opacity (prepare.cpp's kFilm) that their order among themselves cannot be seen. The
 // hardware blends them in the order of their draws. A film may lie behind something nearer that is seen through more
@@ -64,8 +74,7 @@ struct FilmOut {
     float4 light : SV_Target0;
     uint samples : SV_Coverage;
 };
-[shader("fragment")]
-FilmOut fsFilm(VSOut i, bool front : SV_IsFrontFace, uint coverage : SV_Coverage) {
+FilmOut film(VSOut i, bool front, uint coverage, bool keeps) {
     const DepthPlane dp = depthPlane(i.clip, float2(gScene.step.size.xy));
     if (culled(i.faces, front)) discard;
     if (isCut(chunkAt(i.triangle).looks)) coverage &= coverAt(i.triangle, i.pos);
@@ -90,7 +99,7 @@ FilmOut fsFilm(VSOut i, bool front : SV_IsFrontFace, uint coverage : SV_Coverage
     FilmOut o;
     o.light = float4(0.0), o.samples = 0u;
     if (listed || gScene.heads[cellCount(gScene.step.size.xy) + cellOf(uint2(p), gScene.step.size.x)].load() != 0u) {
-        keepSeen(i, seen, dp, m);
+        if (keeps) keepSeen(i, seen, dp, m);
         return o;
     }
 #ifdef VIEW_AIR
@@ -101,3 +110,12 @@ FilmOut fsFilm(VSOut i, bool front : SV_IsFrontFace, uint coverage : SV_Coverage
     o.light = float4(seen.rgb * seen.a, seen.a), o.samples = m;
     return o;
 }
+#ifdef VIEW_GATED
+[shader("fragment")]
+FilmOut fsFilmGated(VSOut i, bool front : SV_IsFrontFace, uint coverage : SV_Coverage, uint sid : SV_SampleIndex) {
+    return film(i, front, coverage, sid == firstCoveredSample(coverage));
+}
+#else
+[shader("fragment")]
+FilmOut fsFilm(VSOut i, bool front : SV_IsFrontFace, uint coverage : SV_Coverage) { return film(i, front, coverage, true); }
+#endif

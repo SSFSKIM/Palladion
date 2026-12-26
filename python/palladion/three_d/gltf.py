@@ -62,6 +62,7 @@ class Material(NamedTuple):
     images: tuple = ()
     uv_sets: tuple = ()  # the numbers of the coordinates they lie by
     cut: float = 0.0  # the alpha of the colour's image under which it has holes
+    specular: float = 1.0
 
 
 class Piece(NamedTuple):
@@ -689,7 +690,7 @@ class _File:
         mode = m.get("alphaMode", "OPAQUE")
         if mode not in ("OPAQUE", "MASK", "BLEND"):
             raise GltfError(f"{at}.alphaMode is {str(mode)[:20]!r}")
-        images, uv_sets = [], []
+        images, uv_sets, gloss = [], [], 1.0
         bare = "textures" in self.without
         for holder, slot, kind in ((pbr, "baseColorTexture", "color"), (pbr, "metallicRoughnessTexture", "metal_rough"),
                                    (m, "normalTexture", "normal"), (m, "occlusionTexture", "occlusion"),
@@ -708,10 +709,14 @@ class _File:
                          else self._number(ext[x], amount, given, at))
                 if found != none:
                     self._lacks(kind.replace("_", " "), called)
-            elif kind == "specular":
-                if (self._number(ext[x], "specularFactor", 1.0, at), self._numbers(ext[x], "specularColorFactor", 3, (1, 1, 1), at)
-                        ) != (1.0, (1.0, 1.0, 1.0)) or any(k.endswith("Texture") for k in ext[x]):
+            elif kind == "specular":  # a white gloss; one of a colour isn't drawn yet
+                if self._numbers(ext[x], "specularColorFactor", 3, (1, 1, 1), at) != (1.0, 1.0, 1.0) or "specularColorTexture" in ext[x]:
                     self._lacks("specular", called)
+                gloss = max(self._number(ext[x], "specularFactor", 1.0, at), 0.0)
+                if not bare and "specularTexture" in ext[x]:
+                    image = self._image(self._dict(ext[x], "specularTexture", at), "specular", f"{at}.specularTexture", uv_sets, called)
+                    if image is not None:
+                        images.append(image)
             elif kind == "unlit":
                 self._lacks("unlit materials", called)
             elif kind == "pbrSpecularGlossiness":
@@ -736,7 +741,7 @@ class _File:
         out = Material(name, tuple(map(held, color[:3])), held(alpha), held(metal),
                        held(self._number(pbr, "roughnessFactor", 1.0, at)),
                        tuple(max(0.0, c * strength) for c in light),
-                       m.get("doubleSided") is True, tuple(images), tuple(uv_sets), cut)
+                       m.get("doubleSided") is True, tuple(images), tuple(uv_sets), cut, gloss)
         self._materials[key] = out
         return out
 

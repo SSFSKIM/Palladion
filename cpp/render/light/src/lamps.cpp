@@ -1,5 +1,6 @@
 #include "palladion/render/light/lamps.h"
 
+#include <algorithm>
 #include <cmath>
 #include <numbers>
 
@@ -53,12 +54,32 @@ LampRecord rectangle(const Matrix& place, double width, double height, bool two_
   return r;
 }
 
+LampRecord with_parts(LampRecord r, float matte, float mirrored) {
+  if (matte == 1 && mirrored == 1) return r;
+  // The larger goes into the light, and the other part gets less of it.
+  const float most = std::max(matte, mirrored);
+  for (float& c : r.light) c *= most;
+  if (matte == mirrored) return r;
+  r.flags |= matte < mirrored ? kLessMatte : kLessMirrored;
+  r.less = std::min(matte, mirrored) / most;
+  return r;
+}
+
 LampRecord sphere(Vec3 middle, double radius, Vec3 colour, double lumens, double exposure) {
   LampRecord r;
   r.kind = kSphere;
   r.at = middle;
   r.size = float(radius);
   r.light = scaled(colour, lumens / (4 * std::numbers::pi) * exposure);
+  return r;
+}
+
+LampRecord ball(Vec3 middle, double radius, Vec3 way, double angle, double softness, Vec3 colour, double lumens, double exposure) {
+  LampRecord r = sphere(middle, radius, colour, lumens, exposure);
+  if (float(angle) >= float(2 * std::numbers::pi) && !(softness > 0)) return r;
+  r.flags = kCone, r.x = way;
+  const double outer = std::sin(angle / 4), inner = std::sin((1 - softness) * angle / 4);
+  r.y = {float(4 * outer * outer), float(4 * (outer * outer - inner * inner)), 0};
   return r;
 }
 
