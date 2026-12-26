@@ -99,7 +99,7 @@ Grid places_of(U width, U height) {
   return {(width + g - 1) / g, (height + g - 1) / g};
 }
 // A view's list holds a ray for each time that a surface stands in it, a record's all that a surface sends further.
-constexpr U kMine = 2, kProbes = 2, kEvens = 3;
+constexpr U kMine = 2, kProbes = 1, kEvens = 3;
 U rays_of(const MirrorQuality& q, bool tells) { return tells ? q.own : std::min(q.own, 1u); }
 // A view's rays for each surface that stands in its list, two at least, whose difference says how sure they are.
 U mine_of(U width, U height) { return grid_of(width, height) > 2 ? 2 : kMine; }

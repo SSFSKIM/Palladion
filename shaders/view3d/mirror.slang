@@ -1038,7 +1038,8 @@ void csJoin(uint3 id : SV_DispatchThreadID) {
 }
 // A view's surfaces with rays of their own, a mirror's pixels and those for which no place stands. What such a one has heard by its few
 // rays is taken together with what those about it have, from pass to pass from further off: as far as they mirror the same way within the
-// lobe, and beyond that where what they show differs by no more than chance has it, so that what is sharp in a mirror stays so.
+// lobe, and beyond that where what they show differs by no more than either may be off by, so that what is sharp in a mirror stays so and
+// one that alone has met something bright gives it to those about it.
 Apart* aparts() { return (Apart*)(g.more + g.frame->list); }
 Kept* heardApart(uint pass) { return (Kept*)(aparts() + g.frame->list / g.frame->mine) + (pass & 1u) * (g.frame->list / g.frame->mine); }
 [shader("compute")]
@@ -1115,7 +1116,7 @@ void csEven(uint3 id : SV_DispatchThreadID) {
         const float2 off = unpackHalf2(k.off);
         const float3 way = placeOf(v, p + by * step, s.depth) - place, lean = fromOctahedral(s.normal, 16) - normal;
         const float turned = 4.0 * dot(lean, lean) + dot(way, way) * near * near, d = unpackHalf2(k.other.y).y - grey;
-        const float unlike = i == 12 ? 0.0 : min(turned / (lobe * lobe + 1e-12), max(d * d / unsure, turned / (g.frame->leans * g.frame->leans)));
+        const float unlike = i == 12 ? 0.0 : min(turned / (lobe * lobe + 1e-12), max(d * d / (unsure + chance * chance * off.x * off.x), turned / (g.frame->leans * g.frame->leans)));
         const float w = off.y * spread[abs(by.x)] * spread[abs(by.y)] * exp(-abs(dot(way, normal)) / (pixel * (1.0 + float(step))) - unlike);
         if (w < 1e-5) continue;
         other += w * fromHalves(k.other), open += w * unpackHalf2(k.open).x, close += w * unpackHalf2(k.near), sum += w, squares += w * w / off.y, off2 += w * w * off.x * off.x;
