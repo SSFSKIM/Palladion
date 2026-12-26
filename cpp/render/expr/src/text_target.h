@@ -34,6 +34,8 @@ class TextTarget : public Target {
       case Bin::UMod: return infix(Ty::U, "%");
       case Bin::ULt: return infix(Ty::B, "<");
       case Bin::UEq: return infix(Ty::B, "==");
+      case Bin::Xor: return infix(Ty::U, "^");
+      case Bin::Shr: return infix(Ty::U, ">>");
     }
     return {};
   }

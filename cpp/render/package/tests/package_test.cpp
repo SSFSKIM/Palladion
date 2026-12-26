@@ -977,6 +977,9 @@ struct Odd : IFrameEffect {
     EXPECT_EQ(now.picture[x][0], 0) << x;
     EXPECT_NEAR(now.picture[x][1], at < 0 ? -3.14159265 : 0, 2e-3) << x;  // from below, where +0 would come from above
     EXPECT_NEAR(now.picture[x][2], at, 5e-3) << x;
+  }
+}
+
 // Makers of fields, past what their columns state in places, and who shows a level of their copies, one place a pixel.
 const std::string kMakers = R"(import palladion.shader;
 struct Hill : IDataTexel {

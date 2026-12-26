@@ -574,10 +574,8 @@ void walk_kernel(const Lowered& L, const EmitOptions& o, Target& T) {
 
 std::vector<V> walk_place(const Lowered& L, std::span<const V> arguments, Target& T) {
   const EmitOptions none;
-  Walker w{L, none, T, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, arguments};
-  w.val.assign(L.scopes.size(), std::vector<Dual>(L.graph.nodes.size()));
-  w.states.resize(L.scopes.size());
-  w.index.resize(L.scopes.size());
+  Walker w = walker(L, none, T);
+  w.arguments = arguments;
   w.scope(0);
   std::vector<V> out;
   for (std::uint32_t k = 0; k < L.outputs.size(); ++k) out.push_back(w.operand(0, kNone, k, L.outputs[k]).v);
