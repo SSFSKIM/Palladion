@@ -30,14 +30,15 @@ struct PlanesGpu : ::testing::Test {
   void TearDown() override {
     if (stage) EXPECT_TRUE(gpu::testkit::noErrors(*stage->device));
   }
-  /// Within so many codes of the exact picture: the mean, and the 99.9th percentile.
-  static void near(const Scenery& s, double mean, double high) {
+  /// Within so many codes of the exact picture: the mean, and the 99.9th percentile. `rays`: of the picture by rays, for what
+  /// is so steep that the exact one, which divides a pixel until it is right, takes many minutes.
+  static void near(const Scenery& s, double mean, double high, bool rays = false) {
     SCOPED_TRACE(s.name);
     const Filmed film(s);
     const Frame d = film.described();
     ASSERT_TRUE(d);
     stage->resources = film.resources();
-    const Picture got = stage->draw(d, kWide, kHigh), want = kept(s.name, kWide, kHigh, [&] { return film.exact(kWide, kHigh); });
+    const Picture got = stage->draw(d, kWide, kHigh), want = kept(s.name, kWide, kHigh, [&] { return rays ? film.by_rays(kWide, kHigh) : film.exact(kWide, kHigh); });
     keep(std::string(s.name) + "-gpu", got), keep(std::string(s.name) + "-exact", want);
     const Off o = apart(got, want);
     std::printf("%-44s mean %6.3f  99.9%% %6.2f  most %6.1f  contrast %.3f\n", s.name, o.mean, o.high, o.most, o.contrast);
@@ -174,7 +175,7 @@ TEST_F(PlanesGpu, WhileTheShutterIsOpenPlanesGoByTheirOwnMaps) {
           t.set(door, S::LayerPlane::InPlan, {0, 0});
           t.s.tween(door, P::PlaneTurn, t.span(8, 4), turned(1, kDown * -1 - .9), turned(1, kDown * -1 + .7));
           t.box(t.layer(20), 0, 0, 20, 4, kStone), t.flags(door, -2, -3, 2, 3, 1, kRed, kDark);
-        }, 10, 8}, kSame, 60);
+        }, 10, 8}, kSame, 60, true);
   near({"a soft floor in a travel", [&](Town& t) { street(t), lens(t, .4, 16), travels(t, {-1, 0, 20}, {1, 0, 18}); }, 10, 8}, kSame, 13);
   // While nothing of the pane changes, its place among the layers does.
   for (const double angle : {0., .3})
