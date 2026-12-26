@@ -431,6 +431,11 @@ struct Meeting : IVisit {
     }
     [mutating] void beyond() { met.out = true; }
 };
+struct Sheet : IVisit {  // POSED: whether the view shows something transparent there
+    bool some;
+    [mutating] void at(uint2 tile) { some = some || (forNeed.own[2u * countOf(forNeed.p) + tile.y * forNeed.p->tiles.x + tile.x].n >> 31u) != 0u; }
+    [mutating] void beyond() {}
+};
 struct Opening : IVisit {  // POSED: of the layer behind the view's nearest surfaces
     [mutating] void at(uint2 tile) {
         const uint t = tile.y * forNeed.p->tiles.x + tile.x;
@@ -501,6 +506,14 @@ void csNeed(uint3 id : SV_DispatchThreadID) {
         }
     }
 #ifdef POSED
+    // A solid thing may hide a pane in all of a tile, and leave it free at another moment: what then comes to be seen there is read
+    // from places of the view that have the pane.
+    if ((enough & (kOne | kHeld)) == 0u && layers == 1u && (forNeed.p->flags & LAYERED) != 0u) {
+        Sheet sheet = { false };
+        const Things all = forNeed.lists[slotOf(forNeed.p, 0, 0, 1, tile)];
+        for (uint m = 0; m < min(all.n & 0xffu, kMost) && !sheet.some; ++m) along(forNeed.p, time, tile, unpacked(all.v[m]), (all.n & kCurved << m) != 0u ? 8.0 : 2.0, sheet);
+        if (sheet.some) InterlockedOr(forNeed.kinds[tile], kSees);
+    }
     // Past an edge in a tile where things pass each other shows what the view has behind its nearest surfaces, at any place of
     // the view that some moment may read.
     if ((enough & (kOne | kHeld)) == 0u && forNeed.second != nullptr) {

@@ -551,11 +551,40 @@ struct Exposure {
     // to the next and is the same over the shutter, as a pattern that goes by, needs no places.
     float3 across, down;
     bool missed;  // something went by between the instants
+    bool parted;  // the four texels about it were of more than one surface at some instant, or can't tell
 };
 Exposure unexposed() {
-    const Exposure e = { { float4(0), float4(0) }, float3(0), float3(0), false };
+#ifdef POSED
+    const Exposure e = { { float4(0), float4(0) }, float3(0), float3(0), false, false };
+#else
+    const Exposure e = { { float4(0), float4(0) }, float3(0), float3(0), false, true };
+#endif
     return e;
 }
+#ifdef POSED
+// Whether a texel is all of one surface, and of the one that the last asked was of. A plain step looks at a surface once a pixel: what
+// goes on from texel to texel there is a pattern on it, and the pixel's four places have one light however strong that is. Asked of
+// places, each would have the light of the texel that it falls on, which takes a fine pattern's contrast away.
+struct Surface {
+    float near;
+    uint set;
+    bool any;
+    __init() { near = 0.0, set = 0u, any = false; }
+    [mutating] bool goesOnAt(ViewRef r, int3 on) {
+        const uint2 v = posedOf(0u).shown.Load(on);
+        const float its = shownDepth(v), away = v.y == kNothing ? 0.0 : keptOf(its);
+        const bool same = !any || (set == v.y && goesOn(away, near));
+        near = away, set = v.y, any = true;
+        if (v.y != kNothing && (v.x & 15u) != 15u) return false;
+#ifdef GIVEN
+        if (r.edge.Load(on) - 1u < r.records) return false;
+#endif
+        return same;
+    }
+};
+// Whether light that goes on so from one texel to the next can make the places' pictures differ at all.
+bool varies(float3 light, float3 across, float3 down) { return any(abs(across) + abs(down) > 0.02 * light); }
+#endif
 // The picture of what one read has summed over `m`; `near`: whether it is that of its places. It is where the light of the four texels about
 // it, which no place has more or less than, is as good as one light, or where the pictures of those four are, two and two across
 // the middle, the same code on the screen as it. A place's light isn't asked there, only the look up to four times more: the second
@@ -563,7 +592,7 @@ Exposure unexposed() {
 float3 onePicture(Exposure e, float m, out bool near) {
     const float3 half = 0.5 * (abs(e.across) + abs(e.down)), s = e.all.s.xyz;
     const float by = m / exposureOfLook();
-    const bool alone = alikeMoving(max(s - half, 0.0), s + half, by);
+    const bool alone = !e.parted || alikeMoving(max(s - half, 0.0), s + half, by);
     const bool single = alikeMoving(max(s - abs(e.across), 0.0), s, by) || alikeMoving(max(s - abs(e.down), 0.0), s, by);
     float3 seen = float3(0), pair = float3(0);
     near = !e.missed;
@@ -729,6 +758,14 @@ void expose<let layered : bool, let places : uint>(Source from, float2 middle, f
         if (from.there(clamped(at))) {  // what has no samples left has no places of its own
             sum.across += moment.share * moment.through * across;
             sum.down += moment.share * moment.through * down;
+#ifdef POSED
+            if (!sum.parted && varies(layered || kTwoLights ? d : c.xyz, across, down)) {
+                sum.parted = layered || dot(moment.way, moment.way) > kFarWay * kFarWay;
+                const Cubic q = cubicAt(at);
+                Surface its = Surface();
+                for (uint j = 0; j < 4u && !sum.parted; ++j) sum.parted = !its.goesOnAt(from.r, texel(q, 5u + (j & 1u) + 4u * (j >> 1u)));
+            }
+#endif
             // What is display-referred is averaged alike either way. But where it goes farther than a read reaches, one read a moment
             // leaves a comb of whatever is thin.
             sum.missed = sum.missed || (shows && dot(moment.way, moment.way) > kFarWay * kFarWay);
@@ -1286,14 +1323,28 @@ bool cardsMove(uint tile) { const CardWord word = CardWord(cardsOf()->tiles[tile
 
 // The whole shutter at once, where one view is enough and all moves as one: an image that moves along a line leaves in a pixel
 // the image's integral along that line, which is a fixed weight for each texel about it. Along the line's longer side a column
-// of texels has exactly the weight that the cubic filter has when it goes along the line; across, the hardware's filter reads
-// the column where the line passes it. A way that shrinks goes over into the pixel itself, so nothing changes over between a
-// short one and none. A clamp as with close().
+// of texels has exactly the weight that the cubic filter has when it goes along the line; across, the same filter reads the
+// column where the line passes it (Column). A way that shrinks goes over into the pixel itself, so nothing changes over between
+// a short one and none. A clamp as with close().
 float integral(float x) {  // the cubic filter's, from 0 to x
-    const float a = min(abs(x), 2.0);
-    const float r = a < 1.0 ? a * (1.0 + a * a * (0.375 * a - 0.8333333)) : -0.16666667 + a * (2.0 + a * (-2.0 + a * (0.8333333 - 0.125 * a)));
+    const float a = min(abs(x), 2.0), c = kSteep;
+    const float r = a < 1.0 ? a * (1.0 + a * a * (0.25 * (c + 2.0) * a - (c + 3.0) / 3.0)) : 0.5 + c * (1.3333333 + a * (-4.0 + a * (4.0 + a * (0.25 * a - 1.6666667))));
     return x < 0.0 ? -r : r;
 }
+// A column's four texels about the place `at` by three reads of the hardware's filter: the two that it lies between by one, and
+// one for each beside them, which takes a little away; those are left out where the line passes a texel's middle.
+struct Column {
+    uint reads;
+    float3 weights, places;
+    __init(float at) {
+        const float below = floor(at);
+        const float4 w = cubic(at - below);
+        const float inner = w.y + w.z;
+        reads = inner > 1.005 ? 3u : 1u;
+        weights = reads == 1u ? float3(1, 0, 0) : float3(inner, w.x, w.w);
+        places = float3(below + w.z / inner, below - 1.0, below + 2.0);
+    }
+};
 struct Filter { DescriptorHandle<SamplerState> between; };  // after the overlays' records
 static const int kColumns = 512;  // kFarthest's, and what the filter has past both ends
 // What a kernel leaves of a pixel.
@@ -1362,7 +1413,7 @@ void lightAlong<let whole : bool>(ViewRef r, float2 at, float2 motion, inout Exp
     if (steep) { a = a.yx; b = b.yx; }
     if (a.x > b.x) { const float2 c = a; a = b; b = c; }
     const float way = b.x - a.x, least = 1.0 / 64.0, more = max(least - way, 0.0) * 0.5, slope = way > least ? (b.y - a.y) / way : 0.0;
-    const float low = a.x - more, high = b.x + more, row = way > least ? a.y : 0.5 * (a.y + b.y), over = 1.0 / (high - low);
+    const float low = a.x - more, high = b.x + more, row = way > least ? a.y : 0.5 * (a.y + b.y);
     const int first = int(floor(low)) - 1, last = min(int(floor(high)) + 2, first + kColumns - 1);
     const DescriptorHandle<SamplerState> between = ((Filter*)(g.overlays + kOverlays))->between;
     uint2 room;
@@ -1377,21 +1428,26 @@ void lightAlong<let whole : bool>(ViewRef r, float2 at, float2 motion, inout Exp
     float held = 0.0;        // what the columns before have left for that
     const int few = max((last - first + 1) / 4, 2);
     for (int k = first; k <= last; ++k) {
-        const float column = float(k), w = (integral(high - column) - integral(low - column)) * over;
+        const float column = float(k), w = (integral(high - column) - integral(low - column)) / (high - low);
         const float line = row + slope * (clamp(column, low, high) - low);
+        const Column over = Column(line);
         float4 c;
         float3 d;
-        readAlong<whole>(r, between, (clamp(steep ? float2(line, column) : float2(column, line), float2(0.0), edge) + 0.5) * texel, c, d);
-        all.c += w * c;
-        all.low = min(all.low, c);
-        all.high = max(all.high, c);
-        all.d += w * d;
-        all.lowS = min(all.lowS, d);
-        all.highS = max(all.highS, d);
-        float4 ow = c;
-        float3 s = d;
-        apart(ow, s);
-        cover += w * ow.w * luminanceOf(s);
+        [loop] for (uint i = 0; i < over.reads; ++i) {
+            const float2 on = float2(column, over.places[i]);
+            readAlong<whole>(r, between, (clamp(steep ? on.yx : on, float2(0.0), edge) + 0.5) * texel, c, d);
+            const float its = w * over.weights[i];
+            all.c += its * c;
+            all.d += its * d;
+            if (i == 0u) {
+                all.low = min(all.low, c);
+                all.high = max(all.high, c);
+                all.lowS = min(all.lowS, d);
+                all.highS = max(all.highS, d);
+            }
+            apart(c, d);
+            cover += its * c.w * luminanceOf(d);
+        }
         held += w;
         if ((k - first) % few != few - 1 && k != last) continue;
         const float both = held;
@@ -1408,6 +1464,20 @@ void lightAlong<let whole : bool>(ViewRef r, float2 at, float2 motion, inout Exp
     const float3 light = oneLight() ? c.xyz : d;
     sum.across = aside[0] - light, sum.down = aside[1] - light;
     sum.across *= 2.0, sum.down *= 2.0;
+#ifdef POSED
+    // Two texels a column, each beside the one before it.
+    if (varies(light, sum.across, sum.down)) {
+        Surface its = Surface();
+        sum.parted = whole || last - first > 64;
+        for (int k = first + 1; k < last && !sum.parted; ++k) {
+            const float line = row + slope * (clamp(float(k), low, high) - low);
+            for (int j = 0; j < 2 && !sum.parted; ++j) {
+                const int2 on = int2(k, int(floor(line)) + ((k + j) & 1));
+                sum.parted = !its.goesOnAt(r, int3(clamp(steep ? on.yx : on, int2(0), int2(g.p->size) - 1), 0));
+            }
+        }
+    }
+#endif
     apart(c, d);
     gather(sum.all, placeWith(c, d, max(cover, 0.0)));
 }
