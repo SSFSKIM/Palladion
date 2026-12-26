@@ -118,13 +118,13 @@ class Pin(Mobject):
 
 
 class Cloth(SurfaceHandle):
-    """Cloth, which hangs, flies and falls by itself: `P.Cloth(width=3, height=2, fabric="nylon", pinned={P.LEFT: pole})`.
+    """Cloth, which hangs, flies and falls by itself: `P.Cloth(width=3, height=2, fabric="nylon", pinned=(P.LEFT, pole))`.
 
     `width` and `height` stand up with their front to the viewer, `width` and `depth` lie; or give a closed flat shape, or a mesh,
     as its cut. `fabric` is a name (silk, chiffon, nylon, cotton, linen, wool, denim, canvas, leather, rubber, paper) or a `P.Fabric`.
 
-    `pinned` says what holds it: an edge or a corner, `P.LEFT`, `P.LEFT + P.OUT`, or a place on it; a list of them; or a dict,
-    `{P.LEFT: pole}`, held to that object and going along with it. `cloth.pin(place, to=yard)` does the same later in the script,
+    `pinned` says what holds it: an edge or a corner, `P.LEFT`, `P.LEFT + P.OUT`, or a place on it; with what it is held to and goes
+    along with, `(P.LEFT, pole)`; or a list of these. `cloth.pin(place, to=yard)` does the same later in the script,
     and `cloth.release(...)` lets go, at that line of the story.
 
     `settle` is how many seconds it has been moving when the scene begins; left out, two where it is pinned in a wind, which it
@@ -159,7 +159,7 @@ class Cloth(SurfaceHandle):
         super().__init__(node)
         self._spaced = spacing or float(np.sqrt(2 / 3**.5 * _area(pattern, faces) / len(faces) * 2))
         self.pins: list[Pin] = []
-        for place, to in (pinned.items() if isinstance(pinned, dict) else [(p, None) for p in (pinned if isinstance(pinned, list) else [] if pinned is None else [pinned])]):
+        for place, to in _pins(pinned):
             self.pin(place, to=to)
 
     def pin(self, place, *, to=None, slack=0) -> Pin:
@@ -228,6 +228,18 @@ class Cloth(SurfaceHandle):
             return np.asarray(at, float).reshape(-1, 3) + [0. if v is None else float(v) for v in off]
         except TypeError:
             _refuse("Cloth.pin: a place on it is asked for while the cloth itself follows something that moves; name an edge or a corner, P.LEFT")
+
+
+def _pins(pinned) -> list[tuple]:
+    """Each place that `pinned=` names, and what it is held to."""
+    if pinned is None:
+        return []
+    if isinstance(pinned, dict):
+        return list(pinned.items())
+    held = lambda p: isinstance(p, tuple) and len(p) == 2 and isinstance(p[1], (Mobject, Node))  # noqa: E731
+    if isinstance(pinned, list):
+        return [p if held(p) else (p, None) for p in pinned]
+    return [pinned if held(pinned) else (pinned, None)]
 
 
 def _nodes(things):

@@ -555,7 +555,6 @@ def _packages_of(b: flatbuffers.Builder, start, m: Mixed) -> tuple[int, dict]:
         package=0, overPackage=0 if plain else 1, color=m.over if plain else 0, over=J.Over.Color if plain else J.Over.Picture)
 
 
-@dataclass
 _FLICKS = 705_600_000  # a second (core/timing.py)
 
 
@@ -564,7 +563,7 @@ def _progress(b) -> dict:
     return {"node": b.Node(), "called": (b.Called() or b"").decode(), "done": b.Done(), "of": b.Of(), "begin": b.Begin(), "step": b.Step()}
 
 
-def _seconds(b: dict, samples: int) -> float:
+def _reached(b: dict, samples: int) -> float:
     return max(samples - 1, 0) * b["step"] / _FLICKS
 
 
@@ -573,6 +572,7 @@ def _needed(b: dict, until: Fraction | None) -> int:
     return b["of"] if until is None else min(b["of"], max(math.ceil((until * _FLICKS - b["begin"]) / b["step"]), 0) + 1)
 
 
+@dataclass
 class Runner:
     """One run's client and report. `client` is K3's Python client; every restart, replay and
     kill it reports is kept in the report.
@@ -737,7 +737,7 @@ class Runner:
                 break
             if (now := time.monotonic()) - told > 9 and now - began > 9:
                 told = now
-                print("palladion: working out " + ", ".join(f"{x['called']} {_seconds(x, x['done']):.1f} of {_seconds(x, min(x['of'], _needed(x, until))):.1f} s"
+                print("palladion: working out " + ", ".join(f"{x['called']} {_reached(x, x['done']):.1f} of {_reached(x, min(x['of'], _needed(x, until))):.1f} s"
                                                             for x in bakes if x["done"] < _needed(x, until)), file=sys.stderr)
         if differed:
             print(f"palladion: {differed} steps of a simulation came out otherwise than they had before on the way from where it was left "

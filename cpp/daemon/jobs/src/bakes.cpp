@@ -337,7 +337,7 @@ void each_blob(S::ScenePackageT& p, F&& f) {
         for (auto& k : m->samples) f(k->points);
     if (S::FootageT* t = n->kind.AsFootage()) file(t->file);
   }
-  for (auto& c : p.composition->narration) f(c->blob);
+  for (auto& c : p.composition->narrations) f(c->blob);
   for (auto& c : p.composition->sounds) f(c->blob);
   for (auto& c : p.composition->generated) {
     file(c->file), file(c->interpolated);
@@ -427,7 +427,7 @@ bool bakes_stage(ir::PackageBuild& build, const std::filesystem::path& root, ir:
         const auto [at, fresh] = known.try_emplace(s.digest, std::uint32_t(object.blobs.size()));
         if (fresh) {
           auto blob = std::make_unique<S::BlobT>();
-          blob->digest = std::make_unique<S::BlobDigest>(flatbuffers::span<const std::uint8_t, 32>(s.digest));
+          blob->digest = std::make_unique<S::BlobDigest>(S::BlobHashAlgorithm::Sha256, flatbuffers::span<const std::uint8_t, 32>(s.digest));
           blob->size = s.size, blob->role = "shape";
           object.blobs.push_back(std::move(blob)), grown = true;
         }
