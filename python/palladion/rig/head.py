@@ -56,8 +56,8 @@ from .spring import Spring, following
 from .tone import alike, largest, painted_at, paints, shades, tone
 
 _V = fb.PathVerb
-#: What a face is called in its own poses, and the numbers these have besides the shapes of its features: how far the head has turned, to
-#: positive x, up and counterclockwise; how far the lids are down; where the eyes look, from -1 to 1 of what they can.
+#: What a face is called in its own poses, and the numbers these have besides the shapes of its features: how far the head has turned from facing us,
+#: to positive x, up and counterclockwise; how far the lids are down; where the eyes look, from -1 to 1 of what they can.
 ALONE, NUMBERS = "face", {"turn": 0.0, "nod": 0.0, "tilt": 0.0, "blink": 0.0, "look x": 0.0, "look y": 0.0}
 #: How far an eye turns, aside and up, when `look` is 1.
 ASIDE, UP = .62, .48
@@ -107,9 +107,9 @@ class Acting(Sees):
     #: A point of the figure it is on.
     _among = None
 
-    #: Whence its `turn` and `nod` are counted, how far each way a gaze by itself takes the head, how far before the picture what it looks at is, and
-    #: how much farther round than the head goes what hangs from it.
-    _from, _round_by, _far, _farther = (0.0, 0.0), ((-.55, .55), (-.4, .4)), 1.0, 1.25
+    #: The turns and the nods that a gaze by itself takes the head to, how far before the picture what it looks at is, and how much farther round than the
+    #: head goes what hangs from it.
+    _round_by, _far, _farther = ((-.55, .55), (-.4, .4)), 1.0, 1.25
 
     #: How it stands on its neck, how far each frame the body comes after its turn, and a body drawn by itself: its way of bending, the values and the paths.
     _stand, _turning, _body = None, None, None
@@ -129,7 +129,7 @@ class Acting(Sees):
     # -- what is said of it ----------------------------------------------------------------
     def set(self, expression: str | Mapping | None = None, **said):
         """Changes what the face does and leaves the rest: `set("happy")`, `set({"happy": .5, "surprised": .3})`, `set(turn=.3, nod=-.1)`
-        (radians), `set(look=(.5, .1))`, `set(blink=1)`, `set(mouth="oh", eyes={"wide": .5})`. Before the first play a number may be a value to follow."""
+        (radians, 0 at us), `set(look=(.5, .1))`, `set(blink=1)`, `set(mouth="oh", eyes={"wide": .5})`. Before the first play a number may be a value to follow."""
         c, says = self._controls, {} if expression is None else {expression: 1.0} if isinstance(expression, str) else dict(expression)
         own = {n.replace(" ", "_"): n for n in ("turn", "nod", "tilt", "blink", "look", *c.pairs, *c.drawings, *self.expressions)}
         said = {n.replace(" ", "_"): v for n, v in said.items()}
@@ -175,16 +175,16 @@ class Acting(Sees):
     def _toward(self, turn, nod, shares: Mapping) -> tuple[tuple, tuple]:
         """The turn and the nod of a head that its poses have at `turn` and `nod` and that looks at things, and how far aside and up its eyes go in it.
         `shares`: how much each is looked at, by the controls that say so."""
-        (yaw0, pitch0), goes, eyes = self._from, [0.0, 0.0], [0.0, 0.0]
-        ways = {thing: self._way_to(thing, yaw0 + turn) for thing in dict.fromkeys(c[1][1] for c in shares)}
+        goes, eyes = [0.0, 0.0], [0.0, 0.0]
+        ways = {thing: self._way_to(thing, turn) for thing in dict.fromkeys(c[1][1] for c in shares)}
         for (_, (what, thing)), much in shares.items():
             if what == "head":
-                goes = [v + much * (w - base) for v, w, base in zip(goes, ways[thing], (yaw0 + turn, pitch0 + nod))]
+                goes = [v + much * (w - base) for v, w, base in zip(goes, ways[thing], (turn, nod))]
         if any(what == "head" for _, (what, _) in shares):
             turn, nod = (_faces(v, more, *most) for v, more, most in zip((turn, nod), goes, self._round_by))
         for (_, (what, thing)), much in shares.items():
             if what == "eyes":
-                eyes = [v + much * (w - base) for v, w, base in zip(eyes, ways[thing], (yaw0 + turn, pitch0 + nod))]
+                eyes = [v + much * (w - base) for v, w, base in zip(eyes, ways[thing], (turn, nod))]
         return (turn, nod), tuple(eyes)
 
     def _numbers_said(self) -> dict:
@@ -454,7 +454,8 @@ class Face(Acting):
     and close.
 
     `round`: the form the head has, `((x, y), width, height)`; its drawings' box unless given. `view`: how far it is turned in the drawing, one
-    angle to positive x or (aside, up); from where its eyes are unless given. `nose` stands out of the form, `neck` is the place it turns about,
+    angle to positive x or (aside, up); from where its eyes are unless given. That is its `turn` as long as nobody says another: **0 is at us**,
+    of a face as of a `P.Head`, however it is drawn. `nose` stands out of the form, `neck` is the place it turns about,
     and `chin` goes down as the mouth opens.
 
     **What it stands on.** `body`: the neck and the shoulders, drawn by themselves from the front, the neck going on up behind the jaw. The head then
@@ -497,8 +498,10 @@ class Face(Acting):
         self._pieces: dict[str, list] = {}  # by whose values they take: the path, its matrices, its points at rest
         self._eyes_at = np.mean([self.form.front(p).mean(0) for p in places["eyes"].values()] or [(0.0, .1 * ry)], axis=0)
         self._head = None  # the `turnaround.Head` that this is one view of
-        self._from, self._far = self.form.view, BEFORE * 2 * float(rx)
-        self._acts(self.features, expressions or {}, self.form.centre, self.form.radii, self.form.seen([self._eyes_at])[0], alive)
+        yaw, pitch = map(float, self.form.view)
+        self._far, self._edge = BEFORE * 2 * float(rx), _edge(self.form, places)
+        self._round_by = held_to(yaw, self._edge, .55), (pitch - .4, pitch + .4)
+        self._acts(self.features, expressions or {}, self.form.centre, self.form.radii, self.form.seen([self._eyes_at])[0], alive, turn=yaw, nod=pitch)
         super().__init__(key=key, **layer)
         for what in ("eyes", "brows"):
             for m in given.values() if isinstance(given := self._given[what], Mapping) else ():
@@ -755,8 +758,10 @@ class Face(Acting):
 
     def _write_out(self) -> None:
         does, (yaw, pitch) = self._decide(), self.form.view
-        turn, stands = self._standing(does.turn, yaw + does.turn.yaw, pitch + does.turn.pitch)
-        does = does._replace(turn=turn, stands=stands, lean=fold(leaning(yaw + turn.yaw, pitch + turn.pitch, turn.roll) - leaning(yaw, pitch, 0.0, math)))
+        turned, nods, roll = does.turn[:3]
+        # On from where it is drawn.
+        turn, stands = self._standing(Turn(*(fold(v - at) if at else v for v, at in ((turned, yaw), (nods, pitch))), roll), turned, nods)
+        does = does._replace(turn=turn, stands=stands, lean=fold(leaning(turned, nods, roll) - leaning(yaw, pitch, 0.0, math)))
         self._turn_body(turn, stands)
         self._lay(does, {c: v.node.read("value", 0) for c, v in self._said.items() if c[1][0] == "drawing"}, lambda late: self._later(does.turn, late))
 
@@ -937,6 +942,19 @@ class Tips(Later):
         r = np.sqrt(r2)
         u = np.clip((r - .82) / .75, 0, 1)
         return u * u * (3 - 2 * u), (6 * u * (1 - u) / .75 / r)[:, None] * p / self.head.radii[:2]
+
+
+def _edge(form: Form, places: Mapping) -> float:
+    """How far round a head that has both its eyes shows all of the second one and of its mouth; inf for one that is seen from the side."""
+    if form.side:
+        return math.inf
+    x, _, z = form.lifted(form.front(np.concatenate([*places["eyes"].values(), *([] if places["mouth"] is None else [places["mouth"]])]))).T
+    return min(ASLANT, math.pi / 2 - .1 - float(np.arctan2(np.abs(x), z).max()))
+
+
+def held_to(at: float, edge: float, much: float) -> tuple[float, float]:
+    """The turns to which a gaze takes a head that is drawn at `at`: `much` each way, and past its `edge` no farther than it is drawn."""
+    return max(at - much, min(at, -edge)), min(at + much, max(at, edge))
 
 
 def _faces(said, more, least: float, most: float):

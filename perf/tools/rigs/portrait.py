@@ -62,7 +62,7 @@ scene.play(P.Act(face, {.6: {"sad": 1, "nod": -9 * D, "tilt": 3 * D}, 1.7: {"sad
 scene.play(face.animate(run_time=.25).look_at(bird), P.Act(face, {.2: {"angry": 1, "nod": -4 * D, "tilt": -2 * D}, 1.4: {"angry": 1, "nod": -6 * D, "tilt": -3 * D},
                                                                  1.6: {"afraid": 1, "nod": 3 * D, "tilt": 3 * D}, 2.8: {"afraid": 1, "nod": 2 * D, "tilt": 2 * D}}))
 scene.play(face.animate(run_time=.5).look_at(None), P.Act(face, {.6: {"sleepy": 1, "nod": 8 * D, "tilt": -4 * D}, 1.8: {"sleepy": 1, "nod": 6 * D, "tilt": -3 * D},
-                                                                2.2: {"content": 1, "turn": -.3, "nod": 0, "tilt": 2 * D, "look": (-.6, 0)}}))
+                                                                2.2: {"content": 1, "turn": .26, "nod": 0, "tilt": 2 * D, "look": (-.6, 0)}}))
 scene.wait(.8)
 
 if __name__ == "__main__":

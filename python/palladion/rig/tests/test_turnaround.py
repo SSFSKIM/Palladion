@@ -69,6 +69,35 @@ def test_it_is_told_once_and_every_view_does_it() -> None:
     assert h.get_pose()["mouth", ("drawing", "frown")] == 0 and g.views[0] is not h.views[0] and not np.allclose(spots(g, "mouth"), spots(h, "mouth"))
 
 
+@pytest.mark.parametrize("made", [view, lambda yaw: P.Head(view(yaw), mirrored=False)], ids=["a face", "a head"])
+@pytest.mark.parametrize("yaw", [0, .6, -.75, 1.57])
+def test_a_turn_counts_from_the_front_however_it_is_drawn(yaw, made) -> None:
+    f, names = made(yaw), ("mouth", "chin", *(["left eye", "right eye"] if abs(yaw) < 1 else []))
+    drawn = spots(f, *names)
+    assert f.get_pose()["face", ("number", "turn")] == pytest.approx(yaw)
+    assert np.allclose(spots(f.set(turn=yaw, nod=0), *names), drawn, atol=1e-6)
+    f.set(turn=.3)
+    assert np.allclose(spots(f, *names), spots(view(yaw).set(turn=.3), *names), atol=.02) and spots(f, "mouth")[0, 0] > (.1 if abs(yaw) < 1 else -9)
+    if abs(yaw) < 1:
+        assert np.allclose(spots(f.set(turn=0), "mouth", "chin")[:, 0], 0, atol=.03)
+    f.set_pose(f.rest)
+    assert np.allclose(spots(f, *names), drawn, atol=1e-6)
+
+
+@pytest.mark.parametrize("made", [lambda: view(.75), lambda: view(-.75), lambda: view(0), lambda: P.Head(view(.75)), lambda: P.Head(view(0), view(.75), mirrored=False)])
+def test_a_gaze_takes_a_head_no_farther_than_it_shows_both_its_eyes(made) -> None:
+    """A turn that somebody says goes on; one that sees a side goes to that."""
+    for way in (1, -1):
+        f = made()
+        f.look_at((40 * way, 0, 0), head=1)
+        turned = now([f._decide().turn.yaw], "turn")[0]
+        assert abs(turned) <= .95 and turned * way > -.35
+        assert np.abs(spots(f, "left eye", "right eye", "mouth")[:, 0]).max() < .95
+        assert abs(now([f.set(turn=1.3 * way)._decide().turn.yaw], "turn")[0]) == pytest.approx(1.3)
+    h = P.Head(view(0), view(.75), view(1.57)).look_at((400, 0, 0), head=1)
+    assert now([h._decide().turn.yaw], "turn")[0] > 1.5
+
+
 def test_the_nearest_view_is_seen_and_the_eyes_go_on_from_one_to_the_next(pld_ir, tmp_path) -> None:  # noqa: F811
     h, s, t = head(), P.Scene(fps=50), P.ValueTracker(-1.9)
     h.set(turn=t.value)
@@ -204,13 +233,13 @@ def test_a_figure_poses_it_as_a_face(pld_ir, tmp_path) -> None:  # noqa: F811
 def test_a_view_from_the_side_or_behind_takes_every_expression(yaw) -> None:
     f = view(yaw)
     for name in EXPRESSIONS:
-        f.set(name, turn=.3)
+        f.set(name, turn=yaw + .3)
     assert f.get_pose()["left eye", ("drawing", "wide")] == pytest.approx(.7)  # it says nothing of what isn't there, and keeps it
     if yaw > 3:
         assert not any(f._pieces) and "mouth" not in f._places
         return
     near, far = ("right", "left") if yaw > 0 else ("left", "right")
-    f.set("calm", turn=0)
+    f.set("calm", turn=yaw)
     shut = f["mouth inside"].height
     f.set("laughing")
     inside = f["mouth inside"]
