@@ -259,6 +259,14 @@ def _updater(s):
     s.to_wire()
 
 
+def _filled(s):
+    g = P.VGroup()
+    s.add(g)
+    s.play(P.Transform(g, P.VGroup(P.Square(), P.Dot())))
+    s.play(g.animate.turn_to(1))
+    s.to_wire()
+
+
 def _part_beside(s):
     g = P.VGroup(P.Triangle(), P.Square())
     s.add(g)
@@ -267,7 +275,8 @@ def _part_beside(s):
 
 
 @pytest.mark.parametrize("script, says", [
-    (_drawn_anew, r"another shape.*`rotate\(angle\)`"), (_mirrored, r"mirrored.*`rotate\(angle\)`"),
+    (_drawn_anew, r"another shape.*`rotate\(angle\)`"), (_filled, r"another shape.*`rotate\(angle\)`"),
+    (_mirrored, r"mirrored.*`rotate\(angle\)`"),
     (_parts_apart, r"by itself.*`rotate\(angle\)`"), (_follows, r"follows a value.*tracker\.animate"),
     (_by_a_value, r"x\.always\.turn_to\(value\)"), (_turned_before, r"leave the other turn out"),
     (_updater, r"x\.always\.turn_to\(value\)"), (_part_beside, r"play one after the other")], ids=lambda x: getattr(x, "__name__", ""))

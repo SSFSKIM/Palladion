@@ -200,13 +200,13 @@ def _then(first, way) -> Way:
 
 def _lead(h, state=None) -> _Lead | None:
     parts = [m for m in h._carriers() if m.node is not None]
+    if state is not None and any(id(x) in state.redrawn for x in (h, *parts)):
+        raise NotImplementedError(f"turn_to(...) of {h!r}: an earlier play drew it as another shape, and what its turn is counted "
+                                  "from is not known then. Turn it by an angle, `rotate(angle)`, or write "
+                                  "ReplacementTransform(x, y) for that play and turn y")
     if not parts:
         return None
     if state is not None:
-        if any(id(x) in state.redrawn for x in (h, *parts)):
-            raise NotImplementedError(f"turn_to(...) of {h!r}: an earlier play drew it as another shape, and what its turn is counted "
-                                      "from is not known then. Turn it by an angle, `rotate(angle)`, or write "
-                                      "ReplacementTransform(x, y) for that play and turn y")
         whole = [m for m in parts if m is h or all(_moves(item, h) for item in state.turned.get(id(m), ()))]
         if not whole:
             raise NotImplementedError(f"turn_to(...) of {h!r}: each part of it has been turned by itself since it was made, and how far the "
