@@ -1296,7 +1296,7 @@ std::string hash_before_band_bytes(const Plan& p) {
 /// which passes there as here (the plan's hash taken without band_bytes, dispatch_ns, abreast_bytes and the
 /// estimates, which came later).
 /// Re-pinned when engine.view3d gained its list of surfaces: the hashes of a view, and of what reads one, moved. Re-pinned when
-/// engine.overlay2d gained its list of kept layers: the same for the overlay.
+/// engine.overlay2d gained its list of kept layers: the same for the overlay. And when it gained the pictures that a frame draws for itself.
 TEST(IdsRead, EveryGraphWhoseKindsReadEveryElementPlansAsBefore) {
   std::vector<std::string> got;
   const auto pin = [&](const std::string& name, World& w, const Graph& g, const ResolvedPreset& pr) {
@@ -1319,8 +1319,8 @@ TEST(IdsRead, EveryGraphWhoseKindsReadEveryElementPlansAsBefore) {
                      "shared chain b4f12bb5d40e48c7 5312d87bf6c7aa74",
                      "three segments 68709ffa32e753d0 44fecbb00034b26e",
                      "ids chain 3efcb2e2dcb0784a be5a17a46cbd6c4f",
-                     "today 2d with ids b18ab66502a9223e 1dbf6f12ac831073",
-                     "today 3d at one step with ids 7778c595477fce27 c1f1db2dfe42e253",
+                     "today 2d with ids fe8b0bc95bfa7f46 72c65d371de71e21",
+                     "today 3d at one step with ids 56d7eb7b9d440873 3eae695394d695ed",
                  }));
   // At eight steps with no ids asked for, the plan is as before too. Every value here is main's own, printed by the
   // same graphs at main without this change (3885a2a97): the plan print's tuning line carries main's stream_steps. Re-pinned
@@ -1328,7 +1328,7 @@ TEST(IdsRead, EveryGraphWhoseKindsReadEveryElementPlansAsBefore) {
 // plan print changed, and the shape hashes of graphs holding that node with them.
   const Planned eight = plan_of(built(today_3d(*s.snapshot(), 8)), s.preset({}, 8), s.r);
   ASSERT_TRUE(eight.plan) << eight.error;
-  EXPECT_EQ(hash_before_band_bytes(*eight.plan), "ea211508231d0596");
+  EXPECT_EQ(hash_before_band_bytes(*eight.plan), "9e916ebe94b4e6ac");
 }
 
 // A slot declared lifetime-local (SlotTemplate::lifetime_local) is marked in the plan's print, so the plan's hash
