@@ -994,7 +994,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     world.background = decode({c[0], c[1], c[2]});
   }
   switch (scene.look()) {
-    case schema::Look::Film: world.look = "film"; break;
+    case schema::Look::Film: world.look = "film-2"; break;  // the film page; "film" is the version before it
     case schema::Look::Vivid: world.look = "vivid"; break;
     case schema::Look::Soft: world.look = "soft"; break;
     default: throw std::runtime_error("a look this renderer does not know");
