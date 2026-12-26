@@ -257,4 +257,20 @@ class PackageSource final : public loop::JobSource {
   std::vector<scene::OpenedScene::Run> runs_;
 };
 
+// Pictures of a scene that are no frame of it as it stands, such as whose a frame's draws are at one place of it alone: one
+// stream, a position for each. `describe` is asked from any thread. The rest is PackageSource's.
+class PicturesSource final : public loop::JobSource {
+ public:
+  using Describe = std::function<std::shared_ptr<const scene::FrameDescription>(std::uint32_t pos)>;
+  PicturesSource(std::shared_ptr<SceneWorkers> workers, std::string name, std::uint32_t positions, Describe describe, FrameMaker maker);
+  std::shared_ptr<const loop::Described> describe(std::uint32_t stream, std::uint32_t pos) override;
+
+ private:
+  const std::shared_ptr<SceneWorkers> workers_;
+  const std::string name_;
+  const std::uint32_t positions_;
+  const Describe describe_;
+  const FrameMaker maker_;
+};
+
 }  // namespace palladion::render::source

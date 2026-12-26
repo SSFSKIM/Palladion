@@ -318,6 +318,22 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
   return result;
 }
 
+PicturesSource::PicturesSource(std::shared_ptr<SceneWorkers> workers, std::string name, std::uint32_t positions, Describe describe, FrameMaker maker)
+    : workers_(std::move(workers)), name_(std::move(name)), positions_(positions), describe_(std::move(describe)), maker_(std::move(maker)) {
+  if (!workers_ || !describe_) throw std::invalid_argument("pictures of a scene require it opened, and what they are");
+}
+
+std::shared_ptr<const loop::Described> PicturesSource::describe(std::uint32_t stream, std::uint32_t pos) {
+  if (stream != 0 || pos >= positions_) {
+    auto result = std::make_shared<loop::Described>();
+    result->refusal = name_ + ": no picture at stream " + std::to_string(stream) + ", position " + std::to_string(pos);
+    return result;
+  }
+  auto result = maker_.make(name_, [&](ir::Diagnostics&) { return describe_(pos); }, resources_of(workers_->scene, workers_->footage), workers_->brought);
+  result->sizedAs = workers_->name;
+  return result;
+}
+
 void InSteps::add(const std::string& why, std::size_t steps, const std::string& frame) { add(why, steps, shot_, frame); }
 void InSteps::add(const std::string& why, std::size_t steps, const std::string& shot, const std::string& frame) {
   if (of_) return of_->add(why, steps, shot, frame);

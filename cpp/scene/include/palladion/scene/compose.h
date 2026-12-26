@@ -61,6 +61,15 @@ std::optional<Draw2> composed_draw(const Draw2& d, const std::optional<OverlayHe
 /// where the scene's camera sees it at the frame's one instant: what a consumer shows that asks which draw is where. The
 /// lens's blur, the shutter's, and a layer's own opacity, brightness and blend are not in it. `d` itself where it has none.
 std::shared_ptr<const FrameDescription> laid_flat(std::shared_ptr<const FrameDescription> d);
+/// The same of a frame some of whose layers lie on planes, and which has nothing else in 3D. No flat picture has those as they
+/// are seen but at one place, `at` in the frame's units from its middle: there each drawing is what is seen, as large as it is
+/// seen the way it is seen largest, and what is farther or nearer there is under it or over it.
+/// `stands`: what the picture of standing_at says is there, 0 for nothing. No ground cuts what stands on it (planes.h
+/// lay_down), so the plane under its feet is then left out.
+std::shared_ptr<const FrameDescription> laid_flat_at(const FrameDescription& d, const std::array<double, 2>& at, std::uint32_t stands = 0);
+/// Of the same place, only what stands on some ground, each draw's entity a number for laid_flat_at. Null where nothing
+/// would be left out whatever stands there.
+std::shared_ptr<const FrameDescription> standing_at(const FrameDescription& d, const std::array<double, 2>& at);
 /// The frame with all it draws, no light on it and no surface of an author's shader. `d` itself where it has neither.
 std::shared_ptr<const FrameDescription> without_light(std::shared_ptr<const FrameDescription> d);
 

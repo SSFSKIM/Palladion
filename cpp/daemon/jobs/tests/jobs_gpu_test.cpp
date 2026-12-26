@@ -10,6 +10,7 @@
 #include <cstring>
 #include <fstream>
 #include <map>
+#include <numbers>
 #include <set>
 
 #include <flatbuffers/flatbuffers.h>
@@ -600,6 +601,72 @@ TEST(JobsGpu, APickFindsWhatStandsInTheWorldWhereTheCameraSeesIt) {
   EXPECT_NE(before[0], before[1]);
   EXPECT_EQ(before[2], 0u);
   EXPECT_EQ(after, before);
+}
+
+// A floor in plan 1.5 under the eye with a square that lies on it, a wall that is turned, a figure whose toes are drawn below
+// the line where he stands, and a pane that stands on nothing, farther off than the floor where they meet.
+std::vector<std::uint8_t> on_a_floor() {
+  using P = S::PropertyId;
+  et::Package p;
+  p.t().root = p.frames(2);
+  const auto camera = p.camera();
+  p.base(camera, P::VerticalFov, et::constant({2 * std::atan(4.0 / 20)}));
+  p.base(camera, P::Translation, et::constant({0, 0, 20}));
+  const auto view = p.group();
+  p.pkg->composition->view_group = view;
+  const auto layer = [&](double distance, double x, double y, double wide, double high) {
+    const auto l = p.group(view), square = p.path(l, et::unit_square());
+    auto entry = std::make_unique<S::WorldLayerT>();
+    entry->laid_out_at = std::make_unique<S::TimeAnchor>(S::TimeAnchorKind::SceneStart, 0);
+    p.pkg->composition->nodes[l]->world.push_back(std::move(entry));
+    p.base(l, P::WorldChoice, et::constant({1}));
+    if (distance > 0) p.base(l, P::Distance, et::constant({distance}));
+    p.base(square, P::Translation, et::constant({x, y, 0}));
+    p.base(square, P::Scale, et::constant({wide, high, 1}));
+    p.base(square, P::FillOpacity, et::constant({1}));
+    return l;
+  };
+  const auto entry = [&](std::uint32_t l) -> S::WorldLayerT& { return *p.pkg->composition->nodes[l]->world[0]; };
+  const auto on_plane = [&](std::uint32_t l, double x, double y) {
+    entry(l).plane = S::LayerPlane::InPlan, entry(l).anchor = std::make_unique<S::Vec2>(x, y);
+  };
+  const auto turned = [&](std::uint32_t l, std::size_t axis, double angle) {
+    std::vector<double> q(4);
+    q[axis] = std::sin(angle / 2), q[3] = std::cos(angle / 2);
+    p.base(l, P::PlaneTurn, et::constant(q));
+  };
+  // The plan's place (x, y) is x / 2 to the side and (y + 3) / 2 beyond what is seen at (0, -3), 10 ahead.
+  const auto floor = layer(10, 0, 20, 30, 24), patch = layer(0, 6, 7, 1, 2), wall = layer(12, 0, 0, 1, 1), boy = layer(12, -2, -2, 0.5, 1.5);
+  layer(12, 5, -2, 0.5, 1.5);
+  on_plane(floor, 0, -3), turned(floor, 0, -std::numbers::pi / 2);
+  on_plane(patch, 0, 0), entry(patch).on = floor, entry(patch).on_as = S::OnLayer::Lies;
+  on_plane(wall, 0, 0), turned(wall, 1, 1);
+  entry(boy).on = floor, entry(boy).on_as = S::OnLayer::Stands;
+  ir::Diagnostics d;
+  std::optional<ir::BuiltPackage> built = ir::build_package(p.wire(), d);
+  if (!built) throw std::runtime_error("the test package does not build: " + et::messages(d));
+  return std::move(built->file);
+}
+
+TEST(JobsGpu, APickFindsWhatLiesOnAPlaneAndWhatStandsOnIt) {
+  if (!have_device()) GTEST_SKIP();
+  Daemon daemon;
+  const fs::path pkg = daemon.dir / "scene.pldn";
+  const std::string hash = write_package(pkg, on_a_floor());
+  // The patch's middle is 5 beyond and 3 to the side: 15 ahead, seen at (4, -2).
+  const std::vector<std::array<double, 2>> places{{-5, -3}, {4, -2}, {0, 0}, {0.8, 0}, {-2, -1}, {-2, -3}, {5, -1}, {5, -3}, {0, 3}};
+  std::vector<std::uint32_t> at;
+  for (const auto& [x, y] : places) at.insert(at.end(), {std::uint32_t(320 + 40 * x), std::uint32_t(180 - 40 * y)});
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(W::CreatePickRequestDirect(b, schema_id(), pkg.c_str(), W::CreateRenderSettingsDirect(b, "preview", 640, 360), 1, &at, hash.c_str(), "loop"));
+  const auto* r = daemon.call<W::PickReply>("pick", b);
+  ASSERT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
+  ASSERT_EQ(r->picked()->size(), places.size());
+  // Each layer is a group with its square after it: the squares are nodes 3, 5, 7, 9 and 11.
+  std::vector<std::int32_t> nodes;
+  for (const W::Picked* p : *r->picked()) nodes.push_back(p->node());
+  const std::int32_t floor = 3, patch = 5, wall = 7, boy = 9, pane = 11;
+  EXPECT_EQ(nodes, (std::vector<std::int32_t>{floor, patch, wall, -1, boy, boy, pane, floor, -1}));
 }
 
 // A triangle that a rectangle lights, which no pass but the lit view's draws light of, and which casts a shadow.

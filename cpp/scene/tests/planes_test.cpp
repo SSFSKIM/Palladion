@@ -3,8 +3,10 @@
 // they stand to one another. The arithmetic itself is judged in cpp/eval/tests/world_layers_test.cpp.
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <numbers>
 #include <random>
+#include <ranges>
 
 #include "palladion/scene/hashes.h"
 #include "palladion/scene/planes.h"
@@ -832,6 +834,148 @@ TEST(PlanesReference, ARunnersToesAreNotCutByTheGroundUnderHim) {
         EXPECT_NEAR(at(1.2, -1)[0], 0, 1e-9);
         EXPECT_NEAR(at(-4, -3)[1], 1, 1e-9);
       }
+}
+
+/// Whether a unit square's draw covers a point of the frame.
+bool covers(const Draw2& d, Point at) {
+  const Affine2& t = d.transform;
+  const double x = at[0] - t[4], y = at[1] - t[5], area = double(t[0]) * t[3] - double(t[1]) * t[2];
+  return std::fabs((t[3] * x - t[2] * y) / area) < 1 && std::fabs((t[0] * y - t[1] * x) / area) < 1;
+}
+/// The entity of the topmost draw there, 0 for none.
+std::uint32_t topmost(const FrameDescription& flat, Point at) {
+  EXPECT_TRUE(flat.world.empty() && !flat.scene3);
+  EXPECT_TRUE(validate_description(flat, 1).items().empty()) << messages(validate_description(flat, 1));
+  for (const Draw2* c : flat.overlay.at(0)->draws | std::views::reverse)
+    if (covers(*c, at)) return c->entity;
+  return 0;
+}
+std::uint32_t found_at(const FrameDescription& d, Point at) {
+  const auto standing = standing_at(d, at);
+  return topmost(*laid_flat_at(d, at, standing ? topmost(*standing, at) : 0), at);
+}
+/// Every pixel's own by the reference's picture, in which each square has a colour of its own.
+void expect_found(const FrameDescription& d) {
+  std::map<std::uint32_t, std::vector<const Draw2*>> of;  // by the layer's entity
+  for (const SeenLayer& l : d.world)
+    if (!l.leans) of[l.entity].assign(l.content->draws.begin(), l.content->draws.end());
+  for (const Card& c : d.scene3->cards)
+    for (const Draw2& draw : c.content->draws) of[c.entity].push_back(&draw);
+  const auto colour = [](std::uint32_t entity) { return 0.1 + entity / 64.; };
+  const auto picture = planes_reference(d, [&](std::uint32_t entity, double x, double y) -> std::array<double, 4> {
+    const auto& draws = of.at(entity);
+    for (const Draw2* c : draws | std::views::reverse)
+      if (covers(*c, {x, y})) return {colour(c->entity), 0, 0, 1};
+    return {};
+  }, {56, 32, 1, 2});
+  int seen = 0;
+  for (std::uint32_t row = 0; row < 32; ++row)
+    for (std::uint32_t column = 0; column < 56; ++column) {
+      const std::uint32_t got = found_at(d, {(column + 0.5 - 28) / 4, (16 - row - 0.5) / 4});
+      ASSERT_NEAR(picture[row * 56 + column][0], got ? light_of(colour(got)) : 0, 1e-6) << row << " " << column << ": " << got;
+      seen += got != 0;
+    }
+  EXPECT_GT(seen, 100);
+}
+
+/// Which draw is seen at a place, found of a flat picture for that place alone, is the one that the reference shows there.
+TEST(ScenePlanes, AtOnePlaceTheyLieFlatAsTheyAreSeen) {
+  std::mt19937 random(7);
+  const auto some = [&](double lo, double hi) { return std::uniform_real_distribution(lo, hi)(random); };
+  for (int round = 0; round < 24; ++round) {
+    SCOPED_TRACE(round);
+    Planes w;
+    const auto drawn = [&](std::uint32_t l, double x, double y, double wide, double high) {
+      const auto n = w.square(l);
+      w.s.base(n, P::StrokeOpacity, constant({0}));
+      w.s.base(n, P::Translation, constant({x, y, 0}));
+      w.s.base(n, P::Scale, constant({wide, high, 1}));
+      w.s.base(n, P::Angle, constant({some(-0.6, 0.6)}));
+    };
+    const auto road = w.floor(10, some(2, 3.5)), pavement = w.floor(some(8, 12), some(1.5, 3.5)), shadow = w.s.group(w.view);
+    w.entry(shadow), w.s.base(shadow, P::WorldChoice, constant({1}));
+    w.on_plane(shadow, S::LayerPlane::InPlan), w.on(shadow, road, true);
+    for (const auto l : {road, pavement}) drawn(l, some(-3, 3), some(0, 9), some(2, 8), some(3, 9));
+    for (int k = 0; k < 3; ++k) drawn(shadow, some(-4, 4), some(-2, 9), some(0.5, 2), some(0.5, 2));
+    const auto wall = w.layer(some(9, 16));
+    w.on_plane(wall, S::LayerPlane::InPlan, 0, {some(-3, 3), 0}), w.s.base(wall, P::PlaneTurn, turn(1, some(-1.3, 1.3)));
+    for (int k = 0; k < 2; ++k) drawn(wall, some(-3, 3), some(-2, 3), some(0.5, 2), some(0.5, 2));
+    for (int k = 0; k < 4; ++k) {
+      const auto boy = w.layer(some(7, 25));
+      if (k < 3) w.on(boy, k == 1 ? pavement : road, false);
+      drawn(boy, some(-5, 5), some(-3, 0), some(0.4, 1.5), some(1, 3));
+    }
+    w.s.tween(w.camera, P::Translation, w.span(0, 10), constant({0, 0, 20}), constant({some(-3, 3), some(-0.2, 1), some(12, 20)}));
+    const Opened o = opened(w, 12);
+    const auto d = described(o, 10);
+    if (!d) return;
+    expect_found(*d);
+  }
+}
+
+/// His toes, drawn below the line where he stands, are his; not where nobody said that he stands there, nor where he only
+/// adds light.
+TEST(ScenePlanes, AtOnePlaceTheGroundUnderAFigureIsAway) {
+  for (const int how : {0, 1, 2}) {
+    Planes w;
+    const auto floor = w.floor(10), boy = w.layer(12);
+    if (how != 1) w.on(boy, floor, false);
+    if (how == 2) w.node(boy).blend = S::BlendMode::Plus;
+    const auto road = w.square(floor, 0, 6), him = w.square(boy, 0, 3.5);
+    const Opened o = opened(w, 2);
+    const auto d = described(o, 0);
+    if (!d) return;
+    EXPECT_EQ(found_at(*d, {0, -3}), how ? road : him) << how;
+    EXPECT_EQ(found_at(*d, {0, -1}), him) << how;
+    EXPECT_EQ(found_at(*d, {-5, -3}), road) << how;
+    EXPECT_EQ(standing_at(*d, {0, -1}) != nullptr, how != 1) << how;
+  }
+}
+
+/// So is what leans and faces the camera; what fades before the lens is there until nothing is left of it; and a drawing's
+/// strokes and groups go with it.
+TEST(ScenePlanes, AtOnePlaceWhatLeansAndWhatIsNearLieFlatToo) {
+  Planes w;
+  const auto floor = w.floor(12), sign = w.layer(10), post = w.layer(14);
+  w.on_plane(sign, S::LayerPlane::InPlan, 0, {0, 1});
+  w.s.base(sign, P::PlaneTurn, turn(1, 0.9));
+  const auto wide = w.square(floor, 0, 6), board = w.square(sign, 0, 2), wood = w.square(post);
+  w.s.base(wide, P::StrokeOpacity, constant({0})), w.s.base(board, P::StrokeOpacity, constant({0})), w.s.base(wood, P::StrokeOpacity, constant({0}));
+  const auto faded = w.s.group(floor);
+  w.square(faded, 0.3, 0.5);
+  w.node(faded).isolate = true, w.s.base(faded, P::Opacity, constant({0.5}));
+  w.entry(sign, S::Stands::World, w.span(4, 4), true).anchor = std::make_unique<S::Vec2>(1, 1);
+  w.choose(sign, 4, 2);
+  w.s.tween(w.camera, P::Translation, w.span(0, 10), constant({0, 0, 20}), constant({2, 0.5, 12}));
+  const Opened o = opened(w, 12);
+  for (const std::int64_t f : {0, 9}) {
+    const auto d = described(o, f);
+    if (!d) return;
+    EXPECT_EQ(std::ranges::any_of(d->world, [](const SeenLayer& l) { return l.leans; }), f == 9);
+    const Card& ground = *std::ranges::max_element(d->scene3->cards, {}, [&](const Card& c) { return c.content->draws.size(); });
+    ASSERT_GE(ground.content->draws.size(), 2u);
+    for (const Point place : {Point{1, 1}, {-2, 4}, {0.5, 9}}) {
+      const Seen at = seen(*d, ground, place);
+      const auto flat = laid_flat_at(*d, at.at);
+      EXPECT_EQ(flat->overlay[0]->groups.size(), 1u);
+      const auto draw = std::ranges::find_if(flat->overlay[0]->draws, [&](const Draw2* c) { return c->entity == ground.content->draws.back().entity; });
+      ASSERT_NE(draw, flat->overlay[0]->draws.end());
+      // The largest that a small way over the drawing is seen, by going all round.
+      double most = 0;
+      for (int k = 0; k < 720; ++k) {
+        const double a = k * std::numbers::pi / 720, by = 1e-2;
+        const Seen one = seen(*d, ground, {place[0] + by * std::cos(a), place[1] + by * std::sin(a)}), other = seen(*d, ground, {place[0] - by * std::cos(a), place[1] - by * std::sin(a)});
+        most = std::max(most, std::hypot(one.at[0] - other.at[0], one.at[1] - other.at[1]) / (2 * by));
+      }
+      const Affine2 &t = (*draw)->transform, &own = ground.content->draws.back().transform;
+      EXPECT_NEAR(t[0], own[0] * most, 1e-3 * most);
+      EXPECT_NEAR(t[3], own[3] * most, 1e-3 * most);
+      EXPECT_NEAR(t[4], at.at[0] + most * (own[4] - place[0]), 1e-3 * (1 + most));
+      EXPECT_NEAR(t[5], at.at[1] + most * (own[5] - place[1]), 1e-3 * (1 + most));
+      ASSERT_TRUE((*draw)->stroke);
+      EXPECT_NEAR((*draw)->stroke->width, 0.3 * most, 1e-3 * most);
+    }
+  }
 }
 
 }  // namespace

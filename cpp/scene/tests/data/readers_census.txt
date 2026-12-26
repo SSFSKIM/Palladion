@@ -2,7 +2,7 @@
 # stroke scale (readers_census_test.cpp). Edited only with the plan's D19 (the readers' table). In description.cpp,
 # hashes.cpp, bridge.cpp, finish.cpp and validate.cpp `.world` and `.world()` are the layers in the world, and read no node; so they are in frame_snapshot.cpp's run()
 # and in open.cpp (FrameLayers::world), and compare.cpp's are FrameDescription::world, compared for its entities. captures.cpp reads the view group's world and stroke scale, and the camera's
-# world, for a Seen read (Impl::seeing): the steps read_dependencies names. layers.cpp's three are LayerTimes::world. compose.cpp's are an OverlayHeader's, a step's and a layer's (laid_flat).
+# world, for a Seen read (Impl::seeing): the steps read_dependencies names. layers.cpp's three are LayerTimes::world. compose.cpp's are an OverlayHeader's, a step's and a layer's (laid_flat, laid_flat_at).
 # lights.cpp reads the place of a panel and of a picture as the sky, for the checks of a whole package alone.
 # C2 (light from a form): a Form's own bounds, which are none, are written; the rest are FormPaint's field stroke_reach.
 cpp/eval/src/bake.cpp 0
@@ -44,7 +44,7 @@ cpp/scene/src/bridge.cpp 10
 cpp/scene/src/carry.cpp 0
 cpp/scene/src/compare.cpp 9
 cpp/scene/src/compare.h 1
-cpp/scene/src/compose.cpp 2
+cpp/scene/src/compose.cpp 5
 cpp/scene/src/description.cpp 12
 cpp/scene/src/hashes.cpp 2
 cpp/scene/src/layers.cpp 4

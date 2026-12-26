@@ -3,8 +3,10 @@
 #include <chrono>
 #include <cstring>
 #include <exception>
+#include <iterator>
 #include <map>
 #include <mutex>
+#include <numeric>
 #include <utility>
 
 #include "frame_keys.h"
@@ -15,6 +17,8 @@
 #include "palladion/media/footage.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/source/film.h"
+#include "palladion/render/world2d/world.h"
+#include "palladion/scene/compose.h"
 #include "picture_path.h"
 
 namespace palladion::daemon::jobs::detail {
@@ -67,9 +71,15 @@ class LoopPictures final : public PicturePath {
     std::vector<std::uint32_t> out;
     making();
     refusing([&] {
-      run({frame}, kIds, media::BytesLayout::Ids, loop::Class::Edit, [&](std::uint32_t, std::span<const std::uint8_t> bytes) {
-        for (const std::uint64_t at : pixels) std::memcpy(&out.emplace_back(), bytes.data() + 4 * at, 4);
-      });
+      ir::Diagnostics said;  // which a frame that isn't described says again as it is drawn
+      const auto shown = scene()->describe(frame, by_.blur, said);
+      if (shown && render::world2d::world_alone(*shown) && shown->scene3 && !shown->scene3->cards.empty()) {
+        out = pick_on_planes(*shown, frame, pixels);
+      } else {
+        run({frame}, kIds, media::BytesLayout::Ids, loop::Class::Edit, [&](std::uint32_t, std::span<const std::uint8_t> bytes) {
+          for (const std::uint64_t at : pixels) std::memcpy(&out.emplace_back(), bytes.data() + 4 * at, 4);
+        });
+      }
       by_.refuse_on_errors();
     });
     return out;
@@ -165,10 +175,11 @@ class LoopPictures final : public PicturePath {
     return out;
   }
 
-  // What the engine draws them from, and how many positions that has.
-  std::pair<std::shared_ptr<loop::JobSource>, std::uint32_t> source_of(std::vector<std::int64_t> frames, const graph::TodayRoots& roots,
-                                                                       const LoopRequest::Making& by,
-                                                                       const std::shared_ptr<loop::ResidentStore>& store) {
+  // What the engine draws from, and how many positions that has.
+  using Source = std::pair<std::shared_ptr<loop::JobSource>, std::uint32_t>;
+  using Deliver = std::function<void(std::uint32_t position, std::span<const std::uint8_t>)>;
+  Source source_of(std::vector<std::int64_t> frames, const graph::TodayRoots& roots, const LoopRequest::Making& by,
+                   const std::shared_ptr<loop::ResidentStore>& store) {
     if (mixed_.empty()) {
       auto s = std::make_shared<source::PackageSource>(scene(), std::move(frames), by.registry, by.preset, store, roots,
                                                        source::ViewBounds::Whole, source::Positions::Frames,
@@ -196,8 +207,13 @@ class LoopPictures final : public PicturePath {
   }
 
   // One job of these frames, in order, each frame's bytes delivered on the stream's thread.
-  void run(std::vector<std::int64_t> frames, const graph::TodayRoots& roots, media::BytesLayout layout, loop::Class as,
-           const std::function<void(std::uint32_t position, std::span<const std::uint8_t>)>& deliver) {
+  void run(std::vector<std::int64_t> frames, const graph::TodayRoots& roots, media::BytesLayout layout, loop::Class as, const Deliver& deliver) {
+    run([&](const LoopRequest::Making& by, const std::shared_ptr<loop::ResidentStore>& store) { return source_of(std::move(frames), roots, by, store); },
+        layout, as, deliver);
+  }
+
+  void run(const std::function<Source(const LoopRequest::Making&, const std::shared_ptr<loop::ResidentStore>&)>& source, media::BytesLayout layout,
+           loop::Class as, const Deliver& deliver) {
     std::exception_ptr thrown;
     media::LoopRawSinkOptions o;
     o.format = {m_.width, m_.height, {1, 1}};
@@ -216,12 +232,40 @@ class LoopPictures final : public PicturePath {
     if (!sink) throw JobError(why);
     const LoopRequest::Making& by = making();
     Running run(by_);
-    const auto [s, positions] = source_of(std::move(frames), roots, by, run.engine.residents());
+    const auto [s, positions] = source(by, run.engine.residents());
     by_.lap("engine");
     run.add(by_.job_of(by, s, positions, sink, as));
     run.wait();  // the job calls nothing of this request's from here on; the engine lets go of it by itself
     if (thrown) std::rethrow_exception(thrown);
     run.refuse_failure();
+  }
+
+  // Whose the pixels are in a frame with layers on planes, each of which has a picture of its own: they are seen flat at one
+  // place alone. Another before it says whether something stands there whose ground is then away.
+  std::vector<std::uint32_t> pick_on_planes(const scene::FrameDescription& d, std::int64_t frame, std::span<const std::uint64_t> pixels) {
+    const double unit = double(d.view->frame_size[1]) / m_.height;
+    const auto place = [&](std::size_t k) {
+      return std::array{(double(pixels[k] % m_.width) + 0.5 - m_.width / 2.) * unit, (m_.height / 2. - double(pixels[k] / m_.width) - 0.5) * unit};
+    };
+    const auto ask = [&](const std::vector<std::size_t>& of, const std::function<std::shared_ptr<const scene::FrameDescription>(std::size_t)>& shown,
+                         std::vector<std::uint32_t>& answers) {
+      if (of.empty()) return;
+      run([&](const LoopRequest::Making& by, const std::shared_ptr<loop::ResidentStore>& store) -> Source {
+        source::FrameMaker maker(by.registry, by.preset, store, kIds, source::ViewBounds::Whole, by_.g.overlay, nullptr, by.flat, by.kept);
+        return {std::make_shared<source::PicturesSource>(scene(), "scene frame " + std::to_string(frame), std::uint32_t(of.size()),
+                                                         [&](std::uint32_t pos) { return shown(of[pos]); }, std::move(maker)),
+                std::uint32_t(of.size())};
+      }, media::BytesLayout::Ids, loop::Class::Edit, [&](std::uint32_t position, std::span<const std::uint8_t> bytes) {
+        std::memcpy(&answers[of[position]], bytes.data() + 4 * pixels[of[position]], 4);
+      });
+    };
+    std::vector<std::uint32_t> stands(pixels.size()), out(pixels.size());
+    std::vector<std::size_t> all(pixels.size()), some;
+    std::iota(all.begin(), all.end(), 0);
+    std::ranges::copy_if(all, std::back_inserter(some), [&](std::size_t k) { return scene::standing_at(d, place(k)) != nullptr; });
+    ask(some, [&](std::size_t k) { return scene::standing_at(d, place(k)); }, stands);
+    ask(all, [&](std::size_t k) { return scene::laid_flat_at(d, place(k), stands[k]); }, out);
+    return out;
   }
 
   dl::RenderStats drawn(std::span<const std::int64_t> frames, const PictureOrder& order,
