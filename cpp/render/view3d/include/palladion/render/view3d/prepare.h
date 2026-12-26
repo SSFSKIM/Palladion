@@ -13,6 +13,7 @@
 
 #include "palladion/ir/light.h"
 #include "palladion/render/exprnodes/groups.h"
+#include "palladion/render/shapes/groups.h"
 #include "palladion/render/regions/regions.h"
 #include "palladion/render/view3d/abi.h"
 #include "palladion/render/view3d/air.h"
@@ -22,11 +23,12 @@
 
 namespace palladion::render::view3d {
 
-inline constexpr std::uint32_t kMaxLights = ir::kMostLamps;
+inline constexpr std::uint32_t kMaxLights = 8;  // of the lamps in a step's own record, which engine.view3d draws by; engine.lit3d has all
 inline constexpr std::uint32_t kFlagTranslucent = 1, kFlagDisplay = 2, kFlagGlass = 256, kFlagDoubleSided = 512;
 // Of a draw's flags beside a chunk's run (abi::kRunFrom), which has no first entry.
 inline constexpr std::uint32_t kFlagColoured = 1u << 10;
-// Whether its entries say more than its images: lines, a colour at each corner, or a number there that its colour follows (ImageHead).
+// Whether its entries say more than its images of the flags' kinds: lines, a colour at each corner, a number there that its colour
+// follows, or an image of a further kind (ImageHead).
 inline constexpr std::uint32_t kFlagMore = 1u << 11;
 // Whether cutters take part of it away, which its entries tell too.
 inline constexpr std::uint32_t kFlagOpened = 1u << 12;
@@ -34,14 +36,17 @@ inline constexpr std::uint32_t kFlagOpened = 1u << 12;
 // Whether a package's shader gives its material (images.slang, wearsShader): of a look alone, no chunk says it.
 inline constexpr std::uint32_t kWearsShader = 1u << 13;
 inline constexpr std::uint32_t kImageKindsFrom = 2, kFirstImageFrom = 14;
+// Of a look's meta[1]: the surface is in light's way.
+inline constexpr std::uint32_t kCasts = 2;
 inline bool says_more(const scene::Draw3& d) {
-  return d.lines || d.vertex_colors || (d.color_by && d.color_by->value > schema::SurfaceValue::Z);
+  return d.lines || d.layers || d.vertex_colors || (d.color_by && d.color_by->value > schema::SurfaceValue::Z) ||
+         (!d.maps.empty() && d.maps.back().kind > schema::SurfaceMapKind::Cut);  // in the order of their kinds
 }
 static_assert(LOOK_SHOWN == kFlagDisplay && LOOK_SAYS_MORE == kFlagMore && LOOK_COLOUR_IMAGE == 1u << kImageKindsFrom << std::uint32_t(schema::SurfaceMapKind::Color) &&
               LOOK_EMISSION_IMAGE == 1u << kImageKindsFrom << std::uint32_t(schema::SurfaceMapKind::Emission));
 constexpr bool look_turns_at_pixel(std::uint32_t flags) { return LOOK_TURNS_AT_PIXEL(flags); }
 constexpr bool emission_turns_at_pixel(std::uint32_t flags) { return EMISSION_TURNS_AT_PIXEL(flags); }
-static_assert(kImageKindsFrom + std::uint32_t(schema::SurfaceMapKind::Cut) < 8);  // those after it are not drawn yet (validate.cpp)
+static_assert(kImageKindsFrom + std::uint32_t(schema::SurfaceMapKind::Cut) < 8);  // those after it are among ImageHead::bits
 
 // Shader records. The band and pool fields not known until recording are zero.
 struct StepUniforms {
@@ -85,12 +90,24 @@ static_assert(sizeof(SurfaceCamera) == 64);
 SurfaceCamera surface_camera(const scene::CameraStep&, std::uint32_t width, std::uint32_t height, std::uint32_t margin = 0);
 // The raster's depth at such a depth d: x + y / d in perspective, x + y * d else.
 std::array<float, 2> raster_depth(const scene::CameraStep&);
+/// How long one of the camera's own units, which its near and far are in, is along its axis in the scene's.
+double unit_ahead(const scene::CameraStep&);
 
-// The light from all round at a step, pre-exposed, and the fill's lean (ir::FillValue): lit.slang's. The fourth of each is 0.
+// The light from all round at a step, pre-exposed, and what the surfaces send on (ir::SentValue): lamps_of.slang's. All floats: add_mean_light.
+// The fourth of `overhead`: how many places there are; and of `fill` how far off, in metres, things take from it (scene::Around::reach).
 struct AroundLight {
-  float overhead[4], horizon[4], ground[4], fill[4], lean[4];
+  float overhead[4], horizon[4], ground[4], fill[4];
+  float middle[4], finer[4], first[4], slabs[4];      // lamps_of.slang has the slab of a point
+  std::uint64_t near[3][ir::kSentSlabs];              // which places reach into a slab
+  float at[ir::kMostSentPlaces][4];                   // where, view-relative; 1 over the square of how far one counts
+  float place[ir::kMostSentPlaces][16];               // four numbers a colour; the fifth of each colour, 0
 };
-static_assert(sizeof(AroundLight) == 80);
+// What is mirrored of it, where that is another light than the matte parts get: around_light.slang's. `sent` and `along`, by axis: of
+// what the surfaces send on, for who darkens nothing (ir::OpenLight).
+struct GlintLight {
+  float overhead[4], horizon[4], ground[4], fill[4], sent[4], along[3][4];
+};
+static_assert(sizeof(AroundLight) == 128 + 24 * ir::kSentSlabs + 80 * ir::kMostSentPlaces);
 
 // A card's, its depth plane or a glyph's map (card.h); and what holds the colours and the images of surfaces.
 struct DrawRecord {
@@ -140,16 +157,22 @@ struct DrawList {
   std::vector<std::uint32_t> runs;     // the first draw of each of the scene's runs
   std::span<const std::uint32_t> opaque() const { return std::span(order).first(fading); }
   std::span<const std::uint32_t> translucent() const { return std::span(order).subspan(fading); }
-  // The draws of surfaces given as a formula, but not those with an empty grid: element `group` of the view's list of
-  // engine.expr_surface products holds its streams, from `offset` on, as this layout describes. Ascending by draw.
+  // The draws whose vertices a node of the graph writes for this frame: surfaces given as a formula, but not those with an
+  // empty grid, and meshes whose points are data over time. Element `group` of the view's list of products, those of
+  // engine.expr_surface and then of engine.shapes, holds its streams from `offset` on. Ascending by draw.
   struct Surface {
     std::uint32_t draw;
-    exprnodes::StreamsLayout layout;
+    exprnodes::StreamsLayout layout;  // a formula's
     std::uint32_t group = 0;
     std::uint64_t offset = 0;
-    std::uint64_t vertices(std::uint32_t step) const { return offset + layout.draw_offset(step); }
-    std::uint64_t triangles(std::uint32_t step) const { return offset + layout.index_offset(step); }
-    std::uint32_t indices() const { return layout.cells * expr::abi::kCellIndices; }  // of one step
+    shapes::PosedLayout posed{};      // a mesh's; its triangles lie beside it, in its faces
+    ir::Hash faces{};                 // zero: a formula's
+    std::uint32_t corners = 0;        // the mesh's indices
+    bool is_mesh() const { return posed.steps != 0; }
+    std::uint32_t steps() const { return is_mesh() ? posed.steps : layout.steps; }
+    std::uint64_t vertices(std::uint32_t step) const { return offset + (is_mesh() ? posed.vertices_at(step) : layout.draw_offset(step)); }
+    std::uint64_t triangles(std::uint32_t step) const { return offset + layout.index_offset(step); }  // a formula's
+    std::uint32_t indices() const { return is_mesh() ? corners : layout.cells * expr::abi::kCellIndices; }  // of one step
     bool operator==(const Surface&) const = default;
   };
   std::vector<Surface> surfaces;
@@ -166,7 +189,7 @@ struct DrawList {
   static std::uint32_t rows_of(const scene::Draw3&);  // 0: it is no copied thing's
   // The products that a view's list of surfaces has: the groups', and after them engine.copies' where something is copied.
   std::uint32_t products() const { return surface_groups + !copied.empty(); }
-  const Surface* surface(std::uint32_t draw) const;  // null for a mesh or an empty grid
+  const Surface* surface(std::uint32_t draw) const;  // null for a mesh that keeps its points and for an empty grid
 
   // Throws std::invalid_argument on a surface whose leaves disagree with the shutter.
   static DrawList of(const scene::Scene3&, std::uint32_t steps3d);
@@ -188,6 +211,11 @@ struct DrawList {
 // Of a run of draws, what lies on the device already and is not prepared: bits of what prepare_view is given for each.
 inline constexpr std::uint8_t kKeptPlaces = 1, kKeptLooks = 2;
 abi::Place place_of(const scene::Pose&);
+/// Whether what surfaces mirror of the light from all round is another than what their matte parts get (ir::SkyValue::apart).
+bool lit_apart(const scene::Scene3&);
+/// Whether a surface has something over it or its gloss drawn out; and whether one has the latter.
+bool has_layers(const scene::Scene3&);
+bool drawn_out(const scene::Scene3&);
 abi::Look look_of(const scene::Draw3&);  // but for a surface's colours by value and its images, which a step's records have
 
 struct PreparedView {
@@ -195,8 +223,10 @@ struct PreparedView {
   // One a step; and one more, with the mean of the steps' light, where nothing but light changes and it only dims
   // (scene::only_dims): engine.view3d's step selector then takes steps3d as well.
   std::vector<StepUniforms> steps;
+  std::vector<std::array<float, 3>> lamp_light;  // of each lamp at each of them: its colour times its strength, pre-exposed
   // As many where the frame says how much light arrives from all round (scene::Around), else none.
   std::vector<AroundLight> around;
+  std::vector<GlintLight> glints;  // as many: what is mirrored, where that is another light than the matte parts get; else none
   // The surfaces: of the scene's runs, in their order, the places and the looks that are not kept. The places are `steps3d`
   // times so many, or once where nothing moves.
   struct Run {

@@ -88,6 +88,56 @@ struct FormReader {
         return o;
     }
 
+    // What the ball that is the share `s` of the axis on takes (shadow's). `lamp`: how far the line goes, how long it is, and how
+    // much of it lies across the plane.
+    float ball(float s, float4 from_, float4 by, float3 u, float3 of, float2 line, float3 lamp, float spread) {
+        const float per = asfloat(w[FORM_CAST]);
+        const float r = from_.w + s * by.w, t = clamp(line.x + s * line.y, 0.0f, lamp.x);
+        const float3 d = t * u - (of + s * by.xyz);
+        const float dd = (d.x * d.x + d.y * d.y) + d.z * d.z;
+        const float3 l = u - (of + s * by.xyz);
+        const float rr = r * r, free = lamp.x > 1.0f ? 1.0f : clamp((((l.x * l.x + l.y * l.y) + l.z * l.z) - rr) * inverse(8.0f * rr + asfloat(0x21800000u)), 0.0f, 1.0f);
+        const float in_ = rr - dd, back = in_ > 0.0f ? in_ * inverseRoot(in_ + asfloat(0x21800000u)) : 0.0f, way = t * lamp.y, wide = per * inverse(1.0f + (way * lamp.z) * spread);
+        const float share = (clamp((r - dd * inverseRoot(dd + asfloat(0x21800000u))) * wide + 0.5f, 0.0f, 1.0f) * clamp((2.0f * r) * wide, 0.0f, 1.0f)) * clamp(way * per, 0.0f, 1.0f);
+        return (share * free) * clamp(asfloat(w[FORM_CAST + 1]) - ((way - back) * lamp.z) * asfloat(w[FORM_CAST + 2]), 0.0f, 1.0f);
+    }
+
+    // How much of a light from `lamp`, or along that where it is `far`, what stands before the place takes (package.fbs FormPaint).
+    // `there`: how much of that is there.
+    float shadow(uint2 cell, float3 p, float3 lamp, bool far, out float there) {
+        const float end = far ? 1.0e30f : 1.0f;
+        const float3 v = far ? lamp : lamp - p;
+        const float across = lengthOf(v.xy);
+        uint* names = w + (w[FORM_CAST_LIST] + cell.x);
+        uint4* all = (uint4*)(w + w[FORM_CASTERS]);
+        float left_of = 1.0f, all_ = 0.0f, whole = 0.0f;
+        [loop] for (uint k = 0u; k < cell.y; ++k) {
+            uint4* c = all + (CAST_WORDS / 4u) * names[k];
+            const float4 turn = asfloat(c[0]), from_ = asfloat(c[CAST_FROM / 4]), by = asfloat(c[CAST_BY / 4]), rest = asfloat(c[CAST_PER / 4]);
+            const float high = rest[CAST_HIGH % 4];
+            const float3 u = float3(turn.xy * v.x + turn.zw * v.y, v.z * high);
+            const float3 of = float3(from_.xy - (turn.xy * p.x + turn.zw * p.y), from_.z - p.z * high);
+            const float square = ((u.x * u.x + u.y * u.y) + u.z * u.z) + asfloat(0x21800000u), root = inverseRoot(square), one = root * root;
+            const float along_ = ((of.x * u.x + of.y * u.y) + of.z * u.z) * one, bent = (by.x * u.x + by.y * u.y) + by.z * u.z;
+            const float2 line = float2(along_, bent * one);
+            const float3 to = float3(end, square * root, across * root);
+            float much = ball(0.0f, from_, by, u, of, line, to, rest[CAST_SPREAD % 4]);
+            const float per = rest[CAST_PER % 4];
+            if (per != 0.0f) {
+                const float with = bent * per, level = max(1.0f - (with * with) * one, asfloat(0x39800000u));  // its lean to the lamp's line, never quite along it
+                const float s = clamp(((with * along_ - ((of.x * by.x + of.y * by.y) + of.z * by.z) * per) * per) * inverse(level), 0.0f, 1.0f);
+                much = max(max(much, ball(1.0f, from_, by, u, of, line, to, rest[CAST_SPREAD % 4])), ball(s, from_, by, u, of, line, to, rest[CAST_SPREAD % 4]));
+            }
+            const float takes = rest[CAST_ALPHA % 4] * much;
+            left_of = left_of * (1.0f - takes);
+            all_ = all_ + takes;
+            whole = whole + takes * rest[CAST_ALPHA % 4];
+        }
+        const float taken = 1.0f - left_of;
+        there = max(all_ > 0.0f ? whole * inverse(all_) : 1.0f, taken);
+        return taken;
+    }
+
     Bump at(uint2 cell, float2 p, float2 framed) {
         const float melt = asfloat(w[FORM_MELT]), per = asfloat(w[FORM_MELT_PER]);
         uint* names = w + (w[FORM_LIST] + cell.x);
@@ -172,72 +222,136 @@ uint4 formAt(uint* table, uint4* places, Row row, uint2 pixel, RestPlace p, uint
     reader.frame = float4(fx, fy);
     const uint4 corner = ((uint4*)w)[FORM_CORNER / 4];
     const int2 in_ = clamp((int2(pixel) - int2(corner.xy)) >> int(w[FORM_SHIFT]), int2(0), int2(corner.zw) - 1);
-    const uint2 cell = *(uint2*)(w + (FORM_HEADER + 2u * (uint(in_.y) * corner.z + uint(in_.x))));
+    const uint in_cells = 2u * (uint(in_.y) * corner.z + uint(in_.x));
+    const uint2 cell = *(uint2*)(w + (FORM_HEADER + in_cells));
     const Bump own = reader.at(cell, at, p.at);
     const float per = inverseRoot((own.g.x * own.g.x + own.g.y * own.g.y) + 1.0f);
     const float3 n0 = float3(-(own.g * per), per);
-    float3 n = n0;
-    float grain = 0.0f, kept = 1.0f;
     const uint strokes = w[FORM_STROKES];
+    const float torn = asfloat(w[FORM_TORN]), torn_per = asfloat(w[FORM_TORN_PER]);
+    // Back through the net to the output's pixels.
+    const float det = p.turn.x * p.turn.w - p.turn.y * p.turn.z, size = abs(det);
+    // The strokes in the pixel, as numbers of their picture, and for what is torn how far their hairs are apart, and their middles, in
+    // pixels and one, where they are read as one. Two of them are told apart, for between their middles may lie another light than
+    // at either: then `first` is how much of the pixel the first takes.
+    float3 part = float3(0.0f), second = float3(0.0f);
+    float mixed = 0.0f, apart = 1.0f, first = 1.0f;
+    uint many = 1u;
     if (strokes != 0u) {
-        const uint4 s = imageAt(places + (strokes - 1u), float4(1.0f), fineOf(p.at));
-        const float3 part = float3(s.xyz >> 4) * asfloat(0x35800000u);  // 2^-20
-        const float2 red = part.xy - asfloat(0x3F008081u);  // 128 / 255
-        grain = part.z - 0.5f;
-        const float4 way = asfloat(((uint4*)w)[FORM_WAY / 4]);
-        const float2 g = way.xy * red.x + way.zw * red.y;
-        // Back through the net to the output's pixels.
-        const float det = p.turn.x * p.turn.w - p.turn.y * p.turn.z, size = abs(det);
+        const Seen seen_ = imageMean(places + (strokes - 1u), fineOf(p.at), true);
+        const float code = 0.0039215688593685627f, wide = asfloat(w[FORM_WAY_WIDE]);  // 1 / 255
+        const float4 s = seen_.c * code;
+        const float square = max((s.w * code) * 0.25f - s.z * s.z, 0.0f);
+        const float spread = max(seen_.more * asfloat(0x37810183u) - (s.x * s.x + s.y * s.y), 0.0f);  // by code * code, which a compiler makes of the two
+        mixed = 3.0f * (square * inverseRoot(square + asfloat(0x21800000u)));
+        part = s.xyz;
         if (size > asfloat(0x35800000u)) {
-            const float one_ = inverse(size), by = det < 0.0f ? -one_ : one_, far_ = asfloat(w[FORM_FAR]);
-            const float2 moved = clamp(float2(g.x * p.turn.w - g.y * p.turn.z, g.y * p.turn.x - g.x * p.turn.y) * by, float2(-far_), float2(far_));
-            const Bump other = reader.at(cell, at + (turn.xy * moved.x + turn.zw * moved.y), p.at + g);
-            const float share = asfloat(w[FORM_SHARE]), one = inverseRoot((other.g.x * other.g.x + other.g.y * other.g.y) + 1.0f) * share;
-            kept = 1.0f - share;
-            n = float3(kept * n0.xy - other.g * one, kept * n0.z + one);
+            const float middles = ((9.0f * (wide * wide)) * spread) * inverse(size);
+            const float over = 1.0f + max(middles - 1.5f, 0.0f);  // a stroke's own way is not even over a pixel: 1.5 is its share
+            apart = over * inverseRoot(over);
+            if (middles > FORM_TWO_APART && asfloat(w[FORM_FAR]) > FORM_TWO_FAR) {
+                const TwoStrokes two = imageTwo(places + (strokes - 1u), fineOf(p.at));
+                apart = 1.0f;  // it is of the one alone, or of two that are
+                if (two.share > 1.0f - FORM_TWO_MOST && two.share < FORM_TWO_MOST) {
+                    many = 2u;
+                    first = two.share;
+                    part = two.first;
+                    second = two.second;
+                    mixed = 0.0f;
+                }
+            }
         }
     }
     // What the own normal gains along the form's axes, less its part along itself.
     const float2 self = ((own.g.x * own.c.xy + own.g.y * own.c.yz) * per) * per;
-    float4 sum = asfloat(((uint4*)w)[FORM_BASE / 4]);
     Surface surface = { float3(0.0f), 0.0f, 0.0f };
-    if (w[FORM_UNDER] != 0u) {
-        surface = surfaceOf(under);
-        sum = float4(surface.times(asfloat(((uint4*)w)[FORM_SHADE / 4])) * surface.alpha, surface.alpha);
-    }
-    uint4* lights = (uint4*)(w + w[FORM_LIGHTS]);
-    const uint count = w[FORM_COUNT];
-    [loop] for (uint k = 0u; k < count; ++k) {
-        uint4* l = lights + (LIGHT_WORDS / 4u) * k;
-        const float4 lamp = asfloat(l[0]), edge_ = asfloat(l[LIGHT_SOFTNESS / 4]);
-        const uint4 third = l[LIGHT_REACH_PER / 4], fourth = l[LIGHT_PER / 4];
-        const uint what = fourth[LIGHT_WHAT % 4];
-        float3 v = lamp.xyz;
-        float fall = 1.0f, near = 0.0f;
-        if ((what & LIGHT_FAR) == 0u) {
-            v = v - float3(at, own.h);
-            const float square = ((v.x * v.x + v.y * v.y) + v.z * v.z) + asfloat(0x21800000u);
-            near = inverseRoot(square);
-            v = v * near;
-            fall = inverse(1.0f + square * asfloat(third[LIGHT_REACH_PER % 4]));
+    if (w[FORM_UNDER] != 0u) surface = surfaceOf(under);
+    float4 shown = float4(0.0f);
+    [loop] for (uint i = 0u; i < many; ++i) {
+        float3 n = n0, seen = float3(at, own.h);  // where shadows are read
+        float grain = 0.0f, kept = 1.0f;
+        if (strokes != 0u) {
+            const float3 read = i == 0u ? part : second;
+            const float2 red = read.xy - asfloat(0x3F008081u);  // 128 / 255
+            grain = read.z - 0.5f;
+            const float4 way = asfloat(((uint4*)w)[FORM_WAY / 4]);
+            const float2 g = way.xy * red.x + way.zw * red.y;
+            if (size > asfloat(0x35800000u)) {
+                const float one_ = inverse(size), by = det < 0.0f ? -one_ : one_, far_ = asfloat(w[FORM_FAR]);
+                const float2 moved = clamp(float2(g.x * p.turn.w - g.y * p.turn.z, g.y * p.turn.x - g.x * p.turn.y) * by, float2(-far_), float2(far_));
+                const float2 off = turn.xy * moved.x + turn.zw * moved.y;
+                const Bump other = reader.at(cell, at + off, p.at + g);
+                const float share = asfloat(w[FORM_SHARE]);
+                seen = float3(at + share * off, own.h + share * (other.h - own.h));
+                const float one = inverseRoot((other.g.x * other.g.x + other.g.y * other.g.y) + 1.0f) * share;
+                kept = 1.0f - share;
+                n = float3(kept * n0.xy - other.g * one, kept * n0.z + one);
+            }
         }
-        float share = clamp(edge_[LIGHT_GAIN % 4] * fall - edge_[LIGHT_CUT % 4], 0.0f, 1.0f);
-        const float rim = asfloat(third[LIGHT_RIM_PER % 4]);
-        if (rim != 0.0f) share = share * clamp(((1.0f - n.z) - asfloat(third[LIGHT_RIM % 4])) * rim, 0.0f, 1.0f);
-        if (!(share > 0.0f)) continue;
-        const float q = (n.x * v.x + n.y * v.y) + n.z * v.z, q0 = (n0.x * v.x + n0.y * v.y) + n0.z * v.z;
-        const float2 g = q * (near * (v.xy + own.g * v.z)) - kept * (per * (own.c.xy * v.x + own.c.yz * v.y) + self * q0);
-        const float slope = lengthOf(float2(turn.x * g.x + turn.y * g.y, turn.z * g.x + turn.w * g.y));
-        const float by = inverse(max(max(edge_[LIGHT_SOFTNESS % 4], 0.0f), max(slope * asfloat(0x3A800000u), asfloat(0x35800000u))));
-        const EdgeEnds ends = { asfloat(fourth[LIGHT_PER % 4]), asfloat(fourth[LIGHT_START % 4]), asfloat(fourth[LIGHT_PLAIN % 4]) };
-        float4 one = edgeColour(List(table + third[LIGHT_LIST % 4], what >> 8), ends, clamp((lamp[LIGHT_AT % 4] - q) * by, -1048576.0f, 1048576.0f),
-                                      slope * by, edge_[LIGHT_GRAIN % 4] * grain);
-        // On the paint under it: as far as what it lies on covers, whose alpha stays.
-        if ((what & LIGHT_ON_BASE) != 0u) one.xyz = surface.times(asfloat(l[LIGHT_FACTOR / 4])) * (one.w * sum.w);
-        const float much = share * kWhole, less = (what & LIGHT_ADD) != 0u ? 1.0f : 1.0f - much * one.w;
-        sum.xyz = much * one.xyz + less * sum.xyz;
-        if ((what & (LIGHT_ADD | LIGHT_ON_BASE)) == 0u) sum.w = much * one.w + less * sum.w;
+        float4 sum = asfloat(((uint4*)w)[FORM_BASE / 4]);
+        if (w[FORM_UNDER] != 0u) {
+            sum = float4(surface.times(asfloat(((uint4*)w)[FORM_SHADE / 4])) * surface.alpha, surface.alpha);
+        }
+        uint4* lights = (uint4*)(w + w[FORM_LIGHTS]);
+        const uint count = w[FORM_COUNT];
+        seen.z = seen.z + asfloat(w[FORM_CAST + 3]);
+        const float turns = torn_per != 0.0f ? 1.0f : kept;  // what is torn has the form's own slope between its strokes
+        uint cast = 0u;  // the cells that `taken` is by
+        float taken = 0.0f, there = 1.0f;
+        [loop] for (uint k = 0u; k < count; ++k) {
+            uint4* l = lights + (LIGHT_WORDS / 4u) * k;
+            const float4 lamp = asfloat(l[0]), edge_ = asfloat(l[LIGHT_SOFTNESS / 4]);
+            const uint4 third = l[LIGHT_REACH_PER / 4], fourth = l[LIGHT_PER / 4];
+            const uint what = fourth[LIGHT_WHAT % 4];
+            float3 v = lamp.xyz;
+            float fall = 1.0f, near = 0.0f;
+            if ((what & LIGHT_FAR) == 0u) {
+                v = v - float3(at, own.h);
+                const float square = ((v.x * v.x + v.y * v.y) + v.z * v.z) + asfloat(0x21800000u);
+                near = inverseRoot(square);
+                v = v * near;
+                fall = inverse(1.0f + square * asfloat(third[LIGHT_REACH_PER % 4]));
+            }
+            float share = clamp(edge_[LIGHT_GAIN % 4] * fall - edge_[LIGHT_CUT % 4], 0.0f, 1.0f);
+            const float rim = asfloat(third[LIGHT_RIM_PER % 4]);
+            if (rim != 0.0f) share = share * clamp(((1.0f - n.z) - asfloat(third[LIGHT_RIM % 4])) * rim, 0.0f, 1.0f);
+            if ((what & LIGHT_SHADED) != 0u && share > 0.0f) {
+                const uint4 fifth = l[LIGHT_SHADOWED / 4];
+                if (fifth[LIGHT_CAST % 4] != cast) {
+                    cast = fifth[LIGHT_CAST % 4];
+                    taken = reader.shadow(*(uint2*)(w + (cast + in_cells)), seen, lamp.xyz, (what & LIGHT_FAR) != 0u, there);
+                }
+                float takes = taken;
+                if (torn_per != 0.0f) {
+                    const float t = min(taken * inverse(there), 1.0f) - 0.5f, room = 1.0f - (4.0f * t) * t, rough = (torn * edge_[LIGHT_GRAIN % 4]) * room;
+                    const float per_wide = max(min(torn_per, inverse(lengthOf(float2((asfloat(w[FORM_CAST_PIXEL]) * apart) * room, rough * mixed)) + asfloat(0x35800000u))), 1.0f);
+                    takes = there * clamp((t + rough * grain) * per_wide + 0.5f, 0.0f, 1.0f);
+                }
+                share = share * (1.0f - asfloat(fifth[LIGHT_SHADOWED % 4]) * takes);
+            }
+            if (!(share > 0.0f)) continue;
+            const float q = (n.x * v.x + n.y * v.y) + n.z * v.z, q0 = (n0.x * v.x + n0.y * v.y) + n0.z * v.z;
+            const float2 g = q * (near * (v.xy + own.g * v.z)) - turns * (per * (own.c.xy * v.x + own.c.yz * v.y) + self * q0);
+            const float slope = lengthOf(float2(turn.x * g.x + turn.y * g.y, turn.z * g.x + turn.w * g.y));
+            const float by = inverse(max(max(edge_[LIGHT_SOFTNESS % 4], 0.0f), max(slope * asfloat(0x3A800000u), asfloat(0x35800000u))));
+            const EdgeEnds ends = { asfloat(fourth[LIGHT_PER % 4]), asfloat(fourth[LIGHT_START % 4]), asfloat(fourth[LIGHT_PLAIN % 4]) };
+            float t = clamp((lamp[LIGHT_AT % 4] - q) * by, -1048576.0f, 1048576.0f), wide = slope * by, rough = edge_[LIGHT_GRAIN % 4] * grain;
+            if (torn_per != 0.0f) {
+                const float some = edge_[LIGHT_GRAIN % 4] * max(1.0f - (4.0f * t) * t, 0.0f);
+                t = (t + some * grain) * torn_per;
+                wide = lengthOf(float2(wide * apart, some * mixed)) * torn_per;
+                rough = 0.0f;
+            }
+            float4 one = edgeColour(List(table + third[LIGHT_LIST % 4], what >> 8), ends, t, wide, rough);
+            // On the paint under it: as far as what it lies on covers, whose alpha stays.
+            if ((what & LIGHT_ON_BASE) != 0u) one.xyz = surface.times(asfloat(l[LIGHT_FACTOR / 4])) * (one.w * sum.w);
+            const float much = share * kWhole, less = (what & LIGHT_ADD) != 0u ? 1.0f : 1.0f - much * one.w;
+            sum.xyz = much * one.xyz + less * sum.xyz;
+            if ((what & (LIGHT_ADD | LIGHT_ON_BASE)) == 0u) sum.w = much * one.w + less * sum.w;
+        }
+        const float alpha = (row.what() & PAINT_OPAQUE) != 0u ? 1.0f : clamp(sum.w, 0.0f, 1.0f), counts = i != 0u ? 1.0f - first : first;
+        const float4 one_ = float4(clamp(sum.xyz, float3(0.0f), float3(alpha)), alpha);
+        shown = many == 1u ? one_ : shown + counts * one_;
     }
-    const float alpha = (row.what() & PAINT_OPAQUE) != 0u ? 1.0f : clamp(sum.w, 0.0f, 1.0f);
-    return fixed4Of(float4(clamp(sum.xyz, float3(0.0f), float3(alpha)), alpha) * asfloat(row.color));
+    return fixed4Of(shown * asfloat(row.color));
 }

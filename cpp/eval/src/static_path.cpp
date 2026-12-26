@@ -53,7 +53,7 @@ struct NodeVaries {
 // transform step has run before it (an unplaced node's, reads.h): it is in both lists.
 constexpr S::PropertyId kGeometryProps[] = {S::PropertyId::TrimStart, S::PropertyId::TrimEnd,
                                             S::PropertyId::DashOffset, S::PropertyId::MorphProgress,
-                                            S::PropertyId::Geometry, S::PropertyId::Choice};
+                                            S::PropertyId::Geometry, S::PropertyId::Choice, S::PropertyId::SampleTime};
 constexpr PropertySet kTransformSet(kTransformProps), kPaintSet(kPaintProps), kGeometrySet(kGeometryProps);
 
 /// A closed interval of Flicks: a frame's first to last shutter step, or all time.

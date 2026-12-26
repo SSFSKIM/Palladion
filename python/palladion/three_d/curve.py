@@ -59,14 +59,14 @@ class Curve3D(SurfaceHandle):
     written, whatever light there is."""
 
     def __init__(self, curve, t_range=(0, 1), thickness=0.02, color=PURE_YELLOW, *, closed: bool = False, smooth: bool = True,
-                 samples: int | None = None, metalness: float = 0.0, roughness: float = 0.5, emission=None, emission_strength=1,
-                 unlit: bool = False, casts_shadows: bool = True, inside=None, key: str | None = None):
+                 samples: int | None = None, metalness: float = 0.0, roughness: float = 0.5, specular: float = 1.0, emission=None, emission_strength=1,
+                 unlit: bool = False, casts_shadows: bool = True, lights_others: float = 1, inside=None, key: str | None = None):
         what = type(self).__name__
         r = _size(thickness, what, "thickness")
         if samples is not None and (isinstance(samples, bool) or not isinstance(samples, (int, np.integer)) or samples < 1):
             _refuse(f"{what}(samples={samples!r}): how many pieces it is drawn in, a whole number of at least 1")
-        look = dict(casts_shadows=casts_shadows, key=key, type_name=what)
-        self._formula = self._line = None
+        look = dict(casts_shadows=casts_shadows, lights_others=lights_others, key=key, type_name=what)
+        self._formula = self._line = self._centre = None
         if callable(curve):
             if closed:
                 _refuse(f"{what}(closed=True) is for a list of points: a function is closed where it comes back to its start")
@@ -74,7 +74,7 @@ class Curve3D(SurfaceHandle):
         else:
             node = self._of_points(curve, r, closed, smooth, look, what)
         surface_color(node, what, color=color, default=PURE_YELLOW, color_by=None, palette=None, color_range=None)
-        finish(node, what, metalness=metalness, roughness=roughness, emission=emission, emission_strength=emission_strength, unlit=unlit)
+        finish(node, what, metalness=metalness, roughness=roughness, specular=specular, emission=emission, emission_strength=emission_strength, unlit=unlit)
         node.mathematics = "formula" if callable(curve) else "body"
         super().__init__(node)
         if inside is not None:
@@ -105,7 +105,8 @@ class Curve3D(SurfaceHandle):
             line, at = tubes.bent(line, closed, shapes.OUTLINE_ERROR / shapes.PIXELS_PER_UNIT)
             shares = np.interp(np.append(at, len(apart)) if closed else at, np.arange(len(shares)), shares)
         self._line = line, r, shapes.sides_for(r), closed, shares
-        node = Surface(mesh=tubes.tube(*self._line[:4]).mesh, **look)
+        self._centre = np.vstack([line, line[:1]]) if closed else line
+        node = Surface(mesh=tubes.tube(*self._line[:4]).mesh, shuts=True, **look)
         node.closed = True
         return node
 
@@ -144,11 +145,12 @@ class Curve3D(SurfaceHandle):
                 _refuse(f"{what}(thickness=...) follows a value, and this function needs numbers: write it with palladion's "
                         "functions (P.expr.sin, P.expr.where), not math's or an if")
             return self._through(_numbers(fn, np.linspace(low, high, n + 1)), r, False, look, what)
+        self._centre = None if live else found
         away = _away(np.diff(found, axis=0)) if found is not None and len(found) > 2 else (0.0, 0.0, 1.0)
         slope = _slope(traced, None if ts is None else ts[0] + (ts[-1] - ts[0]) * np.linspace(0, 1, n + 1))
         self._formula = lambda start, end: _tube(traced, slope, at, r, n, away, start, end)
         return Surface(self._formula(0.0, 1.0), u_range=(0, 1), v_range=(0, 1), samples=(n + 2 * _ENDS + 1, sides + 1),
-                       double_sided=False, **look)
+                       shuts=True, **look)
 
     def _part(self, start, end):
         return self._formula(start, end)
@@ -188,12 +190,13 @@ class Curve3D(SurfaceHandle):
         self._all_points = self._points()
         start, rest, pieces = tubes.stretches(*line)
         whole = {name: tuple(node.read(name, i) for i in range(n)) for name, n in
-                 (("base_color", 3), ("emission", 3), ("metalness", 1), ("roughness", 1))}
+                 (("base_color", 3), ("emission", 3), ("metalness", 1), ("roughness", 1), ("specular", 1))}
 
         def below(shape, key):
-            part = Surface(mesh=shape.mesh, casts_shadows=node.casts_shadows, key=key, type_name="Stretch")
+            part = Surface(mesh=shape.mesh, shuts=True, casts_shadows=node.casts_shadows, lights_others=node.lights_others, key=key, type_name="Stretch")
             part.base_color, part.emission = whole["base_color"], whole["emission"]
-            part.metalness, part.roughness = whole["metalness"][0], whole["roughness"][0]
+            for name in ("metalness", "roughness", "specular"):
+                setattr(part, name, whole[name][0])
             part.shader, part.mathematics = node.shader, node.mathematics
             node.add(part)
             return part
@@ -204,6 +207,13 @@ class Curve3D(SurfaceHandle):
             part.translation, part.rotation = tuple(piece.place), matrix_quaternion(piece.turn)
             part.scale = (0.0, 0.0, 0.0)
             self._stretches.append((shares[int(piece.first)], shares[int(piece.last)], part))
+        # The camera is in the tube or not, and in no part of it alone: each has the box round all of it.
+        low, high = self._all_points.min(axis=0), self._all_points.max(axis=0)
+        corners = np.array([[(low, high)[k >> a & 1][a] for a in range(3)] for k in range(8)])
+        node.closed_box = self._rest.closed_box = (*low, *high)
+        for piece, (*_, part) in zip(pieces, self._stretches, strict=True):
+            own = (corners - np.asarray(piece.place)) @ np.asarray(piece.turn)
+            part.closed_box = (*own.min(axis=0), *own.max(axis=0))
         node.mesh, node.closed = start.mesh, False  # it is drawn in parts from here on, none of them shut
 
 

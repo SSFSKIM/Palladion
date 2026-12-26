@@ -8,7 +8,7 @@ uint finishSample(uint start, int2 p, uint s, Acc a, uint layers) {
 #ifdef VIEW_GLASS
     groupWords[start + 16 + s] = acc.front == kNoDraw ? 0u : acc.front;  // the largest of a pixel's is the nearest
 #else
-    groupWords[start + 16 + s] = layers;
+    groupWords[start + 16 + s] = layers | packHalf2(0.0, acc.T);  // at most kMaxWalk and one more; and what the layers let through
 #endif
     return acc.front;
 }
@@ -19,14 +19,20 @@ void finishPixel(uint start, int2 p, uint front) {
     for (uint s = 0; s < 4; ++s) {
         uint i = start + 4 * s;
         words[s] = uint4(groupWords[i], groupWords[i + 1], groupWords[i + 2], groupWords[i + 3]);
+#ifdef VIEW_GLASS
         most = max(most, groupWords[start + 16 + s]);
+#else
+        most = max(most, groupWords[start + 16 + s] & 0xffffu);
+#endif
     }
 #ifdef VIEW_GLASS
     storePixel(words, p, most);
 #else
     if (most > 0) gRes.report->layers.max(most);
 #ifdef VIEW_IDS
-    storePixel(words, p, front, true);
+    float4 left;
+    [ForceUnroll] for (uint s = 0; s < 4; ++s) left[s] = unpackHalf2(groupWords[start + 16 + s]).y;
+    storePixel(words, p, front, true, left);
 #else
     storePixel(words, p, front);
 #endif

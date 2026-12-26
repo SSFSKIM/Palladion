@@ -452,7 +452,8 @@ RAY_PARAMS = "raytracing::intersection_params params;\n"
 def patch_ray_flags(text: str, module: str) -> str:
     """Slang 2026.23.1's helper that turns RAY_FLAG_* into Metal's intersection_params passes over
     RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH (0x04): a query that asks only whether anything is hit then looks for the
-    nearest hit, the same answer later. The line it lacks is added."""
+    nearest hit, the same answer later. The line it lacks is added, and another: every structure of the engine is of
+    triangles, which Metal looks through faster once it is told."""
     start = text.find(RAY_FLAGS)
     if start < 0:
         return text
@@ -464,7 +465,8 @@ def patch_ray_flags(text: str, module: str) -> str:
         raise ShaderError(f"{module}: Slang's helper for the flags of a ray query has another form: see patch_ray_flags")
     at += len(RAY_PARAMS)
     return (text[:at] + "                if (flags & 0x04) /* RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH */\n"
-            "                    params.accept_any_intersection(true);\n" + text[at:])
+            "                    params.accept_any_intersection(true);\n"
+            "                params.assume_geometry_type(raytracing::geometry_type::triangle);\n" + text[at:])
 
 
 def patch_msl(text: str, module: str, entry_patches: dict, binding_patches: dict, groups: list,
