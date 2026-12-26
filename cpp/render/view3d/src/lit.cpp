@@ -169,7 +169,7 @@ void front_uses(PassTemplate& pass, const NodeShape& node, U stage) {
   read(pass, node, FrontAround, kRound, stage);
   if (const U port = through_port(node.kind)) read(pass, node, port, kThrough, stage);
 }
-U through_port(std::string_view kind) { return kind == kMaterialLit || kind == kWideMaterialLit || kind == kShutterMaterialGlass ? U(Materials) + 1 : 0; }
+U through_port(std::string_view kind) { return kind == kMaterialLit || kind == kMaterialLitClean || kind == kWideMaterialLit || kind == kShutterMaterialGlass ? U(Materials) + 1 : 0; }
 bool makes_through(std::string_view kind) { return kind == kThroughMaterials || kind == kWideThroughMaterials; }
 
 std::string refusal(const SizeContext& c, const FrameData& f) {
