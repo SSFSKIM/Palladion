@@ -13,7 +13,7 @@ For [drawings in the light](../specs/2026-12-26-c12-drawings-in-the-light.md), r
 
 **Size: 8 x 8 is as right as 4 x 4 and has a third to a half of the places** in ordinary scenes. What finds thin things is a place's rays and not how close places lie: 32 rays a place at 8 x 8 find as much as 32 at 4 x 4, for a quarter of the rays. So I'd begin at 8 x 8 if a place has 32 rays of its own, and at 4 x 4 if it has 16; with 2 rays a place either size misses thin things.
 
-**Rule 8 fails as written for sharp shadows.** Eight moments are enough where the shadow goes no more than some 8 pixels over the sheet, or twice the width of its edge. At 32 pixels a sharp edge is off by 32 to 75 codes and is blurred by 4 pixels. Pixels that ask for themselves should spread their rays over the shutter; moments are for the cells.
+**Rule 8 fails as written for sharp shadows.** Eight moments are enough where the shadow goes no more than some 8 pixels over the sheet, or twice the width of its edge. At 32 pixels a sharp edge is off by 32 to 75 codes over 4 to 21 pixels of a row. Pixels that ask for themselves should spread their rays over the shutter; moments are for the cells.
 
 ## What was done
 
@@ -127,12 +127,12 @@ All above is with light known exactly at each place. With 2 to 32 rays a place, 
 | ending in cells of a pixel's size: 80 degrees turned, camera | 2.5 | 1.5 | .89 | 9.8 | 83 |
 
 - **Nothing swims, steps or flickers with the rule.** The ladder's step is not seen: both sizes are right to a code or two on either side of it, so no mixing between steps is needed.
-- *Without the additions* the holes stay where they are on the sheet and change by whole cells while a shadow goes over them.
+- *Without the additions* what is missing changes by whole cells: that is the jump of 31 codes over a square of 12.
 - *Grain is what may flicker.* It lies still on the sheet under a camera. With 16 rays and no filter, in the softbox's wide edge, it changes by 2.1 codes a pixel when the lamp moves and 130 squares jump; at 32 rays 1.0 and 1; at 8 x 8 with 32 rays 1.1 and 76, since the same grain is coarser. The kernel's filter has to be judged by this on 8 x 8 before that size is taken.
 
 ![A thread's shadow while the lamp moves](2026-12-26-c12-sheet-light-on-cells/moving.png)
 
-*Four frames with* bends *over a pixel: 14 cells in a row of a thread's shadow are missing, and come back all at once when it reaches the next row of places.*
+*Four frames with* bends *over a pixel: 14 cells in a row of a thread's shadow are missing.*
 
 ## In a shutter
 
