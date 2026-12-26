@@ -164,6 +164,55 @@ def test_a_builders_warning_under_a_registered_code_is_recorded_and_shown_as_it_
     assert capsys.readouterr().err.count("moved late") == 1
 
 
+@pytest.mark.parametrize("sheet", ["drawn", "failed", "lost"])
+def test_the_checks_go_on_beside_the_pictures_and_are_told_whatever_becomes_of_those(tmp_path, monkeypatch, sheet):
+    import threading
+
+    import flatbuffers
+
+    from palladion import runner
+    from palladion.client import DaemonError
+    from palladion.runner import jobs_fb as J
+    from palladion.timeline import Scene, Wait
+
+    drawing = threading.Event()
+
+    def job(self, name, payload, resources=(), reply_root="", deadline=None):
+        assert name == "lint" and self.label == "lint" and self.package_hash == ""
+        assert drawing.wait(20), "the sheet waited for the checks"
+        b = flatbuffers.Builder(64)
+        said = b.CreateString(json.dumps(found("TEXT_STRUCK", 1)))
+        J.OutcomeStartDiagnosticsVector(b, 1)
+        b.PrependUOffsetTRelative(said)
+        said = b.EndVector()
+        J.OutcomeStart(b)
+        J.OutcomeAddOk(b, True)
+        J.OutcomeAddDiagnostics(b, said)
+        outcome = J.OutcomeEnd(b)
+        J.LintReplyStart(b)
+        J.LintReplyAddOutcome(b, outcome)
+        J.LintReplyAddWarnings(b, 1)
+        b.Finish(J.LintReplyEnd(b))
+        return bytes(b.Output()), .01
+
+    def draw(self, *args, **kwargs):
+        drawing.set()
+        if sheet == "lost":
+            raise DaemonError("the device was lost")
+        return sheet == "drawn"
+
+    monkeypatch.setattr(runner.Runner, "build", lambda self, wire, package: True)
+    monkeypatch.setattr(runner.Runner, "_job", job)
+    monkeypatch.setattr(runner.Runner, "sheet", draw)
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "scene.py").write_text("x = 1\n")
+    s = Scene(fps=30)
+    s.timeline = Wait(1)
+    status = runner.run(s, ["--strip", "0-3", "--lint", "--out", str(tmp_path / "out")], script=tmp_path / "scene.py")
+    assert status == {"drawn": 0, "failed": runner.EXIT_ERROR, "lost": runner.EXIT_DAEMON}[sheet]
+    assert [d["code"] for d in json.loads((tmp_path / "out" / "scene.lint.json").read_text())["diagnostics"]] == ["TEXT_STRUCK"]
+
+
 @needs_daemon
 def test_strict_fails_on_what_the_builder_warned_of(tmp_path, runtime):  # noqa: F811
     """One warning as the scene is declared, before `run`, and one as it is handed over; run from
