@@ -1,9 +1,7 @@
-// How deep the places of cut faces lie in their bodies at rest (palladion.shader's IMatter, `at.depth`), for engine.materials: after
-// find_materials.slang wrote the points, which lie inside but for those of pixels on a face's rim, and before the authors' code reads them. The skin is
-// eval::BodyDepth::words' tree of triangles (cpp/eval/src/depth.cpp), in the space before the sizes that follow a value; those stretch
-// it along its own axes, so boxes stay boxes and what is nearest is asked among the stretched ones.
-import palladion.shader;
-import palladion.graph.material_points;
+// How deep a place lies in a body at rest (palladion.shader's IMatter, `at.depth`): asked by the kernels round authors' code whose code
+// looks at it. The skin is eval::BodyDepth::words' tree of triangles (cpp/eval/src/depth.cpp), in the space before the sizes that
+// follow a value; those stretch it along its own axes, so boxes stay boxes, and what is nearest is asked among the stretched ones.
+module skin_depth;
 
 struct SkinNode {
     float3 low;
@@ -11,23 +9,21 @@ struct SkinNode {
     float3 high;
     uint count;
 };
-struct Deep {  // cpp/render/materials/src/materials.cpp's
-    float4 rest[3];
-    float3 size;
-    uint pad;
-    uint* skin;  // null: the look asks nothing
-    uint2 pad2;
+// What of a draw's look says it (cpp/render/materials/src/materials.cpp, Deep).
+public struct SkinOf {
+    public float4 rest[3];  // rows: from the body's own space to the one that its skin is in, in metres
+    public float3 size;     // what both are multiplied by there
+    public uint pad;
+    public uint* skin;      // null: the look is a skin itself, or asks nothing
+    public uint2 pad2;
+    // Of a place in the body's own space. 0 past the skin, as the middle of a pixel on a face's rim may lie.
+    public float depth(float3 own) {
+        if (skin == nullptr) return 0.0;
+        const float4 at = float4(own, 1.0);
+        // A size below 0 is a mirror of the body, in which every depth is the same.
+        return offSkin(skin, float3(dot(rest[0], at), dot(rest[1], at), dot(rest[2], at)), abs(size));
+    }
 };
-struct Slab { uint x; uint y; uint z; uint runs; };  // find_materials.slang's
-struct Depths {
-    uint* points;
-    MaterialRun* runs;  // the slab's first
-    Slab* slab;
-    Deep* deeps;
-    uint looks;  // past them come those of copies, which nothing cuts
-    uint reads;  // of the material
-};
-[[vk::push_constant]] ConstantBuffer<Depths> g;
 
 float squared(float3 v) { return dot(v, v); }
 
@@ -92,21 +88,4 @@ float offSkin(uint* skin, float3 place, float3 size) {
         at = wait[--waiting];
     }
     return best.side > 0.0 ? sqrt(best.off) : 0.0;
-}
-
-[shader("compute")]
-[numthreads(64, 1, 1)]
-void csSkinDepths(uint3 group : SV_GroupID, uint i : SV_GroupIndex) {
-    const uint run = group.y * 64u + group.x;
-    if (run >= g.slab->runs) return;
-    const MaterialRun r = g.runs[run];
-    if (i >= r.count) return;
-    uint* point = g.points + r.first + i * materialPointWords(g.reads);
-    const uint look = point[1] & 0x7fffffffu;
-    if (look >= g.looks) return;
-    const Deep d = g.deeps[look];
-    if (d.skin == nullptr) return;
-    const float4 own = float4(asfloat(uint3(point[5], point[6], point[7])), 1.0);
-    // A size below 0 is a mirror of the body, in which every depth is the same.
-    writeDepth(point, g.reads, offSkin(d.skin, float3(dot(d.rest[0], own), dot(d.rest[1], own), dot(d.rest[2], own)), abs(d.size)));
 }

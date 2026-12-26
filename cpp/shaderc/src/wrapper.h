@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "palladion/shaderc/kernels.h"
 #include "palladion/shaderc/wire/shaderc_generated.h"
 
 namespace palladion::shaderc {
@@ -137,12 +138,12 @@ enum MatterSaid : std::uint32_t { kSaidWay = 0, kSaidLight = 3 };  // floats: th
 /// whoever gets below a skin in a way of its own is another. `fields` are those of Params and those of kInsideFields that the type
 /// looks at.
 struct Asker {
-  const char* kernel;
+  const char* (*kernel)();
   std::string (*wrapper)(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables);
 };
 /// A face: where a body is cut open, or a surface that was carved out of it. Lit as a surface's material, in the same layout.
 std::string matter_face(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables);
-constexpr Asker kAskers[] = {{"matter_face.v1", matter_face}};
+constexpr Asker kAskers[] = {{matter_face_kernel, matter_face}};
 enum PlaceSaid : std::uint32_t { kSaidLength, kSaidClear };  // floats: the square of its normal's length; `clear`
 /// What passes.h runs: the count of passes, the size of one, and whether the type gives sizes.
 std::string passes_wrapper(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables);

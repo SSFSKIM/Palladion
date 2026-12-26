@@ -15,6 +15,7 @@
 #include <thread>
 
 #include "palladion/shaderc/client.h"
+#include "palladion/shaderc/kernels.h"
 #include "palladion/shaderc/passes.h"
 #include "palladion/shaderc/spirv.h"
 
@@ -876,7 +877,7 @@ TEST(Shaderc, AMaterialCompilesForBothTargets) {
   ASSERT_EQ(said(c.messages), "");
   EXPECT_EQ(c.point, 3);
   EXPECT_EQ(c.reads, 3u);
-  EXPECT_EQ(c.kernel, "surface_material.v1");
+  EXPECT_EQ(c.kernel, surface_kernel());
   ASSERT_EQ(c.codes.size(), 2u);
   EXPECT_GT(c.operations, 100u);
   EXPECT_GE(c.texture_reads, 21u);
@@ -1131,7 +1132,7 @@ TEST(ShadercMatter, WhatItLooksAtIsFoundInItsCode) {
     for (std::size_t k = 1; k < r->compiled->fields.size(); ++k) more.push_back(r->compiled->fields[k]->name);
     EXPECT_EQ(more, c.fields) << c.body;
     ASSERT_EQ(r->compiled->codes.size(), 2u);
-    for (const auto& code : r->compiled->codes) EXPECT_EQ(code->kernel, "matter_face.v1");
+    for (const auto& code : r->compiled->codes) EXPECT_TRUE(code->kernel.starts_with("matter_face.v1.")) << code->kernel;
     const std::string path = ::testing::TempDir() + "pld_matter_" + std::to_string(::getpid()) + ".spv";
     std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(r->compiled->codes[0]->code.data()), std::streamsize(r->compiled->codes[0]->code.size()));
     EXPECT_EQ(std::system((std::string(PLD_SPIRV_VAL) + " --target-env vulkan1.3 " + path).c_str()), 0);

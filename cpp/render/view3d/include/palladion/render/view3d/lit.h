@@ -111,9 +111,6 @@ inline constexpr char kThroughMaterials[] = "engine.materials.through", kWideThr
 inline constexpr char kThroughForm[] = "materials.through.v1";
 enum ThroughComponent : std::uint32_t { ThroughHeads, ThroughEntries, ThroughLooks };
 
-/// A parameter of all six, a u32 of their shape, their last but for the three below: 1 where the shader of a cut face asks how deep
-/// a place lies in its body (scene::Draw3::skin), else 0.
-///
 /// The last three parameters of all four that are told what light arrives (kLitMaterials, kThroughMaterials and their wide ones), each a
 /// u32 of its shape: how the places are asked that painted surfaces' shaders state for their light (palladion.shader's ILitAtPlace),
 /// zero where none states one. Where something casts, the port `casts`, before `textures`, has the scenes of shadows::CastScenes, each
