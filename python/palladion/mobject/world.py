@@ -1215,8 +1215,9 @@ def _one_node(compiler, x: _Layer, entries: list) -> Node:
                 "whole they are in the distance", x.site)
     node = Group(type_name="AtDistance")
     node.site = x.site
-    if len(nodes) == 1 and alone:  # it is the whole that lies on what is behind it
+    if len(nodes) == 1 and alone:  # it is the whole that lies on what is behind it, and that shines
         node.blend, nodes[0].blend = nodes[0].blend, fb.BlendMode.Normal
+        nodes[0].give(node, ("brightness",))
     at = min(next(i for i, c in enumerate(parent.children) if c is n) for n in nodes)
     ids = set(map(id, nodes))
     rest = [c for c in parent.children if id(c) not in ids]
