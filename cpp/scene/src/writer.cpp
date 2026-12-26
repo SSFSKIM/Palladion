@@ -3664,6 +3664,7 @@ std::optional<Density> Writer::density(const Scene& s0, std::uint32_t i) {
   const eval::NodePrep& p = prep(i);
   const EvaluatedNode& n = node(s0, i);
   if (!n.visible) return std::nullopt;
+  if (p.density.kind == S::DensityKind::Gas) return std::nullopt;  // C12-densities draws it from its samples (package.fbs GasOf); until then nothing is
   Density a;
   a.kind = Density::Kind(p.density.kind), a.covers = p.density.covers;
   a.domain = p.domain == S::RadiometricDomain::Inherit ? S::RadiometricDomain::SceneReferred : p.domain;

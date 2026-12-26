@@ -110,6 +110,8 @@ constexpr PropertyInfo kRows[] = {
     {P::Velocity, "velocity", 3, {0, 0, 0}},
     {P::Gusts, "gusts", 1, {0}},
     {P::Slack, "slack", 1, {0}},
+    {P::Heat, "heat", 1, {0}},
+    {P::Outward, "outward", 1, {0}},
 };
 
 constexpr bool in_order() {

@@ -832,7 +832,7 @@ bool blob_stage(ir::PackageBuild& build, const std::filesystem::path& root, ir::
                                                 " bytes in the store at " + root.string() + ", and the package says " +
                                                 std::to_string(e.size));
       ok = false;
-    } else if (e.role == "shape") {
+    } else if (e.role == "shape" || e.role == "field") {
       // A film may name some ten thousand of these and 100 GB: each is hashed when a frame first reads it (blobs_at).
     } else {
       // C6-D8: the daemon checks every named blob's digest when it closes the package, so a

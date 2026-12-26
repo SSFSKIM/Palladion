@@ -1078,6 +1078,7 @@ bool Preparer::node(std::uint32_t i) {
     case S::NodeKind::SampledField:
     case S::NodeKind::Wind:
     case S::NodeKind::Pin:
+    case S::NodeKind::Vent:
     case S::NodeKind::Bake:
     case S::NodeKind::FrameFinish:
     case S::NodeKind::Footage:

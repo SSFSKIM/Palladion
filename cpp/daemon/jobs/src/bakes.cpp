@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <numeric>
 #include <optional>
@@ -16,6 +17,7 @@
 #include "palladion/ir/schema.h"
 #include "palladion/ir/shape_block.h"
 #include "palladion/sim/cloth.h"
+#include "palladion/sim/gas.h"
 
 namespace palladion::daemon::jobs::detail {
 
@@ -119,7 +121,7 @@ constexpr double kPlace = 1. / (1 << 24), kRate = 1. / (1 << 16);
 
 // What a run asks of the scene at one instant.
 struct Seen {
-  std::vector<Mat4> world;                    // of each node asked for
+  std::vector<Mat4> world;                    // of each node asked for, in metres
   std::vector<std::array<double, 4>> values;  // of each property asked for
   std::vector<double> there;                  // of each node asked after: 0 hidden, 1 there, and between them as it fades
   std::vector<std::vector<double>> formulas;  // of each surface asked for, what its points hang on
@@ -127,8 +129,8 @@ struct Seen {
 class Times {
  public:
   Times(const eval::SceneEvaluator& e, std::vector<std::uint32_t> nodes, std::vector<std::pair<std::uint32_t, S::PropertyId>> values, std::vector<std::uint32_t> there,
-        std::vector<std::uint32_t> formulas)
-      : e_(e), nodes_(std::move(nodes)), values_(std::move(values)), there_(std::move(there)), formulas_(std::move(formulas)) {}
+        std::vector<std::uint32_t> formulas, double metres)
+      : e_(e), metres_(metres), nodes_(std::move(nodes)), values_(std::move(values)), there_(std::move(there)), formulas_(std::move(formulas)) {}
   void want(std::int64_t t) { at_.try_emplace(t); }
   void look() {  // at the moments that were asked for since the last time
     std::vector<std::pair<const std::int64_t, Seen>*> all;
@@ -138,7 +140,11 @@ class Times {
     const auto work = [&] {
       for (std::size_t i; (i = next.fetch_add(1)) < all.size();) {
         const eval::EvaluatedScene s = e_.evaluate(all[i]->first);
-        for (const std::uint32_t n : nodes_) all[i]->second.world.push_back(s.nodes[n].world);
+        for (const std::uint32_t n : nodes_) {
+          Mat4& m = all[i]->second.world.emplace_back(s.nodes[n].world);
+          if (metres_ != 1)
+            for (std::size_t k = 0; k < 15; ++k) m[k] *= k % 4 == 3 ? 1 : metres_;
+        }
         for (const auto& [n, p] : values_) all[i]->second.values.push_back(s.nodes[n][p]);
         for (const std::uint32_t n : there_) all[i]->second.there.push_back(s.nodes[n].visible ? std::clamp(s.nodes[n].opacity, 0., 1.) : 0);
         for (const std::uint32_t n : formulas_) all[i]->second.formulas.push_back(e_.surface_inputs(n, s));
@@ -155,10 +161,84 @@ class Times {
 
  private:
   const eval::SceneEvaluator& e_;
+  const double metres_;
   const std::vector<std::uint32_t> nodes_;
   const std::vector<std::pair<std::uint32_t, S::PropertyId>> values_;
   const std::vector<std::uint32_t> there_, formulas_;
   std::map<std::int64_t, Seen> at_;
+};
+
+// How much of some things has come by since the scene began, added up frame by frame whatever a run's own steps are.
+using Four = std::array<double, 4>;
+class Sums {
+ public:
+  /// The scene's frames from its beginning, or from `from` if that is before it, until `to`.
+  static std::vector<std::int64_t> frames(const eval::FrameGrid& grid, std::int64_t from, std::int64_t to) {
+    std::vector<std::int64_t> out{0};
+    for (std::int64_t k = 1; grid.frame_start(k - 1) < to; ++k) out.push_back(grid.frame_start(k));
+    for (std::int64_t k = -1; grid.frame_start(k + 1) > from; --k) out.insert(out.begin(), grid.frame_start(k));
+    return out;
+  }
+  /// `rate`: what comes by in a second at a time.
+  Sums(const std::vector<std::int64_t>& frames, std::function<Four(std::int64_t)> rate) : rate_(std::move(rate)) {
+    const auto zero = std::size_t(std::ranges::lower_bound(frames, std::int64_t(0)) - frames.begin());
+    at_[0] = {};
+    for (std::size_t k = zero + 1; k < frames.size(); ++k) at_[frames[k]] = on(at_[frames[k - 1]], frames[k - 1], frames[k]);
+    for (std::size_t k = zero; k-- > 0;) at_[frames[k]] = on(at_[frames[k + 1]], frames[k + 1], frames[k]);
+  }
+  Four at(std::int64_t t) const {
+    auto from = at_.upper_bound(t);
+    --from;  // the first frame lies at or before the first moment
+    return from->first == t ? from->second : on(from->second, from->first, t);
+  }
+
+ private:
+  Four on(Four a, std::int64_t t0, std::int64_t t1) const {
+    const double h = eval::FrameGrid::seconds(t1 - t0) / 2;
+    const Four v0 = rate_(t0), v1 = rate_(t1);
+    for (std::size_t k = 0; k < 4; ++k) a[k] += (v0[k] + v1[k]) * h;
+    return a;
+  }
+  std::function<Four(std::int64_t)> rate_;
+  std::map<std::int64_t, Four> at_;
+};
+
+std::array<float, 3> three(const V3& v, double grain) { return {float(held(v[0], grain)), float(held(v[1], grain)), float(held(v[2], grain))}; }
+
+/// The winds of a run, as the scene has them: of what is asked, the first are their velocities and gusts, one after another, and
+/// whether they are there. One that is hidden doesn't blow, and one that fades freshens or dies down.
+class Winds {
+ public:
+  Winds(const S::Composition& comp, const Times& see, const std::vector<std::uint32_t>& winds, const std::vector<std::int64_t>& frames) : comp_(comp), see_(see), winds_(winds) {
+    for (std::size_t w = 0; w < winds.size(); ++w)
+      gone_.emplace_back(frames, [this, w](std::int64_t t) {
+        const V3 v = speed(w, t);
+        return Four{v[0], v[1], v[2], length(v) * gust(w, t)};
+      });
+  }
+  std::size_t size() const { return winds_.size(); }
+  /// Over a step, seen from a space that stands at p0 and at p1 (its axes the scene's).
+  template <class Gust>
+  Gust over(std::size_t w, std::int64_t t0, std::int64_t t1, const V3& p0, const V3& p1) const {
+    Gust s;
+    s.v0 = three(speed(w, t0), kRate), s.v1 = three(speed(w, t1), kRate);
+    s.gust0 = float(gust(w, t0)), s.gust1 = float(gust(w, t1));
+    if (s.gust0 > 0 || s.gust1 > 0) {  // an even air is the same wherever it comes from
+      const Four a0 = gone_[w].at(t0), a1 = gone_[w].at(t1);
+      s.way0 = three(less({a0[0], a0[1], a0[2]}, p0), kRate), s.way1 = three(less({a1[0], a1[1], a1[2]}, p1), kRate);
+      s.stir0 = float(held(a0[3], kRate)), s.stir1 = float(held(a1[3], kRate));
+    }
+    s.size = float(comp_.nodes()->Get(winds_[w])->kind_as_Wind()->lumps());
+    return s;
+  }
+
+ private:
+  V3 speed(std::size_t w, std::int64_t t) const { const auto& v = see_[t].values[2 * w]; return times(V3{v[0], v[1], v[2]}, see_[t].there[w]); }
+  double gust(std::size_t w, std::int64_t t) const { return std::max(0., see_[t].values[2 * w + 1][0]); }
+  const S::Composition& comp_;
+  const Times& see_;
+  const std::vector<std::uint32_t> winds_;
+  std::vector<Sums> gone_;
 };
 
 // ---- A run of cloth ------------------------------------------------------------------------------------------------------
@@ -498,17 +578,12 @@ std::unique_ptr<sim::Plan> cloth_run(const Setup& u, const S::ClothSolver& solve
     bent.push_back(std::move(k));
   }
 
-  Times see(u.evaluator, nodes, values, winds, formulas);
+  Times see(u.evaluator, nodes, values, winds, formulas, b.metres());
   const std::int64_t before = u.moment(0), after_all = u.moment(u.last()), little = std::max<std::int64_t>(b.step() / 64, 1);
   for (std::uint32_t n = 0; n <= u.last(); ++n) see.want(u.moment(n));
-  // How far the air of a wind has gone since the scene began is added up frame by frame, whatever a run's own steps are.
-  const eval::FrameGrid& grid = u.evaluator.grid();
-  std::vector<std::int64_t> frames{0};
-  if (!winds.empty()) {
-    for (std::int64_t k = 1; grid.frame_start(k - 1) < after_all; ++k) frames.push_back(grid.frame_start(k));
-    for (std::int64_t k = -1; grid.frame_start(k + 1) > before; --k) frames.insert(frames.begin(), grid.frame_start(k));
+  const std::vector<std::int64_t> frames = Sums::frames(u.evaluator.grid(), before, after_all);
+  if (!winds.empty())
     for (const std::int64_t t : frames) see.want(t);
-  }
   see.look();
   // How fast what moves goes where a step begins and where it ends.
   std::vector<char> goes(nodes.size(), 0);
@@ -583,27 +658,7 @@ std::unique_ptr<sim::Plan> cloth_run(const Setup& u, const S::ClothSolver& solve
       if (length(less(p, q)) <= .05 * change + 1e-4) p = q = times(plus(p, q), .5);
     }
 
-  // The winds, as the scene has them. One that is hidden doesn't blow, and one that fades freshens or dies down.
-  struct Air { V3 way{}; double stir = 0; };  // since the scene began
-  std::vector<std::map<std::int64_t, Air>> gone(winds.size());
-  const auto wind = [&](std::size_t w, std::int64_t t) { const auto& v = see[t].values[2 * w]; return times(V3{v[0], v[1], v[2]}, see[t].there[w]); };
-  const auto gust = [&](std::size_t w, std::int64_t t) { return std::max(0., see[t].values[2 * w + 1][0]); };
-  const auto on = [&](std::size_t w, const Air& a, std::int64_t t0, std::int64_t t1) {
-    const double h = eval::FrameGrid::seconds(t1 - t0) / 2;
-    const V3 v0 = wind(w, t0), v1 = wind(w, t1);
-    return Air{plus(a.way, times(plus(v0, v1), h)), a.stir + h * (length(v0) * gust(w, t0) + length(v1) * gust(w, t1))};
-  };
-  const auto zero = std::size_t(std::ranges::lower_bound(frames, std::int64_t(0)) - frames.begin());
-  for (std::size_t w = 0; w < winds.size(); ++w) {
-    gone[w][0] = {};
-    for (std::size_t k = zero + 1; k < frames.size(); ++k) gone[w][frames[k]] = on(w, gone[w][frames[k - 1]], frames[k - 1], frames[k]);
-    for (std::size_t k = zero; k-- > 0;) gone[w][frames[k]] = on(w, gone[w][frames[k + 1]], frames[k + 1], frames[k]);
-  }
-  const auto air = [&](std::size_t w, std::int64_t t) {
-    auto from = gone[w].upper_bound(t);
-    --from;  // the first frame lies at or before the first moment
-    return from->first == t ? from->second : on(w, from->second, from->first, t);
-  };
+  const Winds air(u.comp, see, winds, frames);
 
   // What holds the pins: how the space of each has gone since the start, as the run's own space sees it.
   std::vector<Mat4> from_start(with.size());
@@ -702,7 +757,6 @@ std::unique_ptr<sim::Plan> cloth_run(const Setup& u, const S::ClothSolver& solve
     return rows(out, kRate);
   };
 
-  const auto three = [](const V3& v, double grain) { return std::array<float, 3>{float(held(v[0], grain)), float(held(v[1], grain)), float(held(v[2], grain))}; };
   const auto nine = [](const std::array<V3, 3>& r) {
     std::array<float, 9> out;
     for (std::size_t k = 0; k < 9; ++k) out[k] = float(held(r[k / 3][k % 3], kPlace));
@@ -720,18 +774,7 @@ std::unique_ptr<sim::Plan> cloth_run(const Setup& u, const S::ClothSolver& solve
     now.space.v0 = three(way.v0, kRate), now.space.v1 = three(way.v1, kRate), now.space.before = n > 1 ? three(felt[n - 1].v1, kRate) : now.space.v0;
     now.space.spin0 = three(way.spin0, kRate), now.space.spin1 = three(way.spin1, kRate), now.space.spun_before = n > 1 ? three(felt[n - 1].spin1, kRate) : now.space.spin0;
     now.space.turn0 = nine(felt[n - 1].at.turn), now.space.turn1 = nine(way.at.turn);
-    for (std::size_t w = 0; w < winds.size(); ++w) {
-      sim::ClothGust s;
-      const Air a0 = air(w, t0), a1 = air(w, t1);
-      s.v0 = three(wind(w, t0), kRate), s.v1 = three(wind(w, t1), kRate);
-      s.gust0 = float(gust(w, t0)), s.gust1 = float(gust(w, t1));
-      if (s.gust0 > 0 || s.gust1 > 0) {  // an even air is the same wherever it comes from
-        s.way0 = three(less(a0.way, felt[n - 1].at.at), kRate), s.way1 = three(less(a1.way, way.at.at), kRate);
-        s.stir0 = float(held(a0.stir, kRate)), s.stir1 = float(held(a1.stir, kRate));
-      }
-      s.size = float(u.comp.nodes()->Get(winds[w])->kind_as_Wind()->lumps());
-      now.winds.push_back(s);
-    }
+    for (std::size_t w = 0; w < air.size(); ++w) now.winds.push_back(air.over<sim::ClothGust>(w, t0, t1, felt[n - 1].at.at, way.at.at));
     for (std::size_t p = 0; p < with.size(); ++p) {
       const auto value = [&](std::int64_t t, std::size_t k) { return see[t].values[first_pin + 2 * p + k][0]; };
       sim::ClothHold h;
@@ -799,6 +842,186 @@ std::unique_ptr<sim::Plan> cloth_run(const Setup& u, const S::ClothSolver& solve
   return sim::cloth_plan(std::move(cloth), [given = std::move(given)](std::uint32_t n) { return given.at(n); }, points_by_name);
 }
 
+// ---- A run of smoke ------------------------------------------------------------------------------------------------------
+
+std::unique_ptr<sim::Plan> gas_run(const Setup& u, const S::GasSolver& solver) {
+  const S::Bake& b = u.bake;
+  if (b.moments() != 1) not_yet("reads the scene at more than the ends of its steps, which is not done yet");
+  sim::Gas gas;
+  gas.cell = solver.cell(), gas.dark = solver.dark(), gas.heavy = solver.heavy(), gas.lasts = solver.lasts(), gas.dries = solver.dries(), gas.cools = solver.cools(), gas.rough = solver.rough(), gas.bricks = solver.bricks();
+  gas.ground = solver.ground(), gas.warm = solver.warm(), gas.viscosity = solver.viscosity();
+  gas.step = eval::FrameGrid::seconds(b.step()), gas.steps = b.steps(), gas.settle = b.settle();
+
+  gas.unit = b.metres();
+
+  // What it reads: each thing that stands in it, once, a vent whose own form is filled and the surfaces; then the vents.
+  struct Thing { std::uint32_t node; bool vent, body; };
+  std::vector<Thing> things;
+  struct Out { std::uint32_t vent; std::vector<std::size_t> of; std::size_t at; std::int64_t ahead; };  // of which things; where the vent stands among the nodes
+  std::vector<Out> outs;
+  std::vector<std::uint32_t> winds, nodes;
+  const auto thing = [&](std::uint32_t node, bool vent, bool body) {
+    for (std::size_t k = 0; k < things.size(); ++k)
+      if (things[k].node == node) return things[k].body = things[k].body || body, k;
+    things.push_back({node, vent, body});
+    return things.size() - 1;
+  };
+  for (std::uint32_t k = 0; b.reads() && k < b.reads()->size(); ++k) {
+    const S::BakeRead& r = *b.reads()->Get(k);
+    if (const S::BakeWind* w = r.what_as_BakeWind()) {
+      winds.push_back(w->node());
+    } else if (const S::BakeBody* q = r.what_as_BakeBody()) {
+      thing(q->node(), false, true);
+    } else if (const S::BakeVent* v = r.what_as_BakeVent()) {
+      Out o{v->node(), {}, 0, std::llround(v->ahead() * double(eval::kFlicksPerSecond))};
+      for (std::uint32_t j = 0; v->of() && j < v->of()->size(); ++j) o.of.push_back(thing(v->of()->Get(j), false, false));
+      if (o.of.empty()) o.of.push_back(thing(v->node(), true, false));
+      outs.push_back(std::move(o));
+    } else {
+      refuse("is of smoke, and reads something that smoke does not");
+    }
+  }
+  if (winds.size() > 4) not_yet("is in " + std::to_string(winds.size()) + " winds at once; there may be four");
+  if (things.size() > 32) not_yet("comes out of or goes round " + std::to_string(things.size()) + " things; there may be 32. Name those that are near it");
+  for (const Thing& t : things) nodes.push_back(t.node);
+  std::vector<std::pair<std::uint32_t, S::PropertyId>> values;
+  std::vector<std::uint32_t> there = winds;
+  for (const std::uint32_t w : winds) values.push_back({w, S::PropertyId::Velocity}), values.push_back({w, S::PropertyId::Gusts});
+  const std::size_t first_vent = values.size();
+  for (Out& o : outs) {
+    for (const S::PropertyId p : {S::PropertyId::Velocity, S::PropertyId::Outward, S::PropertyId::Strength, S::PropertyId::Heat}) values.push_back({o.vent, p});
+    there.push_back(o.vent), o.at = nodes.size(), nodes.push_back(o.vent);
+  }
+  std::vector<std::uint32_t> formulas;
+  std::vector<std::size_t> asked(things.size(), 0);
+  for (std::size_t k = 0; k < things.size(); ++k)
+    if (const S::Surface* s = u.comp.nodes()->Get(things[k].node)->kind_as_Surface(); s && s->source_as_ParametricSurface()) asked[k] = formulas.size(), formulas.push_back(things[k].node);
+
+  Times see(u.evaluator, nodes, values, there, formulas, b.metres());
+  const std::int64_t before = u.moment(0), after_all = u.moment(u.last()), little = std::max<std::int64_t>(b.step() / 64, 1);
+  const std::vector<std::int64_t> frames = Sums::frames(u.evaluator.grid(), before, after_all);
+  for (std::uint32_t n = 0; n <= u.last(); ++n) see.want(u.moment(n));
+  for (const std::int64_t t : frames) see.want(t);
+  for (const Out& o : outs)
+    for (std::uint32_t n = 0; n <= u.last(); ++n) see.want(u.moment(n) + o.ahead);
+  see.look();
+  std::vector<char> goes(nodes.size(), 0);
+  for (std::size_t i = 0; i < nodes.size(); ++i)
+    for (std::uint32_t n = 1; n <= u.last() && !goes[i]; ++n) goes[i] = !alike(see[u.moment(n)].world[i], see[before].world[i]);
+  if (std::ranges::any_of(goes, [](char g) { return g != 0; })) {
+    for (std::uint32_t n = 0; n < u.last(); ++n) see.want(u.moment(n) + little), see.want(u.moment(n + 1) - little);
+    see.look();
+  }
+
+  // The shapes, a surface's as it is when the run begins, which its poses then move.
+  std::vector<Mat4> from_start(things.size(), Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1});
+  std::vector<double> size(things.size(), 1);
+  for (std::size_t k = 0; k < things.size(); ++k) {
+    const std::string name = called(u.comp, things[k].node);
+    const Mat4& first = see[before].world[k];
+    sim::GasShape s;
+    if (things[k].vent) {
+      const S::Vent& v = *u.comp.nodes()->Get(things[k].node)->kind_as_Vent();
+      const auto p = pose_of(first);
+      if (!p) not_yet("comes out of " + name + ", which is stretched, skewed or mirrored, or has no size when it begins");
+      s.kind = v.form() == S::VentForm::Ball ? sim::GasShape::Kind::Ball : v.form() == S::VentForm::Disc ? sim::GasShape::Kind::Disc : sim::GasShape::Kind::Box;
+      s.size = {float(v.size()->x()), float(v.size()->y()), float(v.size()->z())};
+      size[k] = v.size()->x() * p->second;
+    } else {
+      const S::Surface& f = *u.comp.nodes()->Get(things[k].node)->kind_as_Surface();
+      Skin skin = skin_of(u, things[k].node);
+      if (skin.at.empty()) {
+        const bool bends = f.source_as_SampledMesh() ? f.source_as_SampledMesh()->samples()->size() > 1
+                                                    : std::ranges::any_of(see.all(), [&](const auto& m) { return m.second.formulas[asked[k]] != see[before].formulas[asked[k]]; });
+        if (bends) not_yet("comes out of or goes round " + name + ", whose points move by themselves, which is not done yet; what is moved, turned and scaled whole is");
+        points_of(u, Bent{things[k].node, 0, f.source_as_SampledMesh(), 0, {}, {}, {}}, Moment{0, 0, 0, false, before, before}, skin.at.emplace_back(), nullptr);
+      }
+      std::vector<std::uint32_t> picks;
+      sim::ClothBody body = body_of(name, skin, rows(first, kPlace), false, picks);
+      const auto turned = back(first);
+      if (!turned) refuse("comes out of or goes round " + name + ", which has no size when it begins");
+      from_start[k] = *turned;
+      std::array<float, 3> low = body.points[0], high = low;
+      for (const auto& p : body.points)
+        for (std::size_t a = 0; a < 3; ++a) low[a] = std::min(low[a], p[a]), high[a] = std::max(high[a], p[a]);
+      std::array<double, 3> wide{high[0] - low[0], high[1] - low[1], high[2] - low[2]};
+      std::ranges::sort(wide);
+      size[k] = std::max(wide[1] / 2, gas.cell);
+      s.kind = sim::GasShape::Kind::Mesh, s.points = std::move(body.points), s.faces = std::move(body.faces), s.open = body.open, s.cell = float(gas.cell);
+    }
+    gas.shapes.push_back(std::move(s));
+    if (things[k].body) gas.bodies.push_back(std::uint32_t(k));
+  }
+  for (const Out& o : outs)
+    for (const std::size_t k : o.of) gas.sources.push_back({std::uint32_t(k), things[k].vent ? 0.f : float(2 * gas.cell), float(size[k]), float(u.comp.nodes()->Get(o.vent)->kind_as_Vent()->unrest())});
+
+  // What comes out: along the vent's own axes, and nothing of a vent that is hidden.
+  const auto value = [&](std::size_t o, std::size_t k, std::int64_t t) -> const std::array<double, 4>& { return see[t].values[first_vent + 4 * o + k]; };
+  const auto blows = [&](std::size_t o, std::int64_t t) {
+    const Mat4& m = see[t].world[outs[o].at];
+    const auto& v = value(o, 0, t);
+    V3 out{};
+    for (std::size_t c = 0; c < 3; ++c) {
+      const double wide = std::hypot(m[4 * c], m[4 * c + 1], m[4 * c + 2]);
+      for (std::size_t r = 0; r < 3 && wide > 1e-12; ++r) out[r] += m[4 * c + r] / wide * v[c];
+    }
+    return out;
+  };
+  std::vector<Sums> out_so_far;
+  for (std::size_t o = 0; o < outs.size(); ++o) {
+    const double least = .3 * std::sqrt(9.81 * size[outs[o].of[0]]);  // what smoulders is not still either
+    out_so_far.emplace_back(frames, [&, o, least](std::int64_t t) { return Four{std::max(least, length(blows(o, t)) + std::abs(value(o, 1, t)[0])), 0, 0, 0}; });
+  }
+  const Winds air(u.comp, see, winds, frames);
+
+  std::vector<sim::GasGiven> given(u.last() + 1);
+  for (std::uint32_t n = 1; n <= u.last(); ++n) {
+    sim::GasGiven& now = given[n];
+    const std::int64_t t0 = u.moment(n - 1), t1 = u.moment(n);
+    now.gravity = g ? three({g->x(), g->y(), g->z()}, kPlace) : std::array<float, 3>{};
+    for (std::size_t w = 0; w < air.size(); ++w) now.winds.push_back(air.over<sim::GasWind>(w, t0, t1, {}, {}));
+    for (std::size_t k = 0; k < things.size(); ++k) {
+      const auto placed = [&](std::int64_t t) { return times(see[t].world[k], from_start[k]); };
+      sim::GasPose p;
+      p.at0 = rows(placed(t0), kPlace), p.at1 = goes[k] ? rows(placed(t1), kPlace) : p.at0;
+      if (goes[k]) {
+        const auto rate = [&](std::int64_t a, std::int64_t c) {
+          const Mat4 m0 = placed(a), m1 = placed(c);
+          Mat4 out;
+          for (std::size_t j = 0; j < 16; ++j) out[j] = (m1[j] - m0[j]) / eval::FrameGrid::seconds(c - a);
+          return rows(out, kRate);
+        };
+        p.rate0 = rate(t0, t0 + little), p.rate1 = rate(t1 - little, t1);
+        double whole = 0, first = 0, last = 0;
+        for (std::size_t j = 0; j < 12; ++j) whole = std::hypot(whole, p.at1[j] - p.at0[j]), first = std::hypot(first, p.rate0[j] * gas.step), last = std::hypot(last, p.rate1[j] * gas.step);
+        const bool leaps0 = leaps(first, whole, last), leaps1 = leaps(last, whole, first);
+        if (leaps0) p.rate0 = {};
+        if (leaps1) p.rate1 = {};
+        if (leaps0 || leaps1) p.at0 = p.at1;  // what leaps is there at once, and blows nothing away on its way
+      }
+      now.poses.push_back(p);
+    }
+    for (std::size_t o = 0; o < outs.size(); ++o) {
+      sim::GasFlow f;
+      const auto there = [&](std::int64_t t) { return see[t].there[winds.size() + o] > 0; };  // what fades from sight goes on
+      const auto amount = [&](std::int64_t t) { return there(t) || there(t + outs[o].ahead) ? float(std::max(0., value(o, 2, t)[0])) : 0.f; };
+      f.v0 = three(blows(o, t0), kRate), f.v1 = three(blows(o, t1), kRate), f.out0 = float(value(o, 1, t0)[0]), f.out1 = float(value(o, 1, t1)[0]);
+      f.amount0 = amount(t0), f.amount1 = amount(t1), f.heat0 = float(value(o, 3, t0)[0]), f.heat1 = float(value(o, 3, t1)[0]);
+      f.way0 = float(held(out_so_far[o].at(t0)[0], kRate)), f.way1 = float(held(out_so_far[o].at(t1)[0], kRate));
+      now.flows.insert(now.flows.end(), outs[o].of.size(), f);
+    }
+    const auto finite = [&](const auto& all) {
+      return std::ranges::all_of(all, [](const auto& one) {
+        std::array<float, sizeof one / sizeof(float)> v;
+        std::memcpy(v.data(), &one, sizeof one);
+        return std::ranges::all_of(v, [](float x) { return std::isfinite(x); });
+      });
+    };
+    if (!finite(now.winds) || !finite(now.poses) || !finite(now.flows)) refuse("is in a wind, comes out of something or goes round something that is nowhere or no number at " + std::to_string(eval::FrameGrid::seconds(t1)) + " s");
+  }
+  return sim::gas_plan(std::move(gas), [given = std::move(given)](std::uint32_t n) { return given.at(n); });
+}
+
 // Every place in a package that names a blob by its number (package.fbs, "an index into ScenePackage.blobs").
 template <class F>
 void each_blob(S::ScenePackageT& p, F&& f) {
@@ -807,6 +1030,8 @@ void each_blob(S::ScenePackageT& p, F&& f) {
     if (S::SurfaceT* s = n->kind.AsSurface())
       if (S::SampledMeshT* m = s->source.AsSampledMesh())
         for (auto& k : m->samples) f(k->points);
+    if (S::DensityT* a = n->kind.AsDensity(); a && a->gas)
+      for (auto& k : a->gas->samples) f(k->bricks);
     if (S::FootageT* t = n->kind.AsFootage()) file(t->file);
   }
   for (auto& c : p.composition->narrations) f(c->blob);
@@ -832,9 +1057,9 @@ bool bake_runs(const S::ScenePackage& package, const ir::Container& container, c
       run.state = {i, called(comp, b->gives()->Get(0)), 0, b->steps() + 1, b->settle(), b->begin(), b->step()};
       run.gives.assign(b->gives()->begin(), b->gives()->end());
       const Setup u{comp, container, evaluator, blobs, *b};
-      const S::ClothSolver* cloth = b->solver_as_ClothSolver();
-      if (!cloth) not_yet("has a solver that there is not");
-      run.plan = cloth_run(u, *cloth);
+      if (const S::ClothSolver* cloth = b->solver_as_ClothSolver()) run.plan = cloth_run(u, *cloth);
+      else if (const S::GasSolver* gas = b->solver_as_GasSolver()) run.plan = gas_run(u, *gas);
+      else not_yet("has a solver that there is not");
       run.names = std::make_unique<const sim::Names>(*run.plan);
       out.push_back(std::move(run));
     } catch (const std::runtime_error& e) {
@@ -894,23 +1119,39 @@ bool bakes_stage(ir::PackageBuild& build, const std::filesystem::path& root, ir:
     if (reach <= first) continue;
     run.state.done = bake.done = reach - first;
     for (std::size_t g = 0; g < run.gives.size(); ++g) {
-      S::SampledMeshT& mesh = *object.composition->nodes[run.gives[g]]->kind.AsSurface()->source.AsSampledMesh();
-      mesh.samples.clear();
+      S::NodeT& to = *object.composition->nodes[run.gives[g]];
+      S::SampledMeshT* mesh = to.kind.AsSurface() ? to.kind.AsSurface()->source.AsSampledMesh() : nullptr;
+      S::GasOfT* gas = mesh ? nullptr : to.kind.AsDensity()->gas.get();
+      if (mesh) mesh->samples.clear();
+      else gas->samples.clear();
+      std::array<float, 3> least{}, most{};
+      bool some = false;
       for (std::uint32_t n = first; n < reach; ++n) {
         const sim::Entry::Sample& s = list.find(run.names->names[n])->samples.at(g);
         const auto [at, fresh] = known.try_emplace(s.digest, std::uint32_t(object.blobs.size()));
         if (fresh) {
           auto blob = std::make_unique<S::BlobT>();
           blob->digest = std::make_unique<S::BlobDigest>(S::BlobHashAlgorithm::Sha256, flatbuffers::span<const std::uint8_t, 32>(s.digest));
-          blob->size = s.size, blob->role = "shape";
+          blob->size = s.size, blob->role = mesh ? "shape" : "field";
           object.blobs.push_back(std::move(blob)), grown = true;
         }
-        auto sample = std::make_unique<S::ShapeSampleT>();
-        sample->points = at->second;
-        sample->low = std::make_unique<S::Vec3>(s.low[0], s.low[1], s.low[2]), sample->high = std::make_unique<S::Vec3>(s.high[0], s.high[1], s.high[2]);
-        sample->fastest = std::make_unique<S::Vec3>(s.fastest[0], s.fastest[1], s.fastest[2]);
-        mesh.samples.push_back(std::move(sample));
+        const auto vec = [](const std::array<float, 3>& v) { return std::make_unique<S::Vec3>(v[0], v[1], v[2]); };
+        if (mesh) {
+          auto sample = std::make_unique<S::ShapeSampleT>();
+          sample->points = at->second, sample->low = vec(s.low), sample->high = vec(s.high), sample->fastest = vec(s.fastest);
+          mesh->samples.push_back(std::move(sample));
+          continue;
+        }
+        auto sample = std::make_unique<S::GasMomentT>();
+        sample->bricks = at->second, sample->fastest = vec(s.fastest);
+        if (s.low[0] < s.high[0]) {
+          sample->low = vec(s.low), sample->high = vec(s.high);
+          for (std::size_t a = 0; a < 3; ++a) least[a] = some ? std::min(least[a], s.low[a]) : s.low[a], most[a] = some ? std::max(most[a], s.high[a]) : s.high[a];
+          some = true;
+        }
+        gas->samples.push_back(std::move(sample));
       }
+      if (gas) gas->low = some ? std::make_unique<S::Vec3>(least[0], least[1], least[2]) : nullptr, gas->high = some ? std::make_unique<S::Vec3>(most[0], most[1], most[2]) : nullptr;
     }
   }
   if (grown) {  // the table stands in the order of its digests

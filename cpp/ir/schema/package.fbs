@@ -166,9 +166,11 @@ enum PropertyId : ushort {
   Age = 86,           // 1: of a Density that is a Cloud, how far its life has come: 0, and below, nothing of it yet, 1 full grown, as
                       // CloudOf says it, 2, and above, gone. Base 1
   // Of what acts on a simulation (Bake).
-  Velocity = 87,      // 3: of a Wind, metres a second in the space it lies in. Base 0
+  Velocity = 87,      // 3: of a Wind, metres a second in the space it lies in; of a Vent, along its own axes. Base 0
   Gusts = 88,         // 1: of a Wind, how much of its speed comes and goes in lumps that the air carries along. Below 0 counts as 0. Base 0
   Slack = 89,         // 1: of a Pin, metres that a point may be from its place before the pin pulls. Below 0 counts as 0. Base 0
+  Heat = 90,          // 1: of a Vent, how much hotter than the air what comes out of it is, kelvin. Base 0
+  Outward = 91,       // 1: of a Vent, metres a second at which it comes out on all sides, away from the skin. Base 0
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -1376,7 +1378,7 @@ table Light {
 /// shader lets through.
 /// Cloud: mist in heads, billows and threads, which the composition's suns, rectangles, sky and fill light and which shades
 /// itself, but casts no shadow yet. CloudOf says what it is made of.
-enum DensityKind : ubyte { Ball = 0, Halo = 1, Haze = 2, Cone = 3, Shaft = 4, Cloud = 5, Shader = 6 }
+enum DensityKind : ubyte { Ball = 0, Halo = 1, Haze = 2, Cone = 3, Shaft = 4, Cloud = 5, Shader = 6, Gas = 7 }
 
 /// What a Cloud is made of: a ball of mist for each row of a Table that is there, in the node's own space, with heads on the
 /// surface that they have in common (docs/doperpowers/specs/2026-12-24-c12-densities-design.md, "A cloud, exactly"). What a
@@ -1409,10 +1411,26 @@ table CloudOf {
   seed:Vec3 (id: 19);                 // which place of the noise, each 0 to 1
 }
 
+/// What a Gas is made of: how much of it is where, at moments that follow each other (palladion/ir/field_block.h). It lies
+/// in the scene, whose places those are, wherever its node stands: that is where it comes out. Between two of them what is at a place is followed along the flow that they hold, as a SampledField's.
+/// Before the first it is the first and after the last the last.
+table GasOf {
+  samples:[GasMoment] (id: 0);        // one at least
+  sample_step:long (id: 1);           // flicks from one to the next, over 0; the first is at the scene's time 0
+  low:Vec3 (id: 2);                   // where all of them lie; neither: nothing is in any
+  high:Vec3 (id: 3);
+}
+table GasMoment {
+  bricks:uint (id: 0);                // an index into ScenePackage.blobs
+  low:Vec3 (id: 1);                   // where what is in it lies; neither: nothing is
+  high:Vec3 (id: 2);
+  fastest:Vec3 (id: 3);               // the most that anything in it goes along each axis, a second
+}
+
 /// It is scene light, unless its domain is DisplayReferred: then its colour is what is shown. A light's colour, times
 /// Strength times Opacity, is what a line of sight through its whole middle gets, across it where it goes one way; what is DisplayReferred adds as the blend
 /// mode Screen does. A cloud's is what a thick piece of it sends back of even light, up to 1, and one that is DisplayReferred is
-/// lit by nothing and has that colour. Strength is how many times as thick its mist is as CloudOf has it, Opacity fades it as
+/// lit by nothing and has that colour. Strength is how many times as thick its mist is as CloudOf has it, or a gas its moments, Opacity fades it as
 /// one picture, and by its Age its balls rise, each in its time, and fray away. Another mist hides Opacity of what lies behind its whole middle where Strength is 1, and as much as if it
 /// were Strength times as thick; a Haze is Strength thick for each metre, times Opacity.
 /// It casts no shadow, nothing casts one on it, and no 2D content is under it.
@@ -1428,6 +1446,7 @@ table Density {
   high:Vec3 (id: 6);
   detail:double = 1 (id: 7);  // of a Cloud too
   cloud:CloudOf (id: 8);      // of a Cloud, which has it
+  gas:GasOf (id: 9);          // of a Gas, which has it
 }
 
 /// How the values of two samples of a Column mix, x the earlier's, y the later's and w the way between them, and what
@@ -1546,7 +1565,17 @@ table Wind {
 /// what, stands where it is named (BakePin): so that one pin may let go of several things at once.
 table Pin {}
 
-union BakeSolver { ClothSolver }
+enum VentForm : ubyte { Ball = 0, Disc = 1, Box = 2 }
+
+/// Where smoke comes out, at its Velocity and its Outward speed, as hot as its Heat, and as thick as its Strength, of what the
+/// solver calls thick: at 0 nothing does. It draws nothing. Its form is filled, in its own space.
+table Vent {
+  form:VentForm (id: 0);
+  size:Vec3 (id: 1);              // a Ball's radius; a Disc's, and half its height along z; half a Box's edges
+  unrest:double = 0.25 (id: 2);   // how much of its speed comes and goes
+}
+
+union BakeSolver { ClothSolver, GasSolver }
 
 /// A simulation: something each of whose moments follows from the one before, worked out once and kept
 /// (docs/doperpowers/specs/2026-12-25-bakes.md). It draws nothing. What is drawn are the nodes that it gives, whose samples are as
@@ -1566,13 +1595,14 @@ table Bake {
   settle:uint (id: 9);            // before it
   moments:ubyte = 1 (id: 10);     // into how many equal parts a step is cut, at whose ends the scene is read
   gives:[uint] (id: 11);          // the nodes that it makes the samples of, as many as its solver has parts
+  metres:double = 1 (id: 15);     // in one of the scene's units: what a solver works with is metres
   draft:bool (id: 14);            // its points lie further apart than what it is made of asks: a look at its large shapes, of which no finished video is made
   // Written by the build.
   run:Hash256 (id: 12);           // the name of the start, by which the store lists what was worked out
   done:uint (id: 13);             // samples that are there; all are at steps + 1
 }
 
-union BakeInput { BakeWind, BakePin, BakeBody }
+union BakeInput { BakeWind, BakePin, BakeBody, BakeVent }
 
 /// One thing that a run reads of the scene, at its moments: what it is to the solver says its kind.
 table BakeRead {
@@ -1592,6 +1622,28 @@ table BakePin {
 /// What it can't go through and doesn't move: a Surface, as the scene moves it, whether or not it is seen. Of a mesh that is closed it stays
 /// outside; of an open one on the side on which it is.
 table BakeBody { node:uint (id: 0); }
+
+/// Where something comes out: of the Vent's own form, or out of the skins of Surfaces, as the scene moves them, seen or not.
+table BakeVent {
+  node:uint (id: 0);              // the Vent
+  of:[uint] (id: 1);
+  ahead:double (id: 2);           // seconds: it comes out that long before the Vent is there, so that it stands there already
+}
+
+/// Smoke, steam, dust: a gas that air carries along, and that moves the air by its heat and its weight. What it gives is a Gas.
+table GasSolver {
+  cell:double (id: 0);            // metres: the finest that it is worked out on
+  dark:double = 5 (id: 1);        // the light that one unit of it takes away: an optical depth a metre
+  heavy:double (id: 2);           // how much heavier than the air a unit makes it, of the air's own weight
+  lasts:double (id: 3);           // seconds until half of it is gone; 0: it stays
+  dries:double (id: 4);           // units a second that go wherever it is, so that its thin rims do
+  cools:double = 0.8 (id: 5);     // how much of its heat is left after a second
+  rough:double = 0.05 (id: 6);    // units: how far it may lie off a straight line between two cells before it needs finer ones
+  bricks:uint = 60000 (id: 7);    // of 512 cells, at most: `rough` grows for as long as there are more
+  ground:bool (id: 8);            // nothing goes below z = 0 of its space
+  warm:double = 300 (id: 9);      // the air: kelvin,
+  viscosity:double = 0.000015 (id: 10);  // and square metres a second
+}
 
 /// Cloth: sheets whose every small piece answers to being stretched, sheared and bent as its fabric does.
 table ClothSolver {
@@ -1652,7 +1704,7 @@ union NodeKind {
   Tracker, Glyph, GradientStop, StopList, LinearGradient, RadialGradient, SoftPicture, ImagePaint,
   Shader, ShaderValue, Table, FieldPaint, FieldSet, Form, FormLamp, FormPaint, FormLight, RestMesh,
   Edge, EdgePlace, Copies, SampledField,
-  Density, FrameFinish, Footage, Wind, Pin, Bake,
+  Density, FrameFinish, Footage, Wind, Pin, Bake, Vent,
 }
 
 /// How 2D content sits in the frame. Inherit takes the parent's; a root that

@@ -38,13 +38,23 @@ bool check_bakes(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     if (n.parent() >= 0 && n.parent() < std::int32_t(i) && is_bake(nodes->Get(std::uint32_t(n.parent()))->kind_type()))
       wrong("lies under " + called(std::uint32_t(n.parent())) + ", which holds nothing");
     if (const S::Wind* w = n.kind_as_Wind(); w && !(std::isfinite(w->lumps()) && w->lumps() > 0)) wrong("has lumps of no size");
+    const auto number = [](const S::Vec3* v) { return v && std::isfinite(v->x()) && std::isfinite(v->y()) && std::isfinite(v->z()); };
+    const auto over = [](double v) { return std::isfinite(v) && v > 0; };
+    const auto not_below = [](double v) { return std::isfinite(v) && v >= 0; };
+    if (const S::Vent* v = n.kind_as_Vent()) {
+      const S::Vec3* s = v->size();
+      if (v->form() > S::VentForm::MAX) wrong("has no form that there is");
+      if (!number(s) || !(s->x() > 0) || (v->form() != S::VentForm::Ball && !(s->y() > 0)) || (v->form() == S::VentForm::Box && !(s->z() > 0))) wrong("has no size");
+      if (!not_below(v->unrest())) wrong("has an unrest that is not a finite number of at least 0");
+    }
     const S::Bake* b = n.kind_as_Bake();
     if (!b) continue;
+    if (!over(b->metres())) wrong("is in a scene whose units have no length");
     if (b->step() <= 0) wrong("has steps of " + std::to_string(b->step()) + " flicks");
     if (std::uint64_t(b->steps()) + b->settle() > 10'000'000) wrong("has " + std::to_string(std::uint64_t(b->steps()) + b->settle()) + " steps");
     if (b->moments() == 0) wrong("reads the scene at no moment");
     if (!(b->carry() >= 0 && b->carry() <= 1)) wrong("feels no such share of its space's motion as it says");
-    if (const S::Vec3* g = b->gravity(); g && !(std::isfinite(g->x()) && std::isfinite(g->y()) && std::isfinite(g->z()))) wrong("has a gravity that is no number");
+    if (b->gravity() && !number(b->gravity())) wrong("has a gravity that is no number");
     if (b->space() != kNone && b->space() >= count) wrong("lies in the space of " + called(b->space()));
     if (b->done() > b->steps() + 1u) wrong("has more samples than steps");
 
@@ -53,19 +63,27 @@ bool check_bakes(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     std::set<std::uint32_t> own;
     for (std::uint32_t k = 0; k < gives; ++k) {
       const std::uint32_t to = b->gives()->Get(k);
+      const auto alike = [&](std::int64_t step, std::uint32_t there) {
+        if (given_by[to] != kNone) wrong("gives " + called(to) + " its samples, and so does " + called(given_by[to]));
+        given_by[to] = i;
+        own.insert(to);
+        if (step != b->step()) wrong("has steps of " + std::to_string(b->step()) + " flicks, and " + called(to) + " samples " + std::to_string(step) + " flicks apart");
+        if (there != std::max(b->done(), 1u)) wrong("has " + std::to_string(b->done()) + " samples, and " + called(to) + " " + std::to_string(there));
+      };
+      if (b->solver_as_GasSolver()) {
+        const S::Density* a = to < count ? nodes->Get(to)->kind_as_Density() : nullptr;
+        if (!a || !a->gas()) wrong("gives " + called(to) + " its samples, which is no Gas");
+        else alike(a->gas()->sample_step(), a->gas()->samples() ? a->gas()->samples()->size() : 0);
+        continue;
+      }
       const S::Surface* f = to < count ? nodes->Get(to)->kind_as_Surface() : nullptr;
       const S::SampledMesh* s = f ? f->source_as_SampledMesh() : nullptr;
       if (!s) {
         wrong("gives " + called(to) + " its samples, which is no mesh whose points are given over time");
         continue;
       }
-      if (given_by[to] != kNone) wrong("gives " + called(to) + " its samples, and so does " + called(given_by[to]));
-      given_by[to] = i;
-      own.insert(to);
-      if (s->sample_step() != b->step()) wrong("has steps of " + std::to_string(b->step()) + " flicks, and " + called(to) + " samples " + std::to_string(s->sample_step()) + " flicks apart");
+      alike(s->sample_step(), s->samples() ? s->samples()->size() : 0);
       if (s->between() != S::ShapeBetween::Carried) wrong("gives " + called(to) + " its samples, whose points must be carried from one to the next");
-      const std::uint32_t there = s->samples() ? s->samples()->size() : 0;
-      if (there != std::max(b->done(), 1u)) wrong("has " + std::to_string(b->done()) + " samples, and " + called(to) + " " + std::to_string(there));
     }
 
     if (const S::ClothSolver* cloth = b->solver_as_ClothSolver()) {
@@ -76,12 +94,17 @@ bool check_bakes(const S::ScenePackage& pkg, ir::Diagnostics& d) {
         const std::string which = "cloth " + std::to_string(k) + " ";
         if (!p.pattern() || !p.start()) wrong(which + "has no pattern or no start");
         const S::Fabric* f = p.fabric();
-        const auto over = [](double v) { return std::isfinite(v) && v > 0; };
-        const auto not_below = [](double v) { return std::isfinite(v) && v >= 0; };
         if (!f || !over(f->weight()) || !over(f->stretch_warp()) || !over(f->stretch_weft()) || !over(f->shear()) || !not_below(f->bend_warp()) ||
             !not_below(f->bend_weft()) || !not_below(f->friction()) || !not_below(f->loss()))
           wrong(which + "is of no fabric there is: its weight and what stretches and shears it are above 0, and the rest not below");
       }
+    } else if (const S::GasSolver* gas = b->solver_as_GasSolver()) {
+      if (b->space() != kNone) wrong("is of a smoke in the space of " + called(b->space()) + ", and smoke lies in the scene");
+      if (gives > 1) wrong("is of one smoke, and gives " + std::to_string(gives) + " things");
+      if (!over(gas->cell()) || !over(gas->dark()) || !not_below(gas->heavy()) || !not_below(gas->lasts()) || !not_below(gas->dries()) || !(gas->cools() > 0 && gas->cools() <= 1) || !over(gas->rough()) || !over(gas->warm()) ||
+          !not_below(gas->viscosity()) || gas->bricks() < 1000)
+        wrong("is of no smoke there is: its cells, how dark and rough it is and the air's warmth are above 0, what it keeps of its heat is over 0 and up to 1, and the rest not below 0");
+      if (!b->reads() || std::ranges::none_of(*b->reads(), [](const S::BakeRead* r) { return r->what_as_BakeVent() != nullptr; })) wrong("is of a smoke that comes out of nothing");
     } else {
       wrong("has no solver");
     }
@@ -92,6 +115,12 @@ bool check_bakes(const S::ScenePackage& pkg, ir::Diagnostics& d) {
       if (r.to() != kNone && r.to() >= gives) wrong(which + "something for a thing that it doesn't give");
       if (const S::BakeWind* w = r.what_as_BakeWind()) {
         if (w->node() >= count || !nodes->Get(w->node())->kind_as_Wind()) wrong(which + called(w->node()) + " as a wind");
+      } else if (const S::BakeVent* v = r.what_as_BakeVent()) {
+        if (v->node() >= count || !nodes->Get(v->node())->kind_as_Vent()) wrong(which + called(v->node()) + " as a vent");
+        if (!not_below(v->ahead())) wrong(which + "a vent that begins no such time ahead as it says");
+        if (!b->solver_as_GasSolver()) wrong(which + "a vent, out of which no cloth comes");
+        for (std::uint32_t j = 0; v->of() && j < v->of()->size(); ++j)
+          if (v->of()->Get(j) >= count || !nodes->Get(v->of()->Get(j))->kind_as_Surface()) wrong(which + called(v->of()->Get(j)) + " as what smoke comes out of, which is no surface");
       } else if (const S::BakePin* p = r.what_as_BakePin()) {
         if (p->node() >= count || !nodes->Get(p->node())->kind_as_Pin()) wrong(which + called(p->node()) + " as a pin");
         if (!p->points()) wrong(which + "a pin that holds no points");

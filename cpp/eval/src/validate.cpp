@@ -492,8 +492,10 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     case schema::PropertyId::LightGain: return kind != schema::NodeKind::FormLamp && kind != schema::NodeKind::FormLight;
     case schema::PropertyId::LightAt:
     case schema::PropertyId::LightSoftness: return kind != schema::NodeKind::FormLight;
-    case schema::PropertyId::Strength: return kind != schema::NodeKind::Density && kind != schema::NodeKind::Pin;
-    case schema::PropertyId::Velocity:
+    case schema::PropertyId::Strength: return kind != schema::NodeKind::Density && kind != schema::NodeKind::Pin && kind != schema::NodeKind::Vent;
+    case schema::PropertyId::Velocity: return kind != schema::NodeKind::Wind && kind != schema::NodeKind::Vent;
+    case schema::PropertyId::Heat:
+    case schema::PropertyId::Outward: return kind != schema::NodeKind::Vent;
     case schema::PropertyId::Gusts: return kind != schema::NodeKind::Wind;
     case schema::PropertyId::Slack: return kind != schema::NodeKind::Pin;
     case schema::PropertyId::Age: return kind != schema::NodeKind::Density || n.kind_as_Density()->kind() != schema::DensityKind::Cloud;
@@ -574,11 +576,11 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       continue;
     }
     if (id == P::Strength) {
-      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): strength", " is a Density's or a Pin's", "");
+      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): strength", " is a Density's, a Pin's or a Vent's", "");
       continue;
     }
-    if (id == P::Velocity || id == P::Gusts || id == P::Slack) {
-      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name), id == P::Slack ? " is a Pin's" : " is a Wind's", "");
+    if (id == P::Velocity || id == P::Gusts || id == P::Slack || id == P::Heat || id == P::Outward) {
+      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name), id == P::Slack ? " is a Pin's" : id == P::Gusts ? " is a Wind's" : id == P::Velocity ? " is a Wind's or a Vent's" : " is a Vent's", "");
       continue;
     }
     if (id == P::FieldOffset || id == P::FieldSoftness || id == P::FieldWeight) {
@@ -2702,6 +2704,7 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       case schema::NodeKind::SampledField:
       case schema::NodeKind::Wind:
       case schema::NodeKind::Pin:
+      case schema::NodeKind::Vent:
       case schema::NodeKind::Bake:
       case schema::NodeKind::Footage:
       case schema::NodeKind::FlexContainer:

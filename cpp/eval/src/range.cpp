@@ -897,6 +897,7 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
     case S::NodeKind::SampledField:
     case S::NodeKind::Wind:
     case S::NodeKind::Pin:
+    case S::NodeKind::Vent:
     case S::NodeKind::Bake:
     case S::NodeKind::Footage:
     case S::NodeKind::Copies:
@@ -1750,6 +1751,8 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
     case S::PropertyId::Velocity:
     case S::PropertyId::Gusts:
     case S::PropertyId::Slack:
+    case S::PropertyId::Heat:
+    case S::PropertyId::Outward:
     case S::PropertyId::Age:
     case S::PropertyId::FieldOffset:
     case S::PropertyId::FieldSoftness:
@@ -2106,6 +2109,8 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
     case S::PropertyId::Velocity:
     case S::PropertyId::Gusts:
     case S::PropertyId::Slack:
+    case S::PropertyId::Heat:
+    case S::PropertyId::Outward:
     case S::PropertyId::Age:
     case S::PropertyId::FieldOffset:
     case S::PropertyId::FieldSoftness:

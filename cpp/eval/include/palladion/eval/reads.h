@@ -313,8 +313,8 @@ inline schema::PropertyId given_by(schema::NodeKind k) { return k == schema::Nod
 inline constexpr schema::PropertyId kShaderProps[] = {schema::PropertyId::ShaderElement, schema::PropertyId::SampleTime};
 /// A shader of the package, or what gives one a field (package.fbs Shader).
 inline bool is_shader(schema::NodeKind k) { return k == schema::NodeKind::Shader || k == schema::NodeKind::ShaderValue || k == schema::NodeKind::SampledField; }
-/// A simulation, and what acts on one (package.fbs Bake, Wind, Pin).
-inline bool is_bake(schema::NodeKind k) { return k == schema::NodeKind::Bake || k == schema::NodeKind::Wind || k == schema::NodeKind::Pin; }
+/// A simulation, and what acts on one (package.fbs Bake, Wind, Pin, Vent).
+inline bool is_bake(schema::NodeKind k) { return k == schema::NodeKind::Bake || k == schema::NodeKind::Wind || k == schema::NodeKind::Pin || k == schema::NodeKind::Vent; }
 /// A node that only what uses it sees (package.fbs LinearGradient).
 inline bool is_definition(schema::NodeKind k) {
   return k == schema::NodeKind::GradientStop || k == schema::NodeKind::StopList || k == schema::NodeKind::LinearGradient ||

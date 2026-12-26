@@ -266,9 +266,12 @@ class PropertyId(object):
     AnisotropyTurn = 83
     Sheen = 84
     SheenRoughness = 85
-    Velocity = 86
-    Gusts = 87
-    Slack = 88
+    Age = 86
+    Velocity = 87
+    Gusts = 88
+    Slack = 89
+    Heat = 90
+    Outward = 91
 
 
 # What a Read reads of a node (C3 AD6), at the instant being evaluated.
@@ -548,13 +551,17 @@ class Projection(object):
 # Shader: what a shader of the package draws, for each line of sight between two distances. Its light is in cd/m2, or what is
 # shown where the domain is DisplayReferred; Strength times Opacity, up to 1, is how much of it there is. It covers by what the
 # shader lets through.
+# Cloud: mist in heads, billows and threads, which the composition's suns, rectangles, sky and fill light and which shades
+# itself, but casts no shadow yet. CloudOf says what it is made of.
 class DensityKind(object):
     Ball = 0
     Halo = 1
     Haze = 2
     Cone = 3
     Shaft = 4
+    Cloud = 5
     Shader = 6
+    Gas = 7
 
 
 # How the values of two samples of a Column mix, x the earlier's, y the later's and w the way between them, and what
@@ -574,9 +581,16 @@ class ColumnSource(object):
     Formula = 2
 
 
+class VentForm(object):
+    Ball = 0
+    Disc = 1
+    Box = 2
+
+
 class BakeSolver(object):
     NONE = 0
     ClothSolver = 1
+    GasSolver = 2
 
 
 class BakeInput(object):
@@ -584,6 +598,7 @@ class BakeInput(object):
     BakeWind = 1
     BakePin = 2
     BakeBody = 3
+    BakeVent = 4
 
 
 class NodeKind(object):
@@ -632,6 +647,7 @@ class NodeKind(object):
     Wind = 42
     Pin = 43
     Bake = 44
+    Vent = 45
 
 
 # How 2D content sits in the frame. Inherit takes the parent's; a root that
@@ -7897,9 +7913,430 @@ def LightEnd(builder):
 
 
 
+# What a Cloud is made of: a ball of mist for each row of a Table that is there, in the node's own space, with heads on the
+# surface that they have in common (docs/doperpowers/specs/2026-12-24-c12-densities-design.md, "A cloud, exactly"). What a
+# heap, a tower or a plume is like is the author's to say, by where the balls are. A row whose radius isn't above 0 is none.
+# The columns are its table's, 0xFFFFFFFF for none, each a Number 1 wide unless another is named.
+class CloudOf(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = CloudOf()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsCloudOf(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def CloudOfBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # CloudOf
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # CloudOf
+    def Table(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # CloudOf
+    def Place(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # CloudOf
+    def Radius(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # CloudOf
+    def Flat(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # CloudOf
+    def Heads(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # CloudOf
+    def Torn(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # CloudOf
+    def Thin(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # CloudOf
+    def Streaks(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # A Number 3 wide: how far what is there has come, whose heads come with it. None: of a Sampled place, from where the
+    # row was first; of another, nothing has.
+    # CloudOf
+    def Came(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # A Number 4 wide: the ages at which a ball is born, is full grown, begins to fray away and is gone; the first below 1, the
+    # third 1 at least. It is as its row says at the age 1. None: it is so at every age.
+    # CloudOf
+    def Life(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # CloudOf
+    def Rises(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # CloudOf
+    def Spreads(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # CloudOf
+    def Drawn(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(28))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # CloudOf
+    def HeadsWide(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(30))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # CloudOf
+    def Edge(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(32))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # CloudOf
+    def Thick(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(34))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 1.0
+
+    # CloudOf
+    def Ragged(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(36))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # CloudOf
+    def Base(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(38))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+    # CloudOf
+    def Wind(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(40))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # CloudOf
+    def Seed(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(42))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Vec3()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+def CloudOfStart(builder):
+    builder.StartObject(20)
+
+def CloudOfAddTable(builder, table):
+    builder.PrependUint32Slot(0, table, 0)
+
+def CloudOfAddPlace(builder, place):
+    builder.PrependUint32Slot(1, place, 4294967295)
+
+def CloudOfAddRadius(builder, radius):
+    builder.PrependUint32Slot(2, radius, 4294967295)
+
+def CloudOfAddFlat(builder, flat):
+    builder.PrependUint32Slot(3, flat, 4294967295)
+
+def CloudOfAddHeads(builder, heads):
+    builder.PrependUint32Slot(4, heads, 4294967295)
+
+def CloudOfAddTorn(builder, torn):
+    builder.PrependUint32Slot(5, torn, 4294967295)
+
+def CloudOfAddThin(builder, thin):
+    builder.PrependUint32Slot(6, thin, 4294967295)
+
+def CloudOfAddStreaks(builder, streaks):
+    builder.PrependUint32Slot(7, streaks, 4294967295)
+
+def CloudOfAddCame(builder, came):
+    builder.PrependUint32Slot(8, came, 4294967295)
+
+def CloudOfAddLife(builder, life):
+    builder.PrependUint32Slot(9, life, 4294967295)
+
+def CloudOfAddRises(builder, rises):
+    builder.PrependUint32Slot(10, rises, 4294967295)
+
+def CloudOfAddSpreads(builder, spreads):
+    builder.PrependUint32Slot(11, spreads, 4294967295)
+
+def CloudOfAddDrawn(builder, drawn):
+    builder.PrependUint32Slot(12, drawn, 4294967295)
+
+def CloudOfAddHeadsWide(builder, headsWide):
+    builder.PrependFloat64Slot(13, headsWide, 0.0)
+
+def CloudOfAddEdge(builder, edge):
+    builder.PrependFloat64Slot(14, edge, 0.0)
+
+def CloudOfAddThick(builder, thick):
+    builder.PrependFloat64Slot(15, thick, 1.0)
+
+def CloudOfAddRagged(builder, ragged):
+    builder.PrependFloat64Slot(16, ragged, 0.0)
+
+def CloudOfAddBase(builder, base):
+    builder.PrependBoolSlot(17, base, 0)
+
+def CloudOfAddWind(builder, wind):
+    builder.PrependFloat64Slot(18, wind, 0.0)
+
+def CloudOfAddSeed(builder, seed):
+    builder.PrependStructSlot(19, flatbuffers.number_types.UOffsetTFlags.py_type(seed), 0)
+
+def CloudOfEnd(builder):
+    return builder.EndObject()
+
+
+
+# What a Gas is made of: how much of it is where, at moments that follow each other (palladion/ir/field_block.h, whose places are
+# the node's own space). Between two of them what is at a place is followed along the flow that they hold, as a SampledField's.
+# Before the first it is the first and after the last the last.
+class GasOf(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = GasOf()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsGasOf(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def GasOfBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # GasOf
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # GasOf
+    def Samples(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = GasMoment()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # GasOf
+    def SamplesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # GasOf
+    def SamplesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        return o == 0
+
+    # GasOf
+    def SampleStep(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
+        return 0
+
+    # GasOf
+    def Low(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Vec3()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # GasOf
+    def High(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Vec3()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+def GasOfStart(builder):
+    builder.StartObject(4)
+
+def GasOfAddSamples(builder, samples):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(samples), 0)
+
+def GasOfStartSamplesVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def GasOfAddSampleStep(builder, sampleStep):
+    builder.PrependInt64Slot(1, sampleStep, 0)
+
+def GasOfAddLow(builder, low):
+    builder.PrependStructSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(low), 0)
+
+def GasOfAddHigh(builder, high):
+    builder.PrependStructSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(high), 0)
+
+def GasOfEnd(builder):
+    return builder.EndObject()
+
+
+
+class GasMoment(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = GasMoment()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsGasMoment(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def GasMomentBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # GasMoment
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # GasMoment
+    def Bricks(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # GasMoment
+    def Low(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Vec3()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # GasMoment
+    def High(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Vec3()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # GasMoment
+    def Fastest(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Vec3()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+def GasMomentStart(builder):
+    builder.StartObject(4)
+
+def GasMomentAddBricks(builder, bricks):
+    builder.PrependUint32Slot(0, bricks, 0)
+
+def GasMomentAddLow(builder, low):
+    builder.PrependStructSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(low), 0)
+
+def GasMomentAddHigh(builder, high):
+    builder.PrependStructSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(high), 0)
+
+def GasMomentAddFastest(builder, fastest):
+    builder.PrependStructSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(fastest), 0)
+
+def GasMomentEnd(builder):
+    return builder.EndObject()
+
+
+
 # It is scene light, unless its domain is DisplayReferred: then its colour is what is shown. A light's colour, times
 # Strength times Opacity, is what a line of sight through its whole middle gets, across it where it goes one way; what is DisplayReferred adds as the blend
-# mode Screen does. A mist hides Opacity of what lies behind its whole middle where Strength is 1, and as much as if it
+# mode Screen does. A cloud's is what a thick piece of it sends back of even light, up to 1, and one that is DisplayReferred is
+# lit by nothing and has that colour. Strength is how many times as thick its mist is as CloudOf has it, or a gas its moments, Opacity fades it as
+# one picture, and by its Age its balls rise, each in its time, and fray away. Another mist hides Opacity of what lies behind its whole middle where Strength is 1, and as much as if it
 # were Strength times as thick; a Haze is Strength thick for each metre, times Opacity.
 # It casts no shadow, nothing casts one on it, and no 2D content is under it.
 class Density(object):
@@ -7988,8 +8425,28 @@ class Density(object):
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
         return 1.0
 
+    # Density
+    def Cloud(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = CloudOf()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Density
+    def Gas(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = GasOf()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def DensityStart(builder):
-    builder.StartObject(8)
+    builder.StartObject(10)
 
 def DensityAddKind(builder, kind):
     builder.PrependUint8Slot(0, kind, 0)
@@ -8014,6 +8471,12 @@ def DensityAddHigh(builder, high):
 
 def DensityAddDetail(builder, detail):
     builder.PrependFloat64Slot(7, detail, 1.0)
+
+def DensityAddCloud(builder, cloud):
+    builder.PrependUOffsetTRelativeSlot(8, flatbuffers.number_types.UOffsetTFlags.py_type(cloud), 0)
+
+def DensityAddGas(builder, gas):
+    builder.PrependUOffsetTRelativeSlot(9, flatbuffers.number_types.UOffsetTFlags.py_type(gas), 0)
 
 def DensityEnd(builder):
     return builder.EndObject()
@@ -8813,6 +9276,71 @@ def PinEnd(builder):
 
 
 
+# Where smoke comes out, at its Velocity and its Outward speed, as hot as its Heat, and as thick as its Strength, of what the
+# solver calls thick: at 0 nothing does. It draws nothing. Its form is filled, in its own space.
+class Vent(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = Vent()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsVent(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def VentBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # Vent
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # Vent
+    def Form(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # Vent
+    def Size(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Vec3()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Vent
+    def Unrest(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.25
+
+def VentStart(builder):
+    builder.StartObject(3)
+
+def VentAddForm(builder, form):
+    builder.PrependUint8Slot(0, form, 0)
+
+def VentAddSize(builder, size):
+    builder.PrependStructSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(size), 0)
+
+def VentAddUnrest(builder, unrest):
+    builder.PrependFloat64Slot(2, unrest, 0.25)
+
+def VentEnd(builder):
+    return builder.EndObject()
+
+
+
 # A simulation: something each of whose moments follows from the one before, worked out once and kept
 # (docs/doperpowers/specs/2026-12-25-bakes.md). It draws nothing. What is drawn are the nodes that it gives, whose samples are as
 # an author's own; a frame reads those and never this. The script writes each with one sample, the start, and the build puts
@@ -8992,8 +9520,15 @@ class Bake(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
+    # Bake
+    def Metres(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(34))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 1.0
+
 def BakeStart(builder):
-    builder.StartObject(15)
+    builder.StartObject(16)
 
 def BakeAddSolverType(builder, solverType):
     builder.PrependUint8Slot(0, solverType, 0)
@@ -9045,6 +9580,9 @@ def BakeAddDone(builder, done):
 
 def BakeAddDraft(builder, draft):
     builder.PrependBoolSlot(14, draft, 0)
+
+def BakeAddMetres(builder, metres):
+    builder.PrependFloat64Slot(15, metres, 1.0)
 
 def BakeEnd(builder):
     return builder.EndObject()
@@ -9257,6 +9795,221 @@ def BakeBodyAddNode(builder, node):
     builder.PrependUint32Slot(0, node, 0)
 
 def BakeBodyEnd(builder):
+    return builder.EndObject()
+
+
+
+# Where something comes out: of the Vent's own form, or out of the skins of Surfaces, as the scene moves them, seen or not.
+class BakeVent(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = BakeVent()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsBakeVent(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def BakeVentBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # BakeVent
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # BakeVent
+    def Node(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # BakeVent
+    def Of(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # BakeVent
+    def OfAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint32Flags, o)
+        return 0
+
+    # BakeVent
+    def OfLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # BakeVent
+    def OfIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        return o == 0
+
+def BakeVentStart(builder):
+    builder.StartObject(2)
+
+def BakeVentAddNode(builder, node):
+    builder.PrependUint32Slot(0, node, 0)
+
+def BakeVentAddOf(builder, of):
+    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(of), 0)
+
+def BakeVentStartOfVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def BakeVentEnd(builder):
+    return builder.EndObject()
+
+
+
+# Smoke, steam, dust: a gas that air carries along, and that moves the air by its heat and its weight. What it gives is a Gas.
+class GasSolver(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = GasSolver()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsGasSolver(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def GasSolverBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # GasSolver
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # GasSolver
+    def Cell(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # GasSolver
+    def Dark(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 5.0
+
+    # GasSolver
+    def Heavy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # GasSolver
+    def Lasts(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # GasSolver
+    def Dries(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # GasSolver
+    def Cools(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.8
+
+    # GasSolver
+    def Rough(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.05
+
+    # GasSolver
+    def Bricks(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 60000
+
+    # GasSolver
+    def Ground(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+    # GasSolver
+    def Warm(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 300.0
+
+    # GasSolver
+    def Viscosity(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.000015
+
+def GasSolverStart(builder):
+    builder.StartObject(11)
+
+def GasSolverAddCell(builder, cell):
+    builder.PrependFloat64Slot(0, cell, 0.0)
+
+def GasSolverAddDark(builder, dark):
+    builder.PrependFloat64Slot(1, dark, 5.0)
+
+def GasSolverAddHeavy(builder, heavy):
+    builder.PrependFloat64Slot(2, heavy, 0.0)
+
+def GasSolverAddLasts(builder, lasts):
+    builder.PrependFloat64Slot(3, lasts, 0.0)
+
+def GasSolverAddDries(builder, dries):
+    builder.PrependFloat64Slot(4, dries, 0.0)
+
+def GasSolverAddCools(builder, cools):
+    builder.PrependFloat64Slot(5, cools, 0.8)
+
+def GasSolverAddRough(builder, rough):
+    builder.PrependFloat64Slot(6, rough, 0.05)
+
+def GasSolverAddBricks(builder, bricks):
+    builder.PrependUint32Slot(7, bricks, 60000)
+
+def GasSolverAddGround(builder, ground):
+    builder.PrependBoolSlot(8, ground, 0)
+
+def GasSolverAddWarm(builder, warm):
+    builder.PrependFloat64Slot(9, warm, 300.0)
+
+def GasSolverAddViscosity(builder, viscosity):
+    builder.PrependFloat64Slot(10, viscosity, 0.000015)
+
+def GasSolverEnd(builder):
     return builder.EndObject()
 
 
