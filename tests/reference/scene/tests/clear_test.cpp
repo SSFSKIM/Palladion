@@ -425,7 +425,7 @@ TEST(ExactClear, WhatALampIsFor) {
   }
   // An upright pane that the lamp isn't for throws none of its light back on the floor before it.
   const Body ground = matte(sheet_of("floor", {0, 0, -1}, 40), kOne * 0.5);
-  w.steps = 0, w.lamps[0].to = unit({0.6, 0, 0.8}), w.thrown.many = 1 << 18, w.thrown.radius = 0.1;
+  w.steps = 0, w.lamps[0].to = unit({0.6, 0, 0.8}), w.thrown.many = 1 << 23, w.thrown.radius = 1;
   w.camera = looking(unit({0.1, 0, 1}), 0.1, 0.3, {1.3, 0, -1}), w.bodies = {ground};
   const Vec alone = seen(Stage(w), 1 << 12).radiance;
   w.bodies = {clear_of(box_of("pane", {1, -4, -1.5}, {1.1, 4, 5}), 1.5), ground};
