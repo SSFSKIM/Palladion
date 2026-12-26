@@ -103,9 +103,9 @@ Cell soft(float3 p, uint many) {  // a cloud of soft balls, which fill each othe
     float sum = 0.0, away = 1e30;
     [loop] for (uint n = 0u; n < many; ++n) {
         const Ball b = g.balls[gsList[n]];
-        const float3 d = p - b.at;
+        const float3 d = (p - b.at) / float3(1.0, 1.0, b.flat);
         const float square = dot(d, d), left = saturate(1.0 - square / (b.radius * b.radius));
-        sum += left * left, away = min(away, sqrt(square) - b.radius);
+        sum += b.thin * left * left, away = min(away, (sqrt(square) - b.radius) * min(b.flat, 1.0));
     }
     return {sum > 0.0 ? min(sum, 1.0) : -max(away - 1.0, 0.0) / kFree, 0xffff0000u};
 }

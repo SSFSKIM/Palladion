@@ -537,8 +537,8 @@ class Projection(object):
 # Shader: what a shader of the package draws, for each line of sight between two distances. Its light is in cd/m2, or what is
 # shown where the domain is DisplayReferred; Strength times Opacity, up to 1, is how much of it there is. It covers by what the
 # shader lets through.
-# Cloud: mist in heads, billows and threads, a unit wide on z = 0 about the node's local +Z, which the composition's suns,
-# rectangles, sky and fill light and which shades itself, but casts no shadow yet. CloudWords says what it is like.
+# Cloud: mist in heads, billows and threads, which the composition's suns, rectangles, sky and fill light and which shades
+# itself, but casts no shadow yet. CloudOf says what it is made of.
 class DensityKind(object):
     Ball = 0
     Halo = 1
@@ -547,14 +547,6 @@ class DensityKind(object):
     Shaft = 4
     Cloud = 5
     Shader = 6
-
-
-# Cumulus: a fair-weather heap, wider than high, on a flat base. Congestus: a mountain of turrets. Cumulonimbus: a tower that
-# goes through a sheet of ice, which the wind draws out beyond the unit.
-class CloudKind(object):
-    Cumulus = 0
-    Congestus = 1
-    Cumulonimbus = 2
 
 
 # How the values of two samples of a Column mix, x the earlier's, y the later's and w the way between them, and what
@@ -7610,74 +7602,243 @@ def LightEnd(builder):
 
 
 
-# What a cloud is made from. The engine places its heads and noise by these (cpp/scene/src/clouds.cpp;
-# docs/doperpowers/specs/2026-12-24-c12-densities-design.md, "A cloud, exactly"): the same words, the same cloud.
-class CloudWords(object):
+# What a Cloud is made of: a ball of mist for each row of a Table that is there, in the node's own space, with heads on the
+# surface that they have in common (docs/doperpowers/specs/2026-12-24-c12-densities-design.md, "A cloud, exactly"). What a
+# heap, a tower or a plume is like is the author's to say, by where the balls are. A row whose radius isn't above 0 is none.
+# The columns are its table's, 0xFFFFFFFF for none, each a Number 1 wide unless another is named.
+class CloudOf(object):
     __slots__ = ['_tab']
 
     @classmethod
     def GetRootAs(cls, buf, offset=0):
         n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
-        x = CloudWords()
+        x = CloudOf()
         x.Init(buf, n + offset)
         return x
 
     @classmethod
-    def GetRootAsCloudWords(cls, buf, offset=0):
+    def GetRootAsCloudOf(cls, buf, offset=0):
         """This method is deprecated. Please switch to GetRootAs."""
         return cls.GetRootAs(buf, offset)
     @classmethod
-    def CloudWordsBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+    def CloudOfBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
         return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
 
-    # CloudWords
+    # CloudOf
     def Init(self, buf, pos):
         self._tab = flatbuffers.table.Table(buf, pos)
 
-    # CloudWords
-    def Kind(self):
+    # CloudOf
+    def Table(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
         if o != 0:
-            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 0
 
-    # CloudWords
-    def Height(self):
+    # CloudOf
+    def Place(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
         if o != 0:
-            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
-        return 0.45
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
 
-    # CloudWords
-    def Seed(self):
+    # CloudOf
+    def Radius(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
         if o != 0:
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
-        return 1
+        return 4294967295
 
-    # CloudWords
-    def Wind(self):
+    # CloudOf
+    def Flat(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # CloudOf
+    def Heads(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # CloudOf
+    def Torn(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # CloudOf
+    def Thin(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # CloudOf
+    def Streaks(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # A Number 3 wide: how far what is there has come, whose heads come with it. None: of a Sampled place, from where the
+    # row was first; of another, nothing has.
+    # CloudOf
+    def Came(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # A Number 4 wide: the ages at which a ball is born, is full grown, begins to fray away and is gone; the first below 1, the
+    # third 1 at least. It is as its row says at the age 1. None: it is so at every age.
+    # CloudOf
+    def Life(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # CloudOf
+    def Rises(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # CloudOf
+    def Spreads(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # CloudOf
+    def Drawn(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(28))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # CloudOf
+    def HeadsWide(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(30))
         if o != 0:
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
         return 0.0
 
-def CloudWordsStart(builder):
-    builder.StartObject(4)
+    # CloudOf
+    def Edge(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(32))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
 
-def CloudWordsAddKind(builder, kind):
-    builder.PrependUint8Slot(0, kind, 0)
+    # CloudOf
+    def Thick(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(34))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 1.0
 
-def CloudWordsAddHeight(builder, height):
-    builder.PrependFloat64Slot(1, height, 0.45)
+    # CloudOf
+    def Ragged(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(36))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
 
-def CloudWordsAddSeed(builder, seed):
-    builder.PrependUint32Slot(2, seed, 1)
+    # CloudOf
+    def Base(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(38))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
 
-def CloudWordsAddWind(builder, wind):
-    builder.PrependFloat64Slot(3, wind, 0.0)
+    # CloudOf
+    def Wind(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(40))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
 
-def CloudWordsEnd(builder):
+    # CloudOf
+    def Seed(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(42))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Vec3()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+def CloudOfStart(builder):
+    builder.StartObject(20)
+
+def CloudOfAddTable(builder, table):
+    builder.PrependUint32Slot(0, table, 0)
+
+def CloudOfAddPlace(builder, place):
+    builder.PrependUint32Slot(1, place, 4294967295)
+
+def CloudOfAddRadius(builder, radius):
+    builder.PrependUint32Slot(2, radius, 4294967295)
+
+def CloudOfAddFlat(builder, flat):
+    builder.PrependUint32Slot(3, flat, 4294967295)
+
+def CloudOfAddHeads(builder, heads):
+    builder.PrependUint32Slot(4, heads, 4294967295)
+
+def CloudOfAddTorn(builder, torn):
+    builder.PrependUint32Slot(5, torn, 4294967295)
+
+def CloudOfAddThin(builder, thin):
+    builder.PrependUint32Slot(6, thin, 4294967295)
+
+def CloudOfAddStreaks(builder, streaks):
+    builder.PrependUint32Slot(7, streaks, 4294967295)
+
+def CloudOfAddCame(builder, came):
+    builder.PrependUint32Slot(8, came, 4294967295)
+
+def CloudOfAddLife(builder, life):
+    builder.PrependUint32Slot(9, life, 4294967295)
+
+def CloudOfAddRises(builder, rises):
+    builder.PrependUint32Slot(10, rises, 4294967295)
+
+def CloudOfAddSpreads(builder, spreads):
+    builder.PrependUint32Slot(11, spreads, 4294967295)
+
+def CloudOfAddDrawn(builder, drawn):
+    builder.PrependUint32Slot(12, drawn, 4294967295)
+
+def CloudOfAddHeadsWide(builder, headsWide):
+    builder.PrependFloat64Slot(13, headsWide, 0.0)
+
+def CloudOfAddEdge(builder, edge):
+    builder.PrependFloat64Slot(14, edge, 0.0)
+
+def CloudOfAddThick(builder, thick):
+    builder.PrependFloat64Slot(15, thick, 1.0)
+
+def CloudOfAddRagged(builder, ragged):
+    builder.PrependFloat64Slot(16, ragged, 0.0)
+
+def CloudOfAddBase(builder, base):
+    builder.PrependBoolSlot(17, base, 0)
+
+def CloudOfAddWind(builder, wind):
+    builder.PrependFloat64Slot(18, wind, 0.0)
+
+def CloudOfAddSeed(builder, seed):
+    builder.PrependStructSlot(19, flatbuffers.number_types.UOffsetTFlags.py_type(seed), 0)
+
+def CloudOfEnd(builder):
     return builder.EndObject()
 
 
@@ -7685,8 +7846,8 @@ def CloudWordsEnd(builder):
 # It is scene light, unless its domain is DisplayReferred: then its colour is what is shown. A light's colour, times
 # Strength times Opacity, is what a line of sight through its whole middle gets, across it where it goes one way; what is DisplayReferred adds as the blend
 # mode Screen does. A cloud's is what a thick piece of it sends back of even light, up to 1, and one that is DisplayReferred is
-# lit by nothing and has that colour. Strength is how many times as thick its mist is as its kind has it, Opacity fades it as
-# one picture, and by its Age its turrets rise, each in its time, and fray away. Another mist hides Opacity of what lies behind its whole middle where Strength is 1, and as much as if it
+# lit by nothing and has that colour. Strength is how many times as thick its mist is as CloudOf has it, Opacity fades it as
+# one picture, and by its Age its balls rise, each in its time, and fray away. Another mist hides Opacity of what lies behind its whole middle where Strength is 1, and as much as if it
 # were Strength times as thick; a Haze is Strength thick for each metre, times Opacity.
 # It casts no shadow, nothing casts one on it, and no 2D content is under it.
 class Density(object):
@@ -7780,7 +7941,7 @@ class Density(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
         if o != 0:
             x = self._tab.Indirect(o + self._tab.Pos)
-            obj = CloudWords()
+            obj = CloudOf()
             obj.Init(self._tab.Bytes, x)
             return obj
         return None

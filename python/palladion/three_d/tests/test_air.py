@@ -7,11 +7,13 @@ import pytest
 
 import palladion as P
 from palladion.core import Density
+from palladion.core.nodes import CloudLook
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.frame import is_live, quaternion_matrix
 from palladion.theme.colors import srgb_to_linear
+from palladion.three_d.clouds import KINDS, named
 
 BACKGROUND = "#203040"
 
@@ -33,7 +35,15 @@ def packed(*things, play=()) -> list[dict]:
         d.Init(n.Kind().Bytes, n.Kind().Pos)
         said = {"kind": d.Kind(), "covers": d.Covers(), "core": d.Core(), "height": d.Height(), "domain": n.Domain()}
         if w := d.Cloud():
-            said["cloud"] = (w.Kind(), w.Height(), w.Seed(), w.Wind(), d.Detail())
+            seed, box = w.Seed(), d.Low()
+            table = fb.Table()
+            of = package.Composition().Nodes(w.Table()).Kind()
+            table.Init(of.Bytes, of.Pos)
+            names = [table.Columns(j).Name().decode() for j in range(table.ColumnsLength())]
+            taken = {name: getattr(w, name.capitalize())() for name in CloudLook.COLUMNS}
+            assert taken == {name: names.index(name) if name in names else 0xFFFFFFFF for name in taken}
+            said["cloud"] = {"rows": table.Rows(), "columns": names, "heads": w.HeadsWide(), "edge": w.Edge(), "thick": w.Thick(), "base": w.Base(), "wind": w.Wind(),
+                             "seed": (seed.X(), seed.Y(), seed.Z()), "detail": d.Detail(), "box": box and ((box.X(), box.Y(), box.Z()), (d.High().X(), d.High().Y(), d.High().Z()))}
         for j in range(n.PropertiesLength()):
             p = n.Properties(j)
             if p.ValueType() == fb.Value.Constant:
@@ -140,13 +150,66 @@ def test_a_cloud_is_a_kind_a_place_and_a_width():
     cloud.shift(P.OUT).scale(2, about_point=(1, 2, 4))
     (got, fair) = packed(cloud, P.Cloud(height=3, detail=1))
     assert (got["kind"], got["covers"]) == (fb.DensityKind.Cloud, True)
-    assert got["cloud"] == (fb.CloudKind.Cumulonimbus, 1, 7, pytest.approx(math.pi / 2), .5)
     assert got[fb.PropertyId.Scale] == [16, 16, 16] and got[fb.PropertyId.Translation] == [1, 2, 4] and (got[fb.PropertyId.Strength], got[fb.PropertyId.Age]) == ([.5], [.75])
-    assert fair["cloud"] == (fb.CloudKind.Cumulus, .5, 1, 0, 1) and fair[fb.PropertyId.Scale] == [6, 6, 6]
+    storm, heap = got["cloud"], fair["cloud"]
+    assert (storm["base"], storm["thick"], storm["wind"], storm["detail"], storm["box"]) == (True, 1400, pytest.approx(math.pi / 2), .5, None)
+    assert set(CloudLook.COLUMNS) - set(storm["columns"]) == {"came"} and "streaks" not in heap["columns"], "a column that says nothing is left out"
+    assert (heap["thick"], heap["heads"], heap["edge"], heap["detail"]) == (400, .16, pytest.approx(.0112), 1) and fair[fb.PropertyId.Scale] == [6, 6, 6]
     box = P.Cloud(at=(0, 0, 2), width=4, height=2)
     assert tuple(box.get_center()) == pytest.approx((0, 0, 3)) and box.width == pytest.approx(4)
     (grows,) = packed(tower := P.Cloud("congestus", age=0), play=(tower.animate.set(age=1.5),))
-    assert grows["cloud"][0] == fb.CloudKind.Congestus and P.Cloud("towering").node.cloud == tower.node.cloud
+    assert grows["cloud"]["thick"] == 1000
+    same, other = P.Cloud("towering").node, P.Cloud("towering", seed=2).node
+    assert same.cloud == tower.node.cloud and (same.table.columns[0].values == tower.node.table.columns[0].values).all()
+    assert other.cloud.seed != same.cloud.seed
+
+
+def test_a_heap_stands_on_its_base_and_a_tower_is_as_high_as_it_says():
+    for kind, (_, high, _, _) in KINDS.items():
+        for seed in range(6):
+            c = named(kind, high, seed, (1.0, 0.0))
+            low, top = c.box()
+            assert low[2] == 0 and top[2] == pytest.approx(high, rel=.12), (kind, seed)
+            assert kind == "cumulonimbus" or .75 < (top - low)[:2].max() < 1.45, (kind, seed)
+            births = c.columns()["life"]
+            assert (births[:, 0] < 1).all() and (births[:, 2] >= 1).all() and (np.diff(births[:, 2:]) > 0).all(), "at 1 it is as it is made"
+
+
+def plume(c):
+    for k in range(40):
+        c.puff((.004 * k * k, c.lot(-.02, .02) * k, .12 * k), .2 + .03 * k, torn=k / 50)
+
+
+def test_a_cloud_of_ones_own_is_a_function_that_places_puffs():
+    smoke, wide = P.Cloud(plume, at=(0, 0, 2), color="#555555"), P.Cloud(plume, width=20)
+    assert smoke.get_center()[2] == pytest.approx(2 + (.12 * 39 + .2 + .03 * 39 - .2) / 2) and wide.width == pytest.approx(20)
+    size = wide.width / smoke.width
+    (got, large) = packed(smoke, wide)
+    look, same = got["cloud"], large["cloud"]
+    assert look == same and large[fb.PropertyId.Scale] == [pytest.approx(size)] * 3, "it is as large as it is scaled"
+    assert look["heads"] == pytest.approx(.1 * smoke.width) and look["thick"] == pytest.approx(1000 / smoke.width) and not look["base"]
+    assert look["rows"] == 40 and set(look["columns"]) == {"place", "radius", "torn", "life", "rises"}
+
+    def heap(c):
+        c.heads, c.base = .2, True
+        c.turret((0, 0, 0), 1, 3)
+
+    stack = P.Cloud(heap)
+    assert stack.node.cloud.base and stack.get_center()[2] == pytest.approx(1.5, abs=.2)
+    twin = stack.copy()
+    assert twin.node.cloud == stack.node.cloud and len(packed(stack, twin)) == 2
+
+
+def test_a_cloud_of_rows_is_what_particles_carry():
+    moments = np.linspace(0, 1, 5)[:, None, None] * (4., 0, 0) + np.arange(6)[None, :, None] * (0, 1., 0)
+    drift = P.Cloud(P.Rows.from_samples(24, {"place": moments}, radius=np.full(6, .5)))
+    assert drift.width == pytest.approx(5) and tuple(drift.get_center()) == pytest.approx((2, 2.5, 0))
+    rising = P.Cloud(P.Rows(30, place=lambda r: (.1 * r.number, 0, P.time()), radius=lambda r: .2 + .01 * r.number), width=4)
+    (got, by) = packed(drift, rising)
+    assert got["cloud"]["box"][0][0] < -.5 and got["cloud"]["box"][1][0] > 4.5, "where all of it ever is"
+    assert by["cloud"]["box"] is None and by["cloud"]["heads"] == pytest.approx(.4)
+    with pytest.raises(TypeError, match="no one place or size"):
+        rising.get_center()
 
 
 @pytest.mark.parametrize("wrong, says", [
@@ -159,6 +222,15 @@ def test_a_cloud_is_a_kind_a_place_and_a_width():
     (lambda: P.Cloud(detail=.3), "detail"),
     (lambda: P.Cloud(density=-1), "density"),
     (lambda: P.Cloud(age=-1), "age"),
+    (lambda: P.Cloud(7), "a function that builds one"),
+    (lambda: P.Cloud(plume, height=3), "as high as its puffs"),
+    (lambda: P.Cloud(lambda c: None), "placed no puffs"),
+    (lambda: P.Cloud(lambda c: c.puff((0, 0, 0), -1)), "not above 0"),
+    (lambda: P.Cloud(lambda c: (c.puff((0, 0, 0), 1), setattr(c, "heads", -1))), "heads"),
+    (lambda: P.Cloud(P.Rows(place=[[0, 0, 0]])), "no 'radius'"),
+    (lambda: P.Cloud(P.Rows(place=[[0, 0, 0]], radius=[[1, 2, 3]])), "one number a row"),
+    (lambda: P.Cloud(P.Rows(place=[[0, 0, 0]], radius=[1]), width=3), "Scale it instead"),
+    (lambda: P.Cloud(P.Rows(3, place=lambda r: (r.number, 0, 0), radius=lambda r: 1)), "about how wide"),
 ])
 def test_a_cloud_that_cannot_be_is_refused_by_name(wrong, says):
     with pytest.raises((DiagnosticError, ValueError, TypeError), match=says):

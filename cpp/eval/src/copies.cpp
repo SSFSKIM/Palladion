@@ -39,7 +39,36 @@ void each_reached(const Graph& graph, std::span<const std::uint32_t> outputs, F&
   }
 }
 
+using K = S::ColumnKind;
+/// A column that a user of a table names, and what it has to be.
+struct Wanted {
+  const char* what;
+  std::uint32_t column;
+  std::array<K, 2> kinds;
+  std::array<std::uint32_t, 2> widths;
+  const char* is;
+};
+/// refuse(what) of each that isn't.
+template <class F>
+void check_columns(const S::Composition& comp, std::uint32_t table, std::span<const Wanted> wanted, F&& refuse) {
+  const S::Table& t = *comp.nodes()->Get(table)->kind_as_Table();
+  for (const Wanted& w : wanted) {
+    if (w.column == kNone) continue;
+    if (w.column >= size_of(t.columns())) {
+      refuse(std::string("takes its ") + w.what + " from column " + std::to_string(w.column) + " of " + named(comp, table) + ", which has " + std::to_string(size_of(t.columns())));
+      continue;
+    }
+    const S::Column& x = *t.columns()->Get(w.column);
+    if ((x.kind() != w.kinds[0] && x.kind() != w.kinds[1]) || (x.width() != w.widths[0] && x.width() != w.widths[1]))
+      refuse(std::string("takes its ") + w.what + " from the column \"" + (x.name() ? x.name()->str() : "") + "\", a " + S::EnumNameColumnKind(x.kind()) + " " + std::to_string(x.width()) + " wide, and it is " + w.is);
+  }
+}
+
 }  // namespace
+
+std::array<std::uint32_t, kCloudColumns> cloud_columns(const S::CloudOf& c) {
+  return {c.place(), c.radius(), c.flat(), c.heads(), c.torn(), c.thin(), c.streaks(), c.came(), c.life(), c.rises(), c.spreads(), c.drawn()};
+}
 
 bool own_of_each_copy(S::PropertyId id) {
   return id == S::PropertyId::BaseColor || id == S::PropertyId::Metalness || id == S::PropertyId::Roughness || id == S::PropertyId::Emission;
@@ -96,6 +125,27 @@ bool check_copies(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostic
         refuse(ir::code("NOT_DRAWN_YET"), i, "is a surface given by a formula below " + named(*comp, std::uint32_t(over[i])) +
                                                  ", and only meshes can be copied yet: solids, models, curves through points");
     }
+    if (const S::Density* a = n.kind_as_Density(); a && a->cloud()) {
+      const S::CloudOf& c = *a->cloud();
+      const auto wrong = [&](const std::string& what) { refuse(ir::code("DENSITY_INVALID"), i, "is a Cloud that " + what); };
+      const S::Table* t = c.table() < count ? nodes->Get(c.table())->kind_as_Table() : nullptr;
+      if (!t) {
+        wrong("names node " + std::to_string(c.table()) + " as its table, which is no Table");
+        continue;
+      }
+      if (c.place() == kNone || c.radius() == kNone) wrong("has no column for where its balls are, or for how large");
+      if (t->rows() > kMostPuffs)
+        refuse(ir::code("NOT_DRAWN_YET"), i, "is a Cloud of " + std::to_string(t->rows()) + " balls, and at most " + std::to_string(kMostPuffs) + " are drawn yet");
+      constexpr const char *one = "a Number 1 wide", *three = "a Number 3 wide";
+      const auto at = cloud_columns(c);
+      std::vector<Wanted> wanted{{"place", at[0], {K::Place, K::Place}, {3, 3}, "a Place 3 wide"}};
+      constexpr std::array names{"place", "radius", "flat", "heads", "torn", "thin", "streaks", "came", "life", "rises", "spreads", "drawn"};
+      for (std::size_t k = 1; k < at.size(); ++k) {
+        const std::uint32_t wide = k == 8 ? 4 : k == 7 || k == 9 || k == 10 ? 3 : 1;
+        wanted.push_back({names[k], at[k], {K::Number, K::Number}, {wide, wide}, wide == 4 ? "a Number 4 wide" : wide == 3 ? three : one});
+      }
+      check_columns(*comp, c.table(), wanted, wrong);
+    }
     const S::Copies* c = n.kind_as_Copies();
     if (!c) continue;
     const S::Table* t = c->table() < count ? nodes->Get(c->table())->kind_as_Table() : nullptr;
@@ -103,31 +153,12 @@ bool check_copies(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostic
       refuse(ir::code("COPIES_INVALID"), i, "names node " + std::to_string(c->table()) + " as its table, which is no Table");
       continue;
     }
-    using K = S::ColumnKind;
-    struct Wanted {
-      const char* what;
-      std::uint32_t column;
-      std::array<K, 2> kinds;
-      std::array<std::uint32_t, 2> widths;
-      const char* is;
-    };
     const Wanted wanted[] = {{"place", c->place(), {K::Place, K::Place}, {3, 3}, "a Place 3 wide"},
                              {"turn", c->turn(), {K::Turn, K::Turn}, {4, 4}, "a Turn"},
                              {"size", c->size(), {K::Number, K::Number}, {1, 3}, "a Number 1 or 3 wide"},
                              {"shown", c->shown(), {K::Number, K::Whole}, {1, 1}, "a Number or a Whole 1 wide"},
                              {"which", c->which(), {K::Number, K::Whole}, {1, 1}, "a Number or a Whole 1 wide"}};
-    for (const Wanted& w : wanted) {
-      if (w.column == kNone) continue;
-      if (w.column >= size_of(t->columns())) {
-        refuse(ir::code("COPIES_INVALID"), i, std::string("takes its ") + w.what + " from column " + std::to_string(w.column) + " of " +
-                                                  named(*comp, c->table()) + ", which has " + std::to_string(size_of(t->columns())));
-        continue;
-      }
-      const S::Column& x = *t->columns()->Get(w.column);
-      if ((x.kind() != w.kinds[0] && x.kind() != w.kinds[1]) || (x.width() != w.widths[0] && x.width() != w.widths[1]))
-        refuse(ir::code("COPIES_INVALID"), i, std::string("takes its ") + w.what + " from the column \"" + (x.name() ? x.name()->str() : "") +
-                                                  "\", a " + S::EnumNameColumnKind(x.kind()) + " " + std::to_string(x.width()) + " wide, and it is " + w.is);
-    }
+    check_columns(*comp, c->table(), wanted, [&](const std::string& what) { refuse(ir::code("COPIES_INVALID"), i, what); });
   }
   if (!any) return ok;
   for (std::uint32_t i = 0; i < count; ++i)

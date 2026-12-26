@@ -769,28 +769,14 @@ TEST(AirGpu, CloudsOfTheStudy) {
     std::ifstream in(name);
     CloudShot s;
     const auto v3 = [&](auto& v) { in >> v[0] >> v[1] >> v[2]; };
-    std::string first;
-    in >> first;
-    const bool words = first == "words";  // a kind's number, a seed, an age, a height and the wind; or all that the cloud is made of
-    if (words) {
-      int kind = 0;
-      double age = 1;
-      scene::CloudWords w;
-      in >> kind >> w.seed >> age >> w.height >> w.wind[0] >> w.wind[1] >> s.fov;
-      w.kind = scene::CloudWords::Kind(kind);
-      auto made = age == 1 ? scene::named_cloud(w) : scene::named_cloud(w, age, scene::cloud_box(w));
-      s.cloud = std::move(made.cloud), s.amount = made.amount;
-    } else {
-      s.fov = std::stof(first), in >> s.amount >> s.cloud.billow >> s.cloud.lump >> s.cloud.torn >> s.cloud.floor >> s.cloud.wind[0] >> s.cloud.wind[1];
-      v3(s.cloud.seed);
-    }
+    in >> s.fov >> s.amount >> s.cloud.billow >> s.cloud.lump >> s.cloud.torn >> s.cloud.floor >> s.cloud.wind[0] >> s.cloud.wind[1];
+    v3(s.cloud.seed);
     v3(s.eye), v3(s.look), v3(s.colour), v3(s.sun_at), v3(s.sun), v3(s.overhead), v3(s.horizon), v3(s.ground);
     std::size_t n = 0;
-    if (!words) in >> n;
-    ASSERT_TRUE(in && (n || words)) << name;
-    if (!words) s.cloud.balls.resize(n);
-    if (!words)
-      for (auto& b : s.cloud.balls) v3(b.at), in >> b.radius >> b.flat >> b.lumps >> b.torn >> b.thin >> b.sheet;
+    in >> n;
+    ASSERT_TRUE(in && n) << name;
+    s.cloud.balls.resize(n);
+    for (auto& b : s.cloud.balls) v3(b.at), in >> b.radius >> b.flat >> b.lumps >> b.torn >> b.thin >> b.sheet;
     constexpr float kDim = .25f;  // so that the brightest of it is no more than white
     for (auto* v : {&s.sun, &s.overhead, &s.horizon, &s.ground})
       for (float& c : *v) c *= kDim;
@@ -883,20 +869,32 @@ TEST(AirTiming, AFrameWithThisAndThatInTheAir) {
     c->hash = scene::cloud_hash(*c), d.cloud = c;
     return d;
   };
-  // Clouds from words: one over the whole picture, or many small ones of different forms.
-  const auto named = [](scene::CloudWords::Kind kind, float width, float height, std::uint32_t seed, double across, D3 at, float divide, double age = 1) {
-    const scene::CloudWords words{kind, width, height, seed};
-    const auto made = age == 1 ? scene::named_cloud(words) : scene::named_cloud(words, age, scene::cloud_box(words));
-    const float s = float(across) / width;
-    auto d = density(Kind::Cloud, true, kScene, {1, 1, 1}, made.amount / s, {}, divide);
+  // The author's kinds, a unit wide, as perf/tools/clouds.py has written them: one over the whole picture, or many small ones.
+  const char* files = std::getenv("PLD_CLOUDS");
+  const auto kind = [&](const std::string& name, double across, D3 at, float divide, double age = 1) {
+    std::ifstream in(std::string(files) + "/" + name + ".txt");
+    scene::Puffs p;
+    float thick = 0;
+    std::size_t n = 0;
+    in >> p.heads >> p.edge >> thick >> p.ragged >> p.base >> p.wind[0] >> p.wind[1] >> p.seed[0] >> p.seed[1] >> p.seed[2] >> n;
+    p.all.resize(n);
+    const auto three = [&](std::array<float, 3>& v) { in >> v[0] >> v[1] >> v[2]; };
+    for (auto& x : p.all) {
+      three(x.ball.at), in >> x.ball.radius >> x.ball.flat >> x.ball.lumps >> x.ball.torn >> x.ball.thin >> x.ball.sheet;
+      for (float& a : x.life) in >> a;
+      three(x.rises), three(x.spreads), in >> x.drawn;
+    }
+    EXPECT_TRUE(in && n) << name;
+    const auto box = age == 1 ? scene::CloudBox{} : scene::cloud_box(p);
+    const float s = float(across);
+    auto d = density(Kind::Cloud, true, kScene, {1, 1, 1}, thick / s, {}, divide);
     d.pose.front().turn = {s, 0, 0, 0, 0, 0, -s, 0, 0, s, 0, 0, 0, 0, 0, 1};  // up is the picture's
-    d.pose.front().at = {at[0], at[1], at[2]}, d.lit = true, d.cloud = std::make_shared<scene::Cloud>(made.cloud);
+    d.pose.front().at = {at[0], at[1], at[2]}, d.lit = true, d.cloud = std::make_shared<scene::Cloud>(scene::cloud_of(p, age, age == 1 ? nullptr : &box));
     return d;
   };
-  using Words = scene::CloudWords::Kind;
   const auto heap20 = [&](float divide) {
     std::vector<scene::Density> out;
-    for (std::uint32_t k = 0; k < 20; ++k) out.push_back(named(Words::Cumulus, 1200, 500, k + 1, 3.4, {-7. + 3.5 * (k % 5), -4. + 2.1 * (k / 5), -1. * (k % 3)}, divide));
+    for (int k = 0; k < 20; ++k) out.push_back(kind("cumulus-" + std::to_string(k + 1), 3.4, {-7. + 3.5 * (k % 5), -4. + 2.1 * (k / 5), -1. * (k % 3)}, divide));
     return out;
   };
   std::vector<scene::Density> glows, cones;
@@ -948,12 +946,14 @@ TEST(AirTiming, AFrameWithThisAndThatInTheAir) {
     add("billows in daylight", {billows(1)});
     add("the same at half", {billows(2)});
     add("a deck of clouds, half", {deck(2)});
-    add("a fair-weather cloud", {named(Words::Cumulus, 1200, 520, 3, 17, {0, -4, 0}, 1)});
-    add("the same at half ", {named(Words::Cumulus, 1200, 520, 3, 17, {0, -4, 0}, 2)});
-    add("a towering cloud, half", {named(Words::Congestus, 4200, 4200, 3, 12, {0, -5, 0}, 2)});
-    add("the same as it grows, half", {named(Words::Congestus, 4200, 4200, 3, 12, {0, -5, 0}, 2, .8)});
-    add("a storm, half", {named(Words::Cumulonimbus, 11000, 11000, 3, 7, {-3, -4.5, 0}, 2)});
-    add("20 fair-weather clouds, half", heap20(2));
+    if (files) {
+      add("a fair-weather cloud", {kind("cumulus-3", 17, {0, -4, 0}, 1)});
+      add("the same at half ", {kind("cumulus-3", 17, {0, -4, 0}, 2)});
+      add("a towering cloud, half", {kind("congestus-3", 12, {0, -5, 0}, 2)});
+      add("the same as it grows, half", {kind("congestus-3", 12, {0, -5, 0}, 2, .8)});
+      add("a storm, half", {kind("cumulonimbus-3", 7, {-3, -4.5, 0}, 2)});
+      add("20 fair-weather clouds, half", heap20(2));
+    }
     add("that in a haze", {heap(2), haze});
     add("that, 24 lamps, a haze", with(lamps(24), {heap(2), haze}));
   }

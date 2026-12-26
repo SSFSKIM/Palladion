@@ -162,7 +162,7 @@ enum PropertyId : ushort {
   Sheen = 84,         // 3: the soft bright rim that fibres standing off it give, as velvet's, a linear colour held to [0, 1]. Base 0
   SheenRoughness = 85, // 1: how wide that is, held to [0, 1]. Base 0.3
   Age = 86,           // 1: of a Density that is a Cloud, how far its life has come: 0, and below, nothing of it yet, 1 full grown, as
-                      // CloudWords says it, 2, and above, gone. Base 1
+                      // CloudOf says it, 2, and above, gone. Base 1
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -1332,28 +1332,46 @@ table Light {
 /// Shader: what a shader of the package draws, for each line of sight between two distances. Its light is in cd/m2, or what is
 /// shown where the domain is DisplayReferred; Strength times Opacity, up to 1, is how much of it there is. It covers by what the
 /// shader lets through.
-/// Cloud: mist in heads, billows and threads, a unit wide on z = 0 about the node's local +Z, which the composition's suns,
-/// rectangles, sky and fill light and which shades itself, but casts no shadow yet. CloudWords says what it is like.
+/// Cloud: mist in heads, billows and threads, which the composition's suns, rectangles, sky and fill light and which shades
+/// itself, but casts no shadow yet. CloudOf says what it is made of.
 enum DensityKind : ubyte { Ball = 0, Halo = 1, Haze = 2, Cone = 3, Shaft = 4, Cloud = 5, Shader = 6 }
 
-/// Cumulus: a fair-weather heap, wider than high, on a flat base. Congestus: a mountain of turrets. Cumulonimbus: a tower that
-/// goes through a sheet of ice, which the wind draws out beyond the unit.
-enum CloudKind : ubyte { Cumulus = 0, Congestus = 1, Cumulonimbus = 2 }
-
-/// What a cloud is made from. The engine places its heads and noise by these (cpp/scene/src/clouds.cpp;
-/// docs/doperpowers/specs/2026-12-24-c12-densities-design.md, "A cloud, exactly"): the same words, the same cloud.
-table CloudWords {
-  kind:CloudKind (id: 0);
-  height:double = 0.45 (id: 1);  // of its unit of width
-  seed:uint = 1 (id: 2);         // another one, another cloud of its kind
-  wind:double (id: 3);           // where the wind blows to: radians about the node's local +Z, from +X
+/// What a Cloud is made of: a ball of mist for each row of a Table that is there, in the node's own space, with heads on the
+/// surface that they have in common (docs/doperpowers/specs/2026-12-24-c12-densities-design.md, "A cloud, exactly"). What a
+/// heap, a tower or a plume is like is the author's to say, by where the balls are. A row whose radius isn't above 0 is none.
+/// The columns are its table's, 0xFFFFFFFF for none, each a Number 1 wide unless another is named.
+table CloudOf {
+  table:uint (id: 0);                 // the node, of up to 65,536 rows
+  place:uint = 4294967295 (id: 1);    // a Place 3 wide, which it has
+  radius:uint = 4294967295 (id: 2);   // which it has
+  flat:uint = 4294967295 (id: 3);     // how high a ball is, of how wide; none: 1
+  heads:uint = 4294967295 (id: 4);    // how high the heads on it stand, of as high as they may; none: 1
+  torn:uint = 4294967295 (id: 5);     // 0: round heads, which grow; 1: rags, which dry out; none: 0
+  thin:uint = 4294967295 (id: 6);     // how much of its mist is there, 0 to 1; none: 1
+  streaks:uint = 4294967295 (id: 7);  // 1: drawn out along the wind, as ice is; none: 0
+  /// A Number 3 wide: how far what is there has come, whose heads come with it. None: of a Sampled place, from where the
+  /// row was first; of another, nothing has.
+  came:uint = 4294967295 (id: 8);
+  /// A Number 4 wide: the ages at which a ball is born, is full grown, begins to fray away and is gone; the first below 1, the
+  /// third 1 at least. It is as its row says at the age 1. None: it is so at every age.
+  life:uint = 4294967295 (id: 9);
+  rises:uint = 4294967295 (id: 10);   // a Number 3 wide: how far a ball has come by the age 1; none: 0
+  spreads:uint = 4294967295 (id: 11); // a Number 3 wide: from what it comes with to it, which is as much shorter as it is smaller; none: 0
+  drawn:uint = 4294967295 (id: 12);   // how much of what that comes farther after the age 1 it does itself, 0 to 1; none: 1
+  heads_wide:double (id: 13);         // how wide the largest heads are; 0: none: soft balls that fill each other up, without a surface
+  edge:double (id: 14);               // over what depth below its surface it comes to its whole thickness
+  thick:double = 1 (id: 15);          // the optical depth of a unit of it where it is thickest, at the Strength 1
+  ragged:double (id: 16);             // how much of what has stopped growing is torn, 0 to 1
+  base:bool (id: 17);                 // all of it ends at z = 0, flat
+  wind:double (id: 18);               // where the wind blows to: radians about the node's local +Z, from +X
+  seed:Vec3 (id: 19);                 // which place of the noise, each 0 to 1
 }
 
 /// It is scene light, unless its domain is DisplayReferred: then its colour is what is shown. A light's colour, times
 /// Strength times Opacity, is what a line of sight through its whole middle gets, across it where it goes one way; what is DisplayReferred adds as the blend
 /// mode Screen does. A cloud's is what a thick piece of it sends back of even light, up to 1, and one that is DisplayReferred is
-/// lit by nothing and has that colour. Strength is how many times as thick its mist is as its kind has it, Opacity fades it as
-/// one picture, and by its Age its turrets rise, each in its time, and fray away. Another mist hides Opacity of what lies behind its whole middle where Strength is 1, and as much as if it
+/// lit by nothing and has that colour. Strength is how many times as thick its mist is as CloudOf has it, Opacity fades it as
+/// one picture, and by its Age its balls rise, each in its time, and fray away. Another mist hides Opacity of what lies behind its whole middle where Strength is 1, and as much as if it
 /// were Strength times as thick; a Haze is Strength thick for each metre, times Opacity.
 /// It casts no shadow, nothing casts one on it, and no 2D content is under it.
 table Density {
@@ -1364,10 +1382,10 @@ table Density {
   /// Of a Shader: the Shader node, an AlongRay; the box in the node's own space outside which it is nothing, both or neither, and
   /// then it is everywhere; and over how much of the picture's side a line of sight is asked for each pixel: 1, 0.5 or 0.25.
   shader:uint = 4294967295 (id: 4);
-  low:Vec3 (id: 5);
+  low:Vec3 (id: 5);  // of a Cloud too: where all of it ever is; neither: the engine finds that, of rows by a formula anew for each frame
   high:Vec3 (id: 6);
   detail:double = 1 (id: 7);  // of a Cloud too
-  cloud:CloudWords (id: 8);    // of a Cloud, which has it
+  cloud:CloudOf (id: 8);      // of a Cloud, which has it
 }
 
 /// How the values of two samples of a Column mix, x the earlier's, y the later's and w the way between them, and what

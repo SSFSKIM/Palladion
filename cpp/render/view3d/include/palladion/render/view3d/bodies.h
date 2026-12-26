@@ -31,7 +31,7 @@ namespace palladion::render::view3d {
 
 inline constexpr char kBodies[] = "engine.bodies", kCloudShapes[] = "engine.clouds.shape", kCloudsGrown[] = "engine.clouds.grown", kCloudNoise[] = "engine.clouds.noise", kCloudSent[] = "engine.clouds.sent",
                       kCloudLight[] = "engine.clouds.light", kSpace[] = "engine.space";
-inline constexpr char kBodiesForm[] = "bodies.v3", kCloudShapesForm[] = "clouds.shape.v8", kCloudsGrownForm[] = "clouds.grown.v4", kCloudNoiseForm[] = "clouds.noise.v4", kCloudSentForm[] = "clouds.sent.v1",
+inline constexpr char kBodiesForm[] = "bodies.v3", kCloudShapesForm[] = "clouds.shape.v9", kCloudsGrownForm[] = "clouds.grown.v5", kCloudNoiseForm[] = "clouds.noise.v4", kCloudSentForm[] = "clouds.sent.v1",
                       kCloudLightForm[] = "clouds.light.v3", kBodiesPort[] = "bodies";
 enum BodiesComponent : std::uint32_t { BodiesWhole, BodiesPlaces };
 
@@ -47,6 +47,7 @@ struct CloudAtlas {
     double grown;               // by how much its balls are larger, since lumps are eaten into them
     double top;                 // of its highest ball
     bool comes;                 // what the noise makes there is another place's: it grows, or its sheet is drawn out
+    bool travels;               // its balls go about, and nobody says where they ever are
   };
   std::vector<Grid> grids;       // of each shape once
   std::vector<std::uint32_t> of; // by the clouds' order in the frame

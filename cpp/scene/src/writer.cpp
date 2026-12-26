@@ -24,7 +24,7 @@
 #include "palladion/eval/curve_clip.h"
 #include "palladion/eval/lattice_lines.h"
 #include "palladion/eval/trail.h"
-#include "palladion/scene/clouds.h"
+#include "cloud_rows.h"
 #include "palladion/scene/compose.h"
 #include "palladion/scene/encoder.h"
 #include "palladion/scene/hashes.h"
@@ -3584,7 +3584,7 @@ std::optional<Density> Writer::density(const Scene& s0, std::uint32_t i) {
   }
   if (a.kind == Density::Kind::Cloud) {
     const auto& use = o_.clouds.at(i);
-    const float depth = use.depth;
+    const float depth = p.density.cloud->thick;
     const Pose at = pose(s0, i);
     const auto t = [&](std::size_t k) { return double(at.turn[k]); };
     const double size = std::cbrt(std::fabs(t(0) * (t(5) * t(10) - t(9) * t(6)) - t(4) * (t(1) * t(10) - t(9) * t(2)) + t(8) * (t(1) * t(6) - t(5) * t(2))));
@@ -3596,10 +3596,14 @@ std::optional<Density> Writer::density(const Scene& s0, std::uint32_t i) {
         c = f32((1 - s * s) / (1 - kCloudForward * s * s));
       }
     if (!(opacity > 0) || !(size > 0)) return std::nullopt;
-    if (use.ages) {
-      a.cloud = std::make_shared<const Cloud>(named_cloud(use.words, n[P::Age][0], *use.ages).cloud);
-      if (a.cloud->balls.empty()) return std::nullopt;
+    const double age = n[P::Age][0];
+    if (!use.cloud) {
+      const Scene its = e_.seen_by(s0, i);
+      a.cloud = std::make_shared<const Cloud>(cloud_of(puffs_at(*e_.rows, *p.density.cloud, {its.time, its.reads}, use.from), age, use.always ? &*use.always : nullptr));
+    } else if (use.always) {
+      a.cloud = std::make_shared<const Cloud>(cloud_of(*use.puffs, age, &*use.always));
     }
+    if (a.cloud->balls.empty()) return std::nullopt;
   }
   if (!(a.amount > 0) || (!a.covers && a.color == Vec3{})) return std::nullopt;  // a NaN shows nothing
   return a;

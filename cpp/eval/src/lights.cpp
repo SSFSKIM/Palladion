@@ -127,15 +127,18 @@ bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
       if (!(a->height() >= 0) || !std::isfinite(a->height())) wrong(kDensity, "has a height that is not a finite number of at least 0");
       if (!haze && a->height() != 0) wrong(kDensity, "states a height, which only a Haze has");
       if (haze && !a->covers()) wrong(kDensity, "is a Haze that covers nothing");
-      const S::CloudWords* w = a->cloud();
-      if (const bool cloud = a->kind() == S::DensityKind::Cloud; cloud != (w != nullptr)) wrong(kDensity, cloud ? "is a Cloud, and nothing says what it is like" : "states what a Cloud is like, and is none");
+      const S::CloudOf* w = a->cloud();
+      if (const bool cloud = a->kind() == S::DensityKind::Cloud; cloud != (w != nullptr)) wrong(kDensity, cloud ? "is a Cloud, and nothing says what it is made of" : "states what a Cloud is made of, and is none");
       else if (cloud) {
+        const auto length = [](double v) { return v >= 0 && std::isfinite(v); };
+        const auto share = [](double v) { return v >= 0 && v <= 1; };
         if (!a->covers()) wrong(kDensity, "is a Cloud that covers nothing");
         if (a->core() != S::DensityT().core) wrong(kDensity, "states a core, which a Cloud does not have");
-        if (a->shader() != 0xFFFFFFFFu || a->low() || a->high()) wrong(kDensity, "states a shader or a box, which only what a shader draws has");
-        if (w->kind() > S::CloudKind::MAX) wrong(kDensity, "is a Cloud of no kind");
-        if (!(w->height() >= 0.05 && w->height() <= 5)) wrong(kDensity, "is a Cloud whose height is not from 0.05 to 5 of its width");
+        if (a->shader() != 0xFFFFFFFFu) wrong(kDensity, "is a Cloud and states a shader");
+        if (!length(w->heads_wide()) || !length(w->edge()) || !length(w->thick())) wrong(kDensity, "is a Cloud whose heads, edge or thickness is not a finite number of at least 0");
+        if (!share(w->ragged())) wrong(kDensity, "is a Cloud of which not 0 to 1 is ragged");
         if (!std::isfinite(w->wind())) wrong(kDensity, "is a Cloud in a wind whose direction is not finite");
+        if (const S::Vec3* v = w->seed(); v && !(share(v->x()) && share(v->y()) && share(v->z()))) wrong(kDensity, "is a Cloud whose seed is not three numbers from 0 to 1");
       }
       if (cloud_or_shader && a->detail() != 1 && a->detail() != .5 && a->detail() != .25) wrong(kDensity, "has a detail that is not 1, 0.5 or 0.25");
       if (const bool shader = a->kind() == S::DensityKind::Shader; !shader) {
@@ -143,10 +146,10 @@ bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
       } else {
         if (!a->covers()) wrong(kDensity, "is drawn by a shader and covers nothing: the shader says what it lets through");
         if (a->core() != S::DensityT().core) wrong(kDensity, "states a core, which what a shader draws does not have");
-        const S::Vec3 *lo = a->low(), *hi = a->high();
-        const auto between = [](double x, double y) { return x < y && std::isfinite(x) && std::isfinite(y); };
-        if (!lo != !hi || (lo && !(between(lo->x(), hi->x()) && between(lo->y(), hi->y()) && between(lo->z(), hi->z())))) wrong(kDensity, "has a box that is not from low to high along each axis");
       }
+      const S::Vec3 *lo = a->low(), *hi = a->high();
+      const auto between = [](double x, double y) { return x < y && std::isfinite(x) && std::isfinite(y); };
+      if (cloud_or_shader && (!lo != !hi || (lo && !(between(lo->x(), hi->x()) && between(lo->y(), hi->y()) && between(lo->z(), hi->z()))))) wrong(kDensity, "has a box that is not from low to high along each axis");
       return;
     }
     const S::Light* l = n.kind_as_Light();

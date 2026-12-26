@@ -515,7 +515,14 @@ constexpr double kMostCells = 3.5e6, kLeastCells = 2.5e4, kLongest = 480, kFines
 void lay(CloudAtlas& out, CloudAtlas::Grid& g, const std::array<double, 3>& lo, const std::array<double, 3>& hi, double least, double most) {
   const double longest = std::max({hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]});
   g.cell = g.cloud->lump > 0 ? std::max({kFinest * g.cloud->billow, std::cbrt((hi[0] - lo[0]) * (hi[1] - lo[1]) * (hi[2] - lo[2]) / most), longest / kLongest}) : std::clamp(least / 8, longest / kMostAlong, longest / 32);
-  for (std::size_t k = 0; k < 3; ++k) {  // a cell around it that is empty
+  if (g.travels) {  // the cells lie on one lattice, of a few lengths, wherever its box is by now: else the light and the heads would crawl
+    const double fine = kFinest * g.cloud->billow;
+    g.cell = fine * std::exp2(std::ceil(4 * std::log2(g.cell / fine) - 1e-6) / 4);
+    for (std::size_t k = 0; k < 3; ++k) {
+      const double first = std::floor(lo[k] / g.cell) - 1;
+      g.low[k] = first * g.cell, g.cells[k] = U(std::ceil(hi[k] / g.cell) + 1 - first);
+    }
+  } else for (std::size_t k = 0; k < 3; ++k) {  // a cell around it that is empty
     g.cells[k] = U(std::ceil((hi[k] - lo[k]) / g.cell - 1e-6)) + 2;
     g.low[k] = .5 * (lo[k] + hi[k]) - .5 * g.cells[k] * g.cell;
   }
@@ -539,7 +546,9 @@ CloudAtlas cloud_atlas(const scene::Scene3& s) {
     double least = INFINITY;
     CloudAtlas::Grid g{};
     g.cloud = d.cloud.get(), g.top = -INFINITY;
-    g.comes = d.cloud->ages || std::ranges::any_of(d.cloud->balls, [](const auto& b) { return b.sheet > 0; });
+    const bool goes = std::ranges::any_of(d.cloud->balls, [](const auto& b) { return b.moved != std::array<float, 3>{}; });
+    g.comes = d.cloud->billow > 0 && (d.cloud->ages || goes || std::ranges::any_of(d.cloud->balls, [](const auto& b) { return b.sheet > 0; }));
+    g.travels = goes && !d.cloud->ages && d.cloud->lump > 0;
     const double lump = d.cloud->lump;
     g.grown = .25 * lump;
     for (const auto& b : d.cloud->balls) {

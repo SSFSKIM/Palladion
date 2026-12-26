@@ -603,13 +603,13 @@ struct OpenedScene::Impl {
   std::shared_ptr<const std::vector<detail::StillTimes>> card_times;  // when what each shows changes, in its own space
   std::vector<std::uint32_t> lights;
   std::vector<std::uint32_t> densities;
-  /// Of those that are Clouds: what each is made of, full grown, and its optical depth for a unit of its own; and of one whose
-  /// Age isn't 1 for good, its words and the box of all its ages, from which a frame makes it.
+  /// Of those that are Clouds: its rows, and the cloud of them at the age 1, for one whose rows never change, else null; where all of it ever is, if its Age isn't 1 for good or its node says so; and of rows that move by samples
+  /// alone, from where each has come, which is where it was first.
   struct CloudUse {
+    std::shared_ptr<const Puffs> puffs;
     std::shared_ptr<const Cloud> cloud;
-    float depth = 0;
-    CloudWords words;
-    std::optional<CloudBox> ages;
+    std::optional<CloudBox> always;
+    std::vector<std::array<float, 3>> from;
   };
   std::map<std::uint32_t, CloudUse> clouds;
   /// The Footage nodes, each with what is made again where its picture is another: by draw_slot and picture_slot, all that

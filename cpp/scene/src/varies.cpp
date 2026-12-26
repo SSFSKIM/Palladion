@@ -138,7 +138,7 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
       }
       geometry_time_[i] = time;
     }
-    if (p.copies && p.copies->time) {  // its rows: with the samples of their tables, and with the time in what works them out
+    if (const eval::NodePrep::RowsUse* rows = p.uses_rows(); rows && rows->time) {  // its rows: with the samples of their tables, and with the time in what works them out
       geometry_time_[i] = 1;
       std::vector<TimeChange> changes;
       // Where the time itself is in a formula, the GPU works it out, and what it is given is each instant's own (as of a
@@ -146,8 +146,8 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
       const auto by_time = [](const std::shared_ptr<const eval::RowAsk>& ask) {
         return ask && std::ranges::any_of(ask->plan.values, [](const eval::RowPlan::Value& v) { return std::ranges::count(v.leaves, eval::kNone) > 0; });
       };
-      if (!own.of(p.copies->outputs) || (!by_time(p.copies->places) && !by_time(p.copies->looks) && times.of(p.copies->outputs, changes))) {
-        if (p.copies->sampled_until > 0) changes.push_back({0, p.copies->sampled_until});
+      if (!own.of(rows->outputs) || (!(p.copies && (by_time(p.copies->places) || by_time(p.copies->looks))) && times.of(rows->outputs, changes))) {
+        if (rows->sampled_until > 0) changes.push_back({0, rows->sampled_until});
         TimeChanges::join(changes);
         keep(geometry_at(i), changes);
       }
