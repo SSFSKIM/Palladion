@@ -587,8 +587,9 @@ class Stage {
   struct Around {
     Vec sky{1, 1, 1}, fill{1, 1, 1};
     std::optional<Vec> to;  // where that sky is, past clear things
+    Vec glint;              // what lamps send on along it by faces of these, where they are asked for
   };
-  Around around(const Spot& spot, const Vec& way) const;
+  Around around(const Spot& spot, const Vec& way, bool lamps = false) const;
   bool own_grain(const Spot& spot, const Vec& way, const Meeting& meeting) const;
   /// Calls `met(Meeting, reach)` for all that a ray meets of every body, as Tree::walk does, with the body's place among
   /// the world's bodies; and for the faces of those that are cut.

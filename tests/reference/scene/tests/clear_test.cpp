@@ -375,6 +375,25 @@ TEST(ExactClear, TheFillLosesWhatItKeeps) {
   EXPECT_LT(m.radiance.y, 0.5 * 0.55);
 }
 
+TEST(ExactClear, AMirrorBelowIt) {
+  // A mirror under a thick pane shows the lamp that the pane lets through, whether or not it is asked what else stands about it.
+  World w = even({});
+  Lamp sun;
+  sun.name = "sun", sun.lux = 2, sun.across = 0.2, sun.to = unit({-0.6, 0, 0.8});
+  w.lamps = {sun};
+  w.camera = looking(unit({0.6, 0, 0.8}), 0.02, 0.05, {0, 0, -1});
+  Body mirror = sheet_of("mirror", {0, 0, -1}, 40);
+  mirror.color = kOne, mirror.metalness = 1, mirror.roughness = 0.1;
+  w.bodies = {mirror};
+  const double bare = seen(Stage(w), 1 << 14).radiance.x, f = fresnel(0.8, 1.5);
+  w.bodies = {clear_of(box_of("pane", {-40, -40, 0}, {40, 40, 0.1}), 1.5), mirror};
+  for (const int steps : {0, 1}) {
+    w.steps = steps;
+    const Mean m = seen(Stage(w), 1 << 15);
+    EXPECT_NEAR(m.radiance.x, bare * (1 - f) * (1 - f) / (1 - f * f), 0.01 * bare + 4 * m.error.x) << steps << " steps, known to " << m.error.x;
+  }
+}
+
 TEST(ExactClear, WhatIsNotDrawn) {
   World w = even(kOne);
   Body open = box_of("open", {-1, -1, -1}, {1, 1, 1});

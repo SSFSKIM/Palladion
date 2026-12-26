@@ -1033,26 +1033,27 @@ double Stage::clear(const Spot& s, const Vec& way, double reach, const Lamp& lam
   return air.through();
 }
 
-Stage::Around Stage::around(const Spot& s, const Vec& way) const {
+Stage::Around Stage::around(const Spot& s, const Vec& way, bool lamps) const {
   ++rays();
   const double reach = world_.fill.reach;
   double nearest = std::numeric_limits<double>::infinity();
   thread_local std::vector<std::pair<double, double>> thin;  // see-through ones: how far off, how opaque
   thin.clear();
-  // Past the fill's reach it matters only whether anything stands there, and that only for the sky.
+  Faces clears;
+  faces({s.start(way), way}, std::numeric_limits<double>::infinity(), s.eye, clears);
+  const Face* const first = clears.first();
+  const double upto = first ? touching(*first, {s.start(way), way}) : std::numeric_limits<double>::infinity();
+  // Past the fill's reach it matters only whether anything stands there, and that only for the sky, which past a clear face comes another way.
   const double own = far_side(s, way);
-  walk({s.start(way), way}, skylit_ ? nearest : reach, [&](const Meeting& m, double& r) {
+  walk({s.start(way), way}, skylit_ || first ? nearest : reach, [&](const Meeting& m, double& r) {
     const Body& b = world_.bodies[m.body];
     if (m.body == s.body && m.at <= own) return;
     if (b.display_referred || own_grain(s, way, m)) return;
     const double o = opacity(b, m);
-    if (o >= 1) nearest = std::min(nearest, m.at), r = filled_ ? std::min(m.at, reach) : 0;
+    if (o >= 1) nearest = std::min(nearest, m.at), r = std::max(filled_ ? std::min(m.at, reach) : 0, first && nearest > upto ? upto : 0);
     else if (o > 0 && b.casts_shadows) thin.push_back({m.at, o});
   });
   Around out;
-  Faces clears;
-  faces({s.start(way), way}, std::numeric_limits<double>::infinity(), s.eye, clears);
-  const Face* const first = clears.first();
   std::erase_if(thin, [&](const auto& t) { return !(t.first < nearest); });
   std::sort(thin.begin(), thin.end());
   // What each thing met gives back of the fill by its distance, times what the ones before it let through.
@@ -1085,9 +1086,8 @@ Stage::Around Stage::around(const Spot& s, const Vec& way) const {
   out.fill += left * gives(nearest);
   // The sky comes by the ways that light goes.
   const Ray ray{s.start(way), way};
-  const double upto = first ? touching(*first, ray) : std::numeric_limits<double>::infinity();
   out.sky = {};
-  if (!skylit_ || nearest <= upto) return out;
+  if (nearest <= upto || !(skylit_ || (lamps && first))) return out;
   for (const auto& t : thin)
     if (t.first <= upto) through *= 1 - t.second;
   out.sky = within(clears, ray, first ? first->at : std::numeric_limits<double>::infinity()) * through;
@@ -1095,7 +1095,8 @@ Stage::Around Stage::around(const Spot& s, const Vec& way) const {
   const auto bits = [](double x) { return std::bit_cast<std::uint64_t>(x); };
   const Point point(mix(bits(way.x) ^ mix(bits(way.y) ^ mix(bits(way.z) ^ mix(bits(s.at.x) ^ bits(s.at.y))))), 0);
   Track t;
-  track(ray, first, s.eye, {.things = false, .lamps = false}, point, 1, t);
+  track(ray, first, s.eye, {.things = false, .lamps = lamps}, point, 1, t);
+  for (const Track::Leg& leg : t.legs) out.glint += out.sky * leg.glint;
   out.sky = t.any ? Vec{} : out.sky * t.left, out.to = t.way;
   return out;
 }
@@ -2229,7 +2230,7 @@ Vec Stage::shade(const Spot& s, const Point& point, std::uint32_t k, const Searc
     for (const Lamp& lamp : world_.lamps) out += lamp_light(s, lamp, point.pair(k++), way, density);
     if (!landed_.empty()) out += thrown_on(s);
   }
-  const bool all = world_.all_light, open_air = skylit_ || filled_ || all, others = steps > 0 || all;
+  const bool all = world_.all_light, open_air = skylit_ || filled_ || all || !(glasses_.empty() || world_.lamps.empty()), others = steps > 0 || all;
   if (!open_air && !others) return out;
 
   // The sky and the fill come from every side: one direction for the matte part and one for the mirrored part.
@@ -2249,10 +2250,10 @@ Vec Stage::shade(const Spot& s, const Point& point, std::uint32_t k, const Searc
   }
   const auto arrives = [&](const Vec& l, double density, const Vec& gloss, std::uint32_t pair, std::uint32_t j, std::uint32_t of) {
     if (all) return gathered(s, l, density, gloss, point.part(j, of), own(pair)) * s.shaded;
-    const Around a = around(s, s.way(l));
+    const Around a = around(s, s.way(l), largest(gloss) > 0 && !world_.lamps.empty());
     const Vec out = a.to ? *a.to : s.frame.out(l), even = world_.sky.from(out) * a.sky + fill * a.fill;
-    if (!world_.sky_mirrored) return even * s.shaded;
-    return (even + (sky_mirrored.from(out) * a.sky + fill_mirrored * a.fill - even) * gloss) * s.shaded;
+    if (!world_.sky_mirrored) return even * s.shaded + a.glint * gloss;
+    return (even + (sky_mirrored.from(out) * a.sky + fill_mirrored * a.fill - even) * gloss) * s.shaded + a.glint * gloss;
   };
   const std::uint32_t mirrored = search.mirrored ? search.mirrored : search.ways;
   const Vec one{1, 1, 1};
