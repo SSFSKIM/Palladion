@@ -128,6 +128,14 @@ struct Cards : eval::test::Rows {
   std::shared_ptr<const scene::OpenedScene> open(bool shadows) {
     t().root = frames(2);
     base(camera(), P::Translation, constant({0, 0, 7}));
+    // Put the named panel after an entire group of unused shadow casters. Pruning
+    // rays by the shader's reads must retain its share, in the correct group.
+    if (shadows)
+      for (U k = 0; k < view3d::kNodeLamps; ++k) {
+        const U other = light();
+        pkg->composition->nodes[other]->kind.AsLight()->casts_shadows = true;
+        base(other, P::Illuminance, constant({double(k + 1)}));
+      }
     const U lamp = light(0, schema::LightKind::Rectangle);
     auto& panel = *pkg->composition->nodes[lamp]->kind.AsLight();
     panel.width = panel.height = kLampSide, panel.casts_shadows = shadows;

@@ -29,7 +29,7 @@ struct Push {
                     // then for each of them place * 4 + lamp
     uint* copies;
     uint room;      // places
-    uint pad;
+    uint group;     // 1 + group of three lamps; zero for the independent node, which asks all
     CastScene scene, glass;
 };
 [[vk::push_constant]] ConstantBuffer<Push> gPlaced;
@@ -100,8 +100,10 @@ void csPlaced(uint3 id : SV_DispatchThreadID) {
     if (i >= min(gPlaced.places->count, gPlaced.room)) return;
     ShadowFrame* f = gPlaced.frame;
     const Spot s = spotAt(f, (&gPlaced.places->first)[i]);
+    const uint skip = gPlaced.group == 0u ? 0u : (&gPlaced.places->first)[i].pad0 >> (3u * (gPlaced.group - 1u));
     uint2 words = 0u;
     for (uint j = 0; j < f->lamps; ++j) {
+        if ((skip & (1u << j)) != 0u) continue;
         float2 all = 0.0;
         bool some = false, less = false;
         for (uint k = 0; k < kFew; ++k) {
@@ -118,7 +120,7 @@ void csPlaced(uint3 id : SV_DispatchThreadID) {
         InterlockedAdd(gPlaced.list[3], 1u, at);
         gPlaced.list[kListHead + at] = i << 2 | j;
         if (at % kAcross == 0u) InterlockedAdd(gPlaced.list[1], 1u);
-        InterlockedMax(gPlaced.list[0], kAcross), InterlockedMax(gPlaced.list[2], 1u);
+        InterlockedMax(gPlaced.list[0], min(kAcross, at + 1u)), InterlockedMax(gPlaced.list[2], 1u);
     }
     gPlaced.shares[2u * i] = words.x, gPlaced.shares[2u * i + 1u] = words.y;
 }

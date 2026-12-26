@@ -797,6 +797,8 @@ void cpu(const CpuContext& c, gpu::DeviceClass cls) {
   const auto word = [&](U at, U value) { put(l.tables + at * sizeof(U), value); };
   word(0, U(l.codes.size())), word(1, l.codes_at), word(2, l.heads_at), word(3, l.run_room), word(4, l.copy_first()), word(5, l.list_room), word(6, U((l.lists - l.points) / sizeof(U)));
   for (U i = 0; i < l.codes.size(); ++i) put(l.tables + (kTables + 4 * i) * sizeof(U), l.codes[i]);
+  const bool casts = (places_of(*c.nodes.front()) & view3d::PlacesInShadow) != 0;
+  const auto where = casts ? view3d::shares_where(*f.source->scene3) : std::array<U, 2>{};
   for (U i = 0; i < d.looks().size(); ++i) {
     const auto& look = d.looks()[i];
     const auto& call = d.calls()[look.call];
@@ -821,6 +823,19 @@ void cpu(const CpuContext& c, gpu::DeviceClass cls) {
     put_own(draw.model[std::min<std::size_t>(k, draw.model.size() - 1)].turn.data(), out.own);
     for (int k = 0; k < 3; ++k) out.own[k][3] = draw.material.base_color[std::size_t(k)];
     out.values = U((l.values - l.looks) / sizeof(U)) + call.values, out.code = call.code, out.lamps = named;
+    // Shadows that the shader cannot observe cost no rays. Open, around and
+    // unshaded are independent of lamp visibility. Any aggregate over shadowed
+    // light needs all lamps; otherwise the named lamps alone are sufficient.
+    constexpr U all = eval::kUsesTogether | eval::kUsesRest | eval::kUsesHighlight | eval::kUsesShine;
+    if (casts && !(l.codes[call.code].reads & all)) {
+      out.pad = ~0u;
+      for (U n = 0; n < 4; ++n) {
+        const U lamp = named >> (8 * n) & 255;
+        if (lamp >= 8) continue;
+        const U share = (where[lamp >> 2] >> (8 * (lamp & 3))) & 255;
+        if (share) out.pad &= ~(1u << (share - 1));
+      }
+    }
     put(l.looks + i * sizeof out, out);
   }
   if (!d.wears().empty()) std::memcpy(to + l.tables + l.wears_at * sizeof(U), d.wears().data(), d.wears().size() * sizeof(FrameData::Wear));
@@ -1030,6 +1045,7 @@ void record(RecordContext& c, const Impl& im) {
       const auto [opaque, sheer] = in_way(node, U(g));
       const auto scene = [&](U at, U other) { return at != view3d::kNoScene ? e->handle(c.uses[4 + at][0]) : other != view3d::kNoScene ? e->handle(c.uses[4 + other][0]) : 0; };
       push.scene = scene(opaque, sheer), push.glass = scene(sheer, opaque);
+      push.group = U(g + 1);
       push.frame = e->address(c.uses[0][0]) + g * (c.sizes.slots[slot_of(node, Casters)] / groups);
       push.shares = e->address(c.uses[2][0]) + g * shadows::placed::shares_bytes(room), push.list = e->address(c.uses[3][0]) + g * shadows::placed::list_bytes(room);
       e->dispatchIndirect(c.pipelines[im.rays + shadows::placed::pipeline(how, sheer != view3d::kNoScene) + U(at == Many)], &push, sizeof push, c.uses[at == Few ? 1 : 3][0], at == Few ? 0 : g * shadows::placed::list_bytes(room));

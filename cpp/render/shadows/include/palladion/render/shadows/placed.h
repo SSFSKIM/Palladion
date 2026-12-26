@@ -37,7 +37,7 @@ void put(const void* frame, const How&, std::uint32_t group, bool opaque, bool s
 
 struct Push {
   std::uint64_t frame, places, shares, list, copies = 0;  // addresses; `copies`: engine.copies' product, where copies move
-  std::uint32_t room, pad = 0;                            // places
+  std::uint32_t room, group = 0;  // places; 1 + lamp group when the caller gives each place a mask in pad[0], else 0
   std::uint64_t scene, glass;                             // handles, the one there is for both where there is one, and zero where there is none
 };
 /// The modules, and of each its two entries: pipeline and the next are `few` and `many`.

@@ -88,7 +88,7 @@ uint triangleOf(uint* from, uint* to) {
 #endif
 }
 // A place more, whose number is given back.
-uint made(Said s, uint triangle, bool front, bool reuse = true) {
+uint made(Said s, uint triangle, bool front, uint skip, bool reuse = true) {
     // Count every slot, including a hit in an earlier table. Sizing by new rays
     // alone would shrink the next frame's hash table until almost every probe missed.
     g.counts->add(1u);
@@ -111,7 +111,7 @@ uint made(Said s, uint triangle, bool front, bool reuse = true) {
     PlaceEntry e;
     e.at = placed.point(s.own), e.normal = octahedral(normal / max(length(normal), 1e-30), 16), e.clear = s.clear;
     e.whose = isCopy(SHADED, triangle) ? kPlaceOfCopy | chunk.place : 1u + drawOf(SHADED, triangle);
-    e.pad0 = e.pad1 = 0u;
+    e.pad0 = skip, e.pad1 = 0u;  // lamp shares the shader does not read
     // Compare the actual inputs to the rays. A hash collision can cost work but
     // cannot give a mark anyone else's light. Never read an earlier point pool.
     for (uint t = 0u; reuse && t < g.count; ++t) {
@@ -125,7 +125,7 @@ uint made(Said s, uint triangle, bool front, bool reuse = true) {
             if (match.x == 0u) break;
             if (match.y >= room) continue;  // a previous table's answer, or a retry
             const PlaceEntry old = entriesOf(h)[match.y];
-            if (old.whose == e.whose && old.normal == e.normal && old.clear == e.clear && all(asuint(old.at) == asuint(e.at)))
+            if (old.whose == e.whose && old.pad0 == skip && old.normal == e.normal && old.clear == e.clear && all(asuint(old.at) == asuint(e.at)))
                 return kEarlier | (t << 24) | match.y;
         }
     }
@@ -150,6 +150,7 @@ void csMerge(uint3 group : SV_GroupID, uint i : SV_GroupIndex) {
     const Said mine = saidAt(from, to);
     if (!mine.lit) return;  // its own point stands
     const bool front = (from[1] >> 31) != 0u;
+    const uint skip = g.looks[from[1] & 0x7fffffffu].pad;
     Slot* slots = (Slot*)slotsOf(g.places, g.room);
     uint slot = mine.hash();
     for (uint k = 0u; k < 16u; ++k, ++slot) {
@@ -158,7 +159,7 @@ void csMerge(uint3 group : SV_GroupID, uint i : SV_GroupIndex) {
         if (who == 0u) {
             who = slots[slot].point.compareExchange(0u, at + 1u);
             if (who == 0u) {
-                slots[slot].number = made(mine, triangleOf(from, to), front);
+                slots[slot].number = made(mine, triangleOf(from, to), front, skip);
                 to[1] = slot;
                 return;
             }
@@ -170,5 +171,5 @@ void csMerge(uint3 group : SV_GroupID, uint i : SV_GroupIndex) {
         }
     }
     // Direct indices bypass the table, so the answer must be local.
-    to[1] = kPlaceNumber | made(mine, triangleOf(from, to), front, false);  // it costs its rays and changes nothing
+    to[1] = kPlaceNumber | made(mine, triangleOf(from, to), front, skip, false);  // it costs its rays and changes nothing
 }
