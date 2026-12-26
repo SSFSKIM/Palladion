@@ -116,6 +116,10 @@ table BakedTrackData {
   dims:uint (id: 1);
   values:[double] (id: 2);
   derivatives:[double] (id: 3);
+  /// Of a Planned StepClip, else 0 and empty. The frame of the clip at which the first sample stands: before it and after
+  /// the last the nearest one holds.
+  first:long (id: 4);
+  jumps:[uint] (id: 5);         // samples, ascending, that hold until the next, where any other goes over into it
 }
 
 /// The verbs of an ExprPath or a LinearPath (package.fbs, C3 AD6): PathVerb values, whose points

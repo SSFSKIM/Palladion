@@ -1,6 +1,6 @@
 # cpp/daemon/jobs/ — owner K9 (C1 FD2, FD3, FD14): the build job's stages (pld_daemon_build: K1's
 # stages with the typeset and blob stages among them, no daemon needed) and palladiond's jobs
-# (pld_daemon_jobs: build, render, sheet, keys, lint, dump, blobs, pick, meter, encode, frame, chunk_plan, chunk_encode, and the CPU jobs
+# (pld_daemon_jobs: build, render, sheet, keys, lint, dump, blobs, pick, meter, frame, chunk_plan, chunk_encode, and the CPU jobs
 # solve, layout_boxes and session.build from their object libraries, registered through
 # PALLADION_DAEMON_JOBS and linked whole into palladiond by
 # cpp/daemon/core). The Python runner's

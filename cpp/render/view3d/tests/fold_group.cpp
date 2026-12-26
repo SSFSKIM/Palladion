@@ -331,7 +331,7 @@ void run(gpu::Device& d, gpu::trace::TraceDevice* trace, const std::shared_ptr<c
   ASSERT_EQ(u.judged.size(), 8u);
   ASSERT_EQ(u.recycling.views, arm.views == 8 && !arm.bounded ? 0u : 8u) << u.recycling.declined;
   ASSERT_EQ(std::ranges::count(u.needed, NeededInput::Verdict::Granted, &NeededInput::verdict), !arm.bounded ? 0 : arm.views > 1 ? 7 : 6);
-  out.reserved = u.reservation.total();
+  out.reserved = u.reservation.total() + u.reservation.queueScratch + u.reservation.queueTextures;
   const auto box = frame.middle_bounds();
   out.active = arm.bounded ? double(frame.active()) * 64 / (double(width) * height) : 1;
   out.box = double(box.x1 - box.x0) * (box.y1 - box.y0) / (double(width) * height);

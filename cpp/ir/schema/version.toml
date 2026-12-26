@@ -73,10 +73,12 @@
 # 71: what a shader draws in space: ShaderPoint.AlongRay, DensityKind.Shader, Density.shader, low,
 #     high and detail.
 # 72: solids cut open: Cutter and CutterShape, Node.cut_by, Surface.body, Surface.body_with and CutColor.
-# 73: a mesh whose points are given at moments of time: SampledMesh with its ShapeSamples, ShapeBetween, ShapeMesh, ColorBy.of, and a
+# 73: names that the build places: Composition.names (Names, Name, NamePlace, NameStand), StepSource.Planned, and
+#     BakedTrackData.first and jumps.
+# 74: a mesh whose points are given at moments of time: SampledMesh with its ShapeSamples, ShapeBetween, ShapeMesh, ColorBy.of, and a
 #     Surface's SampleTime. A shader's surface below Copies with values of the row, a copy's own Opacity, and a shader's surface that
 #     lets light through (no new fields). A surface that shuts a space in, which a camera inside sees from within: Surface.closed, closed_box.
-# 74 (the number is given at the merge): in the finish a veil of light and darker corners, Glare and Vignette, and a snapshot's; a point
+# 75: in the finish a veil of light and darker corners, Glare and Vignette, and a snapshot's; a point
 #     of light: DensityKind.Point.
-version = 74
-fingerprint = "6f80e52235226de65e4298072a81ad3ca5fb09d4148bc94d335895c4dd10cc39"
+version = 75
+fingerprint = "1f4a4ba231f81e2c6c26ffa49e6f02a2c4e90d9dcd309c53a405ef1642e8f0ef"

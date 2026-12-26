@@ -30,6 +30,15 @@ constexpr bool overlays_fit(std::size_t n) { return n < 3 || n == 4 || n == kOve
 constexpr bool steps_fit(U n) { return n == 2 || (n && n % 4 == 0); }
 inline constexpr Address kOverlayRef = 16;
 inline constexpr Address kRefsEnd = kOverlays * kOverlayRef + 16;  // after the views': the overlays, then the filter between texels
+// shape.slang's.
+struct ShapePush {
+  Address ends, now, from, to, indices;
+  float scale, code;
+  U cull, under;
+  float ahead;
+  U none = 0;
+  Address nearest = 0, given = 0;
+};
 struct Params {
   U width, height, tiles_across, tiles_down;
   float apart, tolerance;

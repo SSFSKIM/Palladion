@@ -94,6 +94,9 @@ struct Expectation {
   /// Pixels that must show the expectation's code itself, whatever the tolerance (1 per pixel; 0: the
   /// tolerance); empty: none.
   std::vector<std::uint8_t> exact;
+  /// The same for a renderer that takes solids by the area they have of a pixel and not by its samples: other than `linear` only
+  /// where no drawing covers the pixel in part, for what one hides there the samples tell. Empty: not stated.
+  std::vector<Rgb> by_area;
 };
 
 /// What a fixture's build returns: the renderer's inputs and the expectation.

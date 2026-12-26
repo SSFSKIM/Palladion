@@ -33,7 +33,7 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
       {"Composition", {"nodes", "background", "background_of", "look", "generated", "effects", "finish",
                        // read by the evaluator, or of 2D, sound and time
                        "expr", "tracks", "timing", "cues", "frame_size", "narrations", "reads", "layout_poses", "view_group", "sounds", "claims",
-                       "column_reads"}},
+                       "column_reads", "names"}},
       {"Node", {"parent", "key", "type_name", "kind", "properties", "blend", "part", "isolate", "label",
                 "id", "embedding", "domain", "shown_frame", "own_time", "at_opening",  // as evaluated
                 "provenance", "layout_item", "avoid", "mask_kind",

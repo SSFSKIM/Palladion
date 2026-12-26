@@ -403,6 +403,10 @@ TEST(Judge, MultiStepEntitiesAreStepZeros) {
   EXPECT_EQ(built("swap-steps-a").expect.entity.at(12345), 100u);
   EXPECT_EQ(built("swap-steps-b").expect.entity.at(12345), 1u);
   EXPECT_EQ(built("swap-steps-a-display").expect.entity.at(12345), 100u);
+  // Column 960, whose first sample the overlay of pair b is not over: it is over two of the others.
+  EXPECT_EQ(built("swap-pixel-b").expect.entity.at(959), 1u);
+  EXPECT_EQ(built("swap-pixel-b").expect.entity.at(960), 100u);
+  EXPECT_EQ(built("swap-pixel-a").expect.entity.at(961), 0u);
 }
 
 TEST(Judge, SwapPixelEntitiesFollowSampleZero) {
