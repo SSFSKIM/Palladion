@@ -642,7 +642,7 @@ class Stands(object):
 
 
 # What an open shutter makes of a layer in the world: seen at one instant, or smeared by its own movement and the
-# camera's. What moves inside it is never smeared.
+# camera's. A move that takes all that it shows along alike is its own; what moves inside it otherwise is never smeared.
 class LayerShutter(object):
     Sharp = 0
     Blurred = 1

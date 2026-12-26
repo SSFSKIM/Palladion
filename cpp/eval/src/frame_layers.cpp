@@ -240,6 +240,52 @@ bool FrameLayers::lens_is_finite() {
   return false;
 }
 
+std::array<double, 6> FrameLayers::together(std::uint32_t l, std::int64_t t) {
+  constexpr std::array<double, 6> kStays{1, 0, 0, 1, 0, 0};
+  const std::uint32_t node = e_.layers[l].node;
+  const EvaluatedScene &then = at(t), &now = at(middle_);
+  struct Part {
+    std::uint32_t node;
+    Mat4 then, now;  // of what is above it, in the layer's space
+  };
+  constexpr Mat4 kHere{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  std::vector<Part> parts;
+  for (std::uint32_t c : e_.nodes[node].children) parts.push_back({c, kHere, kHere});
+  // A hundredth of a pixel, or so, for a part as large as the frame.
+  const double close = 1e-5;
+  const LayerMap& seen = e_.layout_of(l, choice_[l] - 1).laid.seen;
+  const double shift = close * e_.frame_size[1] / std::max(1e-9, std::hypot(seen.affine[0], seen.affine[1]));
+  std::optional<std::array<double, 6>> one;
+  if (e_.nodes[node].draws_2d()) one = kStays;  // with it what it shows itself moves, and here nothing does
+  for (std::size_t k = 0; k < parts.size(); ++k) {
+    Part p = parts[k];
+    const NodePrep& prep = e_.nodes[p.node];
+    if (!now.nodes[p.node].visible) continue;
+    p.then = multiply(p.then, then.nodes[p.node].local), p.now = multiply(p.now, now.nodes[p.node].local);
+    for (std::uint32_t c : prep.children) parts.push_back({c, p.then, p.now});
+    if (!prep.draws_2d()) continue;
+    if (prep.whole && prep.fill_paint && prep.fill_paint->soft) {  // a shadow or a glow: it goes with what casts it, a part too
+      std::int32_t up = std::int32_t(prep.fill_paint->source);
+      while (up >= 0 && std::uint32_t(up) != node) up = e_.nodes[std::size_t(up)].parent;
+      if (up < 0) return kStays;
+      continue;
+    }
+    const std::array<double, 6> a = affine2(p.now), b = affine2(p.then);
+    const double area = a[0] * a[3] - a[1] * a[2];
+    if (!(std::abs(area) > 0) || !std::isfinite(area)) return kStays;
+    const std::array<double, 6> back{a[3] / area, -a[1] / area, -a[2] / area, a[0] / area,
+                                     (a[2] * a[5] - a[3] * a[4]) / area, (a[1] * a[4] - a[0] * a[5]) / area};
+    const std::array<double, 6> by = a == b ? kStays : after(b, back);
+    if (!std::ranges::all_of(by, [](double v) { return std::isfinite(v); })) return kStays;
+    if (!one) one = by;
+    for (int i = 0; i < 4; ++i)
+      if (std::abs(by[i] - (*one)[i]) > close) return kStays;
+    const std::array<double, 6>& o = *one;
+    if (std::hypot(o[0] * a[4] + o[2] * a[5] + o[4] - b[4], o[1] * a[4] + o[3] * a[5] + o[5] - b[5]) > shift) return kStays;
+  }
+  return one.value_or(kStays);
+}
+
 std::vector<FrameLayers::Picture> FrameLayers::pictures() {
   std::vector<Picture> out;
   if (!world_) return out;
@@ -282,7 +328,7 @@ std::vector<FrameLayers::Picture> FrameLayers::pictures() {
       on.map = over_the_shutter(!entry.blurred, [&](std::int64_t t) -> std::optional<Mat4> {
         const std::optional<Placed> then = seen(l, t);
         if (!then) return std::nullopt;
-        const auto columns = facing(after(*then->whole, Homography::of(drawn->back)), *camera(t), then->z);
+        const auto columns = facing(after(*then->whole, Homography::of(after(together(l, t), drawn->back))), *camera(t), then->z);
         const Eye eye = eye_of(*camera(t));
         Mat4 m{};
         for (std::size_t k = 0; k < 4; ++k) m[k] = columns[0][k], m[4 + k] = columns[1][k], m[12 + k] = columns[2][k];
@@ -298,8 +344,10 @@ std::vector<FrameLayers::Picture> FrameLayers::pictures() {
     while (first > 0 && entries[first].as_seen && entries[first - 1].stands != S::Stands::Flat) --first;
     p.laid = e_.layout_of(l, first).laid.seen;
     if (entry.blurred && closes_ > opens_) {
-      const std::optional<Placed> first = seen(l, opens_), last = seen(l, closes_);
+      std::optional<Placed> first = seen(l, opens_), last = seen(l, closes_);
       if (!first || !last) continue;
+      first->map.affine = after(first->map.affine, together(l, opens_));
+      last->map.affine = after(last->map.affine, together(l, closes_));
       if (!p.leans && !(first->map == now->map && now->map == last->map)) p.seen = {first->map, now->map, last->map};
       if (planes_) p.ends = {float(first->z), float(last->z)};
     }
@@ -406,7 +454,7 @@ std::vector<FrameLayers::Plane> FrameLayers::planes() {
       const std::optional<OnPlane> on = e_.on_plane(l, choice_[l] - 1, StepScene(const_cast<EvaluatedScene&>(sc)), why);
       if (!on) return fault(node, why), std::nullopt;
       if (!on->place) return std::nullopt;
-      Homography h = after(*on->place, Homography::of(own(node, sc).map));
+      Homography h = after(*on->place, Homography::of(after(own(node, sc).map, together(l, t))));
       if (p.stretch) h = after(h, Homography::of(drawn->back));
       if (!finite(h.m) || !finite(on->plane.origin) || !finite(on->plane.u) || !finite(on->plane.v))
         return fault(node, "its place on its plane is not finite"), std::nullopt;

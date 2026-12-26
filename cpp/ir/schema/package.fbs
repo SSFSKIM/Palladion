@@ -1513,7 +1513,7 @@ enum Part : ubyte {
 enum Stands : ubyte { World = 0, Flat = 1, Fixed = 2 }
 
 /// What an open shutter makes of a layer in the world: seen at one instant, or smeared by its own movement and the
-/// camera's. What moves inside it is never smeared.
+/// camera's. A move that takes all that it shows along alike is its own; what moves inside it otherwise is never smeared.
 enum LayerShutter : ubyte { Sharp = 0, Blurred = 1 }
 
 /// What an entry that stands in the world stands on: a card that faces the camera, or a plane fixed in the world, on which
