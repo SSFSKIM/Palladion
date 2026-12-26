@@ -152,6 +152,7 @@ struct Lit {
   U material_room = 0;                          // records of the next
   U reach = 0;                                  // bytes from `camera`
   Bytes material_rest = 0, material_first = 0;  // an address, a handle
+  Bytes moved = 0;                              // an address, or null
   Mirror mirror;
   Bytes through_heads = 0, through_entries = 0, through_looks = 0;
 };
@@ -194,6 +195,7 @@ void read_shares(PassTemplate& pass, const NodeShape& node, U port, U stage) {
 
 void uses(PassTemplate& pass, const NodeShape& node) {
   read(pass, node, Seen, kSeen, gpu::kStageCompute);
+  if (constexpr U moved[] = {SurfacesMoved}; !node.inputs[Formulas].empty()) read(pass, node, Seen, moved, gpu::kStageCompute);
   read_shares(pass, node, Shares, gpu::kStageCompute);
   read(pass, node, AllRound, kRound, gpu::kStageCompute);
   read(pass, node, Mirrored, kMirror, gpu::kStageCompute);
@@ -386,6 +388,8 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
     return ManyShares{e.address(tables), e.address(rest), e.handle(use(port, element, ManyLight)), U(bytes_of(rest) / 8), U(t.blocks), U(t.alone), U((bytes_of(tables) - t.alone) / kManyAloneBytes), t.across, t.down};
   };
   if (std::ranges::contains(c.tmpl.uses, SlotRef::input(Seen, 0, SurfacesRest), &UseTemplate::slot)) lit.surfaces = surfaces(Seen, 0);  // engine.shutter.glass reads their raster alone
+  if (const auto it = std::ranges::find(c.tmpl.uses, SlotRef::input(Seen, 0, SurfacesMoved), &UseTemplate::slot); it != c.tmpl.uses.end())
+    if (const U moved = c.uses[std::size_t(it - c.tmpl.uses.begin())].at(0); bytes_of(moved) > sizeof(U)) lit.moved = e.address(moved);
   // Beside those of many the lamps' places alone, for what is asked at places of their own (materials.cpp).
   const auto where = [&](LampShares& of) { if (nodes_hold(*f.source->scene3)) of.where = shares_where(*f.source->scene3); };
   if (many && !in.at(Shares).empty()) lit.many = many_of(Shares, 0), lit.kinds |= kMany, where(lit.shares);
@@ -419,7 +423,7 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
     std::memcpy(words.data() + words.size() - kLitWords - kFrontWords, &front, sizeof front);
     for (U glass = 0; glass < 2 && makes_through(kind_of(*c.nodes.front())); ++glass) {
       Lit of = lit;
-      of.surfaces = front.surfaces[glass], of.shares = front.shares[glass], of.many = front.many[glass], of.around = front.around[glass];
+      of.surfaces = front.surfaces[glass], of.shares = front.shares[glass], of.many = front.many[glass], of.around = front.around[glass], of.moved = 0;
       of.kinds = (lit.kinds & ~kMany) | (lit.kinds & kMany << 1 ? kMany : 0);
       std::memcpy(words.data() + glass * kLitWords, &of, sizeof of);
     }

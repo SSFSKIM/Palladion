@@ -167,7 +167,7 @@ TEST(GlyphChoiceEval, OnlyAChoiceValidationDeferredIsCheckedAtTheBake) {
 }
 
 TEST(GlyphChoiceEval, ABuildThatSkipsTheBakeStageIsRefusedForAnUncheckedDeferredChoice) {
-  // finish() refuses a deferred choice no bake stage checked, as it refuses a Morph with no bake:
+  // finish() refuses a deferred choice no bake stage checked, as it refuses a captured outline with no bake:
   // without the check, an invalid constant choice would close into a package that
   // draws nothing and says nothing. A bake before the typesetting has bound the glyph checks
   // nothing and leaves it owed; the bake after it empties the list, and then the build closes.
