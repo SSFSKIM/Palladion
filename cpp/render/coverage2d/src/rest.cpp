@@ -17,6 +17,7 @@ using maps::Box;
 struct Triangle {
   std::array<double, 3> l1, l2;  // shares as forms of a place in pixels
   std::array<std::array<double, 2>, 3> at, rest;  // its corners, in pixels and at rest
+  std::array<uint32_t, 3> corner;
 };
 
 double distance(const Triangle& t, double x, double y) {  // of its middle
@@ -24,11 +25,11 @@ double distance(const Triangle& t, double x, double y) {  // of its middle
 }
 }  // namespace
 
-uint32_t Nets::add(const scene::Rest& rest, const scene::Affine2d& px, int width, int height) {
-  for (const auto& [hash, map, at] : known_)
-    if (hash == rest.hash && map == px) return at;
+uint32_t Nets::add(const scene::Rest& rest, const scene::Affine2d& px, int width, int height, bool smooth) {
+  for (const auto& [hash, map, is_smooth, at] : known_)
+    if (hash == rest.hash && map == px && is_smooth == smooth) return at;
   const auto known = [&](uint32_t at) {
-    known_.emplace_back(rest.hash, px, at);
+    known_.emplace_back(rest.hash, px, smooth, at);
     return at;
   };
   if (!rest.net || rest.corners.size() != rest.net->places.size()) throw std::invalid_argument("coverage2d: a net without its corners");
@@ -56,14 +57,14 @@ uint32_t Nets::add(const scene::Rest& rest, const scene::Affine2d& px, int width
     for (size_t k = 0; k < 3; ++k) {
       const uint32_t c = rest.net->triangles[i + k];
       if (c >= corners.size()) throw std::invalid_argument("coverage2d: a net's triangle without a corner");
-      t.at[k] = corners[c], t.rest[k] = {double(rest.net->places[c][0]), double(rest.net->places[c][1])};
+      t.at[k] = corners[c], t.rest[k] = {double(rest.net->places[c][0]), double(rest.net->places[c][1])}, t.corner[k] = c;
     }
     const auto twice = [](const auto& p) { return (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[1][1] - p[0][1]) * (p[2][0] - p[0][0]); };
     double area = twice(t.at), before = twice(t.rest);
     // Without a height that single precision can hold beside its length, or without a place.
     if (const double longest = side(t.at); !(std::fabs(area) >= longest * std::max(1e-3, 1e-6 * longest) && std::fabs(area) <= 1e18)) continue;
     if (first == 0) first = before;
-    if (before * first < 0) std::swap(t.at[1], t.at[2]), std::swap(t.rest[1], t.rest[2]), area = -area, before = -before;
+    if (before * first < 0) std::swap(t.at[1], t.at[2]), std::swap(t.rest[1], t.rest[2]), std::swap(t.corner[1], t.corner[2]), area = -area, before = -before;
     const double ax = t.at[0][0], ay = t.at[0][1];
     const double bx = (t.at[2][1] - ay) / area, by = (ax - t.at[2][0]) / area, cx = (ay - t.at[1][1]) / area, cy = (t.at[1][0] - ax) / area;
     t.l1 = {bx, by, -(bx * ax + by * ay)}, t.l2 = {cx, cy, -(cx * ax + cy * ay)};
@@ -179,10 +180,11 @@ uint32_t Nets::add(const scene::Rest& rest, const scene::Affine2d& px, int width
   for (const auto& [cell, i] : named)
     if (number[i] == UINT32_MAX) number[i] = used++;
   auto& w = net.words;
-  const size_t list = NET_HEADER + 2 * cell_count, triangles = (list + many + 3) / 4 * 4;
+  const size_t list = NET_HEADER + 2 * cell_count, triangles = (list + many + 3) / 4 * 4 + (smooth ? size_t(used) * TRIANGLE_WORDS : 0);
   w.assign(triangles + size_t(used) * TRIANGLE_WORDS, 0);
   w[NET_CORNER] = uint32_t(x0 * kCell), w[NET_CORNER + 1] = uint32_t(y0 * kCell), w[NET_COLUMNS] = columns, w[NET_ROWS] = rows, w[NET_SHIFT] = uint32_t(shift);
   w[NET_LIST] = uint32_t(list), w[NET_TRIANGLES] = uint32_t(triangles), w[NET_FOLDED] = turns[0] > 0 && turns[1] > 0 ? turns[1] <= turns[0] ? NET_FOLDS_BACK : NET_FOLDS_ON : 0;
+  if (smooth) w[NET_FOLDED] |= NET_SMOOTH;
   for (uint32_t c = 0, first = 0; c < cell_count; ++c) w[NET_HEADER + 2 * c] = first, w[NET_HEADER + 2 * c + 1] = ends[c], first += std::exchange(ends[c], first);
   for (const auto& [cell, i] : named) w[list + ends[cell]++] = number[i];
   for (size_t c = 0; c < cell_count; ++c)
@@ -198,6 +200,44 @@ uint32_t Nets::add(const scene::Rest& rest, const scene::Affine2d& px, int width
     for (size_t k = 0; k < 3; ++k) r[k] = {f[0] * t.rest[k][0] + f[2] * t.rest[k][1] + f[4] - .5, f[1] * t.rest[k][0] + f[3] * t.rest[k][1] + f[5] - .5};
     real(r[0][0]), real(r[0][1]);
     real(r[1][0] - r[0][0]), real(r[1][1] - r[0][1]), real(r[2][0] - r[0][0]), real(r[2][1] - r[0][1]);
+  }
+  if (smooth) {
+    using Turn = std::array<double, 4>;
+    const auto& f = net.frame;
+    const auto turn = [&](const Triangle& t) {
+      Turn r{};
+      for (size_t s = 0; s < 2; ++s) {
+        const double x = t.rest[s + 1][0] - t.rest[0][0], y = t.rest[s + 1][1] - t.rest[0][1], u = f[0] * x + f[2] * y, v = f[1] * x + f[3] * y;
+        const auto& l = s ? t.l2 : t.l1;
+        r[0] += l[0] * u, r[1] += l[0] * v, r[2] += l[1] * u, r[3] += l[1] * v;
+      }
+      return r;
+    };
+    // Of those about a corner that go round one way: the others are what has folded over there.
+    static thread_local std::vector<std::array<Turn, 2>> about;
+    about.assign(rest.corners.size(), {});
+    const auto back = [](const Triangle& t) { return size_t(t.l1[0] * t.l2[1] - t.l1[1] * t.l2[0] < 0); };
+    const auto large = [](const Triangle& t) {
+      return std::fabs((t.rest[1][0] - t.rest[0][0]) * (t.rest[2][1] - t.rest[0][1]) - (t.rest[1][1] - t.rest[0][1]) * (t.rest[2][0] - t.rest[0][0]));
+    };
+    static thread_local std::vector<std::array<double, 2>> much;
+    much.assign(rest.corners.size(), {});
+    for (const Triangle& t : all) {
+      const Turn by = turn(t);
+      const double counts = large(t);
+      for (const uint32_t c : t.corner) {
+        much[c][back(t)] += counts;
+        for (size_t i = 0; i < 4; ++i) about[c][back(t)][i] += counts * by[i];
+      }
+    }
+    for (size_t i = 0; i < all.size(); ++i) {
+      if (number[i] == UINT32_MAX) continue;
+      to_word = w.data() + triangles - size_t(TRIANGLE_WORDS) * (number[i] + size_t(1));
+      const Triangle& t = all[i];
+      const Turn own = turn(t);
+      for (const uint32_t c : t.corner)
+        for (size_t k = 0; k < 4; ++k) real(much[c][back(t)] > 0 ? about[c][back(t)][k] / much[c][back(t)] : own[k]);
+    }
   }
   placed.push_back(std::move(net));
   return known(uint32_t(placed.size()));
@@ -235,11 +275,11 @@ RestPlace rest_at(std::span<const uint32_t> net, int px, int py) {
     return std::clamp((real(6 + i) + a * real(8 + i)) + b * real(10 + i), -NET_FAR, NET_FAR);
   };
   const bool held = most >= -NET_SLACK;
-  if (held ? net[NET_FOLDED] != 0 : count > 1) {
+  const uint32_t folds = net[NET_FOLDED] & NET_FOLDS;
+  if (held ? folds != 0 : count > 1) {
     const uint32_t over = held ? k + 1 : 0;
     const float x0 = place_in(best, l1, l2, 0), y0 = place_in(best, l1, l2, 1);
     float near = held ? 0x1p-60f : 1.0e38f;
-    const uint32_t folds = net[NET_FOLDED];
     for (k = count; k > over;) {
       --k;
       const uint32_t* t = triangle(k);
@@ -256,6 +296,15 @@ RestPlace rest_at(std::span<const uint32_t> net, int px, int py) {
   }
   const auto real = [&](size_t i) { return std::bit_cast<float>(best[i]); };
   const auto place = [&](size_t i) { return place_in(best, l1, l2, i); };
+  if (net[NET_FOLDED] & NET_SMOOTH) {
+    const uint32_t* first_turn = net.data() + net[NET_TRIANGLES] - (best - (net.data() + net[NET_TRIANGLES])) - TRIANGLE_WORDS;
+    const float b = std::clamp(l1, 0.f, 1.f), c = std::clamp(l2, 0.f, 1.f - b), a = (1.f - b) - c;
+    const auto mean = [&](size_t i) {
+      const auto at = [&](size_t k) { return std::bit_cast<float>(first_turn[4 * k + i]); };
+      return (a * at(0) + b * at(1)) + c * at(2);
+    };
+    return {place(0), place(1), {mean(0), mean(1), mean(2), mean(3)}};
+  }
   const auto turn = [&](size_t along, size_t i) { return real(along) * real(8 + i) + real(3 + along) * real(10 + i); };
   return {place(0), place(1), {turn(0, 0), turn(0, 1), turn(1, 0), turn(1, 1)}};
 }

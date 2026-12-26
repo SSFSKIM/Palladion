@@ -107,9 +107,10 @@ Paint paint_layer(const scene::Draw2& draw, std::shared_ptr<const LayerView> lay
 Paint paint_field(const scene::Draw2& draw, const scene::Affine2d& px, int width, int height, const CpuResources& resources,
                   SoftStore& store, std::vector<PlacedPicture>& pictures, const PlacedNet* net = nullptr);
 
-// Any draw's paint, of whatever kind, at rest or not. `layer`: as paint_picture's.
+// Any draw's paint, of whatever kind, at rest or not. `layer`: as paint_picture's. `under_a_form`: a pixel's place at rest is found in the net of the form on it.
 Paint paint_draw(const scene::Draw2& draw, const scene::Affine2d& px, int width, int height, const CpuResources& resources,
-                 SoftStore& store, Placed& to, bool points = false, std::shared_ptr<const LayerView> layer = nullptr);
+                 SoftStore& store, Placed& to, bool points = false, std::shared_ptr<const LayerView> layer = nullptr,
+                 bool under_a_form = false);
 
 // The pictures that a step's draws are painted by, in their order; those of a draw that can't be drawn left out,
 // and of one that reads a kept layer.

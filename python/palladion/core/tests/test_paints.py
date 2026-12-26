@@ -116,3 +116,46 @@ def test_a_frame_needs_what_paints_it_and_all_that_its_picture_shows() -> None:
     away.group_part = fb.Part.Source
     away.tween("opacity", start=1., to=0., during=second)  # off by itself at the end, not in the picture's words
     assert _kept(_reached(s, 15), moved, blurred, unseen) == [True, True, False]
+
+
+def test_what_stands_before_one_lamp_is_copied_with_it_and_written_as_it_was_said(tmp_path) -> None:
+    s = Scene(fps=10)
+    blinds, candle, moon = _box(), N.FormLamp(), N.FormLamp()
+    picture, form = N.SoftPicture(blinds, tinted=True), N.Form([N.FormPiece("capsule", (0, 0))], [(0., 0., 0., 1.)])
+    lights = [N.FormLight(lamp, N.StopList(N.GradientStop(), N.GradientStop())) for lamp in (candle, moon)]
+    paint = N.FormPaint(form, *lights, casters=[N.FormCaster(blinds, picture=picture, height=.5, far=.25, inverse=True, lamp=moon)])
+    wall = _box()
+    wall.fill_opacity, wall.fill_paint = 1.0, N.PaintUse(paint)
+    room = N.Group(blinds, candle, moon, picture, form, paint, wall)
+    other = room.copy()
+    (own,), (theirs,) = paint.casters, other.children[5].casters
+    assert (own.node, own.picture, own.lamp) == (blinds, picture, moon)
+    assert (theirs.node, theirs.picture, theirs.lamp) == (other.children[0], other.children[3], other.children[2])
+    assert moon in paint.named()
+    s.add(room, other)
+    got = nodes_of(s)
+    names = {id(n): i for i, n in enumerate(m for m in _walked(s))}
+    for one in (paint, other.children[5]):
+        c, by = kind_of(got[names[id(one)]], fb.FormPaint).Casters(0), one.casters[0]
+        assert (c.Node(), c.Picture(), c.Lamp()) == tuple(names[id(n)] for n in (by.node, by.picture, by.lamp))
+        assert (c.Height(), c.Far(), c.Inverse()) == (.5, .25, True)
+
+    if not PLD_IR.exists():
+        pytest.skip("no pld-ir built")
+
+    def built(name) -> str:
+        (tmp_path / f"{name}.wire").write_bytes(s.to_wire())
+        p = subprocess.run([str(PLD_IR), "build", str(tmp_path / f"{name}.wire"), "-o", str(tmp_path / f"{name}.pldn")], capture_output=True, text=True)
+        return "" if p.returncode == 0 else p.stdout + p.stderr
+
+    assert built("whole") == ""
+    paint.casters = (N.FormCaster(blinds, form, inverse=True),)
+    assert "and with no picture" in built("wrong")
+
+
+def _walked(s: Scene) -> list:
+    out, stack = [], [s.root]
+    while stack:
+        out.append(node := stack.pop())
+        stack.extend(reversed(node.children))
+    return out

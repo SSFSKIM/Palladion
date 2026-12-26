@@ -255,10 +255,11 @@ bool same_form(const eval::EvaluatedPaint::Form* a, const eval::EvaluatedPaint::
   if (!a || !b) return a == b;
   const auto bits = [](const auto& x, const auto& y) { return x.size() == y.size() && (x.empty() || std::memcmp(x.data(), y.data(), sizeof(x[0]) * x.size()) == 0); };
   const auto of = [](const eval::EvaluatedPaint::FormLight& l) {
-    return std::array{l.lamp[0], l.lamp[1], l.lamp[2], l.at, l.softness, l.gain, l.reach, l.from, l.to, l.cut, l.rim_from, l.rim_to, l.grain, l.factor[0], l.factor[1], l.factor[2], l.sheen, double(l.on_base), l.shadowed};
+    return std::array{l.lamp[0], l.lamp[1], l.lamp[2], l.at, l.softness, l.gain, l.reach, l.from, l.to, l.cut, l.rim_from, l.rim_to, l.grain, l.factor[0], l.factor[1], l.factor[2], l.sheen, double(l.on_base), l.shadowed, double(l.node)};
   };
   const auto shades = [&](const eval::EvaluatedPaint::FormCaster& x, const eval::EvaluatedPaint::FormCaster& y) {
-    return x.pieces == y.pieces && bits(x.marks->points, y.marks->points) && bits(x.place, y.place) && bits(std::array{x.rise, x.alpha}, std::array{y.rise, y.alpha});
+    if (!x.picture != !y.picture || (x.picture && (x.lies != y.lies || x.far != y.far || x.inverse != y.inverse || x.lamp != y.lamp || !same_paint(*x.picture, *y.picture)))) return false;
+    return x.pieces == y.pieces && (x.picture || bits(x.marks->points, y.marks->points)) && bits(x.place, y.place) && bits(std::array{x.rise, x.alpha}, std::array{y.rise, y.alpha});
   };
   return a->pieces == b->pieces && bits(a->marks->points, b->marks->points) && bits(std::array{a->melt, a->stroke_reach, a->stroke_share, a->torn}, std::array{b->melt, b->stroke_reach, b->stroke_share, b->torn}) &&
          bits(std::array{a->shade[0], a->shade[1], a->shade[2], a->shade_sheen}, std::array{b->shade[0], b->shade[1], b->shade[2], b->shade_sheen}) && a->base_at_rest == b->base_at_rest &&
@@ -289,7 +290,7 @@ bool same_paint(const std::optional<eval::EvaluatedPaint>& a, const std::optiona
   static_assert(sizeof(eval::EvaluatedPaint::Stop) == 5 * sizeof(double));
   return a->kind == b->kind && bits(a->color, b->color) && bits(a->stops, b->stops) && a->spread == b->spread &&
          a->interpolation == b->interpolation && a->premultiplied == b->premultiplied && bits(a->place, b->place) &&
-         bits(a->from, b->from) && bits(a->to, b->to) && a->source == b->source && bits(a->sigma, b->sigma) &&
+         bits(a->from, b->from) && bits(a->to, b->to) && a->source == b->source && a->shades == b->shades && bits(a->sigma, b->sigma) &&
          std::bit_cast<std::uint64_t>(a->alpha) == std::bit_cast<std::uint64_t>(b->alpha) &&
          std::bit_cast<std::uint64_t>(a->brightness) == std::bit_cast<std::uint64_t>(b->brightness) && a->tinted == b->tinted &&
          a->inverse == b->inverse && a->pixelated == b->pixelated && a->image == b->image && a->size == b->size && a->wrap_u == b->wrap_u &&

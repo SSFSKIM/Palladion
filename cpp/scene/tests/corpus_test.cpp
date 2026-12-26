@@ -354,6 +354,114 @@ TEST(SceneCorpus, LightFromAFormAndALamp) {
   }
 }
 
+// A drawing in its own light (C2): what is in a mouth is shaded by the mouth's rim, and the mouth by its own, as it opens, is moved and
+// fades, and as the lamp goes. The picture that takes the light is by what covers, another when an outline is and the same when a lamp
+// or a colour is; that of the same mouth in a mirror has its light.
+TEST(SceneCorpus, AHollowInItsOwnShadow) {
+  Package s;
+  Spans span{s, {}};
+  const auto view = s.group(), face = s.group(view), mouth = s.group(face), mirror = s.path(view, unit_square());
+  const auto inside = s.path(mouth, unit_square()), tongue = s.path(mouth, unit_square());
+  for (const auto n : {mirror, inside, tongue}) styled(s, n);
+  const E zero = s.b.constant(0), one = s.b.constant(1);
+  const auto lamp = s.form_lamp({1, 1, 2}, view), candle = s.form_lamp({-1, 1, 1}, view), stops = s.stop_list({{0, {1, 1, 0.8}}, {1, {0.1, 0.1, 0.3}, 0}});
+  const auto ball = s.form({zero.id, zero.id, zero.id, one.id}, {S::FormPieceT{}});
+  const auto deep = s.form_paint(ball, {0.3, 0.1, 0.1}), wet = s.form_paint(ball, {0.7, 0.3, 0.3});
+  const auto rim = s.soft_picture(inside, {0.05, 0.05}, true), all = s.soft_picture(mouth, {0.05, 0.05}, true);
+  for (const auto paint : {deep, wet}) {
+    s.base(s.form_light(paint, lamp, stops, 0.2, 0.1), P::LightShadowed, constant({0.9})), s.form_light(paint, candle, stops);
+    for (const auto& [node, picture, only] : {std::tuple{inside, rim, 0xFFFFFFFFu}, std::tuple{mouth, all, candle}}) {
+      auto& c = s.cast(paint, node);
+      c.picture = picture, c.height = 0.4, c.inverse = true, c.lamp = only;
+    }
+  }
+  s.paint_with(inside, true, deep), s.paint_with(tongue, true, wet), s.paint_with(mirror, true, s.soft_picture(mouth, {0.05, 0.05}));
+  s.tween(lamp, P::Translation, span(2, 4), constant({1, 1, 2}), constant({-1, 1, 2}));
+  s.tween(wet, P::FillColor, span(4, 3), constant({0.7, 0.3, 0.3}), constant({0.3, 0.3, 0.7}));
+  s.tween(face, P::Translation, span(6, 3), constant({0, 0, 0}), constant({2, 1, 0}));
+  s.tween(inside, P::Scale, span(10, 4), constant({1, 1, 1}), constant({1, 0.2, 1}));
+  s.tween(tongue, P::Angle, span(13, 3), constant({0}), constant({1}));
+  s.tween(face, P::Opacity, span(15, 3), constant({1}), constant({0.5}));
+  s.tween(wet, P::Opacity, span(17, 2), constant({1}), constant({0.5}));
+  // A light on the tongue's own colour, which lies there with less than all of it; and a badge on an image in that colour.
+  for (const auto of : {wet, deep}) s.pkg->composition->nodes[s.form_light(of, candle, stops, 0.3, 0.2)]->kind.AsFormLight()->on_base = true;
+  auto& print = *s.pkg->composition->nodes[deep]->kind.AsFormPaint();
+  print.base = std::make_unique<S::PaintUseT>(), print.base->node = s.image_paint(eval::test::image_data(2, 1, {255, 0, 0, 255, 0, 0, 255, 128}), true), print.base->unit = S::PaintUnit::Box;
+  s.tween(deep, P::FillColor, span(8, 3), constant({0.3, 0.1, 0.1}), constant({0.1, 0.3, 0.1}));
+  // Leaves that no frame paints: their pictures alone show them, a lit one and one that is there as far as its paint is.
+  const auto leaves = s.group(view), lit = s.path(leaves, unit_square());
+  s.pkg->composition->nodes[leaves]->part = S::Part::Source;
+  styled(s, lit);
+  const auto green = s.form_paint(ball, {0.2, 0.5, 0.2});
+  s.form_light(green, lamp, stops, 0.1, 0.1);
+  s.paint_with(lit, true, green);
+  s.tween(green, P::Opacity, span(5, 6), constant({1}), constant({0.25}));
+  auto& shade = s.cast(wet, leaves);
+  shade.picture = s.soft_picture(leaves, {0.1, 0.1}, true), shade.height = 1, shade.lamp = lamp;
+  span.finish(20);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("hollow", *built);
+
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  struct Seen {
+    std::shared_ptr<const FrameDescription> held;
+    std::vector<const Draw2*> forms;
+    std::shared_ptr<const PictureContent> own, all, mirrored;
+  };
+  const auto at = [&](std::int64_t f) {
+    Seen out;
+    out.held = w.describe(f, {1}, d);
+    EXPECT_TRUE(out.held) << messages(d);
+    for (const Draw2* x : out.held->overlay[0]->draws) {
+      if (x->form) out.forms.push_back(x);
+      if (x->picture) out.mirrored = x->picture->soft->content;
+    }
+    const FormUse& f0 = *out.forms.at(0)->form;
+    EXPECT_EQ(f0.casters.size(), 2u);
+    out.own = f0.casters.at(0).picture->soft->content, out.all = f0.casters.at(1).picture->soft->content;
+    return out;
+  };
+  const Seen first = at(0), later = at(9), closing = at(12), turned = at(16), last = at(19);
+  ASSERT_EQ(first.forms.size(), 2u);
+  const FormUse& deep_ = *first.forms[0]->form;
+  EXPECT_EQ(deep_.casters[0].lamp, -1);
+  EXPECT_EQ(deep_.casters[1].lamp, 1);
+  EXPECT_EQ(deep_.lights[1].which, 1u);
+  EXPECT_TRUE(deep_.casters[0].inverse);
+  EXPECT_EQ(deep_.casters[0].place, (Affine2d{1, 0, 0, 1, 0, 0}));
+  ASSERT_EQ(first.own->draws.size(), 2u);  // its fill and its stroke
+  ASSERT_EQ(first.all->draws.size(), 4u);
+  for (const Draw2& x : first.all->draws) EXPECT_FALSE(x.form);
+  EXPECT_EQ(first.own->draws[0].color, (Vec4{0, 0, 0, 1}));
+  EXPECT_TRUE(first.mirrored->draws[0].form);
+  // The lamp has gone, the tongue has another colour, and the face has moved: what covers is what it was.
+  EXPECT_EQ(first.own, later.own);
+  EXPECT_EQ(first.all, later.all);
+  EXPECT_NE(first.mirrored->hash, later.mirrored->hash);
+  EXPECT_NE(first.all->hash, closing.all->hash);
+  EXPECT_EQ(closing.own->hash, first.own->hash);  // it grows and shrinks as its user does, whose light it is in
+  EXPECT_NE(closing.all->hash, turned.all->hash);
+  EXPECT_EQ(turned.own, last.own);
+  EXPECT_EQ(last.all->draws[2].color[3], 0.5f);
+  // A frame alone has the leaf as the film has it.
+  for (const std::int64_t f : {14, 3, 9, 19}) {
+    Worker alone(o);
+    const auto leaf = [&](Worker& by) {
+      const auto desc = by.describe(f, {1}, d);
+      const Draw2* wet_ = nullptr;
+      for (const Draw2* x : desc->overlay[0]->draws)
+        if (x->form && x->form->casters.size() == 3) wet_ = x;
+      return wet_ ? wet_->form->casters[2].picture->soft->content->draws.at(0).color[3] : -1.f;
+    };
+    EXPECT_EQ(leaf(alone), leaf(w)) << f;
+    EXPECT_NEAR(leaf(w), f <= 5 ? 1 : f >= 11 ? 0.25 : 1 - 0.75 * double(f - 5) / 6, f <= 5 || f >= 11 ? 1e-6 : 0.2) << f;
+  }
+}
+
 // Soft edges (C2): on a plain fill, an image, a gradient and a drawing at rest; wider at one place than at another, one of
 // them following the time; colours by depth and grain; an edge that comes from nothing; and all of it zoomed in on.
 TEST(SceneCorpus, SoftEdges) {

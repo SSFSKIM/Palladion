@@ -8,6 +8,34 @@ struct Bump {  // a height, its slope and what that gains along x and y
     float3 c;  // along x twice, x and y, y twice
 };
 
+// How much of a light what stands before a place takes, one thing after another.
+struct Behind {
+    float left, all_, whole;
+    [mutating] void take(float takes, float alpha) {
+        left = left * (1.0f - takes);
+        all_ = all_ + takes;
+        whole = whole + takes * alpha;
+    }
+    float2 shade() {
+        const float taken = 1.0f - left;
+        return float2(taken, max(all_ > 0.0f ? whole * inverse(all_) : 1.0f, taken));
+    }
+};
+// By what takes every lamp, and by what takes this one alone; of each how much of the light, and how much of it is there.
+struct Shades {
+    float2 every, alone;
+};
+// How the border of a shadow is torn along the strokes (0 of `per`: not at all).
+struct Tear {
+    float torn, per, grain, pixel, mixed, blue;
+    float takes(float2 of) {
+        if (per == 0.0f) return of.x;
+        const float t = min(of.x * inverse(of.y), 1.0f) - 0.5f, room = 1.0f - (4.0f * t) * t, rough = (torn * grain) * room;
+        const float per_wide = max(min(per, inverse(lengthOf(float2(pixel * room, rough * mixed)) + asfloat(0x35800000u))), 1.0f);
+        return of.y * clamp((t + rough * blue) * per_wide + 0.5f, 0.0f, 1.0f);
+    }
+};
+
 struct FormReader {
     uint* w;
     uint4* places;
@@ -102,15 +130,39 @@ struct FormReader {
         return (share * free) * clamp(asfloat(w[FORM_CAST + 1]) - ((way - back) * lamp.z) * asfloat(w[FORM_CAST + 2]), 0.0f, 1.0f);
     }
 
-    // How much of a light from `lamp`, or along that where it is `far`, what stands before the place takes (package.fbs FormPaint).
-    // `there`: how much of that is there.
-    float shadow(uint2 cell, float3 p, float3 lamp, bool far, out float there) {
+    // One flat thing that shades it from the way `v`, `across` long along the form. `whole`: 1 where neither the reach nor how near it is
+    // makes it less.
+    void flat(uint k, float whole, float3 p, float3 v, float across, bool far, inout Behind to) {
+        uint4* c = (uint4*)(w + w[FORM_FLATS]) + (FLAT_WORDS / 4u) * k;
+        const float4 turn = asfloat(c[0]), from_ = asfloat(c[FLAT_FROM / 4]);
+        const uint4 more = c[FLAT_ALPHA / 4];
+        const float high = from_[FLAT_HIGH % 4] - from_[FLAT_STANDS % 4] * p.z;  // over the place
+        const float per_far = asfloat(more[FLAT_FAR % 4]), back = asfloat(more[FLAT_INVERSE % 4]);
+        const bool through = v.z > high * asfloat(0x39800000u) || per_far > 0.0f;  // 2^-12; else the way there never comes to it
+        if (!(high > 0.0f && (through || back > 0.0f))) return;
+        const float up = max(v.z, 0.0f) * inverse(high), side = across * per_far;
+        const float t = inverseRoot((up * up + side * side) + asfloat(0x21800000u));  // 2^-60
+        const float2 onto = p.xy + t * v.xy, at = (turn.xy * onto.x + turn.zw * onto.y) + from_.xy, first = floor(at);
+        const float free = far ? 1.0f : clamp(2.0f - 2.0f * t, 0.0f, 1.0f);  // less where the lamp comes down to it
+        uint4* place = places + more[FLAT_PICTURE % 4];
+        const uint size = place[PICTURE_SIZE / 4][PICTURE_SIZE % 4];
+        const Cells cells = Cells(place[0].xy, size & 0xFFFFu, false);
+        const float shows = clamp(cells.alphaMean(uint2(clamp(first, float2(0.0f), float2(float((size & 0xFFFFu) - 3u), float((size >> 16) - 3u)))), Weights(at - first, float3(0.0f))) * kWhole, 0.0f, 1.0f);
+        const float seen = back + (1.0f - 2.0f * back) * (through ? shows : 0.0f), alpha = asfloat(more[FLAT_ALPHA % 4]);
+        const float over = max(min(high * asfloat(w[FORM_CAST]), 1.0f), whole);  // from nothing where it touches the place
+        const float reaches = max(clamp(asfloat(w[FORM_CAST + 1]) - (t * across) * asfloat(w[FORM_CAST + 2]), 0.0f, 1.0f), max(back, whole));
+        to.take(alpha * (((seen * free) * over) * reaches), alpha);
+    }
+
+    // How much of a light from `lamp`, or along that where it is `far`, what stands before the place takes: what takes every lamp, and
+    // the `own.y` flat things from `own.x` on that take this one alone (package.fbs FormPaint, FormCaster).
+    Shades shadow(uint2 cell, float3 p, float3 lamp, bool far, uint2 own) {
         const float end = far ? 1.0e30f : 1.0f;
         const float3 v = far ? lamp : lamp - p;
         const float across = lengthOf(v.xy);
         uint* names = w + (w[FORM_CAST_LIST] + cell.x);
         uint4* all = (uint4*)(w + w[FORM_CASTERS]);
-        float left_of = 1.0f, all_ = 0.0f, whole = 0.0f;
+        Behind behind = { 1.0f, 0.0f, 0.0f }, alone = { 1.0f, 0.0f, 0.0f };
         [loop] for (uint k = 0u; k < cell.y; ++k) {
             uint4* c = all + (CAST_WORDS / 4u) * names[k];
             const float4 turn = asfloat(c[0]), from_ = asfloat(c[CAST_FROM / 4]), by = asfloat(c[CAST_BY / 4]), rest = asfloat(c[CAST_PER / 4]);
@@ -128,14 +180,13 @@ struct FormReader {
                 const float s = clamp(((with * along_ - ((of.x * by.x + of.y * by.y) + of.z * by.z) * per) * per) * inverse(level), 0.0f, 1.0f);
                 much = max(max(much, ball(1.0f, from_, by, u, of, line, to, rest[CAST_SPREAD % 4])), ball(s, from_, by, u, of, line, to, rest[CAST_SPREAD % 4]));
             }
-            const float takes = rest[CAST_ALPHA % 4] * much;
-            left_of = left_of * (1.0f - takes);
-            all_ = all_ + takes;
-            whole = whole + takes * rest[CAST_ALPHA % 4];
+            behind.take(rest[CAST_ALPHA % 4] * much, rest[CAST_ALPHA % 4]);
         }
-        const float taken = 1.0f - left_of;
-        there = max(all_ > 0.0f ? whole * inverse(all_) : 1.0f, taken);
-        return taken;
+        const uint flats = w[FORM_FLAT_COUNT];
+        [loop] for (uint k = 0u; k < flats; ++k) flat(k, 0.0f, p, v, across, far, behind);
+        [loop] for (uint k = own.x; k < own.x + own.y; ++k) flat(k, 1.0f, p, v, across, far, alone);
+        const Shades out_ = { behind.shade(), alone.shade() };
+        return out_;
     }
 
     Bump at(uint2 cell, float2 p, float2 framed) {
@@ -296,8 +347,8 @@ uint4 formAt(uint* table, uint4* places, Row row, uint2 pixel, RestPlace p, uint
         const uint count = w[FORM_COUNT];
         seen.z = seen.z + asfloat(w[FORM_CAST + 3]);
         const float turns = torn_per != 0.0f ? 1.0f : kept;  // what is torn has the form's own slope between its strokes
-        uint cast = 0u;  // the cells that `taken` is by
-        float taken = 0.0f, there = 1.0f;
+        uint cast = 0u;  // the cells that `shades` are by
+        Shades shades = { float2(0.0f, 1.0f), float2(0.0f, 1.0f) };
         [loop] for (uint k = 0u; k < count; ++k) {
             uint4* l = lights + (LIGHT_WORDS / 4u) * k;
             const float4 lamp = asfloat(l[0]), edge_ = asfloat(l[LIGHT_SOFTNESS / 4]);
@@ -317,17 +368,14 @@ uint4 formAt(uint* table, uint4* places, Row row, uint2 pixel, RestPlace p, uint
             if (rim != 0.0f) share = share * clamp(((1.0f - n.z) - asfloat(third[LIGHT_RIM % 4])) * rim, 0.0f, 1.0f);
             if ((what & LIGHT_SHADED) != 0u && share > 0.0f) {
                 const uint4 fifth = l[LIGHT_SHADOWED / 4];
+                const uint2 alone = uint2(fifth[LIGHT_OWN % 4], fifth[LIGHT_OWN_COUNT % 4]);
                 if (fifth[LIGHT_CAST % 4] != cast) {
                     cast = fifth[LIGHT_CAST % 4];
-                    taken = reader.shadow(*(uint2*)(w + (cast + in_cells)), seen, lamp.xyz, (what & LIGHT_FAR) != 0u, there);
+                    shades = reader.shadow(*(uint2*)(w + (cast + in_cells)), seen, lamp.xyz, (what & LIGHT_FAR) != 0u, alone);
                 }
-                float takes = taken;
-                if (torn_per != 0.0f) {
-                    const float t = min(taken * inverse(there), 1.0f) - 0.5f, room = 1.0f - (4.0f * t) * t, rough = (torn * edge_[LIGHT_GRAIN % 4]) * room;
-                    const float per_wide = max(min(torn_per, inverse(lengthOf(float2((asfloat(w[FORM_CAST_PIXEL]) * apart) * room, rough * mixed)) + asfloat(0x35800000u))), 1.0f);
-                    takes = there * clamp((t + rough * grain) * per_wide + 0.5f, 0.0f, 1.0f);
-                }
-                share = share * (1.0f - asfloat(fifth[LIGHT_SHADOWED % 4]) * takes);
+                const Tear tear = { torn, torn_per, edge_[LIGHT_GRAIN % 4], asfloat(w[FORM_CAST_PIXEL]) * apart, mixed, grain };
+                share = share * (1.0f - asfloat(fifth[LIGHT_SHADOWED % 4]) * tear.takes(shades.every));
+                if (alone.y != 0u) share = share * (1.0f - tear.takes(shades.alone));
             }
             if (!(share > 0.0f)) continue;
             const float q = (n.x * v.x + n.y * v.y) + n.z * v.z, q0 = (n0.x * v.x + n0.y * v.y) + n0.z * v.z;

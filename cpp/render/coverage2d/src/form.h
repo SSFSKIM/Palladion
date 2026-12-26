@@ -11,6 +11,16 @@ Paint paint_form(const scene::Draw2& draw, const scene::Affine2d& px, int width,
 C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint32_t what, const std::array<float, 4>& times, int x, int y, const RestPlace& at_rest,
            const C4* under = nullptr);  // the colour of PlacedForm::under there
 
+// The cells of a blurred picture's alpha, to be read at places that `into` takes to the coordinates it is used in, whatever part of the
+// frame shows them, and what takes such a place to its cells as FLAT_TURN and FLAT_FROM. Nullopt: it shows nothing, unless `nothing` is
+// wanted as well.
+struct PlacedCoverage {
+  PlacedPicture picture;
+  scene::Affine2d to{};
+};
+std::optional<PlacedCoverage> place_coverage(const scene::PictureUse& use, const scene::Affine2d& into, bool nothing, const CpuResources& resources, SoftStore& store);
+float coverage_at(const PlacedPicture& picture, float u, float v);  // 0 to 1
+
 // One or two channels of a picture of numbers, which fills (0, 0) to (`width`, `height`) with its first row along y = `height`, placed
 // (PICTURE_FROM, PICTURE_TURN and PICTURE_SIZE); `to_px` takes that space to pixels. Nullopt: too flat or too far away to be read.
 std::optional<PlacedPicture> place_numbers(const ir::Hash& picture, uint8_t channel, uint8_t second, double width, double height,

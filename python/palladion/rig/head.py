@@ -70,6 +70,11 @@ ASIDE, UP = .62, .48
 ASLANT = .95
 #: How far a nose stands out, in halves of the head's width.
 NOSE = .15
+#: How thick its jaw is over a neck of the same drawing, in the same, and how high that stands out of the light's form, in its own thickness:
+#: less than all of it, so that light from the front leaves the chin itself alone.
+JAW, JAW_UP = .3, .8
+#: And how high its chin lies over its neck, for the shadow that it throws there, in the same.
+CHIN = .45
 #: How deep what is drawn behind a head lies on its far side, beside what lies before it.
 FAR = -.6
 #: How much there is of a shape of a feature at the most, as an act may go past it.
@@ -1095,6 +1100,25 @@ class Face(Acting):
     def _throws(self, path) -> bool:
         """The inside of its hair lies under that and throws nothing."""
         return not any(path is s for inside, _ in self._linings for s in inside.shapes)
+
+    def _layer(self, path) -> tuple | None:
+        """What is laid before the head lies over it and its features, hair over a brow. Behind the head, and on what it stands on, are no layers."""
+        what, how = path._bent.how
+        if what == "body" or what == "art" and (how[1] or how[2] == "body" or not self._throws(path)):
+            return None
+        return (how, max(how[0] - 1, 0.0) * float(self.form.radii[2])) if what == "art" else (self._on_skin, 0.0)
+
+    def _overhang(self) -> float:
+        return CHIN * float(self.form.radii[0])
+
+    def _ridges(self, holds: Callable) -> list:
+        """The jaw over the neck, of a head that is one drawing with that: what a neck of its own takes is the head's outline (`_overhang`). A
+        nose throws none: the light's border runs down it by itself."""
+        neck, (a, b), r = float(self.form.neck[0] - self.form.centre[0]), map(float, self.form.radii[:2]), JAW * float(self.form.radii[0])
+        if not holds(self.form.centre + (neck, -1.1 * b)):
+            return []
+        along = [min(max(neck + k * a, r - a), a - r) for k in (-.5, 0.0, .5)]
+        return [[(*(self.form.centre + (x, -(b - r) * (1 - (x / (a - r)) ** 2) ** .5)), r, JAW_UP * r) for x in along]]
 
     def _stuff(self, path) -> str | None:
         """Skin on the head itself and its features; before it, behind it and what is loose: hair."""

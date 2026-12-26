@@ -57,7 +57,7 @@ def settle(core) -> None:
     while stack:
         nodes.append(n := stack.pop())
         stack.extend(n.children)
-        if isinstance(n, SoftPicture) and n.tinted:
+        if isinstance(n, SoftPicture) and n.tinted and n.source.type_name != "Outline":  # what a form casts has one
             pictures.setdefault(id(n.source), []).append(n)
     if not pictures:
         return
@@ -69,14 +69,36 @@ def settle(core) -> None:
         except _Apart:
             continue
         if outline is not None:
-            source.add(outline)
+            _put(core.root, source, outline)
             for n in them:
                 n.source = outline
-            stack = [outline]
-            while stack:  # it may go by values that no shape does which is drawn there
-                stack.extend((n := stack.pop()).children)
-                if isinstance(n, LinearPath):
-                    bring(core.root, n, n)
+
+
+def _put(root, source, outline: Group) -> None:
+    """Puts an outline into what it is that of, and on the scene the values that it goes by and no shape does which is drawn there."""
+    source.add(outline)
+    stack = [outline]
+    while stack:
+        stack.extend((n := stack.pop()).children)
+        if isinstance(n, LinearPath):
+            bring(root, n, n)
+
+
+def flat(root, source, paths: list) -> Group | None:
+    """An outline as those of `paths` that `source` holds have it, put into that and in its coordinates; None where there is none to be had."""
+    ways = [[p] for p in paths]
+    for way in ways:
+        while way[-1] is not source:
+            if way[-1].parent is None:
+                return None
+            way.append(way[-1].parent)
+    try:
+        outline = _Outline(source, [], {id(p) for p in paths}, {id(n) for way in ways for n in way}).made()
+    except _Apart:
+        return None
+    if outline is not None:
+        _put(root, source, outline)
+    return outline
 
 
 class _Held:
@@ -178,10 +200,10 @@ def _opaque(node) -> bool:
 
 
 class _Outline:
-    """The outline of what `source` holds, in its own coordinates."""
+    """The outline of what `source` holds, in its own coordinates, or of some paths `only`, by their ids, with what is `above` them."""
 
-    def __init__(self, source, beside: list):
-        self.source, self.beside = source, beside
+    def __init__(self, source, beside: list, only: set | None = None, above: set | None = None):
+        self.source, self.beside, self.only, self.above = source, beside, only, above
         self.solid: dict = {}  # by what they move with: the opaque shapes, and what is only drawn as it is
         self.rest: dict = {}
         self.sheets: dict = {}
@@ -198,7 +220,7 @@ class _Outline:
         for n in reversed(above[1:]):
             wide = _wide(n, wide)
         self._walk(source, None, (), _STANDS, wide)
-        if not any(len(them) > 1 for them in self.solid.values()) and not any(key in self.solid for key in self.rest):
+        if self.only is None and not any(len(them) > 1 for them in self.solid.values()) and not any(key in self.solid for key in self.rest):
             return None
         top, less = Group(type_name="Outline"), 0
         top.group_part, top.site = fb.Part.Source, source.site
@@ -217,7 +239,7 @@ class _Outline:
                 if filled:
                     copy.fill_opacity, copy.fill_paint = 0.0, None
                 _below(up, above, top).add(copy)
-        return top if less else None
+        return top if less or self.only is not None and top.children else None
 
     def _walk(self, n, up: _Held | None, above: tuple, m: tuple, wide: float | None) -> None:
         """`up`: what it moves with, `m`: the map to that one's coordinates, past what is `above` it and stands still; `wide`: how wide a stroke is
@@ -238,11 +260,13 @@ class _Outline:
                 raise _Apart
             place = at if plain and all(v == (1.0,) for v in shows) and not any(c.group_part == fb.Part.Clip for c in n.children) else goes
         if isinstance(n, _Path2D):
-            self._path(n, up, above, at, wide)
+            if self.only is None or id(n) in self.only:
+                self._path(n, up, above, at, wide)
         elif n.KIND != fb.NodeKind.Group or any(c.group_part == fb.Part.Mask for c in n.children):
             raise _Apart
         for c in n.children:
-            self._walk(c, *place, wide)
+            if self.above is None or id(c) in self.above:
+                self._walk(c, *place, wide)
 
     def _still(self, n) -> tuple | None:
         """The map a node has at every instant; None where it changes."""

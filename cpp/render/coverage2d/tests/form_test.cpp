@@ -4,6 +4,8 @@
 
 #include <random>
 
+#include "palladion/render/coverage2d/maps.h"
+#include "palladion/scene/pictures.h"
 #include "rest_scenes.h"
 
 namespace palladion::render::coverage2d {
@@ -352,6 +354,108 @@ TEST(Form, ItsShadowIsThatOfThePagesFormulas) {
   EXPECT_GT(dark / double(count), .03);
 }
 
+// A picture in the way: what it has at the one place where the line to the lamp goes through its plane, or what it leaves there; and
+// of one that takes this lamp alone all of that.
+TEST(Form, WhatIsFlatShadesByWhatItCovers) {
+  std::mt19937 rng(23);
+  const auto unit = [&] { return std::uniform_real_distribution<double>(0, 1)(rng); };
+  const auto cdf = [](double x) { return .5 * std::erfc(-x / std::sqrt(2)); };
+  const auto held = [](double x) { return std::clamp(x, 0., 1.); };
+  double most = 0, dark = 0;
+  size_t count = 0;
+  Resources r;
+  const auto slant = r.image(1, 1, [](double, double, uint32_t of) { return of == 2 ? .5 : 1; });
+  for (int k = 0; k < 90; ++k) {
+    const Height ground{0, {capsule({80, 60, -100, 160}, {80, 60, -100, 160})}, {}};
+    const bool far = k % 3 == 2;
+    const std::array<double, 3> lamp = far ? std::array{unit() - .5, unit() - .5, k % 4 ? .1 + unit() : -unit() * (k % 8 != 0)} : std::array{200 * unit() - 20, 160 * unit() - 20, 70 + 120 * unit()};
+    struct Flat {
+      std::array<double, 4> box;
+      std::array<double, 2> sigma;
+      std::array<double, 6> whole;  // to the form's space
+      double rise, alpha;
+      bool lies;
+      double far;
+      bool inverse, alone;
+    };
+    std::vector<Flat> flats;
+    std::vector<scene::FormCaster> by;
+    for (int n = 1 + int(rng() % 2); n; --n) {
+      Flat q{{-14 - 10 * unit(), -8 - 8 * unit(), 10 + 10 * unit(), 6 + 10 * unit()}, {2 + 4 * unit(), 2 + 4 * unit()}, {}, 0, rng() % 2 ? 1 : .6, bool(rng() % 2), 0, rng() % 3 == 0, rng() % 3 == 0};
+      q.far = q.inverse || rng() % 2 ? 0 : 5 + 30 * unit();
+      q.rise = q.lies ? 3 + 16 * unit() : 62 + 14 * unit();
+      const double a = 6 * unit(), g = .7 + unit();
+      const scene::Affine2d own{.5, 0, .1, .5, 3, -2}, place{g * std::cos(a), g * std::sin(a), -g * std::sin(a), g * std::cos(a), 40 + 80 * unit(), 30 + 60 * unit()};
+      q.whole = maps::after(place, own);
+      for (double& v : q.box) v *= 2;
+      for (double& v : q.sigma) v *= 2;
+      scene::Draw2 box = bare();
+      box.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{float(q.box[0]), float(q.box[1])}, {float(q.box[2]), float(q.box[1])}, {float(q.box[2]), float(q.box[3])}, {float(q.box[0]), float(q.box[3])}}));
+      box.color = {0, 0, 0, 1};
+      auto shown = std::make_shared<scene::PictureUse>();
+      shown->soft = scene::make_soft_picture(scene::make_picture_content({box}), q.sigma, schema::Interpolation::Encoded, true).picture, shown->tinted = true, shown->place = own;
+      by.push_back({nullptr, place, q.rise, q.alpha, shown, q.lies, q.far, q.inverse, q.alone ? 0 : -1}), flats.push_back(q);
+    }
+    auto f = shaded(ground.pieces, lamp, far, by);
+    const double shadowed = f.lights[0].shadowed = std::ranges::all_of(flats, &Flat::alone) ? 0 : k % 2 ? 1 : .7;
+    f.shadow_reach = k % 4 ? 20 + 60 * unit() : 0, f.shadow_softness = 1, f.shadow_lift = k % 2 ? 4 * unit() : 0;
+    const double way = k % 5 ? 0 : 45, share = k % 2 ? 1 : .4, to = way * share;
+    if (way > 0) f.strokes = slant, f.strokes_place = {double(W), 0, 0, double(H), 0, 0}, f.stroke_reach = way, f.stroke_share = share;
+    const auto shot = shoot(lit(f), r.resources());
+    for (int n = 0; n < 60; ++n) {
+      const int x = int(rng() % W), y = int(rng() % H);
+      const std::array<double, 3> p{x + .5 + to, y + .5 + to, ground(x + .5, y + .5) * (1 - share) + ground(x + .5 + way, y + .5 + way) * share + f.shadow_lift};
+      std::array<double, 3> v = lamp;
+      if (!far)
+        for (size_t i = 0; i < 3; ++i) v[i] -= p[i];
+      double left = 1, own = 1;
+      for (const Flat& q : flats) {
+        const double high = q.rise - (q.lies ? 0 : p[2]);
+        const bool through = v[2] > 0 || q.far > 0;
+        if (high <= 0 || (!through && !q.inverse)) continue;
+        const double across = std::hypot(v[0], v[1]), t = 1 / std::hypot(std::max(v[2], 0.) / high, q.far > 0 ? across / q.far : 0), X = p[0] + t * v[0] - q.whole[4], Y = p[1] + t * v[1] - q.whole[5], det = q.whole[0] * q.whole[3] - q.whole[1] * q.whole[2];
+        const std::array<double, 2> at{(q.whole[3] * X - q.whole[2] * Y) / det, (q.whole[0] * Y - q.whole[1] * X) / det};
+        double seen = 1;
+        for (size_t i = 0; i < 2; ++i) seen *= cdf((q.box[i + 2] - at[i]) / q.sigma[i]) - cdf((q.box[i] - at[i]) / q.sigma[i]);
+        if (!through) seen = 0;
+        const double free = far ? 1 : held(2 - 2 * t), ends = f.shadow_reach > 0 ? held((f.shadow_reach - t * across) / (.6 * f.shadow_reach)) : 1;
+        const double takes = q.alpha * (q.inverse ? 1 - seen : seen) * free * (q.inverse || q.alone ? 1 : ends) * (q.alone ? 1 : held(high));  // the softness is one
+        (q.alone ? own : left) *= 1 - takes;
+      }
+      const double want = (1 - shadowed * (1 - left)) * own;
+      most = std::max(most, std::fabs(red(shot, x, y) - want)), dark += 1 - want, ++count;
+    }
+  }
+  EXPECT_LT(most, 4e-3);
+  EXPECT_GT(dark / double(count), .05);
+}
+
+// Of two lamps at one place the one is shut out by blinds, and what stands before both takes of both what their shadow leaves it.
+TEST(Form, WhatTakesOneLampLeavesTheOthers) {
+  auto f = shaded({capsule({80, 60, -300, 310}, {80, 60, -300, 310})}, {80, 60, 90}, false, {});
+  f.base = {0, 0, 0, 1}, f.lights.push_back(f.lights[0]);
+  f.lights[0].stops = list_of({1, 0, 0, 1}, {1, 0, 0, 1}), f.lights[1].stops = list_of({0, 1, 0, 1}, {0, 1, 0, 1});
+  f.lights[0].add = f.lights[1].add = true, f.lights[1].which = 1, f.lights[0].shadowed = .5, f.lights[1].shadowed = 0;
+  const auto over = [](double x, bool inverse, int32_t lamp) {
+    scene::Draw2 box = bare();
+    box.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{-20, -40}, {20, -40}, {20, 40}, {-20, 40}}));
+    auto shown = std::make_shared<scene::PictureUse>();
+    shown->soft = scene::make_soft_picture(scene::make_picture_content({box}), {1, 1}, schema::Interpolation::Encoded, true).picture, shown->tinted = true;
+    return scene::FormCaster{nullptr, {1, 0, 0, 1, x, 60}, 40, 1, shown, false, 0, inverse, lamp};
+  };
+  f.casters = {over(50, false, -1), over(110, false, 0), over(80, true, 1)};
+  f.shadow_reach = 4000;
+  const auto shot = shoot(lit(f));
+  const auto at = [&](int x, size_t channel) { return shot[size_t(60) * W + size_t(x)][channel]; };
+  // The first lamp's: half behind what stands before both, none behind its own; the second's: through its window alone, and there whole.
+  EXPECT_NEAR(at(40, 0), .5, .01);
+  EXPECT_NEAR(at(120, 0), 0, .01);
+  EXPECT_NEAR(at(80, 0), 1, .01);
+  EXPECT_NEAR(at(40, 1), 0, .01);
+  EXPECT_NEAR(at(120, 1), 0, .01);
+  EXPECT_NEAR(at(80, 1), 1, .01);
+}
+
 TEST(Form, WhatHasNoSizeToCastWithLeavesTheLightAlone) {
   const auto dark = [](scene::FormCaster by, double reach = 40) {
     auto f = shaded({capsule({80, 60, -300, 310}, {80, 60, -300, 310})}, {150, 60, 60}, false, {std::move(by)});
@@ -371,6 +475,13 @@ TEST(Form, ItsShadowHasNoStep) {
   constexpr double kNone = 0;
   const auto of = [](std::vector<FormPiece> bodies, double alpha = 1) { return scene::FormCaster{scene::make_form(0, std::move(bodies)), {1, 0, 0, 1, 0, 0}, 0, alpha}; };
   const std::array<double, 3> lamp{150, 60, 60};
+  const auto leaf = [](double rise, double x, bool lies, float w = 15, bool inverse = false, int32_t lamp = -1) {
+    scene::Draw2 box = bare();
+    box.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{-w, -w}, {w, -w}, {w, w}, {-w, w}}));
+    auto shown = std::make_shared<scene::PictureUse>();
+    shown->soft = scene::make_soft_picture(scene::make_picture_content({box}), {3, 3}, schema::Interpolation::Encoded, true).picture, shown->tinted = true;
+    return scene::FormCaster{nullptr, {1, 0, 0, 1, x, 60}, rise, 1, shown, lies, lies ? 12. : 0., inverse, lamp};
+  };
   const std::function<scene::FormCaster(double)> moves[] = {
       [&](double u) { const double a = 6.2832 * u; return of({capsule({80, 60, 30, 9}, {80 + 30 * std::cos(a), 60 + 30 * std::sin(a), 30, 9})}); },
       [&](double u) { const double a = 6.2832 * u; return of({capsule({80, 60, 30, 10}, {80 + 34 * std::cos(a), 60 + 34 * std::sin(a), 38, 3})}); },
@@ -380,6 +491,11 @@ TEST(Form, ItsShadowHasNoStep) {
       [&](double u) { return of({capsule({80, 60, 30, 14}, {100, 70, 30, 9})}, 1 - .999 * u); },
       [&](double u) { return of({capsule({80, 60, -20 + 70 * u, 12}, {100, 50, -20 + 70 * u, 12})}); },
       [&](double u) { return of({capsule({80, 60, 30, 12}, {80 + 90 * u, 60, 30 + 40 * u, 8})}); },  // an arm that reaches for the lamp, and past it
+      [&](double u) { return leaf(-20 + 100 * u, 80, false); },  // from under the form up past the lamp
+      [&](double u) { return leaf(20, 20 + 120 * u, true); },
+      [&](double u) { return leaf(-20 + 100 * u, 80, false, 15, true); },
+      [&](double u) { return leaf(40, 80, false, float(60 * (1 - u)), true); },  // a window that shuts
+      [&](double u) { return leaf(40, 80, false, float(60 * (1 - u)), true, 0); },
   };
   for (size_t k = 0; k < std::size(moves); ++k) {
     std::vector<std::array<double, 4>> before;

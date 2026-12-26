@@ -72,9 +72,9 @@ class Nets:
     def __init__(self):
         self._of: dict = {}
 
-    def under(self, name, outlines: Sequence[np.ndarray], make: Callable[[], Net], lit: bool = False) -> Net:
-        """The net under these outlines, bent in the way `name`; `make` gives the first. `lit`: light lies on it."""
-        key = name, lit, *map(id, outlines)
+    def under(self, name, outlines: Sequence[np.ndarray], make: Callable[[], Net]) -> Net:
+        """The net under these outlines, bent in the way `name`; `make` gives the first."""
+        key = name, *map(id, outlines)
         if key not in self._of:
             self._of[key] = make(), tuple(outlines)  # kept, or another could come to have the id of one of them
         return self._of[key][0]
@@ -90,7 +90,7 @@ class Lying:
     """A path of a figure as that was drawn: `M`, `t` take its coordinates to the figure's, and `verbs`, `points` are its outline in
     the latter, None where it has no plain one. What has the same `body` is one body; `one` names the drawing it belongs to, of
     several that are seen in turn; `sheet` the way it is bent (`Posed._sheet`), None for what a joint carries whole; `throws`: a shadow; `turns`: all drawings seen in
-    turn that it is on, those of the figure's own holders too, each after what it is one of."""
+    turn that it is on, those of the figure's own holders too, each after what it is one of; `layer`: as `Posed._layer` says it."""
 
     path: object
     by: object
@@ -103,6 +103,7 @@ class Lying:
     points: np.ndarray | None
     throws: bool = True
     turns: tuple = ()
+    layer: tuple | None = None
 
 
 def lying(path, number: Callable | None = None) -> Lying | None:
@@ -132,7 +133,7 @@ def lying(path, number: Callable | None = None) -> Lying | None:
     if bent is not None:
         (body, sheet), throws = by._lies(bent.how), by._throws(path)
         points, M, t = np.asarray(node.terms[0][0], float), bent.M, bent.t
-        return Lying(path, by, (id(by), body if throws else ("behind", body)), tuple(ones), sheet, M, t, node.verbs, points @ M.T + t, throws, tuple(turns))
+        return Lying(path, by, (id(by), body if throws else ("behind", body)), tuple(ones), sheet, M, t, node.verbs, points @ M.T + t, throws, tuple(turns), by._layer(path))
     M, t = map_of(path, held or by, number=number)
     if held is not None:  # where the joint stood as the figure was drawn
         turn = np.linalg.inv(held._Mi)
@@ -173,14 +174,14 @@ def _top(node):
     return node
 
 
-def ride(node, points: np.ndarray) -> list[tuple]:
-    """Where places of a figure as it was drawn now are, in the coordinates of a path that it bends: an (x, y) each."""
+def ride(node, points: np.ndarray, own: bool = True) -> list[tuple]:
+    """Where places of a figure as it was drawn now are, in the coordinates of a path that it bends, or not `own`: in the figure's. An (x, y) each."""
     bent = node.__dict__["bent"]
     by = bent.by()
     by._settle()
-    sheet, Mi = by._sheet(by._lies(bent.how)[1]), np.linalg.inv(bent.M)
+    sheet, (Mi, t) = by._sheet(by._lies(bent.how)[1]), (np.linalg.inv(bent.M), bent.t) if own else (np.eye(2), np.zeros(2))
     out = []
-    for p, w in zip((points - bent.t) @ Mi.T, np.asarray(sheet.way.weights(points), float)):
+    for p, w in zip((points - t) @ Mi.T, np.asarray(sheet.way.weights(points), float)):
         x, y = (sum((float(w[k]) * sheet.values[k][a] for k in np.nonzero(np.abs(w) > 5e-4)[0]), 0.0) for a in (0, 1))
         out.append((p[0] + Mi[0, 0] * x + Mi[0, 1] * y, p[1] + Mi[1, 0] * x + Mi[1, 1] * y))
     return out
@@ -237,9 +238,8 @@ def _nets(by) -> dict:
     for name, them in paths.items():
         sheet, outlines = by._sheet(name), [h.node.terms[0][0] for h in them]
         lines = ((h.node.verbs, p @ h._bent.M.T + h._bent.t) for h, p in zip(them, outlines))  # for a new net alone
-        lit, rim = any(h.node.__dict__.get("lit") is not None for h in them), any(_picture(h) is not None for h in them)
-        out[name] = by._nets.under(name, outlines, lambda: net(list(lines), sheet.way, moves=sheet.poses, over=sheet.over, seen=sheet.over and _seen(them),
-                                                               rim=rim, lit=lit), lit), sheet
+        rim = any(_picture(h) is not None for h in them)
+        out[name] = by._nets.under(name, outlines, lambda: net(list(lines), sheet.way, moves=sheet.poses, over=sheet.over, seen=sheet.over and _seen(them), rim=rim)), sheet
     return out
 
 

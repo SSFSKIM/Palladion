@@ -86,7 +86,11 @@ facts_through_reads	96f52c4618a2869465d7f670be122c69
 # shader that reads one does by the list of its fields'.
 # C2 read (schema 68): a form's light waits for its casters' fades, fills and places, and for their forms, which
 # PictureWaits carries to varies.cpp and still.cpp as its lamps'; and a paint's step for the form that they lie on.
-read_graph	03cb9dbbe12663e5f1c4bebd71daf0c0
+# C2 read (schema 70): and for the picture by which what is flat shades it, as a paint that is such a picture does, but for a Content
+# step at the SoftPicture itself, which waits for what the forms in the picture cover and not for their light; varies.cpp and still.cpp
+# have that step's waits from PictureWaits as any other's, and presence.cpp the Gradient steps of the lit shapes in it, which it
+# doesn't wait for; what holds its user is asked for its own size too.
+read_graph	4310aa9b3526643eaa0e03b85bff79f1
 point_frames	9627fd6f8811129b3784611e7effeac3
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b

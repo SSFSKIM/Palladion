@@ -50,8 +50,10 @@ def write(e, n: N.Node) -> tuple[int, int]:
     if isinstance(n, N.FormPaint):
         form, strokes, base = e.named(n, n.form, "lights the form"), e.paint_use(n, n.strokes), e.paint_use(n, n.base_paint)
         ground = None if n.ground is None else e.named(n, n.ground, "has for its ground")
-        casters = [(e.named(n, c.node, "is shaded by"), None if c.form is None else e.named(n, c.form, "is shaded by the form"), c.up, c.filled, c.lies) for c in n.casters]
-        for k, (node, own, up, filled, lies) in enumerate(casters):
+        casters = [(e.named(n, c.node, "is shaded by"), None if c.form is None else e.named(n, c.form, "is shaded by the form"), c.up, c.filled, c.lies,
+                    None if c.picture is None else e.named(n, c.picture, "is shaded by the picture"), c.height, c.far, c.inverse,
+                    None if c.lamp is None else e.named(n, c.lamp, "is shaded from the lamp")) for c in n.casters]
+        for k, (node, own, up, filled, lies, picture, height, far, inverse, lamp) in enumerate(casters):
             fb.FormCasterStart(b)
             fb.FormCasterAddNode(b, node)
             if own is not None:
@@ -59,6 +61,13 @@ def write(e, n: N.Node) -> tuple[int, int]:
             fb.FormCasterAddRaise(b, float(up))
             fb.FormCasterAddFilled(b, filled)
             fb.FormCasterAddLies(b, lies)
+            if picture is not None:
+                fb.FormCasterAddPicture(b, picture)
+            fb.FormCasterAddHeight(b, float(height))
+            fb.FormCasterAddFar(b, float(far))
+            fb.FormCasterAddInverse(b, inverse)
+            if lamp is not None:
+                fb.FormCasterAddLamp(b, lamp)
             casters[k] = fb.FormCasterEnd(b)
         if casters:
             fb.FormPaintStartCastersVector(b, len(casters))

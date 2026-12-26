@@ -306,6 +306,20 @@ TEST(ScenePictures, ContentsThatShowTheSameAreOnePicture) {
   dyed.form = make_form_use(form);
   EXPECT_EQ(soft({dyed}, true).picture->hash, soft({plain}, true).picture->hash);
   EXPECT_FALSE(soft({cloth}, true).picture->content->draws[0].gradient);
+  // A painted picture's alpha is the same under any light, so its shadow is another only where the picture is.
+  auto painting = std::make_shared<PictureUse>();
+  painting->image.bytes[0] = 7;
+  Draw2 bare = plain;
+  bare.paint = PaintKind::Picture, bare.color = {0, 0, 0, 0.25f}, bare.picture = painting;
+  auto canvas = std::make_shared<FormSurface>();
+  canvas->paint = PaintKind::Picture, canvas->color = {0, 0, 0, 0.5f}, canvas->picture = painting;
+  form.surface = canvas, form.lights[0].on_base = true;
+  Draw2 painted = lit;
+  painted.form = make_form_use(form);
+  EXPECT_EQ(soft({painted}, true).picture->hash, soft({bare}, true).picture->hash);
+  form.lights[0].on_base = false;  // here the light has an alpha of its own
+  painted.form = make_form_use(form);
+  EXPECT_TRUE(soft({painted}, true).picture->content->draws[0].form);
   for (const double apart : {0.5, 3.0}) {  // two circles: one in the other, or side by side with nothing beside the two
     Draw2 light = cloth;
     auto g = std::make_shared<Gradient>(*cloth.gradient);

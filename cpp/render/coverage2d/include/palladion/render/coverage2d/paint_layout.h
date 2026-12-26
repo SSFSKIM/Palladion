@@ -127,9 +127,13 @@
 #define NET_LIST 4
 #define NET_TRIANGLES 5  // a whole four of words
 #define NET_SHIFT 6      // a cell is 1 << that many pixels wide
-#define NET_FOLDED 7     // where some of its triangles have folded over, which way round these go, else 0
+#define NET_FOLDED 7     // NET_FOLDS where some of its triangles have folded over: which way round these go; and NET_SMOOTH
 #define NET_FOLDS_BACK 1u  // the determinant of their shares is below 0
 #define NET_FOLDS_ON 2u
+#define NET_FOLDS 3u
+// How places at rest go by a pixel changes from corner to corner, and not at once from triangle to triangle: before the triangles, the last
+// one's first, lies for each corner of one that change by a pixel along x, then along y, the mean of what the triangles about it have.
+#define NET_SMOOTH 4u
 // A triangle, binary32: the shares l1 and l2 of its second and third corner as forms of a pixel's number, its first
 // corner's place at rest, and the way from there to the others'. A pixel's place is that, l1 and l2 of the ways on.
 #define TRIANGLE_WORDS 12
@@ -195,7 +199,7 @@
 // A form's record: the header; for each square cell of pixels where its pieces begin in the list and how many they are; the
 // list, in the form's order; the pieces; and the lights. Words from the record's start; binary32 unless said. The form's
 // space is that of its marks, y up.
-#define FORM_HEADER 56
+#define FORM_HEADER 60
 #define FORM_TURN 0       // what the form's x, then y, gain by a pixel along x, then along y
 #define FORM_FROM 4       // x and y at pixel 0
 #define FORM_MELT 6
@@ -225,6 +229,8 @@
 #define FORM_TORN_PER 53  // 1 / what a border then keeps of its width; 0: not torn
 #define FORM_WAY_WIDE 54  // FORM_WAY's, as one number: a unit of red is that many pixels of the frame that its picture lies in
 #define FORM_CAST_PIXEL 55  // how much of a shadow's edge lies in one of the output's pixels
+#define FORM_FLATS 56     // the flat things that shade it, a whole four of words: first those that take every lamp,
+#define FORM_FLAT_COUNT 57  // so many, then those that take one alone (LIGHT_OWN)
 // Two of torn strokes in a pixel are told apart: where the middles of what is there are so far from one another (three times what
 // they scatter, squared, in pixels), a stroke's middle so many pixels away at most, so that strokes are larger than a pixel, and
 // neither takes more than so much of it.
@@ -257,6 +263,16 @@
 #define CAST_HIGH 13      // what z gains by a height of the form's
 #define CAST_ALPHA 14     // how much of it is there
 #define CAST_SPREAD 15    // what the width of its shadow's edge gains by a unit of the way, in FORM_CAST's softnesses
+// A flat thing that shades it: a blurred picture's cells (PICTURE_SIZE, its first address) in a plane.
+#define FLAT_WORDS 12
+#define FLAT_TURN 0       // what u, then v, in cells, gain by the form's x, then by its y
+#define FLAT_FROM 4       // u and v where the form's x and y are 0, less a cell and a half as a blurred picture's
+#define FLAT_HIGH 6       // how high it lies,
+#define FLAT_STANDS 7     // 1: over the form's plane, 0: over the place that it shades
+#define FLAT_ALPHA 8      // how much of it is there
+#define FLAT_PICTURE 9    // whole: its place in fours of words
+#define FLAT_FAR 10       // 1 / the farthest its shadow goes; 0: as far as the lamp has it go
+#define FLAT_INVERSE 11   // 1: it takes what the picture leaves, however far off, else 0
 // A light.
 #define LIGHT_WORDS 24
 #define LIGHT_LAMP 0      // x, y, z
@@ -276,11 +292,13 @@
 #define LIGHT_FAR 1u
 #define LIGHT_ADD 2u
 #define LIGHT_ON_BASE 4u   // its colour is of the paint under it; its list gives its alpha
-#define LIGHT_SHADED 8u    // LIGHT_SHADOWED and LIGHT_CAST say how much
+#define LIGHT_SHADED 8u    // LIGHT_SHADOWED, LIGHT_CAST and LIGHT_OWN say how much
 #define LIGHT_FACTOR 16    // that colour: red, green and blue times (b + the fourth s), b the paint's own colour in linear light, s = min(1, 20 Y(b))^2
 #define LIGHT_SHADOWED 20  // how much of it a shadow takes
 #define LIGHT_CAST 21      // whole: where the cells begin that say, for each cell of the form's, where the capsules
                            // that can shade it from this lamp begin in the list, and how many they are
+#define LIGHT_OWN 22       // whole: the first of the flat things that take this lamp alone,
+#define LIGHT_OWN_COUNT 23 // and how many
 
 // A soft edge's record: the header; for each square cell of pixels where its pieces begin in the list, and how many they are
 // << 8 | the winding at its middle + 128; the list, in the outline's order; the pieces, two ends each in pixels, y down; and
