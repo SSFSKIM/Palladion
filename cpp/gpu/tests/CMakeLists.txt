@@ -66,7 +66,7 @@ add_custom_command(OUTPUT "${_classic_h}"
 # M3's cases: ownership across graphs, budget, refusal and faults; and #343's named cases, whose lowered shapes are
 # asserted with no device (so the flow ctests check them on the CPU) before their bytes are compared on a GPU.
 set(_pld_gpu_battery_m3 battery/products_test.cpp battery/frames_test.cpp battery/budget_test.cpp battery/recording_test.cpp battery/steady_test.cpp battery/rate_test.cpp
-  battery/refusal_test.cpp battery/errors_test.cpp battery/encoder_cost_test.cpp battery/executor_test.cpp
+  battery/refusal_test.cpp battery/errors_test.cpp battery/encoder_cost_test.cpp battery/upload_cost_test.cpp battery/executor_test.cpp
   battery/copy_order_343_test.cpp battery/kernel_probe_test.cpp battery/delivery_test.cpp battery/msaa_test.cpp
   battery/indexed_test.cpp battery/rays_test.cpp battery/tile_test.cpp battery/export_test.cpp battery/import_test.cpp)
 add_executable(pld_gpu_battery

@@ -5,7 +5,7 @@
 #   cpp/gpu/testkit/run_battery.sh <binary> <out> [gtest arguments...]
 # GTEST_FILTER, when set, picks the cases on every executor (gpu-fuzz). Without one, the battery ends with the cost run:
 # the bump helper's forms and the encoder boundaries timed without validation, and the steady loop's driver calls
-# (BumpCost.*, EncoderCost.*, SteadyFrame.*, PipelinedRate.*; Metal, and the host's Vulkan GPU). An executor whose
+# (BumpCost.*, EncoderCost.*, UploadCost.*, SteadyFrame.*, PipelinedRate.*; Metal, and the host's Vulkan GPU). An executor whose
 # validated pass failed gets no cost run (it says "skipped", and the job fails): a fault the debug layer turned into an
 # assertion is undefined behaviour on the GPU without it.
 # PALLADION_GPU_HANG_TESTS=1 runs the GpuHang cases alone instead (gpu-hang): Metal without validation, macOS only,
@@ -166,7 +166,7 @@ run() {
 
 # The cost run's cases: the timed ones, and the steady loop's, whose driver calls on a frame's path read zero of every
 # class without validation (Metal's validation tables included).
-cost_cases='BumpCost.*:EncoderCost.*:SteadyFrame.*:PipelinedRate.*'
+cost_cases='BumpCost.*:EncoderCost.*:UploadCost.*:SteadyFrame.*:PipelinedRate.*'
 # unvalidated <executor> <validated pass's status> [arguments...]: the cost run, only after the validated pass passed.
 unvalidated() {
   local executor="$1" validated="$2"
