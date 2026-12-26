@@ -371,7 +371,8 @@ TEST(ExactClear, TheFillLosesWhatItKeeps) {
   EXPECT_NEAR(m.radiance.x, 0.5, 1e-9);
   // What is mirrored at its faces is not kept: F_e of what is black within, and of one that leaves some a little more.
   EXPECT_NEAR(m.radiance.z, 0.5 * 0.0918, 0.004);
-  EXPECT_GT(m.radiance.y, 0.5 * 0.35), EXPECT_LT(m.radiance.y, 0.5 * 0.55);
+  EXPECT_GT(m.radiance.y, 0.5 * 0.35);
+  EXPECT_LT(m.radiance.y, 0.5 * 0.55);
 }
 
 TEST(ExactClear, WhatIsNotDrawn) {
