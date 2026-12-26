@@ -30,6 +30,11 @@ They can be read as well as written: a point's place, normal and values at a mom
 
 Within one shutter a point moves in a straight line. A blade that turns far within a shutter is a thing with a `Turn`, not a sampled shape.
 
+**What a picture is held to** (`C9`, 2026-12-26; `tests/reference/scene/moving.h` draws it): the mean over the shutter of the shape at each instant by itself.
+- *Carried:* each point is on its cubic at every instant. The straight line above is an engine's nearness to that.
+- *Mixed, today:* the places are mixed evenly at every instant, and the given speeds draw nothing (`sliding=True` says so to authors). That is the state of today and not the goal: what slides through its grid is smeared wrongly in a long shutter without the speeds. `place + speed * dt` about the shutter's middle is what is to come, and the exact picture changes with it.
+- Values, and normals that the samples bring, are mixed evenly between two samples; normals that they don't bring are those of the triangles as they lie at the instant.
+
 ## The record
 
 In `package.fbs`, a third source of a `Surface`:
