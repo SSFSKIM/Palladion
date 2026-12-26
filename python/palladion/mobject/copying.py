@@ -200,6 +200,8 @@ def _name(memo: dict) -> None:
                 n.lit = lit.under(memo)
             if (edged := n.__dict__.get("edged")) is not None:
                 n.edged = edged.under(memo)
+            if (stood := n.__dict__.get("stood")) is not None:
+                n.stood = stood.under(memo)
             for name in n.NAMES:
                 use = getattr(n, name)
                 at = use.node if isinstance(use, PaintUse) else use
