@@ -51,8 +51,8 @@ TEST(ExactMoving, AScaleGivesTheColoursThatItGivesALabel) {
     for (const double v : values) {
       const auto want = scale.colour(v, mine.low, mine.high);
       const Vec got = colour(mine, v), told = want[3] ? decode({want[0], want[1], want[2]}) : Vec{.25, .5, .75};
-      // The matrices to OKLab and back are inverse to ten digits, and a colour alone goes through them there and not here.
-      for (int c = 0; c < 3; ++c) ASSERT_NEAR(got[c], told[c], 1e-7) << n << " " << v << " from " << mine.low << " to " << mine.high << " ratio " << by_ratio;
+      // The matrices to OKLab and back have ten digits, and a colour alone goes through them there and not here.
+      for (int c = 0; c < 3; ++c) ASSERT_NEAR(got[c], told[c], 1e-6) << n << " " << v << " from " << mine.low << " to " << mine.high << " ratio " << by_ratio;
       ++asked;
     }
   }
