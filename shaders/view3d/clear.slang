@@ -28,7 +28,7 @@
 
 struct SeenAt {        // a pixel's first surface: how much arrives, over what a white matte one would send of it
     uint2 lamps;       // threeOf; its fourth number how much of the lamps' light arrives, for what a thing mirrors of them
-    uint2 round;
+    uint2 round;       // threeOf; its fourth how much of what it shows is mirrored, by its brightness
     float z;           // 0: there is none that is lit
     uint draw, normal; // the triangle's own, octahedral, 16 bits an axis
 };
@@ -37,9 +37,10 @@ struct Missed { float3 from; float far; float3 way; uint to; uint2 through; };  
 // 1: it ends on something even; 0: on what the view doesn't show, and then its light isn't here. kOffMetal: a metal had bent it, as it likes.
 struct Main {
     float2 at; float3 through, light; uint draw;
-    __init(MainKept k) { at = k.at, through = threeOf(k.through), light = threeOf(k.light), draw = k.through.y >> 16; }
-    __init() { at = 0.0, through = light = 0.0, draw = 0u; }
-    MainKept kept() { const MainKept k = { at, threeAnd(through, draw), threeAnd(light, 0u) }; return k; }
+    float gloss;               // how much of the light is mirrored there, by its brightness, before `through`
+    __init(MainKept k) { at = k.at, through = threeOf(k.through), light = threeOf(k.light), draw = k.through.y >> 16, gloss = h2f(k.light.y >> 16); }
+    __init() { at = 0.0, through = light = 0.0, draw = 0u, gloss = 0.0; }
+    MainKept kept() { const MainKept k = { at, threeAnd(through, draw), threeAnd(light, f2h(gloss)) }; return k; }
 };
 struct MainKept { float2 at; uint2 through, light; };
 // Three numbers of 16 bits, and 16 more beside them. (No device is asked for halves of its own.)
@@ -297,7 +298,7 @@ void csSeen(uint3 t : SV_DispatchThreadID) {
                 round = SHADED->step[0].env.rgb, sheen = evenLight(s, lobe, round).mirroredPart();
             }
             round *= open, sheen *= open;
-            o.lamps = threeAnd(lit, f2h(share)), o.round = threeAnd(round, 0u);
+            o.lamps = threeAnd(lit, f2h(share)), o.round = threeAnd(round, f2h(bright(glint + max(sheen, 0.0))));
             shows = float4(s.emitted + matte * (lit + round) + glint + max(sheen, 0.0), 1.0);
         } else {
             shows = float4(toLight(d.base.rgb), 1.0);
@@ -489,19 +490,23 @@ void csFirst(uint3 t : SV_DispatchThreadID) {
 // Of `ends`: the pixel asks at more places; it shows something clear; its way lies between its neighbours'. The others say what it went through and ended on.
 static const uint kAgain = 1u, kShows = 2u, kBetween = 4u, kFlags = 7u;
 
-// What the view shows at a place of the picture that is one draw's; w: whether it does.
-float4 shownAt(float2 q, uint draw) {
+// What the view shows at a place of the picture that is one draw's, and how much of that is mirrored; w: whether it does.
+struct Shown { float4 light; float gloss; };
+Shown shownAt(float2 q, uint draw) {
     const float2 c = q - 0.5, f = frac(c);
     const int2 low = int2(floor(c));
     float4 sum = 0.0;
+    float gloss = 0.0;
     [ForceUnroll] for (uint k = 0; k < 4u; ++k) {
         const int2 x = clamp(low + int2(int(k & 1u), int(k >> 1)), int2(0), int2(size()) - 1);
         const uint at = pixelOf(x);
         if (shortOf(g.seen[at].draw) != draw || g.seen[at].z == 0.0) continue;
         const float by = ((k & 1u) != 0u ? f.x : 1.0 - f.x) * ((k >> 1) != 0u ? f.y : 1.0 - f.y) + 1e-4;
-        sum += float4(unpackHalf4(uint2(g.soft[2u * at], g.soft[2u * at + 1u])).rgb, 1.0) * by;
+        sum += float4(unpackHalf4(uint2(g.soft[2u * at], g.soft[2u * at + 1u])).rgb, 1.0) * by, gloss += h2f(g.seen[at].round.y >> 16) * by;
     }
-    return sum.w > 0.2 ? float4(sum.rgb / sum.w, 1.0) : float4(0.0);
+    Shown o = { 0.0, 0.0 };
+    if (sum.w > 0.2) o.light = float4(sum.rgb / sum.w, 1.0), o.gloss = gloss / sum.w;
+    return o;
 }
 uint shortOf(uint draw) { return 2u + draw % 32766u; }
 bool followedAt(int2 q, uint own, out Main m) {
@@ -556,7 +561,7 @@ float3 filtered(Main m, Apart a, out float small) {
     return sum.rgb / sum.w;
 }
 // The way of a pixel that isn't followed, from those on both sides of it: one pair of them, or two crosswise. False: it has to be followed.
-// more: what those bring from their places beyond what the view shows there, since a glossy thing shows itself otherwise from there.
+// more: what those bring from their places beyond what the view shows there, since a glossy thing mirrors other things to there.
 struct Lies { Main to; uint ends; float3 more; };
 int2 pairOf(uint2 aside, uint k) { return aside.x != 0u && aside.y != 0u ? int2(1, k == 0u ? 1 : -1) : int2(aside); }
 // How far off a place may be, squared: more where a pixel sees more of the view than one of its pixels.
@@ -584,17 +589,17 @@ bool liesBetween(int2 p, out Lies o) {
             if (dot(bend, bend) > near2(way, d)) return false;
             at[k] += bend;
         } else if (dot(way, way) > 64.0 * near2(way, d)) return false;
-        const float4 sa = shownAt(a.at, a.draw), sb = shownAt(b.at, a.draw);
-        if (sa.w == 0.0 || sb.w == 0.0) return false;
-        if (dot(way, way) * g.frame->large * g.frame->large < float(4 * (d.x * d.x + d.y * d.y)) && bright(abs(sa.rgb - sb.rgb)) > g.frame->even * bright(sa.rgb + sb.rgb)) return false;
-        o.more += 0.5 * (a.light - a.through * sa.rgb + b.light - b.through * sb.rgb);
+        const Shown sa = shownAt(a.at, a.draw), sb = shownAt(b.at, a.draw);
+        if (sa.light.w == 0.0 || sb.light.w == 0.0) return false;
+        if (dot(way, way) * g.frame->large * g.frame->large < float(4 * (d.x * d.x + d.y * d.y)) && bright(abs(sa.light.rgb - sb.light.rgb)) > g.frame->even * bright(sa.light.rgb + sb.light.rgb)) return false;
+        o.more += 0.5 * (a.through * (a.gloss - sa.gloss) + b.through * (b.gloss - sb.gloss));
     }
     const float by = pairs != 0u ? 0.5 : 1.0;
     o.to.through = through * by, o.more *= by;
     if (o.to.draw == 1u) return true;
     if (pairs != 0u && dot(at[0] - at[1], at[0] - at[1]) > 4.0 * near) return false;
     o.to.at = pairs != 0u ? 0.5 * (at[0] + at[1]) : at[0];
-    return shownAt(o.to.at, o.to.draw).w != 0.0;
+    return shownAt(o.to.at, o.to.draw).light.w != 0.0;
 }
 // What a pixel's strongest way brings: of one that lies between, and of one that was followed.
 float3 mainBetween(int2 p, Lies l) {
@@ -602,7 +607,7 @@ float3 mainBetween(int2 p, Lies l) {
     float small = 0.0;
     float3 soft = 0.0;
     if (g.frame->filters != 0u) soft = filtered(l.to, apartAt(p, l.ends, l.to), small);
-    return l.more + l.to.through * lerp(shownAt(l.to.at, l.to.draw).rgb, soft, small);
+    return l.more + l.to.through * lerp(shownAt(l.to.at, l.to.draw).light.rgb, soft, small);
 }
 float3 mainFollowed(int2 p, uint ends, Main m) {
     const float3 own = m.light;
@@ -610,14 +615,14 @@ float3 mainFollowed(int2 p, uint ends, Main m) {
     float small;
     const float3 soft = filtered(m, apartAt(p, ends & ~kFlags, m), small);
     if (small == 0.0) return own;
-    // What it brings beyond what the view shows, by its neighbours too: one alone meets this or that of what is finer than a pixel.
-    float3 more = own - m.through * shownAt(m.at, m.draw & 0x7fffu).rgb;
+    // What it mirrors beyond what the view shows, by its neighbours too: one alone meets this or that of what is finer than a pixel.
+    float3 more = m.through * (m.gloss - shownAt(m.at, m.draw & 0x7fffu).gloss);
     float n = 1.0;
     [ForceUnroll] for (uint k = 0; k < 4u; ++k) {
         Main o;
         if (!followedAt(p + int2(k == 0u ? -1 : k == 1u ? 1 : 0, k == 2u ? -1 : k == 3u ? 1 : 0) * (g.frame->between != 0u && all(asideOf(p) == 0u) ? 2 : 1), ends & ~kFlags, o) || o.draw != m.draw) continue;
-        const float4 w = shownAt(o.at, o.draw & 0x7fffu);
-        if (w.w != 0.0) more += o.light - o.through * w.rgb, n += 1.0;
+        const Shown w = shownAt(o.at, o.draw & 0x7fffu);
+        if (w.light.w != 0.0) more += o.through * (o.gloss - w.gloss), n += 1.0;
     }
     return lerp(own, m.through * soft + more / n, small);
 }
@@ -916,19 +921,21 @@ struct Walk {
             if (sum > 0.2) {
                 const Lying lies = lyingIn(inner == kNobody ? 1.0 : g.bodies[inner].ior);
                 const float3 plain = (arrives + round) * lobe.matte, matte = (arrives + round * lies.thin) * lobe.matte * lies.more(lobe.matte);
-                brings += b.through * (matte + (metal ? float3(0.0) : round * lobe.reflected * lobe.bounces)) / sum;
+                float3 gloss = metal ? float3(0.0) : round * lobe.reflected * lobe.bounces / sum;
+                brings += b.through * matte / sum;
                 if (m.s.width < 0.5 && share > 0.0) {
                     lobe = shapedLobe(m.s);
                     const uint2 lit = lampsFor(x.draw);
                     for (uint k = 0; k < g.frame->lamps; ++k) {
                         if (!hasLamp(lit, k)) continue;
                         const LampLight one = lampLight<kLitLamps>(m.s, lobe, lamps()[k]);
-                        if (one.cosine > 0.0) brings += b.through * one.mirroredPart() * (share / sum);
+                        if (one.cosine > 0.0) gloss += one.mirroredPart() * (share / sum);
                     }
                 }
+                brings += b.through * gloss;
                 if (metal) { add(brings); return n > 0u; }
                 Main at;
-                at.at = place.xy, at.through = b.through * min(matte / max(plain, 1e-6), 2.0), at.draw = shortOf(x.draw) | ((tree & kBent) != 0u ? kOffMetal : 0u), at.light = 0.0;
+                at.at = place.xy, at.through = b.through * min(matte / max(plain, 1e-6), 2.0), at.draw = shortOf(x.draw) | ((tree & kBent) != 0u ? kOffMetal : 0u), at.light = 0.0, at.gloss = bright(gloss);
                 ends(strength, what, at, brings);
                 return n > 0u;
             }

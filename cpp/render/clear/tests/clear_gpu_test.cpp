@@ -2,6 +2,8 @@
 // "Known answers"), against many ways taken at random, and the same bytes whoever draws a frame.
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <fstream>
 #include <numbers>
 
 #include "../../sky/tests/frames.h"
@@ -126,6 +128,10 @@ Picture picture(gpu::Device& d, Still&& s, const std::string& exact = {}, const 
   EXPECT_EQ(made.failure, "");
   const auto errors = d.errors(0).incidents;
   for (std::size_t k = 0; k < std::min<std::size_t>(errors.size(), 3); ++k) std::printf("[clear] %s\n", errors[k].text.c_str());
+  if (const char* to = std::getenv("PLD_CLEAR_PICTURES")) {  // a folder for all of them, as they are made, 320 x 180 RGBA
+    static int count = 0;
+    std::ofstream(std::string(to) + "/" + std::to_string(count++) + ".rgba", std::ios::binary).write(reinterpret_cast<const char*>(out.data()), std::streamsize(out.size()));
+  }
   return out;
 }
 struct Off { double mean = 0, fine = 0, patch = 0, worst = 0; U pixels = 0; };
@@ -208,19 +214,14 @@ TEST(ClearGpu, AFloorUnderWaterIsDarker) {
     return s;
   };
   const auto middle = [](U x, U y) { return x >= kWide / 2 - 24 && x < kWide / 2 + 24 && y >= kHigh / 2 - 16 && y < kHigh / 2 + 16; };
-  const auto light = [&](const Picture& p) {  // of the middle, linear
-    double all = 0;
-    U n = 0;
-    for (U y = 0; y < kHigh; ++y)
-      for (U x = 0; x < kWide; ++x)
-        if (middle(x, y)) { const double c = p[4 * (y * kWide + x)] / 255.; all += c <= .04045 ? c / 12.92 : std::pow((c + .055) / 1.055, 2.4), ++n; }
-    return all / n;
-  };
+  // Beside a wall that shines as much as the page's number says: a picture's codes aren't light's.
+  const auto shines = [](double v) { Still s; s.block({0, .4, -1.2}, {8, 8, 1}, glows(v)); return s; };
   for (const auto& [ior, d, want] : {std::tuple{1.333, .2, .13411}, {1.333, .5, .35779}, {1.333, .8, .68416}, {1.5, .5, .31607}, {2.42, .8, .46184}}) {
-    const double dry = light(picture(*dev, floor(d, 1))), wet = light(picture(*dev, floor(d, ior))), exact = light(picture(*dev, floor(d, ior), "256"));
-    std::printf("[clear] a floor of %.1f under %.3f: %.4f of the light dry, wet %.4f, by many ways %.4f; known %.4f\n", d, ior, dry / .6, wet / .6, exact / .6, want);
-    EXPECT_NEAR(exact / dry, want / d, .03 * want / d + .01) << ior << " " << d;
-    EXPECT_NEAR(wet / dry, want / d, .08 * want / d + .01) << ior << " " << d;
+    const Picture known = picture(*dev, shines(.6 * want));
+    const Off dry = off(picture(*dev, floor(d, 1)), known, middle), wet = off(picture(*dev, floor(d, ior)), known, middle), exact = off(picture(*dev, floor(d, ior), "256"), known, middle);
+    std::printf("[clear] a floor of %.1f under %.3f: %+.2f codes off what is known; by many ways %+.2f; dry it is %+.2f\n", d, ior, wet.mean, exact.mean, dry.mean);
+    EXPECT_LE(std::abs(exact.mean), 3) << ior << " " << d;
+    EXPECT_LE(std::abs(wet.mean), 6) << ior << " " << d;
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
