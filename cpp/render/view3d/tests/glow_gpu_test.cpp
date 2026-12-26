@@ -201,7 +201,7 @@ TEST(GlowGpu, CardsHideWhatGlowsInTheirTurn) {
   as_its_moments(draw, veil, {
       {"a card passes before an arc", {{{{0, .5f, 0}, {.3f, .3f, .1f}, {}, kBlack, 900}}, false, {{{-2.5f, .5f, 1}, {1, 1.5f, 0}, {4, 0, 0}, kBlack}}}},
   }, 16, .15);
-  veil.glare = .1f, veil.bloom = 1, veil.bloom_from = 8, veil.exposure = 4;
+  veil.glare = .1f, veil.bloom = 1, veil.bloom_from = 80, veil.exposure = 40;  // less than that is lost in the picture's steps of a code
   as_its_moments(draw, veil, {
       {"a card whose veil begins before its bloom", {{{{-1, 0, 1}, {.3f, 3, .1f}, {}, kBlack}}, false, {{{-2, .5f, 0}, {.8f, .5f, 0}, {3, 0, 0}, {1, .9f, .7f, 1}}}}},
   }, 16, .15);
