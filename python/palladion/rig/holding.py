@@ -1,4 +1,5 @@
-"""Things that hands take, carry and put down: `{"right hand": {"at": cup, "holds": cup}}`, and later `{"right hand": {"holds": None}}`.
+"""Things that hands take, carry and put down, of drawn figures and of solid ones: `{"right hand": {"at": cup, "holds": cup}}`, and later
+`{"right hand": {"holds": None}}`.
 
 What is held keeps its own place, turn and size, as the author gave it and goes on animating it, and lies in a group put round it when the
 timeline is compiled (`place`), as `mobject/world.py` puts one round what stands at a distance. That group's transform is `Held.lies`: while a
@@ -6,7 +7,7 @@ hand has the thing, the hand's, times how the thing lay in it when it was taken;
 first hand. So who reads where the thing is reads the truth, before, meanwhile and after.
 
 What it follows from are values of each hand that ever has it (`Held.values`): when it took the thing, how that lies in it, and where it put it down.
-An act sets those of its own figure's hands alone, at the moment that a hand arrives (`stage.Figure._through_hands`), so two figures who hand something
+An act sets those of its own figure's hands alone, at the moment that a hand arrives (`Hands._through_hands`), so two figures who hand something
 over may do so in two acts of one play. In the film a hand has the thing from the frame in which its taking is another than in the frame before
 (`Held._kept`), whichever act of whichever play said so, and it is taken from where hand and thing then are, whatever else moved them on the way: so
 nothing jumps as a hand takes it or lets go. For the lines of the script takings have numbers that grow through the film (`When`), and the hand whose
@@ -14,12 +15,17 @@ last one is the highest has it, unless that was ended.
 
 A hand that was sent to a thing and then has it would follow itself. So the hand goes on being where the thing lay by itself, or in the hands that had it
 before; while one has it that first took it later, it goes by where the thing was a frame ago (`Held.aside`). A look at it goes by the hand as it is but
-for looks."""
+for looks.
+
+`Hands` is what both kinds of figure do with it. What of it is a body's own, how it stands at a second of an act, how its hand has a thing and how it is held
+on its way, each says for itself (`Hands._foresees`, `_gripped`, `_carries`)."""
 
 from __future__ import annotations
 
 import itertools
+import math
 import weakref
+from typing import Mapping
 
 import numpy as np
 
@@ -30,8 +36,10 @@ from palladion.expr import read
 from palladion.mobject import membership
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold
-from palladion.rig.reads import now
 from palladion.timeline.stepped import Stepped
+
+from .pose import Way
+from .reads import current_value, now
 
 _FIGURES: weakref.WeakSet = weakref.WeakSet()
 _HELD: weakref.WeakSet = weakref.WeakSet()
@@ -234,7 +242,7 @@ class Held:
         return lies
 
     def lies(self, still=False) -> tuple:
-        """How it is moved from its own place at every moment. `still`: by which twin of the hand (`stage.Figure._part`)."""
+        """How it is moved from its own place at every moment. `still`: by which twin of the hand (`figures.stage.Figure._part`)."""
         return self._along(enumerate(self.hands, 1), still)
 
     def aside(self, figure, hand: str) -> tuple:

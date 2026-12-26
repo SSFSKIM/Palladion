@@ -792,7 +792,7 @@ class Compiler(PresenceMixin):
         from palladion.mobject.world import place
 
         if membership.HELD[0]:
-            from palladion.figures import holding
+            from palladion.rig import holding
 
             holding.place(self)
         place(self)
