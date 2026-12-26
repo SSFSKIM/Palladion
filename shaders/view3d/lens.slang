@@ -834,6 +834,37 @@ float4 lightOf<let step : uint, let things : bool, let shown : bool>(bool near, 
             return float4(r->near.SampleLevel(between, on / sheet(), 0.0).rgb * by, 1.0);
         }
     }
+    // Where they don't, of those of the four that do, each by how near it lies: a place that took its own cell alone would see a bright thin line
+    // whole or not at all, and the few places of a pixel make a grain of that.
+    if (lens()->trial != 0u || lens()->pad.y != 3.0) {
+        const float2 on = clamp(at / size, float2(0.5), float2(whole() >> l) - 0.5) - 0.5;
+        const int2 low = int2(floor(on)), most = int2(whole() >> l) - 1;
+        const float2 f = on - float2(low);
+        float4 sum = 0.0, sumDrawn = 0.0;
+        float3 sumApart = 0.0;
+        float all = 0.0, goes = 0.0, has = 0.0;
+        for (uint k = 0; k < 4u; ++k) {
+            const uint2 e = uint2(k & 1u, k >> 1u);
+            const int3 q = int3(levelAt(l) + min(low + int2(e), most), 0);
+            const float4 d = r->discs.Load(q);
+            if (near ? d.z < kLeastShare || abs(d.x - c) > slack : d.z > 0.996 && d.y == d.x || abs(d.y - c) > slack) continue;
+            const float w = (e.x == 0u ? 1.0 - f.x : f.x) * (e.y == 0u ? 1.0 - f.y : f.y);
+            if (near) {
+                sum += r->near.Load(q) * w; has += d.z * w;
+                if (shown) sumDrawn += r->near.Load(q + below()) * w;
+                if (mirrors) { sumApart += r->apart.Load(q).rgb * w; goes = max(goes, d.w); }
+            } else {
+                sum += r->far.Load(q) * w; has += w;
+                if (shown) sumDrawn += r->far.Load(q + below()) * w;
+            }
+            all += w;
+        }
+        if (all > 0.1 && has > 1e-3) {
+            if (shown) drawn = sumDrawn / has;
+            if (mirrors) apart = float4(sumApart / has, goes);
+            return near ? float4(sum.rgb / has, 1.0) : sum / has;
+        }
+    }
     const int3 q = int3(levelAt(its) + cell, 0);
     if (!near) {
         if (shown) drawn = r->far.Load(q + below());

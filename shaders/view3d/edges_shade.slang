@@ -60,7 +60,54 @@ bool knownOf(inout Known k) {
     return false;
 }
 float3 lightThere(Known k) { return surfaceLight(litOf(SHADED), k.at, k.q).rgb; }
-float3 lightAt(Piece t, float2 at, Known k, float apart) {
+// Whether the lamp can light a surface that lies so, as shadows/trace.slang's faces().
+bool facesLamp(Lamp l, float3 at, float3 normal) {
+    if (l.kind == kLampRectangle) return dot(l.at - at, normal) + abs(dot(l.x, normal)) + abs(dot(l.y, normal)) > 0.0;
+    return l.kind > kLampSun || dot(l.at, normal) > (l.kind == kLampSun ? -l.size : 0.0);
+}
+// A lamp that the sample's surface turns away from was not asked for there, and what arrives of it reads as all; the places of the pixel that
+// face it take what arrives of it round about, at the same draw's surfaces that do.
+struct Arrives : IArriving {
+    ArrivesAt at;
+    float beside[8];
+    uint lacks;  // the lamps that `beside` is for
+    float share(uint lamp) { return (lacks >> lamp & 1u) != 0u ? beside[lamp & 7u] : at.share(lamp); }
+    Round around(Lit* lit, float up) { return at.around(lit, up); }
+};
+Arrives arrivesAt(Known k, uint draw) {
+    Lit* lit = litOf(SHADED);
+    Lamp* lamps = (Lamp*)(lit->camera + 1);
+    Arrives o;
+    o.at.shares = lit->shares, o.at.at = k.at, o.at.p = k.q, o.at.leans = true;  // of the light from all round as much as one that faces this way would have
+    o.lacks = 0u;
+    const float3 at = surfacePoint(lit->camera, k.q, k.at);
+    float2 sum[8];
+    for (uint j = 0; j < 8; ++j) {
+        o.beside[j] = 1.0, sum[j] = 0.0;
+        if (j < lit->lamps && (lit->shares.where >> (4u * j) & 15u) != 0u && !facesLamp(lamps[j], at, k.at.normal)) o.lacks |= 1u << j;
+    }
+    if (o.lacks == 0u) return o;
+    static const int2 kWays[8] = { int2(2, 0), int2(-2, 0), int2(0, 2), int2(0, -2), int2(1, 1), int2(-1, 1), int2(1, -1), int2(-1, -1) };
+    static const int kFar[4] = { 1, 2, 4, 8 };
+    for (uint i = 0; i < 32; ++i) {
+        const int2 q = k.q + kWays[i & 7u] * kFar[i >> 3u];
+        if (any(q < 0) || any(q >= int2(pictureSize()))) continue;
+        const uint count = surfaceCount(lit->surfaces, q);
+        for (uint n = 0; n < count; ++n) {
+            const Surface s = surfaceAt(lit->surfaces, q, n);
+            if (!s.lit || drawOf(SHADED, s.triangle) != draw) continue;
+            const float3 there = surfacePoint(lit->camera, q, s);
+            for (uint j = 0; j < 8; ++j) {
+                if ((o.lacks >> j & 1u) == 0u || !facesLamp(lamps[j], there, s.normal)) continue;
+                const float weight = 1.0 / float(kFar[i >> 3u]);
+                sum[j] += float2(lampArrives(lit->shares, q, s, j), 1.0) * weight;
+            }
+        }
+    }
+    for (uint j = 0; j < 8; ++j) if (sum[j].y > 0.0) o.beside[j] = sum[j].x / sum[j].y;
+    return o;
+}
+float3 lightAt(Piece t, float2 at, Known k, Arrives arriving, float apart) {
     Lit* lit = litOf(SHADED);
     const float3 world = t.place.point(t.t.point(t.t.shares(at, pictureSize())));
     Surface f = k.at;
@@ -74,12 +121,13 @@ float3 lightAt(Piece t, float2 at, Known k, float apart) {
     s.width = widthInPixel(s.width, apart, 0.0);
     if (g.frame->shades >> 8u == 6u) { const AllArrives all_ = {}; return litLight(lit, s, SHADED->step[0].env.rgb, open, all_); }
     if (alone) return lightThere(k);  // its shader has said its light, or its picture
-    const ArrivesAt arriving = { lit->shares, k.at, k.q, true };  // of the light from all round as much as one that faces this way would have
     return litLight(lit, s, SHADED->step[0].env.rgb, open, arriving);
 }
 #else
 bool knownOf(inout Known k) { return true; }
-float3 lightAt(Piece t, float2 at, Known k, float apart) {
+struct Arrives {};
+Arrives arrivesAt(Known k, uint draw) { return {}; }
+float3 lightAt(Piece t, float2 at, Known k, Arrives arriving, float apart) {
     Look d = lookOf(t.chunk);
     d.meta.y = t.place.mirrored ? 1u : 0u;
     const float3 w = max(t.t.shares(at, pictureSize()), 0.0), on = t.t.point(w / (w.x + w.y + w.z));
@@ -116,6 +164,8 @@ void csShade(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     const uint2 places = shares[it.share].places;
     const uint draw = drawOf(SHADED, it.id);
     if ((chunkOf(SHADED, it.id).looks & kFlagDisplay) != 0u || !knownOf(known)) return;
+
+    const Arrives arriving = arrivesAt(known, draw);
 
     // Which of the pixel's triangles are this surface's: as edges_areas.slang has it.
     const float3 here = float3(float2(uint2(p) & 7u), 1.0);
@@ -160,7 +210,7 @@ void csShade(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
         for (uint i = 0; i < parts; ++i) {
             const uint has = count2(part[i]);
             if (has == 0u) continue;
-            sum += float(has) * lightAt(one, float2(p) + middleOf(part[i]), known, each * each / 6.0), weighs += float(has);
+            sum += float(has) * lightAt(one, float2(p) + middleOf(part[i]), known, arriving, each * each / 6.0), weighs += float(has);
         }
     }
     if (weighs <= 0.0) return;
@@ -169,7 +219,7 @@ void csShade(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     if (trial == 1u) light = float3(members, every, weighs) / 64.0;
     if (trial == 2u) light = float3(known.q - p + 2, known.sample) / 8.0;
 #ifdef EDGES_LIT
-    if (trial == 3u) { const LampShares l = litOf(SHADED)->shares; light = float3(lampArrives(l, known.q, known.at, 3u), lampArrives(l, known.q, known.at, 4u), lampArrives(l, known.q, known.at, 5u)); }
+    if (trial == 3u) { const LampShares l = litOf(SHADED)->shares; light = float3(arriving.share(3u), arriving.share(4u), arriving.share(5u)); }
     if (trial == 4u) light = known.at.flat * 0.5 + 0.5;
     if (trial == 5u) light = float3(known.at.samples, known.at.seen, known.at.index == kFirstSurface ? 1.0 : 0.0) / 16.0;
 #endif
