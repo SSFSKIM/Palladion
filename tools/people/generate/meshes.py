@@ -18,7 +18,7 @@ from pathlib import Path
 from comfy import ROOT, Comfy, Graph
 
 
-def conditioned(g, picture, kind):
+def conditioned(g, picture, kind, fov=None):
     """The picture cut out of its ground, seen by the image encoder; with it the shape VAE."""
     image = g("LoadImage", image=picture)
     mask = g("RemoveBackground", image=image, resolution=1024, bg_removal_model=g("LoadBackgroundRemovalModel", bg_removal_name="birefnet.safetensors"))
@@ -26,6 +26,8 @@ def conditioned(g, picture, kind):
     eye = g("CLIPVisionLoader", clip_name="dino_v3_L_naf_fp32.safetensors")
     if kind != "pixal3d":
         return g("Trellis2Conditioning", clip_vision_model=eye, image=cut)
+    if fov:
+        return g("Pixal3DConditioning", clip_vision_model=eye, image=cut, camera_angle_x=fov)
     seen = g(
         "MoGeInference", moge_model=g("LoadMoGeModel", model_name="moge_2_vitl_normal_fp16.safetensors"), image=cut,
         resolution_level=9, fov_x_degrees=0.0, batch_size=1, force_projection=True, apply_mask=True, refine_steps=0,
@@ -34,13 +36,13 @@ def conditioned(g, picture, kind):
     return g("Pixal3DConditioning", clip_vision_model=eye, image=cut, camera_angle_x=fov)
 
 
-def shaped(picture, kind, seed, resolution, triangles, texture, name, cells=768):
+def shaped(picture, kind, seed, resolution, triangles, texture, name, cells=768, fov=None):
     g = Graph()
     turbo = kind == "turbo"
     file = {"pixal3d": "pixal3d_int8_convrot", "trellis": "trellis_2_int8_convrot", "turbo": "trellis_2_turbo_int8_convrot"}[kind]
     model = g("UNETLoader", unet_name=file + ".safetensors", weight_dtype="default")
     form, paint = (g("VAELoader", vae_name=f"trellis_2_{n}_vae_bf16.safetensors") for n in ("shape", "texture"))
-    seen = conditioned(g, picture, kind)
+    seen = conditioned(g, picture, kind, fov)
     guided = g("RescaleCFG", model=g("CFGOverride", model=model, cfg=1.0, start_percent=0.667, end_percent=1.0), multiplier=0.7)
     guided = g("ModelSamplingSD3", model=guided, shift=5.0)
     fine = model if turbo else g("RescaleCFG", model=g("CFGOverride", model=model, cfg=1.0, start_percent=0.769, end_percent=1.0), multiplier=0.5)
@@ -83,6 +85,7 @@ def main():
     parser.add_argument("--triangles", type=int, default=60_000)
     parser.add_argument("--texture", type=int, default=2048)
     parser.add_argument("--minutes", type=float, default=13.0)
+    parser.add_argument("--fov", type=float, help="degrees that the picture is wide; without it MoGe-2 finds them out, whose weights are for non-commercial use since 2026-12-11")
     parser.add_argument("--card-gb", type=float, default=None, help="how much of the card it may take (without: all)")
     a = parser.parse_args()
     began = time.time()
@@ -98,7 +101,7 @@ def main():
                 shutil.copy(picture, ROOT / "in" / picture.name)
                 start = time.time()
                 try:
-                    comfy.run(shaped(picture.name, a.kind, seed, a.resolution, a.triangles, a.texture, name, a.cells))
+                    comfy.run(shaped(picture.name, a.kind, seed, a.resolution, a.triangles, a.texture, name, a.cells, a.fov))
                     print(f"{name}: {time.time() - start:.1f} s", flush=True)
                 except RuntimeError as error:
                     print(f"{name}: {error}", flush=True)
