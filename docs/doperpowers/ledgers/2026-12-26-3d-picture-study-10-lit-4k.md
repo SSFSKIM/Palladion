@@ -107,7 +107,8 @@ And the stills, percent of the pixels off by more than 4, 8 and 16 codes:
 | classroom 100 | .71, .32, .068 | .73, .34, .071 |
 
 - **With both cures it is today's 4K picture, but for soft edges, whose error is a little larger and moves over a dozen pixels.** `container_port` was the worst before: twice as many pixels off by more than 16 codes.
-- The card failed once while these ran, most likely by this branch's own loop check of #1019, which ran beside them. Today's rows came out as in the runs before, to the last digit; the trial's are to be run again with the next build.
+- The card failed once while these ran, most likely by this branch's own loop check of #1019 beside them. A second run with the next build gave today's rows to the last digit, `hub_gear`'s and nearly the others' for the trial.
+- **Tried and left out:** a slope that is only steep, told by the sixteen places about a pixel lying on a line, read in place of asked. It saved 1.7 ms of own rays in `gearbox`, .2 or less elsewhere, cost .8 to 1 ms in the joins, and `gearbox` swung in 165 tiles in place of 113.
 
 ### Times
 
@@ -122,7 +123,8 @@ The lamps' shares alone, one step a frame, palladion-l4, the middle of 40 frames
 
 - Of these, once a view: the surfaces at half the size .55 to .74, the joins .68 to .82 (a tile looks up each place once; 1.2 when each pixel did). A node reads in .3 to .4.
 - **One node alone hardly pays for the two passes that are once a view** (`classroom`). They pay when all of a pixel's shading uses them: section 5.
-- Own rays at 4K are now the greatest part: 1.8 to 5.2 ms. Half of `gearbox`'s come from slopes that are only steep. Where the sixteen places about a pixel lie on a line, what is read between them is right however steep it is; built (5c9d49d91c), not yet measured.
+- Own rays at 4K are now the greatest part: 1.8 to 5.2 ms.
+- **Together 36.4 ms in place of 49.6 over the four, 27% less.** 1080p's four are 16.2, so the lamps alone go from 3.1 times to 2.2.
 
 ## 4. Blur: the look-up along the motion is a quarter of it
 
