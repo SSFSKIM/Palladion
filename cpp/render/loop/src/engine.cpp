@@ -1541,11 +1541,16 @@ void Engine::learnFits(const Event& e) {
 void Engine::learnSettled(const Event& e) {
   const bool again = e.kind == Event::Kind::SegmentDone && e.retry;
   if (!again && !(e.kind == Event::Kind::RecordingDone && e.outcome == Outcome::Completed && !e.retry && e.round == 0)) return;
+  std::shared_ptr<const Described> of;
+  {
+    std::lock_guard l(eM_);
+    const auto at = atts_.find(e.att);
+    if (at == atts_.end() || e.round >= at->second->rounds.size()) return;
+    if (at->second->rounds[e.round]->units.at(e.unit).kind != graph::Unit::Kind::Frame) return;
+    of = at->second->described;
+  }
+  Shape shape = shapeOf(*of);
   std::lock_guard l(eM_);
-  const auto at = atts_.find(e.att);
-  if (at == atts_.end() || e.round >= at->second->rounds.size()) return;
-  if (at->second->rounds[e.round]->units.at(e.unit).kind != graph::Unit::Kind::Frame) return;
-  Shape shape = shapeOf(*at->second->described);
   if (settled_.size() >= kShapes && !settled_.count(shape)) settled_.clear();
   settled_[std::move(shape)] = !again;
 }
