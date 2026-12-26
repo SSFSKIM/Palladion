@@ -12,54 +12,47 @@ HERE, S, D = Path(__file__).parent, 8.2 / 864, P.DEGREES
 at = lambda x, y: ((x - 760) * S, (435 - y) * S, 0)  # noqa: E731  (a place in the pictures, 1536 x 864)
 near = lambda x0, y0, k, *p: [at(x0 + x / k, y0 + y / k) for x, y in p]  # noqa: E731  (in an enlargement of a part of one)
 down, SWAY = P.LinearGradient, P.Spring(2.4, .26)
+picture = lambda name: P.ImageMobject(HERE / name, height=864 * S).shift(at(768, 432))  # noqa: E731
 PAINT = dict(white=down({0: "#b99a86", .35: "#efe0cc", 1: "#f3e6d6"}), shade="#a98672", iris=down({0: "#1c0a08", .5: "#3d1c10", 1: "#8a4a24"}), glow="#9a5a2e", line="#2a120c",
              brow=down("#5a2c14", "#2a120c", direction=P.RIGHT), mouth=down("#3a0f10", "#7a2a22"), teeth=down("#cbb6a2", "#f4e9da"), tongue=down("#d8705e", "#a83c38"))
 
 
-def view(bald, hair, behind, nape=None, **places):
-    """The head from one side: his bald head to below the neck, what is dark behind the strands, the hair at his nape and the hair, which comes after."""
-    skull = P.ImageMobject(HERE / bald, crop=(0, 0, 1536, 712), height=712 * S).shift(at(768, 356))
-    face = P.Face(skull, neck=at(738, 640), collar=at(738, 712), ink=PAINT, **places)
-    face.add(*(P.Ellipse(width=2 * w * S, height=2 * h * S, fill_color="#2c1210", fill_opacity=1, stroke_width=0).move_to(at(x, y)) for x, y, w, h in behind),
-             over=1.32, behind=True)
+def view(bald, hair, nape=None, **places):
+    """The head from one side: his bald head without its neck, and his hair, which comes after."""
+    face = P.Face(picture(bald).set_shadow(P.Shadow(atop=True, color="#5c1a22", opacity=.6, blur=.1, offset=(-.1, -.2))), neck=at(738, 640), ink=PAINT, **places)
     if nape is not None:
-        face.add(P.ImageMobject(HERE / nape, height=864 * S).shift(at(768, 432)), over=1.32, behind=True, loose=SWAY)
-    locks = P.ImageMobject(HERE / hair, height=864 * S).shift(at(768, 432))
-    return face.add(locks.set_shadow(P.Shadow(atop=True, color="#4a1420", opacity=.55, blur=.09, offset=(-.12, -.2))), over=1.32, loose=SWAY)
+        face.add(picture(nape), over=1.32, behind=True, loose=SWAY)
+    return face.add(picture(hair).set_shadow(P.Shadow(atop=True, color="#4a1420", opacity=.55, blur=.09, offset=(-.12, -.2))), over=1.32, loose=SWAY)
 
 
 def boy_head(**more):
-    quarter = view("portrait/bald-painted.png", "turnaround/quarter-hair.png", [(770, 330, 260, 200), (640, 470, 130, 120), (955, 380, 60, 80)],
+    quarter = view("portrait/bald-painted.png", "turnaround/quarter-hair.png",
                    round=(at(780, 420), 460 * S, 600 * S), view=.56, nose=at(935, 490), chin=at(890, 650),
                    eyes={"right": near(680, 290, 1 / .17, (335, 975), (380, 770), (625, 592), (780, 720), (832, 850), (420, 1050), (580, 1093), (760, 1050)),
                          "left": near(680, 290, 1 / .17, (1690, 790), (1668, 660), (1590, 572), (1475, 690), (1425, 900), (1640, 1000), (1545, 1032), (1450, 990))},
                    brows={"right": near(680, 290, 1 / .17, (245, 480), (420, 310), (690, 231), (850, 265), (912, 318)),
                           "left": near(680, 290, 1 / .17, (1805, 400), (1755, 285), (1655, 228), (1545, 268), (1492, 325))},
                    mouth=near(680, 290, 1 / .17, (955, 1548), (1080, 1578), (1200, 1586), (1320, 1572), (1440, 1542)))
-    front = view("turnaround/front-bald.png", "turnaround/front-hair.png", [(765, 330, 250, 200), (560, 474, 50, 56), (976, 474, 50, 56), (600, 536, 50, 44), (672, 540, 90, 44), (866, 540, 90, 44), (940, 530, 44, 40)], "turnaround/front-nape.png",
+    front = view("turnaround/front-bald.png", "turnaround/front-hair.png", "turnaround/front-nape.png",
                  round=(at(760, 420), 446 * S, 600 * S), nose=at(784, 495), chin=at(772, 650),
                  eyes={"right": near(560, 300, 4, (268, 575), (305, 470), (445, 392), (588, 432), (645, 565), (308, 658), (452, 720), (592, 680)),
                        "left": near(560, 300, 4, (1465, 560), (1435, 468), (1300, 395), (1165, 440), (1110, 570), (1430, 655), (1290, 720), (1160, 680))},
                  brows={"right": near(560, 300, 4, (190, 282), (300, 188), (428, 160), (545, 180), (622, 228)),
                         "left": near(560, 300, 4, (1560, 305), (1480, 205), (1350, 168), (1220, 190), (1130, 255))},
                  mouth=near(560, 300, 4, (694, 1030), (770, 1053), (888, 1066), (1005, 1053), (1081, 1030)))
-    late = view("turnaround/late-bald.png", "turnaround/late-hair.png", [(720, 330, 250, 200), (620, 480, 120, 110)],
-                round=(at(727, 420), 530 * S, 600 * S), view=1.07, chin=at(925, 635),
+    late = view("turnaround/late-bald.png", "turnaround/late-hair.png",
+                round=(at(745, 420), 640 * S, 600 * S), view=1.07, nose=at(985, 490), chin=at(925, 635),
                 eyes={"right": near(760, 300, 5, (437, 672), (480, 560), (640, 455), (745, 452), (800, 600), (480, 755), (610, 822), (735, 800)),
                       "left": near(760, 300, 5, (1062, 600), (1058, 530), (1035, 490), (1012, 515), (1000, 600), (1048, 745), (1028, 740), (1008, 690))},
                 brows={"right": near(760, 300, 5, (345, 380), (470, 240), (640, 150), (790, 135), (893, 210)),
                        "left": near(760, 300, 5, (1064, 262), (1050, 264), (1034, 272), (1015, 290), (994, 310))},
-                mouth=near(760, 300, 5, (795, 1193), (880, 1228), (980, 1244), (1060, 1225), (1100, 1195)))
-    side = view("turnaround/side-bald.png", "turnaround/side-hair.png", [(700, 330, 250, 200), (610, 480, 120, 110)],
+                mouth=near(760, 300, 5, (795, 1193), (880, 1228), (970, 1244), (1035, 1230), (1068, 1206)))
+    side = view("turnaround/side-bald.png", "turnaround/side-hair.png",
                 round=(at(735, 420), 510 * S, 600 * S), chin=at(925, 632),
                 eyes={"right": near(800, 300, 5, (472, 640), (508, 525), (640, 408), (738, 425), (768, 590), (505, 745), (610, 815), (722, 826))},
                 brows={"right": near(800, 300, 5, (380, 335), (500, 178), (640, 92), (750, 82), (822, 135))},
                 mouth=near(800, 300, 5, (732, 1198), (790, 1225), (850, 1240), (903, 1240)))
-    return P.Head(quarter, front, late, side, **more)
-
-
-def boy_body():
-    return P.ImageMobject(HERE / "turnaround/bust.png", height=864 * S).shift(at(768, 432))
+    return P.Head(quarter, front, late, side, body=picture("turnaround/bust.png"), collar=at(748, 722), **more)
 
 
 # -- the light that flies round him: its places at their seconds, and when it is behind him
@@ -110,7 +103,7 @@ shine, far, before = glow(6.5, .55, "#e08a3c"), spark(hidden), spark(1 - hidden)
 for g in (shine, far, before):
     g.move_to((x, y, 0))
 evening = P.Rectangle(width=15, height=8.6, fill_color="#46609c", fill_opacity=.62 - .6 * lit * (1 - .45 * hidden), stroke_width=0, blend="multiply")
-scene.add(dusk, shine, motes, far, head, boy_body(), evening, before, fly)
+scene.add(dusk, shine, motes, far, head, evening, before, fly)
 
 scene.wait(.6)
 scene.play(head.animate(run_time=.2).look_at(fly, head=0), P.Act(head, {.2: {"surprised": .6}, .62: {"turn": 1.42, "surprised": 1, "nod": 2 * D}, 1.3: {"turn": 1.5, "surprised": .8, "nod": 0}, 1.7: {"turn": 1.5, "happy": 1, "nod": 1 * D},

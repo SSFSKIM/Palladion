@@ -89,6 +89,7 @@
 #include "palladion/eval/expr_graph.h"
 #include "palladion/eval/expr_path.h"
 #include "palladion/eval/linear_path.h"
+#include "palladion/eval/mapped_path.h"
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/glyph_nodes.h"
 #include "palladion/eval/lattice_lines.h"
@@ -425,6 +426,7 @@ const char* channel_name(S::ReadChannel c) {
     case S::ReadChannel::PointsBox: return "points box";
     case S::ReadChannel::Seen: return "place before the camera";
     case S::ReadChannel::PlaceIn: return "place in another node's space";
+    case S::ReadChannel::RigNumber: return "number of a rig";
   }
   return "unknown channel";
 }
@@ -896,6 +898,7 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
     case S::NodeKind::Table:
     case S::NodeKind::SampledField:
     case S::NodeKind::Footage:
+    case S::NodeKind::Rig:
     case S::NodeKind::Copies:
     case S::NodeKind::Camera:
     case S::NodeKind::Light:
@@ -1038,6 +1041,31 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
           }
           return;
         }
+        case S::PathSource::MappedPath: {  // mapped_path.h: fixed points alone
+          const auto& src = *path.source_as_MappedPath();
+          const auto bytes = [&](std::uint32_t r) { return container->resource(r); };
+          if (auto why = mapped_path_refusal(src, std::uint32_t(container->resources.size()), bytes); !why.empty())
+            return refused(ir::code("PACKAGE_INVALID"), why);
+          MappedPathPrep m = prepare_mapped_path(src, bytes);
+          Source v;
+          reached(m.map, v.live, v.captured);
+          if (!v.captured.empty()) return refused(ir::code("PACKAGE_INVALID"), "its MappedPath holds a captured read");
+          std::string error;
+          auto program = Program::compile(graph, m.map, m.columns.columns, error);
+          if (!program) return refused(ir::code("PACKAGE_INVALID"), "its MappedPath: " + error);
+          if (!m.keep.empty() || !v.live.empty() || expr_path_varies(facts, m.map))
+            return refused(ir::code("LAYOUT_UNSUPPORTED"), "the points of a MappedPath that changes are not enclosed");
+          m.program = std::make_shared<const Program>(std::move(*program));
+          m.formula = std::make_shared<const RowFormula>(m.program);
+          if (const auto* w = flatbuffers::GetRoot<S::PathVerbs>(bytes(src.verbs()->index()).data())->verbs())
+            p.verbs = {w->data(), w->size()};
+          p.geo = Geo::Expr;
+          p.polyline.points = realize_mapped_path(m, 0, {})->points;
+          p.points = p.polyline.points;
+          for (double x : p.points)
+            if (!std::isfinite(x)) return refused(ir::code("LAYOUT_UNSUPPORTED"), "its MappedPath is not finite");
+          return;
+        }
         case S::PathSource::PathSwitch:
           return refused(ir::code("LAYOUT_UNSUPPORTED"),
                          "a PathSwitch draws the alternate its Choice selects at each instant, which may be a StepClip's "
@@ -1068,7 +1096,7 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
           p.geo = Geo::None;  // filled with a whole SoftPicture: no geometry
           return;
       }
-      static_assert(S::PathSource::MAX == S::PathSource::PathSwitch, "Impl::geometry: a new PathSource member");
+      static_assert(S::PathSource::MAX == S::PathSource::MappedPath, "Impl::geometry: a new PathSource member");
       return refused(ir::code("LAYOUT_UNSUPPORTED"), "a path source this file does not know");
     }
     case S::NodeKind::Text:
@@ -1672,6 +1700,7 @@ bool RangeEvaluator::Impl::instant_read(std::uint32_t r, const At& at, ir::Diagn
       return instant_box(e.node, at, e.frame, d);
     case S::ReadChannel::Seen: return unsupported(d, e.node, "where a layer is seen, by the camera, is not enclosed");
     case S::ReadChannel::PlaceIn: return unsupported(d, e.node, "where one layer stands for another is not enclosed");
+    case S::ReadChannel::RigNumber: return unsupported(d, e.node, "what a rig works out is not enclosed");
   }
   return invalid(d, e.node, "read " + std::to_string(r) + " has a channel or component this file does not know");
 }
@@ -1745,6 +1774,7 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
     case S::PropertyId::AnisotropyTurn:
     case S::PropertyId::Sheen:
     case S::PropertyId::SheenRoughness:
+    case S::PropertyId::Age:
     case S::PropertyId::FieldOffset:
     case S::PropertyId::FieldSoftness:
     case S::PropertyId::FieldWeight:
@@ -1753,6 +1783,7 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
     case S::PropertyId::LightGain:
     case S::PropertyId::LightAt:
     case S::PropertyId::LightSoftness:
+    case S::PropertyId::LightShadowed:
     case S::PropertyId::WorldChoice:
     case S::PropertyId::Distance:
     case S::PropertyId::Brightness:
@@ -1773,6 +1804,8 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
     case S::PropertyId::FilmGrain:
     case S::PropertyId::Exposure:
     case S::PropertyId::CutColor:
+    case S::PropertyId::Glare:
+    case S::PropertyId::Vignette:
     case S::PropertyId::FillColor:
     case S::PropertyId::FillOpacity:
     case S::PropertyId::StrokeColor:
@@ -1828,6 +1861,10 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
       }
       break;
     }
+    case S::PropertyId::PlaneTurn:
+      known = true;
+      ok = (k < 0 && !base.v.program) || unsupported(d, node, "the turn of a layer's plane is enclosed only as a constant");
+      break;
     case S::PropertyId::Rotation:
       known = true;
       ok = k >= 0 ? unsupported(d, node, "a Rotation track is not enclosed (a turn in the plane animates Angle)")
@@ -2098,6 +2135,7 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
     case S::PropertyId::AnisotropyTurn:
     case S::PropertyId::Sheen:
     case S::PropertyId::SheenRoughness:
+    case S::PropertyId::Age:
     case S::PropertyId::FieldOffset:
     case S::PropertyId::FieldSoftness:
     case S::PropertyId::FieldWeight:
@@ -2106,6 +2144,7 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
     case S::PropertyId::LightGain:
     case S::PropertyId::LightAt:
     case S::PropertyId::LightSoftness:
+    case S::PropertyId::LightShadowed:
     case S::PropertyId::WorldChoice:
     case S::PropertyId::Distance:
     case S::PropertyId::Brightness:
@@ -2126,6 +2165,8 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
     case S::PropertyId::FilmGrain:
     case S::PropertyId::Exposure:
     case S::PropertyId::CutColor:
+    case S::PropertyId::Glare:
+    case S::PropertyId::Vignette:
     case S::PropertyId::FillColor:
     case S::PropertyId::FillOpacity:
     case S::PropertyId::StrokeColor:
@@ -2162,6 +2203,15 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
         unsupported(d, node, "a Rotation track is not enclosed (a turn in the plane animates Angle)");
       else if (base.v.program)
         unsupported(d, node, "a Rotation that is an expression is not enclosed");
+      else
+        out = points(unit_quaternion(base.v.values));
+      break;
+    }
+    case S::PropertyId::PlaneTurn: {
+      const Source& base = n.base[std::size_t(id)];
+      known = true;
+      if (n.track[std::size_t(id)] >= 0 || base.v.program)
+        unsupported(d, node, "the turn of a layer's plane is enclosed only as a constant");
       else
         out = points(unit_quaternion(base.v.values));
       break;
@@ -2210,6 +2260,7 @@ std::optional<Interval> RangeEvaluator::Impl::read_range(std::uint32_t r, std::i
     }
     case S::ReadChannel::Seen: return unsupported(d, e.node, "where a layer is seen, by the camera, is not enclosed"), std::nullopt;
     case S::ReadChannel::PlaceIn: return unsupported(d, e.node, "where one layer stands for another is not enclosed"), std::nullopt;
+    case S::ReadChannel::RigNumber: return unsupported(d, e.node, "what a rig works out is not enclosed"), std::nullopt;
   }
   return invalid(d, e.node, "read " + std::to_string(r) + " has a channel or component this file does not know"),
          std::nullopt;

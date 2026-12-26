@@ -68,7 +68,7 @@ Fragment plan_records(std::span<const NodeShape> shapes, const PlanContext& pc, 
   for (const char* name : {"tiles", "words", "paints"}) f.slots.push_back({name, gpu::SlotKind::Bytes, gpu::Memory::Stream});
   f.slots.push_back({"places"});
   f.slots.back().lifetime_local = true;
-  f.passes.push_back(places_pass(pc.device_class, 2, 3));
+  f.passes.push_back(places_pass(pc.device_class, 2, 3, shapes.front()));
   PassTemplate p;
   p.name = kComposePass;
   p.cut = CutAxis{kTiles, 1, std::nullopt};
@@ -86,7 +86,8 @@ Fragment plan_records(std::span<const NodeShape> shapes, const PlanContext& pc, 
     p.uses.push_back({SlotRef::own(uint32_t(f.slots.size())), Write, gpu::kStageCompute});
     f.slots.push_back({"found", gpu::SlotKind::Bytes, gpu::Memory::Readback});
   }
-  if (const uint32_t layers = layers_of(shapes.front())) read_products(f, p, 0, layers);
+  read_shaded(p, shapes.front());
+  if (const uint32_t layers = layers_of(shapes.front()), views = views_of(shapes.front()); layers || views) read_products(f, p, 0, layers, views);
   f.passes.push_back(std::move(p));
   return f;
 }
@@ -134,6 +135,7 @@ Sizes sizes(const SizeContext& c, Fill&& fill) {
     else if (step->lists.width != c.width || step->lists.height != c.height)
       s.error = "coverage2d: the step was not drawn at the node's size";
     else fill(*step, s);
+    if (s.error.empty()) s.error = shaded_error(ctx, c.nodes);
     if (s.error.empty() && step->lists.paints.places.size() > kMostPlaces) s.error = "coverage2d: more than " + std::to_string(kMostPlaces) + " pictures in a step";
     if (!s.error.empty()) return s;
     const uint64_t limit = c.slot_bytes_limit ? c.slot_bytes_limit : UINT64_MAX;
@@ -179,7 +181,7 @@ Sizes sizes_records(const SizeContext& c, const Options& o) {
     for (const size_t bytes : {n.tiles, n.words, n.paints}) s.slots.push_back(std::max<uint64_t>(bytes, 4));
     s.slots.push_back(places_bytes(l.paints));
     if (o.found) s.slots.push_back(tiles * kFoundWords * 4);
-    if (const size_t layers = product_count(c)) s.slots.push_back(product_table_bytes(0, layers));
+    if (const size_t layers = product_count(c), views = view_count(c.nodes); layers || views) s.slots.push_back(product_table_bytes(0, layers, views));
     s.counts = list_counts(l);
   });
 }
@@ -311,6 +313,7 @@ Sizes sizes_pictures(const SizeContext& c) {
           to.worst = std::max(to.worst, own[k].worst);
         }
     }
+    if (s.error.empty()) s.error = shaded_error(ctx, c.nodes);
     if (places > kMostPlaces) s.error = "coverage2d: more than " + std::to_string(kMostPlaces) + " pictures in the layers";
     if (!s.error.empty()) return s;
     std::array<uint64_t, 4> bytes;
@@ -370,15 +373,18 @@ std::shared_ptr<const gpu::ShaderModule> parts::paint_kernels(const Options& o) 
   return o.paint_module ? o.paint_module : shaders::coverage2d_compose_paint();
 }
 uint32_t parts::layers_of(const NodeShape& s) { return s.inputs.empty() ? 0 : uint32_t(s.inputs[0].size()); }
-void parts::read_products(Fragment& f, PassTemplate& p, uint32_t runs, uint32_t layers) {
+uint32_t parts::views_of(const NodeShape& s) { return s.inputs.size() < 4 ? 0 : uint32_t(s.inputs[3].size()); }
+size_t parts::view_count(std::span<const Node* const> nodes) { return nodes.front()->kind->id != kKind ? 0 : nodes.front()->inputs.at(3).size(); }
+void parts::read_products(Fragment& f, PassTemplate& p, uint32_t runs, uint32_t layers, uint32_t views) {
   p.table = uint32_t(f.slots.size());
   f.slots.push_back({"products", gpu::SlotKind::Bytes, gpu::Memory::Stream});
   p.uses.push_back({SlotRef::own(*p.table), gpu::Access::Read, gpu::kStageCompute});
+  for (uint32_t k = views; k-- > 0;) p.uses.push_back({SlotRef::input(3, int32_t(k)), gpu::Access::Read, gpu::kStageCompute});
   for (uint32_t k = 0; k < runs; ++k)
     for (const uint32_t part : {regions::OverlayPixels, regions::OverlayTiles}) p.uses.push_back({SlotRef::input(1, int32_t(k), part), gpu::Access::Read, gpu::kStageCompute});
   for (uint32_t k = 0; k < layers; ++k) p.uses.push_back({SlotRef::input(0, int32_t(k)), gpu::Access::Read, gpu::kStageCompute});
 }
-uint64_t parts::product_table_bytes(size_t runs, size_t layers) { return 8 * (2 * uint64_t(runs) + layers); }
+uint64_t parts::product_table_bytes(size_t runs, size_t layers, size_t views) { return 8 * (2 * uint64_t(runs) + layers + views); }
 const StepLayers* parts::step_layers(const RecordContext& c) {
   if (c.nodes.front()->kind->id != kKind) return nullptr;
   return frame_data(regions::FrameContext::from(c.frame)).reads(step_of(c.nodes));
@@ -390,28 +396,44 @@ size_t parts::product_count(const SizeContext& c) {
 }
 uint64_t parts::write_products(const RecordContext& c, const gpu::PassEncoder& e, const StepLayers* reads) {
   const TableRow row = c.table(e);
+  const size_t views = row.bytes.empty() ? 0 : view_count(c.nodes);
+  const uint64_t address = row.address + 8 * views;
   if (reads && !reads->made.empty() && !row.bytes.empty()) {
     const size_t names = reads->made.size(), others = row.bytes.size() / 8 - names, first = c.uses.size() - others - reads->makers.size();
     for (size_t k = 0; k < others + names; ++k) {
       const auto [maker, begin] = k < others ? std::pair<uint32_t, uint64_t>{0, 0} : reads->made[k - others];
       // Of a layer that the frame reads nothing of there may be no maker.
-      const uint64_t at = k >= others && reads->makers.empty() ? 0 : e.address(c.uses[k < others ? first + k : first + others + maker][0]) + begin;
+      const uint64_t at = k < views ? e.handle(c.uses[first + k][0]) : k >= others && reads->makers.empty() ? 0 : e.address(c.uses[k < others ? first + k : first + others + maker][0]) + begin;
       std::memcpy(row.bytes.data() + 8 * k, &at, 8);
     }
-    return row.address;
+    return address;
   }
   for (size_t k = 0, n = row.bytes.size() / 8, first = c.uses.size() - n; k < n; ++k) {  // they are its last uses
-    const uint64_t at = e.address(c.uses[first + k][0]);
+    const uint64_t at = k < views ? e.handle(c.uses[first + k][0]) : e.address(c.uses[first + k][0]);
     std::memcpy(row.bytes.data() + 8 * k, &at, 8);
   }
-  return row.address;
+  return address;
 }
 gpu::ComputePipelineDesc parts::places_kernel(std::vector<std::shared_ptr<const gpu::ShaderModule>>& modules) {
   modules.push_back(shaders::coverage2d_places());
   return {modules.back(), "picture_places", "coverage2d.places"};
 }
 // Guesses. How many dispatches it makes follows from the step's pictures, so it declares the most, and more are refused.
-PassTemplate parts::places_pass(gpu::DeviceClass device_class, uint32_t paints, uint32_t places) {
+static uint32_t shaded_port(const NodeShape& s) { return s.kind == kLayersKind ? 1 : 2; }
+void parts::read_shaded(PassTemplate& p, const NodeShape& s) {
+  const uint32_t port = shaded_port(s);
+  for (size_t k = 0; port < s.inputs.size() && k < s.inputs[port].size(); ++k) p.uses.push_back({SlotRef::input(port, int32_t(k)), gpu::Access::Read, gpu::kStageCompute});
+}
+static const std::vector<ShaderPicture>& shaded(const regions::FrameContext& ctx, std::span<const Node* const> nodes) {
+  if (nodes.front()->kind->id == kLayersKind) return drawn_layers(ctx).shaders();
+  return frame_data(ctx).shaders(step_of(nodes), ctx);
+}
+std::string parts::shaded_error(const regions::FrameContext& ctx, std::span<const Node* const> nodes) {
+  const auto& in = nodes.front()->inputs;
+  const size_t port = nodes.front()->kind->id == kLayersKind ? 1 : 2, reads = port < in.size() ? in[port].size() : 0;
+  return reads == shaded(ctx, nodes).size() ? "" : "coverage2d: the node reads other than what shaders of the package paint its draws with";
+}
+PassTemplate parts::places_pass(gpu::DeviceClass device_class, uint32_t paints, uint32_t places, const NodeShape& shape) {
   const uint64_t scale = device_class == gpu::DeviceClass::AppleTile ? 20 : 1;
   PassTemplate p;
   p.name = kPlacesPass;
@@ -420,6 +442,7 @@ PassTemplate parts::places_pass(gpu::DeviceClass device_class, uint32_t paints, 
   c.dispatches = kMostPlaces / 4;
   p.cost = c;
   p.uses = {{SlotRef::own(paints), gpu::Access::Read, gpu::kStageCompute}, {SlotRef::own(places), gpu::Access::Write, gpu::kStageCompute}};
+  if (shape.kind == kKind || shape.kind == kLayersKind) read_shaded(p, shape);
   return p;
 }
 uint64_t parts::picture_table_bytes(const DrawnLayers& all) {
@@ -469,12 +492,21 @@ void parts::record_places(RecordContext& c, std::span<const PlacesOf> all, gpu::
     PlacesPush p;
     p.from = e->address(c.uses[0][0]) + of.at, p.to = e->address(c.uses[1][0]) + of.to;
     const uint64_t own = p.from + table.places.size() * sizeof table.places[0];
+    std::vector<uint64_t> made;  // where what shaders make for it is
+    if (!table.shaders.empty()) {
+      const auto& all = shaded(regions::FrameContext::from(c.frame), c.nodes);
+      for (const ShaderPicture& s : table.shaders) {
+        const size_t at = size_t(std::ranges::find_if(all, [&](const ShaderPicture& o) { return o.same(s); }) - all.begin());
+        if (at >= all.size() || 2 + at >= c.uses.size()) throw std::logic_error("coverage2d: a shader's paint that the step's node does not read");
+        made.push_back(e->address(c.uses[2 + at][0]));
+      }
+    }
     const auto send = [&] {
       if (p.count) e->dispatch(pipeline, &p, sizeof p, 1);
       p.first += p.count, p.count = 0;
     };
     for (size_t i = 0; i < table.places.size(); ++i) {
-      std::ranges::copy(table.addresses(i, own, resident), p.at.begin() + PLACE_ADDRESSES * p.count);
+      std::ranges::copy(table.addresses(i, own, resident, made), p.at.begin() + PLACE_ADDRESSES * p.count);
       if (++p.count == 4) send();
     }
     send();
@@ -510,7 +542,7 @@ Implementation parts::layers2d_records(const Options& o) {
   i.kind = kLayersKind;
   i.id = "coverage2d.layers.records";
   i.group = kGroup;
-  i.forms = {kLayersForm, "", {{kLayerForm}}};
+  i.forms = {kLayersForm, "", {{kLayerForm}, {regions::kShaderPaint}}};
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
   add_records(i, plain);
   i.exec.plan = [plain](auto shapes, const PlanContext& pc) { return plan_pictures(shapes, pc, plain); };
@@ -524,7 +556,7 @@ Implementation parts::layers2d_records(const Options& o) {
 void register_coverage2d(Registry& r, const Options& o) {
   if (!r.form(regions::kOverlayTiled)) throw std::logic_error("coverage2d: register the composite first, with its overlay forms");
   if (o.found && !o.module) throw std::logic_error("coverage2d: the counts found need the check build");
-  ensure_layer_form(r);
+  ensure_layer_form(r), regions::add_shader_paint(r), regions::add_package_picture(r);
   // First, so that it is the group's choice wherever it fits.
   std::string error;
   if (!r.add_implementation(stack_member(), &error)) throw std::logic_error(error);

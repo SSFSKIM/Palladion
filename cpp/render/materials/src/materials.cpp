@@ -19,6 +19,7 @@
 #include "palladion/render/regions/context.h"
 #include "palladion/render/regions/counters.h"
 #include "palladion/render/shadows/placed.h"
+#include "palladion/render/shapes/faces.h"
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/surfaces.h"
@@ -121,7 +122,7 @@ struct FindPush {
   U origin[2], end[2];
   Bytes rest;
   U room, looks = 0;
-  Bytes k, s, more;
+  Bytes moved, k, s, more;
 };
 static_assert(sizeof(FindPush) == view3d::shaders::push::find_materials::g::size && sizeof(FindPush) <= gpu::kPushBytes &&
               sizeof(FindPush) == view3d::shaders::push::find_painted::g::size && sizeof(FindPush) == view3d::shaders::push::find_through::g::size);
@@ -145,7 +146,7 @@ struct ShadePush {
   Bytes points, runs, looks, view, rest, slab, first;
 };
 struct FoundPush {
-  Bytes points, runs, looks, view, rest, slab, shaded, draws, surfaces, k, s, more, first;
+  Bytes points, runs, looks, view, rest, slab, shaded, draws, surfaces, moved, k, s, more, first;
 };
 static_assert(sizeof(FoundPush) <= gpu::kPushBytes);
 // copied_materials.slang's.
@@ -246,7 +247,7 @@ Layout layout(const FrameData& d, U places, Bytes blocks, Bytes runs, Bytes rest
   l.view = kViewAt;
   l.tables = align(kHead + (2 * codes + kTold) * sizeof(U), 16);
   l.codes_at = U(kTables + 4 * codes + draws);
-  l.heads_at = U(l.codes_at + 2 * looks);  // after the looks' materials the lamps that they name
+  l.heads_at = U(align(l.codes_at + 2 * looks, 4));  // after the looks' materials the lamps that they name; a head has an address in it
   l.insides_at = U(l.heads_at + looks * (sizeof(view3d::abi::ImageHead) / sizeof(U)));  // and of cut faces their Insides
   l.wears_at = U(l.insides_at + looks * sizeof(Inside) / sizeof(U));
   l.looks = align(l.tables + l.wears_at * sizeof(U) + d.wears().size() * sizeof(FrameData::Wear) + d.fields().size() * sizeof(FrameData::Field), 16);
@@ -451,6 +452,8 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
   std::vector<UseTemplate> view = id_step::uses(n);
   for (UseTemplate& use : view)
     if (use.slot == own(id_step::kAddresses)) use.slot = own(Addresses);
+  // Where hits were moved to: what finds the points takes them there, in the authors' kernels too.
+  if (!listed && !n.inputs[Formulas].empty()) view.push_back({SlotRef::input(Seen, 0, view3d::SurfacesMoved), Read, cs});
   find.uses.insert(find.uses.end(), view.begin(), view.end());
   PassTemplate addresses = id_step::addresses_pass(n, {Step, Records, Addresses, Meshes});
   // What arrives at painted surfaces: first at all their points, then at those that need the longer way (gather_painted.slang).
@@ -611,12 +614,18 @@ void cpu(const CpuContext& c, gpu::DeviceClass cls) {
     view3d::abi::ImageHead head{};
     const scene::Draw3& draw = f.source->scene3->draw(look.draw);
     if (draw.kind == scene::Draw3::Kind::Mesh) {
-      const auto& skin = f.mesh(look.draw).skin;
-      head.uv[0] = skin.uv, head.uv[1] = skin.uv2, head.tangent = skin.tangent, head.color = skin.color, head.value = skin.value, head.stride = 1;
+      const auto mesh = f.mesh(look.draw);
+      head.uv[0] = mesh.skin.uv, head.uv[1] = mesh.skin.uv2, head.tangent = mesh.skin.tangent, head.color = mesh.skin.color, head.value = mesh.skin.value;
+      head.skin = f.residents()->address(mesh.place);
+    } else if (draw.kind == scene::Draw3::Kind::Shape) {
+      const auto place = f.residence->faces.at(draw.shape->mesh);
+      const shapes::Faces faces = shapes::faces_of(f.residents()->layout(place));
+      head.uv[0] = faces.uv, head.color = faces.color, head.skin = f.residents()->address(place);
+      if (const auto* posed = f.view3d.list->surface(look.draw)) head.value = posed->posed.values_at();
     } else {
       head.across = draw.kernel.u_samples, head.down = draw.kernel.v_samples;
     }
-    if (draw.inside_of) head.after = l.insides_at + i * U(sizeof(Inside) / sizeof(U)) - (l.heads_at + i * U(sizeof head / sizeof(U)));  // found_point.slang's
+    if (draw.inside_of) head.bits = l.insides_at + i * U(sizeof(Inside) / sizeof(U)) - (l.heads_at + i * U(sizeof head / sizeof(U)));  // found_point.slang's
     put(l.tables + l.heads_at * sizeof(U) + i * sizeof head, head);
     Look out;
     const scene::Draw3& body = draw.inside_of ? f.source->scene3->draw(*draw.inside_of) : draw;
@@ -672,6 +681,14 @@ struct Impl {
   U rays = 0;                          // the first of shadows/placed.h's
   gpu::DeviceClass cls;
 };
+// The words of where the view's hits were moved to (moved_place.slang), or 0: what is seen through keeps its triangles' places, and
+// a view that moved none has a word alone.
+Bytes moved_of(gpu::PassEncoder& e, const RecordContext& c) {
+  const auto it = std::ranges::find(c.tmpl.uses, SlotRef::input(Seen, 0, view3d::SurfacesMoved), &UseTemplate::slot);
+  if (it == c.tmpl.uses.end()) return 0;
+  const U moved = c.uses[std::size_t(it - c.tmpl.uses.begin())].at(0);
+  return c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + moved].slot].bytes > sizeof(U) ? e.address(moved) : 0;
+}
 enum Pipeline : U { CsAddresses, CsFind, CsCopied, CsGather, CsFitted, CsMerge, DrawList };  // the last of `through` alone; then the shaders'
 
 void record(RecordContext& c, const Impl& im) {
@@ -763,6 +780,7 @@ void record(RecordContext& c, const Impl& im) {
     } else {
       push.origin[1] = begin, push.end[0] = c.width, push.end[1] = end;
       push.k = e->handle(c.uses[2][0]), push.s = e->handle(c.uses[3][0]), push.more = e->handle(c.uses[4][0]), push.rest = e->address(c.uses[5][0]);
+      push.moved = moved_of(*e, c);
     }
     push.room = l.rest_room, push.looks = U(d.looks().size());
     constexpr U kAcross = 32768;  // find_materials.slang's
@@ -844,6 +862,7 @@ void record(RecordContext& c, const Impl& im) {
     if (!through(node)) {
       const auto seen = [&](U component) { return of_slot(SlotRef::input(Seen, 0, component)); };
       found.surfaces = e->address(seen(view3d::SurfacesRest)), found.k = e->handle(seen(view3d::SurfacesK)), found.s = e->handle(seen(view3d::SurfacesS)), found.more = e->handle(seen(view3d::SurfacesMore));
+      found.moved = moved_of(*e, c);
     }
     for (Bytes slab = c.chunk.begin; slab < c.chunk.end; ++slab) {
       const auto after = std::ranges::upper_bound(l.codes, U(slab), {}, &Code::slabs);
@@ -967,9 +986,9 @@ void add_materials(Registry& r, std::shared_ptr<const package::Package> package)
     i.classes = {cls};
     std::vector<std::string> texels;
     for (int f = int(S::TexelFormat::MIN); f <= int(S::TexelFormat::MAX); ++f) texels.push_back(std::string(graph::package_texel_kind(S::TexelFormat(f))) + ".v1");
-    const std::vector<std::string> surfaces = {view3d::kSurfacesForm, view3d::kDrawnForm}, shares = {view3d::kLampSharesForm}, around = {view3d::kAroundForm};
+    const std::vector<std::string> surfaces = {view3d::kSurfacesForm, view3d::kDrawnForm}, shares = {view3d::kLampSharesForm, view3d::kManySharesForm}, around = {view3d::kAroundForm, view3d::kKnottedForm};
     i.forms = {listed ? view3d::kThroughForm : view3d::kMaterialsForm, "", {r.implementation(view3d::kSurfaces, "surfaces.ids")->forms.inputs.at(0), surfaces}};
-    if (lit) i.forms.inputs.insert(i.forms.inputs.end(), {shares, around, surfaces, shares, around, {view3d::kLampChangesForm}, {rays ? rays::kSceneForm : view3d::kCopiesForm}});
+    if (lit) i.forms.inputs.insert(i.forms.inputs.end(), {shares, around, {view3d::kMirrorForm}, surfaces, shares, around, {view3d::kLampChangesForm}, {rays ? rays::kSceneForm : view3d::kCopiesForm}});
     i.forms.inputs.push_back(texels);
     auto& x = i.exec;
     x.modules = {view3d::shaders::addresses(), listed ? view3d::shaders::find_through() : lit ? view3d::shaders::find_painted() : view3d::shaders::find_materials()};

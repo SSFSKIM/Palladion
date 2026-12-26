@@ -53,4 +53,11 @@ class Target {
 /// Writes the whole kernel body through `t`.
 void walk_kernel(const Lowered& lowered, const EmitOptions& options, Target& t);
 
+/// Of a surface: its place at (u, v) and what that changes by with u and with v, 0 where it doesn't.
+struct Answer {
+  V at[3], slope[2][3];
+};
+/// Writes that and nothing else, for a kernel of another's (exprnodes/place.h). Leaf i is Buf::Leaves' word i.
+Answer walk_place(const Lowered& lowered, const EmitOptions& options, Target& t, V u, V v);
+
 }  // namespace palladion::render::expr::detail

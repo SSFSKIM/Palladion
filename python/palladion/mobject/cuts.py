@@ -211,7 +211,7 @@ def _covered(x, leave) -> list:
             m, what = flat
             _refuse(f"cut_by(...): {_named(x, m)}{'' if m is getattr(x, "node", None) else f' in {x!r}'} is {what}, and only solids can be cut yet: "
                     + ("cut the solids of it, or leave it whole, `x.cut_by(..., leave=that)`" if m is not getattr(x, "node", None) else
-                       "a drawing is shown in part by a layer, `P.Layer(x, clip=shape)`" if m.KIND not in (fb.NodeKind.Copies, fb.NodeKind.VolumeField, fb.NodeKind.Density)
+                       "a drawing is shown in part by a layer, `P.Layer(x, clip=shape)`" if m.KIND not in (fb.NodeKind.Surface, fb.NodeKind.Copies, fb.NodeKind.VolumeField, fb.NodeKind.Density)
                        else "cut what stands beside it"))
     if not any(m.KIND == fb.NodeKind.Surface for n in out for m in _inside(n)):
         raise ValueError(f"cut_by(...): {x!r} holds no solid{' but what leave= names' if stay else ''}")
@@ -235,6 +235,8 @@ def _flat(n: Node) -> tuple | None:
     for m in _inside(n):
         if m.KIND in _FLAT and m.casts is None:
             return m, _FLAT[m.KIND]
+        if getattr(m, "shape", None) is not None:
+            return m, "a mesh whose points are given over time"
     return None
 
 

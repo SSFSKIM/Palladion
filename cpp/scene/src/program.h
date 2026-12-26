@@ -18,6 +18,7 @@
 #include "palladion/eval/opened_package.h"
 #include "palladion/eval/property_set.h"
 #include "palladion/ir/container.h"
+#include "palladion/scene/clouds.h"
 #include "palladion/scene/description.h"
 #include "palladion/scene/frame_program.h"
 #include "formulas.h"
@@ -62,7 +63,7 @@ using eval::kPaintProps;
 using eval::kTransformProps;
 inline constexpr S::PropertyId kGeometryProps[] = {S::PropertyId::TrimStart, S::PropertyId::TrimEnd,
                                                    S::PropertyId::DashOffset, S::PropertyId::MorphProgress,
-                                                   S::PropertyId::Geometry, S::PropertyId::Choice};
+                                                   S::PropertyId::Geometry, S::PropertyId::Choice, S::PropertyId::SampleTime};
 
 /// D19 at open (carry.cpp): the nodes under the view group, its read nodes, and whether the decision
 /// holds for the package. With it on, D5's pass carries two flags down the tree where it carried one:
@@ -107,10 +108,35 @@ struct Drawn3 {
   std::uint32_t node = 0;
   eval::Bounds box;
 };
-/// What frames share of a part (D21): its run, and by draw of it what Around asks, where the scene has a light it is for.
+/// A draw of a run that shuts a space in (package.fbs Surface.closed): its place there, and the box round it in its own
+/// space with the transform out of that.
+struct Closed3 {
+  std::uint32_t draw = 0;
+  eval::Bounds local;
+  eval::Mat4 world{};
+};
+/// What frames share of a part (D21): its run, by draw of it what Around asks, where the scene has a light it is for, and
+/// its draws that shut a space in, with a box in the scene round each kTogether of them, which every frame looks through.
 struct Shown3 {
+  static constexpr std::size_t kTogether = 16;
   std::shared_ptr<const Run3> run;
   std::vector<Drawn3> drawn;
+  std::vector<eval::Bounds> around;
+  std::vector<Closed3> closed;
+};
+/// The run of a part with those of its draws drawn from both sides that the camera is in: `of`, the serial of the run that
+/// frames with the camera elsewhere share, and which draws. The last one made is kept, as the camera is in the same things
+/// for many frames.
+struct Inside3 {
+  std::uint64_t of = 0;
+  std::vector<std::uint32_t> draws;
+  std::shared_ptr<const Run3> run;
+  bool is(std::uint64_t serial, const std::vector<std::uint32_t>& in) const { return of == serial && draws == in; }
+};
+/// It as the workers share it.
+struct SharedInside3 {
+  std::mutex mutex;
+  Inside3 last;
 };
 /// Something of a frame over the stretch of time [from, to), over which nothing of it changes: a part's run (D21), or
 /// what a card shows (D24).
@@ -137,8 +163,9 @@ struct SharedStanding {
 class Varies {
  public:
   /// `carry`: D19's analysis, when on (else D5's pass as at M3b; `every_step` is D19 off).
+  /// `views`: the scenes of the views it shows. One at the scene's own time changes when its scene does.
   Varies(const EvalImpl& e, bool every_step, const Carry* carry = nullptr,
-         std::int64_t unknown_read = -1);
+         std::int64_t unknown_read = -1, std::span<const OpenedScene::View> views = {});
 
   /// Scratch for one thread's queries (a worker's): sized once, cleared after each query.
   struct Scratch {
@@ -230,7 +257,8 @@ class Varies {
   using Frames = std::vector<std::pair<std::int64_t, std::int64_t>>;
   const Frames& present(std::uint32_t node) const { return present_[node]; }
   /// Per node, the frames at which its place in the paint order is read: where it is present, and where a node that
-  /// may be ordered by it is (eval::Ordered::reach), whose place stands where this one is hidden.
+  /// may be ordered by it is (eval::Ordered::reach), whose place stands where this one is hidden. A layer's too, and all that
+  /// it is within, where something that lies or stands on it is present: there how it stands is read as well.
   const Frames& placed(std::uint32_t node) const { return (placed_.empty() ? present_ : placed_)[node]; }
   /// Whether `node` is present at `frame` (always when off): where it is not, it is hidden at every instant of the frame,
   /// and nothing reads its visibility there (its paint step is not run for it).
@@ -514,13 +542,14 @@ class Slot {
 struct Resident {
   Resident(std::size_t nodes, std::size_t runs, std::size_t parts3, std::size_t cards)
       : records(new Slot<NodeRecords>[nodes]), geometry(new Slot<ConstantGeometry>[nodes]), runs(new Slot<RunRecords>[runs]),
-        run_forms(new Slot<RunForm>[runs]), shared3(new SharedStanding<Shown3>[parts3]),
+        run_forms(new Slot<RunForm>[runs]), shared3(new SharedStanding<Shown3>[parts3]), inside3(new SharedInside3[parts3]),
         shared_cards(new SharedStanding<CardContent>[cards]), count(nodes) {}
   std::unique_ptr<Slot<NodeRecords>[]> records;        // per node with record_resident
   std::unique_ptr<Slot<ConstantGeometry>[]> geometry;  // per node with constant_geometry
   std::unique_ptr<Slot<RunRecords>[]> runs;            // per run of OpenedScene::Impl::walk
   std::unique_ptr<Slot<RunForm>[]> run_forms;          // D19: per such run
   std::unique_ptr<SharedStanding<Shown3>[]> shared3;   // D21: per part of OpenedScene::Impl::parts3
+  std::unique_ptr<SharedInside3[]> inside3;            // and with the camera in some of it
   std::unique_ptr<SharedStanding<CardContent>[]> shared_cards;  // D24: per OpenedScene::Impl::card_roots
   Slot<ResidentOverlay> overlay;
   std::size_t count = 0;
@@ -544,6 +573,7 @@ struct alignas(128) ResidentHold {
   /// D21, D24: per part of the 3D objects the run that the worker's last frame shared, and per card what it showed. The
   /// worker's alone to read and write; a description that has one holds it by itself.
   mutable std::vector<Standing<Shown3>> held3;
+  mutable std::vector<Inside3> inside3;
   mutable std::vector<Standing<CardContent>> held_cards;
 };
 
@@ -606,14 +636,25 @@ struct OpenedScene::Impl {
   std::vector<std::uint32_t> cutters;
   std::vector<std::uint32_t> joints;  // the first of each body that several Surfaces bound, ascending
   std::vector<std::uint32_t> densities;
+  /// Of those that are Clouds: its rows, and the cloud of them at the age 1, for one whose rows never change, else null; where all of it ever is, if its Age isn't 1 for good or its node says so; and of rows that move by samples
+  /// alone, from where each has come, which is where it was first.
+  struct CloudUse {
+    std::shared_ptr<const Puffs> puffs;
+    std::shared_ptr<const Cloud> cloud;
+    std::optional<CloudBox> always;
+    std::vector<std::array<float, 3>> from;
+  };
+  std::map<std::uint32_t, CloudUse> clouds;
   /// The Footage nodes, each with what is made again where its picture is another: by draw_slot and picture_slot, all that
   /// a step which follows it writes. A frame shows the picture of its opening at every step, and what is kept of a
   /// step may have been written after the picture had changed already, so no step that runs tells when it is to be written again.
   struct FootageUse {
     std::uint32_t node;
     std::vector<std::uint32_t> draws, pictures;
+    std::vector<std::uint32_t> users;  // of a view: the nodes that paint with it
   };
   std::vector<FootageUse> footage;
+  std::vector<OpenedScene::View> views;
   /// The scene's shaders (shaders.h); null in one without effects or shaders' materials.
   std::shared_ptr<const detail::ShaderPlan> shaders;
 

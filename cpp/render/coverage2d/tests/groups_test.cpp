@@ -256,7 +256,8 @@ TEST(Coverage2dGroups, AGroupWithLightInItStays) {
 
 // Darken of a mean is no mean of darkens: one edge under it needs samples.
 TEST(Coverage2dGroups, OneEdgeTakesSamplesUnderABlendThatIsNotLinear) {
-  for (const uint32_t mode : {BLEND_PLUS, BLEND_DARKEN, BLEND_LIGHTEN, BLEND_OVERLAY, BLEND_SOFT_LIGHT}) {
+  for (const uint32_t mode : {BLEND_PLUS, BLEND_DARKEN, BLEND_LIGHTEN, BLEND_OVERLAY, BLEND_SOFT_LIGHT, BLEND_COLOR_DODGE, BLEND_COLOR_BURN, BLEND_HARD_LIGHT,
+                              BLEND_DIFFERENCE, BLEND_HUE, BLEND_SATURATION, BLEND_COLOR, BLEND_LUMINOSITY, BLEND_PLUS_LIGHTER}) {
     Scene s(16, 16);
     s.draw(box(-9, -9, 30, 30), {1, 1, 1, 1});
     s.draw(poly({{1, 1}, {14, 3}, {5, 13}}), {0, 0, 0, 1});
@@ -269,6 +270,30 @@ TEST(Coverage2dGroups, OneEdgeTakesSamplesUnderABlendThatIsNotLinear) {
   s.draw(box(-9, -9, 30, 30), {.5f, .5f, .5f, 1}, BLEND_MULTIPLY);
   s.check();
   EXPECT_EQ(s.complex, 0u);
+}
+
+// The alphas of a sum add up, over nothing, over a part and past one, for draws and for groups, in whole tiles and at edges.
+TEST(Coverage2dGroups, PlusLighterAddsTheAlphas) {
+  for (const bool whole : {true, false}) {
+    Scene s(20, 18);
+    const auto shape = [&](float at) { return whole ? box(-9, -9, 30, 30) : poly({{at, 1}, {19, 3 + at}, {5, 17}}); };
+    s.draw(shape(1), {.9f, .2f, .1f, .25f}, BLEND_PLUS_LIGHTER);
+    s.open({.blend = BLEND_PLUS_LIGHTER, .opacity = .5f});
+    s.draw(shape(2), {.3f, .8f, .5f, .5f});
+    s.draw(shape(3), {.7f, .1f, .2f, .5f}, BLEND_PLUS_LIGHTER);
+    s.close();
+    s.check();
+    const auto v = value(s.render().pixels[9 * 20 + 9]);
+    if (whole) {
+      for (size_t k = 3; k < 8; ++k) EXPECT_NEAR(v[k], .75, 1e-3) << k;
+    }
+    s.draw(shape(4), {.2f, .4f, .9f, .5f}, BLEND_PLUS_LIGHTER);
+    s.check();
+    const auto full = value(s.render().pixels[9 * 20 + 9]);
+    if (whole) {
+      for (size_t k = 3; k < 8; ++k) EXPECT_EQ(full[k], 1) << k;
+    }
+  }
 }
 
 // Six levels, all of which stay.

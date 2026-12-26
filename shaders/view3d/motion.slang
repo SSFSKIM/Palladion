@@ -122,7 +122,7 @@ void tile<let lights : uint, let glass : bool>(uint2 group, uint2 place, uint i)
     }
     const uint2 xy = group * 16u + place;
     const bool ours = all(xy < g.size);
-    if (i == 0u) sharedGlass = 0u;
+    if (i == 0u) sharedFlags = 0u;
     sharedMotion[i] = 0u;
     if (ours) sharedMotion[i] = packed(resolve<lights>(int2(xy)));
     GroupMemoryBarrierWithGroupSync();
@@ -185,12 +185,12 @@ void csGlassMotion(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i 
     const uint at = layer.seen[4u + gid.x];
     const uint2 xy = uint2(at % tiles.x, at / tiles.x) * 16u + lid.xy;
     const bool ours = all(xy < layer.size);
-    if (i == 0u) sharedGlass = 0u;
+    if (i == 0u) sharedFlags = 0u;
     sharedMotion[i] = 0u;
     GroupMemoryBarrierWithGroupSync();
     if (ours) {
         const float2 near = layer.near.Load(int3(xy, 0));
-        if (near.y != 0.0) InterlockedOr(sharedGlass, 1u);  // the edge of something solid before glass has a code and no layer
+        if (near.y != 0.0) InterlockedOr(sharedFlags, 1u << 31u);  // the edge of something solid before glass has a code and no layer
         float2 motion;
         if (near.x > 0.0) {
             const DrawMotion d = layer.draws[drawOf(near.y)];
