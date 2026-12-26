@@ -180,6 +180,7 @@ TEST(Chooser, KeyViewsAreGivenThemToo) {
   const auto made = by_the_picture(frame, all.find, {1080}), again = by_the_picture(frame, all.find, {1080});
   ASSERT_TRUE(made->around->keys[0].seen->scene3->draw(0).kernel.patches);
   EXPECT_EQ(made->around->keys[0].seen, again->around->keys[0].seen);
+  EXPECT_GT(by_the_picture(frame, all.find, {4320})->around->keys[0].seen->scene3->draw(0).kernel.patches->count, made->around->keys[0].seen->scene3->draw(0).kernel.patches->count);
   EXPECT_NE(made->around->hash, around->hash);
   EXPECT_NE(made->digest, frame->digest);
   EXPECT_NE(made->scene3->draw(0).kernel.patches->hash, made->around->keys[0].seen->scene3->draw(0).kernel.patches->hash);  // by its own camera

@@ -68,7 +68,15 @@ def sea(which):
 
 
 def add(f, res, u=(0, 1), v=(0, 1), **look):
-    scene.add(P.ParametricSurface(f, u_range=u, v_range=v, resolution=grid(*res), **look))
+    cells = grid(*res)
+    if cells == "auto" or max(cells) <= 2000:
+        scene.add(P.ParametricSurface(f, u_range=u, v_range=v, resolution=cells, **look))
+        return
+    pieces = [-(-n // 2000) for n in cells]  # no surface has more points than four million
+    for i in range(pieces[0]):
+        for j in range(pieces[1]):
+            part = [(r[0] + (r[1] - r[0]) * k / n, r[0] + (r[1] - r[0]) * (k + 1) / n) for r, k, n in ((u, i, pieces[0]), (v, j, pieces[1]))]
+            scene.add(P.ParametricSurface(f, u_range=part[0], v_range=part[1], resolution=tuple(-(-n // k) for n, k in zip(cells, pieces, strict=True)), **look))
 
 
 def ball(c, r):
