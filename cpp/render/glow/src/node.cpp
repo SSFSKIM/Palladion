@@ -208,8 +208,8 @@ void record(RecordContext& c) {
     b.shine_count = U(g.shines.size()), b.triangles = g.triangles, b.room = g.room.items, b.bits = g.room.bits;
     std::memcpy(row.bytes.data(), &b, sizeof b);
     if (geometry) {
-      const auto pins = data.view->residents()->pin(c);
-      if (pins.empty()) return e->end();
+      const auto pins = data.view->residents() ? data.view->residents()->pin(c) : std::span<const Bytes>{};  // formulas alone have none
+      if (data.view->residents() && pins.empty()) return e->end();
       std::byte* to = row.bytes.data() + sizeof b;
       Bytes image = address(*e, 3) + frame.images;
       const U first_work = 5 + U(g.surfaces.size());

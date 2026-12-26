@@ -475,7 +475,7 @@ struct World {
         open = p;
       } else {
         const auto from = rec.timestamp(*open), to = rec.timestamp(p);
-        ASSERT_TRUE(from && to && *from != gpu::kTimestampNotYet && *to != gpu::kTimestampNotYet && *from <= *to);
+        ASSERT_TRUE(from && to && *from != gpu::kTimestampNotYet && *to != gpu::kTimestampNotYet && *from <= *to) << name << ": " << from.value_or(0) << " to " << to.value_or(0);
         times.push_back({name, *to - *from});
         open.reset();
       }
