@@ -38,6 +38,8 @@ EFFORT, RUBS, TURNED, BENT, IDLE, OPENED = .22, .5, .55, 1.5, (.06, .3), (.25, .
 IN_IT = .15, .3
 #: One that is in what a cup, a bowl or a jar has in it, if it is upright: that is for what is drunk from it.
 IN_CUP = 1.2
+#: And a hand that is over it, as a lid is, as much of it as is.
+OVER_CUP = .8
 #: How much the lower arm rolling counts of the hand's own turn: that is easy to it, as far as palm up or palm down.
 ROLLS = np.array([.3, 1.0, 1.0])
 #: How much of a wrist's way a hand turns by itself to have a thing better, where a pose says how it is held.
@@ -326,6 +328,11 @@ def _round(task, rows, hand, begin: dict) -> tuple:
     return angles, touch
 
 
+def straight(hand, f: str, a) -> np.ndarray:
+    """A finger's joints opened as far as it goes to be off what lies beside a thing."""
+    return np.minimum(row("open", f, hand) - (0.0 if f == "thumb" and hand.swings else np.r_[LIES_BACK, np.zeros(np.shape(a)[-1] - 1)]), a)
+
+
 def cleared(task, rows, hand, angles: dict) -> tuple:
     """The fingers of a hand that has a thing, each opened as little as takes it out of what lies beside that, a table that the thing is still on: `({finger: angles}, how far
     each is opened, 0 to 1, how deep they and the hand still are in it)`. They close under the thing as it leaves that."""
@@ -334,7 +341,7 @@ def cleared(task, rows, hand, angles: dict) -> tuple:
     many, k = Rows(np.repeat(rows.at, len(some), 0), np.repeat(rows.L, len(some), 0)), np.arange(n)
     for f, a in angles.items():
         of_palm = f == "thumb" and hand.swings
-        back = np.minimum(row("open", f, hand) - (0.0 if of_palm else np.r_[LIES_BACK, np.zeros(a.shape[1] - 1)]), a)
+        back = straight(hand, f, a)
         every = (a[:, None] + some[:, None] * (back - a)[:, None]).reshape(-1, a.shape[1])
         d = ((1 - PRESSED) * hand.flesh[f][1] - many.far(task.beside, np.concatenate(_spots(places(hand, f, every))[int(of_palm):], 1))).max(1).reshape(n, len(some))
         clear = d <= 0
@@ -484,6 +491,13 @@ def effort(task, one, hand, angles: dict) -> tuple:
     return .4 * float(min(much, 1.2)) + .15 * float(sum(min(nnls(A, np.r_[up + lean, 0, 0, 0, 0])[1], 1.2) for lean in (.35 * side, -.35 * side, .35 * other, -.35 * other))), False
 
 
+def _over_opening(task, spots, long: float) -> float:
+    """How much of a hand is right over what a cup or a bowl has in it: below it there is the thing's hollow, and its skin only then."""
+    under = spots[:, None] + np.linspace(.05, .8, 7)[None, :, None] * long * task.down
+    off, deep = task.field(under), task.field.within(under)
+    return float(((np.where(off > 0, deep, 0.0) > .12 * long).any(1) & (task.field(spots) > 0)).mean())
+
+
 def _dear(task, one, hand, angles: dict, idle: bool = True) -> float:
     """What a way of having a thing costs besides how it was found: its effort, bones that go through a skin, fingers that touch nothing."""
     joints = {f: places(hand, f, np.asarray(a, float)[None])[0] for f, a in angles.items()}
@@ -504,9 +518,14 @@ def _dear(task, one, hand, angles: dict, idle: bool = True) -> float:
             if (in_it := deep > .3).any():
                 p, far_ = spots[0][in_it], 3 * _long(hand) * task.down * (-1 if task.stays else 1)
                 cost += IN_CUP * float((deep[in_it] * (task.field.through(p, p + far_) & ~task.field.through(p, p - far_))).max())
+    if not idle and not task.stays:
+        cost += OVER_CUP * min(3 * _over_opening(task, one.of_thing(np.concatenate([hand.inside, *(np.concatenate(_spots(j[None]), 1)[0] for j in joints.values())]))[0], _long(hand)), 1.0)
     if task.beside is not None:
         _, wide, deep = cleared(task, one, hand, {f: np.asarray(a, float)[None] for f, a in angles.items()})
-        cost += float(sum(OPENED[f == "thumb"] * (1.0 if idle else .3) * w[0] for f, w in wide.items()) + 12 * deep[0] / _long(hand))
+        takes = task.what is not None and task.what[usual.FOR.index("take")] > .3  # and what is beside is somebody's hand
+        cost += float(sum(OPENED[f == "thumb"] * (1.0 if idle else .3) * w[0] for f, w in wide.items()) + (12 if idle or takes else 3) * deep[0] / _long(hand))
+        if not (idle or takes):  # fingers may be in a table a little for the moment until they lift the thing, the hand itself not
+            cost += 9 * float(_deep(task.beside, one, hand.inside)[0]) / _long(hand)
     return cost
 
 
@@ -604,12 +623,6 @@ def _as_usual(task, hand, ways, free: float) -> tuple | None:
         return more
 
     got = [(cost + _dear(task, one, hand, angles, idle=False), one, angles, cost) for cost, one, angles in usual.fitted(task, hand, ways, turned, task.what)[:RECKONED]]
-    if os.environ.get("HOLDS"):  # DEBUG
-        import time  # DEBUG
-        o, a = min(got, key=lambda g: g[0])[1:3]  # DEBUG
-        for f in a:  # DEBUG
-            q = o.of_thing(np.concatenate(_spots(places(hand, f, a[f][None])), 1)); print("HOLD  ", f, "off", np.round(task.field(q)[0] / long, 2), "in", np.round(task.field.within(q)[0] / long, 2), "down", task.field.through(q[0], q[0] + 3 * long * task.down).astype(int), "up", task.field.through(q[0], q[0] - 3 * long * task.down).astype(int), np.round(a[f], 2), flush=True)  # DEBUG
-        print("HOLD", hand.side, "free", free, "ease", at_ease, "ways", ways, "what", task.what, "heavy", round(task.heavy, 2), "size", np.round(np.ptp(task.field.near, 0) / long, 2), "->", [(round(c, 2), "arm %.2f" % turned(o)[0], "dear %.2f" % _dear(task, o, hand, a, idle=False)) for c, o, a, _ in sorted(got, key=lambda g: g[0])[:4]], "beside", task.beside is not None, "later", None if task.later is None else len(task.later), flush=True)  # DEBUG
     if not got:
         return None
     cost, one, angles, fits = min(got, key=lambda g: g[0])

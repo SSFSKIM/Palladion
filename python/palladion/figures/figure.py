@@ -79,7 +79,7 @@ HELD_IN = .11, .08, .02
 START = {"head": -.21, "chest": -.13, "hips": -.06, "shoulders": .34, "knees": .036, "held": .06, "fingers": .28, "hangs": (.15, .20, .03)}
 #: What the body does for a hand that is to be further away than its arm is long: from how many lengths of the arm on, how much it leans for each length of the trunk
 #: that it lacks ahead and below, how far at most, in radians, how much of that the hips take, how far the hips go down and how far they go over the feet or back, in lengths of a leg.
-BEYOND, LEANS, LEANS_MOST, BY_HIPS, SQUATS, OVER_FEET = 1.08, (.80, .72), 1.45, .52, .76, .20
+BEYOND, LEANS, LEANS_MOST, BY_HIPS, SQUATS, OVER_FEET = 1.28, (.80, .72), 1.45, .52, .76, .20
 #: How far a heel comes up for that, in radians: as one stretches up, and as one squats, from what share of a leg on.
 TIPTOE, SQUATS_ON = .85, (.55, .22)
 #: From what share of its length on an arm that is told to go further goes there less and less, and how much longer than it is it gets.
@@ -558,7 +558,7 @@ class Figure:
     def _reaches(self, out, values, n):
         """What the body does for its hands: shoulder and chest go along wherever a hand goes, and set out before it; and the further away something of the
         scene lies that it is put on, the more they go after it."""
-        S, c, chest, went = None, self.card.body, 0.0, 0.0
+        S, c, chest, went = None, self.card.body, [], 0.0
         for side in ("right", "left"):
             limb, x = f"{side} hand", 1 if side == "left" else -1
             goals = [(w[1], v) for (name, w), v in values.items() if name == limb and isinstance(w, tuple) and w[0] == "on"]
@@ -597,11 +597,13 @@ class Figure:
                     A = S.matrix(above)[:, :3, :3] @ self.rig.bones[above]["rest"][:3, :3].T
                     turn = np.einsum("nji,nj->ni", A, np.cross(r, share * by)) / np.maximum((r * r).sum(-1, keepdims=True), .02)
                     if part == "chest":
-                        chest = chest + turn
+                        chest.append(turn)
                     else:
                         self._turn(out, bone, _rolled(turn))
         if S is None:
             return None
+        much = [np.sqrt((v * v).sum(-1, keepdims=True) + 1e-12) for v in chest]
+        chest = sum(chest) * sum(m * m for m in much) / sum(much) ** 2  # for two hands that go the same way it goes as far as for one
         self._turn(out, c["chest"], _rolled(chest))
         if "hips" in c and "foot" in c:  # its weight goes after it, over the feet that stay
             self._shift(out, c["hips"], WEIGHT * went * np.array([1.0, 1.0, -.25]))

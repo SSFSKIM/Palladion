@@ -190,6 +190,26 @@ def weight(tris) -> tuple:
     return whole / much if much > 1e-18 else np.asarray(tris).reshape(-1, 3).mean(0), much if any(c for _, c in bodies) else 0.0
 
 
+def side_of(tris, at) -> np.ndarray | None:
+    """Which way the flat side of a thing looks that a place is on, a hammer's face, a book's cover; None where it is on none: on an edge, a point or a round."""
+    size = float(np.ptp(tris.reshape(-1, 3), 0).max())
+    r = .04 * size
+    t = tris[((tris.min(1) < at + r) & (tris.max(1) > at - r)).all(1)]
+    t = _cut(t, at, r, r / 2) if len(t) else t
+    n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+    much = np.linalg.norm(n, axis=1)
+    near = (np.linalg.norm(t.mean(1) - at, axis=1) < r) & (much > 0)
+    if much[near].sum() < np.pi * r * r:  # `much` is twice the area: less than half of what is round it
+        return None
+    n, much = n[near], much[near]
+    out = n[(much * np.linalg.norm(t[near].mean(1) - at, axis=1).max() - much * np.linalg.norm(t[near].mean(1) - at, axis=1)).argmax()]
+    out = out / np.linalg.norm(out)
+    flat = abs(n @ out) > .98 * much  # whichever way round its triangles go
+    if much[~flat].sum() > .1 * much.sum() or abs((t[near].mean(1) - at) @ out).max() > .15 * r:
+        return None
+    return out
+
+
 def round_about(tris, at, way) -> float:
     """How much the look of what has this skin changes as it is rolled about a line through `at` along `way`: 0 for a pen about its own, 1 where that is a quarter of its size and more."""
     p = np.asarray(tris, float).mean(1) - at

@@ -24,7 +24,7 @@ FOR = ("use", "carry", "give", "take")
 #: Places of a thing that are looked at; how far round each what is there counts, by hands' lengths; and how many of all ways are looked at a first, a second and a third time.
 PLACES, ROUND, FIRST, SECOND, THIRD = 56, .55, 5000, 160, 20
 #: What counts of a hold: that the thing there is another than the usual one's; how seldom one holds things so; that fingers are bent otherwise; that one which should meets nothing; and what it was found by.
-OTHER, SELDOM, BENT, MISSED, FITS = .25, .20, .08, .12, .30
+OTHER, SELDOM, BENT, MISSED, FITS = .25, .20, .08, .12, .20
 
 
 def what(gives=False, takes=False, uses=False) -> tuple:
@@ -75,9 +75,11 @@ class Kind:
                 thick.append(np.full(len(s[0]), hand.flesh[f][1]))
                 self.spans.append((n, n + len(s[0]), self.meets[f][k]))
         self.own = np.concatenate(spots)
-        #: How much each spot counts that is in what lies beside the thing, a table: a finger straightens on that, and closes under the thing as it leaves it (`grasp.cleared`).
-        self.gives = np.concatenate([*(np.full(len(x), .5 if f == "thumb" else .12) for f, x in zip([f for f, a in self.angles.items() for k in range(len(a) - (f == "thumb" and hand.swings))], spots)), np.ones(len(hand.inside))])
         self.spots, self.thick = np.concatenate([self.own, hand.inside]), np.concatenate([*thick, np.zeros(len(hand.inside))])
+        #: The same with its fingers opened by some, up to straight, and which spots are each finger's: on what lies beside the thing, a table, a finger straightens, and closes under the thing as it leaves that (`grasp.cleared`).
+        self.opened = [np.concatenate([*(s[0] for f, a in self.angles.items() for s in grasp._spots(grasp.places(hand, f, (a + by * (grasp.straight(hand, f, a) - a))[None]))[int(f == "thumb" and hand.swings):]), hand.inside]) for by in (.5, 1.0)]
+        many = [sum(len(s[0]) for s in grasp._spots(grasp.places(hand, f, a[None]))[int(f == "thumb" and hand.swings):]) for f, a in self.angles.items()]
+        self.each = np.cumsum([0, *many])
 
 
 def _thumb_side(hand) -> float:
@@ -230,7 +232,7 @@ def fitted(task, hand, ways, turned_cost, what=None, where: bool = False) -> lis
         mine = np.nonzero(of == n)[0]
         d, which = _off(task, rows[mine], every[n], hand)
         fit[mine] = _worth(d, which, every[n]) + _in_way(task, rows[mine], every[n], hand)
-    total = cost + turned + FITS * np.minimum(fit, 1.5)
+    total = cost + turned + FITS * np.log1p(fit)
     kept, each = [], {}
     for i in np.argsort(total, kind="stable"):
         if each.get(of[i], 0) < 10 and all(of[j] != of[i] or np.linalg.norm(rows.at[i] - rows.at[j]) > .12 * long or np.trace(rows.L[i].T @ rows.L[j]) < 2.6 for j in kept):
@@ -248,7 +250,7 @@ def fitted(task, hand, ways, turned_cost, what=None, where: bool = False) -> lis
         for _ in range(8):
             now_ = _nearer(task, now_, kind, hand)
         d, which = _off(task, now_, kind, hand)
-        c = base[mine] + turned_cost(now_) + FITS * np.minimum(_worth(d, which, kind) + _in_way(task, now_, kind, hand), 1.5)
+        c = base[mine] + turned_cost(now_) + FITS * np.log1p(_worth(d, which, kind) + _in_way(task, now_, kind, hand))
         out += [(float(c[i]), n, now_[[i]]) for i in range(len(mine))]
     out.sort(key=lambda g: g[0])
     out = out[:THIRD]
@@ -259,7 +261,7 @@ def fitted(task, hand, ways, turned_cost, what=None, where: bool = False) -> lis
         now_ = grasp.Rows(np.concatenate([r.at for _, r in mine]), np.concatenate([r.L for _, r in mine]))
         d, which = _off(task, now_, kind, hand)
         way = _in_way(task, now_, kind, hand)
-        was = FITS * (np.minimum(_worth(d, which, kind) + way, 1.5) - way)
+        was = FITS * (np.log1p(_worth(d, which, kind) + way) - way)
         angles, more = _closed(task, now_, kind, hand)
         got += [(float(c - was[i] + more[i]), r, {f: a[i] for f, a in angles.items()}, *([(kind.at - r.at[0]) @ r.L[0].T] if where else [])) for i, (c, r) in enumerate(mine)]
     return sorted(got, key=lambda g: g[0])
@@ -276,8 +278,14 @@ def _in_way(task, rows, kind, hand) -> np.ndarray:
     long, arm = grasp._long(hand), task.arm(rows.L)
     out = sum(grasp._deep(f, rows, arm, grasp.THICK * long) for f in (task.field, task.beside)) + np.zeros(len(rows))
     if task.beside is not None:
-        out = out + (kind.gives * np.maximum(.6 * kind.thick - rows.far(task.beside, np.broadcast_to(kind.spots, (len(rows), *kind.spots.shape))), 0.0)).sum(1)
+        deep = _beside(task, rows, kind)
+        out = out + deep[0][:, kind.each[-1]:].sum(1) + np.min([np.add.reduceat(d[:, :kind.each[-1]], kind.each[:-1], 1) for d in deep], 0).sum(1)
     return 2.5 * out / long
+
+
+def _beside(task, rows, kind) -> list:
+    """How deep each spot of the hand is in what lies beside the thing, with its fingers as they are and opened by some."""
+    return [np.maximum(.6 * kind.thick - rows.far(task.beside, np.broadcast_to(p, (len(rows), *p.shape))), 0.0) for p in (kind.spots, *kind.opened)]
 
 
 def _nearer(task, rows, kind, hand) -> "grasp.Rows":
@@ -292,8 +300,11 @@ def _nearer(task, rows, kind, hand) -> "grasp.Rows":
     G = np.concatenate([np.take_along_axis(g, which[..., None], 1), 1.5 * g * (deep > 0)[..., None]], 1)
     Q = np.concatenate([np.take_along_axis(P, which[..., None], 1), P], 1)
     if task.beside is not None:
-        e = 1.5 * kind.gives * np.maximum(.6 * kind.thick - rows.far(task.beside, P), 0.0) / long
-        r, G, Q = np.concatenate([r, -e], 1), np.concatenate([G, 1.5 * kind.gives[:, None] * rows.out(task.beside, P, .02 * long) * (e > 0)[..., None]], 1), np.concatenate([Q, P], 1)
+        deep, n_, i = _beside(task, rows, kind), kind.each[-1], np.arange(n)[:, None]
+        best = np.repeat(np.argmin([np.add.reduceat(d[:, :n_], kind.each[:-1], 1) for d in deep], 0), np.diff(kind.each), 1)  # each finger opened as is best
+        best = np.concatenate([best, np.zeros((n, m - n_), int)], 1)
+        e, P = 1.5 * np.stack(deep)[best, i, np.arange(m)] / long, np.stack([kind.spots, *kind.opened])[best, np.arange(m)]
+        r, G, Q = np.concatenate([r, -e], 1), np.concatenate([G, 1.5 * rows.out(task.beside, P, .02 * long) * (e > 0)[..., None]], 1), np.concatenate([Q, P], 1)
     J = np.concatenate([-G, -np.cross((Q - kind.at) / long, G)], 2)
     x = np.linalg.solve(np.einsum("nmi,nmj->nij", J, J) + np.diag([.06, .06, .06, .25, .25, .25]), -np.einsum("nmi,nm->ni", J, r)[..., None])[..., 0]
     move, turn = np.clip(x[:, :3], -.12, .12) * long, x[:, 3:]
