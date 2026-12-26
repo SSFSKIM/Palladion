@@ -93,10 +93,15 @@ class Counted final : public loop::JobSource {
   std::uint64_t builds_ = 0;
 };
 
+// Of a frame's length, in degrees: by hand, for layers in a world, with the steps that an angle alone gives.
+U shutter_angle() {
+  const char* angle = std::getenv("PLD_SHUTTER_ANGLE");
+  return angle ? number(angle) : 360;
+}
 // More than one only by hand: a video here is what every built-in preset draws, one step.
 U shutter_steps() {
   const char* steps = std::getenv("PLD_SHUTTER_STEPS");
-  return steps ? number(steps) : 1;
+  return steps ? number(steps) : shutter_angle() < 360 ? 8 : 1;
 }
 
 loop::EngineJob prepare(gpu::Device& d, const media::VideoFormat& format, const ir::Hash& build, const std::string& overlay,
@@ -109,7 +114,7 @@ loop::EngineJob prepare(gpu::Device& d, const media::VideoFormat& format, const 
     auto& settings = *preset.settings;
     settings.output_width = format.width;
     settings.output_height = format.height;
-    settings.shutter_steps = shutter_steps();
+    settings.shutter_steps = shutter_steps(), settings.shutter_angle = shutter_angle();
     require(settings.samples_3d == 4 && settings.view_transform.empty() && settings.output_transform == "sRGB",
             "expected 4x AgX to sRGB");
     if (passes) rate::time_nodes(preset);
@@ -441,7 +446,7 @@ int main(int argc, char** argv) try {
   std::vector<ir::Hash> keys;
   if (positions == source::Positions::Runs) {
     source::SceneWorkers planning(scene::OpenedScene::open_file(argv[1], diag));
-    keys = source::digests(planning, 0, count, {shutter_steps()});
+    keys = source::digests(planning, 0, count, {shutter_steps(), shutter_angle()});
   }
   std::string why;
   const auto build = ir::blake3(ir::read_file(argv[0], why).value());
