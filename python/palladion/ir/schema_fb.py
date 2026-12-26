@@ -286,6 +286,8 @@ class PropertyId(object):
     MotionBlur = 91
     ScaleRange = 92
     Age = 93
+    Translucency = 94
+    TranslucentColor = 95
 
 
 # What a Read reads of a node (C3 AD6), at the instant being evaluated.
@@ -547,7 +549,8 @@ class SurfaceSource(object):
 # opacity, its alpha: the surface is there where that is at least Surface.cut. Specular multiplies Specular by its alpha.
 # Coat multiplies Coat by its red and CoatRoughness by its green, and CoatNormal leans the coat's normal as Normal the
 # surface's own. Anisotropy multiplies Anisotropy by its blue, and its red and green, 2 rg - 1, are the way of it, turned by
-# AnisotropyTurn, in the tangent's plane. Sheen multiplies Sheen by its colour and SheenRoughness by its alpha.
+# AnisotropyTurn, in the tangent's plane. Sheen multiplies Sheen by its colour and SheenRoughness by its alpha. Translucency
+# multiplies Translucency by its alpha, and TranslucentColor multiplies TranslucentColor by its colour.
 class SurfaceMapKind(object):
     Color = 0
     MetalRoughness = 1
@@ -560,6 +563,8 @@ class SurfaceMapKind(object):
     CoatNormal = 8
     Anisotropy = 9
     Sheen = 10
+    Translucency = 11
+    TranslucentColor = 12
 
 
 # Takes away what lies inside it from the solids whose nodes name it (Node.cut_by). It draws nothing. Its node carries it:
@@ -8187,8 +8192,17 @@ class Surface(object):
             return obj
         return None
 
+    # The light that goes through it (Translucency) takes the colour that the surface has at that place, however it has it (BaseColor,
+    # an image, color_by, its vertices' colours), times TranslucentColor; else TranslucentColor alone.
+    # Surface
+    def OwnThrough(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(38))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return True
+
 def SurfaceStart(builder):
-    builder.StartObject(17)
+    builder.StartObject(18)
 
 def SurfaceAddSourceType(builder, sourceType):
     builder.PrependUint8Slot(0, sourceType, 0)
@@ -8246,6 +8260,9 @@ def SurfaceStartClosedBoxVector(builder, numElems):
 
 def SurfaceAddBend(builder, bend):
     builder.PrependUOffsetTRelativeSlot(16, flatbuffers.number_types.UOffsetTFlags.py_type(bend), 0)
+
+def SurfaceAddOwnThrough(builder, ownThrough):
+    builder.PrependBoolSlot(17, ownThrough, 1)
 
 def SurfaceEnd(builder):
     return builder.EndObject()
