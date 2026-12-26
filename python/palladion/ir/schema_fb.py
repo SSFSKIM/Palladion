@@ -8154,8 +8154,8 @@ def CloudOfEnd(builder):
 
 
 
-# What a Gas is made of: how much of it is where, at moments that follow each other (palladion/ir/field_block.h, whose places are
-# the node's own space). Between two of them what is at a place is followed along the flow that they hold, as a SampledField's.
+# What a Gas is made of: how much of it is where, at moments that follow each other (palladion/ir/field_block.h). It lies
+# in the scene, whose places those are, wherever its node stands: that is where it comes out. Between two of them what is at a place is followed along the flow that they hold, as a SampledField's.
 # Before the first it is the first and after the last the last.
 class GasOf(object):
     __slots__ = ['_tab']
@@ -9856,8 +9856,15 @@ class BakeVent(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
         return o == 0
 
+    # BakeVent
+    def Ahead(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
 def BakeVentStart(builder):
-    builder.StartObject(2)
+    builder.StartObject(3)
 
 def BakeVentAddNode(builder, node):
     builder.PrependUint32Slot(0, node, 0)
@@ -9867,6 +9874,9 @@ def BakeVentAddOf(builder, of):
 
 def BakeVentStartOfVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
+
+def BakeVentAddAhead(builder, ahead):
+    builder.PrependFloat64Slot(2, ahead, 0.0)
 
 def BakeVentEnd(builder):
     return builder.EndObject()

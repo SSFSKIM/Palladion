@@ -19,6 +19,7 @@ FLICKS = 705_600_000
 @pytest.fixture(autouse=True)
 def own_store(tmp_path, monkeypatch):
     monkeypatch.setenv("PALLADION_BLOB_ROOT", str(tmp_path / "blobs"))
+    monkeypatch.setattr(bakes, "made", False)  # as it is again for the tests after these
 
 
 def flown(fps=24, still=False, **cloth):

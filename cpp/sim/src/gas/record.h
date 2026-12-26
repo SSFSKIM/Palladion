@@ -43,7 +43,7 @@ static_assert(sizeof(Brick) == 132 && sizeof(Shape) == 60 && sizeof(Source) == 1
 struct Scene {
   std::uint64_t m0, m1, s0, s1, most, flow, bricks, list, count, air, poses, pours, shapes, sources, grids, out;
   std::uint32_t pool, flows, first, ground, shape_n, source_n, solids, steps;
-  float cell, lift, weight, les, nu, rate, to_cells, none;
+  float cell, lift, weight, les, nu, rate, to_cells, soft;
 };
 static_assert(sizeof(Scene) == 192);
 struct Push {

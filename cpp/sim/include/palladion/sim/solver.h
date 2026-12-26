@@ -70,6 +70,7 @@ class Plan {
   std::uint32_t settle = 0;  // moments before the first sample
   std::uint32_t steps = 0;   // samples after it
   std::uint32_t a_second = 24;  // about how many steps go into a second of the scene
+  std::uint32_t keeps = 0;      // after how many steps a state is kept, from which an edit goes on; 0: half a second's
   std::uint32_t moments() const { return settle + steps; }  // the last one
 };
 

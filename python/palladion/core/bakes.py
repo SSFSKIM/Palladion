@@ -150,7 +150,7 @@ def _skins(emitter, n: Node, things: tuple[Node, ...], does: str) -> list[Surfac
     out = {}
     for named in things:
         if id(named) not in emitter.node_index:
-            raise SceneInvalid(emitter._absent(f"what {n.type_name} {does}", named), n.site)
+            raise SceneInvalid(emitter._absent(f"what a {n.type_name.lower()} {does}", named), n.site)
         found, stack = False, [named]
         while stack:
             q = stack.pop()

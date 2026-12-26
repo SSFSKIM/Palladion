@@ -55,7 +55,7 @@ Folder& starts() {
   return f;
 }
 const sim::Digest kStart = starts().put(1);
-Built build(Package& f, const fs::path& store = starts().at) {
+Built packed(Package& f, const fs::path& store = starts().at) {
   ir::Diagnostics d;
   Built out;
   j::BuildOptions o;
@@ -79,7 +79,7 @@ std::vector<ir::Hash> names(const Built& b) {
   if (!evaluator || !j::detail::bake_runs(*b.container->package(), *b.container, *evaluator, *j::blobs_at(starts().at), d, runs)) throw std::runtime_error(messages(d));
   return runs.at(0).names->names;
 }
-std::vector<ir::Hash> names(Flag f) { return names(build(f)); }
+std::vector<ir::Hash> names(Flag f) { return names(packed(f)); }
 std::vector<ir::Hash> names_with(const std::function<void(Flag&)>& change) {
   Flag f(kStart);
   change(f);
@@ -301,7 +301,7 @@ TEST(Bakes, WhereWhatBendsIsIsReadAsTheSceneHasIt) {
     Flag f(kStart);
     if (samples) sheet(f, 8, 0);
     else hill(f, true);
-    const Built b = build(f);
+    const Built b = packed(f);
     ir::Diagnostics d;
     const auto evaluator = palladion::eval::SceneEvaluator::create(*b.container, d);
     const auto blobs = j::blobs_at(starts().at);
@@ -368,7 +368,7 @@ TEST(Bakes, TheBuildPutsInWhatTheStoreHasAndEveryBlobKeepsItsReaders) {
   const std::uint32_t whole = flag.t().root;
   flag.t().root = flag.par({whole, flag.seq(said)});
 
-  const Built none = build(flag, f.at);
+  const Built none = packed(flag, f.at);
   ASSERT_EQ(none.states.size(), 1u);
   EXPECT_EQ(none.states[0].done, 0u); EXPECT_EQ(none.states[0].of, 31u); EXPECT_EQ(none.states[0].called, "Cloth");
   EXPECT_EQ(none.bake(flag).steps(), 30u); EXPECT_EQ(none.bake(flag).done(), 0u);
@@ -390,7 +390,7 @@ TEST(Bakes, TheBuildPutsInWhatTheStoreHasAndEveryBlobKeepsItsReaders) {
       list.add(e);
     }
   }
-  const Built some = build(flag, f.at);
+  const Built some = packed(flag, f.at);
   EXPECT_EQ(some.bake(flag).done(), 20u); EXPECT_EQ(some.states[0].done, 20u);
   ASSERT_EQ(some.shape(flag).samples()->size(), 20u);
   for (std::uint32_t k = 0; k < 20; ++k) {
@@ -400,11 +400,11 @@ TEST(Bakes, TheBuildPutsInWhatTheStoreHasAndEveryBlobKeepsItsReaders) {
   for (std::uint32_t k = 0; k < sound.size(); ++k) EXPECT_EQ(some.blob(some.container->package()->composition()->narrations()->Get(k)->blob()), sound[k]) << k;
   for (std::uint32_t k = 1; k < some.container->package()->blobs()->size(); ++k) EXPECT_LT(some.blob(k - 1), some.blob(k));
   EXPECT_EQ(names(some), all);  // so the next build finds it again
-  EXPECT_EQ(build(flag, f.at).file, some.file);
+  EXPECT_EQ(packed(flag, f.at).file, some.file);
 
   // A film that got shorter shows the part of the run that it has room for.
   Flag shorter(f.put(200), 64, 10);
-  const Built less = build(shorter, f.at);
+  const Built less = packed(shorter, f.at);
   EXPECT_EQ(less.bake(shorter).done(), 11u); EXPECT_EQ(less.bake(shorter).steps(), 10u);
 }
 
@@ -427,7 +427,7 @@ TEST(Bakes, InALayerThatGoesSlowlyItMovesSlowly) {
 std::vector<ir::Hash> smoke_with(const std::function<void(Plume&)>& change) {
   Plume f(kStart);
   change(f);
-  return names(build(f));
+  return names(packed(f));
 }
 
 TEST(Smoke, ARunThatCannotBeIsRefusedByWhatIsWrongWithIt) {
@@ -487,7 +487,7 @@ TEST(Smoke, ItGoesRoundWhatItIsToldAndAFloorCostsNothing) {
 TEST(Smoke, TheBuildPutsInWhatTheStoreHas) {
   Folder f;
   Plume plume(f.put(200, 512));
-  const Built none = build(plume, f.at);
+  const Built none = packed(plume, f.at);
   ASSERT_EQ(none.states.size(), 1u);
   EXPECT_EQ(none.states[0].of, 31u); EXPECT_EQ(none.states[0].called, "Smoke"); EXPECT_EQ(none.gas(plume).samples()->size(), 1u);
   const auto all = names(none);
@@ -501,7 +501,7 @@ TEST(Smoke, TheBuildPutsInWhatTheStoreHas) {
       list.add(e);
     }
   }
-  const Built some = build(plume, f.at);
+  const Built some = packed(plume, f.at);
   const S::GasOf& g = some.gas(plume);
   ASSERT_EQ(g.samples()->size(), 10u);
   EXPECT_EQ(g.samples()->Get(0)->low(), nullptr); EXPECT_EQ(g.samples()->Get(9)->high()->z(), 15);

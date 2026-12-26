@@ -5,6 +5,7 @@ from card import Card
 from smoke import SCENES, Look
 from view import film, sheet
 SCENES.setdefault('fan', dict(SCENES['ball'], size=(16, 10, 12), low=(-8, -5, 0), eye=(0, -24, 5), at=(0, 0, 4.5)))
+SCENES.setdefault('kind', dict(SCENES['chimney']))
 SCENES.setdefault('burst', dict(SCENES['heap'], size=(14, 14, 12), low=(-7, -7, 0), eye=(0, -26, 4), at=(0, 0, 4.5)))
 HEAD = np.dtype([('magic', 'S24'), ('n', 'u4', 3), ('f', 'f4', 2), ('none', 'u4'), ('factor', 'f4', 4), ('most', 'f4', 4), ('at', 'u8', 4), ('bytes', 'u8'), ('level', 'i4', (8, 8))])
 def dense(b, low, n, cell, seen=0):
@@ -24,6 +25,8 @@ def dense(b, low, n, cell, seen=0):
     return out
 if __name__ == '__main__':
     q = dict(SCENES[sys.argv[1]]); files = sorted(glob.glob(os.path.expanduser(sys.argv[2]) + '/*.field')); name = os.path.expanduser('~/p3/out/' + sys.argv[3]); o = {k: float(v) for k, v in (a.split('=') for a in sys.argv[4:])}; seen = int(o.get('seen', 0)); far = o.get('far', 0)
+    if 'r' in o:  # a scene of any size: as wide and as high as so many radii
+        r, w, h, lean = o['r'], o.get('wide', 24), o.get('high', 34), o.get('lean', 0); q.update(size=(w * r, w * r * .6, h * r), low=((lean - .5) * w * r, -.3 * w * r, 0), eye=(lean * w * r, -h * r * 1.75, h * r * .3), at=(lean * w * r, 0, h * r * .48), fov=36, sun=(-.6, -.35, .6), dense=o['dark'], albedo=o.get('albedo', .93), ground=o.get('ground', 1), ball=None)
     if far: q.update(size=(20 + far, 16, 24), low=(-4, -8, 0), eye=(8 + far / 4, -30 - far * .8, 6), at=(8 + far / 2, 0, 9))
     files = files[::int(o.get('each', 1))]; cell = float(np.frombuffer(open(files[0], 'rb').read(HEAD.itemsize), HEAD)[0]['f'][0]) * 2 ** seen; n = np.array([int(np.ceil(a / cell / 8)) * 8 for a in q['size']]); low = np.floor(np.array(q['low']) / cell + .5).astype(int); card = Card(); v = Look(card, q, cell, n.tolist()); B = card.buffer(None, int(np.prod(n)) * 2, 'f4'); shots = []
     for f in files:

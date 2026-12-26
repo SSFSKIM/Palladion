@@ -650,7 +650,7 @@ class GasSolver final : public Solver {
     s.shapes = p.constant + f_.at.shapes, s.sources = p.constant + f_.at.sources, s.grids = p.constant + f_.at.grids, s.out = p.back;
     s.pool = pool_, s.flows = flows_, s.first = kFirst, s.ground = g.ground, s.shape_n = std::uint32_t(g.shapes.size()), s.source_n = std::uint32_t(g.sources.size()), s.solids = f_.solids, s.steps = steps_;
     const double pull = -given_.gravity[2] * dt_ * dt_ / h_;
-    s.cell = float(g.cell), s.lift = float(pull / g.warm), s.weight = float(pull * g.heavy), s.les = float(kLes), s.nu = float(g.viscosity * dt_ / (h_ * h_)), s.rate = float(rate_), s.to_cells = float(dt_ / h_);
+    s.cell = float(g.cell), s.lift = float(pull / g.warm), s.weight = float(pull * g.heavy), s.les = float(kLes), s.nu = float(g.viscosity * dt_ / (h_ * h_)), s.rate = float(rate_), s.to_cells = float(dt_ / h_), s.soft = float(1 / (3 * g.warm));
     std::memcpy(to.data(), &s, sizeof s);
   }
 
@@ -735,7 +735,7 @@ class GasSolver final : public Solver {
 class GasPlan final : public Plan {
  public:
   GasPlan(Gas gas, std::function<GasGiven(std::uint32_t)> given) : f_(fixed_of(std::move(gas))), given_(std::move(given)) {
-    settle = f_.gas.settle, steps = f_.gas.steps, a_second = std::uint32_t(std::lround(1 / f_.gas.step));
+    settle = f_.gas.settle, steps = f_.gas.steps, a_second = keeps = std::uint32_t(std::lround(1 / f_.gas.step));  // a state is some 30 to 300 MB
   }
   ir::Hash start() const override {
     Bytes all;

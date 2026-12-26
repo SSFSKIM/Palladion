@@ -89,7 +89,10 @@ void gasFlow(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID, uint li : SV_Gr
         // What pushes it: heat, the stuff's weight, and the wind as it freshens.
         const uint end = P.when + (1u << min(fine, 20)), k2 = 2 * at(slot, x);
         float3 a = windAt(end) - windAt(P.when);
-        a.z += longer * (G.lift * stuff(P.b)[k2 + 1] - G.weight * stuff(P.b)[k2]);
+        // Air of one density has the push of air that is a little lighter: what is far lighter still has to push the air round it away,
+        // so a ball of it climbs with (1 - r) / (1 + r / 2) of the weight for the density r of its own, and not with 1 / r - 1.
+        const float hot = stuff(P.b)[k2 + 1];
+        a.z += longer * (G.lift * hot / max(1 + G.soft * hot, .5) - G.weight * stuff(P.b)[k2]);
         const float3 mid = u + .5 * a;
         float3 post = u + a;
         const float tau = .5 + 3 * G.nu / longer;

@@ -7,6 +7,7 @@ import pytest
 
 import palladion as P
 from palladion.ir import schema_fb as fb
+from palladion.ir.diagnostics import DiagnosticError
 
 from .test_cloth import FLICKS, Package, own_store  # noqa: F401  (a store of its own for each test)
 
@@ -33,7 +34,7 @@ def test_a_smoke_is_a_gas_and_a_run_of_what_acts_on_it():
     v, form = p.of("Vent")
     assert blows.Node() == p.of("Wind")[0] and vent.Node() == v and vent.OfLength() == 0 and p.nodes[v].Parent() == k
     assert (form.Form(), form.Size().X()) == (fb.VentForm.Disc, .5)
-    speed = 1.2 * math.sqrt(9.81 * .5 * 70 / 300)
+    speed = 1.2 * math.sqrt(9.81 * .5 * (70 / 300) / (1 + 70 / 900))
     assert vent.Ahead() == pytest.approx(min(8, 25 * .5 / speed)) and bake.Settle() == math.ceil(vent.Ahead() * 30)  # it stands there already
     other = p.of("Bake", 1)[1]
     dust = p.table(fb.GasSolver, other.Solver())
@@ -90,7 +91,7 @@ def test_a_thing_of_the_scene_carries_only_the_mouth():
 @pytest.mark.parametrize("said, why", [(dict(kind="fog"), "there are wood"), (dict(finest=0), "finest=0"), (dict(settle=-1), "settle=-1"), (dict(heat=-400), "heat"),
                                        (dict(amount=-1), "amount"), (dict(radius=0), "radius"), (dict(touches=3), "touches"), (dict(speed=(1, 2, float("nan"))), "speed")])
 def test_what_is_no_smoke_is_refused(said, why):
-    with pytest.raises((ValueError, TypeError), match=why):
+    with pytest.raises((ValueError, TypeError, DiagnosticError), match=why):
         P.Smoke(**said)
 
 

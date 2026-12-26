@@ -78,4 +78,4 @@
 # 74 (likewise): clouds: DensityKind.Cloud, CloudOf (balls of mist by the rows of a Table), Density.detail, low and high of one, and Age.
 # 75 (likewise): smoke: DensityKind.Gas with its GasOf (GasMoment), and what works it out: GasSolver (GasSource) in BakeSolver.
 version = 75
-fingerprint = "87dd9a4b0fd53c64852c59309168e922a39df03fd18da54563e34ad9ad802b1d"
+fingerprint = "31d4a1a859aa78a0d93dda9b47214272496083bde446f40ff54e6bb086ecd82b"

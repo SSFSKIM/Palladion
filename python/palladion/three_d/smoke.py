@@ -39,6 +39,7 @@ KINDS = {
     "dust": _Kind("#c3aa86", 0, 3, heavy=.06), "incense": _Kind("#c9ced6", 160, 1.3, unrest=.04),
 }
 _FINE, _DRAFT = 16, 5  # cells in r
+_LEAST = .0012  # metres: the air's own thickness lets nothing smaller live long
 _THICK = .27  # half the height of a mouth, of its radius
 _WAY, _MOST = 25, 8.0  # what it has gone when it is first seen, of r, and seconds at the most
 
@@ -62,7 +63,7 @@ class Smoke(InTheAir):
     It lies in the scene's air: in a group, or following a place that moves, only the mouth goes along, `P.Smoke(ship.point_at((0, 0, 3)))`.
 
     `settle` is how many seconds it has been coming out when it is first seen; left out, as long as it takes to stand there, 8 at the most, and with 0
-    it begins then. `finest` is how small the smallest is that it shows, metres; left out, a sixteenth of the radius. Half of that is about ten
+    it begins then. `finest` is how small the smallest is that it shows, metres; left out, a sixteenth of the radius, or a millimetre. Half of that is about ten
     times as much to work out. `detail` is at what share of the picture's size it is drawn, 1, .5 or .25."""
 
     def __init__(self, place=(0, 0, 0), *, radius=None, speed=None, kind: str = "wood", heat=None, density=1, amount=1, lasts: float | None = None,
@@ -87,10 +88,11 @@ class Smoke(InTheAir):
         r = float(radius) if radius is not None else _radius(what, place) if skin else .5
         hot = fold(k.heat if heat is None else heat)
         if speed is None:  # hot: by what it is lighter; cold: as something that is let fall
-            speed = 1.2 * math.sqrt(9.81 * r * (k.heat if is_expr(hot) else hot) / 300) if is_expr(hot) or hot > 0 else .5 * math.sqrt(9.81 * r)
+            light = max(k.heat if is_expr(hot) else hot, 0) / 300
+            speed = 1.2 * math.sqrt(9.81 * r * light / (1 + light / 3)) if light else .5 * math.sqrt(9.81 * r)
             speed = .4 * speed if skin else speed
         vent = bakes.Vent(size=(r, _THICK * r, 1), unrest=k.unrest, of=tuple(_nodes(place)) if skin else None, type_name="Vent")
-        smoke = bakes.Smoke(cell=r / (_DRAFT if invocation.draft() else _FINE) if finest is None else float(finest), dark=k.dark / r, heavy=k.heavy, lasts=float(lasts or 0),
+        smoke = bakes.Smoke(cell=max(r / (_DRAFT if invocation.draft() else _FINE), _LEAST) if finest is None else float(finest), dark=k.dark / r, heavy=k.heavy, lasts=float(lasts or 0),
                             dries=k.dries * math.sqrt(9.81 / r), cools=k.cools, touches=tuple(touched), draft=invocation.draft() and finest is None)
         node = Density(vent, kind="smoke", smoke=smoke, detail=detail, key=key, type_name=what)
         if not skin:

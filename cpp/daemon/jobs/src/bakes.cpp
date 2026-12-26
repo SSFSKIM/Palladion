@@ -868,6 +868,7 @@ std::unique_ptr<sim::Plan> gas_run(const Setup& u, const S::GasSolver& solver) {
   gas.step = eval::FrameGrid::seconds(b.step()), gas.steps = b.steps(), gas.settle = b.settle();
 
   gas.unit = b.metres();
+  const S::Vec3* const g = b.gravity();
 
   // What it reads: each thing that stands in it, once, a vent whose own form is filled and the surfaces; then the vents.
   struct Thing { std::uint32_t node; bool vent, body; };

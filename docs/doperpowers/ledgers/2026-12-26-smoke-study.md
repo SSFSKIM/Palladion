@@ -57,3 +57,17 @@ On the L4 beside other jobs, stuff's cells half the flow's:
 No dispatch held the card longer than .22 ms, but the look's. Finer stuff on the same flow gives the chimney threads and rags that weren't there, for a small part of what a finer flow costs; the thread sends a closed ring ahead of itself, waves, and breaks into curls. What now costs most is the stuff's way (`carry`, 64 places a cell).
 
 **The choice: moments, on bricks that come and go, in levels, with finer cells for the stuff.** It keeps the most spin, is the fastest by far, sums nothing over the whole, and needs no box.
+
+## In the engine, 2026-12-26
+
+`cpp/sim/src/gas`, `shaders/sim/{air,gas_scene,gas_flow,gas_stuff}.slang`, behind `sim::Plan` as the cloth is; `pld_sim_gas SCENE CELL SECONDS DIR` runs it alone and `looks.py` looks at its files. On the L4 beside other jobs, by the clock:
+
+| | cells | seconds of L4 a second of film | its samples | bricks drawn at the end |
+|---|---|---|---|---|
+| chimney, 4 s | 3.5 cm | .86 | .13 | 3828, 2.2 MB a moment |
+| a ball in the way, 4 s | 5 cm | .30 | .09 | 1724 |
+| burst (.12 s at 14 m/s and 1300 K), 2.5 s | 5 cm | .97 | .12 | 3119 |
+
+- **The same bits** in one go and in parts, on filled memory and with other things beside it (`gas_gpu_test.cpp`). Longest dispatches: flow 3.8 ms, carry 3.1, the others under 2.
+- **`rough` = .05.** Long plumes at .03 and .08 look alike; .03 has a third more bricks. Where a run comes to more than 60 000 bricks it grows by a fifth at a time until there is room, and goes back.
+- The burst climbs as a ring of heads over a thin foot, and the ball parts the plume, with nothing said for either. A long plume without gusts has very regular rolls; gusts break them.

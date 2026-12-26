@@ -281,7 +281,7 @@ Runner::Runner(const Plan& plan, const Names& names, Store store, std::string ma
 Progress Runner::run(List& list, gpu::Device* card, const Stop& stop, std::uint32_t until) {
   using Clock = std::chrono::steady_clock;
   Progress out;
-  const std::uint32_t last = std::min(plan_.moments(), until), second = std::max(plan_.a_second, 1u), often = std::max(second / 2, 1u);
+  const std::uint32_t last = std::min(plan_.moments(), until), second = std::max(plan_.a_second, 1u), often = plan_.keeps ? plan_.keeps : std::max(second / 2, 1u);
   out.reached = list.reach(names_);
   out.whole = out.reached > plan_.moments();
   if (out.reached > last) return out;
