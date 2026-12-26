@@ -151,7 +151,16 @@ struct PlacedPicture {
 
 // A drawing at rest under a step's camera: its net's words (paint_layout.h) and the frame at rest that they lead to.
 struct PlacedNet {
-  std::vector<uint32_t> words;
+  class Words {  // held by all copies in common
+   public:
+    Words() = default;
+    Words(std::vector<uint32_t> w) : of_(std::make_shared<const std::vector<uint32_t>>(std::move(w))) {}
+    size_t size() const { return of_ ? of_->size() : 0; }
+    operator std::span<const uint32_t>() const { return of_ ? std::span<const uint32_t>(*of_) : std::span<const uint32_t>{}; }
+
+   private:
+    std::shared_ptr<const std::vector<uint32_t>> of_;
+  } words;
   scene::Affine2d frame{};      // the drawing's coordinates at rest to that frame's pixels, y down
   std::array<double, 4> box{};  // all that a pixel can lie at there: x0, y0, x1, y1
 };
@@ -162,11 +171,26 @@ struct RestPlace {
   std::array<float, 4> turn{1, 0, 0, 1};
 };
 RestPlace rest_at(std::span<const uint32_t> net, int x, int y);
-// A step's nets. One that several draws name in one place is made once.
+// Nets kept across a frame's readers and across frames, by all that they are made from, so that keeping one changes no byte.
+// Bounded: what was used longest ago goes first. A copy is the same store.
+class NetStore {
+ public:
+  explicit NetStore(size_t bytes = size_t(64) << 20);
+  // As place_net gives it.
+  std::optional<PlacedNet> get(const scene::Rest& rest, const scene::Affine2d& px, int width, int height);
+  uint64_t made() const;
+
+ private:
+  struct Impl;
+  std::shared_ptr<Impl> impl_;
+};
+// `px` takes the draw's geometry to pixels. Nullopt: no triangle of it has an area, and it paints nothing.
+std::optional<PlacedNet> place_net(const scene::Rest& rest, const scene::Affine2d& px, int width, int height);
+// A step's nets. One that several draws name in one place is there once.
 class Nets {
  public:
-  // `px` takes the draw's geometry to pixels. 1 + its place in `placed`; 0: no triangle of it has an area, and it paints nothing.
-  uint32_t add(const scene::Rest& rest, const scene::Affine2d& px, int width, int height);
+  // 1 + its place in `placed`; 0: it paints nothing. `kept`: where it is looked for before it is made.
+  uint32_t add(const scene::Rest& rest, const scene::Affine2d& px, int width, int height, NetStore* kept = nullptr);
   std::vector<PlacedNet> placed;
 
  private:

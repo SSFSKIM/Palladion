@@ -71,6 +71,7 @@ class SoftStore {
   size_t bytes() const;    // held now
   uint64_t made() const;   // pictures drawn and blurred
   ImageStore& images();    // the package's, kept beside them under a bound of their own
+  NetStore& nets();        // as the images
 
  private:
   friend Cells draw_cells(const CellsJob&, const CpuResources&, SoftStore&);

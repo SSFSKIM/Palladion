@@ -1043,7 +1043,7 @@ PaintTable paint_table(const Paints& paints, size_t row_words, const ResidentPla
     t.words.resize(t.words.size() + (words + 3) / 4 * 4);
     return uint32_t(at);
   };
-  const auto put = [&](const std::vector<uint32_t>& words) {
+  const auto put = [&](std::span<const uint32_t> words) {
     const uint32_t at = place(words.size());
     std::ranges::copy(words, t.words.begin() + ptrdiff_t(at - row_words));
     return at;

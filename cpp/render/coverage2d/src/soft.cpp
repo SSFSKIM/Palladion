@@ -363,6 +363,7 @@ struct SoftStore::Impl {
   std::vector<std::unique_ptr<CpuExecutor>> idle;
   std::shared_ptr<OutlineStore> outlines = std::make_shared<OutlineStore>();
   ImageStore images;
+  NetStore nets;
   std::mutex boxes_mutex;
   std::unordered_map<ir::Hash, std::optional<Box>, NameHash> boxes;
   struct Alphas {
@@ -395,6 +396,7 @@ struct SoftStore::Impl {
 SoftStore::SoftStore(size_t bytes) : impl_(std::make_shared<Impl>()) { impl_->limit = bytes; }
 uint64_t SoftStore::made() const { return impl_->made; }
 ImageStore& SoftStore::images() { return impl_->images; }
+NetStore& SoftStore::nets() { return impl_->nets; }
 size_t SoftStore::bytes() const {
   std::lock_guard lock(impl_->mutex);
   return impl_->held;
@@ -792,7 +794,7 @@ std::vector<DrawnPicture> pictures_of(const scene::FrameDescription& frame, size
   std::vector<DrawnPicture> out;
   if (!frame.view || !frame.overlay.at(step)) return out;
   const scene::OverlayStep& s = *frame.overlay[step];
-  Placed one;
+  Placed one;  // whose nets the draws share
   size_t group = 0;
   uint32_t hidden = 0;  // draws before this one lie in a group that lets nothing through
   for (size_t at = 0; at < s.draws.size(); ++at) {
@@ -800,7 +802,7 @@ std::vector<DrawnPicture> pictures_of(const scene::FrameDescription& frame, size
     for (; group < s.groups.size() && s.groups[group].first <= at; ++group)
       if (s.groups[group].opacity == 0) hidden = std::max(hidden, s.groups[group].last);
     if (!scene::needs_pictures(*d) || at < hidden || !scene::composed_shows(*d, s.header) || (layers && layers->of(*d))) continue;
-    one = {};
+    one.edges.clear(), one.forms.clear(), one.gradients.clear(), one.pictures.clear();
     try {
       paint_draw(*d, to_pixels(*d, s.header, float(width) / frame.view->frame_size[0], width, height), width, height, resources, store, one, s.over_scene);
     } catch (const std::exception&) {  // who draws it says why

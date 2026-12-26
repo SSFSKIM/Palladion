@@ -1,8 +1,15 @@
 // The place at rest: a draw's net under a camera, as words that every executor reads alike (paint_layout.h).
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cmath>
+#include <iterator>
+#include <list>
+#include <map>
+#include <mutex>
+#include <optional>
 #include <stdexcept>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -24,13 +31,55 @@ double distance(const Triangle& t, double x, double y) {  // of its middle
 }
 }  // namespace
 
-uint32_t Nets::add(const scene::Rest& rest, const scene::Affine2d& px, int width, int height) {
+struct NetStore::Impl {
+  using Key = std::tuple<ir::Hash, scene::Affine2d, int, int>;
+  struct Entry {
+    Key key;
+    std::optional<PlacedNet> net;
+    size_t bytes;
+  };
+  size_t limit, held = 0;
+  std::mutex mutex;
+  std::list<Entry> order;  // the last used first
+  std::map<Key, std::list<Entry>::iterator> entries;
+  std::atomic<uint64_t> made{0};
+};
+NetStore::NetStore(size_t bytes) : impl_(std::make_shared<Impl>()) { impl_->limit = bytes; }
+uint64_t NetStore::made() const { return impl_->made; }
+std::optional<PlacedNet> NetStore::get(const scene::Rest& rest, const scene::Affine2d& px, int width, int height) {
+  Impl& s = *impl_;
+  const Impl::Key key{rest.hash, px, width, height};
+  {
+    std::lock_guard lock(s.mutex);
+    if (const auto at = s.entries.find(key); at != s.entries.end()) {
+      s.order.splice(s.order.begin(), s.order, at->second);
+      return at->second->net;
+    }
+  }
+  auto net = place_net(rest, px, width, height);
+  ++s.made;
+  std::list<Impl::Entry> gone;  // freed outside the lock
+  std::lock_guard lock(s.mutex);
+  if (s.entries.contains(key)) return net;
+  s.order.push_front({key, net, sizeof(Impl::Entry) + (net ? net->words.size() * 4 : 0)});
+  s.entries.emplace(key, s.order.begin()), s.held += s.order.front().bytes;
+  while (s.held > s.limit && s.order.size() > 1) {
+    s.held -= s.order.back().bytes, s.entries.erase(s.order.back().key);
+    gone.splice(gone.begin(), s.order, std::prev(s.order.end()));
+  }
+  return net;
+}
+
+uint32_t Nets::add(const scene::Rest& rest, const scene::Affine2d& px, int width, int height, NetStore* kept) {
   for (const auto& [hash, map, at] : known_)
     if (hash == rest.hash && map == px) return at;
-  const auto known = [&](uint32_t at) {
-    known_.emplace_back(rest.hash, px, at);
-    return at;
-  };
+  auto net = kept ? kept->get(rest, px, width, height) : place_net(rest, px, width, height);
+  if (net) placed.push_back(std::move(*net));
+  known_.emplace_back(rest.hash, px, net ? uint32_t(placed.size()) : 0);
+  return std::get<2>(known_.back());
+}
+
+std::optional<PlacedNet> place_net(const scene::Rest& rest, const scene::Affine2d& px, int width, int height) {
   if (!rest.net || rest.corners.size() != rest.net->places.size()) throw std::invalid_argument("coverage2d: a net without its corners");
   const scene::Affine2d to = maps::after(px, rest.place);
   std::vector<std::array<double, 2>> corners(rest.corners.size());
@@ -40,8 +89,11 @@ uint32_t Nets::add(const scene::Rest& rest, const scene::Affine2d& px, int width
   }
   const auto side = [](const std::array<std::array<double, 2>, 3>& p) {  // the longest
     double longest = 0;
-    for (size_t k = 0; k < 3; ++k) longest = std::max(longest, std::hypot(p[k][0] - p[(k + 1) % 3][0], p[k][1] - p[(k + 1) % 3][1]));
-    return longest;
+    for (size_t k = 0; k < 3; ++k) {
+      const double x = p[k][0] - p[(k + 1) % 3][0], y = p[k][1] - p[(k + 1) % 3][1];
+      longest = std::max(longest, x * x + y * y);
+    }
+    return std::sqrt(longest);
   };
   static thread_local std::vector<Triangle> all;
   all.clear();
@@ -98,7 +150,7 @@ uint32_t Nets::add(const scene::Rest& rest, const scene::Affine2d& px, int width
   // The symmetric root of the mean of J^T J.
   const double xx = square[0] / then, xy = square[1] / then, yy = square[2] / then, root = std::sqrt(std::max(0., xx * yy - xy * xy)), by = 1 / std::sqrt(xx + yy + 2 * root);
   const scene::Affine2d stretch{(xx + root) * by, -xy * by, xy * by, -(yy + root) * by, 0, 0};  // y down
-  if (all.empty() || !(then > 0) || !maps::inverse(stretch)) return known(0);
+  if (all.empty() || !(then > 0) || !maps::inverse(stretch)) return std::nullopt;
 
   PlacedNet net;
   net.frame = maps::after(stretch, {1, 0, 0, 1, -.5 * (seen[0] + seen[2]), -.5 * (seen[1] + seen[3])});
@@ -178,7 +230,7 @@ uint32_t Nets::add(const scene::Rest& rest, const scene::Affine2d& px, int width
   uint32_t used = 0;
   for (const auto& [cell, i] : named)
     if (number[i] == UINT32_MAX) number[i] = used++;
-  auto& w = net.words;
+  std::vector<uint32_t> w;
   const size_t list = NET_HEADER + 2 * cell_count, triangles = (list + many + 3) / 4 * 4;
   w.assign(triangles + size_t(used) * TRIANGLE_WORDS, 0);
   w[NET_CORNER] = uint32_t(x0 * kCell), w[NET_CORNER + 1] = uint32_t(y0 * kCell), w[NET_COLUMNS] = columns, w[NET_ROWS] = rows, w[NET_SHIFT] = uint32_t(shift);
@@ -199,8 +251,8 @@ uint32_t Nets::add(const scene::Rest& rest, const scene::Affine2d& px, int width
     real(r[0][0]), real(r[0][1]);
     real(r[1][0] - r[0][0]), real(r[1][1] - r[0][1]), real(r[2][0] - r[0][0]), real(r[2][1] - r[0][1]);
   }
-  placed.push_back(std::move(net));
-  return known(uint32_t(placed.size()));
+  net.words = std::move(w);
+  return net;
 }
 
 // coverage2d_rest.slang.

@@ -144,7 +144,7 @@ Paint paint_draw(const scene::Draw2& d, const Affine2d& px, int width, int heigh
   const PlacedNet* net = nullptr;
   uint32_t at = 0;
   if (d.rest && (d.paint != scene::PaintKind::Solid || d.edge) && d.color[3] * d.opacity != 0) {
-    at = to.nets.add(*d.rest, px, width, height);
+    at = to.nets.add(*d.rest, px, width, height, &store.nets());
     if (!at) return {{}, d.entity, BLEND_PLUS << 4};  // it stays in the records, and paints nothing
     net = &to.nets.placed[at - 1];
   }
