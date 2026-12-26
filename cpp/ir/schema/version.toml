@@ -66,5 +66,6 @@
 #     Light.stands_in. What a lamp is for: Things, Light.lights and Light.casts. LightSpecular and LightDiffuse. A surface's Specular,
 #     Coat, CoatRoughness, Anisotropy, AnisotropyTurn, Sheen and SheenRoughness with their images, and Surface.strand and scale_tilt.
 #     What surfaces send on of the light: SentLight, Baked.sent_light and Surface.lights_others. In a snapshot the same.
+#     And where the edges of what moves in 3D are developed place by place: PresetSettings.moving_places (preset.fbs).
 version = 68
 fingerprint = "efe3e75e7c466d8cea5668f7649680789e899414df11bb387c9868aaa15c3ce0"

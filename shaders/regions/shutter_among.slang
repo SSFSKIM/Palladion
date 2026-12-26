@@ -176,9 +176,9 @@ void partsOf(Found found, uint v, CardPlaces places, out CardParts to) {
     if (sheet == low && low == high) {  // nearly everywhere
         float4 c;
         float3 d;
-        float3 across, down;
-        bool shows;
-        readAt<true>(sourceOf(r, found.at, found.over, found.layer, found.near, kNowhere), found.at, c, d, across, down, shows);
+        float across, down;
+        bool shows, bare;
+        readAt<true>(sourceOf(r, found.at, found.over, found.layer, found.near, kNowhere), found.at, c, d, across, down, shows, bare);
         to.of[2] = Part(c, d, 0.0).packed();
         return;
     }
