@@ -8,6 +8,7 @@
 #include "palladion/graph/forms.h"
 #include "palladion/graph/graph.h"
 #include "palladion/render/exprnodes/form.h"
+#include "palladion/render/loop/finish.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/regions/composite.h"
 #include "palladion/render/regions/composite_step.h"
@@ -41,6 +42,8 @@ enum Pipeline : U { CsRefs, CsOverlays, CsMovedUnder, CsFinish, CsFinishOne, Til
 struct Member {
   bool shapes = false;  // for the frames with a surface that changes its shape
   U bits = 0;           // of an encoder's samples, which its form writes in the picture's place (codes_step.h); 0 for the node itself
+  bool lined = false;   // kShutterLined's: the pictures of the lines are its product too, for a glow
+  SlotRef product() const { return lined ? SlotRef::output(graph::Port::Main, 0) : SlotRef::output(); }  // the picture's
   U codes_slots() const { return shapes ? kShaped : kPlain; }
   U codes_pipelines() const { return shapes ? kPipelines : DrawShape; }
   U lines_slots() const { return codes_slots() + (bits ? codes_step::kSlots : 0); }
@@ -71,9 +74,9 @@ const tile_sort::Where kTiles = {.values = SlotRef::own(Values), .own = {}, .lis
                                  .queue = SlotRef::own(Queue), .second = {}, .finished = {}, .overlays = SlotRef::own(Refs)};
 
 lines_step::Where lines_at(const Member& m, U product) {
-  const U first = m.lines_slots();
-  return {SlotRef::own(Tables), SlotRef::own(Values), SlotRef::own(Refs), motion(ViewLists), motion(ViewKinds), {SlotRef::own(first + lines_step::Motions), SlotRef::own(first + lines_step::Motions + 1)},
-          std::nullopt, SlotRef::input(Formulas, std::int32_t(product)), first};
+  const U first = m.lines_slots(), own = first + (m.lined ? 0 : U(lines_step::kSlots));
+  return {SlotRef::own(Tables), SlotRef::own(Values), SlotRef::own(Refs), motion(ViewLists), motion(ViewKinds), {SlotRef::own(own), SlotRef::own(own + 1)},
+          std::nullopt, SlotRef::input(Formulas, std::int32_t(product)), first, m.lined};
 }
 bool lined(const void* frame) { return !regions::FrameContext::from(frame).description->scene3->lines.empty(); }
 
@@ -96,8 +99,8 @@ Fragment plan(std::span<const NodeShape> nodes, const Member& member) {
                                    {"shapes.depth", Texture, Scratch, gpu::Format::Depth32Float, gpu::kTexDepthTarget, 4}, {"shapes.meshes", Bytes, Stream}});
   const U codes = member.codes_slots();
   if (member.bits) codes_step::add_slots(f);
-  if (asked.lines) lines_step::add_slots(f, true);
-  const SlotRef drawn = member.bits ? SlotRef::own(codes + codes_step::kPicture) : SlotRef::output();
+  if (asked.lines) lines_step::add_slots(f, lines, true);
+  const SlotRef drawn = member.bits ? SlotRef::own(codes + codes_step::kPicture) : member.product();
   const auto own = [](U s, gpu::Access a, U stage) { return UseTemplate{SlotRef::own(s), a, stage}; };
   const auto compute = [](std::vector<UseTemplate> uses, U dispatches, Address pixel_fs) {
     PassTemplate p{"", gpu::PassKind::Compute, 0, Axis::None, std::move(uses), {}, {}};
@@ -246,7 +249,7 @@ Sizes sizes(const SizeContext& c, const Member& member) {
     for (U draw : f.producers.shutter->changing) corners += f.producers.view->index_count(draw);
     s.counts.push_back({"changing", corners / 3, std::nullopt});
   }
-  if (asked.lines) lines_step::sizes(c, member.lines_slots(), true, s);
+  if (asked.lines) lines_step::sizes(c, lines_at(member, 0), true, s);
   if (!s.error.empty()) return s;
   s.counts.push_back({"pixels", Address(c.width) * c.height, std::nullopt});
   if (c.slot_bytes_limit && std::ranges::max(s.slots) > c.slot_bytes_limit) s.error = "the shutter's lists exceed the contiguous byte limit";
@@ -265,7 +268,7 @@ void upload(const CpuContext& c, const ShutterOptions& with, const Member& membe
   else p.far = 0;
   std::memcpy(c.stream[Values].data(), &p, sizeof p);
   if (member.bits) codes_step::put(f.width(), f.height(), member.bits, c.stream[Values].subspan(sizeof p));
-  if (asked.lines) lines_step::upload(c, member.lines_slots());
+  if (asked.lines) lines_step::upload(c, lines_at(member, 0));
   if (!asked.below) return;
   put_motions(data, 0, {width, height}, c.stream[Motions]);
   const auto chunks = chunk_draws(*data.view);
@@ -374,7 +377,7 @@ void record(RecordContext& c, const Member& member, U lines_first) {
     p.overlay = by.overlay(Overlay, 0, regions::OverlayPixels);
     p.over = by.overlay(Overlay, 0, regions::OverlayTiles);
   }
-  p.picture = by.handle(member.bits ? SlotRef::own(codes + codes_step::kPicture) : SlotRef::output());
+  p.picture = by.handle(member.bits ? SlotRef::own(codes + codes_step::kPicture) : member.product());
   const bool one = one_light(c.frame);
   if (pass == ShadeOver) {
     const auto pixels = [&](Pipeline k, Address at) { e->dispatchIndirect(c.pipelines[k + (asked.glass ? 1 : 0) + (one ? CsOverOne - CsOver : 0)], &p, sizeof p, by.use(SlotRef::own(Varied)), at); };
@@ -399,10 +402,10 @@ void record(RecordContext& c, const Member& member, U lines_first) {
 
 }  // namespace
 
-Executable lookup_executable(bool shapes, const ShutterOptions& with, U bits) {
+Executable lookup_executable(bool shapes, const ShutterOptions& with, U bits, bool lined) {
   const auto moves = shaders::view_moved(), finish = shaders::view_motion(), lookup = regions::shaders::shutter_given(), lookup_one = regions::shaders::shutter_given_one();
   Executable x;
-  const Member member{shapes, bits};
+  const Member member{shapes, bits, lined};
   const auto bare = regions::shaders::shutter_given_bare(), bare_one = regions::shaders::shutter_given_one_bare();
   x.modules = {moves, finish, lookup, lookup_one, bare, bare_one, tile_sort::module()};
   x.pipelines = {gpu::ComputePipelineDesc{lookup, "csRefs", "shutter.given.csRefs"}, gpu::ComputePipelineDesc{lookup, "csOverlays", "shutter.given.csOverlays"},
@@ -435,6 +438,27 @@ Executable lookup_executable(bool shapes, const ShutterOptions& with, U bits) {
   return x;
 }
 
+// The members of kShutterLookup, or of kShutterLined.
+static void add_lookups(Registry& r, const ShutterOptions& with, bool lined) {
+  std::string error;
+  const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_shutter_lookup: " + error); };
+  // Two members, the first for the frames without a surface that changes its shape.
+  for (const bool shapes : {false, true}) {
+    Implementation i;
+    i.kind = lined ? kShutterLined : kShutterLookup;
+    i.id = shapes ? "shutter.given" : "shutter.given.rigid";
+    i.group = "shutter.given";
+    i.classes = {gpu::DeviceClass::VulkanCore};
+    if (shapes) i.needs = {{"4x MSAA", [](const auto& f) { return (f.sampleCounts & 4) != 0; }},
+                           {"4x sampled RGBA16Float", [](const auto& f) { return (f.msaa.sampledTargetRGBA16Float & 4) != 0; }},
+                           {"4x depth-only Depth32Float", [](const auto& f) { return (f.msaa.targetDepth32Float & 4) != 0; }}};
+    i.forms = {lined ? loop::kLinedPicture : regions::kPackagePicture, "", {surface_forms(), {kShutterForm}, {kStoredView}, {kSurfacesForm}, {regions::kOverlay, regions::kOverlayTiled}, {kGlassForm}}};
+    i.exec = lookup_executable(shapes, with, 0, lined);
+    require(r.add_implementation(std::move(i), &error));
+  }
+  require(r.prefer(lined ? kShutterLined : kShutterLookup, gpu::DeviceClass::VulkanCore, {"shutter.given"}, &error));
+}
+
 void register_shutter_lookup(Registry& r, const ShutterOptions& with) {
   register_shutter_glass(r), register_shutter_motion(r, with);
   register_under_surfaces_kind(r), register_under_surfaces(r);
@@ -451,22 +475,17 @@ void register_shutter_lookup(Registry& r, const ShutterOptions& with) {
   glass.name = "glass", glass.list = true;
   k.inputs = {whole->inputs.at(0), moved, light, below, whole->inputs.at(1), glass};
   require(r.add_kind(std::move(k), &error));
+  add_lookups(r, with, false);
+}
 
-  // Two members, the first for the frames without a surface that changes its shape.
-  for (const bool shapes : {false, true}) {
-    Implementation i;
-    i.kind = kShutterLookup;
-    i.id = shapes ? "shutter.given" : "shutter.given.rigid";
-    i.group = "shutter.given";
-    i.classes = {gpu::DeviceClass::VulkanCore};
-    if (shapes) i.needs = {{"4x MSAA", [](const auto& f) { return (f.sampleCounts & 4) != 0; }},
-                           {"4x sampled RGBA16Float", [](const auto& f) { return (f.msaa.sampledTargetRGBA16Float & 4) != 0; }},
-                           {"4x depth-only Depth32Float", [](const auto& f) { return (f.msaa.targetDepth32Float & 4) != 0; }}};
-    i.forms = {regions::kPackagePicture, "", {surface_forms(), {kShutterForm}, {kStoredView}, {kSurfacesForm}, {regions::kOverlay, regions::kOverlayTiled}, {kGlassForm}}};
-    i.exec = lookup_executable(shapes, with);
-    require(r.add_implementation(std::move(i), &error));
-  }
-  require(r.prefer(kShutterLookup, gpu::DeviceClass::VulkanCore, {"shutter.given"}, &error));
+void register_shutter_lined(Registry& r, const ShutterOptions& with) {
+  std::string error;
+  const NodeKind* plain = r.kind(kShutterLookup);
+  if (!plain || !r.form(loop::kLinedPicture)) throw std::logic_error("register_shutter_lined: after register_shutter_lookup and register_finish");
+  NodeKind k = *plain;
+  k.id = kShutterLined;
+  if (!r.add_kind(std::move(k), &error)) throw std::logic_error("register_shutter_lined: " + error);
+  add_lookups(r, with, true);
 }
 
 }  // namespace palladion::render::view3d

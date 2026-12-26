@@ -145,6 +145,8 @@ struct Seen {
   /// Of `view`: what engine.view3d is given of it, its parameters and the scene's surfaces, for who draws the same view for more.
   Params what{};
   std::vector<Input> surfaces{};
+  /// The picture itself, where it holds the pictures of the frame's lines, which are in none of the views (engine.shutter.lookup.lined).
+  Input lined = Input::absent();
 };
 /// What finishes a frame's picture (loop::add_finish over the description's): given the composite, what adds the package's
 /// effects over a picture, and what the composite saw, it returns what is shown. None is seen of a frame without 3D, nor of

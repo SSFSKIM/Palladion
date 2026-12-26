@@ -49,7 +49,7 @@ struct Coding {  // after Params
 };
 #endif
 #include "../view3d/moment_cards.slang"
-#include "../view3d/lines_laid.slang"
+#include "../view3d/lined.slang"
 
 static const float kStill = 0.02;  // px
 static const uint kOverlays = 8u;  // the moments of a shutter that an overlay is laid over: one of each, or fewer that stand for as many each
@@ -182,21 +182,6 @@ void csOverlays() {
 // The pictures of the frame's lines, which are in no view either (shutter_lines.slang): over the light of the shutter's whole run they are
 // laid last. Only a frame that has some asks (LINED).
 static const uint LINED = 128u;
-struct LinedRef {
-    DescriptorHandle<Texture2D<float4>> light[2 * LINE_PARTS], more[2];  // lines_draw.slang's, with THREADS: of the lines that are light, and of those that are shown as they are
-    uint pictures, parallel;  // a bit for each that there is; and whether lines of sight are parallel
-    DescriptorHandle<Texture2DMS<float>> depth;  // of the first view's samples, while the picture is made
-};
-bool lineSpot(LinedRef* seen, uint which, int2 p, out LineSpot o) {
-    o = (LineSpot)0;
-    if ((seen->pictures >> which & 1u) == 0u) return false;
-    const float4 m = seen->more[which].Load(int3(p, 0));
-    if (m.a <= 0.0) return false;
-    float4 l = float4(0);
-    [ForceUnroll] for (uint q = 0; q < LINE_PARTS; ++q) l += seen->light[LINE_PARTS * which + q].Load(int3(p, 0)) / float(LINE_PARTS);
-    o = lineSpot(l, m);
-    return true;
-}
 
 // The frame's cards that are read as pictures; only a frame that has some asks (kOverCards, and the kernels for them).
 struct CardsRef {
@@ -1012,6 +997,18 @@ Samples samplesOf<let glass : bool>(uint2 xy) {
 // kPixel. The farther of their two pictures first.
 static const uint kAllPlaces = 4u;
 bool lined() { return (g.flags & LINED) != 0u; }
+void ofPlace(LinedRef* ref, uint2 xy, uint place, inout LineSpot l) {
+    if (l.area <= 0.0) return;
+    // Those that see it have between them all that the pixel has (view3d/lines_over.slang's lineSamples).
+    const float z = ref->parallel == 0u ? g.p->depth.x + g.p->depth.y / l.away : g.p->depth.x + g.p->depth.y * l.away;
+    uint those = 0u;
+#ifndef GIVEN
+    [ForceUnroll] for (uint s = 0; s < 4u; ++s) those |= loadMS(ref->depth, int2(xy), int(s)) <= z ? 1u << s : 0u;
+#endif
+    if (those == 0u || those == 15u) return;
+    const float up = (those >> place & 1u) == 0u ? 0.0 : 4.0 / float(countbits(those));
+    l.light *= up, l.cover = min(l.cover * up, 1.0), l.area = min(l.area * up, 1.0);
+}
 // Returns how much of what is behind them they leave.
 float linesOver(inout Parts p, float m, uint2 xy, uint place) {
     LinedRef* ref = linedRef();
@@ -1019,31 +1016,10 @@ float linesOver(inout Parts p, float m, uint2 xy, uint place) {
     LineSpot light, drawn;
     const bool any = lineSpot(ref, 0u, on, light), other = lineSpot(ref, 1u, on, drawn);
     if (!any && !other) return 1.0;
-    const uint far = any && (!other || light.away >= drawn.away) ? 0u : 1u;
+    if (place < kAllPlaces) ofPlace(ref, xy, place, light), ofPlace(ref, xy, place, drawn);
     float3 O = p.ow.xyz / m, S = p.s.xyz / m;
-    float W = p.ow.w / m, C = p.s.w / m, left = 1.0;
-    [ForceUnroll] for (uint k = 0; k < 2u; ++k) {
-        const uint which = k ^ far;
-        LineSpot l = light;
-        if (which == 1u) l = drawn;
-        if (l.area <= 0.0) continue;
-        if (place < kAllPlaces) {
-            // Those that see it have between them all that the pixel has (view3d/lines_over.slang's lineSamples).
-            const float z = ref->parallel == 0u ? g.p->depth.x + g.p->depth.y / l.away : g.p->depth.x + g.p->depth.y * l.away;
-            uint those = 0u;
-#ifndef GIVEN
-            [ForceUnroll] for (uint s = 0; s < 4u; ++s) those |= loadMS(ref->depth, int2(xy), int(s)) <= z ? 1u << s : 0u;
-#endif
-            if (those != 0u && those != 15u) {
-                if ((those >> place & 1u) == 0u) continue;
-                const float up = 4.0 / float(countbits(those));
-                l.light *= up, l.cover = min(l.cover * up, 1.0), l.area = min(l.area * up, 1.0);
-            }
-        }
-        l.cover = min(l.cover * l.much, 1.0);  // of what the pixel shows, how much is of what they hide
-        left *= 1.0 - l.cover;
-        lineLaid(which, l, 1.0, { float3(0), 0.0, 0.0, l.light }, O, W, S, C);
-    }
+    float W = p.ow.w / m, C = p.s.w / m;
+    const float left = linesLaid(light, drawn, O, W, S, C);
     p = { m * float4(O, W), m * float4(S, C) };
     return left;
 }

@@ -401,7 +401,7 @@ bool reads_view(std::string_view kind) {
   return kind == "engine.view3d" || kind == kShutter || kind == kSurfaces || kind == kDrawnSurfaces || kind == kWideDrawnSurfaces || kind == kLit || kind == kWideSurfaces || kind == kWideLit ||
          kind == kMaterialLit || kind == kWideMaterialLit || kind == kMaterials || kind == kWideMaterials ||
          kind == kLitMaterials || kind == kWideLitMaterials ||
-         kind == kShutterNeed || kind == kShutterMotion || kind == kShutterLookup || kind == kShutterGlass ||
+         kind == kShutterNeed || kind == kShutterMotion || kind == kShutterLookup || kind == kShutterLined || kind == kShutterGlass ||
          kind == kFrontSurfaces || kind == kWideFrontSurfaces || kind == kWideUnderSurfaces ||
          kind == kClean || kind == kLitClean || kind == kMaterialLitClean ||
          kind.starts_with(kKeySurfaces);

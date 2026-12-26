@@ -37,15 +37,18 @@ struct Where {
   std::optional<std::array<graph::SlotRef, 2>> depths;  // of the views' samples; none where the views are given
   graph::SlotRef lines;                   // the product
   U first = 0;                            // of the slots above
+  bool given_out = false;                 // the pictures are the node's product (loop::kLinedPicture), and none of its slots
+  graph::SlotRef picture(U s) const { return given_out ? graph::SlotRef::output(graph::Port::Main, 1 + s) : graph::SlotRef::own(first + s); }
+  U own() const { return first + (given_out ? 0 : U(kSlots)); }  // the first of the other slots
 };
-void add_slots(graph::Fragment&, bool given);
+void add_slots(graph::Fragment&, const Where&, bool given);
 /// `reads`: what the kernels look the views up in, and the cards; their stage is set here.
 graph::PassTemplate pass(Which, const Where&, std::vector<graph::UseTemplate> reads);
 /// What a kernel of the picture reads of them.
 void picture_uses(graph::PassTemplate&, const Where&);
-void sizes(const graph::SizeContext&, U first, bool given, graph::Sizes&);
+void sizes(const graph::SizeContext&, const Where&, bool given, graph::Sizes&);
 /// Of a node whose views are given.
-void upload(const graph::CpuContext&, U first);
+void upload(const graph::CpuContext&, const Where&);
 /// `pipeline`: for a drawing pass one of pipelines(), for the other csOverlays.
 void record(graph::RecordContext&, Which, const Where&, gpu::Pipeline* pipeline, U flags);
 

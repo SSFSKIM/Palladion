@@ -82,10 +82,10 @@ const ViewLines& lines_of(const void* frame) {
 
 enum Slot : U { Input, Draws, Sums, Keys, Moved, Counts, Lying };
 /// From Count on for each of two digits.
-enum Pass : U { Head, Points, Scan, Blocks, Superblocks, Finish, Slide, Lie, Over, Count = Over + 3, Total, TotalBlocks, TotalSuperblocks, Place };
+enum Pass : U { Head, Points, Scan, Blocks, Superblocks, Finish, Along, Slide, Lie, Over, Count = Over + 3, Total, TotalBlocks, TotalSuperblocks, Place };
 constexpr U kDigit = Place - Count + 1;
-constexpr std::array kEntries{"linesHead", "linesPoints", "linesScan", "linesFinish", "linesSlide", "linesLying", "linesOver", "linesCount", "linesTotal", "linesPlace"};
-constexpr std::array kEntryOf{0u, 1u, 2u, 2u, 2u, 3u, 4u, 5u, 6u, 6u, 6u, 7u, 8u, 8u, 8u, 9u};  // of each pass
+constexpr std::array kEntries{"linesHead", "linesPoints", "linesScan", "linesFinish", "linesAlong", "linesSlide", "linesLying", "linesOver", "linesCount", "linesTotal", "linesPlace"};
+constexpr std::array kEntryOf{0u, 1u, 2u, 2u, 2u, 3u, 4u, 5u, 6u, 7u, 7u, 7u, 8u, 9u, 9u, 9u, 10u};  // of each pass
 
 Bytes input_bytes(const ViewLines& l) { return Bytes(l.words()) * 4; }
 U key_blocks(const ViewLines& l) { return l.head.ordered ? l.head.steps * over(l.head.points, kKeys) : 0; }  // each has 256 counts
@@ -104,7 +104,7 @@ Fragment plan(const NodeShape& node) {
     PassTemplate t;
     t.name = name, t.uses = std::move(uses);
     t.uses.push_back({SlotRef::output(Port::Main), p == Head ? Write : ReadWrite, cs});
-    if (p == Points || p == Slide) {
+    if (p == Points || p == Along || p == Slide) {
       t.uses.push_back({SlotRef::own(Draws), Read, cs}), t.table = Draws;
       for (U k = 0; k < node.inputs[0].size(); ++k) t.uses.push_back({SlotRef::input(0, std::int32_t(k)), Read, cs});
     }
@@ -120,7 +120,8 @@ Fragment plan(const NodeShape& node) {
   pass(Blocks, "lines.blocks", {sums}, "superblocks", 48'000'000);
   pass(Superblocks, "lines.superblocks", {sums}, nullptr, 0);
   pass(Finish, "lines.finish", {{SlotRef::own(Sums), Read, cs}}, "units", 12'000'000);
-  pass(Slide, "lines.slide", {}, "units", 48'000'000);
+  pass(Along, "lines.along", {}, "units", 48'000'000);
+  pass(Slide, "lines.slide", {}, "units", 24'000'000);
   for (const char* name : {"lines.lying", "lines.over.1", "lines.over.2", "lines.over.3"}) {  // nothing of it where none are looked at
     PassTemplate t;
     t.name = name, t.uses = {{SlotRef::own(Lying), f.passes.size() == Lie ? Write : ReadWrite, cs}, {SlotRef::output(Port::Main), Read, cs}};
@@ -206,7 +207,7 @@ void record(RecordContext& c) {
   }
   abi::LinesPush push{address(SlotRef::output(Port::Main)), 0, address(SlotRef::own(Input)), address(SlotRef::own(Sums)),
                       U(c.chunk.begin), U(c.chunk.end), pass >= Scan && pass <= Superblocks ? pass - Scan : 0, all.words()};
-  if (pass == Points || pass == Slide) {
+  if (pass == Points || pass == Along || pass == Slide) {
     const TableRow row = c.table(*e);
     if (row.bytes.empty()) return;  // the recording is refused
     const auto rows_at = [&](U work) { return e->address(c.uses[c.uses.size() - all.works.size() + work][0]); };

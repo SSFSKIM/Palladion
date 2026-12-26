@@ -4,7 +4,7 @@
 // linesHead copies what the processor says. linesPoints works out each point's three places. linesScan, on points, on blocks
 // of 256 and on blocks of those, sums how far along its line each is and finds the line's ends; linesFinish puts the three
 // together. linesSlide: a line that runs along itself shows at one place of the picture one stretch of itself after another,
-// so each point looks where its line stands on the point's cross-section at the opening and at the close.
+// so each point looks where its line stands on the point's cross-section at the opening and at the close (linesAlong finds how far along).
 //
 // linesLying and linesOver: how near each piece counts as, where it lies on an earlier line. linesCount, linesTotal and
 // linesPlace, twice: the pieces in the order that they are drawn in, what is farther first.
@@ -292,6 +292,12 @@ struct Line {
         }
         return b - a > 1e-3 ? p + (q - p) * ((s - a) / (b - a)) : p;
     }
+    // How much it turns at s, which is at p, over a stretch `far`: the angle of the way there to the way on.
+    float turns(float s, float2 p, float far) {
+        const float2 u = p - along(s - far), v = along(s + far) - p;
+        const float l = length(u) * length(v);
+        return l > 1e-3 ? acos(clamp(dot(u, v) / l, -1.0, 1.0)) : 0.0;
+    }
     // How far along a share of it is, by its rows or by their own numbers, and evenly in space between two of them.
     float reached(Drawn l, float share) {
         const uint pieces = last - first + (closed ? 1u : 0u);
@@ -320,6 +326,84 @@ struct Line {
     }
 };
 
+// Which way a point's line stands on its cross-section: `closed`: its last row is joined to its first.
+bool closedAt(Drawn l, LinePoint p, out uint row) {
+    row = (p.first % l.head->points - l.d->first) % l.d->rows;  // of its first point
+    return (l.d->flags & LINE_CLOSED) != 0u && p.last > p.first + 1u && l.whole(row, row + (p.last - p.first));
+}
+
+// How far along itself a line has gone where it stands on each point's cross-section at the opening and at the close.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void linesAlong(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
+    LinesHead* h = gPush.head;
+    const uint group = gPush.base + gid.y * kFold + gid.x, i = 64u * group + lane;
+    if (group >= gPush.end || i >= h->points * h->steps) return;
+    const uint step = i / h->points, index = drawOf(i % h->points);
+    Drawn l = {h, gPush.draws + index, index};
+    const LinePoint p = linePoints(h)[i];
+    float2 to = float2(0.0);
+    const float near = lineCamera(h, step).near;
+    uint row;
+    const bool closed = p.width >= 0.0 && closedAt(l, p, row);
+    const uint before = i > p.first ? i - 1u : closed ? p.last : i, after = i < p.last ? i + 1u : closed ? p.first : i;
+    const LinePoint pb = linePoints(h)[before], pa = linePoints(h)[after];
+    if (p.width >= 0.0 && min(p.pm[2], min(pb.pm[2], pa.pm[2])) > near && min(p.p0[2], p.p1[2]) > near) {
+        const Line L0 = Line(h, i, 0u, closed, near), L1 = Line(h, i, 1u, closed, near);
+        float2 a0 = L0.at(i), a1 = L1.at(i);
+        const float own0 = L0.arc(i), own1 = L1.arc(i);
+        const float2 d = pixelOf(h, v3(pa.pm)) - pixelOf(h, v3(pb.pm)), m = pixelOf(h, v3(p.pm));
+        const float reach = length(d);
+        if (reach > 1e-2 && max(L0.whole, L1.whole) >= 1.0 && max(squared(a0 - m), squared(a1 - m)) > 1e-6) {
+            const float2 u = d / reach;
+            float s0 = own0, s1 = own1;
+            for (uint k = 0; k < 2u; ++k) {  // twice, since the way across turns with the line
+                s0 += dot(m - a0, u), s1 += dot(m - a1, u);
+                a0 = L0.along(s0), a1 = L1.along(s1);
+            }
+            const float2 w0 = L0.along(s0 + 1.0) - L0.along(s0 - 1.0), w1 = L1.along(s1 + 1.0) - L1.along(s1 - 1.0);
+            const float c0 = dot(w0, u) / max(length(w0), 0.5), c1 = dot(w1, u) / max(length(w1), 0.5);
+            const float miss = max(abs(dot(m - a0, u)), abs(dot(m - a1, u)));
+            // Where it turns too much on the way the point keeps to its own place; so it does where the line goes about as far as its turns are wide,
+            // for there is nothing on the other side of them.
+            float stay = max(1.0 - smoothstep(0.45, 0.75, min(c0, c1)), smoothstep(0.5, 1.5, miss));
+            const float goes = 0.5 * distance(a0, a1);
+            if (stay < 1.0 && goes > 0.25) stay = max(stay, smoothstep(0.35, 0.6, max(L0.turns(s0, a0, goes), L1.turns(s1, a1, goes))));
+            to = (1.0 - stay) * float2(s0 - own0, s1 - own1);
+        }
+    }
+    to = clamp(to, -60000.0, 60000.0);
+    lineSlid(h)[i].slides = packHalf2(to.x, to.y);
+}
+// All of it but `slides`, which others may still read.
+void put(LinesHead* h, uint i, LineSlid o) {
+    LineSlid* to = lineSlid(h) + i;
+    to->a0 = o.a0, to->a1 = o.a1, to->arc = o.arc, to->whole = o.whole, to->draw = o.draw;
+}
+// From one point to the next that may grow or shrink by no more than half of the way between them, or a piece's ends would come too near to one
+// another or change their places. So each point is held to what those about it have.
+static const float kSlidesOn = 0.5;
+float2 heldTo(LinesHead* h, uint i, LinePoint p, bool closed, Line L0, Line L1) {
+    float2 to = unpackHalf2(lineSlid(h)[i].slides);
+    [loop] for (uint side = 0; side < 2u; ++side) {
+        uint j = i;
+        float2 far = float2(0.0), here = float2(L0.arc(i), L1.arc(i));
+        [loop] for (uint n = 0; n < 128u; ++n) {
+            const uint k = side == 0u ? (j > p.first ? j - 1u : closed ? p.last : j) : (j < p.last ? j + 1u : closed ? p.first : j);
+            if (k == j || k == i) break;
+            const bool round = (k > j) == (side == 0u);
+            const float2 there = float2(L0.arc(k), L1.arc(k));
+            far += abs(there - here - (round ? (side == 0u ? 1.0 : -1.0) * float2(L0.whole, L1.whole) : float2(0.0)));
+            const float2 more = kSlidesOn * far;
+            if (all(abs(to) <= more)) break;
+            const float2 its = unpackHalf2(lineSlid(h)[k].slides);
+            to = clamp(to, min(its, 0.0) - more, max(its, 0.0) + more);
+            j = k, here = there;
+        }
+    }
+    return to;
+}
+
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void linesSlide(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
@@ -330,42 +414,19 @@ void linesSlide(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     Drawn l = {h, gPush.draws + index, index};
     const LinePoint p = linePoints(h)[i];
     LineSlid o;
-    o.draw = index, o.stay = 0.0, o.a0 = {0.0, 0.0}, o.a1 = o.a0, o.arc = o.a0, o.whole = o.a0;
+    o.draw = index, o.slides = 0u, o.a0 = {0.0, 0.0}, o.a1 = o.a0, o.arc = o.a0, o.whole = o.a0;
     if (p.width < 0.0) {
-        lineSlid(h)[i] = o;
+        put(h, i, o);
         return;
     }
     const float near = lineCamera(h, step).near;
-    const uint row = (p.first % h->points - l.d->first) % l.d->rows;  // of its first point
-    const bool closed = (l.d->flags & LINE_CLOSED) != 0u && p.last > p.first + 1u && l.whole(row, row + (p.last - p.first));
+    uint row;
+    const bool closed = closedAt(l, p, row);
     if (closed) o.draw |= LINE_ROUND;
     const Line L0 = Line(h, i, 0u, closed, near), L1 = Line(h, i, 1u, closed, near);
-    float2 a0 = L0.at(i), a1 = L1.at(i);
-    const float own0 = L0.arc(i), own1 = L1.arc(i);
-    float s0 = own0, s1 = own1;
-    const uint before = i > p.first ? i - 1u : closed ? p.last : i, after = i < p.last ? i + 1u : closed ? p.first : i;
-    const LinePoint pb = linePoints(h)[before], pa = linePoints(h)[after];
-    const float2 d = pixelOf(h, v3(pa.pm)) - pixelOf(h, v3(pb.pm));
-    const float reach = length(d);
-    const float2 m = pixelOf(h, v3(p.pm));
-    const bool ahead = min(p.pm[2], min(pb.pm[2], pa.pm[2])) > near && min(p.p0[2], p.p1[2]) > near;
-    if (ahead && reach > 1e-2 && max(L0.whole, L1.whole) >= 1.0 && max(squared(a0 - m), squared(a1 - m)) > 1e-6) {
-        const float2 u = d / reach;
-        for (uint k = 0; k < 2u; ++k) {  // twice, since the way across turns with the line
-            s0 += dot(m - a0, u), s1 += dot(m - a1, u);
-            a0 = L0.along(s0), a1 = L1.along(s1);
-        }
-        const float2 w0 = L0.along(s0 + 1.0) - L0.along(s0 - 1.0), w1 = L1.along(s1 + 1.0) - L1.along(s1 - 1.0);
-        const float c0 = dot(w0, u) / max(length(w0), 0.5), c1 = dot(w1, u) / max(length(w1), 0.5);
-        const float miss = max(abs(dot(m - a0, u)), abs(dot(m - a1, u)));
-        o.stay = max(1.0 - smoothstep(0.45, 0.75, min(c0, c1)), smoothstep(0.5, 1.5, miss));
-        if (o.stay > 0.0) {
-            s0 = lerp(s0, own0, o.stay), s1 = lerp(s1, own1, o.stay);
-            a0 = L0.along(s0), a1 = L1.along(s1);
-        }
-    } else if (!ahead) {
-        o.stay = 1.0;
-    }
+    const float2 to = heldTo(h, i, p, closed, L0, L1);
+    const float s0 = L0.arc(i) + to.x, s1 = L1.arc(i) + to.y;
+    const float2 a0 = to.x == 0.0 ? L0.at(i) : L0.along(s0), a1 = to.y == 0.0 ? L1.at(i) : L1.along(s1);
     o.a0 = {a0.x, a0.y}, o.a1 = {a1.x, a1.y};
     // Which part of the line is there, as the step opens and closes.
     float2 part0, part1;
@@ -396,7 +457,7 @@ void linesSlide(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
         const bool some = part0.y > part0.x || part1.y > part1.x;
         o.whole = {some ? max(hi0 - lo0, 0.0) : -1.0, some ? max(hi1 - lo1, 0.0) : -1.0};
     }
-    lineSlid(h)[i] = o;
+    put(h, i, o);
 }
 
 // ---- the piece from a point on

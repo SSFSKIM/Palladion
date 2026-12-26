@@ -34,25 +34,24 @@ std::optional<U> product_of(const NodeShape& n, U port) {
   return it == list.end() ? std::nullopt : std::optional(U(it - list.begin()));
 }
 
-void add_slots(Fragment& f, bool given) {
-  for (U s = 0; s < kSlots; ++s)
+void add_slots(Fragment& f, const Where& at, bool given) {
+  for (U s = 0; !at.given_out && s < kSlots; ++s)
     f.slots.push_back({s < LightMore ? "lines.light" : s == LightMore ? "lines.light.shares" : s < ShownMore ? "lines.shown" : "lines.shown.shares", gpu::SlotKind::Texture, gpu::Memory::Scratch, gpu::Format::RGBA16Float, gpu::kTexColorTarget | gpu::kTexSampled});
   for (U v = 0; given && v < kViews; ++v) f.slots.push_back({"lines.motions", gpu::SlotKind::Bytes, gpu::Memory::Stream});
 }
 
 PassTemplate pass(Which which, const Where& at, std::vector<UseTemplate> reads) {
-  const auto own = [&](U s) { return SlotRef::own(at.first + s); };
   const auto fixed = Cost::Fs::fs(8'000'000'000ull);
   if (which == Refs) {
     PassTemplate p{"", gpu::PassKind::Compute, 0, Axis::None, {{at.refs, ReadWrite, gpu::kStageCompute}}, {}, {}};
-    for (U s = 0; s < kSlots; ++s) p.uses.push_back({own(s), Read, gpu::kStageCompute});
+    for (U s = 0; s < kSlots; ++s) p.uses.push_back({at.picture(s), Read, gpu::kStageCompute});
     if (at.depths) p.uses.push_back({(*at.depths)[0], Read, gpu::kStageCompute});
     p.cost = Cost{fixed, {}, {}, kRefBytes / kOverlayRef};
     return p;
   }
   PassTemplate p{"", gpu::PassKind::Render, 0, Axis::None, {}, {}, {}};
   const U first = which == DrawShown ? Shown : Light;
-  for (U k = 0; k <= kParts; ++k) p.uses.push_back({own(first + k), Write, gpu::kStageColorTarget});
+  for (U k = 0; k <= kParts; ++k) p.uses.push_back({at.picture(first + k), Write, gpu::kStageColorTarget});
   p.uses.push_back({at.lines, Read, gpu::kStageVertex | gpu::kStageFragment});
   const auto read = [&](SlotRef s) {
     if (std::ranges::none_of(p.uses, [&](const UseTemplate& u) { return u.slot == s; })) p.uses.push_back({s, Read, gpu::kStageFragment});
@@ -68,41 +67,40 @@ void picture_uses(PassTemplate& p, const Where& at) {
   const auto read = [&](SlotRef s) {
     if (std::ranges::none_of(p.uses, [&](const UseTemplate& u) { return u.slot == s; })) p.uses.push_back({s, Read, gpu::kStageCompute});
   };
-  for (U s = 0; s < kSlots; ++s) read(SlotRef::own(at.first + s));
+  for (U s = 0; s < kSlots; ++s) read(at.picture(s));
   if (at.depths) read((*at.depths)[0]);
 }
 
-void sizes(const SizeContext& c, U first, bool given, Sizes& s) {
+void sizes(const SizeContext& c, const Where& at, bool given, Sizes& s) {
   const auto& all = regions::FrameContext::from(c.frame).producers.lines;
   if (!all || all->head.steps != 1) {
     s.error = "the shutter's lines have no prepared data of the whole shutter";
     return;
   }
-  const U end = first + (given ? kGivenSlots : kSlots);
+  const U end = at.own() + (given ? U(kViews) : 0);
   s.slots.resize(end, 0), s.extents.resize(end, {0, 0});
-  for (U k = 0; k < kSlots; ++k) s.extents[first + k] = there(*all, k >= Shown) ? std::array<U, 2>{c.width, c.height} : std::array<U, 2>{1, 1};
-  for (U v = 0; given && v < kViews; ++v) s.slots[first + Motions + v] = motion_bytes(*regions::FrameContext::from(c.frame).producers.shutter, v);
+  for (U k = 0; !at.given_out && k < kSlots; ++k) s.extents[at.first + k] = there(*all, k >= Shown) ? std::array<U, 2>{c.width, c.height} : std::array<U, 2>{1, 1};
+  for (U v = 0; given && v < kViews; ++v) s.slots[at.own() + v] = motion_bytes(*regions::FrameContext::from(c.frame).producers.shutter, v);
   s.counts.push_back({"line quads", 2 * Address(all->head.points), std::nullopt});
 }
 
-void upload(const CpuContext& c, U first) {
+void upload(const CpuContext& c, const Where& at) {
   const auto& f = regions::FrameContext::from(c.frame);
   const auto& data = *f.producers.shutter;
-  for (U v = 0; v < kViews; ++v) put_motions(data, v, {f.width() + 2 * data.margin, f.height() + 2 * data.margin}, c.stream[first + Motions + v]);
+  for (U v = 0; v < kViews; ++v) put_motions(data, v, {f.width() + 2 * data.margin, f.height() + 2 * data.margin}, c.stream[at.own() + v]);
 }
 
 void record(RecordContext& c, Which which, const Where& at, gpu::Pipeline* pipeline, U flags) {
   const ViewLines& all = lines_of(c.frame);
-  const auto own = [&](U s) { return SlotRef::own(at.first + s); };
   if (which == Refs) {
     auto* e = c.open();
     if (!e) return;
     const Address to = c.address(*e, at.refs) + (kViews + 1) * (at.depths ? 112 : kGivenRef) + kRefsEnd + (1 + 2 * (kViews + 1)) * kOverlayRef;
     std::vector<Address> words;
     for (const U first : {U(Light), U(Shown)})
-      for (U k = 0; k < kParts; ++k) words.push_back(c.handle(*e, own(first + k)));
+      for (U k = 0; k < kParts; ++k) words.push_back(c.handle(*e, at.picture(first + k)));
     const Address parallel = all.head.perspective ? 0 : 1;
-    words.insert(words.end(), {c.handle(*e, own(LightMore)), c.handle(*e, own(ShownMore)), Address(all.light) | Address(all.shown) << 1 | parallel << 32,
+    words.insert(words.end(), {c.handle(*e, at.picture(LightMore)), c.handle(*e, at.picture(ShownMore)), Address(all.light) | Address(all.shown) << 1 | parallel << 32,
                                at.depths ? c.handle(*e, (*at.depths)[0]) : 0});
     for (U k = 0; 2 * k < words.size(); ++k) {
       const OverlayPush p{to + k * kOverlayRef, words[2 * k], words[2 * k + 1]};

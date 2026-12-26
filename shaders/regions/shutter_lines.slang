@@ -118,12 +118,12 @@ Look lookPast(uint tile, uint2 pixel, uint v, float2 on, float t, float away, fl
 #endif
     return to;
 }
-// How much of the line is seen from one look to the next: where the same thing is there at both and the line goes through its surface between them, up
+// How long each sample sees the line from one look to the next: where the same thing is there at both and the line goes through its surface between them, up
 // to there or from there on.
-float seenBetween(Look a, Look b) {
-    if (a.code != b.code) return dot(select(a.delta >= 0.0, 0.125, 0.0) + select(b.delta >= 0.0, 0.125, 0.0), float4(1.0));
+float4 seenBetween(Look a, Look b) {
+    if (a.code != b.code) return select(a.delta >= 0.0, 0.5, 0.0) + select(b.delta >= 0.0, 0.5, 0.0);
     const float4 front = max(max(a.delta, b.delta), 0.0), back = max(max(-a.delta, -b.delta), 0.0);
-    return dot(select(back <= 0.0, 1.0, front / max(front + back, 1e-20)), float4(0.25));
+    return select(back <= 0.0, 1.0, front / max(front + back, 1e-20));
 }
 
 Sight sight(Piece i, Cover k, float2 x, float z) {
@@ -146,7 +146,8 @@ Sight sight(Piece i, Cover k, float2 x, float z) {
         if (cards.word != 0u && !cards.still()) cardLooks = still || one ? cards.moments() : (cards.moments() + 1u) / 2u;
     }
 #endif
-    float seen = 0.0, light = 0.0, open = 0.0, hidden = 0.0, shows = 0.0;
+    float4 long = float4(0.0);
+    float light = 0.0, open = 0.0, hidden = 0.0, shows = 0.0;
     [loop] for (uint v = 0; v < g.p->views; ++v) {
         const ViewRef r = g.views[v];
         if ((still || one) && v != 0u) break;
@@ -184,8 +185,10 @@ Sight sight(Piece i, Cover k, float2 x, float z) {
                 if (w == from) now = lookPast(tile, xy, w, on, t, front + going * (t - middle), front + going * (g.views[w].time.x - middle), under, sheet, of);
             if (once) last = now;
             if (j != 0u || once) {
-                const float so = once ? share : share / float(n), part = so * seenBetween(last, now);
-                seen += part;
+                const float so = once ? share : share / float(n);
+                const float4 each = so * seenBetween(last, now);
+                const float part = dot(each, float4(0.25));
+                long += each;
                 light += part * 0.5 * (last.light + now.light);
                 open += part * 0.5 * (last.open + now.open);
                 hidden += part * 0.5 * (last.hidden + now.hidden);
@@ -195,7 +198,7 @@ Sight sight(Piece i, Cover k, float2 x, float z) {
             last = now;
         }
     }
-    seen = saturate(seen);
-    if (seen <= 0.0) return { 0.0, 1.0, 1.0, 1.0 };
-    return { seen, saturate(light / seen), saturate(open / seen), shows > 1e-6 ? clamp(hidden / (seen * shows), 0.0, 8.0) : 1.0 };
+    const float seen = saturate(dot(long, float4(0.25))), most = max(max(long.x, long.y), max(long.z, long.w));
+    if (seen <= 0.0) return { 0.0, 0.0, 1.0, 1.0, 1.0 };
+    return { seen, saturate(seen / most), saturate(light / seen), saturate(open / seen), shows > 1e-6 ? clamp(hidden / (seen * shows), 0.0, 8.0) : 1.0 };
 }

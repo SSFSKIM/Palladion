@@ -419,7 +419,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
   if (!pictures.empty()) std::ranges::copy(moment_step::slots(), std::back_inserter(f.slots));
   const std::optional<U> line_product = lines_step::product_of(nodes.front(), Surfaces);
   const auto lines = lines_at(member, !pictures.empty(), line_product.value_or(0));
-  if (line_product) lines_step::add_slots(f, false);
+  if (line_product) lines_step::add_slots(f, lines, false);
   // What a kernel reads the cards themselves by.
   const auto card_uses = [&](Uses& uses) {
     for (U s : {moment_step::Stream, moment_step::Ref, moment_step::Bins}) uses.push_back(own(cards + s, Read, cs));
@@ -780,7 +780,7 @@ Sizes sizes(const SizeContext& c, const Member& member) {
     s.counts.push_back({"changing", corners / 3, std::nullopt});
   }
   if (pictures) s.counts.push_back({"card tiles", pictures->tiles, std::nullopt});  // glass_step's come first, by their places
-  if (!f.description->scene3->lines.empty()) lines_step::sizes(c, lines_slot(member, pictures != nullptr), false, s);
+  if (!f.description->scene3->lines.empty()) lines_step::sizes(c, lines_at(member, pictures != nullptr, 0), false, s);
   if (!s.error.empty()) return s;
   if (c.slot_bytes_limit && std::ranges::max(s.slots) > c.slot_bytes_limit) s.error = "the shutter's lists exceed the contiguous byte limit";
   std::ranges::copy(raster_step::counts(c.frame, width, height), std::back_inserter(s.counts));
@@ -1376,8 +1376,6 @@ std::string shutter_refuses(const scene::FrameDescription& d, U width, U height)
     return "it has " + std::to_string(n) + " things in 3D, and at most " + std::to_string(kCodedDraws) + " are told apart (copies of one thing count once)";
   // What lies in the air before a thing at a moment is not asked there yet.
   if (!d.scene3->densities.empty()) return "it has light or mist in the air, which isn't looked up in two views yet";
-  // The glow begins from a view, and no view has the lines.
-  if (!d.scene3->lines.empty() && d.finish && (d.finish->bloom > 0 || d.finish->halation > 0)) return "it has lines and a glow, which begins from what each step shows";
   const U margin = most_margin(height);
   // Every pixel may be listed then, 256 to a group of one dispatch.
   if (d.overlay.size() > 1 && Address(width) * height > Address(65535) * 256) return "the picture is too large under 2D that changes while the shutter is open";
