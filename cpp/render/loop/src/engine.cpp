@@ -3356,6 +3356,7 @@ void Engine::doRecord(const Effect& e) {
       }
   }
   t->out.assign(u.graph.segments.size(), graph::SegmentOutcome{false, gpu::Outcome::Completed, {}});
+  for (std::uint32_t s = 0; s < t->out.size(); ++s) t->out[s].verdict = graph::room(u, s);  // here, not in the hook
   const std::uint64_t before = dev_.errorCount();
   // The placement call (every placement of the recording is made inside it, under the device's lock) under the frame's
   // placement token; the encoding below runs outside it.
@@ -3385,12 +3386,16 @@ void Engine::doRecord(const Effect& e) {
     if (!tr) return;
     const gpu::Completion& c = ev.completion();
     graph::SegmentOutcome so{true, c.outcome, {}};
+    {
+      std::lock_guard l(tr->m);
+      if (ev.segment() < tr->out.size()) so.verdict = std::move(tr->out[ev.segment()].verdict);  // its room
+    }
     std::optional<Event> fail;
     std::string holdRefused;
     if (c.outcome == gpu::Outcome::Completed) {
-      so.verdict = graph::judge(*tr->inst, tr->unit, ev.segment(), *raw);
-      for (std::size_t k = 0; k < so.verdict.needed; ++k)
-        sizes->needed(sizedAs, tr->job, tr->inst->capacities[so.verdict.needs[k].first], so.verdict.needs[k].second);
+      graph::judge(*tr->inst, tr->unit, ev.segment(), *raw, so.verdict);
+      for (const auto& [capacity, need] : so.verdict.needs)
+        sizes->needed(sizedAs, tr->job, tr->inst->capacities[capacity], need);
       if (auto rows = rowsOf(*tr->inst, tr->unit, ev.segment(), *raw)) {
         std::lock_guard l(tr->m);
         tr->rows = std::move(rows);
@@ -3448,11 +3453,11 @@ void Engine::doRecord(const Effect& e) {
     d.reject = so.verdict.reject;
     d.holdRefused = !holdRefused.empty();
     d.text = std::move(holdRefused);
-    for (std::uint8_t k = 0; k < so.verdict.count; ++k) d.demand = std::max(d.demand, so.verdict.demands[k].second);
+    for (const auto& [capacity, demand] : so.verdict.demands) d.demand = std::max(d.demand, demand);
     {
       std::lock_guard l(tr->m);
       tr->again |= so.verdict.retry || so.verdict.reject;
-      if (ev.segment() < tr->out.size()) tr->out[ev.segment()] = so;
+      if (ev.segment() < tr->out.size()) tr->out[ev.segment()] = std::move(so);
       if (!c.incidents.empty() && tr->errorsSent.insert(c.serial).second) d.errors = c.incidents.size();
     }
     postAfterRecorded(*tr, *in, c.serial, d);

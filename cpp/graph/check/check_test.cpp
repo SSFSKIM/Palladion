@@ -1597,7 +1597,7 @@ TEST_P(Trace, AnOverflowWhoseStoreDidNotGrowOverflowsAgain) {
     EXPECT_EQ(grown.recycling.size(), 2u) << g.cell.name();
     const Recycled held = recycle_run(ex, g.cell, g.overflow, recycle_hook(*td_), [](std::vector<UnitOutcome>& o) {
       for (UnitOutcome& u : o)
-        for (SegmentOutcome& s : u) s.verdict.count = 0;
+        for (SegmentOutcome& s : u) s.verdict.demands.clear();
     });
     EXPECT_NE(held.error.find("still overflowing"), std::string::npos)
         << g.cell.name() << ": a retry on the store it overflowed fit (" << held.recycling.size() << " attempts) "
