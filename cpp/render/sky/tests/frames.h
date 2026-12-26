@@ -52,7 +52,7 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
       loop::register_output_kinds(r), loop::register_fused_outputs(r), view3d::register_raster_outputs(r);
       register_exact(r, many);
     };
-  loop::EngineJob job = source::make_job(device, ir::blake3(std::span<const std::uint8_t>()), "preview", [&](schema::PresetT& preset) {
+  const std::function<void(schema::PresetT&)> change = [&](schema::PresetT& preset) {
     auto& s = *preset.settings;
     s.output_width = ask.width, s.output_height = ask.height, s.shutter_steps = ask.steps, s.shutter_angle = ask.film ? ask.angle : s.shutter_angle;
     for (auto& line : preset.class_preferences) {
@@ -63,7 +63,13 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
     if (!many) return choose(preset, ask.group);
     for (auto& line : preset.class_preferences)
       if (line->node == kSkyLight) line->implementations = {ask.group};
-  }, parts);
+  };
+  loop::EngineJob job = source::make_job(device, ir::blake3(std::span<const std::uint8_t>()), "preview", change, parts);
+  if (const auto shaders = workers->brought.shaders) {
+    job.registry = source::add_shaders(*job.registry, shaders);
+    job.preset = source::make_preset("preview", *job.registry, device, change);
+    job.pipelines = source::warm_pipelines(*job.registry, *job.preset, device, job.pipelines.get());
+  }
   loop::EngineOptions options;
   options.poolThreads = ask.workers;
   std::mutex m;
