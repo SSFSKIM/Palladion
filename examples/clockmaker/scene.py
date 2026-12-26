@@ -154,10 +154,10 @@ def tall_clock(at):
              box(-.33, .33, 1.6, 2.16, wood("#8a4b2a", 1.9, .33)), box(-.36, .36, 1.56, 1.62, wood("#a9653a", 1.6, .36)),
              P.Union(box(-.36, .36, 2.12, 2.2), P.Circle(.2).stretch(.8, 1).move_to((0, 2.2, 0)), fill_color=wood("#a9653a", 2.2, .36), **FLAT)]
     glass = box(-.17, .17, .66, 1.48, P.LinearGradient("#1a1210", "#2c1d16", direction=P.DOWN))
-    swing = 7.5 * P.DEGREES * X.sin(P.PI * X.time())
+    swing = 4.6 * P.DEGREES * X.sin(P.PI * X.time())
     brass = P.RadialGradient(shade("#ffe9a8", (x - .1, 1, z), None, 7), shade("#e0a03c", (x, 1, z), None, 7), shade("#7a4a18", (x, 1, z), None, 5), focus=.45 * P.UL)
-    pendulum = P.VGroup(P.Line((0, 1.62, 0), (0, .84, 0), stroke_width=2.4, stroke_color=shade("#e8b860", (x, 1, z), None, 6)),
-                        P.Circle(.095, fill_color=brass, **FLAT).move_to((0, .84, 0))).rotate(swing, about_point=(0, 1.62, 0))
+    pendulum = P.Layer(P.Line((0, 1.62, 0), (0, .84, 0), stroke_width=2.4, stroke_color=shade("#e8b860", (x, 1, z), None, 6)),
+                        P.Circle(.085, fill_color=brass, **FLAT).move_to((0, .84, 0))).rotate(swing, about_point=(0, 1.62, 0))
     face = round_clock(.2, shade("#e2a850", (x, 1.9, z), None, 4), 11, 52, 0, 1.88)
     for dial in face[2:3]:
         dial.set_fill(P.RadialGradient(shade("#fff6dc", (x, 1.9, z), None, 5), shade("#dcc898", (x, 1.9, z), None, 4)))
@@ -211,7 +211,7 @@ def shelf_things(x, y, z):
         out.append(box(at, at + wide - .006, 0, high, shade(color, (x + at, y, z), None)))
         out.append(box(at, at + wide - .006, high * .75, high * .8, shade("#e8d8a0", (x + at, y, z), None), fill_opacity=.7))
         at += wide
-    jar = P.Union(P.Ellipse(width=.18, height=.24).move_to((.02, .12, 0)), box(-.04, .08, .2, .29), inner_radius=.03, fill_color=across("#6fa8a0", (x, y, z), .1), **FLAT)
+    jar = P.Union(P.Ellipse(width=.18, height=.24).move_to((.02, .12, 0)), box(-.04, .08, .2, .29), inner_radius=.03, fill_color=across("#a8e0d4", (x, y, z), .1, strength=5), **FLAT)
     small = round_clock(.105, shade("#c88a40", (x + .4, y, z), None, 4), 4, 20, .4, .15)
     small[2].set_fill(shade("#f4e6c0", (x + .4, y, z), None, 3))
     board = box(-.68, .68, -.05, 0, shade("#9a6238", (x, y, z), None))
@@ -232,12 +232,12 @@ def town(floor):
         roofs.append(P.VGroup(house, snow, pane))
     roofs = P.VGroup(*roofs).stand_on(floor, at=(0, 30), foot=P.ORIGIN, above=0)
     falling = []
-    for z, count, size, speed in ((9.5, 60, .017, .55), (12, 90, .02, .6), (17, 120, .024, .62)):
-        high, half = .45 * z, .55 * z
-        flakes = [P.Circle(size * rng.uniform(.6, 1.3), fill_color="#eef3ff", fill_opacity=.9, stroke_width=0).move_to((rng.uniform(-half, half), y + k * high, 0))
-                  for y in rng.uniform(0, high, count) for k in (0, 1)]
-        down = X.mod(X.time() * speed, high)
-        falling.append(P.Layer(*flakes).stand_on(floor, at=(0, z), foot=P.ORIGIN, above=lambda t, high=high, speed=speed: EYE - .75 * high - X.mod(X.lift(t) * speed, high)))
+    for z, count, size, speed in ((9.5, 420, .015, .7), (12, 640, .018, .75), (17, 900, .022, .8)):
+        high, half = .6 * z + 8 * speed, .55 * z  # enough for the shot: a fall that began again would smear over the frame it does so in
+        flakes = [P.Circle(size * rng.uniform(.6, 1.3), fill_color="#eef3ff", fill_opacity=.9, stroke_width=0).move_to((rng.uniform(-half, half), y, 0))
+                  for y in rng.uniform(0, high, count)]
+        falling.append(P.Layer(*flakes).stand_on(floor, at=(0, z), foot=P.ORIGIN, motion_blur=True,
+                                                 above=lambda t, z=z, speed=speed: EYE - .3 * z - X.lift(t) * speed))
     return sky, moon, roofs, *falling
 
 
@@ -303,8 +303,8 @@ def build():
 
     # The clock at the back, the shelves beside it, the cat on the rug.
     case, pendulum, front = tall_clock((1.05, 7.2))
-    for part, z in ((case, 7.22), (pendulum, 7.2), (front, 7.18)):
-        scene.add(part.stand_on(floor, at=(1.05, z), foot=P.ORIGIN, above=0))
+    for part, z in ((case, 7.22), (pendulum, 7.2), (front, 7.18)):  # what turns as a whole blurs as it swings, if it may
+        scene.add(part.stand_on(floor, at=(1.05, z), foot=P.ORIGIN, above=0, motion_blur=part is pendulum or None))
     for y in (1.35, 1.9):
         scene.add(shelf_things(2.15, y, 7.4).stand_on(floor, at=(2.15, 7.4), foot=P.ORIGIN, above=y))
     scene.add(cat((1.05, 4.7)).stand_on(floor, at=(1.05, 4.7), foot=P.ORIGIN))

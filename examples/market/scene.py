@@ -124,7 +124,7 @@ def build():
         of = PLACES["layers"][name]
         mpp = 1 / 46 if name == "ground-wide" else 1 / 190
         (w, h), (fx, fy) = of["size"], of["foot"]
-        sheet = P.Rectangle(width=w * mpp, height=h * mpp).move_to(((w / 2 - fx) * mpp - EYE_X, (fy - h / 2) * mpp, 0))
+        sheet = P.Rectangle(width=w * mpp, height=h * mpp).move_to(((w / 2 - fx) * mpp - EYE_X, of["ground"] + (fy - h / 2) * mpp, 0))
         paint = P.ImagePaint(str(ART / name / "0001.png"), width=w * mpp)
         ground = P.Difference(sheet, hole, fill_color=paint, **FLAT)
         grounds.append(ground.set_brightness(of["peak"]))
