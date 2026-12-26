@@ -123,9 +123,9 @@ bool onLine(uint2 t) {
     return false;
 }
 
-// `asked`: writeAsked's of the surface `k` of the pixel.
-void list(uint asked, int2 p, uint k, Surface s, float4 here) {
-    const bool parts = (asked & kParts) != 0u, byLook = (asked & kByLook) != 0u;
+// `asked`: writeAsked's of the surface `k` of the pixel. `all`: its answers part, or a line may pass between the places asked first.
+void list(uint asked, int2 p, uint k, Surface s, bool all, float4 here) {
+    const bool byLook = (asked & kByLook) != 0u;
     const uint word = (asked & ~(kParts | kByLook)) - 1u, code = g.looks[byLook ? word : g.points[word + 1u] & 0x7fffffffu].code;
     const Twice twice = g.twice[code];
     if (twice.asks == 0u) return;
@@ -133,7 +133,7 @@ void list(uint asked, int2 p, uint k, Surface s, float4 here) {
     const uint place = ((Atomic<uint>*)counts)->add(1u), room = g.view->againRoom;
     if (place >= room) return;  // the frame is drawn again
     uint* entry = g.points + (g.view->again + kAgainWords * (room * code + place));
-    entry[0] = byLook ? materialPlace(p, k) : word, entry[2] = seenWord(here), entry[1] = againWord(s.samples, countbits(s.seen) == countbits(s.samples) ? 0u : 1u + firstbitlow(s.seen), parts);
+    entry[0] = byLook ? materialPlace(p, k) : word, entry[2] = seenWord(here), entry[1] = againWord(s.samples, countbits(s.seen) == countbits(s.samples) ? 0u : 1u + firstbitlow(s.seen), all);
     if (place % kRunPoints != 0u) return;
     const uint next = place / kRunPoints;
     const MaterialRun one = { next, kAgain | code };
@@ -202,6 +202,6 @@ void csBends(uint3 group : SV_GroupID, uint3 t : SV_GroupThreadID, uint i : SV_G
         const bool hasC = beside(surfaces, p - int2(0, 1), mine, c), hasD = beside(surfaces, p + int2(0, 1), mine, d);
         const bool sure = (k == 0u && line) || (!hasA && !hasB && !hasC && !hasD);  // or nothing tells of it
         const float bent = max(bend(here, hasA, a, hasB, b), bend(here, hasC, c, hasD, d));
-        if (sure || bent >= kBend) list(of, p, k, s, here);
+        if (sure || bent >= kBend) list(of, p, k, s, (of & kParts) != 0u || (k == 0u && line), here);
     }
 }

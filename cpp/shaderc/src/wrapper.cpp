@@ -248,7 +248,7 @@ std::string shipped_surface(const Kernel& k, const std::string& values, const st
          "    [loop] for (uint pldRound = 0u;; ++pldRound) {\n"
          "    if (pldRound == pldRounds) {\n"
          "        if (!pldAgain || pldEach != 0u) break;\n"
-         "        if (i < pldCount && (pldParts || againParts(pldWord))) gPldMore[i >> 5].or(1u << (i & 31u));\n"
+         "        if (i < pldCount && (pldParts || asksAll(pldWord))) gPldMore[i >> 5].or(1u << (i & 31u));\n"
          "        GroupMemoryBarrierWithGroupSync();\n"
          "        pldMore = uint2(gPldMore[0].load(), gPldMore[1].load());\n"
          "        pldAll = kInnerPlaces * (countbits(pldMore.x) + countbits(pldMore.y)), pldEach = (pldAll + 63u) / 64u;\n"

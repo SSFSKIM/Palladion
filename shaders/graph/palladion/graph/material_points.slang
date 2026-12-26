@@ -162,10 +162,10 @@ public MaterialPoint heldPoint(MaterialPoint at, uint reads, uint none) {
 // so it is beside every edge. The other twelve of those pixels where they don't are shared out among the group's threads.
 public static const uint kAgainWords = 3u, kOuterPlaces = 4u, kInnerPlaces = 12u;
 
-// The four samples that see the surface, where the place of its point is, as packS has it (surfaces.slang), and whether its two answers
-// part: then all places are asked.
-public uint againWord(uint samples, uint at, bool parts) { return samples | at << 4 | (parts ? 1u << 7 : 0u); }
-public bool againParts(uint word) { return (word >> 7 & 1u) != 0u; }
+// The four samples that see the surface, where the place of its point is, as packS has it (surfaces.slang), and whether all
+// places are asked whatever the first four say.
+public uint againWord(uint samples, uint at, bool all_) { return samples | at << 4 | (all_ ? 1u << 7 : 0u); }
+public bool asksAll(uint word) { return (word >> 7 & 1u) != 0u; }
 static const float2 kFourSamples[4] = { float2(.375, .125), float2(.875, .375), float2(.125, .625), float2(.625, .875) };
 float2 pointOfWord(uint word) {
     const uint at = word >> 4 & 7u;

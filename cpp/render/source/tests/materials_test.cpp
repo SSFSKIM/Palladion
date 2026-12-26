@@ -92,7 +92,7 @@ struct Open : ISurfaceMaterial {
 // `ink`, wherever all that it is told of the light holds: of a sun it names, of one that gives none, and of a third.
 struct Painter : IPaintedSurface {
     struct Params { float3 ink; float3 sun, other; float lux, less; };
-    static const uint reads = 0u;
+    static const uint reads = kAskedOnce;  // what it is told of the light is right at the point alone
     static const uint lamps = 2u;
     static bool near(float a, float b, float off) { return abs(a - b) <= off; }
     static Answer eval(Params p, MaterialPoint at, Arriving light) {
