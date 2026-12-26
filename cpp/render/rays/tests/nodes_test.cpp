@@ -250,7 +250,7 @@ void register_looked(Registry& r) {
   Implementation i;
   i.kind = "check.looked", i.id = "looked";
   i.classes = {gpu::DeviceClass::VulkanCore};
-  i.forms = {"check.hits", "check.ids", {{kSceneForm}, {exprnodes::kForm}}};
+  i.forms = {"check.hits", "check.ids", {{kSceneForm}, {exprnodes::kForm}, {kSceneForm}}};
   i.exec.plan = [](std::span<const NodeShape> n, const PlanContext&) {
     using enum gpu::Access;
     Fragment f;

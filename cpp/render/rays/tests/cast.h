@@ -289,9 +289,7 @@ struct World {
     const NodeRef scene = add_scene(b, *casters);
     std::vector<Input> products;
     if (streams) products = formula_surfaces(b, *desc->scene3), m.streamed = exprnodes::groups_of(*desc->scene3);
-    std::vector<std::vector<Input>> asks{{Input::of(scene)}, products};
-    if (asker == kCast) asks.push_back(rest ? std::vector{Input::of(add_scene(b, *rest))} : std::vector<Input>{});
-    const NodeRef cast = b.add(asker, {Value::u32(camera)}, asks);
+    const NodeRef cast = b.add(asker, {Value::u32(camera)}, {{Input::of(scene)}, products, rest ? std::vector{Input::of(add_scene(b, *rest))} : std::vector<Input>{}});
     b.picture(cast);
     if (ids) b.root(RootKind::Ids, cast);
     if (output) b.root(RootKind::Output, b.add(kHits, {}, {{Input::of(cast)}}));
