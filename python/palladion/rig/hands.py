@@ -23,6 +23,7 @@ from palladion import expr as X
 from palladion.mobject.handle import Mobject, is_view
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import as_point
+from palladion.timeline.stepped import Stepped
 
 from . import holding
 from .grips import CURLS, HANDS
@@ -30,7 +31,7 @@ from .grips import GRIPS as PARTS
 from .holding import GRIP, KEEP, Hands, Steps, moved, turned
 from .places import AT_ONCE, Follow, is_place
 from .pose import Pose, depth
-from .reads import Pair, now, write
+from .reads import Pair, _script, now, write
 from .skeleton import SIDES
 
 #: Where what a hand is on is painted, in a pose's `lies`, as a number: in the hand, before all of it, behind all of it (`between`).
@@ -252,7 +253,13 @@ class DrawnHands(Hands):
             got = it._on_held[name, on] = it._own(Pair())
         how = of.aside(it, name)
         p = [a + b for a, b in zip(of.seen(how, on.point), turned(how[1], (*by, 0.0)))]
-        write(got.node, "value", (p[0], p[1]))
+        if any(f() is it for o in holding.rides_on(of) for f, _ in o.hands):
+            # It lies on what this figure has, and would lead the hand by the hand itself: that is where it was in the frame before (`Held._kept`).
+            if _script() is None:  # as the film begins
+                got.node.value = it._beside_now(of, name, on, of.aside_now(it, name), {})
+            got.node._stepped = Stepped(lambda dt, n=got.node, p=(p[0], p[1]): [(n, lambda s: p)], hold=True)
+        else:
+            write(got.node, "value", (p[0], p[1]))
         got.node._says_now = lambda: it._beside_now(of, name, on, of.aside_now(it, name), {})
         return self._inwards((got.node.read("value", 0), got.node.read("value", 1)), captured=False, live=True)
 

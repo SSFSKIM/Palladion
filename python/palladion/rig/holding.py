@@ -633,13 +633,26 @@ def held(thing) -> Held | None:
 
 def of_point(point) -> Held | None:
     """What is known of the thing, some hand's now or then, that a point goes with."""
-    if not _ANY[0]:
-        return None
-    for e in X.leaves(*(v for v in point if isinstance(v, X.Expr))):
+    return next(_gone_with(point), None) if _ANY[0] else None
+
+
+def _gone_with(values):
+    for e in X.leaves(*(v for v in values if isinstance(v, X.Expr))):
         t = e.owner if e.op == X.Op.Read else None
         if t is not None and t.channel != "property" and (h := getattr(t, "group", None) or getattr(t.node, "_palladion_owner", None)) is not None and (got := held(h)) is not None:
-            return got
-    return None
+            yield got
+
+
+def rides_on(of: Held) -> list[Held]:
+    """The things that hands have now or then by which the own place of one goes: the tray that a cup stands on."""
+    out, found = [of], [of]
+    while found:
+        thing = found.pop().thing()
+        said = [v for h in thing.get_family() if h.node is not None for vs in h.node._props.values() for v in (vs if isinstance(vs, tuple) else (vs,))]
+        for other in _gone_with(said):
+            if all(other is not o for o in out):
+                out.append(other), found.append(other)
+    return out[1:]
 
 
 def holding(thing) -> Held:

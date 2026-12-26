@@ -332,6 +332,34 @@ def test_a_thing_lies_between_two_parts_of_a_figure(film) -> None:
     assert [painted(draws, k, *of) for k in (3, 20, 30)] == ["sword coat g r palm", "coat sword g r palm", "sword coat g r palm"]
 
 
+def test_what_stands_on_a_tray_is_taken_from_it_and_put_back(pld_ir, tmp_path) -> None:  # noqa: F811
+    """By another, and by the one who carries the tray: what the tray does the cup does, until a hand has it."""
+    s, g, other = P.Scene(fps=FPS), girl(), girl().shift((-2.6, 0, 0))
+    tray = P.Rectangle(width=.7, height=.06, key="tray").move_to((-1.2, 2.3, 0))
+    cup = P.Square(.12, key="cup").move_to(tray.live.get_center() + (.2, .09, 0))
+    s.add(g, other, tray, cup, P.Dot(key="on the cup").move_to(cup.live.get_center()))
+    at, back = (-1.2, 2.6), (-1.0, 2.69)
+    s.play(P.Act(g, {.5: {R: {"at": tray, "holds": tray}}, 1.0: {R: {"at": at, "holds": None}}, 2.3: {R: {"at": cup, "holds": cup}}, 3.0: {R: {"at": back, "holds": None}}, 3.6: {R: {"at": None}}}),
+           P.Act(other, {1.5: {L: {"at": cup, "holds": cup}}, 1.9: {L: {"at": (-1.4, 2.9)}}, 2.9: {L: {"at": None}}}))
+    seen = np.array([[float.fromhex(v) for v in r["on the cup"]["properties"]["translation"][:2]] for r in values(s, tmp_path, pld_ir)])
+    for t, p in ((.4, (-1.0, 2.39)), (1.1, back), (1.45, back), (1.95, (-1.4, 2.9)), (2.25, (-1.4, 2.9)), (3.1, back), (3.6, back)):
+        assert np.allclose(seen[round(t * FPS)], p, atol=2e-3), t
+    assert np.linalg.norm(np.diff(seen, axis=0), axis=1).max() < .16
+
+
+def test_one_hand_carries_the_tray_and_the_other_is_on_the_cup(pld_ir, tmp_path) -> None:  # noqa: F811
+    s, g = P.Scene(fps=FPS), girl()
+    tray = P.Rectangle(width=.7, height=.06, key="tray").move_to((-.6, 2.3, 0))
+    cup = P.Square(.12, key="cup").move_to(tray.live.get_center() + (.2, .09, 0))
+    s.add(g, tray, cup, P.Dot(key="on the cup").move_to(cup.live.get_center()))
+    hand, = watched(s, g[L])
+    g.set_pose({R: {"at": tray, "holds": tray}, L: {"at": cup}})
+    s.play(P.Act(g, {.8: {R: {"at": (-.7, 2.7)}}}))
+    seen = np.array([[[float.fromhex(v) for v in r[k]["properties"]["translation"][:2]] for k in ("on the cup", hand)] for r in values(s, tmp_path, pld_ir)])
+    off = np.linalg.norm(seen[:, 0] - seen[:, 1], axis=1)
+    assert off[0] < 1e-3 and off[-1] < 1e-3 and off.max() < .06 and np.allclose(seen[-1, 0], (-.5, 2.79), atol=1e-3)
+
+
 # -- where a hand does not reach ----------------------------------------------------------------------------
 def test_a_hand_that_stops_short_is_said() -> None:
     from palladion.rig.misses import ReachWarning

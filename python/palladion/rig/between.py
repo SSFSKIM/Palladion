@@ -4,7 +4,8 @@ or before it as the arm is. That is what the hand holds and what it is `round`, 
 A thing keeps its own place in the picture while no hand is near. From when one comes for it, before the two meet, until that has let go and gone, it is
 painted at the hand's place (`Node.order_by`), wherever that is painted then: so it goes with an arm that comes to lie before the body, and it is
 in every picture that the hand is in, faded, clipped and shaded with it. **Of several hands on one thing the one painted last has it**, and the others'
-thumbs, or of a hand that says none the whole of it, are painted right after it, so each hand holds it. **Where the script itself says what the thing lies
+thumbs, or of a hand that says none the whole of it, are painted right after it, so each hand holds it. But what one figure hands to another whose hand
+lies over all of it stays in the first's until that lets go: no hand leaves its cuff. **Where the script itself says what the thing lies
 beside** (`x.set_order(in_front_of=coat)`) it lies there, and the fingers come to it.
 
 Beside what a node is painted is an entry of that node, and entries may make no circle, so a hand's place is a node that draws nothing (`_mark`), put
@@ -12,6 +13,8 @@ before what lies over the thing, or after the hand. All of this is made for one 
 
 from __future__ import annotations
 
+import functools
+import operator
 from typing import NamedTuple
 
 from palladion import expr as X
@@ -67,7 +70,10 @@ def _paint(nodes: list[Node], hands: list[_Hand], near: dict, core) -> None:
     """Has `nodes`, which are one thing, painted in the hands at the times when they are on it (`near`)."""
     if any(_stands_in_the_world(n) or not _may_leave(n, core.root) for n in nodes):
         return
-    it, painted = X, _painted(core.root)
+    it, painted, has = X, _painted(core.root), {}
+    for i, h in enumerate(hands):  # one that is over all it is on leaves a thing in the hand of another figure that is painted before it
+        others = [near[g] for g in hands[:i] if g.figure is not h.figure] if _whole(h) else []
+        has[h] = near[h] & ~functools.reduce(operator.or_, others) if others else near[h]
     for node in nodes:
         lies = [n for n in _within(node) if n.order_by]
         for n in lies:  # where the script says
@@ -85,29 +91,29 @@ def _paint(nodes: list[Node], hands: list[_Hand], near: dict, core) -> None:
                 at = float(k) if when is None else it.where(when, float(k), at)
             whole = h.figure._drawn_hand(h.name)
             at = it.where(lies > .5, float(node.beside(_mark(whole, over=True))), it.where(lies < -.5, float(node.beside(_mark(whole))), at))
-            order = it.where(near[h], at, order)
+            order = it.where(has[h], at, order)
         node.paint_order = order
         node.__dict__["_lies_by"] = node.order_by[int(within[0][1]) - 1]  # as shadows have it that parts throw on one another (`light._painted`)
     last = nodes[-1]
     for h in hands if last.order_by and all(n.order_by for n in nodes) else ():
-        later = [near[g] for g in hands if g.rank > h.rank]
-        if later:
-            other = later[0]
-            for more in later[1:]:
-                other = other | more
-            _after(last, h, near[h] & other)
+        if later := [has[g] for g in hands if g.rank > h.rank]:
+            _after(last, h, near[h] & functools.reduce(operator.or_, later))
 
 
 def _after(node: Node, h: _Hand, when) -> None:
     """Has what of a hand lies over what it is on painted right after that, at the times `when`: what its figure says, or of a hand that says nothing
     all of it."""
-    grip = h.figure._grips.get(h.name)
-    parts = [n for part in grip.over for n in _nodes(part)] if grip is not None and grip.over else [h.figure._drawn_hand(h.name)]
+    parts = [h.figure._drawn_hand(h.name)] if _whole(h) else [n for part in h.figure._grips[h.name].over for n in _nodes(part)]
     for n in parts:
         if not _goes_by(node, n):
             was = n.base("paint_order") if n.order_by else 0.0
             k = n.beside(node)
             n.paint_order, n.__dict__["_lies_by"] = X.where(when & (abs(h.figure._says(h.name, "lies")) < .5), float(k), was), n.order_by[k - 1]
+
+
+def _whole(h: _Hand) -> bool:
+    """Whether all of a hand lies over what it is on: nobody has said what of it does."""
+    return h.name not in h.figure._grips or not h.figure._grips[h.name].over
 
 
 def _order(n: Node):
