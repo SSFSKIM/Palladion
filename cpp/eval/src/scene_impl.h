@@ -1420,8 +1420,8 @@ struct SceneEvaluator::Impl {
              std::string& why) const;
   /// The camera of `scene` as layers are seen by it, the steps of ClipGraph::layout_steps having run there; nothing and
   /// `why` where it shows none.
-  std::optional<SeeingCamera> seeing(const StepScene& scene, const Eye& eye, std::string& why) const;
-  Eye eye, laid_eye;  // what the frame is seen by, and what its layers were laid out for
+  std::optional<SeeingCamera> seeing(const StepScene& scene, const SeenBy& eye, std::string& why) const;
+  SeenBy eye, laid_eye;  // what the frame is seen by, and what its layers were laid out for
   /// A layer's entry in force by its WorldChoice: 0 for plain flat, k for the entry k - 1; nothing where it names none.
   std::optional<std::uint32_t> choice_of(std::uint32_t layer, const EvaluatedNode& n) const;
   /// A PlaceIn read (package.fbs): the origin of `lamp` for `part`. NaN where the part has no size, or either's layer is laid

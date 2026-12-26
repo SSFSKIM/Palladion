@@ -150,6 +150,7 @@ bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     if (!l) return;
     const K kind = l->kind();
     const std::string name = S::EnumNameLightKind(kind);
+    auto& [environment, sky, fill, automatic, pictured] = firsts[space[i]];
     if (kind == K::Directional) {
       if (!(l->angular_size() >= 0 && l->angular_size() <= std::numbers::pi)) wrong(kLight, "is a sun whose angular_size is not from 0 to pi radians");
     } else if (l->angular_size() != ir::kSunAngularSize) {
