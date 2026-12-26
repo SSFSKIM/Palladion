@@ -1,6 +1,8 @@
 // engine.map (cpp/render/pictures/include/palladion/render/pictures/map.h): a finished picture as a texture with every
 // smaller copy of it. csLay writes the texture itself; csHalve makes one copy from the one before, into bytes, which a copy
 // pass puts into the texture.
+#include "../tier1/half16.slang"
+
 struct MapPush {
     uint width;    // of what is written
     uint height;
@@ -54,6 +56,6 @@ void csHalve(uint3 t : SV_DispatchThreadID) {
     for (uint j = 0u; j < down.count; ++j)
         for (uint i = 0u; i < across.count; ++i)
             sum += gMap.from.Load(int3(int(across.from + i), int(down.from + j), int(gMap.level))).rgb * (shareOf(across, i) * shareOf(down, j));
-    const uint3 h = f32tof16(sum);
+    const uint3 h = uint3(f2h(sum.x), f2h(sum.y), f2h(sum.z));
     gMap.texels[uint64_t(at.y) * gMap.width + at.x] = uint2(h.x | h.y << 16, h.z | 0x3c00u << 16);
 }
