@@ -307,7 +307,8 @@ class _Outline:
             if (of := (key, id(lies.itself), wide)) not in self.hides:
                 verbs, points = joined
                 by, _ = self.sheets[lies.way]
-                weights = np.asarray(by._sheet(lies.way[1]).way.weights(points), float)
+                sheet = by._sheet(lies.way[1])
+                weights = np.asarray((sheet.edge or sheet.way).weights(points), float)
                 self.hides[of] = all(_holds((verbs, points + weights @ moves), ring, wide) for moves, ring in lies.itself)
             return self.hides[of]
 
@@ -340,7 +341,7 @@ class _Outline:
             by, to = self.sheets[tuple(way)]
             by._settle()
             sheet, turn = by._sheet(way[1]), np.reshape(to[:4], (2, 2))
-            shape, = bendables([(verbs, points)], sheet.way, moves=sheet.poses)
+            shape, = bendables([(verbs, points)], sheet.edge or sheet.way, moves=sheet.poses)
             values = sheet.values if np.array_equal(turn, np.eye(2)) else \
                 [(turn[0, 0] * x + turn[1, 0] * y, turn[0, 1] * x + turn[1, 1] * y) for x, y in sheet.values]
             out = LinearPath(shape.verbs, [(outline_columns(shape.points @ turn + to[4:]), AT_REST), *moving(shape.weights, values)],

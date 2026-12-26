@@ -3,13 +3,14 @@ sleeve.
 
 `OnJoint` is one joint's own frame: a point keeps its place on it, turned and carried along. `Between` goes from one way of
 bending to another across a stretch of the drawing, so that one drawing of a whole leg may bend at the knee along its chain and
-turn at the ankle with the foot. `Pull` moves the drawing about one place, `Added` is two ways at
+turn at the ankle with the foot. `Pull` moves the drawing about one place, `Jaw` opens a face seen from the side, `Added` is two ways at
 once, and `Later` one of which a part comes after. All have the `weights` and `slopes` of `bend.Marks` and `chain.Chain`, so
 `bend.bendable` takes any of them, and a `Between` or an `Added` holds others of them."""
 
 from __future__ import annotations
 
-from typing import Sequence
+import math
+from typing import NamedTuple, Sequence
 
 import numpy as np
 
@@ -98,10 +99,10 @@ class Pull:
         return 1
 
     def moves(self, way, m=X) -> list[tuple]:
-        return [tuple(way)]
+        return [tuple(way)[:2]]
 
     def moved(self, way) -> np.ndarray:
-        return np.array([tuple(way)], dtype=float)
+        return np.array([tuple(way)[:2]], dtype=float)
 
     def weights(self, points) -> np.ndarray:
         d = np.asarray(points, dtype=float).reshape(-1, 2) - self.at
@@ -110,6 +111,83 @@ class Pull:
     def slopes(self, points) -> np.ndarray:
         d = np.asarray(points, dtype=float).reshape(-1, 2) - self.at
         return (-2 * d / (self.wide * self.wide) * self.weights(points))[:, :, None]
+
+
+class Swung(NamedTuple):
+    """Where a jaw is that opens: how far the chin goes, x and y, and the front of the lower and of the upper lip."""
+
+    x: object
+    y: object
+    low: tuple = (0.0, 0.0)
+    up: tuple = (0.0, 0.0)
+
+
+class Jaw:
+    """The face from the side round a mouth that opens. What is under the line of the lips goes with the lower lip as a jaw does that turns about its
+    `joint`, what is over it with the upper lip, and that line itself parts: so the drawing's own edge opens there, lips and chin as they are drawn.
+    `line`: the mouth's places from its corner to the front, where the edge is; `high`: as much as lips are. Its pose is a `Swung`."""
+
+    #: How much less the chin goes than the lip above it; how far up the upper lip takes along what is over it, in `high`; how far to each side of the
+    #: line the face parts, and how much wider that gets behind the corner, where the cheek stretches.
+    CHIN, OVER, PARTS, STRETCHES = .15, 1.0, .02, .7
+
+    def __init__(self, line: np.ndarray, joint: Sequence[float], high: float):
+        self.line, self.joint, self.high = np.asarray(line, float), np.asarray(joint, float), float(high)
+        self.way = math.copysign(1, self.line[-1, 0] - self.line[0, 0])
+        self.long = float(np.linalg.norm(self.line[-1] - self.joint))
+
+    def __len__(self) -> int:
+        return 2
+
+    def moves(self, swung, m=X) -> list[tuple]:
+        return [tuple(swung.low), tuple(swung.up)] if isinstance(swung, Swung) else [tuple(swung)[:2], (0.0, 0.0)]
+
+    def moved(self, swung) -> np.ndarray:
+        return np.array(self.moves(swung, np), dtype=float)
+
+    def _over(self, p: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """How high places lie over the line, in halves of how wide it is there that the face parts; and how far ahead of the corner they are."""
+        x0, y0 = self.line[0]
+        ahead, behind = self.way * (p[:, 0] - x0), np.maximum(self.way * (x0 - p[:, 0]), 0)
+        there = np.interp(ahead, self.way * (self.line - self.line[0])[:, 0], self.line[:, 1])
+        back = max(self.way * (x0 - self.joint[0]), 1e-9)  # behind the corner it goes to the joint
+        there = np.where(behind > 0, y0 + (self.joint[1] - y0) * np.minimum(behind / back, 1), there)
+        return (p[:, 1] - there) / (self.PARTS * self.high + self.STRETCHES * behind), ahead
+
+    def crossing(self, curves: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Where cubics go over from the one lip to the other, before the mouth: which of them, and how far along each."""
+        t = np.linspace(0, 1, 65)[:, None]
+        a, b, c, d = (curves[:, k, None] for k in range(4))
+        p = (1 - t) ** 3 * a + 3 * t * (1 - t) ** 2 * b + 3 * t * t * (1 - t) * c + t ** 3 * d
+        over, ahead = (v.reshape(p.shape[:2]) for v in self._over(p.reshape(-1, 2)))
+        of, at = [], []
+        for edge in (-1.0, 1.0):
+            u = over - edge
+            i, k = np.nonzero((u[:, 1:] * u[:, :-1] < 0) & (ahead[:, 1:] > 0))
+            of.append(i), at.append(t[k, 0] + u[i, k] / (u[i, k] - u[i, k + 1]) / 64)
+        of, at = np.concatenate(of), np.concatenate(at)
+        inner = (at > 1e-3) & (at < 1 - 1e-3)
+        return of[inner], at[inner]
+
+    def weights(self, points) -> np.ndarray:
+        p = np.asarray(points, dtype=float).reshape(-1, 2)
+        over, ahead = self._over(p)
+        wide = np.maximum(self.way * (self.line[-1, 0] - self.line[0, 0]), 1e-9)
+        half = self.PARTS * self.high + self.STRETCHES * np.maximum(-ahead, 0)
+        under, high = _step(.5 - over / 2), over * half
+        far = np.linalg.norm(p - self.joint, axis=1) / self.long
+        low = under * np.minimum(far, 1.15) * (1 - self.CHIN * _step(-high / (2 * self.high) - .25))
+        up = (1 - under) * (1 - _step(high / (self.OVER * self.high))) * _step(ahead / wide + .3)
+        return np.stack([low, up], 1)
+
+    def slopes(self, points) -> np.ndarray:
+        p, h = np.asarray(points, dtype=float).reshape(-1, 2), 1e-3 * self.high
+        return np.stack([(self.weights(p + e) - self.weights(p - e)) / (2 * h) for e in (np.array([h, 0]), np.array([0, h]))], axis=1)
+
+
+def _step(u: np.ndarray) -> np.ndarray:
+    u = np.clip(u, 0, 1)
+    return u * u * (3 - 2 * u)
 
 
 class Added:
@@ -129,8 +207,9 @@ class Added:
 
     @property
     def crossing(self):
-        """As a chain has it (`chain.Chain.crossing`), None where the first of them has none."""
-        return getattr(self.first, "crossing", None)
+        """As a chain has it (`chain.Chain.crossing`), None where neither of them has any."""
+        them = [c for way in (self.first, self.second) if (c := getattr(way, "crossing", None)) is not None]
+        return None if not them else them[0] if len(them) == 1 else lambda curves: tuple(map(np.concatenate, zip(*(c(curves) for c in them))))
 
     def weights(self, points) -> np.ndarray:
         return np.c_[self.first.weights(points), self.second.weights(points)]

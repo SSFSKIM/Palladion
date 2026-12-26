@@ -35,7 +35,7 @@ from .drawn import One
 from .face import ACROSS, AHEAD
 from .form import Turn, leaning
 from .head import ASLANT, Acting, Beside, Does, Face, Spot
-from .meets import Lies, Painted, met, out_of_sight, toward
+from .meets import Lies, Painted, met, onto, out_of_sight, toward
 from .neck import ALONG, BENDS, Stand, UnderJaw
 from .points import Place
 from .reads import Pair, held, hold, place_of, write
@@ -210,6 +210,7 @@ class Head(Acting):
         look = self._kept("look", look[0] + AHEAD / ACROSS * X.clip(X.sin(X.lift(yaw)) / math.sin(ASLANT), -1.0, 1.0), look[1])
         late = {how: self._behind(how, Turn(yaw, pitch, roll)) for how in dict.fromkeys(w[2]["spring"] for v in self.views for w in v._ways.values() if w[2] is not None)}
         near = [self._kept(("near", i), *(self._nearness(row, round_) for _, row in them)) for i, them in enumerate(self._next_views)]
+        doing: list[Does] = []
         for i, s in enumerate(self._sides):
             v = s.view
             turn = Turn(s.other_way(yaw) - v.form.view[0], pitch - v.form.view[1], s.other_way(roll), *s.inwards(*self._off(i, round_, lean, at)))
@@ -223,8 +224,10 @@ class Head(Acting):
             does = Does(turn, (s.other_way(look[0]) - v.features.ahead / ACROSS, look[1]), blink, s.other_way(lean), self._tall[i],
                         (s.other_way(stands[0]), s.other_way(body) - self._stand.turned(v.form.view[0], math) if own and s.shoulders else s.other_way(stands[1])))
             v._lay(does, {(s.own(part), what): w for (part, what), w in pose.items()}, later)
-        for s, much in zip(self._sides, near):
+            doing.append(does)
+        for s, much, does in zip(self._sides, near, doing):
             s.view._bend_features()
+            s.view._swing(does)
             s.view._go(much, s.other_way(lean))
         seen = held(self._shown, self._comes)
         for n in self._where:
@@ -430,6 +433,15 @@ def _towards(seen: tuple, i: int, j: int, yaw: float, meets: np.ndarray) -> dict
                     before = [(parts[other][p], founds[p]) for p in ("head", "hair") if founds[p] is not None]
                     hidden = out_of_sight(parts[k][what], whole, before, way) if before else None
                     out[k == i][how] = toward(lies[k][how], lies[k][how], whole, way, about, within=hidden), False, how
+    paths = {k: {what: [(how, n, (lies[k][how], h, shape)) for how in lies[k] if _part(how) == what for n, (h, shape, *_) in enumerate(seen[k].view._art[how])]
+                 for what in ("head", "hair")} for k in (i, j)}
+    for what in (w for w in ("head", "hair") if founds[w] is not None):
+        edges = [founds[w] for w in (("head",) if what == "head" else ("head", "hair")) if founds[w] is not None]
+        for k, other, way in ((i, j, 1), (j, i, -1)):
+            off = onto([p for *_, p in paths[k][what]], [p for *_, p in paths[other][what]], founds[what], way, edges, DRAWN * float(seen[k].view.form.radii[0]))
+            for n, by in off.items():
+                how, nth, _ = paths[k][what][n]
+                out[k == i][how][0].alone[nth] = by
     return out
 
 
@@ -437,6 +449,10 @@ def _towards(seen: tuple, i: int, j: int, yaw: float, meets: np.ndarray) -> dict
 PARTS = "head", "hair", "behind"
 #: Places of a face that are known to be the same in both.
 KNOWN = "right eye", "left eye", "mouth", "right corner", "left corner", "chin"
+
+
+#: How near the edge of the face, in halves of its width, what is drawn on the skin is that comes to lie in it where the next view has nothing like it.
+DRAWN = .25
 
 
 def _nose(seen: tuple, lies: dict, parts: dict, i: int, j: int) -> tuple | None:
