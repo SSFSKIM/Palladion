@@ -106,9 +106,8 @@ class View(_Plays):
         if camera is not None and window is not None:
             raise NotImplementedError("P.View(window, camera=...): a part of what another camera sees is not built yet: bring that camera "
                                       "nearer, or narrow its fov")
-        if camera is not None and camera._finish._said:
-            raise ValueError(f"P.View: {_finish_words(camera)} of a view's camera: what is done to the finished picture is the scene's, "
-                             "`scene.camera`")
+        if camera is not None:
+            _no_finish(camera)
         if window is not None and is_view(window):
             raise TypeError("P.View(x.live): give it the object itself, which it follows")
         for name, value in (("width", width), ("height", height)):
@@ -199,8 +198,10 @@ class View(_Plays):
         return point([world[0] * x + world[2] * y + world[4], world[1] * x + world[3] * y + world[5], 0.0])
 
 
-def _finish_words(camera) -> str:
-    return ", ".join(sorted(camera._finish._said))
+def _no_finish(camera) -> None:
+    if camera._finish._said:
+        words = ", ".join(sorted(camera._finish._said))
+        raise ValueError(f"P.View: {words} of a view's camera: what is done to the finished picture is the scene's, `scene.camera`")
 
 
 def _is_outline(window) -> bool:
@@ -257,6 +258,8 @@ def cameras(scene) -> list:
                 continue
             seen.add(id(m))
             camera = m.seeing.camera
+            if camera is not None and camera is not scene.__dict__.get("_camera_handle"):
+                _no_finish(camera)
             own = own or any(through is None for _, through, _ in m.seeing.sights)
             if camera is not None and camera is not scene.__dict__.get("_camera_handle") and not any(c is camera for c in out):
                 if camera._scene is not None:

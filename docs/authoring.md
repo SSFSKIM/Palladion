@@ -648,6 +648,7 @@ P.run(scene)
 - **A 3D scene through another camera:** `P.View(P.Camera(look_at=well, distance=4), width=4, height=4)`, and that camera moves as the scene's does. It shows the world, and of flat words and arrows only those that `only=` names.
 - `P.View(width=3)` is the whole picture, small. `exclude=roof` leaves something out, with its light and its shadow, `only=[engine, gears]` shows some things alone, under the scene's lamps. Where it names a lamp, that one alone lights them: `only=[engine, sun]` beside `only=[engine, moon]`. What a transform puts in the place of a thing goes with it; what `TransformFromCopy` makes of one is a thing of its own.
 - **Another moment:** `P.View(time=8, speed=0)` is the scene as it stood at 8 s, and `trim`, `speed`, `loop`, `delay` and `time` are as for [a video](#your-own-video). `view.animate.set(speed=0)` holds the picture that it has then.
+- In an HDR video (`--output-transform PQ`) a view goes up to white and no further, as a picture on an ordinary screen does, and the render says which views that may show on.
 - `lens.project(thing)` is where a thing is seen in the view: `P.Line(name, lens.project(vein))`.
 - A view holds neither itself nor the scene's bloom, grain and effects, nor what `fix_in_frame()` holds.
 
