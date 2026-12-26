@@ -149,7 +149,7 @@ class _Laying:
         out = Laid(np.full(2, .5), 1.0, self.flow)
         if not (self.a.lines and self.b.lines):
             raise ValueError("a drawing with nothing in it can't be laid on another")
-        if self.a.rgba is not self.b.rgba and not np.array_equal(self.a.rgba, self.b.rgba):
+        if len(self.marks) or not np.array_equal(self.a.rgba, self.b.rgba):
             self._outlines()
             self._inside()
             self._last()

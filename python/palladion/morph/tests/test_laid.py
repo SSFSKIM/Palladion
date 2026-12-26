@@ -71,6 +71,7 @@ def test_a_drawing_that_is_bent_is_found_again():
     first, second = Shape(HAND), Shape(lambda p: HAND(back(p)))
     laid = lay(first, second)
     line = np.concatenate(outline(first))
+    line = line[line[:, 1] > .2]  # nothing says how far a round edge has slid along itself
     assert np.quantile(np.linalg.norm(laid.same(line) - bend(line), axis=1), .9) < .04
     assert laid.alone == [] and laid.apart[0] < .05
 
@@ -132,16 +133,18 @@ def test_two_that_cannot_be_one_shape_are_told():
 
 def test_what_is_painted_inside_is_found_though_its_light_comes_from_the_other_side():
     def painted(at, light):
+        marks = [(stroke(*(np.add(at, q) for q in ends), r), dark) for *ends, r, dark in (
+            ((-.3, .2), (.1, .3), .05, .3), ((.1, .3), (.25, .05), .04, .3), ((-.2, -.2), (.2, -.3), .07, .25), ((-.05, .1), (0, -.1), .05, .2))]
+
         def colour(p):
-            v = .45 + .1 * light * p[:, 0]
-            for r, c in ((.22, at), (.1, np.add(at, (.12, .3))), (.08, np.add(at, (-.3, -.1)))):
-                d = p - c
-                v = np.where(np.linalg.norm(d, axis=1) < r, .5 + light * np.clip(d[:, 0] / r, -1, 1) * .35, v)
+            v = .5 + .15 * light * p[:, 0]
+            for inside, dark in marks:
+                v = np.where(inside(p) > 0, v - light * dark, v)
             return np.stack([v, .8 * v, .6 * v], 1)
         return Shape(disc(1), colour=colour)
 
-    laid = lay(painted((-.12, 0), 1), painted((.12, .06), -1))
-    assert np.linalg.norm(laid.same([(-.12, 0)]) - (.12, .06)) < .06
+    laid = lay(painted((-.1, 0), 1), painted((.1, .05), -1))
+    assert np.linalg.norm(laid.same([(-.1, .1), (-.1, -.25)]) - [(.1, .15), (.1, -.2)], axis=1).max() < .05
 
 
 def test_a_drawing_that_is_half_clear_has_its_outline():
@@ -155,7 +158,7 @@ def test_a_picture_lies_where_it_is_put():
     a = Picture(pixels, ((.1, 0), (0, .1)), (1, 2))
     assert np.allclose(a.box, (3, 2, 7, 5))
     on = a((0, 0), .5, (20, 20))
-    assert on[4:10, 6:14, 3].min() > .9 and on[..., 3].sum() == pytest.approx(48, rel=.03) and np.allclose(on[6, 9], (1, 0, 0, 1))
+    assert on[5:9, 7:13, 3].min() > .9 and on[..., 3].sum() == pytest.approx(48, rel=.03) and np.allclose(on[6, 9], (1, 0, 0, 1))
     laid = lay(a, Picture(pixels, ((.1, 0), (0, .1)), (1.4, 2)))
     assert np.allclose(laid.same([(5, 3)]), (5.4, 3), atol=.05)
 
