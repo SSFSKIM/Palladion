@@ -60,6 +60,7 @@ struct Cone {
 struct PictureValue {
   std::array<float, 3> color{};
   std::array<float, 9> turn{};
+  std::array<float, 3> mirrored{};  // `color` for what mirrors it, which gets its LightSpecular of it
 };
 /// The most spots of a sky's picture that lamps stand for.
 inline constexpr std::size_t kMostSkyCaps = 8;
