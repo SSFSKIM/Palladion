@@ -380,6 +380,7 @@ struct Material {
   float metalness = 0, roughness = 0;
   Vec3 emission{};
   float specular = 1;  // 0 or more; no FrameSnapshot holds another
+  float throws = 1;    // so many times what is seen of its emission it lights other things (package.fbs, lights_others); nor another of this
 };
 
 /// A surface's colour by the number at each of its points (snapshot.fbs ValueColor): the list's colour at the number's

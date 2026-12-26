@@ -76,7 +76,8 @@ struct MirrorFrame {
     float alike;       // csFind takes of a frame beside this one what differs by no more than so many times that; 0: all
     uint alone;        // the one moment that a surface which moves in the shutter asks at: it stands where the view has it
     uint moves;        // a bit a draw: it moves so; 0: none does
-    uint none0, none1;
+    uint throws;       // a float a draw: so many times what is seen of its own light it lights others; 0: each does as it is seen
+    uint none;
 };
 // What a pass reads by address and handle, one row a pass; mirror.cpp's MirrorTable.
 struct MirrorTable {
@@ -460,6 +461,14 @@ void sentOn(float3 at, float3 normal, float3 way, out float3 facing, out float3 
     if (sky()->fill.w > 0.0) sentBack(sky(), at, normal, way, 1.0, 1.0, facing, from);
 }
 
+// How much of a thing's own light a surface shows in its lobe of this width: a polished one as the camera sees it, and one as
+// rough as .4 as it lights matte things.
+float thrown(uint draw, float width) {
+    if (g.frame->throws == 0u) return 1.0;
+    const float t = saturate((sqrt(width) - .1) / .3);
+    return lerp(1.0, asfloat(words()[g.frame->throws + draw]), t * t * (3.0 - 2.0 * t));
+}
+
 // What a ray that `h` ends brings, of which the asking surface mirrors `share`, with what that thing mirrors followed for as long
 // as the things it meets are polished and what comes by them would be seen, no more than `steps` of them. After the last a lobe
 // finds the sky where that is open, and of a fill what the nearness of things leaves.
@@ -472,7 +481,7 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
         const Met m = metAt(h, from, way, h.far * width);
         Lobe lobe = lobeOf(m.s);
         shapeLobe(lobe, m.s, lobes());
-        light += part * m.s.emitted;
+        light += part * m.s.emitted * thrown(h.draw, width);
         Surface shown;
         int2 p;
         const bool inView = (table()->has & 4u) != 0u && shownAt(m, shown, p);
@@ -525,7 +534,8 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
                 const Hit met = hitOf(m.from, to, moment, .3);
                 float3 facing, unused;
                 sentOn(m.s.position, m.s.normal, to, facing, unused);
-                return light + round * lobe.matte * (skyAlong(c, to) * met.through + (c.fill.rgb + facing) * met.fill) / (1.0 - mirrors);
+                // What is near sends some of it on, of the surface's own colour, as openByBounces has it.
+                return light + round * lobe.matte * (skyAlong(c, to) * met.through + (c.fill.rgb + facing) * lerp(.8 * saturate(m.s.diffuse), 1.0, met.fill)) / (1.0 - mirrors);
             }
         }
         float3 to;
@@ -580,8 +590,12 @@ Ray rayFor(Asking v, Mirrors m, uint2 p, uint i) {
         o.density = 0.0;
         return o;
     }
-    const float3 from = v.at + v.across * place.x + v.down * place.y;
-    const Hit hit = hitOf(from, way, moment, v.s.width);
+    const float3 aside = v.across * place.x + v.down * place.y;
+    float3 from = v.at + aside;
+    Hit hit = hitOf(from, way, moment, v.s.width);
+    // On a side seen flatly a pixel reaches far, and past the edge of a thin one that place lies in what stands beside it: what is
+    // met as near as that is asked for from the pixel's own place.
+    if (hit.far * hit.far < dot(aside, aside)) from = v.at, hit = hitOf(from, way, moment, v.s.width);
     if (g.frame->steps != 0u && hit.far < 1e6) sent = sentBy(hit, from, way, v.s.width, share, moment, u);
     o.way = octahedral(way, 16), o.far = packHalf2(min(hit.far, 6e4), hit.through);
     o.sent = sharedExponent(sent);
