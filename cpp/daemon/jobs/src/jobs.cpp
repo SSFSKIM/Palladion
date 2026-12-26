@@ -410,6 +410,18 @@ void tell_looks(const PackageFacts& f, bool by_the_loop, ir::Diagnostics& d) {
   d.add(ir::code("SHADER_LOOKS_NOT_DRAWN"), f.wears + ", which this device does not run on a surface yet: it has one plain colour here");
 }
 
+void tell_simpler(const PackageFacts& f, const W::RenderSettings* s, bool video, bool by_the_loop, ir::Diagnostics& d) {
+  if (!f.draws_3d || !by_the_loop || !loop_on_metal()) return;
+  const auto say = [&](const std::string& what) { d.add(ir::code("DRAWN_SIMPLER_ON_A_MAC"), what); };
+  if (const std::string edges = s && s->edges() ? s->edges()->str() : ""; !edges.empty() && edges != "samples")
+    say("--edges " + edges.substr(0, 40) + ": a Mac has the edges of solids by the four samples of a pixel alone, as without it");
+  if (!f.formula.empty()) say(f.formula + ", and a Mac draws its triangles: a render host has the light on it by the formula itself, pixel by pixel");
+  if (const bool stated = s && (s->shutter_angle() || s->shutter_steps()); video && !stated && finished(s))
+    say("no blur is stated, so what moves in 3D is sharp in a Mac's video, where a render host's has the blur of 180 degrees: --shutter-angle 180 asks a Mac for it");
+  else if (s && s->shutter_angle() && !s->shutter_steps())
+    say("--shutter-angle " + std::to_string(s->shutter_angle()) + ": a Mac draws a few separate pictures over the open shutter, where a render host has one way through it");
+}
+
 // Every frame-making job needs a frame to make (frame 0 of an empty scene is not one).
 void require_frames(const dl::PackageFrames& pkg, const char* job) {
   if (pkg.frame_count() <= 0) throw JobError(std::string(job) + ": the package has no frames: its scene plays and waits for no time at all, and `scene.wait(1)` holds it for a second");
@@ -912,7 +924,7 @@ JobReply render_job(const JobRequest& q) {
   // Where it fails, no manifest names the files written.
   const dl::RenderStats stats =
       path->draw(frames, {.reuse = r.reuse(), .repeat = true, .cache = r.cache(), .many = true}, deliver, d);
-  tell_shadows(q, known_facts(*pkg), by == Painter::Loop, d), tell_looks(known_facts(*pkg), by == Painter::Loop, d);
+  tell_shadows(q, known_facts(*pkg), by == Painter::Loop, d), tell_looks(known_facts(*pkg), by == Painter::Loop, d), tell_simpler(known_facts(*pkg), r.settings(), false, by == Painter::Loop, d);
   // What the scene has and these frames don't show: a host that draws it makes other ones.
   std::string undrawn;
   for (const char* const code : {"LAMP_SHADOWS_NOT_DRAWN", "SHADER_LOOKS_NOT_DRAWN"})
@@ -1114,7 +1126,7 @@ JobReply sheet_job(const JobRequest& q, std::optional<Painter> asked_for, bool a
     path = pictures(by, ask);
     if (!grid) grid.emplace(cells, columns, cw, r.captions() ? caption_height() : 0, path->maker());
     naming(part, [&] { path->ready(d); });  // only a sheet that can be made takes (or evicts) a renderer
-    for (const auto& p : open_now) tell_shadows(q, known_facts(*p), by == Painter::Loop, d), tell_looks(known_facts(*p), by == Painter::Loop, d);
+    for (const auto& p : open_now) tell_shadows(q, known_facts(*p), by == Painter::Loop, d), tell_looks(known_facts(*p), by == Painter::Loop, d), tell_simpler(known_facts(*p), r.settings(), false, by == Painter::Loop, d);
     if (sheet.empty()) sheet.assign(std::size_t(grid->width) * grid->height * 3, 48);
 
     const auto package = [&](std::size_t i) { return ask.mixed.empty() ? 0 : ask.mixed[i].package(); };
@@ -1233,7 +1245,7 @@ JobReply frame_job(const JobRequest& q, std::optional<Painter> asked_for, bool a
   laps("file");
   std::fprintf(stderr, "palladiond: frame %lld in %.1f ms: %s\n", static_cast<long long>(shown), 1e3 * seconds_since(job_start),
                laps.text().c_str());
-  for (const auto& p : packages) tell_shadows(q, known_facts(*p), by == Painter::Loop, d), tell_looks(known_facts(*p), by == Painter::Loop, d);
+  for (const auto& p : packages) tell_shadows(q, known_facts(*p), by == Painter::Loop, d), tell_looks(known_facts(*p), by == Painter::Loop, d), tell_simpler(known_facts(*p), r.settings(), false, by == Painter::Loop, d);
   const auto oc = outcome(fbb, true, d);
   const auto o = fbb.CreateString(out.string());
   const auto fk = fbb.CreateString(frame_key.hex());

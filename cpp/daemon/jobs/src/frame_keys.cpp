@@ -468,6 +468,17 @@ std::string wears_a_shader(const schema::ScenePackage& package) {
   return {};
 }
 
+// tell_simpler says what for.
+static std::string given_by_formula(const schema::ScenePackage& package) {
+  const auto* nodes = package.composition() ? package.composition()->nodes() : nullptr;
+  for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
+    const schema::Node& n = *nodes->Get(i);
+    if (const auto* s = n.kind_as_Surface(); s && s->source_type() == schema::SurfaceSource::ParametricSurface)
+      return "node " + std::to_string(i) + (n.key() ? " ('" + n.key()->str().substr(0, 60) + "')" : "") + " is given by a formula";
+  }
+  return {};
+}
+
 std::string the_loops_alone(const PackageFacts& f, const std::function<bool()>& traces_rays) {
   if (!f.loop_only.empty() || f.casts.empty() || !traces_rays()) return f.loop_only;
   return f.casts + ", which only the frame loop draws";
@@ -526,7 +537,7 @@ bool sooner_by_present([[maybe_unused]] const schema::ScenePackage& package) {
 PackageFacts facts_of(const dl::PackageFrames& package) {
   const schema::ScenePackage& scene = *package.container().package();
   PackageFacts out{package.frame_count(), package.frame_size(),
-                   rate_of(package), beats_of(scene), loop_only(scene), lamp_that_casts(scene), wears_a_shader(scene), /*sooner_by_present=*/{},
+                   rate_of(package), beats_of(scene), loop_only(scene), lamp_that_casts(scene), wears_a_shader(scene), given_by_formula(scene), /*sooner_by_present=*/{},
                    package.evaluator().draws_3d()};
   if (const std::int32_t at = package.evaluator().colored_by_vertices(); out.loop_only.empty() && at >= 0)
     out.loop_only = "node " + std::to_string(at) + " has a colour at each vertex, which only the frame loop draws";

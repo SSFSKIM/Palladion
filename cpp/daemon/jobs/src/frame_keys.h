@@ -88,6 +88,7 @@ struct PackageFacts {
   std::string loop_only = {};             // what it holds that only the frame loop draws (loop_only below); "": nothing
   std::string casts = {};                 // the first lamp that shows less without shadows (lamp_that_casts below); "": none
   std::string wears = {};                 // the first surface that wears a shader (wears_a_shader below); "": none
+  std::string formula = {};               // the first surface that a formula gives, as "node 3 ('sea') is given by a formula"; "": none
   bool sooner_by_present = false;         // the other way round, and only by time (sooner_by_present below)
   bool draws_3d = false;
 };
