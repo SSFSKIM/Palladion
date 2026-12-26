@@ -486,8 +486,9 @@ def _far_ear(s: _Seen, way: int):
     def hides(points: np.ndarray) -> np.ndarray:
         rim = a * np.sqrt(np.clip(1 - np.abs((points[:, 1] - y) / b) ** k, 0, 1))
         past = side * (points[:, 0] - x) - rim
+        up = np.abs((points[:, 1] - y) / b + .1)  # as high as ears are, and not of the jaw below them
         out = points.copy()
-        out[:, 0] -= side * .92 * np.where((past > 0) & (rim > 0), past, 0)
+        out[:, 0] -= side * .92 * np.where((past > 0) & (rim > 0), past, 0) * np.clip((.65 - up) / .2, 0, 1)
         return out
 
     return hides
