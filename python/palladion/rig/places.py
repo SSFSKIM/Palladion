@@ -16,6 +16,8 @@ from palladion import expr as X
 
 from .skeleton import Reach
 
+#: What a foot is on that stands where the figure does, whatever its body does (`("on", GROUND)`): beside the place from which the figure was drawn.
+GROUND = "the ground it stands on"
 #: How long after a moment a control that shows nothing then is where it is needed next, in seconds.
 AT_ONCE = 1e-4
 #: How long what changes at once takes to: it is there at its moment.

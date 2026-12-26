@@ -50,12 +50,14 @@ class Smooth:
 
 
 class Lies(NamedTuple):
-    """A drawing as it lies in the head at the turn where its view changes places with another: `way` bends it by `moved`, and `M`, `t` take it into the head."""
+    """A drawing as it lies in the head at the turn where its view changes places with another: `way` bends it by `moved`, and `M`, `t` take it into the head.
+    `paint`: how much is painted at places of it, for one that is folded where it bends, which then has more than one place there."""
 
     way: object
     moved: np.ndarray
     M: np.ndarray
     t: np.ndarray
+    paint: Callable | None = None
 
     def there(self, points) -> np.ndarray:
         return (points + self.way.weights(points) @ self.moved) @ self.M.T + self.t
@@ -69,7 +71,12 @@ class Lies(NamedTuple):
         low, high = z.min(0), z.max(0)
         size = float((high - low).max())
         many = np.stack(np.meshgrid(*(np.linspace(a - .2 * size, b + .2 * size, TRIED) for a, b in zip(low, high))), -1).reshape(-1, 2)
-        p = many[cKDTree(many + self.way.weights(many) @ self.moved).query(z)[1]]
+        goes = many + self.way.weights(many) @ self.moved
+        far, which = cKDTree(goes).query(z)
+        p = many[which]
+        if self.paint is not None and (on := self.paint(many) > .3).any():
+            near, which = cKDTree(goes[on]).query(z)
+            p = np.where((near < far + 1.5 * 1.4 * size / TRIED)[:, None], many[on][which], p)
         off = z - p - self.way.weights(p) @ self.moved
         on, much = np.arange(len(p)), np.ones(len(p))  # what is not there yet, and how much of a step it takes
         for _ in range(often):
@@ -247,6 +254,8 @@ class Painted:
     def on(self, lies: Lies, places: Callable[[], tuple], low: np.ndarray, cell: float, size: np.ndarray) -> np.ndarray:
         """Its colour by how much is there, and how much, on `size` squares from `low` on, rows upward, where it `lies`. `places`: where on the drawing these
         squares are, and on which there is one."""
+        if self.use is not None and self.hides is None and self._folds(lies):
+            return self._laid_down(lies, low, cell, size)
         if self.use is not None:
             (q, on), out = places(), np.zeros((size[0] * size[1], 4))
             a = self._at(q[on], cell / float(np.sqrt(abs(np.linalg.det(lies.M)))))
@@ -263,6 +272,40 @@ class Painted:
             much = _stroke(all_along(self.shape.verbs, points), line[4] * float(np.sqrt(abs(np.linalg.det(lies.M)))), low, cell, size)[..., None] * line[3]
             out = out * (1 - much) + much * np.array([*line[:3], 1.0])
         return out
+
+    def _grid(self, count: np.ndarray) -> np.ndarray:
+        """So many places aside and up in the middle of squares over all of it, rows upward."""
+        low, high = self.shape.points.min(0), self.shape.points.max(0)
+        x, y = (low[i] + (np.arange(count[i]) + .5) * (high[i] - low[i]) / count[i] for i in (0, 1))
+        return np.stack(np.meshgrid(x, y), -1)
+
+    def _folds(self, lies: Lies) -> bool:
+        """Whether bending lays some of what is painted over other parts of it, a leg's calf over its thigh."""
+        p = self._grid(np.array([40, 40])).reshape(-1, 2)
+        painted = self._at(p, float(np.ptp(self.shape.points, axis=0).max()) / 40)[:, 3] > .3
+        j = np.eye(2) + lies.way.slopes(p[painted]) @ lies.moved
+        return bool(np.any(np.linalg.det(j) < .02))
+
+    def _laid_down(self, lies: Lies, low: np.ndarray, cell: float, size: np.ndarray) -> np.ndarray:
+        """Its picture where it is folded, and so no way leads back from a square to one place of it: every place of it is laid down where it goes."""
+        wide, side = np.ptp(self.shape.points, axis=0), .45 * cell / float(np.sqrt(abs(np.linalg.det(lies.M))))
+        count = np.clip(np.ceil(wide / side).astype(int), 8, 600)
+        p = self._grid(count)
+        colour = self._at(p.reshape(-1, 2), float((wide / count).max()))
+        to = lies.there(p.reshape(-1, 2)).reshape(p.shape)
+        (ay, ax), (by, bx) = np.gradient(to[..., 0]), np.gradient(to[..., 1])
+        area = np.abs(ax * by - ay * bx).ravel() / cell ** 2
+        at = (to.reshape(-1, 2) - low) / cell - .5
+        k, n = np.floor(at).astype(int), size[0] * size[1]
+        u, out = at - k, np.zeros((5, n))
+        for i, j in ((0, 0), (0, 1), (1, 0), (1, 1)):
+            c, r = k[:, 0] + i, k[:, 1] + j
+            on = (c >= 0) & (c < size[0]) & (r >= 0) & (r < size[1])
+            w = (np.abs(1 - i - u[:, 0]) * np.abs(1 - j - u[:, 1]) * area)[on]
+            for m, v in enumerate((*colour[on].T, np.ones(on.sum()))):
+                out[m] += np.bincount(r[on] * size[0] + c[on], w * v, n)
+        much = np.clip(out[3] / np.clip(out[4], .3, 1), 0, 1)
+        return (np.c_[(out[:3] / np.maximum(out[3], 1e-9)).T, np.ones(n)] * much[:, None]).reshape(size[1], size[0], 4)
 
     def row(self, start: np.ndarray, end: float, count: int = 61) -> np.ndarray:
         """How much is there of it as it was drawn, in as many places from one on a level line to the other at `end`."""

@@ -12,6 +12,7 @@ from palladion.mobject.handle import Mobject
 from .chain import Chain
 from .drawn import Drawings
 from .parts import dots
+from .places import GROUND
 from .passing import Joined, Side, going_over
 from .posed import Posed
 from .reads import Pair
@@ -48,7 +49,7 @@ class Stages:
     # -- what is said ----------------------------------------------------------------------
     def drawn(self, name: str, places: Mapping[str, Sequence[float]] | Mobject, *, by: str | Sequence[str] | None = None, good: float | None = None):
         """Says how the figure stands in the drawings called `name`: `hedda.drawn("sit", {"hips": (-.4, .45), "right knee": (.6, .5), ...})`, a place for each joint and
-        mark that they show, in the figure's own coordinates and in one size with what it was made of; or a layer of dots. A part then has a drawing for it,
+        mark that they show, in the figure's own coordinates and in one size with what it was made of, `"knee"` for both; or a layer of dots. A part then has a drawing for it,
         `hedda.add(P.Drawings({"stand": coat, "sit": seated}), on="body")`, which is bent from there; those that are called otherwise are bent from how the figure itself was drawn.
 
         Which is seen follows from how near the figure stands to each; a pose may say it, `{"coat": "sit"}` of a part, `{"drawing": "sit"}` of all, and
@@ -62,6 +63,8 @@ class Stages:
             raise ValueError(f"drawn: {name!r} is something of the figure already: a pose would not say which it means")
         if isinstance(places, Mobject):
             places = dots(places, None)
+        there = {**self.skeleton.rest, **self._marks}
+        places = {a: p for n, p in places.items() for a in ([n] if n in there or f"left {n}" not in there else [f"left {n}", f"right {n}"])}
         try:
             flat = {leg[-1] for leg in self.limbs.legs}
         except ValueError:
@@ -79,13 +82,15 @@ class Stages:
         return own_stance(self.skeleton, self._marks_on()) if got is None else got
 
     def _pose_in(self, name: str) -> dict:
-        """The controls that have the figure stand as in a stance. Its legs stand by themselves; a foot that is elsewhere there is where it is from the hips."""
+        """The controls that have the figure stand as in a stance. Its legs stand by themselves: a foot that is elsewhere there
+        is put there, on the ground that the figure stands on, or, in the air, where it is from the hips."""
         s, st = self.skeleton, self._stances[name]
         says = pose_of(s, st)
         try:
             legs = self.limbs.legs
         except ValueError:
             return says
+        size, ground = float(np.ptp(list(s.rest.values()), axis=0).max()), min(s.rest[j][1] for leg in legs for j in s._down(leg[-1]))
         for leg in legs:
             foot = leg[-1]
             if not any(j in st.told for j in leg if j != s.root) or foot not in st.told:
@@ -96,14 +101,20 @@ class Stages:
                         says.pop((j, what), None)
             if abs(st.turn[foot]) > 1e-6:
                 says[foot, "turn"] = s.side[foot] * _round(st.turn[foot])
-            size = float(np.ptp([p for p in s.rest.values()], axis=0).max())
-            if np.hypot(*np.subtract(st.rest[foot], s.rest[foot])) > .02 * size:
-                c, k = np.cos(st.turn[s.root]), np.sin(st.turn[s.root])
+            x, y = st.rest[foot]
+            if math.dist((x, y), s.rest[foot]) <= .02 * size:
+                continue
+            hip, knee = leg[-3:-1]
+            long = sum(math.dist(st.rest[b], st.rest[j]) for b, j in ((hip, knee), (knee, foot)))
+            says |= {(foot, "reach"): 1.0, (foot, "soft"): float(np.clip(1 - math.dist(st.rest[hip], st.rest[foot]) / long, 1e-4, Reach.soft))}
+            leg_long = math.hypot(*s.bone(knee)) + math.hypot(*s.bone(foot))
+            if min(st.rest[j][1] for j in s._down(foot)) - ground <= .35 * leg_long:  # it stands there, whatever the body does
+                on, by = GROUND, (x, y)
+            else:
+                on, c, k = s.root, math.cos(st.turn[s.root]), math.sin(st.turn[s.root])
                 x, y = np.subtract(st.rest[foot], st.rest[s.root])
-                hip, knee = leg[-3:-1]
-                full = sum(math.dist(st.rest[b], st.rest[j]) for b, j in ((hip, knee), (knee, foot)))
-                says[foot, "soft"] = float(np.clip(1 - math.dist(st.rest[hip], st.rest[foot]) / full, 1e-4, Reach.soft))
-                says |= {(foot, "reach"): 1.0, (foot, ("on", s.root)): 1.0, (foot, ("by x", s.root)): float(c * x + k * y), (foot, ("by y", s.root)): float(c * y - k * x)}
+                by = c * x + k * y, c * y - k * x
+            says |= {(foot, ("on", on)): 1.0, (foot, ("by x", on)): float(by[0]), (foot, ("by y", on)): float(by[1])}
         return says
 
     # -- a part with a drawing for each ------------------------------------------------------

@@ -24,7 +24,7 @@ from palladion.mobject.values import as_point, fold
 from palladion.timeline.animation import Change
 
 from .parts import as_it_goes
-from .places import Follow, is_place
+from .places import GROUND, Follow, is_place
 from .points import Place
 from .pose import Controls, Pose, act
 from .reads import Pair, all_captured, current_value, now, place_of, taken
@@ -306,6 +306,8 @@ class Posed(Posable, Layer):
         self._unsettled = True
 
     # -- its pose ------------------------------------------------------------------------
+    _goes: tuple = (0.0, 0.0)  # how far it has gone on its own feet
+
     def get_pose(self) -> Pose:
         """The pose at this line, every control in numbers, and of the hands that are at places where these are."""
         rest, said = self.rest, [c for c in self._all_said() if is_place(c[1])]
@@ -334,6 +336,8 @@ class Posed(Posable, Layer):
             dx, dy = read("by x", on), read("by y", on)
             if isinstance(on, Follow):
                 there = self._inwards((on.point[0] + dx, on.point[1] + dy), captured=False)
+            elif on == GROUND:
+                there = tuple(a + b for a, b in zip(self._goes, (dx, dy)))
             else:
                 node = self._places[on].node
                 (x, y), (c, s) = (node.read("translation", i) for i in (0, 1)), self._way_of(on)
@@ -351,7 +355,7 @@ class Posed(Posable, Layer):
     def _may_have(self, control) -> None:
         if control[1] == "reach":
             self._may_reach(control[0])
-        elif control[1][0] == "on" and isinstance(control[1][1], str):
+        elif control[1][0] == "on" and isinstance(control[1][1], str) and control[1][1] != GROUND:
             if control[1][1] not in self._places:
                 self._unknown(control[1][1])
             self._may_be_on(control[0], control[1][1])

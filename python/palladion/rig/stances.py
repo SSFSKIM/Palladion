@@ -67,7 +67,7 @@ def _carried(at, on: Mapping[str, float], places: Mapping, turn: Mapping, s: Ske
 
 def stance(name, s: Skeleton, said: Mapping[str, Sequence[float]], marks: Mapping[str, tuple], by=None, good=None, flat: Iterable[str] = ()) -> Stance:
     """`said`: the places that a drawing shows; `marks`: of each of the figure's marks its place at rest and what it is on, with shares; `flat`: the feet, which
-    lie flat where nothing that hangs from them says otherwise."""
+    lie flat where nothing that hangs from them says otherwise. So does a head stay level."""
     if odd := next((n for n in said if n not in s.rest and n not in marks), None):
         raise ValueError(f"drawn({name!r}): {odd!r} is no joint and no mark of the figure: {_near(odd, (*s.rest, *marks))}")
     told = {n: (float(p[0]), float(p[1])) for n, p in said.items()}
@@ -97,7 +97,7 @@ def stance(name, s: Skeleton, said: Mapping[str, Sequence[float]], marks: Mappin
             x, y = s.bone(j)
             rest[j] = rest[p][0] + c * x - k * y, rest[p][1] + k * x + c * y
         own = turned(j, rest[j])
-        if own is None and p is not None and j not in flat:  # nothing that hangs from it says so: as the bone to it
+        if own is None and p is not None and j not in flat and j != "head":  # nothing that hangs from it says so: as the bone to it
             own = _angle(s.bone(j), np.subtract(rest[j], rest[p])) if j in told and s.bone(j) != (0, 0) and not kids[j] else turn[p]
         turn[j] = 0.0 if own is None else own
     off = {}

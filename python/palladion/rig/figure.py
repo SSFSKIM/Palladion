@@ -618,6 +618,7 @@ class Rig(Stages, Sees):
             x, y = out.shift.get(s.root, (0.0, 0.0))
             out.shift[s.root] = x, y + down
         flat = {leg[2] for leg in self._limbs.legs} if self._limbs is not None else ()
+        self._goes = out.at
 
         def hold(end: str, to, much) -> None:
             soft = read(t) if (t := self._said.get((end, "soft"))) is not None else Reach.soft
