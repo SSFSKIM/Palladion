@@ -2,7 +2,7 @@
 
 A study for `C2` in `docs/doperpowers/specs/2026-12-05-phase1-studio-visual-core.md`, made on 2026-12-23 after the owner raised the bar from "Kurzgesagt-class" to "how cinematic 2D animations would need". The owner had just named four kinds of film to hold it up beside: lit and painterly (Klaus), living hand-drawn line (Wolfwalkers, Ghibli), bold graphic action (Spider-Verse, Arcane's 2D effects), refined design in motion.
 
-**Status:** the owner judged the clips on 2026-12-24: all four shots reach the bar (last section).
+**Status:** the owner judged the clips on 2026-12-24: all four shots reach the bar (last section). They are reference samples: they show what is missing and whether a thing works, and the goal is the range of cinematic 2D as a whole, not these shots (the owner, 2026-12-25; `CLAUDE.md`, "Prior art and reference samples"). Where this page says "the target" of a clip, it means the finished version of that shot, beside its versions with something left out.
 
 ## In short
 
@@ -162,14 +162,14 @@ The mechanisms are general, and their priority and first defaults come from 33 s
 | **A cape, a curtain, a sail, a wide skirt** | Loose chains for strips; drawn keys | No plan for a sheet with folds in 2D |
 | **One character through many cuts** | The same rig again; a new angle is a new picture | Nothing keeps a design the same from picture to picture, or says where a character's drawings live between scenes |
 | Water, glass, heat, a reflection that ripples | Displacement is in `C2`'s acceptance | Set aside there as "a node of their own"; not designed yet |
-| Wet wash that spreads, ink that runs | The paint from mixed fields, on a picture of when each place is reached | The engine's part is built on `c2/rest-light` (`FieldPaint` with `FieldOffset`); not tried on a wash, and an author has no word for it |
+| Wet wash that spreads, ink that runs | The paint from mixed fields, on a picture of when each place is reached | Built since for a wash that stands still: edges that go soft by place, a darker rim, grain (`set_edge`, `c2/joined`). For one that spreads an author has no word yet |
 | Smears and other drawn speed | Drawings exchanged | Nothing derived from the motion; small |
-| Painted daylight, several lights, dappled shade | Any number of lights on a form; pictures as masks | Not tried; the only painterly target is one lamp at night. Dappled shade waits for the shadow of one part on another |
+| Painted daylight, several lights, dappled shade | Any number of lights on a form; pictures as masks | Not tried; the only painterly sample is one lamp at night. Shadows of one part on another are built (`c2/joined`, 2026-12-26), which dappled shade waited for |
 | A camera round a thing | Leaning layers, paintings on surfaces in 3D | Designed, not built |
-| Animals | A walk's table with more feet; forms and bends as for people | Planned after face and hands |
+| Animals | A walk's table with more feet; forms and bends as for people | Built since for four legs, wings and tails (`c2/joined`, 2026-12-26) |
 | Speech | | Later, by the owner's choice |
 
-**Settled the same day, not built yet: a copy's own time.** The first reading of this section said that many copies of one drawing had no plan in 2D. That was wrong: the table of rows holds for 2D as it stands. What it lacked for wind, a flock or a crowd that acts was a time of its own for each copy. The interface ledger now reserves it, in the row "Time of its own", as one record for a layer and for a copy: which frame's moment something is drawn at (holds), and which second (a delay, a loop, slower, backwards); a copy's columns may stand in both. Copies that differ in place, turn, size and tint cost a map each on the GPU. Copies that differ in shape cost an outline each, but copies whose times are equal share one, so a loop held to twelve drawings costs twelve outlines however large the crowd is. An animator works that way too. `C2-rigs` builds the record, `C3` its words, `render-research` the drawing. The other gaps can be closed behind what is being built.
+**Settled the same day: a copy's own time.** Since built for a layer (`delay=`, `speed=`, `loop=`, `drawings=`, `frames_held=`; `c2/joined`, 2026-12-26), not yet for copies in 2D. The first reading of this section said that many copies of one drawing had no plan in 2D. That was wrong: the table of rows holds for 2D as it stands. What it lacked for wind, a flock or a crowd that acts was a time of its own for each copy. The interface ledger now reserves it, in the row "Time of its own", as one record for a layer and for a copy: which frame's moment something is drawn at (holds), and which second (a delay, a loop, slower, backwards); a copy's columns may stand in both. Copies that differ in place, turn, size and tint cost a map each on the GPU. Copies that differ in shape cost an outline each, but copies whose times are equal share one, so a loop held to twelve drawings costs twelve outlines however large the crowd is. An animator works that way too. `C2-rigs` builds the record, `C3` its words, `render-research` the drawing. The other gaps can be closed behind what is being built.
 
 **Judging.** One held-out shot, with one in reserve, shows that the tools hold for another figure under another light. It can't show that they are general. That takes a set of short shots, each unlike the four, made from the documentation alone by sessions that built none of it.
 
@@ -186,7 +186,7 @@ On 2026-12-24, by choosing among options. The options' wording is the study's; t
 
 **What follows:**
 
-- All four shots are targets. They are development scenes too, so whatever is tuned on them is judged on others.
-- **The painterly look, which comes first, has the scholar as its target,** and with him the way he is lit. A remake in another manner (light painted by hand for each place of the lamp) was begun while his shot stood as refused, and dropped on the owner's word: "the reamke is much more wierd [...] original one was great".
+- All four shots are reference samples of a level that is good enough, not goals. Whatever is tuned on them is judged on others. Each thing built for one of them should be a general part, and say what else it opens.
+- **The painterly look, which comes first, has the scholar as its reference sample,** and with him the way he is lit. A remake in another manner (light painted by hand for each place of the lamp) was begun while his shot stood as refused, and dropped on the owner's word: "the reamke is much more wierd [...] original one was great".
 - **His light is computed, and that is good enough for the bar.** Each part has a rough form of balls and tapered capsules between the rig's marks; the lamp's place against it gives one value a pixel; that value reads a palette of shade, warm seam, light and hot light, through an edge of grain that is wide on round forms and narrow on tight ones; brush marks stick to the part, and what stands in front throws a hard shadow (`src/s2_light.py`). This study had taken Klaus's makers' word that such light must be drawn by hand. For an author the computed way is also the shorter one: a lamp and the marks a rig has anyway, with no second painting.
 - Row 5 of the table of what the engine lacks should be read so: the light's *value* may come from a form and a lamp as well as from a drawn shape; what both need is the palette read through a grained edge, and the part's own coordinates.
