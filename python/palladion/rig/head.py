@@ -875,7 +875,10 @@ class Face(Acting):
             elif self._on_skin in b.toward:
                 toward, others, what = b.toward[self._on_skin]
                 w, its = rows(verbs, rest, toward), rows(verbs, rest, self._ways[self._on_skin][0])
-                its[:, OPENED:OPENED + len(self._opening())] *= 0.0 if whose == "mouth" else self._opens_by(side)[0]  # the skin goes with that, and not the other way
+                if whose == "mouth":  # the skin goes with that as it opens, and not the other way
+                    its[:, OPENED:OPENED + len(self._opening())] = w[:, 2:][:, toward.opened[0]] = 0
+                else:
+                    its[:, OPENED:OPENED + len(self._opening())] *= self._opens_by(side)[0]
                 if whose == "mouth" and not b.view.features.pieces:  # it goes out of sight past the edge of the face, where its front is
                     front = self._along("mouth inside").at_the(.5) if self.features.aside else slice(None)
                     _, inner, middle, at, _ = self._piece_of("mouth", "mouth inside")
@@ -1071,7 +1074,7 @@ class Face(Acting):
         for inside, shown in self._linings:
             inside.tie(self._front, shown)
         values = self.features.values(pose, look=does.look, blink=does.blink, turn=turn, tall=does.tall, sits=self._sits)
-        jaw = self._jaw(does.lean, pose, values.get("mouth"), does.tall)
+        jaw = self._jaw(does.lean, pose, None if self._lips is None else values.get("mouth"), does.tall)
         if self._lips is None:
             self._place_spots(does, jaw)
         for whose, vals in values.items():
@@ -1117,12 +1120,14 @@ class Face(Acting):
         self._place_spots(does, Swung(*(fold(_sum(opening.weights(self._chin)[0], moves, i)) for i in (0, 1))))
 
     def _jaw(self, roll, pose: Mapping, mouth: Sequence | None = None, tall: float = 1.0) -> Swung:
-        """The way the chin goes in a pose, down along the face as that is tilted; and of a face seen from the side the way the front of each lip goes, by the
-        values `mouth` of that, and the chin with the lower one."""
-        if self._lips is not None:
+        """The way the chin goes in a pose, down along the face as that is tilted, and the middle of each lip by the values `mouth` of that, where they are
+        given. Of a face seen from the side the lips' middle is their front, and the chin goes with the lower one."""
+        up = low = 0.0, 0.0
+        if mouth is not None:
             matrix = self._piece_of("mouth", "mouth inside")[2]
             up, low = (tuple(fold(sum((float(matrix[k, c]) * mouth[c][i] for c in range(3, len(mouth) - 1) if matrix[k, c]), 0.0)) for i in (0, 1))
                        for k in self._along("mouth inside").at_the(.5))
+        if self._lips is not None:
             opening = self._opening()
             moves = opening.moves(Swung(0.0, 0.0, low, up))
             return Swung(*(fold(_sum(opening.weights(self._chin)[0], moves, i)) for i in (0, 1)), low, up)
@@ -1130,8 +1135,8 @@ class Face(Acting):
         if tall != 1 and not _none(down):
             down = down * tall
         if _none(down) or _none(roll):
-            return Swung(0.0, fold(-1.0 * X.lift(down)))
-        return Swung(fold(X.sin(roll) * down), fold(-1.0 * X.cos(roll) * down))
+            return Swung(0.0, fold(-1.0 * X.lift(down)), low, up)
+        return Swung(fold(X.sin(roll) * down), fold(-1.0 * X.cos(roll) * down), low, up)
 
     def _place_spots(self, does: Does, jaw: tuple) -> None:
         for n, (x, y) in zip(self._middle, self.form.at(list(self._middle.values()), does.turn, X)):
@@ -1189,11 +1194,16 @@ class Face(Acting):
         for k, b in enumerate(sides):
             theirs, (toward, others, what), (turn, turned) = b.called(part), b.toward[how], b.turns
             has = b.view._opens(theirs) if any(p.part == theirs for p in b.view.features.pieces) else {}
+            opened = slice(OPENED, OPENED + len(self._opening()))
             for n, (jaw, places) in enumerate(opens.items()):
-                moved, points = self._there(turn, jaw, places)
                 wide, them = list(has.items())[min(n, len(has) - 1)] if has else (Swung(0.0, 0.0), None)  # it opens as far in the one as in the other
+                if has:  # the front of the lips is halfway between the two
+                    jaw, wide = self._met_at(jaw, b.M, wide), b.view._met_at(wide, np.linalg.inv(b.M), jaw)
+                moved, points = self._there(turn, jaw, places)
                 its = b.view._there(turned, wide, them if has else places[:1], what)[0] @ b.M.T if others else moved
-                half = np.concatenate([moved / 2, *none[:k], np.eye(2) / 2, its / 2, *none[k + 1:]])
+                left = moved / 2
+                left[opened] = moved[opened] * (1 - self._opens_by(k)[0] / 2)
+                half = np.concatenate([left, *none[:k], np.eye(2) / 2, its / 2, *none[k + 1:]])
                 if has:
                     q = _ring(b.view._there(turned, wide, them)[1]) @ b.M.T + b.t
                     points = ((_ring(points)[:, None] + q) / 2).reshape(-1, 2)
@@ -1203,12 +1213,16 @@ class Face(Acting):
                 out.append((half, _ring(points)))
         return tuple(out)
 
+    def _met_at(self, jaw: Swung, M: np.ndarray, other: Swung) -> Swung:
+        """A jaw where the view changes places with one that has the `other`, whose places `M` takes to its own."""
+        return jaw if self._lips is None else jaw._replace(**{k: tuple(((np.array(getattr(jaw, k)) + M @ getattr(other, k)) / 2).tolist()) for k in ("low", "up")})
+
     def _opens(self, part: str) -> dict[tuple, np.ndarray]:
         """The places of a feature's outlines in all its shapes, in the head's own space, by how far the chin goes for them."""
         out = {}
         for says, places in self.features.comes_to(part, MOST):
-            mouth = None if self._lips is None else self.features.values(says, sits=self._sits, m=np)["mouth"]
-            x, y, *lips = self._jaw(0.0, says, mouth)
+            mouth = self.features.values(says, sits=self._sits, m=np).get("mouth") if "mouth" in self._pieces else None
+            x, y, *lips = self._jaw(0.0, says, mouth) if self.features.jaw(says) else Swung(0.0, 0.0)  # what little closed lips do is not told apart
             jaw = Swung(float(fold(x)), float(fold(y)), *(tuple(float(fold(v)) for v in lip) for lip in lips))
             out.setdefault(jaw, []).append(places + self._sits.get(part, 0.0))
         return {jaw: np.unique(np.concatenate(them), axis=0) for jaw, them in out.items()}

@@ -58,6 +58,9 @@ OVER = .06
 #: How long that takes at most, in seconds, and how much farther than the middle of the change, as a share of it, a head turns before it begins: one that
 #: sways there does not go to and fro between the two.
 LASTS, STAYS = .25, .1
+#: Of two views of which this much, as a share of what they cover, is seen of one alone, it takes half as long. And in how short a time a head goes through a
+#: change that is changed at once.
+ALONE, QUICK = .2, .17
 
 
 class Head(Acting):
@@ -110,7 +113,7 @@ class Head(Acting):
             self._stand = Stand(neck, collar if collar is not None or own is None else own.M @ its.collar + own.t, half=size * form.radii[0], view=(0.0 if body is not None else seen[0].at, first.form.view[1]),
                                 follows=(its.follows if own else ALONG) if follows is None else follows, bends=(its.bends if own else BENDS) if bends is None else bends)
         self._meets, self._edges = _meets(seen), _edges(seen)
-        self._next_views, self._met = _join(seen, self._meets, {len(views) + k: i for k, i in enumerate(across)})
+        self._next_views, self._met, self._last = _join(seen, self._meets, {len(views) + k: i for k, i in enumerate(across)})
         # A mouth opens as high in every view as in the one nearest to the front, less by a little from the side, where there is only the chin below it.
         size = lambda s: math.sqrt(abs(np.linalg.det(s.M))) * s.view.features.high  # noqa: E731
         high = size(min((s for s in seen if "mouth" in s.view._shows), key=lambda s: abs(s.at), default=seen[0]))
@@ -256,13 +259,16 @@ class Head(Acting):
 
     def _goes_over(self, yaw) -> None:
         """Which change of view the head is in, and how far that is: twice its number, and 0 to 1 from the view before it to the one after; -1 in none.
-        A head that turns through it goes over from the one to the other in `LASTS`, and sooner where it is through sooner. One that stops in it shows the
+        A head that turns slowly through it goes over from the one to the other in `LASTS`, or sooner where the two are less alike (`_join`); one that is through
+        in less than `QUICK` changes at once, as a drawing in a turn does: what is seen of both for a frame is a ghost there. One that stops in it shows the
         nearer view, for two paintings half and half are none."""
-        is_, turned = -1.0, -1.0
+        is_, turned, lasts = -1.0, -1.0, LASTS
         for k, (at, *_) in enumerate(self._met):
             past = X.mod(X.lift(yaw) - at + math.pi, 2 * math.pi) - math.pi
             on = (past > -OVER) & (past < OVER)
             is_, turned = X.where(on, 2.0 * k + X.where(past < 0, 0.0, 1.0), is_), X.where(on, 2.0 * k + (past + OVER) / (2 * OVER), turned)
+            lasts = X.where(on, self._last[k], lasts)
+        lasts = fold(lasts)
         now, comes = self._which_change.node, self._change_comes.node
         write(comes, "value", (fold(is_), fold(turned)))
 
@@ -270,11 +276,13 @@ class Head(Acting):
             to = comes.read("value", 1)
             first = 2.0 * X.floor(to / 2)  # the change it is in
             far, been = to - first, was.value[0] - first
-            here = (been > -.01) & (been < 1.01) & (was.value[1] > .5)
+            here = (been > -.01) & (been < 1.01) & (was.value[1] > 5)
+            quick = here & (abs(far + 10 - was.value[1]) * QUICK > dt)
             been = X.where(here, been, X.where(far < .5, 0.0, 1.0))
             goal = X.where(been < .5, X.where(far > .5 + STAYS, 1.0, 0.0), X.where(far < .5 - STAYS, 0.0, 1.0))
-            been = been + X.clip(goal - been, -dt / LASTS, dt / LASTS)
-            return X.where(to < 0, -1.0, first + X.clip(been, X.maximum(0.0, 4 * far - 3), X.minimum(1.0, 4 * far))), 1.0
+            been = X.where(quick, goal, been + X.clip(goal - been, -dt / lasts, dt / lasts))
+            # The second number is how far the head was then, by 10 more: 0 before the first.
+            return X.where(to < 0, -1.0, first + X.clip(been, X.maximum(0.0, 4 * far - 3), X.minimum(1.0, 4 * far))), X.where(to < 0, 1.0, far + 10)
 
         now._stepped = Stepped(lambda dt: [(now, lambda was: step(was, dt))], hold=True)
 
@@ -381,10 +389,11 @@ def _near(s: _Seen, way: int, half: float) -> np.ndarray:
     return u * u * (3 - 2 * u)
 
 
-def _join(seen: tuple, meets: np.ndarray, mirrors: Mapping[int, int]) -> tuple[list, list]:
+def _join(seen: tuple, meets: np.ndarray, mirrors: Mapping[int, int]) -> tuple[list, list, list]:
     """Has each view go toward those beside it where they change places (`meets`). Gives for each view how much of the way it goes to each of them, at each of
-    the turns `ROUND`, and the changes that are met: at which turn, and from which view to which. `mirrors`: which views are the mirror pictures of which."""
-    changes, made, outlines = [], {}, {}
+    the turns `ROUND`; the changes that are met, at which turn, and from which view to which; and how long each takes. `mirrors`: which views are the mirror pictures
+    of which."""
+    changes, lasts, made, outlines = [], [], {}, {}
     beside: list[list[tuple]] = [[] for _ in seen]
     # What is found for two views holds for their mirror pictures.
     for i, j, half in sorted(_neighbours(seen), key=lambda n: (n[0] in mirrors) + (n[1] in mirrors)):
@@ -394,22 +403,23 @@ def _join(seen: tuple, meets: np.ndarray, mirrors: Mapping[int, int]) -> tuple[l
         a, b = (mirrors[j], mirrors[i]) if i in mirrors and j in mirrors else (i, j)
         if (a, b) not in made:
             made[a, b] = _towards(seen, a, b, yaw, meets)
-        ways = made[a, b]
+        ways, alone = made[a, b]
         for k, other, way in ((i, j, 1), (j, i, -1)):
             first = k == i if (a, b) == (i, j) else k != i
             turns = tuple(_turned(seen[n], yaw, _whole(meets, n, yaw)) for n in (k, other))
             beside[k].append((list(made).index((a, b)), first, other, turns, ways[first], _near(seen[k], way, half) / 2))
         changes.append((_round(yaw), i, j))
+        lasts.append(LASTS * (1 - .5 * min(alone / ALONE, 1.0)))
     for s, them in zip(seen, beside):
         them.sort(key=lambda b: b[:2])  # as in its mirror picture
         Mi = np.linalg.inv(s.M)
         s.view._goes_toward([Beside(seen[k].view, Mi @ seen[k].M, Mi @ (seen[k].t - s.t), s.way != seen[k].way, ways, turns) for *_, k, turns, ways, _ in them], outlines)
-    return [[(k, much) for _, _, k, *_, much in them] for them in beside], changes
+    return [[(k, much) for _, _, k, *_, much in them] for them in beside], changes, lasts
 
 
-def _towards(seen: tuple, i: int, j: int, yaw: float, meets: np.ndarray) -> dict[bool, dict]:
+def _towards(seen: tuple, i: int, j: int, yaw: float, meets: np.ndarray) -> tuple[dict[bool, dict], float]:
     """How the drawings of two views go toward each other that change places at `yaw`: of the first (True) and the second, for each of its ways of bending a
-    `Toward`, whether that is by a way of the other's or its own, and by which."""
+    `Toward`, whether that is by a way of the other's or its own, and by which; and how much of the two is seen of one alone, as a share."""
     lies = {k: {how: _lies(seen[k], how, yaw, _whole(meets, k, yaw)) for how, art in seen[k].view._art.items() if art} for k in (i, j)}
     shown = {k: _shown(seen[k].view) for k in (i, j)}
     marks = [tuple(seen[k].place(n, yaw) + _whole(meets, k, yaw) for k in (i, j)) for n in KNOWN
@@ -445,7 +455,7 @@ def _towards(seen: tuple, i: int, j: int, yaw: float, meets: np.ndarray) -> dict
             for n, by in onto([p for *_, p in paths[k][what]], twins[k][what], founds[what], way, edges, DRAWN * float(seen[k].view.form.radii[0]), what == "hair").items():
                 how, nth, _ = paths[k][what][n]
                 out[k == i][how][0].alone[nth] = by
-    return out
+    return out, max((founds[w].apart[0] for w in ("head", "hair") if founds[w] is not None), default=0.0)
 
 
 #: What of a view is laid on the same of another.

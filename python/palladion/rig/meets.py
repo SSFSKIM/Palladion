@@ -118,14 +118,14 @@ class Toward:
 
     def rows(self, verbs, points: np.ndarray, whole: bool, nth: int) -> np.ndarray:
         """The weights of the points of an outline, the `nth` of what is drawn. `whole`: it is a drawing by itself that lies under the rest of the head."""
+        if self.ear is not None and whole and self.ear.holds(points):
+            return self.weights(self.ear.out(points))
         if nth in self.alone:
             out = self.weights(points)  # a handle's by where it is, as how far off it is was found
             out[:, :2] += 2 * self.alone[nth]  # it is all there when the two are halfway
             return out
-        if self.ear is None:
-            return rows(verbs, points, self)
-        # The way breaks where the ear begins, so a handle goes by where it is itself and not by the slope at its end.
-        return self.weights(self.ear.out(points)) if whole and self.ear.holds(points) else self.flat.weights(points)
+        # Where an ear begins the way breaks, so a handle goes by where it is itself and not by the slope at its end.
+        return rows(verbs, points, self) if self.ear is None else self.flat.weights(points)
 
     def same(self, points) -> np.ndarray:
         """The places of the other drawing."""
