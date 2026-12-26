@@ -603,7 +603,7 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
              "");
       continue;
     }
-    if (id >= P::Bloom && id <= P::Vignette) {
+    if ((id >= P::Bloom && id <= P::Exposure) || id == P::Glare || id == P::Vignette) {
       refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name), " is a FrameFinish's", "");
       continue;
     }

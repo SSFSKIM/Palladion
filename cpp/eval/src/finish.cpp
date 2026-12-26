@@ -13,7 +13,7 @@ namespace {
 namespace S = schema;
 using P = S::PropertyId;
 
-bool of_finish(P p) { return p >= P::Bloom && p <= P::Vignette; }
+bool of_finish(P p) { return (p >= P::Bloom && p <= P::Exposure) || p == P::Glare || p == P::Vignette; }
 
 /// The FrameFinish node that the composition names, or none.
 const S::Node* named(const S::Composition& comp) {
