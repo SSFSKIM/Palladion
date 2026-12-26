@@ -295,7 +295,7 @@ ImageRead read_as(const scene::Draw3& d, const scene::SurfaceMap& m) {
   using M = schema::SurfaceMapKind;
   if (scene::shows_sky(d)) return {pictures::Kind::Light, 0};
   if (m.kind == M::Cut) return {pictures::Kind::Cut, least_alpha(d.cut)};
-  return {m.kind == M::Color || m.kind == M::Emission ? pictures::Kind::Color : m.kind == M::Normal ? pictures::Kind::Normals : pictures::Kind::Numbers, std::uint8_t(0)};
+  return {m.kind == M::Color || m.kind == M::Emission || m.kind == M::TranslucentColor ? pictures::Kind::Color : m.kind == M::Normal ? pictures::Kind::Normals : pictures::Kind::Numbers, std::uint8_t(0)};
 }
 // `also`, and after it the faces of its meshes whose points are data over time, and what the images on the scene's surfaces are read
 // from: by how they are, each once and in order.
@@ -387,7 +387,7 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
       const auto place = scene::value_place(*by);
       head.scale = place[0], head.shift = place[3];
     }
-    head.bits = (draw.lines ? abi::kHeadLines : 0u) | (scene::shows_sky(draw) ? abi::kHeadSky : 0u) | stride << abi::kHeadStride | later << abi::kHeadLater;
+    head.bits = (draw.lines ? abi::kHeadLines : 0u) | (scene::is_sheet(draw) ? abi::kHeadSheet : 0u) | (scene::shows_sky(draw) ? abi::kHeadSky : 0u) | stride << abi::kHeadStride | later << abi::kHeadLater;
     heads_.push_back({on.first, skin_at, head});
     std::uint32_t entry = on.first;
     for (const scene::SurfaceMap& m : draw.maps) {

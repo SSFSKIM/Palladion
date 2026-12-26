@@ -428,7 +428,7 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
         const uint32_t first = p.record_count * kImagesARecord + entries;
         p.images.push_back({s.runs[r].first + i, first});
         look_at(p, s.runs[r], r, i).meta[0] |= first << kFirstImageFrom;
-        entries += uint32_t(d.maps.size()) + 1 + (d.lines ? 1 : 0);
+        entries += uint32_t(d.maps.size()) + 1 + (d.lines ? 1 : 0) + (scene::is_sheet(d) ? 1 : 0);
       }
   p.record_count += (entries + kImagesARecord - 1) / kImagesARecord;
   if (entries && p.record_count > (1u << (32 - kFirstImageFrom)) / kImagesARecord) throw std::invalid_argument("view3d: too many images and lines on surfaces");
@@ -451,7 +451,12 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
         for (size_t a = 0; a < 2; ++a) l.every[a] = float(count[a] == 1 ? 1 : count[a] ? count[a] - 1 : 0), l.from[a] = count[a] < 2 ? .5f : 0;
         l.from[0] += l.every[0] * lines->part[0], l.every[0] *= lines->part[1] - lines->part[0];
         l.width = float(double(lines->width) / view.frame_size[1] * height);
-        std::memcpy(to + sizeof l, &l, sizeof l);
+        std::memcpy(to += sizeof l, &l, sizeof l);
+      }
+      if (const auto& d = s.draw(on.draw); scene::is_sheet(d)) {
+        abi::SurfaceSheet sheet{};
+        std::ranges::copy(d.material.through_color, sheet.color), sheet.share = d.material.through, sheet.own = d.material.through_own;
+        std::memcpy(to + sizeof sheet, &sheet, sizeof sheet);
       }
     }
   for (std::size_t l = 0; l < lists.size(); ++l) {
@@ -758,7 +763,7 @@ abi::Look look_of(const scene::Draw3& d) {
   l.emission[3] = mat.roughness;
   l.params[0] = mat.metalness, l.params[3] = mat.specular - 1;
   l.meta[0] = flags_of(d) | (d.shader ? kWearsShader : 0u);
-  l.meta[1] = d.casts_shadows ? kCasts : 0;
+  l.meta[1] = (d.casts_shadows ? kCasts : 0) | (scene::is_sheet(d) ? kSheet : 0);
   return l;
 }
 

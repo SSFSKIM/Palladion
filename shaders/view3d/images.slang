@@ -13,7 +13,7 @@ static const uint kImageKinds = 63u;  // of meta.x >> 2
 static const uint kFlagMore = 2048u;  // of meta.x, and a chunk's: its entries say more than its images
 static const uint kFirstImageFrom = 12u;  // of meta.x, above every flag (prepare.h)
 static const uint kCutKind = 32u;   // among them, 1 << ImageKind.Cut
-enum ImageKind : uint { Color = 0, MetalRough = 1, Normal = 2, Occlusion = 3, Emission = 4, Cut = 5, Specular = 6 };
+enum ImageKind : uint { Color = 0, MetalRough = 1, Normal = 2, Occlusion = 3, Emission = 4, Cut = 5, Specular = 6, Translucency = 11, TranslucentColor = 12 };
 
 struct ImageHead {
     uint uv[2];          // the corners' u and v, in words from `skin`: two sets
@@ -28,6 +28,7 @@ struct ImageHead {
 };
 static const uint kHeadLines = 1u;  // SurfaceLines come after the images
 static const uint kHeadSky = 2u;    // the image is a sky's, which is read by the direction from the middle of what shows it
+static const uint kHeadSheet = 4u;  // a SurfaceSheet comes last
 static const uint kHeadStride = 8u;
 static const uint kHeadLater = 16u;  // a bit for each kind of its images after Cut, for which a look's flags have no room
 
@@ -39,6 +40,15 @@ struct SurfaceLines {
     uint pad[3];
 };
 
+struct SurfaceSheet {
+    float3 color;        // what is left of the light that goes through it, as stated;
+    float share;         // and how much does
+    uint own;            // 1: of the colour that the surface has there; 0: that is all of it
+    uint pad[7];
+};
+// Of a surface that light goes through (kSheet), as wearImages leaves it: the colour of that light, and its share.
+static float4 sSheet = 0.0;
+
 // Whether a package's shader gives its material, whose record engine.materials holds (prepare.h, kWearsShader): of a look
 // without images, whose first entry's place the bit takes.
 bool wearsShader(Look d) { return (d.meta.x & (kImageKinds << 2 | kFlagMore)) == 0u && (d.meta.x >> kFirstImageFrom & 1u) != 0u; }
@@ -48,10 +58,12 @@ bool wearsShader(Look d) { return (d.meta.x & (kImageKinds << 2 | kFlagMore)) ==
 PER_PIXEL bool hasImages(uint flags) { return (flags & (kImageKinds << 2 | kFlagMore)) != 0u; }  // or what else the entries say
 PER_PIXEL bool leansBy(uint flags) { return (flags >> 2 & 1u << uint(ImageKind.Normal)) != 0u; }
 PER_PIXEL bool isCut(uint flags) { return (flags >> 2 & kCutKind) != 0u; }
+PER_PIXEL bool isSheet(Look d) { return (d.meta.y & kSheet) != 0u; }
 #else
 PER_PIXEL bool hasImages(uint flags) { return false; }
 PER_PIXEL bool leansBy(uint flags) { return false; }
 PER_PIXEL bool isCut(uint flags) { return false; }
+PER_PIXEL bool isSheet(Look d) { return false; }
 #endif
 
 PER_PIXEL float2 cornerUv(ImageHead h, uint i, uint set) {
@@ -200,6 +212,7 @@ PER_PIXEL bool wearImagesAt(inout Look d, Placed place, DrawRec* draws, Corners 
         d.base.rgb *= c.rgb;
         if ((d.meta.x & 1u) != 0u) d.base.a *= c.a;
     }
+    float4 sheet = 1.0;  // what the images make of it
     bool leans = false;
     uint have = 2u;
     float2 uv = 0.0, ux = 0.0, uy = 0.0;
@@ -266,6 +279,12 @@ PER_PIXEL bool wearImagesAt(inout Look d, Placed place, DrawRec* draws, Corners 
             case ImageKind::Specular:
                 d.params.w = specularOf(d) * c.a - 1.0;
                 break;
+            case ImageKind::Translucency:
+                sheet.a = c.a;
+                break;
+            case ImageKind::TranslucentColor:
+                sheet.rgb = c.rgb;
+                break;
             default: break;
         }
     }
@@ -279,6 +298,11 @@ PER_PIXEL bool wearImagesAt(inout Look d, Placed place, DrawRec* draws, Corners 
         const float2 dx = (b * wx.y + c * wx.z) * l.every, dy = (b * wy.y + c * wy.z) * l.every;
         const float along = linesCover(at.x, float2(dx.x, dy.x), l.width), across = linesCover(at.y, float2(dx.y, dy.y), l.width);
         d.base.rgb = lerp(d.base.rgb, l.color, (along + across - along * across) * l.opacity);
+    }
+    if ((head.bits & kHeadSheet) != 0u) {
+        const SurfaceSheet s = *(SurfaceSheet*)((SurfaceImage*)draws + (d.meta.x >> kFirstImageFrom) + 1 + countbits(told) + countbits(later) + (head.bits & kHeadLines));
+        sheet *= float4(s.color, s.share);
+        sSheet = float4(toLight(s.own != 0u ? sheet.rgb * d.base.rgb : sheet.rgb), sheet.a);
     }
     if (lookTurnsAtPixel(d.meta.x)) d.base.rgb = toLight(d.base.rgb);  // whole now
     return leans;

@@ -36,7 +36,7 @@ float depthAt(float3 at) { return dot(g.shaded->step[0].camPos.xyz - at, g.shade
 // A triangle as each of its samples has it.
 struct Seen {
     Placed place;
-    bool lit;
+    bool lit, sheet;
     Corners t;
     float3 flat;
 };
@@ -44,6 +44,7 @@ Seen seenOf(uint id, Chunk chunk) {
     Seen o;
     o.place = placeOf(chunk);
     o.lit = (chunk.looks & kFlagDisplay) == 0u;
+    o.sheet = o.lit && (chunk.looks & kFlagMore) != 0u && (lookWord(chunk) & kSheet) != 0u;
     o.t = cornersOf(id, chunk, o.place);
     const float3 flat = o.place.normal(cross(o.t.pb - o.t.pa, o.t.pc - o.t.pa));
     o.flat = flat / max(length(flat), 1e-30);
@@ -95,7 +96,7 @@ bool findOne(int2 p) {
     const Seen v = seenOf(one, chunkOf(g.shaded, one));
     const float3 w = v.t.shares(float2(p) + middle(covered), pictureSize());
     g.k.Store(p, packK(depthAt(v.place.point(v.t.point(w))), v.flat, 1u));
-    g.s.Store(p, packS(normalOf(v, w), covered, 0u, v.lit, behind(v), one));
+    g.s.Store(p, packS(normalOf(v, w), covered, 0u, v.lit, behind(v), v.sheet, one));
     return true;
 }
 
@@ -106,7 +107,7 @@ void find(int2 p) {
     // Each triangle is read once, for all of its samples, which stay together.
     float3 at[4], flat[4];
     Found found[4];
-    uint count = 0, todo = covered, lit = 0, back = 0;
+    uint count = 0, todo = covered, lit = 0, back = 0, sheet = 0;
     while (todo != 0u) {
         const uint which = id[firstbitlow(todo)];
         const Chunk chunk = chunkOf(g.shaded, which);
@@ -124,6 +125,7 @@ void find(int2 p) {
         todo &= ~(t.samples | 1u << t.first);  // with its own, whatever the target reads the second time: a loop without an end hangs the card
         if (v.lit) lit |= t.samples;
         if (behind(v)) back |= t.samples;
+        if (v.sheet) sheet |= t.samples;
         const float3 mean = t.at / float(countbits(t.samples)), normal = normalize(t.normal);
         const float near = kNear * camera->pixel * (camera->perspective != 0.0 ? depthAt(mean) : 1.0);
         uint k = 0;
@@ -172,7 +174,7 @@ void find(int2 p) {
             depth = depthAt(at[of]), up = flat[of];
         }
         const uint2 a = packK(depth, up, k == 0u ? count : 0u);
-        const uint2 b = packS(normalize(f.normal), f.samples, named, (lit >> of & 1u) != 0u, (back >> of & 1u) != 0u, id[of]);
+        const uint2 b = packS(normalize(f.normal), f.samples, named, (lit >> of & 1u) != 0u, (back >> of & 1u) != 0u, (sheet >> of & 1u) != 0u, id[of]);
         if (k == 0u) g.k.Store(p, a), g.s.Store(p, b);
         else g.rest[rest + k - 1u] = uint4(a, b);
     }

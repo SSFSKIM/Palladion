@@ -131,6 +131,8 @@ interface IArriving {
     float share(uint lamp);
 #ifdef VIEW_ALL_ROUND
     Round around(Lit* lit, float up);
+    // The parts that arrive at its other side, of a sheet; `up`: its normal's z there.
+    float4 behind(Lit* lit, float up);
     float4 mirrored(Lit* lit);
 #endif
 }
@@ -138,6 +140,7 @@ struct AllArrives : IArriving {
     float share(uint lamp) { return 1.0; }
 #ifdef VIEW_ALL_ROUND
     Round around(Lit* lit, float up) { return allArrives(up); }
+    float4 behind(Lit* lit, float up) { return float4(openSky(up), 1.0); }
     float4 mirrored(Lit* lit) { return 0.0; }
 #endif
 }
@@ -190,17 +193,26 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, 
         shapeLobe(lobe, s, table);
     }
     float3 light = s.emitted;
+    const float3 through = matteShare(s.through, lobe.reflected);
+    const bool sheet = any(through > 0.0);
 #ifdef VIEW_ALL_ROUND
     AroundLight* glints = (AroundLight*)(uint64_t(shapes) + uint64_t(kLobeTableBytes));
     if (round) light += allRound(around, (lit->kinds & kApart) != 0u, glints, s, lobe, arriving.around(lit, s.normal.z), arriving.mirrored(lit)) * open;
+    if (round && sheet) {
+        const float4 part = arriving.behind(lit, -s.normal.z);
+        light += through * (around->overhead.rgb * part.x + around->horizon.rgb * part.y + around->ground.rgb * part.z + around->fill.rgb * (max(1.0 - dot(around->lean.xyz, s.normal), 0.0) * part.w)) * open;
+    }
 #endif
-    if (!round) light += evenLight(s, lobe, env * open).total();
+    if (!round) light += evenLight(s, lobe, env * open).total() + through * env * open;
     const PixelOn pixel = pixelOn(lit, s.position, flat);
     const uint2 mine = lampsFor(lit, thing);
     for (uint k = 0; k < lit->lamps; ++k) {
         if (!hasLamp(mine, k)) continue;
         const LampLight one = lampLight<kLitLamps>(s, lobe, lamps[k], pixel);
-        if (one.cosine > 0.0) light += one.total() * arriving.share(k);
+        // It stands on one side of a sheet, whose share is asked from there; of one that both sides see it is held to be the same.
+        const float3 behind = sheet ? lampBehind<kLitLamps>(s, through, lamps[k], pixel) : 0.0;
+        if (one.cosine > 0.0) light += (one.total() + behind) * arriving.share(k);
+        else if (any(behind > 0.0)) light += behind * arriving.share(k);
     }
     return light;
 }

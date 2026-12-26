@@ -124,6 +124,7 @@ Met metAt(Hit h, float3 from, float3 way, float wide) {
     holdMaterial(d);
     const float3 at = from + way * h.far;
     o.s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, at, normal, -way, specularOf(d));
+    if (isSheet(d)) asSheet(o.s, sSheet, d.params.x);
     o.shut = d.params.z;
     const float3 large = abs(at);
     o.from = at + o.flat * (8.0 / 8388608.0 * max(max(large.x, large.y), max(large.z, h.far)) + 1e-5 * h.far);

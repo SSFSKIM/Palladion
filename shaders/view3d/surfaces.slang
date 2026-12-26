@@ -25,6 +25,7 @@ struct Surface {
     uint seen;      // those whose places are on its plane: all of them, or the one where the point is
     bool lit;       // not one that has its light already (display-referred), which asks for none
     bool back;      // the triangle is seen from behind
+    bool sheet;     // light goes on through it: a lamp behind it, or anything there, lights it too
     uint triangle;  // its number (shade.slang), at the point or at the first sample: with that, the draw
     uint index;     // in `rest`; kFirstSurface for a pixel's first
 };
@@ -60,19 +61,20 @@ float3 fromOctahedral(uint p, uint bits) {
 
 // x of k: the depth; y: the flat normal in 28 bits, and the pixel's number of surfaces, 0 to 4, in the upper 4.
 // x of s: the shading normal in 22 bits, the samples in 4, and in 3 whose place the point is: 0 the mean of the samples',
-// else 1 + a sample's; and in the next two whether it is lit, and seen from behind. y: the triangle.
+// else 1 + a sample's; and in the next three whether it is lit, seen from behind, and a sheet. y: the triangle.
 uint2 packK(float depth, float3 flat, uint count) { return uint2(asuint(depth), octahedral(flat, 14) | count << 28); }
-uint2 packS(float3 normal, uint samples, uint at, bool lit, bool back, uint triangle) {
-    return uint2(octahedral(normal, 11) | samples << 22 | at << 26 | (lit ? 1u << 29 : 0u) | (back ? 1u << 30 : 0u), triangle);
+uint2 packS(float3 normal, uint samples, uint at, bool lit, bool back, bool sheet, uint triangle) {
+    return uint2(octahedral(normal, 11) | samples << 22 | at << 26 | (lit ? 1u << 29 : 0u) | (back ? 1u << 30 : 0u) | (sheet ? 1u << 31 : 0u), triangle);
 }
 bool isLit(uint2 s) { return (s.x >> 29 & 1u) != 0u; }
+bool isThrough(uint2 s) { return s.x >> 31 != 0u; }
 Surface unpackSurface(uint2 k, uint2 s, uint index) {
     Surface o;
     o.depth = asfloat(k.x);
     o.flat = fromOctahedral(k.y, 14);
     o.normal = fromOctahedral(s.x, 11);
     o.samples = s.x >> 22 & 15u;
-    o.lit = isLit(s), o.back = (s.x >> 30 & 1u) != 0u;
+    o.lit = isLit(s), o.back = (s.x >> 30 & 1u) != 0u, o.sheet = isThrough(s);
     const uint at = s.x >> 26 & 7u;
     float2 sum = 0.0;
     [ForceUnroll] for (uint i = 0; i < 4; ++i)

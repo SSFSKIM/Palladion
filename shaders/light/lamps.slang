@@ -38,6 +38,7 @@ struct Scattering {
     float f90;        // and at the edge
     float width;      // GGX's alpha, at least 0.002
     float3 emitted;   // radiance, pre-exposed
+    float3 through;   // of a thin sheet: what it scatters evenly of the light that falls on its other side; else 0
 };
 
 // The metal and roughness material of today's surfaces. `specular`: how much white gloss it has, 1 that of glass or of paint.
@@ -53,7 +54,14 @@ Scattering metalRough(float3 base, float metal, float roughness, float3 emitted,
     s.f90 = mirroredEdge(metal, specular);
     s.width = max(roughness * roughness, 0.002);
     s.emitted = emitted;
+    s.through = 0.0;
     return s;
+}
+// Of a thin sheet: of what it scatters evenly the share `sheet.a` goes on through it, in the colour `sheet.rgb`.
+[ForceInline]
+void asSheet(inout Scattering s, float4 sheet, float metal) {
+    s.diffuse *= 1.0 - sheet.a;
+    s.through = sheet.rgb * (sheet.a * (1.0 - metal));
 }
 
 // The width of the highlight once the normals inside the pixel are averaged into it (Tokuyoshi and Kaplanyan, "Improved
@@ -650,6 +658,15 @@ LampLight lampLight<let KINDS : uint>(Scattering s, Lobe lobe, Lamp lamp, PixelO
     if ((lamp.flags & kLampLessMatte) != 0u) o.diffuse *= lamp.less;
     if ((lamp.flags & kLampLessMirrored) != 0u) o.mirrored *= lamp.less;
     return o;
+}
+// What a sheet sends of a lamp behind it, unblocked; `through`: what it scatters of that light, before the cosine (matteShare).
+[ForceInline]
+float3 lampBehind<let KINDS : uint>(Scattering s, float3 through, Lamp lamp, PixelOn pixel) {
+    s.normal = s.toEye = -s.normal, s.nv = s.width = 1.0, s.f0 = 0.0, s.f90 = 0.0;
+    Lobe lobe = (Lobe)0;
+    lobe.matte = through;
+    const LampLight o = lampLight<KINDS>(s, lobe, lamp, pixel);
+    return o.cosine > 0.0 ? o.diffusePart() : 0.0;
 }
 [ForceInline]
 LampLight lampLight<let KINDS : uint>(Scattering s, Lobe lobe, Lamp lamp) { return lampLight<KINDS>(s, lobe, lamp, pointOn()); }

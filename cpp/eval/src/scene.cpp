@@ -1624,7 +1624,7 @@ bool Preparer::geometry(std::uint32_t i) {
             return invalid(name + ": closed_box is no box", std::int32_t(i));
         }
       }
-      p.casts_shadows = s.casts_shadows();
+      p.casts_shadows = s.casts_shadows(), p.own_through = s.own_through();
       if (s.color_by() && !color_by(i, *s.color_by())) return false;
       if (const S::SurfaceLines* l = s.lines(); l && s.shader() == 0xFFFFFFFFu)  // a shader gives all of a look
         p.lines = NodePrep::LinesPrep{l->u(), l->v(), {float(l->color()->x()), float(l->color()->y()), float(l->color()->z()), float(l->opacity())}, float(l->width())};

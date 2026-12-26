@@ -144,9 +144,9 @@ struct ImageHead {
   std::uint32_t bits;            // kHead...
   float scale, shift;            // of the number: which make its place in the colours of it
 };
-// Whether SurfaceLines come after the images; whether its image is a sky's (scene::shows_sky); from kHeadStride on how many words
+// Whether SurfaceLines come after the images; whether its image is a sky's (scene::shows_sky); whether a SurfaceSheet comes last; from kHeadStride on how many words
 // the numbers are apart; and from kHeadLater on a bit for each kind of its images that comes after Cut (SurfaceMapKind).
-inline constexpr std::uint32_t kHeadLines = 1, kHeadSky = 2, kHeadStride = 8, kHeadLater = 16;
+inline constexpr std::uint32_t kHeadLines = 1, kHeadSky = 2, kHeadSheet = 4, kHeadStride = 8, kHeadLater = 16;
 struct SurfaceImage {
   float u[3], strength, v[3];
   std::uint32_t bits;
@@ -158,7 +158,11 @@ struct SurfaceLines {  // after the images'
   float width;              // px
   std::uint32_t pad[3];
 };
-static_assert(sizeof(ImageHead) == 48 && sizeof(SurfaceImage) == 48 && sizeof(SurfaceLines) == 48);
+struct SurfaceSheet {  // scene::Material's through, its colour as stated and through_own
+  float color[3], share;
+  std::uint32_t own, pad[7];
+};
+static_assert(sizeof(ImageHead) == 48 && sizeof(SurfaceImage) == 48 && sizeof(SurfaceLines) == 48 && sizeof(SurfaceSheet) == 48);
 // shaders/rays/let_by.slang: an image that lets light through its surface, for a kernel that asks rays.
 struct RayImage {
   SurfaceImage image;

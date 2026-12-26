@@ -34,8 +34,11 @@ bool has(const scene::Scene3& s, schema::LightKind kind) {
 bool has_panel(const scene::Scene3& s) {
   return std::ranges::any_of(s.lamps, [](const scene::Lamp& l) { return l.kind != schema::LightKind::Directional; });
 }
+bool has_sheet(const scene::Scene3& s) {
+  return std::ranges::any_of(s.runs, [](const auto& p) { return p.run->images && std::ranges::any_of(p.run->draws, scene::is_sheet); });
+}
 bool needs_lit(const scene::Scene3& s) {
-  return has_panel(s) || reach_bytes(s) || lit_apart(s) || std::ranges::any_of(s.lamps, [](const scene::Lamp& l) {
+  return has_panel(s) || has_sheet(s) || reach_bytes(s) || lit_apart(s) || std::ranges::any_of(s.lamps, [](const scene::Lamp& l) {
            return (l.kind == schema::LightKind::Directional && l.angular_size != 0 && l.angular_size != float(ir::kSunAngularSize)) ||
                   std::ranges::any_of(l.value.values, [](const scene::LampValue& v) { return v.specular != 1 || v.diffuse != 1; });
          });
@@ -201,7 +204,8 @@ std::string refusal(const SizeContext& c, const FrameData& f) {
 }
 
 std::string needed(const FrameData& f) {
-  return has_panel(*f.source->scene3) ? "tier1.lamps: a Rectangle or a Ball light is drawn where shadows are, by engine.lit3d alone" : "";
+  return has_panel(*f.source->scene3) ? "tier1.lamps: a Rectangle or a Ball light is drawn where shadows are, by engine.lit3d alone"
+         : has_sheet(*f.source->scene3) ? "a thin sheet that light goes through is drawn where shadows are, by engine.lit3d alone" : "";
 }
 
 namespace {

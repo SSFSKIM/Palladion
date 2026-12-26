@@ -89,7 +89,7 @@ struct Spot {
     float3 lift;          // and the way there
     float3 across, down;  // the pixel's two sides on the surface's plane
     Within within;        // and how much of them is its own
-    bool both;            // it is asked about a lamp behind it, too, as seen from there: a leaf that light falls through
+    bool both;            // it is asked about a lamp behind it, too, as seen from there: a sheet, or what a shader may light so
     float3 start(float2 pixel) {  // of a ray from a place in the pixel, before its lift
         const float2 o = within.at(pixel);
         return at + across * o.x + down * o.y;
@@ -117,7 +117,7 @@ Spot spotOf(ShadowFrame* f, uint2 p, Surface s) {
     const float3 large = max(abs(o.at), abs(c.origin));
     o.off = max(kBits * max(max(large.x, large.y), max(large.z, s.depth)), kAside * sqrt(min(dot(o.across, o.across), dot(o.down, o.down))));
     o.lift = lifted(way, s.flat, o.off), o.within = within(s);
-    o.both = f->answers != 0u && answersLight(f, s);
+    o.both = s.sheet || f->answers != 0u && answersLight(f, s);
 #ifdef MOVES
     uint4* moves = (uint4*)(uint64_t(f) + uint64_t(f->moves));
     uint whose = surfaceDraw((uint*)(moves + 1u + 3u * kMoments * moves->x), s);

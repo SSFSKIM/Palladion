@@ -28,7 +28,7 @@ inline constexpr std::uint32_t kFlagTranslucent = 1, kFlagDisplay = 2, kFlagGlas
 // Of a draw's flags beside a chunk's run (abi::kRunFrom), which has no first entry.
 inline constexpr std::uint32_t kFlagColoured = 1u << 10;
 // Whether its entries say more than its images of the flags' kinds: lines, a colour at each corner, a number there that its colour
-// follows, or an image of a further kind (ImageHead).
+// follows, an image of a further kind (ImageHead), or that it is a sheet (kSheet).
 inline constexpr std::uint32_t kFlagMore = 1u << 11;
 // Between the first two and the others, a bit for each kind of image on the surface (schema::SurfaceMapKind); above all, the first of its entries.
 inline constexpr std::uint32_t kImageKindsFrom = 2, kFirstImageFrom = 12;
@@ -36,8 +36,10 @@ inline constexpr std::uint32_t kImageKindsFrom = 2, kFirstImageFrom = 12;
 inline constexpr std::uint32_t kWearsShader = 1u << kFirstImageFrom;
 // Of a look's meta[1]: the surface is in light's way.
 inline constexpr std::uint32_t kCasts = 2;
+// And light goes on through it (scene::is_sheet).
+inline constexpr std::uint32_t kSheet = 4;
 inline bool says_more(const scene::Draw3& d) {
-  return d.lines || d.vertex_colors || (d.color_by && d.color_by->value > schema::SurfaceValue::Z) ||
+  return d.lines || d.vertex_colors || scene::is_sheet(d) || (d.color_by && d.color_by->value > schema::SurfaceValue::Z) ||
          (!d.maps.empty() && d.maps.back().kind > schema::SurfaceMapKind::Cut);  // in the order of their kinds
 }
 static_assert(LOOK_SHOWN == kFlagDisplay && LOOK_SAYS_MORE == kFlagMore && LOOK_COLOUR_IMAGE == 1u << kImageKindsFrom << std::uint32_t(schema::SurfaceMapKind::Color) &&

@@ -59,6 +59,11 @@ bool isCopy(Shaded* v, uint id) { return (id - 1u) >> v->bits >= v->count + v->p
 #include "images.slang"
 float2 pictureSize() { return float2(SHADED->step[0].size.xy); }
 Look lookOf(Chunk c) { return lookOf(SHADED->runs, c.looks, lookIn(c), SHADED->step); }
+// Of that look, meta.y alone.
+uint lookWord(Chunk c) {
+    Run* r = SHADED->runs + (c.looks >> kRunFrom);
+    return r->looks[lookIn(c) - r->first].meta.y;
+}
 Placed placeOf(Chunk c) { return placeOf(SHADED->runs, c.places, c.place, SHADED->step); }
 Corners cornersOf(uint id, Chunk chunk, Placed place) {
     const Mesh mesh = ((Mesh*)(SHADED + 1))[chunk.mesh];

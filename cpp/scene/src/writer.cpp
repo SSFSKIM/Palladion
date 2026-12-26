@@ -3663,6 +3663,13 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
     if (d.shader->point == S::ShaderPoint::SurfaceMaterial) d.material.metalness = 0, d.material.roughness = 1;  // the shader's to say
   }
   d.domain = p.domain == S::RadiometricDomain::Inherit ? S::RadiometricDomain::SceneReferred : p.domain;
+  if (const float through = f32(clamp01(n[P::Translucency][0])); through > 0 && d.domain == S::RadiometricDomain::SceneReferred) {
+    const auto& color = n[P::TranslucentColor];
+    d.material.through = through, d.material.through_own = p.own_through;
+    d.material.through_color = {f32(clamp01(color[0])), f32(clamp01(color[1])), f32(clamp01(color[2]))};
+  } else {
+    std::erase_if(d.maps, [](const SurfaceMap& m) { return m.kind == S::SurfaceMapKind::Translucency || m.kind == S::SurfaceMapKind::TranslucentColor; });
+  }
   if (d.domain == S::RadiometricDomain::DisplayReferred) {  // drawn unlit: these show nothing
     d.material.metalness = 0;
     d.material.roughness = 0;

@@ -20,6 +20,7 @@ struct ArrivesAt : IArriving {
     }
 #ifdef VIEW_AROUND
     Round around(Lit* lit, float up) { return roundIn(lit->around, p, at, leans, up); }
+    float4 behind(Lit* lit, float up) { return float4(openSky(up), 1.0); }
     float4 mirrored(Lit* lit) { return mirrorIn(lit->mirror, p, at); }
 #endif
 };
@@ -67,6 +68,7 @@ Scattering scatteringOf(SurfaceCamera* camera, Lit* lit, Surface f, int2 p, out 
     }
 #endif
     Scattering s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, at, normal, toEye, specularOf(d));
+    if (isSheet(d)) asSheet(s, sSheet, d.params.x);
 #ifdef VIEW_MATERIALS
     s.width = widthInPixel(s.width, 0.0, spread);
 #endif
@@ -100,7 +102,7 @@ bool litWhole(Shaded* shaded, int2 p, float3 background, out float4 colour, out 
     Surface f;
     f.depth = asfloat(k.x), f.flat = fromOctahedral(k.y, 14), f.normal = fromOctahedral(s.x, 11);
     f.samples = f.seen = 15u, f.place = 0.5;
-    f.lit = isLit(s), f.back = false, f.triangle = s.y, f.index = kFirstSurface;
+    f.lit = isLit(s), f.back = false, f.sheet = isThrough(s), f.triangle = s.y, f.index = kFirstSurface;
     colour = surfaceLight(lit, f, p);
     draw = drawOf(shaded, f.triangle) + 1u;
     return true;

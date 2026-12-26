@@ -413,6 +413,12 @@ struct Material {
   float metalness = 0, roughness = 0;
   Vec3 emission{};
   float specular = 1;  // 0 or more; no FrameSnapshot holds another
+  /// Of a thin sheet (is_sheet) the share, 0 to 1, of what it scatters evenly that goes on through it, 0 of all others; and the
+  /// colour of that light, linear, from 0 to 1: with `through_own` what of the surface's own colour at the place, else alone. No
+  /// FrameSnapshot holds one.
+  float through = 0;
+  Vec3 through_color{1, 1, 1};
+  bool through_own = true;
 };
 
 /// A surface's colour by the number at each of its points (snapshot.fbs ValueColor): the list's colour at the number's
@@ -512,6 +518,8 @@ struct Draw3 {
   bool glass = false;          // of a translucent one: it is never opaque in the whole scene, not only fading now
   std::uint32_t entity = 0;
 };
+/// Whether light that falls on one side of it comes out on the other: a lamp behind it lights it, too.
+inline bool is_sheet(const Draw3& d) { return d.material.through > 0; }
 /// The mesh on which the camera sees a sky's picture (Scene3::picture): a box of side 2 that is seen from inside, which no
 /// package holds and every renderer has by this name. Its one draw is as large as the camera sees far and stands wherever
 /// that does, turned as the sky is, so that it moves over the picture as any other thing. Its image is the sky's, read by
@@ -556,7 +564,7 @@ struct Run3 {
   bool formula = false;      // is a kernel surface,
   bool sampled = false;      // is a Shape,
   bool coloured = false;     // has a colour by value,
-  bool images = false;       // or images on it, lines, or a colour by numbers or colours of its own,
+  bool images = false;       // or images on it, lines, or a colour by numbers or colours of its own, or is a sheet (is_sheet),
   bool shaded = false;       // or a shader's material
   bool copied = false;       // is drawn for the rows of a table
   double reach = 0;          // the largest coordinate of a place in it; infinity where one or a matrix is not finite
