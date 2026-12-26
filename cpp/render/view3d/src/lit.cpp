@@ -118,7 +118,8 @@ namespace {
 // lamps_of.slang's.
 struct Round {  // LitRound there
   Bytes rest = 0, part = 0, a = 0, b = 0;  // an address, handles; 0: all of it arrives
-  U room = 0, pad = 0;                     // records of the first
+  U room = 0, size = 0;                    // records of the first; the picture's, width | height << 16
+  Bytes knots = 0;                         // an address; 0: the textures have every pixel's
 };
 struct Lit {
   Bytes camera = 0;
@@ -152,8 +153,10 @@ constexpr U kSeen[] = {SurfacesK, SurfacesS, SurfacesMore, SurfacesRest}, kShare
 
 void read(PassTemplate& pass, const NodeShape& node, U port, std::span<const U> components, U stage) {
   if (port >= node.inputs.size()) return;  // engine.lit3d.wide's has no fifth
-  for (U e = 0; e < node.inputs[port].size(); ++e)
+  for (U e = 0; e < node.inputs[port].size(); ++e) {
     for (const U component : components) pass.uses.push_back({SlotRef::input(port, std::int32_t(e), component), gpu::Access::Read, stage});
+    if (node.inputs[port][e].form == kKnottedForm) pass.uses.push_back({SlotRef::input(port, std::int32_t(e), AroundKnots), gpu::Access::Read, stage});
+  }
 }
 }  // namespace
 
@@ -189,6 +192,53 @@ std::string needed(const FrameData& f) {
 }
 
 namespace {
+// The see-through draws that stand in light's way, as boxes: which one a lamp stands in. The smallest, where it is in several.
+struct SeenThrough {
+  struct Box {
+    std::array<double, 12> to{};  // the scene's space to that where the box is 0 to 1, by rows
+    double size = 0;
+    U draw = 0;
+  };
+  std::vector<Box> boxes;
+  SeenThrough(const FrameData& f, U step) {
+    const scene::Scene3& s = *f.source->scene3;
+    if (std::ranges::none_of(s.lamps, [](const scene::Lamp& l) { return l.kind == schema::LightKind::Ball || l.kind == schema::LightKind::Rectangle; })) return;
+    s.each_draw([&](U k, const scene::Draw3& d) {
+      if (!d.translucent || !d.casts_shadows || d.kind != scene::Draw3::Kind::Mesh) return;
+      const regions::Box& has = f.mesh(k).bounds;
+      const scene::Mat4 m = seen_from(d.model.at(std::min<std::size_t>(step, d.model.size() - 1)), s.origin);
+      std::array<std::array<double, 3>, 3> side{};
+      std::array<double, 3> from{m[12], m[13], m[14]};
+      for (int c = 0; c < 3; ++c)
+        for (int r = 0; r < 3; ++r) side[c][r] = m[4 * c + r] * (double(has.hi[c]) - has.lo[c]), from[r] += m[4 * c + r] * double(has.lo[c]);
+      const auto cross = [](const std::array<double, 3>& a, const std::array<double, 3>& b) {
+        return std::array<double, 3>{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+      };
+      const auto dot = [](const std::array<double, 3>& a, const std::array<double, 3>& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+      const double size = dot(side[0], cross(side[1], side[2]));
+      if (!(std::abs(size) > 0)) return;  // flat, or of no size: nothing stands in it
+      Box b{{}, std::abs(size), k};
+      for (int c = 0; c < 3; ++c) {
+        const auto up = cross(side[(c + 1) % 3], side[(c + 2) % 3]);
+        for (int r = 0; r < 3; ++r) b.to[4 * c + r] = up[r] / size;
+        b.to[4 * c + 3] = -dot(up, from) / size;
+      }
+      boxes.push_back(b);
+    });
+  }
+  U of(const light::Vec3& at) const {
+    const Box* in = nullptr;
+    for (const Box& b : boxes) {
+      bool here = true;
+      for (int c = 0; here && c < 3; ++c) {
+        const double x = b.to[4 * c] * at[0] + b.to[4 * c + 1] * at[1] + b.to[4 * c + 2] * at[2] + b.to[4 * c + 3];
+        here = x > 0 && x < 1;
+      }
+      if (here && (!in || b.size < in->size)) in = &b;
+    }
+    return in ? in->draw + 1 : 0;
+  }
+};
 bool lobes(const FrameData& f) { return has_panel(*f.source->scene3) || !f.view3d.around.empty(); }
 }  // namespace
 
@@ -219,6 +269,7 @@ void put(const FrameData& f, U k, U light, U width, std::byte* to) {
   to += sizeof camera;
   // The step's own light, exposed as the step has it, with the size that the scene gives the lamp.
   const StepUniforms& step = f.view3d.steps.at(light);
+  const SeenThrough through(f, std::min(light, f.view3d.steps3d - 1));
   for (U l = 0; l < f.view3d.lights; ++l) {
     const auto& d = step.lightDir[l];
     const auto& e = step.lightE[l];
@@ -232,7 +283,8 @@ void put(const FrameData& f, U k, U light, U width, std::byte* to) {
         : of.kind == schema::LightKind::Ball
             ? light::ball(v->at, v->radius, {-v->direction[0], -v->direction[1], -v->direction[2]}, v->angle, v->softness, much, 1, 1)
             : light::directional({d[0], d[1], d[2]}, much, 1, of.angular_size, 1);
-    const light::LampRecord lamp = light::with_parts(whole, v->diffuse, v->specular);
+    light::LampRecord lamp = light::with_parts(whole, v->diffuse, v->specular);
+    if (lamp.kind == light::kRectangle || lamp.kind == light::kSphere) lamp.flags |= through.of(lamp.at) << light::kWithinFrom;
     std::memcpy(to, &lamp, sizeof lamp);
     to += sizeof lamp;
   }
@@ -264,7 +316,11 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
   const auto bytes_of = [&](U at) { return c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + at].slot].bytes; };
   const auto round = [&](U port, U k) {
     const U rest = use(port, k, AroundRest);
-    return Round{e.address(rest), e.handle(use(port, k, AroundLightPart)), e.handle(use(port, k, AroundA)), e.handle(use(port, k, AroundB)), U(bytes_of(rest) / kAroundBytes)};
+    const U light = use(port, k, AroundLightPart);
+    const auto& of = c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + light].slot];
+    const bool knotted = std::ranges::contains(c.tmpl.uses, SlotRef::input(port, std::int32_t(k), AroundKnots), &UseTemplate::slot);
+    return Round{e.address(rest), e.handle(light), e.handle(use(port, k, AroundA)), e.handle(use(port, k, AroundB)), U(bytes_of(rest) / kAroundBytes),
+                 of.texture.width | of.texture.height << 16, knotted ? e.address(use(port, k, AroundKnots)) : 0};
   };
   const auto shares = [&](U port, U first, U nodes) {  // no more than `refusal` lets by
     LampShares out;
@@ -323,6 +379,10 @@ void register_lit_kind(Registry& r) {
   b = a, b.name = "open 2";
   others.name = "rest", others.kind = gpu::SlotKind::Bytes, others.record_bytes = kAroundBytes, others.defined_by = "light";
   require(r.add_form({.id = kAroundForm, .components = {first, a, b, others}, .rounding = "", .lies_as_inputs = true}, &error));
+  Component knots;
+  knots.name = "knots", knots.kind = gpu::SlotKind::Bytes, knots.record_bytes = 16;
+  first.defined_by = a.defined_by = b.defined_by = others.defined_by = "knots";
+  require(r.add_form({.id = kKnottedForm, .components = {first, a, b, others, knots}, .rounding = "", .lies_as_inputs = true}, &error));
   Component made;
   made.name = "first", made.format = gpu::Format::RGBA32Uint, made.usage = gpu::kTexSampled | gpu::kTexStorage | gpu::kTexCopySrc;
   Component made_others;

@@ -16,7 +16,9 @@
 struct LitRound {
     uint4* rest;   // 0: all of the light arrives
     DescriptorHandle<Texture2D<float4>> part, a, b;
-    uint room, pad;  // records of `rest`
+    uint room;       // records of `rest`
+    uint size;       // of the picture, width | height << 16
+    uint4* knots;    // Knots::at, or 0: every pixel's light is in the textures
 };
 
 // Lies before the view's Shaded, and is written with it (addresses.slang; lit_step::head).
@@ -45,8 +47,13 @@ Round roundIn(LitRound at, int2 p, Surface s, bool leans, float up) {
     Round o = (Round)0;
     o.about = facing(s.normal, s.flat);
     if (s.index == kFirstSurface) {
-        const int3 t = int3(p, 0);
-        o.part = at.part.Load(t), o.opens.a = at.a.Load(t), o.opens.b = at.b.Load(t);
+        const Knots knots = { at.knots, uint2(at.size & 0xffffu, at.size >> 16) };
+        if (uint64_t(at.knots) != 0u && !knots.apart(p)) {
+            knots.between(p, o.part, o.opens);
+        } else {
+            const int3 t = int3(p, 0);
+            o.part = at.part.Load(t), o.opens.a = at.a.Load(t), o.opens.b = at.b.Load(t);
+        }
     } else if (s.index < at.room) {
         const uint4 r = at.rest[s.index];
         o.part = aroundOf(r.xy), o.opens = opensOf(r.zw);
