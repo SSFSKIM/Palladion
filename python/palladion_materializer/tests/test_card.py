@@ -70,8 +70,7 @@ def test_words_become_a_picture_a_mesh_and_bones(card):
     assert len(ran) == 4 and ran[0]["seed"] != ran[1]["seed"] and ran[0]["size"] == [1312, 1056]
     entry = read_lock(lock).assets["a/mesh"]
     said = entry["provenance"]
-    assert said["provider_ids"]["pixal3d"] == "sha256:" + FILES["pixal3d"].sha256
-    assert said["provider_ids"]["comfyui"] == PROGRAMS["comfyui"].commit
+    assert said["provider_ids"]["stood in for"] == "pixal3d" and said["provider_ids"]["code"] == bundle()[0]
     assert said["account"] == "open:card" and said["machine"]["per_hour"] == "3600"
     assert Decimal(said["cost"]["amount"]) == Decimal(said["machine"]["seconds"])  # at a dollar a second
     assert entry["media"]["gives"] == "solid" and entry["media"]["triangles"] == 12
@@ -128,9 +127,9 @@ def test_jobs_of_two_askers_share_one_worker_which_then_goes(card):
     first.communicate(timeout=60)
     assert first.returncode == 0 and len(card.workers()) == 1 and len({r["worker"] for r in card.ran()}) == 1
     until = time.monotonic() + 10
-    while (said := json.loads(card.cli("card", "status").stdout))["lanes"] != {"all": "ended"} and time.monotonic() < until:
+    while set((said := json.loads(card.cli("card", "status").stdout))["lanes"].values()) != {"ended"} and time.monotonic() < until:
         time.sleep(0.3)
-    assert said["lanes"] == {"all": "ended"} and [r["ok"] for r in said["last"]] == [True, True]
+    assert set(said["lanes"].values()) == {"ended"} and [r["ok"] for r in said["last"]] == [True, True]
 
 
 def test_each_lane_has_its_worker_and_its_command(tmp_path):
@@ -162,6 +161,43 @@ def test_a_job_that_waits_follows_the_configuration(tmp_path):
     assert outcomes(card.materialize(m, lock))["a/picture"]["outcome"] == "candidate"
 
 
+def test_a_job_costs_what_the_machine_cost_when_it_was_sent(card):
+    m, lock = card.checkout("a", manifest(picture()))
+    assert card.materialize(m, lock, faults="card:sent=kill").returncode == -9
+    (card.home / "config.json").write_text(json.dumps({"card": {**card.told, "per_hour": "0"}}))
+    assert outcomes(card.materialize(m, lock))["a/picture"]["outcome"] == "candidate"
+    assert Decimal(card.rows()[0]["cost_amount"]) > 0
+
+
+def test_another_folder_is_not_asked_after_what_the_first_was_sent(card):
+    m, lock = card.checkout("a", manifest(picture()))
+    assert card.materialize(m, lock, faults="SUBMITTED:after-commit=kill").returncode == -9
+    (card.home / "config.json").write_text(json.dumps({"card": {**card.told, "folder": str(card.folder) + "-2"}}))
+    card.materialize(m, lock)
+    assert card.rows()[0]["state"] == "SUBMITTED" and not card.rows()[0]["not_created"]
+
+
+def test_a_job_ends_with_its_lanes_time(tmp_path):
+    card = Card(tmp_path, minutes=1)
+    m, lock = card.checkout("a", manifest(picture(prompt="until it is over")))
+    got = outcomes(card.materialize(m, lock))["a/picture"]
+    assert got["outcome"] == "failed" and "its lane has 1 minutes" in got["message"]
+    assert Decimal(card.rows()[0]["cost_amount"]) < 60
+
+
+def test_an_old_failure_still_says_what_it_cost(tmp_path):
+    import os
+
+    from palladion_materializer.card.jobs import Jobs, write
+
+    folder = tmp_path / "jobs/pldn-old"
+    (folder / "in").mkdir(parents=True)
+    write(folder / "done.json", {"ok": False, "seconds": 9})
+    os.utime(folder, (0, 0))
+    Jobs(str(tmp_path)).sweep()
+    assert Jobs(str(tmp_path)).state("pldn-old")["seconds"] == 9 and not (folder / "in").exists()
+
+
 def test_a_machine_that_cant_be_reached_loses_nothing(card):
     m, lock = card.checkout("a", manifest(picture()))
     assert card.materialize(m, lock, faults="card:sent=kill").returncode == -9
@@ -189,7 +225,9 @@ def test_how_the_machine_is_reached(tmp_path):
 @pytest.mark.parametrize("card, why", [
     ({"folder": "x", **PRICE}, "needs reach"),
     ({"reach": "-oProxyCommand=x", "folder": "x", **PRICE}, "a name that ssh knows"),
-    ({"reach": None, "folder": "x", "per_hour": "cheap", "unit": "USD"}, "per_hour can't be"),
+    ({"reach": None, "folder": "x", "per_hour": "cheap", "unit": "USD"}, "per_hour is a decimal"),
+    ({"reach": None, "folder": "x", "per_hour": ".64", "unit": "USD"}, "per_hour is a decimal"),
+    ({"reach": None, "folder": "x", "per_hour": "1", "unit": ""}, "can't be empty"),
     ({"reach": None, "folder": "x", "host": "y", **PRICE}, "has no host"),
     ({"reach": None, "folder": "x", "lanes": [{"kinds": ["image"]}], **PRICE}, "no lane is for mesh, skeleton"),
     ({"reach": None, "folder": "x", "run": "q", "lanes": [], **PRICE}, "said by each lane"),
@@ -237,3 +275,68 @@ def test_bones_are_added_and_nothing_else_moves(tmp_path):
     for a, b in zip(before.drawn(), after.drawn(), strict=True):  # as it stands on its bones, where they are
         assert a.part == b.part and np.allclose(a.points, b.points, atol=1e-5) and np.array_equal(a.faces, b.faces)
     assert after.doc["extensions"]["VRMC_vrm"]["humanoid"]["humanBones"]["head"] == {"node": after.doc["skins"][0]["joints"][1]}
+
+
+class _Tokens:
+    num_discrete, token_id_branch, eos = 256, 256, 258
+
+
+def _said(script, choose):
+    """What comes of asking ``script`` for one token after another, ``choose`` taking one of those allowed."""
+    said = []
+    while (token := choose(said, script.next(said))) != _Tokens.eos:
+        said.append(token)
+    return said
+
+
+def test_a_persons_bones_are_laid_down_and_only_their_places_are_found():
+    from palladion_materializer.card.skeleton import Script, tree
+
+    script = Script(_Tokens, person=True, fingers=True, hangs=False)
+    rng = np.random.default_rng(1)
+    said = _said(script, lambda said, may: int(rng.choice(may)))
+    assert len(script.names) == 52 and [script.names[p] if p >= 0 else None for p in script.parents] == [up for _, up in tree(True)]
+    assert said.count(_Tokens.token_id_branch) == 12  # two shoulders, two times four fingers, two legs
+
+
+def test_an_animals_bones_hang_from_one_another_and_stand_apart():
+    from palladion_materializer.card.skeleton import MOST_BONES, NEAR, Script
+
+    rng = np.random.default_rng(2)
+    said = _said(Script(_Tokens, person=False, fingers=False, hangs=False),
+                 lambda said, may: int(rng.choice([m for m in may if m < 240 or m >= 256][:9 if len(said) % 7 else None])))
+    joints, i = [], 0
+    while i < len(said):
+        if said[i] == _Tokens.token_id_branch:
+            assert tuple(said[i + 1:i + 4]) in joints
+            i += 4
+        joints.append(tuple(said[i:i + 3]))
+        i += 3
+    apart = np.abs(np.array(joints)[:, None] - np.array(joints)[None]).max(-1) + 1000 * np.eye(len(joints), dtype=int)
+    assert len(joints) <= MOST_BONES and (len(joints) == 1 or apart.min() >= NEAR)
+
+
+def test_fingers_are_named_from_the_thumbs_side():
+    from palladion_materializer.card.skeleton import fingers_in_order, tree
+
+    names = [n for n, _ in tree(True)]
+    at = np.zeros((len(names), 3))
+    for s, side in (("left", 1), ("right", -1)):
+        for k, f in enumerate(("Little", "Index", "Middle", "Ring")):  # as they were said, one before its turn
+            for i, n in enumerate(("Proximal", "Intermediate", "Distal")):
+                at[names.index(s + f + n)] = side * (1 + 0.1 * i), 0.1 * k, 0
+        at[names.index(s + "ThumbDistal")] = side * 1.1, -0.3, 0
+    order = fingers_in_order(names, at)
+    assert sorted(order) == list(range(len(names)))
+    assert [at[order[names.index("left" + f + "Proximal")]][1] for f in ("Index", "Middle", "Ring", "Little")] == pytest.approx([0, 0.1, 0.2, 0.3])
+
+
+def test_an_animal_is_turned_so_that_its_length_lies_front_to_back():
+    from palladion_materializer.card.skeleton import headings
+
+    rng = np.random.default_rng(3)
+    body = rng.normal(size=(4000, 3)) * (0.2, 1.0, 0.4)
+    assert [round(np.degrees(a)) % 180 for a in headings(body)] == [0, 0]  # as it is, and the other way round
+    c, s = np.cos(np.radians(40)), np.sin(np.radians(40))
+    turned = headings(body @ np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]]).T)
+    assert len(turned) == 3 and all(abs((np.degrees(a) + 40 + 90) % 180 - 90) < 3 for a in turned[1:])

@@ -5,13 +5,22 @@ A graph is ComfyUI's API form, ``{id: {"class_type", "inputs"}}``; ``Graph`` bui
 
 from __future__ import annotations
 
+import ctypes
 import json
 import os
 import subprocess
+import sys
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+
+
+def dies_with_us() -> None:
+    """In a child, before its program: it is killed when the worker ends, however that ends, so no lane is taken for free
+    while a program of its last worker still holds the card. (Linux; elsewhere the worker's own ending has to do.)"""
+    if sys.platform == "linux":
+        ctypes.CDLL(None).prctl(1, 9)  # PR_SET_PDEATHSIG, SIGKILL
 
 
 class Graph(dict):
@@ -57,7 +66,11 @@ class Comfy:
             environment["PYTORCH_ALLOC_CONF"] = f"per_process_memory_fraction:{card_gb * 1024 / float(has[0]):.3f}"
         self.log = root / "log" / f"comfy-{self.port}.log"
         with open(self.log, "wb") as log:
-            self.server = subprocess.Popen(command, cwd=root / "comfy", stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=environment)
+            self.server = subprocess.Popen(command, cwd=root / "comfy", stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=environment,
+                                           preexec_fn=dies_with_us)
+
+    def ready(self) -> None:
+        """Waits until it answers."""
         until = time.monotonic() + 240
         while time.monotonic() < until:
             self._alive()
@@ -66,7 +79,6 @@ class Comfy:
                 return
             except (urllib.error.URLError, OSError):
                 time.sleep(0.3)
-        self.close()
         raise RuntimeError("ComfyUI did not start within four minutes")
 
     def _alive(self) -> None:
@@ -90,10 +102,6 @@ class Comfy:
         except urllib.error.HTTPError as error:
             raise RuntimeError(error.read().decode(errors="replace")[:2000]) from None
         return json.loads(data) if data else None
-
-    def forget(self) -> None:
-        """Lets go of the card's memory, for something else on it."""
-        self._call("/free", {"unload_models": True, "free_memory": True})
 
     def run(self, graph: Graph, until: float) -> dict[str, list[Path]]:
         """Runs one graph to its end; the files that its nodes wrote, by node."""

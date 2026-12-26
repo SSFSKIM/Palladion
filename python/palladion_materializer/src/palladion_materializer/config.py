@@ -22,7 +22,8 @@ relay: ``PALLADION_RELAY_URL`` and ``PALLADION_RELAY_TOKEN_FILE``.
 ``reach`` is ``null`` for this machine; ``folder`` is where the models and the jobs lie there (``palladion-materializer
 card setup`` fills it, about 26 GB); ``per_hour`` and ``unit`` are the machine's price, from which each job's cost is
 booked. A lane is one way of getting at the card, with one worker at most: for which ``kinds``, the command line that
-``run`` puts before it (a queue's, or nothing), how many ``minutes`` it may last, and how many GB of the card it may take
+``run`` puts before it (a queue's, or nothing), how many ``minutes`` it lasts at most, all told (a job that
+isn't done by then is stopped and fails; a mesh takes 2 to 4), and how many GB of the card it may take
 (``card_gb``, a decimal string or a whole number; all of it when unsaid). ``run``, ``minutes`` and ``card_gb`` beside the others, without ``lanes``, are one
 lane for everything. ``idle_s`` (20) is how long a worker waits for more work, ``poll_s`` (3) how often a job is asked after.
 
@@ -44,6 +45,7 @@ from urllib.parse import urlparse
 
 from .blobstore.local import default_home
 from .codes import LOCK_INVALID
+from .formats._check import DECIMAL_RE
 from .formats.jsonio import loads
 
 
@@ -175,7 +177,10 @@ def _card(doc: Any, path: str) -> Card:
     checked(doc, "it", top, ("reach", "folder", "per_hour", "unit"))
     if doc["reach"] is not None and (not doc["reach"] or doc["reach"].startswith("-")):
         raise bad("reach is a name that ssh knows, or null for this machine")
-    number(doc["per_hour"], "per_hour")
+    if not DECIMAL_RE.fullmatch(doc["per_hour"]) or doc["per_hour"].startswith("-"):
+        raise bad(f"per_hour is a decimal string like \"0.64\", not {doc['per_hour']!r}")
+    if not doc["unit"].strip() or not doc["folder"].strip():
+        raise bad("unit and folder can't be empty")
     if "lanes" in doc:
         if both := sorted(set(doc) & set(_LANE)):
             raise bad(f"{', '.join(both)} is said by each lane where there are lanes")

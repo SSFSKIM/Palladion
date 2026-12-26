@@ -22,7 +22,7 @@ from typing import Any, Mapping
 
 from .. import card, faults
 from ..blobstore.local import BlobStore
-from ..card.weights import MODELS, made_with
+from ..card.weights import MODELS
 from ..config import Card
 from ..formats.capabilities import OPEN, output_size
 from .base import (
@@ -106,22 +106,29 @@ class OpenModels:
 
     def __init__(self, store: BlobStore, config: Card, account_label: str | None):
         self.store, self.config, self.machine = store, config, Machine(config)
-        self.account = self.account_label = account_label or f"{PROVIDER}:card"
+        self.account_label = account_label or f"{PROVIDER}:card"
+        # A job is known only where it was sent, so another folder is another account to the ledger: what was sent to the
+        # first is then left alone, and not taken for something that never arrived.
+        self.account = f"{self.account_label}/{hashlib.sha256(json.dumps([config.reach, config.folder]).encode()).hexdigest()[:8]}"
 
     def capabilities(self) -> Mapping[tuple[str, str], ModelSpec]:
         return {key: ModelSpec(caps, RECOVERY_CLIENT_ID, asynchronous=True, max_in_flight=MOST_IN_FLIGHT,
                                max_processing_s=WAITED_S, poll_interval_s=self.config.poll_s) for key, caps in OPEN.items()}
 
-    def _cost(self, seconds: float) -> Cost:
-        amount = Decimal(str(round(seconds, 1))) * Decimal(self.config.per_hour) / 3600
-        return Cost(format(amount.quantize(Decimal("0.000001")).normalize(), "f"), self.config.unit)
+    def _cost(self, seconds: float, price: Mapping[str, str]) -> Cost:
+        amount = Decimal(str(round(seconds, 1))) * Decimal(price["per_hour"]) / 3600
+        return Cost(format(amount.quantize(Decimal("0.000001")).normalize(), "f"), price["unit"])
+
+    def _price(self) -> dict[str, str]:
+        return {"per_hour": self.config.per_hour, "unit": self.config.unit}
 
     def reserve_estimate(self, call: Call) -> Cost:
-        return self._cost(MODELS[call.model].usual_s)
+        return self._cost(MODELS[call.model].usual_s, self._price())
 
     def lane(self, kind: str) -> dict:
         lane = self.config.lane(kind)
-        return {"name": lane.name, "run": lane.run, "minutes": lane.minutes, "idle_s": self.config.idle_s, "card_gb": lane.card_gb}
+        way = {"run": lane.run, "minutes": lane.minutes, "idle_s": self.config.idle_s, "card_gb": lane.card_gb}
+        return {"name": f"{lane.name}-{hashlib.sha256(json.dumps(way).encode()).hexdigest()[:8]}", **way}
 
     def job(self, call: Call, digests: list[str]) -> dict:
         """What the machine is told of a call."""
@@ -131,7 +138,7 @@ class OpenModels:
         seed = spec.get("seed", int(hashlib.sha256(call.client_request_id.encode()).hexdigest()[:12], 16))
         return {"model": call.model, "spec": spec, "seed": seed, "code": self.machine.code,
                 "inputs": [{"role": i.role, "sha256": d} for i, d in zip(call.inputs, digests)],
-                "lane": self.lane(call.kind),
+                "lane": self.lane(call.kind), "price": self._price(),
                 "usual_s": model.usual_s, "most_s": model.most_s,
                 **({"size": output_size(OPEN[PROVIDER, call.model], call.spec, call.rendition)} if call.kind == "image" else {})}
 
@@ -141,6 +148,8 @@ class OpenModels:
             files = [self.store.check(i.sent).read_bytes() for i in inputs]
         except Exception as e:  # noqa: BLE001 - nothing has left yet
             raise NotCreated(f"an input can't be read here: {e}") from None
+        if any(i.role == "mesh" and f[:4] != b"glTF" for i, f in zip(inputs, files)):
+            raise NotCreated("the mesh is not one GLB: name the thing that is made of it (a `made` entry of the recipe `thing`) instead")
         call = Call(call.client_request_id, call.kind, call.tier, call.spec, call.rendition, tuple(inputs))
         job = self.job(call, [hashlib.sha256(f).hexdigest() for f in files])
         out = io.BytesIO()
@@ -170,7 +179,7 @@ class OpenModels:
             return Running(ids)
         ids["code"] = state["code"]
         if not state["ok"]:
-            return Failed(state["reason"], ids, self._cost(state["seconds"]))
+            return Failed(state["reason"], ids, self._cost(state["seconds"], state["price"]))
         return Ready(ids)
 
     def fetch(self, view: View) -> Delivery:
@@ -198,12 +207,12 @@ class OpenModels:
                 (at := Path(folder) / "mesh.glb").write_bytes(data)
                 media = measure(at)
         seconds = format(Decimal(str(done["seconds"])).normalize(), "f")
-        return Delivery(media=media, cost=self._cost(done["seconds"]), provider_ids={"job": name, **made_with(call.model)}, data=data,
-                        machine={"seconds": seconds, "per_hour": self.config.per_hour, "unit": self.config.unit})
+        return Delivery(media=media, cost=self._cost(done["seconds"], done["price"]), data=data,
+                        provider_ids={"job": name, "code": done["code"], **done["made_with"]}, machine={"seconds": seconds, **done["price"]})
 
     def recover(self, view: View) -> Found | NotCreated | None:
         name = view.call.client_request_id
-        if self.machine.job("find", name)["state"] == "absent":
+        if self.machine.job("find", name, json.dumps(self.lane(view.call.kind)))["state"] == "absent":
             return NotCreated("the machine never had it, and takes it no more")
         return Found({"job": name})
 
