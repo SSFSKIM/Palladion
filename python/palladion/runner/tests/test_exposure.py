@@ -310,7 +310,7 @@ def test_a_measured_exposure_is_the_middle_one_of_the_shot_and_the_next_run_begi
     _, ok, again = dimming.run(lit(), script)
     assert ok and again == wire and len(dimming.built) == 1, "it begins with what was measured, and is built once"
     assert "is 2.5" in capsys.readouterr().err
-    dimming.light = lambda frame, nodes: 4.0
+    dimming.gives = lambda frame, nodes: 4.0
     changed = lit(lambda ball: P.measured_exposure(ball.set_color("#222222")))
     assert dimming.run(changed, script)[1] and 4.0 in numbers(dimming.built[-1]), "the light changed, and so does the number"
 
