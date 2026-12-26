@@ -23,7 +23,8 @@ float brightOf(float3 shown, float3 lit) { return 1.01 * (max(max(shown.x, shown
 void raiseLight(uint* store, uint2 p, uint width, float bright) {
     const uint at = lightTile(p, width);
     if (!(bright > asfloat(store[at]))) return;
-    if (WaveActiveAllEqual(at)) {
+    const uint2 ends = WaveActiveMax(uint2(at, ~at));
+    if (ends.x == ~ends.y) {
         const float most = WaveActiveMax(bright);
         if (WaveIsFirstLane()) InterlockedMax(store[at], asuint(most));
     } else InterlockedMax(store[at], asuint(bright));
