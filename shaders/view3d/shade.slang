@@ -49,6 +49,7 @@ Chunk* chunkIn(Shaded* v, uint id) {
 }
 Chunk chunkOf(Shaded* v, uint id) { return *chunkIn(v, id); }
 uint drawOf(Shaded* v, uint id) { return chunkIn(v, id)->draw; }
+bool isCopy(Shaded* v, uint id) { return (id - 1u) >> v->bits >= v->count + v->pictures; }  // whose chunk's place is its own
 
 #ifdef SHADED
 #include "shading.slang"

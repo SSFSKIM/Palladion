@@ -64,10 +64,11 @@ struct CopyDraw {
   std::uint32_t first_step;
   Chunk chunk;  // with all of its triangles
   std::uint32_t chunks;
-  std::uint32_t own[4];  // words in `values` of the first row's colour, metalness, roughness and emission; UINT32_MAX: `look`'s
+  std::uint32_t own[5];  // words in `values` of the first row's colour, metalness, roughness, emission and opacity; UINT32_MAX: `look`'s
+  std::uint32_t params, param_count;  // among the CopyParams after the steps
   Look look;             // which every copy has but for these
 };
-static_assert(sizeof(CopyDraw) == 168);
+static_assert(sizeof(CopyDraw) == 184);
 struct CopyStep {
   float clip[4][4];  // by columns
   float box[3][4];
@@ -81,9 +82,14 @@ struct CopyHead {
   std::uint32_t size[2];
   std::uint32_t first_unit[5], first_chunk[5];
   float reach[2];
-  std::uint32_t chunks_at, places_at, pad[2];
+  std::uint32_t chunks_at, places_at, own_at, own_stride, params_at, pad[3];
 };
-static_assert(sizeof(CopyHead) == 96);
+static_assert(sizeof(CopyHead) == 112);
+/// The first row's value of a number that a shader is called with, a word in the draw's `values`; and the words to the next row's.
+struct CopyParam {
+  std::uint32_t at, width;
+};
+inline constexpr std::uint32_t kCopiesShown = 16;  // the word of the product that says how many places there are
 // copied.slang: where to read where copies stand at some steps.
 struct CopiedPlaces {
   std::uint32_t first, bits, chunks, now, then[8];
@@ -129,14 +135,16 @@ inline constexpr std::uint32_t kAddressWords = 64;  // a group's
 
 // images.slang: a draw's images are entries of this size among the step's records, the first of them what its corners hold.
 struct ImageHead {
-  std::uint32_t uv[2], tangent;  // in words from the draw's vertices
+  std::uint32_t uv[2], tangent;  // in words from `skin`
+  std::uint32_t color;           // likewise linear r, g, b and opacity at each corner, or 0
   std::uint32_t across, down;    // the samples of a formula's grid; 0 for a mesh
-  std::uint32_t lines;           // whether SurfaceLines come after the images
-  std::uint32_t color;           // as uv: linear r, g, b and opacity at each corner, or 0
-  std::uint32_t value, stride;   // as uv: a number at each corner, this many words apart, that the surface's colour follows; or 0
-  float scale, shift;            // which make its place in the colours of it
-  std::uint32_t sky;             // whether its image is a sky's (scene::shows_sky)
+  std::uint64_t skin;            // of a mesh the address of what lies on it, which only an attempt's CPU work knows
+  std::uint32_t value;           // in words from the draw's vertices: a number at each corner that the surface's colour follows; or 0
+  std::uint32_t bits;            // kHead...
+  float scale, shift;            // of the number: which make its place in the colours of it
 };
+// Whether SurfaceLines come after the images; whether its image is a sky's (scene::shows_sky); and how many words the numbers are apart.
+inline constexpr std::uint32_t kHeadLines = 1, kHeadSky = 2, kHeadStride = 8;
 struct SurfaceImage {
   float u[3], strength, v[3];
   std::uint32_t bits;
@@ -154,7 +162,7 @@ struct RayImage {
   SurfaceImage image;
   std::uint64_t mesh;         // its range's address; 0 for a formula
   std::uint32_t uv, indices;  // in words from there; of a formula, whether its triangles wind the other way about
-  std::uint32_t across, down, more;
+  std::uint32_t across, down, more;  // down: of a mesh 0, or where its vertices are elsewhere scene::Shape::uv_area's bits, which are not 0
   float opacity;
 };
 static_assert(sizeof(RayImage) == 80);

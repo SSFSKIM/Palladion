@@ -43,6 +43,23 @@ table MeshData {
   tangents:[double] (id: 7);
 }
 
+/// What holds at every moment of a mesh whose points are given anew at each (package.fbs SampledMesh): its triangles, and
+/// what lies on them. A triangle names three vertices, and a vertex a point: two vertices of one point, on the two sides of
+/// a crease or of a seam in the coordinates, always lie in one place. Points and triangles stand in the order in which
+/// they are drawn best, and `numbers` has the author's.
+table ShapeMesh {
+  points:uint (id: 0);          // how many
+  indices:[uint] (id: 1);       // three vertices per triangle, counter-clockwise from the front
+  vertices:[uint] (id: 2);      // per vertex its point; empty: vertex k is point k
+  /// Per vertex a number below how many vertices there are: those with one number share a normal, the mean over all of
+  /// their triangles, each by its angle there. Empty: each vertex has its own triangles'. Unread where the points have
+  /// normals.
+  shares:[uint] (id: 3);
+  numbers:[uint] (id: 4);       // per point the author's number of it, unique; empty: the same
+  uvs:[float] (id: 5);          // u, v per vertex, or empty
+  colors:[float] (id: 6);       // MeshData's
+}
+
 /// An image, decoded where it was imported: 8 bits of sRGB-encoded red, green and blue and of straight alpha per pixel,
 /// rows from the top, without padding. Where a SurfaceMap that is no colour uses it, its bytes are numbers from 0 to 1.
 /// Or a picture of numbers, which nothing shows as colours: `channels` (1 to 4) a pixel in the same order, a number n

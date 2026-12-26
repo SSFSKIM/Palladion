@@ -25,7 +25,9 @@ using Slang::ComPtr;
 using slang::TypeReflection;
 
 constexpr const char* kWrapperFile = "pld_wrapper.slang";
-
+/// How often a line of sight asks something in space that is no march: for whole, halves of it 14 times, and 6 more where it has no
+/// end (palladion.space, drawAlong).
+constexpr std::uint64_t kAskedRay = 21;
 
 std::string blob_text(slang::IBlob* b) { return b ? std::string(static_cast<const char*>(b->getBufferPointer()), b->getBufferSize()) : std::string(); }
 
@@ -184,7 +186,7 @@ class Job {
     take(d);
     if (!author) return out_->messages.empty() ? say("does not compile") : false;
     // A module of ours that sees both the author's names and the interfaces.
-    const std::string look = "import palladion.shader;\nimport \"" + main_ + "\";\n";
+    const std::string look = std::string(q_.space ? "import palladion.space;\n" : "import palladion.shader;\n") + "import \"" + main_ + "\";\n";
     seen_ = session_.loadModuleFromSourceString((ours_ + "pld_look").c_str(), (ours_ + "pld_look.slang").c_str(), look.c_str(), d.writeRef());
     take(d);
     if (!seen_) return out_->messages.empty() ? say("does not compile") : false;
@@ -209,6 +211,10 @@ class Job {
       point_ = painted ? kPainted : kMaterial;
       if (painted != is("ISurfaceMaterial")) return true;
       return say(q_.type_name + (painted ? " is an ISurfaceMaterial and an IPaintedSurface; it is one of them" : " is no ISurfaceMaterial and no IPaintedSurface, one of which a surface wears"));
+    }
+    if (q_.space) {
+      point_ = kAlongRay;
+      return is("IAlongRay") || say(q_.type_name + " is no IAlongRay, which something in space is: import palladion.space;");
     }
     const int of = is("IFrameEffect") + is("IFrameFilter") + (repeats_ = is("IFramePasses"));
     sized_ = is("IPassSize");
@@ -449,7 +455,8 @@ class Job {
         const Work all = work(*loops, with);
         for (const Fault& f : all.faults) fault(f);
         for (const Fault& f : all.advice) fault(f, false);
-        out_->operations = all.operations, out_->texture_reads = all.reads;
+        const std::uint64_t asked = block.space && !asked_once(*m, with, block) ? kAskedRay : 1;
+        out_->operations = asked * all.operations, out_->texture_reads = asked * all.reads;
       } else if (faults.empty()) {
         fault(why);
       }
@@ -474,6 +481,16 @@ class Job {
       if (const std::string& text = metal->get(); text.empty()) say(kNoMetal);
       else push(true, "#pragma METAL fp contract(off)\n" + text);
     }
+  }
+
+  /// Whether something in space is asked for a line of sight once (palladion.space, askedOnce), by a ray and a Params of zeros. One
+  /// that gives nothing then is taken for a formula, whose dispatches are smaller than they need to be.
+  bool asked_once(const Module& m, const Given& with, const Block& block) {
+    std::vector<std::uint32_t> push(block.leaves());
+    const auto put = [&](std::uint32_t at, float v) { push[at] = std::bit_cast<std::uint32_t>(v); };
+    put(kRayFrom + 2, -4), put(kRayTowards + 2, 1), put(kRayNear, 3), put(kRayFar, 5), put(kRaySharp, 1), put(kRayFirst, .5f), push[kRayAsks] = 1;
+    const Outcome o = Runner(m, with).run(push, {0, 0, 0}, {}, 4'000'000);
+    return o.stored && !o.fault && std::bit_cast<float>(o.bits[0]) == 1;
   }
 
   /// What a surface's shader says it reads of the mesh and how many lamps it names, and that its code reads no more: a point
@@ -547,11 +564,14 @@ class Job {
     Given g{b.handles_from(), b.leaves(), {}, {}};  // with the output and the frame
     for (const EngineModule& m : modules()) g.engine_files.emplace_back(m.path);
     // The wrapper's words but the seed are pixels, or passes; and two extents in one word, which are unpacked to 16 bits.
-    for (std::uint32_t k = 0; !b.surface && k < b.wrapper_words(); ++k) {
+    for (std::uint32_t k = 0; !b.surface && !b.space && k < b.wrapper_words(); ++k) {
       if (k == 6 || (b.repeats && k >= kOwnExtent && k <= kBeforeExtent)) continue;
       const bool pass = b.repeats && k >= kPassIndex;
       g.held.push_back({k, Type::Int, pass, k == kPassCount && pass ? 1.0 : 0.0, pass ? double(kMostPasses) : Given::kMostExtent});
     }
+    if (b.space)
+      for (const auto& [k, low] : {std::pair{kRayNear, 0.0}, {kRayFar, 0.0}, {kRayWidth, 0.0}, {kRaySpread, 0.0}, {kRayOpening, 0.0}, {kRaySharp, 1e-6}, {kRayFirst, 0.0}})
+        g.held.push_back({k, Type::Float, false, low, k == kRayFirst ? 1.0 : 1e38});
     ranges(g, b.wrapper_words());
     return g;
   }

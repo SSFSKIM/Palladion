@@ -570,6 +570,18 @@ TEST(FinishGpu, ALampJustAboveWhiteKeepsItsHue) {
   EXPECT_GT(cream[1], .694);
   EXPECT_GT(white[2], .9);
   EXPECT_NEAR(wide[1] / wide[0], .694, .06);
+  // On PQ the bend is late: white is white, light just above it as bright as it is, and four times white most of that.
+  const auto grey = [&](float bright) {
+    const Light l(16, 16, {bright, bright, bright});
+    FinishShot s;
+    s.light = &l;
+    s.frame = {.output = ir::OutputTransform::Pq, .above_white = true, .bits = 10};
+    s.prepare();
+    return w.light(s).at(8, 8)[1];
+  };
+  EXPECT_EQ(grey(1), 1);
+  EXPECT_NEAR(grey(1.01f), 1.01, .001);
+  EXPECT_NEAR(grey(4), 3.84, .01);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

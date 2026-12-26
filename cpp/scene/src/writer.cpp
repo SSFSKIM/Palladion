@@ -403,15 +403,53 @@ std::shared_ptr<Copied> Writer::copied(std::uint32_t i, const Rows3& rows) const
   const eval::NodePrep::CopiesPrep& c = *prep(rows.node).copies;
   auto out = std::make_shared<Copied>();
   out->child = prep(i).child;
-  constexpr std::array ids{P::BaseColor, P::Metalness, P::Roughness, P::Emission};
-  for (std::uint32_t k = 0; k < c.look_of.size(); ++k)
-    if (c.look_of[k].first == i) out->own[std::size_t(std::find(ids.begin(), ids.end(), c.look_of[k].second) - ids.begin())] = k, out->looks = rows.looks;
+  constexpr std::array ids{P::BaseColor, P::Metalness, P::Roughness, P::Emission, P::Opacity};
+  const std::int32_t shader = prep(i).shader;
+  for (std::uint32_t k = 0; k < c.look_of.size(); ++k) {
+    const auto [node, property] = c.look_of[k];
+    if (node == i) {
+      out->own[std::size_t(std::find(ids.begin(), ids.end(), property) - ids.begin())] = k, out->looks = rows.looks;
+    } else if (shader >= 0 && property == P::ShaderElement && prep(node).parent == shader) {
+      const auto [first, size] = o_.shaders->words(std::uint32_t(shader), node);
+      for (std::uint32_t x = 0; x < size; ++x) out->params.push_back({first + x, k, x});
+      out->looks = rows.looks;
+    }
+  }
+  std::ranges::sort(out->params, {}, &Copied::Param::word);
   return out;
 }
 
 void Writer::kernel_slice(const Scene& sc, std::uint32_t i, std::vector<float>& out) const {
   const Scene its = e_.seen_by(sc, i);
   for (double v : eval::leaf_values(prep(i).kernel, its.time, its.reads)) out.push_back(f32(v));
+}
+
+/// A mesh whose points are data over time, where it stands along its samples at each step.
+static std::shared_ptr<const Shape> shape_at(const eval::NodePrep& p, std::span<const double> along) {
+  const eval::NodePrep::ShapePrep& of = *p.shape;
+  Shape out;
+  out.mesh = p.geometry.resource, out.step = f32(double(of.step) / double(eval::kFlicksPerSecond)), out.carried = of.carried, out.uv_area = of.uv_area;
+  if (p.shader >= 0) out.value = p.shape_value;
+  out.rest = of.blocks.front();
+  out.points = of.points, out.vertices = of.vertices, out.triangles = of.triangles;
+  std::vector<std::size_t> which;  // of `samples`
+  const auto place = [&](std::size_t k) {
+    const auto it = std::ranges::find(of.blocks.begin(), of.blocks.end(), of.blocks[k]);  // two alike are one
+    const std::size_t first = std::size_t(it - of.blocks.begin());
+    const std::size_t at = std::size_t(std::ranges::find(which, first) - which.begin());
+    if (at == which.size()) which.push_back(first), out.samples.push_back(of.blocks[first]);
+    return std::uint32_t(at);
+  };
+  const auto at = [&](double x) {
+    const std::size_t k = std::size_t(x);
+    Shape::At to{place(k), 0, f32(x - double(k))};
+    to.to = to.share > 0 ? place(k + 1) : to.from;
+    return to;
+  };
+  const bool held = std::ranges::all_of(along, [&](double x) { return x == along[0]; });
+  for (const double x : held ? along.first(1) : along) out.at.push_back(at(x));
+  out.middle = out.at.size() == 2 ? at((along[0] + along[1]) / 2) : out.at[0];
+  return std::make_shared<const Shape>(std::move(out));
 }
 
 static void hold(eval::Bounds& box, const eval::Bounds& at) {
@@ -429,6 +467,7 @@ void Writer::sections_at(const Scene& sc) {
     for (std::size_t j = 0; j < own3_.size(); ++j) hold(boxes3_[j], node(sc, own3_[j]).local_bounds);
   }
   for (Kernel3& kd : kernels3_) kernel_slice(sc, kd.node, kd.params);
+  for (Shape3& s : shapes3_) s.along.push_back(node(sc, s.node).geometry.along);
   for (Rows3& r : rows3_) {
     const Scene its = e_.seen_by(sc, r.node);
     r.places.step({its.time, its.reads});
@@ -3243,6 +3282,7 @@ const Standing<Shown3>* Writer::shared_run3(std::uint32_t x) {
       if (!d) continue;
       d->model.push_back(pose(sc, i));
       if (d->kind == Draw3::Kind::Kernel) kernel_slice(sc, i, d->kernel.params);
+      if (d->kind == Draw3::Kind::Shape) d->shape = shape_at(prep(i), {&node(sc, i).geometry.along, 1});
       if (const std::int32_t over = prep(i).copied; over >= 0) {
         auto at = std::find_if(rows.begin(), rows.end(), [&](const auto& r) { return r.first.node == std::uint32_t(over); });
         if (at == rows.end()) {
@@ -3284,9 +3324,8 @@ void Writer::tier1_opening(const Scene& s0) {
   // Nothing of it changes in the frame.
   scene3_ = std::make_shared<Scene3>();
   boxes_ = std::ranges::any_of(o_.lights, [&](std::uint32_t i) {
-    const S::LightKind kind = prep(i).light;
-    return kind != S::LightKind::Directional && kind != S::LightKind::Rectangle;
-  });
+    return !ir::is_lamp(prep(i).light) || prep(i).stands_in >= 0;
+  }) || !e_.lamp_reach.sort.empty();
   Scene3& t = *scene3_;
   for (std::uint32_t x = 0; x < o_.parts3.parts.size(); ++x) {
     if (shares_run3(x)) {
@@ -3306,6 +3345,8 @@ void Writer::tier1_opening(const Scene& s0) {
       }
       if (d->kind == Draw3::Kind::Kernel)
         kernels3_.push_back({i, std::uint32_t(runs3_.size()), std::uint32_t(draws.size()), {}});
+      if (d->kind == Draw3::Kind::Shape)
+        shapes3_.push_back({i, std::uint32_t(runs3_.size()), std::uint32_t(draws.size()), {}});
       if (const std::int32_t over = prep(i).copied; over >= 0) {
         auto at = std::find_if(rows3_.begin(), rows3_.end(), [&](const Rows3& r) { return r.node == std::uint32_t(over); });
         if (at == rows3_.end()) at = rows3_.insert(at, rows3(s0, std::uint32_t(over)));
@@ -3338,6 +3379,7 @@ void Writer::tier1_first() {
   boxes3_.clear();
   drawn_.clear();
   for (Kernel3& kd : kernels3_) kd.params.clear();
+  for (Shape3& s : shapes3_) s.along.clear();
   for (Rows3& r : rows3_) r.places = {e_.rows, prep(r.node).copies->places};
   for (Copied3& c : copied3_) c.below.clear();
   for (Placed& p : cards3_) p.per_step.clear();
@@ -3383,6 +3425,7 @@ std::shared_ptr<const Scene3> Writer::tier1() {
     if (held) params.resize(leaves);
     runs3_[kd.run].draws[kd.draw].kernel.params = std::move(params);
   }
+  for (const Shape3& s : shapes3_) runs3_[s.run].draws[s.draw].shape = shape_at(prep(s.node), s.along);
   std::vector<std::shared_ptr<const eval::RowWork>> places;
   for (Rows3& r : rows3_) places.push_back(std::make_shared<const eval::RowWork>(r.places.done()));
   for (Copied3& c : copied3_) {
@@ -3463,9 +3506,18 @@ std::shared_ptr<const Scene3> Writer::tier1() {
   if (t.develops()) t.air_look = e_.look;
   if (shows_light(t)) {
     if (sky3_.empty()) light = light_->done();
+    if (eval::FrameReach reach(e_, light.lamps); reach.asks()) {
+      t.each_draw([&](std::uint32_t k, const Draw3& d) { reach.add(drawn_[k].node, d.domain == S::RadiometricDomain::SceneReferred, d.casts_shadows); });
+      for (std::size_t c = 0; c < t.cards.size(); ++c) reach.add(cards3_[c].node, t.cards[c].domain == S::RadiometricDomain::SceneReferred, false);
+      reach.done();
+      t.draw_lamps = std::move(reach.rows), t.lamps_of = std::move(reach.of);
+    }
     for (eval::FrameLight::Lamp& l : light.lamps) {
       const eval::NodePrep& p = prep(l.node);
       t.lamps.push_back({p.light, p.angular_size, p.width, p.height, p.two_sided, p.casts_shadows, std::move(l.value)});
+      if (p.stands_in >= 0 && p.casts_shadows)
+        for (std::uint32_t k = 0; k < drawn_.size(); ++k)
+          if (eval::is_under(e_.nodes, drawn_[k].node, p.stands_in)) t.lamps.back().stands_in.push_back(k);
       if (o_.shaders)
         if (const auto named = o_.shaders->lamps.find(l.node); named != o_.shaders->lamps.end()) t.lamps.back().named = named->second;
     }
@@ -3492,6 +3544,8 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
   if (p.geometry.kind == NodeGeometry::Kind::Mesh) {
     d.kind = Draw3::Kind::Mesh;
     d.mesh = p.geometry.resource;
+  } else if (p.shape) {
+    d.kind = Draw3::Kind::Shape;  // where along its samples it stands is each step's
   } else {
     const eval::KernelInfo& k = p.kernel;
     d.kind = Draw3::Kind::Kernel;
@@ -3513,7 +3567,7 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
     if (share == 1) d.material.base_color = {0, 0, 0, alpha};
     std::vector<GradientStop> stops;
     for (const auto& [place, rgb] : by.stops) stops.push_back({place, {rgb[0], rgb[1], rgb[2], 1}});
-    d.color_by = ValueColor{by.value, by.low, by.high, kept_list(make_stop_list(std::move(stops), by.interpolation, false)), share, p.kernel.value};
+    d.color_by = ValueColor{by.value, by.low, by.high, kept_list(make_stop_list(std::move(stops), by.interpolation, false)), share, p.shape ? p.shape_value : p.kernel.value};
   }
   if (p.lines && p.lines->color[3] > 0 && d.kind == Draw3::Kind::Kernel)
     d.lines = SurfaceLines{p.lines->u, p.lines->v, p.lines->color, p.lines->width, {f32(clamp01(n[P::TrimStart][0])), f32(clamp01(n[P::TrimEnd][0]))}};
@@ -3528,6 +3582,7 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
     d.translucent = d.translucent || m.alpha;
     if (m.alpha) d.material.base_color[3] = f32(n.opacity);  // held to 0 .. 1 once the image's is multiplied in
   }
+  d.translucent = d.translucent || p.lets_through;
   if (p.shader >= 0) {
     d.material.emission = {0, 0, 0};
     d.shader = material_at(*o_.shaders, std::uint32_t(p.shader), [&](std::uint32_t v, S::PropertyId, std::uint32_t x) {
@@ -3542,8 +3597,8 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
     d.material.emission = {0, 0, 0};
   }
   d.double_sided = p.double_sided;
-  d.casts_shadows = p.casts_shadows && d.domain == S::RadiometricDomain::SceneReferred;
-  d.glass = d.translucent && d.domain == S::RadiometricDomain::SceneReferred && e_.never_opaque(i);
+  d.casts_shadows = p.casts_shadows && !p.lets_through && d.domain == S::RadiometricDomain::SceneReferred;
+  d.glass = d.translucent && d.domain == S::RadiometricDomain::SceneReferred && (p.lets_through || e_.never_opaque(i));
   return d;
 }
 
@@ -3562,6 +3617,15 @@ std::optional<Density> Writer::density(const Scene& s0, std::uint32_t i) {
   a.amount = f32(std::max(n[P::Strength][0], 0.) * of);
   a.shape[0] = a.kind == Density::Kind::Haze ? p.density.height : p.density.core;
   a.entity = p.entity;
+  if (a.kind == Density::Kind::Shader) {
+    a.color = {}, a.amount = f32(clamp01(n[P::Strength][0]) * opacity), a.shape[0] = float(p.density.divide);
+    a.boxed = p.density.boxed, a.low = p.density.low, a.high = p.density.high;
+    if (!(a.amount > 0)) return std::nullopt;
+    a.shader = material_at(*o_.shaders, std::uint32_t(p.shader), [&](std::uint32_t v, S::PropertyId, std::uint32_t x) {
+      return n.paints->shader[std::size_t(std::lower_bound(p.shader_values.begin(), p.shader_values.end(), v) - p.shader_values.begin())][x];
+    });
+    return a;
+  }
   if (!(a.amount > 0) || (!a.covers && a.color == Vec3{})) return std::nullopt;  // a NaN shows nothing
   return a;
 }
