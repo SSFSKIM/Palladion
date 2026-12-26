@@ -441,13 +441,13 @@ uint4 pictureAt<let RARE : bool, let GROWN : bool>(uint4* places, Row row, uint2
             const Between b = Between(place, p);
             next = b.next;
             reads = next < 0.0f ? 0u : next > 0.0f ? 2u : 1u;
-            place += (1u + b.step) * (PICTURE_WORDS / 4u);
+            place = place + (1u + b.step) * (PICTURE_WORDS / 4u);
             what &= ~PICTURE_GROWN;
         }
         [loop] for (uint k = 0u; k < reads; ++k) {
             const float4 one = pictureRead<RARE>(place, grown ? what | place[PICTURE_WHAT / 4][PICTURE_WHAT % 4] : what, pixel, p);
             c = k == 0u ? one : (1.0f - next) * c + next * one;
-            place += PICTURE_WORDS / 4u;
+            place = place + PICTURE_WORDS / 4u;
         }
     } else {
         c = pictureRead<RARE>(place, what, pixel, p);
@@ -501,11 +501,11 @@ uint4 alphasAt<let GROWN : bool>(uint4* places, Row row, uint2 pixel, float2 p) 
     if (GROWN && (what & PICTURE_GROWN) != 0u) {
         const Between b = Between(place, p);
         const uint reads = b.next < 0.0f ? 0u : b.next > 0.0f ? 2u : 1u;
-        place += (1u + b.step) * (PICTURE_WORDS / 4u);
+        place = place + (1u + b.step) * (PICTURE_WORDS / 4u);
         [loop] for (uint k = 0u; k < reads; ++k) {
             const float4 one = alphasRead(place, (what & ~PICTURE_GROWN) | place[PICTURE_WHAT / 4][PICTURE_WHAT % 4], pixel, p);
             a = k == 0u ? one : (1.0f - b.next) * a + b.next * one;
-            place += PICTURE_WORDS / 4u;
+            place = place + PICTURE_WORDS / 4u;
         }
     } else {
         a = alphasRead(place, what, pixel, p);
