@@ -2,11 +2,13 @@
 
     python3 repaint.py subjects.toml name ... [--sides 0:8,55:8,...] [--shots shots.json] [--size 4096]     with a card, under l4-run
 
-1. *A sheet:* all sides of the mesh on one picture, redrawn as a whole: so the thing has one look, and no face behind.
+1. *A sheet:* all sides of the mesh on one picture, redrawn as a whole: so the thing has one look, and no face behind. Each is brought back to the
+   mesh's own pose by a slow warp and laid on it as a first painting.
 2. *Side after side,* each shown with what is painted already, only the rest open, and its own place on the sheet as the model for it.
    A picture whose outline is not the mesh's is drawn again with another seed; the best of them is taken.
-3. *Light taken out* of each picture (`apart.py`); what is laid on the mesh is colour alone, the photograph goes on beside it for the next side.
-4. *Shots:* the same as 2 and 3 from places near by, where the film looks.
+3. *Shots:* the same from places near by, where the film looks.
+4. *Parts:* where on the skin the parts lie that the words name, the eyes, the leaves, asked of the same model as a map in plain colours.
+5. *Light taken out* of every picture (`apart.py`); what is laid on the mesh in the end is colour alone.
 Reads glb/<name>.glb here and tmp/th/<name>.png, its first picture; writes made/<name>/: texture.png (colour), sure.png, sheet.png, sides, check.png.
 """
 import argparse
@@ -27,21 +29,27 @@ import onto  # noqa: E402
 from comfy import ROOT, Comfy, Graph  # noqa: E402
 from glbs import normals_of, read, smoothed  # noqa: E402
 
-EVEN = "Flat, even, shadowless light from all sides, plain light grey background, no cast shadow on the ground, sharp everywhere."
+EVEN = "Flat, even, shadowless light from all sides, plain light grey background, no cast shadow on the ground, all of it in focus and sharp from front to back."
 HOLD = "exactly the same position, outline, pose, size and framing: nothing moves, nothing is added"
 SHEET = (
     "The first picture is a sheet with {n} views of one computer model of {what}, turned a little from view to view. Make each view a real photograph of the same single subject, in exactly the same place "
     "on the sheet, with " + HOLD + ". The surface gets its real fine detail as in the second picture, of the same fineness and colours in all views. A view that shows no face in the model shows none in the photograph. " + EVEN + " No text, no lines."
 )
 SIDE = (
-    "The first picture shows {what}{place}; a part of it is a real photograph and the rest is a blurred computer model. Make all of it one real photograph with " + HOLD + ". The sharp part stays as it is; the blurred part gets the "
-    "real fine detail, colours and pattern of the sharp part beside it, just as fine. {model}" + EVEN
+    "The first picture shows {what}{place}, a photograph that is not quite sharp, some of it already sharp. Make all of it one very sharp, detailed photograph with " + HOLD + ". The sharp part stays as it is; the rest gets the "
+    "real fine detail of its surface, with the colours and the pattern that it has, just as fine as the sharp part beside it. {model}" + EVEN
 )
 MODEL = "The second picture shows the same subject from about the same side: take its look from there and not its position. "
 NEAR = (
     "The first picture is a close view of a part of {what}, not quite sharp. Make it a real macro photograph of the same part with " + HOLD + ", with the finest real detail of its surface, as sharp as a very good lens shows it. "
     "The colours and the pattern stay. " + EVEN
 )
+
+
+# Where on the thing its parts lie: a map in plain colours, drawn by the same model and laid on the mesh as the colours are.
+PARTS = "Turn this sheet of photographs into a sheet of flat colour maps, in exactly the same places and outlines: {parts}, and everything else plain black, the background black too. Only plain flat colours, no shading, no texture, no lines."
+PLAIN = {"red": (255, 0, 0), "green": (0, 255, 0), "blue": (0, 0, 255), "yellow": (255, 255, 0), "magenta": (255, 0, 255), "cyan": (0, 255, 255)}
+OF_KIND = {"animal": ["the eyes", "the tip of the nose, beak or snout", "the claws, hooves or bare feet", "the bare inside of the ears"]}
 
 
 def redrawn(text, view, models, mask, seed, prefix, wide, high, cut=True):
@@ -123,16 +131,53 @@ def agree(a, b):
     return (a & b).sum() / max((a | b).sum(), 1)
 
 
+def sharp(luma, cut):
+    """How sharp each place is beside the rest of the thing, .05 to 1: what the model left out of focus is no painted place."""
+    from scipy.ndimage import gaussian_filter as g
+    inside = np.maximum(g(cut.astype(float), 12), 1e-3)
+    fine = np.where(cut, luma - g(luma, 2), 0)
+    much = np.sqrt(g(fine * fine, 12) / inside)
+    return np.clip(much / max(np.median(much[cut]), 1e-6) / .45, .05, 1) ** 2
+
+
+def softened(view, known, much):
+    """The mesh's own picture without the wrinkles and blots that the generator made up, where nothing is painted yet: they would be painted as real ones."""
+    from scipy.ndimage import gaussian_filter
+    soft = np.stack([gaussian_filter(view[..., c], much) for c in range(3)], -1)
+    return view * known[..., None] + soft * (1 - known[..., None])
+
+
+def registered(new, view, there, cut=None):
+    """The new picture brought back to where the view has everything: the model lets a head turn or an ear lean by some pixels. A slow warp, found by
+    how grey they are, both made equally soft."""
+    import cv2
+    from scipy.ndimage import gaussian_filter as g
+    high = len(view)
+    a, b = (g(np.asarray(x, np.float32).mean(2), high / 256) for x in (view, new))
+    b = (b - b.mean()) / max(b.std(), 1e-6) * a.std() + a.mean()
+    f = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM)
+    f.setFinestScale(2)
+    way = f.calc(a.clip(0, 255).astype(np.uint8), b.clip(0, 255).astype(np.uint8), None)
+    on = (there > .02).astype(np.float32)
+    wide = high / 50
+    way = np.stack([g(way[..., k] * on, wide) / (g(on, wide) + 1e-3) for k in (0, 1)], -1)
+    y, x = np.mgrid[:high, :high].astype(np.float32)
+    moved = lambda v, how: cv2.remap(np.asarray(v, np.float32), (x + way[..., 0]).astype(np.float32), (y + way[..., 1]).astype(np.float32), how, borderMode=cv2.BORDER_REPLICATE)  # noqa: E731
+    out = picture(moved(new, cv2.INTER_CUBIC))
+    return out if cut is None else (out, moved(cut, cv2.INTER_LINEAR))
+
+
 def picture(x):
     return Image.fromarray(np.asarray(x).clip(0, 255).astype(np.uint8))
 
 
 class Painter:
-    def __init__(self, comfy, name, words, thing, folder, size, high, apart=None):
-        self.comfy, self.name, self.what, self.thing, self.folder, self.high, self.apart = comfy, name, words, thing, folder, high, apart
+    def __init__(self, comfy, name, words, thing, folder, size, high):
+        self.comfy, self.name, self.what, self.thing, self.folder, self.high = comfy, name, words, thing, folder, high
         self.under = np.asarray(picture(thing.texture).resize((size, size), Image.BICUBIC)).astype(np.float32)
-        self.photo, self.colour = (onto.Layers(thing.points, thing.faces, thing.normals, thing.uv, size) for _ in range(2))
+        self.photo, self.pictures = onto.Layers(thing.points, thing.faces, thing.normals, thing.uv, size), []
         self.now, self.sure = self.under, np.zeros((size, size), np.float32)
+        self.places, self.soft = {}, 4.0  # pixels of 1024
         self.t0 = time.time()
 
     def say(self, *what):
@@ -156,13 +201,14 @@ class Painter:
                 break
         return found
 
-    def sheet(self, sides, model, cell=640, across=3, good=.93, seeds=3):
+    def sheet(self, sides, model, cell=800, across=3, good=.93, seeds=3):
         cameras = [onto.camera(self.thing.points, *s) for s in sides]
         page = Image.new("RGB", (across * cell, -(-len(sides) // across) * cell), (200, 202, 205))
         outline = np.zeros(page.size[::-1])
         for k, c in enumerate(cameras):
             x, y = k % across * cell, k // across * cell
             view, there, _ = self.thing.drawn(c, self.under, cell)
+            view = softened(view, 0 * there, self.soft * cell / 1024)
             page.paste(picture(view), (x, y))
             outline[y : y + cell, x : x + cell] = there
         page.save(self.folder / "sheet-was.png")
@@ -170,10 +216,21 @@ class Painter:
         judge = lambda cut: float(np.mean([agree(cut[c], outline[c]) for c in cells]))  # noqa: E731
         same, new, cut = self.best(SHEET.format(n=len(sides), what=self.what), self.put(page, "sheet"), [model], None, outline, *page.size, "sheet", good, seeds, judge)
         new.save(self.folder / "sheet.png")
-        held = [agree(cut[c], outline[c]) for c in cells]
-        self.say(f"sheet, outlines {same:.3f}:", *(f"{h:.2f}" for h in held))
-        # A view that has turned on the sheet would mislead: only those that stayed are models.
-        self.model = [(s, new.crop((c[1].start, c[0].start, c[1].stop, c[0].stop))) for s, c, h in zip(sides, cells, held) if h > .88]
+        # Laid on the mesh as a first painting, from which every side begins; a view that has turned on the sheet would mislead.
+        self.model, held = [], []
+        for s, c, camera in zip(sides, cells, cameras):
+            box = (c[1].start, c[0].start, c[1].stop, c[0].stop)
+            view, own, seen = np.asarray(page.crop(box)), new.crop(box), outline[c]
+            own, there = registered(own, view, seen, cut[c])
+            held.append(agree(there, seen))
+            if held[-1] > .88:
+                self.model.append((s, own))
+                self.photo.add(camera, np.asarray(own), (there > .5) & (seen > .5), light=.22, much=held[-1] ** 4)
+        self.under, _ = self.photo.texture(self.under)
+        self.now = self.under
+        picture(np.concatenate([np.asarray(m) for _, m in self.model], 1)).save(self.folder / "sheet-moved.png")
+        self.photo = onto.Layers(self.thing.points, self.thing.faces, self.thing.normals, self.thing.uv, self.under.shape[0])
+        self.say(f"sheet, outlines {same:.3f}, brought back:", *(f"{h:.2f}" for h in held))
 
     def side(self, k, side, good=.95, seeds=3):
         camera = onto.camera(self.thing.points, *side)
@@ -185,6 +242,8 @@ class Painter:
         place = " from behind, without a face or an eye" if abs(side[0]) > 110 else " from above" if side[1] > 40 else ""
         text = SIDE.format(what=self.what, place=place, model=MODEL if models else "")
         same, new, cut = self.best(text, self.put(view, "now"), models, mask, there, self.high, self.high, f"side{k}", good, seeds)
+        new, cut = registered(new, view, there, cut)
+        same = agree(cut, there)
         picture(view).save(self.folder / f"{k}-was.png"), new.save(self.folder / f"{k}.png")
         self.laid(camera, new, cut, there, f"side {side[0]:.0f}:{side[1]:.0f}, outline {same:.3f}", f"{k}-colour", good=same)
 
@@ -192,6 +251,7 @@ class Painter:
         """From near by: all of it is drawn again, finer than what is there."""
         view, there, _ = self.thing.drawn(camera, self.now, self.high)
         same, new, cut = self.best(NEAR.format(what=self.what), self.put(view, "now"), [], None, there, self.high, self.high, f"shot{k}", good, seeds)
+        new = registered(new, view, there)
         picture(view).save(self.folder / f"shot{k}-was.png"), new.save(self.folder / f"shot{k}.png")
         self.laid(camera, new, np.maximum(cut, there > .5), there, f"shot {k}, outline {same:.3f}", f"shot{k}-colour", good=1, over=True)
 
@@ -202,20 +262,67 @@ class Painter:
 
     def laid(self, camera, new, cut, there, said, name, good, over=False):
         cut = (cut > .5) & (there > .5)
-        colours = new
-        if self.apart:
-            colours = self.apart(new)["albedo"]
-            colours.save(self.folder / f"{name}.png")
-        light = 0 if self.apart else .22
-        share = self.colour.add(camera, np.asarray(colours), cut, light=light, much=good ** 4, over=over)
-        self.photo.add(camera, np.asarray(new), cut, light=.22, much=good ** 4, over=over)
+        much = good ** 4 * sharp(np.asarray(new.convert("L"), float), cut)
+        share = self.photo.add(camera, np.asarray(new), cut, light=.22, much=much, over=over)
+        self.pictures.append((camera, new, cut, name, much, over))
         self.now, self.sure = self.photo.texture(self.under)
         self.say(f"{said}, {share * 100:.0f}% of the skin")
 
-    def done(self):
-        texture, sure = self.colour.texture(self.under)
-        picture(texture).save(self.folder / "texture.png"), picture(sure * 255).save(self.folder / "sure.png")
-        picture(np.concatenate([self.thing.drawn(onto.camera(self.thing.points, *s), texture, 768)[0] for s in ((25, 8), (-25, 8), (75, 8), (180, 15))], 1)).save(self.folder / "check.png")
+    def without_light(self, new, cut, seeds=3):
+        """The picture's colours alone. Now and then the model leaves most of the thing black: then again."""
+        for seed in range(42, 42 + seeds):
+            colours = self.apart(new, seed=seed)["albedo"]
+            was, now = (np.asarray(x.convert("L"), float)[cut] for x in (new, colours))
+            lost = float(((now < 8) & (was > 40)).mean())
+            if lost < .03:
+                return colours
+        self.say(f"light not taken out, {lost * 100:.0f}% of it came out black")
+        return new
+
+    def parts(self, sides, words, cell=640, across=3):
+        """Where the parts named by `words` lie on the skin: one picture each, part-0.png ..., and the place of each part's middle."""
+        cameras = [onto.camera(self.thing.points, *s) for s in sides]
+        page, there = Image.new("RGB", (across * cell, -(-len(sides) // across) * cell), (200, 202, 205)), []
+        for k, c in enumerate(cameras):
+            view, seen, _ = self.thing.drawn(c, self.now, cell)
+            page.paste(picture(view), (k % across * cell, k // across * cell)), there.append(seen)
+        page.save(self.folder / "sheet-made.png")
+        plain = dict(zip(PLAIN, words))
+        text = PARTS.format(parts=", ".join(f"{w} pure {c}" for c, w in plain.items()))
+        g, (a,) = redrawn(text, self.put(page, "made"), [], None, 1, f"repaint/{self.name}-parts", *page.size, cut=False)
+        flat = Image.open(self.comfy.run(g)[a][0]).convert("RGB")
+        flat.save(self.folder / "sheet-parts.png")
+        flat = np.asarray(flat).astype(float)
+        self.places = {}
+        for n, (c, w) in enumerate(plain.items()):
+            far = np.abs(flat - PLAIN[c]).max(2)
+            layers = onto.Layers(self.thing.points, self.thing.faces, self.thing.normals, self.thing.uv, 2048, broad=1)
+            for k, camera in enumerate(cameras):
+                x, y = k % across * cell, k // across * cell
+                layers.add(camera, np.repeat(np.clip((150 - far[y : y + cell, x : x + cell]) / 60, 0, 1)[..., None] * 255, 3, 2), there[k] > .5, inset=0)
+            out, _ = layers.texture(np.zeros((2048, 2048, 3), np.float32))
+            picture(out[..., 0]).save(self.folder / f"part-{n}.png")
+            much = np.clip(out[layers.j, layers.i, 0] / 255 - .5, 0, 1)
+            self.places[w] = [round(float(v), 4) for v in (layers.p * much[:, None]).sum(0) / much.sum()] if much.sum() > 5 else None
+            self.say(f"{w}: {(much > 0).mean() * 100:.1f}% of the skin, about", self.places[w])
+
+    def done(self, sides, apart=None):
+        """The light taken out of every picture, and the colours alone laid on the mesh as the pictures were."""
+        t, self.apart = self.thing, apart
+        np.savez(self.folder / "thing.npz", points=t.points, faces=t.faces, normals=t.normals, uv=t.uv)
+        (self.folder / "parts.json").write_text(json.dumps(self.places))  # {words: the middle of it or null}, in the order of part-0.png ...
+        (self.folder / "sides.json").write_text(json.dumps(sides))
+        layers = self.photo
+        if apart:
+            layers = onto.Layers(t.points, t.faces, t.normals, t.uv, self.under.shape[0])
+            for camera, new, cut, name, much, over in self.pictures:
+                colours = self.without_light(new, cut)
+                colours.save(self.folder / f"{name}.png")
+                layers.add(camera, np.asarray(colours), cut, much=much, over=over)
+        texture, sure = layers.texture(self.under)
+        picture(texture).save(self.folder / "texture.png"), picture(sure * 255).save(self.folder / "sure.png"), picture(self.now).save(self.folder / "photo.png")
+        for n, x in (("check", texture), ("check-photo", self.now)):
+            picture(np.concatenate([t.drawn(onto.camera(t.points, *s), x, 768)[0] for s in ((25, 8), (-25, 8), (75, 8), (180, 15))], 1)).save(self.folder / f"{n}.png")
         self.say("done")
 
 
@@ -223,28 +330,33 @@ def main():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("words", type=Path), a.add_argument("names", nargs="+"), a.add_argument("--size", type=int, default=4096), a.add_argument("--high", type=int, default=1024)
     a.add_argument("--sheet", default="0:8,60:8,-60:8,180:15,120:8,-120:8"), a.add_argument("--sides", default="0:8,50:8,-50:8,100:8,-100:8,145:8,-145:8,180:25,0:60")
-    a.add_argument("--shots", type=Path, help="{name: [{eye, to, half}, ...]}: places near by, in the thing's own space"), a.add_argument("--apart", type=int, default=1), a.add_argument("--card-gb", type=float, default=4)
+    a.add_argument("--shots", type=Path, help="{name: [{eye, to, half}, ...]}: places near by, in the thing's own space"), a.add_argument("--apart", type=int, default=1), a.add_argument("--card-gb", type=float, default=8)
     a = a.parse_args()
     who = tomllib.loads(a.words.read_text())
     shots = json.loads(a.shots.read_text()) if a.shots else {}
     pairs = lambda text: [tuple(map(float, s.split(":"))) for s in text.split(",")]  # noqa: E731
-    apart = None
-    if a.apart:
-        from apart import Apart
-        apart = Apart()
+    painters = []
     with Comfy(card_gb=a.card_gb) as comfy:
         for n in a.names:
             folder = HERE / "made" / n
             folder.mkdir(parents=True, exist_ok=True)
             thing = Thing(HERE / "glb" / f"{n}.glb", who[n].get("smooth", 40 if who[n]["kind"] == "animal" else 0))
             shutil.copy(ROOT / f"tmp/th/{n}.png", ROOT / "in" / f"{n}-first.png")
-            p = Painter(comfy, n, who[n].get("called", who[n]["is"]), thing, folder, a.size, a.high, apart)
+            p = Painter(comfy, n, who[n].get("called", who[n]["is"]), thing, folder, a.size, a.high)
             p.sheet(pairs(a.sheet), f"{n}-first.png")
             for k, side in enumerate(pairs(a.sides)):
                 p.side(k, side)
             for k, s in enumerate(shots.get(n, [])):
                 p.shot(k, onto.looking(s["eye"], s["to"], s["half"]))
-            p.done()
+            if words := who[n].get("parts", OF_KIND.get(who[n]["kind"])):
+                p.parts(pairs(a.sheet), words)
+            painters.append(p)
+    apart = None
+    if a.apart:
+        from apart import Apart
+        apart = Apart()
+    for p in painters:
+        p.done(pairs(a.sides), apart)
 
 
 if __name__ == "__main__":

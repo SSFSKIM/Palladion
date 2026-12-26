@@ -1,0 +1,58 @@
+"""What `repaint.py` and `coat.py` made of a subject, as an object of a scene: `thing("made/rabbit", height=.4)`, its skin and its coat.
+
+`rough`: its roughness, and `shine={"eyes": .05}` that of a part named there. `seen`: how large it is in the picture, its height over the picture's; a strand is never thinner than .7 of a pixel, and there are fewer by as much."""
+import json
+from pathlib import Path
+
+import numpy as np
+
+import palladion as P
+
+
+SHINES = {"eyes": .06, "nose": .35, "claws": .35}
+
+
+def strand(points=7, sides=3, bend=.55, thin=.018):
+    """A hair along z from 0 to 1 that bends towards x, thick below and pointed above: points, triangles."""
+    t = np.linspace(0, 1, points)
+    line = np.stack([bend * t ** 2, 0 * t, t * (1 - .18 * bend * t)], 1)
+    r = thin * np.maximum(1 - t ** 1.6, .06)
+    a = np.arange(sides) * 2 * np.pi / sides
+    ring = line[:, None] + r[:, None, None] * np.stack([np.cos(a), np.sin(a), 0 * a], -1)[None]
+    F = []
+    for k in range(points - 1):
+        for j in range(sides):
+            i, n = (j + 1) % sides, sides
+            F += [(k * n + j, k * n + i, k * n + n + i), (k * n + j, k * n + n + i, k * n + n + j)]
+    return ring.reshape(-1, 3), np.array(F)
+
+
+def pixels(path):
+    from palladion.paint.images import ImagePaint
+    return np.asarray(ImagePaint(str(path)).pixels)[..., :3]
+
+
+def thing(folder, height=1.0, seen=1.0, coat=True, thin=.02, rough=.62, shine=None, colour="texture.png", high=1080, **surface):
+    name, folder = folder, Path(__file__).parent / folder
+    d = np.load(folder / "thing.npz")
+    uv = np.stack([d["uv"][:, 0], 1 - d["uv"][:, 1]], 1)
+    look, parts = dict(roughness=rough), list(json.loads((folder / "parts.json").read_text())) if (folder / "parts.json").exists() else []
+    if shines := {k: v for k, w in enumerate(parts) for said, v in (SHINES | (shine or {})).items() if said in w}:
+        paper = np.full(pixels(f"{name}/part-0.png").shape[:2], float(rough))
+        for k, v in shines.items():
+            share = pixels(f"{name}/part-{k}.png")[..., 0] / 255.
+            paper = paper * (v / paper) ** share
+        look["roughness"] = P.ImagePaint(np.repeat((255 * paper).astype(np.uint8)[..., None], 3, 2))
+    skin = P.Mesh(d["points"] * height, d["faces"], normals=d["normals"], uvs=uv, color=P.ImagePaint(f"{name}/{colour}"), **look | surface)
+    if not coat or not (folder / "coat.npz").exists():
+        return P.Group(skin)
+    c = np.load(folder / "coat.npz")
+    own = 2 * thin * float(np.median(c["size"])) * seen * high  # pixels
+    wider = max(1.0, .7 / own)
+    many = int(len(c["size"]) / wider)
+    print(f"{folder.name}: {many} strands of {len(c['size'])}, {wider:.2f} times as wide")
+    points, faces = strand(thin=thin * wider, points=7 if wider < 2 else 4)
+    hair = lambda r: P.Mesh(points, faces, material=P.ShaderMaterial("made.slang", "Hair", root=(r.a0, r.a1, r.a2), tip=(r.b0, r.b1, r.b2), skin=(r.n0, r.n1, r.n2), rough=.5, own=.45))  # noqa: E731
+    rows = P.Rows(place=c["place"][:many] * height, turn=c["turn"][:many], size=c["size"][:many] * height,
+                  **{f"{n}{i}": c[k][:many, i] for n, k in (("a", "root"), ("b", "tip"), ("n", "skin")) for i in range(3)})
+    return P.Group(skin, P.Copies(hair, rows))

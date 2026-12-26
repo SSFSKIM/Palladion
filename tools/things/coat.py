@@ -1,27 +1,35 @@
-"""A coat by hand: hairs on what the camera sees of a mesh, their way and colour read from the redrawn picture."""
-import os
+"""A coat of hair, wool or down for a painted thing: which hairs stand where, which way, how long and in what colours.
+
+    python3 coat.py made/rabbit [--many 200000] [--long .04] [--short .01]      by a Python with numpy, numba, scipy, PIL
+
+Lengths are shares of the thing's height. Nothing is said of the subject: the way of the hair comes from the lines in its photographs (which know no
+forwards) and from the way over the skin away from its nose (which does); it is shorter where the body is thin, an ear or a leg, and near the
+nose; there is none on the parts that `repaint.py` found bare; its colours come from the painted skin that each part of a strand lies over, so
+that the coat keeps the pattern.
+Writes made/<name>/coat.npz: place, turn, size, root and tip colours (linear), skin (the normal it stands on).
+"""
+import argparse
+import json
 from pathlib import Path
 
 import numpy as np
 
-from glbs import normals_of, thing
+import onto
 
-HERE = Path(__file__).parent
+LONG, SHORT = .045, .01
 
 
-def strand(points=7, sides=3, bend=.55, thin=.018):
-    """A hair along z from 0 to 1 that bends towards x, thick below and pointed above: points, triangles."""
-    t = np.linspace(0, 1, points)
-    line = np.stack([bend * t ** 2, 0 * t, t * (1 - .18 * bend * t)], 1)
-    r = thin * np.maximum(1 - t ** 1.6, .06)
-    a = np.arange(sides) * 2 * np.pi / sides
-    ring = line[:, None] + r[:, None, None] * np.stack([np.cos(a), np.sin(a), 0 * a], -1)[None]
-    F = []
-    for k in range(points - 1):
-        for j in range(sides):
-            i, n = (j + 1) % sides, sides
-            F += [(k * n + j, k * n + i, k * n + n + i), (k * n + j, k * n + n + i, k * n + n + j)]
-    return ring.reshape(-1, 3), np.array(F)
+def thickness(points, at, n, most):
+    """How thick the body is under each place: the radius of the largest ball that touches the skin there from inside."""
+    from scipy.spatial import cKDTree
+    tree = cKDTree(points)
+    r = np.full(len(at), float(most))
+    for _ in range(12):
+        d, i = tree.query(at - n * r[:, None], workers=-1)
+        to = at - points[i]
+        r = np.where(d < r * .995, np.clip((to * to).sum(1) / np.maximum(2 * (to * n).sum(1), 1e-9), 1e-3, r), r)
+    _, k = cKDTree(at).query(at, 24, workers=-1)
+    return np.median(r[k], 1)
 
 
 def ways(luma, sigma=3.0):
@@ -30,127 +38,134 @@ def ways(luma, sigma=3.0):
     gx, gy = g(luma, 1.0, order=(0, 1)), g(luma, 1.0, order=(1, 0))
     xx, yy, xy = g(gx * gx, sigma), g(gy * gy, sigma), g(gx * gy, sigma)
     angle = .5 * np.arctan2(2 * xy, xx - yy) + np.pi / 2
-    sure = np.hypot(xx - yy, 2 * xy) / (xx + yy + 1e-9)
-    return angle, sure
+    return angle, np.hypot(xx - yy, 2 * xy) / (xx + yy + 1e-9)
 
 
-def picked(picture, uv):
-    h, w = picture.shape[:2]
-    x, y = np.clip((uv[:, 0] * w).astype(int), 0, w - 1), np.clip(((1 - uv[:, 1]) * h).astype(int), 0, h - 1)
-    return picture[y, x]
+def flat(v, n):
+    v = v - (v * n).sum(1, keepdims=True) * n
+    return v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9)
 
 
-def hairs(points, faces, count, eye, right, over, ahead, wide, name, nose, short, long, seed=1):
-    """Table of hairs: place, turn, size, colour, normal. `nose`: the place that hair runs away from; `short`, `long`: lengths near it and far."""
-    rng = np.random.default_rng(seed)
-    n = normals_of(points, faces)
-    a, b, c = (points[faces[:, k]] for k in range(3))
-    mid = (a + b + c) / 3
+def outwards(points, faces, front):
+    """At each point the way over the skin that leads away from `front` fastest, and how far it has come."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components, dijkstra
+    _, first, back = np.unique(np.round(points * 1e5).astype(np.int64), axis=0, return_index=True, return_inverse=True)
+    back = back.reshape(-1)
+    p, F = points[first], back[faces]
+    e = np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]])
+    e = np.unique(np.sort(e, 1), axis=0)
+    e = e[e[:, 0] != e[:, 1]]
+    graph = coo_matrix((np.linalg.norm(p[e[:, 0]] - p[e[:, 1]], axis=1), (e[:, 0], e[:, 1])), (len(p), len(p))).tocsr()
+    start = np.flatnonzero(np.linalg.norm(p - front, axis=1) < .02 + np.linalg.norm(p - front, axis=1).min())
+    d = dijkstra(graph, directed=False, indices=start, min_only=True)
+    lost = ~np.isfinite(d)  # what hangs together with nothing else goes by the straight way
+    d[lost] = np.linalg.norm(p[lost] - front, axis=1)
+    a, b, c = (p[F[:, k]] for k in range(3))
+    n = np.cross(b - a, c - a)
+    two = np.maximum((n * n).sum(1, keepdims=True), 1e-24)
+    slope = (d[F[:, [0]]] * np.cross(n, c - b) + d[F[:, [1]]] * np.cross(n, a - c) + d[F[:, [2]]] * np.cross(n, b - a)) / two
+    slope *= two ** .5
+    out = np.stack([np.bincount(F.ravel(), np.repeat(slope[:, k], 3), len(p)) for k in range(3)], 1)
+    for _ in range(12):  # the edges' own zigzag goes
+        s = np.stack([np.bincount(e[:, 0], out[e[:, 1], k], len(p)) + np.bincount(e[:, 1], out[e[:, 0], k], len(p)) for k in range(3)], 1)
+        out = .5 * out / np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-12) + .5 * s / np.maximum(np.linalg.norm(s, axis=1, keepdims=True), 1e-12)
+    return out[back], d[back]
 
-    def spot(p):
-        d = p - eye
-        z = d @ ahead
-        return np.stack([d @ right, d @ over], -1) / (z * wide)[:, None] * [1, 16 / 9] + .5
 
-    fn = np.cross(b - a, c - a)
-    area = np.linalg.norm(fn, axis=1)
-    fn /= np.maximum(area, 1e-20)[:, None]
-    s = spot(mid)
-    seen = (np.abs(s - .5).max(1) < .56) & ((fn * (eye - mid)).sum(1) / np.linalg.norm(eye - mid, axis=1) > -.45)
-    share = np.where(seen, area, 0)
-    f = rng.choice(len(faces), count, p=share / share.sum())
-    u, v = rng.random(count), rng.random(count)
-    over_ = u + v > 1
-    u[over_], v[over_] = 1 - u[over_], 1 - v[over_]
-    w = np.stack([1 - u - v, u, v], 1)
-    place = (w[:, :, None] * points[faces[f]]).sum(1)
-    normal = (w[:, :, None] * n[faces[f]]).sum(1)
-    normal /= np.linalg.norm(normal, axis=1, keepdims=True)
-    uv = spot(place)
-    from PIL import Image
-    colour = np.asarray(Image.open(HERE / f"apart/{name}-filled{os.environ.get("TAG", "")}.png").convert("RGB")) / 255.
-    luma = np.asarray(Image.open(HERE / f"apart/{name}-redrawn-even-1_00001_.png").convert("L")) / 255.
-    angle, sure = ways(luma)
-    q, k = picked(angle, uv), picked(sure, uv)
-    line = np.cos(q)[:, None] * right - np.sin(q)[:, None] * over  # picture's y goes down
-    away = place - nose
-    away -= (away * normal).sum(1, keepdims=True) * normal
-    far = np.linalg.norm(away, axis=1)
-    away /= np.maximum(far, 1e-9)[:, None]
-    line *= np.sign((line * away).sum(1, keepdims=True) + 1e-9)
-    comb = away * .55 + line * k[:, None] + .28 * rng.normal(size=(count, 3))
-    comb -= (comb * normal).sum(1, keepdims=True) * normal
-    comb /= np.maximum(np.linalg.norm(comb, axis=1), 1e-9)[:, None]
-    lift = rng.uniform(.25, .75, (count, 1))
-    z = normal * lift + comb * (1 - .4 * lift)
-    z /= np.linalg.norm(z, axis=1, keepdims=True)
-    x = comb - normal * .6
-    x -= (x * z).sum(1, keepdims=True) * z
-    x /= np.linalg.norm(x, axis=1, keepdims=True)
+def linear(c):
+    return np.where(c <= .04045, c / 12.92, ((c + .055) / 1.055) ** 2.4)
+
+
+def turned(x, z):
+    """The turn, x y z w, that brings the axes x and z there."""
     y = np.cross(z, x)
     R = np.stack([x, y, z], -1)
-    w4 = .5 * np.sqrt(np.maximum(1 + R[:, 0, 0] + R[:, 1, 1] + R[:, 2, 2], 1e-8))
-    turn = np.stack([(R[:, 2, 1] - R[:, 1, 2]) / (4 * w4), (R[:, 0, 2] - R[:, 2, 0]) / (4 * w4), (R[:, 1, 0] - R[:, 0, 1]) / (4 * w4), w4], 1)
-    turn /= np.linalg.norm(turn, axis=1, keepdims=True)
-    size = (short + (long - short) * np.clip(far / .55, 0, 1) ** 1.2) * rng.uniform(.6, 1.25, count)
-    tint = picked(colour, uv) * rng.uniform(.8, 1.12, (count, 1))
-    return dict(place=place - .0015 * normal, turn=turn, size=size, tint=tint.clip(0, 1), skin=normal, far=far, uv=uv)
+    from scipy.spatial.transform import Rotation
+    return Rotation.from_matrix(R).as_quat()
 
 
-def ray(points, faces, eye, way):
-    a, b, c = (points[faces[:, k]] for k in range(3))
-    n = np.cross(b - a, c - a)
-    t = ((a - eye) * n).sum(1) / np.where(np.abs(n @ way) < 1e-15, 1e-15, n @ way)
-    p = eye + t[:, None] * way
-    inside = np.all([(np.cross(v - u, p - u) * n).sum(1) >= 0 for u, v in ((a, b), (b, c), (c, a))], 0) & (t > 0)
-    k = np.flatnonzero(inside)[t[inside].argmin()]
-    return p[k], n[k] / np.linalg.norm(n[k])
-
-
-def filled(name, source):
-    """The picture's colours with the ground taken away: every place outside the thing gets the nearest colour of it."""
+def coat(folder, many=200000, long=LONG, short=SHORT, seed=1, tuft=.35):
     from PIL import Image
-    from scipy import ndimage as I
-    c = np.asarray(Image.open(HERE / f"apart/{source}.png").convert("RGB").resize((1024, 576))).astype(float)
-    edge = np.concatenate([c[:12].reshape(-1, 3), c[:, :12].reshape(-1, 3), c[:, -12:].reshape(-1, 3)])
-    ground = np.median(edge, 0)
-    like = np.abs(c - ground).max(2) < 14
-    parts, _ = I.label(like)
-    rim = np.unique(np.r_[parts[0], parts[:, 0], parts[:, -1]])
-    out = I.binary_dilation(np.isin(parts, rim[rim > 0]), iterations=5)
-    _, (y, x) = I.distance_transform_edt(out, return_indices=True)
-    Image.fromarray(c[y, x].astype(np.uint8)).save(HERE / f"apart/{name}-filled{os.environ.get("TAG", "")}.png")
+    from scipy.spatial import cKDTree
+    folder, rng = Path(folder), np.random.default_rng(seed)
+    d = np.load(folder / "thing.npz")
+    points, faces, normals, uv = (d[k] for k in ("points", "faces", "normals", "uv"))
+    pic = lambda n, mode="RGB": np.asarray(Image.open(folder / n).convert(mode), np.float32) / 255  # noqa: E731
+    texture = pic("texture.png")
+    parts = json.loads((folder / "parts.json").read_text())
+    bare = np.max([pic(f"part-{k}.png", "L") for k in range(len(parts))], 0)
+    front = next((np.asarray(p) for w, p in parts.items() if p and "nose" in w), points[points[:, 1].argmin()])
+    a, b, c = (faces[:, k] for k in range(3))
+    area = np.linalg.norm(np.cross(points[b] - points[a], points[c] - points[a]), axis=1)
+    share = area * np.clip(1.5 - 3 * onto.sampled(bare, *uv[faces].mean(1).T)[:, 0], 0, 1)
+    f = rng.choice(len(faces), many, p=share / share.sum())
+    u, v = rng.random(many), rng.random(many)
+    u, v = np.where(u + v > 1, 1 - u, u), np.where(u + v > 1, 1 - v, v)
+    w = np.stack([1 - u - v, u, v], 1)
+    on = lambda x: np.einsum("ij,ijk->ik", w, x[faces[f]])  # noqa: E731
+    place, n, at = on(points), on(normals), on(uv)
+    n /= np.linalg.norm(n, axis=1, keepdims=True)
+    away, far = outwards(points, faces, front)
+    away, far = flat(on(away), n), on(far[:, None])[:, 0]
+
+    # The lines of all photographs that see a place, as one tensor without a sign.
+    T = np.zeros((many, 3, 3))
+    scale = np.ptp(points, axis=0).max()
+    for k, side in enumerate(json.loads((folder / "sides.json").read_text())):
+        cam = onto.camera(points, *side)
+        luma = pic(f"{k}.png", "L")
+        angle, sure = ways(luma)
+        high = len(luma)
+        s = onto.seen(points, *cam)
+        z = onto.depths(s[:, :2] * high, s[:, 2], faces, high)
+        q = onto.seen(place, *cam)
+        x, y = (np.clip((q[:, m] * high).astype(int), 0, high - 1) for m in (0, 1))
+        eye = cam[0] - place
+        face = ((eye / np.linalg.norm(eye, axis=1, keepdims=True)) * n).sum(1)
+        much = np.where(q[:, 2] < z[y, x] + .006 * scale, np.clip((face - .15) / .85, 0, 1) ** 2, 0) * sure[y, x]
+        line = flat(np.cos(angle[y, x])[:, None] * cam[1] - np.sin(angle[y, x])[:, None] * cam[2], n)
+        T += (much[:, None] * line)[:, :, None] * line[:, None, :]
+    value, vector = np.linalg.eigh(T)
+    line, known = vector[:, :, 2], (value[:, 2] - value[:, 1]) / np.maximum(value[:, 2] + value[:, 1], 1e-9) * np.clip(value[:, 2] / .1, 0, 1)
+    line *= np.sign((line * away).sum(1, keepdims=True) + 1e-9)
+
+    comb = flat(away * .6 + line * known[:, None] + .22 * rng.normal(size=(many, 3)), n)
+    lift = rng.uniform(.25, .7, (many, 1))
+    way = n * lift + comb * (1 - .4 * lift)
+    way /= np.linalg.norm(way, axis=1, keepdims=True)
+    body = np.clip(thickness(points, place, n, .3 * scale) / (.2 * scale), 0, 1) ** .6
+    size = (short + (long - short) * np.clip(far / .5, 0, 1)) * np.clip(body, .15, 1) * rng.uniform(.6, 1.25, many)
+
+    # Hair stands in tufts: the tips of neighbours lean together, those of one in sixty.
+    lead = rng.choice(many, max(many // 60, 1), replace=False)
+    _, mine = cKDTree(place[lead]).query(place)
+    mine = lead[mine]
+    tip = place + way * size[:, None]
+    near = np.linalg.norm(place[mine] - place, axis=1) < size * .8
+    pull = np.where(near, tuft * rng.uniform(.4, 1.3, many), 0)[:, None]
+    tip = tip * (1 - pull) + (place[mine] + way[mine] * size[:, None]) * pull
+    way = tip - place
+    way /= np.linalg.norm(way, axis=1, keepdims=True)
+    x = comb - n * .6
+    x -= (x * way).sum(1, keepdims=True) * way
+    x /= np.linalg.norm(x, axis=1, keepdims=True)
+
+    # Each part of a strand wears the colour of the skin it lies over.
+    tree = cKDTree(place)
+    colour = onto.sampled(texture, *at.T)
+    _, under = tree.query(place + way * size[:, None] * .45)
+    _, over = tree.query(place + way * size[:, None] * .95)
+    own = rng.uniform(.82, 1.14, (many, 1))
+    root, end = linear((colour[under] * own).clip(0, 1)), linear((colour[over] * own * np.where(rng.random((many, 1)) < .25, 1.3, 1.03)).clip(0, 1))
+    out = dict(place=place - .001 * n, turn=turned(x, way), size=size, root=root, tip=end, skin=n)
+    np.savez(folder / "coat.npz", **{k: v.astype(np.float32) for k, v in out.items()})
+    print(f"{folder.name}: {many} strands, {size.min():.4f} to {size.max():.4f} of its height, lines known for {(known > .3).mean() * 100:.0f}%")
 
 
-def view(E):
-    """The eye and its three ways, as `near.film` has them."""
-    import math
-    wide, up, side = float(E("WIDE")), float(E("UP", "6")), float(E("SIDE", "0"))
-    look = np.array([float(v) for v in E("LOOK").split(",")])
-    half = math.tan(math.radians(7)) * 16 / 9
-    az, el = math.radians(-90 + side), math.radians(up)
-    back = np.array([math.cos(el) * math.cos(az), math.cos(el) * math.sin(az), math.sin(el)])
-    right = np.cross((0, 0, 1.0), back)
-    right /= np.linalg.norm(right)
-    return look + back * wide / 2 / half, right, np.cross(back, right), back, half
-
-
-if __name__ == "__main__":  # python3 coat.py out.npz, by a Python that has PIL and scipy; the rest from the environment
-    import sys
-    E = os.environ.get
-    eye, right, over, back, half = view(E)
-    points, faces, normals = thing(HERE / "glb" / f"{E('N')}.glb", smooth=int(E("SMOOTH", "0")))
-    way = lambda s: -back + 2 * half * ((s[0] - .5) * right + (.5 - s[1]) * over * 9 / 16)  # noqa: E731
-    filled(E("N"), E("COLOURS", E("N") + "-redrawn-even-1-albedo"))
-    out = dict(points=points, faces=faces, normals=normals)
-    if E("NOSE") and int(E("HAIRS", "0")):
-        nose, _ = ray(points, faces, eye, way([float(v) for v in E("NOSE").split(",")]))
-        t = hairs(points, faces, int(E("HAIRS")), eye, right, over, -back, 2 * half, E("N"), nose, float(E("SHORT", ".008")), float(E("LONG", ".04")))
-        keep = np.linalg.norm(t["place"] - nose, axis=1) > float(E("BARE", ".018"))
-        if E("EYE"):
-            at, n = ray(points, faces, eye, way([float(v) for v in E("EYE").split(",")]))
-            r = float(E("EYESIZE", ".045"))
-            out["ball"], out["radius"] = at - (back * .8 + n * .2) * r * .72, r
-            keep &= np.linalg.norm(t["place"] - out["ball"], axis=1) > r * 1.12
-        out |= {k: v[keep] for k, v in t.items()}
-    np.savez(sys.argv[1], **out)
+if __name__ == "__main__":
+    a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    a.add_argument("folders", nargs="+"), a.add_argument("--many", type=int, default=200000), a.add_argument("--long", type=float, default=LONG), a.add_argument("--short", type=float, default=SHORT)
+    a = a.parse_args()
+    for folder in a.folders:
+        coat(folder, a.many, a.long, a.short)

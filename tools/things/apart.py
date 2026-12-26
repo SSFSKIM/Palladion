@@ -20,12 +20,12 @@ class Apart:
         from diffsynth.pipelines.flux2_prism import Flux2PRISMPipeline
         self.pipe = Flux2PRISMPipeline.from_pretrained(str(HOME / "w"), device="cuda", torch_dtype=torch.bfloat16, cpu_offload=True)
 
-    def __call__(self, picture, what=("albedo",), steps=20, size=None):
+    def __call__(self, picture, what=("albedo",), steps=20, size=None, seed=42):
         from PIL import Image
         w, h = size or picture.size
         picture = picture.convert("RGB")
         picture = picture if picture.size == (w, h) else picture.resize((w, h), Image.LANCZOS)
-        return self.pipe(prompt="", cond_images={"rgb": picture}, target_modalities=what, width=w, height=h, num_inference_steps=steps, cfg_scale=1.0, seed=42, progress_bar=False)["images"]
+        return self.pipe(prompt="", cond_images={"rgb": picture}, target_modalities=what, width=w, height=h, num_inference_steps=steps, cfg_scale=1.0, seed=seed, progress_bar=False)["images"]
 
 
 def main():

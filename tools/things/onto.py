@@ -142,7 +142,7 @@ class Layers:
 
     def add(self, camera, picture, cut, inset=3, light=0.0, much=1.0, over=False):
         """Lays one picture. `cut`: where in it the thing is. `light`: how much darker it was drawn where the thing turns away, which is taken out
-        again. `much`: how far it is trusted beside others. `over`: it is finer than what lies there and takes its place, but for the broad
+        again. `much`: how far it is trusted beside others, a number or a picture. `over`: it is finer than what lies there and takes its place, but for the broad
         colours. Returns the share seen by now."""
         from scipy import ndimage as I
         high = picture.shape[0]
@@ -161,7 +161,7 @@ class Layers:
         way /= np.linalg.norm(way, axis=1, keepdims=True)
         face = (way * self.n).sum(1)
         weight = np.where((q[:, 2] < z[iy, ix] + .006 * self.scale) & (face > .15), np.clip((face - .15) / .85, 0, 1) ** 2, 0)
-        weight *= much
+        weight *= much[iy, ix] if np.ndim(much) else much
         if over:  # the picture's own border is no outline of the thing
             weight *= np.clip(np.minimum(np.minimum(x, 1 - x), np.minimum(y, 1 - y)) / .06, 0, 1)
         weight = np.where((x > 0) & (x < 1) & (y > 0) & (y < 1), weight, 0)
