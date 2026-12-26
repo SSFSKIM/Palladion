@@ -247,8 +247,12 @@ def test_what_a_surface_mirrors(tmp_path):
         s.base_color, s.emission = (0.0, 0.0, 0.0), (0.25, 0.25, 0.25)
         return s
 
-    for rule, light in ((), 0.0), (("--mirror", "sky"), 0.0), (("--mirror", "neighbours"), 0.25):
+    # What shines sends light on, as the package measured it; along its own way a mirror finds the thing itself.
+    for rule, light in ((), None), (("--mirror", "sky"), None), (("--mirror", "neighbours"), 0.25):
         _, picture, record = draw(tmp_path, floor(), ceiling(), sun(), camera(), options=(*rule, "--surface", "defined"))
+        if light is None:
+            assert encoded(0.15) < np.mean(picture) < encoded(0.26) and record["mirror"] == "sky" and record["mirror_steps"] == 0
+            continue
         assert np.allclose(picture, encoded(light) if light else 0, atol=1e-3)
         assert record["mirror"] == (rule[1] if rule else "sky") and record["mirror_steps"] == (light > 0)
     run, _, _ = draw(tmp_path, floor(), sun(), camera(), options=("--mirror-steps", "2"))

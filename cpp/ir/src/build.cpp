@@ -578,6 +578,7 @@ bool sent_light(PackageBuild& build, Diagnostics& diagnostics, unsigned threads)
   auto out = std::make_unique<schema::SentLightT>();
   for (const auto& p : sent->places) out->places.push_back(schema::Vec3(p[0], p[1], p[2]));
   out->reaches = sent->reaches, out->near = sent->near, out->frames = sent->frames;
+  for (const auto& r : sent->rests) out->rests.insert(out->rests.end(), r.begin(), r.end());
   for (const eval::SentLight::Light& l : sent->lights) out->lights.push_back(schema::SentLightKey(schema::SentLightOf(l.of), l.node));
   schema::ColumnDataT numbers;
   numbers.singles.resize(3 * eval::SentLight::kNumbers * sent->numbers.size());

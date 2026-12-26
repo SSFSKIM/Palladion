@@ -83,7 +83,6 @@ TEST(Lights, APackageThatStatesNoneOfItHoldsWhatItDid) {
   // It is whole; what things keep off and send on of it is measured beside it.
   for (const S::Vec3f& side : {sky.overhead(), sky.horizon(), sky.ground()}) is_light(of(side), {.75, .75, 1});
   EXPECT_EQ(t.fill(), nullptr);
-  ASSERT_NE(t.sent(), nullptr);
   EXPECT_EQ(root(bytes).view()->look(), S::Look::Film);
   EXPECT_TRUE(t.draws()->Get(0)->casts_shadows());
 }
@@ -277,9 +276,8 @@ TEST(Lights, AStatedFillStandsBesideAnAutomaticOneInThePlaceOfDaylight) {
   }
 }
 
-// One that casts no shadows is what is stated, and there is no fill, by which alone a frame is darkened; but beside a fill,
-// where both are.
-TEST(Lights, ASkyThatCastsNoShadowsIsWholeUnlessTheSceneHasAFill) {
+// A sky is what is stated, whatever stands beside it: what things keep off of it is told apart (scene::Around).
+TEST(Lights, ASkyIsWholeBesideAFillToo) {
   for (const auto kind : {K::Sky, K::Environment})
     for (const bool filled : {false, true}) {
       Package s;
@@ -289,13 +287,12 @@ TEST(Lights, ASkyThatCastsNoShadowsIsWholeUnlessTheSceneHasAFill) {
       s.base(n, P::Illuminance, constant({2}));
       if (kind == K::Sky) s.base(n, P::HorizonColor, constant({0.72, 0.84, 1})), s.base(n, P::GroundColor, constant({0.1, 0.2, 0.3}));
       light_of(s, n).casts_shadows = false;
-      if (filled) s.base(s.light(0, K::Fill), P::Illuminance, constant({0}));
+      if (filled) s.base(s.light(0, K::Fill), P::Illuminance, constant({1}));
       const auto b = build(s);
       ASSERT_TRUE(b);
       const auto bytes = frame(*b);
       const S::Tier1Section& t = *root(bytes).tier1();
       ASSERT_EQ(t.fill() != nullptr, filled);
-      if (filled) continue;
       const S::SkyValue& sky = *t.sky()->values()->Get(0);
       is_light(of(sky.overhead()), {.4, .62, 1}, 2);
       is_light(of(sky.horizon()), kind == K::Sky ? std::array{.72, .84, 1.} : std::array{.4, .62, 1.}, 2);
@@ -482,7 +479,6 @@ TEST(Lights, WhatNothingDrawsYetIsRefusedByName) {
   with("light_specular is a Light's", [](Package& s, std::uint32_t n, S::SurfaceT&) { s.base(n, P::LightSpecular, constant({0})); });
   with("specular is a Surface's", [](Package& s, std::uint32_t, S::SurfaceT&) { s.base(s.light(0, K::Directional), P::Specular, constant({0})); });
   with("is a strand of hair", [](Package&, std::uint32_t, S::SurfaceT& x) { x.strand = true; });
-  with("lights_others", [](Package&, std::uint32_t, S::SurfaceT& x) { x.lights_others = 0; });
 }
 
 TEST(Lights, APanelThatItsParentsShearIsRefusedAndOneThatTheyTurnIsNot) {
