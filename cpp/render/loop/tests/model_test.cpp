@@ -183,8 +183,8 @@ WorldConfig world(std::string name, std::uint64_t frameLimit) {
 // walks rarely. Walks that keep one actor waiting (WorldConfig::starvedWalks) reach them in 1,000 or 3,000; a share takes
 // 1,000 of them in every world, the runs without mutants only where a world asks here. Two worlds
 // keep a depth-first budget, because even 6,000 of those walks miss the recording dropped after its attempt's end.
-// cover-same-stream has no line: its late kinds need three million from the start, so its coverage run also starts from
-// walks to them (coverLate).
+// cover-same-stream and first-maker/starts have no line: their late kinds need three million and 0.7 million from the start,
+// so their coverage runs also start from walks to them (coverLate, startOvertaken).
 // Keyed by the world's name up to its first " (".
 void coverageBudget(WorldConfig& w) {
   struct Budget {
@@ -202,6 +202,7 @@ void coverageBudget(WorldConfig& w) {
       {"edit-reserve/none/2", {0, 1'000}},
       {"edit-reserve/standing/2", {0, 1'000}},
       {"empty-after-refusal", {0, 1'000}},
+      {"first-maker/two-jobs", {0, 1'000}},
       {"hosting/too-large", {0, 1'000}},
       {"joint/hold-ends/displaced", {0, 1'000}},
       {"joint/three-jobs", {0, 1'000}},
@@ -1342,6 +1343,30 @@ WorldConfig firstMakerStarts() {
   w.products[kK] = UnitPlan{};
   return w;
 }
+// The walk to its late kind, which a random walk reaches once in 10,000: the later shot's first frame has recorded the
+// product, and before the core hears of it, the head asks for it and takes the claim over. The recording is dropped.
+std::optional<std::vector<Action>> startOvertaken() {
+  const Pick pick = [](const World& world, const Core& core, const std::vector<Action>& acts) -> std::size_t {
+    const auto unheard = [&](Event::Kind k) { return std::ranges::any_of(world.events, [&](const Event& e) { return e.kind == k; }); };
+    std::size_t last = acts.size();  // the scheduler when no other thread has work, then the core
+    for (std::size_t i = 0; i < acts.size(); ++i) {
+      if (acts[i].kind == Action::Kind::CoreStep || acts[i].kind == Action::Kind::Sched) {
+        if (last == acts.size() || acts[i].kind == Action::Kind::Sched) last = i;
+        continue;
+      }
+      if (acts[i].kind == Action::Kind::Pool) {
+        const Effect& e = world.pool[acts[i].index];
+        // The head is described once the product is claimed, the frame after it once the product is prepared. The head's
+        // walk begins when the recording is made, and the core hears of the second description before it hears of that.
+        if (e.kind == Effect::Kind::Describe && (e.pos ? !unheard(Event::Kind::Prepared) : !core.claims().count(kK))) continue;
+        if (e.kind == Effect::Kind::Instantiate && e.pos == 0 && !unheard(Event::Kind::Recorded)) continue;
+      }
+      return i;
+    }
+    return last;
+  };
+  return steer(firstMakerStarts(), pick, [](const World& world, const Core&) { return world.witness().droppedUnits > 0; });
+}
 TEST(NamedCase, FirstMaker) {
   for (const WorldConfig& w : {firstMaker(2, false), firstMaker(3, false), firstMaker(2, true), firstMaker(3, true)}) {
     SCOPED_TRACE(w.name);
@@ -1355,7 +1380,13 @@ TEST(NamedCase, FirstMaker) {
                                firstMakerTwoJobs(), firstMakerStarts()}) {
     SCOPED_TRACE(w.name);
     const bool longOne = w.jobCancels;
-    const Result r = run(longOne ? longWorld(w) : w);
+    std::vector<std::vector<Action>> late;  // the coverage run's alone
+    if (coverageRun() && w.name == "first-maker/starts") {
+      const auto walk = startOvertaken();
+      ASSERT_TRUE(walk) << "the walk did not reach the dropped recording";
+      late.push_back(*walk);
+    }
+    const Result r = run(longOne ? longWorld(w) : w, {}, late);
     ASSERT_TRUE(r.ok) << r.violation;
     expectClosed(r, longOne);
     if (w.name != "first-maker/starts" && w.name != "first-maker/kept") EXPECT_GT(r.witness.abandoned, 0u);

@@ -8,8 +8,7 @@
 //   solve_stage(*build, d);                         // 4. the timing solve
 //   resolve_stage(*build, d);                       // 5. tracks on solved times
 //   //   K3/K9: lay out key poses
-//   bake_stage(*build, d, threads);                 // 7. the bakes: stateful domains, then
-//                                                   //    morphs on the scene so far (C3 AD8)
+//   bake_stage(*build, d, threads);                 // 7. the bakes: stateful domains and captured outlines
 //   //   K9: check every named blob
 //   entity_stage(*build, d);                        //    the entity table (FD5)
 //   build->finish(d);                               // 8. the .pldn bytes
@@ -67,7 +66,7 @@ class PackageBuild {
   /// The package as built so far, closed: the resources nothing refers to dropped, the rest
   /// hashed, sorted by hash and equal ones merged, every reference rewritten, the IR hashed
   /// and the container laid out. For a stage that evaluates the scene it is building (the
-  /// morph bakes); it makes none of finish()'s checks, and the build keeps its package and
+  /// outlines' bakes); it makes none of finish()'s checks, and the build keeps its package and
   /// its resource indices and goes on.
   std::optional<BuiltPackage> closed_so_far(Diagnostics& diagnostics);
 
@@ -82,7 +81,7 @@ class PackageBuild {
   std::optional<Standing> standing(Diagnostics& diagnostics);
 
   /// Stage 8: the package closed (closed_so_far), once it holds what the stages owe it.
-  /// PACKAGE_INVALID for a Morph node with no bake, or a glyph left in `deferred_choices`: the
+  /// PACKAGE_INVALID for a captured outline with no bake, or a glyph left in `deferred_choices`: the
   /// build did not run the bake stage; and, while `laid_out` is unset, for a node the layout stage
   /// places, as the declarations stand here: a node that states avoid, or a container a declared
   /// pose with sets lays out (named at the container): the build did not run the layout stage
@@ -134,7 +133,7 @@ class PackageBuild {
 /// Stage 2: expressions and binding times (cpp/eval's validate.h), the shape of
 /// tracks and base values (tracks.h's check_tracks), the payload of every
 /// geometry resource (resources.h), and a spring that reads what is baked after it
-/// (a morph, a stepped value: stage 7's order).
+/// (a stepped value: stage 7's order).
 bool validate_stage(PackageBuild& build, Diagnostics& diagnostics);
 /// Stage 4: places every timing interval on the frame grid (timing.h); writes `baked.solved`.
 bool solve_stage(PackageBuild& build, Diagnostics& diagnostics);
@@ -145,18 +144,19 @@ bool resolve_stage(PackageBuild& build, Diagnostics& diagnostics);
 ///   1. the stateful domains (cpp/eval's bake.h): the springs; writes `baked.tracks` and their
 ///      resources. A spring reads no stepped value and starts from no step clip's end (its
 ///      refusals: check_springs_before_steps, resolve_tracks).
-///   2. the step clips (C3 AD13; cpp/eval's step_bake.h): iterates each StepClip once per frame
+///   2. the captured outlines (package.fbs OutlineCapture; cpp/eval's outline_capture.h) that take nothing of a
+///      step clip or a trail: the matrix each mixes, its two ends taken at its interval's solved start; writes
+///      `baked.outlines` and their resources. So a step clip can read the box of a node that changes its shape.
+///      An outline made here may be an end of a later one: the evaluator makes them in the order they wait.
+///   3. the step clips (C3 AD13; cpp/eval's step_bake.h): iterates each StepClip once per frame
 ///      on the package built so far and adds its samples to `baked.tracks`. Nothing to do, not
 ///      even closing the package, without a StepClip. Bakes that read stepped values follow
 ///      this one. A later stepped domain placed before it (the springs that read, when they
 ///      are lifted) must change no StepClip's baked bytes; that head tests it.
-///   3. the trails (C3 V7; cpp/eval's trail.h): each StepTrail's track's baked samples joined
+///   4. the trails (C3 V7; cpp/eval's trail.h): each StepTrail's track's baked samples joined
 ///      into one polyline, a PathData resource named in `baked.trails`; nothing evaluated, and
 ///      nothing to do without a StepTrail.
-///   4. the morphs (C3 AD8; cpp/eval's morph_bake.h): in the order of what their endpoints
-///      reach, evaluates each Morph's source at its interval's solved start and its target at
-///      its end on the package built so far, aligns them and writes `baked.morphs` with their
-///      MorphData resources. Nothing to do without a Morph.
+///   5. the captured outlines that are left. Nothing to do, not even closing the package, without one.
 /// Then each glyph of `deferred_choices` (a constant Choice that reads a world or a box, which
 /// validation cannot evaluate) has its Choice evaluated on the package so far and refused, as
 /// validation refuses one, unless it selects an item or is -1 (explicit empty; C3 AD9).

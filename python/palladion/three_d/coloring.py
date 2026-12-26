@@ -1,5 +1,5 @@
 """What every 3D surface is as an object: its place and size, and what an author says of its colour, one `color=`, or
-`color_by=` with a `palette=` and a `color_range=`."""
+`color_by=` with a `palette=` and a `color_range=`, or with a `ColorScale` as its palette."""
 
 from __future__ import annotations
 
@@ -11,12 +11,15 @@ import numpy as np
 from palladion import expr as X
 from palladion.core import ColorBy, meshes
 from palladion.core.bodies import Skin
+from palladion.core.nodes import thrown
 from palladion.expr import call_site
 from palladion.mobject import frame, stepping
 from palladion.mobject.handle import Mobject
 from palladion.mobject.owner import Owner
+from palladion.paint.node import shaded
 from palladion.theme.colors import srgb_to_linear
 from palladion.theme.colors import color as _color
+from palladion.scale import ColorScale
 from palladion.theme.palettes import DEFAULT_PALETTE, palette_stops
 
 from .depth import Deep
@@ -135,18 +138,26 @@ class SurfaceHandle(Deep, SpaceHandle):
         shares = self.__dict__.get("_shares")
         if shares is None:
             shares = ValueTracker(0), ValueTracker(1)
-            uncover(self.node, repr(self), *(s.value for s in shares))
-            if self.node.lines is not None:  # they stay where they are on what is there
-                self.node.trim_start, self.node.trim_end = (s.value for s in shares)
-            part = X.trace(self._part(shares[0].value, shares[1].value), 2)
-            self._whole = self.node.whole = self.node.components
-            self._shares, self.node.components = shares, part
+            self._uncovers(*(s.value for s in shares))
+            self._shares = shares
         return [Change(t.node, "value", lambda p, cur, f=f: (f(p), 0.0))
                 for t, f in zip(shares, (start, end), strict=True) if f is not None]
+
+    def _uncovers(self, start, end) -> None:
+        """Has it be there from the share `start` of its u range to `end`."""
+        uncover(self.node, repr(self), start, end)
+        if self.node.lines is not None:  # they stay where they are on what is there
+            self.node.trim_start, self.node.trim_end = start, end
+        part = X.trace(self._part(start, end), 2)
+        self._whole = self.node.whole = self.node.components
+        self.node.components = part
 
     def _copied(self) -> None:
         super()._copied()
         renew(self.node)
+
+    def _of_a_surface(self, name: str) -> None:
+        """Refuses `name`, a word for surfaces, on what is drawn as none (`lines.LineHandle`)."""
 
     def _shine(self, name: str):
         image = shone(self.node, name)
@@ -167,7 +178,7 @@ class SurfaceHandle(Deep, SpaceHandle):
     def color_by(self):
         """What number it is coloured by: "height", "x" or "y", "formula" for a function of u and v, "vertex" for a mesh's
         own, or None for one that has a colour."""
-        by = self.node.color_by
+        by = getattr(self.node, "color_by", None)
         return by and {"z": "height"}.get(by.value, by.value)
 
     @color_by.setter
@@ -177,13 +188,18 @@ class SurfaceHandle(Deep, SpaceHandle):
         if is_view(self) or _IN_CALL and stepping.CALL.get() is not None:
             raise NotImplementedError("a surface keeps the number it is coloured by while the scene plays: give it `color_by=` a function "
                                       "of u and v that reads a `ValueTracker`, and animate that")
+        self._of_a_surface("color_by")
         _guard_edit(self)
         if self.node.shader is not None:
             refuse_beside(type(self).__name__, "color_by", self.node.shader)
         if self.node.color_by is None:
             surface_color(self.node, type(self).__name__, color=None, default="height", color_by=value, palette=None, color_range=None)
         else:
-            self.node.color_by = replace(self.node.color_by, value=_value(self.node, value, type(self).__name__))
+            was = self.node.color_by
+            derived = self.node.shape is not None and was.range == _sampled_range(self.node, was.value)  # which nobody stated
+            self.node.color_by = replace(was, value=_value(self.node, value, type(self).__name__))
+            if derived:  # the colours run over the other numbers
+                self.node.color_by = replace(self.node.color_by, range=_sampled_range(self.node, self.node.color_by.value))
 
     def set_fill_by_checkerboard(self, *colors, **kwargs):
         refuse_checkerboard(f"{type(self).__name__}.set_fill_by_checkerboard(...)")
@@ -210,6 +226,84 @@ class SurfaceHandle(Deep, SpaceHandle):
     @metalness.setter
     def metalness(self, value) -> None:
         self._set_shine("metalness", value)
+
+    @property
+    def specular(self):
+        """How much white gloss lies on what of it is no metal: 1 as on paint, glass or skin, 0 none at any angle, as on velvet
+        or dry earth, above 1 more than those have, up to 25, a mirror. A number, or an `ImagePaint`."""
+        return self._shine("specular")
+
+    @specular.setter
+    def specular(self, value) -> None:
+        self._set_shine("specular", value)
+
+    @property
+    def coat(self):
+        """How much of it lies under a clear coat, a layer of varnish, lacquer or water: 0, none, to 1. A number, or an `ImagePaint`
+        whose red says it. The coat has a gloss of its own over whatever the surface is, and takes a little light from that."""
+        return self._shine("coat")
+
+    @coat.setter
+    def coat(self, value) -> None:
+        self._set_shine("coat", value)
+
+    @property
+    def coat_roughness(self):
+        """How rough that coat is, from 0, polished, to 1: a number, or an `ImagePaint` whose green says it."""
+        return self._shine("coat_roughness")
+
+    @coat_roughness.setter
+    def coat_roughness(self, value) -> None:
+        self._set_shine("coat_roughness", value)
+
+    @property
+    def coat_normal(self):
+        """The `ImagePaint` that says which way the coat faces at each place, or None: it lies level over what `normal` leans."""
+        return worn(self.node, "coat_normal")
+
+    @coat_normal.setter
+    def coat_normal(self, value) -> None:
+        self._free("coat_normal")
+        lean(self.node, type(self).__name__, "coat_normal", value, getattr(self, "_closes", (False, False)))
+
+    @property
+    def anisotropy(self):
+        """How far its gloss is drawn out one way, from 0 to 1, as on brushed or turned metal, hair cloth and satin: along the
+        way in which its `u` grows (round a ball, a cylinder or a cone), or `anisotropy_turn` from there. Scratches run across that way.
+        A number, or an `ImagePaint`: how much in its blue, and which way in its red and green."""
+        return self._shine("anisotropy")
+
+    @anisotropy.setter
+    def anisotropy(self, value) -> None:
+        self._set_shine("anisotropy", value)
+
+    @property
+    def anisotropy_turn(self):
+        """The angle, in radians, from the way in which its `u` grows towards that of its `v`, along which its gloss is drawn out."""
+        return self._shine("anisotropy_turn")
+
+    @anisotropy_turn.setter
+    def anisotropy_turn(self, value) -> None:
+        self._set_shine("anisotropy_turn", value)
+
+    @property
+    def sheen(self):
+        """The soft bright rim of fibres that stand off it, as on velvet, wool, felt, a peach or dust: a colour, a number from 0
+        to 1 for a white one, or an `ImagePaint` in colours."""
+        return self._shine("sheen")
+
+    @sheen.setter
+    def sheen(self, value) -> None:
+        self._set_shine("sheen", value)
+
+    @property
+    def sheen_roughness(self):
+        """How wide that rim is, from 0 to 1, 0.3 unless stated: a number, or an `ImagePaint` whose green says it."""
+        return self._shine("sheen_roughness")
+
+    @sheen_roughness.setter
+    def sheen_roughness(self, value) -> None:
+        self._set_shine("sheen_roughness", value)
 
     @property
     def normal(self):
@@ -263,16 +357,31 @@ class SurfaceHandle(Deep, SpaceHandle):
 
     @casts_shadows.setter
     def casts_shadows(self, value) -> None:
+        self._for_the_film("casts_shadows", bool(value), "whether it throws a shadow")
+
+    @property
+    def lights_others(self) -> float:
+        """How much its emission lights other things, over what is seen of it: 1 as it is, 0 not at all, more than 1 as film crews
+        hide a lamp behind what glows."""
+        return getattr(self.node, "lights_others", 0.0)
+
+    @lights_others.setter
+    def lights_others(self, value) -> None:
+        self._for_the_film("lights_others", thrown(value), "how much it lights others")
+
+    def _for_the_film(self, name: str, value, what: str) -> None:
         from palladion.mobject.at_line import FilmHolds
         from palladion.mobject.handle import _guard_edit, is_view
 
+        if value or name != "casts_shadows":
+            self._of_a_surface(name)
         if is_view(self):
-            raise FilmHolds(f"{self._real!r}: whether it throws a shadow holds for the whole film: say casts_shadows= where it "
+            raise FilmHolds(f"{self._real!r}: {what} holds for the whole film: say {name}= where it "
                             "is made, or show a copy that says otherwise in its place")
         if _IN_CALL and (call := stepping.CALL.get()) is not None:
-            call.refuse_edit(self, "whether it throws a shadow")
+            call.refuse_edit(self, what)
         _guard_edit(self)
-        self.node.casts_shadows = bool(value)
+        setattr(self.node, name, value)
 
 
 def grid_points(node, components=None) -> np.ndarray:
@@ -406,25 +515,42 @@ def _value(node, color_by, what: str) -> str:
             _refuse(f"{what}(color_by=<function>): one number for each u and v, and this gives {len(number)}")
         node.components = (*node.components[:3], *number)
         return "formula"
+    if node.shape is not None:
+        if not isinstance(color_by, str) or color_by not in node.shape.names:
+            _refuse(f'{what}(color_by={color_by!r}): write "height", "x" or "y"' + "".join(f", {n!r}" for n in node.shape.names))
+        node.shape_value, node.values = color_by, np.zeros(0)
+        return "vertex"
     if node.mesh is not None and node.values is not None:
         return "vertex"
     _refuse(f'{what}(color_by={color_by!r}): write "height", "x" or "y", ' +
             ("a function of u and v that gives a number" if node.mesh is None else "or a number for each vertex"))
 
 
+def _sampled_range(node, value: str) -> tuple[float, float]:
+    """What the number that colours a mesh given over time runs over, in all its moments."""
+    if value == "vertex":
+        low, high = node.shape.value_range(node.shape_value)
+    else:
+        axis = "xyz".index(value)
+        low, high = min(s.low[axis] for s in node.shape.samples), max(s.high[axis] for s in node.shape.samples)
+    return (low, high) if low < high else (low - .5, high + .5)
+
+
 def surface_look(node, what: str, *, material, color, default, color_by=None, palette=None, color_range=None, metalness=0.0,
-                 roughness=0.5, normal=None, occlusion=None, emission=None, emission_strength=1, unlit: bool = False,
-                 closes=(False, False)) -> None:
-    """What `node` is made of: a `ShaderMaterial`, or its colour and how it shines, each a number or an image."""
+                 roughness=0.5, specular=1.0, normal=None, occlusion=None, emission=None, emission_strength=1, unlit: bool = False,
+                 closes=(False, False), **over) -> None:
+    """What `node` is made of: a `ShaderMaterial`, or its colour and how it shines, each a number or an image, and what lies over
+    it (`images.OVER`)."""
     if material is None:
         surface_color(node, what, color=color, default=default, color_by=color_by, palette=palette, color_range=color_range, closes=closes)
-        finish(node, what, metalness=metalness, roughness=roughness, normal=normal, occlusion=occlusion, emission=emission,
-               emission_strength=emission_strength, unlit=unlit, closes=closes)
+        finish(node, what, metalness=metalness, roughness=roughness, specular=specular, normal=normal, occlusion=occlusion, emission=emission,
+               emission_strength=emission_strength, unlit=unlit, closes=closes, **over)
         return
     beside = {"color": isinstance(color, ImagePaint), "color_by": color_by is not None, "palette": palette is not None,
               "color_range": color_range is not None, "metalness": isinstance(metalness, ImagePaint) or metalness != 0.0,
               "roughness": isinstance(roughness, ImagePaint) or roughness != 0.5, "normal": normal is not None,
-              "occlusion": occlusion is not None, "emission": emission is not None, "unlit": unlit}
+              "specular": isinstance(specular, ImagePaint) or specular != 1.0,
+              "occlusion": occlusion is not None, "emission": emission is not None, "unlit": unlit, **dict.fromkeys(over, True)}
     if (stated := [name for name, is_stated in beside.items() if is_stated]):
         refuse_beside(what, stated[0], material)
     wear_material(node, what, material, srgb_to_linear(_color(default)) if getattr(material, "_own", False) and default != "height" else (0.5, 0.5, 0.5))
@@ -442,6 +568,8 @@ def surface_color(node, what: str, *, color, default, color_by, palette, color_r
             color_by = "height"
         else:
             color = default
+    if shaded(color):
+        _refuse(f"{what}(color={color!r}): a ShaderPaint is for a flat shape. A surface wears a ShaderMaterial, `material=`")
     if isinstance(color, ImagePaint):
         node.base_color = (1.0, 1.0, 1.0)
         lay(node, what, color, "color", closes=closes)
@@ -450,6 +578,14 @@ def surface_color(node, what: str, *, color, default, color_by, palette, color_r
         node.base_color = srgb_to_linear(_color(color))
         return
     value = _value(node, color_by, what)
+    if isinstance(palette, ColorScale):
+        if color_range is not None:
+            _refuse(f"{what}(palette={palette!r}, color_range=...): the scale has the range of its own, one for all that wears it: "
+                    "`P.ColorScale(..., range=(0, 40))`")
+        node.color_scale, stops = palette.node, palette.node.stops
+        node.color_by = ColorBy(value, stops)
+        node.base_color = srgb_to_linear(palette.missing or (0.5, 0.5, 0.5))
+        return
     try:
         stops, pairs = palette_stops(DEFAULT_PALETTE if palette is None else palette)
     except (ValueError, TypeError) as e:
@@ -470,5 +606,7 @@ def surface_color(node, what: str, *, color, default, color_by, palette, color_r
             _refuse(f"{what}(palette=...): its values run from {values[0]:g} to {values[-1]:g}, beyond "
                     f"color_range=({low:g}, {high:g}): widen the range, or leave it out")
         stops = tuple((c, (v - low) / (high - low) if high > low else 0.0) for c, v in stops)
+    if span is None and node.shape is not None:
+        span = _sampled_range(node, value)
     node.color_by = ColorBy(value, tuple((tuple(c), min(max(p, 0.0), 1.0)) for c, p in stops), span)
     node.base_color = srgb_to_linear(min(stops, key=lambda s: abs(s[1] - 0.5))[0])  # what get_color answers

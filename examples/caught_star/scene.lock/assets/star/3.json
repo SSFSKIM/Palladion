@@ -1,0 +1,43 @@
+{
+  "approval": {"at": "2026-12-25T19:30:09Z", "blob": "sha256:e02d4ec7a2b72fe0f91cbf310f32c79ccef8bc31cbedfb294219470f42156d76", "by": "policy:speech-auto"},
+  "blob": "sha256:e02d4ec7a2b72fe0f91cbf310f32c79ccef8bc31cbedfb294219470f42156d76",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 917515200, "sample_rate": 24000, "samples": 31208},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-6b7939c7de0a9c12a740dd3a8547b345",
+    "cost": {"amount": "7", "unit": "credits"},
+    "delivered_at": "2026-12-25T19:28:00Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:db638c8058ab5828efdfc5f75dab40989185097220483b00670f40bba5052340",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "Dtkly4YceJIbzYMDCgRu", "request-id": "MiAut8SI8tUSgpYqlDne"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {
+      "model": "eleven_multilingual_v2",
+      "provider": "elevenlabs",
+      "settings": {"speed": "0.9", "stability": "0.35", "style": "0.35"},
+      "text": "That I caught one.",
+      "voice": "EXAVITQu4vr4xnSDxMaL"
+    }
+  },
+  "request_hash": "sha256:db638c8058ab5828efdfc5f75dab40989185097220483b00670f40bba5052340",
+  "size": 62460,
+  "speech": {
+    "alignment_blob": "sha256:519a15fc0b34163e5a4778ebc48ade7d96ad86c69e0b5530f161d41f69d9a96a",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 4, "t0": 0, "t1": 155937600, "w": "That"},
+      {"c0": 5, "c1": 6, "t0": 204624000, "t1": 220852800, "w": "I"},
+      {"c0": 7, "c1": 13, "t0": 286473600, "t1": 474868800, "w": "caught"},
+      {"c0": 14, "c1": 18, "t0": 532728000, "t1": 753580800, "w": "one."}
+    ]
+  },
+  "tier": "final"
+}

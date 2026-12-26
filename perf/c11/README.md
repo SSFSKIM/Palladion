@@ -45,6 +45,7 @@ kind of figure carries](confidence.md) has the rest, and what nothing here cover
 | Kind | Question | Page |
 |---|---|---|
 | **Scenes by new authors** | What does somebody get whose scene nobody here has seen? | [the second set, on the fiftieth](unseen-2.md), [the first, on the forty-seventh](unseen-1.md), [how such a set is drawn, written and read](unseen.md) |
+| | What do light from all round and lamps' shadows cost them? | [nine films on the fiftieth](unseen-1-light.md) |
 | | What did a landing change for them, once they were known? | [the fiftieth](unseen-1-50.md), [the forty-ninth](unseen-1-49.md), [the forty-eighth](unseen-1-48.md) |
 | | Is it as good as the films people watch, in any field, and what holds it back? | [twelve films on the fiftieth](wide-1.md), [the rules](wide.md) |
 | **Our own scenes** | What is in the library, and what does each shot ask of a renderer? | [library](library/README.md) |

@@ -36,6 +36,7 @@ Two things decide whether that is true for an author. **The rules they must know
 - [ ] Left of M10: `through` by colour behind it (one share by brightness today; a planet's air reddens itself and not yet the moon behind it); the lens; the light it throws and takes (`casts_shadows`, the lamps asked at a place); mirrors; Metal; `P.ShaderSolid`.
 - [x] (2026-12-25) From a film's author, on `c12/n6-tables`. Compile and trial of an effect that loops over `float4 rows[N]`, both targets, on a busy 16-core machine: 24 rows 0.18 s, 240 rows 0.18 s (41 s before, so out of its time), 1000 rows 0.34 s (out of its time before). The trial meets what a value is while it is animated. A `Tex2D` takes an array of floats, exact: a constant column of a `SampledField` with two axes, so no change of the schema's records.
 - [ ] Left of the tables: a timed row on an NVIDIA GPU and a run on Metal.
+- [x] (2026-12-25) The 2D paint is drawn, on `c3/shader-paint` (C3-maps), schema 68: `P.ShaderPaint(file, type, **fields)`. As built: "The 2D paint, as built". A paint that computes a gradient is the engine's gradient within 1 of 255 in every place a paint may stand (`cpp/render/source/tests/paints_test.cpp`: turned, cut by the frame's edge, on a stroke, clipped, in a group that fades, multiplied, with a soft edge, blurred over the shutter, in layers of a camera's world, beside kept layers, by both members of the overlay), and with its colours from many numbers, a made texture and a grid.
 - [ ] Left of M8: Metal (in the mini's queue), and the leaf in a surface's kernel (Fetch, below).
 
 ## Measured so far
@@ -127,6 +128,15 @@ With light-transport, render-research and C2-shapes-svg:
 - **It is not told where on the screen it is**, so every paint can be kept in its shape's space and read again as the shape moves. One fixed to the screen is a paint on a shape as large as the frame.
 - **It must answer outside the shape too,** and fade detail finer than the step it is given (`resolved`).
 - **On a stroke it can be told where along the stroke it is** (`kReadsStroke`), for hand-drawn lines. Refused by name until the renderer supplies it.
+
+### The 2D paint, as built
+
+- **In the package it is a use like a gradient's**: a path's `fill_paint` or `stroke_paint` names a `Shader` whose `point` is `Paint`. The use's `place` takes the shader's own space to the shape's, and its unit is `User`, since a paint is told its box anyway. It is told the box of what it paints as a gradient of the unit Box has it, a level line's a square about it.
+- **One node for each draw and shader, `package.paint`**, whose product is the rectangle of the frame's pixels that the draw can touch, two words a pixel (four halves, encoded and premultiplied), and `Reuse::Shared`. It is named by the call, by where the shape's coordinates and box lie from the rectangle's corner, and by the rectangle's size, never by where the rectangle lies in the frame. `engine.overlay2d` and `engine.layers2d` read them through a port of their own.
+- **The overlay reads it as one more kind of paint, before opacity, a soft edge and a blend** (C2-shapes-svg), so it needs nothing of its own in any of these. Since blending is in encoded values, the answer is encoded: a `[Color]` field and a colour picture arrive encoded in a paint, and linear in every other shader.
+- **Kept layers hold no draw with a shader's paint**: such a layer is drawn anew each frame, which costs its coverage and saves the picture's memory. A shape at rest whose paint moves would gain nothing from being kept.
+- **Refused by name**: in what a `SoftPicture` shows (a shadow, a glow and a blur of a shape so painted: those are coloured by the CPU), on a card in a 3D scene, `kReadsStroke`, and in a preset whose overlay is Tier 0's. A paint is not told where on the screen it is, so the first two need the renderer alone and no change of `IPaint`.
+- **On a shape that light falls on it is the paint under the light** (`FormPaint.base`), as a gradient is: the lamps' colours follow from what it answers at each pixel. Its rectangle is that of the lit draw, its soft edge too.
 
 ### The surface material (`B14`), as agreed
 
