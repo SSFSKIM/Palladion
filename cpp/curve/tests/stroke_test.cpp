@@ -1184,3 +1184,27 @@ TEST(StrokeSides, EachLiesBesideItsCubic) {
   EXPECT_GT(sides, 10000u);
   std::printf("%zu sides\n", sides);
 }
+
+TEST(StrokeSides, ReachAsFarAsTheOutline) {
+  // Short bends and hairpins under wide strokes: what a line from end to end, or halves whose points lie too close, leave out.
+  struct Case { Point p[4]; float width; };
+  constexpr float kGap = 0x1p-13f;
+  Stroker stroker;
+  for (const Case& c : {Case{{{0, 0}, {.1f, 0}, {.2f, .002f}, {.3f, .002f}}, 200}, Case{{{0, 1024}, {100, 1024}, {100, 1024 + kGap}, {0, 1024 + kGap}}, 20},
+                        Case{{{0, 0}, {.4f, .3f}, {.1f, .3f}, {.5f, 0}}, 40}, Case{{{1000, 1000}, {1100, 1000}, {1100, 1000.02f}, {1000, 1000.02f}}, 6}}) {
+    SCOPED_TRACE(c.width);
+    const std::vector<uint8_t> verbs{0, 3};
+    std::vector<std::array<float, 2>> points;
+    for (Point q : c.p) points.push_back({q.x, q.y});
+    const uint32_t open = 0;
+    const StrokeStyle st = style(c.width, Cap::Butt, Join::Miter);
+    const auto reach = [](const Contours& o) {
+      std::array<float, 4> box{1e9f, 1e9f, -1e9f, -1e9f};
+      for (Point q : o.points) box = {std::min(box[0], q.x), std::min(box[1], q.y), std::max(box[2], q.x), std::max(box[3], q.y)};
+      return box;
+    };
+    const auto want = reach(stroker.outline(verbs, points, {1, 0, 0, 1}, {&open, 1}, 0, st, .025f));
+    const auto got = reach(stroker.sides(verbs, points, {1, 0, 0, 1}, {&open, 1}, 0, st, .025f));
+    for (int i = 0; i < 4; ++i) EXPECT_NEAR(got[size_t(i)], want[size_t(i)], .05) << i;
+  }
+}

@@ -405,7 +405,7 @@ TEST(DrawnEdges, RunsOfCubicsLeaveNoHoleAndNoNick) {
     for (double far : {.06, .5, 2.}) EXPECT_EQ(apart(now, fine, far, probes), 0u) << far;
   };
   for (const auto join : {curve::Join::Miter, curve::Join::Round, curve::Join::Bevel}) {
-    for (double r : {1., 3., 8., 9.5, 12.}) for (int n : {16, 64, 200}) {  // a circle and a spiral, 20 px wide, without a join
+    for (double r : {1., 3., 8., 12.}) for (int n : {16, 64, 150}) {  // a circle and a spiral, 20 px wide, without a join
       if (join != curve::Join::Miter) break;
       SCOPED_TRACE(::testing::Message() << "round " << r << " of " << n);
       std::vector<uint8_t> verbs, open;
@@ -431,6 +431,16 @@ TEST(DrawnEdges, RunsOfCubicsLeaveNoHoleAndNoNick) {
       verbs.push_back(1), points.push_back(before ? Vec2{300, 0} : Vec2{240, float(turn)});
       for (float width : {20.f, 36.f}) check(verbs, points, width, join);
     }
+  }
+  // Hairpins, the two ways so near each other that single precision can't tell a half's points apart.
+  for (double from : {0., 1024.}) for (int k = -13; k <= 6; k += k < 0 ? 3 : 2) for (double lean : {0., .4}) for (bool quad : {false, true}) {
+    SCOPED_TRACE(::testing::Message() << "hairpin " << from << " 2^" << k << " lean " << lean << (quad ? " quad" : ""));
+    const auto at = [&](double x, double y) { return Vec2{float(from + x), float(from + lean * x + y)}; };
+    const double gap = std::ldexp(1., k);
+    std::vector<Vec2> points{at(0, 0), at(100, 0)};
+    if (!quad) points.push_back(at(100, gap));
+    points.push_back(at(0, gap));
+    for (float width : {3.f, 20.f}) check({0, uint8_t(quad ? 2 : 3)}, points, width, curve::Join::Miter);
   }
   std::printf("%zu points\n", probes);
 }

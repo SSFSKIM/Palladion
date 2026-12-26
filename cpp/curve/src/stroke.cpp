@@ -143,6 +143,12 @@ class CurveFlattener {
     at.pop_back();
     return true;
   }
+  // The same of the piece q of a cubic, which is that cubic from t0 to t1: its samples before t1 are to be taken on the cubic.
+  bool parameters(const V2* q, double t0, double t1, std::vector<double>& at) const {
+    if (!halve(q, 4, t0, t1, 0, at)) return false;
+    at.pop_back();
+    return true;
+  }
   // Whether the curve stops on its way: at a cusp, or where it goes back along a line.
   static bool stops(const Point* cp, int n) {
     V2 q[4];
@@ -1181,14 +1187,15 @@ class Sides {
  public:
   Sides(double r, double tol) : r_(r), tol_(tol) {}
   struct Piece {
-    Point p[4];
+    V2 p[4];
+    double t0, t1;    // of the cubic. Its tangent there says how the piece goes: next to a hairpin the points tell too little
     uint32_t chords;  // 1: a line; 0: cut it as CurveFlattener does
   };
   // The cubic's pieces, in order, to `to`.
-  void cut(const Point* q, std::vector<Piece>& to, int depth = 0) const {
-    const V2 h[3] = {v2(q[1]) - v2(q[0]), v2(q[2]) - v2(q[1]), v2(q[3]) - v2(q[2])}, way = v2(q[3]) - v2(q[0]);
+  void cut(const V2* q, std::vector<Piece>& to, double t0 = 0, double t1 = 1, int depth = 0) const {
+    const V2 h[3] = {q[1] - q[0], q[2] - q[1], q[3] - q[2]}, way = q[3] - q[0];
     const double l = std::sqrt(dot(way, way)), least = std::min({dot(h[0], way), dot(h[1], way), dot(h[2], way)}) / l;
-    Piece out{{q[0], q[1], q[2], q[3]}, 0};
+    Piece out{{q[0], q[1], q[2], q[3]}, t0, t1, 0};
     int most = 6;
     if (least > 0x1p-12 * tol_) {  // false where l is 0
       const V2 a = h[1] - h[0], b = h[2] - h[1];
@@ -1196,17 +1203,18 @@ class Sides {
       if (turn <= 2) {
         const double steps = std::ceil(std::sqrt((.75 * d + .5 * r_ * turn * turn) / tol_));
         const bool tight = r_ * turn > 1.35 * least;  // it may turn within .9 of its radius
+        if (steps <= 1 && tight) return to.push_back(out);
         if (steps <= 1) out.chords = 1;
         else if (!tight && steps < kMostChords) out.chords = uint32_t(steps);
         else if (tight) most = 3;
       }
     }
     if (out.chords || depth >= most) return to.push_back(out);
-    const auto mid = [](Point u, Point v) { return Point{.5f * u.x + .5f * v.x, .5f * u.y + .5f * v.y}; };
-    const Point a = mid(q[0], q[1]), b = mid(q[1], q[2]), c = mid(q[2], q[3]), ab = mid(a, b), bc = mid(b, c), m = mid(ab, bc);
-    const Point left[4] = {q[0], a, ab, m}, right[4] = {m, bc, c, q[3]};
-    cut(left, to, depth + 1);
-    cut(right, to, depth + 1);
+    const auto mid = [](V2 u, V2 v) { return (u + v) * .5; };
+    const V2 a = mid(q[0], q[1]), b = mid(q[1], q[2]), c = mid(q[2], q[3]), ab = mid(a, b), bc = mid(b, c), m = mid(ab, bc);
+    const V2 left[4] = {q[0], a, ab, m}, right[4] = {m, bc, c, q[3]};
+    cut(left, to, t0, .5 * (t0 + t1), depth + 1);
+    cut(right, to, .5 * (t0 + t1), t1, depth + 1);
   }
 
  private:
@@ -1371,21 +1379,30 @@ void outline_as(std::span<const V> verbs, const Point* pts, const StrokeStyle& s
     bool bent = false;
     if (V2 along; n > 2 && with == With::Sides && !CurveFlattener::stops(cp, n)) {
       if (!CurveFlattener::straight(cp, n, along)) {
-        const auto third = [](Point a, Point b) { return Point{a.x + (b.x - a.x) * (2.f / 3), a.y + (b.y - a.y) * (2.f / 3)}; };
-        const Point cubic[4] = {cp[0], n == 3 ? third(cp[0], cp[1]) : cp[1], n == 3 ? third(cp[2], cp[1]) : cp[2], cp[n - 1]};
+        const auto third = [&](int a, int b) { return v2(cp[a]) + (v2(cp[b]) - v2(cp[a])) * (2. / 3); };
+        const V2 cubic[4] = {v2(cp[0]), n == 3 ? third(0, 1) : v2(cp[1]), n == 3 ? third(2, 1) : v2(cp[2]), v2(cp[n - 1])};
+        const auto point = [](V2 p) { return Point{float(p.x), float(p.y)}; };
         s.pieces.clear();
         sides.cut(cubic, s.pieces);
-        for (const Sides::Piece& p : s.pieces) {
-          if (!p.chords) lines(p.p, 4);
-          const V2 t = &p == &s.pieces.back() ? t_in : end_tangent(p.p, 4);
+        s.at.clear();
+        bent = std::ranges::all_of(s.pieces, [&](const Sides::Piece& p) { return p.chords || flattener.parameters(p.p, p.t0, p.t1, s.at); });
+        auto at = s.at.begin();
+        const auto sampled = [&](double t) {
+          if (const Sample a = CurveFlattener::sample(cubic, 4, t); a.tangent) poly.push(a.p, true, a.t_in, a.t_out, a.cusp);
+        };
+        if (bent) for (const Sides::Piece& p : s.pieces) {
+          for (; !p.chords && at != s.at.end() && *at < p.t1; ++at) sampled(*at);
+          const bool last = &p == &s.pieces.back();
           if (p.chords < 2) {
-            poly.push(v2(p.p[3]), true, t, t);
+            if (last) poly.push(v2(cp[n - 1]), true, t_in, t_in);
+            else sampled(p.t1);
             continue;
           }
-          poly.v.push_back(Vertex{v2(p.p[3]), t, t, true, false, false, {}, uint32_t(out.curves.size() + 1)});
-          out.curves.push_back({{p.p[0], p.p[1], p.p[2], p.p[3]}, p.chords});
+          const V2 t = last ? t_in : CurveFlattener::sample(cubic, 4, p.t1).t_in;
+          poly.v.push_back(Vertex{p.p[3], t, t, true, false, false, {}, uint32_t(out.curves.size() + 1)});
+          out.curves.push_back({{point(p.p[0]), point(p.p[1]), point(p.p[2]), point(p.p[3])}, p.chords});
         }
-        bent = true;
+        else lines(cp, n);
       }
     } else if (n > 2) {
       bent = with != With::Lines && fitter.fit(cp, n, ts, t_in, poly);
