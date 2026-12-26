@@ -36,9 +36,9 @@ inline constexpr U kClasses = 4;  // of tiles: by how often what is soft there i
 inline constexpr U kSmall = 64;
 struct Numbers {  // Lens
   U size[2], picture[2];
-  U margin, asks = 0, records, trial = 0;
+  U margin, drawn, records, trial = 0;
   float kr, focus, depth[2];
-  float open[2], middle[2], close[2], knobs[2]{};
+  float open[2], middle[2], close[2], pad[2]{};
   float background[4];
   std::array<std::array<float, 4>, kSmall> small;
   std::array<std::array<float, 4>, 16 * kLensPlaces> where;
@@ -53,7 +53,7 @@ enum Slot : U { Values, Posed_, Chunks, Table, Near, Far, Disc, Sets, Bounds, Ow
 struct Refs {
   Address lens = 0, posed = 0, chunks = 0, rest = 0, store = 0, own = 0, come = 0, first = 0, tiles = 0, queue = 0, state = 0, ways = 0;
   Address pane_own = 0, pane_come = 0, pane_first = 0, edges = 0, panes = 0;
-  Address k = 0, s = 0, more = 0, light = 0, edge = 0, k2 = 0, s2 = 0, light2 = 0;
+  Address k = 0, s = 0, more = 0, light = 0, light_ow = 0, edge = 0, k2 = 0, s2 = 0, light2 = 0, light2_ow = 0;
   Address near = 0, far = 0, discs = 0, sets = 0, bounds = 0;
   Address near0 = 0, far0 = 0, none0 = 0, near1 = 0, far1 = 0, none1 = 0, near2 = 0, far2 = 0, none2 = 0, focus = 0, focus_more = 0, focus_pane = 0;
   Address out_ow = 0, out_s = 0, out_edge = 0;
@@ -87,10 +87,17 @@ const std::vector<Step>& order(bool panes) {
   return panes ? all : without;
 }
 constexpr const char* kNames[] = {"clear.state", "clear.tiles", "store", "open", "take", "take", "less", "less", "own", "goes", "reach", "classes", "focus", "each", "half", "quarter", "along", "together"};
-constexpr const char* kEntries[] = {"csOpen", "csTake", "csTakePane", "csLess", "csLessPane", "csOwn", "csGoes", "csReach", "csClass", "csFocus", "csEach", "csHalf", "csQuarter", "csAlong", "csTogether",
-                                     "csAsk0", "csAsk1", "csAsk2", "csAsk0Pane", "csAsk1Pane", "csAsk2Pane", "csAsk0Things", "csAsk1Things", "csAsk2Things", "csAsk0PaneThings", "csAsk1PaneThings", "csAsk2PaneThings"};
-bool asks_old() { static const bool old = std::getenv("PLD_ASK") != nullptr; return old; }  // trial
-constexpr U pipeline(Pass p) { return U(p) - U(Pass::Open); }
+// Of each pass, and then the places' by what they look at: in fours of Asked, each at every pixel, every second and every fourth one.
+constexpr const char* kEntries[] = {"csOpen", "csTake", "csTakePane", "csLess", "csLessPane", "csOwn", "csGoes", "csReach", "csClass", "csFocus", "csAlong", "csTogether", "csTakeDrawn", "csFocusDrawn", "csAlongDrawn",
+                                    "csAsk0", "csAsk1", "csAsk2", "csAsk0Pane", "csAsk1Pane", "csAsk2Pane", "csAsk0Things", "csAsk1Things", "csAsk2Things", "csAsk0PaneThings", "csAsk1PaneThings", "csAsk2PaneThings", "csAsk0Drawn", "csAsk1Drawn", "csAsk2Drawn"};
+constexpr U kDrawnEntries = 12, kAsks = 15, kThingsAsks = 6, kDrawnAsks = 12;
+U pipeline(Pass p, bool drawn) {
+  static constexpr Pass kIn[] = {Pass::Open, Pass::Take, Pass::TakePane, Pass::Less, Pass::LessPane, Pass::Own, Pass::Goes, Pass::Reach, Pass::Class, Pass::Focus, Pass::Along, Pass::Together};
+  if (drawn && (p == Pass::Take || p == Pass::Focus || p == Pass::Along)) return kDrawnEntries + (p == Pass::Take ? 0 : p == Pass::Focus ? 1 : 2);
+  return U(std::ranges::find(kIn, p) - std::begin(kIn));
+}
+// Whether something in the frame shows a colour as it is, by no light.
+bool drawn(const void* frame) { return lights_of(frame) != Lights::Lit; }
 
 SlotRef in(U port, U component) { return SlotRef::input(port, 0, component); }
 SlotRef own(U slot) { return SlotRef::own(slot); }
@@ -129,8 +136,8 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
     switch (step.pass) {
       case Pass::Open: reads(p, {in(Seen, SurfacesK)}), writes(p, {own(State)}, ReadWrite); break;
       case Pass::Take:
-        reads(p, {own(Posed_), own(Chunks), own(State), in(Seen, SurfacesK), in(Seen, SurfacesS), in(Seen, SurfacesMore), in(Seen, SurfacesRest), in(Light, S), in(Light, Edge), in(Light, Store)});
-        if (behind) reads(p, {in(Behind, SurfacesK), in(Behind, SurfacesS), in(BehindLight, S)});
+        reads(p, {own(Posed_), own(Chunks), own(State), in(Seen, SurfacesK), in(Seen, SurfacesS), in(Seen, SurfacesMore), in(Seen, SurfacesRest), in(Light, Ow), in(Light, S), in(Light, Edge), in(Light, Store)});
+        if (behind) reads(p, {in(Behind, SurfacesK), in(Behind, SurfacesS), in(BehindLight, Ow), in(BehindLight, S)});
         writes(p, {own(Near), own(Far), own(Disc), own(Sets)});
         if (things) reads(p, {in(Mirrored, MirrorsLight)}), writes(p, {own(Apart)});
         if (mirrors) reads(p, {in(Mirrored, MirrorsTint), in(Mirrored, MirrorsTurn0), in(Mirrored, MirrorsTurn1), in(Mirrored, MirrorsWhen)});
@@ -187,7 +194,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
         pixel = 1'000'000;
         break;
       case Pass::Together:
-        reads(p, {own(Tiles), own(State), in(Light, S)});
+        reads(p, {own(Tiles), own(State), in(Light, Ow), in(Light, S)});
         if (panes) reads(p, {in(Glass, GlassNear), in(Glass, GlassOw), in(Glass, GlassS), own(PaneFocus), own(PaneCome)});
         for (U s = Near0; s <= FocusMore; ++s) reads(p, {own(s)});
         if (things || pane_things) reads(p, {own(Glow), own(Over)});
@@ -253,6 +260,9 @@ Sizes sizes(const SizeContext& c) {
   if (mirrors[Mirrored].empty() || !lens_things()) s.absent.push_back(Apart); else s.extents[Apart] = s.extents[Near];
   if ((mirrors[Mirrored].empty() && mirrors[PaneMirrored].empty()) || !lens_things()) s.absent.push_back(Glow), s.absent.push_back(Over); else s.extents[Glow] = s.extents[Over] = {c.width, c.height};
   s.counts.push_back({"pixels", Address(c.width) * c.height, std::nullopt});
+  if (drawn(c.frame))  // lens.slang's `below`
+    for (U k : {Near, Far, Near0, Far0, Near1, Far1, Near2, Far2, Focus, Pane, PaneFocus})
+      if (!std::ranges::contains(s.absent, k)) s.extents[k][1] *= 2;
   if (c.slot_bytes_limit && std::ranges::max(s.slots) > c.slot_bytes_limit) s.error = "the lens's lists exceed the contiguous byte limit";
   return s;
 }
@@ -350,8 +360,7 @@ void upload(const CpuContext& c) {
   const U width = f.width() + 2 * data.margin, height = f.height() + 2 * data.margin;
   n.size[0] = width, n.size[1] = height, n.picture[0] = f.width(), n.picture[1] = f.height(), n.margin = data.margin;
   if (const char* trial = std::getenv("PLD_DBG")) n.trial = U(std::atoi(trial));
-  if (const char* knobs = std::getenv("PLD_KNOBS")) std::sscanf(knobs, "%f,%f", n.knobs, n.knobs + 1);
-  n.asks = asks_old();
+  n.drawn = drawn(c.frame);
   n.records = UINT32_MAX;  // of a store that its view has written: an edge names one of its records
   const Discs lens = *discs_of(camera_of(c.frame, 1), f.height());
   n.kr = float(lens.kr), n.focus = float(lens.focus);
@@ -393,8 +402,8 @@ void record(RecordContext& c) {
   Refs r{address(own(Values)), address(own(Posed_)), address(own(Chunks)), address(in(Seen, SurfacesRest)), address(in(Light, Store)),
                address(own(Own)), address(own(Come)), address(own(First)), address(own(Tiles)), address(own(Queue)), address(own(State)), 0,
                address(own(PaneOwn)), address(own(PaneCome)), address(own(PaneFirst)), address(in(Open, LensEdges)), (panes ? 1u | (display_glass(c.frame) ? 2u : 0u) : 0u) | (mirrors ? 4u : 0u) | (pane_mirrors ? 8u : 0u) | (mirrors && lens_things() ? 16u : 0u) | (pane_mirrors && lens_things() ? 32u : 0u),
-               handle(in(Seen, SurfacesK)), handle(in(Seen, SurfacesS)), handle(in(Seen, SurfacesMore)), handle(in(Light, S)), handle(in(Light, Edge)),
-               handle(in(Behind, SurfacesK)), handle(in(Behind, SurfacesS)), handle(in(BehindLight, S)),
+               handle(in(Seen, SurfacesK)), handle(in(Seen, SurfacesS)), handle(in(Seen, SurfacesMore)), handle(in(Light, S)), handle(in(Light, Ow)), handle(in(Light, Edge)),
+               handle(in(Behind, SurfacesK)), handle(in(Behind, SurfacesS)), handle(in(BehindLight, S)), handle(in(BehindLight, Ow)),
                handle(own(Near)), handle(own(Far)), handle(own(Disc)), handle(own(Sets)), handle(own(Bounds)),
                handle(own(Near0)), handle(own(Far0)), handle(own(None0)),
                handle(own(Near1)), handle(own(Far1)), handle(own(None1)), handle(own(Near2)), handle(own(Far2)), handle(own(None2)), handle(own(Focus)), handle(own(FocusMore)), handle(own(PaneFocus)),
@@ -410,7 +419,7 @@ void record(RecordContext& c) {
   const TableRow row = c.table(*e);
   if (row.bytes.size() >= sizeof r) std::memcpy(row.bytes.data(), &r, sizeof r);
   const Push p{row.address, pass == Pass::Take ? U(!c.nodes.front()->inputs[Behind].empty()) : which, U(pane)};
-  auto* const run = c.pipelines[pipeline(pass)];
+  auto* const run = pass >= Pass::Each && pass <= Pass::Quarter ? nullptr : c.pipelines[pipeline(pass, drawn(c.frame))];
   const U margin = data_of(c.frame).margin, width = c.width + 2 * margin, height = c.height + 2 * margin;
   const auto over = [&](U across, U down, U side) { e->dispatch(run, &p, sizeof p, (across + side - 1) / side, (down + side - 1) / side); };
   switch (pass) {
@@ -427,12 +436,13 @@ void record(RecordContext& c) {
     case Pass::Each:
     case Pass::Half:
     case Pass::Quarter:
-      if (!asks_old()) {
-        const U step = U(pass) - U(Pass::Each), first = U(std::size(kEntries)) - 12 + (lens_things() && (mirrors || pane_mirrors) ? 6 : 0);
-        for (U under = 0; under < (panes ? 2 : 1); ++under) e->dispatchIndirect(c.pipelines[first + 3 * under + step], &p, sizeof p, by.use(own(Queue)), 16 * (kClasses * under + 1 + step));
-        break;
+      for (U under = 0; under < (panes ? 2 : 1); ++under) {
+        const bool shown = drawn(c.frame);
+        const U kernels = shown ? kDrawnAsks : (lens_things() && (mirrors || pane_mirrors) ? kThingsAsks : 0) + 3 * under;
+        const Push asked{row.address, under, 0};
+        e->dispatchIndirect(c.pipelines[kAsks + kernels + U(pass) - U(Pass::Each)], &asked, sizeof asked, by.use(own(Queue)), 16 * (kClasses * under + 1 + U(pass) - U(Pass::Each)));
       }
-      [[fallthrough]];
+      break;
     default: e->dispatchIndirect(run, &p, sizeof p, by.use(own(Queue)), 16 * (U(pass) - U(Pass::Focus)));
   }
   e->end();

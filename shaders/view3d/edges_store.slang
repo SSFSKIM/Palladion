@@ -69,12 +69,16 @@ void putSurfaces(int2 p, uint edge, EdgeShare* shares, uint count, float all, Ed
         const EdgeShare share = shares[next];
         const uint by = share.by();
         float3 light = 0.0;
+        float4 ow = 0.0;
         [loop] for (uint s = 0; s < (by == 0u ? 1u : 4u); ++s) {
-            if (by == 0u) light = partsOfWords(((uint4*)shares)[count + share.lent()]).s.rgb;
-            else if ((by >> s & 1u) != 0u) light += partsOfWords(ownWords(p, edge, s)).s.rgb / float(countbits(by));
+            if (by != 0u && (by >> s & 1u) == 0u) continue;
+            const Parts its = partsOfWords(by == 0u ? ((uint4*)shares)[count + share.lent()] : ownWords(p, edge, s));
+            const float w = by == 0u ? 1.0 : 1.0 / float(countbits(by));
+            light += its.s.rgb * w, ow += its.ow * w;
         }
-        light = roundHalf3(light);
-        to[n] = { packHalf2(light.r, light.g), packHalf2(light.b, float(most) / all), share.depth, share.draw() };
+        const bool drawn = share.draw() != 0u && ow.w < 0.5;
+        light = roundHalf3(drawn ? ow.rgb : light);
+        to[n] = { packHalf2(light.r, light.g), packHalf2(light.b, float(most) / all), share.depth, share.draw() | (drawn ? kEdgeDrawn : 0u) };
     }
 }
 void clean(int2 p, uint first, uint count) {
