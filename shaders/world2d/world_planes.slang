@@ -308,11 +308,11 @@ float overlap(float a, float b, float2 na, float2 nb) {
 }
 
 // A lane keeps of its pixel no more than this, since a card holds it for every lane that it runs.
-static const uint kItems = 11u, kNone = 0xFFFFFFFFu;
+static const uint kItems = 12u, kNone = 0xFFFFFFFFu;
 
 // The pixels of a tile that ask their looks are answered by all of its lanes together, a look each, a few pixels at a time. What
 // they tell one another lies where the reads of a layer that moves lie else (world_shutter.slang), which are done with by then.
-static const uint kTold = 17u, kSummed = 15u;  // words, of each of a pixel's things: what is told of it, and what comes back
+static const uint kTold = 12u, kSummed = 15u;  // words, of each of a pixel's things: what is told of it, and what comes back
 static const uint kPixels = 16u;               // at once, at the most
 groupshared uint sHard[8];                     // the tile's pixels that ask, a bit each
 groupshared uint sAnyOpen, sWide;
@@ -334,7 +334,6 @@ void addSigned(uint at, float v) {
     if ((at & 1u) != 0u) InterlockedAdd(sRead[at >> 1].y, n);
     else InterlockedAdd(sRead[at >> 1].x, n);
 }
-static const float kRamp = 0.35f;  // of how far apart two may come in a pixel's looks
 static const float kPart = 65536.0f, kPartLight = 4096.0f, kMostLight = 4096.0f;  // a look's light is told in parts of the pixel's own
 
 // What a look sees of a pixel's things, of which it is told by the pixel's own lane.
@@ -444,7 +443,7 @@ struct AtLook {
                 if (kind(i) == kNone) e[i] = whole;
                 else {
                     const float2 side = unpackHalf2(first(i));
-                    e[i] = lerp(side.x, side.y, before(kind(i), i));
+                    e[i] = near[kind(i)] > near[i] ? side.y : side.x;
                 }
                 shines(i, a.light * (whole > 0.0f ? e[i] / whole : 1.0f));
                 continue;
@@ -459,25 +458,6 @@ struct AtLook {
             if (a.mask != 0u) shines(i, a.light * (whole > 0.0f ? e[i] / whole : 1.0f));
             else if (v > 0.0f) shines(i, halves4(lit[i]).xyz * (e[i] / v));
         }
-    }
-    // How much of a look's own small part of all that a pixel sees has i before j. Where two go through one another that is all or
-    // nothing in most looks; but a few of them would tell the share too roughly if it were so in each.
-    float before(uint i, uint j) {
-        float wide = 0.0f;
-        [ForceUnroll] for (uint k = 12u; k < 17u; ++k) wide += abs(asfloat(shared(tell(slot, i, k))) - asfloat(shared(tell(slot, j, k))));
-        const float d = near[i] - near[j];
-        return wide > 1e-6f * abs(d) ? saturate(0.5f + d / (kRamp * wide)) : d > 0.0f ? 1.0f : 0.0f;
-    }
-    // The same of any two in `order`, the first of which comes before the second.
-    float hides(uint i, uint j) {
-        const uint2 a = {shared(tell(slot, i, 0u)), shared(tell(slot, i, 1u))}, b = {shared(tell(slot, j, 0u)), shared(tell(slot, j, 1u))};
-        const bool la = a.y != 0u, lb = b.y != 0u;
-        if (la && lb) return 1.0f;
-        if (la != lb) {
-            const uint word = words[la ? b.x : a.x], k = la ? a.x : b.x;
-            if (lowOf(word) > k || highOf(word) <= k) return 1.0f;
-        } else if (nameOf(planeOf(a.x)) == nameOf(planeOf(b.x))) return 1.0f;
-        return max(before(i, j), 0.5f);
     }
     // Whether i lies before j.
     bool nearer(uint i, uint j) {
@@ -519,21 +499,18 @@ struct AtLook {
                     if (o.mask != 0u && o.name() == name && o.covered() > 0.0f) stays *= 1.0f - e[order[c]];
                 }
             float3 v = float3(1.0f), each = float3(1.0f), free = 1.0f - taken;
-            for (uint c = 0u; c < count; ++c) {
+            for (uint c = 0u; c < b; ++c) {
                 const uint j = order[c];
-                if (c == b) continue;
                 const Item o = item(j);
                 const float others = o.covered();
                 if (!(others > 0.0f)) continue;
                 const float3 hue = o.covers / others;
                 if (layer && o.mask == 0u && name == o.name()) {
-                    if (c < b) free += hue * seen[c];
+                    free += hue * seen[c];
                     continue;
                 }
-                const float over = c < b ? hides(j, i) : 1.0f - hides(i, j);
-                if (!(over > 0.0f)) continue;
-                const float both = over * (bare ? e[j] : overlap(e[j], own, unpackHalf2(edge[j]), unpackHalf2(edge[i])));
-                v *= saturate(1.0f - hue * (both / max(own, 1e-9f))), each *= saturate(1.0f - hue * (over * e[j]));
+                const float both = bare ? e[j] : overlap(e[j], own, unpackHalf2(edge[j]), unpackHalf2(edge[i]));
+                v *= saturate(1.0f - hue * (both / max(own, 1e-9f))), each *= saturate(1.0f - hue * e[j]);
             }
             // Those before it close among themselves, or leave less free than the product of what each does.
             v = stays * saturate(select(each > 1e-4f, v * saturate(free) / max(each, 1e-4f), v));
@@ -704,10 +681,11 @@ struct Planes {
             if (a.mask != 0u) {
                 // A wall that ends at the floor has all of its cover on its own side of the line where they meet.
                 const float mean = a.covered();
-                if (parts(a))
+                const bool sharp = (flagsOf(a.which) & (3u * WORLD_IS_COPY | WORLD_IS_SMEARED)) == 0u;
+                if (parts(a) && !sharp)
                     for (uint j = 0u; j < many && kinds[i] == kNone; ++j)
                         if (items[j].mask == 0u && items[j].name() != a.name() && abs(aheadOf(j, a.which)) < 1.0f) kinds[i] = j;
-                if (kinds[i] == kNone && parts(a) && (flagsOf(a.which) & (3u * WORLD_IS_COPY | WORLD_IS_SMEARED)) == 0u) {  // a sharp edge
+                if (parts(a) && sharp) {  // where its edge lies
                     float4 beside;
                     [ForceUnroll] for (uint k = 0u; k < 4u; ++k) {
                         const float2 to = q + (k < 2u ? float2(k == 0u ? -1.0f : 1.0f, 0.0f) : float2(0.0f, k == 2u ? -1.0f : 1.0f));
@@ -742,9 +720,6 @@ struct Planes {
             if (a.mask != 0u) share(tell(slot, i, 6u), kinds[i]), share(tell(slot, i, 7u), first);
             const uint4 w = asuint(ways);
             [ForceUnroll] for (uint k = 0u; k < 4u; ++k) share(tell(slot, i, 8u + k), w[k]);
-            const Nears n = nearsOf(a, q);
-            share(tell(slot, i, 12u), asuint(n.slope.x)), share(tell(slot, i, 13u), asuint(n.slope.y));
-            share(tell(slot, i, 14u), asuint(n.past.x)), share(tell(slot, i, 15u), asuint(n.past.y)), share(tell(slot, i, 16u), asuint(n.gains));
             for (uint k = 0u; k < kSummed; ++k) share(sumAt(slot, i, k), 0u);
         }
         // Edges that share a line close where both are read by cells as large.
