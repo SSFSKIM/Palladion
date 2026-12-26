@@ -14,6 +14,7 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
+from . import skin
 from . import turns as T
 from .words import HANDS
 
@@ -37,6 +38,8 @@ EFFORT, RUBS, TURNED, BENT, IDLE, OPENED = .22, .5, .55, 1.5, (.06, .3), (.25, .
 IN_IT = .15, .3
 #: How much the lower arm rolling counts of the hand's own turn: that is easy to it, as far as palm up or palm down.
 ROLLS = np.array([.3, 1.0, 1.0])
+#: How much of a wrist's way a hand turns by itself to have a thing better, where a pose says how it is held.
+HELD_SO = .35
 #: What a way of having a thing costs at the least besides how it is found, and by how much one may be dearer than the best and still be gone on from.
 AT_LEAST, ALMOST = .12, .25
 #: What a hand's length more than the arm is long costs.
@@ -572,6 +575,42 @@ def solved(task, hand, ways=WAYS, free: float = 0.0) -> tuple | None:
     cost, one, angles, v = min(best, key=lambda g: g[0])
     _by_neighbours(task, one, hand, angles)
     return one.at[0], angles, v, cost, clear_of(task, one, hand, angles)
+
+
+def found(hand, ways, tris, at, still: bool, elbow, weight, down, heavy: float, away: float, beside, free: float, reach=None, flat=()) -> tuple | None:
+    """How a hand has a thing by its triangles, `weight` and what lies `beside` it in the hand's own frame, about the place that is to be `at` in the hand (None: in its palm): the
+    new place, the fingers' joints and the hand's own turn. `still`: the hand is not on it, and only its fingers go there. `flat`: how much of which drawings a hand is held in that
+    it only lies on; what would fall from it is held. `reach`: where its shoulder is and how long its arm."""
+    long, palm = _long(hand), hand.grip("palm", None)  # of a limb of its own too
+    start = np.asarray(at, float) if at is not None else palm
+    off = skin.nearest(tris, palm - start) - (palm - start)
+    off = off[np.linalg.norm(off, axis=1).argmin()]
+    if not flat and (np.linalg.norm(off) > 1.2 * long or "palm" in ways and np.linalg.norm(off[:2]) > .4 * long):  # past what is larger than a hand, or in pieces: to the side of it that the palm comes from
+        if still:
+            return None
+        c = palm - start
+        c = c - np.array([0, 0, 1.0]) * np.clip(c[2] - tris[..., 2].min(), 0.0, None)
+        near = skin.nearest(tris, c)
+        far = np.linalg.norm(near - c, axis=1) + (0.0 if elbow is None else np.linalg.norm(near - (np.asarray(elbow) - start), axis=1))
+        start = palm - near[far.argmin()]
+    middle, nothing = palm - start, (0.0, 0.0, 0.0)
+    field = lambda t: skin.Field(t - middle, nothing, 3.2 * long, seen_from=None if t is tris else -down)  # noqa: E731
+    near = None if beside is None or flat else field(beside)
+    task = Task(field(tris), start + middle, weight - middle, down, elbow, near if near is not None and len(near.near) else None, heavy, away > .15, away,
+                None if reach is None or at is None else (*(np.asarray(reach[:3]) - at + start), reach[3]))
+    if flat:
+        if (on_it := lies(task, hand, {f: sum(v * row(d, f, hand) for d, v in flat) for f in hand.bones})) is not None:
+            return on_it - middle, {}, nothing
+        free = max(free, HELD_SO)
+    if still:
+        return start, round_it(task, hand), nothing
+    got = wrapped(task, hand) if hand.wraps else solved(task, hand, ways, free)
+    if (got := got or solved(task, hand)) is None:
+        return None
+    turn = np.asarray(got[2], float)
+    much = float(np.linalg.norm(turn))
+    L = T.from_axis(turn[None] / max(much, 1e-12) if much > 1e-12 else np.array([[1.0, 0, 0]]), np.array([much]))[0]
+    return got[0] - middle @ L, got[1], tuple(turn.tolist())
 
 
 def clear_of(task, one, hand, angles: dict) -> dict:
