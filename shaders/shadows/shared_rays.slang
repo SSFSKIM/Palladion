@@ -819,8 +819,9 @@ void gather<let down : bool>(uint group, uint2 lane) {
             const Reach r = reachOf(width * along[down ? 1 : 0], down ? side.y : side.x);
             const int far = any(r.nine > 0.0) ? 4 : any(r.five > 0.0) ? 2 : 1;
             // The second pass has means of many rays, whose own weights differ too little to matter.
-            // And one that has no weight is taken as this surface: its neighbours' light is as much as its own.
-            const float3 mine = down ? float3(1.0) : weighsAt(p, index, 1.0);
+            // A neighbour without a weight is taken as this surface; and where this one has none, all count alike: a weight is
+            // an amount of light, which goes with the lamp's distance, and says nothing beside a number that is none.
+            const float3 known = down ? float3(0.0) : weighsAt(p, index, 0.0), mine = select(known > 0.0, known, float3(1.0));
             float3 all = 2.0 * mine, sum = lightOf(kept) * all;
             for (int t = -far; t <= far; ++t) {
                 const int2 q = p + way * t;
@@ -828,7 +829,7 @@ void gather<let down : bool>(uint group, uint2 lane) {
                 uint near;
                 float w;
                 if (!matching(m, q, near, w)) continue;
-                const float3 f = w * weightAt(r, abs(t)) * (down ? float3(1.0) : weighsAt(q, near, mine));
+                const float3 f = w * weightAt(r, abs(t)) * (down ? float3(1.0) : select(known > 0.0, weighsAt(q, near, mine), float3(1.0)));
                 sum += lightOf(down ? keptBetween(q, near) : keptLight(q, near)) * f;
                 all += f;
             }
