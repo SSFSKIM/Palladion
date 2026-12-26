@@ -26,7 +26,7 @@ static const uint kMarkColours = 1u, kMarkMetals = 2u, kMarkRoughens = 4u, kMark
 
 // What they do to a surface together, one after another: each of its numbers x becomes x * a + b.
 struct Marked {
-    float3 times, plus;            // of its colour, in linear light
+    float3 times, plus;            // of its colour, as it is stated and before it is turned to light's (painted)
     float2 metal, rough, coat, coatRough;
     float glowTimes;
     float3 glow;
@@ -39,6 +39,8 @@ PER_PIXEL Marked unmarked() {
     o.times = 1.0, o.plus = 0.0, o.metal = o.rough = o.coat = o.coatRough = float2(1.0, 0.0), o.glowTimes = 1.0, o.glow = 0.0, o.bare = 1.0, o.shade = 1.0, o.any = false;
     return o;
 }
+// A colour with their paint on it. `lit`: it is one of light already, and so is what is given back.
+PER_PIXEL float3 painted(Marked m, float3 c, bool lit) { return lit ? toLight(fromLight(c) * m.times + m.plus) : c * m.times + m.plus; }
 PER_PIXEL float2 laidOver(float2 x, float share, float v) { return float2(x.x * (1.0 - share), x.y * (1.0 - share) + v * share); }
 
 // A place on a draw, in its own space and in the scene (from where the view's places are counted): `normal`, the smooth one that its corners
@@ -67,11 +69,10 @@ PER_PIXEL Marked marksAt(MarkList* list, MarkSpot own, MarkSpot scene, bool fron
             c *= of.rgb, share *= of.a;
         }
         if (share <= 0.0) continue;
-        if (!shown) c = toLight(c);
         o.any = true;
         const float left = 1.0 - share;
         if ((look.bits & kMarkShades) != 0u) {
-            o.shade *= left + c * share;
+            o.shade *= left + (shown ? c : toLight(c)) * share;
             continue;
         }
         if ((look.bits & kMarkColours) != 0u) {

@@ -50,7 +50,7 @@ pld_test(pld_view3d_air_gpu_test SOURCES tests/air_gpu_test.cpp DEPS ${_raster_d
 # Images on surfaces, by every path that shades one.
 pld_test(pld_view3d_images_gpu_test SOURCES tests/images_gpu_test.cpp DEPS ${_raster_deps} LABELS gpu)
 # What lies painted on them.
-pld_test(pld_view3d_marks_gpu_test SOURCES tests/marks_gpu_test.cpp DEPS ${_raster_deps} LABELS gpu)
+pld_test(pld_view3d_marks_gpu_test SOURCES tests/marks_gpu_test.cpp DEPS ${_raster_deps} pld_view3d_layers LABELS gpu)
 # Solids cut open, against the same cut beforehand.
 pld_test(pld_view3d_cuts_gpu_test SOURCES tests/cuts_gpu_test.cpp DEPS ${_raster_deps} pld_cuts LABELS gpu)
 # Meshes whose points are data over time, against the same as plain ones, by the same paths.

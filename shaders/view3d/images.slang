@@ -227,8 +227,8 @@ PER_PIXEL float3 skyAlong(SurfaceImage m, float3 way, float3 wx, float3 wy) {
 }
 
 // What is painted onto a look whose images are counted in.
-PER_PIXEL void wearMarks(inout Look d, Marked m) {
-    d.base.rgb = d.base.rgb * m.times + m.plus;
+PER_PIXEL void wearMarks(inout Look d, Marked m, bool lit) {
+    d.base.rgb = painted(m, d.base.rgb, lit);
     d.params.x = saturate(d.params.x) * m.metal.x + m.metal.y;
     d.params.w *= m.bare;  // paint mirrors as most things do
     d.emission = float4(d.emission.rgb * m.glowTimes + m.glow, saturate(d.emission.w) * m.rough.x + m.rough.y);
@@ -364,9 +364,10 @@ PER_PIXEL bool wearImagesAt(inout Look d, Placed place, DrawRec* draws, Corners 
     if ((head.bits & kHeadMarks) != 0u) {
         MarkList* list = (MarkList*)(entriesOf(d, draws) + pastImages(d, head) + (head.bits >> 31) + ((d.meta.x & kFlagOpened) != 0u ? 1u + (head.bits >> kHeadCuts & 7u) : 0u));
         const MarkSpot own = { t.point(w), t.normal(w), t.point(wx), t.point(wy) };
+        const bool lit = (d.meta.x & LOOK_SHOWN) == 0u;
         const MarkSpot scene = { place.point(own.at), place.normal(own.normal), place.way(own.x), place.way(own.y) };
-        sMarked = marksAt(list, own, scene, t.front != place.mirrored, (d.meta.x & LOOK_SHOWN) != 0u);
-        wearMarks(d, sMarked);
+        sMarked = marksAt(list, own, scene, t.front != place.mirrored, !lit);
+        if (sMarked.any) wearMarks(d, sMarked, lit);
         // Paint hides what lies behind a pane, and goes as the pane goes: what an image leaves out has none, and what fades takes it along.
         const float pane = saturate(stated * list->glass);
         if (pane > 0.0) d.base.a *= (1.0 - (1.0 - pane) * sMarked.bare) / pane;

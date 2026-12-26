@@ -81,13 +81,12 @@ Scattering scatteringOf(SurfaceCamera* camera, Lit* lit, Surface f, int2 p, out 
             d.emission = float4(r.emitted, r.shown ? 0.0 : 1.0), alone = true;
 #ifdef VIEW_IMAGES
             if (sMarked.any) {  // its picture, with paint on it that is lit as paint is
-                d.emission.rgb *= sMarked.times;
+                d.emission.rgb = r.shown ? painted(sMarked, d.emission.rgb, false) : toLight(fromLight(d.emission.rgb) * sMarked.times);
                 const float covers = 1.0 - sMarked.bare;
-                if (r.shown) d.emission.rgb += sMarked.plus;
-                else if (covers > 0.0) {
+                if (!r.shown && covers > 0.0) {
                     const float by = 1.0 / covers;
                     Look paint = d;
-                    paint.base.rgb = sMarked.plus * by, paint.params = float4(saturate(sMarked.metal.y * by), paint.params.yz, 0.0);
+                    paint.base.rgb = toLight(sMarked.plus * by), paint.params = float4(saturate(sMarked.metal.y * by), paint.params.yz, 0.0);
                     paint.emission = float4(sMarked.glow * by, saturate(sMarked.rough.y * by));
                     sPainted = covers;
 #ifdef VIEW_LAYERS
@@ -101,7 +100,7 @@ Scattering scatteringOf(SurfaceCamera* camera, Lit* lit, Surface f, int2 p, out 
         }
         d.base.rgb = r.base, d.params.x = r.metal, d.emission = float4(r.emitted, r.roughness);
 #ifdef VIEW_IMAGES
-        if (sMarked.any) wearMarks(d, sMarked);
+        if (sMarked.any) wearMarks(d, sMarked, true);
 #endif
         open = r.open, spread = r.spread;
         if (r.bent) normal = towardsViewer(r.normal, toEye), leans = true;

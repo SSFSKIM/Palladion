@@ -34,12 +34,11 @@ float4 seeColour(VSOut i, bool front, uint m, out bool shown) {
             float3 e = r.emitted;
 #ifdef VIEW_IMAGES
             if (sMarked.any) {  // as scatteringOf has it (lit.slang)
-                e *= sMarked.times;
+                e = r.shown ? painted(sMarked, e, false) : toLight(fromLight(e) * sMarked.times);
                 const float covers = 1.0 - sMarked.bare;
-                if (r.shown) e += sMarked.plus;
-                else if (covers > 0.0) {
+                if (!r.shown && covers > 0.0) {
                     const float by = 1.0 / covers;
-                    d.base.rgb = sMarked.plus * by, d.params = float4(saturate(sMarked.metal.y * by), d.params.yz, 0.0);
+                    d.base.rgb = toLight(sMarked.plus * by), d.params = float4(saturate(sMarked.metal.y * by), d.params.yz, 0.0);
                     d.emission = float4(sMarked.glow * by, saturate(sMarked.rough.y * by));
                     e += covers * sceneRadiance<kLightsDynamic>(d, i.world, i.nrm, front);
                 }
@@ -50,7 +49,7 @@ float4 seeColour(VSOut i, bool front, uint m, out bool shown) {
         }
         d.base.rgb = r.base, d.params.x = r.metal, d.emission = float4(r.emitted, r.roughness), d.params.z = 1.0 - r.open;
 #ifdef VIEW_IMAGES
-        if (sMarked.any) wearMarks(d, sMarked);
+        if (sMarked.any) wearMarks(d, sMarked, true);
 #endif
         sNormal = r.normal, sBent = r.bent, sSpread = r.spread;
     }

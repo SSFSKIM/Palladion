@@ -5,6 +5,7 @@
 
 #include "films.h"
 #include "palladion/gpu/testkit.h"
+#include "palladion/render/view3d/layers.h"
 
 namespace palladion::render::view3d::raster_test {
 namespace {
@@ -27,6 +28,22 @@ struct Is {  // a pixel
 Is at(const Bytes& p, U x, U y) {
   const std::size_t k = (std::size_t(y) * kWidth + x) * 4;
   return {p[k], p[k + 1], p[k + 2]};
+}
+
+/// The most that two pictures of the square are apart within its edge, where a mark as large as it is ends too and a view that has
+/// moved by a hundredth of a pixel sees as much less of that; `but`: the columns not to count.
+int within(const Bytes& p, const Bytes& q, std::array<U, 2> but = {1, 0}) {
+  int worst = 0;
+  U wx = 0, wy = 0;
+  for (U y = 9; y < 55; ++y)
+    for (U x = 25; x < 71; ++x) {
+      if (x >= but[0] && x <= but[1]) continue;
+      const Is a = at(p, x, y), b = at(q, x, y);
+      const int off = std::max({std::abs(a.r - b.r), std::abs(a.g - b.g), std::abs(a.b - b.b)});
+      if (off > worst) worst = off, wx = x, wy = y;
+    }
+  if (worst > 2) std::printf("[marks] %d apart at %u %u: %d %d %d for %d %d %d\n", worst, wx, wy, at(p, wx, wy).r, at(p, wx, wy).g, at(p, wx, wy).b, at(q, wx, wy).r, at(q, wx, wy).g, at(q, wx, wy).b);
+  return worst;
 }
 
 struct Colours : Sheets {
@@ -55,11 +72,11 @@ TEST(MarksGpu, AMarkIsThePictureLaidByUAndV) {
       m.image = on(Kind::Color, s.texels);
       got.marks = {laid(m)};
       const Bytes a = films.picture(s, {got}, path.how), b = films.picture(s, {want}, path.how);
-      EXPECT_LE(most(a, b), path.lists ? 2 : 1);
+      EXPECT_LE(within(a, b), path.lists ? 2 : 1);
       EXPECT_GT(most(a, films.picture(s, {painted(s, lit, path.lists)}, path.how)), 60) << "it does not show";
       // On a surface that wears a picture itself.
       got.maps.push_back(on(Kind::Color, s.plain(10, 200, 30)));
-      EXPECT_LE(most(films.picture(s, {got}, path.how), b), path.lists ? 2 : 1);
+      EXPECT_LE(within(films.picture(s, {got}, path.how), b), path.lists ? 2 : 1);
     }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
@@ -200,12 +217,8 @@ TEST(MarksGpu, ItRunsOnOverASeam) {
       halves.push_back(d);
     }
     const Bytes a = films.picture(s, halves, path.how), b = films.picture(s, {whole}, path.how);
-    int worst = 0;
-    for (U y = 9; y < 55; ++y)
-      for (U x = 25; x < 71; ++x)
-        if (x < 47 || x > 48)  // where the two meet a pixel sees both
-          worst = std::max({worst, std::abs(at(a, x, y).r - at(b, x, y).r), std::abs(at(a, x, y).g - at(b, x, y).g), std::abs(at(a, x, y).b - at(b, x, y).b)});
-    EXPECT_LE(worst, path.lists ? 2 : 1);
+    // Where the two meet a pixel sees both.
+    EXPECT_LE(within(a, b, {47, 48}), path.lists ? 2 : 1);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
@@ -235,7 +248,8 @@ TEST(MarksGpu, OnGlassItHidesWhatIsBehind) {
 // Varnish: a coat that lies there alone.
 TEST(MarksGpu, ACoatLiesWhereItIsPainted) {
   PLD_GPU_OPEN(dev, tk::options());
-  Films films(*dev);
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  Films films(*dev, light_layers);
   Colours s;
   for (const Path& path : paths(*dev)) {
     SCOPED_TRACE(path.name);
