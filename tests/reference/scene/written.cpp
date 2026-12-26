@@ -740,7 +740,7 @@ std::shared_ptr<const Numbers> Code::make(Values values, std::uint32_t seed, std
   return before;
 }
 
-Frame Code::over(Values values, std::uint32_t seed, const Frame& frame, double units, int reach, int threads) const {
+Pixels Code::over(Values values, std::uint32_t seed, const Pixels& frame, double units, int reach, int threads) const {
   if (kind_ != Kind::Frame && kind_ != Kind::FrameFilter && kind_ != Kind::FramePasses) throw std::runtime_error("what is no effect changes no frame");
   if (frame.rgba.size() != std::size_t(frame.width) * frame.height * 4 || frame.rgba.empty()) throw std::runtime_error("a frame that lacks some of its colours");
   Held held;
@@ -758,17 +758,17 @@ Frame Code::over(Values values, std::uint32_t seed, const Frame& frame, double u
   };
   if (several) all.count = asked(1, 0, 0).v[0];
   if (std::int32_t(all.count) < 1 || all.count > 4096) throw Refused("an effect that asks for " + std::to_string(std::int32_t(all.count)) + " passes, and may have 1 to 4096");
-  const auto texture_of = [&](const Frame& f) {
+  const auto texture_of = [&](const Pixels& f) {
     std::vector<std::uint32_t> words(f.rgba.size());
     std::memcpy(words.data(), f.rgba.data(), words.size() * sizeof(float));
     return std::make_unique<const Texels>(Texture{.image = {}, .numbers = std::make_shared<const Numbers>(Numbers{.width = f.width, .height = f.height, .channels = 4, .words = std::move(words)})});
   };
   const auto itself = texture_of(frame);
   void* const whole = held.texture(*itself);
-  Frame before = frame;
+  Pixels before = frame;
   for (std::uint32_t pass = 0; pass < all.count; ++pass) {
     const bool last = pass + 1 == all.count;
-    Frame made{.width = frame.width, .height = frame.height, .rgba = {}};
+    Pixels made{.width = frame.width, .height = frame.height, .rgba = {}};
     if (several && sizes_ && !last) {
       const MadeWords size = asked(2, pass, all.count);
       if (std::int32_t(size.v[0]) < 1 || std::int32_t(size.v[1]) < 1 || size.v[0] > 16384 || size.v[1] > 16384) throw Refused("an effect, a pass of which has no size that a picture can have");

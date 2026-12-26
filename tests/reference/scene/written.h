@@ -117,7 +117,7 @@ struct Grid {
 };
 
 /// A frame's colours or what a pass makes of them, four numbers to a pixel, rows from the top: light over sRGB's primaries, 1 is white, held to nothing.
-struct Frame {
+struct Pixels {
   std::uint32_t width = 0, height = 0;
   std::vector<float> rgba;
 };
@@ -182,7 +182,7 @@ class Code {
   static constexpr float kMostHanded = 65504;
   /// What it makes of a frame, one of the three kinds that change one. `units`: the frame's height in its own units. `reach`, of a FrameFilter:
   /// how many pixels away it reads. An answer that is no number stays none.
-  Frame over(Values values, std::uint32_t seed, const Frame& frame, double units, int reach, int threads) const;
+  Pixels over(Values values, std::uint32_t seed, const Pixels& frame, double units, int reach, int threads) const;
   std::unique_ptr<const Painter> painter(Values values, std::uint32_t seed) const;  // of a Paint
   /// Whose C++ it is.
   static std::string compiler();

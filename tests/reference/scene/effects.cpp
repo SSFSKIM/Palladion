@@ -36,7 +36,7 @@ EffectsAt effects_of(const ir::Container& package, const eval::SceneEvaluator& e
   }
   if (all.empty()) return out;
   out.made = [all = std::move(all), width, height, units, threads](const std::vector<float>& light) {
-    Frame frame{.width = std::uint32_t(width), .height = std::uint32_t(height), .rgba = {}};
+    Pixels frame{.width = std::uint32_t(width), .height = std::uint32_t(height), .rgba = {}};
     if (light.size() != std::size_t(width) * std::size_t(height) * 3) throw std::runtime_error("an effect on a frame of another size than it was read for");
     for (std::size_t i = 0; i < light.size(); i += 3) frame.rgba.insert(frame.rgba.end(), {light[i], light[i + 1], light[i + 2], 1.0f});
     for (const One& one : all) frame = one.code->over(one.values, one.seed, frame, units, one.reach, threads);
