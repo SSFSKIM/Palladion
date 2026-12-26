@@ -1,6 +1,7 @@
 """Light and shadow over the floors and walls of a drawing: where they come to, against rays traced here."""
 
 import math
+from fractions import Fraction
 from types import SimpleNamespace
 
 import numpy as np
@@ -9,9 +10,11 @@ import pytest
 import palladion as P
 from palladion import light as module
 from palladion.core.scene import SceneInvalid
+from palladion.expr import Expr
 from palladion.light import ground as space
+from palladion.mobject.frame import linear_of
 from palladion.mobject.values import fold, is_expr
-from palladion.rig.reads import as_it_begins
+from palladion.rig.reads import _reader, as_it_begins
 
 FLOOR, WALL = "#7a4a2a", "#8a7a6a"
 
@@ -21,38 +24,82 @@ def made(monkeypatch):
     """The paint of each of some shapes as the package is written."""
     settle = module.settle
 
-    def of(scene, *shapes) -> list:
+    def of(scene, *shapes, at=None, look=lambda: None) -> list:
         seen = []
 
         def also(*a) -> None:
             settle(*a)
             for paint in (h.node.fill_paint.node for h in shapes):  # before the scene is put back as the script left it
                 seen.append(SimpleNamespace(form=paint.form, casters=paint.casters, shadow=paint.shadow, stands=paint.stands))
+            look()
 
         monkeypatch.setattr(module, "settle", also)
-        scene.to_wire()
+        scene.to_wire(at=at)
+        monkeypatch.setattr(module, "settle", settle)
         return seen
     return of
+
+
+def seen_from(paint, by, shape, lamp, x: float, y: float, at: dict = {}) -> np.ndarray:  # noqa: B006
+    """What drawn place of the scene has its shadow where the scene shows (x, y) of a floor: from the eye to the floor, on to a far lamp, and what of the
+    sheet is met on the way is drawn where?"""
+    m = scene_of(shape.node, at)
+    size = abs(np.linalg.det(m[:2, :2])) ** .5
+    own = np.linalg.solve(m, (x, y, 1))
+    p = lies(paint.form, own[0], own[1], at)
+    way = np.array([*np.linalg.solve(m[:2, :2], lamp[:2]), lamp[2] / size])
+    q, _, t = read(by, p, (*way, 0), at)
+    return (m @ [*q, 1])[:2] if t > -.05 else np.full(2, np.nan)  # where it stands
 
 
 def pane(w: float = 2, h: float = 1, **kw) -> P.Rectangle:
     return P.Rectangle(width=w, height=h, fill_opacity=1, stroke_width=0, **kw)
 
 
-def marks(form) -> np.ndarray:
-    return np.array([as_it_begins(v) for v in form.components]).reshape(-1, 4)
+def scene_of(node, at: dict = {}) -> np.ndarray:  # noqa: B006
+    """What takes a node's own places (x, y, 1) to the scene's, with other numbers `at` for some values."""
+    m = np.eye(3)
+    while node is not None and node.type_name != "Scene":
+        L, t = linear_of(node), node.base("translation")
+        m = np.array([[*(value(v, at) for v in (L[0, 0], L[0, 1], t[0]))], [*(value(v, at) for v in (L[1, 0], L[1, 1], t[1]))], [0, 0, 1]]) @ m
+        node = node.parent
+    return m
 
 
-def lies(form, x: float, y: float) -> np.ndarray:
+def value(v, at: dict = {}) -> float:  # noqa: B006
+    """What something is with other numbers `at` for some values, by their nodes, and else as the film begins; places in the scene are worked out here."""
+    if not isinstance(v, Expr):
+        return float(v)
+
+    class Here(_reader()):
+        def _read(self, target, frame):
+            if target.channel == "property" and target.node in at and target.component == 0:
+                return np.float64(at[target.node])
+            if target.channel == "world":
+                return np.float64(scene_of(target.node, at)[{0: (0, 0), 1: (1, 0), 4: (0, 1), 5: (1, 1), 12: (0, 2), 13: (1, 2)}[target.component]])
+            if target.channel in ("points_box", "anchor_box"):
+                p = np.array(target.node.points, float).reshape(-1, 2)
+                p = np.column_stack([p, np.ones(len(p))]) @ scene_of(target.node, at).T
+                return np.float64((p.min(0) if target.component < 3 else p.max(0))[target.component % 3])
+            return super()._read(target, frame)
+
+    return float(Here("a place", None).value(v, None))
+
+
+def marks(form, at: dict = {}) -> np.ndarray:  # noqa: B006
+    return np.array([value(v, at) for v in form.components]).reshape(-1, 4)
+
+
+def lies(form, x: float, y: float, at: dict = {}) -> np.ndarray:  # noqa: B006
     """What of a plane is drawn at a place, by the ray from the eye."""
-    (*n, r), (ex, ey, k, _) = marks(form)
-    at, way = np.array([x, y, 0.0]), np.array([-k * (x - ex), -k * (y - ey), 1.0])
-    return at - way * (n @ at + r) / (n @ way)
+    (*n, r), (ex, ey, k, _) = marks(form, at)
+    here, way = np.array([x, y, 0.0]), np.array([-k * (x - ex), -k * (y - ey), 1.0])
+    return here - way * (n @ here + r) / (n @ way)
 
 
-def read(by, p: np.ndarray, lamp) -> tuple:
+def read(by, p: np.ndarray, lamp, at: dict = {}) -> tuple:  # noqa: B006
     """Where the picture of what stands in a sheet is read from a place, and how far the light came from there."""
-    (*n, r), *rows, _ = marks(by.stands)
+    (*n, r), *rows, _ = marks(by.stands, at)
     v = np.array(lamp[:3], float) if lamp[3] == 0 else np.array(lamp[:3]) - p
     t = -(n @ p + r) / (n @ v)
     q = np.array(rows) @ [*(p + t * v), 1]
@@ -90,18 +137,20 @@ def test_a_window_lies_on_the_wall_as_it_is_drawn_and_goes_over_the_floor(made) 
         scene = P.Scene()
         scene.add(wall, floor, man)
         a, b, c = made(scene, floor, wall, man)
-        by, = {id(c): c for p in (a, b, c) for c in p.casters}.values()  # one for all of them
-        assert by.inverse and by.height > 0 and len(by.softer) >= 1
+        (low,), (high,), (his,) = a.casters, b.casters, c.casters
+        assert low.picture is high.picture is his.picture and low.inverse and low.height > 0 and len(low.softer) >= 1
         on = ground.wall(-1.1)
+        put = lambda shape, p: np.array(p) - (*shape.node.lit.place[4:], 0)  # noqa: E731
+        lit = lambda shape: at if at[3] == 0 else (*put(shape, at[:3]), 1)  # noqa: E731
         for q in ((1, 1.2), (.4, -.9), (3, 2)):
-            seen, way, t = read(by, np.array(on.drawn(*q)), at)
-            assert np.allclose(seen, q, atol=1e-6) and t > 0
-        low = np.array(ground.drawn(1.2, -1.6))  # a place of the floor sees the wall, or what it goes on as, by the lamp's ray
+            seen, way, t = read(high, put(wall, on.drawn(*q)), lit(wall))
+            assert np.allclose(seen + wall.node.lit.place[4:], q, atol=1e-6) and t > 0
+        p = np.array(ground.drawn(1.2, -1.6))  # a place of the floor sees the wall, or what it goes on as, by the lamp's ray
         n, r = on.plane.n, on.plane.r
-        v = np.array(at[:3]) if at[3] == 0 else np.array(at[:3]) - low
-        hit = low - v * (n @ low + r) / (n @ v)
-        assert np.allclose(read(by, low, at)[0], on.ground.eye.rows[:2] @ [*hit, 1] / (on.ground.eye.rows[2] @ [*hit, 1]), atol=1e-6)
-        assert read(by, np.array((-1.0, 0, .3)), at)[2] > 0  # he is behind the window too
+        v = np.array(at[:3]) if at[3] == 0 else np.array(at[:3]) - p
+        hit = p - v * (n @ p + r) / (n @ v)
+        assert np.allclose(read(low, put(floor, p), lit(floor))[0] + floor.node.lit.place[4:], ground.eye.rows[:2] @ [*hit, 1] / (ground.eye.rows[2] @ [*hit, 1]), atol=1e-6)
+        assert read(his, put(wall, (-1.0, 0, .3)), lit(wall))[2] > 0 and his.stands in (low.stands, high.stands)  # he is behind the window too, and the room keeps where that is
 
 
 def test_a_shadow_begins_at_both_feet_and_goes_up_the_wall(made) -> None:
@@ -114,31 +163,39 @@ def test_a_shadow_begins_at_both_feet_and_goes_up_the_wall(made) -> None:
     a, b = made(scene, floor, wall)
     by, = (c for c in a.casters if c.picture is not None)
     assert by.shadow and by.lamp is lamp._lamp and by.node.type_name == "Outline" and len(by.softer) == 6 and by.picture.tinted
-    assert [c.stands is by.stands for c in b.casters if c.picture is not None] == [True]
+    on_wall, = (c for c in b.casters if c.picture is not None)
+    assert on_wall.picture is by.picture and on_wall.softer == by.softer and on_wall.stands is not by.stands  # one drawing of her, seen from each
     limbs = [c for c in a.casters if c.picture is None]
     assert limbs and all(c.stands is not None and not c.lies for c in limbs) and a.shadow[0] == 0
-    at = (*(np.array((-.5, .6, .8)) / np.linalg.norm((-.5, .6, .8))), 0)
-    for foot in ((-.4, -2.35), (.2, -2.55)):  # where a ruler under them touches
-        seen, way, _ = read(by, np.array(ground.drawn(*foot)), at)
-        assert np.allclose(seen, foot, atol=.03) and way < .05
-    head = np.array(module.ground.Plane(marks(by.stands)[0][:3], marks(by.stands)[0][3]).drawn(ground.eye, 0, .1))
-    on = ground.wall(-1.1).plane
-    hit = head - np.array(at[:3]) * (on.n @ head + on.r) / (on.n @ at[:3])
-    if hit[1] > -2.6:
-        assert np.allclose(read(by, hit, at)[0], (0, .1), atol=1e-6)
+    at = np.array((-.5, .6, .8)) / np.linalg.norm((-.5, .6, .8))
+    for x, y in ((-.4, -2.35), (.2, -2.55)):  # where a ruler under them touches
+        assert np.allclose(seen_from(a, by, floor, at, x, y), (x, y), atol=.03)
+    assert np.allclose(seen_from(b, on_wall, wall, at, *shadow_of(ground.wall(-1.1), ground, ((-.4, -2.35), (.2, -2.55)), at, (0, .1))), (0, .1), atol=.03)
+
+
+def shadow_of(on, ground, feet, lamp, place) -> tuple:
+    """Where the shadow is drawn on a surface of a place of what stands upright by two feet on a ground, by rays."""
+    (x0, _, z0), (x1, _, z1) = (ground.drawn(*p) for p in feet)
+    n = np.cross((x1 - x0, 0, z1 - z0), (0, 1, 0))
+    n = n / np.linalg.norm(n) * math.copysign(1, n[2])
+    eye = np.array([ground.eye.x, ground.eye.y, 1 / ground.eye.k])
+    way = np.array([*place, 0]) - eye
+    at = eye + way * (n @ (np.array([x0, ground.space().foot[1], z0]) - eye)) / (n @ way)
+    p = at - np.array(lamp) * (on.plane.n @ at + on.plane.r) / (on.plane.n @ lamp)
+    return tuple(eye[:2] + (p - eye)[:2] * eye[2] / (eye[2] - p[2]))
 
 
 def test_a_thing_stands_on_what_is_drawn_under_it(made) -> None:
     lamp = P.Lamp(direction=(-.5, 1, .8))
     ground = P.Ground(-3, horizon=1.5)
     table, floor, bottle = pane(4, 1, color=WALL).move_to((0, -1.2, 0)), pane(14, 4.4, color=FLOOR).move_to((0, -1.8, 0)), pane(.4, 1.2, color=P.GREEN).move_to((0, -.6, 0))
-    P.VGroup(floor, table).set_light(lamp, form={FLOOR: ground, WALL: ground.level(1.2)}, casts=P.Glass(bottle, .7))
+    P.VGroup(floor, table).set_light(lamp, form={FLOOR: ground, WALL: ground.level(1.2)}, casts=bottle.set(clear=.7))
     bottle.set_light(lamp)
     scene = P.Scene()
     scene.add(floor, table, bottle)
     a, b, c = made(scene, floor, table, bottle)
     (by,), (again,) = a.casters, b.casters
-    assert by is again and not by.picture.tinted and not by.shadow and marks(by.stands)[-1][3] == .7
+    assert by.picture is again.picture and not by.picture.tinted and not by.shadow and marks(by.stands)[-1][3] == marks(again.stands)[-1][3] == .7
     z = ground.level(1.2).drawn(0, -1.2)[2]
     assert -marks(by.stands)[0] @ (0, 0, 0, 1) == pytest.approx(z) and marks(c.stands)[0][3] == pytest.approx(-z) and z < 0
 
@@ -153,29 +210,31 @@ def test_a_lamp_hangs_over_a_place_and_a_window_stands_in_the_wall(made) -> None
     floor.set_light(lamp, noon, form=ground)
     scene = P.Scene()
     scene.add(floor, bulb, foot)
-    seen = []
     a, = made(scene, floor)
-    x, _, z = ground.drawn(2, -1.6)
-    p = ground.eye.at(2, 1.5, z)
-    assert p[0] == pytest.approx(x)
     by, = a.casters
-    assert by.height == 0 and by.lamp is noon._lamp and not seen
-    at = (*(np.array((.2, .6, -.8)) / np.linalg.norm((.2, .6, -.8))), 0)
+    assert by.height == 0 and by.lamp is noon._lamp
+    at = np.array((.2, .6, -.8)) / np.linalg.norm((.2, .6, -.8))
     hole = np.array(ground.wall(-1.1).drawn(-1, 1))
-    hit = hole - np.array(at[:3]) * (hole[1] + 2.6) / at[1]
-    assert np.allclose(read(by, hit, at)[0], (-1, 1), atol=1e-6)
+    hit = hole - at * (hole[1] + 2.6) / at[1]
+    eye = np.array([0, .9, 10])
+    assert np.allclose(seen_from(a, by, floor, at, *(eye[:2] + (hit - eye)[:2] * 10 / (10 - hit[2]))), (-1, 1), atol=1e-6)
 
 
 def test_what_cannot_be_is_said() -> None:
-    for wrong, match in ((lambda: P.Ground(-2), "say one of the two"), (lambda: P.Ground(-2, horizon=-3), "looks from above"), (lambda: P.Ground(-2, horizon=1, eye=0), "before the picture"),
-                         (lambda: P.Ground(-2, tilt=2), "up to 90"), (lambda: P.Ground(-2, horizon=1).wall(1.5), "below the horizon"), (lambda: P.Ground(-2, horizon=1).level(3), "from its edge")):
-        with pytest.raises(ValueError, match=match):
-            wrong()
-    with pytest.raises(NotImplementedError, match="doesn't change yet"):
-        P.Ground(P.ValueTracker(1).value, horizon=2)
-    with pytest.raises(NotImplementedError, match="on a ground alone"):
-        pane().set_light(P.Lamp((0, 0)), casts=P.Glass(pane()))
-    assert space.Thing(None, np.array([(0, 0), (1, .2), (.5, 3)])).rests().tolist() == [[0, 0], [1, .2]]
+    with pytest.raises(NotImplementedError, match="light doesn't fall on it yet"):
+        pane().set_light(P.Lamp((0, 0)), form=P.Ground(below=1.6))
+    with pytest.raises(NotImplementedError, match="light doesn't fall on it yet"):
+        P.Lamp((0, 0), through=pane(), away=P.Ground(below=1.6))
+    with pytest.raises(TypeError, match="is a number"):
+        P.Lamp((0, 0), through=pane(), away=P.Flat(1))
+    with pytest.raises(TypeError, match="or a wall of it"):
+        pane().set_light(P.Lamp((0, 0)), form="ground")
+    for wrong, error, match in ((1.2, ValueError, "from 0"), (-1, ValueError, "from 0"), ("clear", (TypeError, ValueError), "")):
+        with pytest.raises(error, match=match):
+            pane().set(clear=wrong)
+    with pytest.raises(NotImplementedError, match="and animate that"):
+        pane().animate.set(clear=.5)
+    assert space.rests(np.array([(0, 0), (1, .2), (.5, 3)])).tolist() == [[0, 0], [1, .2]]
 
 
 def test_the_sun_goes_round_and_not_through_the_middle() -> None:
@@ -200,15 +259,14 @@ def test_a_shadow_goes_with_the_feet_of_who_walks_past(made) -> None:
     scene.play(girl.animate.shift(2 * P.RIGHT))
     a, = made(scene, floor)
     by, = (c for c in a.casters if c.picture is not None)
-    n, r = by.stands.components[:3], by.stands.components[3]
-    assert is_expr(fold(r)) and np.linalg.norm([as_it_begins(v) for v in n]) == pytest.approx(1)  # by the places of both
+    assert is_expr(fold(by.stands.components[3])) and np.linalg.norm(marks(by.stands)[0][:3]) == pytest.approx(1)  # by the places of both
     still = P.VGroup(left.copy())
     floor, wall, ground = room(lamp, casts=still)
     scene = P.Scene()
     scene.add(wall, floor, still)
     a, = made(scene, floor)
     by, = (c for c in a.casters if c.picture is not None)
-    assert [fold(v) for v in by.stands.components[:3]] == [0, 0, 1] and not is_expr(fold(by.stands.components[3]))
+    assert [fold(v) for v in by.stands.components[:3]] == pytest.approx([0, 0, 1]) and not is_expr(fold(by.stands.components[3]))
 
 
 def test_a_painters_ground_and_a_distance_do_not_go_together_yet() -> None:
@@ -218,3 +276,258 @@ def test_a_painters_ground_and_a_distance_do_not_go_together_yet() -> None:
     scene.add(wall, floor, girl.at_distance(12))
     with pytest.raises(SceneInvalid, match="light doesn't go between the two yet"):
         scene.to_wire()
+
+
+def upright(lamp, *others) -> tuple:
+    """A room with somebody in it whose feet are drawn at two depths."""
+    left, right = pane(.2, 1.5).move_to((-.3, -1.6, 0)), pane(.2, 1.6).move_to((.3, -1.75, 0))
+    girl = P.VGroup(left, right, pane(.8, 1.4).move_to((0, -.4, 0)))
+    floor, wall, ground = room(lamp, casts=[girl, *others])
+    girl.set_light(lamp)
+    return floor, wall, ground, girl
+
+
+FEET, SUN = ((-.4, -2.35), (.2, -2.55)), (-.5, .6, .8)
+AT = np.array(SUN) / np.linalg.norm(SUN)
+
+
+def picture(paint):
+    return next(c for c in paint.casters if c.picture is not None)
+
+
+def test_a_room_keeps_its_shadows_where_it_goes(made) -> None:
+    lamp, t = P.Lamp(direction=SUN), P.ValueTracker(0)
+    floor, wall, ground, girl = upright(lamp)
+    scene = P.Scene()
+    scene.add(P.Layer(wall, floor, girl).scale(1 + t.value, about_point=(0, 0, 0)).shift(2 * t.value * P.RIGHT))
+    a, b, c = made(scene, floor, wall, girl[2])
+    head = (0, .1)
+    x, y = shadow_of(ground, ground, FEET, AT, head)
+    u, v = shadow_of(ground.wall(-1.1), ground, FEET, AT, head)
+    for k in (0, .5):
+        to = lambda p: np.array(p) * (1 + k) + (2 * k, 0)  # noqa: E731, B023
+        at = {t.node: k}
+        assert np.allclose(seen_from(a, picture(a), floor, AT, *to((x, y)), at), to(head), atol=.03)  # she is turned a little less than her feet are
+        assert np.allclose(seen_from(b, picture(b), wall, AT, *to((u, v)), at), to(head), atol=.03)
+        (*n, r), eye = marks(c.stands, at)
+        z = np.mean([ground.drawn(*p)[2] for p in FEET])  # where she herself is lit, in the floor's own coordinates, or the wall's
+        assert n == [0, 0, 1] and r == pytest.approx(-z) and eye[2] == pytest.approx(.1)
+
+
+def test_a_copy_of_a_room_has_its_own(made) -> None:
+    lamp = P.Lamp(direction=SUN)
+    floor, wall, ground, girl = upright(lamp)
+    twin = P.VGroup(wall, floor, girl).copy().scale(.5, about_point=(0, 0, 0)).shift(5 * P.RIGHT)
+    scene = P.Scene()
+    scene.add(wall, floor, girl, twin)
+    a, b = made(scene, floor, twin[1])
+    head = (0, .1)
+    x, y = shadow_of(ground, ground, FEET, AT, head)
+    first = seen_from(a, picture(a), floor, AT, x, y)
+    assert np.allclose(first, head, atol=.03)
+    assert np.allclose(seen_from(b, picture(b), twin[1], AT, x / 2 + 5, y / 2), first / 2 + (5, 0), atol=1e-6)
+    ids = lambda node: {id(n) for m in node.get_family() if m.node is not None for n in (m.node, *m.node.children)}  # noqa: E731
+    assert {id(c.node) for c in b.casters if c.picture is None} <= ids(twin[2]) and not {id(c.node) for c in a.casters} & ids(twin[2])
+
+
+def test_who_goes_up_the_picture_takes_along_where_she_stands(made) -> None:
+    lamp, t = P.Lamp(direction=SUN), P.ValueTracker(0)
+    floor, wall, ground, girl = upright(lamp)
+    shoe = P.Dot((-.3, -2.35, 0), fill_opacity=0)
+    girl.add(shoe).stand_on(ground, foot=shoe)
+    copy = girl.copy()
+    girl.shift(t.value * P.UP)
+    copy.shift(2 * P.RIGHT + .3 * P.UP)
+    floor.set_light(lamp, form=ground, casts=[girl, copy])
+    scene = P.Scene()
+    scene.add(wall, floor, girl, copy)
+    a, = made(scene, floor)
+    hers, its = [c for c in a.casters if c.picture is not None]
+    for k in (0, .8):
+        assert np.allclose(seen_from(a, hers, floor, AT, -.3, -2.35 + k, {t.node: k}), (-.3, -2.35 + k), atol=1e-6)
+    assert np.allclose(seen_from(a, its, floor, AT, 1.7, -2.05), (1.7, -2.05), atol=1e-6)  # by its own shoe
+
+
+def test_what_comes_and_goes_throws_a_shadow_while_it_is_there(made) -> None:
+    lamp, deep, much = P.Lamp(direction=SUN), P.ValueTracker(-2.3), P.ValueTracker(.5)  # which nothing else brings
+    bottle = pane(.3, 1, color=P.GREEN).move_to((2, -1.8, 0)).set(clear=much.value)
+    floor, wall, ground, girl = upright(lamp, bottle)
+    bottle.stand_on(ground, foot=(2, deep.value))
+    absent = pane(1, 1)
+    wall.set_light(lamp, form=ground.wall(-1.1), casts=[girl, bottle, absent])
+    scene = P.Scene()
+    scene.add(wall, floor, bottle)
+    scene.wait(1)
+    scene.play(P.FadeIn(girl), run_time=1)
+    scene.play(P.FadeOut(girl), run_time=1)
+    scene.wait(1)
+    a, b = made(scene, floor, wall)
+    assert len([c for c in a.casters if c.picture is not None]) == len([c for c in b.casters if c.picture is not None]) == 2
+    hers = {id(m.node) for m in girl.get_family() if m.node is not None}
+    for at, there in ((Fraction(1, 2), False), (Fraction(3, 2), True), (Fraction(7, 2), None)):  # at last her feet are kept for their place, off
+        a, b = made(scene, floor, wall, at=at)
+        for paint in (a, b):
+            assert there is None or any(id(c.node) in hers for c in paint.casters) == there
+            assert sum(c.picture is not None and not c.shadow for c in paint.casters) == 1
+
+
+def test_a_group_with_a_line_in_it_is_lit(made) -> None:
+    ground, girl = P.Ground(-2.6, horizon=.9), pane(.8, 1.4).move_to((0, -1.4, 0))
+    floor = pane(14, 3.2, color=FLOOR).move_to((0, -2.7, 0))
+    boards = P.VGroup(floor, P.Line((-6, -2, 0), (6, -2, 0), stroke_width=2, color=FLOOR))
+    boards.set_light(P.Lamp(direction=SUN), form=ground, casts=girl)
+    scene = P.Scene()
+    scene.add(boards, girl)
+    a, = made(scene, floor)
+    assert picture(a)
+
+
+def test_who_is_lit_by_a_window_that_the_floor_is_not_lit_by(made) -> None:
+    sun, ground = P.Lamp(direction=SUN), P.Ground(-2.6, horizon=.9)
+    noon = P.Lamp(direction=(.2, .6, -.8), through=pane(1, 1).move_to((-1, 1, 0)), away=ground.wall(-1.1))
+    man, floor = pane(.8, 1).move_to((-1, -1.6, 0)), pane(14, 3.2, color=FLOOR).move_to((0, -2.7, 0))
+    floor.set_light(sun, form=ground, casts=man)
+    man.set_light(noon)
+    scene = P.Scene()
+    scene.add(floor, man)
+    a, b = made(scene, floor, man)
+    by, = b.casters
+    assert by.lamp is noon._lamp and marks(b.stands)[0][3] == pytest.approx(-ground.drawn(-1, -2.1)[2])
+    at = np.array(ground.wall(-1.1).drawn(-1, 1))
+    assert np.allclose(read(by, at - (0, .1, -.1), (0, .1, -.1, 0))[0], (-1, 1), atol=1e-6)
+
+
+def test_each_floor_says_how_much_its_shadows_take(made) -> None:
+    lamp, ground = P.Lamp(direction=SUN), P.Ground(-2.6, horizon=.9)
+    glass, frame, cork = pane(.5, .5, color=P.GREEN).move_to((0, -1.6, 0)), pane(.7, 1.2).move_to((0, -1.7, 0)), pane(.2, .2, color=P.RED).move_to((0, -1, 0))
+    house = P.VGroup(frame, glass.set(clear=.8), cork.set(clear=.3))
+    floor, wall = pane(14, 3.2).move_to((0, -2.7, 0)), pane(14, 5.1).move_to((0, 1.45, 0))
+    floor.set_light(lamp, form=ground, casts=house, shadow=.9)
+    wall.set_light(lamp, form=ground.wall(-1.1), casts=house, shadow=.4)
+    scene = P.Scene()
+    scene.add(wall, floor, house)
+    a, b = made(scene, floor, wall)
+    for paint, much in ((a, .9), (b, .4)):
+        dark, *clear = [c for c in paint.casters if c.picture is not None]
+        assert dark.shadow and dark.picture.tinted and marks(dark.stands)[-1][[0, 3]].tolist() == [1, 0]
+        assert sorted(marks(c.stands)[-1][[0, 3]].tolist() for c in clear) == [[much, .3], [much, .8]] and not any(c.shadow or c.picture.tinted for c in clear)
+        assert {id(c.node) for c in paint.casters if c.picture is None} == {id(frame.node)}  # what is clear has no limbs
+        assert all(np.allclose(marks(c.stands)[:-1], marks(dark.stands)[:-1]) for c in clear)  # all in one sheet
+    assert house.copy()[1].clear == .8 and house.clear == .8 and frame.clear == 0
+
+
+def test_a_lamp_over_a_town_is_as_much_nearer_as_it_is_higher(made) -> None:
+    town, t = P.Ground(-2, tilt=30 * P.DEGREES), P.ValueTracker(0)
+    bulb, foot = P.Dot((1, 2, 0)), P.Dot((1, .5, 0))
+    land, house = pane(14, 8), pane(1, 1).move_to((0, 2, 0))
+    lamp = P.Lamp(bulb, front=town.under(foot), reach=3)
+    land.set_light(lamp, form=town, casts=house)
+    house.set_light(lamp)
+    room = P.Layer(land, house, bulb, foot).shift(t.value * P.UP)
+    scene = P.Scene()
+    scene.add(room)
+    where = []
+    a, b = made(scene, land, house, look=lambda: where.append((lamp._lamp.base("translation"), lamp.front.node.base("value"))))
+    up, over = town.up[1], town.up[2]
+    p = np.array(town.drawn(1, .5)) + np.array([0, up, over]) * 1.5 / up  # so far up the post as is drawn 1.5 long
+    assert p[1] == pytest.approx(2)
+    (at, (front, _)), = where
+    for k in (0, 1.5):
+        own = {t.node: k, lamp.front.node: value(front, {t.node: k})}
+        m = scene_of(lamp.node, own)
+        x, y, _ = m @ [value(at[0], own), value(at[1], own), 1]
+        assert (x, y - k, value(at[2], own)) == pytest.approx(tuple(p))  # and goes with the town
+    z = town.drawn(0, 1.5)[2]
+    (*_, r), eye = marks(b.stands)
+    assert r == pytest.approx(-z) and eye[2] == 0 and z < -1  # she stands as far back though her eye is no nearer to it
+
+
+def test_a_shadow_of_no_strength_leaves_who_throws_it_in_their_place(made) -> None:
+    lamp = P.Lamp((0, 2), front=1)
+    floor, wall, ground, girl = upright(lamp)
+    floor.set_light(lamp, form=ground, casts=girl, shadow=0)
+    wall.set_light(lamp, form=ground.wall(-1.1), casts=girl, shadow=0)
+    scene = P.Scene()
+    scene.add(wall, floor, girl)
+    a, c = made(scene, floor, girl[0])
+    assert not a.casters and marks(c.stands)[0][3] == pytest.approx(-np.mean([ground.drawn(*p)[2] for p in FEET]))
+
+
+def test_a_drawing_rests_where_its_outline_does(made) -> None:
+    lamp, ground = P.Lamp(direction=SUN), P.Ground(-4, horizon=.9)
+    floor = pane(14, 6).move_to((0, -4, 0))
+    round_ = P.CubicBezier((-1, -2, 0), (-1, -4, 0), (1, -4, 0), (1, -2, 0), fill_opacity=1, stroke_width=0)  # whose curve goes down to -3.5
+    floor.set_light(lamp, form=ground, casts=round_)
+    scene = P.Scene()
+    scene.add(floor, round_)
+    a, = made(scene, floor)
+    assert np.allclose(seen_from(a, picture(a), floor, AT, 0, -3.5), (0, -3.5), atol=1e-3)
+
+
+def test_a_table_is_there_where_its_outlines_lie_over_each_other(made) -> None:
+    ground, lamp = P.Ground(-3, horizon=1.5), P.Lamp(direction=(-.5, 1, .8))
+    a, b = pane(3, 1).move_to((-1, -1.2, 0)), pane(3, 1).move_to((1, -1.2, 0))
+    table = P.VMobject(fill_opacity=1, stroke_width=0, color=WALL)
+    table.set_points(np.vstack([a.get_all_points(), b.get_all_points()]))
+    floor, bottle = pane(14, 4.4, color=FLOOR).move_to((0, -1.8, 0)), pane(.4, 1.2).move_to((0, -.6, 0))
+    P.VGroup(floor, table).set_light(lamp, form={FLOOR: ground, WALL: ground.level(1.2)}, casts=bottle)
+    scene = P.Scene()
+    scene.add(floor, table, bottle)
+    p, _ = made(scene, floor, table)
+    assert -marks(picture(p).stands)[0][3] == pytest.approx(ground.level(1.2).drawn(0, -1.2)[2])
+
+
+def test_where_a_drawing_was_said_to_stand_holds(made) -> None:
+    ground, lamp = P.Ground(-3, horizon=1.5), P.Lamp(direction=(-.5, 1, .8))
+    table, floor, bottle = pane(4, 1, color=WALL).move_to((0, -1.2, 0)), pane(14, 4.4, color=FLOOR).move_to((0, -1.8, 0)), pane(.4, 1.2).move_to((0, -.6, 0))
+    P.VGroup(floor, table).set_light(lamp, form={FLOOR: ground, WALL: ground.level(1.2)}, casts=bottle)
+    bottle.stand_on(ground)  # behind the table
+    alone = pane(.4, 1.2).move_to((3, -.6, 0)).stand_on(ground.level(.5)).set_light(lamp)  # which throws no shadow
+    scene = P.Scene()
+    scene.add(floor, table, bottle, alone)
+    a, b = made(scene, floor, alone)
+    assert -marks(picture(a).stands)[0][3] == pytest.approx(ground.drawn(0, -1.2)[2])
+    assert -marks(b.stands)[0][3] == pytest.approx(ground.level(.5).drawn(3, -1.2)[2])
+
+
+def test_a_window_that_goes_with_the_room_lights_it_alike(made) -> None:
+    t, panes = P.ValueTracker(0), pane(1.5, 1).move_to((1, 1.2, 0))
+    moon = P.Lamp(direction=(-.5, .6, .5), through=panes)
+    floor, wall, ground = room(moon)
+    first = P.VGroup(wall, floor)
+    twin = first.copy().shift(20 * P.RIGHT)
+    P.VGroup(first, moon.through).shift(t.value * P.UP)
+    scene = P.Scene()
+    scene.add(first, twin)
+    lamp = np.array((-.5, .6, .5)) / np.linalg.norm((-.5, .6, .5))
+    a, b, c = made(scene, wall, floor, twin[0])
+    q = np.array((1.2, .9))
+    n, r_ = ground.wall(-1.1).plane.n, ground.wall(-1.1).plane.r
+    for k in (0, .7):
+        at = {t.node: k}
+        assert np.allclose(seen_from(a, picture(a), wall, lamp, *(q + (0, k)), at), q + (0, k), atol=1e-6)
+        x, y = np.array((1.2, -1.6))  # a place of the floor sees through the wall what is drawn there
+        p = np.array(ground.drawn(x, y))
+        hit = p - lamp * (n @ p + r_) / (n @ lamp)
+        drawn = ground.eye.rows @ [*hit, 1]
+        assert np.allclose(seen_from(b, picture(b), floor, lamp, x, y + k, at), drawn[:2] / drawn[2] + (0, k), atol=1e-6)
+    assert picture(c).lamp is moon._lamp and np.allclose(seen_from(c, picture(c), twin[0], lamp, 21, 1), (21, 1), atol=1e-6)  # by the eye of its own room
+
+
+def test_what_a_lamp_of_the_ground_shines_through_stands_before_it(made) -> None:
+    ground = P.Ground(-2.6, horizon=.9)
+    lamp = P.Lamp((2, 1.5), front=ground.under((2, -1.6)), reach=3, behind=pane(.4, .4).move_to((1, -1.9, 0)))
+    floor, man = pane(14, 3.2, color=FLOOR).move_to((0, -2.7, 0)), pane(.6, 1).move_to((-1, -1.5, 0)).set_light(lamp)
+    scene = P.Scene()
+    scene.add(man)
+    alone, = made(scene, man)
+    floor.set_light(lamp, form=ground)
+    scene.add(floor)
+    a, b = made(scene, floor, man)
+    z = ground.drawn(2, -1.6)[2]
+    lit, m = np.array(ground.eye.at(2, 1.5, z)), scene_of(floor.node)
+    own = np.linalg.solve(m, (.9, -1.9, 1))
+    p = lies(a.form, own[0], own[1])
+    q, _, t = read(picture(a), p, (*(np.linalg.solve(m, (*lit[:2], 1))[:2]), lit[2], 1))
+    assert t > 0 and np.allclose((m @ [*q, 1])[:2], (.9, -1.9), atol=1e-6)
+    assert picture(alone).lamp is lamp._lamp and picture(b).stands is picture(a).stands

@@ -13,6 +13,7 @@ import numpy as np
 from palladion.core import FormCaster, Group, Path, SoftPicture
 from palladion.core.scene import SceneInvalid
 from palladion.expr import Expr, call_site
+from palladion.ground import Surface
 from palladion.ir import schema_fb as fb
 from palladion.mobject.effects import _number
 from palladion.mobject.handle import Mobject
@@ -85,9 +86,11 @@ class _Screen(Layer):
         super().__init__(what)
         self.node.group_part, self.node.type_name = fb.Part.Source, "Screen"
         self.word = word
-        from . import Flat
-
-        self.away = away if away is None or isinstance(away, Flat) else _number("how far away it stands", away)
+        if isinstance(away, Surface):
+            away.ground.space()  # which one in the world refuses
+        elif away is not None:
+            away = _number("how far away it stands, if not in a `ground.wall(...)`,", away)
+        self.away = away
         if is_expr(self.away):
             raise NotImplementedError("how far away it stands doesn't change: the lamp moves, or what is given does")
 

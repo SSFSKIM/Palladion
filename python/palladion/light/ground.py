@@ -1,31 +1,35 @@
-"""The space that a drawing shows, for the light on it (C2, docs/doperpowers/specs/2026-12-26-c2-ground.md): the ground as it is
-drawn, walls and levels in it, and the sheets in which what throws a shadow or gives a lamp's light a shape stands there.
+"""The space that a drawing shows, for the light on it (C2, docs/doperpowers/specs/2026-12-26-c2-ground.md): a lit shape as a floor or a wall
+of a `P.Ground`, and the sheets in which what throws a shadow or gives a lamp's light a shape stands there.
 
-A place of it is (x, y, z), z towards us from the picture's own plane, in the scene's units. It is seen by an eye 1 / `k` before that
-plane, over the place `e` of the picture; `k` is 0 for one infinitely far."""
+A ground is said in the places of the drawing. `Floor` keeps how a lit shape lay in it as it was lit, and what stands there is worked out as it is seen
+from that shape, and written in the shape's own coordinates. So a room keeps its shadows wherever it goes, with all that stands in it, and a copy of it has its own."""
 
 from __future__ import annotations
 
+import functools
 import math
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Callable
 
 import numpy as np
 
 from palladion import expr as X
-from palladion.core import FormCaster, FormPiece, SoftPicture
 from palladion.core import Form as FormNode
+from palladion.core import FormCaster, FormPiece, SoftPicture
+from palladion.core.nodes import _Path2D
 from palladion.core.scene import SceneInvalid
-from palladion.expr import Expr
-from palladion.mobject.effects import _number
+from palladion.ground import Eye, Plane, Space, Surface, unit
+from palladion.ground import place as place_of
+from palladion.ir import schema_fb as fb
+from palladion.mobject.frame import add, mul
 from palladion.mobject.handle import Mobject
+from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold, is_expr
 from palladion.paint import node as _paint
+from palladion.rig.points import Place
 
 from . import Flat  # which is there by then
 
-#: How far before the picture the eye is by itself: a wide lens, as interiors and streets are drawn with.
-EYE = 10.0
 #: How much wider the edge of a shadow is for each unit it has come, a Gaussian's width.
 SPREADS = .04
 #: And how wide it is where the thing stands, of how large the thing is.
@@ -34,372 +38,499 @@ CRISP = .0015
 TURNS = math.radians(45)
 #: Up to how many times how large the thing is its shadow goes on getting softer, and the most pictures there are of it for that.
 SOFTENS, LEVELS = 3.0, 7
-
-
-def _unit(v) -> np.ndarray:
-    v = np.asarray(v, float)
-    return v / np.linalg.norm(v)
-
-
-class Eye:
-    """Who looks at the space: where a place of it is drawn, and what is drawn at a place."""
-
-    def __init__(self, x: float, y: float, k: float):
-        self.x, self.y, self.k = x, y, k
-        #: Rows that take a place (x, y, z, 1) to where it is drawn, times and beside what that is over.
-        self.rows = np.array([[1, 0, -k * x, 0], [0, 1, -k * y, 0], [0, 0, -k, 1]], float)
-
-    def at(self, x, y, z) -> tuple:
-        """The place `z` before the picture that is drawn at (x, y), all of them numbers or expressions."""
-        return (x - z * self.k * (x - self.x), y - z * self.k * (y - self.y), z) if self.k else (x, y, z)
-
-    def to(self, p: np.ndarray) -> np.ndarray:
-        """From a place towards the eye."""
-        return _unit((self.x - p[0], self.y - p[1], 1 / self.k - p[2])) if self.k else np.array([0.0, 0.0, 1.0])
-
-
-@dataclass(frozen=True)
-class Plane:
-    """The places p with n . p + r = 0, `n` of length 1."""
-
-    n: np.ndarray
-    r: float
-
-    def drawn(self, eye: Eye, x, y) -> tuple:
-        """What of it is drawn at a place, a number or an expression each."""
-        (a, b, c), k = map(float, self.n), eye.k
-        under = c - k * (a * (x - eye.x) + b * (y - eye.y)) if k else c
-        if not is_expr(under):  # past its horizon it is as far as can be
-            under = math.copysign(max(abs(under), 1e-6), under if self._faces(eye) > 0 else -1)
-        return eye.at(x, y, -(a * x + b * y + self.r) / under)
-
-    def _faces(self, eye: Eye) -> float:
-        return float(self.n @ (eye.x, eye.y, 1 / eye.k)) + self.r if eye.k else float(self.n[2])
-
-    @property
-    def row(self) -> np.ndarray:
-        return np.array([*self.n, self.r])
-
+#: What is drawn so many times smaller than before us is as good as at the horizon: a lamp's window needn't stand before it.
+FAR = 100.0
 
 #: The picture's own.
 PICTURE = Plane(np.array([0.0, 0.0, 1.0]), 0.0)
+#: A map that leaves everything where it is.
+STILL = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
 
 
-class Surface(Flat):
-    """The form of a plane in the space that a drawing shows (`P.Ground`)."""
+class OnSurface(Flat):
+    """The form of what is drawn on a `surface` of a ground, which is that plane as its painter's eye sees it."""
 
-    def __init__(self, ground, plane: Plane):
+    def __init__(self, surface: Surface):
         super().__init__()
-        if abs(plane._faces(ground.eye)) < 1e-6:
-            raise ValueError("this is seen from its edge, and nothing is drawn on it")
-        self.ground, self.plane = ground, plane if plane._faces(ground.eye) > 0 else Plane(-plane.n, -plane.r)
+        self.space = surface.ground.space()  # which one in the world refuses
+        self.surface, self.plane = surface, surface.plane
 
     def _on(self, node, place, body, k: int) -> FormNode:
-        return paint_form(self.plane, self.ground.eye, _paint._inverse(place))
+        """As what the shape is lit by, whose own coordinates `place` takes to the drawing's."""
+        inner, eye = _paint._inverse(place), self.space.eye
+        row = _row(inner, self.plane.row)
+        return FormNode([FormPiece("plane", (0, 1))], [tuple(map(float, row / np.linalg.norm(row[:3]))), (*applied(inner, eye.x, eye.y), eye.k / _size(inner), 0.0)])
 
-    def drawn(self, x, y) -> tuple:
-        """The place of it that is drawn at (x, y)."""
-        return self.plane.drawn(self.ground.eye, x, y)
+
+def alike(a: Space, b: Space) -> bool:
+    """Whether two grounds are of one space, however high each lies: one eye sees both, and they are up the same way."""
+    return np.allclose((a.eye.x, a.eye.y, a.eye.k, *a.up), (b.eye.x, b.eye.y, b.eye.k, *b.up), atol=1e-9)
+
+
+# -- maps, six numbers or values each, as a paint's place has them ----------------------------------------------------------
+def applied(m, x, y) -> tuple:
+    """Where a map takes (x, y), numbers, values or arrays."""
+    a, b, c, d, e, f = m
+    if any(map(is_expr, (*m, x, y))):
+        return add(add(mul(a, x), mul(c, y)), e), add(add(mul(b, x), mul(d, y)), f)
+    return a * x + c * y + e, b * x + d * y + f
+
+
+def _undo(m, x, y) -> tuple:
+    """The place that `m` takes to (x, y)."""
+    if not any(map(is_expr, m)):
+        return applied(_paint._inverse(m), x, y)
+    a, b, c, d, e, f = m
+    area, x, y = a * d - b * c, x - e, y - f
+    area = X.where(area == 0, 1.0, area)  # a room that grows out of nothing
+    return (d * x - c * y) / area, (a * y - b * x) / area
+
+
+def _size(m):
+    """How much larger a map makes things, and how high they lie over the picture."""
+    area = m[0] * m[3] - m[1] * m[2]
+    return X.sqrt(abs(area)) if is_expr(area) else abs(area) ** .5
+
+
+def _now(node) -> tuple:
+    """Where a node's own coordinates are in the scene, at every moment."""
+    return tuple(node.read_world(k) for k in (0, 1, 4, 5, 12, 13))
+
+
+def _solid(m) -> np.ndarray:
+    """What a map does to places (x, y, z, 1) of the space."""
+    a, b, c, d, e, f = m
+    return np.array([[a, c, 0, e], [b, d, 0, f], [0, 0, _size(m), 0], [0, 0, 0, 1]], float)
+
+
+def _row(m, row) -> list | np.ndarray:
+    """A row over places, over those that `m` takes them to."""
+    back = np.linalg.inv(_solid(m))
+    if not any(map(is_expr, row)):
+        return np.asarray(row, float) @ back
+    return [functools.reduce(add, (mul(v, float(back[j, k])) for j, v in enumerate(row))) for k in range(4)]
+
+
+def _rows(m, rows: np.ndarray) -> np.ndarray:
+    """Three rows that say where a place is drawn, for places and drawing both as `m` takes them."""
+    a, b, c, d, e, f = m
+    return np.array([a * rows[0] + c * rows[1] + e * rows[2], b * rows[0] + d * rows[1] + f * rows[2], rows[2]]) @ np.linalg.inv(_solid(m))
+
+
+def _sheet(parent, m, plane, rows, numbers) -> FormNode:
+    """A plane as what a caster stands in, with where its places are drawn, written in `parent`, whose own coordinates `m` takes those of the numbers to."""
+    parent.add(form := FormNode([FormPiece("plane", (0, 1))], [tuple(_row(m, plane)), *(tuple(map(float, row)) for row in _rows(m, rows)), tuple(numbers)]))
+    return form
+
+
+def maps_of(node) -> tuple:
+    """What takes a lit shape's own coordinates to the drawing's as it was lit, and to the scene's as the film begins, and the first of these to the second."""
+    place = begins = node.lit.now(node)
+    try:
+        begins = _paint._scene_from_local(node)
+    except (NotImplementedError, ValueError):  # a layout puts it somewhere, and what stands there with it
+        pass
+    goes = _paint._through(begins, _paint._inverse(place))
+    return place, begins, STILL if np.allclose(goes, STILL, atol=1e-12) else goes
+
+
+# -- where a lit shape lies -------------------------------------------------------------------------------------------------
+class Floor:
+    """A lit shape that is a surface in a space, be it a floor or a wall; without a `node` the scene itself, a ground of which nothing drawn is lit.
+
+    `place` takes its own coordinates to the drawing's as that was lit, where the numbers of its ground are, `begins` to the scene's as the film begins,
+    and `goes` what the first gives to what the second does."""
+
+    def __init__(self, node, space: Space):
+        self.node, self.space = node, space
+        self.place, self.begins, self.goes = (STILL,) * 3 if node is None else maps_of(node)
+        self.inner = _paint._inverse(self.place)
+        eye = space.eye
+        #: Who sees it as the film begins.
+        self.eye = Eye(*applied(self.goes, eye.x, eye.y), eye.k / _size(self.goes))
 
     @property
-    def level(self) -> bool:
-        return abs(float(self.plane.n @ self.ground.up)) > .999
+    def surface(self) -> Surface:
+        return self.node.lit.form.surface
 
+    def holds(self, at) -> bool:
+        """Whether it is drawn over a place of its drawing."""
+        lit = self.node.lit
+        turns = 0
+        for p in lit.body.lines[lit.k]:
+            q = np.roll(p, -1, 0)
+            up = (p[:, 1] > at[1]) != (q[:, 1] > at[1])
+            with np.errstate(all="ignore"):
+                past = up & (at[0] < p[:, 0] + (at[1] - p[:, 1]) * (q[:, 0] - p[:, 0]) / (q[:, 1] - p[:, 1]))
+            turns += int(np.where(q[past, 1] > p[past, 1], 1, -1).sum())
+        return bool(turns % 2 if lit.body.evenodd[lit.k] else turns)
 
-def paint_form(plane: Plane, eye: Eye, inner: tuple) -> FormNode:
-    """A plane as what a shape is lit by, whose own coordinates `inner` takes the scene's to."""
-    a, b, c, d, e, f = inner
-    size = abs(a * d - b * c) ** .5
-    n = np.array([*(np.linalg.inv(np.array([[a, b], [c, d]])) @ plane.n[:2]), plane.n[2] / size])
-    r, long = plane.r - n[0] * e - n[1] * f, np.linalg.norm(n)
-    return FormNode([FormPiece("plane", (0, 1))], [(*map(float, n / long), float(r / long)),
-                                                  (a * eye.x + c * eye.y + e, b * eye.x + d * eye.y + f, eye.k / size, 0.0)])
+    def back(self, points: np.ndarray) -> np.ndarray:
+        """Places of the scene as the film begins, in the drawing."""
+        return np.stack(_undo(self.goes, points[:, 0], points[:, 1]), 1)
 
+    def seen(self, at) -> tuple:
+        """Where an object is in the drawing at every moment, as seen from here, and a place stays where it is."""
+        if not isinstance(at, Mobject):
+            return place_of(at)
+        return applied(self.place, *_undo(_now(self.node), *place_of(at, live=True))) if self.node is not None else place_of(at, live=True)
 
-@dataclass(frozen=True)
-class Under:
-    """How far before the picture a lamp is whose drawn place is straight above a place of the ground (`P.Ground.under`)."""
-
-    ground: object
-    z: object
-
-
-@dataclass(frozen=True)
-class Glass:
-    """A thing for `casts=` whose shadow has its colours, `clear` of the light coming through where nothing but its colour takes it."""
-
-    thing: Mobject
-    clear: object = .8
-
-    def __post_init__(self):
-        if not isinstance(self.thing, Mobject):
-            raise TypeError(f"P.Glass({self.thing!r}): it is an object that throws a coloured shadow")
-        object.__setattr__(self, "clear", _number("how clear a glass is", self.clear))
-
-
-def _place(at, live: bool) -> tuple:
-    """A place of the picture, of an object where it now is, or at every moment."""
-    if isinstance(at, Mobject):
-        return tuple(fold(v) for v in tuple((at.live if live else at).get_center())[:2])
-    x, y = tuple(at)[:2]
-    return x, y
-
-
-class Ground(Surface):
-    """Level ground as it is drawn: `y` is where what stands in the picture's own plane has its feet, and `horizon` how high the
-    eye looks from, where the ground would end if nothing stood on it, or the place where the floor's lines that go straight away
-    from us meet. `eye` is how far before the picture that is: more makes the floor deeper for the same drawing. `tilt` in
-    place of a horizon: seen from above at that angle from infinitely far, as a map or an isometric town is.
-
-    It is a form as `P.Flat` is, `floor.set_light(moon, form=ground, casts=girl)`, and has those of what stands on it: `ground.wall(y)`,
-    whose foot is drawn at that height, and `ground.level(h)`, a table so high."""
-
-    def __init__(self, y, horizon=None, eye=EYE, *, tilt=None):
-        for name, v in (("the ground's height", y), ("its horizon", horizon), ("the eye's distance", eye), ("the tilt", tilt)):
-            if any(is_expr(c) for c in (v if isinstance(v, (tuple, list)) else (v,))):
-                raise NotImplementedError(f"{name} doesn't change yet: the eye stands still while the lamps and the things on the ground move")
-        if (horizon is None) == (tilt is None):
-            raise ValueError("a ground is seen towards a horizon, `P.Ground(-2.5, horizon=1)`, or from above, `P.Ground(-2.5, tilt=30*P.DEGREES)`: say one of the two")
-        if tilt is not None:
-            if not 0 < tilt <= math.pi / 2:
-                raise ValueError(f"a ground is seen from above, at an angle over 0 and up to 90 degrees, not {math.degrees(tilt):g}")
-            self.eye, self.up, self.front = Eye(0.0, 0.0, 0.0), np.array([0, math.cos(tilt), math.sin(tilt)]), np.array([0, -math.sin(tilt), math.cos(tilt)])
-        else:
-            x, high = tuple(horizon)[:2] if isinstance(horizon, (tuple, list, np.ndarray)) else (0.0, horizon)
-            if not high > y:
-                raise ValueError(f"the eye looks from above the ground: its horizon is drawn above {y:g}, not at {high:g}")
-            if not eye > 0:
-                raise ValueError(f"the eye is before the picture, more than 0, not {eye:g}")
-            self.eye, self.up, self.front = Eye(float(x), float(high), 1 / float(eye)), np.array([0.0, 1.0, 0.0]), np.array([0.0, 0.0, 1.0])
-        self.foot = np.array([0.0, float(y), 0.0])
-        super().__init__(self, Plane(self.up, -float(self.up @ self.foot)))
-
-    def _through(self, normal, at) -> Surface:
-        n = _unit(normal)
-        return Surface(self, Plane(n, -float(n @ np.asarray(at, float))))
-
-    def wall(self, foot, turn: float = 0.0) -> Surface:
-        """The wall whose foot is drawn at the height `foot`, or through the place `foot` there, turned about the upright from one that
-        faces us: at 90 degrees it goes straight away from us."""
-        x, y = _place(foot, False) if isinstance(foot, (tuple, list, np.ndarray, Mobject)) else (self.eye.x, foot)
-        if self.eye.k and not y < self.eye.y:
-            raise ValueError(f"a wall stands on the ground, and its foot is drawn below the horizon at {self.eye.y:g}, not at {y:g}")
-        return self._through(math.cos(turn) * self.front + math.sin(turn) * np.array([1.0, 0, 0]), self.drawn(float(x), float(y)))
-
-    def level(self, height: float) -> Surface:
-        """What is level so high over the ground, a table or a stair; a ceiling."""
-        return self._through(self.up, self.foot + self.up * height)
-
-    def under(self, foot) -> Under:
-        """`front=` of a lamp that hangs or stands straight above a place of the ground, which is a place of the picture or an object."""
-        return Under(self, self.drawn(*_place(foot, True))[2])
-
-    def stands(self, thing: Mobject, at) -> Mobject:
-        """Says where a thing stands on the ground, by a place or an object there, a shoe, or by two: it is followed at every moment, as
-        for one who walks away from us. What throws a shadow stands by itself where its lowest places are drawn as the film begins."""
-        at = tuple(at) if isinstance(at, (tuple, list)) and any(isinstance(v, (Mobject, tuple, list, np.ndarray)) for v in at) else (at,)
-        if not isinstance(thing, Mobject) or not 1 <= len(at) <= 2:
-            raise TypeError("ground.stands(girl, at=shoe): an object, and where it stands, a place or two")
-        for node in _nodes(thing):
-            node.__dict__["light_stands"] = self, at, tuple(tuple(map(_begins, _place(p, False))) for p in at)
-        return thing
+    def began(self, plane: Plane) -> Plane:
+        """A plane of its space as the film begins."""
+        row = _row(self.goes, plane.row)
+        return Plane(row[:3] / np.linalg.norm(row[:3]), float(row[3] / np.linalg.norm(row[:3])))
 
 
 # -- what stands there ----------------------------------------------------------------------------------------------------
 @dataclass(eq=False)
 class Thing:
-    """What throws a shadow on what lies in a space: the `nodes` that are drawn of it, the drawn places of its outlines as the film begins,
-    and how clear it is. `lies`: the shapes in it, each with how it lies (`Lit`); `rest`: the
-    places it rests on, each with the object there and the middle of that."""
+    """What `casts=` names, as one: its `shapes`, the drawn `points` of their outlines as it was named, and `lies`, the filled ones, each with how it
+    lies (`Lit`). `kept`: what is worked out of these serves every copy."""
 
-    nodes: tuple
+    shapes: tuple
     points: np.ndarray
-    clear: object = None
     lies: tuple = ()
-    rest: tuple = ()
+    kept: dict = field(default_factory=dict)
 
     def under(self, memo: dict) -> Thing:
-        return replace(self, nodes=tuple(memo.get(id(n), n) for n in self.nodes), lies=tuple((memo.get(id(n), n), on) for n, on in self.lies),
-                       rest=tuple((at, memo.get(id(m), m), x) for at, m, x in self.rest))
-
-    @property
-    def key(self) -> tuple:
-        return self.clear is None, *map(id, self.nodes)
-
-    @property
-    def size(self) -> float:
-        return float(max(np.ptp(self.points, 0).max(), 1e-6))
-
-    def rests(self) -> np.ndarray:
-        """Where it touches a ruler under it: one drawn place, or the two ends of the edge of its hull that is under its middle."""
-        p = self.points[np.lexsort((self.points[:, 1], self.points[:, 0]))]
-        under: list = []
-        for q in p:  # the lower hull, from the left
-            while len(under) > 1 and (under[-1] - under[-2]) @ ((q - under[-2])[1], -(q - under[-2])[0]) <= 1e-12:
-                under.pop()
-            under.append(q)
-        low, high = p[0], p[-1]
-        middle = (low[0] + high[0]) / 2
-        for a, b in zip(under, under[1:]):
-            if a[0] <= middle <= b[0] and b[0] - a[0] > .08 * self.size:
-                return np.array([a, b])
-        return self.points[self.points[:, 1].argmin()][None]
+        return replace(self, shapes=tuple(memo.get(id(m), m) for m in self.shapes), lies=tuple((memo.get(id(n), n), on) for n, on in self.lies))
 
 
-    def feet(self) -> list[tuple]:
-        """Those places, which go sideways as what is there does and keep their height: one who walks past sets each foot on its own line, and
-        in a jump leaves the ground."""
-        out = []
-        for (x, y), m, was in self.rest:
-            if len({y for (_, y), *_ in self.rest}) == 2 and m is not None:  # else the sheet faces us, wherever they go
-                try:
-                    x = fold(tuple(m.live.get_center())[0] - was + x)
-                except (NotImplementedError, ValueError):  # nobody can say where it is
-                    pass
-            out.append((x, y))
-        return out
-
-
-def _rest(h, points: np.ndarray, scene_points: Callable) -> tuple:
-    """Where a thing rests as the film begins, with what of it is there."""
-    out = []
-    shapes = [(m, p) for m in h.get_family() if m.node is not None and not m._submobjects and len(p := scene_points(m))]
-    for at in Thing((), points).rests():
-        m, p = min(shapes, key=lambda s: np.hypot(*(s[1] - at).T).min(), default=(None, None))
-        out.append((tuple(map(float, at)), m, 0.0 if m is None else float(p[:, 0].min() + p[:, 0].max()) / 2))
-    return tuple(out)
-
-
-def _nodes(h) -> tuple:
-    return tuple(m.node for m in h.get_family() if m.node is not None)
-
-
-def things(handles, scene_points: Callable, lies: Callable) -> list[Thing]:
+def things(handles, lies: Callable) -> list[Thing]:
     """What `casts=` names, each as one."""
+    from palladion.rig.reads import beginning
+
     out = []
     for h in handles:
-        clear, h = (h.clear, h.thing) if isinstance(h, Glass) else (None, h)
-        if not len(points := scene_points(h)):
+        shapes = _drawn(h.get_family())
+        with beginning() as number:
+            points = [p for _, p in outlines(shapes, number)]
+        if not points:
             raise ValueError(f"casts= names what throws a shadow, and {h!r} has no outline")
-        out.append(Thing(_nodes(h), points, clear, lies(h) if clear is None else (), _rest(h, points, scene_points)))
+        out.append(Thing(shapes, np.vstack(points), lies(h)))
     return out
 
 
-class Sheet:
-    """The upright plane that a thing stands in: a Form for it as a caster, one for it as what is lit, and how far away it is. `drawn` gives
-    the node that a thing's picture is of, and how large its lengths are in the scene."""
+def _drawn(family) -> tuple:
+    return tuple(m for m in family if m.node is not None and not isinstance(m, Place))
 
-    def __init__(self, root, thing: Thing, on, surfaces: list, drawn: Callable, limbs: Callable):
-        ground, live = on.ground, thing.nodes[0].__dict__.get("light_stands")
-        self.drawn, self.round = drawn, limbs
-        self.root, self.eye, self.thing = root, ground.eye, thing
-        if live is not None:
-            ground, at, began = live
-            places, base = [ground.drawn(*_place(p, True)) for p in at], ground
+
+def outlines(shapes, number: Callable) -> list[tuple]:
+    """The places all along what each of some shapes draws, in the scene, those that draw nothing left out."""
+    from palladion.mobject.vmobject import VMobject
+
+    t = np.linspace(0, 1, 9)[:, None]
+    curve = np.hstack([(1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t * t * (1 - t), t ** 3])
+    out = []
+    for m in shapes:
+        if m._owns_members() and m._submobjects:
+            continue
+        p = np.array([[number(v) for v in q] for q in m._own_points()[:, :2]]).reshape(-1, 2)
+        if isinstance(m, VMobject) and len(p) % 4 == 0 and m._base_box("points") is None:  # four to a curve, of which two aren't on it
+            p = np.einsum("tk,nkd->ntd", curve, p.reshape(-1, 4, 2)).reshape(-1, 2)
+        if len(p):
+            out.append((m, p))
+    return out
+
+
+def _hull(points: np.ndarray) -> np.ndarray:
+    """The corners of what a thread round some places holds."""
+    from scipy.spatial import ConvexHull, QhullError
+
+    try:
+        return points[ConvexHull(points).vertices]
+    except (QhullError, ValueError):  # they lie on a line, or there are too few
+        return points
+
+
+def rests(points: np.ndarray) -> np.ndarray:
+    """Where a thing touches a ruler under it: one drawn place, or the two ends of the edge of its hull that is under its middle."""
+    p = points[np.lexsort((points[:, 1], points[:, 0]))]
+    under: list = []
+    for q in p:  # the lower hull, from the left
+        while len(under) > 1 and (under[-1] - under[-2]) @ ((q - under[-2])[1], -(q - under[-2])[0]) <= 1e-12:
+            under.pop()
+        under.append(q)
+    middle = (p[0, 0] + p[-1, 0]) / 2
+    for a, b in zip(under, under[1:]):
+        if a[0] <= middle <= b[0] and b[0] - a[0] > .08 * np.ptp(p, 0).max():
+            return np.array([a, b])
+    return points[points[:, 1].argmin()][None]
+
+
+class Standing:
+    """A thing as the film begins: where its outlines are then, how large it is, what was said of where it stands (`Stand`), and its `parts`, the nodes that draw
+    it by how clear each is, None for those that aren't."""
+
+    def __init__(self, thing: Thing, number: Callable):
+        self.thing, self.number = thing, number
+        self.nodes = tuple(m.node for m in thing.shapes)
+        self.key = tuple(map(id, self.nodes))
+        self.said = next((n.__dict__["stood"] for n in self.nodes if n.__dict__.get("stood") is not None), None)
+        self.points = self._places(thing.shapes) or [(None, thing.points)]
+        #: What has the lowest places, and all of it that a ruler can touch.
+        self.rest = self.points
+        if self.said is not None and not self.said.foot and set(map(id, self.said.drawing)) != set(map(id, thing.shapes)):  # a part of what stands
+            self.rest = self._places(self.said.drawing) or self.points
+        self.hull = _hull(np.vstack([p for _, p in self.rest]))
+        self.size = float(max(np.ptp(np.vstack([p for _, p in self.points]), 0).max(), 1e-6))
+        parts: dict = {}
+        for n in self.nodes:
+            if n.KIND in (fb.NodeKind.Group, fb.NodeKind.FlexContainer, fb.NodeKind.GridContainer):
+                continue
+            clear = n.__dict__.get("clear", 0.0)
+            clear = None if not is_expr(clear) and clear == 0 else clear
+            parts.setdefault(id(clear) if is_expr(clear) else clear, (clear, []))[1].append(n)
+        self.parts = sorted((parts or {None: (None, [self.nodes[0]])}).values(), key=lambda p: p[0] is not None)
+
+    def _places(self, shapes) -> list:
+        try:
+            return outlines(shapes, self.number)
+        except (NotImplementedError, TypeError, ValueError):  # a layout places it, and what it stands on with it
+            return []
+
+
+class Sheet:
+    """The upright plane that a thing stands in, as a `floor` sees it: a Form in that for each lamp and part of it as a caster, and one for it as what is
+    lit. `floors`: what is drawn on the same ground, in the order of painting."""
+
+    def __init__(self, floor: Floor, thing: Standing, floors: list[Floor]):
+        self.floor, self.thing, space = floor, thing, floor.space
+        said = thing.said if thing.said is not None and alike(thing.said.on.ground.space(), space) else None
+        if said is not None and said.foot:
+            on = said.on
+            places = [floor.seen(f) for f in said.foot]
+            began = [self._at(f, was) for f, was in zip(said.foot, said.began)]
         else:
-            rests, began = thing.feet(), [at for at, *_ in thing.rest]
-            low = tuple(np.mean(began, 0))
-            base = next((form for form, holds in reversed(surfaces) if form.ground is on.ground and form.level and holds(low)), on if on.level else on.ground)
-            places = [base.drawn(*p) for p in rests]
-        #: How far before the picture it is as the film begins.
-        self.began = float(np.mean([base.drawn(*p)[2] for p in began]))
-        self.ground, self.middle = ground, tuple(fold(sum(p[k] for p in places) / len(places)) for k in range(3))
+            began = [tuple(map(float, p)) for p in rests(floor.back(thing.hull))]
+            low = np.mean(began, 0)
+            if said is not None:
+                on = said.on
+            else:
+                under = next((f.surface for f in reversed(floors) if f.surface.is_level and alike(f.space, space) and f.holds(low)), None)
+                on = under or (floor.surface if floor.surface.is_level else floor.surface.ground)
+            if abs(began[0][1] - began[-1][1]) < 1e-6 * thing.size:  # it faces us, wherever they go
+                began = [tuple(map(float, low))]
+            places = began if len(began) == 1 else [self._goes(p) for p in began]
+        places, began = ([on.drawn(*p) for p in some] for some in (places, began))
+        #: How far before the picture it is, and as the film begins.
+        self.z, self.began = fold(sum(p[2] for p in places) / len(places)), float(np.mean([p[2] for p in began]))
+        middle, front = [fold(sum(p[k] for p in places) / len(places)) for k in range(3)], [float(v) for v in space.front]
         lean = 0.0  # how much deeper it goes for each unit to the right: as its feet do, less where these come together
         if len(places) == 2:
-            along, deep = places[1][0] - places[0][0], sum(float(f) * (q - p) for f, p, q in zip(ground.front, *places))
-            lean = fold(X.clip(along * deep / (along * along + (.1 * thing.size) ** 2), -math.tan(TURNS), math.tan(TURNS)))
+            along, deep = places[1][0] - places[0][0], sum(f * (q - p) for f, p, q in zip(front, *places))
+            size = thing.size / _size(floor.goes)
+            lean = fold(X.clip(along * deep / (along * along + (.1 * size) ** 2), -math.tan(TURNS), math.tan(TURNS)))
         long = fold(X.sqrt(1 + lean * lean))
-        self.n = tuple(fold(v / long) for v in (-lean + float(ground.front[0]), float(ground.front[1]), float(ground.front[2])))
-        self.r = fold(-sum(a * b for a, b in zip(self.n, self.middle)))
-        self._limbs = self._stood = self.source = None
-        self.pictures: dict = {}
+        n = [fold(v / long) for v in (front[0] - lean, front[1], front[2])]
+        self.plane = (*n, fold(-sum(a * b for a, b in zip(n, middle))))
+        self.forms: dict = {}
+        self._stood = None
 
-    def _form(self, much, crisp, gains, clear) -> FormNode:
-        return caster_form(self.root, (*self.n, self.r), self.eye.rows, (much, crisp, gains, clear))
+    def _at(self, foot, was: tuple) -> tuple:
+        """Where what touches the ground is as the film begins."""
+        if isinstance(foot, Mobject):
+            try:
+                was = tuple(self.thing.number(v) for v in tuple(foot.live.get_center())[:2])
+            except (NotImplementedError, ValueError):  # not known then
+                pass
+            return tuple(map(float, self.floor.back(np.array([was]))[0]))
+        return tuple(self.thing.number(v) for v in place_of(foot))
 
-    @property
-    def limbs(self) -> list[FormCaster]:
-        """The round limbs of the thing, in the sheet, for what light from the side meets of it; what is clear has none."""
-        if self._limbs is None:
-            form = self._form(1.0, 0.0, 0.0, 0.0)
-            self._limbs = [replace(c, stands=form) for c in self.round(self.thing)]
-        return self._limbs
+    def _goes(self, at: tuple) -> tuple:
+        """Goes sideways as the shape does that is there, and keeps its height: one who walks past sets each foot on its own line, and in a jump leaves
+        the ground."""
+        was = applied(self.floor.goes, *at)
+        m, _ = min(self.thing.rest, key=lambda s: np.hypot(*(s[1] - was).T).min())
+        if m is None:
+            return at
+        try:
+            return fold(self.floor.seen(m)[0] - self._at(m, (math.nan, 0.0))[0] + at[0]), at[1]
+        except (NotImplementedError, ValueError):  # nobody can say where it is
+            return at
 
-    @property
-    def stood(self) -> FormNode | None:
+    def write(self, lamps, shadow) -> None:
+        """Writes the Forms in which each part of it takes these lamps, `shadow` how much of them."""
+        floor = self.floor
+        crisp = CRISP * self.thing.size / _size(floor.begins)
+        for lamp in lamps:
+            for k, (clear, _) in enumerate(self.thing.parts):
+                self.forms[id(lamp), k] = _sheet(floor.node, floor.inner, self.plane, floor.space.eye.rows,
+                                                 (1.0, crisp, lamp.spreads, 0.0) if clear is None else (shadow, crisp, lamp.spreads, clear))
+
+    def stood(self, root) -> FormNode | None:
         """Where the thing is for the light on itself; None in the picture's own plane."""
-        z = self.middle[2]
-        if not is_expr(z) and abs(z) < 1e-9 or not self.eye.k:
+        if not is_expr(self.z) and abs(self.z) < 1e-9:
             return None
         if self._stood is None:
-            self.root.add(made := FormNode([FormPiece("plane", (0, 1))], [(0.0, 0.0, 1.0, -z), (self.eye.x, self.eye.y, self.eye.k, 0.0)]))
-            made.began, self._stood = self.began, made
+            inner, eye = self.floor.inner, self.floor.space.eye
+            size = _size(inner)
+            (root if self.floor.node is None else self.floor.node).add(made := FormNode([FormPiece("plane", (0, 1))], [
+                (0.0, 0.0, 1.0, fold(-self.z * size)), (*applied(inner, eye.x, eye.y), eye.k / size, 0.0)]))
+            self._stood = made
         return self._stood
 
-    def picture(self, lamp, shadow) -> FormCaster:
-        """The thing's own picture in it, softer the farther its shadow has come."""
-        if id(lamp) in self.pictures:
-            return self.pictures[id(lamp)]
-        size, gains = self.thing.size, lamp.spreads
-        crisp = CRISP * size
-        widest = max(_begins(gains) if is_expr(gains) else gains, 1e-6) * SOFTENS * size
-        count = min(max(math.ceil(math.log2(max(widest / crisp, 1))), 0) + 1, LEVELS)
-        clear = self.thing.clear
-        self.source = self.source or self.drawn(self.thing)
-        node, own = self.source
-        soft = []
-        for k in range(count):
-            self.root.add(picture := SoftPicture(node, tinted=clear is None, mix="srgb" if clear is None else "linear"))
-            picture.blur_sigma = (crisp * 2 ** k / own,) * 2
-            soft.append(picture)
-        out = FormCaster(node, picture=soft[0], softer=tuple(soft[1:]), lamp=lamp._lamp, shadow=clear is None,
-                         stands=self._form(1.0 if clear is None else shadow, crisp, gains, 0.0 if clear is None else clear))
-        self.pictures[id(lamp)] = out
+
+class Shadow:
+    """What a thing throws, wherever it falls: its round limbs, and the picture of each part, softer and softer. `there`: the nodes that are seen at some time; what isn't
+    throws nothing. `drawn` gives the node that a picture of some nodes is of, and how large its lengths are in the scene."""
+
+    def __init__(self, root, thing: Standing, there: set, drawn: Callable, limbs: Callable):
+        self.root, self.size = root, thing.size
+        self.parts = [(k, clear, nodes) for k, (clear, some) in enumerate(thing.parts) if (nodes := [n for n in some if id(n) in there and _shows(n)])]
+        self.limbs = limbs(thing.thing, {id(n) for clear, some in thing.parts if clear is None for n in some}, there) if any(clear is None for _, clear, _ in self.parts) else []
+        self.drawn = {k: drawn(nodes, thing.nodes if len(thing.parts) == 1 else (), clear is not None) for k, clear, nodes in self.parts}
+        self.pictures: dict = {k: [] for k in self.drawn}
+
+    def _soft(self, k: int, clear: bool, count: int) -> list:
+        """The pictures of the k-th part, each blurred twice as wide as the one before."""
+        node, own = self.drawn[k]
+        had = self.pictures[k]
+        while len(had) < count:
+            self.root.add(picture := SoftPicture(node, tinted=not clear, mix="linear" if clear else "srgb"))
+            picture.blur_sigma = (CRISP * self.size * 2 ** len(had) / own,) * 2
+            had.append(picture)
+        return had[:count]
+
+    def on(self, sheet: Sheet, lamps, number: Callable) -> list[FormCaster]:
+        """What takes the lamps from the floor of that sheet."""
+        out = [replace(c, stands=sheet.forms[id(lamps[0]), self.parts[0][0]]) for c in self.limbs]
+        for lamp in lamps:
+            count = min(max(math.ceil(math.log2(max(number(lamp.spreads), 1e-6) * SOFTENS / CRISP)), 0) + 1, LEVELS)
+            for k, clear, _ in self.parts:
+                first, *softer = self._soft(k, clear is not None, count)
+                out.append(FormCaster(first.source, picture=first, softer=tuple(softer), lamp=lamp._lamp, shadow=clear is None, stands=sheet.forms[id(lamp), k]))
         return out
 
 
-def caster_form(root, plane, rows, numbers) -> FormNode:
-    root.add(form := FormNode([FormPiece("plane", (0, 1))], [tuple(plane), *(tuple(map(float, row)) for row in rows), tuple(numbers)]))
-    return form
+def _shows(node) -> bool:
+    """Whether anything is ever drawn of a node: a mark for a foot may have no fill."""
+    never = lambda name: node.base(name) == 0 and not node.clips(name) if not is_expr(node.base(name)) else False  # noqa: E731
+    return not isinstance(node, _Path2D) or not (never("fill_opacity") and (never("stroke_width") or never("stroke_opacity")))
 
 
-def _begins(v) -> float:
-    from palladion.rig.reads import as_it_begins
+def pictured(outlined: Callable, nodes: list, every: tuple, colours: bool) -> tuple:
+    """The node that the picture of what draws a thing, `nodes`, is of, its outline or with its `colours`, and how large its lengths are in the scene. `every`: all the
+    nodes of the thing, or none where these are a part of it."""
+    from palladion.rig import joined
 
-    return as_it_begins(v) if isinstance(v, Expr) else float(v)
+    paths = [n for n in nodes if isinstance(n, _Path2D)]
+    top = nodes[0] if len(nodes) == 1 else next((n for n in every if all(_holds(n, m) for m in nodes)), None)
+    ways = (joined.shown,) if colours else (joined.flat, joined.shown)  # as it is, where nobody joins shapes here
+    had = next((got[0] for how in ways if (got := outlined(paths, how)) is not None), None) if paths and (len(paths) == len(nodes) or top is None) else None
+    if (node := had or top) is None:  # an image, or what is cut by a mask or placed by a layout
+        raise NotImplementedError(f"casts=: {_paint._named(nodes[0])} and what is named with it are not one drawing: put them in one, `P.Layer(...)`" if every else
+                                  f"casts=: {_paint._named(nodes[0])} isn't as clear as the rest of a drawing that a mask or a layout keeps in one: name them apart, "
+                                  "`casts=[bottle, label]`")
+    return node, max(_size(_paint._scene_from_local(node, placed=False)), 1e-9)
 
 
-def throws(sheets: list[Sheet], lamps, shadow) -> list[FormCaster]:
-    """What takes the lamps from a shape that lies in a space: of each thing that stands there its limbs and its picture."""
-    return [c for sheet in sheets for c in (*sheet.limbs, *(sheet.picture(lamp, shadow) for lamp in lamps))]
+def _holds(top, node) -> bool:
+    while node is not None and node is not top:
+        node = node.parent
+    return node is not None
+
+
+# -- a lamp over a place of the ground ------------------------------------------------------------------------------------
+@dataclass(eq=False)
+class Hung:
+    """What a lamp's `front` goes by that was said as `ground.under(at)`, written on that value as `hung`."""
+
+    at: object
+
+    def under(self, memo: dict) -> Hung:
+        return Hung(memo.get(id(self.at), self.at) if isinstance(self.at, Mobject) else self.at)
+
+
+class Front(ValueTracker):
+    """How far a lamp is before the picture. It goes by the place under the lamp until it is given another value."""
+
+    def _set_tracked(self, components: tuple) -> None:
+        super()._set_tracked(components)
+        self.node.__dict__.pop("hung", None)
+
+
+def hang(lamp, floors: list[Floor], middle: tuple, number: Callable) -> tuple | None:
+    """Puts a lamp of a ground where it is in that space, by its drawn `middle` in its own coordinates, and gives where that is in the scene as the film begins, None
+    if that isn't known. It goes with the first of the `floors` that it lights."""
+    over, node = lamp.over, lamp.front.node
+    space = over.ground.space()
+    floor = next((f for f in floors if alike(f.space, space)), None) or Floor(None, space)
+    hung = node.__dict__.get("hung")
+
+    def put(own: tuple, of: tuple, foot, front) -> tuple:
+        """Where the light is, and its drawn middle, by the maps of the lamp and of the floor to the scene."""
+        at = applied(floor.place, *_undo(of, *applied(own, *middle)))
+        if foot is not None:
+            front = over.ground.drawn(*foot)[2] + over.leans * (at[1] - foot[1])
+        return at, fold(front)
+
+    def out(own: tuple, of: tuple, at: tuple, z) -> tuple:
+        x, y, _ = space.eye.at(*at, z)
+        return (*applied(of, *_undo(floor.place, x, y)), z * _size(floor.inner) * _size(of))
+
+    own, of = _now(lamp.node), STILL if floor.node is None else _now(floor.node)
+    at, front = put(own, of, None if hung is None else floor.seen(hung.at), lamp.front.value)
+    if hung is not None:
+        node.value = (front, 0.0)
+        node.__dict__["hung"] = hung
+    x, y, z = out(own, of, at, lamp.front.value)
+    lamp._lamp.translation = (*_undo(own, x, y), fold(z / X.maximum(_size(own), 1e-9)))
+    try:
+        own, foot = _paint._scene_from_local(lamp.node), None
+        if hung is not None:
+            foot = tuple(number(v) for v in place_of(hung.at, live=True))
+            if isinstance(hung.at, Mobject):
+                foot = tuple(map(float, floor.back(np.array([foot]))[0]))
+        at, front = put(own, floor.begins, foot, None if foot is not None else number(node.base("value")[0]))
+        return tuple(map(float, out(own, floor.begins, at, front)))
+    except (NotImplementedError, ValueError):
+        return None
 
 
 # -- what a lamp shines through --------------------------------------------------------------------------------------------
-def shone(root, lamp, screen, points: np.ndarray, soft, lit: list, plain: bool) -> FormCaster:
-    """What stands before a lamp in a space. `lit`: of each shape that the lamp lights the form if it lies in that, else None, whether it
-    holds a drawn place, and the drawn places of its outline with how far each is away. `soft`: how wide the edge of the light is as
-    drawn."""
-    surface = screen.away if isinstance(screen.away, Surface) else None
-    space = surface or next(form for form, *_ in lit if form is not None)
-    eye, middle = space.ground.eye, (points.min(0) + points.max(0)) / 2 if len(points) else np.zeros(2)
-    x, y, z = _stands(lamp)
-    L = np.array([x, y, z, 0.0]) if lamp.far else np.array([x, y, z, 1.0])
+@dataclass
+class Lights:
+    """A shape that a lamp lights, as the film begins: the plane it lies in, if it does in one, and whether it is drawn over a place; and the `places` of its
+    outline, as far away as they are."""
+
+    places: np.ndarray
+    plane: Plane | None = None
+    holds: Callable | None = None
+
+
+def lit_places(floor: Floor, points: np.ndarray) -> Lights:
+    """What of a floor a lamp lights, of which some `points` of its drawing are the outline."""
+    form, eye = floor.node.lit.form, floor.space.eye
+    p = np.array([form.plane.drawn(eye, *map(float, q)) for q in points])
+    small = 1 - eye.k * p[:, 2]
+    p = p[small <= max(FAR, small.min())]
+    return Lights(np.column_stack([*applied(floor.goes, p[:, 0], p[:, 1]), p[:, 2] * _size(floor.goes)]), floor.began(form.plane),
+                  lambda at: floor.holds(floor.back(np.array([at]))[0]))
+
+
+def shone(root, lamp, at: tuple, screen, away: Plane | None, eye: Eye, points: np.ndarray, soft, lit: list[Lights], plain: bool, made: dict) -> tuple[Callable, dict]:
+    """What stands before a lamp in a space, all of it as the film begins. `at`: where the lamp is, or its direction. `away`: the plane that the screen stands in where
+    that was said by a surface. `lit`: what the lamp lights, in the order of painting. `soft`: how wide the edge of the light is as drawn. Gives how it is written in a node
+    whose own coordinates a map takes to the scene's, and what else the caster is of. `made` keeps the pictures for others."""
+    middle = (points.min(0) + points.max(0)) / 2 if len(points) else np.zeros(2)
+    L = np.array([*at, 0.0 if lamp.far else 1.0], float)
     if lamp.far:
         L /= np.linalg.norm(L[:3])
     towards = lambda p: L[:3] if lamp.far else L[:3] - p  # noqa: E731
-    places = np.vstack([p for *_, p in lit])
-    if surface is not None:  # it stands in what is drawn there
-        sheet, rows, height = surface.plane, eye.rows.copy(), 0.0
-        at = np.array(surface.drawn(*map(float, middle)))
-        v = -_unit(towards(at))
-        ways = [-(f.plane.n @ at + f.plane.r) / (f.plane.n @ v) for f, *_ in lit if f is not None and abs(f.plane.n @ v) > 1e-6]
+    places = np.vstack([on.places for on in lit])
+    if away is not None:  # it stands in what is drawn there
+        sheet, rows, height = away, eye.rows.copy(), 0.0
+        at = np.array(away.drawn(eye, *map(float, middle)))
+        v = -unit(towards(at))
+        ways = [-(on.plane.n @ at + on.plane.r) / (on.plane.n @ v) for on in lit if on.plane is not None and abs(on.plane.n @ v) > 1e-6]
         way = min((w for w in ways if w > 1e-3), default=1.0)
     else:
-        on = next((form.plane for form, holds, _ in reversed(lit) if form is not None and holds(middle)), PICTURE)
+        on = next((on.plane for on in reversed(lit) if on.plane is not None and on.holds(middle)), PICTURE)
         if abs(on.row @ L) < .02 * (1 if lamp.far else np.linalg.norm(L[:3])):  # its light goes along that
-            on = PICTURE if abs(L[2]) > .02 else Plane(_unit(L[:3]), 0.0)
+            on = PICTURE if abs(L[2]) > .02 else Plane(unit(L[:3]), 0.0)
         at = np.array(on.drawn(eye, *map(float, middle)))
-        v = _unit(towards(at))
+        v = unit(towards(at))
         if screen.away is None:  # before all that the lamp lights
             ways = (places - at) @ v
             if lamp.far:
@@ -418,7 +549,7 @@ def shone(root, lamp, screen, points: np.ndarray, soft, lit: list, plain: bool) 
         rows, height, at = eye.rows @ ((on.row @ L) * np.eye(4) - np.outer(L, on.row)), 1.0, at + way * v
     here = np.array([*at, 1.0])
     # As large there as it is drawn, so that a length of the drawing is one of the sheet over the third row's number.
-    a = _unit(np.cross(sheet.n, (0.0, 1.0, 0.0) if abs(sheet.n[1]) < .9 else (1.0, 0.0, 0.0)))
+    a = unit(np.cross(sheet.n, (0.0, 1.0, 0.0) if abs(sheet.n[1]) < .9 else (1.0, 0.0, 0.0)))
     seen, under = rows[:2] @ here, float(rows[2] @ here)
     J = np.array([(rows[:2, :3] @ u * under - seen * (rows[2, :3] @ u)) / under ** 2 for u in (a, np.cross(sheet.n, a))])
     grows = max(abs(float(np.linalg.det(J))) ** .5, 1e-9)
@@ -432,16 +563,14 @@ def shone(root, lamp, screen, points: np.ndarray, soft, lit: list, plain: bool) 
     count = min(max(math.ceil(math.log2(max(float(ways.max(initial=1.0)) / low, 1))), 0) + 1, 5)
     soft_ones = []
     for k in range(count):
-        root.add(picture := SoftPicture(screen.node, tinted=plain, mix="srgb" if plain else "linear"))
-        picture.blur_sigma = (soft * (low * 2 ** k),) * 2
-        soft_ones.append(picture)
-    return FormCaster(screen.node, picture=soft_ones[0], softer=tuple(soft_ones[1:]), height=height, lamp=lamp._lamp, inverse=screen.word == "through",
-                      stands=caster_form(root, sheet.row, rows, (1.0, wide * .05, wide * (1 / max(way, 1e-6)), 0.0)))
+        if (blur := low * 2 ** k) not in made:
+            root.add(picture := SoftPicture(screen.node, tinted=plain, mix="srgb" if plain else "linear"))
+            picture.blur_sigma = (soft * blur,) * 2
+            made[blur] = picture
+        soft_ones.append(made[blur])
 
+    def write(node, m: tuple) -> FormNode:
+        inner = _paint._inverse(m)
+        return _sheet(node, inner, sheet.row, rows, (1.0, wide * .05 * _size(inner), wide * (1 / max(way, 1e-6)), 0.0))
 
-def _stands(lamp) -> tuple:
-    """Where a lamp is as the film begins, or its direction, in the scene."""
-    x, y, z = (_begins(v) for v in lamp._lamp.base("translation"))
-    a, b, c, d, e, f = _paint._scene_from_local(lamp.node)  # as the engine has a lamp stand in what holds it
-    x, y, z = a * x + c * y, b * x + d * y, z * abs(a * d - b * c) ** .5
-    return (x, y, z) if lamp.far else (x + e, y + f, z)
+    return write, dict(node=screen.node, picture=soft_ones[0], softer=tuple(soft_ones[1:]), height=height, lamp=lamp._lamp, inverse=screen.word == "through")

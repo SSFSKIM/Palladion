@@ -196,12 +196,9 @@ def _name(memo: dict) -> None:
     those."""
     for n in list(memo.values()):
         if isinstance(n, Node):
-            if (lit := n.__dict__.get("lit")) is not None:
-                n.lit = lit.under(memo)
-            if (edged := n.__dict__.get("edged")) is not None:
-                n.edged = edged.under(memo)
-            if (stood := n.__dict__.get("stood")) is not None:
-                n.stood = stood.under(memo)
+            for name in ("lit", "edged", "stood", "hung"):
+                if (said := n.__dict__.get(name)) is not None:
+                    setattr(n, name, said.under(memo))
             for name in n.NAMES:
                 use = getattr(n, name)
                 at = use.node if isinstance(use, PaintUse) else use
