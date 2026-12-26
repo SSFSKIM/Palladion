@@ -26,7 +26,7 @@ struct ManyThing {
     uint2 lights;    // the lamps that light it
     uint looks;      // its matte part's brightness, how much it mirrors straight on, and its roughness: eight bits each
     uint tint;       // how coloured the light is that it scatters, beside what it mirrors: 0 to 255; and 256 for one that
-                     // answers light by colours of its own, which is asked from a lamp's side (ShadowFrame::answers); and from bit 16
+                     // answers light by colours of its own, or lets it through, which is asked from a lamp's side (Spot::both); and from bit 16
                      // on eight of how much it mirrors at a grazing look
 };
 ManyLamps* manyOf(ShadowFrame* f) { return (ManyLamps*)(uint64_t(f) + uint64_t(f->reach)); }

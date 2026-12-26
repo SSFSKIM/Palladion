@@ -93,6 +93,11 @@ CopiedPlaces* placesOf(ShadowFrame* f) {
     return (CopiedPlaces*)(uint64_t(moves) + uint64_t(moves->z));
 }
 #endif
+// Where two sheets pass through one another at a slant, a ray that begins behind the other one, a tenth of a pixel off, draws a bright
+// seam. So a sheet's begin a fiftieth off, and by as much more as the triangles beside its own can stand up there, `d` from the
+// middle: twice as far as its smooth normal, `turns` off the flat one, has turned from there on.
+static const float kThinAside = .02;
+float bentUp(float3 d, float3 turns, float side) { return clamp(2.0 * side * dot(turns, d), 0.0, 2.0 * kAside * length(d)); }
 // A surface's point, as rays leave it.
 struct Spot {
     float3 at, flat, normal;  // the last as answering() has it
@@ -101,9 +106,16 @@ struct Spot {
     float3 across, down;  // the pixel's two sides on the surface's plane
     Within within;        // and how much of them is its own
     bool both;            // it is asked about a lamp behind it, too, as seen from there: a sheet, or what a shader may light so
+    bool sheet;           // a thin one that light goes through
     float3 start(float2 pixel) {  // of a ray from a place in the pixel, before its lift
         const float2 o = within.at(pixel);
         return at + across * o.x + down * o.y;
+    }
+    // Where the ray from there, `from`, begins, on that side of the surface.
+    float3 leaves(float3 from, float side) {
+        from += lift * side;
+        if (sheet) from += flat * (side * bentUp(from - at, normal - flat, -side));
+        return from;
     }
 #ifdef MOVES
     uint mover;           // from 1; 0: it stands still; from kCopied on: a copy
@@ -130,12 +142,9 @@ Spot spotOf(ShadowFrame* f, uint2 p, Surface s) {
     o.flat = s.flat, o.normal = answering(s);
     sides(c, way, s.depth, s.flat, o.across, o.down);
     const float3 large = max(abs(o.at), abs(c.origin));
-    // Where two sheets pass through one another at a slant, a ray that begins behind the other one draws a bright seam. So a sheet's
-    // begin as near as it is even: its plane is left, half a pixel on, by as much as its normal turns from it to a triangle's edge.
-    const float aside = s.sheet ? clamp(1.5 * length(s.normal - s.flat), .1 * kAside, kAside) : kAside;
-    o.off = max(kBits * max(max(large.x, large.y), max(large.z, s.depth)), aside * sqrt(min(dot(o.across, o.across), dot(o.down, o.down))));
+    o.off = max(kBits * max(max(large.x, large.y), max(large.z, s.depth)), (s.sheet ? kThinAside : kAside) * sqrt(min(dot(o.across, o.across), dot(o.down, o.down))));
     o.lift = lifted(way, s.flat, o.off), o.within = within(s);
-    o.both = s.sheet || f->answers != 0u && answersLight(f, s);
+    o.sheet = s.sheet, o.both = s.sheet || f->answers != 0u && answersLight(f, s);
 #ifdef MOVES
     uint4* moves = (uint4*)(uint64_t(f) + uint64_t(f->moves));
     uint whose = surfaceDraw((uint*)(moves + 1u + 3u * kMoments * moves->x), s);
@@ -498,7 +507,7 @@ void ask<let what : Asks = Asks::Both, let near : bool = true, let Look : bool =
 #else
     const bool solid = f->solid != 0u, sheer = true;
 #endif
-    const float3 from = at + s.lift * side, dir = above(way, s.flat * side);
+    const float3 from = s.leaves(at, side), dir = above(way, s.flat * side);
     float hit = 0.0, v = 1.0;
     if (!open) v = 0.0;
     else if (what != Asks::Glass && solid && stopped<near>(scene, f, l.inside, from, dir, far - s.off, mask, hit)) v = 0.0;

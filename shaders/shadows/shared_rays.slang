@@ -346,7 +346,7 @@ void csClear(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : 
 #else
                     const uint mask = f->mask;
 #endif
-                    past += weight * letByClear(g.glass, f, at.inside, from + then.lift * side, above(way, then.flat * side), max(far - then.off, 0.0), mask, hit);
+                    past += weight * letByClear(g.glass, f, at.inside, then.leaves(from, side), above(way, then.flat * side), max(far - then.off, 0.0), mask, hit);
                     sent += weight;
                 }
                 if (sent <= 0.0) continue;
