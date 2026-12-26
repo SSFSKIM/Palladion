@@ -769,7 +769,7 @@ void list(uint2 p, uint k, uint times) {
     InterlockedAdd(g.own[kCount], times, o);
     const uint end = min(o + times, g.frame->list);  // where there is more the frame is drawn again
     if (o >= end) return;
-    InterlockedMax(g.own[0], (end + 63u) / 64u);
+    InterlockedMax(g.own[0], (end * g.frame->own + 63u) / 64u);  // csOwn's: a ray a lane, or the few that ask would wait for the longest of four in turn
     for (uint n = 0; o + n < end; ++n) g.own[kOwnHead + 2u * (o + n)] = p.x | p.y << 16, g.own[kOwnHead + 2u * (o + n) + 1u] = k | n << 8 | (end - o) << 16;
 }
 // What the means of a surface about a pixel are off by, taken together, and are: where all of a pixel's rays have missed what
@@ -828,10 +828,9 @@ void csOwn(uint3 id : SV_DispatchThreadID) {
     uint2 p;
     Surface f;
     uint time, times;
-    if (!listedAt(id.x, p, f, time, times)) return;
+    if (!listedAt(id.x / g.frame->own, p, f, time, times)) return;
     const Asking v = askingOf(p, f);
-    const Mirrors m = mirrorsOf(v.s, v.flat);
-    for (uint i = 0; i < g.frame->own; ++i) g.more[id.x * g.frame->own + i] = rayFor(v, m, p, g.frame->first + time * g.frame->own + i);
+    g.more[id.x] = rayFor(v, mirrorsOf(v.s, v.flat), p, g.frame->first + time * g.frame->own + id.x % g.frame->own);
 }
 [shader("compute")]
 [numthreads(64, 1, 1)]
