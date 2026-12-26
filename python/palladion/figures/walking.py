@@ -698,8 +698,8 @@ class Walk(Animation):
 
     def _starts_here(self, state) -> None:
         """The script has come to where the walk starts (`ScriptState`)."""
-        now = self._figure._stands_at()
-        lies, was = self._figure._feet_now(), self._left_by(None)
+        now, f = self._figure._stands_at(), self._figure
+        lies, was = f._feet_now([(x, x._second(float(x.alpha(min(went / (x.length[1] if x.length[0] == "fixed" else x.seconds), 1.0))))) for x, went in state.beside(self) if isinstance(x, acting.Act) and x._rig is f]), self._left_by(None)
         if not self._as_planned(now, was) or lies != self._lies:
             self.__dict__.update(_lies=lies, _was=was)
             self._again(now)
@@ -707,7 +707,7 @@ class Walk(Animation):
             if may and self._made is not None and self.length == self._made and self._until is None:  # it is as long as its steps take from there
                 self.__dict__.update(length=(length := ("fixed", self.seconds)), _made=length)
         sits = [c for c, v in self._figure._starts([]).items() if c[0] == "hips" and isinstance(c[1], tuple) and c[1][0] == "on" and v > .02]
-        beside = state._play.items if type(state._play) in (Parallel, Sequential) else ()
+        beside = [leaf.item for leaf in state._acting[0]]
         if any(not any(isinstance(x, acting.Act) and x is not self and c in getattr(x, "_ways", ()) for x in beside) for c in sits):  # what rises in the same play is looked at once it is timed (`_check`)
             raise ValueError(SITS.format(self._figure))
         self.__dict__["_known"] = True

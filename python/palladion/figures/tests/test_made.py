@@ -211,6 +211,19 @@ def test_a_hook_stays_level_whatever_it_hangs_from(goal, pld_ir, tmp_path):  # n
         assert abs(2 * np.arctan2(z, w)) > .9
 
 
+def test_a_level_end_goes_on_being_turned_by_its_word_before_and_after_it_is_put_somewhere(pld_ir, tmp_path):  # noqa: F811
+    s, f = P.Scene(fps=FPS), crane(loose=False)
+    s.add(f)
+    s.play(P.Act(f, {.4: {"swing": .5, "spins": .5}}))
+    s.play(P.Act(f, {.4: {"hook": {"at": (.3, -.6, .5)}}, 1.0: {"hook": None}}))
+    s.wait(.1)
+    rows, F = values(s, tmp_path, pld_ir), f.plain
+    own = F.rig(F.said(dict(F.pose({"swing": .5, "spins": .5}).items()), 1), 1).matrix("hook")[0]
+    for row in (rows[int(.4 * FPS)], rows[-1]):
+        z, w = (float.fromhex(v) for v in row["at hook, as built"]["properties"]["rotation"][2:])
+        assert np.allclose(own[:2, 0], (1 - 2 * z * z, 2 * z * w), atol=1e-4)
+
+
 def test_a_limb_waits_for_the_one_that_it_hangs_from():
     f = P.Figure.made("two", {"post": (0, 0, 0), "a 1": ("post", (0, 0, .5)), "a 2": ("a 1", (0, -.4, .7)), "a 3": ("a 2", (0, -.8, .5)), "b 1": ("a 3", (0, -.9, .5)), "b 2": ("b 1", (0, -1.0, .8)), "b 3": ("b 2", (0, -1.3, .6)),
                               "far": ("post", (.5, 0, .2)), "far 2": ("far", (.5, 0, .3)), "far 3": ("far 2", (.5, 0, .4)), "far 4": ("far 3", (.5, 0, .45)), "c 1": ("far 4", (.5, 0, .5)), "c 2": ("c 1", (.5, -.3, .8)), "c 3": ("c 2", (.5, -.6, .5))},

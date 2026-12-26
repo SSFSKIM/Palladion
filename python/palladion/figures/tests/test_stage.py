@@ -275,6 +275,73 @@ def test_a_sheet_of_a_figure_in_a_scene_looks_at_things_where_they_are(file):
     assert np.array_equal(at_it, there) and not np.array_equal(at_it, ahead)
 
 
+def test_a_sheet_has_things_and_points_where_a_figure_stands_has_them(file, monkeypatch):
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0).scale(2).shift((1, 0, 0))
+    A, b = girl._stands_at()
+    here = np.linalg.solve(A, np.array([3, -2, 1.4]) - b)
+    ball = P.Box(.1, .2, .3).move_to((3, -2, 1.4))
+    s.add(girl, ball)
+    got = []
+    monkeypatch.setattr(type(girl.plain), "sheet", lambda self, says=None, **how: got.append(says["a"]))
+    for g in (ball, (3, -2, 1.4)):
+        girl.sheet({"a": {"gaze": g, "right hand": {"at": g}}})
+    for pose in got:
+        goals = [pose["gaze", "at"][0], *(w[1] for n, w in pose if isinstance(w, tuple) and w[0] == "on")]
+        assert len(goals) == 2 and all(np.allclose(g.at, here) for g in goals)
+    assert [v for (n, w), v in got[0].items() if isinstance(w, tuple) and w[0] == "half"] == pytest.approx([.025, .05, .075], abs=1e-6)
+
+
+def test_a_first_look_with_a_still_body_leaves_the_trunk_ahead(file, pld_ir, tmp_path):  # noqa: F811
+    """In the scene as in the plain act, and whatever it looks at later."""
+    act, chests = {0: {"gaze": {"at": (3, .8, 1.5), "body": "still"}}, 1.5: {"brows": {"up": .1}}}, []
+    for k, later in enumerate(({}, {2.5: {"gaze": (0, -3, 1.5)}})):
+        s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0, loose=False)
+        s.add(girl)
+        girl["chest"]
+        s.play(P.Act(girl, act | later))
+        (tmp_path / str(k)).mkdir()
+        chests.append([float.fromhex(v) for v in values(s, tmp_path / str(k), pld_ir)[FPS]["at chest"]["properties"]["rotation"]])
+    bone, M = girl._goes_with("chest")
+    want = girl.act(act, alive=0).state([1.0]).matrix(bone)[0] @ M[0]
+    x, y, z, w = chests[0]
+    assert np.allclose(chests[0], chests[1], atol=1e-6) and np.allclose(want[:2, 0], (1 - 2 * (y * y + z * z), 2 * (x * y + z * w)), atol=1e-6)
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+    s.add(girl)
+    before = girl._bone_now("chest")
+    girl.set_pose(act[0])
+    assert np.allclose(girl._bone_now("chest")[0, :3, :3], before[0, :3, :3], atol=1e-6)
+
+
+def test_a_walk_beside_an_act_begins_from_its_feet_as_they_are_then(file):
+    """Whichever of the two is named first: not from where the act will have turned them by its end."""
+    behind, still = {"gaze": {"at": (.3, 3, 1.4), "head": 1.0}}, {"brows": {"up": .1}}
+    for poses, there in (({.5: still, 3.0: behind}, False), ({.5: behind, 3.0: still}, True), ({.5: behind}, True)):
+        lies = []
+        for act_first in (True, False):
+            s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+            s.add(girl)
+            s.wait(1)
+            act, walk = P.Act(girl, poses), P.Walk(girl, by=1.0).at(2.5)
+            s.play(*((act, walk) if act_first else (walk, act)))
+            lies.append(walk._lies)
+            assert girl._feet_now()  # and after the play they are as the act leaves them
+        assert lies[0] == lies[1] and bool(lies[0]) == there
+
+
+def test_a_pose_is_unknown_whatever_else_is_of_the_figure(file):
+    acts = lambda f: [P.Act(f, {.5: {"head": {"turn": .4}}}), P.Act(f, {.5: {"head": {"turn": -.4}}}).at(.2)]  # noqa: E731
+    walks = lambda f: [P.Walk(f, by=.6), P.Walk(f, by=.6).at(.2)]  # noqa: E731
+    for leaves, known in ((lambda f: walks(f) + acts(f), False), (lambda f: acts(f) + walks(f), False), (walks, True)):
+        s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+        s.add(girl)
+        s.play(*leaves(girl))
+        if known:
+            girl.get_pose()
+        else:
+            with pytest.raises(Exception, match="isn't known at this line"):
+                girl.get_pose()
+
+
 def test_an_act_says_in_which_pose_a_word_is_wrong(file):
     with pytest.raises(ValueError) as e:
         P.Act(P.Figure(file), {0: {}, 2.5: {"hips": {"up": 1}}})

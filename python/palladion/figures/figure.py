@@ -957,6 +957,9 @@ class Figure:
                 return to
 
             E = turned(walks.get("turn", 0.0) + 0.0 * total, walks.get("nod", 0.0) + 0.0 * total, 0.0 * total) if walks else _upright(body) if limb.level and not limb.stands else np.repeat(np.eye(3)[None], n, 0)
+            if limb.level and not limb.stands and not walks:  # as far as nothing is said of it, upright as its own bones turn it
+                own_ = np.swapaxes(E, 1, 2) @ _upright(S.matrix(last)[:, :3, :3] @ B[last]["rest"][:3, :3].T)
+                E = E @ T.about(2, (1.0 - np.minimum(total, 1.0)) * np.arctan2(own_[:, 1, 0], own_[:, 0, 0]))
             for _ in range(4 if holds and not limb.stands else 1):  # how its end is turned goes by where it is
                 turns = chain.bent(hangs, end_at(E if about is None else about @ E), body, told)
                 E = E if limb.stands or limb.level else turns[-1]
@@ -1701,7 +1704,8 @@ class Figure:
         keys = dict.fromkeys(k for p in poses for k in p)
         values = {k: np.array([p.get(k, self.stands.get(k, 0.0 if k[0] == "gaze" else c.value_at_rest(k))) for p in poses]) for k in keys}
         for which, ahead in (("eyes", ("eyes", None)), ("head", ("head", None, 0.0)), ("body", ("body", None, 0.0))):  # who looks at nothing looks ahead
-            if shares := [v for k, v in values.items() if k[0] == "gaze" and k[1][0] == which]:
+            shares = [v for k, v in values.items() if k[0] == "gaze" and k[1][0] == which]
+            if shares or which == "body" and any(k[0] == "gaze" and k[1][0] == "head" for k in values):
                 values["gaze", ahead] = 1.0 - sum(shares)
         S = self.rig(self.said(values, len(poses)), len(poses))
         page = sheet.page(sheet.shots(self.file, S, self.view(S, of, wide, aside, turns=True), size, size, hidden=self.card.hidden), list(says), columns)
