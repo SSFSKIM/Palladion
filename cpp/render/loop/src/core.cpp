@@ -196,6 +196,8 @@ const char* name(Mutation m) {
     case Mutation::WindowOpensAtOnce: return "window-opens-at-once";
     case Mutation::WindowOpensAtSubmit: return "window-opens-at-submit";
     case Mutation::WindowOpensAtRetry: return "window-opens-at-retry";
+    case Mutation::BeginsPastEnough: return "begins-past-enough";
+    case Mutation::EnoughForEachStream: return "enough-for-each-stream";
     case Mutation::StartOpensAtOnce: return "start-opens-at-once";
     case Mutation::StartOpensAtSubmit: return "start-opens-at-submit";
     case Mutation::StartWaitsItsTurn: return "start-waits-its-turn";
@@ -212,6 +214,11 @@ const char* name(Mutation m) {
     case Mutation::FallbackBesideDead: return "fallback-beside-dead";
     case Mutation::LeftOutStays: return "left-out-stays";
     case Mutation::PackedAgain: return "packed-again";
+    case Mutation::WhoeverAsksMakes: return "whoever-asks-makes";
+    case Mutation::WalksBeforeDescribed: return "walks-before-described";
+    case Mutation::GivenForgotten: return "given-forgotten";
+    case Mutation::GivenPastItsWalk: return "given-past-its-walk";
+    case Mutation::HostsBehindLater: return "hosts-behind-later";
   }
   return "?";
 }
@@ -670,24 +677,77 @@ template <class Act> void Core::eachPublished(Attempt& a, const Unit& u, Act act
   }
 }
 
+Resolved Core::claimAnew(Attempt* a, AttemptId att, Key key, Claim& c, bool fresh) {
+  if (config_.mutation != Mutation::TakenOverUnnamed) pass(key, c, c.state);  // a takeover ends one that stood
+  if (fresh) c.gen = genFloor_;
+  else pastReaders_.push_back(ReaderCount{key, c.gen, std::uint32_t(c.consumers.size())});
+  ++c.gen;
+  c.state = ClaimState::Claimed;
+  c.producer = att;
+  c.consumers.clear();
+  if (a) a->claims.emplace_back(key, c.gen);
+  return Resolved::Publish;
+}
+
+std::uint32_t Core::shotBegin(const Stream& st, std::uint32_t pos) const {
+  const std::size_t shot = shotOf(st, pos);
+  return shot ? std::max(st.head, st.starts[shot - 1]) : st.head;
+}
+
+// Which thread asks first says nothing about which frame needs a product first. A later frame that made it had the
+// earlier one wait for it, or lose it to that one with all it had made. The claim goes to the first frame that wants it, as
+// one taken over does: its walk finds it adopted and makes it, and one whose walk ends without it, or that dies, gives it
+// up, which wakes who was told to read it. A retry is told to read nothing that is still to be made: it holds its frames.
+Core::Attempt* Core::firstWanting(const Attempt& a, Key key) {
+  if (config_.mutation == Mutation::WhoeverAsksMakes || a.death != Death::None || !a.rounds.empty()) return nullptr;
+  Stream& st = streams_[a.stream];
+  for (std::uint32_t p = shotBegin(st, a.pos); p < a.pos; ++p) {
+    const Position& pos = st.positions[p];
+    if (!std::ranges::binary_search(pos.wants, key)) continue;
+    Attempt* f = attempt(pos.current);
+    if (f && f->death == Death::None && f->rounds.empty() &&
+        (!f->kept.contains(key) || config_.mutation == Mutation::GivenPastItsWalk) &&
+        (f->phase == Phase::Candidate || f->phase == Phase::Instantiating))
+      return f;
+  }
+  return nullptr;
+}
+
+// Only a frame with something to make waits, and only for descriptions under way, which wait for nothing here.
+bool Core::behindWants(const Attempt& a) const {
+  if (config_.mutation == Mutation::WalksBeforeDescribed) return false;
+  const Stream& st = streams_[a.stream];
+  bool open = false;
+  for (std::uint32_t p = shotBegin(st, a.pos); p < a.pos; ++p) open |= st.positions[p].describing;
+  return open && std::ranges::any_of(st.positions[a.pos].wants, [&](Key k) {
+    const auto c = claims_.find(k);
+    return c == claims_.end() || c->second.state == ClaimState::Failed || c->second.state == ClaimState::Abandoned;
+  });
+}
+
+void Core::keptOwn(AttemptId att, Key key) {
+  if (Attempt* a = attempt(att)) a->kept.insert(key);
+}
+
+bool Core::madeAhead(AttemptId att, Key key) const {
+  const auto c = claims_.find(key);
+  const auto a = attempts_.find(att), maker = c == claims_.end() ? attempts_.end() : attempts_.find(c->second.producer);
+  return a != attempts_.end() && maker != attempts_.end() && maker->second.stream == a->second.stream &&
+         (maker->second.pos < a->second.pos || config_.mutation == Mutation::HostsBehindLater);
+}
+
 Resolved Core::resolve(AttemptId att, Key key) {
   Attempt* a = attempt(att);
   ++returnsEpoch_;  // the resolver can pin or replace a generation between scheduler steps
   const auto [at, fresh] = claims_.try_emplace(key);
   Claim& c = at->second;
   const PositionKey pk = a ? pkey(*a) : PositionKey{};
-  const auto claim = [&] {
-    if (config_.mutation != Mutation::TakenOverUnnamed) pass(key, c, c.state);  // a takeover ends one that stood
-    if (fresh) c.gen = genFloor_;
-    else pastReaders_.push_back(ReaderCount{key, c.gen, std::uint32_t(c.consumers.size())});
-    ++c.gen;
-    c.state = ClaimState::Claimed;
-    c.producer = att;
-    c.consumers.clear();
-    if (a) a->claims.emplace_back(key, c.gen);
-    return Resolved::Publish;
-  };
-  if (fresh || c.state == ClaimState::Failed || c.state == ClaimState::Abandoned) return claim();
+  if (fresh || c.state == ClaimState::Failed || c.state == ClaimState::Abandoned) {
+    Attempt* f = a ? firstWanting(*a, key) : nullptr;
+    if (!f) return claimAnew(a, att, key, c, fresh);
+    claimAnew(f, f->id, key, c, fresh);
+    f->adopted.insert(key);  // and `att` reads it, below
+  }
   // A claim it adopted: produce it. The adoption stands until an instance of it stands (onInstantiated), so a restart
   // of the winner never gives the claim back.
   if (c.producer == att && a && a->adopted.count(key)) return Resolved::Publish;
@@ -711,7 +771,7 @@ Resolved Core::resolve(AttemptId att, Key key) {
       std::erase_if(former->claims, [&](const auto& k) { return k.first == key; });
     }
     tally_.add(&CoreCounters::takeovers);
-    const Resolved r = claim();
+    const Resolved r = claimAnew(a, att, key, c, false);
     adopt(*a);  // kept across the winner's restarts, as one taken over at a step (winnerClaims)
     return r;
   }
@@ -847,7 +907,8 @@ std::uint64_t Core::openAnew(Attempt& a, Key key, ClaimState left, ClaimState ne
   pass(key, c, left);
   wakeWaiters(c);
   std::erase(a.claims, old);
-  resolve(a.id, key);  // failed or abandoned: a new Publish, preserving the old generation's reader count
+  ++returnsEpoch_;
+  claimAnew(&a, a.id, key, c, false);  // it is this frame's to make again, whoever else wants it
   c.state = next;
   for (auto& kg : a.ownReads)
     if (kg == old) kg.second = c.gen;
@@ -1235,6 +1296,22 @@ std::vector<Key> Core::finishedClaims() const {
   return out;
 }
 
+std::vector<Key> Core::unmadeClaims() const {
+  std::vector<Key> out;
+  for (const auto& [key, c] : claims_) {
+    if (c.state > ClaimState::Submitted) continue;
+    const auto it = attempts_.find(c.producer);
+    if (it == attempts_.end()) continue;
+    const Attempt& a = it->second;
+    if (a.death != Death::None || a.phase <= Phase::Instantiating || a.rounds.empty() || a.reresolve) continue;
+    if (std::ranges::none_of(a.rounds, [&](const Round& r) {
+          return std::ranges::any_of(r.units, [&](const Unit& u) { return writes(u, key); });
+        }))
+      out.push_back(key);
+  }
+  return out;
+}
+
 void Core::stopJob(Job& j, Failure f, const std::string& text) {
   if (j.stopped) return;
   j.stopped = true;
@@ -1281,6 +1358,7 @@ void Core::stopEnds(const Job& j, std::uint32_t stream, std::uint32_t p) {
   if (pos.committed) return;
   pos.stopped = true;
   unnameSet(stream, p);
+  pos.wants.clear();
   posRecords_[positionKey(j.spec.id, streams_[stream].index, p)].end = End::Abandoned;
 }
 
@@ -1579,6 +1657,11 @@ void Core::onDescribed(const Event& e) {
   Position& p = streams_[e.stream].positions[e.pos];
   p.describing = false;
   p.described = true;
+  p.shape = e.shape;
+  if (!p.committed && !p.stopped) {
+    p.wants = e.wants;
+    std::ranges::sort(p.wants);
+  }
   roomChanged();
   posRecords_[positionKey(streams_[e.stream].job, streams_[e.stream].index, e.pos)].stages.push_back(
       StageNote{StageNote::Stage::Describe, 0, 0, true, {}});
@@ -1747,6 +1830,7 @@ void Core::onInstantiated(const Event& e) {
     std::uint64_t forecast = 0;
     for (const Unit& u : r.units) forecast += u.spec.bytes;
     streams_[a->stream].lastRound = forecast;
+    if (e.enough) streams_[a->stream].enough[pos.shape] = e.enough;
   }
   a->rounds.push_back(std::move(r));
   if (isRetry) {
@@ -1777,7 +1861,7 @@ void Core::onInstantiated(const Event& e) {
   for (Key key : a->adopted) {
     bool published = false;
     for (const Unit& u : a->rounds.back().units) published |= writes(u, key);
-    if (published) continue;
+    if (published || config_.mutation == Mutation::GivenForgotten) continue;
     Claim& c = claims_.at(key);
     if (c.producer == a->id && c.state != ClaimState::Abandoned && c.state != ClaimState::Failed &&
         c.state != ClaimState::Trusted) {
@@ -3945,6 +4029,7 @@ void Core::onCommitted(const Event& e) {
     if (!p.committed) ++st.committed;
     p.committed = true;
     unnameSet(pd.stream, pos);
+    p.wants.clear();
     p.holdNoLoan.clear();
     if (config_.mutation == Mutation::HoldForgottenAtCommit) holds_.erase(pd.att);
     bindPending_.erase({pd.stream, pos});
@@ -5270,7 +5355,9 @@ bool Core::advance(Attempt& a, bool winner) {
       if (!winner && !mayTake(a, Take::Walk)) return false;
       if (!takeSurface(a, winner)) return false;
       if (!takeSet(a, winner)) return false;
+      if (behindWants(a)) return false;
       a.phase = Phase::Instantiating;
+      a.kept.clear();
       a.req = next();
       Effect x;
       x.kind = Effect::Kind::Instantiate;
@@ -5357,6 +5444,29 @@ bool Core::windowOpen(const Stream& st, std::uint32_t end) const {
   return false;
 }
 
+// More would wait their turn on the GPU with their memory held, and be thrown away when an author edits. The streams of a
+// class share the GPU and the memory (a film's chunks are drawn two at a time), so the count is of them all, the nearest to
+// each one's head first. Only those before it count, so a head never waits, and one that begins again waits for nothing
+// that waits for it. A start does not wait: its verdict has to be there by its turn.
+bool Core::enoughBefore(std::uint32_t stream, std::uint32_t pos) const {
+  const Stream& st = streams_.at(stream);
+  const auto told = st.enough.find(st.positions[pos].shape);
+  const std::uint32_t enough = told == st.enough.end() ? config_.untold : told->second;
+  if (!enough || pos == st.head || std::ranges::binary_search(st.starts, pos)) return false;
+  const auto unfinished = [&](const Stream& of, std::uint32_t p) {
+    const Attempt* a = attempt(of.positions[p].current);
+    return a && a->death == Death::None ? a->phase < Phase::Final : &of == &st;  // one of its own that has yet to begin is before it
+  };
+  std::uint32_t before = 0;
+  for (const std::uint32_t si : openStreams_) {
+    const Stream& of = streams_[si];
+    if (&of != &st && (jobs_.at(of.job).spec.cls != jobs_.at(st.job).spec.cls || config_.mutation == Mutation::EnoughForEachStream)) continue;
+    const std::uint32_t end = &of == &st ? pos : std::min(std::uint32_t(of.positions.size()), of.head + (pos - st.head) + (si < stream));
+    for (std::uint32_t p = of.head; p < end && before < enough; ++p) before += unfinished(of, p);
+  }
+  return before >= enough;
+}
+
 // The nearest start alone counts: one behind another goes ahead beside it. One before the head is committed, so the head
 // never waits, and what waits has no attempt: it holds nothing that the start could need.
 bool Core::behindStart(const Stream& st, std::uint32_t pos) const {
@@ -5410,7 +5520,7 @@ void Core::startAttempts() {
       }
       return;
     }
-    if (behindStart(st, p)) return;
+    if (behindStart(st, p) || (config_.mutation != Mutation::BeginsPastEnough && enoughBefore(si, p))) return;
     Attempt a;
     a.id = ++nextAttempt_;
     a.job = jid;
@@ -5449,17 +5559,20 @@ void Core::startAttempts() {
     if (w) startAt(streams_[w->first].job, w->first, w->second);
     return;
   }
-  for (const JobId jid : openJobs_) {
-    const Job& j = jobs_.at(jid);
-    if (j.stopped) continue;
-    for (std::uint32_t si : j.streams) {
-      Stream& st = streams_[si];
-      if (st.finishing || st.finished) continue;
-      std::uint32_t end = std::min<std::uint32_t>(std::uint32_t(st.positions.size()), st.head + j.spec.window);
-      if (st.head + 1 < end && !windowOpen(st, end)) end = st.head + 1;
-      for (std::uint32_t p = st.head; p < end; ++p) startAt(jid, si, p);
-    }
+  // The nearest to their heads first, whichever stream they are of (enoughBefore).
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> open;  // the streams that have positions to give, and how far each goes
+  std::uint32_t furthest = 0;
+  for (const std::uint32_t si : openStreams_) {
+    const Stream& st = streams_[si];
+    const Job& j = jobs_.at(st.job);
+    if (j.stopped || st.finishing || st.finished) continue;
+    std::uint32_t end = std::min<std::uint32_t>(std::uint32_t(st.positions.size()), st.head + j.spec.window);
+    if (st.head + 1 < end && !windowOpen(st, end)) end = st.head + 1;
+    if (st.head < end) open.emplace_back(si, end - st.head), furthest = std::max(furthest, end - st.head);
   }
+  for (std::uint32_t d = 0; d < furthest; ++d)
+    for (const auto& [si, n] : open)
+      if (d < n) startAt(streams_[si].job, si, streams_[si].head + d);
 }
 
 void Core::commitHeads() {
@@ -5977,6 +6090,7 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
     h(std::uint64_t(st.positions.size()) << 1 | st.open);
     h(st.committing | st.draining << 1 | st.finishing << 2 | st.finished << 3);
     h(st.lastRound ^ 0x1a570000ull);
+    for (const auto& [shape, n] : st.enough) h(shape ^ std::uint64_t(n) << 32);
     h(st.drainReq);
     for (const Position& p : st.positions)
       h(std::uint64_t(p.current) << 8 | p.described | p.describing << 1 | p.committed << 2 | p.stopped << 3 |
@@ -6013,6 +6127,7 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
     if (config_.mutation == Mutation::CoverWaitLatched) h(a.coverLatch);
     h(a.retries);
     for (Key k : a.adopted) h(k ^ 0xad00000000ull);
+    for (Key k : a.kept) h(k ^ 0xad20000000ull);
     if (a.askAgain != Obstacle::None) h(std::uint64_t(a.askAgain) ^ 0xad10000000ull);
     h(a.req);
     if (a.productWait) {

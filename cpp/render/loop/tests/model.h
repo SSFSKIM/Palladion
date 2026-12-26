@@ -79,7 +79,7 @@ struct PositionPlan {
   UnitPlan frame;                  // the frame's own unit
   std::optional<UnitPlan> least{};  // ... made with the implementations that need the least (Effect::lastAsk)
   std::vector<Key> reads;          // products it reads: produced in its own instance when the resolver says Publish
-  std::vector<Key> passedBy{};     // products it may read and has no use for: a walk of it never asks for one
+  std::vector<Key> alsoWants{};    // products its description names that its walk doesn't ask for: it takes another form
   std::vector<Key> beside{};       // ... of these, the ones its frame unit does not read (an ids root's product)
   // ... that a walk keeps to the frame while nobody has claimed them (Engine::keeps). A retry asks for one that somebody
   // has claimed since.
@@ -92,6 +92,8 @@ struct PositionPlan {
   };
   std::optional<Hosting> hosting{};
   std::vector<RangeNeed> ranges;   // the resident ranges it needs, its set
+  std::uint64_t shape = 0;         // Event::shape
+  std::uint32_t enough = 0;        // Event::enough of its instance (0: not known)
   bool describedLate = false;      // its description ends at any point, not where it is asked for
   bool refuseBeforeRecordOnce = false;  // its first prepare is refused (short of its reservation)
   bool bindRefusedAfterGrowth = false;  // a growth granted in aggregate whose bind is refused (no arena of the kind)
@@ -112,6 +114,9 @@ struct JobPlan {
 };
 
 struct WorldConfig {
+  // A frame that isn't its stream's head begins only where fewer than this many of its class are unfinished nearer to
+  // their heads (0: not checked), whatever the core's own reckoning says.
+  std::uint32_t begunAtMost = 0;
   std::string name;
   Config core;
   std::vector<JobPlan> jobs;
@@ -173,6 +178,12 @@ struct WorldConfig {
   // ... with room to spare on what it needs, until its position's last ask (Event::flag says a refusal met one).
   std::map<Key, std::uint64_t> spareSizes;
   std::map<Key, std::vector<Key>> productInputs;  // inputs visited only when their consumer misses
+  // A description names the products of `reads`, and what they are made of (Event::wants). False: it names none, so
+  // whichever frame of a shot asks first makes a product, and an earlier one may have to take it over.
+  bool saysWants = true;
+  // No frame waits for a product that a later frame of its shot is still to make.
+  bool makersInOrder = false;
+  std::uint32_t walksAtMost = 0;  // how often a position's walk may run, every start of it counted (0: not checked)
   bool delayWorkerReturn = false;  // the worker can pause after posting its result
   bool splitProducts = false;  // suspend each resolver after its first generation
   bool delayTrust = false;  // a completed mark's callback races the head's reclaim
@@ -254,6 +265,7 @@ struct Witness {
                 packRejections = 0, idleSettled = 0, failClosed = 0, countBeforeDelivery = 0, parkedPrepares = 0,
                 parkedSubmits = 0, retries = 0, commits = 0, failedJobs = 0, completedJobs = 0, readerWaits = 0,
                 waitsPastBound = 0, copiesPastBound = 0, editsBehindTwo = 0,  // Config::mastersAhead
+                heldByEnough = 0,  // positions described that waited, those before them enough (Event::enough)
                 transferCopies = 0, uncommittedCopies = 0, refusedCarriers = 0, revokedWhilePreparing = 0,
                 revokedAfterGrant = 0, cancelledButCommitted = 0, lateVerdicts = 0, doneOutstanding = 0,
                 donePendingNext = 0, trustedPastDone = 0, heldRefusals = 0, heldRecorded = 0,
@@ -304,8 +316,8 @@ struct Witness {
                 deviceLoadWaits = 0, budgetLoadWaits = 0,  // ... loads, and those the resident budget refused
                 evictions = 0, reloads = 0, badWrites = 0,
                 lastAsks = 0,          // instances made as a position's last ask
-                hostings = 0, hostedAgain = 0, hostsNothingAgain = 0,  // frame's units that host: made, a retry's, given up in one
                 takenByRetry = 0,  // products a retry took over that its earlier round had kept to itself
+                hostings = 0, hostedAhead = 0, hostedAgain = 0, hostsNothingAgain = 0,  // frame's units that host: made, a retry's, given up in one
                 extendedDry = 0, closedDry = 0,  // an open stream with every position committed: got more, got its end
                 // StreamSpec::starts: positions described that wait for a start; attempts of a start that ended while such a
                 // one waited; and starts submitted while an older frame of the stream was recorded and not submitted; steps that
@@ -604,6 +616,7 @@ class World {
   // drop after the inbox dies. A weak callback cannot enter then.
   enum class LateAccess { None, Weak, Borrowed };
   LateAccess lateAccess = LateAccess::None;
+  std::map<Core::PositionKey, std::uint32_t> walked;  // WorldConfig::walksAtMost
   std::set<Req> resolving;  // partial insts whose next key has not been asked yet
   std::set<std::pair<Key, std::uint64_t>> evictedTrusted;  // settled evidence, not resident memory
   std::vector<std::vector<Surface>> surfaces;  // per stream
@@ -631,6 +644,7 @@ class World {
   std::set<AttemptId> holdsDiscarded;
   std::set<JobId> editsLive;  // the edit jobs the core has been told of, until they are done
   bool quiet = false;         // the last of them is over and editQuietNs have not passed
+  std::set<AttemptId> attemptsBegun;  // that have asked for an instance
   std::map<std::uint32_t, std::uint32_t> begunTo;  // per stream: the last position described (what the core's own flags say)
   // Per start whose verdict has not come (stream, position): its attempt. And those with a clean round, which the core's own
   // flags say too, once it has heard.
@@ -702,8 +716,8 @@ class World {
   void moved(Scope scope, const Core::PositionKey* from = nullptr);
   std::uint64_t productSize(Key key, bool large, bool spare) const;  // what a walk asks for
   std::uint64_t productUsed() const;
-  bool mayHost(const Core&, const Inst&) const;  // every product the instance reads from the store is trusted
-  bool host(const Core&, Inst&, const PositionPlan::Hosting&) const;  // the frame's unit takes over its producers
+  bool mayHost(const Core&, AttemptId, const Inst&) const;  // every product the instance reads from the store is trusted
+  bool host(const Core&, AttemptId, Inst&, const PositionPlan::Hosting&) const;  // the frame's unit takes over its producers
   void ownUnits(Inst&) const;                                         // ... and gives them back
   bool workerPin(Generation kg) const;
   void leaveProduct(Generation kg);
@@ -745,6 +759,7 @@ class World {
   std::uint64_t rangeEstimate(RangeId id) const;
   const RangeNeed& needOf(RangeId id) const;
   std::shared_ptr<const RangeSet> setOf(const PositionPlan&) const;
+  std::vector<Key> wantsOf(const PositionPlan&) const;
   void residentReturned();
   bool liveAnything() const;
   std::uint64_t masterUsed() const;

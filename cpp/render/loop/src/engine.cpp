@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <optional>
 #include <set>
 #if defined(__linux__)
@@ -425,6 +426,15 @@ struct Engine::JobRt {
     bool leave = false;      // memory was refused for good at them: the next instance needs less
   };
   std::map<std::uint64_t, Views> views;
+  // Under eM_: the pool's processor time for each position that is not committed yet, and for a whole one, as the last few took.
+  std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint64_t> working;
+  std::uint64_t workNs = 0;
+  // Under eM_, by the plan's hash: Event::enough of a shape of frame. Down at once, up only where some in a row ask for more,
+  // since a frame too many costs memory that is made and freed, and one too few hardly anything.
+  struct Enough {
+    std::uint32_t told = 0, asked = 0, least = 0;
+  };
+  std::map<std::uint64_t, Enough> enough;
   // The commit check's state, under the job's lock (S7): written by the scheduler's Guard and Stop effects.
   std::mutex lock;
   bool stopped = false;
@@ -508,7 +518,7 @@ class Engine::Resolver final : public graph::Resolver {
     const std::vector<std::uint64_t> gens = e_.core_.readAhead(att_, walk, keys);
     for (std::size_t k = 0; k < keys.size(); ++k) {
       if (!gens[k]) continue;
-      ahead_.emplace(keys[k], Ahead{gens[k], e_.products_.at({keys[k], gens[k]}), e_.core_.claims().at(keys[k]).state == ClaimState::Trusted});
+      ahead_.emplace(keys[k], Ahead{gens[k], e_.products_.at({keys[k], gens[k]}), e_.core_.claims().at(keys[k]).state == ClaimState::Trusted || e_.core_.madeAhead(att_, keys[k])});
     }
   }
   // Ends the reading ahead: what no walk had a use for. Only what one did has been used, by which the store orders what
@@ -569,6 +579,7 @@ class Engine::Resolver final : public graph::Resolver {
           const bool fits = walk.held + charge <= limit;
           if (!standing && !again && e_.keeps(a, k, r, fits)) {
             chose |= fits;
+            e_.core_.keptOwn(att_, k);
             return {};
           }
           const std::uint64_t want = store.used() + charge;
@@ -581,7 +592,10 @@ class Engine::Resolver final : public graph::Resolver {
               seen = e_.destroyed_;
               // Nothing to evict, and nothing in flight whose end could change that: a wait here might never end.
               const bool later = room.later && e_.inbox_->inFlight();
-              if (!over.size() && !wait && !again && !later && e_.keeps(a, k, r, false)) return {};
+              if (!over.size() && !wait && !again && !later && e_.keeps(a, k, r, false)) {
+                e_.core_.keptOwn(att_, k);
+                return {};
+              }
             }
           }
         }
@@ -678,7 +692,8 @@ class Engine::Resolver final : public graph::Resolver {
       return reply({graph::Answer::Publish, p, {}, !e_.mayHost(a, k)});
     }
     const Claim& c = claims.at(k);
-    return reply({graph::Answer::Read, p, split, true, c.gen == s.gen && c.state == ClaimState::Trusted});
+    // The last says only whether this frame's unit may write what the frame publishes (graph::Resolution::trusted).
+    return reply({graph::Answer::Read, p, split, true, c.gen == s.gen && (c.state == ClaimState::Trusted || e_.core_.madeAhead(att_, k))});
   }
 
   Engine& e_;
@@ -705,6 +720,7 @@ Config configFor(gpu::Device& d, const EngineOptions& o) {
   if (!c.residentLimit || c.residentLimit > d.residentBudget().limit()) c.residentLimit = d.residentBudget().limit();
   c.reportedBudget = d.facts().limits.memoryBudget;  // diagnostics, never used to decide room
   c.firstAlone = o.narrowStart;
+  c.untold = o.narrowStart ? 4 : 0;  // a light frame's instance, which tells, takes less than the GPU has with these
   c.mastersAhead = o.mastersAhead;
   c.noLoanAdmission = true;  // Reservation::noLoan is honoured by this layer
   c.reclaimThread = d.options().reclaimThread;  // without one, the core asks for the reclaim step (gpu.h, "Release")
@@ -1073,20 +1089,35 @@ bool Engine::fitsAFrame(const graph::Instance& frame, JobId job) const {
   return whole <= room;
 }
 
+// One runs, one is ready behind it, and while the next is made the GPU runs more. Until a frame's time is known, one ready
+// frame is taken to be enough.
+std::uint32_t Engine::enoughFrames(std::uint64_t gpuNs, const JobRt& job) {
+  if (!gpuNs) return 2;
+  // What the pool's time for a frame leaves out: its admission, its turn at the scheduler, one that takes longer than most.
+  constexpr std::uint64_t kSpareNs = 2'000'000;
+  return std::uint32_t(1 + std::min<std::uint64_t>((kSpareNs + job.workNs + gpuNs - 1) / gpuNs, 1u << 20));
+}
+
+void Engine::worked(const Effect& e, std::uint64_t ns) {
+  std::lock_guard l(eM_);
+  const auto j = jobs_.find(e.job);
+  const auto a = atts_.find(e.att);
+  if (j == jobs_.end() || (a == atts_.end() && e.kind != Effect::Kind::Describe)) return;
+  j->second->working[a == atts_.end() ? std::pair{e.stream, e.pos} : std::pair{a->second->stream, a->second->pos}] += ns;
+}
+
 bool Engine::fitsItsFrames(std::uint64_t need, std::uint64_t gpuNs, JobId job) const {
-  // From room to submit: how far ahead of the frame the GPU runs others must be ready, until the record measures it.
-  constexpr std::uint64_t kAheadNs = 10'000'000;
   std::lock_guard cl(coreM_);
   std::lock_guard l(eM_);
   const Config& c = core_.config();
-  const JobSpec& spec = jobs_.at(job)->job.spec;
+  const JobRt& of = *jobs_.at(job);
+  const JobSpec& spec = of.job.spec;
   std::uint64_t room = c.frameLimit;
   if (spec.cls == Class::Master) room -= c.reserveForm == ReserveForm::Standing ? std::min(room, c.reserveBytes) : 0;
   else if (c.reserveForm != ReserveForm::None && c.reserveBytes) room = std::min(room, c.reserveBytes);
   std::uint64_t most = 0;  // of its frames at once
   for (const StreamSpec& s : spec.streams) most += s.open ? spec.window : std::min(s.positions, spec.window);
-  // One runs, the others are ready behind it. Until its time is known, one ready frame is taken to be enough.
-  const std::uint64_t n = std::min(most, 1 + (gpuNs ? (kAheadNs + gpuNs - 1) / gpuNs : 1));
+  const std::uint64_t n = std::min<std::uint64_t>(most, enoughFrames(gpuNs, of));
   return !n || need <= room / n;
 }
 
@@ -1487,11 +1518,6 @@ std::uint64_t Engine::planHash(const std::shared_ptr<const graph::Plan>& plan) {
   return hash;
 }
 
-std::uint64_t Engine::estimateOf(const Estimates::Key& k) {
-  std::lock_guard l(estM_);
-  return estimates_.get(k);
-}
-
 // S6's estimates learn from each submission's final completion (the scheduler thread, in order of completion).
 void Engine::learnTiming(const Event& e) {
   if (e.kind != Event::Kind::SerialFinal) return;
@@ -1686,6 +1712,13 @@ void Engine::editEnded() {
   pCv_.notify_all();  // a thread kept until now waits for the linger's end
 }
 
+// This thread's time on a processor. What it waits for (a lock, memory being made) more frames would only lengthen.
+static std::uint64_t threadNs() {
+  timespec t{};
+  clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+  return std::uint64_t(t.tv_sec) * 1'000'000'000 + std::uint64_t(t.tv_nsec);
+}
+
 void Engine::poolLoop() {
   for (;;) {
     Effect e;
@@ -1729,7 +1762,9 @@ void Engine::poolLoop() {
       PoolTaskScope scope;
       layOut(*ahead);
     } else {
+      const std::uint64_t from = threadNs();
       execPool(e);
+      if (e.kind != Effect::Kind::Submit) worked(e, threadNs() - from);
     }
     std::lock_guard l(pM_);
     --poolBusy_;
@@ -1920,6 +1955,7 @@ void Engine::reclaim() {
         const auto first = j.described.lower_bound({stream, 0}), last = j.described.lower_bound({stream, committed});
         for (auto it = first; it != last; ++it) {
           dropWants(j, {id, stream, it->first.second});
+          if (const auto w = j.working.extract(it->first)) j.workNs = j.workNs ? (3 * j.workNs + w.mapped()) / 4 : w.mapped();
           over.described.emplace_back(id, std::move(it->second));
           ++dropping_, ++j.dropping;
         }
@@ -2588,6 +2624,10 @@ void Engine::execPool(const Effect& e) {
         if (refusal.empty() && desc->residents && !(d.set = residents_->rangeSet(desc->residents)))
           fault = true, refusal = "its resident set is not of this engine's store";
         d.text = desc->name;
+        if (desc->plan) {
+          std::lock_guard l(estM_);
+          d.shape = planHash(desc->plan);
+        }
         std::vector<Key> wants, over;
         std::map<Key, std::string> forms;
         auto names = std::make_shared<HashedKeys>();
@@ -2607,6 +2647,7 @@ void Engine::execPool(const Effect& e) {
           if (!in.job->ended) {
             for (std::size_t k = 0; k < wants.size(); ++k) wants_.emplace(wants[k], Want{Where{e.job, e.stream, e.pos}, over[k]});
             JobRt::Picks& picks = in.job->picks[{e.stream, e.pos}];
+            d.wants = wants;
             picks.wants = std::move(wants), picks.forms = std::move(forms), picks.names = std::move(names);
           }
           in.job->described[{e.stream, e.pos}] = std::move(desc);  // one that comes after the job ended is the reaper's
@@ -3091,11 +3132,19 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
   auto inst = std::make_shared<const graph::Instance>(std::move(*made.instance));
   if (inst->pipelines && !inst->pipelines->complete()) unmade = {inst->pipelines, graph::unmade(*inst, dev_)};
   if (options_.onInstance) options_.onInstance(e.job, e.pos, retry, *inst);
+  std::uint64_t gpuNs = 0;
+  bool timed = true;
   for (std::uint32_t u = 0; u < inst->units.size(); ++u) {
     const graph::Unit& unit = inst->units[u];
     UnitSpec s;
     s.segments = std::uint32_t(unit.graph.segments.size());
-    s.estimate = estimate ? estimate : estimateOf(estimateKey(desc->plan, *inst, u));
+    if (const Estimates::Key key = estimateKey(desc->plan, *inst, u); estimate) {
+      s.estimate = estimate;
+    } else {
+      std::lock_guard l(estM_);
+      s.estimate = estimates_.get(key), timed &= estimates_.seen(key);
+    }
+    gpuNs += s.estimate;
     if (unit.continues) {
       s.continues = std::int32_t(*unit.continues);
       const auto& f = *unit.continues < prevFrames.size() ? prevFrames[*unit.continues] : nullptr;
@@ -3106,6 +3155,25 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
     s.producer = unit.kind == graph::Unit::Kind::Producer;
     for (const std::uint32_t q : unit.products) s.publishes.push_back(resolver->key(inst->answers[q].key));
     d.units.push_back(s);
+  }
+  if (timed && gpuNs && !retry) {
+    std::uint64_t shape = 0;
+    {
+      std::lock_guard l(estM_);
+      shape = planHash(desc->plan);
+    }
+    std::lock_guard l(eM_);
+    JobRt& j = *jobs_.at(e.job);
+    JobRt::Enough& of = j.enough[shape];
+    const std::uint32_t n = enoughFrames(gpuNs, j);
+    if (of.told && n > of.told) {
+      constexpr std::uint32_t kInARow = 4;
+      of.least = of.asked++ ? std::min(of.least, n) : n;
+      if (of.asked == kInARow) of = {.told = of.least};
+    } else {
+      of = {.told = n};
+    }
+    d.enough = of.told;
   }
   {
     std::lock_guard l(eM_);
