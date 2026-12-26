@@ -220,6 +220,7 @@ class Maker {
     const std::vector<Bounds::Tile>& curves = j ? curves_ : bounds_.first();
 
     const double number = numbers_ > 0 ? std::log2(rule_.number * numbers_) : 0;
+    const double widest4 = 2 - double(bounds_.q + j);  // the logarithm of the widest edge that the curves know, of four tiles
     std::vector<double> width(points.size());  // the widest cell, in bases
     std::vector<float> wide(points.size());    // how much too wide the tiles are for their distance
     for (std::size_t i = 0; i < points.size(); ++i) {
@@ -243,16 +244,17 @@ class Maker {
       const double pixel = eye_.pixel * (eye_.perspective ? far : 1) * grown;
       const double tolerance = rule_.tolerance * pixel, least = smallest_ * pixel / std::max(small, 1e-30) * w;
       const double may = std::log2(std::max(tolerance / scale_, 1e-30));
-      double h = INFINITY;
-      for (int k = 0; k < 4 * ring * ring; ++k) {
-        const U t = of[i * std::size_t(4 * ring * ring) + std::size_t(k)];
-        if (t == kNo) continue;
-        const int x = k % (2 * ring) - ring, y = k / (2 * ring) - ring;
-        const double away = (x < -1 || x > 0 || y < -1 || y > 0) ? rule_.grade * w : 0;
-        double cell = widest(curves[t].off, may, w);
-        if (numbers_ > 0) cell = std::min(cell, widest(curves[t].number, number, w));
-        h = std::min(h, cell + away);
-      }
+      double h = INFINITY, narrow = INFINITY;  // the logarithm of h
+      for (const bool near : {true, false})
+        for (int k = 0; k < 4 * ring * ring; ++k) {
+          const U t = of[i * std::size_t(4 * ring * ring) + std::size_t(k)];
+          const int x = k % (2 * ring) - ring, y = k / (2 * ring) - ring;
+          if (t == kNo || near != (x >= -1 && x <= 0 && y >= -1 && y <= 0)) continue;
+          double cell = widest(curves[t].off, may, widest4);
+          if (numbers_ > 0) cell = std::min(cell, widest(curves[t].number, number, widest4));
+          if (cell >= narrow) continue;  // the way there makes it no narrower
+          h = std::min(h, std::exp2(cell) + (near ? 0 : rule_.grade * w)), narrow = near ? cell : std::log2(h);
+        }
       width[i] = std::max(h, least);
       wide[i] = eye_.perspective && j < rule_.deepest && kUnit - bounds_.q - j > 2 ? float(std::clamp(size / (rule_.tile * far) - 1, 0., 1.)) : 0;
     }
@@ -265,13 +267,12 @@ class Maker {
     }
   }
 
-  // The widest cell, in bases, that misses no more than 2^x: between two widths by even steps of the logarithms.
-  static double widest(const std::array<float, W>& y, double x, double w) {
-    const double first = std::log2(4 * w);
-    if (x >= y[0]) return std::exp2(first + std::min(x - y[0], 60.));
+  // The widest cell, in bases, that misses no more than 2^x, as its logarithm: between two widths by even steps.
+  static double widest(const std::array<float, W>& y, double x, double first) {
+    if (x >= y[0]) return first + std::min(x - y[0], 60.);
     for (std::size_t k = 1; k < W; ++k)
-      if (x >= y[k]) return std::exp2(first - double(k) + (std::isfinite(y[k - 1]) ? (x - y[k]) / (y[k - 1] - y[k]) : 0));
-    return std::isfinite(y[W - 1]) ? std::exp2(first - (W - 1) - (y[W - 1] - x)) : 1e-30;
+      if (x >= y[k]) return first - double(k) + (std::isfinite(y[k - 1]) ? (x - y[k]) / (y[k - 1] - y[k]) : 0);
+    return std::isfinite(y[W - 1]) ? first - (W - 1) - (y[W - 1] - x) : -100;
   }
 
   // Of the first table: no cell is wider than another by over the grade's part of the way between them, however far.

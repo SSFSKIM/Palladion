@@ -109,6 +109,7 @@ struct CornersPush {
     uint* flags;    // one a point (abi.h's F)
     uint cells;
     uint row;       // points from one row of the grid to the next
+    uint fold;      // threads in a row of groups
 };
 [[vk::push_constant]] ConstantBuffer<CornersPush> gCorners;
 
@@ -120,8 +121,9 @@ static const uint kFlagPosition = 4;  // the point has no place, and lies at zer
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csCorners(uint3 id: SV_DispatchThreadID) {
-    if (id.x >= gCorners.cells) return;
-    uint* cell = gCorners.indices + 6 * id.x;
+    const uint c = id.y * gCorners.fold + id.x;
+    if (c >= gCorners.cells) return;
+    uint* cell = gCorners.indices + 6 * c;
     const uint first = cell[0];
     uint kept = first;
     if ((gCorners.flags[first] & kFlagPosition) != 0) {
@@ -134,7 +136,7 @@ void csCorners(uint3 id: SV_DispatchThreadID) {
         const bool dropped = corner[0] == corner[1];
         for (uint k = 0; k < 3; ++k) {
             const float3 p = point(dropped ? kept : corner[k]);
-            float* to = gCorners.to + 18 * id.x + 9 * t + 3 * k;
+            float* to = gCorners.to + 18 * c + 9 * t + 3 * k;
             to[0] = p.x;
             to[1] = p.y;
             to[2] = p.z;

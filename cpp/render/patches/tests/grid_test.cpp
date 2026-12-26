@@ -212,5 +212,23 @@ TEST(Grid, TheTrialsErrorsAndCounts) {
   }
 }
 
+// By hand (--gtest_also_run_disabled_tests): a frame's table and patches where the bounds are kept, as in a flight.
+TEST(Grid, DISABLED_Times) {
+  for (const Shape& s : eval::testing::shapes())
+    for (const double height : {1080., 2160.}) {
+      const Made made(s);
+      const auto now = made.at(s.time);
+      Bounds bounds(made.misses, now, made.range);
+      std::size_t patches = 0;
+      const auto frames = [&](int n) {
+        const auto t0 = std::chrono::steady_clock::now();
+        for (int f = 0; f < n; ++f) patches = packed(grid_of(*made.misses, now, bounds, eval::kAtRest, eye_of(s.flight(.2 + .01 * (f % 20)), height), {})).count;
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / n;
+      };
+      frames(20);
+      std::printf("%-12s %4.0f | %6zu patches | %.2f ms\n", s.name.c_str(), height, patches, frames(60));
+    }
+}
+
 }  // namespace
 }  // namespace palladion::render::patches

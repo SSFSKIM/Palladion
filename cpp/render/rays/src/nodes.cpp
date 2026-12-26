@@ -35,7 +35,7 @@ struct CopiesPush {
 };
 struct CornersPush {
   std::uint64_t points, indices, to, flags;
-  std::uint32_t cells, row;
+  std::uint32_t cells, row, fold, pad;
 };
 struct FlatPush {
   std::uint64_t to;
@@ -46,8 +46,8 @@ static_assert(layout::gFlat::size == sizeof(FlatPush) && layout::gFlat::offset::
 static_assert(layout::gPlace::size == sizeof(PlacePush) && layout::gPlace::offset::count == offsetof(PlacePush, count));
 static_assert(layout::gCopies::size == sizeof(CopiesPush) && layout::gCopies::offset::records == offsetof(CopiesPush, records));
 static_assert(layout::gCorners::size == sizeof(CornersPush) && layout::gCorners::offset::flags == offsetof(CornersPush, flags) &&
-              layout::gCorners::offset::cells == offsetof(CornersPush, cells) && layout::gCorners::offset::row == offsetof(CornersPush, row));
-constexpr std::uint32_t kGroup = 64;
+              layout::gCorners::offset::cells == offsetof(CornersPush, cells) && layout::gCorners::offset::fold == offsetof(CornersPush, fold));
+constexpr std::uint32_t kGroup = 64, kFold = 32768;  // of a surface's cells: groups in a row
 
 std::uint64_t up(std::uint64_t v, std::uint64_t to) { return (v + to - 1) / to * to; }
 
@@ -356,7 +356,7 @@ Sizes sizes(const SizeContext& c, bool refitted) {
     std::uint64_t cells = 0;  // of the largest
     for (const Way::Part& p : w.parts) {
       cells = std::max<std::uint64_t>(cells, p.streams.cells);
-      if ((std::uint64_t(p.streams.cells) + kGroup - 1) / kGroup > c.dispatch_limit && c.dispatch_limit)
+      if ((std::uint64_t(p.streams.cells) + kGroup - 1) / kGroup > std::uint64_t(kFold) * c.dispatch_limit && c.dispatch_limit)
         s.error = "rays: a surface of " + std::to_string(p.streams.cells) + " cells, past what one dispatch covers";
     }
     s.counts = {{.name = "cells", .total = cells, .per_dispatch = true}};
@@ -387,7 +387,9 @@ void record(RecordContext& c, bool refitted) {
         p.to = corners + k * w.corners + of.corners;
         p.cells = of.streams.cells;
         p.row = of.s.u;
-        e->dispatch(c.pipelines[0], &p, sizeof p, (p.cells + kGroup - 1) / kGroup);
+        p.fold = kFold * kGroup, p.pad = 0;
+        const std::uint32_t groups = (p.cells + kGroup - 1) / kGroup;
+        e->dispatch(c.pipelines[0], &p, sizeof p, std::min(groups, kFold), (groups + kFold - 1) / kFold);
       }
     e->end();
     return;
