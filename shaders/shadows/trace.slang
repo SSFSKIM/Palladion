@@ -115,7 +115,10 @@ Spot spotOf(ShadowFrame* f, uint2 p, Surface s) {
     o.flat = s.flat, o.normal = answering(s);
     sides(c, way, s.depth, s.flat, o.across, o.down);
     const float3 large = max(abs(o.at), abs(c.origin));
-    o.off = max(kBits * max(max(large.x, large.y), max(large.z, s.depth)), kAside * sqrt(min(dot(o.across, o.across), dot(o.down, o.down))));
+    // Where two sheets pass through one another at a slant, a ray that begins behind the other one draws a bright seam. So a sheet's
+    // begin as near as it is even: its plane is left, half a pixel on, by as much as its normal turns from it to a triangle's edge.
+    const float aside = s.sheet ? clamp(1.5 * length(s.normal - s.flat), .1 * kAside, kAside) : kAside;
+    o.off = max(kBits * max(max(large.x, large.y), max(large.z, s.depth)), aside * sqrt(min(dot(o.across, o.across), dot(o.down, o.down))));
     o.lift = lifted(way, s.flat, o.off), o.within = within(s);
     o.both = s.sheet || f->answers != 0u && answersLight(f, s);
 #ifdef MOVES

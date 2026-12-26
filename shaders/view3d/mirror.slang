@@ -487,7 +487,7 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
         float sum = 0.0;
         uint which = ~0u;
         const float3 through = matteShare(m.s.through, wider.reflected);
-        const bool sheet = any(through > 0.0);
+        const bool sheet = kSheets && any(through > 0.0);
         bool past = false;  // the lamp that is asked stands behind a sheet
         const uint2 mine = g.frame->lights != 0u ? lampsThatLight(words() + g.frame->lights, h.draw) : uint2(~0u);
         for (uint k = 0; k < g.frame->lamps; ++k) {
