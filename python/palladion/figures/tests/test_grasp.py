@@ -163,11 +163,14 @@ def test_a_claw_takes_a_ring_by_its_side_and_not_by_its_hole():
     s.play(P.Act(arm, {1.0: {"claw": {"at": ring, "holds": ring}}, 1.8: {"claw": {"at": (.2, -.7, .6)}}}))
     S, F = arm._state_now(), arm.plain
     hand, where = F.hand("claw"), skin.Field(skin.of(ring), ring.get_center(), .3)
-    tips = [(S.matrix(b)[0] @ np.linalg.inv(F.rig.bones[b]["rest"]) @ np.r_[hand.flesh[f][0], 1])[:3] for f, b in (("thumb", "t 3"), ("index", "f 3"))]
+    at = lambda b, p: (S.matrix(b)[0] @ np.linalg.inv(F.rig.bones[b]["rest"]) @ np.r_[p, 1])[:3]  # noqa: E731
     assert ring.get_center()[2] > .5
-    for p in tips:  # their skin is on its skin
-        assert where(p) == pytest.approx(.008, abs=.006)
-    assert where(np.mean(tips, 0)) < 0  # and it is between them
+    near = []
+    for f, b in (("thumb", "t 3"), ("index", "f 3")):  # the skin of their last bones is on its skin
+        some = np.linspace(at(b, F.rig.bones[b]["rest"][:3, 3]), at(b, hand.flesh[f][0]), 9)
+        near.append(some[np.argmin([where(p) for p in some])])
+        assert where(near[-1]) == pytest.approx(.008, abs=.003)
+    assert min(where(p) for p in np.linspace(*near, 9)) < .003  # and it is between them
 
 
 def _task(thing, hand, down, beside=None):

@@ -190,7 +190,7 @@ class SolidControls(Controls):
             self.pairs["hands"] = self.hands
         self.sees = sees  # whether it has eyes and a head to look with
         #: Limbs that are put somewhere.
-        self.more = dict(limbs or {})  # those that this figure alone has, and whether the end of each is a bone that turns
+        self.more = dict(limbs or {})  # those that this figure alone has, and what the end of each does (`limbs.Limb.ends`)
         if both := self.more.keys() & {*self.hands, *self.feet, *BODY, *self.places, *self.drawings, "gaze", "face", "hands"}:
             raise ValueError(f"the card calls a limb {sorted(both)[0]!r}, which poses have as something else")
         self.limbs = (*self.hands, *self.feet, *self.more)
@@ -340,7 +340,7 @@ class SolidControls(Controls):
             v.pop("at"), v.pop("by", None)
             out[name, ("off",)] = 1.0
         if name not in self.hands:
-            self._parts(name, v, ("at", "by", "holds", *(("turn", "nod", "tilt") if self.more.get(name, True) else ()), *(("bends",) if name in self.more else ())))
+            self._parts(name, v, ("at", "by", "holds", *(("with",) if "with" in v and not isinstance(v["with"], str) else ()), *(("aims",) if self.more.get(name) == "hand" else ()), *(("turn", "nod", "tilt") if self.more.get(name, True) else ()), *(("fingers", "palm") if self.more.get(name) == "hand" else ()), *(("bends",) if name in self.more else ())))
         if "bends" in v:
             out |= {(name, ("bends", i)): x for i, x in enumerate(_way(f"{name}: bends", v.pop("bends"), name.split(" ")[0]))}
         for k in ("fingers", "palm"):
@@ -348,9 +348,16 @@ class SolidControls(Controls):
                 out |= {(name, (k, i)): x for i, x in enumerate(_way(f"{name}: {k}", v.pop(k), name.split(" ")[0]))}
         by = v.pop("by", None)
         if (part := v.pop("with", None)) is not None:
-            if part not in GRIPS:
-                raise ValueError(f"{name}: what of it is put there is one of {', '.join(GRIPS)}, not {part!r}")
-            out |= {(name, ("with", k)): float(k == part) for k in GRIPS}
+            if not isinstance(part, str):  # a place on what the hand has
+                if v.get("holds") is not None:
+                    raise ValueError(f"{name}: `with` a place on the thing says what of it is put `at` a place once the hand has it, so say that in a pose after the one that takes it")
+                out[name, ("tip", Goal(part))] = 1.0
+            elif part not in GRIPS:
+                raise ValueError(f"{name}: what is put there is one of {', '.join(GRIPS)}, or of what the hand has a place on that, a point of the scene where it is now or a part of it, not {part!r}")
+            else:
+                out |= {(name, ("with", k)): float(k == part) for k in GRIPS}
+        if (way := v.pop("aims", None)) is not None:
+            out |= {(name, ("aims", i)): x for i, x in enumerate(_way(f"{name}: aims", way, name.split(" ")[0]))}
         if "at" in v:
             out |= self._put(name, v.pop("at"), by, number)
         if "holds" in v:
@@ -388,7 +395,7 @@ class SolidControls(Controls):
                     goal = Goal(other(what[1].at) if isinstance(what[1].at, str) else what[1].at)
                     goal.on = what[1].on and other(what[1].on)
                     what = what[0], goal, *what[2:]
-                back = back or what[0] in ("by", "fingers", "palm", "bends") and what[-1] == 0
+                back = back or what[0] in ("by", "fingers", "palm", "bends", "aims") and what[-1] == 0
             out[other(name), what] = -v if back else v
         return out
 
