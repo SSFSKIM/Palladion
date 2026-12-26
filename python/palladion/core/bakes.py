@@ -10,7 +10,8 @@ import numpy as np
 
 from palladion.ir import schema_fb as fb
 
-from .nodes import Density, Node, Prop, Surface, Tracker
+from .nodes import Density, Group, Node, Prop, Surface, Tracker
+from .tables import Table
 from .timing import FLICKS_PER_SECOND
 
 P = fb.PropertyId
@@ -144,18 +145,88 @@ class Smoke:
     draft: bool = False
 
 
+@dataclass(eq=False)
+class Loose:
+    """What holds for a run of stiff bodies: those that name it are in it together."""
+
+    touches: tuple[Node, ...]
+    stuffs: dict[int, tuple[float, float]]  # by the id of a node that is touched, its friction and its bounce, where they are said
+    named: object = None  # the handle, which keeps those ids
+
+
+@dataclass(eq=False)
+class Thing:
+    """What is said of a node that is loose: `Node.loose`. The numbers are package.fbs StiffThing's."""
+
+    run: Loose
+    density: float
+    friction: float
+    bounce: float
+    roll: float
+    mass: float | None = None
+    goes: tuple[float, ...] | None = None  # as it is let go: its speed and its spin
+    middle: tuple[float, ...] | None = None
+    pin: Pin | None = None
+
+
 class Bake(Tracker):
-    """The run of one cloth, or of one smoke."""
+    """The run of one cloth, of one smoke, or of stiff bodies: then `gives` is their table, and `things` each with the node that leads it."""
 
     KIND = fb.NodeKind.Bake
 
-    def __init__(self, gives: Surface | Density, winds: list[Wind], *, step: int, settle: int, **kw):
+    def __init__(self, gives: Surface | Density | Table, winds: list[Wind], *, step: int, settle: int, things: tuple[tuple[Node, Node], ...] = (), **kw):
         super().__init__(**kw)
-        self.gives, self.winds, self.step, self.settle = gives, winds, step, settle
+        self.gives, self.winds, self.step, self.settle, self.things = gives, winds, step, settle, things
+
+
+def _let_loose(core, run: Loose, things: list[Node]) -> None:
+    """The run of stiff bodies: each goes by its row of a table, and until it is let go as another node does, which takes over how the scene moves it."""
+    from palladion import expr as X
+
+    from .scene import SceneInvalid
+
+    space = things[0].parent
+    if odd := next((n for n in things if n.parent is not space), None):
+        raise SceneInvalid(f"P.Loose: {things[0].type_name} and {odd.type_name} don't lie in the same group: what is loose together goes in one space. Add them all to the scene itself", odd.site)
+    step = core.frame * max(1, math.ceil(FLICKS_PER_SECOND / core.frame / 60 - 1e-9))  # what is knocked turns at once: a sample a frame up to 60 a second
+    table = Table(len(things), step=step, type_name="Loose")
+    table.sampled("place", 3, "place", rate="speed"), table.sampled("turn", 4, "turn", rate="spin"), table.sampled("speed", 3), table.sampled("spin", 3)
+    still = np.zeros((len(things), 3), np.float32)
+    table.sample(dict(place=still, turn=np.tile(np.float32([0, 0, 0, 1]), (len(things), 1)), speed=still, spin=still))
+    table.site = things[0].site
+    space.add(table)
+    led = []
+    for row, n in enumerate(things):
+        lead = Group(type_name="Lead")
+        lead.site = n.site
+        space.add(lead)
+        n.give(lead, ("translation", "rotation", "angle"))
+        place, turn = ([table.read(name, k, row=row) for k in range(width)] for name, width in (("place", 3), ("turn", 4)))
+        if (c := n.loose.middle) is not None:  # the row's place is that of its middle
+            x, y, z, w = turn
+            t = [2 * (y * c[2] - z * c[1]), 2 * (z * c[0] - x * c[2]), 2 * (x * c[1] - y * c[0])]
+            off = [c[0] + w * t[0] + y * t[2] - z * t[1], c[1] + w * t[1] + z * t[0] - x * t[2], c[2] + w * t[2] + x * t[1] - y * t[0]]
+            place = [a - b for a, b in zip(place, off, strict=True)]
+        pin = n.loose.pin
+        if pin is not None:
+            if pin.parent is None:
+                core.root.add(pin)
+            held = pin.read("strength") > 0
+            place = [X.where(held, lead.read("translation", k), v) for k, v in enumerate(place)]
+            q, half = [lead.read("rotation", k) for k in range(4)], .5 * lead.read("angle")
+            if "angle" in lead.stated_properties() or lead.clips("angle"):  # the turn, and after it the angle about its own z
+                s, r = X.sin(half), X.cos(half)
+                q = [q[0] * r + q[1] * s, q[1] * r - q[0] * s, q[2] * r + q[3] * s, q[3] * r - q[2] * s]
+            turn = [X.where(held, a, b) for a, b in zip(q, turn, strict=True)]
+        n.translation, n.rotation = tuple(place), tuple(turn)
+        led.append((n, lead))
+    bake = Bake(table, [], step=step, settle=0, things=tuple(led), type_name="Loose")
+    bake.site = things[0].site
+    core.root.add(bake)
 
 
 def settle(core) -> None:
-    """Before the wire is written: makes the run of each cloth and each smoke on the scene, of the winds that are there."""
+    """Before the wire is written: makes the run of each cloth, each smoke and all that is loose together, of the winds that are there."""
     if not made:
         return
     nodes, stack = [], [core.root]
@@ -164,6 +235,12 @@ def settle(core) -> None:
         nodes.append(n)
         stack.extend(reversed(n.children))
     winds = [n for n in nodes if isinstance(n, Wind)]
+    loose: dict[int, list[Node]] = {}
+    for n in nodes:
+        if (thing := n.__dict__.get("loose")) is not None:
+            loose.setdefault(id(thing.run), []).append(n)
+    for things in loose.values():
+        _let_loose(core, things[0].loose.run, things)
     frame = core.frame
     step = frame * max(1, math.ceil(FLICKS_PER_SECOND / frame / 30 - 1e-9))  # 24, 25 or 30 samples a second
     for n in nodes:
@@ -184,8 +261,8 @@ def settle(core) -> None:
         core.root.add(run)
 
 
-def _skins(emitter, n: Node, things: tuple[Node, ...], does: str) -> list[Surface]:
-    """The surfaces of the things that a cloth or a smoke `does` something with, each once, in the order it names them."""
+def _skins(emitter, n: Node, things: tuple[Node, ...], does: str, but: frozenset = frozenset()) -> list[Surface]:
+    """The surfaces of the things that a run `does` something with, each once, in the order it names them, and none under the nodes of the ids `but`."""
     from .scene import SceneInvalid
 
     out = {}
@@ -195,6 +272,9 @@ def _skins(emitter, n: Node, things: tuple[Node, ...], does: str) -> list[Surfac
         found, stack = False, [named]
         while stack:
             q = stack.pop()
+            if id(q) in but:
+                found = True
+                continue
             stack.extend(reversed(q.children))
             if isinstance(q, Surface) and q is not n:
                 if q.__dict__.get("cloth") is not None:
@@ -229,6 +309,8 @@ def write(emitter, n: Tracker) -> tuple[int, int]:
         fb.VentAddSize(b, fb.CreateVec3(b, *n.size))
         fb.VentAddUnrest(b, n.unrest)
         return n.KIND, fb.VentEnd(b)
+    if n.things:
+        return n.KIND, _stiff(emitter, n)
     reads = []
 
     def read(kind: int, what: int) -> None:
@@ -328,6 +410,76 @@ def _cloth(emitter, n: Bake, read) -> int:
     fb.ClothSolverStart(b)
     fb.ClothSolverAddParts(b, parts)
     return fb.ClothSolverEnd(b)
+
+
+def _stiff(emitter, n: Bake) -> int:
+    b, at, run, reads = emitter.b, emitter.node_index, n.things[0][0].loose.run, []
+
+    def read(kind: int, what: int) -> None:
+        fb.BakeReadStart(b)
+        fb.BakeReadAddWhatType(b, kind)
+        fb.BakeReadAddWhat(b, what)
+        fb.BakeReadAddTo(b, 0)
+        reads.append(fb.BakeReadEnd(b))
+
+    pins: dict[int, tuple[Pin, list[int]]] = {}
+    for row, (thing, _) in enumerate(n.things):
+        if (pin := thing.loose.pin) is not None:
+            pins.setdefault(id(pin), (pin, []))[1].append(row)
+    for pin, held in pins.values():
+        points = _rows(emitter, held)
+        fb.BakePinStart(b)
+        fb.BakePinAddNode(b, at[id(pin)])
+        fb.BakePinAddPoints(b, fb.CreateResourceRef(b, points))
+        read(fb.BakeInput.BakePin, fb.BakePinEnd(b))
+    own = frozenset(id(thing) for thing, _ in n.things)
+    for touched in run.touches:
+        friction, bounce = run.stuffs.get(id(touched), (.5, .2))
+        for q in _skins(emitter, n, (touched,), "touches", own):
+            fb.BakeBodyStart(b)
+            fb.BakeBodyAddNode(b, at[id(q)])
+            fb.BakeBodyAddFriction(b, friction)
+            fb.BakeBodyAddBounce(b, bounce)
+            read(fb.BakeInput.BakeBody, fb.BakeBodyEnd(b))
+    things = []
+    for row, (thing, lead) in enumerate(n.things):
+        said = thing.loose
+        of = b.CreateNumpyVector(np.array([at[id(q)] for q in _skins(emitter, n, (thing,), "has")], np.uint32))
+        rows = b.CreateNumpyVector(np.array([row], np.uint32))
+        goes, masses = (None if v is None else _numbers(emitter, v) for v in (said.goes, said.mass and (said.mass,)))
+        fb.StiffThingStart(b)
+        fb.StiffThingAddOf(b, of)
+        fb.StiffThingAddWithin(b, at[id(thing)])
+        fb.StiffThingAddRows(b, rows)
+        fb.StiffThingAddLead(b, at[id(lead)])
+        if goes is not None:
+            fb.StiffThingAddGoes(b, fb.CreateResourceRef(b, goes))
+        if masses is not None:
+            fb.StiffThingAddMasses(b, fb.CreateResourceRef(b, masses))
+        for add, v in ((fb.StiffThingAddDensity, said.density), (fb.StiffThingAddFriction, said.friction), (fb.StiffThingAddBounce, said.bounce), (fb.StiffThingAddRoll, said.roll)):
+            add(b, v)
+        if said.middle is not None:
+            fb.StiffThingAddMiddle(b, fb.CreateVec3(b, *said.middle))
+        things.append(fb.StiffThingEnd(b))
+    things = emitter.vector(fb.StiffSolverStartThingsVector, things)
+    fb.StiffSolverStart(b)
+    fb.StiffSolverAddThings(b, things)
+    solver = fb.StiffSolverEnd(b)
+    reads = emitter.vector(fb.BakeStartReadsVector, reads)
+    gives = b.CreateNumpyVector(np.array([at[id(n.gives)]], np.uint32))
+    space = n.gives.parent
+    fb.BakeStart(b)
+    fb.BakeAddSolverType(b, fb.BakeSolver.StiffSolver)
+    fb.BakeAddSolver(b, solver)
+    fb.BakeAddReads(b, reads)
+    if id(space) in at:
+        fb.BakeAddSpace(b, at[id(space)])
+    fb.BakeAddGravity(b, fb.CreateVec3(b, *GRAVITY))
+    fb.BakeAddBegin(b, 0)
+    fb.BakeAddStep(b, n.step)
+    fb.BakeAddMoments(b, 1)
+    fb.BakeAddGives(b, gives)
+    return fb.BakeEnd(b)
 
 
 def _smoke(emitter, n: Bake, read) -> int:

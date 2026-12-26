@@ -45,7 +45,7 @@ struct StiffBody {
 /// Of one body in one step, where that is more than falling and being pushed.
 struct StiffLed {
   std::uint32_t body = 0;
-  enum class How : std::uint32_t { Loose, Led, Away } how = How::Loose;  // Led: the scene says where it is; Away: it isn't there
+  enum class How : std::uint32_t { Loose, Led, Away, Thrown } how = How::Loose;  // Led: the scene says where it is; Away: it isn't there; Thrown: loose from at0, as fast as going0
   StiffPose at0, at1;    // at both ends of the step, and how fast it goes there; the turns' numbers lie on one side
   StiffSpeed going0, going1;
   std::array<float, 3> push{}, twist{};  // newtons and newton metres on one that is loose, through the whole step

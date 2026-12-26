@@ -43,6 +43,11 @@ void stiffBegin(uint i : SV_DispatchThreadID) {
         for (int k = 0; k < 4; k++) m.Q[k] = q0[k];
         m.w = to(l > 1e-9 ? d.yzw / l * (2 * atan2(l, abs(d.x)) * (d.x < 0 ? -1 : 1) / G.T) : float3(0));
         m.S = 0, m.quiet = 0;
+    } else if (role != 0 && howOf(i) == 3 && P.last != 0) {  // thrown as the step begins
+        const Led l = G.led[role - 1];
+        for (int k = 0; k < 4; k++) m.Q[k] = l.q0[k];
+        m.X = l.x0, m.u = to(0), m.d = to(0), m.v = l.v0, m.S = 0, m.quiet = 0;
+        m.w = to(2 * times(float4(l.q0[0], -l.q0[1], -l.q0[2], -l.q0[3]), float4(l.r0[0], l.r0[1], l.r0[2], l.r0[3])).yzw);
     } else if (b.im == 0) m.v = to(0), m.w = to(0);
     else if ((G.wake != 0 && P.last != 0) || (role != 0 && (any(of(G.led[role - 1].push) != 0) || any(of(G.led[role - 1].twist) != 0)))) m.quiet = min(m.quiet, .5 * kRest);  // `last`: the step's first period
     G.bodies[i] = m, G.before[i] = m;

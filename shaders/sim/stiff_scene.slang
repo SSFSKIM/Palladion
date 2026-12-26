@@ -104,7 +104,7 @@ float4 times(float4 a, float4 b) {  // w x y z
 }
 uint howOf(uint i) { const uint k = G.roles[i]; return k == 0 ? 0 : G.led[k - 1].how; }
 /// Whether pushes move it.
-bool free(uint i) { return G.body[i].im > 0 && howOf(i) == 0; }
+bool free(uint i) { const uint how = howOf(i); return G.body[i].im > 0 && (how == 0 || how == 3); }
 
 // ---- Shapes ----------------------------------------------------------------------------------------------------------
 

@@ -1660,7 +1660,7 @@ table Vent {
   unrest:double = 0.25 (id: 2);   // how much of its speed comes and goes
 }
 
-union BakeSolver { ClothSolver, GasSolver }
+union BakeSolver { ClothSolver, GasSolver, StiffSolver }
 
 /// A simulation: something each of whose moments follows from the one before, worked out once and kept
 /// (docs/doperpowers/specs/2026-12-25-bakes.md). It draws nothing. What is drawn are the nodes that it gives, whose samples are as
@@ -1679,7 +1679,7 @@ table Bake {
   steps:uint (id: 8);             // after sample 0. The build writes it: as many as the scene is long; the script may say 0
   settle:uint (id: 9);            // before it
   moments:ubyte = 1 (id: 10);     // into how many equal parts a step is cut, at whose ends the scene is read
-  gives:[uint] (id: 11);          // the nodes that it makes the samples of, as many as its solver has parts
+  gives:[uint] (id: 11);          // the nodes that it makes the samples of, as many as its solver has parts, or tables
   metres:double = 1 (id: 15);     // in one of the scene's units: what a solver works with is metres
   from_rest:bool (id: 16);        // in `settle` the figures that it touches or hangs from go from their rest, as their rigs have it, to their first pose
   draft:bool (id: 14);            // its points lie further apart than what it is made of asks: a look at its large shapes, of which no finished video is made
@@ -1698,7 +1698,8 @@ table BakeRead {
 
 table BakeWind { node:uint (id: 0); }  // a Wind
 
-/// Points that are held, each to the place that it has at the first moment, which goes along with a node.
+/// Points that are held, each to the place that it has at the first moment, which goes along with a node. Of stiff bodies: rows of a
+/// table that it gives, each of which goes with its `lead` for as long as the Pin's Strength is over 0.
 table BakePin {
   node:uint (id: 0);              // a Pin
   points:ResourceRef (id: 1);     // a RowList of points as the mesh counts them, none twice. A point in two pins is the first one's
@@ -1712,7 +1713,11 @@ table BakePin {
 
 /// What it can't go through and doesn't move: a Surface, as the scene moves it, whether or not it is seen. Of a mesh that is closed it stays
 /// outside; of an open one on the side on which it is.
-table BakeBody { node:uint (id: 0); }
+table BakeBody {
+  node:uint (id: 0);
+  friction:double = 0.5 (id: 1);  // to stiff bodies: as theirs
+  bounce:double = 0.2 (id: 2);
+}
 
 /// Where something comes out: of the Vent's own form, or out of the skins of Surfaces, as the scene moves them, seen or not.
 table BakeVent {
@@ -1769,6 +1774,33 @@ table Fabric {
   bend_weft:double (id: 5);
   friction:double (id: 6);        // on itself and on others
   loss:double (id: 7);            // seconds: how much of a bend's speed is rubbed away
+}
+
+/// Things that move as wholes and push each other: solids and meshes that fall, slide, stack and roll. What it gives are Tables, whose
+/// Sampled columns are these four in their order: "place" (a Place 3 wide), "turn" (a Turn), "speed" and "spin" (Numbers 3 wide, the
+/// rates of the two), in the run's space.
+table StiffSolver {
+  things:[StiffThing] (id: 0);    // each row of its tables is one of them
+}
+
+/// One thing, or many that look alike. It weighs `mass`, or as much as what it is made of.
+table StiffThing {
+  of:[uint] (id: 0);              // the Surfaces that it is, together: pieces that may reach into each other, as they are at the run's first moment
+  within:uint (id: 1);            // the node whose Translation and Rotation are the row's place and turn, or the Copies whose copies these are;
+                                  // its Skew and Scale are part of what the thing looks like
+  to:uint (id: 2);                // which of Bake.gives has its rows,
+  rows:[uint] (id: 3);            // and which these are
+  lead:uint = 4294967295 (id: 4); // of one row: the node that is where the thing is when the run begins, and for as long as a Pin holds it
+  starts:ResourceRef (id: 5);     // without a lead ColumnData, singles: seven for each row, its place and its turn when the run begins
+  goes:ResourceRef (id: 6);       // ColumnData, singles: six for each row, its speed and its spin as it is first let go; absent: as fast as it was led
+  masses:ResourceRef (id: 7);     // ColumnData, singles: kilograms, of each row; absent: what its density makes
+  density:double = 1000 (id: 8);  // kg a cubic metre
+  friction:double = 0.5 (id: 9);  // of two that touch, the root of both's product holds
+  bounce:double = 0.2 (id: 10);   // how much of its speed a knock gives back, 0 to 1; of two that touch the larger counts
+  roll:double (id: 11);           // metres: how far beside its middle a push has to be before it rolls, or turns on the spot
+  size:Vec3 (id: 12);             // of copies: how large these are; absent: 1
+  middle:Vec3 (id: 13);           // the place of it whose place the row's is, from its own origin, as it is sized and skewed; absent: that origin.
+                                  // Between two samples a place goes on a curve that is truest near a thing's middle
 }
 
 // Reserved for Phases 2-5 (root I2): tagged slots, empty until their phase.

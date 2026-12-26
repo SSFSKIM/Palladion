@@ -80,6 +80,30 @@ bool check_bakes(const S::ScenePackage& pkg, ir::Diagnostics& d) {
         else alike(a->gas()->sample_step(), a->gas()->samples() ? a->gas()->samples()->size() : 0);
         continue;
       }
+      if (b->solver_as_StiffSolver()) {
+        const S::Table* t = to < count ? nodes->Get(to)->kind_as_Table() : nullptr;
+        if (!t) {
+          wrong("gives " + called(to) + " its samples, which is no Table");
+          continue;
+        }
+        std::uint32_t there = 0, sampled = 0;
+        bool all = true, four = true;
+        for (std::uint32_t j = 0; t->samples() && j < t->samples()->size(); ++j) there += t->samples()->Get(j)->count(), all = all && !t->samples()->Get(j)->rows();
+        constexpr std::pair<S::ColumnKind, std::uint8_t> kFour[4]{{S::ColumnKind::Place, 3}, {S::ColumnKind::Turn, 4}, {S::ColumnKind::Number, 3}, {S::ColumnKind::Number, 3}};
+        std::uint32_t at[4]{};
+        for (std::uint32_t j = 0; t->columns() && j < t->columns()->size(); ++j) {
+          const S::Column& c = *t->columns()->Get(j);
+          if (c.source() != S::ColumnSource::Sampled) continue;
+          four = four && sampled < 4 && c.kind() == kFour[sampled].first && c.width() == kFour[sampled].second;
+          if (sampled < 4) at[sampled] = j;
+          ++sampled;
+        }
+        if (sampled != 4 || !four || t->columns()->Get(at[0])->rate() != at[2] || t->columns()->Get(at[1])->rate() != at[3])
+          wrong("gives " + called(to) + " its samples, whose Sampled columns are not a place, a turn, a speed and a spin, the last two the rates of the first");
+        if (!all) wrong("gives " + called(to) + " its samples, some of which are not of all rows");
+        alike(t->sample_step(), there);
+        continue;
+      }
       const S::Surface* f = to < count ? nodes->Get(to)->kind_as_Surface() : nullptr;
       const S::SampledMesh* s = f ? f->source_as_SampledMesh() : nullptr;
       if (!s) {
@@ -90,6 +114,8 @@ bool check_bakes(const S::ScenePackage& pkg, ir::Diagnostics& d) {
       if (s->between() != S::ShapeBetween::Carried) wrong("gives " + called(to) + " its samples, whose points must be carried from one to the next");
     }
 
+    if (const S::StiffSolver* stiff = b->solver_as_StiffSolver(); stiff && stiff->things())  // what goes with the rows
+      for (const S::StiffThing* t : *stiff->things()) own.insert(t->within());
     if (const S::ClothSolver* cloth = b->solver_as_ClothSolver()) {
       if (!cloth->parts() || cloth->parts()->size() != gives) wrong("is of " + std::to_string(cloth->parts() ? cloth->parts()->size() : 0) + " cloths, and gives " + std::to_string(gives) + " things");
       if (!(cloth->calm() >= 0) || !std::isfinite(cloth->calm())) wrong("starts calm for no such time as it says");
@@ -111,6 +137,43 @@ bool check_bakes(const S::ScenePackage& pkg, ir::Diagnostics& d) {
           !not_below(gas->viscosity()) || gas->bricks() < 1000)
         wrong("is of no smoke there is: its cells, how dark and rough it is and the air's warmth are above 0, what it keeps of its heat is over 0 and up to 1, and the rest not below 0");
       if (!b->reads() || std::ranges::none_of(*b->reads(), [](const S::BakeRead* r) { return r->what_as_BakeVent() != nullptr; })) wrong("is of a smoke that comes out of nothing");
+    } else if (const S::StiffSolver* stiff = b->solver_as_StiffSolver()) {
+      std::vector<std::vector<char>> had(gives);
+      for (std::uint32_t k = 0; k < gives; ++k)
+        if (const S::Table* t = b->gives()->Get(k) < count ? nodes->Get(b->gives()->Get(k))->kind_as_Table() : nullptr; t && t->rows() <= 10'000'000) had[k].resize(t->rows());
+      if (!stiff->things() || !stiff->things()->size()) wrong("is of no things");
+      for (std::uint32_t k = 0; stiff->things() && k < stiff->things()->size(); ++k) {
+        const S::StiffThing& t = *stiff->things()->Get(k);
+        const std::string which = "thing " + std::to_string(k) + " ";
+        const std::uint32_t rows = t.rows() ? t.rows()->size() : 0;
+        if (!t.of() || !t.of()->size()) wrong(which + "is made of nothing");
+        for (std::uint32_t j = 0; t.of() && j < t.of()->size(); ++j) {
+          std::int64_t a = t.of()->Get(j);
+          if (a >= count || !nodes->Get(std::uint32_t(a))->kind_as_Surface()) {
+            wrong(which + "is made of " + called(std::uint32_t(a)) + ", which is no surface");
+            continue;
+          }
+          while (a >= 0 && a != t.within()) a = nodes->Get(std::uint32_t(a))->parent() < a ? nodes->Get(std::uint32_t(a))->parent() : -1;
+          if (a < 0) wrong(which + "is made of " + called(t.of()->Get(j)) + ", which doesn't go where " + called(t.within()) + " goes");
+        }
+        if (t.within() >= count || (nodes->Get(t.within())->parent() < 0 ? kNone : std::uint32_t(nodes->Get(t.within())->parent())) != b->space())
+          wrong(which + "is " + called(t.within()) + ", which does not lie in the run's space itself");
+        if (t.to() >= gives) wrong(which + "has rows of a table that the run doesn't give");
+        else
+          for (std::uint32_t j = 0; j < rows; ++j) {
+            if (t.rows()->Get(j) >= had[t.to()].size()) wrong(which + "has row " + std::to_string(t.rows()->Get(j)) + ", which its table hasn't");
+            else if (had[t.to()][t.rows()->Get(j)]++) wrong(which + "has row " + std::to_string(t.rows()->Get(j)) + ", which another has too");
+            else continue;
+            break;
+          }
+        if (!rows) wrong(which + "has no row");
+        if (t.lead() != kNone && (t.lead() >= count || rows != 1 || nodes->Get(t.lead())->parent() != nodes->Get(std::min(t.within(), count - 1))->parent())) wrong(which + "is led by " + called(t.lead()) + ", which leads one thing beside which it lies");
+        if ((t.lead() == kNone) != (t.starts() != nullptr)) wrong(which + "has no place where it begins, or two");
+        if (!over(t.density()) || !not_below(t.friction()) || !(t.bounce() >= 0 && t.bounce() <= 1) || !not_below(t.roll()))
+          wrong(which + "is of no stuff there is: its density is above 0, its bounce from 0 to 1, and the rest not below 0");
+      }
+      for (std::uint32_t k = 0; k < gives; ++k)
+        if (std::ranges::count(had[k], 0)) wrong("gives " + called(b->gives()->Get(k)) + " samples of rows that are none of its things");
     } else {
       wrong("has no solver");
     }
@@ -124,12 +187,13 @@ bool check_bakes(const S::ScenePackage& pkg, ir::Diagnostics& d) {
       } else if (const S::BakeVent* v = r.what_as_BakeVent()) {
         if (v->node() >= count || !nodes->Get(v->node())->kind_as_Vent()) wrong(which + called(v->node()) + " as a vent");
         if (!not_below(v->ahead())) wrong(which + "a vent that begins no such time ahead as it says");
-        if (!b->solver_as_GasSolver()) wrong(which + "a vent, out of which no cloth comes");
+        if (!b->solver_as_GasSolver()) wrong(which + "a vent, out of which only smoke comes");
         for (std::uint32_t j = 0; v->of() && j < v->of()->size(); ++j)
           if (v->of()->Get(j) >= count || !nodes->Get(v->of()->Get(j))->kind_as_Surface()) wrong(which + called(v->of()->Get(j)) + " as what smoke comes out of, which is no surface");
       } else if (const S::BakePin* p = r.what_as_BakePin()) {
         if (p->node() >= count || !nodes->Get(p->node())->kind_as_Pin()) wrong(which + called(p->node()) + " as a pin");
         if (!p->points()) wrong(which + "a pin that holds no points");
+        if (b->solver_as_StiffSolver() && (p->with() != kNone || p->among() || p->far())) wrong(which + "a pin that holds a stiff thing to something: it goes with its lead");
         if (r.to() == kNone && gives > 1) wrong(which + "a pin without the thing whose points it holds");
         if (bool(p->among()) != bool(p->shares())) wrong(which + "a pin whose places lie among some points by no shares, or by shares of none");
         if (p->among() && (p->with() >= count || !nodes->Get(p->with())->kind_as_Surface())) wrong(which + "a pin whose places lie on " + called(p->with()) + ", which is no surface");
@@ -143,6 +207,7 @@ bool check_bakes(const S::ScenePackage& pkg, ir::Diagnostics& d) {
         }
       } else if (const S::BakeBody* q = r.what_as_BakeBody()) {
         if (q->node() >= count || !nodes->Get(q->node())->kind_as_Surface()) wrong(which + called(q->node()) + " as a body, which is no surface");
+        if (!not_below(q->friction()) || !(q->bounce() >= 0 && q->bounce() <= 1)) wrong(which + "a body of no stuff there is");
         for (std::int64_t a = q->node(); a >= 0 && a < std::int64_t(count); a = nodes->Get(std::uint32_t(a))->parent() < a ? nodes->Get(std::uint32_t(a))->parent() : -1)
           if (own.count(std::uint32_t(a))) {
             wrong(which + called(q->node()) + " as a body, which goes where the run itself goes");
@@ -162,10 +227,14 @@ bool check_bake_reads(const S::ScenePackage& pkg, const Graph& graph, const Read
   const S::Composition& comp = *pkg.composition();
   const auto& nodes = *comp.nodes();
   if (order.waits.empty()) return true;  // nothing reads anything
-  std::map<std::uint32_t, std::uint32_t> given;  // what is worked out, and by which run
+  std::map<std::uint32_t, std::uint32_t> given;  // what is worked out, and by which run: a shape, or where a thing is
   for (std::uint32_t i = 0; i < nodes.size(); ++i)
-    if (const S::Bake* b = nodes.Get(i)->kind_as_Bake())
-      for (const std::uint32_t g : *b->gives()) given[g] = i;
+    if (const S::Bake* b = nodes.Get(i)->kind_as_Bake()) {
+      if (const S::StiffSolver* stiff = b->solver_as_StiffSolver())
+        for (const S::StiffThing* t : *stiff->things()) given[t->within()] = i;
+      else
+        for (const std::uint32_t g : *b->gives()) given[g] = i;
+    }
   if (given.empty()) return true;
   const ValueRoots roots(comp);
   const std::vector<char> reading = reading_nodes(graph);
@@ -206,12 +275,16 @@ bool check_bake_reads(const S::ScenePackage& pkg, const Graph& graph, const Read
       else ask(node, K::Property, P::SampleTime);
     };
     ask(b->space() < nodes.size() ? b->space() : b->gives()->Get(0), K::Transform);
+    if (const S::StiffSolver* stiff = b->solver_as_StiffSolver())
+      for (const S::StiffThing* t : *stiff->things())
+        if (t->lead() < nodes.size()) ask(t->lead(), K::Transform);
     for (std::uint32_t k = 0; b->reads() && k < b->reads()->size(); ++k) {
       const S::BakeRead& r = *b->reads()->Get(k);
       if (const S::BakeWind* w = r.what_as_BakeWind()) {
         ask(w->node(), K::Property, P::Velocity), ask(w->node(), K::Property, P::Gusts), ask(w->node(), K::Paint);
       } else if (const S::BakePin* p = r.what_as_BakePin()) {
-        ask(p->node(), K::Property, P::Strength), ask(p->node(), K::Property, P::Slack);
+        ask(p->node(), K::Property, P::Strength);
+        if (!b->solver_as_StiffSolver()) ask(p->node(), K::Property, P::Slack);
         if (p->with() < nodes.size()) p->among() ? surface(p->with()) : ask(p->with(), K::Transform);
       } else if (const S::BakeBody* q = r.what_as_BakeBody()) {
         surface(q->node());
@@ -225,7 +298,9 @@ bool check_bake_reads(const S::ScenePackage& pkg, const Graph& graph, const Read
       const std::uint32_t at = next.front();
       next.pop_front();
       const EvalStep& step = order.order[at];
-      const auto of = step.kind == K::Geometry ? given.find(step.node) : given.end();
+      const bool stands = step.kind == K::Transform || (step.kind == K::Property && (step.property == P::Translation || step.property == P::Rotation));
+      auto of = step.kind == K::Geometry || stands ? given.find(step.node) : given.end();
+      if (of != given.end() && stands != (nodes.Get(of->second)->kind_as_Bake()->solver_as_StiffSolver() != nullptr)) of = given.end();
       if (of == given.end()) {
         for (const std::uint32_t w : order.waits[at]) need(w, at);
         if (step.kind == K::Property) need_reads(roots.property(step.node, step.property), at);

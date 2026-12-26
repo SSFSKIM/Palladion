@@ -143,6 +143,32 @@ TEST(Stiff, WhatIsLedCarriesWhatStandsOnItAndLetsItGo) {
   EXPECT_NEAR(at[30][1].at[0] - at[20][1].at[0], .1 * w * std::sin(w * 20 * h) * t, 2e-3) << "on the way that it had";
 }
 
+// What is thrown leaves from where and as fast as it is told.
+TEST(Stiff, WhatIsThrownGoesAsFastAsItIsTold) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  Stiff s = floor();
+  s.shapes.push_back(box(.1f, .05f, .02f));
+  s.bodies.push_back({1, 1, .5f, .2f, 0, {{0, 0, 3}}, {}});
+  s.steps = 12, s.tries = 0;
+  const auto plan = stiff_plan(s, [&](std::uint32_t n) {
+    StiffGiven g;
+    if (n > 5) return g;
+    StiffLed l;
+    l.body = 1, l.how = n < 5 ? StiffLed::How::Led : StiffLed::How::Thrown;
+    l.at0.place = l.at1.place = {0, 0, 3}, l.at0.turn = l.at1.turn = {.6f, 0, .8f, 0};
+    if (n == 5) l.going0 = {{4, 1, 0}, {0, 3, 0}};  // about its own middle axis, along which it stays
+    g.led = {l};
+    return g;
+  });
+  const auto at = all_of(*plan, *d);
+  const double t = 8 / 60.;
+  EXPECT_EQ(at[4][1].speed[0], 0);
+  EXPECT_NEAR(at[12][1].at[0], 4 * t, 1e-4);
+  EXPECT_NEAR(at[12][1].at[1], t, 1e-4);
+  EXPECT_NEAR(at[12][1].at[2], 3 - .5 * 9.81 * t * t, 1e-3);
+  EXPECT_NEAR(at[12][1].spin[1], 3, 1e-4);
+}
+
 // A cup by its faces, whose inside is a place, and marbles that fall into it.
 Stiff cup(std::uint32_t steps) {
   Stiff s = floor();

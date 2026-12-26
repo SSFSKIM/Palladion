@@ -608,6 +608,7 @@ class BakeSolver(object):
     NONE = 0
     ClothSolver = 1
     GasSolver = 2
+    StiffSolver = 3
 
 
 class BakeInput(object):
@@ -10224,7 +10225,8 @@ def BakeWindEnd(builder):
 
 
 
-# Points that are held, each to the place that it has at the first moment, which goes along with a node.
+# Points that are held, each to the place that it has at the first moment, which goes along with a node. Of stiff bodies: rows of a
+# table that it gives, each of which goes with its `lead` for as long as the Pin's Strength is over 0.
 class BakePin(object):
     __slots__ = ['_tab']
 
@@ -10360,11 +10362,31 @@ class BakeBody(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 0
 
+    # BakeBody
+    def Friction(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.5
+
+    # BakeBody
+    def Bounce(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.2
+
 def BakeBodyStart(builder):
-    builder.StartObject(1)
+    builder.StartObject(3)
 
 def BakeBodyAddNode(builder, node):
     builder.PrependUint32Slot(0, node, 0)
+
+def BakeBodyAddFriction(builder, friction):
+    builder.PrependFloat64Slot(1, friction, 0.5)
+
+def BakeBodyAddBounce(builder, bounce):
+    builder.PrependFloat64Slot(2, bounce, 0.2)
 
 def BakeBodyEnd(builder):
     return builder.EndObject()
@@ -10906,6 +10928,301 @@ def FabricAddLoss(builder, loss):
     builder.PrependFloat64Slot(7, loss, 0.0)
 
 def FabricEnd(builder):
+    return builder.EndObject()
+
+
+
+# Things that move as wholes and push each other: solids and meshes that fall, slide, stack and roll. What it gives are Tables, whose
+# Sampled columns are these four in their order: "place" (a Place 3 wide), "turn" (a Turn), "speed" and "spin" (Numbers 3 wide, the
+# rates of the two), in the run's space.
+class StiffSolver(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = StiffSolver()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsStiffSolver(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def StiffSolverBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # StiffSolver
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # StiffSolver
+    def Things(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = StiffThing()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # StiffSolver
+    def ThingsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # StiffSolver
+    def ThingsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        return o == 0
+
+def StiffSolverStart(builder):
+    builder.StartObject(1)
+
+def StiffSolverAddThings(builder, things):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(things), 0)
+
+def StiffSolverStartThingsVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def StiffSolverEnd(builder):
+    return builder.EndObject()
+
+
+
+# One thing, or many that look alike. It weighs `mass`, or as much as what it is made of.
+class StiffThing(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = StiffThing()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsStiffThing(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def StiffThingBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # StiffThing
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # StiffThing
+    def Of(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # StiffThing
+    def OfAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint32Flags, o)
+        return 0
+
+    # StiffThing
+    def OfLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # StiffThing
+    def OfIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        return o == 0
+
+    # StiffThing
+    def Within(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # StiffThing
+    def To(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # StiffThing
+    def Rows(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # StiffThing
+    def RowsAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint32Flags, o)
+        return 0
+
+    # StiffThing
+    def RowsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # StiffThing
+    def RowsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        return o == 0
+
+    # StiffThing
+    def Lead(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # StiffThing
+    def Starts(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = ResourceRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # StiffThing
+    def Goes(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = ResourceRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # StiffThing
+    def Masses(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = ResourceRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # StiffThing
+    def Density(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 1000.0
+
+    # StiffThing
+    def Friction(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.5
+
+    # StiffThing
+    def Bounce(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.2
+
+    # StiffThing
+    def Roll(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # StiffThing
+    def Size(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(28))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Vec3()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # StiffThing
+    def Middle(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(30))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Vec3()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+def StiffThingStart(builder):
+    builder.StartObject(14)
+
+def StiffThingAddOf(builder, of):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(of), 0)
+
+def StiffThingStartOfVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def StiffThingAddWithin(builder, within):
+    builder.PrependUint32Slot(1, within, 0)
+
+def StiffThingAddTo(builder, to):
+    builder.PrependUint32Slot(2, to, 0)
+
+def StiffThingAddRows(builder, rows):
+    builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(rows), 0)
+
+def StiffThingStartRowsVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def StiffThingAddLead(builder, lead):
+    builder.PrependUint32Slot(4, lead, 4294967295)
+
+def StiffThingAddStarts(builder, starts):
+    builder.PrependStructSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(starts), 0)
+
+def StiffThingAddGoes(builder, goes):
+    builder.PrependStructSlot(6, flatbuffers.number_types.UOffsetTFlags.py_type(goes), 0)
+
+def StiffThingAddMasses(builder, masses):
+    builder.PrependStructSlot(7, flatbuffers.number_types.UOffsetTFlags.py_type(masses), 0)
+
+def StiffThingAddDensity(builder, density):
+    builder.PrependFloat64Slot(8, density, 1000.0)
+
+def StiffThingAddFriction(builder, friction):
+    builder.PrependFloat64Slot(9, friction, 0.5)
+
+def StiffThingAddBounce(builder, bounce):
+    builder.PrependFloat64Slot(10, bounce, 0.2)
+
+def StiffThingAddRoll(builder, roll):
+    builder.PrependFloat64Slot(11, roll, 0.0)
+
+def StiffThingAddSize(builder, size):
+    builder.PrependStructSlot(12, flatbuffers.number_types.UOffsetTFlags.py_type(size), 0)
+
+def StiffThingAddMiddle(builder, middle):
+    builder.PrependStructSlot(13, flatbuffers.number_types.UOffsetTFlags.py_type(middle), 0)
+
+def StiffThingEnd(builder):
     return builder.EndObject()
 
 

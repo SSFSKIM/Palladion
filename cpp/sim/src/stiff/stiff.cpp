@@ -442,8 +442,9 @@ class StiffSolver final : public Solver {
       if (l.body >= n_) throw std::runtime_error("a step of stiff bodies names a body that there is not");
       Led r;
       r.how = std::uint32_t(l.how), r.push = l.push, r.twist = l.twist;
-      if (l.how == StiffLed::How::Led) {
-        const State a = state_of(f_, l.body, l.at0, l.going0), b = state_of(f_, l.body, l.at1, l.going1);
+      if (l.how == StiffLed::How::Led || l.how == StiffLed::How::Thrown) {
+        const bool led = l.how == StiffLed::How::Led;
+        const State a = state_of(f_, l.body, l.at0, l.going0), b = led ? state_of(f_, l.body, l.at1, l.going1) : a;
         const double side = a.q[0] * b.q[0] + a.q[1] * b.q[1] + a.q[2] * b.q[2] + a.q[3] * b.q[3] < 0 ? -1 : 1;
         const auto rate = [](const State& s, double k) {
           const Q4 q = times({0, s.w[0], s.w[1], s.w[2]}, s.q);

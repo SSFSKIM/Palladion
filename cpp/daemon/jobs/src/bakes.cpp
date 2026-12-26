@@ -18,6 +18,7 @@
 #include "palladion/ir/shape_block.h"
 #include "palladion/sim/cloth.h"
 #include "palladion/sim/gas.h"
+#include "palladion/sim/stiff.h"
 #include "palladion/daemon/jobs/points_text.h"
 
 namespace palladion::daemon::jobs::detail {
@@ -1170,6 +1171,388 @@ std::unique_ptr<sim::Plan> gas_run(const Setup& u, const S::GasSolver& solver) {
   return sim::gas_plan(std::move(gas), [given = std::move(given)](std::uint32_t n) { return given.at(n); });
 }
 
+// ---- A run of stiff bodies ------------------------------------------------------------------------------------------------
+
+constexpr std::size_t kNumbers = 13;  // of a body in a sample: place, turn (x y z w), speed, spin
+
+/// A quaternion w x y z of a turn, by whichever of its numbers is the largest.
+std::array<float, 4> quaternion(const std::array<V3, 3>& r) {
+  const double all[4]{r[0][0] + r[1][1] + r[2][2], r[0][0] - r[1][1] - r[2][2], r[1][1] - r[0][0] - r[2][2], r[2][2] - r[0][0] - r[1][1]};
+  const std::size_t most = std::size_t(std::max_element(all, all + 4) - all);
+  const double s = 2 * std::sqrt(std::max(1 + all[most], 0.)), x = r[2][1] - r[1][2], y = r[0][2] - r[2][0], z = r[1][0] - r[0][1], xy = r[0][1] + r[1][0], xz = r[0][2] + r[2][0], yz = r[1][2] + r[2][1];
+  const std::array<double, 4> q = most == 0 ? std::array{s / 4, x / s, y / s, z / s} : most == 1 ? std::array{x / s, s / 4, xy / s, xz / s} : most == 2 ? std::array{y / s, xy / s, s / 4, yz / s} : std::array{z / s, xz / s, yz / s, s / 4};
+  std::array<float, 4> out;
+  for (std::size_t k = 0; k < 4; ++k) out[k] = float(held(q[k], kPlace));
+  return out;
+}
+sim::StiffPose stiff(const Pose& p) { return {three(p.at, kPlace), quaternion(p.turn)}; }
+/// How it goes from one pose to another in so many seconds.
+sim::StiffSpeed stiff_speed(const Pose& a, const Pose& b, double seconds) {
+  return {three(times(less(b.at, a.at), 1 / seconds), kRate), three(times(turned(a.turn, turn_between(a.turn, b.turn)), 1 / seconds), kRate)};
+}
+
+/// The same shape told by its numbers, where its points are those of a ball, or of a box or a can along its axes; else as it is.
+/// These touch as what they are and not as the faces that they are drawn with.
+void told_by_numbers(sim::StiffShape& s) {
+  using Kind = sim::StiffShape::Kind;
+  std::array<float, 3> low = s.points[0], high = low;
+  for (const auto& p : s.points)
+    for (std::size_t a = 0; a < 3; ++a) low[a] = std::min(low[a], p[a]), high[a] = std::max(high[a], p[a]);
+  std::array<float, 3> half;
+  for (std::size_t a = 0; a < 3; ++a) half[a] = (high[a] - low[a]) / 2;
+  const float size = std::max({half[0], half[1], half[2]}), near = 2e-4f * size;
+  for (std::size_t a = 0; a < 3; ++a)
+    if (std::abs(high[a] + low[a]) > near) return;  // its middle is elsewhere than its origin
+  // How far each face is from the middle, for a solid whose corners are right may lack one.
+  double volume = 0;
+  for (const auto& f : s.faces) {
+    const auto &a = s.points[f[0]], &b = s.points[f[1]], &c = s.points[f[2]];
+    volume += (a[0] * (double(b[1]) * c[2] - double(b[2]) * c[1]) + a[1] * (double(b[2]) * c[0] - double(b[0]) * c[2]) + a[2] * (double(b[0]) * c[1] - double(b[1]) * c[0])) / 6;
+  }
+  const auto all = [&](auto&& holds) { return std::ranges::all_of(s.points, holds); };
+  const auto off = [](float x, float to) { return std::abs(std::abs(x) - to); };
+  const auto is = [&](Kind kind, std::array<float, 3> by) { s.kind = kind, s.size = by, s.points.clear(), s.faces.clear(); };
+  if (volume > .999 * 8 * half[0] * half[1] * half[2] && all([&](const auto& p) { return off(p[0], half[0]) < near || off(p[1], half[1]) < near || off(p[2], half[2]) < near; }))
+    return is(Kind::Box, half);
+  if (std::abs(half[0] - half[1]) > .01f * size) return;
+  if (s.points.size() >= 40 && std::abs(half[0] - half[2]) < .01f * size && volume > .96 * 4.18879 * std::pow(size, 3) && all([&](const auto& p) { return std::abs(std::hypot(p[0], p[1], p[2]) - size) < .002f * size; }))
+    return is(Kind::Ball, {size, 0, 0});
+  const float r = std::max(half[0], half[1]);
+  if (s.points.size() >= 32 && volume > .97 * 6.28318 * r * r * half[2] && all([&](const auto& p) { return std::hypot(p[0], p[1]) < 1.002f * r && (off(p[2], half[2]) < near || std::abs(std::hypot(p[0], p[1]) - r) < .002f * r); }))
+    return is(Kind::Can, {r, half[2], 0});
+}
+
+std::unique_ptr<sim::Plan> stiff_run(const Setup& u, const S::StiffSolver& solver, BakeRows& told) {
+  const S::Bake& b = u.bake;
+  if (b.moments() != 1) not_yet("reads the scene at more than the ends of its steps, which is not done yet");
+  if (b.settle()) refuse("has things that fall before the scene begins");
+  const std::int64_t first = u.moment(0), last = u.moment(u.last()), little = std::max<std::int64_t>(b.step() / 64, 1);
+  const eval::EvaluatedScene begins = u.evaluator.evaluate_as(b.gives()->Get(0), first);
+  const auto in_metres = [&](Mat4 m) {
+    for (std::size_t k = 0; k < 15; ++k) m[k] *= k % 4 == 3 ? 1 : b.metres();
+    return m;
+  };
+  // The space that they lie in stands: its turn and its size are not theirs.
+  Pose space;
+  told.unit = b.metres();
+  if (b.space() != kNone) {
+    const auto p = pose_of(in_metres(begins.nodes[b.space()].world));
+    if (!p) not_yet("lies in a space that is stretched, skewed or mirrored");
+    space = p->first, told.unit = p->second;
+  }
+  const auto placed = [&](const Mat4& world) -> std::optional<std::pair<Pose, double>> {  // in that space, in metres
+    auto p = pose_of(world);
+    if (p) p->first = {after(transposed(space.turn), p->first.turn), turned_back(space.turn, less(p->first.at, space.at))};
+    return p;
+  };
+  const Mat4 into = [&] {
+    Mat4 m{};
+    const V3 at = turned_back(space.turn, space.at);
+    for (std::size_t r = 0; r < 3; ++r) {
+      for (std::size_t c = 0; c < 3; ++c) m[4 * c + r] = space.turn[c][r];
+      m[12 + r] = -at[r];
+    }
+    m[15] = 1;
+    return m;
+  }();
+
+  sim::Stiff run;
+  run.step = eval::FrameGrid::seconds(b.step()), run.steps = b.steps();
+  told.body.resize(b.gives()->size());
+  for (std::size_t g = 0; g < told.body.size(); ++g) told.body[g].resize(u.comp.nodes()->Get(b.gives()->Get(std::uint32_t(g)))->kind_as_Table()->rows());
+
+  // The skin of a surface as it is when the run begins.
+  const auto skin_at_first = [&](std::uint32_t node) {
+    Skin skin = skin_of(u, node);
+    const S::Surface& f = *u.comp.nodes()->Get(node)->kind_as_Surface();
+    if (skin.at.empty()) points_of(u, Bent{.node = node, .mesh = f.source_as_SampledMesh(), .skin = f.source_as_SkinnedMesh() != nullptr}, Moment{0, 0, 0, false, first, first}, skin.at.emplace_back(), nullptr);
+    return skin;
+  };
+  std::map<std::vector<std::uint8_t>, std::uint32_t> known;  // things that look alike are of one shape
+  const auto shape_of = [&](sim::StiffShape s) {
+    std::vector<std::uint8_t> key(1, std::uint8_t(s.kind));
+    const auto put = [&](const void* p, std::size_t bytes) { key.insert(key.end(), static_cast<const std::uint8_t*>(p), static_cast<const std::uint8_t*>(p) + bytes); };
+    put(&s.size, sizeof s.size), put(s.points.data(), s.points.size() * sizeof s.points[0]), put(s.faces.data(), s.faces.size() * sizeof s.faces[0]);
+    const auto [at, fresh] = known.try_emplace(std::move(key), std::uint32_t(run.shapes.size()));
+    if (fresh) run.shapes.push_back(std::move(s));
+    return at->second;
+  };
+
+  // The things that are loose, or will be.
+  struct Lead { std::uint32_t body, node, within; Pose at; const float* goes; V3 middle; };
+  std::vector<Lead> leads;
+  std::map<std::uint32_t, double> weighs;  // of a shape, how much there is of it
+  for (std::uint32_t k = 0; k < solver.things()->size(); ++k) {
+    const S::StiffThing& t = *solver.things()->Get(k);
+    const std::string name = called(u.comp, t.within());
+    const bool copies = u.comp.nodes()->Get(t.within())->kind_as_Copies() != nullptr;
+    const V3 middle = t.middle() ? V3{t.middle()->x(), t.middle()->y(), t.middle()->z()} : V3{};
+    sim::StiffShape shape;
+    shape.kind = sim::StiffShape::Kind::Mesh;
+    std::string open;
+    for (const std::uint32_t look : *t.of()) {
+      if (worked_out(u.comp, look)) not_yet("has " + called(u.comp, look) + " as a stiff thing, and that is worked out itself");
+      Mat4 m{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+      for (std::int64_t a = look; a != t.within(); a = u.comp.nodes()->Get(std::uint32_t(a))->parent()) m = times(begins.nodes[std::size_t(a)].local, m);
+      const auto &skew = begins.nodes[t.within()][S::PropertyId::Skew], &scale = begins.nodes[t.within()][S::PropertyId::Scale];
+      const S::Vec3* size = t.size();
+      const V3 by = copies ? size ? V3{size->x(), size->y(), size->z()} : V3{1, 1, 1} : V3{scale[0], scale[1], scale[2]};
+      const auto lean = copies ? std::array<double, 4>{} : skew;
+      m = times({by[0], 0, 0, 0, lean[0] * by[1], by[1], 0, 0, lean[1] * by[2], lean[2] * by[2], by[2], 0, -middle[0], -middle[1], -middle[2], 1}, m);
+      for (std::size_t j = 0; j < 15; ++j) m[j] *= j % 4 == 3 ? 1 : told.unit;
+      std::vector<std::uint32_t> picks;
+      sim::ClothBody q = body_of(called(u.comp, look), skin_at_first(look), rows(m, kPlace), false, picks);
+      if (q.open) {
+        open = called(u.comp, look);
+        continue;
+      }
+      const std::uint32_t from = std::uint32_t(shape.points.size());
+      shape.points.insert(shape.points.end(), q.points.begin(), q.points.end());
+      for (const auto& f : q.faces) shape.faces.push_back({from + f[0], from + f[1], from + f[2]});
+    }
+    if (shape.faces.empty()) refuse("has " + name + " among its things, whose surface (" + open + ") has a rim and no inside, and so no weight: a sheet is cloth or something that others touch; give it a thickness");
+    told_by_numbers(shape);
+    const std::uint32_t looks = shape_of(std::move(shape));
+    if (const auto [at, fresh] = weighs.try_emplace(looks, 0); fresh && !t.masses()) {
+      try {
+        at->second = sim::stiff_weight(run.shapes[looks]).volume;
+      } catch (const std::runtime_error& e) {
+        refuse("has " + name + " among its things, which can't be weighed: " + e.what());
+      }
+    }
+    const std::uint32_t count = t.rows()->size();
+    const auto numbers = [&](const S::ResourceRef* r, std::size_t each, const char* what) { return r ? singles(u.container, r, each * count, what).data() : nullptr; };
+    const float *starts = numbers(t.starts(), 7, "where its things begin"), *goes = numbers(t.goes(), 6, "how fast its things go"), *masses = numbers(t.masses(), 1, "what its things weigh");
+    for (std::uint32_t j = 0; j < count; ++j) {
+      sim::StiffBody one;
+      one.shape = looks, one.mass = masses ? masses[j] : t.density() * weighs.at(looks);
+      if (!(one.mass > 0)) refuse("has " + name + " among its things, which weighs nothing");
+      one.friction = float(t.friction()), one.bounce = float(t.bounce()), one.roll = float(t.roll());
+      if (goes) one.going = {{goes[6 * j], goes[6 * j + 1], goes[6 * j + 2]}, {goes[6 * j + 3], goes[6 * j + 4], goes[6 * j + 5]}};
+      const std::uint32_t body = std::uint32_t(run.bodies.size());
+      if (starts) {
+        const float* s = starts + 7 * j;
+        for (std::size_t a = 0; a < 3; ++a) one.start.place[a] = float(s[a] * told.unit);
+        one.start.turn = {s[6], s[3], s[4], s[5]};
+      } else {
+        const auto p = placed(in_metres(begins.nodes[t.lead()].world));
+        if (!p) not_yet("has " + name + " among its things, which is stretched, skewed or mirrored by what it lies in");
+        Lead& l = leads.emplace_back(Lead{body, t.lead(), t.within(), p->first, goes ? goes + 6 * j : nullptr, times(middle, told.unit)});
+        l.at.at = plus(l.at.at, turned(l.at.turn, l.middle));
+        one.start = stiff(l.at);
+      }
+      told.body[t.to()][t.rows()->Get(j)] = body;
+      for (const float v : one.start.place) told.start.push_back(v);
+      for (const std::size_t a : {1, 2, 3, 0}) told.start.push_back(one.start.turn[a]);
+      for (const float v : one.going.speed) told.start.push_back(v);
+      for (const float v : one.going.spin) told.start.push_back(v);
+      run.bodies.push_back(one);
+    }
+  }
+  const std::size_t loose = run.bodies.size();
+
+  // What the scene holds or moves: when the pins hold, then where what they hold is, and what is touched.
+  struct Pinned { std::vector<std::uint32_t> bodies; };
+  std::vector<Pinned> pins;
+  std::vector<std::pair<std::uint32_t, S::PropertyId>> strengths;
+  std::vector<const S::BakeBody*> touched;
+  for (std::uint32_t k = 0; b.reads() && k < b.reads()->size(); ++k) {
+    const S::BakeRead& r = *b.reads()->Get(k);
+    if (const S::BakePin* p = r.what_as_BakePin()) {
+      Pinned& to = pins.emplace_back();
+      strengths.push_back({p->node(), S::PropertyId::Strength});
+      const auto& of = told.body[r.to() == kNone ? 0 : r.to()];
+      const auto* held = resource<S::RowList>(u.container, p->points())->rows();
+      for (std::uint32_t j = 0; held && j < held->size(); ++j) {
+        if (held->Get(j) >= of.size()) refuse("has a pin that holds row " + std::to_string(held->Get(j)) + " of " + std::to_string(of.size()));
+        to.bodies.push_back(of[held->Get(j)]);
+      }
+    } else if (const S::BakeBody* q = r.what_as_BakeBody()) {
+      touched.push_back(q);
+    } else {
+      not_yet("reads something that stiff bodies don't: they are pushed by each other, by what they touch and by their weight");
+    }
+  }
+  // Of each body the last step in which it is held; 0: it never is. One that is held just before a step's end goes with it to there.
+  // One that isn't seen then, as it isn't on yet or is off again, isn't there.
+  std::vector<std::uint32_t> until(loose, 0);
+  std::vector<std::vector<char>> there(leads.size());
+  {
+    std::vector<std::uint32_t> withins;
+    const std::size_t sizes = strengths.size();
+    for (const Lead& l : leads) withins.push_back(l.within), strengths.push_back({l.within, S::PropertyId::Scale});
+    Times when(u.evaluator, {}, strengths, {}, withins, {}, b);
+    when.want(first);
+    for (std::uint32_t n = 1; n <= u.last(); ++n) when.want(u.moment(n) - little);
+    when.look();
+    for (std::size_t k = 0; k < leads.size(); ++k) {
+      there[k].push_back(1);
+      for (std::uint32_t n = 1; n <= u.last(); ++n) {
+        const Seen& s = when[u.moment(n) - little];
+        there[k].push_back(s.shown[k]);
+        if (s.values[sizes + k] != when[first].values[sizes + k]) not_yet("has " + called(u.comp, leads[k].within) + " among its things, which grows or shrinks at " + std::to_string(eval::FrameGrid::seconds(u.moment(n))) + " s, and what is stiff keeps its size");
+      }
+    }
+    for (std::size_t p = 0; p < pins.size(); ++p) {
+      std::uint32_t to = 0;
+      bool gone = false;
+      for (std::uint32_t n = 1; n <= u.last(); ++n) {
+        const bool holds = when[u.moment(n) - little].values[p][0] > 0;
+        if (holds && gone) not_yet("is taken hold of again at " + std::to_string(eval::FrameGrid::seconds(u.moment(n))) + " s, after it was let go");
+        gone = gone || !holds;
+        if (holds) to = n;
+      }
+      for (const std::uint32_t body : pins[p].bodies) until[body] = std::max(until[body], to);
+    }
+  }
+  std::vector<std::uint32_t> nodes;
+  std::vector<const Lead*> led;
+  std::uint32_t most = 0;
+  std::size_t held_ones = 0;
+  for (const Lead& l : leads) {
+    const bool moves = !u.evaluator.stands_still(l.node);
+    held_ones += until[l.body] > 0;
+    if (until[l.body] || moves) led.push_back(&l), nodes.push_back(l.node), most = moves ? u.last() : std::max(most, until[l.body]);
+  }
+  if (std::size_t(std::ranges::count_if(until, [](std::uint32_t n) { return n > 0; })) != held_ones) not_yet("has copies that are held; what is held is a thing of its own");
+  if (b.space() != kNone) nodes.push_back(b.space());
+  std::vector<std::size_t> asked(touched.size(), kNone);
+  std::vector<std::uint32_t> formulas;
+  for (std::size_t q = 0; q < touched.size(); ++q) {
+    nodes.push_back(touched[q]->node());
+    const S::Surface& s = *u.comp.nodes()->Get(touched[q]->node())->kind_as_Surface();
+    if (s.source_as_ParametricSurface() || s.source_as_SkinnedMesh()) asked[q] = formulas.size(), formulas.push_back(touched[q]->node());
+    if (s.source_as_SampledMesh() && worked_out(u.comp, touched[q]->node())) not_yet("touches " + called(u.comp, touched[q]->node()) + ", which is worked out itself; two that act on each other are not done yet");
+  }
+  Times see(u.evaluator, nodes, {}, {}, {}, formulas, b);
+  const bool moves = !formulas.empty() || std::any_of(nodes.begin() + std::ptrdiff_t(led.size()), nodes.end(), [&](std::uint32_t n) { return !u.evaluator.stands_still(n); });
+  see.want(first);
+  for (std::uint32_t n = 1; n <= (moves ? u.last() : most); ++n) see.want(u.moment(n)), see.want(u.moment(n - 1) + little), see.want(u.moment(n) - little);
+  see.look();
+  std::size_t at = led.size();
+  if (b.space() != kNone && see.goes(at++, first, last)) not_yet("lies in a space that moves. Let the things lie in the scene itself, and give what they stand on in touches=");
+
+  struct Body { std::uint32_t body; std::size_t node; Mat4 back; };
+  std::vector<Body> moved;
+  for (std::size_t q = 0; q < touched.size(); ++q, ++at) {
+    const std::uint32_t node = touched[q]->node();
+    const std::string name = called(u.comp, node);
+    if (asked[q] != kNone && std::ranges::any_of(see.all(), [&](const auto& m) { return m.second.formulas[asked[q]] != see[first].formulas[asked[q]]; })) not_yet("touches " + name + ", whose points move by themselves, which is not done yet; what is moved and turned whole is");
+    if (const S::SampledMesh* m = u.comp.nodes()->Get(node)->kind_as_Surface()->source_as_SampledMesh(); m && m->samples()->size() > 1) not_yet("touches " + name + ", whose points move by themselves, which is not done yet; what is moved and turned whole is");
+    std::vector<std::uint32_t> picks;
+    sim::ClothBody skin = body_of(name, skin_at_first(node), rows(times(into, see[first].world[at]), kPlace), false, picks);
+    sim::StiffShape s;
+    s.kind = sim::StiffShape::Kind::Mesh, s.points = std::move(skin.points), s.faces = std::move(skin.faces), s.open = skin.open;
+    // It is of its own kind about its middle: a table is a box wherever it stands.
+    std::array<float, 3> low = s.points[0], high = low;
+    for (const auto& p : s.points)
+      for (std::size_t a = 0; a < 3; ++a) low[a] = std::min(low[a], p[a]), high[a] = std::max(high[a], p[a]);
+    sim::StiffBody one;
+    const auto mid = [&](std::size_t a) { return (low[a] + high[a]) / 2; };
+    for (auto& p : s.points)
+      for (std::size_t a = 0; a < 3; ++a) p[a] -= mid(a);
+    for (std::size_t a = 0; a < 3; ++a) one.start.place[a] = mid(a);
+    if (!s.open) told_by_numbers(s);
+    one.shape = shape_of(std::move(s)), one.friction = float(touched[q]->friction()), one.bounce = float(touched[q]->bounce());
+    if (see.goes(at, first, last)) {
+      const auto to_first = back(times(into, see[first].world[at]));
+      if (!to_first) refuse("touches " + name + ", which has no size when it begins");
+      Mat4 shift{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, one.start.place[0], one.start.place[1], one.start.place[2], 1};
+      moved.push_back({std::uint32_t(run.bodies.size()), at, times(*to_first, shift)});
+    }
+    run.bodies.push_back(one);
+  }
+
+  std::vector<sim::StiffGiven> given(u.last() + 1);
+  const S::Vec3* const g = b.gravity();
+  for (std::uint32_t n = 1; n <= u.last(); ++n) {
+    sim::StiffGiven& now = given[n];
+    now.gravity = g ? three(turned_back(space.turn, {g->x(), g->y(), g->z()}), kPlace) : std::array<float, 3>{};
+    const std::int64_t t0 = u.moment(n - 1), t1 = u.moment(n);
+    const double beside = eval::FrameGrid::seconds(little);
+    const auto leads_it = [&](std::uint32_t body, auto&& pose) {
+      sim::StiffLed l;
+      l.body = body, l.how = sim::StiffLed::How::Led;
+      const Pose a = pose(t0), a1 = pose(t0 + little), c0 = pose(t1 - little), c = pose(t1);
+      l.at0 = stiff(a), l.at1 = stiff(c), l.going0 = stiff_speed(a, a1, beside), l.going1 = stiff_speed(c0, c, beside);
+      const auto far = [](const sim::StiffSpeed& s) { return double(std::hypot(s.speed[0], s.speed[1], s.speed[2]) + std::hypot(s.spin[0], s.spin[1], s.spin[2])); };
+      const double whole = length(less(c.at, a.at)) + length(turn_between(a.turn, c.turn)), begins_at = far(l.going0) * run.step, ends_at = far(l.going1) * run.step;
+      const bool leaps0 = leaps(begins_at, whole, ends_at), leaps1 = leaps(ends_at, whole, begins_at);
+      if (leaps0) l.going0 = {};
+      if (leaps1) l.going1 = {};
+      if (leaps0 || leaps1) l.at0 = l.at1;  // what leaps is there at once, and pushes nothing on its way
+      for (const auto& v : {l.at0.place, l.at1.place, l.going0.speed, l.going0.spin, l.going1.speed, l.going1.spin})
+        for (const float x : v)
+          if (!std::isfinite(x)) refuse("is led by, or touches, something that is nowhere at " + std::to_string(eval::FrameGrid::seconds(t1)) + " s");
+      now.led.push_back(l);
+    };
+    for (std::size_t j = 0, k = 0; j < leads.size(); ++j) {  // k: which of those that are looked at
+      const Lead& l = leads[j];
+      const bool looked = k < led.size() && led[k] == &l;
+      const std::size_t at = looked ? k++ : 0;
+      const auto pose = [&](std::int64_t t) {
+        if (!looked) return l.at;
+        auto p = placed(see[t].world[at]);
+        if (!p) not_yet("has " + called(u.comp, l.within) + " among its things, which is stretched, skewed or mirrored at " + std::to_string(eval::FrameGrid::seconds(t)) + " s");
+        p->first.at = plus(p->first.at, turned(p->first.turn, l.middle));
+        return p->first;
+      };
+      const std::uint32_t held_until = until[l.body];
+      if (looked && n > held_until + 1 && n > 1 && !alike(see[t1].world[at], see[u.moment(std::max(held_until + 1, 1u))].world[at]))
+        refuse("has " + called(u.comp, l.within) + " among its things, which is loose from " + std::to_string(eval::FrameGrid::seconds(u.moment(held_until))) + " s on and is moved by hand at " +
+               std::to_string(eval::FrameGrid::seconds(t1)) + " s: move it before it is let go, or let it be held until then (held=)");
+      const auto to_body = [&](sim::StiffLed::How how) {
+        sim::StiffLed t;
+        t.body = l.body, t.how = how;
+        if (how == sim::StiffLed::How::Thrown) t.at0 = t.at1 = stiff(pose(t0)), t.going0 = run.bodies[l.body].going;
+        now.led.push_back(t);
+      };
+      if (!there[j][n]) to_body(sim::StiffLed::How::Away);
+      else if (n <= held_until) leads_it(l.body, pose);
+      else if (!there[j][n - 1] || (n == held_until + 1 && n > 1 && l.goes)) to_body(sim::StiffLed::How::Thrown);
+    }
+    for (const Body& q : moved)
+      leads_it(q.body, [&](std::int64_t t) {
+        const auto p = pose_of(times(times(into, see[t].world[q.node]), q.back));
+        if (!p || std::abs(p->second - 1) > 1e-6) not_yet("touches " + called(u.comp, nodes[q.node]) + ", which grows, shrinks or is stretched at " + std::to_string(eval::FrameGrid::seconds(t)) + " s; what is moved and turned is worked out");
+        return p->first;
+      });
+    std::ranges::sort(now.led, {}, &sim::StiffLed::body);
+  }
+  for (const Lead& l : leads)
+    if (until[l.body]) run.bodies[l.body].going = {};  // it goes as it is led
+  return sim::stiff_plan(std::move(run), [given = std::move(given)](std::uint32_t n) { return given.at(n); });
+}
+
+/// Puts samples of a table's four columns into the package, 64 moments a piece, as a table is loaded in pieces. `of`: the bodies' numbers at a moment.
+void put_rows(ir::PackageBuild& build, S::TableT& table, const std::vector<std::uint32_t>& body, double unit, std::uint32_t count, const std::function<std::vector<float>(std::uint32_t)>& of) {
+  constexpr std::array<std::pair<std::size_t, std::size_t>, 4> kColumns{{{0, 3}, {3, 4}, {7, 3}, {10, 3}}};
+  constexpr std::uint32_t kPiece = 64;
+  table.samples.clear();
+  for (std::uint32_t from = 0; from < count; from += kPiece) {
+    const std::uint32_t many = std::min(kPiece, count - from);
+    std::array<std::vector<float>, 4> values;
+    for (std::size_t c = 0; c < 4; ++c) values[c].reserve(std::size_t(many) * body.size() * kColumns[c].second);
+    for (std::uint32_t n = from; n < from + many; ++n) {
+      const std::vector<float> all = of(n);
+      for (std::size_t c = 0; c < 4; ++c)
+        for (const std::uint32_t i : body)
+          for (std::size_t k = 0; k < kColumns[c].second; ++k) {
+            const float v = all.at(kNumbers * i + kColumns[c].first + k);
+            values[c].push_back(c % 2 == 0 && unit != 1 ? float(v / unit) : v);
+          }
+    }
+    auto piece = std::make_unique<S::TableSamplesT>();
+    piece->count = many;
+    for (const std::vector<float>& v : values) {
+      flatbuffers::FlatBufferBuilder fbb(4 * v.size() + 64);
+      fbb.Finish(S::CreateColumnDataDirect(fbb, &v));
+      piece->values.push_back(S::ResourceRef(build.add_resource({fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()})));
+    }
+    table.samples.push_back(std::move(piece));
+  }
+}
+
 // Every place in a package that names a blob by its number (package.fbs, "an index into ScenePackage.blobs").
 template <class F>
 void each_blob(S::ScenePackageT& p, F&& f) {
@@ -1217,6 +1600,7 @@ bool bake_runs(const S::ScenePackage& package, const ir::Container& container, c
       const Setup u{comp, container, evaluator, blobs, *b};
       if (const S::ClothSolver* cloth = b->solver_as_ClothSolver()) run.plan = cloth_run(u, *cloth);
       else if (const S::GasSolver* gas = b->solver_as_GasSolver()) run.plan = gas_run(u, *gas);
+      else if (const S::StiffSolver* stiff = b->solver_as_StiffSolver()) run.plan = stiff_run(u, *stiff, run.rows);
       else not_yet("has a solver that there is not");
       run.names = std::make_unique<const sim::Names>(*run.plan);
       out.push_back(std::move(run));
@@ -1305,6 +1689,8 @@ bool bakes_stage(ir::PackageBuild& build, const std::filesystem::path& root, ir:
     S::BakeT& bake = *object.composition->nodes[run.state.node]->kind.AsBake();
     const ir::Hash& start = run.names->names[0];
     bake.run = std::make_unique<S::Hash256>(flatbuffers::span<const std::uint8_t, 32>(start.bytes));
+    const auto table = [&](std::size_t g) -> S::TableT& { return *object.composition->nodes[run.gives[g]]->kind.AsTable(); };
+    for (std::size_t g = 0; g < run.rows.body.size(); ++g) put_rows(build, table(g), run.rows.body[g], run.rows.unit, 1, [&](std::uint32_t) { return run.rows.start; });
     if (root.empty()) continue;  // the blob stage says what is missing then
     const std::unique_ptr<const sim::List> kept = list_of(root, start, *container->package()->composition()->nodes()->Get(run.state.node), run.state.called, d);
     if (!kept) return false;
@@ -1313,6 +1699,14 @@ bool bakes_stage(ir::PackageBuild& build, const std::filesystem::path& root, ir:
     run.state.before = first - std::min(reach, first);
     if (reach <= first) continue;
     run.state.done = bake.done = reach - first;
+    for (std::size_t g = 0; g < run.rows.body.size(); ++g)
+      put_rows(build, table(g), run.rows.body[g], run.rows.unit, bake.done, [&](std::uint32_t n) {
+        const ir::Blobs::Held file = blobs->open(ir::Hash{list.find(run.names->names[first + n])->samples.at(0).digest}, false);
+        std::vector<float> all(file.bytes.size() / sizeof(float));
+        std::memcpy(all.data(), file.bytes.data(), all.size() * sizeof(float));
+        return all;
+      });
+    if (!run.rows.body.empty()) continue;
     for (std::size_t g = 0; g < run.gives.size(); ++g) {
       S::NodeT& to = *object.composition->nodes[run.gives[g]];
       S::SampledMeshT* mesh = to.kind.AsSurface() ? to.kind.AsSurface()->source.AsSampledMesh() : nullptr;
