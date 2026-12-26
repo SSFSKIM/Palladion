@@ -50,7 +50,7 @@ AT_LEAST, ALMOST = .12, .25
 OUT_OF_REACH = 6.0
 #: Of what is aimed, about the line that is aimed, how many ways round are tried; what it costs that it doesn't stand as it was made to stand, on its side, where that shows; and that it is
 #: rolled at all, and how far once it has been aimed.
-ROLLED, STANDS, ROLLS_ROUND = 16, 2.0, (.25, .8)
+ROLLED, STANDS, ROLLS_ROUND = 16, 6.0, (.25, .8)
 #: The same of what is only carried, upright as it stood, about what is up: that it is turned at all, and how far.
 CARRIED_ROUND = .4, .15
 #: How far above a thing's weight it is held where it hangs, by hands' lengths.
