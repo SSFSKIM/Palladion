@@ -351,9 +351,9 @@ TEST(Copies, BuffersTexturesAndFills) {
 
 // A frame's textures, all alive at once and moved clear of a small border (DeviceLimits::textureBorder), hold what was
 // copied into each: the same bytes as where there is no border. On Vulkan their chunk is then several memories, each as
-// large as the border: one that lay across it would end past its memory, which validation counts as an error in a
-// frame's own memory and the backend refuses by name in the queue's. No two of the three large ones fit in one, so the
-// border costs room in whatever order they are placed, and the case is of textures that had to be moved.
+// large as the border, and it refuses a texture that would end past its memory: so one that lay across the border, in a
+// frame's own memory or the queue's, ends the case. No two of the three large ones fit in one memory, so the border costs
+// room in whatever order they are placed, and the case is of textures that had to be moved.
 TEST(Copies, TexturesClearOfABorder) {
     constexpr uint32_t w = 512;
     const std::vector<uint32_t> rows{700, 60, 650, 100, 600, 7};  // 2 KiB each
