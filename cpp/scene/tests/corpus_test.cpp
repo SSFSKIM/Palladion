@@ -474,6 +474,68 @@ TEST(SceneCorpus, AHollowInItsOwnShadow) {
   }
 }
 
+// A sheet shadows one lamp and filters another. Its clarity and the width of its softest picture change
+// without moving the glass or the light.
+TEST(SceneCorpus, GlassOverAPlane) {
+  Package s;
+  Spans span{s, {}};
+  const auto wall = s.path(0, unit_square()), glass = s.path(0, unit_square());
+  styled(s, wall), styled(s, glass);
+  const E zero = s.b.constant(0), one = s.b.constant(1);
+  S::FormPieceT plane;
+  plane.shape = S::FormShape::Plane, plane.to = 1;
+  const auto ground = s.form({zero.id, zero.id, one.id, s.b.constant(-0.25).id, zero.id, s.b.constant(0.125).id, s.b.constant(0.1).id, zero.id}, {plane});
+  const auto sheet = s.form({zero.id, zero.id, one.id, s.b.constant(-1).id,
+                             one.id, zero.id, zero.id, zero.id, zero.id, one.id, zero.id, zero.id, zero.id, zero.id, zero.id, one.id,
+                             one.id, s.b.constant(0.02).id, s.b.constant(0.04).id, (s.b.time() + 0.5).id}, {plane});
+  const auto paint = s.form_paint(ground, {0.1, 0.2, 0.3}), lamp = s.form_lamp({1, 1, 2});
+  const auto stops = s.stop_list({{0, {1, 1, 1}}, {1, {0, 0, 0}, 0}});
+  s.base(s.form_light(paint, lamp, stops), P::LightShadowed, constant({0.75}));
+  const auto second = s.form_lamp({0, 1, 3});
+  s.form_light(paint, second, stops);
+  s.paint_with(wall, true, paint);
+  auto& c = s.cast(paint, glass);
+  c.picture = s.soft_picture(glass, {0.02, 0.02}, true), c.stands = sheet, c.lamp = lamp, c.shadow = true;
+  c.softer = {s.soft_picture(glass, {0.04, 0.04}, true), s.soft_picture(glass, {0.08, 0.08}, true)};
+  s.tween(c.softer.back(), P::BlurSigma, span(3, 3), constant({0.08, 0.08}), constant({0.12, 0.12}));
+  auto& colour = s.cast(paint, glass);
+  colour.picture = s.soft_picture(glass, {0.02, 0.02}), colour.stands = sheet, colour.lamp = second;
+  span.finish(8);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("glass-over-a-plane", *built);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  std::set<Hash> seen;
+  for (const std::int64_t frame : {0, 6, 2}) {
+    const auto desc = w.describe(frame, {1}, d);
+    ASSERT_TRUE(desc) << messages(d);
+    const auto& f = desc->overlay[0]->draws[0]->form;
+    ASSERT_TRUE(f);
+    ASSERT_EQ(f->form->pieces.size(), 1u);
+    const auto& p = f->form->pieces.front();
+    EXPECT_EQ(p.shape, FormPiece::Shape::Plane);
+    EXPECT_EQ(p.from, (std::array<double, 4>{0, 0, 1, -0.25}));
+    EXPECT_EQ(p.to, (std::array<double, 4>{0, 0.125, 0.1, 0}));
+    ASSERT_EQ(f->casters.size(), 2u);
+    EXPECT_EQ(f->lights.at(0).shadowed, 0.75);
+    const FormCaster& by = f->casters.front();
+    ASSERT_TRUE(by.picture && by.stands && by.shadow && by.lamp == 0);
+    EXPECT_TRUE(by.picture->tinted);
+    const FormCaster& filtered = f->casters.back();
+    ASSERT_TRUE(filtered.picture && filtered.stands && filtered.lamp == 1);
+    EXPECT_NEAR((*filtered.stands)[19], 0.5 + double(frame) / 60, 1e-12);
+    EXPECT_FALSE(filtered.picture->tinted || filtered.inverse || filtered.shadow);
+    ASSERT_EQ(by.softer.size(), 2u);
+    EXPECT_EQ(by.softer[0]->soft->sigma[0], 0.04);
+    EXPECT_EQ(by.softer[1]->soft->sigma[0], frame == 6 ? 0.12 : 0.08);
+    for (const auto& level : by.softer) EXPECT_EQ(level->soft->content, by.picture->soft->content);
+    EXPECT_TRUE(seen.insert(f->hash).second);
+  }
+}
+
 // Soft edges (C2): on a plain fill, an image, a gradient and a drawing at rest; wider at one place than at another, one of
 // them following the time; colours by depth and grain; an edge that comes from nothing; and all of it zoomed in on.
 TEST(SceneCorpus, SoftEdges) {

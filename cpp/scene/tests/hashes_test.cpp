@@ -18,6 +18,7 @@
 
 #include "palladion/scene/hashes.h"
 #include "palladion/scene/leaf4.h"
+#include "palladion/scene/pictures.h"
 #include "palladion/scene/rest.h"
 
 namespace palladion::scene {
@@ -397,7 +398,14 @@ Pre form_use_pre(const FormUse& f) {
       if (!c.picture) continue;
       p.hash(ir::blake3(soft_picture_pre(*c.picture->soft).bytes()));
       for (double v : c.picture->place) p.f64(v);
-      p.u8(std::uint8_t(c.lies | c.inverse << 1 | c.over_all << 2)).u32(std::uint32_t(c.lamp)).f64(c.far);
+      p.u8(std::uint8_t(c.lies | c.inverse << 1 | c.over_all << 2 | bool(c.stands) << 3 | c.shadow << 4)).u32(std::uint32_t(c.lamp)).f64(c.far);
+      if (!c.stands) continue;
+      for (double v : *c.stands) p.f64(v);
+      p.u64(c.softer.size());
+      for (const auto& level : c.softer) {
+        p.hash(ir::blake3(soft_picture_pre(*level->soft).bytes()));
+        for (double v : level->place) p.f64(v);
+      }
     }
     p.f64(f.shadow_reach).f64(f.shadow_softness).f64(f.shadow_lift).f64(f.shadow_spread);
     for (const FormLight& l : f.lights) p.f64(l.shadowed);
@@ -817,6 +825,44 @@ TEST(SceneHashes, EachPreimageIsTheContractsAndHashesToItsHash) {
     EXPECT_EQ(hex(draw2_encoding(*d)), hex(encoding(*d)));
   }
   EXPECT_EQ(w.b.geometry.hash, path32_hash(kVerbs, kPoints));
+}
+
+TEST(SceneHashes, SheetsAndTheirBlurLevels) {
+  const World w;
+  FormUse f = *w.o.form;
+  f.form = make_form(0, {{.shape = FormPiece::Shape::Plane, .from = {0, 0, 1, -0.25}, .to = {0, 0, 0.1, 0}}});
+  ASSERT_EQ(f.form->pieces.size(), 1u);  // the offset of a plane isn't a radius
+  FormCaster& c = f.casters.emplace_back();
+  auto shown = std::make_shared<PictureUse>(*w.p.picture);
+  shown->soft = make_soft_picture(shown->soft->content, {0.3, 0.3}, S::Interpolation::Encoded, true).picture;
+  shown->tinted = true;
+  c.picture = shown, c.lamp = 0, c.shadow = true;
+  std::array<double, 20> sheet{0, 0, 1, -1, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0.9, 0.02, 0.04, 0.75};
+  c.stands = std::make_shared<const std::array<double, 20>>(sheet);
+  const auto softer = [&](double sigma) {
+    auto use = std::make_shared<PictureUse>(*c.picture);
+    auto soft = std::make_shared<SoftPicture>(*use->soft);
+    soft->sigma = {sigma, sigma};
+    soft->hash = soft_picture_hash(*soft);
+    use->soft = soft;
+    return use;
+  };
+  c.softer = {softer(0.6), softer(1.2)};
+  Bytes bytes;
+  const Hash first = form_use_hash(f, &bytes);
+  EXPECT_EQ(hex(bytes), hex(form_use_pre(f).bytes()));
+  c.shadow = false;
+  EXPECT_NE(first, form_use_hash(f));
+  c.shadow = true;
+  c.softer[1] = softer(1.3);
+  EXPECT_NE(first, form_use_hash(f));
+  c.softer[1] = softer(1.2);
+  for (std::size_t k = 0; k < sheet.size(); ++k) {
+    auto changed = sheet;
+    changed[k] += 0.01;
+    c.stands = std::make_shared<const std::array<double, 20>>(changed);
+    EXPECT_NE(first, form_use_hash(f)) << k;
+  }
 }
 
 /// A draw's fill rule, its paint's kind, its blend mode and whether its paint lies at rest share two bytes of its hash:

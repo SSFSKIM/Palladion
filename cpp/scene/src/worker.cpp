@@ -258,6 +258,8 @@ bool same_form(const eval::EvaluatedPaint::Form* a, const eval::EvaluatedPaint::
     return std::array{l.lamp[0], l.lamp[1], l.lamp[2], l.at, l.softness, l.gain, l.reach, l.from, l.to, l.cut, l.rim_from, l.rim_to, l.grain, l.factor[0], l.factor[1], l.factor[2], l.sheen, double(l.on_base), l.shadowed, double(l.node)};
   };
   const auto shades = [&](const eval::EvaluatedPaint::FormCaster& x, const eval::EvaluatedPaint::FormCaster& y) {
+    if (x.shadow != y.shadow || !x.stands != !y.stands || (x.stands && !bits(*x.stands, *y.stands))) return false;
+    if (!std::ranges::equal(x.softer, y.softer, [](const auto& l, const auto& r) { return same_paint(*l, *r); })) return false;
     if (!x.picture != !y.picture || (x.picture && (x.lies != y.lies || x.far != y.far || x.inverse != y.inverse || x.lamp != y.lamp || x.over_all != y.over_all || !same_paint(*x.picture, *y.picture)))) return false;
     return x.pieces == y.pieces && (x.picture || bits(x.marks->points, y.marks->points)) && bits(x.place, y.place) && bits(std::array{x.rise, x.alpha}, std::array{y.rise, y.alpha});
   };

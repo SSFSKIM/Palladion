@@ -199,16 +199,20 @@ SoftPaint make_soft_picture(std::shared_ptr<const PictureContent> content, std::
   const std::vector<Seen> seen = seen_of(*content);
   SoftPaint out;
   if (!tinted && !colours) out.colour = one_colour(*content, seen);
-  auto p = std::make_shared<SoftPicture>();
-  p->alpha = tinted || out.colour;
-  p->content = p->alpha ? black(content, seen) : std::move(content);
-  if (inverse) p->content = silhouette(p->content, seen);
-  for (double& s : sigma) s = s == 0 ? 0 : s;  // -0 is 0
-  p->sigma = sigma;
-  p->light = p->alpha || sigma == std::array<double, 2>{} ? schema::Interpolation::Encoded : light;
-  p->hash = soft_picture_hash(*p);
-  out.picture = std::move(p);
+  SoftPicture p;
+  p.alpha = tinted || out.colour;
+  p.content = p.alpha ? black(content, seen) : std::move(content);
+  if (inverse) p.content = silhouette(p.content, seen);
+  out.picture = with_blur(std::move(p), sigma, light);
   return out;
+}
+
+std::shared_ptr<const SoftPicture> with_blur(SoftPicture p, std::array<double, 2> sigma, schema::Interpolation light) {
+  for (double& s : sigma) s = s == 0 ? 0 : s;  // -0 is 0
+  p.sigma = sigma;
+  p.light = p.alpha || sigma == std::array<double, 2>{} ? schema::Interpolation::Encoded : light;
+  p.hash = soft_picture_hash(p);
+  return std::make_shared<const SoftPicture>(std::move(p));
 }
 
 void paint_with(Draw2& d, const SoftPaint& paint, const Affine2d& place, const std::optional<Vec4>& tint, float alpha,

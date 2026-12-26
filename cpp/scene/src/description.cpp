@@ -516,9 +516,12 @@ class Integrity {
     for (std::size_t k = 0; k < f.form->pieces.size(); ++k) {
       const FormPiece& p = f.form->pieces[k];
       const std::string in = at + ".form.pieces[" + std::to_string(k) + "]";
-      if (p.shape > FormPiece::Shape::Picture) fail(in + ".shape", "is no shape");
+      if (p.shape > FormPiece::Shape::Plane) fail(in + ".shape", "is no shape");
       if (!finite(p.from) || !finite(p.to) || !finite(p.place) || !finite(std::array{p.flat, p.width, p.height, p.low, p.high})) fail(in, "holds a number that is not finite");
-      if (!(p.from[3] >= 0) || (p.shape == FormPiece::Shape::Capsule && !(p.to[3] >= 0))) fail(in, "a radius below 0");
+      if (p.shape == FormPiece::Shape::Plane) {
+        if (f.form->pieces.size() != 1 || !(std::hypot(p.from[0], p.from[1], p.from[2]) > 0) || p.to[2] < 0)
+          fail(in, "a plane beside another piece, without a normal or with its eye behind the picture");
+      } else if (!(p.from[3] >= 0) || (p.shape == FormPiece::Shape::Capsule && !(p.to[3] >= 0))) fail(in, "a radius below 0");
       if (!(p.flat > 0)) fail(in + ".flat", "is not above 0");
       if ((p.shape == FormPiece::Shape::Picture) == p.picture.is_zero()) fail(in + ".picture", "absent on a picture's, or present on another's");
       if (p.channel > 3 || !(p.width > 0 && p.height > 0)) fail(in, "a channel past the fourth, or a space without an area");
@@ -535,7 +538,7 @@ class Integrity {
     }
     if (!finite(std::array{f.shadow_reach, f.shadow_softness, f.shadow_lift, f.shadow_spread}) || f.shadow_reach < 0 || f.shadow_softness < 0 || f.shadow_spread < 0) fail(at + ".shadow_reach", "is below 0, or a number that is not finite");
     for (const FormLight& l : f.lights)
-      if (!(l.shadowed >= 0 && l.shadowed <= 1) || (l.shadowed != 0 && std::ranges::none_of(f.casters, [](const FormCaster& c) { return c.lamp < 0; }))) fail(at + ".lights", "shadowed by a share outside [0, 1], or by nothing");
+      if (!(l.shadowed >= 0 && l.shadowed <= 1) || (l.shadowed != 0 && std::ranges::none_of(f.casters, [](const FormCaster& c) { return c.lamp < 0 || c.shadow; }))) fail(at + ".lights", "shadowed by a share outside [0, 1], or by nothing");
     for (std::size_t k = 0; k < f.casters.size(); ++k) {
       const FormCaster& c = f.casters[k];
       const std::string in = at + ".casters[" + std::to_string(k) + "]";
@@ -544,13 +547,26 @@ class Integrity {
       if (!(c.alpha > 0 && c.alpha <= 1)) fail(in + ".alpha", "outside (0, 1]");
       if (c.lamp >= 0 ? !c.picture || std::ranges::none_of(f.lights, [&](const FormLight& l) { return l.which == std::uint32_t(c.lamp); }) : c.inverse && !c.picture)
         fail(in + ".lamp", "from a lamp that no light has, or one or an inverse without a picture");
+      if (c.stands && (!c.picture || !finite(*c.stands))) fail(in + ".stands", "a sheet without a picture or with a number that is not finite");
+      if (c.shadow && (!c.stands || !c.picture || !c.picture->tinted || c.inverse || c.lamp < 0))
+        fail(in + ".shadow", "not a tinted picture on a sheet casting a shadow by one lamp");
+      if (!c.softer.empty() && !c.stands) return fail(in + ".softer", "without a sheet");
       if (c.picture) {
         if (c.over_all && (c.lamp < 0 || c.lies)) fail(in + ".over_all", "of one that lies on the form, or takes every lamp");
         Draw2 by;
         by.paint = PaintKind::Picture, by.picture = c.picture, by.color = {0, 0, 0, 1};
         if (!(c.far >= 0) || !std::isfinite(c.far)) fail(in + ".far", "below 0 or not finite");
-        if (!c.picture->soft || c.picture->inverse || (!c.picture->tinted && !(c.inverse && c.lamp >= 0))) return fail(in + ".picture", "no blurred picture made to be tinted, nor one with colours that one lamp shines through");
+        if (!c.picture->soft || c.picture->inverse || (!c.picture->tinted && !((c.inverse || c.stands) && c.lamp >= 0))) return fail(in + ".picture", "no blurred picture made to be tinted, nor one with colours that one lamp shines through");
         picture(in, by);
+        for (std::size_t j = 0; j < c.softer.size(); ++j) {
+          const auto& level = c.softer[j];
+          const std::string where = in + ".softer[" + std::to_string(j) + "]";
+          if (!level || !level->soft || level->inverse || level->tinted != c.picture->tinted || !level->soft->content || !c.picture->soft->content ||
+              level->soft->content->hash != c.picture->soft->content->hash)
+            return fail(where, "not a blur of the same picture");
+          by.picture = level;
+          picture(where, by);
+        }
         continue;
       }
       for (const FormPiece& p : c.form->pieces)

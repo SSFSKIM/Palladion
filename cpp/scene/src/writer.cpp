@@ -197,10 +197,15 @@ bool finite_draws(std::span<const Draw2> draws) {
       const FormUse& f = *d.form;
       if (!std::all_of(f.base.begin(), f.base.end(), share) || !std::all_of(f.lights.begin(), f.lights.end(), [&](const FormLight& l) { return shares(*l.stops); }))
         return false;
-      for (const FormCaster& c : f.casters)
-        if (!std::all_of(c.place.begin(), c.place.end(), within) || !within(c.rise) || !within(c.far) ||
-            (c.picture && (!std::all_of(c.picture->place.begin(), c.picture->place.end(), within) || !within(c.picture->soft->sigma[0]) || !within(c.picture->soft->sigma[1]) || !finite_draws(c.picture->soft->content->draws))))
-          return false;
+      const auto valid = [&](const PictureUse& p) {
+        return std::ranges::all_of(p.place, within) && std::ranges::all_of(p.soft->sigma, within);
+      };
+      for (const FormCaster& c : f.casters) {
+        if (!std::ranges::all_of(c.place, within) || !within(c.rise) || !within(c.far) || (c.stands && !std::ranges::all_of(*c.stands, within))) return false;
+        if (c.picture && (!valid(*c.picture) || !finite_draws(c.picture->soft->content->draws))) return false;
+        for (const auto& level : c.softer)
+          if (!valid(*level)) return false;  // the content is the picture's
+      }
       if (!std::all_of(f.place.begin(), f.place.end(), within) || !std::all_of(f.strokes_place.begin(), f.strokes_place.end(), within)) return false;
       if (f.surface) {
         const Draw2 under = surface_draw(*f.surface, {});
@@ -1117,9 +1122,9 @@ bool Writer::painted_by(Draw2& d, const eval::EvaluatedPaint& g, const std::arra
       if (!q.there(marks)) continue;
       const auto mark = [&](std::uint32_t m) { return mark_of(marks, m); };
       FormPiece p;
-      p.shape = q.shape == S::FormShape::Capsule ? Shape::Capsule : q.shape == S::FormShape::Swell ? Shape::Swell : Shape::Picture;
+      p.shape = static_cast<Shape>(q.shape);
       p.from = p.to = mark(q.from), p.flat = q.flat;
-      if (p.shape == Shape::Capsule) p.to = mark(q.to);
+      if (p.shape == Shape::Capsule || p.shape == Shape::Plane) p.to = mark(q.to);
       if (p.shape == Shape::Picture) {
         p.from = p.to = {0, 0, p.from[2], 0};
         p.picture = q.picture, p.channel = q.channel, p.place = q.place, p.width = q.width, p.height = q.height, p.low = q.low, p.high = q.high;
@@ -1145,10 +1150,19 @@ bool Writer::painted_by(Draw2& d, const eval::EvaluatedPaint& g, const std::arra
     const auto which = [&](std::uint32_t lamp) { return std::int32_t(std::ranges::find(lamps, lamp) - lamps.begin()); };
     for (const auto& c : from.casters) {
       const std::int32_t lamp = c.lamp == eval::EvaluatedPaint::kNone ? -1 : which(c.lamp);
-      if (lamp < 0 ? !shaded : lamp == std::int32_t(lamps.size())) continue;
+      if (((lamp < 0 || c.shadow) && !shaded) || lamp == std::int32_t(lamps.size())) continue;
       if (c.picture) {
         Draw2 by;
-        if (painted_by(by, *c.picture, {0, 0, 0, 1}, i, 1, nullptr) && by.picture) f.casters.push_back({nullptr, c.place, c.rise, c.alpha, by.picture, c.lies, c.far, c.inverse, lamp, c.over_all});
+        if (!painted_by(by, *c.picture, kBlack, i, 1, nullptr) || !by.picture) continue;
+        FormCaster caster{nullptr, c.place, c.rise, c.alpha, by.picture, c.lies, c.far, c.inverse, lamp, c.over_all, c.stands, {}, c.shadow};
+        caster.softer.reserve(c.softer.size());
+        for (const auto& level : c.softer) {
+          auto blur = std::make_shared<PictureUse>(*by.picture);
+          blur->place = level->place;
+          blur->soft = with_blur(*by.picture->soft, level->sigma, level->interpolation);
+          caster.softer.push_back(std::move(blur));
+        }
+        f.casters.push_back(std::move(caster));
         continue;
       }
       std::vector<FormPiece> bodies;
@@ -1157,7 +1171,7 @@ bool Writer::painted_by(Draw2& d, const eval::EvaluatedPaint& g, const std::arra
           bodies.push_back({.from = mark_of(c.marks->points, q.from), .to = mark_of(c.marks->points, q.to), .flat = q.flat});
       if (!bodies.empty()) f.casters.push_back({scene::make_form(0, std::move(bodies)), c.place, c.rise, c.alpha});
     }
-    if (std::ranges::all_of(f.casters, [](const FormCaster& c) { return c.lamp >= 0; }))
+    if (std::ranges::all_of(f.casters, [](const FormCaster& c) { return c.lamp >= 0 && !c.shadow; }))
       for (FormLight& l : f.lights) l.shadowed = 0;
     if (std::ranges::any_of(f.casters, [](const FormCaster& c) { return c.lamp >= 0; }))
       for (std::size_t k = 0; k < lamps.size(); ++k) f.lights[k].which = std::uint32_t(which(lamps[k]));

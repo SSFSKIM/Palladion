@@ -233,9 +233,10 @@ struct FieldUse {
 /// A part's form under light (package.fbs Form): bodies between marks, melted into one height over the plane, and heights at
 /// rest. A piece is a capsule from `from` to `to`, x, y, z and r each, a ball where both are one; a swell that adds `from`'s
 /// z within its r; or a picture of numbers whose channel is a height, `from`'s z + `low` + n (`high` - `low`), over
-/// (0, 0) to (`width`, `height`) under `place`. No piece has a radius below 0.
+/// (0, 0) to (`width`, `height`) under `place`. No piece has a radius below 0. A Plane stands alone: `from`
+/// is (n, r) of n . P + r = 0; `to` is (e, k, 0), the eye 1/k before e (k = 0: infinitely far).
 struct FormPiece {
-  enum class Shape : std::uint8_t { Capsule = 0, Swell = 1, Picture = 2 };
+  enum class Shape : std::uint8_t { Capsule = 0, Swell = 1, Picture = 2, Plane = 3 };
   Shape shape = Shape::Capsule;
   std::array<double, 4> from{}, to{};
   double flat = 1;
@@ -266,13 +267,13 @@ struct FormLight {
   bool on_base = false;
   std::array<double, 3> factor{1, 1, 1};  // of linear light
   double sheen = 0;
-  double shadowed = 0;  // how much of it those of FormUse::casters take that name no lamp
+  double shadowed = 0;  // how much of it shadows take: those naming no lamp and those with FormCaster::shadow
   std::uint32_t which = 0;  // where one of them names a lamp, the one that this comes from: the first light that does
 };
 /// What takes the lamps from a form (package.fbs FormCaster): the capsules of `form`, whose other pieces it hasn't. `place`
 /// takes its space to that of the form it shades, where a height is the square root of that map's area times as much and `rise`
-/// more. `alpha`: how much of it is there. Or in place of a form a `picture`, blurred and tinted, no inverse, or for an `inverse` of one `lamp` with
-/// colours of its own, which that lamp's light has behind it; whose own place comes
+/// more. `alpha`: how much of it is there. Or in place of a form a `picture`, blurred and tinted, or with colours of its own
+/// where one `lamp` shines through an `inverse` or a sheet. Its own place comes
 /// before that: what it covers takes a lamp where the way there goes through the plane at the height `rise`, which where it `lies` is
 /// counted from the place on the form that the way begins at; `far` where that isn't 0: the farthest that its shadow goes. As an `inverse`
 /// it takes what the picture leaves, however far off. `lamp`: the FormLight::which that it takes alone, whole and however far off; -1:
@@ -287,6 +288,11 @@ struct FormCaster {
   bool inverse = false;
   std::int32_t lamp = -1;
   bool over_all = false;
+  /// A picture on a sheet, in the lit form's space: plane (n, r), three rows mapping (H, 1) to a homogeneous
+  /// place in the drawing, then (much, crisp, gains, clear). `softer`: the same picture at increasing blur.
+  std::shared_ptr<const std::array<double, 20>> stands{};
+  std::vector<std::shared_ptr<const PictureUse>> softer{};
+  bool shadow = false;  // takes its lamp with the shadows instead of whole
 };
 /// What a form's lights lie on, where they take their colours from it at each place: a gradient, an image, a field or one
 /// colour, as a Draw2 has them, with a draw's colour and alpha for it. `at_rest`: it lies on the draw's net.
