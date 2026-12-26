@@ -130,7 +130,7 @@ struct Reader {
       if (at.taps < 0 && back) to.take(a, a);
       return;
     }
-    size_t level = s + SHEET_WORDS, end = level + (c[1] - 1) * LEVEL_WORDS;
+    size_t level = s + FORM_SHEET_WORDS, end = level + (c[1] - 1) * LEVEL_WORDS;
     while (level < end && at.blur >= real(level + LEVEL_WORDS + LEVEL_WIDTH)) level += LEVEL_WORDS;
     F4 has = sheet_colour(at, level, colour);
     const float low = real(level + LEVEL_WIDTH);
