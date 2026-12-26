@@ -127,7 +127,8 @@ struct Addresses {  // addresses.slang's
 static_assert(sizeof(Addresses) == 24);
 inline constexpr std::uint32_t kAddressWords = 64;  // a group's
 
-// images.slang: a draw's images are entries of this size among the step's records, the first of them what its corners hold.
+// images.slang: a draw's images are entries of this size among the step's records, the first of them what its corners hold,
+// then its images in the order of their kinds, then its lines.
 struct ImageHead {
   std::uint32_t uv[2], tangent;  // in words from `skin`
   std::uint32_t color;           // likewise linear r, g, b and opacity at each corner, or 0
@@ -137,8 +138,9 @@ struct ImageHead {
   std::uint32_t bits;            // kHead...
   float scale, shift;            // of the number: which make its place in the colours of it
 };
-// Whether SurfaceLines come after the images; whether its image is a sky's (scene::shows_sky); and how many words the numbers are apart.
-inline constexpr std::uint32_t kHeadLines = 1, kHeadSky = 2, kHeadStride = 8;
+// Whether SurfaceLines come after the images; whether its image is a sky's (scene::shows_sky); how many words the numbers are apart, in 8 bits;
+// and 1 << the kind of each of its images after Cut.
+inline constexpr std::uint32_t kHeadLines = 1, kHeadSky = 2, kHeadStride = 8, kHeadKinds = 16;
 struct SurfaceImage {
   float u[3], strength, v[3];
   std::uint32_t bits;

@@ -89,7 +89,7 @@ void register_finish_kind(Registry& r) {
 }
 FinishBy finish_of(const scene::FrameDescription& d) {
   if (!d.finish && !d.above_white) return {};
-  return [&d](GraphBuilder& b, NodeRef light, const auto& effects, const auto&) {
+  return [&d](GraphBuilder& b, NodeRef light, const auto& effects, const auto&, auto) {
     return b.add("t.finish", {Value::of(d.finish ? d.finish->hash : ir::Hash{}), Value::boolean(d.above_white)}, {{Input::of(effects(light))}});
   };
 }
@@ -308,7 +308,7 @@ Graph golden_graph() {
   GraphBuilder b(registry());
   const std::array<float, 2> frame_size{16, 9};
   const NodeRef v = b.add("engine.view3d", {Value::of(literal(0x22)), Value::of(literal(0x33)), Value::u32(0)}, {{}});
-  const NodeRef o = b.add("engine.overlay2d", {Value::of(literal(0x11)), Value::f32s(frame_size)});
+  const NodeRef o = b.add("engine.overlay2d", {Value::of(literal(0x11)), Value::f32s(frame_size), Value::f32s(std::array<float, 2>{})});
   const NodeRef c = b.add("engine.composite",
                           {Value::f32s(std::array<float, 3>{0.125f, 0.25f, 0.5f}), Value::f32s(frame_size), Value::u32(0)},
                           {{Input::of(v)}, {Input::of(o)}});
@@ -323,7 +323,7 @@ Graph golden_graph() {
 }
 
 // Re-pinned when engine.view3d gained its list of surfaces, when engine.composite gained the frame's look, and when
-// engine.overlay2d gained its lists of kept layers and of runs: the hashes of the kind, and of what reads one, moved.
+// engine.overlay2d gained its lists of kept layers, of runs and of views: the hashes of the kind, and of what reads one, moved.
 TEST(TodaysGraph, GoldenNodeHashesAndFrameKey) {
   const Graph g = golden_graph();
   std::map<std::string, std::string> by_kind;
@@ -342,7 +342,8 @@ TEST(TodaysGraph, GoldenNodeHashesAndFrameKey) {
   EXPECT_EQ(frame_key(g).hex(), "623793f8067509c060c70295e9cc9f553c75cbf1d8c1ff4c89a80d422c6725fd");
 
   // The overlay node's preimage, written out by hand from graph.h's definition: the domain, the kind as text,
-  // vec(parameter) (the step's hash, frame_size as two f32), and vec(port): the lists of kept layers, of runs and of paints, with none.
+  // vec(parameter) (the step's hash, frame_size and middle as two f32 each), and vec(port): the lists of kept layers, of runs, of paints and of views,
+  // with none.
   Bytes want;
   const auto u64 = [&](std::uint64_t v) {
     for (int k = 0; k < 8; ++k) want.push_back(std::uint8_t(v >> (8 * k)));
@@ -353,10 +354,10 @@ TEST(TodaysGraph, GoldenNodeHashesAndFrameKey) {
   };
   text("palladion.graph.node.v1");
   text("engine.overlay2d");
-  u64(2);
+  u64(3);
   const ir::Hash step = literal(0x11);
   want.insert(want.end(), step.bytes.begin(), step.bytes.end());
-  for (float f : {16.0f, 9.0f}) {
+  for (float f : {16.0f, 9.0f, 0.0f, 0.0f}) {
     std::uint8_t b[4];
     std::memcpy(b, &f, 4);
     want.insert(want.end(), b, b + 4);
@@ -401,7 +402,7 @@ TEST(TodaysGraph, GoldenNodeHashesAndFrameKey) {
 Graph eight_step_graph(const RegistrySnapshot& r) {
   GraphBuilder b(r);
   const std::array<float, 2> frame_size{16, 9};
-  const NodeRef o = b.add("engine.overlay2d", {Value::of(literal(0x11)), Value::f32s(frame_size)});
+  const NodeRef o = b.add("engine.overlay2d", {Value::of(literal(0x11)), Value::f32s(frame_size), Value::f32s(std::array<float, 2>{})});
   std::vector<Input> views, overlays;
   std::vector<NodeRef> v;
   for (std::uint32_t k = 0; k < 8; ++k) {

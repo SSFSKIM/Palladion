@@ -49,7 +49,7 @@ std::vector<graph::LayeredStep> layered_steps(const FrameLayers& all, const Fram
       continue;
     }
     to.layers = params(s.laid);
-    for (uint32_t r = s.first; r < s.first + s.runs; ++r) to.runs.push_back({all.drawn->overlay[r]->hash, params(all.read[r])});
+    for (uint32_t r = s.first; r < s.first + s.runs; ++r) to.runs.push_back({all.drawn->overlay[r]->hash, params(all.read[r]), graph::shows_views(*all.drawn->overlay[r])});
   }
   return out;
 }
@@ -66,7 +66,8 @@ std::vector<graph::LayeredStep> shaded_steps(const scene::FrameDescription& fram
                                              const CpuResources& resources) {
   std::vector<graph::LayeredStep> out = layers ? layered_steps(*layers, made) : std::vector<graph::LayeredStep>(frame.overlay.size());
   const auto of = [&](const std::shared_ptr<const scene::OverlayStep>& step) {
-    return step ? shader_paints(shader_pictures(*step, float(width) / frame.view->frame_size[0], width, height, resources)) : std::vector<graph::ShaderPaint>{};
+    const float unit = float(width) / frame.view->frame_size[0];
+    return step ? shader_paints(shader_pictures(*step, unit, width, height, resources, aside_of(*frame.view, unit))) : std::vector<graph::ShaderPaint>{};
   };
   for (size_t k = 0; k < out.size(); ++k)
     if (layers && layers->steps[k].stack)

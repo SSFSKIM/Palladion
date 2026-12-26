@@ -7,7 +7,9 @@
 #include <stdexcept>
 #include <vector>
 
+#include "palladion/ir/light_colour.h"
 #include "palladion/ir/look.h"
+#include "palladion/ir/output_transform.h"
 #include "palladion/render/view3d/prepare.h"
 
 namespace palladion::render::view3d {
@@ -53,7 +55,8 @@ Sight sight(const scene::CameraStep& c, const AirPicture& p) {
   const bool perspective = c.projection == schema::Projection::Perspective;
   const double half = perspective ? std::tan(double(c.vertical_fov) / 2) / unit : double(c.ortho_height) / 2;
   const double wide = double(p.width) / (p.height - 2 * p.margin), high = double(p.height) / (p.height - 2 * p.margin);  // over the frame's height
-  return {world.at, half * wide * world.x, half * high * world.y, -1 / unit * world.z, perspective};
+  const V3 aside = half * double(c.aside[0]) * world.x + half * double(c.aside[1]) * world.y;
+  return {perspective ? world.at : world.at + aside, half * wide * world.x, half * high * world.y, perspective ? -1 / unit * world.z + aside : -1 / unit * world.z, perspective};
 }
 
 template <class T>
@@ -225,10 +228,10 @@ Tiles tiles_of(const Density& a, const Map& m, const Sight& e, const AirPicture&
 }
 }  // namespace
 
-U air_look(const scene::FrameDescription& d, std::string_view asked) {
+U air_look(const scene::FrameDescription& d, const schema::PresetSettingsT& s) {
   if (!d.scene3->develops()) return 0;
-  const auto look = ir::shown_by(asked, d.scene3->air_look);
-  return look == "Khronos PBR Neutral" ? 1 : look == "AgX" ? 2 : 3;
+  const auto look = ir::shown_by(s.view_transform, d.scene3->air_look);
+  return (look == "Khronos PBR Neutral" ? 1 : look == "AgX" ? 2 : 3) + (s.output_transform == ir::name(ir::OutputTransform::Pq) ? 3 : 0);
 }
 
 std::uint64_t air_bytes(const scene::FrameDescription& d, const AirPicture& p) {
@@ -249,8 +252,8 @@ void put_air(const scene::FrameDescription& d, const AirPicture& p, U step, U ow
   const double half = std::tan(double(camera.vertical_fov) / 2);
   abi::AirHead head{n, U(std::ranges::count_if(order, &Density::covers)), across, down,
                     {float(2. / p.width), float(-2. / p.height)}, {-1, 1}, {depth[0], depth[1]}, {0, 0},
-                    e.perspective, own, look, 0};
-  if (e.perspective) head.half[0] = float(half * p.width / (p.height - 2 * p.margin)), head.half[1] = float(half * p.height / (p.height - 2 * p.margin));
+                    e.perspective, own, look, 0, {0, 0}, {0, 0}};
+  if (e.perspective) head.half[0] = float(half * p.width / (p.height - 2 * p.margin)), head.half[1] = float(half * p.height / (p.height - 2 * p.margin)), head.beside[0] = float(half * camera.aside[0]), head.beside[1] = float(half * camera.aside[1]);
   std::byte* out = to.data();
   std::memcpy(out, &head, sizeof head), out += sizeof head;
   std::byte* rows = out + n * sizeof(abi::AirLayer);
@@ -262,6 +265,7 @@ void put_air(const scene::FrameDescription& d, const AirPicture& p, U step, U ow
     abi::AirLayer l{};
     const bool shown = a.domain == schema::RadiometricDomain::DisplayReferred;
     for (std::size_t c = 0; c < 3; ++c) l.colour[c] = float(a.color[c] * (shown ? 1. : exposure));
+    if (!shown) ir::turn_to_light(l.colour);
     l.kind = U(a.kind) | (a.covers ? 1u << 8 : 0u) | (shown ? 1u << 9 : 0u);
     l.gain = float(gain), l.a = a.shape[0], l.b = a.shape[1], l.start = float(start);
     std::memcpy(out, &l, sizeof l), out += sizeof l;

@@ -79,18 +79,64 @@ std::optional<Weights> weightsOf(uint8_t matrix) {
     }
 }
 
+// What a transfer's code values are as light, where 1 is a white sheet of paper as SDR shows it: for HDR, of a screen of
+// kPeak cd/m2, on which paper is at kPaper (BT.2408). HLG's screen gives its light an exponent by its own luminance (BT.2100).
+constexpr double kPeak = 1000, kPaper = 203, kScreen = kPeak / kPaper;
+bool isHdr(uint8_t transfer) { return transfer == 16 || transfer == 18; }
+double pqLight(double v) {  // of 10,000 cd/m2
+    const double e = std::pow(v, 32 / 2523.0);
+    return std::pow(std::max(e - 3424 / 4096.0, 0.0) / (2413 / 128.0 - 2392 / 128.0 * e), 16384 / 2610.0);
+}
+double pqCode(double light) {
+    const double e = std::pow(light, 2610 / 16384.0);
+    return std::pow((3424 / 4096.0 + 2413 / 128.0 * e) / (1 + 2392 / 128.0 * e), 2523 / 32.0);
+}
+double hlgScene(double v) { return v <= 0.5 ? v * v / 3 : (std::exp((v - 0.55991073) / 0.17883277) + 0.28466892) / 12; }
+
+// BT.2390's curve from that screen to SDR's, by the brightest of a colour's three: what is under about half of paper white
+// stays as it is, paper comes to 0.79 of it, and the screen's peak to it. The share of its light that a colour keeps.
+double rolled(double brightest) {
+    static const double top = pqCode(kPeak / 10000), most = pqCode(kPaper / 10000) / top, knee = 1.5 * most - 0.5;
+    const double e = pqCode(std::min(brightest * kPaper, kPeak) / 10000) / top;
+    if (e <= knee) return 1;
+    const double t = (e - knee) / (1 - knee), t2 = t * t, t3 = t2 * t;
+    const double p = (2 * t3 - 3 * t2 + 1) * knee + (t3 - 2 * t2 + t) * (1 - knee) + (3 * t2 - 2 * t3) * most;
+    return pqLight(p * top) * 10000 / kPaper / brightest;
+}
+
 double linear(double v) { return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); }
 double encoded(double v) { return v <= 0.0031308 ? v * 12.92 : 1.055 * std::pow(v, 1 / 2.4) - 0.055; }
+
+// Whether its colours go through linear light: they have other primaries, or are HDR.
+bool throughLight(const ClipColour& c) { return (c.primaries != 1 && c.primaries != 2) || isHdr(c.transfer); }
+Mat gamutOf(const ClipColour& c) {
+    return inverse(toXyz(*primariesOf(1))) * toXyz(primariesOf(c.primaries).value_or(*primariesOf(1)));
+}
+// The light of encoded R'G'B', in their own primaries, as an SDR screen is to show it.
+Vec shown(Vec v, uint8_t transfer) {
+    if (!isHdr(transfer)) {
+        for (double& e : v) e = linear(e);
+        return v;
+    }
+    for (double& e : v) e = transfer == 18 ? hlgScene(e) * kScreen : pqLight(e) * 10000 / kPaper;
+    if (transfer == 18) {
+        const double gain = std::pow((0.2627 * v[0] + 0.6780 * v[1] + 0.0593 * v[2]) / kScreen, 0.2);
+        for (double& e : v) e *= gain;
+    }
+    const double brightest = std::max({v[0], v[1], v[2]}), keeps = brightest > 0 ? rolled(brightest) : 1;
+    for (double& e : v) e *= keeps;
+    return v;
+}
 
 }  // namespace
 
 std::string validate(const ClipColour& c) {
     const auto n = [](uint8_t v) { return std::to_string(int(v)); };
     if (!primariesOf(c.primaries)) return "colour primaries " + n(c.primaries) + " are not read";
-    // BT.709, unstated, BT.601, sRGB, and BT.2020 at 10 and 12 bits: one family, shown alike.
+    // BT.709, unstated, BT.601, sRGB, and BT.2020 at 10 and 12 bits: one family, shown alike. Beside them PQ and HLG.
     static constexpr uint8_t kSdr[] = {1, 2, 6, 13, 14, 15};
-    if (std::find(std::begin(kSdr), std::end(kSdr), c.transfer) == std::end(kSdr))
-        return "the transfer characteristics " + n(c.transfer) + " are not read (only those of SDR video are)";
+    if (!isHdr(c.transfer) && std::find(std::begin(kSdr), std::end(kSdr), c.transfer) == std::end(kSdr))
+        return "the transfer characteristics " + n(c.transfer) + " are not read";
     if (!weightsOf(c.matrix)) return "matrix coefficients " + n(c.matrix) + " are not read";
     if (c.chromaLocation > 2) return "chroma location " + n(c.chromaLocation) + " is not read";
     return {};
@@ -105,24 +151,25 @@ std::vector<float> toRgb(const ClipPlanes& p, const ClipColour& c, const ColourM
         const uint8_t* row = plane + size_t(y) * pitch;
         return p.bits == 10 ? double((row[2 * x] | row[2 * x + 1] << 8) >> 6) : double(row[x]);
     };
-    const uint32_t cw = (p.width + 1) / 2, ch = (p.height + 1) / 2;
+    const uint32_t cw = p.halfAcross ? (p.width + 1) / 2 : p.width, ch = p.halfDown ? (p.height + 1) / 2 : p.height;
     // Where luma sample (x, y) falls among the chroma samples, in their own index.
     const double ox = c.chromaLocation == 1 ? 0.5 : 0, oy = c.chromaLocation == 2 ? 0 : 0.5;
+    const auto among = [](double v, double o, bool half) { return half ? (v - o) / 2 : v; };
     const auto place = [](double v, uint32_t n, uint32_t* a, uint32_t* b) {
         v = std::clamp(v, 0.0, double(n - 1));
         *a = uint32_t(v), *b = std::min(*a + 1, n - 1);
         return v - *a;
     };
-    const bool convert = c.primaries != 1 && c.primaries != 2;
-    const Mat gamut = convert ? inverse(toXyz(*primariesOf(1))) * toXyz(primariesOf(c.primaries).value_or(*primariesOf(1))) : Mat{};
+    const bool convert = throughLight(c);
+    const Mat gamut = convert ? gamutOf(c) : Mat{};
 
     std::vector<float> out(size_t(p.width) * p.height * 3);
     for (uint32_t y = 0; y < p.height; ++y) {
         uint32_t y0, y1;
-        const double fy = place((y - oy) / 2, ch, &y0, &y1);
+        const double fy = place(among(y, oy, p.halfDown), ch, &y0, &y1);
         for (uint32_t x = 0; x < p.width; ++x) {
             uint32_t x0, x1;
-            const double fx = place((x - ox) / 2, cw, &x0, &x1);
+            const double fx = place(among(x, ox, p.halfAcross), cw, &x0, &x1);
             const auto chroma = [&](uint32_t k) {
                 const auto s = [&](uint32_t cx, uint32_t cy) { return at(p.chroma, p.chromaPitch, 2 * cx + k, cy); };
                 return (((s(x0, y0) * (1 - fx) + s(x1, y0) * fx) * (1 - fy) + (s(x0, y1) * (1 - fx) + s(x1, y1) * fx) * fy) -
@@ -135,8 +182,7 @@ std::vector<float> toRgb(const ClipPlanes& p, const ClipColour& c, const ColourM
             v[1] = (luma - w.kr * v[0] - w.kb * v[2]) / (1 - w.kr - w.kb);
             for (double& e : v) e = std::clamp(e, 0.0, 1.0);
             if (convert) {
-                for (double& e : v) e = linear(e);
-                v = gamut * v;
+                v = gamut * shown(v, c.transfer);
                 for (double& e : v) e = encoded(std::clamp(e, 0.0, 1.0));
             }
             for (size_t i = 0; i < 3; ++i) {
@@ -162,18 +208,76 @@ void widen(const uint8_t* row, int bits, size_t from, size_t step, size_t n, flo
         for (size_t i = 0; i < n; ++i) out[i] = float(row[from + step * i]);
 }
 
+// f over 0 to 1, read between its values. `Root`: by the root of x, for a function that is steep at 0.
+template <bool Root>
+class Curve {
+public:
+    template <class F>
+    explicit Curve(F f) {
+        for (int i = 0; i <= kSteps; ++i) at_[i] = float(f(Root ? double(i) * i / (double(kSteps) * kSteps) : double(i) / kSteps));
+        at_[kSteps + 1] = at_[kSteps];
+    }
+    float operator()(float x) const {
+        const float place = (Root ? std::sqrt(x) : x) * float(kSteps);
+        const int i = int(place);
+        return at_[i] + (at_[i + 1] - at_[i]) * (place - float(i));
+    }
+
+private:
+    static constexpr int kSteps = 4096;
+    float at_[kSteps + 2];
+};
+
+// `shown`, the gamut and the encoding, for a picture's worth of pixels.
+class ThroughLight {
+public:
+    explicit ThroughLight(const ClipColour& c) : hlg_(c.transfer == 18), hdr_(isHdr(c.transfer)), light_(c.transfer == 18 ? hlg() : c.transfer == 16 ? pq() : sdr()) {
+        const Mat m = gamutOf(c);
+        for (size_t i = 0; i < 9; ++i) gamut_[i] = float(m[i / 3][i % 3]);
+    }
+    void operator()(float& r, float& g, float& b) const {
+        float R = light_(r), G = light_(g), B = light_(b);  // of HDR, 1 is the screen's peak
+        if (hdr_) {
+            float gain = hlg_ ? ootf()(0.2627f * R + 0.6780f * G + 0.0593f * B) : 1.0f;
+            const float brightest = std::max({R, G, B}) * gain;
+            gain *= roll()(std::min(brightest, 1.0f)) * float(kScreen) / std::max(brightest, 1.0f);
+            R *= gain, G *= gain, B *= gain;
+        }
+        const auto out = [&](const float* m) { return encode()(std::min(std::max(m[0] * R + m[1] * G + m[2] * B, 0.0f), 1.0f)); };
+        r = out(gamut_), g = out(gamut_ + 3), b = out(gamut_ + 6);
+    }
+
+private:
+    static const Curve<false>& sdr() { static const Curve<false> c(linear); return c; }
+    static const Curve<false>& hlg() { static const Curve<false> c(hlgScene); return c; }
+    static const Curve<false>& pq() { static const Curve<false> c([](double v) { return pqLight(v) * 10000 / kPeak; }); return c; }
+    static const Curve<true>& ootf() { static const Curve<true> c([](double y) { return std::pow(y, 0.2); }); return c; }
+    static const Curve<true>& roll() { static const Curve<true> c([](double v) { return v > 0 ? rolled(v * kScreen) : 1; }); return c; }
+    static const Curve<true>& encode() { static const Curve<true> c(encoded); return c; }
+    const bool hlg_, hdr_;
+    const Curve<false>& light_;
+    float gamut_[9];
+};
+
+// The threshold above which a value between two bytes becomes the upper one: Bayer's of 8 by 8, so that the means of a
+// deeper file's slow gradients are kept.
+constexpr std::array<std::array<float, 8>, 8> kThresholds = [] {
+    std::array<std::array<float, 8>, 8> out{};
+    for (uint32_t y = 0; y < 8; ++y)
+        for (uint32_t x = 0; x < 8; ++x) {
+            uint32_t v = 0;
+            for (uint32_t bit = 0; bit < 3; ++bit) v |= (((x ^ y) >> bit & 1) << (5 - 2 * bit)) | ((y >> bit & 1) << (4 - 2 * bit));
+            out[y][x] = (float(v) + 0.5f) / 64;
+        }
+    return out;
+}();
+
 }  // namespace
 
 void toRgba(const ClipPlanes& p, const ClipColour& c, const ColourMatch& match, uint8_t* out) {
-    const size_t w = p.width, cw = (p.width + 1) / 2, ch = (p.height + 1) / 2;
-    if (c.primaries != 1 && c.primaries != 2) {  // through linear light: the definition itself
-        const std::vector<float> rgb = toRgb(p, c, match);
-        for (size_t i = 0; i < w * p.height; ++i) {
-            for (size_t k = 0; k < 3; ++k) out[4 * i + k] = uint8_t(rgb[3 * i + k] * 255.0f + 0.5f);
-            out[4 * i + 3] = 255;
-        }
-        return;
-    }
+    const size_t w = p.width, cw = p.halfAcross ? (p.width + 1) / 2 : w, ch = p.halfDown ? (p.height + 1) / 2 : p.height;
+    std::optional<ThroughLight> light;
+    if (throughLight(c)) light.emplace(c);
     const Weights kw = weightsOf(c.matrix).value_or(Weights{0.2126, 0.0722});
     const float scale = p.bits == 10 ? 4 : 1, most = p.bits == 10 ? 1023 : 255;
     const float black = c.fullRange ? 0 : 16 * scale, luma = 1 / (c.fullRange ? most : 219 * scale),
@@ -181,7 +285,7 @@ void toRgba(const ClipPlanes& p, const ClipColour& c, const ColourMatch& match, 
     const float r = float(2 * (1 - kw.kr)), b = float(2 * (1 - kw.kb)), kg = float(1 - kw.kr - kw.kb),
                 gr = float(kw.kr) * r / kg, gb = float(kw.kb) * b / kg;
     // Each chroma row spread to the luma samples once, and mixed for the rows between two.
-    std::vector<float> narrow(cw), y(w), cb(w), cr(w);
+    std::vector<float> narrow(cw), y(w), cb(w), cr(w), red(w), green(w), blue(w), up(w);
     struct Row {
         size_t at = SIZE_MAX;
         std::vector<float> cb, cr;
@@ -198,7 +302,9 @@ void toRgba(const ClipPlanes& p, const ClipColour& c, const ColourMatch& match, 
                 const size_t next = std::min(i + 1, cw - 1);
                 return narrow[i] + (narrow[next] - narrow[i]) * share;
             };
-            if (c.chromaLocation == 1) {
+            if (!p.halfAcross) {
+                std::copy_n(narrow.data(), w, wide);
+            } else if (c.chromaLocation == 1) {
                 wide[0] = narrow[0];
                 for (size_t x = 1; x < w; ++x) wide[x] = mean((x - 1) / 2, x & 1 ? 0.25f : 0.75f);
             } else {
@@ -208,7 +314,7 @@ void toRgba(const ClipPlanes& p, const ClipColour& c, const ColourMatch& match, 
         return to;
     };
     for (size_t at = 0; at < p.height; ++at) {
-        const double place = std::clamp((double(at) - (c.chromaLocation == 2 ? 0 : 0.5)) / 2, 0.0, double(ch - 1));
+        const double place = !p.halfDown ? double(at) : std::clamp((double(at) - (c.chromaLocation == 2 ? 0 : 0.5)) / 2, 0.0, double(ch - 1));
         const size_t above = size_t(place);
         const float share = float(place - double(above));
         const Row &one = row(above), &two = share > 0 ? row(std::min(above + 1, ch - 1)) : one;
@@ -221,9 +327,17 @@ void toRgba(const ClipPlanes& p, const ClipColour& c, const ColourMatch& match, 
         for (size_t x = 0; x < w; ++x) {
             const float l = (y[x] - black) * luma;
             const float R = held(l + r * cr[x]), G = held(l - gr * cr[x] - gb * cb[x]), B = held(l + b * cb[x]);
-            to[4 * x] = uint8_t(int32_t(held(m[0] * R + m[1] * G + m[2] * B + m[3]) * 255.0f + 0.5f));
-            to[4 * x + 1] = uint8_t(int32_t(held(m[4] * R + m[5] * G + m[6] * B + m[7]) * 255.0f + 0.5f));
-            to[4 * x + 2] = uint8_t(int32_t(held(m[8] * R + m[9] * G + m[10] * B + m[11]) * 255.0f + 0.5f));
+            red[x] = R, green[x] = G, blue[x] = B;
+        }
+        if (light)
+            for (size_t x = 0; x < w; ++x) (*light)(red[x], green[x], blue[x]);
+        const std::array<float, 8>& row8 = kThresholds[at & 7];
+        for (size_t x = 0; x < w; ++x) up[x] = p.bits > 8 ? row8[x & 7] : 0.5f;
+        for (size_t x = 0; x < w; ++x) {
+            const float R = red[x], G = green[x], B = blue[x];
+            to[4 * x] = uint8_t(int32_t(held(m[0] * R + m[1] * G + m[2] * B + m[3]) * 255.0f + up[x]));
+            to[4 * x + 1] = uint8_t(int32_t(held(m[4] * R + m[5] * G + m[6] * B + m[7]) * 255.0f + up[x]));
+            to[4 * x + 2] = uint8_t(int32_t(held(m[8] * R + m[9] * G + m[10] * B + m[11]) * 255.0f + up[x]));
             to[4 * x + 3] = 255;
         }
     }

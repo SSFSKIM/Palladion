@@ -241,7 +241,8 @@ const std::vector<ShaderPicture>& FrameData::shaders(const ir::Hash& step, const
   if (!s) throw std::invalid_argument("coverage2d: the frame has no overlay step of the node's hash");
   std::call_once(s->shaders_once, [&] {
     const int width = int(context.settings.output_width), height = int(context.settings.output_height);
-    s->shaders = shader_pictures(*drawn()->overlay[s->data.step], float(width) / drawn()->view->frame_size[0], width, height, context.resources);
+    const float unit = float(width) / drawn()->view->frame_size[0];
+    s->shaders = shader_pictures(*drawn()->overlay[s->data.step], unit, width, height, context.resources, aside_of(*drawn()->view, unit));
   });
   return s->shaders;
 }

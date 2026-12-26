@@ -268,6 +268,14 @@ struct Package : Scene {
     k.Set(std::move(f));
     return add(std::move(k), parent, "Footage");
   }
+  /// What a camera sees, as a picture (package.fbs View).
+  std::uint32_t view(S::ViewT v = {}, std::uint32_t parent = 0) {
+    S::FootageT f;
+    f.view = std::make_unique<S::ViewT>(std::move(v));
+    S::NodeKindUnion k;
+    k.Set(std::move(f));
+    return add(std::move(k), parent, "Footage");
+  }
   std::uint32_t video_paint(std::uint32_t of, std::uint32_t parent = 0) {
     S::ImagePaintT p;
     p.footage = of;

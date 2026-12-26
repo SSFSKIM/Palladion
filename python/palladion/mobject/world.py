@@ -523,12 +523,15 @@ def wanted(scene) -> bool:
 
 def place(compiler) -> None:
     """Puts the entries into the scene's tree (the module's docstring)."""
+    from . import inset
+
     scene = compiler.s
     layers = _layers(compiler) if _ANY[0] else []
     camera = scene.__dict__.get("_camera_handle")
+    cameras = {id(c): c for c in (camera, *(n.seeing.camera for n in inset.views(scene.core.root))) if c is not None}.values()
     if not layers:
-        if camera is not None:
-            camera._without_layers(scene.core.root)
+        for c in cameras:
+            c._without_layers(scene.core.root)
         _see(compiler, {}, camera)
         return
     root = scene.core.root
@@ -544,8 +547,8 @@ def place(compiler) -> None:
     for x in layers:
         _write(compiler, x, moves)
     _refuse_across(root, layers)
-    if not world and camera is not None:
-        camera._without_layers(root)
+    for c in () if world else cameras:
+        c._without_layers(root)
     _see(compiler, {id(x.node): x for x in layers if x.node is not None and x.node.world}, camera)
 
 
@@ -1168,6 +1171,8 @@ def _see(compiler, of: dict, camera) -> None:
     from palladion.timeline.presence import _reads_in_scene
     from palladion.timeline.view import moved, replace_reads
 
+    from . import inset
+
     scene = compiler.s
     view = scene.__dict__.get("_view")
     still = not moved(view)
@@ -1177,6 +1182,8 @@ def _see(compiler, of: dict, camera) -> None:
         now = 0.0 if camera is None else camera._looks_by()
         if not whole and (of or not still or shifted) or now is not rolled and (is_expr(now) or now != rolled):
             known.update((id(v), X.lift(w)) for v, w in zip(values, by(), strict=True) if is_expr(v))
+    known.update(inset.sights(scene))
+    compiler.extra_exprs.extend(inset.frames(scene))
     pane = scene.__dict__.get("_glass")
     if pane is None and not known:
         return
@@ -1192,6 +1199,8 @@ def _see(compiler, of: dict, camera) -> None:
             if e.op != Op.Read or e.owner.node is not pane and e.owner.channel != "seen":
                 return None
             r = e.owner
+            if r.channel == "seen" and r.frame is not None:  # through a view's camera, which the engine knows
+                return None
             if r.channel == "seen":
                 by = n if r.node is pane else r.node
                 if isinstance(by, Tracker) and not still:  # a value goes by the picture, as what is flat does

@@ -9,6 +9,7 @@
 #include <optional>
 #include <set>
 #include <tuple>
+#include <utility>
 
 #include "claims.h"
 #include "elements.h"
@@ -390,7 +391,11 @@ std::vector<Action> sounds(const S::ScenePackage& pkg, const eval::SceneEvaluato
   if (!clips || !solved || evaluator.duration() <= 0) return out;
   const eval::FrameGrid& grid = evaluator.grid();
   const std::int64_t end = grid.frame_start(evaluator.duration());
+  const S::SoundClip* before = nullptr;
   for (const S::SoundClip* c : *clips) {
+    // A video's own sound, once for all its stretches: its rounds, or what is left of it beside a stop.
+    const S::SoundClip* was = std::exchange(before, c);
+    if (was && c->with_picture() && was->with_picture() && was->blob() == c->blob()) continue;
     const S::SolvedInterval* at = solved->Get(c->interval());
     const std::int64_t event = grid.frame_start(c->at_end() ? at->end() : at->start()) + c->offset(), begins = event + c->delay();
     const std::int64_t frame = grid.frame_at(std::clamp<std::int64_t>(std::max(event, begins), 0, end - 1));

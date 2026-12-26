@@ -87,7 +87,7 @@ Fragment plan_records(std::span<const NodeShape> shapes, const PlanContext& pc, 
     f.slots.push_back({"found", gpu::SlotKind::Bytes, gpu::Memory::Readback});
   }
   read_shaded(p, shapes.front());
-  if (const uint32_t layers = layers_of(shapes.front())) read_products(f, p, 0, layers);
+  if (const uint32_t layers = layers_of(shapes.front()), views = views_of(shapes.front()); layers || views) read_products(f, p, 0, layers, views);
   f.passes.push_back(std::move(p));
   return f;
 }
@@ -181,7 +181,7 @@ Sizes sizes_records(const SizeContext& c, const Options& o) {
     for (const size_t bytes : {n.tiles, n.words, n.paints}) s.slots.push_back(std::max<uint64_t>(bytes, 4));
     s.slots.push_back(places_bytes(l.paints));
     if (o.found) s.slots.push_back(tiles * kFoundWords * 4);
-    if (const size_t layers = product_count(c)) s.slots.push_back(product_table_bytes(0, layers));
+    if (const size_t layers = product_count(c), views = view_count(c.nodes); layers || views) s.slots.push_back(product_table_bytes(0, layers, views));
     s.counts = list_counts(l);
   });
 }
@@ -373,15 +373,18 @@ std::shared_ptr<const gpu::ShaderModule> parts::paint_kernels(const Options& o) 
   return o.paint_module ? o.paint_module : shaders::coverage2d_compose_paint();
 }
 uint32_t parts::layers_of(const NodeShape& s) { return s.inputs.empty() ? 0 : uint32_t(s.inputs[0].size()); }
-void parts::read_products(Fragment& f, PassTemplate& p, uint32_t runs, uint32_t layers) {
+uint32_t parts::views_of(const NodeShape& s) { return s.inputs.size() < 4 ? 0 : uint32_t(s.inputs[3].size()); }
+size_t parts::view_count(std::span<const Node* const> nodes) { return nodes.front()->kind->id != kKind ? 0 : nodes.front()->inputs.at(3).size(); }
+void parts::read_products(Fragment& f, PassTemplate& p, uint32_t runs, uint32_t layers, uint32_t views) {
   p.table = uint32_t(f.slots.size());
   f.slots.push_back({"products", gpu::SlotKind::Bytes, gpu::Memory::Stream});
   p.uses.push_back({SlotRef::own(*p.table), gpu::Access::Read, gpu::kStageCompute});
+  for (uint32_t k = views; k-- > 0;) p.uses.push_back({SlotRef::input(3, int32_t(k)), gpu::Access::Read, gpu::kStageCompute});
   for (uint32_t k = 0; k < runs; ++k)
     for (const uint32_t part : {regions::OverlayPixels, regions::OverlayTiles}) p.uses.push_back({SlotRef::input(1, int32_t(k), part), gpu::Access::Read, gpu::kStageCompute});
   for (uint32_t k = 0; k < layers; ++k) p.uses.push_back({SlotRef::input(0, int32_t(k)), gpu::Access::Read, gpu::kStageCompute});
 }
-uint64_t parts::product_table_bytes(size_t runs, size_t layers) { return 8 * (2 * uint64_t(runs) + layers); }
+uint64_t parts::product_table_bytes(size_t runs, size_t layers, size_t views) { return 8 * (2 * uint64_t(runs) + layers + views); }
 const StepLayers* parts::step_layers(const RecordContext& c) {
   if (c.nodes.front()->kind->id != kKind) return nullptr;
   return frame_data(regions::FrameContext::from(c.frame)).reads(step_of(c.nodes));
@@ -393,21 +396,23 @@ size_t parts::product_count(const SizeContext& c) {
 }
 uint64_t parts::write_products(const RecordContext& c, const gpu::PassEncoder& e, const StepLayers* reads) {
   const TableRow row = c.table(e);
+  const size_t views = row.bytes.empty() ? 0 : view_count(c.nodes);
+  const uint64_t address = row.address + 8 * views;
   if (reads && !reads->made.empty() && !row.bytes.empty()) {
     const size_t names = reads->made.size(), others = row.bytes.size() / 8 - names, first = c.uses.size() - others - reads->makers.size();
     for (size_t k = 0; k < others + names; ++k) {
       const auto [maker, begin] = k < others ? std::pair<uint32_t, uint64_t>{0, 0} : reads->made[k - others];
       // Of a layer that the frame reads nothing of there may be no maker.
-      const uint64_t at = k >= others && reads->makers.empty() ? 0 : e.address(c.uses[k < others ? first + k : first + others + maker][0]) + begin;
+      const uint64_t at = k < views ? e.handle(c.uses[first + k][0]) : k >= others && reads->makers.empty() ? 0 : e.address(c.uses[k < others ? first + k : first + others + maker][0]) + begin;
       std::memcpy(row.bytes.data() + 8 * k, &at, 8);
     }
-    return row.address;
+    return address;
   }
   for (size_t k = 0, n = row.bytes.size() / 8, first = c.uses.size() - n; k < n; ++k) {  // they are its last uses
-    const uint64_t at = e.address(c.uses[first + k][0]);
+    const uint64_t at = k < views ? e.handle(c.uses[first + k][0]) : e.address(c.uses[first + k][0]);
     std::memcpy(row.bytes.data() + 8 * k, &at, 8);
   }
-  return row.address;
+  return address;
 }
 gpu::ComputePipelineDesc parts::places_kernel(std::vector<std::shared_ptr<const gpu::ShaderModule>>& modules) {
   modules.push_back(shaders::coverage2d_places());
@@ -551,7 +556,7 @@ Implementation parts::layers2d_records(const Options& o) {
 void register_coverage2d(Registry& r, const Options& o) {
   if (!r.form(regions::kOverlayTiled)) throw std::logic_error("coverage2d: register the composite first, with its overlay forms");
   if (o.found && !o.module) throw std::logic_error("coverage2d: the counts found need the check build");
-  ensure_layer_form(r), regions::add_shader_paint(r);
+  ensure_layer_form(r), regions::add_shader_paint(r), regions::add_package_picture(r);
   // First, so that it is the group's choice wherever it fits.
   std::string error;
   if (!r.add_implementation(stack_member(), &error)) throw std::logic_error(error);

@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <thread>
 
@@ -28,7 +29,7 @@ struct Shown {
     flatbuffers::FlatBufferBuilder b;
     const S::ScenePackage* package = nullptr;
     ir::FootageClip clip;
-    explicit Shown(int64_t frames = 150) {
+    explicit Shown(int64_t frames = 150, const fs::path& file = PLD_MEDIA_TEST_DATA "/clip.mp4", uint8_t turned = 0, bool uneven = false) {
         std::string name = ::testing::TempDir() + "pld_footage_XXXXXX";
         EXPECT_NE(::mkdtemp(name.data()), nullptr);
         blobs = name;
@@ -45,6 +46,7 @@ struct Shown {
         f.file = std::make_unique<S::ClipFileT>();
         f.file->frames = frames, f.file->rate = std::make_unique<S::Rational>(30, 1);
         f.file->width = 34, f.file->height = 18, f.file->primaries = 1, f.file->transfer = 13, f.file->matrix = 6;
+        f.file->turned = turned, f.file->uneven = uneven;
         auto n = std::make_unique<S::NodeT>();
         n->kind.Set(std::move(f));
         p.composition->nodes.push_back(std::move(n));
@@ -52,7 +54,7 @@ struct Shown {
         package = flatbuffers::GetRoot<S::ScenePackage>(b.GetBufferPointer());
         clip = *ir::footage_of(*package, *package->composition()->nodes()->Get(0)->kind_as_Footage());
         fs::create_directories(blobs / "sha256/aa");
-        fs::copy_file(PLD_MEDIA_TEST_DATA "/clip.mp4", blobs / "sha256/aa" / std::string(64, 'a'));
+        fs::copy_file(file, blobs / "sha256/aa" / std::string(64, 'a'));
     }
     ~Shown() { fs::remove_all(blobs); }
 };
@@ -110,6 +112,54 @@ TEST(Footage, EveryPictureIsItsFramesInAnyOrderOnManyThreads) {
     all.emplace_back([&] { for (const int64_t n : {60, 3, 140, 61, 4}) check(n); });
     for (std::thread& t : all) t.join();
     EXPECT_EQ(wrong, 0);
+}
+
+TEST(Footage, APhonesFileIsUprightAndShowsTheFrameNearestInTime) {
+    // The clip without every seventh frame, each of the others at its own time, to be shown turned.
+    const fs::path dir = [] {
+        std::string name = ::testing::TempDir() + "pld_phone_XXXXXX";
+        EXPECT_NE(::mkdtemp(name.data()), nullptr);
+        return fs::path(name);
+    }();
+    const auto ffmpeg = [](std::vector<std::string> args) {
+        args.insert(args.begin(), {"-hide_banner", "-loglevel", "error", "-y"});
+        const RunResult r = run(pinnedTool("ffmpeg"), args);
+        ASSERT_EQ(r.status, 0) << r.err;
+    };
+    ffmpeg({"-i", PLD_MEDIA_TEST_DATA "/clip.mp4", "-vf", "select=not(eq(mod(n\\,7)\\,3))", "-fps_mode", "passthrough", "-c:v", "prores", (dir / "a.mov").string()});
+    for (const auto& [degrees, turned] : {std::pair("-90", 1), {"180", 2}, {"90", 3}}) {
+        ffmpeg({"-display_rotation", degrees, "-i", (dir / "a.mov").string(), "-c", "copy", (dir / "b.mov").string()});
+        std::string error;
+        const auto file = openClip((dir / "b.mov").string(), &error);
+        ASSERT_TRUE(file) << error;
+        ASSERT_FALSE(file->even);
+        ASSERT_EQ(file->turned, turned);
+        Shown s(150, dir / "b.mov", uint8_t(turned), true);
+        const auto source = openFootage(*s.package, s.blobs);
+        const auto e = source->extent(s.clip.picture(0));
+        EXPECT_EQ(e->width, turned == 2 ? 34u : 18u);
+        EXPECT_EQ(e->height, turned == 2 ? 18u : 34u);
+        ClipCursor cursor(*file);
+        for (const int64_t n : {0, 2, 3, 4, 10, 100, 149}) {
+            // Frame 3 is gone: the one before is as near as the one after, and the earlier is shown.
+            const int64_t shown = n % 7 == 3 ? n - 1 : n, k = shown - (shown + 4) / 7;
+            ClipFrame f;
+            ASSERT_TRUE(cursor.read(k, &f, &error)) << error;
+            std::vector<uint8_t> lying(34 * 18 * 4);
+            toRgba(f.planes, {}, kNoMatch, lying.data());
+            const auto got = source->pixels(s.clip.picture(n));
+            const size_t w = e->width;
+            size_t wrong = 0;
+            for (size_t y = 0; y < 18; ++y)
+                for (size_t x = 0; x < 34; ++x) {
+                    const size_t tx = turned == 1 ? 17 - y : turned == 2 ? 33 - x : y, ty = turned == 1 ? x : turned == 2 ? 17 - y : 33 - x;
+                    wrong += std::memcmp(&(*got)[4 * (ty * w + tx)], &lying[4 * (y * 34 + x)], 4) != 0;
+                }
+            EXPECT_EQ(wrong, 0u) << "frame " << n << " turned " << turned;
+        }
+        EXPECT_NE(ir::footage_of(*s.package, *s.package->composition()->nodes()->Get(0)->kind_as_Footage())->name, Shown().clip.name);
+    }
+    fs::remove_all(dir);
 }
 
 TEST(Footage, WhatCannotBeReadIsSaidWhenItIsAskedFor) {

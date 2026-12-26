@@ -393,6 +393,17 @@ bool finite(std::span<const float> v) {
 }  // namespace
 
 struct Worker::State {
+  Views views;  // who describes them, but by default `own_views`, by OpenedScene::views()
+  std::vector<std::optional<Worker>> own_views;
+  std::shared_ptr<const FrameDescription> seen_in(std::uint32_t node, std::int64_t frame, const eval::Shutter& shutter, bool layers, ir::Diagnostics& d) {
+    if (views) return views(node, frame, shutter, layers, d);
+    const auto at = std::ranges::find(o.views, node, &OpenedScene::View::node);
+    if (at == o.views.end()) return nullptr;
+    own_views.resize(o.views.size());
+    auto& by = own_views[std::size_t(at - o.views.begin())];
+    if (!by) by.emplace(at->scene);
+    return by->describe(frame, shutter, d, layers);
+  }
   bool bare = false;  // it describes the key views' scenes (OpenedScene::Impl::key_scenes), which have none themselves
   std::vector<detail::Drawn3> drew;  // of the last frame described: its 3D draws, where a light from all round asks
   std::array<double, 3> origin{};    // and where its space's origin is in the world
@@ -507,7 +518,7 @@ struct Worker::State {
   State& operator=(const State&) = delete;
 
   static std::shared_ptr<const FrameDescription> describe_in(State&, std::int64_t frame, const eval::Shutter&, ir::Diagnostics&, bool layers = false, bool cards = false);
-  std::shared_ptr<const FrameDescription> oracle(std::int64_t frame, const eval::Shutter&);
+  std::shared_ptr<const FrameDescription> oracle(std::int64_t frame, const eval::Shutter&, bool layers);
   /// The first of the frames that are alike with `frame` and follow one another up to it (OpenedScene::runs). What goes by a
   /// frame's number goes by this one's, so that they stay alike.
   std::int64_t first_alike(std::int64_t frame, const eval::Shutter& shutter) const;
@@ -898,12 +909,14 @@ bool lit_around(const Scene3& s) {
 
 }  // namespace
 
+void Worker::show_views(Views by) { s_->views = std::move(by); }
+
 std::shared_ptr<const FrameDescription> Worker::describe_oracle(std::int64_t frame,
                                                                 const eval::Shutter& shutter) const {
-  return s_->oracle(frame, shutter);
+  return s_->oracle(frame, shutter, false);
 }
 
-std::shared_ptr<const FrameDescription> Worker::State::oracle(std::int64_t frame, const eval::Shutter& shutter) {
+std::shared_ptr<const FrameDescription> Worker::State::oracle(std::int64_t frame, const eval::Shutter& shutter, bool layers) {
   const eval::SceneEvaluator& ev = *o.evaluator;
   if (!shutter.fault().empty() || !ev.grid().frame_in_range(frame)) return nullptr;
   eval::FrameLayers stand(*o.e, frame, shutter, true);
@@ -924,6 +937,8 @@ std::shared_ptr<const FrameDescription> Worker::State::oracle(std::int64_t frame
   ctx.oracle = true;
   if (stand.any()) ctx.stand = &stand;
   ctx.opens = opens;
+  ir::Diagnostics unsaid;  // by the frame itself
+  if (!o.views.empty() && !bare) ctx.view = [&](std::uint32_t node, std::int64_t of) { return seen_in(node, of, shutter, layers, unsaid); };
   ctx.opening = [&] { return &opening_view; };
   detail::Writer w(o, views.size(), [&](std::size_t k) -> const Scene* { return views[k].get(); }, times, ctx);
   auto d = w.run(scene);
@@ -1102,6 +1117,17 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
       s.cards->under(shutter), ctx.cards = s.cards.get();
     }
     if (stand && stand->any()) ctx.stand = &*stand;
+    if (!o.views.empty() && !s.bare)
+      ctx.view = [&](std::uint32_t node, std::int64_t of) {
+        ir::Diagnostics said;
+        auto seen = s.seen_in(node, of, shutter, layers, said);
+        for (const ir::Diagnostic& x : said.items()) {
+          ir::Diagnostic& to = own.add(*x.code, {});
+          to = x, to.message = "in the view of node " + std::to_string(node) + ": " + x.message;
+        }
+        if (!seen && !said.has_errors()) own.add(ir::code("SNAPSHOT_INVALID"), "frame " + std::to_string(frame) + ": the view of node " + std::to_string(node) + " could not be described");
+        return seen;
+      };
     ctx.opens = stand ? stand->opens() : ev.grid().frame_start(frame);
     if (ctx.opens != times[0] && o.varies->opening_varies(ctx.opens, times[0])) ctx.opening = [&] { return s.open(ctx.opens); };
     detail::Writer w(o, m, step, times, ctx);
@@ -1201,7 +1227,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
       }
       // Against the description's oracle (D4, D18): the same writer over the full evaluations with
       // nothing kept, equal byte for byte (its digest) and entity for entity.
-      const auto oracle = s.oracle(frame, shutter);
+      const auto oracle = s.oracle(frame, shutter, layers);
       if (!oracle) defect(frame, shutter.steps, "the description's oracle refused a frame the worker described");
       if (const std::string d = detail::compare_with_oracle(*out, *oracle); !d.empty()) defect(frame, shutter.steps, d);
     }

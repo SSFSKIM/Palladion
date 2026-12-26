@@ -137,8 +137,9 @@ struct SharedStanding {
 class Varies {
  public:
   /// `carry`: D19's analysis, when on (else D5's pass as at M3b; `every_step` is D19 off).
+  /// `views`: the scenes of the views it shows. One at the scene's own time changes when its scene does.
   Varies(const EvalImpl& e, bool every_step, const Carry* carry = nullptr,
-         std::int64_t unknown_read = -1);
+         std::int64_t unknown_read = -1, std::span<const OpenedScene::View> views = {});
 
   /// Scratch for one thread's queries (a worker's): sized once, cleared after each query.
   struct Scratch {
@@ -610,8 +611,10 @@ struct OpenedScene::Impl {
   struct FootageUse {
     std::uint32_t node;
     std::vector<std::uint32_t> draws, pictures;
+    std::vector<std::uint32_t> users;  // of a view: the nodes that paint with it
   };
   std::vector<FootageUse> footage;
+  std::vector<OpenedScene::View> views;
   /// The scene's shaders (shaders.h); null in one without effects or shaders' materials.
   std::shared_ptr<const detail::ShaderPlan> shaders;
 

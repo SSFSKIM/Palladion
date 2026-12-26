@@ -134,8 +134,8 @@ The model of Chiang, Bitterli, Tappan and Burley (*A Practical and Controllable 
 
 `open(x, l)` is the product, over every surface that the way from `x` to the light meets, of one less its opacity: from either side, and once for each surface crossed, so a receiver between two layers is dimmed only by what lies between it and the light.
 
-- Of a lamp's light: scene-referred surfaces with `casts_shadows` that are among its `casts` ("What a lamp is for", above). A lamp without `casts_shadows` is open everywhere.
-- Of the sky's and the fill's: every opaque scene-referred surface but a card, whatever its `casts_shadows` says, and see-through ones that cast.
+- Of every light's, a lamp's, the sky's and the fill's: scene-referred surfaces with `casts_shadows`, but no card. A surface without it keeps no light out. It is lit and seen, in mirrors too. (In `c5/casts-one-meaning` from 2026-12-25; engines before it had an opaque one in the sky's and the fill's way whatever it says.)
+- Of a lamp's light only those of them that are among its `casts` ("What a lamp is for", above). A lamp without `casts_shadows` is open everywhere.
 - A surface whose image gives it an alpha is judged point by point: where opacity times alpha is 1 it is opaque, in a hole that a limit cuts there is nothing, elsewhere it is see-through.
 - Display-referred surfaces are in no light's way.
 - A clear thing that bends light has a rule of its own: "Clear things that bend light", below.
@@ -266,6 +266,10 @@ Two more checks. In light that is even from all sides a body of `C → 1` (`a = 
 
 Along a ray from the camera the surfaces are met in their true order. Each gives `opacity · L` and lets `1 − opacity` of what is behind it through, its highlight included in what its opacity scales *(choice; glass and water with a coat of their own come later, under "Water and glass" in the 3D light design)*. A display-referred surface gives its own colour in place of `L`, into `O` and not into `S`. Surfaces at the same depth lie in the order of `I4`'s `(depth, draw, sub-element)`. Behind all of them is the background, in `O`.
 
+Each is lit from the side that it is seen from, its normal turned to the camera, by what reaches it there through every see-through thing on the way, its own thing's other side included: light on a pane's far side has gone through the near one and is `1 − opacity` of what fell on that, wherever the lamp stands, and a lamp behind the pane lights neither side. In all the light, light that goes through a thing also leaves it on the other side (translucency comes with "Water and glass").
+
+*What the engine draws faster:* it finds what arrives for the nearest see-through surface of a pixel, and gives the far side of the same thing that times `1 − opacity` (a lamp that stands in the thing: whole). Pane and ball are then within a code of the exact picture (they were up to 6 and 17 codes too light). At every other see-through surface all of the light arrives. So a second pane of opacity .35 behind a first is up to 21 codes too light where the first shades it, and a shell of two walls of .35 up to 42, since three of its four surfaces have more in their way than the engine counts.
+
 ## Clear things that bend light (`clear`; coming, 53rd)
 
 *(From `Palladion-advisor`'s study 14 of the 3D picture, 2026-12-26; its agent builds the engine's form on `c12/clear-solids`. No picture is judged by this yet.)* Glass, water, ice, gems, amber: a closed thing that is seen into, and that light goes through straight between its faces. It is neither a see-through surface, which bends nothing, nor a body that light wanders in.
@@ -339,7 +343,7 @@ As `C12-cards` states them (2026-12-24). A card's content is evaluated where the
 
 - *A scene-referred card is paper:* roughness 1, no metal, no emission, always two-sided. `g` is its plane's +Z turned to the side that the viewer sees, a mirroring transform counted in, so from behind it is lit by what stands on the viewer's side and nothing comes through; the drawing is then the same one mirrored, in the same paint order.
 - *Its drawings make one picture:* they mix among themselves as they do flat ([the 2D page](2026-12-24-2d-picture-definition.md), groups, blend modes and gradients included), in encoded values. The colour without its alpha, decoded to linear light, is the paper's `c`; it is lit once and laid on what is behind as light, with that alpha. *(Until `c12/card-pictures` is switched on the engine lights each path by itself and mixes them in paint order as light; the exact renderer can draw that rule too, by a named switch.)*
-- *It casts nothing today:* no card, opaque or not, is in a lamp's, the sky's or the fill's way, which is the one exception to "every opaque surface" above. By design it will cast where its author says `casts_shadows`, in the shape of its content's alpha.
+- *It casts nothing today:* no card, opaque or not, is in a lamp's, the sky's or the fill's way, which is the exception above. By design it will cast where its author says `casts_shadows`, in the shape of its content's alpha.
 - *A display-referred card* gives its colour unlit, as display-linear light in `O`, in its order and depth as any surface.
 - Paths of one card tie in depth and lie in paint order.
 

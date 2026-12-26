@@ -453,6 +453,7 @@ uint4 alphasAt(uint4* places, Row row, uint2 pixel, float2 p) {
 #include "coverage2d_form.slang"
 #include "coverage2d_layer.slang"
 #include "coverage2d_soft_edge.slang"
+#include "coverage2d_view.slang"
 
 uint part(uint a, uint b, uint of) { return uint((uint64_t(a) * uint64_t(b) + uint64_t(of / 2u)) / uint64_t(of)); }  // a b / of, for b <= of
 // The modes from dodge on (BLEND_FURTHER): paint.cpp's `further`.
@@ -619,6 +620,7 @@ Drawn drawnBy<let RARE : bool, let DRAWN : bool>(uint* table, uint4* places, uin
     else if (RARE && read == PAINT_IMAGE) r.color = imageAt(places + of.at(), asfloat(of.color), fineOf(q.at));
     else if (RARE && read == PAINT_LAYER) r.color = fixed4Of(layerShown(table, products, of, pixel));
     else if (DRAWN && read == PAINT_SHADER) r.color = shadedAt(places, of, pixel);
+    else if (RARE && read == PAINT_VIEW) r.color = viewAt(table, products, of, q.at);
     else if (read != PAINT_SOLID && !(DRAWN && read == PAINT_SOFT)) r.color = gradientAt<RARE, DRAWN>(table, places, of, q.at);
     if (DRAWN && kind == PAINT_FORM) r.color = formAt(table, places, row, pixel, p, r.color);
     if (soft) {

@@ -23,17 +23,19 @@ _MATRIX = {"bt470bg": "bt601", "smpte170m": "bt601", "bt709": "bt709", "bt2020nc
 _RANGE = {"tv": "limited", "pc": "full"}
 
 
-def probe_video(path: str | Path) -> dict:
+def probe_video(path: str | Path, *, decode: bool = True) -> dict:
+    """`decode=False` takes the file's index for its word and reads no picture: its frames are those it says to show."""
     out = subprocess.run(
-        ["ffprobe", "-v", "error", "-count_frames", "-show_format", "-show_streams", "-show_entries",
-         "packet=stream_index,pts_time,flags", "-of", "json", str(path)],
+        ["ffprobe", "-v", "error", *(["-count_frames"] if decode else []), "-show_format", "-show_streams", "-show_entries",
+         "packet=stream_index,pts_time,flags", "-of", "json", f"file:{path}"],
         check=True, capture_output=True,
     ).stdout
     info = json.loads(out)
-    video = next(s for s in info["streams"] if s["codec_type"] == "video")
+    video = next((s for s in info["streams"] if s["codec_type"] == "video" and not s.get("disposition", {}).get("attached_pic")), None)
+    if video is None:
+        raise ValueError("it holds no video")
     audio = next((s for s in info["streams"] if s["codec_type"] == "audio"), None)
     rate = Fraction(video["avg_frame_rate"])
-    frames = int(video.get("nb_read_frames") or video["nb_frames"])
     tagged = video.get("color_space") not in (None, "unknown") or video.get("color_range") not in (None, "unknown")
     colour = dict(UNTAGGED_COLOUR)
     if tagged:  # else ffprobe says "left" of an H.264 file that states nothing
@@ -48,7 +50,12 @@ def probe_video(path: str | Path) -> dict:
     fmt = info["format"]["format_name"]
     times = sorted(Fraction(p["pts_time"]) for p in info["packets"]
                    if p["stream_index"] == video["index"] and "D" not in p.get("flags", "") and "pts_time" in p)
+    frames = int(video.get("nb_read_frames") or video["nb_frames"]) if decode else len(times)
     irregular = irregularities(times, rate, video)
+    shown = {"turned": _turned(video), "square": Fraction(video.get("sample_aspect_ratio", "1:1").replace(":", "/").replace("0/1", "1")),
+             "uneven": _uneven(times, rate), "starts": times[0] if times else Fraction(0), "lasts": times[-1] - times[0] if times else Fraction(0),
+             "steps": sorted(b - a for a, b in zip(times, times[1:])),
+             "sound_starts": Fraction(audio["start_time"]) if audio is not None and "start_time" in audio else None}
     return {
         "container": "mp4" if "mp4" in fmt.split(",") else fmt.split(",")[0],
         "codec": video["codec_name"],
@@ -63,14 +70,24 @@ def probe_video(path: str | Path) -> dict:
         "audio": None if audio is None else {
             "codec": audio["codec_name"], "sample_rate": int(audio["sample_rate"]), "channels": int(audio["channels"]),
         },
+        **({} if decode else {"shown": shown}),
     }
+
+
+def _uneven(times: list[Fraction], rate: Fraction) -> bool:
+    return any(abs((t - times[0]) * rate - n) > Fraction(45, 100) for n, t in enumerate(times))
+
+
+def _turned(video: dict) -> Fraction:
+    """How many quarter turns clockwise bring its picture upright; the file says it in degrees the other way."""
+    return next((Fraction(-s["rotation"]) / 90 % 4 for s in video.get("side_data_list", ()) if s.get("rotation")), Fraction(0))
 
 
 def irregularities(times: list[Fraction], rate: Fraction, video: dict) -> list[str]:
     """What keeps the engine from decoding a video as it stands: it takes frame n at n / rate, upright, of
     square pixels. The SDK refuses such a file where it is bound."""
     out = []
-    if any(abs((t - times[0]) * rate - n) > Fraction(45, 100) for n, t in enumerate(times)):
+    if _uneven(times, rate):
         out.append("a variable frame rate")
     turned = [s["rotation"] for s in video.get("side_data_list", ()) if s.get("rotation")]
     if turned:

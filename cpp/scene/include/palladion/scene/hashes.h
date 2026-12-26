@@ -48,6 +48,7 @@ inline constexpr std::string_view kCardDomain = "palladion.scene.card.v1";
 inline constexpr std::string_view kViewDomain = "palladion.scene.view.v1";
 inline constexpr std::string_view kScene3Domain = "palladion.scene.scene3.v3";
 inline constexpr std::string_view kLightStepDomain = "palladion.scene.light-step.v1";
+inline constexpr std::string_view kDrawLampsDomain = "palladion.scene.draw-lamps.v1";
 inline constexpr std::string_view kDensitiesDomain = "palladion.scene.densities.v1";
 inline constexpr std::string_view kDraw3ListDomain = "palladion.scene.draw3-list.v2";
 inline constexpr std::string_view kCardListDomain = "palladion.scene.card-list.v1";
@@ -157,7 +158,8 @@ Hash draw2_hash(const Draw2& d, Bytes* preimage = nullptr);
 ///   it, 16 glass, 32 lines, 64 colours at its vertices, 128 copies); of a colour by value, u8 value, f32 low, f32 high, its stops'
 ///   hash, f32 share and, by a formula or a shape's value, the u32 output that it is; of images, their u64 count, f32 cut and, of each, u8
 ///   kind, the image's hash, u8 wrap_u, u8 wrap_v, u8 uv_set, u8 pixelated, u8 alpha, f32 strength, f32x6 to_image; of
-///   lines, u32 u, u32 v, f32x4 color, f32 width, f32x2 part; of copies, their places' hash (eval RowWork), u32 child,
+///   lines, u32 u, u32 v, f32x4 color, f32 width, f32x2 part; of a shader, its hash (u8 domain has then 2 added); where it isn't 1,
+///   f32 specular (u8 domain has then 4 added); of copies, their places' hash (eval RowWork), u32 child,
 ///   vec(f32x16 below), u8 whether they have looks and, if so, those' hash and u32x4 own; then zeros until the domain and
 ///   all of this fill whole 64-byte blocks, which lets many be hashed
 ///   side by side). A mesh contributes its hash alone; the kernel's fields follow only a kernel's hash.
@@ -185,8 +187,9 @@ Hash view_hash(const View& v, Bytes* preimage = nullptr);
 ///   f32x3 environment, f64x3 origin, C("palladion.scene.draw3-list.v2", the draws' hashes),
 ///   L2("palladion.scene.card-list.v1", Card leaves)), from the hashes as stored. The lights
 ///   and the environment are those of the first step; where there is more to its light than suns of the
-///   usual kind and one even sky, all of them still, vec(light_step_hash) over the steps follows; and where there are
-///   densities, densities_hash.
+///   usual kind and one even sky, all of them still, vec(light_step_hash) over the steps follows; where there are
+///   densities, densities_hash; and where not every lamp has to do with every draw, H("palladion.scene.draw-lamps.v1",
+///   vec(u64 lights, u64 casts), vec(u16 Scene3::lamps_of)).
 Hash scene3_hash(const Scene3& s, Bytes* preimage = nullptr);
 
 /// H("palladion.scene.densities.v1", u8 Scene3::air_look, vec(u8 kind, u8 covers, u8 domain, f32x3 color, f32 amount, f32x2 shape, vec(f32x16
@@ -194,10 +197,13 @@ Hash scene3_hash(const Scene3& s, Bytes* preimage = nullptr);
 Hash densities_hash(std::span<const Density> all, schema::Look look, Bytes* preimage = nullptr);
 
 /// H("palladion.scene.light-step.v1", vec(u8 kind, f32 angular_size, f32 width, f32 height, u8 two_sided, u8 casts_shadows, f32x3
-///   direction, f32x16 place, f32x3 color, f32 strength), f32x9 sky, f32x3 fill, and f32x3 its lean where it has one,
-///   and of a sky's picture where it has one its 7 letters "picture", its hash, u8 seen, vec(f32x5 cap) and f32x12 its value): the light at one shutter step, by the
-///   values it has there and not by their places among the frame's, so that two steps' are equal exactly when their
-///   light is.
+///   direction, f32x16 place, f32x3 color, f32 strength, where they aren't both 1 the letters "parts", f32 specular and f32
+///   diffuse, and of a Ball f32x3 at, f32 radius, f32 angle, f32 softness,
+///   vec(u32 stands_in)), f32x9 sky, f32x3 fill, and f32x3 its lean where it has one, where what is
+///   mirrored of them is another light the letters "sky apart" and f32x9, "fill apart" and f32x3, and of a sky's picture where it has
+///   one its 7 letters "picture", its hash, u8 seen, vec(f32x5 cap) and f32x12 its value): the light at one shutter step,
+///   by the values it has there and not by their places among the frame's, so that two steps' are equal exactly when
+///   their light is.
 Hash light_step_hash(const Scene3& s, std::size_t step, Bytes* preimage = nullptr);
 
 /// An overlay step's list, L2("palladion.scene.draw2-list.v1", Q(its records in resolved paint

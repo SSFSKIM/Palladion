@@ -1029,14 +1029,15 @@ class Realizer {
 
   std::unique_ptr<S::Tier1SectionT> tier1() const {
     auto t = std::make_unique<S::Tier1SectionT>();
+    std::vector<std::uint32_t> nodes, cards;  // of the draws, and of the cards
     for (std::uint32_t i = 0; i < e_.nodes.size(); ++i) {
       const NodePrep& p = prep(i);
       if (!steps_.opened(i).visible) continue;
       // Independent: a Surface that sets PlanarInWorld is a draw and a card root.
       if (p.kind == S::NodeKind::Surface)
-        if (auto d = draw3d(i)) t->draws.push_back(std::move(d));
+        if (auto d = draw3d(i)) t->draws.push_back(std::move(d)), nodes.push_back(i);
       if (p.card == std::int32_t(i))
-        if (auto c = card(i)) t->cards.push_back(std::move(c));
+        if (auto c = card(i)) t->cards.push_back(std::move(c)), cards.push_back(i);
     }
     if (!shows_light(*t)) return t;
     std::vector<std::uint32_t> lights;
@@ -1063,10 +1064,22 @@ class Realizer {
         if (p.light == S::LightKind::Rectangle) value->place = std::make_unique<S::Mat4f>(flatbuffers::span<const float, 16>(v.place));
         value->color = std::make_unique<S::Vec3f>(vec(v.color));
         value->strength = v.strength;
+        if (p.light == S::LightKind::Ball) value->at = std::make_unique<S::Vec3f>(vec(v.at)), value->radius = v.radius, value->angle = v.angle, value->softness = v.softness;
         lamp->values.push_back(std::move(value));
       }
       lamp->steps = l.value.steps;
+      if (p.stands_in >= 0 && p.casts_shadows)
+        for (std::size_t k = 0; k < nodes.size(); ++k)
+          if (is_under(e_.nodes, nodes[k], p.stands_in)) lamp->stands_in.push_back(std::uint32_t(k));
       t->lamps.push_back(std::move(lamp));
+    }
+    if (FrameReach reach(e_, light.lamps); reach.asks()) {
+      for (std::size_t k = 0; k < nodes.size(); ++k)
+        reach.add(nodes[k], t->draws[k]->domain == S::RadiometricDomain::SceneReferred, t->draws[k]->casts_shadows);
+      for (std::size_t k = 0; k < cards.size(); ++k) reach.add(cards[k], t->cards[k]->domain == S::RadiometricDomain::SceneReferred, false);
+      reach.done();
+      for (const ir::DrawLamps& r : reach.rows) t->draw_lamps.push_back(S::DrawLamps(r.lights, r.casts));
+      for (std::size_t k = 0; k < reach.of.size(); ++k) (k < nodes.size() ? t->draws[k]->lamps : t->cards[k - nodes.size()]->lamps) = reach.of[k];
     }
     if (!light.sky.dark()) {
       t->sky = std::make_unique<S::SkyLightT>();

@@ -27,6 +27,8 @@ struct ViewsPush {
     uint flags;      // compose.slang's; HAS_VIEW and HAS_OVERLAY are the opening step's, for its ids
     uint2 lo;
     uint2 hi;
+    uint rest;       // where the runs' other places lie (compose_common.slang)
+    uint pad;
     DescriptorHandle<Texture2D<uint>> viewIds;
     DescriptorHandle<Texture2D<uint>> overlayIds;
     DescriptorHandle<RWTexture2D<float4>> picture;
@@ -45,13 +47,11 @@ void csViews() {
     ref.to[3] = ref.d;
 }
 
-void add(uint2 xy, StepRef ref, out float4 ow, out float4 s, out uint4 raw) {
+Places stepAt(uint2 xy, StepRef ref, out uint4 raw) {
     raw = uint4(0u);
     if (ref.overlay != nullptr) raw = overlayRecord(ref.overlay, ref.overlayTiles, xy, g.extent.x);
-    View view = {ref.samples, ref.records, ref.present, ref.ow, ref.s, ref.edge};
-    float3 radiance;
-    contribution(view, xy, unpackOverlay(raw), ow, radiance);
-    s = float4(radiance, 1);
+    const View view = {ref.samples, ref.records, ref.present, ref.ow, ref.s, ref.edge};
+    return contribution(view, xy);
 }
 
 void compose<let single : bool>(uint3 tid) {
@@ -69,7 +69,7 @@ void compose<let single : bool>(uint3 tid) {
         slot = held ? 0u : (block - 1u) * 64u + (xy.y % 8u) * 8u + xy.x % 8u;
         // Only a fold of several passes has runs to initialize.
         if (first && !last && ((!held && any(xy >= g.extent)) || ((g.flags & EMPTY) != 0u && all(xy == 0u))))
-            storeRun<single>(slot, (Run)0);
+            storeRun<single>(slot, noRun());
     }
     if (any(xy >= g.extent)) return;
     if (first && (g.flags & IDS) != 0u) {
@@ -80,54 +80,25 @@ void compose<let single : bool>(uint3 tid) {
     }
     if (held && !last) return;
 
-    float4 ow, s;
     uint4 raw;
-    add(xy, g.steps[0], ow, s, raw);
-    Run run;
-    run.ow = ow;
-    run.s = s;
-    run.closed = float4(0);
-    run.overlay = raw;
+    const Places step = stepAt(xy, g.steps[0], raw);
+    Open run;
+    if (first || held) run = opened(step, raw);
+    else {
+        run = loadRun<single>(slot, raw, g.count);
+        next(run, step, raw, single);
+    }
     if (held) {
         // All inputs hold here, and only this step's view is known to be drawn. Keep the order of additions.
-        for (uint j = 1u; j < steps(); ++j) {
-            run.ow += ow;
-            run.s += s;
-        }
+        for (uint j = 1u; j < steps(); ++j) next(run, step, raw, true);
     } else {
-        if (!first && single) {
-            OpenRun open = ((OpenRun*)g.runs)[slot];
-            run.ow = open.ow + ow;
-            run.s = open.s + s;
-        } else if (!first) {
-            Run prev = g.runs[slot];
-            run.closed = prev.closed;
-            if (any(prev.overlay != raw)) {
-                run.closed.xyz += (prev.s.w / float(steps())) * closeRun(prev.ow, prev.s, unpackOverlay(prev.overlay));
-            } else {
-                run.ow = prev.ow + ow;
-                run.s = prev.s + s;
-            }
-        }
         for (uint j = 1u; j < g.count; ++j) {
-            add(xy, g.steps[j], ow, s, raw);
-            if (!single && any(run.overlay != raw)) {
-                run.closed.xyz += (run.s.w / float(steps())) * closeRun(run.ow, run.s, unpackOverlay(run.overlay));
-                run.ow = ow;
-                run.s = s;
-                run.overlay = raw;
-            } else {
-                run.ow += ow;
-                run.s += s;
-            }
+            const Places more = stepAt(xy, g.steps[j], raw);
+            next(run, more, raw, single);
         }
     }
-    if (last) {
-        float3 color = run.closed.xyz + (run.s.w / float(steps())) * closeRun(run.ow, run.s, unpackOverlay(run.overlay));
-        g.picture[xy] = float4(color, 1);
-    } else {
-        storeRun<single>(slot, run);
-    }
+    if (last) g.picture[xy] = float4(finished(run), 1);
+    else storeRun<single>(slot, run);
 }
 
 [shader("compute")]

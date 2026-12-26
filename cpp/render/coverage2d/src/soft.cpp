@@ -641,6 +641,26 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
   if (d.blend > schema::BlendMode::MAX) throw std::invalid_argument("coverage2d: an unknown blend mode");
   if (!d.picture || d.paint != scene::PaintKind::Picture) throw std::invalid_argument("coverage2d: a picture's draw without one");
   const scene::PictureUse& use = *d.picture;
+  if (use.view) {
+    const scene::ViewUse& v = *use.view;
+    const float a = d.color[3] * d.opacity;
+    Paint p{{a, a, a, a}, d.entity, PAINT_BLENDS(uint32_t(d.blend)) | PAINT_VIEW | PAINT_RARE};
+    if (net || use.tinted) throw std::invalid_argument("coverage2d: a view as paint is neither tinted nor at rest on what bends");
+    if (a == 0 || !v.width) {  // it stays in the records, and paints nothing
+      p.color = {}, p.what = BLEND_PLUS << 4;
+      return p;
+    }
+    if (a == 1 && p.blend() == BLEND_NORMAL) p.what |= PAINT_OPAQUE;
+    std::array<uint32_t, VIEW_WORDS> w{};
+    for (size_t k = 0; k < 4; ++k) w[VIEW_TURN + k] = real(v.turn[k]);
+    for (size_t k = 0; k < 2; ++k) w[VIEW_FROM + k] = real(v.from[k]);
+    w[VIEW_SIZE] = v.width, w[VIEW_SIZE + 1] = v.height, w[VIEW_INDEX] = v.index;
+    w[VIEW_EXACT] = v.turn == std::array<float, 4>{1, 0, 0, 1} && std::floor(v.from[0]) == v.from[0] && std::floor(v.from[1]) == v.from[1];
+    p.gradient = uint32_t(pictures.size());
+    PlacedPicture& at = pictures.emplace_back();
+    at.view = std::make_shared<const std::array<uint32_t, VIEW_WORDS>>(w), at.reach = {0, 0, width, height};
+    return p;
+  }
   if (!use.soft) return paint_image(d, px, width, height, resources, store.images(), pictures, net);
   const scene::SoftPicture& soft = *use.soft;
   const float a = d.color[3] * d.opacity;
@@ -802,7 +822,7 @@ std::vector<DrawnPicture> pictures_of(const scene::FrameDescription& frame, size
     if (!scene::needs_pictures(*d) || at < hidden || !scene::composed_shows(*d, s.header) || (layers && layers->of(*d))) continue;
     one = {};
     try {
-      paint_draw(*d, to_pixels(*d, s.header, float(width) / frame.view->frame_size[0], width, height), width, height, resources, store, one, s.over_scene);
+      paint_draw(*d, to_pixels(*d, s.header, float(width) / frame.view->frame_size[0], width, height, aside_of(*frame.view, float(width) / frame.view->frame_size[0])), width, height, resources, store, one, s.over_scene);
     } catch (const std::exception&) {  // who draws it says why
       continue;
     }

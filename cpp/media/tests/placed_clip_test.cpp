@@ -144,9 +144,9 @@ TEST(PlacedClip, TheFileIsThePackagesAndItsEndsMeetTheirPictures) {
     c.timing.frames = 151;
     EXPECT_FALSE(openClip(c, blobs, &error));
     EXPECT_NE(error.find("holds 150 frames of 34x18 at 30/1, and the package says 151"), std::string::npos) << error;
-    c.colour.transfer = 16;
+    c.colour.transfer = 17;
     EXPECT_FALSE(openClip(c, blobs, &error));
-    EXPECT_NE(error.find("transfer characteristics 16"), std::string::npos) << error;
+    EXPECT_NE(error.find("transfer characteristics 17"), std::string::npos) << error;
     c.colour.transfer = 13, c.blob = std::string(64, 'c');
     EXPECT_FALSE(openClip(c, blobs, &error));
     if (!HasFailure()) fs::remove_all(blobs);

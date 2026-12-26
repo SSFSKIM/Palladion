@@ -37,8 +37,8 @@ fix = "Leave it out. Lights of every kind are drawn, and surfaces of one colour 
 
 [LAMP_SHADOWS_NOT_DRAWN]
 severity = "warning"
-summary = "The scene's lamps cast shadows, or things stand in the way of its sky, its environment or its fill, and the renderer that made this picture draws no shadow: only the frame loop does, on a render host's NVIDIA GPU; on a Mac it does not yet. Without shadows all of a lamp's light arrives, and all of the light from all round. A film of the scene made on a render host shows the shadows that are missing here."
-fix = "Judge the light on a picture that the frame loop drew on a render host's NVIDIA GPU. A scene that is to look the same everywhere states casts_shadows=False on its lamps, its sky and its environment, and has no fill (fill_light=0)."
+summary = "The scene's lamps cast shadows, or things stand in the way of its sky, its environment or its fill, and the renderer that made this picture draws no shadow: only the frame loop does, on a device that traces rays, as a render host's NVIDIA GPU and a Mac's own do. Without shadows all of a lamp's light arrives, and all of the light from all round. A film of the scene made on such a device shows the shadows that are missing here."
+fix = "Judge the light on a picture that the frame loop drew on a device that traces rays. A scene that is to look the same everywhere states casts_shadows=False on its lamps, its sky and its environment, and has no fill (fill_light=0)."
 
 [COPIES_INVALID]
 severity = "error"

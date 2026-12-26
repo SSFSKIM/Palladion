@@ -3076,7 +3076,7 @@ class ShotSource final : public JobSource {
       const std::uint32_t steps = stepsAt(p);
       graph::GraphBuilder b(*r.w.snapshot());
       const std::array<float, 2> size{float(r.w.width), float(r.w.height)};
-      const graph::NodeRef ov = b.add("engine.overlay2d", {hashOf(overlay(p)), graph::Value::f32s(size)});
+      const graph::NodeRef ov = b.add("engine.overlay2d", {hashOf(overlay(p)), graph::Value::f32s(size), graph::Value::f32s(std::array<float, 2>{})});
       std::vector<graph::Input> views, overlays, surfaces;
       if (surface) surfaces.push_back(graph::Input::of(b.add("check.surface", {hashOf(surface(p))})));
       for (std::uint32_t k = 0; k < steps; ++k) {
@@ -5710,7 +5710,7 @@ class FramesSource final : public JobSource {
     graph::GraphBuilder b(*r_.w.snapshot());
     const auto overlay = b.add("engine.overlay2d",
         {graph::Value::of(ir::blake3({reinterpret_cast<const std::uint8_t*>(picture.data()), picture.size()})),
-         graph::Value::f32s(size)});
+         graph::Value::f32s(size), graph::Value::f32s(std::array<float, 2>{})});
     const auto comp = b.add("engine.composite", {graph::Value::f32s(std::array<float, 3>{0, 0, 0}), graph::Value::f32s(size), graph::Value::u32(0)},
                             {{graph::Input::absent()}, {graph::Input::of(overlay)}});
     b.picture(comp);

@@ -3,6 +3,7 @@
 #include "../view3d/surfaces.slang"
 #include "../view3d/copied.slang"
 #include "../rays/let_by.slang"
+#include "../rays/nearest.slang"
 
 // A lamp that casts; shadows.h's CastLamp.
 struct CastLamp {
@@ -13,9 +14,12 @@ struct CastLamp {
     float3 v;
     float halfV;
     float3 away;    // the way its light goes, of unit length
-    float pad;
+    uint inside;    // of a lamp that stands in a thing (ShadowFrame::insides): its bit there; 0: all that casts is in its way
 };
-static const uint kCastSun = 0u, kCastRectangle = 1u, kCastTwoSided = 2u;
+// A ball has its middle in `at`, any way across `away` in `u`, its radius in both half sizes, and in `v`'s x twice the sine of
+// a quarter of its cone's opening, over 2 where it has none.
+static const uint kCastSun = 0u, kCastRectangle = 1u, kCastTwoSided = 2u, kCastBall = 3u;
+uint pointsFor(CastLamp l) { return l.kind == kCastSun || l.kind == kCastBall ? 0u : 1u; }  // which of ShadowFrame's two sets
 
 // Where a ray goes: a place on the lamp in half sizes, one in the pixel from its middle, a moment of the shutter.
 struct CastPoint {
@@ -57,12 +61,14 @@ struct ShadowFrame {
                     // every ray that nothing opaque ends does
     float3 glassHi;
     uint moves;     // bytes from here to what moves
-    uint sheer;     // whether anything translucent casts
+    uint sheer;     // whether anything translucent casts: 1; and 2 more where some of it moves in the shutter
+    uint reach;     // bytes from here to view3d::chunk_draws' words with, in the place of a draw's number, which of the node's
+                    // lamps light it, a bit each; 0: all of them everything
+    uint insides;   // bytes from here to a word for each draw, whose bits are of the lamps that it isn't in the way of; 0: none
     uint answers;   // bytes from here to view3d::chunk_draws' words, but of each chunk whether its draw answers light by colours of
                     // its own (scene::answers_light); 0 where none does
-    uint pad0, pad1;
     CastLamp lamp[kNodeLamps * kMoments];
-    CastPoint point[2][kPoints];  // for a sun, over a disc; for a rectangle
+    CastPoint point[2][kPoints];  // for a sun or a ball, over a disc; for a rectangle
 };
 
 // Of a coordinate, or a pixel's side: a ray begins as far off its surface as the greater of the two, or it would meet the
@@ -93,17 +99,6 @@ struct Spot {
     uint only;            // the one moment that all of its rays are of, or kMoments
 #endif
 };
-float3 sight(SurfaceCamera c, float2 px) {  // the way of a line of sight for each unit of depth
-    return c.perspective != 0.0 ? c.ahead + c.across * px.x + c.down * px.y : c.ahead;
-}
-// At grazing angles the pixel's strip on the surface has no end: 1 / .06 of the pixel is the longest.
-void sides(SurfaceCamera c, float3 way, float depth, float3 flat, out float3 across, out float3 down) {
-    const float scale = c.perspective != 0.0 ? depth : 1.0;
-    const float into = 1.0 / min(dot(way, flat), -.06 * length(way));
-    across = c.across * scale, down = c.down * scale;
-    across -= way * (dot(across, flat) * into);
-    down -= way * (dot(down, flat) * into);
-}
 // The normal that says which lamps, and which points of them, can light the surface, and by how much: here alone. A surface
 // whose material bends its normal after these passes must have its flat one, or a lamp that the bent one faces would be
 // taken as skipped, which is to say as arriving whole.
@@ -173,6 +168,13 @@ bool faces(CastLamp l, Spot s) {
     if (s.both) return l.kind != kCastRectangle || dot(l.at - s.at, l.away) < 0.0;
     if (l.kind == kCastSun) return dot(l.away, s.normal) < max(l.halfU, l.halfV);
     const float3 d = l.at - s.at;
+    if (l.kind == kCastBall) {
+        if (dot(d, s.normal) <= -l.halfU) return false;
+        // Beyond the rim of its cone by the pixels that the filter reaches over: one that is not asked counts as lit.
+        const float one = rsqrt(max(dot(d, d), 1e-30));
+        const float3 off = d * one + l.away;
+        return length(off) <= l.v.x + 5.0 * one * sqrt(max(dot(s.across, s.across), dot(s.down, s.down)));
+    }
     return dot(d, s.normal) + abs(dot(l.u, s.normal)) * l.halfU + abs(dot(l.v, s.normal)) * l.halfV > 0.0 &&
            (l.kind == kCastTwoSided || dot(d, l.away) < 0.0);
 }
@@ -201,12 +203,48 @@ float3 byAngle(float3 middle, float2 half, float2 on, out float angle) {
     const float h0 = low.y / sqrt(away + low.y * low.y), h1 = high.y / sqrt(away + high.y * high.y), h = lerp(h0, h1, u.y);
     return float3(x, h * h < .999999 ? clamp(h * sqrt(away / (1.0 - h * h)), low.y, high.y) : (h < 0.0 ? low.y : high.y), middle.z);
 }
+// A point of a round lamp that the surface's horizon cuts, moved into what is above it, which begins at `from` of its radius along
+// `rise`: points that say nothing would leave some pixels without one. `share` is what the points there stand for of its area.
+float2 aboveHorizon(float2 on, float from, float2 rise, inout float share) {
+    if (!(from > -1.0 && from < 1.0)) return on;
+    const float2 up = normalize(rise), along = float2(-up.y, up.x);
+    const float x = clamp(dot(on, up), -1.0, 1.0), at = lerp(from, 1.0, x * .5 + .5);
+    const float narrows = sqrt(max(1.0 - at * at, 0.0) / max(1.0 - x * x, 1e-6));
+    share *= (1.0 - from) * .5 * narrows;
+    return up * at + along * (dot(on, along) * narrows);
+}
 // Towards a point of the lamp: the direction, the distance, and the weight of its light on the surface.
 float3 towards(CastLamp l, float3 from, float2 on, float3 normal, out float far, out float weight) {
     if (l.kind == kCastSun) {
+        const float2 rise = float2(dot(l.u, normal) * l.halfU, dot(l.v, normal) * l.halfV);
+        float share = 1.0;
+        on = aboveHorizon(on, dot(l.away, normal) / max(length(rise), 1e-12), rise, share);
         const float3 d = normalize(l.u * (on.x * l.halfU) + l.v * (on.y * l.halfV) - l.away);
         far = 1e6;
-        weight = max(dot(normal, d), 0.0);
+        weight = max(dot(normal, d), 0.0) * share;
+        return d;
+    }
+    if (l.kind == kCastBall) {
+        // The ways to the part of it that is seen, evenly by their angle: a disc of them about the way to its middle.
+        const float3 to = l.at - from;
+        const float real2 = max(dot(to, to), 1e-30), one = rsqrt(real2), square = max(real2, l.halfU * l.halfU * 1.0001);
+        const float s2 = max(l.halfU * l.halfU / square, 1e-10), chord2 = 2.0 * s2 / (1.0 + sqrt(1.0 - s2));
+        const float3 mid = to * one, w = cross(l.away, l.u);
+        // Any two ways across it that turn only slowly from place to place: by the lamp's own, with the one place where
+        // they can't behind it.
+        const float x = dot(mid, l.u), y = dot(mid, w), z = -dot(mid, l.away), a = 1.0 / max(1.0 + z, 1e-6), b = -x * y * a;
+        const float3 across = l.u * (1.0 - x * x * a) + w * b + l.away * x, down = l.u * b + w * (1.0 - y * y * a) + l.away * y;
+        // Its rim is where the horizon cuts the most of one whose middle is below, and its middle of one whose middle is above.
+        const float high = dot(mid, normal), rim = high > 0.0 ? 1.0 : (1.0 - 0.5 * chord2) / sqrt(1.0 - 0.25 * chord2);
+        const float2 rise = float2(dot(across, normal), dot(down, normal));
+        float share = 1.0;
+        on = aboveHorizon(on, -high * rim / max(length(rise) * sqrt(chord2), 1e-12), rise, share);
+        const float out2 = dot(on, on);
+        const float less = 0.5 * out2 * chord2, aside = sqrt(chord2 * max(1.0 - 0.25 * out2 * chord2, 0.0));
+        const float3 d = mid * (1.0 - less) + (across * on.x + down * on.y) * aside;
+        const float away = sqrt(square);
+        far = max(away * (1.0 - less) - sqrt(max(l.halfU * l.halfU - square * out2 * aside * aside, 0.0)), 0.0);
+        weight = max(dot(normal, d), 0.0) / square * share;
         return d;
     }
     // Of a panel that the surface's horizon cuts, the least rectangle that holds what is above it: points that say nothing
@@ -242,7 +280,6 @@ float3 towards(CastLamp l, float3 from, float2 on, float3 normal, out float far,
     return d;
 }
 
-typedef DescriptorHandle<RaytracingAccelerationStructure> CastScene;
 RayDesc rayOf(float3 from, float3 way, float far) {
     RayDesc r;
     r.Origin = from;
@@ -251,15 +288,50 @@ RayDesc rayOf(float3 from, float3 way, float far) {
     r.TMax = far;
     return r;
 }
+// Whether a draw is not in the way of the lamp whose bit is `inside`. It is never in a structure with others (rays::Casters).
+bool standsIn(ShadowFrame* f, uint inside, uint draw) { return (((uint*)(uint64_t(f) + uint64_t(f->insides)))[draw] & inside) != 0u; }
 // Whether anything opaque stands in a way, and how far off the nearest does: the nearest and not any, so that an edge's
 // width does not hang on how the structure is laid out. Where no width is asked for, not `near`, any is enough.
-bool stopped<let near : bool>(CastScene scene, float3 from, float3 way, float far, uint mask, inout float hit) {
-    RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
-    q.TraceRayInline(scene, near ? RAY_FLAG_NONE : RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, mask, rayOf(from, way, far));
-    q.Proceed();
-    if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return false;
-    hit = q.CommittedRayT();
-    return true;
+// `inside`: what the lamp stands in is gone through.
+bool stopped<let near : bool>(CastScene scene, ShadowFrame* f, uint inside, float3 from, float3 way, float far, uint mask, inout float hit) {
+    const float end = max(far, 0.0);
+    float begin = 0.0;
+    __target_switch {
+    case metal:
+        if (inside == 0u) {
+            const float at = nearest<!near>(scene, rayOf(from, way, end), mask);
+            if (at < 0.0) return false;
+            hit = at;
+            return true;
+        }
+        for (uint through = 0; through < 64; ++through) {
+            const Thing met = nearestThing(scene, from, way, begin, end, mask);
+            if (met.at < 0.0) return false;
+            if (met.geometry != 0u || !standsIn(f, inside, met.instance)) {
+                hit = met.at;
+                return true;
+            }
+            begin = asfloat(asuint(met.at) + 2u);
+            if (!(begin < end)) return false;
+        }
+        return false;
+    default:
+    {
+        RayDesc r = rayOf(from, way, end);
+        for (uint through = 0; through < 64; ++through) {
+            RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
+            q.TraceRayInline(scene, near || inside != 0u ? RAY_FLAG_NONE : RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, mask, r);
+            q.Proceed();
+            if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return false;
+            hit = q.CommittedRayT();
+            if (inside == 0u || q.CommittedGeometryIndex() != 0u || !standsIn(f, inside, q.CommittedInstanceID())) return true;
+            r.TMin = asfloat(asuint(hit) + 2u);
+            hit = 0.0;
+            if (!(r.TMin < r.TMax)) return false;
+        }
+        return false;
+    }
+    }
 }
 // Whether the o-th of a list that csOwn works through adds a group of 64 threads to its dispatch: a thread for each of the
 // first, which are too few to fill the device, and then one for every four, so that each takes several in turn.
@@ -282,7 +354,7 @@ bool meetsGlass(CastScene glass, float3 from, float3 way, float far, uint mask) 
 // meets, or where one of them ends it by the nearest such. Those things, and those with holes, lie in a scene of their own
 // (rays::Scenes). Most ways pass by them all, and asking costs as much as the other scene did: so their box first.
 // `wide`: how far the rays that share an answer are apart where they begin, and how much more at each metre.
-float letBy(CastScene glass, ShadowFrame* f, float3 from, float3 way, float far, uint mask, float2 wide, inout float hit) {
+float letBy(CastScene glass, ShadowFrame* f, uint inside, float3 from, float3 way, float far, uint mask, float2 wide, inout float hit) {
 #ifdef GLASS
     uint took = 0u;
     if (!nearGlass(f, from, way, far)) return 1.0;
@@ -292,7 +364,9 @@ float letBy(CastScene glass, ShadowFrame* f, float3 from, float3 way, float far,
     while (q.Proceed())
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
             const float t = q.CandidateTriangleRayT();
-            uint takes = ((uint*)(f + 1))[q.CandidateInstanceID() + q.CandidateGeometryIndex()];
+            const uint draw = q.CandidateInstanceID() + q.CandidateGeometryIndex();
+            uint takes = ((uint*)(f + 1))[draw];
+            if (inside != 0u && standsIn(f, inside, draw)) continue;
             if (imaged(takes)) takes = takenAt(uint64_t(f), takes, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectToWorld3x4(), wide.x + wide.y * t);
             if (takes == 0u) continue;
             if (takes >= kTakesAll) {
@@ -313,6 +387,23 @@ float letBy(CastScene glass, ShadowFrame* f, float3 from, float3 way, float far,
 #endif
 }
 
+#ifdef GLASS
+// The same of clear glass alone, whose draws' words all say what they take.
+float letByClear(CastScene glass, ShadowFrame* f, uint inside, float3 from, float3 way, float far, uint mask, inout float hit) {
+    if (!nearGlass(f, from, way, far)) return 1.0;
+    uint took = 0u;
+    RayQuery<RAY_FLAG_NONE> q;
+    q.TraceRayInline(glass, RAY_FLAG_NONE, mask, rayOf(from, way, far));
+    while (q.Proceed())
+        if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
+            const uint draw = q.CandidateInstanceID() + q.CandidateGeometryIndex();
+            if (inside != 0u && standsIn(f, inside, draw)) continue;
+            took += ((uint*)(f + 1))[draw], hit = max(hit, q.CandidateTriangleRayT());
+        }
+    return lets(min(took, kTakesAll));
+}
+#endif
+
 // Where a mesh of few sides is shaded smooth, triangles near the line where the light ends still face the lamp by their
 // normals and no longer by themselves. A ray from one would go into the mesh, and the line would be drawn along the sides:
 // it goes along the triangle instead, over what falls away from it.
@@ -321,9 +412,17 @@ float3 above(float3 way, float3 flat) {
     return over < 0.0 ? normalize(way - flat * over) : way;
 }
 
+// How wide the edge is that a thing so far off casts. A ball's light is as wide as it is at its middle; and a point's edge has a
+// width too, or nobody would look for it.
+float edgeOf(CastLamp l, float hit, float far) {
+    const float size = l.kind == kCastBall ? max(l.halfU, 1e-5 * far) : max(l.halfU, l.halfV), end = l.kind == kCastBall ? far + l.halfU : far;
+    return 2.0 * hit * size * (l.kind == kCastSun ? 1.0 : 1.0 / max(end - hit, .01 * end));
+}
 // What a surface's rays to a lamp have found.
 struct Asked {
     float arrived, sent;  // light, of what could arrive
+    float first;          // what the first ray let by, and whether another did otherwise
+    bool mixed;
     float width, met;     // the widths of the edges of what stood in the way, added up, and of how many rays
     bool glass;           // of a kernel that cannot ask what is translucent (no GLASS): some ray met it, and should have
 };
@@ -349,21 +448,20 @@ void ask<let what : Asks = Asks::Both, let near : bool = true, let Look : bool =
     const float3 from = at + s.lift * side, dir = above(way, s.flat * side);
     float hit = 0.0, v = 1.0;
     if (!open) v = 0.0;
-    else if (what != Asks::Glass && f->solid != 0u && stopped<near>(scene, from, dir, far - s.off, mask, hit)) v = 0.0;
+    else if (what != Asks::Glass && f->solid != 0u && stopped<near>(scene, f, l.inside, from, dir, far - s.off, mask, hit)) v = 0.0;
     else if (what != Asks::Opaque) {
         // Of the 64 points of a lamp neighbours are an eighth of its width apart.
-        const float2 wide = float2(sqrt(min(dot(s.across, s.across), dot(s.down, s.down))), max(l.halfU, l.halfV) * .25 * (l.kind == kCastSun ? 1.0 : 1.0 / far));
-        v = letBy(glass, f, from, dir, far - s.off, mask, wide, hit);
+        const float2 wide = float2(sqrt(min(dot(s.across, s.across), dot(s.down, s.down))), max(l.halfU, l.halfV) * .25 * (l.kind == kCastSun ? 1.0 : 1.0 / max(far, 1e-12)));
+        v = letBy(glass, f, l.inside, from, dir, max(far - s.off, 0.0), mask, wide, hit);
     }
 #ifndef GLASS
-    if (Look && v > 0.0 && f->sheer != 0u && nearGlass(f, from, dir, far - s.off)) o.glass = o.glass || meetsGlass(glass, from, dir, far - s.off, mask);
+    if (Look && v > 0.0 && f->sheer != 0u && nearGlass(f, from, dir, far - s.off)) o.glass = o.glass || meetsGlass(glass, from, dir, max(far - s.off, 0.0), mask);
 #endif
+    if (o.sent == 0.0) o.first = v;
+    else if (abs(v - o.first) > 1e-3) o.mixed = true;
     o.arrived += weight * v;
     o.sent += weight;
-    if (hit > 0.0) {
-        o.width += 2.0 * hit * max(l.halfU, l.halfV) * (l.kind == kCastSun ? 1.0 : 1.0 / max(far - hit, .01 * far));
-        o.met += 1.0;
-    }
+    if (hit > 0.0) o.width += edgeOf(l, hit, far), o.met += 1.0;
 }
 // Point k of the pattern, as this surface asks it.
 CastPoint pointAt(ShadowFrame* f, uint table, uint k, Spot s) {
@@ -376,7 +474,7 @@ CastPoint pointAt(ShadowFrame* f, uint table, uint k, Spot s) {
 // Point k of the pattern, or the next of its run that the surface can see: a lamp half under a surface's horizon leaves
 // some pixels no point of their own, and "nothing asked" must not count as light.
 CastPoint pointFor(ShadowFrame* f, uint lamp, Spot s, uint k) {
-    const uint table = f->lamp[lamp].kind == kCastSun ? 0u : 1u;
+    const uint table = pointsFor(f->lamp[lamp]);
     CastPoint a = pointAt(f, table, k, s);
     for (uint q = 1; q < 16; ++q) {
         float far, weight;
@@ -388,6 +486,9 @@ CastPoint pointFor(ShadowFrame* f, uint lamp, Spot s, uint k) {
     }
     return a;
 }
+// Which of the lamps are for the thing that a triangle is of. A surface that a lamp is not for is still asked about by one ray:
+// another may lie in its plane beside it, which filters over both and has to find there what is true.
+uint lightsOf(ShadowFrame* f, uint triangle) { return f->reach == 0u ? 7u : drawIn((uint*)(uint64_t(f) + uint64_t(f->reach)), triangle); }
 // Whether any of the lamp can light the surface at any time that the view shows.
 bool everFaces(ShadowFrame* f, uint lamp, Spot s) {
 #ifdef MOVES

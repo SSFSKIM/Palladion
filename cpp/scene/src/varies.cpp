@@ -59,9 +59,11 @@ struct OwnTime {
   }
 };
 
+constexpr std::int64_t kBeforeAll = -(std::int64_t(1) << 50);  // some 18 days before a scene begins, in flicks
+
 }  // namespace
 
-Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int64_t unknown_read)
+Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int64_t unknown_read, std::span<const OpenedScene::View> views)
     : e_(e), frame_period_(e.grid.frame_start(1)), every_step_(every_step), ordered_(!e.ordered.empty()), times_(e) {
   if (carry && carry->on() && !every_step) {
     under_ = carry->under;
@@ -99,14 +101,27 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
     for (std::size_t k = 0; k < eval::kPropertyCount; ++k) {
       if (!p.base[k].time) continue;
       bool time = true;
+      const bool view = p.footage && p.footage->view && k == std::size_t(P::SampleTime);
+      if (view && !p.footage->own_clock) time = false;
       if (node && node->properties())
         for (const S::Property* prop : *node->properties())
           if (std::size_t(prop->id()) == k)
             if (const auto* ref = prop->value_as_ExprRef())
               time = !ref->outputs() || timed(i * eval::kPropertyCount + k, {ref->outputs()->data(), ref->outputs()->size()});
       if (p.footage && p.footage->own_clock && k == std::size_t(P::SampleTime)) {  // its slot's: it moves while that lasts
-        const TimeChange moves{p.footage->from, p.footage->until};
-        keep(i * eval::kPropertyCount + k, {&moves, 1});
+        std::vector<TimeChange> moves;
+        const auto view = std::ranges::find(views, i, &OpenedScene::View::node);
+        if (!p.footage->view) moves.push_back({p.footage->from, p.footage->until});
+        else if (view != views.end())
+          for (const Change& c : view->scene->impl().varies->changes()) moves.push_back({c.first, c.last});
+        if (!p.footage->view || view == views.end() || !view->scene->impl().varies->always()) keep(i * eval::kPropertyCount + k, moves);
+      }
+      // A view's picture is another under another shutter, at whichever instant. What shows one at rest is so given a change
+      // that lies before every scene: it stands among what may change, in slots of a worker's own, and no frame waits on it.
+      if (view && !std::exchange(time, true)) keep(i * eval::kPropertyCount + k, {});
+      if (view && known.contains(i * eval::kPropertyCount + k) && own_at_.back() == *(own_at_.end() - 2)) {
+        own_times_.push_back({kBeforeAll, kBeforeAll});
+        own_at_.back() = std::uint32_t(own_times_.size());
       }
       base_time_[i * eval::kPropertyCount + k] = time;
     }

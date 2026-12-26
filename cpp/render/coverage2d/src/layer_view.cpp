@@ -371,7 +371,7 @@ std::vector<Seen> seen_layers(const scene::FrameDescription& frame, size_t step,
     const scene::PictureUse& use = *d->picture;
     const auto& content = use.soft->content;
     if (std::ranges::find(drawn, content->hash) != drawn.end()) continue;
-    const Affine2d m = after(to_pixels(*d, s.header, unit, width, height), use.place);  // the content's space, y up, to pixels
+    const Affine2d m = after(to_pixels(*d, s.header, unit, width, height, aside_of(*frame.view, unit)), use.place);  // the content's space, y up, to pixels
     if (out.empty()) out.resize(s.draws.size());
     if (cells->box(*content, resources)) out[i] = seen_content(content, m, double(use.kept) * double(unit), fine, width, height, resources, cells);
   }

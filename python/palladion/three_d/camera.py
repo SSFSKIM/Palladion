@@ -877,6 +877,14 @@ class Camera(FrameCamera, Mobject):
         if 4.0 * max(known, default=20) > CameraNode.UNENDING:
             node.far = 4.0 * max(known)
 
+    def _begin_beside(self, scene, layers: bool) -> None:
+        """The same of one that views see `scene` through, for whose own picture nothing is said by it."""
+        self._scene = scene
+        try:
+            self._begin(layers)
+        finally:
+            self._scene = None  # what it is asked in the script is answered as of any camera that is no scene's
+
     def _starts(self, angles) -> list:
         """Where the point it looks at is on the first frame, what it travels before that included, the way it looks then."""
         at = [t.node.base("value")[0] for t in self._target]

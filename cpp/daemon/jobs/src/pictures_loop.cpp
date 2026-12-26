@@ -148,7 +148,7 @@ class LoopPictures final : public PicturePath {
       if (!(read[k] = own(package, at, d, nullptr))) return std::nullopt;
       near[k] = &*read[k];
     }
-    out->key = named(*out, near);
+    out->key = named(*out, near, frame);
     return out;
   }
 

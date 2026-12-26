@@ -1198,6 +1198,7 @@ class Scene:
         from palladion.mobject.membership import reachable
         from palladion.mobject.spin import stand_apart
 
+        from palladion.mobject import inset
         from palladion.mobject.world import wanted
 
         layers = wanted(self)
@@ -1206,6 +1207,11 @@ class Scene:
             camera._begin(layers)
         if camera is not None and camera._posed and not any(m is camera for m in self._handles):
             self._handles.append(camera)  # there from the first frame, as the scene's own camera is
+        if seen_by := inset.cameras(self):
+            self.camera._posed = True  # among several the package names the scene's own
+            self._handles.extend(c for c in seen_by if not any(m is c for m in self._handles))
+            for c in seen_by[1:]:
+                c._begin_beside(self, layers)
         if (sky := self.__dict__.get("sky")) is not None:
             from palladion.three_d.sky import Sky
 

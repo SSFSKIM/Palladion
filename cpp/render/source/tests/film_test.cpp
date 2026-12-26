@@ -405,6 +405,34 @@ TEST_F(FilmTest, AFlatPictureStaysSharpBesideOneIn3D) {
   }
 }
 
+// A shot that shows views brings their contexts with it, on either side, each in its own size.
+TEST_F(FilmTest, AShotThatShowsAViewIsMixedAsAnyIs) {
+  eval::test::Package p;
+  using eval::test::constant;
+  p.t().root = p.frames(4);
+  const auto camera = p.group();
+  p.pkg->composition->view_group = camera;
+  p.path(camera, eval::test::unit_square());
+  const auto inset = p.path(0, eval::test::unit_square());
+  p.base(inset, schema::PropertyId::FillOpacity, constant({1}));
+  p.paint_with(inset, true, p.video_paint(p.view(schema::ViewT{})), schema::PaintUnit::Box);
+  auto package = eval::test::build(p);
+  ASSERT_TRUE(package);
+  ir::Diagnostics diag;
+  const Scene scene = scene::OpenedScene::open(std::move(package->file), diag);
+  ASSERT_TRUE(scene) << eval::test::messages(diag);
+  const Shot views = shot("views", scene, 0, 0), flat = shot("flat", flat_shot(13, 14), 0, 0);
+  FilmSource film({views, flat}, mixing(), {{2, {Mix{Mix::Frame{0, 1}, Mix::Frame{1, 6}, {}, 1, 3}, Mix{Mix::Frame{1, 6}, Mix::Frame{0, 1}, {}, 1, 3}}}});
+  for (std::uint32_t pos = 0; pos < 2; ++pos) {
+    const auto d = film.describe(0, pos);
+    ASSERT_TRUE(d->refusal.empty()) << d->refusal;
+    ASSERT_EQ(d->contexts.size(), 3u);
+    const auto& of = d->contexts[pos ? 2 : 1]->settings;  // the view's, after its shot's own
+    EXPECT_LT(of.output_height, 36u);
+    for (const auto& n : d->graph->nodes()) EXPECT_LT(n.context, 3u);
+  }
+}
+
 // A shot lit from all round has nodes that are made from other descriptions than the frame's, its key views' (Described::others):
 // they stay theirs under a mix, whichever side the shot is on.
 TEST_F(FilmTest, ADissolveKeepsWhatAShotsNodesAreMadeFrom) {

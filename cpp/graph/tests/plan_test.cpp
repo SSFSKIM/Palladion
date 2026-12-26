@@ -657,7 +657,7 @@ Graph frame_of(const RegistrySnapshot& r, const std::vector<std::optional<std::u
   std::vector<Input> vs, os;
   for (const auto& k : overlays)
     if (k && !overlay.contains(*k))
-      overlay.emplace(*k, b.add("engine.overlay2d", {Value::of(section("overlay " + std::to_string(*k))), Value::f32s(size)}));
+      overlay.emplace(*k, b.add("engine.overlay2d", {Value::of(section("overlay " + std::to_string(*k))), Value::f32s(size), Value::f32s(std::array<float, 2>{})}));
   for (const auto& k : views)
     if (k && !view.contains(*k))
       view.emplace(*k, b.add("engine.view3d", {Value::of(section("view")), Value::of(section("scene3")), Value::u32(*k)}, {{}}));
@@ -1555,7 +1555,7 @@ Graph wired(const RegistrySnapshot& r, const std::vector<std::uint32_t>& view_of
     if (!views.contains(v))
       views.emplace(v, b.add("engine.view3d", {Value::of(section("view")), Value::of(section("scene3")), Value::u32(v)}, {{}}));
     if (o != kNone && !overlays.contains(o))
-      overlays.emplace(o, b.add("engine.overlay2d", {Value::of(section("overlay " + std::to_string(o))), Value::f32s(size)}));
+      overlays.emplace(o, b.add("engine.overlay2d", {Value::of(section("overlay " + std::to_string(o))), Value::f32s(size), Value::f32s(std::array<float, 2>{})}));
     vs.push_back(Input::of(views.at(v)));
     os.push_back(o == kNone ? Input::absent() : Input::of(overlays.at(o)));
   }
@@ -1589,7 +1589,7 @@ std::vector<FirstSameCase> first_same_cases() {
 /// (their shape hash, plan hash, and the memo key's preset part, whose test line names the output kind, moved), and
 /// the registry's content changed in both worlds (the memo key's registry part).
 /// Re-pinned when engine.view3d gained its list of surfaces: the hashes of a view, and of what reads one, moved. And the same when
-/// engine.overlay2d gained its list of kept layers.
+/// engine.overlay2d gained its list of kept layers, and its views.
 /// Re-pinned with engine.out.surface10: the registry's content alone.
 /// Schema 39 moved the preset part.
 /// Re-pinned with the look film as the presets' own view transform: the memo key's preset part moved, nothing else.
@@ -1939,7 +1939,7 @@ TEST(OrderKey, AShapeParameterChangesIt) {
   const auto make = [&](std::uint32_t m) {
     GraphBuilder b(*s.snapshot());
     const std::array<float, 2> size{64, 64};
-    const NodeRef ov = b.add("engine.overlay2d", {Value::of(ir::blake3({})), Value::f32s(size)});
+    const NodeRef ov = b.add("engine.overlay2d", {Value::of(ir::blake3({})), Value::f32s(size), Value::f32s(std::array<float, 2>{})});
     const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size), Value::u32(0)},
                                {{Input::absent()}, {Input::of(ov)}});
     const NodeRef pic = b.add("t.shaped", {Value::u32(m)}, {{Input::of(comp)}});

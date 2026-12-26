@@ -1,0 +1,430 @@
+#include "palladion/eval/view_scene.h"
+
+#include <algorithm>
+#include <cmath>
+#include <memory>
+#include <string>
+#include <utility>
+
+#include "palladion/eval/finish.h"
+#include "palladion/eval/reads.h"
+#include "palladion/ir/container.h"
+
+namespace palladion::eval {
+
+namespace {
+
+namespace S = palladion::schema;
+using P = S::PropertyId;
+
+/// What of a group is the camera's frame.
+constexpr P kFrameProps[] = {P::Translation, P::Rotation, P::Angle, P::Skew, P::Scale, P::StrokeScale};
+bool of_frame(P p) { return std::ranges::find(kFrameProps, p) != std::end(kFrameProps); }
+
+/// Calls `f` with every definition that a path or a surface paints with.
+template <class F>
+void each_use(const S::Node& n, F&& f) {
+  const auto use = [&](const S::PaintUse* u) {
+    if (u) f(u->node());
+  };
+  if (const S::Path2D* path = n.kind_as_Path2D())
+    each_drawing(*path, [&](const auto& d) { use(d.fill_paint()), use(d.stroke_paint()); });
+  if (const S::Surface* s = n.kind_as_Surface(); s && s->maps())
+    for (const S::SurfaceMap* m : *s->maps()) use(m->paint());
+}
+/// What draws or shines by itself, as a group or a definition does not.
+bool draws(const S::Node& n) {
+  const S::NodeKind k = n.kind_type();
+  return !is_definition(k) && k != S::NodeKind::Group && k != S::NodeKind::FlexContainer && k != S::NodeKind::GridContainer &&
+         k != S::NodeKind::Tracker && k != S::NodeKind::Camera && k != S::NodeKind::Copies;
+}
+bool flat(S::NodeKind k) { return k == S::NodeKind::Path2D || k == S::NodeKind::Text || k == S::NodeKind::Equation || k == S::NodeKind::Glyph; }
+
+struct Tree {
+  const S::Composition& comp;
+  std::uint32_t count = 0;
+  std::vector<std::vector<std::uint32_t>> children;
+  std::vector<S::Embedding> embedding;
+  std::vector<char> in_group;  // under the view group
+  std::vector<char> stands;    // in a layer that may stand in the world
+
+  explicit Tree(const S::Composition& c) : comp(c), count(c.nodes() ? c.nodes()->size() : 0), children(count), embedding(count), in_group(count), stands(count) {
+    for (std::uint32_t i = 0; i < count; ++i) {
+      const S::Node& n = node(i);
+      const std::int32_t up = n.parent();
+      const bool has = up >= 0 && std::uint32_t(up) < i;
+      if (has) children[std::size_t(up)].push_back(i);
+      embedding[i] = n.embedding() != S::Embedding::Inherit ? n.embedding() : has ? embedding[std::size_t(up)] : S::Embedding::Screen;
+      in_group[i] = has && (std::uint32_t(up) == c.view_group() || in_group[std::size_t(up)]);
+      stands[i] = (has && stands[std::size_t(up)]) || (n.world() && std::ranges::any_of(*n.world(), [](const S::WorldLayer* e) { return e->stands() == S::Stands::World; }));
+    }
+  }
+  const S::Node& node(std::uint32_t i) const { return *comp.nodes()->Get(i); }
+  /// `to`, for `i` and all below it.
+  void under(std::uint32_t i, std::vector<char>& in, char to) const {
+    std::vector<std::uint32_t> stack{i};
+    while (!stack.empty()) {
+      const std::uint32_t k = stack.back();
+      stack.pop_back();
+      in[k] = to;
+      stack.insert(stack.end(), children[k].begin(), children[k].end());
+    }
+  }
+};
+
+std::vector<char> showing(const Tree& t, std::uint32_t footage) {
+  std::vector<char> out(t.count, 0), soft(t.count, 0);
+  for (bool more = true; more;) {
+    more = false;
+    const auto mark = [&](std::uint32_t i) {
+      if (out[i]) return;
+      t.under(i, out, 1), more = true;
+    };
+    for (std::uint32_t i = 0; i < t.count; ++i) {
+      const S::Node& n = t.node(i);
+      each_use(n, [&](std::uint32_t d) {
+        if (d >= t.count) return;
+        const S::ImagePaint* image = t.node(d).kind_as_ImagePaint();
+        if ((image && image->footage() == footage) || soft[d]) mark(i);
+      });
+      // A picture of something that shows it, and a group that is cut out by one.
+      if (const S::SoftPicture* s = n.kind_as_SoftPicture(); s && !soft[i] && s->source() < t.count) {
+        std::vector<char> in(t.count, 0);
+        t.under(s->source(), in, 1);
+        for (std::uint32_t k = 0; k < t.count && !soft[i]; ++k) soft[i] = in[k] && out[k];
+        more = more || soft[i];
+      }
+      if (out[i] && n.part() == S::Part::Mask && n.parent() >= 0) mark(std::uint32_t(n.parent()));
+    }
+  }
+  return out;
+}
+
+/// By node, whether view `v` may show it, but for what would show the view itself.
+std::vector<char> seen_by_view(const Tree& t, const S::View& v) {
+  const S::Things* sees = v.sees();
+  const bool named = sees && sees->only();
+  std::vector<char> out(t.count, named ? 0 : 1);
+  if (named)
+    for (const std::uint32_t i : *sees->only()) t.under(i, out, 1);
+  if (!named) {
+    const bool own = v.camera() != kNone && v.camera() != eye_of(t.comp).camera, grouped = t.comp.view_group() != kNone;
+    for (std::uint32_t i = 0; i < t.count; ++i)
+      if (flat(t.node(i).kind_type()) && t.embedding[i] == S::Embedding::Screen && !t.stands[i] && (own || (grouped && !t.in_group[i]))) out[i] = 0;
+  }
+  if (sees && sees->but())
+    for (const std::uint32_t i : *sees->but()) t.under(i, out, 0);
+  return out;
+}
+
+/// What the view of Footage `node` shows.
+std::vector<char> seen_of(const Tree& t, std::uint32_t node) {
+  struct Other {
+    std::uint32_t node = 0;
+    std::vector<char> showing, seen;
+    bool holds = false;  // shows `node`'s, itself or through others
+  };
+  std::vector<Other> all;
+  for (std::uint32_t i = 0; i < t.count; ++i)
+    if (const S::View* v = view_of(t.comp, i)) all.push_back({i, showing(t, i), seen_by_view(t, *v), i == node});
+  const auto sees = [&](const Other& a, const Other& b) {
+    for (std::uint32_t i = 0; i < t.count; ++i)
+      if (a.seen[i] && b.showing[i]) return true;
+    return false;
+  };
+  for (bool more = true; more;) {
+    more = false;
+    for (Other& a : all)
+      for (const Other& b : all)
+        if (!a.holds && b.holds && sees(a, b)) a.holds = more = true;
+  }
+  std::vector<char> out;
+  for (const Other& a : all)
+    if (a.node == node) out = a.seen;
+  for (const Other& a : all)
+    for (std::uint32_t i = 0; a.holds && i < t.count; ++i)
+      if (a.showing[i]) out[i] = 0;
+  return out;
+}
+
+/// Hides what isn't seen, and keeps every value that anything reads.
+class Hiding {
+ public:
+  Hiding(const Tree& t, const std::vector<char>& seen, S::CompositionT& to, ir::Diagnostics& d) : t_(t), seen_(seen), to_(to), d_(d) {
+    any_.assign(t.count, 0), all_.assign(t.count, 0), held_.assign(t.count, 0);
+    for (std::uint32_t i = t.count; i-- > 0;) {
+      const S::Node& n = t.node(i);
+      const bool own = draws(n);
+      any_[i] = any_[i] || (own && seen[i]), all_[i] = all_[i] || own;
+      if (n.part() != S::Part::Content || n.parent() < 0) continue;  // what cuts a group out, or only a picture shows, is no reason to show it
+      any_[std::size_t(n.parent())] |= any_[i], all_[std::size_t(n.parent())] |= all_[i];
+    }
+    // What is hidden above a node that another is ordered by hides that other.
+    for (std::uint32_t i = 0; i < t.count; ++i)
+      if (const auto* by = t.node(i).order_by(); by && any_[i])
+        for (const S::OrderBy* o : *by)
+          for (std::int32_t m = o->node() < t.count ? t.node(o->node()).parent() : -1; m >= 0; m = t.node(std::uint32_t(m)).parent()) held_[std::size_t(m)] = 1;
+  }
+
+  bool run() {
+    for (std::uint32_t i = 0; i < t_.count; ++i)
+      if (t_.node(i).parent() < 0) node(i);
+    return ok_;
+  }
+
+ private:
+  void node(std::uint32_t i) {
+    const S::Node& n = t_.node(i);
+    if (n.part() != S::Part::Content || is_definition(n.kind_type()) || !all_[i]) return;
+    if (!any_[i] && !held_[i]) return still(i, {P::Visible});
+    if (draws(n) && !seen_[i]) {
+      if (flat(n.kind_type())) {
+        still(i, {P::FillOpacity, P::StrokeOpacity});
+        if (S::Path2DT* path = to_.nodes[i]->kind.AsPath2D()) {  // nor does it ask for the view that it was painted with
+          const auto off = [&](auto& drawing) {
+            for (auto* use : {&drawing.fill_paint, &drawing.stroke_paint})
+              if (const S::ImagePaint* image = *use && (*use)->node < t_.count ? t_.node((*use)->node).kind_as_ImagePaint() : nullptr; image && view_of(t_.comp, image->footage())) use->reset();
+          };
+          off(*path);
+          if (S::PathSwitchT* s = path->source.AsPathSwitch())
+            for (auto& other : s->alternates) off(*other);
+        }
+      } else {
+        d_.add(ir::code("VIEW_UNSUPPORTED"), "node " + std::to_string(i) + " (" + S::EnumNameNodeKind(n.kind_type()) + "): a view leaves it out and shows something that lies below it in the scene; put the two beside each other in a group");
+        ok_ = false;
+      }
+    }
+    for (const std::uint32_t c : t_.children[i]) node(c);
+  }
+
+  /// These of node i are 0. What they were goes to a node that nothing draws, for whoever reads it.
+  void still(std::uint32_t i, std::initializer_list<P> props) {
+    const std::uint32_t sink = std::uint32_t(to_.nodes.size());
+    auto made = std::make_unique<S::NodeT>();
+    made->kind.Set(S::GroupT{});
+    auto& own = to_.nodes[i]->properties;
+    for (const P p : props) {
+      const auto at = std::ranges::lower_bound(own, p, {}, [](const auto& q) { return q->id; });
+      auto zero = std::make_unique<S::PropertyT>();
+      zero->id = p;
+      S::ConstantT none;
+      none.values = {0};
+      zero->value.Set(std::move(none));
+      if (at != own.end() && (*at)->id == p) made->properties.push_back(std::exchange(*at, std::move(zero)));
+      else own.insert(at, std::move(zero));
+    }
+    const auto is = [&](std::uint32_t n, P p) { return n == i && std::ranges::find(props, p) != props.end(); };
+    for (auto& track : to_.tracks)
+      if (is(track->node, track->property)) track->node = sink;
+    for (auto& read : to_.reads)
+      if (read->channel == S::ReadChannel::Property && is(read->node, read->property)) read->node = sink;
+    to_.nodes.push_back(std::move(made));
+  }
+
+  const Tree& t_;
+  const std::vector<char>& seen_;
+  S::CompositionT& to_;
+  ir::Diagnostics& d_;
+  std::vector<char> any_, all_, held_;  // something seen, something that draws, in or below it; not to be hidden itself
+  bool ok_ = true;
+};
+
+/// The two groups' frames change places, and with them what is read of either.
+void trade(S::CompositionT& to, std::uint32_t a, std::uint32_t b) {
+  auto &x = to.nodes[a]->properties, &y = to.nodes[b]->properties;
+  std::vector<std::unique_ptr<S::PropertyT>> into_a, into_b;
+  const auto part = [](auto& from, auto& kept, auto& other) {
+    for (auto& p : from) (of_frame(p->id) ? other : kept).push_back(std::move(p));
+  };
+  part(x, into_a, into_b), part(y, into_b, into_a);
+  for (auto* v : {&into_a, &into_b}) std::ranges::sort(*v, {}, [](const auto& p) { return p->id; });
+  x = std::move(into_a), y = std::move(into_b);
+  const auto other = [&](std::uint32_t n) { return n == a ? b : n == b ? a : n; };
+  for (auto& t : to.tracks)
+    if (of_frame(t->property)) t->node = other(t->node);
+  for (auto& r : to.reads)
+    if (r->channel == S::ReadChannel::Property && of_frame(r->property)) r->node = other(r->node);
+}
+
+}  // namespace
+
+const S::View* view_of(const S::Composition& comp, std::uint32_t node) {
+  const S::Footage* f = comp.nodes() && node < comp.nodes()->size() ? comp.nodes()->Get(node)->kind_as_Footage() : nullptr;
+  return f ? f->view() : nullptr;
+}
+
+std::array<double, 2> view_size(const S::Composition& comp, const S::View& view) {
+  const S::Vec2* s = view.size() ? view.size() : comp.frame_size();
+  return s ? std::array<double, 2>{s->x(), s->y()} : std::array<double, 2>{};
+}
+
+std::vector<std::uint32_t> views_shown(const S::Composition& comp, std::optional<std::uint32_t> of) {
+  std::vector<std::uint32_t> out;
+  const std::uint32_t count = comp.nodes() ? comp.nodes()->size() : 0;
+  for (std::uint32_t i = 0; i < count; ++i)
+    if (view_of(comp, i)) out.push_back(i);
+  if (out.empty()) return out;
+  const Tree t(comp);
+  const std::vector<char> seen = of ? seen_of(t, *of) : std::vector<char>(count, 1);
+  std::erase_if(out, [&](std::uint32_t v) {
+    const std::vector<char> by = showing(t, v);
+    for (std::uint32_t i = 0; i < count; ++i)
+      if (seen[i] && by[i]) return false;
+    return true;
+  });
+  return out;
+}
+
+bool check_views(const S::ScenePackage& pkg, ir::Diagnostics& d) {
+  const S::Composition* comp = pkg.composition();
+  if (!comp || !comp->nodes()) return true;
+  bool ok = true, any = false;
+  std::uint32_t at = 0;
+  const auto fail = [&](const ir::DiagnosticCode& code, const std::string& why) {
+    const S::Node& n = *comp->nodes()->Get(at);
+    ir::Diagnostic& x = d.add(code, "node " + std::to_string(at) + " (" + S::EnumNameNodeKind(n.kind_type()) + "): " + why);
+    x.node_id = n.id();
+    if (const S::Provenance* from = n.provenance()) {
+      if (from->file()) x.file = from->file()->str();
+      x.line = from->line();
+    }
+    ok = false;
+  };
+  const std::uint32_t count = comp->nodes()->size();
+  if (comp->laid_for()) d.add(ir::code("VIEW_INVALID"), "Composition.laid_for: only the engine writes it, for the scene of a view"), ok = false;
+  if (comp->camera() != kNone && (comp->camera() >= count || !comp->nodes()->Get(comp->camera())->kind_as_Camera()))
+    d.add(ir::code("PACKAGE_INVALID"), "Composition.camera: node " + std::to_string(comp->camera()) + " is no Camera"), ok = false;
+  for (at = 0; at < count; ++at) any = any || view_of(*comp, at);
+  if (const auto* reads = comp->reads())
+    for (const S::Read* r : *reads)
+      if (r->channel() == S::ReadChannel::Seen && r->frame() != kNone && !view_of(*comp, r->frame()))
+        d.add(ir::code("VIEW_INVALID"), "Composition.reads: where a thing is seen is read through node " + std::to_string(r->frame()) + ", which is no view"), ok = false;
+  if (!any || !ok) return ok;
+  const Tree t(*comp);
+  std::vector<char> image(count, 0);  // by definition: it shows a view
+  for (at = 0; at < count; ++at) {
+    if (const S::ImagePaint* i = t.node(at).kind_as_ImagePaint()) {
+      image[at] = view_of(*comp, i->footage()) != nullptr;
+      if (image[at] && i->tinted()) fail(ir::code("VIEW_UNSUPPORTED"), "it tints a view, whose picture is opaque");
+    }
+    const S::View* v = view_of(*comp, at);
+    if (!v) continue;
+    if (v->shot() != kNone) fail(ir::code("VIEW_UNSUPPORTED"), "it is a view of another shot of the film; one of this scene is drawn so far");
+    if (v->light()) fail(ir::code("VIEW_UNSUPPORTED"), "its view is to light what stands before it; one that shows its picture alone is drawn so far");
+    if (v->given()) fail(ir::code("VIEW_UNSUPPORTED"), "its view gives a tracker another value; one with the scene's own values is drawn so far");
+    if (const S::Things* sees = v->sees()) {
+      for (const auto* list : {sees->only(), sees->but()}) {
+        if (list && list->size() == 0) fail(ir::code("VIEW_INVALID"), "its view has an empty list of what it sees, or leaves out");
+        for (std::uint32_t k = 0; list && k < list->size(); ++k)
+          if (list->Get(k) >= count) fail(ir::code("VIEW_INVALID"), "its view names node " + std::to_string(list->Get(k)) + ", which does not exist");
+      }
+    }
+    if (v->camera() != kNone && (v->camera() >= count || !t.node(v->camera()).kind_as_Camera())) fail(ir::code("VIEW_INVALID"), "its view's camera, node " + std::to_string(v->camera()) + ", is no Camera");
+    if (const std::uint32_t f = v->frame(); f != kNone) {
+      const std::int32_t beside = comp->view_group() < count ? t.node(comp->view_group()).parent() : -1;
+      if (f >= count || f == comp->view_group() || !t.node(f).kind_as_Group() || (t.node(f).parent() >= 0 && t.node(f).parent() != beside) || !t.children[f].empty() || t.node(f).layout_item() || t.node(f).avoid() || t.node(f).world() ||
+          t.node(f).order_by() || t.node(f).part() != S::Part::Content)
+        fail(ir::code("VIEW_INVALID"), "its view's frame, node " + std::to_string(f) + ", is not a group beside the scene's view group with nothing in it");
+      else if (comp->view_group() == kNone)
+        fail(ir::code("VIEW_INVALID"), "its view has a frame of its own and the scene has no group that its drawings lie in as their camera moves (Composition.view_group), so there is nothing that it could show elsewhere");
+      if (const auto* reads = comp->reads())
+        for (const S::Read* r : *reads)
+          if (r->node() == f && r->channel() != S::ReadChannel::Property) {
+            fail(ir::code("VIEW_INVALID"), "something reads where its view's frame, node " + std::to_string(f) + ", stands, other than by a property of it");
+            break;
+          }
+    }
+    if (const auto [w, h] = view_size(*comp, *v); !(w > 0 && h > 0 && std::isfinite(w) && std::isfinite(h))) fail(ir::code("VIEW_INVALID"), "its view's size is not above 0");
+  }
+  if (!ok) return false;
+  // Where one is shown: upright drawings of the frame's own so far.
+  for (at = 0; at < count; ++at) {
+    const S::Node& n = t.node(at);
+    bool shows = false;
+    each_use(n, [&](std::uint32_t d) { shows = shows || (d < count && image[d]); });
+    if (shows && (!flat(n.kind_type()) || t.embedding[at] != S::Embedding::Screen)) fail(ir::code("VIEW_UNSUPPORTED"), "it shows a view in 3D; one on the screen is drawn so far");
+    else if (shows && t.stands[at]) fail(ir::code("VIEW_UNSUPPORTED"), "it shows a view in a layer that stands in the world; one on the screen is drawn so far");
+    if (const S::Shader* s = n.kind_as_Shader(); s && s->textures())
+      for (const S::ShaderTexture* x : *s->textures())
+        if (!x->image() && view_of(*comp, x->node())) fail(ir::code("VIEW_UNSUPPORTED"), "a shader reads a view; one that a drawing on the screen is painted with is drawn so far");
+    if (const S::SoftPicture* s = n.kind_as_SoftPicture(); s && s->source() < count) {
+      std::vector<char> in(count, 0);
+      t.under(s->source(), in, 1);
+      for (std::uint32_t k = 0; k < count; ++k) {
+        bool of = false;
+        if (in[k]) each_use(t.node(k), [&](std::uint32_t d) { of = of || (d < count && image[d]); });
+        if (!of) continue;
+        fail(ir::code("VIEW_UNSUPPORTED"), "it is a blurred picture of node " + std::to_string(k) + ", which shows a view");
+        break;
+      }
+    }
+  }
+  return ok;
+}
+
+std::optional<std::vector<std::uint8_t>> view_scene(const S::ScenePackage& pkg, std::uint32_t node, ir::Diagnostics& d) {
+  const S::Composition& comp = *pkg.composition();
+  const S::View& v = *view_of(comp, node);
+  const Tree t(comp);
+  const std::vector<char> seen = seen_of(t, node);
+  const std::unique_ptr<S::ScenePackageT> made(pkg.UnPack());
+  S::CompositionT& to = *made->composition;
+
+  const std::uint32_t camera = eye_of(comp).camera, group = comp.view_group();
+  const bool own = v.camera() != kNone && v.camera() != camera;
+  std::uint32_t frame = v.frame();
+  if (!Hiding(t, seen, to, d).run()) return std::nullopt;
+  if (own && frame == kNone && group != kNone) {
+    frame = std::uint32_t(to.nodes.size());
+    to.nodes.push_back(std::make_unique<S::NodeT>());
+    to.nodes.back()->kind.Set(S::GroupT{});
+    to.nodes.back()->parent = to.nodes[group]->parent;
+  }
+  to.laid_for = std::make_unique<S::EyeT>();  // always: by it such a scene is known (check_finish)
+  to.laid_for->camera = camera, to.laid_for->group = group, to.laid_for->height = comp.frame_size() ? comp.frame_size()->y() : 0;
+  if (own) to.camera = v.camera();
+  if (frame != kNone) trade(to, group, frame), to.laid_for->group = frame;
+  const auto [w, h] = view_size(comp, v);
+  to.frame_size = std::make_unique<S::Vec2>(w, h);
+  to.effects.clear();
+  to.finish = kNone;  // the node stays, with its values, which something may read
+
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.ForceDefaults(true);
+  fbb.Finish(S::ScenePackage::Pack(fbb, made.get()), S::ScenePackageIdentifier());
+  return std::vector<std::uint8_t>(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
+}
+
+std::vector<std::uint32_t> views_past_white(const S::ScenePackage& pkg) {
+  std::vector<std::uint32_t> out;
+  const S::Composition& comp = *pkg.composition();
+  const std::uint32_t count = comp.nodes() ? comp.nodes()->size() : 0;
+  for (std::uint32_t i = 0; i < count; ++i)
+    if (view_of(comp, i)) out.push_back(i);
+  if (out.empty()) return out;
+  const Tree t(comp);
+  std::vector<char> bright(count, 0);
+  if (may_shine(comp)) {
+    for (std::uint32_t i = 0; i < count; ++i)
+      if (shines(t.node(i))) t.under(i, bright, 1);
+    if (const auto* tracks = comp.tracks())
+      for (const S::Track* x : *tracks)
+        if (x->property() == P::Brightness && x->node() < count) t.under(x->node(), bright, 1);
+  }
+  std::vector<S::RadiometricDomain> domain(count);
+  for (std::uint32_t i = 0; i < count; ++i) {
+    const S::Node& n = t.node(i);
+    domain[i] = n.domain() != S::RadiometricDomain::Inherit || n.parent() < 0 ? n.domain() : domain[std::size_t(n.parent())];
+    const bool solid = n.kind_as_Surface() || n.kind_as_Density();
+    bright[i] = bright[i] || t.stands[i] || domain[i] == S::RadiometricDomain::SceneReferred || (solid && domain[i] == S::RadiometricDomain::Inherit);
+  }
+  std::erase_if(out, [&](std::uint32_t v) {
+    const std::vector<char> seen = seen_of(t, v);
+    for (std::uint32_t i = 0; i < count; ++i)
+      if (seen[i] && bright[i] && draws(t.node(i))) return false;
+    return true;
+  });
+  return out;
+}
+
+}  // namespace palladion::eval

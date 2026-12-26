@@ -61,7 +61,7 @@ inline graph::Implementation member(const char* id) {
   i.kind = kKind;
   i.id = id;
   i.group = kGroup;
-  i.forms = {regions::kOverlayTiled, graph::kIds, {{kLayerForm}, {regions::kOverlayTiled}, {regions::kShaderPaint}}};
+  i.forms = {regions::kOverlayTiled, graph::kIds, {{kLayerForm}, {regions::kOverlayTiled}, {regions::kShaderPaint}, {regions::kPicture, regions::kPackagePicture}}};
   i.exec.outputs = [](const graph::SizeContext& c) {
     return std::vector<std::vector<uint64_t>>{
         {regions::overlay_pixel_bytes(c.width, c.height), regions::overlay_tile_bytes(c.width, c.height)}, {}};
@@ -72,11 +72,14 @@ inline graph::Implementation member(const char* id) {
 // A pass that reads its node's runs and kept layers finds their addresses in its table (PassTemplate::table), the last slot:
 // two of each run, its pixels and its tiles, then the layers'. `read_products` adds the slot and the uses.
 uint32_t layers_of(const graph::NodeShape&);
-void read_products(graph::Fragment&, graph::PassTemplate&, uint32_t runs, uint32_t layers);
-uint64_t product_table_bytes(size_t runs, size_t layers);
+uint32_t views_of(const graph::NodeShape&);
+// Before all of them stand the handles of its views, the first one last: the table's address is that of what follows.
+void read_products(graph::Fragment&, graph::PassTemplate&, uint32_t runs, uint32_t layers, uint32_t views = 0);
+uint64_t product_table_bytes(size_t runs, size_t layers, size_t views = 0);
 // Its address; 0: the pass has none. `reads`: the layers that the node reads, whose parts may lie in nodes of many (StepLayers::made).
 uint64_t write_products(const graph::RecordContext&, const gpu::PassEncoder&, const StepLayers* reads);
 const StepLayers* step_layers(const graph::RecordContext&);  // the node's; null: it reads none
+size_t view_count(std::span<const graph::Node* const>);
 size_t product_count(const graph::SizeContext&);  // how many layers the table of an uncut step names
 // Of a node that draws several pictures (engine.layers2d), whose layers are held once each: by picture, where in the table
 // its own addresses begin, one for each of its reads.

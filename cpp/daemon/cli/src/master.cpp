@@ -94,8 +94,20 @@ struct Spoken {
   auto operator<=>(const Spoken&) const = default;
 };
 
+constexpr std::int64_t kNoClick = media::kFlicksPerSecond / 200;  // over which a sound cut short goes
+
+// The ends of a sound that is heard with its picture, `s` being in the shot already.
+void with_the_picture(media::Stem& s, const Film::Shot& shot, std::int64_t clock, std::int64_t frame) {
+  s.fadeOut = kNoClick;
+  s.fadeIn = s.from ? kNoClick : 0;
+  // In a passage it rises or falls with its picture, wherever in it the sound begins or ends.
+  const auto at = [&](std::int64_t f) { return clock + f * frame - s.start; };
+  if (shot.in) s.passage = {{at(shot.first), 0}, {at(shot.first + shot.in), 1}};
+  if (shot.out) s.passage.insert(s.passage.end(), {{at(shot.end - shot.out), 1}, {at(shot.end), 0}});
+}
+
 // One package's part of the plan: a shot's sound, words and clips, placed by the shot's clock. A cut cuts the picture
-// alone, so what the shot says is all there; what its generated clips sound like goes with their picture. A
+// alone, so what the shot says is all there; what its videos sound like goes with their picture. A
 // passage fades that with the picture, and nothing else. For a package that is the whole video, the shot is filled from it.
 bool add_shot(const MasterOptions& o, std::size_t index, Plan& p, std::vector<Spoken>& spoken) {
   Film::Shot& shot = p.film.shots[index];
@@ -168,12 +180,7 @@ bool add_shot(const MasterOptions& o, std::size_t index, Plan& p, std::vector<Sp
       // The track may run past the picture by an AAC packet or two: cut with it, over 5 ms so that it does not click.
       s.duration = std::min(std::int64_t(c->duration()) - s.from, (to - from) * frame);
       if (s.duration <= 0) continue;
-      s.fadeOut = media::kFlicksPerSecond / 200;
-      s.fadeIn = s.from ? s.fadeOut : 0;
-      // In a passage it rises or falls with its picture; one that begins or ends inside rises or falls over what is left of it.
-      const std::int64_t risen = clock + (shot.first + shot.in) * frame, falling = clock + (shot.end - shot.out) * frame;
-      if (shot.in) s.fadeIn = std::max(s.fadeIn, std::min(risen - s.start, s.duration));
-      if (shot.out) s.fadeOut = std::max(s.fadeOut, std::min(s.start + s.duration - falling, s.duration));
+      with_the_picture(s, shot, clock, frame);
       const std::string hex = hex_of(std::span(pkg.blobs()->Get(c->file()->blob())->digest()->bytes()->Data(), 32));
       if (!resolve(o.blobs, hex, s.name, &s.file)) return false;
       p.digests.push_back(hex);
@@ -187,6 +194,24 @@ bool add_shot(const MasterOptions& o, std::size_t index, Plan& p, std::vector<Sp
       const std::int64_t end = frames * frame;
       media::Stem s;
       s.name = which + "sound " + (c.name() ? "\"" + c.name()->str() + "\"" : std::to_string(k));
+      s.gainDb = c.gain_db();
+      s.from = c.from(), s.duration = c.duration();
+      if (c.levels())
+        for (const S::SoundLevel* l : *c.levels()) s.levels.push_back({l->at(), l->level()});
+      const std::string hex = hex_of(std::span(pkg.blobs()->Get(c.blob())->digest()->bytes()->Data(), 32));
+      if (c.with_picture()) {
+        // A video's own: heard while its picture is in the film.
+        const std::int64_t first = std::max(start, shot.first * frame), last = std::min(shot.end * frame, end);
+        const std::int64_t over = c.duration() ? std::min(last, start + c.duration()) : last;
+        if (first >= over) continue;
+        s.start = clock + first, s.from += first - start, s.duration = over - first;
+        for (media::Stem::Level& l : s.levels) l.at -= first - start;
+        with_the_picture(s, shot, clock, frame);
+        if (!resolve(o.blobs, hex, s.name, &s.file)) return false;
+        p.digests.push_back(hex);
+        p.stems.push_back(std::move(s));
+        continue;
+      }
       if (start >= end)
         std::fprintf(stderr, "palladion: warning: %s starts at %s s of its scene, which ends at %s s: it is not heard\n",
                      s.name.c_str(), number(double(start) / media::kFlicksPerSecond).c_str(),
@@ -197,11 +222,14 @@ bool add_shot(const MasterOptions& o, std::size_t index, Plan& p, std::vector<Sp
       const std::int64_t of = start >= end ? start : std::min(std::max(event, start), end - 1);
       if (of < shot.first * frame || of >= shot.end * frame) continue;
       s.effect = true;
-      s.gainDb = c.gain_db();
       s.start = std::max<std::int64_t>(0, clock + start);
-      s.from = s.start - (clock + start);
-      if (s.from) s.fadeIn = media::kFlicksPerSecond / 200;  // begun before the video: no click where that is cut
-      const std::string hex = hex_of(std::span(pkg.blobs()->Get(c.blob())->digest()->bytes()->Data(), 32));
+      const std::int64_t before = s.start - (clock + start);
+      if (s.duration && s.duration <= before) continue;
+      if (s.duration) s.duration -= before;
+      s.from += before;
+      for (media::Stem::Level& l : s.levels) l.at -= before;
+      if (s.from) s.fadeIn = kNoClick;  // begun before the video: no click where that is cut
+      if (s.duration) s.fadeOut = kNoClick;
       if (!resolve(o.blobs, hex, s.name, &s.file)) return false;
       p.digests.push_back(hex);
       p.stems.push_back(std::move(s));
@@ -424,10 +452,15 @@ struct Sound {
 // What the track is made of, and nothing of where it is used: an edit that moves no narration finds it again.
 std::string sound_key(const Plan& plan, const std::string& file, double loudness) {
   std::string s = "palladion.sound.v5 " + file + " " + number17(loudness) + " " + std::to_string(plan.length);
-  for (std::size_t i = 0; i < plan.stems.size(); ++i)
+  for (std::size_t i = 0; i < plan.stems.size(); ++i) {
     s += "\n" + plan.digests[i] + " " + std::to_string(plan.stems[i].start) + " " + std::to_string(plan.stems[i].duration) + " " +
          std::to_string(plan.stems[i].fadeOut) + " " + std::to_string(plan.stems[i].from) + " " +
          std::to_string(plan.stems[i].fadeIn) + " " + number17(plan.stems[i].gainDb) + (plan.stems[i].effect ? " effect" : "");
+    for (const media::Stem::Levels& of : {plan.stems[i].levels, plan.stems[i].passage}) {
+      if (!of.empty()) s += " levels";
+      for (const media::Stem::Level& l : of) s += " " + std::to_string(l.at) + ":" + number17(l.level);
+    }
+  }
   return hex_of(ir::blake3({reinterpret_cast<const std::uint8_t*>(s.data()), s.size()}).bytes);
 }
 

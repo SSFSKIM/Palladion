@@ -1,4 +1,3 @@
-//! targets spirv
 // What engine.lamp_shares gave a frame, beside the same light asked with many rays a surface: for its tests and
 // measurements (cpp/render/shadows/tests/world.h). Lambert's light on the draws' plain colours is all the shading here.
 import palladion.gpu.push;
@@ -55,7 +54,7 @@ bool seenAt(ShadowFrame* f, Spot s, uint2 p, float2 pixel, out float3 at) {
     const float3 way = sight(c, px), from = c.origin + (c.perspective == 0.0 ? c.across * px.x + c.down * px.y : float3(0));
     float hit = 0.0;
     at = 0.0;
-    if (!stopped<true>(gCheck.scene, from, normalize(way), 1e6, f->mask, hit)) return false;
+    if (!stopped<true>(gCheck.scene, f, 0u, from, normalize(way), 1e6, f->mask, hit)) return false;
     at = from + normalize(way) * hit;
     return abs(dot(at - s.at, s.flat)) < 3.0 * s.off;
 }
@@ -71,7 +70,7 @@ float exactly(ShadowFrame* f, uint lamp, Spot spot, uint2 p, uint rays) {
         for (uint k = 0; k < 5; ++k) at[k] = frac(turn[k] + float(i) * step[k]);
         CastPoint a = {};
         a.lamp = float2(at[0], at[1]) * 2.0 - 1.0;
-        if (f->lamp[lamp].kind == kCastSun) a.lamp = ontoDisc(a.lamp);
+        if (pointsFor(f->lamp[lamp]) == 0u) a.lamp = ontoDisc(a.lamp);
         a.pixel = float2(at[2], at[3]) - 0.5;
         a.moment = at[4];
         Spot there = spot;
@@ -89,6 +88,7 @@ float3 given(ShadowFrame* f, uint lamp, Spot spot, float4 light) {
     const float3 to = l.at - spot.at, way = l.kind == kCastSun ? -l.away : normalize(to);
     const float faces = max(dot(spot.normal, way), 0.0);
     if (l.kind == kCastSun) return light.rgb * faces * 0.318309886;
+    if (l.kind == kCastBall) return light.rgb * faces / max(dot(to, to), l.halfU * l.halfU) * 0.318309886;  // of an intensity
     const float leaves = -dot(l.away, way);
     return light.rgb * faces * (l.kind == kCastTwoSided ? abs(leaves) : max(leaves, 0.0)) / dot(to, to) * 1.27323954 * l.halfU * l.halfV;
 }
@@ -104,10 +104,10 @@ void csCheck(uint3 id : SV_DispatchThreadID) {
     uint* chunks = (uint*)(colours + looks->draws);
     const Surfaces surfaces = { gCheck.others, gCheck.k, gCheck.s, gCheck.more };
     LampShares shares;
-    shares.where = gCheck.where, shares.room = gCheck.room;
+    shares.where[0] = gCheck.where, shares.where[1] = 0u, shares.room = gCheck.room;
     shares.part[0] = { gCheck.rest0, gCheck.first0 };
     shares.part[1] = { gCheck.rest1, gCheck.first1 };
-    shares.part[2] = shares.part[0];
+    for (uint k = 2; k < 8; ++k) shares.part[k] = shares.part[0];
     Seen o = {};
     const uint count = surfaceCount(surfaces, int2(p));
     uint covered = 0u, others = 0u;
@@ -117,10 +117,13 @@ void csCheck(uint3 id : SV_DispatchThreadID) {
         const float3 base = colours[surfaceDraw(chunks, s)].rgb;
         float3 near = looks->fill, exact = looks->fill;
         if (k == 0u) o.arrives.w = o.arrived.w = s.depth;
+        const uint mine = lightsOf(f, s.triangle);
         for (uint j = 0; j < f->lamps; ++j) {
+            if ((mine >> j & 1u) == 0u) continue;
             float a = 1.0, e = 1.0;
             if (s.lit) {
-                a = lampArrives(shares, int2(p), s, j);
+                const uint place = lampPlace(shares.where[j >> 2], j);
+                a = lampArrives(shares.part[(place - 1u) / 3u], shares.room, place, int2(p), s);
                 e = looks->exact != 0u && everFaces(f, j, spot) ? exactly(f, j, spot, p, looks->exact) : a;
             }
             const float3 light = given(f, j, spot, looks->light[j]);

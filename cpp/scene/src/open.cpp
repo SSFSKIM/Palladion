@@ -174,7 +174,9 @@ const OpenStages& OpenedScene::stages() const { return impl_->stages; }
 const OpenCounts& OpenedScene::counts() const { return impl_->counts; }
 // What the arrays counted here point to is about as much again.
 std::size_t OpenedScene::held_bytes() const {
-  return 2 * (impl_->package->held_bytes() + impl_->counts.resident_scene_bytes);
+  std::size_t views = 0;
+  for (const View& v : impl_->views) views += v.scene->held_bytes();  // of one that several show, more than once
+  return 2 * (impl_->package->held_bytes() + impl_->counts.resident_scene_bytes) + views;
 }
 
 std::vector<ir::Hash> OpenedScene::meshes() const {
@@ -285,8 +287,20 @@ void check_place(std::span<const std::int32_t> place, std::size_t owned) {
 
 }  // namespace detail
 
+struct OpenedScene::Beside {
+  std::map<std::uint32_t, std::shared_ptr<const OpenedScene>> made;  // by the Footage
+};
+
 std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval::OpenedPackage> package,
                                                      ir::Diagnostics& diagnostics, const OpenOptions& options) {
+  Beside none;
+  return open(std::move(package), diagnostics, options, none);
+}
+
+const std::vector<OpenedScene::View>& OpenedScene::views() const { return impl_->views; }
+
+std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval::OpenedPackage> package,
+                                                     ir::Diagnostics& diagnostics, const OpenOptions& options, Beside& beside) {
   std::shared_ptr<OpenedScene> out(new OpenedScene());
   Impl& o = *out->impl_;
   o.package = std::move(package);
@@ -308,9 +322,20 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
     o.shaders = std::make_shared<const detail::ShaderPlan>(std::move(*plan));
   }
 
+  for (const std::uint32_t node : o.package->views()) {
+    auto& seen = beside.made[node];
+    if (!seen) {
+      auto of = eval::OpenedPackage::view(o.package, node, diagnostics);
+      auto made = of ? open(std::move(of), diagnostics, options, beside) : nullptr;
+      if (!made) return nullptr;
+      beside.made[node] = std::move(made);
+    }
+    o.views.push_back({node, beside.made[node]});
+  }
+
   t = Clock::now();
   const detail::Carry carry = detail::carry_of(e, options);
-  o.varies = std::make_unique<detail::Varies>(e, options.every_step_varies, &carry, options.unknown_read);
+  o.varies = std::make_unique<detail::Varies>(e, options.every_step_varies, &carry, options.unknown_read, o.views);
   o.stages.analysis_ms = ms_since(t);
 
   t = Clock::now();
@@ -410,7 +435,11 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
   }
   for (std::uint32_t i = 0; i < count; ++i) {
     if (e.nodes[i].kind != schema::NodeKind::Footage) continue;
-    OpenedScene::Impl::FootageUse use{i, {}, {}};
+    OpenedScene::Impl::FootageUse use{i, {}, {}, {}};
+    for (std::uint32_t n = 0; e.nodes[i].footage->view && n < count; ++n)
+      e.nodes[n].each_paint([&](const eval::PaintPrep& paint) {
+        if (paint.footage == i) use.users.push_back(n);
+      });
     for (const std::uint32_t s : o.varies->led_by(i)) {
       const std::uint32_t n = e.order[s].node;
       if (e.order[s].kind == detail::EvalStep::Kind::Content) use.pictures.push_back(std::uint32_t(o.picture_slot[n]));

@@ -1028,7 +1028,7 @@ TEST(Footage, WhatCannotBeShownIsRefusedByName) {
     says(what, [&](Package& s, std::uint32_t n) { s.paint_with(n, true, s.video_paint(s.footage(0, change))); });
   };
   EXPECT_EQ(said_of([](Package& s, std::uint32_t n) { s.paint_with(n, true, s.video_paint(s.footage())); }), "");
-  with("one of the two", [](S::FootageT& f) { f.clip = 0; });
+  with("one of the three", [](S::FootageT& f) { f.clip = 0; });
   with("there is no generated clip 0", [](S::FootageT& f) { f.file.reset(), f.clip = 0; });
   with("its file has no frames", [](S::FootageT& f) { f.file->frames = 0; });
   with("frame rate is not positive", [](S::FootageT& f) { f.file->rate = std::make_unique<S::Rational>(0, 1); });

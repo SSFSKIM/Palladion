@@ -250,7 +250,16 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
     const auto t0 = std::chrono::steady_clock::now();
     inline_.clear();  // a card is drawn at this one instant
     footage_.clear();
-    for (const OpenedScene::Impl::FootageUse& f : o_.footage) footage_.push_back({f.node, eval::footage_picture(o_.e->nodes, f.node, sc.node(f.node))});
+    for (const OpenedScene::Impl::FootageUse& f : o_.footage) {
+      const auto& is = *prep(f.node).footage;
+      const eval::EvaluatedNode& at = sc.node(f.node);
+      const bool here = is.view && is.own_clock;  // it shows the frame that this one is
+      Shown& s = footage_.emplace_back(Shown{f.node, here ? eval::view_name(f.node, eval::FrameGrid::seconds(e_.grid.frame_start(ctx_.frame)))
+                                                          : eval::footage_picture(o_.e->nodes, f.node, at), 0, {}});
+      if (!is.view) continue;
+      s.frame = here ? ctx_.frame : is.view_frame(at[P::SampleTime][0], e_.grid, e_.duration);
+      if (std::ranges::any_of(f.users, [&](std::uint32_t n) { return sc.node(n).visible; })) describe_view(s);
+    }
     footage_moved();
     tier1_opening(sc);
     if (o_.shaders) effects_ = effects_at(*o_.shaders, [&](std::uint32_t i, S::PropertyId id, std::uint32_t x) { return sc.node(i)[id][x]; }, effects_finite_);
@@ -1055,7 +1064,8 @@ bool Writer::painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color,
 
 namespace {
 /// An image's pixels, y down from its first corner, to its unit square, y up; then its place.
-Affine2d of_pixels(const Affine2d& m, const std::array<std::uint32_t, 2>& size) {
+template <class Size>
+Affine2d of_pixels(const Affine2d& m, const std::array<Size, 2>& size) {
   const double w = 1.0 / size[0], h = 1.0 / size[1];
   return {m[0] * w, m[1] * w, -m[2] * h, -m[3] * h, m[2] + m[4], m[3] + m[5]};
 }
@@ -1136,7 +1146,8 @@ bool Writer::painted_by(Draw2& d, const eval::EvaluatedPaint& g, const Evaluated
       return true;
     }
     auto use = std::make_shared<PictureUse>();
-    use->image = shown(g);
+    Shown is = shown(g);
+    use->image = is.picture, use->view = std::move(is.view);
     use->place = of_pixels(place, g.size);
     use->tinted = g.tinted;
     use->pixelated = g.pixelated;
@@ -1273,13 +1284,21 @@ void Writer::blurred(Draw2& d, std::uint32_t i, const eval::EvaluatedPaint& g, c
   paint_with(d, it->paint, place, tint, fade, g.inverse);
 }
 
+void Writer::describe_view(Shown& s) const {
+  auto frame = ctx_.view ? ctx_.view(s.node, s.frame) : nullptr;
+  if (!frame) return;
+  const auto& size = prep(s.node).footage->size;
+  s.picture = frame->digest;
+  s.view = std::make_shared<const ViewUse>(ViewUse{std::move(frame), {f32(size[0]), f32(size[1])}});
+}
+
 void Writer::footage_moved() {
   if (!ctx_.clock) return;
   Clock& clock = *ctx_.clock;
   clock.footage.resize(footage_.size());
   bool counted = false;
   for (std::size_t f = 0; f < footage_.size(); ++f) {
-    if (std::exchange(clock.footage[f], footage_[f].second) == footage_[f].second) continue;
+    if (std::exchange(clock.footage[f], footage_[f].picture) == footage_[f].picture) continue;
     if (!std::exchange(counted, true)) ++clock.advance;  // after all that was written up to now
     for (const std::uint32_t slot : o_.footage[f].draws) clock.changed_at[slot] = clock.advance;
     for (const std::uint32_t slot : o_.footage[f].pictures) clock.content_at[slot] = clock.advance;
@@ -3372,9 +3391,8 @@ void Writer::tier1_opening(const Scene& s0) {
   // Nothing of it changes in the frame.
   scene3_ = std::make_shared<Scene3>();
   boxes_ = std::ranges::any_of(o_.lights, [&](std::uint32_t i) {
-    const S::LightKind kind = prep(i).light;
-    return kind != S::LightKind::Directional && kind != S::LightKind::Rectangle;
-  });
+    return !ir::is_lamp(prep(i).light) || prep(i).stands_in >= 0;
+  }) || !e_.lamp_reach.sort.empty();
   Scene3& t = *scene3_;
   for (std::uint32_t x = 0; x < o_.parts3.parts.size(); ++x) {
     if (shares_run3(x)) {
@@ -3555,9 +3573,18 @@ std::shared_ptr<const Scene3> Writer::tier1() {
   if (t.develops()) t.air_look = e_.look;
   if (shows_light(t)) {
     if (sky3_.empty()) light = light_->done();
+    if (eval::FrameReach reach(e_, light.lamps); reach.asks()) {
+      t.each_draw([&](std::uint32_t k, const Draw3& d) { reach.add(drawn_[k].node, d.domain == S::RadiometricDomain::SceneReferred, d.casts_shadows); });
+      for (std::size_t c = 0; c < t.cards.size(); ++c) reach.add(cards3_[c].node, t.cards[c].domain == S::RadiometricDomain::SceneReferred, false);
+      reach.done();
+      t.draw_lamps = std::move(reach.rows), t.lamps_of = std::move(reach.of);
+    }
     for (eval::FrameLight::Lamp& l : light.lamps) {
       const eval::NodePrep& p = prep(l.node);
       t.lamps.push_back({p.light, p.angular_size, p.width, p.height, p.two_sided, p.casts_shadows, std::move(l.value)});
+      if (p.stands_in >= 0 && p.casts_shadows)
+        for (std::uint32_t k = 0; k < drawn_.size(); ++k)
+          if (eval::is_under(e_.nodes, drawn_[k].node, p.stands_in)) t.lamps.back().stands_in.push_back(k);
       if (o_.shaders)
         if (const auto named = o_.shaders->lamps.find(l.node); named != o_.shaders->lamps.end()) t.lamps.back().named = named->second;
     }
@@ -3601,6 +3628,7 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
   d.material.base_color = {f32(base[0]), f32(base[1]), f32(base[2]), alpha};
   d.material.metalness = f32(n[P::Metalness][0]);
   d.material.roughness = f32(n[P::Roughness][0]);
+  d.material.specular = f32(std::max(n[P::Specular][0], 0.0));
   d.material.emission = {f32(emission[0]), f32(emission[1]), f32(emission[2])};
   if (const float share = p.color_by ? f32(clamp01(n[P::ColorByShare][0])) : 0; share > 0) {
     const eval::NodePrep::ColorByPrep& by = *p.color_by;
@@ -3617,7 +3645,7 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
   for (std::size_t k = 0; k < p.maps.size(); ++k) {
     const eval::NodePrep::MapPrep& m = p.maps[k];
     if (unlit && m.kind != S::SurfaceMapKind::Color && m.kind != S::SurfaceMapKind::Cut) continue;
-    d.maps.push_back({m.kind, shown(n.paints->maps[k]), to_image(n.paints->maps[k].place), m.paint->wrap_u, m.paint->wrap_v, m.paint->pixelated, m.alpha, m.uv_set, m.strength});
+    d.maps.push_back({m.kind, shown(n.paints->maps[k]).picture, to_image(n.paints->maps[k].place), m.paint->wrap_u, m.paint->wrap_v, m.paint->pixelated, m.alpha, m.uv_set, m.strength});
     if (m.kind == S::SurfaceMapKind::Cut) d.cut = p.cut;
     d.translucent = d.translucent || m.alpha;
     if (m.alpha) d.material.base_color[3] = f32(n.opacity);  // held to 0 .. 1 once the image's is multiplied in
@@ -3631,6 +3659,7 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
   if (d.domain == S::RadiometricDomain::DisplayReferred) {  // drawn unlit: these show nothing
     d.material.metalness = 0;
     d.material.roughness = 0;
+    d.material.specular = 1;
     d.material.emission = {0, 0, 0};
   }
   d.double_sided = p.double_sided;

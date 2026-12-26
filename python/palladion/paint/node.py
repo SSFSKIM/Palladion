@@ -475,7 +475,7 @@ def lay(node, part: str, gradient: Paint, count: int = 0, of: PaintUse | None = 
     if isinstance(gradient, ImagePaint):
         gradient.on_a_shape()
         remove(node, part)
-        paint = ImageNode(gradient.pixels, pixelated=gradient.pixelated, tinted=gradient.color is not None, wrap=gradient.spread,
+        paint = gradient.node(pixelated=gradient.pixelated, tinted=gradient.color is not None, wrap=gradient.spread,
                           type_name=f"{part.title()}Image")
         paint.said, paint.claims = gradient, gradient.claims
         node.add(paint)

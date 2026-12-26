@@ -19,6 +19,7 @@
 //        lerp(mean, pattern, resolved(period, max(length(at.positionX), length(at.positionY))))
 //  - Colours are linear light in the sRGB primaries, but for a paint's, which are sRGB-encoded.
 module shader;
+#include "palladion/light_colour.slang"
 
 [__AttributeUsage(_AttributeTargets.Var)]
 public struct ColorAttribute {}
@@ -534,7 +535,7 @@ public struct Material {
     internal float share;
 
     // Light of its own, in cd/m2.
-    [mutating] internal void emit(float3 light) { radiance = max(light, 0.0); }
+    [mutating] internal void emit(float3 light) { radiance = light; }
     public Material emitting(float3 light) {
         Material m = this;
         m.emit(light);
@@ -579,22 +580,24 @@ public struct Material {
         return m;
     }
 
-    // For the engine: the 16 bytes a surface's material is handed on in, `exposure` times its radiance.
+    // For the engine: the 16 bytes a surface's material is handed on in, as light: turned to its primaries, and only then held
+    // to what each can be; `exposure` times its radiance.
     public uint4 packed(float exposure) {
-        if (alone) return packedLight(radiance * exposure, share);
-        const uint3 b = uint3(sqrt(base) * 1023.0 + 0.5);
+        const float3 light = toLight(radiance) * exposure;
+        if (alone) return packedLight(light, share);
+        const uint3 b = uint3(sqrt(saturate(toLight(base))) * 1023.0 + 0.5);
         const uint4 u = uint4(float4(metal, roughness, bends ? sqrt(saturate(bent.spread)) : 0.0, open) * 255.0 + 0.5);
         const uint flags = bends ? kBends : 0u;
         uint last = bends ? octahedral(bent.direction, kHalfFine) : 0u;
         if (share < 1.0) last = 1u << 31 | (bends ? octahedral(bent.direction, kHalfCoarse) | uint(share * 127.0 + 0.5) << 24 : uint(share * 65535.0 + 0.5));
-        return uint4(b.x | b.y << 10 | b.z << 20 | flags << 30, u.x | u.y << 8 | u.z << 16 | u.w << 24, sharedExponent(radiance * exposure), last);
+        return uint4(b.x | b.y << 10 | b.z << 20 | flags << 30, u.x | u.y << 8 | u.z << 16 | u.w << 24, sharedExponent(max(light, 0.0)), last);
     }
 }
 
 // A metal (1) or not (0), rough (1) or polished (0). `base` is the colour of what it sends back.
 public Material metalRough(float3 base, float metal, float roughness) {
     Material m;
-    m.base = saturate(base);
+    m.base = base;
     m.metal = saturate(metal);
     m.roughness = saturate(roughness);
     m.radiance = 0.0;
@@ -670,7 +673,10 @@ public struct ArrivingLamp {
 }
 public static const uint kMostLamps = 4u;
 
-// What arrives at a point of a surface. Every light is linear and in cd/m2, whatever the camera's exposure.
+// What arrives at a point of a surface. Every light is linear and in cd/m2, whatever the camera's exposure, in the sRGB
+// primaries as every colour here. Light can be more saturated than those hold, a red lamp's on red say: a part of it is then
+// a little below 0. So take a power or a root of max(light, 0.0), and let a step() go by an Amount: those are made of the
+// light itself and are never below 0.
 public struct Arriving {
     public ArrivingLamp lamps[kMostLamps];  // those that the scene names (`lamps=[sun]`), in that order
     public Amount together;   // of all lamps, named or not, their shadows and angles in it: 1 is what the strongest alone gives a
@@ -713,7 +719,7 @@ public struct Answer {
 
     // For the engine: the 16 bytes that it is handed on in.
     public uint4 packed(float exposure) {
-        return light ? packedLight(colour * exposure, share) : packedShown(colour, share);
+        return light ? packedLight(toLight(colour) * exposure, share) : packedShown(colour, share);
     }
 }
 // A linear colour as the picture is to show it: no look and no exposure changes it, as they change none of a drawing. Brighter

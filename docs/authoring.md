@@ -70,13 +70,13 @@ The axes take new ranges and steps, and a third point gets its mark, its colour,
 
 Start with a `ValueTracker` even where `Rotating` or `MoveAlongPath` would do. The next request is usually an arc, a number or a label that depends on the same motion. What else there is, by what you want to do, is [listed at the end](#what-there-is).
 
-**Run it.** From a checkout with the release tools built, `tools/env python3 scene.py --encode --lint --out preview` writes `preview/scene.mp4`, and with a narration its captions, `scene.vtt`. For the finished video add `--preset master-1080p` or `--preset master-4k`: its samples have 10 bits, so slow gradients show no bands. `--bits 8` makes one for a player that can't show HEVC Main 10. `--output-transform` with `Rec.709`, `"Display P3"` or `PQ` (HDR10) makes the video, but no still, for a place that asks for that instead of sRGB: the same colours, in other samples. While you are changing a scene, `tools/env build/release/bin/palladion preview scene.py --at 1.5` writes the full-size frame at 1.5 s, `scene.out/scene.frame.png`, before it builds the rest of the scene, then a contact sheet (`--no-sheet` leaves it out). An error elsewhere in the scene comes after the picture.
+**Run it.** From a checkout with the release tools built, `tools/env python3 scene.py --encode --lint --out preview` writes `preview/scene.mp4`, and with a narration its captions, `scene.vtt`. For the finished video add `--preset master-1080p` or `--preset master-4k`: its samples have 10 bits, so slow gradients show no bands. `--bits 8` makes one for a player that can't show HEVC Main 10. `--output-transform` with `Rec.709`, `"Display P3"` or `PQ` (HDR10) makes the video, but no still, for a place that asks for that instead of sRGB: the same colours, in other samples. In `PQ` a lit 3D scene opens up as well: what is brighter than a middle grey stands higher, lamps and glints up to 1,000 nits. While you are changing a scene, `tools/env build/release/bin/palladion preview scene.py --at 1.5` writes the full-size frame at 1.5 s, `scene.out/scene.frame.png`, before it builds the rest of the scene, then a contact sheet (`--no-sheet` leaves it out). An error elsewhere in the scene comes after the picture.
 
 A video that says that some of its frames "were drawn on the processor, not on the graphics card" is correct, but those frames take many times longer. Most often an imported drawing has a soft shade made of hundreds of shapes stacked in one place: a gradient, or one shape with `set_blur`, in place of the stack is fast again.
 
 On Linux the finished video (a `master` preset) has motion blur in every frame with 3D in it, or with a drawing [in the world](#a-drawn-scene-with-depth), by a film camera's shutter, 180 degrees; frames of flat 2D alone are sharp, and so is all that the other commands and presets write. `--shutter-angle 180` gives any of these commands motion blur of that shutter length, in degrees: 360 is the whole frame. `--shutter-steps 1` is no blur anywhere, and `--shutter-steps N` a certain number of plain steps.
 
-`P.Scene(look="vivid")` says how the light on 3D surfaces becomes colour: `film`, the default, has contrast; `vivid` keeps a surface close to the colour you gave it; `soft` is low in contrast, as 3D was drawn before there were looks. A colour that carries a meaning, blood or a coded part, keeps it best in `vivid`: in `film` and `soft` a saturated colour goes pale in strong light, so that a scarlet reads as orange. Flat 2D colours are the same in all three. `P.Film(..., look=)` is for every scene of a film that states none, and `--look` on any of these commands shows them all in one look, whatever they state.
+`P.Scene(look="vivid")` says how the light on 3D surfaces becomes colour: `film`, the default, has contrast; `vivid` keeps a surface close to the colour you gave it; `soft` is low in contrast, as 3D was drawn before there were looks. A strong colour that carries a meaning, blood or a coded part, stays itself in strong light in `film` and in `vivid`; in `soft` it goes pale. In `film` the orange of skin and firelight turns golden as it brightens. Flat 2D colours are the same in all three. `P.Film(..., look=)` is for every scene of a film that states none, and `--look` on any of these commands shows them all in one look, whatever they state.
 
 ## Small scenes too
 
@@ -425,7 +425,8 @@ P.run(scene)
 - **Light in the air:** `glow=True` on a solid, or `ball.set_glow()`, is light round it in its own colour, as wide as the solid is, and the solid shines in that colour itself, so that it is no darker on the side away from the lamps; `P.Glow(color=, size=, strength=, white=)` says more, as it does [in 2D](#shadows-glows-focus). `P.Halo((0, 4, 3), radius=1.5, color="#ffd9a0", strength=2)` is such a light round a bare point. It adds to what is seen through it, and solids hide the part that is behind them. A lamp that is on looks nearly white itself: `glow=P.Glow(white=1)`. None of this lights what stands around it: that takes a `P.Lamp` there. In a lit scene the colour is a luminance, as a surface's own light is, and `strength` above 1 makes it brighter than white paper.
 - **Light that goes one way:** `P.LightCone((0, 0, 3), (0, 0, 0), radius=1.2, color="#ffe2b0")` is a lamp's light seen in dusty air, from the lamp to where it ends softly, 1.2 wide there; with `lamp=1` it is a beam, as wide everywhere. `P.LightShaft(window, direction=(1, 0, -1), length=6, color="#ffd9a0")` falls through a window, which is a thin `P.Box` or its four corners. `strength=` makes either brighter. Nothing that stands in one throws a shadow into it.
 - **Mist:** `P.Haze(half_at=40)` hides half of what is 40 away from the camera and three quarters at 80, in the scene's background unless it has a `color=`, or under a photograph as the sky in the light of its horizon, so that things fade into the distance. `P.Haze(half_at=12, color="#8fa3bd", floor=0, height=1)` lies on the ground and is a third as thick 1 above it. `haze.animate.set(half_at=10)` draws it closer. Both move, fade and change colour as solids do, throw no shadow and are not seen in a mirror. In a lit scene their colours are light, which the scene's look develops; `unlit=True` shows them as you gave them. Scripts to start from: `examples/street_lamps` (bulbs that glow, their cones, a haze and a mist on the ground) and `examples/church_window`. A Mac doesn't draw light and mist in the air yet, and says so; a Linux machine with an NVIDIA card does.
-- **Light** is there without a word: three large lamps that fit what the camera first sees, a warm one from the side that casts the shadows and two softer ones, with a little light from all round (`P.Scene(fill_light=0)` leaves that out). Any lamp of your own takes their place ([below](#a-lamp-of-your-own)); so does a sky or an environment (`from palladion.core import Light`), `Light(kind="sky", casts_shadows=True)`, which things then darken where they shut it out. `ball.casts_shadows = False` takes the shadow of one thing away, `metalness=` and `roughness=` say how it shines, `P.Scene(look=)` how the picture is developed.
+- **Light** is there without a word: three large lamps that fit what the camera first sees, a warm one from the side that casts the shadows and two softer ones, with a little light from all round (`P.Scene(fill_light=0)` leaves that out). Any lamp of your own takes their place ([below](#a-lamp-of-your-own)); so does a sky or an environment (`from palladion.core import Light`), `Light(kind="sky", casts_shadows=True)`, which things then darken where they shut it out. `ball.casts_shadows = False` takes the shadow of one thing away (it keeps no light out, a lamp's or the sky's, so a dome behind a scene states it), `metalness=` and `roughness=` say how it shines, `P.Scene(look=)` how the picture is developed.
+- **Polished things mirror what stands about them:** `P.Sphere(metalness=1, roughness=.1)` shows the things round it as they are lit, their shadows too, and those that they mirror, as they move. A metal looks like one by having bright and dark things to mirror. From a roughness of about .4 on this fades, and from .55 a surface mirrors the lamps and the light from all round alone; so does what is see-through, and what wears a shader. Labels, cards and glows are not seen in a mirror so far. It is drawn on Linux so far.
 - **A photograph as the sky:** `P.Scene(sky="harbour_dusk.hdr")` lights the scene with a picture of all directions and shows it behind everything, moving with the camera as the world would. It takes the place of the lamps that are there without a word, and the picture's sun is a lamp of its own that throws shadows. The file is a `.hdr` or an `.exr`, twice as wide as high (search for "HDRI"). `P.SkyPicture("harbour_dusk.hdr", ...)` in its place says more: `turn=30*P.DEGREES` brings another part of it before the camera, `strength=.5` dims it and `color=` tints it, `seen=False` leaves your `background` behind the scene and keeps the light. Later it is `scene.sky`: `scene.play(scene.sky.animate.set(strength=.2, turn=90*P.DEGREES))`, and `scene.sky.remove(scene.sky.suns[0])` takes the sun out of the light. Two things are not there yet: matte things are lit by how high the light comes from and not from which side, but for the sun, and shiny things don't mirror the picture. `P.Scene(sky="#9db8d8")` is a clear sky of a colour, which gives light alone.
 
 ### A lamp of your own
@@ -712,6 +713,50 @@ P.run(scene)
 - Give a picture you push in on more pixels than the frame has: at twice the size it needs twice as many. A frame of 1080p shows 135 pixels a unit, of 4K 270; what is finer isn't seen, and makes the film's package larger by 4 bytes a pixel. What is empty about a painting costs nothing.
 - `arm.copy().fade_to("#3b2145", .4)` is the picture four tenths of the way to a colour, what is empty staying so: an arm or a leg on the far side. It has no pixels of its own.
 
+### Your own video
+
+```python
+import palladion as P
+
+scene = P.Scene()
+lake = P.VideoMobject("film/lake.mov", width=128/9, trim=(2, 9.5))
+name = P.Text("Baikal, March").to_edge(P.DOWN)
+scene.play(P.FadeIn(lake), P.FadeOut(lake).at(lake.end - 1), P.FadeIn(name).at(1.5))
+scene.wait(1)
+P.run(scene)
+```
+
+- A file beside the script, a phone's too as it is: turned, uneven in time, in HLG. It is an object as any other: scale it into a corner, put it in a group, draw over it, cut it to a shape with `P.Layer(lake, clip=shape)`.
+- It begins when it comes on screen and stays on its last frame. `lake.duration` is how many seconds it plays and `lake.end` the moment at which it has: `.at(lake.end - 1)`. `speed=.5`, `speed=-1` backwards, `loop=True`, `delay=1`.
+- While it plays: `lake.animate.set(speed=0)` stops it softly and `speed=1` goes on from there; `lake.animate.set(time=3.2)` runs to that second of the file. `lake.set(time=4 + 2*x.value)` shows the second that a value says, so a diagram and a film can move as one.
+- Its sound plays with it, fades with it and is silent while it is off screen. `gain=-12` lays it under a voice, `sound=False` leaves it out. It is heard at its own speed alone; the build says where that leaves it out.
+- **On a thing:** `P.Box(4, .1, 2.2, color=P.VideoPaint("film/lake.mov"))` is a screen in a 3D scene, `P.Circle(fill_color=P.VideoPaint(...), fill_opacity=1)` a round window. It takes `trim`, `speed`, `loop`, `delay` and `time` and is silent.
+
+### A picture in the picture
+
+```python
+import palladion as P
+
+scene = P.Scene()
+wing = P.SVGPath("M -5 0 C -2 2.4 2 2.6 5 1 C 2 .4 -2 -.6 -5 0 Z", fill_color="#7fb2d8")
+veins = P.VGroup(*(P.Line((-5, 0, 0), (x, .1 * x, 0), stroke_width=1) for x in range(-3, 5)))
+window = P.Circle(.5, color=P.YELLOW, stroke_width=2).move_to((-3, .4, 0))
+lens = P.View(window, width=3.4).to_corner(P.DR)
+rim = P.Circle(1.7, color=P.YELLOW).move_to(lens)
+scene.add(wing, veins, window, lens, rim)
+scene.play(window.animate(run_time=3).move_to((3, 1, 0)))
+P.run(scene)
+```
+
+- `P.View` shows the scene itself, as it goes on. Given an object, it shows the place where that is and follows it. An outline without a fill is a window: the view has its shape and leaves it out. `P.View(leaf, width=4)` shows a thing with what lies round it.
+- It is an object as any other: move it, scale it until it fills the frame, fade it, cut it with `P.Layer(view, clip=shape)`. It is drawn as fine as it is shown, never enlarged from pixels.
+- **A 3D scene through another camera:** `P.View(P.Camera(look_at=well, distance=4), width=4, height=4)`, and that camera moves as the scene's does. It shows the world, and of flat words and arrows only those that `only=` names.
+- `P.View(width=3)` is the whole picture, small. `exclude=roof` leaves something out, with its light and its shadow, `only=[engine, gears]` shows some things alone, under the scene's lamps. Where it names a lamp, that one alone lights them: `only=[engine, sun]` beside `only=[engine, moon]`. What a transform puts in the place of a thing goes with it; what `TransformFromCopy` makes of one is a thing of its own.
+- **Another moment:** `P.View(time=8, speed=0)` is the scene as it stood at 8 s, and `trim`, `speed`, `loop`, `delay` and `time` are as for [a video](#your-own-video). `view.animate.set(speed=0)` holds the picture that it has then.
+- In an HDR video (`--output-transform PQ`) a view goes up to white and no further, as a picture on an ordinary screen does, and the render says which views that may show on.
+- `lens.project(thing)` is where a thing is seen in the view: `P.Line(name, lens.project(vein))`.
+- A view holds neither itself nor the scene's bloom, grain and effects, nor what `fix_in_frame()` holds.
+
 ### A generated shot
 
 ```python
@@ -728,6 +773,7 @@ P.run(scene)
 - The clip fills the frame while it plays, wherever the camera is, over what is on screen then. What comes on after it lies over it, so it takes titles, arrows and formulas. Its sound plays with it.
 - **Until it is bought** a striped plate stands in for it, for as long, so nothing moves when the clip comes. `palladion-materializer run scene.py` buys a draft; `first=True` and `last=True` give the model the scene's frames before and after it, which join it to them without a jump.
 - Of a clip with another shape than the frame's the edges are cut away.
+- `P.VideoMobject(lake, width=5)` stands where you put it and needs no `scene.play(lake)`; `P.VideoPaint(lake)` is on a wall. Both are the clip as [your own video](#your-own-video) is.
 
 ### Painted frames, one after another
 
@@ -1405,6 +1451,9 @@ P.ShaderMaterial("look.slang", "Hatched", lamps=sun, ink="#2b2a33", paper="#f4ec
 | take a drawn or painted picture apart and move its parts | `fox = P.trace("fox.png", height=4)`, `fox.select(inside=shape)`: [above](#a-drawn-picture-as-shapes) |
 | play painted or drawn frames one after another | `P.Act(P.Drawings("smith/*.png", height=6), [0, 1, (2, 3)])`: [above](#painted-frames-one-after-another) |
 | show a photograph or a painted picture | `P.ImageMobject("lake.jpg", width=16)`: [above](#a-picture-from-a-file) |
+| show a video, draw over it, stop it, run it by a value | `lake = P.VideoMobject("lake.mov", width=14)`, `lake.animate.set(speed=0)`: [above](#your-own-video) |
+| play a video on a screen in 3D, or in a shape | `color=P.VideoPaint("lake.mov")`: [above](#your-own-video) |
+| magnify a part, show a second camera's picture, compare two moments | `P.View(window, width=4)`, `P.View(P.Camera(...))`, `P.View(time=8, speed=0)`: [above](#a-picture-in-the-picture) |
 | fill the frame with a generated clip | `scene.play(scene.video("dawn", "a lake at dawn", duration_s=6))`: [above](#a-generated-shot) |
 | join, cut, grow or round shapes | `P.Union(a, b)`, `P.Difference(a, b)`, `P.Outset(a, .1)`, `a.round_corners(.2)`: [above](#shapes-from-shapes) |
 | let bright light bloom, add grain, grade the colours, fade all to black | `scene.camera.set(bloom=1, grain=1, contrast=1.1)`, `scene.camera.animate.set(exposure=-12)`: [above](#glow-colour-and-grain-of-the-whole-picture) |

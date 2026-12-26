@@ -63,7 +63,9 @@
 # sees it, and the writer takes the rows there (EvaluatedNode::along, Writer::step).
 # C4: a frame is refused where the camera's frame has no width and height above 0 (frame_layers.h frame_size_fault, which
 # both use; writer.cpp run, worker.cpp describe_in).
-frame_snapshot.cpp	b084450903403f464a665b97f5ec2e1b
+# A Ball, and lamps for some things: the realizer names the draws that a lamp stands in and which lamps are for which draw and
+# card, as the writer's tier1 does.
+frame_snapshot.cpp	6d23b3e7e5d41d0955ad690d680c2253
 # C7 (schema 65, varies.cpp written with it): a Footage's SampleTime is read as the shutter opens, as a shader's values are, and
 # by what shows it alone: an ImagePaint that shows one varies with its picture, in its slot where nothing sets its time.
 # C12 (schema 68, varies.cpp written with it): a step that sees outside its domain only what goes by the film's frame
@@ -71,7 +73,9 @@ frame_snapshot.cpp	b084450903403f464a665b97f5ec2e1b
 static_path.cpp	7cd5ebe7f018f75409cd448ab5d724dd
 # PC read (schema 81): a read of a rig's number waits for the inputs that reach it (rig_waits), and a surface that a rig bends for all that
 # its rig is told; varies.cpp takes such a read as one that varies always.
-read_dependencies	8b3264c22cbe511821b6f9d093927125
+# C7 (schema 86): a Seen read waits for the eye that it asks of, a view's where it names one (Read.frame); what varies takes a
+# read's steps from here, so it follows.
+read_dependencies	745ef32ff1603d534b4d110de48ab3b4
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.
 progress_clip_varies	cc6e7060033d0c08750a2305370c3f0d

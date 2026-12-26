@@ -51,13 +51,13 @@ struct StrokePlan {
 
 // The last map of a fill's own path. `px` as below.
 LastMap fill_map(const scene::Draw2& draw, const std::optional<scene::OverlayHeader>& header, float px, int width,
-                 int height);
+                 int height, const std::array<double, 2>& aside = {});
 
 // `path`: the draw's geometry, decoded; its points beyond each subpath's
 // ends are not read. `px`: output px per frame unit. Reuses `out`'s memory.
 // Throws std::invalid_argument for a path whose arrays disagree.
 void plan_stroke(const scene::Draw2& draw, const std::optional<scene::OverlayHeader>& header,
-                 const scene::Path32& path, float px, int width, int height, float tolerance, StrokePlan& out);
+                 const scene::Path32& path, float px, int width, int height, float tolerance, StrokePlan& out, const std::array<double, 2>& aside = {});
 
 // The outline, for the non-zero rule, in `by`'s memory. Throws as curve::stroke.
 const curve::Contours& outline_contours(const OutlineKey& key, const scene::Path32& path, curve::Stroker& by);

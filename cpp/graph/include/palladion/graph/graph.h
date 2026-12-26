@@ -43,6 +43,7 @@
 // a render-to-texture product to the node's raster unless the port is resampled. A graph that is not
 // well formed (an unknown kind, parameters or ports that do not match the declaration) is refused under "wiring".
 #pragma once
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -122,10 +123,15 @@ struct Node {
   /// context).
   std::int32_t frame = 0;
   std::uint32_t context = 0;
+  /// The pixels of the frame that it is a node of, where that isn't of the size of this graph's own; else zeros. In its hash.
+  std::array<std::uint32_t, 2> extent{};
   /// Its place (or the place of a node of equal hash) is read at an offset by an element of its context: other frames'
   /// graphs then likely read it too.
   bool place_read = false;
   ir::Hash hash;
+  /// Of a grafted node its hash in the graph that it was grafted from, which is another where that is of another size; else
+  /// zeros. With `context` it finds what was kept for it by that hash.
+  ir::Hash was;
 };
 
 struct GraphError {
@@ -189,13 +195,16 @@ class GraphBuilder {
   /// Adds what the picture of `g` reads, and the picture itself, as nodes of `context`, and gives the picture back for any
   /// port that reads whole pictures (or, in the reader's own context, any that reads its type). `g` is a graph of this
   /// builder's registry; its roots, and the outputs under them, are left out. What it reads of other frames comes along, at
-  /// the same offsets: a node that stands in `g` for equal ones of several frames is added at each, where it is read. One
-  /// that holds a node of another context is refused when this graph is built.
-  NodeRef graft(const Graph& g, std::uint32_t context = 0);
-  /// The same of one node of `g`, the one of its own frame at `place`, as a node of `frame` here: for a port that reads
+  /// the same offsets: a node that stands in `g` for equal ones of several frames is added at each, where it is read. Its own
+  /// further contexts follow on `context`. `extent`: the size of its frame's pictures, where that isn't this frame's.
+  NodeRef graft(const Graph& g, std::uint32_t context = 0, std::array<std::uint32_t, 2> extent = {});
+  /// The same of one node of `g`, the one of its own frame and first context at `place`, as a node of `frame` here: for a port that reads
   /// other frames, whose graphs those are. `params`: in place of its own. None: `g` has none there.
   std::optional<NodeRef> graft(const Graph& g, const std::string& place, std::int32_t frame, std::uint32_t context = 0,
                                std::optional<Params> params = {});
+  /// `n`, a node of a built graph that this one is made from node by node, but for what is given: of its frame, its context, and
+  /// the size of its pictures. All that is added so is of one graph.
+  NodeRef again(const Node& n, Params params, std::vector<std::vector<Input>> inputs, std::string place);
   void picture(NodeRef n) { picture_ = n; }
   void root(RootKind kind, NodeRef n) { roots_.push_back({kind, n.index}); }
   BuildResult build() const;
@@ -208,11 +217,16 @@ class GraphBuilder {
     std::string place;
     std::int32_t frame = 0;
     std::uint32_t context = 0;
+    std::array<std::uint32_t, 2> extent{};
+    std::uint32_t graft = 0;  // which graph it came with, counted from 1; kAgain: the one that this is made from
+    ir::Hash was;             // and its hash there
   };
-  NodeRef graft(const Graph& g, std::uint32_t node, const std::string& place, std::int32_t frame, std::uint32_t context, std::optional<Params> params);
+  NodeRef graft(const Graph& g, std::uint32_t node, const std::string& place, std::int32_t frame, std::uint32_t context, std::optional<Params> params,
+                std::array<std::uint32_t, 2> extent);
+  static constexpr std::uint32_t kAgain = ~0u;
   const RegistrySnapshot* registry_;
   std::vector<Added> added_;
-  bool grafted_others_ = false;  // a graph given to graft held a node of another context
+  std::uint32_t grafts_ = 0;
   std::optional<NodeRef> picture_;
   std::vector<Root> roots_;
 };

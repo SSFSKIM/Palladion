@@ -7,22 +7,21 @@
 static const uint kNoLamp = 255u;
 static const uint kUsesTogether = 1u << 16, kUsesOpen = 1u << 17, kUsesAround = 1u << 18, kUsesRest = 1u << 19, kUsesHighlight = 1u << 20, kUsesUnshaded = 1u << 21, kUsesShine = 1u << 22;
 
-float luminanceOf(float3 v) { return dot(v, kBright); }
 Lamp* lampsOf(Lit* lit) { return (Lamp*)(lit->camera + 1); }
 float3 toLampFrom(Lamp lamp, float3 at) { return lamp.kind == kLampRectangle || lamp.kind == kLampSphere ? normalize(lamp.at - at) : lamp.at; }
 
 // What a white matte surface sends of a lamp, all of it arriving.
-float3 matteLight(Lamp lamp, float3 at, float3 normal) {
+float3 matteLight(Lamp lamp, float3 at, float3 normal, PixelOn pixel) {
     Scattering s = (Scattering)0;
     s.position = at, s.normal = s.toEye = normal, s.nv = 1.0, s.diffuse = 1.0, s.width = 1.0;
     Lobe lobe = (Lobe)0;
     lobe.matte = 1.0;
-    return lampLight<kLitLamps>(s, lobe, lamp).diffusePart();
+    return lampLight<kLitLamps>(s, lobe, lamp, pixel).diffusePart();
 }
 
 Scattering seenFrom(Look d, float3 at, float3 normal, Footprint turns) {
     const float3 toEye = SHADED->step[0].camPos.w > 0.5 ? normalize(SHADED->step[0].camPos.xyz - at) : SHADED->step[0].camBack.xyz;
-    Scattering s = metalRough(d.base.rgb, d.params.x, d.emission.w, 0.0, at, normal, toEye);
+    Scattering s = metalRough(d.base.rgb, d.params.x, d.emission.w, 0.0, at, normal, toEye, specularOf(d));
     s.width = widthInPixel(s.width, turns);
     return s;
 }
@@ -37,12 +36,19 @@ Arriving arrivingAt(Lit* lit, int2 p, Surface s, MaterialPoint at, uint uses, ui
     float strongest = 0.0;
     uint mine = 0u;    // a bit for each lamp that is named
     float3 sum = 0.0;  // of the light by its luminance, and its slope
+    const uint2 forIt = lampsFor(lit, drawOf(SHADED, s.triangle));
+    const PixelOn pixel = pixelOn(lit, at.position, s.flat);
     for (uint k = 0u; k < lit->lamps; ++k) {
-        const Lamp lamp = lampsOf(lit)[k];
-        const float3 way = toLampFrom(lamp, at.position), light = matteLight(lamp, at.position, way);
-        const float strong = luminanceOf(light), facing = dot(at.normal, way), falls = luminanceOf(matteLight(lamp, at.position, at.normal));
-        strongest = max(strongest, strong);
         const uint4 which = uint4(named, named >> 8, named >> 16, named >> 24) & 255u;
+        if (!hasLamp(forIt, k)) {  // as one that gives no light now
+            [ForceUnroll] for (uint j = 0u; j < kMostLamps; ++j)
+                if (j < lamps && which[j] == k) writeArrivingLamp(to, j, Amount(0.0), 0.0, -at.normal);
+            continue;
+        }
+        const Lamp lamp = lampsOf(lit)[k];
+        const float3 way = toLampFrom(lamp, at.position), light = matteLight(lamp, at.position, way, pixel);
+        const float strong = lightLuminance(light), facing = dot(at.normal, way), falls = lightLuminance(matteLight(lamp, at.position, at.normal, pixel));
+        strongest = max(strongest, strong);
         const bool named_here = any(which == k);
         mine |= named_here ? 1u << k : 0u;
         if (!named_here) o.unshaded += light;

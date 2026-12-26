@@ -290,7 +290,7 @@ LayerRule::Standing LayerRule::standing(const Listed& l, const OverlayStep& step
   if (p.lattice || p.clipped_curve || l.apart || e_.fixed(p.entity)) return {};  // fixed: it may lie over a finish
   bool strokes = false;
   for (const Draw2* d : step.draws.subspan(l.first, l.count)) {
-    if (d->place == Place::Own || d->brightness > 1 || shader_of(*d)) return {};  // a kept part ends at white, and a shader is told how large a pixel is
+    if (d->place == Place::Own || d->brightness > 1 || shader_of(*d) || (d->picture && d->picture->view)) return {};  // a kept part ends at white, and a shader is told how large a pixel is
     strokes = strokes || d->stroke;
   }
   Standing out{-1, noted(times().links[l.node], links_[l.node], frame)};

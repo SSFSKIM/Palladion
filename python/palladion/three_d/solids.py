@@ -94,8 +94,8 @@ class _Closed(SurfaceHandle):
 
 
 class Solid(_Closed):
-    """A mesh drawn moved, turned and stretched: what the solids below are. `color`, `roughness` and `metalness` are each one
-    for all of it or an `ImagePaint`; `normal` and `occlusion` are images (`three_d/images.py`). `material` is a
+    """A mesh drawn moved, turned and stretched: what the solids below are. `color`, `roughness`, `metalness` and `specular`
+    are each one for all of it or an `ImagePaint`; `normal` and `occlusion` are images (`three_d/images.py`). `material` is a
     `ShaderMaterial` in place of them all.
 
     `emission=P.YELLOW`, or an `ImagePaint`, is light of its own, added to what the lamps make of it, and `emission_strength=`
@@ -110,12 +110,12 @@ class Solid(_Closed):
     _closes = (False, False)
 
     def __init__(self, shape, *, place=(0., 0., 0.), turn=(0., 0., 0., 1.), size=(1., 1., 1.), color=None, default=BLUE,
-                 opacity=None, metalness=0.0, roughness=0.5, normal=None, occlusion=None, emission=None, emission_strength=1,
+                 opacity=None, metalness=0.0, roughness=0.5, specular=1.0, normal=None, occlusion=None, emission=None, emission_strength=1,
                  unlit: bool = False, material=None, casts_shadows: bool = True, glow=None, key: str | None = None):
         what = type(self).__name__
         node = Surface(mesh=shape.mesh, uvs=shape.uvs, casts_shadows=casts_shadows, key=key, type_name=what.lstrip("_"))
         surface_look(node, what, material=material, color=color, default=default, metalness=metalness, roughness=roughness,
-                     normal=normal, occlusion=occlusion, emission=emission, emission_strength=emission_strength, unlit=unlit,
+                     specular=specular, normal=normal, occlusion=occlusion, emission=emission, emission_strength=emission_strength, unlit=unlit,
                      closes=shape.closes)
         if opacity is not None:
             node.opacity = opacity
@@ -476,7 +476,7 @@ class SolidOfRevolution(Solids):
     another."""
 
     def __init__(self, profile, axis=C.OUT, angle=C.TAU, *, about_point=C.ORIGIN, color=None, opacity=None, resolution=None,
-                 metalness: float = 0.0, roughness: float = 0.5, emission=None, emission_strength=1, unlit: bool = False,
+                 metalness: float = 0.0, roughness: float = 0.5, specular: float = 1.0, emission=None, emission_strength=1, unlit: bool = False,
                  material=None, casts_shadows: bool = True, key: str | None = None):
         what = type(self).__name__
         turn = fold(angle)
@@ -509,7 +509,7 @@ class SolidOfRevolution(Solids):
         far = max(float(line.points[:, 0].max()) for line, _ in lines)
         n = _even(_sides(resolution, far, what))
         look = dict(color=ink if color is None else color, material=material, opacity=opacity, metalness=metalness, roughness=roughness,
-                    emission=emission, emission_strength=emission_strength, unlit=unlit, casts_shadows=casts_shadows)
+                    specular=specular, emission=emission, emission_strength=emission_strength, unlit=unlit, casts_shadows=casts_shadows)
         try:
             parts = self._swept(pieces, turn, n, look) if is_expr(turn) else [
                 _Turned(Shape(*shapes.join(*(shapes.revolved(p[0], p[1:], float(min(turn, C.TAU)), n) for p in pieces))),

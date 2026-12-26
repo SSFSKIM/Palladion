@@ -1,6 +1,7 @@
 #include "palladion/eval/shaders.h"
 
 #include "palladion/eval/reads.h"
+#include "palladion/ir/light.h"
 #include "palladion/eval/tables.h"
 
 #include <algorithm>
@@ -163,8 +164,8 @@ class Check {
     if (s.lamps())
       for (const std::uint32_t l : *s.lamps()) {
         const S::Light* of = l < nodes_.size() ? nodes_.Get(l)->kind_as_Light() : nullptr;
-        if (!of || (of->kind() != S::LightKind::Directional && of->kind() != S::LightKind::Rectangle))
-          wrong(i, "names " + name_of(comp_, l) + " as a lamp, and it is no sun and no panel");
+        if (!of || !ir::is_lamp(of->kind()))
+          wrong(i, "names " + name_of(comp_, l) + " as a lamp, and it is none");
         else if (!lamps.insert(l).second) wrong(i, "names " + name_of(comp_, l) + " twice among its lamps");
       }
     if (!lamps.empty() && !on_surface(s.point())) wrong(i, "names lamps, and is on no surface");

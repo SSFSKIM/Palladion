@@ -65,7 +65,7 @@ TEST(SurfaceMaps, AnImageLiesWhereItsOwnTurnAndTheSurfacesUsePutIt) {
   ASSERT_TRUE(paints && paints->maps.size() == 1);
   const EvaluatedPaint& got = paints->maps[0];
   EXPECT_EQ(got.place, (std::array<double, 6>{8, 0, 0, 15, 12, 26}));
-  EXPECT_EQ(got.size, (std::array<std::uint32_t, 2>{2, 1}));
+  EXPECT_EQ(got.size, (std::array<double, 2>{2, 1}));
   EXPECT_EQ(got.wrap_u, S::Spread::Repeat);
   EXPECT_EQ(got.wrap_v, S::Spread::Pad);
 }

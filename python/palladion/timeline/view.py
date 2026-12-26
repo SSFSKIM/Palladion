@@ -11,6 +11,9 @@ transaction, and only when its transform is not the identity (a clip on it, or a
 value other than the default) or something is held in the frame, so a scene whose camera
 never moves emits the bytes it emitted before the group existed.
 
+- **A view of a part of the picture** (`P.View(window)`, `mobject/inset.py`) has a frame of its own: a group with nothing in it,
+  whose transform is that view's as the group's is the scene's, and which the engine puts in the group's place for the view. So
+  where there is one the group is put in for a still camera too, and the frames go beside it.
 - **Who makes it, and who writes it.** `view_group(scene)` makes it on first call (inside a
   compile, in its transaction, so it goes with the rollback). Only the camera's calls write
   it: `set_frame` (its scale and translation) and the changes `frame_changes` returns, for
@@ -74,6 +77,7 @@ import numpy as np
 from palladion import expr as X
 from palladion.core import UNPLACED, Camera, ExprPath, Group, Node, Shader, Table
 from palladion.expr.containers import expressions as _exprs, mapped as _mapped
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir.schema_fb import ExprOp, PropertyId
 from palladion.mobject import in_frame as _in_frame
 from palladion.mobject import stepping as _stepping  # a leaf: it imports nothing from palladion
@@ -281,23 +285,31 @@ def emit(scene, compiler=None) -> None:
     Runs inside `compile.wire`'s transaction, after the compile; puts nothing in while the
     camera has not moved. Refuses, first, anything on the group the camera's calls did not
     write and any read of it but the zoom."""
+    from palladion.mobject import inset
+
     root = scene.core.root
     fixed = scene.core.in_frame = _in_frame.sides(root)
+    frames = inset.place(scene, compiler)  # of the views that show a part of the picture: each beside the group
     g = scene.__dict__.get("_view")
     if g is None:
-        if not fixed:
+        if not fixed and not frames:
             return
         g = view_group(scene)
     _camera_only(scene, g, compiler)
     _no_reads_of(scene, root, g)
     changed = moved(g)
+    layers = any(n.world for n in _subtree(root))
+    if frames and (found := in_world(root, cameras=not layers)) is not None:
+        raise DiagnosticError(
+            "VIEW_UNSUPPORTED", f"P.View(window) enlarges a part of a drawn picture, and the scene holds {found[1]}, "
+            f"{_name(found[0])}: look at it through a camera of its own, P.View(P.Camera(look_at=..., distance=...))", *frames[0].site[:2])
     if fixed:
         _holds(root, fixed)
-        if not changed and in_world(root) is not None:  # flat things lie over the 3D ones as it is
+        if not changed and not frames and in_world(root) is not None:  # flat things lie over the 3D ones as it is
             _elide(root, g)
             _paint_last(root, fixed)
             return
-    elif not changed:
+    elif not changed and not frames:
         _elide(root, g)
         return
     if g.parent is not None or g.children:
@@ -307,7 +319,7 @@ def emit(scene, compiler=None) -> None:
         raise ValueError("internal: the scene's root states nothing (it is the identity, with stroke scale 1), and "
                          "the view group hangs directly from it")
     # What sees layers in the world is a camera beside the picture, not in it.
-    cameras = [c for c in root.children if isinstance(c, Camera)] if any(n.world for n in _subtree(root)) else []
+    cameras = [c for c in root.children if isinstance(c, Camera)] if layers else []
     _screen_only(root, changed, cameras=not cameras)
     cameras += [c for c in root.children if c is scene.core.finish]  # nor is what is done to the whole of it
     g.stroke_scale = stroke_scale_of(g)
@@ -318,7 +330,9 @@ def emit(scene, compiler=None) -> None:
         c.parent = g
     g.children[:] = content
     g.parent = root
-    root.children[:] = [g, *cameras, *effects, *fixed]
+    for f in frames:
+        f.parent = root
+    root.children[:] = [g, *frames, *cameras, *effects, *fixed]
     _choose_frames(root, g)
     scene.core.view_group = g  # the package's mark (`Composition.view_group`), rolled back with the compile
 

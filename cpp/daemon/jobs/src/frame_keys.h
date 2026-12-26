@@ -59,9 +59,10 @@ struct Shown {
 Shown shown_by(const scene::OpenedScene&, const scene::FrameDescription&, const render::source::Blur&);
 // What a picture is cached and drawn once by: `own` itself, unless it is made from the frames beside it (graph/neighbours.h).
 // Then by those too, in the places of graph::kRecordOffsets, one outside the scene (null), or that shares nothing, as the
-// frame itself. So the picture of a still stretch has one name but for its ends.
+// frame itself. So the picture of a still stretch has one name but for its ends. Where they differ the name has the frame's
+// number in its scene too, modulo graph::kRecordSets, which says what rays each of them brings.
 using Near = std::array<const Shown*, palladion::graph::kRecordOffsets.size()>;
-ir::Hash named(const Shown& own, const Near&);
+ir::Hash named(const Shown& own, const Near&, std::int64_t frame);
 
 // Each of `frames` under its name, on as many threads as help. Nothing, with the reason, when one has no description. The curves they draw
 // unresolved go to `loose`.
@@ -84,7 +85,6 @@ struct PackageFacts {
   std::array<double, 2> frame_size = {};
   std::array<std::int64_t, 2> rate = {};  // as the package has it (rate_of)
   std::vector<std::int64_t> beats = {};   // the frames where one starts or ends
-  bool light = false;                     // it has 3D that light falls on or that gives light, in some frame or none
   std::string loop_only = {};             // what it holds that only the frame loop draws (loop_only below); "": nothing
   std::string casts = {};                 // the first lamp that shows less without shadows (lamp_that_casts below); "": none
   bool sooner_by_present = false;         // the other way round, and only by time (sooner_by_present below)
