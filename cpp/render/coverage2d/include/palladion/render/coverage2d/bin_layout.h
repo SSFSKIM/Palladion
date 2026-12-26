@@ -99,7 +99,8 @@
 #define C_DEEPS (C_ABOVE + 6)     // how many
 #define C_DEEP_BITS (C_ABOVE + 7) // a bit a tile: whether it is one of those
 #define C_UNNAMED (C_ABOVE + 8)   // whether the step folds for this alone: then no tile's record says that all of it is opaque, as the CPU's don't
-#define C_WORDS (C_ABOVE + 9)
+#define C_CELLS (C_ABOVE + 9)     // whether a pixel is a cell of a blurred picture: sixteen bits a channel in place of halves, and no alphas at its points
+#define C_WORDS (C_ABOVE + 10)
 #define G2_RUN_WORDS 4   // x | end << 16, first path tile, draw, row of tiles
 #define G2_DEEP_WORDS 4  // tile, first word in R_ROOM, entries and steps at most
 

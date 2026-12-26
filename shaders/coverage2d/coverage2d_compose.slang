@@ -119,13 +119,14 @@ bool unseen(Row row, Drawn d) {
     return false;
 #endif
 }
-bool based() { return PAINTS != 0 && (g.base & 0x1FFFFFFFu) != 0u; }
+bool based() { return PAINTS != 0 && (g.base & 0x0FFFFFFFu) != 0u; }
 uint4 recordOf(uint4 c, float4 keep) {
+    if (PAINTS != 0 && (g.base & COMPOSE_CELLS) != 0u) return packCells(c);
     return packY5(PAINTS != 0 && (g.base & COMPOSE_ABOVE) != 0u ? uint4(c.xyz << ABOVE_BITS, c.w) : c, keep);
 }
 uint4 baseColor() {
     if (!based()) return uint4(0u);
-    return rowOf((g.base & 0x1FFFFFFFu) - 1u).color;
+    return rowOf((g.base & 0x0FFFFFFFu) - 1u).color;
 }
 
 // What the draws so far leave at the four 3D positions, and the last draw

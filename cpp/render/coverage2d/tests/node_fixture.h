@@ -23,6 +23,7 @@
 #include "palladion/graph/instance.h"
 #include "palladion/graph/preset.h"
 #include "palladion/graph/today.h"
+#include "palladion/render/coverage2d/drawn_soft.h"
 #include "palladion/render/coverage2d/frame_parts.h"
 #include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/coverage2d/node.h"
@@ -170,8 +171,8 @@ inline std::shared_ptr<const graph::RegistrySnapshot> registry(const Options& o 
   other.line = false;
   overlay2d::register_overlay2d(r, other);
   register_coverage2d(r, o);
-  register_layer2d(r, o), register_parts2d(r, o);
-  for (const char* kind : {kLayerKind, kPartsKind})
+  register_layer2d(r, o), register_parts2d(r, o), register_soft2d(r, o);
+  for (const char* kind : {kLayerKind, kPartsKind, kSoftKind})
     if (!r.prefer(kind, gpu::DeviceClass::VulkanCore, {kGroup}, &error)) throw std::logic_error(error);
   for (const auto c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
     if (std::ranges::any_of(r.members(kKind, kGroup), [&](const auto* m) { return m->runs_on(c); }) && !r.prefer(kKind, c, {kGroup}, &error)) throw std::logic_error(error);
@@ -223,7 +224,7 @@ struct NodeFrame {
             regions::ResourceFn paths, Size size = {}, uint32_t steps = 1, const Tuning& tuning = {},
             graph::Chooser* chooser = nullptr, std::shared_ptr<const graph::Pipelines> warmed = {}, bool with_ids = true,
             LightSteps light = LightSteps::Cpu, loop::ResidentStore* store = nullptr, std::shared_ptr<LayerStore> layer_store = {},
-            bool alone = false)
+            bool alone = false, bool drawn_soft = false)
       : device(dev), d(std::move(frame)), pipelines(std::move(warmed)), ids(with_ids),
         kept(layer_store ? std::move(layer_store) : std::make_shared<LayerStore>()) {
     if (!pipelines) pipelines = graph::Pipelines::warm(*reg, device, nullptr, &error);
@@ -259,11 +260,21 @@ struct NodeFrame {
       if (std::ranges::any_of(layers->steps, [](const auto& s) { return s.stack != nullptr; })) ids = false;  // such a step has none
       producers.layers = reads.data;
     }
-    data = FrameData::make(d, nullptr, nullptr, nullptr, light, nullptr, keep ? &*keep : nullptr, layers);
+    if (drawn_soft) {  // as if the frame before had shown others in their places
+      std::vector<std::pair<PictureHistory::Draw, ir::Hash>> before;
+      for (uint32_t s = 0; s < d->overlay.size(); ++s)
+        for (const scene::Draw2* x : d->overlay[s]->draws)
+          for (uint32_t k = 0; k < 64; ++k) before.push_back({{s, x->entity, k / 4, k % 4}, {}});
+      history.standing(before);
+    }
+    const auto own = FrameData::open(d, nullptr, nullptr, nullptr, nullptr, keep ? &*keep : nullptr, layers, nullptr, drawn_soft && preset->group(kSoftKind) == kGroup);
+    own->settle(light, keep ? &*keep : nullptr);
+    data = own;
+    const std::vector<graph::BlurredNode> soft = own->soft() ? soft2d_nodes(*own->soft()) : std::vector<graph::BlurredNode>{};
     if (preset->group(kKind) == kGroup) producers.coverage = data;
     else producers.overlay = overlay2d::FrameData::make(*d);
     context = std::make_unique<regions::FrameContext>(d, settings, std::move(paths), std::move(producers));
-    auto built = graph::build_today(*overlay_only(d), *reg, {{}, false, ids}, read);
+    auto built = graph::build_today(*overlay_only(d), *reg, {{}, false, ids}, read, {}, nullptr, {}, nullptr, {}, soft);
     if (!built.graph) {
       error = built.errors.at(0).to_string();
       return;
@@ -311,7 +322,7 @@ struct Pixels {
 inline std::vector<uint32_t> node_passes(const graph::Unit& u, std::string_view name = "coverage2d.") {
   std::vector<uint32_t> out;
   for (uint32_t p = 0; p < u.labels.passes.size(); ++p)
-    if (u.labels.passes[p].find(name) != std::string::npos && !u.labels.passes[p].starts_with(kLayerKind) && !u.labels.passes[p].starts_with(kPartsKind)) out.push_back(p);
+    if (u.labels.passes[p].find(name) != std::string::npos && !u.labels.passes[p].starts_with(kLayerKind) && !u.labels.passes[p].starts_with(kPartsKind) && !u.labels.passes[p].starts_with(kSoftKind)) out.push_back(p);
   return out;
 }
 

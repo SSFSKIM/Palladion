@@ -544,9 +544,19 @@ std::optional<Box> SoftStore::box(const scene::PictureContent& content, const Cp
 
 std::shared_ptr<const Later<Cells>> SoftStore::later(CellsJob job, const CpuResources& resources) {
   const ir::Hash name = job.name();
-  const uint32_t W = job.width, H = job.height;
-  const size_t words = size_t(H) * Cells::pitch(W, job.mean.colour || job.points);
-  return std::make_shared<Later<Cells>>(name, W, H, words, [store = *this, job = std::move(job), resources]() mutable { return store.get(job, resources); });
+  const size_t words = size_t(job.height) * Cells::pitch(job.width, job.mean.colour || job.points);
+  return std::make_shared<LaterCells>(name, words, job, resources, [store = *this, job, resources]() mutable { return store.get(job, resources); });
+}
+
+// Where the cells of a kept picture may hold anything: about every draw of its content, as far as the passes reach.
+static AlphaMap about(const LaterCells& picture) {
+  std::vector<Box> boxes;
+  scene::PictureContent one;
+  for (const scene::Draw2& d : picture.job.content->draws) {  // what clips or masks adds nothing that isn't there
+    one.draws = {d};
+    if (const auto b = content_box(one, picture.resources)) boxes.push_back(widened(mapped(picture.job.to, *b), ir::kSoftTaps + 1, ir::kSoftTaps + 1));
+  }
+  return AlphaMap(picture.width, picture.height, boxes);
 }
 
 void SoftStore::look(const Paint& paint, std::vector<PlacedPicture>& pictures) {
@@ -556,6 +566,11 @@ void SoftStore::look(const Paint& paint, std::vector<PlacedPicture>& pictures) {
     if (!picture) return nullptr;
     auto known = impl_->alphas_of(picture->name);
     if (known) return known;
+    if (const auto* kept = dynamic_cast<const LaterCells*>(picture.get()); kept && kept->job.kept) {
+      known = std::make_shared<const AlphaMap>(about(*kept));
+      impl_->keep(picture->name, known);
+      return known;
+    }
     const Cells& c = **picture;  // which keeps it too, unless it was made for another before
     known = impl_->alphas_of(picture->name);
     if (known) return known;
@@ -586,7 +601,7 @@ std::shared_ptr<const Cells> SoftStore::get(const CellsJob& job, const CpuResour
   std::call_once(entry->once, [&] {
     auto cells = std::make_shared<Cells>(make());
     cells->name = name;
-    if (!job.points) {
+    if (!job.points && !job.kept) {
       const Cells& c = *cells;
       const auto any = [&](uint32_t x, uint32_t y) { return c.colour ? c.at(x, y, 0) | c.at(x, y, 1) | c.at(x, y, 2) | c.at(x, y, 3) : c.at(x, y, 3); };
       s.keep(name, std::make_shared<const AlphaMap>(c.width, c.height, any, 65535));

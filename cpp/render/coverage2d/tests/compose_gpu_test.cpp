@@ -418,6 +418,7 @@ struct Arm {
   bool resident = false;  // the pictures lie in resident memory
   bool alone = false;     // the frame makes what it reads of kept layers by itself
   bool ids = true;
+  bool soft = false;  // with `resident`: the blurred pictures change with every frame, and it draws them for itself
 };
 
 // One registry and its pipelines on a device, for many frames.
@@ -426,12 +427,12 @@ struct Bench {
   std::shared_ptr<const graph::RegistrySnapshot> reg;
   std::shared_ptr<const graph::Pipelines> pipelines;
   Tuning tuning;
-  bool stepped, alone, ids;
+  bool stepped, alone, ids, soft;
   std::string error;
   std::optional<view3d::TestStore> store;
   uint64_t roomed = 0;  // runs again for a step's room
 
-  Bench(gpu::Device& d, const Arm& arm) : device(d), reg(registry(arm.options, arm.stepped)), tuning(arm.tuning), stepped(arm.stepped), alone(arm.alone), ids(arm.ids && !arm.stepped) {
+  Bench(gpu::Device& d, const Arm& arm) : device(d), reg(registry(arm.options, arm.stepped)), tuning(arm.tuning), stepped(arm.stepped), alone(arm.alone), ids(arm.ids && !arm.stepped), soft(arm.soft) {
     if (arm.resident) store.emplace(device);
     pipelines = graph::Pipelines::warm(*reg, device, nullptr, &error);
   }
@@ -439,7 +440,7 @@ struct Bench {
   template <class F>
   void frame(const Input& in, F&& after) {
     ASSERT_TRUE(pipelines) << error;
-    NodeFrame f(device, reg, in.frame, in.resources, in.size, in.steps, tuning, nullptr, pipelines, ids, LightSteps::Cpu, store ? &*store : nullptr, {}, alone);
+    NodeFrame f(device, reg, in.frame, in.resources, in.size, in.steps, tuning, nullptr, pipelines, ids, LightSteps::Cpu, store ? &*store : nullptr, {}, alone, soft);
     ASSERT_TRUE(f.error.empty()) << in.name << ": " << f.error;
     auto made = graph::instantiate(f.ic);
     ASSERT_TRUE(made.instance) << in.name << ": " << made.error;
@@ -617,6 +618,38 @@ TEST(CoverageCompose, TheResidentPicturesGiveTheSameBytes) {
         });
     EXPECT_GT(diff.frames, 20u);
     EXPECT_GT(ranges, 20u);
+    EXPECT_EQ(diff.all(), 0u) << diff.first;
+  }
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
+// Blurred pictures that a frame draws for itself have the cells that the CPU gives them, all of them.
+TEST(CoverageCompose, TheBlurredPicturesDrawnHereAreTheCpus) {
+  PLD_GPU_OPEN(d, tk::options());
+  PLD_GPU_COMPARES_KERNEL_BYTES(*d);
+  if (d->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "no front passes here";
+  for (const Options& options : {records(), fronted()}) {
+    Arm arm;
+    arm.options = options;
+    arm.resident = arm.soft = true;
+    Bench bench(*d, arm);
+    Differences diff;
+    size_t frames = 0, pictures = 0, colours = 0, alphas = 0, inside = 0;
+    for (const Input& in : made())
+      if (std::ranges::any_of(in.frame->overlay, [](const auto& o) { return o && std::ranges::any_of(o->draws, [](const auto& x) { return scene::needs_pictures(*x); }); }))
+        bench.frame(in, [&](const NodeFrame& f, const graph::Instance&, const Pixels& got) {
+          compare(in.name, got, finished(f), diff);
+          if (const auto& soft = f.data->soft()) {
+            ++frames, pictures += soft->pictures().size();
+            for (const auto& m : soft->makers()) inside += m.reads ? m.pictures.size() : 0;
+            for (const auto& p : soft->pictures()) ++(p.of->job.mean.colour ? colours : alphas);
+          }
+        });
+    std::cout << pictures << " pictures in " << frames << " frames, " << colours << " in colour, " << inside << " painted by others\n";
+    EXPECT_GT(frames, 20u);
+    EXPECT_GT(colours, 20u);
+    EXPECT_GT(alphas, 20u);
+    EXPECT_GT(inside, 5u);
     EXPECT_EQ(diff.all(), 0u) << diff.first;
   }
   EXPECT_TRUE(tk::noErrors(*d));

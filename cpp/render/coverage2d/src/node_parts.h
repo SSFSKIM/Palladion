@@ -33,7 +33,8 @@ struct PlacesPush {
 };
 static_assert(sizeof(PlacesPush) == 120);
 constexpr uint32_t kMostPlaces = 1 << 14;  // one pass writes: as many as thousands of blurred draws have
-graph::PassTemplate places_pass(gpu::DeviceClass, uint32_t paints, uint32_t places);
+// `reads`: of a node whose last port are those that draw the frame's blurred pictures (drawn_soft.h); null: it has none.
+graph::PassTemplate places_pass(gpu::DeviceClass, uint32_t paints, uint32_t places, const graph::NodeShape* reads = nullptr);
 std::vector<uint64_t> front_slots(const bin::Upload&);  // the bytes that the front passes take for it, by buffer
 gpu::ComputePipelineDesc places_kernel(std::vector<std::shared_ptr<const gpu::ShaderModule>>& modules);
 inline uint64_t places_bytes(const PaintTable& t) { return std::max<uint64_t>(t.places.size() * sizeof t.places[0], 16); }
@@ -57,7 +58,7 @@ inline graph::Implementation member(const char* id) {
   i.kind = kKind;
   i.id = id;
   i.group = kGroup;
-  i.forms = {regions::kOverlayTiled, graph::kIds, {{kLayerForm}, {regions::kOverlayTiled}}};
+  i.forms = {regions::kOverlayTiled, graph::kIds, {{kLayerForm}, {regions::kOverlayTiled}, {kLayerForm}}};
   i.exec.outputs = [](const graph::SizeContext& c) {
     return std::vector<std::vector<uint64_t>>{
         {regions::overlay_pixel_bytes(c.width, c.height), regions::overlay_tile_bytes(c.width, c.height)}, {}};
@@ -102,5 +103,7 @@ graph::Implementation parts_member(const Options&, bool folds);
 // Of engine.layers2d: by the front passes, and by the CPU's records.
 graph::Implementation layers2d_member(const Options&, bool folds);
 graph::Implementation layers2d_records(const Options&);
+// Of engine.soft2d.
+graph::Implementation soft_member(const Options&);
 
 }  // namespace palladion::render::coverage2d::parts

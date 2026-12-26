@@ -79,6 +79,7 @@ struct KeepPictures {
 };
 
 class ProcessorFrame;
+class DrawnSoft;
 
 class FrameData {
  public:
@@ -96,6 +97,14 @@ class FrameData {
                                                std::shared_ptr<SoftStore> soft = nullptr, const KeepPictures* keep = nullptr,
                                                std::shared_ptr<const FrameLayers> layers = nullptr,
                                                std::shared_ptr<const DrawnLayers> pictures = nullptr);
+  // The same in two parts, for whoever makes the frame's graph between them: engine.overlay2d and engine.layers2d then read
+  // the nodes of soft(). `keep`: what is known of a frame's pictures by its store alone is asked for by `settle`. `device`:
+  // those that change are drawn there, not by the CPU.
+  static std::shared_ptr<FrameData> open(std::shared_ptr<const scene::FrameDescription> frame, std::shared_ptr<OutlineStore> outlines,
+                                         std::shared_ptr<CpuReuse> reuse, std::shared_ptr<bin::PathStore> paths, std::shared_ptr<SoftStore> soft,
+                                         const KeepPictures* keep, std::shared_ptr<const FrameLayers> layers,
+                                         std::shared_ptr<const DrawnLayers> pictures, bool device);
+  void settle(LightSteps light, const KeepPictures* keep);
   ~FrameData();
 
   // Draws the step on the first call, with this worker's executor
@@ -133,6 +142,8 @@ class FrameData {
   LightSteps light_steps() const { return light_; }
   // The pictures that the frame reads from resident memory; null: none.
   const std::shared_ptr<const loop::ResidentSet>& residents() const { return residents_; }
+  // The blurred pictures that the frame draws for itself; null: none.
+  const std::shared_ptr<const DrawnSoft>& soft() const { return drawn_soft_; }
   size_t steps() const;
   size_t bytes() const;  // host memory held now
 
@@ -152,7 +163,11 @@ class FrameData {
   const StepLayers* read(uint32_t step) const { return layers_ ? &layers_->read[step] : nullptr; }
   std::shared_ptr<const FrameLayers> layers_;
   std::shared_ptr<const loop::ResidentSet> residents_;
+  // By picture that lies in the device's memory where: in a range of that set, or, numbered from its size on, of the product
+  // of one of drawn_soft_'s nodes.
   ResidentPlaces resident_;
+  std::shared_ptr<const DrawnSoft> drawn_soft_;
+  std::vector<std::pair<std::shared_ptr<const PictureWords>, uint32_t>> standing_;  // with an entity that each paints; until `settle`
   LightSteps light_ = LightSteps::Cpu;
   mutable std::once_flag once_, points_once_;
   mutable uint64_t points_ = 0;

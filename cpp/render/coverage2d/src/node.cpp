@@ -68,7 +68,7 @@ Fragment plan_records(std::span<const NodeShape> shapes, const PlanContext& pc, 
   for (const char* name : {"tiles", "words", "paints"}) f.slots.push_back({name, gpu::SlotKind::Bytes, gpu::Memory::Stream});
   f.slots.push_back({"places"});
   f.slots.back().lifetime_local = true;
-  f.passes.push_back(places_pass(pc.device_class, 2, 3));
+  f.passes.push_back(places_pass(pc.device_class, 2, 3, &shapes.front()));
   PassTemplate p;
   p.name = kComposePass;
   p.cut = CutAxis{kTiles, 1, std::nullopt};
@@ -412,7 +412,7 @@ gpu::ComputePipelineDesc parts::places_kernel(std::vector<std::shared_ptr<const 
   return {modules.back(), "picture_places", "coverage2d.places"};
 }
 // Guesses. How many dispatches it makes follows from the step's pictures, so it declares the most, and more are refused.
-PassTemplate parts::places_pass(gpu::DeviceClass device_class, uint32_t paints, uint32_t places) {
+PassTemplate parts::places_pass(gpu::DeviceClass device_class, uint32_t paints, uint32_t places, const NodeShape* reads) {
   const uint64_t scale = device_class == gpu::DeviceClass::AppleTile ? 20 : 1;
   PassTemplate p;
   p.name = kPlacesPass;
@@ -421,6 +421,8 @@ PassTemplate parts::places_pass(gpu::DeviceClass device_class, uint32_t paints, 
   c.dispatches = kMostPlaces / 4;
   p.cost = c;
   p.uses = {{SlotRef::own(paints), gpu::Access::Read, gpu::kStageCompute}, {SlotRef::own(places), gpu::Access::Write, gpu::kStageCompute}};
+  if (reads && !reads->inputs.empty())
+    for (size_t port = reads->inputs.size() - 1, k = 0; k < reads->inputs[port].size(); ++k) p.uses.push_back({SlotRef::input(uint32_t(port), int32_t(k)), gpu::Access::Read, gpu::kStageCompute});
   return p;
 }
 uint64_t parts::picture_table_bytes(const DrawnLayers& all) {
@@ -466,6 +468,8 @@ void parts::record_places(RecordContext& c, std::span<const PlacesOf> all, gpu::
     }
   gpu::PassEncoder* e = c.open();
   if (!e) return;
+  // And behind them the frame's own, as FrameData counts them.
+  for (size_t k = 2; k < c.uses.size(); ++k) resident.push_back(e->address(c.uses[k][0]));
   for (const PlacesOf& of : all) {
     const PaintTable& table = *of.table;
     PlacesPush p;
@@ -512,7 +516,7 @@ Implementation parts::layers2d_records(const Options& o) {
   i.kind = kLayersKind;
   i.id = "coverage2d.layers.records";
   i.group = kGroup;
-  i.forms = {kLayersForm, "", {{kLayerForm}}};
+  i.forms = {kLayersForm, "", {{kLayerForm}, {kLayerForm}}};
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
   add_records(i, plain);
   i.exec.plan = [plain](auto shapes, const PlanContext& pc) { return plan_pictures(shapes, pc, plain); };

@@ -6,9 +6,11 @@
 #include <cstring>
 #include <stdexcept>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 #include "node_parts.h"
+#include "palladion/render/coverage2d/drawn_soft.h"
 #include "palladion/render/coverage2d/layer_view.h"
 #include "palladion/render/coverage2d/on_processor.h"
 #include "palladion/render/coverage2d/soft.h"
@@ -138,6 +140,15 @@ std::shared_ptr<const FrameData> FrameData::make(std::shared_ptr<const scene::Fr
                                                  std::shared_ptr<bin::PathStore> paths, LightSteps light,
                                                  std::shared_ptr<SoftStore> soft, const KeepPictures* keep,
                                                  std::shared_ptr<const FrameLayers> layers, std::shared_ptr<const DrawnLayers> pictures) {
+  auto out = open(std::move(frame), std::move(outlines), std::move(reuse), std::move(paths), std::move(soft), keep, std::move(layers), std::move(pictures), false);
+  out->settle(light, keep);
+  return out;
+}
+
+std::shared_ptr<FrameData> FrameData::open(std::shared_ptr<const scene::FrameDescription> frame, std::shared_ptr<OutlineStore> outlines,
+                                           std::shared_ptr<CpuReuse> reuse, std::shared_ptr<bin::PathStore> paths, std::shared_ptr<SoftStore> soft,
+                                           const KeepPictures* keep, std::shared_ptr<const FrameLayers> layers, std::shared_ptr<const DrawnLayers> pictures,
+                                           bool device) {
   if (!frame) throw std::invalid_argument("coverage2d: missing frame");
   if (layers && layers->steps.size() != frame->overlay.size()) throw std::invalid_argument("coverage2d: another frame's layers");
   std::shared_ptr<FrameData> out(new FrameData);
@@ -189,24 +200,38 @@ std::shared_ptr<const FrameData> FrameData::make(std::shared_ptr<const scene::Fr
       look(1u << 31 | i, pictures_of(*p.frame, 0, int(p.width), int(p.height), keep->resources, *out->soft_, p.read()));
     }
     const auto stands = keep->history.standing(names);
-    std::vector<Kept> kept;
+    std::unordered_set<ir::Hash, NameHash> known;
     for (size_t i = 0; i < words.size(); ++i)
-      if (stands[i] && out->resident_.try_emplace(words[i].words->name).second) kept.push_back(words[i]);
-    out->resident_.clear();
-    if (auto runs = runs_of(kept, keep->room); !runs.empty()) {
-      loop::ResidentRequest ask{"coverage2d.pictures", 1, gpu::ResidentUsage::Bytes, {}, nullptr};
-      for (const Run& r : runs) ask.contents.push_back(r.name);
-      ask.loader = std::make_shared<PictureLoader>(runs);
-      out->residents_ = keep->store.request(ask);
-      if (out->residents_) for (size_t r = 0; r < runs.size(); ++r)
-        for (uint64_t at = 0; const auto& p : runs[r].pictures) out->resident_[p->name] = {out->residents_->place(r), at}, at += bytes_of(*p);
+      if (stands[i] && known.insert(words[i].words->name).second) out->standing_.push_back({words[i].words, words[i].entity});
+    if (device) {
+      std::vector<std::shared_ptr<const PictureWords>> changing;
+      for (size_t i = 0; i < words.size(); ++i)
+        if (known.insert(words[i].words->name).second) changing.push_back(words[i].words);
+      out->drawn_soft_ = DrawnSoft::make(changing, keep->resources, *out->soft_, paths.get());
     }
   }
   out->outlines_ = std::move(outlines);
   out->reuse_ = std::move(reuse);
-  out->light_ = light;
   out->paths_ = std::move(paths);
   return out;
+}
+
+void FrameData::settle(LightSteps light, const KeepPictures* keep) {
+  light_ = light;
+  if (keep) {
+    std::vector<Kept> kept;
+    for (auto& [words, entity] : standing_) kept.push_back({std::move(words), entity});
+    if (auto runs = runs_of(kept, keep->room); !runs.empty()) {
+      loop::ResidentRequest ask{"coverage2d.pictures", 1, gpu::ResidentUsage::Bytes, {}, nullptr};
+      for (const Run& r : runs) ask.contents.push_back(r.name);
+      ask.loader = std::make_shared<PictureLoader>(runs);
+      residents_ = keep->store.request(ask);
+      if (residents_) for (size_t r = 0; r < runs.size(); ++r)
+        for (uint64_t at = 0; const auto& p : runs[r].pictures) resident_[p->name] = {residents_->place(r), at}, at += bytes_of(*p);
+    }
+  }
+  standing_.clear();
+  if (drawn_soft_) drawn_soft_->places(residents_ ? uint32_t(residents_->size()) : 0, resident_);
 }
 
 FrameData::Slot* FrameData::slot(const ir::Hash& step) const {

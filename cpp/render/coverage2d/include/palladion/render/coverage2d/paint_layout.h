@@ -101,6 +101,7 @@
 #define ABOVE_BITS 6
 #define COMPOSE_ABOVE 0x40000000u  // of the compose kernels' `base`
 #define COMPOSE_EXACT 0x20000000u  // the same
+#define COMPOSE_CELLS 0x10000000u  // the same: C_CELLS (bin_layout.h)
 #define BLEND_ABOVE(mode) ((mode) == BLEND_SCREEN || (mode) == BLEND_MULTIPLY || (mode) == BLEND_OVERLAY || (mode) == BLEND_SOFT_LIGHT || ((mode) > BLEND_ATOP && (mode) != BLEND_DIFFERENCE) ? (mode) + 32u : (mode))
 #define BLEND_IS_ABOVE(mode) ((mode) >= 32u)
 // Is the mean of blends the blend of the means, where one side varies? Under any other a tile's pixels are complex from one

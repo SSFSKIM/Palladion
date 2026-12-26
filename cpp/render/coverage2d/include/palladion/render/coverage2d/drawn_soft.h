@@ -1,0 +1,62 @@
+// The blurred pictures that a frame draws for itself on the device: engine.soft2d. A picture's cells are its content drawn
+// at the size that its blur needs, a third of its width a cell, and two passes over them (soft.h). A picture that stands
+// is made once by the CPU and kept in the device's resident memory (KeepPictures). One that changes with every frame, a
+// moving figure's shadow, would be drawn there anew each time, and is drawn here instead: every pass draws all the pictures
+// of a node, by the kernels that draw a step's coverage and paints, and the blur's two follow. The cells are the CPU's to
+// the bit, so it changes no picture who makes them, nor may any name say it.
+//
+// Not drawn here: a blur in linear light, whose cells are means in light, the pictures on the frame's own pixels
+// (blurs of about a pixel, and the points of 3D samples), and what the front passes refuse.
+//
+// A content may itself be painted by blurred pictures. Those are drawn first, by nodes that this one's node reads.
+#pragma once
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+#include "palladion/graph/registry.h"
+#include "palladion/graph/today.h"
+#include "palladion/render/coverage2d/bin.h"
+#include "palladion/render/coverage2d/node.h"
+#include "palladion/render/coverage2d/soft.h"
+
+namespace palladion::render::coverage2d {
+
+inline constexpr char kSoftKind[] = "engine.soft2d";
+
+class DrawnSoft {
+ public:
+  struct Picture {
+    std::shared_ptr<const LaterCells> of;
+    bin::Upload upload;
+    uint64_t first = 0;  // of its cells in the node's product, in bytes
+  };
+  // A node: pictures whose content takes at most kMostSoftTiles tiles and whose lists fit the device's buffers, or one.
+  struct Maker {
+    std::vector<uint32_t> pictures;
+    uint32_t reads = 0;  // how many of the makers before it, from the first on
+    uint64_t bytes = 0;
+    ir::Hash hash;
+  };
+  static constexpr uint32_t kMostSoftTiles = 1 << 15;  // 128 MB of pixels
+  static constexpr uint64_t kMostSoftSlot = 1 << 27;   // the bytes of a buffer of its lists
+  // Those of `pictures`, each named once, that the passes can draw; null: none. `soft`: for what their contents read.
+  static std::shared_ptr<const DrawnSoft> make(const std::vector<std::shared_ptr<const PictureWords>>& pictures, const CpuResources& resources,
+                                               SoftStore& soft, bin::PathStore* paths);
+  const std::vector<Picture>& pictures() const { return pictures_; }
+  const std::vector<Maker>& makers() const { return makers_; }
+  const Maker* find(const ir::Hash& hash) const;
+  // Where each picture lies, a maker being the range from `ranges` on.
+  void places(uint32_t ranges, ResidentPlaces& to) const;
+
+ private:
+  std::vector<Picture> pictures_;
+  std::vector<Maker> makers_;
+};
+
+// Its nodes, for graph::build_today. The parameters: the hash of all that one draws, and for how many its passes have dispatches.
+std::vector<graph::BlurredNode> soft2d_nodes(const DrawnSoft&);
+// The kind and its member. Its product has kLayerForm.
+void register_soft2d(graph::Registry& r, const Options& options = {});
+
+}  // namespace palladion::render::coverage2d
