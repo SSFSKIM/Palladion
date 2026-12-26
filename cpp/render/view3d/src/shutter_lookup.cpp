@@ -27,6 +27,9 @@ using namespace shutter_step;
 using enum gpu::Access;
 
 static_assert(sizeof(FinishGivenPush) == shaders::push::view_motion::given::size);
+namespace posed = shaders::push::view_moved_posed;
+static_assert(sizeof(PosedMoved) == posed::g::size && offsetof(PosedMoved, tiles) == posed::g::offset::tiles && offsetof(PosedMoved, bent) == posed::g::offset::bent &&
+              offsetof(PosedMoved, k) == posed::g::offset::k && offsetof(PosedMoved, motion) == posed::g::offset::motion);
 enum Port : U { Formulas, Motion, Lit, Below, Overlay, Layer };
 enum Param : U { Background, FrameSize, Look, View, Scene, Steps };
 enum LitComponent : U { Ow, S, Edge, Store };  // graph::kStoredView's
@@ -308,7 +311,7 @@ void record(RecordContext& c, const Member& member) {
     const auto depth = raster_depth(eye);
     const CopiedChunks copied = copied_chunks(c, *e);
     const PosedMoved p{by.address(SlotRef::own(Motions)), by.address(SlotRef::own(Chunks)), by.address(seen(SurfacesRest)), 0, 0,
-                       {depth[0], depth[1]}, eye.projection == schema::Projection::Perspective ? 1u : 0u, copied.count ? copied.count : ~0u, by.address(motion(ViewTiles)), copied.chunks,
+                       {depth[0], depth[1]}, eye.projection == schema::Projection::Perspective ? 1u : 0u, copied.count ? copied.count : ~0u, by.address(motion(ViewTiles)), copied.chunks, 0,
                        by.handle(seen(SurfacesK)), by.handle(seen(SurfacesS)), by.handle(seen(SurfacesMore)), by.handle(SlotRef::own(BelowNear)), 0};
     e->dispatchIndirect(c.pipelines[CsMovedUnder], &p, sizeof p, by.use(motion(ViewTiles)), 16);
     e->end();

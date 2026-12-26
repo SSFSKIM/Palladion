@@ -163,8 +163,8 @@ struct PosedMoved {
   U flags, count;
   Address tiles;  // csMovedUnder's
   Address copies;
+  Address bent;  // a ChangingShape for each of ShutterData::changing (put_bent), or null
   Address k, s, more, near, motion;
-  Address bent = 0;  // a ChangingShape for each of ShutterData::changing (put_bent)
 };
 // shutter_pose.slang's PosedRef, of a given view.
 struct PosedRef {

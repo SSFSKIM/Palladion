@@ -294,7 +294,7 @@ void record(RecordContext& c, Member member) {
     const CopiedChunks copied = copied_chunks(c, *e);
     if (a.middle) {
       PosedMoved p{by.address(SlotRef::own(Motions)), by.address(SlotRef::own(Chunks)), by.address(seen(SurfacesRest)), own, lists + kAllThings * Address(n),
-                   {depth[0], depth[1]}, (eye.projection == schema::Projection::Perspective ? 1u : 0u) | a.layers() << 1, copied.count ? copied.count : ~0u, 0, copied.chunks,
+                   {depth[0], depth[1]}, (eye.projection == schema::Projection::Perspective ? 1u : 0u) | a.layers() << 1, copied.count ? copied.count : ~0u, 0, copied.chunks, 0,
                    by.handle(seen(SurfacesK)), by.handle(seen(SurfacesS)), by.handle(seen(SurfacesMore)), by.handle(out(ViewNear)), by.handle(out(ViewMotion))};
       if (shapes) {
         const TableRow row = c.table(*e);
