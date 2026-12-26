@@ -8,7 +8,7 @@ pld_test(pld_world2d_planes_gpu_test SOURCES tests/planes_gpu_test.cpp DEPS ${_w
 pld_scene_kit(pld_world2d_planes_gpu_test)
 target_include_directories(pld_world2d_planes_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/scene/src")
 if(APPLE)  # Metal reads its validation switches when the process starts
-  set_tests_properties(pld_world2d_gpu_test PROPERTIES ENVIRONMENT
+  set_tests_properties(pld_world2d_gpu_test pld_world2d_planes_gpu_test PROPERTIES ENVIRONMENT
     "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
 endif()
 # Drawings and clips on a GPU, against sums by hand and the reference: their pictures and their times.
