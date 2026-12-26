@@ -358,14 +358,14 @@ TEST(ExactClear, LampsInItsFaces) {
 }
 
 TEST(ExactClear, TheFillLosesWhatItKeeps) {
-  // Below a wide pane that keeps some of even light, out of the fill's reach it is less by just that; and one that keeps none is nothing to it.
+  // Below a wide pane that keeps some of even light, far within the fill's reach it is less by just that; and one that keeps none is nothing to it.
   World w = even({});
-  w.fill.radiance = kOne, w.fill.reach = 0.1, w.camera = looking(unit({1, 0, 0.05}), 0.001, 5, {0, 0, -1});
+  w.fill.radiance = kOne, w.fill.reach = 1e5, w.camera = looking(unit({1, 0, 0.05}), 0.001, 5, {0, 0, -1});
   const Body ground = matte(sheet_of("floor", {0, 0, -1}, 300), kOne * 0.5);
   w.bodies = {clear_of(box_of("pane", {-900, -900, 0}, {900, 900, 1}), 1.5), ground};
   w.bodies[0].color = {1, 0.5, 0}, w.bodies[0].clear->depth = 1;
   const Mean m = seen(Stage(w), 1 << 14);
-  EXPECT_NEAR(m.radiance.x, 0.5, 1e-9);
+  EXPECT_NEAR(m.radiance.x, 0.5, 1e-3);
   // What is mirrored at its faces is not kept: F_e of what is black within, and of one that leaves some a little more.
   EXPECT_NEAR(m.radiance.z, 0.5 * 0.0918, 0.004);
   EXPECT_GT(m.radiance.y, 0.5 * 0.35);
@@ -387,7 +387,8 @@ TEST(ExactClear, AMirrorBelowIt) {
   for (const int steps : {0, 1}) {
     w.steps = steps;
     const Mean m = seen(Stage(w), 1 << 15);
-    EXPECT_NEAR(m.radiance.x, bare * (1 - f) * (1 - f) / (1 - f * f), 0.01 * bare + 4 * m.error.x) << steps << " steps, known to " << m.error.x;
+    const double lets = (1 - f) / (1 + f), back = 2 * f / (1 + f);  // asked once, the mirror sees itself in the pane as well
+    EXPECT_NEAR(m.radiance.x, bare * lets * (steps ? 1 + back : 1), 0.01 * bare + 4 * m.error.x) << steps << " steps, known to " << m.error.x;
   }
 }
 

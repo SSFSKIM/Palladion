@@ -76,8 +76,8 @@ bool is_flat(const ir::Container& package, const eval::SceneEvaluator& evaluator
 /// shows without a look then gives bloom from white on: in a frame without 3D every place, by finish_of with `flat`.
 bool has_solids(const ir::Container& package);
 /// The finish of a frame that starts at `opens`, or none where it changes nothing. One that changes nothing itself stands for the bend
-/// above white alone, which a scene that may go there has at every moment: on PQ (`pq`) every one that says a finish, and that has 3D: what is
-/// fixed to the frame lies over the picture in all frames of such a scene.
+/// above white alone, which a scene that may go there has at every moment: on PQ (`pq`) every one that says a finish, and so
+/// everywhere one that has 3D as well: what is fixed to the frame lies over the picture in all frames of such a scene.
 std::optional<Finish> finish_of(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::int64_t opens, bool pq = false, bool flat = false);
 
 /// Reads the instants of a frame, and gives them the shapes they have in common.

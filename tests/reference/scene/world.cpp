@@ -960,6 +960,10 @@ struct Luck {
 constexpr double kOff = 2.5e-10;
 /// For a lamp, which may have no width, the last clear face before it is at least as dull as this.
 constexpr double kNarrowest = 0.002;
+/// How often a way goes on after so many turns in clear things, for so much more: what brings little seldom. Light may also go round in one
+/// for very long and lose nothing, and there each turn that is left to chance makes the few that come out weigh more without an end: so
+/// that begins only where next to none is left.
+double goes_on(int turns, double left) { return turns < 8 ? 1 : std::min(turns >= 1 << 14 ? 0.999 : 1.0, 10 * left); }
 /// Of Landed::One::on: a card.
 constexpr std::uint32_t kCard = 1u << 31;
 }  // namespace
@@ -1864,9 +1868,9 @@ Stage::Turned Stage::turned(const Face& face, const Vec& g, const Vec& n, const 
       const double longer = 1 / std::max(std::fabs(goes.z), 1e-12);
       left = left * Vec{std::pow(glass.through.x, longer), std::pow(glass.through.y, longer), std::pow(glass.through.z, longer)};
       if (!(largest(left) > 0)) return {-v, {}, false, false};
-      if (turn >= 16) {
-        if (!(next().a < 0.9)) return {-v, {}, false, false};
-        left = left / 0.9;
+      if (const double on = goes_on(turn, largest(left)); on < 1) {
+        if (!(next().a < on)) return {-v, {}, false, false};
+        left = left / on;
       }
       from = -to;
     }
@@ -1934,14 +1938,7 @@ void Stage::track(const Ray& start, const Face* first, const Eye& from, const As
     out.legs.push_back({ray, upto, clears.start < 0 && eye.only < 0, out.left, glint});
     out.left = out.left * within(clears, ray, upto);
     if (out.any || !ahead_) return;
-    // Light may go round in a clear thing for ever: what brings little, or has gone round for long, goes on as seldom and for so much more.
-    if (n >= 8) {
-      const double goes_on = std::min(n >= 64 ? 0.97 : 1.0, 10 * largest(out.left));
-      if (goes_on < 1) {
-        if (!(next().a < goes_on)) out.left = {};
-        else out.left = out.left / goes_on;
-      }
-    }
+    if (const double on = goes_on(n, largest(out.left)); on < 1) out.left = next().a < on ? out.left / on : Vec{};
     if (!(largest(out.left) > 0)) return;
     face = *ahead_;
   }
@@ -2158,10 +2155,9 @@ void Stage::throw_light(int threads) {
       // The first face after the lamp is the last before it for who looks from the other end, and as wide.
       const Turned t = turned(*ahead_, g, s, v, thrown ? 0 : kNarrowest, true, false, next, nullptr);
       thrown = thrown || !t.straight, flux = flux * t.left;
-      if (turn >= 8) {
-        const double goes_on = std::min(turn >= 64 ? 0.97 : 1.0, 10 * largest(flux) / began);
-        if (!(next().a < goes_on)) return;
-        flux = flux / goes_on;
+      if (const double on = goes_on(turn, largest(flux) / began); on < 1) {
+        if (!(next().a < on)) return;
+        flux = flux / on;
       }
       if (!(largest(flux) > 0)) return;
       const double off = kOff * (1 + largest(p));
