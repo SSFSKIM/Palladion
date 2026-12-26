@@ -124,6 +124,29 @@ TEST(ShadowsGpu, ABallsShadowIsWhatHidesIt) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// A lamp nearly all of which is under a surface's horizon still says of every pixel whether what shows of it is hidden: behind a
+// wall none of the floor is lit, and behind half a wall half of it.
+TEST(ShadowsGpu, OfALampUnderTheHorizonWhatIsAboveItIsAsked) {
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  w.ask->width = 640, w.ask->height = 360;
+  ASSERT_NO_FATAL_FAILURE(w.open());
+  const Box floor{{0, 0, -.5f}, {1.2f, .9f, .5f}}, whole{{1.4f, 0, 0}, {.01f, 4, 2}}, half{{1.4f, 2, 0}, {.01f, 2, 2}};
+  const std::vector<scene::Lamp> lamps{ball({3, 0, -.11f}, .12f), ball({2.4f, .2f, -.35f}, .5f), sun({1, 0, -.045f}, .1f)};
+  for (const Box& wall : {whole, half}) {
+    const auto d = above({box(floor), box(wall)}, lamps);
+    ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+    for (U j = 0; j < lamps.size(); ++j) {
+      const CastLamp l = cast_lamp(lamps[j], 0);
+      const Off o = off(w, [&](std::array<double, 2> at) { return summed(l, at, [&](const double (&v)[3]) { return std::abs(at[1] + v[1] * (wall.at[0] - at[0]) / v[0] - wall.at[1]) < wall.half[1] ? 0. : 1.; }); }, j);
+      std::printf("[shadows] %s wall, lamp %u: %.4f off in the middle, %.3f at most, of %u, %u in part shadow\n", wall.at[1] == 0 ? "a whole" : "half a", j, o.mean, o.worst, o.pixels, o.half);
+      EXPECT_LT(o.mean, .01);
+      EXPECT_LT(o.worst, .25);
+    }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // A lamp in a box of its own, solid or glass: the box is in no way of this lamp's light and in that of another, and a plate
 // beyond it is in both.
 TEST(ShadowsGpu, WhatALampStandsInTakesNoneOfItsLight) {
