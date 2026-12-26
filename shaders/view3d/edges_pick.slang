@@ -34,7 +34,7 @@ bool sharpAt(int2 p) {
     return disc < kEdgeSoft;
 }
 // Two lights that both show white look alike, but not where a lens has spread them.
-bool dazzles(float4 light[2]) { return g.frame->lens() && luminanceOf(light[1].rgb) > 1.5 * max(luminanceOf(light[0].rgb), 1.0); }
+bool dazzles(float4 light[2]) { return g.frame->lens() && lightLuminance(light[1].rgb) > 1.5 * max(lightLuminance(light[0].rgb), 1.0); }
 Parts pixelAt(int2 p) { return partsOfPixel(g.ow.Load(int3(p, 0)), g.s.Load(int3(p, 0))); }
 
 // A pixel whose samples differ at all has a record of them. Those that ask for the look, at each of their places and as one light, are few
