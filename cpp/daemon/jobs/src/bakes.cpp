@@ -13,6 +13,7 @@
 #include <thread>
 #include <tuple>
 
+#include "palladion/eval/bakes.h"
 #include "palladion/eval/time.h"
 #include "palladion/ir/schema.h"
 #include "palladion/ir/shape_block.h"
@@ -48,6 +49,15 @@ bool worked_out(const S::Composition& c, std::uint32_t node) {  // by a run
     return b && b->gives() && std::ranges::find(*b->gives(), node) != b->gives()->end();
   });
 }
+
+/// The node by whose own time this one goes: itself or one above it; -1: by the scene's.
+std::int64_t own_clock(const S::Composition& c, std::uint32_t node) {
+  std::int64_t a = node;
+  while (a >= 0 && !c.nodes()->Get(std::uint32_t(a))->own_time() && !c.nodes()->Get(std::uint32_t(a))->shown_frame()) a = c.nodes()->Get(std::uint32_t(a))->parent();
+  return a;
+}
+/// In whose time a run goes: of what it gives, and of stiff things, whose rows lie anywhere, theirs.
+std::uint32_t as_of(const S::Bake& b) { return b.solver_as_StiffSolver() ? b.solver_as_StiffSolver()->things()->Get(0)->within() : b.gives()->Get(0); }
 
 // ---- The scene at the moments of a run -----------------------------------------------------------------------------------
 
@@ -141,7 +151,7 @@ class Times {
  public:
   Times(const eval::SceneEvaluator& e, std::vector<std::uint32_t> nodes, std::vector<std::pair<std::uint32_t, S::PropertyId>> values, std::vector<std::uint32_t> there,
         std::vector<std::uint32_t> shown, std::vector<std::uint32_t> formulas, const S::Bake& run, std::function<std::pair<std::int64_t, double>(std::int64_t)> told = [](std::int64_t t) { return std::pair{t, 1.}; })
-      : told_(std::move(told)), e_(e), as_(run.gives()->Get(0)), metres_(run.metres()), nodes_(std::move(nodes)), values_(std::move(values)), there_(std::move(there)), shown_(std::move(shown)), formulas_(std::move(formulas)), rests_(run.from_rest()) {}
+      : told_(std::move(told)), e_(e), as_(as_of(run)), metres_(run.metres()), nodes_(std::move(nodes)), values_(std::move(values)), there_(std::move(there)), shown_(std::move(shown)), formulas_(std::move(formulas)), rests_(run.from_rest()) {}
   void want(std::int64_t t) { at_.try_emplace(t); }
   void look() {  // at the moments that were asked for since the last time
     std::vector<std::pair<const std::int64_t, Seen>*> all;
@@ -290,6 +300,7 @@ struct Setup {
   const eval::SceneEvaluator& evaluator;
   const ir::Blobs& blobs;
   const S::Bake& bake;
+  std::uint32_t node;  // the run's
   std::int64_t moment(std::uint32_t n) const { return bake.begin() + (std::int64_t(n) - bake.settle()) * bake.step(); }
   std::uint32_t last() const { return bake.settle() + bake.steps(); }
   /// When the scene is looked at for a moment of the run: one that brings figures from their rest asks for nothing before it begins.
@@ -1211,15 +1222,24 @@ void told_by_numbers(sim::StiffShape& s) {
     volume += (a[0] * (double(b[1]) * c[2] - double(b[2]) * c[1]) + a[1] * (double(b[2]) * c[0] - double(b[0]) * c[2]) + a[2] * (double(b[0]) * c[1] - double(b[1]) * c[0])) / 6;
   }
   const auto all = [&](auto&& holds) { return std::ranges::all_of(s.points, holds); };
+  // Every face lies on the outside: on none that goes round a hole through the middle do all three corners.
+  const auto outside = [&](auto&& sides) {
+    return std::ranges::all_of(s.faces, [&](const auto& f) { return (sides(s.points[f[0]]) & sides(s.points[f[1]]) & sides(s.points[f[2]])) != 0; });
+  };
   const auto off = [](float x, float to) { return std::abs(std::abs(x) - to); };
   const auto is = [&](Kind kind, std::array<float, 3> by) { s.kind = kind, s.size = by, s.points.clear(), s.faces.clear(); };
-  if (volume > .999 * 8 * half[0] * half[1] * half[2] && all([&](const auto& p) { return off(p[0], half[0]) < near || off(p[1], half[1]) < near || off(p[2], half[2]) < near; }))
+  if (volume > .999 * 8 * half[0] * half[1] * half[2] && all([&](const auto& p) { return off(p[0], half[0]) < near || off(p[1], half[1]) < near || off(p[2], half[2]) < near; }) && outside([&](const auto& p) {
+        unsigned on = 0;
+        for (std::size_t a = 0; a < 3; ++a) on |= (std::abs(p[a] - half[a]) < near ? 1u : 0) << (2 * a) | (std::abs(p[a] + half[a]) < near ? 2u : 0) << (2 * a);
+        return on;
+      }))
     return is(Kind::Box, half);
   if (std::abs(half[0] - half[1]) > .01f * size) return;
   if (s.points.size() >= 40 && std::abs(half[0] - half[2]) < .01f * size && volume > .96 * 4.18879 * std::pow(size, 3) && all([&](const auto& p) { return std::abs(std::hypot(p[0], p[1], p[2]) - size) < .002f * size; }))
     return is(Kind::Ball, {size, 0, 0});
   const float r = std::max(half[0], half[1]);
-  if (s.points.size() >= 32 && volume > .97 * 6.28318 * r * r * half[2] && all([&](const auto& p) { return std::hypot(p[0], p[1]) < 1.002f * r && (off(p[2], half[2]) < near || std::abs(std::hypot(p[0], p[1]) - r) < .002f * r); }))
+  if (s.points.size() >= 32 && volume > .97 * 6.28318 * r * r * half[2] && all([&](const auto& p) { return std::hypot(p[0], p[1]) < 1.002f * r && (off(p[2], half[2]) < near || std::abs(std::hypot(p[0], p[1]) - r) < .002f * r); }) &&
+      outside([&](const auto& p) { return (std::abs(std::hypot(p[0], p[1]) - r) < .002f * r ? 1u : 0) | (std::abs(p[2] - half[2]) < near ? 2u : 0) | (std::abs(p[2] + half[2]) < near ? 4u : 0); }))
     return is(Kind::Can, {r, half[2], 0});
 }
 
@@ -1228,7 +1248,7 @@ std::unique_ptr<sim::Plan> stiff_run(const Setup& u, const S::StiffSolver& solve
   if (b.moments() != 1) not_yet("reads the scene at more than the ends of its steps, which is not done yet");
   if (b.settle()) refuse("has things that fall before the scene begins");
   const std::int64_t first = u.moment(0), last = u.moment(u.last()), little = std::max<std::int64_t>(b.step() / 64, 1);
-  const eval::EvaluatedScene begins = u.evaluator.evaluate_as(b.gives()->Get(0), first);
+  const eval::EvaluatedScene begins = u.evaluator.evaluate_as(as_of(b), first);
   const auto in_metres = [&](Mat4 m) {
     for (std::size_t k = 0; k < 15; ++k) m[k] *= k % 4 == 3 ? 1 : b.metres();
     return m;
@@ -1280,7 +1300,7 @@ std::unique_ptr<sim::Plan> stiff_run(const Setup& u, const S::StiffSolver& solve
   };
 
   // The things that are loose, or will be.
-  struct Lead { std::uint32_t body, node, within; Pose at; const float* goes; V3 middle; bool moves = false; };
+  struct Lead { std::uint32_t body, node, within, thing; Pose at; const float* goes; V3 middle; bool moves = false; };
   std::vector<Lead> leads;
   // Copies: no node leads one of them, and those that are held stay where they begin.
   struct Many { std::vector<std::uint32_t> bodies; std::uint32_t within; bool goes; std::uint32_t until = 0; std::vector<char> there{}; };
@@ -1294,6 +1314,7 @@ std::unique_ptr<sim::Plan> stiff_run(const Setup& u, const S::StiffSolver& solve
     sim::StiffShape shape;
     shape.kind = sim::StiffShape::Kind::Mesh;
     std::string open;
+    if (own_clock(u.comp, t.within()) != own_clock(u.comp, as_of(b))) not_yet("has " + name + " among its things, which has a time of its own");
     for (const std::uint32_t look : *t.of()) {
       if (worked_out(u.comp, look)) not_yet("has " + called(u.comp, look) + " as a stiff thing, and that is worked out itself");
       Mat4 m{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
@@ -1317,9 +1338,9 @@ std::unique_ptr<sim::Plan> stiff_run(const Setup& u, const S::StiffSolver& solve
     if (shape.faces.empty()) refuse("has " + name + " among its things, whose surface (" + open + ") has a rim and no inside, and so no weight: a sheet is cloth or something that others touch; give it a thickness");
     told_by_numbers(shape);
     const std::uint32_t looks = shape_of(std::move(shape));
-    if (const auto [at, fresh] = weighs.try_emplace(looks, 0); fresh && !t.masses()) {
+    if (!t.masses() && !weighs.count(looks)) {
       try {
-        at->second = sim::stiff_weight(run.shapes[looks]).volume;
+        weighs[looks] = sim::stiff_weight(run.shapes[looks]).volume;
       } catch (const std::runtime_error& e) {
         refuse("has " + name + " among its things, which can't be weighed: " + e.what());
       }
@@ -1345,7 +1366,7 @@ std::unique_ptr<sim::Plan> stiff_run(const Setup& u, const S::StiffSolver& solve
       } else {
         const auto p = placed(in_metres(begins.nodes[t.lead()].world));
         if (!p) not_yet("has " + name + " among its things, which is stretched, skewed or mirrored by what it lies in");
-        Lead& l = leads.emplace_back(Lead{body, t.lead(), t.within(), p->first, goes ? goes + 6 * j : nullptr, times(middle, told.unit)});
+        Lead& l = leads.emplace_back(Lead{body, t.lead(), t.within(), k, p->first, goes ? goes + 6 * j : nullptr, times(middle, told.unit)});
         l.at.at = plus(l.at.at, turned(l.at.turn, l.middle));
         one.start = stiff(l.at);
       }
@@ -1382,18 +1403,45 @@ std::unique_ptr<sim::Plan> stiff_run(const Setup& u, const S::StiffSolver& solve
     }
   }
   // Of each body the last step in which it is held; 0: it never is. One that is held just before a step's end goes with it to there.
-  // One that isn't seen then, as it isn't on yet or is off again, isn't there.
+  // One that isn't seen then, as it isn't on yet or is off again, isn't there. And when it is let go, which may be within the next step.
   std::vector<std::uint32_t> until(loose, 0);
+  std::vector<std::int64_t> let_go(loose, first);
   std::vector<std::vector<char>> there(leads.size());
   {
     std::vector<std::uint32_t> withins;
     const std::size_t sizes = strengths.size();
     for (const Lead& l : leads) withins.push_back(l.within), strengths.push_back({l.within, S::PropertyId::Scale});
     for (const Many& m : many) withins.push_back(m.within);
-    Times when(u.evaluator, {}, strengths, {}, withins, {}, b);
+    // What of a thing may move beside it or change its shape, which it was weighed with: these keep their values.
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> kept;  // of each of the other values, the part and the thing
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> shapes;
+    std::vector<std::uint32_t> formulas;
+    for (const S::StiffThing* t : *solver.things()) {
+      kept.push_back({t->within(), t->within()}), strengths.push_back({t->within(), S::PropertyId::Skew});
+      for (const std::uint32_t look : *t->of()) {
+        const S::Surface& s = *u.comp.nodes()->Get(look)->kind_as_Surface();
+        const bool rig = s.source_as_SkinnedMesh() != nullptr;
+        if (rig || (s.source_as_ParametricSurface() && !u.evaluator.surface_points_inputs(look, begins).empty())) shapes.push_back({look, t->within()}), formulas.push_back(look);
+        if (const S::SampledMesh* m = s.source_as_SampledMesh(); m && m->samples()->size() > 1) not_yet("has " + called(u.comp, look) + " in " + called(u.comp, t->within()) + ", whose points move by themselves, and what is stiff keeps its shape");
+        if (look == t->within() || u.evaluator.stands_still(look, std::int32_t(t->within()))) continue;
+        for (std::uint32_t a = look; a != t->within(); a = std::uint32_t(u.comp.nodes()->Get(a)->parent()))
+          for (const auto id : {S::PropertyId::Translation, S::PropertyId::Rotation, S::PropertyId::Angle, S::PropertyId::Skew, S::PropertyId::Scale}) kept.push_back({a, t->within()}), strengths.push_back({a, id});
+      }
+    }
+    Times when(u.evaluator, {}, strengths, {}, withins, formulas, b);
     when.want(first);
     for (std::uint32_t n = 1; n <= u.last(); ++n) when.want(u.moment(n) - little);
     when.look();
+    for (std::uint32_t n = 1; n <= u.last(); ++n) {
+      const Seen &s = when[u.moment(n) - little], &at_first = when[first];
+      const auto keeps = [&](std::pair<std::uint32_t, std::uint32_t> part, const char* what) {
+        not_yet("has " + called(u.comp, part.first) + (part.first == part.second ? "" : " in " + called(u.comp, part.second)) + ", which " + what + " at " + std::to_string(eval::FrameGrid::seconds(u.moment(n))) + " s, and what is stiff keeps its shape");
+      };
+      for (std::size_t k = 0; k < kept.size(); ++k)
+        if (const std::size_t v = sizes + leads.size() + k; s.values[v] != at_first.values[v]) keeps(kept[k], kept[k].first == kept[k].second ? "is skewed otherwise" : "moves, turns or grows beside the rest of it");
+      for (std::size_t k = 0; k < shapes.size(); ++k)
+        if (s.formulas[k] != at_first.formulas[k]) keeps(shapes[k], "changes its shape");
+    }
     for (std::size_t k = 0; k < leads.size(); ++k) {
       there[k].push_back(1);
       for (std::uint32_t n = 1; n <= u.last(); ++n) {
@@ -1406,8 +1454,11 @@ std::unique_ptr<sim::Plan> stiff_run(const Setup& u, const S::StiffSolver& solve
       many[k].there.push_back(1);
       for (std::uint32_t n = 1; n <= u.last(); ++n) many[k].there.push_back(when[u.moment(n) - little].shown[leads.size() + k]);
     }
+    // The frames within a step, where that is more than one.
+    const std::int64_t frame = u.evaluator.grid().frame_start(1);
+    std::vector<std::uint32_t> last_held(pins.size(), 0);
     for (std::size_t p = 0; p < pins.size(); ++p) {
-      std::uint32_t to = 0;
+      std::uint32_t& to = last_held[p];
       bool gone = false;
       for (std::uint32_t n = 1; n <= u.last(); ++n) {
         const bool holds = when[u.moment(n) - little].values[p][0] > 0;
@@ -1415,15 +1466,33 @@ std::unique_ptr<sim::Plan> stiff_run(const Setup& u, const S::StiffSolver& solve
         gone = gone || !holds;
         if (holds) to = n;
       }
-      for (const std::uint32_t body : pins[p].bodies) until[body] = std::max(until[body], to);
+      for (std::int64_t t = u.moment(to) + frame; to < u.last() && t < u.moment(to + 1); t += frame) when.want(t - little);
     }
+    when.look();
+    for (std::size_t p = 0; p < pins.size(); ++p) {
+      const std::uint32_t to = last_held[p];
+      std::int64_t gone = u.moment(to);
+      for (std::int64_t t = gone + frame; to < u.last() && t < u.moment(to + 1); t += frame)
+        if (when[t - little].values[p][0] > 0) gone = t;
+      for (const std::uint32_t body : pins[p].bodies)
+        if (gone >= let_go[body]) until[body] = to, let_go[body] = gone;
+    }
+  }
+  {  // What leads one may go by where another is, as long as that is held too.
+    std::map<std::uint32_t, std::uint32_t> body_of_thing;
+    for (const Lead& l : leads) body_of_thing[l.within] = l.body;
+    const std::vector<std::vector<std::uint32_t>> others = eval::led_by_others(u.evaluator, u.node);
+    for (const Lead& l : leads)
+      for (const std::uint32_t other : others[l.thing])
+        if (const std::uint32_t by = body_of_thing.at(other); let_go[by] < let_go[l.body])
+          not_yet("has " + called(u.comp, l.within) + " among its things, which is held until " + std::to_string(eval::FrameGrid::seconds(let_go[l.body])) + " s and led by where " + called(u.comp, other) + " is, and that is let go at " +
+                  std::to_string(eval::FrameGrid::seconds(let_go[by])) + " s: what is held goes by nothing that falls yet");
   }
   std::vector<std::uint32_t> nodes;
   std::vector<const Lead*> led;
-  std::uint32_t most = 0;
   for (Lead& l : leads) {
     l.moves = !u.evaluator.stands_still(l.node);
-    if (until[l.body] || l.moves) led.push_back(&l), nodes.push_back(l.node), most = l.moves ? u.last() : std::max(most, until[l.body]);
+    if (l.moves) led.push_back(&l), nodes.push_back(l.node);
   }
   for (Many& m : many) {
     m.until = until[m.bodies.front()];
@@ -1439,9 +1508,10 @@ std::unique_ptr<sim::Plan> stiff_run(const Setup& u, const S::StiffSolver& solve
     if (s.source_as_SampledMesh() && worked_out(u.comp, touched[q]->node())) not_yet("touches " + called(u.comp, touched[q]->node()) + ", which is worked out itself; two that act on each other are not done yet");
   }
   Times see(u.evaluator, nodes, {}, {}, {}, formulas, b);
-  const bool moves = !formulas.empty() || std::any_of(nodes.begin() + std::ptrdiff_t(led.size()), nodes.end(), [&](std::uint32_t n) { return !u.evaluator.stands_still(n); });
+  const bool moves = !led.empty() || !formulas.empty() || std::any_of(nodes.begin() + std::ptrdiff_t(led.size()), nodes.end(), [&](std::uint32_t n) { return !u.evaluator.stands_still(n); });
   see.want(first);
-  for (std::uint32_t n = 1; n <= (moves ? u.last() : most); ++n) see.want(u.moment(n)), see.want(u.moment(n - 1) + little), see.want(u.moment(n) - little);
+  for (std::uint32_t n = 1; moves && n <= u.last(); ++n) see.want(u.moment(n)), see.want(u.moment(n - 1) + little), see.want(u.moment(n) - little);
+  for (const Lead* l : led) see.want(let_go[l->body]);
   see.look();
   std::size_t at = led.size();
   if (b.space() != kNone && see.goes(at++, first, last)) not_yet("lies in a space that moves. Let the things lie in the scene itself, and give what they stand on in touches=");
@@ -1512,8 +1582,8 @@ std::unique_ptr<sim::Plan> stiff_run(const Setup& u, const S::StiffSolver& solve
         return p->first;
       };
       const std::uint32_t held_until = until[l.body];
-      if (l.moves && n > held_until + 1 && n > 1 && !alike(see[t1].world[at], see[u.moment(std::max(held_until + 1, 1u))].world[at]))
-        refuse("has " + called(u.comp, l.within) + " among its things, which is loose from " + std::to_string(eval::FrameGrid::seconds(u.moment(held_until))) + " s on and is moved by hand at " +
+      if (l.moves && n > held_until && !alike(see[t1].world[at], see[let_go[l.body]].world[at]))
+        refuse("has " + called(u.comp, l.within) + " among its things, which is loose from " + std::to_string(eval::FrameGrid::seconds(let_go[l.body])) + " s on and is moved by hand at " +
                std::to_string(eval::FrameGrid::seconds(t1)) + " s: move it before it is let go, or let it be held until then (held=)");
       const auto to_body = [&](sim::StiffLed::How how) {
         sim::StiffLed t;
@@ -1632,15 +1702,6 @@ void each_blob(S::ScenePackageT& p, F&& f) {
 
 }  // namespace
 
-namespace {
-/// The node by whose own time this one goes: itself or one above it; -1: by the scene's.
-std::int64_t own_clock(const S::Composition& c, std::uint32_t node) {
-  std::int64_t a = node;
-  while (a >= 0 && !c.nodes()->Get(std::uint32_t(a))->own_time() && !c.nodes()->Get(std::uint32_t(a))->shown_frame()) a = c.nodes()->Get(std::uint32_t(a))->parent();
-  return a;
-}
-}  // namespace
-
 bool bake_runs(const S::ScenePackage& package, const ir::Container& container, const eval::SceneEvaluator& evaluator, const ir::Blobs& blobs, ir::Diagnostics& d, std::vector<BakeRun>& out) {
   const S::Composition& comp = *package.composition();
   bool ok = true;
@@ -1652,8 +1713,8 @@ bool bake_runs(const S::ScenePackage& package, const ir::Container& container, c
       BakeRun run;
       run.state = {i, called(comp, b->gives()->Get(0)), 0, b->steps() + 1, b->settle(), b->begin(), b->step()};
       run.gives.assign(b->gives()->begin(), b->gives()->end());
-      run.state.own_time = own_clock(comp, run.gives[0]) >= 0;
-      const Setup u{comp, container, evaluator, blobs, *b};
+      run.state.own_time = own_clock(comp, as_of(*b)) >= 0;
+      const Setup u{comp, container, evaluator, blobs, *b, i};
       if (const S::ClothSolver* cloth = b->solver_as_ClothSolver()) run.plan = cloth_run(u, *cloth);
       else if (const S::GasSolver* gas = b->solver_as_GasSolver()) run.plan = gas_run(u, *gas);
       else if (const S::StiffSolver* stiff = b->solver_as_StiffSolver()) {
@@ -1729,7 +1790,8 @@ bool bakes_stage(ir::PackageBuild& build, const std::filesystem::path& root, ir:
     for (const std::uint32_t i : to_the_end) {
       S::BakeT& b = *build.object().composition->nodes[i]->kind.AsBake();
       if (b.gives.empty() || b.gives[0] >= build.object().composition->nodes.size()) continue;  // which the checks say
-      const std::int64_t left = own_until(*evaluator, *container->package()->composition(), b.gives[0], evaluator->grid().frame_start(evaluator->duration())) - b.begin;
+      const S::Composition& comp = *container->package()->composition();
+      const std::int64_t left = own_until(*evaluator, comp, as_of(*comp.nodes()->Get(i)->kind_as_Bake()), evaluator->grid().frame_start(evaluator->duration())) - b.begin;
       const std::uint32_t steps = std::uint32_t(std::max<std::int64_t>(left / b.step + (left % b.step > 0), 0));
       other |= steps != b.steps, b.steps = steps;
     }

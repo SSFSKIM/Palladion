@@ -11,6 +11,7 @@
 
 #include "own_time.h"
 #include "palladion/eval/reads.h"
+#include "step_stage_impl.h"
 
 namespace palladion::eval {
 
@@ -221,63 +222,232 @@ bool check_bakes(const S::ScenePackage& pkg, ir::Diagnostics& d) {
   return ok;
 }
 
+// ---- What goes by what a run gives ---------------------------------------------------------------------------------------
+
+struct RunReach::Impl {
+  const S::Composition& comp;
+  const Graph& graph;
+  const ReadGraph& order;
+  const ValueRoots roots;
+  std::vector<char> reading;             // of each expression, whether it holds a Read
+  std::vector<std::uint32_t> of_rows;    // of each expression, 1 and the run whose rows it holds, or 0; empty: none does
+  std::map<std::uint32_t, std::uint32_t> given;  // what is worked out, and by which run: a shape, or where a thing is
+  std::set<std::uint32_t> held;          // of those things, the ones that go as their lead does while something holds them
+
+  Impl(const S::Composition& c, const Graph& g, const ReadGraph& o) : comp(c), graph(g), order(o), roots(c), reading(reading_nodes(g)) {
+    const auto& nodes = *comp.nodes();
+    std::map<std::uint32_t, std::uint32_t> tables;
+    for (std::uint32_t i = 0; i < nodes.size(); ++i) {
+      const S::Bake* b = nodes.Get(i)->kind_as_Bake();
+      if (!b) continue;
+      const S::StiffSolver* stiff = b->solver_as_StiffSolver();
+      for (const std::uint32_t g : *b->gives()) (stiff ? tables : given)[g] = i;
+      if (!stiff) continue;
+      for (const S::StiffThing* t : *stiff->things()) {
+        given[t->within()] = i;
+        if (t->lead() < nodes.size())
+          for (const std::uint32_t r : reads_of(graph, roots.property(t->within(), S::PropertyId::Translation), reading))
+            if (comp.reads()->Get(r)->node() == t->lead()) held.insert(t->within());
+      }
+    }
+    if (tables.empty() || !comp.column_reads() || !comp.column_reads()->size()) return;
+    of_rows.assign(graph.nodes.size(), 0);  // operands precede their users
+    for (std::uint32_t i = 0; i < graph.nodes.size(); ++i) {
+      const ExprNode& n = graph.nodes[i];
+      if (n.op == ExprOp::Column && n.index < comp.column_reads()->size())
+        if (const auto t = tables.find(comp.column_reads()->Get(n.index)->table()); t != tables.end()) of_rows[i] = 1 + t->second;
+      for (const std::uint32_t o : n.operands()) of_rows[i] = std::max(of_rows[i], of_rows[o]);
+    }
+  }
+  std::string called(std::uint32_t i) const {
+    const S::Node& n = *comp.nodes()->Get(i);
+    return (n.type_name() ? n.type_name()->str() : std::string(S::EnumNameNodeKind(n.kind_type()))) + (n.key() ? "[" + n.key()->str() + "]" : "") + " (node " + std::to_string(i) + ")";
+  }
+  bool stiff(std::uint32_t run) const { return comp.nodes()->Get(run)->kind_as_Bake()->solver_as_StiffSolver() != nullptr; }
+};
+
+namespace {
+using K = EvalStep::Kind;
+using P = S::PropertyId;
+
+/// A walk back from what is asked for, through all that it is made of, to the first thing that a run gives.
+struct Walk {
+  const RunReach::Impl& e;
+  /// The run of a thing and the thing: what leads it may go by it if it is held at first, and by others of the run that are, which `along`
+  /// then names.
+  std::uint32_t run = 0xFFFFFFFFu, own = 0xFFFFFFFFu;
+  std::vector<std::uint32_t>* along = nullptr;
+
+  std::map<std::uint32_t, std::int64_t> from{};  // of each step that is needed, what needs it; -1 - k: what was asked for k-th
+  std::deque<std::uint32_t> next{};
+  std::int64_t asked = 0;
+
+  void need(std::uint32_t step, std::int64_t by) {
+    if (from.try_emplace(step, by).second) next.push_back(step);
+  }
+  /// The reads that expressions hold, those that a clip takes once too; the run whose rows they hold, if any, as 1 and its node.
+  std::uint32_t expressions(std::span<const std::uint32_t> of, std::int64_t by) {
+    std::uint32_t rows = 0;
+    bool reads = false;
+    for (const std::uint32_t x : of) {
+      if (x >= e.reading.size()) continue;
+      reads = reads || e.reading[x];
+      if (!e.of_rows.empty()) rows = std::max(rows, e.of_rows[x]);
+    }
+    if (reads)
+      for (const std::uint32_t r : reads_of(e.graph, of, e.reading))
+        for (const std::uint32_t step : e.order.read_steps[r]) need(step, by);
+    return rows;
+  }
+  /// What it comes to, and by which of what was asked for; the nodes between them, first to last.
+  struct Met { std::uint32_t run, node; std::int64_t asked; bool rows; std::vector<std::uint32_t> way; };
+  std::optional<Met> go() {
+    while (!next.empty()) {
+      const std::uint32_t at = next.front();
+      next.pop_front();
+      const EvalStep& step = e.order.order[at];
+      const bool place = step.kind == K::Property && (step.property == P::Translation || step.property == P::Rotation), stands = step.kind == K::Transform || place;
+      auto of = step.kind == K::Geometry || stands ? e.given.find(step.node) : e.given.end();
+      if (of != e.given.end() && stands != e.stiff(of->second)) of = e.given.end();
+      bool passes = false;
+      if (of != e.given.end() && of->second == run && e.held.count(step.node)) {
+        passes = true;
+        if (step.node != own && along) along->push_back(step.node);
+      }
+      if (of != e.given.end() && !passes) return met(at, of->second, false);
+      for (const std::uint32_t w : e.order.waits[at]) need(w, at);
+      std::uint32_t rows = 0;
+      if (step.kind == K::Property) rows = expressions(e.roots.property(step.node, step.property), at);
+      if (step.kind == K::Geometry) rows = expressions(e.roots.geometry(step.node), at);
+      if (rows && !passes) return met(at, rows - 1, true);
+    }
+    return std::nullopt;
+  }
+  Met met(std::uint32_t at, std::uint32_t of, bool rows) const {
+    Met out{of, e.order.order[at].node, 0, rows, {}};
+    std::set<std::uint32_t> named{out.node};
+    std::int64_t by = from.at(at);
+    for (; by >= 0; by = from.at(std::uint32_t(by)))
+      if (const std::uint32_t n = e.order.order[std::size_t(by)].node; named.insert(n).second) out.way.insert(out.way.begin(), n);
+    out.asked = -1 - by;
+    return out;
+  }
+};
+/// "goes by where Ball (node 4) is"
+std::string goes_by(const RunReach::Impl& e, const Walk::Met& m) {
+  std::string way;
+  for (const std::uint32_t n : m.way) way += (way.empty() ? "" : ", ") + e.called(n);
+  return "goes by " + (m.rows ? "the rows of " + e.called(m.run) + " in " + e.called(m.node) : (e.stiff(m.run) ? "where " + e.called(m.node) + " is" : "how large " + e.called(m.node) + " is and where")) +
+         (way.empty() ? "" : " (by way of " + way + ")");
+}
+void at_node(const S::Composition& comp, std::uint32_t node, ir::Diagnostic& x) {
+  const S::Node& n = *comp.nodes()->Get(node);
+  x.node_id = n.id();
+  if (const auto* p = n.provenance()) {
+    if (p->file()) x.file = p->file()->str();
+    x.line = p->line();
+  }
+}
+}  // namespace
+
+RunReach::RunReach(const S::Composition& comp, const Graph& graph, const ReadGraph& order) : impl_(std::make_unique<Impl>(comp, graph, order)) {}
+RunReach::~RunReach() = default;
+std::optional<std::string> RunReach::from(std::span<const std::uint32_t> positions) const {
+  if (impl_->given.empty() || impl_->order.waits.empty()) return std::nullopt;
+  Walk walk{*impl_};
+  for (const std::uint32_t p : positions) walk.need(p, -1);
+  const auto met = walk.go();
+  return met ? std::optional(goes_by(*impl_, *met)) : std::nullopt;
+}
+
+std::vector<std::vector<std::uint32_t>> led_by_others(const SceneEvaluator& scene, std::uint32_t run) {
+  const SceneEvaluator::Impl& of = impl_of(scene);
+  const S::Composition& comp = *of.pkg->composition();
+  const auto& things = *comp.nodes()->Get(run)->kind_as_Bake()->solver_as_StiffSolver()->things();
+  std::vector<std::vector<std::uint32_t>> out(things.size());
+  if (!of.clip_graph || of.clip_graph->steps().waits.empty()) return out;
+  const ReadGraph& order = of.clip_graph->steps();
+  const RunReach::Impl e(comp, of.graph, order);
+  for (std::uint32_t k = 0; k < things.size(); ++k) {
+    if (things.Get(k)->lead() >= comp.nodes()->size()) continue;
+    Walk walk{e, run, things.Get(k)->within(), &out[k]};
+    walk.need(order.position[step_index(things.Get(k)->lead(), K::Transform)], -1);
+    walk.go();
+  }
+  return out;
+}
+
 bool check_bake_reads(const S::ScenePackage& pkg, const Graph& graph, const ReadGraph& order, ir::Diagnostics& d) {
-  using K = EvalStep::Kind;
-  using P = S::PropertyId;
   const S::Composition& comp = *pkg.composition();
   const auto& nodes = *comp.nodes();
   if (order.waits.empty()) return true;  // nothing reads anything
-  std::map<std::uint32_t, std::uint32_t> given;  // what is worked out, and by which run: a shape, or where a thing is
-  for (std::uint32_t i = 0; i < nodes.size(); ++i)
-    if (const S::Bake* b = nodes.Get(i)->kind_as_Bake()) {
-      if (const S::StiffSolver* stiff = b->solver_as_StiffSolver())
-        for (const S::StiffThing* t : *stiff->things()) given[t->within()] = i;
-      else
-        for (const std::uint32_t g : *b->gives()) given[g] = i;
-    }
-  if (given.empty()) return true;
-  const ValueRoots roots(comp);
-  const std::vector<char> reading = reading_nodes(graph);
+  if (std::ranges::none_of(nodes, [](const S::Node* n) { return n->kind_as_Bake() != nullptr; })) return true;
+  const RunReach::Impl e(comp, graph, order);
   const TimeDomains times = TimeDomains::of_composition(comp);
-  const auto called = [&](std::uint32_t i) {
-    const S::Node& n = *nodes.Get(i);
-    return (n.type_name() ? n.type_name()->str() : std::string(S::EnumNameNodeKind(n.kind_type()))) + (n.key() ? "[" + n.key()->str() + "]" : "") + " (node " + std::to_string(i) + ")";
-  };
   bool ok = true;
+  struct Asked { std::uint32_t node; K kind; P id; bool time; };
   for (std::uint32_t i = 0; i < nodes.size(); ++i) {
     const S::Bake* b = nodes.Get(i)->kind_as_Bake();
     if (!b) continue;
-    std::map<std::uint32_t, std::int64_t> from;  // of each step that is needed, what needs it; -1 - k: the run itself, as `asked[k]` says
-    std::deque<std::uint32_t> next;
-    std::vector<std::string> asked;
-    const auto need = [&](std::uint32_t step, std::int64_t by) {
-      if (from.try_emplace(step, by).second) next.push_back(step);
-    };
-    const auto need_reads = [&](std::span<const std::uint32_t> of, std::int64_t by) {  // those that a clip takes once, too
-      for (const std::uint32_t r : reads_of(graph, of, reading))
-        for (const std::uint32_t step : order.read_steps[r]) need(step, by);
+    std::vector<Asked> asked;
+    std::optional<Walk::Met> rows;  // what was asked for holds a run's rows itself
+    Walk walk{e};
+    const auto expressions = [&](std::span<const std::uint32_t> of) {
+      if (const std::uint32_t r = walk.expressions(of, -std::int64_t(asked.size())); r && !rows) rows = {r - 1, asked.back().node, std::int64_t(asked.size()) - 1, true, {}};
     };
     const auto ask = [&](std::uint32_t node, K kind, P id = {}) {
-      asked.push_back(kind == K::Property ? std::string("the ") + S::EnumNamePropertyId(id) + " of " + called(node)
-                      : kind == K::Transform ? "where " + called(node) + " is"
-                      : kind == K::Geometry  ? "the shape of " + called(node)
-                                             : "whether " + called(node) + " is there");
-      need(order.position[step_index(node, kind, id)], -std::int64_t(asked.size()));
+      asked.push_back({node, kind, id, false});
+      walk.need(order.position[step_index(node, kind, id)], -std::int64_t(asked.size()));
       std::vector<std::uint32_t> time;
       times.add_times(comp, node, time);
-      asked.push_back("the time of " + called(node));
-      need_reads(time, -std::int64_t(asked.size()));
+      if (time.empty()) return;
+      asked.push_back({node, kind, id, true});
+      expressions(time);
     };
+    const auto formula = [&](const S::Surface& s) { return s.source_as_ParametricSurface() || s.source_as_SkinnedMesh(); };  // its points go by what its formula, or its rig, reads
     const auto surface = [&](std::uint32_t node) {
       ask(node, K::Transform);
-      const S::Surface& s = *nodes.Get(node)->kind_as_Surface();
-      if (s.source_as_ParametricSurface() || s.source_as_SkinnedMesh()) ask(node, K::Geometry);  // its points go by what its formula, or its rig, reads
+      if (formula(*nodes.Get(node)->kind_as_Surface())) ask(node, K::Geometry);
       else ask(node, K::Property, P::SampleTime);
     };
+    const auto refused = [&](const std::optional<Walk::Met>& met) {
+      if (!met) return false;
+      const Asked& a = asked[std::size_t(met->asked)];
+      const std::string what = a.time ? "the time of " + e.called(a.node)
+                               : a.kind == K::Property ? std::string("the ") + S::EnumNamePropertyId(a.id) + " of " + e.called(a.node)
+                               : a.kind == K::Transform ? "where " + e.called(a.node) + " is"
+                               : a.kind == K::Geometry  ? "the shape of " + e.called(a.node)
+                                                        : "whether " + e.called(a.node) + " is there";
+      const bool own = met->run == i;
+      at_node(comp, i, d.add(own ? ir::code("BAKE_INVALID") : ir::code("BAKE_NOT_DONE_YET"),
+                             e.called(b->gives()->Get(0)) + " is worked out from " + what + ", which " + goes_by(e, *met) +
+                                 (own ? ": the two would wait for each other. Say it by something that the simulation doesn't move"
+                                      : ", and that is worked out itself: one simulation that goes by another's is not done yet")));
+      ok = false;
+      return true;
+    };
     ask(b->space() < nodes.size() ? b->space() : b->gives()->Get(0), K::Transform);
+    bool one = false;
     if (const S::StiffSolver* stiff = b->solver_as_StiffSolver())
-      for (const S::StiffThing* t : *stiff->things())
-        if (t->lead() < nodes.size()) ask(t->lead(), K::Transform);
+      for (std::uint32_t k = 0; k < stiff->things()->size() && !one; ++k) {
+        const S::StiffThing& t = *stiff->things()->Get(k);
+        for (const P id : {P::Scale, P::Skew}) ask(t.within(), K::Property, id);
+        for (std::int64_t a = t.within(); a >= 0; a = nodes.Get(std::uint32_t(a))->parent()) ask(std::uint32_t(a), K::Property, P::Visible);
+        for (const std::uint32_t look : *t.of()) {
+          for (std::uint32_t a = look; a != t.within(); a = std::uint32_t(nodes.Get(a)->parent()))
+            for (const P id : kTransformProps) ask(a, K::Property, id);
+          asked.push_back({look, K::Geometry, {}, false});
+          if (formula(*nodes.Get(look)->kind_as_Surface())) expressions(e.roots.geometry(look));  // where it is, is the thing's
+          else ask(look, K::Property, P::SampleTime);
+        }
+        if (t.lead() >= nodes.size()) continue;
+        // While it is held it goes with its lead, so that may go by it: a move from where it is.
+        Walk lead{e, i, t.within()};
+        asked.push_back({t.lead(), K::Transform, {}, false});
+        lead.need(order.position[step_index(t.lead(), K::Transform)], -std::int64_t(asked.size()));
+        one = refused(lead.go());
+      }
+    if (one) continue;
     for (std::uint32_t k = 0; b->reads() && k < b->reads()->size(); ++k) {
       const S::BakeRead& r = *b->reads()->Get(k);
       if (const S::BakeWind* w = r.what_as_BakeWind()) {
@@ -294,39 +464,42 @@ bool check_bake_reads(const S::ScenePackage& pkg, const Graph& graph, const Read
         for (std::uint32_t j = 0; v->of() && j < v->of()->size(); ++j) surface(v->of()->Get(j));
       }
     }
-    while (!next.empty()) {
-      const std::uint32_t at = next.front();
-      next.pop_front();
-      const EvalStep& step = order.order[at];
-      const bool stands = step.kind == K::Transform || (step.kind == K::Property && (step.property == P::Translation || step.property == P::Rotation));
-      auto of = step.kind == K::Geometry || stands ? given.find(step.node) : given.end();
-      if (of != given.end() && stands != (nodes.Get(of->second)->kind_as_Bake()->solver_as_StiffSolver() != nullptr)) of = given.end();
-      if (of == given.end()) {
-        for (const std::uint32_t w : order.waits[at]) need(w, at);
-        if (step.kind == K::Property) need_reads(roots.property(step.node, step.property), at);
-        if (step.kind == K::Geometry) need_reads(roots.geometry(step.node), at);
-        continue;
-      }
-      std::string way;
-      std::set<std::uint32_t> named{step.node};
-      std::int64_t by = from.at(at);
-      for (; by >= 0; by = from.at(std::uint32_t(by)))
-        if (const std::uint32_t n = order.order[std::size_t(by)].node; named.insert(n).second) way = called(n) + (way.empty() ? "" : ", " + way);
-      const bool own = of->second == i;
-      ir::Diagnostic& x = d.add(own ? ir::code("BAKE_INVALID") : ir::code("BAKE_NOT_DONE_YET"),
-                                called(b->gives()->Get(0)) + " is worked out from " + asked[std::size_t(-1 - by)] + ", which goes by how large " + called(step.node) + " is and where" +
-                                    (way.empty() ? "" : " (by way of " + way + ")") +
-                                    (own ? ": the two would wait for each other. Say it by something that the simulation doesn't move"
-                                         : ", and that is worked out itself: one simulation that goes by another's is not done yet"));
-      const S::Node& n = *nodes.Get(i);
-      x.node_id = n.id();
-      if (const auto* p = n.provenance()) {
-        if (p->file()) x.file = p->file()->str();
-        x.line = p->line();
-      }
-      ok = false;
-      break;
+    if (!refused(rows)) refused(walk.go());
+  }
+  // What takes steps, or springs, is worked out before any run is.
+  for (std::uint32_t t = 0; comp.tracks() && t < comp.tracks()->size(); ++t) {
+    const S::Track& track = *comp.tracks()->Get(t);
+    const S::Clip* steps = nullptr;
+    for (std::uint32_t c = 0; track.clips() && c < track.clips()->size() && !steps; ++c)
+      if (track.clips()->Get(c)->content_as_StepClip() || track.clips()->Get(c)->content_as_Spring()) steps = track.clips()->Get(c);
+    if (!steps || track.node() >= nodes.size()) continue;
+    std::uint32_t run = 0xFFFFFFFFu, own = run;  // of what is held at first, the way it is led
+    for (const auto& [within, by] : e.given)
+      if (e.held.count(within))
+        for (const S::StiffThing* thing : *nodes.Get(by)->kind_as_Bake()->solver_as_StiffSolver()->things())
+          if (thing->lead() == track.node()) run = by, own = thing->within();
+    Walk walk{e, run, own};
+    std::optional<Walk::Met> met;
+    const auto holds = [&](std::span<const std::uint32_t> of) {
+      if (const std::uint32_t r = walk.expressions(of, -1); r && !met) met = {r - 1, track.node(), 0, true, {}};
+    };
+    holds(e.roots.property(track.node(), track.property()));
+    for (const S::Clip* c : *track.clips()) {
+      const S::StepClip* s = c->content_as_StepClip();
+      if (s && s->step() && s->step()->outputs()) holds({s->step()->outputs()->data(), s->step()->outputs()->size()});
+      for (std::uint32_t k = 0; s && s->reads() && k < s->reads()->size(); ++k)
+        if (const std::uint32_t r = s->reads()->Get(k)->read(); r < order.read_steps.size())
+          for (const std::uint32_t step : order.read_steps[r]) walk.need(step, -1);
     }
+    if (!met) met = walk.go();
+    if (!met) continue;
+    ir::Diagnostic& x = d.add(ir::code("BAKE_NOT_DONE_YET"), "the " + std::string(S::EnumNamePropertyId(track.property())) + " of " + e.called(track.node()) + " " + goes_by(e, *met) + ", which a simulation works out, and it takes steps, by a spring or an updater, that are worked out before: " + RunReach::kSay);
+    at_node(comp, track.node(), x);
+    if (const auto* p = steps->provenance()) {
+      if (p->file()) x.file = p->file()->str();
+      x.line = p->line();
+    }
+    ok = false;
   }
   return ok;
 }

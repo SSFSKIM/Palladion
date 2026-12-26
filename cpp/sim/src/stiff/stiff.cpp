@@ -30,7 +30,8 @@ constexpr float kAllow = 1;               // the fastest swing times the small s
 constexpr std::uint32_t kAnyPairs = 1u << 23, kAnyHits = 1u << 23;
 constexpr double kFastest = 2000;         // metres a second
 constexpr std::uint32_t kNumbers = 13;    // of a body in a sample
-constexpr std::uint32_t kMostBodies = 65535;
+constexpr std::uint32_t kMostBodies = 65535, kMostParts = 65536;
+constexpr double kFarthest = 1e6;         // metres: what is further off touches nothing
 
 using Q4 = std::array<double, 4>;  // w x y z
 using V = std::array<double, 3>;
@@ -100,12 +101,22 @@ State state_of(const Fixed& f, std::uint32_t body, const StiffPose& p, const Sti
   const V arm = turned(turn, f.middle(body)), spin{s.spin[0], s.spin[1], s.spin[2]}, c = cross(spin, arm);
   return {{p.place[0] + arm[0], p.place[1] + arm[1], p.place[2] + arm[2]}, {s.speed[0] + c[0], s.speed[1] + c[1], s.speed[2] + c[2]}, spin, times(turn, f.axes[shape])};
 }
+/// Whether nobody who touches it would notice.
+bool close(const StiffPose& a, const StiffPose& b) {
+  const double way = std::hypot(double(a.place[0]) - b.place[0], double(a.place[1]) - b.place[1], double(a.place[2]) - b.place[2]);
+  double along = 0;
+  for (std::size_t k = 0; k < 4; ++k) along += double(a.turn[k]) * b.turn[k];
+  return way < 1e-4 && std::abs(along) > 1 - 1e-7;
+}
 V3 f3(const V& v) { return {float(v[0]), float(v[1]), float(v[2])}; }
 std::array<float, 4> f4(const Q4& v) { return {float(v[0]), float(v[1]), float(v[2]), float(v[3])}; }
 
 /// Whether what may fall on a sheet lies behind it, by what lies nearest.
 bool behind(const Stiff& s, std::uint32_t shape) {
   if (s.shapes[shape].points.empty() || s.shapes[shape].faces.empty()) return false;
+  for (const auto& f : s.shapes[shape].faces)
+    for (const std::uint32_t v : f)
+      if (v >= s.shapes[shape].points.size()) throw std::runtime_error("one of its faces names a point that there is not");
   const Side side(s.shapes[shape]);
   double all = 0;
   for (const StiffBody& b : s.bodies) {
@@ -136,6 +147,7 @@ Fixed fixed_of(Stiff s) {
       throw std::runtime_error("shape " + std::to_string(i) + ": " + e.what());
     }
     if (q.parts.empty()) throw std::runtime_error("shape " + std::to_string(i) + ": it has no place on its skin that could touch anything: it is thinner than a fiftieth of a hundredth of its size everywhere");
+    if (q.parts.size() > kMostParts) throw std::runtime_error("shape " + std::to_string(i) + ": its skin has " + std::to_string(q.parts.size()) + " edges and corners that could touch something, and " + std::to_string(kMostParts) + " are the most: give it a mesh with fewer points");
     Shape r{};
     r.kind = std::uint32_t(q.kind), r.by = 1, r.size = q.size, r.soft = q.soft, r.reach = q.reach, r.from = q.low, r.till = q.high;
     r.parts = std::uint32_t(parts.size()), r.part_n = std::uint32_t(q.parts.size());
@@ -176,10 +188,14 @@ Fixed fixed_of(Stiff s) {
     Motion m;
     m.X = f3(at.x), m.Q = f4(at.q);
     if (b.mass > 0) m.v = f3(at.v), m.w = f3(turned(back(at.q), at.w));
+    const auto small = [](const auto& v, double most) { return std::ranges::all_of(v, [&](float x) { return std::abs(x) <= most; }); };
+    if (!small(b.start.place, kFarthest) || !small(b.start.turn, 1e10) || !small(m.X, kFarthest) || !small(m.v, 1e10) || !small(m.w, 1e10)) throw std::runtime_error("body " + std::to_string(i) + " begins nowhere, or further off than " + std::to_string(int(kFarthest / 1000)) + " km, or goes at no speed there is");
+    const auto counts = [](float v) { return std::isnormal(v) && v > 0; };
+    if (b.mass > 0 && !(counts(r.m) && counts(r.im) && std::ranges::all_of(r.i, counts) && std::ranges::all_of(r.ii, counts))) throw std::runtime_error("body " + std::to_string(i) + " weighs so much or so little for its size that it can't be told in numbers");
     rests = rests || (b.mass > 0 && b.going == StiffSpeed{});
     out.start.push_back(m);
   }
-  out.tries = rests ? out.stiff.tries : 0;
+  out.tries = rests && out.stiff.steps ? out.stiff.tries : 0;
   out.periods = std::uint32_t(std::ceil(out.stiff.step / kPeriod - 1e-6));
   if (grids.empty()) grids.push_back(0);
   out.at = {put(out.constant, bodies), put(out.constant, shapes), put(out.constant, parts), put(out.constant, grids)};
@@ -230,14 +246,21 @@ Kernels kernels_on(gpu::Device& d) {
 struct Course {
   std::uint32_t level = 0, good = 0;  // how often the small steps are halved; easy periods since they were
   std::uint32_t awake = 1;            // bodies that don't rest
+  std::uint32_t moved = 0;            // whether something was led anywhere in the last step: where it stops, it is told once more
   std::array<float, 3> gravity{};     // as the last step had it: another wakes what rests
 };
+struct Stood {  // of a body, how the last step had it, and of one that is led where that left it
+  std::uint32_t how = 0;
+  StiffPose at;
+  bool operator==(const Stood&) const = default;
+};
+static_assert(sizeof(Stood) == 32);
 struct Kept {
   char magic[16];
   std::uint32_t bodies, touches, at;
   Course course;
 };
-constexpr char kMagic[16] = "pld.stiff/1";
+constexpr char kMagic[16] = "pld.stiff/2";
 
 // Where the counts are (stiff_scene.slang).
 constexpr std::size_t kPairs = 1, kHits = 2, kHard = 3, kStray = 4, kOver = 5, kDone = 6, kNow = 7, kSwing = 8, kAwake = 9, kFast = 10, kTable = 11, kWrong = 12, kDeep = 13, kNear = 14;
@@ -260,7 +283,8 @@ class StiffSolver final : public Solver {
   }
 
   void begin() override {
-    course_ = {}, at_ = 0, told_.clear();
+    course_ = {}, at_ = 0, told_.clear(), stood_.resize(n_);
+    for (std::uint32_t i = 0; i < n_; ++i) stood_[i] = {0, f_.stiff.bodies[i].start};
     bring(f_.start, {});
   }
 
@@ -269,21 +293,22 @@ class StiffSolver final : public Solver {
     read_given();
     const Course before = course_;
     const std::uint32_t turn = turn_;
-    wake_ = given_.gravity != course_.gravity;
+    wake_ = wake_ || given_.gravity != course_.gravity;
+    const bool run = moves_ || course_.moved;
     course_.gravity = given_.gravity;
     measures_ = {};
     float swing = 0;
     bool hard = false;
     const bool trying = at_ < f_.tries;
-    if (course_.awake || (!trying && (wake_ || moves_))) {
+    if (course_.awake || (!trying && (wake_ || run))) {
       card_->save();
       const auto undo = [&] {
-        turn_ = turn, course_ = before, how_.clear();
+        turn_ = turn, course_ = before;
         card_->load(), ready();
       };
       for (std::uint32_t done = 0; done < f_.periods; ++measures_.again) {
         if (measures_.again > 400) throw std::runtime_error("a step of the bodies did not come to an end");
-        card_->fill(o_.count + 4 * kHard, 12, ~0u), card_->fill(o_.count + 4 * kDone, 4, 0), card_->fill(o_.count + 4 * kSwing, 12, 0), card_->fill(o_.count + 4 * kDeep, 8, 0);
+        card_->fill(o_.count + 4 * kHard, 12, ~0u), card_->fill(o_.count + 4 * kDone, 4, 0), card_->fill(o_.count + 4 * kSwing, 12, 0), card_->fill(o_.count + 4 * kWrong, 12, 0);
         const std::uint32_t from = turn_;
         if (!periods(done, stop)) {
           card_->finish();
@@ -293,7 +318,8 @@ class StiffSolver final : public Solver {
         }
         const std::array<std::uint32_t, 16> count = counts();
         if (count[kTable]) throw std::runtime_error("the table of the bodies' touches was too small");
-        if (count[kWrong]) throw std::runtime_error("the bodies blew up: " + std::to_string(count[kWrong]) + " of them are no numbers");
+        // A step that was too long is taken back, whatever came of it.
+        if (count[kWrong] && (count[kHard] == ~0u || course_.level >= kFinest)) throw std::runtime_error("the bodies blew up: " + std::to_string(count[kWrong]) + " of them are no numbers");
         done += count[kDone], turn_ = from ^ (count[kDone] & 1);
         measures_.touching = count[kNear], measures_.fastest = std::bit_cast<float>(count[kFast]), course_.awake = count[kAwake];
         measures_.shortest = h_ / f_.periods / (kSmall << course_.level);
@@ -315,6 +341,7 @@ class StiffSolver final : public Solver {
       if (measures_.fastest > kFastest) throw std::runtime_error("the bodies blew up: one goes " + std::to_string(int(measures_.fastest)) + " m/s");
     }
     if (!hard && swing * 4 < .7f * kAllow && course_.level && (course_.good += f_.periods) >= kEasy) --course_.level, course_.good = 0;
+    course_.moved = led_on_, stood_ = next_;
     if (++at_ == f_.tries) stay();
     return true;
   }
@@ -368,9 +395,10 @@ class StiffSolver final : public Solver {
     Kept head{};
     std::memcpy(head.magic, kMagic, sizeof kMagic);
     head.bodies = n_, head.touches = std::uint32_t(touches.size()), head.at = at_, head.course = course_;
-    Bytes out(sizeof head + sizeof(Motion) * n_ + sizeof(Touch) * touches.size());
-    std::memcpy(out.data(), &head, sizeof head), std::memcpy(out.data() + sizeof head, now.data(), sizeof(Motion) * n_);
-    if (!touches.empty()) std::memcpy(out.data() + sizeof head + sizeof(Motion) * n_, touches.data(), sizeof(Touch) * touches.size());
+    const std::size_t each = sizeof(Motion) * n_, stood = sizeof(Stood) * n_;
+    Bytes out(sizeof head + each + stood + sizeof(Touch) * touches.size());
+    std::memcpy(out.data(), &head, sizeof head), std::memcpy(out.data() + sizeof head, now.data(), each), std::memcpy(out.data() + sizeof head + each, stood_.data(), stood);
+    if (!touches.empty()) std::memcpy(out.data() + sizeof head + each + stood, touches.data(), sizeof(Touch) * touches.size());
     return out;
   }
 
@@ -378,12 +406,13 @@ class StiffSolver final : public Solver {
     Kept head{};
     if (kept.size() < sizeof head) throw std::runtime_error("no state of these bodies");
     std::memcpy(&head, kept.data(), sizeof head);
-    if (std::memcmp(head.magic, kMagic, sizeof kMagic) != 0 || head.bodies != n_ || head.touches > kAnyHits || head.course.level > kFinest || kept.size() != sizeof head + sizeof(Motion) * n_ + sizeof(Touch) * std::uint64_t(head.touches))
+    if (std::memcmp(head.magic, kMagic, sizeof kMagic) != 0 || head.bodies != n_ || head.touches > kAnyHits || head.course.level > kFinest || kept.size() != sizeof head + (sizeof(Motion) + sizeof(Stood)) * n_ + sizeof(Touch) * std::uint64_t(head.touches))
       throw std::runtime_error("no state of these bodies");
     std::vector<Motion> now(n_);
     std::vector<Touch> touches(head.touches);
     std::memcpy(now.data(), kept.data() + sizeof head, sizeof(Motion) * n_);
-    if (head.touches) std::memcpy(touches.data(), kept.data() + sizeof head + sizeof(Motion) * n_, sizeof(Touch) * touches.size());
+    stood_.resize(n_), std::memcpy(stood_.data(), kept.data() + sizeof head + sizeof(Motion) * n_, sizeof(Stood) * n_);
+    if (head.touches) std::memcpy(touches.data(), kept.data() + sizeof head + (sizeof(Motion) + sizeof(Stood)) * n_, sizeof(Touch) * touches.size());
     if (head.touches > most_hits_) most_hits_ = std::min(head.touches + head.touches / 2, kAnyHits), make_room();
     course_ = head.course, at_ = head.at, told_.clear();
     bring(now, touches);
@@ -444,14 +473,19 @@ class StiffSolver final : public Solver {
     push(k_.stay, {}, {groups_});
     card_->fill(o_.count + 4 * kNow, 4, 0);
     ready();
-    course_ = {0, 0, 1, course_.gravity}, told_.clear();
+    course_ = {0, 0, 1, 0, course_.gravity}, told_.clear();
     card_->finish();
   }
 
   void read_given() {
-    roles_.assign(n_, 0), led_.clear(), moves_ = false;
+    roles_.assign(n_, 0), led_.clear(), led_on_ = wake_ = false, next_ = stood_;
+    for (Stood& s : next_) s.how = 0;
     for (const StiffLed& l : given_.led) {
       if (l.body >= n_) throw std::runtime_error("a step of stiff bodies names a body that there is not");
+      if (roles_[l.body]) throw std::runtime_error("a step of stiff bodies says twice how body " + std::to_string(l.body) + " is led");
+      for (const auto& v : {l.at0.place, l.at1.place, l.going0.speed, l.going0.spin, l.going1.speed, l.going1.spin, l.push, l.twist})
+        for (const float x : v)
+          if (!std::isfinite(x)) throw std::runtime_error("a step of stiff bodies leads body " + std::to_string(l.body) + " nowhere, or pushes it by no number");
       Led r;
       r.how = std::uint32_t(l.how), r.push = l.push, r.twist = l.twist;
       if (l.how == StiffLed::How::Led || l.how == StiffLed::How::Thrown) {
@@ -465,14 +499,19 @@ class StiffSolver final : public Solver {
         r.x0 = f3(a.x), r.v0 = f3(a.v), r.x1 = f3(b.x), r.v1 = f3(b.v), r.q0 = f4(a.q), r.r0 = rate(a, 1), r.q1 = f4({side * b.q[0], side * b.q[1], side * b.q[2], side * b.q[3]}), r.r1 = rate(b, side);
       }
       // What is led stands still where nothing of it changes: then the others may rest on it.
-      moves_ = moves_ || (l.how == StiffLed::How::Led ? !(l.at0 == l.at1 && l.going0 == StiffSpeed{} && l.going1 == StiffSpeed{}) : l.push != V3{} || l.twist != V3{});
+      led_on_ = led_on_ || (l.how == StiffLed::How::Led ? !(l.at0 == l.at1 && l.going0 == StiffSpeed{} && l.going1 == StiffSpeed{}) : l.push != V3{} || l.twist != V3{});
       led_.push_back(r), roles_[l.body] = std::uint32_t(led_.size());
     }
-    // Who is let go or comes in this step doesn't rest yet.
-    std::vector<std::uint8_t> how(n_, 0);
-    for (const StiffLed& l : given_.led) how[l.body] = std::uint8_t(l.how);
-    if (how != how_) moves_ = true;
-    how_ = std::move(how);
+    // Who is let go or comes in this step doesn't rest yet. And what stood on or leaned against one that is gone, or that is elsewhere
+    // at once, does no longer: nothing touches there that could tell it.
+    moves_ = led_on_;
+    for (const StiffLed& l : given_.led) {
+      Stood& s = next_[l.body];
+      s.how = std::uint32_t(l.how);
+      wake_ = wake_ || (l.how == StiffLed::How::Away ? stood_[l.body].how != s.how : l.how == StiffLed::How::Led && !close(l.at0, s.at));
+      if (l.how == StiffLed::How::Led) s.at = l.at1;
+    }
+    for (std::uint32_t i = 0; i < n_ && !moves_; ++i) moves_ = next_[i].how != stood_[i].how;
   }
 
   void write_record(std::span<std::byte> to, const Card::Places& p) const {
@@ -560,11 +599,11 @@ class StiffSolver final : public Solver {
   std::uint32_t most_pairs_ = 0, most_hits_ = 0, table_ = 0;
   Course course_;
   std::uint32_t turn_ = 0, at_ = 0;
-  bool wake_ = false, moves_ = false, sent_ = false;
+  bool wake_ = false, moves_ = false, led_on_ = false, sent_ = false;
   StiffGiven given_;
   std::vector<std::uint32_t> roles_;
   std::vector<Led> led_;
-  std::vector<std::uint8_t> how_;
+  std::vector<Stood> stood_, next_;
   std::vector<float> told_;  // the last sample that this solver gave
   Measures measures_;
 };

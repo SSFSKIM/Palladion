@@ -112,6 +112,46 @@ TEST(Solid, PiecesAreOneAndHollowsAreEmpty) {
   EXPECT_LT(h.soft, .0046f) << "as its wall is thin";
 }
 
+// A hollow block a metre long whose walls are 4 mm thick: a grid sees them all the same.
+TEST(Solid, AThinWallIsThere) {
+  StiffShape s;
+  s.kind = StiffShape::Kind::Mesh;
+  const std::array<float, 3> half{.5f, .4f, .385f};
+  for (int in = 0; in < 2; ++in) {
+    const std::uint32_t from = std::uint32_t(s.points.size());
+    for (int k = 0; k < 8; ++k) {
+      std::array<float, 3> p;
+      for (std::size_t a = 0; a < 3; ++a) p[a] = (k >> a & 1 ? 1.f : -1.f) * (half[a] - (in ? .004f : 0.f));
+      s.points.push_back(p);
+    }
+    constexpr std::uint32_t kFaces[12][3]{{0, 2, 1}, {1, 2, 3}, {4, 5, 6}, {5, 7, 6}, {0, 1, 4}, {1, 5, 4}, {2, 6, 3}, {3, 6, 7}, {0, 4, 2}, {2, 4, 6}, {1, 3, 5}, {3, 7, 5}};
+    for (const auto& f : kFaces) s.faces.push_back({from + f[0], from + f[in ? 2 : 1], from + f[in ? 1 : 2]});
+  }
+  const Solid q = solid_of(s);
+  // Along each of the main axes through the middle, how deep the far says the wall is at most.
+  for (std::size_t a = 0; a < 3; ++a) {
+    float most = 1;
+    for (int i = 0; i < 4000; ++i) {
+      std::array<double, 3> at{};
+      at[a] = double(q.low[a]) + (double(q.high[a]) - q.low[a]) * (.98 + .02 * i / 4000);
+      const auto& g = q.far;
+      std::array<std::uint32_t, 3> b, c;
+      std::array<double, 3> f;
+      for (std::size_t k = 0; k < 3; ++k) {
+        const double x = (at[k] - g.low[k]) / g.cell;
+        b[k] = std::min(std::uint32_t(x) / 8, g.across[k] - 1), f[k] = x - 8. * b[k], c[k] = std::min(std::uint32_t(f[k]), 7u), f[k] -= c[k];
+      }
+      const std::uint32_t t = g.table[b[0] + g.across[0] * (b[1] + g.across[1] * b[2])];
+      if (t == ~0u) continue;
+      double d = 0;
+      for (int k = 0; k < 8; ++k)
+        d += g.fine[729 * t + c[0] + (k & 1) + 9 * (c[1] + (k >> 1 & 1) + 9 * (c[2] + (k >> 2 & 1)))] * (k & 1 ? f[0] : 1 - f[0]) * (k & 2 ? f[1] : 1 - f[1]) * (k & 4 ? f[2] : 1 - f[2]);
+      most = std::min(most, float(d));
+    }
+    EXPECT_LT(most, -5e-4f) << a;
+  }
+}
+
 TEST(Solid, WhatHasNoInsideHasNoWeight) {
   StiffShape s = block(.1, .1, .1, 0);
   s.faces.pop_back();

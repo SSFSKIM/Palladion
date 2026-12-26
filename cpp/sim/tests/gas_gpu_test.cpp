@@ -179,6 +179,27 @@ TEST(Gas, ItDoesNotShowWhenItGotMoreRoom) {
 }
 
 // A puff of smoke far colder than the air goes down as one that is hotter goes up.
+TEST(Gas, HeatRisesAgainstWhatPulls) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  const auto middle = [&](std::array<float, 3> gravity) {
+    Gas g = chimney(kSteps, .05);
+    g.bodies.clear(), g.sources[0].shape = 1, g.shapes[1].size = {.7f, 0, 0};
+    const auto plan = gas_plan(g, [&](std::uint32_t n) {
+      GasGiven w = blown(n, 2);
+      w.gravity = gravity, w.winds.clear(), w.poses[1] = stands(2, 0, 4), w.flows[0].v0 = w.flows[0].v1 = {}, w.flows[0].heat0 = w.flows[0].heat1 = 100;
+      return w;
+    });
+    const auto s = plan->solver(d.get());
+    s->begin();
+    for (std::uint32_t n = 1; n <= kSteps; ++n) s->step(plan->given(n), {});
+    return moment(s->samples().at(0).bytes);
+  };
+  const Moment up = middle({0, 0, -9.81f}), along = middle({-9.81f, 0, 0}), none = middle({0, 0, 0});
+  EXPECT_NEAR(up.high - none.high, along.along - none.along, .05);
+  EXPECT_GT(along.along, none.along + .1);
+  EXPECT_NEAR(along.high, none.high, .02);
+}
+
 TEST(Gas, SmokeColderThanTheAirSinks) {
   PLD_GPU_OPEN(d, gpu::testkit::options());
   const auto high = [&](float heat) {

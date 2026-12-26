@@ -15,6 +15,26 @@ bool check_bakes(const schema::ScenePackage& package, ir::Diagnostics& diagnosti
 /// Of a package that check_bakes finds nothing wrong with: nothing that a run reads of the scene hangs on where the points are that
 /// a run makes, its own (BAKE_INVALID) or another (BAKE_NOT_DONE_YET), by whatever reads lie between. A run is named by what the
 /// scene says before anything of it is there, so such a value would be another one each time. `order`: the package's read graph.
+/// But the way a stiff thing is led may go by where that thing is, or another of the run that may be held, as that is known while it is
+/// held: led_by_others. And no track that takes steps goes by a run, all of which are worked out after it (BAKE_NOT_DONE_YET).
 bool check_bake_reads(const schema::ScenePackage& package, const Graph& graph, const ReadGraph& order, ir::Diagnostics& diagnostics);
+
+/// Of each thing of the run of stiff bodies that node `run` is, which others of it the way that it is led goes by (their StiffThing.within):
+/// right as long as those are held.
+std::vector<std::vector<std::uint32_t>> led_by_others(const SceneEvaluator& scene, std::uint32_t run);
+
+/// Whether what is evaluated goes by what a run gives.
+class RunReach {
+ public:
+  static constexpr const char* kSay = "have it follow without them, as what is placed by .live does";
+  RunReach(const schema::Composition& composition, const Graph& graph, const ReadGraph& order);
+  ~RunReach();
+  /// The steps at `positions` of the order, and all that they wait for: the first thing of a run among these, in words that follow a name.
+  std::optional<std::string> from(std::span<const std::uint32_t> positions) const;
+  struct Impl;
+
+ private:
+  std::unique_ptr<Impl> impl_;
+};
 
 }  // namespace palladion::eval

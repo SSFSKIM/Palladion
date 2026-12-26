@@ -92,7 +92,7 @@ void gasFlow(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID, uint li : SV_Gr
         // Air of one density has the push of air that is a little lighter: what is far lighter still has to push the air round it away,
         // so a ball of it climbs with (1 - r) / (r + 1/2) of the weight for the density r of its own, and not with 1 / r - 1.
         const float hot = stuff(P.b)[k2 + 1];
-        a.z += longer * (G.lift * hot / max(1 + G.soft * hot, .5) - G.weight * stuff(P.b)[k2]);
+        a += longer * (G.lift * hot / max(1 + G.soft * hot, .5) - G.weight * stuff(P.b)[k2]) * float3(G.up[0], G.up[1], G.up[2]);
         const float3 mid = u + .5 * a;
         float3 post = u + a;
         const float tau = .5 + 3 * G.nu / longer;

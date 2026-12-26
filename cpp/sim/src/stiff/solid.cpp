@@ -460,7 +460,8 @@ Solid mesh(const StiffShape& shape, double cells) {
   Skin skin{p, faces, far, longest, {}};
   for (const Face& f : faces) skin.out.push_back(unit(cross(sub(p[f[1]], p[f[0]]), sub(p[f[2]], p[f[0]]))));
   skin.soft = kSoft * longest;
-  skin.soft = std::clamp(kOfWall * wall_of(skin), .1 * skin.soft, skin.soft);
+  const double wall = wall_of(skin);
+  skin.soft = std::clamp(kOfWall * wall, .1 * skin.soft, skin.soft);
   s.soft = float(skin.soft);
   std::vector<double> bends;
   edges_of(skin, s.parts, bends);
@@ -472,7 +473,12 @@ Solid mesh(const StiffShape& shape, double cells) {
   const std::size_t edges = s.parts.size();
   rounded(skin, bends, s.parts);
   share(s.parts, edges);
-  s.far = gas::distances_of(far, {s.low[0], s.low[1], s.low[2]}, {s.high[0], s.high[1], s.high[2]}, float(longest / cells));
+  // A wall is seen by the grid where some of its places lie inside of it: they lie closer for a thin one, and one that is thinner still
+  // is felt as thick as they show, by a five hundredth of the whole at most.
+  cells = std::clamp(2.5 * longest / std::max(wall, 1e-9 * longest), cells, 256.);
+  const double grown = std::max(0., .75 * longest / cells - .5 * wall);
+  const std::function<double(const V&)> felt = [&](const V& at) { return pieces(at) - grown; };
+  s.far = gas::distances_of(felt, {s.low[0], s.low[1], s.low[2]}, {s.high[0], s.high[1], s.high[2]}, float(longest / cells));
   return s;
 }
 

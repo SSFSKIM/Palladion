@@ -12,6 +12,13 @@ namespace palladion::eval::test {
 /// A package whose properties are set anew, or go over.
 struct Changing : Package {
   using Package::Package;
+  /// A read of a node, for an expression of the package.
+  E read(std::uint32_t node, S::ReadChannel channel, std::uint32_t component, S::PropertyId property = S::PropertyId::Translation, bool captured = false) {
+    auto r = std::make_unique<S::ReadT>();
+    r->node = node, r->channel = channel, r->component = component, r->property = property, r->captured = captured;
+    pkg->composition->reads.push_back(std::move(r));
+    return b.read(std::uint32_t(pkg->composition->reads.size() - 1));
+  }
   void set(std::uint32_t node, S::PropertyId id, std::vector<double> v) {
     std::erase_if(pkg->composition->nodes[node]->properties, [&](const auto& p) { return p->id == id; });
     base(node, id, constant(std::move(v)));
@@ -269,6 +276,28 @@ struct Blocks : Changing {
     hold(0, std::move(held));
     this->t().root = frames(length);
     if (until) turns(pin, S::PropertyId::Strength, {1}, {0}, until, until);
+  }
+  /// Where one is by its row alone, a value of column 0 of the table.
+  E row(std::uint32_t i, std::uint32_t component, std::uint32_t of = 0xFFFFFFFFu) {
+    S::ColumnReadT r;
+    r.table = of == 0xFFFFFFFFu ? table : of, r.column = 0, r.component = component;
+    pkg->composition->column_reads.push_back(std::make_unique<S::ColumnReadT>(r));
+    return b.column(std::uint32_t(pkg->composition->column_reads.size() - 1), b.constant(i));
+  }
+  /// As the SDK says it: while the pin holds, block i is where its lead is.
+  void led(std::uint32_t i) {
+    std::vector<std::uint32_t> at;
+    for (std::uint32_t k = 0; k < 3; ++k)
+      at.push_back(b.op(ExprOp::Select, b.op(ExprOp::Lt, b.constant(0), read(pin, S::ReadChannel::Property, 0, S::PropertyId::Strength)), read(leads[i], S::ReadChannel::Property, k), row(i, k)).id);
+    std::erase_if(pkg->composition->nodes[blocks[i]]->properties, [](const auto& p) { return p->id == S::PropertyId::Translation; });
+    base(blocks[i], S::PropertyId::Translation, expr(at));
+  }
+  /// One more part of block i, on top of it.
+  std::uint32_t part(std::uint32_t i) {
+    const std::uint32_t on = cube({0, 0, .75}, {.5, .5, .5});
+    pkg->composition->nodes[on]->parent = std::int32_t(blocks[i]);
+    thing(i).of.push_back(on);
+    return on;
   }
   S::BakeT& run() { return *pkg->composition->nodes[bake]->kind.AsBake(); }
   S::StiffThingT& thing(std::size_t i) { return *run().solver.AsStiffSolver()->things[i]; }

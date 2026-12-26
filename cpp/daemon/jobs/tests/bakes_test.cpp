@@ -761,6 +761,15 @@ TEST(Loose, ARunThatCannotBeIsRefusedByWhatIsWrongWithIt) {
       {[](Blocks& f) { f.turns(f.blocks[1], P::Scale, {1, 1, 1}, {2, 2, 2}, 10, 20); }, "keeps its size"},
       {[](Blocks& f) { f.turns(f.floor, P::Scale, {4, 4, .1}, {5, 5, .1}, 10, 20); }, "grows, shrinks or is stretched"},
       {[](Blocks& f) { f.turns(f.pin, P::Strength, {0}, {1}, 10, 12); }, "is taken hold of again"},
+      {[](Blocks& f) { f.turns(f.leads[0], P::Translation, {0, 0, 1}, {0, 0, 2}, 0, 1); }, "is moved by hand at"},
+      {[](Blocks& f) { f.turns(f.part(0), P::Angle, {0}, {1}, 10, 20); }, "which moves, turns or grows beside the rest of it at"},
+      {[](Blocks& f) { f.turns(f.blocks[0], P::Skew, {0, 0, 0}, {1, 0, 0}, 10, 20); }, "which is skewed otherwise at"},
+      {[](Blocks& f) { f.thing(1).of.push_back(f.surface(f.blocks[1], f.b.param(0), f.b.param(1), f.b.param(0) * f.b.time())); }, "which changes its shape at"},
+      {[](Blocks& f) { E e = f.row(0, 2); f.base(f.floor, P::Angle, expr({e.id})); }, "goes by the rows of Loose"},
+      {[](Blocks& f) { E e = f.read(f.blocks[0], S::ReadChannel::PointsBox, 2); f.base(f.floor, P::Angle, expr({e.id})); }, "goes by where Box"},
+      {[](Blocks& f) { E e = f.row(0, 2); f.base(f.blocks[1], P::Visible, expr({e.id})); }, "is worked out from the Visible of Box"},
+      {[](Blocks& f) { E e = f.row(0, 2); f.base(f.part(1), P::Angle, expr({e.id})); }, "is worked out from the Angle of Box"},
+      {[](Blocks& f) { E e = f.read(f.blocks[0], S::ReadChannel::PointsBox, 2); f.base(f.leads[1], P::Angle, expr({e.id})); }, "is worked out from where Group"},
   };
   for (const auto& [change, why] : cases) {
     Blocks f;
@@ -788,6 +797,65 @@ TEST(Loose, AStepsNameHangsOnAllThatActsOnTheStepAndOnWhatCameBefore) {
   EXPECT_EQ(held, stiff_names([](Blocks& f) { f.set(f.floor, P::Visible, {0}); }, 10)) << "what is hidden stands in the way too";
   EXPECT_EQ(shared(held, stiff_names([](Blocks& f) { f.turns(f.leads[1], P::Translation, {0, 0, .4}, {1, 0, .4}, 5, 10); }, 10)), 24u + 6) << "and moved by hand";
   EXPECT_EQ(shared(held, stiff_names([](Blocks& f) { f.thing(1).goes = std::make_unique<S::ResourceRef>(f.ref(palladion::eval::test::column_data(std::vector<float>{1, 0, 0, 0, 0, 0}))); }, 10)), 24u + 11) << "thrown as it is let go";
+}
+
+// What is held is where its lead is, so the way that it is led may go by where it is; and by where another is that is held as long.
+TEST(Loose, WhatIsHeldMayBeMovedFromWhereItIs) {
+  const auto moved = [](std::uint32_t by, bool both) {
+    Blocks f(3, 30, 10);
+    f.led(1), f.led(2);
+    if (!both) f.held().points = nullptr, f.run().reads.pop_back(), f.hold(0, {1});
+    const std::uint32_t way = f.frames(5);
+    f.t().root = f.par({f.t().root, way});
+    S::ProgressClipT to;
+    to.value = std::make_unique<S::ExprRefT>();
+    to.value->outputs = {(f.b.param(1) + f.b.param(0)).id, f.b.param(2).id, (f.b.param(3) + f.b.param(0) * f.read(f.blocks[by], S::ReadChannel::PointsBox, 2, P::Translation, true)).id};
+    S::ClipContentUnion u;
+    u.Set(std::move(to));
+    f.clip(f.leads[1], P::Translation, way, std::move(u), S::ClipMode::Absolute);
+    return refused(f);
+  };
+  EXPECT_EQ(moved(1, true), "");
+  EXPECT_EQ(moved(2, true), "");
+  EXPECT_NE(moved(2, false).find("is let go at"), std::string::npos) << moved(2, false);
+}
+
+// Steps are taken before any run is there.
+TEST(Loose, WhatTakesStepsGoesByNoRun) {
+  const auto said = [](const std::function<std::vector<std::uint32_t>(Blocks&)>& step, bool spring = false) {
+    Blocks f;
+    const std::uint32_t follower = f.group();
+    f.base(follower, P::Translation, constant({0, 0, 0}));
+    const auto to = step(f);
+    if (spring) f.spring(follower, P::Translation, f.t().root, expr(to), 100, 20);
+    else f.step(follower, P::Translation, f.t().root, to);
+    return refused(f);
+  };
+  const auto high = [](Blocks& f) { return std::vector{f.b.constant(0).id, f.b.constant(0).id, f.read(f.blocks[0], S::ReadChannel::PointsBox, 2).id}; };
+  const auto by_row = [](Blocks& f) { return std::vector{f.b.constant(0).id, f.b.constant(0).id, f.row(0, 2).id}; };
+  EXPECT_NE(said(high).find("goes by where Box"), std::string::npos) << said(high);
+  EXPECT_NE(said(high).find("it takes steps"), std::string::npos) << said(high);
+  EXPECT_NE(said(by_row, true).find("goes by the rows of Loose"), std::string::npos) << said(by_row, true);
+  EXPECT_EQ(said([](Blocks& f) { return std::vector{f.b.constant(0).id, f.b.constant(0).id, f.read(f.floor, S::ReadChannel::PointsBox, 2).id}; }), "");
+}
+
+TEST(Loose, ItGoesInTheTimeOfTheLayerThatItLiesIn) {
+  Blocks f(2, 30);
+  f.run().gives.clear(), f.run().solver.AsStiffSolver()->things.clear(), f.run().reads.pop_back();
+  const auto [copies, its] = f.more({1, 2}, 1);  // whose table lies elsewhere
+  auto e = std::make_unique<S::ExprRefT>();
+  e->outputs = {(f.b.time() * f.b.constant(.5)).id};
+  f.pkg->composition->nodes[copies]->own_time = std::move(e);
+  EXPECT_EQ(names(packed(f)).size(), 1u + 24 + 15);
+}
+
+TEST(Loose, ARunOfItsFirstMomentAloneAndOfThingsThatAreWeighed) {
+  Blocks f(2, 30);
+  f.run().steps = 0, f.t().root = f.frames(1);
+  EXPECT_NO_THROW(names(packed(f)));
+  Blocks g(2, 30);
+  g.thing(0).masses = std::make_unique<S::ResourceRef>(g.ref(palladion::eval::test::column_data(std::vector<float>{2})));  // and the second, of the same shape, by its stuff
+  EXPECT_EQ(refused(g), "");
 }
 
 TEST(Loose, WhatReachesIntoAnotherIsSaidByName) {

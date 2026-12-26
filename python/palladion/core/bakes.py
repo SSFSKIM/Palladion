@@ -208,6 +208,9 @@ def _let_loose(core, run: Loose, things: list[Node]) -> None:
         raise SceneInvalid(f"P.Loose: {things[0].type_name} and {odd.type_name} don't lie in the same group: what is loose together goes in one space. Add them all to the scene itself", odd.site)
     step = core.frame * max(1, math.ceil(FLICKS_PER_SECOND / core.frame / 60 - 1e-9))  # what is knocked turns at once: a sample a frame up to 60 a second
     copied = [n for n in things if n.loose.copied is not None]
+    for n in things:
+        if (pin := n.loose.pin) is not None and pin.parent is None:
+            core.root.add(pin)
     for n in copied:
         _place_copies(n, step)
     tables, leads = tuple(n.table for n in copied), []
@@ -255,8 +258,6 @@ def _let_go_by_rows(core, space: Node, things: list[Node], step: int) -> tuple[T
             place = [a - b for a, b in zip(place, off, strict=True)]
         pin = n.loose.pin
         if pin is not None:
-            if pin.parent is None:
-                core.root.add(pin)
             held = pin.read("strength") > 0
             place = [X.where(held, lead.read("translation", k), v) for k, v in enumerate(place)]
             q, half = [lead.read("rotation", k) for k in range(4)], .5 * lead.read("angle")
@@ -320,6 +321,8 @@ def _skins(emitter, n: Node, things: tuple[Node, ...], does: str, but: frozenset
                 found = True
                 continue
             stack.extend(reversed(q.children))
+            if does != "has" and (copies := next((a for a in _above(q) if isinstance(a, Copies)), None)) is not None:
+                raise NotImplementedError(f"P.{n.type_name}: {copies.type_name}, which it {does}, is copied, and that is not worked out yet: only what stands for itself is. Say each of them, P.Group(*[thing.copy().move_to(place) for place in places])")
             if isinstance(q, Surface) and q is not n:
                 if q.__dict__.get("cloth") is not None:
                     raise NotImplementedError(f"P.{n.type_name}: that it {does} a cloth is not worked out yet")
@@ -327,6 +330,13 @@ def _skins(emitter, n: Node, things: tuple[Node, ...], does: str, but: frozenset
         if not found:
             raise SceneInvalid(f"P.{n.type_name}: {named.type_name}, which it {does}, has no surface", n.site)
     return list(out.values())
+
+
+def _above(n: Node):
+    """It and all that holds it."""
+    while n is not None:
+        yield n
+        n = n.parent
 
 
 def _numbers(emitter, a) -> int:

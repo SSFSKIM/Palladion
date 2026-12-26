@@ -75,7 +75,8 @@ void stiffFind(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {
         if (at >= G.maxHits) continue;
         Touch t;
         t.a = ia, t.b = ib, t.part = k, t.s = s, t.held = -1, t.back = 0, t.was = 0, t.rub = to(0);
-        t.over = max(p.r - best, 0);  // who comes near is found before he touches, so this one was put there
+        // Who comes near is found before he touches, so this one was put there; unless he came so far in the last small step of a period.
+        t.over = p.r - best > 1.5 * (pa.fast + pb.fast) * G.dt ? max(p.r - best, 0) : 0;
         list()[at] = t;
     }
 }
@@ -221,9 +222,9 @@ void stiffTouch(uint2 id2 : SV_DispatchThreadID) {
     const float3 wa = of(a.w) + turned(da, of(a.w)), wb = of(b.w) + turned(db, of(b.w));
     const float3 v = of(a.v) + cross(rows(pa.r, wa), ca) - of(b.v) - cross(rows(pb.r, wb), cb);
     const float vn = dot(v, n), h = G.dt;
+    // One that would be through a wall in a step: shorter ones.
+    if (G.most == 0 && -vn * h > .35 * r && d - vn * h > 0) InterlockedMin(G.count[HARD], P.at);
     if (d < -.05 * r) {
-        // One that would be through a wall in a step: shorter ones.
-        if (G.most == 0 && -vn * h > .35 * r && d - vn * h > 0) InterlockedMin(G.count[HARD], P.at);
         if (t.held >= 0 || t.was != 0 || drawn(p)) {
             if ((ra || rb) && t.was * (ra ? ba.im : bb.im) > kLoad) InterlockedMax(G.stirred[ra ? t.a : t.b], 1u);
             t.held = -1, t.was = 0, t.rub = to(0), list()[i] = t;
@@ -287,14 +288,16 @@ void stiffTouch(uint2 id2 : SV_DispatchThreadID) {
         if (abs(all - t.was) * (ra ? ba.im : bb.im) > kLoad) InterlockedMax(G.stirred[ra ? t.a : t.b], 1u);
     } else t.was = all;
     list()[i] = t;
-    if (fa && !ra) {
+    // One that rests takes what is more than it bore, and has it if that wakes it.
+    const float more = all > t.was ? (all - t.was) / all : 0, ta = ra ? more : 1, tb = rb ? more : 1;
+    if (fa && ta > 0) {
         float3 l = back(pa.r, cross(ca, push) + twist);
         l += turned(-da, l);
-        give(t.a, push * ba.im, l * of(ba.ii) * sa.reach);
+        give(t.a, push * (ba.im * ta), l * of(ba.ii) * (sa.reach * ta));
     }
-    if (fb && !rb) {
+    if (fb && tb > 0) {
         float3 l = back(pb.r, cross(cb, push) + twist);
         l += turned(-db, l);
-        give(t.b, -push * bb.im, -l * of(bb.ii) * sb.reach);
+        give(t.b, -push * (bb.im * tb), -l * of(bb.ii) * (sb.reach * tb));
     }
 }

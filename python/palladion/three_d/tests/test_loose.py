@@ -107,6 +107,40 @@ def test_what_cannot_be_loose_is_refused_by_name():
         P.Loose(box)
 
 
+def test_each_dict_takes_groups_and_nothing_else():
+    a, b, floor = P.Box(.1, .1, .1), P.Box(.1, .1, .1).shift((1, 0, 0)), P.Box(4, 4, .1).shift((0, 0, -1))
+    pair, scene = P.Group(a, b), P.Scene()
+    scene.add(floor, P.Loose(pair, touches=floor, kind={pair: "steel"}, bounce={pair: .9}, velocity={pair: (1, 0, 0)}, mass={b: 2}))
+    scene.play(P.Wait(1))
+    p = Package(scene)
+    _, (first, second) = things(p)
+    assert first.Bounce() == second.Bounce() == .9 and first.Density() == 7850 and p.numbers(second.Goes(), 6)[0, 0] == 1 and second.Masses() and not first.Masses()
+    for name, value in dict(velocity=(1, 0, 0), mass=1, friction=1, bounce=1, spin=(0, 0, 1)).items():
+        with pytest.raises(DiagnosticError, match="none of its things"):
+            P.Loose(P.Box(1, 1, 1), **{name: {floor: value}})
+
+
+def test_a_group_that_holds_together_is_let_go_by_its_name():
+    hammer = P.Group(P.Cylinder(radius=.02, height=.3), P.Box(.12, .05, .05).shift((0, 0, .15)))
+    scene = P.Scene()
+    loose = P.Loose(hammer, together=hammer, held=hammer)
+    scene.add(loose)
+    scene.play(P.Wait(1))
+    loose.release(hammer)
+    scene.play(P.Wait(1))
+    p = Package(scene)
+    assert sum(isinstance(r, fb.BakePin) for r in p.reads(things(p)[0])) == 1
+
+
+def test_what_is_copied_stands_in_no_ones_way_yet():
+    pegs = P.Copies(P.Sphere(radius=.05), P.Rows(place=[(0, 0, 0), (1, 0, 0)]))
+    scene = P.Scene()
+    scene.add(pegs, P.Loose(P.Sphere(radius=.1).shift((0, 0, 1)), touches=pegs))
+    scene.play(P.Wait(1))
+    with pytest.raises(NotImplementedError, match="is copied"):
+        Package(scene)
+
+
 def heap(**columns):
     columns = {"place": np.array([[0, 0, 1], [1, 0, 1], [2, 0, 1.5]]), **columns}
     coin, ball = P.Cylinder(radius=.1, height=.02), P.Group(P.Sphere(radius=.05), P.Sphere(radius=.05).shift((.05, 0, 0)))
@@ -147,6 +181,31 @@ def test_copies_are_let_go_together():
     p = Package(scene)
     (pin,) = [r for r in p.reads(things(p)[0]) if isinstance(r, fb.BakePin)]
     assert list(p.rows(pin.Points())) == [0, 1, 2]
+
+
+def test_copies_that_stay_held():
+    scene = P.Scene(fps=30)
+    _, _, copies = heap()
+    scene.add(P.Loose(copies, held=copies))
+    scene.play(P.Wait(1))
+    p = Package(scene)
+    assert sum(isinstance(r, fb.BakePin) for r in p.reads(things(p)[0])) == 1
+
+
+def test_what_is_said_of_copies_goes_over_what_one_is_made_of():
+    coin, _, copies = heap()
+    scene = P.Scene()
+    scene.add(P.Loose(copies, kind={coin: "gold"}, bounce=.8, friction=.1))
+    scene.play(P.Wait(1))
+    _, (coins, balls) = things(Package(scene))
+    assert coins.Density() == 19300 and coins.Bounce() == balls.Bounce() == pytest.approx(.8) and coins.Friction() == pytest.approx(.1)
+
+
+def test_two_copies_of_the_same_rows_are_refused():
+    rows = P.Rows(place=[(0, 0, 0), (1, 0, 0)])
+    a, b = P.Copies(P.Sphere(radius=.1), rows), P.Copies(P.Box(.1, .1, .1), rows)
+    with pytest.raises(DiagnosticError, match="its own P.Rows"):
+        P.Loose(a, b)
 
 
 def test_copies_that_cannot_be_loose_are_refused_by_name():

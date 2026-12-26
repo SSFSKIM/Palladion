@@ -1,3 +1,4 @@
+#include "node_marks.h"
 #include "palladion/eval/copies.h"
 
 #include <array>
@@ -29,13 +30,12 @@ std::string named(const S::Composition& comp, std::uint32_t node) {
 /// f(node) of every node that `outputs` reach, each once.
 template <class F>
 void each_reached(const Graph& graph, std::span<const std::uint32_t> outputs, F&& f) {
-  std::vector<char> met(graph.nodes.size(), 0);
+  NodeMarks met(graph.nodes.size());
   std::vector<std::uint32_t> stack(outputs.begin(), outputs.end());
   while (!stack.empty()) {
     const std::uint32_t x = stack.back();
     stack.pop_back();
-    if (x >= graph.nodes.size() || met[x]) continue;
-    met[x] = 1;
+    if (x >= graph.nodes.size() || !met.mark(x)) continue;
     f(graph.nodes[x]);
     for (std::uint32_t o : graph.nodes[x].operands()) stack.push_back(o);
   }

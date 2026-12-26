@@ -44,8 +44,9 @@ struct Scene {
   std::uint64_t m0, m1, s0, s1, most, flow, bricks, list, count, air, poses, pours, shapes, sources, grids, out;
   std::uint32_t pool, flows, first, ground, shape_n, source_n, solids, steps;
   float cell, lift, weight, les, nu, rate, to_cells, soft;
+  std::array<float, 4> up;
 };
-static_assert(sizeof(Scene) == 192);
+static_assert(sizeof(Scene) == 208);
 struct Push {
   std::uint64_t scene = 0;
   std::uint32_t start = 0, flip = 0, up_old = 0, mix = 0, b = 0, c = 0, when = 0, none = 0;

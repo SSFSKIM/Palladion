@@ -216,12 +216,154 @@ TEST(Stiff, AKnockGivesBackWhatTheStuffDoes) {
   const auto at = all_of(*plan, *d);
   for (std::size_t i = 1; i < s.bodies.size(); ++i) {
     std::size_t low = 0;
-    while (at[low + 1][i].at[2] < at[low][i].at[2] || low < 5) ++low;
+    while (low + 1 < at.size() && (at[low + 1][i].at[2] < at[low][i].at[2] || low < 5)) ++low;
+    ASSERT_LT(low + 1, at.size()) << i << " never turned round";
     float high = 0;
     for (std::size_t n = low; n < at.size() && (n < low + 3 || at[n][i].at[2] >= at[n - 1][i].at[2]); ++n) high = std::max(high, at[n][i].at[2]);
     const float share = s.bodies[i].bounce;
     EXPECT_NEAR(std::sqrt(std::max(high - .1f, 0.f) / .5f), share, share > 0 ? .06f : .11f) << i;
   }
+}
+
+// However near one begins to what it hits, it gives back the same: the first period may end just as they meet.
+TEST(Stiff, AKnockIsOneWhereverItBegins) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  Stiff s = floor();
+  s.bodies[0].bounce = 0;
+  s.shapes.push_back(ball(.1f));
+  for (int i = 0; i < 24; ++i) s.bodies.push_back({1, 1, 0, .9f, 0, {{.3f * float(i % 6) - 1, .3f * float(i / 6) - 1, .1f + 1.45e-3f + 1.5e-5f * float(i)}}, {{0, 0, -1}, {}}});
+  s.steps = 6;
+  const auto plan = stiff_plan(s, [](std::uint32_t) { StiffGiven g; g.gravity = {0, 0, 0}; return g; });
+  const auto at = all_of(*plan, *d);
+  for (std::size_t i = 1; i < s.bodies.size(); ++i) EXPECT_NEAR(at.back()[i].speed[2], .9f, .06f) << i;
+}
+
+// Fast and small against thin, from right before it; and from close by into something broad.
+TEST(Stiff, NothingGoesThroughWhatIsThin) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  Stiff s;
+  s.shapes = {box(.5f, .5f, 5e-4f), ball(5e-3f), ball(.1f)};
+  s.bodies = {{0, 0, .5f, .2f, 0, {}, {}}};
+  for (int i = 0; i < 4; ++i) s.bodies.push_back({1, 4e-3, .5f, .2f, 0, {{.1f * float(i), 0, 5.505e-3f + 1e-3f * float(i)}}, {{0, 0, -90}, {}}});
+  s.bodies.push_back({2, 1, .5f, .2f, 0, {{-.3f, 0, .1006f}}, {{0, 0, -75}, {}}});
+  s.steps = 3;
+  const auto plan = stiff_plan(s, [](std::uint32_t) { return StiffGiven{}; });
+  const auto at = all_of(*plan, *d);
+  for (std::size_t i = 1; i < s.bodies.size(); ++i) EXPECT_GT(at.back()[i].at[2], 0) << i;
+}
+
+// What is hit as it rests has all of the push that woke it.
+TEST(Stiff, WhatIsWokenHasWhatWokeIt) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  for (const float gap : {4.3e-3f, 4.9e-3f, 2e-2f}) {
+    Stiff s;
+    s.shapes = {ball(.1f)};
+    s.bodies = {{0, 1, 0, .5f, 0, {}, {}}, {0, 1, 0, .5f, 0, {{-.2f - gap, 0, 0}}, {{3, 0, 0}, {}}}};
+    s.steps = 4;
+    const auto plan = stiff_plan(s, [](std::uint32_t) { StiffGiven g; g.gravity = {0, 0, 0}; return g; });
+    const auto at = all_of(*plan, *d);
+    EXPECT_NEAR(at.back()[0].speed[0] + at.back()[1].speed[0], 3, .01) << gap;
+    EXPECT_GT(at.back()[0].speed[0], 2) << gap;
+  }
+}
+
+StiffLed led_to(std::uint32_t body, std::array<float, 3> from, std::array<float, 3> to) {
+  StiffLed l;
+  l.body = body, l.how = StiffLed::How::Led, l.at0.place = from, l.at1.place = to;
+  return l;
+}
+
+// What stands on a shelf falls once that is off, or elsewhere at once.
+TEST(Stiff, WhatLosesItsHoldFalls) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  for (const bool off : {true, false}) {
+    Stiff s = floor();
+    s.shapes.push_back(box(.3f, .3f, .02f)), s.shapes.push_back(box(.05f, .05f, .05f));
+    s.bodies.push_back({1, 0, .5f, .2f, 0, {{0, 0, 1}}, {}}), s.bodies.push_back({2, .5, .5f, .2f, 0, {{0, 0, 1.07f}}, {}});
+    s.steps = 30;
+    const auto plan = stiff_plan(s, [&](std::uint32_t n) {
+      StiffGiven g;
+      if (n < 15) return g;
+      g.led = {led_to(1, {2, 0, 1}, {2, 0, 1})};
+      if (off) g.led[0] = {}, g.led[0].body = 1, g.led[0].how = StiffLed::How::Away;
+      return g;
+    });
+    const auto at = all_of(*plan, *d);
+    EXPECT_EQ(at[14][2].at[2], 1.07f);
+    EXPECT_NEAR(at[29][2].at[2], 1.07 - .5 * 9.81 * .25 * .25, 5e-3) << off;
+  }
+}
+
+// It ends its way as fast as it is told, which is how it is seen and how it goes on: here it stops.
+TEST(Stiff, WhatIsLedToAStandstillStandsStill) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  Stiff s;
+  s.shapes = {box(.1f, .1f, .1f)};
+  s.bodies = {{0, 1, .5f, .2f, 0, {}, {}}};
+  s.steps = 4, s.tries = 0;
+  const auto plan = stiff_plan(s, [&](std::uint32_t n) {
+    StiffGiven g;
+    g.gravity = {0, 0, 0};
+    if (n == 1) g.led = {led_to(0, {0, 0, 0}, {.1f, 0, 0})};
+    if (n == 2) g.led = {led_to(0, {.1f, 0, 0}, {.1f, 0, 0})};
+    return g;
+  });
+  const auto at = all_of(*plan, *d);
+  EXPECT_EQ(at[1][0].speed[0], 0);
+  EXPECT_NEAR(at[4][0].at[0], .1, 1e-6);
+  EXPECT_NEAR(at[4][0].speed[0], 0, 1e-6);
+  // And a new solver for each step finds the same.
+  const auto whole = plan->solver(d.get());
+  whole->begin();
+  Bytes state = whole->keep();
+  for (std::uint32_t n = 1; n <= 4; ++n) {
+    const auto anew = plan->solver(d.get());
+    anew->restore(state);
+    whole->step(plan->given(n), {}), anew->step(plan->given(n), {});
+    state = whole->keep();
+    EXPECT_EQ(state, anew->keep()) << n;
+  }
+}
+
+// A bead turns more than once round in a thirtieth of a second, and more than half round in a period.
+TEST(Stiff, WhatSpinsFastTurnsAsFarAsItSpins) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  Stiff s;
+  s.shapes = {ball(.01f)};
+  s.bodies = {{0, .01, .5f, .2f, 0, {}, {{}, {0, 0, 2500}}}};
+  s.steps = 2;
+  const auto plan = stiff_plan(s, [](std::uint32_t) { StiffGiven g; g.gravity = {0, 0, 0}; return g; });
+  const auto at = all_of(*plan, *d);
+  const double half = 2500 * 2 / 60. / 2;
+  const auto& q = at.back()[0].turn;  // x y z w
+  EXPECT_NEAR(std::abs(q[3] * std::cos(half) + q[2] * std::sin(half)), 1, 1e-3);
+}
+
+TEST(Stiff, WhatCannotBeIsRefusedByName) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  const auto said = [&](const std::function<void(Stiff&)>& change, const std::function<StiffGiven(std::uint32_t)>& given = [](std::uint32_t) { return StiffGiven{}; }) -> std::string {
+    Stiff s = floor();
+    s.shapes.push_back(ball(.1f)), s.bodies.push_back({1, 1, .5f, .2f, 0, {{0, 0, .1f}}, {}});
+    s.steps = 1, s.tries = 0;
+    try {
+      change(s);
+      const auto plan = stiff_plan(s, given);
+      const auto solver = plan->solver(d.get());
+      solver->begin(), solver->step(plan->given(1), {});
+    } catch (const std::runtime_error& e) {
+      return e.what();
+    }
+    return "";
+  };
+  EXPECT_EQ(said([](Stiff&) {}), "");
+  EXPECT_NE(said([](Stiff& s) { s.bodies[1].mass = 1e50; }).find("weighs so much"), std::string::npos);
+  EXPECT_NE(said([](Stiff& s) { s.bodies[1].start.place[2] = NAN; }).find("begins nowhere"), std::string::npos);
+  EXPECT_NE(said([](Stiff& s) {
+    StiffShape& sheet = s.shapes.emplace_back();
+    sheet.kind = StiffShape::Kind::Mesh, sheet.open = true, sheet.points = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}, sheet.faces = {{0, 1, 3}};
+    s.bodies.push_back({2, 0, .5f, .2f, 0, {}, {}});
+  }).find("names a point"), std::string::npos);
+  EXPECT_NE(said([](Stiff&) {}, [](std::uint32_t) { StiffGiven g; g.led = {led_to(1, {}, {}), led_to(1, {}, {})}; return g; }).find("says twice"), std::string::npos);
 }
 
 // A sheet holds what lies on it, whichever way its faces look.

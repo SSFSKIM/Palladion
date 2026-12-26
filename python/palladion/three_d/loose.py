@@ -104,29 +104,44 @@ class Loose(Group):
         plain = _stuff(kind)
         self._run = bakes.Loose(tuple(around), {k: (s[1], s[2]) for k, s in stuffs.items()}, named=self)
         self._holds: dict[int, _Hold] = {}
+        self._whole = made  # by the id of a group that holds together, what it is as one thing
+        self._groups = whole  # and keeps those ids
 
         keep = _members(held, whole) if held is not None else []
         keep = [named.get(id(m), m) for m in keep]
         if odd := [m for m in keep if not any(m is t for t in members)]:
             _refuse(f"P.Loose(held={odd[0]!r}): that is none of its things")
 
-        def of(given, name: str, m: Mobject, take):
-            if isinstance(given, dict):
-                given = next((v for k, v in given.items() if named.get(id(k), k) is m), None)
-            return None if given is None else take(given, name)
+        def by_thing(given, name: str) -> dict | None:
+            if not isinstance(given, dict):
+                return None
+            out = {}
+            for thing, value in given.items():
+                for t in _members([thing], whole):
+                    if not any((t := named.get(id(t), t)) is m for m in members):
+                        _refuse(f"P.Loose({name}={{{thing!r}: {value!r}}}): that is none of its things")
+                    out[id(t)] = value
+            return out
+
+        given = {name: (v, by_thing(v, name)) for name, v in dict(friction=friction, bounce=bounce, velocity=velocity, spin=spin, mass=mass).items()}
+
+        def of(name: str, m: Mobject, take):
+            plainly, each = given[name]
+            v = plainly if each is None else each.get(id(m))
+            return None if v is None else take(v, name)
 
         for m in members:
             _may_be_loose(m)
             density, grips, springs, rolls = stuffs.get(id(m.node), plain)
-            said, back = of(friction, "friction", m, _number), of(bounce, "bounce", m, _share)
-            fast, turns = of(velocity, "velocity", m, _way), of(spin, "spin", m, _way)
+            said, back = of("friction", m, _number), of("bounce", m, _share)
+            fast, turns = of("velocity", m, _way), of("spin", m, _way)
             goes = None if fast is None and turns is None else (*(fast or (0., 0., 0.)), *(turns or (0., 0., 0.)))
             if isinstance(m, Copies):
-                looks = {id(c.node): s for c in m.submobjects if (s := stuffs.get(id(c.node))) is not None}
-                said = tuple(given if v is None else v for given, v in zip((density, grips, springs, rolls), (None, said, back, None), strict=True))
-                m.node.loose = bakes.Thing(self._run, *said, copied=_copied(m, said, looks, goes, of(mass, "mass", m, _weight)))
+                other = lambda stuff: tuple(a if v is None else v for a, v in zip(stuff, (None, said, back, None), strict=True))  # noqa: E731, B023
+                looks = {id(c.node): other(s) for c in m.submobjects if (s := stuffs.get(id(c.node))) is not None}
+                m.node.loose = bakes.Thing(self._run, *other((density, grips, springs, rolls)), copied=_copied(m, other((density, grips, springs, rolls)), looks, goes, of("mass", m, _weight)))
                 continue
-            m.node.loose = bakes.Thing(self._run, density, grips if said is None else said, springs if back is None else back, rolls, of(mass, "mass", m, _weight), goes, _middle(m))
+            m.node.loose = bakes.Thing(self._run, density, grips if said is None else said, springs if back is None else back, rolls, of("mass", m, _weight), goes, _middle(m))
         state = at_line.script()
         later = state is not None and any(state.holds(m) is not None for m in members)
         for m in members:
@@ -139,7 +154,8 @@ class Loose(Group):
 
     def release(self, *things) -> Loose:
         """Lets go, from this line of the story on, of these or of all that is held. What was being moved goes on as fast."""
-        for m in _members(things, []) if things else [m for m in self._things() if id(m) in self._holds]:
+        given = [self._whole.get(id(m), m) for m in _members(things, self._groups)]
+        for m in given if things else [m for m in self._things() if id(m) in self._holds]:
             if (hold := self._holds.get(id(m))) is None:
                 _refuse(f"Loose.release({m!r}): it isn't held. Name it in held= where the things are made loose")
             if not at_line.plays(hold, lambda hold=hold: hold.animate(run_time=0).set(strength=0)):
@@ -207,8 +223,10 @@ def _copied(m: Copies, stuff: tuple, stuffs: dict, goes: tuple | None, mass: flo
             _refuse(f"P.Loose({m!r}): its rows' {name} is a function or samples, and what is loose begins somewhere: give {name}= an array of numbers")
         return None if c is None else c.values.astype(float)
 
+    if "loose place" in columns:
+        _refuse(f"P.Loose({m!r}): its rows are loose already, in other P.Copies of them: give each its own P.Rows")
     if table.samples:
-        _refuse(f"P.Loose({m!r}): its rows are moved by samples, or loose already in other copies of them")
+        _refuse(f"P.Loose({m!r}): its rows are moved by samples")
     if node.by["shown"] is not None:
         _refuse(f"P.Loose({m!r}): its rows have a column shown. Leave out the rows that aren't there")
     if (place := told("place", node.by["place"])) is None:

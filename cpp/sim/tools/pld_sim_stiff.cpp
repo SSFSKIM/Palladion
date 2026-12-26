@@ -55,7 +55,8 @@ int main(int argc, char** argv) try {
   }
   if (!in) return std::fprintf(stderr, "%s is no scene\n", argv[1]), 2;
   const double h = s.step;
-  const std::uint32_t each = std::uint32_t(std::lround(o["rate"] / 30));
+  const std::uint32_t each = std::uint32_t(std::lround(o["rate"] / 30)), say = std::uint32_t(std::lround(o["say"] * o["rate"]));
+  if (!each || each * 30 != std::lround(o["rate"]) || !say) throw std::runtime_error("rate= is 30, 60, 90 ... steps a second, and say= seconds above 0");
   const auto plan = sim::stiff_plan(std::move(s), [&](std::uint32_t n) {
     sim::StiffGiven g;
     g.gravity = gravity;
@@ -90,7 +91,7 @@ int main(int argc, char** argv) try {
     if (n <= plan->settle) continue;
     const std::uint32_t k = n - plan->settle;
     if (k % each == 0) told();
-    if (k % std::uint32_t(std::lround(o["say"] * o["rate"])) == 0) std::printf("%6.2f s  fastest %9.6f m/s  touching %u  begun anew %u  small steps from %.4f ms  %.2f s\n", k * h, m.fastest, m.touching, again, shortest * 1e3, since()), std::fflush(stdout), again = 0, shortest = 1;
+    if (k % say == 0) std::printf("%6.2f s  fastest %9.6f m/s  touching %u  begun anew %u  small steps from %.4f ms  %.2f s\n", k * h, m.fastest, m.touching, again, shortest * 1e3, since()), std::fflush(stdout), again = 0, shortest = 1;
   }
   return 0;
 } catch (const std::exception& e) {

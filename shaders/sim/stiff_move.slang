@@ -100,15 +100,18 @@ void stiffMove(uint i : SV_DispatchThreadID) {
         m.u = to(of(m.u) + of(m.v) * h);
     } else {
         const float reach = reachOf(i);
-        if (m.quiet >= kRest) {
+        const bool woken = m.quiet >= kRest;  // it takes what hit it; its weight, and what it lies on, it feels from the next one on
+        if (woken) {
             if (!stirred) return;
-            m.quiet = 0, m.S = 0, G.bodies[i] = m;  // it feels what is there from the next one on
-            return;
+            m.quiet = 0;
         }
         InterlockedMax(G.count[SWING], asuint(S * h * h));
-        if (G.most == 0 && !(S * h * h <= G.allow)) InterlockedMin(G.count[HARD], P.at);
+        if (G.most == 0 && !(S * h * h <= G.allow)) {  // nothing comes of this one
+            InterlockedMin(G.count[HARD], P.at);
+            return;
+        }
         m.S = S;
-        float3 a = float3(got[0], got[1], got[2]) + of(G.gravity), t = float3(got[3], got[4], got[5]) / reach;
+        float3 a = float3(got[0], got[1], got[2]) + (woken ? float3(0) : of(G.gravity)), t = float3(got[3], got[4], got[5]) / reach;
         if (role != 0) {
             a += of(G.led[role - 1].push) * b.im;
             float3 l = back(G.poses[i].r, of(G.led[role - 1].twist));
@@ -125,8 +128,10 @@ void stiffMove(uint i : SV_DispatchThreadID) {
     }
     const float3 r = of(m.w) * (h / 2);
     const float a2 = dot(r, r);
-    const float3 e = r * (1 - a2 / 6 + a2 * a2 / 120), d = of(m.d);
-    m.d = to(d * (1 - a2 / 2 + a2 * a2 / 24) + e * sqrt(max(1 - dot(d, d), 0)) + cross(d, e));
+    float even = 1 - a2 / 2 + a2 * a2 / 24, odd = 1 - a2 / 6 + a2 * a2 / 120;
+    if (a2 > .04) even = cos(sqrt(a2)), odd = sin(sqrt(a2)) / sqrt(a2);
+    const float3 e = r * odd, d = of(m.d), both = d * even + e * sqrt(max(1 - dot(d, d), 0)) + cross(d, e);
+    m.d = to(sqrt(max(1 - dot(d, d), 0)) * even - dot(d, e) < 0 ? -both : both);  // past half a turn it is the same as the rest of a whole one the other way
     G.bodies[i] = m;
     // Whoever gets further than others were looked for round it: the period is done anew, with room for where it was going.
     const float far = length(of(m.u)) + 2 * length(of(m.d)) * reachOf(i);
@@ -150,8 +155,18 @@ void stiffEnd(uint i : SV_DispatchThreadID) {
     if (i >= G.bodyN) return;
     G.strayed[i] = 0;
     if (P.last == 0) return;  // nothing more is asked but as a step ends
-    const Motion m = G.bodies[i];
+    Motion m = G.bodies[i];
     if (howOf(i) == 2) return;
+    if (howOf(i) == 1) {  // it is where, and as fast as, the scene has it: so it is seen, and so it goes on when it is let go
+        const Led l = G.led[G.roles[i] - 1];
+        float3 x;
+        float4 q;
+        led(l, 1, x, q);
+        m.X = to(x), m.u = to(0), m.d = to(0), m.v = l.v1;
+        for (int k = 0; k < 4; k++) m.Q[k] = q[k];
+        m.w = to(2 * times(float4(l.q1[0], -l.q1[1], -l.q1[2], -l.q1[3]), float4(l.r1[0], l.r1[1], l.r1[2], l.r1[3])).yzw);
+        G.bodies[i] = m;
+    }
     if (free(i) && (G.trying != 0 ? inPlace(i, m) : m.quiet < kRest)) InterlockedAdd(G.count[AWAKE], 1u);
     InterlockedMax(G.count[FAST], asuint(length(of(m.v)) + length(of(m.w)) * reachOf(i)));
 }
