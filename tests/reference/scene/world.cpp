@@ -2395,8 +2395,7 @@ Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, co
   const std::size_t of_surfaces = own.size();
   if (air) {
     out.air = true;
-    Vec beyond;  // the shares of all that is seen through a stretch
-    double whole = 0;
+    Vec beyond, whole;  // the shares of all that is seen through a stretch
     std::size_t next = shares.size();
     struct Spreading {
       std::size_t stretch;
