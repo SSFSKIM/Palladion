@@ -85,6 +85,15 @@ def changes(node) -> bool:
     return isinstance(getattr(node, "points", None), tuple) or node.clips("geometry")
 
 
+class Laid(NamedTuple):
+    """A layer of what is laid on one another on a figure: its `name`, how `high` it lies over the lowest, and whether it is the figure's `own` drawing, on which
+    the others are laid."""
+
+    name: Hashable
+    high: float
+    own: bool
+
+
 @dataclass
 class Lying:
     """A path of a figure as that was drawn: `M`, `t` take its coordinates to the figure's, and `verbs`, `points` are its outline in
@@ -103,7 +112,7 @@ class Lying:
     points: np.ndarray | None
     throws: bool = True
     turns: tuple = ()
-    layer: tuple | None = None
+    layer: Laid | None = None
 
 
 def lying(path, number: Callable | None = None) -> Lying | None:

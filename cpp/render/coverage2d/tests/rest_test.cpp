@@ -255,6 +255,25 @@ TEST(Rest, AThinTriangleGivesNoPixelItsPlace) {
   EXPECT_GT(beside, 150);
 }
 
+// Three corners in one place have no lean of their own, and leave those that they share it.
+TEST(Rest, ATriangleOfNoSizeLeavesItsNeighboursTheirLean) {
+  const auto placed = [](bool more) {
+    std::vector<scene::Vec2> rest{{0, 0}, {60, 0}, {60, 40}, {0, 40}, {70, 40}, {70, 50}}, now{{40, 30}, {100, 30}, {100, 70}, {40, 70}, {100, 70}, {100, 70}};
+    std::vector<uint32_t> ts{0, 1, 2, 0, 2, 3};
+    if (more) ts.insert(ts.end(), {2, 4, 5});
+    const auto of = scene::make_rest(scene::make_rest_net(std::move(rest), std::move(ts)), std::move(now));
+    auto nets = std::make_unique<Nets>();
+    EXPECT_EQ(nets->add(*of, {1, 0, 0, 1, 0, 0}, W, H, true), 1u);
+    return nets;
+  };
+  const auto plain = placed(false), with = placed(true);
+  for (int y = 30; y < 70; ++y)
+    for (int x = 40; x < 100; ++x) {
+      const auto a = rest_at(plain->placed[0].words, x, y), b = rest_at(with->placed[0].words, x, y);
+      for (size_t k = 0; k < 4; ++k) ASSERT_FLOAT_EQ(a.turn[k], b.turn[k]) << x << ' ' << y;
+    }
+}
+
 TEST(Rest, ANetWithoutAnAreaPaintsNothing) {
   auto d = bare();
   scene::Gradient g;

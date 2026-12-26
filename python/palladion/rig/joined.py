@@ -36,7 +36,7 @@ _KEPT: dict = {}  # what shapes were joined into, by what they were: a scene is 
 
 
 class _Apart(Exception):
-    """An object that something is drawn of which has no such outline, a text, what a layout places, a mask: its picture is its own."""
+    """What something is drawn of has no such outline, a text, what a layout places, a mask: its picture is its own, or that of its paths one by one (`_Outline.kept`)."""
 
 
 class _Lies(NamedTuple):
@@ -85,17 +85,22 @@ def _put(root, source, outline: Group) -> None:
 
 
 def flat(root, source, paths: list) -> Group | None:
-    """An outline as those of `paths` that `source` holds have it, put into that and in its coordinates; None where there is none to be had."""
+    """An outline as those of `paths` that `source` holds have it, put into that and in its coordinates: joined, or where they can't be, each by itself. None where
+    there is none to be had."""
     ways = [[p] for p in paths]
     for way in ways:
         while way[-1] is not source:
             if way[-1].parent is None:
                 return None
             way.append(way[-1].parent)
+    shapes = _Outline(source, [], {id(p) for p in paths}, {id(n) for way in ways for n in way})
     try:
-        outline = _Outline(source, [], {id(p) for p in paths}, {id(n) for way in ways for n in way}).made()
+        outline = shapes.made()
     except _Apart:
-        return None
+        try:
+            outline = shapes.kept()
+        except _Apart:
+            return None
     if outline is not None:
         _put(root, source, outline)
     return outline
@@ -211,8 +216,8 @@ class _Outline:
 
     def made(self) -> Group | None:
         """It, or None where it would be no less to draw."""
-        source = self.source
-        if any(c.group_part in (fb.Part.Clip, fb.Part.Mask) for c in source.children):  # they act on what it shows, and not on this
+        source, cuts = self.source, [c for c in self.source.children if c.group_part in (fb.Part.Clip, fb.Part.Mask)]
+        if cuts and (self.only is None or any(c.group_part == fb.Part.Mask for c in cuts)):  # they act on what it shows, and not on this
             raise _Apart
         wide, above = 1.0, [source]
         while (n := above[-1].parent) is not None and not is_scene(n):
@@ -222,9 +227,10 @@ class _Outline:
         self._walk(source, None, (), _STANDS, wide)
         if self.only is None and not any(len(them) > 1 for them in self.solid.values()) and not any(key in self.solid for key in self.rest):
             return None
-        top, less = Group(type_name="Outline"), 0
-        top.group_part, top.site = fb.Part.Source, source.site
-        _as_now(source, top, ("stroke_scale",))
+        whole, less = self._top(), 0
+        top = whole if not cuts else _like(source, whole, ())
+        for c in cuts:
+            top.add(_alone(c))
         for key in dict.fromkeys((*self.solid, *self.rest)):
             held = key[0]
             joined = _joined([Filled(verbs, points, odd) for verbs, points, odd in self.solid.get(key, ())])
@@ -239,7 +245,39 @@ class _Outline:
                 if filled:
                     copy.fill_opacity, copy.fill_paint = 0.0, None
                 _below(up, above, top).add(copy)
-        return top if less or self.only is not None and top.children else None
+        return whole if less or self.only is not None and any(c.group_part == fb.Part.Content for c in top.children) else None
+
+    def _top(self) -> Group:
+        top = Group(type_name="Outline")
+        top.group_part, top.site = fb.Part.Source, self.source.site
+        _as_now(self.source, top, ("stroke_scale",))
+        return top
+
+    def kept(self) -> Group | None:
+        """The same with every path as it is, in copies of all that holds it: with the clips and masks there, and each fade."""
+        top = self._top()
+        return top if self._keep(self.source, _like(self.source, top, ()), self.only) else None
+
+    def _keep(self, n, into: Group, only: set | None) -> int:
+        """Puts copies of what `n` holds into a group, of its paths `only` some, and says how many it has."""
+        into.isolate, into.mask_kind, many = n.isolate, n.mask_kind, 0
+        if isinstance(n, _Path2D) and (only is None or id(n) in only):
+            into.add(own := _alone(n, here=True))
+            own.group_part, own.blend, many = fb.Part.Content, fb.BlendMode.Normal, 1
+        for c in n.children:
+            cut = c.group_part in (fb.Part.Clip, fb.Part.Mask)
+            if not cut and (c.group_part != fb.Part.Content or isinstance(c, (_Paint, Tracker)) or only is not None and id(c) not in self.above or c.blend == fb.BlendMode.Atop):
+                continue
+            if c.group_part == fb.Part.Clip:
+                into.add(_alone(c))
+                continue
+            if c.keeps_time() or c.world or not isinstance(c, _Path2D) and c.KIND != fb.NodeKind.Group:
+                raise _Apart
+            group = _like(c, into, (*_PLACES, *_SHOWS))
+            group.group_part, group.blend = c.group_part, c.blend
+            held = self._keep(c, group, None if cut else only)
+            many += 0 if cut else held
+        return many
 
     def _walk(self, n, up: _Held | None, above: tuple, m: tuple, wide: float | None) -> None:
         """`up`: what it moves with, `m`: the map to that one's coordinates, past what is `above` it and stands still; `wide`: how wide a stroke is
