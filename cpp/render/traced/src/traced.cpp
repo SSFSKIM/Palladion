@@ -4,6 +4,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <stdexcept>
@@ -37,9 +38,11 @@ namespace id_step = view3d::id_step;
 enum Param : U { kViewHash, kScene, kStep, kThrough, kShown, kLook, kPart };  // the first three are engine.view3d's, which id_step reads
 enum Port : U { Formulas, Seen, Casters, Veils, Rows, Before };
 enum Slot : U { StepRecord, Records, Addresses, Meshes, Values, RowsAt, More, Pieces, Work };
-enum Part : U { Light, Shown, Squares, PlacesOf, StateOf };
+enum Part : U { Light, Shown, Squares, PlacesOf, StateOf, Learned };
+constexpr U kCells = 1 << 17, kCellRows = 512;  // traced_learned.slang's
+constexpr A kHeard = 512, kCell = 152;
 constexpr U kDispatches = 4, kBins = 256, kPiece = 32, kPieces = 16384;  // traced_state.slang's
-enum Pass : U { WriteAddresses, Clear, Begin, Groups, Paths, Measure, Round, Level };
+enum Pass : U { WriteAddresses, Clear, Begin, Groups, Recall, Paths, Measure, Round, Level, Learn };
 
 // traced.slang's.
 struct Moment {
@@ -50,7 +53,9 @@ struct Moment {
 };
 static_assert(sizeof(Moment) == 176);
 struct Frame {
-  U seed, lamps, lobes, takes, things, has, reach, casting, steps, none[3];
+  U seed, lamps, lobes, takes, things, has, reach, casting, steps;
+  float guided, wide;
+  U none;
   float background[4];
   Moment moment[rays::kMoments];
 };
@@ -60,7 +65,7 @@ constexpr A kQuarters = 64, kSquare = 4;  // bytes of a pixel's records
 constexpr A kPlace = 12, kMore = 16, kInPieces = 8;  // and of eight by eight pixels'
 constexpr A kWork = 16 + 16 * kDispatches + 4 * kBins;
 struct Push {
-  A frame, shaded, light, shown, squares, more, pieces, work, seen, casters, veils, rows;
+  A frame, shaded, light, shown, squares, more, pieces, work, seen, casters, veils, rows, heard, cells;
   U dispatch, none;
 };
 static_assert(sizeof(Push) == shaders::push::traced::g::size && sizeof(Push) <= gpu::kPushBytes);
@@ -70,6 +75,12 @@ struct SumsPush {
   float background[3];
 };
 static_assert(sizeof(SumsPush) == shaders::push::traced_sums::g::size && sizeof(SumsPush) <= gpu::kPushBytes);
+struct LearnPush {
+  A before, now, cells;
+  U part;
+  float power;
+};
+static_assert(sizeof(LearnPush) == shaders::push::traced_learn::g::size);
 struct ShowPush {
   A light, shown, squares, places, store, state, told, ow, s, edge;
   U width, height;
@@ -82,6 +93,10 @@ constexpr U kSamples = 16 << 20;
 static_assert(kPieces >= 2 * kSamples / 64 / kPiece);  // each place's last may be a small one
 // Of each pixel by the first node: enough to tell how far off eight by eight of them are, and for a large picture as many as it has time for:
 // the second node brings each place to eight (traced_sums.slang, kFewest).
+float tried(const char* name, float or_else) {
+  const char* v = std::getenv(name);
+  return v ? std::strtof(v, nullptr) : or_else;
+}
 U first_samples(A width, A height) { return U(std::clamp<A>(kSamples / (width * height), 4, 8)) / 4 * 4; }
 A places_of(A width, A height) { return ((width + 7) / 8) * ((height + 7) / 8); }
 
@@ -184,6 +199,9 @@ Fragment plan(std::span<const NodeShape> nodes) {
   auto groups = pass("light.groups");
   groups.uses.push_back({SlotRef::own(Work), ReadWrite, cs});
   f.passes.push_back(std::move(groups));
+  auto recall = pass("light.recall");
+  uses(recall, {Learned}, Write), before(recall, {Learned});
+  f.passes.push_back(std::move(recall));
   auto paths = pass("light.paths");
   paths.uses = id_step::uses(n);
   paths.uses.front().slot = SlotRef::own(Addresses);
@@ -193,7 +211,7 @@ Fragment plan(std::span<const NodeShape> nodes) {
   paths.uses.push_back({SlotRef::own(RowsAt), Read, cs}), paths.table = RowsAt;
   for (U r = 0; r < n.inputs[Rows].size(); ++r) paths.uses.push_back({SlotRef::input(Rows, std::int32_t(r)), Read, cs});
   paths.uses.push_back({SlotRef::own(More), Read, cs}), paths.uses.push_back({SlotRef::own(Work), Read, cs | gpu::kStageIndirect});
-  paths.uses.push_back({SlotRef::own(Pieces), Write, cs}), uses(paths, {Light, Shown, Squares}, ReadWrite);
+  paths.uses.push_back({SlotRef::own(Pieces), Write, cs}), uses(paths, {Light, Shown, Squares, Learned}, ReadWrite), before(paths, {Learned});
   f.passes.push_back(std::move(paths));
   auto measure = pass("light.measure");
   uses(measure, {Light, Shown, Squares, PlacesOf}, ReadWrite);
@@ -205,12 +223,15 @@ Fragment plan(std::span<const NodeShape> nodes) {
   auto level = pass("light.level");
   uses(level, {PlacesOf}, Read), uses(level, {StateOf}, Write), before(level, {StateOf}), level.uses.push_back({SlotRef::own(Work), Read, cs});
   f.passes.push_back(std::move(level));
+  auto learn = pass("light.learn");
+  uses(learn, {Learned}, ReadWrite);
+  f.passes.push_back(std::move(learn));
   return f;
 }
 std::vector<std::vector<A>> outputs(const SizeContext& c) {
   const A pixels = A(c.width) * c.height;
   const Node& n = *c.nodes[0];
-  return {{pixels * kQuarters, n.params[kShown].u ? pixels * kQuarters : kQuarters, pixels * kSquare, places_of(c.width, c.height) * kPlace, told_bytes(n.params[kPart].u + 1)}};
+  return {{pixels * kQuarters, n.params[kShown].u ? pixels * kQuarters : kQuarters, pixels * kSquare, places_of(c.width, c.height) * kPlace, told_bytes(n.params[kPart].u + 1), kCells * (kHeard + kCell)}};
 }
 Sizes sizes(const SizeContext& c) {
   const Sizes view = id_step::sizes(c);
@@ -237,6 +258,7 @@ void put(const CpuContext& c) {
   std::memcpy(&f.seed, n.params[kViewHash].hash.bytes.data(), sizeof f.seed);
   f.has = (n.inputs[Casters].empty() ? 0 : 1) | (n.inputs[Veils].empty() ? 0 : 2) | (n.params[kShown].u ? 4 : 0);
   std::ranges::copy(background_of(*d.view), f.background);
+  f.guided = tried("PLD_GUIDED", .7f), f.wide = tried("PLD_GUIDE_WIDE", 32);
 
   const auto steps = steps_of(d);
   const U all = U(scene::scene3_steps(d));
@@ -308,6 +330,11 @@ void record(RecordContext& c) {
   const auto sum = [&](U part) { return address_of(c, *e, SlotRef::output(graph::Port::Main, part)); };
   const auto before = [&](U part) { return address_of(c, *e, SlotRef::input(Before, 0, part)); };
   const bool shown = n.params[kShown].u != 0;
+  if (pass == Recall || pass == Learn) {
+    const LearnPush p{before(Learned), sum(Learned), sum(Learned) + kCells * kHeard, n.params[kPart].u, tried("PLD_GUIDE_POWER", 1)};
+    e->dispatch(pipelines[pass == Recall ? 8 : 9], &p, sizeof p, kCellRows, kCells / kCellRows);
+    return e->end();
+  }
   if (pass != Paths) {
     const auto& back = background_of(*view_of(c.frame).source->view);
     const SumsPush p{sum(Light), shown ? sum(Shown) : 0, sum(Squares), sum(PlacesOf), sum(StateOf), before(Light), shown ? before(Shown) : 0, before(Squares), before(PlacesOf), before(StateOf), own(More), own(Pieces), own(Work),
@@ -324,7 +351,7 @@ void record(RecordContext& c) {
     const A at = address_of(c, *e, SlotRef::input(Rows, std::int32_t(k)));
     std::memcpy(table.bytes.data() + k * sizeof at, &at, sizeof at);
   }
-  Push p{own(Values), own(Addresses), sum(Light), sum(Shown), sum(Squares), own(More) + places_of(c.width, c.height) * kInPieces, own(Pieces), own(Work), scene(Seen), scene(Casters), scene(Veils), table.address, 0, 0};
+  Push p{own(Values), own(Addresses), sum(Light), sum(Shown), sum(Squares), own(More) + places_of(c.width, c.height) * kInPieces, own(Pieces), own(Work), scene(Seen), scene(Casters), scene(Veils), table.address, sum(Learned), before(Learned) ? before(Learned) + kCells * kHeard : 0, 0, 0};
   const auto work = std::ranges::find(c.tmpl.uses, SlotRef::own(Work), &UseTemplate::slot);
   // Each place, and each piece of one, is one group's alone, so these run into one another; and the card's others come between them.
   for (; p.dispatch < kDispatches; ++p.dispatch)
@@ -436,7 +463,7 @@ void register_traced(Registry& r) {
     return p;
   };
   const auto bytes = [](const char* name, U record) { return Component{name, gpu::SlotKind::Bytes, gpu::Format::Undefined, 0, record}; };
-  Form form{kSumForm, {bytes("light", kQuarters), bytes("shown", kQuarters), bytes("squares", kSquare), bytes("places", 4), bytes("state", 4)}, ""};
+  Form form{kSumForm, {bytes("light", kQuarters), bytes("shown", kQuarters), bytes("squares", kSquare), bytes("places", 4), bytes("state", 4), bytes("learned", 4)}, ""};
   form.for_later = true;
   require(r.add_form(std::move(form), &error));
   Raster raster;
@@ -472,10 +499,11 @@ void register_traced(Registry& r) {
     i.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
     i.forms = {kSumForm, "", {view3d::surface_forms(), {rays::kSceneForm}, {rays::kSceneForm}, {rays::kSceneForm}, {rows::kForm}, {kSumForm}}};
     auto& x = i.exec;
-    x.modules = {addresses.module, shaders::traced(), shaders::traced_glass(), shaders::traced_sums()};
+    x.modules = {addresses.module, shaders::traced(), shaders::traced_glass(), shaders::traced_sums(), shaders::traced_learn()};
     x.pipelines = {addresses};
     for (const U glass : {1u, 2u}) x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[glass], "csPaths", glass == 2 ? "traced.paths.glass" : "traced.paths"});
     for (const char* entry : {"csBegin", "csGroups", "csMeasure", "csRound", "csLevel"}) x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[3], entry, std::string("traced.") + entry});
+    for (const char* entry : {"csRecall", "csLearn"}) x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[4], entry, std::string("traced.") + entry});
     const std::array<std::shared_ptr<const gpu::ShaderModule>, 2> pairs[] = {{shaders::traced(), shaders::traced_images()}, {shaders::traced_glass(), shaders::traced_glass_images()}};
     view3d::images_step::with_images(x, pairs);
     x.plan = [](std::span<const NodeShape> nodes, const PlanContext&) { return plan(nodes); };

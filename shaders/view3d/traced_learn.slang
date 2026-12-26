@@ -1,0 +1,68 @@
+//! targets spirv
+// What the paths of a node of engine.light_sum were told, made into the ways that those of the next one take (traced_learned.slang).
+//   csRecall  what the nodes before were told, as this one's beginning: half of it, as what they were told lacks the light that met
+//             more things than there were nodes
+//   csLearn   how the ways of each cell are to lie
+#include "common/palladion/even_numbers.slang"
+#include "light/lamps.slang"
+#include "view3d/traced_learned.slang"
+
+struct Learn {
+    Heard* before;         // null: there is no node before
+    Heard* now;
+    Cell* cells;
+    uint part;             // which node of the picture it is
+    float power;
+};
+[[vk::push_constant]] ConstantBuffer<Learn> g;
+static const uint kRows = 512u;
+static const uint kEnough = 4096u;   // of what a part of the square is told, that much is kept
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csRecall(uint3 group : SV_GroupID, uint index : SV_GroupIndex) {
+    const uint at = group.y * kRows + group.x;
+    uint light = 0u, count = 0u;
+    if (g.before != nullptr) light = g.before[at].light[index], count = g.before[at].count[index];
+    if (g.part < 8u) light /= 2u, count /= 2u;
+    while (count > kEnough) light /= 2u, count /= 2u;
+    g.now[at].light[index] = light, g.now[at].count[index] = count;
+}
+
+groupshared float gLight[kWays];
+groupshared uint gCount[kWays];
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csLearn(uint3 group : SV_GroupID, uint index : SV_GroupIndex) {
+    const uint at = group.y * kRows + group.x;
+    gCount[index] = g.now[at].count[index];
+    gLight[index] = float(g.now[at].light[index]) / kHeardUnit;
+    GroupMemoryBarrierWithGroupSync();
+    if (index != 0u) return;
+    Cell o = {};
+    float heard = 0.0, met = 0.0, mean = 0.0;
+    for (uint k = 0u; k < kWays; ++k)
+        if (gCount[k] != 0u) heard += float(gCount[k]), met += 1.0, mean += gLight[k] / float(gCount[k]);
+    mean = met > 0.0 ? mean / met : 0.0;
+    float rows[kWaysAcross], all = 0.0;
+    for (uint k = 0u; k < kWays; ++k) {
+        gLight[k] = pow((gLight[k] + mean) / float(gCount[k] + 1u), g.power);  // one way more than there were, which finds the mean
+        if (k % kWaysAcross == 0u) rows[k / kWaysAcross] = 0.0;
+        rows[k / kWaysAcross] += gLight[k];
+        all += gLight[k];
+    }
+    if (all > 0.0) {
+        float down = 0.0;
+        for (uint row = 0u; row < kWaysAcross; ++row) {
+            down += rows[row];
+            o.rows[row / 2u] |= (row + 1u == kWaysAcross ? 0xffffu : min(uint(down / all * 65535.0 + .5), 0xffffu)) << 16u * (row & 1u);
+            float across = 0.0;
+            for (uint k = 0u; k < kWaysAcross; ++k) {
+                across += gLight[row * kWaysAcross + k];
+                o.ways[(row * kWaysAcross + k) / 2u] |= (k + 1u == kWaysAcross ? 0xffffu : min(uint(across / rows[row] * 65535.0 + .5), 0xffffu)) << 16u * (k & 1u);
+            }
+        }
+        o.light = mean, o.heard = heard;
+    }
+    g.cells[at] = o;
+}
