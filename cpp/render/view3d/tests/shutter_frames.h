@@ -35,6 +35,7 @@ struct Shutter {
   bool fence = false;     // nothing but rows of upright bars .7 to 2.3 px thick at 1080 rows and 4 to .36 px apart, and a wall behind, that all go by about as fast
   bool sends = false;     // and they send that light, brighter, under the look; the bars go sideways by about their distance
   bool beside = false;    // a bright wall that goes right, from behind a dark still pane to beside it, and bars before both that go up
+  int pane = 0;           // nothing but a pane with thin bars before it: still with fast bars and a wall that goes behind it (1), fast with still bars (2)
   bool haze = false;      // mist in the air
   int appears = 0;        // nothing but a wall and what is hidden by a scale of 0: a line that is drawn on (1), or is complete in the shutter's midst (2); or a thing that shrinks to nothing in it (3)
 };
@@ -120,7 +121,7 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
     overlays();
     return b.finish();
   }
-  if (s.edges || s.beside || s.wires || s.appears) {
+  if (s.edges || s.beside || s.pane || s.wires || s.appears) {
     // A box from its middle and half its sides, which goes up by `up` and right by `right` during the shutter.
     const auto box = [&](scene::Vec3 at, scene::Vec3 half, scene::Vec4 colour, float right = 0, float up = 0, bool glass = false) {
       scene::Draw3 d;
@@ -179,6 +180,17 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
       box({.6f, 0, 0}, {2.4f, 3, .1f}, {.95f, .95f, .9f, 1}, .6f);
       box({-1.325f, 0, 1}, {2, 3, .05f}, {.05f, .1f, .3f, .85f}, 0, 0, true);  // to 351.6 px across, just before a tile's end
       for (int k = 0; k < 9; ++k) box({0, -3.2f + .7f * float(k), 1.6f}, {4, .1f, .05f}, {.9f, .4f, .1f, 1}, 0, .7f);
+      overlays();
+      return b.finish();
+    }
+    if (s.pane) {  // its edge lies in the middle of a tile, at 344 px, and in the second goes from 239 px to 286
+      const bool goes = s.pane == 2;
+      box({goes ? 0 : .6f, 0, 0}, {goes ? 16 : 2.4f, goes ? 10 : 3, .1f}, {.95f, .95f, .9f, 1}, goes ? 0 : .6f);
+      box({goes ? -2.73f : -1.488f, 0, 1}, {goes ? 1.f : 2.f, 3, .05f}, {.05f, .1f, .3f, .85f}, goes ? 1.f : 0, 0, true);
+      for (int k = 0; k < 13; ++k) {
+        const float at = -3.2f + .5f * float(k);
+        goes ? box({at, 0, 1.6f}, {.03f, 3, .01f}, {.9f, .4f, .1f, 1}) : box({0, at, 1.6f}, {4, .03f, .01f}, {.9f, .4f, .1f, 1}, 0, .7f);
+      }
       overlays();
       return b.finish();
     }

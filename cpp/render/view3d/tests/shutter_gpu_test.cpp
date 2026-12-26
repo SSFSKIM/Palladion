@@ -34,7 +34,7 @@ struct Drawer {
     std::vector<std::uint8_t> out;
     Frame f;
     Ask ask{.width = width, .height = height, .steps = s.only < 0 ? s.steps : 1, .two_views = two_views, .wide = wide, .lit = wide, .places = places};
-    if (s.deep || s.glass || s.edges || s.beside || s.shapes || s.covered_shape)  // more than a cold view's pools take
+    if (s.deep || s.glass || s.edges || s.beside || s.pane || s.shapes || s.covered_shape)  // more than a cold view's pools take
       ask.pools = {{"nodes", A(width) * height * 16}, {"tail32", 60'000}, {"tail128", 60'000}, {"tail512", 20'000}, {"lists", A(width) * height}};
     if (two_views && two_moments && s.steps == 8) {
       Shutter two = s;
@@ -51,7 +51,7 @@ struct Drawer {
         ASSERT_EQ(f.ran().contains(std::string("shutter.given.middle") + (one ? "" : ".two") + (s.shapes || s.covered_shape ? "" : ".rigid")), two_views && !(s.dims && s.way == 0));
       } else {
         const std::string member = one ? "shutter.middle" : "shutter.middle.two";
-        ASSERT_EQ(f.ran().contains(s.glass || s.edges || s.beside || s.cards || s.shapes || s.covered_shape || s.deep ? member : member + ".opaque"), two_views && !(s.dims && s.way == 0));
+        ASSERT_EQ(f.ran().contains(s.glass || s.edges || s.beside || s.pane || s.cards || s.shapes || s.covered_shape || s.deep ? member : member + ".opaque"), two_views && !(s.dims && s.way == 0));
       }
       ASSERT_NO_FATAL_FAILURE(run(d, nullptr, f, out));
     }();
@@ -449,6 +449,28 @@ TEST_P(ShutterGpu, WhatComesOutFromBehindAPaneLeavesItsColour) {
     ours = std::sqrt(ours / (128. * kHeight)), steps = std::sqrt(steps / (128. * kHeight));
     std::printf("[shutter] beside a pane, overlay %d: rms %.3f, eight steps %.3f\n", int(s.moving_overlay), ours, steps);
     EXPECT_LT(ours, one() ? 4.6 : 1.3);  // 4.42: one view smears the pane's edge where a bar hides it (view3d/shutter.h, its limits)
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// The edge of a pane is where the pane is, whatever thin thing passes before it, or stands before it while it passes.
+TEST_P(ShutterGpu, AThinThingBeforeAPaneDoesntSmearItsEdge) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  set(draw);
+  for (const Shutter& s : {Shutter{.pane = 1}, {.moving_overlay = true, .pane = 1}, {.pane = 2}, {.moving_overlay = true, .pane = 2}}) {
+    const Shutter many{.steps = 64, .moving_overlay = s.moving_overlay, .pane = s.pane};
+    const auto two = draw(s, true), eight = draw(s), exposure = draw(many);
+    double ours = 0, steps = 0;
+    const U from = s.pane == 1 ? 336 : 230, to = s.pane == 1 ? 376 : 310;  // about the edge that is in the picture's middle
+    for (U y = 0; y < kHeight; ++y)
+      for (U i = (y * kWidth + from) * 4; i < (y * kWidth + to) * 4; ++i)
+        ours += std::pow(double(two[i]) - exposure[i], 2), steps += std::pow(double(eight[i]) - exposure[i], 2);
+    ours = std::sqrt(ours / (4. * (to - from) * kHeight)), steps = std::sqrt(steps / (4. * (to - from) * kHeight));
+    std::printf("[shutter] thin things before a pane %d, overlay %d: rms %.3f, eight steps %.3f\n", s.pane, int(s.moving_overlay), ours, steps);
+    EXPECT_LT(ours, 1.3);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
