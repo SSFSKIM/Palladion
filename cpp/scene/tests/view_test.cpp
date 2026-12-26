@@ -244,13 +244,13 @@ TEST(SceneView, ASpacesLightIsItsOwn) {
   };
   const Frame none = made(false, false), scene = made(true, false), space = made(false, true);
   ASSERT_TRUE(none && scene && space);
-  const auto fill = [](const Frame& f) { return f->scene3->fill.values; };
+  const auto fill = [](const Frame& f) { return f->scene3->fill; };
   const auto in = [](const Frame& f) { return view_in(f)->frame; };
-  EXPECT_NE(fill(none), fill(scene));
-  EXPECT_EQ(fill(none), fill(space));
-  EXPECT_EQ(fill(in(none)), fill(none));
-  EXPECT_EQ(fill(in(scene)), fill(none));
-  EXPECT_EQ(fill(in(space)), fill(scene));
+  EXPECT_FALSE(alike(fill(none), fill(scene)));
+  EXPECT_TRUE(alike(fill(none), fill(space)));
+  EXPECT_TRUE(alike(fill(in(none)), fill(none)));
+  EXPECT_TRUE(alike(fill(in(scene)), fill(none)));
+  EXPECT_TRUE(alike(fill(in(space)), fill(scene)));
 }
 
 TEST(SceneView, WhatASpaceIsRefusedFor) {
@@ -285,6 +285,11 @@ TEST(SceneView, WhatIsLeftOutAsksForNoViewOfItsOwn) {
   const ViewUse* view = view_in(d);
   ASSERT_TRUE(view);
   EXPECT_FALSE(view_in(view->frame));
+}
+
+template <class V>
+bool alike(const ir::Within<V>& a, const ir::Within<V>& b) {
+  return a.steps == b.steps && std::ranges::equal(a.values, b.values, [](const V& x, const V& y) { return same_light(x, y); });
 }
 
 // What a lamp is for holds in a view as in the scene, of the lamps that the view has. Whatever it leaves out, a lamp, a fill or
@@ -341,10 +346,10 @@ TEST(SceneView, ItsLampsLightWhatTheyAreFor) {
   EXPECT_FALSE(b.lamps_of.empty());
   EXPECT_TRUE(a.draw_lamps == b.draw_lamps);
   EXPECT_EQ(a.lamps_of, b.lamps_of);
-  for (std::size_t k = 0; k < 2; ++k) EXPECT_TRUE(a.lamps[k].value == b.lamps[k].value) << k;
-  EXPECT_TRUE(a.sky == b.sky);
-  EXPECT_TRUE(a.fill == b.fill);
-  EXPECT_FALSE(own->scene3->fill == a.fill);  // the scene's own is darkened
+  for (std::size_t k = 0; k < 2; ++k) EXPECT_TRUE(alike(a.lamps[k].value, b.lamps[k].value)) << k;
+  EXPECT_TRUE(alike(a.sky, b.sky));
+  EXPECT_TRUE(alike(a.fill, b.fill));
+  EXPECT_FALSE(alike(own->scene3->fill, a.fill));  // the scene's own is darkened
 }
 
 // Under a finish a drawing may be brighter than white. In a view it is white, and that is known of the view.
