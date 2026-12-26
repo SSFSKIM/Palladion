@@ -7,10 +7,10 @@
 #pragma once
 #include <array>
 #include <cstdint>
-#include <deque>
 #include <memory>
 #include <span>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "palladion/graph/kind.h"
@@ -55,9 +55,10 @@ struct FrameData {
     std::uint64_t units[2] = {0, 0};  // the axes' extents
     std::uint64_t leaves = 0;         // the words of all of them
     /// Of meshes that bend (engine.bend): an entry for each one's each step, with its leaves of that step alone. A record's `uv`
-    /// is where in what it goes on from the step's points lie, in words.
-    std::deque<scene::Kernel> steps{};
+    /// is where in what it goes on from the step's points lie, in words. Entries point at these, so it moves and is never copied.
+    std::vector<std::unique_ptr<const scene::Kernel>> steps{};
   };
+  static_assert(!std::is_copy_constructible_v<Prepared> && std::is_nothrow_move_constructible_v<Prepared>);
 
   static std::shared_ptr<const FrameData> make(const scene::FrameDescription& d, std::shared_ptr<const Package> package);
 

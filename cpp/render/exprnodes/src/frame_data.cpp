@@ -42,7 +42,9 @@ static FrameData::Prepared bends_of(const scene::Scene3& s, const shapes::Group&
     const shapes::Member& rest = g.rest[m.rest];
     const std::uint32_t value = shapes::value_of(draw), leaves = leaf_steps(k);
     for (std::uint32_t step = 0; step < m.layout.steps; ++step) {
-      scene::Kernel& one = p.steps.emplace_back();
+      auto made = std::make_unique<scene::Kernel>();
+      scene::Kernel& one = *made;
+      p.steps.push_back(std::move(made));
       one.kernel = k.kernel, one.outputs = k.outputs, one.leaf_count = k.leaf_count;
       if (const auto first = k.params.begin() + std::ptrdiff_t(leaves > 1 ? step * k.leaf_count : 0); k.params.size() >= std::size_t(leaves) * k.leaf_count) one.params.assign(first, first + k.leaf_count);
       StreamsLayout l;
