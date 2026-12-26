@@ -170,7 +170,7 @@ class Round:
         off = np.hypot(*(self._round(t, k) - self.own[k](t) for k in (0, 1))).max(1)
         go = np.hypot(*np.diff(p, axis=0).T)
         much = np.minimum(1.0, SAG * go / np.maximum(off, 1e-12))
-        much[(go < 1e-9) & [t in rests for t in self.times[1:].tolist()]] = 1.0  # between two ways, which are whole
+        much[(go < 1e-9) & np.array([t in rests for t in self.times[1:].tolist()], bool)] = 1.0  # between two ways, which are whole
         self.much = float(arc) * np.minimum(np.r_[much, 1.0], np.r_[1.0, much])
 
     def __call__(self, t):

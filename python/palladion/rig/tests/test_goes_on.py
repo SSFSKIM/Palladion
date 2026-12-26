@@ -229,12 +229,16 @@ def test_what_nobody_speaks_of_goes_on_under_what_comes_next(pld_ir, tmp_path) -
     assert np.allclose(films[0], films[1], atol=1e-9)
 
 
-def test_beside_a_pose_at_the_start_of_what_nothing_was_ever_said_of(pld_ir, tmp_path) -> None:  # noqa: F811
-    g = arm(s := P.Scene(fps=FPS))
-    s.play(P.Act(g, {.5: {"c": 1}}, overlap=.25, push=0))
-    s.play(P.Act(g, {0: {"b": 0}, 1: {"a": 1}}, push=0))
-    got = seen(s, tmp_path, pld_ir)
-    assert got[-1] == pytest.approx(1) and .1 < got[round(.5 * FPS)] < .9
+def test_the_hand_over_asks_for_no_value_that_nothing_was_ever_said_of() -> None:
+    """One made then is on no scene, and a figure that is read once more goes by it."""
+    s, g = P.Scene(fps=FPS), girl()
+    v, cup = P.ValueTracker(0), P.Dot().shift(P.time() * P.UP)
+    s.add(g, cup, P.Dot().shift(v.value * P.RIGHT))
+    s.play(P.Act(v, {.3: 1}, push=1), P.Act(g, {.5: {"left hand": {"at": cup.live.get_center()}}, 1: {"left hand": {"at": (1, 1)}}}))
+    s.wait(1)
+    said = set(g._all_said())
+    s.to_wire()
+    assert set(g._all_said()) == said
 
 
 @pytest.mark.parametrize("gap", [0, 1, 3])
