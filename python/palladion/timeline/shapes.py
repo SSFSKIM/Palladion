@@ -1739,16 +1739,29 @@ class Shapes:
 
         above, made = {id(n) for its in coming.values() for n in _above(its[0].node)}, self.made
 
+        known: dict = {}
+
+        def lost(node) -> list:
+            """What draws `node`, `(it, its choice as nothing, the leaf to stand by then)`, where all of that becomes nothing: the
+            letters of an equation."""
+            if id(node) not in known:
+                its = [node] if isinstance(node, N.DRAWS) else [n for n in _subtree(node) if isinstance(n, N.DRAWS)]
+                gone = [(n, *self._gone.get(id(made(n)), (None, None))) for n in its]
+                known[id(node)] = [] if any(first is None or not n.drawings and N.own_drawing(n) == 1 for n, _, first in gone) else gone
+            return known[id(node)]  # (without drawings: a copy of what no change had drawn by then)
+
         def edge(node, r, seen=()):
             box = node.read_box(r.channel.removesuffix("_box"), r.component, captured=r.captured, frame=r.frame)
-            node, copies = self._copies.get(id(shown := node), (node, {}))
-            nothing, first = self._gone.get(id(node), (None, None))
-            first = copies.get(id(first), first)
-            if not shown.drawings and N.own_drawing(shown) == 1:  # a copy of what no change had drawn by then
+            if not (its := lost(node)):
                 return box
-            if first is None or id(first) in seen or r.frame is not None and all(n is not r.frame for n in _above(first)):
+            first = its[0][2]
+            first = self._copies.get(id(node), (None, {}))[1].get(id(first), first)
+            if id(first) in seen or r.frame is not None and all(n is not r.frame for n in _above(first)):
                 return box
-            return X.where(X.eq(shown.read("choice", captured=r.captured), nothing), edge(first, r, (*seen, id(shown))), box)
+            out = edge(first, r, (*seen, *(id(n) for n, *_ in its)))
+            for n, nothing, _ in its:
+                out = X.where(X.eq(n.read("choice", captured=r.captured), nothing), out, box)
+            return out
 
         def leaf(e):
             r = e.owner
@@ -1761,7 +1774,7 @@ class Shapes:
                     its = [n for n in _subtree(r.node) if id(n) not in others and isinstance(n, N.DRAWS)]
                     out = reduce(pick, [alone(n, r) if any(id(x) in others for x in n.children) else edge(n, r) for n in its])
                 else:
-                    out = edge(r.node, r) if id(made(r.node)) in self._gone else e
+                    out = edge(r.node, r) if self._gone and lost(r.node) else e
                 for n in more:
                     out = X.where(X.eq(n.read("choice", captured=r.captured), 0.0), out, pick(out, edge(n, r)))
                 return None if out is e else out
