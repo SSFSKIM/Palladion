@@ -43,7 +43,8 @@ public struct MaterialLook {
 // Points of one material, one after another. Of a painted surface's, which writeMaterialPoint has written, and of see-through
 // fragments, which writeThrough has: the first one's word in the pool, and how many, to kRunPoints. Of all others, kWholeTile: the
 // first surfaces of all of eight by eight pixels, which nobody lists, by the corner's materialPlace; or kPacked: the so many-th
-// run of the material's list, a materialPlace each, which all tiles fill together, and whose material that is.
+// run of the material's list, a materialPlace each, which all tiles fill together, and whose material that is; or, of those that
+// its list has no room for, the first one's word in the pool and how many, a materialPlace each.
 public struct MaterialRun {
     public uint first;
     public uint count;

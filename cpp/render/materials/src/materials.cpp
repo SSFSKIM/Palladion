@@ -108,7 +108,7 @@ U told(const S::BakedShader& row) { return row.reads() | (row.point() == S::Shad
 constexpr U arriving_words(U told) { return std::max<U>(1 + U(std::popcount(told & 0x7fu << 16)) + U(std::popcount(told & 0x43u << 16)) + 4 * (told >> kLampsFrom & 15), told & 1u << 23 ? 9 : 2); }
 constexpr U kThroughWords = 5;  // of a fragment that the author's kernel finds
 constexpr U point_words(U told, bool through) {
-  if (!(told & kPainted)) return through ? kThroughWords : 0;  // a pixel's goes on a list, one word
+  if (!(told & kPainted)) return through ? kThroughWords : 1;  // a pixel's goes on its shader's list, and in the pool where that is full
   return 13 + (told & kReadsUv ? 5 : 0) + (told & kReadsUv2 ? 4 : 0) + (told & kReadsColor ? 2 : 0) + (told & kReadsValue ? 1 : 0) + arriving_words(told);
 }
 struct FindPush {
@@ -281,6 +281,9 @@ Bytes stated_room(const SizeContext& c) {
   return std::min<Bytes>((std::max<Bytes>(c.learned[4].value_or(std::max<Bytes>(pixels / 64, 4096)), 1) + 63) / 64 * 64, kMostStated);
 }
 
+// Of each list.
+constexpr Bytes most_listed(Bytes pixels, std::size_t codes) { return 2 * pixels / codes; }
+
 Sizes sizes(const SizeContext& c, gpu::DeviceClass cls) {
   Sizes s;
   const FrameData* data;
@@ -316,17 +319,18 @@ Sizes sizes(const SizeContext& c, gpu::DeviceClass cls) {
   // The most points that there can be, and how many there is room for at first.
   // A small picture has room for each of its pixels, a large one at first for half of them.
   // (Beside its points, a request is rounded up to a block, and there is one for each shader that a group shows.)
-  const Bytes blocks = !words ? 1 : std::min((listed ? rest : 4 * pixels) * (words + kBlockWords - 1) / kBlockWords + (listed ? groups * d.codes().size() : 0),
+  const Bytes blocks = std::min((listed ? rest : 4 * pixels) * (words + kBlockWords - 1) / kBlockWords + (listed ? groups * d.codes().size() : 0),
                                 c.learned[0].value_or((listed ? rest * words : pixels <= 1u << 20 ? pixels * words * 5 / 4 : pixels * words / 2) / kBlockWords + groups) + most_blocks(words, lit));
-  const Bytes runs = listed ? 4 * groups : std::min(4 * groups, c.learned[1].value_or(groups + groups / 4) + 1);
+  const Bytes runs = listed ? 4 * groups : std::min(4 * groups + 1, c.learned[1].value_or(groups + groups / 4) + 1);
   if (blocks > UINT32_MAX / kBlockWords || blocks > UINT32_MAX - Bytes(gpu::kBumpInFlight) * most_blocks(words, lit)) {
     s.error = "the points of a view's surfaces that wear shaders exceed guarded pool addressing";
     return s;
   }
   // Further records: along the edges of what goes past, at a guess at first. A place in Work is told in words.
   const Bytes further = changes_in(node) ? std::max<Bytes>(std::min(8 * pixels, c.learned[places_of(node) ? 5 : 4].value_or(std::max<Bytes>(pixels / 16, 256))), 1) : 0;
-  // Points of one shader that are listed, of any: those along edges, at a guess at first.
-  const Bytes list_room = listed ? 1 : std::max<Bytes>(std::min(4 * pixels, c.learned[3].value_or(pixels <= 1u << 20 ? pixels : pixels / 8)), 1);
+  // Points of one shader that are listed, of any: those along edges, at a guess at first. One may need far more than the others, whose
+  // room is as large, so there is a bound on them all: what is past it lies in the pool, in runs of the group that found it.
+  const Bytes list_room = listed ? 1 : std::max<Bytes>(std::min(most_listed(pixels, d.codes().size()), c.learned[3].value_or(pixels <= 1u << 20 ? pixels : pixels / 8)), 1);
   if (blocks * kBlockWords + d.codes().size() * list_room + further * kFurtherStride > UINT32_MAX) {
     s.error = "the points of a view's surfaces that wear shaders exceed what is numbered";
     return s;
@@ -386,7 +390,7 @@ bool fits(const FitContext& c, gpu::DeviceClass cls) {
   if (!c.hard_ceiling_ps || !c.frame) return true;
   const FrameData* d = regions::FrameContext::from(c.frame).producers.materials.get();
   if (!d) return true;  // sizes() says so
-  const Bytes most_runs = 4 * Bytes((c.width + 7) / 8) * ((c.height + 7) / 8);  // of a code, in any attempt
+  const Bytes most_runs = 4 * Bytes((c.width + 7) / 8) * ((c.height + 7) / 8) + 1;  // of a code, in any attempt; one lies half in its list and half in the pool
   const U shift = least_shift(most_runs, d->codes().size());
   for (U k = 0; k < d->codes().size(); ++k)
     if (const Bytes ps = Bytes(std::min<long double>((long double)(kRunPoints << shift) * point_ps(*d, k, cls), 1e18L)); ps > c.hard_ceiling_ps) {
@@ -572,7 +576,8 @@ void cpu(const CpuContext& c, gpu::DeviceClass cls) {
     }
   }
   put(kHead + (l.codes.size() + FurtherRoom) * sizeof(U), l.further_room);
-  put(kHead + (l.codes.size() + ListRoom) * sizeof(U), l.list_room);
+  // At the bound more room is not to be had, nor missed.
+  put(kHead + (l.codes.size() + ListRoom) * sizeof(U), l.list_room < most_listed(Bytes(c.width) * c.height, l.codes.size()) ? l.list_room : UINT32_MAX);
   for (U s = 0; s <= l.slab_count; ++s) put(l.slabs + s * sizeof(Slab), Slab{});
   View v{};
   std::ranges::copy(camera.origin, v.origin), std::ranges::copy(camera.ahead, v.ahead), std::ranges::copy(camera.across, v.across), std::ranges::copy(camera.down, v.down);
@@ -725,7 +730,7 @@ void record(RecordContext& c, const Impl& im) {
     }
   } else if (at == Find) {
     const U begin = U(c.chunk.begin), end = U(c.chunk.end), words = widest(d, through(node));
-    if (words) e->bump({0, 0, l.point_room, U(most_blocks(words, lit(node))), 0, gpu::BumpForm::Guarded});
+    e->bump({0, 0, l.point_room, U(most_blocks(words, lit(node))), 0, gpu::BumpForm::Guarded});
     const bool listed = through(node);
     const U first = listed ? 3 : 6;  // the addresses, after the pool, the slabs and the view's surfaces
     FindPush push{};

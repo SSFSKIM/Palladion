@@ -40,7 +40,7 @@ public FoundPoint foundPoint(uint* shaded, MaterialView* view, uint* points, uin
         o.target = kOfRest | e[4];
     } else {
         const uint place = (run.count & kWholeTile) != 0u ? run.first + (i & 7u) + (i >> 3 << 15)
-                                                          : points[view->lists + view->room * (run.count & ~kPacked) + kRunPoints * run.first + i];
+                         : points[((run.count & kPacked) != 0u ? view->lists + view->room * (run.count & ~kPacked) + kRunPoints * run.first : run.first) + i];
         p = int2(place & 32767u, place >> 15 & 32767u);
         const Surfaces all = { rest, k, s, more };
         on = surfaceAt(all, p, place >> 30);
@@ -55,5 +55,6 @@ public FoundPoint foundPoint(uint* shaded, MaterialView* view, uint* points, uin
     const float3 aside = view->across * at.x + view->down * at.y;
     const float3 position = view->origin + view->ahead * on.depth + aside * (view->perspective != 0.0 ? on.depth : 1.0);
     o.at = heldPoint(pointOf(v, chunk, (ImageHead*)(draws + view->heads) + look, on, position, p, reads), reads, view->none);
+    if (view->through != 0u) o.at.flatNormal = on.flat;  // which writeThrough has held already
     return o;
 }
