@@ -234,13 +234,13 @@ uint4 formAt(uint* table, uint4* places, Row row, PixelPlace place, uint4 under)
     const float det = p.turn.x * p.turn.w - p.turn.y * p.turn.z, size = abs(det);
     // On a plane a pixel of the output covers so much of the drawing's frame, and so much of that of the strokes' picture. A shadow's
     // edge, of which `edge_pixel` lies in the pixel, is no narrower than that: `hard` is its softness as form.cpp has it over that which
-    // it needs there, for a pixel as large as PLANE_MOST by PLANE_MOST of the frame's at most.
+    // it needs there.
     float covers = 1.0f, spans = size, hard = 1.0f, edge_pixel = asfloat(w[FORM_CAST_PIXEL]);
     if (LEANS(place)) {
         const float4 on = place.on.turn, all_ = place.at.turn;
         covers = abs(on.x * on.w - on.y * on.z);
         spans = max(abs(all_.x * all_.w - all_.y * all_.z), asfloat(0x35800000u));
-        edge_pixel = edge_pixel * min(covers * inverseRoot(covers + asfloat(0x21800000u)), PLANE_MOST);
+        edge_pixel = edge_pixel * (covers * inverseRoot(covers + asfloat(0x21800000u)));
         hard = inverse(max(edge_pixel, 1.0f));
         edge_pixel = edge_pixel * hard;
     }

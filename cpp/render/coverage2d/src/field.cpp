@@ -157,7 +157,7 @@ Paint paint_draw(const scene::Draw2& draw, const Affine2d& picture, int wide, in
   }
   if (plane) {
     if (!at) flat.frame = px, flat.box = {0, 0, double(width), double(height)};
-    flat.leans = true, flat.within = at, flat.fine = plane->fine, net = &flat, points = false;
+    flat.leans = true, flat.within = at, flat.fine = plane->fine, flat.covers = plane->covers / std::fabs(picture[0] * picture[3] - picture[1] * picture[2]), net = &flat, points = false;
   }
   const Affine2d& map = net ? net->frame : px;
   if (d.edge) points = false;  // its share is the same at the four
