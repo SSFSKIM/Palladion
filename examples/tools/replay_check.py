@@ -8,11 +8,12 @@ environment with no Python on the path and no Python variables; and require
 - the replay's raw frames bit-identical to the first run's, every frame rendered in the
   replay (no reuse, no frame cache) so the path under test ran;
 - the first run's frames are the package's, every one in order (the build job's frame count);
-- G6's cache rows: the first run (its render, and its sheet where the present renderer draws it) writes the frame cache (a
+- G6's cache rows, where the present renderer drew the frames (the manifest's `renderer`; the frame loop, which draws
+  what that one cannot, keeps no frame): the first run (its render, and its sheet where the present renderer draws it) writes the frame cache (a
   private cache root in the scratch directory), and a third pass, the native binary again
   with the cache on, renders nothing,
   serves every frame it does not reuse from the cache, and leaves frames bit-identical to the
-  uncached replay's (cached against --no-cache);
+  uncached replay's (cached against --no-cache). The third pass of a scene that the loop draws gives the same frames too;
 - the first run's frames, with runs of equal frame keys rendered once, bit-identical to the
   replay's: the reuse changes no pixel;
 - no call into the typesetting library while rendering or cutting the sheet, in the first run
@@ -244,7 +245,7 @@ def pack_frames(render: Path, m: dict, out: Path, threads: int | None = None) ->
                 at += len(ent)
             listed.append(entry)
     manifest = {"format": XB_FORMAT, "codec": XB_CODEC, "count": len(frames), "device": m["device"],
-                "width": m["width"], "height": m["height"], "frames": listed}
+                "width": m["width"], "height": m["height"], "undrawn": m.get("undrawn", []), "frames": listed}
     (out / "frames.json").write_text(json.dumps(manifest, indent=1) + "\n")
     return manifest
 
@@ -406,9 +407,11 @@ def check(scene: str, flags: list[str], scratch: Path, runtime: Path, no_python:
     keys = [f["render_key"] for f in a["frames"]] == [f["render_key"] for f in b["frames"]]
     if not keys:
         fail("the replay's render keys differ from the first run's")
-    # G6, cached against --no-cache: the first run wrote the cache; a warm pass renders nothing.
+    # G6, cached against --no-cache: the first run wrote the cache; a warm pass renders nothing. The frame loop keeps none.
+    result["renderer"] = a["renderer"]
+    caches = a["renderer"] == "present"
     result["first_run_cache_entries"] = first_entries
-    if first_entries < 1:
+    if caches and first_entries < 1:
         fail(f"the first run wrote no frame cache entry (the render job stored {jobs['render'].get('cache_stored')})")
     w = subprocess.run([str(BIN / "palladion"), "render", str(first / "scene.pldn"), "--out", str(warm), *sized],
                        cwd="/", env=bare, capture_output=True, text=True)
@@ -422,9 +425,9 @@ def check(scene: str, flags: list[str], scratch: Path, runtime: Path, no_python:
         fail(f"the warm palladion render did not report its counts: {w.stdout.strip()}")
         return
     result["warm_cached"] = counts["cached"]
-    if counts["rendered"]:
+    if caches and counts["rendered"]:
         fail(f"the warm render rendered {counts['rendered']} frames: a warm cache renders none")
-    if counts["cached"] < 1:
+    if caches and counts["cached"] < 1:
         fail("the warm render served no frame from the cache")
     # The whole sequence first: a warm pass that dropped or added a frame is not the replay.
     if [f["frame"] for f in c["frames"]] != [f["frame"] for f in b["frames"]] or counts["frames"] != len(b["frames"]):
@@ -433,7 +436,7 @@ def check(scene: str, flags: list[str], scratch: Path, runtime: Path, no_python:
         return
     for f, g in zip(b["frames"], c["frames"]):
         if f["render_key"] != g["render_key"] or (replay / f["file"]).read_bytes() != (warm / g["file"]).read_bytes():
-            fail(f"frame {f['frame']}: the cached frame differs from the uncached replay's")
+            fail(f"frame {f['frame']}: the {'cached' if caches else 'warm'} frame differs from the uncached replay's")
             result["first_differing_cached"] = f["frame"]
             break
     picks = ROOT / "examples" / scene / "picks.json"
@@ -673,7 +676,8 @@ def main() -> int:
     for r in results:
         print(f"replay: {r['scene']}: {'pass' if not r['failures'] else 'FAIL'} "
               f"({r.get('frames', 0)} frames, {r.get('rendered_first', 0)} rendered then "
-              f"{r.get('rendered_replay', 0)} on replay, {r.get('device', '?')})")
+              f"{r.get('rendered_replay', 0)} on replay, {r.get('device', '?')}"
+              f"{', drawn by the frame loop: no cache rows' if r.get('renderer') == 'loop' else ''})")
         for f in r["failures"]:
             print(f"replay:   {f}")
     return 0 if ok else 1

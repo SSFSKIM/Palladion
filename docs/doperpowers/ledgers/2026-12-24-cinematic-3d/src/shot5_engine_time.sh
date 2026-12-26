@@ -1,0 +1,5 @@
+#!/bin/bash
+# on the card's machine: shot5_engine_time.sh <version> : the whole film by one `palladion master`, and what the daemon says a frame's picture costs
+. ~/.local/share/palladion/nvidia/env.sh; cd ~/cin3d/s5eng; O=$1; mkdir -p ffbin; ln -sf $(ls ~/cin3d/venv/lib/python3*/site-packages/imageio_ffmpeg/binaries/ffmpeg-linux* | head -1) ffbin/ffmpeg
+export PATH=$PWD/ffbin:$PATH PALLADION_BLOB_ROOT=$PWD/blobs PALLADION_DAEMON=$PWD/bin/palladiond PALLADION_RUNTIME_DIR=/tmp/cin3d-s5-m PALLADION_CACHE_DIR=$PWD/cache PALLADION_DAEMON_IDLE_EXIT=20; mkdir -p -m700 $PALLADION_RUNTIME_DIR
+nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader; for i in 1 2; do s=$(date +%s%N); nice -n 5 taskset -c 0-2 bin/palladion master pk/$O/shot5_engine.pldn --preset master-1080p --shutter-steps 1 --out out/$O/master.mp4 --no-cache --json 2>&1 | tail -c 1500; echo; echo master $O $(( ($(date +%s%N) - s) / 1000000 )) ms; done; nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader; tail -n 6 /tmp/cin3d-s5-m/*.log | cut -c1-500

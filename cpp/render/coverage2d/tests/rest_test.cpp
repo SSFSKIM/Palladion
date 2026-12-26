@@ -243,5 +243,32 @@ TEST(Field, GrainMovesItMostOnTheBorderAndNotPastTheEdge) {
   }
 }
 
+// Its image starts at the border here and is white in its left half, black in its right one.
+TEST(Field, GrainGoesOnPastItsImageAsThatSays) {
+  Resources r;
+  const auto halves = r.image(16, 16, [](double x, double, uint32_t k) { return k == 3 || x < 8 ? 1. : 0.; });
+  scene::FieldUse f;
+  f.softness = 400, f.sets = {line(r, {80, 60}, {1, 0}, 1)}, f.grain = halves, f.grain_strength = .4, f.grain_place = {1, 0, 0, -1, 80, 60};
+  // Whether it is lighter than half at 4, 12, 20 and 28 pixels to the left of it.
+  const auto light = [&](schema::Spread across) {
+    f.grain_u = across;
+    const auto grain = shoot(lit(f), r.resources());
+    std::string said;
+    for (const int left : {4, 12, 20, 28}) said += red(grain, 80 - left, 50) < .5 + left / 400. ? 'w' : 'b';
+    return said;
+  };
+  EXPECT_EQ(light(schema::Spread::Pad), "wwww");
+  EXPECT_EQ(light(schema::Spread::Repeat), "bwbw");
+  EXPECT_EQ(light(schema::Spread::Reflect), "wbbw");
+}
+
+TEST(Field, GrainIsNumbersSoItsImageHasNoHoles) {
+  Resources r;
+  scene::FieldUse f;
+  f.softness = 40, f.sets = {line(r, {80, 60}, {1, 0}, 1)}, f.grain_strength = .4;
+  f.grain = r.image(8, 8, [](double x, double, uint32_t k) { return k == 3 && x < 4 ? 0. : .5; });
+  EXPECT_THROW(shoot(lit(f), r.resources()), std::invalid_argument);
+}
+
 }  // namespace
 }  // namespace palladion::render::coverage2d

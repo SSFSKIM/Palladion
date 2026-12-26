@@ -36,6 +36,7 @@ std::shared_ptr<const EvaluatedPath> realize_expr_path(const ExprPathPrep& prep,
   auto out = std::make_shared<EvaluatedPath>();
   out->verbs = prep.verbs;
   out->pieces = prep.pieces;
+  out->widths = prep.widths;
   out->points.resize(prep.points.size());
   prep.program->evaluate(Point{seconds, {}, reads}, std::span<double>(out->points));
   return out;

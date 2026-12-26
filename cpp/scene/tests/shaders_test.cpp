@@ -10,8 +10,10 @@
 #include <string>
 
 #include "corpus.h"
+#include "palladion/ir/footage.h"
 #include "palladion/eval/shaders.h"
 #include "palladion/scene/hashes.h"
+#include "palladion/scene/shaders.h"
 
 namespace palladion::scene::test {
 namespace {
@@ -103,7 +105,7 @@ TEST(SceneShaders, AFrameWithKeptLayersIsNamedByItsEffectsToo) {
   ir::Diagnostics d;
   const auto o = OpenedScene::open(b->file, d);
   ASSERT_TRUE(o) << messages(d);
-  Worker w(o);
+  Worker w(o, {.layer_least = 0});
   for (const std::int64_t at : {8, 16, 30}) {
     const auto out = w.describe(at, {1}, d, true);
     ASSERT_TRUE(out) << messages(d);
@@ -135,6 +137,25 @@ TEST(SceneShaders, AFrameHoldsEachEffectsValuesInTheOrderOfItsFields) {
   const ShaderCall& blur = *at[30]->effects.at(1);
   EXPECT_NEAR(blur.reach, 0.9, 1e-6);
   EXPECT_EQ(blur.reach_unit, S::ReachUnit::Frame);
+}
+
+TEST(SceneShaders, AnArrayGivenWholeIsHandedOnNumberByNumber) {
+  Film f = film();
+  const E grown = read(f.s, f.radius, C::Property, 0, P::ShaderElement) * 10.0;
+  const auto v = f.s.shader_value(f.tint, "steps", {0, 0, 0});
+  f.s.pkg->composition->nodes[v]->properties.clear();
+  f.s.base(v, P::ShaderElement, expr({f.s.b.constant(4.0).id, grown.id, f.s.b.constant(-2.0).id, f.s.b.constant(0.0).id}));
+  auto of = types();
+  of["Tint"].push_back(shader_field("steps", T::Int, 1, 3));
+  const auto b = eval::test::build(f.s, [&](ir::PackageBuild& pb) { eval::test::add_shaders(pb, of); });
+  ASSERT_TRUE(b);
+  const auto at = frames(*b);
+  const auto steps = [&](std::size_t k) {
+    const auto& all = at.at(k)->effects.at(0)->values;
+    return std::vector<std::int32_t>{std::int32_t(all.at(6)), std::int32_t(all.at(7)), std::int32_t(all.at(8))};
+  };
+  EXPECT_EQ(steps(0), (std::vector<std::int32_t>{4, 0, -2}));
+  EXPECT_EQ(steps(30), (std::vector<std::int32_t>{4, 3, -2}));
 }
 
 TEST(SceneShaders, AFieldIsReadAtTheFramesMomentAndNamedByItsSamples) {
@@ -188,6 +209,35 @@ TEST(SceneShaders, AFieldIsReadAtTheFramesMomentAndNamedByItsSamples) {
   }
 }
 
+TEST(SceneShaders, ATextureIsTheFrameThatItsFootageStandsAt) {
+  Package s(60, 1);
+  Spans span{s, {}};
+  styled(s, s.path(0, unit_square()));
+  const auto video = s.footage();  // 30 frames a second
+  s.base(video, P::SampleTime, expr({(s.b.time() + 1.0).id}));
+  const auto screen = s.shader(At::FrameEffect, "Screen", "screen");
+  s.shader_texture(screen, "photo", {}, video);
+  s.pkg->composition->effects = {screen};
+  span.finish(40);
+  const auto b = eval::test::build(s, [&](ir::PackageBuild& pb) {
+    std::map<std::string, std::vector<S::ShaderFieldT>> fields;
+    fields["Screen"] = {shader_field("photo", T::Texture)};
+    eval::test::add_shaders(pb, fields, "module shader;", "1");
+  });
+  ASSERT_TRUE(b);
+  expect_same("a texture that is footage", *b);
+  const auto& pkg = *b->container->package();
+  const auto clip = *ir::footage_of(pkg, *pkg.composition()->nodes()->Get(video)->kind_as_Footage());
+  const auto at = frames(*b);
+  ASSERT_EQ(at.size(), 40u);
+  for (std::int64_t f = 0; f < 40; ++f) {
+    const ShaderCall& c = *at[std::size_t(f)]->effects.at(0);
+    ASSERT_EQ(c.textures.size(), 1u);
+    EXPECT_EQ(clip.frame_of(c.textures[0].image), 30 + f / 2) << f;
+    if (f) EXPECT_EQ(c.hash == at[std::size_t(f - 1)]->effects.at(0)->hash, f % 2 == 1) << f;
+  }
+}
+
 TEST(SceneShaders, ASurfaceIsDrawnWithTheCallOfItsMaterial) {
   Package s;
   Spans span{s, {}};
@@ -221,6 +271,172 @@ TEST(SceneShaders, ASurfaceIsDrawnWithTheCallOfItsMaterial) {
   EXPECT_EQ(at[21]->scene3->hash, at[29]->scene3->hash);
   EXPECT_NE(at[15]->scene3->hash, at[16]->scene3->hash);
   EXPECT_EQ(calls(0)[0]->seed, calls(39)[0]->seed);
+}
+
+TEST(SceneShaders, AThingInSpaceIsDrawnWithItsCallWhereItStands) {
+  Package s;
+  Spans span{s, {}};
+  const auto of = s.shader(At::AlongRay, "Blur", "gas");
+  const auto radius = s.shader_value(of, "radius", {1});
+  s.tween(radius, P::ShaderElement, span(10, 10), constant({1, 0, 0, 0}), constant({3, 0, 0, 0}));
+  const auto gas = s.density(S::DensityKind::Shader, true);
+  S::DensityT& d = *s.pkg->composition->nodes[gas]->kind.AsDensity();
+  d.shader = of, d.detail = .25, d.low = std::make_unique<S::Vec3>(-1, -2, -3), d.high = std::make_unique<S::Vec3>(1, 2, 3);
+  s.tween(gas, P::Translation, span(25, 5), constant({0, 0, 0}), constant({1, 0, 0}));
+  s.base(gas, P::Opacity, constant({0.5}));
+  s.camera();
+  span.finish(40);
+  const auto made = eval::test::build(s, [&](ir::PackageBuild& pb) { eval::test::add_shaders(pb, types()); });
+  ASSERT_TRUE(made);
+  expect_same("a shader in space", *made);
+  const auto at = frames(*made);
+  ASSERT_EQ(at.size(), 40u);
+  const auto thing = [&](std::size_t f) -> const Density& { return at[f]->scene3->densities.at(0); };
+  for (const std::size_t f : {0, 15, 39}) {
+    ASSERT_EQ(space_calls(*at[f]->scene3).size(), 1u) << f;
+    EXPECT_EQ(thing(f).kind, Density::Kind::Shader);
+    EXPECT_EQ(thing(f).shape[0], 4.0f);  // pixels to a line of sight
+    EXPECT_EQ(thing(f).amount, 0.5f);
+    EXPECT_TRUE(thing(f).boxed);
+    EXPECT_EQ(thing(f).high, (std::array<float, 3>{1, 2, 3}));
+  }
+  EXPECT_EQ(number(thing(0).shader->values.at(0)), 1.0f);
+  EXPECT_EQ(number(thing(25).shader->values.at(0)), 3.0f);
+  EXPECT_EQ(at[5]->digest, at[9]->digest);
+  EXPECT_NE(at[15]->digest, at[16]->digest);  // its fields
+  EXPECT_NE(at[27]->digest, at[28]->digest);  // its place
+  EXPECT_EQ(at[31]->digest, at[39]->digest);
+}
+
+TEST(SceneShaders, ASurfaceInALayerHasItsMaterialAtTheLayersTime) {
+  // One material on a surface of the scene and on one in a layer that is late by fifteen frames, and outside both its value
+  // and the numbers on a grid that it reads.
+  Package s;
+  Spans span{s, {}};
+  const auto layer = s.group();
+  const E late = s.b.time() - 0.25;
+  s.pkg->composition->nodes[layer]->own_time = std::make_unique<S::ExprRefT>();
+  s.pkg->composition->nodes[layer]->own_time->outputs = {late.id};
+  const auto here = s.mesh(0), there = s.mesh(layer);
+  const auto stone = s.shader(At::SurfaceMaterial, "Stone", "stone");
+  s.tween(s.shader_value(stone, "radius", {1}), P::ShaderElement, span(10, 10), constant({1, 0, 0, 0}), constant({3, 0, 0, 0}));
+  const auto grid = s.grid({eval::test::axis(2)}, eval::kFlicksPerSecond / 6);
+  s.grid_column(grid, "v", 1);
+  s.grid_samples(grid, 3, {eval::test::column_data(std::vector<float>{1, 2, 3, 4, 5, 8})});
+  s.base(grid, P::SampleTime, expr({s.b.time().id}));
+  s.shader_grid(stone, "v", grid, 0);
+  for (const auto n : {here, there}) s.pkg->composition->nodes[n]->kind.AsSurface()->shader = stone;
+  s.camera();
+  span.finish(40);
+  const auto made = eval::test::build(s, [&](ir::PackageBuild& pb) {
+    eval::test::add_shaders(pb, {{"Stone", {shader_field("radius", T::Float), shader_field("v", T::Field1)}}}, "module shader;", "1");
+  });
+  ASSERT_TRUE(made);
+  expect_same("a material in a layer", *made);
+  const auto at = frames(*made, 40, 2);
+  ASSERT_EQ(at.size(), 40u);
+  const auto call = [&](std::size_t f, std::uint32_t of) {
+    std::shared_ptr<const ShaderCall> out;
+    at[f]->scene3->each_draw([&](std::uint32_t k, const Draw3& d) { out = k == of ? d.shader : out; });
+    return out;
+  };
+  const auto radius = [&](std::size_t f, std::uint32_t of) { return number(call(f, of)->values.at(0)); };
+  const std::uint32_t first = radius(17, 0) > radius(17, 1) ? 0 : 1;  // the scene's own, which is ahead
+  for (std::size_t f = 15; f < 40; ++f) EXPECT_EQ(call(f, 1 - first)->hash, call(f - 15, first)->hash) << f;
+  EXPECT_NE(radius(12, first), radius(16, first));
+  EXPECT_NE(call(2, first)->hash, call(7, first)->hash) << "the grid's samples, before the value changes";
+}
+
+TEST(SceneShaders, AClipIsMetWhereALayerOfItsOwnTimeShowsIt) {
+  // Ten frames of three thousand, in a layer that comes 1500 frames late, runs at a third of the pace, or goes round.
+  for (const int how : {0, 1, 2}) {
+    Package s;
+    Spans span{s, {}};
+    const auto tint = s.shader(At::FrameEffect, "Tint", "tint");
+    s.shader_value(tint, "on", {1});
+    s.shader_value(tint, "turn", {1, 2}, 0), s.shader_value(tint, "turn", {3, 4}, 1);
+    s.shader_texture(tint, "photo", eval::test::image_data(1, 1, {1, 2, 3, 255})), s.shader_texture(tint, "paper", eval::test::image_data(1, 1, {1, 2, 3, 255}));
+    const auto amount = s.shader_value(tint, "amount", {0});
+    s.tween(amount, P::ShaderElement, span(517, 10), constant({0, 0, 0, 0}), constant({1, 0, 0, 0}));
+    s.pkg->composition->effects = {tint};
+    span.finish(3000);
+    const E t = s.b.time();
+    const double length = 700.0 / 60;
+    auto own = std::make_unique<S::ExprRefT>();
+    own->outputs = {(how == 0 ? t - 1500.0 / 60 : how == 1 ? t / 3.0 : t - floor(t / length) * length).id};
+    s.pkg->composition->nodes[tint]->own_time = std::move(own);
+    const auto b = eval::test::build(s, [&](ir::PackageBuild& pb) { eval::test::add_shaders(pb, types(), "module shader;", "1"); });
+    ASSERT_TRUE(b) << how;
+    ir::Diagnostics d;
+    const auto container = ir::parse_container(b->file, ir::Verify::Full, d);
+    const auto scene = eval::SceneEvaluator::create(*container, d);
+    ASSERT_TRUE(scene) << messages(d);
+    const auto calls = shader_calls(*scene, d);
+    ASSERT_TRUE(calls) << messages(d);
+    std::set<float> between;
+    for (const auto& c : *calls)
+      if (const float x = number(c->values.at(4)); 0.05f < x && x < 0.95f) between.insert(x);
+    EXPECT_GE(between.size(), 5u) << how;
+  }
+}
+
+TEST(SceneShaders, WhatAShaderIsGivenAsItsNumbersMoveIsAmongItsCalls) {
+  // A film of three thousand frames, in which a value goes from 0 to 1 over thirty of them and another over six; a third
+  // follows the first through a formula, and an effect is there for a second. Hills stand by, which nothing here follows.
+  Package s;
+  Spans span{s, {}};
+  const auto hills = s.group();
+  s.tween(hills, P::Translation, span(0, 3000), constant({0, 0, 0}), constant({3, 0, 0}));
+  for (int k = 0; k < 40; ++k) styled(s, s.path(hills, unit_square()), 0);
+  const auto tint = s.shader(At::FrameEffect, "Tint", "tint"), paper = s.shader(At::DataTexel, "Paper", "paper"), blur = s.shader(At::FrameFilter, "Blur", "blur");
+  s.shader_value(paper, "cells", {4});
+  s.shader_value(tint, "on", {1});
+  s.shader_value(tint, "turn", {1, 2}, 0), s.shader_value(tint, "turn", {3, 4}, 1);
+  s.shader_texture(tint, "photo", eval::test::image_data(1, 1, {1, 2, 3, 255})), s.shader_texture(tint, "paper", {}, paper);
+  const auto amount = s.shader_value(tint, "amount", {0}), melt = s.shader_value(tint, "melt", {0}), radius = s.shader_value(blur, "radius", {0});
+  s.tween(amount, P::ShaderElement, span(1717, 30), constant({0, 0, 0, 0}), constant({1, 0, 0, 0}));
+  s.tween(radius, P::ShaderElement, span(2111, 6), constant({0, 0, 0, 0}), constant({8, 0, 0, 0}));
+  s.tween(radius, P::ShaderElement, span(2140, 1), constant({0, 0, 0, 0}), constant({0, 0, 0, 0}));
+  s.pkg->composition->nodes[melt]->properties.clear();
+  const E none = s.b.constant(0.0);
+  s.base(melt, P::ShaderElement, expr({(1.0 - read(s, amount, C::Property, 0, P::ShaderElement) * 2.0).id, none.id, none.id, none.id}));
+  s.base(blur, P::ShaderReach, constant({1}));
+  s.base(blur, P::Visible, expr({select(lt(s.b.constant(0.0), read(s, radius, C::Property, 0, P::ShaderElement)), s.b.constant(1.0), s.b.constant(0.0)).id}));
+  s.pkg->composition->effects = {tint, blur};
+  span.finish(3000);
+  auto kinds = types();
+  kinds["Tint"].push_back(shader_field("melt", T::Float));
+  const auto b = eval::test::build(s, [&](ir::PackageBuild& pb) { eval::test::add_shaders(pb, kinds, "module shader;", "1"); });
+  ASSERT_TRUE(b);
+  ir::Diagnostics d;
+  const auto container = ir::parse_container(b->file, ir::Verify::Full, d);
+  const auto scene = eval::SceneEvaluator::create(*container, d);
+  ASSERT_TRUE(scene) << messages(d);
+  const auto calls = shader_calls(*scene, d);
+  ASSERT_TRUE(calls) << messages(d);
+  std::vector<float> amounts, melts, radii;
+  for (const auto& c : *calls) {
+    if (c->point == At::FrameFilter) radii.push_back(number(c->values.at(0)));
+    if (c->point == At::FrameEffect) amounts.push_back(number(c->values.at(4))), melts.push_back(number(c->values.at(6)));
+  }
+  EXPECT_LE(calls->size(), 2 * kMostMoments + 1);
+  const auto between = [](const std::vector<float>& v, float low, float high) { return std::ranges::any_of(v, [&](float x) { return low < x && x < high; }); };
+  for (const auto& [low, high] : {std::pair(0.1f, 0.4f), {0.4f, 0.6f}, {0.6f, 0.9f}}) EXPECT_TRUE(between(amounts, low, high)) << low;
+  EXPECT_TRUE(between(melts, -0.3f, 0.3f));
+  EXPECT_TRUE(between(radii, 2, 6));
+  EXPECT_TRUE(between(radii, 7.9f, 8.1f));
+  // The first few say it already.
+  EXPECT_TRUE(between({amounts.begin(), amounts.begin() + 4}, 0.2f, 0.8f));
+  // And each is what its frame calls.
+  const auto o = OpenedScene::open(b->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  std::set<ir::Hash> drawn;
+  for (std::int64_t k = 0; k < 3000; ++k)
+    if (k == 0 || (k >= 1716 && k < 1748) || (k >= 2110 && k < 2142))
+      for (const auto& c : w.describe(k, {1}, d)->effects) drawn.insert(c->hash);
+  for (const auto& c : *calls)
+    if (c->point != At::DataTexel) EXPECT_TRUE(drawn.contains(c->hash)) << number(c->values.back());
 }
 
 TEST(SceneShaders, AFrameOfSeveralStepsCallsThemAsItOpens) {

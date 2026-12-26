@@ -34,14 +34,15 @@ from . import manim_math as mm
 from . import at_line, plain_reads
 from .frame import Placed, add, affine_vector, inverse, less, mul, taken_in, turned
 from .membership import (item_group, item_group_above, keeps_shape, member_read, members_now, owner_of, reachable,
-                         scene_affine, scene_linear, to_scene)
+                         scene_affine, scene_linear, steady, to_scene)
 from . import stepping as _stepping
 from .slots import note_edit, note_shift
 from .stepping import CALL
-from .together import Followers, standing
+from .together import Followers, _reads_another, standing
 from .values import (Lin, Vector, as_point, constant, fold, is_expr, lin_mid, lin_reduce, lin_sub, pack, point,
                      settled, split_constant, static)
 from . import handle as _handle
+from .cuts import is_cutter
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
@@ -149,8 +150,9 @@ class Placement:
         of `anchors` (or of every point) reduces (`_reads_own`): a handle that gives a box
         counts with no points of its own, and a grouping owner that gives one hides none
         of its members (only a rigid owner reads them through its own geometry)."""
-        family = [m for m in self._geometry_family() if (m._reads_own(anchors) if reads else m._carries())]
-        rigid = {id(m) for m in family if m._owns_members() and m.RIGID}
+        family = [m for m in self._geometry_family() if (
+            m._reads_own(anchors) and (m is self or not is_cutter(m)) if reads else m._carries())]
+        rigid = {id(m) for m in family if m._owns_members() and m.RIGID or m.__dict__.get("_cut_along")}  # or a cutter goes along
         if not rigid:
             return family
 
@@ -202,17 +204,18 @@ class Placement:
         return self._base_box("points") is not None or self._base_box("anchor") is not None
 
     def _boundary_groups(self, carriers: list | None = None) -> list:
-        if self._BOUNDARY_ANCHORS:  # a VMobject: the anchors of its family
-            return [g for m in (self._carriers(reads=True) if carriers is None else carriers)
-                    for g in m._placed_groups(True)]
-        return self._all_groups()
+        with steady():
+            if self._BOUNDARY_ANCHORS:  # a VMobject: the anchors of its family
+                return [g for m in (self._carriers(reads=True) if carriers is None else carriers)
+                        for g in m._placed_groups(True)]
+            return self._all_groups()
 
     def _all_groups(self, skip: frozenset = frozenset()) -> list:
         """Manim's `get_all_points`: own points, then each submobject's, a member reached
         twice counted twice (as `get_merged_array` counts it)."""
         own = self._placed_groups(False) if self._reads_own(False) else []
         kids, skip = self._geo_kids(skip)
-        return own + [g for s in kids for g in s._all_groups(skip)]
+        return own + [g for s in kids if not is_cutter(s) for g in s._all_groups(skip)]
 
     def _refuse_point_reads(self) -> None:
         """Raises the message of the first handle this read reaches that gives a box and
@@ -411,6 +414,7 @@ class Placement:
         rigid owner draws it) is absent (`None`), not an empty leaf."""
         own = _joined([g for g in (self._placed_groups(False) if self._reads_own(False) else []) if len(g[0])])
         kids, skip = self._geo_kids(skip)
+        kids = [k for k in kids if not is_cutter(k)]
         if not own and not self._geometry_children():
             return Lin(0.0)
         rv = lin_reduce([_end(a, off, dim, take_min) for a, off in own], take_min) if own else None
@@ -423,7 +427,8 @@ class Placement:
     def _reduced(self, take_min: bool, dim: int) -> Lin:
         if _IN_CALL and (call := CALL.get()) is not None:
             return call.reduced(self, take_min, dim)
-        v = self._reduce_across_dimension(take_min, dim)
+        with steady():
+            v = self._reduce_across_dimension(take_min, dim)
         return Lin(0.0) if v is None else v
 
     def reduce_across_dimension(self, reduce_func, dim: int):
@@ -434,7 +439,8 @@ class Placement:
     def length_over_dim(self, dim: int):
         if (own := self._plain_points()) is not None:
             return float(own[:, dim].max()) - float(own[:, dim].min()) if len(own) else 0.0
-        return lin_sub(self._reduced(False, dim), self._reduced(True, dim)).value()
+        with steady():
+            return lin_sub(self._reduced(False, dim), self._reduced(True, dim)).value()
 
     @property
     def width(self):
@@ -533,7 +539,7 @@ class Placement:
             refuse_bent_glyph_edit(m)  # each before any moves
         for _, group in moved:
             group.offset(total)
-        along = Followers(carriers, [c for item, _ in moved for c in item._carriers()]) \
+        along = Followers(carriers, [c for item, _ in moved for c in item._carriers()], v=total) \
             if call is None and not is_view(self) else None
         for m in carriers:
             if call is not None:  # journalled in the scene's coordinates, once per carrier
@@ -547,11 +553,15 @@ class Placement:
         """A shift to a place worked out from where things stand (`next_to`, `move_to`, `arrange`,
         `to_corner`, ...). A layout it is given to later says where it stands instead, where a
         `shift` its author writes from then on stays, as an offset from the slot (`slots.to_slot`)."""
-        in_call = _IN_CALL and CALL.get() is not None
-        self.shift(v if in_call or _handle.is_view(self) else standing(self, v))
-        if not in_call:
+        self.shift(self._worked_out(v))
+        if not (_IN_CALL and CALL.get() is not None):
             put(self)
         return self
+
+    def _worked_out(self, v):
+        """`v`, worked out from where this object stands, for an edit of it: what it reads of a part that follows another
+        is that part where its author put it. A view and a baked call read it as it is then."""
+        return v if _IN_CALL and CALL.get() is not None or _handle.is_view(self) else standing(self, v)
 
     def _shift_in(self, v):
         """A vector in scene coordinates, in this handle's own (through the inverse of the
@@ -663,12 +673,15 @@ class Placement:
     def apply_matrix(self, matrix, *, about_point=None, about_edge=None) -> Placement:
         if about_point is None and about_edge is None:
             about_point = C.ORIGIN
+        from .handle import is_view
+
         full_matrix = np.identity(3)
         matrix = np.array(matrix)
         if matrix.dtype == object:
             matrix = np.vectorize(partial(_value, what="apply_matrix"), otypes=[object])(matrix)
             if any(is_expr(v) for v in matrix.reshape(-1)):
-                _outlines_follow(self, "apply_matrix by a matrix that follows values")
+                if is_view(self):
+                    _outlines_follow(self, "apply_matrix by a matrix that follows values")
                 full_matrix = full_matrix.astype(object)
             else:
                 matrix = matrix.astype(float)
@@ -786,7 +799,7 @@ class Placement:
         return self
 
     def rescale_to_fit(self, length, dim: int, stretch: bool = False, **kwargs) -> Placement:
-        old_length = fold(self.length_over_dim(dim))
+        old_length = fold(self._worked_out([self.length_over_dim(dim)])[0])
         if not is_expr(old_length):
             if old_length == 0:  # Manim leaves a shape of no extent as it is
                 return self
@@ -876,7 +889,7 @@ class Placement:
             self.stretch_to_fit_height(mobject.height)
         else:
             self.rescale_to_fit(mobject.length_over_dim(dim_to_match), dim_to_match, stretch=False)
-        self.shift(mobject.get_center() - self.get_center())
+        self.shift(self._worked_out(mobject.get_center() - self.get_center()))
         self._at_plot_point(mobject)
         return self
 
@@ -884,6 +897,10 @@ class Placement:
         self.replace(mobject, dim_to_match, stretch)
         length = mobject.length_over_dim(dim_to_match)
         self.scale((length + buff) / length)
+        off = self._worked_out(mobject.get_center() - self.get_center())
+        # A part that follows another keeps its distance, so that the middle has moved with the size.
+        if any(_reads_another(getattr(m, "_real", m)) for m in self._carriers()) if any(map(is_expr, off)) else max(map(abs, off)) > 1e-9:
+            self.shift(off)
         return self
 
     def put_start_and_end_on(self, start, end) -> Placement:
@@ -1196,8 +1213,11 @@ class Placement:
         give(self, placement)
 
     def set(self, **kwargs) -> Placement:
+        light = {w: kwargs.pop(w) for w in ("emission", "emission_strength", "unlit") if w in kwargs}
         for attr, value in kwargs.items():
             setattr(self, attr, value)
+        if light:  # together, in whatever order they are written
+            self._shines(**light)
         return self
 
 

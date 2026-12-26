@@ -297,3 +297,17 @@ def test_replacements_sharing_a_prefix_are_checked_once() -> None:
     # One walk costs about what the reference does; a walk per replacement some 80 times it.
     # The least of three runs on each side keeps one late run from deciding.
     assert min(took) < 10 * min(reference), f"{min(took):.4f} s of CPU against {min(reference):.4f} s"
+
+
+def test_what_many_calls_share_is_replaced_once():
+    seen, done = [], {}
+    shared = p(0) * 2.0 + E.time()
+
+    def leaf(e):
+        seen.append(e)
+        return 3.0 if e.op == E.Op.Param else None
+
+    first, = E.replace_leaves([shared + 1.0], leaf, done=done)
+    second, = E.replace_leaves([shared * 5.0], leaf, done=done)
+    assert first is E.lift(3.0) * 2.0 + E.time() + 1.0 and second is (E.lift(3.0) * 2.0 + E.time()) * 5.0
+    assert sum(e.op == E.Op.Param for e in seen) == 1 == sum(e.op == E.Op.Time for e in seen)

@@ -37,11 +37,11 @@
 //    shader-access heuristic, without its message limit (cpp/rhi's settings, carried); every error message is raised
 //    against what is in scope (Core::raise).
 #include "../src/backends.h"
-#include "../src/cache_file.h"
 #include "../src/guard_layer.h"
 #include "../src/pools.h"
 #include "../src/structures.h"
 #include "../src/watchdog.h"
+#include "palladion/gpu/kept_pipeline.h"
 
 #include <vulkan/vulkan.h>
 
@@ -434,7 +434,12 @@ struct VkBuf {
     uint64_t size = 0, address = 0;
     uint64_t allocated = 0;  // an exportable buffer's allocation (its requirement's size); 0: not exportable
     MemKind kind = MemKind::Scratch;
-    bool images = false;  // an arena of MemKind::Textures: memory only
+    bool images = false;  // an arena of MemKind::Textures: memory only, in `pieces`
+    // Such an arena's memories, each of `pieceBytes` but the last: one, or with a border no texture may lie across
+    // (DeviceLimits::textureBorder) one for each stretch between two of its multiples. The image at offset o of the arena
+    // is bound to pieces[o / pieceBytes], at o % pieceBytes.
+    std::vector<VkDeviceMemory> pieces;
+    uint64_t pieceBytes = 0;
 };
 
 struct VkTex {
@@ -514,6 +519,7 @@ public:
     VkBackend& b;
     CmdSet set;
     bool rendering = false, nativeOpen = false, ended = false;
+    bool built = false;  // the open pass made or copied structures
     bool tableBound[2] = {false, false};
     VkPipeline bound = VK_NULL_HANDLE;
     std::vector<std::pair<uint32_t, uint32_t>> timestamps;  // (pass, query)
@@ -614,7 +620,6 @@ public:
     }
     std::string manifest() const override { return manifest_; }
     ValidationState validationState() const override { return validationRead; }
-    bool savePipelines() override;
     CacheStats cacheStats() const override {
         CacheStats c;
         c.hits = cacheHits.load(), c.misses = cacheMisses.load();
@@ -622,8 +627,8 @@ public:
         c.hitBuilds = hitBuilds.load(), c.hitBuildNs = hitBuildNs.load();
         c.missBuilds = missBuilds.load(), c.missBuildNs = missBuildNs.load();
         c.driverNs = driverNs.load();
-        c.initialReported = true, c.initialAccepted = cacheAccepted;
-        c.initialBytes = cacheOffered, c.initialHeldBytes = cacheHeld;
+        c.initialReported = true, c.initialBytes = cacheOffered.load(), c.initialHeldBytes = cacheHeld.load();
+        c.initialAccepted = c.initialBytes && !cacheRefused.load();
         return c;
     }
     uint64_t submissionTimingWork() const override { return timingWork.load(); }
@@ -695,10 +700,7 @@ public:
     VkSemaphore timeline = VK_NULL_HANDLE;
     ExportFacts exportFacts_;                    // whether MemKind::Surface buffers are exportable
     PFN_vkGetMemoryFdKHR getMemoryFd = nullptr;  // set exactly when they are
-    std::string cachePath;
-    std::atomic<uint64_t> cacheAdded{0};  // pipelines the cache did not have
-    std::mutex cacheSaveM;                // savePipelines': one at a time
-    uint64_t cacheSaved = 0;              // cacheAdded as of the file, under cacheSaveM
+    std::string cacheDir;  // where each pipeline's file is; empty: none is kept
     std::atomic<uint64_t> cacheHits{0}, cacheMisses{0}, full{0};
     // testkit::CacheStats' costs. A shader module is made for each pipeline and destroyed once it is made (it is not
     // kept), so the front end counts per pipeline here, per module on Metal. The creation feedback is read only when its
@@ -707,19 +709,20 @@ public:
     // disk cache shows as a miss with a small duration, and driverNs is the figure that exposes it.
     std::atomic<uint64_t> frontEnds{0}, frontEndNs{0}, hitBuilds{0}, hitBuildNs{0}, missBuilds{0}, missBuildNs{0};
     std::atomic<uint64_t> driverNs{0};
-    // testkit::CacheStats' initial fields, set once at open: the cache file's bytes offered to the driver, whether it
-    // took them, and the cache's size once made.
-    uint64_t cacheOffered = 0, cacheHeld = 0;
-    bool cacheAccepted = false;
+    // testkit::CacheStats' initial fields: the files' bytes offered to the driver, their caches' sizes once made, and
+    // how many it did not take.
+    std::atomic<uint64_t> cacheOffered{0}, cacheHeld{0}, cacheRefused{0};
+    // One pipeline's own cache, while it is made (DeviceOptions::pipelineCache). Without such a directory it is the device's,
+    // which lasts as long as that and is written nowhere.
+    void countKept(const KeptPipeline& k) { cacheOffered += k.offered(), cacheHeld += k.held(), cacheRefused += k.refused(); }
     // Times the module's creation, the pipeline's and the driver's own figure for it.
     VkShaderModule timedModule(const ShaderModule& m);
     void countBuild(uint64_t t0, const VkPipelineCreationFeedback& fb);
-    // Whether the pipeline cache had it. A driver that does not say is taken to have added it.
+    // Whether the pipeline cache had it, as far as the driver says.
     void countLookup(const VkPipelineCreationFeedback& fb) {
         const bool said = fb.flags & VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT;
         const bool hit = said && (fb.flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT);
-        if (said && !cachePath.empty()) ++(hit ? cacheHits : cacheMisses);
-        if (!hit) ++cacheAdded;
+        if (said && !cacheDir.empty()) ++(hit ? cacheHits : cacheMisses);
     }
     RayCalls ray;
     double tsPeriod = 1.0;
@@ -746,8 +749,11 @@ private:
     // at the close: no driver call is made under a layer lock that need not be, and its image goes before any memory
     // is freed (the arena it is bound to among them).
     void undoMade(VkTex& t);
-    void undoKept();  // without `m`: what undoMade kept
+    void undoKept();  // without `m`: what undoMade and undoPieces kept
     std::vector<VkTex> undoLater;  // under m
+    // A refused arena's pieces that were made: freed, or under the core's lock kept until the next free or make outside it.
+    void undoPieces(std::vector<VkDeviceMemory>& pieces);
+    std::vector<VkDeviceMemory> piecesLater;  // under m
     void destroyTexture(VkTex&);
     void complete();  // the completion thread
     void watch();     // the watchdog thread
@@ -1244,6 +1250,7 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     F.roundingModeRTEFloat16 = p12.shaderRoundingModeRTEFloat16 == VK_TRUE;
     F.denormPreserveFloat16 = p12.shaderDenormPreserveFloat16 == VK_TRUE;
     F.limits.maxSlotBytes = std::min<uint64_t>(p11.maxMemoryAllocationSize, p13.maxBufferSize);
+    F.limits.textureBorder = opt.textureBorder.value_or(props.vendorID == 0x10DE ? uint64_t(1) << 32 : 0);
     F.limits.maxTextureExtent = props.limits.maxImageDimension2D;
     for (int i = 0; i < 3; ++i) F.limits.maxDispatch[i] = props.limits.maxComputeWorkGroupCount[i];
     F.limits.maxDrawIndexValue = want.f2.features.fullDrawIndexUint32
@@ -1290,7 +1297,8 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
         for (const char* e : exts) o << (first ? "" : ",") << "\"" << e << "\":" << (hasExt(e) ? "true" : "false"), first = false;
         o << "},\"limits\":{\"maxPushConstantsSize\":" << props.limits.maxPushConstantsSize
           << ",\"subgroupSize\":" << p11.subgroupSize << ",\"maxMemoryAllocationSize\":" << p11.maxMemoryAllocationSize
-          << ",\"maxBufferSize\":" << p13.maxBufferSize << ",\"maxDrawIndexValue\":" << F.limits.maxDrawIndexValue
+          << ",\"maxBufferSize\":" << p13.maxBufferSize << ",\"textureBorder\":" << F.limits.textureBorder
+          << ",\"maxDrawIndexValue\":" << F.limits.maxDrawIndexValue
           << ",\"maxDrawIndexedIndexValue\":" << props.limits.maxDrawIndexedIndexValue
           << ",\"timestampPeriod\":" << props.limits.timestampPeriod
           << ",\"timestampValidBits\":" << qf[family].timestampValidBits << "},\"memory\":{\"deviceLocalHeap\":" << localHeap
@@ -1489,33 +1497,13 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     sci.pNext = &st;
     if (vkCreateSemaphore(dev, &sci, nullptr, &timeline) != VK_SUCCESS) return fail("no timeline semaphore");
 
-    // The pipeline cache (DeviceOptions::pipelineCache): one file per device and driver (its pipelineCacheUUID).
-    // It is made without VK_PIPELINE_CACHE_CREATE_EXTERNALLY_SYNCHRONIZED_BIT, so the driver synchronizes it and
-    // pipelines may be created into it from many threads at once with no lock of ours, and read back beside them
-    // (savePipelines, which the close calls too).
-    VkPipelineCacheCreateInfo pci{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
-    std::vector<char> blob;
-    if (!opt.pipelineCache.empty()) {
-        char uuid[33];
-        for (int i = 0; i < 16; ++i) std::snprintf(uuid + 2 * i, 3, "%02x", props.pipelineCacheUUID[i]);
-        cachePath = opt.pipelineCache + "/vulkan-" + std::to_string(props.vendorID) + "-" +
-                    std::to_string(props.deviceID) + "-" + uuid + ".bin";
-        blob = readCacheFile(cachePath);
-        pci.initialDataSize = blob.size();
-        pci.pInitialData = blob.empty() ? nullptr : blob.data();
-    }
-    cacheOffered = pci.initialDataSize;
-    const VkResult made = vkCreatePipelineCache(dev, &pci, nullptr, &cache);
-    if (made != VK_SUCCESS) {
-        pci.initialDataSize = 0, pci.pInitialData = nullptr;  // a stale or foreign file: start empty
+    // Pipelines are kept in a file each (DeviceOptions::pipelineCache, KeptPipeline), in this device and driver's folder. One
+    // cache object of all of them would have to be written whole to keep one more, by one process at a time.
+    if (opt.pipelineCache.empty()) {
+        const VkPipelineCacheCreateInfo pci{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
         vkCreatePipelineCache(dev, &pci, nullptr, &cache);
-    } else if (cacheOffered) {
-        // What the driver kept of what it was offered (testkit::CacheStats), once, at open: a driver may succeed on
-        // data it finds incompatible and start empty all the same, so accepted means the cache holds more than its
-        // header (VkPipelineCacheHeaderVersionOne).
-        size_t held = 0;
-        if (vkGetPipelineCacheData(dev, cache, &held, nullptr) == VK_SUCCESS) cacheHeld = held;
-        cacheAccepted = cacheHeld > sizeof(VkPipelineCacheHeaderVersionOne);
+    } else {
+        cacheDir = keptFolder(opt.pipelineCache, props);
     }
 
     completer = std::thread([this] { complete(); });
@@ -1544,7 +1532,6 @@ VkBackend::~VkBackend() {
         return;
     }
     lostOnError(vkDeviceWaitIdle(dev), 0, "the close's wait for the device to go idle failed");
-    savePipelines();
     for (CmdSet& s : freeSets) {
         if (s.queries) vkDestroyQueryPool(dev, s.queries, nullptr);
         if (s.sizes) vkDestroyQueryPool(dev, s.sizes, nullptr);
@@ -1568,27 +1555,6 @@ VkBackend::~VkBackend() {
         if (destroy) destroy(instance, messenger, nullptr);
     }
     vkDestroyInstance(instance, nullptr);
-}
-
-bool VkBackend::savePipelines() {
-    if (!cache || cachePath.empty()) return false;
-    std::lock_guard<std::mutex> l(cacheSaveM);
-    const uint64_t added = cacheAdded.load();  // read before the data, so what is added meanwhile counts as new again
-    if (added == cacheSaved) return true;
-    // Another thread's pipeline may come between the size and the data (VK_INCOMPLETE), hence the room and the tries.
-    std::vector<char> data;
-    VkResult r = VK_INCOMPLETE;
-    for (int i = 0; i < 4 && r == VK_INCOMPLETE; ++i) {
-        size_t size = 0;
-        if (vkGetPipelineCacheData(dev, cache, &size, nullptr) != VK_SUCCESS || !size) return false;
-        data.resize(size + size / 4);
-        size = data.size();
-        r = vkGetPipelineCacheData(dev, cache, &size, data.data());
-        data.resize(size);
-    }
-    if (r != VK_SUCCESS || !writeCacheFile(cachePath, data)) return false;
-    cacheSaved = added;
-    return true;
 }
 
 void VkBackend::shutdown() {
@@ -1656,11 +1622,20 @@ bool VkBackend::makeBuffer(MemKind kind, uint64_t bytes, VkBuf& out) {
     if (kind == MemKind::Textures) {
         out.images = true;
         VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-        mai.allocationSize = size;
         mai.memoryTypeIndex = memoryType(imageTypeBits, {L, 0});
         if (mai.memoryTypeIndex == ~0u) return false;
-        countDriver(DriverOp::Made, DriverClass::Memory);
-        return vkAllocateMemory(dev, &mai, nullptr, &out.memory) == VK_SUCCESS;
+        out.pieceBytes = facts_.limits.textureBorder ? facts_.limits.textureBorder : size;
+        for (uint64_t at = 0; at < size; at += out.pieceBytes) {
+            mai.allocationSize = std::min(out.pieceBytes, size - at);
+            VkDeviceMemory piece = VK_NULL_HANDLE;
+            countDriver(DriverOp::Made, DriverClass::Memory);
+            if (vkAllocateMemory(dev, &mai, nullptr, &piece) != VK_SUCCESS) {  // the arena refused whole
+                undoPieces(out.pieces);
+                return false;
+            }
+            out.pieces.push_back(piece);
+        }
+        return true;
     }
     VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     bci.size = size;
@@ -1728,10 +1703,12 @@ void VkBackend::destroyBuffer(VkBuf& b) {
     }
     countDriver(DriverOp::Released, DriverClass::Buffer, b.buffer != VK_NULL_HANDLE);
     // Unmapped and freed: both the memory's.
-    countDriver(DriverOp::Released, DriverClass::Memory, uint64_t(b.map != nullptr) + (b.memory != VK_NULL_HANDLE));
+    countDriver(DriverOp::Released, DriverClass::Memory,
+                uint64_t(b.map != nullptr) + (b.memory != VK_NULL_HANDLE) + b.pieces.size());
     if (b.map) vkUnmapMemory(dev, b.memory);
     if (b.buffer) vkDestroyBuffer(dev, b.buffer, nullptr);
     if (b.memory) vkFreeMemory(dev, b.memory, nullptr);
+    for (VkDeviceMemory piece : b.pieces) vkFreeMemory(dev, piece, nullptr);
     b = {};
 }
 
@@ -1752,6 +1729,7 @@ ExportedPlane VkBackend::exportMemory(const Allocation& a) {
 }
 
 bool VkBackend::allocate(MemKind kind, uint64_t bytes, Allocation& out) {
+    if (!layerLocksHeld()) undoKept();  // memory a refused arena still has is not held against this one
     VkBuf b;
     if (!makeBuffer(kind, bytes, b)) return false;  // the driver's calls, outside the lock
     out.id = ++nextId;
@@ -1791,11 +1769,13 @@ Serial VkBackend::free(const Allocation& a) {
         auto it = buffers.find(a.id);
         if (it == buffers.end()) return 0;
         if (it->second.images) {  // an arena: no image in it may be one a submission's head still initialises
-            if (const Serial s = pinnedMemory(it->second.memory)) return s;
+            const std::vector<VkDeviceMemory>& pieces = it->second.pieces;
+            Serial s = 0;
+            for (VkDeviceMemory piece : pieces) s = std::max(s, pinnedMemory(piece));
+            if (s) return s;
             // Nor will one: an image still waiting to be initialised (one the core has not unplaced yet, a kept image
             // evicted past its chunk's cap among them) loses its entry with its memory, in this same hold.
-            const VkDeviceMemory mem = it->second.memory;
-            std::erase_if(pendingInit, [&](const InitEntry& e) { return e.memory == mem; });
+            std::erase_if(pendingInit, [&](const InitEntry& e) { return std::ranges::find(pieces, e.memory) != pieces.end(); });
         }
         b = it->second;
         buffers.erase(it);
@@ -1970,14 +1950,27 @@ void VkBackend::undoMade(VkTex& t) {
     t.bound = VK_NULL_HANDLE;
 }
 
+void VkBackend::undoPieces(std::vector<VkDeviceMemory>& pieces) {
+    if (layerLocksHeld()) {  // as undoMade's
+        std::lock_guard<std::mutex> l(m);
+        piecesLater.insert(piecesLater.end(), pieces.begin(), pieces.end());
+    } else {
+        countDriver(DriverOp::Released, DriverClass::Memory, pieces.size());
+        for (VkDeviceMemory piece : pieces) vkFreeMemory(dev, piece, nullptr);
+    }
+    pieces.clear();
+}
+
 void VkBackend::undoKept() {
     std::vector<VkTex> kept;
+    std::vector<VkDeviceMemory> pieces;
     {
         std::lock_guard<std::mutex> l(m);
-        if (undoLater.empty()) return;
-        kept.swap(undoLater);
+        if (undoLater.empty() && piecesLater.empty()) return;
+        kept.swap(undoLater), pieces.swap(piecesLater);
     }
     for (VkTex& t : kept) undoMade(t);  // named by nothing: no submission can hold it
+    undoPieces(pieces);
 }
 
 // Without `m`, once nothing in flight uses it (the core's rule for freeing memory) and it has left `textures`.
@@ -2020,7 +2013,9 @@ uint64_t VkBackend::placeTexture(const Allocation& arena, uint64_t offset, const
         std::lock_guard<std::mutex> l(m);
         auto it = buffers.find(arena.id);
         if (it == buffers.end() || !it->second.images) return 0;
-        mem = it->second.memory;
+        const VkBuf& b = it->second;
+        if (offset / b.pieceBytes >= b.pieces.size()) return 0;
+        mem = b.pieces[offset / b.pieceBytes], offset %= b.pieceBytes;
     }
     if (!makeTexture(d, mem, offset, *t)) return 0;
     const uint64_t id = reinterpret_cast<uint64_t>(t.get());
@@ -2166,8 +2161,10 @@ std::shared_ptr<Pipeline> VkBackend::computePipeline(const ComputePipelineDesc& 
     ci.stage.pName = d.entry.c_str();
     ci.layout = layout;
     VkPipeline p = VK_NULL_HANDLE;
+    const KeptPipeline kept(dev, cacheDir, m.spirv, "compute " + d.entry, cache);
+    countKept(kept);
     const uint64_t t0 = nowNs();
-    const VkResult r = vkCreateComputePipelines(dev, cache, 1, &ci, nullptr, &p);
+    const VkResult r = vkCreateComputePipelines(dev, kept.cache(), 1, &ci, nullptr, &p);
     countBuild(t0, fb);
     vkDestroyShaderModule(dev, sm, nullptr);
     if (r != VK_SUCCESS) {
@@ -2175,6 +2172,7 @@ std::shared_ptr<Pipeline> VkBackend::computePipeline(const ComputePipelineDesc& 
         return nullptr;
     }
     countLookup(fb);
+    kept.made();
     return std::make_shared<VkPipe>(d.module, d.label, p, true, dev, groupThreadsOf(*d.module, d.entry));
 }
 
@@ -2211,6 +2209,8 @@ std::shared_ptr<Pipeline> VkBackend::renderPipeline(const RenderPipelineDesc& d,
     rs.cullMode = VK_CULL_MODE_NONE;
     rs.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
     rs.lineWidth = 1.0f;
+    rs.depthBiasEnable = d.depthBias != 0 || d.depthSlope != 0;
+    rs.depthBiasConstantFactor = d.depthBias, rs.depthBiasSlopeFactor = d.depthSlope;
     VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
     ms.rasterizationSamples = VkSampleCountFlagBits(std::max(1u, d.samples));
     VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
@@ -2262,8 +2262,16 @@ std::shared_ptr<Pipeline> VkBackend::renderPipeline(const RenderPipelineDesc& d,
     ci.pDynamicState = &dy;
     ci.layout = layout;
     VkPipeline p = VK_NULL_HANDLE;
+    std::string what = "render " + d.vertex + " " + d.fragment + " " + std::to_string(uint32_t(d.depth)) + " " +
+                       std::to_string(uint32_t(d.depthCompare)) + " " + std::to_string(d.depthWrite) + " " + std::to_string(d.samples) + " " +
+                       std::to_string(d.depthBias) + " " + std::to_string(d.depthSlope);
+    for (const ColorTargetDesc& c : d.colors)
+        what += " " + std::to_string(uint32_t(c.format)) + (c.blend ? " blend " : " over ") + std::to_string(uint32_t(c.src)) + " " +
+                std::to_string(uint32_t(c.dst)) + " " + std::to_string(c.writeMask);
+    const KeptPipeline kept(dev, cacheDir, m.spirv, what, cache);
+    countKept(kept);
     const uint64_t t0 = nowNs();
-    const VkResult r = vkCreateGraphicsPipelines(dev, cache, 1, &ci, nullptr, &p);
+    const VkResult r = vkCreateGraphicsPipelines(dev, kept.cache(), 1, &ci, nullptr, &p);
     countBuild(t0, fb);
     vkDestroyShaderModule(dev, sm, nullptr);
     if (r != VK_SUCCESS) {
@@ -2271,6 +2279,7 @@ std::shared_ptr<Pipeline> VkBackend::renderPipeline(const RenderPipelineDesc& d,
         return nullptr;
     }
     countLookup(fb);
+    kept.made();
     return std::make_shared<VkPipe>(d.module, d.label, p, false, dev);
 }
 
@@ -2427,7 +2436,7 @@ void VkList::open(const PassOpen& po) {
                 if (a.att.load) ai.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
                 else if (a.att.discard && !a.poisonClear) ai.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
                 else ai.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-                ai.storeOp = a.att.store ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
+                ai.storeOp = a.kept ? VK_ATTACHMENT_STORE_OP_NONE : a.att.store ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
                 if (a.poisonClear) {
                     ai.clearValue = poisonClear(t->desc.format, a.poisonPattern);
                 } else if (a.depth) {
@@ -2719,6 +2728,7 @@ void VkList::buildBottom(std::span<const BottomView> builds) {
         infos.push_back(info), rangesOf.push_back(ranges[i].data());
     }
     b.ray.build(set.cb, uint32_t(infos.size()), infos.data(), rangesOf.data());
+    built = true;
 }
 
 void VkList::buildTop(const TopView& v) {
@@ -2752,6 +2762,7 @@ void VkList::buildTop(const TopView& v) {
     const VkAccelerationStructureBuildRangeInfoKHR range{v.count, 0, 0, 0};
     const VkAccelerationStructureBuildRangeInfoKHR* ranges = &range;
     b.ray.build(set.cb, 1, &info, &ranges);
+    built = true;
 }
 
 void VkList::references(std::span<const StructureView> from, std::byte* to) {
@@ -2796,6 +2807,7 @@ void VkList::compact(const StructureView& from, const StructureView& into) {
     ci.src = s->object, ci.dst = d->object;
     ci.mode = VK_COPY_ACCELERATION_STRUCTURE_MODE_COMPACT_KHR;
     b.ray.copy(set.cb, &ci);
+    built = true;
 }
 
 void VkList::close() {
@@ -2803,6 +2815,13 @@ void VkList::close() {
     if (b.marksOn && nativeOpen) b.mark(set, "native, pass " + std::to_string(pass));
     if (rendering) vkCmdEndRendering(set.cb);
     rendering = nativeOpen = false;
+    // A device rule on its evidence, as #343's (src/derive.cpp, computeSrc), and as valid on every driver. On an L4 with
+    // NVIDIA's 615.71.10 the wait for a build is lost where a dispatch comes between the build and the barrier that names it:
+    // rays asked behind that barrier met nothing, or what the memory held before, until the build was done. No masks of that
+    // barrier cured it but all commands and all memory in its second half; any barrier at once after the build does,
+    // whatever its second half names (this one, the least). Rays.WaitForABuildThatAnotherDispatchFollowed shows it.
+    if (std::exchange(built, false))
+        b.recordBarrier(set.cb, {Barrier::Pipeline, {kStageStructure, kAccStructureWrite, kStageStructure, kAccStructureRead}, false});
     bound = VK_NULL_HANDLE;
     tableBound[0] = tableBound[1] = false;  // a native pass may have bound its own sets
 }

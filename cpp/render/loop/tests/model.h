@@ -79,6 +79,7 @@ struct PositionPlan {
   UnitPlan frame;                  // the frame's own unit
   std::optional<UnitPlan> least{};  // ... made with the implementations that need the least (Effect::lastAsk)
   std::vector<Key> reads;          // products it reads: produced in its own instance when the resolver says Publish
+  std::vector<Key> passedBy{};     // products it may read and has no use for: a walk of it never asks for one
   std::vector<Key> beside{};       // ... of these, the ones its frame unit does not read (an ids root's product)
   // ... that a walk keeps to the frame while nobody has claimed them (Engine::keeps). A retry asks for one that somebody
   // has claimed since.
@@ -248,7 +249,7 @@ const char* name(Action::Kind);
 // What a run saw (a named case's witness that its interleaving was reached).
 struct Witness {
   std::uint64_t gateRefusals = 0, staleRefusals = 0, stopRefusals = 0, earlyRooms = 0, growBeforeReturn = 0,
-                bindRefusals = 0, prepareRefusals = 0, takeovers = 0, abandoned = 0, colds = 0, revocations = 0, resizes = 0,
+                bindRefusals = 0, prepareRefusals = 0, takeovers = 0, readAhead = 0, leftOut = 0, abandoned = 0, colds = 0, revocations = 0, resizes = 0,
                 drains = 0, drainFailures = 0, flushes = 0, debtCarriedByOther = 0, trustWithheld = 0, packs = 0,
                 packRejections = 0, idleSettled = 0, failClosed = 0, countBeforeDelivery = 0, parkedPrepares = 0,
                 parkedSubmits = 0, retries = 0, commits = 0, failedJobs = 0, completedJobs = 0, readerWaits = 0,
@@ -498,6 +499,7 @@ class World {
     std::vector<std::int32_t> continues;
     std::vector<std::pair<Key, std::uint64_t>> reads;  // the frame unit's reads (external and own)
     std::vector<bool> external;                        // per read: produced in another instance
+    std::map<Key, std::uint64_t> ahead;  // of a walk not over yet: read ahead for it (Core::readAhead) and not asked for
     void add(UnitPlan plan, Made of, std::int32_t on = -1) {
       plans.push_back(std::move(plan)), units.push_back(std::move(of)), continues.push_back(on);
     }

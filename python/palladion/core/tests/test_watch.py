@@ -135,11 +135,13 @@ def test_a_small_function_called_often_is_soon_left_alone_and_what_calls_it_is_n
     scope = {}
     exec(compile("def noise(x):\n    return x * 1.5\ndef table(until, now):\n    n = 0\n    while now() < until:\n"
                  "        noise(2.); n += 1\n    return n\n", "/shots/scene.py", "exec"), scope)
-    w = watch.Watch()
-    calls = scope["table"](time.perf_counter() + 1.5, time.perf_counter)
+    w, noise = watch.Watch(), scope["noise"].__code__
+    calls, last = scope["table"](time.perf_counter() + 1.5, time.perf_counter), time.perf_counter() + 30
+    while w._counted.get(noise, [0])[0] != math.inf and time.perf_counter() < last:  # no look has met it yet: a busy machine
+        calls += scope["table"](time.perf_counter() + 0.2, time.perf_counter)
     w.stop()
     assert calls > 1000 and [r["function"] for r in w.numbers()] == ["table"]
-    assert w._counted[scope["noise"].__code__][0] == math.inf
+    assert w._counted[noise][0] == math.inf
 
 
 def test_what_follows_the_scripts_last_line_is_the_sdks(clock):

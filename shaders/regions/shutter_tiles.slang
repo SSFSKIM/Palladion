@@ -11,6 +11,7 @@
 //   csFile    the same lists from the words alone, for a node that lays another overlay over given views
 //
 // The first five are asked for each view by itself; without a second one csNeed opens nothing and csKinds asks one.
+import palladion.gpu.push;
 #include "shutter_push.slang"
 #include "tile_class.slang"
 #include "overlay_record.slang"
@@ -37,8 +38,8 @@ struct NeedPush {
     List* own;
     List* lists;
     uint* kinds;
-    uint* second;    // the tiles of the second view that are wanted: a draw's four words, a dispatch's, the tiles (x | y << 16); null: there is none
-    uint* finished;  // the tiles that ALONG_GLASS ones read, tile_list.slang's with one class; null: nobody asks
+    [MayBeNull] uint* second;    // the tiles of the second view that are wanted: a draw's four words, a dispatch's, the tiles (x | y << 16); null: there is none
+    [MayBeNull] uint* finished;  // the tiles that ALONG_GLASS ones read, tile_list.slang's with one class; null: nobody asks
 };
 struct KindsPush {
     Params* p;
@@ -46,11 +47,11 @@ struct KindsPush {
     List* lists;
     uint* kinds;
     uint* queue;           // tile_list.slang's
-    OverlayRef* overlays;  // `moments` of them; null: not known yet, and a tile is listed as one that has something
-    uint* cards;           // each tile's word of the cards that are read as pictures (view3d/moment_cards.slang's CardWord); null: there are none
+    [MayBeNull] OverlayRef* overlays;  // `moments` of them; null: not known yet, and a tile is listed as one that has something
+    [MayBeNull] uint* cards;  // each tile's word of the cards that are read as pictures (view3d/moment_cards.slang's CardWord); null: there are none
     uint moments;
 };
-struct FilePush { Params* p; uint* kinds; uint* queue; OverlayRef* overlays; uint moments; };
+struct FilePush { Params* p; uint* kinds; uint* queue; [MayBeNull] OverlayRef* overlays; uint moments; };
 [[vk::push_constant]] ConstantBuffer<SweepPush> forSweep;
 [[vk::push_constant]] ConstantBuffer<ClearPush> forClear;
 [[vk::push_constant]] ConstantBuffer<AgainPush> forAgain;
@@ -195,13 +196,15 @@ void csLists(uint3 id : SV_DispatchThreadID) {
 // (As a tile that lists one motion mostly is in both: Params' tolerance is of half the shutter, and enoughIn's of all of it.)
 struct Met { float2 low, high; float most; bool out; };
 // How far a surface with the motion `v` of a view, at `time` as Params has it, goes from there: the tiles that show it at some
-// time are visited, those within `more` px as well.
+// time are visited, those within `more` px as well. With more than none of them no read along the way meets another tile:
+// between two of the places at which this looks the way may cross a corner of one.
 interface IVisit { [mutating] void at(uint2 tile); [mutating] void beyond(); }
 void along<V : IVisit>(Params* p, float3 time, uint tile, float2 v, float more, inout V visit) {
     const uint2 tiles = p->tiles;
     const float2 at = float2(tile % tiles.x, tile / tiles.x), d = -v / float(kTile);
-    const float f0 = -time.x / (time.z - time.y), f1 = (1.0 - time.x) / (time.z - time.y), wide = more / float(kTile);
+    const float f0 = -time.x / (time.z - time.y), f1 = (1.0 - time.x) / (time.z - time.y);
     const int steps = 1 + int(min((f1 - f0) * max(abs(d.x), abs(d.y)), 500.0));
+    const float2 wide = more > 0.0 ? more / float(kTile) + 0.5 * (f1 - f0) / float(steps) * abs(d) : float2(0);
     for (int i = 0; i <= steps; ++i) {
         const float2 on = at + d * (f0 + (f1 - f0) * float(i) / float(steps));
         const int2 lo = int2(floor(on + 0.01 - wide)), hi = int2(floor(on + 0.99 + wide));
@@ -282,10 +285,13 @@ void csNeed(uint3 id : SV_DispatchThreadID) {
     if (enough != 0u) {
         InterlockedOr(forNeed.kinds[tile], enough);
         if (enough == kHeld || layers < 2u || forNeed.finished == nullptr) return;
-        Finishing finish;  // four pixels past the way: a read's filter, and what kAlike allows between the motions
+        // Past the way: a read's filter, what kAlike allows between the motions, and how far one that the lists take for
+        // another goes from it by the shutter's end.
+        const float past = 2.0 + kAlike + forNeed.p->tolerance * whole * max(time.x, 1.0 - time.x);
+        Finishing finish;
         for (uint layer = 0; layer < layers; ++layer) {
             const List all = forNeed.lists[slotOf(forNeed.p, 0, layer, 1, tile)];
-            for (uint m = 0; m < min(all.n & 0xffu, kMost); ++m) along(forNeed.p, time, tile, unpacked(all.v[m]), 4.0, finish);
+            for (uint m = 0; m < min(all.n & 0xffu, kMost); ++m) along(forNeed.p, time, tile, unpacked(all.v[m]), past, finish);
         }
     } else if (forNeed.second != nullptr) {  // which stands as far from the shutter's end as this one from its start
         Opening open;

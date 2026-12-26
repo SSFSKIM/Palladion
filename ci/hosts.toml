@@ -37,8 +37,8 @@
 #                  (.github/workflows/<host>.yml) with no job judging them together. tools/land
 #                  never reads it, and a gate run given no --host leaves the role out
 #   ci_pull_requests  with ci_advisory: the head branches, as one glob with one `*`, whose pull
-#                  requests run the lanes. On any other pull request they are skipped, which
-#                  takes no runner. Without it, every pull request runs them
+#                  requests run the lanes, when they are this repository's own. On any other pull
+#                  request they are skipped, which takes no runner. Without it, every one runs them
 #   ci_advisory_lanes  with ci_advisory: its ci_lanes, under a name a gate from before advisory
 #                  roles passes over. That gate, which tools/land may run from an older checkout,
 #                  refuses `ci_lanes` on a role without `ci`

@@ -56,5 +56,10 @@ struct TapeResult {
   std::array<float, 3> p{}, du{}, dv{};
 };
 TapeResult run_tape(std::span<const std::uint32_t> tape, float u, float v, std::span<const float> leaves);
+/// The positions alone, to the bit those of run_tape, at many places at once: what is the same everywhere is worked out once,
+/// and the rest an instruction at a time over all of them.
+inline constexpr std::size_t kTapePlaces = 64;
+using TapePlaces = std::array<float, kTapePlaces>;
+std::array<TapePlaces, 3> run_tape_over(std::span<const std::uint32_t> tape, const TapePlaces& u, const TapePlaces& v, std::span<const float> leaves);
 
 }  // namespace palladion::render::expr

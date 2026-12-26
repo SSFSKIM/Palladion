@@ -14,12 +14,13 @@
 #include "palladion/gpu/gpu.h"
 #include "palladion/ir/container.h"
 #include "palladion/ir/hash.h"
+#include "palladion/ir/resource_fn.h"
 #include "palladion/ir/schema.h"
 #include "palladion/scene/description.h"
 
 namespace palladion::render::package {
 
-using ResourceFn = std::function<std::span<const std::uint8_t>(const ir::Hash&)>;
+using ResourceFn = ir::ResourceFn;
 
 /// The passes of a call that has several, at one output's size: each one's own extent, the last the result's.
 struct Passes {
@@ -36,6 +37,7 @@ struct Shader {
   std::set<schema::TexelFormat> formats;  // a DataTexel's: what the package's nodes store it in
   std::string name;                     // the type's, for people
   std::shared_ptr<const gpu::ShaderModule> module;
+  std::shared_ptr<const gpu::ShaderModule> place;  // of a painted surface that states where its light is asked; else null
   std::shared_ptr<PassRules> passes;    // of a shader that has several; else null
   std::shared_ptr<const schema::BakedShader> row;  // a copy: a video's remembered plan holds this, and no opened scene
 };

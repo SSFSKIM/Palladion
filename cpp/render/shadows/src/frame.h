@@ -34,8 +34,9 @@ struct Frame {
   std::uint32_t apart;  // rays that ask it apart from what is opaque, or 0
   float glass_hi[3];
   std::uint32_t moves;  // bytes from here to put_after's second part
-  std::uint32_t sheer;  // whether anything translucent casts
-  std::uint32_t reach, insides, pad2;  // bytes from here to put_reach's words, and to put_insides'; 0: none
+  std::uint32_t sheer;  // whether anything translucent casts: 1; and 2 more where some of it moves in the shutter
+  std::uint32_t reach, insides;  // bytes from here to put_reach's words, or of many lamps to many.cpp's Many, and to put_insides'; 0: none
+  std::uint32_t answers;  // bytes from here to put_answers' words, or 0
   CastLamp lamp[kMoments][kNodeLamps];
   CastPoint point[2][kPoints];
 };
@@ -84,6 +85,21 @@ std::vector<std::uint32_t> lights_of(const scene::Scene3&, std::span<const std::
 /// Whether some of the lamps are not for everything.
 bool lights_some(const scene::Scene3&, std::span<const std::uint32_t> lamps);
 
+/// Whether a lamp that casts differs within the shutter: a shadow then goes past though no thing does.
+bool lamps_move(const scene::FrameDescription&);
+/// engine.many_lamps' part of add_shares, and its kind.
+graph::NodeRef add_many(graph::GraphBuilder&, const scene::FrameDescription&, graph::NodeRef surfaces, std::span<const CastScenes> scenes, std::uint32_t step,
+                        bool whole, float opacity);
+void register_many(graph::Registry&);
+
+/// The draws that answer light by colours of their own (scene::answers_light): their colours step where a shadow's edge is, so
+/// what is left of its grain shows, and they may shine where the lamp stands behind them. Those are asked from its side.
+/// Where copies are among them, draw_count too, which stands for every copy.
+std::vector<std::uint32_t> answering(const scene::Scene3&);
+/// Of each of view3d::chunk_draws' chunks whether its draw is one of them; a multiple of 16 bytes, given back.
+std::size_t put_answers(std::span<const std::uint32_t> draws, std::span<const std::uint32_t> chunks, std::byte* to);
+std::size_t answers_bytes(std::size_t chunks);
+
 /// from_first.slang's: where the first view of a shutter had what the second shows. Then, where some draw moves between
 /// their steps, twelve floats a draw, and view3d::chunk_draws.
 struct Was {
@@ -100,5 +116,22 @@ bool copies_moved(const scene::Scene3&, std::uint32_t step, std::uint32_t from);
 void put_carries(const scene::Scene3&, std::uint32_t step, std::uint32_t from, std::byte* to);
 void put_was(const view3d::SurfaceCamera& first, const scene::Scene3&, std::uint32_t step, std::uint32_t from,
              std::span<const std::uint32_t> chunks, const view3d::Copies* copies, std::byte* to);
+
+/// What a node of the graph is told of all this, so that its key says what its answer hangs on.
+ir::Hash hash_of(const void* data, std::size_t bytes);
+/// What put_lamps gives, but for the camera and the points; what the lamps stand in, and what each lights.
+ir::Hash lamps_hash(const scene::FrameDescription&, const Asked&);
+struct Reads {
+  ir::Hash through{};  // what the translucent casters take, for the nodes that have some; none where nothing translucent casts
+  ir::Hash moving{};   // where what moves is, at each step; none where nothing does or the view asks for one step alone
+  bool copies = false;  // whether copies move, whose places the product of engine.copies has
+};
+Reads reads_of(const scene::FrameDescription&, std::span<const CastScenes>, std::uint32_t step, bool whole);
+/// The ports of what is in the way of a node's lamps and of the copies' places. The second throws std::invalid_argument where the frame
+/// needs a node that is not there.
+std::vector<graph::Input> inputs_of(const CastScenes&), copies_of(const Reads&, std::span<const CastScenes>);
+
+/// placed.cpp's part of register_shadows.
+void register_placed(graph::Registry&);
 
 }  // namespace palladion::render::shadows

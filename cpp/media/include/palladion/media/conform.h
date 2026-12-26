@@ -58,6 +58,10 @@ inline constexpr ColourMatch kNoMatch = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
 // players show them; other primaries are converted in linear light; `match` comes last.
 std::vector<float> toRgb(const ClipPlanes&, const ClipColour&, const ColourMatch& match = kNoMatch);
 
+// The same as a renderer's pictures hold it: four bytes a pixel, the last 255, each the nearest to toRgb's value or, where
+// that lies between two, either.
+void toRgba(const ClipPlanes&, const ClipColour&, const ColourMatch& match, uint8_t* out);
+
 // The one correction, over a whole clip, that brings `got` (its boundary frames, as toRgb gives them) nearest to `wanted`
 // (the frames it was given there): the affine map with the least squared error, held to the identity by a hundredth of it
 // per unit, so that pictures of few colours do not decide what happens to others. On S4's illustrated clips it gains 1.9 to

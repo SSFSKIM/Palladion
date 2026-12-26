@@ -2,6 +2,7 @@
 //! program wrote them, and what can't be said is refused by name.
 use kurbo::{Affine, Shape as _};
 use palladion_vector::svg::lower::{Draw, Ground, Group, Ink, Item, Lowered, Pixels, Soft};
+use palladion_vector::shape::FillRule;
 use palladion_vector::svg::{Color, Document, Fonts, import};
 
 fn read(body: &str) -> (Document, Lowered) {
@@ -222,9 +223,68 @@ fn a_colour_matrix_goes_into_the_colours() {
 }
 
 #[test]
+fn a_pattern_is_one_draw_for_each_of_its_shapes() {
+    let (doc, l) = read(
+        r##"<pattern id="p" x="1" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(30)">
+        <rect width="5" height="5" fill="#ff0000"/><path d="M-1 -1L6 6" stroke="#00ff00"/></pattern>
+        <pattern id="q" width=".25" height="1"><rect width="2" height="20" fill="url(#g)"/></pattern>
+        <linearGradient id="g"><stop stop-color="#ff0000"/><stop offset="1"/></linearGradient>
+        <circle id="a" cx="20" cy="20" r="10" fill="url(#p)" fill-opacity=".5"/>
+        <rect id="b" width="16" height="16" fill="url(#q)"/>
+        <path id="c" d="M0 9H20" fill="none" stroke="url(#p)" stroke-width="4"/>"##,
+    );
+    assert!(l.refused.is_empty() && l.altered.is_empty(), "{}", l.listing(&doc));
+    let within = |id: &str| match &group(&doc, &l, id).items[..] {
+        [Item::Group(g)] => g,
+        i => panic!("{id} holds {i:?}"),
+    };
+    let a = within("a");
+    assert!(a.opacity == 0.5 && a.clip.as_ref().is_some_and(|c| (c.path.area().abs() - 314.16).abs() < 0.1));
+    let tiles = draws(&a.items);
+    assert_eq!(tiles.len(), 2);
+    // Tiles side by side are one area: nothing is left between them, and nothing lies twice.
+    let ground = &tiles[0].outline;
+    assert!(matches!(tiles[0].ink, Ink::Fill(FillRule::NonZero)));
+    let at = (Affine::rotate(30f64.to_radians()).inverse() * kurbo::Point::new(20.0, 20.0)) + kurbo::Vec2::new(0.013, 0.017);
+    for k in 0..40 {
+        assert_eq!(ground.winding(at + kurbo::Vec2::new(k as f64 * 0.25 - 5.0, 0.3)).abs(), 1, "{k}");
+    }
+    assert!((ground.area().abs() / 25.0).fract() < 1e-6);
+    // What is no plain colour is there for each tile.
+    assert_eq!(draws(&within("b").items).len(), 4);
+    assert!(within("c").clip.is_some());
+}
+
+#[test]
+fn a_tile_is_a_picture_of_its_own() {
+    let (doc, l) = read(
+        r##"<clipPath id="k"><rect width="10" height="10"/></clipPath>
+        <pattern id="p" width="10" height="10" patternUnits="userSpaceOnUse"><rect width="6" height="6" style="mix-blend-mode:multiply"/></pattern>
+        <pattern id="q" width="10" height="10" patternUnits="userSpaceOnUse"><g transform="translate(-5 -5)" clip-path="url(#k)"><rect width="20" height="20"/></g></pattern>
+        <rect id="a" width="30" height="30" fill="url(#p)"/><rect id="b" width="30" height="30" fill="url(#q)"/>"##,
+    );
+    let within = |id: &str| match &group(&doc, &l, id).items[..] {
+        [Item::Group(g)] => g,
+        i => panic!("{id} holds {i:?}"),
+    };
+    assert!(within("a").isolate && !within("b").isolate);
+    // The clip shows a quarter of each tile, not the tile.
+    let clips = |items: &[Item]| {
+        fn first(items: &[Item]) -> Option<kurbo::Rect> {
+            items.iter().find_map(|i| match i {
+                Item::Group(g) => g.clip.as_ref().map(|c| g.place.transform_rect_bbox(c.path.bounding_box())).filter(|r| r.x0 < 0.0).or_else(|| first(&g.items)),
+                _ => None,
+            })
+        }
+        first(items)
+    };
+    assert!(clips(&within("b").items).is_some(), "{:?}", within("b").items);
+}
+
+#[test]
 fn what_cannot_be_said_is_refused_with_its_element() {
     let (doc, l) = read(
-        r##"<pattern id="p" width="5" height="5" patternUnits="userSpaceOnUse"><rect width="2" height="2"/></pattern>
+        r##"<pattern id="p" width="1e-6" height="1e-6" patternUnits="userSpaceOnUse"><rect width="2" height="2"/></pattern>
         <filter id="n"><feTile/></filter>
         <filter id="unread"><feTile/><feOffset in="SourceGraphic" dx="1"/></filter>
         <rect id="a" width="9" height="9" fill="url(#p)"/><rect id="b" width="9" height="9" filter="url(#n)"/>
@@ -233,7 +293,7 @@ fn what_cannot_be_said_is_refused_with_its_element() {
     );
     let refused: Vec<_> = l.refused.iter().map(|r| (r.what.as_str(), r.node)).collect();
     let at = |id: &str| doc.find(id).unwrap();
-    assert_eq!(refused, [("pattern", at("a")), ("feTile", at("b")), ("blend mode hue", at("c"))]);
+    assert_eq!(refused, [("a pattern of too many tiles", at("a")), ("feTile", at("b")), ("blend mode hue", at("c"))]);
     assert_eq!((l.altered.len(), l.altered[0].node), (1, at("e")));
     assert!(l.listing(&doc).contains("refused feTile: <rect> #b line"), "{}", l.listing(&doc));
     assert!(item(&doc, &l.items, "d").is_some() && item(&doc, &l.items, "a").is_none());

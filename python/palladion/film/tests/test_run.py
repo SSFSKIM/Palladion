@@ -171,6 +171,66 @@ def test_a_films_look_is_that_of_the_scenes_that_state_none(bench):
         P.Film("shots/plain.py", look="noir")
 
 
+def test_what_a_film_does_to_the_picture_holds_for_what_a_scene_does_not_say(bench):
+    from palladion.ir import container
+    from palladion.ir import schema_fb as fb
+
+    dot = "import palladion as P\ns = P.Scene(fps=30)\ns.add(P.Dot(key='a'))\n{}s.wait(.1)\nif __name__ == '__main__':\n    P.run(s)\n"
+    bench.write("shots/plain.py", dot.format(""))
+    bench.write("shots/own.py", dot.format("s.camera.set(grain=0, exposure=1)\n"))
+    script = lesson(bench, "'shots/plain.py', 'shots/own.py', grain=1, tint_darks='#0000ff'")
+
+    def finish(package: Path) -> dict:
+        c = fb.ScenePackage.GetRootAs(container.read(package.read_bytes()).ir).Composition()
+        n = c.Nodes(c.Finish())
+        got = {}
+        for i in range(n.PropertiesLength()):
+            t, p = fb.Constant(), n.Properties(i)
+            t.Init(p.Value().Bytes, p.Value().Pos)
+            got[p.Id()] = t.ValuesAsNumpy().tolist()
+        return got
+
+    p = bench.python(script, "--out", out := bench.root / "out")
+    assert p.returncode == 0, p.stderr
+    at = {s["name"]: finish(out / s["package"]) for s in film_of(out)["shots"]}
+    P_ = fb.PropertyId
+    assert at["plain"][P_.FilmGrain] == [.0075] and at["plain"][P_.Exposure] == [0]
+    assert at["own"][P_.FilmGrain] == [0] and at["own"][P_.Exposure] == [1]
+    assert at["own"][P_.TintDarks] == at["plain"][P_.TintDarks] and at["own"][P_.TintDarks][2] > 0
+    with pytest.raises(TypeError, match="Film.. has no 'blur'"):
+        P.Film("shots/plain.py", blur=1)
+    with pytest.raises(ValueError, match="grain=-1: 0 or more"):
+        P.Film("shots/plain.py", grain=-1)
+
+
+def test_a_films_light_is_that_of_the_scenes_that_state_none(bench):
+    from palladion.ir import container
+    from palladion.ir import schema_fb as fb
+
+    ball = ("import palladion as P\nfrom palladion.core import Light\ns = P.Scene(fps=30{})\ns.add(P.Sphere())\n{}s.wait(.1)\n"
+            "if __name__ == '__main__':\n    P.run(s)\n")
+    bench.write("shots/plain.py", ball.format("", ""))
+    bench.write("shots/named.py", ball.format(", light='night'", ""))
+    bench.write("shots/lamp.py", ball.format("", "s.core.add(Light(kind='directional', key='own'))\n"))
+    bench.write("shots/dark.py", ball.format(", light=None", ""))
+    script = lesson(bench, "'shots/plain.py', 'shots/named.py', 'shots/lamp.py', 'shots/dark.py', light='evening'")
+
+    def lights(package: Path) -> list[str]:
+        nodes = fb.ScenePackage.GetRootAs(container.read(package.read_bytes()).ir).Composition()
+        nodes = [nodes.Nodes(k) for k in range(nodes.NodesLength())]
+        return sorted(n.Key().decode().rpartition(".")[2] for n in nodes if n.KindType() == fb.NodeKind.Light)
+
+    out = bench.root / "lights"
+    p = bench.python(script, "--out", out)
+    assert p.returncode == 0, p.stderr
+    got = {s["name"]: lights(out / s["package"]) for s in film_of(out)["shots"]}
+    assert "sky" in got["plain"] and "lamp" in got["named"] and got["lamp"] == ["own"] and got["dark"] == []
+    p = bench.python(script, "--scene", "plain", "--out", out / "one")
+    assert p.returncode == 0 and lights(next((out / "one").glob("*.pldn"))) == got["plain"], p.stderr
+    with pytest.raises(ValueError, match="'evening', a low sun"):
+        P.Film("shots/plain.py", light="noon")
+
+
 def test_scene_names_everything_after_itself(bench):
     script = lesson(bench, "question, struck, tall")
     p = bench.python(script, "--scene", "struck", "--strict")
@@ -575,7 +635,7 @@ def test_which_scenes_a_newer_file_seems_to_touch(tmp_path):
         now = time.time_ns()
         time.sleep(.02)
         for name, loaded in ({"a": [str(script)], "b": [str(script), helper], "c": [c]} | files).items():
-            write(f"out/{name}/{ahead.LOADED}", json.dumps({"since": max(now, ahead._newest(ahead.SDK)), "files": loaded, "look": ""}))
+            write(f"out/{name}/{ahead.LOADED}", json.dumps({"since": max(now, ahead._newest(ahead.SDK)), "files": loaded, "look": "", "finish": "", "light": ""}))
         ahead.keep_text(out, script, script.read_text())
 
     ran()
@@ -590,6 +650,8 @@ def test_which_scenes_a_newer_file_seems_to_touch(tmp_path):
     write("film.py", text), write("helper.py")
     ran()
     assert ahead.touched(P.Film(a, b, "c.py", look="vivid"), script, out, daemon) == {"a", "b", "c"}
+    assert ahead.touched(P.Film(a, b, "c.py", grain=1), script, out, daemon) == {"a", "b", "c"}
+    assert ahead.touched(P.Film(a, b, "c.py", light="evening"), script, out, daemon) == {"a", "b", "c"}
     ran(c=[helper])  # another script had its name
     assert "c" in ahead_of()
 

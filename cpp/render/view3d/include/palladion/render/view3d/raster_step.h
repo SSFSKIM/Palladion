@@ -21,6 +21,11 @@ graph::PassTemplate pass(gpu::DeviceClass, const graph::NodeShape& view);
 gpu::RenderPipelineDesc pipeline(std::string label);
 /// The one beside a pipeline of an opaque raster, for the draws with holes (PreparedView::cut).
 gpu::RenderPipelineDesc cut(gpu::RenderPipelineDesc);
+/// Of see-through surfaces over an opaque raster whose depth is attached and kept: what lies clearly behind it is not shaded.
+gpu::RenderPipelineDesc over_opaque(gpu::RenderPipelineDesc);
+/// That depth as the attachment of a build of see-through surfaces, on Vulkan: of each such pass, glass_step's too, the same use,
+/// which its shader reads as well.
+inline constexpr gpu::Attachment kOverOpaque{.use = 5, .load = true, .store = false};
 /// For the draws without images, those with holes and the others with images (images_step.h, of_draws).
 struct Pipelines {
   gpu::Pipeline *whole, *cut, *images;
@@ -32,9 +37,10 @@ struct Pipelines {
 bool fits(const graph::FitContext&);
 /// The work counts of `pass`, on a frame that fits.
 std::vector<graph::Count> counts(const void* frame, std::uint32_t width, std::uint32_t height);
-/// The bytes of the slots, or why this frame's view cannot be drawn. No counts.
-graph::Sizes sizes(const graph::SizeContext&);
-void upload(const graph::CpuContext&);
+/// The bytes of the slots, or why this frame's view cannot be drawn. No counts. `shades`: whether the raster's own fragments
+/// light the surfaces (pipeline()'s, and not id_step.h's), which then are given lamps that addLight does not know.
+graph::Sizes sizes(const graph::SizeContext&, bool shades);
+void upload(const graph::CpuContext&, bool shades);
 void record(graph::RecordContext&, const Pipelines&);
 
 /// The same for a node that draws several views of a frame, each with slots like these, in passes whose first uses are

@@ -16,6 +16,8 @@ struct Stretch {
   std::int64_t length() const { return end - first; }
   bool operator==(const Stretch&) const = default;
 };
+/// What a content that changes in the frame itself is told.
+inline Stretch moving(std::int64_t frame, const eval::Shutter& shutter) { return shutter.steps > 1 ? Stretch{frame, frame} : Stretch{frame, frame + 1}; }
 
 /// When what each of a scene's cards (Impl::card_roots) shows changes, in the card's own space.
 std::vector<class StillTimes> card_times(const OpenedScene::Impl& o);
@@ -29,7 +31,9 @@ class StillTimes {
   ///
   /// Every frame of a still stretch is told one of `reach` + 1 frames or more, or none is: a choice made by
   /// length() > reach is the same over the whole of it.
-  Stretch about(std::int64_t frame, const eval::Shutter& shutter, std::int64_t reach) const;
+  ///
+  /// `moves_to`, where the content changes in the frame itself: set to the first frame after it that may be told otherwise.
+  Stretch about(std::int64_t frame, const eval::Shutter& shutter, std::int64_t reach, std::int64_t* moves_to = nullptr) const;
   bool never_changes() const { return changes_.empty(); }
   /// In order of time and disjoint (Varies::Change says what one is).
   std::span<const TimeChange> changes() const { return changes_; }
@@ -100,7 +104,8 @@ class StillFinder {
   std::vector<std::uint32_t> seen_;               // per slot, the last search that took it
   std::uint32_t search_ = 0;
   std::vector<std::uint32_t> stack_;
-  std::vector<TimeChange> found_, out_;
+  ChangesByTime found_;  // the scene's alone, once walked
+  std::vector<TimeChange> out_;
   std::vector<std::uint32_t> placed_;
   bool always_ = false;
   // Following is seldom more than a few steps a draw. Once this many are followed or their changes too many to keep, as

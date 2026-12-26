@@ -24,8 +24,9 @@
 //
 // STEPS is the shutter's: 1, 8, 8v for eight steps from two views (view3d/shutter.h), or `film`, what a finished video has
 // of itself (cpp/daemon/jobs/src/loop_request.cpp, blur_of): 8v for a frame with 3D in it, and 1 for one without. One JSON
-// object on standard output. With CARDS in the environment the cards are read as pictures (view3d/card_pictures.h), and
-// their layers kept; DUMP names a file that gets the frames' RGBA.
+// object on standard output. With PATHS in the environment the cards are drawn from their paths, and not read as pictures
+// (view3d/card_pictures.h); with TAPE the preset is `preview`, whose formulas the interpreter works out and not kernels of
+// their own; with TIER0 the 2D is drawn by today's function; DUMP names a file that gets the frames' RGBA.
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -51,6 +52,7 @@
 #include "palladion/gpu/trace.h"
 #include "palladion/graph/key.h"
 #include "palladion/ir/container.h"
+#include "palladion/ir/look.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/regions/context.h"
@@ -101,7 +103,7 @@ struct Row {
   void print() { std::cout << out.str() << "}" << std::endl; }
 };
 
-bool cards_read() { return std::getenv("CARDS") != nullptr; }
+bool cards_read() { return std::getenv("PATHS") == nullptr; }
 struct Given {
   std::string mode, package;
   U first = 0, count = 0, width = 0, height = 0, steps = 1;
@@ -131,7 +133,7 @@ class Jobs {
     auto& base = bases_[g.two_views];
     if (!base) {
       source::Parts parts;
-      parts.overlay = "coverage2d", parts.two_views = g.two_views, parts.layers = parts.cards = cards_read();
+      parts.overlay = std::getenv("TIER0") ? "tier0" : "coverage2d", parts.two_views = g.two_views, parts.cards = cards_read();
       parts.rays = device_.facts().rays.enabled;
       base = source::make_registry(device_.deviceClass(), parts);
     }
@@ -139,10 +141,12 @@ class Jobs {
     loop::EngineJob& job = made.job;
     job.registry = source::add_kernels(*base, brought.formulas);
     if (brought.shaders) job.registry = source::add_shaders(*job.registry, brought.shaders);
+    if (brought.rows) job.registry = source::add_rows(*job.registry, brought.rows);
     const auto preset = [&](U steps) {
-      return source::make_preset("master-1080p", *job.registry, device_, [&](schema::PresetT& p) {
+      return source::make_preset(std::getenv("TAPE") ? "preview" : "master-1080p", *job.registry, device_, [&](schema::PresetT& p) {
         p.settings->output_width = g.width, p.settings->output_height = g.height;
         p.settings->shutter_steps = steps, p.settings->shutter_angle = steps > 1 ? 180 : 360;
+        if (const char* places = std::getenv("MOVING_PLACES")) p.settings->moving_places = ir::moving_places_of(places)->id;
         if (timed) source::rate::time_nodes(p);
       });
     };
@@ -161,7 +165,6 @@ class Jobs {
 };
 
 using Scene = std::shared_ptr<const scene::OpenedScene>;
-source::Blur blur_of(const Given& g, const schema::PresetSettingsT& settings) { return {eval::Shutter::of(settings), g.film}; }
 
 // What the frames hold, at one of them: a scene that draws nothing, or not as many as its row says, is seen here.
 void holds(const scene::FrameDescription& d, Row& row) {
@@ -188,7 +191,7 @@ void frames_made(const Given& g, const Scene& scene, Row& row) {
   loop::Engine engine(*device, {});
   const source::FrameMaker maker(made.job.registry, made.job.preset, engine.residents(), roots_of(g, graph::OutputKind::Surface),
                                  source::ViewBounds::Whole, {}, {}, made.flat);
-  const auto blur = blur_of(g, *made.job.preset->table.settings);
+  const auto blur = maker.blur();
   const regions::ResourceFn resources = [scene](const ir::Hash& id) { return scene->evaluator().resource(id).value_or(std::span<const std::uint8_t>{}); };
   source::Describer worker(scene);
   view3d::ShapeCache shapes;
@@ -251,7 +254,7 @@ void cpu(const Given& g, const Scene& scene, Row& row) {
     require(bool(shaped.plan), shaped.error);
     require(!graph::frame_key(*built.graph).is_zero(), "no key");
     const auto t2 = Clock::now();
-    { const auto p = view3d::prepare_view(*d, settings, resources, shapes); records_mb = double(p.records.size() * sizeof(p.records[0]) + p.places.size() * sizeof(p.places[0]) + p.looks.size() * sizeof(p.looks[0])) / 1e6, recorded = double(p.list->order.size()); }
+    { const auto p = view3d::prepare_view(*d, settings, resources, shapes); records_mb = double(std::span(p.records).size_bytes() + std::span(p.places).size_bytes() + std::span(p.looks).size_bytes()) / 1e6, recorded = double(p.list->order.size()); }
     const auto t3 = Clock::now();
     const auto data = std::make_shared<const view3d::FrameData>(d, settings, resources, *engine.residents());
     const auto t4 = Clock::now();

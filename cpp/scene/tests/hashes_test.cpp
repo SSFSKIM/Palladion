@@ -194,6 +194,7 @@ Draw2 field_draw() {
   f.grain = filled(13);
   f.grain_place = {0.5, 0.01, -0.02, 0.6, 7, 8.1};
   f.grain_strength = 1.0 / 9;
+  f.grain_u = schema::Spread::Reflect, f.grain_v = schema::Spread::Repeat;
   d.field = make_field(std::move(f));
   d.rest = make_rest(make_rest_net({{0, 0}, {1, 0.5f}, {-0.25f, 2}, {1.5f, 2.5f}}, {0, 1, 2, 1, 3, 2}),
                      {{0.125f, 0}, {1.25f, 0.5f}, {-0.5f, 2}, {1.5f, 3}}, {0.9, 0.1, -0.1, 0.9, 1.0 / 3, 2});
@@ -221,6 +222,13 @@ Draw2 form_draw() {
   f.strokes_u = schema::Spread::Repeat, f.strokes_v = schema::Spread::Reflect;
   f.strokes_place = {0.5, 0.01, -0.02, 0.6, 7, 8.1};
   f.stroke_reach = 0.4, f.stroke_share = 0.55;
+  f.lights[1].on_base = true, f.lights[1].factor = {1.4, 0.9, 1.0 / 3}, f.lights[1].sheen = 0.08;
+  auto under = std::make_shared<FormSurface>();
+  under->paint = PaintKind::Picture, under->color = {0, 0, 0, 0.75f}, under->at_rest = true;
+  auto image = std::make_shared<PictureUse>();
+  image->image = filled(23), image->place = {0.5, 0, 0, -0.5, 1, 2}, image->wrap_u = schema::Spread::Repeat;
+  under->picture = image;
+  f.surface = under, f.shade = {0.3, 0.2, 1.0 / 7}, f.shade_sheen = 0.16;
   d.form = make_form_use(std::move(f));
   return d;
 }
@@ -336,6 +344,7 @@ Pre field_pre(const FieldUse& f) {
     p.hash(s.picture).u8(s.distance).u8(s.softness).f64(s.weight).f64(s.low).f64(s.high).f64(s.softness_high);
   p.u8(f.keeps_width).hash(f.grain);
   if (f.grain == Hash{}) return p;
+  p.u8(std::uint8_t(f.grain_u)).u8(std::uint8_t(f.grain_v));
   for (double v : f.grain_place) p.f64(v);
   p.f64(f.grain_strength);
   return p;
@@ -357,21 +366,30 @@ Pre form_pre(const Form& f) {
   return p;
 }
 
+Pre draw2_pre(const Draw2& d);
 Pre form_use_pre(const FormUse& f) {
   Pre p("palladion.scene.form-use.v1");
   p.hash(ir::blake3(form_pre(*f.form).bytes()));
   for (double v : f.place) p.f64(v);
   p.f32s(f.base).u64(f.lights.size());
   for (const FormLight& l : f.lights) {
-    p.hash(ir::blake3(stop_list_pre(*l.stops).bytes())).u8(std::uint8_t(l.far + 2 * l.add));
+    p.hash(ir::blake3(stop_list_pre(*l.stops).bytes())).u8(std::uint8_t(l.far + 2 * l.add + 4 * l.on_base));
     for (double v : l.lamp) p.f64(v);
     p.f64(l.from).f64(l.to).f64(l.at).f64(l.softness).f64(l.gain).f64(l.cut).f64(l.reach).f64(l.rim_from).f64(l.rim_to).f64(l.grain);
+    if (l.on_base) p.f64(l.factor[0]).f64(l.factor[1]).f64(l.factor[2]).f64(l.sheen);
   }
   p.hash(f.strokes);
-  if (f.strokes == Hash{}) return p;
-  p.u8(std::uint8_t(f.strokes_u)).u8(std::uint8_t(f.strokes_v));
-  for (double v : f.strokes_place) p.f64(v);
-  p.f64(f.stroke_reach).f64(f.stroke_share);
+  if (f.strokes != Hash{}) {
+    p.u8(std::uint8_t(f.strokes_u)).u8(std::uint8_t(f.strokes_v));
+    for (double v : f.strokes_place) p.f64(v);
+    p.f64(f.stroke_reach).f64(f.stroke_share);
+  }
+  if (!f.surface) return p;
+  Draw2 under;  // a draw with nothing but that paint
+  under.paint = f.surface->paint, under.color = f.surface->color, under.opacity = 1;
+  under.gradient = f.surface->gradient, under.picture = f.surface->picture, under.field = f.surface->field;
+  p.hash(ir::blake3(draw2_pre(under).bytes())).u8(f.surface->at_rest);
+  p.f64(f.shade[0]).f64(f.shade[1]).f64(f.shade[2]).f64(f.shade_sheen);
   return p;
 }
 
@@ -808,6 +826,18 @@ TEST(SceneHashes, LightBeyondStillSunsIsHashedByEachStepsValues) {
       {"horizon", [](Scene3& s) { s.sky.values[0].horizon = {1, 1, 1}; }},
       {"ground", [](Scene3& s) { s.sky.values[0].ground = {1, 1, 1}; }},
       {"fill", [](Scene3& s) { s.fill.values = {{1, 1, 1}}; }},
+      {"specular", [](Scene3& s) { s.lamps[1].value.values[0].specular = 0; }},
+      {"diffuse", [](Scene3& s) { s.lamps[1].value.values[0].diffuse = 0; }},
+      {"the sky's mirrored part", [](Scene3& s) { s.sky.values[0].apart = 1; }},
+      {"another mirrored part", [](Scene3& s) { s.sky.values[0].apart = 1, s.sky.values[0].mirrored[2] = {1, 0, 0}; }},
+      {"the fill's mirrored part", [](Scene3& s) { s.fill.values = {{{1, 1, 1}, {0, 1, 0}, 1}}; }},
+      {"a picture", [](Scene3& s) { s.picture = SkyPicture{filled(3), true, {}, {{{{1, 1, 1}, {1, 0, 0, 0, 1, 0, 0, 0, 1}}}, {}}}; }},
+      {"another", [](Scene3& s) { s.picture = SkyPicture{filled(4), true, {}, {{{{1, 1, 1}, {1, 0, 0, 0, 1, 0, 0, 0, 1}}}, {}}}; }},
+      {"unseen", [](Scene3& s) { s.picture = SkyPicture{filled(3), false, {}, {{{{1, 1, 1}, {1, 0, 0, 0, 1, 0, 0, 0, 1}}}, {}}}; }},
+      {"turned", [](Scene3& s) { s.picture = SkyPicture{filled(3), true, {}, {{{{1, 1, 1}, {0, 1, 0, -1, 0, 0, 0, 0, 1}}}, {}}}; }},
+      {"dimmed", [](Scene3& s) { s.picture = SkyPicture{filled(3), true, {}, {{{{0, 0, 0}, {1, 0, 0, 0, 1, 0, 0, 0, 1}}}, {}}}; }},
+      {"with a cap", [](Scene3& s) { s.picture = SkyPicture{filled(3), true, {{{0, 0, 1}, .1f, 2}}, {{{{1, 1, 1}, {1, 0, 0, 0, 1, 0, 0, 0, 1}}}, {}}}; }},
+      {"of another level", [](Scene3& s) { s.picture = SkyPicture{filled(3), true, {{{0, 0, 1}, .1f, 1}}, {{{{1, 1, 1}, {1, 0, 0, 0, 1, 0, 0, 0, 1}}}, {}}}; }},
       {"a second value", [](Scene3& s) {
          s.lamps[0].value.values.push_back({{0, 1, 0}, {}, {1, 0.9f, 0.8f}, 1000});
          s.lamps[0].value.steps = {0, 1, 1};
@@ -877,6 +907,39 @@ TEST(SceneHashes, ALookIsInTheFramesDigestAlone) {
   View v = w.v;
   v.look = S::Look::Vivid;
   EXPECT_EQ(view_hash(v), w.v.hash);
+}
+
+/// A gloss of its own is in a draw's hash, and at 1 the draw has the bytes from before there was one.
+TEST(SceneHashes, ASurfacesGlossIsInItsHash) {
+  World w;
+  Draw3 d = w.m;
+  Bytes usual, without;
+  draw3_hash(d, &usual);
+  std::set<Hash> seen = {draw3_hash(d)};
+  for (const float s : {0.f, .5f, 2.f}) {
+    d.material.specular = s;
+    EXPECT_TRUE(seen.insert(draw3_hash(d, &without)).second);
+    EXPECT_EQ(without.size(), draw3_length(d));
+  }
+  d.material.specular = 1;
+  EXPECT_EQ(draw3_hash(d, &without), draw3_hash(w.m));
+  EXPECT_EQ(without, usual);
+}
+
+/// What lies over a surface is in its draw's hash, each number of it, and without any the draw has the bytes from before.
+TEST(SceneHashes, WhatLiesOverASurfaceIsInItsHash) {
+  World w;
+  Draw3 d = w.m;
+  Bytes bytes;
+  std::set<Hash> seen = {draw3_hash(d)};
+  using L = SurfaceLayers;
+  for (const L& over : {L{}, L{.coat = 1}, L{.coat = 1, .coat_roughness = .5f}, L{.sheen = {0, 1, 0}}, L{.sheen = {0, 0, 1}}, L{.sheen_roughness = .7f}, L{.anisotropy = .5f}, L{.turn = .5f}}) {
+    d.layers = std::make_shared<const L>(over);
+    EXPECT_TRUE(seen.insert(draw3_hash(d, &bytes)).second);
+    EXPECT_EQ(bytes.size(), draw3_length(d));
+  }
+  d.layers = nullptr;
+  EXPECT_EQ(draw3_hash(d), draw3_hash(w.m));
 }
 
 /// A surface that throws no shadow is another draw.
@@ -1004,6 +1067,42 @@ TEST(SceneHashes, TheLinesOnASurfaceAreHashedWhole) {
   for (const std::size_t c : {0, 1, 2, 3}) another([c](SurfaceLines& l) { l.color[c] += .05f; });
   another([](SurfaceLines& l) { l.width = .03f; });
   for (const std::size_t end : {0, 1}) another([end](SurfaceLines& l) { l.part[end] = .5f; });
+}
+
+/// Every field of a cut, and where a cutter stands, makes another scene; one that nothing names too, and a scene without a
+/// cutter is hashed as before there were any (the goldens).
+TEST(SceneHashes, ACutIsHashedWhole) {
+  Draw3 d = World().m;
+  d.cut_by = {0, 2}, d.body = true, d.cut_color = Vec3{.1f, .2f, .3f};
+  std::set<Hash> seen{draw3_hash(World().m), draw3_hash(d)};
+  const auto another = [&](auto change) {
+    Draw3 x = d;
+    change(x);
+    EXPECT_TRUE(seen.insert(draw3_hash(x)).second);
+  };
+  another([](Draw3& x) { x.cut_by = {0, 1}; });
+  another([](Draw3& x) { x.cut_by = {0}; });
+  another([](Draw3& x) { x.body = false; });
+  another([](Draw3& x) { x.joint = 1; });
+  another([](Draw3& x) { x.exact.resize(1); });
+  another([](Draw3& x) { x.cut_color.reset(); });
+  another([](Draw3& x) { x.cut_color = Vec3{}; });
+  another([](Draw3& x) { x.inside_of = 0; });
+  another([](Draw3& x) { x.inside_of = 1; });
+  for (const std::size_t c : {0, 1, 2}) another([c](Draw3& x) { (*x.cut_color)[c] += .1f; });
+  Scene3 s;
+  std::set<Hash> scenes{scene3_hash(s)};
+  const auto with = [&](auto change) {
+    change(s);
+    EXPECT_TRUE(scenes.insert(scene3_hash(s)).second);
+  };
+  with([](Scene3& x) { x.cutters.resize(1), x.cutters[0].place.resize(1); });
+  with([](Scene3& x) { x.cutters[0].shape = S::CutterShape::Ball; });
+  with([](Scene3& x) { x.cutters[0].place[0].at[1] = 1e-9; });
+  with([](Scene3& x) { x.cutters[0].place[0].turn[5] = 1; });
+  with([](Scene3& x) { x.cutters[0].place.push_back(x.cutters[0].place[0]); });
+  with([](Scene3& x) { x.cutters[0].exact.resize(2); });
+  with([](Scene3& x) { x.cutters.push_back(x.cutters[0]); });
 }
 
 TEST(SceneHashes, GoldenBytesOfEveryKind) {

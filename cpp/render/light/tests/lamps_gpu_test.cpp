@@ -14,17 +14,14 @@
 
 #include "palladion/gpu/testkit.h"
 #include "palladion/render/light/lamps.h"
+#include "palladion/ir/light_colour.h"
 #include "palladion/shaders/pld_light_check_exact_shaders.h"
 #include "palladion/shaders/pld_light_check_shaders.h"
+#include "kernels.h"
 #include "reference.h"
 
 namespace palladion::render::light {
 namespace {
-
-namespace tk = gpu::testkit;
-namespace ref = reference;
-using U = std::uint32_t;
-using ref::V;
 
 struct Case {
   Vec3 position{};
@@ -32,7 +29,7 @@ struct Case {
   Vec3 normal{0, 0, 1};
   float roughness = .5f;
   Vec3 eye{0, 0, 1};
-  U pad = 0;
+  float more = 0;  // what its Specular is over 1
   Vec3 base{1, 1, 1};
   U pad1 = 0;
   LampRecord lamp;
@@ -45,64 +42,6 @@ struct Result {
 
 Vec3 single(V a) { return {float(a.x), float(a.y), float(a.z)}; }
 V twice(Vec3 a) { return {a[0], a[1], a[2]}; }
-
-struct Slot {
-  gpu::Memory memory;
-  std::uint64_t bytes;
-  std::function<void(std::byte*)> fill;  // Stream
-};
-
-// One compute pass: slot 0 is written and read back, the others are filled here.
-void compute(gpu::Device& d, const std::vector<Slot>& slots, void* out,
-             const std::function<void(gpu::PassEncoder&)>& body, std::uint64_t* nanoseconds = nullptr) {
-  gpu::PassGraph graph;
-  for (U i = 0; i < slots.size(); ++i) {
-    graph.slots.push_back({.memory = slots[i].memory, .key = i + 1, .bytes = slots[i].bytes, .texture = {}});
-    graph.uses.push_back({i, i ? gpu::Access::Read : gpu::Access::Write, gpu::kStageCompute});
-  }
-  graph.passes = {{gpu::PassKind::Compute, 0, U(slots.size())}};
-  if (out) {
-    graph.slots.push_back({.memory = gpu::Memory::Readback, .key = 90, .bytes = slots[0].bytes, .texture = {}});
-    graph.passes.push_back({gpu::PassKind::Copy, U(graph.uses.size()), 2});
-    graph.uses.push_back({0, gpu::Access::Read, gpu::kStageCopy});
-    graph.uses.push_back({U(slots.size()), gpu::Access::Write, gpu::kStageCopy});
-  }
-  graph.lists = {{0, U(graph.passes.size())}};
-  graph.segments = {{0, 1}};
-  auto frame = tk::admit(d, graph);
-  ASSERT_TRUE(frame);
-  for (U i = 1; i < slots.size(); ++i) slots[i].fill(frame->stream(i + 1, slots[i].bytes).bytes.data());
-  auto rec = d.record(frame, graph);
-  ASSERT_EQ(rec->state(), gpu::RecordingState::Recording) << rec->refusal();
-  auto* e = rec->list(0)->compute(0);
-  ASSERT_TRUE(e) << rec->refusal();
-  body(*e);
-  e->end();
-  if (out) ASSERT_TRUE(rec->list(0)->copy(1, 0, 0, slots[0].bytes)) << rec->refusal();
-  ASSERT_TRUE(rec->list(0)->end()) << rec->refusal();
-  bool read = !out;
-  if (out)
-    rec->onSegment([&, raw = rec.get()](gpu::SegmentEvent&) {
-      const auto data = raw->readback(U(slots.size()));
-      if (data.size() < slots[0].bytes) return;
-      std::memcpy(out, data.data(), slots[0].bytes);
-      read = true;
-    });
-  const gpu::SegmentRef part{rec, 0};
-  const auto serial = d.submit({&part, 1});
-  ASSERT_NE(serial, 0u) << rec->refusal();
-  const auto done = d.wait(serial);
-  EXPECT_EQ(done.outcome, gpu::Outcome::Completed) << done.what;
-  if (nanoseconds) *nanoseconds = done.gpuEndNs - done.gpuStartNs;
-  frame->release();
-  EXPECT_TRUE(read);
-}
-
-template <class T>
-Slot stream(std::span<const T> data) {
-  return {gpu::Memory::Stream, data.size_bytes(), [data](std::byte* to) { std::memcpy(to, data.data(), data.size_bytes()); }};
-}
-Slot scratch(std::uint64_t bytes) { return {gpu::Memory::Scratch, bytes, {}}; }
 
 std::shared_ptr<gpu::Pipeline> pipeline(gpu::Device& d, const char* entry, bool exact = false) {
   auto p = d.computePipeline(gpu::ComputePipelineDesc{exact ? check_exact::lamps_check() : check::lamps_check(), entry, entry});
@@ -146,15 +85,6 @@ struct LampsGpu : ::testing::Test {
   }
 };
 
-struct Random {
-  std::mt19937_64 g{20261223};
-  double in(double a, double b) { return std::uniform_real_distribution<>(a, b)(g); }
-  V way() {
-    std::normal_distribution<> n;
-    return ref::unit({n(g), n(g), n(g)});
-  }
-};
-
 // A surface at `nv` from its view, the normal anywhere; the camera three metres off.
 struct Setup {
   Case c;
@@ -195,12 +125,29 @@ ref::Rectangle rounded(const Case& c) {
   return {twice(c.lamp.at) - twice(c.position), twice(c.lamp.x), twice(c.lamp.y), (c.lamp.flags & kTwoSided) != 0};
 }
 
-struct Errors {
-  double square = 0, most = 0, sum = 0;
-  int n = 0;
-  void add(double e) { square += e * e, sum += e, most = std::max(most, std::abs(e)), ++n; }
-  double rms() const { return n ? std::sqrt(square / n) : 0; }
-};
+// Shaders and C++ turn colours into light alike, and no grey changes a bit.
+TEST_F(LampsGpu, AColourBecomesTheSameLightAsInCpp) {
+  Random r;
+  std::vector<Case> cases(2000);
+  for (std::size_t i = 0; i < cases.size(); ++i) {
+    const float grey = float(std::exp(r.in(-9, 9)));
+    cases[i].base = i % 2 ? single({r.in(-.2, 4), r.in(-.2, 4), r.in(-.2, 4)}) : decltype(cases[i].base){grey, grey, grey};
+  }
+  for (const bool exact : {false, true}) {
+    const auto with = pipeline(*d, "csColours", exact);
+    const auto got = run(cases, with.get());
+    for (std::size_t i = 0; i < cases.size(); ++i) {
+      const std::array c{cases[i].base[0], cases[i].base[1], cases[i].base[2]};
+      const auto light = ir::to_light(c), back = ir::from_light(c);
+      for (int k = 0; k < 3; ++k) {
+        ASSERT_NEAR(got[i].total[k], light[k], 2e-6) << i;
+        ASSERT_NEAR(got[i].bounces[k], back[k], 4e-6) << i;
+        if (i % 2 == 0) ASSERT_TRUE(got[i].total[k] == c[k] && got[i].bounces[k] == c[k]) << i;
+      }
+      ASSERT_NEAR(got[i].total[3], ir::light_luminance({c[0], c[1], c[2]}), 1e-5 * (1 + c[0])) << i;
+    }
+  }
+}
 
 // A whole pixel under one: emission, an even environment and the lamp, each channel by the model in float64, whose shares
 // of the first bounce are summed over directions where the shader has a fit of them.
@@ -224,6 +171,9 @@ TEST_F(LampsGpu, ADirectionalLampIsTheModelInFloat64) {
     const V colour{r.in(0, 1), r.in(0, 1), r.in(0, 1)};
     const double lux = r.in(0, 9), exposed = exposure(r.in(-2, 2));
     c.lamp = directional(single(l), single(colour), lux, 0, exposed);
+    const double gloss = i % 4 ? 1 : i % 8 ? r.in(0, 1) : r.in(1, 30);  // the usual one, less and more
+    c.more = float(gloss - 1);
+    const double edge90 = std::min(1. + c.more, 1.) * (1 - c.metal) + c.metal;
 
     ref::Surface s;
     s.n = ref::unit(twice(c.normal));
@@ -238,9 +188,10 @@ TEST_F(LampsGpu, ADirectionalLampIsTheModelInFloat64) {
     const double edge = ref::mirrored(s, 160, even);
     s.f0 = 1;
     const double whole = ref::mirrored(s, 160, even), leaves = std::sqrt(whole);
+    s.f90 = edge90;
     for (int k = 0; k < 3; ++k) {
-      s.f0 = .04 + (c.base[k] - .04) * c.metal;
-      const double once = edge + s.f0 * (whole - edge), more = 1 + s.f0 * (1 / whole - 1) * leaves / (1 - s.f0 * (1 - leaves));
+      s.f0 = std::min(.04 * (1. + c.more), 1.) * (1 - c.metal) + c.base[k] * c.metal;
+      const double once = edge * s.f90 + s.f0 * (whole - edge), more = 1 + s.f0 * (1 / whole - 1) * leaves / (1 - s.f0 * (1 - leaves));
       const double matte = c.base[k] * (1. - c.metal) * (1 - once);
       const double lamp = (matte / ref::pi * std::max(ref::dot(s.n, toward), 0.) + ref::answer(s, toward) * more) *
                           twice(single(colour)).*(k == 0 ? &V::x : k == 1 ? &V::y : &V::z) * lux * exposed;

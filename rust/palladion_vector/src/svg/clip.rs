@@ -7,6 +7,9 @@ use crate::shape::{FillRule, Op, Region, ShapeError, combine};
 /// Clips that all apply, each with the map from its space to the space they are asked for in.
 pub type Clips = Vec<(NodeId, Affine)>;
 
+/// Outlines in one clip that have clips of their own. Clips that each use the next one twice ask for any number.
+const NESTED: usize = 4096;
+
 /// An outline in a clip: its [`Kind::Path`] node, its map into the clip's space, and the clips that groups
 /// around it and the outline itself bring, in the clip's space.
 #[derive(Clone, Debug)]
@@ -57,6 +60,10 @@ impl Document {
     /// The region that all of `clips` keep, for a renderer that takes one outline; `None` where there are
     /// none. It holds while nothing in them moves; the tree stays as it was.
     pub fn clip_region(&self, clips: &[(NodeId, Affine)]) -> Result<Option<Region>, ShapeError> {
+        self.region(clips, &mut { NESTED })
+    }
+
+    fn region(&self, clips: &[(NodeId, Affine)], left: &mut usize) -> Result<Option<Region>, ShapeError> {
         let mut kept: Option<Region> = None;
         for &(clip, map) in clips {
             let mut union = Vec::new();
@@ -68,7 +75,10 @@ impl Document {
                 };
                 let mut region = Region::new(map * part.place * p.outline.clone(), rule);
                 let around: Clips = part.clips.iter().map(|&(n, m)| (n, map * m)).collect();
-                if let Some(around) = self.clip_region(&around)? {
+                if !around.is_empty() {
+                    *left = left.checked_sub(1).ok_or(ShapeError::Nested)?;
+                }
+                if let Some(around) = self.region(&around, left)? {
                     region = combine(Op::Intersect, &[region, around])?.region();
                 }
                 union.push(region);

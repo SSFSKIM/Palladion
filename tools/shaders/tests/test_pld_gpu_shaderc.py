@@ -22,6 +22,7 @@ shaderc = importlib.util.module_from_spec(spec)
 sys.modules["pld_shaderc"] = shaderc
 spec.loader.exec_module(shaderc)
 
+GPU_MODULES = HERE.parents[2] / "shaders" / "gpu"
 SLANGC = shutil.which("slangc")
 SPIRV_VAL = shutil.which("spirv-val")
 SPIRV_DIS = shutil.which("spirv-dis")
@@ -72,18 +73,27 @@ float4 fsMain(VOut i) : SV_Target0 { return gDraw.color; }
 """
 
 
-def gpu_compile(tmp_path: Path, text: str, name: str = "mod", ns: str = "palladion::gpu::test", no_contract=False):
+def gpu_compile(tmp_path: Path, text: str, name: str = "mod", ns: str = "palladion::gpu::test", no_contract=False,
+                as_written=False):
     src = tmp_path / f"{name}.slang"
     src.write_text(text)
     out = tmp_path / "out"
-    shaderc.compile_gpu_module(src, out, ns, [], SLANGC, SPIRV_VAL, str(tmp_path / f"{name}.d"), no_contract)
+    shaderc.compile_gpu_module(src, out, ns, [str(GPU_MODULES)], SLANGC, SPIRV_VAL, str(tmp_path / f"{name}.d"), no_contract,
+                               "cat",  # in place of pld-pack, whose work cpp/gpu/tests/packed_module_test.cpp checks
+                               as_written)
     return out, (out / f"{name}.gen.cpp").read_text()
 
 
 def entries_of(cpp: str) -> list[tuple]:
     return [(m.group(1), m.group(2), tuple(int(x) for x in m.group(3).split(", ")), int(m.group(4)), int(m.group(5), 16),
              int(m.group(6)))
-            for m in re.finditer(r'\{"(\w+)", EntryStage::(\w+), \{([\d, ]+)\}, (\d+), 0x([0-9a-f]+)u, (\d+)u\}', cpp)]
+            for m in re.finditer(r'\{"(\w+)", EntryStage::(\w+), \{([\d, ]+)\}, (\d+), 0x([0-9a-f]+)u, (\d+)u, PushPointers\{', cpp)]
+
+
+def pointers_of(cpp: str) -> dict[str, dict[str, int]]:
+    """Entry -> the pointers of its pushed block that must not be null, name -> byte."""
+    return {m.group(1): {n: int(at) for at, n in re.findall(r'\{(\d+), "([^"]+)"\}', m.group(2))}
+            for m in re.finditer(r'\{"(\w+)", EntryStage::.*?u, \d+u, PushPointers\{(.*?)\}(?:, true)?\},\n', cpp)}
 
 
 def dis(path: Path) -> str:
@@ -97,10 +107,10 @@ def test_entries_threads_and_the_metal_buffer_of_each_pushed_block(tmp_path):
     # The bytes a caller pushes: gMix's 24 bytes of values and three 8-byte handles; gOther's 12 padded to 16.
     assert entries_of(cpp) == [("csMix", "Compute", (64, 1, 1), 0, 0b11, 48),
                                ("csOther", "Compute", (32, 2, 1), 1, 0b11, 16)]
-    assert 'm->id = "palladion::gpu::test::mod";' in cpp
+    assert 'unpackedModule("palladion::gpu::test::mod", kSpirv, kMsl);' in cpp
     assert "m->noContract = false;" in cpp and "m->mutationSafe = false;" in cpp
     assert "bind" not in cpp.lower().replace("binding", "")  # no layout of any kind
-    assert '#include "palladion/gpu/gpu.h"' in cpp and "palladion/rhi" not in cpp
+    assert '#include "palladion/gpu/packed_module.h"' in cpp and "palladion/rhi" not in cpp
     # The module's SPIR-V declares only Slang's DescriptorHandle heaps.
     sets = re.findall(r"OpDecorate %(\w+) DescriptorSet (\d+)", dis(out / "mod.spv"))
     assert sets and all(n.startswith("__slang_resource_heap") and s == "0" for n, s in sets)
@@ -175,12 +185,30 @@ def test_no_contract_decorates_every_float_arithmetic_result_and_pins_metal(tmp_
     arith = {r for r, op in ops.items() if op in covered}
     assert arith and arith == decorated
     assert (out / "mod.metal").read_text().startswith("#pragma METAL fp contract(off)\n")
-    assert "#pragma METAL fp contract(off)" in cpp
     # Without the flag: no decoration, no pragma.
     (tmp_path / "plain").mkdir()
     out2, cpp2 = gpu_compile(tmp_path / "plain", KERNELS)
     assert "NoContraction" not in dis(out2 / "mod.spv")
     assert "fp contract" not in (out2 / "mod.metal").read_text() and "m->noContract = false;" in cpp2
+
+
+def test_as_written_keeps_every_operation_of_the_source(tmp_path):
+    # What rounding leaves of 1 - x: an optimizer that merges constants makes it 0, before the marks are set.
+    src = """
+struct P { float* a; };
+[[vk::push_constant]] ConstantBuffer<P> g;
+[shader("compute")] [numthreads(1, 1, 1)]
+void cs(uint3 t : SV_DispatchThreadID) { const float x = g.a[1], w = 1.0f - x; g.a[0] = (1.0f - w) - x; }
+"""
+    arithmetic = r"%(\w+) = OpF(?:Add|Sub|Mul|Negate) "
+    (tmp_path / "marked").mkdir()
+    marked, _ = gpu_compile(tmp_path / "marked", src, no_contract=True)
+    assert len(re.findall(arithmetic, dis(marked / "mod.spv"))) < 3
+    out, cpp = gpu_compile(tmp_path, src, as_written=True)
+    text = dis(out / "mod.spv")
+    made = re.findall(arithmetic, text)
+    assert len(made) == 3 and set(made) == set(re.findall(r"OpDecorate %(\w+) NoContraction", text))
+    assert "m->noContract = true;" in cpp and "#pragma METAL fp contract(off)" in (out / "mod.metal").read_text()
 
 
 def test_no_contract_covers_remainder_and_modulo(tmp_path):
@@ -211,7 +239,7 @@ void cs(uint3 t : SV_DispatchThreadID) { g.out[t.x] = bumpTakeGuarded(g.c, 3u); 
     s.write_text(src)
     out = tmp_path / "out"
     shaderc.compile_gpu_module(s, out, "palladion::gpu::test", [str(HERE.parents[2] / "shaders" / "gpu")], SLANGC,
-                               SPIRV_VAL, str(tmp_path / "guarded.d"), False)
+                               SPIRV_VAL, str(tmp_path / "guarded.d"), False, "cat")
     text = dis(out / "guarded.spv")
     consts = dict(re.findall(r"%(\w+) = OpConstant %uint (\d+)", text))
     loads = re.findall(r"= OpAtomicLoad %uint %\w+ %(\w+) %(\w+)", text)
@@ -368,12 +396,12 @@ TILED = """
 //! metal mod_tile.metal
 //! metal-entry fragment fsAdd gDraw
 //! metal-entry tile tkFold gDraw
-struct Other { uint* d; };
+struct Other { uint* other; };
 [[vk::push_constant]] ConstantBuffer<Other> gOther;
 struct DrawPush { uint* d; float z; uint n; };
 [[vk::push_constant]] ConstantBuffer<DrawPush> gDraw;
 export uint mixed(uint a, uint b) { return a * 31u + b; }
-[shader("compute")] [numthreads(1, 1, 1)] void csOther(uint3 t : SV_DispatchThreadID) { gOther.d[0] = 1; }
+[shader("compute")] [numthreads(1, 1, 1)] void csOther(uint3 t : SV_DispatchThreadID) { gOther.other[0] = 1; }
 [shader("vertex")] float4 vsMain(uint vid : SV_VertexID) : SV_Position { return float4(0, 0, gDraw.z, 1); }
 """
 TILED_METAL = """
@@ -398,9 +426,9 @@ def tiled(tmp_path, module=TILED, metal=TILED_METAL, **kw):
 
 def test_a_metal_file_is_appended_and_its_entries_declared(tmp_path):
     out, cpp = tiled(tmp_path, no_contract=True)
-    assert '{"fsAdd", EntryStage::Fragment, {1, 1, 1}, 1, 0x2u, 16u, true},' in cpp
-    assert '{"tkFold", EntryStage::Tile, {1, 1, 1}, 1, 0x2u, 16u, true},' in cpp
-    assert [e[0] for e in entries_of(cpp)] == ["csOther", "vsMain"]  # the others' lines say metalOnly
+    assert '{"fsAdd", EntryStage::Fragment, {1, 1, 1}, 1, 0x2u, 16u, PushPointers{}, true},' in cpp
+    assert '{"tkFold", EntryStage::Tile, {1, 1, 1}, 1, 0x2u, 16u, PushPointers{{0, "d"}}, true},' in cpp
+    assert [e[0] for e in entries_of(cpp)] == ["csOther", "vsMain", "fsAdd", "tkFold"]
     text = (out / "mod.metal").read_text()
     assert text.startswith("#pragma METAL fp contract(off)") and text.index("mixed_0") < text.index("tkFold")
     assert "tkFold" not in dis(out / "mod.spv")
@@ -425,6 +453,51 @@ def test_a_metal_file_is_appended_and_its_entries_declared(tmp_path):
 def test_a_metal_file_that_breaks_the_layers_rules_is_refused(tmp_path, module, metal, message):
     with pytest.raises(shaderc.ShaderError, match=message):
         tiled(tmp_path, module(TILED), metal(TILED_METAL))
+
+
+# What a Metal entry reads of its block lies behind a function of the module's own, behind one of the file's that names the
+# block otherwise, and in the entry itself.
+READING = """
+//! metal mod_tile.metal
+//! metal-entry fragment fsCalls gDraw
+//! metal-entry fragment fsNone gDraw
+//! metal-entry tile tkOwn gDraw
+//! metal-entry tile tkWhole gDraw
+import palladion.gpu.push;
+struct Pair { uint* near; uint n; uint* far; };
+struct DrawPush { uint* d; Pair pair; uint* deep; uint* own; };
+[[vk::push_constant]] ConstantBuffer<DrawPush> gDraw;
+uint deeper(uint i) { return gDraw.deep[i]; }
+export uint within(uint i) { return deeper(i) + gDraw.pair.near[i]; }
+[shader("vertex")] float4 vsMain(uint vid : SV_VertexID) : SV_Position { return float4(gDraw.d[vid]); }
+"""
+READING_METAL = """
+#include <metal_imageblocks>
+struct Block { uint4 a [[color(0)]]; };
+static uint named(DrawPush_0 constant* its) { return its->own_0[1]; }
+static uint all(DrawPush_0 constant* its) { const DrawPush_0 copy = *its; return copy.own_0[1]; }
+fragment float4 fsCalls(float4 pos [[position]], DrawPush_0 constant* gDraw [[buffer(0)]]) {
+    KernelContext_0 kernelContext;
+    kernelContext.gDraw_0 = gDraw;
+    return float4(within_0(uint(pos.x), &kernelContext));  // and not gDraw->d_0
+}
+fragment float4 fsNone(float4 pos [[position]], DrawPush_0 constant* gDraw [[buffer(0)]]) { return pos * float(gDraw->pair_0.n_0); }
+kernel void tkOwn(imageblock<Block, imageblock_layout_implicit> b, DrawPush_0 constant* gDraw [[buffer(0)]]) {
+    if (gDraw->d_0) gDraw->d_0[0] = named(gDraw);
+}
+kernel void tkWhole(imageblock<Block, imageblock_layout_implicit> b, DrawPush_0 constant* gDraw [[buffer(0)]]) { gDraw->d_0[0] = all(gDraw); }
+"""
+
+
+def test_the_pointers_that_a_metal_entrys_functions_read_are_recorded(tmp_path):
+    _, cpp = tiled(tmp_path, READING, READING_METAL)
+    # A field that is a struct counts whole, as does a block that is taken so.
+    assert pointers_of(cpp) == {"vsMain": {"d": 0}, "fsCalls": {"pair.near": 8, "pair.far": 24, "deep": 32},
+                                "fsNone": {"pair.near": 8, "pair.far": 24}, "tkOwn": {"d": 0, "own": 40},
+                                "tkWhole": {"d": 0, "pair.near": 8, "pair.far": 24, "deep": 32, "own": 40}}
+    _, cpp = tiled(tmp_path, READING.replace("uint* d;", '[MayBeNullIn("tkOwn")] uint* d;'), READING_METAL)
+    assert pointers_of(cpp)["tkOwn"] == {"own": 40}
+    assert "d" in pointers_of(cpp)["tkWhole"]
 
 
 def test_header_declares_every_module(tmp_path):
@@ -503,3 +576,138 @@ void csFine() {
     *(uint*)(uint64_t(p) - 16ull) = g.n;
 }
 """)
+
+
+POINTERS = """
+import palladion.gpu.push;
+struct Ref { uint* own; [MayBeNull] uint* over; };
+struct Far { uint* deep; };
+struct Push {
+    uint* out;
+    Ref ref;
+    uint* list[3];
+    [MayBeNull] Ref either;
+    [MayBeNull] uint* some[2];
+    Far* far;
+    uint n;
+    uint64_t raw;
+};
+[[vk::push_constant]] ConstantBuffer<Push> g;
+struct Other { uint n; uint* only; [MayBeNullIn("csNone csOther")] uint* shared; };
+[[vk::push_constant]] ConstantBuffer<Other> gOther;
+uint of(Ref r, uint i) { return r.own[i] + (r.over != nullptr ? r.over[i] : 0u); }
+[noinline] uint third(uint i) { return g.list[2][i]; }
+[shader("compute")] [numthreads(8, 1, 1)]
+void csOne(uint3 t : SV_DispatchThreadID) { g.out[t.x] = g.ref.own[t.x]; }
+[shader("compute")] [numthreads(8, 1, 1)]
+void csOver(uint3 t : SV_DispatchThreadID) { g.out[t.x] = of(g.ref, t.x) + of(g.either, t.x) + g.some[t.y % 2][t.x]; }
+[shader("compute")] [numthreads(8, 1, 1)]
+void csSecond(uint3 t : SV_DispatchThreadID) { g.list[1][t.x] = g.n; }
+[shader("compute")] [numthreads(8, 1, 1)]
+void csAny(uint3 t : SV_DispatchThreadID) { g.out[t.x] = g.list[min(g.n, 2)][t.x]; }
+[shader("compute")] [numthreads(8, 1, 1)]
+void csCall(uint3 t : SV_DispatchThreadID) { g.out[t.x] = third(t.x); }
+[shader("compute")] [numthreads(8, 1, 1)]
+void csFar(uint3 t : SV_DispatchThreadID) { g.out[t.x] = g.far.deep[t.x] + ((uint*)g.raw)[t.x]; }
+[shader("compute")] [numthreads(8, 1, 1)]
+void csOther(uint3 t : SV_DispatchThreadID) { gOther.only[t.x] = gOther.n + (gOther.shared != nullptr ? gOther.shared[t.x] : 0u); }
+[shader("compute")] [numthreads(8, 1, 1)]
+void csShared(uint3 t : SV_DispatchThreadID) { gOther.shared[t.x] = gOther.n; }
+[shader("compute")] [numthreads(8, 1, 1)]
+void csNone(uint3 t : SV_DispatchThreadID) {}
+"""
+
+
+def test_an_entry_records_the_pointers_its_code_reads_and_that_may_not_be_null(tmp_path):
+    src = tmp_path / "mod.slang"
+    src.write_text(POINTERS)
+    out = tmp_path / "out"
+    shaderc.compile_gpu_module(src, out, "ns", [str(GPU_MODULES)], SLANGC, SPIRV_VAL, None, False, "cat")
+    assert pointers_of((out / "mod.gen.cpp").read_text()) == {
+        "csOne": {"out": 0, "ref.own": 8},
+        "csOver": {"out": 0, "ref.own": 8},
+        "csSecond": {"list[1]": 32},
+        "csAny": {"out": 0, "list[0]": 24, "list[1]": 32, "list[2]": 40},
+        "csCall": {"out": 0, "list[2]": 40},
+        "csFar": {"out": 0, "far": 80},
+        "csOther": {"only": 8},
+        "csShared": {"shared": 16},
+        "csNone": {},
+    }
+
+
+def spirv_of(tmp_path: Path, body: str) -> list[int]:
+    """A kernel over a pushed block {uint* a; {uint* b; uint* c;} s; uint* d[2]}, whose body is SPIR-V as text: what Slang does
+    not write today."""
+    text = tmp_path / "k.spvasm"
+    text.write_text(f"""
+        OpCapability Shader
+        OpCapability PhysicalStorageBufferAddresses
+        OpMemoryModel PhysicalStorageBuffer64 GLSL450
+        OpEntryPoint GLCompute %main "main" %g
+        OpExecutionMode %main LocalSize 1 1 1
+        OpDecorate %P Block
+        OpMemberDecorate %P 0 Offset 0
+        OpMemberDecorate %P 1 Offset 8
+        OpMemberDecorate %P 2 Offset 24
+        OpMemberDecorate %S 0 Offset 0
+        OpMemberDecorate %S 1 Offset 8
+        OpDecorate %two ArrayStride 8
+        %void = OpTypeVoid
+        %fn = OpTypeFunction %void
+        %uint = OpTypeInt 32 0
+        %0 = OpConstant %uint 0
+        %1 = OpConstant %uint 1
+        %2 = OpConstant %uint 2
+        %p = OpTypePointer PhysicalStorageBuffer %uint
+        %S = OpTypeStruct %p %p
+        %two = OpTypeArray %p %2
+        %P = OpTypeStruct %p %S %two
+        %toP = OpTypePointer PushConstant %P
+        %toS = OpTypePointer PushConstant %S
+        %top = OpTypePointer PushConstant %p
+        %fnS = OpTypeFunction %void %toS
+        %inS = OpTypePointer Function %S
+        %g = OpVariable %toP PushConstant
+        {body}
+        """)
+    subprocess.run([shutil.which("spirv-as"), "--target-env", "spv1.5", "--preserve-numeric-ids", str(text), "-o",
+                    str(tmp_path / "k.spv")], check=True)
+    return shaderc.spirv_words((tmp_path / "k.spv").read_bytes())
+
+
+@pytest.mark.parametrize("body, read", [
+    # The whole block, and one pointer of it.
+    ("%main = OpFunction %void None %fn\n%l = OpLabel\n%v = OpLoad %P %g\n%b = OpCompositeExtract %p %v 1 0\nOpReturn\nOpFunctionEnd", {8}),
+    # A nested struct out of it, and one of that.
+    ("%main = OpFunction %void None %fn\n%l = OpLabel\n%v = OpLoad %P %g\n%s = OpCompositeExtract %S %v 1\n"
+     "%c = OpCompositeExtract %p %s 1\nOpReturn\nOpFunctionEnd", {16}),
+    # A nested struct kept in a variable, where what is read of it is not followed.
+    ("%main = OpFunction %void None %fn\n%l = OpLabel\n%x = OpVariable %inS Function\n%a = OpAccessChain %toS %g %1\n"
+     "%s = OpLoad %S %a\nOpStore %x %s\nOpReturn\nOpFunctionEnd", {8, 16}),
+    # Its place handed to a function, which reads one.
+    ("%f = OpFunction %void None %fnS\n%at = OpFunctionParameter %toS\n%m = OpLabel\n%q = OpAccessChain %top %at %1\n"
+     "%c = OpLoad %p %q\nOpReturn\nOpFunctionEnd\n%main = OpFunction %void None %fn\n%l = OpLabel\n"
+     "%a = OpAccessChain %toS %g %1\n%r = OpFunctionCall %void %f %a\nOpReturn\nOpFunctionEnd", {16}),
+    # A function that no entry reaches.
+    ("%f = OpFunction %void None %fn\n%m = OpLabel\n%v = OpLoad %P %g\n%d = OpCompositeExtract %p %v 2 1\nOpReturn\n"
+     "OpFunctionEnd\n%main = OpFunction %void None %fn\n%l = OpLabel\nOpReturn\nOpFunctionEnd", set()),
+    # A nested struct carried round a loop, whose head names it before it is loaded.
+    ("%no = OpUndef %S\n%bool = OpTypeBool\n%yes = OpConstantTrue %bool\n%main = OpFunction %void None %fn\n%l = OpLabel\n"
+     "OpBranch %head\n%head = OpLabel\n%s = OpPhi %S %no %l %next %more\nOpLoopMerge %end %more None\n"
+     "OpBranchConditional %yes %more %end\n%more = OpLabel\n%a = OpAccessChain %toS %g %1\n%next = OpLoad %S %a\n"
+     "OpBranch %head\n%end = OpLabel\n%c = OpCompositeExtract %p %s 0\nOpReturn\nOpFunctionEnd", {8, 16}),
+    # Loaded whole and never looked into.
+    ("%main = OpFunction %void None %fn\n%l = OpLabel\n%v = OpLoad %P %g\nOpReturn\nOpFunctionEnd", set()),
+])
+def test_what_a_loaded_struct_of_the_block_is_read_for(tmp_path, body, read):
+    assert shaderc.spirv_read_pointers(spirv_of(tmp_path, body)) == {"main": read}
+
+
+def test_a_pointer_that_the_code_reads_where_the_reflection_has_none_is_refused(tmp_path, monkeypatch):
+    src = tmp_path / "mod.slang"
+    src.write_text(POINTERS)
+    held = shaderc.gpu_block_pointers
+    monkeypatch.setattr(shaderc, "gpu_block_pointers", lambda *a: [p for p in held(*a) if p["name"] != "far"])
+    with pytest.raises(shaderc.ShaderError, match=r"csFar reads pointers at bytes \[80\]"):
+        shaderc.compile_gpu_module(src, tmp_path / "out", "ns", [str(GPU_MODULES)], SLANGC, SPIRV_VAL, None, False, "cat")

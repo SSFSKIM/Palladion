@@ -29,6 +29,7 @@ import numpy as np
 
 from palladion.core import Node
 
+from .cuts import is_cutter
 from .frame import frame_of
 from .handle import Mobject
 from .membership import _PROBE, _affine, drawn_through, held, register_owner
@@ -66,6 +67,11 @@ class Owner(Mobject):
         no transform, returns `groups` as they are. An owner whose members' places are not
         known in Python yet raises here, naming when they will be."""
         return frame_of(self).map_groups(groups) if self.RIGID else groups
+
+    def _member_edits(self, member: Mobject, edits: list, own: list) -> list:
+        """`edits`, `(linear map, shift)` each, that take what leaves `member` to this owner's coordinates, and then `own`,
+        its size and its turn: as a read of a member has them."""
+        return edits + own
 
     def _member_read(self, member: Mobject) -> None:
         """Called before any read of `member` (a handle whose node this owner's node holds)
@@ -119,8 +125,9 @@ class Owner(Mobject):
         return skip if self.RIGID else skip | drawn_through(self)
 
     def _boxed(self, member: Mobject) -> bool:
-        """Whether `member`, a handle this owner's node holds, counts in its box: a layer's clip and mask do not."""
-        return True
+        """Whether `member`, a handle this owner's node holds, counts in its box: a layer's clip and mask do not, and
+        nothing that only cuts."""
+        return not is_cutter(member)
 
     def _drawn_groups(self, anchors: bool, placed: bool = False) -> list:
         """The point groups of what this owner's node holds, each mapped through

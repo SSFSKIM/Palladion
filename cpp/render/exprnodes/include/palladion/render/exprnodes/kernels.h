@@ -11,6 +11,9 @@
 //    physical storage buffer pointers. Every arithmetic instruction is the walker's, as today; only the loads, stores
 //    and the id differ.
 //
+// Both have contraction pinned off, as the layer's noContract mark says (gpu.h ShaderModule): a driver that compiles a
+// busy pipeline again must give the bytes it gave before.
+//
 // A module's id carries the structure's hash and the emit options (N3's binding: the registry's content hash records a
 // module by its id, and the layer's Metal library cache is keyed by it, so two packages' kernels never share a plan, a
 // library or a pipeline).
@@ -44,7 +47,7 @@ static_assert(sizeof(ExprPush) == 56);
 /// Production's emit options: the derivative stream off, Metal's fast math on (FD11).
 expr::EmitOptions production_emit_options();
 
-/// "exprnodes.kernel.<structure hex>.fast<0|1>.deriv<0|1>[.nonce<n>]".
+/// "exprnodes.kernel.<structure hex>.fast<0|1>.deriv<0|1>.nocontract[.nonce<n>]".
 std::string kernel_module_id(const ir::Hash& structure, const expr::EmitOptions& options);
 
 /// Today's MSL kernel for `lowered`, rebound: the prologue's replacements above. Throws std::logic_error when a

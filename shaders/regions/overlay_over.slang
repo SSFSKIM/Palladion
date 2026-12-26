@@ -15,9 +15,10 @@ float3 srgbEncode(float3 v) { return float3(srgbEncode1(v.x), srgbEncode1(v.y), 
 float3 srgbDecode(float3 v) { return float3(srgbDecode1(v.x), srgbDecode1(v.y), srgbDecode1(v.z)); }
 
 // Premultiplied encoded colour `o` with coverage `a`, over the light `B`: as light. The sum of an overlay that adds light goes
-// to white at the highest, or stays at what was there if that is brighter.
-[ForceInline] float3 overlayOver(float3 o, float a, float3 B) {
+// to white at the highest, or stays at what was there if that is brighter; `above`, of an overlay whose own light may pass white,
+// it goes on.
+[ForceInline] float3 overlayOver(float3 o, float a, float3 B, bool above) {
     const float3 below = srgbEncode(B);
     const float3 sum = o + (1.0 - a) * below;
-    return srgbDecode(any(o > a) ? min(sum, select(B > 1.0, max(below, 1.0), float3(1.0))) : sum);
+    return srgbDecode(!above && any(o > a) ? min(sum, select(B > 1.0, max(below, 1.0), float3(1.0))) : sum);
 }

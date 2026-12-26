@@ -261,7 +261,7 @@ float4 grainedAt(List list, uint4* w, float t, float extent, float light) {
 }
 
 // Without RARE of one that is not PAINT_RARE.
-uint4 gradientAt<let RARE : bool>(uint* table, uint4* places, Row row, float2 pixel) {
+uint4 gradientAt<let RARE : bool, let DRAWN : bool>(uint* table, uint4* places, Row row, float2 pixel) {
     const Place place = Place(table, row);
     const List list = List(table, row, RARE);
     float t;
@@ -270,7 +270,7 @@ uint4 gradientAt<let RARE : bool>(uint* table, uint4* places, Row row, float2 pi
     if (RARE && !shows) return uint4(0u);
     float4 c = float4(0.0f);
     uint4* w = (uint4*)(table + row.more());
-    const bool placed = RARE && (place.what & PAINT_PLACED) != 0u;
+    const bool placed = DRAWN && (place.what & PAINT_PLACED) != 0u;
     uint4 rest = uint4(0u);  // from PLACE_NET on
     if (placed) rest = w[PLACE_NET / 4u];
     const bool grained = placed && rest[PLACE_STOPS - PLACE_NET] != 0u;
@@ -451,8 +451,10 @@ uint4 alphasAt(uint4* places, Row row, uint2 pixel, float2 p) {
 #include "coverage2d_layer.slang"
 #include "coverage2d_soft_edge.slang"
 
-uint4 blend(uint named, uint4 d, uint4 s) {
-    const bool above = BLEND_IS_ABOVE(named);
+// Without ABOVE no colour of the step passes white (Paints::above): the code for it costs every kernel that has it a tenth
+// of its time, so the steps that need it are drawn by the kernels with DRAWN alone.
+uint4 blend<let ABOVE : bool>(uint named, uint4 d, uint4 s) {
+    const bool above = ABOVE && BLEND_IS_ABOVE(named);
     const uint mode = above ? named - 8u : named;
     if (mode == BLEND_NORMAL) {
         if (s.w == kOne) return s;
@@ -506,24 +508,39 @@ uint4 blend(uint named, uint4 d, uint4 s) {
     return r;
 }
 
-// Without RARE for draws that are not PAINT_RARE. `products`: where the step's kept layers are.
-Drawn drawnBy<let RARE : bool>(uint* table, uint4* places, uint64_t* products, Row row, uint2 pixel) {
+// Without RARE for draws that are not PAINT_RARE, without DRAWN for those that are not PAINT_DRAWN. `products`: where the step's kept layers are.
+Drawn drawnBy<let RARE : bool, let DRAWN : bool>(uint* table, uint4* places, uint64_t* products, Row row, uint2 pixel) {
     Drawn r;
     const uint what = row.what(), kind = what & 15u;
-    const bool soft = RARE && (what & PAINT_EDGE) != 0u;
+    const bool soft = DRAWN && (what & PAINT_EDGE) != 0u;
     uint* edge = table + row.more();
     if (soft) row.rest[PAINT_MORE - 4] = edge[EDGE_MORE];
     r.color = row.color;
     r.keep = float4(row.keep());
     r.mode = PAINT_BLEND(what);
     RestPlace p = { float2(pixel), float4(1.0f, 0.0f, 0.0f, 1.0f) };
-    if (RARE && (what & PAINT_BENT) != 0u) p = restAt(table + netOf(table, places, row, kind), pixel);
-    if (kind == PAINT_PICTURE) r.color = pictureAt<RARE>(places, row, pixel, p.at);
-    else if (RARE && kind == PAINT_FIELD) r.color = fieldAt(table, places, row, p);
-    else if (RARE && kind == PAINT_FORM) r.color = formAt(table, places, row, pixel, p);
-    else if (RARE && kind == PAINT_IMAGE) r.color = imageAt(places + row.at(), asfloat(row.color), fineOf(p.at));
-    else if (RARE && kind == PAINT_LAYER) r.color = fixed4Of(layerShown(table, products, row, pixel));
-    else if (kind != PAINT_SOLID && !(RARE && kind == PAINT_SOFT)) r.color = gradientAt<RARE>(table, places, row, p.at);
+    if (DRAWN && (what & PAINT_BENT) != 0u) p = restAt(table + netOf(table, places, row, kind), pixel);
+    // Under a form's lights may lie another paint, which is read first, at rest or not by itself.
+    Row of = row;
+    RestPlace q = p;
+    uint read = kind;
+    if (DRAWN && kind == PAINT_FORM) {
+        read = PAINT_SOLID;
+        if (table[row.at() + FORM_UNDER] != 0u) {
+            uint4* w = (uint4*)(table + (row.at() + FORM_ROW));
+            of.color = w[0];
+            of.rest = w[1];
+            read = of.what() & 15u;
+            r.color = of.color;
+            if ((of.what() & PAINT_BENT) == 0u) q = { float2(pixel), float4(1.0f, 0.0f, 0.0f, 1.0f) };
+        }
+    }
+    if (read == PAINT_PICTURE) r.color = pictureAt<RARE>(places, of, pixel, q.at);
+    else if (DRAWN && read == PAINT_FIELD) r.color = fieldAt(table, places, of, q);
+    else if (RARE && read == PAINT_IMAGE) r.color = imageAt(places + of.at(), asfloat(of.color), fineOf(q.at));
+    else if (RARE && read == PAINT_LAYER) r.color = fixed4Of(layerShown(table, products, of, pixel));
+    else if (read != PAINT_SOLID && !(DRAWN && read == PAINT_SOFT)) r.color = gradientAt<RARE, DRAWN>(table, places, of, q.at);
+    if (DRAWN && kind == PAINT_FORM) r.color = formAt(table, places, row, pixel, p, r.color);
     if (soft) {
         const uint4 by = softEdgeAt(table, places, edge, pixel, p);
         r.color = uint4(mulFixed(r.color.x, by.x), mulFixed(r.color.y, by.y), mulFixed(r.color.z, by.z), mulFixed(r.color.w, by.w));
@@ -542,8 +559,8 @@ struct Row {
     float keep() { return asfloat(rest[PAINT_KEEP - 4]); }
     uint entity() { return rest[PAINT_ENTITY - 4]; }
 };
-uint4 blend(uint mode, uint4 d, uint4 s) { return over(d, s); }
-Drawn drawnBy<let RARE : bool>(uint* table, uint4* places, uint64_t* products, Row row, uint2 pixel) { return solidOf(row.color, row.keep(), 0u); }
+uint4 blend<let ABOVE : bool>(uint mode, uint4 d, uint4 s) { return over(d, s); }
+Drawn drawnBy<let RARE : bool, let DRAWN : bool>(uint* table, uint4* places, uint64_t* products, Row row, uint2 pixel) { return solidOf(row.color, row.keep(), 0u); }
 #endif
 
 // A complex pixel: 64 samples in at most six fragments. Loops over the
@@ -597,7 +614,7 @@ struct Fragments {
             }
     }
 
-    [mutating] void translucent(uint2 m, Drawn d) {
+    [mutating] void translucent<let ABOVE : bool>(uint2 m, Drawn d) {
         uint taken = 0u;
         [ForceUnroll] for (uint f = 0u; f < kFragments; ++f)
             if (any2(mask[f])) taken |= 1u << f;
@@ -612,7 +629,7 @@ struct Fragments {
                     below = color[f];
                     met = any2(mask[f] & m);
                 }
-            if (met) below = blend(d.mode, below, d.color);
+            if (met) below = blend<ABOVE>(d.mode, below, d.color);
             [ForceUnroll] for (uint f = 0u; f < kFragments; ++f) if (f == i) all_[f] = below;
         }
 #endif
@@ -622,7 +639,7 @@ struct Fragments {
 #if PAINTS
             const uint4 blended = all_[f];
 #else
-            const uint4 blended = blend(d.mode, color[f], d.color);
+            const uint4 blended = blend<ABOVE>(d.mode, color[f], d.color);
 #endif
             if (!any2(outside)) {
                 color[f] = blended;
@@ -644,24 +661,24 @@ struct Fragments {
         }
     }
 
-    [mutating] void apply(uint2 m, Drawn d) {
+    [mutating] void apply<let ABOVE : bool>(uint2 m, Drawn d) {
         if (!any2(m)) return;
         if (d.replaces()) opaque(m, d.color);
-        else translucent(m, d);
+        else translucent<ABOVE>(m, d);
     }
 
 #if PAINTS
-    [mutating] void applyAll(Drawn d) { apply(uint2(0xFFFFFFFFu, 0xFFFFFFFFu), d); }
+    [mutating] void applyAll<let ABOVE : bool>(Drawn d) { apply<ABOVE>(uint2(0xFFFFFFFFu, 0xFFFFFFFFu), d); }
 #else
     // Every sample.
-    [mutating] void applyAll(Drawn d) {
+    [mutating] void applyAll<let ABOVE : bool>(Drawn d) {
         if (d.replaces()) {
             [ForceUnroll] for (uint f = 0u; f < kFragments; ++f) mask[f] = uint2(0u, 0u);
             mask[0] = uint2(0xFFFFFFFFu, 0xFFFFFFFFu);
             color[0] = d.color;
             return;
         }
-        [ForceUnroll] for (uint f = 0u; f < kFragments; ++f) color[f] = blend(d.mode, color[f], d.color);
+        [ForceUnroll] for (uint f = 0u; f < kFragments; ++f) color[f] = blend<ABOVE>(d.mode, color[f], d.color);
     }
 #endif
 

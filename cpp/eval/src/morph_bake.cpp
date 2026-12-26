@@ -22,6 +22,7 @@
 #include "palladion/eval/path_ops.h"
 #include "palladion/eval/reads.h"
 #include "palladion/ir/self_check.h"
+#include "own_time.h"
 #include "scene_impl.h"
 
 namespace palladion::eval {
@@ -364,6 +365,9 @@ std::uint32_t bake_stop(const S::Composition& comp, std::uint32_t root, std::siz
 ///   is its own frame nothing of what places it (reads.h places). A warp's placement is
 ///   followed at its start only, in its embedding (reads.h warp_frames).
 ///
+/// - A node with time of its own, or below one, brings what says that time (package.fbs Node.own_time), whoever asks. What
+///   finds it from outside finds it at an instant that is not known here: it counts at every one, and what it reaches too.
+///
 /// Asked about every instant, a node depends on all it reaches (reads.h NodeReach).
 class SampleReach {
  public:
@@ -398,6 +402,7 @@ class SampleReach {
       for (std::uint32_t& f : warped)
         if (f != comp->view_group() || f == kWorldFrame) f = kWorldFrame;
     out.nodes_.resize(count);
+    out.times_ = TimeDomains::of_composition(*comp);
     std::vector<std::uint32_t> stamp(graph.nodes.size(), 0), stack;
     std::uint32_t mark = 0;
     // The targets of the reads under the roots in `stack`, each with the frame its
@@ -436,6 +441,7 @@ class SampleReach {
       values(true);
       targets(node.place, node.place);
       values(false);
+      out.times_.add_times(*comp, i, stack);
       if (const S::Path2D* path = n.kind_as_Path2D()) {
         each_point_root(*path, [&](std::uint32_t o) { stack.push_back(o); });
       } else if (const S::Surface* surface = n.kind_as_Surface()) {
@@ -484,12 +490,12 @@ class SampleReach {
     return out;
   }
 
-  /// What `node` depends on at `at`: sorted, without `node`. Its ancestors only strictly below
-  /// `stop` (an ancestor-or-self of it, or kWorldFrame), as a read in that frame reaches them,
-  /// nothing of its own place where it is `stop`; what reads reach, whole. Null, with
+  /// What `node` depends on as node `by` finds it at `at`, an instant of the time that `by` is in: sorted, without `node`.
+  /// Its ancestors only strictly below `stop` (an ancestor-or-self of it, or kWorldFrame), as a read in that frame reaches
+  /// them, nothing of its own place where it is `stop`; what reads reach, whole. Null, with
   /// NodeReach's PACKAGE_INVALID, for a node the package does not hold: what asked is refused.
   /// Asked about every instant (an unsolved package), the whole of NodeReach's, whatever `stop`.
-  const std::vector<std::uint32_t>* of(std::uint32_t node, Instant at, ir::Diagnostics& d,
+  const std::vector<std::uint32_t>* of(std::uint32_t node, std::uint32_t by, Instant at, ir::Diagnostics& d,
                                        std::uint32_t stop = kWorldFrame) {
     if (nodes_.empty() && !at.every() && stop != kWorldFrame && node < parents_.size()) {
       // A solved package without reads: a node depends on its ancestors alone, here those
@@ -509,21 +515,30 @@ class SampleReach {
       if (it == every_.end()) it = every_.emplace(node, all_.reached(node, d)).first;
       return it->second ? &*it->second : nullptr;
     }
-    const State from{node, at.frame, at.steps, stop};
+    // The instant at which `from` finds `x` when it is at one itself.
+    const auto when = [&](std::uint32_t from, std::uint32_t x, std::int64_t frame, bool steps) {
+      return times_.empty() || times_.holds(times_.of[x], times_.of[from]) ? Instant{frame, steps} : Instant{};
+    };
+    const Instant first = when(by, node, at.frame, at.steps);
+    const State from{node, first.frame, first.steps, stop};
     if (auto it = cache_.find(from); it != cache_.end()) return &it->second;
     // Each state once: the walk is bounded by the states there are, and it costs what it
     // visits, nothing the size of the scene.
     std::set<State> seen{from};
     std::vector<State> pending{from};
     std::vector<std::uint32_t> out;  // the node of each state visited
+    std::uint32_t m = node;          // the one whose own are visited
     auto visit = [&](ReadTarget x, std::int64_t frame, bool steps) {
-      if (!seen.insert({x.node, frame, steps, x.frame}).second) return;
-      pending.push_back({x.node, frame, steps, x.frame});
+      const Instant then = when(m, x.node, frame, steps);
+      if (!seen.insert({x.node, then.frame, then.steps, x.frame}).second) return;
+      pending.push_back({x.node, then.frame, then.steps, x.frame});
       out.push_back(x.node);
     };
     while (!pending.empty()) {
-      const auto [m, frame, steps, stop] = pending.back();
+      const auto [next, frame, steps, stop] = pending.back();
       pending.pop_back();
+      m = next;
+      const bool every = Instant{frame, steps}.every();
       const Node& n = nodes_[m];
       // Its ancestors strictly below the frame a read in a frame stops them at.
       if (n.parent >= 0 && m != stop && std::uint32_t(n.parent) != stop)
@@ -534,21 +549,22 @@ class SampleReach {
         for (const ReadTarget& x : n.place) visit(x, frame, steps);
       for (const Clip& c : n.clips) {
         if (!(c.start < frame || (c.start == frame && steps))) continue;  // not started
-        if (c.released && c.end < frame) continue;                        // over, and holds nothing
+        if (!every && c.released && c.end < frame) continue;              // over, and holds nothing
         if (c.place && !placed) continue;
+        const std::int64_t start = every ? frame : c.start;
         for (const ReadTarget& x : c.live) {
           visit(x, frame, steps);
-          if (c.end < frame) visit(x, c.end, true);
+          if (!every && c.end < frame) visit(x, c.end, true);
         }
-        for (const ReadTarget& x : c.captured) visit(x, c.start, true);
-        for (const ReadTarget& x : n.always) visit(x, c.start, true);
+        for (const ReadTarget& x : c.captured) visit(x, start, true);
+        for (const ReadTarget& x : n.always) visit(x, start, true);
         if (placed)
-          for (const ReadTarget& x : n.place) visit(x, c.start, true);
-        if (c.warp) visit({m, n.warp_frame}, c.start, true);  // its placement in its embedding
+          for (const ReadTarget& x : n.place) visit(x, start, true);
+        if (c.warp) visit({m, n.warp_frame}, start, true);  // its placement in its embedding
         // The morph's style at its progress at the clip's start: what its progress depends on
         // there, with the steps applied (as what a capture reads; C3 AD15). The node in the
         // frame this state stops at, so the edge adds nothing a read in a frame cuts.
-        if (c.from_style) visit({m, stop}, c.start, true);
+        if (c.from_style) visit({m, stop}, start, true);
       }
     }
     std::sort(out.begin(), out.end());
@@ -581,6 +597,7 @@ class SampleReach {
   std::vector<Node> nodes_;  // empty: every query is about every instant, or the package has no reads
   std::map<std::uint32_t, std::optional<std::vector<std::uint32_t>>> every_;
   std::map<State, std::vector<std::uint32_t>> cache_;
+  TimeDomains times_;
 };
 
 }  // namespace
@@ -804,7 +821,7 @@ std::optional<std::vector<std::vector<std::uint32_t>>> plan_morphs(const S::Scen
       if (root < 0) continue;  // a root node has no parent
       // A parent that is the view group: the bake takes it as the identity, nothing of it.
       if (which == 2 && bake_stop(*comp, std::uint32_t(root), 2) == std::uint32_t(root)) continue;
-      const auto* reached = reach->of(std::uint32_t(root), at, d, bake_stop(*comp, std::uint32_t(root), which));
+      const auto* reached = reach->of(std::uint32_t(root), morphs[k], at, d, bake_stop(*comp, std::uint32_t(root), which));
       if (!reached) return std::nullopt;  // an endpoint the package does not hold
       if (slot[std::size_t(root)] >= 0) waits[k].push_back(std::uint32_t(slot[std::size_t(root)]));
       for (std::uint32_t x : *reached)
@@ -1161,7 +1178,9 @@ std::optional<std::vector<MorphBaked>> bake_morphs(const ir::Container& package,
     std::uint32_t k = 0, end = 0;  // the morph (index in `level`) and which endpoint
     std::uint32_t node = 0;        // the endpoint
     Instant at;                    // `t` and `state` on the frame grid
+    std::uint32_t domain = 0;      // the morph's (own_time.h): `t` is of that time, and the endpoint as it is seen from there
   };
+  const auto domain_of = [&](std::uint32_t n) { return impl_of(*e).domains.empty() ? 0u : impl_of(*e).domain_of[n]; };
   std::vector<Sample> samples;
   for (std::uint32_t k = 0; k < level.size(); ++k) {
     const S::Morph* m = level[k] < nodes->size() ? morph_of(*nodes->Get(level[k])) : nullptr;
@@ -1172,14 +1191,15 @@ std::optional<std::vector<MorphBaked>> bake_morphs(const ir::Container& package,
     const S::SolvedInterval& span = *solved->Get(m->interval());
     // The source before activation at the start, the target in the left limit of the end.
     samples.push_back({e->grid().frame_start(span.start()), InstantState::StepsApplied, k, 0, m->source(),
-                       {span.start(), true}});
+                       {span.start(), true}, domain_of(level[k])});
     samples.push_back({e->grid().frame_start(span.end()), InstantState::LeftLimit, k, 1, m->target(),
-                       {span.end(), false}});
+                       {span.end(), false}, domain_of(level[k])});
   }
   // One evaluation per instant and state, shared by every morph that samples it.
   std::stable_sort(samples.begin(), samples.end(), [](const Sample& a, const Sample& b) {
-    return std::tuple(a.t, a.state) < std::tuple(b.t, b.state);
+    return std::tuple(a.domain, a.t, a.state) < std::tuple(b.domain, b.t, b.state);
   });
+  const auto together = [](const Sample& a, const Sample& b) { return a.domain == b.domain && a.t == b.t && a.state == b.state; };
   std::vector<std::array<Endpoint, 2>> ends(level.size());
   // For the ties a state holds (below): what depends on what, and nodes by id. Made at the
   // first.
@@ -1203,7 +1223,8 @@ std::optional<std::vector<MorphBaked>> bake_morphs(const ir::Container& package,
         ok = false;
         continue;
       }
-      ties.emplace_back(at->second, &x);
+      // A clip of a node that stands at another time is not at this instant.
+      if (TimeDomains::holds(impl_of(*e), domain_of(at->second), samples[i].domain)) ties.emplace_back(at->second, &x);
     }
     if (!ties.empty() && !reach) {
       reach = SampleReach::of(pkg, d);
@@ -1212,16 +1233,18 @@ std::optional<std::vector<MorphBaked>> bake_morphs(const ir::Container& package,
     // Of the scene in that state, the endpoints and what places them and the morphs alone: a video's
     // morphs are as many as it is long, and the whole scene at each costs the square of its length.
     std::vector<std::uint32_t> endpoints, parents;  // what take_endpoint reads
-    for (std::size_t k = i; k < samples.size() && samples[k].t == samples[i].t && samples[k].state == samples[i].state; ++k) {
+    for (std::size_t k = i; k < samples.size() && together(samples[k], samples[i]); ++k) {
       endpoints.push_back(samples[k].node);
       if (const std::int32_t p = nodes->Get(level[samples[k].k])->parent(); p >= 0) parents.push_back(std::uint32_t(p));
     }
-    const auto part = impl_of(*e).nodes_at(samples[i].t, samples[i].state, endpoints, parents);
+    const auto part = impl_of(*e).nodes_at(samples[i].t, samples[i].state, endpoints, parents, samples[i].domain);
     const EvaluatedScene& scene = *part;
     std::optional<EvaluatedScene> whole;
-    if (ir::Diagnostics again; ir::self_check()) whole = e->evaluate_in(samples[i].t, samples[i].state, again);
+    if (ir::self_check())
+      whole = impl_of(*e).evaluate(samples[i].t, {samples[i].t, nullptr, samples[i].state == InstantState::LeftLimit},
+                                   samples[i].domain);
     std::size_t j = i;
-    for (; j < samples.size() && samples[j].t == samples[i].t && samples[j].state == samples[i].state; ++j) {
+    for (; j < samples.size() && together(samples[j], samples[i]); ++j) {
       const Sample& s = samples[j];
       const std::uint32_t node = level[s.k];
       const std::int32_t parent = nodes->Get(node)->parent();
@@ -1232,9 +1255,9 @@ std::optional<std::vector<MorphBaked>> bake_morphs(const ir::Container& package,
         // A parent that is the view group is taken as the identity: nothing of it is sampled.
         const bool takes_parent =
             parent >= 0 && bake_stop(comp, std::uint32_t(parent), 2) != std::uint32_t(parent);
-        const auto* from_end = reach->of(s.node, s.at, d, bake_stop(comp, s.node, s.end));
+        const auto* from_end = reach->of(s.node, node, s.at, d, bake_stop(comp, s.node, s.end));
         const auto* from_parent =
-            takes_parent ? reach->of(std::uint32_t(parent), s.at, d, bake_stop(comp, std::uint32_t(parent), 2)) : nullptr;
+            takes_parent ? reach->of(std::uint32_t(parent), node, s.at, d, bake_stop(comp, std::uint32_t(parent), 2)) : nullptr;
         if (!from_end || (takes_parent && !from_parent)) return std::nullopt;
         auto in = [](const std::vector<std::uint32_t>* reached, std::uint32_t x) {
           return reached && std::binary_search(reached->begin(), reached->end(), x);

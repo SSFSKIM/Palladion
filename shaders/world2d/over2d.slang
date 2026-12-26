@@ -8,6 +8,8 @@ struct Over {
     uint4* tiles;
     uint width;
     uint height;
+    uint above;  // the overlay's own light may pass white
+    uint pad;
     DescriptorHandle<Texture2D<float4>> behind;
     DescriptorHandle<RWTexture2D<float4>> picture;
 };
@@ -23,7 +25,7 @@ void over(uint3 t : SV_DispatchThreadID) {
     if (ov.w == 1.0f) v = srgbDecode(ov.xyz);
     else {
         v = g.behind.Load(int3(int2(t.xy), 0)).xyz;
-        if (ov.w != 0.0f || any(ov.xyz != 0.0f)) v = overlayOver(ov.xyz, ov.w, v);
+        if (ov.w != 0.0f || any(ov.xyz != 0.0f)) v = overlayOver(ov.xyz, ov.w, v, g.above != 0u);
     }
     g.picture[t.xy] = float4(v, 1.0f);
 }

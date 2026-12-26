@@ -19,6 +19,7 @@
 #include "palladion/ir/container.h"
 #include "palladion/ir/diagnostics.h"
 #include "palladion/ir/schema.h"
+#include "palladion/eval/time.h"
 
 namespace palladion::eval {
 
@@ -45,6 +46,16 @@ struct SentLight {
   std::vector<Light> lights;
   std::vector<std::int64_t> frames;  // the moments, ascending
   std::vector<Place> numbers;        // by moment, then light, then place
+  /// Stretches in which nothing that the numbers follow moves, the first and the last frame of each, ascending: there they keep
+  /// still, so that frames which are alike are alike in this light, too.
+  std::vector<std::array<std::int64_t, 2>> rests;
+
+  /// The moments between which a time lies, and how far on it is from the first to the next: by the time in which something moves.
+  struct Between {
+    std::size_t one = 0, next = 0;
+    double share = 0;
+  };
+  Between between(const FrameGrid& grid, std::int64_t time) const;
 
   const Place& at(std::size_t moment, std::size_t light, std::size_t place) const { return numbers[(moment * lights.size() + light) * places.size() + place]; }
 };
@@ -60,6 +71,7 @@ struct SentLightOptions {
     double gathered = 0, traced = 0, fitted = 0;
     std::uint32_t triangles = 0, points = 0, moments = 0;
     double middle = 0;            // of the ways from a surface to what is there, the middle one
+    double moved = 0;             // by how many stops its light is more than with an automatic fill of before, the middle one of what is seen
     std::vector<double> nears;    // what is missing with 16 places, by the shares of that which `near` was tried at
     std::vector<double> lacked;   // about how many codes of 255 are missing with 1, 4, 16, ... places, the rays' own chance with them
     std::vector<double> against;  // and with `check` of each moment by itself, with nearly none of that

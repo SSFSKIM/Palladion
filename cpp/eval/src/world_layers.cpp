@@ -178,23 +178,46 @@ LaidPlane laid_plane(const LaidOut& l, double distance) {
   return out;
 }
 
-Vec3d place_between(const LaidPlane& lamp, const Vec2d& at, double height, const LaidPlane& part, const std::array<double, 6>& own) {
-  const auto cross = [](const Vec3d& a, const Vec3d& b) {
-    return Vec3d{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
-  };
-  const auto size = [&](const Vec3d& u, const Vec3d& v) {
-    const Vec3d n = cross(u, v);
-    return std::sqrt(std::sqrt(dot(n, n)));
-  };
-  const double rise = height * size(lamp.u, lamp.v);
-  Vec3d u, v, d;
-  for (std::size_t k = 0; k < 3; ++k) {
-    u[k] = part.u[k] * own[0] + part.v[k] * own[1], v[k] = part.u[k] * own[2] + part.v[k] * own[3];
-    d[k] = (lamp.origin[k] - part.origin[k]) + lamp.u[k] * at[0] + lamp.v[k] * at[1] + lamp.toward[k] * rise - part.u[k] * own[4] - part.v[k] * own[5];
-  }
+namespace {
+double size_of(const Vec3d& u, const Vec3d& v) {
+  const Vec3d n{u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]};
+  return std::sqrt(std::sqrt(dot(n, n)));
+}
+/// What `own`'s x and y gain a unit by, where its layout lies.
+std::array<Vec3d, 2> sides_of(const LaidPlane& p, const std::array<double, 6>& own) {
+  Vec3d u, v;
+  for (std::size_t k = 0; k < 3; ++k) u[k] = p.u[k] * own[0] + p.v[k] * own[1], v[k] = p.u[k] * own[2] + p.v[k] * own[3];
+  return {u, v};
+}
+Vec3d step_in(const Vec3d& d, const LaidPlane& part, const std::array<double, 6>& own) {
+  const auto [u, v] = sides_of(part, own);
   const double uu = dot(u, u), uv = dot(u, v), vv = dot(v, v), area = uu * vv - uv * uv, ud = dot(u, d), vd = dot(v, d);
   if (!(area > 0)) return {std::nan(""), std::nan(""), std::nan("")};
-  return {(vv * ud - uv * vd) / area, (uu * vd - uv * ud) / area, dot(d, part.toward) / size(u, v)};
+  return {(vv * ud - uv * vd) / area, (uu * vd - uv * ud) / area, dot(d, part.toward) / size_of(u, v)};
+}
+}  // namespace
+
+Vec3d place_between(const LaidPlane& lamp, const Vec2d& at, double height, const LaidPlane& part, const std::array<double, 6>& own) {
+  const double rise = height * size_of(lamp.u, lamp.v);
+  Vec3d d;
+  for (std::size_t k = 0; k < 3; ++k)
+    d[k] = (lamp.origin[k] - part.origin[k]) + lamp.u[k] * at[0] + lamp.v[k] * at[1] + lamp.toward[k] * rise - part.u[k] * own[4] - part.v[k] * own[5];
+  return step_in(d, part, own);
+}
+
+double size_between(const LaidPlane& lamp, const std::array<double, 6>& of, const LaidPlane& part, const std::array<double, 6>& own) {
+  const auto a = sides_of(lamp, of), b = sides_of(part, own);
+  return size_of(a[0], a[1]) / size_of(b[0], b[1]);
+}
+
+Vec3d direction_between(const LaidPlane& lamp, const std::array<double, 6>& of, const Vec3d& step, const LaidPlane& part, const std::array<double, 6>& own) {
+  const auto [u, v] = sides_of(lamp, of);
+  const double rise = step[2] * size_of(u, v), unit = size_between(lamp, of, part, own);
+  Vec3d d;
+  for (std::size_t k = 0; k < 3; ++k) d[k] = u[k] * step[0] + v[k] * step[1] + lamp.toward[k] * rise;
+  d = step_in(d, part, own);
+  for (double& x : d) x /= unit;
+  return d;
 }
 
 double lens_disc(const SeeingCamera& now, double aperture, double focus, double nearest, double z, double height) {
@@ -213,22 +236,22 @@ StandingLayer standing(const LaidOut& l, double distance, double z) {
   return {z, c.ahead, dot(c.at, c.ahead) + c.ahead_by() + distance};
 }
 
+bool on_one_plane(const StandingLayer& a, const StandingLayer& b) {
+  constexpr double kSame = 1e-9;
+  return std::fabs(a.along - b.along) <= kSame * std::max({1.0, std::fabs(a.along), std::fabs(b.along)}) &&
+         std::fabs(a.ahead[0] - b.ahead[0]) <= kSame && std::fabs(a.ahead[1] - b.ahead[1]) <= kSame &&
+         std::fabs(a.ahead[2] - b.ahead[2]) <= kSame;
+}
+
 std::vector<std::uint32_t> back_to_front(std::span<const StandingLayer> layers) {
   struct Plane {
     double z = 0;
     std::vector<std::uint32_t> layers;
   };
-  constexpr double kSame = 1e-9;
   std::vector<Plane> planes;
   for (std::uint32_t i = 0; i < layers.size(); ++i) {
     const StandingLayer& l = layers[i];
-    const auto same = [&](const Plane& p) {
-      const StandingLayer& o = layers[p.layers[0]];
-      return std::fabs(l.along - o.along) <= kSame * std::max({1.0, std::fabs(l.along), std::fabs(o.along)}) &&
-             std::fabs(l.ahead[0] - o.ahead[0]) <= kSame && std::fabs(l.ahead[1] - o.ahead[1]) <= kSame &&
-             std::fabs(l.ahead[2] - o.ahead[2]) <= kSame;
-    };
-    auto it = std::find_if(planes.begin(), planes.end(), same);
+    auto it = std::find_if(planes.begin(), planes.end(), [&](const Plane& p) { return on_one_plane(l, layers[p.layers[0]]); });
     if (it == planes.end()) it = planes.insert(planes.end(), {l.z, {}});
     it->z = std::max(it->z, l.z);
     it->layers.push_back(i);

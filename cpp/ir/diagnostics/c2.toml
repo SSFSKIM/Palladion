@@ -8,13 +8,13 @@ fix = "Move or simplify one of the shapes slightly: curves that double back on t
 
 [PAINT_INVALID]
 severity = "error"
-summary = "A paint names a node that is no gradient, SoftPicture, ImagePaint, FieldPaint or FormPaint, a gradient names a node that is no list of stops, a stop lies outside a list, or a SoftPicture is of a node that draws nothing or holds its own user, or a FieldPaint's numbers, or a Form's, a FormLight's or an Edge's, do not fit together."
-fix = "Point fill_paint and stroke_paint at a LinearGradient, a RadialGradient, a SoftPicture, an ImagePaint, a FieldPaint or a FormPaint, a gradient's stops at a StopList, and put every GradientStop, and nothing else, directly under a StopList. Give a picture a source that draws in 2D and does not hold the path painted with it; only a tinted one has an inverse. Put every FieldSet directly under a FieldPaint, whose grain is an ImagePaint. Give a Form four values a mark and pieces that name those marks, put every FormLight directly under a FormPaint, and name a FormLamp and a StopList in it. Point a path's edge at an Edge, which holds its EdgePlaces and a StopList alone."
+summary = "A paint names a node that is no gradient, SoftPicture, ImagePaint, FieldPaint or FormPaint, a gradient names a node that is no list of stops, a stop lies outside a list, or a SoftPicture is of a node that draws nothing or holds its own user, or a FieldPaint's numbers, or a Form's, a FormLight's or an Edge's, do not fit together, or a FormPaint's base is no gradient, ImagePaint or FieldPaint, or lies at rest under a FormPaint that does not."
+fix = "Point fill_paint and stroke_paint at a LinearGradient, a RadialGradient, a SoftPicture, an ImagePaint, a FieldPaint or a FormPaint, a gradient's stops at a StopList, and put every GradientStop, and nothing else, directly under a StopList. Give a picture a source that draws in 2D and does not hold the path painted with it; only a tinted one has an inverse. Put every FieldSet directly under a FieldPaint, whose grain is an ImagePaint. Give a Form four values a mark and pieces that name those marks, put every FormLight directly under a FormPaint, and name a FormLamp and a StopList in it. Point a FormPaint's base at a LinearGradient, a RadialGradient, an ImagePaint or a FieldPaint, and a path's edge at an Edge, which holds its EdgePlaces and a StopList alone."
 
 [PAINT_UNSUPPORTED]
 severity = "error"
-summary = "A gradient, a picture or an image is used where none can be drawn yet, a picture is of 3D content or of LatticeLines, or a soft edge is a clip's or on an in-world card."
-fix = "Give the node a plain colour, or move it off the in-world card; take a picture of 2D content alone, and cut softly with a mask."
+summary = "A gradient, a picture or an image is used where none can be drawn yet, a picture is of 3D content or of LatticeLines, a FormPaint lights a SoftPicture, or a soft edge is a clip's or on an in-world card."
+fix = "Give the node a plain colour, or move it off the in-world card; take a picture of 2D content alone, light what a SoftPicture shows before it is blurred, and cut softly with a mask."
 
 [BLEND_UNSUPPORTED]
 severity = "error"
@@ -83,3 +83,20 @@ fix = "Add the font, or convert the text to outlines before exporting."
 severity = "warning"
 summary = "A character that none of the fonts given has; an empty box may stand for it."
 fix = "Add a font that has it, or convert the text to outlines before exporting."
+
+# Time of its own (Node.shown_frame, Node.own_time).
+
+[OWN_TIME_INVALID]
+severity = "error"
+summary = "The time of its own that a node keeps is no time at some frame: not finite, or more than 73 days from the scene's start."
+fix = "Look at what the message names at that frame: a division by zero or a power that overflows is the usual cause."
+
+[OWN_TIME_UNSUPPORTED]
+severity = "error"
+summary = "What keeps time of its own uses something from outside that time which cannot be drawn or placed there yet."
+fix = "Put both inside the same layer, or give both the same time of their own."
+
+[OWN_TIME_NOT_REACHED]
+severity = "error"
+summary = "A part of a layer changes at a moment that the layer's own time never comes to, so no frame would show it."
+fix = "Say it within the layer's round, as a value of the time (`X.time()`), or of the layer itself, whose own place, size and opacity go by the film's time."

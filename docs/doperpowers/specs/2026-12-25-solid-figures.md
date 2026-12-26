@@ -1,0 +1,179 @@
+# Solid figures: a rig that is evaluated, and words that move it
+
+The design of `PC`'s first slice. Written 2026-12-25 by `PC-characters-3d`. For reading by `Palladion-advisor`, `palladion-architecture-design` (record and phases), `C2-rigs` (words), `C5-3d-content` (where a skin writes its points). Status: **read by its four readers the same day, their changes in; step 1 is built and holds, and so is step 2 with the second figure, in numpy on `pc/figures` (both below); step 3, the engine's own record, is next.**
+
+## What it is for
+
+An author writes "she hears it, looks up, and begins to smile", and a solid figure does it, in close-up, at the level of a film. In the study of 2026-12-24 an agent reached that level with an artist's rig in Blender: some 40 controls of its own naming, 45 minutes of learning the rig, a table of keys, and a mesh for each frame carried over. This page is what makes the same thing a script of ours, with a guide instead of the 45 minutes.
+
+What must be true:
+
+- **An author speaks of the figure, never of its bones.** The words are [the drawn figure's](2026-12-23-c2-rigs-authoring.md#the-same-words-for-a-solid-figure): `P.Act`, poses, expressions, `look_at`, `blink`, `reach`, `alive`.
+- **An edit is a line.** The package carries the rig and what its controls do over time, not the points that come out.
+- **An artist's rig moves as it does where it was made,** closer than a viewer can see in the closest shot.
+- **Any frame alone,** at any moment, also between two frames.
+- **Nothing assumes two legs or a face.** A rig is bones, steps and controls; "right hand" is a name that a figure's card gives.
+- **Import fidelity is not native-architecture mimicry.** Matching Blender's evaluation closely (check 1) is strictly an *external-asset import contract* so artist-authored `.blend` rigs deform faithfully when brought in. It is neither a blueprint nor a ceiling for Palladion's native rig and deformation model, which is designed generally as a composable step-program and GPU deformer chain supporting code-authored procedural rigs, non-humanoid bodies, and stylized or non-Blender deformers alike.
+
+## What the film rig is
+
+Measured on Rain (Blender Studio, version 4; its `.blend` read by script in 5 s, `tools/figures/`):
+
+| | |
+|---|---|
+| Bones | 2,166, of which 392 bend skin; 303 of those are curved ones of 2 to 16 pieces |
+| What a shot uses | 57 controls moved in the study's shot; since the pelvis is one of them, 2,030 bones and all 2,349 constraints that matter move with it. So nothing is saved by cutting a rig down to a shot, and the whole is evaluated |
+| Constraints that are on | 2,465 of thirteen kinds: action 457, copy rotation 453, armature 410, damped track 361, stretch to 335, copy location 278, transformation 72, and copy transforms, copy scale, three limits and four two-bone IK with poles |
+| Drivers | 771, of which 762 are short formulas (89 different shapes: a product, a clamp, a power, a comparison) over a control's channel or a custom property; 205 drive shape keys, 134 a constraint's influence, 278 a curved bone's ends. None needs Python |
+| Actions that a constraint plays by a control | 19, of 36 to 238 curves each: this is where the artist's face is. Moving the lip corner plays the sculpted way of thirty bones |
+| Skin | shape keys first, 139 on eleven meshes; then linear blending (dual quaternions on the shoes alone); then on the head a lattice of 2 x 2 x 3 with five hooks, a corrective smooth of 1 to 4 rounds on head, scarf, top and jeans, a thickness on the top, Catmull-Clark once or twice, some edges half sharp |
+
+So a film rig is not exotic. It is some 5,000 small, known steps in a fixed order, and thirteen kinds of them make this one.
+
+**Measured: our own steps give her as Blender does.** `tools/figures/` holds the evaluator in numpy and what holds it against Blender 5.2.6, over the study's acting (bones at 37 of its 217 frames, points at 7):
+
+| | Largest difference as drawn, all stages on |
+|---|---|
+| Head, brows, lashes, corneas | .002 mm |
+| Top (sculpted folds, a thickness) | .005 mm |
+| Body | .07 mm, at the right elbow |
+| Eyes, teeth, scarf, jeans, shoes | .08 mm, at a few border points |
+| 166 poses far beyond any acting, each control at an end | .11 mm for a bone's place; six or so curved bones that such a pose squashes to a fifth lie up to .14 rad off in their turn, not looked into |
+
+A pixel of the shot's closest frame is .4 mm on her face (.86 m away, 42 mm, 1920 wide). So everything is under the bars set below. What the body differs by comes from the arms' two-bone solve: Blender finds it by trying and stops a little short, and ours is the exact one. (The first measurement had .26 mm there: its hands were told .86 m too low by a fault of mine, and the arms were pulled straight.) One point of the hair that the artist modelled, which the study didn't use, is off by 1 mm; not looked into.
+
+What the comparison taught, which no reading of the rig shows: a point's place along a curved bone follows its shape keys, so it is found at every moment; an action plays only the curves of the bone's own group, where it has one; a hidden driver sets how a hand's turn is read, and in Blender shows one pose late.
+
+## The record
+
+**One native record, evaluated when the frame is described.** Not nodes of the scene: 2,166 of them would each carry an id, a transform and a place in the paint order that nobody reads. And not formulas of ours all through: 5,000 matrix steps are half a million scalar operations. Its *inputs* are formulas of ours.
+
+**A program is recorded from the plain form, not written a second time.** `python/palladion/figures/tape.py`: the numpy evaluator is run once with numbers that remember how they were made, and what comes out is a list of steps. So a constraint, a driver or a word of the card is said in one place, the engine works out what was held against Blender, and the engine's part is small and closed: 24 steps over scalars (`ExprOp`'s, by the same rules) and some 28 over blocks of 3, 4, 9 or 12 doubles (a turn from angles, a product, axes made square, the pieces of a curved bone). Built 2026-12-25 for Rain's bones, shape keys, joints and lattice: with 674 of her controls told, 83,300 steps that differ from the plain form by .14 µm at most over 166 poses; recorded in 3 s.
+
+What follows from it:
+
+- **What isn't told is a number, not a step.** A program is made for the controls that a scene's poses, acts and trackers say, so a scene in which she only looks costs what looking costs.
+- **The words go into it too:** hands on goals, the look, the lids, the face by the card. What a scene tells the rig is a pose's own controls (`brows.sad`, how much of the right hand is at the chin, where the clock is), and a hand that lies on her chin follows it at every moment.
+- **One form of code runs over any program,** so many figures with one program are many sets of inputs side by side, on the card one day: a square full of people must not cost by the head.
+
+It is in the schema (`package.fbs` `Rig`, `RigReading`, `SkinnedMesh`, `ReadChannel.RigNumber`; `resources.fbs` `RigProgram`, `SkinData` and its stages), whose comments are the contract. In short:
+
+- `Rig`: a program, which of its inputs are told, and an expression for each; every other input is at rest. It draws nothing, and stands where the figure stands.
+- `Rig.readings`: what may be read of it, by name, each so many numbers and the told inputs that reach them. A bone is read as its place, its turn (a quaternion) and its size.
+- `SkinnedMesh`, a fourth source of a surface: a skin, the rig, which of the program's parts bends it, and the triangles.
+- `SkinData`: points at rest and the stages in order: shape keys, joints (mixed as matrices or as turns, bones that bend by their pieces), a lattice, smoothing, thickness, points by shares of others, and the division of the faces.
+
+**A bone in the scene is a Group whose place, turn and size read the rig,** beside it under one parent. So a letter in her hand, a hat, a camera at her eyes and a lamp that she carries are what they are anywhere else, a child of a node; nothing of the reads, the tracks or `World` had to learn what a bone is.
+
+**What divides faces is said as the faces, and worked out when the package is opened** (`eval/divide.h`): each point of the surface as shares of the cage's, some 14 of them, all levels and the way to the limit in one table. So a package has the cages alone, what moves is only ever a cage, and whoever draws knows one kind of stage for it.
+
+Four sentences are settled with the schema's owner (2026-12-25):
+
+- *Whose space.* A skinned surface's points lie in the surface's own space, as the rig gives them. Under the rig it stands where the figure stands; anywhere else it is the same pose at another place, a statue of her.
+- *The inputs are the only way in.* No step reads time, a node, a column or a field; what does is refused in a program. So what a bone waits for, what a frame's hash holds and what a crowd shares follow from the inputs alone.
+- *A crowd.* Below a `Copies`, `values` may read the copy's row, a phase or a height of its own: one program, a set of inputs a copy. Until the engine works that out it is refused by name.
+- *`boxes` never say too little.* They hold with every stage at its most, keys, lattice, smoothing and thickness included, since culling and shadows believe them.
+
+A program and a skin lie in the package as a mesh does. Rain's act of eight seconds is a program of 2.4 MB and skins of 7.2 MB, Seed-san's skins are 2.3 MB. Should a figure's come to more than some 10 MB, they go into the store as blobs, as samples do: an edit of a scene must not carry them again.
+
+**A bone waits only for what its own steps read.** She looks at the letter in her hand, and the letter stands in the hand: for the rig as a whole that is a circle, and in truth it is none, since the hand's steps don't read the head's inputs. The steps say it by themselves: going back from a reading gives its inputs (`waits`, which the engine checks against the program), a read has edges to those alone, and the evaluator works out that part and goes on.
+
+**Where the points are worked out.** The stages up to the division run on the processor today (`eval/skin.h`, .6 µm at most from the plain form): 6 ms a moment for all of Rain's 44,000 cage points on one core. The card makes the surface of them, 550,000 points and a million triangles, and the normals (`engine.shapes`). A cloth or a test asks the same function for points without a frame. On the card later: keys, joints and lattice in one pass, smoothing as one table of shares, which is what many figures and eight steps of a shutter ask for.
+
+**Nothing is kept by the figure alone.** What was worked out belongs to one evaluation, since a view may give a tracker another value: one figure, two poses at one moment.
+
+**The stages of a skin,** in the order that a mesh names: shape keys (the ones with weight alone are touched), linear or dual-quaternion blending over the pieces of curved bones too (the stage finds between which two pieces a point lies), a lattice, a corrective smooth, a thickness, and shares of points by a fixed table. Each reads points and writes points, in the rig's space.
+
+**What comes out are [posed points](2026-12-25-shapes-by-samples.md#the-meeting-point-posed-points),** in the form that `c5/shapes-card` has them, and nothing after that knows of a rig: a skin is a second way in which a frame's `Shape` says where its points come from, beside blocks of samples, and `engine.shapes` gets the stages before its own pass for the normals. That form has a step after another for each moment that a frame is described at, so the rig is worked out at each of them. A frame's hash holds what the stages read: the skin, the mesh, and the matrices and numbers by value; so an edit of a rig that moves nothing in a frame leaves the frame as it was.
+
+**Points can be had without a frame.** Cloth over her asks for her points at its own moments, a few hundred a second, and before the first moment for the way from rest to it, over a time that the bake names. So no stage knows of a frame, a camera or a shutter. The cage is what is posed; making it finer is the renderer's. Until that stands, a fixed table divides it, as the artist set it.
+
+**Where:** steps on the processor, in doubles, in one pass over the list (`cpp/eval/rig.h`; goal: under 1 ms); stages on the card, once a frame. The stages have a plain form on the processor too, which the card's are held against. Measured 2026-12-25 with an act of eight seconds, words included (`tools/figures/waiting.py`; hands to her chin and in a wave, looks, a laugh, breath): Rain 78,538 steps with 65 inputs that move, 1.26 ms a moment, 2.6 MB, .16 µm at most from the plain form; Seed-san 1,666 steps, .013 ms, 65 kB. From one frame to the next 95 of 100 steps come out new, since breath and unrest reach nearly every bone: working out only what changed is no gain while a figure is alive. What is left to gain: the ends of bent bones' pieces and the mixing of two matrices (a third of the time), and places used again, since the row is 4 MB.
+
+## From an artist's file to the record
+
+- **From Blender:** a script that runs inside Blender once and writes a *figure file*: program, skins, materials' pictures, controls. Neither building nor drawing needs Blender. A constraint, driver or modifier outside the list is named with the bones it reaches, and the import stops unless told to go on without it. The list grows by what the next rig asks for.
+- **From glTF and VRM:** the same record with few steps: bones, skin, shape keys. Such a skeleton has no controls, so the import adds ours (two-bone solves for arms and legs, a chain toward a point for back, neck, head and eyes). VRM says which bone is which hand, names its expressions and says how its eyes look; its constraints are three of our kinds.
+- **The card.** A figure file has a card beside it, a short text that a person or an agent writes once per figure and that every author after them needn't know: which controls are "right hand", "head", "eyes"; which way is forward, up and aside for each; what stands for each face control below; its places ("mouth", "right hip"); limits. An import drafts it (VRM fully, a rig by the names of common rig makers), and the sheet of controls shows where the draft is wrong.
+
+## The words, and what lies under them
+
+Four layers, each of which an author can speak to, each defined by the one below:
+
+1. **Expressions and features,** the drawn face's own names: `{"happy": .6}`, `{"brows": "afraid", "eyes": {"wide": .5}, "mouth": {"smile": .7}}`. An expression is the same pose of features for both kinds of figure; one table.
+2. **A feature's shapes** (`wide`, `smile`, `glad`, `low`, `press`, ...) are for a solid face poses of layer 3, one table for all solid faces, and a figure's card may give its own.
+3. **Face controls:** the 52 names that ARKit gave and that captures, VRM characters and speech tools share, and beside them what they lack: a lid that turns, a lip that rolls by its side, the ring round the eye, the tongue. A face with these shapes needs no card for its face. A face with fewer says so: "this figure has no `sneer`".
+4. **The figure's own controls,** by the artist's names, documented by pictures: `girl.control("ACT-Lips_Corner.L").shift(...)`. For the last correction, which film always needs.
+
+In the engine (step 3) `girl` is a `Posed` as a drawn figure is, so its controls are `ValueTracker`s, `P.Act`, `P.mix`, `|`, `.mirrored()`, `.only()`, words of the narration as moments and `animate` hold without new code. New for both kinds, to be settled with `C2-rigs` and `C3-Manim-Advisor`:
+
+- **`look_at(thing, head=.8)` as people do it:** the eyes go in two or three frames, a lid with them, the head sets out later and arrives later while the eyes turn back into it, a blink on a large turn. Of time alone, so it is worked out at any frame. One function of numbers that drawn and solid heads both call. In a pose it is `{"gaze": {"at": clock, "head": .3}}`, and a moment without `gaze` leaves it (settled with `C2-rigs`).
+- **An act may lead or trail by part:** `P.Act(girl, {...}, overlap={"eyes": -.1, "brows": .12, "mouth": .3})`. The names are any that a pose may say, and it works for features today; a lead (below 0) is being repaired. That was half of what made the study's girl alive: brows 3 to 5 frames after the eyes, the mouth after the breath.
+- **`alive`** for a solid one: breath in chest and collarbones, small moves of the eyes, blinks, a held head that isn't still. Of time and a seed.
+- **Where a limb points,** in the body's own directions, as the words' page has it.
+
+```python
+from palladion import figures
+girl = figures.Figure("rain")
+girl.sheet(path="words.png")                                         # a picture of every word she knows
+act = girl.act({0: BENT_OVER_IT,
+                1.6: {"brows": {"sad": .6}},
+                4.4: {"gaze": {"at": clock, "head": .3}, "brows": "up", "eyes": {"wide": .5}, "mouth": {"oh": .2}},
+                (5.5, 7.3): {"mouth": {"smile": .8}, "eyes": {"smile": .4}, "head": {"tilt": .2}}}, seconds=8)
+act.strip(4, 7, .125, path="strip.png")                              # and what it does, moment by moment
+```
+
+"She looks up earlier, and smiles less" is `4.4` to `3.8` and `.8` to `.5`. In step 3 the same poses are played by `P.Act`.
+
+**As built in step 2** (`python/palladion/figures/`; the study's shot in these words is `tools/figures/apprentice.py`, one act for any figure that stands is `tools/figures/waiting.py`):
+
+- **A moment is when a thing has arrived.** The change before it takes at most `within` seconds, by part (eyes .16, brows .3, mouth .42, head .6, hands .6), and until it begins the part stands still. Keys alone, as most tools play them, drift from pose to pose, and that was the largest difference between a puppet and somebody. A moment as a pair, `(5.5, 7.3)`, says when a slow change begins. `overlap` gives how much later than the eyes each part comes.
+- **Hands and feet are put on things,** never turned by joints: `{"right hand": {"at": "chin", "with": "fingers", "palm": "back", "point": .5}}`. `at` is a place of the figure's own, which goes with it, or a point of the scene. `with` is what of the hand lies there: palm, fingers, pinch, wrist. Without `fingers` or `palm` the hand goes on as the arm does. `"right elbow": "out"` where the usual way won't do.
+- **A look** sets out with the eyes (two to three frames), the head after them by its share, a blink where the turn is large. Past what the eyes reach the head helps, so an eye never turns out of sight.
+- **`alive`** is breath, blinks of its own and small moves of eyes and head, from the figure's name as a seed. `blinks=(2.5, 6.4)` places some.
+- **What a face hasn't is said, and the rest plays:** "this figure's face has no `mouthLeft`" is a warning, so one script serves several figures.
+- **`view`:** a sheet or strip `of` the face, the body, a hand or a place ("mouth").
+
+**The same act by two figures.** Rain has some 40 face controls of an artist's rig and hands that follow a control; Seed-san (a free VRM figure of VirtualCast, 43 whole shapes for the face, plain bones) has none. `figures/vrm.py` reads the file in 4 s, bends its arms and legs by our own two-bone solve, and drafts the card from the names that VRM, ARKit, VRoid and this maker use, and from where its shapes move the face. The drafted body, hands and places were used as they are; its part for the face was gone over once by looking at a sheet of every shape. Both play `waiting.py` unchanged. What did not carry over is a body bent far by angles over a bench: with other proportions the same angles end elsewhere, so such a pose is written for its figure.
+
+**What an author sees** is half of what this makes: learning forty controls by trial was the study's dearest hour. `sheet()`: each word the figure knows as one picture. `strip(start, stop, every)`: consecutive moments with the names and values of what moves under each. Only a run of frames shows timing, and a number alone read as fright. Made with plain light by the processor, without a card, a daemon or the scene. Measured on a machine that others kept busy: 53 pictures of Rain's face in 21 s, ten of a whole Seed-san in 2 s, one of Rain in 5 to 9 s. The goal of two seconds for the first is step 3's, where the rig is native.
+
+## The first slice, and how it is judged
+
+1. **Points against Blender (external-asset import fidelity check).** Every bone and every point of the head, eyes, lashes, brows, body, top and scarf, over the study's 217 frames, and each control at both its ends. Bar: the largest error under a tenth of a pixel in the shot's closest frame, which is .04 mm on the face; elsewhere under .2 mm. A viewer can't see ten times that; the bar is set where an error of method shows and rounding doesn't. This checks faithful import of an artist-authored `.blend` rig and never caps Palladion's native rig or deformation model.
+2. **The study's shot again,** eight seconds, by the words above, drawn by the engine beside the study's own frames, and shown to the owner at playing speed. Carried in as they are: her shirt, which was simulated. Her hair is grown once and bound to the head, with a little lag of its own by a formula; whether that is enough is decided by looking.
+3. **A new author** (an agent that has our guide and nothing else) makes another eight seconds with her in under an hour by the clock, waiting for machines not counted. Judged on consecutive frames by somebody who didn't build this, then by the owner. Then the two edits, each a line.
+4. **A second figure of another kind** (a free VRM character) does the same script with the card that the import drafted. It is taken in as soon as bones and shapes stand, in step 2 and not at the end, so that the words don't become Rain's.
+5. **A figure that is no person,** a desk lamp that looks and shrinks back or a bird, by a card alone: no new steps.
+
+## In steps
+
+| | What | Needs |
+|---|---|---|
+| 1 | The script in Blender; the evaluator in numpy, all frames at once; bones, then points, against Blender | nobody |
+| 2 | Built. Card, face controls, shapes, look, blink; sheet and strip; the shot again, its frames worked out in numpy and handed to the engine as the study's were: the road until 3 stands, for this shot only | `C5`'s step 1 of shapes by samples; `C2`'s `rig/` module |
+| 2b | Built. The VRM figure by the same words | 2 |
+| 3 | Begun: the tape, and its steps in C++, held against 1. The record in the package; `P.Act` and the rest of `Posed` for solid figures, with `Posed` parted into what owns values and what is a layer; the steps in C++, held against 1; the stages on the card, writing posed points | schema (steward), `gpu-driven-rendering`: the node that writes posed points |
+| 4 | glTF and VRM into the same record | 3; `C5`'s import of files |
+| 5 | Guide, the new author, the second figure | 2 to 4 |
+
+The numpy evaluator stays as the oracle, as the full path stays beside the frame program, and answers what a script asks while it is written ("where is her hand at 3 s").
+
+**After the slice:** walking and hands that hold; cloth and hair by `P3-simulation` over her posed points; lines spoken; creatures (whose cards name wings and tails, and whose steps are the same); correctives learnt from an artist's poses.
+
+## What I need from others
+
+- **`palladion-architecture-design`** (agreed as a direction): the two tables and the read channel above; proposed by fields 2026-12-25.
+- **`C5-3d-content`** (agreed): the constant part is `ShapeMesh` on `c5/shapes`; a skin's weights are a resource of their own by the build's order of points; normals come from its pass over any posed places.
+- **`gpu-driven-rendering`** (agreed): finer triangles are its [triangles by the picture](2026-12-25-triangles-by-the-picture.md) (on `c12/n4-dense-shapes`), where a figure's cage answers for a place by constant weights; our last product is the posed cage, and `tools/figures/divide.py` is the exact surface that it is judged by. Open: where a compute stage of ours writes `posed.points.v1`.
+- **`P3-simulation`** (agreed): a garment's contact is held against the cage divided once, at its places on the surface, with a gap of .7 mm (the middle of such a quad lies off the surface by up to .61 mm on her body, .39 at 99 %, in two poses).
+- **`C2-rigs`** (agreed): `Controls`, `Pose`, `Act` as the base for both; `Posed` parted into what owns values and what is a layer; `EXPRESSIONS` in a file that both read.
+
+## What shows the reach next
+
+Rain's eight seconds are the first proof, not the measure. What she can't show: bodies and faces far from hers (a heavy old man, a child, an animal, a thing with a face), feelings that no still shows, and two figures who answer each other. A figure that is no person at all, a lamp or a bird, by a card alone closes the slice.
+
+## Open
+
+- Where figure files are kept (Rain's `.blend` is 67 MB, what we need of it some 10): with the other example models, by hash.
+- Whether small drawn rigs ever become the same record. Not needed: 40 joints as formulas cost .29 ms a frame.

@@ -55,8 +55,11 @@ SlotRef first(U component) { return SlotRef::input(First, 0, component); }
 SlotRef layer(U component) { return SlotRef::input(Layer, 0, component); }
 
 // Where the sorted tiles' passes have what they read and write: what a later node reads is a product.
-const tile_sort::Where kTiles = {SlotRef::own(Values), out(ViewLists), out(ViewLists), SlotRef::own(Counts), SlotRef::own(Given), SlotRef::own(Over),
-                                 out(ViewKinds), out(ViewQueue), out(ViewTiles), {}, {}};
+// The first view's queue has the tiles of it whose finished picture some tile reads, where it has a transparent layer.
+tile_sort::Where tiles_at(const Asked& a) {
+  return {SlotRef::own(Values), out(ViewLists), out(ViewLists), SlotRef::own(Counts), SlotRef::own(Given), SlotRef::own(Over),
+          out(ViewKinds), out(ViewQueue), out(ViewTiles), !a.later && a.glass ? std::optional(out(ViewQueue)) : std::nullopt, {}};
+}
 std::optional<tile_sort::Pass> tiles_of(Pass p) {
   switch (p) {
     case Sweep: return tile_sort::Pass::Sweep;
@@ -92,7 +95,7 @@ Fragment plan(std::span<const NodeShape> nodes, const Asked& a) {
     return compute(std::move(uses), dispatches, price);
   };
   const auto pass = [&](Pass which) -> PassTemplate {
-    if (const auto of = tiles_of(which)) return tile_sort::uses(*of, kTiles, a.layers(), false);
+    if (const auto of = tiles_of(which)) return tile_sort::uses(*of, tiles_at(a), a.layers(), false);
     switch (which) {
       case ClearLists: return fill(product(ViewLists, Write, copy));
       case ClearKinds: return fill(product(ViewKinds, Write, copy));
@@ -205,7 +208,7 @@ Sizes sizes(const SizeContext& c, bool shapes) {
 std::vector<std::vector<Address>> outputs(const SizeContext& c) {
   const Address n = tile_count(c.width, c.height);
   const bool later = c.nodes.front()->inputs.size() > First;
-  return {{(kOpenWords + n) * 4, 0, 0, 0, n * (2 * kLists + kOwn) * kList, n * 4, later ? tile_sort::queue_bytes(n) : 16}};
+  return {{(kOpenWords + n) * 4, 0, 0, 0, n * (2 * kLists + kOwn) * kList, n * 4, later ? tile_sort::queue_bytes(n) : has_layer(*regions::FrameContext::from(c.frame).description->scene3) ? regions::tile_list::bytes(1, U(n)) : 16}};
 }
 
 void upload(const CpuContext& c, const ShutterOptions& with, bool shapes) {
@@ -285,7 +288,7 @@ void record(RecordContext& c, bool shapes) {
     return;
   }
   if (const auto of = tiles_of(pass)) {
-    tile_sort::record(by, c.pipelines.subspan(Tiles, tile_sort::kPipelines), *of, kTiles, {.tiles = n, .layers = a.layers(), .view = view, .own = own - lists});
+    tile_sort::record(by, c.pipelines.subspan(Tiles, tile_sort::kPipelines), *of, tiles_at(a), {.tiles = n, .layers = a.layers(), .view = view, .own = own - lists});
     e->end();
     return;
   }

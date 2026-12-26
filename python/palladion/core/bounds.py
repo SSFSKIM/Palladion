@@ -36,10 +36,11 @@ def _less(a: tuple, b: tuple) -> tuple:
 
 class Bounds:
     """At frame `at`; `track(node)` gives a node's clips by property id, each `(start, end, clip)` in
-    frames, and `end(clip)` a clip as what it holds once it has ended."""
+    frames, `end(clip)` a clip as what it holds once it has ended, and `own(node)` whether it has time of its own,
+    of which nothing is known here."""
 
-    def __init__(self, at: int, frame: int, track, end):
-        self.at, self.track, self.end = at, track, end
+    def __init__(self, at: int, frame: int, track, end, own=lambda node: False):
+        self.at, self.track, self.end, self.own = at, track, end, own
         self.second = frame / FLICKS_PER_SECOND  # of a frame
         self.now = _wide(at * self.second, (at + 1) * self.second)
         self._known: dict[tuple, tuple] = {}
@@ -47,6 +48,10 @@ class Bounds:
     def zero(self, n: N.Node, prop: N.Prop) -> bool:
         """Whether `prop`, of one component, is 0 all through the frame."""
         return self._property(n, prop.pid, 0)[0] == OFF
+
+    def of_time(self, e: Expr, now: tuple) -> tuple:
+        """The bounds of `e`, an expression of time alone, over the seconds `now`."""
+        return self._of(e, _wide(*now), ANY, {}, 0)
 
     def _property(self, n: N.Node, pid: int, depth: int) -> tuple:
         """The bounds of each component of a property of `n`."""
@@ -111,12 +116,12 @@ class Bounds:
             return local if e.index == 0 else ANY
         if op == Op.Read:
             r = e.owner
-            if r.channel != "property" or r.property not in _READ or r.captured or now is not self.now:
+            if r.channel != "property" or r.property not in _READ or r.captured or now is not self.now or self.own(r.node):
                 return ANY
             return self._property(r.node, r.property, depth)[r.component]
         if op not in _KNOWN:
             return ANY
-        if op == Op.Div and e.args[1].op != Op.Const:
+        if op in (Op.Div, Op.Mod) and e.args[1].op != Op.Const:
             return ANY
         a, *rest = (self._of(x, now, local, memo, depth) for x in e.args)
         if op == Op.Select:
@@ -128,7 +133,17 @@ class Bounds:
             return (0. if a[0] <= 0 <= a[1] else min(abs(a[0]), abs(a[1]))), max(abs(a[0]), abs(a[1]))
         if op == Op.Not:
             return ON if a == OFF else OFF if a[0] > 0 else EITHER
+        if op == Op.Floor:
+            return ANY if math.isinf(a[0]) or math.isinf(a[1]) else (float(math.floor(a[0])), float(math.floor(a[1])))
         b, = rest
+        if op == Op.Mod:
+            by = b[0]
+            if not 0 < by < math.inf or math.isinf(a[0]) or math.isinf(a[1]):
+                return ANY
+            rounds = math.floor(a[0] / by)
+            if rounds != math.floor(a[1] / by):  # it begins again somewhere in between
+                return 0., by
+            return max(_wide(a[0] - rounds * by, 0.)[0], 0.), min(_wide(0., a[1] - rounds * by)[1], by)
         if op in _ARITHMETIC:
             if math.isinf(a[0] + a[1] + b[0] + b[1]) or math.isnan(a[0] + a[1] + b[0] + b[1]):
                 return ANY
@@ -158,5 +173,5 @@ class Bounds:
         return less
 
 
-_KNOWN = frozenset((Op.Select, Op.Neg, Op.Abs, Op.Not, Op.Min, Op.Max, Op.And, Op.Or, Op.Lt, Op.Le, Op.Eq,
+_KNOWN = frozenset((Op.Select, Op.Floor, Op.Mod, Op.Neg, Op.Abs, Op.Not, Op.Min, Op.Max, Op.And, Op.Or, Op.Lt, Op.Le, Op.Eq,
                     *_ARITHMETIC))

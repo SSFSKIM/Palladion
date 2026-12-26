@@ -142,6 +142,8 @@ const DEEPEST: usize = 2;
 /// Points and items that the filters of a document may make: a result that is read twice is there twice, so a few
 /// lines of a file can ask for any number. The illustrations' most is 31,000.
 const MOST: usize = 2_000_000;
+/// Nodes and points of definitions that uses may lower again: some seconds of a crafted file.
+const USES: usize = 200_000;
 /// Pixels of a document's noises, which take a second for ten million.
 const GRAINS: u64 = 1 << 27;
 /// Dashes of one stroke.
@@ -151,7 +153,9 @@ impl Document {
     pub fn lower(&self) -> Lowered {
         super::deep(|| {
             let (refused, altered) = (Vec::new(), Vec::new());
-            let mut l = Lower { doc: self, refused, altered, made: 0, noises: HashMap::new(), noise: 0, limited: false };
+            let size = |n: &Node| 1 + if let Kind::Path(p) = &n.kind { p.outline.elements().len() } else { 0 };
+            let left = USES + self.nodes.iter().map(size).sum::<usize>();
+            let mut l = Lower { doc: self, refused, altered, made: 0, left, noises: HashMap::new(), noise: 0, limited: false };
             let mut items = l.node(self.root, Affine::IDENTITY);
             // Else it is lowered again without what it hides (parts.rs).
             if !(l.limited && hides(&items)) {
@@ -168,6 +172,9 @@ struct Lower<'a> {
     altered: Vec<Remark>,
     /// Counted against [`MOST`].
     made: usize,
+    /// Nodes and points that may still be met: a pattern or a mask is lowered again for each that uses it, so definitions
+    /// that each use the next one twice ask for any number.
+    left: usize,
     /// By the names their pictures have so far.
     noises: HashMap<Vec<u8>, Noise>,
     /// Counted against [`GRAINS`].
@@ -244,6 +251,15 @@ impl Lower<'_> {
     fn node(&mut self, id: NodeId, above: Affine) -> Vec<Item> {
         let doc = self.doc;
         let node = &doc.nodes[id];
+        let points = if let Kind::Path(p) = &node.kind { p.outline.elements().len() } else { 0 };
+        if self.left <= points {
+            if self.left > 0 {
+                self.refuse("definitions used too many times", id);
+            }
+            (self.left, self.limited) = (0, true);
+            return Vec::new();
+        }
+        self.left -= 1 + points;
         let to = above * node.place;
         if node.opacity == 0.0 || to.determinant() == 0.0 {
             return Vec::new();
@@ -332,6 +348,9 @@ impl Lower<'_> {
         };
         let fill = p.fill.as_ref().and_then(|f| {
             let rule = if f.even_odd { FillRule::EvenOdd } else { FillRule::NonZero };
+            if let Some(u) = self.pattern(&f.paint) {
+                return self.tiled(id, u, Region::new(p.outline.clone(), rule), f.opacity, to);
+            }
             Some(draw(p.outline.clone(), Ink::Fill(rule), self.paint(&f.paint, f.opacity, id)?))
         });
         let stroke = p.stroke.as_ref().and_then(|s| {
@@ -360,10 +379,70 @@ impl Lower<'_> {
             if s.widths.is_some() && matches!(ink, Ink::Fill(_)) {
                 self.altered.push(Remark { what: "a dashed or stretched line's widths, drawn as an even stroke".into(), node: id });
             }
+            if let Some(u) = self.pattern(&s.paint) {
+                let Some(region) = silhouette(&[draw(outline, ink, (Ground::Color(BLACK), 1.0))]) else {
+                    self.refuse("a pattern along a line of varying width", id);
+                    return None;
+                };
+                return self.tiled(id, u, region, opacity, to);
+            }
             Some(draw(outline, ink, self.paint(&s.paint, opacity, id)?))
         });
         let both = if p.stroke_first { [stroke, fill] } else { [fill, stroke] };
         both.into_iter().flatten().collect()
+    }
+
+    fn pattern<'a>(&self, paint: &'a Paint) -> Option<&'a Use> {
+        let Paint::Server(u) = paint else { return None };
+        matches!(self.doc.nodes[u.node].kind, Kind::Pattern(_)).then_some(u)
+    }
+
+    /// A region filled with a pattern: the tiles it reaches, in a group that it cuts out. A shape in one colour is one
+    /// draw for all of them, whose pieces meet at the tiles' borders in the same outline, so that no border shows.
+    fn tiled(&mut self, user: NodeId, u: &Use, within: Region, opacity: f64, to: Affine) -> Option<Item> {
+        let doc = self.doc;
+        let (tile, place, content) = doc.pattern_in(u, user)?;
+        let (w, h) = (tile.width(), tile.height());
+        if !(opacity > 0.0 && w > 0.0 && h > 0.0 && place.determinant() != 0.0) || within.path.is_empty() {
+            return None;
+        }
+        let own = Affine::translate(tile.origin().to_vec2()) * content;
+        let items: Vec<Item> = doc.nodes[u.node].children.iter().flat_map(|&c| self.node(c, to * place * own)).collect();
+        let items = cut(user, placed(user, own, seen(&items)), tile);
+        let ink = extent(&items)?;
+        // Those tiles whose ink the region's box reaches.
+        let all = place.inverse().transform_rect_bbox(within.path.bounding_box());
+        let along = |lo: f64, hi: f64, (from, end): (f64, f64), size: f64| (((lo - end) / size + 1e-9).floor() + 1.0, ((hi - from) / size - 1e-9).ceil() - 1.0);
+        let (c0, c1) = along(all.x0, all.x1, (ink.x0, ink.x1), w);
+        let (r0, r1) = along(all.y0, all.y1, (ink.y0, ink.y1), h);
+        let tiles = (c1 - c0 + 1.0).max(0.0) * (r1 - r0 + 1.0).max(0.0);
+        if tiles == 0.0 {
+            return None;
+        }
+        // As a float: a tile may be as small as its file likes.
+        let asks = tiles * weight(&items) as f64;
+        if !(asks <= (MOST - self.made.min(MOST)) as f64) {
+            self.limited = true;
+            self.refuse("a pattern of too many tiles", user);
+            return None;
+        }
+        self.made += asks as usize;
+        let steps = || (r0 as i64..=r1 as i64).flat_map(move |r| (c0 as i64..=c1 as i64).map(move |c| Vec2::new(c as f64 * w, r as f64 * h)));
+        let items = match plain(&items, Affine::IDENTITY, 1.0, tile) {
+            Some(draws) => draws
+                .into_iter()
+                .map(|d| {
+                    let mut outline = BezPath::new();
+                    steps().for_each(|by| outline.extend(Affine::translate(by) * &d.outline));
+                    Item::Draw(Draw { outline, ..d })
+                })
+                .collect(),
+            None => steps().flat_map(|by| placed(user, Affine::translate(by), items.clone())).collect(),
+        };
+        let items = placed(user, place, items);
+        // What blends in a tile meets nothing outside it.
+        let isolate = blends(&items);
+        Some(Item::Group(Group { clip: Some(within), opacity, isolate, ..group(user, items) }))
     }
 
     /// The paint and its opacity; `None` where it paints nothing.
@@ -372,10 +451,7 @@ impl Lower<'_> {
             Paint::Color(c) => return (opacity > 0.0).then_some((Ground::Color(*c), opacity)),
             Paint::Server(u) => u,
         };
-        let Kind::Gradient(g) = &self.doc.nodes[u.node].kind else {
-            self.refuse("pattern", user);
-            return None;
-        };
+        let Kind::Gradient(g) = &self.doc.nodes[u.node].kind else { return None };
         if let Some(s) = self.doc.solid(u.node) {
             let opacity = opacity * s.opacity;
             return (opacity > 0.0).then_some((Ground::Color(s.color), opacity));
@@ -632,7 +708,11 @@ pub(super) fn shows(items: &[Item]) -> impl Iterator<Item = &Item> {
 fn weight(items: &[Item]) -> usize {
     let one = |item: &Item| match item {
         Item::Draw(d) => {
-            let inner = if let Ground::Soft(s) = &d.paint { weight(&s.content) } else { 0 };
+            let inner = match &d.paint {
+                Ground::Soft(s) => weight(&s.content),
+                Ground::Gradient(g) => g.stops.len(),
+                _ => 0,
+            };
             1 + d.outline.elements().len() + inner
         }
         Item::Group(g) => {
@@ -1336,6 +1416,37 @@ fn silhouette(items: &[Item]) -> Option<Region> {
         1 => all.pop(),
         _ => Some(combine(Op::Union, &all).ok()?.region()),
     }
+}
+
+/// What of a tile's items lies in the tile, as fills placed by nothing, where all are shapes in one colour each that only
+/// lie over one another.
+fn plain(items: &[Item], map: Affine, opacity: f64, tile: Rect) -> Option<Vec<Draw>> {
+    let mut out = Vec::new();
+    for item in shows(items) {
+        match item {
+            Item::Draw(d) if matches!(d.paint, Ground::Color(_)) && d.blend == Blend::Normal => {
+                let whole = Draw { place: map * d.place, ..d.clone() };
+                let mut region = silhouette(&[Item::Draw(whole)])?;
+                if !holds(tile, region.path.bounding_box()) {
+                    let frame = Region::new(tile.to_path(0.1), FillRule::NonZero);
+                    region = combine(Op::Intersect, &[region, frame]).ok()?.region();
+                }
+                let (place, ink, opacity) = (Affine::IDENTITY, Ink::Fill(region.rule), opacity * d.opacity);
+                out.extend((!region.path.is_empty()).then(|| Draw { place, ink, opacity, outline: region.path, ..d.clone() }));
+            }
+            Item::Draw(_) => return None,
+            // The tile's own border, by which the pieces are cut here.
+            Item::Group(g) if g.clip.as_ref().is_none_or(|c| map * g.place == Affine::IDENTITY && c.path == tile.to_path(0.1)) => {
+                let alone = g.opacity == 1.0 || matches!(g.items[..], [Item::Draw(_)]);
+                if g.mask.is_some() || g.blend != Blend::Normal || !alone {
+                    return None;
+                }
+                out.extend(plain(&g.items, map * g.place, opacity * g.opacity, tile)?);
+            }
+            Item::Group(_) => return None,
+        }
+    }
+    Some(out)
 }
 
 /// `items` where `by` is not.

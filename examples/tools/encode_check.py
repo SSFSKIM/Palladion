@@ -15,6 +15,9 @@ binary, under the backend's validation, with no frame cache:
   byte changed must fail;
 - no call into the typesetting library while encoding, zero backend errors.
 
+The encode job is the present renderer's. A scene that it refuses as NOT_DRAWN_YET, and that the frame loop alone draws, is
+passed over: named, with the refusal, and counted.
+
     python3 examples/tools/encode_check.py --out DIR [SCENE ...]   # default: examples/SUPPORTED
 
 Raw frames and streams stay in a scratch directory; DIR keeps each scene's reports and the
@@ -165,6 +168,9 @@ def check(scene: str, flags: list[str], scratch: Path, dest: Path, env: dict, re
     streams = {}
     for sink, name in (("nv12", "sources.nv12"), ("hardware", "stream.mp4"), ("readback", "stream.mkv")):
         e = run([BIN / "palladion", "encode", pkg, "--sink", sink, "--out", scratch / name, "--no-cache", *sized], bare)
+        if e.returncode and frames["renderer"] == "loop" and "NOT_DRAWN_YET" in e.stderr:
+            result["passed_over"] = e.stderr.strip()[-1500:]
+            return
         got = encoded(e.stdout)
         result[sink] = got
         if e.returncode != 0 or not got:
@@ -299,9 +305,14 @@ def main() -> int:
                 shutil.copy(log, out / log.name)
     (out / "encode-check.json").write_text(json.dumps(results, indent=2) + "\n")
     for r in results:
-        print(f"encode-check: {r['scene']}: {'pass' if not r['failures'] else 'FAIL'}")
+        print(f"encode-check: {r['scene']}: {'FAIL' if r['failures'] else 'passed over: ' + r['passed_over'] if 'passed_over' in r else 'pass'}")
         for f in r["failures"]:
             print(f"encode-check:   {f}")
+    over = [r["scene"] for r in results if "passed_over" in r]
+    print(f"encode-check: {len(results) - len(over)} scenes judged, {len(over)} passed over ({', '.join(over) or 'none'})")
+    if len(over) == len(results):
+        print("encode-check: FAIL: no scene was judged")
+        ok = False
     return 0 if ok else 1
 
 

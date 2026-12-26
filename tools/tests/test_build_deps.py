@@ -1,6 +1,6 @@
-"""Two checkouts on one host share the compiler cache; a header (and a Rust
-module) changed in one is recompiled there, and no build records a dependency
-in the other checkout. The project is a tiny copy of the real build's shape:
+"""Two checkouts on one host share the compiler cache and what it stored; a header
+(and a Rust module) changed in one is recompiled there, and no build records a
+dependency in the other checkout. The project is a tiny copy of the real build's shape:
 cmake/Palladion.cmake, its sccache launcher and pld_rust_staticlib."""
 
 import os
@@ -59,12 +59,13 @@ def checkout(d: Path) -> Path:
     return d
 
 
-def build(d: Path, said: list | None = None) -> str:
+def build(d: Path, said: list | None = None, shared: bool = False) -> str:
     env = {k: v for k, v in os.environ.items() if k not in ("PALLADION_NO_SCCACHE", "CI")}
     env["PALLADION_RUST_STORE"] = str(d.parent / "rust-store")  # the test's own, not the machine's
     b = d / "build"
     if not b.exists():
         subprocess.run(["cmake", "-S", d, "-B", b, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
+                        f"-DPALLADION_SHARED_OBJECTS={'ON' if shared else 'OFF'}",
                         f"-DCMAKE_TOOLCHAIN_FILE={REPO}/cmake/toolchain.cmake"], check=True, capture_output=True,
                        env=env)
     r = subprocess.run(["cmake", "--build", b], capture_output=True, text=True, env=env)
@@ -75,17 +76,124 @@ def build(d: Path, said: list | None = None) -> str:
 
 
 @needs_install
-def test_a_change_in_one_checkout_is_rebuilt_there(tmp_path):
+@pytest.mark.parametrize("shared", [False, True])
+def test_a_change_in_one_checkout_is_rebuilt_there(tmp_path, shared):
     a, b = checkout(tmp_path / "a"), checkout(tmp_path / "b")
-    assert build(a) == "1 1"
+    assert build(a, shared=shared) == "1 1"
     said = []
-    assert build(b, said) == "1 1"  # the second checkout is served from the store
+    assert build(b, said, shared) == "1 1"  # the second checkout is served from the store
     assert "t_rs from the store" in said[0]
+    obj = "build/CMakeFiles/t.dir/main.cpp.o"
+    if shared:
+        assert (a / obj).read_bytes() == (b / obj).read_bytes()  # names neither checkout, so either may store it
     (b / "h.hpp").write_text("constexpr int kValue = 2;\n")
     (b / "crate/src/value.rs").write_text("pub const V: i32 = 2;\n")
     assert build(b) == "2 2"
     for d in (a, b):
         assert check_build_deps.foreign(d, d / "build") == [], d
+
+
+CLANG = next((c for c in ("clang++", "clang++-20") if shutil.which(c)), None)  # Ubuntu's has its version in the name
+needs_clang = pytest.mark.skipif(CLANG is None, reason="needs clang++")
+
+
+def script(p: Path, text: str) -> Path:
+    p.write_text("#!/bin/sh\n" + text)
+    p.chmod(0o755)
+    return p
+
+
+def launch(s: Path, sccache: Path, *args: str, cwd: Path) -> subprocess.CompletedProcess:
+    """cmake/sccache-launch for the checkout `s`, whose build directory is `build/release`; `sccache` in its place."""
+    env = {"PATH": os.environ["PATH"], "SCCACHE_DIR": str(s.parent / "cache"), "SCCACHE_SERVER_PORT": "4271",
+           "PALLADION_OBJECT_STORE": str(s.parent / "store"),
+           "PALLADION_SCCACHE_BIN": str(sccache), "PALLADION_SOURCE_DIR": str(s),
+           "PALLADION_BINARY_DIR": str(s / "build/release"), "PALLADION_SOURCE_FROM_BINARY": "../.."}
+    return subprocess.run([str(REPO / "cmake/sccache-launch"), *args], env=env, cwd=cwd, capture_output=True, text=True)
+
+
+def test_a_compile_names_its_checkout_only_by_relative_paths(tmp_path):
+    """cmake/sccache-launch: so that the key, the object and the dependency file are every checkout's."""
+    s = tmp_path / "my wt"
+    b = s / "build/release"
+    b.mkdir(parents=True)
+    say = script(tmp_path / "say", "printf '%s\\n' \"$@\"\n")
+    cxx = str(script(tmp_path / "clang++-20", "printf '%s\\n' \"$@\"; : > x.o.text.cpp\n"))
+
+    def launched(*args: str, cwd: Path = b) -> list[str]:
+        r = launch(s, say, *args, cwd=cwd)
+        assert r.returncode == 0, r.stderr
+        return r.stdout.splitlines()
+    given = [f"-DHERE={s}/data", f"-I{s}/cpp", f"-I{b}/gen", "-isystem", f"{s}/third", f"-I{s}",
+             f"-fmacro-prefix-map={s}/=", f"-I{s}-other/cpp", "-I/usr/include"]
+    want = [f"-DHERE={s}/data", "-I../../cpp", "-I./gen", "-isystem", "../../third", "-I../..",
+            "-fmacro-prefix-map=../../=", f"-I{s}-other/cpp", "-I/usr/include"]
+    deps, one = ["-MD", "-MT", "x.o", "-MF", "x.o.d"], ["-o", "x.o", "-c", f"{s}/cpp/x.cpp"]
+    assert launched(cxx, *given, *deps, *one) == [
+        *want, *deps, "-Wno-everything", "-Wnonportable-include-path", "-E", "-frewrite-includes", "-o", "x.o.text.cpp", "../../cpp/x.cpp",  # the first step's
+        cxx, *want, "-o", "x.o", "-c", "x.o.text.cpp"]  # what the cache is asked for
+    assert not (b / "x.o.text.cpp").exists()
+    for args, cwd in [((cxx, *given, *one), s),  # relative to another directory they would mean other files
+                      ((cxx, *given, "-v"), b), (("rustc", f"{s}/lib.rs"), b)]:
+        assert launched(*args, cwd=cwd) == list(args)
+
+
+@needs_clang
+def test_a_header_that_changes_under_a_compile_stays_out_of_the_object(tmp_path):
+    """Else the cache keeps the new text's object under the old text's key, and every checkout is given it."""
+    s = tmp_path / "wt"
+    b = s / "build/release"
+    b.mkdir(parents=True)
+    (s / "x.cpp").write_text('#include "h.h"\nint main() { return kValue; }\n')
+    (s / "h.h").write_text("#pragma once\nconstexpr int kValue = 1;\n")
+    late = script(tmp_path / "late", f"echo 'constexpr int kValue = 2;' > '{s}/h.h'\nexec \"$@\"\n")
+    args = [CLANG, "-Wall", "-Wextra", "-MD", "-MT", "x.o", "-MF", "x.o.d", "-o", "x.o", "-c", f"{s}/x.cpp"]
+    r = launch(s, late, *args, cwd=b)
+    assert (r.returncode, r.stdout + r.stderr) == (0, "")
+    subprocess.run([CLANG, "x.o", "-o", "x"], cwd=b, check=True)
+    assert subprocess.run(["./x"], cwd=b).returncode == 1
+    deps = (b / "x.o.d").read_text()
+    assert {"x.o:", "../../x.cpp", "../../h.h"} <= set(deps.split()) and str(s) not in deps
+    (s / "h.h").unlink()
+    assert "'h.h' file not found" in (r := launch(s, late, *args, cwd=b)).stderr and r.returncode != 0
+    assert sorted(p.name for p in b.iterdir() if ".text" in p.name) == []
+
+
+@needs_clang
+def test_the_object_store_gives_another_checkout_the_object_and_what_was_said(tmp_path):
+    """And nothing else: another text, other options or a damaged entry are compiled (here `sccache` counts them)."""
+    count = script(tmp_path / "count", f"echo >> '{tmp_path}/compiled'\nexec \"$@\"\n")
+
+    def compiled(s: Path, *options: str) -> tuple[int, bytes, str]:
+        b = s / "build/release"
+        (tmp_path / "compiled").write_text("")
+        r = launch(s, count, CLANG, "-Wall", *options, "-MD", "-MT", "x.o", "-MF", "x.o.d", "-o", "x.o", "-c",
+                   f"{s}/x.cpp", cwd=b)
+        assert r.returncode == 0, r.stderr
+        assert sorted(p.name for p in b.iterdir()) == ["x.o", "x.o.d"]
+        return len((tmp_path / "compiled").read_text()), (b / "x.o").read_bytes(), r.stderr
+    one, two = tmp_path / "one", tmp_path / "two"
+    for s in (one, two):
+        (s / "build/release").mkdir(parents=True)
+        (s / "h.h").write_text("constexpr int kValue = 1;\n")
+        (s / "x.cpp").write_text('#include "h.h"\nint f() { int unused; return kValue; }\n')
+    n, obj, said = compiled(one)
+    assert n == 1 and "../../x.cpp:2:15: warning: unused variable" in said
+    assert compiled(two) == (0, obj, said)
+    assert compiled(two, "-DX")[0] == 1
+    (two / "h.h").write_text("constexpr int kValue = 2;\n")
+    n, other, _ = compiled(two)
+    assert n == 1 and other != obj
+    assert compiled(one) == (0, obj, said)
+    for e in (tmp_path / "store").glob("??/*.o"):
+        e.write_bytes(bytes(e.stat().st_size))
+    assert compiled(one) == (1, obj, said) and compiled(one) == (0, obj, said)
+    (two / "x.cpp").write_text('asm(".incbin \\"/dev/null\\"");\n')  # a file that the text only names
+    assert [compiled(two)[0], compiled(two)[0]] == [1, 1]
+    env = {**os.environ, "PALLADION_OBJECT_STORE_GB": "0"}
+    subprocess.run([sys.executable, str(REPO / "cmake/object_store.py"), str(tmp_path / "store")], env=env, check=True)
+    assert list((tmp_path / "store").glob("??/*")) == []
+    assert compiled(one) == (1, obj, said)
 
 
 def depfile(root: Path, *paths: str) -> Path:

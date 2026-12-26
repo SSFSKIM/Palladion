@@ -61,6 +61,13 @@ struct ChunkOrder {
 class ChunkSupply {
  public:
   virtual ~ChunkSupply() = default;
+  // All that is asked for, in its order, whether or not its files are there yet. As ChunkFile has its frames.
+  struct Stretch {
+    std::uint32_t package = 0;
+    std::int64_t first = 0, count = 0;
+    std::span<const W::MixedFrame> mixed;
+  };
+  virtual std::vector<Stretch> film() const = 0;
   // By package; empty for one that no file is of. It may wait until they are all open.
   virtual std::vector<render::source::Brought> brought() = 0;
   // Those that came since the last call, which stay where they are; waits for one where there is none, `most` at the
@@ -86,7 +93,7 @@ class ChunkPath {
   // may come after some files are whole.
   virtual ChunkCounts draw(const ChunkOrder&, ir::Diagnostics&) = 0;
   // The same of files that come meanwhile, by the hardware sink: the loop's alone. It makes none where none comes.
-  virtual ChunkCounts draw_planned(ChunkSupply&) { throw JobError("this renderer draws no video while it is planned"); }
+  virtual ChunkCounts draw_planned(ChunkSupply&, ir::Diagnostics&) { throw JobError("this renderer draws no video while it is planned"); }
 };
 
 struct ChunkPackage {

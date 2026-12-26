@@ -121,7 +121,7 @@ void record(RecordContext& c, const Options& o) {
 
 struct OverPush {
   std::uint64_t pixels = 0, tiles = 0;
-  U width = 0, height = 0;
+  U width = 0, height = 0, above = 0, pad = 0;
   std::uint64_t behind = 0, picture = 0;
 };
 static_assert(sizeof(OverPush) == shaders::push::over2d::g::size);
@@ -154,7 +154,7 @@ Implementation over_member() {
   i.exec.record = [](RecordContext& c) {
     gpu::PassEncoder* e = c.open();
     if (!e) return;
-    const OverPush p{e->address(c.uses[1][0]), e->address(c.uses[2][0]), c.width, c.height, e->handle(c.uses[0][0]), e->handle(c.uses[3][0])};
+    const OverPush p{e->address(c.uses[1][0]), e->address(c.uses[2][0]), c.width, c.height, regions::FrameContext::from(c.frame).description->overlay_above, 0, e->handle(c.uses[0][0]), e->handle(c.uses[3][0])};
     e->dispatch(c.pipelines[0], &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
     e->end();
   };

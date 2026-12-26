@@ -59,7 +59,7 @@ TEST(ExprNode, TapeIsRegisteredWithTheEngineAndKernelThroughThePackageHook) {
   EXPECT_EQ(t->forms.main, kForm);
   EXPECT_EQ(t->forms.ids, "");
   EXPECT_FALSE(t->exec.regional) << "a Records writer declares no regional";
-  for (const auto& m : t->exec.modules) EXPECT_FALSE(m->noContract) << m->id;
+  for (const auto& m : t->exec.modules) EXPECT_TRUE(m->noContract) << m->id;
   EXPECT_EQ(tape->implementation(kKind, kKernelImplementation), nullptr) << "the engine's snapshot holds no kernels";
 
   const auto kernel = kernel_registry(w.pkg);

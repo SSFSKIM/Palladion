@@ -49,6 +49,14 @@ struct Gpu {
   std::vector<std::pair<std::string, std::unique_ptr<dl::RenderDelegate>>> delegates;
 };
 
+// The folder where this user's daemons keep the pipelines they made, of every project and build
+// (gpu.h, DeviceOptions::pipelineCache): ${XDG_CACHE_HOME:-~/.cache}/palladion/pipelines, made here. "" where there is none,
+// and on a Mac, whose system keeps a program's by itself.
+std::string kept_pipelines();
+// Takes away the files below it that were longest not used, once they are more than `most` bytes in all, down to three
+// quarters of that.
+void let_go_of_old(const std::filesystem::path& folder, std::uintmax_t most);
+
 // What the frame loop does not draw, by its device, the preset, the sink or the scene: nothing failed, and the present
 // renderer may draw it. Anything else that a loop's job throws is a failure, which no other renderer covers up.
 struct ChunkFile;
@@ -94,6 +102,8 @@ ir::OutputTransform output_name(const W::RenderSettings* s);  // JobError for a 
 /// samples have 10 bits, and its frames of 3D motion blur (owner's rulings, 2026-12-22).
 bool finished(const W::RenderSettings* s);
 std::string overlay_name(const W::RenderSettings* s);  // as asked for: empty where it was not
+std::uint32_t light_samples(const W::RenderSettings* s);  // 0: without all the light
+bool quick_light(const W::RenderSettings* s);  // whether without what is mirrored; JobError for a word there is none of
 /// JobError for an output beside sRGB too, except of `video`: a video of 10 bits, whose job says itself what it can make.
 void require_drawable(const W::RenderSettings* s, const std::array<double, 2>& frame_size, bool by_loop = false, bool video = false);
 inline void require_drawable(const W::RenderSettings* s, const dl::PackageFrames& pkg, bool by_loop = false) {
@@ -103,6 +113,8 @@ inline void require_drawable(const W::RenderSettings* s, const dl::PackageFrames
 void set_shutter(schema::PresetSettingsT& settings, const W::RenderSettings* s);
 /// The same of the look, where the request names one.
 void set_look(schema::PresetSettingsT& settings, const W::RenderSettings* s);
+/// The same of where what moves is developed place by place, where the request says it.
+void set_moving_places(schema::PresetSettingsT& settings, const W::RenderSettings* s);
 /// The same of the output.
 void set_output(schema::PresetSettingsT& settings, const W::RenderSettings* s);
 /// `opening`: with one step, whatever shutter the request has.
@@ -168,9 +180,8 @@ std::optional<dl::FrameCache> cache_of(const JobRequest& q, bool wanted, const i
 dl::RenderOptions render_options(Gpu& g, std::uint32_t errors, const ir::Hash& epoch,
                                  const std::optional<dl::FrameCache>& cache);
 void report_store_errors(const dl::RenderStats& s, ir::Diagnostics& d);
-/// Whether the frame loop's device traces rays, which is what it draws lamps' shadows with. Opens the device, but for a
-/// Mac's, which has none for this yet.
-bool loop_traces_rays(const std::filesystem::path& cache_root);
+/// Whether the frame loop's device traces rays, which is what it draws lamps' shadows with. Opens the device.
+bool loop_traces_rays();
 struct PackageFacts;  // frame_keys.h
 /// A warning where a package's lamps cast shadows and its pictures show none.
 void tell_shadows(const JobRequest&, const PackageFacts&, bool by_the_loop, ir::Diagnostics&);

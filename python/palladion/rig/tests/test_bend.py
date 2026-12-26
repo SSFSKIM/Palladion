@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from palladion.core import Scene, Tracker
+from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
 from palladion.ir import schema_fb as fb
 from palladion.rig.bend import TOLERANCE, Marks, bendable, cubics
 
@@ -107,3 +108,38 @@ def test_the_core_draws_it() -> None:
     s.add(t, n)
     assert len(s.to_wire()) > 0
     assert n.terms[1][0].dtype == np.float32 and n.terms[0][0].dtype == np.float64
+
+
+def test_a_loop_of_a_line_may_end_with_another_width_than_it_begins() -> None:
+    from palladion.rig.bend import widths_cut
+
+    verbs, points = [0, 1, 1, 1, 4], [(0, 0), (1, 0), (1, 1), (0, 0)]
+    assert np.allclose(widths_cut(verbs, points, [1.0, .8, .6, .2], np.array([1, 2, 1])), [1, .933333, .866667, .8, .766667, .733333, .7, .666667, .633333, .6, .466667, .333333, .2], atol=1e-5)
+
+
+def test_a_strokes_widths_go_with_its_outline(pld_ir, tmp_path) -> None:  # noqa: F811
+    """A line that swells along itself keeps its widths where it bends, at each of the points its curves were cut into."""
+    import json
+    import subprocess
+
+    import palladion as P
+
+    from palladion.core import Path
+    from palladion.mobject.svg import SVGShape
+
+    line = SVGShape(Path([0, 3], [(0, 2), (0, 1), (0, -1), (0, -2)]), np.array([(0, 2, 0), (0, 1, 0), (0, -1, 0), (0, -2, 0)], float), ())
+    line._widths = np.array([1, .5, .25, 0], np.float32)
+    line._lower_to_node()
+    line.set_stroke("#222222", 10)
+    assert type(line.node) is Path and np.allclose(line.node.widths, (1, .5, .25, 0))
+    fig = P.Rig(joints={"root": (0, 2), "elbow": (0, 0), "end": (0, -2)}, chains={"arm": "root elbow end"}).add(line, on="arm")
+    s = P.Scene(fps=4)
+    s.add(fig)
+    s.play(fig["elbow"].animate.set_angle(1.2), run_time=.5)
+    wire = s.to_wire()
+    w = line.node.widths
+    assert len(w) == 1 + 3 * int(line.node.pieces.sum()) and w[0] == 1 and w[-1] == 0 and (np.diff(w) < 1e-6).all()
+    (tmp_path / "s.wire").write_bytes(wire)
+    subprocess.run([pld_ir, "build", str(tmp_path / "s.wire"), "-o", str(tmp_path / "s.pldn")], check=True, capture_output=True)
+    dump = json.loads(subprocess.run([pld_ir, "dump", str(tmp_path / "s.pldn")], check=True, capture_output=True, text=True).stdout)
+    assert dump["composition"]["nodes"]

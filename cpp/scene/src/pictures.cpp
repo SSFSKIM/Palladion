@@ -3,6 +3,7 @@
 #include "palladion/scene/rest.h"
 
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 
 #include "palladion/scene/hashes.h"
@@ -45,6 +46,22 @@ std::optional<Vec3> one_colour(const PictureContent& c, const std::vector<Seen>&
   return one ? one : std::optional(Vec3{});
 }
 
+/// Whether a gradient gives every place a colour: one between two circles neither of which holds the other leaves out what
+/// lies beside them.
+bool fills(const Draw2& d) {
+  const Gradient& g = *d.gradient;
+  return d.paint != PaintKind::Radial || std::hypot(g.to[0] - g.from[0], g.to[1] - g.from[1]) < std::fabs(g.to_radius - g.from_radius);
+}
+
+/// Whether a paint is as opaque as its draw's own colour says, wherever it is: then for its alpha it is one colour, and
+/// neither light nor what it lies on is worked out for each place of it. Light over what is opaque leaves it so. (A form or a
+/// net that has shrunk to nothing under a shape that hasn't paints nothing, and counts as there all the same.)
+bool all_there(const Draw2& d) {
+  if (d.form) return d.form->surface ? d.form->surface->color[3] == 1 && all_there(surface_draw(*d.form->surface, {})) : d.form->base[3] == 1;
+  if (d.gradient) return fills(d) && std::ranges::all_of(d.gradient->stops->stops, [](const GradientStop& s) { return s.color[3] == 1; });
+  return d.paint == PaintKind::Solid;
+}
+
 /// The content for its alpha alone. No blend mode reads a colour for it.
 std::shared_ptr<const PictureContent> black(const std::shared_ptr<const PictureContent>& c, const std::vector<Seen>& seen) {
   std::vector<Draw2> draws = c->draws;
@@ -56,6 +73,11 @@ std::shared_ptr<const PictureContent> black(const std::shared_ptr<const PictureC
     d.color = {0, 0, 0, d.color[3]};
     same = same && d.brightness == 1;
     d.brightness = 1;
+    if (d.paint != PaintKind::Solid && all_there(d)) {
+      d.paint = PaintKind::Solid, d.gradient = nullptr, d.form = nullptr;
+      if (!d.edge) d.rest = nullptr;
+      same = false;
+    }
     const auto without = [](const StopList& of) {
       std::vector<GradientStop> stops = of.stops;
       for (GradientStop& s : stops) s.color = {0, 0, 0, s.color[3]};
@@ -78,8 +100,14 @@ std::shared_ptr<const PictureContent> black(const std::shared_ptr<const PictureC
       const auto adds = [](const FormLight& l) { return l.add; };
       same = same && f.base[0] == 0 && f.base[1] == 0 && f.base[2] == 0 && std::none_of(f.lights.begin(), f.lights.end(), adds);
       f.base = {0, 0, 0, f.base[3]};
+      const auto black = [&](std::array<double, 3>& c, double& sheen) {
+        same = same && c == std::array<double, 3>{} && sheen == 0;
+        c = {}, sheen = 0;
+      };
+      if (f.surface) black(f.shade, f.shade_sheen);
       std::erase_if(f.lights, adds);
       for (FormLight& l : f.lights) {
+        if (l.on_base) black(l.factor, l.sheen);
         auto stops = without(*l.stops);
         same = same && stops->hash == l.stops->hash;
         l.stops = std::move(stops);
@@ -118,6 +146,13 @@ std::shared_ptr<const PictureContent> silhouette(const std::shared_ptr<const Pic
   for (std::size_t i = 0; i < draws.size(); ++i) {
     Draw2& d = draws[i];
     if (seen[i] != Seen::Shown || d.color[3] == 0) continue;
+    if (d.form && d.form->surface) {  // light leaves the alpha of what it lies on
+      const std::shared_ptr<const FormSurface> under = d.form->surface;
+      d.paint = under->paint, d.color = under->color, d.gradient = under->gradient, d.picture = under->picture, d.field = under->field, d.form = nullptr;
+      if (!under->at_rest) d.rest = nullptr;
+      same = false;
+      if (d.color[3] == 0) continue;
+    }
     if (d.form && d.form->base[3] == 0) continue;
     if (d.field || (d.picture && d.picture->soft)) continue;
     float least = 1, most = 1;
@@ -128,7 +163,7 @@ std::shared_ptr<const PictureContent> silhouette(const std::shared_ptr<const Pic
     }
     same = same && d.color[3] == 1 && !d.form && (!d.gradient || (least == 1 && most == 1)) && !(d.edge && d.edge->stops);
     d.color = {0, 0, 0, 1};
-    if (least == 0) {
+    if (d.gradient && (least == 0 || !fills(d))) {
       auto g = std::make_shared<Gradient>(*d.gradient);
       std::vector<GradientStop> stops = g->stops->stops;
       for (GradientStop& s : stops) s.color[3] /= most;

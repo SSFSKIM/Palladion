@@ -158,6 +158,21 @@ fn a_pattern_of_hidden_parts_only_is_none() {
 }
 
 #[test]
+fn a_shape_is_as_large_with_a_pattern_as_without() {
+    let drawing = |paint: &str| {
+        read(&format!(
+            r##"<pattern id="p" width="10" height="10" patternUnits="userSpaceOnUse"><circle cx="5" cy="5" r="3" fill="red" stroke="blue"/></pattern>
+            <rect x="5" width="90" height="50" {paint}/>"##
+        ))
+        .1["drawing"]
+            .clone()
+    };
+    let plain = drawing(r#"fill="red""#);
+    assert_eq!(drawing(r##"fill="url(#p)""##), plain);
+    assert_eq!(drawing(r##"fill="none" stroke="url(#p)" stroke-width="8""##), plain);
+}
+
+#[test]
 fn a_file_that_hides_all_of_itself_has_its_parts() {
     let file = HEAD.replace("<svg", r#"<svg display="none""#) + r#"<rect id="a" width="9" height="9"/></svg>"#;
     let made = parts(file.as_bytes(), &Fonts::new([]), Size::Any).unwrap();

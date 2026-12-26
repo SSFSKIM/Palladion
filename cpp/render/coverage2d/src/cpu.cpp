@@ -1778,17 +1778,19 @@ const CpuStep& CpuFrame::sizes(size_t step, CpuExecutor& worker, CpuProfile* pro
     value->keyed_ = f.keys == Keys::Write;
     CpuReuse::Turn turn{};
     std::shared_ptr<CpuReuse::Held> keep;
-    if (f.reuse) turn = f.reuse->begin(), keep = std::make_shared<CpuReuse::Held>();
+    const bool above = f.above || overlay->above;
+    CpuReuse* const reuse = above ? nullptr : f.reuse.get();
+    if (reuse) turn = reuse->begin(), keep = std::make_shared<CpuReuse::Held>();
     worker.impl_->build(*overlay, f.width, f.height, f.frame->view->frame_size[0], f.tolerance, f.resources,
-                        turn.from.get(), keep.get(), f.reuse && f.reuse->mode_ == CpuReuse::Mode::Check,
-                        f.outlines.get(), f.soft, f.layers ? &f.layers->at(step) : nullptr, f.above, *value, profile);
+                        turn.from.get(), keep.get(), reuse && reuse->mode_ == CpuReuse::Mode::Check,
+                        f.outlines.get(), f.soft, f.layers ? &f.layers->at(step) : nullptr, above, *value, profile);
     if (keep) {
       keep->step = value;
       keep->index();
     }
     f.retained += value->kept_bytes();
     slot.value = std::move(value);
-    if (keep) f.reuse->finished(turn.number, std::move(keep));
+    if (keep) reuse->finished(turn.number, std::move(keep));
     slot.ready.store(true, std::memory_order_release);
   });
   return *slot.value;

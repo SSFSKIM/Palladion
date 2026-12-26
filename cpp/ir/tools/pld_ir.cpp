@@ -57,6 +57,12 @@
 //                                       polyline's "resource", the range's "first" and "last"
 //                                       segment (last 0: nothing drawn) and, at a shutter step
 //                                       inside a clip, its "head" point.
+//   pld-ir field <file.pldn>            a package's numbers on grids (SampledField), read as
+//                                       eval/fields.h defines them at the points on stdin, one
+//                                       per line: `<node> <column> <seconds along the samples>
+//                                       <place along each axis>`, the node by its place in the
+//                                       composition. Prints the column's values per line as hex
+//                                       floats. What Python's own reading is tested against.
 //
 // Diagnostics go to stderr as JSON lines; the exit status is 1 when any is an error.
 #include <algorithm>
@@ -67,6 +73,7 @@
 #include <cstdlib>
 #include <initializer_list>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <optional>
 #include <sstream>
@@ -75,6 +82,7 @@
 #include <vector>
 
 #include "palladion/eval/expr_program.h"
+#include "palladion/eval/fields.h"
 #include "palladion/eval/loose_curves.h"
 #include "palladion/eval/properties.h"
 #include "palladion/eval/resources.h"
@@ -98,7 +106,7 @@ int usage() {
       "usage: pld-ir build <wire> -o <out.pldn> [--steps-record <file>] | solve <wire> | verify <file.pldn> | hash <file> | dump <file> | codes | ops"
       " | properties | eval <graph> [--resource i=<file>]... | keys <file.pldn> [--steps n] [--shutter-angle a] [--frames a:b] [--reverse]"
       " | snapshot <file.pldn> --frame f [--steps n] [--shutter-angle a] [-o <out>]"
-      " | evaluate <file.pldn> [--frames a:b]\n",
+      " | evaluate <file.pldn> [--frames a:b] | field <file.pldn>\n",
       stderr);
   return 2;
 }
@@ -396,8 +404,10 @@ int evaluate(int argc, char** argv) {
       const ev::EvaluatedNode& n = scene.nodes[i];  // parallel to the package's nodes
       line += std::string(i ? "," : "") + "\"" + std::to_string(nodes->Get(flatbuffers::uoffset_t(i))->id()) +
               "\":{\"world\":" + hex_floats(n.world, 16) +
-              ",\"visible\":" + (n.visible ? "true" : "false") + ",\"opacity\":" + hex_float(n.opacity) +
-              ",\"properties\":{";
+              ",\"visible\":" + (n.visible ? "true" : "false") + ",\"opacity\":" + hex_float(n.opacity);
+      if (const std::int64_t at = evaluator->time_of(std::uint32_t(i), scene); at != scene.time)
+        line += ",\"time\":" + std::to_string(at);  // its own, in Flicks
+      line += ",\"properties\":{";
       bool any = false;
       for (const ev::PropertyInfo& p : ev::properties()) {
         if (p.components == 0) continue;
@@ -411,6 +421,9 @@ int evaluate(int argc, char** argv) {
         case Kind::PathResource: line += "\"PathResource\",\"resource\":\"" + n.geometry.resource.hex() + "\""; break;
         case Kind::Mesh: line += "\"Mesh\",\"resource\":\"" + n.geometry.resource.hex() + "\""; break;
         case Kind::Kernel: line += "\"Kernel\",\"resource\":\"" + n.geometry.resource.hex() + "\""; break;
+        case Kind::Shape:
+          line += "\"Shape\",\"resource\":\"" + n.geometry.resource.hex() + "\",\"along\":" + hex_float(n.geometry.along);
+          break;
         case Kind::Trail:  // a range of its polyline (trail.h): segments first..last, last 0 for none
           line += "\"Trail\",\"resource\":\"" + n.geometry.resource.hex() + "\",\"first\":" +
                   std::to_string(n.geometry.first) + ",\"last\":" + std::to_string(n.geometry.last);
@@ -462,6 +475,7 @@ int light(const char* path, unsigned threads) {
   std::printf("%s", ev::wants_sent_light(*package->package()) ? "" : "(its build doesn't measure it) ");
   std::printf("%.0f ms: gathered %.0f, traced %.0f, fitted %.0f; %u triangles, %u points, %zu places, %zu moments of %zu lights\n", all,
               t.gathered * 1e3, t.traced * 1e3, t.fitted * 1e3, t.triangles, t.points, sent->places.size(), sent->frames.size(), sent->lights.size());
+  std::printf(" %+.2f stops\n", t.moved);
   std::printf(" near %.3g of %.3g:", sent->near, t.middle);
   for (const double l : t.nears) std::printf(" %.1f", l);
   std::printf("; places");
@@ -480,6 +494,42 @@ int light(const char* path, unsigned threads) {
         std::printf("  frame %lld, light %d of node %u: %.4g %.4g %.4g\n", (long long)sent->frames[m], int(sent->lights[l].of), sent->lights[l].node, mean[0], mean[1], mean[2]);
     }
   return 0;
+}
+
+int field(const char* path) {
+  auto bytes = read(path);
+  if (!bytes) return 1;
+  ir::Diagnostics diagnostics;
+  const auto c = ir::parse_container(*bytes, ir::Verify::Full, diagnostics);
+  if (!c) return report(diagnostics) | 1;
+  const auto& nodes = *c->package()->composition()->nodes();
+  const ev::PackageResources resources{[&c](std::uint32_t i) { return c->resource(i); }, std::uint32_t(c->resources.size())};
+  std::map<std::uint32_t, ev::GridField> fields;
+  std::string line;
+  while (std::getline(std::cin, line)) {
+    std::stringstream ss(line);
+    std::uint32_t node = 0, column = 0;
+    std::string item;
+    std::vector<double> at;  // the seconds, then the place
+    ss >> node >> column;
+    while (ss >> item) at.push_back(std::strtod(item.c_str(), nullptr));
+    const auto* f = node < nodes.size() ? nodes.Get(node)->kind_as_SampledField() : nullptr;
+    if (!f || column >= f->columns()->size() || at.size() != f->axes()->size() + 1) {
+      std::fprintf(stderr, "pld-ir: no column of a field is read by: %s\n", line.c_str());
+      return 1;
+    }
+    const ev::GridField& grid = fields.try_emplace(node, *f, resources).first->second;
+    std::vector<double> out(f->columns()->Get(column)->width());
+    grid.value(column, std::span(at).subspan(1), grid.rows().after(at[0]), out);
+    std::string text;
+    char buf[40];
+    for (const double v : out) {
+      std::snprintf(buf, sizeof buf, "%s%a", text.empty() ? "" : " ", v);
+      text += buf;
+    }
+    std::printf("%s\n", text.c_str());
+  }
+  return report(diagnostics);
 }
 
 }  // namespace
@@ -526,6 +576,7 @@ int main(int argc, char** argv) {
   }
   if ((cmd == "keys" || cmd == "snapshot") && argc >= 3) return frames(cmd, argc, argv);
   if (cmd == "evaluate" && argc >= 3) return evaluate(argc, argv);
+  if (cmd == "field" && argc == 3) return field(argv[2]);
   if (cmd == "solve" && argc == 3) return solve(argv[2]);
   if (cmd == "build" && (argc == 5 || (argc == 7 && std::string_view(argv[5]) == "--steps-record")) &&
       std::string_view(argv[3]) == "-o") {

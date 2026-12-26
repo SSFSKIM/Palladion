@@ -17,7 +17,7 @@ namespace palladion::ir {
 /// The real sun's disc, radians across: Light.angular_size where none is stated.
 inline constexpr double kSunAngularSize = 0.0093;
 /// The most lamps that shine in one frame, whether they cast shadows or not.
-inline constexpr std::uint32_t kMostLamps = 8;
+inline constexpr std::uint32_t kMostLamps = 64;
 
 /// A lamp's light at one shutter step (snapshot.fbs LampValue).
 struct LampValue {
@@ -28,6 +28,7 @@ struct LampValue {
   std::array<float, 3> at{};         // a Ball's: its middle, view-relative; and in metres
   float radius = 0;
   float angle = 0, softness = 0;     // of the cone about -direction: radians, all of it, and the share of that at its rim
+  float specular = 1, diffuse = 1;   // what the light in glints is times, and what of it lights the matte part (package.fbs LightSpecular)
 };
 
 /// Whether a kind is a lamp: light from somewhere, which can be in shadow; the other kinds come from all round.
@@ -52,14 +53,30 @@ struct Cone {
   double share() const { return (2 - inner - outer) / 4; }
 };
 
+/// A sky's picture at one step (package.fbs Light.picture): its radiance is the picture's value times `color`, and `turn`,
+/// column-major, takes a direction of the node's own space to the world's. A turn of 0: no picture is there at that step. One
+/// that the camera sees and that gives no light is there, and black. The two are colours as the package states them: their
+/// product is light once light_colour.h has turned it.
+struct PictureValue {
+  std::array<float, 3> color{};
+  std::array<float, 9> turn{};
+};
+/// The most spots of a sky's picture that lamps stand for.
+inline constexpr std::size_t kMostSkyCaps = 8;
+
 /// The sky's radiances at one step; the same three for a constant environment.
 struct SkyValue {
   std::array<float, 3> overhead{}, horizon{}, ground{};
+  /// The three that a surface mirrors where they are others than its matte part gets (package.fbs LightSpecular), and `apart`
+  /// is then 1; else all zeros.
+  std::array<std::array<float, 3>, 3> mirrored{};
+  float apart = 0;
 };
 
-/// A fill's light at one step: the same scene-linear radiance on all sides.
+/// A fill's light at one step: the same scene-linear radiance on all sides. `mirrored` and `apart` as the sky's.
 struct FillValue {
-  std::array<float, 3> color{};
+  std::array<float, 3> color{}, mirrored{};
+  float apart = 0;
 };
 
 /// The most places by which a scene says what its surfaces send on.

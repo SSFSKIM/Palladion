@@ -8,6 +8,7 @@
 #include "palladion/scene/bridge.h"
 #include "palladion/scene/hashes.h"
 #include "palladion/scene/pictures.h"
+#include "palladion/scene/rest.h"
 #include "palladion/scene/testing/key_contract.h"
 
 namespace palladion::scene {
@@ -284,6 +285,36 @@ TEST(ScenePictures, ContentsThatShowTheSameAreOnePicture) {
             soft({graded({{0, {0, 1, 0, 1}}, {1, {0, 1, 1, 0}}})}, true).picture->hash);
   EXPECT_NE(soft({graded({{0, {1, 0, 0, 1}}, {1, {0, 0, 1, 0}}})}, true).picture->hash,
             soft({graded({{0, {1, 0, 0, 1}}, {1, {0, 0, 1, 1}}})}, true).picture->hash);
+  // What is opaque everywhere is one colour to it, whatever light, gradient or net gives it its colours.
+  Draw2 plain = square(1), lit = plain;
+  plain.color = lit.color = {0, 0, 0, 0.5f};
+  FormUse form;
+  form.form = make_form(0, {{.from = {0, 0, 0, 1}, .to = {1, 0, 0, 1}}});
+  form.base = {0.5f, 0.25f, 0.125f, 1};
+  form.lights = {{.stops = make_stop_list({{0, {1, 1, 0, 1}}, {1, {1, 0, 0, 0}}}, S::Interpolation::Encoded, false), .lamp = {0, 0, 1}}};
+  lit.paint = PaintKind::Form, lit.form = make_form_use(form);
+  EXPECT_EQ(soft({lit}, true).picture->hash, soft({plain}, true).picture->hash);
+  form.base[3] = 0.5f;  // here its light is what is there
+  Draw2 glass = lit;
+  glass.form = make_form_use(form);
+  EXPECT_TRUE(soft({glass}, true).picture->content->draws[0].form);
+  auto under = std::make_shared<FormSurface>();
+  const Draw2 cloth = graded({{0, {1, 0, 0, 1}}, {1, {0, 0, 1, 1}}});
+  under->paint = cloth.paint, under->color = {0, 0, 0, 1}, under->gradient = cloth.gradient;
+  form.base = {}, form.surface = under;
+  Draw2 dyed = lit;
+  dyed.form = make_form_use(form);
+  EXPECT_EQ(soft({dyed}, true).picture->hash, soft({plain}, true).picture->hash);
+  EXPECT_FALSE(soft({cloth}, true).picture->content->draws[0].gradient);
+  for (const double apart : {0.5, 3.0}) {  // two circles: one in the other, or side by side with nothing beside the two
+    Draw2 light = cloth;
+    auto g = std::make_shared<Gradient>(*cloth.gradient);
+    light.paint = PaintKind::Radial, g->from = {0, 0}, g->to = {apart, 0}, g->from_radius = 0, g->to_radius = 1;
+    light.gradient = g;
+    for (const bool inside : {false, true})
+      EXPECT_EQ(bool(make_soft_picture(make_picture_content({light}), {1, 1}, S::Interpolation::Linear, true, inside).picture->content->draws[0].gradient), apart > 1)
+          << apart << inside;
+  }
   // To an inverse what is painted is there, however faint its paint; but a halo keeps its shape, and what fades its fade.
   const auto inverse = [](std::vector<Draw2> draws) {
     return make_soft_picture(make_picture_content(std::move(draws)), {1, 1}, S::Interpolation::Linear, true, true).picture->hash;
