@@ -15,6 +15,7 @@ from palladion.theme.colors import BLUE, WHITE
 from palladion.theme.colors import color as _color
 
 from .coloring import SurfaceHandle, say_closed, surface_look
+from .materials import refuse_beside
 
 
 def _linear(colors) -> np.ndarray:
@@ -46,8 +47,6 @@ class Mesh(SurfaceHandle):
                  color_range=None, vertex_colors=None, values=None, uvs=None, opacity=None, metalness=0.0, roughness=0.5, specular=1.0, normal=None, occlusion=None, emission=None,
                  emission_strength=1, unlit: bool = False, double_sided: bool = False,
                  casts_shadows: bool = True, material=None, closed: bool | None = None, inside=None, key: str | None = None):
-        if material is not None and vertex_colors is not None:
-            refuse_beside(type(self).__name__, "vertex_colors", material)
         if values is not None and material is None:
             raise TypeError(f"{type(self).__name__}(values=...): numbers for a material to read, and there is none; "
                             "color_by=numbers colours a mesh by them")
