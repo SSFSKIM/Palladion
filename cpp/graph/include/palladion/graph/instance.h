@@ -21,6 +21,8 @@
 //     raster and its implementation's optional `outputs` (exec.h); `sizes` runs after every answer, once per work a unit
 //     records, so a node under a hit is never sized, its capacities are never looked up unless its `outputs` reads
 //     them, and one that cannot be sized fails the frame only where it is produced.
+//     An instance may be made for chosen products and no picture (InstanceContext::only): it starts from them wherever
+//     this header says from the picture and the roots, and makes no ids.
 // L3. A product the resolver says to read is bound read-only; one it says to publish is produced in a unit of its own
 //     and bound read-only where it is read, or, hosted (Resolution::own_unit), in the frame's unit, which writes it in
 //     the store and reads it there; one it says to keep is a frame-local slot of the host's recording, written
@@ -37,14 +39,18 @@
 // L4. Units and their order. Each product this instance produces and publishes, but one the frame's unit hosts
 //     (Resolution::own_unit), has a recording of its own (a Producer unit) on a frame of its own, holding the
 //     publishing node and every ancestor whose product is neither published nor read; it comes before every unit that
-//     reads the product (units are listed in admission order, producers first). The frame's own work is the last unit.
+//     reads the product (units are listed in admission order, producers first). The frame's own work is the last unit;
+//     in an instance for chosen products alone that work is the products it hosts, and with none hosted it has no such
+//     unit.
 //     Which products the resolver permits (Resolution::own_unit) the frame's unit hosts is chosen once, from the
 //     answers and before anything is sized. A permitted product has a unit of its own by any of these rules, applied
 //     until none finds another; Instance::reports then names the product and the rule:
 //       - the frame's unit completed in an earlier attempt (retry): no unit is left to write it;
-//       - the instance reads a product that is not trusted (Resolution::trusted): nothing is hosted. A frame that hosts
-//         so waits for no other frame, and no circle of waits closes through it: with q made from p, frame A hosting p,
-//         frame B giving q a unit of its own that reads A's p, and A then told to read q, each would wait for the other;
+//       - a unit of the instance reads a product that is not trusted (Resolution::trusted), one that structures it reads
+//         name included (Form::names_inputs): nothing is hosted. A frame that hosts so waits for no other frame, and no
+//         circle of waits closes through it: with q made from p, frame A hosting p, frame B giving q a unit of its own
+//         that reads A's p, and A then told to read q, each would wait for the other. One that no unit reads
+//         (ProductAnswer::left_out) says nothing of the others;
 //       - a unit of its own reads it: that unit comes before the frame's.
 //     A retry chooses again by the same rules, over its own answers. Either choice is safe: the one segment of a unit
 //     that hosted is rejected whole, its products with it, so a retry carries nothing of what it wrote and makes them
@@ -191,6 +197,7 @@ struct ProductRequest {
   std::vector<std::shared_ptr<gpu::Product>> names;
   /// Kept, it would be elided: a match that fits (Executable::fits) and that no answer so far rules out covers it, were
   /// every product not yet asked for kept too. Published, it is made by its node's own work and that match is not taken.
+  /// Never of a product the instance is made for (InstanceContext::only).
   bool elidable = false;
 };
 struct Resolution {
@@ -335,6 +342,21 @@ struct InstanceContext {
   std::map<CapacityId, std::uint64_t> demands;
   ir::Hash render_epoch;
   const void* frame = nullptr;           // the frame's own data, for sizes, record and CPU work
+  /// Not empty: this instance makes these products for the store, and no picture. They are indices into Plan::products,
+  /// each a product stored Shared, in any order; another index is refused by name. The questions, the matches and the
+  /// works start at them, not at the picture and the roots: no root is made, no surface is needed, and no ids are made.
+  /// Everything else is as in the frame's own instance, so each has the key and the bytes it has there.
+  ///   - The resolver is asked for each, before anything they are made from, and is not told that a match could elide one
+  ///     (ProductRequest::elidable): what is named here has a reader elsewhere. One answered Read, or Keep (the store has
+  ///     no room for it, say), is left out, as Instance::answers shows, and an instance with none left has no unit. Where
+  ///     another that is named is made from one answered Keep, it is made and kept for that one, as any product is.
+  ///     Structures that name their inputs' (Form::names_inputs) drop out too where one of those inputs is kept; the
+  ///     others of them, promised to the store by then, are still made, each in a unit of its own.
+  ///   - The frame's unit hosts those that the resolver permits (Resolution::own_unit) by the rules it always goes by
+  ///     (L4), so that a pack of them shares one unit's scratch and has one verdict. One that a rule turns away has a
+  ///     unit of its own, and Instance::reports names the rule.
+  /// A retry makes what the attempt before it was making, whatever this says (Instance::only).
+  std::vector<std::uint32_t> only;
   /// A neighbour's frame, by its offset from this frame: the data its nodes' sizes, CPU work and record read (its
   /// extent is the preset's, as this frame's is). N4 supplies it (its worker describes the frames of its window; N1's
   /// description is random-access). Null: this frame's data for every node.
@@ -752,6 +774,12 @@ struct ProductAnswer {
   bool held = false;         // a retry: a match an earlier attempt took elides it, and this one takes it; answered keep, not asked
   bool names_private = false;  // its structures name one this frame keeps (Form::names_inputs); answered keep, not asked
   bool elided = false;       // kept, and a match the instance took covers it
+  /// Answered Read, and no unit of the instance reads it: it was named (InstanceContext::only), or structures that name it
+  /// were and dropped out. The frame's own instance has none. It bears on no other product's place (L4), so the caller
+  /// must not wait for its trust while products this instance publishes are open: of two instances that each leave out
+  /// what the other is making, each would wait for the other. `product` is empty: the instance holds nothing of it, so
+  /// the store may let it go.
+  bool left_out = false;
   bool offset_read = false;  // a port with an offset reaches it (ProductRequest::offset_read)
   ir::Hash key;
   std::shared_ptr<gpu::Product> product;
@@ -764,6 +792,9 @@ struct Instance {
   /// or never recorded), whose sizes are empty, so a reader finds a unit's works through that unit's `works`.
   std::vector<Work> works;
   std::vector<ProductAnswer> answers;  // per plan product
+  /// The products it was made for alone (InstanceContext::only), a retry's less those that the attempts before it left
+  /// out or made; none: the frame's own instance.
+  std::optional<std::vector<std::uint32_t>> only;
   std::vector<std::uint32_t> chains;   // the plan's matches it took, in the plan's order
   std::vector<std::uint32_t> picks;    // per canonical node: the plan's member picked, in this attempt or an earlier one (0: none)
   /// Per canonical node, what the frame's attempts so far, this one included, settled, which a retry holds to (retry).

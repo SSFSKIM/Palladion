@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -7299,6 +7300,103 @@ struct Successive {
     EXPECT_GT(n, 0u) << "product " << q << " was not kept by the attempt followed";
   }
 };
+
+// A product named alone (InstanceContext::only) over a chain of three judged inputs, the first and the third stored and the
+// second the frame's own: all are made in one unit with one verdict, so where a stage overflows, the later ones, made from
+// what it left, say nothing of their own demands. Each attempt learns one more, and the one that completes stores the bytes
+// that the frame's own instance stores.
+TEST(Successive, APackOverAChainLearnsOneDemandPerAttemptAndEndsWithTheFramesBytes) {
+  constexpr std::array<std::uint32_t, 3> kDemand = {700, 900, 1100};  // of 256
+  for (const DeviceClass cls : {DeviceClass::AppleTile, DeviceClass::VulkanCore}) {
+    SCOPED_TRACE(gpu::className(cls));
+    World w(false, cls);
+    const Graph g = chain(*w.snapshot(), {{"t.pool_shared", seed(1)}, {"t.pool", seed(2)}, {"t.pool_shared", seed(3)},
+                                          {"t.tint_shared", tint(0.3f)}, {"t.tint", tint(0.6f)}});
+    const ResolvedPreset pr = w.preset();
+    const Planned p = plan_of(g, pr, w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    std::array<std::uint32_t, 3> stage{};
+    std::uint32_t named = ~0u;
+    for (std::uint32_t v = 0; v < p.plan->nodes.size(); ++v) {
+      const std::string& kind = p.plan->nodes[v].shape.kind;
+      if (kind.starts_with("t.pool")) stage[g.nodes()[p.canonical.graph_node[v]].params[0].u - 1] = v;
+      if (kind == "t.tint_shared") named = *p.plan->nodes[v].main;
+    }
+    const std::uint32_t first = *p.plan->nodes[stage[0]].main, third = *p.plan->nodes[stage[2]].main;
+
+    // Runs an instance and its retries, each stage's counter as a GPU would leave it: its demand where every stage before
+    // it fit, and nothing where it was made from what an overflow left. The attempts, and what the last one stored.
+    const auto through = [&](std::vector<std::uint32_t> only) -> std::pair<std::uint32_t, PassModel> {
+      LocalResolver res(w.td->device(), w.td->device().derivedBudget());
+      res.own_unit = [](const ProductRequest&) { return false; };
+      InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+      ctx.only = std::move(only);
+      Runner run(*w.td);
+      PassModel model;
+      model.plan = &*p.plan;
+      std::deque<Instantiated> made;
+      made.push_back(instantiate(ctx));
+      for (std::uint32_t attempts = 1; attempts <= 8; ++attempts) {
+        SCOPED_TRACE("attempt " + std::to_string(attempts));
+        const Instantiated& cur = made.back();
+        EXPECT_TRUE(cur.instance) << cur.error;
+        if (!cur.instance) break;
+        const Instance& in = *cur.instance;
+        EXPECT_EQ(in.only, ctx.only.empty() ? std::nullopt : std::optional(ctx.only));
+        EXPECT_EQ(in.units.size(), 1u) << in.print();
+        EXPECT_EQ(in.units[0].graph.segments.size(), 1u) << "one verdict";
+        EXPECT_EQ(in.units[0].judged.size(), 3u);
+        // The first and the third are of one kind, so of one capacity, whose demand the third raises again.
+        EXPECT_EQ(in.demands.size(), std::min(attempts - 1, 2u));
+        run.before = [&](std::uint32_t ui, std::uint32_t seg, gpu::Recording& rec) {
+          bool whole = true;
+          for (const std::uint32_t v : stage)
+            for (const JudgedSegment& j : in.units[ui].judged) {
+              if (j.segment != seg || in.works[j.work].node != v) continue;
+              gpu::BumpCounterWords c;
+              c.capacity = std::uint32_t(in.works[j.work].sizes.slots[1] / 4);
+              c.used = whole ? kDemand[std::size_t(std::ranges::find(stage, v) - stage.begin())] : 0;
+              whole = whole && c.used <= c.capacity;
+              run.words(rec, j.readbacks[0], c);
+            }
+        };
+        std::string e;
+        const std::vector<UnitOutcome> out = run.run(in, ctx, &e);
+        EXPECT_EQ(out.size(), 1u) << e;
+        if (out.size() != 1) break;
+        const std::optional<std::uint32_t> cut = cutoff(out[0]);
+        model.execute(in, 0, cut);
+        if (!cut) {
+          run.release();
+          EXPECT_TRUE(model.misses.empty());
+          return {attempts, std::move(model)};
+        }
+        for (const std::uint32_t q : {first, third, named}) {
+          const auto x = res.find(in.answers[q].key);
+          EXPECT_FALSE(x && x->state() == gpu::ProductState::Complete) << "a unit that failed stores nothing";
+        }
+        made.push_back(retry(in, out, ctx));
+      }
+      run.release();
+      ADD_FAILURE() << "it did not end";
+      return {0, std::move(model)};
+    };
+    const auto [frame_took, frame] = through({});
+    const auto [pack_took, pack] = through({named});
+    EXPECT_EQ(frame_took, 4u) << "each demand is learned by an attempt of its own, and the fourth completes";
+    EXPECT_EQ(pack_took, 4u);
+    std::set<std::uint32_t> products;
+    for (const auto& [piece, words] : pack.stored) {
+      products.insert(std::get<0>(piece));
+      ASSERT_TRUE(frame.stored.contains(piece));
+      EXPECT_FALSE(words.empty());
+      EXPECT_EQ(words, frame.stored.at(piece)) << "product " << std::get<0>(piece);
+    }
+    EXPECT_EQ(products, (std::set<std::uint32_t>{first, third, named}));
+    EXPECT_EQ(pack.stored.size(), frame.stored.size());
+    EXPECT_EQ(w.td->device().errorCount(), 0u);
+  }
+}
 
 /// Two overflows of the view at one step, its node pool and then its store: the second retry carries every view before
 /// the step, which the first retry carried, as the first did. The fold reads four of a view's five pieces, so the
