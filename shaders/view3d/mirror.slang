@@ -783,7 +783,7 @@ float2 offAbout(Kept* from, int2 p, Side own, int apart, out float grey, out flo
             const uint j = uint(q.y * all.x + q.x);
             const Side s = g.sides[j];
             const float3 lean = fromOctahedral(s.normal, 16) - normal;
-            if (s.draw != own.draw || dot(lean, lean) > .04) continue;
+            if (s.draw != own.draw || dot(lean, lean) > .25) continue;
             const Kept k = from[j];
             const float e = unpackHalf2(k.off).x;
             errors += e * e, count += unpackHalf2(k.off).y, light += unpackHalf2(k.other.y).y, near += unpackHalf2(k.near).x, seen += 1.0;
@@ -1055,6 +1055,26 @@ void holdRest(uint2 p, Kept* from) {
     }
 }
 
+// What a pixel shows at last, held between the second least and the second most that the eight about it have of the same side: a dot by
+// itself is chance, and a line goes on into two of them.
+float3 held(uint2 p, Side own, Kept* from, float3 other) {
+    const float3 normal = fromOctahedral(own.normal, 16);
+    float3 least = 1e9, less = 1e9, most = -1e9, more = -1e9;
+    uint count = 0u;
+    for (int y = -1; y <= 1; ++y)
+        for (int x = -1; x <= 1; ++x) {
+            const int2 q = int2(p) + int2(x, y);
+            if (x == 0 && y == 0 || any(q < 0) || any(q >= int2(size()))) continue;
+            const uint j = uint(q.y) * size().x + uint(q.x);
+            const Side s = g.sides[j];
+            const float3 lean = fromOctahedral(s.normal, 16) - normal;
+            if (s.draw != own.draw || dot(lean, lean) > .25) continue;
+            const float3 v = fromHalves(from[j].other).xyz;
+            less = min(less, max(least, v)), least = min(least, v), more = max(more, min(most, v)), most = max(most, v), ++count;
+        }
+    return count >= 4u ? clamp(other, less, more) : count >= 2u ? clamp(other, least, most) : other;
+}
+
 // Over the picture: a pixel's mean with those of its surface about it, as far as a lobe looks the same way from there. After
 // the study of light by paths for film (its csShineOver).
 [shader("compute")]
@@ -1102,5 +1122,5 @@ void csOver(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
         if (sum > 0.0) o.other = halves(other / sum), o.near = packHalf2(near.x / sum, near.y / sum), o.off = packHalf2(sqrt(g.pass < g.frame->patches ? together / sum : errors / (sum * sum)), sum * sum / squares);
     }
     if (g.pass != 4u) (g.kept + (g.pass + 1u & 1u) * all.x * all.y)[here] = o;
-    else keep(p, kFirstSurface, float4(fromHalves(o.other).xyz, own.x)), table()->near.Store(int2(p), unpackHalf2(o.near).y);
+    else keep(p, kFirstSurface, float4(held(p, side, from, fromHalves(o.other).xyz), own.x)), table()->near.Store(int2(p), unpackHalf2(o.near).y);
 }
