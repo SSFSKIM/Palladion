@@ -152,7 +152,7 @@ ClipGraph::ClipGraph(const S::ScenePackage& pkg, const Graph& graph, ReadGraph s
       if (read.channel() == S::ReadChannel::PlaceIn) read_layers_[r] = {of(read.node()), of(read.frame())};
     }
     const auto step = [&](std::uint32_t node, EvalStep::Kind kind, S::PropertyId p = {}) { eye_.push_back(steps_.position[step_index(node, kind, p)]); };
-    const Eye eye = laid_for(comp);
+    const Viewer eye = laid_for(comp);
     if (const std::uint32_t c = eye.camera; c < node_count) {
       step(c, EvalStep::Kind::Transform);
       step(c, EvalStep::Kind::Property, S::PropertyId::VerticalFov);
@@ -1431,7 +1431,7 @@ void SceneEvaluator::Impl::make_layout(std::uint32_t layer, std::uint32_t entry)
   });
 }
 
-std::optional<SeeingCamera> SceneEvaluator::Impl::seeing(const StepScene& scene, const Eye& eye, std::string& why) const {
+std::optional<SeeingCamera> SceneEvaluator::Impl::seeing(const StepScene& scene, const Viewer& eye, std::string& why) const {
   LayerMap frame;
   if (eye.group != kWorldFrame) {
     frame.affine = affine2(scene.node(eye.group).world);
