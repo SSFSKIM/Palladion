@@ -3899,6 +3899,8 @@ class Build {
           at = std::max(at, last_write[slot]);
         }
         js.segment = seg_of[std::size_t(at)];
+        if (const std::optional<std::uint32_t>& q = P.nodes[I_.works[w].node].main; q && !I_.works[w].shadow && std::ranges::binary_search(u.products, *q))
+          js.product = *q;
         u.judged.push_back(std::move(js));
       }
     }
@@ -5315,6 +5317,7 @@ bool record(const Instance& inst, std::uint32_t ui, gpu::Recording& rec, const g
 Verdict room(const Unit& u, std::uint32_t segment) {
   Verdict v;
   if (segment < u.reported.size()) v.demands.reserve(u.reported[segment].size()), v.needs.reserve(u.reported[segment].size());
+  v.smaller.reserve(std::size_t(std::ranges::count_if(u.judged, [&](const JudgedSegment& j) { return j.segment == segment && j.product; })));
   return v;
 }
 
@@ -5323,6 +5326,8 @@ void judge(const Instance& inst, std::uint32_t ui, std::uint32_t segment, const 
   using Reports = std::vector<std::pair<std::uint32_t, std::uint64_t>>;
   constexpr std::uint32_t kUnreported = ~0u;
   Reports demands = std::move(v.demands), needs = std::move(v.needs);
+  std::vector<Verdict::Smaller> smaller = std::move(v.smaller);
+  smaller.clear();
   v = {};
   // One place for each capacity that can be reported, until all judges are heard.
   const std::size_t places = segment < u.reported.size() ? u.reported[segment].size() : 0;
@@ -5359,6 +5364,8 @@ void judge(const Instance& inst, std::uint32_t ui, std::uint32_t segment, const 
     }
     for (std::size_t k = 0; k < r.needed_count; ++k)
       if (r.needs[k].capacity < w.capacities.size()) put(needs, r.needs[k].capacity, r.needs[k].demand);
+    if (r.less && j.product && r.less->capacity < w.capacities.size())
+      smaller.push_back({*j.product, w.capacities[r.less->capacity], r.less->demand});
     // An index the judge's fixed storage could not hold (Judgement::dropped): outside the capacities too, terminal.
     if (r.dropped) {
       v.retry = true;
@@ -5369,10 +5376,10 @@ void judge(const Instance& inst, std::uint32_t ui, std::uint32_t segment, const 
       }
     }
   }
-  if (v.broken_fit) demands.clear();  // what a frame with a wrong promise demanded is not learned
+  if (v.broken_fit) demands.clear(), smaller.clear();  // what a frame with a wrong promise demanded is not learned
   if (v.retry) needs.clear();
   for (Reports* all : {&demands, &needs}) std::erase_if(*all, [](const auto& p) { return p.first == kUnreported; });
-  v.demands = std::move(demands), v.needs = std::move(needs);
+  v.demands = std::move(demands), v.needs = std::move(needs), v.smaller = std::move(smaller);
   v.reject = v.retry && !u.products.empty();  // their last writes lie in the unit's last segment, this one or a later
 }
 
@@ -5584,6 +5591,12 @@ Instantiated retry(const Instance& prev, std::span<const UnitOutcome> outcomes, 
       continue;
     }
     carry.continues[id] = ui;
+    for (const SegmentOutcome& o : outcomes[ui])  // rejected with their unit, they are made again: at once at that size
+      for (const Verdict::Smaller& s : o.verdict.smaller) {
+        if (prev.capacities[s.capacity].node.is_zero()) continue;  // others' too, who may need more of it
+        std::uint64_t& d = carry.demands[prev.capacities[s.capacity]];
+        d = std::max(d, s.demand);
+      }
     // The stream regions the unit leaves written on its frame: what the units it continued left, and its own Stream
     // slots once any of its segments was submitted (so prepare ran its CPU work). With none submitted, prepare may or
     // may not have rewritten them, so neither writer is known: they are written again.

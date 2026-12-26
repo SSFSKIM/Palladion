@@ -138,7 +138,7 @@ TEST_F(Traced, AMeshIsStoredAtTheSizeItIsFoundToTake) {
   open(1);
   ASSERT_NO_FATAL_FAILURE(w->open());
   const auto d = frame({draw(meshes().hills, {at(0)}), draw(meshes().cube, {at(1)})});
-  // As World::frame has it, but for what the first attempt is told.
+  // As World::frame has it, but for what the first attempt is told, whose submission was rejected with another's.
   U told = 0;
   w->change = [&](InstanceContext& c) {
     if (told) return;
@@ -155,7 +155,8 @@ TEST_F(Traced, AMeshIsStoredAtTheSizeItIsFoundToTake) {
       if (work.nodes[0]->params[0].hash != meshes().hills) continue;
       mesh = &u;
       Verdict& v = outcomes.back()[u.judged[0].segment].verdict;
-      v.retry = v.reject = true, v.demands = {{work.capacities[0], 100'001}};
+      ASSERT_EQ(u.judged[0].product, u.product);
+      v.retry = v.reject = true, v.smaller = {{*u.product, work.capacities[0], 100'001}};
       ++told;
     }
     ASSERT_TRUE(mesh);
@@ -171,6 +172,40 @@ TEST_F(Traced, AMeshIsStoredAtTheSizeItIsFoundToTake) {
   };
   ASSERT_NO_FATAL_FAILURE(ask(d));
   EXPECT_EQ(told, 1u);
+}
+
+// What a mesh's judge says of the words that its passes left: the size the device found, and the room it was made in.
+TEST_F(Traced, AMeshStoredAsBuiltIsRightAndToldToBeSmaller) {
+  open(1);
+  ASSERT_NO_FATAL_FAILURE(w->open());
+  ASSERT_NO_FATAL_FAILURE(ask(frame({draw(meshes().hills, {at(0)}), draw(meshes().cube, {at(1)})})));
+  const Instance& i = w->attempts.back();
+  U large = 0, small = 0;
+  for (const Unit& u : i.units) {
+    if (u.judged.empty()) continue;
+    const Work& work = i.works[u.judged[0].work];
+    const std::uint64_t made = i.answers[*u.product].product->component(0).bytes;
+    const auto judged = [&](std::uint64_t size, std::uint32_t room) {
+      const std::array<std::span<const std::byte>, 2> words{std::as_bytes(std::span(&size, 1)), std::as_bytes(std::span(&room, 1))};
+      return work.exec->judge(0, words);
+    };
+    const std::uint32_t room = std::uint32_t(work.sizes.counts.at(0).total);
+    const Judgement less = judged(made / 2, room), same = judged(made, room);
+    EXPECT_TRUE(less.fits() && same.fits());
+    EXPECT_EQ(less.needs[0].demand, made / 2);
+    EXPECT_FALSE(same.less);
+    // A small one is not worth it: it is stored as built, for good.
+    const bool worth = made > kCompactFrom;
+    EXPECT_EQ(less.less.has_value(), worth);
+    if (less.less) EXPECT_EQ(less.less->demand, made / 2);
+    // At a size it was found to take, it takes it: more is a wrong promise.
+    const std::uint32_t found = std::uint32_t(made / 512);
+    EXPECT_TRUE(judged(found * 256ull, found).fits() && !judged(found * 256ull, found).less);
+    EXPECT_TRUE(judged(found * 256ull + 1, found).broken);
+    ++(worth ? large : small);
+  }
+  EXPECT_EQ(large, 1u);
+  EXPECT_EQ(small, 1u);
 }
 
 /// A kind that asks the scene as a 3D view would: Shared, with ids, and judged after each of its two passes.

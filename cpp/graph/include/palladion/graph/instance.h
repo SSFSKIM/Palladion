@@ -662,6 +662,7 @@ struct JudgedSegment {
   std::uint32_t segment = 0, work = 0, point = 0;
   std::vector<std::uint32_t> readbacks;  // graph slots
   std::vector<std::uint32_t> places;     // of each of its work's capacities, in the segment's list (Unit::reported)
+  std::optional<std::uint32_t> product;  // that its work makes for the store, one of Unit::products
 };
 
 /// A stream region a unit's CPU work left written on its frame: its bytes, and all that the work's CPU call was handed
@@ -943,6 +944,17 @@ struct Verdict {
   /// What a frame that is not retried needed of its capacities, where a judge told (Judgement::needed): for the loop's
   /// table, whose sizes would otherwise only grow. Empty with `retry`.
   std::vector<std::pair<std::uint32_t, std::uint64_t>> needs;
+  /// Products this unit makes for the store that are right and larger than they have to be (Judgement::smaller): each an
+  /// index into Plan::products (Instance::answers holds its key and its handle), its capacity in Instance::capacities, and
+  /// the demand at which it would be made smaller, which `needs` has as well where it has any. It sets neither `retry` nor `reject`: the
+  /// product is read as any other, by frames that would size it smaller too, and what becomes of it is the loop's to
+  /// say. With `retry` for another reason it is told all the same: where the unit is made again, `retry` sizes the
+  /// product so, if the capacity is its node's own (Fragment::node_capacities).
+  struct Smaller {
+    std::uint32_t product = 0, capacity = 0;
+    std::uint64_t demand = 0;
+  };
+  std::vector<Smaller> smaller;
   /// A judge reported a demand at an index outside its fragment's capacities (Fragment::capacities): the first such
   /// report, by its work (Instance::works) and the index it gave. No retry can size it, so `retry` is set (the frame's
   /// surface is not given) and retry() refuses the frame by name, typed Defect, rather than repeat identical work.
