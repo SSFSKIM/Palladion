@@ -26,7 +26,7 @@ TEST(Shadows, OnlyAFrameWithALampAndASurfaceThatCastHasAny) {
 
   const auto d = above({box(thing)}, {still, sun({0, 0, 1}, .01f), panel(2, 1, 1), still, panel(3, 1, 1), sun({1, 0, 1}, .01f)});
   EXPECT_EQ(casting_lamps(*d->scene3), (std::vector<U>{1, 2, 4, 5}));
-  EXPECT_EQ(view3d::shares_where(*d->scene3), 0x430210u);
+  EXPECT_EQ(view3d::shares_where(*d->scene3), (std::array<U, 2>{0x00020100u, 0x00000403u}));
 }
 
 TEST(Shadows, ALampsRecordIsWhereItsLightComesFrom) {

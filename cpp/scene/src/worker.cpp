@@ -180,6 +180,7 @@ std::string effect_difference(const eval::EvaluatedNode& a, const eval::Evaluate
       (a.geometry.first != b.geometry.first || a.geometry.last != b.geometry.last || a.geometry.head != b.geometry.head ||
        !same(a.geometry.head_point, b.geometry.head_point) || !same(a.geometry.window_bounds, b.geometry.window_bounds)))
     return "trail";
+  if (!same(a.geometry.along, b.geometry.along)) return "samples";
   if (!same(a.local_bounds, b.local_bounds) || !same(a.bounds, b.bounds)) return "bounds";
   return {};
 }
@@ -347,6 +348,7 @@ std::string scene_difference(const Scene& a, std::size_t count, const EvaluatedS
     if (x.geometry.kind != y.geometry.kind || x.geometry.resource != y.geometry.resource ||
         !x.geometry.path != !y.geometry.path)
       return at + "geometry";
+    if (!same(x.geometry.along, y.geometry.along)) return at + "samples";
     if (x.geometry.kind == eval::NodeGeometry::Kind::Trail &&  // C3 V7: the range, its head and window by bits
         (x.geometry.first != y.geometry.first || x.geometry.last != y.geometry.last ||
          x.geometry.head != y.geometry.head || !bits(x.geometry.head_point, y.geometry.head_point) ||
@@ -1123,7 +1125,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
       for (const Card& c : d->scene3->cards)
         for (const Mat4& m4 : c.plane) ok = ok && finite(m4);
       for (const Density& a : d->scene3->densities) {
-        ok = ok && std::isfinite(a.amount) && std::ranges::all_of(a.color, [](float v) { return std::isfinite(v); });
+        ok = ok && std::isfinite(a.amount) && std::ranges::all_of(a.color, [](float v) { return std::isfinite(v); }) && (!a.shader || a.shader->finite);
         for (const Pose& place : a.pose) ok = ok && finite(seen_from(place, d->scene3->origin));
       }
       for (const Lamp& l : d->scene3->lamps)

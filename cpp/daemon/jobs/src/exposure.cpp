@@ -102,7 +102,8 @@ void add_boxes(MeterAsk& ask, std::span<const std::uint32_t> named, const schema
     const eval::EvaluatedNode& n = now.nodes[i];
     if (!in[i] || !n.visible || n.geometry.kind == eval::NodeGeometry::Kind::None || n.bounds.empty()) continue;
     // A surface is in the scene whatever it is said to be.
-    const bool surface = n.geometry.kind == eval::NodeGeometry::Kind::Mesh || n.geometry.kind == eval::NodeGeometry::Kind::Kernel;
+    const bool surface = n.geometry.kind == eval::NodeGeometry::Kind::Mesh || n.geometry.kind == eval::NodeGeometry::Kind::Kernel ||
+                         n.geometry.kind == eval::NodeGeometry::Kind::Shape;
     if (surface || n.embedding != schema::Embedding::Screen) {
       WorldBox b;
       for (int a = 0; a < 3; ++a) b.min[a] = n.bounds.min[a] - d.scene3->origin[a], b.max[a] = n.bounds.max[a] - d.scene3->origin[a];
@@ -160,7 +161,7 @@ void see_by(MeterAsk& ask, std::span<const std::uint32_t> named, const schema::C
 
 // Of a grey under each look, as shaders/loop/meter.slang's light is (the looks' own curves; spikes/c4-camera/film.py, shown()).
 Ends ends_of(std::string_view shown) {
-  if (shown == "AgX film") return {7.54, .0044};
+  if (shown == "film 2") return {7.54, .0044};
   if (shown == "AgX") return {9.99, .0032};
   if (shown == "Khronos PBR Neutral") return {3.08, .0111};
   return {1, .00077};

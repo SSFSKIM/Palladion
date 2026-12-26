@@ -81,7 +81,7 @@ MaterialPoint pointOf(Surface s, int2 p, uint reads, uint look) {
     const ImageHead head = ((ImageHead*)(g.tables + g.tables[2]))[look];
     [ForceUnroll] for (uint set = 0u; set < 2u; ++set) {
         if ((reads & (set == 0u ? kReadsUv : kReadsUv2)) == 0u) continue;
-        const float2 a = cornerUv(head, t.vertices, t.at.x, set), b = cornerUv(head, t.vertices, t.at.y, set) - a, c = cornerUv(head, t.vertices, t.at.z, set) - a;
+        const float2 a = cornerUv(head, t.at.x, set), b = cornerUv(head, t.at.y, set) - a, c = cornerUv(head, t.at.z, set) - a;
         const float2 uv = a + b * w.y + c * w.z, ux = b * wx.y + c * wx.z, uy = b * wy.y + c * wy.z;
         if (set == 0u) at.uv = uv, at.uvX = ux, at.uvY = uy;
         else at.uv2 = uv, at.uv2X = ux, at.uv2Y = uy;

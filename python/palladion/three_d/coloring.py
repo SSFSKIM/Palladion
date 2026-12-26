@@ -157,7 +157,11 @@ class SurfaceHandle(SpaceHandle):
         if self.node.color_by is None:
             surface_color(self.node, type(self).__name__, color=None, default="height", color_by=value, palette=None, color_range=None)
         else:
-            self.node.color_by = replace(self.node.color_by, value=_value(self.node, value, type(self).__name__))
+            was = self.node.color_by
+            derived = self.node.shape is not None and was.range == _sampled_range(self.node, was.value)  # which nobody stated
+            self.node.color_by = replace(was, value=_value(self.node, value, type(self).__name__))
+            if derived:  # the colours run over the other numbers
+                self.node.color_by = replace(self.node.color_by, range=_sampled_range(self.node, self.node.color_by.value))
 
     def set_fill_by_checkerboard(self, *colors, **kwargs):
         refuse_checkerboard(f"{type(self).__name__}.set_fill_by_checkerboard(...)")
@@ -278,10 +282,25 @@ def _value(node, color_by, what: str) -> str:
             _refuse(f"{what}(color_by=<function>): one number for each u and v, and this gives {len(number)}")
         node.components = (*node.components[:3], *number)
         return "formula"
+    if node.shape is not None:
+        if not isinstance(color_by, str) or color_by not in node.shape.names:
+            _refuse(f'{what}(color_by={color_by!r}): write "height", "x" or "y"' + "".join(f", {n!r}" for n in node.shape.names))
+        node.shape_value, node.values = color_by, np.zeros(0)
+        return "vertex"
     if node.mesh is not None and node.values is not None:
         return "vertex"
     _refuse(f'{what}(color_by={color_by!r}): write "height", "x" or "y", ' +
             ("a function of u and v that gives a number" if node.mesh is None else "or a number for each vertex"))
+
+
+def _sampled_range(node, value: str) -> tuple[float, float]:
+    """What the number that colours a mesh given over time runs over, in all its moments."""
+    if value == "vertex":
+        low, high = node.shape.value_range(node.shape_value)
+    else:
+        axis = "xyz".index(value)
+        low, high = min(s.low[axis] for s in node.shape.samples), max(s.high[axis] for s in node.shape.samples)
+    return (low, high) if low < high else (low - .5, high + .5)
 
 
 def surface_look(node, what: str, *, material, color, default, color_by=None, palette=None, color_range=None, metalness=0.0,
@@ -340,5 +359,7 @@ def surface_color(node, what: str, *, color, default, color_by, palette, color_r
             _refuse(f"{what}(palette=...): its values run from {values[0]:g} to {values[-1]:g}, beyond "
                     f"color_range=({low:g}, {high:g}): widen the range, or leave it out")
         stops = tuple((c, (v - low) / (high - low) if high > low else 0.0) for c, v in stops)
+    if span is None and node.shape is not None:
+        span = _sampled_range(node, value)
     node.color_by = ColorBy(value, tuple((tuple(c), min(max(p, 0.0), 1.0)) for c, p in stops), span)
     node.base_color = srgb_to_linear(min(stops, key=lambda s: abs(s[1] - 0.5))[0])  # what get_color answers

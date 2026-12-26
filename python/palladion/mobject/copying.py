@@ -202,6 +202,10 @@ def _name(memo: dict) -> None:
                 n.edged = edged.under(memo)
             for name in n.NAMES:
                 use = getattr(n, name)
+                if isinstance(use, tuple):
+                    if any(isinstance(m, Node) and id(m) in memo for m in use):
+                        setattr(n, name, tuple(memo.get(id(m), m) if isinstance(m, Node) else m for m in use))
+                    continue
                 at = use.node if isinstance(use, PaintUse) else use
                 if at is not None and (new := memo.get(id(at))) is not None and new is not at:
                     setattr(n, name, replace(use, node=new) if isinstance(use, PaintUse) else new)

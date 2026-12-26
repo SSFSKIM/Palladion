@@ -600,7 +600,7 @@ class Writer {
   std::vector<Run> runs3_;
   std::vector<std::uint32_t> own3_;  // the nodes of the frame's own draws, run after run
   std::vector<Pose> poses3_;         // and their poses, step after step, each in that order
-  bool boxes_ = false;               // whether the scene has a light from all round, which asks for drawn_
+  bool boxes_ = false;               // whether the scene has a light that asks for drawn_: one from all round, or a ball in a thing
   std::vector<eval::Bounds> boxes3_;  // where so: what holds each of own3_ in its own space over the steps so far
   std::vector<Drawn3> drawn_;
   struct Kernel3 {  // the parameters of an own draw that is a kernel, step after step
@@ -608,6 +608,11 @@ class Writer {
     std::vector<float> params;
   };
   std::vector<Kernel3> kernels3_;
+  struct Shape3 {  // likewise of one whose points are data over time: where it stands along its samples
+    std::uint32_t node = 0, run = 0, draw = 0;
+    std::vector<double> along;
+  };
+  std::vector<Shape3> shapes3_;
   std::vector<Rows3> rows3_;  // of the frame's own draws
   struct Copied3 {
     std::uint32_t node = 0, run = 0, draw = 0, rows = 0;  // rows: in rows3_

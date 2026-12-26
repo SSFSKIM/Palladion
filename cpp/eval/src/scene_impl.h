@@ -529,6 +529,22 @@ struct NodePrep : SourcePrep {
   bool surface_varies = false;
   bool surface_time = false;  // it reads time, itself or through a read (K1.e)
   KernelInfo kernel;
+  /// A mesh whose points are given over time (package.fbs SampledMesh).
+  struct ShapePrep {
+    std::vector<ir::Hash> blocks;  // the blobs' SHA-256, sample after sample
+    std::vector<Bounds> boxes;
+    std::vector<std::array<double, 3>> fastest;  // ShapeSample.fastest of each
+    std::int64_t step = 0;         // flicks
+    bool carried = false;
+    float uv_area = 0;             // SampledMesh.uv_area
+    std::uint32_t points = 0, vertices = 0, triangles = 0;
+    /// Where it stands so many seconds along its samples, counted in samples; at the first before it, and the last after it.
+    double along(double seconds) const;
+    /// The box round it there: between two samples as far between their boxes, and wider by what their speeds carry it past.
+    Bounds box(double along) const;
+  };
+  std::shared_ptr<const ShapePrep> shape;
+  std::uint32_t shape_value = kNone;  // which of its values its colour by value follows
   /// A Surface coloured by value (package.fbs ColorBy), its range found where the build found it.
   struct ColorByPrep {
     S::SurfaceValue value = S::SurfaceValue::Z;
@@ -743,6 +759,8 @@ struct NodePrep : SourcePrep {
   bool casts_shadows = false;  // a Surface or a Light: package.fbs
   float angular_size = 0, width = 0, height = 0;
   bool two_sided = false;
+  std::int32_t stands_in = -1;  // a Ball's, a node; or -1
+  bool houses = false;          // some Ball stands in the node
   FillSurfaces surfaces;  // a Fill's
   struct SkyImage {
     ir::Hash image;
@@ -758,6 +776,9 @@ struct NodePrep : SourcePrep {
     S::DensityKind kind = S::DensityKind::Ball;
     bool covers = false;
     float core = 0, height = 0;
+    std::uint32_t divide = 1;  // of what a shader draws, the pixels to a line of sight along a side; and its box, if it has one
+    bool boxed = false;
+    std::array<float, 3> low{}, high{};
   } density;  // a Density's
 
   bool draws_2d() const {
@@ -1094,6 +1115,21 @@ inline ir::Hash footage_picture(std::span<const NodePrep> nodes, std::uint32_t n
 
 struct TimeSpan;  // own_time.h
 
+/// What the scene's lamps light and what stands in their way (package.fbs Light.lights, casts and stands_in), found once. The
+/// nodes that no set tells apart are of one sort; a scene without sets has none of it.
+struct LampReach {
+  struct Of {
+    std::int32_t lights = -1, casts = -1;  // of `sets`; or everything
+  };
+  std::vector<std::vector<bool>> sets;    // by node
+  std::vector<Of> of;                     // by node: a lamp's
+  std::vector<std::uint32_t> sort;        // by node; empty where every lamp has to do with everything
+  std::vector<std::uint32_t> first;       // one node of each sort
+  bool lights(std::uint32_t lamp, std::uint32_t s) const { return holds(of[lamp].lights, s); }
+  bool casts(std::uint32_t lamp, std::uint32_t s) const { return holds(of[lamp].casts, s); }
+  bool holds(std::int32_t set, std::uint32_t s) const { return set < 0 || sets[std::size_t(set)][first[s]]; }
+};
+
 struct SceneEvaluator::Impl {
   const ir::Container* container = nullptr;  // `verified`, or the caller's when it was Full
   ir::Container verified;
@@ -1104,6 +1140,7 @@ struct SceneEvaluator::Impl {
   std::shared_ptr<const RowTables> rows;  // of a package with copies
   std::vector<NodeFacts> facts;  // of the graph's nodes (validate)
   std::vector<NodePrep> nodes;
+  LampReach lamp_reach;
   std::vector<Ordered> ordered;  // the nodes with an order_by (NodePrep::ordered)
   /// The nodes with an `ops_source` that can switch between the resource and its cut, ascending.
   std::vector<std::uint32_t> ops_on_resources;
@@ -1237,7 +1274,9 @@ struct SceneEvaluator::Impl {
   bool densities = false;
   /// A surface's material is a shader's, which none holds either.
   bool materials = false;
-  bool has_snapshots() const { return !pictures && !effects && !materials && !rows && !densities && sky_picture < 0; }
+  /// A mesh whose points are given over time, which none holds either.
+  bool shapes = false;
+  bool has_snapshots() const { return !pictures && !effects && !materials && !shapes && !rows && !densities && sky_picture < 0; }
   /// The scene's FrameFinish node, or -1; and by entity, whether that is of what it says is fixed to the frame (finish.h
   /// over_finish), empty for none.
   std::int32_t finish = -1;

@@ -52,7 +52,7 @@ struct DrawSet {
   };
   std::vector<Mesh> meshes;
   static constexpr std::uint32_t kFormula = UINT32_MAX;
-  std::vector<std::uint32_t> mesh_of;  // per draw: which of them, or kFormula
+  std::vector<std::uint32_t> mesh_of;  // per draw: which of them, or kFormula where its vertices are made for the frame (DrawList::Surface)
   TriangleIds ids;
   // Where the chunks of DrawList::order's parts begin: fading, films, glass, films_end, others, other_films; before them 0, and
   // last the end.
@@ -83,6 +83,7 @@ struct Residence {
   std::vector<std::uint32_t> meshes;   // per DrawSet::meshes: its place in `residents`
   // Where each texture of `residents` is, by how it is read (ResidentKey::layout) and its content.
   std::map<std::pair<std::string, ir::Hash>, std::uint32_t> textures;
+  std::map<ir::Hash, std::uint32_t> faces;  // likewise of the meshes whose points are data over time (shapes/faces.h)
   std::uint32_t chunks = kNowhere;     // the place of DrawSet::chunks
   struct Run {
     std::uint64_t serial = 0;          // scene::Run3::serial of the run that is kept; 0: none
@@ -136,7 +137,7 @@ struct FrameData final {
   struct Mesh : PackedMesh {
     std::uint32_t place;  // in residents()
   };
-  Mesh mesh(std::size_t draw) const {  // not for a surface given as a formula
+  Mesh mesh(std::size_t draw) const {  // not for one whose vertices are made for the frame
     const std::uint32_t at = set->mesh_of.at(draw);
     return {set->meshes.at(at).packed, residence->meshes.at(at)};
   }
@@ -148,6 +149,8 @@ struct FrameData final {
   std::uint32_t card_id(std::uint32_t card) const { return ((set->ids.chunks + card) << set->ids.bits) + 1; }
   // The images' part of a step's records that only the CPU work of a frame's attempt can write (residency.h, handle).
   void put_images(std::span<std::byte> records) const;
+  /// The sampler that mixes the four texels round a place, and stops at the edge.
+  std::uint64_t smooth() const { return store_->sampler({}); }
   // Likewise the records of a draw's images that let light through, for a kernel that asks rays (takes.h, Takes::put).
   void put_ray_images(std::uint32_t draw, std::byte* to) const;
   // The chunks of DrawList's parts. They are numbered whether or not the frame's graph has a node that looks for them, so
@@ -166,8 +169,12 @@ struct FrameData final {
             const std::function<std::shared_ptr<const Residence>(const scene::Scene3&, std::uint32_t steps3d)>&, const loop::ResidentStore&,
             std::shared_ptr<const CardPictures> = nullptr);
   ChunkRange range(int from, int to) const { return {set->parts[from], set->parts[to] - set->parts[from]}; }
-  const loop::ResidentStore* store_;  // of the images' samplers
-  std::vector<std::pair<std::uint32_t, abi::ImageHead>> heads_;  // by entry
+  const loop::ResidentStore* store_;  // of the samplers
+  struct Head {
+    std::uint32_t entry, skin;  // the place in residents() that its corners' own are counted from, or kNowhere
+    abi::ImageHead head;
+  };
+  std::vector<Head> heads_;  // by entry
   struct Image {
     std::uint32_t entry, place, bits;
     std::uint64_t sampler;
