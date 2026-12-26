@@ -863,6 +863,7 @@ class Loops {
     std::uint32_t end = std::uint32_t(blocks_.size());
     for (const auto& [_, b] : first_)
       if (from != first_.end() && b > from->second) end = std::min(end, b);
+    std::map<std::uint32_t, std::pair<double, double>> each;  // by block
     for (std::uint32_t b = from == first_.end() ? end : from->second; b < end; ++b) {
       if (!blocks_[b].reached) continue;
       double times = 1;
@@ -882,6 +883,27 @@ class Loops {
         at_heaviest_ = b;
       }
       all.first += here.first, all.second += here.second;
+      each[b] = here;
+    }
+    // Of the cases of a switch one is gone through, as of a shader's formulas (wrapper.h) where each is asked by its number: the dearest
+    // counts. Of a switch in a case all do.
+    std::vector<std::uint32_t> gone;
+    for (const auto& [b, _] : each) {
+      if (last(blocks_[b]).op != spv::OpSwitch || std::ranges::any_of(gone, [&](std::uint32_t t) { return leads(t, b); })) continue;
+      const Instruction& merge = m_.instructions[blocks_[b].end - 2];
+      std::vector<std::uint32_t> to = blocks_[b].next;
+      if (merge.op == spv::OpSelectionMerge) std::erase_if(to, [&](std::uint32_t t) { return blocks_[t].label == m_.operands(merge)[0]; });
+      if (std::ranges::any_of(to, [&](std::uint32_t t) { return blocks_[t].before.size() != 1; })) continue;  // one goes over into another
+      gone.insert(gone.end(), to.begin(), to.end());
+      std::pair<double, double> sum, dearest;
+      for (const std::uint32_t t : to) {
+        std::pair<double, double> one;
+        for (const auto& [k, here] : each)
+          if (leads(t, k)) one.first += here.first, one.second += here.second;
+        sum.first += one.first, sum.second += one.second;
+        if (one.first + one.second * Work::kReadAsOperations > dearest.first + dearest.second * Work::kReadAsOperations) dearest = one;
+      }
+      all.first += dearest.first - sum.first, all.second += dearest.second - sum.second;
     }
     within.erase(function);
     return totals_[function] = all;

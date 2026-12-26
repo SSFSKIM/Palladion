@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <functional>
 #include <thread>
 
 #include "palladion/shaderc/client.h"
@@ -436,6 +437,17 @@ TEST(Shaderc, AFormulaOfTheScriptsIsPartOfTheCode) {
   ASSERT_EQ(r->compiled->fields.size(), 2u);  // the formula itself is no value; what it is given is one
   EXPECT_EQ(r->compiled->fields[1]->name, "way.given");
   EXPECT_EQ(r->compiled->codes.size(), 2u);
+  // A pixel pays for what it would if the rule were written in Slang by hand.
+  const auto by_hand = client().ask(compile(effect("return float4(c.rgb * sin(at.position.x * p.more) + p.x, c.a);", "float x, more;"), "E", false, true));
+  const auto by_it = asks(effect("return float4(c.rgb * p.way.at(at.position.x) + p.x, c.a);", "Formula1<float> way; float x;"), {{"way", "1", "1", "1", "    return float4(sin(x.x * pldGiven[0]), 0.0, 0.0, 0.0);\n"}});
+  EXPECT_LE(by_it->compiled->operations, by_hand->compiled->operations + 5);
+  // Its own loops count as often as they go round, and of several formulas a question takes what the dearest does, not what all do.
+  const std::string slow = "    float s = x.x;\n    for (uint k = 0u; k < 1000u; ++k) s = s * 0.5 + x.x;\n    return float4(s);\n";
+  const auto dear = asks(effect("return float4(c.rgb * p.way.at(at.position.x) + p.x, c.a);", "Formula1<float> way; float x;"), {{"way", "1", "1", "0", slow}});
+  const auto both = asks(effect("return float4(c.rgb * p.way.at(at.position.x) + (p.other.given ? 0.0 : p.x), c.a);", "Formula1<float> way, other; float x;"), {{"way", "1", "1", "0", slow}, {"other", "1", "1", "0", slow}});
+  EXPECT_EQ(said(both->compiled->messages), "");
+  EXPECT_GT(dear->compiled->operations, 2000u);
+  EXPECT_LT(both->compiled->operations, dear->compiled->operations + 100);
   // The trial runs through it, and tells what comes of it at the author's line.
   const auto tried = client().ask(check(*r->compiled, {bits(1), bits(1)}));
   EXPECT_EQ(said(tried->checked->messages), "");
@@ -1209,6 +1221,51 @@ TEST(ShadercSpace, AMarchGoesAlongARayWithoutAnEnd) {  // of a thing without a s
   const std::string fog = "        March m = march(ray, 64);\n        for (int i = 0; i < 64 && m.goes; ++i) {\n            const float n = noise(seed, m.place, m.width, 5);\n"
                           "            m.add(0.2 * n, p.x * exp(-max(m.place.z, 0.0)) * saturate(3.0 * (n - 0.3)));\n        }\n        return m.along;";
   EXPECT_EQ(space_says(in_space(fog), {bits(1)}, false), "");
+}
+
+TEST(Shaderc, EveryShaderMayAskAFormula) {
+  const std::string rows = " float3 rows[200];", way = "Formula2<float> way; float x;";
+  struct Case {
+    const char* what;
+    std::string text;
+    std::function<void(wire::CompileT&)> of;
+  };
+  std::string strokes_by_it = strokes("        return { (floor(at.own / p.way.at(at.own.xy)) + 0.5) * p.x, at.normal, 0.05 };");
+  strokes_by_it.replace(strokes_by_it.find("float x;"), 8, way);
+  const auto surface_of = [](wire::CompileT& q) { q.material = true; };
+  const Case cases[] = {
+      {"with a table read in place", effect("return float4(p.rows[at.pixel.x % 200] * p.way.at(at.position), 1.0) * p.x;", way + rows), {}},
+      {"in passes", in_passes("return clamp(int(p.way.at(float2(extent))), 1, 4);", "return p.way.at(at.position) * before.load(at.pixel) * p.x;", way), {}},
+      {"a texture", "import palladion.shader;\nstruct E : IDataTexel {\n    struct Params { " + way + " };\n    typealias Texel = float2;\n    static float2 eval(Params p, uint2 xy, uint2 extent, uint seed) { return p.way.at(float2(xy)) * p.x; }\n};\n", [](wire::CompileT& q) { q.texel = true; }},
+      {"a surface", material("return metalRough(0.5, 0.0, saturate(p.way.at(at.own.xy) * p.x));", way), surface_of},
+      {"a surface with a table", material("return metalRough(p.rows[int(at.own.x) & 127], 0.0, saturate(p.way.at(at.own.xy) * p.x));", way + rows), surface_of},
+      {"a painted surface", painted("return shown(p.way.at(at.own.xy) * light.lamps[0].lit.value * p.x);", "1", way), surface_of},
+      {"marks that say their light's place", strokes_by_it, surface_of},
+      {"in space", in_space("return Along(p.way.at(ray.at(1.0).xy) * p.x, 0.5);", way), [](wire::CompileT& q) { q.space = true; }},
+      {"a body", made_of("return Matter(p.way.at(at.place.xy) * p.x);", way), [](wire::CompileT& q) { q.matter = true; }},
+  };
+  for (const Case& c : cases) {
+    auto q = compile(c.text, "E", false, true);
+    if (c.of) c.of(*q.compile);
+    q.compile->formulas.push_back(std::make_unique<wire::FormulaT>());
+    auto& f = *q.compile->formulas.back();
+    f.field = "way", f.takes = 2, f.gives = 1, f.given = 1, f.body = "    return float4(0.5 + 0.25 * sin(x.x * pldGiven[0]) * cos(x.y), 0.0, 0.0, 0.0);\n";
+    const auto r = client().ask(q);
+    ASSERT_TRUE(r->compiled) << c.what;
+    EXPECT_EQ(said(r->compiled->messages), "") << c.what;
+    ASSERT_GE(r->compiled->codes.size(), 2u) << c.what;
+    EXPECT_TRUE(std::ranges::any_of(r->compiled->fields, [](const auto& x) { return x->name == "way.given"; })) << c.what;
+    std::vector<const wire::CodeT*> all;
+    for (const auto& code : r->compiled->codes) all.push_back(code.get());
+    for (const auto& code : r->compiled->places) all.push_back(code.get());
+    for (const auto* code : all) {
+      if (code->metal) continue;
+      const std::string path = ::testing::TempDir() + "pld_formula_" + std::to_string(::getpid()) + ".spv";
+      std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(code->code.data()), std::streamsize(code->code.size()));
+      EXPECT_EQ(std::system((std::string(PLD_SPIRV_VAL) + " --target-env vulkan1.3 " + path).c_str()), 0) << c.what;
+      std::remove(path.c_str());
+    }
+  }
 }
 
 // ---- Tables of the two that are kernels of their own ----

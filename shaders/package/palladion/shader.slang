@@ -160,12 +160,8 @@ public struct Formula4<T : IFieldValue> {
 // which this module is linked with (cpp/shaderc's wrapper.h): so nothing is left of the choice, and a formula can be handed on.
 public struct FormulaCall {
     internal int which;
-    internal bool color;  // it gives sRGB-encoded colours
-    public __init(int which, bool color) { this.which = which, this.color = color; }
-    internal float4 at(float4 x) {
-        const float4 v = PldFormulas.at(which, x);
-        return color ? float4(linear(v.xyz), v.w) : v;
-    }
+    public __init(int which) { this.which = which; }
+    internal float4 at(float4 x) { return PldFormulas.at(which, x); }
 }
 public interface IPldFormulas { static float4 at(int which, float4 x); }
 public struct PldNoFormulas : IPldFormulas { public static float4 at(int which, float4 x) { return 0.0; } }

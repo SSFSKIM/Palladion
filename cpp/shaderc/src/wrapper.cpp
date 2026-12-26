@@ -338,16 +338,20 @@ Filling filling(const Block& b, const std::vector<std::unique_ptr<wire::FieldT>>
 
 void formula_code(Kernel& k, const std::vector<FormulaField>& fields, const std::vector<std::unique_ptr<wire::FormulaT>>& formulas) {
   k.formulas.clear(), k.asked.clear();
-  for (const FormulaField& f : fields) k.asked += "    p." + f.name + " = " + f.type + "(FormulaCall(" + std::to_string(f.which) + ", " + (f.color ? "true" : "false") + "));\n";
+  for (const FormulaField& f : fields) k.asked += "    p." + f.name + " = " + f.type + "(FormulaCall(" + std::to_string(f.which) + "));\n";
   if (formulas.empty()) return;
   std::uint32_t given = 0;
-  std::string cases;
+  std::string each, cases;
   for (std::size_t i = 0; i < formulas.size(); ++i) {
     given += formulas[i]->given;
-    cases += "    case " + std::to_string(i) + ": {\n" + formulas[i]->body + "    }\n";
+    const auto field = std::ranges::find(fields, int(i), &FormulaField::which);
+    const bool color = field != fields.end() && field->color;
+    each += "float4 pldFormula" + std::to_string(i) + "(float4 x) {\n" + formulas[i]->body + "}\n";
+    cases += "        case " + std::to_string(i) + ": " + (color ? "{ const float4 v = pldFormula" + std::to_string(i) + "(x); return float4(linear(v.xyz), v.w); }\n" : "return pldFormula" + std::to_string(i) + "(x);\n");
   }
-  k.formulas = "static float pldGiven[" + std::to_string(std::max(given, 1u)) + "];\n"
-               "export public struct PldFormulas : IPldFormulas {\n  public static float4 at(int which, float4 x) {\n    switch (which) {\n" + cases + "    }\n    return 0.0;\n  }\n};\n";
+  // Under a name of its own: what it takes is the author's to pay, which the wrapper's loops over arrays are not (loops.cpp).
+  k.formulas = "#line 1 \"pld_formulas.slang\"\nstatic float pldGiven[" + std::to_string(std::max(given, 1u)) + "];\n" + each +
+               "export public struct PldFormulas : IPldFormulas {\n  public static float4 at(int which, float4 x) {\n    switch (which) {\n" + cases + "    }\n    return 0.0;\n  }\n};\n#line default\n";
 }
 
 std::string table_type(const wire::FieldT& f, const Table& t) {
