@@ -137,7 +137,6 @@ struct Side {
     uint draw;      // 1 more than its number; 0: it asks nothing
     uint weight;    // halves: Asking's, and the lobe's width
     uint lit;       // halves: what of a light of one from all sides the lobe gives, grey, and Asking::matte
-    uint pad;
 };
 // What one ray of a surface that asks has brought, for that surface and those about it.
 struct Ray {
@@ -601,7 +600,7 @@ void askedIn(uint2 group) {
 Side sideOf(Surface f, Asking v) {
     Side s;
     s.depth = f.depth, s.normal = octahedral(v.s.normal, 16), s.draw = drawOf(SHADED, f.triangle) + 1u, s.weight = packHalf2(v.weight, v.s.width);
-    s.lit = packHalf2(dot(lobeOf(v.s).reflected, float3(1.0 / 3.0)), v.matte), s.pad = 0u;
+    s.lit = packHalf2(dot(lobeOf(v.s).reflected, float3(1.0 / 3.0)), v.matte);
     return s;
 }
 
