@@ -465,11 +465,12 @@ TEST(Cloth, NoKernelReachesPastWhatItWasGiven) {
   const Folder f;
   const auto plan = cloth_plan(flag(2, 2, .04, 2), [](std::uint32_t n) { return windy(n); });
   EXPECT_TRUE(go(f.at, *plan, *d).whole);
-  Cloth on = flag(2, 2, .04, 2);
-  on.bodies = {box(.2f, .2f, .1f)};
-  const auto touching = cloth_plan(on, [](std::uint32_t n) {
-    ClothGiven g = windy(n);
-    g.holds.push_back({still(), {}, still(), {}, 1});
+  Cloth on = spread(3);  // held at a corner, and lying on what it touches from the first moment on
+  for (auto& p : on.mesh.start) p[2] = .0024f;
+  on.pins = {{{0}, {on.mesh.start[0]}}};
+  const auto touching = cloth_plan(on, [](std::uint32_t) {
+    ClothGiven g;
+    g.holds = {{still(), {}, still(), {}, 1}, {raised(0, -.175f), {}, raised(0, -.175f), {}, 1}, {raised(0, -.25f), {}, raised(0, -.25f), {}, 1}};
     return g;
   });
   EXPECT_TRUE(go(f.at, *touching, *d).whole);

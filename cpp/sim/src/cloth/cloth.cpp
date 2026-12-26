@@ -40,6 +40,7 @@ constexpr double kEven = .7;  // how much of a wind goes by the cloth in the lar
 constexpr double kCrowd = .15, kMostCrowd = .4;  // the side of the cubes in which layers share the wind: of the side of a square as large as the cloth, and metres at most
 constexpr std::uint32_t kCrowdEvery = 4;  // periods
 constexpr std::uint64_t kMostPairs = 60, kMostHits = 200;  // of tiles that come near each other, a tile; of places that nearly touch, a point
+constexpr std::uint64_t kAnyPairs = 65536, kAnyHits = 8'000'000;  // and of any cloth: what one dispatch goes over in some 50 ms on an L4
 constexpr std::uint64_t kCrowdBytes = 12ull * 4 * 32 * 32 * 32;
 constexpr float kResting = 2e-5f;   // metres: a sample whose points all lie so near the last one's is that one
 constexpr float kFar = 1e5f;        // where the last sample's points are before there was one
@@ -119,13 +120,6 @@ Fixed fixed_of(Cloth c) {
   std::vector<std::array<float, 4>> fold;
   for (const std::uint32_t f : t.face_of) faces.push_back(face[f]);
   for (const std::uint32_t h : t.hinge_of) fold.push_back({float(folds[h][0]), float(folds[h][1]), float(folds[h][2]), float(folds[h][3])});
-  std::vector<std::uint32_t> of(points + 1, 0), gat(3 * m.faces.size());  // of each point its faces
-  for (const auto& f : m.faces)
-    for (const std::uint32_t v : f) ++of[v + 1];
-  for (std::uint32_t v = 0; v < points; ++v) of[v + 1] += of[v];
-  std::vector<std::uint32_t> next(of.begin(), of.end() - 1);
-  for (std::size_t k = 0; k < 3; ++k)
-    for (std::size_t f = 0; f < m.faces.size(); ++f) gat[next[m.faces[f][k]]++] = std::uint32_t(f);
   std::vector<PinnedPoint> pins;
   std::vector<char> held(m.points, 0);
   for (std::uint32_t p = 0; p < c.pins.size(); ++p) {
@@ -140,6 +134,7 @@ Fixed fixed_of(Cloth c) {
   out.tiles = std::uint32_t(t.tiles.size());
   std::vector<std::array<float, 3>> body;
   std::vector<std::uint32_t> body_of;
+  auto all_faces = m.faces;  // the cloth's, then the bodies'
   for (std::uint32_t b = 0; b < c.bodies.size(); ++b) {
     const ClothBody& q = c.bodies[b];
     for (const auto& f : q.faces)
@@ -153,6 +148,10 @@ Fixed fixed_of(Cloth c) {
     t.rim.insert(t.rim.end(), s.tiles.rim.begin(), s.tiles.rim.end()), t.otri.insert(t.otri.end(), s.tiles.otri.begin(), s.tiles.otri.end());
     t.oedge.insert(t.oedge.end(), s.tiles.oedge.begin(), s.tiles.oedge.end());
     if (q.bends) out.bending.push_back({b, std::uint32_t(body.size()), s.points});
+    std::vector<std::uint32_t> place(q.points.size(), 0);  // of each of its points, where it stands now
+    for (std::size_t i = 0; i < s.points.size(); ++i)
+      if (s.points[i] != ~0u) place[s.points[i]] = points + std::uint32_t(body.size() + i);
+    for (const auto& f : q.faces) all_faces.push_back({place[f[0]], place[f[1]], place[f[2]]});
     for (const std::uint32_t v : s.points) {
       body.push_back(v == ~0u ? std::array<float, 3>{} : q.points[v]);
       body_of.push_back(v == ~0u ? v : (std::uint32_t(c.pins.size()) + b) | (q.open ? 1u << 31 : 0u));
@@ -160,10 +159,17 @@ Fixed fixed_of(Cloth c) {
   }
   out.all_tiles = std::uint32_t(t.tiles.size()), out.body_points = std::uint32_t(body.size());
   if (out.all_tiles > 65536) throw std::runtime_error("the cloth and what it touches have more than four million points");
+  std::vector<std::uint32_t> of(points + body.size() + 1, 0), gat(3 * all_faces.size());  // of each point its faces
+  for (const auto& f : all_faces)
+    for (const std::uint32_t v : f) ++of[v + 1];
+  for (std::size_t v = 0; v + 1 < of.size(); ++v) of[v + 1] += of[v];
+  std::vector<std::uint32_t> next(of.begin(), of.end() - 1);
+  for (std::size_t k = 0; k < 3; ++k)
+    for (std::size_t f = 0; f < all_faces.size(); ++f) gat[next[all_faces[f][k]]++] = std::uint32_t(f);
   const std::vector<std::uint32_t> away(body.size(), 0);
   out.at = {put(out.constant, free), put(out.constant, t.tiles), put(out.constant, t.rim), put(out.constant, t.tri), put(out.constant, t.hin), put(out.constant, t.off),
             put(out.constant, t.gat), put(out.constant, t.otri), put(out.constant, t.oedge), put(out.constant, t.near), put(out.constant, faces), put(out.constant, fold),
-            put(out.constant, m.faces), put(out.constant, gat), put(out.constant, of), put(out.constant, pins), put(out.constant, body), put(out.constant, body_of), put(out.constant, away)};
+            put(out.constant, all_faces), put(out.constant, gat), put(out.constant, of), put(out.constant, pins), put(out.constant, body), put(out.constant, body_of), put(out.constant, away)};
   out.constant.resize((out.constant.size() + 15) / 16 * 16);
   out.faces = std::uint32_t(m.faces.size()), out.pinned = std::uint32_t(pins.size());
   out.cloth = std::move(c), out.body = std::move(body);
@@ -309,7 +315,7 @@ class ClothSolver final : public Solver {
       if (astray && !over) cut(2 * course_.periods);
       if (over) {  // a list that ran over is made longer, so no pair is ever left out
         // A cloth crumpled up on the floor has some 40 a point. One dispatch goes over a list, and must not hold the card for long.
-        if (pairs > kMostPairs * f_.all_tiles + 4096 || hits > kMostHits * std::uint64_t(n_) + 65536)
+        if (pairs > std::min(kMostPairs * f_.all_tiles + 4096, kAnyPairs) || hits > std::min(kMostHits * n_ + 65536, kAnyHits))
           throw std::runtime_error("the cloth is balled up or gone to pieces: its " + std::to_string(n_) + " points nearly touch in " + (hits > most_hits_ ? std::to_string(hits / 1000) + " thousand" : "far too many") + " places");
         const Bytes state = keep();
         most_pairs_ = std::max(most_pairs_, pairs + pairs / 2), most_hits_ = std::max(most_hits_, hits + hits / 2);
