@@ -1975,6 +1975,15 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
     if (!m.seen.size()) return;
     const Fit own(places, m.seen, lights, threads, much, &one);
     m.numbers = own.numbers(), m.half = own.numbers(false);
+    // What shines by itself counts as it does at the moment: where none does now, the fit's hold on the whole film's is not to stay.
+    for (std::size_t l = 0; l < lights; ++l) {
+      if (out.lights[l].of != SentLight::Of::Glow) continue;
+      bool any = false;
+      for (std::size_t i = 0; i < m.seen.size() && !any; ++i) any = m.seen.sent[i * lights + l].x > 0 || m.seen.sent[i * lights + l].y > 0 || m.seen.sent[i * lights + l].z > 0;
+      const std::size_t places_of = places.at.size();
+      if (!any)
+        for (Numbers* to : {&m.numbers, &m.half}) std::fill_n(to->begin() + std::ptrdiff_t(l * places_of), places_of, Numbers::value_type{});
+    }
   };
   const auto way = [&](const Moment& a, const Moment& b, std::int64_t frame) {
     const float share = float(frame - a.in.frame) / float(b.in.frame - a.in.frame);

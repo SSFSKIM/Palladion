@@ -372,7 +372,7 @@ TEST(Lights, WhatWasMeasuredIsKeptByWhatWasRead) {
       const auto p = read(file);
       ir::Diagnostics d;
       SentLightOptions::Times t;
-      const auto out = p ? bake_sent_light(*p, d, {.kept = with ? &kept : nullptr, .threads = 3, .times = &t}) : std::nullopt;
+      const auto out = p ? bake_sent_light(*p, d, {.kept = with ? &kept : nullptr, .threads = 3, .most_places = 4, .still = 1024, .moving = 256, .times = &t}) : std::nullopt;
       EXPECT_TRUE(out) << messages(d);
       if (found) *found = t.kept;
       return out.value_or(SentLight{});
@@ -432,7 +432,7 @@ TEST(Lights, WhatWasMeasuredIsKeptByWhatWasRead) {
       for (auto& to : got)
         all.emplace_back([&] {
           ir::Diagnostics d;
-          to = bake_sent_light(*p, d, {.kept = &kept, .threads = 2});
+          to = bake_sent_light(*p, d, {.kept = &kept, .threads = 2, .most_places = 4, .still = 1024, .moving = 256});
         });
     }
     for (const auto& g : got) EXPECT_TRUE(g && same(*got[0], *g));
