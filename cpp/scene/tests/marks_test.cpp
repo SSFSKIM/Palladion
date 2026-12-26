@@ -197,7 +197,7 @@ TEST(SceneMarks, WhatIsNotStatedIsPlainPaints) {
     const Draw3 on = at(o, w, 0)->scene3->draw(0);
     const Mark& got = *on.marks.at(0).mark;
     EXPECT_TRUE(got.colors && got.coats);
-    EXPECT_EQ(std::array({got.metals, got.roughens, got.glows}), (std::array{!sheer, !sheer, !sheer}));
+    EXPECT_EQ((std::array<bool, 3>{got.metals, got.roughens, got.glows}), (std::array<bool, 3>{!sheer, !sheer, !sheer}));
     EXPECT_EQ(got.metalness, 0);
     EXPECT_EQ(got.roughness, .5f);
     EXPECT_EQ(got.coat, .7f);

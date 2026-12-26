@@ -80,13 +80,14 @@ struct Carry {
 };
 Carry carry_of(const EvalImpl& e, const OpenOptions& options);
 
-/// The nearest node above or at both, or eval::kNone; and where `node` is in its space, by the nodes' own transforms.
+/// The nearest node above or at both, or eval::kNone; and where `node` is in its space, by
+/// the nodes' own transforms, which `local(node)` tells.
 inline std::uint32_t holds_both(const EvalImpl& e, std::uint32_t a, std::uint32_t b) {
   return std::uint32_t(eval::common_above(a, b, [&](std::uint32_t m) { return e.nodes[m].parent; }));
 }
-inline eval::Mat4 among(const EvalImpl& e, const eval::EvaluatedScene& scene, std::uint32_t node, std::uint32_t above) {
+inline eval::Mat4 among(const EvalImpl& e, const auto& local, std::uint32_t node, std::uint32_t above) {
   eval::Mat4 m{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-  for (std::uint32_t j = node; j != above; j = std::uint32_t(e.nodes[j].parent)) m = eval::multiply(scene.nodes[j].local, m);
+  for (std::uint32_t j = node; j != above; j = std::uint32_t(e.nodes[j].parent)) m = eval::multiply(local(j), m);
   return m;
 }
 

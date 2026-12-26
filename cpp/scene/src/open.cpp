@@ -391,7 +391,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
       if (at == then.end()) at = then.emplace(mark.laid_at, e.evaluate(mark.laid_at)).first;
       // A mark that isn't in what is copied lies on the copies where the Copies' own space has them.
       const std::int32_t copies = e.nodes[mark.node].copied == e.nodes[i].copied ? -1 : e.nodes[i].copied;
-      o.laid.emplace(std::pair{k, i}, detail::among(e, at->second, copies >= 0 ? std::uint32_t(copies) : i, detail::holds_both(e, mark.node, i)));
+      o.laid.emplace(std::pair{k, i}, detail::among(e, [&](std::uint32_t j) -> const eval::Mat4& { return at->second.nodes[j].local; }, copies >= 0 ? std::uint32_t(copies) : i, detail::holds_both(e, mark.node, i)));
     }
   std::vector<char> ages(o.clouds.empty() ? 0 : count, 0);  // whose Age isn't 1 for good
   for (const auto& [i, cloud] : o.clouds) ages[i] = o.resident.nodes[i][schema::PropertyId::Age][0] != 1;

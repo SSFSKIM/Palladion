@@ -453,7 +453,7 @@ std::shared_ptr<Copied> Writer::copied(std::uint32_t i, const Rows3& rows) const
   return out;
 }
 
-Writer::Marks3 Writer::marks(const Scene& sc, std::uint32_t i) const {
+Writer::Marks3 Writer::marks(const Scene& sc, std::uint32_t i) {
   Marks3 out{i, 0, 0, {}, {}};
   struct Order {
     bool shades;
@@ -496,13 +496,14 @@ Writer::Marks3 Writer::marks(const Scene& sc, std::uint32_t i) const {
 }
 
 void Writer::lay_marks(const Scene& sc, Marks3& m) const {
+  const auto local = [&](std::uint32_t j) -> const eval::Mat4& { return node(sc, j).local; };
   for (std::size_t x = 0; x < m.marks.size(); ++x) {
     const auto& of = e_.marks[m.which[x]];
     const std::uint32_t both = holds_both(e_, of.node, m.node);
     const bool copies = m.marks[x].from_scene;
     const std::uint32_t on = copies ? std::uint32_t(prep(m.node).copied) : m.node;
-    eval::Mat4 into = of.sticks ? o_.laid.at({m.which[x], m.node}) : among(e_, sc, on, both);
-    into = eval::multiply(eval::inverse(among(e_, sc, of.node, both)), into);
+    eval::Mat4 into = of.sticks ? o_.laid.at({m.which[x], m.node}) : among(e_, local, on, both);
+    into = eval::multiply(eval::inverse(among(e_, local, of.node, both)), into);
     if (copies) into = eval::multiply(into, eval::inverse(world(at(sc, on), Reader::W9)));
     CutterPlace p = exact_of(into);
     if (!std::ranges::all_of(p, [](double v) { return std::isfinite(v); })) p = {};  // flattened: it is nowhere

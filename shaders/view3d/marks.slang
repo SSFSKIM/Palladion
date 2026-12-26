@@ -49,7 +49,7 @@ struct MarkSpot {
 PER_PIXEL Marked marksAt(MarkList* list, MarkSpot own, MarkSpot scene, bool front, bool shown) {
     Marked o = unmarked();
     CutterPlace* entry = (CutterPlace*)(list + 1);
-    for (uint k = 0u; k < list->count; ++k, entry += 4u) {
+    for (uint k = 0u; k < list->count; ++k, entry = entry + 4u) {
         const MarkLook look = *(MarkLook*)(entry + 1);
         MarkSpot s = own;
         if ((look.bits & kMarkFromScene) != 0u) s = scene;
