@@ -20,6 +20,8 @@ from .meets import SQUARES, Lies, Painted, Smooth, _squares
 EARS, NOTCH = (-.72, .5), .012
 
 
+#: How far within its edge what is drawn has all the depth of its form, in halves of the head's width.
+ROUNDS = .45
 #: A view as near as this to straight on, from before or behind, has both ears at its edge.
 STRAIGHT = .4
 #: Within how much of an ear's width it all goes behind the cheek: the fold.
@@ -67,7 +69,7 @@ class Ear(NamedTuple):
 
 
 class Edge:
-    """Of all that is drawn on a head itself: `within(points)`, how far within its edge a place is, 0 at it and beyond, and its `ears`, by side."""
+    """Of all that is drawn on a head itself: `deep(points)`, how much of the depth of its form a place has, 0 at its edge and beyond, and its `ears`, by side."""
 
     def __init__(self, them: Sequence[tuple], form: Form):
         """`them`: each a path, its outline in the view's coordinates, and the map of its own into those."""
@@ -82,14 +84,18 @@ class Edge:
         inside = ndimage.binary_fill_holes(there > .5)
         self.ears: dict[int, Ear] = {}
         turned = math.sin(form.view[0])
-        if abs(turned) > math.sin(STRAIGHT):
-            inside |= (at[:, 0] - form.centre[0]).reshape(inside.shape) * turned < 0
         for side in (-1, 1) if abs(turned) < math.sin(STRAIGHT) else ():
             if (ear := _ear(inside, side, form, low, cell)) is not None:
                 self.ears[side] = ear
                 inside &= (ear.past(at) <= 0).reshape(inside.shape)
-        far = ndimage.distance_transform_edt(inside)
-        self.within = Smooth(low, cell, ndimage.gaussian_filter(np.maximum(far - .5, 0) * cell, 1, mode="nearest")[..., None])
+        # A cell of nothing round it, or what touches the picture's border would have no edge there.
+        far = ndimage.distance_transform_edt(np.pad(inside, 1))[1:-1, 1:-1]
+        a = float(form.radii[0])
+        share = 1 - (1 - np.clip((far - .5) * cell / (ROUNDS * a), 0, 1)) ** 2
+        if abs(turned) > math.sin(STRAIGHT):  # the near side goes on round, and the one goes over smoothly into the other
+            u = np.clip(math.copysign(1, turned) * (at[:, 0] - form.centre[0]).reshape(inside.shape) / a + .5, 0, 1)
+            share = 1 - u * u * (3 - 2 * u) * (1 - share)
+        self.deep = Smooth(low, cell, ndimage.gaussian_filter(share, 1, mode="nearest")[..., None])
 
     def __deepcopy__(self, memo) -> "Edge":
         return self  # it never changes

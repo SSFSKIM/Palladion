@@ -35,12 +35,13 @@ from .drawn import One
 from .face import ACROSS, AHEAD
 from .form import Turn, leaning
 from .head import ASLANT, Acting, Beside, Does, Face, Spot
-from .meets import Lies, Painted, met, onto, out_of_sight, toward
+from .meets import Lies, Painted, met, out_of_sight, toward
 from .neck import ALONG, BENDS, Stand, UnderJaw
 from .points import Place
 from .reads import Pair, held, hold, place_of, write
 from .skeleton import SIDES, _list
 from .spring import Spring
+from .twins import onto, pairs
 
 #: How far from its view a drawing holds, in radians: so far a gaze takes the head round past the last one.
 HOLDS = .45
@@ -416,7 +417,12 @@ def _towards(seen: tuple, i: int, j: int, yaw: float, meets: np.ndarray) -> dict
     out: dict = {True: {}, False: {}}
     ears = {i: _far_ear(seen[i], 1), j: _far_ear(seen[j], -1)}
     seen_ = lambda k, what, p: p if ears[k] is None or what != "head" else p.but(ears[k].flat)  # noqa: E731
-    parts = {k: {what: [(lies[k][how], seen_(k, what, p)) for how, p in shown[k] if _part(how) == what] for what in PARTS} for k in (i, j)}
+    paths = {k: {what: [(how, n, (lies[k][how], h, shape)) for how in lies[k] if _part(how) == what for n, (h, shape, *_) in enumerate(seen[k].view._art[how])]
+                 for what in ("head", "hair")} for k in (i, j)}
+    twins = {k: {what: pairs(*([p for *_, p in paths[n][what]] for n in (k, other)), LIKE * float(seen[k].view.form.radii[0])) for what in paths[k]} for k, other in ((i, j), (j, i))}
+    # What both draw by itself goes from the one to the other by itself, and the rest is laid on the rest without it.
+    own = {id(paths[k][what][n][2][1]) for k in twins for what, them in twins[k].items() for n in them}
+    parts = {k: {what: [(lies[k][how], seen_(k, what, p)) for how, p in shown[k] if _part(how) == what and id(p.h) not in own] for what in PARTS} for k in (i, j)}
     both = [what for what in PARTS if parts[i][what] and parts[j][what]]
     if (nose := _nose(seen, lies, parts, i, j)) is not None:
         marks.append(nose)
@@ -433,13 +439,10 @@ def _towards(seen: tuple, i: int, j: int, yaw: float, meets: np.ndarray) -> dict
                     before = [(parts[other][p], founds[p]) for p in ("head", "hair") if founds[p] is not None]
                     hidden = out_of_sight(parts[k][what], whole, before, way) if before else None
                     out[k == i][how] = toward(lies[k][how], lies[k][how], whole, way, about, within=hidden), False, how
-    paths = {k: {what: [(how, n, (lies[k][how], h, shape)) for how in lies[k] if _part(how) == what for n, (h, shape, *_) in enumerate(seen[k].view._art[how])]
-                 for what in ("head", "hair")} for k in (i, j)}
     for what in (w for w in ("head", "hair") if founds[w] is not None):
         edges = [founds[w] for w in (("head",) if what == "head" else ("head", "hair")) if founds[w] is not None]
-        for k, other, way in ((i, j, 1), (j, i, -1)):
-            off = onto([p for *_, p in paths[k][what]], [p for *_, p in paths[other][what]], founds[what], way, edges, DRAWN * float(seen[k].view.form.radii[0]))
-            for n, by in off.items():
+        for k, way in ((i, 1), (j, -1)):
+            for n, by in onto([p for *_, p in paths[k][what]], twins[k][what], founds[what], way, edges, DRAWN * float(seen[k].view.form.radii[0]), what == "hair").items():
                 how, nth, _ = paths[k][what][n]
                 out[k == i][how][0].alone[nth] = by
     return out
@@ -453,6 +456,8 @@ KNOWN = "right eye", "left eye", "mouth", "right corner", "left corner", "chin"
 
 #: How near the edge of the face, in halves of its width, what is drawn on the skin is that comes to lie in it where the next view has nothing like it.
 DRAWN = .25
+#: How far from one another, in the same, two drawings of one part of a head may be where the views change, an ear, a lock.
+LIKE = .5
 
 
 def _nose(seen: tuple, lies: dict, parts: dict, i: int, j: int) -> tuple | None:

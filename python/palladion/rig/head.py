@@ -655,7 +655,7 @@ class Face(Acting):
         way, pairs, late = self._ways[how]
         again, self._art[how] = self._art.get(how, []), []
         self._edge = Edge([*again, *them], self.form)
-        bends = Added(self.form.edged(self._edge.within), (way.first if isinstance(way, UnderJaw) else way).second)
+        bends = Added(self.form.edged(self._edge.deep), (way.first if isinstance(way, UnderJaw) else way).second)
         self._ways[how] = way, *_ = self._stand.under(bends, self._lowest) if isinstance(way, UnderJaw) else bends, pairs, late
         self._sit(bends.first)
         for h, shape, M, t in again:
@@ -768,7 +768,7 @@ class Face(Acting):
     def _part_of(self, *key) -> Pair:
         """A value of this view's or of one beside it by so much as it goes there (`_go`), worked out once for all that reads it: `("left", what, sides, c)` what
         is left of a value of its own that goes to those `sides`; `("to", side, whether the other's, what, c)`; `("much", side, x or y)`; `("flat", side, what,
-        c)`, what of it is aside and goes as it gets narrower, None for a place itself; and as `Ending` counts it,
+        c)`, what of it is aside and goes as it gets narrower, None for a place itself, and `("shut", ...)` all of it as fast; and as `Ending` counts it,
         `("all", ...)` and `("ahead", ...)` like `"to"`, and `("steps", side, x or y)`."""
         if key not in self._by_side:
             self._by_side[key] = self._own(Pair())
@@ -790,12 +790,17 @@ class Face(Acting):
                 opened = what == self._on_skin and OPENED <= c < OPENED + len(self._opening())
                 left, raw = 1.0 - sum((near[k] if not opened or (by := self._opens_by(k)[0]) == 1 else by * near[k] for k in sides), 0.0), self._raw(what, c).node
                 value = left * raw.read("value", 0), left * raw.read("value", 1)
-            elif kind == "flat":
+            elif kind in ("flat", "shut"):
                 side, what, c = key
                 x, y = ((1.0 - c, float(c)) if what is None else (self._raw(what, c).node.read("value", k) for k in (0, 1)))
+                if kind == "shut":
+                    much = X.minimum(1.0, NARROWS * near[side])
+                    write(v.node, "value", (fold(much * x), fold(much * y)))
+                    continue
                 u, v_ = (1.0, 0.0) if _none(lean) else (X.cos(lean), X.sin(lean))
-                far = X.minimum(1.0, NARROWS * near[side]) * (u * x + v_ * y)
-                value = far * u, far * v_
+                much = X.minimum(1.0, NARROWS * near[side])
+                far, up = much * (u * x + v_ * y), X.smoothstep(much, over=(.6, 1.0)) * (u * y - v_ * x)  # and at last as low as narrow, not a hair
+                value = far * u - up * v_, far * v_ + up * u
             else:
                 side, others, what, c = key
                 b, much = self._next_views[side], near[side] if kind == "to" else 1.0 if kind == "all" else self._endings[side].steps(near[side])
@@ -883,7 +888,7 @@ class Face(Acting):
                         i = np.arange(len(rest)) - OPENING.start
                         flat *= np.clip(np.minimum(i, OPENING.stop - OPENING.start - 1 - i) / 3, 0, 1)[:, None]
                     columns.append(flat)
-                    values += [self._part_of("flat", side, what_, c) for what_, on_ in ((whose, live), (None, (0, 1))) for c in on_]
+                    values += [self._part_of("shut", side, what_, c) for what_, on_ in ((whose, live), (None, (0, 1))) for c in on_]
                 elif whose != "mouth" and (b.view.features.aside or not b.view.features.pieces):  # on the far side of the face: it gets narrower and has no width where that comes
                     of = whose.removesuffix(" look")
                     _, white, middle, at, _ = self._pieces[of][0]  # all of an eye together, to the middle of its white

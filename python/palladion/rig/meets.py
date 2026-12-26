@@ -100,7 +100,7 @@ class Toward:
         self.across, self.A, self.b, self.rest, self.other, self.M, self.t = across, A, b, rest, other, M, t
         self.off: Smooth | None = None  # how far each place is from any that the other drawing has there
         self.opened = slice(0), 1.0  # which of the other's values open its mouth, and how much of those it has beside the rest (`head.Face._opens_by`)
-        self.alone: dict = {}  # how far off the paths of the drawing are, by their numbers, that the other has none like and that go into the outline of both (`onto`)
+        self.alone: dict = {}  # how far off the paths of the drawing are, by their numbers, that are drawn by themselves and go somewhere of their own (`twins.onto`)
         self.ear = None  # what of the drawing goes behind the rest (`edge.Ear`), and how what is no painting goes there
         self.flat: Toward | None = None
         #: Where the two change places, half of the way: what is left of the drawing's own values, and these.
@@ -119,7 +119,7 @@ class Toward:
     def rows(self, verbs, points: np.ndarray, whole: bool, nth: int) -> np.ndarray:
         """The weights of the points of an outline, the `nth` of what is drawn. `whole`: it is a drawing by itself that lies under the rest of the head."""
         if nth in self.alone:
-            out = rows(verbs, points, self)
+            out = self.weights(points)  # a handle's by where it is, as how far off it is was found
             out[:, :2] += 2 * self.alone[nth]  # it is all there when the two are halfway
             return out
         if self.ear is None:
@@ -227,33 +227,7 @@ def _toward(its: Lies, other: Lies, between: Met, way: int, about: np.ndarray, h
     return out
 
 
-def onto(mine: Sequence, theirs: Sequence, between: Met, way: int, edges: Sequence[Met], near: float) -> dict:
-    """What is drawn on one view and not on the other, a nose of a line, the blush of a cheek on the far side, a lock before it, comes to lie in the outline
-    that both have where they change, if it is no farther than `near` from that: seen from the side a nose is the edge of the face. `mine`, `theirs`: the paths of
-    the two that go together, each its `Lies`, the path and its shape; `edges`: whose outlines count. Gives how far the points of the nth of mine are then
-    from where they would be."""
-    from scipy.spatial import cKDTree
-
-    lines = [a for m in edges for a in m.laid.outline]
-    if not lines or not mine:
-        return {}
-    size = lambda p: float(np.ptp(p, axis=0).max())  # noqa: E731
-    large = lambda them: max(range(len(them)), key=lambda i: float(np.prod(np.ptp(them[i][2].points, axis=0))), default=0)  # noqa: E731
-    small = lambda them: [(k, a) for k, a in enumerate(them) if k != large(them) and picture_of(a[1]) is None]  # noqa: E731
-    like = [(p.mean(0), size(p), _looks(h)) for _, (lies, h, shape) in small(theirs) for p in (lies.there(shape.points),)]
-    edge, out = cKDTree(np.concatenate([np.concatenate([a + (np.roll(a, -1, 0) - a) * u for u in (0, .25, .5, .75)]) for a in lines])), {}
-    for k, (lies, h, shape) in small(mine):
-        p, looks = lies.there(shape.points), _looks(h)
-        middle, s, half = between.other(p, way).mean(0), size(p), between.half(p, way)
-        if any(np.linalg.norm(at - middle) < max(.6 * max(t, s), .5 * near) and .4 < t / max(s, 1e-9) < 2.5 and np.abs(np.subtract(look, looks)).max() < .3 for at, t, look in like):
-            continue
-        far, on = edge.query(half)
-        if np.median(far) < near:
-            out[k] = (edge.data[on] - half) @ np.linalg.inv(lies.M).T
-    return out
-
-
-def _looks(h) -> tuple:
+def looks(h) -> tuple:
     """The colour of a path, its fill's or its line's, and which of the two it has."""
     fill, line = _colour(h, "fill"), _colour(h, "stroke")
     return (*fill[:3], 1.0) if fill[3] > 0 else (*line[:3], 0.0)
