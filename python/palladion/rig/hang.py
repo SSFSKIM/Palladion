@@ -45,6 +45,8 @@ PLACES = 8
 THICK = .075
 #: How much farther a thread that lies on a thigh goes with it round the knee, in shares of how thick it is there.
 ROUNDS = .6
+#: Between these shares of a thread's length before the knee it comes to lie on the thigh along all of it.
+NEAR = (.25, .6)
 #: How soft it comes to lie on something, in radians.
 SOFT = .06
 #: Lifted so far outwards by a leg, in radians, an edge that was drawn with a flare lies straight along it.
@@ -428,7 +430,7 @@ def _step(u: float) -> float:
 
 def leans(n, a, b, thick, long, side: int, m=X):
     """The least angle from straight down, outwards on this `side`, at which a thread of length `long` from the place `n` lies outside of a bone from `a` to `b`
-    that is `thick` to that side. A thread that lies on it goes along it, round its end, and hangs down from there."""
+    that is `thick` to that side. One that begins near the bone's end, or past it, goes round that and hangs down from there."""
     bx, by = side * (b[0] - a[0]), a[1] - b[1]
     lies = m.arctan2(bx, by)  # how the bone lies, 0 down and to a quarter turn level outwards
     size = m.sqrt(bx * bx + by * by + 1e-12)
@@ -437,9 +439,11 @@ def leans(n, a, b, thick, long, side: int, m=X):
     x, y = side * (b[0] - n[0]), n[1] - b[1]
     far = m.sqrt(x * x + y * y + 1e-12)
     end = m.arctan2(x, y) + m.arcsin(m.clip(thick / far, -1.0, 1.0))
-    over = m.clip((x * bx + y * by) / size + ROUNDS * thick, 0.0, long) / size
-    falls = m.arctan2(over * bx, over * by + long - over * size)
-    return m.minimum(m.minimum(along, end), falls)
+    ahead = (x * bx + y * by) / size
+    over = m.clip(ahead + ROUNDS * thick, 0.0, long) / size
+    falls, lies = m.arctan2(over * bx, over * by + long - over * size), m.minimum(along, end)
+    share = m.clip((ahead / long - NEAR[0]) / (NEAR[1] - NEAR[0]), 0.0, 1.0)
+    return m.minimum(lies, falls + (lies - falls) * share)
 
 
 def spreads(high, long, m=X):
