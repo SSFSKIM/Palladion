@@ -222,22 +222,23 @@ TEST(FormulaPlaceGpu, BothEvaluatorsAnswerWithTheFormulasPlaceAndSlopes) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
-// Functions that are their argument, but for its third power, where that is small: `sin(r) / r` reads them at the middle of a
-// ripple. Without codegen.cpp's odd_value and the interpreter's this fails on NVIDIA alone (an L4 with driver 615.71): its sine,
-// tangent and sinh are 0 below 4e-7 and off by 3e-3 at 4e-5; the others are right there. lavapipe passes either way; its tanh
-// alone is off, which NVIDIA's isn't, so that is the driver's still, and not asked for here.
-TEST(FormulaPlaceGpu, ASmallArgumentsSineIsThatArgument) {
+// Functions that are nearly their argument where that is small: `sin(r) / r` reads them at the middle of a ripple, and its slope
+// divides what they are off by twice. Without codegen.cpp's odd_value and the interpreter's this fails on NVIDIA alone (an L4
+// with driver 615.71): its sine, tangent and sinh are 0 below 4e-7 and off by 3e-3 of their value at 4e-5; the others are right
+// there. lavapipe passes either way. Its tanh is off, and NVIDIA's is not, so that is left to the driver and not asked here.
+TEST(FormulaPlaceGpu, TheSineOfASmallArgumentKeepsItsDigits) {
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "for engine.surfaces, which is Vulkan's";
   using Op = eval::ExprOp;
   std::vector<float> places;
-  for (double x = 1e-2; x > 1e-21; x /= 4) places.push_back(float(x)), places.push_back(0), places.push_back(-float(x)), places.push_back(0);
+  for (double x = .2; x > 1e-21; x /= 1.7) places.push_back(float(x)), places.push_back(0), places.push_back(-float(x)), places.push_back(0);
   const U count = U(places.size() / 2);
   struct Row {
     const char* name;
     std::function<eval::E(eval::Builder&, eval::E)> of;
     double (*want)(double);
     int slope;  // 0: the value, 1: how it changes with u
+    double (*room)(double) = [](double x) { return 5e-6 * std::abs(x); };
   };
   const auto call = [](Op op) { return [op](eval::Builder& b, eval::E x) { return b.op(op, x); }; };
   const Row rows[] = {
@@ -249,6 +250,10 @@ TEST(FormulaPlaceGpu, ASmallArgumentsSineIsThatArgument) {
       {"atan2", [](eval::Builder& b, eval::E x) { return b.op(Op::Atan2, x, b.constant(1)); }, [](double x) { return std::atan(x); }, 0},
       {"sinh", call(Op::Sinh), [](double x) { return std::sinh(x); }, 0},
       {"the slope of cosh", call(Op::Cosh), [](double x) { return std::sinh(x); }, 1},
+      {"sin(r) / r", [](eval::Builder&, eval::E x) { return eval::sin(x) / x; }, [](double x) { return std::sin(x) / x; }, 0, [](double) { return 5e-6; }},
+      // What rounding to 32 bits leaves of it is some 1e-7 / r.
+      {"the slope of sin(r) / r", [](eval::Builder&, eval::E x) { return eval::sin(x) / x; },
+       [](double x) { return std::abs(x) < 1e-3 ? -x / 3 : (std::cos(x) - std::sin(x) / x) / x; }, 1, [](double x) { return 1e-5 + 3e-7 / std::abs(x); }},
   };
   for (const Row& r : rows) {
     eval::Builder b;
@@ -260,7 +265,7 @@ TEST(FormulaPlaceGpu, ASmallArgumentsSineIsThatArgument) {
                                              [&](std::span<const A> at, A told) { return Push{0, at[0], 0, at[1], at[2], 0, told, count, 0}; }, (count + 63) / 64));
       for (U i = 0; i < count; ++i) {
         const double x = places[2 * i];
-        EXPECT_NEAR(got[9 * i + 3 * r.slope] / r.want(x), 1, 1e-4) << r.name << (tape ? ", tape" : ", kernel") << " at " << x;
+        EXPECT_NEAR(got[9 * i + 3 * r.slope], r.want(x), r.room(x)) << r.name << (tape ? ", tape" : ", kernel") << " at " << x;
       }
     }
   }

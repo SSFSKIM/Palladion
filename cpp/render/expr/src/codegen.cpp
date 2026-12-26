@@ -99,9 +99,14 @@ struct Walker {
     return T.sel(T.bin(Bin::Or, T.un(Un::IsNan, y), T.un(Un::IsNan, x)), nan, r);
   }
 
-  /// sin, tan and sinh, which are x itself where that is small, and nearer to it than the card's own: an L4's are 0 below 4e-7
-  /// and off by 3e-5 of x at 2^-8, where x is off by 5e-6 of itself at most. `sin(r) / r` has a hole without it.
-  V odd_value(ExprOp op, V x) { return T.sel(T.bin(Bin::FLt, T.un(Un::FAbs, x), T.flit(0x1p-8f)), x, T.call(op, x)); }
+  /// sin, tan and sinh, by the first two terms of their series where |x| < 2^-5, which are right to f32's last bit or two there.
+  /// The card's own may not be: an L4's are 0 below 4e-7 and off by 7e-6 of their value at 1e-2, so `sin(r) / r` had a hole at a
+  /// ripple's middle and a slope that is wrong around it. The interpreter's sinValue, tanValue and sinhValue are the same.
+  V odd_value(ExprOp op, V x) {
+    const V third = T.flit(op == ExprOp::Sin ? -1.0f / 6.0f : op == ExprOp::Tan ? 1.0f / 3.0f : 1.0f / 6.0f);
+    const V small = T.bin(Bin::FMul, x, T.bin(Bin::FAdd, T.flit(1.0f), T.bin(Bin::FMul, T.bin(Bin::FMul, x, x), third)));
+    return T.sel(T.bin(Bin::FLt, T.un(Un::FAbs, x), T.flit(0x1p-5f)), small, T.call(op, x));
+  }
 
   /// tanh saturated where f32's tanh is 1 (|x| >= 10), so a backend's overflowing form
   /// cannot make it NaN; a signed zero and NaN pass through.

@@ -82,10 +82,12 @@ float modValue(float a, float b, out float k) {
     return r == 0.0 ? (signbit_(b) ? -0.0 : 0.0) : r;
 }
 
-// sin, tan and sinh, which are x itself where that is small, and nearer to it than the card's own (codegen.cpp's odd_value).
-float sinValue(float x) { return abs(x) < 0x1p-8 ? x : sin(x); }
-float tanValue(float x) { return abs(x) < 0x1p-8 ? x : tan(x); }
-float sinhValue(float x) { return abs(x) < 0x1p-8 ? x : sinh(x); }
+// sin, tan and sinh, by the first two terms of their series where x is small and a card's own may be 0 or lose its digits
+// (codegen.cpp's odd_value).
+float oddValue(float x, float third, float own) { return abs(x) < 0x1p-5 ? x * (1.0 + x * x * third) : own; }
+float sinValue(float x) { return oddValue(x, -1.0 / 6.0, sin(x)); }
+float tanValue(float x) { return oddValue(x, 1.0 / 3.0, tan(x)); }
+float sinhValue(float x) { return oddValue(x, 1.0 / 6.0, sinh(x)); }
 
 // tanh saturated where f32's tanh is 1 (|x| >= 10), so a backend's overflowing form
 // cannot make it NaN; a signed zero and NaN pass through.
