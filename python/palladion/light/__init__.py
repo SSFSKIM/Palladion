@@ -63,7 +63,7 @@ HOLLOW = .4
 #: said to be, and how blurred by the way there, a Gaussian's width as a share of that height; and how far that goes at the most, and is
 #: seen, in such heights.
 LAYER_LIES, LAYER_BLUR, LAYER_FAR, LAYER_REACH = .4, .12, 1.5, 5.0
-#: A sheet of paper lies as high over what is under it as it is thick, or as this share of how large it is.
+#: What throws its outline, as a sheet of paper does, lies this share of how large it is over what is under it.
 SHEET_LIES = .04
 # Of an image of marks: as many pixels as the brush's size is long, but no more than a frame of 4K shows of it, and some even so.
 _PIXELS, _HAIRS, _LINES, _LEAST = 1400, 1024, 2160, 16
@@ -1176,7 +1176,7 @@ def _cast(core, nodes: list) -> None:
                     light.shadowed = on.said.shadow.value
             ways = [] if not body.drawn or on.form is not None and not on.form._throws else body.limbs(tuple(order[id(body)]))[k] if body.thing is None else body.limb if stands[body][1] is node else []
             if ways and body.thing is None and not body.filled_by(k):
-                high = max(_thickest(ways), SHEET_LIES * max(np.ptp(np.vstack(body.lines[k]), 0)))
+                high = SHEET_LIES * float(max(np.ptp(np.vstack(body.lines[k]), 0)))
                 thrown.append(_Thrown(of, functools.partial(_sheet, node, high * size, made.setdefault((id(body), id(node), "sheet"), {})), high * LAYER_REACH / SHADOW_REACH * body.scale,
                                       goes, box, high * LAYER_REACH / SHADOW_REACH * _size_of(m), body.turns))
             elif (thick := _thickest(ways) * body.scale) > (0 if body.thing is None else least):
