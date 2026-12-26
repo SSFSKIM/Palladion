@@ -44,3 +44,16 @@ A step twice as long (.24 cells) keeps the same, so steps are now set by .22.
 ## Bricks that come and go, in levels
 
 `levels.slang`, `levels.py`. The finest level lies about the stuff, a brick of 8³ wider; each coarser one wraps the finer a brick wider, with cells and steps twice as long; there is no box. A level is whole also beneath the finer one, whose means are written into it, so new bricks take their flow from the level above and bricks that go leave nothing to do. What a fine brick lacks at its edge is mixed from the coarser level in space and time, the second moments' part that isn't the speed's own scaled by one half. Speeds pass between levels without a mark: the ring rises through them and keeps more than in the box. The step follows the present fastest speed. The stuff's cells may be half as long as the flow's (`fine=1`). Every number is the same on memory filled with NaN.
+
+On the L4 beside other jobs, stuff's cells half the flow's:
+
+| | stuff's cells | bricks of 8³ at the end, finest first | cell steps a frame | card a second of film, mean over the film |
+|---|---|---|---|---|
+| chimney, 2 s | 7 cm (flow 7) | 611, 323, 219, 151 | 10 M | .13 s (dense: 7.6) |
+| chimney, 5 s | 3.5 cm (flow 7) | 8193, 2508, 981, 397, 206 | 38 M | 1.6 s |
+| heap, 4 s | 5 cm (flow 10) | 10239, 2823, 997, 376, 180 | 42 M | 2.7 s |
+| thread, 4 s | 1.5 mm (flow 3) | 6533, 2248, 920, 456, 268 | 70 M | 3.4 s |
+
+No dispatch held the card longer than .22 ms, but the look's. Finer stuff on the same flow gives the chimney threads and rags that weren't there, for a small part of what a finer flow costs; the thread sends a closed ring ahead of itself, waves, and breaks into curls. What now costs most is the stuff's way (`carry`, 64 places a cell).
+
+**The choice: moments, on bricks that come and go, in levels, with finer cells for the stuff.** It keeps the most spin, is the fastest by far, sums nothing over the whole, and needs no box.
