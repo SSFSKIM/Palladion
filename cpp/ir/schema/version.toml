@@ -74,5 +74,6 @@
 #     light through (no new fields).
 # 72 (likewise): a surface that shuts a space in, which a camera inside sees from within: Surface.closed, closed_box.
 # 73 (likewise): a surface whose points go on from where its source puts them: Surface.bend.
-version = 73
+# 74 (likewise): light through a thin sheet: Translucency and TranslucentColor with their images, and Surface.own_through.
+version = 74
 fingerprint = "80d37307d79a7cfffe089b35824aeb008729c041d14fe5f8c2dbf5551c397d33"

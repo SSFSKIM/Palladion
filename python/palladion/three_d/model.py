@@ -152,6 +152,8 @@ def _surface(piece: gltf.Piece, name: str, key: str, hidden: bool) -> ModelSurfa
         m.color, 0.0 if hidden else m.opacity, m.metalness, m.roughness)
     if any(m.emission):
         node.emission = m.emission
+    if m.through is not None:
+        (node.translucency, node.translucent_color), node.own_through = m.through, False
     laid: dict = {}
     for image in m.images:  # one definition for the images that are one picture in one place
         same = id(image.pixels), image.place, image.wrap, image.pixelated

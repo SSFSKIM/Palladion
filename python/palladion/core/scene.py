@@ -1264,6 +1264,8 @@ class _Emitter:
                 fb.SurfaceAddShader(b, self.node_index[id(n.shader)])
             if bend is not None:
                 fb.SurfaceAddBend(b, bend)
+            if not n.own_through:
+                fb.SurfaceAddOwnThrough(b, False)
             return fb.NodeKind.Surface, fb.SurfaceEnd(b)
         if isinstance(n, N.Camera):
             fb.CameraStart(b)

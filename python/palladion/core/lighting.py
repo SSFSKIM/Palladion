@@ -618,7 +618,17 @@ def _mean_color(start: _Start, n: N.Surface, pictures: dict) -> np.ndarray:
     if share > 0:
         stops = np.array([c for c, _ in n.color_by.stops])
         mean = mean + share * np.where(stops <= 0.04045, stops / 12.92, ((stops + 0.055) / 1.055) ** 2.4).mean(axis=0)
-    return np.clip(mean, 0.0, 1.0)
+    mean = np.clip(mean, 0.0, 1.0)
+    if (through := min(max(float(start.component(n, N.P.Translucency, 0)), 0.0), 1.0)) > 0:  # and on its other side
+        sent = np.array([float(start.component(n, N.P.TranslucentColor, k)) for k in range(3)])
+        for m in n.maps:
+            pixels = m.paint.node.pixels
+            if m.kind == "translucency":
+                through *= A_VIDEO if pixels is None else float(pixels[..., 3].mean()) / 255
+            elif m.kind == "translucent_color":
+                sent = sent * (A_VIDEO if pixels is None else mean_light(pixels, False))
+        mean = (1 - through) * mean + through * np.clip(sent * mean if n.own_through else sent, 0.0, 1.0)
+    return mean
 
 
 class _AtPoint(_Start):

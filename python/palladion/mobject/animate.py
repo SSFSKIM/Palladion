@@ -1922,17 +1922,34 @@ class _View:
             to[id(node), prop] = node, prop, tuple(map(fold, value))
         self.__dict__.setdefault("_casts_become", []).append(said)
 
-    # A surface's roughness and metalness (three_d/coloring.py), the same way.
+    # A surface's roughness, metalness and translucency (three_d/coloring.py), the same way.
     def _shine(self, name: str):
         return self._get_number(name)
 
     def _set_shine(self, name: str, value) -> None:
-        from palladion.three_d.images import shone
+        from palladion.three_d.images import SAID, shone
 
+        said = SAID.get(name, name)
         if self._real._shine(name) is None or shone(self._real.node, name) is not None or not (isinstance(fold(value), (int, float)) or is_expr(fold(value))):
-            raise NotImplementedError(f"`.animate` sets the {name} of {self._real!r}: from a number to a number, not from or "
-                                      f"to an image yet. Give it the image before the timeline, `it.set({name}=...)`")
+            raise NotImplementedError(f"`.animate` sets the {said} of {self._real!r}: from a number to a number, not from or "
+                                      f"to an image yet. Give it the image before the timeline, `it.set({said}=...)`")
         self._values[name] = (fold(value),)
+
+    # And the colour of the light that goes through a thin one.
+    def _through_color(self):
+        from palladion.theme.colors import linear_to_srgb
+
+        node, said = self._real.node, self._values.get("translucent_color")
+        return self._real._through_color() if said is None or node.own_through else linear_to_srgb(said)
+
+    def _set_through_color(self, value) -> None:
+        from palladion.theme.colors import color, srgb_to_linear
+        from palladion.three_d.images import ImagePaint
+
+        if self._real.node.own_through or isinstance(self._real._through_color(), ImagePaint) or value is None or isinstance(value, ImagePaint):
+            raise NotImplementedError(f"`.animate` sets the translucent_color of {self._real!r}: from a colour to a colour, not from or to an image "
+                                      "or the surface's own colour yet. Give it a colour before the timeline, `it.set(translucent_color=...)`")
+        self._values["translucent_color"] = tuple(map(fold, srgb_to_linear(color(value))))
 
     # -- the clips ----------------------------------------------------------------------------
     def _changes(self, builder: AnimationBuilder, index: int, count: int) -> list[Change]:

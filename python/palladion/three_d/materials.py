@@ -44,6 +44,7 @@ def wear_material(node, what: str, material, color=None) -> None:
     from .images import tidy
 
     node.color_by, node.maps, node.cut, node.lines = None, (), 0.0, None
+    node.translucency, node.translucent_color, node.own_through = 0.0, (1.0, 1.0, 1.0), True
     tidy(node)
     node.shader = material.node
     if not material._own and (given := material._bounces):
