@@ -72,6 +72,54 @@ TEST(ImagesGpu, AColourIsTheImageAtEachPlace) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// A round thing has slender triangles, several to a pixel, and the middle of a pixel lies beside most of those that it sees. What
+// they wear lies there as on the same sheet of two triangles: a border across them is not frayed along them.
+TEST(ImagesGpu, ASlenderTriangleWearsWhatLiesBesideIt) {
+  PLD_GPU_OPEN(dev, tk::options());
+  Films films(*dev);
+  Sheets s;
+  const auto image = s.image(16, 16, [](U, U y) { return y / 4 % 2 ? std::array<U, 4>{200, 30, 40, 255} : std::array<U, 4>{230, 225, 210, 255}; });
+  const auto stops = scene::make_stop_list({{0, {.9f, .1f, .1f, 1}}, {.4f, {.1f, .8f, .2f, 1}}, {1, {.2f, .3f, 1, 1}}}, schema::Interpolation::OkLab, false);
+  constexpr U kStrips = 113;  // over 48 pixels
+  std::vector<double> p, n, uv;
+  std::vector<U> at;
+  for (U i = 0; i <= kStrips; ++i)
+    for (const double y : {-1., 1.}) {
+      const double x = 2. * i / kStrips - 1;
+      p.insert(p.end(), {x, y, 0}), n.insert(n.end(), {0, 0, 1}), uv.insert(uv.end(), {(x + 1) / 2, (y + 1) / 2});
+      if (y > 0 && i > 0) at.insert(at.end(), {2 * i - 2, 2 * i, 2 * i + 1, 2 * i - 2, 2 * i + 1, 2 * i - 1});
+    }
+  flatbuffers::FlatBufferBuilder fb;
+  fb.Finish(schema::CreateMeshDataDirect(fb, &p, &n, &uv, &at));
+  const auto strips = s.keep(fb), square = s.square({0, 0, 1}, true);
+  for (const Path& path : paths(*dev))
+    for (const bool wears : {true, false}) {
+      SCOPED_TRACE(std::string(path.name) + (wears ? ", an image" : ", a colour by its height"));
+      const auto draw = [&](ir::Hash mesh) {
+        scene::Draw3 d = sheet(mesh, !wears);
+        d.translucent = path.lists;
+        if (wears) {
+          d.maps.push_back(on(Kind::Color, image));
+        } else {
+          d.color_by = scene::ValueColor{schema::SurfaceValue::Y, -.8f, .9f, stops};
+          d.material.base_color = {0, 0, 0, 1};
+        }
+        return d;
+      };
+      const Bytes got = films.picture(s, {draw(strips)}, path.how), want = films.picture(s, {draw(square)}, path.how);
+      ASSERT_EQ(got.size(), want.size());
+      int worst = 0;
+      for (U y = 9; y < 55; ++y)  // the square is 48 px a side round the middle
+        for (U x = 25; x < 71; ++x)
+          for (U c = 0; c < 3; ++c) {
+            const std::size_t k = (std::size_t(y) * kWidth + x) * 4 + c;
+            worst = std::max(worst, std::abs(int(got[k]) - int(want[k])));
+          }
+      EXPECT_LE(worst, 2);
+    }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // A sky's picture behind everything: each pixel has what lies its way, wherever the camera looks and however the sky is turned.
 TEST(ImagesGpu, ASkysPictureLiesAllRound) {
   PLD_GPU_OPEN(dev, tk::options());
@@ -172,7 +220,7 @@ TEST(ImagesGpu, EachKindIsAsTheMaterialWithItsNumbers) {
   const auto bare = s.square({0, 0, 1}, false), mesh = s.square({0, 0, 1}, true), flat = s.square({0, 0, 1}, true, true);
   const auto code = [](double c) { return linear_of(c / 255); };
   scene::Draw3 base = sheet(bare);
-  base.material = {{.45f, .35f, .25f, 1}, .8f, .9f, {.1f, .08f, .04f}};
+  base.material = {{.45f, .35f, .25f, 1}, .8f, .9f, {.1f, .08f, .04f}, 4};
   struct Look {
     const char* name;
     std::vector<scene::SurfaceMap> maps;
@@ -188,6 +236,8 @@ TEST(ImagesGpu, EachKindIsAsTheMaterialWithItsNumbers) {
       {"colour", {second}, [&](auto& d) { d.material.base_color = {float(.45 * code(188)), float(.35 * code(100)), float(.25 * code(220)), 1}; }},
       {"metal and roughness", {on(Kind::MetalRoughness, s.plain(9, 128, 64))}, [](auto& d) { d.material.roughness *= 128 / 255.f, d.material.metalness *= 64 / 255.f; }},
       {"emission", {on(Kind::Emission, s.plain(50, 200, 255))}, [&](auto& d) { d.material.emission = {float(.1 * code(50)), float(.08 * code(200)), .04f}; }},
+      {"specular", {on(Kind::Specular, s.plain(9, 9, 9, 51))}, [](auto& d) { d.material.specular *= .2f; }},
+      {"metal and roughness, specular", {on(Kind::MetalRoughness, s.plain(9, 128, 64)), on(Kind::Specular, s.plain(9, 9, 9, 51))}, [](auto& d) { d.material.roughness *= 128 / 255.f, d.material.metalness *= 64 / 255.f, d.material.specular *= .2f; }},
       {"a level normal", {on(Kind::Normal, s.plain(128, 128, 255))}, [](auto&) {}},
       {"no alpha", {[&] { auto m = alpha; m.alpha = false; return m; }()}, [](auto&) {}},
       {"alpha", {alpha}, [](auto& d) { d.material.base_color[3] = .4f, d.translucent = true; }},
@@ -205,7 +255,7 @@ TEST(ImagesGpu, EachKindIsAsTheMaterialWithItsNumbers) {
         if (std::string(look.name) != "a level normal" && std::string(look.name) != "no alpha") {
           scene::Draw3 c = base;
           c.translucent = a.translucent;
-          EXPECT_GT(most(with, films.picture(s, {c}, path.how)), 8) << "the image does not show";
+          EXPECT_GT(most(with, films.picture(s, {c}, path.how)), std::string(look.name) == "specular" ? 3 : 8) << "the image does not show";  // of a metal it takes little
         }
       }
   // Occlusion takes from the light of all sides and leaves the lamp's: as a sky so much darker.

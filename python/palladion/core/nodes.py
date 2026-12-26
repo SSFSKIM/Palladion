@@ -1180,7 +1180,7 @@ class PaintUse:
 
 SURFACE_MAPS = {"color": fb.SurfaceMapKind.Color, "metal_rough": fb.SurfaceMapKind.MetalRoughness,
                 "normal": fb.SurfaceMapKind.Normal, "occlusion": fb.SurfaceMapKind.Occlusion,
-                "emission": fb.SurfaceMapKind.Emission, "cut": fb.SurfaceMapKind.Cut}
+                "emission": fb.SurfaceMapKind.Emission, "cut": fb.SurfaceMapKind.Cut, "specular": fb.SurfaceMapKind.Specular}
 
 
 @dataclass(frozen=True)
@@ -2256,7 +2256,8 @@ class Surface(Node):
     color_by_share = Prop(P.ColorByShare, 1)  # of its colour, what `color_by` gives; the rest is `base_color`
     trim_start = Prop(P.TrimStart, 1)
     trim_end = Prop(P.TrimEnd, 1)
-    specular, coat, coat_roughness, anisotropy, anisotropy_turn = _Later(), _Later(), _Later(), _Later(), _Later()
+    specular = Prop(P.Specular, 1)  # how much white gloss it has: 1 that of paint, glass or skin; a metal has its own
+    coat, coat_roughness, anisotropy, anisotropy_turn = _Later(), _Later(), _Later(), _Later()
     sheen, sheen_roughness, strand, scale_tilt, lights_others = _Later(), _Later(), _Later(), _Later(), _Later()
 
     def __init__(self, fn: Callable | None = None, *children: Node, u_range=(0.0, 1.0), v_range=(0.0, 1.0),
@@ -2516,6 +2517,11 @@ class Light(Node):
     alike. A thing that the lamp doesn't light stands in nobody's way either: it throws no shadow of this lamp.
     `casts_shadows="all"` has everything throw one, whether or not the lamp lights it, and a list of nodes has those.
 
+    `specular` and `diffuse` multiply, each by itself, what of the light glints and what of it lights the matte part of
+    things: 0 takes it away, 1 is the light there is. A lamp with `diffuse=0` only sets glints; one with `specular=0` lights
+    a polished thing without a spot on it. Of a sky or an environment `specular` is how bright it is mirrored: a sky with
+    both at 0 is seen and lights nothing.
+
     A scene has one sky or environments, and one fill. `casts_shadows=True`: what a sun or a rectangle lights has
     shadows, on the machines that draw them; False: it has none. Of a sky or an environment: things darken what they
     shut it out from, corners, the ground under a table, a room; without it, it arrives everywhere, but for a scene with
@@ -2527,11 +2533,12 @@ class Light(Node):
     color = LightColor(P.LightColor, 3)
     illuminance = Prop(P.Illuminance, 1)
     power = Prop(P.Power, 1)
-    filled = False  # whether the scene fills what this one leaves dark (`lighting.default_lamps`): for the lamps of `P.Lamp`
     radius = Prop(P.LampRadius, 1)
     cone = Prop(P.ConeAngle, 1)
     softness = Prop(P.ConeSoftness, 1)
-    specular, diffuse = _Later(), _Later()
+    specular = Prop(P.LightSpecular, 1)
+    diffuse = Prop(P.LightDiffuse, 1)
+    filled = False  # whether the scene fills what this one leaves dark (`lighting.default_lamps`): for the lamps of `P.Lamp`
     horizon = SkySide(P.HorizonColor, _horizon)
     ground = SkySide(P.GroundColor, lambda over: [0.15 * (c + h) for c, h in zip(over, _horizon(over), strict=True)])
 

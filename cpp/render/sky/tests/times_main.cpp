@@ -2,12 +2,14 @@
 //
 //   pld-sky-times PACKAGE FRAMES [WIDTH HEIGHT [STEPS [GROUP]]]
 //       FRAMES: first-last. STEPS: past 1, blurred as a film's
-//       frames are. GROUP: one of sky.h's qualities, or of shadows.h's rays. A line of JSON on standard output: of the frames in which
+//       frames are. GROUP: choose.h's. A line of JSON on standard output: of the frames in which
 //       no key view was lit, each node's milliseconds, the middle of theirs, and each pass's; and
 //       the middle of what the key views cost, where one was; the mean of all frames, and the slowest; and how many of each kind of
 //       structure and of key views were built in one; and each node by itself, where a frame has several of a kind; and what
 //       asked for a frame again, with how much; and what each node of the last frame reported. UNLIT=1: without shadows, as if the device had no rays. PLD_PRESET=<name>: another than
 //       "preview"; a master evaluates formulas by kernels of their own.
+//       MIRROR: one of mirror.h's qualities. BESIDE=0: what is mirrored is not shared with the frames beside each; else their records are kept
+//       from frame to frame, and each makes the one that is new to it.
 //       PLD_LEAST: goes through FRAMES so many times and counts the least of each frame's times, on a card that others use too.
 //       EDGES: from how much on a sharp frame's edges are cleaned, one of view.h's kEdgeContrasts.
 #include <chrono>
@@ -15,10 +17,11 @@
 #include <map>
 #include <numeric>
 
+#include "palladion/graph/neighbours.h"
 #include "palladion/ir/container.h"
 #include "palladion/render/source/package.h"
-#include "palladion/render/shadows/shadows.h"
 #include "palladion/render/source/setup.h"
+#include "choose.h"
 #include "palladion/render/view3d/lit.h"
 #include "world.h"
 
@@ -61,15 +64,26 @@ TEST(Package, Times) {
   const U steps = number(4, 1);
   parts.lit = !std::getenv("UNLIT"), parts.two_views = steps > 1, parts.rows = brought.rows, parts.shaders = brought.shaders, parts.formulas = brought.formulas;
   const char* const named = std::getenv("PLD_PRESET");
-  loop::EngineJob job = source::make_job(*dev, ir::Hash{}, named ? named : "preview", [&](schema::PresetT& preset) {
+  const std::function<void(schema::PresetT&)> change = [&](schema::PresetT& preset) {
     auto& s = *preset.settings;
     s.output_width = number(2, 1920), s.output_height = number(3, 1080), s.shutter_steps = steps, s.shutter_angle = steps > 1 ? 180 : s.shutter_angle;
-    for (auto& line : preset.class_preferences)
-      if (const char* edges = std::getenv("EDGES"); edges && view3d::cleans(line->node))
-        line->implementations = {view3d::edge_group(std::strtof(edges, nullptr))};
-      else if (group.starts_with("shared_rays") ? (line->node == shadows::kLampSharesKind || line->node == shadows::kLampSharesFromFirst) : !group.empty() && (line->node == kSkyLight || line->node == kSkyNow || line->node == kKeyLight))
-        line->implementations = {group};
-  }, parts);
+    choose(preset, group);
+    const char* const mirror = std::getenv("MIRROR");
+    const char* const edges = std::getenv("EDGES");
+    for (auto& line : preset.class_preferences) {
+      if (edges && view3d::cleans(line->node)) line->implementations = {view3d::edge_group(std::strtof(edges, nullptr))};
+      if (mirror && (line->node == kSkyMirror || line->node == kMirrorRays)) line->implementations = {mirror};
+      if (line->node != graph::kRecord) continue;
+      if (const char* const beside = std::getenv("BESIDE"); beside && std::string_view(beside) == "0") line->implementations.clear();
+      else if (mirror) line->implementations = {mirror};
+    }
+  };
+  loop::EngineJob job = source::make_job(*dev, ir::Hash{}, named ? named : "preview", change, parts);
+  if (const auto shaders = source::brought_by(scene).shaders) {
+    job.registry = source::add_shaders(*job.registry, shaders);
+    job.preset = source::make_preset(named ? named : "preview", *job.registry, *dev, change);
+    job.pipelines = source::warm_pipelines(*job.registry, *job.preset, *dev, job.pipelines.get());
+  }
   const auto store = std::make_shared<view3d::TestStore>(*dev);
   source::PackageSource source(std::make_shared<source::SceneWorkers>(scene), frames, job.registry, job.preset, store,
                                graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false, steps > 1}, source::ViewBounds::Whole, source::Positions::Frames);
@@ -105,6 +119,7 @@ TEST(Package, Times) {
     ctx.graph = f->graph.get(), ctx.canonical = f->canonical.get(), ctx.plan = f->plan.get();
     ctx.registry = job.registry, ctx.preset = job.preset.get(), ctx.resolver = &resolver, ctx.capacities = &capacities;
     ctx.pipelines = job.pipelines, ctx.device = dev.get(), ctx.frame = f->contexts.front()->context();
+    ctx.frame_at = [&](std::int32_t offset) -> const void* { return f->neighbours.at(0).at(offset)->context(); };
     ctx.node_frame = [&](const ir::Hash& node) -> const void* {
       const auto it = f->others.find(node);
       return it == f->others.end() ? nullptr : it->second->context();
@@ -134,7 +149,7 @@ TEST(Package, Times) {
       for (const auto& [name, ns] : times) {
         const std::string node = name.substr(0, name.find('#')), pass = name.substr(std::min(name.find('.', name.find('#')), name.size()));
         of[node] += double(ns) / 1e6, sum += double(ns) / 1e6;
-        own[name.substr(0, name.size() - pass.size())] += double(ns) / 1e6;
+        own[std::getenv("PLD_EACH") ? name : name.substr(0, name.size() - pass.size())] += double(ns) / 1e6;
         one[node + pass] += double(ns) / 1e6;
       }
       const bool lit = std::ranges::any_of(times, [](const auto& t) { return t.first.starts_with(kKeyLight); });
@@ -179,7 +194,7 @@ int main(int argc, char** argv) {
   testing::InitGoogleTest(&argc, argv);
   for (int k = 1; k < argc; ++k) palladion::render::sky::test::args.emplace_back(argv[k]);
   if (palladion::render::sky::test::args.size() < 2) {
-    std::cerr << "usage: pld-sky-times PACKAGE FIRST-LAST [WIDTH HEIGHT [STEPS [GROUP]]]   (PLD_WARM=<seconds> first)\n";
+    std::cerr << "usage: pld-sky-times PACKAGE FIRST-LAST [WIDTH HEIGHT [STEPS [GROUP]]]   (PLD_WARM=<seconds> first; PLD_EACH=1: the passes of each node)\n";
     return 2;
   }
   return RUN_ALL_TESTS();

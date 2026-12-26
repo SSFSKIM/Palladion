@@ -101,8 +101,10 @@ void register_under_surfaces(graph::Registry&);
 
 /// The kinds and the three forms; after register_today_kinds.
 void register_surfaces_kind(graph::Registry&);
-/// Their implementation, for Vulkan alone. A hit on a surface given as a formula is moved along its line of sight onto the
-/// formula, whose slopes there give the normal; the interpreter of formulas answers, group "tape".
+/// Their implementations, by the name of surfaces_implementation. On Vulkan a hit on a surface given as a formula is moved along
+/// its line of sight onto the formula, whose slopes there give the normal; the interpreter of formulas answers, group "tape". On
+/// Metal such a surface is what its triangles are.
+std::string surfaces_implementation(gpu::DeviceClass);
 void register_surfaces(graph::Registry&);
 /// The same by the formulas' own kernels, group "kernel" (exprnodes/node.h has the two evaluators): for every kind above that
 /// is registered by then.

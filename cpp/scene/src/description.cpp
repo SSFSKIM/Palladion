@@ -298,7 +298,8 @@ bool only_dims(const Scene3& s) {
     for (const LampValue& v : l.value.values) {
       if (ir::same_light(v, LampValue{})) continue;
       if (!first) first = &v;
-      if (v.direction != first->direction || v.place != first->place || v.at != first->at || v.radius != first->radius || v.angle != first->angle || v.softness != first->softness) return false;
+      if (v.direction != first->direction || v.place != first->place || v.at != first->at || v.radius != first->radius || v.angle != first->angle || v.softness != first->softness ||
+          v.specular != first->specular || v.diffuse != first->diffuse) return false;
     }
     return true;
   });

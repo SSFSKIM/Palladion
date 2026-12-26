@@ -4,7 +4,7 @@
 // The colours of a lit surface go in as stated and come out as light.
 //
 // A draw's images are entries among the draws' records (abi.h, ImageHead and SurfaceImage): the first is of what its
-// corners hold, and one follows for each kind in meta.x, in the order of the kinds, one for the lines, and those of the
+// corners hold, and one follows for each kind in meta.x and then in its own furtherKinds, in the order of the kinds, one for the lines, and those of the
 // cutters that take part of it away. A draw without images has the first one, too, where kFlagMore or kFlagOpened is set.
 #pragma once
 #include "palladion/light_colour.slang"
@@ -17,7 +17,7 @@ static const uint kFlagOpened = 4096u;  // likewise: cutters take part of it awa
 static const uint kWearsShader = 8192u;   // of meta.x
 static const uint kFirstImageFrom = 14u, kImagesARecord = 5u;  // of meta.x, above every flag: the record (prepare.h)
 static const uint kCutKind = 32u;   // among them, 1 << ImageKind.Cut
-enum ImageKind : uint { Color = 0, MetalRough = 1, Normal = 2, Occlusion = 3, Emission = 4, Cut = 5 };
+enum ImageKind : uint { Color = 0, MetalRough = 1, Normal = 2, Occlusion = 3, Emission = 4, Cut = 5, Specular = 6 };
 
 struct CutterShapes {
     uint shape[4];  // package.fbs, CutterShape
@@ -95,7 +95,7 @@ PER_PIXEL uint cutCover(Look d, DrawRec* draws, Corners t, uint2 pixel, float2 s
 PER_PIXEL uint openCover(Look d, DrawRec* draws, Corners t, uint2 pixel, float2 size) {
     SurfaceImage* entry = entriesOf(d, draws);
     const ImageHead head = *(ImageHead*)entry;
-    entry = entry + 1u + countbits(d.meta.x >> 2 & kImageKinds) + (head.bits & kHeadLines);
+    entry = entry + 1u + countbits(d.meta.x >> 2 & kImageKinds) + countbits(furtherKinds(head)) + (head.bits & kHeadLines);
     const CutterShapes shapes = *(CutterShapes*)entry;
     CutterPlace* places = (CutterPlace*)(entry + 1);
     float3 wx, wy;
@@ -137,12 +137,14 @@ PER_PIXEL float3 skyAlong(SurfaceImage m, float3 way, float3 wx, float3 wy) {
 // sides that does not arrive. True where an image leans the surface: `normal` is then its normal in the scene. `onto`: the
 // surface is seen where its corners have the shares `moved`, and not where the triangle is (moved_place.slang), and its normal
 // there, without an image, is `upright`.
+PER_PIXEL bool wearImagesAt(inout Look d, Placed place, DrawRec* draws, Corners t, float3 past, float3 wx, float3 wy, out float3 normal, bool onto = false, float3 upright = 0.0);
 PER_PIXEL bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t, float2 p, float2 size, out float3 normal, bool onto = false, float3 moved = 0.0, float3 upright = 0.0) {
     float3 wx, wy, w = sharesAt(t, p, size, wx, wy);
-    if (onto) w = moved;
-    const float3 past = w;
-    if (!onto) w = max(w, 0.0);  // a pixel's centre may lie outside of what it sees
-    w /= max(w.x + w.y + w.z, 1e-30);
+    return wearImagesAt(d, place, draws, t, onto ? moved : w, wx, wy, normal, onto, upright);
+}
+// The same where the corners' shares are `past`, averaged over what `wx` and `wy` change them by.
+PER_PIXEL bool wearImagesAt(inout Look d, Placed place, DrawRec* draws, Corners t, float3 past, float3 wx, float3 wy, out float3 normal, bool onto, float3 upright) {
+    const float3 w = onto ? past : nearestIn(past, wx, wy);  // a pixel's centre may lie outside of what it sees
     normal = 0.0;
 
     SurfaceImage* entry = entriesOf(d, draws);
@@ -153,7 +155,7 @@ PER_PIXEL bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t,
         return false;
     }
     if (head.value != 0u) {
-        const uint apart = head.bits >> kHeadStride;
+        const uint apart = head.bits >> kHeadStride & 0xffu;
         const float3 n = float3(asfloat(t.vertices[head.value + apart * t.at.x]), asfloat(t.vertices[head.value + apart * t.at.y]),
                                 asfloat(t.vertices[head.value + apart * t.at.z]));
         const float at = saturate(dot(n, w) * head.scale + head.shift) * 255.0;
@@ -169,8 +171,12 @@ PER_PIXEL bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t,
     bool leans = false;
     uint have = 2u;
     float2 uv = 0.0, ux = 0.0, uy = 0.0;
-    for (uint kinds = d.meta.x >> 2 & kImageKinds & ~kCutKind; kinds != 0u; kinds &= kinds - 1u) {
+    // The cut's entry is the last of the flags' kinds, and nothing here reads it.
+    const uint told = d.meta.x >> 2 & kImageKinds;
+    const uint further = furtherKinds(head);
+    for (uint kinds = further == 0u ? told & ~kCutKind : told | further; kinds != 0u; kinds &= kinds - 1u) {
         const SurfaceImage m = *++entry;
+        if ((kinds & ~(kinds - 1u)) == kCutKind) continue;
         if ((m.bits & 1u) != have) {
             have = m.bits & 1u;
             const float2 a = cornerUv(head, t.at.x, have), b = cornerUv(head, t.at.y, have) - a,
@@ -224,11 +230,14 @@ PER_PIXEL bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t,
                 d.emission.rgb *= c.rgb;
                 if (emissionTurnsAtPixel(d.meta.x)) d.emission.rgb = toLight(d.emission.rgb);
                 break;
+            case ImageKind::Specular:
+                d.params.w = specularOf(d) * c.a - 1.0;
+                break;
             default: break;
         }
     }
     if ((head.bits & kHeadLines) != 0u) {  // a formula's, whose u and v are one set
-        const SurfaceLines l = *(SurfaceLines*)(entriesOf(d, draws) + 1 + countbits(d.meta.x >> 2 & kImageKinds));
+        const SurfaceLines l = *(SurfaceLines*)(entriesOf(d, draws) + 1 + countbits(d.meta.x >> 2 & kImageKinds) + countbits(furtherKinds(head)));
         const float2 a = cornerUv(head, t.at.x, 0u), b = cornerUv(head, t.at.y, 0u) - a,
                      c = cornerUv(head, t.at.z, 0u) - a;
         // Lines run on past the triangle's edge, or they would break where two meet. Where a triangle is seen so much from

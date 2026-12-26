@@ -59,7 +59,7 @@ class Curve3D(SurfaceHandle):
     written, whatever light there is."""
 
     def __init__(self, curve, t_range=(0, 1), thickness=0.02, color=PURE_YELLOW, *, closed: bool = False, smooth: bool = True,
-                 samples: int | None = None, metalness: float = 0.0, roughness: float = 0.5, emission=None, emission_strength=1,
+                 samples: int | None = None, metalness: float = 0.0, roughness: float = 0.5, specular: float = 1.0, emission=None, emission_strength=1,
                  unlit: bool = False, casts_shadows: bool = True, inside=None, key: str | None = None):
         what = type(self).__name__
         r = _size(thickness, what, "thickness")
@@ -74,7 +74,7 @@ class Curve3D(SurfaceHandle):
         else:
             node = self._of_points(curve, r, closed, smooth, look, what)
         surface_color(node, what, color=color, default=PURE_YELLOW, color_by=None, palette=None, color_range=None)
-        finish(node, what, metalness=metalness, roughness=roughness, emission=emission, emission_strength=emission_strength, unlit=unlit)
+        finish(node, what, metalness=metalness, roughness=roughness, specular=specular, emission=emission, emission_strength=emission_strength, unlit=unlit)
         super().__init__(node)
         if inside is not None:
             self.inside = inside
@@ -187,12 +187,13 @@ class Curve3D(SurfaceHandle):
         self._all_points = self._points()
         start, rest, pieces = tubes.stretches(*line)
         whole = {name: tuple(node.read(name, i) for i in range(n)) for name, n in
-                 (("base_color", 3), ("emission", 3), ("metalness", 1), ("roughness", 1))}
+                 (("base_color", 3), ("emission", 3), ("metalness", 1), ("roughness", 1), ("specular", 1))}
 
         def below(shape, key):
             part = Surface(mesh=shape.mesh, shuts=True, casts_shadows=node.casts_shadows, key=key, type_name="Stretch")
             part.base_color, part.emission = whole["base_color"], whole["emission"]
-            part.metalness, part.roughness = whole["metalness"][0], whole["roughness"][0]
+            for name in ("metalness", "roughness", "specular"):
+                setattr(part, name, whole[name][0])
             part.shader = node.shader
             node.add(part)
             return part

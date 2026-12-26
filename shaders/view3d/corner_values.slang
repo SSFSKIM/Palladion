@@ -10,13 +10,15 @@ struct ImageHead {
     uint* skin;          // what lies on a mesh, whose points may be the frame's own
     uint value;          // in words from the draw's vertices: a number at each corner that the surface's colour follows; or 0
     uint bits;           // kHead..., from kHeadCuts on how many cutters take part of the draw away, whose CutterShapes and as many
-                         // CutterPlaces come last, and from kHeadStride on how many words the numbers are apart. Of a shader's
-                         // look another thing (found_point.slang)
+                         // CutterPlaces come last, from kHeadStride on how many words the numbers are apart, and from kHeadLater on
+                         // the kinds of its images after Cut (furtherKinds). Of a shader's look another thing (found_point.slang)
     float scale, shift;  // which make its place in the colours of it
 };
 static const uint kHeadLines = 1u;  // SurfaceLines come after the images
 static const uint kHeadSky = 2u;    // the image is a sky's, which is read by the direction from the middle of what shows it
-static const uint kHeadCuts = 2u, kHeadStride = 8u;
+static const uint kHeadCuts = 2u, kHeadStride = 8u, kHeadLater = 16u;
+// 1 << the kind of each of its images whose kind comes after Cut (ImageKind), for which a look's flags have no room.
+PER_PIXEL uint furtherKinds(ImageHead h) { return h.bits >> kHeadLater << 6; }
 
 PER_PIXEL float2 cornerUv(ImageHead h, uint i, uint set) {
     if (h.across != 0u) return float2(i % h.across, i / h.across) / float2(h.across - 1u, h.down - 1u);
@@ -66,4 +68,15 @@ PER_PIXEL float3 sharesAt(Corners t, float2 place, float2 size, out float3 wx, o
 PER_PIXEL float3 sharesAt(Corners t, float2 place, float2 size, out float3 wx, out float3 wy) {
     float3 n, nx, ny;
     return sharesAt(t, place, size, wx, wy, n, nx, ny);
+}
+// The shares at the place of the triangle that is nearest in the picture to a place `w` just outside of it, where the middle of a
+// pixel may lie that sees it. Setting to nothing the shares below nothing would slide it along a long thin triangle, by as much of
+// the triangle's length as it lies outside by of its width.
+PER_PIXEL float3 nearestIn(float3 w, float3 wx, float3 wy) {
+    [ForceUnroll] for (uint i = 0u; i < 3u; ++i) {
+        const float2 up = float2(wx[i], wy[i]);  // the way in which this share grows
+        w += (up.x * wx + up.y * wy) * (max(-w[i], 0.0) / max(dot(up, up), 1e-30));
+    }
+    w = max(w, 0.0);  // past a corner
+    return w / max(w.x + w.y + w.z, 1e-30);
 }

@@ -4,11 +4,6 @@
 #pragma once
 #include "corner_values.slang"
 #include "moved_place.slang"
-// Where in the words of a view's moved hits (`moved`, or null) surface `s` of pixel `p` has its own, and that word, or 0.
-uint movedWord(uint* moved, uint2 size, Surface s, int2 p) {
-    if (moved == nullptr) return 0u;
-    return moved[s.index == kFirstSurface ? uint(p.y) * size.x + uint(p.x) : size.x * size.y + s.index];
-}
 // `chunk`: its triangle's; `position`: its point's, in the view's space; `of`: says what its draw's corners hold, and of a cut face
 // (scene::Draw3::inside_of), in `bits`, how many words past it three rows lie, the way into its body's own space; else 0. `moved`: movedWord's, or 0.
 MaterialPoint pointOf(Shaded* v, Chunk chunk, ImageHead* of, Surface s, float3 position, int2 p, uint reads, uint moved) {
@@ -16,10 +11,7 @@ MaterialPoint pointOf(Shaded* v, Chunk chunk, ImageHead* of, Surface s, float3 p
     const Corners t = cornersOf(v, s.triangle, chunk, place);
     float3 wx, wy, w = sharesAt(t, float2(p) + s.place, float2(v->step[0].size.xy), wx, wy);
     const bool onto = unpackMoved(moved, w);
-    if (!onto) {  // the surface's point may lie past its edge
-        w = max(w, 0.0);
-        w /= max(w.x + w.y + w.z, 1e-30);
-    }
+    if (!onto) w = nearestIn(w, wx, wy);  // the surface's point may lie past its edge
     MaterialPoint at = {};
     at.position = position;
     at.own = t.point(w);

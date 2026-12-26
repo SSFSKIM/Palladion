@@ -5,6 +5,7 @@
 //       PLD_PRESET=<name>: another than "preview"; a master evaluates formulas by kernels of their own.
 //       PLD_SIZES=<MB> says what of a frame's memory is that large.
 //       EDGES: from how much on a sharp frame's edges are cleaned, one of view.h's kEdgeContrasts; 0 none.
+//       BESIDE=0: what is mirrored is not shared with the frames beside each.
 //       Writes the frames one after another to OUT, and a line of JSON for each on standard output: its number, the hash
 //       of its bytes and its key views; then of the whole, how many key views it has and how often one was lit.
 //       $PALLADION_GPU_ADAPTER names the device, else the default one; $PLD_VALIDATION asks for the driver's checks.
@@ -51,6 +52,7 @@ int main(int argc, char** argv) try {
   gpu::DeviceOptions options;
   options.validation = std::getenv("PLD_VALIDATION") != nullptr, options.rays = true;
   if (const char* asked = std::getenv("PALLADION_GPU_ADAPTER")) options.adapter = asked;
+  if (const char* name = std::getenv("ADAPTER")) options.adapter = name;  // llvmpipe: a processor's, for a picture where no GPU is free
   auto device = gpu::Device::create(options, &why);
   require(device != nullptr, why);
   if (!device->facts().rays.enabled) std::cerr << "a frame with light from all round will be refused: " << gpu::rayRefusal(device->facts()) << '\n';
@@ -60,6 +62,7 @@ int main(int argc, char** argv) try {
   require(to == "-" || out, "cannot write " + to);
   bool written = true;
   sky::test::FramesAsk ask{width, height, steps, group, argc > 8 ? U(std::stoul(argv[8])) : 0, argc > 9 ? U(std::stoul(argv[9])) : 0, steps > 1, {}};
+  ask.beside = !std::getenv("BESIDE") || std::string_view(std::getenv("BESIDE")) != "0";
   if (argc > 10) ask.edges = std::stof(argv[10]);
   ask.deliver = [&](U, std::span<const std::uint8_t> b) { written = written && (!out || std::fwrite(b.data(), 1, b.size(), out) == b.size()); };
   const auto made = sky::test::make_frames(*device, workers, asked, ask);

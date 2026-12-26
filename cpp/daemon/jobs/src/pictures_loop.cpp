@@ -34,7 +34,13 @@ class LoopPictures final : public PicturePath {
     if (a.mixed.empty()) packages_.push_back({&a.package, {}, nullptr});
     for (const auto& p : a.packages) packages_.push_back({p.get(), {}, nullptr});
     for (std::size_t i = 0; i < std::min(packages_.size(), a.files.size()); ++i) packages_[i].name = scene_name(a.files[i]);
-    m_ = {by_.render_epoch, by_.preset->key, by_.device, by_.preset->table.settings->output_width,
+    // How many samples a picture has is in no product's key: more of them go on from where fewer ended.
+    ir::Hash epoch = by_.render_epoch;
+    if (by_.samples) {
+      const std::string text = epoch.hex() + " light samples " + std::to_string(by_.samples);
+      epoch = ir::blake3({reinterpret_cast<const std::uint8_t*>(text.data()), text.size()});
+    }
+    m_ = {epoch, by_.preset->key, by_.device, by_.preset->table.settings->output_width,
           by_.preset->table.settings->output_height};
   }
 
@@ -68,7 +74,7 @@ class LoopPictures final : public PicturePath {
     std::vector<std::uint32_t> out;
     making();
     refusing([&] {
-      run({frame}, kIds, media::BytesLayout::Ids, loop::Class::Edit, [&](std::uint32_t, std::span<const std::uint8_t> bytes) {
+      run({frame}, {}, kIds, media::BytesLayout::Ids, loop::Class::Edit, [&](std::uint32_t, std::span<const std::uint8_t> bytes) {
         for (const std::uint64_t at : pixels) std::memcpy(&out.emplace_back(), bytes.data() + 4 * at, 4);
       });
       by_.refuse_on_errors();
@@ -95,6 +101,7 @@ class LoopPictures final : public PicturePath {
 
   // The daemon of the loop alone has no other renderer: it says who has. Which entity is where, no shadow changes.
   [[noreturn]] void refuse_elsewhere(std::string why) const {
+    if (by_.samples) throw JobError(why);
     if (why.find("could ever hold") != why.npos) why += "; fewer steps of the shutter take less (--shutter-steps 4), and so does a smaller picture";
     const bool alone = mixed_.empty() && ipc::frame_path_from_env() == ipc::FramePath::Loop;
     if (!alone && !opening_ && mixed_.empty() && by_.g.device->facts().rays.enabled && !lamp_that_casts(*packages_[0].package->container().package()).empty())
@@ -149,7 +156,7 @@ class LoopPictures final : public PicturePath {
       if (!(read[k] = own(package, at, d, nullptr))) return std::nullopt;
       near[k] = &*read[k];
     }
-    out->key = named(*out, near);
+    out->key = named(*out, near, frame);
     return out;
   }
 
@@ -186,9 +193,23 @@ class LoopPictures final : public PicturePath {
   }
 
   // What the engine draws them from, and how many positions that has.
-  std::pair<std::shared_ptr<loop::JobSource>, std::uint32_t> source_of(std::vector<std::int64_t> frames, const graph::TodayRoots& roots,
+  // `has_3d`: by frame.
+  std::pair<std::shared_ptr<loop::JobSource>, std::uint32_t> source_of(std::vector<std::int64_t> frames, std::vector<bool> has_3d, const graph::TodayRoots& roots,
                                                                        const LoopRequest::Making& by,
-                                                                       const std::shared_ptr<loop::ResidentStore>& store) {
+                                                                       loop::Engine& engine) {
+    const std::shared_ptr<loop::ResidentStore> store = engine.residents();
+    if (roots.samples) {
+      if (!mixed_.empty()) throw LoopRefusal("ALL_LIGHT_UNSUPPORTED: all the light isn't followed yet in a picture made of two");
+      // It asks for them while it runs, when this call is over; `by` lasts as long as the request.
+      auto s = by_.in_parts(by, [this, frames, roots, store, &by](std::uint32_t sums) -> std::shared_ptr<loop::JobSource> {
+        graph::TodayRoots first = roots;
+        first.sums = sums;
+        return std::make_shared<source::PackageSource>(scene(), frames, by.registry, by.preset, store, first, source::ViewBounds::Whole, source::Positions::Frames,
+                                                       std::span<const ir::Hash>{}, by_.g.overlay, nullptr, by.flat, by.kept, by_.in_steps);
+      }, std::move(has_3d), engine);
+      const std::uint32_t positions = s->positions();
+      return {std::move(s), positions};
+    }
     if (mixed_.empty()) {
       auto s = std::make_shared<source::PackageSource>(scene(), std::move(frames), by.registry, by.preset, store, roots,
                                                        source::ViewBounds::Whole, source::Positions::Frames,
@@ -216,7 +237,7 @@ class LoopPictures final : public PicturePath {
   }
 
   // One job of these frames, in order, each frame's bytes delivered on the stream's thread.
-  void run(std::vector<std::int64_t> frames, const graph::TodayRoots& roots, media::BytesLayout layout, loop::Class as,
+  void run(std::vector<std::int64_t> frames, std::vector<bool> has_3d, const graph::TodayRoots& roots, media::BytesLayout layout, loop::Class as,
            const std::function<void(std::uint32_t position, std::span<const std::uint8_t>)>& deliver) {
     std::exception_ptr thrown;
     media::LoopRawSinkOptions o;
@@ -236,7 +257,7 @@ class LoopPictures final : public PicturePath {
     if (!sink) throw JobError(why);
     const LoopRequest::Making& by = making();
     Running run(by_);
-    const auto [s, positions] = source_of(std::move(frames), roots, by, run.engine.residents());
+    const auto [s, positions] = source_of(std::move(frames), std::move(has_3d), roots, by, run.engine);
     by_.lap("engine");
     run.add(by_.job_of(by, s, positions, sink, as));
     run.wait();  // the job calls nothing of this request's from here on; the engine lets go of it by itself
@@ -276,7 +297,7 @@ class LoopPictures final : public PicturePath {
 
     dl::RenderStats stats;
     graph::TodayRoots picture{{graph::OutputKind::Rgba8}, false, false, by_.drawing.two_views};
-    picture.measured = measured_;
+    picture.measured = measured_, picture.samples = measured_ ? 0 : by_.samples;
     const loop::Class as = order.many ? loop::Class::Master : loop::Class::Edit;
     // With ids, so many frames at a time that the ids waiting for their pictures take 256 MB.
     const std::size_t pixels = std::size_t(m_.width) * m_.height;
@@ -286,10 +307,12 @@ class LoopPictures final : public PicturePath {
       const std::vector<std::int64_t> now(drawn.begin() + begin, drawn.begin() + std::min(begin + batch, drawn.size()));
       if (entity_) {
         ids.resize(now.size() * pixels);
-        run(now, kIds, media::BytesLayout::Ids, as,
+        run(now, {}, kIds, media::BytesLayout::Ids, as,
             [&](std::uint32_t position, std::span<const std::uint8_t> bytes) { std::memcpy(&ids[position * pixels], bytes.data(), bytes.size()); });
       }
-      run(now, picture, media::BytesLayout::Rgba8, as, [&](std::uint32_t position, std::span<const std::uint8_t> rgba8) {
+      std::vector<bool> has_3d;
+      for (std::size_t k = 0; k < now.size(); ++k) has_3d.push_back((*shown)[at[begin + k]].has_3d);
+      run(now, std::move(has_3d), picture, media::BytesLayout::Rgba8, as, [&](std::uint32_t position, std::span<const std::uint8_t> rgba8) {
         const std::size_t place = begin + position, from = at[place], to = place + 1 < at.size() ? at[place + 1] : frames.size();
         for (std::size_t i = from; i < to; ++i) {
           Picture p;
