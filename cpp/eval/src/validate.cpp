@@ -1433,15 +1433,15 @@ bool check_bends(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
     const schema::Surface* s = nodes->Get(i)->kind_as_Surface();
     if (!s || !s->bend()) continue;
-    const auto refuse = [&](const char* code, const std::string& what) {
+    const auto refuse = [&](const ir::DiagnosticCode& code, const std::string& what) {
       Context ctx;
       ctx.node = i;
-      locate(d.add(ir::code(code), "node " + std::to_string(i) + what), pkg, ctx);
+      locate(d.add(code, "node " + std::to_string(i) + what), pkg, ctx);
       ok = false;
     };
-    if (!s->bend()->outputs() || s->bend()->outputs()->size() != 3) refuse("PACKAGE_INVALID", ": a surface's bend gives an x, a y and a z");
+    if (!s->bend()->outputs() || s->bend()->outputs()->size() != 3) refuse(ir::code("PACKAGE_INVALID"), ": a surface's bend gives an x, a y and a z");
     if (s->source_as_MeshResource())
-      refuse("NOT_DRAWN_YET", " is a mesh that is bent, which is drawn from a SampledMesh of one sample, the same points in a block: write it as one");
+      refuse(ir::code("NOT_DRAWN_YET"), " is a mesh that is bent, which is drawn from a SampledMesh of one sample, the same points in a block: write it as one");
   }
   return ok;
 }

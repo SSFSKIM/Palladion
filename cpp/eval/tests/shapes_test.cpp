@@ -124,5 +124,42 @@ TEST(Shapes, AMeshThatKeepsItsShapeHasNoSampleTime) {
   EXPECT_NE(messages(d).find("whose points are given over time"), std::string::npos) << messages(d);
 }
 
+// Where its points go from where its source puts them (Surface.bend): the box goes along, and a formula's kernel says both places.
+TEST(Bends, ABoxGoesWhereThePointsGo) {
+  for (const bool formula : {false, true}) {
+    Sheet s;
+    std::uint32_t n = s.mesh;
+    s.along(expr({s.b.constant(1).id}));
+    if (formula) n = s.surface(0, s.b.param(0), s.b.param(1), s.b.constant(0));
+    auto& of = *s.pkg->composition->nodes[n]->kind.AsSurface();
+    of.bend = std::make_unique<S::ExprRefT>();
+    of.bend->outputs = {(2.0 * s.b.param(0) + s.b.time()).id, s.b.param(1).id, (s.b.param(2) - s.b.param(0)).id};
+    const auto built = build(s);
+    ASSERT_TRUE(built && built->container);
+    const auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    const auto scene = e->evaluate(30 * s.frame);
+    const EvaluatedNode& at = scene.nodes[n];
+    EXPECT_NEAR(at.local_bounds.min[0], (formula ? 0 : 2) + .5, 1e-9) << formula;
+    EXPECT_NEAR(at.local_bounds.max[0], (formula ? 2 : 4) + .5, 1e-9) << formula;
+    EXPECT_NEAR(at.local_bounds.min[2], formula ? -1 : -2, 1e-9) << formula;
+  }
+}
+
+TEST(Bends, WhatIsWrongIsRefusedByName) {
+  for (const bool mesh : {false, true}) {
+    Sheet s;
+    s.along(expr({s.b.constant(0).id}));
+    const std::uint32_t n = mesh ? s.Package::mesh(0) : s.surface(0, s.b.param(0), s.b.param(1), s.b.constant(0));
+    auto& of = *s.pkg->composition->nodes[n]->kind.AsSurface();
+    of.bend = std::make_unique<S::ExprRefT>();
+    of.bend->outputs = {s.b.param(0).id, s.b.param(1).id};
+    if (mesh) of.bend->outputs.push_back(s.b.param(2).id);
+    ir::Diagnostics d;
+    EXPECT_FALSE(ir::build_package(s.wire(), d)) << mesh;
+    EXPECT_NE(messages(d).find(mesh ? "is a mesh that is bent" : "gives an x, a y and a z"), std::string::npos) << messages(d);
+  }
+}
+
 }  // namespace
 }  // namespace palladion::eval::test
