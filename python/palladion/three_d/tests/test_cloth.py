@@ -318,6 +318,11 @@ def test_a_cut_has_its_edges_halved_until_they_are_short():
     q = at[faces]
     assert np.linalg.norm(q - np.roll(q, 1, 1), axis=2).max() <= .06
     assert np.isclose(np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0])[:, 2].sum() / 2, .1)
+    # Beside what stays as it is, however long that is.
+    at, faces, _ = finer(np.append(P0, [(0, -1, 0)], 0), np.append(F, [(1, 0, 4)], 0), np.zeros((3, 3, 1)), .06, np.array([1, 1, 0, 0, 1], bool))
+    q = at[faces]
+    long = np.linalg.norm(q - np.roll(q, 1, 1), axis=2).max(1)
+    assert np.isclose(np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0])[:, 2].sum() / 2, .6) and long[q[..., 1].max(1) > 1e-9].max() <= .06 < long.max()
 
 
 def test_what_it_touches_is_every_surface_of_what_is_named():

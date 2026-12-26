@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from palladion.three_d.even import Onto, edges_of, even, laid_flat, pieces, stands_over
+from palladion.three_d.even import Onto, edges_of, even, finer, laid_flat, pieces, stands_over
 
 from . import record
 from .files import UNDER as BODY
@@ -302,8 +302,39 @@ def garment(P: np.ndarray, F: np.ndarray, lining: np.ndarray, uv: np.ndarray, sp
     """`P`, `F`: the guide at rest and those of its triangles that are the garment's outside, `lining` those that are its inside; `uv` a corner of both.
     `body`: what it lies on at rest, its points, its triangles and which of these hold it where it is close. `waist`: edges of the guide along which it is
     sewn to the rest of the skin that it is cut out of."""
+    from scipy.spatial import cKDTree
+
     e = even(P, F, spacing)
     flat = laid_flat(e.points, e.faces, np.tile((0., 0., -1.), (len(e.faces), 1)))
+    E, _, count = edges_of(e.faces, len(e.points))
+    rim = E[count == 1]
+    far = np.full(len(e.points), np.inf)
+    sewn = np.zeros(len(rim), bool)
+    if waist is not None and len(waist):
+        off = _off_line(P[waist], e.points, spacing)
+        at = off < .5 * spacing
+        far[at] = 0
+        sewn = at[rim].all(1)
+        near = ~at & (off < 5 * spacing)
+        far[near] = .5 * off[near]
+    if body is not None:
+        Q, T, holds = body
+        by, share = Onto(Q, T, .01)(e.points)
+        off = np.linalg.norm((share[..., None] * Q[T[by]]).sum(1) - e.points, axis=1)
+        close = (off < FREE) & holds[by]
+        far[close] = np.minimum(far[close], np.maximum(off[close] - CLOSE, 0) * FREE / (FREE - CLOSE))
+    held, guide = np.flatnonzero(np.isfinite(far)), F
+    # It is drawn as finely as it folds: a figure's own mesh has only as many points as its shape asks for.
+    side = np.repeat((0., 1.), (len(F), len(lining)))[:, None, None] * np.ones((1, 3, 1))
+    still = np.zeros(len(P), bool)
+    if (far == 0).any():
+        used = np.unique(np.concatenate([F, lining]))
+        still[used] = far[cKDTree(e.points).query(P[used])[1]] == 0
+    P, all_, uv = finer(P, np.concatenate([F, lining]), np.concatenate([uv, side], 2), 1.5 * spacing, still)
+    side, uv = uv[:, 0, 2] > .5, uv[..., :2]
+    order = np.argsort(side, kind="stable")
+    all_, uv = all_[order], uv[order]
+    F, lining = all_[:int((~side).sum())], all_[int((~side).sum()):]
     way = np.zeros_like(P)
     for T in (F, lining):
         out = np.zeros_like(P)
@@ -315,7 +346,6 @@ def garment(P: np.ndarray, F: np.ndarray, lining: np.ndarray, uv: np.ndarray, sp
             out = np.where(np.abs(_unit(out)[:, 2:]) > .7, 0, -out)
             mine &= ~seen
         way[mine], seen = out[mine], mine
-    all_ = np.concatenate([F, lining])
     used = np.unique(all_)
     on, over, beside = stands_over(e.points, e.faces, P[used], way[used], .5 * spacing)
     # A lining lies on the wall. What else there is under it, as a skin made by a machine has, a lid at the hem, a wall between the legs, would be drawn in shreds: it is left out.
@@ -335,25 +365,7 @@ def garment(P: np.ndarray, F: np.ndarray, lining: np.ndarray, uv: np.ndarray, sp
     some = np.unique(all_[drawn])
     at = np.searchsorted(used, some)
     on, over, D, drawn_faces, uv = on[at], over[at], P[some], np.searchsorted(some, all_[drawn]), uv[drawn]
-    E, _, count = edges_of(e.faces, len(e.points))
-    rim = E[count == 1]
-    far = np.full(len(e.points), np.inf)
-    sewn = np.zeros(len(rim), bool)
-    if waist is not None and len(waist):
-        off = _off_line(P[waist], e.points, spacing)
-        at = off < .5 * spacing
-        far[at] = 0
-        sewn = at[rim].all(1)
-        near = ~at & (off < 5 * spacing)
-        far[near] = .5 * off[near]
-    if body is not None:
-        Q, T, holds = body
-        by, share = Onto(Q, T, .01)(e.points)
-        off = np.linalg.norm((share[..., None] * Q[T[by]]).sum(1) - e.points, axis=1)
-        close = (off < FREE) & holds[by]
-        far[close] = np.minimum(far[close], np.maximum(off[close] - CLOSE, 0) * FREE / (FREE - CLOSE))
-    held = np.flatnonzero(np.isfinite(far))
-    return Garment(e.points, e.faces, flat, held, F[e.on[held]], e.share[held], far[held], rim[sewn], _area(e.points, e.faces), D, drawn_faces, uv, on, over)
+    return Garment(e.points, e.faces, flat, held, guide[e.on[held]], e.share[held], far[held], rim[sewn], _area(e.points, e.faces), D, drawn_faces, uv, on, over)
 
 
 def _come_out(g: Garment, bodies: list, by: float = .002, most: float = .03) -> None:

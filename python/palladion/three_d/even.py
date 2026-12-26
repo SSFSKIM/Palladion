@@ -408,17 +408,22 @@ _HALVED = {1: ((_A, (_A + _B) / 2, _C), ((_A + _B) / 2, _B, _C)),
            3: ((_A, (_A + _B) / 2, (_C + _A) / 2), ((_A + _B) / 2, _B, (_B + _C) / 2), ((_C + _A) / 2, (_B + _C) / 2, _C), ((_A + _B) / 2, (_B + _C) / 2, (_C + _A) / 2))}
 
 
-def finer(points: np.ndarray, faces: np.ndarray, corners: np.ndarray, long: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """The same shape with its edges halved until none is longer than `long`; `corners`, m x 3 x k, goes over as it is on the flat triangles."""
+def finer(points: np.ndarray, faces: np.ndarray, corners: np.ndarray, long: float, stay: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The same shape with its edges halved until none is longer than `long`; `corners`, m x 3 x k, goes over as it is on the flat triangles. Triangles
+    whose points are all of `stay` are left as they are: where nothing moves, more points would show the triangles' own flatness."""
+    stay = np.zeros(len(points), bool) if stay is None else stay
     P, F, U = points, faces, corners
     while True:
         E, of, _ = edges_of(F, len(P))
         halve = np.linalg.norm(P[E[:, 0]] - P[E[:, 1]], axis=1) > long
+        moves = np.zeros(len(E), bool)
+        moves[of[~stay[F].all(1)]] = True
+        halve &= moves
         if not halve.any():
             return P, F, U
         middle = np.full(len(E), -1)
         middle[halve] = len(P) + np.arange(int(halve.sum()))
-        P = np.concatenate([P, P[E[halve]].mean(1)])
+        P, stay = np.concatenate([P, P[E[halve]].mean(1)]), np.append(stay, stay[E[halve]].all(1))
         marks = halve[of]
         many = marks.sum(1)
         turn = np.where(many == 1, marks.argmax(1), np.where(many == 2, ((~marks).argmax(1) + 1) % 3, 0))

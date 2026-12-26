@@ -68,7 +68,10 @@ def test_what_is_drawn_is_the_garment_as_it_was_made():
     f, skirt = dancer()
     g = f._clothes["skirt"].cloth
     m = f.plain.file.skins.meshes["skirt"]
-    assert len(g.drawn) == len(m.points) and len(g.drawn_faces) == len(m.face_sizes) and skirt.node.shape.constant.uvs is not None
+    # All its own points, and where it is free as many more between them as its folds ask for.
+    assert (np.abs(g.drawn[:len(m.points)] - m.points).max() < 1e-6) and len(g.drawn_faces) > len(m.face_sizes) and skirt.node.shape.constant.uvs is not None
+    edge = np.linalg.norm(g.drawn[g.drawn_faces] - np.roll(g.drawn[g.drawn_faces], 1, 1), axis=2)
+    assert edge.max() < 2 * np.sqrt(g.area / len(g.faces) * 4 / 3**.5)
     # Each of its points stands over three of the cloth's where it was, in the place that the solver works out (worn.cpp).
     N = np.zeros_like(g.points)
     for k in range(3):
