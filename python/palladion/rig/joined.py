@@ -59,7 +59,7 @@ def settle(core) -> None:
                 n.source = outline
 
 
-def flat(source, paths: list) -> Group | None:
+def flat(source, paths: list, of: type | None = None) -> Group | None:
     """An outline as those of `paths` that `source` holds have it, put into that and in its coordinates; None where there is none to be had."""
     ways = [[p] for p in paths]
     for way in ways:
@@ -68,12 +68,17 @@ def flat(source, paths: list) -> Group | None:
                 return None
             way.append(way[-1].parent)
     try:
-        outline = _Outline(source, [], {id(p) for p in paths}, {id(n) for way in ways for n in way}).made()
+        outline = (of or _Outline)(source, [], {id(p) for p in paths}, {id(n) for way in ways for n in way}).made()
     except _Apart:
         return None
     if outline is not None:
         source.add(outline)
     return outline
+
+
+def shown(source, paths: list) -> Group | None:
+    """The same with their colours: a copy of each of `paths` that has at every instant what that has, without the light on it."""
+    return flat(source, paths, _Shown)
 
 
 class _Held:
@@ -288,6 +293,11 @@ class _Outline:
         out.fill_color, out.fill_opacity, out.stroke_opacity, out.stroke_width = (0.0, 0.0, 0.0), 1.0, 0.0, 0.0
         out.site = self.source.site
         return out
+
+
+class _Shown(_Outline):
+    def _path(self, n, up, above: tuple, at: tuple, scale: float | None) -> None:
+        self.rest.setdefault((at[0], None, None, None), []).append((n, up, above, None, 0.0, False))
 
 
 def _joined(paths: list[Filled]) -> tuple | None:

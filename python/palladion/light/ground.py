@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, replace
+from typing import Callable
 
 import numpy as np
 
@@ -29,7 +30,7 @@ SPREADS = .04
 #: And how wide it is where the thing stands, of how large the thing is.
 CRISP = .0015
 #: The most that a thing whose feet are drawn at two depths is turned by them.
-TURNS = math.radians(35)
+TURNS = math.radians(45)
 #: Up to how many times how large the thing is its shadow goes on getting softer, and the most pictures there are of it for that.
 SOFTENS, LEVELS = 3.0, 7
 
@@ -196,23 +197,29 @@ class Ground(Surface):
         """Says where a thing stands on the ground, by a place or an object there, a shoe, or by two: it is followed at every moment, as
         for one who walks away from us. What throws a shadow stands by itself where its lowest places are drawn as the film begins."""
         at = tuple(at) if isinstance(at, (tuple, list)) and any(isinstance(v, (Mobject, tuple, list, np.ndarray)) for v in at) else (at,)
-        if not isinstance(thing, Mobject) or thing.node is None or not 1 <= len(at) <= 2:
+        if not isinstance(thing, Mobject) or not 1 <= len(at) <= 2:
             raise TypeError("ground.stands(girl, at=shoe): an object, and where it stands, a place or two")
-        thing.node.__dict__["light_stands"] = self, at
+        for node in _nodes(thing):
+            node.__dict__["light_stands"] = self, at
         return thing
 
 
 # -- what stands there ----------------------------------------------------------------------------------------------------
 @dataclass(eq=False)
 class Thing:
-    """What throws a shadow on what lies in a space: its `node`, the drawn places of its outlines as the film begins, and how clear it is."""
+    """What throws a shadow on what lies in a space: the `nodes` that are drawn of it, the drawn places of its outlines as the film begins,
+    and how clear it is."""
 
-    node: object
+    nodes: tuple
     points: np.ndarray
     clear: object = None
 
     def under(self, memo: dict) -> Thing:
-        return replace(self, node=memo.get(id(self.node), self.node))
+        return replace(self, nodes=tuple(memo.get(id(n), n) for n in self.nodes))
+
+    @property
+    def key(self) -> tuple:
+        return self.clear is None, *map(id, self.nodes)
 
     @property
     def size(self) -> float:
@@ -223,7 +230,7 @@ class Thing:
         p = self.points[np.lexsort((self.points[:, 1], self.points[:, 0]))]
         under: list = []
         for q in p:  # the lower hull, from the left
-            while len(under) > 1 and np.cross(under[-1] - under[-2], q - under[-2]) <= 1e-12:
+            while len(under) > 1 and (under[-1] - under[-2]) @ ((q - under[-2])[1], -(q - under[-2])[0]) <= 1e-12:
                 under.pop()
             under.append(q)
         low, high = p[0], p[-1]
@@ -234,26 +241,28 @@ class Thing:
         return self.points[self.points[:, 1].argmin()][None]
 
 
+def _nodes(h) -> tuple:
+    return tuple(m.node for m in h.get_family() if m.node is not None)
+
+
 def things(handles, scene_points) -> list[Thing]:
     """What `casts=` names, each as one."""
     out = []
     for h in handles:
         clear, h = (h.clear, h.thing) if isinstance(h, Glass) else (None, h)
-        while h.node is None and len(h._submobjects) == 1:
-            h = h._submobjects[0]
-        if h.node is None:
-            raise NotImplementedError(f"{h!r} isn't one object yet, and throws its shadow on a ground as one: group it, `P.VGroup(...)`")
         if not len(points := scene_points(h)):
             raise ValueError(f"casts= names what throws a shadow, and {h!r} has no outline")
-        out.append(Thing(h.node, points, clear))
+        out.append(Thing(_nodes(h), points, clear))
     return out
 
 
 class Sheet:
-    """The upright plane that a thing stands in: a Form for it as a caster, one for it as what is lit, and how far away it is."""
+    """The upright plane that a thing stands in: a Form for it as a caster, one for it as what is lit, and how far away it is. `drawn` gives
+    the node that a thing's picture is of, and how large its lengths are in the scene."""
 
-    def __init__(self, root, thing: Thing, on, surfaces: list):
-        ground, live = on.ground, thing.node.__dict__.get("light_stands")
+    def __init__(self, root, thing: Thing, on, surfaces: list, drawn: Callable):
+        ground, live = on.ground, thing.nodes[0].__dict__.get("light_stands")
+        self.drawn = drawn
         self.root, self.eye, self.thing = root, ground.eye, thing
         turn, base = 0.0, None
         if live is not None:
@@ -276,7 +285,7 @@ class Sheet:
         n = math.cos(turn) * ground.front - math.sin(turn) * np.array([1.0, 0.0, 0.0])
         self.ground, self.n, self.middle = ground, n, middle
         self.r = fold(-(float(n[0]) * middle[0] + float(n[1]) * middle[1] + float(n[2]) * middle[2]))
-        self._limbs = self._stood = None
+        self._limbs = self._stood = self.source = None
         self.pictures: dict = {}
 
     def _form(self, much, crisp, gains, clear) -> FormNode:
@@ -307,8 +316,9 @@ class Sheet:
         crisp = CRISP * size
         widest = max(_begins(gains) if is_expr(gains) else gains, 1e-6) * SOFTENS * size
         count = min(max(math.ceil(math.log2(max(widest / crisp, 1))), 0) + 1, LEVELS)
-        clear, node = self.thing.clear, self.thing.node
-        own = max(_size_now(node), 1e-9)
+        clear = self.thing.clear
+        self.source = self.source or self.drawn(self.thing)
+        node, own = self.source
         soft = []
         for k in range(count):
             self.root.add(picture := SoftPicture(node, tinted=clear is None, mix="srgb" if clear is None else "linear"))
@@ -331,18 +341,13 @@ def _begins(v) -> float:
     return as_it_begins(v) if isinstance(v, Expr) else float(v)
 
 
-def _size_now(node) -> float:
-    a, b, c, d, _, _ = _paint._scene_from_local(node, placed=False)
-    return abs(a * d - b * c) ** .5
-
-
 def throws(sheets: list[Sheet], limbs: dict, lamps, shadow) -> list[FormCaster]:
-    """What takes the lamps from a shape that lies in a space: of each thing that stands there its limbs, `limbs` by the thing's node, and
+    """What takes the lamps from a shape that lies in a space: of each thing that stands there its limbs, `limbs` by the thing's key, and
     its picture."""
     out = []
     for sheet in sheets:
         if sheet.thing.clear is None:
-            out += [replace(c, stands=sheet.limbs) for c in limbs.get(id(sheet.thing.node), ())]
+            out += [replace(c, stands=sheet.limbs) for c in limbs.get(sheet.thing.key, ())]
         out += [sheet.picture(lamp, shadow) for lamp in lamps]
     return out
 
@@ -374,9 +379,12 @@ def shone(root, lamp, screen, points: np.ndarray, soft, lit: list, plain: bool) 
         at = np.array(on.drawn(eye, *map(float, middle)))
         v = _unit(towards(at))
         if screen.away is None:  # before all that the lamp lights
-            way = float(np.max((places - at) @ v)) + max(float(np.ptp(points, 0).max()) if len(points) else 1.0, .5)
-            if not lamp.far:
-                way = min(way, .5 * float(np.linalg.norm(L[:3] - at)))
+            ways = (places - at) @ v
+            if lamp.far:
+                way = float(ways.max()) + max(float(np.ptp(points, 0).max()) if len(points) else 1.0, .5)
+            else:  # and nearer to it than half of the way
+                long = float(np.linalg.norm(L[:3] - at))
+                way = max(.5 * long, float(ways[ways < .85 * long].max(initial=0.0)) + .05 * long)
         else:
             if v[2] <= 0:
                 raise SceneInvalid("away= is how far before the picture it stands, and this lamp's light comes from behind that: leave it out, or say "

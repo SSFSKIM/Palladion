@@ -8,6 +8,7 @@ import pytest
 import palladion as P
 from palladion import light as module
 from palladion.core import FormCaster
+from palladion.core.scene import SceneInvalid
 from palladion.rig.reads import as_it_begins
 from palladion.rig.tests.test_head import PLACES
 
@@ -83,10 +84,12 @@ def test_a_lamp_says_what_it_cannot_shine_through() -> None:
         P.Lamp((0, 0), behind=seen)
     with pytest.raises(TypeError, match="something drawn"):
         P.Lamp((0, 0), through="window")
-    with pytest.raises(ValueError, match="third number above 0"):
-        P.Lamp(direction=(1, 0, -.2), through=pane())
-    with pytest.raises(ValueError, match="are said of what a lamp shines"):
-        P.Lamp((0, 0), soft=.2)
+    behind, man = P.Scene(), pane()
+    behind.add(man.set_light(P.Lamp(direction=(1, 0, -.2), through=pane())))
+    with pytest.raises(SceneInvalid, match="light may come from behind"):  # which it does in a room
+        behind.to_wire()
+    with pytest.raises(ValueError, match="is said of what a lamp shines"):
+        P.Lamp((0, 0), away=.2)
     with pytest.warns(UserWarning, match="nothing here has a fill"):
         P.Lamp((0, 0), through=P.Square())
     with warnings.catch_warnings():

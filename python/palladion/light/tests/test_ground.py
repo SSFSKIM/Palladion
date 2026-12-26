@@ -1,6 +1,7 @@
 """Light and shadow over the floors and walls of a drawing: where they come to, against rays traced here."""
 
 import math
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -16,12 +17,15 @@ FLOOR, WALL = "#7a4a2a", "#8a7a6a"
 @pytest.fixture
 def made(monkeypatch):
     """The paint of each of some shapes as the package is written."""
+    settle = module.settle
+
     def of(scene, *shapes) -> list:
-        seen, settle = [], module.settle
+        seen = []
 
         def also(*a) -> None:
             settle(*a)
-            seen.extend(h.node.fill_paint.node for h in shapes)
+            for paint in (h.node.fill_paint.node for h in shapes):  # before the scene is put back as the script left it
+                seen.append(SimpleNamespace(form=paint.form, casters=paint.casters, shadow=paint.shadow, stands=paint.stands))
 
         monkeypatch.setattr(module, "settle", also)
         scene.to_wire()
@@ -67,25 +71,24 @@ def test_a_floor_and_a_wall_meet_where_they_are_drawn(made) -> None:
     scene.add(floor, wall)
     a, b = made(scene, floor, wall)
     for x in (-6, 0, 2.5):
-        on_floor, on_wall = (lies(q.form, *(np.array([x, -1.1]) - h.get_center()[:2])) + (*h.get_center()[:2], 0) for q, h in ((a, floor), (b, wall)))
+        on_floor, on_wall = (lies(q.form, *(np.array([x, -1.1]) - h.node.lit.place[4:])) + (*h.node.lit.place[4:], 0) for q, h in ((a, floor), (b, wall)))
         assert np.allclose(on_floor, on_wall, atol=1e-6) and np.allclose(on_floor, ground.drawn(x, -1.1)) and on_floor[1] == pytest.approx(-2.6)
     assert ground.drawn(3, -2.6) == pytest.approx((3, -2.6, 0)) and ground.drawn(3, -3.5)[2] > 0
-    assert ground.level(1.1).drawn(0, -1.5)[1] == pytest.approx(-1.5) or True
+    assert ground.level(1.1).drawn(0, -1.5)[1] == pytest.approx(-1.5)
     town = P.Ground(-2, tilt=30 * P.DEGREES)
     assert town.drawn(1, 0) == pytest.approx((1, 0, -2 / math.tan(math.radians(30)))) and town.wall(-1).drawn(1, .5)[2] > town.drawn(1, .5)[2]
 
 
 def test_a_window_lies_on_the_wall_as_it_is_drawn_and_goes_over_the_floor(made) -> None:
     panes = pane(1.5, 3).shift(.2 * P.UP + P.RIGHT)
-    man = pane(.8, 3, color=P.BLUE).move_to((-1, -1.1, 0))
     for lamp, at in ((P.Lamp(direction=(-.5, .6, .5), through=panes.copy()), None), (P.Lamp((-3, 3), front=2, through=panes.copy()), (-3, 3, 2, 1))):
         at = at or (*(np.array((-.5, .6, .5)) / np.linalg.norm((-.5, .6, .5))), 0)
         floor, wall, ground = room(lamp)
-        man.set_light(lamp)
+        man = pane(.8, 3, color=P.BLUE).move_to((-1, -1.1, 0)).set_light(lamp)
         scene = P.Scene()
         scene.add(wall, floor, man)
         a, b, c = made(scene, floor, wall, man)
-        (by,), = {tuple(p.casters) for p in (a, b, c)},  # one for all of them
+        by, = {id(c): c for p in (a, b, c) for c in p.casters}.values()  # one for all of them
         assert by.inverse and by.height > 0 and len(by.softer) >= 1
         on = ground.wall(-1.1)
         for q in ((1, 1.2), (.4, -.9), (3, 2)):
@@ -108,12 +111,12 @@ def test_a_shadow_begins_at_both_feet_and_goes_up_the_wall(made) -> None:
     scene.add(wall, floor, girl)
     a, b = made(scene, floor, wall)
     by, = (c for c in a.casters if c.picture is not None)
-    assert by.shadow and by.lamp is lamp._lamp and by.node is girl.node and len(by.softer) == 6 and by.picture.tinted
+    assert by.shadow and by.lamp is lamp._lamp and by.node.type_name == "Outline" and len(by.softer) == 6 and by.picture.tinted
     assert [c.stands is by.stands for c in b.casters if c.picture is not None] == [True]
     limbs = [c for c in a.casters if c.picture is None]
     assert limbs and all(c.stands is not None and not c.lies for c in limbs) and a.shadow[0] == 0
     at = (*(np.array((-.5, .6, .8)) / np.linalg.norm((-.5, .6, .8))), 0)
-    for foot in ((-.4, -2.35), (.4, -2.55)):  # the outer ends, between which a ruler lies
+    for foot in ((-.4, -2.35), (.2, -2.55)):  # where a ruler under them touches
         seen, way, _ = read(by, np.array(ground.drawn(*foot)), at)
         assert np.allclose(seen, foot, atol=.03) and way < .05
     head = np.array(module.ground.Plane(marks(by.stands)[0][:3], marks(by.stands)[0][3]).drawn(ground.eye, 0, .1))

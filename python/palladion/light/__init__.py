@@ -21,7 +21,7 @@ import numpy as np
 from palladion import expr as X
 from palladion.core import Form as FormNode
 from palladion.core import FormCaster, FormLamp, FormLight, FormPaint, FormPiece, GradientStop, ImagePaint, PaintUse, Path, SoftPicture, StopList
-from palladion.core.nodes import Flex, Grid, Morph
+from palladion.core.nodes import Flex, Grid, Morph, _Path2D
 from palladion.core.scene import SceneInvalid
 from palladion.expr import Expr, call_site
 from palladion.geometry.arc import Dot
@@ -127,7 +127,7 @@ class Lamp(Dot):
         if not self.far:
             raise AttributeError("a lamp that is at a place has no direction: it shines to all sides, `lamp.animate.shift(...)` moves it")
         if self._from is None:
-            v = self._lamp.base("translation")
+            v = tuple(map(fold, self._lamp.base("translation")))
             if any(map(is_expr, v)):
                 raise AttributeError("this lamp's direction follows values already: animate those")
             self._from = _Direction(v)
@@ -1281,7 +1281,10 @@ _RAMP = 12 ** .5
 def _stand(core, nodes: list) -> None:
     """Has what stands on a ground take the lamps from what lies in that space, and be lit where it stands."""
     lie = [node for node in nodes if isinstance(node.lit.form, Surface)]
-    sheets: dict = {}
+    if not lie:
+        return
+    painted, sheets = _painted(core.root), {}
+    lie.sort(key=lambda n: painted[id(n)])
     shown = [(node.lit.form, functools.partial(_holds_place, node)) for node in lie]
     for node in lie:
         lit = node.lit
@@ -1289,16 +1292,14 @@ def _stand(core, nodes: list) -> None:
             continue
         stand = []
         for thing in lit.things:
-            if (key := (id(thing.node), id(lit.form.ground))) not in sheets:
-                sheets[key] = Sheet(core.root, thing, lit.form, shown)
+            if (key := (thing.key, id(lit.form.ground))) not in sheets:
+                sheets[key] = Sheet(core.root, thing, lit.form, shown, _pictured)
             stand.append(sheets[key])
         limbs: dict = {}
         for t in lit.__dict__.pop("things_limbs", ()):
-            up = t.node
-            while up is not None and not any(thing.node is up for thing in lit.things):
-                up = up.parent
-            if up is not None and (by := t.caster(lies=False)).picture is None:
-                limbs.setdefault(id(up), []).append(by)
+            of = next((thing for thing in lit.things if any(n is t.node for n in thing.nodes)), None)
+            if of is not None and (by := t.caster(lies=False)).picture is None:
+                limbs.setdefault(of.key, []).append(by)
         paint = node.fill_paint.node
         paint.casters = throws(stand, limbs, lit.lamps, lit.said.shadow.value)
         size = _size_of(_paint._inverse(lit.now(node)))
@@ -1309,10 +1310,29 @@ def _stand(core, nodes: list) -> None:
         for light in (c for c in paint.children if isinstance(c, FormLight)):
             light.shadowed = lit.said.shadow.value
     for sheet in [s for s in sheets.values() if s.stood is not None]:
-        below = {id(n) for n in _under(sheet.thing.node)}
+        those = set(map(id, sheet.thing.nodes))
         for node in nodes:
-            if id(node) in below and not isinstance(node.lit.form, Surface):
+            if id(node) in those and not isinstance(node.lit.form, Surface):
                 node.fill_paint.node.stands = sheet.stood
+
+
+def _pictured(thing) -> tuple:
+    """The node that the picture of what throws a shadow is of, its outline or with its colours, and how large its lengths are in the scene."""
+    from palladion.rig import joined
+
+    paths = [n for n in thing.nodes if isinstance(n, _Path2D)]
+    ways = (joined.flat, joined.shown) if thing.clear is None else (joined.shown,)  # as it is, where nobody joins shapes here
+    had = next((got for how in ways if paths and (got := _outlined(paths, how)) is not None), None)
+    node = had[0] if had is not None else thing.nodes[0]  # an image, or what is cut by a mask or placed by a layout
+    if had is None and len(thing.nodes) > 1 and any(n.parent is not None and not _holds_node(node, n) for n in thing.nodes):
+        raise NotImplementedError(f"{_paint._named(node)} and what is named with it for casts= are not one drawing: put them in one, `P.Layer(...)`")
+    return node, max(_size_of(_paint._scene_from_local(node, placed=False)), 1e-9)
+
+
+def _holds_node(top, node) -> bool:
+    while node is not None and node is not top:
+        node = node.parent
+    return node is not None
 
 
 def _begun(v) -> float:
@@ -1344,7 +1364,7 @@ def _let_through(core, nodes: list) -> None:
         lit, casters = node.lit, []
         for lamp in lit.lamps:
             if id(lamp) not in screens:
-                lie = [n for n in nodes if lamp in n.lit.lamps]
+                lie = [n for n in nodes if any(lamp is of for of in n.lit.lamps)]
                 spaced = any(isinstance(n.lit.form, Surface) for n in lie) or any(isinstance(s.away, Surface) for s in lamp._screens)
                 screens[id(lamp)] = [_in_space(core.root, lamp, screen, lie, highs) if spaced else Stood(core.root, lamp, screen) for screen in lamp._screens]
             if screens[id(lamp)] and isinstance(screens[id(lamp)][0], FormCaster):
@@ -1374,8 +1394,8 @@ def _let_through(core, nodes: list) -> None:
 
 def _in_space(core_root, lamp, screen, lie: list, highs: dict) -> FormCaster:
     """What a lamp shines through that lights a space (`ground.shone`), of which `lie` are the shapes."""
-    lit = []
-    for node in lie:
+    lit, painted = [], _painted(core_root)
+    for node in sorted(lie, key=lambda n: painted[id(n)]):
         form, lines = node.lit.form, node.lit.body.lines[node.lit.k]
         p = np.vstack(lines) if lines else np.zeros((1, 2))
         p = p[np.unique(np.linspace(0, len(p) - 1, 33).astype(int))]
@@ -1409,7 +1429,7 @@ def _depth(node) -> float:
     return 0.0 if share >= 1 else wide * (1 / max(share, .1) - 1) ** .5
 
 
-def _outlined(nodes: list) -> tuple | None:
+def _outlined(nodes: list, how: Callable | None = None) -> tuple | None:
     """The outline of some shapes for a caster's picture, in the nearest that holds them and can be drawn from, and how large their lengths are there."""
     from palladion.rig import joined
 
@@ -1421,7 +1441,7 @@ def _outlined(nodes: list) -> tuple | None:
     top = next((n for n in ways[0] if all(any(n is m for m in way) for way in ways)), None)
     while top is not None and top.parent is not None and any(c.group_part == fb.Part.Clip for c in top.children):  # what clips it clips the outline
         top = top.parent
-    if top is None or (outline := joined.flat(top, nodes)) is None:
+    if top is None or (outline := (how or joined.flat)(top, nodes)) is None:
         return None
     size = 1.0
     for n in (nodes[0], *ways[0][:next(k for k, n in enumerate(ways[0]) if n is top)]):
