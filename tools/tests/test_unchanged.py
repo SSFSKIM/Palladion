@@ -111,23 +111,24 @@ def test_a_failure_where_nothing_can_be_told_takes_away_an_older_pass_too(tree):
     checkout, _ = tree
     ctest(tree)
     assert ctest(tree)[2] == PURE
-    header = (checkout / "pure.h").read_text()
-    write(checkout, "pure.h", header + "// newer than the program\n")
+    (checkout / "pure.h").chmod(0)
     r, ran, _ = ctest(tree, build=False, BREAK="1")
-    assert r.returncode and ran == ALL and "is not built from the checkout" in r.stdout, r.stdout
-    write(checkout, "pure.h", header)
+    assert r.returncode and ran == ALL and "pure.h cannot be read" in r.stdout, r.stdout
+    (checkout / "pure.h").chmod(0o644)
     assert ctest(tree)[1:] == (ALL, [])
 
 
-def test_a_program_that_is_not_built_from_the_files_as_they_are_records_nothing(tree):
-    """A checkout that holds another commit's build (a resumed build's pass) and this commit's files."""
+def test_a_program_is_built_from_the_files_as_they_are_before_its_pass_counts(tree):
+    """A checkout that holds another commit's build and this commit's files."""
     checkout, _ = tree
     ctest(tree)
+    right = (checkout / "pure.cpp").read_text()
     write(checkout, "pure.cpp", '#include "pure.h"\nint pure() { return 2; }\n')
-    r, ran, left = ctest(tree, build=False)
-    assert (r.returncode, ran, left) == (0, ALL, []) and "pure_test is not built from the checkout as it is" in r.stdout, r.stdout
-    r, ran, left = ctest(tree)
-    assert r.returncode and ran == ALL and left == []
+    for _ in range(2):
+        r, ran, left = ctest(tree, build=False)
+        assert r.returncode and ran == ALL and left == [], r.stdout
+    write(checkout, "pure.cpp", right)
+    assert ctest(tree, build=False)[1:] == (OTHER, PURE)  # as it was when it passed
 
 
 def test_what_has_not_passed_or_cannot_be_told_or_is_asked_for_runs(tree):
@@ -146,17 +147,6 @@ def test_what_has_not_passed_or_cannot_be_told_or_is_asked_for_runs(tree):
     assert ctest(tree)[1:] == (ALL, [])  # too long ago
     store.write_text("{")
     assert ctest(tree)[1:] == (ALL, [])
-    deps = checkout / "build/rel/.ninja_deps"
-    assert ctest(tree)[2] == PURE
-    # the build has no record of what its objects read: ninja would build them again, so only the question is put
-    import sys
-    sys.path.insert(0, str(checkout / "tools/lib"))
-    deps.unlink()
-    r = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, 'tools/lib'); import unchanged as u; from pathlib import Path\n"
-                        "t = [{'name': 'pure.One', 'command': [str(u.ROOT / 'build/rel/pure_test'), 'one']}]\n"
-                        "x = u.Unchanged(t, u.ROOT / 'build/rel', 'rel', {'PALLADION_GATE_RUN_ID': 'r'}); print(x.left_out, x.lines)"],
-                       cwd=checkout, env={**os.environ, "HOME": str(tmp / "home")}, capture_output=True, text=True)
-    assert r.stdout.startswith("{}") and "runs 1 tests whatever passed here before" in r.stdout, r.stdout + r.stderr
 
 
 def test_a_log_apart_shows_only_what_did_not_pass(tree):

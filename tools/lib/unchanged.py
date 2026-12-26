@@ -14,8 +14,9 @@ Paths inside the checkout count by their place in it, so another checkout of the
 That is all of it only for a program that opens no file and asks no other process, which is why the programs
 are named one by one, each with the reason, and never inferred. The rule errs toward running: a test runs
 unless this machine holds a record that the same reading passed here within KEEP_DAYS, and whatever cannot be
-told (a program older than what it is made from, no record of an object's headers, a stale one, a file that is
-gone, any error at all) runs everything. Nothing is left out on a hosted runner, in a shard, outside a gate
+told (a program that does not build, no record of an object's headers, a stale one, a file that is gone, any
+error at all) runs everything. The programs are built first, so that what is read is what they are made from:
+ninja's second or two when they are. Nothing is left out on a hosted runner, in a shard, outside a gate
 job, or in a run given `--all-tests`.
 
 The records are ~/.local/share/palladion-gate/unchanged/<preset>/<program>.json, written by the gate job in
@@ -130,8 +131,6 @@ class Reader:
         """What the program at `exe` is made from: place -> content, and its commands."""
         name = str(exe.resolve().relative_to(self.build))
         if name not in self.of_program:
-            if "no work to do" not in ninja(self.build, "-n", name):  # else it was made from other files than these
-                raise CannotTell(f"{name} is not built from the checkout as it is")
             files = [x for x in ninja(self.build, "-t", "inputs", name).splitlines() if x.strip()]
             objects = [x for x in files if x.endswith((".o", ".obj"))]
             if not objects:
@@ -240,6 +239,7 @@ class Unchanged:
             self.lines.append(f"runs {len(ts)} tests that it may leave out when nothing they read has changed: {reason}")
 
     def read(self) -> dict[str, tuple[str, str, dict]]:
+        self.built = ninja(self.build, *sorted({str(Path(t["command"][0]).resolve().relative_to(self.build.resolve())) for t in self.tests}))
         r = Reader(self.build, self.preset, self.env)
         return {t["name"]: (Path(t["command"][0]).name, *r.test(t)) for t in self.tests}
 
@@ -269,7 +269,8 @@ class Unchanged:
     def passed(self, names: set[str]) -> None:
         """Record the tests of `names` (those ctest ran and passed), if what they read is still what it was."""
         mine = {t: k for t, k in self.keys.items() if t in names}
-        if not mine or {t: k[1] for t, k in self.read().items() if t in mine} != {t: k[1] for t, k in mine.items()}:
+        if not mine or {t: k[1] for t, k in self.read().items() if t in mine} != {t: k[1] for t, k in mine.items()} \
+                or "no work to do" not in self.built:  # it built them again: another program passed than this one
             return
         now, by_program = self.now(), {}
         for t, (program, key, parts) in mine.items():
