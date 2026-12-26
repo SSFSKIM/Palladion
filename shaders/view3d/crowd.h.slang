@@ -11,9 +11,9 @@ static const uint kCrowdPoses = 5;     // the most: four slices
 static const uint kCrowdBatches = 4;   // behind what is nearest and has weight
 static const uint kCrowdLevels = 16;   // depths of the coarse layer
 static const uint kCrowdBins = 256;    // of the copies' areas, in their order
-static const uint kCrowdLook = 16;     // words of a copy after its poses: what the picture's colours are times as light, how much of the picture shows; what
-                                       // comes to them wherever it shows, its draw and kCrowdShown; what its other picture is times, and its row; which
-                                       // piece; and what the picture's colours are times as they are stated
+static const uint kCrowdLook = 12;     // words of a copy after its poses: what its colour is times, as it is stated (light, where it wears no picture), and
+                                       // how much of it shows; its draw and kCrowdShown, which of the copies seen it is, which piece, how much of a
+                                       // metal; what it gives off, or what the picture of that is times, and how rough it is
 static const uint kCrowdGrids = 5;     // each twice as wide as the one before (crowdCell)
 static const uint kCrowdShown = 0x80000000u;  // it is shown light
 
@@ -29,7 +29,8 @@ struct CrowdHead {
     float dense;                       // so many screens they cover before they are drawn in parts
     uint holds;                        // kHolds...
     float own, ownShown;               // the opacity of those of light, about, and of those that are shown as they are
-    uint room, pad;                    // for pieces, past the rows' own places
+    uint room;                         // for pieces, past the rows' own places
+    float exposure;                    // of what they give off
     float4 scene[3];                   // the camera's space in the middle of the shutter to the scene's (StepUniforms)
     DescriptorHandle<SamplerState> between, unused;
 };
@@ -50,7 +51,7 @@ struct CrowdWear {                     // what the copies of a draw show
     float4 u2, v2;                     // of the picture that it gives off
     float most, soft;                  // of the picture that says how much shows: the largest, and the texels under which it has nothing finer
     uint flags;                        // the look's, and kCrowd...
-    uint pad;
+    uint draw;                         // its number in the scene
     DescriptorHandle<Texture2D<float4>> picture, glow;
     DescriptorHandle<SamplerState> read, readGlow;
 };
@@ -65,13 +66,19 @@ struct CrowdFound {                    // after the head
     uint4 shut[kCrowdBatches];         // of what closes full pixels before it,
     uint4 low;                         // and of every one of the coarse layer
     uint fine, coarse, heavy;          // how many there are, and of the first those with weight
-    uint brightest;                    // a float: the largest of what any of them shows
+    uint seen;                         // and how many copies, each counted once however many pieces it is
     uint first[kCrowdBatches];         // where a batch begins
     float2 levels[kCrowdLevels];       // the nearest and the farthest distance of a level's copies; of an empty one the last's
     uint area[kCrowdBins];
     uint cells[kCrowdGrids];           // how many pieces there would be on each of the grids, at most
     uint pieces, noPieces[2];          // and how many there are
+    uint4 lit;                         // a dispatch over the copies seen, 64 a group and 1024 groups a row
 };
+// What engine.crowd.light leaves: the most that any copy shows, a float, and three words of nothing; then for each copy that is
+// seen and each slice of the shutter three words of halves: what its colour is times to be the light that it sends, and what it
+// sends besides wherever it shows.
+static const uint kCrowdLightHead = 4u, kCrowdLightEach = 3u;
+uint* crowdLightAt(uint* light, uint slices, uint copy, uint slice) { return light + kCrowdLightHead + kCrowdLightEach * (slices * copy + slice); }
 struct CrowdPair { uint key, row; };   // a key: 0 for a copy drawn sharp, 1 in the coarse layer, 3 for none, over the distance's bits
 static const uint kCrowdNone = 0xFFFFFFFFu;
 CrowdFound* crowdFound(CrowdHead* head) { return (CrowdFound*)(head + 1); }

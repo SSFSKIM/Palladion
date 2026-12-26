@@ -17,6 +17,7 @@ struct Push {
     DescriptorHandle<Texture2D<float2>> then;   // and else: for each slice two depths, of its halves; then of what parts the crowd, for two slices each
     DescriptorHandle<Texture2D<float4>> low;    // what the coarse layer adds up to; in fsShut the target
     DescriptorHandle<Texture2D<float2>> parts;  // where nothing moves, in x the depths of what stands in the crowd and lets it through; none above 0: nothing
+    uint* light;                                // engine.crowd.light's
 };
 [[vk::push_constant]] ConstantBuffer<Push> gPush;
 static const uint kWhole = 0xFFFFFFFFu;
@@ -38,10 +39,10 @@ struct Varying {
     precise float4 at : SV_Position;
     float3 q0 : FROM;                     // (x, y, 1) over the distance, x and y the shares of the copy's two sides: as its slice opens
     float3 q1 : TO;                       // and as it closes: planes over the pixels
-    nointerpolation float4 by : BY;       // CrowdHead's words of a copy
+    nointerpolation float4 tint : TINT;   // what its colour is times as it is stated, and how much of it shows; both kCrowdLook's
+    nointerpolation float3 by : BY;       // and then as light, in this slice, and what it sends besides
     nointerpolation float3 beside : BESIDE;
-    nointerpolation float3 glow : GLOW;
-    nointerpolation float3 tint : TINT;
+    nointerpolation float3 glow : GLOW;   // what the picture that it gives off is times
     nointerpolation uint4 what : WHAT;    // its draw; its slice, or in the coarse layer its level; which piece it is, and the bits of a square's side
 };
 // Rows by which a pixel (x, y, 1) is taken to q.
@@ -64,17 +65,24 @@ Varying vsCrowd(uint vertex : SV_VertexID, uint instance : SV_InstanceID) {
     float* words = gPush.copies + i * crowdStride(head->poses) + 9 * head->poses;
     Varying o = {};
     o.at = float4(0, 0, -1, 1);
-    o.by = float4(words[0], words[1], words[2], words[3]);
-    o.beside = float3At(words + 4), o.glow = float3At(words + 8), o.tint = float3At(words + 13);
-    const uint piece = asuint(words[12]);
-    o.what = uint4(asuint(words[7]) & ~kCrowdShown, coarse ? (i - found()->fine) * kCrowdLevels / found()->coarse : instance, piece, 0);
+    o.tint = float4(words[0], words[1], words[2], words[3]), o.glow = float3At(words + 8);
+    const uint piece = asuint(words[6]);
+    o.what = uint4(asuint(words[4]) & ~kCrowdShown, coarse ? (i - found()->fine) * kCrowdLevels / found()->coarse : instance, piece, 0);
     // Of the coarse layer's levels the k-th holds the copies from k N / kCrowdLevels on (crowdArguments).
     if (coarse) for (const uint n = found()->coarse; (o.what.y + 1) * n / kCrowdLevels <= i - found()->fine;) ++o.what.y;
     const uint last = head->poses - 1, p0 = coarse ? 0 : min(instance, last), p1 = coarse ? last : min(instance + 1, last);
     const Leaf from = leafAt(gPush.copies, head->poses, i, p0), to = leafAt(gPush.copies, head->poses, i, p1);
     if ((gPush.flags & kNearest) != 0) {
         const float side = max(dot(from.across, from.across), dot(from.up, from.up)) * head->focal * head->focal;
-        if (o.by.w * wears()[o.what.x].most < kWeight || side < kLeast * kLeast * from.corner.z * from.corner.z) return o;
+        if (o.tint.w * wears()[o.what.x].most < kWeight || side < kLeast * kLeast * from.corner.z * from.corner.z) return o;
+    } else {
+        // Its light in its slice; in the coarse layer, which has none, over all of them.
+        const uint slices = head->slices, first = coarse ? 0 : instance, count = coarse ? slices : 1;
+        for (uint k = first; k < first + count; ++k) {
+            uint* const light = crowdLightAt(gPush.light, slices, asuint(words[5]), k);
+            o.by += f16tof32(uint3(light[0], light[0] >> 16, light[1])) / float(count);
+            o.beside += f16tof32(uint3(light[1] >> 16, light[2], light[2] >> 16)) / float(count);
+        }
     }
     const float2 size = float2(head->size);
     Swept all = sweptOver(head, from, to, 0.7 * (coarse ? float(head->coarse) : 1.0));
@@ -207,17 +215,17 @@ Shown shown(Varying i, float2 at, bool hides) {
     float4 c = 1.0;
     if ((flags & kCrowdPicture) != 0)
         c = nonuniform(d->picture).SampleGrad(nonuniform(d->read), pictureAt(d->u, d->v, s.at), pictureBy(d->u, d->v, s.along), pictureBy(d->u, d->v, s.across));
-    float3 light = c.rgb * i.tint;
+    float3 light = c.rgb * i.tint.rgb;
     if (lookTurnsAtPixel(flags)) light = toLight(light);
-    light = light * i.by.rgb + c.a * i.beside;
+    light = light * i.by + c.a * i.beside;
     if ((flags & kCrowdSame) != 0) light += toLight(c.rgb * i.glow);
     if ((flags & kCrowdGlow) != 0)
         light += toLight(c.a * i.glow * nonuniform(d->glow).SampleGrad(nonuniform(d->readGlow), pictureAt(d->u2, d->v2, s.at), pictureBy(d->u2, d->v2, s.along), pictureBy(d->u2, d->v2, s.across)).rgb);
     // Of one that stands still, of how much of the pixel its light is all there is: where its opacity changes over the pixel, less.
     const float vary = ddx(c.a) * ddx(c.a) + ddy(c.a) * ddy(c.a);
     r.touched = s.cover * c.a * c.a / max(c.a * c.a + vary / 12.0, 1e-12);
-    float4 o = float4(light, c.a) * (s.cover * i.by.w);
-    r.own = c.a * i.by.w;
+    float4 o = float4(light, c.a) * (s.cover * i.tint.w);
+    r.own = c.a * i.tint.w;
     const float distance = lerp(z0, z1, s.when);
     if (known < 0) {
         const float n = seen(at, distance, i.what.y, s.early);
@@ -311,7 +319,7 @@ void fsNearest(Varying i) {
     CrowdWear* d = wears() + i.what.x;
     const float2 x = ddx(p), y = ddy(p);
     if (any(p < 0.0) || any(p > 1.0) || !mine(i, ownPlace(i, false))) discard;
-    float a = i.by.w;
+    float a = i.tint.w;
     if ((d->flags & kCrowdPicture) != 0) a *= nonuniform(d->picture).SampleGrad(nonuniform(d->read), pictureAt(d->u, d->v, p), pictureBy(d->u, d->v, x), pictureBy(d->u, d->v, y)).a;
     if (a < kWeight) discard;
 }
@@ -327,5 +335,5 @@ Full vsShut(uint vertex : SV_VertexID) {
 // show: a fourth of a code in the darkest place, where a code of sRGB is 1 / 3295 of white.
 [shader("fragment")]
 void fsShut(Full i) {
-    if (gPush.low.Load(int3(int2(i.at.xy), 0)).a * max(asfloat(found()->brightest), 1.0) > 0.25 / 3295) discard;
+    if (gPush.low.Load(int3(int2(i.at.xy), 0)).a * max(asfloat(gPush.light[0]), 1.0) > 0.25 / 3295) discard;
 }

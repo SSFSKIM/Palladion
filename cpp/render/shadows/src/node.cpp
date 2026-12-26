@@ -655,7 +655,7 @@ void register_shadows(Registry& r) {
     y.sizes = second::sizes, y.record = second::record, y.judge = judge;
     require(r.add_implementation(std::move(again), &error));
   }
-  register_placed(r);
+  register_placed(r), register_crowd_places(r);
 
   const NodeKind& shares = *r.kind(kLampSharesKind);
   NodeKind changed;

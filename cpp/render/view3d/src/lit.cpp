@@ -241,11 +241,9 @@ void put(const FrameData& f, U k, U light, U width, std::byte* to) {
   put_reach(*f.source->scene3, to);
 }
 
-std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const FrameData& f, Bytes camera) {
-  const auto use = [&](U port, U element, U component) {
-    const auto it = std::ranges::find(c.tmpl.uses, SlotRef::input(port, std::int32_t(element), component), &UseTemplate::slot);
-    return c.uses[std::size_t(it - c.tmpl.uses.begin())].at(0);
-  };
+namespace {
+// Its lamps, and nothing of what arrives.
+Lit lamps_of(const FrameData& f, Bytes camera) {
   Lit lit;
   lit.camera = camera, lit.lamps = f.view3d.lights;
   if (has(*f.source->scene3, schema::LightKind::Rectangle)) lit.kinds |= 1u << light::kRectangle;
@@ -255,6 +253,24 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
     lit.kinds |= kCone;
   if (!f.view3d.around.empty()) lit.kinds |= 1u << light::kSky;
   if (reach_bytes(*f.source->scene3)) lit.reach = U(plain_bytes(f));
+  return lit;
+}
+}  // namespace
+
+std::array<Bytes, kLitWords> bare_head(const FrameData& f, Bytes camera, bool shares) {
+  Lit lit = lamps_of(f, camera);
+  if (shares) lit.shares.where = shares_where(*f.source->scene3);
+  std::array<Bytes, kLitWords> words;
+  std::memcpy(words.data(), &lit, sizeof lit);
+  return words;
+}
+
+std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const FrameData& f, Bytes camera) {
+  const auto use = [&](U port, U element, U component) {
+    const auto it = std::ranges::find(c.tmpl.uses, SlotRef::input(port, std::int32_t(element), component), &UseTemplate::slot);
+    return c.uses[std::size_t(it - c.tmpl.uses.begin())].at(0);
+  };
+  Lit lit = lamps_of(f, camera);
   const auto& in = c.nodes.front()->inputs;
   const auto surfaces = [&](U port, U k) {
     return Surfaces{e.address(use(port, k, SurfacesRest)), e.handle(use(port, k, SurfacesK)), e.handle(use(port, k, SurfacesS)), e.handle(use(port, k, SurfacesMore))};

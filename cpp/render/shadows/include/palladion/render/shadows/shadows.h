@@ -121,6 +121,10 @@ inline constexpr char kPlacedLight[] = "engine.placed_light", kPlacedLightForm[]
 std::vector<graph::NodeRef> add_placed_light(graph::GraphBuilder&, const scene::FrameDescription&, graph::NodeRef places,
                                              std::span<const CastScenes> scenes, std::uint32_t step, bool whole, std::uint32_t expected);
 
+/// The same for the copies of a crowd that a frame shows (view3d::kCrowdListForm), each at its middle, as `step` has everything and
+/// not over the shutter: view3d::CrowdShares.
+std::vector<graph::NodeRef> add_crowd_light(graph::GraphBuilder&, const scene::FrameDescription&, graph::NodeRef list, std::span<const CastScenes> scenes, std::uint32_t step);
+
 /// The kinds and their implementations. After view3d::register_lit_kind and rays::register_rays.
 void register_shadows(graph::Registry&);
 

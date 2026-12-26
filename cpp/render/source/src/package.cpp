@@ -804,7 +804,10 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   const view3d::CrowdView hides{margin, 1};
   if (view3d::has_crowd(*description))
     roots.crowd = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, graph::NodeRef need, std::optional<graph::NodeRef> glass) {
-      const view3d::CrowdNodes n = view3d::add_crowd_on(b, *description, settings.output_width, settings.output_height, hides, surfaces, need, glass);
+      view3d::CrowdShares shares;
+      if (!casters.empty() && registry_->kind(shadows::kPlacedLight))
+        shares = [&](graph::GraphBuilder& of, graph::NodeRef list) { return shadows::add_crowd_light(of, *description, list, add_casters(of), hides.step); };
+      const view3d::CrowdNodes n = view3d::add_crowd_on(b, *description, settings.output_width, settings.output_height, hides, surfaces, need, glass, shares);
       graph::TodayRoots::Crowd out{{graph::Input::of(n.list)}, {graph::Input::of(n.crowd)}, {}, {}};
       if (n.low) out.coarse.push_back(graph::Input::of(*n.low));
       if (n.low && n.hides) out.hides.push_back(graph::Input::of(*n.hides));

@@ -4,23 +4,23 @@
 #include "scene_types.slang"
 #include "crowd.h.slang"
 #include "row_stands.h.slang"
-struct Lit { StepUniforms* step; DrawRec* draws; };  // what shading.slang asks of what it calls SHADED
 static const uint kFold = 32768;  // workgroups along x
 static const uint kNoOwn = 0xFFFFFFFFu;
 
 struct Push {
     CrowdHead* head;
     CrowdPose* poses;   // of the draws, draw after draw
-    Lit* lit;           // and after it the draws
+    CrowdDraw* draws;
     CrowdPair* pairs;   // the rows', and then of the pieces
     float* copies;      // crowdStride words each, in the order of the pairs
     uint2* pieces;      // each one's row and its square (cellWord)
+    uint* ranks;        // of each row that is seen, which of them it is,
+    uint* seen;         // and of each of those a place in `copies` that has it
     uint base, end;
 };
 [[vk::push_constant]] ConstantBuffer<Push> gPush;
-#define SHADED gPush.lit
-#include "shading.slang"
-CrowdDraw* draws() { return (CrowdDraw*)(gPush.lit + 1); }
+static const uint kFlagDisplay = 2u;  // of a look: shown as it is
+CrowdDraw* draws() { return gPush.draws; }
 CrowdFound* found() { return crowdFound(gPush.head); }
 
 uint drawOfUnit(uint unit) {
@@ -138,6 +138,9 @@ void crowdKeys(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     const float finest = wear.soft * size;
     const bool coarse = head.coarse != 0 && !crosses && finest >= float(head.coarse) && max(shift.x, shift.y) <= 2 * finest;
     to->key = keyOf(distance, coarse);
+    uint rank;
+    InterlockedAdd(found()->seen, 1u, rank);
+    gPush.ranks[to->row] = rank;
     if (!coarse && most >= 0.5) InterlockedAdd(found()->heavy, 1u);
     if (crosses || longest >= kCrowdCut && deep > kCrowdDeep * distance) {
         to->row |= kPiece;
@@ -211,33 +214,6 @@ void crowdPieces(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
         }
 }
 
-// The light at a copy's middle, which all of it takes: what its picture's colours are times as they are stated, and then as
-// light, what comes to them wherever it shows, and what the picture that it gives off is times.
-void lightOf(uint flags, Look look, Leaf l, out float3 by, out float3 beside, out float3 glow, out float3 tint) {
-    by = saturate(look.base.rgb), beside = 0.0, glow = 0.0, tint = 1.0;
-    if ((flags & kFlagDisplay) != 0) return;
-    const CrowdHead head = *gPush.head;
-    const float3 at = l.corner + 0.5 * (l.across + l.up);
-    float3 n = cross(l.across, l.up);
-    if (dot(n, at) > 0) n = -n;  // the side that is seen
-    const float3 world = float3(dot(head.scene[0], float4(at, 1)), dot(head.scene[1], float4(at, 1)), dot(head.scene[2], float4(at, 1)));
-    n = float3(dot(head.scene[0].xyz, n), dot(head.scene[1].xyz, n), dot(head.scene[2].xyz, n));
-    if (lookTurnsAtPixel(flags)) tint = look.base.rgb, look.base.rgb = 1.0;
-    const float3 colour = look.base.rgb, given = max(look.emission.rgb, 0.0) * SHADED->step[0].exposure;
-    look.base.w = 1;
-    holdMaterial(look);
-    look.emission.rgb = 0.0, look.meta = 0;
-    float3 whole = 0.0, black = 0.0;
-    if (any(colour != 0) || look.params.x < 1) {  // the light of a surface goes straight with its colour
-        look.base.rgb = colour, whole = sceneRadiance<kLightsDynamic>(look, world, n, true);
-        look.base.rgb = 0.0, black = sceneRadiance<kLightsDynamic>(look, world, n, true);
-    }
-    by = whole - black, beside = black;
-    if ((flags & (kCrowdSame | kCrowdGlow)) != 0) glow = given;
-    else beside += given;
-}
-
-float largest(float3 v) { return max(max(v.x, v.y), max(v.z, 0.0)); }
 [numthreads(64, 1, 1)]
 void crowdWrite(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     const uint i = (gPush.base + group.y * kFold + group.x) * 64 + thread.x, fine = found()->fine;
@@ -262,14 +238,14 @@ void crowdWrite(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     }
     Look look;
     lookOf(d, flags, row, look);
-    float3 by, beside, glow, tint;
-    lightOf(flags, look, middle, by, beside, glow, tint);
+    const bool shown = (flags & kFlagDisplay) != 0;
+    const float3 tint = shown ? saturate(look.base.rgb) : look.base.rgb, glow = shown ? 0.0 : max(look.emission.rgb, 0.0) * head.exposure;
+    const uint rank = gPush.ranks[p.row];
+    gPush.seen[rank] = i;  // of its pieces any one: they have all of it but their square
     to = to + 9 * head.poses;
-    [ForceUnroll] for (uint j = 0; j < 3; ++j) to[j] = by[j], to[4 + j] = beside[j], to[8 + j] = glow[j], to[13 + j] = tint[j];
-    to[3] = saturate(look.base.w);
-    // As a colour is turned into light no channel of it is more than the largest was.
-    InterlockedMax(found()->brightest, asuint(min(largest(by) * largest(tint) + largest(beside) + largest(glow), 65504.0)));
-    ((uint*)to)[7] = index | ((flags & kFlagDisplay) != 0 ? kCrowdShown : 0), ((uint*)to)[11] = row, ((uint*)to)[12] = cell;
+    [ForceUnroll] for (uint j = 0; j < 3; ++j) to[j] = tint[j], to[8 + j] = glow[j];
+    to[3] = saturate(look.base.w), to[7] = saturate(look.params.x), to[11] = saturate(look.emission.w);
+    ((uint*)to)[4] = index | (shown ? kCrowdShown : 0), ((uint*)to)[5] = rank, ((uint*)to)[6] = cell;
     if (i >= fine) return;
     // How much of the picture its box takes, for the batches.
     for (uint c = 0; c < 4; ++c) {
@@ -294,6 +270,7 @@ void crowdArguments() {
     const uint fine = f->fine, coarse = f->coarse;
     f->all = uint4(6 * fine, head.slices, 0, 0);
     f->low = uint4(6 * coarse, 1, 0, 0);
+    f->lit = uint4(min((f->seen + 63) / 64, 1024u), (f->seen + 65535) / 65536, 1, 0);
     // The nearest that have weight are drawn before all others where there are any. Where all of them together cover the picture
     // several times, those behind are drawn a part at a time, so that what is full by then costs nothing more.
     uint sum = 0;

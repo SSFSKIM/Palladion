@@ -123,7 +123,8 @@ Reads reads_of(const scene::FrameDescription&, std::span<const CastScenes>, std:
 /// needs a node that is not there.
 std::vector<graph::Input> inputs_of(const CastScenes&), copies_of(const Reads&, std::span<const CastScenes>);
 
-/// placed.cpp's part of register_shadows.
+/// placed.cpp's part of register_shadows, and crowd_places.cpp's.
 void register_placed(graph::Registry&);
+void register_crowd_places(graph::Registry&);
 
 }  // namespace palladion::render::shadows

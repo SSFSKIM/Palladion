@@ -1,0 +1,140 @@
+// Copies of opaque flat pictures that are small in the picture (cpp's crowd.h), where something moves. Which of them is before
+// which is asked at each place and moment, by the depth of a raster: tiles that lie edge to edge let nothing through, and of two
+// that cross each other each one is seen where it is the nearer.
+//
+// A pixel of a slice of the shutter has eight samples: the four places of the view's own, in each half of the slice, each at a
+// moment of its own. So a picture of one place and moment lies beside seven others in the target, an instance each, and a frame
+// has 32 moments. crowdCardsSum makes of them what engine.crowd lays behind its own copies, and what hides those.
+#include "crowd_over.slang"
+#include "crowd_colour.slang"
+struct Push {
+    CrowdHead* head;
+    float* copies;
+    uint* light;           // engine.crowd.light's
+    uint slice, flags;     // kSolids...
+    DescriptorHandle<Texture2D<float2>> then;  // engine.crowd.hides': for each slice the depths of what is solid in its halves; then of what parts the copies
+};
+[[vk::push_constant]] ConstantBuffer<Push> gDraw;
+struct SumPush {
+    CrowdHead* head;
+    float2* about;         // of each 8 x 8 pixels the least and the most of what `thenOut` has, by crowdSquare
+    uint slice, flags;
+    DescriptorHandle<Texture2D<float4>> colour;
+    DescriptorHandle<Texture2D<float>> depth;
+    DescriptorHandle<Texture2D<float2>> then;
+    DescriptorHandle<Texture2D<float4>> low;
+    DescriptorHandle<RWTexture2D<float2>> thenOut;   // the nearer of `then` and of these, laid as that is
+    DescriptorHandle<RWTexture2D<float4>> light, shown, under, underShown;
+};
+[[vk::push_constant]] ConstantBuffer<SumPush> gSum;
+static const uint kSolids = 1u;    // `then` is there
+static const uint kUnderLow = 2u;  // there are coarse copies
+static const uint kBoth = 4u;      // some of the frame's copies are light and some are shown as they are
+static const uint kParted = 8u;    // something among them lets others through
+static const uint kFlagDisplay = 2u;  // of a look: shown as it is
+
+static const float2 kPlaces[4] = { float2(.375, .125), float2(.875, .375), float2(.125, .625), float2(.625, .875) };
+static const uint kMomentOf[8] = { 0u, 5u, 2u, 7u, 4u, 1u, 6u, 3u };  // of a slice's eighths, by its places: no two neighbours are one after the other
+uint2 tileAt(uint sample) { return uint2(sample & 3u, sample >> 2); }
+
+struct Varying {
+    float4 at : SV_Position;
+    float2 uv : UV;                       // the shares of the copy's two sides
+    nointerpolation float3 tint : TINT;
+    nointerpolation float3 by : BY;
+    nointerpolation float3 beside : BESIDE;
+    nointerpolation float3 glow : GLOW;
+    nointerpolation uint2 what : WHAT;    // its draw, and which sample's picture
+};
+[shader("vertex")]
+Varying vsCards(uint vertex : SV_VertexID, uint sample : SV_InstanceID) {
+    CrowdHead* head = gDraw.head;
+    const uint i = crowdFound(head)->fine + crowdFound(head)->coarse + vertex / 6, c = vertex % 6, e = c < 3 ? c : c == 3 ? 2 : c == 4 ? 1 : 3;
+    float* words = gDraw.copies + i * crowdStride(head->poses) + 9 * head->poses;
+    const Leaf from = leafAt(gDraw.copies, head->poses, i, gDraw.slice), to = leafAt(gDraw.copies, head->poses, i, gDraw.slice + 1);
+    // Halves of the slice are tiles above one another: a half's moments are its own.
+    const uint half = sample >> 2, moment = kMomentOf[sample] >> 1;
+    const float t = 0.5 * (float(half) + (float(moment) + 0.5) / 4.0);
+    Varying o;
+    o.uv = float2((e & 1) != 0 ? 1.0 : 0.0, (e & 2) != 0 ? 1.0 : 0.0);
+    const float3 p = lerp(from.corner, to.corner, t) + lerp(from.across, to.across, t) * o.uv.x + lerp(from.up, to.up, t) * o.uv.y;
+    const float2 size = float2(head->size), all = size * float2(4, 2);
+    const float2 onto = p.xy * head->focal + p.z * (head->middle + 0.5 - kPlaces[sample & 3u] + size * float2(tileAt(sample)));  // px, times p.z
+    o.at = float4((2.0 * onto / all - p.z) * float2(1, -1), head->depth.x * p.z + head->depth.y, p.z);
+    o.tint = float3At(words), o.glow = float3At(words + 8);
+    crowdLightIn(gDraw.light, head->slices, asuint(words[5]), gDraw.slice, o.by, o.beside);
+    o.what = uint2(asuint(words[4]) & ~kCrowdShown, sample);
+    return o;
+}
+[shader("fragment")]
+float4 fsCards(Varying i) : SV_Target0 {
+    CrowdHead* head = gDraw.head;
+    CrowdWear* d = crowdWears(head) + i.what.x;
+    const uint flags = d->flags;
+    float4 c = 1.0;
+    float3 gives = 1.0;
+    const float2 x = ddx(i.uv), y = ddy(i.uv);
+    if ((flags & kCrowdPicture) != 0) c = float4(nonuniform(d->picture).SampleGrad(nonuniform(d->read), pictureAt(d->u, d->v, i.uv), pictureBy(d->u, d->v, x), pictureBy(d->u, d->v, y)).rgb, 1);
+    if ((flags & kCrowdGlow) != 0) gives = nonuniform(d->glow).SampleGrad(nonuniform(d->readGlow), pictureAt(d->u2, d->v2, i.uv), pictureBy(d->u2, d->v2, x), pictureBy(d->u2, d->v2, y)).rgb;
+    const int2 at = int2(i.at.xy) - int2(head->size * tileAt(i.what.y));
+    if (any(at < 0) || any(at >= int2(head->size))) discard;  // the picture beside it
+    if ((gDraw.flags & kSolids) != 0u && !(i.at.z > gDraw.then.Load(int3(at + int2(head->size * uint2(gDraw.slice & 1u, gDraw.slice >> 1)), 0))[i.what.y >> 2])) discard;
+    return float4(min(crowdSends(flags, c, gives, i.tint, i.by, i.beside, i.glow), 65504.0), (flags & kFlagDisplay) != 0 ? 2.0 : 1.0);
+}
+
+groupshared float gLeast[64], gMost[64];
+[numthreads(8, 8, 1)]
+void crowdCardsSum(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint index : SV_GroupIndex) {
+    CrowdHead* head = gSum.head;
+    const uint2 size = head->size;
+    const uint slice = gSum.slice;
+    const bool there = all(id.xy < size), parted = (gSum.flags & kParted) != 0u;
+    const int2 in = int2(min(id.xy, size - 1)), out = in + int2(size * uint2(slice & 1u, slice >> 1));
+    float2 solid = 0.0, pane = 0.0;
+    const int2 row3 = in + int2(size * uint2(slice >> 1, 2));
+    if ((gSum.flags & kSolids) != 0u) {
+        solid = gSum.then.Load(int3(out, 0));
+        if (parted) pane = gSum.then.Load(int3(row3, 0));
+    }
+    // Before what parts them and behind it: their light, that of those shown as they are, how many samples, and how far away.
+    float3 light[2] = { float3(0), float3(0) }, shown[2] = { float3(0), float3(0) };
+    float cover[2] = { 0.0, 0.0 }, far[2] = { 0.0, 0.0 };
+    [ForceUnroll] for (uint half = 0; half < 2u; ++half) {
+        uint n = 0u;
+        float nearest = 0.0;
+        [ForceUnroll] for (uint s = 0; s < 4u; ++s) {
+            const int2 at = in + int2(size * uint2(s, half));
+            const float4 c = gSum.colour.Load(int3(at, 0));
+            if (c.a <= 0.0) continue;
+            const float d = gSum.depth.Load(int3(at, 0));
+            const uint k = parted && d < pane[slice & 1u] ? 1u : 0u;
+            if ((gSum.flags & kBoth) != 0u && c.a > 1.5) shown[k] += c.rgb;
+            else light[k] += c.rgb;
+            cover[k] += 1.0, far[k] += crowdDistance(head, d), ++n, nearest = max(nearest, d);
+        }
+        if (n >= 2u) solid[half] = max(solid[half], nearest);
+    }
+    if (there) {
+        [ForceUnroll] for (uint k = 0; k < 2u; ++k) {
+            if (k == 1u && !parted) continue;
+            float4 l = float4(light[k] / 8.0, 1.0 - cover[k] / 8.0), v = float4(shown[k] / 8.0, l.a);
+            if ((gSum.flags & kUnderLow) != 0u && cover[k] > 0.0) {
+                const float4 before = crowdLowBetween(head, gSum.low, float2(in) + 0.5, k == 1u ? crowdDistance(head, pane[slice & 1u]) : 0.0, far[k] / cover[k]);
+                l.rgb = l.rgb * before.a + ((gSum.flags & kBoth) != 0u ? float3(0) : before.rgb * (1.0 - l.a)), v.rgb = v.rgb * before.a;
+            }
+            if (k == 0u) gSum.light[out] = l;
+            else gSum.under[out] = l;
+            if ((gSum.flags & kBoth) == 0u) continue;
+            if (k == 0u) gSum.shown[out] = v;
+            else gSum.underShown[out] = v;
+        }
+        gSum.thenOut[out] = solid;
+        if (parted && (slice & 1u) == 0u) gSum.thenOut[row3] = pane;
+    }
+    gLeast[index] = min(solid.x, solid.y), gMost[index] = max(solid.x, solid.y);
+    GroupMemoryBarrierWithGroupSync();
+    if (index != 0u) return;
+    float2 o = float2(2.0, -1.0);
+    for (uint k = 0; k < 64u; ++k) o = float2(min(o.x, gLeast[k]), max(o.y, gMost[k]));
+    if (all(group.xy < crowdSquares(head))) gSum.about[crowdSquare(head, group.xy, slice)] = o;
+}

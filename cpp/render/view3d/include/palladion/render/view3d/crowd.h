@@ -3,17 +3,21 @@
 // study). Which draws are such is FlatPictures' to say, and scene::with_crowds takes them out of the views.
 //
 //   engine.crowd.list  the copies that the frame shows, each once, in the order of their distances, with their places at the
-//                      opening and the close of every slice of the shutter and with their light.
+//                      opening and the close of every slice of the shutter and with their colours.
 //                      Input `rows`: the products of engine.rows (rows.v1), in rows::works_of's order.
 //                      Parameters, values: `view`, `scene3`, their hashes; and of the views that hide copies `margin`, theirs, and
 //                      `step`, the one of the description that they show.
 //                      Output, form crowd_list.v1: `head`, crowd.h.slang's CrowdHead, CrowdFound and a CrowdWear for each
-//                      draw; `copies`, crowdStride words each. Its handles are the frame's, so it is never kept for another.
+//                      draw; `copies`, crowdStride words each, a large one's once for each piece that it is drawn in; `seen`, of each copy
+//                      a place there that has it. Its handles are the frame's, so it is never kept for another.
+//   engine.crowd.light what light each copy that is seen sends, for each slice of the shutter (crowdLightAt): it is lit at its middle, by the
+//                      lamps' own functions, as it stands at both ends of the slice. Inputs: the list; `shares`, how much of each lamp
+//                      arrives at them (shadows.h's placed_light.v1, in the order in which they are seen), or none: all of it.
 //   engine.crowd.low   the coarse layer: copies with nothing finer than its texels, which stay about where they are, in one
 //                      slice, a quarter of the size, by depths (crowdLow in crowd_over.slang reads it).
 //   engine.crowd       the others: a slab for each slice of the shutter, laid beside one another, with their light in linear
 //                      light times what they cover, and in a what comes through them. Four slices, or one where nothing moves.
-//                      Inputs: the list; the coarse layer or none; the solids that hide copies, or none: where nothing moves the
+//                      Inputs: the list; the light; the coarse layer or none; the solids that hide copies, or none: where nothing moves the
 //                      view's surfaces (kDrawnForm), else what engine.crowd.hides makes of it.
 //   engine.crowd.more  the same with a second slab each, for the look (place_picture.slang), which takes what stands somewhere for a
 //                      part of the time otherwise than what is seen through: the light times the opacity of the copy that sent it.
@@ -42,6 +46,7 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -57,19 +62,19 @@
 namespace palladion::render::view3d {
 
 inline constexpr char kCrowdList[] = "engine.crowd.list", kCrowdLow[] = "engine.crowd.low", kCrowd[] = "engine.crowd";
-inline constexpr char kCrowdHides[] = "engine.crowd.hides";
-inline constexpr char kCrowdListForm[] = "crowd_list.v1", kCrowdLowForm[] = "crowd_low.v1", kCrowdHidesForm[] = "crowd_hides.v1";
+inline constexpr char kCrowdHides[] = "engine.crowd.hides", kCrowdLight[] = "engine.crowd.light";
+inline constexpr char kCrowdListForm[] = "crowd_list.v1", kCrowdLowForm[] = "crowd_low.v1", kCrowdHidesForm[] = "crowd_hides.v1", kCrowdLightForm[] = "crowd_light.v1";
 /// Of the slabs, one kind for each way of them: "engine.crowd", and what it has besides; the form of its product is likewise.
 std::string crowd_kind(bool more, bool parted);
 std::string crowd_form(bool more, bool parted);
-enum CrowdListComponent : std::uint32_t { CrowdListHead, CrowdListCopies };
+enum CrowdListComponent : std::uint32_t { CrowdListHead, CrowdListCopies, CrowdListSeen };
 enum CrowdHidesComponent : std::uint32_t { HidesThen, HidesAbout };
 /// A slab's component of the product.
 constexpr std::uint32_t crowd_slab(bool more, bool under, bool second) { return (under ? (more ? 2 : 1) : 0) + (second ? 1 : 0); }
 
 namespace abi {
 // crowd.h.slang's.
-inline constexpr std::uint32_t kCrowdPoses = 5, kCrowdBatches = 4, kCrowdLevels = 16, kCrowdBins = 256, kCrowdLook = 16, kCrowdGrids = 5;
+inline constexpr std::uint32_t kCrowdPoses = 5, kCrowdBatches = 4, kCrowdLevels = 16, kCrowdBins = 256, kCrowdLook = 12, kCrowdGrids = 5, kCrowdLightHead = 4, kCrowdLightEach = 3;
 inline constexpr std::uint32_t kCrowdPicture = 1u << 28, kCrowdGlow = 1u << 29, kCrowdSame = 1u << 30, kCrowdOneSided = 1u << 31;
 inline constexpr std::uint32_t kHoldsLight = 1, kHoldsShown = 2, kHoldsSecond = 4;
 struct CrowdHead {
@@ -83,24 +88,26 @@ struct CrowdHead {
   float dense;
   std::uint32_t holds;
   float own, own_shown;
-  std::uint32_t room, pad;
+  std::uint32_t room;
+  float exposure;
   float scene[3][4];
   std::uint64_t between, unused;
 };
 static_assert(sizeof(CrowdHead) == 176);
 struct CrowdFound {
   std::uint32_t all[4], behind[kCrowdBatches][4], shut[kCrowdBatches][4], low[4];
-  std::uint32_t fine, coarse, heavy, brightest;
+  std::uint32_t fine, coarse, heavy, seen;
   std::uint32_t first[kCrowdBatches];
   float levels[kCrowdLevels][2];
   std::uint32_t area[kCrowdBins];
   std::uint32_t cells[kCrowdGrids], pieces, no_pieces[2];
+  std::uint32_t lit[4];
 };
-static_assert(sizeof(CrowdFound) == 1376);
+static_assert(sizeof(CrowdFound) == 1392);
 struct CrowdWear {
   float u[4], v[4], u2[4], v2[4];
   float most, soft;
-  std::uint32_t flags, pad;
+  std::uint32_t flags, draw;
   std::uint64_t picture, glow, read, read_glow;
 };
 static_assert(sizeof(CrowdWear) == 112);
@@ -165,11 +172,12 @@ struct Crowd {
   std::uint64_t head_bytes() const { return sizeof(abi::CrowdHead) + sizeof(abi::CrowdFound) + draws.size() * sizeof(abi::CrowdWear); }
   std::uint32_t records() const { return head.rows + head.room; }  // the most copies and pieces that there may be
   std::uint64_t copy_bytes() const { return std::uint64_t(records()) * stride() * 4; }
+  std::uint64_t light_bytes() const { return 4 * (abi::kCrowdLightHead + std::uint64_t(abi::kCrowdLightEach) * head.slices * head.rows); }
 };
 
 /// How the nodes are asked for: what of them a frame has.
 struct CrowdPlan {
-  bool low = false, more = false, parted = false;
+  bool low = false, more = false, parted = false, light = false;  // light: some of them are
   std::uint32_t slices = 1;
   std::array<std::uint32_t, 2> size{}, low_size{};  // of their targets
   /// Of a description that with_crowds gave.
@@ -180,16 +188,18 @@ struct CrowdNodes {
   graph::NodeRef list, crowd;
   std::optional<graph::NodeRef> low, hides;  // engine.crowd.hides, where something moves
 };
+/// Adds what says how much of the lamps arrives at the copies of a list: the products for engine.crowd.light, by share_nodes.
+using CrowdShares = std::function<std::vector<graph::NodeRef>(graph::GraphBuilder&, graph::NodeRef list)>;
 CrowdNodes add_crowd(graph::GraphBuilder&, const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, const CrowdView& hides,
-                     std::optional<graph::NodeRef> solids, std::optional<graph::NodeRef> parts = {});
+                     std::optional<graph::NodeRef> solids, std::optional<graph::NodeRef> parts = {}, const CrowdShares& shares = {});
 /// The same behind one view of the whole shutter, by whatever the frame asks for: `need` is its engine.shutter.need.
 CrowdNodes add_crowd_on(graph::GraphBuilder&, const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, const CrowdView&, graph::NodeRef surfaces,
-                        graph::NodeRef need, std::optional<graph::NodeRef> glass);
+                        graph::NodeRef need, std::optional<graph::NodeRef> glass, const CrowdShares& shares = {});
 bool has_crowd(const scene::FrameDescription&);
 
 /// The kinds and the forms; after register_surfaces_kind.
 void register_crowd_kinds(graph::Registry&);
-/// Their implementations, for Vulkan alone.
+/// Their implementations, for Vulkan alone; after shadows::register_shadows, or none reads what arrives.
 void register_crowd(graph::Registry&);
 
 }  // namespace palladion::render::view3d

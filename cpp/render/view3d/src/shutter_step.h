@@ -270,4 +270,6 @@ graph::Executable lookup_executable(bool shapes, bool middle, const ShutterOptio
 const char* lookup_id(bool shapes, bool middle, bool one);  // `one`: of kOneViewGiven
 // engine.crowd.hides' implementation (crowd_hides.cpp), register_crowd's first part.
 void register_crowd_hides(graph::Registry&);
+// And engine.crowd.light's (crowd_light.cpp).
+void register_crowd_light(graph::Registry&);
 }  // namespace palladion::render::view3d
