@@ -2081,9 +2081,12 @@ struct HostRig {
   std::atomic<bool> overflow{false};
   std::size_t together = 0;  // of the plan's products, those whose form is (graph::Form::together): the first ones
   Rig r;
-  explicit HostRig(bool publishAll = true) {
-    r.reopen([this, publishAll](EngineOptions& o) {
+  explicit HostRig(bool publishAll = true, Mutation mutation = Mutation::None,
+                   std::function<graph::BuildResult(const graph::RegistrySnapshot&)> build = {})
+      : r(0, 0, 3, 0, std::move(build)) {
+    r.reopen([this, publishAll, mutation](EngineOptions& o) {
       o.hostProducts = true;
+      o.core.mutation = mutation;
       o.publishAll = publishAll;
       o.onInstance = [this](JobId id, std::uint32_t, bool retry, const graph::Instance& i) {
         Made n{.retry = retry};
@@ -2156,6 +2159,33 @@ TEST(TraceLoop, AnEditsFrameWritesItsProductsItself) {
   while (id < 100 && !h.run(id, id).back().hosted) ++id;
   EXPECT_LT(id, 100u);
   EXPECT_GT(id, 7u);
+}
+
+// A refusal that would end the job is met with the least there is to ask for: the frame writes every product it may
+// itself, though a master's gives one it has never made a unit of its own, with scratch beside the frame's. There are
+// sizes of a card at which that draws the picture and nothing else would.
+TEST(TraceLoop, TheLastAskHostsItsProducts) {
+  const auto drawnSo = [](Mutation m) {
+    std::size_t drawn = 0;
+    for (std::uint64_t kb = 640; kb < 8192; kb += 128) {
+      HostRig h(true, m, [](const graph::RegistrySnapshot& reg) { return graph::test::today_3d(reg, 4); });
+      const auto held = h.r.w.td->device().allocate(h.r.w.td->device().residentBudget(), 1 << 10, "held outside the loop", {});
+      h.r.w.td->capMemory(kb << 10);
+      h.add(1, 1, Class::Master);
+      EXPECT_TRUE(h.r.engine->wait(1, 30s)) << kb;
+      const Failure f = h.r.engine->failure(1);
+      EXPECT_TRUE(h.r.engine->settle(10s));
+      std::lock_guard l(h.m);
+      const HostRig::Made last = h.made[1].empty() ? HostRig::Made{} : h.made[1].back();
+      std::printf("[trace] last ask: a card of %llu KB: %s, at last %zu products in the frame and %zu apart\n",
+                  (unsigned long long)kb, f == Failure::None ? "drawn" : name(f), last.hosted, last.producers);
+      if (f == Failure::None && last.hosted) ++drawn;
+      if (f == Failure::None && !last.hosted) break;
+    }
+    return drawn;
+  };
+  EXPECT_GT(drawnSo(Mutation::None), 0u);
+  EXPECT_EQ(drawnSo(Mutation::LastAskHostsAsSeen), 0u);
 }
 
 // Of products that a frame makes many of, a master's frame writes its own too, and the first does, whose sizes nobody

@@ -307,6 +307,15 @@ void expectRed(WorldConfig w, Mutation m, const std::string& check, const std::v
   EXPECT_EQ(first.rfind(check, 0), 0u) << "mutant " << name(m) << " broke " << first << ", not " << check;
 }
 
+// The mutant ends as the core does (Core::lastStep), but its winner begins again more than once on the way.
+void expectOnceMore(WorldConfig w, Mutation m) {
+  w.attemptBound = 2;
+  w.name += "/two-attempts";
+  const Result r = explore(w, {});
+  EXPECT_TRUE(r.ok) << r.violation;
+  expectRed(w, m, "progress");
+}
+
 // ---- Basic worlds ------------------------------------------------------------------------------------------------
 
 // job-ids-past-24-bits: two jobs whose ids differ only in their top byte. A position's key is the whole (job, stream,
@@ -2974,7 +2983,7 @@ TEST(PoolThird, ReplayWithoutLoans) {
 }
 // The replay borrows again, repeating the same refusal without an independent return.
 TEST(Mutant, ReplayMayBorrow) {
-  expectRed(replayWithoutLoans(false), Mutation::ReplayMayBorrow, "return: stranded frame ticket");
+  expectOnceMore(replayWithoutLoans(false), Mutation::ReplayMayBorrow);
 }
 
 // bind-refused-replay-without-loans (the medium read of the third form): five bytes idle, two of scratch of one and
@@ -3008,7 +3017,7 @@ TEST(PoolThird, BindRefusedReplayWithoutLoans) {
   EXPECT_GT(r.witness.retirements, 0u);
 }
 TEST(Mutant, BindRefusedReplayMayBorrow) {
-  expectRed(bindRefusedReplay(), Mutation::ReplayMayBorrow, "return: stranded frame ticket");
+  expectOnceMore(bindRefusedReplay(), Mutation::ReplayMayBorrow);
 }
 
 // The former loan cycle now records: the sibling's need retires the lent
@@ -3424,7 +3433,7 @@ TEST(DeviceRoom, JointAdmission) {
   EXPECT_EQ(r.witness.colds, 1u);
 }
 TEST(DeviceRoom, SkipJointAdmission) {
-  expectRed(grownBeforeAdmit(), Mutation::SkipJointAdmission, "return: stranded frame ticket");
+  expectOnceMore(grownBeforeAdmit(), Mutation::SkipJointAdmission);
 }
 // A master parked behind an edit's gate, its product made and no frame admitted, holds device memory the edit's
 // placement needs. Revoked for it, it starts again only once the edit has recorded: sooner, it makes the product again
@@ -4006,7 +4015,7 @@ TEST(DeviceRoom, JointReturn) {
     EXPECT_EQ(r.witness.colds, 0u);
   }
 }
-TEST(DeviceRoom, PerFrameOnly) { expectRed(siblingPlacement(false), Mutation::PerFrameOnly, "return: stranded frame ticket"); }
+TEST(DeviceRoom, PerFrameOnly) { expectOnceMore(siblingPlacement(false), Mutation::PerFrameOnly); }
 TEST(DeviceRoom, ReturnOwnFrames) { expectRed(siblingPlacement(true), Mutation::ReturnOwnHoldings, "return: stranded Device ticket"); }
 
 TEST(DeviceRoom, Permanent) {
@@ -5567,6 +5576,47 @@ TEST(Credit, ReadbackHoldBesideItsOwnRetry) {
 TEST(Mutant, HoldNoSibling) {
   expectRed(ownHoldBesideARetry(RetryNeeds::RootPlacement), Mutation::HoldNoSibling, "return: stranded frame ticket");
 }
+
+// restart: the winner alone is refused, in every attempt: the second of its two frames, or its second round, which it needs
+// every time (what that asks for no first round learns): a product, the memory of the frame it carries, or that frame's
+// growth. It ends after a few attempts: by name, or drawn, where its last ask needs one frame only.
+enum class Refused { Admission, HostedAtLast, Product, Placement, Growth };
+WorldConfig refusedForEver(Refused what) {
+  const char* const names[] = {"admission", "hosted-at-last", "product", "placement", "growth"};
+  const bool later = what >= Refused::Product;
+  WorldConfig w = world(std::string("restart/") + names[int(what)], what == Refused::Growth ? 3 : 8);
+  JobPlan j = job(1, 2);
+  j.positions[0].reads = {kK};
+  UnitPlan& k = w.products[kK];
+  if (later) {
+    w.overflowsAnew = k.overflow = true;
+    k.demand = what == Refused::Growth ? 4 : what == Refused::Product ? 2 : 1;
+    k.carryCharge = what == Refused::Placement ? 3 : 0;
+    w.pooled = what != Refused::Growth;
+    w.deviceLimit = w.pooled ? 3 : 0;
+    if (what == Refused::Product) w.productBytes = 1, w.retrySizes[kK] = 2;
+  } else {
+    w.waitsBesideOwn = true;
+    if (what == Refused::HostedAtLast) j.positions[0].hosting = PositionPlan::Hosting{.unit = UnitPlan{}, .atLast = true};
+  }
+  w.impossibleAllowed = what != Refused::HostedAtLast;
+  w.jobs.push_back(j);
+  return w;
+}
+TEST(Credit, ARefusalForEverEnds) {
+  for (const Refused what : {Refused::Admission, Refused::HostedAtLast, Refused::Product, Refused::Placement, Refused::Growth}) {
+    const Result r = run(refusedForEver(what));
+    EXPECT_TRUE(r.ok) << r.violation;
+    if (!r.ok) continue;
+    expectComplete(r);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{what == Refused::HostedAtLast ? "none;" : "impossible;"});
+    EXPECT_EQ(r.witness.hostings > 0, what == Refused::HostedAtLast);
+  }
+}
+TEST(Mutant, LaterRoundNeverFinal) { expectRed(refusedForEver(Refused::Placement), Mutation::LaterRoundNeverFinal, "return: stranded"); }
+TEST(Mutant, AnyRoundForgets) { expectRed(refusedForEver(Refused::Growth), Mutation::AnyRoundForgets, "progress"); }
+TEST(Mutant, LosersComeBack) { expectRed(refusedForEver(Refused::Admission), Mutation::LosersComeBack, "progress"); }
+TEST(Mutant, UnwindsUncounted) { expectRed(refusedForEver(Refused::Admission), Mutation::UnwindsUncounted, "return: stranded"); }
 
 // Holds out of two frames of one attempt, each charged where its frame was and returned for itself.
 TEST(Credit, ReadbackHoldsOfTwoFrames) {

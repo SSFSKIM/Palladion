@@ -1133,6 +1133,8 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom, bool idlePoin
         a.answer = Answer::Never;
         a.text = "larger than the frame budget could ever hold";
       } else if (!growWaiting && (!master || masterUsed() + e.value <= masterLim()) &&
+                 !(cfg.waitsBesideOwn &&
+                   std::ranges::any_of(frames, [&](const auto& f) { return f.second.att == e.att && !f.second.released; })) &&
                  frameUsed + e.value <= cfg.core.frameLimit) {
         a.answer = Answer::Granted;
         a.frame = ++nextFrame;
@@ -1249,7 +1251,7 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom, bool idlePoin
             room.pinnedProducts = productUsed();
           }
           room.residentUsed = residentUsed + cfg.foreignBytes;
-          if (e.flag) r.room = room;
+          r.room = room;
           if (pendingDevice) ++witness_.deviceWhileFreeing;
         }
         // The device's pressure, or the time with nothing in flight (WorldConfig::idlePoint), frees idle memory too.
@@ -1643,7 +1645,7 @@ void World::execPool(Core& core, const Effect& e) {
         break;
       }
       if (e.lastAsk) ++witness_.lastAsks;
-      else notLastAsks.insert(e.att);
+      else if (e.kind == Effect::Kind::Instantiate) notLastAsks.insert(e.att);
       const PositionPlan& pp = positionPlan(e.job, e.pos);
       Inst inst;
       ProductWalk state;
@@ -1654,7 +1656,8 @@ void World::execPool(Core& core, const Effect& e) {
       if (!cfg.spareSizes.empty() && e.lastAsk) bare.insert({e.stream, e.pos});
       const bool spare = !bare.contains({e.stream, e.pos});
       const auto ask = [&](Key key) {
-        const std::uint64_t size = productSize(key, large, spare);
+        const auto again = e.kind == Effect::Kind::Retry ? cfg.retrySizes.find(key) : cfg.retrySizes.end();
+        const std::uint64_t size = again != cfg.retrySizes.end() ? again->second : productSize(key, large, spare);
         d.flag |= spare && cfg.spareSizes.contains(key);
         const auto once = [&] {
           ProductOffer offer;
@@ -1767,7 +1770,7 @@ void World::execPool(Core& core, const Effect& e) {
           if (step.answer == Resolved::Publish) {
             inputs(false);
             UnitPlan up = cfg.products.at(key);
-            if ((e.flag || e.value) && !untaught.contains(positionOf(core, e.att))) up.overflow = false;
+            if ((e.flag || e.value) && !cfg.overflowsAnew && !untaught.contains(positionOf(core, e.att))) up.overflow = false;
             inst.add(up, {true, {{key, gen}}});
           }
           inst.reads.emplace_back(key, gen);
@@ -1789,7 +1792,7 @@ void World::execPool(Core& core, const Effect& e) {
         };
         teach(fp);
         inst.add(fp, {});
-        if (pp.hosting && !e.lastAsk && host(core, inst, *pp.hosting)) {
+        if (pp.hosting && e.lastAsk >= pp.hosting->atLast && host(core, inst, *pp.hosting)) {
           UnitPlan& hp = inst.plans.back();
           teach(hp);
           ++witness_.hostings;
@@ -3806,7 +3809,7 @@ void World::moved(Scope scope, const Core::PositionKey* from) {
 unsigned World::mode(const Ticket& t) const {
   const auto inst = insts.find(t.att);
   const bool cold = inst != insts.end() && inst->second.cold;
-  bool exact = cold && !roundsOf.at(t.att);
+  bool exact = cold && (!roundsOf.at(t.att) || !notLastAsks.contains(t.att));  // a last ask's frames are all without loans
   unsigned correction = 0;
   for (const auto& [id, f] : frames) {
     if (f.att != t.att) continue;
@@ -3979,6 +3982,10 @@ bool World::enabled(const Core& core, const Ticket& t, bool judging) const {
       // processed the end of this worker's pin and re-armed eviction.
       for (const auto& e : events)
         if (e.kind == Event::Kind::Instantiated && e.att != winner && core.attemptLeases(e.att)) return true;
+      // What its own instance names goes with it.
+      if (const auto i = insts.find(winner); core.needsInstance(winner) && i != insts.end() &&
+          std::ranges::find(i->second.reads, kg) != i->second.reads.end())
+        continue;
       if (judging || probe(true)) return true;
       continue;
     }
@@ -4041,6 +4048,7 @@ std::string World::finalError(const Core& core, const Ticket& t) const {
       return "return: false Device finality: a warm product walk or load";
     return {};
   }
+  if (cfg.waitsBesideOwn) return {};  // which no charge explains
   std::uint64_t root = t.bytes, child = t.child ? t.bytes : 0;
   for (const auto& [id, f] : frames) {
     if (f.att != t.att || id == t.frame || f.released) continue;
@@ -4145,12 +4153,13 @@ std::string World::check(const Core& core) const {
     return "device turn: attempt " + std::to_string(turn) + " holds it past its retry's answer";
   if (const AttemptId turn = core.productTurn(); turn && core.phase(turn) != Phase::Instantiating)
     return "device turn: attempt " + std::to_string(turn) + " holds it with no walk of its own out";
-  // S4's hold on the device is for the current winner only, holds exactly those that lost to it, and what it holds has
-  // nothing the winner could wait for.
+  // S4's hold is for the current winner only, holds exactly those that lost to it on the device, or by its frame budget once it
+  // has begun again there, and what it holds has nothing the winner could wait for.
   if (const auto held = core.heldOut(); !held.empty() || !lostOut.empty()) {
     if (core.heldFor() && core.heldFor() != winnerPosition(core))
       return "hold: a position is held for one that is not the current winner";
-    if (!std::ranges::equal(std::set<Core::PositionKey>(held.begin(), held.end()), lostOut))
+    const std::set<Core::PositionKey> now(held.begin(), held.end());
+    if (core.winnerStarved() ? !std::ranges::includes(now, lostOut) : now != lostOut)
       return "hold: the positions held are not those that lost on the device (" + std::to_string(held.size()) +
              " held, " + std::to_string(lostOut.size()) + " lost)";
     for (const auto& [j, st, pos] : held) {

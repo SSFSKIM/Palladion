@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <numeric>
 #include <optional>
 #include <set>
 #if defined(__linux__)
@@ -414,6 +415,7 @@ struct Engine::JobRt {
     std::shared_ptr<const HashedKeys> names;  // ... by their hashes
     std::map<Key, std::string> forms;  // where its frames may host products: the form of each
     bool apart = false;                // a unit for each product: its frame does not fit with them in it
+    bool permitted = false;            // it hosts all it may, seen before or not (its last ask)
   };
   std::map<std::pair<std::uint32_t, std::uint32_t>, Picks> picks;
   bool ownSizes = false;  // under eM_: an earlier job's sizes kept a frame of it from being made, or from its views
@@ -1571,6 +1573,7 @@ bool Engine::mayHost(const AttRt& a, Key key) const {
     const graph::Form* made = j.job.registry ? j.job.registry->form(id) : nullptr;
     return made && made->together;
   };
+  if (picks->second.permitted) return true;
   const bool together = of_many(form->second), edit = j.job.spec.cls == Class::Edit;
   if (!edit && !together) return false;
   const auto f = fits_.find(form->second);
@@ -2506,7 +2509,7 @@ void Engine::execSched(const Effect& e) {
             r.detached.push_back(req);
           }
       }
-      if (e.flag) {
+      {
         // #455: a single post-reclaim snapshot under the device lock. The remaining derived charge
         // is read after pressure has evicted the store entries no live instance still holds.
         const auto o = dev_.outstanding();
@@ -2516,7 +2519,7 @@ void Engine::execSched(const Effect& e) {
         // posted Room. Re-register the original ticket after a quiescent sample: whenRoom calls
         // back here before returning if its marks moved (gpu.h). One check per possible judgement,
         // never a poll: no check schedules another, and the first wake consumes this request.
-        if (!r.flag && !r.room->outstanding()) registerPlacement(e.probe);
+        if (e.flag && !r.flag && !r.room->outstanding()) registerPlacement(e.probe);
       }
       post(r);
       return;
@@ -3130,6 +3133,27 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
         }
         resolver->restart(e.req);
         made = graph::instantiate(ctx);
+      }
+      // The last ask: the frame writes itself all it may, seen before or not, where that asks for less than units of
+      // their own with scratch beside the frame's.
+      if (e.lastAsk && options_.core.mutation != Mutation::LastAskHostsAsSeen) {
+        const auto asks = [&] {
+          return std::accumulate(made.instance->units.begin(), made.instance->units.end(), std::uint64_t{0},
+                                 [&](std::uint64_t n, const graph::Unit& u) { return n + dev_.frameCharge(u.reservation); });
+        };
+        const auto again = [&](bool permitted) {
+          made = {};
+          {
+            std::lock_guard l(eM_);
+            jobs_.at(e.job)->picks[{e.stream, e.pos}].permitted = permitted;
+          }
+          resolver->restart(e.req);
+          make();
+          return made.instance && !resolver->walk.error;
+        };
+        const bool apart = made.instance && !resolver->walk.error &&
+                           std::ranges::any_of(made.instance->units, [](const graph::Unit& u) { return u.kind == graph::Unit::Kind::Producer; });
+        if (const std::uint64_t before = apart ? asks() : 0; apart && again(true) && asks() > before) again(false);
       }
     }
   }
