@@ -184,7 +184,7 @@ def test_only_a_scene_with_solids_and_no_exposure_of_its_own_is_told(capsys) -> 
     glowing.to_wire()
     assert exposure.unstated(glowing)
     assert not exposure.unstated(scene(P.Circle()))
-    plain, dark = scene(P.Sphere(key="ball")), scene(P.Sphere(key="ball"), exposure=0)
+    plain, dark = scene(P.Sphere(key="ball"), finish=None), scene(P.Sphere(key="ball"), finish=None, exposure=0)
     assert not exposure.unstated(dark)
     assert b"palladion.finish" not in dark.to_wire() and b"palladion.finish" not in plain.to_wire()  # and costs nothing
     core = Camera()
