@@ -2109,6 +2109,12 @@ uint64_t VkBackend::placeInQueue(const Allocation& arena, uint64_t offset, const
         if (offset / b.pieceBytes >= b.pieces.size()) return 0;
         mem = b.pieces[offset / b.pieceBytes], offset %= b.pieceBytes;
     }
+    // The core's to keep (clearOfBorder), and not to be seen in a picture where it does not: a card is lost by some such
+    // images and not by others.
+    if (const uint64_t border = facts_.limits.textureBorder; mem && border && offset + std::max<uint64_t>(footprint(asked).bytes, 1) > border) {
+        noteRefusal("it would lie across the border of its memory (DeviceLimits::textureBorder)", false);
+        return 0;
+    }
     if (!makeTexture(d, mem, offset, *t)) return 0;
     const uint64_t id = reinterpret_cast<uint64_t>(t.get());
     std::lock_guard<std::mutex> l(m);
