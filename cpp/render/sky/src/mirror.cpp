@@ -36,7 +36,7 @@ namespace id_step = view3d::id_step;
 enum Param : U { kView, kScene, kStep, kLight, kWhole, kThrough, kReach, kOpaque, kSheer, kSet };  // the first three are engine.view3d's, which id_step reads
 enum Port : U { Formulas, Seen, Shares, Round, Scene, Casters, Veils, Materials, Rows, Told, Others };  // the last two are the view's alone
 enum Slot : U { StepRecord, Records, Addresses, Values, Own, Rays, More, Report, Table, Means, Sides, Meshes, Tiles };
-enum Pass : U { WriteAddresses, Clear, ClearTiles, First, Share, List, OwnRays, Join, Tell, Find, Hear, Show, Over, Even = Over + 5, Spread = Even + 3, Copy };
+enum Pass : U { WriteAddresses, Clear, ClearTiles, First, Share, List, OwnRays, Join, Tell, Find, Hear, Show, Over, Even = Over + 5, Spread = Even + 5, Copy };
 constexpr char kRecordForm[] = "mirror_record.v1";
 constexpr U kMostRecords = 6;
 
@@ -99,7 +99,7 @@ Grid places_of(U width, U height) {
   return {(width + g - 1) / g, (height + g - 1) / g};
 }
 // A view's list holds a ray for each time that a surface stands in it, a record's all that a surface sends further.
-constexpr U kMine = 2, kProbes = 1, kEvens = 3;
+constexpr U kMine = 2, kProbes = 1, kEvens = 5;
 U rays_of(const MirrorQuality& q, bool tells) { return tells ? q.own : std::min(q.own, 1u); }
 // A view's rays for each surface that stands in its list, two at least, whose difference says how sure they are.
 U mine_of(U width, U height) { return grid_of(width, height) > 2 ? 2 : kMine; }
@@ -112,7 +112,7 @@ std::vector<U> passes_of(bool tells, bool own) {
   if (tells && own) out.push_back(List);
   if (own) out.push_back(OwnRays);
   if (own && tells) out.push_back(Join);
-  if (own && !tells) out.insert(out.end(), {Hear, Even, Even + 1, Even + 2, Show});
+  if (own && !tells) out.insert(out.end(), {Hear, Even, Even + 1, Even + 2, Even + 3, Even + 4, Show});
   if (tells) out.push_back(Tell);
   out.push_back(Copy);
   return out;
@@ -151,7 +151,7 @@ Fragment plan(std::span<const NodeShape> nodes, bool own) {
     p.uses.push_back({SlotRef::own(Table), Read, cs}), p.table = U(Table);
     return p;
   };
-  constexpr const char* kNames[] = {"mirror.first", "mirror.share", "mirror.list", "mirror.own", "mirror.join", "mirror.tell", "mirror.find", "mirror.hear", "mirror.show", "mirror.over", "mirror.over2", "mirror.over4", "mirror.over8", "mirror.over16", "mirror.even", "mirror.even2", "mirror.even4", "mirror.spread"};
+  constexpr const char* kNames[] = {"mirror.first", "mirror.share", "mirror.list", "mirror.own", "mirror.join", "mirror.tell", "mirror.find", "mirror.hear", "mirror.show", "mirror.over", "mirror.over2", "mirror.over4", "mirror.over8", "mirror.over16", "mirror.even", "mirror.even2", "mirror.even4", "mirror.even8", "mirror.even16", "mirror.spread"};
   for (const U pass : passes_of(tells, own)) {
     if (pass == WriteAddresses) f.passes.push_back(id_step::addresses_pass(n, {StepRecord, Records, Addresses, Meshes}));
     else if (pass == Clear) f.passes.push_back({"mirror.clear", gpu::PassKind::Fill, 0, Axis::None, {{SlotRef::own(Own), Write, copy}}, {}, {}});
@@ -172,7 +172,7 @@ Fragment plan(std::span<const NodeShape> nodes, bool own) {
       case OwnRays: of(Own, Read, indirect), of(More, Write); break;
       case Join: of(Own, Read, indirect), of(More, Read), of(Means, ReadWrite); break;
       case Hear: of(Own, Read, indirect), of(More, ReadWrite); break;
-      case Even: case Even + 1: case Even + 2: of(Own, Read, indirect), of(More, ReadWrite), of(Sides, Read); break;
+      case Even: case Even + 1: case Even + 2: case Even + 3: case Even + 4: of(Own, Read, indirect), of(More, ReadWrite), of(Sides, Read); break;
       case Show: of(Own, Read, indirect), of(More, Read), of(Means, Read), of(Sides, Read), gives(ReadWrite); break;
       case Tell: of(Tiles, Read, indirect), of(Means, Read), of(Sides, Read), gives(ReadWrite); break;
       case Find:
