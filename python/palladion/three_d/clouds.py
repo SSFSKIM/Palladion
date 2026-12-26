@@ -210,7 +210,10 @@ def cumulonimbus(c: Puffs) -> None:
     lot, high, wind = c.lot, c.high, c.wind
     side, up = np.array([wind[1], -wind[0], 0]), np.array([0, 0, 1.0])
     tower = _tower(c, high * .97, wind[:2] * .12, .85)
-    ice = (.45, 1.6, 1.5, 2.0)  # its sheet begins where the tower has come so high, and spreads for as long as there is any of it
+    ice = (.45, 1.6, 1.5, 2.0)  # its sheet begins where the tower has come so high, and spreads for as long as there is any of it;
+
+    def up_with(share: float) -> np.ndarray:  # by then half as high as it will be, so what is higher in the end comes up in it
+        return up * (high * max(share - .55, 0))
     head = wind * (.12 * high)  # where the tower goes through its sheet
     for _ in range(5):  # and still pushes up: a dome above it
         radius, x, y, z = lot(.09, .15), lot(-.1, .1), lot(-.1, .1), lot(.98, 1.05)
@@ -223,7 +226,8 @@ def cumulonimbus(c: Puffs) -> None:
         for n in range(round_):
             t, radius, flat = 2 * math.pi * (n + .5 * (j & 1) + lot(-.3, .3)) / round_, lot(.08, .12) * (1 + .35 * k), _mix(1, .45, k) * lot(.85, 1.1)
             out = np.array([math.cos(t), math.sin(t), 0]) * _mix(.16, .44, k * k) + wind * (.42 * k * k)
-            c.puff(head + out + up * (high * _mix(.66, .945, k) - .5 * radius * flat), radius, flat=flat, heads=_mix(1, .3, k), life=ice, rises=out)
+            top = _mix(.66, .945, k)
+            c.puff(head + out + up * (high * top - .5 * radius * flat), radius, flat=flat, heads=_mix(1, .3, k), life=ice, rises=out + up_with(top))
     # The sheet: one flat body, flat above, thick at the tower and thinner toward its rim, that lies longer down the wind than against
     # it. Its rim is thick and lumpy against the wind, and down the wind it ends in threads.
     many, waves = 230, [(n, .3 / n * lot(.5, 1), lot(0, 2 * math.pi)) for n in (2, 3, 5, 7)]
@@ -236,7 +240,7 @@ def cumulonimbus(c: Puffs) -> None:
         radius = _mix(.19, .1, s) * lot(.85, 1.15)
         tall = _mix(deep, _mix(.035, .008, with_it) * high, s ** .8) * lot(.9, 1.1)
         c.puff(head + out + up * (high * (.975 + .01 * s) - tall), radius, flat=tall / radius, heads=_mix(_mix(.5, .8, s * (1 - with_it)), .25, with_it * s),
-               torn=min(1.1 * ends, .95), thin=1 - .96 * ends ** .7, streaks=min(3 * s * with_it, 1), life=ice, rises=out)
+               torn=min(1.1 * ends, .95), thin=1 - .96 * ends ** .7, streaks=min(3 * s * with_it, 1), life=ice, rises=out + up_with(.975))
 
 
 KINDS = {"cumulus": (cumulus, .45, "fair", "the heap of a fine day"), "congestus": (congestus, 1.0, "towering", "a mountain of turrets"),

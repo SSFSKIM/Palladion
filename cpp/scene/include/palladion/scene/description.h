@@ -575,10 +575,12 @@ struct Cloud {
   bool ages = false;
   std::array<float, 3> low{}, high{};
   Hash hash;  // cloud_hash's
-  /// How far from a ball's middle, level and up, there may be anything of the cloud for its sake: where balls meet they run
-  /// into each other, and heads stand out.
+  /// How far heads stand out from the balls' common surface, and that from the balls where they run into each other, in lumps: a
+  /// head, its half and its quarter come to .95 where all three are at their highest.
+  static constexpr double kHeads = 1;
+  /// How far from a ball's middle, level and up, there may be anything of the cloud for its sake.
   std::array<double, 2> reach(const Ball& b) const {
-    const double more = lump > 0 ? (.6 + .25 * (1 - b.sheet)) * lump : billow > 0 ? .1 * b.radius : 0;
+    const double more = lump > 0 ? (kHeads + .25 * (1 - b.sheet)) * lump : billow > 0 ? .1 * b.radius : 0;
     return {b.radius + more, b.radius * double(b.flat) + more};
   }
 };

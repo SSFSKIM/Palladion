@@ -558,7 +558,7 @@ CloudAtlas cloud_atlas(const scene::Scene3& s) {
     if (d.cloud->billow > 0) {
       if (lump > 0) g.blend = .1 * lump;
       else for (const auto& b : d.cloud->balls) g.blend += .1 * b.radius / double(d.cloud->balls.size());
-      const double rim = lump > 0 ? .6 * lump : g.blend;
+      const double rim = lump > 0 ? scene::Cloud::kHeads * lump : g.blend;
       for (std::size_t k = 0; k < 3; ++k) lo[k] -= rim, hi[k] += rim;
     }
     if (d.cloud->ages)  // the same box at every age, so that the cells stay where they are

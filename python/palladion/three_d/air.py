@@ -382,7 +382,10 @@ def _built(what: str, kind, wide, width, seed: int, blows: float) -> tuple:
     size = high - low
     look = _look(c, float(max(size[0], size[1])), blows, [low + size * k for k in corners])
     grows = any(name in rows.columns() for name in ("life", "rises", "spreads"))  # then the engine finds what it is in, as of what stands
-    return (rows.table, look, None if rows.table.samples == () or grows else (tuple(low - .6 * look.heads), tuple(high + .6 * look.heads))), 1
+    return (rows.table, look, None if rows.table.samples == () or grows else (tuple(low - _HEADS * look.heads), tuple(high + _HEADS * look.heads))), 1
+
+
+_HEADS = 1.25  # how far the heads on a cloud reach past its balls, of the largest's width (scene/description.h, Cloud::reach)
 
 
 def _extent(rows: Rows) -> tuple | None:

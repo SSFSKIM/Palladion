@@ -148,6 +148,9 @@ Cell made(Form h, float3 p, Said o, float3 moved) {
     } else {
         under = min(under, base);
     }
+    // At the grid's sides there is nothing, however high the heads stand: what lies past them is taken for the same.
+    const float3 room = min(p, float3(h.cells) - p);
+    under = min(under, min(room.x, min(room.y, room.z)) - 1.0);
     // Outside, a way that is safe to go: between two heads they are nearer than their tops are high.
     if (under <= 0.0) under = min(0.4 * under, -(o.away - 0.75 * h.lump - 1.0) / kFree);
     return {under / h.billow, uint(saturate(torn) * 65535.0 + 0.5) | uint(sqrt(saturate(o.thin)) * 65535.0 + 0.5) << 16u};
@@ -204,11 +207,21 @@ void form<let kGrows : int>(uint3 group, uint3 t, uint i) {
         const uint many = gsCount;
         if (hard) {
             if (i < kSaid) {
-                add(gsSaid[i], h, corner, many, width, nearest);
-                if (kGrows != 0) add(gsCame[i], corner, many, width, nearest);
+                Said so = gsSaid[i];
+                add(so, h, corner, many, width, nearest);
+                gsSaid[i] = so;
+                if (kGrows != 0) {
+                    Came by = gsCame[i];
+                    add(by, corner, many, width, nearest);
+                    gsCame[i] = by;
+                }
             }
         } else {
-            for (uint k = i; k < kMade; k += kThreads) add(gsMade[k], float3(base + uint3(k % kBlock, k / kBlock % kBlock, k / (kBlock * kBlock))) + 0.5, many);
+            for (uint k = i; k < kMade; k += kThreads) {
+                Cell so = gsMade[k];
+                add(so, float3(base + uint3(k % kBlock, k / kBlock % kBlock, k / (kBlock * kBlock))) + 0.5, many);
+                gsMade[k] = so;
+            }
         }
         GroupMemoryBarrierWithGroupSync();
     }

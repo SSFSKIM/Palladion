@@ -601,6 +601,7 @@ struct CloudShot {
   std::vector<Sun> more_suns;
   std::uint64_t lamps = ~std::uint64_t{0};
   bool another = false;  // of which half shows, out of sight
+  std::vector<scene::Cloud::Ball> beside;  // a second cloud's
 };
 std::shared_ptr<const scene::FrameDescription> describe(const CloudShot& s) {
   const auto unit = [](D3 v) { return 1 / std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) * v; };
@@ -630,7 +631,13 @@ std::shared_ptr<const scene::FrameDescription> describe(const CloudShot& s) {
     other.pose = {placed({200, 0, 0}, {1, 1, 1})}, other.shape[1] = .5f;
     b.density(other);
   }
-  b.density(d);
+  if (!s.cloud.balls.empty()) b.density(d);
+  if (!s.beside.empty()) {
+    auto other = d;
+    auto shape = std::make_shared<scene::Cloud>(s.cloud);
+    shape->balls = s.beside, shape->hash = scene::cloud_hash(*shape), other.cloud = std::move(shape);
+    b.density(other);
+  }
   b.origin({s.eye[0], s.eye[1], s.eye[2]});
   b.overlay_step({});
   return b.finish();
@@ -763,6 +770,34 @@ TEST(AirGpu, ACloudIsTheSameBesideOneThatFades) {
   for (std::size_t i = 0; i < alone.size(); ++i) most = std::max(most, std::abs(int(alone[i]) - int(beside[i]))), bright = std::max(bright, i % 4 == 3 ? 0 : int(alone[i]));
   EXPECT_GT(bright, 80);
   EXPECT_LE(most, 1);
+}
+// Lines of sight that go through two clouds' grids look at each past its own: there is nothing, though its heads be higher than room for them.
+TEST(AirGpu, ACloudIsTheSameWhereAnothersGridGoesOn) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on VulkanCore alone so far";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  CloudShot s;
+  s.cloud.balls = {{{0, 0, .1f}, 1}, {{-1.15f, .1f, -.1f}, .75f}, {{1.1f, -.1f, -.05f}, .8f}, {{.35f, -.3f, .75f}, .7f}};
+  for (auto& b : s.cloud.balls) b.lumps = 3;
+  s.cloud.lump = .5f, s.cloud.billow = .0625f, s.cloud.floor = -.55f, s.amount = 40;
+  s.eye = {0, -9, .3}, s.look = {0, 0, .2}, s.fov = .5, s.sun_at = {.6, 0, .8}, s.sun = {1, .9f, .8f}, s.overhead = {.1f, .15f, .3f};
+  CloudShot both = s, other = s;
+  other.cloud.balls = both.beside = {{{-3.4f, 4, 0}, .15f}, {{3.4f, 4, 3}, .15f}};
+  std::vector<std::uint8_t> alone, second, two;
+  ASSERT_NO_FATAL_FAILURE(draw(describe(s), {.width = s.width, .height = s.height}, alone));
+  ASSERT_NO_FATAL_FAILURE(draw(describe(other), {.width = s.width, .height = s.height}, second));
+  ASSERT_NO_FATAL_FAILURE(draw(describe(both), {.width = s.width, .height = s.height}, two));
+  std::size_t off = 0, shown = 0, of = 0;
+  for (std::size_t i = 0; i < alone.size(); i += 4) {
+    if (second[i] || second[i + 1] || second[i + 2]) continue;
+    int most = 0;
+    for (std::size_t c = 0; c < 3; ++c) most = std::max(most, std::abs(int(alone[i + c]) - int(two[i + c])));
+    ++of, off += most > 12, shown += alone[i + 1] > 40;
+  }
+  std::printf("[air] a cloud where another's grid goes on: %zu of %zu pixels are others, %zu are its own\n", off, of, shown);
+  EXPECT_GT(shown, 1000u);
+  EXPECT_LT(off, shown / 50) << "steps are other ones, so an edge may be a little other";
 }
 // A cloud tells two suns apart, and what more there is it takes for light from a place (a third sun, a panel, a bulb); and none of
 // a lamp that is told to leave it out.
