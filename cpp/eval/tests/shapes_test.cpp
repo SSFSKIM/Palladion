@@ -130,7 +130,7 @@ TEST(Bends, ABoxGoesWhereThePointsGo) {
     Sheet s;
     std::uint32_t n = s.mesh;
     s.along(expr({s.b.constant(1).id}));
-    if (formula) n = s.surface(0, s.b.param(0), s.b.param(1), s.b.constant(0));
+    if (formula) n = s.Package::surface(0, s.b.param(0), s.b.param(1), s.b.constant(0));
     auto& of = *s.pkg->composition->nodes[n]->kind.AsSurface();
     of.bend = std::make_unique<S::ExprRefT>();
     of.bend->outputs = {(2.0 * s.b.param(0) + s.b.time()).id, s.b.param(1).id, (s.b.param(2) - s.b.param(0)).id};
@@ -150,7 +150,7 @@ TEST(Bends, WhatIsWrongIsRefusedByName) {
   for (const bool mesh : {false, true}) {
     Sheet s;
     s.along(expr({s.b.constant(0).id}));
-    const std::uint32_t n = mesh ? s.Package::mesh(0) : s.surface(0, s.b.param(0), s.b.param(1), s.b.constant(0));
+    const std::uint32_t n = mesh ? s.Package::mesh(0) : s.Package::surface(0, s.b.param(0), s.b.param(1), s.b.constant(0));
     auto& of = *s.pkg->composition->nodes[n]->kind.AsSurface();
     of.bend = std::make_unique<S::ExprRefT>();
     of.bend->outputs = {s.b.param(0).id, s.b.param(1).id};
