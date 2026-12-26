@@ -228,12 +228,14 @@ def _made_of(says: str, *given) -> tuple:
 class _Grid(LineHandle):
     """The lines that rule planes of `ThreeDAxes`, one object: `ax.grid.set_color(P.BLUE)`."""
 
-    def __init__(self, ends: np.ndarray, key: str | None):
+    def __init__(self, ends: np.ndarray, outer: list, key: str | None):
+        """`ends` of each line, n x 2 x 3; `outer`, the lines between which all of them lie."""
         share = np.linspace(0, 1, PIECES)[None, :, None]
         table = Table(len(ends) * PIECES)
         table.constant("place", (ends[:, :1] * (1 - share) + ends[:, 1:] * share).reshape(-1, 3), "place")
         table.constant("line", np.repeat(np.arange(len(ends)), PIECES), "whole")
         self._draw(table, color=None, default=GREY_C, stroke_width=_GRID, cap_style="butt", key=key)
+        self._HULL = Hull(corners=tuple(dict.fromkeys(tuple(map(float, p)) for p in ends[outer].reshape(-1, 3))))
 
 
 class ThreeDAxes(Owner):
@@ -319,7 +321,7 @@ class ThreeDAxes(Owner):
         for a in self.axes:
             a.node.translation = tuple(add(c, -m) for c, m in zip(a.node.current("translation"), (*middle, 0.0)))
         if planes:
-            self.grid = _Grid(self._ruled(planes), key=self._role(key, "grid"))
+            self.grid = _Grid(*self._ruled(planes), key=self._role(key, "grid"))
         Owner.__init__(self, Group(key=key, type_name=says), *self._geometry_children())
         self._sides = [ValueTracker(1) for _ in self.axes]
         self._toward = [np.asarray(c["label_direction"], float) for c in configs]
@@ -335,12 +337,14 @@ class ThreeDAxes(Owner):
     def _terms(r):
         return r if isinstance(r, _fit.DataRange) or len(r) == 3 else [r[0], r[1]]
 
-    def _ruled(self, planes) -> np.ndarray:
-        """The two ends of each line of its grid, n x 2 x 3: at every tick, but where an axis lies."""
+    def _ruled(self, planes) -> tuple:
+        """The two ends of each line of its grid, n x 2 x 3, at every tick but where an axis lies; and which lines are the first and
+        the last of those that go one way."""
         at, crossing = self._map(), [a._crosses for a in self.axes]
-        out = []
+        out, outer = [], []
         for i, j in planes:
             for a, b in ((i, j), (j, i)):  # the ticks of `a`, along `b`
+                first = len(out)
                 for v in self._plans[a].ticks:
                     v = float(self._plans[a].scaling.function(v))
                     if abs(self.axes[a]._along(v) - self.axes[a]._zero) > 1e-9:
@@ -348,7 +352,8 @@ class ThreeDAxes(Owner):
                         ends[0][a] = ends[1][a] = v
                         ends[0][b], ends[1][b] = self._plans[b].shown
                         out.append([at(*p) for p in ends])
-        return np.array(out, float).reshape(-1, 2, 3)
+                outer += [first, len(out) - 1] if len(out) > first else []
+        return np.array(out, float).reshape(-1, 2, 3), outer
 
     # -- words -----------------------------------------------------------------------------
     def _name(self, names, configs) -> None:

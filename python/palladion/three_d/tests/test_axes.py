@@ -125,6 +125,17 @@ def test_a_grid_rules_the_planes_that_are_named():
     assert np.allclose(rows(log.grid)[0], log.c2p(10, 0, 0)) and np.allclose(rows(log.grid)[32], log.c2p(100, 0, 0))
 
 
+def test_a_ruled_plane_turns_and_then_grows_about_its_middle(film):  # noqa: F811
+    # Without ticks: the engine's box has them as they are drawn, Python's as far as they reach on any side.
+    make = lambda: P.ThreeDAxes((-1, 3, 1), (0, 2, 1), (0, 2, 1), 4, 2, 2, grid=("xy", "xz"), axis_config={"include_ticks": False})  # noqa: E731
+    ax = make()
+    ax.grid.node.key = "grid"
+    f = film(ax)(ax.animate.rotate(1., axis=(1, 1, 0)).scale(2.))
+    M, place = f.world("grid", 16)
+    want = make().rotate(1., axis=(1, 1, 0)).scale(2.).grid
+    assert np.allclose(want.node.table.columns[0].values @ M.T + place, rows(want), atol=5e-4)
+
+
 def test_what_is_said_of_a_stroke_is_said_of_all_of_a_drawn_axis():
     ax = P.ThreeDAxes().set_stroke(P.RED, 4, .5)
     for a in ax.axes:
