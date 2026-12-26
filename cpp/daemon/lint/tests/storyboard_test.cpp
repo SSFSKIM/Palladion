@@ -124,6 +124,32 @@ TEST(Storyboard, SaysForHowLongAPictureStandsStill) {
   EXPECT_TRUE(has(md, "*Still* is for how long")) << md;
 }
 
+TEST(Storyboard, APictureWhoseLightChangesDoesNotStandStill) {
+  for (const double to : {1.0, 0.5}) {
+    et::Package p;
+    const std::uint32_t shape = panel(p, 0, 0, 2, 2), all = p.frames(4 * kSecond);
+    p.t().root = all;
+    p.tween(shape, P::Brightness, all, constant({1}), constant({to}));
+    EXPECT_EQ(has(markdown(p), "still 4.0 s"), to == 1) << to;
+  }
+}
+
+TEST(Storyboard, APictureStandsStillBeforeAndAfterItsShaderIsToldSomethingElse) {
+  et::Package p;
+  panel(p, 0, 0, 2, 2);
+  const std::uint32_t effect = p.shader(S::ShaderPoint::FrameEffect, "Tint", "tint");
+  p.pkg->composition->effects = {effect};
+  const std::uint32_t amount = p.shader_value(effect, "amount", {0});
+  const std::uint32_t before = p.frames(4 * kSecond), change = p.frames(kSecond), after = p.frames(5 * kSecond);
+  p.t().root = p.seq({before, change, after});
+  p.tween(amount, P::ShaderElement, change, constant({0, 0, 0, 0}), constant({5, 0, 0, 0}));
+  auto built = et::build(p, [](ir::PackageBuild& pb) { et::add_shaders(pb, {{"Tint", {et::shader_field("amount", S::ShaderFieldType::Float)}}}); });
+  ASSERT_TRUE(built);
+  const std::string md = lint::storyboard(*built->container, *et::evaluator(*built)).markdown;
+  EXPECT_TRUE(has(md, "still 4.0 s")) << md;
+  EXPECT_TRUE(has(md, "still 5.0 s")) << md;
+}
+
 TEST(Storyboard, ATextThatPassesBetweenTwoCellsIsNamedWithItsTime) {
   for (const int stands : {24, 90}) {  // for 0.4 s, in no cell; for 1.5 s it has one
     et::Package p;

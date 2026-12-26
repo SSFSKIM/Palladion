@@ -445,8 +445,8 @@ Storyboard storyboard(const ir::Container& package, const eval::SceneEvaluator& 
   // By cell, for how long nothing on screen changes while it stands there; 0 for less than a viewer notices.
   constexpr double kStands = 3;  // seconds
   std::vector<double> stands(out.frames.size());
-  for (const Stretch& s : stills(package, evaluator, {0, evaluator.duration() - 1}, kStands))
-    if (const double length = seconds(s.last + 1) - seconds(s.first); !s.shaders && length >= kStands)
+  for (const Stretch& s : stills(package, evaluator, {0, evaluator.duration() - 1}, kStands, true))
+    if (const double length = seconds(s.last + 1) - seconds(s.first); length >= kStands)
       for (std::size_t k = 0; k < out.frames.size(); ++k)
         if (out.frames[k] >= s.first && out.frames[k] <= s.last) stands[k] = length;
   const bool standing = std::any_of(stands.begin(), stands.end(), [](double s) { return s > 0; });

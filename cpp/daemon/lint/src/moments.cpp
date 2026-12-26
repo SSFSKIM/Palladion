@@ -39,7 +39,7 @@ std::uint64_t mix(std::uint64_t h, const eval::EvaluatedPaint& g) {
                              std::uint64_t(g.wrap_u) << 3 | std::uint64_t(g.wrap_v) << 5);
   for (const std::uint8_t b : g.image.bytes) h = mix(h, std::uint64_t(b));
   for (const auto& stop : g.stops) h = mix(h, stop.place), all(stop.color);
-  h = mix(h, g.grain.strength);
+  h = mix(mix(h, g.grain.strength), g.brightness);
   return h;
 }
 
@@ -65,7 +65,7 @@ std::uint64_t look(const eval::EvaluatedNode& n) {
   const bool solid = n.geometry.kind == K::Mesh || n.geometry.kind == K::Kernel;
   const double width = eval::stroke_width(n);
   if (!solid && !eval::fill_shows(n[P::FillOpacity][0]) && !eval::stroke_shows(width, n[P::StrokeOpacity][0])) return 0;
-  std::uint64_t h = mix(mix(std::uint64_t(n.geometry.kind), n.opacity), width);
+  std::uint64_t h = mix(mix(mix(std::uint64_t(n.geometry.kind), n.opacity), n.brightness), width);
   for (double v : n.world) h = mix(h, v);
   for (P p : solid ? std::initializer_list<P>{P::BaseColor, P::CutColor, P::ColorByShare, P::Emission, P::Metalness, P::Roughness}
                    : std::initializer_list<P>{P::FillColor, P::FillOpacity, P::StrokeColor, P::StrokeOpacity})
@@ -234,16 +234,17 @@ void each_look(const S::Composition& c, const eval::SceneEvaluator& evaluator, s
 }  // namespace
 
 std::vector<Stretch> stills(const ir::Container& package, const eval::SceneEvaluator& evaluator, const Stretch& within,
-                            double least) {
+                            double least, bool told) {
   const S::Composition* c = package.package()->composition();
   if (!c || !c->nodes()) return {};
   std::vector<std::uint64_t> shaders;  // what they are told in the pictures last taken
   auto pictures = [&](std::size_t count, const auto& frame) {
     std::vector<std::uint64_t> out(count);
     shaders.assign(count, 0);
-    each_look(*c, evaluator, count, frame, true, [&](std::size_t k, const std::vector<std::uint64_t>& looks, const auto& told) {
+    each_look(*c, evaluator, count, frame, true, [&](std::size_t k, const std::vector<std::uint64_t>& looks, const auto& given) {
       for (std::uint64_t h : looks) out[k] = mix(out[k], h);
-      for (const auto& [node, h] : told) shaders[k] = mix(mix(shaders[k], std::uint64_t(node)), h);
+      for (const auto& [node, h] : given) shaders[k] = mix(mix(shaders[k], std::uint64_t(node)), h);
+      if (told) out[k] = mix(out[k], shaders[k]);
     });
     return out;
   };

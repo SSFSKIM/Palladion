@@ -84,8 +84,14 @@ std::vector<std::string> whose_alone(Client& client, const Film& film, bool one,
     } else {
       const Film::Shot& s = film.shots[part->index];
       const std::int64_t frame = a.frame - s.clock();
-      const bool cut = (frame == s.first && s.at > 0) || (frame + 1 == s.end && s.at + s.frames() < film.frames());
-      by_shot[part->index].push_back({frame, cut ? "a cut" : "", &a});
+      // What stands on the frame's other side, where that is no frame of this shot alone.
+      std::string beside;
+      for (const bool ahead : {false, true})
+        if (in == (ahead ? part->frames - 1 : 0) && part != (ahead ? parts.end() - 1 : parts.begin())) {
+          const Film::Part& other = ahead ? part[1] : part[-1];
+          beside = other.passage ? film.called(film.passages[other.index]) : "a cut";
+        }
+      by_shot[part->index].push_back({frame, beside, &a});
     }
   }
   const auto at = [&](std::int64_t frame) {
