@@ -1494,9 +1494,13 @@ table Footage {
 /// What is in a Space is seen where `sees.only` names it, its Space or something in it, and then nothing outside that Space
 /// is. `frame` is then where all of it stands in the frame, in place of the view group, and lies beside its Space.
 ///
-/// Refused by name so far (VIEW_UNSUPPORTED): `shot` and `light`.
+/// With a `shot` it is what that scene shows, whole: its own picture with its finish and its effects, through its own camera. Its
+/// SampleTime is stated and is told in that scene's seconds, at whose own rate its frames go; `size` is its frame; and it states
+/// nothing else. Its sound isn't heard.
+///
+/// Refused by name so far (VIEW_UNSUPPORTED): `light`.
 table View {
-  shot:uint = 4294967295 (id: 0);    // another package of the film; absent: this one
+  shot:ResourceRef (id: 0);          // another scene, a resource that is itself a built package (.pldn), whole; absent: this one
   sees:Things (id: 1);               // absent: what the scene's own picture shows, but for what is said above
   camera:uint = 4294967295 (id: 2);  // a Camera
   frame:uint = 4294967295 (id: 3);   // a Group whose transform is this camera's as Composition.view_group's is the scene's: beside that one, it holds nothing

@@ -5,6 +5,7 @@
 #include <functional>
 #include <numeric>
 #include <optional>
+#include <set>
 #include <utility>
 
 #include "palladion/eval/bake.h"
@@ -396,6 +397,15 @@ schema::BakedT& baked(PackageBuild& build) {
 
 }  // namespace
 
+/// The other scenes that views show (package.fbs View.shot): packages that this engine built, each once.
+static bool check_shots(const PackageBuild& build, Diagnostics& diagnostics) {
+  const schema::Composition* comp = build.view().composition();
+  std::set<std::uint32_t> met;
+  for (std::uint32_t i = 0; comp && comp->nodes() && i < comp->nodes()->size(); ++i)
+    if (const schema::View* v = eval::view_of(*comp, i); v && v->shot() && met.insert(v->shot()->index()).second && !eval::shot_in(build.resource(v->shot()->index()), false, *v, diagnostics)) return false;
+  return true;
+}
+
 bool validate_stage(PackageBuild& build, Diagnostics& diagnostics) {
   // The resources bind Sampled tables where validation evaluates a constant (a Glyph's Choice).
   const eval::PathPointsMemo points = redraw_points_memo(build);
@@ -412,7 +422,7 @@ bool validate_stage(PackageBuild& build, Diagnostics& diagnostics) {
   const bool narrations = eval::check_narrations(build.view(), diagnostics);
   const bool generated = eval::check_generated(build.view(), diagnostics);
   const bool sounds = eval::check_sounds(build.view(), diagnostics);
-  const bool footage = eval::check_footage(build.view(), diagnostics) && eval::check_views(build.view(), diagnostics);
+  const bool footage = eval::check_footage(build.view(), diagnostics) && eval::check_views(build.view(), diagnostics) && check_shots(build, diagnostics);
   // Before any bake: a spring's track that reads a morph (C3 AD8) or a stepped value (C3 AD13):
   // springs bake before both.
   const bool springs = eval::check_springs_before_morphs(build.view(), diagnostics);

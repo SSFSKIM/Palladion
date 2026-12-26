@@ -23,8 +23,16 @@ std::shared_ptr<const OpenedPackage> OpenedPackage::open(std::vector<std::uint8_
 std::shared_ptr<const OpenedPackage> OpenedPackage::view(const std::shared_ptr<const OpenedPackage>& package, std::uint32_t node,
                                                          ir::Diagnostics& diagnostics) {
   std::shared_ptr<OpenedPackage> out(new OpenedPackage());
-  out->of_ = package->of_ ? package->of_ : package;
-  const schema::ScenePackage& whole = *out->of_->container_.package();
+  const std::shared_ptr<const OpenedPackage>& own = package->of_ ? package->of_ : package;
+  const schema::ScenePackage& whole = *own->container_.package();
+  if (const schema::View& v = *view_of(*whole.composition(), node); v.shot()) {
+    auto shot = shot_of(own->container_, v, diagnostics);
+    if (!shot) return nullptr;
+    out->around_ = own, out->container_ = std::move(*shot);
+    out->views_ = views_shown(*out->container_.package()->composition(), std::nullopt);
+    return out;
+  }
+  out->of_ = own;
   auto made = view_scene(whole, node, diagnostics);
   if (!made) return nullptr;
   out->bytes_ = std::move(*made);

@@ -397,7 +397,87 @@ TEST(SceneView, WhatItIsRefusedFor) {
   refused([](Scene2& s, S::ViewT& v) { v.camera = s.group; }, "VIEW_INVALID");
   refused([](Scene2&, S::ViewT& v) { v.size = std::make_unique<S::Vec2>(0, 1); }, "VIEW_INVALID");
   refused([](Scene2&, S::ViewT& v) { v.light = true; }, "VIEW_UNSUPPORTED");
-  refused([](Scene2&, S::ViewT& v) { v.shot = 1; }, "VIEW_UNSUPPORTED");
+  refused([](Scene2&, S::ViewT& v) { v.shot = std::make_unique<S::ResourceRef>(0); }, "VIEW_INVALID");
+}
+
+/// A scene of its own at half the rate of the others, wider than they are high, with a view in it: its built package.
+std::vector<std::uint8_t> another(double at = 0) {
+  Scene2 s;
+  s.s.pkg->frame_rate = std::make_unique<S::Rational>(30, 1);
+  s.s.pkg->composition->frame_size = std::make_unique<S::Vec2>(8, 4);
+  s.s.base(s.caption, P::Translation, constant({at, 0, 0}));
+  const auto o = s.open();
+  return o ? s.built->file : std::vector<std::uint8_t>{};
+}
+/// It is view `s.view` of `s`, at the second that is so far.
+void shown_in(Scene2& s, std::vector<std::uint8_t> file) {
+  S::ViewT& v = *s.s.pkg->composition->nodes[s.view]->kind.AsFootage()->view;
+  v = {};
+  v.shot = std::make_unique<S::ResourceRef>(s.s.ref(std::move(file)));
+  v.size = std::make_unique<S::Vec2>(8, 4);
+  s.s.base(s.view, P::SampleTime, expr({s.s.b.time().id}));
+}
+
+TEST(SceneView, AnotherSceneIsShownWholeAtItsOwnRate) {
+  const auto file = another();
+  ASSERT_FALSE(file.empty());
+  ir::Diagnostics d;
+  const auto own = OpenedScene::open(file, d);
+  ASSERT_TRUE(own) << messages(d);
+  Scene2 s;
+  shown_in(s, file);
+  const auto o = s.open();
+  ASSERT_TRUE(o);
+  expect_same("view-shot", *s.built);
+  ASSERT_EQ(o->views().size(), 1u);
+  EXPECT_EQ(o->views()[0].scene->package_hash(), own->package_hash());
+  EXPECT_EQ(o->views()[0].scene->views().size(), 1u);
+  EXPECT_EQ(o->packages().size(), 3u);  // its own, the other's, and that one's as its view has it
+  for (const auto [now, then] : {std::pair{0, 0}, {4, 2}, {7, 3}, {11, 5}}) {  // of two as near the earlier
+    const ViewUse* v = view_in(described(o, now));
+    ASSERT_TRUE(v);
+    EXPECT_EQ(v->size, (Vec2{8, 4}));
+    EXPECT_EQ(v->frame->digest, described(own, then)->digest) << now;
+  }
+}
+
+TEST(SceneView, AnotherSceneOfWhichTwoAreShownIsOpenedOnce) {
+  const auto file = another(), other = another(1);
+  Scene2 s;
+  shown_in(s, file);
+  S::ViewT v;
+  v.shot = std::make_unique<S::ResourceRef>(s.s.pkg->composition->nodes[s.view]->kind.AsFootage()->view->shot->index());
+  v.size = std::make_unique<S::Vec2>(8, 4);
+  S::ViewT third;
+  third.shot = std::make_unique<S::ResourceRef>(s.s.ref(other)), third.size = std::make_unique<S::Vec2>(8, 4);
+  for (S::ViewT* x : {&v, &third}) {
+    const std::uint32_t view = s.s.view(std::move(*x)), on = s.s.path(0, unit_square());
+    s.s.base(view, P::SampleTime, constant({.1}));
+    styled(s.s, on), s.s.paint_with(on, true, s.s.video_paint(view), S::PaintUnit::Box);
+  }
+  const auto o = s.open();
+  ASSERT_TRUE(o);
+  ASSERT_EQ(o->views().size(), 3u);
+  EXPECT_EQ(o->views()[0].scene, o->views()[1].scene);
+  EXPECT_NE(o->views()[0].scene, o->views()[2].scene);
+  EXPECT_NE(o->views()[0].scene->views()[0].scene, o->views()[2].scene->views()[0].scene);  // by one index in two packages
+}
+
+TEST(SceneView, AnotherSceneThatIsNotBuiltOrOfAnotherSizeIsRefused) {
+  const auto refused = [](const std::function<void(Scene2&)>& change) {
+    Scene2 s;
+    shown_in(s, another());
+    change(s);
+    s.span.finish(12);
+    ir::Diagnostics d;
+    EXPECT_FALSE(ir::build_package(s.s.wire(), d));
+    EXPECT_NE(messages(d).find("VIEW_INVALID"), std::string::npos) << messages(d);
+  };
+  const auto view = [](Scene2& s) -> S::ViewT& { return *s.s.pkg->composition->nodes[s.view]->kind.AsFootage()->view; };
+  refused([&](Scene2& s) { view(s).size = std::make_unique<S::Vec2>(8, 8); });
+  refused([&](Scene2& s) { view(s).frame = s.frame; });
+  refused([&](Scene2& s) { s.s.pkg->composition->nodes[s.view]->properties.clear(); });
+  refused([&](Scene2& s) { s.s.resources.back() = Scene2().s.wire(); });
 }
 
 }  // namespace

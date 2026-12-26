@@ -8634,7 +8634,11 @@ def FootageEnd(builder):
 # What is in a Space is seen where `sees.only` names it, its Space or something in it, and then nothing outside that Space
 # is. `frame` is then where all of it stands in the frame, in place of the view group, and lies beside its Space.
 #
-# Refused by name so far (VIEW_UNSUPPORTED): `shot` and `light`.
+# With a `shot` it is what that scene shows, whole: its own picture with its finish and its effects, through its own camera. Its
+# SampleTime is stated and is told in that scene's seconds, at whose own rate its frames go; `size` is its frame; and it states
+# nothing else. Its sound isn't heard.
+#
+# Refused by name so far (VIEW_UNSUPPORTED): `light`.
 class View(object):
     __slots__ = ['_tab']
 
@@ -8661,8 +8665,11 @@ class View(object):
     def Shot(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
         if o != 0:
-            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
-        return 4294967295
+            x = o + self._tab.Pos
+            obj = ResourceRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
 
     # View
     def Sees(self):
@@ -8733,7 +8740,7 @@ def ViewStart(builder):
     builder.StartObject(7)
 
 def ViewAddShot(builder, shot):
-    builder.PrependUint32Slot(0, shot, 4294967295)
+    builder.PrependStructSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(shot), 0)
 
 def ViewAddSees(builder, sees):
     builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(sees), 0)

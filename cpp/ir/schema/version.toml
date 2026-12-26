@@ -72,5 +72,6 @@
 #     Seen read, Composition.camera and laid_for (Eye).
 # 71: a place beside the scene that only views show: Group.space (Space).
 # 72: a view with other values of trackers: View.given is drawn, and what the build bakes for it is GivenBakes, Baked.given.
-version = 72
+# 73: a view of another scene, whose built package is a resource of this one: View.shot.
+version = 73
 fingerprint = "67525450b748f13011cceb761411de5465f10755959c93e474014fb1b28194bb"

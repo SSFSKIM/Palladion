@@ -26,6 +26,8 @@ class View:
     but: tuple[Node, ...] = ()
     lamps: bool = False
     given: tuple[tuple[Tracker, tuple], ...] = ()  # a Tracker, and the two values that it has there
+    shot: bytes | None = None  # another scene's built package, shown whole: then `size` is its frame, and the rest is left out
+    blobs: tuple[tuple[bytes, int, str], ...] = ()  # what that reads of the blob store: a digest, the size, what for
 
 
 class Footage(Tracker):
@@ -67,6 +69,7 @@ def write(emitter, n: Footage, clips: dict[str, int]) -> tuple[int, int]:
 
 def _view(emitter, n: Footage) -> int:
     b, v = emitter.b, n.view
+    shot = None if v.shot is None else emitter.resource(v.shot)
 
     def nodes(of) -> int:
         """Those on the scene; the others are seen nowhere."""
@@ -102,6 +105,8 @@ def _view(emitter, n: Footage) -> int:
             b.PrependUOffsetTRelative(g)
         given = b.EndVector()
     fb.ViewStart(b)
+    if shot is not None:
+        fb.ViewAddShot(b, fb.CreateResourceRef(b, shot))
     if given:
         fb.ViewAddGiven(b, given)
     if sees is not None:

@@ -110,6 +110,7 @@ std::vector<char> showing(const Tree& t, std::uint32_t footage) {
 
 /// By node, whether view `v` may show it, but for what would show the view itself.
 std::vector<char> seen_by_view(const Tree& t, const S::View& v) {
+  if (v.shot()) return std::vector<char>(t.count, 0);
   const S::Things* sees = v.sees();
   const bool named = sees && sees->only();
   std::vector<char> out(t.count, named ? 0 : 1);
@@ -439,6 +440,7 @@ bool check_given(const S::ScenePackage& pkg, const Tree& t, ir::Diagnostics& d, 
     std::vector<std::uint32_t> inner = views_shown(t.comp, at);
     for (std::size_t n = 0; n < inner.size(); ++n) {
       const S::View& v = *view_of(t.comp, inner[n]);
+      if (v.shot()) continue;
       const std::vector<char> there = seen_of(t, inner[n]);
       const std::uint32_t camera = v.camera() != kNone ? v.camera() : eye_of(t.comp).camera;
       std::vector<std::uint32_t> left = trackers;
@@ -507,6 +509,37 @@ const S::View* view_of(const S::Composition& comp, std::uint32_t node) {
   return f ? f->view() : nullptr;
 }
 
+std::optional<ir::Container> shot_in(std::span<const std::uint8_t> resource, bool known, const S::View& view, ir::Diagnostics& d) {
+  const auto refuse = [&](const std::string& why) {
+    d.add(ir::code("VIEW_INVALID"), "a view's other scene, resource " + std::to_string(view.shot()->index()) + ": " + why);
+    return std::nullopt;
+  };
+  auto out = ir::parse_container(resource, known ? ir::Verify::Structure : ir::Verify::Full, d);
+  if (!out) return std::nullopt;
+  if (known) out->verified = ir::Verify::Full;
+  const S::Vec2* frame = out->package()->composition() ? out->package()->composition()->frame_size() : nullptr;
+  if (!out->built() || !frame) return refuse("it is not built");
+  if (!view.size() || view.size()->x() != frame->x() || view.size()->y() != frame->y()) return refuse("its frame is not the size that the view states");
+  return out;
+}
+
+std::optional<ir::Container> shot_of(const ir::Container& package, const S::View& view, ir::Diagnostics& d) {
+  if (!view.shot() || view.shot()->index() >= package.resources.size()) return std::nullopt;
+  return shot_in(package.resource(view.shot()->index()), package.verified == ir::Verify::Full, view, d);
+}
+
+void each_shot(const ir::Container& package, const std::function<void(const ir::Container&)>& f) {
+  std::vector<std::uint32_t> met;
+  const S::Composition* comp = package.package()->composition();
+  for (std::uint32_t i = 0; comp && comp->nodes() && i < comp->nodes()->size(); ++i) {
+    const S::View* v = view_of(*comp, i);
+    if (!v || !v->shot() || std::ranges::find(met, v->shot()->index()) != met.end()) continue;
+    met.push_back(v->shot()->index());
+    ir::Diagnostics unsaid;
+    if (const auto shot = shot_of(package, *v, unsaid)) f(*shot), each_shot(*shot, f);
+  }
+}
+
 std::array<double, 2> view_size(const S::Composition& comp, const S::View& view) {
   const S::Vec2* s = view.size() ? view.size() : comp.frame_size();
   return s ? std::array<double, 2>{s->x(), s->y()} : std::array<double, 2>{};
@@ -565,7 +598,13 @@ bool check_views(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     }
     const S::View* v = view_of(*comp, at);
     if (!v) continue;
-    if (v->shot() != kNone) fail(ir::code("VIEW_UNSUPPORTED"), "it is a view of another shot of the film; one of this scene is drawn so far");
+    if (v->shot()) {
+      const auto* own = t.node(at).properties();
+      if (v->sees() || v->camera() != kNone || v->frame() != kNone || v->given()) fail(ir::code("VIEW_INVALID"), "it is a view of another scene, which it shows whole, and says something of what it sees or through what");
+      if (!v->size()) fail(ir::code("VIEW_INVALID"), "it is a view of another scene and doesn't state that one's frame, `size`");
+      if (!own || std::ranges::none_of(*own, [](const S::Property* p) { return p->id() == P::SampleTime; })) fail(ir::code("VIEW_INVALID"), "it is a view of another scene and doesn't state which second of it, SampleTime");
+      if (v->shot()->index() >= (pkg.resources() ? pkg.resources()->size() : 0)) fail(ir::code("VIEW_INVALID"), "it is a view of another scene, in a resource that does not exist");
+    }
     if (v->light()) fail(ir::code("VIEW_UNSUPPORTED"), "its view is to light what stands before it; one that shows its picture alone is drawn so far");
     if (const auto* given = v->given()) {
       const std::uint32_t exprs = comp->expr() && comp->expr()->nodes() ? comp->expr()->nodes()->size() : 0;
@@ -704,14 +743,9 @@ std::optional<std::vector<std::uint8_t>> view_scene(const S::ScenePackage& pkg, 
   return std::vector<std::uint8_t>(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
 }
 
-std::vector<std::uint32_t> views_past_white(const S::ScenePackage& pkg) {
-  std::vector<std::uint32_t> out;
-  const S::Composition& comp = *pkg.composition();
-  const std::uint32_t count = comp.nodes() ? comp.nodes()->size() : 0;
-  for (std::uint32_t i = 0; i < count; ++i)
-    if (view_of(comp, i)) out.push_back(i);
-  if (out.empty()) return out;
-  const Tree t(comp);
+static std::vector<char> bright_of(const Tree& t) {
+  const S::Composition& comp = t.comp;
+  const std::uint32_t count = t.count;
   std::vector<char> bright(count, 0);
   if (may_shine(comp)) {
     for (std::uint32_t i = 0; i < count; ++i)
@@ -725,12 +759,33 @@ std::vector<std::uint32_t> views_past_white(const S::ScenePackage& pkg) {
     const S::Node& n = t.node(i);
     domain[i] = n.domain() != S::RadiometricDomain::Inherit || n.parent() < 0 ? n.domain() : domain[std::size_t(n.parent())];
     const bool solid = n.kind_as_Surface() || n.kind_as_Density();
-    bright[i] = bright[i] || t.stands[i] || domain[i] == S::RadiometricDomain::SceneReferred || (solid && domain[i] == S::RadiometricDomain::Inherit);
+    bright[i] = (bright[i] || t.stands[i] || domain[i] == S::RadiometricDomain::SceneReferred || (solid && domain[i] == S::RadiometricDomain::Inherit)) && draws(n);
   }
+  return bright;
+}
+
+bool past_white(const S::ScenePackage& pkg) {
+  if (!pkg.composition() || !pkg.composition()->nodes()) return false;
+  const Tree t(*pkg.composition());
+  const std::vector<char> bright = bright_of(t);
+  for (std::uint32_t i = 0; i < t.count; ++i)
+    if (bright[i] && t.space[i] == kNone) return true;
+  return false;
+}
+
+std::vector<std::uint32_t> views_past_white(const S::ScenePackage& pkg) {
+  std::vector<std::uint32_t> out;
+  const S::Composition& comp = *pkg.composition();
+  const std::uint32_t count = comp.nodes() ? comp.nodes()->size() : 0;
+  for (std::uint32_t i = 0; i < count; ++i)
+    if (view_of(comp, i)) out.push_back(i);
+  if (out.empty()) return out;
+  const Tree t(comp);
+  const std::vector<char> bright = bright_of(t);
   std::erase_if(out, [&](std::uint32_t v) {
     const std::vector<char> seen = seen_of(t, v);
     for (std::uint32_t i = 0; i < count; ++i)
-      if (seen[i] && bright[i] && draws(t.node(i))) return false;
+      if (seen[i] && bright[i]) return false;
     return true;
   });
   return out;

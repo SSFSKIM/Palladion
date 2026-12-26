@@ -932,7 +932,7 @@ class _Emitter:
         self._mesh_index: dict[tuple, int] = {}
         self._strings: dict[str, int] = {}
         self._fonts: set[bytes] = set()  # the digests of the font files the styles name
-        self._footage: dict[bytes, int] = {}  # the videos' files its Footages name, with their sizes
+        self._footage: dict[bytes, tuple[int, str]] = {}  # the videos' files its Footages name, with their sizes, and what each is
         # Equal tables are written once and shared (a buffer may be a DAG): most
         # nodes repeat the same constants, provenance lines and property lists.
         self._shared: dict[tuple, int] = {}
@@ -1917,7 +1917,9 @@ class _Emitter:
         self.tracks = tracks
         self.track_index = {k: i for i, k in enumerate(sorted(tracks))}
         # A video's file last, when every blob is known: it is written by its place among them.
-        self._footage = {bytes.fromhex(n.file[0]): n.file[1] for n, _ in order if isinstance(n, footage.Footage) and n.file}
+        shown = [n for n, _ in order if isinstance(n, footage.Footage)]
+        self._footage = {bytes.fromhex(n.file[0]): (n.file[1], "footage") for n in shown if n.file}
+        self._footage.update((digest, (size, role)) for n in shown if n.view is not None for digest, size, role in n.view.blobs)
         node_offsets = [None if isinstance(n, footage.Footage) else self.node(n, parent) for n, parent in order]
         node_offsets = [self.node(*order[i]) if at is None else at for i, at in enumerate(node_offsets)]
 
@@ -2180,7 +2182,7 @@ class _Emitter:
         from palladion import files
 
         return {**{d: (files.size(d.hex()), "font") for d in self._fonts},
-                **{d: (size, "footage") for d, size in self._footage.items()}, **self.s._blobs}
+                **self._footage, **self.s._blobs}
 
     def track(self, node: int, pid: int, clips: list[N.Clip]) -> int:
         b = self.b

@@ -107,7 +107,7 @@ class LoopPictures final : public PicturePath {
     auto& [of, name, scene] = packages_[package];
     if (!scene) {
       auto open = opened_scene(*of);
-      auto footage = media::openFootage(*open->container().package(), blobs_);
+      auto footage = media::openFootage(open->packages(), blobs_);
       scene = std::make_shared<source::SceneWorkers>(std::move(open), source::Brought{}, name, source::SceneWorkers::Ahead{}, std::move(footage));
     }
     return scene;

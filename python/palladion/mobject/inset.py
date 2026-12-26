@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
+import os
 
 import numpy as np
 
@@ -20,6 +21,7 @@ from palladion.paint.videos import Playing, _finite
 
 from . import stage as _stage
 from .handle import Mobject, family_nodes, is_view
+from .shot import Shot, shot
 from .stage import Stage
 from .tracker import ValueTracker
 from .values import as_point, fold, is_expr, point
@@ -55,6 +57,7 @@ class Seeing:
     ratio: float
     site: tuple
     given: tuple = ()  # (a tracker, the components of what it is there)
+    shot: Shot | None = None  # another scene, and then none of the others
     sights: list = dataclasses.field(default_factory=list)  # of `project`: (the values it gave, the camera or None, the point)
 
 
@@ -78,6 +81,7 @@ class View(_Plays):
         plan = P.View(P.Camera(elevation=P.PI/2), exclude=roof)                 # without the roof, its light and shadow too
         whole = P.View(width=3)                                # the scene's own picture, small
         inside = P.View(P.Stage(membrane, pores), width=4)     # a set beside the scene, which it alone shows
+        memory = P.View("shots/area.py", trim=(12.5, 20), width=5)              # another scene, by its script
 
     An object given first says where to look: the view shows what lies in its box, and follows it. One that was never added is not
     drawn and marks the place all the same. An outline without a fill, as this rectangle, is a window: it isn't in the picture itself,
@@ -94,15 +98,27 @@ class View(_Plays):
     video does, the scene being the file: `P.View(time=8, speed=0)` is the scene as it stood at 8 s, and `inset.animate.set(speed=0)`
     holds the picture that it has then.
 
+    A script's name, `P.View("shots/area.py")`, shows the scene that it makes, as a video of it would be shown, without its sound: from
+    its start when the view comes on screen, `trim`, `speed`, `loop`, `delay` and `time` as of a video, sharp at whatever size. It is
+    that scene's own picture, whole, with its look and its finish. Of a film's script `scene=` names one.
+
     `inset.project(thing)` is where a thing is seen in it, for a line or a word beside it."""
 
-    def __init__(self, through=None, *, camera=None, only=None, exclude=None, given=None, width: float | None = None, height: float | None = None,
+    def __init__(self, through=None, *, camera=None, only=None, exclude=None, given=None, scene: str | None = None, width: float | None = None, height: float | None = None,
                  trim=None, speed=None, loop=None, delay=None, time=None, opacity: float = 1, **kwargs):
         from palladion.theme.default import current_theme
         from palladion.three_d.camera import Camera
 
-        window = stage = None
-        if isinstance(through, Stage):
+        window = stage = other = None
+        if isinstance(through, (str, os.PathLike)):
+            if said := [k for k, v in (("camera", camera), ("only", only), ("exclude", exclude), ("given", given)) if v is not None]:
+                raise TypeError(f"P.View({os.fspath(through)!r}, {', '.join(said)}=): another scene is shown whole, as it is made: say that in its script")
+            if scene is not None and (not isinstance(scene, str) or not scene):
+                raise TypeError(f"P.View(scene=): the name of a scene of that script's P.Film, not {scene!r}")
+            other = shot(through, scene, call_site())
+        elif scene is not None:
+            raise TypeError("P.View(scene=) names a scene of another script, which comes first: P.View(\"film.py\", scene=\"area\")")
+        elif isinstance(through, Stage):
             stage = through
         elif isinstance(through, Camera):
             if camera is not None:
@@ -111,7 +127,7 @@ class View(_Plays):
         elif isinstance(through, Mobject):
             window = through
         elif through is not None:
-            raise TypeError(f"P.View takes a P.Camera, a P.Stage or an object whose place it shows, not {type(through).__name__}")
+            raise TypeError(f"P.View takes a P.Camera, a P.Stage, an object whose place it shows or another scene's script, not {type(through).__name__}")
         if camera is not None and not isinstance(camera, Camera):
             raise TypeError(f"P.View(camera=): a P.Camera, not {type(camera).__name__}")
         if camera is not None and window is not None:
@@ -128,7 +144,9 @@ class View(_Plays):
         full = 2 * float(theme.frame_x_radius), 2 * float(theme.frame_y_radius)
         if width is not None and height is not None:
             ratio = width / height
-            if camera is None and window is None and stage is None and abs(ratio * full[1] / full[0] - 1) > 1e-6:
+            if other is not None and abs(ratio / other.ratio - 1) > 1e-6:
+                raise ValueError(f"P.View(): {other.name}'s picture keeps its proportions: give a height or a width")
+            if other is None and camera is None and window is None and stage is None and abs(ratio * full[1] / full[0] - 1) > 1e-6:
                 raise ValueError("P.View(): the scene's own picture keeps its proportions: give a height or a width. For a part of it, "
                                  "give the part first: P.View(P.Rectangle(...), width=, height=)")
         elif window is not None:
@@ -137,6 +155,8 @@ class View(_Plays):
                 raise ValueError(f"P.View({window!r}): it has no width or no height: say the view's own, width= and height=, or give a "
                                  "rectangle round it")
             ratio = wide / high
+        elif other is not None:
+            ratio = other.ratio
         else:
             ratio = full[0] / full[1]
         if width is None:
@@ -145,17 +165,17 @@ class View(_Plays):
         if only == ():
             raise ValueError("P.View(only=[]) shows nothing")
         super().__init__(fill_opacity=opacity, stroke_width=0, stroke_opacity=0, **kwargs)
-        self._what, _ANY[0] = "View", True
+        self._what, _ANY[0] = "View" if other is None else f"View of {other.name}", True
         says = {"trim": trim, "speed": speed, "loop": loop, "delay": delay, "time": time}
         says = {k: v for k, v in says.items() if v is not None}
         outline = window is not None and _is_outline(window)
         out = (window,) if exclude is None and outline else () if exclude is None else _objects(exclude, "exclude")
-        self.seeing = Seeing(camera, window, stage, only, out, ratio, call_site(), _given(given))
-        self.playing = Playing.of(TheScene(), self._what, **says)
+        self.seeing = Seeing(camera, window, stage, only, out, ratio, call_site(), _given(given), other)
+        self.playing = Playing.of(other or TheScene(), self._what, **says)
         if says and any(map(is_expr, (c for _, value in self.seeing.given for c in value))):
             raise NotImplementedError(f"P.View(given=, {', '.join(says)}=): of another moment of the scene, a tracker's value is told by a number "
                                       "so far")
-        if self.playing.loop and trim is None:
+        if self.playing.loop and trim is None and other is None:
             raise ValueError("P.View(loop=): the scene has no end yet: say which seconds of it go round, trim=(2, 4)")
         self.trackers = _Speed(self.playing.speed), _Second(0 if self.playing.time is None else self.playing.time)
         x, y = width / 2, width / ratio / 2
@@ -166,7 +186,7 @@ class View(_Plays):
         else:
             self.set_points_as_corners([(-x, -y, 0), (x, -y, 0), (x, y, 0), (-x, y, 0), (-x, -y, 0)])
         shown = Footage(view=Seen(), label=repr(self))
-        shown.playing, shown.seeing, shown.live, shown.shown_by = self.playing, self.seeing, not says, self
+        shown.playing, shown.seeing, shown.live, shown.shown_by = self.playing, self.seeing, not says and other is None, self
         self._shows(ImagePaint(None, footage=shown, type_name="View").add(shown), 2 * x, 2 * y)
 
     def _stage(self) -> Stage | None:
@@ -195,6 +215,9 @@ class View(_Plays):
         from palladion.three_d.copies import Copy
 
         shown, seeing = self.node.fill_paint.node.footage, self.seeing
+        if seeing.shot is not None:
+            raise NotImplementedError("project(): of a view of another scene, whose things this one doesn't know: say where in it, "
+                                      "`view.point_from_proportion` or `view.get_corner(P.UL) + ...`")
         if seeing.given:
             raise NotImplementedError("project(): of a view with given=, whose things stand elsewhere than the scene's: put the label or the "
                                       "line beside the thing itself, in the scene, and both pictures have it")
@@ -430,6 +453,9 @@ def place(scene, compiler) -> tuple[list[Group], list[Group]]:
     for n in views(root):
         s, shown = n.seeing, n.shown_by
         v = n.view = Seen()
+        if s.shot is not None:
+            v.shot, v.blobs, v.size = s.shot.package, s.shot.blobs, s.shot.shape
+            continue
         high = float(scene.core.frame_size[1])
         stage, camera = shown._stage(), shown._camera()
         room = root if stage is None else stage.node

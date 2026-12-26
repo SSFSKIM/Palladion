@@ -405,6 +405,47 @@ TEST_P(Views, OneThatLiesOverTheFinishIsShown) {
 
 // A scene that shows itself through a frame of its own in an inset (package.fbs View): the inset holds what the camera's group
 // holds, seen through that frame, over the background, without the caption and without itself.
+// A film's shot, or a memory: another scene's package in this one's, with its finish and its ground.
+TEST_P(Views, AnotherScenesPackageIsShownAsItsOwnFilmShowsIt) {
+  const auto other = [] {
+    eval::test::Package p;
+    p.t().root = p.frames(2);
+    p.pkg->composition->background = std::make_unique<schema::Vec3>(.3, .05, .1);
+    things(p, 0);
+    const U finish = p.picture_finish();
+    p.base(finish, P::Contrast, constant({1.4}));
+    p.base(finish, P::Saturation, constant({.3}));
+    return opened(p);
+  };
+  const Workers own = other();
+  const auto bytes = own->scene->container().file;
+  const auto around = [&](double scale) {
+    eval::test::Package p;
+    p.t().root = p.frames(2);
+    schema::ViewT v;
+    v.shot = std::make_unique<schema::ResourceRef>(p.ref({bytes.begin(), bytes.end()}));
+    v.size = std::make_unique<schema::Vec2>(kW, kH);
+    const U view = p.view(std::move(v));
+    p.base(view, P::SampleTime, constant({0}));
+    const U wall = square(p, 0, {0, 0}, {scale * kW / 2, scale * kH / 2}, {1, 1, 1});
+    p.paint_with(wall, true, p.video_paint(view), schema::PaintUnit::Box);
+    return opened(p);
+  };
+  std::vector<Picture> itself, shown, half, small;
+  ASSERT_NO_FATAL_FAILURE(draw({own}, {}, [&](const Blur& b) { return std::vector{described(own, 0, b)}; }, itself));
+  const Workers full = around(1), part = around(.5);
+  ASSERT_NO_FATAL_FAILURE(draw({full}, {}, [&](const Blur& b) { return std::vector{described(full, 0, b)}; }, shown));
+  EXPECT_EQ(apart(itself.at(0), shown.at(0), 0), "");
+  ASSERT_NO_FATAL_FAILURE(draw({own}, {kWide / 2, kHigh / 2}, [&](const Blur& b) { return std::vector{described(own, 0, b)}; }, half));
+  ASSERT_NO_FATAL_FAILURE(draw({part}, {}, [&](const Blur& b) { return std::vector{described(part, 0, b)}; }, small));
+  Picture middle;
+  for (U y = kHigh / 4; y < 3 * kHigh / 4; ++y) {
+    const auto row = small.at(0).begin() + std::ptrdiff_t(y * kWide + kWide / 4) * 4;
+    middle.insert(middle.end(), row, row + kWide / 2 * 4);
+  }
+  EXPECT_EQ(apart(half.at(0), middle, 1), "");
+}
+
 TEST_P(Views, APackagesInsetShowsItsSceneThroughAFrameOfItsOwn) {
   constexpr std::array<double, 2> kAt{4, -2}, kHalf{2.4, 1.35};
   const auto scene = [&](bool view) {
