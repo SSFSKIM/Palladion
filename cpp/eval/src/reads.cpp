@@ -15,6 +15,7 @@
 #include "palladion/eval/properties.h"
 #include "palladion/eval/scene.h"
 #include "palladion/eval/shaders.h"
+#include "palladion/ir/named.h"
 #include "node_marks.h"
 #include "scene_impl.h"
 
@@ -186,10 +187,7 @@ void subtree(std::uint32_t node, std::span<const std::vector<std::uint32_t>> chi
 }
 
 std::string node_name(const S::Composition& comp, std::uint32_t i) {
-  const S::Node& n = *comp.nodes()->Get(i);
-  std::string s = n.type_name() ? n.type_name()->str() : "node";
-  if (n.key()) s += "[" + n.key()->str() + "]";
-  return s + " (node " + std::to_string(i) + ")";
+  return ir::named(*comp.nodes()->Get(i), i);
 }
 
 /// Of two frames on one parent chain (kWorldFrame above all, kOwnPoints below all), the higher.
@@ -771,7 +769,7 @@ static StepLists lists_of(std::size_t steps, std::span<const std::pair<std::uint
 static std::nullopt_t cyclic(const S::Composition& comp, std::vector<std::uint32_t> nodes, ir::Diagnostics& d) {
   std::sort(nodes.begin(), nodes.end());
   std::string names;
-  for (std::uint32_t n : nodes) names += (names.empty() ? "" : ", ") + node_name(comp, n);
+  for (std::uint32_t n : nodes) names += (names.empty() ? "" : ", ") + ir::named_with_line(*comp.nodes()->Get(n), n);
   ir::Diagnostic& diag =
       d.add(ir::code("EXPR_READ_CYCLE"), "these nodes read one another's evaluated state in a cycle: " + names);
   const S::Node& first = *comp.nodes()->Get(nodes.front());

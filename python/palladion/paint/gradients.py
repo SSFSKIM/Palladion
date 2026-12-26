@@ -4,8 +4,8 @@ A `Gradient` is a value and draws nothing by itself. A shape that takes one gets
 (`paint/node.py`), so the same gradient can be given to many shapes, and each is then animated by itself.
 
 It lies in a **frame**: the box of the shape it paints, as that is at each instant (the default); the box of something
-else (`across=`) or the scene (`start=` and `end=`, `at=`), as they stand before the timeline, from where on it moves with
-its shape. In a box, places run from -1 to 1 from its middle to its sides, as Manim's directions do."""
+else (`across=`), as it stands before the timeline; or a place in the scene (`start=` and `end=`, `at=`), from where it goes
+with its shape. In a box, places run from -1 to 1 from its middle to its sides, as Manim's directions do."""
 
 from __future__ import annotations
 
@@ -168,7 +168,8 @@ class LinearGradient(Gradient):
     `direction` is the way it runs through the shape's box, from side to side or, for one like `UR`, from corner to
     corner. A dict says where each colour lies, from 0 to 1, and a pair gives a colour an opacity:
     `LinearGradient({0: NIGHT, .7: ROSE, 1: (GOLD, .5)})`. `across=` another object, a group for one, lets several
-    shapes share the light: give each the same gradient. `start=` and `end=`, two points of the scene, place it instead.
+    shapes share the light: give each the same gradient. `start=` and `end=`, two points of the scene as the shape stands then, place
+    it instead; it goes with the shape from there.
     `mix` is the space in which colours mix: "oklab", "srgb" or "linear". `spread` is what lies beyond the ends: "pad",
     "repeat" or "reflect". `grain`, from 0 to 1, breaks the ways between the colours up in grains of them."""
 
@@ -194,7 +195,7 @@ class RadialGradient(Gradient):
 
     `center`, `focus` (where the first colour lies) and `radius` count in halves of the shape's box: `center=UP` is the
     middle of its top side, `focus=.4*UL` a highlight up on the left, `radius=1` reaches the sides. `at=`, a point of
-    the scene, places it instead, with `radius` in units. Colours, `across`, `mix`, `spread` and `grain` are as in
+    the scene as the shape stands then, places it instead, with `radius` in units; it goes with the shape from there. Colours, `across`, `mix`, `spread` and `grain` are as in
     `LinearGradient`. One that ends in `(color, 0)` is a soft light."""
 
     radial = True

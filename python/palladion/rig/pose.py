@@ -18,6 +18,7 @@ from palladion import expr as X
 from . import gaze
 from .places import AT_ONCE, STEP, Round, is_place, shared, through
 from .places import told as _place
+from .setting_out import BY_HOW_FAR, takes
 from .skeleton import SIDES, Skeleton, _list, _near
 
 #: A control's value where nothing says otherwise.
@@ -429,7 +430,7 @@ BACK, PAST, WIND, SETTLE, LONG = .13, .10, .24, .36, .55
 
 def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str, float] = 0.06, push: float = 0.0,
         about: Mapping[str, tuple] | None = None, arc: float = 1.0, within: float | Mapping[str, float] | None = None,
-        begins: Mapping[float, float] | None = None) -> dict:
+        begins: Mapping[float, float] | None = None, drawn: Mapping[str, float] | None = None) -> dict:
     """Each control's `Way` through the poses at their seconds, from `start`, which says at 0 all that the keys speak of. A
     control goes through the poses that name it. What stands further out on a limb comes later, by `overlap` seconds a joint:
     a wave runs through the arm, and the act ends when its last joint has come. As a dict `overlap` names chains, for so
@@ -443,10 +444,11 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
     A hand that a pose has at a place is there on the moment, whatever the overlap, and goes from place to place in an arc round its
     shoulder, `about` by the hand's name; `arc` 0 is straight.
 
-    `within`: how long a change takes at most. Before it the control stands where it was, so that what isn't moving is still; as a dict by
+    `within`: how long a change takes at most, or `BY_HOW_FAR` (`setting_out`). Before it the control stands where it was, so that what isn't moving is still; as a dict by
     joint, chain or part, and `...` for all others. A pose that it only passes, going on the same way, it goes through where it would stand there
     for less than that. 0: it changes at its moment, and so does a pose whose way begins there. `begins`: for a pose's moment, or that and a control
-    or a hand, `(1.2, c)`, when the way to it begins, which goes before `within`."""
+    or a hand, `(1.2, c)`, when the way to it begins, which goes before `within`. `drawn`: how long the changes between a part's drawings take where
+    `within` doesn't name the part, for the joint that it may lie on has times of its own; with 0 they are at the moment, whatever comes after its joint."""
     if not keys:
         raise ValueError("an act has at least one pose at a moment")
     if not (isinstance(push, (int, float)) and math.isfinite(push) and push >= 0):
@@ -467,23 +469,27 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
         more = {j: v - chains.get(late[j][0], 0.0) for n, v in chains.items() if not of.skeleton.own[n] for j in of.skeleton.find(n)}
     at_most = by_part({n: v for n, v in within.items() if n is not ...}) if isinstance(within, _Mapping) else {}
     others = within.get(...) if isinstance(within, _Mapping) else within
+    long = takes(of.skeleton, keys, start, of.value_at_rest, about or {}) if BY_HOW_FAR in (others, *at_most.values()) else None
     out, begins, rests = {}, begins or {}, set()  # at which moments a hand has stood that the poses don't have standing
     for c in dict.fromkeys(c for t in moments for c in keys[t]):
         x, y, first = [0.0], [start.get(c, of.value_at_rest(c))], None
         # A number of a part has times of its own if they are told, by the control or by its name alone.
         own = c, c[1][1] if isinstance(c[1], tuple) and c[1][0] == "number" else c, c[0]
-        longest = next((at_most[n] for n in own if n in at_most), others)
+        drawing = isinstance(c[1], tuple) and c[1][0] in ("drawing", "along")
+        longest = next((at_most[n] for n in own if n in at_most), drawn[c[0]] if drawing and c[0] in (drawn or ()) else others)
         behind = 0.0
-        chain, k = ("", 0) if is_place(c[1]) else late.get(c[0], ("", 0))
+        chain, k = ("", 0) if is_place(c[1]) or drawing and longest == 0 else late.get(c[0], ("", 0))
         if isinstance(overlap, _Mapping):
             behind = alone[told] if (told := next((n for n in own if n in alone), None)) is not None else k * chains.get(chain, 0.0) + sum(v for j, v in more.items() if late[j][0] == chain and 0 < late[j][1] <= k)
         else:
             behind = k * overlap
+        said_long = longest
         for t in moments:
             if c in keys[t]:
                 if t == 0:
                     y[0] = keys[t][c]
                 else:
+                    longest = long(c, t) if said_long is BY_HOW_FAR else said_long
                     v, there = keys[t][c], max(t + behind, .5 * t)
                     leaves, said = None, next((begins[k] for k in ((t, c), (t, c[0]), t) if k in begins and (k != (t, c[0]) or is_place(c[1]))), None)
                     if said == t:  # it is held until then

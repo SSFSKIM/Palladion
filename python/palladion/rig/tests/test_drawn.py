@@ -390,6 +390,29 @@ def test_named_drawings_that_change_places_are_held_until_their_moment(pld_ir, t
     assert [n for n, _ in runs(shown(s, d, tmp_path, pld_ir))] == [0, 1, 2, 3, 4, 5]
 
 
+def test_the_times_of_a_drawing_that_changes_are_not_those_of_the_joint_it_is_named_after() -> None:
+    """A hand's drawings lie on the hand's joint and are named as it is: the change is at its moment, and the arm goes as an arm without them does."""
+    def arm(*drawn):
+        g = P.Rig(joints={"a": (0, 0), "b": (0, -1), "c": (0, -2)}, chains={"arm": "a b c"})
+        for hand in drawn:
+            g.add(hand, on="c")
+        return g
+
+    def hands():
+        return Drawings({"open": P.Circle(.2), "fist": P.VGroup(P.Square(.2), P.Dot())})
+
+    for how in ({}, {"within": .5}, {"overlap": .25}):
+        for pose in ({"at": (1, -1)}, 1):
+            with_them, alone = (Act(g, {2: {"c": pose}}, push=0, **how)._ways for g in (arm(hands()), arm()))
+            for c, way in alone.items():
+                np.testing.assert_allclose(with_them[c].times, way.times, err_msg=f"{c} {how}")
+        ways = Act(arm(hands()), {1: {"b": 1}, 2: {"c": "fist"}}, push=0, **how)._ways
+        changes = [w for (name, what), w in ways.items() if name == "c" and what[0] == "drawing"]
+        assert changes and all(w(1.999) == w(0) and w(2) != w(0) for w in changes), how
+    ways = Act(arm(hands()), {2: {"c": "fist"}}, push=0, within={"c": .5})._ways  # said of the hand it holds for both
+    assert all(w(1.8) != w(0) for (name, what), w in ways.items() if name == "c" and what[0] == "drawing")
+
+
 def test_lists_begin_at_other_actions_and_end_at_the_next(pld_ir, tmp_path) -> None:  # noqa: F811
     s, d, ball = P.Scene(fps=24), sheet(), P.Dot(key="ball")
     s.add(d, ball)

@@ -15,7 +15,8 @@ from palladion.mobject.tracker import ComplexValueTracker, ValueTracker
 from palladion.mobject.values import as_point
 from palladion.rate import linear
 from palladion.core.timing import FLICKS_PER_SECOND
-from palladion.timeline.animation import Animation, Change, Parallel, Sequential, TimePoint, _Anchor
+from palladion.timeline.animation import Animation, Change, TimePoint, _Anchor
+from palladion.timeline.rests import GoesOn
 
 from . import walk as G
 from .drawings import switched
@@ -44,6 +45,9 @@ class _Number:
             return 0.0
 
     _IT, _controls, _ACTS = ("the value", "is"), _Controls(), {"overlap": .06, "push": 0.0}
+
+    def _change(self) -> dict:
+        return {}
 
     def __init__(self, value: ValueTracker):
         self.value = value
@@ -100,11 +104,15 @@ class _Said(NamedTuple):
 class Act(Animation):
     """Goes through the poses at their seconds, without stopping at those it only passes. The hand comes a little after the
     elbow and the elbow after the shoulder: `overlap` seconds a joint, or a dict of chains and joints. It moves as animation
-    does, back a little before it goes and past where it stops; `push` is how much of that, 0 for none. It lasts until the last
-    joint has come to rest; `run_time` plays all of it in another time.
+    does, back a little before it goes and past where it stops; `push` is how much of that, 0 for none.
+
+    **It is as long as its last pose says**: what is still coming to rest then, a hand after its elbow, a chest that has gone past its pose, does so
+    under whatever comes next, and holds up nothing. The next thing that is said of that joint or value ends it there: a pose set at once, `.animate`, an
+    act that begins with a pose of it; another act goes on from it as it moves (`timeline.rests`). `run_time` has the last pose there at another
+    time, and all before it and after it in proportion; so does a group that takes another time.
 
     A moment may be a spoken word or another item's start or end: `{voice.cue("hello"): UP, voice.cue("bye") + .3: girl.rest}`. After
-    one of these the later ones are said so too, and the act goes on until the last has been and it has come to rest.
+    one of these the later ones are said so too, and the act goes on until the last.
 
     `times`: how often it goes through them, round and round without a stop, the last pose being where the next round begins:
     `P.Act(bird, {.18: DOWN, .4: UP}, times=9)`. By the overlap a chain's joints follow one another, so a wing's tip trails, and a fish's
@@ -122,23 +130,23 @@ class Act(Animation):
 
     A pose names only what it moves, so another play can move the other arm at the same time.
 
-    `within`: how long a change takes at most, in seconds or as a dict by part (`...` for all others): until then what a pose moves stands
-    still, and it arrives on the pose's moment; 0: it changes at that. A moment that is a pair, `{(5.2, 6.4): UP}`, says when the way to a pose
-    begins and when it is there.
+    **What a pose moves stands still until it has to go** and arrives on the pose's moment: a figure's limb sets out by how far it goes, its back
+    sooner, a part's other drawing is there at the moment (`setting_out`). `within`: how long a change takes at most, in seconds or as a dict by
+    part (`...` for all others); `float("inf")`: all the time since the pose before, as what goes round and round does; 0: it changes at the
+    moment. A moment that is a pair, `{(5.2, 6.4): UP}`, says when the way to a pose begins and when it is there.
 
     A list in place of the poses is an exposure sheet, one after another, each held and then changed at once: `P.Act(smith, ["up", "swings",
     ("hits", 1), ("up", 8)])` for a `P.Drawings`, a number for a row's. Each is held for two frames of 24, or for so many as it says; `fps=12`:
     frames of 12 a second. A list may be at a moment as a pose is, `{voice.cue("thirty years"): ["turns", "looks"], voice.cue("sunburn"): "smiles"}`,
     the last held until the next moment, which is there at once too.
 
-    An act is as long as its poses take from where the figure stands as it begins. As a member of an animation group, whose length is known before, one that
-    takes longer goes through its last pose faster."""
+    With a `rate_func` other than `linear`, its own or a group's, time stops with the play: it comes to rest by its last pose, and goes through what
+    leads to that faster."""
 
     _SETS_VALUES = True  # its changes say where they end: a line after it reads that (`ScriptState._decide`)
     _known = False  # whether the script has come to where it starts
     _off = {}  # what is elsewhere then than when it was made, by how much
-    _made = None  # the length it was made with, in seconds, where that is as long as its ways take
-    #: The seconds of it that are played, where it can't be as long as its ways take (`_second`).
+    #: The seconds of it that are played, where all of it has to come to rest in them (`_second`).
     _given: float | None = None
 
     def __init__(self, rig: Posable | ValueTracker, poses: Mapping[float, Pose | Mapping | str | float | list] | list, *, overlap: float | Mapping[str, float] | None = None, push: float | None = None,
@@ -160,6 +168,10 @@ class Act(Animation):
             raise ValueError("an act that keeps to words has their times: leave out run_time= and rate_func=")
         if times != 1:
             self._moments = self._again(times)
+        if times != 1 and isinstance(how.get("within"), dict) and ... not in (within or ()):  # what goes round and round doesn't stand between its poses
+            how["within"][...] = math.inf
+        # How long is said of what goes there, and a drawing that takes another's place doesn't.
+        how["drawn"] = {n: v for n, v in rig._change().items() if v == 0 or not isinstance(within, (int, float))}
         self._poses = self._timed(self._thought())  # until the words' times are known
         hands = dict.fromkeys(c[0] for m in self._moments for c, v in m.pose.items() if c[1] == "reach" and v)
         about = {h: at for h in hands if arc and (at := rig._round(h)) is not None}
@@ -171,14 +183,14 @@ class Act(Animation):
         if self._cued:
             self.until(self._moments[-1].at + self._after())
         elif run_time is None:
-            self.__dict__["_made"] = self.length
+            self.__dict__["_given"] = self.seconds
 
     def _moves(self) -> None:
         for c in self._ways:  # each has its value from here on, whichever play comes first
             self._rig._value(c).__dict__["_moves"] = True
 
     def _after(self) -> float:
-        """How long after its last word an act goes on that keeps to words: until all that has begun by then has come."""
+        """How long after its last word an act goes on that keeps to words: as long as a list that begins there is."""
         return round(self.seconds - self._last, 6)
 
     def _thought(self):
@@ -270,23 +282,13 @@ class Act(Animation):
         self.__dict__["_known"] = True
 
     def _goes_from(self, stand: Pose, state) -> None:
-        """Its ways from where the figure stands as it begins, elsewhere than when it was made: they may take longer. The act is as long as they take
-        where nothing is timed by its length yet; else they come to their end in the time there is."""
-        after = self._after() if self._cued else None
+        """Its ways from where the figure stands as it begins, elsewhere than when it was made."""
         self._work_out(stand)
-        may = self is state._play or type(state._play) in (Parallel, Sequential) and any(x is self for x in state._play.items)
-        if self._cued:
-            if may:
-                self.__dict__["_until"] = self._until + (self._after() - after)
-        elif self._made is not None and self.length == self._made:
-            follows = may and self._until is None
-            made = ("fixed", self.seconds) if follows else self._made
-            self.__dict__.update(length=made, _made=made, _given=None if follows else float(made[1]))
 
     def _second(self, share):
-        """The second of its ways at a share of the play. Those that take longer than the play go through the last of them faster, from the last
+        """The second of its ways at a share of a play that all of it has to come to rest in: it goes through the last of them faster, from the last
         moment before the end that leaves them half the time they take; one with a `run_time` of its own goes all through at one pace."""
-        given, takes = self._given, self.seconds
+        given, takes = self._given, self._whole
         if given is None:
             return share * takes
         t = share * given
@@ -329,9 +331,7 @@ class Act(Animation):
         self.__dict__["_poses"] = self._timed(at)  # what the compile finds out, and no edit of a script's
         self._work_out(self._start)
         lasts = (ends - begins) / second
-        # It is a whole number of frames long: what that leaves out of its end is nothing, or it is fitted in.
-        there = all(abs(float(w(lasts)) - float(w(self.seconds))) < NEAR for w in self._ways.values())
-        self.__dict__.update({"seconds": lasts} if there else {"_given": lasts})
+        self.__dict__.update({"seconds": lasts, "_given": lasts})  # a whole number of frames
 
     def _work_out(self, start: Pose) -> None:
         """The way of each control, those that are anywhere other than where it began (`_going`) and those that stand (`_stay`), which
@@ -341,9 +341,10 @@ class Act(Animation):
         # What a pose at 0 says holds from the first frame, and of where a hand is, what shows nothing as the act begins is at once where it is
         # needed next (`places.through`): neither goes anywhere, and both are other than they were.
         going = {c: w for c, w in ways.items() if np.any(w.values != w.values[0]) or w.values[0] != start.get(c, self._rig._controls.value_at_rest(c))}
-        seconds = max([self._ends, *(float(w.times[-1]) for w in going.values())]) or float(max(self._poses)) or 1.0
+        whole = max([self._ends, *(float(w.times[-1]) for w in going.values())])
+        seconds = max(self._ends, float(max(self._poses))) or whole or 1.0
         kept = {} if "_ways" not in self.__dict__ else {c for c in self._ways if c not in self._going}
-        self.__dict__.update(_going=going, _stay={c: w for c, w in ways.items() if c not in going}, seconds=seconds)
+        self.__dict__.update(_going=going, _stay={c: w for c, w in ways.items() if c not in going}, seconds=seconds, _whole=max(whole, seconds))
         self._take(kept)
 
     def _new(self, c) -> bool:
@@ -362,23 +363,16 @@ class Act(Animation):
         """The values it surely moves: beside a play of others it stands apart (`ScriptState._in_order`)."""
         return [self._rig._value(c) for c in self._going]
 
+    def _spoken_of(self) -> list:
+        """And those that it moves where something else has by then: none that nothing was ever said of, which asking would make."""
+        said = self._rig._all_said()
+        return [*self._written(), *(said[c] for c in self._stay if c in said)]
+
     def changes(self) -> list[Change]:
         rig, out = self._rig, []
         if not self._ways:
             return out
-        apart = [_jumps(w) for w in self._ways.values()]
-
-        def said(w, t, i):
-            """What a way comes to at the act's second `t`: as its figure says it, or by a table of all of them."""
-            if (v := rig._value_of(w, t)) is not None:
-                return v
-            jumps, rest = apart[i]
-            if self._table is None and rest is not None:
-                at = np.linspace(0, self.seconds, math.ceil(self.seconds * RATE) + 1)
-                self.__dict__["_table"] = X.SampledTable(0.0, self.seconds, np.stack([0.0 * at if r is None else r(at) for _, r in apart], axis=1))
-            v = switched(t, *jumps) if jumps else 0.0
-            return v if rest is None else X.sampled(self._table, t, i) + v
-
+        said = self._says()
         lands = self._second(_ends_at(self))
         for i, (c, w) in enumerate(self._ways.items()):
             began, (leaves, first) = self._start.get(c, rig._controls.value_at_rest(c)), getattr(w, "first", None) or (0.0, max([1e-3, *w.times[1:2]]))
@@ -387,17 +381,49 @@ class Act(Animation):
             new = self._at_once(c)
             left = 0.0 if new else self._off.get(c, 0.0) * float(1 - _smooth((lands - leaves) / first))
 
-            def value(p, cur, i=i, w=w, began=began, leaves=leaves, first=first, new=new):
-                t = self._second(self.alpha(p))
+            def at(t, cur, i=i, w=w, began=began, leaves=leaves, first=first, new=new):
+                """At the second `t` of its ways, from the current value; None: nothing is left of that."""
                 v = said(w, t, i)
-                off = 0.0 if new else cur[0] - began  # what something else has made of it by then, gone by the first pose
+                off = 0.0 if new or cur is None else cur[0] - began  # what something else has made of it by then, gone by the first pose
                 if not (isinstance(off, float) and off == 0):
                     u = X.clip((t - leaves) / first, 0.0, 1.0)
                     v = v + off * (1 - u * u * (3 - 2 * u))
                 return v, 0.0
 
-            out.append(Change(rig._value(c).node, "value", value, destination=(float(w(lands)) + left, 0.0)))
+            on, there = self._goes_on(at, w), (float(w(lands)) + left, 0.0)
+            out.append(Change(rig._value(c).node, "value", lambda p, cur, at=at: at(self._second(self.alpha(p)), cur), goes_on=on, takes=not new,
+                              finish=on and (lambda _, there=there: there), destination=there))
         return out
+
+    def _goes_on(self, at, w) -> GoesOn | None:
+        """A way at its own pace, through the act's end and after it until it rests."""
+        if self.rate_func is not linear:
+            return None
+        long, rests = self.seconds, float(w.times[-1])
+        late = np.linspace(long, rests, max(math.ceil((rests - long) * RATE), 1) + 1) if rests > long + 1e-6 else ()
+        until = rests / long if len(late) and np.abs(w(late) - w(rests)).max() > 1e-9 else 1.0
+        return GoesOn(lambda p, cur: at(X.minimum(p * long, self._whole) if isinstance(p, X.Expr) else min(p * long, self._whole), cur), until)
+
+    def _stands_at_once(self) -> list:
+        """The values that a pose at 0 has stand where they are thought to be already, `(node, property, value)`: said, though nothing of the act moves them."""
+        said = self._rig._all_said()  # nothing has moved what has never been said
+        return [(said[c].node, "value", (float(w.values[0]), 0.0)) for c, w in self._stay.items() if c in said and c not in self._ways and self._at_once(c)]
+
+    def _says(self):
+        """What a way comes to at a second of the act, `(way, second, its number)`: as its figure says it, or by a table of all of them."""
+        rig, apart = self._rig, [_jumps(w) for w in self._ways.values()]
+
+        def said(w, t, i):
+            if (v := rig._value_of(w, t)) is not None:
+                return v
+            jumps, rest = apart[i]
+            if self._table is None and rest is not None:
+                at = np.linspace(0, self._whole, math.ceil(self._whole * RATE) + 1)
+                self.__dict__["_table"] = X.SampledTable(0.0, self._whole, np.stack([0.0 * at if r is None else r(at) for _, r in apart], axis=1))
+            v = switched(t, *jumps) if jumps else 0.0
+            return v if rest is None else X.sampled(self._table, t, i) + v
+
+        return said
 
 
 def _figure(of):

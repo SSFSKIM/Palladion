@@ -38,7 +38,7 @@ def test_an_act_in_a_scene_is_the_plain_one(file, pld_ir, tmp_path):  # noqa: F8
     s.wait(.3)
     rows = values(s, tmp_path, pld_ir)
     act = girl.act(POSES, alive=0, blinks=(.5,))
-    S = act.state(np.minimum(np.arange(len(rows)) / round(play.seconds * FPS), 1) * play.seconds)  # a play lasts whole frames
+    S = act.state(np.arange(len(rows)) / round(play.seconds * FPS) * play.seconds)  # a play lasts whole frames, and it comes to rest after it
     for name in girl._parts:
         bone, M = girl._goes_with(name)
         off = np.abs(spots(rows, girl, name) - (S.matrix(bone) @ M)[:, :3, 3]).max(1)
@@ -66,7 +66,7 @@ def test_it_goes_on_from_where_it_is_wherever_it_stands(file, pld_ir, tmp_path):
     assert not any(v for (n, w), v in girl.get_pose().items() if n == "gaze" and w[0] == "eyes")
     s.wait(.2)
     at = [scene(p) for p in spots(values(s, tmp_path, pld_ir), girl, "right hand")]
-    assert np.allclose(at[12], scene((-.2, -.3, 1.3)), atol=1e-4)
+    assert np.allclose(at[12], scene((-.2, -.3, 1.3)) + P.smooth(.1) * np.array((-.05, .05, -.1)), atol=1e-4)  # the thing has set out by then
     assert np.allclose(at[-1], scene((-.2, -.3, 1.3)) + (-.05, .05, -.1), atol=1e-4)
     assert hand is girl["right hand"]
 
