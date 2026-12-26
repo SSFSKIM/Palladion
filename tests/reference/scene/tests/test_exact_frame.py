@@ -822,8 +822,9 @@ P.run(scene)
         out = tmp_path / name / "out"
         run = subprocess.run([os.environ["PLD_EXACT_FRAME"], built(tmp_path / name, scene), "--frame", "30", "--size", "80x80", "--threads", "2", "--out", out, "--surface", "matte", "--look", "none", "--unchecked"],
                              capture_output=True, text=True)
-        if refused: assert run.returncode == 3 and all(word in run.stderr for word in refused), run.stderr
-        if refused: return
+        if refused:
+            assert run.returncode == 3 and all(word in run.stderr for word in refused), run.stderr
+            return None
         assert run.returncode == 0, run.stderr
         return np.fromfile(out / "picture.f32", "<f4").reshape(80, 80, 3)
 
