@@ -454,11 +454,13 @@ float3 fitAlong(uint at, float3 way) {
     return max(f[0].rgb + f[1].rgb * way.x + f[2].rgb * way.y + f[3].rgb * way.z, 0.0);
 }
 float3 fillAlong(uint which, float3 way) { return fitAlong(kFills * which, way); }
-// What a way brings that isn't followed any more; it could have met a lamp. One within a solid comes out who knows where.
+// What a way brings that isn't followed any more; it could have met a lamp. One within a solid comes out who knows where. The lamps count by half:
+// they would be in few places and bright, and as an even veil the whole of it is seen as too much (whisky by 7 codes, a gem by 3).
+static const float kSeldom = 0.5;
 float3 leftAlong(uint which, float3 way, bool within) {
     float4* f = g.fills + kFills * which + kShone;
-    if (!within) return fitAlong(kFills * which, way) + fitAlong(kFills * which + kShone, way);
-    return (fitAlong(kFills * which, way) + f[0].rgb) * float3(f[0].w, f[1].w, f[2].w);
+    if (!within) return fitAlong(kFills * which, way) + kSeldom * fitAlong(kFills * which + kShone, way);
+    return (fitAlong(kFills * which, way) + kSeldom * f[0].rgb) * float3(f[0].w, f[1].w, f[2].w);
 }
 
 // ---- the lists --------------------------------------------------------------------------------------------------------------
