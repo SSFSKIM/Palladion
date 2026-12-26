@@ -25,6 +25,7 @@ from palladion.core.nodes import Flex, Grid, Morph
 from palladion.core.scene import SceneInvalid
 from palladion.expr import Expr, call_site, lift
 from palladion.geometry.arc import Dot
+from palladion.ir import schema_fb as fb
 from palladion.mobject.effects import _number, _one_color
 from palladion.mobject.handle import Mobject
 from palladion.mobject.layer import Layer
