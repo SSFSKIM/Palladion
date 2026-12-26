@@ -119,24 +119,24 @@ def test_a_mesh_by_samples(tmp_path, monkeypatch):
     import palladion as P
     monkeypatch.setenv("PALLADION_BLOB_ROOT", str(tmp_path / "blobs"))
     square, faces = np.array([(-.5, -.5, 0), (.5, -.5, 0), (.5, .5, 0), (-.5, .5, 0)]), [(0, 1, 2), (0, 2, 3)]
-    for sliding in (False, True):
+
+    def content(sliding):  # each time anew: a thing is in one scene
         sheet = P.Mesh.from_samples(2, dict(place=np.stack([square, square + (0, 0, 1)]), velocity=np.zeros((2, 4, 3)), foam=np.array([[0.0] * 4, [1.0] * 4])), faces,
                                     sliding=sliding, exact=True, color_by="foam", palette=["#000000", "#ffffff"], color_range=(0, 1), roughness=1.0)
         c = camera()
         c.vertical_fov = 2 * math.atan(1 / 3)  # a unit above and below the middle at the sheet's first height
-        for frame in (0, 8, 59):
-            _, picture, record = draw(tmp_path, sheet, sun(), c, size=(36, 36), options=("--frame", str(frame)))
-            w = min(frame / 30, 1)
-            z = w if sliding else w * w * (3 - 2 * w)
-            white = w ** 3  # half way in OKLab from black to white
-            assert np.allclose(picture[18, 18], encoded(white * 2 / math.pi) if frame else 0, atol=1e-3), (sliding, frame)
-            if frame:
-                light = np.where(picture <= 0.04045, picture / 12.92, ((picture + 0.055) / 1.055) ** 2.4)
-                assert math.sqrt(light[:, :, 0].sum() / (white * 2 / math.pi)) == pytest.approx(18 * 3 / (3 - z), rel=2e-3), (sliding, frame)
-    for blob in (tmp_path / "blobs").rglob("*"):
-        if blob.is_file():
-            blob.chmod(0o644), blob.unlink()
-    run, picture, _ = draw(tmp_path, sheet, sun(), c)
+        return sheet, sun(), c
+
+    for sliding, frame in itertools.product((False, True), (0, 8, 59)):
+        _, picture, _ = draw(tmp_path, *content(sliding), size=(36, 36), options=("--frame", str(frame)))
+        w = min(frame / 30, 1)
+        z = w if sliding else w * w * (3 - 2 * w)
+        white = w ** 3  # so far along in OKLab from black to white
+        assert np.allclose(picture[18, 18], encoded(white * 2 / math.pi) if frame else 0, atol=1e-3), (sliding, frame)
+        if frame:
+            light = np.where(picture <= 0.04045, picture / 12.92, ((picture + 0.055) / 1.055) ** 2.4)
+            assert math.sqrt(light[:, :, 0].sum() / (white * 2 / math.pi)) == pytest.approx(18 * 3 / (3 - z), rel=2e-3), (sliding, frame)
+    run, picture, _ = draw(tmp_path, *content(False), options=("--blobs", str(tmp_path / "elsewhere")))
     assert picture is None and "--blobs" in run.stderr
 
 
