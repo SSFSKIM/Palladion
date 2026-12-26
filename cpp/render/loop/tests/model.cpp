@@ -128,6 +128,36 @@ const JobPlan& World::jobPlan(JobId j) const {
 
 const PositionPlan& World::positionPlan(JobId j, std::uint32_t pos) const { return jobPlan(j).positions.at(pos); }
 
+bool World::makesAhead(const Core::PositionKey& k) const {
+  const auto& streams = jobPlan(std::get<0>(k)).spec.streams;
+  return std::get<1>(k) < streams.size() && streams[std::get<1>(k)].makesFor;
+}
+
+Core::PositionKey World::frameOf(const Core& core, const Core::PositionKey& k) const {
+  const auto [job, stream, pos] = k;
+  if (!makesAhead(k)) return k;
+  return pk(job, *jobPlan(job).spec.streams[stream].makesFor, core.turnOf(core.streamOf(job, stream), pos).pos);
+}
+
+const PositionPlan& World::planOf(const Core& core, const Core::PositionKey& k) const {
+  return positionPlan(std::get<0>(k), std::get<2>(frameOf(core, k)));
+}
+
+const PositionPlan& World::planOf(const Core& core, AttemptId att) const { return planOf(core, positionOf(core, att)); }
+
+Event World::description(const Effect& e) const {
+  const PositionPlan& pp = positionPlan(e.job, e.pos);
+  Event d;
+  d.kind = Event::Kind::Described;
+  d.stream = e.stream;
+  d.pos = e.pos;
+  d.job = e.job;
+  d.set = setOf(pp);
+  d.wants = wantsOf(pp);
+  d.ahead = pp.ahead;
+  return d;
+}
+
 std::uint32_t World::streamOfJob(JobId j) const {
   std::uint32_t s = 0;
   for (const JobPlan& p : cfg.jobs) {
@@ -175,14 +205,7 @@ void World::absorb(std::vector<Effect>& out) {
         }
         if (e.kind == Effect::Kind::Describe && !positionPlan(e.job, e.pos).describedLate) {
           // The demand pass runs ahead of the window: a description is there when the core asks (a modelling choice).
-          Event d;
-          d.kind = Event::Kind::Described;
-          d.stream = e.stream;
-          d.pos = e.pos;
-          d.job = e.job;
-          d.set = setOf(positionPlan(e.job, e.pos));
-          d.wants = wantsOf(positionPlan(e.job, e.pos));
-          post(d);
+          post(description(e));
           break;
         }
         pool.push_back(std::move(e));
@@ -1346,7 +1369,7 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom, bool idlePoin
         if (auto ap = core.jobOf(e.att)) {
           const auto& g = guards[ap];
           for (const auto& [p, att] : g.current)
-            if (att == e.att && positionPlan(ap, std::get<2>(p)).bindRefusedAfterGrowth)
+            if (att == e.att && planOf(core, e.att).bindRefusedAfterGrowth)
               f.fragmented = true;  // room in aggregate, no contiguous arena of the kind
         }
         post(a);
@@ -1566,17 +1589,7 @@ void World::execPool(Core& core, const Effect& e) {
   switch (e.kind) {
     case Effect::Kind::Guard:
     case Effect::Kind::Stop: applyGuard(e); return;  // the mutant StopOutsideLock's writes, in no order
-    case Effect::Kind::Describe: {
-      Event d;
-      d.kind = Event::Kind::Described;
-      d.stream = e.stream;
-      d.pos = e.pos;
-      d.job = e.job;
-      d.set = setOf(positionPlan(e.job, e.pos));
-      d.wants = wantsOf(positionPlan(e.job, e.pos));
-      post(d);
-      break;
-    }
+    case Effect::Kind::Describe: post(description(e)); break;
     case Effect::Kind::Load: {
       Event a;
       a.kind = Event::Kind::Loaded;
@@ -1650,7 +1663,8 @@ void World::execPool(Core& core, const Effect& e) {
       }
       if (e.lastAsk) ++witness_.lastAsks;
       else if (e.kind == Effect::Kind::Instantiate) notLastAsks.insert(e.att);
-      const PositionPlan& pp = positionPlan(e.job, e.pos);
+      const PositionPlan& pp = planOf(core, e.att);
+      const bool ahead = !e.makes.empty();  // products alone, and no frame
       if (cfg.walksAtMost && e.kind == Effect::Kind::Instantiate && !cfg.splitProducts &&
           ++walked[positionOf(core, e.att)] > cfg.walksAtMost && violation.empty())
         violation = "walks: position " + std::to_string(e.pos) + " is instantiated again and again";
@@ -1721,8 +1735,9 @@ void World::execPool(Core& core, const Effect& e) {
         // N3 L2: start at the frame's roots. A hit prunes its inputs;
         // a published product queues its producer unit. Keep continues
         // through the inputs in this unit. Each shared key is asked once.
-        std::vector<Key> walk = pp.reads;
-        if (!resume) {
+        std::vector<Key> walk = ahead ? e.makes : pp.reads;
+        if (ahead) std::erase_if(walk, [&](Key k) { return std::ranges::count(pp.notAhead, k) > 0; });
+        if (!resume && !ahead) {
           // The engine's list of what the position may read is Described's: all it draws, also what is under a product.
           std::vector<Key> all = pp.reads;
           all.insert(all.end(), pp.alsoWants.begin(), pp.alsoWants.end());
@@ -1757,7 +1772,7 @@ void World::execPool(Core& core, const Effect& e) {
             if (const auto children = cfg.productInputs.find(key); children != cfg.productInputs.end())
               walk.insert(keep ? walk.begin() + i + 1 : walk.end(), children->second.begin(), children->second.end());
           };
-          if (keeps(key)) {
+          if (!ahead && keeps(key)) {
             core.keptOwn(e.att, key);
             inputs(true);
             continue;
@@ -1784,6 +1799,11 @@ void World::execPool(Core& core, const Effect& e) {
             continue;
           }
           if (step.answer == Resolved::Publish) {
+            if (cfg.onlyAhead && !ahead && violation.empty() &&
+                std::ranges::any_of(jobPlan(e.job).positions, [&](const PositionPlan& p) {
+                  return std::ranges::any_of(p.ahead, [&](const Ahead& x) { return std::ranges::count(x.makes, key) > 0; });
+                }))
+              violation = "ahead: the frame at " + std::to_string(e.pos) + " makes product " + std::to_string(key) + ", which is to be made ahead";
             inputs(false);
             UnitPlan up = cfg.products.at(key);
             if ((e.flag || e.value) && !cfg.overflowsAnew && !untaught.contains(positionOf(core, e.att))) up.overflow = false;
@@ -1807,8 +1827,8 @@ void World::execPool(Core& core, const Effect& e) {
           p.overflow = false;
         };
         teach(fp);
-        inst.add(fp, {});
-        if (pp.hosting && e.lastAsk >= pp.hosting->atLast && host(core, e.att, inst, *pp.hosting)) {
+        if (!ahead) inst.add(fp, {});
+        if (!ahead && pp.hosting && e.lastAsk >= pp.hosting->atLast && host(core, e.att, inst, *pp.hosting)) {
           for (const Generation& g : inst.reads)
             if (const Claim& c = core.claims().at(g.first); c.producer != e.att && c.state != ClaimState::Trusted) {
               ++witness_.hostedAhead;
@@ -2221,7 +2241,7 @@ void World::execPool(Core& core, const Effect& e) {
       if (carried && it->second.held) ++witness_.heldRecorded;
       if (e.unit < inst.units.size()) rec.producer = inst.units[e.unit].producer, rec.writes = inst.units[e.unit].writes;
       rec.stream = e.stream;
-      for (const RangeNeed& n : positionPlan(core.jobOf(e.att), core.attemptRecords().at(e.att).pos).ranges) {
+      for (const RangeNeed& n : planOf(core, e.att).ranges) {
         const auto rit = ranges.find(n.id);
         if (rit == ranges.end() || !(rit->second.published || rit->second.queued || rit->second.carrier)) {
           if (!failedRanges.contains({n.id, loadedTimes[n.id]})) violation = "resident: recorded with a range not there";
@@ -2242,8 +2262,7 @@ void World::execPool(Core& core, const Effect& e) {
       if (e.unit + 1 == inst.plans.size()) {
         rec.reads = inst.reads;
         std::erase_if(rec.reads, [&](const Generation& g) { return std::ranges::count(rec.writes, g) > 0; });
-        const auto& at = core.attemptRecords().at(e.att);
-        if (const auto& beside = positionPlan(at.job, at.pos).beside; !beside.empty())
+        if (const auto& beside = planOf(core, e.att).beside; !beside.empty())
           std::erase_if(rec.reads, [&](const Generation& g) { return std::ranges::count(beside, g.first) > 0; });
         if (cfg.derivedLimit)
           for (const auto& kg : rec.reads)
@@ -2409,7 +2428,7 @@ void World::endPrepare(Core& core, const Effect& e) {
   std::uint32_t pos = 0;
   for (const auto& [k, att] : guards[j].current)
     if (att == e.att) pos = std::get<2>(k);
-  const PositionPlan& pp = positionPlan(j, pos);
+  const PositionPlan& pp = planOf(core, e.att);
   if (pp.refuseBeforeRecordOnce && !refusedPositions.count(pk(j, 0, pos)) && e.unit == 0) {
     refusedPositions.insert(pk(j, 0, pos));
     ++witness_.prepareRefusals;
@@ -2790,7 +2809,7 @@ void World::startStep(const Core& core, const std::vector<Effect>& out) {
     std::vector<std::uint32_t> starts = j.spec.streams[0].starts;
     starts.insert(starts.end(), j.laterStarts.begin(), j.laterStarts.end());
     for (std::uint32_t s = 0; s < j.spec.streams.size(); ++s, ++stream) {
-      if (starts.empty() || core.jobDone(j.spec.id) || core.failure(j.spec.id) != Failure::None) continue;
+      if (starts.empty() || j.spec.streams[s].makesFor || core.jobDone(j.spec.id) || core.failure(j.spec.id) != Failure::None) continue;
       const std::uint32_t most = core.positions(j.spec.id, s);  // none before the job has come
       const auto current = [&](std::uint32_t p) { return p < most ? core.current(j.spec.id, s, p) : 0; };
       for (std::size_t i = 0; i < starts.size() && starts[i] < most; ++i) {
@@ -2818,11 +2837,12 @@ void World::startStep(const Core& core, const std::vector<Effect>& out) {
         const bool recorded = core.phase(now) == Phase::Recorded;
         witness_.startsRefused += recorded && older();
         for (const Effect& x : out) {
-          if (x.kind == Effect::Kind::Instantiate && x.stream == stream && x.pos > start && x.pos < end)
+          if (const Core::PositionKey of = x.kind == Effect::Kind::Instantiate ? frameOf(core, positionOf(core, x.att)) : Core::PositionKey{};
+              x.kind == Effect::Kind::Instantiate && of == pk(j.spec.id, s, std::get<2>(of)) && std::get<2>(of) > start && std::get<2>(of) < end)
             violation = "start: position " + std::to_string(x.pos) + " is made before the frame at " + std::to_string(start) + ", which begins its shot, is clean";
           if (x.kind != Effect::Kind::Submit) continue;
           for (const Effect::Entry& g : x.entries) {
-            const Core::PositionKey of = positionOf(core, g.att);
+            const Core::PositionKey of = frameOf(core, positionOf(core, g.att));
             if (recorded && g.att != core.winnerAttempt() && jobPlan(std::get<0>(of)).spec.cls == j.spec.cls && of != pk(j.spec.id, s, start) &&
                 !(std::get<0>(of) == j.spec.id && std::ranges::find(starts, std::get<2>(of)) != starts.end()))
               violation = "start: position " + std::to_string(std::get<2>(of)) + " is submitted before the frame at " + std::to_string(start) + ", which begins a shot and is recorded";
@@ -2978,6 +2998,7 @@ void World::apply(Core& core, const Action& a) {
         std::uint64_t ahead = 0;
         for (const auto& [o, r] : core.attemptRecords()) {
           const Core::PositionKey at = pk(r.job, r.stream, r.pos);
+          if (makesAhead(at) || makesAhead(asks)) continue;
           if (std::get<0>(at) != std::get<0>(asks) || std::get<1>(at) != std::get<1>(asks) || !(at < asks) || core.attemptDead(o) ||
               core.phase(o) != Phase::Instantiating || std::ranges::any_of(tickets, [&](const auto& t) { return t.second.att == o; }) ||
               std::ranges::any_of(frames, [&](const auto& f) { return f.second.att == o && !f.second.released; }))
@@ -3157,6 +3178,18 @@ void World::apply(Core& core, const Action& a) {
           }
           begun = std::max(begun, x.pos);
         }
+      for (const Effect& x : out) {
+        if (x.kind != Effect::Kind::Instantiate || !attemptsBegun.insert(x.att).second || !x.makes.empty() || makesAhead(positionOf(core, x.att))) continue;
+        for (const JobPlan& j : cfg.jobs)
+          for (std::uint32_t s = 0; s < j.spec.streams.size(); ++s)
+            if (j.spec.streams[s].makesFor && j.spec.id == x.job)
+              for (std::uint32_t p = 0; p < core.positions(j.spec.id, s); ++p)
+                if (const auto r = core.positionRecords().find(pk(j.spec.id, s, p));
+                    std::get<2>(frameOf(core, pk(j.spec.id, s, p))) < x.pos && (r == core.positionRecords().end() || r->second.end == End::None)) {
+                  ++witness_.passedAhead;
+                  break;
+                }
+      }
       if (violation.empty()) startStep(core, out);
       absorb(out);
       // A cancel counts as first only if it came before its job's stop; after it, the stop decides.
@@ -3527,6 +3560,11 @@ void World::apply(Core& core, const Action& a) {
     witness_.parkUnwinds = std::max(witness_.parkUnwinds, k.parkUnwinds);
     witness_.revokedForEdit = std::max(witness_.revokedForEdit, c.revokedForEdit);
   }
+  std::uint64_t done = 0, left = 0;
+  for (const auto& [k, r] : core.positionRecords())
+    if (makesAhead(k) && core.failure(std::get<0>(k)) == Failure::None) done += r.end == End::Committed, left += r.end == End::Abandoned;
+  witness_.madeAhead = std::max(witness_.madeAhead, done);
+  witness_.leftAhead = std::max(witness_.leftAhead, left);
   witness_.coverDeferrals = std::max(witness_.coverDeferrals, c.coverDeferrals);
   witness_.cancelsLostToCommit = std::max(witness_.cancelsLostToCommit, c.cancelsLostToCommit);
   witness_.noLoanAdmits = std::max(witness_.noLoanAdmits, c.noLoanAdmits);
@@ -3710,7 +3748,7 @@ void World::settleLost(const Core& core) {
 bool World::inSetOf(const Core& core, AttemptId att, RangeId id) const {
   const auto it = core.attemptRecords().find(att);
   return it != core.attemptRecords().end() &&
-         std::ranges::count(positionPlan(it->second.job, it->second.pos).ranges, id, &RangeNeed::id);
+         std::ranges::count(planOf(core, att).ranges, id, &RangeNeed::id);
 }
 
 // What a load may take, and what may go for it, judged from the world's own order of the described positions: the
@@ -3722,8 +3760,10 @@ void World::loadChecks(const Core& core, const std::vector<Effect>& out) {
   const auto rank = [&](const Core::PositionKey& p) {
     const JobPlan& jp = jobPlan(std::get<0>(p));
     const auto age = std::size_t(&jp - cfg.jobs.data());
-    return std::make_tuple(winner == p ? 0 : 1, jp.spec.cls,
-                           std::get<2>(p) - core.committed(std::get<0>(p), std::get<1>(p)), age, std::get<1>(p));
+    const Core::PositionKey f = frameOf(core, p);  // what is made ahead of a frame comes just before it
+    const std::uint32_t head = core.committed(std::get<0>(f), std::get<1>(f));
+    return std::make_tuple(winner == p ? 0 : 1, jp.spec.cls, 2 * (std::get<2>(f) - (f == p ? head : std::min(head, std::get<2>(f)))) + (f == p), age,
+                           std::get<1>(p));
   };
   for (const Effect& x : out) {
     if (x.kind != Effect::Kind::RetireRange && x.kind != Effect::Kind::Load) continue;
@@ -4265,6 +4305,14 @@ std::string World::checkFinal(const Core& core) const {
         for (std::uint32_t s = 0; s < jp.spec.streams.size(); ++s) {
         const auto o = open.find({j, s});
         if (o != open.end() && !o->second.closed) return "progress: job " + std::to_string(j) + " finished with a stream open";
+        if (jp.spec.streams[s].makesFor) {
+          for (std::uint32_t p = 0; p < core.positions(j, s); ++p) {
+            const auto it = core.positionRecords().find(Core::positionKey(j, s, p));
+            if (it == core.positionRecords().end() || it->second.end == End::None)
+              return "progress: job " + std::to_string(j) + " finished with something still to be made ahead";
+          }
+          continue;
+        }
         const std::uint32_t planned = o == open.end() ? jp.spec.streams[s].positions : o->second.positions;
         if (core.committed(j, s) != planned)
           return "progress: job " + std::to_string(j) + " finished without every position committed";
@@ -4301,6 +4349,9 @@ std::string World::checkFinal(const Core& core) const {
         if (!cfg.refuseHolds) return "progress: a job failed by a hold's refusal: " + core.failureText(j);
         break;
       case Failure::Cancelled: break;
+      case Failure::RetryLimit:
+        if (cfg.retriesRunOut) break;
+        return "progress: a job failed by the retry bound";
       case Failure::Instantiation:
         if (j == cfg.badWriter) break;
         [[fallthrough]];
@@ -4317,7 +4368,9 @@ std::string World::checkFinal(const Core& core) const {
             if (c.job == j && c.stream == streamOfJob(j) + s && c.pos == p) won = &c;
           const auto it = core.positionRecords().find(Core::positionKey(j, s, p));
           const std::string which = "stopped: position " + std::to_string(p) + " of job " + std::to_string(j);
-          if (won) {
+          if (jp.spec.streams[s].makesFor) {
+            if (it == core.positionRecords().end() || it->second.end == End::None) return which + ", which makes products ahead, has no end";
+          } else if (won) {
             const std::string by = which + ", committed by attempt " + std::to_string(won->att);
             if (it == core.positionRecords().end() || it->second.end != End::Delivered || it->second.by != won->att)
               return by + ", does not end delivered by it";
@@ -4356,7 +4409,8 @@ std::string World::checkDry(const Core& core) const {
     for (std::uint32_t s = 0; s < jp.spec.streams.size(); ++s) {
       const auto o = open.find({jp.spec.id, s});
       if (core.jobDone(jp.spec.id) || (o != open.end() && core.committed(jp.spec.id, s) == o->second.positions)) continue;
-      if (o == open.end() && core.committed(jp.spec.id, s) == jp.spec.streams[s].positions) continue;
+      if (o == open.end() && core.committed(jp.spec.id, s) == (jp.spec.streams[s].makesFor ? core.positions(jp.spec.id, s) : jp.spec.streams[s].positions))
+        continue;
       return "progress: stream " + std::to_string(s) + " of job " + std::to_string(jp.spec.id) + " stands with a position to draw";
     }
   return checkNothingHeld(core);
