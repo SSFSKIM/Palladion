@@ -1,14 +1,18 @@
 // engine.composite at one step and a surface kind's two planes, in one pass (fused_picture.slang): csFusedPlanes for
 // engine.out.surface, csFusedPlanes10 for engine.out.surface10, csFusedPlanesWide for the latter's outputs beside sRGB
 // (whose chroma sits at the centre, or the chain runs: fused_outputs.cpp, fused_pass::fits).
+import palladion.gpu.push;
 struct FusedPlanesPush {
     float* tables;
-    uint4* samples;
+#ifndef FUSED_SHADED  // which finds its scene through it
+    [MayBeNull]
+#endif
+    uint4* samples;  // HAS_VIEW
     float4 yRow;
     float4 cbRow;
     float2 crRest;
-    uint4* overlay;
-    uint4* overlayTiles;
+    [MayBeNull] uint4* overlay;  // HAS_OVERLAY
+    [MayBeNull] uint4* overlayTiles;  // of a tiled one
     uint extent;
     uint chunk;
     uint flags;

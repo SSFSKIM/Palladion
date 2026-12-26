@@ -9,6 +9,7 @@
 // each tile also writes what its loops did, which a test compares with the
 // counts the passes were priced by. COVERAGE2D_FAULT_* are the harness's
 // controls (CMakeLists.txt): one bounded fault each, that has to be seen.
+import palladion.gpu.push;
 #include "coverage2d_paint.slang"
 #include "overlay_record.slang"
 
@@ -39,7 +40,7 @@ struct Compose {
     uint ends;       // the groups' ends' first word in `paints`
     uint one;        // of the levels' kernels, not 0: the list's tiles have one value each, which goes to `records`, 256 tiles
                      // a group; and this is the word of `tiles` that says how many
-    uint64_t* products;  // of a step that reads kept layers: where each of them is
+    [MayBeNull] uint64_t* products;  // of a step that reads kept layers: where each of them is, for a row of PAINT_LAYER
     DescriptorHandle<WTexture2D<uint>> ids;
 };
 [[vk::push_constant]] ConstantBuffer<Compose> g;
