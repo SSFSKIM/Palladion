@@ -7,6 +7,7 @@
 
 #include "palladion/ir/schema.h"
 #include "palladion/render/clear/clear.h"
+#include "palladion/render/view3d/lit.h"
 
 namespace palladion::render::clear {
 namespace {
@@ -95,6 +96,7 @@ std::shared_ptr<const Solids> Solids::of(const std::shared_ptr<const scene::Fram
     }
     if (!(one.depth > 0)) one.depth = 1;
     size.push_back(box * det);
+    out->throws = out->throws || w.casts_shadows;
     out->dull = out->dull || w.material.roughness * w.material.roughness > .00201f;
     out->all.push_back(one);
   });
@@ -106,6 +108,7 @@ std::shared_ptr<const Solids> Solids::of(const std::shared_ptr<const scene::Fram
   for (U k = 0; k < order.size(); ++k) out->all[order[k]].rank = k;
   rays::Casters::Choice choice;  // not `between`: a way begins at what a view's own step shows
   choice.seen = true, choice.bytes = bytes;
+  out->throws = out->throws && !view3d::casting_lamps(*d->scene3).empty();
   out->seen = rays::Casters::of(d, U(scene::scene3_steps(*d)), rays::kMoments, choice);
   return out;
 }

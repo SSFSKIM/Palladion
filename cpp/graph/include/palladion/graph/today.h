@@ -98,8 +98,11 @@ struct TodayRoots {
   /// of those that fade and one of those of glass, where the step has them.
 
   /// What is seen in the clear solids of a view (scene::bends), by rays through them (cpp/render/clear): `front` is an engine.surfaces.front
-  /// of them alone, `seen` the view's opaque surfaces, and the next three what the three above say of those. None: they are films.
-  std::function<NodeRef(GraphBuilder&, const std::vector<Input>& formulas, NodeRef front, NodeRef seen, const std::vector<Input>& shares, const std::vector<Input>& around, const std::vector<Input>& mirrored, std::uint32_t step, std::uint32_t light, bool whole)> clear{};
+  /// of them alone, `seen` the view's opaque surfaces, the next three what the three above say of those, and `thrown` what that function gave. None:
+  /// they are films.
+  std::function<NodeRef(GraphBuilder&, const std::vector<Input>& formulas, NodeRef front, NodeRef seen, const std::vector<Input>& shares, const std::vector<Input>& around, const std::vector<Input>& mirrored, const std::vector<Input>& thrown, std::uint32_t step, std::uint32_t light, bool whole)> clear{};
+  /// And the light of lamps that they send on to the surfaces `seen`. None: they throw a shadow and no light.
+  std::function<NodeRef(GraphBuilder&, const std::vector<Input>& formulas, NodeRef seen, std::uint32_t step, std::uint32_t light)> thrown{};
   /// Adds the node that says which copies of its things the view shows (view3d::kCopies), of a frame that has some: every
   /// reader of the frame's surfaces reads it after them.
   std::function<NodeRef(GraphBuilder&)> copies{};

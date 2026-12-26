@@ -6,9 +6,8 @@
 #include <stdexcept>
 #include <string>
 
-#include "../../view3d/src/id_step.h"
 #include "../../view3d/src/images_step.h"
-#include "../../view3d/src/lit_step.h"
+#include "frame.h"
 #include "palladion/render/exprnodes/form.h"
 #include "palladion/render/rays/met.h"
 #include "palladion/render/regions/context.h"
@@ -22,43 +21,24 @@ namespace palladion::render::clear {
 namespace {
 
 using namespace graph;
-using U = std::uint32_t;
-using A = std::uint64_t;
 using enum gpu::Access;
 namespace id_step = view3d::id_step;
 
 enum Param : U { kView, kScene, kStep, kLight, kWhole, kSeen, kDull };  // the first three are engine.view3d's, which id_step reads
-enum Port : U { Formulas, Front, Opaque, Shares, Round, Mirrored, Scene, Rows };
+enum Port : U { Formulas, Front, Opaque, Shares, Round, Mirrored, Thrown, Scene, Rows };
 enum Slot : U { StepRecord, Records, Addresses, Meshes, Values, Table, Lists, Bodies, SeenAt, Soft, Fills, Sums, Missed, Ends, Groups, Report };
 constexpr U kLevels = 8, kHead = 8;  // clear.slang's: of the soft pictures; words before the lists
-constexpr A kBody = 48, kSeenAt = 28, kMissed = 40;  // bytes of Body, SeenAt, Missed there
+constexpr A kSeenAt = 28, kMissed = 40;  // bytes of SeenAt, Missed there
 constexpr U kRooms = 4;                // the head's: how many there were of each capacity, in their order; and from here on the rooms
 
-// clear.slang's.
-struct ClearFrame {
-  U lit, lamps, lights, sky, shaped, things;
-  U casts[2];
-  U of, solids, count, faces, places;
-  float least, least_there, shared;
-  U more, all, listed, missed, room, moment;
-  float near;
-  U pixels;
-};
-static_assert(sizeof(ClearFrame) == 96);
-struct Solid {
-  U draw, triangles;
-  float ior, depth;
-  U rank, pad[3];
-};
-static_assert(sizeof(Solid) == 32);
 struct ClearTable {
   A front_rest, seen_rest, round_rest, mirror_rest, rest;
-  A front_k, front_s, seen_k, seen_s, front_more, seen_more, part, a, b, mirror, light, near, scene;
-  U round_room, mirror_room, room, has;
+  A front_k, front_s, seen_k, seen_s, front_more, seen_more, part, a, b, mirror, thrown, light, near, scene;
+  U round_room, mirror_room, room, has, pad[2];
   view3d::LampShares shares;
   A rows;
 };
-static_assert(sizeof(ClearTable) == 18 * 8 + 16 + sizeof(view3d::LampShares) + 8);
+static_assert(sizeof(ClearTable) == 19 * 8 + 24 + sizeof(view3d::LampShares) + 8);
 struct Push {
   A frame, shaded, table, lists, bodies, seen, soft, fills, sums, missed, ends, groups;
   U pass, pad;
@@ -103,7 +83,7 @@ Fragment plan(std::span<const NodeShape> nodes) {
     reads(Shares, {view3d::LampSharesLight, view3d::LampSharesRest});
     reads(Round, {view3d::AroundLightPart, view3d::AroundA, view3d::AroundB, view3d::AroundRest});
     reads(Mirrored, {view3d::MirrorLight, view3d::MirrorRest});
-    reads(Scene, {0}), reads(Rows, {0});
+    reads(Thrown, {view3d::MirrorLight}), reads(Scene, {0}), reads(Rows, {0});
     p.uses.push_back({SlotRef::own(Table), Read, cs}), p.table = U(Table);
     return p;
   };
@@ -148,27 +128,6 @@ Rooms rooms(const SizeContext& c) {
   const auto one = [&](std::size_t k, A first, A most) { return (std::min(most, c.learned[k] ? roomier(*c.learned[k]) : first) + 63) / 64 * 64; };
   return {one(0, view3d::first_room(pixels, 3, 360), pixels), one(1, view3d::first_room(pixels, 3, 360), 7 * pixels), one(2, view3d::first_room(pixels, 4, 360), 64 * pixels), one(3, view3d::first_rest(pixels), 3 * pixels)};
 }
-const regions::FrameContext& context(const void* frame) { return regions::FrameContext::from(frame); }
-const Solids& solids_of(const void* frame) {
-  const auto& s = context(frame).producers.clear;
-  if (!s) throw std::invalid_argument("clear solids: the frame context holds none");
-  return *s;
-}
-
-// Where what follows a ClearFrame begins, in bytes.
-struct Places {
-  std::size_t of = 0, solids = 0, things = 0, bytes = 0;
-};
-Places places(const view3d::FrameData& view, const Solids& s) {
-  const auto even = [](std::size_t b) { return (b + 15) & ~std::size_t(15); };
-  Places p;
-  p.of = even(sizeof(ClearFrame) + view3d::lit_step::bytes(view));
-  p.solids = even(p.of + sizeof(U) * view.source->scene3->draw_count);
-  p.things = p.solids + sizeof(Solid) * s.all.size();
-  p.bytes = p.things + rays::met::bytes(view);
-  return p;
-}
-
 A soft_cells(A width, A height) {
   A all = width * height;
   for (U k = 1; k < kLevels; ++k) all += ((width >> k) + 1) * ((height >> k) + 1);
@@ -196,45 +155,14 @@ Sizes sizes(const SizeContext& c) {
 void put(const CpuContext& c, const ClearQuality& q) {
   id_step::upload(c);
   const Node& n = *c.nodes[0];
-  const auto& all = context(c.frame);
-  const auto& view = *all.producers.view;
-  const Solids& solids = solids_of(c.frame);
-  const auto& d = *view.source;
-  const auto& s = *d.scene3;
-  const U step = n.params[kStep].u, light = n.params[kLight].u, steps = U(scene::scene3_steps(d));
-  const Places at = places(view, solids);
-  std::byte* to = c.stream[Values].data();
   ClearFrame f{};
-  f.lit = sizeof f / 4, f.lamps = view.view3d.lights;
-  f.lights = view3d::lit_step::reach_at(view) ? U((sizeof f + view3d::lit_step::reach_at(view)) / 4) : 0;
-  f.sky = !view.view3d.around.empty(), f.shaped = f.sky || view3d::has_panel(s);
-  if (!n.inputs[Shares].empty()) std::ranges::copy(view3d::shares_where(s), f.casts);
+  if (!n.inputs[Shares].empty()) std::ranges::copy(view3d::shares_where(*context(c.frame).producers.view->source->scene3), f.casts);
   f.faces = q.faces, f.places = q.places, f.least = f.least_there = .02f, f.shared = .2f, f.more = q.more, f.all = q.all;
   f.room = U(c.sizes.output_bytes[0][view3d::MirrorRest] / view3d::kMirrorBytes);
   f.missed = U(c.sizes.slots[Missed] / kMissed);
   f.pixels = U((c.sizes.slots[Sums] / 12 - f.room) / 4);
   f.listed = U(c.sizes.slots[Lists] / 4 - kHead - f.pixels);
-  // The moment that shows the view's step, or the one next to it of a shutter of more steps than moments.
-  U shown = 0;
-  const auto off = [&](U k) { return std::abs(int(rays::moment_step(k, steps)) - int(step)); };
-  for (U k = 1; k < rays::kMoments; ++k)
-    if (off(k) < off(shown)) shown = k;
-  f.moment = 1u << shown;
-  f.near = d.view->steps[std::min<std::size_t>(step, d.view->steps.size() - 1)].near;
-  view3d::lit_step::put(view, step, light, c.width, to + sizeof f);
-  std::vector<U> of(s.draw_count);
-  std::vector<Solid> bodies;
-  const auto& ids = view.triangle_ids();
-  for (const Solids::One& one : solids.all) {
-    if (one.draw >= ids.first.size() || !ids.first[one.draw]) continue;  // no triangle
-    bodies.push_back({one.draw, view.index_count(one.draw) / 3, one.ior, one.depth, one.rank, {}});
-    of.at(one.draw) = U(bodies.size());
-  }
-  std::memcpy(to + at.of, of.data(), of.size() * sizeof(U)), f.of = U(at.of / 4);
-  std::memcpy(to + at.solids, bodies.data(), bodies.size() * sizeof(Solid)), f.solids = U(at.solids / 4), f.count = U(bodies.size());
-  const std::vector<U> things = rays::met::things(c.frame, view, *solids.seen);
-  std::memcpy(to + at.things, things.data(), things.size() * sizeof(U)), f.things = U(at.things / 4);
-  std::memcpy(to, &f, sizeof f);
+  put_frame(c.frame, f, n.params[kStep].u, n.params[kLight].u, c.width, c.stream[Values].data());
 }
 
 void record(RecordContext& c) {
@@ -273,6 +201,7 @@ void record(RecordContext& c) {
     to.round_room = U(bytes_of(in(Round, view3d::AroundRest)) / view3d::kAroundBytes), to.has |= 1;
   if (!n.inputs[Mirrored].empty())
     to.mirror_rest = address(in(Mirrored, view3d::MirrorRest)), to.mirror = handle(in(Mirrored, view3d::MirrorLight)), to.mirror_room = U(bytes_of(in(Mirrored, view3d::MirrorRest)) / view3d::kMirrorBytes), to.has |= 2;
+  if (!n.inputs[Thrown].empty()) to.thrown = handle(in(Thrown, view3d::MirrorLight)), to.has |= 4;
   to.rest = address(out(view3d::MirrorRest)), to.light = handle(out(view3d::MirrorLight)), to.near = handle(out(view3d::MirrorNear));
   to.room = U(bytes_of(out(view3d::MirrorRest)) / view3d::kMirrorBytes);
   if (!n.inputs[Scene].empty()) to.scene = handle(in(Scene));
@@ -325,10 +254,10 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
 std::string clear_group(const ClearQuality& q) { return std::to_string(q.faces) + "." + std::to_string(q.places) + "." + std::to_string(q.more) + "." + std::to_string(q.all); }
 
 NodeRef Solids::add(GraphBuilder& b, const scene::FrameDescription& d, const std::vector<Input>& formulas, NodeRef front, NodeRef drawn, const std::vector<Input>& shares, const std::vector<Input>& around,
-                    const std::vector<Input>& mirrored, U step, U light, bool whole) const {
+                    const std::vector<Input>& mirrored, const std::vector<Input>& thrown, U step, U light, bool whole) const {
   if (!seen) throw std::logic_error("clear solids: a view with one shows none");
   return b.add(kClear, {Value::of(d.view->hash), Value::of(d.scene3->hash), Value::u32(step), Value::u32(light), Value::boolean(whole), Value::of(seen->key), Value::boolean(dull)},
-               {formulas, {Input::of(front)}, {Input::of(drawn)}, shares, around, mirrored, {Input::of(rays::add_scene(b, *seen))}, rays::met::add_looks(b, *d.scene3)});
+               {formulas, {Input::of(front)}, {Input::of(drawn)}, shares, around, mirrored, thrown, {Input::of(rays::add_scene(b, *seen))}, rays::met::add_looks(b, *d.scene3)});
 }
 
 void register_clear(Registry& r) {
@@ -336,15 +265,15 @@ void register_clear(Registry& r) {
   const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_clear: " + error); };
   const NodeKind* view = r.kind("engine.view3d");
   if (!view || !r.kind(view3d::kLit) || !r.kind(rays::kSceneRays)) throw std::logic_error("register_clear: after the lit view's kinds and the rays'");
-  PortDecl front, opaque, shares, around, mirrored, scene, rows;
+  PortDecl front, opaque, shares, around, mirrored, thrown, scene, rows;
   front.name = "front", opaque.name = "seen";
-  shares.name = "shares", around.name = "around", mirrored.name = "mirrored", scene.name = "scene", rows.name = "rows";
-  for (PortDecl* p : {&shares, &around, &mirrored, &scene, &rows}) p->list = true;
+  shares.name = "shares", around.name = "around", mirrored.name = "mirrored", thrown.name = "thrown", scene.name = "scene", rows.name = "rows";
+  for (PortDecl* p : {&shares, &around, &mirrored, &thrown, &scene, &rows}) p->list = true;
   scene.structure = rows.structure = Structure::Records;
   NodeKind k;
   k.id = kClear;
   k.stage = Stage::Data;
-  k.inputs = {view->inputs.at(0), front, opaque, shares, around, mirrored, scene, rows};
+  k.inputs = {view->inputs.at(0), front, opaque, shares, around, mirrored, thrown, scene, rows};
   k.params = view->params;
   const auto param = [&](const char* name, ParamType type) {
     ParamDecl p;
@@ -364,7 +293,7 @@ void register_clear(Registry& r) {
     i.group = i.id = clear_group(quality);
     i.classes = {gpu::DeviceClass::VulkanCore};
     i.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
-    i.forms = {view3d::kMirrorForm, "", {view3d::surface_forms(), {view3d::kSurfacesForm}, {view3d::kSurfacesForm, view3d::kDrawnForm}, {view3d::kLampSharesForm}, {view3d::kAroundForm}, {view3d::kMirrorForm}, {rays::kSceneForm}, {rows::kForm}}};
+    i.forms = {view3d::kMirrorForm, "", {view3d::surface_forms(), {view3d::kSurfacesForm}, {view3d::kSurfacesForm, view3d::kDrawnForm}, {view3d::kLampSharesForm}, {view3d::kAroundForm}, {view3d::kMirrorForm}, {view3d::kMirrorForm}, {rays::kSceneForm}, {rows::kForm}}};
     auto& x = i.exec;
     x.modules = {addresses.module, shaders::clear(), shaders::clear_dull()};
     x.pipelines = {addresses};
@@ -379,6 +308,7 @@ void register_clear(Registry& r) {
     require(r.add_implementation(std::move(i), &error));
   }
   require(r.prefer(kClear, gpu::DeviceClass::VulkanCore, {clear_group(kClearQualities[0])}, &error));
+  register_thrown(r);
 }
 
 }  // namespace palladion::render::clear

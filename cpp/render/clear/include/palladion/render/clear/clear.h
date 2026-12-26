@@ -9,6 +9,9 @@
 //            a formula; those front surfaces; the view's opaque surfaces, its lamps' shares, the light from all round and what they mirror
 //            of it, where the frame has them; the structure of all that the view shows; and the rows that copies have looks from.
 //            Asks for rays: Vulkan alone so far.
+//   kThrown  the light that lamps send through them onto the view's opaque surfaces, in the same form (shaders/view3d/thrown.slang): what a
+//            white matte one there would send of it. Inputs: the formulas, those surfaces, and the same structure. engine.lit3d adds it to its lamps'
+//            light, and engine.clear to what a way finds in the view. What a solid's first face mirrors onto things is left out.
 #pragma once
 #include <cstddef>
 #include <cstdint>
@@ -37,6 +40,16 @@ struct ClearQuality {
 inline constexpr ClearQuality kClearQualities[] = {{24, 12, 2, 0}, {12, 12, 2, 0}, {24, 24, 4, 1}};
 std::string clear_group(const ClearQuality&);  // "24.12.2.0"
 
+inline constexpr char kThrown[] = "engine.thrown";
+/// `cells`: rays from a lamp, to a side of the square over what a solid fills of its light, each from `parts` squared places of the lamp; fewer
+/// where a frame has many of both.
+struct ThrownQuality {
+  std::uint32_t cells, parts;
+};
+/// A film's, the quicker one, and that of water that covers the picture, whose net of light is fine.
+inline constexpr ThrownQuality kThrownQualities[] = {{64, 2}, {32, 2}, {256, 1}};
+std::string thrown_group(const ThrownQuality&);  // "64.2"
+
 /// A frame's clear solids.
 struct Solids final {
   struct One {
@@ -46,6 +59,7 @@ struct Solids final {
   };
   std::vector<One> all;   // by their draws
   bool dull = false;      // some have faces that aren't polished
+  bool throws = false;    // some stand in a lamp's light
   std::shared_ptr<const rays::Casters> seen;  // all that a view shows
 
   /// Null where there are none. `resources` gives a mesh's content; `bytes` its length, as rays::Casters::Choice has it. Throws
@@ -55,8 +69,10 @@ struct Solids final {
                                           const std::function<std::size_t(const ir::Hash&)>& bytes);
   /// graph::TodayRoots::clear.
   graph::NodeRef add(graph::GraphBuilder&, const scene::FrameDescription&, const std::vector<graph::Input>& formulas, graph::NodeRef front, graph::NodeRef drawn,
-                     const std::vector<graph::Input>& shares, const std::vector<graph::Input>& around, const std::vector<graph::Input>& mirrored, std::uint32_t step,
-                     std::uint32_t light, bool whole) const;
+                     const std::vector<graph::Input>& shares, const std::vector<graph::Input>& around, const std::vector<graph::Input>& mirrored, const std::vector<graph::Input>& thrown,
+                     std::uint32_t step, std::uint32_t light, bool whole) const;
+  /// graph::TodayRoots::thrown.
+  graph::NodeRef add_thrown(graph::GraphBuilder&, const scene::FrameDescription&, const std::vector<graph::Input>& formulas, graph::NodeRef drawn, std::uint32_t step, std::uint32_t light) const;
 };
 
 /// After register_lit_kind, register_rays and register_sky.

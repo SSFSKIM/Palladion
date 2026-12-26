@@ -19,57 +19,10 @@
 //   csFollow  and followed
 //   csMissed  the ends that the view doesn't show
 //   csJoin    what neighbours have found is shared, and each surface has its light
-#define VIEW_AROUND
-#include "scene_types.slang"
-#include "half16.slang"
-#define SHADED g.shaded
-#include "shade.slang"
-#include "lit.slang"
-#include "light/ways.slang"
-#define MET_WORDS words()
-#define MET_THINGS g.frame->things
+#define CLEAR_SCENE table()->scene
 #define MET_ROWS table()->rows
-#include "view3d/met.slang"
+#include "clear_solids.slang"
 
-typedef DescriptorHandle<RaytracingAccelerationStructure> Things;
-
-// In stream memory; clear.cpp's. After it, at places told in words from its beginning, are the view's SurfaceCamera with the lamps, the sky
-// and the lobes' table as lit_step::put leaves them; the solids; and what a hit is of (met.slang).
-struct ClearFrame {
-    uint lit, lamps, lights;  // SurfaceCamera; how many lamps; which light what (light/reach.slang), 0: every one all
-    uint sky;                 // 1: an AroundLight follows the lamps; 0: the step's even light is all there is
-    uint shaped;              // 1: and after it the lobes' table
-    uint things;
-    uint2 casts;              // LampShares::where
-    uint of;                  // a word a draw: one more than which solid it is, 0 for none
-    uint solids, count;       // Solid, so many
-    uint faces;               // rays for a pixel's first place at most,
-    uint places;              // and for any other
-    float least, leastThere;  // a way that brings less than so much is left to the fill: of the first place, of the others
-    float shared;             // and one that brings less than this is followed by one of four neighbours
-    uint more;                // at how many more of its places a pixel asks; 2 or 4
-    uint all;                 // 1: every pixel does
-    uint listed, missed;      // how many the lists hold: the second one of places, and that of ends that the view doesn't show
-    uint room;                // records of the product's rest
-    uint moment;              // of the shutter, as the structure's bit
-    float near;               // along the camera's axis: what lies before it isn't seen
-    uint pixels;              // how many the first list holds
-};
-struct Solid {  // what the CPU knows of one
-    uint draw, triangles;
-    float ior, depth;  // the length after which white light has the solid's colour
-    uint rank;         // where several hold a place the one of the highest counts: the smaller one
-    uint pad0, pad1, pad2;
-};
-// All that a way needs of one, in one read.
-struct Body {
-    uint* vertices;
-    uint* indices;
-    float3 absorbs;
-    float ior;
-    float width;       // of its faces' lobe, GGX's alpha; 0: polished
-    uint rank, draw, pad;
-};
 struct SeenAt {        // a pixel's first surface: how much arrives, over what a white matte one would send of it
     half3 lamps;
     half share;        // how much of the lamps' light arrives, for what a thing mirrors of them
@@ -87,12 +40,13 @@ struct ClearTable {
     uint2* rest;       // the product's
     DescriptorHandle<Texture2D<uint2>> frontK, frontS, seenK, seenS;
     DescriptorHandle<Texture2D<uint>> frontMore, seenMore;
-    DescriptorHandle<Texture2D<float4>> part, a, b, mirror;
+    DescriptorHandle<Texture2D<float4>> part, a, b, mirror, thrown;
     DescriptorHandle<WTexture2D<float4>> light;
     DescriptorHandle<WTexture2D<float>> near;
     Things scene;      // all that a view shows
     uint roundRoom, mirrorRoom, room;  // records of theirs
-    uint has;          // 1: roundRest and what goes with it, 2: mirror
+    uint has;          // 1: roundRest and what goes with it, 2: mirror, 4: thrown
+    uint pad;
     LampShares shares;
     uint64_t* rows;
 };
@@ -117,11 +71,7 @@ struct Clear {
 };
 [[vk::push_constant]] ConstantBuffer<Clear> g;
 
-uint* words() { return (uint*)g.frame; }
 ClearTable* table() { return g.table; }
-SurfaceCamera* camera() { return (SurfaceCamera*)(words() + g.frame->lit); }
-Lamp* lamps() { return (Lamp*)(camera() + 1); }
-AroundLight* sky() { return (AroundLight*)(lamps() + g.frame->lamps); }
 LobeTableAt lobes() {
     LobeTableAt o = { (uint4*)(sky() + g.frame->sky) };
     return o;
@@ -131,14 +81,8 @@ Lobe shapedLobe(Scattering s) {
     if (g.frame->shaped != 0u) shapeLobe(o, s, lobes());
     return o;
 }
-uint2 size() { return uint2(camera()->width, camera()->height); }
-uint pixelOf(int2 p) { return uint(p.y) * size().x + uint(p.x); }
-uint solidOf(uint draw) { return (words() + g.frame->of)[draw] - 1u; }  // ~0: it isn't clear
 Surfaces fronts() { Surfaces o = { table()->frontRest, table()->frontK, table()->frontS, table()->frontMore }; return o; }
 Surfaces opaque() { Surfaces o = { table()->seenRest, table()->seenK, table()->seenS, table()->seenMore }; return o; }
-float bright(float3 c) { return dot(c, float3(0.2627, 0.678, 0.0593)); }
-uint mixed(uint v) { const uint s = v * 747796405u + 2891336453u, w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return (w >> 22u) ^ w; }
-float unit(uint v) { return float(v >> 8) * (1.0 / 16777216.0); }
 
 // ---- sums ---------------------------------------------------------------------------------------------------------------
 // Whole numbers, so that they are the same in whatever order they come in. By the pixels' places in the first list, three words each: the first
@@ -156,102 +100,6 @@ void addTo(uint at, float3 light) {
 }
 float3 sumIn(uint at) { return float3(g.sums[at], g.sums[at + 1u], g.sums[at + 2u]) / kUnits; }
 
-// ---- the solids ------------------------------------------------------------------------------------------------------------
-
-static const float kPolished = 0.00201;
-[shader("compute")]
-[numthreads(16, 1, 1)]
-void csBodies(uint3 t : SV_DispatchThreadID) {
-    if (t.x >= g.frame->count) return;
-    const Solid s = ((Solid*)(words() + g.frame->solids))[t.x];
-    const Chunk chunk = chunkOf(SHADED, (words() + g.frame->things)[3u * s.draw]);
-    const Mesh mesh = ((Mesh*)(SHADED + 1))[chunk.mesh];
-    const Look look = lookOf(chunk);
-    Body o;
-    o.vertices = mesh.vertices, o.indices = mesh.indices + chunk.indices;
-    o.absorbs = -log(clamp(look.base.rgb, 1e-4, 1.0)) / max(s.depth, 1e-9);
-    const float width = look.emission.w * look.emission.w;
-    o.ior = s.ior, o.width = width <= kPolished ? 0.0 : width, o.rank = s.rank, o.draw = s.draw, o.pad = 0u;
-    g.bodies[t.x] = o;
-}
-
-// The solids that a way is in, ten bits each, the one that counts lowest.
-struct Held {
-    uint w;
-    uint rules() { return w & 1023u; }  // kNobody: none
-    bool holds(uint k) { return (w & 1023u) == k || (w >> 10 & 1023u) == k || (w >> 20 & 1023u) == k; }
-    Held without(uint k) {
-        Held o;
-        o.w = (w & 1023u) == k ? w >> 10 | 1023u << 20 : (w >> 10 & 1023u) == k ? (w & 1023u) | (w >> 10 & 0xffc00u) | 1023u << 20 : (w >> 20 & 1023u) == k ? w | 1023u << 20 : w;
-        return o;
-    }
-    Held with(uint k, uint rank) {
-        if (holds(k)) return this;
-        const uint a = w & 1023u, b = w >> 10 & 1023u;
-        Held o;
-        if (a == 1023u || rank > g.bodies[a].rank) o.w = k | (w & 0xfffffu) << 10;
-        else if (b == 1023u || rank > g.bodies[b].rank) o.w = a | k << 10 | b << 20;
-        else o.w = (w & 0xfffffu) | k << 20;
-        return o;
-    }
-};
-static const uint kNobody = 1023u, kNone = 0x3fffffffu;
-
-struct Face { float3 at, n, flat; bool within; uint facet; };  // facet: another number for each flat face of a cut stone; 0 for a smooth one
-Face faceOf(Body body, uint triangle, float2 corner, float3x4 placed, float3 back) {
-    Placed place;
-    place.x = placed._m00_m10_m20, place.y = placed._m01_m11_m21, place.z = placed._m02_m12_m22, place.at = placed._m03_m13_m23;
-    place.side = dot(cross(place.x, place.y), place.z) < 0.0 ? -1.0 : 1.0, place.mirrored = false;
-    uint* i = body.indices + 3u * triangle;
-    uint* a = body.vertices + 6u * i[0];
-    uint* b = body.vertices + 6u * i[1];
-    uint* c = body.vertices + 6u * i[2];
-    const float3 pa = words3(a), pb = words3(b), pc = words3(c);
-    const uint3 na = uint3(a[3], a[4], a[5]), nb = uint3(b[3], b[4], b[5]), nc = uint3(c[3], c[4], c[5]);
-    Face o;
-    o.at = place.point(pa + (pb - pa) * corner.x + (pc - pa) * corner.y);
-    o.flat = normalize(cross(place.way(pb - pa), place.way(pc - pa)) * place.side);
-    o.n = normalize(place.normal(asfloat(na) * (1.0 - corner.x - corner.y) + asfloat(nb) * corner.x + asfloat(nc) * corner.y));
-    o.facet = all(na == nb) && all(nb == nc) ? mixed(octahedral(o.flat, 16) & 0xfff8fff8u) : 0u;
-    o.within = dot(o.flat, back) < 0.0;
-    if (o.within) o.flat = -o.flat, o.n = -o.n;
-    return o;
-}
-// How much of light without a polarisation a smooth face mirrors, exactly; c: the cosine on the side it comes from, eta: that side's index over the
-// other's.
-float mirroredShare(float c, float eta) {
-    const float s2 = eta * eta * (1.0 - c * c);
-    if (s2 >= 1.0) return 1.0;
-    const float t = sqrt(1.0 - s2), a = (eta * c - t) / (eta * c + t), b = (c - eta * t) / (c + eta * t);
-    return 0.5 * (a * a + b * b);
-}
-struct Turns { float3 back, on; float share; };  // the two ways on, and how much goes back
-Turns turnsAt(float3 flat, float3 v, float eta, float3 h) {
-    Turns o;
-    const float c = saturate(dot(v, h));
-    o.back = 2.0 * c * h - v;
-    if (dot(o.back, flat) <= 0.0) o.back = normalize(o.back - flat * (dot(o.back, flat) - 1e-4));
-    o.share = mirroredShare(c, eta);
-    o.on = normalize(h * (eta * c - sqrt(max(1.0 - eta * eta * (1.0 - c * c), 0.0))) - v * eta);
-    if (dot(o.on, flat) >= 0.0) o.on = normalize(o.on - flat * (dot(o.on, flat) + 1e-4));
-    return o;
-}
-float slack(float3 at) { const float3 far = abs(at - camera()->origin), large = abs(at); return 2.5e-6 * max(max(max(large.x, large.y), large.z), max(max(far.x, far.y), far.z)) + 1e-7; }
-
-Hit firstOn(float3 from, float3 way, float begin, float end, uint moment) {
-    Hit o = { 1.0, 1.0, 1.0, 1e9, 0u, 0u, 0.0 };
-    RayDesc r = rayOf(from, way, end);
-    r.TMin = begin;
-    RayQuery<RAY_FLAG_CULL_NON_OPAQUE> q;
-    q.TraceRayInline(table()->scene, RAY_FLAG_NONE, moment, r);
-    q.Proceed();
-    if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return o;
-    o.far = q.CommittedRayT(), o.draw = q.CommittedInstanceID(), o.triangle = q.CommittedPrimitiveIndex(), o.corner = q.CommittedTriangleBarycentrics(), o.placed = q.CommittedObjectToWorld3x4(), o.instance = q.CommittedInstanceIndex();
-    const uint geometry = q.CommittedGeometryIndex();
-    if (geometry != 0u) { uint* things = words() + g.frame->things; o.draw = things[things[3u * o.draw + 2u] + geometry - 1u]; }
-    return o;
-}
-
 // ---- the light -----------------------------------------------------------------------------------------------------------
 
 float3 skyAlong(float3 way) {
@@ -264,7 +112,6 @@ float3 fillAbout(float3 normal) {
     const AroundLight c = *sky();
     return c.fill.rgb * max(1.0 + dot(c.lean.xyz, normal), 0.0);
 }
-uint2 lampsFor(uint draw) { return g.frame->lights != 0u ? lampsThatLight(words() + g.frame->lights, draw) : uint2(~0u); }
 // A lamp as a way can meet it: one without a size is as large as the real sun, or as a thumb far off.
 Lamp metAs(uint k, float3 from) {
     Lamp l = lamps()[k];
@@ -398,6 +245,8 @@ void csSeen(uint3 t : SV_DispatchThreadID) {
                 const float arrives = place == 0u ? 1.0 : lampArrives(table()->shares.part[(place - 1u) / 3u], table()->shares.room, place, p, f);
                 whole += one.diffusePart(), lit += one.diffusePart() * arrives, glint += one.mirroredPart() * arrives;
             }
+            const float share = bright(whole) > 0.0 ? saturate(bright(lit) / bright(whole)) : 0.0;
+            if ((table()->has & 4u) != 0u) lit += table()->thrown.Load(int3(p, 0)).rgb;
             float3 round, sheen;
             if (g.frame->sky != 0u) {
                 const AroundLight c = *sky();
@@ -413,7 +262,7 @@ void csSeen(uint3 t : SV_DispatchThreadID) {
                 round = SHADED->step[0].env.rgb, sheen = evenLight(s, lobe, round).mirroredPart();
             }
             round *= open, sheen *= open;
-            o.lamps = half3(min(lit, 6e4)), o.round = half3(min(round, 6e4)), o.share = half(bright(whole) > 0.0 ? saturate(bright(lit) / bright(whole)) : 0.0);
+            o.lamps = half3(min(lit, 6e4)), o.round = half3(min(round, 6e4)), o.share = half(share);
             shows = float4(s.emitted + matte * (lit + round) + glint + max(sheen, 0.0), 1.0);
         } else {
             shows = float4(toLight(d.base.rgb), 1.0);

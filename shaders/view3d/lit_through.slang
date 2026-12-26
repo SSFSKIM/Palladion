@@ -27,6 +27,7 @@ struct FrontArrives : IArriving {
         if (place == 0u || !at.lit) return 1.0;
         return lampArrives(front->shares[side].part[(place - 1u) / 3u], front->shares[side].room, place, sPixel, at);
     }
+    float3 thrown(Lit* lit) { return 0.0; }
     Round around(Lit* lit, float up) {
         if (!found) return allArrives(up);
         return roundIn(front->around[side], sPixel, at, leans, up);

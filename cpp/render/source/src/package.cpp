@@ -599,7 +599,9 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     if (solids) {
       roots.lit = true;
       roots.clear = [&](graph::GraphBuilder& b, const std::vector<graph::Input>& formulas, graph::NodeRef front, graph::NodeRef seen, const std::vector<graph::Input>& shares, const std::vector<graph::Input>& around,
-                        const std::vector<graph::Input>& mirrored, std::uint32_t step, std::uint32_t light, bool whole) { return solids->add(b, *description, formulas, front, seen, shares, around, mirrored, step, light, whole); };
+                        const std::vector<graph::Input>& mirrored, const std::vector<graph::Input>& thrown, std::uint32_t step, std::uint32_t light, bool whole) { return solids->add(b, *description, formulas, front, seen, shares, around, mirrored, thrown, step, light, whole); };
+      if (solids->throws)
+        roots.thrown = [&](graph::GraphBuilder& b, const std::vector<graph::Input>& formulas, graph::NodeRef seen, std::uint32_t step, std::uint32_t light) { return solids->add_thrown(b, *description, formulas, seen, step, light); };
     }
   }
   const bool worn = description->scene3 && std::ranges::any_of(description->scene3->runs, [](const auto& p) { return p.run->shaded; });

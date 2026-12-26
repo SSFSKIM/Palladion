@@ -1,7 +1,8 @@
-"""stage_scene.py STAGE INSTANT WIRE: one instant of a stage (spikes/film-light/stage.md: triangles, materials, lamps and a camera as plain
+"""stage_scene.py STAGE INSTANT WIRE [NEARER [SECONDS]]: one instant of a stage (spikes/film-light/stage.md: triangles, materials, lamps and a camera as plain
 arrays) as a scene of one frame, clear solids among its things; `pld-ir build WIRE -o PACKAGE` makes a package of it. So a frame of the
 engine's can lie beside a picture that the study of clear solids took hours over, of the same triangles in the same light
-(docs/doperpowers/ledgers/2026-12-25-3d-picture-study-14-clear-solids.md)."""
+(docs/doperpowers/ledgers/2026-12-25-3d-picture-study-14-clear-solids.md). NEARER: the picture's middle, so many times as large. With SECONDS it
+is no longer one frame, and the camera moves aside, by a tenth of its distance in each."""
 import math
 import sys
 from pathlib import Path
@@ -30,7 +31,7 @@ def normals(p):
     return n / np.linalg.norm(n, axis=1, keepdims=True)
 
 
-def scene_of(stage: Path, instant: int) -> Scene:
+def scene_of(stage: Path, instant: int, nearer: float = 1, seconds: float = 0) -> Scene:
     meta = dict(line.split(" ", 1) for line in (stage / "meta.txt").read_text().splitlines() if not line.startswith("body "))
     names = [line.split(" ", 2)[2].split("/")[0] for line in (stage / "meta.txt").read_text().splitlines() if line.startswith("body ")]
     count, moments, lamps = int(meta["bodies"]), int(meta["moments"]), int(meta["lamps"])
@@ -88,11 +89,14 @@ def scene_of(stage: Path, instant: int) -> Scene:
         s.add(light)
     camera = Camera(key="camera")
     camera.translation, camera.rotation = tuple(map(float, eye[:3])), rotation(eye[8:11], -eye[4:7])
-    camera.vertical_fov, camera.near, camera.far, camera.exposure = 2 * math.atan(float(np.linalg.norm(eye[12:15])) / 2), max(float(eye[7]), .01), 1000., -math.log2(1.2 * float(eye[11]))
+    camera.vertical_fov, camera.near, camera.far, camera.exposure = 2 * math.atan(float(np.linalg.norm(eye[12:15])) / 2 / nearer), max(float(eye[7]), .01), 1000., -math.log2(1.2 * float(eye[11]))
     s.add(camera)
-    s.timeline = s.beat(1 / 24)
+    s.timeline = beat = s.beat(seconds or 1 / 24)
+    if seconds:
+        aside = eye[8:11] / np.linalg.norm(eye[8:11]) * np.linalg.norm(eye[:3]) / 10
+        camera.follow("translation", lambda t: tuple(float(eye[c]) + float(aside[c]) * t for c in range(3)), during=beat)
     return s
 
 
 if __name__ == "__main__":
-    scene_of(Path(sys.argv[1]), int(sys.argv[2])).write_wire(sys.argv[3])
+    scene_of(Path(sys.argv[1]), int(sys.argv[2]), *map(float, sys.argv[4:])).write_wire(sys.argv[3])

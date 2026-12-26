@@ -18,6 +18,7 @@ struct ArrivesAt : IArriving {
     float share(uint lamp) {
         return shareAt(lit, lamp, p, at);
     }
+    float3 thrown(Lit* lit) { return thrownIn(lit->thrown, p, at); }
 #ifdef VIEW_AROUND
     Round around(Lit* lit, float up) { return roundIn(lit->around, p, at, leans, up); }
     float4 mirrored(Lit* lit) { return mirrorIn(lit->mirror, p, at); }

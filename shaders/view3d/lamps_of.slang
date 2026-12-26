@@ -70,6 +70,14 @@ float4 mirrorIn(LitMirror at, int2 p, Surface s) {
     return s.index == kFirstSurface ? at.first.Load(int3(p, 0)) : s.index < at.room ? aroundOf(at.rest[s.index]) : 0.0;
 }
 #endif
+// The light that clear solids throw on a surface: what a white matte one would send of it.
+float3 thrownIn(LitMirror at, int2 p, Surface s) {
+    if (uint64_t(at.rest) == 0u) return 0.0;
+    if (s.index == kFirstSurface) return at.first.Load(int3(p, 0)).rgb;
+    if (s.index >= at.room) return 0.0;
+    const uint2 r = at.rest[s.index];
+    return float3(f16tof32(r.x & 0xffffu), f16tof32(r.x >> 16), f16tof32(r.y & 0xffffu));
+}
 Lit* litOf(Shaded* shaded) { return (Lit*)(uint64_t(shaded) - uint64_t(sizeof(Lit))); }
 // The nearest transparent surfaces and what arrives at them, by a draw's class (view.h's FrontClass): 1 for one of glass (kFlagGlass),
 // 2 for a clear solid, of which what is seen in it is known. Lies before the Lit where that has a class's bit.
@@ -115,6 +123,7 @@ PixelOn pixelOn(Lit* lit, float3 at, float3 flat) {
 
 interface IArriving {
     float share(uint lamp);
+    float3 thrown(Lit* lit);
 #ifdef VIEW_ALL_ROUND
     Round around(Lit* lit, float up);
     float4 mirrored(Lit* lit);
@@ -122,6 +131,7 @@ interface IArriving {
 }
 struct AllArrives : IArriving {
     float share(uint lamp) { return 1.0; }
+    float3 thrown(Lit* lit) { return 0.0; }
 #ifdef VIEW_ALL_ROUND
     Round around(Lit* lit, float up) { return allArrives(up); }
     float4 mirrored(Lit* lit) { return 0.0; }
@@ -178,5 +188,6 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, 
         const LampLight one = lampLight<kLitLamps>(s, lobe, lamps[k], pixel);
         if (one.cosine > 0.0) light += one.total() * arriving.share(k);
     }
+    if (uint64_t(lit->thrown.rest) != 0u) light += lobe.matte * arriving.thrown(lit);
     return light;
 }
