@@ -392,6 +392,9 @@ struct InstanceContext {
   /// are seldom made again. It changes no byte of any product. Each attempt goes by its own: a retry with this off keeps
   /// for the next one.
   bool keep_roots_only = false;
+  /// Every segment of a unit's recording is submitted in one gpu::Device::submit, one after another, so its temporaries
+  /// may all lie in the queue's memory (gpu.h). Off: the segments may go apart (gpu::PassGraph::pieces).
+  bool submitted_whole = false;
   /// Reuse one physical slot for disjoint private GPU temporaries. Off: distinct storage as a comparison.
   bool reuse_scratch = true;
   /// Test-only (graph-check's case f, dispatch_timing.h): a Timestamp pass before and after each dispatch (every Work

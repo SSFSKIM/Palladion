@@ -1074,6 +1074,17 @@ bool Engine::reclaimFreed(const gpu::Reclaimed& r) {
 // checks ("placement"), so the engine counts a contention at the placement call rather than waiting.
 std::uint64_t Engine::growthFor(const graph::Unit& unit, gpu::Frame& frame) { return graph::growth(unit, frame); }
 
+// What a frame is charged, its share of the queue's memory (gpu.h) counted as if it were its own. The frames that share one
+// chunk are charged for it once, so the core's figure is never below the layer's and may be above it.
+std::uint64_t Engine::chargeOf(const gpu::Reservation& r) const {
+  const auto share = dev_.queueCharge(r);
+  return dev_.frameCharge(r) + share[0] + share[1];
+}
+std::uint64_t Engine::chargeOf(const gpu::Frame& f) {
+  const auto share = f.queued();
+  return f.reserved() + share[0].bytes + share[1].bytes;
+}
+
 bool Engine::fitsAFrame(const graph::Instance& frame, JobId job) const {
   std::uint64_t room = 0;
   {
@@ -1089,9 +1100,9 @@ bool Engine::fitsAFrame(const graph::Instance& frame, JobId job) const {
   std::uint64_t whole = 0;
   for (const graph::Unit& u : frame.units) {
     const gpu::Reservation& r = u.reservation;
-    whole += dev_.frameCharge(r);
+    whole += chargeOf(r);
     // Each part is one chunk: its size is the charge of a reservation of that part alone.
-    for (const std::uint64_t part : {r.scratch, r.stream, r.readback, r.textures})
+    for (const std::uint64_t part : {r.scratch, r.stream, r.readback, r.textures, r.queueScratch, r.queueTextures})
       if (most && dev_.frameCharge({.scratch = part, .surfaces = {}}) > most) return false;
   }
   return whole <= room;
@@ -1163,7 +1174,7 @@ graph::Instantiated Engine::makeWithViews(const Effect& e, const graph::Instance
     timed = true;
     for (std::uint32_t u = 0; u < made.instance->units.size(); ++u) {
       const gpu::Reservation& r = made.instance->units[u].reservation;
-      need += dev_.frameCharge(r);
+      need += chargeOf(r);
       readback += r.readback;
       const Estimates::Key key = estimateKey(desc.plan, *made.instance, u);
       std::lock_guard l(estM_);
@@ -1601,7 +1612,7 @@ void Engine::readCharge(Event& e) {
     f = it->second;
     e.frame = fi->second;
   }
-  e.reserved = f->reserved();
+  e.reserved = chargeOf(*f);
 }
 
 void Engine::schedulerLoop() {
@@ -2275,7 +2286,7 @@ void Engine::execSched(const Effect& e) {
         std::lock_guard l(eM_);
         a.answer = Answer::Granted;
         a.frame = ++nextFrame_;
-        a.value = adm.frame->reserved();  // what the budget charged: the layer's, not the core's estimate of it
+        a.value = chargeOf(*adm.frame);  // what the budget charged: the layer's, not the core's estimate of it
         frames_[a.frame] = adm.frame;
         if (auto it = atts_.find(e.att); it != atts_.end()) {
           it->second->frames[{e.round, e.unit}] = a.frame;
@@ -2854,6 +2865,7 @@ graph::InstanceContext Engine::contextOf(const EngineJob& j, const Described& d)
     };
   c.pipelines = j.pipelines;
   c.device = &dev_;
+  c.submitted_whole = true;
   return c;
 }
 
@@ -3159,9 +3171,9 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
     if (unit.continues) {
       s.continues = std::int32_t(*unit.continues);
       const auto& f = *unit.continues < prevFrames.size() ? prevFrames[*unit.continues] : nullptr;
-      s.bytes = f ? growthFor(unit, *f) : dev_.frameCharge(unit.reservation);  // a growth is charged exactly
+      s.bytes = f ? growthFor(unit, *f) : chargeOf(unit.reservation);  // a growth is charged exactly
     } else {
-      s.bytes = dev_.frameCharge(unit.reservation);
+      s.bytes = chargeOf(unit.reservation);
     }
     s.producer = unit.kind == graph::Unit::Kind::Producer;
     for (const std::uint32_t q : unit.products) s.publishes.push_back(resolver->key(inst->answers[q].key));

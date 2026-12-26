@@ -414,6 +414,8 @@ class Engine {
   void doRecord(const Effect& e);
   bool remakeForRecord(const Effect&, Event&);
   std::uint64_t growthFor(const graph::Unit& unit, gpu::Frame& frame);
+  std::uint64_t chargeOf(const gpu::Reservation&) const;
+  static std::uint64_t chargeOf(const gpu::Frame&);
   // Makes a fresh attempt's instance with the most views a pass that fit the job's memory, or with one view where a
   // refusal ends the job (the plan, "The composite's views per pass").
   struct Chosen {
