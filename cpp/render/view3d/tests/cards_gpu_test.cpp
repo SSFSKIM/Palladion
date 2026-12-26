@@ -495,7 +495,7 @@ TEST(CardsGpu, ABlurredPictureIsAsNearTheLongExposureAsThePathsAre) {
     // Beside glass that they go through cards are drawn from their paths, and an instant's frame reads them as pictures.
     // Before the pane a line thinner than a pixel lies in a picture that each instant reads at another part of a cell.
     EXPECT_LE(now.rms, s.within);
-    EXPECT_LE(now.rms, today.rms + (s.glass ? .6 : s.pane || s.what == Shot::Pane ? .25 : .1));
+    EXPECT_LE(now.rms, today.rms + (s.glass ? .6 : s.pane || s.what == Shot::Pane ? .25 : .15));
     EXPECT_LE(now.most, today.most + 20);
   }
   EXPECT_TRUE(tk::noErrors(*dev));

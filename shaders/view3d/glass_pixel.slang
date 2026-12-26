@@ -103,7 +103,7 @@ void storePixel(uint4 words[4], int2 p, uint front) {
         whole += 0.25 * a;
         wholeS += 0.25 * b;
     }
-    if (sharp && g.samples != nullptr) putSamples(g.samples, uint2(extent + 2 * margin), uint2(p), samples, one);
+    if (sharp && g.samples != nullptr) putSamples(g.samples, uint2(extent + 2 * margin), uint2(p), samples, lit);
     if (sharp) {
         g.sharpOw.Store(p, roundHalf4(ow));
         if (!one) g.sharpS.Store(p, float4(roundHalf3(sm), 0.0));
