@@ -83,7 +83,7 @@ class SurfaceHandle(Deep, SpaceHandle):
     """A lit surface. `get_center`, `width`, `depth` and the rest answer from the points it is drawn by; one that
     changes shape answers through `.live`."""
 
-    _deep, _inner = None, False  # by a formula (`depth.py`), and whether its place is one in the object that it is a part of
+    _deep = None  # by a formula (`depth.py`)
 
     def _points(self) -> np.ndarray:
         """Its own points, n x 3, before its node's transform."""
@@ -215,7 +215,12 @@ class SurfaceHandle(Deep, SpaceHandle):
         lean(self.node, type(self).__name__, "occlusion", value, getattr(self, "_closes", (False, False)))
 
     def _put_cut_color(self, color) -> None:
-        self.node.cut_color, self._style["cut_color"] = srgb_to_linear(color), color
+        self.node.cut_color, self._style["cut_color"], self.node.inside = srgb_to_linear(color), color, None
+
+    def _put_matter(self, matter) -> None:
+        self.node.inside = matter._inside()
+        self.node._props.pop(self.node.__class__.cut_color.pid, None)
+        self._style.pop("cut_color", None)
 
     @property
     def closed(self) -> bool:

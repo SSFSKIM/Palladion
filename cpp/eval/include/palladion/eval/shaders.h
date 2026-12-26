@@ -50,7 +50,6 @@ inline constexpr std::uint32_t kUsesBase = 1u << 25;
 inline constexpr std::uint32_t kReadsDepth = 1u << 5, kGivesWay = 1u << 27;
 /// Of either kind of a surface's and of a Matter: its code looks at the surface's own colour (MaterialPoint.base; of a Matter: it may leave
 /// its colour unsaid somewhere, which is then BaseColor). Without it BaseColor is only what indirect light goes by.
-inline constexpr std::uint32_t kUsesBase = 1u << 25;
 /// The kernel in BakedShader.codes in which a Matter is a surface: a cut face, or that of a thing carved out of it. cpp/shaderc's
 /// wrapper.h has it and those of others that ask.
 inline constexpr const char* kMatterFaceKernel = "matter_face.v1";
@@ -60,6 +59,11 @@ inline constexpr const char *kSecondsField = "at.seconds", *kInsideWayField = "i
 /// `at.place` and `at.width` of a surface's own. The one place where a body's metres come in: the trial's box goes through it too. Every
 /// surface's is this until it can state one (Surface.at_rest).
 using AtRest = std::array<double, 12>;
+/// Of what a surface states of it and the size that it has at the moment asked about (S::PropertyId::RestSize).
+inline AtRest at_rest_of(AtRest stated, double x, double y, double z) {
+  for (std::size_t c = 0; c < 4; ++c) stated[c] *= x, stated[4 + c] *= y, stated[8 + c] *= z;
+  return stated;
+}
 inline constexpr AtRest kAtRest{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
 /// The kernel in BakedShader.codes that asks a painted surface where its light is asked (palladion.shader's ILitAtPlace); only one
 /// that says has it. cpp/shaderc's wrapper.h.

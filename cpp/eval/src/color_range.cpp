@@ -7,6 +7,7 @@
 #include <map>
 
 #include "palladion/eval/scene.h"
+#include "palladion/eval/shaders.h"
 #include "scene_impl.h"
 
 namespace palladion::eval {
@@ -215,6 +216,22 @@ std::optional<std::array<double, 6>> surface_extent(const ir::Container& package
   }
   for (std::size_t c = 0; c < 3; ++c)
     if (!(out[c] <= out[3 + c])) return std::nullopt;
+  return out;
+}
+
+std::vector<std::array<double, 12>> at_rest_in(const SceneEvaluator& scene, std::uint32_t node) {
+  constexpr std::size_t kSize = std::size_t(schema::PropertyId::RestSize);
+  const SceneEvaluator::Impl& e = impl_of(scene);
+  const NodePrep& p = e.nodes[node];
+  const ValueSource& base = p.base[kSize];
+  if (p.track[kSize] < 0 && !base.program) return {at_rest_of(p.at_rest, base.values[0], base.values[1], base.values[2])};
+  std::vector<std::array<double, 12>> out;
+  const std::int64_t frames = std::max<std::int64_t>(scene.duration(), 1), looks = std::min<std::int64_t>(frames, 9);
+  for (std::int64_t n = 0; n < looks; ++n) {
+    const EvaluatedScene now = scene.evaluate(scene.grid().frame_start(looks > 1 ? n * (frames - 1) / (looks - 1) : 0));
+    const auto& size = now.nodes[node][schema::PropertyId::RestSize];
+    if (std::isfinite(size[0] + size[1] + size[2])) out.push_back(at_rest_of(p.at_rest, size[0], size[1], size[2]));
+  }
   return out;
 }
 

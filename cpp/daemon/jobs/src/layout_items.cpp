@@ -351,6 +351,7 @@ bool Items::contribute(std::uint32_t item, std::uint32_t node, const Affine& to_
     case S::NodeKind::SoftPicture:
     case S::NodeKind::ImagePaint:
     case S::NodeKind::Shader:
+    case S::NodeKind::Inside:
     case S::NodeKind::ShaderValue:
     case S::NodeKind::FieldPaint:
     case S::NodeKind::FieldSet:

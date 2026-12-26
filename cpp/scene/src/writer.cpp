@@ -3580,11 +3580,14 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
     if (m.alpha) d.material.base_color[3] = f32(n.opacity);  // held to 0 .. 1 once the image's is multiplied in
   }
   d.translucent = d.translucent || p.lets_through;
+  const auto given = [&](std::uint32_t v, S::PropertyId, std::uint32_t x) {
+    return n.paints->shader[std::size_t(std::lower_bound(p.shader_values.begin(), p.shader_values.end(), v) - p.shader_values.begin())][x];
+  };
+  const auto& size = n[P::RestSize];
+  const auto rest = [&] { return eval::at_rest_of(p.at_rest, size[0], size[1], size[2]); };
   if (p.shader >= 0) {
     d.material.emission = {0, 0, 0};
-    d.shader = material_at(*o_.shaders, std::uint32_t(p.shader), [&](std::uint32_t v, S::PropertyId, std::uint32_t x) {
-      return n.paints->shader[std::size_t(std::lower_bound(p.shader_values.begin(), p.shader_values.end(), v) - p.shader_values.begin())][x];
-    }, {.light = {emission[0], emission[1], emission[2]}});
+    d.shader = material_at(*o_.shaders, std::uint32_t(p.shader), given, {.light = {emission[0], emission[1], emission[2]}, .rest = rest()});
     if (d.shader->point == S::ShaderPoint::SurfaceMaterial) d.material.metalness = 0, d.material.roughness = 1;  // the shader's to say
   }
   d.domain = p.domain == S::RadiometricDomain::Inherit ? S::RadiometricDomain::SceneReferred : p.domain;
@@ -3602,6 +3605,21 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
     d.body = p.body, d.joint = joint != o_.joints.end() && *joint == first ? std::uint32_t(joint - o_.joints.begin()) + 1 : 0;
     const auto& rgb = n[P::CutColor];
     if (p.body && (p.base.states(std::size_t(P::CutColor)) || p.track[std::size_t(P::CutColor)] >= 0)) d.cut_color = Vec3{f32(rgb[0]), f32(rgb[1]), f32(rgb[2])};
+    if (p.body && p.inside >= 0) {
+      const auto stated = [&](std::size_t k) -> std::optional<std::array<double, 3>> {
+        if (p.inside_values[k] == eval::kNone) return std::nullopt;
+        return std::array{given(p.inside_values[k], {}, 0), given(p.inside_values[k], {}, 1), given(p.inside_values[k], {}, 2)};
+      };
+      const auto color = stated(0), light = stated(2);
+      if (color) d.cut_color = Vec3{f32((*color)[0]), f32((*color)[1]), f32((*color)[2])};
+      if (light) d.cut_light = Vec3{f32((*light)[0]), f32((*light)[1]), f32((*light)[2])};
+      if (p.matter >= 0) {
+        // A skin that glows by an image says nothing of what its body sends inside.
+        const bool pictured = std::ranges::any_of(p.maps, [](const auto& m) { return m.kind == S::SurfaceMapKind::Emission; });
+        const std::array<double, 3> skin = pictured ? std::array<double, 3>{} : std::array{emission[0], emission[1], emission[2]};
+        d.cut_shader = material_at(*o_.shaders, std::uint32_t(p.matter), given, {.light = light.value_or(skin), .rest = rest()});
+      }
+    }
   }
   d.casts_shadows = p.casts_shadows && !p.lets_through && d.domain == S::RadiometricDomain::SceneReferred;
   d.glass = d.translucent && d.domain == S::RadiometricDomain::SceneReferred && (p.lets_through || e_.never_opaque(i));

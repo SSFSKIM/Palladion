@@ -1136,8 +1136,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
       for (const Scene3::Placed& p : d->scene3->runs)
         for (std::size_t k = 0; p.run->shaded && k < p.run->draws.size(); ++k) {
           const Draw3& x = p.run->draws[k];
-          if (!x.shader) continue;
-          ok = ok && x.shader->finite;
+          ok = ok && (!x.shader || x.shader->finite) && (!x.cut_shader || x.cut_shader->finite);
         }
       ok = ok && w.effects_finite() && w.overlay_finite() && w.cards_finite();  // every 2D record's, checked where it was written
       if (!ok && !o.e->has_snapshots()) {  // no snapshot holds them, to name the field

@@ -2209,7 +2209,7 @@ class Surface(Node):
     all of its look; `base_color` is then the one colour that the light sent back onto its neighbours has."""
 
     KIND = fb.NodeKind.Surface
-    NAMES = ("maps", "shader")
+    NAMES = ("maps", "shader", "inside")
     maps: tuple[SurfaceMap, ...] = ()
     shader: Node | None = None
     cut = 0.0
@@ -2225,6 +2225,12 @@ class Surface(Node):
     # is asked then (`meshes.BoundsBody`).
     closed: bool | Callable = False
     skin = None  # what it bounds a body together with (`bodies.Skin`)
+    inside: Node | None = None  # what the body is made of below it (`core/shaders.py` Inside)
+    # How its points lie in the body as it was made, in metres (`bodies.at_rest`): a solid's `made`, its place, turn and size by its
+    # constructor, of which one that is part of another (`inner`) counts all and any other the size alone; or `rest`, a matrix.
+    made: tuple | None = None
+    inner = False
+    rest = None
     color_by_share = Prop(P.ColorByShare, 1)  # of its colour, what `color_by` gives; the rest is `base_color`
     trim_start = Prop(P.TrimStart, 1)
     trim_end = Prop(P.TrimEnd, 1)
@@ -2300,7 +2306,7 @@ class Surface(Node):
         return bodies.of(self) is not None
 
     def says_body(self) -> bool:
-        """Whether the package says so: of what a Cutter acts on, and of what has a colour for its cut faces. The bytes of
+        """Whether the package says so: of what a Cutter acts on, and of what says what it is made of inside. The bytes of
         a scene without either stay what they are, and nothing is asked of its meshes."""
         if self.body:
             return True
@@ -2309,7 +2315,7 @@ class Surface(Node):
         n = self
         while n is not None and not n.cut_by:
             n = n.parent
-        return (n is not None or P.CutColor in self._props) and self.alone()
+        return (n is not None or P.CutColor in self._props or self.inside is not None) and self.alone()
 
     @property
     def resolution(self) -> tuple[int, int]:

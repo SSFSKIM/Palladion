@@ -434,7 +434,8 @@ std::optional<std::vector<std::shared_ptr<const ShaderCall>>> shader_calls(const
   if (!plan) return std::nullopt;
   std::set<std::uint32_t> materials;  // the Shader nodes of surfaces
   for (const eval::NodePrep& p : e.nodes)
-    if (p.shader >= 0) materials.insert(std::uint32_t(p.shader));
+    for (const std::int32_t s : {p.shader, p.matter})
+      if (s >= 0) materials.insert(std::uint32_t(s));
   if (plan->effects.empty() && materials.empty()) return out;
   std::map<std::uint32_t, Root> roots;  // by their place in the plan
   const auto meet = [&](std::int64_t frame, std::uint32_t k, const std::shared_ptr<const ShaderCall>& c) {

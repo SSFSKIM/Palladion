@@ -493,9 +493,13 @@ struct Draw3 {
   bool body = false;
   std::uint32_t joint = 0;
   std::optional<Vec3> cut_color;
+  /// Of a body that says what it is made of inside, and is cut: the shader of point Matter that gives its cut faces their colour by
+  /// place, `cut_color` where that says none, and the light that they send, linear, else what the skin does. No FrameSnapshot holds one.
+  std::shared_ptr<const ShaderCall> cut_shader{};
+  std::optional<Vec3> cut_light{};
   std::vector<CutterPlace> exact{};  // `model` as Cutter::exact is; of a draw that is cut alone
-  /// Of a cut face that wears its body's `shader`, which it does unless `cut_color` states a colour that the shader's code
-  /// doesn't look at: the body's draw in the scene, in whose own space the shader is told its places. No FrameSnapshot holds one.
+  /// Of a cut face that wears its body's `cut_shader`, or else its `shader`, which it does unless `cut_color` states a colour that
+  /// the shader's code doesn't look at: the body's draw in the scene, in whose own space the shader is told its places. No FrameSnapshot holds one.
   std::optional<std::uint32_t> inside_of;
   /// Its mesh is likely this frame's alone, a cut face's: no work is worth it that pays off over many frames. In no hash.
   bool fleeting = false;
@@ -545,7 +549,7 @@ struct Run3 {
   bool coloured = false;     // has a colour by value,
   bool images = false;       // or images on it, lines, or a colour by numbers or colours of its own,
   bool cut = false;          // or names a cutter
-  bool shaded = false;       // or a shader's material
+  bool shaded = false;       // or a shader's material, or a body whose cut faces have one
   bool copied = false;       // is drawn for the rows of a table
   double reach = 0;          // the largest coordinate of a place in it; infinity where one or a matrix is not finite
   /// Of a run that frames share, a number no other run of this process has; 0 of a frame's own. What a

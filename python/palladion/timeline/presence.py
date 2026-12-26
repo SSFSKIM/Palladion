@@ -1932,7 +1932,7 @@ class PresenceMixin:
         shader that a surface is made of is one.
         Then keeps every other node the scene reads that nothing puts on it, off
         (`_keep_read_node`)."""
-        from palladion.core import Shader, Tracker
+        from palladion.core import Inside, Shader, Tracker
 
         view = self.s.__dict__.get("_view")  # the camera's group, put in only at the end (`view.py`)
         # its values (a followed centre); its clips are the camera's changes, already among extra_exprs
@@ -1975,7 +1975,7 @@ class PresenceMixin:
                         f"timeline, and read `mine` (tracker being {what!r})", *n.site[:2])
                 self.core.root.add(top)
                 stack.extend(r.node for r in _reads_in_scene(top, ()))
-                if isinstance(top, Shader):
+                if isinstance(top, (Shader, Inside)):
                     stack.extend(top.makers())
         from palladion.animation.updaters import refuse_idle
 
@@ -2354,8 +2354,8 @@ def _changes(target, memo: dict) -> bool:
 
 
 def _materials(nodes) -> list:
-    """The shaders that surfaces among `nodes` are made of, and that draw things in space."""
-    return [n.shader for n in nodes if isinstance(n, (Surface, Density)) and n.shader is not None]
+    """The shaders that surfaces among `nodes` are made of, and that draw things in space; and what bodies are made of inside."""
+    return [m for n in nodes if isinstance(n, (Surface, Density)) for m in (n.shader, getattr(n, "inside", None)) if m is not None]
 
 
 def _reads_in_scene(root: Node, extra) -> list:

@@ -8,25 +8,12 @@ import pytest
 
 import palladion as pl
 from palladion.ir import schema_fb as fb
-from palladion.ir.diagnostics import DiagnosticError
 from palladion.theme.colors import srgb_to_linear
 
 from .test_effects import NUMBERS
 from .test_materials import STONE, Worn
 
 INSIDE = Path(__file__).parent / "look" / "inside.slang"
-
-
-@pytest.fixture
-def carved(monkeypatch):
-    """A surface may wear one, as it will once it says where it lies in its body."""
-    monkeypatch.setattr("palladion.three_d.materials.CARVED", True)
-
-
-def test_a_surface_does_not_wear_it_yet():
-    with pytest.raises(DiagnosticError, match="metres of the body") as e:
-        pl.Box(4, 2, 1, material=rust())
-    assert e.value.code == "NOT_DRAWN_YET"
 
 
 def rust(**fields):
@@ -38,7 +25,7 @@ def named(w: Worn, shader: int) -> list[bytes]:
     return [w.table(k, fb.ShaderValue).Field() for k, n in enumerate(w.nodes) if n.Parent() == shader]
 
 
-def test_a_thing_is_carved_out_of_it_and_keeps_its_own_polish(carved):
+def test_a_thing_is_carved_out_of_it_and_keeps_its_own_polish():
     s, of = pl.Scene(), rust()
     ball = pl.Sphere(material=of, roughness=.2)
     s.add(ball, pl.Cube(material=of, color=pl.RED))
@@ -53,7 +40,7 @@ def test_a_thing_is_carved_out_of_it_and_keeps_its_own_polish(carved):
     assert fresh.node.base("roughness") == .7
 
 
-def test_the_time_is_given_to_a_type_that_looks_at_it_alone(carved):
+def test_the_time_is_given_to_a_type_that_looks_at_it_alone():
     s = pl.Scene()
     pulse = pl.ShaderMatter(INSIDE, "Pulse", glow=pl.RED)
     s.add(pl.Sphere(material=pulse), pl.Cube(material=pulse.copy()))
@@ -75,13 +62,13 @@ def _with(material):
     return s
 
 
-def test_the_light_it_throws_back_has_the_mean_of_its_colours(carved):
+def test_the_light_it_throws_back_has_the_mean_of_its_colours():
     ball = pl.Sphere(material=rust())
     want = [sum(c) / 2 for c in zip(srgb_to_linear(pl.color("#8d9299")), srgb_to_linear(pl.color("#8a4a26")), strict=True)]
     assert ball.node.base("base_color") == pytest.approx(want)
 
 
-def test_the_colour_stays_the_bodys_own_where_the_type_may_leave_it_unsaid(carved):
+def test_the_colour_stays_the_bodys_own_where_the_type_may_leave_it_unsaid():
     s = pl.Scene()
     ball = pl.Sphere(color=pl.BLUE, material=pl.ShaderMatter(INSIDE, "Pulse", glow=pl.RED))
     s.add(ball)
@@ -104,3 +91,48 @@ def test_what_makes_no_sense_is_refused_by_name(make, says, carved):
 
 def test_the_finest_way_is_kept_for_who_marches():
     assert rust(finest=.002).finest == .002 and rust().finest is None
+
+
+def surfaces(w: Worn) -> list:
+    return [w.table(k, fb.Surface) for k, n in enumerate(w.nodes) if n.KindType() == fb.NodeKind.Surface]
+
+
+def lies(of) -> list[float]:
+    return [of.AtRest(k) for k in range(of.AtRestLength())]
+
+
+def test_a_body_names_what_it_is_made_of_inside_and_how_it_lies_in_its_metres():
+    s, of, level = pl.Scene(), rust(finest=.01), pl.ValueTracker(2)
+    block, ball = pl.Box(4, 2, 1, inside=of), pl.Sphere(radius=2, inside=of)
+    wax = pl.Cylinder(radius=1, height=level.value, inside=of)
+    sheet = pl.Sphere(inside="#a33a3a")
+    s.add(block.scale(3), ball, wax, sheet)
+    block.cut_by(pl.HalfSpace(pl.RIGHT))
+    s.play(level.animate.set_value(1))
+    w = Worn(s)
+    inside = [k for k, n in enumerate(w.nodes) if n.KindType() == fb.NodeKind.Inside]
+    (one,), (shader,) = inside, w.shaders
+    made = w.table(one, fb.Inside)
+    assert made.Shader() == shader and made.Finest() == .01
+    found = surfaces(w)
+    assert [f.Inside() for f in found] == [one, one, one, 0xFFFFFFFF] and all(f.Body() for f in found)
+    assert lies(found[0]) == [4, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0]  # as it was made: scaling it stretches what it is made of
+    assert lies(found[1]) == [2, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0]
+    assert not lies(found[2]) and not lies(found[3])  # its height follows a value, and so do its metres
+    sized = [any(n.Properties(k).Id() == fb.PropertyId.RestSize for k in range(n.PropertiesLength())) for n in w.nodes if n.KindType() == fb.NodeKind.Surface]
+    assert sized == [False, False, True, False]
+    assert block.inside is of and sheet.inside == pl.color("#a33a3a")
+    block.copy().inside = "#ffffff"
+    assert block.inside is of
+
+
+def test_what_it_is_made_of_is_said_once_and_no_colour_changes_into_it():
+    ball = pl.Sphere(inside=pl.RED)
+    ball.inside = of = rust()
+    assert ball.inside is of and "cut_color" not in ball.node.stated_properties()
+    ball.inside = pl.BLUE
+    assert ball.inside == pl.color(pl.BLUE) and ball.node.inside is None
+    with pytest.raises(NotImplementedError, match="where the solid is made"):
+        ball.animate.set(inside=of)
+    with pytest.raises(NotImplementedError, match="ShaderMatter"):
+        pl.Sphere(inside=of).animate.set(inside=pl.RED)

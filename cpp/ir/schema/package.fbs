@@ -1225,7 +1225,8 @@ table Surface {
 ///   color   linear, as a material's: what a thick piece of it sends back of even light. Absent: the surface's CutColor,
 ///           where that is not stated what its skin has
 ///   way     how far light goes in it before it meets something, by channel, in metres of the body at rest; 0, or absent: opaque
-///   light   linear: what it sends itself; opaque, as an Emission. Absent: as the skin glows
+///   light   linear: what it sends itself; opaque, as an Emission. Absent: as the skin glows, and with a shader by its Emission alone,
+///           which of a skin that glows by an image is nothing
 /// By place they come from `shader`, and what that leaves unsaid is as they say.
 table Inside {
   shader:uint = 4294967295 (id: 0);  // a Shader of point Matter; else 0xFFFFFFFF

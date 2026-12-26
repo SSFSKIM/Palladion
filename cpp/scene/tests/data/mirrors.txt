@@ -63,7 +63,7 @@ frame_snapshot.cpp	d5e2a28cfcd6357e7b6ad402cd59f9f0
 # by what shows it alone: an ImagePaint that shows one varies with its picture, in its slot where nothing sets its time.
 # N6 read (schema 69): a Density that a shader draws is read at the opening like any other (Gradient's step), and a snapshot
 # refuses every Density, so varies.cpp has nothing to follow.
-static_path.cpp	5bca3b8ccc8787840f18674d493deb52
+static_path.cpp	ff18ef7c4be331f553875321664ea6b8
 read_dependencies	91141994ac665c0e703df85f0e8bd462
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.
@@ -88,7 +88,7 @@ facts_through_reads	96f52c4618a2869465d7f670be122c69
 # has both).
 # C7 (schema 65, varies.cpp written with it): an ImagePaint waits for its Footage's SampleTime (kFootageProps, given_by), and a
 # shader that reads one does by the list of its fields'.
-read_graph	31ae853b24d33b1ea3d35cda3da15dbc
+read_graph	683b64ef36923d4627836025f05b447e
 point_frames	9627fd6f8811129b3784611e7effeac3
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b

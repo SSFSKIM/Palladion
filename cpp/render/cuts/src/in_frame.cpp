@@ -347,6 +347,7 @@ struct Faced::Impl {
 
   /// A glowing body glows inside too: as its skin does on the whole, or as strongly in the colour that its faces have.
   scene::Vec3 glow(const Draw3& d, const ResourceFn& resources) {
+    if (d.cut_light) return *d.cut_light;
     scene::Vec3 e = d.material.emission;
     if (e == scene::Vec3{}) return e;
     if (const scene::SurfaceMap* m = map_of(d, schema::SurfaceMapKind::Emission)) {
@@ -543,7 +544,8 @@ struct Faced::Impl {
         face.material.emission = shines;
         face.translucent = w.translucent, face.glass = w.glass, face.domain = w.domain;
         face.double_sided = w.translucent, face.casts_shadows = w.casts_shadows, face.entity = w.entity, face.fleeting = true;
-        if (w.shader && (!w.cut_color || w.shader->uses_base)) face.shader = w.shader, face.inside_of = f.draw;
+        if (w.cut_shader) face.shader = w.cut_shader, face.inside_of = f.draw;
+        else if (w.shader && (!w.cut_color || w.shader->uses_base)) face.shader = w.shader, face.inside_of = f.draw;
         out.of.push_back(f.draw), out.brings.push_back(f.mesh);
       }
     }

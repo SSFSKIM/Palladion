@@ -96,8 +96,8 @@ class _Closed(SurfaceHandle):
 class Solid(_Closed):
     """A mesh drawn moved, turned and stretched: what the solids below are. `color`, `roughness` and `metalness` are each one
     for all of it or an `ImagePaint`; `normal` and `occlusion` are images (`three_d/images.py`). `material` is a
-    `ShaderMaterial` in place of them all. `inside` is its colour inside, seen where it is cut open
-    (`cut_by`), the same as outside unless given."""
+    `ShaderMaterial` in place of them all. `inside` is what it is made of inside, seen where it is cut open
+    (`cut_by`): a colour, or a `ShaderMatter`; the same as outside unless given."""
 
     _closes = (False, False)
     _deep = None  # how deep a place lies in it, for one that a formula says it of (`depth.py`)
@@ -116,7 +116,7 @@ class Solid(_Closed):
         node.translation, node.rotation, node.scale = tuple(place), tuple(turn), tuple(size)
         super().__init__(node)
         self._closes = shape.closes
-        self._made = tuple(place), tuple(turn), tuple(size)
+        self._made = node.made = tuple(place), tuple(turn), tuple(size)
         self._first_effects(None, glow)
         if inside is not None:
             self.inside = inside
@@ -302,7 +302,7 @@ class Solids(depth.Deep, Owner):
         super().__init__(node, *parts, **kwargs)
         for m in parts:
             if isinstance(m, Solid):
-                m._inner = True
+                m.node.inner = True
 
     def _has_own_points(self) -> bool:
         return False

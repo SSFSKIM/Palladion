@@ -65,6 +65,21 @@ class Shader(Tracker):
         return [t.field if isinstance(t, FieldColumn) else t for t in self.textures.values() if not isinstance(t, np.ndarray)]
 
 
+class Inside(Tracker):
+    """What bodies are made of below their skin (package.fbs Inside): `shader`, a Shader that is a `matter`, and the shortest way,
+    in metres, on which what that says changes (`finest`, 0 for the engine's own)."""
+
+    KIND = fb.NodeKind.Inside
+    NAMES = ("shader",)
+
+    def __init__(self, shader: Shader, finest: float = 0.0, **kw):
+        super().__init__(**kw)
+        self.shader, self.finest = shader, float(finest)
+
+    def makers(self) -> list[Tracker]:
+        return [self.shader]
+
+
 def source_bytes(files) -> bytes:
     """A ShaderSource (resources.fbs)."""
     b = builder(1024 + sum(len(text) for _, text in files))
@@ -107,7 +122,7 @@ def _refuse_drawn(scene, n: Shader) -> None:
 
 
 def write(emitter, n) -> tuple[int, int]:
-    """The kind of a Shader or a ShaderValue, by the scene's emitter."""
+    """The kind of a Shader, a ShaderValue or an Inside, by the scene's emitter."""
     b = emitter.b
     if isinstance(n, ShaderValue):
         field = emitter.string(n.field)
@@ -116,6 +131,12 @@ def write(emitter, n) -> tuple[int, int]:
         fb.ShaderValueAddElement(b, n.element)
         fb.ShaderValueAddSize(b, n.size)
         return n.KIND, fb.ShaderValueEnd(b)
+    if isinstance(n, Inside):
+        fb.InsideStart(b)
+        fb.InsideAddShader(b, emitter.node_index[id(n.shader)])
+        if n.finest:
+            fb.InsideAddFinest(b, n.finest)
+        return n.KIND, fb.InsideEnd(b)
     _refuse_drawn(emitter.s, n)
     source = emitter.resource(source_bytes(n.source))
     type_of = emitter.string(n.type_of)

@@ -319,7 +319,7 @@ class Model(ModelPart):
             own[:3, :3], own[:3, 3] = linear_of(m.node).astype(float), [float(c) for c in m.node.base("translation")]
             to = to @ own
             if isinstance(m, ModelSurface):
-                m._rest = to
+                m.node.rest = to
             for part in m._submobjects:
                 below(part, to)
 

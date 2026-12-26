@@ -512,6 +512,7 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
       const schema::Surface* s = n.kind_as_Surface();
       return !s || !s->body();
     }
+    case schema::PropertyId::RestSize: return kind != schema::NodeKind::Surface;
     default: return false;
   }
 }
@@ -563,6 +564,10 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     }
     if (id == P::CutColor) {
       refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): cut_color", " is of a surface that bounds a body", "");
+      continue;
+    }
+    if (id == P::RestSize) {
+      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): rest_size", " is of a surface, whose body's sizes it holds", "");
       continue;
     }
     if (id == P::BlurSigma) {
@@ -2684,6 +2689,7 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       case schema::NodeKind::SoftPicture:
       case schema::NodeKind::ImagePaint:
       case schema::NodeKind::Shader:
+      case schema::NodeKind::Inside:
       case schema::NodeKind::ShaderValue:
       case schema::NodeKind::FieldPaint:
       case schema::NodeKind::FieldSet:

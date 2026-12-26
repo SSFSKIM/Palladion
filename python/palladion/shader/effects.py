@@ -10,7 +10,7 @@ from pathlib import Path
 
 import numpy as np
 
-from palladion.core import Light, Shader, ShaderValue
+from palladion.core import Inside, Light, Shader, ShaderValue
 from palladion.core.fields import Axis, FieldColumn, SampledField
 from palladion.core.shaders import REACH_UNITS, WRAPS, Sampler
 from palladion.expr import Expr, call_site, time, where
@@ -407,6 +407,13 @@ class ShaderMatter(_Shader):
         self.__dict__.update(finest=None if finest is None else float(finest), _own=_leaves_color([text for _, text in self.node.source], type_name))
 
     _bounces = ShaderMaterial._bounces
+
+    def _inside(self):
+        """The node by which bodies name it as what they are made of inside, one for all of them."""
+        if (node := self.__dict__.get("_named_inside")) is None or node.shader is not self.node:
+            node = self.__dict__["_named_inside"] = Inside(self.node, self.finest or 0.0, type_name="Inside")
+            node._from = self
+        return node
 
 
 def _said_by(text: str, type_name: str, interfaces: str) -> str:

@@ -113,7 +113,7 @@ std::size_t draw3_length(const Draw3& d) {
   if (d.color_by) n += 1 + 8 + 32 + 4 + (d.color_by->value == schema::SurfaceValue::Formula ? 4 : 0);
   if (d.lines) n += 8 + 16 + 4 + 8;
   if (!d.maps.empty()) n += 8 + 4 + (1 + 32 + 5 + 4 + sizeof(Affine2)) * d.maps.size();
-  if (!d.cut_by.empty()) n += 8 + 4 * d.cut_by.size() + 1 + 12 + 4 + 8 + sizeof(CutterPlace) * d.exact.size();
+  if (!d.cut_by.empty()) n += 8 + 4 * d.cut_by.size() + 1 + 12 + 4 + 8 + sizeof(CutterPlace) * d.exact.size() + (d.cut_shader ? 32 : 0) + (d.cut_light ? 12 : 0);
   if (d.shader) n += 32;
   if (d.inside_of) n += 4;
   if (d.copied) n += 32 + 4 + 8 + sizeof(Mat4) * d.copied->below.size() + 1 + (d.copied->looks ? 32 + sizeof d.copied->own : 0) + (d.copied->params.empty() ? 0 : 8 + sizeof(Copied::Param) * d.copied->params.size());
@@ -156,7 +156,12 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
     }
   }
   if (const auto& l = d.lines) put(l->u), put(l->v), put(l->color), put(l->width), put(l->part);
-  if (!d.cut_by.empty()) vec(d.cut_by), byte((d.body ? 1u : 0u) | (d.cut_color ? 2u : 0u)), put(d.cut_color.value_or(Vec3{})), put(d.joint), vec(d.exact);
+  if (!d.cut_by.empty()) {
+    vec(d.cut_by), byte((d.body ? 1u : 0u) | (d.cut_color ? 2u : 0u) | (d.cut_shader ? 4u : 0u) | (d.cut_light ? 8u : 0u));
+    put(d.cut_color.value_or(Vec3{})), put(d.joint), vec(d.exact);
+    if (d.cut_shader) put(d.cut_shader->hash);
+    if (d.cut_light) put(*d.cut_light);
+  }
   if (d.shader) put(d.shader->hash);
   if (d.inside_of) put(*d.inside_of);
   if (const auto& c = d.copied) {

@@ -81,5 +81,52 @@ TEST(Cuts, WhatCannotBeCutIsRefusedByName) {
   }
 }
 
+TEST(Cuts, WhatABodyIsMadeOfIsSaidByWhatCanSayIt) {
+  struct Case {
+    const char* what;
+    std::function<void(Opened&, std::uint32_t inside, S::SurfaceT&)> change;
+    const char* code = "INSIDE_INVALID";
+  };
+  const auto value = [](Opened& s, std::uint32_t inside, const char* field, std::vector<double> v) { return s.shader_value(inside, field, std::move(v)); };
+  const Case cases[] = {
+      {"", [&](Opened& s, std::uint32_t i, S::SurfaceT& m) {
+         value(s, i, "color", {.5, .2, .1}), value(s, i, "light", {0, 0, 1});
+         m.at_rest = {2, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0};
+       }, ""},
+      {"which is no Inside", [](Opened& s, std::uint32_t, S::SurfaceT& m) { m.inside = s.group; }},
+      {"which is no Inside", [](Opened&, std::uint32_t, S::SurfaceT& m) { m.inside = 99; }},
+      {"bounds no body", [](Opened&, std::uint32_t, S::SurfaceT& m) { m.body = false; }},
+      {"which is no Shader", [](Opened& s, std::uint32_t i, S::SurfaceT&) { s.node(i).kind.AsInside()->shader = s.group; }},
+      {"whose type is no IMatter", [](Opened& s, std::uint32_t i, S::SurfaceT&) {
+         const auto paper = s.shader(S::ShaderPoint::SurfaceMaterial, "Paper", "paper");
+         s.node(i).kind.AsInside()->shader = paper;
+       }},
+      {"it has a color, a way and a light", [&](Opened& s, std::uint32_t i, S::SurfaceT&) { value(s, i, "tint", {1, 1, 1}); }},
+      {"otherwise than in three numbers", [&](Opened& s, std::uint32_t i, S::SurfaceT&) { value(s, i, "color", {1}); }},
+      {"a second time", [&](Opened& s, std::uint32_t i, S::SurfaceT&) { value(s, i, "color", {1, 1, 1}), value(s, i, "color", {1, 1, 1}); }},
+      {"only what is opaque is drawn yet", [&](Opened& s, std::uint32_t i, S::SurfaceT&) { value(s, i, "way", {1, 1, 1}); }, "NOT_DRAWN_YET"},
+      {"between -1 and 1", [](Opened& s, std::uint32_t i, S::SurfaceT&) { s.node(i).kind.AsInside()->forward = 1; }},
+      {"a length in metres", [](Opened& s, std::uint32_t i, S::SurfaceT&) { s.node(i).kind.AsInside()->finest = -1; }},
+      {"in 3 numbers, not 12", [](Opened&, std::uint32_t, S::SurfaceT& m) { m.at_rest = {1, 1, 1}; }},
+      {"lies flat", [](Opened&, std::uint32_t, S::SurfaceT& m) { m.at_rest = {1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0}; }},
+  };
+  for (const Case& c : cases) {
+    Opened s;
+    s.node(s.solid).cut_by = {s.cutters[0]};
+    S::NodeKindUnion k;
+    k.Set(S::InsideT{});
+    const std::uint32_t inside = s.add(std::move(k), 0, "Inside");
+    s.node(s.solid).kind.AsSurface()->inside = inside;
+    c.change(s, inside, *s.node(s.solid).kind.AsSurface());
+    ir::Diagnostics d;
+    const auto built = ir::build_package(s.wire(), d);
+    const auto open = built ? ir::parse_container(built->file, ir::Verify::Full, d) : std::nullopt;
+    const bool made = open && SceneEvaluator::create(*open, d);
+    EXPECT_EQ(made, !*c.what) << c.what << ": " << messages(d);
+    EXPECT_NE(messages(d).find(c.what), std::string::npos) << c.what << ": " << messages(d);
+    EXPECT_NE(messages(d).find(c.code), std::string::npos) << c.what << ": " << messages(d);
+  }
+}
+
 }  // namespace
 }  // namespace palladion::eval::test

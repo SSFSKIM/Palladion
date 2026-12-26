@@ -1069,6 +1069,7 @@ bool Preparer::node(std::uint32_t i) {
     case S::NodeKind::SoftPicture:
     case S::NodeKind::ImagePaint:
     case S::NodeKind::Shader:
+    case S::NodeKind::Inside:
     case S::NodeKind::ShaderValue:
     case S::NodeKind::FieldPaint:
     case S::NodeKind::FieldSet:
@@ -1171,15 +1172,28 @@ bool Preparer::paints(std::uint32_t i) {
                         (e_.nodes[i].parent >= 0 && e_.nodes[std::size_t(e_.nodes[i].parent)].sourced);
   const S::Path2D* path = comp_->nodes()->Get(i)->kind_as_Path2D();
   const S::Surface* surface = comp_->nodes()->Get(i)->kind_as_Surface();
-  if (const std::uint32_t shader = material_of(*comp_->nodes()->Get(i)); shader != 0xFFFFFFFFu) {
+  if (const std::uint32_t shader = material_of(*comp_->nodes()->Get(i)), inside = inside_of(*comp_->nodes()->Get(i)); shader != 0xFFFFFFFFu || inside != 0xFFFFFFFFu) {
     NodePrep& p = e_.nodes[i];
-    e_.materials = true;
-    p.shader = std::int32_t(shader);
-    for (const std::uint32_t s : shaders_of(*comp_, shader))
-      for (const std::uint32_t c : e_.nodes[s].children)
+    const auto values = [&](std::uint32_t of) {
+      for (const std::uint32_t c : e_.nodes[of].children)
         if (e_.nodes[c].kind == S::NodeKind::ShaderValue) p.shader_values.push_back(c);
-    for (const std::uint32_t f : fields_of(*comp_, shader)) p.shader_values.push_back(f);
+    };
+    const auto takes = [&](std::uint32_t of) {
+      e_.materials = true;
+      for (const std::uint32_t s : shaders_of(*comp_, of)) values(s);
+      for (const std::uint32_t f : fields_of(*comp_, of)) p.shader_values.push_back(f);
+    };
+    if (shader != 0xFFFFFFFFu) p.shader = std::int32_t(shader), takes(shader);
+    if (inside != 0xFFFFFFFFu) {
+      p.inside = std::int32_t(inside), values(inside);
+      for (const std::uint32_t c : e_.nodes[inside].children)
+        if (const S::ShaderValue* v = comp_->nodes()->Get(c)->kind_as_ShaderValue())
+          for (std::size_t k = 0; k < 3; ++k)
+            if (v->field() && v->field()->string_view() == std::array{"color", "way", "light"}[k]) p.inside_values[k] = c;
+    }
+    if (const std::uint32_t matter = matter_of(*comp_, *comp_->nodes()->Get(i)); matter != 0xFFFFFFFFu) p.matter = std::int32_t(matter), takes(matter);
     std::sort(p.shader_values.begin(), p.shader_values.end());
+    p.shader_values.erase(std::unique(p.shader_values.begin(), p.shader_values.end()), p.shader_values.end());
   }
   if (!path && !(surface && surface->maps())) return true;
   bool ok = true;
@@ -1592,6 +1606,9 @@ bool Preparer::geometry(std::uint32_t i) {
       p.double_sided = s.double_sided();
       p.casts_shadows = s.casts_shadows();
       p.body = s.body(), p.body_with = s.body_with();
+      if (const auto* rest = s.at_rest())  // columns
+        for (std::uint32_t c = 0; c < 4; ++c)
+          for (std::uint32_t r = 0; r < 3; ++r) p.at_rest[4 * r + c] = rest->Get(3 * c + r);
       if (s.color_by() && !color_by(i, *s.color_by())) return false;
       if (const S::SurfaceLines* l = s.lines(); l && s.shader() == 0xFFFFFFFFu)  // a shader gives all of a look
         p.lines = NodePrep::LinesPrep{l->u(), l->v(), {float(l->color()->x()), float(l->color()->y()), float(l->color()->z()), float(l->opacity())}, float(l->width())};

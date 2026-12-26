@@ -333,20 +333,21 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
     std::vector<float> box;
     for (std::uint32_t node = 0; node < comp.nodes()->size(); ++node) {
       const S::Node* n = comp.nodes()->Get(node);
-      if (const S::Surface* s = n->kind_as_Surface(); s && s->shader() != 0xFFFFFFFFu && eval::baked_shader(pkg, s->shader()) == std::int64_t(row)) {
+      const auto made_of = [&](std::uint32_t shader) { return shader != 0xFFFFFFFFu && eval::baked_shader(pkg, shader) == std::int64_t(row); };
+      if (const S::Surface* s = n->kind_as_Surface(); s && (made_of(s->shader()) || made_of(eval::matter_of(comp, *n)))) {
         const auto own = eval::surface_extent(*container, *scene, node);
         if (!own) {
           known = false;
           continue;
         }
         if (box.empty()) box = {INFINITY, INFINITY, INFINITY, -INFINITY, -INFINITY, -INFINITY};
-        const eval::AtRest rest = eval::kAtRest;
-        for (int corner = 0; corner < 8; ++corner)
-          for (int r = 0; r < 3; ++r) {
-            double at = rest[std::size_t(4 * r + 3)];
-            for (int a = 0; a < 3; ++a) at += rest[std::size_t(4 * r + a)] * (*own)[std::size_t(a + (corner >> a & 1) * 3)];
-            box[std::size_t(r)] = std::min(box[std::size_t(r)], float(at)), box[std::size_t(3 + r)] = std::max(box[std::size_t(3 + r)], float(at));
-          }
+        for (const eval::AtRest& rest : eval::at_rest_in(*scene, node))
+          for (int corner = 0; corner < 8; ++corner)
+            for (int r = 0; r < 3; ++r) {
+              double at = rest[std::size_t(4 * r + 3)];
+              for (int a = 0; a < 3; ++a) at += rest[std::size_t(4 * r + a)] * (*own)[std::size_t(a + (corner >> a & 1) * 3)];
+              box[std::size_t(r)] = std::min(box[std::size_t(r)], float(at)), box[std::size_t(3 + r)] = std::max(box[std::size_t(3 + r)], float(at));
+            }
         continue;
       }
       const S::Density* a = n->kind_as_Density();

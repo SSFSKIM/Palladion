@@ -72,4 +72,4 @@
 # 71 (the number is given at the merge): what a body is made of, by a shader: ShaderPoint.Matter, and the fields of a BakedShader
 #     that Params doesn't declare. And what a body names as its inside: Inside, Surface.inside, Surface.at_rest and RestSize.
 version = 71
-fingerprint = "0000000000000000000000000000000000000000000000000000000000000000"
+fingerprint = "bb694fb9725bb77e855d9b9bbd5bac6479d14d4f920949d6a0051d17ba2e9a02"

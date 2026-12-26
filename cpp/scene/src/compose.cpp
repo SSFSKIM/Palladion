@@ -120,7 +120,7 @@ std::shared_ptr<const FrameDescription> without_light(std::shared_ptr<const Fram
   for (Scene3::Placed& p : dark->runs)
     if (shaded(p)) {
       BlockArray<Draw3> plain = p.run->draws;
-      for (Draw3& draw : plain) draw.shader = nullptr;
+      for (Draw3& draw : plain) draw.shader = draw.cut_shader = nullptr;
       p.run = make_run3(std::move(plain));
     }
   dark->hash = scene3_hash(*dark);

@@ -267,6 +267,7 @@ class PropertyId(object):
     Sheen = 84
     SheenRoughness = 85
     CutColor = 86
+    RestSize = 87
 
 
 # What a Read reads of a node (C3 AD6), at the instant being evaluated.
@@ -624,6 +625,7 @@ class NodeKind(object):
     FrameFinish = 40
     Footage = 41
     Cutter = 42
+    Inside = 43
 
 
 # How 2D content sits in the frame. Inherit takes the parent's; a root that
@@ -4723,6 +4725,7 @@ def ShaderEnd(builder):
 
 
 
+# (Or a value of an Inside, which says of what.)
 # The value of a field of a shader's Params, or of one element of a field that is a matrix or an array: `m[element]`, a
 # row of a matrix; the rows of an array of matrices follow one another. A child of its Shader. ShaderElement holds it, in
 # `size` numbers, 1 to 4, which is how many the field's type has. An integer takes the nearest, a bool whether it is
@@ -6871,8 +6874,46 @@ class Surface(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 4294967295
 
+    # An Inside, of a Surface that states `body`: what the body is made of below its skin; else 0xFFFFFFFF.
+    # Surface
+    def Inside(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(32))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # How its own space lies in that of the body at rest, which has metres: three columns and a place, 12 numbers; absent: the
+    # two are one. The place at rest of p is RestSize times (at_rest of p). What makes a thing is its shape, and is in here: a box's sides,
+    # a model's height; what is done to it later stretches it and isn't. One without a determinant is refused.
+    # Surface
+    def AtRest(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(34))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 8))
+        return 0
+
+    # Surface
+    def AtRestAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(34))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Float64Flags, o)
+        return 0
+
+    # Surface
+    def AtRestLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(34))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Surface
+    def AtRestIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(34))
+        return o == 0
+
 def SurfaceStart(builder):
-    builder.StartObject(14)
+    builder.StartObject(16)
 
 def SurfaceAddSourceType(builder, sourceType):
     builder.PrependUint8Slot(0, sourceType, 0)
@@ -6919,7 +6960,88 @@ def SurfaceAddBody(builder, body):
 def SurfaceAddBodyWith(builder, bodyWith):
     builder.PrependUint32Slot(13, bodyWith, 4294967295)
 
+def SurfaceAddInside(builder, inside):
+    builder.PrependUint32Slot(14, inside, 4294967295)
+
+def SurfaceAddAtRest(builder, atRest):
+    builder.PrependUOffsetTRelativeSlot(15, flatbuffers.number_types.UOffsetTFlags.py_type(atRest), 0)
+
+def SurfaceStartAtRestVector(builder, numElems):
+    return builder.StartVector(8, numElems, 8)
+
 def SurfaceEnd(builder):
+    return builder.EndObject()
+
+
+
+# What a body is made of below its skin, by the place in the body at rest. A definition, as a Shader is: only what names it uses
+# it (Surface.inside), and many may. Its ShaderValue children, each of three numbers and one at most of a field, hold for the whole
+# body and may change in time:
+#   color   linear, as a material's: what a thick piece of it sends back of even light. Absent: the surface's CutColor,
+#           where that is not stated what its skin has
+#   way     how far light goes in it before it meets something, by channel, in metres of the body at rest; 0, or absent: opaque
+#   light   linear: what it sends itself; opaque, as an Emission. Absent: as the skin glows, and with a shader by its Emission alone,
+#           which of a skin that glows by an image is nothing
+# By place they come from `shader`, and what that leaves unsaid is as they say.
+class Inside(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = Inside()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsInside(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def InsideBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # Inside
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # Inside
+    def Shader(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # How far what is thrown on inside keeps its direction, from -1 to 1 and neither: 0 to all sides alike.
+    # Inside
+    def Forward(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # With a shader: the shortest way, in metres of the body at rest, on which what it says changes, which a march steps by; 0 for
+    # a 64th of the body's longest side.
+    # Inside
+    def Finest(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+def InsideStart(builder):
+    builder.StartObject(3)
+
+def InsideAddShader(builder, shader):
+    builder.PrependUint32Slot(0, shader, 4294967295)
+
+def InsideAddForward(builder, forward):
+    builder.PrependFloat64Slot(1, forward, 0.0)
+
+def InsideAddFinest(builder, finest):
+    builder.PrependFloat64Slot(2, finest, 0.0)
+
+def InsideEnd(builder):
     return builder.EndObject()
 
 
