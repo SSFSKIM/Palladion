@@ -366,7 +366,7 @@ void register_trial(Registry& r, std::shared_ptr<Trial> t) {
     Raster places;
     places.grid = Grid::frame(), places.pattern = 0;
     view.raster = places;
-    k.id = kTake, k.stage = Stage::Frame, k.conversion = Conversion::Ingest, k.inputs = {port("surfaces"), view}, k.params = {word("nonce")};
+    k.id = kTake, k.stage = Stage::Frame, k.conversion = Conversion::Composite, k.inputs = {port("surfaces"), view}, k.params = {word("nonce")};
     Raster raster;
     raster.grid = Grid::frame();
     k.output = fixed({Domain::DisplayLinear, Structure::PerPixel, Coverage::None, raster});

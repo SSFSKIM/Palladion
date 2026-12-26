@@ -57,7 +57,7 @@ constexpr U kGroup = 1u << 13;  // points to a dispatch
 
 void register_study(Registry& r, std::shared_ptr<Ask> ask) {
   NodeKind k;
-  k.id = kStudy, k.stage = Stage::Frame, k.conversion = Conversion::Ingest;
+  k.id = kStudy, k.stage = Stage::Frame, k.conversion = Conversion::Composite;
   PortDecl surfaces, scene, picture;
   surfaces.name = "surfaces", surfaces.list = true, surfaces.optional = true, scene.name = "scene", scene.structure = Structure::Records, scene.list = true, scene.optional = true;
   picture.name = "view", picture.domain = Domain::BackdropTriple, picture.structure = Structure::PerSample, picture.coverage = Coverage::TripleW;
