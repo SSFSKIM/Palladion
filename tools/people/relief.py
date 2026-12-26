@@ -2,13 +2,16 @@
 normal at each place of its picture, and `leaning` writes that down as a normal map of the thin one (as the engine reads one on a mesh that bends:
 by each triangle's own way of u, laid across the smooth normal)."""
 import ctypes
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 from scipy.ndimage import distance_transform_edt
+from scipy.spatial import cKDTree
 
 import seen as S
 from palladion.figures.draft import _pieces
 from people import Mesh
+from wrap import _closest
 
 unit = lambda v: v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-12)  # noqa: E731
 
@@ -50,6 +53,82 @@ def upright(m, size=2048):
     return filled(out.reshape(size, size, 3), on.reshape(size, size))
 
 
+def unwrapped(P, T, size):
+    """A picture's places for each corner of these triangles, new ones that don't overlap, with room between the pieces."""
+    import xatlas
+
+    a, pack, cut = xatlas.Atlas(), xatlas.PackOptions(), xatlas.ChartOptions()
+    a.add_mesh(P.astype(np.float32), T.astype(np.uint32))
+    pack.padding, pack.resolution, pack.bilinear = 4, size, True
+    cut.max_cost, cut.max_iterations = 4.0, 2
+    a.generate(cut, pack)
+    back, F, uv = a[0]
+    assert (back[F] == T).all()
+    return uv[F].astype(np.float64)
+
+
+def across(m, X, N, chunk=400000):
+    """The place on a dense mesh next to each point `X` on the side that `N` looks to: which triangle, the shares of its corners."""
+    P, T = m.P.astype(np.float32), S.triangles(m)[0]
+    n = S.normals(m.P, T).astype(np.float32)
+    corner = np.argsort(T.ravel(), kind="stable")
+    many = np.bincount(T.ravel(), minlength=len(P))
+    first = np.r_[0, np.cumsum(many)[:-1]]
+    about = np.stack([corner[np.minimum(first + np.minimum(i, np.maximum(many - 1, 0)), len(corner) - 1)] // 3 for i in range(8)], 1)
+    used = np.unique(T)
+    tree = cKDTree(P[used])
+
+    def some(i):
+        x, d = X[i:i + chunk].astype(np.float32), N[i:i + chunk]
+        k = used[tree.query(x, 4)[1]]
+        ok = np.einsum("nkj,nj->nk", n[k], d) > .15
+        r = np.arange(len(x))
+        two = about[k[r, ok.argmax(1)]]
+        a, b, c = (P[T[two, j]] for j in range(3))
+        s = _closest(x[:, None], a, b, c)
+        far = np.linalg.norm((np.stack([a, b, c], 2) * s[..., None]).sum(2) - x[:, None], axis=2)
+        j = far.argmin(1)
+        return two[r, j], s[r, j]
+    with ThreadPoolExecutor(6) as pool:
+        out = list(pool.map(some, range(0, len(X), chunk)))
+    return np.concatenate([o[0] for o in out]), np.concatenate([o[1] for o in out])
+
+
+def baked(dense, thin, size):
+    """A thin mesh with pictures of its own: the dense one's colours, gloss and flesh, and its shape as a leaning of the normal."""
+    T = S.triangles(thin)[0]
+    uv = unwrapped(thin.P, T, size)
+    t, at, share = _drawn(T, uv, size)
+    n, along, over = _frame(thin.P, T, uv, t, share, S.normals(thin.P, T))
+    TD, uvD = S.triangles(dense)
+    k, s = across(dense, (thin.P[T[t]] * share[..., None]).sum(1), n)
+    there = (uvD[k] * s[..., None]).sum(1)
+    m, al, ov = _frame(dense.P, TD, uvD, k, s, S.normals(dense.P, TD))
+    if "relief" in dense.pictures:
+        lean = S.looked_up(dense.pictures["relief"], there) / 127.5 - 1
+        m = unit(al * lean[:, :1] + ov * lean[:, 1:2] + m * np.maximum(lean[:, 2:], .15))
+    on = np.zeros(size * size, bool)
+    on[at] = True
+    to = distance_transform_edt(~on.reshape(size, size), return_distances=False, return_indices=True)
+
+    def picture(values):
+        out = np.zeros((size * size, values.shape[1]), np.uint8)
+        out[at] = np.clip(values + .5, 0, 255).astype(np.uint8)
+        return out.reshape(size, size, -1)[to[0], to[1]]
+    pictures = {}
+    for q, im in dense.pictures.items():
+        if q in ("relief", "gloss", "upright", "normal"):
+            continue
+        if im.shape[0] < 16:
+            pictures[q] = im
+            continue
+        one = picture(S.looked_up(im if im.ndim == 3 else np.repeat(im[..., None], 3, 2), there))
+        pictures[q] = one if im.ndim == 3 else one[::2, ::2, 0]
+    lean = unit(np.stack([(m * along).sum(1), (m * over).sum(1), np.maximum((m * n).sum(1), .12)], 1))
+    pictures["normal"] = picture(lean * 127.5 + 127.5)
+    return Mesh(thin.P, np.c_[T, T[:, 2]], np.concatenate([uv, uv[:, 2:]], 1), thin.W, thin.keys, thin.look, pictures, thin.divide)
+
+
 def filled(picture, on):
     i, j = distance_transform_edt(~on, return_distances=False, return_indices=True)
     return picture[i, j]
@@ -68,15 +147,17 @@ def leaning(m, normals):
     return filled(out.reshape(size, size, 3), on.reshape(size, size))
 
 
-def thinned(m, triangles, keep=(), bones=.6, bends=.8, lock=None):
+def thinned(m, triangles, keep=(), bones=.6, bends=.8, lock=None, picture=True):
     """A mesh with so many triangles, its points some of the old ones. More of them stay where the surface bends, where a joint is, and where the
-    shapes `keep` move it; `lock`: points that stay in any case."""
+    shapes `keep` move it; `lock`: points that stay in any case; `picture`: whether the borders of its picture's pieces stay, or it gets a new one."""
     import meshoptimizer as mo
     import meshoptimizer._loader
 
     T, uv = S.triangles(m)
     if len(T) <= triangles:
         return m
+    if not picture:
+        uv = np.zeros_like(uv)
     key = np.concatenate([T.reshape(-1, 1), np.round(uv.reshape(-1, 2) * 65536).astype(np.int64)], 1)
     U, first, back = np.unique(key, axis=0, return_index=True, return_inverse=True)
     at, uv1 = U[:, 0], uv.reshape(-1, 2)[first]
@@ -104,24 +185,28 @@ def thinned(m, triangles, keep=(), bones=.6, bends=.8, lock=None):
     return Mesh(m.P[used], np.c_[F, F[:, 2]], np.concatenate([q, q[:, 2:]], 1), {k: w[used] for k, w in m.W.items()}, {k: d[used] for k, d in m.keys.items()}, m.look, m.pictures, m.divide)
 
 
-#: How many triangles of a figure go to what: three quarters to the head, which is seen nearest, a third of them to the lids and the lips.
-SHARE = {"face": 14000, "head": 12000, "figure": 12000, "hand.L": 1600, "hand.R": 1600, "teeth_base": 900, "eye.L": 700, "eye.R": 700, "cornea.L": 400, "cornea.R": 400}
+#: How many triangles of a figure go to what: two thirds to the head, which is seen nearest, a third of them to the lids and the lips. Hair of many
+#: small locks has many triangles when it is generated, and so it keeps more: a share of what it had, no fewer and no more than so many.
+SHARE = {"face": 14000, "head": (.15, 10000, 24000), "figure": 12000, "hand.L": 1600, "hand.R": 1600, "teeth_base": 900, "eye.L": 700, "eye.R": 700, "cornea.L": 400, "cornea.R": 400}
 MOVES = ("eyeBlinkLeft", "eyeBlinkRight", "jawOpen", "mouthSmileLeft", "mouthSmileRight")
 
 
 def light(meshes, much=1.0, size=2048, log=print):
-    """The meshes of a figure in few triangles, with what is lost in their normal maps. `much` times as many as `SHARE` says."""
+    """The meshes of a figure in few triangles, with what is lost in their normal maps. `much` times as many as `SHARE` says. The generator's pictures are
+    of a thousand small pieces, whose borders neither thin well nor hide where they are cut across: its meshes get pictures of their own."""
     out, was, now = {}, 0, 0
     for k, m in meshes.items():
         n = len(S.triangles(m)[0])
-        if k in SHARE and n > SHARE[k] * much:
-            up = m.pictures.get("upright")
-            seen = k in ("face", "head", "figure", "hand.L", "hand.R")
-            if seen and up is None:
-                up = upright(m, size if not k.startswith("hand") else 512)
-            m = thinned(m, int(SHARE[k] * much), MOVES if k == "face" else ())
-            if seen:
-                m.pictures = {**{q: p for q, p in m.pictures.items() if q != "upright"}, "normal": leaning(m, up)}
+        to = SHARE.get(k, n)
+        to = int(much * (to if np.isscalar(to) else np.clip(to[0] * n, *to[1:])))
+        if k in SHARE and n > to:
+            new = k in ("head", "figure")
+            thin = thinned(m, to, MOVES if k == "face" else (), picture=not new)
+            if new:
+                thin = baked(m, thin, size)
+            elif k in ("face", "hand.L", "hand.R"):
+                thin.pictures = {**thin.pictures, "normal": leaning(thin, upright(m, size if k == "face" else 512))}
+            m = thin
         out[k] = m
         was, now = was + n, now + len(S.triangles(m)[0])
     log(f"{was} triangles become {now}")

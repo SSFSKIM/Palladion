@@ -277,6 +277,71 @@ def drawn_over(m, by, ok, edge, soft):
     return D
 
 
+class Collar:
+    """Where the head ends and what is worn below it begins, on the figure `M` and on the head `HM` that was generated close: the shortest way round the
+    neck that keeps to creases and to where the colour changes. What is below is the body's, so that two pictures of one collar never lie in each other."""
+
+    def __init__(self, M, HM, face, top, height):
+        """`top(X)`: above 0 where the head's mesh may be the one that shows."""
+        self.face, self.height, self.chin, L = face, height, face.at[152][2], face.at
+        self.bare = np.median(W._lab(face.colours[face.skin > .9]), 0)
+        self.heads, self.trees = {}, {}
+        over = lambda X, t: (X[:, 2] > L[14][2]) & (t > 0)  # noqa: E731
+        t = top(M.P)
+        self._cut("M", M, over(M.P, t), t < 0)
+        d, t = self.far(HM.P, "M"), top(HM.P)
+        self._cut("HM", HM, over(HM.P, t) | (d > .012 * height) & (t > 0), (t < 0) | (d < -.012 * height))
+
+    def _cut(self, which, m, head, body):
+        from scipy.sparse.csgraph import breadth_first_order, maximum_flow
+
+        T, lab = S.triangles(m)[0], W._lab(face_colours(m))
+        N = S.normals(m.P, T)
+        E = np.unique(np.sort(np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]]), 1), axis=0)
+        a, b = E.T
+        v = m.P[b] - m.P[a]
+        far = np.linalg.norm(v, axis=1) + 1e-9
+        alike = np.exp(-(np.linalg.norm((lab[a] - lab[b]) / (1.6, 1, 1), axis=1) / 9) ** 2)
+        flat = np.exp(-(np.maximum(-((N[b] - N[a]) * v).sum(1) / far, 0) / .35) ** 2)
+        jaw = 1 + 4 * np.clip((m.P[E, 2].mean(1) - self.chin + .012 * self.height) / (.008 * self.height), 0, 1)  # not along the jaw's own crease
+        w = far * (.05 + .95 * alike * flat) * jaw
+        at = np.where(head, 0, np.where(body, 1, 2))
+        free = np.nonzero(at == 2)[0]
+        at[free] = 2 + np.arange(len(free))
+        i, j = at[a], at[b]
+        k = (i != j) & ~((i < 2) & (j < 2))
+        w = np.maximum((w[k] / np.median(far) * 1000).astype(np.int32), 1)
+        G = coo_matrix((np.r_[w, w], (np.r_[i[k], j[k]], np.r_[j[k], i[k]])), (len(free) + 2,) * 2, dtype=np.int32).tocsr()
+        left = G - maximum_flow(G, 0, 1).flow
+        left.data[left.data < 0] = 0
+        left.eliminate_zeros()
+        mine = np.zeros(len(free) + 2, bool)
+        mine[breadth_first_order(left, 0, return_predecessors=False)] = True
+        self.heads[which] = mine[at]
+        self.moved(which, m.P)
+
+    def moved(self, which, P):
+        on = self.heads[which]
+        self.trees[which] = cKDTree(P[on]), cKDTree(P[~on])
+
+    def far(self, X, which):
+        """How far places are from the border, above 0 on the head's side."""
+        a, b = (t.query(X)[0] for t in self.trees[which])
+        return np.where(a < b, b, -a)
+
+    def of(self, m, which, hair):
+        """What of a mesh is worn there and stands on the shoulders, 0 to 1."""
+        skin = np.clip(1.6 - np.linalg.norm((W._lab(face_colours(m)) - self.bare) / (40, 11, 11), axis=1), 0, 1)
+        x = self.far(m.P, which)
+        long = np.mean(hair[np.abs(x) < .008 * self.height] > .6) > .25  # hair that goes over the border; a white shirt is like white hair too
+        out = np.clip(.5 - x / (.006 * self.height), 0, 1) * (1 - skin) * (1 - np.clip(hair * 1.5, 0, 1) * long)
+        out *= np.clip((self.chin + .005 * self.height - m.P[:, 2]) / (.02 * self.height), 0, 1)
+        _, mean = bound._joined(m)
+        for _ in range(4):
+            out = .5 * out + .5 * (mean @ out)
+        return out
+
+
 def without(m, gone):
     """A mesh without some of its faces."""
     F, uv = m.F[~gone], m.uv[~gone]
@@ -493,13 +558,18 @@ def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=Non
     if locks is not None:
         tone = np.median(W._lab(face.colours[locks > .9]), 0)
         HM = finish.combed(HM, np.clip(1.8 - np.linalg.norm((W._lab(face_colours(HM)) - tone) / (30, 14, 14), axis=1), 0, 1), face.wide, face.mesh, log)
-    fH = of_top(HM.P, of_head(HM.P))
+    worn = Collar(M, HM, face, lambda X: of_top(X, of_head(X)), height)
+    unit = .3 * half
+    fH = worn.far(HM.P, "HM") / unit
     t = np.clip(1.1 - 1.1 * fH, 0, 1)
     t = t * t * (3 - 2 * t)
     c, s = W.nearest(M.P, TM, HM.P)
     there = (M.P[c] * s[..., None]).sum(1)
     ok = np.linalg.norm(there - HM.P, axis=1) < .035 * height
     HM.P = HM.P + drawn_over(HM, there - HM.P, ok & (np.einsum("ni,ni->n", (S.normals(M.P, TM)[c] * s[..., None]).sum(1), S.normals(HM.P, S.triangles(HM)[0])) > .3), (fH <= .02) & (fH > -.4), (fH > .02) & (fH < 1))
+    worn.moved("HM", HM.P)
+    alike = W._lab(face_colours(HM)) - (W._lab(face_colours(M))[c] * s[..., None]).sum(1)
+    t = t * np.clip(2 - np.linalg.norm(alike / (30, 14, 14), axis=1), 0, 1)  # skin into skin; a neck in a collar keeps its colour and turns in it
     paint.led_into(HM, t * ok, M, TM)
     # Hair has the head's bones and its own, the rest that of our body as far as the figure's inside leads to it; where head and body meet they go alike.
     tone = np.median(W._lab(face.colours[locks > .9]), 0) if locks is not None else None
@@ -520,15 +590,8 @@ def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=Non
     for m in (M, HM):
         m.W = {"#bones": bound.by_surface(m, Q, W.skin_triangles(), D, names, inside, np.clip(told, -1, 1) if m is M else None), "#hair": like(m), "#skin": fleshy(m), "#on": np.full(len(m.P), -1)}
         # Clothes at the neck stand on the shoulders: a collar, a tie, a helmet's ring don't stretch when the head goes up.
-        # What is of the chin's own colour there is a beard and goes with it.
-        lab_, chin = W._lab(face_colours(m)), face.at[152]
-        beard = np.median(lab_[np.argsort(np.linalg.norm(m.P - chin, axis=1))[:40]], 0)
-        worn = (1 - m.W["#skin"]) * (1 - np.clip(m.W["#hair"] * 1.5, 0, 1)) * np.clip(np.linalg.norm((lab_ - beard) / (2.5, 1, 1), axis=1) / 10 - 1, 0, 1) * np.clip((chin[2] + .005 * height - m.P[:, 2]) / (.02 * height), 0, 1)
-        _, mean = bound._joined(m)
-        for _ in range(4):
-            worn = .5 * worn + .5 * (mean @ worn)
         necks = [at[n] for n in ("neck01", "neck02", "neck03", "head")]
-        go = m.W["#bones"][:, necks] * (.9 * worn)[:, None]
+        go = m.W["#bones"][:, necks] * (.9 * worn.of(m, "M" if m is M else "HM", m.W["#hair"]))[:, None]
         m.W["#bones"][:, necks] -= go
         m.W["#bones"][:, at["spine01"]] += go.sum(1)
         for j, b in enumerate(more):
@@ -548,7 +611,7 @@ def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=Non
         off[:len(M0.P)] |= one.gone
         log(f"{'left' if s == 'L' else 'right'} hand: ours, {'out of a sleeve' if one.sleeve else 'on a bare arm'}, for {one.gone.sum()} points")
     # Where head and body meet the head's edge goes under the body's skin and the body's under the head's: one line parts them.
-    fH, fM = of_top(HM.P, of_head(HM.P)), of_top(M.P, of_head(M.P))
+    fH, fM = worn.far(HM.P, "HM") / unit, worn.far(M.P, "M") / unit
     TM, TH = S.triangles(M)[0], S.triangles(HM)[0]
     NM, NH, d = S.normals(M.P, TM), S.normals(HM.P, TH), .0006 * height
     near = np.nonzero((fM > -.02) & (fM < .5) & (M.W["#on"] < 0))[0]
@@ -558,8 +621,8 @@ def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=Non
     D_, ok_ = np.zeros_like(M.P), np.zeros(len(M.P), bool)
     D_[near], ok_[near] = to, ok
     M.P = M.P + drawn_over(M, D_, ok_, (fM >= .05) & (fM < .5), (fM > -.35) & (fM < .05) & (M.W["#on"] < 0))
-    HM.P = HM.P - NH * (d * np.clip(1 - 2 * fH / .06, 0, 1.5) * (HM.W["#on"] < 0))[:, None]
-    HM, body = pieces(without(HM, fH[HM.F[:, :3]].max(1) < 0), 60), pieces(without(M, (fM[M.F[:, :3]].min(1) > .06) | off[M.F].any(1)), 60)
+    HM.P = HM.P - NH * (d * np.clip(1 - 2 * fH / .06, 0, 4) * (HM.W["#on"] < 0))[:, None]
+    HM, body = pieces(without(HM, fH[HM.F[:, :3]].max(1) < -.2), 60), pieces(without(M, (fM[M.F[:, :3]].min(1) > .06) | off[M.F].any(1)), 60)
     keys, likes = {k: OURS(d) for k, d in p.shapes.items() if ".mid" not in k}, []
     for m, kk in ((HM, keys), (body, {})):
         on, bones = m.W["#on"], m.W["#bones"] * (m.W["#on"] < 0)[:, None]
@@ -591,9 +654,10 @@ def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=Non
     paint.skin_of_face(h.face, face)
     for m in (h.face, *(v.mesh for v in ours.values())):
         m.pictures["flesh"] = np.full((8, 8), 255, np.uint8)
-    p.flesh = face.wide / .145
+    p.flesh, p.lit = face.wide / .145, ["face", "head", "figure", "neck", *ours]
+    p.under = cloth.under(Q, D[:, :len(DA[0])], list(p.rig[0])[:len(DA[0])], [HM, body, h.face], log=log)
+    p.meshes["neck"] = cloth.neck(p.under, face, paint.rgb(.5 * flesh + .5 * np.median(W._lab(face_colours(HM))[(fleshy(HM) > .5) & (HM.P[:, 2] < face.at[152][2])], 0)))
     p.parts = cloth.parts(body, W._lab(face_colours(body)), likes[1][1], joints, height, wear, log)
-    p.under = Q, D[:, :len(names)] if D.shape[1] >= len(names) else D
     play.rested([h.face, HM, *(m for m in p.meshes.values() if m.keys)], rest)
     log(f"a face of {len(h.face.F)}, a head of {len(HM.F)}, a body of {len(body.F)} faces")
     return p, {"face": h.face, "head": HM, "figure": body, **{k: v.mesh for k, v in ours.items()}, **p.meshes}, sk, face
@@ -630,12 +694,11 @@ def main():
         with open(a.keep, "wb") as f:
             pickle.dump((p.under, p.parts, meshes, names), f)
     was = meshes["figure"].P, S.triangles(meshes["figure"])[0]
-    under = cloth.under(*p.under, list(B.rig_of(B.base()[0])[0]), [meshes[k] for k in ("head", "figure")], log=say)
     if a.much:
         meshes = relief.light(meshes, a.much, log=say)
     meshes["figure"].parts = p.parts[0], cloth.told_again(was, p.parts[1], meshes["figure"])
     write_figure(a.out, meshes, names, ups, OURS(heads))
-    np.savez_compressed(a.out / f"{a.out.name}.under.npz", **under)
+    np.savez_compressed(a.out / f"{a.out.name}.under.npz", **p.under)
     p.name = a.out.name
     (a.out / f"{a.out.name}.card.toml").write_text(p.card(surface, inside=["teeth_base", "teeth_row", "tongue01"]))
     say("written", a.out)

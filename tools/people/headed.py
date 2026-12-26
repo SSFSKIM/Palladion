@@ -184,6 +184,11 @@ class Headed:
         # Where the two can't be laid on each other (a lash modelled as a wedge), ours goes over from one side to the other without a step.
         by = ramp * filled(up * np.where(up < 0, 1, paint) * (ramp > 0), (ramp > 0) & ~ok, A)
         lift = np.where(paint > .5, 0.0, -.006) * free * (up < .004)  # under hair ours keeps below it
+        # Round the eyes a generator models lashes, wedges and folds: there ours takes the large shape only and keeps its own small one.
+        calm, soft = by, W_EASE((.13 - of_rim) / .05)
+        for _ in range(40):
+            calm = .3 * calm + .7 * (A @ calm)
+        by = by * (1 - soft) + np.clip(calm, -.012, .006) * soft
         for _ in range(2):
             by, lift = .5 * by + .5 * (A @ by), .5 * lift + .5 * (A @ lift)
         Q = Q + n * ((by + lift) * wide)[:, None]
@@ -267,7 +272,15 @@ class Headed:
         front = T[~inner[T].any(1)]
         lining = np.asarray(M @ W.lining()[used].astype(float))
         front = front[lining[front].max(1) < .5]
-        flat, folds = unfolded(Q, front, A, ~inner & (lining < .5) & (of_rim > .012) & (eyed(Q) < 2.4))
+        may = ~inner & (lining < .5) & (eyed(Q) < 2.4)
+        # Beside the outer corner, where generated lashes end in a wedge, the skin hangs smooth between the rim and the temple.
+        wedge = np.zeros(len(Q), bool)
+        for mid, half in eyes:
+            v = (Q - mid)[:, [0, 2]] * (np.sign(mid[0]), 1)
+            wedge |= may & (v[:, 0] > .8 * half[0]) & (np.hypot(v[:, 0] - half[0], v[:, 1]) < .30 * half[0]) & (np.abs(Q[:, 1] - mid[1]) < 1.6 * half[0])
+        wedge &= of_rim > .005
+        hung = filled(Q, wedge, A)
+        flat, folds = unfolded(hung, front, A, may & (of_rim > .012))
         d = flat - Q
         far = np.linalg.norm(d, axis=1)
         log(f"{folds} points of folds by the eyes drawn flat, by {far.max() * 1000:.1f} mm at most")
@@ -279,13 +292,21 @@ class Headed:
         least = np.asarray(M @ W.over_ball()[used])
         for side, s in (("Left", "L"), ("Right", "R")):
             by = lambda a, lower=1.0: moves[s].moved(Q, a, least, lining, lower) - Q  # noqa: B023, E731
-            kk["eyeBlink" + side] = by(1)
-            kk[f"eyeBlink{side}.mid"] = by(.5) - kk["eyeBlink" + side] / 2
+            one, half_ = (unfolded(Q + by(x), front, A, may & (of_rim > .006), 2)[0] - Q for x in (1, .5))
+            kk["eyeBlink" + side] = one
+            kk[f"eyeBlink{side}.mid"] = half_ - one / 2
             t, h_, _ = moves[s].polar(Q)
             under = np.interp(t, moves[s].t, (moves[s].hu + moves[s].hl) / 2) > h_
             for n, a in lids[s].part.items():
                 if n + side in kk:
                     kk[n + side] = by(a, 0) + kk[n + side] * under[:, None]
+        # The pouch behind the lids shows nowhere through the skin.
+        pouch = np.nonzero((inner | (lining > .5)) & (eyed(Q) < 3) & (of_rim > .012))[0]
+        tp, sp = W.nearest_of(Q, front, Q[pouch])
+        out = ((Q[pouch] - (Q[front[tp]] * sp[..., None]).sum(1)) * (S.normals(Q, front)[front[tp]] * sp[..., None]).sum(1)).sum(1) > -.004 * wide
+        bad = np.zeros(len(Q), bool)
+        bad[pouch[out]] = True
+        G, MU = G[~bad[G].any(1)], MU[~bad[G].any(1)]
         self.rims, on_rims = {s: lines[i, 0] for i, s in enumerate("LR")}, {k: on(d) for k, d in kk.items()}
         self.rims_go = {s: {k: d[i, 0] for k, d in on_rims.items()} for i, s in enumerate("LR")}
         self.face = Mesh(Q, G, MU, {n: DW[:, i] for i, n in enumerate(names) if DW[:, i].max() > 1e-3}, kk, dict(rough=.5, picture="skin"), {"skin": skin_picture}, divide=0)
@@ -305,7 +326,8 @@ class Headed:
         cut |= (over_brow < .05) & (deep > .2) & (over < .035) & (over > np.where(deep > 1.2, -1, .001)) & (dist < .06) & ~within  # a modelled brow: ours is painted and moves
         dark = face.colours[FT[idx]].mean(1)
         dark = dark.mean(1) < .72 * np.median(face.colours[c.ravel()].mean(1)[(of_rim[:, None] > .1).repeat(3, 1).ravel() & (skinny[:, None] > .8).repeat(3, 1).ravel()])
-        cut |= (eyed(mid[idx], .02 * wide) < 1.6) & (deep > 1.2) & (over < .05) & (dist < .08)  # nothing of the generated lids stays before ours
+        cut |= (eyed(mid[idx], .02 * wide) < 2.0) & (deep > .5) & (over < .05) & (dist < .08)  # nothing of the generated lids stays before ours
+        cut |= (eyed(mid[idx], .02 * wide) < 1.6) & (dist < .12) & (over > -.03)  # ours is there, whatever stands over it
         cut |= dark & (eyed(mid[idx], .02 * wide) < 1.35) & (dist < .12) & (deep > .5)  # painted and modelled lashes
         cut |= dark & (eyed(mid[idx], .02 * wide) < 1.7) & (over < .03) & (dist < .05) & (deep > 1.2)
         # Hair over the forehead stays, or its edge is torn: it lies before our skin there.

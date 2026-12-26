@@ -142,14 +142,19 @@ def tuned(P, keys, log=print):
     low, tongue, up = part("lower-teeth"), part("tongue"), part("upper-teeth")
     size = W.size_of(P)
     bag = np.nonzero(W._bag())[0]
+    # The lower lip's edge: what goes with the jaw and is then highest in the middle. (The detector's mark for it lies on the upper lip of a shut mouth.)
+    skin, J = np.unique(W.skin_faces()), OURS(keys["jawOpen"])
+    lo = skin[(np.abs(P[skin, 0] - L[17, 0]) < .1 * wide) & (np.linalg.norm(P[skin] - L[17], axis=1) < 1.3 * lips) & (np.linalg.norm(J[skin], axis=1) > .6 * np.linalg.norm(J[skin[np.linalg.norm(P[skin] - L[17], axis=1).argmin()]]))]
+    lo = lo[P[lo, 1] < P[lo, 1].min() + .010 * size]
+    edge = lo[(P + J)[lo, 2].argmax()]
     for n in ("jawOpen", "mouthFunnel", "mouthPucker", "mouthLowerDownLeft", "mouthLowerDownRight", "mouthShrugLower", "mouthRollLower", "jawForward"):
         D = OURS(keys[n])
-        M = marks(P + D)
         T = P + D
-        mid = lambda i: i[np.abs(T[i, 0] - M[14, 0]) < .16 * wide]  # noqa: E731
+        lip = T[edge]
+        mid = lambda i: i[np.abs(T[i, 0] - lip[0]) < .16 * wide]  # noqa: E731
         q = mid(low)
-        back = max(0.0, M[14, 1] + .0022 * size - T[q, 1].min())
-        down = (M[14, 2] + .0014 * size - T[q, 2].max()) if n == "jawOpen" else 0.0
+        back = max(0.0, lip[1] + .0022 * size - T[q, 1].min())
+        down = (lip[2] + .0035 * size - T[q, 2].max()) if n == "jawOpen" else 0.0
         D[low] += (0, back, down)
         deep = np.clip((T[bag, 2].max() - T[bag, 2]) / max(np.ptp(T[bag, 2]), 1e-6), 0, 1)  # the floor of the bag with them
         D[bag] += np.stack([0 * deep, back * deep, min(down, 0) * deep], 1)

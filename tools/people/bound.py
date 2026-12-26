@@ -126,6 +126,17 @@ def by_surface(m, P, T, W0, names, inside=None, told=None, ask=False):
     return X / np.maximum(X.sum(1, keepdims=True), 1e-9)
 
 
+def large(m, on, least):
+    """Of the points that are `on` those that hang together with no fewer than so many."""
+    from scipy.sparse.csgraph import connected_components
+
+    A = S.joined(m)
+    A = diags(on.astype(float)) @ A @ diags(on.astype(float))
+    A.eliminate_zeros()
+    _, of = connected_components(A, directed=False)
+    return on & (np.bincount(of)[of] >= least)
+
+
 def _joined(m):
     """Each point's neighbours along the faces, and their mean as a matrix."""
     A = S.joined(m)

@@ -12,6 +12,7 @@ from scipy.spatial import cKDTree
 
 import seen as S
 import wrap as W
+from people import Mesh
 
 #: What hangs, and whether it does so from the shoulders behind ("back"), from the waist ("waist") or all round from the shoulders ("all").
 HANGS = {**dict.fromkeys(("gown", "dress", "robe", "tunic", "toga", "coat", "overcoat", "nightgown", "nightshirt", "kimono", "smock", "habit"), "all"),
@@ -143,6 +144,21 @@ def under(P, D, names, skin_of, deep=.004, log=print):
     open_ = (np.unique(E, axis=0, return_counts=True)[1] != 2).sum()
     log(f"the body under it: {len(X)} points, {(push > .001).sum()} still not inside, {open_} open edges")
     return dict(points=X, faces=T.astype(np.int32), bones=np.array(names), weights=D[used].astype(np.float32))
+
+
+def neck(under, face, colour):
+    """Our own neck out of the body `under` a figure, that shows where a turned or lifted head draws the generated one out of its collar."""
+    X, T, W_ = under["points"], under["faces"], under["weights"]
+    at = {n: i for i, n in enumerate(under["bones"])}
+    up = W_[:, [at[n] for n in ("neck01", "neck02", "neck03")]].sum(1)
+    chin = face.at[152]
+    on = (up > .25) & (X[:, 2] < chin[2] + .25 * face.wide) & (X[:, 1] > chin[1] + .12 * face.wide)
+    T = T[on[T].all(1)]
+    used, T = np.unique(T, return_inverse=True)
+    T = T.reshape(-1, 3)
+    grey = np.asarray(colour, float)
+    lin = np.where(grey <= .04045, grey / 12.92, ((grey + .055) / 1.055) ** 2.4)
+    return Mesh(X[used], np.c_[T, T[:, 2]], np.zeros((len(T), 4, 2)), {n: W_[used, i] for n, i in at.items() if W_[used, i].max() > 1e-3}, {}, dict(rough=.55, color=[float(x) for x in lin]), {"flesh": np.full((8, 8), 255, np.uint8)}, divide=0)
 
 
 def told_again(old, faces, m):
