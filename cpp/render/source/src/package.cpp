@@ -105,7 +105,7 @@ Brought brought_by(const std::shared_ptr<const scene::OpenedScene>& scene) {
   std::vector<Brought> all{{exprnodes::Package::open(resources_of(scene), std::move(keys)), package::Package::open(scene->container()),
                             asks.empty() ? nullptr : rows::Package::open(asks), scene->has_world(), scene->may_finish(), scene->has_finish()}};
   std::vector<const scene::OpenedScene*> seen;
-  const auto views = [&](const auto& self, const scene::OpenedScene& of, const std::shared_ptr<const package::Package>& shaders) -> void {
+  const auto views = [&](const auto& self, const scene::OpenedScene& of, std::shared_ptr<const package::Package> shaders) -> void {
     for (const auto& v : of.views())
       if (std::ranges::find(seen, v.scene.get()) == seen.end()) {
         seen.push_back(v.scene.get());

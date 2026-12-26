@@ -100,6 +100,11 @@ _SEEN: dict[tuple, Path] = {}  # by the file as it is on the disk, so that namin
 _DIGEST = re.compile(rb"sha256:([0-9a-f]{64})")
 
 
+def known(digest: str, blob: Path) -> None:
+    """Another process of this run put it in a store: this one hands it on as its own (`hand`)."""
+    _KEPT.setdefault(digest, blob)
+
+
 def size(digest: str) -> int:
     """How large a file this process has kept is; 0 for another."""
     return _KEPT[digest].stat().st_size if digest in _KEPT else 0

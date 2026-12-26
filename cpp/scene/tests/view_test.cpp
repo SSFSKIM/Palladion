@@ -434,7 +434,8 @@ TEST(SceneView, AnotherSceneIsShownWholeAtItsOwnRate) {
   EXPECT_EQ(o->views()[0].scene->views().size(), 1u);
   EXPECT_EQ(o->packages().size(), 3u);  // its own, the other's, and that one's as its view has it
   for (const auto [now, then] : {std::pair{0, 0}, {4, 2}, {7, 3}, {11, 5}}) {  // of two as near the earlier
-    const ViewUse* v = view_in(described(o, now));
+    const Frame at = described(o, now);
+    const ViewUse* v = view_in(at);
     ASSERT_TRUE(v);
     EXPECT_EQ(v->size, (Vec2{8, 4}));
     EXPECT_EQ(v->frame->digest, described(own, then)->digest) << now;

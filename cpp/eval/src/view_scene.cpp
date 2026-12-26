@@ -446,7 +446,15 @@ bool check_given(const S::ScenePackage& pkg, const Tree& t, ir::Diagnostics& d, 
       }
     }
     if (placed.empty()) continue;
-    const std::vector<char> goes = reach->reaching(placed), seen = seen_of(t, at);
+    const std::vector<char> goes = reach->reaching(placed);
+    std::vector<char> seen = seen_of(t, at);  // and by the views that it sees, which have the values that it gives
+    std::vector<std::uint32_t> inner = views_shown(t.comp, at);
+    for (std::size_t n = 0; n < inner.size(); ++n) {
+      const std::vector<char> there = seen_of(t, inner[n]);
+      for (std::uint32_t i = 0; i < t.count; ++i) seen[i] |= there[i];
+      for (const std::uint32_t more : views_shown(t.comp, inner[n]))
+        if (std::ranges::find(inner, more) == inner.end()) inner.push_back(more);
+    }
     for (std::uint32_t i = 0; i < t.count; ++i)
       if (seen[i] && goes[i] && draws(t.node(i))) {
         refuse(at, "its view gives a tracker another value, and sees " + name(i) + ", whose place goes by " + name(placed.front()) + ": that one is placed clear of other things once, by the scene's own value. Leave it out of the view, or place it by hand");

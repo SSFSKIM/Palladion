@@ -87,16 +87,21 @@ def test_a_value_told_by_what_follows_another_that_is_given(pld_ir):
 
 
 def test_a_place_that_was_chosen_clear_of_what_moves(pld_ir):
-    def scene(without):
+    def scene(without, through=False):
         s = P.Scene(fps=60)
         t = P.ValueTracker(1)
         dot, word = P.Dot((t.value, 0, 0)), P.Square(0.4)
         avoid(word, dot, candidates=[(1, 0), (3, 0)], clearance=0.1)
-        s.add(dot, word, P.View(given={t: 3}, width=5, **({"exclude": word} if without else {})))
+        if through:  # by way of a view that shows them
+            small = P.View(only=[dot, word], width=3)
+            s.add(dot, word, small, P.View(only=[small], given={t: 3}, width=5))
+        else:
+            s.add(dot, word, P.View(given={t: 3}, width=5, **({"exclude": word} if without else {})))
         s.wait(0.1)
         return s
 
     refused(pld_ir, scene(False), "place it by hand")
+    refused(pld_ir, scene(False, through=True), "place it by hand")
     with pytest.raises(AssertionError, match="placed by the layout stage"):  # which this tool lacks: the view is no reason
         seen(pld_ir, scene(True))
 

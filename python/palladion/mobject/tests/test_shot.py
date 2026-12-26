@@ -38,6 +38,10 @@ def bench(tmp_path_factory):
         shutil.rmtree(runtime, ignore_errors=True)
 
 
+def ffmpeg(*args) -> None:
+    subprocess.run(["ffmpeg", "-v", "error", "-y", *map(str, args)], check=True)
+
+
 def composition(path):
     data = path.read_bytes()
     return fb.ScenePackage.GetRootAs(data, ir_span(data)[0])
@@ -117,3 +121,25 @@ def test_it_is_shown_whole(tmp_path):
 def _video(at: Path) -> Path:
     (at / "x.mp4").write_bytes(b"")
     return at / "x.mp4"
+
+
+def test_a_video_that_only_the_other_scene_plays(bench):
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=s=64x36:r=30:d=1", "-c:v", "mpeg4", bench.root / "lake.mp4")
+    bench.write("lake.py", 'import palladion as P\ns = P.Scene(fps=30)\ns.add(P.VideoMobject("lake.mp4", width=8))\ns.wait(1)\nP.run(s)\n')
+    main = bench.write("round.py", 'import palladion as P\ns = P.Scene()\ns.add(P.View("lake.py", width=4))\ns.wait(1)\nP.run(s)\n')
+    r = bench.python(main)
+    assert r.returncode == 0, r.stderr
+    package = composition(main.parent / "round.out/round.pldn")
+    assert [(package.Blobs(i).Role() or b"").decode() for i in range(package.BlobsLength())] == ["footage"]
+
+
+def test_what_an_earlier_run_left_is_not_taken_and_two_of_one_name_are_two(bench):
+    bench.write("a/same.py", 'import palladion as P\ns = P.Scene()\ns.wait(1)\nP.run(s)\n')
+    bench.write("b/same.py", 'import palladion as P\ns = P.Scene()\ns.wait(2)\nP.run(s)\n')
+    main = bench.write("both.py", 'import palladion as P\na, b = P.View("a/same.py", width=4), P.View("b/same.py", width=4)\n'
+                                  'assert (a.duration, b.duration) == (1, 2)\ns = P.Scene()\ns.add(a, b)\ns.wait(1)\nP.run(s)\n')
+    r = bench.python(main)
+    assert r.returncode == 0, r.stderr
+    bench.write("a/same.py", 'import palladion as P\ns = P.Scene()\ns.wait(1)\n')
+    r = bench.python(main)
+    assert r.returncode and "VIEW_SCRIPT_FAILED" in r.stderr, r.stderr
