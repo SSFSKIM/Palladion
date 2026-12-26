@@ -1582,6 +1582,8 @@ void csTogether(uint3 i : SV_DispatchThreadID) {
         if (m == 21u) o.rgb = float3(kind == kEach ? r->near0.Load(q).a * 0.4 : 0.0, float(min(r->come[index].n, 32u)) / 32.0, min(r->tiles[index].least / 32.0, 1.0));
         if (m == 22u) o.rgb = float3(r->first[index].kind, (r->panes & 1u) != 0u && r->paneCome[index].n != 0u ? r->paneFirst[index].kind : 5u, kind) / 8.0;
         if (m == 13u && (r->panes & kThings) != 0u) o.rgb = r->glow.Load(q).rgb;
+        if (m == 23u) { const float4 a = r->near0.Load(q), b = r->far0.Load(q); o.rgb = float3(all(abs(a) < 1e3) ? 0.0 : 1.0, all(abs(b) < 1e3) ? 0.0 : 1.0, all(abs(n) < 1e3) && all(abs(f) < 1e3) ? 0.0 : 1.0); }
+        if (m == 24u) { const float4 a = r->near0.Load(q), b = r->far0.Load(q); o.rgb = float3(max(a.r, max(a.g, a.b)), max(b.r, max(b.g, b.b)), max(n.r, max(n.g, n.b))) / 1000.0; }
     }
     if (p->trial != 0u) {  // as it is, by no look
         written()->outS.Store(i.xy, float4(0, 0, 0, 1)); written()->outOw.Store(i.xy, float4(saturate(o.rgb), 1.0)); written()->outEdge.Store(i.xy, 0u);

@@ -221,9 +221,10 @@ bool shines(int2 p, out Shines o, out Seen_ v) {
     o.when *= much;
     return true;
 }
+// Of a pixel without any it is nothing, and not left as it was: who reads between pixels has a share of each.
 void store(int2 p, bool some, Shines o) {
+    if (!some) o = {};
     g.tint.Store(p, some ? float4(roundHalf3(o.tint), 1.0) : float4(0));
-    if (!some) return;
     g.turn0.Store(p, float4(o.turns[0], o.turns[1], o.turns[2], o.turns[3]));
     g.turn1.Store(p, float4(o.turns[4], o.turns[5], o.turns[6], o.turns[7]));
     g.when.Store(p, o.when);
@@ -277,13 +278,13 @@ void csSpread(uint3 i : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
             bright = max(bright, brightness(t.rgb));
             if (g.frame->seen != 0u) seen += brightness(g.seen.Load(int3(q, 0)).rgb);
         }
-        if (draw == ~0u) { mine = false; g.tint.Store(p, float4(0)); }
+        if (draw == ~0u) { mine = false; store(p, false, {}); }
         else if (same && !(some && none)) {
             const float4 a = hi0 - lo0, b = hi1 - lo1;
             const float2 c = hi2 - lo2;
             const float most = max(max(max(a.x, a.y), max(a.z, a.w)), max(max(max(b.x, b.y), max(b.z, b.w)), max(c.x, c.y)));
             const float by = 1.0 / float(n);
-            if (!some) { mine = false; g.tint.Store(p, float4(0)); }
+            if (!some) { mine = false; store(p, false, {}); }
             else if (most < kAlike * bright && (g.frame->seen == 0u || abs(brightness(g.seen.Load(int3(p, 0)).rgb) - seen * by) < kAlike * max(bright, seen * by))) {
                 mine = false;
                 g.tint.Store(p, tint * by); g.turn0.Store(p, sum0 * by); g.turn1.Store(p, sum1 * by); g.when.Store(p, sum2 * by);

@@ -185,38 +185,39 @@ static std::shared_ptr<const scene::FrameDescription> trial_lens(std::shared_ptr
 }
 
 std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t frame, const Blur& blur) {
-  if (!blur.size[1] || blur.shutter.steps != scene::kMostMoments || scene_->shows_world(frame)) return nullptr;
+  const auto no = [&](int why) { if (std::getenv("PLD_WHY")) std::fprintf(stderr, "[at_two] frame %d: no one view, reason %d\n", int(frame), why); return std::shared_ptr<const scene::FrameDescription>(); };  // trial
+  if (!blur.size[1] || blur.shutter.steps != scene::kMostMoments || scene_->shows_world(frame)) return no(1);
   ir::Diagnostics later;  // what is wrong is said by the description at every step
   auto two = worker_.describe(frame, {2, blur.shutter.angle}, later, keeps(blur), blur.cards);
-  if (!two || later.has_errors()) return nullptr;
+  if (!two || later.has_errors()) return no(2);
   // Where a card is read as a picture its pixels ask it at every moment, and none of them through a lens that is open: drawn from its
   // paths it lies in the view's transparent layer, which the lens looks through.
   bool pictures = (keeps(blur) || blur.cards) && has_3d(*two) && !two->scene3->cards.empty();
   if (pictures && blur.middle && view3d::lens_shows(*trial_lens(two, false)->view, blur.size[1])) {
     two = worker_.describe(frame, {2, blur.shutter.angle}, later, false);
     pictures = false;
-    if (!two || later.has_errors()) return nullptr;
+    if (!two || later.has_errors()) return no(3);
   }
   const bool still = scene::scene3_steps(*two) == 1;
-  if (!still && (scene::moving_steps(*two) != 2 || !view3d::shutter_draws(*two, blur.size[0], blur.size[1]))) return nullptr;
-  if (!still && scene::light_steps(*two->scene3).value_or(2) > 1) return nullptr;  // both views are lit as at one step
-  if (!still && scene::comes_or_goes(*two->scene3)) return nullptr;  // the two don't tell when
+  if (!still && (scene::moving_steps(*two) != 2 || !view3d::shutter_draws(*two, blur.size[0], blur.size[1]))) return no(4);
+  if (!still && scene::light_steps(*two->scene3).value_or(2) > 1) return no(5);  // both views are lit as at one step
+  if (!still && scene::comes_or_goes(*two->scene3)) return no(6);  // the two don't tell when
   // Where a row is between the two, no renderer works out yet; one view asks for its middle too.
   const bool copied = !still && std::ranges::any_of(two->scene3->runs, [](const auto& placed) { return placed.run->copied; });
-  if (copied && !blur.middle) return nullptr;
-  if (!still && (two->around || shadows::shadowed(*two) || view3d::needs_lit(*two->scene3)) && !(blur.lit && light_of_two(*two))) return nullptr;
+  if (copied && !blur.middle) return no(7);
+  if (!still && (two->around || shadows::shadowed(*two) || view3d::needs_lit(*two->scene3)) && !(blur.lit && light_of_two(*two))) return no(8);
   const scene::PathExtent extent = [&](const ir::Hash& path) {
     const auto [at, is_new] = extents_.try_emplace(path);
     if (is_new) at->second = scene::path_extent(resources_of(scene_)(path));
     return at->second;
   };
   auto steps = scene::overlay_moments(*two, double(blur.size[1]) / two->view->frame_size[1], extent);
-  if (steps.empty() && !two->overlay.empty()) return nullptr;
+  if (steps.empty() && !two->overlay.empty()) return no(9);
   std::shared_ptr<scene::Finish> finish;  // where what is fixed over it moves, as it is in the middle
   if (two->finish && two->finish->earlier) {
     finish = std::make_shared<scene::Finish>(*two->finish);
     finish->fixed = scene::overlay_middle(finish->earlier, finish->fixed, extent);
-    if (!finish->fixed) return nullptr;
+    if (!finish->fixed) return no(10);
     finish->earlier = nullptr, finish->hash = scene::finish_hash(*finish);
   }
   // The composite takes one or every step; those that are the same are drawn once.
@@ -234,7 +235,7 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
   }
   two = trial_lens(two, false);
   if (copied) {
-    if (pictures) return nullptr;
+    if (pictures) return no(11);
     const auto three = worker_.describe(frame, {3, blur.shutter.angle, true}, later, false);
     return three && !later.has_errors() ? scene::with_middle(*two, three.get()) : nullptr;
   }

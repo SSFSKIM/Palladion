@@ -31,7 +31,7 @@ enum Param : U { Background, View, Scene, Steps };
 enum LitComponent : U { Ow, S, Edge, Store };  // graph::kStoredView's
 
 // lens.slang's.
-inline constexpr U kPlaces = 8, kLevels = 7, kOwnPoses = 8, kFew = 32;
+inline constexpr U kLensPlaces = 8, kLevels = 7, kOwnPoses = 8, kFew = 32;
 inline constexpr U kClasses = 4;  // of tiles: by how often what is soft there is asked for: nowhere, at each pixel, at every second one and at every fourth
 inline constexpr U kSmall = 64;
 struct Numbers {  // Lens
@@ -41,8 +41,8 @@ struct Numbers {  // Lens
   float open[2], middle[2], close[2], knobs[2]{};
   float background[4];
   std::array<std::array<float, 4>, kSmall> small;
-  std::array<std::array<float, 4>, 16 * kPlaces> where;
-  std::array<std::array<float, 4>, 8 * kPlaces> fewer;
+  std::array<std::array<float, 4>, 16 * kLensPlaces> where;
+  std::array<std::array<float, 4>, 8 * kLensPlaces> fewer;
 };
 inline constexpr Address kGo = 48, kOwnBytes = 32 + kOwnPoses * kGo, kCome = 4 + 20 * kFew, kTileBytes = 32, kState = 16;
 inline constexpr Address kLists = 2 * kClasses /* the classes, in the place of the first what is in focus; and once more: what is in focus and goes far, and those under something transparent */, kQueueHead = 16 * kLists, kRecord = 64;  // kRecord: of a stored view
@@ -257,12 +257,12 @@ Sizes sizes(const SizeContext& c) {
   return s;
 }
 
-// The places of 4 x 4 pixels, kPlaces of each: of the lens one run of an even sequence, and moments. The k-th points of all 16 lie near
+// The places of 4 x 4 pixels, kLensPlaces of each: of the lens one run of an even sequence, and moments. The k-th points of all 16 lie near
 // each other, so that threads side by side read side by side. A pixel's own moments are spread evenly over the shutter and have nothing
 // to do with where its points lie.
-std::array<std::array<float, 4>, 16 * kPlaces> places(U n) {
+std::array<std::array<float, 4>, 16 * kLensPlaces> places(U n) {
   constexpr double kPi = std::numbers::pi;
-  std::array<std::array<float, 4>, 16 * kPlaces> out{};
+  std::array<std::array<float, 4>, 16 * kLensPlaces> out{};
   std::uint64_t seed = 12345;
   const auto below = [&](std::size_t m) { return seed = seed * 6364136223846793005ull + 1442695040888963407ull, std::size_t((seed >> 33) % m); };
   for (U turn = 0; turn < 16; ++turn) {
@@ -280,7 +280,7 @@ std::array<std::array<float, 4>, 16 * kPlaces> places(U n) {
       at[k] = {float((*best)[0]), float((*best)[1]), 0, 0};
       mine.erase(best);
     }
-    std::array<U, kPlaces> now{}, kept{};
+    std::array<U, kLensPlaces> now{}, kept{};
     for (U k = 0; k < n; ++k) now[k] = k;
     double least = 1e9;
     for (U t = 0; t < 4000; ++t) {
@@ -297,15 +297,15 @@ std::array<std::array<float, 4>, 16 * kPlaces> places(U n) {
   return out;
 }
 
-const std::array<std::array<float, 4>, 16 * kPlaces>& where(U n) {  // for n of them: kPlaces or half as many
+const std::array<std::array<float, 4>, 16 * kLensPlaces>& where(U n) {  // for n of them: kLensPlaces or half as many
   const auto of = [](U n) {
     auto out = places(n);
     const auto points = lens_points();
     for (auto& at : out) at[3] = float(std::ranges::min_element(points, {}, [&](const auto& p) { return std::hypot(p[0] - at[0], p[1] - at[1]); }) - points.begin());
     return out;
   };
-  static const auto all = of(kPlaces), half = of(kPlaces / 2);
-  return n == kPlaces ? all : half;
+  static const auto all = of(kLensPlaces), half = of(kLensPlaces / 2);
+  return n == kLensPlaces ? all : half;
 }
 
 // Small discs over the pixels, and short ways, up to those of lens.slang's kSmallMost and kWayMost: what is as wide there, by the mean of its
@@ -369,8 +369,8 @@ void upload(const CpuContext& c) {
     const double v = c.nodes.front()->params[Background].f[k], a = std::abs(v);
     n.background[k] = float(std::copysign(std::min(a <= .04045 ? a / 12.92 : std::pow((a + .055) / 1.055, 2.4), 65504.), v));
   }
-  n.where = where(kPlaces), n.small = small();
-  std::ranges::copy_n(where(kPlaces / 2).begin(), n.fewer.size(), n.fewer.begin());
+  n.where = where(kLensPlaces), n.small = small();
+  std::ranges::copy_n(where(kLensPlaces / 2).begin(), n.fewer.size(), n.fewer.begin());
   std::memcpy(c.stream[Values].data(), &n, sizeof n);
   put_motions(data, 0, {width, height}, c.stream[Posed_]);
   const auto chunks = chunk_draws(*data.view);
@@ -445,12 +445,12 @@ bool lens_things() {
   return on;
 }
 std::array<std::array<float, 2>, 8> lens_points() {
-  static_assert(kPlaces == 8);
-  static const auto all = places(kPlaces);
+  static_assert(kLensPlaces == 8);
+  static const auto all = places(kLensPlaces);
   std::array<std::array<float, 2>, 8> out{};
   for (U turn = 0; turn < 16; ++turn)
-    for (U k = 0; k < kPlaces; ++k)
-      for (U a = 0; a < 2; ++a) out[k][a] += all[turn * kPlaces + k][a] / 16;
+    for (U k = 0; k < kLensPlaces; ++k)
+      for (U a = 0; a < 2; ++a) out[k][a] += all[turn * kLensPlaces + k][a] / 16;
   return out;
 }
 
