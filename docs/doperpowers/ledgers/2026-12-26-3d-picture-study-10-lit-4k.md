@@ -266,8 +266,27 @@ Branch `c12/n4-lamps-by-places`, on the 52nd's own `csFirst` (`PLD_BY_SOME`). On
 - **The aim, twice, is 5.6 to 19.6 ms a frame away.** The greatest single excess is blur: past twice 1080p's it takes 12.4 ms in `hub_gear` and 6.5 in `gearbox`. Then the lamps in `gearbox` (9.3, of it the first rays 4.0 and what is asked through glass 2.9), shading (1.2 to 3.6) and surfaces (1.9 to 2.8).
 - In `hub_gear` blur goes by shot: the look-up along the motion is 1.3 to 24 ms at 4K (.4 to 6.2 at 1080p), and the pixels under an overlay that moves over it up to 13 ms, where 1080p has .3 or less.
 
-## 9. Next
+## 9. The tile in place of the pixel: how many tiles are plain
 
-1. Blur at 4K, with incremental-animation, whose code it is and who is bringing one view a frame: where a thing moves by many pixels its picture is smooth along the way, so neither every pixel nor every texel of the way needs a look.
-2. Passes that touch every pixel. A tile that is one plane of one thing, all lit or all dark, needs a word where it now has 64 pixels' records: how many such tiles the films have is to be counted first.
+Sections 6 and 7 end in the same lesson: at 4K touching a pixel costs, not what is worked out for it. So the unit of work at 4K should be the tile. Of the tiles of 8 x 8 pixels, one frame a film, percent of all, 1080p / 4K (the trial's counters, `PLD_SAY_SHARES`; `hub_gear` and `forces` with their lamps' shadows on):
+
+| | empty | one triangle | one plane | one plane in one light | that or empty |
+|---|---:|---:|---:|---:|---:|
+| fine 60 | 1 / 1 | 86 / 89 | 87 / 90 | 67 / 71 | 68 / 72 |
+| forces 40 | 0 / 0 | 51 / 65 | 64 / 72 | 63 / 72 | 63 / 72 |
+| classroom 100 | 2 / 2 | 45 / 58 | 48 / 57 | 38 / 49 | 40 / 52 |
+| hub_gear 2164 | 0 / 0 | 5 / 14 | 12 / 34 | 10 / 32 | 10 / 32 |
+| hub_gear 1050 | 0 / 0 | 3 / 11 | 6 / 30 | 5 / 29 | 5 / 29 |
+
+One plane: every pixel of the tile shows one surface alone with all its samples, within a quarter of a pixel of one plane, with one normal, flat and shading. One light: of the last three lamps' node alone, no lamp's first rays differ in the tile or in the block about it; other nodes, the sky, what is mirrored and motion aren't asked yet. `gearbox` is left out: what was counted there was its glass.
+
+- **More than half at 4K in three films of four, a third in `hub_gear`,** whose picture is round things and teeth. A tile there is one thing with a turning normal more often than one plane; a record that holds a plane alone caps at these numbers, one that holds a thing with a normal at its four corners reaches further. To be counted.
+- 4K has 1.1 to 6 times the share of 1080p: what the tile saves grows with the picture's size, which is what the aim needs.
+
+**Blur has limits in plain pixels.** `shaders/regions/tile_class.slang`: a thing is still below .125 px of way, two motions count as one within 1 px, one read goes along 500 px at most; and `kSlow` is 2 px. The shutter's other lengths are of a 4K picture and scale with its height. So at 4K these four are twice as strict to the eye as at 1080p, and more tiles go to the kernels that search at each moment. Not tried yet.
+
+## 10. Next
+
+1. Blur at 4K, which incremental-animation has handed over: the four limits by the picture's height; what `shutter.overlays` does in `hub_gear` 244, 1684 and 2164 (.2 to .3 ms at 1080p, 9 to 13 at 4K), by its tiles' kinds; then every second place along long ways, and one read between two columns. Held against 64 steps, narrow teeth (`hub_gear` 1000, 2000) and the spark's test first.
+2. The tile's record, one that every pass reads, with light from keys' word in it and not beside it (`c12/light-keys`): what it holds, who writes it where ids are made, and what each pass would keep.
 3. Textures at 4K, as section 5 has it.
