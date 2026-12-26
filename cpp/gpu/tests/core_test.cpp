@@ -261,6 +261,15 @@ TEST(Device, TheFloat16FactsAreFalseOnATraceDeviceOfEitherClass) {
     }
 }
 
+TEST(Device, AValueForAConstantThatTheModuleLacksIsRefused) {
+    Fixture f;
+    auto m = std::make_shared<ShaderModule>(*trace::module("m"));
+    m->constants = {{"kBodies", 3}};
+    EXPECT_TRUE(f.d().computePipeline({.module = m, .entry = "main", .label = "has", .constants = {{"kBodies", 0}}}));
+    EXPECT_FALSE(f.d().computePipeline({.module = m, .entry = "main", .label = "lacks", .constants = {{"kBody", 0}}}));
+    EXPECT_FALSE(f.d().renderPipeline({.module = m, .vertex = "vs", .label = "lacks", .constants = {{"kBody", 0}}}));
+}
+
 TEST(Device, APipelineCarriesItsModulesMarks) {
     Fixture f;
     auto marked = f.d().computePipeline({trace::module("k", true, true), "main", "k"});
