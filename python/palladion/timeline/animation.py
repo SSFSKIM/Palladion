@@ -132,7 +132,7 @@ class _Anchor:
     def _moved(self, seconds, sign: int):
         if isinstance(seconds, _Span):
             return self._made(self._later + sign * seconds.later, (*self._shares, *((x, sign * k) for x, k in seconds.shares)))
-        if sign < 0 and isinstance(self, TimePoint) and isinstance(seconds, TimePoint) and self.item is seconds.item:
+        if sign < 0 and isinstance(self, TimePoint) and isinstance(seconds, TimePoint) and self.item is seconds.item is not None:
             whole = (self.which == "end") - (seconds.which == "end")
             return _Span((*(((self.item, Fraction(whole)),) if whole else ()), *self._shares, *((x, -k) for x, k in seconds._shares)),
                          self._later - seconds._later)

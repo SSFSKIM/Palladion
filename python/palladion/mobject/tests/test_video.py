@@ -428,3 +428,11 @@ def test_a_clip_of_scene_video_stands_where_it_is_put_bought_or_not(tmp_path, pl
     assert comp.GeneratedIsNone()  # it fills no frame
     kinds = [comp.Nodes(k).KindType() for k in range(comp.NodesLength())]
     assert kinds.count(fb.NodeKind.Footage) == (2 if bought else 0)
+
+
+def test_its_end_is_as_long_after_its_beginning_as_it_plays_and_two_ends_have_no_time_between_them(files):
+    one, two = P.Video("lake.mp4"), P.Video("lake.mp4", speed=2)
+    assert float(one.end.later) == pytest.approx(one.duration) and float((one.end - 1).later) == pytest.approx(one.duration - 1)
+    assert float(two.end.later) == pytest.approx(two.duration) and two.duration < one.duration
+    with pytest.raises(TypeError, match="between two points"):
+        one.end - two.end
