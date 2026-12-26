@@ -30,8 +30,9 @@ struct FieldFormula {
   Graph graph;
   std::vector<std::uint32_t> outputs;
 };
-/// Those of Shader node `node`, in its order. The package has passed check_shaders, or this is what that asks of it.
-std::vector<FieldFormula> formulas_of(const schema::Composition& composition, std::uint32_t node);
+/// Those of Shader node `node`, in its order. The package has passed check_shaders, or this is what that asks of it. `whole`: the
+/// composition's graph, read when the first formula is met and kept there for the next node.
+std::vector<FieldFormula> formulas_of(const schema::Composition& composition, std::uint32_t node, std::optional<Graph>& whole);
 /// H("palladion.eval.shader-formulas.v1", each formula): Shader.formula_key, zero for none. The number goes up with what
 /// cpp/render/expr's emit_slang writes for a formula.
 ir::Hash formula_key(const std::vector<FieldFormula>& formulas);
@@ -96,6 +97,9 @@ inline std::uint32_t grid_axes(schema::ShaderFieldType t) {
 /// A number of the scene as the 32 bits a field of this type holds: a float's; the nearest integer, ties to even, as far
 /// as the type reaches; 1 for a bool that is not 0. `given` is finite.
 std::uint32_t field_bits(schema::ShaderFieldType type, double given);
+/// Those of a number that a formula is given (kGivenField): of the 32-bit float whatever it is, an infinite one and -0 too, whose sign a
+/// formula may turn on. What is no number is one word, whichever processor worked it out.
+std::uint32_t bare_bits(double given);
 
 /// Why these bytes are no ShaderSource, or nothing.
 std::string shader_source_problem(std::span<const std::uint8_t> bytes);

@@ -336,12 +336,18 @@ Filling filling(const Block& b, const std::vector<std::unique_ptr<wire::FieldT>>
 
 }  // namespace
 
-void formula_code(Kernel& k, const std::vector<FormulaField>& fields, const std::vector<std::unique_ptr<wire::FormulaT>>& formulas) {
+void formula_code(Kernel& k, const std::vector<FormulaField>& fields, const std::vector<std::unique_ptr<wire::FormulaT>>& formulas, bool marked) {
   k.formulas.clear(), k.asked.clear();
   for (const FormulaField& f : fields) k.asked += "    p." + f.name + " = " + f.type + "(FormulaCall(" + std::to_string(f.which) + "));\n";
-  if (formulas.empty()) return;
+  if (formulas.empty() && !marked) return;
   std::uint32_t given = 0;
   std::string each, cases;
+  for (const FormulaField& f : fields)
+    if (marked && f.which < 0) {
+      const std::string name = "pldMissing" + std::to_string(-f.which);
+      each += "[vk::constant_id(" + std::to_string(kMissing - f.which) + ")] const float " + name + " = 0.0;\n";
+      cases += "        case " + std::to_string(f.which) + ": return " + name + ";\n";
+    }
   for (std::size_t i = 0; i < formulas.size(); ++i) {
     given += formulas[i]->given;
     const auto field = std::ranges::find(fields, int(i), &FormulaField::which);

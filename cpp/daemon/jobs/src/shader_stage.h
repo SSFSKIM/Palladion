@@ -46,6 +46,7 @@ class ShaderStage {
     std::shared_ptr<const shaderc::wire::ReplyT> got;
   };
   std::vector<Source> sources_;
+  std::vector<ir::Hash> keys_;  // Shader.formula_key, by node
 };
 
 }  // namespace palladion::daemon::jobs::detail

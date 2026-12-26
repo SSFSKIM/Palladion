@@ -863,7 +863,7 @@ struct Two : IFrameEffect {  // of several one is not there, one gives a colour,
     static float most(Formula1<float> f, float x) { return f.at(f.at(x)); }
     static float4 eval(Params p, FramePoint at, float4 c, uint seed) {
         const float x = float(at.pixel.x) / 128.0;
-        if (p.missing.given || p.missing.at(1.0) != 0.0) return 9.0;
+        if (p.missing.given) return p.missing.at(1.0);
         return at.pixel.y < 27 ? p.ink.at(float4(x, 0.25, 0.5, 0.75)) : float4(most(p.twice, x), most(p.half, x), p.twice.at(1.0), 1.0);
     }
 };
@@ -941,6 +941,43 @@ TEST(PackageGpu, AFormulaIsWhatTheScriptsFunctionGives) {
       const Pixel want = y < 27 ? Pixel{float(light(at)), float(light(0.25)), float(light(0.5)), 1} : Pixel{float(4 * at), float(at / 4), 2, 1};
       for (int c = 0; c < 4; ++c) EXPECT_NEAR(now.picture[y * kWide + x][c], want[c], 2e-3) << x << ", " << y << " part " << c;
     }
+  EXPECT_TRUE(tk::noErrors(*device));
+}
+
+// At the film's first instant what a formula goes by is infinite, -0 and no number, in branches that it doesn't take there or does.
+TEST(PackageGpu, WhatAFormulaGoesByIsGivenAsItIs) {
+  const Film film(kFrameHeight, [&](et::Package& s) {
+    const U odd = s.shader(At::FrameEffect, "Odd", R"(import palladion.shader;
+struct Odd : IFrameEffect {
+    struct Params { Formula1<float3> f; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) { return float4(p.f.at(at.position.x), 1.0); }
+};
+)");
+    eval::Builder b;
+    const auto x = b.param(0), late = lt(b.constant(0.5), b.param(1));
+    const auto far = select(late, x * b.param(2), b.constant(0)), turned = b.op(eval::ExprOp::Atan2, b.param(3), x), kept = select(late, x * b.param(4), x);
+    s.shader_formula(odd, "f", 1, b.graph, {far.id, turned.id, kept.id});
+    const auto t = s.b.time(), none = s.b.constant(0);
+    const eval::E given[] = {select(lt(none, t), s.b.constant(1), none), s.b.constant(1) / t, -abs(t), t / t};
+    for (U k = 0; k < 4; ++k) {
+      const U v = s.shader_value(odd, "f.given", {0}, k);
+      s.pkg->composition->nodes[v]->properties.clear();
+      s.base(v, P::ShaderElement, et::expr({given[k].id, none.id, none.id, none.id}));
+    }
+    s.pkg->composition->effects = {odd};
+  });
+  ASSERT_TRUE(film.package) << film.error;
+  EXPECT_EQ(film.frame->effects[0]->values, (std::vector<U>{0, 0x7f800000, 0x80000000, 0x7fc00000}));
+  PLD_GPU_OPEN(device, tk::options());
+  Drawer drawer(*device, film.package);
+  Drawer::Drawn now;
+  ASSERT_NO_FATAL_FAILURE(drawer.draw(1, now, 0, film));
+  for (U x = 0; x < kWide; ++x) {
+    const double at = (x + 0.5 - 0.5 * kWide) * kFrameHeight / kHigh;
+    EXPECT_EQ(now.picture[x][0], 0) << x;
+    EXPECT_NEAR(now.picture[x][1], at < 0 ? -3.14159265 : 0, 2e-3) << x;  // from below, where +0 would come from above
+    EXPECT_NEAR(now.picture[x][2], at, 5e-3) << x;
+  }
   EXPECT_TRUE(tk::noErrors(*device));
 }
 

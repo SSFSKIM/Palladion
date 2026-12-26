@@ -273,7 +273,8 @@ TEST(PackageShader, AFormulaStandsByItself) {
       auto types = kTypes;
       types["Tint"].push_back(shader_field("way.given", T::Float));
       add_shaders(*pb, types);
-      const std::vector<FieldFormula> of = formulas_of(*pb->view().composition(), l.effect);
+      std::optional<Graph> whole;
+      const std::vector<FieldFormula> of = formulas_of(*pb->view().composition(), l.effect, whole);
       EXPECT_EQ(of.at(0).given, 1u);
       ir::Hash key = formula_key(of);
       if (other_code) key.bytes[0] ^= 1;
@@ -314,6 +315,9 @@ TEST(PackageShader, ANumberOfTheSceneAsAFieldHoldsIt) {
   EXPECT_EQ(field_bits(T::Uint, -4), 0u);
   EXPECT_EQ(field_bits(T::Bool, 0.25), 1u);
   EXPECT_EQ(field_bits(T::Bool, 0), 0u);
+  EXPECT_EQ(bare_bits(-0.0), 0x80000000u);
+  EXPECT_EQ(bare_bits(1e300), 0x7f800000u);
+  EXPECT_EQ(bare_bits(-std::numeric_limits<double>::quiet_NaN()), bare_bits(std::numeric_limits<double>::quiet_NaN()));
 }
 
 TEST(PackageShader, OthersTexturesComeFirst) {

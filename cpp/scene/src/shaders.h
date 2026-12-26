@@ -50,6 +50,7 @@ struct ShaderPrep {
     S::ShaderFieldType type = S::ShaderFieldType::Float;
     std::uint8_t size = 1;
     bool held = false;  // to [low, high]
+    bool bare = false;  // of what a formula goes by (eval::kGivenField): any 32-bit number as it is, no number and -0 included
     double low = 0, high = 0;
     enum From : std::uint8_t { Scene, Way, Light, Rest } from = Scene;  // or what whoever asks a Matter states of the body (Stated)
     std::uint8_t row = 0;  // of Rest

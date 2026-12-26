@@ -99,6 +99,18 @@ def test_a_copy_has_the_function_too():
     assert sum(n.KindType() == fb.NodeKind.ShaderValue for n in w.nodes) == 6
 
 
+def test_the_order_in_which_fields_are_written_changes_nothing():
+    a = pl.ValueTracker(2)
+    given = dict(way=lambda x, y, t: (x * a.get_value(), y), ink=lambda v: v * a.get_value() ** 2, strength=1, when=0)
+
+    def record(names):
+        s = pl.Scene()
+        s.camera.add_effects(pl.ShaderEffect(LOOK, "Flow", **{name: given[name] for name in names}))
+        return Wire(s).wire.ir
+
+    assert record(["way", "ink", "strength", "when"]) == record(["when", "ink", "strength", "way"])
+
+
 def test_a_body_is_made_of_functions():
     of = matter_by(color=lambda x, y, z: pl.interpolate_color(pl.RED, pl.BLUE, z), way=lambda x, y, z, depth: pl.where(depth > .1, 0, 1), finest=.01)
     assert of.node.matter and of.finest == .01 and set(of.node.formulas) == {"color", "way"}

@@ -885,16 +885,15 @@ class Loops {
       all.first += here.first, all.second += here.second;
       each[b] = here;
     }
-    // Of the cases of a switch one is gone through, as of a shader's formulas (wrapper.h) where each is asked by its number: the dearest
-    // counts. Of a switch in a case all do.
-    std::vector<std::uint32_t> gone;
+    // Of a shader's formulas (wrapper.h) one is gone through each time that one is asked: the dearest counts. Of an author's own switch
+    // all cases do, as one may leave a loop that another goes on in.
     for (const auto& [b, _] : each) {
-      if (last(blocks_[b]).op != spv::OpSwitch || std::ranges::any_of(gone, [&](std::uint32_t t) { return leads(t, b); })) continue;
+      const Instruction& which = last(blocks_[b]);
+      if (which.op != spv::OpSwitch || !which.file || !m_.strings[which.file].ends_with("pld_formulas.slang")) continue;
       const Instruction& merge = m_.instructions[blocks_[b].end - 2];
       std::vector<std::uint32_t> to = blocks_[b].next;
       if (merge.op == spv::OpSelectionMerge) std::erase_if(to, [&](std::uint32_t t) { return blocks_[t].label == m_.operands(merge)[0]; });
       if (std::ranges::any_of(to, [&](std::uint32_t t) { return blocks_[t].before.size() != 1; })) continue;  // one goes over into another
-      gone.insert(gone.end(), to.begin(), to.end());
       std::pair<double, double> sum, dearest;
       for (const std::uint32_t t : to) {
         std::pair<double, double> one;

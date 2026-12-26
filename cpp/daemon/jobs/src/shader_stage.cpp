@@ -157,13 +157,15 @@ std::uint64_t ShaderStage::asked() { return g_asked.load(std::memory_order_relax
 ShaderStage::ShaderStage(ir::PackageBuild& build) {
   const S::Composition& comp = *build.view().composition();
   std::set<std::tuple<ir::Hash, std::string, ir::Hash, bool, bool, bool, bool, bool>> had;
+  std::optional<eval::Graph> whole;
+  keys_.resize(comp.nodes()->size());
   for (std::uint32_t i = 0; i < comp.nodes()->size(); ++i) {
     const S::Shader* s = comp.nodes()->Get(i)->kind_as_Shader();
     if (!s) continue;
     const bool texel = s->point() == S::ShaderPoint::DataTexel, material = is_material(s->point()), space = s->point() == S::ShaderPoint::AlongRay, matter = s->point() == S::ShaderPoint::Matter;
     const ir::Hash hash = ir::blake3(build.resource(s->source()->index()));  // two nodes may hold one text twice
-    const std::vector<eval::FieldFormula> formulas = eval::formulas_of(comp, i);
-    const ir::Hash key = eval::formula_key(formulas);
+    const std::vector<eval::FieldFormula> formulas = eval::formulas_of(comp, i, whole);
+    const ir::Hash key = keys_[i] = eval::formula_key(formulas);
     if (!had.insert({hash, s->type_name()->str(), key, texel, texel && full(s->format()), material, space, matter}).second) continue;
     Source& x = sources_.emplace_back();
     x.source = s->source()->index();
@@ -295,15 +297,13 @@ bool ShaderStage::write(ir::PackageBuild& build, ir::Diagnostics& d) {
   for (auto& r : rows)
     std::stable_sort(r->codes.begin(), r->codes.end(), [](const auto& a, const auto& b) { return std::pair(a->kernel, a->target) < std::pair(b->kernel, b->target); });
 
-  std::vector<ir::Hash> keys;  // by node
-  for (std::uint32_t i = 0; i < build.view().composition()->nodes()->size(); ++i) keys.push_back(eval::formula_key(eval::formulas_of(*build.view().composition(), i)));
   S::ScenePackageT& pkg = build.object();
   for (std::size_t i = 0; i < pkg.composition->nodes.size(); ++i) {
     S::ShaderT* s = pkg.composition->nodes[i]->kind.AsShader();
     if (!s) continue;
     const ir::Hash hash = ir::blake3(build.resource(s->source->index()));
     const auto x = std::find_if(sources_.begin(), sources_.end(), [&](const Source& y) {
-      return y.hash == hash && y.type == s->type_name && y.formulas == keys[i] && y.texel == (s->point == S::ShaderPoint::DataTexel) && y.full == (y.texel && full(s->format)) &&
+      return y.hash == hash && y.type == s->type_name && y.formulas == keys_[i] && y.texel == (s->point == S::ShaderPoint::DataTexel) && y.full == (y.texel && full(s->format)) &&
              y.space == (s->point == S::ShaderPoint::AlongRay) && y.matter == (s->point == S::ShaderPoint::Matter) && y.material == is_material(s->point);
     });
     const W::CompiledT& c = *x->got->compiled;

@@ -141,7 +141,7 @@ class _Shader(Mobject):
             if name.startswith("_") or name in ("fields", "node"):
                 raise ValueError(f"{cls}: {name!r} is a name of the object's own, so give that field in "
                                  f"values={{{name!r}: ...}}, and read it as value({name!r})")
-        fields = {**(values or {}), **fields}
+        fields = dict(sorted({**(values or {}), **fields}.items()))  # so that the order in which they are written changes nothing
         site = call_site()[0]
         made = source.closure(source.found(file, f"{cls}'s first argument", site))
         kinds, rows, reads, textures, samplers, formulas, moved = {}, {}, {}, {}, {}, {}, []

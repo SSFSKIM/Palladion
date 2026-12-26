@@ -96,16 +96,16 @@ std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagno
         const std::size_t first = p.values.size();
         p.values.resize(first + f->elements());
         if (name == eval::kInsideWayField || name == eval::kInsideLightField) {
-          p.values[first] = {i, f->type(), f->size(), false, 0, 0, name == eval::kInsideWayField ? ShaderPrep::Value::Way : ShaderPrep::Value::Light};
+          p.values[first] = {i, f->type(), f->size(), false, false, 0, 0, name == eval::kInsideWayField ? ShaderPrep::Value::Way : ShaderPrep::Value::Light};
           continue;
         }
         if (name == eval::kInsideRestField) {
-          for (std::uint8_t r = 0; r < f->elements(); ++r) p.values[first + r] = {i, f->type(), f->size(), false, 0, 0, ShaderPrep::Value::Rest, r};
+          for (std::uint8_t r = 0; r < f->elements(); ++r) p.values[first + r] = {i, f->type(), f->size(), false, false, 0, 0, ShaderPrep::Value::Rest, r};
           continue;
         }
         for (const std::uint32_t n : e.nodes[i].children)
           if (const S::ShaderValue* v = comp.nodes()->Get(n)->kind_as_ShaderValue(); v && text(v->field()) == name)
-            p.values[first + v->element()] = {n, f->type(), f->size(), f->range() != nullptr, f->range() ? f->range()->x() : 0, f->range() ? f->range()->y() : 0};
+            p.values[first + v->element()] = {n, f->type(), f->size(), f->range() != nullptr, name.ends_with(eval::kGivenField), f->range() ? f->range()->x() : 0, f->range() ? f->range()->y() : 0};
       }
     }
   }
@@ -170,6 +170,10 @@ struct Calls {
     for (const ShaderPrep::Value& v : p.values)
       for (std::uint32_t x = 0; x < v.size; ++x) {
         double given = v.from == ShaderPrep::Value::Way ? stated.way[x] : v.from == ShaderPrep::Value::Light ? stated.light[x] : v.from == ShaderPrep::Value::Rest ? stated.rest[4 * v.row + x] : value(v.node, S::PropertyId::ShaderElement, x);
+        if (v.bare) {  // the formula may not come to it at this instant: what the shader makes of it is the trial's to tell
+          c->values.push_back(eval::bare_bits(given));
+          continue;
+        }
         finite = finite && std::isfinite(given) && (v.type != S::ShaderFieldType::Float || std::isfinite(float(given)));
         if (v.held) given = std::isnan(given) ? v.low : std::clamp(given, v.low, v.high);  // the checker counted loops by it
         c->values.push_back(std::isfinite(given) ? eval::field_bits(v.type, given) : 0);
@@ -378,7 +382,9 @@ void numbers_of(const ShaderPlan& plan, std::uint32_t k, const ShaderCall& c, st
   for (const ShaderPrep::Value& v : plan.shaders[k].values)
     for (std::uint32_t x = 0; x < v.size; ++x, ++at) {
       const std::uint32_t w = c.values[at];
-      out.push_back(v.type == schema::ShaderFieldType::Float ? std::bit_cast<float>(w) : v.type == schema::ShaderFieldType::Int ? float(std::int32_t(w)) : float(w));
+      const float is = v.type == schema::ShaderFieldType::Float ? std::bit_cast<float>(w) : v.type == schema::ShaderFieldType::Int ? float(std::int32_t(w)) : float(w);
+      out.push_back(std::isfinite(is) ? is : 0);
+      if (v.bare) out.push_back(std::isnan(is) ? 2.f : std::isinf(is) ? std::copysign(1.f, is) : 0.f);  // which moments are odd ones
     }
   out.push_back(c.reach);
   for (std::size_t t = 0; t < plan.shaders[k].made.size(); ++t)

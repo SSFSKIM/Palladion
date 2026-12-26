@@ -293,6 +293,31 @@ struct Vein : IMatter {
   EXPECT_NE(fault.find("look.slang:4"), fault.npos) << fault;
   EXPECT_NE(fault.find("the square root of a negative number"), fault.npos) << fault;
 
+  // What it goes by may be infinite at an instant at which it doesn't take it; where it does, the shader's line is told.
+  const auto from_time = [&](bool guarded) {
+    Film f;
+    f.grade = f.s.shader(At::FrameEffect, "Tone", text);
+    ev::Builder b;
+    const auto x = b.param(0) * b.param(1), out = guarded ? select(lt(b.constant(0.5), b.param(2)), sin(x), b.constant(0)) : x;
+    f.s.shader_formula(f.grade, "tone", 1, b.graph, {out.id});
+    const auto t = f.s.b.time(), none = f.s.b.constant(0), one = f.s.b.constant(1);
+    const ev::E given[] = {one / t, select(lt(none, t), one, none)};
+    for (std::uint32_t k = 0; k < (guarded ? 2u : 1u); ++k) {
+      const std::uint32_t v = f.s.shader_value(f.grade, "tone.given", {0}, k);
+      f.s.pkg->composition->nodes[v]->properties.clear();
+      f.s.base(v, P::ShaderElement, et::expr({given[k].id, none.id, none.id, none.id}));
+    }
+    f.s.pkg->composition->effects = {f.grade};
+    return f;
+  };
+  Film guarded = from_time(true);
+  ir::Diagnostics silent;
+  EXPECT_TRUE(build(guarded, silent)) << said(silent);
+  EXPECT_EQ(said(silent), "");
+  const std::string infinite = refused(from_time(false));
+  EXPECT_NE(infinite.find("look.slang:4"), infinite.npos) << infinite;
+  EXPECT_EQ(infinite.find("SHADER_FIELD"), infinite.npos) << infinite;
+
   Film carved;
   carved.s.camera();
   const std::uint32_t ball = carved.s.mesh(0), of = carved.s.shader(At::Matter, "Vein", text);

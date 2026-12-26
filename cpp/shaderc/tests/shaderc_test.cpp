@@ -359,6 +359,10 @@ TEST(Shaderc, WhatAPixelTakesIsCounted) {
   const std::uint64_t sum = counted("float v = p.x; for (int k = 0; k < 100; ++k) v = v * v + p.x; return float4(v);")[0] - none[0];
   EXPECT_GE(sum, 200u);
   EXPECT_LE(sum, 800u);
+  // Of an author's switch all cases count: one leaves the loop, and the round before went through another.
+  const std::string dear = "for (int j = 0; j < 100; ++j) v = v * v + p.x;";
+  const auto cases = counted("float v = p.x; for (int k = 0; k < 2; ++k) { bool stop = false; switch (k) { case 0: " + dear + " break; default: " + dear + " stop = true; break; } if (stop) break; } return float4(v);")[0] - none[0];
+  EXPECT_GE(cases, 2 * sum);
 }
 
 TEST(Shaderc, AShaderIsRunBeforeAGpuSeesIt) {
@@ -468,6 +472,11 @@ TEST(Shaderc, AFormulaOfTheScriptsIsPartOfTheCode) {
       {"[Color] Formula1<float> way;", "return p.way.at(0.0);", {{"way", "1", "1", "0", "    return x;\n"}}, "[Color] is for"},
       {"Formula1<float> way;", "return p.way.at(0.0);", {}, "gives no function for it"},
       {"Formula1<float> way;", "return p.way.given ? p.way.at(0.0) : 1.0;", {}, ""},
+      // By the code and not by its text: a word in a comment is no question, and by another name it is one.
+      {"Formula1<float> way;", "return p.way.at(0.0);  // p.way.given", {}, "\"way\" is a Formula1<float>; the script gives no function for it"},
+      {"Formula1<float> way;", "const Formula1<float> f = p.way;\n if (!f.given) return c;\n return f.at(at.position.x) * c;", {}, ""},
+      {"Formula1<float> way, more; float x;", "if (p.way.given) return c;\n return p.x > 0.0 ? p.more.at(p.x) : 1.0;", {}, "\"more\" is a Formula1<float>; the script gives no function for it"},
+      {"[Color] Formula2<float3> way; Formula1<float> tone;", "return float4(p.way.given ? p.way.at(0.0) : c.rgb, c.a) * p.tone.at(1.0);", {{"tone", "1", "1", "0", "    return x;\n"}}, ""},
   };
   for (const Case& c : cases) {
     const auto got = asks(effect(c.body, c.fields), c.of);
@@ -622,6 +631,11 @@ TEST(ShadercPasses, TheAuthorsRuleSaysHowOftenAndHowLarge) {
   }
   // One that runs once has none.
   EXPECT_TRUE(client().ask(compile(effect("return c;"), "E"))->compiled->passes.empty());
+}
+
+TEST(ShadercPasses, APassesRuleMayNotHangOnAFormulaThatIsNotThere) {
+  EXPECT_NE(compiled_says(in_passes("return clamp(int(p.way.at(1.0)), 1, 4);", "return before.load(at.pixel);", "Formula1<float> way;")).find("the script gives no function for it"), std::string::npos);
+  EXPECT_EQ(compiled_says(in_passes("return p.way.given ? clamp(int(p.way.at(1.0)), 1, 4) : 2;", "return before.load(at.pixel);", "Formula1<float> way;")), "");
 }
 
 TEST(ShadercPasses, WhatIsWrongWithThemIsToldAtTheLine) {

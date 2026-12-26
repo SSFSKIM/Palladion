@@ -128,7 +128,8 @@ struct Kernel {
   std::uint32_t told = 0;               // of a painted surface's kernel that is shipped: material_points.slang's `told`
   std::string formulas, asked;          // the code of its formulas, and the statements that give its Params theirs; or nothing (formula_code)
 };
-/// A field of Params that is a formula (palladion.shader's Formula1 to Formula4): which of the request's it is, or -1 where none is given.
+/// A field of Params that is a formula (palladion.shader's Formula1 to Formula4): which of the request's it is, or below 0 where none is given:
+/// -1 for the first of those, and so on.
 struct FormulaField {
   std::string name, type;  // as Params declares it
   int which = -1;
@@ -136,7 +137,10 @@ struct FormulaField {
 };
 /// Kernel's `formulas` and `asked`. The first exports what palladion.shader asks (PldFormulas): each wrapper is a module of its own and is
 /// linked with it by itself.
-void formula_code(Kernel& kernel, const std::vector<FormulaField>& fields, const std::vector<std::unique_ptr<wire::FormulaT>>& formulas);
+/// `marked`: one that isn't given answers with a constant that no compiler knows the value of, by a number from kMissing + 1 on. Where the
+/// code still has it, something hangs on an answer that nobody gives.
+constexpr std::uint32_t kMissing = 41000;
+void formula_code(Kernel& kernel, const std::vector<FormulaField>& fields, const std::vector<std::unique_ptr<wire::FormulaT>>& formulas, bool marked = false);
 /// Of a type that states where its light is asked, the kernel that asks it (wrapper's `place`).
 constexpr const char* kPlaceKernel = "light_place.v1";
 const char* kernel_name(Point point, Format format, bool repeats);

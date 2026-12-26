@@ -235,7 +235,7 @@ class Check {
 
   /// What the scene gives against what the type declares.
   void against(std::uint32_t i, const S::Shader& s, const S::BakedShader& b) {
-    if (ok_ && key_of(s.formula_key()) != formula_key(formulas_of(comp_, i))) return wrong(i, "has formulas that its code was not built with");
+    if (ok_ && key_of(s.formula_key()) != formula_key(formulas_of(comp_, i, graph_))) return wrong(i, "has formulas that its code was not built with");
     if (b.point() != s.point()) return wrong(i, std::string("is a ") + S::EnumNameShaderPoint(s.point()) + ", and was built as a " + S::EnumNameShaderPoint(b.point()));
     if (const std::uint32_t names = s.lamps() ? s.lamps()->size() : 0; names != b.lamps())
       wrong(i, "names " + std::to_string(names) + (names == 1 ? " lamp" : " lamps") +
@@ -400,15 +400,15 @@ ir::Hash key_of(const S::Hash256* h) {
   return out;
 }
 
-std::vector<FieldFormula> formulas_of(const S::Composition& comp, std::uint32_t node) {
+std::vector<FieldFormula> formulas_of(const S::Composition& comp, std::uint32_t node, std::optional<Graph>& whole) {
   std::vector<FieldFormula> out;
   const S::Shader* s = comp.nodes()->Get(node)->kind_as_Shader();
   if (!s || !s->formulas() || !s->formulas()->size()) return out;
-  const Graph whole = from_schema(comp.expr());
+  if (!whole) whole = from_schema(comp.expr());
   for (const S::ShaderFormula* f : *s->formulas()) {
     FieldFormula& o = out.emplace_back();
     o.field = text(f->field()), o.takes = f->takes();
-    o.graph = part_of(whole, {f->formula()->outputs()->data(), f->formula()->outputs()->size()}, o.outputs, [&](ExprNode& n) {
+    o.graph = part_of(*whole, {f->formula()->outputs()->data(), f->formula()->outputs()->size()}, o.outputs, [&](ExprNode& n) {
       if (n.op == ExprOp::Param && n.index >= o.takes) o.given = std::max(o.given, n.index + 1 - o.takes);
     });
   }
@@ -495,6 +495,8 @@ std::uint32_t field_bits(S::ShaderFieldType type, double given) {
     default: return std::bit_cast<std::uint32_t>(float(given) == 0 ? 0.0f : float(given));  // one zero
   }
 }
+
+std::uint32_t bare_bits(double given) { return std::isnan(given) ? 0x7fc00000u : std::bit_cast<std::uint32_t>(float(given)); }
 
 std::string shader_source_problem(std::span<const std::uint8_t> bytes) {
   flatbuffers::Verifier verifier(bytes.data(), bytes.size());

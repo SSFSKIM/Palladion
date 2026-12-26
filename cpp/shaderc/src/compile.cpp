@@ -305,10 +305,9 @@ class Job {
           const auto counted = [](int n) { return std::to_string(n) + (n == 1 ? " number" : " numbers"); };
           if ((*given)->takes != takes || (*given)->gives != gives)
             refuse("the function that the script gives takes " + counted((*given)->takes) + " and gives " + std::to_string((*given)->gives) + ": a Formula" + std::to_string((*given)->takes) + "<float" + ((*given)->gives > 1 ? std::to_string((*given)->gives) : "") + ">");
+        } else {
+          field.which = -1 - int(std::ranges::count_if(formulas_, [](const FormulaField& x) { return x.which < 0; }));
         }
-        // One that is None in the script gives 0, so a shader that never asks whether it has it meant to have it.
-        else if (const std::regex asks("\\b" + f->name + "\\s*\\.\\s*given\\b"); std::ranges::none_of(q_.files, [&](const auto& x) { return std::regex_search(x->text, asks); }))
-          refuse("the script gives no function for it; where that is meant, the shader asks `p." + f->name + ".given` first");
         formulas_.push_back(std::move(field));
         continue;
       }
@@ -374,13 +373,13 @@ class Job {
 
   /// The wrapper round the type, linked. Null after its message.
   enum class Of { Near, Far, Passes, Place, PlaceFar, Asker };
-  ComPtr<slang::IComponentType> linked(Of of, std::size_t asker = 0) {
+  ComPtr<slang::IComponentType> linked(Of of, std::size_t asker = 0, bool marked = false) {
     const bool place = of == Of::Place || of == Of::PlaceFar, far = of == Of::Far || of == Of::PlaceFar || of == Of::Asker, in_place = far && !in_place_.empty();
     Kernel kernel{point_, format_, in_place ? in_place_ : main_, q_.type_name, q_.frame_height, repeats_, sized_, placed_, q_.seed, out_->reads, out_->reads | std::uint32_t(out_->lamps) << 8, {}, {}};
-    formula_code(kernel, formulas_, q_.formulas);
+    formula_code(kernel, formulas_, q_.formulas, marked);
     const std::string text = of == Of::Passes ? passes_wrapper(kernel, out_->fields, tables_) : of == Of::Asker ? kAskers[asker].wrapper(kernel, out_->fields, tables_) : point_ == kMatter ? matter_wrapper(kernel, out_->fields, tables_) : place ? place_wrapper(kernel, out_->fields, tables_, far) : wrapper(kernel, out_->fields, tables_, far);
     static constexpr const char* names[] = {"near", "far", "passes", "place", "place_far", "asker"};
-    const std::string name = names[int(of)] + (of == Of::Asker ? std::to_string(asker) : "") + (in_place ? "_in_place" : "");
+    const std::string name = names[int(of)] + (of == Of::Asker ? std::to_string(asker) : "") + (in_place ? "_in_place" : "") + (marked ? "_marked" : "");
     ComPtr<slang::IBlob> d;
     slang::IModule* m = session_.loadModuleFromSourceString((ours_ + "pld_" + name).c_str(), (ours_ + name + "/" + kWrapperFile).c_str(), text.c_str(), d.writeRef());
     take(d);
@@ -649,11 +648,15 @@ class Job {
     if (counting) counts.emplace(*this, counting, kShipped), counts_plain.emplace(*this, counting, kPlain);
     std::optional<Beside> metal;
     if (q_.metal && shipping) metal.emplace(*this, shipping, kMetal);
+    std::optional<Beside> marked, marked_rule;
+    mark(marked, Of::Near);
+    if (counting) mark(marked_rule, Of::Passes);
     Beside plain(*this, pushed, kPlain);
     const std::string spirv = emit(pushed, kShipped);
     const std::vector<std::uint32_t> words = words_of(spirv);
     Fault why;
     std::optional<Module> m;
+    if (missing(marked) || missing(marked_rule)) return;
     if (!words.empty()) {
       m = parse(words, why);
       if (!m) fault(why);
@@ -702,14 +705,39 @@ class Job {
     }
   }
 
+  /// The wrapper again with the formulas that the script doesn't give marked, where there are any (formula_code): only to be looked at, since
+  /// a constant of that kind moves what else the kernel is laid out by.
+  void mark(std::optional<Beside>& to, Of of) {
+    if (std::ranges::none_of(formulas_, [](const FormulaField& f) { return f.which < 0; })) return;
+    if (const auto program = linked(of, 0, true)) to.emplace(*this, program, kShipped);
+  }
+  /// Whether the code hangs on the answer of one of those, about which it then speaks. One that is asked behind `given` is gone from the
+  /// code: whether it is there is known as this is compiled.
+  bool missing(std::optional<Beside>& marked) {
+    if (!marked) return false;
+    const std::vector<std::uint32_t> code = words_of(marked->get());
+    bool any = false;
+    for (std::size_t at = 5; at < code.size() && code[at] >> 16; at += code[at] >> 16)
+      if ((code[at] & 0xffffu) == 71 && code[at] >> 16 == 4 && code[at + 2] == 1 && code[at + 3] > kMissing)  // OpDecorate, SpecId
+        for (const FormulaField& f : formulas_)
+          if (f.which == int(kMissing) - int(code[at + 3])) {
+            say("Params' field \"" + f.name + "\" is a " + f.type + "; the script gives no function for it; where that is meant, the shader asks `p." + f.name + ".given` first", main_, field_line(f.name));
+            any = true;
+          }
+    return any;
+  }
+
   /// What a body is made of: it is asked at one place, held to what every shader is, and what it looks at is found out; then each kernel
   /// that asks it is made, with that and no more.
   void matter() {
     const auto pushed = linked(Of::Near);
     if (!pushed) return;
+    std::optional<Beside> marked;
+    mark(marked, Of::Near);
     Beside plain(*this, pushed, kPlain);
     const std::string spirv = emit(pushed, kShipped);
     Fault why;
+    if (missing(marked)) return;
     const auto m = parse(words_of(spirv), why);
     if (!m) return fault(why);
     const Given with = given(block_of(out_->fields, false, kMatter));
@@ -761,9 +789,12 @@ class Job {
     if (!pushed || !shipping) return;
     std::optional<Beside> metal;
     if (q_.metal) metal.emplace(*this, shipping, kMetal);
+    std::optional<Beside> marked;
+    mark(marked, Of::Place);
     Beside plain(*this, pushed, kPlain);
     const std::string spirv = emit(pushed, kShipped);
     Fault why;
+    if (missing(marked)) return;
     const auto m = parse(words_of(spirv), why);
     if (!m) return fault(why);
     const Given with = given(block_of(out_->fields, false, kMaterial));  // it is told what stands there and no light
