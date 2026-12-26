@@ -112,7 +112,7 @@ def stand_apart(handles, items) -> None:
     turned = {id(m.node) for h in (*(h for it in items for h in it._turns_in_space()), *(
         h for h in handles if h.__dict__.get("_updaters"))) for m in h.get_family()}
     for h in deep:
-        if any(id(n) in turned or tilted(n) for n in (h.node, *_chain(h.node))):
+        if any(id(n) in turned or tilted(n) for n in (h.node, *_chain(h.node))) or getattr(h, "_stands_high", False):
             lie_flat(h)
 
 

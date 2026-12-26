@@ -196,8 +196,8 @@ class Evaluated:
                                          check=True).stdout)
         self.ids = {n["key"]: str(n["id"]) for n in dump["composition"]["nodes"] if "key" in n}
         self.nodes = dump["composition"]["nodes"]
-        labels = [iv.get("label", "") for iv in dump["composition"]["timing"]["intervals"]]
-        self.spans = {lab: (s["start"], s["end"]) for lab, s in zip(labels, dump["baked"]["solved"], strict=True)}
+        labels = [iv.get("label", "") for iv in dump["composition"].get("timing", {}).get("intervals", ())]
+        self.spans = {lab: (s["start"], s["end"]) for lab, s in zip(labels, dump["baked"].get("solved", ()), strict=True)}
         self.resources = {h.hex(): data for h, data in container.read(self.package.read_bytes()).resources}
         out = subprocess.run([pld_ir, "evaluate", str(self.package)], capture_output=True, text=True)
         assert out.returncode == 0, out.stderr

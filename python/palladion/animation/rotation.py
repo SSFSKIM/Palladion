@@ -42,6 +42,8 @@ class _Turn(Recorded):
 
     def __init__(self, mobject, angle, axis, about_point, edge, *, reverses: bool, **kwargs):
         super().__init__(mobject, **kwargs)
+        if about_point is None and edge is None and (why := getattr(mobject, "_no_turn", None)) is not None:
+            raise NotImplementedError(why)
         self.reverses = reverses
         self._translation_offset = about_point is None
         self.angle, self.axis, self.about_point = angle, axis, about_point
