@@ -95,14 +95,29 @@ struct StepLayers {
 // Where a draw blends by what lies below it (by any mode but the normal one and plus, which take one factor of all that is
 // below) it is one run with everything below, whose layers are among its draws. There are at most kMostRuns: past that the
 // lowest are one, as there. A pixel's overlay is rounded to halves once more for its runs.
-inline constexpr uint32_t kMostRuns = 8;
+// A group with layers among its draws is laid too, as a picture of its own: from the front again, up to its start, and then
+// what a clip, a mask and its fade let through of it goes on what is over it. The clip's shape and what the mask holds are
+// runs of their own, that lie nowhere. Not laid, and so within a run whole, is one that blends otherwise than normally, one
+// that holds a draw or a group that does, a clip that would cut each draw, and what lies more than kMostLaid deep.
+inline constexpr uint32_t kMostRuns = 8, kMostLaid = 2;
 struct LayerStack {
+  // What lies between the layers, the lowest first: a run, or where a group starts or ends.
+  struct Piece {
+    enum Kind : uint32_t { Run, Start, End } kind = Run;
+    uint32_t at = 0;                // how many of the layers lie under it
+    uint32_t run = 0;               // a run's: which
+    uint32_t start = 0;             // an end's, as all below: the piece that the group starts with
+    std::optional<uint32_t> clip, mask;  // the runs that say what is let through
+    bool luminance = false;         // the mask's light does, not its alpha
+    float fade = 1;
+  };
   std::vector<Paint> paints;  // the layers', the front one last
   std::vector<PlacedPicture> pictures;
   std::optional<C4> base;       // under all, and so not under the runs; null: the lowest run has it, or there is none
   bool turned = false;          // whether a layer is
-  std::vector<uint32_t> under;  // by run, the lowest first: how many of the layers lie under it
-  std::vector<uint32_t> words;  // as the kernel reads it (coverage2d_stack.slang): the layers' rows, the base's, their places, `under`
+  std::vector<Piece> pieces;
+  bool groups = false;          // whether any of them is a group's
+  std::vector<uint32_t> words;  // as the kernel reads it (coverage2d_stack.slang): the layers' rows, the base's, their places, `pieces`
 };
 // What they show, from what each run does.
 Overlay lay(const LayerStack& stack, std::span<const Overlay* const> runs, int width, int height);

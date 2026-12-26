@@ -17,11 +17,11 @@ constexpr char kStackTiles[] = "stack_tiles", kLayerTiles[] = "layer_tiles";  //
 
 struct StackPush {
   uint64_t paints = 0, products = 0, pixels = 0, records = 0;
-  uint32_t width = 0, height = 0, begin = 0, count = 0, columns = 0, layers = 0, runs = 0, base = 0, under = 0;
+  uint32_t width = 0, height = 0, begin = 0, count = 0, columns = 0, layers = 0, runs = 0, base = 0, pieces = 0, count_of = 0;
 };
 using Layout = shaders::push::coverage2d_stack::g;
 static_assert(offsetof(StackPush, columns) == Layout::offset::columns && offsetof(StackPush, base) == Layout::offset::base &&
-              offsetof(StackPush, under) == Layout::offset::under && Layout::size == sizeof(StackPush));
+              offsetof(StackPush, pieces) == Layout::offset::pieces && offsetof(StackPush, count_of) == Layout::offset::count_of && Layout::size == sizeof(StackPush));
 
 uint32_t runs_of(const NodeShape& s) { return s.inputs.size() < 2 ? 0 : uint32_t(s.inputs[1].size()); }
 
@@ -106,8 +106,8 @@ void record(RecordContext& c) {
   p.begin = uint32_t(c.chunk.begin), p.count = uint32_t(c.chunk.end - c.chunk.begin);
   const uint32_t rows = (p.count - 1) / 65535 + 1;
   p.columns = (p.count - 1) / rows + 1;
-  p.layers = uint32_t(s.paints.size()), p.runs = step.runs, p.under = uint32_t(s.words.size() - s.under.size()), p.base = s.base ? p.layers + 1 : 0;
-  e->dispatch(c.pipelines[2 * (step.runs != 0) + s.turned], &p, sizeof p, p.columns, rows);
+  p.layers = uint32_t(s.paints.size()), p.runs = step.runs, p.count_of = uint32_t(s.pieces.size()), p.pieces = uint32_t(s.words.size()) - 4 * p.count_of, p.base = s.base ? p.layers + 1 : 0;
+  e->dispatch(c.pipelines[2 * (s.groups ? 2 : step.runs != 0) + s.turned], &p, sizeof p, p.columns, rows);
   e->end();
 }
 
@@ -118,7 +118,7 @@ Implementation stack_member() {
   i.classes = {gpu::DeviceClass::VulkanCore};  // as the layers' own nodes
   const auto module = shaders::coverage2d_stack();
   i.exec.modules = {module};
-  for (const char* e : {"stack", "stackTurned", "stackRuns", "stackRunsTurned"}) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, e, "coverage2d." + std::string(e)});
+  for (const char* e : {"stack", "stackTurned", "stackRuns", "stackRunsTurned", "stackGroups", "stackGroupsTurned"}) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, e, "coverage2d." + std::string(e)});
   i.exec.plan = plan;
   i.exec.fits = fits;
   i.exec.sizes = sizes;

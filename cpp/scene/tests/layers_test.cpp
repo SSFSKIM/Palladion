@@ -290,7 +290,7 @@ TEST(SceneLayers, WholeGroupsGoAndWhatBlendsWithTheGroundStays) {
   const auto got = frames_of(told(s, span, 60), "groups");
   ASSERT_EQ(got.size(), 60u);
   EXPECT_EQ(got[10], (Sizes{9, 2}));
-  EXPECT_EQ(got[32], (Sizes{5, 2, 2})) << "of the person whose arm fades what stands beside it is kept, in the person's cut";
+  EXPECT_EQ(got[32], (Sizes{5, 2})) << "the person whose arm fades is drawn, all of it, as the cut is of each draw";
 }
 
 // A picture that is cut, faded or masked as one and moves as one, as an imported drawing's page does, with what is blurred
@@ -385,8 +385,7 @@ TEST(SceneLayers, WhatMovesInsideAGroupIsKeptInIt) {
   plane(1);
   const auto figure = sheet(s, shot, 0, .2);
   s.tween(figure, P::Angle, span(0, 60), constant({0}), constant({3}));
-  const auto lit = plane(2);
-  nodes[lit]->blend = S::BlendMode::Screen;  // it blends as one, and what it holds is kept in it
+  plane(2);
   const auto mask = s.group(shot);
   nodes[mask]->part = S::Part::Mask, nodes[shot]->mask_kind = S::MaskKind::Luminance;
   s.tween(mask, P::Translation, span(0, 60), constant({-1, 0, 0}), constant({1, 0, 0}));
@@ -395,15 +394,33 @@ TEST(SceneLayers, WhatMovesInsideAGroupIsKeptInIt) {
   const auto t = told(s, span, 60);
   const auto got = frames_of(t, "a shot");
   ASSERT_EQ(got.size(), 60u);
-  for (const Sizes& f : got) EXPECT_EQ(f, (Sizes{4, 4, 3}));
+  for (const Sizes& f : got) EXPECT_EQ(f, (Sizes{4, 4}));
   Worker w(t.scene, {.layer_least = 1.2});
   const auto step = described(w, 45, true)->overlay[0];
-  ASSERT_EQ(step->draws.size(), 5u) << "the iris, two planes, the figure and the mask";
-  ASSERT_EQ(step->groups.size(), 2u);
-  const DrawGroup &a = step->groups[0], &b = step->groups[1];
-  EXPECT_EQ(std::tuple(a.first, a.last, a.mask_first, a.clipped), std::tuple(0u, 5u, 4u, true));
+  ASSERT_EQ(step->draws.size(), 7u) << "the iris, two planes about the figure, and the mask's three";
+  ASSERT_EQ(step->groups.size(), 1u);
+  const DrawGroup& a = step->groups[0];
+  EXPECT_EQ(std::tuple(a.first, a.last, a.mask_first, a.clipped), std::tuple(0u, 7u, 4u, true));
   EXPECT_NEAR(a.opacity, .5, .02);
-  EXPECT_EQ(std::tuple(b.first, b.last, b.blend), std::tuple(3u, 4u, S::BlendMode::Screen));
+}
+
+// Whoever draws the frame lays a group that cuts, masks and fades. In one that blends, or holds what does, all is drawn.
+TEST(SceneLayers, InAGroupThatBlendsAllIsDrawn) {
+  for (const int which : {0, 1, 2}) {
+    Package s;
+    Spans span{s, {}};
+    auto& nodes = s.pkg->composition->nodes;
+    const auto shot = s.group(), plane = s.group(shot);
+    nodes[shot]->isolate = true;
+    s.tween(plane, P::Translation, span(0, 30), constant({0, 0, 0}), constant({1, 0, 0}));
+    for (int k = 0; k < 4; ++k) sheet(s, plane);
+    const auto figure = sheet(s, shot, 0, .2);
+    s.tween(figure, P::Angle, span(0, 30), constant({0}), constant({3}));
+    if (which) nodes[which == 1 ? shot : figure]->blend = S::BlendMode::Screen;
+    const auto got = frames_of(told(s, span, 30), "blends " + std::to_string(which));
+    ASSERT_EQ(got.size(), 30u);
+    for (const Sizes& f : got) EXPECT_EQ(f, which ? Sizes{} : Sizes{4});
+  }
 }
 
 // A camera that zooms scales the strokes of a masked page too, which its header says beside the picture.

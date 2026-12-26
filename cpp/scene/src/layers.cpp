@@ -173,6 +173,20 @@ bool LayerRule::adds(std::span<const Listed> nodes, const OverlayStep& step, std
   });
 }
 
+bool LayerRule::laid(std::int32_t group, const Scene& sc, std::int64_t frame) const {
+  std::size_t deep = 0;
+  for (std::int32_t g = group; g >= 0; g = e_.group_up[std::size_t(g)]) {
+    const std::uint32_t i = e_.grouped[std::size_t(g)];
+    const eval::NodePrep& p = e_.nodes[i];
+    const bool clipped = p.clip >= 0, masked = p.mask >= 0 && o_.varies->present_at(std::uint32_t(p.mask), frame) && sc.node(std::uint32_t(p.mask)).visible;
+    const float fade = float(eval::picture_fade(p, sc.node(i), sc.node(i).within));
+    const bool apart = ir::isolates(p.isolate && (p.mixes || clipped), fade, p.blend, masked ? p.mask_kind : S::MaskKind::None);
+    if (!apart && !clipped) continue;  // it is no group in this frame (GroupRuns::made)
+    if (!apart || ++deep > kMostLaid || p.mixes || p.blend != S::BlendMode::Normal || !(fade > 0)) return false;
+  }
+  return true;
+}
+
 std::vector<DrawGroup> LayerRule::groups(const eval::GroupRuns& runs, const Scene& sc, std::int64_t frame, std::int32_t alone) const {
   // What fades a group's picture: in the frame as the node has it; in a content of its own from below `alone` down.
   const auto within = [&](std::uint32_t i) {
@@ -554,9 +568,7 @@ void LayerRule::find_among(std::span<const Listed> all, std::size_t first, std::
       while (end < last && outermost(all[end].node, around) == g) ++end;
     const std::int32_t top = g < 0 ? -1 : std::int32_t(e_.grouped[std::size_t(g)]);
     if (const S::Part part = top < 0 ? S::Part::Content : e_.nodes[std::size_t(top)].part; part != S::Part::Content) {
-      // What cuts the group around, or masks it, is no part of what it holds: a clip stays a shape.
-      if (part == S::Part::Mask) find_among(all, n, end, g, step, frame);
-      open = false, n = end;
+      open = false, n = end;  // what cuts the group around, or masks it, is no part of what it holds
       continue;
     }
     Standing at = stands_[n];
@@ -617,6 +629,7 @@ std::shared_ptr<const OverlayStep> LayerRule::layered(const std::shared_ptr<cons
   now_.clear();
   const double frame_area = std::max(1e-300, e_.frame_size[0] * e_.frame_size[1]);
   for (Found& r : runs) {
+    if (!laid(r.around, sc, frame)) continue;
     const std::uint32_t space = std::uint32_t(r.at.space);
     const std::span<const Listed> nodes = all.subspan(r.first, r.end - r.first);
     const bool in_view = space == e_.view_group || e_.nodes[space].in_view;

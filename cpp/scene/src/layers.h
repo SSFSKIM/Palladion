@@ -14,7 +14,7 @@
 //
 // A group (groups.h) goes whole into a picture where all of it holds still. Where that is still in the group's own space,
 // as the group moves or fades, its fade is no part of the picture but the opacity of the one draw. Of any other group what
-// holds still is kept in it: its pictures are draws of that group, cut, masked, faded and blended by the frame.
+// holds still is kept in it, where the group only cuts, masks and fades: its pictures are draws of that group.
 //
 // A layer that stands in the world (description.h SeenLayer) is one picture already, however it moves. It is kept where
 // all that it shows holds still in its own space, the blurred drawings in it and what they are made of too,
@@ -117,6 +117,7 @@ class LayerRule {
  public:
   static constexpr std::int64_t kReach = 12;     // frames that pay for the making
   static constexpr double kLeastSeen = 1.2;      // the same of a layer in the world, which is a picture and read whoever draws it
+  static constexpr std::size_t kMostLaid = 2;    // groups about a layer that whoever draws the frame lays with it (coverage2d's kMostLaid)
   static constexpr double kDeepest = 48;         // draws over one another in one picture, at the deepest place of it
 
   /// `least`: WorkerOptions::layer_least.
@@ -233,6 +234,9 @@ class LayerRule {
   bool blends(std::span<const Listed> nodes, const OverlayStep& step, std::int32_t stop) const;
   /// Whether any of them, or such a group, adds its light to what lies below.
   bool adds(std::span<const Listed> nodes, const OverlayStep& step, std::int32_t stop) const;
+  /// Whether a layer in group `group` is laid as one in none is, and not binned with the draws about it, which takes longer
+  /// than most layers do to draw: what the groups do in this frame is no more than to cut, mask and fade (LayerStack).
+  bool laid(std::int32_t group, const Scene& sc, std::int64_t frame) const;
   /// `alone`: the node whose content holds them, -1 for the frame's.
   std::vector<DrawGroup> groups(const eval::GroupRuns& runs, const Scene& sc, std::int64_t frame, std::int32_t alone = -1) const;
   /// Of the groups it lies in, in Impl::grouped, below `stop`; -1: none.
