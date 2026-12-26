@@ -2,7 +2,7 @@
 // before the look is written, but for what an image or a corner's value is multiplied into, which is stated until that is
 // done and turned at the pixel (images.slang, wearImages). `flags` are a look's or a chunk's (prepare.h). Whatever reads a
 // look's colours elsewhere asks this too. What is shown as it is never turns, and a
-// sky's picture always does, where it is read (ImageHead.sky).
+// sky's picture always does, where it is read (ImageHead.kinds).
 #pragma once
 #define LOOK_SHOWN 2u                  // kFlagDisplay
 #define LOOK_COLOUR_IMAGE (1u << 2)    // of kImageKindsFrom

@@ -41,17 +41,18 @@ enum Part : U { Light, Shown, Told };
 // traced.slang's.
 struct Moment {
   view3d::SurfaceCamera camera;
-  float overhead[4], horizon[4], ground[4];
+  float overhead[4], horizon[4], ground[4], mirrored[3][4];
   float near, far;
   U lamps, bit;  // the shutter's moment that a structure knows it by
 };
-static_assert(sizeof(Moment) == 128);
+static_assert(sizeof(Moment) == 176);
 struct Frame {
   U first, count, seed, lamps, lobes, takes, things, has, reach, casting, steps, pad;
   float background[4];
   Moment moment[rays::kMoments];
 };
-static_assert(sizeof(Frame) == 64 + 8 * 128);
+static_assert(sizeof(Frame) == 64 + 8 * 176);
+constexpr U kLampCasts = 1u << 31;  // of a lamp's flags
 constexpr A kQuarters = 64, kTold = 16;  // bytes of a pixel's records
 struct Push {
   A frame, shaded, light, before_light, shown, before_shown, told, before_told, seen, casters, veils, rows;
@@ -203,7 +204,7 @@ void put(const CpuContext& c) {
     for (U l = 0; l < f.lamps; ++l) {
       light::LampRecord lamp;
       std::memcpy(&lamp, one.data() + sizeof(view3d::SurfaceCamera) + l * sizeof lamp, sizeof lamp);
-      lamp.unused = std::ranges::contains(casting, l) ? 1.f : 0.f;
+      if (std::ranges::contains(casting, l)) lamp.flags |= kLampCasts;
       std::memcpy(to + at.lamps + (k * f.lamps + l) * sizeof lamp, &lamp, sizeof lamp);
     }
   }
@@ -216,8 +217,13 @@ void put(const CpuContext& c) {
     while (rays::moment_step(m, all) != step) ++m;
     moment.camera = cameras[k], moment.lamps = U((at.lamps + k * f.lamps * sizeof(light::LampRecord)) / 4), moment.bit = 1u << m;
     const auto& sky = s.sky.at(step);
+    const std::array<std::array<float, 3>, 3> matte{sky.overhead, sky.horizon, sky.ground};
     for (std::size_t i = 0; i < 3; ++i)
-      moment.overhead[i] = float(sky.overhead[i] * exposure), moment.horizon[i] = float(sky.horizon[i] * exposure), moment.ground[i] = float(sky.ground[i] * exposure);
+      for (std::size_t c = 0; c < 3; ++c) {
+        const float light = float(matte[i][c] * exposure);
+        (i == 0 ? moment.overhead : i == 1 ? moment.horizon : moment.ground)[c] = light;
+        moment.mirrored[i][c] = sky.apart != 0 ? float(sky.mirrored[i][c] * exposure) : light;
+      }
     const auto& eye = d.view->steps[std::min<std::size_t>(step, d.view->steps.size() - 1)];
     const double unit = view3d::unit_ahead(eye);
     moment.near = float(eye.near * unit), moment.far = float(eye.far * unit);
