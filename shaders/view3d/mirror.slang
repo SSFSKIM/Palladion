@@ -315,6 +315,12 @@ struct Numbers {
         return float2(v >> 8) * (1.0 / 16777216.0);
     }
 };
+// Another number for each, none twice. Beside one another the numbers of a set that is taken in steps may be all but the same in one of
+// its pairs: a step times that pair's constant is then nearly whole.
+uint scattered(uint v) {
+    v = (v ^ v >> 16) * 0x7feb352du, v = (v ^ v >> 15) * 0x846ca68bu;
+    return v ^ v >> 16;
+}
 uint spreadBits(uint v) {
     v = (v | v << 4) & 0x0f0f0f0fu, v = (v | v << 2) & 0x33333333u;
     return (v | v << 1) & 0x55555555u;
@@ -537,7 +543,7 @@ static const uint kProbes = 4u;
 uint probesOf(float width, float first) { return alone(width) ? uint(1.5 + float(g.frame->probes - 1u) * saturate(4.0 * first)) : 1u; }
 // The `k`th of the numbers that lie evenly for one ray.
 Numbers probe(Numbers u, uint k) {
-    Numbers o = { u.i * kProbes + k, u.pair };
+    Numbers o = { scattered(u.i) * kProbes + k, u.pair };
     return o;
 }
 // lampOpen by `probes` rays.
@@ -774,6 +780,8 @@ Ray rayFor(Asking v, Mirrors m, uint2 p, uint i) {
     // On a side seen flatly a pixel reaches far, and past the edge of a thin one that place lies in what stands beside it: what is
     // met as near as that is asked for from the pixel's own place.
     if (hit.far * hit.far < dot(aside, aside)) from = v.at, hit = hitOf(from, way, moment, v.s.width);
+    // What it meets is lit by chance of its own: only a surface's further rays are an even set there, and not those of the next pixel.
+    if (i >= first) u.i = (scattered(turn) * 64u + i - first) * kTurns + g.frame->turn + g.frame->set * 0x1f35a7u;
     if (g.frame->steps != 0u && hit.far < 1e6) sent = sentBy(hit, from, way, v.s.width, share, moment, u);
     o.way = octahedral(way, 16), o.far = packHalf2(min(hit.far, 6e4), hit.through);
     o.sent = sharedExponent(sent);
