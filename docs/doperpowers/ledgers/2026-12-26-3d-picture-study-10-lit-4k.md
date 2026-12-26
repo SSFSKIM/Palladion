@@ -214,14 +214,14 @@ Six stills at 4K, one step, the same frame by three ways: as today; with the lam
 
 | | today | shares at half | light at half too |
 |---|---:|---:|---:|
-| container_port | 20.1 | 18.7 | 20.1 |
-| classroom | 9.2 | 9.6 | 11.5 |
-| gearbox | 28.4 | 22.3 | 22.4 |
-| hub_gear | 20.0 | 17.5 | 21.0 |
-| forces | 8.7 | 8.8 | 9.6 |
+| container_port | 13.0 | 11.7 | 13.1 |
+| classroom | 6.2 | 6.6 | 8.4 |
+| gearbox | 25.3 | 19.3 | 19.4 |
+| hub_gear | 17.1 | 14.6 | 18.1 |
+| forces | 6.5 | 6.6 | 7.5 |
 
 - **`light.places` and `light.answers` cost 2.1 to 3.2 ms and save .4 to 2.2 of the resolve's.** A pixel must still find its triangle, its draw and its colour, and that is most of what shading costs. The estimate of section 5 counted authors' materials among what would be saved, and 1 of the advisor's answer took them out, rightly, by the picture.
-- 11 to 37% of the surfaces ask for themselves, where the study's table had 6 to 16. By the rule that made them: 52 to 93% by the limit of 2 codes, 9 to 33% by a narrow edge (.6 in `fine`), 5 to 9 beside another thing, up to 10 on round, glossy things, whose highlight may be narrower than a place (a rule added when `classroom`'s tubes lost theirs).
+- 11 to 37% of the surfaces ask for themselves, where the study's table had 6 to 16. By the rule that made them: 52 to 93% by the limit of 2 codes, 5 to 33% by a narrow edge (.6 in `fine`), 5 to 9 beside another thing, up to 10 on round, glossy things, whose highlight may be narrower than a place (a rule added when `classroom`'s tubes lost theirs).
 - **A tile can't be told beforehand** (condition 2): tiles where most ask are 9 to 36% of all, and what is known before any light, a tile's things and their edges, finds 0 to 600 of those 12,000 to 46,000. They ask for the light's sake and not for the shapes'.
 - The picture holds: off by more than 4 codes from today's 4K .08 to .80% of the pixels (`classroom` 1.03 before the rule for narrow edges), of it .03 to .20 by the light at half the size. Thin shadows, a net's and a thread's are there.
 
