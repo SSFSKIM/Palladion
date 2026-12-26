@@ -86,7 +86,9 @@ inline void register_cast(Registry& r, std::shared_ptr<Ask> ask) {
   scene.name = "scene", scene.structure = Structure::Records;
   PortDecl streams = scene;
   streams.name = "streams", streams.list = true;
-  k.inputs = {scene, streams};
+  PortDecl beside = scene;  // others of the frame, which nothing here asks
+  beside.name = "beside", beside.list = true;
+  k.inputs = {scene, streams, beside};
   ParamDecl camera;  // what a shadow pass's own values stand for: they are no part of the scene
   camera.name = "camera", camera.type = ParamType::U32;
   k.params = {camera};
@@ -101,7 +103,7 @@ inline void register_cast(Registry& r, std::shared_ptr<Ask> ask) {
   Implementation i;
   i.kind = kCast, i.id = "cast";
   i.classes = {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile};
-  i.forms = {"check.hits", "", {{kSceneForm}, {exprnodes::kForm}}};
+  i.forms = {"check.hits", "", {{kSceneForm}, {exprnodes::kForm}, {kSceneForm}}};
   const auto m = check::check();
   i.exec.modules = {m};
   i.exec.pipelines = {gpu::ComputePipelineDesc{m, "csAsk", "check.ask"}, gpu::ComputePipelineDesc{m, "csShadow", "check.shadow"}};
@@ -115,6 +117,7 @@ inline void register_cast(Registry& r, std::shared_ptr<Ask> ask) {
     p.name = "ask";
     constexpr U on = gpu::kStageCompute;
     p.uses = {{SlotRef::own(0), Read, on}, {SlotRef::own(1), Read, on}, {SlotRef::output(), Write, on}, {SlotRef::input(0), Read, on}};
+    for (U e = 0; e < n[0].inputs[2].size(); ++e) p.uses.push_back({SlotRef::input(2, std::int32_t(e)), Read, on});
     // A Mac's bound on one dispatch wants a figure; of rays on an M2 Pro, some hundreds of ns each.
     if (pc.device_class == gpu::DeviceClass::AppleTile) p.cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
     f.passes.push_back(p);
@@ -230,7 +233,7 @@ struct World {
   std::shared_ptr<const rows::Package> tables;   // of the frames' copies
   std::shared_ptr<const ir::Blobs> blobs;        // of the frames' meshes whose points are data over time
   bool ids = false;                              // with an ids root on it
-  bool apart = false;                            // and what isn't opaque in a scene by itself, asked by a second of its kind
+  bool apart = false;                            // and what isn't opaque in a scene by itself, which nothing asks
   /// Of the last frame: its instances, first attempt first, and each pass's name and nanoseconds where it was timed.
   std::vector<Instance> attempts;
   std::vector<std::pair<std::string, A>> times;
@@ -286,9 +289,10 @@ struct World {
     const NodeRef scene = add_scene(b, *casters);
     std::vector<Input> products;
     if (streams) products = formula_surfaces(b, *desc->scene3), m.streamed = exprnodes::groups_of(*desc->scene3);
-    const NodeRef cast = b.add(asker, {Value::u32(camera)}, {{Input::of(scene)}, products});
+    std::vector<std::vector<Input>> asks{{Input::of(scene)}, products};
+    if (asker == kCast) asks.push_back(rest ? std::vector{Input::of(add_scene(b, *rest))} : std::vector<Input>{});
+    const NodeRef cast = b.add(asker, {Value::u32(camera)}, asks);
     b.picture(cast);
-    if (rest) b.root(RootKind::Output, b.add(kHits, {}, {{Input::of(b.add(asker, {Value::u32(camera + 1)}, {{Input::of(add_scene(b, *rest))}, {}}))}}));
     if (ids) b.root(RootKind::Ids, cast);
     if (output) b.root(RootKind::Output, b.add(kHits, {}, {{Input::of(cast)}}));
     auto built = b.build();

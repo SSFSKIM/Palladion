@@ -75,7 +75,7 @@ int main(int argc, char** argv) try {
       std::uint64_t of_scene = 0;
       std::string parts;
       for (const rays::Casters::Part& p : c->parts) {
-        const std::string what = (p.mesh ? p.meshes : exprnodes::group_hash(*c->description->scene3, exprnodes::groups_of(*c->description->scene3)[0])).hex() +
+        const std::string what = (p.mesh ? p.meshes : !p.posed.empty() ? shapes::shape_hash(*c->description->scene3->draw(p.draw).shape) : exprnodes::group_hash(*c->description->scene3, exprnodes::groups_of(*c->description->scene3)[0])).hex() +
                                  (p.opaque ? "o" : "t") + (p.mesh ? std::to_string(p.more.size()) : "s" + std::to_string(p.draw));
         parts += what;
         std::uint64_t size = 0;

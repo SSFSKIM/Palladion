@@ -365,7 +365,7 @@ ir::Hash key(const World& w, const std::shared_ptr<const scene::FrameDescription
   GraphBuilder b(*w.registry);
   const auto c = Casters::of(d, w.steps);
   if (!c) return {};
-  b.picture(b.add(kCast, {Value::u32(camera)}, {{Input::of(add_scene(b, *c))}, {}}));
+  b.picture(b.add(kCast, {Value::u32(camera)}, {{Input::of(add_scene(b, *c))}, {}, {}}));
   const auto g = b.build();
   EXPECT_TRUE(g.graph);
   for (const Node& n : g.graph->nodes())
