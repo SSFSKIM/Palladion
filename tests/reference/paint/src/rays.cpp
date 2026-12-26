@@ -17,7 +17,8 @@ double part_of(double v) { return v - std::floor(v); }
 P2 place(int k, int moment) {
   constexpr double kPlastic = 1.32471795724474602596;  // x^3 = x + 1: pairs of numbers whose multiples lie evenly
   const double u = part_of(0.5 + (k + 1) / kPlastic + moment * 0.61803398874989484820), v = part_of(0.5 + (k + 1) / (kPlastic * kPlastic) + moment * 0.41421356237309504880);
-  const double r = std::sqrt(u), a = 2 * std::numbers::pi * v;
+  // There and back from the middle to the rim, so that what is at one end of the row goes on at the other.
+  const double r = std::sqrt(1 - std::fabs(2 * u - 1)), a = 2 * std::numbers::pi * v;
   return {r * std::cos(a), r * std::sin(a)};
 }
 
@@ -43,10 +44,10 @@ Rays::Rays(const World& world, const std::vector<std::vector<std::size_t>>& draw
 }
 
 std::vector<double> Rays::light(const Order& order, const std::vector<std::optional<Stance>>& stances, double s, int moment, int moments,
-                                const std::vector<Pixel>& pixels, const std::array<double, 3>& behind, int halved, int more, int threads) const {
+                                const std::vector<Pixel>& pixels, const std::array<double, 3>& behind, int halved, int more, bool first, int threads) const {
   const std::size_t layers = world_.layers.size();
   const int width = world_.width, height = world_.height;
-  std::vector<double> out(pixels.size() * 3, 0);
+  std::vector<double> out(pixels.size() * 3 * kParts, 0);
   // Each layer's own stance now, and of one on no plane how it lies on the frame and by how much the lens moves it.
   struct Lies {
     std::optional<Stance> own, first;
@@ -84,13 +85,13 @@ std::vector<double> Rays::light(const Order& order, const std::vector<std::optio
     double wide = 0;
     for (std::size_t n = 0; n < pieces_.size(); ++n) {
       if (pieces_[n].drawing != kNone && lies[n].first && !(pixels[k].of[layers + pieces_[n].drawing] == Shown{}))
-        wide = std::max(wide, std::min(std::fabs(at(lies[n].first->radius, q)), lies[n].first->most));
+        wide = std::max(wide, std::min(std::fabs(at(lies[n].first->radius, q)) + 0.71 * lies[n].first->steep(), lies[n].first->most));
       else if (pieces_[n].drawing == kNone)
         wide = std::max(wide, std::fabs(lies[n].radius));
     }
-    const double places = 12 * (1 + wide) * (1 + wide);
-    many[k] = wide < 1e-6 ? 1 : std::max(1, int(std::ceil(std::min(places, 4096.0) / moments))) << more;
-    most = std::max(most, many[k]);
+    const double places = 20 * (1 + wide) * (1 + wide);
+    many[k] = wide < 1e-9 ? 1 : (kParts * std::max(1, int(std::ceil(std::min(places, 4096.0) / moments / kParts)))) << more;  // one after another a part
+    most = std::max(most, first && many[k] > 1 ? many[k] / kParts : many[k]);
   }
   // Those in one square of the frame are drawn at once.
   std::vector<std::int32_t> which(std::size_t(width) * std::size_t(height), -1);
@@ -118,7 +119,8 @@ std::vector<double> Rays::light(const Order& order, const std::vector<std::optio
       if (world_.layers[p.layer].plane) {
         to = Slant::on_frame(sheet, *at.own, *at.first, at.large, w, p.disc);
         nearness[n] = *to.nearness;
-        if (p.drawing != kNone) near.push_back({p.drawing, nearness[n]});
+        // All that lies in one plane has one distance.
+        if (p.drawing != kNone && std::none_of(near.begin(), near.end(), [&](const auto& had) { return had.first == p.drawing && had.second == nearness[n]; })) near.push_back({p.drawing, nearness[n]});
         continue;
       }
       const auto& m = at.flat;
@@ -164,6 +166,7 @@ std::vector<double> Rays::light(const Order& order, const std::vector<std::optio
 
   // A few places of the lens at a time, each square of the frame by itself; and summed in one order whatever the threads do.
   const int batch = threads > 0 ? 2 * threads : 16;
+  const auto taken = [&](std::size_t p, int k) { return k < (first && many[p] > 1 ? many[p] / kParts : many[p]); };
   for (int from = 0; from < most; from += batch) {
     const int count = std::min(batch, most - from);
     std::vector<std::unique_ptr<area::Cells>> cells(static_cast<std::size_t>(count));
@@ -183,16 +186,23 @@ std::vector<double> Rays::light(const Order& order, const std::vector<std::optio
       };
       bool any = false;
       for (const std::size_t p : inside)
-        if (many[p] > from + int(k)) each(p, [&](std::size_t c) { wanted[c] = 1; }), any = true;
+        if (taken(p, from + int(k))) each(p, [&](std::size_t c) { wanted[c] = 1; }), any = true;
       if (!any) return;
       area::Tile tile;
       cells[k]->draw(tile, halved, std::int64_t(corner.second) * side, std::int64_t(corner.first) * side, side, wanted.data());
       for (const std::size_t p : inside)
-        if (many[p] > from + int(k))
+        if (taken(p, from + int(k)))
           each(p, [&](std::size_t c) {
             const Rgba& v = tile.v.empty() ? tile.same : tile.v[c];
-            const double by = 1.0 / (double(across) * across * many[p]);
-            parts[k][p * 3] += by * v.r, parts[k][p * 3 + 1] += by * v.g, parts[k][p * 3 + 2] += by * v.b;
+            const double light[3] = {v.r, v.g, v.b};
+            const int part = many[p] == 1 ? 0 : (from + int(k)) / (many[p] / kParts);
+            // Of a row of them those at its ends count the least, by which its mean nears the lens's by the square of their number
+            // where nothing jumps, and not by the number.
+            const int row = std::max(1, many[p] / kParts), at = (from + int(k)) % row;
+            const double weight = row == 1 ? 1 : (1 - std::fabs((2.0 * at + 1) / row - 1)) * 2 / (row % 2 == 0 ? 1.0 : 1 + 1.0 / (double(row) * row));
+            for (int to = part; to < (many[p] == 1 ? kParts : part + 1); ++to)
+              for (std::size_t q = 0; q < 3; ++q)
+                parts[k][(p * std::size_t(kParts) + std::size_t(to)) * 3 + q] += weight * light[q] / (double(across) * across * row);
           });
     });
     for (const auto& part : parts)

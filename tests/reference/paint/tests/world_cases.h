@@ -109,7 +109,9 @@ inline void agree(const std::function<World(std::uint64_t, bool)>& random_world,
               std::scoped_lock lock(mutex);
               if (std::getenv("PALLADION_EXACT_SHOW") != nullptr)
                 std::printf("pixel %d,%d channel %zu: %.8g, off by %.4f codes, points' error %.4f, stated %.4f\n", p % 24, p / 24, q, is, by, error, stated);
-              if (error > 0.02 && tries == 0) z2 += by * by / (error * error), ++n;
+              // The lens's places are points as well, whose own error is about half of what is said of it.
+              const double both = meeting ? std::hypot(error, 0.5 * stated) : error;
+              if (error > 0.02 && tries == 0) z2 += by * by / (both * both), ++n;
               if (std::fabs(by) > bound) {
                 off = true;
                 if (tries == 1) {

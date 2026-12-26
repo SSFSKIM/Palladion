@@ -268,7 +268,7 @@ bool Order::by_rays(int i, int j, const std::vector<Shown>& of, const std::vecto
     bool even;
   };
   std::vector<Seen> seen;
-  bool changes = false, all_even = true, figures = false;
+  bool changes = false, all_even = true, figures = false, moves = false;
   for (const Upright& u : uprights_) figures = figures || (there(u.layer) && u.ground != kNone);
   for (std::size_t g = 0; g < grounds_.size(); ++g) {
     const Ground& ground = grounds_[g];
@@ -289,10 +289,19 @@ bool Order::by_rays(int i, int j, const std::vector<Shown>& of, const std::vecto
       if (!(one.low < uprights_[u].nearness - by && one.high > uprights_[u].nearness + by) || uprights_[u].ground == g || !there(uprights_[u].layer)) continue;
       if (std::find(passed.begin(), passed.end(), u) == passed.end()) passed.push_back(u);
     }
+    // Its place is told by any of the upright ones, those too that show nothing here or are farther than one behind them: so
+    // it can change places with one whose distance it doesn't pass.
+    const auto slot = [&](double nearness) {
+      std::size_t k = 0;
+      while (k < uprights_.size() && !before(uprights_[k], nearness, ground)) ++k;
+      return k;
+    };
+    for (std::size_t k = slot(one.low), last = slot(one.high); k < last; ++k) moves = moves || (there(uprights_[k].layer) && uprights_[k].ground != g);
     seen.push_back(one);
   }
   if (!passed.empty()) return true;
   if (all_even) return false;
+  if (moves) return true;
   for (std::size_t a = 0; a < seen.size() && !changes; ++a)
     for (std::size_t b = 0; b < a && !changes; ++b) changes = !(seen[a].high < seen[b].low || seen[b].high < seen[a].low) && !alike(*seen[a].ground, *seen[b].ground);
   if (changes) return true;

@@ -24,10 +24,13 @@ class Rays {
   /// `sheets`: by layer; of those on planes and of any that may be passed by one, which have the identity for a plane where they
   /// are on none; nothing of one that shows nothing. With each one's opacity, brightness and blend.
   Rays(const World& world, const std::vector<std::vector<std::size_t>>& drawings, std::vector<std::optional<Slant::Sheet>> sheets);
-  /// The light of each of `pixels`, three numbers, at moment `s`, the `moment`th of `moments`, with cells halved so many times,
-  /// and with twice as many places of the lens for each of `more`.
+  /// In so many parts, each of places of its own that lie evenly in the lens, comes the light of a pixel: how far they are from
+  /// one another says how near their mean is.
+  static constexpr int kParts = 4;
+  /// The light of each of `pixels`, three numbers for each part, at moment `s`, the `moment`th of `moments`, with cells halved so
+  /// many times, and with twice as many places of the lens for each of `more`. `first`: the first part alone.
   std::vector<double> light(const Order& order, const std::vector<std::optional<Stance>>& stances, double s, int moment, int moments,
-                            const std::vector<Pixel>& pixels, const std::array<double, 3>& behind, int halved, int more, int threads) const;
+                            const std::vector<Pixel>& pixels, const std::array<double, 3>& behind, int halved, int more, bool first, int threads) const;
 
  private:
   struct Piece {

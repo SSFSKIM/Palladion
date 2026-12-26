@@ -524,6 +524,9 @@ struct Window {
     std::vector<Stack::Turn> turns;        // by piece
   };
 
+  // Whether a cell on the frame is one of many to a pixel.
+  bool among() const { return stack != nullptr && !stack->by_ray; }
+
   // The cells of a blurred picture are many to a sigma, and their Gaussian mean is what counts.
   int points(int level) const { return pixels ? std::min(2 + level, 5) : 1; }
 
@@ -597,6 +600,7 @@ struct Window {
     w.near = false;
     for (std::uint32_t d : w.candidates) {
       const mix::Shader& shader = shaders[d];
+      if (shader.constant()) continue;
       const auto& about = w.boxes[box_of(d)];
       const Nine *back = back_of(d), *forth = forth_of(d);
       if (!about) {
@@ -637,7 +641,7 @@ struct Window {
       std::optional<lit::Beside> beside;
       if (pixels && shader.has_beside()) beside = shader.beside(i, j, level);
       if (const double periods = shader.seams(about->first, about->second, level, painted(level), w.lines, w.circles, w.chords, beside ? &*beside : nullptr); periods > 0)
-        w.detail.emplace_back(d, stack != nullptr && picture.draws[d].paint.kind == Paint::Kind::Image ? periods / 3 : periods);
+        w.detail.emplace_back(d, among() && picture.draws[d].paint.kind == Paint::Kind::Image ? periods / 3 : periods);
       put(w.chords);
       seam_lines(w, i, j, back);
       for (const auto& c : w.circles) {
@@ -668,7 +672,7 @@ struct Window {
     // the mean of many: there points among them do.
     constexpr std::ptrdiff_t kMany = 24;
     const auto seam_cut = [](const Cut& c) { return c.region == kSeam; };
-    if (stack != nullptr && std::count_if(w.cell.begin(), w.cell.end(), seam_cut) > kMany) {
+    if (among() && std::count_if(w.cell.begin(), w.cell.end(), seam_cut) > kMany) {
       std::erase_if(w.cell, seam_cut);
       for (std::uint32_t d : w.candidates)
         if (!shaders[d].constant() && std::none_of(w.detail.begin(), w.detail.end(), [&](const auto& k) { return k.first == d; })) w.detail.emplace_back(d, 2);
@@ -686,6 +690,7 @@ struct Window {
         in = {r[0], r[1], -r[2]};
       }
       const mix::Shader::Line l{in.a * cell_size.x, in.b * cell_size.y, in.c - in.a * corner.x - in.b * corner.y};
+      if (std::fabs(l.a * (i + 0.5) + l.b * (j + 0.5) - l.c) > 0.51 * (std::fabs(l.a) + std::fabs(l.b))) continue;
       // Its ends on the pixel's sides.
       std::vector<P2> on;
       for (int side = 0; side < 2; ++side) {
@@ -952,7 +957,7 @@ struct Window {
             const bool squares = known && std::any_of(w.covering.begin(), w.covering.end(), [&](std::uint32_t d) { return shaders[d].squares(); });
             sum = sum + (constant(w.covering) ? t.area() * mix(0.25 * (t.l0 + t.l1 + t.r0 + t.r1), 0.5 * (s0 + s1))
                          : squares            ? by_squares(w, t, level, mix, periods, least)
-                                              : integral(t, level, mix, periods, points(level), periods > 0 && stack != nullptr ? 20 * enough : w.near ? 5 * enough : enough, least));
+                                              : integral(t, level, mix, periods, points(level), periods > 0 && among() ? 20 * enough : w.near ? 5 * enough : enough, least));
           }
           if (k == sides.size()) break;
           if (sides[k].cut->region != kSeam) w.wind[sides[k].cut->region] += sides[k].cut->dir;
@@ -1036,8 +1041,10 @@ struct Window {
             for (std::size_t n = 0; n < w.left.size(); ++n)
               if (const auto& s = stack->sheets[n]; s.nearness) w.left[n] = s.left(at(*s.nearness, w.middle));
           if (!plain) {
-            for (std::size_t n = 0; n < w.boxes.size(); ++n) w.boxes[n] = box(i, j, n);
+            const bool boxed = !constant(w.candidates);
+            for (std::size_t n = 0; boxed && n < w.boxes.size(); ++n) w.boxes[n] = box(i, j, n);
             std::erase_if(w.candidates, [&](std::uint32_t d) {
+              if (!boxed) return false;
               const auto& about = w.boxes[box_of(d)];
               return about && shaders[d].nothing(about->first, about->second);
             });
