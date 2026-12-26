@@ -138,6 +138,7 @@ TEST(Package, Film) {
     ctx.graph = f->graph.get(), ctx.canonical = f->canonical.get(), ctx.plan = f->plan.get();
     ctx.registry = job.registry, ctx.preset = job.preset.get(), ctx.resolver = &resolver, ctx.capacities = &capacities;
     ctx.pipelines = job.pipelines, ctx.device = dev.get(), ctx.frame = f->contexts.front()->context();
+    ctx.frame_at = [&](std::int32_t offset) -> const void* { return f->neighbours.at(0).at(offset)->context(); };
     ctx.node_frame = [&](const ir::Hash& node) -> const void* {
       const auto it = f->others.find(node);
       return it == f->others.end() ? nullptr : it->second->context();
