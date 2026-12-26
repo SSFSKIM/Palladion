@@ -188,7 +188,7 @@ inline bool cleans(std::string_view kind) { return kind == kClean || kind == kLi
 void register_lit_kind(graph::Registry&);
 /// engine.lit3d's implementation that draws any frame; ".opaque" after it is the one of a frame that nothing is transparent in.
 std::string lit_implementation(gpu::DeviceClass);
-/// Their implementations, as register_view3d's; with `cards`, on Vulkan, those that take cards read as pictures too.
+/// Their implementations, as register_view3d's; with `cards`, those that take cards read as pictures too.
 void register_lit(graph::Registry&, ViewStorage storage = ViewStorage::Stored, TileResolve tiles = TileResolve::PerFrame, bool cards = false);
 /// Those of kMaterialLit and kWideMaterialLit, and of kShutterMaterialGlass where the registry has that kind, for a registry of a package that has such a shader.
 void register_material_lit(graph::Registry&, ViewStorage storage = ViewStorage::Stored, TileResolve tiles = TileResolve::PerFrame, bool cards = false);

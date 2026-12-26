@@ -291,12 +291,12 @@ Implementation implementation(bool two) {
 
 }  // namespace
 
-void register_glow_light(Registry& r) {
+void register_glow_light(Registry& r, bool with_cards) {
   std::string error;
   const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_glow_light: " + error); };
   const NodeKind *flat = r.kind(loop::kFinishSource), *composite = r.kind("engine.composite");
   if (!flat || !composite) throw std::logic_error("register_glow_light: after register_finish");
-  if (r.kind(kShutterLookup)) register_shutter_lined(r);
+  if (r.kind(kShutterLookup)) register_shutter_lined(r, {.cards = with_cards});
   flat = r.kind(loop::kFinishSource), composite = r.kind("engine.composite");
   NodeKind k = *flat;
   k.id = kGlowLight;

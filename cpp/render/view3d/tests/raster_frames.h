@@ -119,7 +119,7 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool ras
   coverage2d::register_layer2d(r);
   coverage2d::register_cards2d(r);
   for (const char* kind : {coverage2d::kLayerKind, coverage2d::kCardsKind})
-    EXPECT_TRUE(r.prefer(kind, gpu::DeviceClass::VulkanCore, {coverage2d::kGroup}, &why)) << why;
+    for (auto cls : kClasses) EXPECT_TRUE(r.prefer(kind, cls, {coverage2d::kGroup}, &why)) << why;
   ShutterOptions with = shutter;
   with.cards = true;
   register_shutter(r, with);
@@ -441,7 +441,7 @@ inline void preset_of(const gpu::Device& d, const RegistrySnapshot& reg, const A
 /// Every pixel may be an edge: the stored view needs no second attempt under that preset.
 inline void learn_edges(const gpu::Device& d, const Ask& ask, const ResolvedPreset& preset, LocalCapacityTable& capacities) {
   const std::string view = ask.view.empty() ? view_implementation(d.deviceClass(), CountLinks::Granted) : ask.view;
-  for (const std::string& member : {view, view + ".opaque", view + ".tile"})
+  for (const std::string& member : {view, view + ".opaque", view + ".tile", view + ".pictures"})
     capacities.learn({"engine.view3d", member, "edges", preset.key}, A(ask.width) * ask.height);
   if (ask.lit) {
     const A pixels = A(ask.width) * ask.height;
@@ -474,6 +474,7 @@ inline void build_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnap
   std::vector<Params> kept;
   if (ask.cards != Ask::Cards::Paths) {
     const auto layers = std::make_shared<coverage2d::LayerStore>();
+    layers->draw_on(d.deviceClass());
     const bool two = views_of(*desc, {{kind_of(ask.form)}, false, ask.ids, ask.two_views}) == Views::Two;
     pictures = card_pictures(*desc, ask.width, ask.height, resources, layers->cells(), {}, {}, ask.cards == Ask::Cards::Pictures, two, &store);
     ASSERT_TRUE(pictures);

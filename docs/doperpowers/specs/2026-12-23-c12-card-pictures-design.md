@@ -91,7 +91,7 @@ Order of building: the description and the place, with a test in binary64 over r
 - *A card that is upright* reads its picture as before. What stands still is a kept layer, which could always have groups and paints. What changes is drawn by `engine.cards2d`, of which a frame has one more node for the drawings with groups or paints (the front passes' other form, "folds"), so solid drawings keep their short kernels.
 - *A card that leans:* outlines go through the plane's map as in rule 12. A paint is asked for at its place at rest, by the means that a bent drawing has (`Draw2::rest`, `PAINT_BENT`): there a net of triangles says where a pixel lies on the drawing, here the map itself does, exactly, with the pixel's footprint. So gradients, images, blurred pictures, fields, forms and soft edges need no form of their own for planes. The plane at rest is the drawing at the scale of the place that is shown largest, so a paint is laid out as finely as it is seen anywhere, and what is seen smaller is averaged by the footprint: a gradient's extent, a field's edge and a form's lights take their slope through the map at the pixel; a form's strokes are read over that footprint, and told apart by how far they lie from one another in the picture's pixels, and what shades it has an edge no narrower than the root of what a pixel covers; an image has all its copies from the finest that is needed on, in one product, and picks two of them, with up to 16 reads along its longer side; a blurred picture is kept in cells of its own blur, whatever the map, and takes reads along the footprint. A soft edge's outline is laid out at rest and asked there, no harder than the pixel is wide and at up to eight places along its longer side. One of a blur too narrow for that, or of none, is kept in cells of its own space of a stepped size, one to two a pixel at rest, so it too is made once for many frames. A draw that is bent on the card as well (it has a net) goes through both: the map to the place at rest, the net from there. Pixels are averaged as light, groups and blends act on encoded values before that; the rows near a horizon are drawn in strips as solid ones are.
 - *It is a picture wherever it stands:* edge on, out of sight or behind the camera it shows nothing; through another card or beside the camera it is one all the same (rule 12).
-- *Where a card with such content can't be a picture yet* (a moving frame that is drawn step by step, as one with light or mist in its air is, a scene-referred card, a frame asked for its entities, a Mac, or more than 32 frames' worth of cells), the frame is refused with a sentence that says which card and why. Its paths can't draw it, and leaving the paint out would be an error that nobody is told of.
+- *Where a card with such content can't be a picture yet* (a moving frame that is drawn step by step, as one with light or mist in its air is, a scene-referred card, a frame asked for its entities, or more than 32 frames' worth of cells), the frame is refused with a sentence that says which card and why. Its paths can't draw it, and leaving the paint out would be an error that nobody is told of.
 
 **14. A frame with lights reads the same pictures by the same rules**, so that a card looks the same when a lamp is switched on (built 2026-12-26).
 
@@ -100,6 +100,8 @@ Order of building: the description and the place, with a test in binary64 over r
 - *A view's see-through layer* is there only for what is see-through or has cards drawn from paths, so a frame with cards alone has no such layer any more.
 - *The glow* of a moving frame starts from its first view, which has no cards, so its kernel asks them itself: a light that goes behind a card stops glowing where the card hides it, at each step of its way, and what glows of a card stands at its places in the shutter.
 - *The measure:* with all of the light arriving a lit frame's pictures are an unlit one's, within 1 code of 255 sharp and none blurred (`cards_gpu_test`).
+
+**Sharp frames on Metal.** A view that reads pictures uses the same raster of triangle numbers and the same tile runs and resolve as Vulkan. A view without pictures keeps its choice of tile memory or lists. On a Mac without rays the resolve still shades surfaces with the full light of their lamps, as the raster did. The lit view takes the pictures after shading as above. The two-view shutter is still Vulkan's alone: a moving 3D frame drawn step by step on Metal has the limits of rule 13. The layers of a world by themselves have their own shutter, on either device.
 
 ## What it costs
 
@@ -186,6 +188,15 @@ That pass asked every card anew for each of the lookup's instants, up to sixteen
 | `drops` | 4.0 | 6.1 | 2.2 | 4.3, 0.42 |
 
 The kernel for tiles where nothing moves gave 0.3 to 0.4 of that by itself: 14% of `echoed`'s tiles are such, among cards. No shot is slower than from its paths any more. Next largest are the light of the cards that lie over everything (`shutter.cards.light`, 0.19 to 0.58) and the views' motion (0.13 to 0.29).
+
+**Sharp on AppleTile** (2026-12-27, M2 Pro with other builds and reference renders running). `CardsGpu` at 1080p, GPU ms, minimum / median over 18 warm samples alternating order, one timestamp pair per node. The view and the making of the pictures, without the common output. The warm column sums the view and the changing pictures; the last includes making the kept ones too.
+
+| | paths in tile memory | pictures, warm | pictures, all made |
+|---|---|---|---|
+| twelve changing cards beside two solids | 8.89 / 11.23 | 7.70 / 10.61 | same |
+| fourteen overlapping panels and four letter cards in one plane | 6.42 / 11.57 | 4.87 / 6.12 | 11.52 / 15.06 |
+
+In a separate measurement by pass, the twelve cards took 6.57 ms in the resolve out of 11.90 median. This is not lighting: all surfaces here have their own display colour. In a control keeping the opaque runs but leaving the bins empty, the same resolve went from 6.16 to 4.21 ms median. So the walk through partly covered tiles accounts for about a third of it; the work even without them is worth looking at first. These are shared-machine figures, not a clock-held comparison.
 
 ## Risks, and what settles each
 
