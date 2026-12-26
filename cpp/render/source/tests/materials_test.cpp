@@ -168,12 +168,14 @@ struct Vertices : ISurfaceMaterial {
         return good ? metalRough(p.base, 0.0, 0.6) : metalRough(float3(1.0, 0.0, 1.0), 0.0, 1.0).emitting(20.0);
     }
 };
-// Tells whether the hills' points at rest are where their u and v say.
+// Tells whether the hills' points at rest are where their u and v say, and change to the next pixel as those do.
 struct AtRest : ISurfaceMaterial {
     struct Params { float3 base; };
     static const uint reads = kReadsUv;
     static Material eval(Params p, MaterialPoint at) {
-        const bool good = all(abs(at.uv * 4.0 - 2.0 - at.own.xy) < 2e-3) && abs(at.own.z - 0.2 * sin(3.0 * at.own.x) * sin(2.0 * at.own.y)) < 0.01;
+        bool good = all(abs(at.uv * 4.0 - 2.0 - at.own.xy) < 2e-3) && abs(at.own.z - 0.2 * sin(3.0 * at.own.x) * sin(2.0 * at.own.y)) < 0.01;
+        const float off = 1e-4 + 0.01 * (length(at.ownX) + length(at.ownY));
+        good = good && all(abs(at.uvX * 4.0 - at.ownX.xy) < off) && all(abs(at.uvY * 4.0 - at.ownY.xy) < off);
         return good ? metalRough(p.base, 0.0, 0.6) : metalRough(float3(1.0, 0.0, 1.0), 0.0, 1.0).emitting(20.0);
     }
 };

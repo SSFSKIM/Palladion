@@ -104,7 +104,8 @@ std::string examined_surface(const Kernel& k, const std::string& values, const s
 /// dispatch too, and `runs` begins with the slab's first.
 std::string shipped_surface(const Kernel& k, const std::string& values, const std::string& fill) {
   const bool painted = k.point == kPainted;
-  const std::string words = "materialPointWords(" + k.type_name + "::reads)" + (painted ? " + arrivingWords(" + k.type_name + "::lamps)" : "");
+  const std::string reads = k.type_name + "::reads" + (k.own_ways ? " | kReadsOwnWays" : "");
+  const std::string words = "materialPointWords(" + reads + ")" + (painted ? " + arrivingWords(" + k.type_name + "::lamps)" : "");
   return "struct PldValues { " + (values.empty() ? "uint pldNone; " : values) + "};\n"
          "struct PldPush { uint* points; MaterialRun* runs; MaterialLook* looks; MaterialView* view; uint4* rest; uint4* slab; DescriptorHandle<RWTexture2D<uint4>> first; };\n"
          "[[vk::push_constant]] ConstantBuffer<PldPush> pldPush;\n"
@@ -118,8 +119,8 @@ std::string shipped_surface(const Kernel& k, const std::string& values, const st
          "    const MaterialLook look = pldPush.looks[pldFrom[1] & 0x7fffffffu];\n"
          "    PldValues* pldValues = (PldValues*)((uint*)pldPush.looks + look.values);\n"
          "    " + k.type_name + ".Params p;\n" + fill +
-         "    const uint4 record = " + k.type_name + "::eval(p, readMaterialPoint(pldFrom, " + k.type_name + "::reads, pldPush.view, look)" +
-         (painted ? ", readArriving(pldFrom + materialPointWords(" + k.type_name + "::reads), " + k.type_name + "::lamps, fromMaterialNormals(pldFrom), pldPush.view[0].exposure)" : "") +
+         "    const uint4 record = " + k.type_name + "::eval(p, readMaterialPoint(pldFrom, " + reads + ", pldPush.view, look)" +
+         (painted ? ", readArriving(pldFrom + materialPointWords(" + reads + "), " + k.type_name + "::lamps, fromMaterialNormals(pldFrom), pldPush.view[0].exposure)" : "") +
          ").packed(pldPush.view[0].exposure);\n"
          "    const uint pldTo = pldFrom[0];\n"
          "    if ((pldTo & kOfRest) != 0u) pldPush.rest[pldTo & ~kOfRest] = record;\n"
