@@ -8,3 +8,8 @@ struct Flow : IFrameEffect {  // the rule by which the script's things move, dra
         return float4(lerp(c.rgb, ink.rgb, saturate(p.strength * ink.a)), c.a);
     }
 };
+struct Paper : ISurfaceMaterial {
+    struct Params { Formula1<float> tone; };
+    static const uint reads = 0;
+    static Material eval(Params p, MaterialPoint at) { return metalRough(saturate(p.tone.at(at.own.x)), 0.0, 1.0); }
+};

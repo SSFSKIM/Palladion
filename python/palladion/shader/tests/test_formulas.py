@@ -50,6 +50,17 @@ def test_one_rule_moves_a_dot_and_is_the_shaders_too():
     assert not [n for n, prop in w.tracks if prop == NUMBERS]  # each reads the tracker, and has no track of its own
 
 
+def test_a_thing_of_copies_has_a_rule_that_goes_by_its_row():
+    s, turned = pl.Scene(), pl.ValueTracker(2)
+    rows = pl.Rows(place=np.eye(3), grain=[.1, 0, .3])
+    s.add(pl.Copies(lambda r: pl.Sphere(material=pl.ShaderMaterial(LOOK, "Paper", tone=lambda x: x * turned.get_value() + np.log(r.grain))), rows))
+    s.wait(1)
+    w = Wire(s)
+    names = [w.table(k, fb.ShaderValue).Field().decode() for k, n in enumerate(w.nodes) if n.KindType() == fb.NodeKind.ShaderValue]
+    assert names == ["tone.given", "tone.given"]
+    assert w.comp.ColumnReadsLength() == 1  # one code for all, and the row's number is a value
+
+
 def test_what_does_not_hang_on_the_arguments_is_worked_out_once():
     a = pl.ValueTracker(2)
     got = formula.traced(lambda x: x * (np.sin(a.get_value()) ** 2 + 1) + np.exp(-a.get_value()), "way=...", (1, 1))

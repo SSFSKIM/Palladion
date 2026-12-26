@@ -450,11 +450,11 @@ struct Ruled : ISurfaceMaterial {
   const std::string told = of(faces, shares);
   EXPECT_NE(told.find("look.slang:5 \"Card\""), told.npos) << told;
   // And by a formula: 1 / share, which is without end where the first row has 0.
-  EXPECT_NE(of(faces, shares, By::Formula).find("look.slang:10 \"Ruled\""), told.npos);
+  EXPECT_PRED_FORMAT2(::testing::IsSubstring, "look.slang:7 \"Ruled\"", of(faces, shares, By::Formula));
   shares.back() = 0.5f;
   EXPECT_EQ(of(faces, shares, By::Formula), "");
   shares[0] = 0;
-  EXPECT_NE(of(faces, shares, By::Formula).find("look.slang:10 \"Ruled\""), told.npos);
+  EXPECT_PRED_FORMAT2(::testing::IsSubstring, "look.slang:7 \"Ruled\"", of(faces, shares, By::Formula));
   EXPECT_EQ(of(faces, shares, By::Minding), "");
 }
 
