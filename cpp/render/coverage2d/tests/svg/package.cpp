@@ -1,4 +1,4 @@
-// pld-n5-package SIDE[@FRAME] FILE...: the first frame of each package, not built yet, or its frame FRAME, as the
+// pld-n5-package SIDE[@FRAME] FILE...: the first frame of each package (.pldn, or not built yet), or its frame FRAME, as the
 // function's CPU executor draws it, SIDE pixels on its longer side, over its background, as a .pam file beside it.
 #include <cmath>
 #include <cstdio>
@@ -28,9 +28,12 @@ void draw(const std::filesystem::path& file, int side, long frame_index, const s
   std::ifstream in(file, std::ios::binary);
   std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(in), {}};
   ir::Diagnostics d;
-  const auto built = ir::build_package(bytes, d);
-  if (!built) throw std::runtime_error(said(d));
-  const auto scene = scene::OpenedScene::open(built->file, d);
+  if (file.extension() != ".pldn") {
+    auto built = ir::build_package(bytes, d);
+    if (!built) throw std::runtime_error(said(d));
+    bytes = std::move(built->file);
+  }
+  const auto scene = scene::OpenedScene::open(std::move(bytes), d);
   if (!scene) throw std::runtime_error(said(d));
   scene::Worker worker(scene);
   const auto description = worker.describe(frame_index, {1}, d);

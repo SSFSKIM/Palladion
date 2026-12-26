@@ -800,14 +800,22 @@ impl Made {
 pub(super) fn mode(blend: Blend) -> &'static str {
     match blend {
         Blend::Normal => "Normal",
-        Blend::PlusLighter => "Plus",
+        Blend::PlusLighter => "PlusLighter",
         Blend::Screen => "Screen",
         Blend::Multiply => "Multiply",
         Blend::Darken => "Darken",
         Blend::Lighten => "Lighten",
         Blend::Overlay => "Overlay",
         Blend::SoftLight => "SoftLight",
-        other => unreachable!("the lowering refuses {other}"),
+        Blend::ColorDodge => "ColorDodge",
+        Blend::ColorBurn => "ColorBurn",
+        Blend::HardLight => "HardLight",
+        Blend::Difference => "Difference",
+        Blend::Exclusion => "Exclusion",
+        Blend::Hue => "Hue",
+        Blend::Saturation => "Saturation",
+        Blend::Color => "Color",
+        Blend::Luminosity => "Luminosity",
     }
 }
 

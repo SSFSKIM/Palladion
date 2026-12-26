@@ -4,11 +4,14 @@
 #include <flatbuffers/flatbuffers.h>
 #include <gtest/gtest.h>
 
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstring>
 #include <future>
+#include <random>
 
+#include "../src/cpu_lanes.h"
 #include "boundary_cases.h"
 #include "paint_scenes.h"
 #include "streams_check.h"
@@ -851,6 +854,46 @@ TEST(CoverageCpu, AResourcesWidthsAreItsStrokes) {
   EXPECT_FALSE(got.empty());
   EXPECT_EQ(got, words(GeometryRef::generated(make_path32({0, 1, 1}, points, {0, 1, .25f}))));
   EXPECT_NE(got, words(GeometryRef::generated(make_path32({0, 1, 1}, points))));
+}
+
+// The processor's own lanes against the plain loops, and windings in binary against counting them.
+TEST(CoverageCpu, LanesInBitsAreTheLanesOneByOne) {
+  std::mt19937_64 random(5);
+  const auto below = [&](uint64_t n) { return int64_t(random() % n); };
+  size_t mixed = 0;
+  for (int round = 0; round < 20000; ++round) {
+    const int bits = int(1 + below(20)), n = int(1 + below(16));
+    const auto dy = int32_t(below(1 << bits)), dx = int32_t(below(2 << bits) - (1 << bits) + 1);
+    int32_t nF[16];
+    for (int32_t& f : nF) f = int32_t(below(4) ? below(2048ll << bits) - (1024ll << bits) : int64_t(random()));
+    int from = int(below(64)), to = int(below(64));
+    if (from > to) std::swap(from, to);
+    const uint64_t range = (~0ull << from) & (~0ull >> (63 - to));
+    uint64_t fast[16], plain[16];
+    cpu::lanes().sides(dy, dx, nF, n, from, to, fast);
+    cpu::lanes(true).sides(dy, dx, nF, n, from, to, plain);
+    for (int j = 0; j < n; ++j) {
+      ASSERT_EQ(fast[j] & range, plain[j] & range) << round;
+      mixed += (plain[j] & range) && (plain[j] & range) != range;
+    }
+    const int64_t all = (below(9) - 4) * (below(50) ? 1 : 100'000'007);
+    const auto times = size_t(below(14));
+    cpu::Windings windings(all, times);
+    std::array<int64_t, 64> counted;
+    counted.fill(all);
+    for (size_t i = 0; i < times; ++i) {
+      const uint64_t at = random() & random();
+      const int64_t dir = below(2) ? 1 : -1;
+      windings.add(at, dir);
+      for (int k = 0; k < 64; ++k) counted[size_t(k)] += (at >> k) & 1 ? dir : 0;
+    }
+    for (int rule : {0, 1}) {
+      uint64_t covered = 0;
+      for (int k = 0; k < 64; ++k) covered |= uint64_t(rule ? counted[size_t(k)] & 1 : counted[size_t(k)] != 0) << k;
+      ASSERT_EQ(windings.covered(rule), covered) << round;
+    }
+  }
+  EXPECT_GT(mixed, 10000u);
 }
 }  // namespace
 }  // namespace palladion::render::coverage2d

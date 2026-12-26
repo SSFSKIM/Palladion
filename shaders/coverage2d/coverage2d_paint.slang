@@ -34,11 +34,14 @@ Drawn solidOf(uint4 v, float keep, uint what) {
     return r;
 }
 
+// What a point still lets through, `below`, once a draw is laid on it that itself lets `k` through.
+float lets(uint mode, float below, float k) { return PAINTS != 0 && BLEND_SUMS(mode) ? max(below - (1.0f - k), 0.0f) : below * k; }
+
 // Is the mean of blends the blend of the means (paint.h)? Under any other a tile's pixels are complex from one edge on.
 bool linearBlend(uint mode) { return PAINTS == 0 || BLEND_LINEAR(mode); }
 
 #if PAINTS
-static const uint BLEND_SCALE = 9u;  // no draw's: the colour below times the alpha (a mask)
+static const uint BLEND_SCALE = 31u;  // no draw's: the colour below times the alpha (a mask)
 
 // A draw's row (paint_layout.h).
 struct Row {
@@ -503,11 +506,68 @@ uint4 alphasAt(uint4* places, Row row, uint2 pixel, float2 p) {
 #include "coverage2d_layer.slang"
 #include "coverage2d_soft_edge.slang"
 
-// Without ABOVE no colour of the step passes white (Paints::above): the code for it costs every kernel that has it a tenth
-// of its time, so the steps that need it are drawn by the kernels with DRAWN alone.
+uint part(uint a, uint b, uint of) { return uint((uint64_t(a) * uint64_t(b) + uint64_t(of / 2u)) / uint64_t(of)); }  // a b / of, for b <= of
+// The modes from dodge on (BLEND_FURTHER): paint.cpp's `further`.
+uint3 further(uint mode, uint3 in_, uint ab, uint3 own, uint as_) {
+    const uint both = mulFixed(as_, ab);
+    uint3 above, below;
+    [ForceUnroll] for (uint k = 0u; k < 3u; ++k) above[k] = mulFixed(own[k], ab), below[k] = mulFixed(in_[k], as_);
+    const bool keeps = mode == BLEND_SATURATION || mode == BLEND_LUMINOSITY;
+    int3 c = int3(keeps ? below : above);
+    int l = 0, room = 0, from_ = 0;
+    bool clips = false;
+    if (mode >= BLEND_HUE) {
+        const uint3 other = keeps ? above : below;
+        const uint3 of = keeps ? in_ : own;
+        const uint least = min(of.x, min(of.y, of.z)), most = max(of.x, max(of.y, of.z));
+        if (mode == BLEND_HUE || mode == BLEND_SATURATION) {
+            const uint width = max(other.x, max(other.y, other.z)) - min(other.x, min(other.y, other.z));
+            [loop] for (uint k = 0u; k < 3u; ++k) {
+                const uint v = most == least ? 0u : part((k == 0u ? of.x : k == 1u ? of.y : of.z) - least, width, max(most - least, 1u));
+                if (k == 0u) c.x = int(v);
+                else if (k == 1u) c.y = int(v);
+                else c.z = int(v);
+            }
+        }
+        l = lightOf(mode == BLEND_LUMINOSITY ? above : below);
+        c += l - lightOf(uint3(c));
+        const int low = min(c.x, min(c.y, c.z)), high = max(c.x, max(c.y, c.z));
+        clips = low < 0 || high > int(both);
+        room = low < 0 ? l : int(both) - l;
+        from_ = low < 0 ? l - low : high - l;
+    }
+    uint3 r = uint3(0u);
+    [loop] for (uint k = 0u; k < 3u; ++k) {
+        const uint s = k == 0u ? own.x : k == 1u ? own.y : own.z, b = k == 0u ? in_.x : k == 1u ? in_.y : in_.z;
+        uint t = 0u;
+        if (mode >= BLEND_HUE) {
+            const int v = k == 0u ? c.x : k == 1u ? c.y : c.z;
+            const int by = clips ? int(part(uint(abs(v - l)), uint(room), uint(from_))) : abs(v - l);
+            t = uint(v < l ? l - by : l + by);
+        } else if (mode == BLEND_HARD_LIGHT) {
+            const bool dark = 2u * s <= as_;
+            const uint x = 2u * mulFixed(dark ? s : as_ - s, dark ? b : ab - b);
+            t = dark ? x : both - min(x, both);
+        } else {
+            const bool dodge = mode == BLEND_COLOR_DODGE;
+            const uint by = dodge ? as_ - s : s;
+            const uint64_t up = uint64_t(as_) * uint64_t(dodge ? b : ab - b);
+            const uint q = mulFixed(as_, up == 0ul ? 0u : up >= uint64_t(by) * uint64_t(ab) ? ab : uint((up + uint64_t(by / 2u)) / uint64_t(max(by, 1u))));
+            t = dodge ? q : both - q;
+        }
+        if (k == 0u) r.x = t;
+        else if (k == 1u) r.y = t;
+        else r.z = t;
+    }
+    return r;
+}
+int lightOf(uint3 c) { return int(uint((uint64_t(c.x) * 5033165ul + uint64_t(c.y) * 9898557ul + uint64_t(c.z) * 1845494ul + (uint64_t(1) << 23)) >> 24)); }
+
+// Without ABOVE no colour of the step passes white (Paints::above), and no blend is one of the further ones: the code for
+// it costs every kernel that has it a tenth of its time, so what needs it is drawn by the kernels with DRAWN alone.
 uint4 blend<let ABOVE : bool>(uint named, uint4 d, uint4 s) {
     const bool above = ABOVE && BLEND_IS_ABOVE(named);
-    const uint mode = above ? named - 8u : named;
+    const uint mode = above ? named - 32u : named;
     if (mode == BLEND_NORMAL) {
         if (s.w == kOne) return s;
         return min(over(d, s), kOne);  // a group's picture can hold more light than its alpha
@@ -516,6 +576,13 @@ uint4 blend<let ABOVE : bool>(uint named, uint4 d, uint4 s) {
     if (mode == BLEND_PLUS) return uint4(min(d.xyz + s.xyz, kOne), d.w);
     if (mode == BLEND_ATOP) return uint4(min(mulFixed4(s, d.w).xyz + mulFixed4(d, kOne - s.w).xyz, kOne), d.w);
     const uint as_ = s.w, ab = d.w, both = mulFixed(as_, ab);
+    uint3 more = uint3(0u);
+    const bool adds = ABOVE && mode == BLEND_PLUS_LIGHTER;
+    if (ABOVE && BLEND_FURTHER(mode) && mode != BLEND_DIFFERENCE && mode != BLEND_EXCLUSION && !adds) {
+        const uint up = above ? ABOVE_BITS : 0u, step_ = above ? 1u << ABOVE_BITS : 0u;  // within a step of its alpha: white
+        const uint3 in3 = d.xyz << up, own3 = s.xyz << up;
+        more = further(mode, select(in3 + step_ >= ab, uint3(ab), in3), ab, select(own3 + step_ >= as_, uint3(as_), own3), as_);
+    }
     uint4 r = uint4(0u);
     // Neither loop nor switch is unrolled, here and where fragments are blended: each copy costs the driver a second.
     [loop] for (uint k = 0u; k < 3u; ++k) {
@@ -526,7 +593,7 @@ uint4 blend<let ABOVE : bool>(uint named, uint4 d, uint4 s) {
             const uint even = ~((1u << ABOVE_BITS) - 1u);  // so that what paints nothing leaves the colour below as it is
             cs = min(over_ << ABOVE_BITS, as_ & even), cb = min(under << ABOVE_BITS, ab & even);
             const uint left = under - (cb >> ABOVE_BITS);
-            rest = over_ - (cs >> ABOVE_BITS) + (mode == BLEND_SCREEN ? left : mulFixed(left, kOne - as_ + cs));
+            rest = over_ - (cs >> ABOVE_BITS) + (mode == BLEND_SCREEN || adds ? left : mulFixed(left, kOne - as_ + cs));
         }
         const uint in_ = min(cb, ab), own = min(cs, as_), a = mulFixed(cs, ab), b = mulFixed(cb, as_);
         uint t = 0u;
@@ -538,7 +605,10 @@ uint4 blend<let ABOVE : bool>(uint named, uint4 d, uint4 s) {
             const bool dark = 2u * in_ <= ab;
             const uint x = 2u * mulFixed(dark ? own : ab - in_, dark ? in_ : as_ - own);
             t = dark ? x : both - min(x, both);
-        } else if (ab != 0u) {
+        } else if (ABOVE && mode == BLEND_DIFFERENCE) t = max(a, b) - min(a, b);
+        else if (ABOVE && mode == BLEND_EXCLUSION) t = a + b - 2u * mulFixed(cs, cb);
+        else if (ABOVE && mode != BLEND_SOFT_LIGHT) t = k == 0u ? more.x : k == 1u ? more.y : more.z;
+        else if (ab != 0u) {
             const uint x = ab == kOne ? in_ : uint(((uint64_t(in_) << 24) + uint64_t(ab / 2u)) / uint64_t(ab));
             const uint ax = mulFixed(as_, x);
             if (2u * own <= as_) t = ax - min(mulFixed(as_ - 2u * own, mulFixed(x, kOne - x)), ax);
@@ -549,14 +619,14 @@ uint4 blend<let ABOVE : bool>(uint named, uint4 d, uint4 s) {
             }
             t = mulFixed(t, ab);
         }
-        t = t + mulFixed(cs, kOne - ab) + mulFixed(cb, kOne - as_);
+        t = adds ? min(cs + cb, kOne) : t + mulFixed(cs, kOne - ab) + mulFixed(cb, kOne - as_);
         if (split) t = ((t + (1u << ABOVE_BITS >> 1)) >> ABOVE_BITS) + rest;
         t = min(t, kOne);
         if (k == 0u) r.x = t;
         else if (k == 1u) r.y = t;
         else r.z = t;
     }
-    r.w = as_ + mulFixed(kOne - as_, ab);
+    r.w = adds ? min(as_ + ab, kOne) : as_ + mulFixed(kOne - as_, ab);
     return r;
 }
 
@@ -605,7 +675,7 @@ Drawn drawnBy<let RARE : bool, let DRAWN : bool>(uint* table, uint4* places, uin
         const uint4 by = softEdgeAt(table, places, edge, p, LEANS(p) ? asfloat(table[netOf(table, places, row, kind) + PLANE_FINE]) : 1.0f);
         r.color = uint4(mulFixed(r.color.x, by.x), mulFixed(r.color.y, by.y), mulFixed(r.color.z, by.z), mulFixed(r.color.w, by.w));
     }
-    if ((what & 255u) != 0u) {
+    if ((what & PAINT_NOT_PLAIN) != 0u) {
         uint4 alpha = uint4(r.color.w);
         if (RARE && kind == PAINT_PICTURE && (what & PICTURE_POINTS) != 0u) alpha = alphasAt(places, row, pixel, p.at.at);
         r.keep = BLEND_KEEPS(r.mode) ? float4(1.0f) : float4(kOne - alpha) * asfloat(0x33800000u);

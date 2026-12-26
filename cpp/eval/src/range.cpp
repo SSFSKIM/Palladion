@@ -1752,6 +1752,7 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
     case S::PropertyId::LightGain:
     case S::PropertyId::LightAt:
     case S::PropertyId::LightSoftness:
+    case S::PropertyId::LightShadowed:
     case S::PropertyId::WorldChoice:
     case S::PropertyId::Distance:
     case S::PropertyId::Brightness:
@@ -2104,6 +2105,7 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
     case S::PropertyId::LightGain:
     case S::PropertyId::LightAt:
     case S::PropertyId::LightSoftness:
+    case S::PropertyId::LightShadowed:
     case S::PropertyId::WorldChoice:
     case S::PropertyId::Distance:
     case S::PropertyId::Brightness:

@@ -730,13 +730,18 @@ class EffectsMixin:
 
 
     def set_light(self, *lamps, form=None, palette=None, stuff=None, shade="#463e73", more=0.0, edge=1.0,
-                  grain=1.0, brush=1.0):
+                  grain=1.0, brush=1.0, torn=1.0, shadow=0.9, casts=None):
         """Lights it as a painter would: `fox.set_light(lamp, moon)`, the first lamp the one that counts. Its colours in the light
         and in the shade follow from its own colour, the lamps' and `shade`'s, or are said by a `P.Palette(...)`; its form is its
-        outline swelled, or a `P.Form(...)`. `stuff="skin"`, "hair", "cloth" or "fur" has them painted as that is; `edge` is how
-        wide the borders of light are, `grain` how rough, `brush` how much they go along brush marks, each a factor on it. For a
-        drawing of several colours `palette`, `stuff` and `form` may each be one for each colour: `stuff={"#c98a5a": "skin",
-        "#efe7d6": "hair"}`. `set_light(None)` ends it. What `fox.light` holds may be animated:
+        outline swelled, or a `P.Form(...)`. `stuff="skin"`, "hair", "cloth" or "fur" has them painted as that is; a `P.Face` is
+        skin unless you say, and hair where something is laid before it, behind it or `loose`. `edge` is how wide the borders of
+        light are, `grain` how rough, `brush` how much they go along brush marks and `torn` how much they end in whole ones, each
+        a factor on it. For a drawing of several colours `palette`, `stuff` and `form` may each be one for each colour:
+        `stuff={"#c98a5a": "skin", "#efe7d6": "hair"}`. `shadow`, from 0 to 1, is how much of the lamps the parts of a drawing
+        take from those drawn before them: a beard from the chest, an arm from the sleeve. Of a figure each limb and the head
+        throw one wherever they go, and of a group its members, each as one, but for a single shape that lies on another.
+        `casts=[arm, beard]` says by hand which do, and may name what isn't lit with it. `set_light(None)` ends it. What
+        `fox.light` holds may be animated:
         `fox.light.more.animate.set_value(.3)`."""
         from palladion.light import lit
 
@@ -746,7 +751,7 @@ class EffectsMixin:
             raise NotImplementedError("set_light is said before it is seen: animate the lamp, `lamp.strength`, or `fox.light.more`")
         _guard_edit(self)
         lamps = tuple(lamp for lamp in lamps if lamp is not None)
-        self.__dict__["_light"] = lit(self, lamps, form, palette, shade, more, edge, grain, brush, stuff)
+        self.__dict__["_light"] = lit(self, lamps, form, palette, shade, more, edge, grain, brush, torn, stuff, shadow, casts)
         return self
 
     @property

@@ -85,7 +85,7 @@ uint4 recordOf(uint4 c, float4 keep) { return packY5(FOLDS != 0 ? uint4(c.xyz <<
 float baseKeep() { return FOLDS != 0 && cU(C_BASE+3) != 0u ? 0.0f : 1.0f; }
 // Whether all of a tile is opaque, whose shown entries begin with `solid`: a draw that covers it, or none.
 bool opaqueTile(uint draw, bool solid) {
-  return FOLDS != 0 && (cU(C_BASE+3) != 0u || (solid && (gDraws[draw*G2_DRAW_WORDS+10u]&2u) != 0u));
+  return FOLDS != 0 && cU(C_UNNAMED) == 0u && (cU(C_BASE+3) != 0u || (solid && (gDraws[draw*G2_DRAW_WORDS+10u]&2u) != 0u));
 }
 // How much of a pixel a shape covers of which only the places are for sure.
 uint placesOrArea(uint cov, uint places) {
@@ -124,7 +124,7 @@ uint4 meanOf(Fragments of, uint4 byAreas, Uneven uneven) {
   return k == 0.0f ? byAreas : k == 1.0f ? meanOf(of) : fixedOfLight(lerp(lightOfFixed(byAreas),lightOfFixed(meanOf(of)),k));
 }
 #endif
-uint whatOf(uint db) { return PAINTS != 0 ? gDraws[db+10u]>>8 : 0u; }  // PAINT_WHAT's word
+uint whatOf(uint db) { return PAINTS != 0 ? G2_WHAT(gDraws[db+10u]) : 0u; }  // PAINT_WHAT's word
 // Four raw premultiplied channels. Add the rounding bit only after
 // conversion: adding .5 to a float above 2^23 can change an exact integer.
 uint4 fixedColor(uint db) {

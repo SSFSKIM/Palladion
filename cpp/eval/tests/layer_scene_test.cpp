@@ -260,7 +260,7 @@ std::uint32_t lit(World& w, std::uint32_t parent, std::uint32_t lamp) {
   const auto n = s.path(parent, path_data({V::MoveTo, V::LineTo, V::LineTo, V::Close}, {0, 0, 1, 0, 0, 1}));
   const E zero = s.b.constant(0), one = s.b.constant(1);
   const auto paint = s.form_paint(s.form({zero.id, zero.id, zero.id, one.id}, {S::FormPieceT{}}), {1, 0, 0});
-  s.form_light(paint, lamp, s.stop_list({{0, {1, 1, 1}}, {1, {0, 0, 0}}}));
+  s.base(s.form_light(paint, lamp, s.stop_list({{0, {1, 1, 1}}, {1, {0, 0, 0}}})), P::LightShadowed, constant({1}));
   s.base(n, P::FillOpacity, constant({1}));
   s.paint_with(n, true, paint);
   return n;
@@ -287,6 +287,11 @@ TEST(PlaceInRead, IsWhereALampStandsForAFormInAnotherLayer) {
   // Two points of the space that the sun lies in: its direction, there.
   const auto from = w.at(held, {0, 0, 0}), to = w.at(held, {3, 0, 4});
   const auto at_from = w.holder(from, C::PlaceIn, part), at_to = w.holder(to, C::PlaceIn, part);
+  // What shades a form lies as a lamp does: its origin, and a point one along its y.
+  const auto cast = w.at(held, {1, 0.5, 2});
+  const auto unit = s.form({s.b.constant(0).id, s.b.constant(0).id, s.b.constant(0).id, s.b.constant(1).id}, {S::FormPieceT{}});
+  for (const auto to : {by_lamp, beside}) s.cast(s.pkg->composition->nodes[to]->kind.AsPath2D()->fill_paint->node, cast, unit);
+  const auto along = w.holder(w.at(held, {1, 1.5, 2}), C::PlaceIn, part);
   const Shown shown(w);
   ASSERT_TRUE(shown.e);
   for (const int f : {0, 13}) {
@@ -304,6 +309,13 @@ TEST(PlaceInRead, IsWhereALampStandsForAFormInAnotherLayer) {
     for (double& v : d) v *= 5 / x;
     near(far, d, "far");
     near(light(beside).lamp, {3, 0, 4}, "in the same layer");
+    const auto cast_on = [&](std::uint32_t n) { return sc.nodes[n].paints->fill->form->casters.at(0); };
+    const auto shades = cast_on(by_lamp), here = cast_on(beside);
+    const auto o = shown.place(place, f), y = shown.place(along, f);
+    near({shades.place[4], shades.place[5], shades.rise}, o, "what shades it");
+    EXPECT_NEAR(shades.place[2], y[0] - o[0], 1e-9);
+    EXPECT_NEAR(shades.place[3], y[1] - o[1], 1e-9);
+    near({here.place[4], here.place[5], here.rise}, {1, 0.5, 2}, "in the same layer");
   }
 }
 

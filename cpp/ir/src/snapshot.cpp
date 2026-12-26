@@ -232,7 +232,9 @@ struct Checker {
       one_of(at(".mask"), g.mask(), {S::MaskKind::None, S::MaskKind::Alpha, S::MaskKind::Luminance});
       one_of(at(".blend"), g.blend(),
              {S::BlendMode::Normal, S::BlendMode::Plus, S::BlendMode::Screen, S::BlendMode::Multiply, S::BlendMode::Darken,
-              S::BlendMode::Lighten, S::BlendMode::Overlay, S::BlendMode::SoftLight, S::BlendMode::Atop});
+              S::BlendMode::Lighten, S::BlendMode::Overlay, S::BlendMode::SoftLight, S::BlendMode::Atop, S::BlendMode::ColorDodge,
+              S::BlendMode::ColorBurn, S::BlendMode::HardLight, S::BlendMode::Difference, S::BlendMode::Exclusion,
+              S::BlendMode::Hue, S::BlendMode::Saturation, S::BlendMode::Color, S::BlendMode::Luminosity, S::BlendMode::PlusLighter});
       std::uint8_t flags[2];  // read as they are stored: the accessor takes any byte but 0 as true
       std::memcpy(flags, reinterpret_cast<const std::uint8_t*>(&g) + 13, 2);
       if (flags[0] > 1 || flags[1] > 1) fail(at, "a bool is stored as 0 or 1");
@@ -271,7 +273,9 @@ struct Checker {
     if (d.blend())
       one_of(path(".blend"), *d.blend(),
              {S::BlendMode::Plus, S::BlendMode::Screen, S::BlendMode::Multiply, S::BlendMode::Darken,
-              S::BlendMode::Lighten, S::BlendMode::Overlay, S::BlendMode::SoftLight, S::BlendMode::Atop});
+              S::BlendMode::Lighten, S::BlendMode::Overlay, S::BlendMode::SoftLight, S::BlendMode::Atop, S::BlendMode::ColorDodge,
+              S::BlendMode::ColorBurn, S::BlendMode::HardLight, S::BlendMode::Difference, S::BlendMode::Exclusion,
+              S::BlendMode::Hue, S::BlendMode::Saturation, S::BlendMode::Color, S::BlendMode::Luminosity, S::BlendMode::PlusLighter});
     if (d.brightness() && !(*d.brightness() >= 0 && *d.brightness() <= most && *d.brightness() != 1))
       fail(path(".brightness"), "below 0, above what its place allows, or 1, which is absent");
     if (const S::Stroke* st = d.stroke()) {
