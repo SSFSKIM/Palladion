@@ -129,9 +129,24 @@ Interval rule(ExprOp op, const Interval& a, const Interval& b = {}) {
   const Interval x[2] = {a, b};
   return op_row(op).interval(x, OpContext{});
 }
-Interval add(const Interval& a, const Interval& b) { return rule(ExprOp::Add, a, b); }
-Interval sub(const Interval& a, const Interval& b) { return rule(ExprOp::Sub, a, b); }
-Interval mul(const Interval& a, const Interval& b) { return rule(ExprOp::Mul, a, b); }
+/// What nearly all of them are, with the rule's own numbers worked out in place: matrices are made of hundreds.
+bool usual(const Interval& a) { return a.lo <= a.hi && a.lo > -kInf && a.hi < kInf && !a.may_be_nan; }
+Interval marked(double lo, double hi, const Interval& a, const Interval& b) {
+  Interval r = Interval::of(lo, hi);
+  r.may_jump = a.may_jump || b.may_jump;
+  return r;
+}
+Interval add(const Interval& a, const Interval& b) {
+  return usual(a) && usual(b) ? marked(a.lo + b.lo, a.hi + b.hi, a, b) : rule(ExprOp::Add, a, b);
+}
+Interval sub(const Interval& a, const Interval& b) {
+  return usual(a) && usual(b) ? marked(a.lo - b.hi, a.hi - b.lo, a, b) : rule(ExprOp::Sub, a, b);
+}
+Interval mul(const Interval& a, const Interval& b) {
+  if (!usual(a) || !usual(b)) return rule(ExprOp::Mul, a, b);
+  const double p = a.lo * b.lo, q = a.lo * b.hi, r = a.hi * b.lo, s = a.hi * b.hi;
+  return marked(std::min(std::min(p, q), std::min(r, s)), std::max(std::max(p, q), std::max(r, s)), a, b);
+}
 Interval neg(const Interval& a) { return rule(ExprOp::Neg, a); }
 
 /// One ulp outward: what time, progress and seconds are widened by, so that an
@@ -814,6 +829,8 @@ struct RangeEvaluator::Impl {
   /// operation table's rules).
   std::array<Interval, 2> travel_origin(const NodeInfo::Travel& tr, std::int64_t a, std::int64_t b) const;
   std::optional<Mat4i> authored(std::uint32_t node, std::int64_t a, std::int64_t b, ir::Diagnostics& d) const;
+  /// Nothing of its own places it differently at one instant and at another.
+  bool stands(std::uint32_t node) const;
   std::optional<Mat4i> local(std::uint32_t node, std::int64_t a, std::int64_t b, ir::Diagnostics& d) const;
   /// `node`'s transform in the coordinates of `stop` (kWorldFrame: the world; else an ancestor
   /// or itself): the locals strictly below `stop` composed top-down, as scene.cpp's relative()
@@ -2519,8 +2536,17 @@ std::optional<Mat4i> RangeEvaluator::Impl::authored(std::uint32_t node, std::int
   return local_transform(*t, *q, (*angle)[0], *skew, *s);
 }
 
+bool RangeEvaluator::Impl::stands(std::uint32_t node) const {
+  const NodeInfo& n = nodes[node];
+  using P = S::PropertyId;
+  return n.poses.empty() && n.travels.empty() && std::ranges::none_of(std::array{P::Translation, P::Rotation, P::Angle, P::Skew, P::Scale}, [&](P id) {
+    return n.track[std::size_t(id)] >= 0 || n.base[std::size_t(id)].v.program;
+  });
+}
+
 std::optional<Mat4i> RangeEvaluator::Impl::local(std::uint32_t node, std::int64_t a, std::int64_t b,
                                                  ir::Diagnostics& d) const {
+  if (stands(node)) a = 0, b = 1;  // one answer for every span
   const RangeKey key{node, a, b};
   auto& locals = value_answers(node).locals;
   if (auto it = locals.find(key); it != locals.end()) return it->second;
@@ -2541,6 +2567,9 @@ std::optional<Mat4i> RangeEvaluator::Impl::world(std::uint32_t node, std::uint32
     for (int k = 0; k < 16; ++k) id[std::size_t(k)] = Interval::point(k % 5 == 0 ? 1 : 0);
     return id;
   }
+  std::int64_t moves = node;
+  while (moves >= 0 && std::uint32_t(moves) != stop && stands(std::uint32_t(moves))) moves = nodes[std::size_t(moves)].parent;
+  if (moves < 0 || std::uint32_t(moves) == stop) a = 0, b = 1;  // nothing that places it does: one answer for every span
   const auto key = std::tuple{node, stop, a, b};
   auto& worlds = value_answers(node).worlds;
   if (auto it = worlds.find(key); it != worlds.end()) return it->second;
@@ -3479,6 +3508,12 @@ std::optional<std::array<Interval, 16>> RangeEvaluator::placed(std::uint32_t nod
     if (holds < 0) return e.invalid(d, node, "node " + std::to_string(from) + ", which it is to be seen from, doesn't hold it"), std::nullopt;
   }
   return e.world(node, from, t0, t1, d);
+}
+
+void RangeEvaluator::let_go(std::size_t most) {
+  const Impl& e = *impl_;
+  if (e.plain.props.size() + e.plain.locals.size() + e.plain.worlds.size() + e.plain.boxes.size() + e.footprints.size() + e.checked.size() <= most) return;
+  e.plain.clear(), e.footprints.clear(), e.checked.clear(), e.trimmed_paths.clear();
 }
 
 RangeWork RangeEvaluator::work() const {

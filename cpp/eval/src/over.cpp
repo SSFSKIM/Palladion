@@ -12,6 +12,9 @@ namespace palladion::eval {
 namespace {
 
 constexpr double kInf = std::numeric_limits<double>::infinity();
+// Answers kept, which things of one span share (what holds them both): so many that a scene of a few hundred goes through a span
+// with them, and so few that they stay in a processor's cache.
+constexpr std::size_t kAnswers = 1 << 15;
 
 std::string said(const ir::Diagnostics& d) {
   std::string out;
@@ -85,6 +88,7 @@ struct Over::Impl {
     std::optional<Places> out;
     if (e) out = e->placed(of.node, of.from, t0, t1 + 1, d);
     if (!out && reason) *reason = e ? said(d) : why;
+    if (range) range->let_go(kAnswers);
     if (out && of.turned_alone) std::fill(out->begin() + 12, out->begin() + 15, Interval::of(0, 0));
     return out;
   }

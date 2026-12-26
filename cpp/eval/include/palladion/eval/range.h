@@ -245,6 +245,10 @@ class RangeEvaluator {
 
   RangeWork work() const;
 
+  /// Answers are kept by node and span, for as long as this lives. Whoever asks of one span after another, as a film goes on,
+  /// lets them go where more than `most` are kept: what they rest on, clips' starts and ends, stays.
+  void let_go(std::size_t most);
+
   struct Impl;
 
  private:

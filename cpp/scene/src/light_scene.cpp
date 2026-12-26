@@ -56,7 +56,8 @@ class Kept {
   std::deque<std::pair<Key, Made>> kept_;  // the last asked for last
 };
 
-constexpr std::uint32_t kParts = 8;  // into which a span is cut: how close the figures of what turns come to what it does
+// Into how many a span is cut at most, 2 frames each: how close the figures of what turns come to what it does.
+constexpr std::uint32_t kParts = 8;
 
 }  // namespace
 
@@ -144,7 +145,7 @@ struct LightScenes::Impl {
         box = then->nodes[m.node].local_bounds;
       }
       if (one.why.empty()) {
-        const eval::Goes g = over.goes(seen, box, t0, t1, kParts);
+        const eval::Goes g = over.goes(seen, box, t0, t1, std::uint32_t(std::clamp<std::int64_t>((to - from) / 2, kParts / 2, kParts)));
         if (!g.present || (g.does == eval::Does::Rests && g.always)) continue;
         one.why = g.why;
         if (g.does != eval::Does::Unknown) {
