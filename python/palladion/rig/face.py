@@ -208,6 +208,58 @@ class Stroke(NamedTuple):
         return [_V.MoveTo, *[_V.CubicTo] * (2 * (left.shape[1] // 3) + 2), _V.Close], out * to[:, None]
 
 
+class Run(NamedTuple):
+    """Where the points of a mouth's piece lie on it, that goes along its upper edge, over at the end, and back along the lower one: `lane` 0 on the upper one, 1 on the lower, 2 where it goes over at the
+    right corner of the mouth and 3 at the left; `at`: how far along from the right corner to the left, 0 to 1, or from the upper edge to the lower. `ends`: between which places it lies, half a mouth between
+    a corner and .5."""
+
+    lane: np.ndarray
+    at: np.ndarray
+    ends: tuple[float, float]
+
+    @staticmethod
+    def of(count: int, aside: str | None) -> "Run":
+        ends = {None: (0.0, 1.0), "right": (0.0, .5), "left": (.5, 1.0)}[aside]
+        open_ = (count - 4) % 6 == 0  # the inside of half a mouth begins at the corner, whichever that is, and comes back to it
+        n = (count - (4 if open_ else 7)) // 2  # points along an edge, but one
+        along, over = np.linspace(*(ends[::-1] if open_ and aside == "left" else ends), n + 1), np.array([1, 2]) / 3
+        first, last = (3, 2) if open_ and aside == "left" else (2, 3)
+        lane = [np.zeros(n + 1), np.full(2, last), np.ones(n + 1), *([] if open_ else [np.full(2, first), np.zeros(1)])]
+        return Run(np.concatenate(lane).astype(int), np.concatenate([along, over, along[::-1], *([] if open_ else [over[::-1], along[:1]])]), ends)
+
+    def on(self, other: "Run", swapped: bool) -> tuple[np.ndarray, np.ndarray]:
+        """For each point the one of another run that is the same, or nearest to it where that is but half of this, and the one of this that goes there. `swapped`: the left of the one is the right of the other."""
+        lane, at = self.lane.copy(), self.at.copy()
+        if swapped:
+            at = np.where(lane < 2, 1 - at, at)
+            lane = np.where(lane < 2, lane, 5 - lane)
+        low, high = other.ends
+        edge = np.clip(at, low, high)
+        mine = np.where(lane < 2, self._nearest(self.lane, 1 - edge if swapped else edge), np.arange(len(at)))
+        for k, end, inner in ((2, 0.0, low), (3, 1.0, high)):  # where this goes over past the end of the other: from the one edge to the other there
+            if inner != end:
+                on = np.flatnonzero(lane == k)
+                mine[on] = self._nearest((at[on] > .5).astype(int), 1 - inner if swapped else inner)
+        own = tuple(1 - e for e in self.ends[::-1]) if swapped else self.ends
+        there = np.where(lane < 2, other._nearest(lane, edge), 0)
+        for k in np.flatnonzero(lane > 1):
+            same, end = np.flatnonzero(other.lane == lane[k]), lane[k] - 2
+            if len(same) and not low < own[end] < high:
+                there[k] = same[np.abs(other.at[same] - at[k]).argmin()]
+            else:  # it ends where that goes on
+                there[k] = other._nearest(np.array([int(at[k] > .5)]), np.clip(own[end], low, high))[0]
+        return there, mine
+
+    def at_the(self, place: float) -> np.ndarray:
+        """The points of the upper and the lower edge there."""
+        return self._nearest(np.array([0, 1]), place)
+
+    def _nearest(self, lane: np.ndarray, at) -> np.ndarray:
+        """The points on these edges at these places."""
+        off = np.abs(self.at[None] - np.broadcast_to(at, np.shape(lane))[:, None]) + 9.0 * (self.lane[None] != np.asarray(lane)[:, None])
+        return off.argmin(1)
+
+
 # -- a face ------------------------------------------------------------------------------------
 
 
@@ -319,11 +371,11 @@ class Features:
                     raise KeyError(f"shapes: {n!r} of the {what} says {odd[0]!r}, which is nothing of theirs: {_near(odd[0], (*has, *may))}")
                 if out := [k for k in has if k not in s]:
                     raise KeyError(f"shapes: {n!r} of the {what} doesn't say its {out[0]!r}; it needs {_list(has)} and may have {_list(may)}")
-        aside = next(iter(eyes)) if len(eyes) == 1 and set(eyes) <= set(SIDES) else None
+        self.aside = next(iter(eyes)) if len(eyes) == 1 and set(eyes) <= set(SIDES) else None  # the side that is seen of a face drawn from there
         for what, given, count in (("eyes", eyes, 8), ("brows", brows, 5)):
             if set(given) != set(SIDES) and (set(given) != set(eyes) or not set(eyes) <= set(SIDES)):
                 raise ValueError(f'{what}: one for the "left" side and one for the "right", not {_list(given) if given else "none"}' + (
-                    f"; a face seen from the side has one eye and the brow over it, here the {aside} one" if aside else ""))
+                    f"; a face seen from the side has one eye and the brow over it, here the {self.aside} one" if self.aside else ""))
             for side, places in given.items():
                 if len(places) != count:
                     raise ValueError(f"{what}: the {side} one has {len(places)} places and not {count}, " + (
@@ -334,8 +386,9 @@ class Features:
                                      "side is on the left of the drawing, and an eye's and a brow's outer end comes first")
         if mouth is not None and (len(mouth) < 3 or form.front(mouth)[0, 0] > form.front(mouth)[-1, 0]):
             raise ValueError("mouth: three places or more, from the corner on the left of the drawing to the one on its right" +
-                             (", of which one is the edge of the face" if aside else ""))
+                             (", of which one is the edge of the face" if self.aside else ""))
         self.pieces: list[Piece] = []
+        self.outlines: dict = {}  # of what draws each as they were drawn, which copies of a face have in common (`head.Face._bend_features`)
         self._size: dict[str, np.ndarray] = {}
         self._shrink: dict[str, dict] = {}
         self._jaw, self._open, self._closed, self.high, self.opens = {}, set(), set(), 1.0, None
@@ -347,10 +400,10 @@ class Features:
             if side in eyes:
                 self._eye(f"{side} eye", form.front(eyes[side]), shapes["eyes"])
         if mouth is not None:
-            self._mouth(form.front(mouth), shapes["mouth"], aside)
+            self._mouth(form.front(mouth), shapes["mouth"], self.aside)
         for side in SIDES[::-1]:
             if side in brows:
-                self._brow(f"{side} brow", form.front(brows[side]), shapes["brows"], tall, aside is not None)
+                self._brow(f"{side} brow", form.front(brows[side]), shapes["brows"], tall, self.aside is not None)
         #: The parts and their shapes, as `pose.Controls` takes them, those too that this view doesn't show, and what one name says of two.
         self.drawings = {part: tuple(shapes[what]) for part, what in (("right eye", "eyes"), ("left eye", "eyes"), ("mouth", "mouth"), ("right brow", "brows"), ("left brow", "brows"))}
         self.pairs = {"eyes": ("right eye", "left eye"), "brows": ("right brow", "left brow")}
@@ -532,17 +585,14 @@ class Features:
         """How far down the chin is in a pose, in the drawing's units: a mouth that opens takes it along. Seen from the side it goes back besides (`BACK`)."""
         return sum((pose.get(("mouth", ("drawing", n)), 0.0) * v for n, v in self._jaw.items() if v), 0.0)
 
-    def values(self, pose: Mapping, *, look=(0.0, 0.0), blink=0.0, turn: Sequence = Turn(), off: Mapping = {}, tall: float = 1.0, m=X) -> dict[str, list[tuple]]:
+    def values(self, pose: Mapping, *, look=(0.0, 0.0), blink=0.0, turn: Sequence = Turn(), tall: float = 1.0, m=X) -> dict[str, list[tuple]]:
         """What each feature's outlines are multiplied by: for the parts, and for `"right eye look"` and the other. `pose` as
         `pose.Controls` keeps it, `{(part, ("drawing", name)): how much}`, in numbers or expressions; `look` -1 to 1 to positive
-        x and up, `blink` 1 with the lids shut; `off` how far a mouth, or an eye with its brow, is out of its place, `{"mouth": (x, y)}`,
-        and `tall` how much higher than drawn a mouth opens."""
-        out, (rows, middle) = {}, self.form.frame(turn, m)
+        x and up, `blink` 1 with the lids shut; `tall` how much higher than drawn a mouth opens."""
+        out, frame = {}, self.form.frame(turn, m)
         first = {p.part: p.draws for p in self.pieces if isinstance(p.draws, Alike)}
         for part, draws in first.items():
             w = {n: pose.get((part, ("drawing", n)), 0.0) for n in draws.names[1:]}
-            by = off.get(part.replace("brow", "eye"))
-            frame = rows, middle if by is None else [a + b for a, b in zip(middle, by)]
             if part.endswith("eye"):
                 half = self._size[part]
                 size = 1.0 + sum((w[n] * (k - 1.0) for n, k in self._shrink[part].items() if k != 1 and n in w), 0.0)
