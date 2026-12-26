@@ -43,6 +43,7 @@ static const uint kFocus = 0u, kAlong = 4u, kUnderPanes = 4u, kLists = 8u;  // t
 static const uint kSmall = 64u;
 static const float kSmallMost = 2.5, kWayMost = 4.0;  // px, of disc and of way, at the end of Lens's `small`
 static const float kPi = 3.14159265358979;
+static const float3 kLuminance = float3(0.2126, 0.7152, 0.0722);
 
 struct Lens {
     uint2 size, picture;    // px: of the view, its margin and all, and of the picture in its middle
@@ -204,7 +205,7 @@ void csOpen(uint3 i : SV_DispatchThreadID) {
 // How a surface that mirrors lamps or a sky looks different from all of the lens, and over the shutter, than from the middle of both: what `turned` says
 // of a place is the difference to that.
 float4 allOf(float4 turn0, float4 turn1, float2 when, float4 tint) {
-    return float4(tint.rgb / max(dot(tint.rgb, float3(0.2126, 0.7152, 0.0722)), 1e-6), dot(turn0 + turn1, float4(0.125)) + (when.x + when.y) / 6.0);
+    return float4(tint.rgb / max(dot(tint.rgb, kLuminance), 1e-6), dot(turn0 + turn1, float4(0.125)) + (when.x + when.y) / 6.0);
 }
 float3 turnedMean<let pane : bool>(int3 at) {
     Refs* r = refs();
@@ -245,7 +246,10 @@ void take<let shown : bool>(uint3 i) {
     const uint count = min(k.y >> 28u, 4u);
     const float nothing = -lens()->kr * lens()->focus;
     const bool open = r->state->open != 0u;
-    if (count == 0u) return put(int2(i.xy), float4(0), float4(0), nothing, kNothing, float4(0));
+    if (count == 0u) {  // what the air sends there, if anything
+        const float4 there = r->lightOw.Load(at);
+        return put(int2(i.xy), float4(0), float4(r->light.Load(at).rgb, there.a), nothing, kNothing, float4(0), float4(0), float4(there.rgb - lens()->background.rgb * (1.0 - there.a), 0.0));
+    }
     float4 mirrored = (r->panes & kThings) != 0u ? r->mirrored.Load(at) : float4(0);  // of the first surface
     const uint2 s = r->s.Load(at);
     const float4 light = r->light.Load(at), ow = shown ? r->lightOw.Load(at) : float4(0, 0, 0, 1);
@@ -1055,6 +1059,8 @@ void asks<let step : uint, let under : bool, let things : bool, let shown : bool
             Mirrored inPane = {};
             bool shows = false, some = false;
             uint whom = 0u;
+            float covers_ = 0.0;            // how much of the place some light is sent from
+            const float3 had = sum.near.rgb + sum.far.rgb;
             for (uint turns = 0; turns < 3u && left > kNone; ++turns) {
                 const Seen x = first<step>(come, poses, place, px, spread, last, gone, whom);
                 if (panes && turns == 0u) {
@@ -1065,6 +1071,7 @@ void asks<let step : uint, let under : bool, let things : bool, let shown : bool
                 some = true;
                 if (panes && before >= x.c) {
                     sum.add<step>(before, pane * left, 0.0, paneDrawn * left);
+                    covers_ += (pane.a - paneDrawn.a) * left;
                     if (things && shows) sum.mirror<step>(before, goes, inPane, left);
                     left *= 1.0 - pane.a; before = -1e9;
                 }
@@ -1081,13 +1088,15 @@ void asks<let step : uint, let under : bool, let things : bool, let shown : bool
                     if (there || lost) sum.mirror<step>(x.c, x.moves, m, by); else light.rgb += apart.rgb;
                 }
                 sum.add<step>(x.c, float4(light.rgb, 1.0) * by, (1.0 - light.a) * by, drawn * by);
+                covers_ += (light.a - drawn.a) * by;
                 gone = x.c; whom = x.set;
             }
+            if (panes) sum.none.y += dot(sum.near.rgb + sum.far.rgb - had, kLuminance) * saturate(1.0 - covers_ - left);
             if (some) met += 1.0;  // what the view doesn't show: the other places stand for it
         }
     }
     const float by = 1.0 / max(met, 1.0);
-    const float4 none = float4(sum.none.x * by, 0, 0, 0);
+    const float4 none = float4(sum.none.xy * by, 0, 0);
     if (step == 0u) { written()->near0.Store(at, sum.near * by); written()->far0.Store(at, sum.far * by); written()->none0.Store(at, none); }
     if (step == 1u) { written()->near1.Store(at, sum.near * by); written()->far1.Store(at, sum.far * by); written()->none1.Store(at, none); }
     if (step == 2u) { written()->near2.Store(at, sum.near * by); written()->far2.Store(at, sum.far * by); written()->none2.Store(at, none); }
@@ -1392,8 +1401,8 @@ void csFocusDrawn(uint3 group : SV_GroupID, uint thread : SV_GroupIndex, uint3 i
 void csAlongDrawn(uint3 group : SV_GroupID, uint thread : SV_GroupIndex, uint3 i : SV_GroupThreadID) { focus<true, true>(tileOf(refs()->queue, kAlong, group.x), thread, i.xy); }
 
 // ---- together ----
-// The mean over 4 x 4 of an image's pixels: every part of the places once, wherever `at` lies. `none`: how much of `far` is empty.
-struct Soft { float4 near, far, nearDrawn, farDrawn; float none; };
+// The mean over 4 x 4 of an image's pixels: every part of the places once, wherever `at` lies. `none`: how much of `far` is empty; and `thin`, below.
+struct Soft { float4 near, far, nearDrawn, farDrawn; float2 none; };
 Soft softOf(float2 at, In4 nears, In4 fars, In4 nones, bool open) {
     Soft o = {};
     uint2 size;
@@ -1406,7 +1415,7 @@ Soft softOf(float2 at, In4 nears, In4 fars, In4 nones, bool open) {
         const float2 on = clamp(float2(where[x].x, where[y].y), 0.5, float2(size) - 0.5);
         const float w = much[x].x * much[y].y;
         o.near += nears.SampleLevel(between, on / all, 0.0) * w; o.far += fars.SampleLevel(between, on / all, 0.0) * w;
-        if (open) o.none += nones.SampleLevel(between, on / float2(size), 0.0).x * w;
+        if (open || drawn) o.none += nones.SampleLevel(between, on / float2(size), 0.0).xy * w;
         if (drawn) {
             const float2 low = (on + float2(0.0, size.y)) / all;
             o.nearDrawn += nears.SampleLevel(between, low, 0.0) * w; o.farDrawn += fars.SampleLevel(between, low, 0.0) * w;
@@ -1427,6 +1436,7 @@ void csTogether(uint3 i : SV_DispatchThreadID) {
     const bool open = r->state->open != 0u, things = (r->panes & (kThings | kPaneThings)) != 0u;
     const bool drawn = p->drawn != 0u;
     float4 o = 0.0, shown = 0.0;  // light, and how much of the pixel is empty; and colour that no light makes, and how much of the pixel is that
+    float thin = 0.0;  // of the light's luminance, what is sent by places that something covers in part: by as much as they aren't covered
     bool asItIs = kind == kNone_ && (focus == 0u || focus == kAsItIs);
     if (!asItIs) {
         Soft soft = {};
@@ -1480,7 +1490,8 @@ void csTogether(uint3 i : SV_DispatchThreadID) {
         const float takes = after * (sharp.a * lets + pane.a), back = soft.far.a > 1e-4 ? min(max(1.0 - soft.near.a - takes, 0.0), 2.0 * soft.far.a) : 0.0;
         const float by = after * lets / max(1.0 - pane.a, 1e-3);
         o = float4(soft.near.rgb + sharp.rgb * by + pane.rgb * after, its.y * after * lets);
-        if (back > 0.0) o += float4(soft.far.rgb, soft.none) * (back / soft.far.a);
+        if (back > 0.0) o += float4(soft.far.rgb, soft.none.x) * (back / soft.far.a);
+        thin = soft.none.y + (pane.a > 0.0 ? dot(pane.rgb, kLuminance) * after * its.y * lets / max(pane.a + sharp.a * lets, 1e-3) : 0.0);
         const float all = soft.near.a + takes + back;
         if (drawn) {
             const int3 low = q + int3(0, p->picture.y, 0);
@@ -1490,10 +1501,15 @@ void csTogether(uint3 i : SV_DispatchThreadID) {
             if (back > 0.0) shown += soft.farDrawn * (back / soft.far.a);
             shown /= max(all, 0.02);
         }
-        if (all > 0.02) o /= all; else { asItIs = true; o = 0.0; }
+        if (all > 0.02) { o /= all; thin /= all; } else { asItIs = true; o = 0.0; }
         o.rgb += more;
     }
-    if (p->trial != 0u) {
+    if (p->trial == 40u) {
+        const uint2 w = ((uint2*)(p + 1))[i.y * p->picture.x + i.x];
+        o.rgb = float3(unpackHalf2(w.x), unpackHalf2(w.y).x);
+        asItIs = false;
+    }
+    if (p->trial != 0u && p->trial != 40u) {
         const int3 v = int3(i.xy + p->margin, 0);
         const float4 n = r->near.Load(v), f = r->far.Load(v), d = r->discs.Load(v);
         const uint m = p->trial;
@@ -1519,7 +1535,7 @@ void csTogether(uint3 i : SV_DispatchThreadID) {
         if (m == 23u) { const float4 a = r->near0.Load(q), b = r->far0.Load(q); o.rgb = float3(all(abs(a) < 1e3) ? 0.0 : 1.0, all(abs(b) < 1e3) ? 0.0 : 1.0, all(abs(n) < 1e3) && all(abs(f) < 1e3) ? 0.0 : 1.0); }
         if (m == 24u) { const float4 a = r->near0.Load(q), b = r->far0.Load(q); o.rgb = float3(max(a.r, max(a.g, a.b)), max(b.r, max(b.g, b.b)), max(n.r, max(n.g, n.b))) / 1000.0; }
     }
-    if (p->trial != 0u) {  // as it is, by no look
+    if (p->trial != 0u && p->trial != 40u) {  // as it is, by no look
         written()->outS.Store(i.xy, float4(0, 0, 0, 1)); written()->outOw.Store(i.xy, float4(saturate(o.rgb), 1.0)); written()->outEdge.Store(i.xy, 0u);
         return;
     }
@@ -1531,7 +1547,9 @@ void csTogether(uint3 i : SV_DispatchThreadID) {
         return;
     }
     const float there = saturate(1.0 - o.w), lit = clamp(there - shown.a, 0.0, 1.0);
-    written()->outS.Store(i.xy, float4(o.rgb, lit));
+    // Its light is sent by surfaces that cover all of a place, or by something transparent that covers a share of it (place_picture.slang's C).
+    const float sent = dot(o.rgb, kLuminance) - thin;
+    written()->outS.Store(i.xy, float4(o.rgb, sent > 0.0 && lit < 0.9999 ? -sent : lit));
     written()->outOw.Store(i.xy, float4(p->background.rgb * (1.0 - there) + shown.rgb, lit));
     written()->outEdge.Store(i.xy, 0u);
 }

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <stdexcept>
@@ -604,6 +605,7 @@ CompositeFrame::CompositeFrame(const scene::FrameDescription& d, const schema::P
   if (shown == "test:reinhard-w4") view_ = 1;
   for (std::size_t i = 0; i < kOcio.count; ++i)
     if (shown == kOcio.views[i].name) view_ = kOcio.views[i].shader_id;
+  if (const char* linear = std::getenv("PLD_LINEAR")) view_ = U(40 + std::atoi(linear));  // trial
   exposed_ = d.finish && d.finish->exposure != 1;
   above_ = std::ranges::any_of(d.overlay, [](const auto& s) { return s && s->above; });
   if (!s.output_transform.empty()) {

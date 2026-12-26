@@ -240,7 +240,7 @@ Sizes sizes(const SizeContext& c) {
   const U width = c.width + 2 * data.margin, height = c.height + 2 * data.margin, wide = whole(width), high = whole(height);
   const Address picture = Address(tiles(c.width)) * tiles(c.height), view = Address(tiles(width)) * tiles(height);
   s.slots.assign(kSlots, 0), s.extents.assign(kSlots, {0, 0});
-  s.slots[Values] = sizeof(Numbers), s.slots[Posed_] = motion_bytes(data, 0), s.slots[Chunks] = (2 + Address(data.view->triangle_ids().chunks)) * 4;
+  s.slots[Values] = sizeof(Numbers) + (std::getenv("PLD_PUT") ? Address(c.width) * c.height * 8 : 0), s.slots[Posed_] = motion_bytes(data, 0), s.slots[Chunks] = (2 + Address(data.view->triangle_ids().chunks)) * 4;
   s.slots[Table] = sizeof(Refs);
   for (U k : {Near, Far, Disc, Sets}) s.extents[k] = {wide + wide / 2, high};
   s.extents[Bounds] = {wide / 2, high};
@@ -380,6 +380,9 @@ void upload(const CpuContext& c) {
   }
   n.where = where(kLensPlaces), n.small = small();
   std::ranges::copy_n(where(kLensPlaces / 2).begin(), n.fewer.size(), n.fewer.begin());
+  if (const char* put = std::getenv("PLD_PUT")) {  // trial: the light in place of what the lens makes of it
+    if (auto* from = std::fopen(put, "rb")) n.trial = 40, (void)std::fread(c.stream[Values].data() + sizeof n, 8, std::size_t(f.width()) * f.height(), from), std::fclose(from);
+  }
   std::memcpy(c.stream[Values].data(), &n, sizeof n);
   put_motions(data, 0, {width, height}, c.stream[Posed_]);
   const auto chunks = chunk_draws(*data.view);

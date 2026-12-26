@@ -180,6 +180,7 @@ static std::shared_ptr<const scene::FrameDescription> trial_lens(std::shared_ptr
   seen->hash = scene::view_hash(*seen);
   auto placed = std::make_shared<scene::FrameDescription>(*d);
   placed->view = std::move(seen);
+  if (each && std::getenv("PLD_LINEAR")) placed->finish = nullptr, placed->overlay.clear();
   scene::seal(*placed);
   return placed;
 }

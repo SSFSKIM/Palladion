@@ -29,6 +29,7 @@ bool ofFinish(uint flag) { return (g.flags & flag) != 0u; }
 float ocioTableAt(uint i) { return g.tables[4u + i]; }
 float reinhardW4(float x) { return clamp(x * (1.0 + x / 16.0) / (1.0 + x), 0.0, 1.0); }
 float3 viewTransform(float3 x) {
+    if ((g.flags >> 8 & 0x3fu) >= 40u) return saturate(x * exp2(-4.0 * float((g.flags >> 8 & 0x3fu) - 40u)));  // trial: PLD_LINEAR
     if ((g.flags >> 8 & 0x3fu) == 1u) return float3(reinhardW4(x.x), reinhardW4(x.y), reinhardW4(x.z));
     return srgbDecode(ocioViewTransform(g.flags >> 8 & 0x3fu, x));
 }
