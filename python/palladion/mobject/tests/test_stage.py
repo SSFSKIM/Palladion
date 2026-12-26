@@ -8,6 +8,7 @@ from palladion.core import Light
 from palladion.animation.tests.golden import Evaluated
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject import RecordedBoxes, using_measure_provider
 
 from .test_inset import composition, views
 
@@ -156,7 +157,13 @@ def test_only_some_of_a_stage_under_its_own_lamps(pld_ir):
     Evaluated(pld_ir.exe, s, pld_ir.tmp)
 
 
-def test_its_words_face_its_own_camera(pld_ir):
+@pytest.fixture
+def measured():
+    with using_measure_provider(RecordedBoxes({}, default=(-0.12, -0.02, 0.1, 0.17))):
+        yield
+
+
+def test_its_words_face_its_own_camera(pld_ir, measured):
     def place(how):
         s = P.Scene(fps=60)
         axes = P.ThreeDAxes(x_range=(-2, 2, 1), y_range=(-2, 2, 1), z_range=(-1, 1, 1), numbers=True)
@@ -178,7 +185,7 @@ def test_its_words_face_its_own_camera(pld_ir):
     assert np.allclose(place("stage"), place("scene"), atol=1e-5)
 
 
-def test_two_cameras_cannot_have_its_words():
+def test_two_cameras_cannot_have_its_words(measured):
     s = P.Scene(fps=60)
     axes = P.ThreeDAxes(x_range=(-2, 2, 1), y_range=(-2, 2, 1), z_range=(-1, 1, 1), numbers=True)
     cell = P.Stage(axes)

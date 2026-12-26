@@ -112,7 +112,7 @@ class View(_Plays):
         if camera is not None and window is not None:
             raise NotImplementedError("P.View(window, camera=...): a part of what another camera sees is not built yet: bring that camera "
                                       "nearer, or narrow its fov")
-        if camera is not None:
+        if camera is not None and camera._scene is None:  # the scene's own keeps what is said of its picture
             _no_finish(camera)
         if window is not None and is_view(window):
             raise TypeError("P.View(x.live): give it the object itself, which it follows")
