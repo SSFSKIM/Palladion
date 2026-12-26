@@ -70,8 +70,16 @@ int resolve_threads(int t) {
   return int(std::clamp(std::thread::hardware_concurrency(), 1u, 8u));
 }
 
-double plane_mse(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
+double plane_mse(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b, int sample_bytes) {
   uint64_t s = 0;
+  if (sample_bytes == 2) {
+    const auto code = [](const std::vector<uint8_t>& p, size_t i) { return (int(p[i]) | int(p[i + 1]) << 8) >> 6; };
+    for (size_t i = 0; i < a.size(); i += 2) {
+      int d = code(a, i) - code(b, i);
+      s += uint64_t(d * d);
+    }
+    return a.empty() ? 0.0 : double(s) / double(a.size() / 2) / 16.0;  // four codes of 10 bits are one of 8
+  }
   for (size_t i = 0; i < a.size(); ++i) {
     int d = int(a[i]) - int(b[i]);
     s += uint64_t(d * d);
@@ -336,12 +344,14 @@ EntityDiff entity_diff(const ImageU32& ref, const ImageU32& cand) {
 std::vector<YuvFrame> read_yuv_frames(const std::string& path, int w, int h, YuvLayout layout) {
   if (w <= 0 || h <= 0 || w % 2 || h % 2) throw std::runtime_error("yuv: width and height must be positive and even");
   std::vector<uint8_t> b = read_file(path);
-  size_t ys = size_t(w) * size_t(h), cs = ys / 4, fs = ys + 2 * cs;
+  const size_t bytes = layout == YuvLayout::P010 ? 2 : 1;
+  size_t ys = size_t(w) * size_t(h) * bytes, cs = ys / 4, fs = ys + 2 * cs;
   if (b.size() % fs) throw std::runtime_error(path + ": size is not a whole number of " + std::to_string(w) + "x" + std::to_string(h) + " 4:2:0 frames");
   std::vector<YuvFrame> out(b.size() / fs);
   for (size_t f = 0; f < out.size(); ++f) {
     const uint8_t* p = &b[f * fs];
     YuvFrame& F = out[f];
+    F.sample_bytes = int(bytes);
     F.y.assign(p, p + ys);
     if (layout == YuvLayout::YUV420P) {
       F.u.assign(p + ys, p + ys + cs);
@@ -350,8 +360,9 @@ std::vector<YuvFrame> read_yuv_frames(const std::string& path, int w, int h, Yuv
       F.u.resize(cs);
       F.v.resize(cs);
       for (size_t i = 0; i < cs; ++i) {
-        F.u[i] = p[ys + 2 * i];
-        F.v[i] = p[ys + 2 * i + 1];
+        const size_t pair = i / bytes * 2 * bytes + i % bytes;
+        F.u[i] = p[ys + pair];
+        F.v[i] = p[ys + pair + bytes];
       }
     }
   }
@@ -369,8 +380,11 @@ DecodeCompare decode_compare(const std::vector<YuvFrame>& src, const std::vector
   if (shape && (shape->y.empty() || shape->u.empty() || shape->v.empty())) throw std::runtime_error("yuv frame without samples");
   for (const auto* list : {&src, &dec})
     for (const auto& f : *list)
-      if (f.y.size() != shape->y.size() || f.u.size() != shape->u.size() || f.v.size() != shape->v.size())
+      if (f.y.size() != shape->y.size() || f.u.size() != shape->u.size() || f.v.size() != shape->v.size() ||
+          f.sample_bytes != shape->sample_bytes)
         throw std::runtime_error("yuv frame sizes differ");
+  const int sample_bytes = shape ? shape->sample_bytes : 1;
+  if (quality_detail && sample_bytes != 1) throw std::runtime_error("yuv: the quality detail is for samples of 8 bits");
   size_t n = std::min(src.size(), dec.size());
   r.frames.resize(n);
   if (quality_detail) r.quality.resize(n);
@@ -381,7 +395,7 @@ DecodeCompare decode_compare(const std::vector<YuvFrame>& src, const std::vector
       DecodeCompare::Frame& F = r.frames[i];
       auto s = planes(src[i]), d = planes(dec[i]);
       for (int p = 0; p < 3; ++p) {
-        F.own_mse[size_t(p)] = plane_mse(*s[size_t(p)], *d[size_t(p)]);
+        F.own_mse[size_t(p)] = plane_mse(*s[size_t(p)], *d[size_t(p)], sample_bytes);
         F.plane_psnr_db[size_t(p)] = psnr(F.own_mse[size_t(p)]);
         F.best_other_mse[size_t(p)] = std::numeric_limits<double>::infinity();
         F.nearest_source[size_t(p)] = i;
@@ -418,7 +432,7 @@ DecodeCompare decode_compare(const std::vector<YuvFrame>& src, const std::vector
         if (k == i) continue;
         auto o = planes(src[k]);
         for (int p = 0; p < 3; ++p) {
-          double m = plane_mse(*o[size_t(p)], *d[size_t(p)]);
+          double m = plane_mse(*o[size_t(p)], *d[size_t(p)], sample_bytes);
           double& best = F.best_other_mse[size_t(p)];
           if (m < best) best = m;
           if (m < nearest[size_t(p)]) {

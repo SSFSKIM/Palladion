@@ -73,7 +73,7 @@ The frame cache (FD6, FD14) is the present renderer's; the frame loop, which dra
 and the video ($PALLADION_FRAME_PATH, `.doperpowers/repo-facts.md`), keeps no frames. Every job of
 the present renderer that makes frames serves a frame whose render key has an
 entry under the cache root's frames/, and the sheet and render jobs write an entry for each frame
-they render, so a second run of an unchanged scene renders nothing; the encode job writes only
+they render, so a second run of an unchanged scene renders nothing; a video writes only
 with `--cache-write` (a cold write still costs too much beside an encode). `--no-cache` neither
 reads nor writes it. It holds at most 10 GB ($PALLADION_FRAME_CACHE_GB), the frames served longest ago
 going first. The cache root is $PALLADION_CACHE_DIR, else .palladion-cache/ at the project root.

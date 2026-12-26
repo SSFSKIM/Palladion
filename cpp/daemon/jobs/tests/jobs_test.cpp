@@ -122,18 +122,6 @@ TEST(Jobs, AChangedPackageIsRefusedAndNothingIsWritten) {
   EXPECT_TRUE(daemon.call<W::LintReply>("lint", ok)->outcome()->ok());
 }
 
-// The loop's own daemon has one device: what only the present renderer does is refused there before any is opened.
-TEST(Jobs, TheFrameLoopsDaemonRefusesWhatOnlyThePresentRendererDoes) {
-  Daemon daemon;
-  const fs::path pkg = daemon.dir / "scene.pldn";
-  const std::string hash = write_package(pkg, sliding_square(6));
-  flatbuffers::FlatBufferBuilder b;
-  b.Finish(W::CreateEncodeRequestDirect(b, schema_id(), pkg.c_str(), hash.c_str(), 0, (daemon.dir / "video.mkv").c_str()));
-  ::setenv("PALLADION_FRAME_PATH", "loop", 1);
-  expect_refused([&] { daemon.call<W::EncodeReply>("encode", b); }, "PALLADION_FRAME_PATH=loop");
-  ::unsetenv("PALLADION_FRAME_PATH");
-}
-
 // Samples of 10 bits are the loop's hardware sink's alone: asked of another by name, refused before a device is opened.
 TEST(Jobs, TenBitVideoIsRefusedWhereNothingWritesIt) {
   Daemon daemon;
@@ -371,8 +359,8 @@ TEST(Jobs, AnOutputOfAnotherAspectThanTheFrameIsRefusedBeforeTheDevice) {
   s.Finish(W::CreateSheetRequestDirect(s, schema_id(), pkg.c_str(), settings(s), file.c_str(), 12, 4, 480, hash.c_str()));
   refused([&] { daemon.call<W::SheetReply>("sheet", s); }, "sheet");
   flatbuffers::FlatBufferBuilder e;
-  e.Finish(W::CreateEncodeRequestDirect(e, schema_id(), pkg.c_str(), hash.c_str(), settings(e), file.c_str()));
-  refused([&] { daemon.call<W::EncodeReply>("encode", e); }, "encode");
+  e.Finish(W::CreateChunkPlanRequestDirect(e, schema_id(), pkg.c_str(), hash.c_str(), settings(e)));
+  refused([&] { daemon.call<W::ChunkPlanReply>("chunk_plan", e); }, "chunk_plan");
   flatbuffers::FlatBufferBuilder f;
   f.Finish(W::CreateFrameRequestDirect(f, schema_id(), pkg.c_str(), hash.c_str(), settings(f), 0, file.c_str()));
   refused([&] { daemon.call<W::FrameReply>("frame", f); }, "frame");
@@ -676,7 +664,7 @@ TEST(Jobs, TheLaneOfEachJob) {
   }
   EXPECT_EQ(of[Lane::Processor], (Names{"blobs", "build", "dump", "lint", "storyboard"}));
   EXPECT_EQ(of[Lane::Picture], (Names{"frame", "keys", "meter", "pick", "sheet"}));
-  EXPECT_EQ(of[Lane::Device], (Names{"chunk_encode", "chunk_plan", "encode", "render"}));
+  EXPECT_EQ(of[Lane::Device], (Names{"chunk_encode", "chunk_plan", "render"}));
 }
 
 /// A slide with an equation and a label over it, as the builder sends it.

@@ -651,6 +651,9 @@ class LoopChunks final : public ChunkPath {
         std::fprintf(stderr, "palladiond: %s: whole pictures alone, which is slower: no sessions for cells: %s\n", a_.job,
                      stats.cellsRefused.c_str());
       out.bitstream_bytes += stats.bitstreamBytes;
+      // The engine holds a position's bytes for the CPU where its sink says that it reads them, and nowhere else.
+      if (s.sink->readsBytes())
+        out.frame_bytes_read_on_cpu += std::uint64_t(s.positions) * media::frameBytes(m_.format, s.sink->bytesLayout());
     }
     if (!stopped && !left.empty())
       throw JobError("the hardware sink ended after " + std::to_string(made) + " of " + std::to_string(made + left.size()) + " chunks");
