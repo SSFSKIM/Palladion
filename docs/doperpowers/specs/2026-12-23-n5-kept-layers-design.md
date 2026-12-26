@@ -324,7 +324,7 @@ The clocks fell below their hold in part of these runs, and a kept film's rate h
 | one fades into the other | 2.2 ms | 2.6 ms | 0.7 ms |
 | an iris opens on the second | 1.6 ms | 2.4 ms | 0.5 ms |
 
-So the rule finds the choice that takes the frame least. A layer that is kept counts two readings, its reading and a share of its making. What is drawn counts what it takes, and each stretch of draws between two that are kept three readings besides, as do a group's clip and mask. A layer alone among draws is so kept from five readings on, as before, and a light one where no draw is left beside it. A frame whose kept layers come to less than five in all keeps none.
+So the rule finds the choice that takes the frame least. A layer that is kept counts three readings, its reading and a share of its making. What is drawn counts what it takes, and each stretch of draws between two that are kept three readings besides, as do a group's clip and mask; and laying any layers at all takes three more. A layer alone among draws is so kept from nine readings on, and a light one where no draw is left beside it. A frame whose kept layers come to less than nine in all keeps none. With two readings for a layer and none for the laying, `pan` kept three layers worth 7 in all and took 1.35 s for 1.24, and `illustration` three worth 12 and took 0.40 for 0.30.
 
 ## Layers that change: `engine.layers2d` (2026-12-24)
 

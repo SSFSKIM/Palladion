@@ -617,7 +617,7 @@ void LayerRule::find_among(std::span<const Listed> all, std::size_t first, std::
 
 double LayerRule::choose(std::size_t& at, std::size_t& run, const Scene& sc, std::int64_t frame, std::size_t deep) {
   constexpr double kNever = std::numeric_limits<double>::infinity();
-  const double stretch = kStretch * least_, layer = least_ - stretch;
+  const double stretch = least_ / 3, layer = least_ / 3;
   struct Item {
     double drawn, kept;
     std::size_t first, end;  // of the runs
@@ -730,7 +730,7 @@ std::shared_ptr<const OverlayStep> LayerRule::layered(const std::shared_ptr<cons
       r.pictures = made_for(key, nodes, space, widths(space, space == e_.view_group || e_.nodes[space].in_view), *step, sc, frame, {r.around, r.whole, false}, check);
       now_.push_back({key, r.pictures});
     }
-    if (r.pictures->contents.size() > 1 && r.worth < least_ * double(r.pictures->contents.size())) return false;
+    if (r.pictures->contents.size() > 1 && r.worth < 2 * least_ / 3 * double(r.pictures->contents.size())) return false;
     // By what the frame's draw shows, which of one colour is its alpha's (make_soft_picture).
     return drawn_.empty() || std::ranges::none_of(r.pictures->paints, [&](const SoftPaint& p) { return std::ranges::find(drawn_, p.picture->content->hash) != drawn_.end(); });
   };
@@ -738,10 +738,10 @@ std::shared_ptr<const OverlayStep> LayerRule::layered(const std::shared_ptr<cons
     again = false;
     keep_ = may;
     std::size_t at = 0, next = 0;
-    choose(at, next, sc, frame, 0);
-    double worth = 0;
-    for (std::size_t k = 0; k < runs.size(); ++k) worth += keep_[k] ? runs[k].worth : 0;
-    if (worth < least_) return nullptr;  // a frame that takes little is drawn as exactly as it can be
+    const double takes = choose(at, next, sc, frame, 0) + least_ / 3;
+    double worth = 0, drawn = least_ / 3;
+    for (std::size_t k = 0; k < runs.size(); ++k) drawn += runs[k].worth, worth += keep_[k] ? runs[k].worth : 0;
+    if (worth < least_ || drawn <= takes) return nullptr;  // a frame that takes little is drawn as exactly as it can be
     for (std::size_t k = 0; k < runs.size(); ++k)
       if (keep_[k] && !keeps(k)) may[k] = 0, again = true;
   }

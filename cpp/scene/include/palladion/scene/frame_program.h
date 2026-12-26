@@ -261,7 +261,7 @@ struct WorkerOptions {
   /// What drawing a layer must take, in readings of one that covers the frame (layers.h), before it is kept among draws that
   /// aren't; where none is left beside it, less is enough. For the tests
   /// of what a layer is, which ask less; a frame's keys don't name it.
-  double layer_least = 5;
+  double layer_least = 9;
 };
 
 /// What a worker did, counted since it was made.

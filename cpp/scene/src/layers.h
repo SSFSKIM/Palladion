@@ -118,11 +118,11 @@ class LayerRule {
  public:
   static constexpr std::int64_t kReach = 12;     // frames that pay for the making
   static constexpr double kLeastSeen = 1.2;      // the same of a layer in the world, which is a picture and read whoever draws it
-  static constexpr double kStretch = .6;
   static constexpr std::size_t kMostLaid = 2;    // groups about a layer that whoever draws the frame lays with it (coverage2d's kMostLaid)
   static constexpr double kDeepest = 48;         // draws over one another in one picture, at the deepest place of it
 
-  /// `least`: WorkerOptions::layer_least: of it, a stretch of draws between two layers takes kStretch, and a layer the rest.
+  /// `least`: WorkerOptions::layer_least. A third of it each are what a layer takes to read and its share of the making,
+  /// what the passes take of a stretch of draws between two layers, whatever it holds, and what laying any layers takes.
   LayerRule(const OpenedScene::Impl& o, double least);
 
   /// The shutter of the frames to come: said before the first.
