@@ -215,6 +215,9 @@ struct PassGraph {
     std::vector<PassDecl> passes;       // in execution order
     std::vector<ListDecl> lists;        // consecutive runs of passes; together, every pass once
     std::vector<SegmentDecl> segments;  // consecutive runs of lists; together, every list once
+    // Its segments may be submitted apart, so what one leaves for another stays in the frame's own memory (gpu.h, "The
+    // queue's memory"). Not in the shape: the derivation is the same.
+    bool pieces = false;
     friend bool operator==(const PassGraph&, const PassGraph&) = default;
 };
 
