@@ -252,6 +252,7 @@ struct Walk {
     uint step;
     uint told;                  // of whom the light that the next thing sends is told: a cell's part, counted from 1
     float ahead;                // and what of it is known already
+    float hope;                 // how much light the first thing sends on, as its cell knows; 0: it doesn't
     float3 trial;
     bool missed;
     float density;              // how thickly the ways lie along which it came; 0: it came from the eye
@@ -282,7 +283,7 @@ Walk begun(uint2 p, uint n) {
     const float along = length(w.way);
     w.way /= along, w.towards = w.way;
     w.begin = w.path.moment->near * along, w.end = w.path.moment->far * along;
-    w.part = 1.0, w.glint = 0.0, w.step = 0u, w.told = 0u, w.ahead = 0.0, w.density = 0.0, w.trial = 0.0;
+    w.part = 1.0, w.glint = 0.0, w.step = 0u, w.told = 0u, w.ahead = 0.0, w.density = 0.0, w.trial = 0.0, w.hope = 0.0;
     w.found = { 0.0, f->background.rgb, false };
     return w;
 }
@@ -431,6 +432,16 @@ bool follow1(inout Walk w) {
 
     // And a way on, which may find a lamp too.
     tell(w, sentOn);
+    // Whether it goes on at all, before a way is chosen: a way that is taken often because much light comes along it carries as much less, and
+    // to end by what it carries would undo the choice. By what the light still to be found is of all that the pixel gets, as the cells know it.
+    const float3 sendsOn = w.part * max(lobe.matte + lobe.reflected * lobe.bounces, 0.0);
+    const float hope = lightLuminance(sendsOn) * guide.light;
+    if (w.step == 0u) w.hope = guide.share > 0.0 && (f->tried & 0x10000u) == 0u ? hope : 0.0;
+    else {
+        const float goes = clamp(w.hope > 0.0 && guide.share > 0.0 ? hope / w.hope : w.step >= 2u ? max(sendsOn.r, max(sendsOn.g, sendsOn.b)) : 1.0, .05, 1.0);
+        if (chance.y >= goes) return false;
+        w.part /= goes;
+    }
     if (!taken(ways, guide, float3(of, chance.x), w.towards)) return false;
     const Sends sends = sendsAlong(ways, guide, w.towards);
     if (!(sends.density > 0.0)) return false;
@@ -448,14 +459,8 @@ bool follow1(inout Walk w) {
     }
     w.part *= 1.0 - m.shut, w.glint = w.part * sends.mirrored, w.part *= sends.light();
     if ((f->tried & 4u) != 0u) w.part -= w.glint, w.glint = 0.0;
-    if ((f->tried >> 8u) != 0u && w.step + 1u >= f->tried >> 8u) return false;
-    const float most = max(w.part.r, max(w.part.g, w.part.b));
-    if (!(most > 0.0)) return false;
-    if (w.step >= 2u && most < 1.0) {
-        const float goes = max(most, .02);
-        if (chance.y >= goes) return false;
-        w.part /= goes, w.glint /= goes;
-    }
+    if ((f->tried >> 8u & 255u) != 0u && w.step + 1u >= (f->tried >> 8u & 255u)) return false;
+    if (!(max(w.part.r, max(w.part.g, w.part.b)) > 0.0)) return false;
     w.from = m.from, w.way = above(w.towards, m.flat);
     ++w.step;
     return true;
