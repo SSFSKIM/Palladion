@@ -329,7 +329,7 @@ TEST(Order, IsTheGraphsAlone) {
   };
   put(waves(40)), put(waves(40, true));
   for (const auto& e : pe::testing::reference_expressions()) put(must_lower(e));
-  EXPECT_EQ(palladion::ir::blake3(all).hex().substr(0, 16), "0");
+  EXPECT_EQ(palladion::ir::blake3(all).hex().substr(0, 16), "b57739588fb6e8e0");
 }
 
 TEST(Order, OfAFormulaOfTwentyThousandNodes) {
