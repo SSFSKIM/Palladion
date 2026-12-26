@@ -60,7 +60,10 @@ struct SentLight {
   const Place& at(std::size_t moment, std::size_t light, std::size_t place) const { return numbers[(moment * lights.size() + light) * places.size() + place]; }
 };
 
+class KeptSentLight;  // sent_light_kept.h
+
 struct SentLightOptions {
+  KeptSentLight* kept = nullptr;  // asked first, and told: the result is the same one
   unsigned threads = 0;
   std::uint32_t most_places = 64;
   std::uint32_t most_moments = 24;
@@ -69,6 +72,7 @@ struct SentLightOptions {
   /// Seconds that each part took, for who times a build.
   struct Times {
     double gathered = 0, traced = 0, fitted = 0;
+    bool kept = false;  // it was found, and nothing measured
     std::uint32_t triangles = 0, points = 0, moments = 0;
     double middle = 0;            // of the ways from a surface to what is there, the middle one
     std::vector<double> nears;    // what is missing with 16 places, by the shares of that which `near` was tried at

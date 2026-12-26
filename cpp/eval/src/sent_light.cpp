@@ -1,3 +1,4 @@
+#include "palladion/eval/sent_light_kept.h"
 #include "palladion/eval/sent_light.h"
 
 #include <algorithm>
@@ -205,6 +206,36 @@ struct Instant {
 std::size_t stir(std::size_t h, std::size_t v) { return (h ^ v) * 0x100000001b3ull + (h >> 29); }
 std::size_t stir(std::size_t h, V3 v) { return stir(stir(stir(h, std::bit_cast<std::uint32_t>(v.x)), std::bit_cast<std::uint32_t>(v.y)), std::bit_cast<std::uint32_t>(v.z)); }
 
+/// What is told apart by its bytes, as numbers without a gap between them.
+struct Bytes {
+  std::vector<std::uint8_t> bytes;
+  template <class T>
+  void put(const T& v) {
+    static_assert(std::is_trivially_copyable_v<T> && (std::has_unique_object_representations_v<T> || std::is_floating_point_v<T> || sizeof(T) % sizeof(float) == 0));
+    const auto* p = reinterpret_cast<const std::uint8_t*>(&v);
+    bytes.insert(bytes.end(), p, p + sizeof v);
+  }
+  template <class T>
+  void all(const std::vector<T>& v) {
+    static_assert(std::is_trivially_copyable_v<T> && sizeof(T) % sizeof(float) == 0 && alignof(T) == alignof(float));
+    put(v.size());
+    const auto* p = reinterpret_cast<const std::uint8_t*>(v.data());
+    bytes.insert(bytes.end(), p, p + v.size() * sizeof(T));
+  }
+};
+/// The hash of something large that doesn't change any more, made once.
+struct HashOnce {
+  std::optional<ir::Hash> hash;
+  template <class F>
+  const ir::Hash& of(F&& put) {
+    if (!hash) {
+      Bytes b;
+      put(b), hash = ir::blake3(b.bytes);
+    }
+    return *hash;
+  }
+};
+
 class Gatherer {
  public:
   Gatherer(const ir::Container& package, const SceneEvaluator& evaluator, unsigned threads)
@@ -237,6 +268,52 @@ class Gatherer {
   }
 
   const std::array<double, 3>& origin() const { return origin_; }
+
+  /// Of all that the rays and their numbers read of an instant that `at` gave, the data itself; a node by its place among its own kind,
+  /// so that others about it may come and go. Not of its eye, and not of how bright its lamps are, which `much` holds.
+  ir::Hash digest(const Instant& in) {
+    Bytes to;
+    const auto place = [&](std::uint32_t node) { return std::uint32_t(std::ranges::lower_bound(surfaces_, node) - surfaces_.begin()); };
+    to.put(origin_);
+    to.put(in.looks.size());
+    for (const Look& l : in.looks) {
+      for (const V3 v : {l.color, l.glow, l.inner, l.inner_glow}) to.put(v);
+      for (const float v : {l.rough, l.metal, l.opacity, l.share, l.cut, l.throws, l.strong}) to.put(v);
+      for (const bool b : {l.unlit, l.shades, l.palette, l.alpha}) to.put(std::uint8_t(b));
+      to.put(l.shine);
+      for (const auto& p : {l.pressed, l.glows, l.metals, l.holes}) {
+        to.put(std::uint8_t(p != nullptr));
+        if (!p) continue;
+        to.put(p->place), to.put(std::uint8_t(p->u)), to.put(std::uint8_t(p->v)), to.put(p->set);
+        to.put(held_[p->picture.get()].of([&](Bytes& b) { b.put(p->picture->width), b.put(p->picture->height), b.all(p->picture->texels); }));
+      }
+    }
+    to.put(in.bodies.size());
+    for (const Body& b : in.bodies) {
+      to.put(b.look), to.put(place(b.node)), to.put(b.to_world.m), to.put(b.to_own.m), to.put(b.cuts), to.put(b.whole), to.put(std::uint8_t(b.inwards));
+      to.put(held_[b.shape].of([&](Bytes& s) { s.all(b.shape->points), s.all(b.shape->triangles), s.all(b.shape->colors), s.all(b.shape->uvs[0]), s.all(b.shape->uvs[1]); }));
+    }
+    to.put(in.cutters.size());
+    for (const Cut& c : in.cutters) to.put(std::uint8_t(c.shape)), to.put(c.to_own.m);
+    for (const auto* lists : {&in.cut_by, &in.wholes}) {
+      to.put(lists->size());
+      for (const auto& l : *lists) to.all(l);
+    }
+    to.put(in.lamps.size());
+    for (const Lamp& l : in.lamps) {
+      for (const bool b : {l.sun, l.two_sided, l.lit}) to.put(std::uint8_t(b));
+      for (const V3 v : {l.at, l.x, l.y, l.way}) to.put(v);
+      for (const float v : {l.area, l.radius, l.angle, l.softness}) to.put(v);
+      to.put(l.cone.inner), to.put(l.cone.outer);
+      for (std::size_t k = 0; !in.reach->sort.empty() && k < surfaces_.size(); ++k)
+        to.put(std::uint8_t(in.reach->lights(l.node, in.reach->sort[surfaces_[k]]) | in.reach->casts(l.node, in.reach->sort[surfaces_[k]]) << 1));
+    }
+    for (const std::uint32_t i : surfaces_) to.put(strong_[i]);
+    return ir::blake3(to.bytes);
+  }
+  /// What the instants so far have left behind that the next ones are gathered by.
+  const std::vector<float>& strong() const { return strong_; }
+  void strong(std::vector<float> to) { strong_ = std::move(to); }
 
   /// All of it but the tree of its bodies (grow).
   Instant at(std::int64_t frame) {
@@ -696,6 +773,7 @@ class Gatherer {
   std::array<double, 3> origin_{};
   std::vector<std::uint32_t> surfaces_, lights_, lamps_, shines_;
   std::vector<float> strong_;  // by node: the most that it shone so far
+  std::map<const void*, HashOnce> held_;  // of its shapes and pictures
   std::map<std::uint32_t, std::size_t> bounding_;  // by the first Surface of a body that is cut: how many bound it
   std::vector<std::unique_ptr<Shape>> shapes_;  // all of them stay: an instant's bodies name them
   std::vector<Shape*> fresh_;
@@ -1509,6 +1587,20 @@ double lacks(const Places& places, const Numbers& numbers, const Seen& seen, con
   return many ? std::sqrt(sum / double(many)) : 0;
 }
 
+Bytes bytes_of(const Eye& e) {
+  Bytes to;
+  for (const V3 v : {e.from, e.across, e.down, e.ahead}) to.put(v);
+  to.put(std::uint8_t(e.lens)), to.put(std::uint8_t(e.any)), to.put(e.exposure);
+  return to;
+}
+/// A state of the measuring, and what an instant that is looked at after it holds: the next state.
+ir::Hash on(const ir::Hash& state, const ir::Hash& instant, const Eye& eye, std::int64_t frame) {
+  Bytes to = bytes_of(eye);
+  to.put(state.bytes), to.put(instant.bytes), to.put(frame);
+  return ir::blake3(to.bytes);
+}
+bool alike(const Eye& a, const Eye& b) { return bytes_of(a).bytes == bytes_of(b).bytes; }
+
 /// Whether something comes or goes at once from one instant to the next.
 bool cut_between(const Instant& a, const Instant& b) {
   const auto one = [](const Instant& in, const Instant& other) {
@@ -1581,10 +1673,77 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
   std::vector<V3> much = looks[0].in.much;  // the most of each light, so that one which comes on later counts
   for (const Moment& m : looks)
     for (std::size_t l = 0; l < lights; ++l) much[l] = {std::max(much[l].x, m.in.much[l].x), std::max(much[l].y, m.in.much[l].y), std::max(much[l].z, m.in.much[l].z)};
-  if (std::ranges::all_of(looks, [&](const Moment& m) { return m.in.stamp == looks[0].in.stamp; })) {
-    std::vector<Eye> eyes;
-    for (const Moment& m : looks)
-      if (eyes.empty() || std::memcmp(&eyes.back(), &m.in.eye, sizeof(Eye)) != 0) eyes.push_back(m.in.eye);
+  const bool still = std::ranges::all_of(looks, [&](const Moment& m) { return m.in.stamp == looks[0].in.stamp; });
+  std::vector<Eye> eyes;
+  for (const Moment& m : looks)
+    if (eyes.empty() || !alike(eyes.back(), m.in.eye)) eyes.push_back(m.in.eye);
+
+  // What is kept: by the lights and all that is looked at to begin with; then by each frame that is asked for besides.
+  KeptSentLight* const kept_light = options.check ? nullptr : options.kept;
+  ir::Hash state;
+  std::optional<KeptSentLight::Turn> turn;
+  const auto look_at = [&](std::int64_t frame) {
+    Instant in = gather.at(frame);
+    if (!kept_light) return in;
+    kept_light->keep(state, {frame, nullptr});
+    state = on(state, gather.digest(in), in.eye, frame);
+    return in;
+  };
+  const auto whole = [&] {  // where the numbers change, every frame says whether anything has moved since the one before
+    if (out.frames.size() > 1) {
+      std::size_t before = gather.at(out.frames.front()).stamp;
+      for (std::int64_t f = out.frames.front() + 1, from = f - 1; f <= out.frames.back(); ++f) {
+        const std::size_t now = gather.at(f).stamp;
+        if (now != before) from = f;
+        else if (!out.rests.empty() && out.rests.back()[0] == from) out.rests.back()[1] = f;
+        else out.rests.push_back({from, f});
+        before = now;
+      }
+      took(times.gathered);
+    }
+    times.triangles = std::uint32_t(gather.triangles()), times.moments = std::uint32_t(out.frames.size());
+    if (options.times) *options.times = times;
+  };
+  if (kept_light) {
+    Bytes to;
+    to.put(options.most_places), to.put(options.most_moments), to.put(still ? options.still : options.moving), to.put(options.still), to.put(options.rays);
+    to.put(lights), to.put(std::uint8_t(still));
+    for (const SentLight::Light& l : out.lights) to.put(std::uint8_t(l.of));
+    for (const V3 v : much) to.put(v);
+    state = ir::blake3(to.bytes);
+    if (still) {
+      state = on(state, gather.digest(looks[0].in), eyes[0], 0);
+      for (std::size_t k = 1; k < eyes.size(); ++k) state = on(state, {}, eyes[k], 0);
+    } else {
+      for (const Moment& m : looks) state = on(state, gather.digest(m.in), m.in.eye, m.in.frame);
+    }
+    turn.emplace(*kept_light, state);
+    const ir::Hash first = state;
+    const std::vector<float> strong = gather.strong();
+    while (const auto next = kept_light->find(state)) {
+      if (next->result) {
+        const std::vector<SentLight::Light> own = std::move(out.lights);
+        out = *next->result, out.lights = own;
+        times.middle = 0, times.kept = true;
+        turn.reset();
+        whole();
+        return out;
+      }
+      const Instant in = gather.at(next->frame);
+      state = on(state, gather.digest(in), in.eye, next->frame);
+    }
+    state = first, gather.strong(strong);
+    took(times.gathered);
+  }
+  const auto tell = [&] {
+    if (!kept_light) return;
+    SentLight held = out;
+    held.lights.clear();
+    kept_light->keep(state, {-1, std::make_shared<const SentLight>(std::move(held))});
+    turn.reset();
+  };
+
+  if (still) {
     looks.resize(1);
     trace(looks[0], eyes, options.still);
   } else {
@@ -1594,7 +1753,7 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
   // Of all the instants together, one in so many: the places, as many as bring something, four times as many each time.
   Seen all;
   for (const Moment& m : looks) all.add(m.seen);
-  if (!all.size()) return out;
+  if (!all.size()) return tell(), out;
   all.thin(options.still);
   // How near things darken: a share of the way that light goes freely, which one hardly matters where how much is measured.
   {
@@ -1678,7 +1837,7 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
       if (cut_between(kept[k].in, kept[k + 1].in)) {  // the frame at which it comes or goes, and the one before
         Instant before = kept[k].in, after = kept[k + 1].in;
         while (after.frame - before.frame > 1) {
-          Instant middle = gather.at(before.frame + (after.frame - before.frame) / 2);
+          Instant middle = look_at(before.frame + (after.frame - before.frame) / 2);
           if (cut_between(before, middle)) after = std::move(middle);
           else before = std::move(middle);
         }
@@ -1695,7 +1854,7 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
         ++k;
         continue;
       }
-      Moment middle{gather.at(a + (b - a) / 2), {}, {}, {}};
+      Moment middle{look_at(a + (b - a) / 2), {}, {}, {}};
       trace(middle, std::array{middle.in.eye}, options.moving);
       of_its_own(middle);
       if (worse(middle, way(kept[k], kept[k + 1], middle.in.frame)) > kNoStep)
@@ -1708,18 +1867,7 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
   for (const V3& p : places.at) out.places.push_back({p.x + gather.origin()[0], p.y + gather.origin()[1], p.z + gather.origin()[2]});
   out.reaches = places.reach;
   for (Moment& m : kept) out.frames.push_back(m.in.frame), out.numbers.insert(out.numbers.end(), m.numbers.begin(), m.numbers.end());
-  // Where the numbers change, every frame says whether anything has moved since the one before.
-  if (kept.size() > 1) {
-    std::size_t before = gather.at(kept.front().in.frame).stamp;
-    for (std::int64_t f = kept.front().in.frame + 1, from = f - 1; f <= kept.back().in.frame; ++f) {
-      const std::size_t now = gather.at(f).stamp;
-      if (now != before) from = f;
-      else if (!out.rests.empty() && out.rests.back()[0] == from) out.rests.back()[1] = f;
-      else out.rests.push_back({from, f});
-      before = now;
-    }
-    took(times.gathered);
-  }
+  tell();
   took(times.fitted);
   for (Moment& m : kept)
     if (options.check) {
@@ -1727,8 +1875,7 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
       closer.open_by(near);
       times.against.push_back(lacks(places, m.numbers, closer, much, 0, 1, threads));
     }
-  times.triangles = std::uint32_t(gather.triangles()), times.moments = std::uint32_t(kept.size());
-  if (options.times) *options.times = times;
+  whole();
   return out;
 }
 

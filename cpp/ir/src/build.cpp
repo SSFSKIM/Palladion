@@ -634,14 +634,14 @@ bool lamps(PackageBuild& build, Diagnostics& diagnostics) {
 }
 
 /// What the surfaces send on of the scene's light (sent_light.h), on the package with every other bake: writes `baked.sent_light`.
-bool sent_light(PackageBuild& build, Diagnostics& diagnostics, unsigned threads) {
+bool sent_light(PackageBuild& build, Diagnostics& diagnostics, unsigned threads, eval::KeptSentLight* kept) {
   if (!eval::wants_sent_light(build.view())) return true;
   const auto so_far = build.closed_so_far(diagnostics);
   if (!so_far) return false;
   std::optional<Container> package = parse_container(so_far->file, Verify::Structure, diagnostics);
   if (!package) return false;
   package->verified = Verify::Full;  // its hashes were computed from these bytes just now
-  const auto sent = eval::bake_sent_light(*package, diagnostics, {.threads = threads});
+  const auto sent = eval::bake_sent_light(*package, diagnostics, {.kept = kept, .threads = threads});
   if (!sent) return false;
   if (sent->places.empty()) return true;
   auto out = std::make_unique<schema::SentLightT>();
@@ -662,7 +662,7 @@ bool sent_light(PackageBuild& build, Diagnostics& diagnostics, unsigned threads)
 }  // namespace
 
 bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads, eval::StepCallout* step_callout,
-                eval::ExternalOutcome* step_outcome) {
+                eval::ExternalOutcome* step_outcome, eval::KeptSentLight* kept_light) {
   // In the order build.h states: each bake evaluates the package with the earlier ones written.
   // A camera's Upright is made as soon as all that the camera goes by is there: in resolve_stage, before the layout, or here.
   if (!uprights(build, diagnostics, false)) return false;
@@ -682,7 +682,7 @@ bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads,
   if (!names_bakes(build, diagnostics, threads)) return false;
   if (!color_ranges(build, diagnostics)) return false;
   if (!lamps(build, diagnostics)) return false;
-  if (!sent_light(build, diagnostics, threads)) return false;
+  if (!sent_light(build, diagnostics, threads, kept_light)) return false;
 
   // A glyph's constant choice that reads a world or a box, which validation could not evaluate
   // (C3 AD9): on the package laid out and typeset, with the bakes written.

@@ -4,13 +4,19 @@
 
 #include <cmath>
 #include <functional>
+#include <memory>
 #include <numbers>
+#include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
 #include "../src/frame_light.h"
 #include "palladion/eval/sent_light.h"
+#include "palladion/eval/sent_light_kept.h"
+#include "palladion/ir/container.h"
+#include "palladion/ir/hash.h"
 #include "palladion/ir/light.h"
 #include "palladion/ir/snapshot.h"
 #include "scene_build.h"
@@ -275,6 +281,98 @@ TEST(Lights, AStatedFillStandsBesideAnAutomaticOneInThePlaceOfDaylight) {
     EXPECT_NEAR(got[0][k], kDaylight * 8 / std::numbers::pi * sky[k], 1e-3);
     EXPECT_NEAR(got[1][k], 0, 1e-6);
   }
+}
+
+// What was measured is kept by what the measuring read: the same numbers to the bit, whoever builds, for no ray; and another scene's
+// are never taken for it. `moves`: a thing goes over the floor, so the moments are chosen as it is measured.
+TEST(Lights, WhatWasMeasuredIsKeptByWhatWasRead) {
+  struct Of {
+    bool moves = false, writes = false, dims = false;
+    double red = .8, aside = 0;
+  };
+  const auto package = [](const Of& of) {
+    Package s;
+    s.camera();
+    s.base(1, P::Translation, constant({of.aside, 0, 5}));
+    const auto floor = s.mesh(0), thing = s.mesh(0);
+    s.base(floor, P::Scale, constant({6, 6, 1}));
+    s.base(thing, P::Translation, constant({0, 0, 1}));
+    s.base(thing, P::BaseColor, constant({of.red, .2, .1}));
+    if (of.moves) s.tween(thing, P::Translation, s.frames(16), constant({-1, 0, 1}), constant({3, 0, 1}));
+    s.t().root = s.frames(16);
+    const auto sun = s.light();
+    s.base(sun, P::Illuminance, constant({of.dims ? 4. : 8.}));
+    if (of.writes) s.base(s.path(0, unit_square()), P::Translation, constant({9, 9, 0}));  // flat, and no light falls on it
+    automatic(s);
+    auto b = build(s);
+    EXPECT_TRUE(b) << (b ? "" : refusal(s));
+    return std::move(b).value_or(ir::BuiltPackage{}).file;
+  };
+  const auto read = [](const std::vector<std::uint8_t>& file) {
+    ir::Diagnostics d;
+    return ir::parse_container(file, ir::Verify::Full, d);
+  };
+  const auto same = [](const SentLight& a, const SentLight& b) {
+    return a.places == b.places && a.reaches == b.reaches && a.near == b.near && a.frames == b.frames && a.numbers == b.numbers && a.rests == b.rests && a.lights.size() == b.lights.size();
+  };
+  for (const bool moves : {false, true}) {
+    KeptSentLight kept;
+    const auto measure = [&](const Of& of, bool with, bool* found = nullptr) {
+      const auto file = package(of);
+      const auto p = read(file);
+      ir::Diagnostics d;
+      SentLightOptions::Times t;
+      const auto out = p ? bake_sent_light(*p, d, {.kept = with ? &kept : nullptr, .threads = 3, .times = &t}) : std::nullopt;
+      EXPECT_TRUE(out) << messages(d);
+      if (found) *found = t.kept;
+      return out.value_or(SentLight{});
+    };
+    const Of of{.moves = moves};
+    bool found = true;
+    const SentLight afresh = measure(of, false), first = measure(of, true, &found);
+    EXPECT_FALSE(found);
+    EXPECT_TRUE(same(afresh, first));
+    ASSERT_EQ(first.frames.size() > 1, moves);
+    EXPECT_TRUE(same(afresh, measure(of, true, &found)));
+    EXPECT_TRUE(found);
+    // Something flat beside it moves the nodes' numbers, and nothing else.
+    Of other = of;
+    other.writes = true;
+    EXPECT_TRUE(same(afresh, measure(other, true, &found)));
+    EXPECT_TRUE(found);
+    for (const Of& one : {Of{.moves = moves, .dims = true}, Of{.moves = moves, .red = .7}, Of{.moves = moves, .aside = .01}, Of{.moves = !moves}}) {
+      EXPECT_TRUE(same(measure(one, false), measure(one, true, &found)));
+      EXPECT_FALSE(found);
+    }
+    // Several at once: one measures, the others wait for it.
+    const std::size_t before = kept.counts().found, held = kept.counts().held;
+    const auto file = package({.moves = moves, .red = .5});
+    const auto p = read(file);
+    ASSERT_TRUE(p);
+    std::array<std::optional<SentLight>, 4> got;
+    {
+      std::vector<std::jthread> all;
+      for (auto& to : got)
+        all.emplace_back([&] {
+          ir::Diagnostics d;
+          to = bake_sent_light(*p, d, {.kept = &kept, .threads = 2});
+        });
+    }
+    for (const auto& g : got) EXPECT_TRUE(g && same(*got[0], *g));
+    EXPECT_EQ(kept.counts().found, before + 3);
+    EXPECT_EQ(kept.counts().held, held + 1);
+  }
+}
+
+// What there is no room for is measured again.
+TEST(Lights, WhatWasMeasuredGoesWhereThereIsNoRoom) {
+  KeptSentLight kept(1000);
+  const auto of = [](int k) { return ir::blake3(std::array{std::uint8_t(k)}); };
+  const auto result = std::make_shared<const SentLight>(SentLight{.numbers = std::vector<SentLight::Place>(10)});
+  for (int k = 0; k < 4; ++k) kept.keep(of(k), {-1, result});
+  EXPECT_FALSE(kept.find(of(0)));
+  EXPECT_TRUE(kept.find(of(3)));
+  EXPECT_EQ(kept.counts().held, 1u);
 }
 
 // A sky is what is stated, whatever stands beside it: what things keep off of it is told apart (scene::Around).
