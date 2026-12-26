@@ -80,7 +80,8 @@ struct Progress {
 class Runner {
  public:
   Runner(const Plan& plan, const Names& names, Store store, std::string machine);
-  Progress run(List& list, gpu::Device* card, const Stop& stop);
+  /// `until`: no further than this moment.
+  Progress run(List& list, gpu::Device* card, const Stop& stop, std::uint32_t until = 0xFFFFFFFFu);
 
  private:
   const Plan& plan_;

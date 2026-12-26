@@ -1524,7 +1524,7 @@ table Bake {
   gravity:Vec3 (id: 5);           // metres a second squared, in the scene
   begin:long (id: 6);             // flicks of the scene at sample 0
   step:long (id: 7);              // flicks from one moment to the next, over 0
-  steps:uint (id: 8);             // after sample 0
+  steps:uint (id: 8);             // after sample 0. The build writes it: as many as the scene is long; the script may say 0
   settle:uint (id: 9);            // before it
   moments:ubyte = 1 (id: 10);     // into how many equal parts a step is cut, at whose ends the scene is read
   gives:[uint] (id: 11);          // the nodes that it makes the samples of, as many as its solver has parts

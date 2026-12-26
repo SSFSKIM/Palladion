@@ -35,6 +35,7 @@
 #include "palladion/daemon/core/item_outline.h"
 #include "palladion/eval/glyph_nodes.h"
 #include "palladion_typeset.h"
+#include "bakes.h"
 #include "shader_stage.h"
 #include "typeset_call.h"
 
@@ -880,6 +881,7 @@ std::optional<ir::BuiltPackage> build_package(std::span<const std::uint8_t> wire
   if (!timed("resolve", [&] { return ir::resolve_stage(*build, d); })) return std::nullopt;
   if (!timed("layout", [&] { return layout_stage(*build, d); })) return std::nullopt;
   if (!timed("bake", [&] { return ir::bake_stage(*build, d, options.threads); })) return std::nullopt;
+  if (!timed("bakes", [&] { return detail::bakes_stage(*build, options.blob_root, d, options.bakes); })) return std::nullopt;
   if (!timed("shaders", [&] { return shaders.write(*build, d); })) return std::nullopt;
   if (!timed("blob", [&] { return blob_stage(*build, options.blob_root, d); })) return std::nullopt;
   if (!timed("entity", [&] { return ir::entity_stage(*build, d); })) return std::nullopt;

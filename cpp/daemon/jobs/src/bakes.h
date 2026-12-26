@@ -1,0 +1,32 @@
+// The simulations of a package (package.fbs Bake; docs/doperpowers/specs/2026-12-25-bakes.md): what each is made of, read from the
+// scene that holds it, so that the build finds what the store has of it, and the `bake` job (bake.cpp) works out the rest.
+#pragma once
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "palladion/daemon/jobs/build.h"
+#include "palladion/eval/scene.h"
+#include "palladion/ir/container.h"
+#include "palladion/sim/run.h"
+
+namespace palladion::daemon::jobs::detail {
+
+struct BakeRun {
+  BakeState state;  // but for what is done
+  std::vector<std::uint32_t> gives;
+  std::unique_ptr<sim::Plan> plan;
+  std::unique_ptr<const sim::Names> names;  // of it
+};
+
+/// Every run of the package, each with what every step of it is given. BAKE_INVALID or BAKE_NOT_DONE_YET at the node whose run
+/// cannot be made. `evaluator` is of the package, whose own samples it doesn't ask for.
+bool bake_runs(const schema::ScenePackage& package, const ir::Container& container, const eval::SceneEvaluator& evaluator, ir::Diagnostics& diagnostics,
+               std::vector<BakeRun>& out);
+
+/// Puts into the package what the store has of each run, and says so in its Bake. Nothing to do, not even closing the package,
+/// without one. A run's name hangs on what the script says and not on what is worked out, so it is the same in every build.
+bool bakes_stage(ir::PackageBuild& build, const std::filesystem::path& blob_root, ir::Diagnostics& diagnostics, std::vector<BakeState>* states);
+
+}  // namespace palladion::daemon::jobs::detail

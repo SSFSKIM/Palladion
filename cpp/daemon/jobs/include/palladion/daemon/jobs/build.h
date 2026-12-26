@@ -9,6 +9,7 @@
 //   solve_stage, resolve_stage                         K1
 //   layout_stage                                       here: Y6's layout at key poses
 //   bake_stage                                         K1
+//   the simulations (src/bakes.h)                      here: P3's, what of them is worked out (the `bake` job does)
 //   the shaders (src/shader_stage.h)                   here: C12 N6's compile, beside all of the above
 //   blob_stage                                         here: C6's blob store
 //   entity_stage, finish                               K1
@@ -127,12 +128,22 @@ namespace detail {
 void set_blob_clock_offset(std::chrono::nanoseconds offset);
 }  // namespace detail
 
+/// How far a simulation of the scene (package.fbs Bake) is worked out.
+struct BakeState {
+  std::uint32_t node = 0;  // the Bake
+  std::string called;      // the first thing that it moves, as a script calls it
+  std::uint32_t done = 0;  // samples there are
+  std::uint32_t of = 0;
+  std::int64_t begin = 0, step = 0;  // Flicks: the scene's time at the first of them, and from one to the next
+};
+
 struct BuildOptions {
   unsigned threads = 0;
   std::filesystem::path blob_root;  // the request's blobs root (C6's store); empty: none given
   /// When set, each stage that ran, in order, with its wall time in seconds ("finish" last):
   /// the edit loop's build phases, by owner (K9.c).
   std::vector<std::pair<std::string, double>>* stage_seconds = nullptr;
+  std::vector<BakeState>* bakes = nullptr;  // when set, the scene's simulations
 };
 
 /// Every stage, in FD3's order, from the wire to the package.

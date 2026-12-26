@@ -32,7 +32,7 @@ from palladion.ir import schema_fb as fb
 from palladion.ir.builder import builder
 from palladion.ir.diagnostics import DiagnosticError
 
-from . import finish, forms, lighting
+from . import bakes, finish, forms, lighting
 from . import meshes
 from . import nodes as N
 from . import fields as grids
@@ -1296,6 +1296,8 @@ class _Emitter:
             return tables.write(self, n)
         if isinstance(n, finish.FrameFinish):
             return finish.write(b, sorted(self.node_index[id(x)] for x in self.s.in_frame if id(x) in self.node_index))
+        if isinstance(n, (bakes.Wind, bakes.Pin, bakes.Bake)):
+            return bakes.write(self, n)
         if isinstance(n, N.Tracker):
             fb.TrackerStart(b)
             return fb.NodeKind.Tracker, fb.TrackerEnd(b)

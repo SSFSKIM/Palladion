@@ -1,0 +1,293 @@
+"""Cloth, and the wind that moves it: `P.Cloth`, `P.Wind`, `P.Fabric`.
+
+A cloth is a surface whose points the engine works out, moment after moment, from what its fabric is, what holds it and what
+blows on it. An author says those; the folds come by themselves. Metres, kilograms, newtons and seconds."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+from palladion import expr as X
+from palladion.core import Node, Surface, bakes, shapes
+from palladion.core.bakes import Fabric as FabricNumbers
+from palladion.core.meshes import triangles
+from palladion.mobject.handle import Mobject
+from palladion.mobject.tracker import ValueTracker
+from palladion.mobject.values import fold, is_expr
+
+from . import cut
+from .coloring import SurfaceHandle, surface_look
+from .solids import _refuse
+
+# By measure, along warp and weft: kg/m2; N/m; N/m; N m. Middling pieces of each kind, as textile laboratories publish them.
+FABRICS = {
+    "silk": (.055, (1200, 1200), 30, (3e-6, 3e-6)), "chiffon": (.035, (800, 800), 15, (1.2e-6, 1.2e-6)),
+    "nylon": (.065, (2500, 2500), 120, (5e-6, 5e-6)), "cotton": (.12, (1500, 1200), 60, (8e-6, 6e-6)),
+    "linen": (.17, (2000, 1800), 90, (2.2e-5, 1.8e-5)), "wool": (.25, (1200, 1000), 60, (1.6e-5, 1.2e-5)),
+    "denim": (.4, (3000, 2500), 250, (9e-5, 6e-5)), "canvas": (.42, (4000, 3500), 400, (2.5e-4, 2e-4)),
+    "leather": (.7, (5000, 5000), 1500, (6e-4, 6e-4)), "rubber": (.9, (2000, 2000), 700, (2.2e-4, 2.2e-4)),
+    "paper": (.08, (20000, 20000), 7000, (4e-4, 3e-4)),
+}
+_MOST, _LEAST = 50_000, 3_000  # points of a cloth whose spacing nobody says
+
+
+class Fabric:
+    """What a cloth is made of. `P.Fabric("silk")` prints its numbers, and `P.Fabric("silk", weight=.12)` changes one.
+    `weight` is kg a square metre; `stretch`, along warp and weft, and `shear` are what it takes to draw a metre's width of it
+    out, N/m; `bend` is how stiff it is to fold, N m, by which its folds are wide or narrow; `friction` is on itself and on others."""
+
+    def __init__(self, name: str = "cotton", *, weight=None, stretch=None, shear=None, bend=None, friction=None):
+        if name not in FABRICS:
+            _refuse(f"P.Fabric({name!r}): there are {', '.join(FABRICS)}")
+        w, s, h, b = FABRICS[name]
+
+        def both(v):
+            v = tuple(v) if isinstance(v, (tuple, list)) else (v, v)
+            return tuple(map(float, v))
+
+        self.name = name
+        self.numbers = FabricNumbers(float(w if weight is None else weight), both(s if stretch is None else stretch), float(h if shear is None else shear),
+                                     both(b if bend is None else bend), .35 if friction is None else float(friction))
+        n = self.numbers
+        if not all(math.isfinite(v) and v > 0 for v in (n.weight, *n.stretch, n.shear)) or not all(math.isfinite(v) and v >= 0 for v in (*n.bend, n.friction)):
+            _refuse(f"{self!r}: weight, stretch and shear are above 0, bend and friction not below")
+
+    def __repr__(self) -> str:
+        n = self.numbers
+        return (f"P.Fabric({self.name!r}, weight={n.weight:g}, stretch=({n.stretch[0]:g}, {n.stretch[1]:g}), shear={n.shear:g}, "
+                f"bend=({n.bend[0]:g}, {n.bend[1]:g}), friction={n.friction:g})")
+
+    @property
+    def fold(self) -> float:
+        """About how wide its smallest folds are, metres: where its weight and its stiffness are even."""
+        return (max(self.numbers.bend) / (self.numbers.weight * 9.81)) ** (1 / 3)
+
+
+class Wind(Mobject):
+    """Wind over the whole scene: `P.Wind((7, 0, 0), gusts=.5)` blows towards +x at 7 metres a second, and half as much again comes and
+    goes in lumps that go along with it, the largest `lumps` metres wide. What gives way to it does when it is added to the
+    scene: cloth. `only=flag` or `exclude=[sail]` narrows that.
+
+    It freshens and turns as anything is animated: `scene.play(wind.animate.set(velocity=(12, 3, 0)), run_time=2)`."""
+
+    def __init__(self, velocity=(5, 0, 0), *, gusts=.3, lumps: float = 1.5, only=None, exclude=None, key: str | None = None):
+        bakes.made = True
+        if is_expr(lumps) or not (math.isfinite(lumps) and lumps > 0):
+            _refuse(f"P.Wind(lumps={lumps!r}): metres, a number above 0")
+        super().__init__(bakes.Wind(lumps=lumps, only=_nodes(only), exclude=_nodes(exclude), key=key, type_name="Wind"))
+        self._along = tuple(ValueTracker(v) for v in _three(velocity, "velocity"))
+        self.node.velocity = tuple(t.value for t in self._along)
+        self.gusts = gusts
+
+    @property
+    def velocity(self):
+        """Metres a second, x, y, z."""
+        return tuple(t.get_value() for t in self._along)
+
+    @velocity.setter
+    def velocity(self, value) -> None:
+        for t, v in zip(self._along, _three(value, "velocity"), strict=True):
+            t.set_value(v)
+
+    @property
+    def gusts(self):
+        """How much of its speed comes and goes: 0 for an even wind, 1 for a storm's."""
+        return self._get_number("gusts")
+
+    @gusts.setter
+    def gusts(self, value) -> None:
+        self._set_number("gusts", value)
+
+
+class Pin(Mobject):
+    """What holds some points of a cloth: `Cloth.pin` gives it. `cloth.release(pin)` lets go."""
+
+    def __init__(self, held: bakes.Held):
+        super().__init__(held.pin)
+        self._held = held
+
+    @property
+    def strength(self):
+        return self._get_number("strength")
+
+    @strength.setter
+    def strength(self, value) -> None:
+        self._set_number("strength", value)
+
+
+class Cloth(SurfaceHandle):
+    """Cloth, which hangs, flies and falls by itself: `P.Cloth(width=3, height=2, fabric="nylon", pinned={P.LEFT: pole})`.
+
+    `width` and `height` stand up with their front to the viewer, `width` and `depth` lie; or give a closed flat shape, or a mesh,
+    as its cut. `fabric` is a name (silk, chiffon, nylon, cotton, linen, wool, denim, canvas, leather, rubber, paper) or a `P.Fabric`.
+
+    `pinned` says what holds it: an edge or a corner, `P.LEFT`, `P.LEFT + P.OUT`, or a place on it; a list of them; or a dict,
+    `{P.LEFT: pole}`, held to that object and going along with it. `cloth.pin(place, to=yard)` does the same later in the script,
+    and `cloth.release(...)` lets go, at that line of the story.
+
+    `settle` is how many seconds it has been moving when the scene begins; left out, two where it is pinned in a wind, which it
+    then flies in already, and none else. `spacing` is how far apart its points lie, metres; left out, it comes from
+    how fine the fabric folds. The colours and materials are `Mesh`'s."""
+
+    def __init__(self, cut_out=None, *, width=None, height=None, depth=None, fabric="cotton", pinned=None, touches=None, worn_by=None,
+                 settle: float | None = None, spacing: float | None = None, color=None, opacity=None, roughness=.8, metalness=0.0, normal=None,
+                 occlusion=None, material=None, key: str | None = None):
+        from palladion.theme.colors import WHITE
+
+        bakes.made = True
+        what = type(self).__name__
+        if touches is not None or worn_by is not None:
+            raise NotImplementedError(f"P.{what}(touches=..., worn_by=...): cloth meets itself, and nothing else yet")
+        self.fabric = fabric if isinstance(fabric, Fabric) else Fabric(fabric)
+        start, faces, pattern = _cut(what, cut_out, width, height, depth, spacing, self.fabric)
+        low = pattern.min(0)
+        size = np.maximum(pattern.max(0) - low, 1e-9)
+        uvs = (pattern - low) / size
+        held = shapes.constant(start, faces, normals="smooth", crease=None, uvs=uvs, colors=None)
+        still = dict(place=start, velocity=np.zeros_like(start), names=[], values=[])
+        shape = shapes.Shape(held, shapes.write_blocks([still], held, 1., exact=False), 1, True, ())
+        node = Surface(mesh=(start[held.numbers][held.vertices].reshape(-1), held.indices.reshape(-1).astype(np.uint32), np.zeros(0)),
+                       uvs=held.uvs.reshape(-1).astype(float), double_sided=True, key=key, type_name=what)
+        node.shape, node.sample_time = shape, X.time()
+        node.cloth = bakes.Cloth(pattern, start, self.fabric.numbers, None if settle is None else float(settle))
+        surface_look(node, what, material=material, color=color, default=WHITE, color_by=None, palette=None, color_range=None, metalness=metalness,
+                     roughness=roughness, normal=normal, occlusion=occlusion)
+        if opacity is not None:
+            node.opacity = opacity
+        super().__init__(node)
+        self._spaced = spacing or float(np.sqrt(2 / 3**.5 * _area(pattern, faces) / len(faces) * 2))
+        self.pins: list[Pin] = []
+        for place, to in (pinned.items() if isinstance(pinned, dict) else [(p, None) for p in (pinned if isinstance(pinned, list) else [] if pinned is None else [pinned])]):
+            self.pin(place, to=to)
+
+    def pin(self, place, *, to=None, slack=0) -> Pin:
+        """Holds an edge, a corner or a place of it, `to` an object that it then goes along with. What it gives back is what `release` takes."""
+        if slack:
+            raise NotImplementedError("Cloth.pin(slack=...): a pin on a rope is not worked out yet; leave slack out, and it is held where it is")
+        node = to.node if isinstance(to, Mobject) else to
+        if node is not None and not isinstance(node, Node):
+            _refuse(f"Cloth.pin(to={to!r}): an object of the scene")
+        held = bakes.Held(bakes.Pin(type_name="Pin"), self._held_at(place), node)
+        self.node.cloth.pins.append(held)
+        pin = Pin(held)
+        self.pins.append(pin)
+        return pin
+
+    def release(self, *which) -> Cloth:
+        """Lets go, from this line of the story on: of pins, or of all that hold a place, or of everything."""
+        pins = []
+        for w in which:
+            if isinstance(w, Pin):
+                pins.append(w)
+                continue
+            at = self._held_at(w)
+            mine = [p for p in self.pins if np.isin(p._held.points, at).any()]
+            if not mine:
+                _refuse(f"Cloth.release({w!r}): nothing holds it there")
+            pins.extend(mine)
+        for p in pins if which else self.pins:
+            p.strength = 0
+        return self
+
+    def _held_at(self, place) -> np.ndarray:
+        """The points of an edge, a corner (a direction, P.LEFT + P.OUT) or a place."""
+        start = self.node.cloth.start
+        at = np.asarray([fold(v) for v in place], dtype=object)
+        if at.shape == (2,):
+            at = np.append(at, 0.)
+        if at.shape != (3,) or any(map(is_expr, at)) or not np.isfinite(at.astype(float)).all():
+            _refuse(f"Cloth.pin({place!r}): an edge or a corner, P.LEFT or P.LEFT + P.OUT, or a place, three numbers")
+        at = at.astype(float)
+        low, high = start.min(0), start.max(0)
+        if np.isin(at, (-1., 0., 1.)).all() and at.any():
+            hold = np.ones(len(start), bool)
+            for k in np.flatnonzero(at):
+                if high[k] - low[k] < 1e-6:
+                    _refuse(f"Cloth.pin({place!r}): it has no such edge, for it is flat that way. A cloth that stands goes from P.IN to P.OUT, one that lies from P.DOWN to P.UP")
+                side = high[k] if at[k] > 0 else low[k]
+                hold &= np.abs(start[:, k] - side) < .3 * self._spaced
+            points = np.flatnonzero(hold)
+        else:
+            off = np.sqrt(((self._standing() - at) ** 2).sum(1))
+            points = np.flatnonzero(off <= max(1.05 * self._spaced, off.min() * 1.001))
+            if off.min() > 2 * self._spaced:
+                _refuse(f"Cloth.pin({place!r}): the cloth is {off.min():.3g} m away from there")
+        if not len(points):
+            _refuse(f"Cloth.pin({place!r}): it has no point there")
+        return points
+
+    def _standing(self) -> np.ndarray:
+        """Its points at the start, where they stand in the scene now."""
+        from palladion.mobject.frame import map_points
+        from palladion.mobject.membership import to_scene
+
+        (at, off), = to_scene(self, map_points(self.node, self.node.cloth.start, None))
+        try:
+            return np.asarray(at, float).reshape(-1, 3) + [0. if v is None else float(v) for v in off]
+        except TypeError:
+            _refuse("Cloth.pin: a place on it is asked for while the cloth itself follows something that moves; name an edge or a corner, P.LEFT")
+
+
+def _nodes(things):
+    if things is None:
+        return None
+    return [t.node for t in (things if isinstance(things, (list, tuple)) else [things])]
+
+
+def _three(v, name: str) -> tuple:
+    v = tuple(fold(x) for x in v)
+    if len(v) == 2:
+        v = (*v, 0.)
+    if len(v) != 3 or any(not is_expr(x) and not math.isfinite(x) for x in v):
+        _refuse(f"{name}={v!r}: three numbers, x, y, z")
+    return v
+
+
+def _area(pattern: np.ndarray, faces: np.ndarray) -> float:
+    a = pattern[faces[:, 1]] - pattern[faces[:, 0]]
+    b = pattern[faces[:, 2]] - pattern[faces[:, 0]]
+    return float(np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]).sum() / 2)
+
+
+def _cut(what: str, shape, width, height, depth, spacing, fabric: Fabric) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Its points in space, its triangles, and its points in the plane of the cloth, warp along x."""
+    if spacing is not None and not (isinstance(spacing, (int, float)) and math.isfinite(spacing) and spacing > 0):
+        _refuse(f"P.{what}(spacing={spacing!r}): metres, a number above 0")
+    if shape is None:
+        said = {k: v for k, v in (("width", width), ("height", height), ("depth", depth)) if v is not None}
+        if len(said) != 2 or any(is_expr(v) or not math.isfinite(v) or v <= 0 for v in said.values()):
+            _refuse(f"P.{what}({', '.join(f'{k}={v!r}' for k, v in said.items())}): two of its sides, numbers above 0: width= and height= stand it up, "
+                    "width= and depth= lay it down")
+        axes = [dict(width=0, depth=1, height=2)[k] for k in said]
+        a, b = map(float, said.values())
+        rims = [np.array([(-a / 2, -b / 2), (a / 2, -b / 2), (a / 2, b / 2), (-a / 2, b / 2)])]
+    else:
+        if width is not None or height is not None or depth is not None:
+            _refuse(f"P.{what}: a cut has its own size; leave width=, height= and depth= out")
+        if hasattr(shape, "node") and isinstance(shape.node, Surface) and shape.node.mesh is not None:
+            at, faces = shape.node.mesh[0].reshape(-1, 3).astype(float), triangles(shape.node.mesh[1].reshape(-1, 3), len(shape.node.mesh[0]) // 3).astype(np.int64)
+            raise NotImplementedError(f"P.{what}(mesh): a mesh as the cut, {len(at)} points and {len(faces)} triangles, is not laid out flat yet; give a closed flat shape")
+        points = np.asarray(shape.get_vertices() if hasattr(shape, "get_vertices") else shape, float)
+        if points.ndim != 2 or points.shape[1] not in (2, 3) or len(points) < 3:
+            _refuse(f"P.{what}(shape): a closed flat shape, as P.Polygon, or its corners, three at least")
+        points = np.pad(points, ((0, 0), (0, 3 - points.shape[1])))
+        flat = np.flatnonzero(np.ptp(points, axis=0) < 1e-6)
+        if len(flat) != 1:
+            _refuse(f"P.{what}(shape): it has to lie in one of the scene's planes, and is turned by turning the cloth")
+        axes, middle = [k for k in range(3) if k != flat[0]], points[0]
+        rims = [points[:, axes]]
+    area = abs(sum(float(np.sum(r[:, 0] * np.roll(r[:, 1], -1) - np.roll(r[:, 0], -1) * r[:, 1])) for r in rims)) / 2
+    if spacing is None:
+        each = 2 / 3**.5 * area
+        spacing = min(max(.6 * fabric.fold, math.sqrt(each / _MOST)), math.sqrt(each / _LEAST))
+    elif 2 / 3**.5 * area / spacing**2 > 2_000_000:
+        _refuse(f"P.{what}(spacing={spacing:g}): that is more than two million points")
+    pattern, faces = cut.cut(rims, spacing)
+    start = np.zeros((len(pattern), 3))
+    start[:, axes] = pattern
+    if shape is not None:
+        start[:, 3 - sum(axes)] = middle[3 - sum(axes)]
+    return start, faces, pattern
+

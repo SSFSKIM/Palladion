@@ -166,16 +166,22 @@ Drawn path_of(ChunkAsk a, const flatbuffers::String* asked, bool cache_write, bo
 // One of a request's packages, which is not opened where its plan was made here: whoever describes or draws it opens the
 // file, and says so where that is another package's by then. `opened`: it, where it was. Nothing, with the reason, where
 // the file is not what the request says.
+// Nor is a video made of a scene whose simulation would stand still from some moment on.
 std::optional<ChunkPackage> package_of(const JobRequest& q, const flatbuffers::String* path, const flatbuffers::String* hash,
                                        ir::Diagnostics& d, std::unique_ptr<dl::PackageFrames>* opened = nullptr) {
+  const auto whole = [&](ChunkPackage p) -> std::optional<ChunkPackage> {
+    if (p.facts.unfinished.empty()) return p;
+    d.add(ir::code("BAKE_UNFINISHED"), p.facts.unfinished + ", and from there on it would stand still in the video");
+    return std::nullopt;
+  };
   const fs::path file = resolve(q, path, "package");
   if (const std::optional<ir::Hash> h = hash ? ir::Hash::from_hex(hash->str()) : std::nullopt)
-    if (const std::optional<PackageFacts> known = facts_of(*h)) return ChunkPackage{{file, *h}, *known};
+    if (const std::optional<PackageFacts> known = facts_of(*h)) return whole({{file, *h}, *known});
   std::unique_ptr<dl::PackageFrames> pkg = dl::PackageFrames::open(opened_packages().open(file, d), d);
   if (!pkg || !same_package(hash, pkg->container().package_hash, d)) return std::nullopt;
   ChunkPackage out{{file, pkg->container().package_hash}, facts_of(*pkg)};
   if (opened) *opened = std::move(pkg);
-  return out;
+  return whole(std::move(out));
 }
 
 // A request's list of them.

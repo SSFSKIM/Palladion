@@ -41,7 +41,7 @@ bool check_bakes(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     const S::Bake* b = n.kind_as_Bake();
     if (!b) continue;
     if (b->step() <= 0) wrong("has steps of " + std::to_string(b->step()) + " flicks");
-    if (std::uint64_t(b->steps()) + b->settle() == 0 || std::uint64_t(b->steps()) + b->settle() > 10'000'000) wrong("has " + std::to_string(std::uint64_t(b->steps()) + b->settle()) + " steps");
+    if (std::uint64_t(b->steps()) + b->settle() > 10'000'000) wrong("has " + std::to_string(std::uint64_t(b->steps()) + b->settle()) + " steps");
     if (b->moments() == 0) wrong("reads the scene at no moment");
     if (!(b->carry() >= 0 && b->carry() <= 1)) wrong("feels no such share of its space's motion as it says");
     if (const S::Vec3* g = b->gravity(); g && !(std::isfinite(g->x()) && std::isfinite(g->y()) && std::isfinite(g->z()))) wrong("has a gravity that is no number");

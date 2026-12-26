@@ -278,15 +278,13 @@ class Behind {
 Runner::Runner(const Plan& plan, const Names& names, Store store, std::string machine)
     : plan_(plan), names_(names), store_(std::move(store)), machine_(std::move(machine)) {}
 
-Progress Runner::run(List& list, gpu::Device* card, const Stop& stop) {
+Progress Runner::run(List& list, gpu::Device* card, const Stop& stop, std::uint32_t until) {
   using Clock = std::chrono::steady_clock;
   Progress out;
-  const std::uint32_t last = plan_.moments(), second = std::max(plan_.a_second, 1u), often = std::max(second / 2, 1u);
+  const std::uint32_t last = std::min(plan_.moments(), until), second = std::max(plan_.a_second, 1u), often = std::max(second / 2, 1u);
   out.reached = list.reach(names_);
-  if (out.reached > last) {
-    out.whole = true;
-    return out;
-  }
+  out.whole = out.reached > plan_.moments();
+  if (out.reached > last) return out;
   if (!solver_) solver_ = plan_.solver(card), solver_->begin(), at_ = 0;
 
   // Where the solver goes on from: where it stands, or the last state before the list's end that is kept.
@@ -384,7 +382,7 @@ Progress Runner::run(List& list, gpu::Device* card, const Stop& stop) {
     e.kept = store_.put(state), e.kept_size = state.size();
     list.add(e);
   }
-  out.whole = out.reached > last;
+  out.whole = out.reached > plan_.moments();
   return out;
 }
 

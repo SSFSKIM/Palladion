@@ -436,6 +436,10 @@ PackageFacts facts_of(const dl::PackageFrames& package) {
   if (const std::int32_t at = package.evaluator().colored_by_vertices(); out.loop_only.empty() && at >= 0)
     out.loop_only = "node " + std::to_string(at) + " has a colour at each vertex, which only the frame loop draws";
   out.sooner_by_present = out.loop_only.empty() && sooner_by_present(scene);
+  if (const auto* nodes = scene.composition() ? scene.composition()->nodes() : nullptr)
+    for (const schema::Node* n : *nodes)
+      if (const schema::Bake* b = n->kind_as_Bake(); b && b->done() <= b->steps() && out.unfinished.empty())
+        out.unfinished = (n->type_name() ? n->type_name()->str() : "a simulation") + " is worked out to sample " + std::to_string(b->done()) + " of " + std::to_string(b->steps() + 1);
   const ir::Hash hash = package.container().package_hash;
   Facts& f = facts();
   std::lock_guard lock(f.m);

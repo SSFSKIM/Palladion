@@ -1,0 +1,192 @@
+"""Simulations (package.fbs Bake, Wind, Pin): what is worked out once, moment after moment, and then drawn as an author's own
+samples are. Here a scene's things that give way become what a package says of them (`settle`); the engine works them out."""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from palladion.ir import schema_fb as fb
+
+from .nodes import Node, Prop, Surface, Tracker
+from .timing import FLICKS_PER_SECOND
+
+P = fb.PropertyId
+GRAVITY = (0.0, 0.0, -9.81)
+made = False  # whether this process has made anything that a simulation moves: until then a scene has none to look for
+
+
+class Wind(Tracker):
+    """Air that moves over the whole scene. `only`, `exclude`: the surfaces it blows on, or doesn't."""
+
+    KIND = fb.NodeKind.Wind
+    velocity = Prop(P.Velocity, 3)
+    gusts = Prop(P.Gusts, 1)
+
+    def __init__(self, *, lumps: float = 1.5, only=None, exclude=None, **kw):
+        super().__init__(**kw)
+        self.lumps, self.only, self.exclude = float(lumps), only, exclude
+
+
+class Pin(Tracker):
+    KIND = fb.NodeKind.Pin
+    strength = Prop(P.Strength, 1)
+    slack = Prop(P.Slack, 1)
+
+
+@dataclass(eq=False)
+class Held:
+    """Points of a thing that a pin holds: `points` as its author counts them, `to` the node that they go along with, none:
+    the thing's own space."""
+
+    pin: Pin
+    points: np.ndarray
+    to: Node | None = None
+
+
+@dataclass(frozen=True)
+class Fabric:
+    """package.fbs Fabric."""
+
+    weight: float
+    stretch: tuple[float, float]
+    shear: float
+    bend: tuple[float, float]
+    friction: float = 0.35
+    loss: float = 0.003
+
+
+@dataclass(eq=False)
+class Cloth:
+    """What is said of a surface that is cloth: `Surface.cloth`. Its points are `Surface.shape`'s, at the start."""
+
+    pattern: np.ndarray  # n x 2, or faces x 3 x 2 where a seam's two sides lie apart
+    start: np.ndarray  # n x 3
+    fabric: Fabric
+    settle: float | None = None  # seconds before the scene begins; None: some, where a wind blows on it
+    layers: np.ndarray | None = None  # faces x 2, in the author's order
+    pins: list[Held] = field(default_factory=list)
+
+
+class Bake(Tracker):
+    KIND = fb.NodeKind.Bake
+
+    def __init__(self, surface: Surface, winds: list[Wind], *, step: int, settle: int, **kw):
+        super().__init__(**kw)
+        self.surface, self.winds, self.step, self.settle = surface, winds, step, settle
+
+
+def settle(core) -> None:
+    """Before the wire is written: makes the run of each cloth on the scene, of the winds that are there."""
+    if not made:
+        return
+    nodes, stack = [], [core.root]
+    while stack:
+        n = stack.pop()
+        nodes.append(n)
+        stack.extend(reversed(n.children))
+    cloths = [n for n in nodes if isinstance(n, Surface) and n.__dict__.get("cloth") is not None]
+    winds = [n for n in nodes if isinstance(n, Wind)]
+    frame = core.frame
+    step = frame * max(1, math.ceil(FLICKS_PER_SECOND / frame / 30 - 1e-9))  # 24, 25 or 30 samples a second
+    for n in cloths:
+        blows = [w for w in winds if (w.only is None or n in w.only) and (w.exclude is None or n not in w.exclude)]
+        seconds = n.cloth.settle if n.cloth.settle is not None else 2.0 if blows and n.cloth.pins else 0.0
+        n.shape.step = step
+        run = Bake(n, blows, step=step, settle=round(seconds * FLICKS_PER_SECOND / step), type_name=n.type_name)
+        run.site = n.site
+        for held in n.cloth.pins:
+            if held.pin.parent is None:
+                core.root.add(held.pin)
+        core.root.add(run)
+
+
+def _numbers(emitter, a) -> int:
+    return emitter.resource(emitter._flat_resource(fb.ColumnDataStart, [(fb.ColumnDataAddSingles, np.ascontiguousarray(a, np.float32).reshape(-1))], fb.ColumnDataEnd))
+
+
+def _rows(emitter, a) -> int:
+    return emitter.resource(emitter._flat_resource(fb.RowListStart, [(fb.RowListAddRows, np.ascontiguousarray(a, np.uint32))], fb.RowListEnd))
+
+
+def write(emitter, n: Tracker) -> tuple[int, int]:
+    """The kind of a Wind, a Pin or a Bake, by the scene's emitter."""
+    b = emitter.b
+    if isinstance(n, Wind):
+        fb.WindStart(b)
+        fb.WindAddLumps(b, n.lumps)
+        return n.KIND, fb.WindEnd(b)
+    if isinstance(n, Pin):
+        fb.PinStart(b)
+        return n.KIND, fb.PinEnd(b)
+    from .scene import SceneInvalid
+
+    cloth, held = n.surface.cloth, n.surface.shape.constant
+    of_vertices = held.source(cloth.pattern)
+    pattern, start = _numbers(emitter, of_vertices), _numbers(emitter, cloth.start[held.numbers])
+    layers = None if cloth.layers is None else _numbers(emitter, cloth.layers[held.triangles])
+    at = np.empty(len(held.numbers), np.int64)
+    at[held.numbers] = np.arange(len(held.numbers))
+
+    reads = []
+
+    def read(kind: int, what: int) -> None:
+        fb.BakeReadStart(b)
+        fb.BakeReadAddWhatType(b, kind)
+        fb.BakeReadAddWhat(b, what)
+        fb.BakeReadAddTo(b, 0)
+        reads.append(fb.BakeReadEnd(b))
+
+    for w in n.winds:
+        fb.BakeWindStart(b)
+        fb.BakeWindAddNode(b, emitter.node_index[id(w)])
+        read(fb.BakeInput.BakeWind, fb.BakeWindEnd(b))
+    for h in cloth.pins:
+        if h.to is not None and id(h.to) not in emitter.node_index:
+            raise SceneInvalid(emitter._absent("what a cloth is pinned to", h.to), n.site)
+        points = _rows(emitter, np.sort(at[h.points]))
+        fb.BakePinStart(b)
+        fb.BakePinAddNode(b, emitter.node_index[id(h.pin)])
+        fb.BakePinAddPoints(b, fb.CreateResourceRef(b, points))
+        if h.to is not None:
+            fb.BakePinAddWith(b, emitter.node_index[id(h.to)])
+        read(fb.BakeInput.BakePin, fb.BakePinEnd(b))
+
+    f = cloth.fabric
+    fb.FabricStart(b)
+    fb.FabricAddWeight(b, f.weight)
+    fb.FabricAddStretchWarp(b, f.stretch[0])
+    fb.FabricAddStretchWeft(b, f.stretch[1])
+    fb.FabricAddShear(b, f.shear)
+    fb.FabricAddBendWarp(b, f.bend[0])
+    fb.FabricAddBendWeft(b, f.bend[1])
+    fb.FabricAddFriction(b, f.friction)
+    fb.FabricAddLoss(b, f.loss)
+    fabric = fb.FabricEnd(b)
+    fb.ClothPartStart(b)
+    fb.ClothPartAddPattern(b, fb.CreateResourceRef(b, pattern))
+    fb.ClothPartAddStart(b, fb.CreateResourceRef(b, start))
+    fb.ClothPartAddFabric(b, fabric)
+    if layers is not None:
+        fb.ClothPartAddLayers(b, fb.CreateResourceRef(b, layers))
+    parts = emitter.vector(fb.ClothSolverStartPartsVector, [fb.ClothPartEnd(b)])
+    fb.ClothSolverStart(b)
+    fb.ClothSolverAddParts(b, parts)
+    solver = fb.ClothSolverEnd(b)
+    reads = emitter.vector(fb.BakeStartReadsVector, reads)
+    space = emitter.node_index[id(n.surface)]
+    gives = b.CreateNumpyVector(np.array([space], np.uint32))
+    fb.BakeStart(b)
+    fb.BakeAddSolverType(b, fb.BakeSolver.ClothSolver)
+    fb.BakeAddSolver(b, solver)
+    fb.BakeAddReads(b, reads)
+    fb.BakeAddSpace(b, space)
+    fb.BakeAddGravity(b, fb.CreateVec3(b, *GRAVITY))
+    fb.BakeAddBegin(b, 0)
+    fb.BakeAddStep(b, n.step)
+    fb.BakeAddSettle(b, n.settle)  # and as many steps as the scene is long: the build counts them
+    fb.BakeAddMoments(b, 1)
+    fb.BakeAddGives(b, gives)
+    return n.KIND, fb.BakeEnd(b)
