@@ -15,12 +15,18 @@ FAR = .4
 #: What the coast is made of while it is found out whose it is, in radii of the Earth.
 _COARSE = 4e-4
 
+#: How far from an outline an island may lie that is no part of it and still goes to it: 17 km. Beyond that nobody has said whose it is.
+NEAR = .15
+
+#: Two outlines that leave a gap narrower than twice this, or overlap by as little, are neighbours, each drawn by itself.
+GAP = .08
+
 Region = list  # of open rings, each an array of points: what they hold by the nonzero rule
 
 
 def fitted(rings: list[tuple[int, np.ndarray]]) -> list[tuple[int, Region]]:
     """Outer rings, clockwise, and holes, the other way, in degrees, each with whose it is, as far as our land goes. Land between an outline and the sea that nobody has goes to it where it is
-    narrower than twice `FAR`; what lies out at sea is gone. The states of the world take half a minute, once: what is found is kept between runs."""
+    narrower than twice `FAR`, islands that lie before it with it; what lies out at sea is gone. The states of the world take half a minute, once: what is found is kept between runs."""
     from palladion.results import by_content
 
     from .atlas import FILE
@@ -59,16 +65,53 @@ def _fitted(rings: list[tuple[int, np.ndarray]]) -> list[tuple[int, Region]]:
         mine = [(r - middle) * by for r in rings]
         others = here([r for o, b in boxes.items() if o != k and any(_touch(b + (t, 0, t, 0), box) for t in (-360, 0, 360)) for r in own[o]])
         frame = [(box[[[0, 1], [0, 3], [2, 3], [2, 1]]] - middle) * by]
+        mine = _made("difference", mine, _thin(_made("intersection", mine, others))) or mine
+        mine = _made("union", mine, _made("difference", _made("intersection", _closed(mine + others, GAP), _made("outset", mine, distance=2 * GAP)), others))
         filled = _made("union", mine, _made("difference", frame, of_land(coarse)))
-        for d in (FAR, -FAR):
-            filled = _made("outset", filled, distance=d)
-        more = _made("difference", _made("intersection", filled, _made("outset", mine, distance=2 * FAR)), others)
+        more = _made("difference", _made("intersection", _closed(filled, FAR), _made("outset", mine, distance=2 * FAR)), others)
         # The next ones find that taken.
         own[k] = [r / by + middle for r in _made("union", mine, more)]
         boxes[k] = _box(own[k])
-        if ends := _made("intersection", [(r - middle) * by for r in own[k]], of_land(fine)):
-            way = -np.sign(area(max(ends, key=lambda r: abs(area(r)))))
-            out.append((k, [r[::int(way)] / by + middle for r in ends]))
+        ends = _made("intersection", [(r - middle) * by for r in own[k]], of_land(fine))
+        if ends := _before(ends, _made("outset", mine, distance=NEAR)):
+            out.append((k, [r / by + middle for r in ends]))
+    return out
+
+
+def _closed(region: Region, by: float) -> Region:
+    """It, with what is narrower than twice `by` between its parts."""
+    return _made("outset", _made("outset", region, distance=by), distance=-by)
+
+
+def _thin(region: Region) -> Region:
+    """What of it is narrower than twice `GAP`."""
+    inner = _made("outset", region, distance=-GAP)
+    return _made("difference", region, _made("outset", inner, distance=1.5 * GAP)) if inner else region
+
+
+def _before(rings: Region, near: Region) -> Region:
+    """Those pieces of land, with their holes, that come into the region `near`."""
+    if not rings:
+        return rings
+    outer = [r for r in rings if area(r) < 0]
+    some = [r[::max(len(r) // 60, 1)] for r in outer]
+    here = np.split(_holds(near, np.concatenate(some)), np.cumsum([len(r) for r in some])[:-1])
+    middles = np.array([r.mean(0) for r in near])
+    kept = [r for r, h in zip(outer, here) if h.any() or _holds([r], middles).any()]
+    holes = [r for r in rings if area(r) > 0]
+    return kept + [h for h in holes if any(_holds([r], h[:1])[0] for r in kept)]
+
+
+def _holds(region: Region, points: np.ndarray) -> np.ndarray:
+    """Which points lie in a region whose rings don't cross."""
+    a = np.concatenate(region)
+    b = np.concatenate([np.roll(r, -1, axis=0) for r in region])
+    out = np.zeros(len(points), bool)
+    for i in range(0, len(points), 512):
+        x, y = points[i:i + 512].T[..., None]
+        over = (a[:, 1] > y) != (b[:, 1] > y)
+        at = a[:, 0] + (y - a[:, 1]) * (b[:, 0] - a[:, 0]) / np.where(a[:, 1] == b[:, 1], 1, b[:, 1] - a[:, 1])
+        out[i:i + 512] = (over & (x < at)).sum(1) % 2 == 1
     return out
 
 
@@ -82,6 +125,8 @@ def _made(op: str, *regions: Region, **kw) -> Region:
                   np.concatenate(region) if region else np.zeros((0, 2)), False) for region in regions]
     if op == "outset":
         kw |= dict(join="bevel")
+    if not any(regions) or op == "intersection" and not all(regions):
+        return []
     found = measure_provider().shape(op, paths, **kw).outline
     out, points, i = [], np.asarray(found.points, float), 0
     for verb in np.asarray(found.verbs):
@@ -93,8 +138,8 @@ def _made(op: str, *regions: Region, **kw) -> Region:
             a, (b, c, d), t = out[-1][-1][-1], points[i:i + 3], np.linspace(.25, 1, 4)[:, None]
             out[-1].append((1 - t) ** 3 * a + 3 * (1 - t) ** 2 * t * b + 3 * (1 - t) * t * t * c + t ** 3 * d)
         i += {v.Close: 0, v.CubicTo: 3}.get(verb, 1)
-    rings = [np.concatenate(r) for r in out]
-    return [r for r in rings if len(r) > 2]
+    # The engine's outer rings go the other way round.
+    return [r for p in out if len(r := np.concatenate(p)[::-1]) > 2]
 
 
 def _box(rings: Region) -> np.ndarray:

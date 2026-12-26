@@ -62,6 +62,7 @@ class Lands(Areas):
         owners = np.array([k for k, _ in flat])
         at = np.concatenate([np.rint(r / UNIT).astype(np.int64) for _, r in flat])
         which = np.repeat(np.arange(len(flat)), [len(r) for _, r in flat])
+        at, which = borders.with_corners(at, which, 3)
         at, which = borders.denser(at, which, round(_STEP / UNIT))
         lines = borders.lines_of(at, which, owners, UNIT)
         if not lines:

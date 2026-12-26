@@ -68,10 +68,36 @@ def globe_formula(view: pr.View, frame: pr.View | None = None, closed: bool = Tr
 _HOLE = 1e-4
 
 
+def _bent(lines: Lines, there: np.ndarray) -> Lines:
+    """With points between those that are far apart as seen from the direction `there`, round which a map draws a short way as a long arc."""
+    n = ball(lines.at)
+    after = np.arange(1, len(n) + 1)
+    after[lines.starts[1:] - 1] = lines.starts[:-1] if lines.closed else lines.starts[1:] - 1
+    a, b = (v - (v @ there)[:, None] * there for v in (n, n[after]))
+    turn = np.abs(np.arctan2(np.cross(a, b) @ there, (a * b).sum(1)))
+    many = np.where(n @ there > 0, np.clip(np.ceil(turn / .03), 1, 100), 1).astype(int)
+    if lines.turns is not None:
+        many[np.repeat(lines.turns, lines.count)] = 1
+    if many.max() == 1:
+        return lines
+    k = np.repeat(np.arange(len(n)), many)
+    t = (np.arange(len(k)) - np.repeat(np.r_[0, np.cumsum(many)[:-1]], many)) / many[k]
+    step = lines.at[after] - lines.at
+    step[:, 0] = pr.turned(step[:, 0])
+    at = lines.at[k] + step[k] * t[:, None]
+    own = t == 0
+    count = np.add.reduceat(many, lines.starts[:-1])
+    return Lines(at, np.where(own, lines.detail[k], np.inf), np.where(own[:, None], lines.whence[k], at), np.r_[0, np.cumsum(count)], lines.closed, lines.turns)
+
+
 def about_points(lines: Lines, middles: list) -> Lines:
     """Closed lines as a map about any of the points `middles` has them. A ring round a pole goes round once. Land that holds the place opposite to a middle has
     a hole there: nothing on a globe, and on the flat map the whole edge, up to which that land goes."""
-    if not lines.closed or not len(lines):
+    if not len(lines):
+        return lines
+    for o in middles:
+        lines = _bent(lines, -ball(np.array(o)))
+    if not lines.closed:
         return lines
     turns = lines.turns if lines.turns is not None else np.zeros(len(lines), bool)
     count, keep = lines.count.copy(), np.ones(len(lines.at), bool)

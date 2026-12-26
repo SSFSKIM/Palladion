@@ -190,8 +190,8 @@ class Projection:
         if self.about:
             c = np.linspace(0, self.ends[1], 721)
             r = self.at(c)
-            most = np.maximum(np.gradient(r, c), r / np.maximum(np.sin(c), .02))
-            return lambda at: np.interp(at, c, np.clip(most, 1, 12))
+            most = np.maximum(np.gradient(r, c), r / np.maximum(np.sin(c), .01))
+            return lambda at: np.interp(at, c, np.clip(most, 1, 60))
         y = np.linspace(-PI / 2, PI / 2, 181)
         most = np.ones_like(y)
         for x in (0.0, 1.5, PI):

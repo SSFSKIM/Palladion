@@ -222,6 +222,13 @@ def _asinh(v):
     return pr.where(v < 0, -1.0, 1.0) * np.log(abs(v) + np.sqrt(v * v + 1))
 
 
+def through_globe(start: dict, to: dict, before: str, after: str) -> bool:
+    """Whether a play has to go through the globe: between a sheet and a map about a point, or two of these about different points."""
+    if "globe" in (before, after) or not (pr.is_about(before) or pr.is_about(after)):
+        return False
+    return pr.is_about(before) != pr.is_about(after) or any(abs(start[n] - to[n]) > 1e-9 for n in ABOUT)
+
+
 def followed(way) -> tuple:
     """The longitude and the latitude of a view that goes along `way` (`marks.Way`), each a function of the share of it: it takes the corners
     at the places on it in a curve."""
@@ -243,10 +250,10 @@ def followed(way) -> tuple:
     return tuple(out)
 
 
-def ways(start: dict, to: dict, before: str, after: str, frame: tuple, along=None) -> dict:
+def ways(start: dict, to: dict, before: str, after: str, frame: tuple, along=None, through: bool = False) -> dict:
     """For each number a function of the share of the way: a long flight goes up and comes down as far as its length asks, on
     the path of van Wijk and Nuij, which a viewer sees move at one speed; the edge of a flat map opens behind the globe. `before` and
-    `after`: the projections. Between a sheet and a map about a point, or two such maps about different points, it goes through the globe. With `along`, a way over the Earth, it goes along that at an even height."""
+    `after`: the projections. `through`: it goes through the globe (`through_globe`). With `along`, a way over the Earth, it goes along that at an even height."""
     frame_high = frame[1]
     flat0, flat1 = (n != "globe" and not pr.is_about(n) for n in (before, after))
     l0, l1 = start["lon"] - start["turn"], to["lon"] - to["turn"]
@@ -313,8 +320,7 @@ def ways(start: dict, to: dict, before: str, after: str, frame: tuple, along=Non
         return out | dict(lon=lambda r: ahead(r) + turn(r), lat=lambda r: lat(r) + off[1] + (off[3] - off[1]) * over(r), size=size)
     out |= dict(lon=lambda r: ahead(r) + turn(r), lat=lambda r: start["lat"] + up * gone(r), cut=cut, size=size)
     if (round0 := pr.is_about(before)) | (round1 := pr.is_about(after)):
-        moved = not all(isinstance(d[n], (int, float)) for d in (start, to) for n in ABOUT) or any(abs(start[n] - to[n]) > 1e-9 for n in ABOUT)
-        if "globe" not in (before, after) and (round0 != round1 or moved):
+        if through:
             def closes(r):
                 t = pr.held(1 - 2 * r, 0, 1)
                 return t * t * (3 - 2 * t)
@@ -382,7 +388,7 @@ def sampled(start: dict, to: dict, before: str, after: str, frame: tuple, along=
     """The views of a way from one to another."""
     if not all(isinstance(v, (int, float)) for d in (start, to) for v in d.values()):
         return [start, to]
-    along = ways({k: np.float64(v) for k, v in start.items()}, to, before, after, frame, along)
+    along = ways({k: np.float64(v) for k, v in start.items()}, to, before, after, frame, along, through_globe(start, to, before, after))
     return [{k: float(f(r)) for k, f in along.items()} for r in np.linspace(0, 1, count)]
 
 

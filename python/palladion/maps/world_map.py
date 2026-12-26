@@ -561,7 +561,7 @@ class WorldMap(Landed, Layer):
             real._set_marks(real._view(), real.state["x"].value, real.state["y"].value)
         if is_view(self):
             start = {n: t.node.read("value", 0, captured=True) for n, t in real.state.items()}
-            along = looking.ways(start, to, before, self.said["projection"], self._frame, way and way.way)
+            along = looking.ways(start, to, before, self.said["projection"], self._frame, way and way.way, looking.through_globe(first, to, before, self.said["projection"]))
             for n, t in real.state.items():
                 t = self._vs.view(t)
                 t._set_tracked((fold(to[n]), 0.0))

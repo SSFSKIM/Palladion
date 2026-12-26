@@ -28,6 +28,47 @@ def denser(at: np.ndarray, rings: np.ndarray, step: int, closed: bool = True) ->
     return low[k] + np.rint(way[k] * (i / n[k])[:, None]).astype(np.int64), rings[k]
 
 
+def with_corners(at: np.ndarray, rings: np.ndarray, near: int) -> tuple[np.ndarray, np.ndarray]:
+    """Closed rings that also have, on their edges, the corners that others have there, within `near` units: where three areas meet, one of them often has
+    a straight edge and no point."""
+    if not len(at):
+        return at, rings
+    to = _next(rings)
+    a, b = at.astype(float), at[to].astype(float)
+    corners = np.unique(at, axis=0)
+    cell = max(float(np.ptp(at, axis=0).max()) / 2000, 8.0 * near)
+    long = np.hypot(*(b - a).T)
+    many = np.maximum(np.ceil(long / cell), 1).astype(np.int64)
+    k = np.repeat(np.arange(len(at)), many)  # each edge in pieces no longer than a cell, and each piece in the cells about it
+    i = np.arange(len(k)) - np.repeat(np.r_[0, np.cumsum(many)[:-1]], many)
+    p, q = (a[k] + (b - a)[k] * ((i + e) / many[k])[:, None] for e in (0, 1))
+    low, high = np.floor((np.minimum(p, q) - near) / cell).astype(np.int64), np.floor((np.maximum(p, q) + near) / cell).astype(np.int64)
+    wide = 1 << 32
+    cells, edges = [], []
+    for x in range(3):
+        for y in range(3):
+            here = (low[:, 0] + x <= high[:, 0]) & (low[:, 1] + y <= high[:, 1])
+            cells.append((low[here, 0] + x) * wide + low[here, 1] + y), edges.append(k[here])
+    pairs = np.unique(np.stack([np.concatenate(cells), np.concatenate(edges)], axis=1), axis=0)
+    home = np.floor(corners / cell).astype(np.int64)
+    home = home[:, 0] * wide + home[:, 1]
+    order = np.argsort(home, kind="stable")
+    first, last = np.searchsorted(home[order], pairs[:, 0], "left"), np.searchsorted(home[order], pairs[:, 0], "right")
+    n = last - first
+    e = np.repeat(pairs[:, 1], n)
+    c = order[np.arange(n.sum()) - np.repeat(np.r_[0, np.cumsum(n)[:-1]], n) + np.repeat(first, n)]
+    off, way = corners[c] - a[e], (b - a)[e]
+    t = np.divide((off * way).sum(1), (way * way).sum(1), out=np.zeros(len(e)), where=long[e] > 0)
+    on = (np.abs(off[:, 0] * way[:, 1] - off[:, 1] * way[:, 0]) <= near * long[e]) & (t * long[e] > near) & ((1 - t) * long[e] > near)
+    if not on.any():
+        return at, rings
+    e, c, t = e[on], c[on], t[on]
+    new = np.concatenate([at, corners[c]])
+    which, where = np.r_[np.arange(len(at)), e], np.r_[np.zeros(len(at)), t]
+    order = np.lexsort((where, which))
+    return new[order], rings[which[order]]
+
+
 def _next(rings: np.ndarray) -> np.ndarray:
     to = np.arange(1, len(rings) + 1)
     first = np.flatnonzero(np.r_[True, rings[1:] != rings[:-1]])

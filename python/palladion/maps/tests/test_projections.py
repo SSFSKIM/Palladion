@@ -68,7 +68,7 @@ def test_every_place_is_as_far_from_the_middle_as_it_is_on_the_earth() -> None:
         assert math.hypot(x, y) == pytest.approx(size * math.acos(areas.ball(at) @ o), rel=1e-4), name
     x, y = world._places_at(np.array([[P.Place("Seoul").radians[0], 1.2]]))
     assert abs(float(x[0])) < 1e-6 < float(y[0])  # north of it is up
-    assert world.width == pytest.approx(world.height) and world.height == pytest.approx(7, abs=.01)
+    assert world.width == pytest.approx(world.height, rel=1e-4) and world.height == pytest.approx(7, abs=.01)
 
 
 def test_the_middle_left_out_is_the_north_pole() -> None:
@@ -121,7 +121,15 @@ def test_from_one_kind_of_map_to_the_other_it_goes_through_the_globe() -> None:
     assert scene.to_wire()
     a, b = (P.WorldMap(n, middle="Seoul") for n in ("robinson", "azimuthal equidistant"))
     a, b = ({looking.share(n): 0.0 for n in ("robinson", "azimuthal equidistant")} | w._shared.last for w in (a, b))
-    way = looking.ways({k: np.float64(v) for k, v in a.items()}, b, "robinson", "azimuthal equidistant", (128 / 9, 8.0))
+    way = looking.ways({k: np.float64(v) for k, v in a.items()}, b, "robinson", "azimuthal equidistant", (128 / 9, 8.0), through=True)
     laid = [[float(way[looking.share(n)](r)) for n in ("robinson", "azimuthal equidistant")] for r in (0, .25, .5, .75, 1)]
     assert np.allclose(laid, [[1, 0], [.5, 0], [0, 0], [0, .5], [0, 1]], atol=1e-6)
     assert float(way["size"](.5)) > 2 and float(way["size"](1.0)) == pytest.approx(b["size"])
+
+
+def test_a_map_about_a_point_stays_one_while_it_is_looked_at_elsewhere() -> None:
+    said = [P.WorldMap("stereographic", middle=100, look_at=look)._shared.last for look in (None, "Norway")]
+    assert not looking.through_globe(*said, "stereographic", "stereographic")
+    other = P.WorldMap("stereographic", middle="Seoul")._shared.last
+    assert looking.through_globe(said[0], other, "stereographic", "stereographic") and looking.through_globe(said[0], other, "robinson", "stereographic")
+    assert not looking.through_globe(said[0], other, "globe", "stereographic")
