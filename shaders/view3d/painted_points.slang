@@ -5,8 +5,6 @@
 #define PAINTED_POINTS
 #include "arriving.slang"
 
-static const uint kUsesTogether = 1u << 16, kUsesOpen = 1u << 17, kUsesAround = 1u << 18, kUsesRest = 1u << 19, kUsesHighlight = 1u << 20, kUsesUnshaded = 1u << 21, kUsesShine = 1u << 22;
-
 Lamp* lampsOf(Lit* lit) { return (Lamp*)(lit->camera + 1); }
 
 // What a white matte surface sends of a lamp, all of it arriving.
@@ -47,7 +45,7 @@ Arriving arrivingAt<let Longer : bool>(Lit* lit, int2 p, Surface s, MaterialPoin
         const uint4 which = uint4(named, named >> 8, named >> 16, named >> 24) & 255u;
         if (!hasLamp(forIt, k)) {  // as one that gives no light now
             [ForceUnroll] for (uint j = 0u; j < kMostLamps; ++j)
-                if (j < lamps && which[j] == k) writeArrivingLamp(to, j, Amount(0.0), 0.0, -spot.normal, -1.0);
+                if (j < lamps && which[j] == k) writeArrivingLamp(arrivingLamp(to, uses, j), Amount(0.0), 0.0, -spot.normal, -1.0);
             continue;
         }
         const Lamp lamp = lampsOf(lit)[k];
@@ -72,10 +70,10 @@ Arriving arrivingAt<let Longer : bool>(Lit* lit, int2 p, Surface s, MaterialPoin
         }
         if (!named_here) continue;
         [ForceUnroll] for (uint j = 0u; j < kMostLamps; ++j)
-            if (j < lamps && which[j] == k) writeArrivingLamp(to, j, share, light, way, dot(spot.normal, way));
+            if (j < lamps && which[j] == k) writeArrivingLamp(arrivingLamp(to, uses, j), share, light, way, dot(spot.normal, way));
     }
     [ForceUnroll] for (uint j = 0u; j < kMostLamps; ++j)
-        if (j < lamps && (named >> (8u * j) & 255u) == kNoLamp) writeArrivingLamp(to, j, Amount(0.0), 0.0, -spot.normal, -1.0);
+        if (j < lamps && (named >> (8u * j) & 255u) == kNoLamp) writeArrivingLamp(arrivingLamp(to, uses, j), Amount(0.0), 0.0, -spot.normal, -1.0);
     const float one = strongest > 0.0 ? 1.0 / strongest : 0.0;
     o.together = Amount(sum.x * one, sum.yz * one), varied.together = varied.together * one;
     if ((uses & kUsesOpen) != 0u) o.open = openness<Longer>(lit, p, s, near, fits);
@@ -134,7 +132,7 @@ Arriving goneBy(Arriving low, Varied v, float at, bool turning, float2 way) {
 // How long each takes follows from its mean share and `turning`. `light`, which is of the least, is made the first of the three that lasts
 // at all; the others lie beside, each a copy of the first's words but for what the varied lamp brings, and what is returned is where the next
 // lies, for kNextWord. `named`: as arrivingAt has it.
-uint writeWhile(ShareChanges* c, uint* points, uint* first, inout Arriving light, Varied v, uint named, uint lamps) {
+uint writeWhile(ShareChanges* c, uint* points, uint* first, uint told, inout Arriving light, Varied v, uint named) {
     if (v.lamp == kNoLamp || v.more() <= 0.0) return 0u;
     const float between = min(v.turning, 2.0 * min(v.weight, 1.0 - v.weight)), most = v.weight - 0.5 * between, least = 1.0 - v.weight - 0.5 * between;
     const float size = length(v.share.slope);
@@ -155,8 +153,10 @@ uint writeWhile(ShareChanges* c, uint* points, uint* first, inout Arriving light
             const uint word = c->further + place * kFurtherStride;
             to = points + (word + 1u);
             points[word] = asuint(lasts / (all + lasts));
-            writeArriving(to, now, 0u);
-            for (uint j = 0u; j < 4u * lamps; ++j) to[kArrivingWords + j] = first[kArrivingWords + j];
+            writeArriving(to, told, now, 0u);
+            uint* mine = arrivingLamp(to, told, 0u);
+            uint* its = arrivingLamp(first, told, 0u);
+            for (uint j = 0u; j < 4u * (told >> 8 & 15u); ++j) mine[j] = its[j];
             if (last != 0u) points[last + 1u + kNextWord] = word;
             else next = word;
             last = word;
@@ -164,7 +164,7 @@ uint writeWhile(ShareChanges* c, uint* points, uint* first, inout Arriving light
             light = now;
         }
         [ForceUnroll] for (uint j = 0u; j < kMostLamps; ++j)
-            if (j < lamps && (named >> (8u * j) & 255u) == v.lamp) writeArrivingShare(to, j, share);
+            if (j < (told >> 8 & 15u) && (named >> (8u * j) & 255u) == v.lamp) writeArrivingShare(arrivingLamp(to, told, j), share);
         all += lasts;
     }
     return next;
