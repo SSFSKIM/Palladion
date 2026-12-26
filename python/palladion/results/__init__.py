@@ -243,6 +243,30 @@ def by_content(kind: str, key: str, make):
     return result
 
 
+def kept_bytes(kind: str, key: str) -> bytes | None:
+    """The file that `keep_bytes` left under this key; None where there is none, or where nothing kept is to be used. Whoever reads it must be able to tell
+    a file that is damaged."""
+    with _hushed():
+        if (beside := _store()) is None or os.environ.get("PALLADION_CACHED") == "check":
+            return None
+        path = beside.beside(kind, .25).path(kind, key)
+        try:
+            data = path.read_bytes()
+        except OSError:
+            return None
+        with contextlib.suppress(OSError):
+            os.utime(path)  # when it was last used
+        return data
+
+
+def keep_bytes(kind: str, key: str, data: bytes) -> None:
+    """Keeps these for later runs, as `by_content` does, for what tells itself in bytes of its own; where nothing can be kept, nothing is."""
+    with _hushed(), contextlib.suppress(Refused):
+        if (beside := _store()) is not None:
+            store = beside.beside(kind, .25)
+            store.write(store.path(kind, key), [data])
+
+
 def _store(f=None):
     """The store of the project the script is in; None under `--no-cache`, or where it may hold nothing. `f`: a function
     whose file stands for the script where none runs."""

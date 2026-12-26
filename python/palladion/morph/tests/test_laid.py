@@ -239,3 +239,99 @@ def test_a_picture_reaches_to_its_border():
     assert np.allclose([*line.min(0), *line.max(0)], (0, 0, 40, 1), atol=.1)
     small = Picture(np.full((100, 100, 4), 255, np.uint8), ((1e-5, 0), (0, 1e-5)))
     assert small((0, 0), 1.0, (4, 4)).shape == (4, 4, 4)
+
+
+# -- kept between runs
+
+
+@pytest.fixture
+def scene(tmp_path, monkeypatch):
+    """As in a script's own run, with a cache of its own: `again()` lays a disc and a holed one as a new run would and says how often that was worked out."""
+    import sys
+    import types
+
+    from palladion.morph import laid as L
+
+    main = types.ModuleType("__main__")
+    main.__file__ = str(tmp_path / "scene.py")
+    (tmp_path / "scene.py").write_text("")
+    monkeypatch.setitem(sys.modules, "__main__", main)
+    monkeypatch.setattr(sys, "argv", [main.__file__])
+    monkeypatch.setenv("PALLADION_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.delenv("PALLADION_CACHED", raising=False)
+    monkeypatch.delenv("PALLADION_RESULTS_GB", raising=False)
+    monkeypatch.setattr(L, "_KEPT", {})
+    worked, laying = [], L._Laying
+
+    class Laying(laying):
+        def laid(self):
+            worked.append(1)
+            return super().laid()
+
+    monkeypatch.setattr(L, "_Laying", Laying)
+
+    def again(r=.5):
+        L._KEPT.clear()
+        worked.clear()
+        ring = lambda p: np.maximum(np.minimum(disc(1)(p), -disc(r)(p)), disc(.25)(p))  # noqa: E731
+        return lay(Shape(disc(1)), Shape(ring)), len(worked)
+
+    again.files = lambda: sorted((tmp_path / "cache" / "laid").glob("[!.]*"))
+    return again
+
+
+def told(laid):
+    p = np.random.default_rng(7).uniform(-1.2, 1.2, (40, 2))
+    parts = [(q.of, q.small, q.size, *(x.tobytes() for x in (q.line, q.edge, q.away, q.root, *q.holes))) for q in laid.alone]
+    return (*(f(p, of).tobytes() for f in (laid.same, laid.way, laid.back, laid.sure) for of in (0, 1)), [x.tobytes() for x in laid.outline], parts,
+            laid.apart[0], None if laid.apart[1] is None else laid.apart[1].tobytes())
+
+
+def test_a_later_run_reads_what_an_earlier_one_found(scene):
+    (first, one), (second, none) = scene(), scene()
+    assert (one, none) == (1, 0) and first.alone[0].holes and told(first) == told(second)
+    assert scene(.55)[1] == 1 and len(scene.files()) == 2
+
+
+def test_another_word_in_the_code_lays_it_again(scene, monkeypatch):
+    from palladion.morph.laid import kept
+
+    scene()
+    monkeypatch.setattr(kept, "_code", lambda: b"another")
+    assert scene()[1] == 1 and scene()[1] == 0
+
+
+@pytest.mark.parametrize("spoilt", [lambda b: b[:len(b) // 2], lambda b: b"", lambda b: b"something else", lambda b: b[:9000] + bytes(64) + b[9064:], "another's"])
+def test_a_damaged_file_is_as_good_as_none(scene, spoilt):
+    want = told(scene()[0])
+    file, = scene.files()
+    if spoilt == "another's":
+        scene(.55)
+        spoilt = lambda b: next(f for f in scene.files() if f != file).read_bytes()  # noqa: E731
+    whole = file.read_bytes()
+    file.write_bytes(spoilt(whole))
+    laid, worked = scene()
+    assert worked == 1 and told(laid) == want and file.read_bytes() == whole
+
+
+def test_where_nothing_can_be_kept_it_is_laid_each_time(scene, tmp_path, monkeypatch):
+    (tmp_path / "cache").write_text("no folder")
+    assert scene()[1] == 1 and scene()[1] == 1
+    (tmp_path / "cache").unlink()
+    monkeypatch.setattr("sys.argv", [str(tmp_path / "scene.py"), "--no-cache"])
+    assert scene()[1] == 1 and scene()[1] == 1 and not scene.files()
+
+
+def test_the_oldest_go_when_there_are_too_many(scene, monkeypatch):
+    import os
+
+    from palladion import results
+
+    scene()
+    first, = scene.files()
+    os.utime(first, (1, 1))
+    monkeypatch.setenv("PALLADION_RESULTS_GB", str(4 * 1.5 * first.stat().st_size / 1e9))  # room for one and a half
+    results._stores.clear()
+    assert scene(.55)[1] == 1
+    (second,) = scene.files()
+    assert second != first

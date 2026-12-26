@@ -4,6 +4,8 @@
 (`Laid.alone`), and those go behind an edge of it before that. So a drawing can take another's place there and nothing jumps. It knows nothing of what
 is drawn: a figure bends its drawings toward each other first, by its joints, and a morph takes them as they are.
 
+Two drawings are laid once: what was found is kept for later runs (`kept`), until one of the two, a mark or this module is another.
+
 The page is `docs/doperpowers/specs/2026-12-26-c2-two-drawings-as-one.md`."""
 
 from __future__ import annotations
@@ -14,8 +16,9 @@ from typing import Callable, NamedTuple, Sequence
 import numpy as np
 
 from . import inside as _painted
-from .flow import Flow
-from .outline import Move, Side, Walk, along, area, at, inside, lines, together
+from . import kept
+from .flow import STRIDE, Flow, Way
+from .outline import Move, Side, Walk, along, area, at, halved, inside, lines, smoothed, together
 
 #: How many squares the drawings are looked at on along the longer side.
 SQUARES = 512
@@ -28,6 +31,8 @@ EASE, OFTEN, PULLS = .02, 6, (6.0, 6.0, 3.0, 1.5)
 THICK = 2.5
 #: How much of a part, in squares, may be seen when it has gone, and how small it is made for that.
 SEEN, SMALLER = 1.0, (1.0, .85, .7, .55, .4, .28, .2, .1, .02)
+#: How many squares apart the way of a whole drawing is told, for what is smooth between.
+EVERY = 4
 #: Pulled or pressed more than so, half of the way, a drawing is out of shape.
 SHAPE = 1.5
 
@@ -119,6 +124,29 @@ class Laid:
         """The outline that both have halfway, as it lies in this drawing."""
         return [self.back(p, of) for p in self.outline]
 
+    def numbers(self) -> dict[str, np.ndarray]:
+        """All of it in arrays, from which `of_numbers` makes the same again."""
+        lines = [*self.outline, *(q for p in self.alone for q in (p.line, p.edge, *p.holes))]
+        much, where = self.apart
+        return {"low": self._low, "cell": np.array(self._cell), "flow": self._flow.v, "squares": np.array([self._flow.low, self._flow.cell]), "sure": self._sure,
+                "lines": np.concatenate([*lines, np.zeros((0, 2))]), "ends": np.cumsum([0, *map(len, lines)]),
+                "alone": np.array([(p.of, len(p.holes), *p.away, p.small, *p.root, p.size) for p in self.alone], float).reshape(-1, 8),
+                "apart": np.array([much] if where is None else [much, *where], float)}
+
+    @classmethod
+    def of_numbers(cls, a: dict[str, np.ndarray]) -> Laid:
+        flow = Flow(*map(float, a["squares"]), a["flow"].shape[1])
+        flow.v = a["flow"]
+        out = cls(a["low"], float(a["cell"]), flow)
+        lines = [a["lines"][i:j] for i, j in zip(a["ends"], a["ends"][1:])]
+        many = len(lines) - int(sum(2 + r[1] for r in a["alone"]))
+        out.outline, lines = lines[:many], iter(lines[many:])
+        for of, holes, x, y, small, u, v, size in a["alone"].tolist():
+            out.alone.append(Alone(int(of), next(lines), next(lines), [next(lines) for _ in range(int(holes))], np.array([x, y]), small, np.array([u, v]), size))
+        out.apart = float(a["apart"][0]), a["apart"][1:] if len(a["apart"]) > 1 else None
+        out._sure = a["sure"]
+        return out
+
 
 def lay(first: Callable, second: Callable, marks: Sequence[tuple] = (), whole: bool = False) -> Laid:
     """Lays two drawings on each other. A drawing has a `box`, (left, bottom, right, top), and says what is on squares: called with the lower left corner, the
@@ -145,7 +173,10 @@ def lay(first: Callable, second: Callable, marks: Sequence[tuple] = (), whole: b
     if key not in _KEPT:
         if len(_KEPT) > 256:
             _KEPT.clear()
-        _KEPT[key] = _Laying(*map(Side, pictures), marks, whole).laid()
+        if (numbers := kept.read(key)) is None:
+            numbers = _Laying(*map(Side, pictures), marks, whole).laid().numbers()
+            kept.write(key, numbers)
+        _KEPT[key] = Laid.of_numbers(numbers)
     return _KEPT[key]._as(low, cell, turned, put)
 
 
@@ -211,7 +242,8 @@ class _Laying:
         self.a, self.b, self.marks, self.size = a, b, marks, (a.size + b.size) / 2
         self.n = n = a.cover.shape[0]
         self.flow = Flow(-.5 - n / 24, n / 48, 54)
-        self.pairs, self.fine = [], []  # of outlines that go together: two walks and their moves
+        self._ways: dict[float, Way] = {}
+        self.pairs = []  # of outlines that go together: two walks and their moves
 
     def laid(self) -> Laid:
         out = Laid(np.full(2, .5), 1.0, self.flow)
@@ -232,6 +264,7 @@ class _Laying:
             count = np.r_[count, much if np.ndim(count) == 1 else much[:, None, None] * np.eye(2)]
             first, second = np.r_[first, self.marks[:, 0]], np.r_[second, self.marks[:, 1]]
         self.flow.fit(first, second, count, bend, pull, often)
+        self._ways.clear()
 
     def _outlines(self) -> None:
         a, b, size = self.a, self.b, self.size
@@ -262,9 +295,7 @@ class _Laying:
 
     def _stretched(self, places: np.ndarray, way: float) -> np.ndarray:
         """By how much a drawing is pulled or pressed at these places after this time, the most in any direction."""
-        h = np.eye(2)
-        s = np.linalg.svd(np.stack([self.flow.go(places + e, way) - self.flow.go(places - e, way) for e in h], 1) / 2, compute_uv=False)
-        return np.maximum(s[:, 0], 1 / np.maximum(s[:, 1], 1e-3))
+        return _pulled(*((self.flow.go(places + e, way) - self.flow.go(places - e, way)).T / 2 for e in np.eye(2)))
 
     def _partners(self, ours: list, theirs: list):
         """Which outlines go with which: those that lie on one another and are about as large, the nearest first; and the largest two if they have no other."""
@@ -285,28 +316,45 @@ class _Laying:
             out.append((ours[0], theirs[0]))
         return out
 
-    def _halfway(self, every: int = 4) -> list[np.ndarray]:
-        """Where each square halfway lies in the one drawing and in the other."""
-        n, out = self.n, []
-        g = np.arange(-every, n + 2 * every, float(every))
-        few = np.stack(np.meshgrid(g, g), -1).reshape(-1, 2)
-        y, x = np.mgrid[:n, :n]
-        on = np.stack([x, y], -1).reshape(-1, 2) / every + 1
-        for way in (-.5, .5):
-            q = self.flow.go(few, way) - few
-            out.append(np.stack([at(c.reshape(len(g), len(g)), on, 3) for c in q.T], 1) + (on - 1) * every)
-        return out
+    def _way(self, time: float) -> Way:
+        """The whole way in this time, of the flow as it is now."""
+        if time not in self._ways:
+            every = EVERY if self.flow.cell < 2 * EVERY else 2 * EVERY
+            self._ways[time] = Way(self.flow, time, -every, every, self.n // every + 3)
+        return self._ways[time]
 
-    def _seen(self) -> list[np.ndarray]:
-        return [np.stack([at(c, q) for c in np.moveaxis(s.rgba, 2, 0)], 1).reshape(self.n, self.n, 4) for s, q in zip((self.a, self.b), self._halfway())]
+    def _halfway(self, k: int = 1) -> list[np.ndarray]:
+        """Where the middle of each k x k squares halfway lies in the one drawing and in the other."""
+        x = (np.arange(self.n // k) + .5) * k - .5
+        return [np.stack([aside + x, up + x[:, None]], -1).reshape(-1, 2) for aside, up in (self._way(time).on(x, x) for time in (-.5, .5))]
+
+    def _seen(self, k: int) -> list[np.ndarray]:
+        """The two drawings as they lie halfway, the mean over each k x k squares, by a few places a side."""
+        few, out = k // (4 if k > 4 else 2), []
+        for s, q in zip((self.a, self.b), self._halfway(few)):
+            c = s.seen(q, few).reshape(4, self.n // few, -1)
+            while c.shape[1] > self.n // k:
+                c = halved(c)
+            out.append(np.moveaxis(c, 0, 2))
+        return out
 
     def _inside(self) -> None:
         for level in _painted.LEVELS if self.pairs else ():
-            p, way, count = _painted.found(*self._seen(), level)
+            p, way, count = _painted.found(*self._seen(level[0]), level)
             if len(p):
                 a, b, w = self.outer
                 first, second = self.flow.go(p - way / 2, -.5), self.flow.go(p + way / 2, .5)
                 self._fit(np.r_[a, first], np.r_[b, second], np.r_[w[:, None, None] * np.eye(2), count * 8 / self.size ** 2], *NEARER[-1][1:], often=2)
+
+    def _followed(self, lines: list[np.ndarray], time: float, last: bool) -> list[np.ndarray]:
+        """Where these lines are after this time. Before the last look at them every second place is followed, in longer steps, and those between go as the places
+        beside them do."""
+        ends = np.cumsum([len(p) for p in lines])[:-1]
+        if last:
+            return np.split(self.flow.go(np.concatenate(lines), time), ends)
+        few = np.concatenate([p[::2] for p in lines])
+        far = np.split(self.flow.go(few, time, stride=2 * STRIDE) - few, np.cumsum([len(p[::2]) for p in lines])[:-1])
+        return [p + _between(d, len(p)) for p, d in zip(lines, far)]
 
     def _last(self) -> None:
         """What is left between the stretches of outline that go together is taken out on small squares, as far as that pulls nothing out of shape."""
@@ -314,6 +362,7 @@ class _Laying:
 
         n = self.n
         self.flow = self.flow.finer(n / 170, 175, -.5 - n / 85)
+        self._ways.clear()
         runs = []
         for one, two, moves in self.pairs:
             start = next((x for x, m in enumerate(moves) if m.jumps), 0)
@@ -330,9 +379,10 @@ class _Laying:
         self.runs = runs
         if not runs:
             return
-        add = self.flow.settle(np.concatenate([self.flow.go(a, .5) for a, _ in runs]), EASE)
+        firsts, seconds = zip(*runs)
+        add = self.flow.settle(self.flow.go(np.concatenate(firsts), .5), EASE)
         for turn in range(OFTEN + 1):
-            there = [(self.flow.go(a, .5), self.flow.go(b, -.5)) for a, b in runs]
+            there = list(zip(self._followed(firsts, .5, turn == OFTEN), self._followed(seconds, -.5, turn == OFTEN)))
             if turn in (0, 2, 4):
                 go = [along(a, b, max(10, len(a) // 8)) for a, b in there]
             p = np.concatenate([(a + b[j]) / 2 for (a, b), j in zip(there, go)])
@@ -342,6 +392,7 @@ class _Laying:
             if turn < OFTEN:
                 add(p, off, 1 / (1 + (0 if self.whole else aside / PULLS[min(turn, len(PULLS) - 1)]) ** 2) * np.ones(len(p)))
         self.left = p, aside
+        self._ways.clear()
 
     # -- what that makes of them -----------------------------------------------------------------------
 
@@ -350,9 +401,7 @@ class _Laying:
         from scipy import ndimage
 
         n, out._flow = self.n, self.flow
-        back = self._halfway()
-        seen = [np.stack([at(c, q) for c in np.moveaxis(s.rgba, 2, 0)], 1).reshape(n, n, 4) for s, q in zip((self.a, self.b), back)]
-        covers = [at(s.cover, q).reshape(n, n) for s, q in zip((self.a, self.b), back)]
+        covers = [s.seen(q, 1, slice(3, 4))[0].reshape(n, n) for s, q in zip((self.a, self.b), self._halfway())]
         both = np.minimum(*covers)
         for one, two, moves in self.pairs:
             for m in moves:
@@ -372,24 +421,23 @@ class _Laying:
         whole = max(int(on.sum()), 1)
         out.outline = [p for p in lines(both) if abs(area(p)) > 1e-4 * whole]
         out.alone, bad = [], np.zeros((n, n))
-        hidden = _Hidden(on)
+        hidden = _Hidden(on, deep)
         for of, cover in enumerate(covers):
             rest = (cover > .5) & (deep < 0)
             parts, many = ndimage.label(rest)
             each = np.arange(1, many + 1)
             thick, far = (np.asarray(ndimage.maximum(x, parts, each)) if many else np.zeros(0) for x in (ndimage.distance_transform_edt(rest), -deep))
             many = np.bincount(parts.ravel(), minlength=many + 1)[1:]
+            boxes = ndimage.find_objects(parts)
             for q in np.nonzero((thick >= THICK) | (far >= 2 * THICK) & (many >= 2 * THICK ** 2))[0] + 1 if on.any() else ():
-                part = parts == q
-                bad += part
-                out.alone.append(self._part(of, part, deep, hidden, whole))
+                bad[boxes[q - 1]] += parts[boxes[q - 1]] == q
+                out.alone.append(self._part(of, parts, q, boxes[q - 1], deep, hidden, whole))
         out.alone.sort(key=lambda p: -p.size)
         # out of shape
         k = 8
-        y, x = np.mgrid[:n // k, :n // k] * float(k) + (k - 1) / 2
-        few, there = np.stack([x, y], -1).reshape(-1, 2), on[k // 2::k, k // 2::k]
-        worst = np.maximum(self._stretched(few, -.5), self._stretched(few, .5))
-        worst = worst.reshape(n // k, n // k)
+        x, there = np.arange(n // k) * float(k) + (k - 1) / 2, on[k // 2::k, k // 2::k]
+        worst = np.maximum(*(_pulled(*((w.on(x + a, x + b) - w.on(x - a, x - b)) / 2 + np.array((a, b))[:, None, None] for a, b in ((1, 0), (0, 1))))
+                             for w in map(self._way, (-.5, .5))))
         bad += np.repeat(np.repeat(there * np.clip(worst / SHAPE - 1, 0, 1), k, 0), k, 1)
         if len(self.marks):  # what is known to be the same and isn't
             p, q = self.flow.go(self.marks[:, 0], .5), self.flow.go(self.marks[:, 1], -.5)
@@ -397,11 +445,12 @@ class _Laying:
                 bad[y, x] += off ** 2 if off > .05 * self.size else 0
         if not on.any():
             bad += np.maximum(*covers) + 1e-3
-        wide = ndimage.gaussian_filter(bad, .06 * self.size)
+        wide = smoothed(bad, .06 * self.size)
         where = np.array(np.unravel_index(wide.argmax(), wide.shape)[::-1], float) if bad.any() else None
         out.apart = float(min(1, bad.sum() / (whole + bad.sum()))) if on.any() else 1.0, where
         # how sure
-        k, sure = 4, _painted.alike(*seen)
+        k = 4
+        sure = _painted.alike(*self._seen(k), k)
         if hasattr(self, "left"):
             p, aside = self.left
             line = np.zeros((n // k, n // k))
@@ -410,10 +459,13 @@ class _Laying:
             sure = np.maximum(sure, np.minimum(1, 1.5 * ndimage.gaussian_filter(ndimage.maximum_filter(line, 5), 1.5)))
         out._sure = sure * np.repeat(np.repeat(np.clip(2.5 - worst / SHAPE, 0, 1), 2, 0), 2, 1) * (deep[k // 2::k, k // 2::k] > -k)
 
-    def _part(self, of: int, part: np.ndarray, deep: np.ndarray, hidden: _Hidden, whole: int) -> Alone:
+    def _part(self, of: int, parts: np.ndarray, q: int, box: tuple, deep: np.ndarray, hidden: _Hidden, whole: int) -> Alone:
         from scipy import ndimage
 
-        found = sorted(lines(ndimage.gaussian_filter(part.astype(float), .6)) or lines(part.astype(float)), key=lambda p: -area(p))
+        low = np.array([max(b.start - 4, 0) for b in box])  # only round it
+        part = parts[tuple(slice(a, b.stop + 4) for a, b in zip(low, box))] == q
+        found = [p + low[::-1] for p in lines(ndimage.gaussian_filter(part.astype(float), .6)) or lines(part.astype(float))]
+        found.sort(key=lambda p: -area(p))
         line, holes = found[0], [p for p in found[1:] if area(p) < -THICK]
         near = at(deep, line) > -1.8
         if near.any() and not near.all():  # its longest stretch that lies on what both show
@@ -426,19 +478,21 @@ class _Laying:
             edge = line if near.any() else line[[at(deep, line).argmax()]]
         root = edge.mean(0)
         if at(deep, root[None])[0] < 2:  # inside what hides it, where that is nearest
-            y, x = np.nonzero(deep >= min(3, deep.max()))
-            root = np.array([x, y], float)[:, ((x - root[0]) ** 2 + (y - root[1]) ** 2).argmin()] if len(x) else root
-        away, small = hidden.way(np.argwhere(part)[:, ::-1].astype(float), root, self.size)
+            x, y = hidden.deepest
+            root = hidden.deepest[:, ((x - root[0]) ** 2 + (y - root[1]) ** 2).argmin()] if len(x) else root
+        away, small = hidden.way((np.argwhere(part) + low)[:, ::-1].astype(float), root, self.size)
         back = -.5 if of == 0 else .5
-        return Alone(of, self.flow.go(line, back), self.flow.go(edge, back), [self.flow.go(p, back) for p in holes], away, small, root, float(part.sum()) / whole)
+        line, edge, *holes = np.split(self.flow.go(np.concatenate([line, edge, *holes]), back), np.cumsum([len(line), len(edge), *map(len, holes)])[:-1])
+        return Alone(of, line, edge, holes, away, small, root, float(part.sum()) / whole)
 
 
 class _Hidden:
     """The shortest way for a part to go out of sight behind what both drawings show. All ways are looked at together."""
 
-    def __init__(self, on: np.ndarray, k: int = 4):
+    def __init__(self, on: np.ndarray, deep: np.ndarray, k: int = 4):
         n = on.shape[0] // k
         self.k, self.n = k, n
+        self.deepest = np.argwhere(deep >= min(3, deep.max()))[:, ::-1].T.astype(float)
         self._on = np.fft.rfft2(on.reshape(n, k, n, k).min((1, 3)), (2 * n, 2 * n))  # only what is hidden wholly
         self._aside = np.fft.fftfreq(2 * n, 1 / (2 * n))
         self._far = np.hypot(self._aside[:, None], self._aside[None])
@@ -448,6 +502,8 @@ class _Hidden:
         n, k, best = self.n, self.k, (np.inf, np.zeros(2), 1.0)
         half = np.round(np.stack(np.meshgrid(self._aside, self._aside, indexing="ij")) / 2).astype(int)
         for small in SMALLER:
+            if (1 - small) * size >= best[0]:  # it can only get dearer
+                break
             x, y = np.clip((root + small * (places - root)) / k, 0, n - 1).astype(int).T
             p = np.bincount(y * n + x, minlength=n * n).reshape(n, n) / len(places)
             seen = 1 - np.fft.irfft2(self._on * np.conj(np.fft.rfft2(p, (2 * n, 2 * n))), (2 * n, 2 * n))
@@ -456,6 +512,22 @@ class _Hidden:
             if cost[r, c] < best[0]:
                 best = cost[r, c], np.array([self._aside[c], self._aside[r]]) * k, small
         return best[1:]
+
+
+def _between(few: np.ndarray, many: int) -> np.ndarray:
+    """So many rows, of which these are every second one, smooth between them."""
+    out, step = np.empty((many, few.shape[1])), few[-1:] - few[-2:-1]
+    out[::2] = few
+    p = np.vstack([2 * few[:1] - few[1:2], few, few[-1:] + step, few[-1:] + 2 * step])  # straight on past its ends
+    out[1::2] = ((9 * (p[1:-2] + p[2:-1]) - p[:-3] - p[3:]) / 16)[:many // 2]
+    return out
+
+
+def _pulled(aside: np.ndarray, up: np.ndarray) -> np.ndarray:
+    """By how much a square that becomes this is pulled or pressed, the most in any direction. The two of it: where a step aside and a step up go."""
+    a, b = (aside ** 2).sum(0) + (up ** 2).sum(0), 2 * np.abs(aside[0] * up[1] - aside[1] * up[0])
+    p, q = np.sqrt(a + b), np.sqrt(np.maximum(a - b, 0))  # the sum and the difference of the longest and the shortest
+    return np.maximum((p + q) / 2, 2 / np.maximum(p - q, 2e-3))
 
 
 def _ends(one: Walk, two: Walk, moves: list[Move]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:

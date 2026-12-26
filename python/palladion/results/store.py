@@ -5,7 +5,7 @@ two, which are the same. It holds what it was computed from (`contents.Inputs.pa
 function printed, and the result: a pickle, and its arrays beside it, each with its digest.
 
 Together they hold at most 4 GB ($PALLADION_RESULTS_GB), the least recently used going first. Deleting them is always
-safe. The SDK's own (`results.by_content`) lie in folders beside that one, each with a limit of its own.
+safe. The SDK's own (`results.by_content`, `results.keep_bytes`) lie in folders beside that one, each with a limit of its own.
 """
 
 from __future__ import annotations
@@ -161,30 +161,39 @@ class Store:
 
     def save(self, path: Path, result: Packed, parts: dict, seconds: float, said: list) -> None:
         """Raises Refused where it can't be written."""
-        size, most = result.size(), holds() * self._share
-        if size > most:
-            raise Refused(f"what it gives is {size / 1e9:.1f} GB, and the store holds {most / 1e9:g} ($PALLADION_RESULTS_GB)")
+        if (size := result.size()) > self._most():
+            raise self._too_large(size)
         head = {"parts": parts, "seconds": seconds, "said": said, "body": len(result.body),
                 "arrays": [(h, digest, len(data)) for h, digest, data in result.arrays]}
         try:
             head = pickle.dumps(head, 5)
         except Exception as e:  # noqa: BLE001
             raise Refused(f"what it warns of can't be written down ({type(e).__name__}: {e})") from None
+        self.write(path, [FORMAT + len(head).to_bytes(8, "little") + head + result.body, *(data for _, _, data in result.arrays)])
+
+    def _most(self) -> float:
+        return holds() * self._share
+
+    def _too_large(self, size: int) -> Refused:
+        return Refused(f"what it gives is {size / 1e9:.1f} GB, and the store holds {self._most() / 1e9:g} ($PALLADION_RESULTS_GB)")
+
+    def write(self, path: Path, parts: list[bytes]) -> None:
+        """A file of these bytes one after the other, there whole or not at all. Raises Refused where it can't be written."""
+        if (size := sum(map(len, parts))) > self._most():
+            raise self._too_large(size)
         try:
             self.root.mkdir(parents=True, exist_ok=True)
             fd, beside = tempfile.mkstemp(dir=self.root, prefix=".", suffix=".tmp")
             try:
                 with os.fdopen(fd, "wb") as f:
-                    f.write(FORMAT + len(head).to_bytes(8, "little") + head + result.body)
-                    for _, _, data in result.arrays:
-                        f.write(data)
+                    f.writelines(parts)
                 os.replace(beside, path)
             except BaseException:
                 Path(beside).unlink(missing_ok=True)
                 raise
         except OSError as e:
             raise Refused(f"it can't be written to {self.root} ({e.strerror})") from None
-        self._make_room(size, most)
+        self._make_room(size, self._most())
 
     def _make_room(self, more: int, most: int) -> None:
         if self._held is not None and self._held + more <= most:
