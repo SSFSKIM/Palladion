@@ -324,7 +324,9 @@ void register_layers2d(graph::Registry& r, const Options& options) {
   in.name = "layers", in.domain = Domain::Data, in.structure = Structure::Records, in.coverage = graph::Coverage::None, in.list = in.optional = true;
   PortDecl paints = in;  // what shaders of the package make for the pictures' draws
   paints.name = "paints";
-  k.inputs = {in, paints};
+  PortDecl views = in;  // the frame's views on flat drawings, as engine.overlay2d has them
+  views.name = "views", views.domain = Domain::DisplayLinear, views.structure = Structure::PerPixel, views.other_contexts = true;
+  k.inputs = {in, paints, views};
   k.output = fixed(ProductType{Domain::Data, Structure::Records, graph::Coverage::None, {}});
   k.reuse = Reuse::Frame;
   require(r.add_kind(std::move(k), &error));

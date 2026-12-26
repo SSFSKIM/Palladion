@@ -252,6 +252,7 @@ struct WorldInputs {
   std::optional<Params> drawn;  // of the engine.layers2d that draws those that change; and what they read
   std::vector<Params> drawn_layers;
   std::vector<ShaderPaint> drawn_paints;
+  bool drawn_views = false;     // whether any of them shows a view
   struct Plane {
     Params params;  // of its engine.planes2d, and of the lens's
     bool blurred = false;

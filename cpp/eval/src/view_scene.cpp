@@ -49,9 +49,10 @@ struct Tree {
   std::vector<S::Embedding> embedding;
   std::vector<char> in_group;  // under the view group
   std::vector<char> stands;    // in a layer that may stand in the world
+  std::vector<char> leans;     // in one on a plane of its own
   std::vector<std::uint32_t> space;  // the Space it lies in or is
 
-  explicit Tree(const S::Composition& c) : comp(c), count(c.nodes() ? c.nodes()->size() : 0), children(count), embedding(count), in_group(count), stands(count), space(spaces_of(c)) {
+  explicit Tree(const S::Composition& c) : comp(c), count(c.nodes() ? c.nodes()->size() : 0), children(count), embedding(count), in_group(count), stands(count), leans(count), space(spaces_of(c)) {
     for (std::uint32_t i = 0; i < count; ++i) {
       const S::Node& n = node(i);
       const std::int32_t up = n.parent();
@@ -60,6 +61,7 @@ struct Tree {
       embedding[i] = n.embedding() != S::Embedding::Inherit ? n.embedding() : has ? embedding[std::size_t(up)] : S::Embedding::Screen;
       in_group[i] = has && (std::uint32_t(up) == c.view_group() || in_group[std::size_t(up)]);
       stands[i] = (has && stands[std::size_t(up)]) || (n.world() && std::ranges::any_of(*n.world(), [](const S::WorldLayer* e) { return e->stands() == S::Stands::World; }));
+      leans[i] = (has && leans[std::size_t(up)]) || (n.world() && std::ranges::any_of(*n.world(), [](const S::WorldLayer* e) { return e->stands() == S::Stands::World && e->plane() != S::LayerPlane::Upright; }));
     }
   }
   const S::Node& node(std::uint32_t i) const { return *comp.nodes()->Get(i); }
@@ -679,7 +681,7 @@ bool check_views(const S::ScenePackage& pkg, ir::Diagnostics& d) {
           fail(ir::code("VIEW_UNSUPPORTED"), "a view cuts holes into it or says how opaque it is, and a view's picture is opaque all over");
       }
     } else if (shows && (!flat(n.kind_type()) || t.embedding[at] != S::Embedding::Screen)) fail(ir::code("VIEW_UNSUPPORTED"), "it shows a view and is a flat drawing in 3D; one on the screen or on a surface is drawn so far");
-    else if (shows && t.stands[at]) fail(ir::code("VIEW_UNSUPPORTED"), "it shows a view in a layer that stands in the world; one on the screen is drawn so far");
+    else if (shows && t.leans[at]) fail(ir::code("VIEW_UNSUPPORTED"), "it shows a view in a layer on a plane of its own (WorldLayer.plane), where drawings of one colour are drawn so far; an upright layer shows it, and so does a surface in 3D");
     if (const S::Shader* s = n.kind_as_Shader(); s && s->textures())
       for (const S::ShaderTexture* x : *s->textures())
         if (!x->image() && view_of(*comp, x->node())) fail(ir::code("VIEW_UNSUPPORTED"), "a shader reads a view; one that a drawing on the screen is painted with is drawn so far");

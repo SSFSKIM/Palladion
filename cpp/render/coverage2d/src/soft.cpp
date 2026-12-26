@@ -44,6 +44,7 @@ class Spend {
 
 constexpr double kEmptyAround = 3;  // cells of 0 around a kept picture, so that a read past its edge is one of nothing
 uint32_t real(double v) { return std::bit_cast<uint32_t>(float(v)); }
+double near_whole(double v) { return std::fabs(v - std::round(v)) < 1. / 512 ? std::round(v) : v; }
 uint32_t whole(double v) { return uint32_t(std::floor(v * 65536 + .5)); }
 
 // exp(-n^2 / 2 s^2), s solved for so that their variance is exactly `variance`: the centre's weight, then one side's.
@@ -646,16 +647,24 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
     const float a = d.color[3] * d.opacity;
     Paint p{{a, a, a, a}, d.entity, PAINT_BLENDS(uint32_t(d.blend)) | PAINT_VIEW | PAINT_RARE};
     if (net || use.tinted) throw std::invalid_argument("coverage2d: a view as paint is neither tinted nor at rest on what bends");
-    if (a == 0 || !v.width) {  // it stays in the records, and paints nothing
+    const Affine2d m = after(px, use.place);  // the view's space to pixels
+    const double det = m[0] * m[3] - m[1] * m[2];
+    if (a == 0 || !v.width || !(std::fabs(det) > 0) || !std::isfinite(det)) {  // it stays in the records, and paints nothing
       p.color = {}, p.what = BLEND_PLUS << 4;
       return p;
     }
+    // Back, in pixels of the view's picture. A place near a whole one is on it, so that a view that stands upright and still
+    // is read at its own pixels.
+    std::array<double, 4> turn{v.scale * m[3] / det, -v.scale * m[1] / det, -v.scale * m[2] / det, v.scale * m[0] / det};
+    for (double& t : turn) t = std::fabs(t - std::round(t)) < 1e-6 ? std::round(t) : t;
+    std::array<double, 2> from;  // the middle of pixel 0, to where the picture's pixels have theirs at whole numbers
+    for (size_t k = 0; k < 2; ++k) from[k] = near_whole(turn[k] * (.5 - m[4]) + turn[k + 2] * (.5 - m[5]) - v.corner[k] - .5);
     if (a == 1 && p.blend() == BLEND_NORMAL) p.what |= PAINT_OPAQUE;
     std::array<uint32_t, VIEW_WORDS> w{};
-    for (size_t k = 0; k < 4; ++k) w[VIEW_TURN + k] = real(v.turn[k]);
-    for (size_t k = 0; k < 2; ++k) w[VIEW_FROM + k] = real(v.from[k]);
+    for (size_t k = 0; k < 4; ++k) w[VIEW_TURN + k] = real(turn[k]);
+    for (size_t k = 0; k < 2; ++k) w[VIEW_FROM + k] = real(from[k]);
     w[VIEW_SIZE] = v.width, w[VIEW_SIZE + 1] = v.height, w[VIEW_INDEX] = v.index;
-    w[VIEW_EXACT] = v.turn == std::array<float, 4>{1, 0, 0, 1} && std::floor(v.from[0]) == v.from[0] && std::floor(v.from[1]) == v.from[1];
+    w[VIEW_EXACT] = turn == std::array<double, 4>{1, 0, 0, 1} && std::floor(from[0]) == from[0] && std::floor(from[1]) == from[1];
     p.gradient = uint32_t(pictures.size());
     PlacedPicture& at = pictures.emplace_back();
     at.view = std::make_shared<const std::array<uint32_t, VIEW_WORDS>>(w), at.reach = {0, 0, width, height};

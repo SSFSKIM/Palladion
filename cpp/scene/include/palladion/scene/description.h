@@ -174,13 +174,14 @@ struct SoftPicture {
 /// picture's space, x to the right and y down from its first corner.
 ///
 /// Who draws the frame sets the rest (render/source/views.h), for one size of the output and in no hash: which of the
-/// frame's views it is, `turn` and `from`, which take a pixel's number to one of the view's picture, and that one's size.
+/// frame's views it is, how many pixels of its picture a unit of its space takes, and which part of that is drawn, from where
+/// and how large. Whoever paints with it knows where it stands on the pixels that it paints, the frame's or a layer's own.
 struct ViewUse {
   std::shared_ptr<const FrameDescription> frame;
   Vec2 size{};
   std::uint32_t index = 0, width = 0, height = 0;  // width 0: nothing of it shows
-  std::array<float, 4> turn{1, 0, 0, 1};           // what x, then y, gain by a pixel along x, then along y
-  std::array<float, 2> from{};
+  double scale = 0;
+  std::array<double, 2> corner{};
 };
 
 /// A picture as a draw is painted with it: a blurred one, or an image of the package by its resource's hash, whose space

@@ -242,6 +242,7 @@ graph::WorldInputs world_inputs(const FrameWorld& w) {
   for (const Copy& c : w.copies) out.copies.push_back({copy_params(c.name), params(c.from), c.drawn != nullptr});
   for (const PlanePicture& p : w.planes.pictures) out.planes.push_back({plane_params(p), p.blurred});
   if (w.planes.cards) out.cards = w.planes.cards->params();
+  if (w.drawn) out.drawn_views = std::ranges::any_of(w.drawn->pictures(), [](const auto& p) { return graph::shows_views(*p.frame->overlay[0]); });
   if (w.drawn) out.drawn = coverage2d::layers2d_params(*w.drawn), out.drawn_layers = params(w.drawn->names()), out.drawn_paints = coverage2d::shader_paints(w.drawn->shaders());
   return out;
 }
