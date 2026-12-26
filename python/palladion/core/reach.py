@@ -539,9 +539,6 @@ class Reached:
             self._need_seen(n, r.node, at, inside=box)
             if r.frame is not None:
                 self._need_seen(n, r.frame, at)
-            if box:
-                for c in self.drawings(r):
-                    self._need_seen(n, c, at, inside=True)
 
     # -- a property's clips ----------------------------------------------------------------
     def _track(self, n: N.Node) -> dict:

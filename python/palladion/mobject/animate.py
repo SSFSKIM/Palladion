@@ -20,8 +20,9 @@ equals for moves, scales and stretches. Differences, named:
   object starts from that change's end, as a `Succession` of `ApplyMethod` does).
 - Manim's builders share the object's one target, so of two chains written for one play
   it plays only the later one's calls; here each chain applies its own. Where two chains
-  set the same property over the same frames the build refuses it (PROPERTY_CONFLICT),
-  where Manim plays the later value.
+  set the same property over the same frames, the one that starts later takes it over from
+  where it is then, and of two that start together the one written later has it
+  (`timeline.takeover`); moves of one object add up (`timeline.moves`).
 - Reads that need the points themselves (`get_start`, `point_from_proportion`, a
   boundary point) and a read after a turn in the same chain are refused: the engine
   reads boxes, and the box of a turned shape is not the turn of its box. So are edits
@@ -2003,6 +2004,9 @@ class _View:
     def _put_order(self, order: str) -> None:
         self._say("order", order)
 
+    def _put_beside(self, named) -> None:
+        self._say("beside", named)
+
     # A tracker's value (tracker.py): read when the animation starts, a target recorded.
     def _get_tracked(self) -> tuple:
         if "value" in self._values:
@@ -2027,6 +2031,17 @@ class _View:
         for node, prop, value in ends:
             to[id(node), prop] = node, prop, tuple(map(fold, value))
         self.__dict__.setdefault("_casts_become", []).append(said)
+
+    # The light of a surface (three_d/emission.py): the values it is made of, as what an object casts.
+    def _shines(self, **said) -> None:
+        from palladion.three_d import emission
+
+        emission.record(self, said)
+
+    def _get_light(self) -> tuple:
+        from palladion.three_d import emission
+
+        return emission.recorded(self)
 
     # A surface's roughness and metalness (three_d/coloring.py), the same way.
     def _shine(self, name: str):
@@ -2318,7 +2333,7 @@ class _LiveView(_View):
 
     _shift_own = _affine_own = _frame_edit = _set_members = _lower_to_node = _set_tracked = _set_number = _set_casts = _refuse_points = _refuse
     put_start_and_end_on = place_in = set_angle = _kernel_put_start_and_end_on = _kernel_set_angle = _refuse
-    _set_stroke_form = _refuse
+    _set_stroke_form = _shines = _set_shine = _refuse
 
     # `.live`'s reads of the engine, refused in a stepped bake's call when they run: a view made
     # before the call (a saved `m.live.get_center`) reads the source alone, around the call's edits
@@ -2349,6 +2364,10 @@ class _LiveView(_View):
     def _get_number(self, *args, **kwargs):
         self._in_call()
         return _View._get_number(self, *args, **kwargs)
+
+    def _get_light(self):
+        self._in_call()
+        return _View._get_light(self)
 
     def _set_paint(self, name: str, value) -> None:
         self._refuse()

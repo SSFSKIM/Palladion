@@ -16,9 +16,9 @@ from pathlib import Path
 import numpy as np
 
 from palladion.expr import call_site
+from palladion.paint.images import crop_of
 
 from .layer import _down
-from .picture import _box
 from .svg import SVGMobject, _file
 
 # Counts up when the tracing of the same picture comes out otherwise: files nobody edited are then made anew.
@@ -123,7 +123,7 @@ def _how(name, colors, lines, tolerance, ground, crop, parts, labels) -> dict:
     if not 0 < tolerance < 1000:
         raise ValueError(f"tolerance={tolerance!r}: how many pixels a curve may be off, above 0")
     if crop is not None:
-        crop = _box(crop)
+        crop = crop_of(crop)
     told = []
     for part, at in (parts or {}).items():
         if not re.fullmatch(r"[A-Za-z_][\w-]*", part):

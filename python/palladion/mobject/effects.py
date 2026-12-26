@@ -418,6 +418,8 @@ def gather(scene) -> None:
                 src = c.fill_paint.node.source
                 if id(src) in at and src.group_part in (fb.Part.Content, fb.Part.Mask):
                     cast.setdefault(id(src), []).append(c)
+            elif "fades_as_one" in vars(c):  # what lies beside a part of it fades with it (`timeline.named_order`)
+                cast.setdefault(id(c), [])
         if not cast:
             continue
         mine = {id(c) for cs in cast.values() for c in cs}
@@ -430,10 +432,11 @@ def gather(scene) -> None:
                 continue
             its = [n for n in up.children if n is c or any(n is x for x in cast[id(c)])]
             below, its = [n for n in its if n is not c and _is_atop(n)], [n for n in its if n is c or not _is_atop(n)]
+            whole = len(its) > 1 or id(c) in leaned
             for n in below:  # what they fall on is not in the group
-                _beneath(n, c, faded=len(its) > 1)
+                _beneath(n, c, faded=whole)
             out += below
-            if len(its) == 1 and id(c) not in leaned:
+            if not whole:
                 out.append(c)
                 continue
             group = _together(c, up, its)

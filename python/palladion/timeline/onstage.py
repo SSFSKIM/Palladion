@@ -86,7 +86,8 @@ class OnStage:
                     for h in handles if isinstance(handles, list) else handles():
                         for top in c._nodes_at(it, h):
                             for n in _drawn(top):
-                                self.entries.setdefault(id(n), []).append((it, edge, put))
+                                if put or edge == "start" or c.returns.of(it, n) is None:  # else something later has it stay
+                                    self.entries.setdefault(id(n), []).append((it, edge, put))
                 except (DiagnosticError, NotImplementedError):  # said where the item is asked for it
                     pass
 

@@ -1207,8 +1207,11 @@ class Placement:
         give(self, placement)
 
     def set(self, **kwargs) -> Placement:
+        light = {w: kwargs.pop(w) for w in ("emission", "emission_strength", "unlit") if w in kwargs}
         for attr, value in kwargs.items():
             setattr(self, attr, value)
+        if light:  # together, in whatever order they are written
+            self._shines(**light)
         return self
 
 

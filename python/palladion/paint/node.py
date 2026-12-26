@@ -28,7 +28,7 @@ from palladion.core import GradientStop, PaintUse, Path, StopList
 from palladion.core import ImagePaint as ImageNode
 from palladion.core import LinearGradient as LinearNode
 from palladion.core import RadialGradient as RadialNode
-from palladion.core import SoftPicture
+from palladion.core import SoftPicture, Tracker
 from palladion.core.nodes import MIXES, SPREADS, LatticeLines, _Path2D
 from palladion.core.properties import LINEAR
 from palladion.expr import Expr
@@ -119,7 +119,10 @@ def _scene_from_local(node, what: str = _PLACED[0], instead: str = _PLACED[1], p
     while n is not None and not is_scene(n):
         if placed and n.parent is not None and n.parent.KIND in (fb.NodeKind.FlexContainer, fb.NodeKind.GridContainer):
             raise NotImplementedError(f"a {what} on {_named(node)}, which a layout places: {instead}")
-        L, t = linear_of(n), n.base("translation")
+        if not placed and any(isinstance(v, Expr) for p in LINEAR for v in _base(n, p)):
+            n = n.parent
+            continue
+        L, t = linear_of(n), n.base("translation") if placed else (0.0, 0.0)
         if (number(L[2, 0]) or number(L[2, 1])) and "_laid_flat" not in vars(n):
             break
         m = _through(tuple(map(number, (L[0, 0], L[1, 0], L[0, 1], L[1, 1], t[0], t[1]))), m)
@@ -287,7 +290,7 @@ class OnShape:
         place = (*way.T.reshape(-1).tolist(), 0.0, 0.0)
         if self.paint is not None:
             return _through(place, _frame_of(self.paint, None, node, place))
-        if not isinstance(node, Path) and not node.__dict__.get("bent"):
+        if not isinstance(node, Path) and node.__dict__.get("bent") is None:
             raise NotImplementedError(f"a gradient on {_named(node)}, whose outline follows values, and which numbers turned out of "
                                       "the picture's plane: turn it by a value, `x.rotate(turn.value, axis=...)`, or give it the "
                                       "gradient after the turn")
@@ -336,10 +339,10 @@ def _lengths(way: np.ndarray) -> np.ndarray:
 def _owners(node) -> np.ndarray:
     """How `node` and its owners turn, lean and size what it draws, before the timeline; what follows a value does not."""
     from palladion.mobject.frame import linear_of
-    from palladion.mobject.membership import _is_root
+    from palladion.rig.reads import is_scene
 
     out, n = np.eye(3), node
-    while n is not None and not _is_root(n):
+    while n is not None and not is_scene(n):
         L = linear_of(n)
         if not any(isinstance(v, Expr) for v in L.flat):
             out = L.astype(float) @ out
@@ -832,8 +835,19 @@ def between(to, first, last, share) -> None:
             setattr(n, prop, v if len(v) > 1 else v[0])
 
 
+class LightPart(Tracker):
+    """Red and green, or blue, or the strength, of the light that the surface it lies below gives (`three_d/emission.py`)."""
+
+    takes_over = False
+
+
+def lights(node) -> list:
+    """The three values that a surface's light is the product of, or none while it is numbers."""
+    return [c for c in node.children if isinstance(c, LightPart)]
+
+
 def nodes_of(node, parts=PARTS) -> list:
-    """The nodes of `node`'s gradients, and an author's pictures, that a clip may write."""
+    """The nodes of `node`'s gradients, and an author's pictures, that a clip may write, and the values of a surface's light."""
     out = []
     for part in parts:
         use = paint_of(node, part)
@@ -841,7 +855,7 @@ def nodes_of(node, parts=PARTS) -> list:
             out += [use.node, *use.node.stop_list().children]
         elif _pictured(use):
             out.append(use.node)
-    return out
+    return out + lights(node)
 
 
 def part_with(node, inner) -> str:
@@ -849,8 +863,24 @@ def part_with(node, inner) -> str:
     return next(p for p in PARTS if any(n is inner for n in nodes_of(node, (p,))))
 
 
+def light_with(node, inner) -> tuple | None:
+    """What `inner`, one of `lights(node)`, says of the light of `node`: the word, and which numbers of its."""
+    at = next((i for i, n in enumerate(lights(node)) if n is inner), None)
+    return None if at is None else (("emission", {0, 1}), ("emission", {2}), ("emission_strength", {0}))[at]
+
+
+def as_said(node, prop: str) -> tuple:
+    """`node` and its `prop` as an author says them: a value of a surface's light is that surface's `emission`."""
+    return (node.parent, light_with(node.parent, node)[0]) if isinstance(node, LightPart) and node.parent is not None else (node, prop)
+
+
 def alike(node, other) -> None:
-    """Gives `node`, a copy of `other` made before an animation found it another gradient, as many colours."""
+    """Gives `node`, a copy of `other` made before an animation found it another gradient, as many colours, and its light the
+    values an animation has found it."""
+    if lights(other):
+        from palladion.three_d.emission import like
+
+        like(node, other)
     for part in PARTS:
         like, now = read(other, part), read(node, part)
         if isinstance(like, Gradient) and (now is None or len(now.stops) != len(like.stops)):

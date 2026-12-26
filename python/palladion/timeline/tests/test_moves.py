@@ -566,6 +566,18 @@ def test_a_read_after_moves_that_overlap_is_the_last_frame(pld_ir, tmp_path):
         np.testing.assert_allclose(got[k][:3], corners(k, 10)[:3], atol=1e-6)
 
 
+@pytest.mark.parametrize("first", [True, False], ids=["written first", "written after"])
+def test_what_starts_beside_an_entrance_from_a_side_swells_about_the_middle_as_it_comes_in(pld_ir, tmp_path, first):
+    """While an earlier move goes on: the entrance is already at the start of its way on the frame both start."""
+    s = P.Scene(fps=10)
+    a = P.Square(key="a")
+    s.add(a)
+    both = [P.FadeIn(a, shift=P.UP, run_time=.2).at(.9), P.Indicate(a, run_time=.9).at(.9)]
+    s.play(a.animate(run_time=.7, rate_func=P.linear).shift(P.UP).at(.6), *(both if first else both[::-1]))
+    middle = np.array(_middles(pld_ir, s, tmp_path))[:, 1]
+    np.testing.assert_allclose(middle[9:14], [3 / 7 - 1, 4 / 7 - .5, 5 / 7, 6 / 7, 1], atol=1e-6)
+
+
 def test_a_place_by_a_box_that_turns_in_space_inside_a_turned_figure_is_refused():
     s, a = P.Scene(fps=FPS), _part("a")
     s.add(Figure(a, _part("b", (3, 1))).rotate(.5))

@@ -12,6 +12,7 @@ const AMIRI: u8 = 2;
 const TIRO: u8 = 3;
 const NOTO_BOLD: u8 = 4;
 const NOTO_ITALIC: u8 = 5;
+const GOWUN: u8 = 6;
 
 /// How a request names the file given as `id`.
 fn file(id: u8) -> String {
@@ -25,6 +26,7 @@ fn given() {
         (TIRO, "tests/fonts/TiroDevanagari-subset.ttf"),
         (NOTO_BOLD, "fonts/NotoSans-Bold.ttf"),
         (NOTO_ITALIC, "fonts/NotoSans-Italic.ttf"),
+        (GOWUN, "tests/fonts/GowunBatang-subset.ttf"),
     ] {
         let bytes = std::fs::read(format!("{}/{path}", common::crate_dir())).unwrap();
         add_font([id; 32], &bytes).unwrap();
@@ -197,4 +199,28 @@ fn what_cannot_be_set_is_refused_by_the_files_name() {
     for end in (0..whole.len()).step_by(97) {
         assert!(add_font([9; 32], &whole[..end]).is_err(), "cut at {end}");
     }
+}
+
+#[test]
+fn letters_of_another_script_are_set_apart_as_latin_ones_are_and_joined_ones_are_not() {
+    let near = |a: &[f32], b: &[f32]| a.len() == b.len() && a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-3);
+    // Hangul, Latin and a comma, whose runs the layout shapes apart: every letter and space takes the same.
+    let text = "별이 지는 밤, AVo";
+    let (font, spaced) = (format!("font-family: {}", file(GOWUN)), format!("font-family: {}; letter-spacing: 0.1", file(GOWUN)));
+    let (plain, wide) = (set(&font, text, 400), set(&spaced, text, 400));
+    let place = |c: &palladion_typeset::Item| text[..c.source.0 as usize].chars().count() as f32;
+    let want: Vec<f32> = plain.items.iter().map(|i| i.transform[4] + 0.1 * place(i)).collect();
+    assert!(near(&x_of(&wide), &want), "{:?}\n{want:?}", x_of(&wide));
+    assert!((wide.width - plain.width - 0.1 * (text.chars().count() - 1) as f32).abs() < 1e-3, "{} {}", wide.width, plain.width);
+    // A syllable written as its three letters is one.
+    let (whole, parts) = ("밤이", "\u{1107}\u{1161}\u{11b7}이");
+    assert!(near(&x_of(&set(&spaced, whole, 400)), &x_of(&set(&spaced, parts, 400))), "{:?}", x_of(&set(&spaced, parts, 400)));
+    // Arabic is joined as it is written: what stands as it stood is the words.
+    let (font, spaced) = (format!("font-family: {}", file(AMIRI)), format!("font-family: {}; letter-spacing: 0.1", file(AMIRI)));
+    assert_eq!(x_of(&set(&font, "سلام", 400)), x_of(&set(&spaced, "سلام", 400)));
+    let drawn_out = "سـلـام"; // the join itself, longer
+    assert_eq!(set(&font, drawn_out, 400).items.len(), set(&font, "سلام", 400).items.len() + 2, "it is a letter of this face");
+    assert_eq!(x_of(&set(&font, drawn_out, 400)), x_of(&set(&spaced, drawn_out, 400)));
+    let (font, wide) = (set(&font, "سلام عليكم", 400).width, set(&spaced, "سلام عليكم", 400).width);
+    assert!((wide - font - 0.1).abs() < 1e-3, "{wide} {font}");  // the space alone
 }

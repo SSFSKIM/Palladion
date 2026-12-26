@@ -91,7 +91,7 @@ def _converted(scene, r: Row, *args, **kwargs) -> None:
 
 
 # -- arguments that are gone -------------------------------------------------------------
-_GONE = {  # each argument: why it is gone, and what to write
+GONE = {  # each argument: why it is gone, and what to write
     "frame_clock": ("a scene has one timeline, and plays at its own times", "Leave frame_clock out."),
     "frozen_frame": ("a wait lets its time pass, and what follows a value goes on following it",
                      "Leave frozen_frame out; to hold a thing still, hold the value it follows."),
@@ -105,9 +105,9 @@ class ArgumentGone(DiagnosticError, TypeError):
 def refuse_arguments(name: str, given: dict) -> None:
     """Refuses `name(**given)`: keywords `name` does not take, and what to write for one that is gone."""
     for k in given:
-        if k not in _GONE:
+        if k not in GONE:
             raise TypeError(f"{name}() got an unexpected keyword argument {k!r}")
-        why, fix = _GONE[k]
+        why, fix = GONE[k]
         raise ArgumentGone("MANIM_IDIOM", f"`{name}({k}=...)` is gone: {why}.", *call_site(), fix=fix)
 
 

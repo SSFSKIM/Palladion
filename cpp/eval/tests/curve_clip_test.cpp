@@ -3875,7 +3875,7 @@ TEST(CurveClip, AReusedSamplingIsCutAfreshUnderEachView) {
     return out;
   };
   const auto at1 = drawn_at(1);
-  const EvaluatedPath* first = prep.last->sampling.path.get();
+  const EvaluatedPath* first = prep.last->latest().sampling.path.get();
   ASSERT_NE(first, nullptr);
   const auto at8 = drawn_at(8);
   ASSERT_FALSE(at1.empty());
@@ -3886,7 +3886,7 @@ TEST(CurveClip, AReusedSamplingIsCutAfreshUnderEachView) {
       EXPECT_LE(std::abs(q[0]), 128 * (8.0 * 16 / 9) * (1 + 0x1p-10));
       EXPECT_LE(std::abs(q[1]), 1024 * (1 + 0x1p-10));
     }
-  EXPECT_EQ(prep.last->sampling.path.get(), first);  // sampled once, kept
+  EXPECT_EQ(prep.last->latest().sampling.path.get(), first);  // sampled once, kept
   const EvaluatedScene sc = e->evaluate(e->grid().frame_start(8));
   EXPECT_EQ(sc.nodes[plot].geometry.path.get(), first);
   EXPECT_GT(world_reach(*first, sc.nodes[plot].world)[1], 1e6);  // whole, never cut

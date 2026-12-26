@@ -64,7 +64,7 @@
 # 67: a painted surface: ShaderPoint.PaintedSurface, Shader.lamps, BakedShader.lamps.
 # 68: a shape that turns into another inside the object, an outline the build captures and pairs
 #     (LinearPath.captured, OutlineCapture, OutlineEnd, Baked.outlines), among a Glyph's drawings too (Glyph.outlines), an
-#     alternate's own look (PathLook), a box of one drawing alone (Read.drawing), and a warp that belongs to the drawing it
-#     began on. Morph, MorphData, MorphBake and the property MorphProgress are gone.
+#     alternate's own look (PathLook), a box of one drawing alone (Read.drawing), a warp that belongs to the drawing it
+#     began on, and the widths an outline goes to (PathVerbs.widths_to). Morph, MorphData, MorphBake and the property MorphProgress are gone.
 version = 68
-fingerprint = "769617c0cf88f0d3c96210fd3b8ea8a2ff7690ec98edd0dcd156656e4d5991c5"
+fingerprint = "fec97143fd7ea850b06ece575b82478ce179f1f8d192e7a7b242c8aac3c6405c"

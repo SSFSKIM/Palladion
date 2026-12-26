@@ -15,6 +15,7 @@
 #include "palladion/curve/shape_key.h"
 #include "palladion/eval/outline_capture.h"
 #include "palladion/eval/reads.h"
+#include "../src/scene_impl.h"
 #include "hand_glyphs.h"
 #include "scene_build.h"
 
@@ -699,6 +700,46 @@ TEST(OutlineCapture, AnEndIsAnotherNodesOutlineAtThatInstant) {
   }
 }
 
+TEST(OutlineCapture, AStrokesWidthsGoFromTheOnesToTheOthers) {
+  // Of an even stroke and one whose width changes along it, whichever is the end; and what reaches furthest is by the widest.
+  Film f;
+  auto& s = f.s;
+  const std::vector<V> line{V::MoveTo, V::LineTo, V::LineTo};
+  const auto even = s.path(0, path_data(line, {0, 0, 4, 0, 4, 4}));
+  const auto brush = s.path(0, path_data(line, {0, 1, 4, 1, 4, 5}, {0, 3, 0.5f}));
+  const auto during = f.span(0, 4);
+  const E a = progress(s, during);
+  const auto put = [&](std::uint32_t from, std::uint32_t to) {
+    std::vector<S::PathSourceUnion> k;
+    k.push_back(s.captured({from}, {to}, during, straight(s, a)));
+    return object(s, 0, std::move(k));
+  };
+  const auto nodes = {put(even, brush), put(brush, even), put(brush, brush)};
+  for (const auto n : nodes) s.base(n, P::StrokeWidth, constant({0.1})), s.base(n, P::StrokeOpacity, constant({1}));
+  const auto built = f.built(6);
+  ASSERT_TRUE(built);
+  const auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const std::vector<double> own{0, 1, 2, 3, 3 - 2.5 / 3, 3 - 5 / 3., 0.5};  // at the ends of the curves and at their thirds
+  for (int frame = 0; frame <= 5; ++frame) {
+    const double at = std::min(frame / 4., 1.);
+    const EvaluatedScene here = e->evaluate(frame * s.frame);
+    int which = 0;
+    for (const auto n : nodes) {
+      const EvaluatedPath* path = here.nodes[n].geometry.path.get();
+      ASSERT_TRUE(path && path->widths.size() == own.size()) << frame << " " << which;
+      const double much = which == 0 ? at : which == 1 ? 1 - at : 1;
+      double widest = 1;
+      for (std::size_t i = 0; i < own.size(); ++i) {
+        EXPECT_NEAR(path->widths[i], 1 + (own[i] - 1) * much, 1e-6) << frame << " " << which << " " << i;
+        widest = std::max(widest, path->widths[i]);
+      }
+      EXPECT_GE(stroke_reach(here.nodes[n], impl_of(*e).nodes[n].drawn(here.nodes[n])), 0.05 * widest - 1e-6);
+      ++which;
+    }
+  }
+}
+
 TEST(OutlineCapture, AnEmptyDrawingIsAPoint) {
   // An end whose Choice picks nothing is the point at its node's origin, one without a node the scene's origin, one of an
   // outline without a point the scene's too; a `point` of a group the middle of what it holds.
@@ -1054,10 +1095,6 @@ TEST(OutlineCapture, WhatCannotBeAnEndIsRefusedByName) {
   EXPECT_TRUE(has(refused([](Film& f, R, R a, R b) { change(f, {a}, {b}, 77); }), "'s interval 77 does not exist"));
   EXPECT_TRUE(has(refused([](Film& f, R d, R a, R b) { change(f, {a, 1}, {b}, d); }), "has no drawing that its choice picks with 1"));
   EXPECT_TRUE(has(refused([](Film& f, R d, R a, R) { change(f, {a}, {f.s.group()}, d); }), "is a Group, which has no control points"));
-  EXPECT_TRUE(has(refused([](Film& f, R d, R a, R) {
-                    change(f, {a}, {f.s.path(0, path_data({V::MoveTo, V::LineTo, V::LineTo}, {0, 0, 4, 0, 4, 4}, {1, 0.5, 1}))}, d);
-                  }),
-                  "has a stroke whose width changes along it, which a change of shape does not carry yet"));
   EXPECT_TRUE(has(refused([](Film& f, R d, R a, R b) { change(f, {a}, {.node = b, .choice = 1, .point = true}, d); }),
                   "is a point, which no choice draws"));
   EXPECT_TRUE(has(refused([](Film& f, R d, R a, R b) { change(f, {a}, {.node = b, .move = {f.s.b.constant(1)}}, d); }),

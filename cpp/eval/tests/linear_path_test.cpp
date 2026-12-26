@@ -404,12 +404,13 @@ TEST(PathSwitch, AStrokeWhosePointsMoveReachesByItsWidestToo) {
   const auto e = evaluator(*built);
   ASSERT_TRUE(e);
   const EvaluatedScene at = e->evaluate(0);
-  const double want = stroke_reach(impl_of(*e), at.nodes[fixed], fixed);
+  const auto reach = [&](std::uint32_t i) { return stroke_reach(at.nodes[i], impl_of(*e).nodes[i].drawn(at.nodes[i])); };
+  const double want = reach(fixed);
   EXPECT_GE(want, 0.15 - 1e-6);
   for (const auto i : {each, sum, chosen}) {
     ASSERT_TRUE(at.nodes[i].geometry.path);
     EXPECT_EQ(at.nodes[i].geometry.path->widths, (std::vector<double>{0.5, 3}));
-    EXPECT_EQ(stroke_reach(impl_of(*e), at.nodes[i], i), want);
+    EXPECT_EQ(reach(i), want);
   }
 }
 

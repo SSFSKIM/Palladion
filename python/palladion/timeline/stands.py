@@ -61,10 +61,11 @@ class Stands:
             if one[0] is c:
                 one[2:] = clip, fn, displacement, True
 
-    def wrote(self, item, c) -> None:
+    def wrote(self, item, c, given=None) -> None:
+        """`given`: the change that `c` is what was left of, if it isn't itself (`mapped.left_to`)."""
         if c.form is not None:
             for one in self.forms[id(c.form)].changes:
-                one[5] = one[5] or one[0] is c
+                one[5] = one[5] or one[0] is (given or c)
         how = set()
         if c.prop == "angle":
             how = {TURNED}

@@ -945,18 +945,15 @@ TEST(OwnTime, AChangeOfShapeFromAThingWhoseTimeIsSaidByAnotherIsMadeAfterThatOne
   EXPECT_NEAR(e->time_of(from, sc), 3 * kFlicksPerSecond, 2);
   EXPECT_NEAR(right_of(sc, second), 31, 1e-6);
 
-  // A step is made before any change of shape: one that reads what is in the layer is refused, and one in it doesn't ask for its time.
+  // A step that reads what is in the layer finds it as that change has the layer's time, and one in it doesn't ask for its time.
   for (const bool inside : {true, false}) {
     const auto step = tracker(s, inside ? late : 0);
     s.base(step, P::Value, constant({0, 0}));
     s.step(step, P::Value, two, {read(s, from, C::World, 12, P::Translation, false, inside ? late : 0xFFFFFFFFu).id, s.b.param(2).id});
-    if (inside) {
-      EXPECT_TRUE(build(s));
-      continue;
-    }
-    const auto d = refused(s);
-    ASSERT_TRUE(d.contains("BAKE_INPUT_UNAVAILABLE")) << messages(d);
-    EXPECT_NE(messages(d).find("Mixture (node " + std::to_string(first) + ")"), std::string::npos) << messages(d);
+    const auto shows = square(s, 0, value_of(s, step));
+    const auto stepped = build(s);
+    ASSERT_TRUE(stepped);
+    if (!inside) EXPECT_NEAR(evaluator(*stepped)->evaluate(20 * s.frame).nodes[shows].world[12], 30, 1e-6);
   }
 }
 

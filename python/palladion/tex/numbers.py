@@ -87,6 +87,7 @@ from __future__ import annotations
 import math
 import numbers
 import re
+import warnings
 from dataclasses import replace
 
 import numpy as np
@@ -112,7 +113,7 @@ from .arrangement import GLYPHS, digit_cell, lay_even, lay_out
 from .digits import (EXPRESSIONS, MAX_DIGITS, NUMBERS, NumberFormat, check_range, digits_needed, rounded,
                      slots_for_range)
 from .following import CHOICE, FEATURES, TEXT, TrackerRegisters, compose, group, words
-from .mathtex import MathTex, SingleStringMathTex, _part_finder
+from .mathtex import EM_PER_FONT_SIZE, MathTex, SingleStringMathTex, _part_finder
 from .parts import TexGlyph, TexSelection
 from .resolution import resolve
 from .source import Source
@@ -301,10 +302,10 @@ class DecimalNumber(SingleStringMathTex):
     value. It grows away from `edge_to_fix`, its left edge by default. `unit` is TeX;
     `unit_buff_per_font_unit=.005` sets it a little apart. In a line of words use `P.Readout`.
 
-    Its digits are an equation's. `font=`, `weight=` and `slant=`, as `P.Text` takes them, or
+    Its digits are an equation's. `font=`, `weight=`, `slant=` and `letter_spacing=`, as `P.Text` takes them, or
     `mob_class=P.Text` set it in a text's face and size, each digit as wide as the next, and its
     unit is words: `P.DecimalNumber(v.value, font="fonts/Recoleta.otf", weight=P.BOLD, unit=" °C")`.
-    `P.set_theme(number_font=...)` does it for every number, but for one whose unit is TeX.
+    `P.set_theme(number_font=...)` gives every number a face, but for one whose unit is TeX.
 
     A constant one made with `include_background_rectangle=True` refuses `set_value`: make a new
     number instead."""
@@ -317,14 +318,15 @@ class DecimalNumber(SingleStringMathTex):
                  unit: str | None = None, unit_buff_per_font_unit: float = 0,
                  include_background_rectangle: bool = False, edge_to_fix=LEFT, font_size: float = DEFAULT_FONT_SIZE,
                  stroke_width: float = 0, fill_opacity: float = 1.0, *, value_range=None, font=None,
-                 weight=None, slant: str | None = None, **kwargs):
-        self._words = None
-        if (mob_class, font, weight, slant) == (None,) * 4 and not is_tex(unit) and kwargs.get("engine", "typst") == "typst":
+                 weight=None, slant: str | None = None, letter_spacing: float | None = None, **kwargs):
+        self._words, self._spaced = None, letter_spacing is not None  # `_spaced`: it says itself how its letters stand (`_space_out`)
+        if mob_class is None and font is None and not is_tex(unit) and kwargs.get("engine", "typst") == "typst":
             font = current_theme().number_font
-        if mob_class is Text or (font, weight, slant) != (None, None, None):
+        if mob_class is Text or (font, weight, slant, letter_spacing) != (None,) * 4:
             face = font_of(font or current_theme().font)
             self._KIND, self._words = "text", words(face.family)
-            self._face = dict(font=face, weight=weight or NORMAL, slant=slant or NORMAL, features=FEATURES)
+            self._face = dict(font=face, weight=weight or NORMAL, slant=slant or NORMAL,
+                              letter_spacing=0 if letter_spacing is None else letter_spacing, features=FEATURES)
             mob_class = mob_class or Text
         mob_class = mob_class or MathTex
         if not self._words and mob_class not in (MathTex, SingleStringMathTex):
@@ -978,6 +980,41 @@ class DecimalNumber(SingleStringMathTex):
         room, least = self._slots_room(self._start_value(self.get_value()))
         self._follow.read = True  # of its registers, which a rebuild would replace
         return room, EXPRESSIONS.sub(self._follow.layout.span[1], self._follow.layout.span[0]), least
+
+    def _space_out(self, by: float) -> None:
+        """Its letters as far apart as those of a line of words it stands in (`layout/readout.py`), which adds `by` between
+        two, in em: as a text of its face sets them, or between the digits of an equation. One that says how its own stand
+        keeps them so. Every glyph stays the object it is, with what was done to it."""
+        if not by or self._spaced or self.digit_buff_per_font_unit != DIGIT_BUFF:
+            return
+        _guard_edit(self)
+        if self.include_background_rectangle:
+            raise ValueError(f"P.Readout(letter_spacing={by:g}): {self!r} was made with include_background_rectangle, for the "
+                             "digits as they stand: give the number itself its " + (
+                                 "letter_spacing=" if self._words else "digit_buff_per_font_unit=, or a face and letter_spacing="))
+        follow, glyphs = self.__dict__.get("_follow"), self._glyphs
+        if follow is None:
+            value, anchor = float(self.number), self._kept_point()
+            arranged = value, self._shown(value), anchor
+            before = self._arrange(*arranged)
+        now = _arranged(glyphs)
+        if self._words:
+            self._face = {**self._face, "letter_spacing": by}
+            with warnings.catch_warnings():  # what its face lacks was said where it was made
+                warnings.simplefilter("ignore")
+                self.node.style = replace(self.node.style, font_family=text_style(self._font_size, **self._face).font_family)
+            self.__dict__.pop("_ink", None)
+            self._structure = self._ask_structure()
+            for i, glyph in enumerate(glyphs):
+                glyph.item = self._structure.items[i if follow is None else glyph.slot.items[0][1]]
+        else:
+            self.digit_buff_per_font_unit = DIGIT_BUFF + by * EM_PER_FONT_SIZE
+        if follow is None:  # one that follows a value is laid out where the line keeps its room (`_keep_room`)
+            with settling():
+                for (part, was), (_, to) in zip(before, self._arrange(*arranged), strict=True):
+                    for glyph in part.submobjects:
+                        frame_of(glyph).edit(np.identity(3), None, np.subtract(to, was))
+            self._arranged = {**self._arranged, **_arranged([g for g in glyphs if self._arranged.get(g.index) == now[g.index]])}
 
     def _describe(self) -> str:
         return repr(self.number)

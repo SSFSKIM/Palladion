@@ -23,6 +23,10 @@ ROOT = Path(__file__).resolve().parents[4]
 _sources = cache(B.sources)  # immutable source strings and leaf names; each compile gets a fresh namespace
 MOVED = json.loads(Path(__file__).with_name("base_outcomes.json").read_text())["outcomes"]
 
+# own0833 goes on with a FadeTransform of what a FadeIn changes beside it
+LATER_0833 = ("DiagnosticError", "<own0833>:23: PROPERTY_CONFLICT: FadeIn(...) changes the opacity of Square 'x0' while "
+              "FadeTransform(...) (line 22) changes the object into another")
+
 # (case, remedy, [(written, rewritten), ...] as the refusal's text words it, and the outcome after it:
 # None where it builds, else the later refusal's class and the start of its text)
 EDITS = [
@@ -92,14 +96,11 @@ def test_two_replacements_of_one_source_build_in_either_order(monkeypatch, needs
         _package(monkeypatch, name, source.replace("Parallel(i_a4, i_a5)", order), pld_ir)
 
 
-# Group numbers in the recorded scripts, not line numbers. Four scripts also
-# have conflicting Parallels outside the group (already rejected by the
-# engine on trunk). Separate those too: a valid wire alone isn't a remedy.
-CONFLICTS = {
-    "gen0204": (8,), "gen0309": (3,), "own0063": (5,), "own0152": (8,),
-    "own0183": (5,), "own0311": (3, 10), "own0432": (7,), "own0434": (4,), "own0558": (5,),
-    "own0750": (3,), "own0775": (6, 9), "own0784": (3,),
-}
+# Scripts in which two animations change one opacity at a time, and in which one of the two changes the object into
+# another; of these, the group's number in the recorded script, not a line's. Some also have such Parallels outside the
+# group: separate those too, as a valid wire alone isn't a remedy.
+OVERLAPPING = ["own0063", "own0152", "own0183", "own0311", "own0432", "own0750", "own0784"]
+CONFLICTS = {"gen0204": (8,), "gen0309": (3,), "own0434": (4,), "own0558": (5,), "own0775": (6, 9)}
 
 
 def _package(monkeypatch, name, source, pld_ir):
@@ -111,15 +112,20 @@ def _package(monkeypatch, name, source, pld_ir):
     assert built.returncode == 0, built.stderr
 
 
+@pytest.mark.parametrize("name", OVERLAPPING)
+def test_writers_of_one_property_that_overlap_build_a_package(monkeypatch, needs_solver, name, pld_ir):
+    _package(monkeypatch, name, _sources()[name]["source"], pld_ir)
+
+
 @pytest.mark.parametrize("name", CONFLICTS)
 def test_separating_conflicting_writers_builds_a_package(monkeypatch, needs_solver, name, pld_ir):
     source = _sources()[name]["source"]
     err, _ = _run(monkeypatch, name, source)
-    assert getattr(err, "code", None) == "PROPERTY_CONFLICT" and "Succession" in str(err), str(err)
+    assert getattr(err, "code", None) == "PROPERTY_CONFLICT" and "changes the object into another" in str(err), str(err)
     for n in CONFLICTS[name]:
         source, count = re.subn(rf"i_a{n} = (?:LaggedStart|AnimationGroup)\(", f"i_a{n} = Succession(", source)
         assert count == 1
-    if name in {"gen0204", "own0311", "own0434", "own0775"}:
+    if name in {"gen0204", "own0434", "own0775"}:
         source = source.replace("Parallel(", "Sequential(")
     _package(monkeypatch, name, source, pld_ir)
 
