@@ -25,12 +25,12 @@ struct CardPictures {
     std::uint32_t x = 0, y = 0;             // its first tile, from the picture's first part's corner
   };
   // A line that a card with a shutter is cut along, where another's plane meets its own: by how much it is nearer than that
-  // plane at a place of the picture (x, y, 1), at the shutter's start and at its end, straight on between them. Of a piece
+  // plane at a place of the picture (x, y, 1), at the shutter's start and at its end, straight on between bends. Of a piece
   // only what is nearer is there, or only what is not.
   struct Cut {
     std::array<double, 3> first{}, last{};
     bool nearer = true;
-    std::vector<std::array<double, 3>> moments;  // a moving camera edge: its line at each moment
+    std::vector<std::array<double, 3>> moments;  // where it bends, its line at each moment
   };
   struct Card {
     std::uint32_t card = 0;                 // in the scene

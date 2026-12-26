@@ -35,7 +35,7 @@ struct MomentCard {
 // the same bit are apart: each is asked in its own box of a view's pixels.
 struct LeaningPlane { float4 depth[2]; float4 box; uint bit, pad0, pad1, pad2; };
 // By how much a card is nearer than the plane that it is cut along, times a pixel and 1, at the shutter's start and at its
-// end. The piece is where it is not below 0, or, where first.w is 0, where it is. A moving camera edge
+// end. The piece is where it is not below 0, or, where first.w is 0, where it is. A cut that turns back
 // (last.w set) has its lines at all eight moments straight after these.
 struct CardCut { float4 first, last; };
 // Its place at a moment of the shutter, 0 to 1: straight on between two of the eight, and outside them.
@@ -142,10 +142,7 @@ uint cardWhole(Cards* cards, uint cuts, float2 lo, float2 hi) {
         const float3 a = cut->first.xyz, b = cut->last.xyz;
         const float2 at = float2(dot(a, float3(mid, 1.0)), dot(b, float3(mid, 1.0))), reach = float2(dot(abs(a.xy), half_), dot(abs(b.xy), half_));
         float least = min(at.x - reach.x, at.y - reach.y), most = max(at.x + reach.x, at.y + reach.y);
-        if (cut->first.w == 0.0) {
-            const float was = least;
-            least = -most, most = -was;
-        }
+        const bool nearer = cut->first.w != 0.0;
         if (cut->last.w != 0.0) {
             float4* lines = (float4*)(cut + 1u);
             for (uint j = 0u; j < kMoments; ++j) {
@@ -154,6 +151,10 @@ uint cardWhole(Cards* cards, uint cuts, float2 lo, float2 hi) {
                 least = min(least, midAt - around), most = max(most, midAt + around);
             }
             cut = cut + kMoments / 2u;
+        }
+        if (!nearer) {
+            const float was = least;
+            least = -most, most = -was;
         }
         if (most < 0.0) return 0u;
         if (least <= 0.0) whole = 1u;

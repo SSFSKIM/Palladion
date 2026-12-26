@@ -19,11 +19,12 @@ using Outline = std::vector<std::array<double, 2>>;  // convex, in the picture's
 using Depth = std::array<double, 3>;
 using Back = std::array<double, 9>;  // from a pixel back to the drawing, by columns
 struct Sweep {
-  std::array<Depth, 2> depth{};  // at the shutter's start and end, straight on between them
-  Outline at;                   // bounds every place it passes
+  std::array<Depth, CardPictures::kMoments + 2> depth{};  // first, the eight moments, last
+  Outline at;  // bounds every place it passes
+  void extend();  // from the eight moments to the ends, as the pixels read them
 };
 // Bounds what the frame reads of a drawing's box. The maps are those of its eight moments, mixed before dividing.
-Outline swept(const std::array<double, 4>& box, std::span<const Back> maps, U width, U height);
+Outline swept(const std::array<double, 4>& box, std::span<const Back, CardPictures::kMoments> maps, U width, U height);
 
 struct Piece {
   U card = 0;

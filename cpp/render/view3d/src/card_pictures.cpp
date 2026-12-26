@@ -438,27 +438,27 @@ std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U wid
     const auto& card = scene_cards[c];
     return card.domain == schema::RadiometricDomain::DisplayReferred && !card.content->draws.empty() && (barred.empty() || !barred[c]);
   };
-  // The planes in the two views go straight on to the shutter's ends. Only an order that holds at
-  // both ends can be a chain of ranks. A card that would break it has a plane bit and may be cut.
-  const auto ends = [&](Depth a, Depth b) {
-    const double span = double(seen_at[1]) - seen_at[0];
-    std::array<Depth, 2> out{a, b};
-    if (span > 0)
-      for (std::size_t i = 0; i < 3; ++i) {
-        const double slope = (b[i] - a[i]) / span;
-        out[0][i] -= (seen_at[0] + .5) * slope, out[1][i] += (steps - seen_at[1] - .5) * slope;
-      }
-    return out;
-  };
+  // The chain of ranks must hold throughout, even for a card that comes forward and goes back
+  // between the two views. One that breaks it has a plane bit and may be cut.
   std::vector<card_order::Sweep> lying(shutter ? n : 0);
   if (shutter) {
-    std::array<double, 2> last{INFINITY, INFINITY};
+    std::optional<U> last;
     for (const U c : order) {
       if (leans[c] || !takes(c) || !at[c][seen_at[0]].seen || !at[c][seen_at[1]].seen) continue;
-      const auto z = ends({0, 0, depths[0][c]}, {0, 0, depths[1][c]});
-      lying[c].depth = z;
-      if (z[0][2] > last[0] || z[1][2] > last[1]) leans[c] = true;
-      else last = {z[0][2], z[1][2]};
+      auto& sweep = lying[c];
+      for (U k = 0; k < kMoments; ++k) {
+        const auto m = clip_at(d, c, steps, (k + .5) / kMoments, width, height);
+        sweep.depth[k + 1][2] = m[14] / m[15];
+      }
+      sweep.extend();
+      if (last) {
+        for (std::size_t v = 0; v < 2; ++v) leans[c] = leans[c] || depths[v][c] > depths[v][*last];
+        for (std::size_t i = 0; i < sweep.depth.size(); ++i) {
+          const double z = lying[*last].depth[i][2];
+          if (sweep.depth[i][2] > z + kPlane * std::fabs(z)) leans[c] = true;
+        }
+      }
+      if (!leans[c]) last = c;
     }
   }
   std::erase_if(order, [&](U c) { return bool(leans[c]); });
@@ -493,7 +493,6 @@ std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U wid
       for (U s = 0; s < steps && !a && !b; ++s) b = leaning(d, c, s, width, height);
       if (!a && !b) return;
       moving.views = {(a ? a : b)->depth, (b ? b : a)->depth};
-      lying[c].depth = ends(moving.views[0], moving.views[1]);
       const auto least = [&](const Depth& row) {
         return row[2] + row[0] * box[row[0] < 0 ? 2 : 0] + row[1] * box[row[1] < 0 ? 3 : 1];
       };
@@ -502,11 +501,10 @@ std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U wid
       };
       moving.reference = !a || (alone[c] && b && !shows(*a) && shows(*b)) ? b : a;
       auto& map = moving.reference->map;
-      std::array<Depth, kMoments> z{};
       std::array<bool, 2> changes{}, outside{};
       for (U k = 0; k < kMoments; ++k) {
         const Clip m = clip_at(d, c, steps, (k + .5) / kMoments, width, height);
-        const auto there = bent(map, m, width, height, alone[c], back[k], z[k]);
+        const auto there = bent(map, m, width, height, alone[c], back[k], lying[c].depth[k + 1]);
         if (!there) return void(moving.refused = true);
         moving.bent[k] = *there;
         const Depth near{m[3] - m[2], m[7] - m[6], m[15] - m[14]}, far{m[2], m[6], m[14]};
@@ -516,19 +514,17 @@ std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U wid
           outside[i] |= least(row) < 0 || least(map.keep[i]) < 0;
         }
       }
+      lying[c].extend();
       // Draw all that any moment can see. A moving near or far edge cuts that drawing when it is read,
       // just as another card does. A fixed edge keeps the drawing's own coverage.
       for (std::size_t i = 2; i-- > 0;) {
         if (!changes[i]) continue;
         CardPictures::Cut cut;
-        for (auto line : z) {
-          if (!i) line = {-line[0], -line[1], 1 - line[2]};
-          cut.moments.push_back(line);
-        }
-        for (std::size_t j = 0; j < 3; ++j) {
-          cut.first[j] = 1.5 * cut.moments[0][j] - .5 * cut.moments[1][j];
-          cut.last[j] = 1.5 * cut.moments[kMoments - 1][j] - .5 * cut.moments[kMoments - 2][j];
-        }
+        auto line = lying[c].depth;
+        if (!i)
+          for (auto& r : line) r = {-r[0], -r[1], 1 - r[2]};
+        cut.first = line.front(), cut.last = line.back();
+        cut.moments.assign(line.begin() + 1, line.end() - 1);
         const auto past = [&](const Depth& r) { return r[2] + std::min(0., r[0] * width) + std::min(0., r[1] * height) < 0; };
         if (!outside[i] && !past(cut.first) && !past(cut.last)) continue;
         map.keep.erase(map.keep.begin() + std::ptrdiff_t(i));

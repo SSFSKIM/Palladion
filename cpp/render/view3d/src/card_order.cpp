@@ -57,25 +57,27 @@ bool apart(const Outline& a, const Outline& b) {
   }
   return false;
 }
-Order order_of(const Depth& a, Outline at, const Depth& b, const Outline& other) {
+Outline overlap(Outline at, const Outline& other) {
   if (apart(at, other)) return {};
   const double turn = area(other) < 0 ? -1 : 1;
   for (std::size_t i = 0; i < other.size() && !at.empty(); ++i) {
     const auto &p = other[i], &q = other[(i + 1) % other.size()];
     at = clipped(at, [&](const auto& o) { return turn * ((q[0] - p[0]) * (o[1] - p[1]) - (q[1] - p[1]) * (o[0] - p[0])); });
   }
-  return shows(at) ? sides(a, b, at) : Order{};
+  return shows(at) ? at : Outline{};
 }
 
-// A moving half plane. Keep everywhere it can reach: its middle line, moved out by the most that either
-// end of its motion gains on it anywhere in the polygon. For a line that slides this is its farther place.
+// A moving half plane. Keep everywhere it can reach: its first line, moved out by the most that
+// any of its other places gains on it anywhere in the polygon. For a slide this is its farthest place.
 Outline kept(const Outline& at, const CardPictures::Cut& c) {
   const double sign = c.nearer ? 1 : -1;
-  Depth mid;
-  for (std::size_t k = 0; k < 3; ++k) mid[k] = .5 * (c.first[k] + c.last[k]);
   double more = 0;
-  for (const auto& p : at) more = std::max(more, .5 * std::fabs(of(c.first, p) - of(c.last, p)));
-  return clipped(at, [&](const auto& p) { return sign * of(mid, p) + more; });
+  for (const auto& p : at) {
+    const double first = of(c.first, p);
+    more = std::max(more, sign * (of(c.last, p) - first));
+    for (const Depth& d : c.moments) more = std::max(more, sign * (of(d, p) - first));
+  }
+  return clipped(at, [&](const auto& p) { return sign * of(c.first, p) + more; });
 }
 
 // Only drop a cut if the others imply it throughout the shutter. Their bounds too must hold throughout.
@@ -86,7 +88,11 @@ void prune(Piece& p, const Outline& whole) {
       if (j != i) rest = kept(rest, p.cuts[j]);
     const auto& own = p.cuts[i];
     const double sign = own.nearer ? 1 : -1;
-    if (std::ranges::any_of(rest, [&](const auto& o) { return std::min(sign * of(own.first, o), sign * of(own.last, o)) < 1; })) ++i;
+    const auto needs = [&](const auto& o) {
+      const auto close = [&](const Depth& d) { return sign * of(d, o) < 1; };
+      return close(own.first) || close(own.last) || std::ranges::any_of(own.moments, close);
+    };
+    if (std::ranges::any_of(rest, needs)) ++i;
     else p.cuts.erase(p.cuts.begin() + std::ptrdiff_t(i));
   }
 }
@@ -94,18 +100,21 @@ void prune(Piece& p, const Outline& whole) {
 struct Arranger {
   const std::vector<Sweep>& lying;
   U width, height;
-  std::size_t left;             // pieces that may come of cuts yet
+  std::size_t left;                // pieces that may come of cuts yet
   std::vector<std::size_t> place;  // of the upright ones, by card
   std::vector<Piece> out;
 
-  // Over the swept overlap, a linear depth difference has its extremes at the shutter's ends. For a split,
+  // A depth difference has its extremes at the ends of the intervals that it is linear over. For a split,
   // ask about the whole plane of the splitter, not just the part that has a drawing.
   Order sides_of(const Piece& a, U plane, const Outline* other = nullptr) const {
     Order both;
     if (a.card == plane || a.at.empty()) return both;
-    for (std::size_t v = 0; v < 2; ++v) {
-      const auto &x = lying[a.card].depth[v], &y = lying[plane].depth[v];
-      const Order one = other ? order_of(x, a.at, y, *other) : sides(x, y, a.at);
+    const Outline shared = other ? overlap(a.at, *other) : Outline{};
+    if (other && shared.empty()) return both;
+    const auto &x = lying[a.card].depth, &y = lying[plane].depth;
+    for (std::size_t v = 0; v < x.size() && !(both.before && both.behind); ++v) {
+      if (v && x[v] == x[v - 1] && y[v] == y[v - 1]) continue;
+      const Order one = sides(x[v], y[v], other ? shared : a.at);
       both.before |= one.before, both.behind |= one.behind, both.meet |= one.meet;
     }
     if (both.meet && !both.before && !both.behind) (a.card > plane ? both.before : both.behind) = true;
@@ -221,13 +230,24 @@ struct Arranger {
     // By how much the piece is nearer, in about pixels from where they meet.
     CardPictures::Cut at;
     double most = 0;
-    for (std::size_t v = 0; v < 2; ++v) {
-      auto& d = v ? at.last : at.first;
-      for (std::size_t k = 0; k < 3; ++k) d[k] = lying[p.card].depth[v][k] - lying[plane].depth[v][k];
+    auto line = lying[p.card].depth;
+    for (std::size_t v = 0; v < line.size(); ++v) {
+      auto& d = line[v];
+      for (std::size_t k = 0; k < 3; ++k) d[k] -= lying[plane].depth[v][k];
       most = std::max({most, std::hypot(d[0], d[1]), std::fabs(of(d, {.5 * width, .5 * height})) / (4. * (width + height))});
     }
-    for (auto* end : {&at.first, &at.last})
-      for (double& x : *end) x /= most;
+    for (auto& d : line)
+      for (double& x : d) x /= most;
+    at.first = line.front(), at.last = line.back();
+    for (std::size_t j = 1; j + 1 < line.size(); ++j) {
+      const double t = (double(j) - .5) / CardPictures::kMoments;
+      Depth off;
+      for (std::size_t k = 0; k < 3; ++k) off[k] = line[j][k] - std::lerp(at.first[k], at.last[k], t);
+      if (std::fabs(off[0]) * width + std::fabs(off[1]) * height + std::fabs(off[2]) > 1e-4) {
+        at.moments.assign(line.begin() + 1, line.end() - 1);
+        break;
+      }
+    }
     std::array<Piece, 2> halves{p, p};
     double size[2] = {};
     for (std::size_t side = 0; side < 2; ++side) {
@@ -248,25 +268,24 @@ struct Arranger {
 
 }  // namespace
 
-Outline swept(const std::array<double, 4>& box, std::span<const Back> maps, U width, U height) {
+void Sweep::extend() {
+  constexpr std::size_t n = CardPictures::kMoments;
+  for (std::size_t k = 0; k < 3; ++k) {
+    depth.front()[k] = 1.5 * depth[1][k] - .5 * depth[2][k];
+    depth.back()[k] = 1.5 * depth[n][k] - .5 * depth[n - 1][k];
+  }
+}
+
+Outline swept(const std::array<double, 4>& box, std::span<const Back, CardPictures::kMoments> maps, U width, U height) {
   Outline at{{0, 0}, {double(width), 0}, {double(width), double(height)}, {0, double(height)}};
-  // A side of the box gives a line at each moment, just as a cut does. Bound the line over all the
-  // moments, including the two half steps past the first and last that the reader goes on to.
+  // A side of the box gives a line at each moment, just as a cut does.
   for (std::size_t side = 0; side < 4; ++side) {
-    const auto line = [&](const Back& m) {
-      Depth d;
-      for (std::size_t k = 0; k < 3; ++k) d[k] = (side < 2 ? 1 : -1) * (m[3 * k + side % 2] - box[side] * m[3 * k + 2]);
-      return d;
-    };
-    const Depth first = line(maps.front());
-    double more = 0;
-    for (const auto& p : at) {
-      const auto gain = [&](std::size_t k) { return of(line(maps[k]), p) - of(first, p); };
-      const std::size_t last = maps.size() - 1;
-      for (std::size_t k = 1; k <= last; ++k) more = std::max(more, gain(k));
-      if (last) more = std::max({more, -.5 * gain(1), 1.5 * gain(last) - .5 * gain(last - 1)});
-    }
-    at = clipped(at, [&](const auto& p) { return of(first, p) + more; });
+    Sweep edge;
+    for (std::size_t j = 0; j < maps.size(); ++j)
+      for (std::size_t k = 0; k < 3; ++k)
+        edge.depth[j + 1][k] = (side < 2 ? 1 : -1) * (maps[j][3 * k + side % 2] - box[side] * maps[j][3 * k + 2]);
+    edge.extend();
+    at = kept(at, {edge.depth.front(), edge.depth.back(), true, {edge.depth.begin() + 1, edge.depth.end() - 1}});
   }
   return at;
 }

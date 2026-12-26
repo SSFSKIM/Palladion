@@ -20,17 +20,20 @@ struct Lying {
 struct Scene {
   std::vector<std::array<Lying, 2>> lying;
   std::vector<U> upright, leaning;
+  // Some cards go back as far again between the two views.
+  double bow = 0;
+  double extra(U c, double t) const { return c % 2 ? bow * std::min(.4375, .5 - std::fabs(t - .5)) : 0; }
   // Each rectangle slides from where the views at .25 and .75 have it. The unit square is its drawing.
   std::vector<Sweep> sweeps() const {
     std::vector<Sweep> out;
     for (const auto& [a, b] : lying) {
       auto& s = out.emplace_back();
-      for (std::size_t i = 0; i < 3; ++i)
-        s.depth[0][i] = std::lerp(a.depth[i], b.depth[i], -.5), s.depth[1][i] = std::lerp(a.depth[i], b.depth[i], 1.5);
       std::array<Back, 8> maps{};
       for (std::size_t k = 0; k < 8; ++k) {
         auto& m = maps[k];
         const double f = (double(k) + .5) / 4 - .5;
+        for (std::size_t i = 0; i < 3; ++i) s.depth[k + 1][i] = std::lerp(a.depth[i], b.depth[i], f);
+        s.depth[k + 1][2] += extra(U(out.size() - 1), (double(k) + .5) / 8);
         const double x = std::lerp(a.at[0][0], b.at[0][0], f), y = std::lerp(a.at[0][1], b.at[0][1], f);
         for (std::size_t axis = 0; axis < 2; ++axis) {
           const auto& p = a.at[axis ? 3 : 1];
@@ -39,6 +42,7 @@ struct Scene {
         }
         m[8] = 1;
       }
+      s.extend();
       s.at = swept({0, 0, 1, 1}, maps, W, H);
     }
     return out;
@@ -69,14 +73,22 @@ void check(const Scene& s, const std::vector<Piece>& pieces, std::mt19937& rng, 
       const auto& [a, b] = s.lying[c];
       if (inside(a.at, x - f * (b.at[0][0] - a.at[0][0]), y - f * (b.at[0][1] - a.at[0][1]))) want.push_back(c);
     }
-    const auto depth = [&](U c) { return std::lerp(of(s.lying[c][0].depth, x, y), of(s.lying[c][1].depth, x, y), f); };
+    const auto depth = [&](U c) { return std::lerp(of(s.lying[c][0].depth, x, y), of(s.lying[c][1].depth, x, y), f) + s.extra(c, t); };
     std::ranges::stable_sort(want, [&](U a, U b) { return depth(a) > depth(b); });
     bool near = false;  // so near one another that the two differ
     for (std::size_t i = 1; i < want.size(); ++i) near = near || depth(want[i - 1]) - depth(want[i]) < 1e-3;
     if (near || want.empty()) continue;
     for (const Piece& p : pieces) {
       bool there = std::ranges::find(want, p.card) != want.end();
-      for (const auto& c : p.cuts) there = there && (std::lerp(of(c.first, x, y), of(c.last, x, y), t) >= 0) == c.nearer;
+      for (const auto& c : p.cuts) {
+        double by = std::lerp(of(c.first, x, y), of(c.last, x, y), t);
+        if (!c.moments.empty()) {
+          const double step = t * 8 - .5;
+          const auto j = std::size_t(std::clamp(step, 0., 6.));
+          by = std::lerp(of(c.moments[j], x, y), of(c.moments[j + 1], x, y), step - double(j));
+        }
+        there = there && (by >= 0) == c.nearer;
+      }
       if (there) got.push_back(p.card);
     }
     shared += want.size() > 1;
@@ -118,6 +130,7 @@ TEST(CardOrder, IsThatOfTheDepthsWhereverCardsLie) {
   for (int scene = 0; scene < 60; ++scene) {
     Scene s;
     const U n = 3 + U(scene % 20);
+    if (scene % 8 == 4) s.bow = .55;
     for (U c = 0; c < n; ++c) {
       const bool leans = c % 3 || scene % 4 == 0;
       const double x = W * (.5 + .4 * u(rng)), y = H * (.5 + .4 * u(rng)), a = 60 + 100 * std::fabs(u(rng)), b = 40 + 80 * std::fabs(u(rng)), z = 2 + u(rng);
