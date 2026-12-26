@@ -515,7 +515,7 @@ class Gatherer {
       out.looks.push_back(look(i, p, n));
       const std::uint32_t l = std::uint32_t(out.looks.size() - 1);
       if (p.shader >= 0 && answers_)
-        if (auto call = answers_->call(i, out.frame, {})) out.looks[l].worn = int(out.worn.size()), out.worn.push_back({i, std::move(call), {}});
+        if (auto call = answers_->call(i, now)) out.looks[l].worn = int(out.worn.size()), out.worn.push_back({i, std::move(call), {}});
       if (p.copied >= 0) copied[std::uint32_t(p.copied)].push_back({i, l}), worn[i] = shape;
       else wear(shape, l, i, n.world);
     }
@@ -878,7 +878,7 @@ std::vector<SurfaceAnswer> Gatherer::answers(const Instant& in, std::span<const 
     std::shared_ptr<const SurfaceAnswers::Call> call = worn.call;
     if (const auto& own = in.looks[l].own) {
       const auto [at, fresh] = copies.try_emplace(l);
-      if (fresh) at->second = answers_->call(worn.node, in.frame, *own);
+      if (fresh) at->second = worn.call->with(*own);
       call = at->second;
     }
     if (!parts.empty() && parts.back().call == call && parts.back().count < kAtOnce) ++parts.back().count;

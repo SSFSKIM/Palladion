@@ -1,0 +1,312 @@
+// What surfaces that wear a shader send on to others (C12 N6; eval/sent_light.h): a floor beside a wall, in the sun, seen from above.
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <functional>
+#include <string>
+
+#include "palladion/daemon/jobs/build.h"
+#include "palladion/eval/sent_light.h"
+#include "palladion/ir/container.h"
+#include "scene_build.h"
+
+namespace jobs = palladion::daemon::jobs;
+namespace et = palladion::eval::test;
+namespace ev = palladion::eval;
+namespace ir = palladion::ir;
+namespace S = palladion::schema;
+
+namespace {
+
+using P = S::PropertyId;
+using At = S::ShaderPoint;
+using V3 = std::array<double, 3>;
+using Light = ev::SentLight;
+
+const std::string kLook = R"(import palladion.shader;
+struct Plain : ISurfaceMaterial {
+    struct Params { float3 colour; float metal, rough; float3 light; };
+    static const uint reads = 0u;
+    static Material eval(Params p, MaterialPoint at) { return metalRough(p.colour, p.metal, p.rough).emitting(p.light); }
+};
+struct Halves : ISurfaceMaterial {
+    struct Params { float3 near, far; };
+    static const uint reads = 0u;
+    static Material eval(Params p, MaterialPoint at) { return metalRough(at.position.y < 0.0 ? p.near : p.far, 0.0, 0.5); }
+};
+struct Pictured : ISurfaceMaterial {
+    struct Params { [Color] Tex2D picture; Sampler smp; };
+    static const uint reads = kReadsUv;
+    static Material eval(Params p, MaterialPoint at) { return metalRough(at.sample(p.picture, p.smp).rgb, 0.0, 0.5); }
+};
+struct Row : IDataTexel {
+    struct Params { float3 colour; };
+    typealias Texel = float4;
+    static float4 eval(Params p, uint2 xy, uint2 extent, uint seed) { return float4(p.colour, 1.0); }
+};
+struct Even : ISurfaceMaterial {
+    struct Params { float3 colour; };
+    static const uint reads = 0u;
+    static Material eval(Params p, MaterialPoint at) { return metalRough(p.colour, 0.0, 0.5); }
+};
+struct Clouds : ISurfaceMaterial {
+    struct Params { float3 colour; };
+    static const uint reads = 0u;
+    static Material eval(Params p, MaterialPoint at) {
+        float sum = 0.0;
+        for (int k = 0; k < 1500; ++k) sum += sin(at.own.y * float(k)) * cos(at.own.z + float(k));
+        return metalRough(p.colour * (1.0 + 1e-6 * sin(sum)), 0.0, 0.5);
+    }
+};
+struct Shows : IPaintedSurface {
+    struct Params { float3 dark, lit; };
+    static const uint reads = 0u, lamps = 1u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) { return shown(lerp(p.dark, p.lit, step(light.lamps[0].lit, 0.2, 0.01))); }
+};
+struct Answers : IPaintedSurface {
+    struct Params { float3 colour, own; };
+    static const uint reads = 0u, lamps = 1u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) {
+        return asLight(p.own + p.colour * (light.lamps[0].light * light.lamps[0].lit.value + light.rest + light.around));
+    }
+};
+)";
+
+std::string said(const ir::Diagnostics& d) {
+  std::string s;
+  for (const ir::Diagnostic& x : d.items()) s += std::string(x.code->code) + " " + x.file + ":" + std::to_string(x.line) + " " + x.message + "\n";
+  return s;
+}
+
+struct Room {
+  et::Package s;
+  std::uint32_t wall, sun;
+
+  /// `filled`: something in it asks for the light that things send on.
+  explicit Room(V3 wall_colour, bool filled = true) {
+    const auto lit = s.group(0, S::Embedding::Inherit, S::RadiometricDomain::SceneReferred);
+    const auto sheet = [&](std::vector<double> corners, V3 colour) {
+      S::MeshDataT m;
+      m.positions = std::move(corners), m.indices = {0, 1, 2, 0, 2, 3}, m.uvs = {0, 0, 1, 0, 1, 1, 0, 1};
+      flatbuffers::FlatBufferBuilder fbb;
+      fbb.Finish(S::MeshData::Pack(fbb, &m));
+      const std::uint32_t n = s.mesh(lit);
+      s.pkg->composition->nodes[n]->kind.AsSurface()->source.AsMeshResource()->data =
+          std::make_unique<S::ResourceRef>(s.ref({fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()}));
+      s.base(n, P::BaseColor, et::constant({colour[0], colour[1], colour[2]}));
+      return n;
+    };
+    sheet({-3, -4, 0, 5, -4, 0, 5, 4, 0, -3, 4, 0}, {.6, .6, .6});
+    wall = sheet({-3, -4, 0, -3, 4, 0, -4, 4, 4, -4, -4, 4}, wall_colour);
+    const auto camera = s.camera(lit);
+    s.base(camera, P::Translation, et::constant({0, 0, 14}));
+    s.base(camera, P::ExposureEv100, et::constant({9}));
+    sun = s.light(lit);
+    // Its light comes from its +Z, which is turned about y to lie half way to +X.
+    s.base(sun, P::Rotation, et::constant({0, std::sin(M_PI / 8), 0, std::cos(M_PI / 8)}));
+    s.base(sun, P::Illuminance, et::constant({3000}));
+    if (filled) s.light(lit, S::LightKind::Sky);
+    s.t().root = s.par({s.frames(4)});
+  }
+  std::uint32_t wear(At point, const std::string& type, const std::string& text = kLook) {
+    const std::uint32_t n = s.shader(point, type, text);
+    s.pkg->composition->nodes[wall]->kind.AsSurface()->shader = n;
+    if (point == At::PaintedSurface) s.shader_of(n).lamps = {sun};
+    return n;
+  }
+  void colour(std::uint32_t shader, const std::string& field, V3 v) { s.shader_value(shader, field, {v[0], v[1], v[2]}); }
+
+  std::shared_ptr<const Light> light(unsigned threads = 0, double* seconds = nullptr) {
+    ir::Diagnostics d;
+    std::vector<std::pair<std::string, double>> took;
+    jobs::BuildOptions options;
+    options.threads = threads, options.stage_seconds = &took;
+    const auto built = jobs::build_package(s.wire(), d, options);
+    EXPECT_TRUE(built) << said(d);
+    if (!built) return nullptr;
+    if (seconds)
+      for (const auto& [name, t] : took)
+        if (name == "light") *seconds = t;
+    file = built->file;
+    const auto c = ir::parse_container(built->file, ir::Verify::Full, d);
+    std::string wrong;
+    auto out = ev::held_sent_light(*c, wrong);
+    EXPECT_EQ(wrong, "");
+    return out;
+  }
+  std::vector<std::uint8_t> file;
+};
+
+/// What of a light, red, green and blue, comes back to the floor where `there` says so: the nearer places' most (sent_weight).
+V3 back(const Light& light, Light::Of of, const std::function<bool(V3)>& there = [](V3) { return true; }) {
+  V3 out{};
+  int many = 0;
+  for (double x = -2.75; x < 5; x += .5)
+    for (double y = -3.75; y < 4; y += .5) {
+      if (!there({x, y, 0})) continue;
+      ++many;
+      double all = 0;
+      V3 sum{};
+      for (std::size_t k = 0; k < light.places.size(); ++k) {
+        const V3& at = light.places[k];
+        const double square = std::pow(at[0] - x, 2) + std::pow(at[1] - y, 2) + at[2] * at[2], p = 1 / std::pow(4.5 * double(light.reaches[k]), 2);
+        const double w = p * std::pow(std::max(1 - square * p, 0.), 3);
+        all += w;
+        for (std::size_t l = 0; l < light.lights.size(); ++l)
+          for (std::size_t c = 0; c < 3 && light.lights[l].of == of; ++c) sum[c] += w * double(light.at(0, l, k)[c][0] + light.at(0, l, k)[c][3]);
+      }
+      for (std::size_t c = 0; c < 3; ++c) out[c] += sum[c] / all;
+    }
+  for (double& v : out) v /= many;
+  return out;
+}
+void alike(V3 a, V3 b, double within) {
+  const double most = std::max({b[0], b[1], b[2]});
+  EXPECT_GT(most, 0);
+  for (std::size_t c = 0; c < 3; ++c) EXPECT_NEAR(a[c], b[c], within * most) << a[0] << " " << a[1] << " " << a[2] << ", and " << b[0] << " " << b[1] << " " << b[2];
+}
+constexpr V3 kGrey{.5, .5, .5}, kRed{.7, .05, .04}, kBlue{.05, .1, .7};
+
+TEST(ShaderLight, AShadersColourLightsTheFloorAsAPlainOneDoes) {
+  Room plain(kRed), worn(kGrey), grey(kGrey);
+  const auto n = worn.wear(At::SurfaceMaterial, "Plain");
+  worn.colour(n, "colour", kRed), worn.colour(n, "light", {0, 0, 0});
+  worn.s.shader_value(n, "metal", {0}), worn.s.shader_value(n, "rough", {.5});
+  const auto a = plain.light(), b = worn.light(), c = grey.light();
+  ASSERT_TRUE(a && b && c);
+  alike(back(*b, Light::Of::Lamp), back(*a, Light::Of::Lamp), .01);
+  const auto by_the_wall = [](V3 p) { return p[0] < 0; };
+  const V3 red = back(*b, Light::Of::Lamp, by_the_wall), none = back(*c, Light::Of::Lamp, by_the_wall);
+  EXPECT_GT(red[0], 3 * red[2]);
+  EXPECT_NEAR(none[0], none[2], .05 * none[0]);
+}
+
+TEST(ShaderLight, ItsMetalAndItsOwnLightCountToo) {
+  // The same as numbers of the surface and as the shader's answer.
+  for (const bool shines : {false, true}) {
+    const V3 light = shines ? V3{900, 90, 20} : V3{0, 0, 0};
+    // Without anything else that asks, what gives light is reason enough.
+    Room plain(kRed, !shines), worn(kGrey, !shines);
+    if (shines) plain.s.base(plain.wall, P::Emission, et::constant({light[0], light[1], light[2]}));
+    plain.s.base(plain.wall, P::Metalness, et::constant({.8}));
+    plain.s.base(plain.wall, P::Roughness, et::constant({.4}));
+    const auto n = worn.wear(At::SurfaceMaterial, "Plain");
+    worn.colour(n, "colour", kRed), worn.colour(n, "light", light);
+    worn.s.shader_value(n, "metal", {.8}), worn.s.shader_value(n, "rough", {.4});
+    const auto a = plain.light(), b = worn.light();
+    ASSERT_TRUE(a && b) << shines;
+    alike(back(*b, Light::Of::Lamp), back(*a, Light::Of::Lamp), .02);
+    if (shines) alike(back(*b, Light::Of::Glow), back(*a, Light::Of::Glow), .02);
+  }
+  Room dark(kGrey, false);
+  const auto n = dark.wear(At::SurfaceMaterial, "Halves");
+  dark.colour(n, "near", kRed), dark.colour(n, "far", kBlue);
+  EXPECT_FALSE(dark.light()) << "nothing asks for it";
+}
+
+TEST(ShaderLight, APatternCountsWhereItIs) {
+  Room worn(kGrey);
+  const auto n = worn.wear(At::SurfaceMaterial, "Halves");
+  worn.colour(n, "near", kRed), worn.colour(n, "far", kBlue);
+  const auto light = worn.light();
+  ASSERT_TRUE(light);
+  const V3 near = back(*light, Light::Of::Lamp, [](V3 p) { return p[0] < 0 && p[1] < -1.5; }), far = back(*light, Light::Of::Lamp, [](V3 p) { return p[0] < 0 && p[1] > 1.5; });
+  EXPECT_GT(near[0], 1.5 * near[2]);
+  EXPECT_GT(far[2], 1.5 * far[0]);
+}
+
+TEST(ShaderLight, ATextureCounts) {
+  const auto codes = [](V3 light) {
+    std::array<std::uint8_t, 4> o{0, 0, 0, 255};
+    for (std::size_t k = 0; k < 3; ++k) o[k] = std::uint8_t(std::lround(255 * (1.055 * std::pow(light[k], 1 / 2.4) - .055)));
+    return o;
+  };
+  // An image of red stripes on blue: from afar their mean.
+  std::vector<std::uint8_t> pixels;
+  for (std::uint32_t k = 0; k < 300 * 200; ++k)
+    for (const std::uint8_t c : codes(k % 300 % 2 ? kRed : kBlue)) pixels.push_back(c);
+  Room pictured(kGrey);
+  const auto n = pictured.wear(At::SurfaceMaterial, "Pictured");
+  pictured.s.shader_texture(n, "picture", et::image_data(300, 200, pixels));
+  Room mean({(kRed[0] + kBlue[0]) / 2, (kRed[1] + kBlue[1]) / 2, (kRed[2] + kBlue[2]) / 2});
+  const auto a = pictured.light(), b = mean.light();
+  ASSERT_TRUE(a && b);
+  alike(back(*a, Light::Of::Lamp), back(*b, Light::Of::Lamp), .02);
+  // And one that another shader makes.
+  std::string text = kLook;
+  text.replace(text.find("[Color] Tex2D picture"), 21, "Tex2D picture");
+  Room made(kGrey), red(kRed);
+  const auto row = made.s.shader(At::DataTexel, "Row", text), m = made.wear(At::SurfaceMaterial, "Pictured", text);
+  made.colour(row, "colour", kRed);
+  made.s.shader_texture(m, "picture", {}, row);
+  const auto c = made.light(), e = red.light();
+  ASSERT_TRUE(c && e);
+  alike(back(*c, Light::Of::Lamp), back(*e, Light::Of::Lamp), .01);
+}
+
+TEST(ShaderLight, WhatIsPaintedSendsWhatItShowsInTheLight) {
+  Room plain(kRed), shows(kGrey), answers(kGrey);
+  const auto n = shows.wear(At::PaintedSurface, "Shows");
+  shows.colour(n, "dark", {.02, .02, .3}), shows.colour(n, "lit", kRed);
+  const auto m = answers.wear(At::PaintedSurface, "Answers");
+  answers.colour(m, "colour", kRed), answers.colour(m, "own", {0, 0, 40});
+  const auto a = plain.light(), b = shows.light(), c = answers.light();
+  ASSERT_TRUE(a && b && c);
+  // A plain one mirrors a little of the light besides, which has no colour.
+  alike(back(*b, Light::Of::Lamp), back(*a, Light::Of::Lamp), .1);
+  alike(back(*c, Light::Of::Lamp), back(*a, Light::Of::Lamp), .1);
+  const V3 glow = back(*c, Light::Of::Glow);
+  EXPECT_GT(glow[2], 1);
+  EXPECT_LT(glow[0], .1 * glow[2]);
+  EXPECT_LT(back(*b, Light::Of::Glow)[2], 1e-6) << "a drawing's shade is no light";
+}
+
+TEST(ShaderLight, WhereAShaderHasNoAnswerItsBaseColourStands) {
+  struct Mute final : ev::SurfaceAnswers {
+    struct None final : Call {
+      void at(std::span<const ev::SurfacePoint> points, std::span<ev::SurfaceAnswer> answers) const override {
+        for (std::size_t i = 0; i < points.size(); ++i) answers[i] = {.known = false, .matte = {0, 1, 0}, .glow = {5, 5, 5}, .steps = 9};
+      }
+      std::shared_ptr<const Call> with(std::span<const Own>) const override { return nullptr; }
+    };
+    std::shared_ptr<const Call> call(std::uint32_t, const ev::EvaluatedScene&) override { return std::make_shared<None>(); }
+  };
+  Room worn(kRed);
+  worn.s.base(worn.wall, P::Roughness, et::constant({1}));
+  Room plain(kRed);
+  plain.s.base(plain.wall, P::Roughness, et::constant({1}));
+  worn.colour(worn.wear(At::SurfaceMaterial, "Even"), "colour", kGrey);
+  ASSERT_TRUE(worn.light() && plain.light());
+  ir::Diagnostics d;
+  const auto a = ir::parse_container(worn.file, ir::Verify::Full, d), b = ir::parse_container(plain.file, ir::Verify::Full, d);
+  const auto dumb = ev::bake_sent_light(*a, d, {.answers = [](const auto&, const auto&) { return std::make_unique<Mute>(); }});
+  const auto nobody = ev::bake_sent_light(*a, d), flat = ev::bake_sent_light(*b, d);
+  ASSERT_TRUE(dumb && nobody && flat);
+  EXPECT_EQ(dumb->numbers, flat->numbers);
+  EXPECT_EQ(nobody->numbers, flat->numbers);
+}
+
+TEST(ShaderLight, TheSameOnAnyNumberOfThreadsAndADearShaderIsNoStop) {
+  const auto of = [](unsigned threads, const std::string& type, double* seconds = nullptr, V3 colour = kRed) {
+    Room worn(kGrey);
+    const auto n = worn.wear(At::SurfaceMaterial, type);
+    if (type == "Halves") worn.colour(n, "near", colour), worn.colour(n, "far", kBlue);
+    else worn.colour(n, "colour", colour);
+    EXPECT_TRUE(worn.light(threads, seconds));
+    return worn.file;
+  };
+  for (const std::string type : {"Halves", "Clouds"}) {
+    const auto one = of(1, type);
+    EXPECT_EQ(one, of(3, type)) << type;
+    EXPECT_EQ(one, of(0, type)) << type;
+    EXPECT_NE(one, of(0, type, nullptr, {.6, .3, .1})) << type << ": another number is other light";
+  }
+  Room bare(kGrey);
+  double without = 0, light = 0, dear = 0;
+  bare.light(0, &without), of(0, "Halves", &light), of(0, "Clouds", &dear);
+  std::printf("the light's stage: %.1f ms without a shader, %.1f ms with a light one, %.1f ms with a dear one\n", 1e3 * without, 1e3 * light, 1e3 * dear);
+}
+
+}  // namespace

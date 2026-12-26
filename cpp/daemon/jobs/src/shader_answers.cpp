@@ -98,10 +98,16 @@ class Picture {
     const auto part = [](std::uint32_t k, std::uint32_t n, std::uint32_t of) { return std::array{std::uint32_t(std::uint64_t(k) * n / of), std::uint32_t(std::uint64_t(k + 1) * n / of)}; };
     const auto [x0, x1] = part(x, width_, side(width_, level));
     const auto [y0, y1] = part(y, height_, side(height_, level));
-    const std::uint32_t dx = std::max((x1 - x0) / 4, 1u), dy = std::max((y1 - y0) / 4, 1u);
+    // One of each part of it, anywhere there: at even steps a pattern of fine lines would answer with one of its colours.
+    const std::uint32_t wide = std::max(x1 - x0, 1u), high = std::max(y1 - y0, 1u), across = std::min(wide, 4u), down = std::min(high, 4u);
+    std::uint32_t any = (x * 73856093u) ^ (y * 19349663u) ^ (level * 83492791u);
     Mean mean;
-    for (std::uint32_t v = y0 + dy / 2; v < std::max(y1, y0 + 1); v += dy)
-      for (std::uint32_t u = x0 + dx / 2; u < std::max(x1, x0 + 1); u += dx) mean.add(stored(u, v), color_);
+    for (std::uint32_t j = 0; j < down; ++j)
+      for (std::uint32_t i = 0; i < across; ++i) {
+        any = any * 1664525u + 1013904223u;
+        const std::uint32_t u0 = i * wide / across, u1 = (i + 1) * wide / across, v0 = j * high / down, v1 = (j + 1) * high / down;
+        mean.add(stored(x0 + u0 + (any >> 16) % (u1 - u0), y0 + v0 + (any >> 8 & 0xff) % (v1 - v0)), color_);
+      }
     return mean.of(color_);
   }
 
@@ -135,9 +141,13 @@ shaderc::RunTexture numbers_of(std::shared_ptr<const scene::FieldSample> s, cons
   return out;
 }
 
+using Numbers = std::vector<std::array<double, 4>>;
 struct Call final : eval::SurfaceAnswers::Call {
   std::unique_ptr<W::CheckT> question;
   shaderc::SceneGives gives;
+  std::function<std::shared_ptr<const eval::SurfaceAnswers::Call>(std::span<const eval::SurfaceAnswers::Own>)> again;
+
+  std::shared_ptr<const eval::SurfaceAnswers::Call> with(std::span<const eval::SurfaceAnswers::Own> own) const override { return again(own); }
 
   void at(std::span<const eval::SurfacePoint> points, std::span<eval::SurfaceAnswer> answers) const override {
     std::vector<shaderc::SurfaceAt> to;
@@ -164,21 +174,25 @@ class ShaderStage::Answers final : public eval::SurfaceAnswers {
     for (std::size_t i = 0; i < package.resources.size(); ++i) resources_.try_emplace(package.resources[i].hash, i);
   }
 
-  std::shared_ptr<const eval::SurfaceAnswers::Call> call(std::uint32_t surface, std::int64_t frame, std::span<const Own> own) override {
-    const S::Surface* s = package_.package()->composition()->nodes()->Get(surface)->kind_as_Surface();
-    const auto c = calls_->at(frame, s->shader(), own);
+  std::shared_ptr<const eval::SurfaceAnswers::Call> call(std::uint32_t surface, const eval::EvaluatedScene& now) override {
+    const auto& paints = now.nodes[surface].paints;
+    return paints ? of(surface, std::make_shared<const Numbers>(paints->shader.begin(), paints->shader.end()), {}) : nullptr;
+  }
+
+ private:
+  std::shared_ptr<const eval::SurfaceAnswers::Call> of(std::uint32_t surface, std::shared_ptr<const Numbers> numbers, std::span<const Own> own) {
+    const auto c = calls_->at(surface, *numbers, own);
     if (!c->finite || !eval::on_surface(c->point)) return nullptr;
     if (kept_.size() > 1024) kept_.clear();
-    auto& at = kept_[c->hash];
+    auto& at = kept_[{surface, c->hash}];
     if (at) return at;
     auto made = std::make_shared<detail::Call>();
     made->follows = c->hash;
     made->question = question(*c, made->gives);
+    made->again = [this, surface, numbers](std::span<const Own> other) { return of(surface, numbers, other); };
     if (made->question) at = std::move(made);
     return at;
   }
-
- private:
   /// The moment's question, whose code and textures are the scene's own; null where the build has not that shader.
   std::unique_ptr<W::CheckT> question(const scene::ShaderCall& c, shaderc::SceneGives& gives) {
     const Source* x = stage_.source_of(package_, c);
@@ -234,7 +248,7 @@ class ShaderStage::Answers final : public eval::SurfaceAnswers {
   const std::unique_ptr<scene::MaterialCalls> calls_;
   std::map<ir::Hash, std::size_t> resources_;
   const Resource resource_ = [this](const ir::Hash& r) { return package_.resource(resources_.at(r)); };
-  std::map<ir::Hash, std::shared_ptr<const eval::SurfaceAnswers::Call>> kept_;
+  std::map<std::pair<std::uint32_t, ir::Hash>, std::shared_ptr<const eval::SurfaceAnswers::Call>> kept_;
   std::map<const Source*, std::shared_ptr<const shaderc::Module>> modules_;
   std::map<std::pair<ir::Hash, bool>, std::shared_ptr<const Picture>> pictures_;
 };

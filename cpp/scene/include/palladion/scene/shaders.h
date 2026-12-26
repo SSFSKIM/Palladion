@@ -24,14 +24,16 @@ namespace palladion::scene {
 inline constexpr std::size_t kMostMoments = 48;  // of one shader; more where more than 16 nodes share its code
 std::optional<std::vector<std::shared_ptr<const ShaderCall>>> shader_calls(const eval::SceneEvaluator& scene, ir::Diagnostics& diagnostics);
 
-/// The calls that surfaces' materials make at one frame after another, for who asks no other thing of it. Not for two threads at once.
+/// The calls that surfaces' materials make, for who evaluates the scene by itself and asks no more of it.
 class MaterialCalls {
  public:
+  /// By ShaderValue node, numbers in place of the scene's.
+  using Own = std::pair<std::uint32_t, std::array<double, 4>>;
   /// Null with the diagnostics where the build has not compiled a shader of the scene. It keeps `scene` in view, which outlives it.
   static std::unique_ptr<MaterialCalls> of(const eval::SceneEvaluator& scene, ir::Diagnostics& diagnostics);
   ~MaterialCalls();
-  /// What Shader node `node` is called with at the start of `frame`. `own`: by ShaderValue node, numbers in place of the scene's.
-  std::shared_ptr<const ShaderCall> at(std::int64_t frame, std::uint32_t node, std::span<const std::pair<std::uint32_t, std::array<double, 4>>> own = {});
+  /// Of Surface node `surface`, whose shader has these numbers (EvaluatedNode's paints).
+  std::shared_ptr<const ShaderCall> at(std::uint32_t surface, std::span<const std::array<double, 4>> numbers, std::span<const Own> own = {}) const;
 
  private:
   struct Held;

@@ -238,7 +238,7 @@ class ShaderValues {
  public:
   ShaderValues(const eval::SceneEvaluator::Impl& e, const ShaderPlan& plan) : e_(e) {
     using P = S::PropertyId;
-    std::set<std::pair<std::uint32_t, P>>& read = read_;
+    std::set<std::pair<std::uint32_t, P>> read;  // what a call is made of (Calls)
     for (const ShaderPrep& p : plan.shaders) {
       read.insert({p.node, P::Visible}), read.insert({p.node, P::ShaderReach});
       for (const ShaderPrep::Value& v : p.values) read.insert({v.node, P::ShaderElement});
@@ -276,9 +276,6 @@ class ShaderValues {
     }
     take([&](std::uint32_t node, S::PropertyId id, std::uint32_t x) { return lease.scene().nodes[node][id][x]; });
   }
-
-  /// All that a call is made of, by node and property.
-  const std::set<std::pair<std::uint32_t, S::PropertyId>>& read() const { return read_; }
 
   /// The frames of the first `last` + 1 worth asking about: the ends of the scene and some between, and each clip that a
   /// number follows as it begins and ends, just before, and at seven places inside. No more than `most` of them.
@@ -345,7 +342,6 @@ class ShaderValues {
   }
 
   const eval::SceneEvaluator::Impl& e_;
-  std::set<std::pair<std::uint32_t, S::PropertyId>> read_;  // what a call is made of (Calls)
   std::vector<std::uint32_t> steps_;
 };
 
@@ -463,35 +459,24 @@ std::optional<std::vector<std::shared_ptr<const ShaderCall>>> shader_calls(const
 }
 
 struct MaterialCalls::Held {
-  Held(const eval::SceneEvaluator& s, ShaderPlan p) : scene(s), plan(std::move(p)), values(eval::impl_of(s), plan) {}
-  const eval::SceneEvaluator& scene;
-  const ShaderPlan plan;
-  const ShaderValues values;
-  std::int64_t frame = -1;
-  std::map<std::pair<std::uint32_t, S::PropertyId>, std::array<double, 4>> now;
+  const eval::SceneEvaluator::Impl& scene;
+  ShaderPlan plan;
 };
 MaterialCalls::MaterialCalls(std::unique_ptr<Held> held) : held_(std::move(held)) {}
 MaterialCalls::~MaterialCalls() = default;
 
 std::unique_ptr<MaterialCalls> MaterialCalls::of(const eval::SceneEvaluator& scene, ir::Diagnostics& diagnostics) {
-  auto plan = detail::shader_plan(eval::impl_of(scene), diagnostics);
+  const eval::SceneEvaluator::Impl& e = eval::impl_of(scene);
+  auto plan = detail::shader_plan(e, diagnostics);
   if (!plan) return nullptr;
-  return std::unique_ptr<MaterialCalls>(new MaterialCalls(std::make_unique<Held>(scene, std::move(*plan))));
+  return std::unique_ptr<MaterialCalls>(new MaterialCalls(std::unique_ptr<Held>(new Held{e, std::move(*plan)})));
 }
 
-std::shared_ptr<const ShaderCall> MaterialCalls::at(std::int64_t frame, std::uint32_t node, std::span<const std::pair<std::uint32_t, std::array<double, 4>>> own) {
-  Held& h = *held_;
-  if (h.frame != frame) {
-    h.values.at(h.scene.step_times(frame, {})[0], [&](const detail::PropertyAt& value) {
-      for (const auto& of : h.values.read())
-        for (std::uint32_t x = 0; x < eval::property_info(of.second)->components; ++x) h.now[of][x] = value(of.first, of.second, x);
-    });
-    h.frame = frame;
-  }
-  return detail::material_at(h.plan, node, [&](std::uint32_t of, S::PropertyId id, std::uint32_t x) {
-    if (id == S::PropertyId::ShaderElement)
-      if (const auto i = std::ranges::find(own, of, [](const auto& o) { return o.first; }); i != own.end()) return i->second[x];
-    return h.now.at({of, id})[x];
+std::shared_ptr<const ShaderCall> MaterialCalls::at(std::uint32_t surface, std::span<const std::array<double, 4>> numbers, std::span<const Own> own) const {
+  const eval::NodePrep& p = held_->scene.nodes[surface];
+  return detail::material_at(held_->plan, std::uint32_t(p.shader), [&](std::uint32_t v, S::PropertyId, std::uint32_t x) {
+    if (const auto i = std::ranges::find(own, v, &Own::first); i != own.end()) return i->second[x];
+    return numbers[std::size_t(std::ranges::lower_bound(p.shader_values, v) - p.shader_values.begin())][x];
   });
 }
 

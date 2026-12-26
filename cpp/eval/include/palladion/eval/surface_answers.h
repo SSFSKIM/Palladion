@@ -14,6 +14,7 @@
 namespace palladion::eval {
 
 class SceneEvaluator;
+struct EvaluatedScene;
 
 /// A point of a surface, as a shader is told of one (palladion.shader's MaterialPoint).
 struct SurfacePoint {
@@ -40,6 +41,8 @@ struct SurfaceAnswer {
 /// The shaders of one scene, for one thread at a time.
 class SurfaceAnswers {
  public:
+  /// Numbers of a ShaderValue node in place of the scene's: a copy's own.
+  using Own = std::pair<std::uint32_t, std::array<double, 4>>;
   /// One surface's shader with the numbers and the textures that it has at a moment.
   class Call {
    public:
@@ -48,13 +51,13 @@ class SurfaceAnswers {
     ir::Hash follows;
     /// The answers at so many points, the same whatever was asked before. From any thread.
     virtual void at(std::span<const SurfacePoint> points, std::span<SurfaceAnswer> answers) const = 0;
+    /// The same with a copy's own numbers; null where nothing can be said of it. From the shaders' thread.
+    virtual std::shared_ptr<const Call> with(std::span<const Own> own) const = 0;
   };
-  /// Numbers of a ShaderValue node in place of the scene's: a copy's own.
-  using Own = std::pair<std::uint32_t, std::array<double, 4>>;
 
   virtual ~SurfaceAnswers() = default;
-  /// Of Surface node `surface`, which wears a shader, at `frame`; null where nothing can be said of it.
-  virtual std::shared_ptr<const Call> call(std::uint32_t surface, std::int64_t frame, std::span<const Own> own) = 0;
+  /// Of Surface node `surface`, which wears a shader and is there, as `now` has it; null where nothing can be said of it.
+  virtual std::shared_ptr<const Call> call(std::uint32_t surface, const EvaluatedScene& now) = 0;
 };
 /// Opens those of a package, whose evaluator outlives them; null where they can't be asked.
 using OpenSurfaceAnswers = std::function<std::unique_ptr<SurfaceAnswers>(const ir::Container& package, const SceneEvaluator& scene)>;
