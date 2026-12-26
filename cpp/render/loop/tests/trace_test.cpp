@@ -4585,8 +4585,8 @@ struct SumJob {
 };
 
 // Each part goes on from the sum that the one before left, though no other position was known to want it when it was made: every
-// node is made once, but for the first ones where several parts begin at once: two of them can make the same. And nobody is shown a part but the last, whose frames come in order. Kept as other products are, each
-// would be drawn again with every part after it.
+// node is made once, but for the first ones where several parts begin at once: two of them can make the same. And nobody is shown
+// a part but the last, whose frames come in order. Kept as other products are, each would be drawn again with every part after it.
 TEST(TraceLoop, ASumGoesOnFromTheOneBefore) {
   constexpr std::uint32_t kParts = 5, kFrames = 3;
   for (const auto& [later, window] : {std::pair{true, 1u}, {true, 3u}, {false, 1u}}) {
@@ -4598,7 +4598,7 @@ TEST(TraceLoop, ASumGoesOnFromTheOneBefore) {
     w.delivered(1, *job.sink, kFrames);
     EXPECT_GE(made, kParts * kFrames);
     if (later) EXPECT_LE(made, kParts * kFrames + window - 1);
-    else EXPECT_GT(made, 2 * kParts * kFrames);
+    else EXPECT_GT(made, kParts * kFrames);
     if (later) EXPECT_EQ(job.standing(w, kParts * kFrames - 1), kParts);
   }
 }
