@@ -17,6 +17,7 @@
 #include "palladion/render/rays/met.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/rows/rows.h"
+#include "palladion/render/shapes/groups.h"
 #include "palladion/render/shadows/shadows.h"
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/lit.h"
@@ -324,7 +325,7 @@ std::string refusal(const scene::FrameDescription& d) {
   has(s.lamps.size() > ir::kMostLampBits && std::ranges::any_of(s.lamps, [](const scene::Lamp& l) { return !l.stands_in.empty(); }), "a lamp that stands in a thing beside more than 64 lamps");
   has(some([](const scene::Draw3& w) { return w.shader != nullptr; }), "a surface with a shader of the package");
   has(some([](const scene::Draw3& w) { return w.lines.has_value(); }), "lines on a surface");
-  has(some([](const scene::Draw3& w) { return w.kind == scene::Draw3::Kind::Kernel && exprnodes::leaf_steps(w.kernel) > 1; }), "a surface that changes its shape while the shutter is open");
+  has(some([](const scene::Draw3& w) { return (w.kind == scene::Draw3::Kind::Kernel && exprnodes::leaf_steps(w.kernel) > 1) || (w.kind == scene::Draw3::Kind::Shape && shapes::steps_of(*w.shape) > 1); }), "a surface that changes its shape while the shutter is open");
   has(d.overlay.size() > 1 && steps_of(d).size() > 1, "drawings that move over 3D that moves, while the shutter is open");  // one view stands under all of the overlay's steps
   if (what.empty()) return "";
   std::string all = "ALL_LIGHT_UNSUPPORTED: all the light isn't followed yet in a frame with ";

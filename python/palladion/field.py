@@ -508,8 +508,9 @@ class Field(AlongSamples):
     **Where the numbers are from** says `source="ETOPO 2022, NOAA"`, or a `P.Source`, and `unit="m"` what they are counted in, of
     several columns `unit=dict(heat="K")`: the storyboard lists them, and nothing drawn depends on them.
 
-    **As land in 3D** its heights go into a mesh, since the formula of a surface can't yet read a field from point to point, nor
-    can the rows that place copies:
+    **As land in 3D** the formula of a surface reads it at each of its points, `P.ParametricSurface(lambda u, v: (u, v,
+    .01 * relief(u, v)), u_range=(-180, 180), v_range=(-90, 90))`. Where its colours go by the numbers, or things are to stand
+    on it, its heights go into a mesh; the rows that place copies can't read a field yet:
 
         x, y = np.meshgrid(np.linspace(-180, 180, 361), np.linspace(-90, 90, 181))
         at = np.arange(x.size).reshape(x.shape)

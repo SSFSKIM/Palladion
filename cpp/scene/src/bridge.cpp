@@ -610,6 +610,8 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
         S::MeshGeometryT g;
         g.mesh = std::make_unique<S::Hash256>(hash256(r.mesh));
         draw->geometry.Set(std::move(g));
+      } else if (r.kind == Draw3::Kind::Shape) {
+        throw std::invalid_argument("a snapshot holds no mesh whose points are given over time");
       } else {
         const Kernel& k = r.kernel;
         S::KernelGeometryT g;

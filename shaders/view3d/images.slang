@@ -4,7 +4,7 @@
 // The colours of a lit surface go in as stated and come out as light.
 //
 // A draw's images are entries among the draws' records (abi.h, ImageHead and SurfaceImage): the first is of what its
-// corners hold, and one follows for each kind in meta.x and then in its own `kinds`, in the order of the kinds, one for the lines, and those of the
+// corners hold, and one follows for each kind in meta.x and then in its own furtherKinds, in the order of the kinds, one for the lines, and those of the
 // cutters that take part of it away. A draw without images has the first one, too, where kFlagMore or kFlagOpened is set.
 #pragma once
 #include "palladion/light_colour.slang"
@@ -68,8 +68,8 @@ PER_PIXEL uint cutCover(Look d, DrawRec* draws, Corners t, uint2 pixel, float2 s
     const ImageHead head = *(ImageHead*)entry;
     const SurfaceImage m = entry[countbits(d.meta.x >> 2 & kImageKinds)];  // the last kind
     const uint set = m.bits & 1u;
-    const float2 a = cornerUv(head, t.vertices, t.at.x, set), b = cornerUv(head, t.vertices, t.at.y, set) - a,
-                 c = cornerUv(head, t.vertices, t.at.z, set) - a;
+    const float2 a = cornerUv(head, t.at.x, set), b = cornerUv(head, t.at.y, set) - a,
+                 c = cornerUv(head, t.at.z, set) - a;
     float3 wx, wy;
     sharesAt(t, float2(pixel) + 0.5, size, wx, wy);
     // A sample stands for a square of half a pixel's side.
@@ -95,14 +95,14 @@ PER_PIXEL uint cutCover(Look d, DrawRec* draws, Corners t, uint2 pixel, float2 s
 PER_PIXEL uint openCover(Look d, DrawRec* draws, Corners t, uint2 pixel, float2 size) {
     SurfaceImage* entry = entriesOf(d, draws);
     const ImageHead head = *(ImageHead*)entry;
-    entry = entry + 1u + countbits(d.meta.x >> 2 & kImageKinds) + countbits(head.kinds >> 1) + (head.after & 1u);
+    entry = entry + 1u + countbits(d.meta.x >> 2 & kImageKinds) + countbits(furtherKinds(head)) + (head.bits & kHeadLines);
     const CutterShapes shapes = *(CutterShapes*)entry;
     CutterPlace* places = (CutterPlace*)(entry + 1);
     float3 wx, wy;
     sharesAt(t, float2(pixel) + 0.5, size, wx, wy);
     const float3 px = t.pa * wx.x + t.pb * wx.y + t.pc * wx.z, py = t.pa * wy.x + t.pb * wy.y + t.pc * wy.z;
     uint cover = 15u;
-    for (uint c = 0u; c < head.after >> 1 && cover != 0u; ++c) {
+    for (uint c = 0u; c < (head.bits >> kHeadCuts & 7u) && cover != 0u; ++c) {
         const CutterPlace to = places[c];
         const CutterTakes takes = cutterTakes(shapes.shape[c], to, t.pa, t.pb, t.pc, px, py);
         for (uint s = 0u; s < 4u; ++s)
@@ -147,21 +147,22 @@ PER_PIXEL bool wearImagesAt(inout Look d, Placed place, DrawRec* draws, Corners 
 
     SurfaceImage* entry = entriesOf(d, draws);
     const ImageHead head = *(ImageHead*)entry;
-    if ((head.kinds & 1u) != 0u) {  // past its edge a face of the box goes on to where the next one's points lie the same way
+    if ((head.bits & kHeadSky) != 0u) {  // past its edge a face of the box goes on to where the next one's points lie the same way
         const SurfaceImage m = entry[1];
         d.base.rgb = toLight(d.emission.rgb * skyAlong(m, t.point(past), t.point(wx), t.point(wy)));  // radiance, as it was stated
         return false;
     }
     if (head.value != 0u) {
-        const float3 n = float3(asfloat(t.vertices[head.value + head.stride * t.at.x]), asfloat(t.vertices[head.value + head.stride * t.at.y]),
-                                asfloat(t.vertices[head.value + head.stride * t.at.z]));
+        const uint apart = head.bits >> kHeadStride & 0xffu;
+        const float3 n = float3(asfloat(t.vertices[head.value + apart * t.at.x]), asfloat(t.vertices[head.value + apart * t.at.y]),
+                                asfloat(t.vertices[head.value + apart * t.at.z]));
         const float at = saturate(dot(n, w) * head.scale + head.shift) * 255.0;
         const uint i = min(uint(at), 254u);  // tier1_geometry.slang's colours: 256, four to a record
         d.base.rgb = lerp(draws[d.meta.w + (i >> 2)].mvp[i & 3u].rgb, draws[d.meta.w + (i + 1u >> 2)].mvp[i + 1u & 3u].rgb, at - float(i));
     }
     if (head.color != 0u) {
-        const float4 c = cornerColour(t.vertices + head.color, t.at.x) * w.x + cornerColour(t.vertices + head.color, t.at.y) * w.y +
-                         cornerColour(t.vertices + head.color, t.at.z) * w.z;
+        const float4 c = cornerColour(head.skin + head.color, t.at.x) * w.x + cornerColour(head.skin + head.color, t.at.y) * w.y +
+                         cornerColour(head.skin + head.color, t.at.z) * w.z;
         d.base.rgb *= c.rgb;
         if ((d.meta.x & 1u) != 0u) d.base.a *= c.a;
     }
@@ -170,13 +171,14 @@ PER_PIXEL bool wearImagesAt(inout Look d, Placed place, DrawRec* draws, Corners 
     float2 uv = 0.0, ux = 0.0, uy = 0.0;
     // The cut's entry is the last of the flags' kinds, and nothing here reads it.
     const uint told = d.meta.x >> 2 & kImageKinds;
-    for (uint kinds = head.kinds == 0u ? told & ~kCutKind : told | head.kinds; kinds != 0u; kinds &= kinds - 1u) {
+    const uint further = furtherKinds(head);
+    for (uint kinds = further == 0u ? told & ~kCutKind : told | further; kinds != 0u; kinds &= kinds - 1u) {
         const SurfaceImage m = *++entry;
         if ((kinds & ~(kinds - 1u)) == kCutKind) continue;
         if ((m.bits & 1u) != have) {
             have = m.bits & 1u;
-            const float2 a = cornerUv(head, t.vertices, t.at.x, have), b = cornerUv(head, t.vertices, t.at.y, have) - a,
-                         c = cornerUv(head, t.vertices, t.at.z, have) - a;
+            const float2 a = cornerUv(head, t.at.x, have), b = cornerUv(head, t.at.y, have) - a,
+                         c = cornerUv(head, t.at.z, have) - a;
             uv = a + b * w.y + c * w.z;
             ux = b * wx.y + c * wx.z, uy = b * wy.y + c * wy.z;
         }
@@ -193,10 +195,14 @@ PER_PIXEL bool wearImagesAt(inout Look d, Placed place, DrawRec* draws, Corners 
                 break;
             case ImageKind::Normal: {
                 const float3 lean = c.rgb * 2.0 - 1.0;
-                const float4 a = cornerTangent(head, t.vertices, t.at.x), b = cornerTangent(head, t.vertices, t.at.y),
-                             e = cornerTangent(head, t.vertices, t.at.z);
+                float4 a;
+                float3 on;
+                if (hasTangents(head)) {
+                    a = cornerTangent(head, t.vertices, t.at.x);
+                    on = a.xyz * w.x + cornerTangent(head, t.vertices, t.at.y).xyz * w.y + cornerTangent(head, t.vertices, t.at.z).xyz * w.z;
+                } else a = triangleTangent(head, t, have), on = a.xyz;
                 // In the scene, so that a surface that is stretched unevenly leans as far as another.
-                const float3 upright = t.normal(w), on = a.xyz * w.x + b.xyz * w.y + e.xyz * w.z;
+                const float3 upright = t.normal(w);
                 const float3 up = normalize(place.normal(upright));
                 float3 along = place.way(on);
                 along -= up * dot(up, along);
@@ -229,10 +235,10 @@ PER_PIXEL bool wearImagesAt(inout Look d, Placed place, DrawRec* draws, Corners 
             default: break;
         }
     }
-    if ((head.after & 1u) != 0u) {  // a formula's, whose u and v are one set
-        const SurfaceLines l = *(SurfaceLines*)(entriesOf(d, draws) + 1 + countbits(d.meta.x >> 2 & kImageKinds) + countbits(head.kinds >> 1));
-        const float2 a = cornerUv(head, t.vertices, t.at.x, 0u), b = cornerUv(head, t.vertices, t.at.y, 0u) - a,
-                     c = cornerUv(head, t.vertices, t.at.z, 0u) - a;
+    if ((head.bits & kHeadLines) != 0u) {  // a formula's, whose u and v are one set
+        const SurfaceLines l = *(SurfaceLines*)(entriesOf(d, draws) + 1 + countbits(d.meta.x >> 2 & kImageKinds) + countbits(furtherKinds(head)));
+        const float2 a = cornerUv(head, t.at.x, 0u), b = cornerUv(head, t.at.y, 0u) - a,
+                     c = cornerUv(head, t.at.z, 0u) - a;
         // Lines run on past the triangle's edge, or they would break where two meet. Where a triangle is seen so much from
         // the side that this leads far, they are too close to be seen.
         const float2 at = (a + b * past.y + c * past.z) * l.every + l.from;

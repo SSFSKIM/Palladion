@@ -136,15 +136,19 @@ inline constexpr std::uint32_t kAddressWords = 64;  // a group's
 // images.slang: a draw's images are entries of this size among the step's records, the first of them what its corners hold,
 // then its images in the order of their kinds, then its lines.
 struct ImageHead {
-  std::uint32_t uv[2], tangent;  // in words from the draw's vertices
+  std::uint32_t uv[2], tangent;  // in words from `skin`
+  std::uint32_t color;           // likewise linear r, g, b and opacity at each corner, or 0
   std::uint32_t across, down;    // the samples of a formula's grid; 0 for a mesh
-  std::uint32_t after;           // what comes after the images: 1 for SurfaceLines, and twice as many as there are cutters for
-                                 // the shapes of those that take part of the draw away, with as many CutterPlaces
-  std::uint32_t color;           // as uv: linear r, g, b and opacity at each corner, or 0
-  std::uint32_t value, stride;   // as uv: a number at each corner, this many words apart, that the surface's colour follows; or 0
-  float scale, shift;            // which make its place in the colours of it
-  std::uint32_t kinds;           // 1 where its image is a sky's (scene::shows_sky); and 1 << the kind of each of its images after Cut
+  std::uint64_t skin;            // of a mesh the address of what lies on it, which only an attempt's CPU work knows
+  std::uint32_t value;           // in words from the draw's vertices: a number at each corner that the surface's colour follows; or 0
+  std::uint32_t bits;            // kHead...
+  float scale, shift;            // of the number: which make its place in the colours of it
 };
+// Whether SurfaceLines come after the images; whether its image is a sky's (scene::shows_sky); from kHeadCuts on how many cutters
+// take part of the draw away, whose shapes come after those with as many CutterPlaces; from kHeadStride on how many words the
+// numbers are apart; and from kHeadLater on, 1 for the first kind of image after Cut, those of its images whose kind a look's flags
+// have no room for.
+inline constexpr std::uint32_t kHeadLines = 1, kHeadSky = 2, kHeadCuts = 2, kHeadStride = 8, kHeadLater = 16;
 struct SurfaceImage {
   float u[3], strength, v[3];
   std::uint32_t bits;
@@ -169,7 +173,7 @@ struct RayImage {
   SurfaceImage image;
   std::uint64_t mesh;         // its range's address; 0 for a formula
   std::uint32_t uv, indices;  // in words from there; of a formula, whether its triangles wind the other way about
-  std::uint32_t across, down, more;
+  std::uint32_t across, down, more;  // down: of a mesh 0, or where its vertices are elsewhere scene::Shape::uv_area's bits, which are not 0
   float opacity;
 };
 static_assert(sizeof(RayImage) == 80);

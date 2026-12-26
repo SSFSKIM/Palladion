@@ -17,6 +17,7 @@
 #include "film_looks.h"
 #include "loop_request.h"
 #include "mixed.h"
+#include "palladion/daemon/jobs/build.h"
 #include "palladion/media/footage.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/media/sink.h"
@@ -359,7 +360,9 @@ class LoopChunks final : public ChunkPath {
     s.draws_3d = of.facts.draws_3d, s.scene = package;
     source::SceneWorkers::Ahead ahead;
     if (described) ahead = [described, package](std::int64_t frame) { return described(package, frame); };
-    s.open = [scenes, package, of, brought = brought[package], ahead = std::move(ahead)] { return scenes->get(package, of, brought, ahead); };
+    source::Brought brings = brought[package];
+    brings.blobs = jobs::blobs_at(a_.q.roots.blobs);
+    s.open = [scenes, package, of, brought = std::move(brings), ahead = std::move(ahead)] { return scenes->get(package, of, brought, ahead); };
     return s;
   }
   // One more, a shot of its own, or a passage with the shots whose pictures it shows; the film's positions now.

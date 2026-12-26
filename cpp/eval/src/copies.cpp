@@ -107,6 +107,9 @@ bool check_copies(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostic
         refuse(ir::code("NOT_DRAWN_YET"), i, "is a surface given by a formula below " + named(*comp, std::uint32_t(over[i])) +
                                                  ", and only meshes can be copied yet: solids, models, curves through points");
     }
+    if (const S::Surface* f = n.kind_as_Surface(); over[i] >= 0 && f && f->source_as_SampledMesh())
+      refuse(ir::code("NOT_DRAWN_YET"), i, "is a mesh whose points are given over time below " + named(*comp, std::uint32_t(over[i])) +
+                                               ", and only meshes that keep their shape can be copied yet");
     const S::Copies* c = n.kind_as_Copies();
     if (!c) continue;
     const S::Table* t = c->table() < count ? nodes->Get(c->table())->kind_as_Table() : nullptr;

@@ -226,7 +226,7 @@ table Tier1Draw {
   material:Material (id: 4);
   translucent:bool (id: 5);
   domain:RadiometricDomain (id: 6);
-  /// Draw back faces too (Surface.double_sided); otherwise back faces are culled.
+  /// Draw back faces too (Surface.double_sided, or closed and with the camera in it); otherwise back faces are culled.
   double_sided:bool (id: 7);
   /// Throws a shadow: Surface.casts_shadows, and false for a DisplayReferred draw.
   casts_shadows:bool (id: 8);

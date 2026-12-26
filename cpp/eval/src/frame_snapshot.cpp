@@ -108,6 +108,7 @@
 
 #include "palladion/eval/curve_clip.h"
 #include "palladion/eval/finish.h"
+#include "palladion/eval/inside.h"
 #include "palladion/eval/loose_curves.h"
 #include "palladion/ir/draw_groups.h"
 #include "palladion/ir/hash.h"
@@ -1152,10 +1153,20 @@ class Realizer {
       d->material->roughness = 0;
       d->material->emission = std::make_unique<S::Vec3f>(0, 0, 0);
     }
-    d->double_sided = p.double_sided;
+    d->double_sided = p.double_sided || (p.closed && holds_camera(i));
     d->casts_shadows = p.casts_shadows && d->domain == S::RadiometricDomain::SceneReferred;
     d->glass = d->translucent && d->domain == S::RadiometricDomain::SceneReferred && e_.never_opaque(i);
     return d;
+  }
+
+  /// Whether the camera is in the box round node i at a step of the frame (inside.h).
+  bool holds_camera(std::uint32_t i) const {
+    const std::uint32_t cam = std::uint32_t(e_.camera);
+    for (std::size_t k = 0; k < steps_.size(); ++k) {
+      const EvaluatedNode &n = steps_.node(k, i), &c = steps_.node(k, cam);
+      if (holds_eye(prep(i).closed_in(n), n.world, eye_box(c, c.world, prep(cam).projection, e_.frame_size))) return true;
+    }
+    return false;
   }
 
   /// Node i's transform at the opening in the frame of its ancestor `root`: the local transforms
