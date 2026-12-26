@@ -16,6 +16,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 from scipy.sparse import coo_matrix, diags
+from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 import body as B
@@ -281,18 +282,44 @@ class Collar:
     """Where the head ends and what is worn below it begins, on the figure `M` and on the head `HM` that was generated close: the shortest way round the
     neck that keeps to creases and to where the colour changes. What is below is the body's, so that two pictures of one collar never lie in each other."""
 
-    def __init__(self, M, HM, face, top, height):
-        """`top(X)`: above 0 where the head's mesh may be the one that shows."""
+    def __init__(self, M, HM, face, top, hair, height):
+        """`top(X)`: above 0 where the head's mesh may be the one that shows; `hair(mesh)`: how much like hair each point is."""
         self.face, self.height, self.chin, L = face, height, face.at[152][2], face.at
         self.bare = np.median(W._lab(face.colours[face.skin > .9]), 0)
         self.heads, self.trees = {}, {}
-        over = lambda X, t: (X[:, 2] > L[14][2]) & (t > 0)  # noqa: E731
-        t = top(M.P)
-        self._cut("M", M, over(M.P, t), t < 0)
-        d, t = self.far(HM.P, "M"), top(HM.P)
-        self._cut("HM", HM, over(HM.P, t) | (d > .012 * height) & (t > 0), (t < 0) | (d < -.012 * height))
+        over = lambda X, t: (self.below(X) < -.2 * (L[14][2] - L[152][2])) & (t > 0)  # noqa: E731
+        t = top(HM.P)
+        self._cut("HM", HM, over(HM.P, t), t < 0, hair)
+        d, t = self.far(M.P, "HM"), top(M.P)
+        self._cut("M", M, over(M.P, t) | (d > .006 * height) & (t > 0), (t < 0) | (d < -.006 * height), hair)
 
-    def _cut(self, which, m, head, body):
+    def below(self, X):
+        """How far places are under the line from the chin up to the nape, where collars stand higher."""
+        L = self.face.at
+        front, back = L[152], L[[234, 454]].mean(0)
+        return front[2] + (L[2][2] - front[2]) * np.clip((X[:, 1] - front[1]) / (back[1] - front[1]) - .1, 0, 1) - X[:, 2]
+
+    def grown(self, m, hair):
+        """The hair of a mesh as far as it hangs together with that of the scalp: a white shirt is like white hair."""
+        A, lab = S.joined(m).tocoo(), W._lab(face_colours(m))
+        step = np.linalg.norm((lab[A.row] - lab[A.col]) / (1.6, 1, 1), axis=1) > 5
+        edge = np.bincount(A.row, step, len(m.P)) > 0  # it doesn't grow over a border of colours
+        ok = (hair > .6) & ~edge
+        _, of = connected_components(coo_matrix((ok[A.row] & ok[A.col], (A.row, A.col)), A.shape), directed=False)
+        seeds = ok & (m.P[:, 2] > self.face.at[10][2])
+        if not seeds.any():
+            return 0 * hair
+        size = np.bincount(of[seeds], minlength=of.max() + 1)
+        on = np.isin(of, np.nonzero(size > .1 * seeds.sum())[0]) & ok
+        A = A.tocsr()
+        for _ in range(3):
+            on = on | (A @ on.astype(float) > 0) & (hair > .3)
+        return hair * on
+
+    def _skin(self, lab):
+        return np.clip(1.6 - np.linalg.norm((lab - self.bare) / (40, 11, 11), axis=1), 0, 1)
+
+    def _cut(self, which, m, head, body, hair):
         from scipy.sparse.csgraph import breadth_first_order, maximum_flow
 
         T, lab = S.triangles(m)[0], W._lab(face_colours(m))
@@ -303,7 +330,8 @@ class Collar:
         far = np.linalg.norm(v, axis=1) + 1e-9
         alike = np.exp(-(np.linalg.norm((lab[a] - lab[b]) / (1.6, 1, 1), axis=1) / 9) ** 2)
         flat = np.exp(-(np.maximum(-((N[b] - N[a]) * v).sum(1) / far, 0) / .35) ** 2)
-        jaw = 1 + 4 * np.clip((m.P[E, 2].mean(1) - self.chin + .012 * self.height) / (.008 * self.height), 0, 1)  # not along the jaw's own crease
+        below = self.below(m.P)
+        jaw = 1 + 2 * np.clip((.010 * self.height - below[E].mean(1)) / (.008 * self.height), 0, 1)  # not along the jaw's own crease
         w = far * (.05 + .95 * alike * flat) * jaw
         at = np.where(head, 0, np.where(body, 1, 2))
         free = np.nonzero(at == 2)[0]
@@ -312,6 +340,17 @@ class Collar:
         k = (i != j) & ~((i < 2) & (j < 2))
         w = np.maximum((w[k] / np.median(far) * 1000).astype(np.int32), 1)
         G = coo_matrix((np.r_[w, w], (np.r_[i[k], j[k]], np.r_[j[k], i[k]])), (len(free) + 2,) * 2, dtype=np.int32).tocsr()
+        # What is bare would rather be the head's, what is worn below the chin the body's: so much for each centimetre of it.
+        area = np.bincount(T.ravel(), np.repeat(np.linalg.norm(np.cross(m.P[T[:, 1]] - m.P[T[:, 0]], m.P[T[:, 2]] - m.P[T[:, 0]]), axis=1) / 6, 3), len(m.P))[free]
+        skin, low = self._skin(lab[free]), np.clip(below[free] / (.010 * self.height), 0, 1)
+        much = area * 50 / np.median(far) * 1000
+        to0, to1 = (np.r_[0, 0, much * x].astype(np.int32) for x in (skin * low, (1 - skin) * (1 - .8 * self.grown(m, hair(m))[free]) * low))
+        node = np.arange(len(free) + 2)
+        G = G + coo_matrix((np.r_[to0, to1], (np.r_[0 * node, node], np.r_[node, 0 * node + 1])), G.shape, dtype=np.int32).tocsr()
+        G.sum_duplicates()
+        G.setdiag(0)
+        G.eliminate_zeros()
+        G = G.astype(np.int32)
         left = G - maximum_flow(G, 0, 1).flow
         left.data[left.data < 0] = 0
         left.eliminate_zeros()
@@ -331,11 +370,9 @@ class Collar:
 
     def of(self, m, which, hair):
         """What of a mesh is worn there and stands on the shoulders, 0 to 1."""
-        skin = np.clip(1.6 - np.linalg.norm((W._lab(face_colours(m)) - self.bare) / (40, 11, 11), axis=1), 0, 1)
-        x = self.far(m.P, which)
-        long = np.mean(hair[np.abs(x) < .008 * self.height] > .6) > .25  # hair that goes over the border; a white shirt is like white hair too
-        out = np.clip(.5 - x / (.006 * self.height), 0, 1) * (1 - skin) * (1 - np.clip(hair * 1.5, 0, 1) * long)
-        out *= np.clip((self.chin + .005 * self.height - m.P[:, 2]) / (.02 * self.height), 0, 1)
+        skin = self._skin(W._lab(face_colours(m)))
+        out = np.clip(.5 - self.far(m.P, which) / (.006 * self.height), 0, 1) * (1 - skin) * (1 - np.clip(self.grown(m, hair) * 1.5, 0, 1))
+        out *= np.clip((self.below(m.P) + .005 * self.height) / (.02 * self.height), 0, 1)
         _, mean = bound._joined(m)
         for _ in range(4):
             out = .5 * out + .5 * (mean @ out)
@@ -489,6 +526,8 @@ def headed(face, numbers, iris=None, lashes=None, picture=None, log=print, **loo
         p.wear(lashes)
     else:
         p.meshes["lashes"] = finish.lashes(h.rims, h.rims_go, balls, man, drawn=eye > .225)
+    for n in ("teeth_base", "tongue01"):  # a mouth is dark inside, whatever lamp stands before it
+        paint.deepened(p.meshes[n], P[:, 1][np.unique(B.base()[2]["helper-lower-teeth"][..., 0])].min(), .024 * W.size_of(P))
     rest = play.at_rest(P, balls, angle)
     log("at rest it has " + ", ".join(f"{a:.2f} of {k}" for k, a in rest.items() if k.endswith("Left")))
     return p, face, h, balls, put, plain, rest
@@ -558,7 +597,8 @@ def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=Non
     if locks is not None:
         tone = np.median(W._lab(face.colours[locks > .9]), 0)
         HM = finish.combed(HM, np.clip(1.8 - np.linalg.norm((W._lab(face_colours(HM)) - tone) / (30, 14, 14), axis=1), 0, 1), face.wide, face.mesh, log)
-    worn = Collar(M, HM, face, lambda X: of_top(X, of_head(X)), height)
+    likes_ = np.median(W._lab(face.colours[locks > .9]), 0) if locks is not None else None
+    worn = Collar(M, HM, face, lambda X: of_top(X, of_head(X)), lambda m: 0 * m.P[:, 0] if likes_ is None else np.clip(1.8 - np.linalg.norm((W._lab(face_colours(m)) - likes_) / (30, 14, 14), axis=1), 0, 1), height)
     unit = .3 * half
     fH = worn.far(HM.P, "HM") / unit
     t = np.clip(1.1 - 1.1 * fH, 0, 1)
@@ -654,9 +694,11 @@ def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=Non
     paint.skin_of_face(h.face, face)
     for m in (h.face, *(v.mesh for v in ours.values())):
         m.pictures["flesh"] = np.full((8, 8), 255, np.uint8)
-    p.flesh, p.lit = face.wide / .145, ["face", "head", "figure", "neck", *ours]
+    p.flesh, p.lit = face.wide / .145, ["face", "head", "figure", *(["neck"] if "neck" in p.meshes else []), *ours]
     p.under = cloth.under(Q, D[:, :len(DA[0])], list(p.rig[0])[:len(DA[0])], [HM, body, h.face], log=log)
-    p.meshes["neck"] = cloth.neck(p.under, face, paint.rgb(.5 * flesh + .5 * np.median(W._lab(face_colours(HM))[(fleshy(HM) > .5) & (HM.P[:, 2] < face.at[152][2])], 0)))
+    throat = (fleshy(HM) > .5) & (HM.P[:, 2] < face.at[152][2])
+    if (neck := cloth.neck(p.under, face, paint.rgb(.5 * flesh + .5 * np.median(W._lab(face_colours(HM))[throat], 0) if throat.any() else flesh))) is not None:
+        p.meshes["neck"] = neck
     p.parts = cloth.parts(body, W._lab(face_colours(body)), likes[1][1], joints, height, wear, log)
     play.rested([h.face, HM, *(m for m in p.meshes.values() if m.keys)], rest)
     log(f"a face of {len(h.face.F)}, a head of {len(HM.F)}, a body of {len(body.F)} faces")

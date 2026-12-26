@@ -152,8 +152,10 @@ def neck(under, face, colour):
     at = {n: i for i, n in enumerate(under["bones"])}
     up = W_[:, [at[n] for n in ("neck01", "neck02", "neck03")]].sum(1)
     chin = face.at[152]
-    on = (up > .25) & (X[:, 2] < chin[2] + .25 * face.wide) & (X[:, 1] > chin[1] + .12 * face.wide)
+    on = (up > .25) & (X[:, 2] < chin[2] - .04 * face.wide + .3 * np.maximum(X[:, 1] - chin[1] - .5 * face.wide, 0)) & (X[:, 1] > chin[1] + .12 * face.wide)
     T = T[on[T].all(1)]
+    if len(T) < 40:  # a large head sits on the shoulders
+        return None
     used, T = np.unique(T, return_inverse=True)
     T = T.reshape(-1, 3)
     grey = np.asarray(colour, float)

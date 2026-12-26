@@ -154,20 +154,39 @@ def tuned(P, keys, log=print):
         mid = lambda i: i[np.abs(T[i, 0] - lip[0]) < .16 * wide]  # noqa: E731
         q = mid(low)
         back = max(0.0, lip[1] + .0022 * size - T[q, 1].min())
-        down = (lip[2] + .0035 * size - T[q, 2].max()) if n == "jawOpen" else 0.0
+        down = (lip[2] + .0020 * size - T[q, 2].max()) if n == "jawOpen" else 0.0
         D[low] += (0, back, down)
+        if n == "jawOpen":  # and nowhere out through the lip, the chin or the cheeks
+            Q, shown = P + D, W.shown_triangles()
+            shown = shown[~W._inside()[shown].any(1)]
+            N = S.normals(Q, W.skin_triangles())
+            mid_x = lip[0]
+            for _ in range(4):
+                X = (P + D)[low]
+                c, s = W.nearest(Q, shown, X)
+                normal = (N[c] * s[..., None]).sum(1)
+                out = np.einsum("ni,ni->n", X - (Q[c] * s[..., None]).sum(1), normal) + .0025 * size
+                out = np.where(np.linalg.norm(X - (Q[c] * s[..., None]).sum(1), axis=1) < .03 * size, np.maximum(out, 0), 0)
+                sides = np.abs(normal[:, 0]) > .6
+                go = float(np.percentile((out / np.maximum(-normal[:, 1], .5))[~sides], 97)) if (~sides).any() else 0.0
+                wide_ = np.abs(X[:, 0] - mid_x)
+                k = float(np.clip(1 - np.percentile((out / np.maximum(wide_, .3 * wide_.max())), 97), .9, 1)) if (out[sides] > 0).any() else 1.0
+                D[low] += np.stack([(k - 1) * (X[:, 0] - mid_x), np.full(len(low), min(go, .006 * size)), 0 * X[:, 0]], 1)
+                back += min(go, .006 * size)
         deep = np.clip((T[bag, 2].max() - T[bag, 2]) / max(np.ptp(T[bag, 2]), 1e-6), 0, 1)  # the floor of the bag with them
         D[bag] += np.stack([0 * deep, back * deep, min(down, 0) * deep], 1)
         T = P + D
         if n == "jawOpen":
             length = np.ptp(P[tongue, 1])
-            front = tongue[P[tongue, 1] < P[tongue, 1].min() + .55 * length]
-            D[tongue] += (0, max(0.0, T[q, 1].max() + .10 * length - T[front, 1].min()), 0)
-            D[tongue] += (0, 0, min(0.0, T[q, 2].max() - .0045 * size - (P + D)[front, 2].max()))
-            # and flat behind them, or it stands in the open mouth as a ball
+            T = P + D
+            q = mid(low)
+            D[tongue] += (0, T[q, 1].max() + .06 * length - T[tongue, 1].min(), 0)
+            # It lies behind them, its tip a little lower than theirs, and rises slowly to the back.
             Y = (P + D)[tongue]
-            top = T[q, 2].max() - .011 * size + .12 * np.maximum(Y[:, 1] - T[q, 1].max(), 0)
-            D[tongue, 2] += np.minimum(top - Y[:, 2], 0) * .85
+            ys = np.linspace(Y[:, 1].min(), Y[:, 1].max(), 9)
+            high = np.array([Y[np.argsort(np.abs(Y[:, 1] - y))[:24], 2].max() for y in ys])
+            bed = T[q, 2].max() - .0045 * size + .22 * (ys - ys[0])
+            D[tongue, 2] += np.interp(Y[:, 1], ys, bed - high)
         else:
             D[tongue] += (0, back, 0)
         keys[n] = W.THEIRS(D)

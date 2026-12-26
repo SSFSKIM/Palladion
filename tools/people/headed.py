@@ -108,7 +108,7 @@ def filled(X, bad, A):
     return X
 
 
-def unfolded(X, T, A, may, rounds=4):
+def unfolded(X, T, A, may, rounds=4, least=-.1):
     """Skin that was laid in a fold drawn flat, where it `may`: a fold's triangles look another way than those round it."""
     n = 0
     for _ in range(rounds):
@@ -118,7 +118,7 @@ def unfolded(X, T, A, may, rounds=4):
             M = A @ M
         f = np.cross(X[T[:, 1]] - X[T[:, 0]], X[T[:, 2]] - X[T[:, 0]])
         m = M[T].sum(1)
-        turned = (f * m).sum(1) < -.1 * np.linalg.norm(f, axis=1) * np.linalg.norm(m, axis=1)
+        turned = (f * m).sum(1) < least * np.linalg.norm(f, axis=1) * np.linalg.norm(m, axis=1)
         bad = np.zeros(len(X), bool)
         bad[T[turned]] = True
         bad &= may
@@ -214,6 +214,7 @@ class Headed:
         own = S.looked_up(im, (UM[tv] * sv[..., None]).sum(1)) / 255
         bad = np.clip(1.6 - of_rim / .022, 0, 1) + (eyed(Q) < 1.0) + np.clip(1.5 - of_lips / .009, 0, 1) + inner
         lashes = np.clip(2.0 - eyed(Q, .02 * wide), 0, 1) * (own.mean(1) < .45)
+        lashes = np.maximum(lashes, np.clip(2.0 - eyed(Q, .02 * wide), 0, 1) * np.clip(1.8 - 2 * (face.skin[TM[tv]] * sv).sum(1), 0, 1))  # and the white of its eyes
         for _ in range(3):
             lashes = np.maximum(lashes, .9 * (A @ lashes))
         bad = np.clip(bad + lashes, 0, 1)
@@ -280,7 +281,16 @@ class Headed:
             wedge |= may & (v[:, 0] > .8 * half[0]) & (np.hypot(v[:, 0] - half[0], v[:, 1]) < .30 * half[0]) & (np.abs(Q[:, 1] - mid[1]) < 1.6 * half[0])
         wedge &= of_rim > .005
         hung = filled(Q, wedge, A)
-        flat, folds = unfolded(hung, front, A, may & (of_rim > .012))
+        for c0, r in B.balls(person.body.P).values():  # and over the ball
+            v = hung - OURS(c0)
+            d = np.linalg.norm(v, axis=1)
+            hung = np.where((wedge & (d < .1035 * r))[:, None], OURS(c0) + v * (.1035 * r / np.maximum(d, 1e-9))[:, None], hung)
+        beside = np.zeros(len(Q), bool)
+        for mid, half in eyes:
+            v = (Q - mid)[:, [0, 2]] * (np.sign(mid[0]), 1)
+            beside |= may & (v[:, 0] > .75 * half[0]) & (np.hypot(v[:, 0] - half[0], v[:, 1]) < .5 * half[0])
+        fold = np.where(beside[front].any(1), .45, -.1)  # there no fold is one of the face's own
+        flat, folds = unfolded(hung, front, A, may & ((of_rim > .012) | beside & (of_rim > .004)), least=fold)
         d = flat - Q
         far = np.linalg.norm(d, axis=1)
         log(f"{folds} points of folds by the eyes drawn flat, by {far.max() * 1000:.1f} mm at most")
@@ -292,7 +302,7 @@ class Headed:
         least = np.asarray(M @ W.over_ball()[used])
         for side, s in (("Left", "L"), ("Right", "R")):
             by = lambda a, lower=1.0: moves[s].moved(Q, a, least, lining, lower) - Q  # noqa: B023, E731
-            one, half_ = (unfolded(Q + by(x), front, A, may & (of_rim > .006), 2)[0] - Q for x in (1, .5))
+            one, half_ = (unfolded(Q + by(x), front, A, may & (of_rim > .006), 2, fold)[0] - Q for x in (1, .5))
             kk["eyeBlink" + side] = one
             kk[f"eyeBlink{side}.mid"] = half_ - one / 2
             t, h_, _ = moves[s].polar(Q)
@@ -301,7 +311,7 @@ class Headed:
                 if n + side in kk:
                     kk[n + side] = by(a, 0) + kk[n + side] * under[:, None]
         # The pouch behind the lids shows nowhere through the skin.
-        pouch = np.nonzero((inner | (lining > .5)) & (eyed(Q) < 3) & (of_rim > .012))[0]
+        pouch = np.nonzero((inner | (lining > .5)) & (eyed(Q) < 3) & (of_rim > .005) & (eyed(Q) > .97))[0]
         tp, sp = W.nearest_of(Q, front, Q[pouch])
         out = ((Q[pouch] - (Q[front[tp]] * sp[..., None]).sum(1)) * (S.normals(Q, front)[front[tp]] * sp[..., None]).sum(1)).sum(1) > -.004 * wide
         bad = np.zeros(len(Q), bool)

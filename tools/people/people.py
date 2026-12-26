@@ -404,7 +404,7 @@ def eyeball(r, clear, look=.62, rings=28, around=32):
     for x in a:
         if clear:
             k = np.clip(1 - x / (look * 1.35), 0, 1)
-            q = r * (1.006 + .10 * k * k * (3 - 2 * k))
+            q = r * (.994 + .112 * k * k * (3 - 2 * k))  # it rises out of the ball: at its rim it would show through a lid
             y, s = -q * np.cos(x), q * np.sin(x)
         elif x < look:
             s = r * np.sin(look) * x / look

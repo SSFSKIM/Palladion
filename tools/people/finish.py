@@ -117,6 +117,10 @@ def teeth(m, size, drawn=False, tone="#ece5da"):
         V.append(Y)
         n += len(Y)
     V, F = np.concatenate(V), np.concatenate(F)
+    # The gum below goes only as far down as the shut mouth needs, or it comes out through the chin of an open one.
+    low = np.percentile(m.P[crown[moves[crown]], 2], 4)
+    under = (moves & (m.P[:, 2] < low - .0025 * size))[m.F].all(1)
+    m.F, m.uv = m.F[~under], m.uv[~under]
     up = np.array([0, 0, .0016 * size])
     m.P = m.P + np.where(moves[:, None], 0, up)
     V[:n // 2] += up
@@ -126,7 +130,8 @@ def teeth(m, size, drawn=False, tone="#ece5da"):
     for ends in ((.27, .50, .72, .90), (.17, .35, .56, .76)):
         far = np.min([np.abs(np.abs(x) - e) for e in (0, *ends)], 0)
         rows.append(1 - .15 * np.exp(-(far / .016) ** 2) - .05 * np.exp(-(far / .05) ** 2))
-    shade = np.repeat(np.stack([rows[0]] * 32 + [rows[1]] * 32), 1, 0)[..., None] if drawn else .84 * np.ones((8, 8, 1))
+    shade = np.repeat(np.stack([rows[0]] * 32 + [rows[1]] * 32), 1, 0)[..., None] if drawn else .84 * np.ones((64, 1024, 1))
+    shade = shade * (1 - .84 * STEP(1.04 * (1 - np.cos(x))))[None, :, None]  # and darker to the back, as `paint.deepened` has the teeth behind it
     row = Mesh(V, F, np.concatenate(U), {"head": np.ones(len(V))}, {k: np.concatenate(v) for k, v in keys.items()}, dict(m.look, picture="color", rough=.35), {"color": (shade * hexed(tone) * 255 + .5).astype(np.uint8)}, divide=0)
     return row
 

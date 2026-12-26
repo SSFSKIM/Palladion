@@ -15,6 +15,7 @@ import body as B
 import seen as S
 import wrap as W
 from body import OURS
+from people import Mesh
 
 
 def rgb(lab):
@@ -204,3 +205,17 @@ def skin_of_face(m, face):
     lips = np.exp(-(from_line(m.P, L[LIPS_IN + LIPS_IN[:1]]) / (.035 * wide)) ** 2)
     oily = sum(np.exp(-(np.linalg.norm(m.P - L[i], axis=1) / (r * wide)) ** 2) for i, r in ((4, .10), (9, .16), (152, .10)))
     rough(m, .53 - .06 * np.clip(oily, 0, 1) - .17 * lips)
+
+
+def deepened(m, front, far, dark=.16):
+    """What lies in the mouth darker the further back it lies: from `front` on, all of it `far` behind that."""
+    im = m.pictures[m.look["picture"]]
+    if im.shape[0] < 256:
+        im = np.repeat(np.repeat(im, 256 // im.shape[0], 0), 256 // im.shape[1], 1)
+    h, w = im.shape[:2]
+    T, t, at, sh = _texels(Mesh(m.P, m.F, m.uv, {}, {}, m.look, {m.look["picture"]: im}), np.ones(len(S.triangles(m)[0]), bool))
+    x = np.clip(((m.P[T[t]] * sh[..., None]).sum(1)[:, 1] - front) / far, 0, 1)
+    shade = np.ones(h * w)
+    shade[at] = 1 - (1 - dark) * x * x * (3 - 2 * x)
+    d, (i, j) = distance_transform_edt(np.bincount(at, minlength=h * w).reshape(h, w) == 0, return_indices=True)
+    m.pictures = {**m.pictures, m.look["picture"]: np.clip(im[..., :3] * shade.reshape(h, w)[i, j][..., None], 0, 255).astype(np.uint8)}
