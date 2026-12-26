@@ -804,6 +804,8 @@ class Tracer {
     return {color * (1 - metal), color * metal + V3{1, 1, 1} * (.04f * (1 - metal)), glow, rough};
   }
 
+  /// Whether something is partly open, which a ray meets by chance.
+  bool by_chance() const { return std::ranges::any_of(in_.looks, [](const Look& l) { return l.open(); }); }
   int shine(const Hit& h) const { return look(h).shine; }
   /// How much of what is seen of its glow it throws along a way that is not mirrored, or that something so rough mirrors.
   float throws(const Hit& h, float rough = 1) const {
@@ -1114,7 +1116,7 @@ struct Places {
   std::vector<float> seen;  // by two of them: how much of the way between what lies about each is free
 
   /// Finds `seen`, of the points that they were made of.
-  void look(const Tracer& tracer, const std::vector<V3>& x, const std::vector<V3>& n) {
+  void look(const Tracer& tracer, const std::vector<V3>& x, const std::vector<V3>& n, unsigned threads) {
     const std::size_t K = at.size();
     std::vector<std::vector<std::uint32_t>> of(K);
     const std::size_t step = std::max<std::size_t>(1, x.size() / 2048);
@@ -1127,22 +1129,43 @@ struct Places {
     }
     seen.assign(K * K, 0);
     Random r(5);
-    constexpr int kWays = 8;
-    for (std::size_t a = 0; a < K; ++a)
-      for (std::size_t b = 0; b < a; ++b) {
-        if (of[a].empty() || of[b].empty()) continue;
-        int free = 0;
-        for (int w = 0; w < kWays; ++w) {
-          const auto one = [&](const std::vector<std::uint32_t>& from, std::size_t of_) {
-            const std::uint32_t i = from[std::size_t(r() * float(from.size()))];
-            return x[i] + n[i] * (.02f * reach[of_]);
-          };
-          const V3 p = one(of[a], a), q = one(of[b], b) - p;
-          const float far = std::sqrt(dot(q, q));
-          free += !(far > 0) || !tracer.meet(p, q * (1 / far), far * .999f, Tracer::Of::Way, r).any();
-        }
-        seen[a * K + b] = seen[b * K + a] = float(free) / kWays;
+    constexpr std::size_t kWays = 8;
+    const auto ends = [&](std::size_t a, std::size_t b) {
+      const auto one = [&](std::size_t k) {
+        const std::uint32_t i = of[k][std::size_t(r() * float(of[k].size()))];
+        return x[i] + n[i] * (.02f * reach[k]);
+      };
+      const V3 p = one(a);
+      return std::pair{p, one(b) - p};
+    };
+    const auto free = [&](const std::pair<V3, V3>& way, Random& chance) {
+      const float far = std::sqrt(dot(way.second, way.second));
+      return !(far > 0) || !tracer.meet(way.first, way.second * (1 / far), far * .999f, Tracer::Of::Way, chance).any();
+    };
+    std::vector<std::array<std::uint32_t, 2>> pairs;
+    for (std::uint32_t a = 0; a < K; ++a)
+      for (std::uint32_t b = 0; b < a; ++b)
+        if (!of[a].empty() && !of[b].empty()) pairs.push_back({a, b});
+    const auto tell = [&](std::size_t k, int many) { seen[pairs[k][0] * K + pairs[k][1]] = seen[pairs[k][1] * K + pairs[k][0]] = float(many) / float(kWays); };
+    if (tracer.by_chance()) {  // then the rays take numbers of the same row
+      for (std::size_t k = 0; k < pairs.size(); ++k) {
+        int many = 0;
+        for (std::size_t w = 0; w < kWays; ++w) many += free(ends(pairs[k][0], pairs[k][1]), r);
+        tell(k, many);
       }
+      return;
+    }
+    std::vector<std::pair<V3, V3>> ways;
+    for (const auto& [a, b] : pairs)
+      for (std::size_t w = 0; w < kWays; ++w) ways.push_back(ends(a, b));
+    each((pairs.size() + 31) / 32, threads, [&](std::size_t part) {
+      Random none(0);
+      for (std::size_t k = part * 32; k < std::min(pairs.size(), (part + 1) * 32); ++k) {
+        int many = 0;
+        for (std::size_t w = 0; w < kWays; ++w) many += free(ways[k * kWays + w], none);
+        tell(k, many);
+      }
+    });
   }
 
   /// How much of the light at `x` is each place's (shaders/view3d/lamps_of.slang sentBack); together 1.
@@ -1289,18 +1312,22 @@ class Fit {
       std::vector<float>&a = squares_[job], &b = sums_[job];
       a.assign(q_ * q_, 0), b.assign(q_ * lights_, 0);
       std::vector<float> rest(lights_), row(q_), w(K_);
+      std::vector<std::size_t> there;  // the places that count at a point: most are too far off
       const float eye = float(ir::kLightWeights[c]);
       for (std::size_t i = part; i < seen.size(); i += kParts) {
         const auto one = counts(seen.toward[i], seen.open[i], seen.matte[i][int(c)]);
         places.weigh(seen.x[i], w);
+        there.clear();
         for (std::size_t k = 0; k < K_; ++k) {
+          if (w[k] == 0) continue;
+          there.push_back(k);
           float* v = &row[kNumbers * k];
           for (std::size_t x = 0; x < kNumbers; ++x) v[x] = w[k] * one[x];
         }
         float is = 0;
         for (std::size_t l = 0; l < lights_; ++l) {
           float said = 0;
-          for (std::size_t k = 0; k < K_; ++k) {
+          for (const std::size_t k : there) {
             const auto& of = towards_[l * K_ + k][c];
             for (std::size_t x = 0; x < kNumbers; ++x) said += row[kNumbers * k + x] * of[x];
           }
@@ -1309,16 +1336,21 @@ class Fit {
         }
         if (known) {
           const float shade = (seen.matte[i][int(c)] + seen.mirror[i][int(c)]) * seen.exposure[i], count = eye * shade * rises(shade * std::max(is, 0.f));
-          for (float& v : row) v *= count;
+          for (const std::size_t k : there)
+            for (std::size_t x = 0; x < kNumbers; ++x) row[kNumbers * k + x] *= count;
           for (float& v : rest) v *= count;
         }
-        for (std::size_t x = 0; x < q_; ++x) {
-          const float v = row[x];
-          float *at = &a[x * q_], *to = &b[x * lights_];
-          const float* of = row.data();
-          for (std::size_t y = 0; y <= x; ++y) at[y] += v * of[y];
-          for (std::size_t l = 0; l < lights_; ++l) to[l] += v * rest[l];
-        }
+        for (std::size_t m = 0; m < there.size(); ++m)
+          for (std::size_t x = kNumbers * there[m]; x < kNumbers * (there[m] + 1); ++x) {
+            const float v = row[x];
+            float *at = &a[x * q_], *to = &b[x * lights_];
+            for (std::size_t j = 0; j <= m; ++j) {  // past the diagonal too, where nobody reads
+              float* here = at + kNumbers * there[j];
+              const float* of = &row[kNumbers * there[j]];
+              for (std::size_t y = 0; y < kNumbers; ++y) here[y] += v * of[y];
+            }
+            for (std::size_t l = 0; l < lights_; ++l) to[l] += v * rest[l];
+          }
       }
     });
   }
@@ -1445,34 +1477,43 @@ class Fit {
 
 /// About how many codes of 255 the picture differs by at every `step`th seen point, root mean square, between what they got
 /// and what `numbers` say.
-double lacks(const Places& places, const Numbers& numbers, const Seen& seen, const std::vector<V3>& much, std::size_t first, std::size_t step) {
-  const std::size_t K = places.at.size(), lights = much.size();
-  double sum = 0;
-  std::size_t many = 0;
-  std::vector<float> w(K);
-  for (std::size_t i = first; i < seen.size(); i += step) {
-    places.weigh(seen.x[i], w);
-    std::array<float, 2> light{};
-    for (int c = 0; c < 3; ++c) {
-      float is = 0, said = 0;
-      const auto one = counts(seen.toward[i], seen.open[i], seen.matte[i][c]);
-      for (std::size_t l = 0; l < lights; ++l) {
-        is += seen.sent[i * lights + l][c] * much[l][c];
-        if (much[l][c] == 0) continue;
-        for (std::size_t k = 0; k < K; ++k) {
-          const auto& f = numbers[l * K + k][std::size_t(c)];
-          float here = 0;
-          for (std::size_t x = 0; x < kNumbers; ++x) here += f[x] * one[x];
-          said += much[l][c] * w[k] * here;
+double lacks(const Places& places, const Numbers& numbers, const Seen& seen, const std::vector<V3>& much, std::size_t first, std::size_t step, unsigned threads) {
+  const std::size_t K = places.at.size(), lights = much.size(), many = seen.size() > first ? (seen.size() - first + step - 1) / step : 0;
+  constexpr std::size_t kBatch = 256;
+  std::vector<double> squares(many);
+  each((many + kBatch - 1) / kBatch, threads, [&](std::size_t batch) {
+    std::vector<float> w(K);
+    std::vector<std::size_t> there;
+    for (std::size_t j = batch * kBatch; j < std::min(many, (batch + 1) * kBatch); ++j) {
+      const std::size_t i = first + j * step;
+      places.weigh(seen.x[i], w);
+      there.clear();
+      for (std::size_t k = 0; k < K; ++k)
+        if (w[k] != 0) there.push_back(k);
+      std::array<float, 2> light{};
+      for (int c = 0; c < 3; ++c) {
+        float is = 0, said = 0;
+        const auto one = counts(seen.toward[i], seen.open[i], seen.matte[i][c]);
+        for (std::size_t l = 0; l < lights; ++l) {
+          is += seen.sent[i * lights + l][c] * much[l][c];
+          if (much[l][c] == 0) continue;
+          for (const std::size_t k : there) {
+            const auto& f = numbers[l * K + k][std::size_t(c)];
+            float here = 0;
+            for (std::size_t x = 0; x < kNumbers; ++x) here += f[x] * one[x];
+            said += much[l][c] * w[k] * here;
+          }
         }
+        const float part = float(ir::kLightWeights[std::size_t(c)]);
+        const float shade = part * (seen.matte[i][c] + seen.mirror[i][c]);
+        light[0] += shade * is, light[1] += shade * std::max(said, 0.f);
       }
-      const float part = float(ir::kLightWeights[std::size_t(c)]);
-      const float shade = part * (seen.matte[i][c] + seen.mirror[i][c]);
-      light[0] += shade * is, light[1] += shade * std::max(said, 0.f);
+      const double off = double(shown(light[0] * seen.exposure[i]) - shown(light[1] * seen.exposure[i]));
+      squares[j] = off * off;
     }
-    const double off = double(shown(light[0] * seen.exposure[i]) - shown(light[1] * seen.exposure[i]));
-    sum += off * off, ++many;
-  }
+  });
+  double sum = 0;
+  for (const double x : squares) sum += x;
   return many ? std::sqrt(sum / double(many)) : 0;
 }
 
@@ -1589,10 +1630,10 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
   double lacked = 0;
   for (std::uint32_t n = 1; n <= options.most_places; n *= 4) {
     Places more = Places::among(all, tones, n, threads);
-    if (n > 1) more.look(Tracer(looks[0].in), all.x, all.n);
+    if (n > 1) more.look(Tracer(looks[0].in), all.x, all.n, threads);
     const Numbers held = n > 1 ? carried(places, one, more, lights) : Numbers{};
     const Fit of(more, all, lights, threads, much, n > 1 ? &held : nullptr);
-    const double now = lacks(more, of.numbers(false), all, much, 1, 2);
+    const double now = lacks(more, of.numbers(false), all, much, 1, 2, threads);
     times.lacked.push_back(now);
     if (n == 1 || beside(lacked, now) > kEnough) places = std::move(more), one = of.numbers(), lacked = now;
   }
@@ -1614,8 +1655,9 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
     return between;
   };
   /// How much more is missing at a moment by some numbers than by its own.
-  const auto worse = [&](const Moment& m, const Numbers& numbers) { return beside(lacks(places, numbers, m.seen, much, 1, 2), lacks(places, m.half, m.seen, much, 1, 2)); };
-  for (Moment& m : looks) of_its_own(m);
+  const auto worse = [&](const Moment& m, const Numbers& numbers) { return beside(lacks(places, numbers, m.seen, much, 1, 2, threads), lacks(places, m.half, m.seen, much, 1, 2, threads)); };
+  if (looks.size() > 1)
+    for (Moment& m : looks) of_its_own(m);
   const bool same = looks.size() == 1 || std::ranges::all_of(looks, [&](const Moment& m) { return worse(m, one) <= kNoStep; });
   if (same) {
     looks.resize(1), looks[0].numbers = one, kept = std::move(looks);
@@ -1691,7 +1733,7 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
     if (options.check) {
       Seen closer = look_about(m.in, m.in.eye, 1u << 20, 4096, options.check, threads);
       closer.open_by(near);
-      times.against.push_back(lacks(places, m.numbers, closer, much, 0, 1));
+      times.against.push_back(lacks(places, m.numbers, closer, much, 0, 1, threads));
     }
   times.triangles = std::uint32_t(gather.triangles()), times.moments = std::uint32_t(kept.size());
   if (options.times) *options.times = times;

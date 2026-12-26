@@ -48,6 +48,10 @@ def _drawing_in_light(n: N.Node, embedding: int, domain: int) -> bool:
     return (domain == fb.RadiometricDomain.SceneReferred and n.KIND in _FLAT and embedding == fb.Embedding.PlanarInWorld)
 
 
+def _cloud(n: N.Node) -> bool:
+    return isinstance(n, N.Density) and n.density_kind == fb.DensityKind.Cloud
+
+
 def preorder(root: N.Node) -> list[tuple[N.Node, int]]:
     """The nodes under `root` as the wire writes them, each with its parent's place among them."""
     out, stack = [], [(root, -1)]
@@ -98,14 +102,14 @@ DEFAULT_SKY_SHADOWS = False
 
 
 def first_lit(order: list[tuple[N.Node, int]]) -> N.Node | None:
-    """The first of `order` (each with its parent's place in it) that light falls on: a surface, or drawing on a card in
-    the world, unless it is display-referred."""
+    """The first of `order` (each with its parent's place in it) that light falls on: a surface, a cloud, or drawing on a card
+    in the world, unless it is display-referred."""
     inherited = []  # each node's embedding and domain, its own or its ancestors'
     for n, parent in order:
         above = inherited[parent] if parent >= 0 else (0, 0)
         embedding, domain = n.embedding or above[0], n.domain or above[1]
         inherited.append((embedding, domain))
-        if domain != fb.RadiometricDomain.DisplayReferred if isinstance(n, N.Surface) else _drawing_in_light(n, embedding, domain):
+        if domain != fb.RadiometricDomain.DisplayReferred if isinstance(n, N.Surface) or _cloud(n) else _drawing_in_light(n, embedding, domain):
             return n
     return None
 
@@ -146,7 +150,7 @@ def is_a_picture(order: list[tuple[N.Node, int]], camera: N.Node | None = None, 
     film's finish of itself (`finish.OF_A_LIT_SCENE`). Drawings aren't, nor surfaces that keep their own colours, nor
     `clean_mathematics`; nor a page whose solids are seen in a view alone (`P.View`), by the scene's `camera` and its `frame`. Asked
     once, of the whole scene, before any of it is drawn."""
-    if not any(_lit_solids(order)) or clean_mathematics(order):
+    if not any(_lit_solids(order)) and not any(_cloud(n) and n.domain != fb.RadiometricDomain.DisplayReferred for n, _ in order) or clean_mathematics(order):
         return False
     return not any("seeing" in vars(n) for n, _ in order) or _in_the_frame(order, camera, frame)
 
