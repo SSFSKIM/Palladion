@@ -108,11 +108,13 @@ TEST(ShadowsGpu, WhatIsPaintedOnGlassIsInItsShadow) {
   World w(*dev);
   w.ask->width = 640, w.ask->height = 360;
   ASSERT_NO_FATAL_FAILURE(w.open());
-  const Box pane{{-.1f, .1f, .5f}, {.4f, .3f, 1e-4f}, .4f}, label{pane.at, {.2f, .15f, 1e-4f}};
+  // So much of the glass, and what fades that and the label: glass that nobody sees has the label's shadow too.
+  for (const auto& [own, fade] : {std::pair{.4f, 1.f}, {.01f, 1.f}, {.4f, .5f}}) {
+  const Box pane{{-.1f, .1f, .5f}, {.4f, .3f, 1e-4f}, own * fade}, label{pane.at, {.2f, .15f, 1e-4f}, 1 - (1 - fade) / (1 - own * fade)};
   scene::Mark m;
   m.size = {1, 1}, m.near = -3, m.far = 3, m.full = .5f, m.none = .17f;
   scene::Draw3 glass = box(pane);
-  glass.glass = true;
+  glass.glass = true, glass.shared_fade = fade;
   glass.marks = {{std::make_shared<const scene::Mark>(m), {{1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0}}, false}};
   const std::vector<scene::Lamp> lamps{sun({.3f, -.2f, 1}, .1f), panel(2, .3f, .3f, .8f)};
   const auto d = above({box(kFloor), glass}, lamps);
@@ -120,10 +122,11 @@ TEST(ShadowsGpu, WhatIsPaintedOnGlassIsInItsShadow) {
   for (U j = 0; j < lamps.size(); ++j) {
     const CastLamp l = cast_lamp(lamps[j], 0);
     const Off o = off(w, [&](std::array<double, 2> at) { return summed(l, at, [&](const double (&v)[3]) { return left({pane, label}, at, v); }, 64); }, j);
-    std::printf("[shadows] a label on glass, lamp %u: %.4f off in the middle, %.3f at most, of %u, %u in part shadow\n", j, o.mean, o.worst, o.pixels, o.half);
+    std::printf("[shadows] a label on glass, %.2f and %.1f, lamp %u: %.4f off in the middle, %.3f at most, of %u, %u in part shadow\n", own, fade, j, o.mean, o.worst, o.pixels, o.half);
     EXPECT_LT(o.mean, .01);
     EXPECT_LT(o.worst, .25);
     EXPECT_GT(o.half, 100u);
+  }
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

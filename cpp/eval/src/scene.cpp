@@ -1317,7 +1317,7 @@ bool Preparer::node(std::uint32_t i) {
       return rig(i);
     case S::NodeKind::Copies: {
       const S::Copies& c = *n.kind_as_Copies();
-      p.copies = std::make_shared<const NodePrep::CopiesPrep>(NodePrep::CopiesPrep{{}, c.table(), nullptr, nullptr, {}});  // rows() has the rest
+      p.copies = std::make_shared<const NodePrep::CopiesPrep>(NodePrep::CopiesPrep{{}, c.table(), nullptr, false, nullptr, {}});  // rows() has the rest
       return true;
     }
     case S::NodeKind::Form: {  // its marks, as an ExprPath's points

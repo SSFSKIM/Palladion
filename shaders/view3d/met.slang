@@ -26,6 +26,7 @@ struct Hit {
 };
 float leaves(float t, float reach) { return t < reach ? .5 * t / reach : 1.0; }  // of a fill, what a thing at `t` does
 #ifdef GLASS
+// `way`: the ray's in the mesh's space, of one that sees; 0 of one that asks for light (let_by.slang).
 uint takes(uint draw, uint triangle, float2 corner, float3 at, float3 way, float3x4 placed, float wide) {
     const uint word = MET_WORDS[MET_TAKES + draw];
     return imaged(word) ? takenAt(uint64_t(MET_WORDS), word, triangle, corner, at, placed, wide, way) : word;

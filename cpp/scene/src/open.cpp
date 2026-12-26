@@ -70,7 +70,7 @@ void lay_marks(OpenedScene::Impl& o) {
       for (const std::uint32_t k : e.nodes[i].marks) {
         const auto& mark = e.marks[k];
         if (!mark.sticks) continue;
-        const std::uint32_t both = holds_both(e, mark.node, i);
+        const std::uint32_t both = detail::holds_both(e, mark.node, i);
         // A mark that isn't in what is copied lies on the copies where the Copies' own space has them.
         const std::int32_t copies = e.nodes[mark.node].copied == e.nodes[i].copied ? -1 : e.nodes[i].copied;
         const auto stated = [](const std::array<double, 12>& w) { return eval::Mat4{w[0], w[1], w[2], 0, w[3], w[4], w[5], 0, w[6], w[7], w[8], 0, w[9], w[10], w[11], 1}; };
@@ -82,7 +82,7 @@ void lay_marks(OpenedScene::Impl& o) {
           if (t.way) {
             way = eval::multiply(stated(*t.way), way);
           } else {
-            const std::uint32_t over = holds_both(e, t.by, i);
+            const std::uint32_t over = detail::holds_both(e, t.by, i);
             const eval::Mat4 still = eval::inverse(at(t.since, t.by, over));
             if (t.by == mark.node) lain.push_back({t.since, true, eval::multiply(still, way)});
             way = eval::multiply(eval::multiply(at(std::max(t.until - 1, t.since), t.by, over), still), way);  // before what else is done at its end
@@ -99,7 +99,7 @@ void lay_marks(OpenedScene::Impl& o) {
   });
   for (auto& [t, places] : asked) {
     const eval::EvaluatedScene then = e.evaluate(t);
-    for (auto& [of, way] : places) way = among(e, [&](std::uint32_t j) -> const eval::Mat4& { return then.nodes[j].local; }, of.first, of.second);
+    for (auto& [of, way] : places) way = detail::among(e, [&](std::uint32_t j) -> const eval::Mat4& { return then.nodes[j].local; }, of.first, of.second);
   }
   each([&](std::int64_t t, std::uint32_t node, std::uint32_t above) { return asked.at(t).at({node, above}); });
 }
@@ -427,7 +427,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
     if (e.holds_density(i)) o.densities.push_back(i);
     if (p.density.cloud) open_cloud(o, i);
   }
-  detail::lay_marks(o);
+  lay_marks(o);
   std::vector<char> ages(o.clouds.empty() ? 0 : count, 0);  // whose Age isn't 1 for good
   for (const auto& [i, cloud] : o.clouds) ages[i] = o.resident.nodes[i][schema::PropertyId::Age][0] != 1;
   for (std::uint32_t s = 0; !o.clouds.empty() && s < e.order.size(); ++s)

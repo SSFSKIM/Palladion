@@ -106,12 +106,12 @@ TEST(MarksGpu, ByHowMuchIsThereItMixesWithWhatIsBelow) {
     EXPECT_LE(most(films.picture(s, {one}, path.how), mixed({.55f, .55f, .375f}, .4f, .65f)), 1);
     // A sheer one changes only what it states.
     auto sheer = over();
-    sheer.sheer = true, sheer.colors = sheer.metals = sheer.glows = sheer.coats = false, sheer.roughness = .2f;
+    sheer.sheer = true, sheer.colors = sheer.metals = sheer.glows = sheer.coats = sheer.coat_roughens = false, sheer.roughness = .2f;
     one.marks = {laid(sheer)};
     EXPECT_LE(most(films.picture(s, {one}, path.how), mixed({.7f, .3f, .1f}, .4f, .2f)), 1);
     // One that multiplies, and the light of its own that one has.
     auto stain = over({.5f, .5f, 1});
-    stain.sheer = stain.multiplies = true, stain.metals = stain.roughens = stain.glows = stain.coats = false;
+    stain.sheer = stain.multiplies = true, stain.metals = stain.roughens = stain.glows = stain.coats = stain.coat_roughens = false;
     one.marks = {laid(stain)};
     EXPECT_LE(most(films.picture(s, {one}, path.how), mixed({.35f, .15f, .1f}, .4f, .9f)), 1);
     auto glows = over({0, 0, 0});
@@ -143,6 +143,16 @@ TEST(MarksGpu, ItEndsWhereItsEdgeIs) {
         if (in) ASSERT_LE(at(hard, x, y).g, 1) << x << " " << y;
         if (out) ASSERT_LE(std::abs(at(hard, x, y).g - at(without, x, y).g), 1) << x << " " << y;
       }
+    // One that is narrower than a pixel darkens by as much as it is wide, wherever in a pixel it lies.
+    auto thread = m;
+    thread.size = {.01f, 1};
+    for (const double off : {0., .004, .017, .031}) {
+      d.marks = {laid(thread, {1, 0, 0, 0, 1, 0, 0, 0, 1, off, 0, 0})};
+      const Bytes fine = films.picture(s, {d}, path.how);
+      double dark = 0;
+      for (U x = 26; x < 70; ++x) dark += 1 - std::pow((at(fine, x, 32).g / 255. + .055) / 1.055, 2.4);
+      EXPECT_NEAR(dark, .24, .03) << off;
+    }
     m.soft = .25f;  // six pixels inwards
     d.marks = {laid(m)};
     const Bytes soft = films.picture(s, {d}, path.how);
@@ -237,6 +247,14 @@ TEST(MarksGpu, OnGlassItHidesWhatIsBehind) {
   pane.translucent = pane.glass = true, pane.marks = {laid(m)};
   const Bytes want = films.picture(s, {behind, opaque}, {});
   EXPECT_LE(most(films.picture(s, {behind, pane}, {}), want), 2);
+  // Paint that is half there, on glass that hardly is: as a sheet of its own before the glass, by what of each is seen.
+  auto thin = m;
+  thin.opacity = .5f;
+  scene::Draw3 clear = pane, alone = pane, sheet = opaque;
+  clear.material.base_color = {1, .2f, .1f, .1f}, clear.marks = {laid(thin)};
+  alone.material.base_color = clear.material.base_color, alone.marks.clear();
+  sheet.translucent = sheet.glass = true, sheet.material.base_color[3] = .5f, sheet.model[0].at[2] = .001;
+  EXPECT_LE(most(films.picture(s, {behind, clear}, {}), films.picture(s, {behind, alone, sheet}, {})), 3);
   // Fading by a half, with all that is on it.
   scene::Draw3 fading = pane, half = opaque;
   fading.glass = false, half.translucent = true;
