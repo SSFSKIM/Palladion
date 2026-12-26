@@ -173,7 +173,7 @@ struct FormReader {
             if (read.taps < 0 && back) to.take(a, a);
             return;
         }
-        uint level = s + SHEET_WORDS;
+        uint level = s + FORM_SHEET_WORDS;
         const uint end = level + (c[0].y - 1u) * LEVEL_WORDS;
         [loop] while (level < end) {
             if (read.blur < asfloat(w[level + LEVEL_WORDS + LEVEL_WIDTH])) break;
