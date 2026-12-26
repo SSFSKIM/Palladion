@@ -47,10 +47,10 @@ constexpr std::uint32_t kAskRays = 1024, kAskDeep = 3, kAskSpread = 512, kAskCel
 constexpr std::uint32_t kAskShines = 64, kAskEnds = 4;
 // The steps that the shaders of one scene are run for in all (the runner's; some 70 million are a second of one processor), and the part of
 // what is left that one moment may take: a dear shader is asked at fewer points, and at last at none but what it said before. They are
-// given out in the points' order until there are none left, first to so many points at once and then to as many as would take
-// a kAskWave-th of the rest if each were as dear as the dearest so far.
-constexpr std::uint64_t kAskSteps = 32'000'000, kAskShare = 4, kAskWave = 8;
-constexpr std::size_t kAskFirst = 16, kAskMost = 512;
+// given out in the points' order until there are none left: at once to as many as would take a kAskWave-th of the rest if each were as
+// dear as the dearest of its shader so far, or as kAskGuess before there is one.
+constexpr std::uint64_t kAskSteps = 32'000'000, kAskShare = 4, kAskWave = 8, kAskGuess = 125'000, kAskThread = 500'000;
+constexpr std::size_t kAskFew = 16, kAskMost = 128;
 // What the picture's height covers where a shader is asked, in the scene's units: as in a scene drawn flat, and of a smaller thing all of it.
 constexpr float kAskFrame = 8;
 constexpr float kDullest = .3f;           // the square of a roughness
@@ -625,8 +625,9 @@ class Gatherer {
   std::unique_ptr<SurfaceAnswers> answers_;
   std::uint64_t left_ = kAskSteps, steps_ = 0;  // of the steps, and those that were taken
   std::size_t asked_ = 0;           // points
-  std::map<std::uint32_t, double> cost_;       // by surface: the steps that a point of it took last
-  std::map<std::uint32_t, AnswerCells> said_;  // and all that it said then
+  std::map<std::uint32_t, double> cost_;            // by surface: the steps that a point of it took last
+  std::map<std::uint32_t, std::uint64_t> dearest_;  // and the most that one took
+  std::map<std::uint32_t, AnswerCells> said_;       // and all that it said then
   std::map<const Shape*, bool> closed_;
   double aspect_ = 16. / 9;
   bool placed_ = false;
@@ -905,9 +906,14 @@ std::vector<SurfaceAnswer> Gatherer::answers(const Instant& in, std::span<const 
   };
   std::map<std::uint32_t, std::shared_ptr<const SurfaceAnswers::Call>> copies;  // by look, with the copy's own numbers
   std::vector<SurfaceAnswer> out;
-  std::uint64_t dearest = 1;
-  for (std::size_t wave = kAskFirst; out.size() < spots.size() && left_ > keep; wave = std::clamp(std::size_t(left_ / kAskWave / dearest), kAskFirst, kAskMost)) {
-    const std::size_t from = out.size(), to = std::min(from + wave, spots.size()), most = std::clamp<std::size_t>(wave / 16, 1, 32);
+  while (out.size() < spots.size() && left_ > keep) {
+    const std::size_t from = out.size();
+    std::size_t to = from;
+    std::uint64_t take = 0;
+    for (; to < spots.size() && to < from + kAskMost && (to < from + kAskFew || take < left_ / kAskWave); ++to) {
+      const auto at = dearest_.find(in.bodies[spots[to].hit.body].node);
+      take += at == dearest_.end() ? kAskGuess : at->second;
+    }
     out.resize(to);
     std::vector<SurfacePoint> points(to - from);
     std::vector<Part> parts;
@@ -921,16 +927,20 @@ std::vector<SurfaceAnswer> Gatherer::answers(const Instant& in, std::span<const 
         if (fresh) at->second = worn.call->with(*own);
         call = at->second;
       }
-      if (!parts.empty() && parts.back().call == call && parts.back().count < most) ++parts.back().count;
+      if (!parts.empty() && parts.back().call == call && parts.back().count < kAskMost / 16) ++parts.back().count;
       else parts.push_back({call, i, 1});
     }
-    each(parts.size(), threads_, [&](std::size_t k) {
+    // A thread is begun for what takes longer than to begin one.
+    each(parts.size(), unsigned(std::min<std::uint64_t>(threads_, 1 + take / kAskThread)), [&](std::size_t k) {
       const Part& p = parts[k];
       if (p.call) p.call->at(std::span(points).subspan(p.from - from, p.count), std::span(out).subspan(p.from, p.count));
     });
     for (std::size_t i = from; i < to; ++i) {
-      if (stood_for(in.bodies[spots[i].hit.body].node)) out[i].glow = {};
-      left_ -= std::min(left_, out[i].steps), steps_ += out[i].steps, dearest = std::max(dearest, out[i].steps);
+      const std::uint32_t node = in.bodies[spots[i].hit.body].node;
+      if (stood_for(node)) out[i].glow = {};
+      left_ -= std::min(left_, out[i].steps), steps_ += out[i].steps;
+      std::uint64_t& most = dearest_[node];
+      most = std::max(most, out[i].steps);
     }
   }
   asked_ += out.size();
