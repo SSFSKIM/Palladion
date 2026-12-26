@@ -46,6 +46,8 @@ NARROW = .5
 OVER, HANGS = .75, .055
 #: How far the head nods after the body as that goes up and down, in radians for each leg's length in a step.
 NODS = 4.0
+#: In how many steps' time a body on four legs begins to sink for a leg that will be at its longest.
+SINKS_IN = .08
 #: How much of a way of walking is left in a step on the spot.
 STILL = {"swing": .35, "twist": .3, "lean": .3, "bounce": .45, "flex": .5, "lift": .8, "toes_up": .3, "pace": 1.2}
 #: How much of a drawn figure's a walk has that is seen from everywhere: what reads as spring in a drawing is a march in the round.
@@ -274,6 +276,13 @@ def _blurred(v, wide):
     return np.convolve(np.pad(v, n, mode="edge"), bell / bell.sum(), "valid")
 
 
+def _under(v, wide):
+    """A height that stays under `v` and has none of its corners: a body sinks before a leg is at its longest, and not in the moment in which that foot comes down."""
+    n = max(int(3 * wide), 1)
+    low = np.lib.stride_tricks.sliding_window_view(np.pad(v, n, mode="edge"), 2 * n + 1).min(1)
+    return _blurred(low, wide)
+
+
 class Way:
     """A walk of a figure `F`, in its own space as it stands at the start. `path`: the way, or None for a turn on the spot. `by`: how far along it, below 0 backward.
     `ends`: how far to its left it is turned at last. `seat`: where the seat is to which it turns its back there. `lies`: how far each foot has gone round with a look as it begins, `{leg: (x, y, turn)}`. `how`: its gaits, one after the other. `ground`: the height at a place, in its own space.
@@ -370,6 +379,10 @@ class Way:
         q = np.linspace(0, part.end, max(round(part.end * G.ROWS), 8) + 1)
         a_step = (len(q) - 1) / part.end
         rows = {n: np.broadcast_to(np.asarray(v, float), q.shape) for n, v in part.rows(q).items()}
+        if not two and (back := self.walk.back_long):  # each end of its back
+            hips, chest = (_under(v, SINKS_IN * a_step) for v in (rows["y"], rows["y"] + back * np.sin(rows["pitch"])))
+            pitch = np.arcsin(np.clip((chest - hips) / back, -.8, .8))
+            rows |= {"y": hips, "pitch": pitch, "neck": rows["neck"] - .6 * (pitch - rows["pitch"])}
         turn, s, out = np.broadcast_to(self.turning(q), q.shape), rows["x"], {}
         place, zero = self.path.place(s), 0 * q
         high = zero
@@ -455,6 +468,8 @@ class Way:
         up = self._carried(q, part, most) if two and all(g.double >= 0 for g in part.gaits) else rows["y"] - high
         ease = .006 * self.leg * np.maximum(going, .02)
         up = up - ease * np.log(1 + sum(np.exp((up - v - .5 * self.leg * G._smooth(air[n] / .3)) / ease) for n, v in most.items()))
+        if not two:
+            up = _under(up, SINKS_IN * a_step)
 
         early, late = lambda by: np.interp(q + by, q, turn), lambda v, by: np.interp(q - by, q, v)  # noqa: E731
         bobs = NODS * (late(up, .12) - late(up, .24)) / self.leg * going  # a head comes after the body that carries it

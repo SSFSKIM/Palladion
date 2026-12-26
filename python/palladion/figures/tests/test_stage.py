@@ -244,6 +244,53 @@ def test_eyes_that_are_told_to_go_alone_leave_the_head_as_far_round_as_it_was(fi
     assert np.allclose(girl._bone_now("head"), before[1], atol=1e-6)
 
 
+def test_a_look_from_an_acts_first_moment_on_is_all_there_is(file):
+    """What it looked at before is over, or the head is drawn to both: seen as one who walked past what it had looked at in an act before threw its head round."""
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+    s.add(girl)
+    s.play(P.Act(girl, {.5: {"gaze": (1, -2, 1)}, 1.5: {"gaze": (2, -2, 1)}}))
+    for look in ({"at": (2, -2, 1), "head": .7}, {"at": (-3, -2, .5), "body": "still"}, (0, -2, 1)):
+        s.play(P.Act(girl, {0: {"gaze": look}, 1: {"brows": {"up": .1}}}))
+        there = {which: [v for k, v in girl._starts([])._says.items() if k[0] == "gaze" and isinstance(k[1], tuple) and k[1][0] == which and abs(v) > 1e-9] for which in ("eyes", "head", "body")}
+        assert all(v == pytest.approx([1.0]) for v in there.values()), (look, there)
+
+
+@pytest.mark.parametrize("beside", ["walk", "walks", "shift", "none"])
+def test_an_act_beside_a_walk_that_sets_out_later_is_known_after_the_play(file, beside):
+    """What moves the whole figure has nothing of its pose: the next act goes on from where this one left it."""
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+    s.add(girl)
+    moves = {"walk": lambda: [P.Walk(girl, by=.6).at(.35)], "walks": lambda: [P.Walk(girl, by=.6), P.Walk(girl, by=.6).at(.5)], "shift": lambda: [girl.animate.shift((1, 0, 0)).at(.35)], "none": list}[beside]()
+    s.play(*moves, P.Act(girl, {.5: {"head": {"turn": .4}, "gaze": (1, -2, 1)}}))
+    assert girl.get_pose()["head", "turn"] == pytest.approx(.4)
+    s.play(P.Act(girl, {.5: {"head": {"nod": .2}}}))
+    assert girl.get_pose()["head", "turn"] == pytest.approx(.4) and girl.get_pose()["head", "nod"] == pytest.approx(.2)
+
+
+def test_two_acts_of_one_part_at_once_leave_it_unknown_and_say_so(file):
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+    s.add(girl)
+    s.play(P.Act(girl, {.5: {"head": {"turn": .4}}}), P.Act(girl, {.5: {"head": {"turn": -.4}}}).at(.2))
+    with pytest.raises(Exception, match="nothing says which comes first"):
+        s.play(P.Act(girl, {.5: {"head": {"nod": .2}}}))
+
+
+def test_a_body_stays_as_an_act_before_left_it_where_a_look_is_to_leave_it(file, pld_ir, tmp_path):  # noqa: F811
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+    s.add(girl)
+    girl["chest"]
+    far, near = {"at": (3, .8, 1.5), "head": .9}, {"at": (0, -3, 1.5), "body": "still"}
+    s.play(P.Act(girl, {.4: {"gaze": far}, 2.0: {"brows": {"up": .1}}}))
+    came = girl._bone_now("chest")
+    s.play(P.Act(girl, {.5: {"gaze": near}, 2.0: {"brows": {"up": .2}}}))
+    here = girl._bone_now("chest")
+    assert np.allclose(came, here, atol=.08)
+    s.play(P.Act(girl, {.5: {"gaze": (0, -3, 1.4)}, 2.5: {"brows": {"up": .1}}}))
+    assert np.linalg.norm(here[:3, 0] - girl._bone_now("chest")[:3, 0]) > .3
+    rows = spots(values(s, tmp_path, pld_ir), girl, "chest")
+    assert np.linalg.norm(np.diff(rows, axis=0), axis=1).max() < .06  # nothing jumps from act to act
+
+
 def test_a_hand_said_again_to_hold_stays_closed_and_lets_go_when_that_is_said(file, pld_ir, tmp_path):  # noqa: F811
     s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
     cup = P.Cylinder(radius=.03, height=.12).move_to((-.2, -.35, 1.2))

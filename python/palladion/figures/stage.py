@@ -121,7 +121,7 @@ class _Looking:
         looks_ = gazes.timed[1:]
         ends = [x for L in looks_ for x in (L.begins, L.ends)] + [x for b in blinks for x in (b - .075, b, b + .205)]
         self.times = np.unique([0.0, *(max(x, 1e-3) for x in ends)])
-        on = control != _LIDS and control[1][0] == "stays"  # a head that goes on coming round after its look, for as long as the act lasts
+        on = control != _LIDS and control[1][0] in ("stays", "stayed")  # a head that goes on coming round after its look, for as long as the act lasts
         self.values = self(np.append(self.times, self.times[-1] + STAYS_IN) if on else self.times)
 
     def __call__(self, t):
@@ -463,14 +463,15 @@ class Figure(Posable, SpaceHandle):
         self.plain.on_goals(keys, Pose({**self.plain.stands, **dict.fromkeys(said, 0.0)}, self._controls), lambda hand, t: hand in has)
         says = dict(keys[0.0]._says)
         if look is not None:
-            goal, share, _ = look
-            says |= {c: 0.0 for c in said if c[0] == "gaze" and isinstance(c[1], tuple) and not (share is None and c[1][0] in ("head", "body", "round", "stays"))}
+            goal, share, _, body = look
+            stay = {*(("head", "round", "stays") if share is None else ()), *(("body", "stayed") if body is None else ())}
+            says |= {c: 0.0 for c in said if c[0] == "gaze" and isinstance(c[1], tuple) and c[1][0] not in stay}
             if goal is not None:
-                says |= {("gaze", ("eyes", goal)): 1.0} | ({} if share is None else {("gaze", (part, goal, share)): 1.0 for part in ("head", "body")})
+                says |= {("gaze", ("eyes", goal)): 1.0} | {("gaze", (part, goal, much)): 1.0 for part, much in (("head", share), ("body", body)) if much is not None}
                 before = self._starts([])._says
                 values, over = self._numbered({c: v for c, v in {**before, **says}.items() if c[0] not in ("gaze", "holds")}, [goal])
                 was = self._looks_round(before)
-                side, = Gazes([(0.0, (over.get(goal, goal), share, False))], {over.get(goal, goal): was.get(goal, (0.0, False))}).measured(self.plain, values).sides
+                side, = Gazes([(0.0, (over.get(goal, goal), share, False, body))], {over.get(goal, goal): was.get(goal, (0.0, False))}).measured(self.plain, values).sides
                 if side:
                     says["gaze", ("round", goal)] = side
         return Pose(says | {c: w.values[-1] for c, w in steps.items()}, self._controls, self._itself)
@@ -531,7 +532,7 @@ class Figure(Posable, SpaceHandle):
                 seen.append((float(t), says.pop(("gaze", "at"))))
         starts = [(float(t), much) for t, says in plain.items() if (much := says.pop(("gaze", "startled"), 0.0))]
         blinks = (*blinks, *(at + looks.STARTLED_LIDS for at, much in starts if much > .1))
-        seen = [(t, (g, head, b and not any(0 <= t - at < .8 for at, _ in starts))) for t, (g, head, b) in seen]  # its lids have just been down
+        seen = [(t, (g, head, b and not any(0 <= t - at < .8 for at, _ in starts), body)) for t, (g, head, b, body) in seen]  # its lids have just been down
         stops, has = [t for t, _, _ in takes], self._in_hands(start, when)
         laden = lambda hand, t: next((of is not None for at, h, of in reversed(takes) if h == hand and at <= t + 1e-6), hand in has)  # noqa: E731
         through = lambda keys: F.ways(keys, start, within=within, overlap=overlap, push=push, begins=begins, place=self._place_here, there=self._there_here, stops=stops, off=self._kept_off(), laden=laden)  # noqa: E731
@@ -543,17 +544,19 @@ class Figure(Posable, SpaceHandle):
         now_at = {w: v for w, v in start.items() if w[0] == "gaze" and isinstance(w[1], tuple) and v > .5}
         first = next((w[1][1] for w in now_at if w[1][0] == "eyes"), None)
         head, share = next((w[1][1:] for w in now_at if w[1][0] == "head"), (first, 0.0))
+        trunk = next((w[1][1:] for w in now_at if w[1][0] == "body"), (head, share))
         seen.sort(key=lambda g: g[0])
-        began = [(0.0, (first, share, True))] if head == first else [(0.0, (head, share, True)), (0.0, (first, None, True))]  # its eyes left what its head is still turned to
-        gazes = Gazes(seen if seen and seen[0][0] <= 0 and seen[0][1][1] is not None else [*began, *seen], self._looks_round(start), min(max(start.get(("gaze", ("stays", head)), 0.0), 0.0), 1.0))
+        began = [(0.0, (first, share, True, share))] if head == first else [(0.0, (head, share, True, share)), (0.0, (first, None, True, None))]  # its eyes left what its head is still turned to
+        anew = seen and seen[0][0] <= 0 and seen[0][1][1] is not None  # looks from its first moment on
+        gazes = Gazes(seen if anew else [*began, *seen], self._looks_round(start), min(max(start.get(("gaze", ("stays", head)), 0.0), 0.0), 1.0), None if anew and seen[0][1][3] is not None else trunk)
         t = np.array([max(s, 0.0) for s, _ in gazes.looks])
         values = {w: np.broadcast_to(v, t.shape) for w, v in start.items() if w[0] != "gaze"} | {w: way(t) for w, way in ways.items()}
-        values, over = self._numbered(values, [g for _, (g, _, _) in gazes.looks])
-        Gazes.measured(swap := Gazes([(s, (over.get(g, g), h, b)) for s, (g, h, b) in gazes.looks], {over.get(g, g): v for g, v in gazes.was.items()}), F, values)
+        values, over = self._numbered(values, [*(g for _, (g, *_) in gazes.looks), *([gazes.trunk[0]] if gazes.trunk else [])])
+        Gazes.measured(swap := Gazes([(s, (over.get(g, g), *how)) for s, (g, *how) in gazes.looks], {over.get(g, g): v for g, v in gazes.was.items()}, trunk=gazes.trunk and (over.get(gazes.trunk[0], gazes.trunk[0]), gazes.trunk[1])), F, values)
         gazes.timed, gazes.sides = swap.timed, swap.sides
         shown = [w for w in gazes.values(t) if w != _LIDS and w[1][1] is not None] if seen else []
         old = [w for w in start if seen and w[0] == "gaze" and isinstance(w[1], tuple) and w[1][0] != "round" and start[w] > 1e-9 and w not in shown]
-        return ways | {w: _Looking(gazes, w, blinks, start.get(w, 0.0)) for w in (*shown, *old, _LIDS)}
+        return ways | {w: _Looking(gazes, w, blinks, 0.0 if anew else start.get(w, 0.0)) for w in (*shown, *old, _LIDS)}  # what it looked at before is over where it looks from the first moment on
 
     @staticmethod
     def _looks_round(says) -> dict:

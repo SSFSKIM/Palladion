@@ -8,6 +8,7 @@ from __future__ import annotations
 import functools
 import math
 import zlib
+from dataclasses import replace
 from typing import Mapping
 
 import numpy
@@ -1140,9 +1141,9 @@ class Figure:
         return {w[1:]: v for (name, w), v in values.items() if name == "gaze" and isinstance(w, tuple) and w[0] == which}
 
     @staticmethod
-    def _stays_on(values, goal, share):
-        """The share of a look that the head has by now: the longer it looks at a thing, the more."""
-        held = values.get(("gaze", ("stays", goal)))
+    def _stays_on(values, goal, share, which="stays"):
+        """The share of a look that the head has by now: the longer it looks at a thing, the more. `which`: "stayed" is the body's, where that stays behind as the head goes on."""
+        held = values.get(("gaze", (which, goal)), values.get(("gaze", ("stays", goal))))
         return share if held is None else np.minimum(share * (1.0 + STAYS_ON * np.clip(held, 0.0, 1.0)), max(share, 1.0))
 
     def _asks(self, S, goal, values, stands):
@@ -1167,9 +1168,11 @@ class Figure:
         return a, b, there * there * (3 - 2 * there)
 
     def _turns_there(self, own, share, a, there, reach):
-        """How far a head goes to look aside by `a`: its share of the way, and all that the eyes don't reach."""
-        more = there * (a - own)
-        return own + share * more + (1 - share) * _over(more, reach, reach)
+        """How far a head goes to look aside by `a`: its share of the way, over how it is posed, so that who shakes its head at somebody shakes it and the eyes stay; and all
+        that the eyes don't reach from there."""
+        goes = own + share * there * a
+        low, high = reach if np.ndim(reach) else (reach, reach)
+        return goes + _over(there * (a - goes), low, high)
 
     def _comes_round(self, out, head, values, n, stands, goes):
         """Has the trunk come along where a look goes further round than a neck does: the chest, and the hips of one that stands. Later than the head, by `("gaze", ("body",
@@ -1186,7 +1189,7 @@ class Figure:
             held = np.maximum(held, np.clip(on, 0.0, 1.0))
         turns_, rows = "foot" in self.card.body and "hips" in self.card.body, []
         for (g, share), w in (body or goals or {(None, 0.0): 1.0}).items():
-            wish = head[:, 0] if g is None else self._turns_there(head[:, 0], self._stays_on(values, g, share), seen[g][0], seen[g][2], self.reach[0])
+            wish = head[:, 0] if g is None else self._turns_there(0.0, self._stays_on(values, g, share, "stayed"), seen[g][0], seen[g][2], self.reach[0])
             far, way = np.abs(wish), wish / np.sqrt(wish * wish + .01)
             near, hips = np.minimum(far, TURNS), COMES[1][1] * _past(far, COMES[1][0])
             chest = way * (.30 * near * near / (near + .35) + (1 - .4 * held) * COMES[0][1] * _past(far, COMES[0][0]) + .3 * (1 - stands) * hips)
@@ -1301,8 +1304,7 @@ class Figure:
                 a = asks - came + np.arctan2(np.sin(off), np.cos(off))  # the same way round as the trunk went
                 share = self._stays_on(values, g, share)
                 a = self._turns_there(head[:, 0], share, a, there, self.reach[0])
-                more = there * (_within(b, *NODS_TO) - head[:, 1])
-                b = head[:, 1] + share * more + (1 - share) * _over(more, self.reach[2], self.reach[1])
+                b = self._turns_there(head[:, 1], share, _within(b, *NODS_TO), there, (self.reach[2], self.reach[1]))
             yaw, pitch = yaw + w * a, pitch + w * b
         sway = [values.get(("gaze", ("sway", i)), 0.0) for i in range(3)]
         yaw = _within(yaw, TURNS, TURNS)
@@ -1667,7 +1669,7 @@ class Figure:
             says = {n: {n: 1} for n in c.whole["face"]} | {f"{p}: {s}": {p: s} for p in ("eyes", "brows", "mouth") for s in list(c.shapes[p])[1:] if not c.lacks(p, s)} | {w: {w: 1} for w in c.words}
         poses = {n: self.pose(v) for n, v in says.items()}
         looks = {n: p.get(("gaze", "at")) for n, p in poses.items()}
-        poses = {n: Pose({k: v for k, v in p.items() if k[0] != "gaze"} | ({("gaze", ("eyes", g[0])): 1.0} | ({} if g[1] is None else {("gaze", (part, g[0], g[1])): 1.0 for part in ("head", "body")}) if (g := looks[n]) is not None and g[0] is not None else {}), c) for n, p in poses.items()}
+        poses = {n: Pose({k: v for k, v in p.items() if k[0] != "gaze"} | ({("gaze", ("eyes", g[0])): 1.0} | {("gaze", (part, g[0], share)): 1.0 for part, share in (("head", g[1]), ("body", g[3])) if share is not None} if (g := looks[n]) is not None and g[0] is not None else {}), c) for n, p in poses.items()}
         self.on_goals(poses)
         poses = list(poses.values())
         keys = dict.fromkeys(k for p in poses for k in p)
@@ -1852,11 +1854,12 @@ def _within(v, low, high):
 
 
 class Gazes:
-    """When an act's looks happen, `[(seconds, (goal, share of the head, whether it blinks)), ...]`, and what they come to for `Figure.said`. `was`: of things that it
-    has looked at before, which way round (`sides`) and whether it still does as they begin."""
+    """When an act's looks happen, `[(seconds, (goal, share of the head, whether it blinks, that share for the body)), ...]`, a share None where that part stays as it is, and what they come to for `Figure.said`. `was`: of things that it
+    has looked at before, which way round (`sides`) and whether it still does as they begin. `trunk`: what its body has come round to by then, the thing and the share,
+    where that isn't what the first look says."""
 
-    def __init__(self, looks_, was: Mapping = {}, stays: float = 0.0):
-        self.looks, self.timed, self.was = looks_, [None] * len(looks_), was
+    def __init__(self, looks_, was: Mapping = {}, stays: float = 0.0, trunk=None):
+        self.looks, self.timed, self.was, self.trunk = looks_, [None] * len(looks_), was, trunk
         #: How far the head has come round already, by its looking there for a while, to what it looks at as they begin.
         self.stays = stays
         #: Which way round it goes to what lies behind its back, 1 to its left, -1 to its right.
@@ -1868,14 +1871,16 @@ class Gazes:
             return self
         S = figure.rig(figure.said(values, len(self.looks), looks=False), len(self.looks))
         _, frame = figure.middle(S)
-        D = [figure.way_to(g, S, values)[k] for k, (_, (g, _, _)) in enumerate(self.looks)]
+        ways = [figure.way_to(g, S, values) for _, (g, *_) in self.looks]
+        D = [way[k] for k, way in enumerate(ways)]
+        came = None if self.trunk is None else (figure.way_to(self.trunk[0], S, values), self.was.get(self.trunk[0], (0.0,))[0])  # what the trunk has come round to
         asks = [toward(frame[k].T @ d) for k, d in enumerate(D)]
-        for k, (s, (g, share, blinks)) in enumerate(self.looks):
+        for k, (s, (g, share, blinks, body)) in enumerate(self.looks):
             yaw, side = asks[k][0], 0.0
             y0, p0 = toward(frame[k].T @ D[max(k - 1, 0)])
             look = lambda far: looks.Look(s, float(np.arccos(np.clip(D[k] @ D[k - 1], -1, 1))), max(share or 0.0, .25) * math.hypot(far, asks[k][1] - p0), blinks)  # noqa: B023, E731
             if g is not None and share is not None:
-                last = next((x for x, (_, (_, w, _)) in zip(self.sides[:k][::-1], self.looks[:k][::-1]) if w is not None), 0.0)
+                last = next((x for x, (_, (_, w, *_)) in zip(self.sides[:k][::-1], self.looks[:k][::-1]) if w is not None), 0.0)
                 before = self._since(k, look(yaw - y0).begins)
                 if before is not None:  # it looks there still, and goes on round as it does
                     side = before
@@ -1886,6 +1891,10 @@ class Gazes:
             self.sides[k] = side
             if k:
                 self.timed[k] = look(self._round(yaw, side) - self._round(y0, self.sides[k - 1]))
+                if body is not None and came is not None:
+                    self.timed[k] = replace(self.timed[k], trunk=max(body, .25) * abs(self._round(yaw, side) - self._round(toward(frame[k].T @ came[0][k])[0], came[1])))
+            if body is not None and (k or came is None):
+                came = ways[k], side
         return self
 
     @staticmethod
@@ -1897,7 +1906,7 @@ class Gazes:
         """Which way round it looks already at the thing of a look, as that begins; None if it doesn't look there."""
         g = self.looks[k][1][0]
         for j in range(k - 1, -1, -1):
-            _, (h, share, _) = self.looks[j]
+            _, (h, share, *_) = self.looks[j]
             if share is not None:
                 if h == g:
                     return self.sides[j]
@@ -1910,7 +1919,7 @@ class Gazes:
         """Which way round it looks at each thing that has a side at some time: `{goal: [(from what second on, the side)]}`. It has it as long as anything of the look is
         there, and until the next."""
         out = {}
-        for k, (_, (g, share, _)) in enumerate(self.looks):
+        for k, (_, (g, share, *_)) in enumerate(self.looks):
             if g is not None and share is not None:
                 rows = out.setdefault(g, [(-math.inf, self.was.get(g, (0.0,))[0])])
                 if self.sides[k] != rows[-1][1]:
@@ -1922,22 +1931,27 @@ class Gazes:
         out, down = {}, 0.0 * t
         for which in ("eyes", "head", "body"):
             way = [1.0 + 0.0 * t]
-            for (_, (_, share, _)), L in zip(self.looks[1:], self.timed[1:]):
+            shares = [look[3 if which == "body" else 1] for _, look in self.looks]
+            for share, L in zip(shares[1:], self.timed[1:]):
                 s = L.eyes(t) if which == "eyes" else 0.0 * t if share is None else L.heads(t) + swings_past(L, t) if which == "head" else L.bodies(t)
                 way = [w * (1 - s) for w in way] + [s]
-            for (_, (g, share, _)), w in zip(self.looks, way):
+            for k, ((_, (g, *_)), share, w) in enumerate(zip(self.looks, shares, way)):
+                if which == "body" and not k and (self.trunk is not None or share is None):
+                    g, share = self.trunk or (None, 0.0)
                 if which != "eyes" and share is None:  # it stays as it is
                     continue
                 at = ("gaze", ("eyes", g) if which == "eyes" else (which, g, share))
                 out[at] = out.get(at, 0.0) + w
-            if which == "head":
+            if which == "head" or which == "body" and (self.trunk is not None or any(look[3] is None and look[1] is not None for _, look in self.looks)):
                 held, last = 0.0, None
-                for (_, (g, share, _)), L, w in zip(self.looks, self.timed, way):
+                for k, ((_, (g, *_)), share, L, w) in enumerate(zip(self.looks, shares, self.timed, way)):
+                    if which == "body" and not k and self.trunk is not None:
+                        g, share = self.trunk
                     if g is None or share is None:
                         continue
                     since = 1.0 - (1.0 - self.stays) * (1.0 - looks.smooth(t / STAYS_IN)) if L is None else looks.smooth((t - L.ends) / STAYS_IN)
                     held, last = np.maximum(held, since) if g == last else since, g  # it looks there anew
-                    at = ("gaze", ("stays", g))
+                    at = ("gaze", ("stays" if which == "head" else "stayed", g))
                     out[at] = out.get(at, 0.0) + w * held
         for g, rows in self.rounds().items():
             side = 0.0 * t + rows[0][1]
@@ -2223,10 +2237,10 @@ class Acting:
                 begins[float(t)] = float(start)
         self.seconds = float(seconds if seconds is not None else max([max(keys, default=0.0) + .6, *(at + L.long + .4 for at, L in self.lines)]))
         self.ways = figure.ways(keys, figure.stands, within=within, overlap=overlap, push=push, begins=begins, off=figure.keeps_off)
-        gazes = sorted(((t, (g, head, b and not any(0 <= t - at < .8 for at, _ in self.starts))) for t, (g, head, b) in gazes), key=lambda g: g[0])
-        self.gaze = Gazes(gazes if gazes and gazes[0][0] <= 0 else [(0.0, (None, 0.0, True)), *gazes])
+        gazes = sorted(((t, (g, head, b and not any(0 <= t - at < .8 for at, _ in self.starts), body)) for t, (g, head, b, body) in gazes), key=lambda g: g[0])
+        self.gaze = Gazes(gazes if gazes and gazes[0][0] <= 0 else [(0.0, (None, 0.0, True, 0.0)), *gazes])
         #: What moves of the places that a hand goes to or a gaze, by its goal.
-        self.moving = [g for g in dict.fromkeys([*(g for _, (g, _, _) in self.gaze.looks), *(w[1] for _, w in self.ways if isinstance(w, tuple) and w[0] == "on")]) if g is not None and callable(g.at)]
+        self.moving = [g for g in dict.fromkeys([*(g for _, (g, *_) in self.gaze.looks), *(w[1] for _, w in self.ways if isinstance(w, tuple) and w[0] == "on")]) if g is not None and callable(g.at)]
         self.gaze.measured(figure, self.values(np.array([max(s, 0.0) for s, _ in self.gaze.looks])))
         turns = [L.begins for L in self.gaze.timed[1:] if L.deep > .3]
         self._told = set(blinks)
@@ -2274,7 +2288,7 @@ class Acting:
             for c, v in shifts(t, self.figure).items():
                 values[c] = values.get(c, 0.0) + self.alive * v
             values |= {("gaze", ("dart", i)): self.alive * v for i, v in enumerate(darting(self._darts, t))}
-            values |= {("gaze", ("wide", g)): g.wide for _, (g, _, _) in self.gaze.looks if g is not None and g.wide}
+            values |= {("gaze", ("wide", g)): g.wide for _, (g, *_) in self.gaze.looks if g is not None and g.wide}
         for at, line in self.lines:
             speaks(values, line.at(t - at), [("gaze", ("sway", k)) for k in range(3)] + calmed(shifts(t, self.figure)) if self.alive else (), self.figure._controls.shapes["mouth"])
         return values

@@ -27,12 +27,14 @@ def lands(u):
 
 @dataclass(frozen=True)
 class Look:
-    """One look: the eyes are on the thing at `at`, seconds. `turn`: by what angle the gaze goes, in radians; `head`: by what angle the head."""
+    """One look: the eyes are on the thing at `at`, seconds. `turn`: by what angle the gaze goes, in radians; `head`: by what angle the head; `trunk`: by what angle
+    the trunk has to come where that is more, since it was left behind before."""
 
     at: float
     turn: float
     head: float = 0.0
     blinks: bool = True
+    trunk: float = 0.0
 
     @property
     def dart(self) -> float:
@@ -50,12 +52,16 @@ class Look:
 
     @property
     def head_takes(self) -> float:
-        return min(.30 + .055 * math.sqrt(max(self.head / _D, 0.0)), .95)
+        return self._takes(self.head)
+
+    @staticmethod
+    def _takes(angle) -> float:
+        return min(.30 + .055 * math.sqrt(max(angle / _D, 0.0)), .95)
 
     @property
     def _comes(self) -> float:
         """How much of the trunk comes along for the look, 0 to 1: it does for one that is far round."""
-        return float(smooth((self.head - .3) / .4))
+        return float(smooth((max(self.head, self.trunk) - .3) / .4))
 
     @property
     def body_begins(self) -> float:
@@ -64,7 +70,7 @@ class Look:
 
     @property
     def body_takes(self) -> float:
-        return (1 + .5 * self._comes) * self.head_takes
+        return (1 + .5 * self._comes) * self._takes(max(self.head, self.trunk))
 
     @property
     def ends(self) -> float:

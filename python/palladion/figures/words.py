@@ -313,16 +313,18 @@ class SolidControls(Controls):
             raise ValueError("gaze: this figure has no eyes that its card names ([eyes]: a `bone`, or `left` and `right`), so it looks at nothing; turn its head")
         if v is None or not isinstance(v, Mapping):
             v = {"at": v}
-        self._parts("gaze", v, ("at", "by", "head", "blink"))
+        self._parts("gaze", v, ("at", "by", "head", "body", "blink"))
         head = v.get("head", .45)
         if isinstance(head, str) and head != "still":
             raise ValueError(f"gaze: how much of the way the head goes is a number, 0 to 1, or 'still', where it stays as it is, not {head!r}")
+        if v.get("body") not in (None, "still"):
+            raise ValueError(f"gaze: chest, hips and feet come round with a look as far as it asks for that, or stay as they are, 'still', not {v['body']!r}")
         at = v.get("at")
         if v.get("by") is not None:
             if at is None or isinstance(at, str):
                 raise ValueError("gaze: `by` is how far beside a thing or a point of the scene it looks, so say what it looks `at`")
             at = Follows(at, tuple(float(x) for x in v["by"])) if hasattr(at, "get_center") else tuple(a + b for a, b in zip(at, v["by"], strict=True))
-        return (None if at is None else self._seen(at), None if head == "still" else float(head), bool(v.get("blink", True)))
+        return (None if at is None else self._seen(at), share := None if head == "still" else float(head), bool(v.get("blink", True)), None if v.get("body") else share)
 
     @staticmethod
     def _seen(at):

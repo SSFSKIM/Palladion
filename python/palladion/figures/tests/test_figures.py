@@ -673,6 +673,31 @@ def test_a_head_goes_on_to_what_it_goes_on_looking_at(figure):
         assert (b > 1.25 * a > .1) if more else abs(b - a) < .01
 
 
+def test_a_head_that_shakes_at_somebody_shakes(figure):
+    """Its turns are over its share of the look, whatever that is; chest and feet have none of them."""
+    for share in (0, .5, 1):
+        looks = {"gaze": {"at": (.3, -3, 1.5), "head": share}}
+        S = figure.act({0: looks, 2: {"head": {"turn": -.35}}, 3: {"head": {"turn": .35}}, 4: {"head": {"turn": 0}}}, alive=0).state([1.4, 2.4, 3.4, 5])
+        rest, aside, other, again = _yaw(figure, S, figure.card.body["head"][-1][0])
+        assert rest - aside > .3 and other - rest > .3 and abs(again - rest) < .06
+        assert np.ptp(_yaw(figure, S, figure.card.body["chest"])) < .03
+
+
+def test_a_look_may_leave_the_body_as_it_stands(figure):
+    """Chest, hips and feet stay, those that have come round to something before too, and the head goes as far as a neck does."""
+    c, last = figure.card, lambda S: [_yaw(figure, S, b)[-1] for b in (figure.card.body["head"][-1][0], figure.card.body["chest"], figure.card.body["hips"])]  # noqa: E731
+    far, near = {"at": (3, .8, 1.5), "head": .9}, (0, -3, 1.5)
+    head, chest, hips = last(figure.act({0: {"gaze": near}, .4: {"gaze": far | {"body": "still"}}}, alive=0, seconds=3).state([0.0, 2.9]))
+    assert head > .7 and abs(chest) < .01 and abs(hips) < .01
+    came = last(figure.act({0: {"gaze": near}, .4: {"gaze": far}}, alive=0, seconds=6).state([0.0, 5.9]))
+    back = last(figure.act({0: {"gaze": near}, .4: {"gaze": far}, 3: {"gaze": {"at": near, "body": "still"}}}, alive=0, seconds=6).state([0.0, 2.9, 5.9]))
+    assert came[1] > .5 and np.allclose(back[1:], came[1:], atol=.08) and back[0] < came[0] - .5
+    first = last(figure.act({0: {"gaze": far | {"body": "still"}}}, alive=0).state([0.5]))
+    assert abs(first[1]) < .01 and first[0] > .7
+    with pytest.raises(ValueError, match="stay as they are, 'still'"):
+        figure.pose({"gaze": {"at": near, "body": 0}})
+
+
 def test_a_limb_that_is_let_go_is_where_it_was(figure):
     act = figure.act({0: {}, .8: {"right hand": {"at": (-.1, -.3, 1.2)}, "left foot": {"at": (.1, -.3, .2)}}, 2: {"right hand": None, "left foot": {"at": None}}}, alive=0)
     S = act.state([0.0, .9, 2.5])

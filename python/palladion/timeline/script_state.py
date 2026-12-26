@@ -291,20 +291,22 @@ def _touched(item) -> list:
 
 def _values_only(item) -> tuple[set, set]:
     """The ids of the trackers' nodes a leaf changes where it changes nothing else (an act, `hand.animate.set(fist=1)`,
-    `girl["left elbow"].animate.rotate(a)`), none where it changes anything of an object itself; and of those it reads as it
+    `girl["left elbow"].animate.rotate(a)`) or, as a walk does, where its figure stands, none where it changes anything of an object itself; and of those it reads as it
     starts, through what follows them (the hand it reaches for)."""
     from palladion.core import Tracker
     from palladion.mobject.animate import AnimationBuilder
 
     if getattr(type(item), "_SETS_VALUES", False):
         return {id(h.node) for h in item._written()}, set()
+    if getattr(type(item), "_SETS_PLACE", False):  # a figure's walk: its steps, and where it stands, which is no act's of it
+        return {id(h.node) for h in item._handles()}, set()
     if type(item) is not AnimationBuilder or not getattr(item.mobjects[0], "_SETS_VALUES", False):
         return set(), set()  # an ordinary object's changes are not worked out before their time
     try:
         changes = item.changes()
     except (TypeError, ValueError, NotImplementedError):  # it says why where it is carried out
         return set(), set()
-    if not all(isinstance(c.node, Tracker) for c in changes):
+    if not all(isinstance(c.node, Tracker) or c.node is item.mobjects[0].node and _only_shifts(item) for c in changes):
         return set(), set()
     return {id(c.node) for c in changes}, _values_read([c.destination for c in changes])
 
@@ -1807,7 +1809,8 @@ class ScriptState:
             return False
         why, remedy = None, ""
         # A replacement takes its target's whole state, so its subject's own need not be known.
-        moves = d.kind == _EDIT and self.item_unknown and _only_shifts(leaf.item) and self._items_apart(d.subject)
+        moves = d.kind == _EDIT and self.item_unknown and _only_shifts(leaf.item) and self._items_apart(d.subject) or \
+            getattr(type(leaf.item), "_SETS_VALUES", False) and self.pose_unknown(d.subject) is None
         if (not moves and self._marked(d.subject, whole=False)) if d.kind in (_EDIT, _POINTS_MOVED) else \
                 any(id(x) in self.unknown for x in _owners_above(d.subject)):
             earlier = self._left(d.subject)
@@ -1825,6 +1828,11 @@ class ScriptState:
             self.mark_unknown(d.subject, leaf.item, why, remedy=remedy)
             return False
         return True
+
+    def pose_unknown(self, h) -> _Unknown | None:
+        """What left the pose of a figure not known here: an act of it. Where it stands may be unknown for other reasons, and its pose goes on being known."""
+        mark = self.unknown.get(id(h))
+        return mark if mark is not None and getattr(type(mark.item), "_SETS_VALUES", False) else None
 
     def _left(self, h) -> str:
         """The earlier play that left `h` (a member, or an owner above it) not known, its
