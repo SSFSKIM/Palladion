@@ -142,6 +142,23 @@ struct Film : eval::test::Rows {
     t().root = par({frames(2)});
     return done();
   }
+  /// On the left a thing that only mirrors, on the right one that only scatters, under a ball or a sky that gives each part its own share.
+  std::shared_ptr<const scene::OpenedScene> parted(bool sky, double matte, double mirrored) {
+    eye_above();
+    const auto lamp = light(0, sky ? S::LightKind::Sky : S::LightKind::Ball);
+    if (sky) {
+      for (const P p : {P::LightColor, P::HorizonColor, P::GroundColor}) base(lamp, p, constant({.3, .3, .3}));
+      base(lamp, P::Illuminance, constant({1}));
+    } else {
+      base(lamp, P::Translation, constant({0, 0, 12})), base(lamp, P::LampRadius, constant({2})), base(lamp, P::Power, constant({4000}));
+    }
+    base(lamp, P::LightDiffuse, constant({matte})), base(lamp, P::LightSpecular, constant({mirrored}));
+    const U metal = block({-2, 0, 0}, {1.2, 1.2, .1}, {.7, .7, .7}), chalk = block({2, 0, 0}, {1.2, 1.2, .1}, {.7, .7, .7});
+    base(metal, P::Metalness, constant({1})), base(metal, P::Roughness, constant({.6}));
+    base(chalk, P::Roughness, constant({.6})), base(chalk, P::Specular, constant({0}));
+    t().root = par({frames(2)});
+    return done();
+  }
   /// Three blocks over a floor, each with a colour, a metalness, a roughness and a glow of its own: as three things, or as copies of one.
   std::shared_ptr<const scene::OpenedScene> three(bool copies) {
     using eval::test::Kind;
@@ -375,6 +392,39 @@ TEST(TracedFrames, ALampIsForSomeThingsAlone) {
   EXPECT_GT(at(1, 0), 30) << "a lamp's own bulb is in its way";
   ASSERT_NO_FATAL_FAILURE(draw(Film().boxed(false)));
   EXPECT_LT(at(1, 0), 3) << "light goes through a closed box";
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// What is scattered of a light and what is mirrored are its author's to say apart, and a surface may mirror nothing.
+TEST(TracedFrames, EachPartOfALightHasItsOwnShare) {
+  gpu::DeviceOptions options = tk::options();
+  options.rays = true;
+  PLD_GPU_OPEN(dev, options);
+  if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+  FramesAsk ask;
+  ask.width = 160, ask.height = 90, ask.samples = 1024;
+  Pixels seen;
+  seen.keep(ask);
+  for (const bool sky : {false, true}) {
+    std::array<std::array<double, 2>, 3> bright{};  // of the metal and of the chalk: with both parts, the scattered one, the mirrored one
+    for (U k = 0; k < 3; ++k) {
+      const auto scene = Film().parted(sky, k != 2, k != 1);
+      ASSERT_TRUE(scene);
+      const auto made = make_frames(*dev, std::make_shared<source::SceneWorkers>(scene), {0}, ask);
+      ASSERT_EQ(made.failure, "");
+      for (U side = 0; side < 2; ++side) {
+        for (int j = -4; j <= 4; ++j)
+          for (int i = -4; i <= 4; ++i) bright[k][side] += seen.bytes.at(std::size_t((45 + j) * 160 + (side ? 100 : 60) + i) * 4 + 1) / 81.;
+      }
+      std::printf("[traced] %s, %s: metal %.2f, chalk %.2f\n", sky ? "a sky" : "a ball", k == 0 ? "both parts" : k == 1 ? "scattered" : "mirrored", bright[k][0], bright[k][1]);
+    }
+    EXPECT_GT(bright[0][0], 40);
+    EXPECT_GT(bright[0][1], 40);
+    EXPECT_LT(bright[1][0], 1) << "metal mirrors a light that gives it nothing to mirror";
+    EXPECT_NEAR(bright[1][1], bright[0][1], 1);
+    EXPECT_NEAR(bright[2][0], bright[0][0], 1);
+    EXPECT_LT(bright[2][1], 1) << "chalk is lit by a light that gives it nothing to scatter";
+  }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
