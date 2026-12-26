@@ -4144,27 +4144,35 @@ def advisory_workflow(h: str) -> str:
 #   per main run (a key is immutable once saved). A lane with `after` restores its builder's (a hand-on that is not
 #   up to date then rebuilds from it) and saves none. The prefix ends in `.` so no lane's matches
 #   another's; the last restore key is the one cache of the runs before lanes.
-# - sccache, a landing's: the same lanes save what main's store lacks, under a prefix of their own, and restore both.
-#   A second run then compiles what changed since the first, not since main.
-# What a store keeps is tools/lib/ci_store.py's: after a build that passed, what the run read or wrote, so that a store
-# is one commit's build of that lane and does not grow with history; after any other (it failed, ran out of
-# GATE_MINUTES or was superseded), also what was restored of its own; and nothing is saved by a run that compiled
-# next to nothing.
+# - sccache, a landing's: the same lanes save what main's store lacks, under a key and a path of their own, and restore
+#   both. A second run then compiles what changed since the first, not since main.
+# A run on main saves its store after a build that passed: what the run read or wrote, so that it is one commit's build
+# and does not grow with history. A landing's run saves however it ended (it failed, ran out of GATE_MINUTES or was
+# superseded), and after a build that did not pass keeps what was restored of its own too. A run that compiled next to
+# nothing saves nothing (tools/lib/ci_store.py). None of it decides a check: a cache step that fails is passed over
+# (BEST_EFFORT), and the gate compiles what it does not find.
 #
-# The room (2026-12-26): the dependencies and the setup are 1.36 GB, and main's four stores 3.1, of which SCCACHE_LEVEL
-# takes a tenth. A landing's are about half of that when it leaves the Rust crates alone (the 46th to the 50th) and as
-# much when it changes every compile (the 51st: a new build epoch). So at worst, while a run saves: 1.4 + 2.8 (main's)
-# + 2.8 (the landing's last run) + 2.8 (this one) = 9.8 GB. Nothing deletes a store that a newer one replaces, which
-# would need `actions: write`: eviction does. It reaches the replaced ones first, because each run of a landing
-# restores main's newest after its own. Main cannot read a landing's stores, so its run after the landing compiles
-# those changes once more.
+# The room (2026-12-26), in GB as the caches take it: the dependencies and the setup 1.4; main's four stores 2.8 (3.1
+# before SCCACHE_LEVEL); a landing's, held to STORE_MB, about half of main's when it leaves the Rust crates alone (the
+# 46th to the 50th) and as much when it changes every compile (the 51st: a new build epoch), so 2.9 at most. While a run
+# saves, its last run's are there too: 1.4 + 2.8 + 2.9 + 2.9 = 10.0. Nothing deletes a store that a newer one replaces,
+# which would need `actions: write`: eviction does. It reaches the replaced ones first, because each run of a landing
+# restores main's newest after its own. Main cannot read a landing's stores, so its run after the landing compiles those
+# changes once more.
 LANDING_HEADS = "c1/*-landing"  # the head branches of the landings' pull requests
 SCCACHE_LEVEL = 9  # zstd's: 10% smaller than sccache's own 3, for under half a minute of a cold build
+# What a landing's store of each lane may hold, in MB of its entries: about one whole build of the lane. Its cache is
+# smaller, by what main's are than their entries: 0.44, 0.97, 0.44 and 1.05 GB.
+STORE_MB = {"build": 500, "build-sanitize": 1050, "release": 700, "sanitize": 1250}
 # A step's limit ends the step, and the steps after it still save; a job's limit ends the job. So a job's limit is above
 # its steps' together, with half an hour for the rest. The gate's is above the longest limit of a build job (ci/jobs.d).
 BOOTSTRAP_MINUTES = 40
 GATE_MINUTES = 170
 LANE_MINUTES = BOOTSTRAP_MINUTES + GATE_MINUTES + 30
+# Every step about a cache. The two that restore what the bootstrap and the setup install from have no limit: cut off
+# midway, they would leave a package that looks whole.
+TOLERATED = "        continue-on-error: true"
+BEST_EFFORT = [TOLERATED, "        timeout-minutes: 10"]
 
 
 def ci_platform(spec: dict) -> str:
@@ -4357,6 +4365,7 @@ def lane_job(h: str, spec: dict, lane: dict, first: bool, builder: bool) -> list
             "        with:",
             f"          path: {CI_SETUP_DIR}",
             f"          key: {setup_key(h, setup)}",
+            TOLERATED,
             "      # what the image lacks: the script says what and why",
             "      - id: setup",
             f"        run: {setup}",
@@ -4414,6 +4423,7 @@ def lane_job(h: str, spec: dict, lane: dict, first: bool, builder: bool) -> list
             "        with:",
             f"          path: {CI_SETUP_DIR}",
             f"          key: {setup_key(h, setup)}",
+            *BEST_EFFORT,
         ]
     return out
 
@@ -4458,7 +4468,6 @@ def landing_store_key(plat: str, lane: str) -> str:
 
 
 def cache_steps(plat: str, key_lane: str, builds: bool) -> list[str]:
-    store = sccache_dir(plat)
     return [
         "      - id: deps",
         "        uses: actions/cache/restore@v6",
@@ -4468,37 +4477,38 @@ def cache_steps(plat: str, key_lane: str, builds: bool) -> list[str]:
         f"            {deps_dir(plat)}/tools",
         f"          key: {deps_key(plat)}",
         f"          restore-keys: deps-{plat}-",
+        TOLERATED,
         *([
-            "      # a landing's own store, set aside: main's restores to the same path, the only one a cache is found under",
             "      - id: own",
             f"        if: {LANDING}",
             "        uses: actions/cache/restore@v6",
             "        with:",
-            f"          path: {store}",
+            f"          path: {sccache_dir(plat)}.own",
             f"          key: {landing_store_key(plat, key_lane)}",
             f"          restore-keys: landing-sccache-{plat}.{key_lane}.",
-            "      - if: steps.own.outputs.cache-matched-key != ''",
-            f"        run: mv {store} {store}.own",
+            *BEST_EFFORT,
         ] if builds else []),
         "      - uses: actions/cache/restore@v6",
         "        with:",
-        f"          path: {store}",
+        f"          path: {sccache_dir(plat)}",
         f"          key: {store_key(plat, key_lane)}",
         "          restore-keys: |",
         f"            sccache-{plat}.{key_lane}.",
         f"            sccache-{plat}-",
+        *BEST_EFFORT,
     ]
 
 
 def store_steps(plat: str, only: str) -> list[str]:
-    """After the bootstrap, whose Python it runs on. Skipped when the bootstrap failed or when this run saves no store,
-    and the trim and the saves are then skipped with it. A fault of it costs the caches, not the check."""
-    saves = f"{ON_MAIN} || ({LANDING})"
+    """After the bootstrap, whose Python it runs on. When it fails or is skipped (the bootstrap failed, the landing's own
+    store could not be restored, or this run saves no store), the trim and the saves are skipped."""
     return [
         "      - id: store",
-        f"        if: {f'({saves}) && {only}' if only else saves}",
+        f"        if: ({ON_MAIN} || ({LANDING})) && steps.own.outcome != 'failure'" + (f" && {only}" if only else ""),
         f"        run: tools/lib/py tools/lib/ci_store.py merge {sccache_dir(plat)}",
-        "        continue-on-error: true",
+        "        env:",
+        "          OWN_KEY: ${{ steps.own.outputs.cache-matched-key }}",
+        *BEST_EFFORT,
     ]
 
 
@@ -4510,6 +4520,7 @@ def cache_save_steps(plat: str, lane: str, deps: bool, sccache: bool, only: str)
         out += [
             f"      - if: {cond}",
             "        run: tools/bootstrap --gc",
+            *BEST_EFFORT,
             f"      - if: {cond}",
             "        uses: actions/cache/save@v6",
             "        with:",
@@ -4517,22 +4528,25 @@ def cache_save_steps(plat: str, lane: str, deps: bool, sccache: bool, only: str)
             f"            {deps_dir(plat)}/pkgs",
             f"            {deps_dir(plat)}/tools",
             f"          key: {deps_key(plat)}",
+            *BEST_EFFORT,
         ]
     if sccache:
         out += [
             "      # the compiler store, however the gate ended: a cancelled job has five minutes for its `always()` steps",
             "      - id: trim",
             "        if: always() && steps.store.outcome == 'success'",
-            f"        run: tools/lib/py tools/lib/ci_store.py trim {sccache_dir(plat)}",
-            "        continue-on-error: true",
+            f"        run: tools/lib/py tools/lib/ci_store.py trim {sccache_dir(plat)} {STORE_MB.get(lane, STORE_MB['build'])}",
+            *BEST_EFFORT,
         ]
-        for when, key in ((ON_MAIN, store_key(plat, lane)), (ON_MAIN.replace("==", "!="), landing_store_key(plat, lane))):
+        for when, path, key in (("==", sccache_dir(plat), store_key(plat, lane)),
+                                ("!=", f"{sccache_dir(plat)}.own", landing_store_key(plat, lane))):
             out += [
-                f"      - if: always() && steps.trim.outputs.save == 'true' && {when}",
+                f"      - if: always() && steps.trim.outputs.save == 'true' && github.ref {when} 'refs/heads/main'",
                 "        uses: actions/cache/save@v6",
                 "        with:",
-                f"          path: {sccache_dir(plat)}",
+                f"          path: {path}",
                 f"          key: {key}",
+                *BEST_EFFORT,
             ]
     return out
 

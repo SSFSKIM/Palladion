@@ -120,22 +120,35 @@ def test_a_store_is_kept_by_main_and_a_landing_alone_and_however_the_gate_ended(
     stop = next(i for i, s in enumerate(st) if "--stop-server" in s["run"])
     assert at["bootstrap"] < at["store"] < at["gate"] < stop < at["trim"]
     # every other run skips `store`; so does one whose bootstrap failed, as its `if` has no status function
-    assert st[at["store"]]["if"] == f"{ON_MAIN} || ({LANDING})"
+    assert st[at["store"]]["if"] == f"({ON_MAIN} || ({LANDING})) && steps.own.outcome != 'failure'"
     assert st[at["trim"]]["if"] == "always() && steps.store.outcome == 'success'"
     kept = [s for s in saves(job) if "sccache-" in input_of(s, "key")]
     assert [s["if"] for s in kept] == [f"always() && steps.trim.outputs.save == 'true' && {ON_MAIN}",
                                        "always() && steps.trim.outputs.save == 'true' && github.ref != 'refs/heads/main'"]
     assert at["trim"] < min(st.index(s) for s in kept)
-    for name in ("store", "trim"):  # a fault of theirs costs the caches, not the check
-        assert "        continue-on-error: true" in st[at[name]]["lines"]
+
+
+def test_no_step_about_a_cache_decides_a_check():
+    for job in [*lane_jobs(), *jobs("mac-hosted")]:
+        st = steps(job)
+        caches = [s for s in st if s["uses"].startswith("actions/cache") or "ci_store.py" in s["run"] or "--gc" in s["run"]]
+        assert len(caches) >= (7 if job in STORING else 2)
+        for s in caches:
+            assert "        continue-on-error: true" in s["lines"], (job, s["lines"])
+            # a restore that hangs is ended, unless half a package or half a setup would then pass for a whole one
+            whole = s["uses"].startswith("actions/cache/restore") and "sccache" not in "\n".join(s["lines"])
+            assert ("        timeout-minutes: 10" in s["lines"]) is not whole
+        for name in ("bootstrap", "gate"):  # they run after any of them, and ask nothing of them
+            [step] = [s for s in st if s["id"] == name]
+            assert not step["if"] and "steps." not in "\n".join(step["lines"])
 
 
 @pytest.mark.parametrize("job", STORING)
 def test_a_landing_restores_its_own_store_and_mains_and_no_lane_anothers(job):
     st = steps(job)
     own = next(i for i, s in enumerate(st) if s["id"] == "own")
-    assert st[own]["if"] == LANDING and st[own + 1]["if"] == "steps.own.outputs.cache-matched-key != ''"
-    main = st[own + 2]  # after its own, so that main's is the later used, and evicted later
+    assert st[own]["if"] == LANDING
+    main = st[own + 1]  # after its own, so that main's is the later used, and evicted later
     assert main["uses"].startswith("actions/cache/restore") and not main["if"]
     mains, landings = [s for s in saves(job) if "sccache-" in input_of(s, "key")]
     for restore, save in ((main, mains), (st[own], landings)):
@@ -145,6 +158,7 @@ def test_a_landing_restores_its_own_store_and_mains_and_no_lane_anothers(job):
     assert input_of(mains, "key") == prefix + "${{ github.run_id }}"
     assert input_of(landings, "key") == "landing-" + prefix + "${{ github.run_id }}-${{ github.run_attempt }}"
     assert input_of(st[own], "restore-keys") == "landing-" + prefix
+    assert input_of(landings, "path") == input_of(mains, "path") + ".own"
     assert f"            {prefix}" in main["lines"]
 
 
@@ -162,56 +176,55 @@ def test_a_jobs_limit_leaves_time_to_save_after_its_steps_limits():
         text = jobs("mac-hosted" if job.startswith("mac") else "gate")[job]
         whole = int(re.search(r"^    timeout-minutes: (\d+)$", text, re.M)[1])
         limits = {s["id"]: int(x.split(": ")[1]) for s in steps(job) for x in s["lines"]
-                  if x.startswith("        timeout-minutes: ")}
-        assert set(limits) == {"bootstrap", "gate"} and whole >= sum(limits.values()) + 30
+                  if s["id"] in ("bootstrap", "gate") and x.startswith("        timeout-minutes: ")}
+        assert len(limits) == 2 and whole >= sum(limits.values()) + 30
         assert limits["gate"] > builds  # a build's own limit ends it first, and the gate records it
 
 
 class Runner:
     """One hosted run of a storing lane: the workflow's own steps over a home and a temporary directory."""
 
-    def __init__(self, tmp_path, job="linux-build", on_main=False):
-        self.steps, self.on_main = {s["id"]: s for s in steps(job) if s["id"]}, on_main
-        self.set_aside = next(s for s in steps(job) if s["run"].startswith("mv "))
+    def __init__(self, tmp_path, on_main=False):
+        self.steps, self.on_main = {s["id"]: s for s in steps("linux-build") if s["id"]}, on_main
         self.home, self.temp = tmp_path / "home", tmp_path / "temp"
         (self.temp / "gate").mkdir(parents=True)
         self.store = self.home / ".local/share/palladion-deps/linux-x86_64/cache/sccache"
+        self.own = self.store.with_name("sccache.own")
 
-    def sh(self, step) -> str:
+    def sh(self, name: str, **env) -> subprocess.CompletedProcess:
         env = {**os.environ, "HOME": str(self.home), "RUNNER_TEMP": str(self.temp),
                "PALLADION_DEPS": os.environ.get("PALLADION_DEPS", os.path.expanduser("~/.local/share/palladion-deps")),
                "GITHUB_REF": "refs/heads/main" if self.on_main else "refs/pull/7/merge",
-               "GITHUB_OUTPUT": str(self.temp / "output")}
-        r = subprocess.run(["bash", "-ec", step["run"]], cwd=REPO, env=env, capture_output=True, text=True)
-        assert r.returncode == 0, r.stderr
-        return r.stdout
+               "GITHUB_OUTPUT": str(self.temp / "output"), **env}
+        return subprocess.run(["bash", "-ec", self.steps[name]["run"]], cwd=REPO, env=env, capture_output=True, text=True)
 
-    def put(self, files: dict[str, int], age_s: float) -> None:
+    def put(self, store, files: dict[str, int], age_s: float) -> None:
         for rel, size in files.items():
-            p = self.store / rel
+            p = store / rel
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_bytes(b"x" * size)
             os.utime(p, (time.time() - age_s,) * 2)
 
-    def restore(self, main: dict[str, int], own: dict[str, int] | None = None) -> None:
-        if own is not None:
-            self.put(own, 1800)
-            self.sh(self.set_aside)
-        if main:
-            self.put(main, 3600)
-        self.sh(self.steps["store"])
+    def restore(self, main: dict[str, int], own: dict[str, int] | None = None, whole=True):
+        self.put(self.own, own or {}, 1800)
+        self.put(self.store, main, 3600)
+        return self.sh("store", OWN_KEY="landing-sccache-x" if own and whole else "")
 
-    def end(self, builds: str | None, uses=(), **writes) -> tuple[bool, dict[str, int]]:
-        """The gate's end: what it read and wrote, and its builds' status. Answers what is saved."""
+    def end(self, builds: str | None, uses=(), **writes) -> dict[str, int] | None:
+        """The gate's end: what it read and wrote, and its builds' status. Answers the store that is saved, if one is."""
         for rel in uses:
             os.utime(self.store / rel, (time.time() + 5,) * 2)
-        self.put({k.replace("__", "/"): v for k, v in writes.items()}, -5)
+        self.put(self.store, {k.replace("__", "/"): v for k, v in writes.items()}, -5)
         if builds:
             nodes = [{"job": "build", "status": builds}, {"job": "unit", "status": "fail"}]
             (self.temp / "gate/summary.json").write_text(json.dumps({"nodes": nodes}))
-        self.sh(self.steps["trim"])
-        left = {str(p.relative_to(self.store)): p.stat().st_size for p in self.store.rglob("*") if p.is_file()}
-        return {"save=true\n": True, "save=false\n": False}[(self.temp / "output").read_text()], left
+        r = self.sh("trim")
+        assert r.returncode == 0, r.stderr
+        if (self.temp / "output").read_text() == "save=false\n":
+            return None
+        assert (self.temp / "output").read_text() == "save=true\n"
+        store = self.store if self.on_main else self.own  # as the two saves' paths
+        return {str(p.relative_to(store)): p.stat().st_size for p in store.rglob("*") if p.is_file()}
 
 
 MB = 1_000_000
@@ -221,7 +234,7 @@ def test_a_landings_first_run_saves_what_mains_store_lacks(tmp_path):
     run = Runner(tmp_path)
     run.restore(main={"a/used": 3 * MB, "a/old": 3 * MB, "preprocessor/x": 10, "preprocessor/y": 10})
     saved = run.end("pass", uses=["a/used", "preprocessor/x"], b__new=5 * MB)
-    assert saved == (True, {"b/new": 5 * MB, "preprocessor/x": 10})
+    assert saved == {"b/new": 5 * MB, "preprocessor/x": 10}
 
 
 def test_a_landings_next_run_drops_what_it_no_longer_uses(tmp_path):
@@ -229,40 +242,58 @@ def test_a_landings_next_run_drops_what_it_no_longer_uses(tmp_path):
     run.restore(main={"a/main": MB, "preprocessor/x": 10}, own={"b/kept": MB, "b/replaced": MB, "preprocessor/x": 20})
     assert (run.store / "preprocessor/x").stat().st_size == 20  # its own record, not main's older one
     saved = run.end("pass", uses=["a/main", "b/kept", "preprocessor/x"], c__new=5 * MB)
-    assert saved == (True, {"b/kept": MB, "c/new": 5 * MB, "preprocessor/x": 20})
-    assert not run.store.with_name("sccache.own").exists()
+    assert saved == {"b/kept": MB, "c/new": 5 * MB, "preprocessor/x": 20}
 
 
 @pytest.mark.parametrize("builds", ["fail", None])  # None: the gate's step ran out of time, and left no record
-def test_a_run_whose_build_did_not_pass_adds_to_the_store_it_was_given(tmp_path, builds):
+def test_a_landing_whose_build_did_not_pass_adds_to_the_store_it_was_given(tmp_path, builds):
     run = Runner(tmp_path)
-    run.restore(main={"a/main": 20 * MB}, own={"b/not-reached": 3 * MB})
-    assert run.end(builds, uses=["a/main"], c__new=5 * MB) == (True, {"b/not-reached": 3 * MB, "c/new": 5 * MB})
+    run.restore(main={"a/main": MB}, own={"b/not-reached": 3 * MB})  # however small main's is
+    assert run.end(builds, uses=["a/main"], c__new=5 * MB) == {"b/not-reached": 3 * MB, "c/new": 5 * MB}
 
 
-def test_a_landing_that_keeps_failing_is_held_to_the_size_of_mains_store(tmp_path):
+def test_a_store_restored_in_part_is_passed_over_and_none_is_saved(tmp_path):
     run = Runner(tmp_path)
-    run.restore(main={"a/main": 8 * MB}, own={"b/one": 4 * MB, "b/two": 4 * MB})
-    os.utime(run.store / "b/one", (time.time() - 9000,) * 2)
-    assert run.end("fail", c__new=6 * MB) == (True, {"b/two": 4 * MB, "c/new": 6 * MB})
+    r = run.restore(main={"a/main": MB}, own={"b/part": MB}, whole=False)
+    assert r.returncode != 0 and "restored in part" in r.stderr  # the trim and the saves need this step's success
+    assert [p.name for p in run.store.rglob("*") if p.is_file()] == ["main"]  # what the gate compiles from
+
+
+def test_a_landings_store_is_held_to_its_lanes_limit_whatever_main_has():
+    """An interrupted run that compiled 500 MB beside a main store of 8 MB keeps them, and no more than the limit."""
+    gate = gate_module()
+    import ci_store
+    state = {"main": ["m"], "own": ["old", "older"], "start": 100}
+    files = {"m": (8 * MB, 110), "older": (300 * MB, 1), "old": (300 * MB, 2), "new": (500 * MB, 120)}
+    assert ci_store.keep(files, state, built=False, limit=1050 * MB) == {"new", "old"}
+    assert ci_store.keep(files, state, built=False, limit=500 * MB) == {"new"}
+    assert ci_store.keep(files, state, built=True, limit=1050 * MB) == {"new"}
+    # each lane's own limit, from the one table
+    lanes = [re.sub("^(linux|mac-hosted)-", "", job) for job in STORING]
+    assert sorted(lanes) == sorted(gate.STORE_MB)
+    for job, lane in zip(STORING, lanes):
+        [trim] = [s for s in steps(job) if s["id"] == "trim"]
+        assert trim["run"].endswith(f"/sccache {gate.STORE_MB[lane]}")
 
 
 def test_a_run_that_compiled_next_to_nothing_saves_no_second_copy(tmp_path):
     run = Runner(tmp_path)
     run.restore(main={"a/main": 9 * MB}, own={"b/own": 9 * MB})
-    assert run.end("pass", uses=["a/main", "b/own"], c__new=1000)[0] is False
+    assert run.end("pass", uses=["a/main", "b/own"], c__new=1000) is None
 
 
-def test_a_run_on_main_saves_the_whole_store_its_build_used(tmp_path):
+@pytest.mark.parametrize("builds, saved", [
+    ("pass", {"a/used": 3 * MB, "b/new": 5 * MB}), ("fail", None), (None, None)])
+def test_main_saves_the_whole_store_its_build_used_once_it_passed(tmp_path, builds, saved):
     run = Runner(tmp_path, on_main=True)
     run.restore(main={"a/used": 3 * MB, "a/old": 3 * MB})
-    assert run.end("pass", uses=["a/used"], b__new=5 * MB) == (True, {"a/used": 3 * MB, "b/new": 5 * MB})
+    assert run.end(builds, uses=["a/used"], b__new=5 * MB) == saved
 
 
 def test_a_run_with_no_store_to_restore_saves_what_it_compiled(tmp_path):
     run = Runner(tmp_path)
-    run.restore(main={})
-    assert run.end(None, b__new=5 * MB) == (True, {"b/new": 5 * MB})
+    assert run.restore(main={}).returncode == 0
+    assert run.end(None, b__new=5 * MB) == {"b/new": 5 * MB}
 
 
 def test_only_a_pull_requests_superseded_run_is_cancelled():

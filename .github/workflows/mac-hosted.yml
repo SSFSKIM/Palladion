@@ -41,16 +41,16 @@ jobs:
             ~/.local/share/palladion-deps/macos-arm64/tools
           key: deps-macos-arm64-${{ hashFiles('deps.lock', 'deps.d/*.lock') }}
           restore-keys: deps-macos-arm64-
-      # a landing's own store, set aside: main's restores to the same path, the only one a cache is found under
+        continue-on-error: true
       - id: own
         if: github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'c1/') && endsWith(github.head_ref, '-landing')
         uses: actions/cache/restore@v6
         with:
-          path: ~/.local/share/palladion-deps/macos-arm64/cache/sccache
+          path: ~/.local/share/palladion-deps/macos-arm64/cache/sccache.own
           key: landing-sccache-macos-arm64.release.${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: landing-sccache-macos-arm64.release.
-      - if: steps.own.outputs.cache-matched-key != ''
-        run: mv ~/.local/share/palladion-deps/macos-arm64/cache/sccache ~/.local/share/palladion-deps/macos-arm64/cache/sccache.own
+        continue-on-error: true
+        timeout-minutes: 10
       - uses: actions/cache/restore@v6
         with:
           path: ~/.local/share/palladion-deps/macos-arm64/cache/sccache
@@ -58,11 +58,14 @@ jobs:
           restore-keys: |
             sccache-macos-arm64.release.
             sccache-macos-arm64-
+        continue-on-error: true
+        timeout-minutes: 10
       - id: setup-cache
         uses: actions/cache/restore@v6
         with:
           path: ~/.local/share/palladion-ci-setup
           key: setup-mac-hosted-${{ hashFiles('ci/hosted-mac.sh') }}
+        continue-on-error: true
       # what the image lacks: the script says what and why
       - id: setup
         run: ci/hosted-mac.sh
@@ -72,9 +75,12 @@ jobs:
         run: tools/bootstrap
         timeout-minutes: 40
       - id: store
-        if: github.ref == 'refs/heads/main' || (github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'c1/') && endsWith(github.head_ref, '-landing'))
+        if: (github.ref == 'refs/heads/main' || (github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'c1/') && endsWith(github.head_ref, '-landing'))) && steps.own.outcome != 'failure'
         run: tools/lib/py tools/lib/ci_store.py merge ~/.local/share/palladion-deps/macos-arm64/cache/sccache
+        env:
+          OWN_KEY: ${{ steps.own.outputs.cache-matched-key }}
         continue-on-error: true
+        timeout-minutes: 10
       - id: gate
         run: tools/gate run premerge --host mac-hosted --as mac-hosted --skip-consumers --no-remote --run-dir "$RUNNER_TEMP/gate" --lane release
         env:
@@ -93,6 +99,8 @@ jobs:
           retention-days: 7
       - if: github.ref == 'refs/heads/main' && !cancelled() && steps.bootstrap.outcome == 'success' && steps.deps.outputs.cache-hit != 'true'
         run: tools/bootstrap --gc
+        continue-on-error: true
+        timeout-minutes: 10
       - if: github.ref == 'refs/heads/main' && !cancelled() && steps.bootstrap.outcome == 'success' && steps.deps.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
@@ -100,26 +108,35 @@ jobs:
             ~/.local/share/palladion-deps/macos-arm64/pkgs
             ~/.local/share/palladion-deps/macos-arm64/tools
           key: deps-macos-arm64-${{ hashFiles('deps.lock', 'deps.d/*.lock') }}
+        continue-on-error: true
+        timeout-minutes: 10
       # the compiler store, however the gate ended: a cancelled job has five minutes for its `always()` steps
       - id: trim
         if: always() && steps.store.outcome == 'success'
-        run: tools/lib/py tools/lib/ci_store.py trim ~/.local/share/palladion-deps/macos-arm64/cache/sccache
+        run: tools/lib/py tools/lib/ci_store.py trim ~/.local/share/palladion-deps/macos-arm64/cache/sccache 700
         continue-on-error: true
+        timeout-minutes: 10
       - if: always() && steps.trim.outputs.save == 'true' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v6
         with:
           path: ~/.local/share/palladion-deps/macos-arm64/cache/sccache
           key: sccache-macos-arm64.release.${{ github.run_id }}
+        continue-on-error: true
+        timeout-minutes: 10
       - if: always() && steps.trim.outputs.save == 'true' && github.ref != 'refs/heads/main'
         uses: actions/cache/save@v6
         with:
-          path: ~/.local/share/palladion-deps/macos-arm64/cache/sccache
+          path: ~/.local/share/palladion-deps/macos-arm64/cache/sccache.own
           key: landing-sccache-macos-arm64.release.${{ github.run_id }}-${{ github.run_attempt }}
+        continue-on-error: true
+        timeout-minutes: 10
       - if: github.ref == 'refs/heads/main' && !cancelled() && steps.setup.outcome == 'success' && steps.setup-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: ~/.local/share/palladion-ci-setup
           key: setup-mac-hosted-${{ hashFiles('ci/hosted-mac.sh') }}
+        continue-on-error: true
+        timeout-minutes: 10
   mac-hosted-sanitize:
     name: mac-hosted sanitize
     if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'c1/') && endsWith(github.head_ref, '-landing'))
@@ -137,16 +154,16 @@ jobs:
             ~/.local/share/palladion-deps/macos-arm64/tools
           key: deps-macos-arm64-${{ hashFiles('deps.lock', 'deps.d/*.lock') }}
           restore-keys: deps-macos-arm64-
-      # a landing's own store, set aside: main's restores to the same path, the only one a cache is found under
+        continue-on-error: true
       - id: own
         if: github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'c1/') && endsWith(github.head_ref, '-landing')
         uses: actions/cache/restore@v6
         with:
-          path: ~/.local/share/palladion-deps/macos-arm64/cache/sccache
+          path: ~/.local/share/palladion-deps/macos-arm64/cache/sccache.own
           key: landing-sccache-macos-arm64.sanitize.${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: landing-sccache-macos-arm64.sanitize.
-      - if: steps.own.outputs.cache-matched-key != ''
-        run: mv ~/.local/share/palladion-deps/macos-arm64/cache/sccache ~/.local/share/palladion-deps/macos-arm64/cache/sccache.own
+        continue-on-error: true
+        timeout-minutes: 10
       - uses: actions/cache/restore@v6
         with:
           path: ~/.local/share/palladion-deps/macos-arm64/cache/sccache
@@ -154,11 +171,14 @@ jobs:
           restore-keys: |
             sccache-macos-arm64.sanitize.
             sccache-macos-arm64-
+        continue-on-error: true
+        timeout-minutes: 10
       - id: setup-cache
         uses: actions/cache/restore@v6
         with:
           path: ~/.local/share/palladion-ci-setup
           key: setup-mac-hosted-${{ hashFiles('ci/hosted-mac.sh') }}
+        continue-on-error: true
       # what the image lacks: the script says what and why
       - id: setup
         run: ci/hosted-mac.sh
@@ -168,9 +188,12 @@ jobs:
         run: tools/bootstrap
         timeout-minutes: 40
       - id: store
-        if: github.ref == 'refs/heads/main' || (github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'c1/') && endsWith(github.head_ref, '-landing'))
+        if: (github.ref == 'refs/heads/main' || (github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'c1/') && endsWith(github.head_ref, '-landing'))) && steps.own.outcome != 'failure'
         run: tools/lib/py tools/lib/ci_store.py merge ~/.local/share/palladion-deps/macos-arm64/cache/sccache
+        env:
+          OWN_KEY: ${{ steps.own.outputs.cache-matched-key }}
         continue-on-error: true
+        timeout-minutes: 10
       - id: gate
         run: tools/gate run premerge --host mac-hosted --as mac-hosted --skip-consumers --no-remote --run-dir "$RUNNER_TEMP/gate" --lane sanitize
         env:
@@ -190,15 +213,20 @@ jobs:
       # the compiler store, however the gate ended: a cancelled job has five minutes for its `always()` steps
       - id: trim
         if: always() && steps.store.outcome == 'success'
-        run: tools/lib/py tools/lib/ci_store.py trim ~/.local/share/palladion-deps/macos-arm64/cache/sccache
+        run: tools/lib/py tools/lib/ci_store.py trim ~/.local/share/palladion-deps/macos-arm64/cache/sccache 1250
         continue-on-error: true
+        timeout-minutes: 10
       - if: always() && steps.trim.outputs.save == 'true' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v6
         with:
           path: ~/.local/share/palladion-deps/macos-arm64/cache/sccache
           key: sccache-macos-arm64.sanitize.${{ github.run_id }}
+        continue-on-error: true
+        timeout-minutes: 10
       - if: always() && steps.trim.outputs.save == 'true' && github.ref != 'refs/heads/main'
         uses: actions/cache/save@v6
         with:
-          path: ~/.local/share/palladion-deps/macos-arm64/cache/sccache
+          path: ~/.local/share/palladion-deps/macos-arm64/cache/sccache.own
           key: landing-sccache-macos-arm64.sanitize.${{ github.run_id }}-${{ github.run_attempt }}
+        continue-on-error: true
+        timeout-minutes: 10

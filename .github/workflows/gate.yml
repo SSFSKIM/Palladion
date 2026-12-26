@@ -48,16 +48,16 @@ jobs:
             ~/.local/share/palladion-deps/linux-x86_64/tools
           key: deps-linux-x86_64-${{ hashFiles('deps.lock', 'deps.d/*.lock') }}
           restore-keys: deps-linux-x86_64-
-      # a landing's own store, set aside: main's restores to the same path, the only one a cache is found under
+        continue-on-error: true
       - id: own
         if: github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'c1/') && endsWith(github.head_ref, '-landing')
         uses: actions/cache/restore@v6
         with:
-          path: ~/.local/share/palladion-deps/linux-x86_64/cache/sccache
+          path: ~/.local/share/palladion-deps/linux-x86_64/cache/sccache.own
           key: landing-sccache-linux-x86_64.build.${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: landing-sccache-linux-x86_64.build.
-      - if: steps.own.outputs.cache-matched-key != ''
-        run: mv ~/.local/share/palladion-deps/linux-x86_64/cache/sccache ~/.local/share/palladion-deps/linux-x86_64/cache/sccache.own
+        continue-on-error: true
+        timeout-minutes: 10
       - uses: actions/cache/restore@v6
         with:
           path: ~/.local/share/palladion-deps/linux-x86_64/cache/sccache
@@ -65,15 +65,20 @@ jobs:
           restore-keys: |
             sccache-linux-x86_64.build.
             sccache-linux-x86_64-
+        continue-on-error: true
+        timeout-minutes: 10
       # bootstrap checks for the Rust rust-toolchain.toml pins and installs none
       - run: rustup toolchain install --profile minimal "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
       - id: bootstrap
         run: tools/bootstrap
         timeout-minutes: 40
       - id: store
-        if: github.ref == 'refs/heads/main' || (github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'c1/') && endsWith(github.head_ref, '-landing'))
+        if: (github.ref == 'refs/heads/main' || (github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'c1/') && endsWith(github.head_ref, '-landing'))) && steps.own.outcome != 'failure'
         run: tools/lib/py tools/lib/ci_store.py merge ~/.local/share/palladion-deps/linux-x86_64/cache/sccache
+        env:
+          OWN_KEY: ${{ steps.own.outputs.cache-matched-key }}
         continue-on-error: true
+        timeout-minutes: 10
       - id: gate
         run: tools/gate run premerge --host linux --as linux --skip-consumers --no-remote --run-dir "$RUNNER_TEMP/gate" --lane build
         env:
@@ -126,6 +131,8 @@ jobs:
           overwrite: true
       - if: github.ref == 'refs/heads/main' && !cancelled() && steps.bootstrap.outcome == 'success' && steps.deps.outputs.cache-hit != 'true'
         run: tools/bootstrap --gc
+        continue-on-error: true
+        timeout-minutes: 10
       - if: github.ref == 'refs/heads/main' && !cancelled() && steps.bootstrap.outcome == 'success' && steps.deps.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
@@ -133,21 +140,28 @@ jobs:
             ~/.local/share/palladion-deps/linux-x86_64/pkgs
             ~/.local/share/palladion-deps/linux-x86_64/tools
           key: deps-linux-x86_64-${{ hashFiles('deps.lock', 'deps.d/*.lock') }}
+        continue-on-error: true
+        timeout-minutes: 10
       # the compiler store, however the gate ended: a cancelled job has five minutes for its `always()` steps
       - id: trim
         if: always() && steps.store.outcome == 'success'
-        run: tools/lib/py tools/lib/ci_store.py trim ~/.local/share/palladion-deps/linux-x86_64/cache/sccache
+        run: tools/lib/py tools/lib/ci_store.py trim ~/.local/share/palladion-deps/linux-x86_64/cache/sccache 500
         continue-on-error: true
+        timeout-minutes: 10
       - if: always() && steps.trim.outputs.save == 'true' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v6
         with:
           path: ~/.local/share/palladion-deps/linux-x86_64/cache/sccache
           key: sccache-linux-x86_64.build.${{ github.run_id }}
+        continue-on-error: true
+        timeout-minutes: 10
       - if: always() && steps.trim.outputs.save == 'true' && github.ref != 'refs/heads/main'
         uses: actions/cache/save@v6
         with:
-          path: ~/.local/share/palladion-deps/linux-x86_64/cache/sccache
+          path: ~/.local/share/palladion-deps/linux-x86_64/cache/sccache.own
           key: landing-sccache-linux-x86_64.build.${{ github.run_id }}-${{ github.run_attempt }}
+        continue-on-error: true
+        timeout-minutes: 10
   linux-build-sanitize:
     name: linux build-sanitize
     runs-on: ubuntu-22.04
@@ -164,16 +178,16 @@ jobs:
             ~/.local/share/palladion-deps/linux-x86_64/tools
           key: deps-linux-x86_64-${{ hashFiles('deps.lock', 'deps.d/*.lock') }}
           restore-keys: deps-linux-x86_64-
-      # a landing's own store, set aside: main's restores to the same path, the only one a cache is found under
+        continue-on-error: true
       - id: own
         if: github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'c1/') && endsWith(github.head_ref, '-landing')
         uses: actions/cache/restore@v6
         with:
-          path: ~/.local/share/palladion-deps/linux-x86_64/cache/sccache
+          path: ~/.local/share/palladion-deps/linux-x86_64/cache/sccache.own
           key: landing-sccache-linux-x86_64.build-sanitize.${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: landing-sccache-linux-x86_64.build-sanitize.
-      - if: steps.own.outputs.cache-matched-key != ''
-        run: mv ~/.local/share/palladion-deps/linux-x86_64/cache/sccache ~/.local/share/palladion-deps/linux-x86_64/cache/sccache.own
+        continue-on-error: true
+        timeout-minutes: 10
       - uses: actions/cache/restore@v6
         with:
           path: ~/.local/share/palladion-deps/linux-x86_64/cache/sccache
@@ -181,15 +195,20 @@ jobs:
           restore-keys: |
             sccache-linux-x86_64.build-sanitize.
             sccache-linux-x86_64-
+        continue-on-error: true
+        timeout-minutes: 10
       # bootstrap checks for the Rust rust-toolchain.toml pins and installs none
       - run: rustup toolchain install --profile minimal "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
       - id: bootstrap
         run: tools/bootstrap
         timeout-minutes: 40
       - id: store
-        if: github.ref == 'refs/heads/main' || (github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'c1/') && endsWith(github.head_ref, '-landing'))
+        if: (github.ref == 'refs/heads/main' || (github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'c1/') && endsWith(github.head_ref, '-landing'))) && steps.own.outcome != 'failure'
         run: tools/lib/py tools/lib/ci_store.py merge ~/.local/share/palladion-deps/linux-x86_64/cache/sccache
+        env:
+          OWN_KEY: ${{ steps.own.outputs.cache-matched-key }}
         continue-on-error: true
+        timeout-minutes: 10
       - id: gate
         run: tools/gate run premerge --host linux --as linux --skip-consumers --no-remote --run-dir "$RUNNER_TEMP/gate" --lane build-sanitize
         env:
@@ -243,18 +262,23 @@ jobs:
       # the compiler store, however the gate ended: a cancelled job has five minutes for its `always()` steps
       - id: trim
         if: always() && steps.store.outcome == 'success'
-        run: tools/lib/py tools/lib/ci_store.py trim ~/.local/share/palladion-deps/linux-x86_64/cache/sccache
+        run: tools/lib/py tools/lib/ci_store.py trim ~/.local/share/palladion-deps/linux-x86_64/cache/sccache 1050
         continue-on-error: true
+        timeout-minutes: 10
       - if: always() && steps.trim.outputs.save == 'true' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v6
         with:
           path: ~/.local/share/palladion-deps/linux-x86_64/cache/sccache
           key: sccache-linux-x86_64.build-sanitize.${{ github.run_id }}
+        continue-on-error: true
+        timeout-minutes: 10
       - if: always() && steps.trim.outputs.save == 'true' && github.ref != 'refs/heads/main'
         uses: actions/cache/save@v6
         with:
-          path: ~/.local/share/palladion-deps/linux-x86_64/cache/sccache
+          path: ~/.local/share/palladion-deps/linux-x86_64/cache/sccache.own
           key: landing-sccache-linux-x86_64.build-sanitize.${{ github.run_id }}-${{ github.run_attempt }}
+        continue-on-error: true
+        timeout-minutes: 10
   linux-unit:
     name: linux unit ${{ matrix.shard }}/3
     needs: [linux-build]
@@ -284,6 +308,7 @@ jobs:
             ~/.local/share/palladion-deps/linux-x86_64/tools
           key: deps-linux-x86_64-${{ hashFiles('deps.lock', 'deps.d/*.lock') }}
           restore-keys: deps-linux-x86_64-
+        continue-on-error: true
       - uses: actions/cache/restore@v6
         with:
           path: ~/.local/share/palladion-deps/linux-x86_64/cache/sccache
@@ -291,6 +316,8 @@ jobs:
           restore-keys: |
             sccache-linux-x86_64.build.
             sccache-linux-x86_64-
+        continue-on-error: true
+        timeout-minutes: 10
       # bootstrap checks for the Rust rust-toolchain.toml pins and installs none
       - run: rustup toolchain install --profile minimal "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
       - id: bootstrap
@@ -340,6 +367,7 @@ jobs:
             ~/.local/share/palladion-deps/linux-x86_64/tools
           key: deps-linux-x86_64-${{ hashFiles('deps.lock', 'deps.d/*.lock') }}
           restore-keys: deps-linux-x86_64-
+        continue-on-error: true
       - uses: actions/cache/restore@v6
         with:
           path: ~/.local/share/palladion-deps/linux-x86_64/cache/sccache
@@ -347,6 +375,8 @@ jobs:
           restore-keys: |
             sccache-linux-x86_64.build-sanitize.
             sccache-linux-x86_64-
+        continue-on-error: true
+        timeout-minutes: 10
       # bootstrap checks for the Rust rust-toolchain.toml pins and installs none
       - run: rustup toolchain install --profile minimal "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
       - id: bootstrap
@@ -392,6 +422,7 @@ jobs:
             ~/.local/share/palladion-deps/linux-x86_64/tools
           key: deps-linux-x86_64-${{ hashFiles('deps.lock', 'deps.d/*.lock') }}
           restore-keys: deps-linux-x86_64-
+        continue-on-error: true
       - uses: actions/cache/restore@v6
         with:
           path: ~/.local/share/palladion-deps/linux-x86_64/cache/sccache
@@ -399,6 +430,8 @@ jobs:
           restore-keys: |
             sccache-linux-x86_64.build.
             sccache-linux-x86_64-
+        continue-on-error: true
+        timeout-minutes: 10
       # bootstrap checks for the Rust rust-toolchain.toml pins and installs none
       - run: rustup toolchain install --profile minimal "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
       - id: bootstrap
