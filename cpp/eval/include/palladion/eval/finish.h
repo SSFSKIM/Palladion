@@ -23,6 +23,8 @@ bool check_finish(const schema::ScenePackage& package, ir::Diagnostics& diagnost
 bool may_pass_white(const schema::Composition& composition);
 /// The other mark of a scene: it has a finish that may change something, and its drawings may pass white by a brightness above 1
 /// or by light that is added (snapshot.fbs FinishSection.overlay_above).
+/// Whether a node, with what lies in it, may be drawn brighter than white under a finish: by its brightness, or added up.
+bool shines(const schema::Node& node);
 bool may_shine(const schema::Composition& composition);
 
 /// Whether a finish can have grain at some time: no frame of the scene is then known to equal its neighbour.
@@ -33,8 +35,11 @@ struct FinishNumbers {
   float bloom = 0, bloom_from = 1, halation = 0;
   float contrast = 1, contrast_around = 0.18f, saturation = 1;
   std::array<float, 3> tint_darks{}, tint_lights{};
-  float grain = 0, exposure = 1;
+  float grain = 0, exposure = 1, glare = 0, vignette = 0;
   std::int64_t time = 0;
+  /// Of a frame without 3D in a scene that has some: drawings glow from white on, as they do beside 3D, or a page would
+  /// stop glowing when the first solid comes in.
+  void beside_3d() { bloom_from = std::max(bloom_from, 1.f); }
   bool operator==(const FinishNumbers&) const = default;
 };
 

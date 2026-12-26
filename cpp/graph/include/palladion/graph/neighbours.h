@@ -21,22 +21,21 @@
 
 namespace palladion::graph {
 
-/// The record's kind. A frame has one only where the preset has a group for it, which a master's has not by default
-/// (Registry::leave_out). Its u32 parameter "set" is 0 for a frame's own,
+/// The record's kind. A frame has one only where the preset has a group for it. Its u32 parameter "set" is 0 for a frame's own,
 /// and its products are Shared (Reuse).
 inline constexpr char kRecord[] = "engine.mirror_record";
 inline constexpr char kRecordPlace[] = "mirror.record";
 inline constexpr std::array<std::int32_t, 4> kRecordOffsets{-3, -1, 1, 3};
 inline constexpr std::int32_t kRecordSets = 5;
 
-/// Whether a frame's graph has a record.
+/// Whether a frame's graph has a record: of its own 3D, not of a view's that it shows, which is drawn from its own rays alone.
 bool has_record(const Graph& g);
 
 struct Neighbour {
   std::int32_t offset = 0;
   const Graph* graph = nullptr;  // that frame's own, as it is drawn alone; null outside the scene
 };
-/// `g`, frame `frame`'s graph with a record, with the frames beside it at each reader of that. Throws std::invalid_argument where `g` has no record, or nothing reads it that also reads other frames.
+/// `g`, frame `frame`'s graph with a record, with the frames beside it at each reader of that but a view's. Throws std::invalid_argument where `g` has no record, or nothing reads it that also reads other frames.
 BuildResult beside(const Graph& g, const RegistrySnapshot& registry, std::span<const Neighbour> beside, std::int64_t frame);
 
 }  // namespace palladion::graph

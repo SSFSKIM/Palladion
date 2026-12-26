@@ -135,8 +135,7 @@ TEST(SubsetSceneDeathTest, AWriteOutsideTheSubsetAbortsInEveryBuild) {
   ASSERT_LT(other, impl.order.size());
   const std::uint32_t node = impl.order[other].node;
   const std::string message = "a step wrote node " + std::to_string(node) + ", which its scene does not own";
-  EXPECT_DEATH(impl.run_step(scene, other, t, {}), message);           // run_step's write
-  EXPECT_DEATH(impl.run_geometry(scene, node, t, {}, true), message);  // run_geometry's
+  EXPECT_DEATH(impl.run_step(scene, other, t, {}), message);  // run_step's write
   EXPECT_DEATH((void)scene.write(node), message);
   const std::vector<std::int32_t> short_place(1, -1);
   EXPECT_DEATH((void)StepScene(owned, base.nodes, short_place), "its index 1");  // a base and an index that disagree

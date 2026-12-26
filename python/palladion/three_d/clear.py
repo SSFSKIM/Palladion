@@ -159,6 +159,10 @@ def refuse_beside(what: str, name: str, clear=None) -> None:
         fix = f"Say it of the clear solid: clear=P.Clear({first}roughness=.3)."
     elif name == "metalness":
         fix = "Leave metalness= out: a metal lets no light in. How much a clear face mirrors goes with its index, P.Clear(ior=1.5)."
+    elif name == "specular" or name.startswith(("coat", "sheen", "anisotropy")):
+        fix = f"Leave {name}= out: how much a clear face mirrors goes with its index, P.Clear(ior=1.5), and nothing lies on it."
+    elif name in ("emission", "emission_strength", "unlit"):
+        fix = f"Leave {name}= out: what shines is a thing of its own, a P.Lamp or a solid with emission=, in the clear one or behind it."
     elif name in ("normal", "occlusion"):
         fix = f"Leave {name}= out, or give the mesh the shape itself: what is seen through it bends by that."
     elif name == "material":
@@ -184,6 +188,7 @@ def refuse_look(what: str, clear, beside: dict) -> None:
 def make_clear(node, what: str, clear: Clear, *, plain=None, own: float | None = None) -> None:
     """Makes `node` a clear solid. `plain`: the colour, metalness and roughness it has when it is none any more, its own as they
     stand unless given. `own`: the mean thickness of a formula's surface, where who makes it knows it."""
+    from .emission import clear as darken
     from .images import tidy
 
     if node.mesh is not None:
@@ -195,8 +200,9 @@ def make_clear(node, what: str, clear: Clear, *, plain=None, own: float | None =
             own = _as_a_body(node, what, clear)
     if node.clear is None:
         node._was_plain = plain or (tuple(node.base("base_color")), node.base("metalness"), node.base("roughness"))
-    node.color_by, node.maps, node.cut, node.lines, node.shader, node.values, node.colors = None, (), 0.0, None, None, None, None
+    node.color_by, node.color_scale, node.maps, node.cut, node.lines, node.shader, node.values, node.colors = None, None, (), 0.0, None, None, None, None
     tidy(node)
+    darken(node)
     by_itself = not clear.thin and clear.after is None and own is not None
     node.clear, node._clear_said = ClearBody(clear.ior, own if by_itself else clear.after or 0.0, clear.thin, own=by_itself), clear
     node.base_color, node.metalness, node.roughness = srgb_to_linear(clear.tint), 0.0, clear.roughness
@@ -246,7 +252,7 @@ def _as_a_body(node, what: str, clear: Clear) -> float | None:
 
 def said_clear(node) -> Clear | None:
     """What `node` is as a clear solid, or None where it is none: as it was said, with the tint and the roughness that it has."""
-    if node.clear is None:
+    if getattr(node, "clear", None) is None:
         return None
     said, tint, rough = node._clear_said, tuple(node.base("base_color")), node.base("roughness")
     new = {}

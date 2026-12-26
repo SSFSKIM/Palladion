@@ -112,7 +112,7 @@ def gpu(tmp_path: Path, name: str, text: str) -> tuple[bytes, str]:
     (tmp_path / "brick.slang").write_text(BRICK)
     src = tmp_path / f"{name}.slang"
     src.write_text(text)
-    shaderc.compile_gpu_module(src, tmp_path / "out", "x", [str(MODULES), str(COMMON), str(tmp_path)], SLANGC, SPIRV_VAL, None, True)
+    shaderc.compile_gpu_module(src, tmp_path / "out", "x", [str(MODULES), str(COMMON), str(tmp_path)], SLANGC, SPIRV_VAL, None, True, "cat")
     return (tmp_path / "out" / f"{name}.spv").read_bytes(), (tmp_path / "out" / f"{name}.metal").read_text()
 
 
@@ -164,7 +164,7 @@ struct Hatch : IPaint {
     static float4 eval(HatchParams p, PaintPoint at, uint seed) {
         const float wave = 0.5 + 0.5 * sin(6.2831853 * (at.position.x + at.along) / p.period);
         const float4 room = lerp(at.sample(p.day, p.smp), at.sample(p.night, p.smp), saturate(length(at.position)));
-        return room * p.ink * lerp(0.5, wave, resolved(p.period, length(float2(at.positionX.x, at.positionY.x))));
+        return room * p.ink * lerp(0.5, wave, resolved(p.period, at.step));
     }
 }
 struct PaintPush { float4 ink; float4 at; float period; uint seed; Tex2D day, night; Sampler smp; DescriptorHandle<RWTexture2D<float4>> picture; };
@@ -172,14 +172,9 @@ struct PaintPush { float4 ink; float4 at; float period; uint seed; Tex2D day, ni
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csPaint(uint3 t : SV_DispatchThreadID) {
-    PaintPoint at = {};
-    at.position = g.at.xy + float2(t.xy) * float2(g.at.z, -g.at.z);
-    at.positionX = float2(g.at.z, 0.0);
-    at.positionY = float2(0.0, -g.at.z);
+    const float2 x = float2(g.at.z, 0.0), y = float2(0.0, -g.at.z), p = g.at.xy + float2(t.xy) * float2(g.at.z, -g.at.z);
+    PaintPoint at = PaintPoint(p, x, y, p, x, y);
     if (Hatch::reads == kReadsStroke) at.along = g.at.w;
-    at.box = at.position;
-    at.boxX = at.positionX;
-    at.boxY = at.positionY;
     g.picture[t.xy] = Hatch::eval({ g.ink, g.period, g.day, g.night, g.smp }, at, g.seed);
 }
 """
@@ -359,8 +354,8 @@ export __extern_cpp void tangentNormal(float* in, float* out) {
 
 
 def test_a_normal_map_turns_the_normal_the_way_its_uv_lies(tmp_path):
-    """A plane seen from anywhere, its (u, v) turned, stretched, skewed and mirrored, with and without the mesh's own tangent, from
-    in front and from behind: x of the map leans along rising u, y along falling v, and the back is the front reversed."""
+    """A plane seen from anywhere, its (u, v) turned, stretched, skewed and mirrored, from in front and from behind: x of the map
+    leans along rising u, y along rising v, which is upwards in the picture, and the back is the front reversed."""
     call = on_the_cpu(tmp_path, TANGENT, "tangentNormal")
     rnd = random.Random(7)
     dot = lambda a, b: sum(x * y for x, y in zip(a, b))
@@ -370,7 +365,7 @@ def test_a_normal_map_turns_the_normal_the_way_its_uv_lies(tmp_path):
         n = unit([rnd.gauss(0, 1) for _ in range(3)])  # the front's normal
         u = unit(cross(n, [rnd.gauss(0, 1) for _ in range(3)]))
         hand = rnd.choice((1.0, -1.0))
-        minus_v = [hand * x for x in cross(n, u)]  # along falling v
+        up_v = [hand * x for x in cross(n, u)]  # along rising v: a mesh's tangents have this hand (core/meshes.py)
         front = case % 3 != 0
         shown = n if front else [-x for x in n]
         # The camera looks against the shown normal, slanted, its pixels right and down.
@@ -382,12 +377,12 @@ def test_a_normal_map_turns_the_normal_the_way_its_uv_lies(tmp_path):
         px, py = on_plane(right), on_plane(down)
         # Stretched and skewed: u rises across the lines of equal v, too.
         su, sv, skew = rnd.uniform(0.2, 9.0), rnd.uniform(0.2, 9.0), rnd.uniform(-3.0, 3.0)
-        uv = lambda d: (su * dot(d, u) + skew * dot(d, minus_v), -sv * dot(d, minus_v))
+        uv = lambda d: (su * dot(d, u) + skew * dot(d, up_v), sv * dot(d, up_v))
         m = unit([rnd.uniform(-1, 1), rnd.uniform(-1, 1), 1.5])
-        want = [m[0] * a + m[1] * b + m[2] * c for a, b, c in zip(u, minus_v, n)]
+        want = [m[0] * a + m[1] * b + m[2] * c for a, b, c in zip(u, up_v, n)]
         if not front:
             want = [-x for x in want]
-        tangent = [*u, hand] if case % 2 else [0.0] * 4
+        tangent = [*u, hand]
         out = (ctypes.c_float * 4)()
         call((ctypes.c_float * 21)(*px, *py, *shown, *uv(px), *uv(py), *tangent, float(front), *m), out)
         assert math.dist(want, out[:3]) < 2e-3, (case, front, tangent, want, out[:3])
@@ -421,6 +416,44 @@ def test_random_numbers_differ_by_seed_number_and_cell(tmp_path):
         assert abs(alike(a[1:] + a[:1], a)) < 0.08 and abs(alike(a[64:] + a[:64], a)) < 0.08  # neighbours
         for b in fields[k + 1:]:
             assert abs(alike(a, b)) < 0.08
+
+
+NOISE = """
+import palladion.shader;
+export __extern_cpp void draw(float* in, float* out) {
+    for (uint i = 0u; i < 8192u; ++i) {
+        const float3 at = float3(in[0], in[1], in[2]) + float(i) * float3(in[3], in[4], in[5]);
+        out[i] = noise(uint(in[6]), at, in[7], int(in[8]));
+    }
+}
+"""
+
+
+def test_noise_is_smooth_even_and_fades_where_it_is_finer_than_a_pixel(tmp_path):
+    call = on_the_cpu(tmp_path, NOISE, "draw")
+
+    def line(step, seed=3, width=0.0, octaves=1, start=(0.3, -40.2, 7.1), way=(0.48, 0.6, 0.64)) -> list[float]:
+        out = (ctypes.c_float * 8192)()
+        call((ctypes.c_float * 9)(*start, *(step * w for w in way), seed, width, octaves), out)
+        return list(out)
+
+    def spread(a) -> float:
+        m = sum(a) / len(a)
+        return math.sqrt(sum((x - m) ** 2 for x in a) / len(a))
+
+    for octaves in (1, 5):
+        far = line(1.37, octaves=octaves)
+        assert all(0 <= x <= 1 for x in far) and abs(sum(far) / 8192 - 0.5) < 0.01
+        assert 0.12 < spread(far) < 0.22
+        assert max(far) > 0.9 and min(far) < 0.1
+        assert far != line(1.37, seed=4, octaves=octaves)
+        near = line(0.001, octaves=octaves)
+        assert max(abs(a - b) for a, b in zip(near, near[1:])) < 0.006 * octaves  # no step where a cell ends
+    # Along an axis as across it.
+    assert abs(spread(line(1.37, way=(1, 0, 0))) - spread(line(1.37))) < 0.02
+    whole, fades = line(1.37, octaves=5), line(1.37, octaves=5, width=0.07)
+    assert spread([a - b for a, b in zip(whole, fades)]) < 0.05  # the finest two, half as strong each time
+    assert set(line(1.37, octaves=5, width=0.6)) == {0.5}
 
 
 FRAME_POINT = """
@@ -500,11 +533,12 @@ export __extern_cpp void told(float* in, float* out) {
     const float3 light = float3(in[0], in[1], in[2]);
     Arriving at = nothingArrives();
     at.around = at.rest = at.highlight = at.unshaded = light;
-    uint words[13];
-    writeArriving(&words[0], at);
-    writeArrivingLamp(&words[0], 0u, Amount(1.0), light, float3(0.0, 0.0, 1.0));
+    uint words[15];
+    const uint reads = 0x7fu << 16 | 1u << 8;
+    writeArriving(&words[0], reads, at, 0u);
+    writeArrivingLamp(arrivingLamp(&words[0], reads, 0u), Amount(1.0), light, float3(0.0, 0.0, 1.0), 0.5);
     MaterialNormals n = { float3(0.0, 0.0, 1.0), 0.0, 0.0 };
-    const Arriving o = readArriving(&words[0], 1u, n, 0.5);
+    const Arriving o = readArriving(&words[0], reads, n, 0.5);
     const float3 v[5] = { o.around, o.rest, o.highlight, o.unshaded, o.lamps[0].light };
     for (uint k = 0u; k < 15u; ++k) out[k] = v[k / 3u][k % 3u];
 }

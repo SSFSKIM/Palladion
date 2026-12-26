@@ -4,6 +4,7 @@
 // names every node (K1.d).
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <tuple>
 
 #include "palladion/ir/build.h"
@@ -136,6 +137,31 @@ TEST(BuildStages, AFinishedPackageHoldsOnlyTheResourcesItRefersTo) {
   auto c = parse_container(lean, Verify::Full, d);
   ASSERT_TRUE(c);
   EXPECT_EQ(c->package()->resources()->size(), 1u);
+}
+
+TEST(BuildStages, WhatStandsSoFarIsWhatItsFileHolds) {
+  auto pkg = test::minimal_package();
+  auto n = test::node(-1, "Path");
+  S::PathResourceT data;
+  data.data = std::make_unique<S::ResourceRef>(1);
+  S::Path2DT path;
+  path.source.Set(std::move(data));
+  n->kind.Set(std::move(path));
+  pkg->composition->nodes.push_back(std::move(n));
+  const auto w = test::wire(*pkg, {{1, 2, 3, 4}, {5, 6, 7}});
+  Diagnostics d;
+  auto build = PackageBuild::from_wire(w, d);
+  ASSERT_TRUE(build);
+  const auto file = build->closed_so_far(d);
+  const auto stands = build->standing(d);
+  ASSERT_TRUE(file && stands);
+  const auto c = parse_container(file->file, Verify::Full, d);
+  ASSERT_TRUE(c);
+  EXPECT_TRUE(std::ranges::equal(stands->container.ir, c->ir));
+  EXPECT_EQ(stands->container.verified, Verify::Full);
+  ASSERT_EQ(stands->container.resources.size(), 1u);
+  EXPECT_EQ(stands->container.resources[0].hash, c->resources[0].hash);
+  EXPECT_TRUE(std::ranges::equal(stands->container.resource(0), c->resource(0)));
 }
 
 /// A wire of a flex container (node 0) with an item (node 1) whose LayoutItem.area is `area`, stated on the

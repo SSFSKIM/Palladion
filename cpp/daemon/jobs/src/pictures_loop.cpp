@@ -10,6 +10,7 @@
 #include "frame_keys.h"
 #include "loop_request.h"
 #include "mixed.h"
+#include "palladion/daemon/jobs/build.h"
 #include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/ir/keys.h"
 #include "palladion/media/footage.h"
@@ -27,7 +28,7 @@ using namespace std::chrono_literals;
 class LoopPictures final : public PicturePath {
  public:
   explicit LoopPictures(const PictureAsk& a)
-      : mixed_(a.mixed), blobs_(a.q.roots.blobs), entity_(a.entity), opening_(a.opening), measured_(a.measured),
+      : mixed_(a.mixed), blobs_(jobs::blobs_at(a.q.roots.blobs)), clips_(a.q.roots.blobs), entity_(a.entity), opening_(a.opening), measured_(a.measured),
         by_(a.q, a.job, a.settings, a.opening ? LoopRequest::For::Openings : LoopRequest::For::Pictures, a.laps) {
     if (entity_ && !mixed_.empty()) throw JobError(std::string(a.job) + ": a picture made of two has no entity ids");
     if (a.mixed.empty()) packages_.push_back({&a.package, {}, nullptr});
@@ -99,11 +100,12 @@ class LoopPictures final : public PicturePath {
   }
 
   // The daemon of the loop alone has no other renderer: it says who has. Which entity is where, no shadow changes.
-  [[noreturn]] void refuse_elsewhere(const std::string& why) const {
+  [[noreturn]] void refuse_elsewhere(std::string why) const {
     if (by_.samples) throw JobError(why);
+    if (why.find("could ever hold") != why.npos) why += "; fewer steps of the shutter take less (--shutter-steps 4), and so does a smaller picture";
     const bool alone = mixed_.empty() && ipc::frame_path_from_env() == ipc::FramePath::Loop;
     if (!alone && !opening_ && mixed_.empty() && by_.g.device->facts().rays.enabled && !lamp_that_casts(*packages_[0].package->container().package()).empty())
-      throw JobError(why + "; the present renderer would leave out the shadows of its lights, so it draws it only by name");
+      throw JobError(why + "; the present renderer is not taken in its place, as it draws no shadows of lamps (PALLADION_FRAME_PATH=present takes it)");
     LoopRefusal said(why + (alone ? "; without PALLADION_FRAME_PATH=loop the present renderer draws it" : ""));
     said.of_mixed = !mixed_.empty();
     throw said;
@@ -113,9 +115,11 @@ class LoopPictures final : public PicturePath {
   const std::shared_ptr<source::SceneWorkers>& scene(std::uint32_t package = 0) {
     auto& [of, name, scene] = packages_[package];
     if (!scene) {
+      source::Brought brings;
+      brings.blobs = blobs_;
       auto open = opened_scene(*of);
-      auto footage = media::openFootage(*open->container().package(), blobs_);
-      scene = std::make_shared<source::SceneWorkers>(std::move(open), source::Brought{}, name, source::SceneWorkers::Ahead{}, std::move(footage));
+      auto footage = media::openFootage(*open->container().package(), clips_);
+      scene = std::make_shared<source::SceneWorkers>(std::move(open), std::move(brings), name, source::SceneWorkers::Ahead{}, std::move(footage));
     }
     return scene;
   }
@@ -340,7 +344,8 @@ class LoopPictures final : public PicturePath {
   };
   std::vector<Of> packages_;
   const std::span<const W::MixedFrame> mixed_;  // PictureAsk's
-  const std::filesystem::path blobs_;
+  const std::shared_ptr<const ir::Blobs> blobs_;
+  const std::filesystem::path clips_;
   const bool entity_, opening_;
   const bool measured_;
   LoopRequest by_;

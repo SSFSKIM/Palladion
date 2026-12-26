@@ -418,7 +418,7 @@ Recompute recompute(rhi::Device& dev, const fr::FrameOutput& out, const Y10Captu
         cf::Exposure e = run[size_t(j)];
         for (int c = 0; c < 3; ++c) e.O[size_t(c)] /= m, e.S[size_t(c)] /= m;
         e.W /= m, e.C /= m;
-        const cf::Rgb seen = cf::place_picture(e, [](const cf::Rgb& of_light) { const cf::Rgb L = palladion::ir::from_light(of_light); return cf::Rgb{fr::reinhard_w4(L[0]), fr::reinhard_w4(L[1]), fr::reinhard_w4(L[2])}; });
+        const cf::Rgb seen = cf::place_picture(e, [](const cf::Rgb& L) { return cf::Rgb{fr::reinhard_w4(L[0]), fr::reinhard_w4(L[1]), fr::reinhard_w4(L[2])}; });
         for (size_t c = 0; c < 3; ++c) B[c] += (sum > 0 ? (1 - b[j]) / sum : 0.25) * seen[c];
       }
       for (size_t c = 0; c < 3; ++c)
@@ -444,9 +444,11 @@ Recompute recompute(rhi::Device& dev, const fr::FrameOutput& out, const Y10Captu
       }
       for (size_t j = 0; j < 4; ++j) {
         cf::Exposure& e = run[j];
-        for (size_t c = 0; c < 3; ++c) e.O[c] += three_d ? px.O[j][c] : bg[c], e.S[c] += px.S[j][c];
+        // The closed forms work over sRGB's primaries, the brightness that they weigh with too.
+        const cf::Rgb light = palladion::ir::from_light(cf::Rgb{px.S[j][0], px.S[j][1], px.S[j][2]});
+        for (size_t c = 0; c < 3; ++c) e.O[c] += three_d ? px.O[j][c] : bg[c], e.S[c] += light[c];
         e.W += px.W[j];
-        e.C += px.W[j] * (0.2627 * px.S[j][0] + 0.6780 * px.S[j][1] + 0.0593 * px.S[j][2]);
+        e.C += px.W[j] * (0.2126 * light[0] + 0.7152 * light[1] + 0.0722 * light[2]);
       }
       ++m;
       prev = rec;

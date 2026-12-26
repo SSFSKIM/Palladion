@@ -34,7 +34,7 @@ inline float of_half(std::uint16_t h) {
 struct ReadBackPush {  // shaders/sky/read_back.slang
   A light, a, b;
   U width, height;
-  A from, open_a, open_b;
+  A knots, from, open_a, open_b;
 };
 static_assert(sizeof(ReadBackPush) == check::push::read_back::g::size);
 
@@ -60,16 +60,17 @@ inline void register_reader(Registry& r) {
   Implementation i;
   i.kind = kRead, i.id = "read";
   i.classes = {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile};
-  i.forms = {kRow, "", {{view3d::kAroundForm}}};
+  i.forms = {kRow, "", {{view3d::kAroundForm, view3d::kKnottedForm}}};
   i.exec.modules = {check::read_back()};
   i.exec.pipelines = {gpu::ComputePipelineDesc{i.exec.modules[0], "csReadBack", "check.read_around"}};
-  i.exec.plan = [](std::span<const NodeShape>, const PlanContext& pc) {
+  i.exec.plan = [](std::span<const NodeShape> nodes, const PlanContext& pc) {
     Fragment f;
     PassTemplate p;
     p.name = "read back";
     if (rays::parts::held(pc.device_class)) p.cost = Cost{Cost::Fs::fs(20'000'000'000), {}, {}, 4096};  // not what it takes
     for (const U part : {view3d::AroundLightPart, view3d::AroundA, view3d::AroundB})
       p.uses.push_back({SlotRef::output(Port::Main, part), gpu::Access::Write, gpu::kStageCompute}), p.uses.push_back({SlotRef::input(0, 0, part), gpu::Access::Read, gpu::kStageCompute});
+    if (nodes.front().inputs[0][0].form == view3d::kKnottedForm) p.uses.push_back({SlotRef::input(0, 0, view3d::AroundKnots), gpu::Access::Read, gpu::kStageCompute});
     f.passes.push_back(std::move(p));
     return f;
   };
@@ -82,6 +83,7 @@ inline void register_reader(Registry& r) {
     p.light = e->address(c.uses[0].at(0)), p.a = e->address(c.uses[2].at(0)), p.b = e->address(c.uses[4].at(0));
     p.from = e->handle(c.uses[1].at(0)), p.open_a = e->handle(c.uses[3].at(0)), p.open_b = e->handle(c.uses[5].at(0));
     p.width = c.width, p.height = c.height;
+    if (c.uses.size() > 6) p.knots = e->address(c.uses[6].at(0));
     e->dispatch(c.pipelines[0], &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
     e->end();
   };
@@ -110,8 +112,8 @@ inline void run(gpu::Device& d, const Instance& inst, InstanceContext& ctx, Capa
         if (j.segment == event.segment()) {
           const auto v = judge(inst, n, event.segment(), *raw);
           again |= v.retry;
-          for (U k = 0; why && v.retry && k < v.count; ++k) ++(*why)[inst.capacities[v.demands[k].first].kind + "." + inst.capacities[v.demands[k].first].role + " " + std::to_string(v.demands[k].second)];
-          for (U k = 0; k < v.count; ++k) capacities.learn(inst.capacities[v.demands[k].first], v.demands[k].second);
+          if (why) for (const auto& [c, demand] : v.demands) ++(*why)[inst.capacities[c].kind + "." + inst.capacities[c].role + " " + std::to_string(demand)];
+          for (const auto& [c, demand] : v.demands) capacities.learn(inst.capacities[c], demand);
         }
       for (U s = 0; s < unit.slots.size(); ++s) {
         if (unit.graph.slots[s].memory != gpu::Memory::Readback || (unit.slots[s].role != SlotSite::Role::Product && !said)) continue;
@@ -212,7 +214,7 @@ struct World {
     const auto view = std::make_shared<const view3d::FrameData>(desc, *settings, resources, store);
     producers.view = view;
     const regions::FrameContext data(desc, *settings, resources, producers);
-    const auto others = lit.contexts(*built.graph, view, resources, {}, nullptr, kept);
+    const auto others = lit.contexts(*built.graph, view, resources, {}, nullptr, nullptr, nullptr, kept);
     InstanceContext ctx;
     ctx.graph = &*built.graph, ctx.canonical = &canon, ctx.plan = lowered.plan.get();
     ctx.registry = registry, ctx.preset = &*preset, ctx.capacities = &capacities;

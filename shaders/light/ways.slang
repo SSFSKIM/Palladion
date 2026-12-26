@@ -16,6 +16,7 @@ struct Ways {
     float3x3 axes;
     float3 eye;       // in them
     float3 f0;
+    float f90;
     float3 matte;     // over pi
     float3 bounces;
     float width;
@@ -28,29 +29,34 @@ Ways waysOf(Scattering s, Lobe lobe) {
     o.axes = axesAbout(s.normal);
     const float3 eye = mul(o.axes, s.toEye);
     o.eye = normalize(float3(eye.xy, max(eye.z, 1e-4)));
-    o.f0 = s.f0, o.matte = lobe.matte / kLampPi, o.bounces = lobe.bounces, o.width = s.width;
+    o.f0 = s.f0, o.f90 = s.f90, o.matte = lobe.matte / kLampPi, o.bounces = lobe.bounces, o.width = s.width;
     o.under = smithSum(s.width, o.eye.z);
     const float glint = dot(lobe.reflected * lobe.bounces, float3(1)), even = dot(max(lobe.matte, 0.0), float3(1));
     o.mirrored = even <= 1e-4 * glint ? 1.0 : clamp(glint / (glint + even), .1, .9);
     return o;
 }
 
-// What of the light along `way` goes to the eye, times that way's cosine; and how thickly the ways that `taken` gives lie there,
-// to the unit of solid angle. Nothing where the way is behind the surface.
+// What of the light along `way` goes to the eye, times that way's cosine, in its two parts, since a light may give each another share of
+// it; and how thickly the ways that `taken` gives lie there, to the unit of solid angle. Nothing where the way is behind the surface.
 struct Sends {
-    float3 light;
+    float3 matte, mirrored;
     float density;
+    float3 light() { return mirrored + matte; }
+    // Of a lamp's light (package.fbs, LightSpecular).
+    float3 of(Lamp l) {
+        return mirrored * ((l.flags & kLampLessMirrored) != 0u ? l.less : 1.0) + matte * ((l.flags & kLampLessMatte) != 0u ? l.less : 1.0);
+    }
 };
 Sends sendsAlong(Ways w, float3 way) {
-    Sends o = { 0.0, 0.0 };
+    Sends o = { 0.0, 0.0, 0.0 };
     const float3 to = mul(w.axes, way);
     if (to.z <= 0.0) return o;
     const float3 half = normalize(to + w.eye);
     const float a2 = w.width * w.width, d = half.z * half.z * a2 + dot(half.xy, half.xy);  // the usual form's 1 is lost beside a mirror's a2
     const float seen = a2 / (kLampPi * d * d) / (4.0 * w.eye.z);  // D / (4 n.v)
     const float edge = 1.0 - saturate(dot(w.eye, half)), edge2 = edge * edge;
-    const float3 fresnel = w.f0 + (1.0 - w.f0) * (edge2 * edge2 * edge);
-    o.light = fresnel * w.bounces * (seen / (1.0 + w.under + smithSum(w.width, to.z))) + w.matte * to.z;
+    const float3 fresnel = w.f0 + (w.f90 - w.f0) * (edge2 * edge2 * edge);
+    o.mirrored = fresnel * w.bounces * (seen / (1.0 + w.under + smithSum(w.width, to.z))), o.matte = w.matte * to.z;
     o.density = w.mirrored * seen / (1.0 + w.under) + (1.0 - w.mirrored) * to.z / kLampPi;
     return o;
 }

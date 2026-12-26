@@ -1,24 +1,28 @@
-"""`ShaderEffect`, `ShaderMaterial` and `ShaderTexture` (C12 N6): objects without a place, as a `ValueTracker` is, whose values are the fields
+"""`ShaderEffect`, `ShaderMaterial`, `ShaderPaint` and `ShaderTexture` (C12 N6): objects without a place, as a `ValueTracker` is, whose values are the fields
 of a Slang type's `Params`. A field that holds numbers is a tracker over a node of its own (`core/shaders.py`), one for each
 row of a matrix, so whatever moves a tracker moves it. Pictures, textures and samplers hold for the whole film."""
 
 from __future__ import annotations
 
+import inspect
 import os
 import re
+import sys
 from pathlib import Path
 
 import numpy as np
 
 from palladion.core import Light, Shader, ShaderValue
-from palladion.core.fields import FieldColumn
+from palladion.core.fields import PAST, Axis, FieldColumn, SampledField
 from palladion.core.shaders import REACH_UNITS, WRAPS, Sampler
-from palladion.expr import Expr, call_site, where
+from palladion.expr import Expr, _internal, call_site, where
+from palladion.field import Field, for_shader
 from palladion.ir import schema_fb as fb
 from palladion.mobject import at_line
 from palladion.mobject.handle import Mobject, is_view
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold
+from palladion.paint.gradients import Paint
 from palladion.theme.colors import Color, LiveColor, color
 
 from . import source
@@ -68,11 +72,13 @@ def _rows(value, what: str) -> tuple[str, list[tuple]]:
         return "colour", [(*c, 1.0 if isinstance(c, LiveColor) else float(c.to_rgba()[3]))]
     if _number(value):
         return "number", [(value,)]
+    if isinstance(value, _Act):
+        value._no_number()
     try:
         items = list(value)
     except TypeError:
-        raise TypeError(f"{what}: a number, a colour, a vector, a matrix's rows, a picture's path, a ShaderTexture or a "
-                        f"ShaderSampler, not {type(value).__name__}") from None
+        raise TypeError(f"{what}: a number, a colour, a vector, a matrix's rows, a picture's path, a ShaderTexture, a "
+                        f"Field or a ShaderSampler, not {type(value).__name__}") from None
     if items and all(map(_number, items)):
         return ("vector", [tuple(items)]) if len(items) <= 4 else ("rows", [(v,) for v in items])
     rows = [tuple(r) if isinstance(r, (tuple, list, np.ndarray)) else (r,) for r in items]
@@ -95,6 +101,24 @@ def _field_names(cls: str, file, type_name: str, values, given: dict) -> set:
     return set()
 
 
+def _reads_texture(made, type_name: str, name: str) -> bool:
+    """Whether `Params` declares the field as a Tex2D: of an array with two sides that is a table of one number a texel, and
+    else it is the rows of an array or of a matrix."""
+    for _, text in made:
+        text = re.sub(r"//[^\n]*|/\*.*?\*/", " ", text, flags=re.S)
+        if (of := _inside(rf"\bstruct\s+{type_name}\b[^{{;]*{{", text)) and (params := _inside(r"\bstruct\s+Params\b[^{;]*{", of)):
+            return re.search(rf"\bTex2D\s+(?:\w+\s*,\s*)*{name}\s*[;,=]", params) is not None
+    return False
+
+
+def _table(values: np.ndarray) -> FieldColumn:
+    """A table as the engine takes it, exact and with no smaller copies: numbers on a grid whose places are its texels."""
+    height, width = values.shape[:2]
+    field = SampledField(Axis(width, 0.0, 1.0), Axis(height, 0.0, 1.0), type_name="Table")
+    field.constant("numbers", values)
+    return field.column("numbers")
+
+
 def _inside(opening: str, text: str) -> str | None:
     """What stands between the brace that `opening` ends with and the one that closes it."""
     if (at := re.search(opening, text)) is None:
@@ -106,37 +130,77 @@ def _inside(opening: str, text: str) -> str | None:
     return text[at.end():end - 1]
 
 
+_ACTS = ("animate", "always")  # what a shader does by a property: with its methods, what no field's name takes from it
+
+
+class _Act:
+    """A method of a shader that has a field of its name: called, the method; read as a number, it says how the field is read."""
+
+    __slots__ = ("_method",)
+
+    def __init__(self, method):
+        self._method = method
+
+    # Bound as it is called, so the line that calls is the author's to the method too (`mobject.at_line` asks its caller).
+    __call__ = property(lambda self: self._method)
+
+    def __getattr__(self, name: str):
+        return getattr(self._method, name)
+
+    def __repr__(self) -> str:
+        return repr(self._method)
+
+    def _no_number(self, *_):
+        name = self._method.__name__
+        raise TypeError(f"`{name}` is what every object does, so {self._method.__self__!r} gives its field of that name as "
+                        f'`.value("{name}")`; set on a line, `.{name} = 2`, it is the field')
+
+    for _op in ("add", "sub", "mul", "truediv", "floordiv", "mod", "pow", "matmul"):
+        locals()[f"__{_op}__"] = locals()[f"__r{_op}__"] = _no_number
+    for _op in ("neg", "pos", "abs", "float", "int", "round", "lt", "le", "gt", "ge", "iter", "getitem", "array"):
+        locals()[f"__{_op}__"] = _no_number
+    del _op
+
+
 class _Shader(Mobject):
-    """What an effect, a material and a texture share."""
+    """What an effect, a material and a texture share.
+
+    **A field's name is the author's**, whatever words an object has or will have. The constructor takes every keyword but its
+    own as a field, `value` and `set` answer for fields alone, and in a line of the script `grade.color` is the field of that
+    name, and `grade.scale = 2` sets one: what is left to the object is to be called (`grade.copy()`, `_Act`). The engine's own
+    lines, which ask any object for its `visible` or its `color`, get the object's."""
 
     def __init__(self, file, type_name: str, values, fields: dict, *, key, **core):
         cls = type(self).__name__
         if not isinstance(type_name, str) or not type_name.isidentifier():
             raise TypeError(f"{cls}: the second argument is the name of a type of the Slang file, not {type_name!r}")
-        for name in fields:
-            if name.startswith("_") or name in ("fields", "node"):
-                raise ValueError(f"{cls}: {name!r} is a name of the object's own, so give that field in "
-                                 f"values={{{name!r}: ...}}, and read it as value({name!r})")
+        for name in fields.keys() & (values or {}).keys():
+            raise ValueError(f"{cls}: {name!r} is given twice, in values= and by its name")
         fields = {**(values or {}), **fields}
         site = call_site()[0]
-        made = source.closure(source.found(file, f"{cls}'s first argument", site))
+        made = file if isinstance(file, tuple) else source.closure(source.found(file, f"{cls}'s first argument", site))  # or the texts themselves, of our own
         kinds, rows, reads, textures, samplers = {}, {}, {}, {}, {}
         for name, value in fields.items():
             what = f"{cls}({name}=...)"
-            if isinstance(value, ShaderTexture):
+            if isinstance(value, ShaderField):
+                reads[name], textures[name] = value, value.column
+            elif isinstance(value, ShaderTexture):
                 reads[name], textures[name] = value, value.node
             elif isinstance(value, os.PathLike) or isinstance(value, str) and Path(value).suffix.lower() in source.PICTURES:
                 textures[name] = source.pixels(source.found(value, what, site), what)
-            elif isinstance(value, np.ndarray) and value.ndim == 3:
-                textures[name] = source.checked(value, what)
+            elif isinstance(value, np.ndarray) and (value.ndim == 3 or value.ndim == 2 and _reads_texture(made, type_name, name)):
+                value = value if value.ndim == 3 else value[..., None]
+                textures[name] = source.checked(value, what) if value.dtype == np.uint8 and value.shape[2] in (3, 4) else _table(source.table(value, what))
+            elif (grid := for_shader(value, what)) is not None:
+                reads[name], textures[name] = grid
             elif isinstance(value, FieldColumn):
                 textures[name] = value
             elif isinstance(value, ShaderSampler):
                 samplers[name] = value._core
             elif isinstance(value, _Shader):
-                raise TypeError(f"{what}: {'an effect is done to a picture' if isinstance(value, ShaderEffect) else 'a material is what a surface is made of'}"
+                raise TypeError(f"{what}: {'an effect is done to a picture' if isinstance(value, ShaderEffect) else 'a paint is for a shape' if isinstance(value, ShaderPaint) else 'a material is what a surface is made of'}"
                                 "; what a shader reads is a ShaderTexture")
-            elif name == "lamps" and any(isinstance(n, Light) or isinstance(n, Mobject) and isinstance(n.node, Light) for n in (value if isinstance(value, (list, tuple)) else [value])):
+            elif name == "lamps" and any(isinstance(getattr(n, "node", n), Light) or hasattr(getattr(n, "node", None), "_palladion_lamp") for n in (value if isinstance(value, (list, tuple)) else [value])):
                 raise TypeError(f"{what}: {type_name} declares a field `lamps` of its own, so this is that field's value and no lamp. For the lamps "
                                 "that it is told of give the field in values={'lamps': ...}: beside it lamps= is the engine's word; or rename the field")
             else:
@@ -144,20 +208,20 @@ class _Shader(Mobject):
                 rows[name] = tuple(_Row(name, k, r) for k, r in enumerate(given))
         super().__init__(Shader(made, type_name, *(r.node for of in rows.values() for r in of), textures=textures,
                                 samplers=samplers, key=key, type_name=cls, label=type_name, **core))
-        self.__dict__.update(_kinds=kinds, _reads=reads, fields=rows)
+        self.__dict__.update(_kinds=kinds, _reads=reads, _field_names=frozenset(fields), fields=rows)
         self.node._from = self  # of a surface's node, the material an author gave it
 
     # The reach of an effect: the node's own value (`tracker.py`).
     _get_tracked, _set_tracked = ValueTracker._get_tracked, ValueTracker._set_tracked
 
     def __repr__(self) -> str:
-        return f"{type(self).__name__}({self.node.source[0][0]!r}, {self.node.type_of!r})"
+        return f"{self.node.type_name}({self.node.source[0][0]!r}, {self.node.type_of!r})"  # of what `.animate` gives, too
 
     def _taken_with(self) -> list:
         return [*(r for of in self.fields.values() for r in of), *self._reads.values()]
 
     def _with_textures(self) -> list:
-        return [self, *(h for t in self._reads.values() for h in t._with_textures())]
+        return [self, *(h for t in self._reads.values() for h in (t._with_textures() if isinstance(t, _Shader) else [t]))]
 
     def value(self, name: str):
         """The field `name` as it is at each instant, an expression: a number, a colour, a vector's tuple, or a list of
@@ -171,22 +235,32 @@ class _Shader(Mobject):
         kind = self._kinds[name]
         return LiveColor(got[0][:3]) if kind == "colour" else got if kind == "rows" else got[0]
 
+    def __getattribute__(self, name: str):
+        if name not in object.__getattribute__(self, "__dict__").get("_field_names", ()):
+            return super().__getattribute__(name)
+        frame = sys._getframe(1)
+        if _is_field(type(self), name, frame):
+            raise AttributeError(name)  # so `__getattr__` answers
+        got = super().__getattribute__(name)
+        return _Act(got) if inspect.ismethod(got) and not _internal(frame.f_code.co_filename) else got
+
     def __getattr__(self, name: str):
-        if name in self.__dict__.get("fields", ()):
+        if name in self.__dict__.get("_field_names", ()) and (not hasattr(type(self), name) or _is_field(type(self), name, sys._getframe(1))):
             return self.value(name)
         return super().__getattr__(name)
 
     def __setattr__(self, name: str, value) -> None:
-        if "fields" not in self.__dict__ or name.startswith("_") or name in self.__dict__ or (
-                name not in self.fields and hasattr(type(self), name)):  # a field goes before what every object has
+        if not (name in self.__dict__.get("_field_names", ()) and _authors(sys._getframe(1))) and (
+                "fields" not in self.__dict__ or name.startswith("_") or name in self.__dict__ or hasattr(type(self), name)):
             super().__setattr__(name, value)
-        elif not at_line.plays(self, lambda: self.animate(run_time=0).set(**{name: value})):  # a field, or a name `set` refuses
-            self.set(**{name: value})
+        elif not at_line.plays(self, lambda: self.animate(run_time=0).set({name: value})):  # a field, or a name `set` refuses
+            self.set({name: value})
 
     def copy(self):
         """One with fields of its own; the textures it reads are the same ones."""
         new = super().copy()
         new.__dict__["_reads"] = self._reads
+        new.__dict__.pop("_shows", None)  # the paint that shows the texture (`ShaderTexture._as_paint`) reads the old one
         new.node._from = new
         return new
 
@@ -219,6 +293,20 @@ class _Shader(Mobject):
             row._set_tracked(row._components(numbers))
 
 
+def _is_field(cls: type, name: str, frame) -> bool:
+    """Whether `name`, a field's, reads the field at the line `frame` stands at: in the author's own lines, unless it is
+    what a shader does."""
+    return not callable(getattr(cls, name, None)) and name not in _ACTS and _authors(frame)
+
+
+def _authors(frame) -> bool:
+    """Whether the line `frame` stands at is the script's. An updater's reads are watched by a hook of the same name
+    (`animation.updaters`), which asks for its caller."""
+    while frame.f_code.co_name in ("__getattribute__", "__setattr__"):
+        frame = frame.f_back
+    return not _internal(frame.f_code.co_filename)
+
+
 class ShaderTexture(_Shader):
     """A picture a shader makes, for other shaders to read: `type_name`, an IDataTexel (or an IDataPasses,
     which runs in several passes) of the Slang file `file`, at each of `size=(width, height)` texels.
@@ -226,7 +314,18 @@ class ShaderTexture(_Shader):
         paper = P.ShaderTexture("look.slang", "Paper", size=(1024, 1024), cell=.02)
         grade = P.ShaderEffect("look.slang", "Grade", amount=0, ink=P.RED, paper=paper)
 
-    `file` is found from the script's directory. Each field of the type's `Params` is given by its name (`ShaderEffect`)."""
+    `file` is found from the script's directory. Each field of the type's `Params` is given by its name (`ShaderEffect`).
+
+    It goes where a colour goes too, `P.Rectangle(fill_color=paper, fill_opacity=1)`, and fills the shape's box as a picture does:
+    its texels are then colours, a float4 of linear light multiplied by its opacity. What is to be drawn at the frame's own fineness
+    is a `ShaderPaint`; a texture is for what takes several passes, or what is worked out once and shown often."""
+
+    def _as_paint(self) -> ShaderPaint:
+        """The paint that shows it, one for all shapes."""
+        if (made := self.__dict__.get("_shows")) is None:
+            made = self.__dict__["_shows"] = ShaderPaint(Path(__file__).with_name("texture_paint.slang"), "TextureFill", picture=self, s=ShaderSampler(),
+                                                         texels=tuple(map(float, self.node.size)))
+        return made
 
     def __init__(self, file, type_name: str, *, size, values=None, key: str | None = None, **fields):
         if _field_names("ShaderTexture", file, type_name, values, {"size": size}):
@@ -243,6 +342,66 @@ class ShaderTexture(_Shader):
         super().__init__(file, type_name, values, fields, key=key, size=(w, h))
 
 
+class ShaderField(ShaderTexture):
+    """Numbers over a stretch of a line or a plane that a shader works out for each frame: `type_name`, an IDataTexel (or an
+    IDataPasses) of the Slang file `file`, whose texel (i, j) is the value at place (i, j) of a grid. A surface may be moved by
+    it, a material and any other shader read it, and none of the three needs to know of the others.
+
+        ripples = P.ShaderField("pond.slang", "Ripples", x=(-4, 4), y=(-4, 4), cells=(512, 512), range=(-.2, .2), t=P.expr.time())
+        water = P.ParametricSurface(lambda u, v: (u, v, ripples(u, v)), u_range=(-4, 4), v_range=(-4, 4),
+                          material=P.ShaderMaterial("pond.slang", "Water", ripples=ripples))
+
+    `x` and `y`: the first place and the last, in units of your own, and with a third word what lies past them: "edge" (the
+    last value goes on, as when it is left out), "repeat" (it starts again, so the last place given is the first of the next
+    stretch, and no cell stands on it) or "mirror". `cells`: how many places along each; with `x` alone one number. `range`:
+    what the values lie between, a number or a tuple of one for each component; the engine holds them to it, and knows by it
+    where a surface that is moved by them can be. In Slang a field that takes it is a `Field1<T>` or a `Field2<T>`.
+
+    `ripples(x, y)` is the value in a formula, mixed between the places and smooth to the light; one of several components is
+    `swing(x, y)[1]`. `ripples(x, y, width=.3)` is the mean over a width about the place, for a surface whose points stand further
+    apart than the cells do. Only the frame's own shaders and surfaces know the values: no script can ask one."""
+
+    def __init__(self, file, type_name: str, *, x, y=None, cells, range, values=None, key: str | None = None, **fields):
+        many = tuple(np.atleast_1d(np.asarray(cells, dtype=object)))
+        given = [v for v in (x, y) if v is not None]
+        if len(many) != len(given) or not all(isinstance(n, (int, np.integer)) and n >= 1 for n in many):
+            raise ValueError(f"ShaderField(cells={cells!r}): whole numbers, one for each of the {len(given)} ax{'es' if len(given) > 1 else 'is'} given")
+        axes = []
+        for name, extent, n in zip("xy", given, map(int, many)):
+            try:
+                first, last, *more = extent
+                past = more[0] if more else "edge"
+                step = (float(last) - float(first)) / (n if past == "repeat" else max(n - 1, 1))
+                if len(more) > 1 or past not in PAST or not step or not np.isfinite(step):
+                    raise ValueError
+            except (TypeError, ValueError):
+                raise ValueError(f"ShaderField({name}={extent!r}): the first place, the last, which is another, and where wanted one of {', '.join(PAST)}") from None
+            axes.append(Axis(n, float(first), step, past))
+        super().__init__(file, type_name, size=(axes[0].count, axes[1].count if len(axes) > 1 else 1), values=values, key=key, **fields)
+        try:
+            low, high = range
+        except (TypeError, ValueError):
+            raise ValueError(f"ShaderField(range={range!r}): (the least, the greatest), each a number or a tuple of one for each component") from None
+        grid = SampledField(*axes, type_name="ShaderField", label=type_name)
+        grid.made("value", self.node, low, high)
+        self.__dict__["column"] = grid.column("value")  # as a shader's field takes it
+
+    def __call__(self, *place, width=None):
+        """The value at a place for a formula, or its mean over `width` about it: a number, or a tuple of one for each component."""
+        c = self.column
+        got = tuple(c.at(*place, component=k) if width is None else c.mean(*place, width=width, component=k) for k in range(c.width))
+        return got if len(got) > 1 else got[0]
+
+    def copy(self):
+        new = super().copy()
+        old = self.column.field
+        grid = SampledField(*old.axes, type_name="ShaderField", label=old.label)
+        c = old.columns[0]
+        grid.made("value", new.node, c.least, c.greatest)
+        new.__dict__["column"] = grid.column("value")
+        return new
+
+
 class ShaderEffect(_Shader):
     """What a shader of your own does to a finished picture: `type_name`, an IFrameEffect, an IFrameFilter or an
     IFramePasses of the Slang file `file`, which is found from the script's directory.
@@ -252,10 +411,12 @@ class ShaderEffect(_Shader):
         scene.play(grade.animate.set(amount=.8))
 
     Each field of the type's `Params` is given by its name, also where that is a word of the engine's own, such as `reach`: the field goes
-    first, and the engine's word is meant only where the field is given in `values={"reach": ...}`. A field takes a number, a colour, a vector (up to 4 numbers), a matrix or an
-    array (its rows), a picture (its path, or a height x width x 4 array of uint8), a `ShaderTexture` or a `ShaderSampler`.
-    `grade.amount` reads one as it changes, for another object's expression, `grade.value("width")` one whose name every
-    object has; one that holds numbers can move, a picture can't.
+    first, and the engine's word is meant only where the field is given in `values={"reach": 2}`. A field takes a number, a colour, a vector
+    (up to 4 numbers), an array of numbers (a list), a matrix or an array of vectors (a list of its rows), a picture (its path, or a height x
+    width x 4 array of uint8), a table of numbers (an array of floats, height x width x 1 to 4), a `ShaderTexture`, a `ShaderSampler`, or a
+    `Field` or one column of it, `gas["heat"]`, for a `Field2<float>` or the like.
+    `grade.amount` reads one as it changes, for another object's expression, and so does `grade.value("amount")`; one that holds numbers can
+    move, a picture can't.
 
     An IFrameFilter reads the pixels round its own, as far as its `reach`: in the frame's units, or with
     `reach_unit="pixels"` in pixels of whatever size is drawn. Leave an effect that does nothing for a while out of the
@@ -318,14 +479,17 @@ class ShaderMaterial(_Shader):
 
     It is the whole look: a surface that wears one takes no `color_by=`, no image, no `roughness=`. A `color=` beside it is the
     one colour that the light it throws back onto its neighbours has; left out, that is the mean of the material's colours.
-    The surface keeps its shape and its shadow, and is opaque.
+    The surface keeps its shape. It is opaque unless the material says otherwise (`.withOpacity(share)`) or the surface has an
+    `opacity` below 1. One whose material can let light through throws no shadow.
 
     An IPaintedSurface in its place answers the light itself: it is told how much arrives at each point, and says what the
-    picture shows there. `lamps=` names those that it is told of apart, suns, rectangles and balls, one or a list of up to four:
+    picture shows there. `lamps=` names those that it is told of apart, one `P.Lamp` far away or a panel, or a core `Light` that is
+    a sun, a rectangle or a ball, or a list of up to four:
 
+        sun = P.Lamp(direction=(-.8, -.5, .6))
         wall = P.ShaderMaterial("bay.slang", "Wall", lamps=sun, shade="#463e73")
 
-    `P.PaintedMaterial` is one ready made."""
+    A copy of a thing and its lamp together is told of the copied lamp. `P.PaintedMaterial` is one ready made."""
 
     def __init__(self, file, type_name: str, *, lamps=(), values=None, key: str | None = None, **fields):
         cls = type(self).__name__
@@ -333,11 +497,7 @@ class ShaderMaterial(_Shader):
         for name in _field_names(cls, file, type_name, values, said | ({} if key is None else {"key": key})):
             fields[name] = lamps if name == "lamps" else key
         lamps, key = (() if "lamps" in fields else lamps), (None if "key" in fields else key)
-        lamps = [n.node if isinstance(n, Mobject) else n for n in ([lamps] if isinstance(lamps, (Light, Mobject)) else lamps)]
-        for lamp in lamps:
-            if not isinstance(lamp, Light) or lamp.light_kind not in (fb.LightKind.Directional, fb.LightKind.Rectangle, fb.LightKind.Ball):
-                raise TypeError(f"{cls}(lamps=...): a sun, a rectangle or a ball, `Light(kind=\"directional\")`, not " + (
-                    "a light from all round" if isinstance(lamp, Light) else type(lamp).__name__))
+        lamps = [_followed(cls, n) for n in ([lamps] if isinstance(lamps, (Light, Mobject)) else lamps)]
         if len(lamps) > 4 or len({id(lamp) for lamp in lamps}) != len(lamps):
             raise ValueError(f"{cls}(lamps=...): up to four lamps, each once")
         super().__init__(file, type_name, values, fields, key=key, material=True, lamps=lamps)
@@ -349,6 +509,50 @@ class ShaderMaterial(_Shader):
         """The colours, sRGB, whose mean the light that it throws back has; none: the surface's own."""
         given = [self.fields[name][0].node.base("value")[:3] for name, kind in self._kinds.items() if kind == "colour"]
         return [c for c in given if not any(isinstance(v, Expr) for v in c)]
+
+
+def _followed(cls: str, lamp):
+    """The node of a lamp that a material is told of: a `P.Lamp`'s own, for which its light on solids then stands (`light/lamp.py`)."""
+    from palladion.light.lamp import FAR, PANEL, Lamp, told_of
+
+    these = f"of the lamps that light solids: one far away, {FAR}, a panel, {PANEL}, or a ball, `Light(kind=\"ball\")`"
+    node = lamp.node if isinstance(lamp, Mobject) else lamp
+    if isinstance(lamp, Lamp):
+        if lamp._kind == "near":
+            raise TypeError(f"{cls}: this lamp lights drawings alone. A material is told {these}")
+    elif not isinstance(node, Light) or node.light_kind not in (fb.LightKind.Directional, fb.LightKind.Rectangle, fb.LightKind.Ball):
+        raise TypeError(f"{cls}: a material is told {these}; not of " + (
+            "a light from all round" if isinstance(node, Light) else type(lamp).__name__))
+    told_of()
+    return node
+
+
+class ShaderPaint(_Shader, Paint):
+    """What a shape is painted with, by a shader of your own: `type_name`, an IPaint of the Slang file `file`, which is found
+    from the script's directory. It gives each pixel its colour; the shape's edge, its opacity, its blend and its groups are the
+    engine's as they are with any colour.
+
+        hatch = P.ShaderPaint("look.slang", "Hatch", ink=P.WHITE, gap=.08)
+        sea = P.Circle(fill_color=hatch, fill_opacity=1)
+        scene.play(hatch.animate.set(gap=.2))
+
+    It goes wherever a colour does that a gradient may take the place of: `fill_color=`, `stroke_color=`, `color=`. It is told
+    where each point lies in the shape's own coordinates and in its box, so it moves, turns and grows with the shape. Shapes may
+    share one, and a field that moves then moves on all of them; one that should go its own way takes a `copy()`. The fields
+    are given and animated as a `ShaderEffect`'s. A shape does not turn from a colour into one or back while the scene plays:
+    fade in a copy over it."""
+
+    def __init__(self, file, type_name: str, *, values=None, key: str | None = None, **fields):
+        super().__init__(file, type_name, values, fields, key=key, paint=True)
+
+    def _middle(self) -> Color | None:
+        """The first of its colours that is numbers: the shape's, for what draws it in one."""
+        for name, kind in self._kinds.items():
+            if kind == "colour":
+                c = self.fields[name][0].node.base("value")[:3]
+                if not any(isinstance(v, Expr) for v in c):
+                    return Color([float(v) for v in c])
+        return None
 
 
 def _reads_base(texts, type_name: str) -> bool:
@@ -378,6 +582,7 @@ class PaintedMaterial(ShaderMaterial):
     """A 3D surface as a painter has it: colours that you choose for its shade and its light, each going over into the next at
     an edge.
 
+        sun = P.Lamp(direction=(-.8, -.5, .6))
         wall.set(material=P.PaintedMaterial("#c79db4", lamp=sun))
         wall.set(material=P.PaintedMaterial("#c79db4", lamp=sun, shade="#463e73"))
         wall.set(material=P.PaintedMaterial(["#6a5c90", "#8f7cab", "#c79db4", "#ffd9a6", "#ffeec4"], edges=[.10, .36, .62, .93], lamp=sun))
@@ -386,7 +591,7 @@ class PaintedMaterial(ShaderMaterial):
     as in a drawing under a lamp (`set_light`). Without a colour it is the surface's own `color=`. A list of two to eight is all
     of them, the deepest shade first.
 
-    `lamp`: the sun or the rectangle whose light and shadow it follows; unsaid, that of all lamps together. How light a place
+    `lamp`: the `P.Lamp`, far away or a panel, whose light and shadow it follows; unsaid, that of all lamps together. How light a place
     is goes from 0 to 1: `fill` where no lamp reaches it, less where things close it in, and 1 where a lamp falls on it
     straight. `edges` says at which lightness each colour goes over into the next (unsaid, evenly spread), `softness` over how
     much of it, and `grain` how far a little unevenness, fixed to the thing, moves the edges.
@@ -478,13 +683,15 @@ def turn(scene, effects, on: bool) -> None:
         if not isinstance(e, ShaderEffect) or is_view(e):
             raise TypeError(f"{what} takes ShaderEffects, not {type(e).__name__}" + (
                 ": give it to the effect that reads it, as the field that is a Tex2D" if isinstance(e, ShaderTexture) else
-                ": give it to a surface, as its material=" if isinstance(e, ShaderMaterial) else ""))
+                ": give it to a surface, as its material=" if isinstance(e, ShaderMaterial) else
+                ": give it to a shape, as its fill_color=" if isinstance(e, ShaderPaint) else ""))
         if not on and not (id(e) in held and held[id(e)].on):
             raise ValueError(f"{what}: {e!r} is not on this scene's camera here")
         for n in _makers(e.node):
             if n.parent not in (None, root):
                 raise ValueError(f"{what}: {n.type_of!r} belongs to another scene: " + (
                     "give this one a copy of its own, `effect.copy()`" if n is e.node else
+                    "make the effect for this one with `field.copy()`, which shares its numbers" if isinstance(n, SampledField) else
                     "make the texture again for this one, and the effect that reads it"))
     if len({id(e) for e in effects}) != len(effects):
         raise ValueError(f"{what}: an effect is given twice; to do it twice to the picture, add a copy (`effect.copy()`)")
@@ -522,9 +729,26 @@ def refuse_as_object(what: str, mobjects) -> None:
                             "`scene.camera.remove_effects(effect)`")
         if isinstance(m, ShaderTexture):
             raise TypeError(f"{what}({m!r}): a texture draws nothing: give it to the shader that reads it")
+        if isinstance(m, Field):
+            raise TypeError(f"{what}({m!r}): {m._draws_nothing}")
         if isinstance(m, ShaderMaterial):
             raise TypeError(f"{what}({m!r}): a material draws nothing of its own: give it to a surface, "
                             "`P.Sphere(material=...)`, and add that")
+        if isinstance(m, ShaderPaint):
+            raise TypeError(f"{what}({m!r}): a paint draws nothing of its own: give it to a shape, "
+                            "`P.Circle(fill_color=...)`, and add that")
+
+
+def refuse_as_colour(value, what: str = "colour") -> None:
+    """Refuses a shader where a colour is wanted, or a picture (`what`): the one place to lift it for a kind that can be one."""
+    if isinstance(value, ShaderTexture):
+        raise TypeError(f"{value!r} is no {what}: another shader reads it, as a field that is a Tex2D. Give it to one that changes the "
+                        "picture, `P.ShaderEffect(file, type, paper=texture)`, or that a surface is made of, "
+                        "`P.Sphere(material=P.ShaderMaterial(file, type, paper=texture))`")
+    if isinstance(value, ShaderMaterial):
+        raise TypeError(f"{value!r} is no {what}: a surface is made of it, `P.Sphere(material=material)`")
+    if isinstance(value, ShaderEffect):
+        raise TypeError(f"{value!r} is no {what}: it is done to the picture, `scene.camera.add_effects(effect)`")
 
 
 def _makers(node) -> list:

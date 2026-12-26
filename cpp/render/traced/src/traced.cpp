@@ -17,11 +17,13 @@
 #include "palladion/render/rays/met.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/rows/rows.h"
+#include "palladion/render/shapes/groups.h"
 #include "palladion/render/shadows/shadows.h"
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/surfaces.h"
 #include "palladion/render/view3d/takes.h"
+#include "palladion/scene/cutting.h"
 #include "palladion/shaders/pld_traced_shaders.h"
 
 namespace palladion::render::traced {
@@ -41,17 +43,18 @@ enum Part : U { Light, Shown, Told };
 // traced.slang's.
 struct Moment {
   view3d::SurfaceCamera camera;
-  float overhead[4], horizon[4], ground[4];
+  float overhead[4], horizon[4], ground[4], mirrored[3][4];
   float near, far;
   U lamps, bit;  // the shutter's moment that a structure knows it by
 };
-static_assert(sizeof(Moment) == 128);
+static_assert(sizeof(Moment) == 176);
 struct Frame {
   U first, count, seed, lamps, lobes, takes, things, has, reach, casting, steps, pad;
   float background[4];
   Moment moment[rays::kMoments];
 };
-static_assert(sizeof(Frame) == 64 + 8 * 128);
+static_assert(sizeof(Frame) == 64 + 8 * 176);
+constexpr U kLampCasts = 1u << 7;  // of a lamp's flags
 constexpr A kQuarters = 64, kTold = 16;  // bytes of a pixel's records
 struct Push {
   A frame, shaded, light, before_light, shown, before_shown, told, before_told, seen, casters, veils, rows;
@@ -203,7 +206,7 @@ void put(const CpuContext& c) {
     for (U l = 0; l < f.lamps; ++l) {
       light::LampRecord lamp;
       std::memcpy(&lamp, one.data() + sizeof(view3d::SurfaceCamera) + l * sizeof lamp, sizeof lamp);
-      lamp.unused = std::ranges::contains(casting, l) ? 1.f : 0.f;
+      if (std::ranges::contains(casting, l)) lamp.flags |= kLampCasts;
       std::memcpy(to + at.lamps + (k * f.lamps + l) * sizeof lamp, &lamp, sizeof lamp);
     }
   }
@@ -216,8 +219,13 @@ void put(const CpuContext& c) {
     while (rays::moment_step(m, all) != step) ++m;
     moment.camera = cameras[k], moment.lamps = U((at.lamps + k * f.lamps * sizeof(light::LampRecord)) / 4), moment.bit = 1u << m;
     const auto& sky = s.sky.at(step);
+    const std::array<std::array<float, 3>, 3> matte{sky.overhead, sky.horizon, sky.ground};
     for (std::size_t i = 0; i < 3; ++i)
-      moment.overhead[i] = float(sky.overhead[i] * exposure), moment.horizon[i] = float(sky.horizon[i] * exposure), moment.ground[i] = float(sky.ground[i] * exposure);
+      for (std::size_t c = 0; c < 3; ++c) {
+        const float light = float(matte[i][c] * exposure);
+        (i == 0 ? moment.overhead : i == 1 ? moment.horizon : moment.ground)[c] = light;
+        moment.mirrored[i][c] = sky.apart != 0 ? float(sky.mirrored[i][c] * exposure) : light;
+      }
     const auto& eye = d.view->steps[std::min<std::size_t>(step, d.view->steps.size() - 1)];
     const double unit = view3d::unit_ahead(eye);
     moment.near = float(eye.near * unit), moment.far = float(eye.far * unit);
@@ -225,7 +233,7 @@ void put(const CpuContext& c) {
   const auto table = light::lobe_table();
   std::memcpy(to + at.lobes, table.data(), table.size_bytes());
   f.lobes = U(at.lobes / 4);
-  if (at.takes) taken_by(s).put(&view, to, at.takes), f.takes = U(at.takes / 4);
+  if (at.takes) taken_by(s).put(&view, steps[steps.size() / 2], to, at.takes), f.takes = U(at.takes / 4);
   if (const auto reach = reach_of(s); !reach.empty()) std::memcpy(to + at.reach, reach.data(), reach.size() * sizeof(U)), f.reach = U(at.reach / 4);
   if (const auto& opaque = regions::FrameContext::from(c.frame).producers.rays->scenes; at.casting && !n.inputs[Casters].empty()) {
     const std::vector<U> casting = casting_of(*opaque.at(1), s.draw_count);
@@ -305,6 +313,8 @@ U at_once(U width, U height, A limit) {
   return U(std::clamp<A>(sums, 1, 3) - 1);  // two keep the card busy: a part is long
 }
 
+// What the shader that follows the paths (traced.slang, met.slang) doesn't look at. A kind of thing, or a word of a thing's look, that is
+// new in the scene's description comes here or into the shader: tests/refusal_test.cpp has them all.
 std::string refusal(const scene::FrameDescription& d) {
   const scene::Scene3& s = *d.scene3;
   const auto some = [&](auto&& of) { return std::ranges::any_of(s.runs, [&](const auto& p) { return std::ranges::any_of(p.run->draws, of); }); };
@@ -313,12 +323,18 @@ std::string refusal(const scene::FrameDescription& d) {
   has(!s.fill.dark(), "a fill light (it has to be described with all the light)");
   has(!s.cards.empty(), "drawings or text on cards in the world");
   has(!s.densities.empty(), "light or mist in the air");
+  has(!s.lines.empty(), "lines or points in space");
   has(!d.world.empty(), "layers in the world");
   has(s.picture.has_value(), "a sky that is a picture");
   has(s.lamps.size() > ir::kMostLampBits && std::ranges::any_of(s.lamps, [](const scene::Lamp& l) { return !l.stands_in.empty(); }), "a lamp that stands in a thing beside more than 64 lamps");
   has(some([](const scene::Draw3& w) { return w.shader != nullptr; }), "a surface with a shader of the package");
+  has(some([](const scene::Draw3& w) { return w.layers != nullptr; }), "a coat, a sheen or a gloss drawn out one way on a surface");
   has(some([](const scene::Draw3& w) { return w.lines.has_value(); }), "lines on a surface");
-  has(some([](const scene::Draw3& w) { return w.kind == scene::Draw3::Kind::Kernel && exprnodes::leaf_steps(w.kernel) > 1; }), "a surface that changes its shape while the shutter is open");
+  has(some([](const scene::Draw3& w) { return (w.kind == scene::Draw3::Kind::Kernel && exprnodes::leaf_steps(w.kernel) > 1) || (w.kind == scene::Draw3::Kind::Shape && shapes::steps_of(*w.shape) > 1); }), "a surface that changes its shape while the shutter is open");
+  has(some([](const scene::Draw3& w) { return w.copied && w.copied->own[4] != eval::kNone; }), "copies that have an opacity of their own");
+  has(some([](const scene::Draw3& w) { return w.vertex_colors && w.translucent; }), "a see-through surface with a colour at each corner");  // whose opacity no ray asks
+  has(some([](const scene::Draw3& w) { return w.material.throws != 1; }), "a glow that lights other things more or less than it shines");
+  has(scene::cutters_slide(d), "a cut that moves through a thing while the shutter is open");  // rays know of one place of it
   has(d.overlay.size() > 1 && steps_of(d).size() > 1, "drawings that move over 3D that moves, while the shutter is open");  // one view stands under all of the overlay's steps
   if (what.empty()) return "";
   std::string all = "ALL_LIGHT_UNSUPPORTED: all the light isn't followed yet in a frame with ";

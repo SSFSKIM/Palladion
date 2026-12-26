@@ -4,6 +4,7 @@
 // none is listed, and csOwn asks for it.
 //
 // It is asked for the whole shutter in the first view, so what is taken needs no change but the place.
+import palladion.gpu.push;
 #include "trace.slang"
 #include "arrives.slang"
 
@@ -33,7 +34,7 @@ struct FromFirst {
     DescriptorHandle<Texture2D<uint2>> wasK;
     DescriptorHandle<Texture2D<uint>> wasMore;
     uint* turn;          // kTileHead words: of shared_rays.slang's `tiles` what csOwn takes, kTurn
-    uint* copies;        // the product of engine.copies, where copies move
+    [MayBeNull] uint* copies;  // the product of engine.copies, where copies move
 };
 [[vk::push_constant]] ConstantBuffer<FromFirst> gFrom;
 

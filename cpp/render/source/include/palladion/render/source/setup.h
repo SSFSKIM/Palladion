@@ -36,6 +36,9 @@ struct Parts {
   // Whether the device has rays (gpu::RayFacts::enabled), for the nodes of the lamps' shadows. Without, such a source
   // refuses a frame with one, by name.
   bool rays = false;
+  // And whether polished surfaces mirror what stands about them (sky::kSkyMirror, Vulkan alone). Without, they show the
+  // sky, the lamps and the mean of the measured light at their place, as on a Mac.
+  bool mirrors = true;
   // And those that one with TodayRoots::cards asks for (Vulkan alone, with "coverage2d").
   bool cards = true;
   // And with rays, those that one with TodayRoots::samples asks for: all of the light, followed to its end.
@@ -46,11 +49,12 @@ struct Parts {
   // is in the registry, and "preview" and the masters of that registry name it. By a member's name, "coverage2d.front" or
   // "coverage2d.records", that member alone, the first wherever it fits. Any other name throws std::runtime_error.
   std::string overlay = "tier0";
-  // Whether "coverage2d" keeps pictures of what stands still in a space that moves (Vulkan alone). Off until
-  // the owner's preview of one picture doesn't pay for it (docs/doperpowers/specs/2026-12-23-n5-kept-layers-design.md).
+  // Whether "coverage2d" keeps pictures of what stands still in a space that moves (Vulkan alone; add_kept_layers).
   bool layers = false;
   // Of the one scene that a program draws (SceneWorkers::brought): add_rows' tables, null for none.
   std::shared_ptr<const rows::Package> rows{};
+  std::shared_ptr<const package::Package> shaders{};  // and add_shaders' own, by make_job
+  std::shared_ptr<const exprnodes::Package> formulas{};  // and add_kernels', by make_job: a `master` preset asks for them
 };
 
 // Every node, form and output a package's frames use on a device class, frozen. Of the surfaces given as a formula, only
@@ -72,12 +76,23 @@ std::shared_ptr<const graph::RegistrySnapshot> add_rows(const graph::RegistrySna
 // The registry with the finish (render/loop/finish.h), for frames of scenes that have one (Brought::finish).
 std::shared_ptr<const graph::RegistrySnapshot> add_finish(const graph::RegistrySnapshot&);
 
+// The registry whose lit surfaces may have a coat, a sheen or a gloss drawn out (render/view3d/layers.h), for a scene that states
+// one (Brought::layers). As it was on a machine whose surfaces are not lit from their pixels.
+std::shared_ptr<const graph::RegistrySnapshot> add_layers(const graph::RegistrySnapshot&);
+
 // The registry with engine.meter (render/view3d/meter.h), for a job that measures frames (TodayRoots::measured).
 std::shared_ptr<const graph::RegistrySnapshot> add_meter(const graph::RegistrySnapshot&);
+
+// The registry of "coverage2d" with Parts::layers' nodes. Whose frames read them is the preset's (keeps_layers): the video of
+// a preset that has them is as fast as without, or faster, and takes more memory
+// (docs/doperpowers/specs/2026-12-23-n5-kept-layers-design.md, "Which preset keeps layers").
+std::shared_ptr<const graph::RegistrySnapshot> add_kept_layers(const graph::RegistrySnapshot&);
 
 // The registry with the nodes that draw layers in the world (cpp/render/world2d), for a scene that may have some
 // (Brought::world), and with Parts::layers' own: those are read from kept pictures. All of them are Vulkan's.
 std::shared_ptr<const graph::RegistrySnapshot> add_world(const graph::RegistrySnapshot&);
+// That registry with what draws those of them that lie on planes, for a scene that may have some (Brought::planes).
+std::shared_ptr<const graph::RegistrySnapshot> add_planes(const graph::RegistrySnapshot&);
 
 // The registry with the nodes that a source with TodayRoots::two_views asks for (Parts::two_views). What the two have in
 // common they share, their compiled pipelines too.
@@ -96,10 +111,11 @@ std::shared_ptr<const graph::ResolvedPreset> make_preset(std::string_view name, 
 std::shared_ptr<const graph::Pipelines> warm_pipelines(const graph::RegistrySnapshot&, const graph::ResolvedPreset&,
                                                        gpu::Device&, const graph::Pipelines* base = nullptr,
                                                        std::uint32_t threads = 0);
-// The same set at once, made beside the frames, each of which waits for its own (graph::Pipelines::begin).
+// The same set at once, made beside the frames, each of which waits for its own; what none asks for, while `idle` says so
+// (graph::Pipelines::begin).
 std::shared_ptr<const graph::Pipelines> begin_pipelines(const graph::RegistrySnapshot&, const graph::ResolvedPreset&,
                                                         gpu::Device&, const graph::Pipelines* base = nullptr,
-                                                        std::uint32_t threads = 0);
+                                                        std::uint32_t threads = 0, std::function<bool()> idle = {});
 
 // Whose frames these are. The registry's content is the shader pack, without a scene's kernels (make_registry's): a
 // surface's node holds its formula, and the engine's build the generator. The colour code has no hash of its own yet, so the

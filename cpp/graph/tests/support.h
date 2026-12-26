@@ -65,6 +65,7 @@ class CountingDevice : public gpu::Device {
   gpu::Budget& surfaceBudget() override { return d_->surfaceBudget(); }
   gpu::Admission admit(gpu::Budget& b, const gpu::Reservation& r) override { return d_->admit(b, r); }
   std::uint64_t frameCharge(const gpu::Reservation& r) const override { return d_->frameCharge(r); }
+  std::array<std::uint64_t, 2> queueCharge(const gpu::Reservation& r) const override { return d_->queueCharge(r); }
   std::uint64_t growCharge(std::uint64_t n) const override { return d_->growCharge(n); }
   std::uint64_t stagingCharge(std::uint64_t n) const override { return d_->stagingCharge(n); }
   gpu::Reservation need(const gpu::PassGraph& g) override {
@@ -283,7 +284,7 @@ inline Graph views(const RegistrySnapshot& r, std::uint32_t steps, std::vector<b
   };
   GraphBuilder b(r);
   const std::array<float, 2> size{64, 64};
-  const NodeRef ov = b.add("engine.overlay2d", {Value::of(section("overlay step")), Value::f32s(size)});
+  const NodeRef ov = b.add("engine.overlay2d", {Value::of(section("overlay step")), Value::f32s(size), Value::f32s(std::array<float, 2>{})});
   std::vector<Input> vs, os;
   std::vector<NodeRef> view;
   for (std::uint32_t k = 0; k < steps; ++k) {

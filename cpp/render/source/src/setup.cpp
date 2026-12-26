@@ -27,12 +27,17 @@
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/rows/rows.h"
 #include "palladion/render/shadows/shadows.h"
+#include "palladion/render/shapes/shapes.h"
 #include "palladion/render/materials/materials.h"
+#include "palladion/render/materials/space.h"
 #include "palladion/render/sky/mirror.h"
 #include "palladion/render/sky/sky.h"
 #include "palladion/render/traced/traced.h"
+#include "palladion/render/view3d/bodies.h"
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/glow.h"
+#include "palladion/render/view3d/layers.h"
+#include "palladion/render/view3d/lines.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/meter.h"
 #include "palladion/render/view3d/raster_outputs.h"
@@ -81,18 +86,25 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
   exprnodes::register_tape(r);
   package::register_kinds(r);
   rows::register_kind(r);
+  shapes::register_kind(r), shapes::register_shapes(r);
   view3d::register_copies_kind(r), view3d::register_copies(r);
+  view3d::register_lines_kind(r), view3d::register_lines(r);
   graph::register_engine_forms(r);
   graph::register_graph_tuning(r);
+  view3d::register_bodies(r);
   view3d::register_view3d(r, parts.reads == regions::ViewReads::ActiveTiles ? view3d::ViewStorage::Recyclable
                                                                             : view3d::ViewStorage::Stored,
                           view3d::CountLinks::Granted, view3d::TileResolve::PerFrame, cards,
                           parts.tile_layers ? view3d::Layers::TileMemory : view3d::Layers::Lists);
+  if (cls == gpu::DeviceClass::VulkanCore)
+    view3d::register_clean(r, parts.reads == regions::ViewReads::ActiveTiles ? view3d::ViewStorage::Recyclable : view3d::ViewStorage::Stored, parts.cards);
   // A Mac's device that was not opened for rays draws the lamps without their shadows, by engine.view3d.
   if (parts.lit && (parts.rays || cls == gpu::DeviceClass::VulkanCore)) {
     view3d::register_surfaces_kind(r), view3d::register_surfaces(r);
     view3d::register_lit_kind(r), view3d::register_lit(r);
-    if (parts.rays) rays::register_rays(r), shadows::register_shadows(r), view3d::register_key_surfaces(r), sky::register_sky(r), sky::register_mirror(r);
+    if (parts.rays) rays::register_rays(r), shadows::register_shadows(r), view3d::register_key_surfaces(r), sky::register_sky(r);
+    // Its kernels are not on Metal yet: there polished things mirror the sky and the lamps alone.
+    if (parts.rays && parts.mirrors && cls == gpu::DeviceClass::VulkanCore) sky::register_mirror(r);
     if (parts.rays && cls == gpu::DeviceClass::VulkanCore) clear::register_clear(r);
     if (parts.rays && parts.traced) traced::register_traced(r);
   }
@@ -123,6 +135,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
 std::shared_ptr<const graph::RegistrySnapshot> add_kernels(const graph::RegistrySnapshot& base,
                                                            std::shared_ptr<const exprnodes::Package> formulas) {
   graph::Registry r(base);
+  view3d::register_surfaces_kernels(r, *formulas);
   exprnodes::add_kernel_evaluator(r, std::move(formulas));
   return r.freeze();
 }
@@ -131,6 +144,7 @@ std::shared_ptr<const graph::RegistrySnapshot> add_shaders(const graph::Registry
                                                            std::shared_ptr<const package::Package> shaders) {
   graph::Registry r(base);
   package::add_shaders(r, shaders);
+  materials::add_space(r, shaders);
   materials::add_materials(r, shaders);
   if (shaders && std::ranges::any_of(shaders->shaders(), [](const auto& s) { return eval::on_surface(s.point); })) sky::add_mirror_materials(r);
   return r.freeze();
@@ -149,9 +163,26 @@ std::shared_ptr<const graph::RegistrySnapshot> add_finish(const graph::RegistryS
   return r.freeze();
 }
 
+std::shared_ptr<const graph::RegistrySnapshot> add_layers(const graph::RegistrySnapshot& base) {
+  graph::Registry r(base);
+  view3d::light_layers(r);
+  return r.freeze();
+}
+
 std::shared_ptr<const graph::RegistrySnapshot> add_meter(const graph::RegistrySnapshot& base) {
   graph::Registry r(base);
   view3d::register_meter(r);
+  return r.freeze();
+}
+
+std::shared_ptr<const graph::RegistrySnapshot> add_kept_layers(const graph::RegistrySnapshot& base) {
+  graph::Registry r(base);
+  std::string why;
+  const auto prefer = [&](const char* kind) {
+    if (!r.prefer(kind, gpu::DeviceClass::VulkanCore, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
+  };
+  if (!base.kind(coverage2d::kLayerKind)) coverage2d::register_layer2d(r), prefer(coverage2d::kLayerKind);  // cards have it
+  coverage2d::register_parts2d(r), prefer(coverage2d::kPartsKind);
   return r.freeze();
 }
 
@@ -164,6 +195,17 @@ std::shared_ptr<const graph::RegistrySnapshot> add_world(const graph::RegistrySn
   if (!base.kind(coverage2d::kLayerKind)) coverage2d::register_layer2d(r), prefer(coverage2d::kLayerKind);
   coverage2d::register_layers2d(r), prefer(coverage2d::kLayersKind);
   world2d::register_world2d(r);
+  return r.freeze();
+}
+
+std::shared_ptr<const graph::RegistrySnapshot> add_planes(const graph::RegistrySnapshot& base) {
+  graph::Registry r(base);
+  std::string why;
+  if (!base.kind(coverage2d::kCardsKind)) {  // which draw what lies there
+    coverage2d::register_cards2d(r);
+    if (!r.prefer(coverage2d::kCardsKind, gpu::DeviceClass::VulkanCore, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
+  }
+  world2d::register_planes2d(r);
   return r.freeze();
 }
 
@@ -210,11 +252,7 @@ std::shared_ptr<const graph::ResolvedPreset> make_preset(std::string_view name, 
 }
 
 namespace {
-std::shared_ptr<const graph::Pipelines> pipelines_by(decltype(graph::Pipelines::warm)& make, const graph::RegistrySnapshot& registry,
-                                                     const graph::ResolvedPreset& preset, gpu::Device& device,
-                                                     const graph::Pipelines* base, std::uint32_t threads) {
-  std::string why;
-  auto pipelines = make(registry, device, base, &why, threads, &preset);
+std::shared_ptr<const graph::Pipelines> there(std::shared_ptr<const graph::Pipelines> pipelines, const std::string& why) {
   if (!pipelines) throw std::runtime_error(why);
   return pipelines;
 }
@@ -224,14 +262,19 @@ std::shared_ptr<const graph::Pipelines> warm_pipelines(const graph::RegistrySnap
                                                        const graph::ResolvedPreset& preset, gpu::Device& device,
                                                        const graph::Pipelines* base, std::uint32_t threads) {
   // All of them from cold on an M2 Pro: 12.2 s on one thread, 5.1 on four, 3.9 on eight.
-  return pipelines_by(graph::Pipelines::warm, registry, preset, device, base, threads ? threads : std::clamp(std::thread::hardware_concurrency(), 1u, 8u));
+  std::string why;
+  return there(graph::Pipelines::warm(registry, device, base, &why, threads ? threads : std::clamp(std::thread::hardware_concurrency(), 1u, 8u), &preset), why);
 }
 
 std::shared_ptr<const graph::Pipelines> begin_pipelines(const graph::RegistrySnapshot& registry,
                                                         const graph::ResolvedPreset& preset, gpu::Device& device,
-                                                        const graph::Pipelines* base, std::uint32_t threads) {
+                                                        const graph::Pipelines* base, std::uint32_t threads,
+                                                        std::function<bool()> idle) {
   // Few, for the running frames lose them: on an L4's 16 processors a video drew 1% slower beside 2, and 7% beside 8.
-  return pipelines_by(graph::Pipelines::begin, registry, preset, device, base, threads ? threads : std::max(std::thread::hardware_concurrency() / 8, 1u));
+  // More where they are made while none run: then only those under way are in the next frame's way.
+  if (!threads) threads = std::max(std::thread::hardware_concurrency() / (idle ? 4 : 8), 1u);
+  std::string why;
+  return there(graph::Pipelines::begin(registry, device, base, &why, threads, &preset, std::move(idle)), why);
 }
 
 ir::Hash render_epoch(const ir::Hash& build, const graph::RegistrySnapshot& registry, gpu::Device& device) {
@@ -245,6 +288,8 @@ loop::EngineJob make_job(gpu::Device& device, const ir::Hash& build, std::string
   Parts with = parts;
   with.rays = device.facts().rays.enabled;
   job.registry = make_registry(device.deviceClass(), with);
+  if (parts.formulas) job.registry = add_kernels(*job.registry, parts.formulas);
+  if (parts.shaders) job.registry = add_shaders(*job.registry, parts.shaders);
   job.preset = make_preset(preset, *job.registry, device, change);
   job.pipelines = warm_pipelines(*job.registry, *job.preset, device);
   job.renderEpoch = render_epoch(build, *job.registry, device);

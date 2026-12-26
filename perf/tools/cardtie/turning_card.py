@@ -19,8 +19,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "python"))
 import numpy as np  # noqa: E402
 
 import palladion  # noqa: E402
-from palladion import GREY_E, OUT, PI, RIGHT, InWorld, MathTex, Mobject, Rotate, RoundedRectangle, Scene, Sequential  # noqa: E402
-from palladion.core import Camera, Light  # noqa: E402
+from palladion import GREY_E, OUT, PI, RIGHT, WHITE, InWorld, Lamp, MathTex, Mobject, Rotate, RoundedRectangle, Scene, Sequential  # noqa: E402
+from palladion.core import Camera  # noqa: E402
 
 BACKING = "--no-backing" not in sys.argv
 if not BACKING:
@@ -40,7 +40,7 @@ def facing(back, up=(0.0, 0.0, 1.0)):
     return (x, y, z, w)
 
 
-scene = Scene(fps=30)
+scene = Scene(fps=30, fill_light=0)
 AXIS = (0.0, 0.08, 1.0)  # near vertical: the SDK turns a turned node about OUT itself only (lowering.py)
 EYE, LOOK = (4.0, -5.0, 3.6), (0.0, 0.0, 0.6)
 card = InWorld(RoundedRectangle(corner_radius=0.12, width=2.1, height=0.62, fill_color=GREY_E,
@@ -53,11 +53,9 @@ card.shift((0.0, 0.0, 0.6))
 camera = Camera(key="camera")
 camera.translation = EYE
 camera.rotation = facing(np.subtract(EYE, LOOK))
-sun = Light(kind="directional", key="sun")
-sun.rotation = facing((-0.35, -0.55, 0.76))
-sun.illuminance = 6.0
+sun = Lamp(direction=(-0.35, -0.55, 0.76), illuminance=6, color=WHITE, casts_shadows=False, key="sun")
 
-scene.add(card, Mobject(camera), Mobject(sun))
+scene.add(card, Mobject(camera), sun)
 scene.timeline = Sequential(Rotate(card, angle=4 * PI / 180, axis=AXIS, about_point=(0.0, 0.0, 0.6), run_time=4.0, key="turn"),
                             Rotate(card, angle=PI, axis=AXIS, about_point=(0.0, 0.0, 0.6), run_time=6.0, key="half_turn"))
 

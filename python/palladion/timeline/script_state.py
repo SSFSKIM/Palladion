@@ -15,14 +15,14 @@ from __future__ import annotations
 
 import bisect
 import contextlib
+import copy
 import heapq
 import weakref
-from collections import Counter
 
-from palladion.expr import call_site
+from palladion.expr import Expr, call_site
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject.cuts import counted, is_cutter, without_along
 
-from .animation import TRANSFORM
 from .facts import WHOLE, Facts, own_z
 
 CODE = "PLAY_READ_UNKNOWN"
@@ -48,7 +48,7 @@ _PAINT_READS = frozenset({
     "get_color", "get_colors", "get_fill_color", "get_fill_colors", "get_fill_opacity", "get_fill_opacities",
     "get_stroke_color", "get_stroke_colors", "get_stroke_width", "get_stroke_opacity", "get_stroke_opacities",
     "get_opacity", "get_brightness", "get_sheen_direction", "get_sheen_factor", "get_style", "color", "fill_color",
-    "stroke_color", "clear"})
+    "stroke_color", "emission", "emission_strength", "roughness", "metalness", "motion_blur", "clear"})
 _BOX_READS = frozenset({
     "get_gradient_start_and_end_points", "get_critical_point", "get_edge_center", "get_corner", "get_center",
     "get_bounding_box", "get_top", "get_bottom", "get_right", "get_left", "get_zenith", "get_nadir",
@@ -57,7 +57,7 @@ _BOX_READS = frozenset({
 _PAINT, _POINTS = frozenset({"paint"}), frozenset({"points"})
 # The properties of a node that say nothing of where it is, how large or of what shape.
 _PAINTED = frozenset({"fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width", "opacity", "layer_opacity",
-                      "base_color", "visible", "z_index", "brightness"})
+                      "base_color", "emission", "roughness", "metalness", "motion_blur", "visible", "z_index", "brightness"})
 _PLACING = frozenset({"box", "points"})  # what a placement moves: every read but paint
 # The reads a translation leaves as they were: on an object placed by avoidance as a whole (it,
 # or an owner above it, avoids) they answer, since a placement only translates (package.fbs Avoid).
@@ -112,16 +112,31 @@ class _Leaf:
     whether one of them asks for its members' live values to be held;
     `held`: the nodes a hold covers while it plays (`ScriptState._held`). `tangle`: another
     leaf it shares an object with in no usable order, why, and a remedy. `span`: its part of the time of `place`
-    (None where that is not known), and `shown`, the part from its introductions to its removals."""
+    (None where that is not known), and `shown`, the part from its introductions to its removals. `spans`: the frames it
+    runs over beside others of its object, for each way that their times may fall (`ScriptState._times`), and `looks`,
+    whether it goes by what it finds where it starts; `kept`: the distances and orders among them that this goes by and
+    that hold only as long as none of them waits (`Order.assumed`)."""
 
     __slots__ = ("item", "decision", "place", "written", "end", "clip", "groups", "group_holds", "held",
-                 "tangle", "sealed", "span", "shown")
+                 "tangle", "sealed", "span", "shown", "spans", "looks", "kept")
 
     def __init__(self, item, decision: _Decision, place, written=None, end=None):
         self.item, self.decision, self.place, self.written, self.end = item, decision, place, written, end
         self.clip, self.groups, self.group_holds, self.held = place, (), False, {}
         self.tangle, self.sealed = None, False
         self.span = self.shown = WHOLE
+        self.spans, self.looks, self.kept = (), True, {}
+
+
+def _leave_the_same(a, b) -> bool:
+    """Whether two lists of cuts leave the same numbers."""
+    def left(cuts):
+        return {(id(h) if isinstance(prop, str) else prop, prop if isinstance(prop, str) else None, style): value
+                for cut in cuts for h, prop, value, style in cut.writes}
+
+    a, b = left(a), left(b)
+    return a.keys() == b.keys() and all(
+        x is y or None not in (x, y) and abs(x - y) < 1e-9 for k in a for x, y in zip(a[k], b[k], strict=True))
 
 
 class _Uses:
@@ -208,6 +223,35 @@ class _Chains:
         return chains[c][at[n]] if at[n] < len(chains[c]) else None
 
 
+def _with_what_is_amid(units: list[set], after: list[set]) -> list[set]:
+    """The `units`, each with the indices that follow some of it and that others of it follow; those that then share one
+    are one."""
+    then: list[set] = [set() for _ in after]
+    for i, earlier in enumerate(after):
+        for j in earlier:
+            then[j].add(i)
+    out, left = [], [*units]
+    while left:
+        unit = left.pop()
+
+        def beyond(step):
+            """All that comes that way from the unit, the others taken whole."""
+            seen, stack = set(), [*unit]
+            while stack:
+                for j in step[stack.pop()] - seen - unit:
+                    new = next((u for u in (*out, *left) if j in u), {j}) - seen
+                    seen |= new
+                    stack += new
+            return seen
+
+        if amid := beyond(after) & beyond(then):
+            left = [u for u in (*out, *left) if u.isdisjoint(amid)] + [unit.union(amid)]
+            out = []
+        else:
+            out.append(unit)
+    return out
+
+
 def _in_turn(after: list[set], together: list) -> list[list]:
     """The indices as listed, but each after those it follows; each list in `together` takes
     one place."""
@@ -241,17 +285,17 @@ def _in_turn(after: list[set], together: list) -> list[list]:
 def _bystander(item) -> bool:
     """Whether a leaf never writes what it names (a narration, a wait, an add, what is only said, its own
     shapes or copies), so nothing else in its play is affected by it."""
-    from palladion.animation import add as _add, remove as _remove
+    import palladion.animation.add as _add
+    import palladion.animation.remove as _remove
     from palladion.animation.indication import Circumscribe, Flash, FocusOn, ShowPassingFlashWithThinningStrokeWidth
     from palladion.animation.specialized import Broadcast
     from palladion.layout.avoidance import Rechoose
     from palladion.mobject.animate import AnimationBuilder
     from palladion.narration.narration import Narration
-
-    from .animation import Hold, Wait
+    from palladion.timeline.animation import Hold, Wait
 
     if type(item) is AnimationBuilder and not item._layout_calls and item._said() and not any(
-            v._ops or v._paint or v._values for v in item._views.views.values()):
+            v._ops or v._paint or v._values or v.__dict__.get("_cast_ends") for v in item._views.views.values()):
         return True  # a `z_index`, an order or whether it shows, which `Facts` keep
     return isinstance(item, (Narration, Wait, Hold, _add.Add, _add._Say, _remove.Remove, Flash, Circumscribe, Broadcast, Rechoose,
                              ShowPassingFlashWithThinningStrokeWidth, FocusOn))
@@ -270,11 +314,46 @@ def _paints_only(item) -> bool:
         not any(v._ops or v._values for v in item._views.views.values())
 
 
+_PAINTS = frozenset({"set_color", "set_fill", "set_stroke", "set_opacity"})
+
+
 def _only_shifts(item) -> bool:
     """Whether a leaf adds a displacement and reads no place, its subject's included."""
     from palladion.mobject.animate import AnimationBuilder
 
     return type(item) is AnimationBuilder and all(name == "shift" for name, _, _ in item._calls)
+
+
+def _goes_along(leaf, subject) -> bool:
+    """Whether an edit does to what a change of `subject`'s shape makes of it what it would do to `subject`: it gives a paint
+    that goes by none before, shifts, or, of `subject` itself, sizes and turns about its middle. What goes to a place or about a point of the
+    scene does not: the way to the target's place is added to that."""
+    from palladion.animation.rotation import Rotate
+    from palladion.mobject.animate import AnimationBuilder
+
+    item = leaf.item
+    if leaf.decision.operands:
+        return False
+    if type(item) is Rotate:
+        return item.about_point is None and item.about_edge is None and item.mobject is subject
+    if type(item) is not AnimationBuilder:
+        return _paints_only(item)
+    if (_paints_only(item) or _only_shifts(item)) and all(name in _PAINTS or name == "shift" for name, _, _ in item._calls):
+        return True
+    return item.mobject is subject and all(
+        name == "shift" or name in _PAINTS or name in ("scale", "rotate") and not kw.keys() & {"about_point", "about_edge", "scale_stroke"}
+        for name, _, kw in item._calls)
+
+
+def _own_values(h, item=None) -> list:
+    """The trackers that `h` has beside its members, whose values others read by themselves: the fields of a shader. Of `item`,
+    an `.animate` of it, those that it changes."""
+    from palladion.core.shaders import Shader
+
+    if not isinstance(h.node, Shader):
+        return []
+    asked = None if (views := getattr(item, "_views", None)) is None else {id(v._real) for v in views.views.values() if v._values}
+    return [x for of in vars(h).get("fields", {}).values() for x in of if asked is None or id(x) in asked]
 
 
 def _touched(item) -> list:
@@ -430,13 +509,10 @@ _CONSTANT = ("Or pass the point it reads, taken at this line, instead of the obj
 _EARLIER = ("This is a read of state an earlier play left unknown: make that play's end known (a read right after it "
             "is refused, naming how) and this one answers again; the boundary-execution design will answer it as "
             "written. ")
-_COPIED_POINTS = ("This is a read of a TransformFromCopy's points: its box and paint answer as Manim's (get_center, width, "
-                  "get_color), so read those instead; a read of its points or a copy (whose points Manim aligns to the "
-                  "source's) is served when the boundary-execution design lands. ")
 _WHICH_SHAPE = ("a member is replaced on the frame where the other one starts, and nothing says which of the two "
                 "shapes that one finds")
 _ONE_FRAME = "Or give the first a run_time of a frame, or put a P.Wait of a frame between the two. "
-_SPLIT = ("To read it here, say which comes first: put them in one `P.Sequential(...)` inside the play, in their order "
+_SPLIT = ("To read it here, say which plays first and which after it: put them in one `P.Sequential(...)` inside the play, in their order "
           "(`.at(...)` still works in it), or start the later one `.at(first.end)`; or play them in separate s.play "
           "calls, which run one after another and so changes the timing. ")
 
@@ -468,8 +544,14 @@ class _Unknown:
         if self.fields and kind == "paint":
             prop = name.removeprefix("get_")
             prop = prop.replace("opacities", "opacity").removesuffix("s")
+            if prop in ("emission", "emission_strength"):
+                return prop in self.fields
+            if prop in ("roughnes", "metalnes"):
+                return f"{prop}s" in self.fields
             if prop in ("fill_opacity", "fill_color") and "opacity" in self.fields:
                 return True
+            if h._is_line() and prop == "stroke_opacity":
+                return "opacity" in self.fields
             if prop in ("fill_opacity", "stroke_opacity", "stroke_width", "background_stroke_opacity",
                         "background_stroke_width"):
                 return prop in self.fields
@@ -518,7 +600,9 @@ class ScriptState:
     """One play-form scene's shadows (the module's docstring)."""
 
     def __init__(self, scene):
-        self.word_order = {}  # pairs whose order a read assumes from the intended word times
+        self.assumed = {}  # the order of two that a read takes from the moments they are held to (`order.Order`)
+        self.if_kept: dict[int, list] = {}  # id(real) -> what is to be in `assumed` once a read goes by how it stands
+        self._found: list = []  # the same of what the edits being taken go by
         self._occupants = None  # ownership graph, lazy until the first ordered replacement
         self._introductions = []
         self._replacements: dict[int, list] = {}  # unresolved member -> possible later occupants
@@ -549,14 +633,14 @@ class ScriptState:
         self.replaced: dict[int, _Unknown] = {}  # datasets invalidated by a drawing replacement
         self.worn: set[int] = set()  # ids of the sources whose shadow is a copy of their target
         self.drawn: dict = {}  # id(handle) -> `mobject.pose.Drawn`, of what a play or a line drew as another object
+        self._inside: dict[int, object] = {}  # id(a part of such a source) -> the source, whose shadow has other parts
         self.in_layers: dict[int, tuple] = {}  # id(a part of a layer) -> (it, the last item that changed it)
-        self.unseen: set[int] = set()  # and of what those sources are made of, which is not what is drawn any more
-        self.redrawn: set[int] = set()  # ids of what a morph draws from here on, by nodes of its own
+        self.redrawn: set[int] = set()  # ids of what a play gave another outline, so that its node stands otherwise than its shadow's
         self.outlines: dict = {}  # what the outline of each path that follows values depends on (`mapped._joined`)
         self.plays = 0  # the plays applied
         self.line = 0  # where the last one stands in the order the script made things (`making_order`)
         self.frame = None  # the camera's frame after them, `((x, y), height)`; None: as authored
-        self.nearest = None  # the least height it had at the end of any
+        self.nearest = None  # the least height it had at the end of any, in numbers
         self.frame_unknown = None  # `(the animation, why)` where that is not known
         self._framing = False  # whether the play being taken moves it
         self._answers: dict[int, tuple] = {}  # id(handle) -> (weakref, version, what a read of it answers)
@@ -634,9 +718,11 @@ class ScriptState:
         """Keeps what `values`, which the film holds, read, and what that follows in turn."""
         from palladion.expr.containers import expressions
 
-        from .presence import _read_targets, _stated_exprs, _subtree
-
         exprs = expressions(values, [])
+        if not exprs:
+            return
+        from palladion.timeline.presence import _read_targets, _stated_exprs, _subtree
+
         while exprs:
             targets = _read_targets([e for e in exprs if id(e) not in self._walked])
             self._walked.update(map(id, exprs))
@@ -654,17 +740,20 @@ class ScriptState:
     def _include(self, subjects):
         """A later introduction can bring a control or a foreign updater. Returns what
         `subjects` reach where that holds a part of an equation with no page yet, else None."""
+        from palladion.core.shaders import Shader
+        from palladion.mobject.samples import AlongSamples
         from palladion.mobject.tracker import ValueTracker
 
-        from .presence import _stated_exprs, _subtree
+        from palladion.timeline.presence import _stated_exprs, _subtree
 
         reach, cold = _reach_uncompiled(subjects)
         for h in reach:
             if h.node is not None and id(h.node) not in self._sources:
                 self._sources[id(h.node)] = h.node
                 self._reads([e for n in _subtree(h.node) for e in _stated_exprs(n)])
-            if isinstance(h, ValueTracker):
-                self.controls[id(h.node)] = h
+            for x in (h, *_own_values(h)):
+                if isinstance(x, (ValueTracker, AlongSamples)) or x is h and isinstance(h.node, Shader):  # an effect's own is its reach
+                    self.controls[id(x.node)] = x
             if (follow := vars(h).get("_follow")) is not None:
                 self.shows[id(follow.value.node)] = h
             if "_updaters" in vars(h):
@@ -703,7 +792,7 @@ class ScriptState:
         empty); a plain read supplies no such authority. `known`, a dictionary the caller keeps, carries what was found from
         one call to the next at the same cut."""
         from palladion import expr as X
-        from palladion.core import Tracker
+        from palladion.core import Copies, Tracker
         from palladion.mobject.handle import Mobject, take
         from palladion.mobject.values import fold
 
@@ -723,7 +812,13 @@ class ScriptState:
                 v = node.__dict__.get("_at_rest") or node.base(node.property_names()[target.property])
                 v = fold(X.replace_leaves((X.lift(v[target.component] if isinstance(v, tuple) else v),), resolve)[0])
                 return None if isinstance(v, X.Expr) else X.lift(v)
-            if (not isinstance(node, Tracker) or target.channel != "property" or
+            if target.channel == "world" and isinstance(node, Copies):  # by which one of the copies is where the whole is (`field[17]`)
+                key = id(node), "world"
+                if key not in held:
+                    held[key] = self._where_stands(node, writing)
+                M = held[key]
+                return None if M is None else X.lift(float(M[target.component % 4, target.component // 4]) if target.component % 4 < 3 else float(target.component == 15))
+            if (not isinstance(node, Tracker) or not node.takes_over or target.channel != "property" or  # a part of a paint
                     target.property != type(node).value.pid or id(node) in writing or node.clips("value")):
                 return None
             key = id(node), target.component
@@ -742,7 +837,8 @@ class ScriptState:
                 take([h], self._play)
             if self._marked(h, whole=True, operand=True):
                 return None
-            v = self.state(h).node.base("value")[target.component]
+            v = self.state(h).node.base("value")
+            v = v[target.component] if isinstance(v, tuple) else v  # one number of a field's or a table's moment, or an effect's reach
             if isinstance(v, X.Expr):
                 v = fold(X.replace_leaves((v,), resolve)[0])
                 if isinstance(v, X.Expr):
@@ -752,6 +848,26 @@ class ScriptState:
 
         return X.replace_leaves(roots, resolve, done=None if known is None else known.setdefault("done", {}))
 
+    def _where_stands(self, node, writing):
+        """A node's transform in the scene as the plays so far have left it, 3 by 4 numbers; None where that is not known, or
+        where it is not on the scene, so that a line may move it still."""
+        import numpy as np
+
+        from palladion.core import PLACING
+        from palladion.core.nodes import _Container
+        from palladion.flow.start import stands
+
+        n = node
+        while n is not None and n is not self._scene().core.root:
+            h = self.of_node(n)
+            if h is None and id(n) not in self._sources or id(n) in writing or any(map(n.clips, PLACING)) or isinstance(n.parent, _Container):
+                return None
+            if h is not None and self._marked(h, whole=True, operand=True):
+                return None
+            n = n.parent
+        M = stands(node)
+        return M if np.isfinite(M).all() else None
+
     def mark_unknown(self, h, item, why: str, *, reads=None, remedy: str = "") -> None:
         """`h`'s family, and every owner above it, end the play in a state not known here
         (`reads`: the kinds of read refused, None for every read). A mark refusing every read
@@ -760,17 +876,9 @@ class ScriptState:
 
         mark = _Unknown(item, why, reads, remedy)
         for real in reachable([h]):
-            self._mark(real, mark)
+            for x in (real, *_own_values(real)):
+                self._mark(x, mark)
         self._mark_above(h, mark)
-        self._mark_worn(h, _Unknown(item, why, _PAINT, remedy) if _paints_only(item) else mark)
-
-    def _mark_worn(self, h, mark: _Unknown) -> None:
-        """A group that wears another answers for what it holds, which `h` no longer is as it was."""
-        from .regroup import above
-
-        for group in above(h)[1:] if self.worn else ():
-            if id(group) in self.worn:
-                self._mark(group, mark)
 
     def _mark(self, real, mark: _Unknown, marks=None) -> None:
         marks = self.unknown if marks is None else marks
@@ -783,6 +891,8 @@ class ScriptState:
         self.pinned.append(real)
 
     def _mark_above(self, h, mark: _Unknown) -> None:
+        if is_cutter(h):  # it stands in no box, that of what it goes along with neither
+            return
         for owner in _owners_above(h):
             self._mark(owner, mark, self.item_unknown if getattr(owner, "LAYS_OUT", False) else None)
 
@@ -828,10 +938,9 @@ class ScriptState:
         occupant, transitively, even within the same Succession.
         """
         from palladion.morph.transform import ReplacementTransform
-
-        from .lens import can_project_slots, slot_sources
-        from .owners import SequentialSlots
-        from .scenelist import ManimRaises, Unmodelled
+        from palladion.timeline.lens import can_project_slots, slot_sources
+        from palladion.timeline.owners import SequentialSlots
+        from palladion.timeline.scenelist import ManimRaises, Unmodelled
 
         item = leaf.item
         self._introduced(item)
@@ -889,8 +998,11 @@ class ScriptState:
         leaves: list[_Leaf] = []
         self._leaves(item, leaves, end=None)
         self._framed(item, leaves)
+        # What a replacement puts on that is in sight stays as it is, so what acts on the other one is not for it.
+        self._in_sight = {id(h) for leaf in leaves if (h := getattr(leaf.item, "target_mobject", None)) is not None
+                          and self.facts.on_stage(h)}
         holds = self._holds(leaves)
-        order = Order(item, self._scene().core) if len(leaves) > 1 or holds else None
+        order = Order(item, self._scene().core, self.assumed) if len(leaves) > 1 or holds else None
         self.facts.play(leaves, order)
         for leaf in leaves:
             self._reads(list(vars(leaf.item).values()))
@@ -922,26 +1034,33 @@ class ScriptState:
                 for h in reachable([leaf.item.mobject]):
                     self.replaced.setdefault(id(h), mark)
                     self.pinned.append(h)
-        units = self._in_order(item, acting, order)
+        units = self._in_order(acting, order)
         # A control read in a lowered expression is live, not necessarily
         # captured at this leaf's start. Use its held literal only if the
         # entire play leaves it alone (irrespective of argument order).
         writing = set()
         if (self.controls or self.shows) and len(acting) > 1:
-            writing = {id(h.node) for leaf in acting for h in reachable(_touched(leaf.item))}
+            writing = {id(x.node) for leaf in acting for h in reachable(_touched(leaf.item)) for x in (h, *_own_values(h, leaf.item))}
             writing.update(id(t.node) for leaf in acting if (t := vars(leaf.item).get("tracker")) is not None)
         for leaf in acting:
             if leaf.tangle is not None and isinstance(leaf.item, ReplacementTransform):
                 self._slots(leaf, False)  # the others may meet either shape, whichever is taken first
+        for leaf in acting:
+            if (comes := getattr(leaf.item, "_in_play", None)) is not None:
+                comes(self.plays, 0.0 if order is None else self._since(leaf, order), lambda point: self._about(point, order))
         waiting = self._fits(acting, order)
         filled = self._filled()
         for unit in units:
             if self._filled() != filled:  # an earlier leaf filled a slot
                 unit = [self._refilled(leaf) for leaf in unit]
+            self._found = []
             for leaf in unit:
                 leaf.held = self._held(leaf, holds, order)
                 self._fits_now(leaf, waiting)
-            if len(unit) > 1 and self._from_one_start(unit, writing):
+                if self._inside and leaf.decision.kind != _NOOP:
+                    self._apart_from_its_whole(leaf.item)
+            if (len(unit) > 1 or unit[0].spans) and self._together(unit, writing):
+                self._goes_by(unit, unit[0].kept)
                 continue
             for leaf in unit:
                 self._slots(leaf, leaf.tangle is None)
@@ -951,15 +1070,43 @@ class ScriptState:
                     cut = self._prepared(leaf, writing)
                     if cut is not None:
                         cut.publish()
+            self._goes_by(unit)
         self._answers.clear()
+
+    @staticmethod
+    def _about(point, order) -> float:
+        """How many seconds after its play a word or an item's edge is at the least."""
+        from palladion.core.timing import FLICKS_PER_SECOND
+
+        item = getattr(point, "narration", None) or point.item
+        since = 0 if order is None else order.since(item, getattr(point, "which", "start"))
+        return (since + (getattr(point, "offset", None) or 0)) / FLICKS_PER_SECOND + float(point.later)
+
+    @staticmethod
+    def _since(leaf, order) -> float:
+        """How many seconds after its play a leaf begins at the least."""
+        from palladion.core.timing import FLICKS_PER_SECOND
+
+        from .composition import AnimationGroup
+
+        within = leaf.span[0] * float(leaf.place.run_time or 0) if leaf.span and leaf.span[0] else 0.0
+        item = leaf.place
+        while id(item) in order.places:  # the members of a group share its clock
+            group = order.places[id(item)][0]
+            if isinstance(group, AnimationGroup) and (part := group._part_of(item)) is not None:
+                within += part[0] * float(group.run_time or 0)
+            item = group
+        return order.since(leaf.place) / FLICKS_PER_SECOND + within
 
     def _fits(self, acting, order) -> dict:
         """Checks each motion into an area (`layout/moving_in.py`) that starts from what stands before the play.
         Gives those that another animation of the play may come before, `{id(its fits): that one}`."""
+        out = {}
+        if not any("_placed_in" in vars(leaf.item) for leaf in acting):
+            return out
         from palladion.layout import moving_in
         from palladion.mobject.membership import reachable
 
-        out = {}
         for leaf in acting:
             if not (placed := vars(leaf.item).get("_placed_in")):
                 continue
@@ -975,11 +1122,11 @@ class ScriptState:
         return out
 
     def _fits_now(self, leaf, waiting: dict) -> None:
-        from palladion.layout import moving_in
-
         first = waiting.pop(id(vars(leaf.item).get("_placed_in")), None)
         if first is None:
             return
+        from palladion.layout import moving_in
+
         if leaf.tangle is not None:
             moving_in.refuse_changed(leaf.item, leaf.tangle[0].item, known=False)
         moving_in.check(self, leaf.item, first.item)
@@ -990,14 +1137,14 @@ class ScriptState:
         from palladion.mobject.membership import reachable
 
         family = reachable([h])
-        if any(mark.refuses("get_corner", h, x) for x, mark in self._marks(family)):
+        if any(mark.refuses("get_corner", h, x) for x, mark in self._marks(counted(h, family))):
             return None
         return self._made_for_read(h, family, {})
 
     def has_updaters(self, h) -> bool:
         from palladion.mobject.membership import reachable
 
-        return any(id(x) in self.updated or "_updaters" in vars(x) for x in _contributors(reachable([h])))
+        return any(id(x) in self.updated or "_updaters" in vars(x) for x in _contributors(counted(h, reachable([h]))))
 
     def updated_since(self, h, since: int, leaf=None, order=None) -> list:
         """The updaters that may have run on what a box of `h` goes by between the line that follows play
@@ -1011,7 +1158,7 @@ class ScriptState:
         frame = self._scene().core.frame
         now = self.plays - (leaf is not None)
         if leaf is not None and order is None:
-            order = Order(self._play, self._scene().core)
+            order = Order(self._play, self._scene().core, self.assumed)
 
         def passes(play: int, item, end: int, at) -> bool:
             """Whether time may pass from the line after `play`, or `item` of the play being taken, to the line
@@ -1021,7 +1168,7 @@ class ScriptState:
             return at is not None and not order.no_sooner(at, self._play if item is None else item)
 
         out = []
-        for x in _contributors(reachable([h])):
+        for x in _contributors(counted(h, reachable([h]))):
             on, held = [], False  # what is attached, and whether it is suspended, as its calls and the items leave it
             for play, kind, fn, site, item in (*((0, e.kind, e.fn, e.site, None) for e in _events(x)),
                                                *self._items_on(x)):
@@ -1085,14 +1232,14 @@ class ScriptState:
         """The camera's frame at the end of `play`: each of its animations in time order."""
         from palladion.plot.camera import FrameAnimation
 
-        from .order import Order
-        from .view import frame_of
-
         moves = [leaf for leaf in leaves if isinstance(leaf.item, FrameAnimation)]
         self._framing = bool(moves)
         if not moves or self.frame_unknown is not None:
             return
-        order = Order(play, self._scene().core) if len(moves) > 1 else None
+        from .order import Order
+        from .view import frame_of
+
+        order = Order(play, self._scene().core, self.assumed) if len(moves) > 1 else None
         left, (centre, height) = moves, self.frame or frame_of(self._scene())
         while left:
             first = [a for a in left if all(a is b or order.before(a.item, b.item) for b in left)]
@@ -1106,14 +1253,15 @@ class ScriptState:
                 return
             centre, height = leaf.item.ends_at(centre, height, r)
         self.frame = centre, height
-        self.nearest = min(height, self.nearest or height)
+        if not isinstance(height, Expr):  # of one that follows a value nothing is known here
+            self.nearest = min(height, self.nearest or height)
 
     def _refilled(self, leaf):
         """`leaf` on what now stands in its groups' slots."""
         if leaf.written is None:
             return leaf
-        now = self._leaf(leaf.written, leaf.end, leaf.place)
-        now.clip, now.groups, now.group_holds, now.tangle = leaf.clip, leaf.groups, leaf.group_holds, leaf.tangle
+        new, now = self._leaf(leaf.written, leaf.end, leaf.place), copy.copy(leaf)
+        now.item, now.decision = new.item, new.decision
         return now
 
     @staticmethod
@@ -1182,61 +1330,148 @@ class ScriptState:
                               f"has no independent snapshot at the script's line ({e})")
         return None
 
-    def _from_one_start(self, leaves, writing) -> bool:
-        """Edits of one object that start together, taken where each was lowered. Those that say where it stands
-        are made one, as the compile makes them; no two may write another channel."""
-        cuts, leaves = [], [leaf for leaf in leaves if leaf.decision.kind != _NOOP]
-        for leaf in leaves:
-            if self._marked(leaf.decision.subject, whole=False):
-                return False
-            cuts.append(self._prepared(leaf, writing))
-        if None in cuts:
-            return False
-        writes = [(id(h) if style else id(h.node), prop) for cut in cuts for h, prop, _, style in cut.writes]
-        if any(n > 1 and prop not in TRANSFORM for (_, prop), n in Counter(writes).items()):
-            return False
-        if sum(bool(cut.changes) for cut in cuts) > 1:
-            from .settled import together
+    def _together(self, leaves, writing) -> bool:
+        """Takes edits of one object that overlap as the compile makes them one (`settled.Together`), where they leave the
+        same whichever way their times fall."""
+        from .settled import Together
 
-            lengths = self._how_long(leaves)
-            made = None if lengths is None else together(self, cuts, lengths)
-            if made is None:
-                return False
-            taken = {(id(h), prop) for h, prop, *_ in made}
-            for cut in cuts:
-                cut.writes = [w for w in cut.writes if w[3] or (id(w[0]), w[1]) not in taken]
-            cuts[-1].writes += made
-        for leaf, cut in zip(leaves, cuts):
+        edits = [leaf for leaf in leaves if leaf.decision.kind != _NOOP]
+        if (swap := next((leaf for leaf in edits if leaf.decision.kind == _REPLACE), None)) is not None:
+            for leaf in leaves:
+                if leaf not in edits:
+                    self._slots(leaf, True)
+            return self._beside_a_shape(swap, [leaf for leaf in edits if leaf is not swap], writing)
+        if any(self._marked(leaf.decision.subject, whole=False) for leaf in edits):
+            return False
+        made, *others = [Together(self, edits, x, writing).cuts for x in zip(*(leaf.spans for leaf in edits))] or [None if edits else ()]
+        if made is None or not all(got is not None and _leave_the_same(made, got) for got in others):
+            return False
+        for leaf in leaves:
             self._slots(leaf, True)
+        for cut in made:
             cut.publish()
         return True
 
-    def _how_long(self, leaves) -> list | None:
-        """How many frames each lasts, or one number for all where they are given alike; None where nothing says which ends
-        first."""
+    def _beside_a_shape(self, swap, leaves, writing) -> bool:
+        """`swap`, a change of shape, and the edits of the same object that start with it: they leave what it makes of
+        the object as they would have found it, had they come after it."""
+        from palladion.morph.transform import ReplacementTransform
+
+        from .lens import at_script_cut
+
+        if any(self._marked(leaf.decision.subject, whole=False) for leaf in leaves):
+            return False
+        self._slots(swap, True)
+        if not self._settle(swap):
+            return False
+        cut = self._prepared(swap, writing)
+        if cut is not None:
+            cut.publish()
+        if isinstance(swap.item, ReplacementTransform):
+            stands = _InPlace(swap.item.mobject, swap.item.target_mobject, self._occupants)
+            for leaf in leaves:
+                leaf.item = at_script_cut(leaf.written, stands)
+                leaf.decision = self._decide(leaf.item, leaf.end)
+        if self._together(leaves, writing):
+            return True
+        for leaf in leaves:
+            self._tangle(leaf, swap, "both change one object", "")
+        return True
+
+    def _goes_by(self, leaves, kept=None) -> None:
+        """Keeps that where `leaves` leave their objects goes by `kept`, and by what that of the objects they read does."""
+        from palladion.mobject.membership import reachable
+
+        if not kept and not self.if_kept:
+            return
+        for leaf in leaves:
+            try:
+                written = reachable(_touched(leaf.item))
+                read = {id(x) for x in _contributors(reachable([*leaf.item._handles(), *leaf.decision.operands, *written]))}
+            except ValueError:  # a family that cannot be walked, whose state is not known
+                continue
+            by = {id(one): one for one in (kept, *self._found, *(k for x in read for k in self.if_kept.get(x, ()))) if one}
+            for x in written if by else ():
+                self.if_kept[id(x)] = [*by.values()]
+                self.pinned.append(x)
+
+    def _went_by(self, objects) -> None:
+        """A read goes by how `objects` stand: what that goes by is to hold even where something waits (`late_cues`)."""
+        from .order import take_up
+
+        for one in [one for x in objects for one in self.if_kept.get(id(x), ())] if self.if_kept else ():
+            if self.cut is not None:
+                self._found.append(one)
+                continue
+            take_up(self.assumed, one)
+            one.clear()
+
+    @staticmethod
+    def _go_by_the_moment(unit, leaves, uses, order) -> set:
+        """Those of `unit` that read an object while an accent or an entrance has it elsewhere for the moment, which is not
+        followed here, and those that share an object with them."""
+        out = {i for i in unit for j in unit if leaves[i].decision.kind != _NOOP == leaves[j].decision.kind and
+               uses[i].reads & uses[j].writes and not order.no_sooner(leaves[i].place, leaves[j].place)}
+        written = set().union(*(uses[i].writes for i in out))
+        while more := {j for j in unit if j not in out and written & (uses[j].writes | uses[j].reads | uses[j].above)}:
+            out |= more
+            written.update(*(uses[j].writes for j in more))
+        return out
+
+    def _times(self, leaves, uses, order) -> bool:
+        """Whether it is known when edits that overlap start: notes the frames that each runs over, one pair for each way
+        that they may fall. What leaves its object as it found it can play at any time. A path that moves while another
+        walks along it is not followed. A change of shape is known beside what changes the same object from its start on."""
+        from palladion.animation.movement import MoveAlongPath
         from palladion.core import timing as T
 
-        lengths = [leaf.place.length for leaf in leaves]
-        if all(kind == "fixed" for kind, *_ in lengths):
-            return [T.nearest_frame(T.to_flicks(lo), self._scene().core.frame) for _, lo, *_ in lengths]
-        return None if len(set(lengths)) > 1 else [1] * len(leaves)
-
-    def _common_start(self, play, leaves, uses, order):
-        """Direct, unanchored edits of a frame or more capture the same start, and what they read of
-        others as it stood before the play, but for the path a follower walks while another moves it.
-        An instant or a wrapper can require the solve's ordering. What leaves its object as it found it
-        can play at any time."""
-        from palladion.animation.movement import MoveAlongPath
-
-        from .animation import Parallel
-
-        if type(play) is not Parallel or any(type(leaf.item) is MoveAlongPath and u.reads & v.writes
-                                             for leaf, u in zip(leaves, uses, strict=True) for v in uses):
+        edits = [(leaf, u) for leaf, u in zip(leaves, uses) if leaf.decision.kind != _NOOP]
+        if not all(leaf.decision.kind in (_EDIT, _REPLACE) and leaf.written is leaf.place and leaf.place._until is None
+                   and order.lasts(leaf.place) for leaf, _ in edits):
             return False
-        direct = {id(member) for member in play.items}
-        return all(leaf.decision.kind == _NOOP or leaf.decision.kind == _EDIT and leaf.place._at is None
-                   and leaf.place._until is None and leaf.written is leaf.place and id(leaf.place) in direct
-                   and order.lasts(leaf.place) for leaf in leaves)
+        if any(type(leaf.item) is MoveAlongPath and u.reads & v.writes for leaf, u in edits for v in uses):
+            return False
+        if not edits:
+            return True
+        if (reshaped := any(leaf.decision.kind == _REPLACE for leaf, _ in edits)) and not self._go_along([leaf for leaf, _ in edits]):
+            return False
+        places = [leaf.place for leaf, _ in edits]
+        starts = order.starts(places)
+        if not (exact := all(least == most and least is not None for least, most in starts)):
+            starts = (order.kept() or order).starts(places)
+            if any(None in x or x[1] - x[0] > order.core.frame for x in starts):
+                return False
+            for place, (least, most) in zip(places[1:], starts[1:]):
+                order.assume(places[0], "start", place, "start", least)
+                order.assume(place, "start", places[0], "start", -most)
+        ways = [[least for least, _ in starts]]  # and each a frame later, where the rounding may have it so
+        ways += [[most if x is y else least for y, (least, most) in enumerate(starts)] for x, (a, b) in enumerate(starts) if a < b]
+        if reshaped and any(len({*way}) > 1 for way in ways):
+            return False
+        lengths = [x.length for x in places]
+        if all(kind == "fixed" for kind, *_ in lengths):
+            lengths = [T.nearest_frame(T.to_flicks(lo), order.core.frame) for _, lo, *_ in lengths]
+            for place, n in zip(places, lengths):
+                if T.to_flicks(place.length[1]) != n * order.core.frame:
+                    order.assume(place, "start", place, "end", n * order.core.frame)
+        elif exact and len(set(lengths)) == 1 and len({*ways[0]}) == 1:
+            lengths = [1] * len(places)
+        else:
+            return False
+        first = min(map(min, ways))
+        ways = [[(at - first) // order.core.frame for at in way] for way in ways]
+        for i, (leaf, u) in enumerate(edits):
+            leaf.spans, leaf.looks = [(way[i], way[i] + lengths[i]) for way in ways], u.own or bool(u.reads)
+        return True
+
+    def _go_along(self, leaves) -> bool:
+        """Whether one of `leaves` changes the shape of an object, and the others change that object itself."""
+        from palladion.morph.transform import ReplacementTransform, Transform
+
+        first, *more = [leaf.item for leaf in leaves if leaf.decision.kind == _REPLACE]
+        return not more and type(first) in (Transform, ReplacementTransform) and not (
+            type(first) is ReplacementTransform and id(first.target_mobject) in self._in_sight) and all(
+            leaf.item is first or _goes_along(leaf, first.mobject) for leaf in leaves)
 
     def _uses(self, leaf, given: dict) -> _Uses:
         """What `leaf` writes and reads. An object that takes a member's slot in this play
@@ -1272,9 +1507,9 @@ class ScriptState:
                      {id(x) for x in _contributors(with_given(read).values())} - writes.keys(),
                      not _paints_only(item) and not _only_shifts(item))
 
-    def _in_order(self, play, leaves: list, order) -> list:
+    def _in_order(self, leaves: list, order) -> list:
         """`leaves` with each after what it follows in time, in lists of one (edits of one object
-        that start together share a list). Says of each that shares an object with another in no
+        that overlap, and are known to start when, share a list). Says of each that shares an object with another in no
         order the script gives which one, why, and a remedy (`_Leaf.tangle`)."""
         if len(leaves) < 2:
             return [[leaf] for leaf in leaves]
@@ -1282,7 +1517,7 @@ class ScriptState:
         from palladion.mobject.membership import reachable
         from palladion.morph.transform import ReplacementTransform
 
-        given: dict[int, list] = {}
+        self._given = given = {}  # an object -> what a replacement of this play puts in its place
         for leaf in leaves:
             if isinstance(leaf.item, ReplacementTransform):
                 given.setdefault(id(leaf.item.mobject), []).append(leaf.item.target_mobject)
@@ -1296,11 +1531,7 @@ class ScriptState:
 
         def before(i, j):
             if (i, j) not in known:
-                a, b = leaves[i].place, leaves[j].place
-                known[i, j] = got = order.before(a, b)
-                if not got and order.has_words and not order.before(b, a) and order.by_words().before(a, b):
-                    known[i, j] = True
-                    self.word_order.setdefault((id(a), "end", id(b), "start"), (a, b, 0))
+                known[i, j] = order.before(leaves[i].place, leaves[j].place)
             return known[i, j]
 
         def on_one_frame(i, j, *, step=True):
@@ -1311,12 +1542,7 @@ class ScriptState:
             if lasts(leaves[i]) or (step and lasts(leaves[j])):
                 return False
             edge = "start" if leaves[i].clip is a else "end"  # a step inside a group can be at its end
-            if order.apart(a, b, edge):
-                return False
-            if order.has_words and order.by_words().apart(a, b, edge):
-                self.word_order[id(a), edge, id(b), "start"] = a, b, order.core.frame
-                return False
-            return True
+            return not order.apart(a, b, edge)
 
         def in_turn(i, j):
             """Whether the two are steps in a chain: each finds what the one before it left."""
@@ -1378,7 +1604,7 @@ class ScriptState:
                 j = min(beside) if beside else reads_late
                 y, uy = leaves[j], uses[j]
                 if beside and ux.both_write(uy):
-                    x.tangle = y, "both change one object and nothing says which comes first", ""
+                    x.tangle = y, "both change one object, and nothing says that one is over before the other starts", ""
                     continue
                 given_it = *x.decision.operands, *x.item._handles()
                 read = next((h for h in given_it
@@ -1389,6 +1615,9 @@ class ScriptState:
                 else:
                     x.tangle = (y, f"it reads {read!r}, and the two can fall on one frame, where nothing says which "
                                    "comes first", _ONE_FRAME)
+        for i, beside in [*sharing.items()]:  # one that only reads the object is noted by itself alone
+            for j in beside:
+                sharing.setdefault(j, set()).add(i)
         together = []
         while sharing:
             stack, unit = [next(iter(sharing))], set()
@@ -1396,18 +1625,30 @@ class ScriptState:
                 if (i := stack.pop()) not in unit:
                     unit.add(i)
                     stack.extend(sharing.pop(i, ()))
-            if len(unit) > 1 and self._common_start(play, [leaves[i] for i in unit], [uses[i] for i in unit], order):
-                together.append(sorted(unit))
-        return [[leaves[i] for i in unit] for unit in _in_turn(after, together)]
+            if len(unit) > 1:
+                together.append(unit)
+        known, noted = [], order.assumed
+        for unit in _with_what_is_amid(together, after):
+            order.assumed = {}
+            unit = sorted(unit - self._go_by_the_moment(unit, leaves, uses, order))
+            if unit and self._times([leaves[i] for i in unit], [uses[i] for i in unit], order):
+                known.append(unit)
+                for i in unit:
+                    leaves[i].kept = order.assumed
+        order.assumed = noted
+        return [[leaves[i] for i in unit] for unit in _in_turn(after, known)]
 
     def _tangle(self, leaf, other, why: str, remedy: str) -> None:
         """A leaf that shares an object with `other` and no order: what it writes is unknown,
         but for the geometry of an object only painted."""
+        from palladion.mobject.membership import reachable
+
         what = _written(other.item)
         d = leaf.decision
         paint = _paints_only(leaf.item) or (d.kind == _PARTIAL and d.reads == _PAINT)
         said = (f"plays beside the {what} at {_where(getattr(other.item, 'site', None))} in one play, where {why}")
-        for h in _touched(leaf.item):
+        touched = _touched(leaf.item)
+        for h in (*touched, *(t for x in reachable(touched) for t in self._given.get(id(x), ()))):
             self.mark_unknown(h, leaf.item, said, reads=_PAINT if paint else None, remedy=_SPLIT + remedy)
 
     def _leaf(self, item, end, place) -> _Leaf:
@@ -1433,15 +1674,14 @@ class ScriptState:
         """`item`'s leaves in Manim's order, each with its decision. `end`: the progress a
         `ChangeSpeed` holding the leaf leaves it at (its own rate function remapped).
         `place`: the group or wrapper whose clock `item` is on, where it has none of its own."""
-        from palladion.animation import updaters as _updaters
+        import palladion.animation.updaters as _updaters
         from palladion.animation.indication import (Circumscribe, Flash, ShowPassingFlashWithThinningStrokeWidth)
         from palladion.animation.specialized import Broadcast
         from palladion.animation.speedmodifier import ChangeSpeed
         from palladion.mobject.animate import AnimationBuilder
-
-        from .animation import Parallel, Sequential
-        from .composition import AnimationGroup, Succession
-        from .order import compiled
+        from palladion.timeline.animation import Parallel, Sequential
+        from palladion.timeline.composition import AnimationGroup, Succession
+        from palladion.timeline.order import compiled
 
         here = item if place is None else place
 
@@ -1557,7 +1797,9 @@ class ScriptState:
         `test_a_read_after_a_proved_play_answers_the_releases_end_state` where it answers and
         of `test_a_read_after_a_play_off_the_list_is_refused_where_the_read_is_wrong` where it
         is refused. A leaf no entry takes is unknown."""
-        from palladion.animation import add as _add, do as _do, remove as _remove
+        import palladion.animation.add as _add
+        import palladion.animation.do as _do
+        import palladion.animation.remove as _remove
         from palladion.animation.creation import Create, DrawBorderThenFill, ShowIncreasingSubsets, Write
         from palladion.animation.fading import FadeIn, FadeOut
         from palladion.animation.follows import Follows
@@ -1580,8 +1822,7 @@ class ScriptState:
         from palladion.plot.bars import GrowBars
         from palladion.tex.changing import ChangeDecimalToValue
         from palladion.three_d.motion import ModelMotion
-
-        from .animation import Hold, Wait
+        from palladion.timeline.animation import Hold, Wait
 
         kind = type(item)
         # Nothing to end: a wait, an add (on screen as it stands), a statement between plays
@@ -1710,16 +1951,14 @@ class ScriptState:
             return _NOOP_DECISION if r in (0.0, 1.0) else _partway(r)
         if kind is TransformFromCopy:
             # Manim morphs the target from a copy of the source with its progress reversed
-            # (`interpolate(1 - alpha)`): both as they were where the rate gives 0 at 0, the
-            # target's points aligned to the source's (its box as it was). Cases
+            # (`interpolate(1 - alpha)`): both as they were where the rate gives 0 at 0. Cases
             # "transform_from_copy", "transform_from_copy_there_and_back"; refused
             # "transform_from_copy_reversed" (the target left at the source, the source as it was).
             r = _ends(item, 0.0, None)
             if r != 0.0:
                 return _partway(r)
-            return _Decision.partial(_touched(item), _POINTS, "leaves its points aligned to another shape's, which "
-                                                              "this build does not follow at the script's line")
-        if getattr(kind, "_SETS_VALUES", False):  # values, each with where it is as the play ends (`Change.destination`)
+            return _NOOP_DECISION
+        if getattr(kind, "_SETS_VALUES", False) or getattr(kind, "_SETS_PLACE", False):  # values, each with where it is as the play ends (`Change.destination`), and a place
             r = _ends(item, 1.0, end)
             return _NOOP_DECISION if r == 0.0 else _partway(r) if r is None or end is not None and r != 1.0 else \
                 _Decision.edit(item.mobjects[0], ())
@@ -1731,10 +1970,11 @@ class ScriptState:
                 return _NOOP_DECISION
             return _Decision(_POINTS_MOVED, item.mobjects[0]) if r == 1.0 else _partway(r)
         if kind in (ReplacementTransform, Transform, TransformMatchingTex):
-            # 1: the source left wearing the target's state; 0: as it was. Either way its
-            # points are aligned to the target's (its box as it is). Cases
+            # 1: the source left as the target looks; 0: as it was. Cases
             # "replacement_transform", "replacement_transform_there_and_back".
             r = _ends(item, 1.0, end)
+            if r == 0.0 and kind is not ReplacementTransform:
+                return _NOOP_DECISION
             if r == 0.0:
                 return _Decision.partial([item.mobjects[0]], _POINTS, "leaves its points aligned to another "
                                                                       "shape's, which this build does not follow at "
@@ -1771,11 +2011,8 @@ class ScriptState:
                 self.mark_unknown(h, leaf.item, d.why)
             return False
         if d.kind == _PARTIAL:
-            from palladion.morph.kin import TransformFromCopy
-
-            copied = _COPIED_POINTS if type(leaf.item) is TransformFromCopy else ""
             for h in d.marks:
-                self.mark_unknown(h, leaf.item, d.why, reads=d.reads, remedy=copied)
+                self.mark_unknown(h, leaf.item, d.why, reads=d.reads)
             return False
         why, remedy = None, ""
         # A replacement takes its target's whole state, so its subject's own need not be known.
@@ -1804,7 +2041,7 @@ class ScriptState:
         from palladion.mobject.membership import reachable
 
         try:
-            family = reachable([h])
+            family = without_along(h, reachable([h]))
         except ValueError:
             family = []
         for _, mark in self._marks(family):
@@ -1817,7 +2054,7 @@ class ScriptState:
         from palladion.mobject.membership import reachable
 
         try:
-            family = reachable([h])
+            family = without_along(h, reachable([h]))
         except ValueError:
             return True
         if any(whole or mark.fields is None for _, mark in self._marks(family)):
@@ -1833,14 +2070,21 @@ class ScriptState:
 
         d = leaf.decision
         if d.kind == _REPLACE and "_comes_out_as" in vars(leaf.item):
-            return self._edited(leaf.item)
+            return self._edited(leaf.item, leaf.item.target_mobject, leaf.item._comes_out_as)
         if d.kind == _REPLACE:
-            self._replaced(leaf.item)
+            if (pairs := self._pairs(leaf.item)) is not None:
+                self._edited(leaf.item, self._worn(leaf.item), pairs)
+            else:
+                self._replaced(leaf.item)
             target = d.operands[0] if d.operands else None
             placed = None if target is None else _placed(target)
             if placed is not None:
                 self.mark_unknown(d.subject, leaf.item, f"reads {target!r}, and {_placed_why(target, placed)}",
                                   reads=_PLACING)
+            if (x := self._goes_by_a_value(leaf.item)) is not None:
+                self.mark_unknown(d.subject, leaf.item, f"leaves {d.subject!r} as it finds {leaf.item.target_mobject!r}, but for "
+                                  f"what follows a value there, and {x!r} does: what is drawn then is known to the build alone",
+                                  remedy="Read it with `.live`, or before that line. ")
             return
         self.touch(d.subject)
         if (starts := getattr(leaf.item, "_starts_here", None)) is not None:
@@ -1852,6 +2096,43 @@ class ScriptState:
         except Exception as e:  # noqa: BLE001 - a cut which needs the solve cannot answer here
             self.mark_unknown(d.subject, leaf.item, f"could not be followed at the script's line "
                                                     f"({type(e).__name__}: {e})")
+
+    def _pairs(self, item) -> list | None:
+        """`_member_by_member`, unless an earlier change of shape gave the object other parts than the script's."""
+        from palladion.mobject.membership import reachable
+
+        if any(id(x) in self._inside or id(x) in self.worn for x in reachable([item.mobjects[0]])):
+            return None
+        return _member_by_member(item, self._worn(item))
+
+    @staticmethod
+    def _goes_by_a_value(item):
+        """What of the two ends of a change of shape, or of what holds the first, follows a value; None where all of it stands
+        still. The film takes from the second end its numbers as the change begins, and leaves the first what follows a
+        value: neither is known at the script's line."""
+        from palladion.core.properties import PLACING
+        from palladion.mobject.membership import reachable
+        from palladion.mobject.values import is_expr
+
+        source, target = item.mobjects[0], item.target_mobject
+        for x in (*reachable([source]), *_owners_above(source), *reachable([target])):
+            n = x.node
+            if _carries_updater(x) is not None or n is not None and any(
+                    is_expr(v) for prop in (*PLACING, *_PAINTED) if hasattr(type(n), prop)
+                    for base in (n.base(prop),) for v in (base if isinstance(base, tuple) else (base,))):
+                return x
+        return None
+
+    def _apart_from_its_whole(self, item) -> None:
+        """An edit of a part alone, of what a play gave a form of other parts: which of these it moves or paints is known to
+        the build, so a read of the whole is not answered here from then on."""
+        from palladion.mobject.membership import reachable
+
+        its = {id(x) for h in _touched(item) for x in reachable([h])}
+        for whole in {id(w): w for k in its if (w := self._inside.get(k)) is not None and id(w) not in its}.values():
+            self._mark(whole, _Unknown(item, f"acts on a part of {whole!r} alone, whose parts are not those it was made with "
+                                             "since a play gave it another form", _PAINT if _paints_only(item) else None,
+                                       remedy=f"Read {whole!r} before that line, or act on the whole of it. "))
 
     def inner(self, h, node):
         """The shadow of `node`, one of the gradient of `h`'s."""
@@ -1868,26 +2149,31 @@ class ScriptState:
         from .settled import TRANSFORM
 
         shadow = self.touch(h)
-        if any(hasattr(o, "_say_time") for o in _owners_above(h)):
-            self.in_layers[id(h)] = h, item
+        self._played_on(item, h)
         missing = {i for i, v in enumerate(result) if v is None}
-        if isinstance(prop, tuple):  # a node of its gradient's
-            from palladion.paint.node import part_with
+        if isinstance(prop, tuple):  # a node of its gradient's, or a value of its light's
+            from palladion.paint.node import light_with, part_with
 
             prop_node, prop = prop
             node = self.inner(h, prop_node)
             if not missing:
                 setattr(node, prop, result if len(result) > 1 else result[0])
+            if (light := light_with(h.node, prop_node)) is not None:
+                prop, own = light
+                mark = self.unknown.get(id(h))
+                missing = (mark.fields.get(prop, set()) if mark else set()) - own | (own if missing else set())
+            elif not missing:
                 return
-            prop, result = f"{part_with(h.node, prop_node)}_color", (None,) * 3
-            missing = {0, 1, 2}
+            else:
+                prop, missing = f"{part_with(h.node, prop_node)}_color", {0, 1, 2}
+            result = ()  # written already, where it is known
         if style and not missing:
             from palladion.mobject.style import undrawn_field
             from palladion.theme.colors import _computed
 
             record, key = undrawn_field(shadow, prop)
             record[key] = _computed(result) if prop.endswith("color") else result[0]
-        elif not style and len(missing) < len(result):
+        elif not style and result and len(missing) < len(result):
             if missing:
                 old = shadow.node.base(prop)
                 result = tuple(old[i] if v is None else v for i, v in enumerate(result))
@@ -1912,25 +2198,32 @@ class ScriptState:
         why = reason or f"depends on a changing or unknown {', '.join(sorted(fields))} value at a timeline cut"
         self.unknown[id(h)] = _Unknown(item, why, reads, fields=fields)
 
-    def _edited(self, item) -> None:
-        """What a line drew as a new shape (`mobject.at_line`) is the object as the line edited it."""
+    def _played_on(self, item, *hs) -> None:
+        """`item` changed what a layer may draw at another time than the script's line (`_refuse_own_time`)."""
+        self.in_layers.update((id(h), (h, item)) for h in hs if any(hasattr(o, "_say_time") for o in _owners_of_all(h)))
+
+    def _edited(self, item, target, pairs) -> None:
+        """Each object of `pairs` is from here on as the one beside it, of the family of `target`: what a line drew as
+        a new shape (`mobject.at_line`), the object as the line edited it; what a `Transform` changed member by
+        member, the target's."""
         from palladion.mobject.copying import copy_placed, shadowing
         from palladion.mobject.plain_reads import Off
 
         made: dict = {}
         with Off(), shadowing():
-            copy_placed(item.target_mobject, made)
+            copy_placed(target, made)
         follows = type(item).__name__ == "Follows"
-        for h, now in item._comes_out_as:
+        for h, now in pairs:
             new = made[id(now)]
+            self._inside.pop(id(h), None)
             if not follows:
                 self.redrawn.add(id(h))
+                self._played_on(item, h)
+                if h.node is not None:
+                    self._drew(item, h, [new], False)
             lost = self._wears(h, new, item)
-            if item._result_source is not None:
-                self._drew(item, h, new)
             if h.node is not None:
                 self.memo[id(h.node)] = new.node
-            self._mark_worn(h, _Unknown(item, f"gives {h!r} another shape, in a group that an earlier play drew as another object"))
             mark = self.unknown.get(id(h))
             if follows and mark is not None and (mark.reads is _POINTS or item._unplaced):
                 if mark.fields:
@@ -1941,11 +2234,22 @@ class ScriptState:
                 self._mark(h, lost)
             self.pinned.append(h)
 
-    def _drew(self, item, h, now) -> None:
-        from palladion.mobject.pose import Drawn, places
+    def _worn(self, item):
+        """The target of `item` as it stands."""
+        from palladion.mobject.plain_reads import Off
+
+        with Off():
+            target = self.state(item.target_mobject)
+            if numbers := _following(target):
+                raise _ShadowUnavailable(numbers[0]._copy_refusal())
+        return target
+
+    def _drew(self, item, h, shapes: list, whole: bool) -> None:
+        """`h` is drawn as `shapes` from here on; said while its shadow is still what `item` finds."""
+        from palladion.mobject.pose import Drawn, own_after, place
 
         by, was = item._made_seq, self.drawn.get(id(h))
-        self.drawn[id(h)] = Drawn(by, places(now), by if "_read_at_line" not in vars(item) else was and was.of)
+        self.drawn[id(h)] = Drawn(by, list(map(place, shapes)), whole, own_after(self, item, h, whole), by if "_read_at_line" not in vars(item) else was and was.of)
 
     def _wears(self, h, new, item) -> _Unknown | None:
         """`new` is `h`'s shadow from here on, in its groups too, and in the slot it has in a layout. What it was given
@@ -1961,6 +2265,11 @@ class ScriptState:
                 redraw(self.touch(h), new)
             except (TypeError, ValueError, NotImplementedError) as e:
                 lost = _Unknown(item, f"draws it anew in a layout, where this line cannot tell its place ({e})")
+        else:
+            try:
+                self._into_its_layer(h, new)
+            except (TypeError, ValueError, NotImplementedError) as e:
+                lost = _Unknown(item, f"draws it anew in a layer, where this line cannot tell its place ({e})")
         was, views = self.state(h), () if self._occupants is None else self._occupants.views.values()
         for shadow in (self.memo.get(id(g)) for g in (*above(h)[1:], *(v.view for v in views))):
             if shadow is not None:
@@ -1974,6 +2283,29 @@ class ScriptState:
         self.memo[id(h)] = new
         return lost
 
+    def _into_its_layer(self, h, new) -> None:
+        """`new`, as the scene shows it, stands in the coordinates of the layer that holds `h`, and is drawn by it."""
+        from palladion.layout.containers import _tops
+        from palladion.mobject.copying import _bake
+        from palladion.mobject.layer import line_scale, widen
+        from palladion.mobject.membership import held, owner_of, scene_edits, undone
+        from palladion.mobject.values import fold, is_expr
+
+        if not any(owner_of(x) is not None for x in _tops(h)) or not (old := _tops(self.touch(h))) or (o := owner_of(old[0])) is None:
+            return
+        edits, parent, was = undone(scene_edits(old[0])), old[0].node.parent, [x.node for x in old]
+        drawn = [x for x in _tops(new) if x.node.parent is None]
+        at = next((k for k, n in enumerate(parent.children) if any(n is x for x in was)), len(parent.children))
+        parent.children[:] = [n for n in parent.children if not any(n is x for x in was)]
+        parent.children[at:at] = [x.node for x in drawn]
+        wider = line_scale(o)
+        for x in drawn:
+            x.node.parent = parent
+            _bake(x, {id(x): x}, edits, held)
+            if is_expr(wider) or wider != 1:
+                for m in x.family_members_with_points() if hasattr(x, "family_members_with_points") else ():
+                    widen(m, fold(1 / wider), [L for L, _ in edits])
+
     def _replaced(self, item) -> None:
         """Manim's source is left wearing the target's state, its points aligned to the
         target's: its shadow is a copy of the target as it stands, its box known and its
@@ -1985,25 +2317,22 @@ class ScriptState:
 
         source, target = item.mobjects[0], item.target_mobject
         with Off():
-            at_start = self.state(target)
-            if numbers := _following(at_start):
-                raise _ShadowUnavailable(numbers[0]._copy_refusal())
-            worn = copy_placed(at_start, {})
+            worn = copy_placed(self._worn(item), {})
+        self._drew(item, source, worn._carriers(), True)
+        self._played_on(item, *reachable([source, target]))
         mark = _Unknown(item, f"leaves {source!r} wearing {target!r}'s points, whose members and owners are not as "
                               f"they were: read {target!r}")
         for real in reachable([source])[1:]:
             self._mark(real, mark)
-        self.redrawn.update(id(x) for x in reachable([source]))
+            self._inside[id(real)] = source
         self._mark_above(source, mark)
-        self._mark_worn(source, mark)
         self.unknown.pop(id(source), None)  # what an earlier play left unknown of it is overwritten
         self._mark(source, _Unknown(item, f"leaves {source!r} wearing {target!r}'s points aligned to its own, which "
                                           "this build does not follow at the script's line", _POINTS))
         if (lost := self._wears(source, worn, item)) is not None:
             self._mark(source, lost)
         self.worn.add(id(source))
-        self._drew(item, source, worn)
-        self.unseen.update(map(id, reachable([source])))
+        self.redrawn.update(id(x) for x in reachable([source]))
         self.pinned.append(source)
 
     # -- the value a number shows ------------------------------------------------------
@@ -2037,6 +2366,21 @@ class ScriptState:
         _say_as_made(h, name, number, why)
         return None
 
+    def of_node(self, node):
+        """The object of `node` that a play has had to do with, or None."""
+        by_node, n = self._over
+        for h in self.pinned[n:]:
+            if h.node is not None:
+                by_node.setdefault(id(h.node), []).append(h)
+        self._over = by_node, len(self.pinned)
+        return next(iter(by_node.get(id(node), ())), None)
+
+    def goes_by(self, node, prop: str):
+        """What `node`'s `prop` goes by after the plays so far (`_ValueUnknown` where that is not known): as it was made
+        where none has had to do with it."""
+        seen = id(node) in self.memo or self.of_node(node) is not None
+        return self._left_at(node, prop) if seen else node.current(prop)
+
     def _left_at(self, node, prop: str):
         """What the plays left `node`'s property at."""
         from palladion.animation.updaters import UPDATED
@@ -2048,14 +2392,12 @@ class ScriptState:
             rest = node.__dict__.get("_at_rest")  # what goes on by itself is read where it is still
             return node.current(prop) if rest is None else rest
 
-        by_node, n = self._over
-        for h in self.pinned[n:]:
-            if h.node is not None:
-                by_node.setdefault(id(h.node), []).append(h)
-        self._over = by_node, len(self.pinned)
+        self.of_node(node)
+        by_node = self._over[0]
         for h in (*by_node.get(id(node), ()), self.controls.get(id(node)), self.shows.get(id(node))):
             if h is None:
                 continue
+            self._went_by([h])
             mark = self.unknown.get(id(h))
             if mark is not None and mark.reads is None or mark is not None and prop in (mark.fields or ()):
                 raise _ValueUnknown(f"the {_written(mark.item)} at {_where(getattr(mark.item, 'site', None))}, which its "
@@ -2102,6 +2444,8 @@ class ScriptState:
             if "_play_site" not in vars(of):
                 return 0.0  # as `since` begins (`expr.time`)
             raise _ValueUnknown("its value follows the seconds since an action, which only the build knows")
+        if e.op == X.STOPS:
+            raise _ValueUnknown("its value goes through stops at moments of the script, and only the build knows when those are")
         if e.op == X.DRAWN:
             raise _ValueUnknown("its value follows a part of a layer that keeps time of its own, which only the build knows")
         raise _ValueUnknown("its value follows what another was a moment ago, which only the build knows")
@@ -2159,7 +2503,9 @@ class ScriptState:
         version = (self.plays, MEMBERSHIP[0], AVOIDS[0])
         # A whole copy also reads companions and must populate the caller's memo,
         # even when a preceding geometry read could use the handle as-is.
-        kept = self._answers.get(id(h)) if copy_memo is None else None
+        # While an edit is taken, each read of it is to say what it goes by (`_went_by`).
+        again = copy_memo is None and (self.cut is None or not self.if_kept)
+        kept = self._answers.get(id(h)) if again else None
         if kept is not None and kept[0]() is h and kept[1] == version:
             if kept[2] == "self":
                 return None
@@ -2172,7 +2518,7 @@ class ScriptState:
 
         try:
             # A source that wears its target answers from it; its own members say nothing of it.
-            family = _handles(h) if copy_memo is not None else [h] if id(h) in self.worn else reachable([h])
+            family = _handles(h) if copy_memo is not None else [h] if id(h) in self.worn else counted(h, reachable([h]))
         except ValueError:
             if inside_edit:
                 return None
@@ -2180,7 +2526,7 @@ class ScriptState:
         items = self._items_apart(h) if copy_memo is None and self.item_unknown and _category(name) == "box" else None
         if items:
             return self._made_for_read(h, _handles(h), {}, base=items)
-        partly = False  # a mark that leaves this read answered: the answer is not kept for another read
+        partly = not again  # a mark that leaves this read answered: the answer is not kept for another read
         placed = taken = False
         whole = False  # a read a placement leaves answered, of an object it moves as a whole
         for x, mark in self._marks(family):
@@ -2189,7 +2535,9 @@ class ScriptState:
                     mark.reads is _POINTS or x is h and self.unplaced(h) and len(mark.fields) == 1)):
                 _refuse_unknown(h, name, x, mark, edit)
             partly = True
-        for x in _contributors(family):
+        contributors = [*_contributors(family)]
+        self._went_by(contributors)
+        for x in contributors:
             placed = placed or self.shadowed(x)
             taken = taken or "_taken_by" in vars(x)
             got = self.updated.get(id(x))
@@ -2245,7 +2593,7 @@ class ScriptState:
         this line's."""
         from palladion.mobject.own_time import shown
 
-        for o in _owners_above(x):
+        for o in _owners_of_all(x):
             if hasattr(o, "_say_time") and shown(self.state(o)):
                 _refuse_unknown(h, name, x, _Unknown(self.in_layers[id(x)][1], f"changes a part of {o!r}: that keeps time of its "
                                 "own for what it holds, so the change is drawn at another time than this line's"))
@@ -2330,6 +2678,39 @@ class ScriptState:
             poses = {k: v for k, v in self.memo.items() if (k[-1] if type(k) is tuple else k) not in base} if base else \
                 self.memo
             return copy_at_poses(h, family if authored else _shadow_family(h), poses, memo, self.line)
+
+
+def _member_by_member(item, target) -> list | None:
+    """`(object, the target's)` for each of a `Transform`'s family where the two families are of one form, so that
+    each member goes to its own (`morph.family`); None where they are not, or a text's letters would be counted."""
+    from palladion.mobject.plain_reads import Off
+    from palladion.mobject.typeset import Typeset
+    from palladion.morph.transform import Transform
+
+    if type(item) is not Transform:
+        return None
+    out, seen, stack = [], set(), [(item.mobject, target)]
+    with Off():
+        while stack:
+            a, b = stack.pop()
+            if any(isinstance(h, Typeset) or h.__dict__.get("_lazy") or id(h) in seen for h in (a, b)) or (
+                    a.node is None) != (b.node is None) or a._has_own_points() != b._has_own_points() or len(
+                    a.submobjects) != len(b.submobjects):
+                return None
+            seen |= {id(a), id(b)}
+            out.append((a, b))
+            stack += zip(a.submobjects, b.submobjects, strict=True)
+    return out
+
+
+class _InPlace:
+    """Who stands for whom while a replacement of `source` by `target` runs, over what `slots` say."""
+
+    def __init__(self, source, target, slots):
+        self.source, self.target, self.slots = source, target, slots
+
+    def view(self, h):
+        return self.target if h is self.source else h if self.slots is None else self.slots.view(h)
 
 
 class _Moved:
@@ -2430,6 +2811,15 @@ def _owners_above(h) -> list:
     return out
 
 
+def _owners_of_all(h) -> list:
+    """`_owners_above` it, or, of a group that no node stands for, above any of its members."""
+    from palladion.mobject.membership import reachable
+
+    if h.node is not None:
+        return _owners_above(h)
+    return [*{id(o): o for m in reachable([h]) for o in _owners_above(m)}.values()]
+
+
 def _avoids(h) -> bool:
     node = h.__dict__.get("node")
     return node is not None and getattr(node, "avoid", None) is not None
@@ -2513,6 +2903,8 @@ def _remedy(h, name: str) -> str:
                 "For a changing formula, animate a tracker in one plot instead")
     place = (f"To place another object where {h!r} stands at this line, have the scene hold it first (`scene.add(other)`): "
              f"`other.next_to({h!r}, UP)` is then worked out by the film, when it is there")
+    if name in ("emission", "emission_strength", "roughness", "metalness", "motion_blur"):
+        return f"`{h!r}.live.{name}` reads it as it is at each instant, as the timeline plays"
     if name in LIVE_READS:
         return f"{place}; `{h!r}.live.{_read(name)}` reads where it is at each instant, as the timeline plays"
     return (f"{place}. A read of {_read(name)} has no live form here: `.live` reads a box or a position (get_center, "

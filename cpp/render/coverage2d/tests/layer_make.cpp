@@ -155,7 +155,8 @@ struct World {
     ic.resolver = &resolver, ic.pipelines = pipelines, ic.device = &device, ic.frame = context.context();
     ic.time_each_pass = each;
     if (demand)
-      for (const char* member : {"coverage2d.layer", "coverage2d.layer.groups"}) ic.demands[{kLayerKind, member, "words", preset->key}] = demand;
+      for (const graph::Node& n : built.graph->nodes())
+        for (const char* member : {"coverage2d.layer", "coverage2d.layer.groups"}) ic.demands[{kLayerKind, member, "words", preset->key, n.hash}] = demand;
     const auto in = graph::instantiate(ic);
     must(bool(in.instance), in.error);
     Run out;

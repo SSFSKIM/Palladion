@@ -22,3 +22,5 @@ midpoint --size 640x360  # C3 V7: a half-turn proves the midpoint rule for a lin
 odd_sum --size 640x360  # C3 V6: odd square layers under a locked and measured external TeX identity
 routes --size 640x360  # C3 N-data: two routed shortcuts and the count of paths through both stages
 disc_method --size 640x360  # C5 M1, M2: solids, axes, a curve in space and the camera, as the guide has them
+plate --size 640x360  # C5 water: a field that a shader works out, moving a surface and read by its material
+open_sea --size 640x360  # C5 water: a sea under a rising wind, a wave asked for, a boat afloat, the computed sky

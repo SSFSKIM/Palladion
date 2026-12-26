@@ -10,6 +10,7 @@ import inspect
 import numpy as np
 
 from palladion.core import Group
+from palladion.core.bodies import Skin, all_bound
 from palladion.expr import call_site
 from palladion.mobject.frame import is_live
 from palladion.theme import constants as C
@@ -18,6 +19,8 @@ from palladion.theme.colors import BLUE
 from .clear import clear_of
 from .clear import refuse as refuse_clear
 from .shapes import Shape, join
+from .coloring import say_all_closed
+from .shapes import Shape
 from .solids import Dot3D, Line3D, Solid, Solids
 
 _PIXEL = 0.01  # of a stroke's width, in the scene's units: Manim's
@@ -149,7 +152,7 @@ class Face(Solid):
     def __init__(self, corners: np.ndarray, what: str, number: int, **look):
         shape = _flat(corners, what, number)
         super().__init__(shape, place=corners.mean(0), key=f"face.{number}", **look)
-        self.node.double_sided = True  # a body may be open, or see-through, and its faces listed either way round
+        self._show_both_sides()  # a body may be open, or see-through, and its faces listed either way round
 
 
 class _Body(Solid):
@@ -170,7 +173,7 @@ def _flat(corners: np.ndarray, what: str, number: int) -> Shape:
     normal = area / size
     if np.abs(p @ normal).max() > 1e-3 * reach:
         _refuse(f"{what}: the corners of face {number} do not lie in one plane: split it into triangles")
-    return Shape(p, _triangles(p, normal, what, number), np.tile(normal, (len(p), 1)))
+    return Shape(p, _triangles(p, normal, what, number), np.tile(normal, (len(p), 1)), body=False)
 
 
 def _triangles(p: np.ndarray, normal: np.ndarray, what: str, number: int) -> np.ndarray:
@@ -205,6 +208,7 @@ class Polyhedron(Solids):
                 _refuse(f"{what}(faces_list=...): face {k}, {f}: at least three different corners, by their numbers from 0 to "
                         f"{len(corners) - 1}")
         look = {"default": BLUE, **_face_look({**(faces_config or {}), **kwargs}, what)}
+        inside = look.pop("inside", None)
         edges: dict = {}
         for f in faces:
             for a, b in zip(f, f[1:] + f[:1], strict=True):
@@ -212,12 +216,30 @@ class Polyhedron(Solids):
                     edges[a, b] = None
         self.vertex_coords, self.faces_list = corners, faces
         clear = look["clear"] = None if look.get("clear") is None else clear_of(look["clear"])
-        made = (Face(corners[f], what, k, **look) for k, f in enumerate(faces)) if clear is None or clear.thin else [_Body(corners, faces, what, **look)]
-        self.faces = Solids(Group(key="faces", type_name="Faces"), *made)
+        whole = clear is not None and not clear.thin
+        self.faces = self._solid = Solids(Group(key="faces", type_name="Faces"), *(
+            [_Body(corners, faces, what, **look)] if whole else (Face(corners[f], what, k, **look) for k, f in enumerate(faces))))
+        if not whole:
+            skin = Skin(turns=True)
+            for f in self.faces.submobjects:
+                f.node.skin = skin
         if clear is not None:  # its corners show where they are asked for
             graph_config = {"vertex_config": {"opacity": 0}, **(graph_config or {})}
         self.graph = Skeleton(corners, list(edges), graph_config or {}, what)
         super().__init__(Group(key=key, type_name=what), self.faces, self.graph)
+        if inside is not None:
+            self.faces.inside = inside
+
+    @property
+    def closed(self) -> bool:
+        """Whether its faces bound a body together, so that a face closes it where it is cut open (`cut_by`): along every edge
+        two of them meet, whichever way round each is listed. One that moves by itself, or that `leave=` names, leaves
+        sheets. `closed=True` says so of faces with a hole, and `False` that they are sheets."""
+        return all_bound([f.node for f in self.faces.submobjects])
+
+    @closed.setter
+    def closed(self, value) -> None:
+        say_all_closed(list(self.faces.submobjects), value)
 
     @property
     def clear(self):
