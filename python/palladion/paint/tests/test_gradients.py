@@ -120,7 +120,7 @@ def test_manims_list_of_colours() -> None:
     assert a.get_stroke_color() == LinearGradient(P.RED, P.BLUE, direction=P.RIGHT) == a.get_fill_color()
 
 
-def test_a_place_in_the_scene_is_where_things_stand_before_the_timeline() -> None:
+def test_a_place_in_the_scene_is_where_the_shape_stood_and_across_a_group_where_that_stands_before_the_timeline() -> None:
     hills = P.VGroup(P.Square(2).shift(3 * P.LEFT), P.Square(2).shift(3 * P.RIGHT))
     hills.set_fill(LinearGradient("#ff0000", "#0000ff", direction=P.RIGHT, across=hills), 1)
     hills.shift(P.UP)
@@ -129,15 +129,15 @@ def test_a_place_in_the_scene_is_where_things_stand_before_the_timeline() -> Non
         assert use.unit == "user" and np.allclose(use.placed(hill.node), (4, 0, 0, 1, 0, 1))
         assert hill.get_fill_color().across is hills
     line = P.Square(2, stroke_color=LinearGradient("#ff0000", "#0000ff", start=P.LEFT, end=P.RIGHT)).shift(P.UP).scale(2)
-    assert line.node.stroke_paint.placed(line.node) == (1, 0, 0, 1, 0, 0)
+    assert np.allclose(line.node.stroke_paint.placed(line.node), (2, 0, 0, 2, 0, 1))  # where the line has gone with it
     assert line.node.stroke_paint.node.start[:] == (-1.0, 0.0, 0.0)
 
 
 @pytest.mark.parametrize("camera", [False, True])
-@pytest.mark.parametrize("follow, stands", [
-    (lambda m, v, dot: m, (0, 0)), (lambda m, v, dot: m.shift(X.time() * P.RIGHT), (0, 0)), (lambda m, v, dot: m.shift(v.value * P.RIGHT), (3, 0)),
-    (lambda m, v, dot: m.shift(dot.live.get_center()), (1, 1)), (lambda m, v, dot: m.always.move_to(dot), (1, 1))])
-def test_a_place_in_the_scene_on_what_follows_a_value_is_where_that_begins(camera, follow, stands, monkeypatch) -> None:
+@pytest.mark.parametrize("follow", [
+    lambda m, v, dot: m, lambda m, v, dot: m.shift(X.time() * P.RIGHT), lambda m, v, dot: m.shift(v.value * P.RIGHT),
+    lambda m, v, dot: m.shift(dot.live.get_center()), lambda m, v, dot: m.always.move_to(dot)])
+def test_a_paint_on_what_follows_a_value_goes_with_it(camera, follow, monkeypatch) -> None:
     """And whatever part of the scene the camera shows."""
     seen, placed = [], N.PaintUse.placed
     monkeypatch.setattr(N.PaintUse, "placed", lambda use, node: seen.append(placed(use, node)) or seen[-1])
@@ -151,7 +151,7 @@ def test_a_place_in_the_scene_on_what_follows_a_value_is_where_that_begins(camer
     scene.play(v.animate.set_value(1), dot.animate.shift(P.UP))
     for at in ({}, {"at": .3}):
         scene.to_wire(**at)
-        assert np.allclose(seen, [(1, 0, 0, 1, -stands[0], -stands[1]), (.5, 0, 0, .5, 0, 0)])
+        assert np.allclose(seen, [(1, 0, 0, 1, 0, 0), (.5, 0, 0, .5, 0, 0)])
         seen.clear()
 
 

@@ -674,7 +674,14 @@ class VMobject(VectorFamily, Mobject):
             self._alias = self._alias_closed = frozenset()
         if breaks is not None or not keep:
             self._breaks = breaks or ()
-        self._lower_to_node()
+        still = keep and "_paint_stays" not in self.__dict__  # none of them moved: they are reversed, or more of them
+        if still:
+            self._paint_stays = True
+        try:
+            self._lower_to_node()
+        finally:
+            if still:
+                del self._paint_stays
         return self
 
     def _append_points(self, new_points) -> VMobject:
@@ -741,10 +748,15 @@ class VMobject(VectorFamily, Mobject):
             self._follow_values()  # which says why not
         node = self.node
         verbs, points = self._lower()
+        old = None if node.fill_paint is None and node.stroke_paint is None or "_paint_stays" in self.__dict__ else node.points
         if isinstance(node, ExprPath):
             node.verbs, node.points = verbs, tuple(map(lift, X.folded(points.tolist(), fold)[0]))
         else:
             node.verbs, node.points = verbs, points.astype(float)
+        if old is not None:
+            from palladion.paint.node import carried
+
+            carried(node, old)
 
     def _structure(self, P: np.ndarray) -> list:
         """The subpaths Cairo is told, as (start, end) index pairs of whole curves: a curve

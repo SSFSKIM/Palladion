@@ -2,7 +2,7 @@
 what a 3D surface is made of.
 
 Like a gradient it is a value: a shape that takes one gets a node of its own for it (`paint/node.py`), and so does a surface
-(`three_d/images.py`). On a shape it lies as the shape stands before the timeline, and from there on it goes with it."""
+(`three_d/images.py`). On a shape it lies as the shape stands when it is given, and from there on it goes with it."""
 
 from __future__ import annotations
 
@@ -73,8 +73,12 @@ class ImagePaint(Paint):
     `offset=(.5, 0)` slides it by half a picture, along its own width, and `angle=` turns it about its middle; these four may follow a tracker
     or `X.time()`, and `.animate.set_fill(P.ImagePaint(same, offset=(1, 0)))` moves it.
 
-    `across=` a group lays one picture over all of it: give each shape the same paint. `at=`, a point of the scene, is where
-    its middle lies. `spread` is what lies past its edges: "repeat" for one that has a size, "reflect" (a photograph of
+    It is laid on the shape as that stands when it is given, and goes with it from there: wherever the shape, or the figure or the group
+    that it is in, is put, turned, scaled or mirrored, the picture is on it as it was. For one that stands still while the shape moves over
+    it, as behind a window, have the shape cut it: `P.Layer(picture, clip=shape)`.
+
+    `across=` a group lays one picture over all of it, as that stands before the first play: give each shape the same paint. `at=`, a point
+    of the scene, is where its middle lies. `spread` is what lies past its edges: "repeat" for one that has a size, "reflect" (a photograph of
     paper has no seam then) or "pad", its outermost pixels; or two of them, across and up.
     `color=` paints in one colour where the picture is opaque, or dark in one without transparency: a brush, a stamp.
     `pixelated=True` keeps its pixels square.

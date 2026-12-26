@@ -168,7 +168,8 @@ class LinearGradient(Gradient):
     `direction` is the way it runs through the shape's box, from side to side or, for one like `UR`, from corner to
     corner. A dict says where each colour lies, from 0 to 1, and a pair gives a colour an opacity:
     `LinearGradient({0: NIGHT, .7: ROSE, 1: (GOLD, .5)})`. `across=` another object, a group for one, lets several
-    shapes share the light: give each the same gradient. `start=` and `end=`, two points of the scene, place it instead.
+    shapes share the light: give each the same gradient. `start=` and `end=`, two points of the scene as the shape stands then, place
+    it instead; it goes with the shape from there.
     `mix` is the space in which colours mix: "oklab", "srgb" or "linear". `spread` is what lies beyond the ends: "pad",
     "repeat" or "reflect". `grain`, from 0 to 1, breaks the ways between the colours up in grains of them."""
 
@@ -194,7 +195,7 @@ class RadialGradient(Gradient):
 
     `center`, `focus` (where the first colour lies) and `radius` count in halves of the shape's box: `center=UP` is the
     middle of its top side, `focus=.4*UL` a highlight up on the left, `radius=1` reaches the sides. `at=`, a point of
-    the scene, places it instead, with `radius` in units. Colours, `across`, `mix`, `spread` and `grain` are as in
+    the scene as the shape stands then, places it instead, with `radius` in units; it goes with the shape from there. Colours, `across`, `mix`, `spread` and `grain` are as in
     `LinearGradient`. One that ends in `(color, 0)` is a soft light."""
 
     radial = True

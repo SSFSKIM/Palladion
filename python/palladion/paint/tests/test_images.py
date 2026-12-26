@@ -148,9 +148,11 @@ def test_it_lies_on_a_shape_that_a_layout_or_a_value_places() -> None:
     for c in (row[0], lone):
         middle = c.node.points.reshape(-1, 2)[:-1].mean(0)
         assert np.allclose(corners(c) - middle, [[-1, -.5], [1, -.5], [-1, .5]], atol=1e-6)
+    P.Scene().add(P.Flex(card(at=P.ORIGIN))).to_wire()  # laid on the card before the row had it
     with pytest.raises(NotImplementedError, match="leave them out"):
-        scene = P.Scene()
-        scene.add(P.Flex(card(at=P.ORIGIN)))
+        scene, row = P.Scene(), P.Flex(card())
+        row[0].set_fill(P.ImagePaint(picture(), at=P.ORIGIN))
+        scene.add(row)
         scene.to_wire()
 
 

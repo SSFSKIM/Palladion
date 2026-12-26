@@ -150,17 +150,25 @@ def _box_of(other) -> tuple:
 
 
 class InScene:
-    """A place in the scene, or across an object, as they stand before the timeline: worked out when the package is
-    written, so it is the same however the shape came to stand where it does. `moved` is where plays had taken it, as a
-    map of the scene, when it was copied from a shape on screen. The script's shadow of a shape (`copying.SHADOW`) has
-    the shape's own node as `base`, whose place before the timeline counts."""
+    """A place in the scene, or across an object.
 
-    def __init__(self, across, moved=None, base=None):
-        self.across, self.moved, self.base = across, moved, base
+    **What is said of a point of the scene is said as the shape stands then**, and from there the paint goes with the shape: `way` is the map
+    from the scene as it was to the shape's own coordinates, which every edit of its points takes along (`carried`), and what holds
+    the shape moves it with the shape. So a picture that was laid on a figure's coat is on the coat wherever the figure is put.
+
+    Across an object it lies as both stand before the timeline: worked out when the package is written. So does the paint of a shape that
+    a layout places, or whose place is not known. `moved` is where plays had taken it then, as a map of the scene, when it was copied
+    from a shape on screen; the script's shadow of a shape (`copying.SHADOW`) has the shape's own node as `base`, whose place
+    before the timeline counts."""
+
+    def __init__(self, across, moved=None, base=None, way=None):
+        self.across, self.moved, self.base, self.way = across, moved, base, way
 
     _says = _PLACED
 
     def __call__(self, node) -> tuple:
+        if self.way is not None:
+            return _through(self.way, self.frame(node, self.way))
         place = _inverse(_scene_from_local(self.base or node, *self._says, placed=self._placed()))
         if self.moved is not None:
             place = _through(place, self.moved)
@@ -174,11 +182,13 @@ class InScene:
         """Whether it counts where in the scene the shape stands."""
         return True
 
-    def _like(self, across, moved=None, base=None) -> InScene:
-        return InScene(across, moved, base)
+    def _like(self, across, moved=None, base=None, way=None) -> InScene:
+        return InScene(across, moved, base, way)
 
     def copied(self, node, memo: dict, shadow: bool) -> InScene:
         """The place on a copy of `node`: across the copy of what it lay across, where that is copied too."""
+        if self.way is not None:
+            return self._like(self.across, way=self.way)
         if shadow:
             return self._like(self.across, self.moved, self.base or node)
         if self.base is None:
@@ -238,8 +248,8 @@ class Sheet(InScene):
 
     _says = "picture with at= or across=", "leave them out, and it lies about the middle of its shape"
 
-    def __init__(self, paint: ImagePaint, moved=None, base=None, across=None):
-        super().__init__(paint.across if across is None else across, moved, base)
+    def __init__(self, paint: ImagePaint, moved=None, base=None, across=None, way=None):
+        super().__init__(paint.across if across is None else across, moved, base, way)
         self.paint = paint
 
     def frame(self, node, place) -> tuple:
@@ -259,8 +269,8 @@ class Sheet(InScene):
     def _placed(self) -> bool:
         return self.paint.at is not None or self.across is not None
 
-    def _like(self, across, moved=None, base=None) -> Sheet:
-        return Sheet(self.paint, moved, base, across)
+    def _like(self, across, moved=None, base=None, way=None) -> Sheet:
+        return Sheet(self.paint, moved, base, across, way)
 
 
 def _box_as_seen(node) -> tuple:
@@ -298,11 +308,69 @@ def copied(node, copy, memo: dict, shadow: bool) -> None:
             setattr(copy, f"{part}_paint", replace(use, place=use.place.copied(node, memo, shadow)))
 
 
-def _use(node, gradient: Paint) -> PaintUse:
+def _way(user, paint: Paint) -> tuple | None:
+    """The map from the scene to the own coordinates of `user` as it stands, for a paint that goes with it from here; None for one that
+    lies across an object, or where it isn't known yet. What a getter gave lies where it lay."""
+    if paint.across is not None:
+        return None
+    of, way, there = getattr(paint, "_lay", (None, None, None))
+    if way is not None and of() is user:
+        return way
+    try:
+        back = _inverse(_scene_from_local(user))
+    except (NotImplementedError, ValueError):
+        return None
+    return back if there is None else _through(back, there)
+
+
+def _use(node, gradient: Paint, user) -> PaintUse:
     if isinstance(gradient, ImagePaint):
-        return PaintUse(node, Sheet(gradient), "user")
+        return PaintUse(node, Sheet(gradient, way=_way(user, gradient)), "user")
     own = gradient.across is None and not gradient.in_scene
-    return PaintUse(node, None, "box") if own else PaintUse(node, InScene(gradient.across), "user")
+    return PaintUse(node, None, "box") if own else PaintUse(node, InScene(gradient.across, way=_way(user, gradient)), "user")
+
+
+def _lay(node, use: PaintUse, paint: Paint, placed: bool) -> None:
+    """Notes on a paint that a getter gives where it lies: it does so again on the same shape, and, `placed` in the scene, on any."""
+    if not isinstance(use.place, InScene) or use.place.way is None:
+        return
+    try:
+        there = _through(_scene_from_local(node), use.place.way) if placed else None
+    except NotImplementedError:
+        there = None
+    paint._lay = weakref.ref(node), use.place.way, there
+
+
+def _outline(points) -> np.ndarray:
+    """An outline as numbers, n x 2: what follows a value as that begins; none where that isn't known."""
+    if isinstance(points, np.ndarray) and points.dtype != object:
+        return points.reshape(-1, 2)
+    from palladion.rig.reads import as_it_begins
+
+    try:
+        return np.array([as_it_begins(v) if isinstance(v, Expr) else float(v) for v in points]).reshape(-1, 2)
+    except (NotImplementedError, ValueError):
+        return np.zeros((0, 2))
+
+
+def carried(node, old) -> None:
+    """The points of `node` were `old` and were moved to where they are: a paint that goes with it (`InScene.way`) goes along. One that is given
+    quite another outline keeps it where it is."""
+    uses = [(part, use) for part in PARTS if (use := paint_of(node, part)) is not None and isinstance(use.place, InScene) and use.place.way is not None]
+    if not uses or len(old) != len(node.points) or not len(old):
+        return
+    a, b = _outline(old), _outline(node.points)
+    if len(a) != len(b) or not len(a) or np.array_equal(a, b):
+        return
+    m = affine(a, b)
+    turned = np.reshape(m[:4], (2, 2))
+    if np.abs(turned - np.identity(2)).max() < 1e-12:
+        m = (1.0, 0.0, 0.0, 1.0, *(b.mean(0) - a.mean(0)).tolist())
+    off, size = np.abs(a @ np.reshape(m[:4], (2, 2)) + m[4:] - b).max(), float(np.ptp(b, axis=0).max())
+    if off > .1 * size or abs(np.linalg.det(turned)) < 1e-12:
+        return
+    for part, use in uses:
+        setattr(node, f"{part}_paint", replace(use, place=use.place._like(use.place.across, way=_through(m, use.place.way))))
 
 
 def _ends(gradient: Gradient) -> tuple:
@@ -342,7 +410,7 @@ def lay(node, part: str, gradient: Paint, count: int = 0, of: PaintUse | None = 
         paint.said, paint.claims = gradient, gradient.claims
         node.add(paint)
         paint.translation, (paint.angle,), paint.scale = gradient.moves()
-        setattr(node, f"{part}_paint", _use(paint, gradient) if of is None else replace(of, node=paint))
+        setattr(node, f"{part}_paint", _use(paint, gradient, node) if of is None else replace(of, node=paint))
         return
     stops = gradient.with_count(max(count, len(gradient.stops)))
     remove(node, part)
@@ -351,7 +419,7 @@ def lay(node, part: str, gradient: Paint, count: int = 0, of: PaintUse | None = 
         StopList(*made), spread=gradient.spread, mix=gradient.mix, premultiplied=True, type_name=f"{part.title()}Gradient")
     paint.along_sheen = gradient.along_sheen
     node.add(paint)
-    use = _use(paint, gradient) if of is None else replace(of, node=paint)
+    use = _use(paint, gradient, node) if of is None else replace(of, node=paint)
     setattr(node, f"{part}_paint", use)
     for n, prop, value in _values(paint, stops, _ends(gradient), gradient.grain if gradient.grained() else None):
         setattr(n, prop, value if len(value) > 1 else value[0])
@@ -371,6 +439,7 @@ def read(node, part: str, value=_base) -> Paint | None:
         out = paint.said.moved(value(paint, "translation"), value(paint, "angle")[0], value(paint, "scale"),
                                None if paint.said.color is None else _computed(value(node, f"{part}_color")))
         out.across = use.place.across if isinstance(use.place, Sheet) else None
+        _lay(node, use, out, out.at is not None)
         return out
     if use is None or not isinstance(use.node, (LinearNode, RadialNode)):
         return None
@@ -384,6 +453,7 @@ def read(node, part: str, value=_base) -> Paint | None:
     out = gradient_of(isinstance(paint, RadialNode), stops, tuple(ends), _NAMES[paint.mix], _SPREAD_NAMES[paint.spread],
                       across, in_scene=not own and across is None, grain=value(paint, "strength")[0] if ever(paint, "strength") else 0.0)
     out.along_sheen = vars(paint).get("along_sheen", False)
+    _lay(node, use, out, True)
     return out
 
 
