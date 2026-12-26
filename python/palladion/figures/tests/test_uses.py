@@ -170,7 +170,7 @@ def test_a_cup_is_taken_as_it_will_be_drunk_from(file, monkeypatch):
     made = {}
     for ahead in (True, False):
         if not ahead:
-            monkeypatch.setattr(stage.Figure, "_used", lambda *a: [])
+            monkeypatch.setattr(stage.Figure, "_used", lambda *a: None)
         for hand, x in ((R, -1), (L, 1)):
             s, girl = P.Scene(), P.Figure(file, alive=0)
             cup = P.Cylinder(radius=.03, height=.09).move_to((.2 * x, -.35, 1.05))
