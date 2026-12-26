@@ -748,5 +748,64 @@ TEST_F(Check, WarmCostPerStructure) {
   EXPECT_GT(checked, 0u) << "no entry with a structure: the per-structure count checked nothing";
 }
 
+// What the GPU takes for a surface of 2^20 samples, by pass: with a smooth table, folded along v, and along both; at one step and
+// at four that all differ. With PLD_EXPRNODES_TIMES the number of rounds, on a GPU that nobody else uses (tools/measure).
+TEST_F(Check, WhatAFoldTakes) {
+  const char* rounds = std::getenv("PLD_EXPRNODES_TIMES");
+  if (!rounds) GTEST_SKIP() << "timed where PLD_EXPRNODES_TIMES says how often";
+  using E = pe::Builder::E;
+  std::vector<double> bumps;
+  for (int k = 0; k <= 341; ++k) bumps.push_back(.1 * std::sin(k * 1.7));
+  const auto sheet = [&](const char* name, int folded, const std::vector<float>& times) {
+    return folded_case(name, 1024, 1024, {0, 341, 0, 341}, [&](auto& b, E u, E v) {
+      const E z = b.sampled(folded_table(bumps, folded < 1), 0, v) + b.sampled(folded_table(bumps, folded < 2), 1, u);
+      return std::array{u, v, times.empty() ? z : z * pe::cos(b.time())};
+    }, times);
+  };
+  for (const auto& [at, times] : {std::pair{"1 step", std::vector<float>{}}, {"4 steps", {0.f, .1f, .2f, .3f}}})
+    for (const Evaluator ev : evaluators())
+      for (const auto& [form, folded] : {std::pair{"smooth", 0}, {"folded along v", 1}, {"folded along both", 2}}) {
+        const Entry e = fixture_entry(form, {sheet(form, folded, times)});
+        FrameSetup f(*dev_, registry_for(ev, e, {}), e.frames[0], e.package, std::max<std::uint32_t>(1, std::uint32_t(times.size())), Answer::Keep, nullptr, {});
+        ASSERT_TRUE(f.error.empty()) << f.error;
+        f.ic.time_each_pass = true;
+        std::map<std::string, std::vector<std::uint64_t>> passes;
+        for (int round = 0; round <= std::atoi(rounds); ++round) {
+          const graph::Instantiated in = graph::instantiate(f.ic);
+          ASSERT_TRUE(in.instance) << in.error;
+          std::map<std::string, std::uint64_t> took;
+          for (std::uint32_t ui = 0; ui < in.instance->units.size(); ++ui) {
+            const graph::Unit& u = in.instance->units[ui];
+            auto a = dev_->admit(dev_->frameBudget(), u.reservation);
+            ASSERT_TRUE(a.frame) << a.what;
+            std::string error;
+            ASSERT_TRUE(graph::prepare(*in.instance, ui, *a.frame, f.ic, &error)) << error;
+            auto rec = dev_->record(a.frame, u.graph, u.bindings, u.labels);
+            ASSERT_TRUE(graph::record(*in.instance, ui, *rec, *dev_, f.ic, &error)) << error;
+            std::vector<gpu::SegmentRef> segments;
+            for (std::uint32_t s = 0; s < u.graph.segments.size(); ++s) segments.push_back({rec, s});
+            ASSERT_EQ(dev_->wait(dev_->submit(segments)).outcome, gpu::Outcome::Completed);
+            std::uint64_t last = 0;
+            bool open = false;
+            std::string pass;
+            for (std::uint32_t p = 0; p < u.passes.size(); ++p) {
+              const graph::PassSite& s = u.passes[p];
+              if (s.kind == graph::PassSite::Kind::Work) pass = in.instance->works[s.work].fragment->passes.at(s.tmpl).name;
+              if (s.kind != graph::PassSite::Kind::Timestamp) continue;
+              const auto t = rec->timestamp(p);
+              ASSERT_TRUE(t && *t && *t != gpu::kTimestampNotYet);
+              if (open) took[pass] += *t - last;
+              last = *t, open = !open;
+            }
+            a.frame->release();
+          }
+          if (round) for (const auto& [pass, ns] : took) passes[pass].push_back(ns);  // the first one warms up
+        }
+        std::printf("[folds] %-8s %-6s %-18s %6.1f MB", at, name(ev), form, double(f.surfaces.at(0).layout.bytes()) * 1e-6);
+        for (auto& [pass, ns] : passes) std::ranges::sort(ns), std::printf("  %s %.3f ms", pass.c_str(), double(ns[ns.size() / 2]) * 1e-6);
+        std::printf("\n");
+      }
+}
+
 }  // namespace
 }  // namespace palladion::render::exprnodes::test
