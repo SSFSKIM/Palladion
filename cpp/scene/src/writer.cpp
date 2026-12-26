@@ -426,7 +426,7 @@ void Writer::kernel_slice(const Scene& sc, std::uint32_t i, std::vector<float>& 
 }
 
 /// One step's leaves where they are the same at every one.
-static std::vector<float> held(std::vector<float> params, std::size_t leaves, std::size_t steps) {
+static std::vector<float> one_step(std::vector<float> params, std::size_t leaves, std::size_t steps) {
   bool alike = true;
   for (std::size_t s = 1; s < steps && alike; ++s) alike = leaves == 0 || std::memcmp(params.data() + s * leaves, params.data(), leaves * sizeof(float)) == 0;
   if (alike) params.resize(leaves);
@@ -460,7 +460,7 @@ static std::shared_ptr<const Shape> shape_at(const eval::NodePrep& p, std::span<
   out.middle = out.at.size() == 2 ? at((along[0] + along[1]) / 2) : out.at[0];
   if (const eval::KernelInfo& k = p.bend_kernel; p.bend)
     out.bend.kernel = k.hash, out.bend.outputs.assign(k.outputs.begin(), k.outputs.end()), out.bend.leaf_count = std::uint32_t(k.leaves.size()),
-    out.bend.params = scene::held(std::move(bend), k.leaves.size(), along.size());
+    out.bend.params = one_step(std::move(bend), k.leaves.size(), along.size());
   return std::make_shared<const Shape>(std::move(out));
 }
 
@@ -3484,7 +3484,7 @@ std::shared_ptr<const Scene3> Writer::tier1() {
   Scene3& t = *scene3_;
   const std::size_t m = scenes_.size(), n = own3_.size();
   for (Kernel3& kd : kernels3_) {
-    runs3_[kd.run].draws[kd.draw].kernel.params = held(std::move(kd.params), prep(kd.node).kernel.leaves.size(), m);
+    runs3_[kd.run].draws[kd.draw].kernel.params = one_step(std::move(kd.params), prep(kd.node).kernel.leaves.size(), m);
   }
   for (Shape3& s : shapes3_) runs3_[s.run].draws[s.draw].shape = shape_at(prep(s.node), s.along, std::move(s.bend));
   std::vector<std::shared_ptr<const eval::RowWork>> places;
