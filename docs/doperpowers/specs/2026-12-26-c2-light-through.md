@@ -45,7 +45,7 @@ pot.set_light(flame, form={"#3a2418": P.Hollow(1.2)})       # the dark ellipse i
 - **`through=` and `behind=` belong to the lamp.** Its light comes only where `through` covers, and doesn't come where `behind` covers. Both may be given: a window with a tree before it. A window is said by its panes, leaves by themselves, so nobody has to draw the opposite of what they mean.
 - **What is given stands at its own place, and light goes through it there** (said so with C3, that it holds for solids too). In a picture that place is the picture's plane: it is drawn where its light falls, as the lamp stands when the film begins. So an author places the patch of light, which is what a shot is about, and not a window somewhere outside of the frame. The rest follows. On a form it bends over what is nearer or farther, on a wall behind it lies farther along, and as the lamp moves it wanders.
 - **How far away it stands** (`away=`) decides only how fast it wanders as the lamp moves: half of the way to a near lamp, as far as the drawing is wide for a far one. It is for pictures, where a thing has no depth of its own; a lamp for solids refuses it and names the drawing's place.
-- **How soft its edge is** (`soft=`) is a share of how thick its shapes are, .12 by itself; the edge of a cone's light can be said by the same word. Leaves are crisper than a window in units, and alike beside their size.
+- **How soft its edge is** (`soft=`, a tracker of the lamp's) is a share of how thick its shapes are, .12 by itself, on the picture's plane, and wider on a wall behind as that lies farther from the drawing; the edge of a cone's light can be said by the same word. Leaves are crisper than a window in units, and alike beside their size.
 - It is the lamp's from then on, as a mask is its layer's: `lamp.through` and `lamp.behind` move, grow and fade by the ordinary means, and it isn't seen. What should be seen too is given as a copy. Panes that fade out let no more light through, and leaves that fade out let it by.
 - What is left of a lamp's light in the dark part is nothing: the shade's own light and the other lamps are what one sees there. A shadow of `set_light(shadow=.9)` is another thing, and unchanged.
 - `P.Lamp` for solids will have the same two words with the same meaning (3d-light's lamps cast a real one's shadow already, and what is given here is the one that isn't in the scene).
@@ -63,10 +63,21 @@ What lies wholly on a hollow and is drawn after it in the same drawing is in it,
 
 **A thing that capsules can't hold** needs no word. A part or what `casts=` names throws its shadow by up to eight capsules in its outline. Where these leave more than a little of it bare, or fill what is open in it, as with a fern, a railing, a hand with spread fingers or a wheel, it throws its own picture instead: where the capsules differ from it by more than .35 of its area (a triangle's by .23, a hand's with its fingers spread by .4, a fern's by .8). It lies .04 of its size over what is under it. A limb of a figure keeps its capsules, since they bend with it.
 
+## Coloured glass (next, `c2/glass`)
+
+`through=` with a drawing of several colours is what an author will try first (palladion-architecture-design). No field of the package: a caster that names a `lamp` and is `inverse` may name a picture that isn't tinted, and its colours filter that lamp.
+
+- At a place the picture gives a colour `c` and an alpha `a`, premultiplied. As now, `a` of the light comes through. What comes is multiplied by `g`, the picture's own colour `c / a` in linear light, channel by channel; several such things one after another multiply.
+- A light that takes its colour from what it lies on multiplies its factor by `g` before it is encoded and held to 1; one with colours of its own (a palette) multiplies its encoded colour by `g` encoded.
+- The picture is drawn as any blurred picture is, with its colours, and not by what it covers alone; it may not hold what it shades. Its cells are encoded colours; alpha alone keeps the cells and the read it has now. Which of the two is one bit of the flat thing's words.
+- In Python: the picture is tinted where all fills are one grey, white among them (a pane's own white is no colour, and black panes are panes), and has its colours else. The warning goes.
+- **What stands higher than the drawing** (a head that pokes through its blinds, as `away=` is less than the form is high) takes the pattern straight from above, where today it takes all the light and a hard line lies round it: for a thing that takes one lamp, its height over a place is never less than nothing.
+
+What must be true: a church window on a wall and on a head beside the same drawing seen, by eye; the CPU and the shaders agree in the battery with random coloured casters; frames without glass cost what they do now.
+
 ## Not in the first build
 
-- **Coloured glass.** `through=` takes how much the drawing covers and not its colours. A drawing of several colours, or one that isn't white or grey, is warned of at the author's line, since a church window is what one would expect. It needs a lamp's colour per place in the kernel, where it is once a frame now: the same record, and the picture not `tinted`.
-- An edge that grows softer with the distance over a form that is deep. One blur for a film's lamp.
+- An edge that grows softer within one deep form: each figure and each wall has one softness, by how far its middle lies from the drawing.
 - One drawing that breaks over a wall and a floor. Two lamps, each with its own drawing.
 
 ## What must be true at the end
