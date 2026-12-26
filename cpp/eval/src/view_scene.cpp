@@ -669,7 +669,16 @@ bool check_views(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     const S::Node& n = t.node(at);
     bool shows = false;
     each_use(n, [&](std::uint32_t d) { shows = shows || (d < count && image[d]); });
-    if (shows && (!flat(n.kind_type()) || t.embedding[at] != S::Embedding::Screen)) fail(ir::code("VIEW_UNSUPPORTED"), "it shows a view in 3D; one on the screen is drawn so far");
+    if (const S::Surface* s = n.kind_as_Surface(); shows && s) {
+      using M = S::SurfaceMapKind;
+      for (const S::SurfaceMap* m : *s->maps()) {
+        if (!image[m->paint()->node()]) continue;
+        if (m->kind() == M::Normal || m->kind() == M::CoatNormal || m->kind() == M::Anisotropy)
+          fail(ir::code("VIEW_UNSUPPORTED"), std::string("a view is its ") + S::EnumNameSurfaceMapKind(m->kind()) + " image, which holds directions; a view shows colours, or a number at each place");
+        else if (m->kind() == M::Cut || m->alpha())
+          fail(ir::code("VIEW_UNSUPPORTED"), "a view cuts holes into it or says how opaque it is, and a view's picture is opaque all over");
+      }
+    } else if (shows && (!flat(n.kind_type()) || t.embedding[at] != S::Embedding::Screen)) fail(ir::code("VIEW_UNSUPPORTED"), "it shows a view and is a flat drawing in 3D; one on the screen or on a surface is drawn so far");
     else if (shows && t.stands[at]) fail(ir::code("VIEW_UNSUPPORTED"), "it shows a view in a layer that stands in the world; one on the screen is drawn so far");
     if (const S::Shader* s = n.kind_as_Shader(); s && s->textures())
       for (const S::ShaderTexture* x : *s->textures())

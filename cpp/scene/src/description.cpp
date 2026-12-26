@@ -263,6 +263,16 @@ std::vector<Section> sections(const FrameDescription& d) {
   return out;
 }
 
+bool says_numbers(schema::SurfaceMapKind k) {
+  using K = schema::SurfaceMapKind;
+  return k != K::Color && k != K::Emission && k != K::Sheen;
+}
+std::uint32_t map_of(const FrameDescription& d, const SurfaceMap& m) {
+  const auto at = std::ranges::find_if(d.maps, [&](const ViewMap& v) { return v.image == m.image && v.numbers == says_numbers(m.kind); });
+  if (at == d.maps.end()) throw std::invalid_argument("a surface shows a view that nobody has placed (render/source/views.h)");
+  return std::uint32_t(at - d.maps.begin());
+}
+
 bool lit(const Scene3& s) { return !s.lamps.empty() || !s.sky.dark() || !s.fill.dark() || !s.sent.places.empty() || s.picture; }
 
 bool rows_move(const Draw3& d) { return d.copied && (d.copied->places->steps > 1 || d.copied->below.size() > 1); }

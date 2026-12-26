@@ -19,6 +19,7 @@
 #include "palladion/render/exprnodes/form.h"
 #include "palladion/render/shapes/faces.h"
 #include "palladion/render/regions/counters.h"
+#include "palladion/render/pictures/map.h"
 #include "palladion/render/pictures/pictures.h"
 #include "palladion/render/regions/worker.h"
 #include "edge_step.h"

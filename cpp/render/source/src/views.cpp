@@ -9,10 +9,13 @@
 #include <tuple>
 #include <utility>
 
+#include <flatbuffers/flatbuffers.h>
+
 #include "palladion/graph/today.h"
 #include "palladion/render/coverage2d/paint.h"
 #include "palladion/scene/compose.h"
 #include "palladion/scene/hashes.h"
+#include "palladion/eval/resources.h"
 
 namespace palladion::render::source {
 namespace {
@@ -49,8 +52,114 @@ std::shared_ptr<const scene::FrameDescription> part_of(const scene::FrameDescrip
   return out;
 }
 
-PlacedViews place_views(std::shared_ptr<const scene::FrameDescription> frame, std::uint32_t width, std::uint32_t height) {
-  PlacedViews out{std::move(frame), {}};
+MeshSpreads::Spread MeshSpreads::of(const ir::Hash& mesh, int uv_set, const regions::ResourceFn& resources) {
+  const std::pair key{mesh, uv_set};
+  {
+    const std::lock_guard l(mutex_);
+    if (const auto it = kept_.find(key); it != kept_.end()) return it->second;
+  }
+  Spread out;
+  const auto bytes = resources(mesh);
+  const schema::MeshData* m = bytes.empty() ? nullptr : flatbuffers::GetRoot<schema::MeshData>(bytes.data());  // the package's, checked as it was opened
+  const auto* uvs = !m ? nullptr : uv_set ? m->uvs2() : m->uvs();
+  if (m && m->positions() && m->indices() && m->positions()->size()) {
+    const auto& p = *m->positions();
+    const auto& indices = *m->indices();
+    out.lo = out.hi = {p[0], p[1], p[2]};
+    for (std::uint32_t i = 0; i < p.size(); ++i) out.lo[i % 3] = std::min(out.lo[i % 3], p[i]), out.hi[i % 3] = std::max(out.hi[i % 3], p[i]);
+    double all = 0;
+    for (std::uint32_t i = 0; uvs && uvs->size() && i + 2 < indices.size(); i += 3) {
+      std::array<std::array<double, 3>, 2> side;
+      std::array<std::array<double, 2>, 2> over;
+      for (std::uint32_t k = 0; k < 2; ++k) {
+        for (std::uint32_t a = 0; a < 3; ++a) side[k][a] = p[3 * indices[i + 1 + k] + a] - p[3 * indices[i] + a];
+        for (std::uint32_t a = 0; a < 2; ++a) over[k][a] = (*uvs)[2 * indices[i + 1 + k] + a] - (*uvs)[2 * indices[i] + a];
+      }
+      const double det = over[0][0] * over[1][1] - over[1][0] * over[0][1];
+      if (!(std::fabs(det) > 0)) continue;
+      const std::array<double, 3> n{side[0][1] * side[1][2] - side[0][2] * side[1][1], side[0][2] * side[1][0] - side[0][0] * side[1][2], side[0][0] * side[1][1] - side[0][1] * side[1][0]};
+      const double area = std::hypot(n[0], n[1], n[2]);
+      const auto along = [&](double a, double b) { return std::hypot(side[0][0] * a + side[1][0] * b, side[0][1] * a + side[1][1] * b, side[0][2] * a + side[1][2] * b) / std::fabs(det); };
+      out.u += area * along(over[1][1], -over[0][1]), out.v += area * along(-over[1][0], over[0][0]), all += area;
+    }
+    if (all > 0) out.u /= all, out.v /= all;
+  }
+  const std::lock_guard l(mutex_);
+  if (kept_.size() >= 4096) kept_.clear();
+  return kept_.insert_or_assign(key, out).first->second;
+}
+
+namespace {
+/// Pixels that the unit of a view's own space takes on the frame where a draw shows it nearest, about; 0 where nobody can say.
+double seen_at(const scene::FrameDescription& d, const scene::Draw3& draw, const scene::SurfaceMap& m, std::uint32_t height, const OnSurfaces& on) {
+  if (draw.copied) return 0;  // a table's rows say where
+  MeshSpreads::Spread s;
+  if (draw.kind == scene::Draw3::Kind::Mesh) {
+    s = on.meshes.of(draw.mesh, m.uv_set, on.resources);
+  } else if (draw.kind == scene::Draw3::Kind::Kernel) {
+    const auto box = on.about ? on.about(draw.kernel, 0) : std::nullopt;
+    if (!box) return 0;
+    for (std::size_t a = 0; a < 3; ++a) s.lo[a] = (*box)[a], s.hi[a] = (*box)[3 + a];
+    s.u = s.v = std::hypot(s.hi[0] - s.lo[0], s.hi[1] - s.lo[1], s.hi[2] - s.lo[2]) / 1.5;  // which it made larger by half
+  }
+  const auto& a = m.to_image;  // from u and v; and so back
+  const double det = double(a[0]) * a[3] - double(a[1]) * a[2];
+  const double wide = std::hypot(s.u * a[3], s.v * a[1]) / std::fabs(det), tall = std::hypot(s.u * a[2], s.v * a[0]) / std::fabs(det);
+  if (!(s.u > 0 && s.v > 0) || !std::isfinite(wide) || !std::isfinite(tall) || draw.model.empty()) return 0;
+  const scene::CameraStep& c = d.view->steps[d.view->steps.size() / 2];
+  const scene::Mat4 to_world = scene::seen_from(draw.model[draw.model.size() / 2], d.scene3->origin);
+  const auto& v = c.view_from_world;
+  double nearest = INFINITY, large = 0;
+  for (std::size_t k = 0; k < 8; ++k) {
+    std::array<double, 3> p{k & 1 ? s.hi[0] : s.lo[0], k & 2 ? s.hi[1] : s.lo[1], k & 4 ? s.hi[2] : s.lo[2]}, w{};
+    for (std::size_t r = 0; r < 3; ++r) w[r] = to_world[r] * p[0] + to_world[4 + r] * p[1] + to_world[8 + r] * p[2] + to_world[12 + r];
+    nearest = std::min(nearest, -(v[2] * w[0] + v[6] * w[1] + v[10] * w[2] + v[14]));
+  }
+  for (std::size_t k = 0; k < 3; ++k) large = std::max(large, std::hypot(double(to_world[4 * k]), double(to_world[4 * k + 1]), double(to_world[4 * k + 2])));
+  const double a_metre = height / (c.projection == schema::Projection::Orthographic ? double(c.ortho_height) : 2 * std::tan(double(c.vertical_fov) / 2) * std::max({nearest, double(c.near), 1e-6}));
+  const double out = large * a_metre * std::max(wide / m.view->size[0], tall / m.view->size[1]);
+  return std::isfinite(out) ? out : 0;
+}
+
+/// Puts the maps of the views that surfaces show among what is shown.
+void place_maps(PlacedViews& out, std::uint32_t width, std::uint32_t height, const OnSurfaces& on) {
+  const scene::FrameDescription& d = *out.frame;
+  struct Of {
+    std::shared_ptr<const scene::ViewUse> view;
+    double most = 0;         // seen_at
+    bool as[2] = {};         // as colours; as numbers
+    bool unknown = false;
+  };
+  std::map<ir::Hash, Of> all;
+  if (d.scene3)
+    for (const auto& placed : d.scene3->runs)
+      for (std::size_t i = 0; placed.run->images && i < placed.run->draws.size(); ++i)
+        for (const scene::Draw3& draw = placed.run->draws[i]; const scene::SurfaceMap& m : draw.maps) {
+          if (!m.view) continue;
+          Of& o = all[m.image];
+          o.view = m.view, o.as[scene::says_numbers(m.kind)] = true;
+          const double at = seen_at(d, draw, m, height, on);
+          o.most = std::max(o.most, at), o.unknown = o.unknown || !(at > 0);
+        }
+  if (all.empty()) return;
+  auto frame = std::make_shared<scene::FrameDescription>(d);
+  for (const auto& [image, o] : all) {
+    const double w = o.view->size[0], h = o.view->size[1];
+    const double whole = std::max(height / h, width / w);  // as large as the frame
+    const double most = o.unknown ? std::max(o.most, whole) : o.most;
+    const double by = whole * std::exp2(std::clamp(std::ceil(2 * std::log2(most / whole) - 1e-3) / 2, -8., 1.));
+    const auto side = [](double v) { return std::uint32_t(std::clamp(std::round(v), 4., 16384.)); };
+    const std::uint32_t across = side(by * w), down = side(by * h);
+    for (const bool numbers : {false, true})
+      if (o.as[numbers]) frame->maps.push_back({image, numbers, across, down, o.view}), out.maps.push_back(std::uint32_t(out.shown.size()));
+    out.shown.push_back({o.view->frame, across, down});
+  }
+  out.frame = std::move(frame);
+}
+}  // namespace
+
+static PlacedViews place_on_screen(std::shared_ptr<const scene::FrameDescription> frame, std::uint32_t width, std::uint32_t height) {
+  PlacedViews out{std::move(frame), {}, {}};
   const scene::FrameDescription& d = *out.frame;
   std::vector<std::shared_ptr<const scene::OverlayStep>> steps = d.overlay;
   const std::size_t in_frame = steps.size();
@@ -161,6 +270,12 @@ PlacedViews place_views(std::shared_ptr<const scene::FrameDescription> frame, st
     }
   }
   out.frame = std::move(placed);
+  return out;
+}
+
+PlacedViews place_views(std::shared_ptr<const scene::FrameDescription> frame, std::uint32_t width, std::uint32_t height, const OnSurfaces& on) {
+  PlacedViews out = place_on_screen(std::move(frame), width, height);
+  place_maps(out, width, height, on);
   return out;
 }
 

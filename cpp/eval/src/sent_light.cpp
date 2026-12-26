@@ -309,6 +309,14 @@ class Gatherer {
     const PaintPrep& paint = *map.paint;
     if (!paint.image || !(std::fabs(paint.place[0] * paint.place[3] - paint.place[1] * paint.place[2]) > 0)) return nullptr;
     const bool light = map.kind == S::SurfaceMapKind::Color || map.kind == S::SurfaceMapKind::Emission;
+    if (paint.footage != 0xFFFFFFFFu) {  // a video or a view, whose pictures are other ones at every moment: a middle grey, as one is on average
+      if (!light) return nullptr;
+      auto& held = pictures_[{ir::Hash{}, true}];
+      if (!held) held = std::make_shared<Picture>(Picture{1, 1, {{.18f, .18f, .18f, 1}}});
+      auto on = std::make_shared<Pressed>();
+      on->picture = held;
+      return on;
+    }
     auto& held = pictures_[{paint.data, light}];
     if (!held) {
       const auto bytes = evaluator_.resource(paint.data);

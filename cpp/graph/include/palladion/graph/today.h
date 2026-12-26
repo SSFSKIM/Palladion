@@ -137,14 +137,18 @@ struct TodayRoots {
   /// Of its sums, the first so many: a part of the picture, which nobody is shown (cpp/render/source/sums.h). ~0: all of them.
   std::uint32_t sums = ~0u;
   std::function<NodeRef(GraphBuilder&, const std::vector<Input>& formulas)> traced{};
-  /// The pictures of the views that the overlay shows (scene::ViewUse), in the order that its paints count them: each a graph
+  /// The pictures of the views that the frame shows (scene::ViewUse), those of the overlay in the order that its paints count them: each a graph
   /// of its own frame, whose contexts follow one another from 1 on.
   struct View {
     const Graph* graph = nullptr;
     std::uint32_t contexts = 1;
     std::array<std::uint32_t, 2> extent{};  // Node::extent
+    bool on_surfaces = false;               // the overlay shows it not; such come last
   };
   std::vector<View> views{};
+  /// Adds the maps of those that surfaces show (FrameDescription::maps), given all of the views' pictures: every reader of the
+  /// frame's surfaces reads them after the surfaces that are made for the frame.
+  std::function<std::vector<NodeRef>(GraphBuilder&, std::span<const NodeRef> views)> maps{};
 };
 using GraftedView = TodayRoots::View;
 /// Whether a draw of the step is painted by a view.
