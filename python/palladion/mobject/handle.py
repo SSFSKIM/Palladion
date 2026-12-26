@@ -467,7 +467,8 @@ class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin):
         reach lower: an object of it, `foot=heel`, or a place, as they are on the first frame; on a painted ground also two,
         `foot=(left, right)`, followed at every moment. For one drawn with its 0
         where it stands, `foot=P.ORIGIN`. `above`: with `at`, so high over the ground, a bird or a picture on a wall; it hangs there, and
-        the ground hides what of it is lower.
+        the ground hides what of it is lower. So `above=0` is for what is painted down past the ground, as a sky or a far shore: without
+        it that lower part is drawn over the ground in front.
         One who stands `at` a place walks: straight there, `scene.play(boy.animate.stand_on(square, at=(5, 20)))`; along a way drawn as
         the ground is, from above, `P.MoveAlongPath(boy, P.Circle(2).move_to(table))`; or by values, `at=(x.value, y.value)`."""
         from .planes import stand_on
