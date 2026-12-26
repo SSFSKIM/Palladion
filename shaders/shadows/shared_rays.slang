@@ -36,12 +36,12 @@ struct Push<Lights, Rows, Blocks> {
     uint* rest;    // of a pixel's other surfaces, by Surface::index: the light
     uint* spare;   // of the same: `width`, and the two words of `between`. And after those what glass lets by (letsAt)
     uint4* others;  // Surfaces::rest
+    uint2 part;     // where a part of the pass begins (firstRow, inList)
     // Textures, as a pass has them: to read alone, or to write.
     Lights light;    // the lamps' shares
     Rows between;    // of the filter's first pass, by row: the light, and how many rays it stands for (Row); where rays are asked,
                      // the product of engine.copies (trace.slang)
     Lights width;    // of the edge that the first ray met, by lamp; once a tile has asked more, how much light its rays stand for
-    uint2 part;      // where a part of the pass begins (firstRow, inList)
     Blocks blocks;   // by 4 x 4: Block
     CastScene glass;  // what casts and is translucent, apart, where anything is
     CastScene scene;  // what is opaque

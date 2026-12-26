@@ -26,7 +26,7 @@ constexpr U kLight = view3d::LampSharesLight, kRest = view3d::LampSharesRest;
 // shared_rays.slang's.
 struct Push {
   A frame, tiles, own, rest, spare, others;
-  A light, between, width, part, blocks;
+  A part, light, between, width, blocks;
   A glass, scene, k, s, more;
 };
 static_assert(sizeof(Push) == 128 && sizeof(Push) == shaders::push::shared_rays::g::size && sizeof(Push) <= gpu::kPushBytes);
