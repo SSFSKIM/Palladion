@@ -1567,7 +1567,7 @@ Vec Stage::gathered(const Spot& from, const Vec& along, double density, const Ve
       else left = glint = glint / by;
     }
     const Eye eye = ahead(s, way, met, clears, matte);
-    if (largest(glint) > 0) light += glint * lamps_by_themselves(s, {s.start(way), way}, eye, point, k), k += 5;
+    if (!in_way_.empty() && largest(glint) > 0) light += glint * lamps_by_themselves(s, {s.start(way), way}, eye, point, k), k += 5;
     // Of what is see-through one thing is met, as often as it is opaque.
     const Pair luck = point.pair(k++);
     double u = luck.a;
