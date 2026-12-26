@@ -4754,8 +4754,12 @@ TEST(TraceLoop, AFrameKeepsForARetryWhereItsShotIsNotSettled) {
     std::uint64_t charge = 0;
     std::uint32_t again = 0;
     for (const ShotRig::Made& x : w.of(1)) {
-      if (x.retry) again += 1, EXPECT_EQ(x.kept, kept[x.pos]) << "a retry goes as its attempt does";
-      else kept[x.pos] = x.kept, charge = std::max(charge, x.charge);
+      if (x.retry) {
+        ++again;
+        EXPECT_EQ(x.kept, kept[x.pos]) << "a retry goes as its attempt does";
+      } else {
+        kept[x.pos] = x.kept, charge = std::max(charge, x.charge);
+      }
     }
     EXPECT_GE(again, 1u);
     if (tight) {
