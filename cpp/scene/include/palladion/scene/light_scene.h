@@ -33,7 +33,8 @@ struct Strays {
     bool lamp = false;
     /// At every instant between: how far from the nearer of its places at the two ends any point of it is, at most, in the scene's lengths.
     /// Of a lamp it is what lies one length before it, so that a turn counts; of one far away that alone.
-    /// Infinite where that is not known, or it isn't there all along or changes its shape, for the reason `why`.
+    /// Of what changes its shape it is the length of the box that holds it at three instants, and `why` says so. Infinite where it is
+    /// not known or the thing isn't there all along, for the reason `why`.
     double astray = 0;
     eval::Bounds box;  // of all that it goes through, in the world; empty where not known
     std::string why;

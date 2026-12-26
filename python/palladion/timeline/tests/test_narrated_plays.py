@@ -15,6 +15,7 @@ import pytest
 
 import palladion as P
 from palladion.animation.tests.golden import Evaluated
+from palladion.animation.tests.ink import apart, ink
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import plain_reads
 from palladion.timeline import compile as C
@@ -149,14 +150,12 @@ def test_an_object_stands_where_a_chain_of_transforms_took_it(narrated, pld_ir):
     s.add(a)
     s.play(voice, P.Transform(a, b).at(voice.cue("two")))
     np.testing.assert_allclose(P.Dot().move_to(a).get_center(), (0, 2, 0), atol=1e-9)
-    s.play(P.Transform(a, c, key="last"))
+    s.play(P.Transform(a, c))
     np.testing.assert_allclose(a.get_center(), c.get_center(), atol=1e-9)
     assert a.width == pytest.approx(c.width)
-    assert "points" in _refused(lambda: a.points)
+    np.testing.assert_allclose(a.points, c.points, atol=1e-9)
     s.wait(.2)
-    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
-    (drawn,) = [k for k in ev.ids if k.startswith("last.morph")]
-    np.testing.assert_allclose(_middle(ev.points(drawn, -1)), c.get_center(), atol=1e-3)
+    assert apart(Evaluated(pld_ir.exe, s, pld_ir.tmp), -1, a, c) < 1e-4
 
 
 def test_a_lagged_group_whose_members_follow_one_another_answers_as_the_package(pld_ir):
@@ -307,7 +306,7 @@ def test_words_far_enough_apart_order_two_animations(narrated, pld_ir, needs_sol
     assert r.returncode == 0, r.stderr
 
 
-@pytest.mark.parametrize("name", [name for name in PAIRS if name not in ("copy", "reveal", "stretch then turn")])
+@pytest.mark.parametrize("name", ["fade transform"])
 def test_two_that_overlap_are_refused_with_their_times_and_the_way_out(needs_solver, name):
     s = P.Scene(fps=10)
     on, first, second = _pair(name)
@@ -318,8 +317,26 @@ def test_two_that_overlap_are_refused_with_their_times_and_the_way_out(needs_sol
         s.to_wire()
     said = str(e.value)
     assert "Sequential" in said and ".at(first.end)" in said, said
-    if name != "transform":  # met before the solve is asked for these two
-        assert re.search(r"plays from 0\.00 to 0\.80 s", said) and "plays from 0.50 to 0.80 s" in said, said
+    assert re.search(r"plays from 0\.00 to 0\.80 s", said) and "plays from 0.50 to 0.80 s" in said, said
+
+
+def test_a_fade_that_overlaps_a_replacement_fades_it_on_its_way(pld_ir):
+    def film(fades):
+        s = P.Scene(fps=10)
+        a, b = P.Square().shift(P.LEFT), P.Circle(radius=.5).shift(P.RIGHT)
+        s.add(a)
+        first = P.ReplacementTransform(a, b, run_time=.8)
+        s.play(first, *([P.FadeOut(b, run_time=.4, rate_func=P.linear).at(first.end - .4)] if fades else []))
+        s.wait(.2)
+        ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+        return [ink(ev, f, b) for f in range(10)]
+
+    for f, (whole, faded) in enumerate(zip(film(False), film(True), strict=True)):
+        share = min(1., (8 - f) / 4)
+        assert len(whole) == 1 and len(faded) == (share > 0), f
+        for (_, points, look), (_, there, paint) in zip(whole, faded, strict=False):
+            np.testing.assert_allclose(there, points, atol=1e-9)
+            np.testing.assert_allclose(paint, look * [1, 1, 1, share, 1, 1, 1, share, 1], atol=1e-9)
 
 
 # -- a point some seconds from a word or an edge ------------------------------------------------

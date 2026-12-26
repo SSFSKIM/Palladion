@@ -88,7 +88,7 @@ void csBetween(uint3 tile : SV_DispatchThreadID) {
         Spot spot = {};
         spot.at = at, spot.flat = flat, spot.normal = flat;
         const float3 large = max(abs(at), abs(here));
-        spot.off = max(kBits * max(large.x, max(large.y, max(large.z, s.depth))), kAside * find->camera.pixel * (find->camera.perspective != 0.0 ? s.depth : 1.0));
+        spot.off = max(kBits * max(large.x, max(large.y, max(large.z, s.depth))), s.lift * find->camera.pixel * (find->camera.perspective != 0.0 ? s.depth : 1.0));
         spot.lift = flat * spot.off;
         const uint pixel = pixelIn(size().x, px);
         for (uint m = lamps & ~found; m != 0u; m &= m - 1u) {

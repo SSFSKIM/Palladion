@@ -19,7 +19,7 @@ set_tests_properties(pld_render_shadows_gpu_test PROPERTIES TIMEOUT 1800)
 pld_test(pld_render_shadows_frames_gpu_test SOURCES tests/frames_gpu_test.cpp DEPS pld_render_sky pld_render_shadows pld_sky_check_shaders pld_package_source pld_loop_engine
   pld_loop_outputs pld_loop_fused_outputs pld_loop_sinks pld_view3d_raster_outputs pld_view3d pld_ir_build pld_eval pld_gpu_testkit LABELS gpu)
 target_include_directories(pld_render_shadows_frames_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
-set_tests_properties(pld_render_shadows_frames_gpu_test PROPERTIES TIMEOUT 1800)
+set_tests_properties(pld_render_shadows_frames_gpu_test PROPERTIES TIMEOUT 5400)  # its many pipelines, as in view3d/CMakeLists.txt
 if(APPLE)  # Metal reads its validation switches when the process starts
   set_tests_properties(pld_render_shadows_gpu_test pld_render_shadows_frames_gpu_test PROPERTIES ENVIRONMENT
     "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")

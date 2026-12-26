@@ -37,6 +37,7 @@
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/glow.h"
 #include "palladion/render/view3d/layers.h"
+#include "palladion/render/view3d/lines.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/meter.h"
 #include "palladion/render/view3d/raster_outputs.h"
@@ -87,6 +88,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
   rows::register_kind(r);
   shapes::register_kind(r), shapes::register_shapes(r);
   view3d::register_copies_kind(r), view3d::register_copies(r);
+  view3d::register_lines_kind(r), view3d::register_lines(r);
   graph::register_engine_forms(r);
   graph::register_graph_tuning(r);
   view3d::register_bodies(r);
@@ -133,6 +135,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
 std::shared_ptr<const graph::RegistrySnapshot> add_kernels(const graph::RegistrySnapshot& base,
                                                            std::shared_ptr<const exprnodes::Package> formulas) {
   graph::Registry r(base);
+  view3d::register_surfaces_kernels(r, *formulas);
   exprnodes::add_kernel_evaluator(r, std::move(formulas));
   return r.freeze();
 }
@@ -289,6 +292,8 @@ loop::EngineJob make_job(gpu::Device& device, const ir::Hash& build, std::string
   Parts with = parts;
   with.rays = device.facts().rays.enabled;
   job.registry = make_registry(device.deviceClass(), with);
+  if (parts.formulas) job.registry = add_kernels(*job.registry, parts.formulas);
+  if (parts.shaders) job.registry = add_shaders(*job.registry, parts.shaders);
   job.preset = make_preset(preset, *job.registry, device, change);
   job.pipelines = warm_pipelines(*job.registry, *job.preset, device);
   job.renderEpoch = render_epoch(build, *job.registry, device);
