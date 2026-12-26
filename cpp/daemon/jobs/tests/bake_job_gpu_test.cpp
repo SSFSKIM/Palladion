@@ -210,6 +210,29 @@ TEST(BakeJob, TwoThatAreAlikeAreWorkedOutOnce) {
   EXPECT_EQ(s.drawn(flag.cloth), s.drawn(second));
 }
 
+TEST(BakeJob, WhatIsLetGoFallsOnWhatStandsAndLiesThere) {
+  Studio s;
+  palladion::eval::test::Blocks blocks(2, 40, 6);
+  EXPECT_EQ(s.build(blocks).bakes()->Get(0)->called()->str(), "Loose");
+  const auto& r = s.bake();
+  ASSERT_TRUE(r.whole()) << diagnostics(r.outcome());
+  EXPECT_EQ(s.build(blocks).bakes()->Get(0)->done(), 41u);
+  std::ifstream in(s.pkg, std::ios::binary);
+  const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), {});
+  ir::Diagnostics d;
+  const auto c = ir::parse_container(bytes, ir::Verify::Full, d);
+  const auto e = palladion::eval::SceneEvaluator::create(*c, d);
+  ASSERT_TRUE(e);
+  const auto high = [&](std::size_t block, double frame) { return e->evaluate(std::int64_t(frame * double(blocks.frame))).nodes[blocks.blocks[block]].world[14]; };
+  EXPECT_NEAR(high(1, 5), .4, 1e-6);
+  const double t = 3 / 30.;
+  EXPECT_NEAR(high(1, 9), .4 - 9.81 * t * t / 2, 2e-3);
+  EXPECT_NEAR(high(1, 9.5), .4 - 9.81 * (3.5 / 30) * (3.5 / 30) / 2, 2e-3) << "between two samples too";
+  EXPECT_NEAR(high(0, 40), .1, 3e-4);
+  EXPECT_NEAR(high(1, 40), .3, 3e-4);
+  EXPECT_EQ(high(1, 38), high(1, 40)) << "and rests";
+}
+
 TEST(BakeJob, AClothTornApartSaysWhenAndKeepsWhatWasSound) {
   Studio s;
   Flag flag(s.start(), 64, 12, 0);
