@@ -42,6 +42,13 @@ class Smooth:
         self.low, self.cell = np.asarray(low, float), float(cell)
         self._by = [ndimage.spline_filter(v, order=3, mode="nearest") for v in np.moveaxis(values, -1, 0)]
 
+    @classmethod
+    def told(cls, low: np.ndarray, cell: float, by: np.ndarray) -> "Smooth":
+        """One of the numbers that another keeps, `by` its `_by` side by side."""
+        out = object.__new__(cls)
+        out.low, out.cell, out._by = np.asarray(low, float), float(cell), list(np.ascontiguousarray(np.moveaxis(by, -1, 0)))
+        return out
+
     def __call__(self, points) -> np.ndarray:
         from scipy import ndimage
 

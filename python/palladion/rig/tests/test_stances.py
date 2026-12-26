@@ -1,0 +1,265 @@
+"""A figure drawn in several stances and from several sides (`rig.stances`, `rig.staging`, `rig.passing`, `rig.views`)."""
+
+from __future__ import annotations
+
+import math
+import warnings
+
+import numpy as np
+import pytest
+
+import palladion as P
+from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401
+from palladion.rig.pose import Pose
+from palladion.rig.stances import AROUND, own_stance, stance
+
+from .test_figure import place, values, watched
+
+STANDS = {"hips": (0, 1.5), "chest": (0, 2.4), "neck": (0, 2.8), "head": (.05, 3.0), "right hip": (0, 1.45), "right knee": (.03, .8), "right foot": (0, .15), "right toe": (.3, 0)}
+CHAINS = {"back": "hips chest neck head", "leg": "hips hip knee foot toe"}
+#: Seated on a low chair: the thighs lie, the shins stand.
+SEATED = {"hips": (-.5, .8), "chest": (-.45, 1.7), "neck": (-.4, 2.1), "head": (-.33, 2.3), "knee": (.15, .82), "foot": (.12, .15), "toe": (.42, 0)}
+#: And between the two, well forward.
+BENDS = {"hips": (-.28, 1.18), "chest": (-.05, 2.04), "neck": (.05, 2.42), "head": (.15, 2.6), "knee": (.12, .81), "foot": (.05, .15), "toe": (.35, 0)}
+COATS = {"stand": [(-.3, .7), (.3, .7), (.25, 2.7), (-.25, 2.7)], "sit": [(-.8, .7), (.3, .6), (.3, 1.05), (-.15, 2.0), (-.65, 2.0)], "bend": [(-.55, .7), (.25, .65), (.3, 1.6), (.2, 2.35), (-.3, 2.35)]}
+
+
+def sitter(*stances: str, coats=None, on="back", good=None, alive=0.0, **more) -> P.Rig:
+    g = P.Rig(joints=STANDS, chains=CHAINS, sides=("leg",), profile="right", alive=alive)
+    for name in stances:
+        g.drawn(name, {"sit": SEATED, "bend": BENDS}[name], good=good, **more)
+    coats = coats or {n: P.Polygon(*((x, y, 0) for x, y in COATS[n]), color=P.WHITE, fill_opacity=1, stroke_width=0, key=n) for n in ("stand", *stances)}
+    if stances:
+        g.add(P.Drawings(coats), on=on, name="coat")
+        for n, one in g._staged["coat"].part._ones.items():
+            one.node.key = f"{n} there"
+    return g
+
+
+def seen(frame: dict, g: P.Rig, part="coat") -> dict[str, float]:
+    """How much of each of its drawings is there."""
+    out = {}
+    for n in g._staged[part].part._ones:
+        node = frame[f"{n} there"]
+        out[n] = float.fromhex(node["properties"]["layer_opacity"][0]) if node["visible"] else 0.0
+    return out
+
+
+def outline(frame: dict, h) -> np.ndarray:
+    return np.array([float.fromhex(v) for v in frame[h[0].node.key if len(h) else h.node.key]["geometry"]["points"]]).reshape(-1, 2)
+
+
+def played(scene, g, tmp, pld, *joints) -> tuple[list[dict], dict[str, np.ndarray]]:
+    dots = watched(scene, *(g[j] for j in joints))
+    frames = values(scene, tmp, pld)
+    return frames, {j: np.array([place(f, k) for f in frames]) for j, k in zip(joints, dots)}
+
+
+JOINTS = ("hips", "chest", "head", "right knee", "left foot", "right toe")
+
+
+@pytest.mark.parametrize("on", ["back", "head chest hips right knee", ("chest", "hips", "right knee", "head")])
+def test_in_its_own_stance_a_drawing_is_as_it_was_drawn(pld_ir, tmp_path, on) -> None:  # noqa: F811
+    g = sitter("sit", on=on)
+    s = P.Scene(fps=24)
+    s.add(g)
+    s.play(P.Act(g, {.8: "sit"}))
+    s.wait(.3)
+    frames, at = played(s, g, tmp_path, pld_ir, *JOINTS)
+    for j in JOINTS:
+        assert np.allclose(at[j][-1], SEATED.get(j.split()[-1], SEATED.get(j)), atol=1e-6), j
+    coat = g._staged["coat"].part._ones
+    assert seen(frames[0], g) == {"stand": 1.0, "sit": 0.0} and seen(frames[-1], g) == {"stand": 0.0, "sit": 1.0}
+    for f, n in ((frames[0], "stand"), (frames[-1], "sit")):
+        p = outline(f, coat[n])
+        for corner in COATS[n]:
+            assert np.linalg.norm(p - corner, axis=1).min() < 2e-4, (n, corner)
+
+
+def test_both_drawings_are_one_shape_where_they_change_places(pld_ir, tmp_path) -> None:  # noqa: F811
+    g = sitter("sit")
+    s = P.Scene(fps=24)
+    s.add(g)
+    s.play(P.Act(g, {1.5: "sit"}))
+    frames, _ = played(s, g, tmp_path, pld_ir)
+    one, two = (g._staged["coat"].part._ones[n] for n in ("stand", "sit"))
+    change = next(i for i, f in enumerate(frames) if seen(f, g)["sit"] > 0)
+    a, b = outline(frames[change], one), outline(frames[change], two)
+    far = lambda p, q: max(np.linalg.norm(q - x, axis=1).min() for x in p[::3])  # noqa: E731
+    dense = lambda p: np.concatenate([np.linspace(u, v, 40) for u, v in zip(p, np.roll(p, -1, 0))])  # noqa: E731
+    assert far(a, dense(b)) < .08 and far(b, dense(a)) < .08, "of a coat 2 high"
+
+
+def test_what_is_seen_changes_once_and_does_not_hover(pld_ir, tmp_path) -> None:  # noqa: F811
+    """Down past the middle and half back, slowly, then all the way up: down it changes past the middle, and it waits until the figure is as far past it the other way."""
+    g = sitter("sit")
+    s = P.Scene(fps=24)
+    s.add(g)
+    half = {k: v * .52 if k[1] != "stretch" else 1 + (v - 1) * .52 for k, v in g.pose("sit").items() if k[1] in ("turn", "swing", "stretch", "x", "y")}
+    s.play(P.Act(g, {1: "sit", 3: Pose({**dict(g.pose("sit")), **half}, g._controls, g), 5: g.rest}))
+    frames, _ = played(s, g, tmp_path, pld_ir)
+    sits = np.array([seen(f, g)["sit"] for f in frames])
+    stands = np.array([seen(f, g)["stand"] for f in frames])
+    assert np.all(np.maximum(sits, stands) == 1.0), "one of the two is always whole, so nothing is seen through"
+    on = sits >= stands
+    assert np.count_nonzero(np.diff(on.astype(int))) == 2
+    both = (sits > 0) & (stands > 0)
+    assert both.sum() <= 2 * math.ceil(.25 * 24)
+
+
+def test_three_stances_go_from_each_to_the_next(pld_ir, tmp_path) -> None:  # noqa: F811
+    g = sitter("sit", "bend")
+    c = g._choosers["coat"]
+    named = {frozenset((c.names[i], c.names[k])) for i, k in c.pairs}
+    assert named == {frozenset((None, "bend")), frozenset(("bend", "sit"))}, "the third lies between the two"
+    s = P.Scene(fps=24)
+    s.add(g)
+    s.play(P.Act(g, {1: "bend", 2: "sit"}))
+    frames, _ = played(s, g, tmp_path, pld_ir)
+    order = [max(seen(f, g), key=seen(f, g).get) for f in frames]
+    assert list(dict.fromkeys(order)) == ["stand", "bend", "sit"] and np.count_nonzero(np.array(order[1:]) != np.array(order[:-1])) == 2
+
+
+def test_the_authors_word_wins_and_moves_no_joint(pld_ir, tmp_path) -> None:  # noqa: F811
+    said, joints = {}, {}
+    for word in (None, "sit", "stand"):
+        g = sitter("sit")
+        s = P.Scene(fps=24)
+        s.add(g)
+        s.play(P.Act(g, {.05: {"coat": word}, 1.2: "sit"} if word else {1.2: "sit"}))
+        frames, at = played(s, g, tmp_path, pld_ir, *JOINTS)
+        said[word], joints[word] = [max(seen(f, g), key=seen(f, g).get) for f in frames], at
+    assert set(said["stand"]) == {"stand"} and set(said["sit"][8:]) == {"sit"} and len(set(said[None])) == 2
+    for j in JOINTS:
+        assert np.array_equal(joints[None][j], joints["stand"][j]) and np.array_equal(joints[None][j], joints["sit"][j]), j
+
+
+def test_what_is_said_beside_a_stance_is_from_there() -> None:
+    g = sitter("sit")
+    sit, more = g.pose("sit"), g.pose("sit", {"chest": .3, "back": {"stretch": .8}, "head": -.2})
+    assert more["chest", "turn"] == pytest.approx(sit["chest", "turn"] + .3) and more["chest", "stretch"] == pytest.approx(.8 * sit["chest", "stretch"])
+    assert (sit | {"chest": .3})["chest", "turn"] == .3
+    with pytest.raises(TypeError, match="for a stance"):
+        g.pose({"chest": .1}, {"head": .2})
+
+
+def test_a_drawing_made_for_a_pose() -> None:
+    g = P.Rig(joints=STANDS, chains=CHAINS, sides=("leg",), profile="right")
+    g.drawn("nods", made_for={"chest": -.6})
+    st = g._stances["nods"]
+    assert st.by == ("chest",) and np.allclose(st.rest["neck"], (.4 * math.sin(.6), 2.4 + .4 * math.cos(.6))) and np.allclose(st.rest["hips"], STANDS["hips"])
+    assert g.pose("nods")["chest", "turn"] == pytest.approx(-.6)
+    g.drawn("sit", SEATED, made_for="right knee")
+    assert g._stances["sit"].by == ("right knee",)
+    for wrong, text in ((dict(made_for={"hips": {"shift": (0, -.4)}}), "the feet stay where they stand"), ({}, "say where the joints are")):
+        with pytest.raises(ValueError, match=text):
+            g.drawn("x", **wrong)
+
+
+@pytest.mark.parametrize("good, at", [(None, .5), (.3, .3)])
+def test_how_far_a_stance_holds(good, at) -> None:
+    g = sitter("sit")
+    c = g._choosers["coat"]
+    c.stances[1] = stance("sit", g.skeleton, {n: p for n, p in SEATED.items() if n in g.skeleton.rest}, {}, None, good)
+    assert c.changes_at(1, 0) == pytest.approx(at) and c.changes_at(0, 1) == pytest.approx(1 - at)
+
+
+def test_drawings_with_the_same_points_are_mixed(pld_ir, tmp_path) -> None:  # noqa: F811
+    """A round belly that presses out as she sits: no exchange, each point is so much of each."""
+    round_ = lambda wide: P.Ellipse(width=wide, height=1.2, color=P.WHITE, fill_opacity=1, stroke_width=0, key="belly")  # noqa: E731
+    g = sitter("sit", coats={"stand": round_(.6).move_to((0, 2, 0)), "sit": round_(.9).move_to((-.45, 1.3, 0))})
+    s = P.Scene(fps=24)
+    s.add(g)
+    s.play(P.Act(g, {1.0: "sit"}))
+    frames, _ = played(s, g, tmp_path, pld_ir)
+    path = g._bending[-1]
+    assert path.node.key == "belly"
+    wide = np.array([np.ptp(outline(f, path)[:, 0]) for f in frames])
+    assert wide[0] == pytest.approx(.6, abs=.01) and wide[-1] == pytest.approx(.9, abs=.01)
+    assert np.abs(np.diff(wide)).max() < .06, "it goes from the one to the other and never jumps"
+
+
+def test_the_build_says_which_drawing_is_missing() -> None:
+    star = P.Star(n=5, outer_radius=1.2, inner_radius=.3, color=P.WHITE, fill_opacity=1, stroke_width=0).move_to((-.3, 1.4, 0))
+    bar = P.Rectangle(width=.15, height=1.4, color=P.WHITE, fill_opacity=1, stroke_width=0).move_to((0, 2, 0))
+    with pytest.warns(UserWarning, match=r"'stand' and 'sit' of its 'coat' are too far .* One is missing between them, .*`drawn\("):
+        sitter("sit", coats={"stand": bar, "sit": star})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        sitter("sit")
+
+
+def test_where_an_act_is_farthest_from_any_drawing() -> None:
+    g = sitter("sit")
+    first, *_ = g.farthest({1: "sit"}, count=1)
+    assert .3 < first.time < .7 and first.places["right knee"][0] > .1 and first.far > .05
+    g.drawn("bend", first.places)
+    assert g.farthest({1: "sit"}, count=1)[0].far < .6 * first.far
+
+
+# -- seen from several sides --------------------------------------------------------------------------
+
+ASIDE = {"right hip": .2, "right knee": .22, "right foot": .22, "right toe": .24}
+
+
+def side(j: str, turn: float) -> tuple[float, float]:
+    x, y = STANDS.get(j) or STANDS[j.replace("left", "right")]
+    out = ASIDE.get(j, 0.0) or -ASIDE.get(j.replace("left", "right"), 0.0)
+    return x * math.sin(turn) - out * math.cos(turn), y
+
+
+def turner() -> P.Rig:
+    g = P.Rig(joints=STANDS, chains=CHAINS, sides=("leg",), profile="right", alive=0)
+    for name, turn in (("quarter", .8), ("front", 0.0)):
+        g.drawn(name, {j: side(j, turn) for j in (*STANDS, *(j.replace("right", "left") for j in ASIDE))}, turn=turn)
+    box = lambda wide, x, y, high, col: P.Rectangle(width=wide, height=high, color=col, fill_opacity=1, stroke_width=0).move_to((x, y, 0))  # noqa: E731
+    for which in ("left", "right"):
+        g.add(P.Drawings({n: box(.2 - .02 * i, side(f"{which} knee", turn)[0], .8, 1.4, P.BLUE) for i, (n, turn) in enumerate((("side", math.pi / 2), ("quarter", .8), ("front", 0)))}),
+              on=f"{which} leg", name=f"{which} boot")
+    return g
+
+
+def test_a_figure_that_turns_is_seen_as_it_was_drawn_from_there(pld_ir, tmp_path) -> None:  # noqa: F811
+    g = turner()
+    s = P.Scene(fps=24)
+    s.add(g)
+    s.play(P.Act(g, {1: {"turn": .8}, 2: {"turn": 0}}))
+    joints = ("hips", "head", "left knee", "right knee", "right toe")
+    frames, at = played(s, g, tmp_path, pld_ir, *joints)
+    for frame, turn in ((0, math.pi / 2), (24, .8), (48, 0.0)):
+        for j in joints:
+            assert np.allclose(at[j][min(frame, len(frames) - 1)], side(j, turn), atol=4e-3), (j, turn)
+    assert np.ptp(at["hips"], axis=0).max() < 1e-6, "it turns about what carries it"
+
+
+def test_it_walks_to_where_it_is_turned(pld_ir, tmp_path) -> None:  # noqa: F811
+    g = turner()
+    s = P.Scene(fps=24)
+    s.add(g)
+    walk = P.Walk(g, by=4)
+    s.play(walk, P.Act(g, {(.45 * walk.seconds, .55 * walk.seconds): {"turn": -math.pi / 2}}))
+    frames, at = played(s, g, tmp_path, pld_ir, "hips", "right foot")
+    x = at["hips"][:, 0]
+    n = len(x)
+    assert x[int(.4 * n)] > 1 and x[-1] < x[int(.5 * n)] - 1, "to the right, and back"
+    feet = np.abs(np.diff(at["right foot"][: int(.4 * n)], axis=0)).max(1)
+    assert np.count_nonzero(feet < 2e-3) > .3 * len(feet), "a foot on the ground stays where it is"
+
+
+def test_a_turn_is_made_of_the_side() -> None:
+    g = P.Rig(joints=STANDS, chains=CHAINS, sides=("leg",), profile="right")
+    g.drawn("front", {"hips": (0, 1.5), "knee": (.2, .8)}, turn=0)
+    box = lambda wide: P.Rectangle(width=wide, height=1.4, color=P.WHITE, fill_opacity=1, stroke_width=0).move_to((0, 2.1, 0))  # noqa: E731
+    g.add(P.Drawings({"side": box(.5), "front": box(.7)}), on="back", name="coat")
+    with pytest.raises(ValueError, match="say them before"):
+        g.drawn("quarter", {"hips": (0, 1.5)}, turn=.8)
+    with pytest.raises(ValueError, match="made of its drawing from the side"):
+        P.Rig(joints={n: p for n, p in STANDS.items() if "right" not in n}, chains={"back": CHAINS["back"]}).drawn("front", {"hips": (0, 1.5)}, turn=0)
+
+
+def test_a_turn_counts_as_much_as_a_figure_is_wide() -> None:
+    g = turner()
+    c = g._all_stances()
+    b = c.between[next(iter(c.between))]
+    assert 0 < AROUND < 1 and b.view != 0
+    assert own_stance(g.skeleton, {}).stands["hips"] == STANDS["hips"]

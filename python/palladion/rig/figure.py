@@ -241,6 +241,7 @@ class Rig(Stages, Sees):
                 self._poses_drawings(m, name or (on if isinstance(on, str) and on in self._places else None))
             elif isinstance(m, Acting):
                 self._poses_face(m, name or "face", on)
+            self._of_a_side(m, on)
         if name is not None:
             self._drawn[name] = parts[0]
         return self
@@ -450,6 +451,8 @@ class Rig(Stages, Sees):
         return way, way.moves(at), tip
 
     def _by_marks(self, names: tuple[str, ...], st=None) -> tuple:
+        if st is not None and st.view is not None and sum(n in st.told for n in names) >= 2:  # what is hidden from there bends nothing that is drawn there
+            names = tuple(n for n in names if n in st.told)
         how = next((h for h in self._columns if h[0] == names), None) if st is None else None
         if how is not None:
             return how

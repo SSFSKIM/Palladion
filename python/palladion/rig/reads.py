@@ -25,14 +25,15 @@ def _script():
     return None if state is None or state._scene() is None else state
 
 
-def now(values, what: str, later: float = 0.0) -> np.ndarray:
-    """Expressions as numbers: at the line of the script that asks, else as the film begins. `later`: what goes by the time is so many seconds on."""
+def now(values, what: str, later: float = 0.0, instead: Mapping | None = None) -> np.ndarray:
+    """Expressions as numbers: at the line of the script that asks, else as the film begins. `later`: what goes by the time is so many seconds on; `instead`: numbers
+    in the place of what some of its reads give."""
     from palladion.ir.diagnostics import DiagnosticError
     from palladion.timeline.script_state import CODE, _ValueUnknown
 
     state = _script()
     ev = _reader()(what, state)
-    ev.later = later
+    ev.later, ev.instead = later, instead or {}
     a = np.asarray(values, dtype=object)
     try:
         with np.errstate(all="ignore"):

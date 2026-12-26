@@ -121,7 +121,7 @@ def stance(name, s: Skeleton, said: Mapping[str, Sequence[float]], marks: Mappin
             off[m] = (c * dx + k * dy) / size, (c * dy - k * dx) / size
     by = (by,) if isinstance(by, str) else None if by is None else tuple(by)
     if odd := next((n for n in by or () if n not in s.rest), None):
-        raise ValueError(f"drawn({name!r}, by=...): {odd!r} is no joint of the figure: {_near(odd, s.rest)}")
+        raise ValueError(f"drawn({name!r}, made_for=...): {odd!r} is no joint of the figure: {_near(odd, s.rest)}")
     if good is not None and not 0 < good < 1:
         raise ValueError(f"drawn({name!r}, good=...): the share of the way to the next stance up to which its drawings are good, between 0 and 1, not {good!r}")
     return Stance(name, rest, turn, frozenset(told), by, good, off)
@@ -280,6 +280,7 @@ class Chooser:
         views = [0.0 if rig._views is None else rig._views.of(st) for st in self.stances]
         self.pairs = neighbours(rig.skeleton, self.stances, views)
         self.between = {(i, k): Between(rig.skeleton, self.stances[i], self.stances[k], rig._loose, (views[i], views[k])) for i, k in self.pairs}
+        self.plain: set[tuple[int, int]] = set()  # of which two the one takes the other's place at once: what is painted in them isn't the same
         pair = lambda x=0.0, y=0.0: rig._own(Pair(x, y))  # noqa: E731
         self.parts = [pair(float(i == 0), float(i == 0)) for i in range(len(names))]  # of each, as the figure stands, and as the shapes go
         self.shown, self.comes, self.over = pair(), pair(), pair(0.0, 1.0)  # which is seen; which before it, and how far the one has gone over into the other
@@ -361,7 +362,8 @@ class Chooser:
             gone = X.lift(0.0)
             for i, k in self.pairs:  # through well past the change it is over sooner
                 for a, b in ((i, k), (k, i)):
-                    gone = X.where(X.eq(now_on, float(b)) & X.eq(other, float(a)), X.clip((past(a, b) - PAST) / SOON, 0.0, 1.0), gone)
+                    sooner = 1.0 if (i, k) in self.plain else X.clip((past(a, b) - PAST) / SOON, 0.0, 1.0)
+                    gone = X.where(X.eq(now_on, float(b)) & X.eq(other, float(a)), sooner, gone)
             on = X.minimum(X.maximum(on + dt / LASTS if LASTS else X.lift(1.0), gone), 1.0)
             return other, on
 

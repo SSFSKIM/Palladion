@@ -1,10 +1,13 @@
 """How one drawing of a part goes over into another, where a figure is halfway from the stance of the one to that of the other.
 
 What is asked for is one thing (`going_over`): two drawings as they lie there, each bent by its own way, and back come two ways of bending, by which each goes to where the other has the
-same places. How these are found is another matter (`meets.met` for now): whatever finds them better goes in here."""
+same places, and how well that does. How these are found is another matter (`meets.met` for now): whatever finds them better goes in here."""
 
 from __future__ import annotations
 
+from functools import cache
+from hashlib import blake2b
+from pathlib import Path
 from typing import Callable, NamedTuple, Sequence
 
 import numpy as np
@@ -14,10 +17,11 @@ from palladion.core import ImagePaint
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.paint.node import _through
+from palladion.results import by_content
 
 from .bend import Bendable, Marks, _piece
 from .light import covered
-from .meets import Lies, Painted, Toward, _picture, _squares, met, toward
+from .meets import Lies, Painted, Smooth, Toward, _colour, _picture, _squares, met, toward
 from .parts import all_along
 from .reads import now
 from .sheet import spread
@@ -32,24 +36,55 @@ class Side(NamedTuple):
     shows: Sequence[tuple[object, Bendable]]
 
 
-def going_over(a: Side, b: Side, same: Sequence[tuple] = ()) -> tuple[Toward, Toward]:
-    """The ways by which each of the two goes toward the other. `same`: places of both, as they lie there, that are known to be one."""
+class Over(NamedTuple):
+    """How two drawings go over into one another: the way of each to where the other has the same places, how sure it is of what is painted inside them that these are the same,
+    0 to 1, and how much of them has no place in the other however the way goes, and where that lies: too much of it is a drawing that is missing between them."""
+
+    one: Toward
+    other: Toward
+    sure: float
+    apart: float
+    where: tuple[float, float] | None
+
+
+def going_over(a: Side, b: Side, same: Sequence[tuple] = ()) -> Over:
+    """The ways by which each of the two goes toward the other. `same`: places of both, as they lie there, that are known to be one.
+
+    It takes some seconds to find, so what is found is kept: in this run for a far leg, which is the near one in the shade, and in the project's cache for the next one."""
     laid = [[Laid(h, shape) for h, shape in s.shows] for s in (a, b)]
-    known = _known_by((a, b), laid, same)
-    if known not in _FOUND:
-        _FOUND[known] = _find((a, b), laid, same)
+    known, looks = _known_by((a, b), laid, same), [_look(p) for them in laid for p in them]
+    had = _FOUND.setdefault(known, [])
+    found = next((numbers for seen, numbers in had if all(_alike(u, v) for u, v in zip(looks, seen))), None)
+    if found is None:
+        painted = blake2b(known + _made_by())
+        for p in (p for them in laid for p in them):
+            painted.update(repr((_colour(p.h, "fill"), _colour(p.h, "stroke"))).encode() if p.use is None else np.ascontiguousarray(p.use.node.pixels).tobytes())
+        found = by_content("ways-over", painted.hexdigest(), lambda: _find((a, b), laid, same))
+        had.append((looks, found))
         while len(_FOUND) > 200:
             del _FOUND[next(iter(_FOUND))]
-    return _FOUND[known]
+    (one, two), sure, apart, where = found
+    return Over(_as_way(one, b.way), _as_way(two, a.way), sure, apart, where)
 
 
-_FOUND: dict = {}  # what has been found in this run, so that a far leg, which is the near one in the shade, isn't laid again
+_FOUND: dict = {}  # what has been found in this run, and how what it was found for looks
+
+
+@cache
+def _made_by() -> bytes:
+    """A digest of the code that finds them, so that what an older one found isn't taken for its own."""
+    from palladion.morph import laid
+
+    from . import light, meets
+
+    out = blake2b()
+    for file in sorted([Path(__file__), Path(light.__file__), Path(meets.__file__), *Path(laid.__file__).parent.glob("*.py")]):
+        out.update(file.read_bytes())
+    return out.digest()
 
 
 def _known_by(sides: Sequence[Side], laid: Sequence, same: Sequence[tuple]) -> bytes:
-    """What the way from one drawing to another follows from: how each lies there, its outlines, and where it is painted."""
-    from hashlib import blake2b
-
+    """What the way from one drawing to another follows from but for its colours: how each lies there, its outlines, and where it is painted."""
     out = blake2b(np.asarray(same, float).tobytes())
     for side, them in zip(sides, laid):
         out.update(np.asarray(side.moved, float).tobytes())
@@ -62,13 +97,53 @@ def _known_by(sides: Sequence[Side], laid: Sequence, same: Sequence[tuple]) -> b
     return out.digest()
 
 
-def _find(sides: Sequence[Side], laid: Sequence, same: Sequence[tuple]) -> tuple[Toward, Toward]:
+def _look(p: "Laid", few: int = 24) -> np.ndarray | None:
+    """A picture in few squares, its colours against one another: the same in any even light."""
+    if p.use is None:
+        return None
+    px = p.use.node.pixels[:: max(1, p.use.node.pixels.shape[0] // 192), :: max(1, p.use.node.pixels.shape[1] // 192)].astype(float) / 255
+    rows, cols = (np.arange(n) * few // n for n in px.shape[:2])
+    at, much = (rows[:, None] * few + cols).ravel(), px[..., 3].ravel()
+    whole = np.bincount(at, much, few * few)
+    c = np.stack([np.bincount(at, px[..., i].ravel() * much, few * few) for i in range(3)], 1) / np.maximum(whole, 1e-6)[:, None]
+    on = whole > .3 * np.maximum(np.bincount(at, minlength=few * few), 1)
+    c -= c[on].mean(0) if on.any() else 0
+    size = float(np.sqrt((c[on] ** 2).mean())) if on.any() else 0.0
+    return np.where(on[:, None], c / max(size, .02), 0.0)
+
+
+def _alike(a: np.ndarray | None, b: np.ndarray | None) -> bool:
+    return a is b if a is None or b is None else bool(np.abs(a - b).max() < .5 and np.abs(a - b).mean() < .04)
+
+
+def _find(sides: Sequence[Side], laid: Sequence, same: Sequence[tuple]) -> tuple:
+    """The numbers of an `Over`."""
     a, b = sides
     lies = [Lies(s.way, np.asarray(s.moved, float), np.eye(2), np.zeros(2), _painted(s, them)) for s, them in zip((a, b), laid)]
     shown = [[(l, p) for p in them] for l, them in zip(lies, laid)]
     found = met(*shown, same)
     about = [np.concatenate([shape.points for _, shape in s.shows]) for s in (a, b)]
-    return toward(lies[0], lies[1], found, 1, about[0]), toward(lies[1], lies[0], found, -1, about[1])
+    ways = toward(lies[0], lies[1], found, 1, about[0]), toward(lies[1], lies[0], found, -1, about[1])
+    # Asked on squares over the one, where it is painted.
+    low, cell, size = _squares(lies[0].there(about[0]))
+    x, y = np.meshgrid(low[0] + (np.arange(size[0]) + .5) * cell, low[1] + (np.arange(size[1]) + .5) * cell)
+    p, on = np.stack([x, y], -1).reshape(-1, 2), _picture(shown[0], low, cell, size)[..., 3].ravel() > .5
+    apart, where = found.apart
+    return (tuple(map(_numbers, ways)), float(found.laid.sure(p[on]).mean()) if on.any() else 0.0, float(apart),
+            None if where is None else tuple(np.asarray(where, float).ravel()[:2].tolist()))
+
+
+def _numbers(w: Toward) -> tuple:
+    return tuple((s.low, s.cell, np.stack(s._by, -1)) for s in (w.across, w.rest, w.off)), w.A, w.b, w.M, w.t, *w.halfway
+
+
+def _as_way(numbers: tuple, other) -> Toward:
+    """The way again, toward a drawing that bends by `other`."""
+    smooth, A, b, M, t, own, others = numbers
+    out = object.__new__(Toward)
+    out.across, out.rest, out.off = (Smooth.told(*s) for s in smooth)
+    out.A, out.b, out.M, out.t, out.other, out.ear, out.flat, out.halfway = A, b, M, t, other, None, None, (own, others)
+    return out
 
 
 def _painted(side: Side, them: Sequence["Laid"]) -> Callable:
@@ -196,4 +271,4 @@ def as_outline(curves: Sequence[np.ndarray], closed: Sequence[bool]) -> tuple[np
     return verbs, np.concatenate([np.concatenate([c[:1, 0], c[:, 1:].reshape(-1, 2)]) for c in curves])
 
 
-__all__ = ["Joined", "Mixture", "Side", "as_outline", "cut", "going_over"]
+__all__ = ["Joined", "Mixture", "Over", "Side", "as_outline", "cut", "going_over"]
