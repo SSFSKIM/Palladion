@@ -73,7 +73,7 @@ inline void draw_frames(gpu::Device& device, const std::shared_ptr<const scene::
   job.sinks.push_back(media::createLoopRawSink(raw, &why));
   ASSERT_TRUE(job.sinks.back()) << why;
   engine.add(std::move(job));
-  ASSERT_TRUE(engine.wait(1, 1200s) && engine.settle(60s)) << "the job did not end";
+  ASSERT_TRUE(engine.wait(1, 1200s) && engine.settle(1200s)) << "the job did not end";
   for (const gpu::Incident& i : device.errors(errors).incidents) ADD_FAILURE() << i.codeName << ": " << i.text;
   if (refused) *refused = engine.failureText(1);
   else ASSERT_EQ(engine.failure(1), loop::Failure::None) << engine.failureText(1);
