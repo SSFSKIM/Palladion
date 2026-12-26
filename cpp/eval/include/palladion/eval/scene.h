@@ -272,7 +272,7 @@ struct EvaluatedPaint {
     double width = 1, height = 1, low = 0, high = 1;
     /// Whether it is there, by the marks' radii.
     bool there(std::span<const double> marks) const {
-      return shape == schema::FormShape::Picture || (marks[4 * from + 3] >= 0 && (shape == schema::FormShape::Swell || marks[4 * to + 3] >= 0));
+      return shape == schema::FormShape::Plane || shape == schema::FormShape::Picture || (marks[4 * from + 3] >= 0 && (shape == schema::FormShape::Swell || marks[4 * to + 3] >= 0));
     }
   };
   struct FormLight {
@@ -306,6 +306,11 @@ struct EvaluatedPaint {
     bool inverse = false;
     std::uint32_t lamp = kNone;
     bool over_all = false;
+    /// A picture's sheet: plane, three rows taking the meeting point to its drawing, and (much, crisp, gains,
+    /// clear), all in the lit form's space. Capsules have already been lifted onto theirs.
+    std::shared_ptr<const std::array<double, 20>> stands{};
+    std::vector<std::shared_ptr<const EvaluatedPaint>> softer{};
+    bool shadow = false;
   };
   /// How much of the way to a stroke's middle its light and its shadows are read at (package.fbs FormPaint).
   static double share_of_way(double stroke_share, double torn) { return stroke_share + torn * (1 - stroke_share); }

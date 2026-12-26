@@ -293,6 +293,12 @@ struct PaintPrep {
     EvaluatedPaint::FormLight light;
     double strength = 1, power = 1;
   };
+  struct Sheet {
+    std::uint32_t node = 0, from = 0, to = 0;
+    std::int32_t common = -1;
+    bool apart = false;
+  };
+  std::optional<Sheet> stands;
   /// What shades a FormPaint, but for its user.
   struct CasterPrep {
     std::uint32_t node = 0, form = 0xFFFFFFFFu;  // 0xFFFFFFFF: that of its fill as it is drawn
@@ -303,6 +309,9 @@ struct PaintPrep {
     bool filled = false;                 // its fill's opacity counts
     bool lies = false;                   // on `ground`; a picture's, over each place
     std::shared_ptr<const PaintPrep> picture;  // in place of a form, a SoftPicture of `node`
+    std::optional<Sheet> stands;
+    std::vector<std::shared_ptr<const PaintPrep>> softer;
+    bool shadow = false;
     double height = 0, far = 0;
     bool inverse = false;
     std::uint32_t lamp = 0xFFFFFFFFu;    // 0xFFFFFFFF: every one
@@ -700,8 +709,10 @@ struct NodePrep : SourcePrep {
     const auto of = [&](const PaintPrep& use) {
       f(use);
       if (use.base) f(*use.base);
-      for (const PaintPrep::CasterPrep& c : use.casters)
+      for (const PaintPrep::CasterPrep& c : use.casters) {
         if (c.picture) f(*c.picture);
+        for (const auto& by : c.softer) f(*by);
+      }
     };
     if (fill_paint) of(*fill_paint);
     if (stroke_paint) of(*stroke_paint);
@@ -832,6 +843,11 @@ void each_taken(const std::vector<NodePrep>& nodes, std::uint32_t user, const Pa
           if (apart) values(std::uint32_t(m), Ids(stands));
         }
     };
+    const auto sheet = [&](const PaintPrep::Sheet& s) {
+      points(s.node);
+      lies(s.node, s.apart ? -1 : s.common, s.apart);
+    };
+    if (use.stands) sheet(*use.stands);
     values(use.node, Ids(kFormPaintProps)), values(use.form, Ids(kFormProps)), points(use.form);
     for (const PaintPrep::LightPrep& l : use.lights) {
       values(l.node, Ids(kLightProps)), values(l.lamp, Ids(kLampProps));
@@ -845,8 +861,10 @@ void each_taken(const std::vector<NodePrep>& nodes, std::uint32_t user, const Pa
       if (c.common == std::int32_t(c.node)) place(c.node);
       for (std::int32_t m = std::int32_t(c.node); m != c.common && !c.placed; m = nodes[std::size_t(m)].parent) values(std::uint32_t(m), Ids(fades));
       values(c.node, Ids(choice));
+      if (c.stands) sheet(*c.stands);
       if (c.picture) {
         each_taken(nodes, user, *c.picture, values, points, place);
+        for (const auto& by : c.softer) each_taken(nodes, user, *by, values, points, place);
         continue;
       }
       if (c.lies) points(use.ground->form);
