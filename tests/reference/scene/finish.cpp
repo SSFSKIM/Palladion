@@ -67,18 +67,24 @@ Vec gives_bloom(const Vec& h, double from) {
   return m > from && m > 0 ? h * ((m - from) / m) : Vec{};
 }
 double gives_halation(const Vec& h, double from) { return std::max(top(h) - std::max(from, 1.0), 0.0); }
+double level(double from, double over, double written, double lit) {
+  if (!(from < 1)) return from;
+  const double o = std::max(written, 0.0), s = std::max(lit, 0.0), a = std::clamp(over, 0.0, 1.0);
+  return from + (1 - from) * (a + (1 - a) * (o + s > 0 ? o / (o + s) : 0));
+}
 Vec gives_glare(const Vec& n, const Vec& h) {
   const double m = top(h);
   return m > 1 ? each(n, [](double v) { return std::max(v, 0.0); }) * (1 - 1 / m) : Vec{};
 }
 
 namespace {
-/// The cell of what a place shows, by the bits of its six numbers in turn: cells whose names follow each other lie near.
+/// The cell of what a place shows, by the bits of its seven numbers in turn: cells whose names follow each other lie near.
 std::uint64_t cell_of(const std::array<float, Places::kNumbers>& row) {
   std::uint64_t name = 0;
-  for (std::size_t k = 0; k < 6; ++k) {
-    const std::uint64_t at = std::uint64_t(std::clamp(std::floor(encode(double(row[k + 1])) * 48) + 64, 0.0, 1023.0));
-    for (std::uint64_t bit = 0; bit < 10; ++bit) name |= (at >> bit & 1) << (bit * 6 + (5 - k));
+  for (std::size_t k = 0; k < 7; ++k) {
+    const double v = double(row[k + 1]);
+    const std::uint64_t at = std::uint64_t(std::clamp(std::floor((k < 6 ? encode(v) : v) * 48) + 64, 0.0, 511.0));  // up to 230 times white
+    for (std::uint64_t bit = 0; bit < 9; ++bit) name |= (at >> bit & 1) << (bit * 7 + (6 - k));
   }
   return name;
 }
@@ -124,20 +130,20 @@ bool Places::Some::fewer(std::size_t most) {
   rows = std::move(out);
   return true;
 }
-void Places::Some::add(const Vec& x, const Vec& y, float places) {
-  rows.push_back({places, float(x.x), float(x.y), float(x.z), float(y.x), float(y.y), float(y.z)});
+void Places::Some::add(const Shows& p, float places) {
+  rows.push_back({places, float(p.x.x), float(p.x.y), float(p.x.z), float(p.y.x), float(p.y.y), float(p.y.z), float(p.from)});
   if (rows.size() >= kHeld) fewer(kHeld / 2);
 }
-void Places::add(const Vec& x, const Vec& y, const std::array<std::pair<Vec, Vec>, 2>* halves) {
+void Places::add(const Shows& place, const std::array<Shows, 2>* halves) {
   ++many_;
-  whole_.add(x, y, 1);
-  if (!halves) return halves_.add(x, y, 1);
+  whole_.add(place, 1);
+  if (!halves) return halves_.add(place, 1);
   const auto differ = [](const Vec& a, const Vec& b) {  // by half a code
     double off = 0;
     for (int k = 0; k < 3; ++k) off = std::max(off, std::fabs(encode(a[k]) - encode(b[k])));
     return off * 255 > 0.5;
   };
-  for (const auto& [hx, hy] : *halves) halves_.add(hx, hy, 0.5f), told_apart_ = told_apart_ || differ(hx, x) || differ(hy, y);
+  for (const Shows& h : *halves) halves_.add(h, 0.5f), told_apart_ = told_apart_ || differ(h.x, place.x) || differ(h.y, place.y) || std::fabs(h.from - place.from) > 0.5 / 255;
 }
 void Places::add(const Places& more) {
   many_ += more.many_, told_apart_ = told_apart_ || more.told_apart_;
@@ -196,8 +202,8 @@ double between(const std::vector<double>& from, const std::vector<double>& to, d
 double Shoulder::up(double s) const { return s <= same_ ? s : std::max(between(own_, bright_, s), s); }
 double Shoulder::down(double h) const { return h <= same_ ? h : between(bright_, own_, h); }
 
-Vec placed(const Shoulder& shoulder, const Finish& f, const Vec& x, const Vec& y, const Vec& comes) {
-  const Vec own = gives_bloom(y, f.bloom_from) * f.bloom + kRed * (f.halation * gives_halation(y, f.bloom_from));
+Vec placed(const Shoulder& shoulder, const Finish& f, const Vec& x, const Vec& y, double from, const Vec& comes) {
+  const Vec own = gives_bloom(y, from) * f.bloom + kRed * (f.halation * gives_halation(y, f.bloom_from));
   const double s = top(x), most = top(own), t = top(comes), a = std::max(shoulder.up(s), top(y));
   const Vec more = most < t ? comes * (1 - most / t) : s > 0 ? x * ((t - most) / s) : Vec{};
   const Vec h = (s > 0 ? x * (a / s) : x) + more;
@@ -457,7 +463,7 @@ Finished finished(const Unfinished& u, const Finish& f, int threads, const Scree
           const double dim = solids->shoulder.up(top(px)), bright = solids->shoulder.up(top(px) * brighter);
           px = px * brighter, py = py * (dim > 0 ? bright / dim : 1);
         }
-        const Vec own = placed(solids->shoulder, f, px, py, comes) - px;
+        const Vec own = placed(solids->shoulder, f, px, py, double(c[7]), comes) - px;
         (c[0] < 0 ? half : whole) += own * share;
         if (told && c[0] > 0) told->squares += own * own * share;
         if (told && drawn && before * c[0] > 0) {  // a step from one to the next: either may stand where the other does

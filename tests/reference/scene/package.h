@@ -72,9 +72,12 @@ struct Choices {
 /// needs no camera.
 bool is_flat(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::span<const std::int64_t> times);
 
+/// Whether the scene has 3D at any moment: a surface, a card in the world, a light or mist in the air, a picture of the sky. What it
+/// shows without a look then gives bloom from white on: in a frame without 3D every place, by finish_of with `flat`.
+bool has_solids(const ir::Container& package);
 /// The finish of a frame that starts at `opens`, or none where it changes nothing. One that changes nothing itself stands for the bend
 /// above white alone, which a scene that may go there has at every moment: on PQ (`pq`) every one that says a finish.
-std::optional<Finish> finish_of(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::int64_t opens, bool pq = false);
+std::optional<Finish> finish_of(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::int64_t opens, bool pq = false, bool flat = false);
 
 /// Reads the instants of a frame, and gives them the shapes they have in common.
 class Reader {

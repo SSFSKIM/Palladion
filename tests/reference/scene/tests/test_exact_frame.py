@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 
 from palladion import InWorld, Mobject, ParametricFunction, Scene, Square, Wait
-from palladion.core import Camera, ColorBy, Density, Group, ImagePaint, Light, PaintUse, Path, Surface, SurfaceLines
+from palladion.core import Camera, ColorBy, Density, Group, ImagePaint, Light, PaintUse, Path, SoftPicture, Surface, SurfaceLines
 from palladion.core.nodes import SurfaceMap
 from palladion.core.tables import Copies, Table
 from palladion.expr import cos, sin
@@ -193,9 +193,12 @@ def test_what_is_left_out_is_named(tmp_path):
 
 
 def test_what_is_not_drawn_is_refused_by_name(tmp_path):
-    line = Mobject(Path([0, 1], [(-3, 0), (3, 0)], widths=(1.0, 0.5), key="line"))
-    line.node.stroke_color, line.node.stroke_opacity, line.node.stroke_width = (1.0, 1.0, 1.0), 1.0, 0.4
-    run, picture, _ = draw(tmp_path, sheet(), line, sun(), camera(), size=WIDE)
+    source, shows = square(key="source"), square()
+    source.set_stroke(width=0.1).node.group_part = fb.Part.Source
+    wide = SoftPicture(source.node)
+    wide.blur_sigma, wide.scale = (0.0, 0.0), (2.0, 1.0, 1.0)
+    shows.node.fill_paint = PaintUse(wide)  # sharp, and its strokes stretched
+    run, picture, _ = draw(tmp_path, sheet(), source, Mobject(wide), shows, sun(), camera(), size=WIDE)
     assert run.returncode == 3 and "overlay: " in run.stderr and picture is None
 
 

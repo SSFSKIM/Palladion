@@ -1,5 +1,5 @@
 // The finish: what camera, lens and film do to the whole frame. By C4's page docs/doperpowers/specs/2026-12-26-c4-finish.md
-// alone, as it stood at caa249a55c (`finish-1`), without grain and dither. A pixel gets the mean over its area of what is spread, as
+// alone, as it stood at c1f9e6515b (`finish-1`), without grain and dither. A pixel gets the mean over its area of what is spread, as
 // it has the mean of the picture; it may lie below 0 before that comes. Colours are linear
 // light over sRGB's primaries, 1 is white; a width is a share of the picture's height.
 //
@@ -36,20 +36,27 @@ struct Finish {
 /// What a place and moment gives, where `h` is seen there: g and r of the page.
 Vec gives_bloom(const Vec& h, double from);
 double gives_halation(const Vec& h, double from);
+/// The level that a place of a scene with 3D gives bloom from, in place of `from`, in whose sense paper is no lamp: `over` is the cover of the
+/// drawings over the 3D there, `written` and `lit` the largest channels of what is shown without a look and of the lit light under them.
+double level(double from, double over, double written, double lit);
 /// And to the glare: of the light `n` before the look, where a screen of 100 times white shows `h`.
 Vec gives_glare(const Vec& n, const Vec& h);
 
-/// What the places of a pixel show, x on the output's own screen and y on one of 100 times white. Where they fall into few cells of a
-/// 48th of sRGB's curve in each number, each cell's mean stands for its places. Where they are more, places stand for all, drawn at even
+/// What the places of a pixel show, x on the output's own screen and y on one of 100 times white, and the level that each gives bloom
+/// from. Where they fall into few cells of a 48th of sRGB's curve in each number, and of the level, each cell's mean stands for its places. Where they are more, places stand for all, drawn at even
 /// steps along an order in which neighbours are alike: the mean of any function of a place is then right on average, and what
 /// neighbours differ by tells how far it may be off.
 class Places {
  public:
-  /// Of each row: its share of the pixel, x and y. The share is below 0 where the row is of halves of the places' points, and 2 more in
+  /// Of each row: its share of the pixel, x, y and the level. The share is below 0 where the row is of halves of the places' points, and 2 more in
   /// size where it was drawn, one of kDrawn or, of halves, of kDrawnHalves.
-  static constexpr std::size_t kNumbers = 7, kDrawn = 96, kDrawnHalves = 32;
+  static constexpr std::size_t kNumbers = 8, kDrawn = 96, kDrawnHalves = 32;
+  struct Shows {
+    Vec x, y;
+    double from = 1;
+  };
   /// A place whose light was told by its points; `halves`: by either half of them, where it was.
-  void add(const Vec& x, const Vec& y, const std::array<std::pair<Vec, Vec>, 2>* halves = nullptr);
+  void add(const Shows& place, const std::array<Shows, 2>* halves = nullptr);
   void add(const Places& more);
   double many() const { return many_; }
   void write(std::vector<float>& to) const;
@@ -61,7 +68,7 @@ class Places {
   struct Some {
     std::vector<Row> rows;
     std::uint64_t chance = 0;
-    void add(const Vec& x, const Vec& y, float places);
+    void add(const Shows& place, float places);
     bool fewer(std::size_t most);  // whether some were drawn to stand for all
   };
   double many_ = 0;
@@ -143,8 +150,9 @@ struct Spread {
   std::vector<double> light, inside, squares;  // `squares`: with `variance`, one of each number a pixel, how the errors spread
 };
 Spread spread(const std::vector<float>& of, int each, int width, int height, int cells, double sigma, int threads, const std::vector<float>* error = nullptr);
-/// What a place comes to that shows `x`, and `y` on a screen of 100 times white, where `comes` is spread over it: F of the page.
-Vec placed(const Shoulder& shoulder, const Finish& finish, const Vec& x, const Vec& y, const Vec& comes);
+/// What a place comes to that shows `x`, and `y` on a screen of 100 times white, and gives bloom from the level `from`, where `comes` is
+/// spread over it: F of the page.
+Vec placed(const Shoulder& shoulder, const Finish& finish, const Vec& x, const Vec& y, double from, const Vec& comes);
 /// What is left of the light at i, j, -1 to 1 across and down the frame.
 double corner(double i, double j, double corners);
 /// Contrast, saturation and the tints, on an output whose brightest is `peak`.
