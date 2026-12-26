@@ -381,7 +381,8 @@ def _within(around: list, inner: list, wide: float) -> bool:
         if not np.all(np.where(inside, far >= wide - near, wide <= 0 and far <= near)):
             return False
     c, d = np.vstack([q[:-1] for q in inner]), np.vstack([q[1:] for q in inner])  # no hole of it lies within the path
-    return not np.any(_inside(np.array([q[0] for q in around]), c, d)[0] & (_inside(np.array([q[0] for q in around]), c, d)[1] > near))
+    within, far = _inside(np.array([q[0] for q in around]), c, d)
+    return not np.any(within & (far > near))
 
 
 def _inside(p: np.ndarray, a: np.ndarray, b: np.ndarray) -> tuple:
