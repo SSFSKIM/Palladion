@@ -9,6 +9,7 @@ from palladion.core import Group as GroupNode
 from palladion.core import Node
 from palladion.core.nodes import Space
 
+from . import at_line
 from .handle import Mobject, family_nodes
 from .membership import _OWNER
 from .owner import Owner
@@ -60,20 +61,29 @@ class Stage(Owner):
         self.add(*mobjects)
 
     def add(self, *mobjects) -> Stage:
+        at_line.stop(self)
         for m in mobjects:
             if isinstance(m, Stage) or isinstance(m, Mobject) and any(isinstance(x, Stage) for x in m.get_family()):
                 raise ValueError(f"{self!r}: a stage stands beside the scene, on no other: show {m!r} there by a view of it, "
                                  "`cell.add(P.View(other))`")
         return super().add(*mobjects)
 
-    def _line_item(self, name: str, args=(), kwargs=None):
-        """After a play: what is put on it stands there from that line on."""
-        if name != "add":
-            return None
-        from palladion.animation import Add
+    def remove(self, *mobjects) -> Stage:
+        at_line.stop(self)
+        return super().remove(*mobjects)
 
-        self.add(*args)
-        return Add(*args, run_time=0)
+    def _line_item(self, name: str, args=(), kwargs=None):
+        """After a play: what is put on it stands there from that line on, and what is taken off it up to there."""
+        from palladion.animation.add import Add
+        from palladion.animation.remove import Remove
+
+        if name == "add" and args:
+            new = [m for m in args if of(m) is not self]
+            self.add(*args)
+            made = Add(*args)
+            made._structural = lambda: new  # on it for the whole film, and seen from here on
+            return made
+        return Remove(*args) if name == "remove" and args else None
 
     @property
     def camera(self):
@@ -124,6 +134,15 @@ def of(m) -> Stage | None:
                 return owner
             n = n.parent
     return None
+
+
+def in_film(m, shown) -> Stage | None:
+    """The stage that `m` stands on, where the film shows it: one of the objects `shown` is a view of it."""
+    from .inset import View
+
+    if (stage := of(m)) is None:
+        return None
+    return stage if any(isinstance(v, View) and v._stage() is stage for v in shown) else None
 
 
 def used(scene, views: list) -> list[Stage]:

@@ -201,6 +201,19 @@ TEST(SceneView, WhatIsInASpaceIsInTheViewsThatSeeItAlone) {
   }
 }
 
+// A morph reads where its group is, which may be the Space.
+TEST(SceneView, WhatReadsTheSpaceItselfIsSeenThroughAFrameOnIt) {
+  Beside s(true);
+  const auto more = s.s.path(s.space, unit_square());
+  styled(s.s, more);
+  s.s.base(more, P::Translation, expr({read(s.s, s.space, C::World, 12).id, s.s.b.constant(1).id, s.s.b.constant(0).id}));
+  const auto o = s.open();
+  ASSERT_TRUE(o);
+  const ViewUse* v = view_in(described(o, 6));
+  ASSERT_TRUE(v);
+  EXPECT_EQ(v->frame->overlay[0]->draws.size(), 4u);
+}
+
 // Its background is what a view of it has, whatever of it is left out.
 TEST(SceneView, ASpaceWithNothingSeenInItHasItsBackground) {
   Beside s(false);

@@ -163,18 +163,21 @@ def measured():
         yield
 
 
-def test_its_words_face_its_own_camera(pld_ir, measured):
+def test_its_words_face_its_own_camera(pld_ir):
+    from palladion.three_d.facing import Eye, Facing, beside, seen_way
+
     def place(how):
         s = P.Scene(fps=60)
-        axes = P.ThreeDAxes(x_range=(-2, 2, 1), y_range=(-2, 2, 1), z_range=(-1, 1, 1), numbers=True)
-        words = axes.x_axis.numbers[0]
-        words.family_members_with_points()[0].node.key = "word"
+        ball, name = P.Sphere(), P.Square(side_length=.4, key="word")
+        words = Facing(name)  # as an axis has its name
+        words._eye = eye = Eye()
+        beside(name, eye, (2, 0, 0), seen_way(eye, (0, 0, 0), (2, 0, 0)), .1)
         if how == "stage":
-            cell = P.Stage(axes)
+            cell = P.Stage(ball, words)
             s.add(P.View(cell, width=5))
             camera = cell.camera
         else:
-            s.add(axes)
+            s.add(ball, words)
             camera = s.camera
         s.camera.set(azimuth=10 * P.DEGREES)
         camera.set(azimuth=40 * P.DEGREES)
@@ -182,7 +185,8 @@ def test_its_words_face_its_own_camera(pld_ir, measured):
         e = Evaluated(pld_ir.exe, s, pld_ir.tmp)
         return [e.points("word", f) for f in (0, 30)]
 
-    assert np.allclose(place("stage"), place("scene"), atol=1e-5)
+    stage, scene = place("stage"), place("scene")
+    assert np.allclose(stage, scene, atol=1e-5) and not np.allclose(scene[0], scene[1], atol=.1)
 
 
 def test_two_cameras_cannot_have_its_words(measured):
@@ -219,3 +223,21 @@ def test_its_camera_is_one_of_a_scene(pld_ir):
     cell.camera.set(bloom=1)
     with pytest.raises(ValueError, match="bloom of a view's camera"):
         late.to_wire()
+
+
+def test_what_is_put_on_it_after_a_play_stands_there_from_then_on(pld_ir):
+    """Whether or not anything there has moved; and what is said there of a thing holds from its line on."""
+    s = P.Scene(fps=60)
+    ball, gone = P.Square(1, key="ball", fill_opacity=1, fill_color=P.BLUE), P.Square(1, key="gone")
+    flat = P.Stage(ball, gone)
+    s.add(leaf := P.Circle(), P.View(flat, width=5))
+    s.play(leaf.animate(run_time=1).shift(P.RIGHT))
+    flat.add(P.Dot(key="late"))
+    flat.remove(gone)
+    ball.set_fill(P.RED)
+    s.play(leaf.animate(run_time=1).shift(P.RIGHT))
+    e = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    shown = lambda key, f: e.prop(key, "visible", f)[0]  # noqa: E731 (the stage itself is hidden in the scene)
+    assert [shown("late", f) for f in (30, 59, 60, 90)] == [0, 0, 1, 1] and [shown("gone", f) for f in (30, 59, 60, 90)] == [1, 1, 0, 0]
+    colour = [e.prop("ball", "fill_color", f) for f in (30, 59, 60, 90)]
+    assert np.allclose(colour[0], colour[1]) and np.allclose(colour[2], colour[3]) and not np.allclose(colour[1], colour[2], atol=.1)
