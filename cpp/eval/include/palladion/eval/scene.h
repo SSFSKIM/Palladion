@@ -208,7 +208,8 @@ struct NodeGeometry {
                    // the scene sees the whole curve
     Mesh,          // a MeshData resource of the package
     Kernel,        // a ParametricSurface: an ExprGraph resource the evaluator derived (resource())
-    Shape,         // a SampledMesh: `resource` is its ShapeMesh, and `along` where it stands along its samples
+    Shape,         // a SampledMesh: `resource` is its ShapeMesh, and `along` where it stands along its samples; or a
+                   // SkinnedMesh: `resource` likewise, and `bent` what its rig makes of it
     Trail,         // a StepTrail (C3 V7, trail.h): a range of its polyline (`resource`, Baked.trails'), not
                    // its points: segments `first`..`last` (nothing when `last` is 0), then the head point's
                    // LineTo where `head` is set; drawn by its hash where whole, else materialised
@@ -224,6 +225,8 @@ struct NodeGeometry {
   std::array<double, 2> head_point{};
   Bounds window_bounds{};
   double along = 0;  // Shape: in samples from the first; between two of them the share of the way is its fraction
+  /// Shape of a SkinnedMesh: what its skin's stages take, each joint's matrix (twelve numbers) and then the others. `along` is then 0.
+  std::shared_ptr<const std::vector<float>> bent;
 };
 
 /// A definition as its user paints with it at an instant (package.fbs PaintUse), a gradient's degenerate cases taken as
@@ -238,6 +241,7 @@ struct EvaluatedPaint {
     Image,  // the image `image`, whose unit square `place` takes on
     Form,   // light on a form: `form`, over `color`
     Field,  // the light between the sets of `field`; `stops`, `interpolation`, `premultiplied` and `place` are its too
+    Shader,  // Shader node `source`, whose own space `place` takes on; `box` is the user's
   };
   struct Stop {
     double place = 0;              // in [0, 1], never falling
@@ -335,6 +339,7 @@ struct EvaluatedPaint {
   bool premultiplied = false;
   std::array<double, 6> place{1, 0, 0, 1, 0, 0};  // the gradient's coordinates to the node's local ones
   std::array<double, 3> from{}, to{};              // x, y, radius (0 for a Linear)
+  std::array<double, 4> box{};                     // of a Shader: the least x and y and the greatest, a side over 0 each
   Grain grain;                                     // of a gradient
   // Of a Soft and an Image. `interpolation` is a Soft's too.
   std::uint32_t source = 0;
@@ -344,7 +349,7 @@ struct EvaluatedPaint {
   bool tinted = false, inverse = false, pixelated = false;
   ir::Hash image;
   std::uint32_t footage = 0xFFFFFFFFu;  // the Footage node whose picture at this instant `image` names (ir/footage.h); a frame shows that of its opening
-  std::array<std::uint32_t, 2> size{};  // the image's, in pixels
+  std::array<double, 2> size{};  // the image's, in pixels; of a view its frame's, in units
   Field field;
   /// Of one that lies on its user's drawing at rest: the net, in the package's resources, and x, y of each of its corners
   /// now, in the user's coordinates. `place` then goes to the drawing at rest; so do a Form's strokes and the places of its

@@ -80,10 +80,20 @@
 #     lets light through (no new fields). A surface that shuts a space in, which a camera inside sees from within: Surface.closed, closed_box.
 # 75: in the finish a veil of light and darker corners, Glare and Vignette, and a snapshot's; a point
 #     of light: DensityKind.Point.
-# 76: groups, blends and every paint on a card (InWorldCard.groups in the snapshot).
-# 77: the shadow of one part on another: FormPaint.casters (FormCaster), shadow_reach, shadow_softness, shadow_lift,
+# 76: the 52nd's drawings. The shadow of one part on another: FormPaint.casters (FormCaster), shadow_reach, shadow_softness, shadow_lift,
 #     shadow_spread and ground, FormCaster.lies; LightShadowed. FormPaint.torn: borders of light that run along strokes.
-# 78: the W3C document's other blend modes: BlendMode.ColorDodge, ColorBurn, HardLight, Difference, Exclusion, Hue, Saturation,
+#     The W3C document's other blend modes: BlendMode.ColorDodge, ColorBurn, HardLight, Difference, Exclusion, Hue, Saturation,
 #     Color, Luminosity and PlusLighter.
-version = 78
-fingerprint = "57705f7cfee8b62030c15e1194f09ffa03cf5466836a9fbcb2ebd268119faa33"
+#     A figure that a rig bends: Rig, SkinnedMesh, ReadChannel.RigNumber, RigProgram and SkinData with their stages.
+#     A fill or a stroke by a shader: ShaderPoint.Paint, a PaintUse of a Shader. An outline whose points go through one formula of
+#     numbers they bring (MappedPath).
+#     Which way is up in the picture of a camera near straight above what it looks at: Camera.upright, Upright.
+#     A video file as a phone writes it: ClipFile.turned, ClipFile.uneven. A stretch of a sound, and a video's own:
+#     SoundClip.from, duration, levels (SoundLevel) and with_picture.
+#     A view, what a camera sees as a picture: Footage.view (View, ViewGiven, Things), Read.frame of a
+#     Seen read, Composition.camera and laid_for (Eye).
+#     Drawings on planes (LayerPlane, OnLayer, WorldLayer.plane, on, on_as; PlaneTurn), and the lens of a frame's camera
+#     (CameraStep.shift, aperture, focus).
+# 77: groups, blends and every paint on a card (InWorldCard.groups in the snapshot).
+version = 77
+fingerprint = "684f05aee1a885b4325c50ade0392cd845ce8c431da04c1beab2a03f80c1958e"

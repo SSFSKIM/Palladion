@@ -149,6 +149,7 @@ Paint paint_draw(const scene::Draw2& draw, const Affine2d& picture, int wide, in
   PlacedNet flat;
   const PlacedNet* net = nullptr;
   uint32_t at = 0;
+  if (d.rest && d.shader) throw std::invalid_argument("coverage2d: a shader's paint at rest");
   if (d.rest && (d.paint != scene::PaintKind::Solid || d.edge) && d.color[3] * d.opacity != 0) {
     at = to.nets.add(*d.rest, px, width, height);
     if (!at) return {{}, d.entity, BLEND_PLUS << 4};  // it stays in the records, and paints nothing
@@ -172,7 +173,8 @@ Paint paint_draw(const scene::Draw2& draw, const Affine2d& picture, int wide, in
     there.rest = std::move(rest);
     return paint_draw(there, picture, wide, high, resources, store, to);
   };
-  Paint p = d.form      ? paint_form(d, px, width, height, resources, store, to, net, under)
+  Paint p = d.shader ? paint_shader(d, *d.shader, px, width, height, resources, to.pictures)
+            : d.form    ? paint_form(d, px, width, height, resources, store, to, net, under)
             : d.field       ? paint_field(d, map, width, height, resources, store, to.pictures, net)
             : d.picture ? paint_picture(d, map, width, height, resources, store, to.pictures, points, net, std::move(layer))
                         : paint_of(d, map, width, height, to.gradients, net);

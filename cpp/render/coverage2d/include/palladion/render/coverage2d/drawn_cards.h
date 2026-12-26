@@ -60,7 +60,9 @@ class DrawnCards {
     graph::Params params() const;  // the hash, and kCardsRoom
   };
   // What the front passes draw a card from; its upload holds why where they don't take it, or a strip of it.
-  static Input lay(const DrawnCard&, const CpuResources&, bin::PathStore* = nullptr, SoftStore* = nullptr);
+  // `folds`: it goes through the passes for groups and paints though it has none, to be in one node with others that do.
+  static Input lay(const DrawnCard&, const CpuResources&, bin::PathStore* = nullptr, SoftStore* = nullptr, bool folds = false);
+  static bool folds(const scene::PictureContent&);  // whether it has groups or paints
   DrawnCards(std::vector<DrawnCard> cards, std::vector<Input> laid);  // of cards that they take
   const std::vector<DrawnCard>& cards() const { return cards_; }
   const std::vector<Input>& laid() const { return laid_; }

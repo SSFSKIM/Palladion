@@ -157,7 +157,7 @@ void walk_cpu(const CpuContext& c) {
   h.perspective = e.perspective;
   h.tiles_across = a.across, h.tiles = a.tiles;
   h.scale[0] = 2.f * float(a.divide) / float(f.width), h.scale[1] = -2.f * float(a.divide) / float(f.height);
-  h.first[0] = -1 + h.scale[0] / 2, h.first[1] = 1 + h.scale[1] / 2;
+  h.first[0] = float(-1 + h.scale[0] / 2 - e.moved[0]), h.first[1] = float(1 + h.scale[1] / 2 - e.moved[1]);
   h.least = a.near, h.per = a.octaves();
   h.size[0] = a.width, h.size[1] = a.height, h.walked = a.walked;
   const auto clouds = clouds_of(scene, a.domain);

@@ -69,13 +69,14 @@ std::vector<graph::Params> DrawnCards::params() const {
   return out;
 }
 
-DrawnCards::Input DrawnCards::lay(const DrawnCard& c, const CpuResources& resources, bin::PathStore* paths, SoftStore* soft) {
+bool DrawnCards::folds(const scene::PictureContent& a) { return parts::folds_of(a.draws, a.groups); }
+
+DrawnCards::Input DrawnCards::lay(const DrawnCard& c, const CpuResources& resources, bin::PathStore* paths, SoftStore* soft, bool with) {
   const LayerPlace& p = c.place;
   CellsJob job{c.content, c.to, LAYER_TILE * p.drawn_across, LAYER_TILE * p.drawn_down, {true, false, 0}, {}, {}};
   job.to[4] -= double(LAYER_TILE) * (p.x - int32_t(p.skip_x)), job.to[5] -= double(LAYER_TILE) * (p.y - int32_t(p.skip_y));
   Input in;
-  const auto has = [](const scene::PictureContent& a) { return parts::folds_of(a.draws, a.groups); };
-  const bool folds = has(*c.content) || std::ranges::any_of(c.rows, [&](const auto& row) { return has(*row.content); });
+  const bool folds = with || DrawnCards::folds(*c.content) || std::ranges::any_of(c.rows, [&](const auto& row) { return DrawnCards::folds(*row.content); });
   const auto build = [&](const CellsJob& of) {
     return bin::build(*cells_frame(of, resources), 0, int(of.width), int(of.height), resources, tier0::kFlattenTolerance, paths, true, soft, nullptr, nullptr, folds, {}, false,
                       bin::See::Never);  // no walk of runs: the cards' passes have it not (front.cpp)

@@ -46,8 +46,8 @@ struct Producers {
   std::shared_ptr<const world2d::FrameWorld> world{};       // for engine.world2d and engine.lens2d
   std::shared_ptr<const coverage2d::DrawnCards> drawn{};    // for engine.cards2d
   std::shared_ptr<const coverage2d::FrameParts> parts{};    // for engine.parts2d
-  std::shared_ptr<coverage2d::ProcessorFrame> on_processor{};  // where a job counts what the front passes refused
   std::shared_ptr<const shapes::FrameData> shapes{};        // of its meshes whose points are data over time
+  std::shared_ptr<coverage2d::ProcessorFrame> on_processor{};  // where a job counts what the front passes refused
 };
 
 class FrameContext final : public CompositeFrame {

@@ -164,7 +164,8 @@ inline std::shared_ptr<const graph::RegistrySnapshot> registry(const Options& o 
   graph::register_graph_tuning(r);
   overlay2d::ensure_overlay_form(r);
   std::string error;
-  if (!r.add_form(regions::overlay_tiled_form(), &error)) throw std::logic_error(error);
+  for (graph::Form f : {regions::overlay_tiled_form(), regions::picture_form()})
+    if (!r.add_form(std::move(f), &error)) throw std::logic_error(error);
   register_tiled_capture(r, stepped);
   overlay2d::Options other;
   other.line = false;
@@ -486,11 +487,11 @@ inline void room_for_layers(graph::InstanceContext& ic, uint64_t words) {  // ea
     if (n.kind->id == kLayerKind)
       for (const char* member : {"coverage2d.layer", "coverage2d.layer.groups"}) ic.demands[{kLayerKind, member, "words", ic.preset->key, n.hash}] = words;
 }
+inline void room_for_layers(NodeFrame& f, uint64_t words) { room_for_layers(f.ic, words); }
 inline void room_for_step(NodeFrame& f, const std::array<uint64_t, 2>& rooms) {
   for (size_t k = 0; k < 2; ++k)
     if (rooms[k]) f.ic.demands[{kKind, kFrontGroups, k ? "cover_chunks" : "cover_pixels", f.preset->key}] = rooms[k];
 }
-inline void room_for_layers(NodeFrame& f, uint64_t words) { room_for_layers(f.ic, words); }
 inline Pixels run(NodeFrame& f, std::string& error) {
   if (!f.error.empty()) {
     error = f.error;
