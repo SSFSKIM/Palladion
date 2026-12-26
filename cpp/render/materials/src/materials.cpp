@@ -77,14 +77,14 @@ struct Code {
 struct Slab {
   U x = 64, y = 0, z = 1, runs = 0;
 };
-// The points' pool gives blocks of 32 words, so that the most that one group asks for, 256 points of up to 25 words, stays
-// within what a guarded pool may be asked for (gpu.h, kBumpInFlight); and of 64 where painted surfaces' have up to 50.
-constexpr U kRunPoints = 64, kReadsUv = 1, kReadsUv2 = 2, kReadsColor = 4, kReadsValue = 8, kPainted = 1u << 31, kLampsFrom = 8;
+// The points' pool gives blocks of 32 words, so that the most that one group asks for, 256 points of up to 28 words, stays
+// within what a guarded pool may be asked for (gpu.h, kBumpInFlight); and of 64 where painted surfaces' have up to 53.
+constexpr U kRunPoints = 64, kReadsUv = 1, kReadsUv2 = 2, kReadsColor = 4, kReadsValue = 8, kReadsOwnWays = 16, kPainted = 1u << 31, kLampsFrom = 8;
 constexpr U block_words(bool lit) { return lit ? 64 : 32; }
 constexpr Bytes most_blocks(U words, bool lit) { return 4 * kRunPoints * words / block_words(lit); }  // of one request
 /// Code::reads of a shader.
 U told(const S::BakedShader& row) { return row.reads() | (row.point() == S::ShaderPoint::PaintedSurface ? kPainted | U(row.lamps()) << kLampsFrom : 0); }
-constexpr U point_words(U told) { return 13 + (told & kReadsUv ? 5 : 0) + (told & kReadsUv2 ? 4 : 0) + (told & kReadsColor ? 2 : 0) + (told & kReadsValue ? 1 : 0) + (told & kPainted ? 9 + 4 * (told >> kLampsFrom & 15) : 0); }
+constexpr U point_words(U told) { return 13 + (told & kReadsUv ? 5 : 0) + (told & kReadsUv2 ? 4 : 0) + (told & kReadsColor ? 2 : 0) + (told & kReadsValue ? 1 : 0) + (told & kReadsOwnWays ? 3 : 0) + (told & kPainted ? 9 + 4 * (told >> kLampsFrom & 15) : 0); }
 struct FindPush {
   Bytes shaded, camera, tables, pool, points, counts, slabs, runs;
   U origin[2], end[2];
@@ -439,9 +439,14 @@ void cpu(const CpuContext& c, gpu::DeviceClass cls) {
       const auto place = f.residence->faces.at(draw.shape->mesh);
       const shapes::Faces faces = shapes::faces_of(f.residents()->layout(place));
       head.uv[0] = faces.uv, head.color = faces.color, head.skin = f.residents()->address(place);
-      if (const auto* posed = f.view3d.list->surface(look.draw)) head.value = posed->posed.values_at();
+      if (const auto* posed = f.view3d.list->surface(look.draw)) {
+        head.value = posed->posed.values_at();
+        if (posed->posed.rested) head.scale = std::bit_cast<float>(posed->posed.rest_at()), head.shift = std::bit_cast<float>(3u);
+      }
     } else {
       head.across = draw.kernel.u_samples, head.down = draw.kernel.v_samples;
+      if (const auto* s = f.view3d.list->surface(look.draw))
+        if (const U rest = exprnodes::rest_words(draw, s->layout)) head.scale = std::bit_cast<float>(rest), head.shift = std::bit_cast<float>(6u);
     }
     put(l.tables + l.heads_at * sizeof(U) + i * sizeof head, head);
     Look out;

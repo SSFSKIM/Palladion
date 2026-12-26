@@ -109,10 +109,14 @@ Hash stop_list_hash(const StopList& l, Bytes* preimage) {
 
 static bool names_output(const ValueColor& c) { return c.value == schema::SurfaceValue::Formula || (c.value == schema::SurfaceValue::Vertex && c.output != 0xFFFFFFFFu); }
 
+static std::size_t bend_length(const Kernel& k) { return 32 + 8 + 4 * k.outputs.size() + 4 + 8 + 4 * k.params.size(); }
+/// Of a surface that is bent: more follows of it.
+static bool says_bent(const Draw3& d) { return d.kind == Draw3::Kind::Shape ? bent(*d.shape) : d.kind == Draw3::Kind::Kernel && !d.kernel.rest.empty(); }
+
 std::size_t draw3_length(const Draw3& d) {
   std::size_t n = 8 + kDraw3Domain.size() + 1 + 32 + 8 + sizeof(Pose) * d.model.size() + 36 + 3;
-  if (d.kind == Draw3::Kind::Shape) n += 8 + 32 * d.shape->samples.size() + 8 + (d.shape->at.size() + 1) * sizeof(Shape::At) + 4 + 1 + 4;
-  if (d.kind == Draw3::Kind::Kernel) n += 8 + 4 * d.kernel.outputs.size() + 4 + 8 + 4 * d.kernel.params.size() + 8 + 16;
+  if (d.kind == Draw3::Kind::Shape) n += 8 + 32 * d.shape->samples.size() + 8 + (d.shape->at.size() + 1) * sizeof(Shape::At) + 4 + 1 + 4 + (bent(*d.shape) ? bend_length(d.shape->bend) : 0);
+  if (d.kind == Draw3::Kind::Kernel) n += 8 + 4 * d.kernel.outputs.size() + 4 + 8 + 4 * d.kernel.params.size() + 8 + 16 + (d.kernel.rest.empty() ? 0 : 8 + 4 * d.kernel.rest.size());
   if (d.color_by) n += 1 + 8 + 32 + 4 + (names_output(*d.color_by) ? 4 : 0);
   if (d.lines) n += 8 + 16 + 4 + 8;
   if (!d.maps.empty()) n += 8 + 4 + (1 + 32 + 5 + 4 + sizeof(Affine2)) * d.maps.size();
@@ -132,16 +136,18 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
   const auto vec = [&](const auto& v) { put(std::uint64_t(v.size())), raw(v.data(), sizeof(v[0]) * v.size()); };
   const auto byte = [&q](unsigned v) { *q++ = std::uint8_t(v); };
   put(std::uint64_t(kDraw3Domain.size())), raw(kDraw3Domain.data(), kDraw3Domain.size());
-  byte(unsigned(d.kind));
+  byte(unsigned(d.kind) | (says_bent(d) ? 128u : 0u));
   if (d.kind == Draw3::Kind::Mesh) {
     put(d.mesh);
   } else if (d.kind == Draw3::Kind::Shape) {
     static_assert(sizeof(Shape::At) == 12);
     const Shape& s = *d.shape;
     put(s.mesh), vec(s.samples), vec(s.at), put(s.middle), put(s.step), byte(s.carried), put(s.uv_area);
+    if (bent(s)) put(s.bend.kernel), vec(s.bend.outputs), put(s.bend.leaf_count), vec(s.bend.params);
   } else {
     const Kernel& k = d.kernel;
     put(k.kernel), vec(k.outputs), put(k.leaf_count), vec(k.params), put(k.u_samples), put(k.v_samples), put(k.domain);
+    if (!k.rest.empty()) vec(k.rest);
   }
   vec(d.model);
   const Material& m = d.material;

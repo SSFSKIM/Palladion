@@ -458,6 +458,37 @@ P.run(scene)
 - **The whole field** is an object: move it, turn it, fade it, `P.FadeIn(field)`. One copy, `field[17]`, is there to be read: a label stands beside it, the camera follows it, `field[17].get_center()` places something else.
 - A row may read another, `nodes[r.start].place`, so that the edges of a network follow its nodes.
 
+### Bend all of it at once
+
+`town.bent_by(f, stiff=[...])` bends whatever a group holds. `f(x, y, z)` gives the place where what is at x, y, z goes; say it once, and ground, houses, trees and signs follow:
+
+```python
+import palladion as P
+from palladion import expr as X
+
+scene = P.Scene()
+ground = P.Box(8, 6, .2, color=P.GREEN_D)
+house = P.Box(.8, .8, .8, color=P.ORANGE).move_to((-2.6, -1.8, .5))
+tower = P.Group(P.Cylinder(.3, 2).shift(1.1 * P.OUT), P.Cone(.4, .5, color=P.RED).shift(2.35 * P.OUT)).shift(2.4 * P.RIGHT)
+trees = P.Copies(P.Cone(.15, .5, color=P.TEAL), P.Rows(place=[(x * .45 - 1.6, y * .45 - 1.2, .35) for x in range(8) for y in range(6)]))
+town = P.Group(ground, house, tower, trees)
+name = scene.camera.label(P.Text("the house"), at=house)
+scene.camera.set(distance=13, elevation=28 * P.DEGREES)
+scene.add(town, name)
+
+wave = lambda x, y, z: (x, y, z + .4 * X.sin(1.1 * x - 3 * X.time()))
+scene.play(town.animate.bent_by(wave, stiff=[tower]), run_time=1)
+scene.wait(3)
+scene.play(town.animate.bent_by(None), run_time=1)
+P.run(scene)
+```
+
+- **x, y and z are the scene's**, as the thing stands at that line. Afterwards the bending goes along when the thing is moved, turned or grown: a heart that beats may turn. `f` is a formula like any other: it reads the time, trackers, `ball.live.get_center()`, and what was measured, as a curve of numbers: `X.sampled(X.SampledTable(-3, 3, heights), x)`. A grid of numbers, over x and y at once, it can't read yet, and that line says so. For a bending that grows as you say, let it read a tracker: `z + bend.value * X.sin(x)`.
+- **What bends and what goes along:** surfaces and solids bend, their images, materials and colours by x, y or z with them. What `P.Copies` draws keeps its shape: each copy goes to its new place and leans as the ground does there. So do lamps, lights in the air and signs (`P.InWorld`), without a word. `stiff=` names what else goes along in one piece.
+- **A second line** bends what the first has bent, and a part's own bending comes before that of the whole. `bent_by(None)` makes it straight again, and `.animate` goes there or back. After a play the line acts at that moment.
+- **What looks at it** sees it bent: a label's `at=`, the camera's `look_at=`, a thing that follows another. `town.get_center()`, a number for the script, is that of the unbent thing.
+- A formula's surface bends at its own points: give one that is to bend in small waves more of them, `resolution=`. A `P.Mesh`, a solid or a model is divided finely enough for bends that are large beside its triangles; one much smaller than the whole group is not. Where `f` puts two places in one, the thing goes through itself: nothing keeps it from that. Lines drawn in space do not bend yet, and the build says so.
+
 ## Graphs and flowcharts
 
 In `Graph`, `DiGraph` and `Flowchart` (`from palladion.chart import Flowchart`), links follow a moved vertex; take its label along: `P.VGroup(f.vertices["B"], f.labels["B"]).animate.shift(2*P.RIGHT)`. They look for no new way around others, so check the crossings. Move a vertex, do not morph it: a morphed one leaves its links behind. In a `Flex` or a `Grid` the links stay as they were laid out.

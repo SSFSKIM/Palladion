@@ -23,7 +23,8 @@ struct ImageHead {
     uint* skin;          // what lies on a mesh, whose points may be the frame's own
     uint value;          // in words from the draw's vertices: a number at each corner that the surface's colour follows; or 0
     uint bits;           // kHead..., and from kHeadStride on how many words those are apart
-    float scale, shift;  // which make its place in the colours of it
+    float scale, shift;  // which make its place in the colours of it. Of a look that a shader gives: the bits of whole numbers,
+                         // where the corners are at rest, in words from the draw's vertices, and how many words apart; 0: there
 };
 static const uint kHeadLines = 1u;  // SurfaceLines come after the images
 static const uint kHeadSky = 2u;    // the image is a sky's, which is read by the direction from the middle of what shows it

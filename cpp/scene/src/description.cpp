@@ -77,10 +77,10 @@ std::shared_ptr<const Run3> make_run3(BlockArray<Draw3> draws, BlockArray<Hash> 
     r.images |= !d.maps.empty() || d.lines || d.vertex_colors || (d.color_by && d.color_by->value > schema::SurfaceValue::Z);
     if (d.copied) r.copied = true, r.steps = std::max({r.steps, std::uint32_t(d.copied->below.size()), d.copied->places->steps});
     if (d.kind == Draw3::Kind::Shape) {
-      r.sampled = true, r.steps = std::max(r.steps, std::uint32_t(d.shape->at.size()));
+      r.sampled = true, r.steps = std::max(r.steps, shape_steps(*d.shape));
     } else if (d.kind == Draw3::Kind::Kernel) {
       r.formula = true;
-      if (d.kernel.leaf_count) r.steps = std::max(r.steps, std::uint32_t(d.kernel.params.size() / d.kernel.leaf_count));
+      r.steps = std::max(r.steps, leaf_steps(d.kernel));
     } else if (r.meshes.empty() || r.meshes.back() != d.mesh) {
       r.meshes.push_back(d.mesh);
     }
@@ -789,6 +789,9 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
         }
         const auto held = [&](const Shape::At& a) { return a.from < x.shape->samples.size() && a.to < x.shape->samples.size() && a.share >= 0 && a.share <= 1; };
         if (x.shape && (x.shape->at.empty() || !held(x.shape->middle) || !std::ranges::all_of(x.shape->at, held))) in.fail(at + ".shape", "stands at no sample it has");
+        if (x.shape && bent(*x.shape) && (x.shape->bend.outputs.size() != 3 || leaf_steps(x.shape->bend) == 0 || x.shape->bend.params.size() != std::size_t(leaf_steps(x.shape->bend)) * x.shape->bend.leaf_count ||
+                                          (x.shape->at.size() > 1 && leaf_steps(x.shape->bend) > 1 && leaf_steps(x.shape->bend) != x.shape->at.size())))
+          in.fail(at + ".shape.bend", "leaves of other steps than its samples'");
         if (x.copied && (!x.copied->places || !x.copied->places->ask->placing || x.copied->below.empty()))
           in.fail(at + ".copied", "copies without places");
         if (x.copied && !x.copied->params.empty() && (!x.shader || !x.copied->looks || x.copied->params.back().word >= x.shader->values.size()))

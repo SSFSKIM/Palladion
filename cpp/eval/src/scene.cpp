@@ -239,8 +239,36 @@ Bounds surface_bounds(const Program& surface, const KernelInfo& k, double second
   return b;
 }
 
-/// The points a parametric surface is drawn by, x, y and z of each: its formula over its grid.
-void surface_points(const Program& surface, const KernelInfo& k, double seconds, std::span<const double> reads,
+/// Where a bend takes a box: about where it takes each of its eighths, which is closer than about the whole at once, where the
+/// bend reads a coordinate more than once. `stays`: of a mesh, whose points stay where it gives no finite place.
+Bounds bent_bounds(const Program& bend, const Bounds& b, bool stays, double seconds, std::span<const double> reads = {}, std::span<const std::uint32_t> named = {}) {
+  thread_local std::vector<Interval> points;
+  if (points.size() < reads.size()) points.resize(reads.size());
+  for (std::uint32_t r : named) points[r] = Interval::point(reads[r]);
+  const std::span<const Interval> rd = std::span(points).first(reads.size());
+  Bounds out;
+  if (b.empty()) return out;
+  const auto hold = [&](const Interval (&in)[3]) {
+    for (int k = 0; k < 3; ++k) out.min[k] = std::min(out.min[k], in[k].lo), out.max[k] = std::max(out.max[k], in[k].hi);
+  };
+  for (int part = 0; part < 8; ++part) {
+    Interval at[3], to[3];
+    bool again = false;  // along a side of no length there is one half
+    for (int k = 0; k < 3; ++k) {
+      const double middle = b.min[k] + (b.max[k] - b.min[k]) / 2;
+      again |= (part >> k & 1) != 0 && !(b.max[k] > b.min[k]);
+      at[k] = b.max[k] > b.min[k] ? (part >> k & 1) != 0 ? Interval::of(middle, b.max[k]) : Interval::of(b.min[k], middle) : Interval::of(b.min[k], b.max[k]);
+    }
+    if (again) continue;
+    bend.evaluate(Box{Interval::point(seconds), at, rd}, std::span<Interval>(to, 3));
+    if (stays && std::ranges::any_of(to, [](const Interval& v) { return v.empty() || v.may_be_nan || !std::isfinite(v.lo) || !std::isfinite(v.hi); })) hold(at);
+    if (!to[0].empty() && !to[1].empty() && !to[2].empty()) hold(to);
+  }
+  return out;
+}
+
+/// The points a parametric surface is drawn by, x, y and z of each: its formula over its grid, and `bend` of it, or null.
+void surface_points(const Program& surface, const Program* bend, const KernelInfo& k, double seconds, std::span<const double> reads,
                     std::vector<double>& out) {
   out.clear();
   out.reserve(3 * std::size_t(k.u_samples) * k.v_samples);
@@ -250,6 +278,7 @@ void surface_points(const Program& surface, const KernelInfo& k, double seconds,
                                 k.domain[2] + (k.domain[3] - k.domain[2]) * j / (k.v_samples - 1)};
       double xyz[3];
       surface.evaluate(Point{seconds, params, reads}, std::span<double>(xyz, 3));
+      if (const double at[3] = {xyz[0], xyz[1], xyz[2]}; bend) bend->evaluate(Point{seconds, at, reads}, std::span<double>(xyz, 3));
       out.insert(out.end(), xyz, xyz + 3);
     }
 }
@@ -425,6 +454,7 @@ class Preparer {
   bool sum(std::uint32_t i, const std::string& what, SourcePrep& p);
   bool surface(std::uint32_t i, const S::ParametricSurface& s);
   bool shape(std::uint32_t i, const S::SampledMesh& s, std::uint32_t reads);
+  bool bend(std::uint32_t i, const std::string& name);
   bool color_by(std::uint32_t i, const S::ColorBy& c);
   /// Node i's path resource as the source of its path operations (NodePrep::ops_source); a
   /// candidate for the frame's choice of route when it can switch between the resource and its
@@ -1893,10 +1923,11 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
 /// What reads a table at a place that is the same all over the surface is one number a step: the largest such parts are
 /// Reads of the kernel, and `values` has their nodes in `graph`, a leaf below kReadLeaf its place there. A table read at a
 /// place that differs from point to point is the kernel's own, which names it by its content: `resources` are the package's.
+///
+/// `contents`, `leaves` and `values` may hold those of a part that this one goes on from (joined).
 Graph extract(const Graph& graph, std::span<const NodeFacts> facts, std::span<const std::uint32_t> outputs,
               std::span<const ir::ResourceSlot> resources, std::vector<std::uint32_t>& renumbered, std::vector<std::uint32_t>& leaves,
-              std::vector<std::uint32_t>& values) {
-  std::vector<ir::Hash> contents;
+              std::vector<std::uint32_t>& values, std::vector<ir::Hash> contents = {}) {
   const auto read = [&](std::uint32_t leaf) {
     leaves.push_back(leaf);
     return std::uint32_t(leaves.size() - 1);
@@ -1920,6 +1951,25 @@ Graph extract(const Graph& graph, std::span<const NodeFacts> facts, std::span<co
       });
   out.contents = std::move(contents);
   return out;
+}
+
+/// `first` with `then` behind it, whose Param k is node params[k] of the first; `outputs` of `then` in and out.
+Graph joined(Graph first, const Graph& then, std::span<const std::uint32_t> params, std::vector<std::uint32_t>& outputs) {
+  std::vector<std::uint32_t> at;
+  for (const ExprNode& n : then.nodes) {
+    if (n.op == ExprOp::Param) {
+      at.push_back(params[n.index]);
+      continue;
+    }
+    ExprNode& to = first.nodes.emplace_back(n);
+    for (std::uint32_t* o : {&to.a, &to.b, &to.c})
+      if (*o != kNone) *o = at[*o];
+    for (std::uint32_t& o : to.args) o = at[o];
+    at.push_back(std::uint32_t(first.nodes.size() - 1));
+  }
+  for (std::uint32_t& o : outputs) o = at[o];
+  first.contents = then.contents;
+  return first;
 }
 
 /// check_colors (validate.cpp) holds what a ColorBy may be; here is what this version draws of it.
@@ -1955,13 +2005,27 @@ bool Preparer::surface(std::uint32_t i, const S::ParametricSurface& s) {
   // The number its colour follows is one more output of its kernel, in the same leaves.
   std::vector<std::uint32_t> all(std::begin(outputs), std::end(outputs));
   if (const S::ColorBy* c = comp_->nodes()->Get(i)->kind_as_Surface()->color_by(); c && c->value() == S::SurfaceValue::Formula) all.push_back(c->formula());
-  p.surface_varies = varies(all);
-  p.surface_time = timed(all);
-  p.surface_reads = reads_of(e_.graph, outputs);
+  const S::Surface& of = *comp_->nodes()->Get(i)->kind_as_Surface();
+  if (of.bend() && !bend(i, name)) return false;
+  const std::span<const std::uint32_t> bent = p.bend ? std::span(of.bend()->outputs()->data(), 3) : std::span<const std::uint32_t>();
+  std::vector<std::uint32_t> every = all;
+  every.insert(every.end(), bent.begin(), bent.end());
+  p.surface_varies = varies(every);
+  p.surface_time = timed(every);
+  p.surface_reads = reads_of(e_.graph, every);
 
   std::vector<std::uint32_t> renumbered, values;
   KernelInfo& k = p.kernel;
-  const Graph kernel = extract(e_.graph, facts_, all, e_.container->resources, renumbered, k.leaves, values);
+  Graph kernel = extract(e_.graph, facts_, all, e_.container->resources, renumbered, k.leaves, values);
+  std::vector<std::uint32_t> places(renumbered.begin(), renumbered.begin() + 3);
+  if (p.bend) {
+    if (of.shader() != kNone) std::copy_n(places.begin(), 3, k.rest.begin());
+    if (const S::ColorBy* c = of.color_by(); c && c->value() <= S::SurfaceValue::Z) k.value = places[std::size_t(c->value())];
+    std::vector<std::uint32_t> to;
+    const Graph then = extract(e_.graph, facts_, bent, e_.container->resources, to, k.leaves, values, kernel.contents);
+    kernel = joined(std::move(kernel), then, places, to);
+    places = std::move(to);
+  }
   if (std::ranges::any_of(kernel.nodes, [](const ExprNode& e) { return e.op == ExprOp::Field; }))
     return unsupported(name + ": its formula reads a field at a place that differs over the surface, which is not drawn yet; "
                               "read it at one place, or give the heights as a mesh", std::int32_t(i));
@@ -1972,14 +2036,25 @@ bool Preparer::surface(std::uint32_t i, const S::ParametricSurface& s) {
   }
   k.hash = ir::blake3(bytes);
   e_.derived.emplace(k.hash, std::move(bytes));
-  std::copy_n(renumbered.begin(), 3, k.outputs.begin());
+  std::copy_n(places.begin(), 3, k.outputs.begin());
   if (all.size() > 3) k.value = renumbered[3];
   k.u_samples = s.u_samples();
   k.v_samples = s.v_samples();
   k.domain = {s.u_min(), s.u_max(), s.v_min(), s.v_max()};
   p.geometry = {NodeGeometry::Kind::Kernel, k.hash, nullptr};
-  if (!p.surface_varies) p.local_bounds = surface_bounds(*p.surface, k, 0.0);
+  if (!p.surface_varies) {
+    p.local_bounds = surface_bounds(*p.surface, k, 0.0);
+    if (p.bend) p.local_bounds = bent_bounds(*p.bend, p.local_bounds, p.surface == nullptr, 0.0);
+  }
   return true;
+}
+
+/// Where a surface's points go: the program alone, of any source.
+bool Preparer::bend(std::uint32_t i, const std::string& name) {
+  const auto& outputs = *comp_->nodes()->Get(i)->kind_as_Surface()->bend()->outputs();
+  e_.bends = true;
+  e_.nodes[i].bend = compile({outputs.data(), 3}, 3, [&] { return name + "'s bend"; }, std::int32_t(i));
+  return e_.nodes[i].bend != nullptr;
 }
 
 bool Preparer::shape(std::uint32_t i, const S::SampledMesh& s, std::uint32_t reads) {
@@ -2028,6 +2103,22 @@ bool Preparer::shape(std::uint32_t i, const S::SampledMesh& s, std::uint32_t rea
   }
   p.geometry = {NodeGeometry::Kind::Shape, hash};
   p.local_bounds = out.boxes.front();
+  if (surface.bend()) {
+    if (!bend(i, name)) return false;
+    const std::span<const std::uint32_t> to(surface.bend()->outputs()->data(), 3);
+    p.surface_varies = varies(to), p.surface_time = timed(to), p.surface_reads = reads_of(e_.graph, to);
+    std::vector<std::uint32_t> renumbered, values;
+    KernelInfo& k = p.bend_kernel;
+    const Graph kernel = extract(e_.graph, facts_, to, e_.container->resources, renumbered, k.leaves, values);
+    if (std::ranges::any_of(kernel.nodes, [](const ExprNode& e) { return e.op == ExprOp::Field; }))
+      return unsupported(name + ": its bend reads a field at a place that differs over the surface, which is not drawn yet", std::int32_t(i));
+    std::vector<std::uint8_t> bytes = serialize(kernel);
+    if (!values.empty() && !(k.values = compile(values, 0, [&] { return name + "'s bend, the tables it reads"; }, std::int32_t(i)))) return false;
+    k.hash = ir::blake3(bytes);
+    e_.derived.emplace(k.hash, std::move(bytes));
+    std::copy_n(renumbered.begin(), 3, k.outputs.begin());
+    if (!p.surface_varies) p.local_bounds = bent_bounds(*p.bend, p.local_bounds, p.surface == nullptr, 0.0);
+  }
   p.shape = std::make_shared<const NodePrep::ShapePrep>(std::move(out));
   e_.shapes = true;
   return true;
@@ -2756,7 +2847,7 @@ std::array<double, 6> SceneEvaluator::Impl::read_box(const ReadEntry& e, const S
           return LocalPath{{}, {}, {nodes[m].mesh->positions()->data(), nodes[m].mesh->positions()->size()}};
         if (g.kind == NodeGeometry::Kind::Kernel && nodes[m].surface) {
           const StepScene its = seen_by(scene, m);
-          surface_points(*nodes[m].surface, nodes[m].kernel, FrameGrid::seconds(its.time), its.reads, grid);
+          surface_points(*nodes[m].surface, nodes[m].bend.get(), nodes[m].kernel, FrameGrid::seconds(its.time), its.reads, grid);
           return LocalPath{{}, {}, grid};
         }
         if (g.kind == NodeGeometry::Kind::Trail && nodes[m].trail && nodes[m].trail->baked)
@@ -3503,6 +3594,11 @@ std::shared_ptr<const SourcePrep::TimedCuts> SceneEvaluator::Impl::timed_cuts(co
   return s;
 }
 
+Bounds NodePrep::closed_in(const EvaluatedNode& n, std::int64_t time, std::span<const double> reads) const {
+  if (closed_box.empty()) return n.local_bounds;
+  return bend ? bent_bounds(*bend, closed_box, surface == nullptr, FrameGrid::seconds(time), reads, surface_reads) : closed_box;
+}
+
 double NodePrep::ShapePrep::along(double seconds) const {  // tables.h, RowTable's rule
   const double flicks = std::nearbyint(seconds * double(kFlicksPerSecond));
   const double last = double(blocks.size() - 1);
@@ -3673,8 +3769,10 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
   } else if (p.shape) {
     n.geometry.along = p.shape->along(n[S::PropertyId::SampleTime][0]);
     local_bounds = p.shape->box(n.geometry.along);
+    if (p.bend) local_bounds = bent_bounds(*p.bend, local_bounds, p.surface == nullptr, seconds, scene.reads, p.surface_reads);
   } else if (p.surface_varies) {
     local_bounds = surface_bounds(*p.surface, p.kernel, seconds, scene.reads, p.surface_reads);
+    if (p.bend) local_bounds = bent_bounds(*p.bend, local_bounds, p.surface == nullptr, seconds, scene.reads, p.surface_reads);
   } else if (from.expr_path.per_instant) {  // C3 AD6: its points now, its live reads taken (run_step)
     n.geometry.path = points ? *points : realize_expr_path(from.expr_path, seconds, scene.reads);
     local_bounds = points ? *box : path_bounds(*n.geometry.path);

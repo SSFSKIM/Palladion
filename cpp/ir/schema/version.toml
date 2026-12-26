@@ -73,5 +73,6 @@
 # 71 (likewise): a shader's surface below Copies with values of the row, a copy's own Opacity, and a shader's surface that lets
 #     light through (no new fields).
 # 72 (likewise): a surface that shuts a space in, which a camera inside sees from within: Surface.closed, closed_box.
-version = 72
-fingerprint = "9c126338a4b2d9a3a0f3092ebd9484209ec72deb52c1073fc180b701b6587917"
+# 73 (likewise): a surface whose points go on from where its source puts them: Surface.bend.
+version = 73
+fingerprint = "80d37307d79a7cfffe089b35824aeb008729c041d14fe5f8c2dbf5551c397d33"

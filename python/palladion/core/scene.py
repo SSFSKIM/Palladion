@@ -1235,6 +1235,7 @@ class _Emitter:
                 fb.SurfaceLinesAddOpacity(b, n.lines.opacity)
                 fb.SurfaceLinesAddWidth(b, n.lines.width)
                 lines = fb.SurfaceLinesEnd(b)
+            bend = self.expr_ref(n.bend) if n.bend else None
             around = None
             if n.closed and not n.double_sided and n.closed_box:
                 fb.SurfaceStartClosedBoxVector(b, 6)
@@ -1261,6 +1262,8 @@ class _Emitter:
                     fb.SurfaceAddCut(b, n.cut)
             if n.shader is not None:
                 fb.SurfaceAddShader(b, self.node_index[id(n.shader)])
+            if bend is not None:
+                fb.SurfaceAddBend(b, bend)
             return fb.NodeKind.Surface, fb.SurfaceEnd(b)
         if isinstance(n, N.Camera):
             fb.CameraStart(b)

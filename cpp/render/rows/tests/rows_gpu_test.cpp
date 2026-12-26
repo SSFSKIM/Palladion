@@ -5,6 +5,7 @@
 #include <cmath>
 #include <random>
 
+#include "palladion/eval/resources.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/graph/graph.h"
 #include "palladion/graph/instance.h"
@@ -269,6 +270,49 @@ TEST_F(RowsOnTheGpu, EveryColumnIsWhatTheProcessorSays) {
       EXPECT_LT(worst, s.all[c] >= 9 ? 1e-4 : 2e-6) << "column " << s.all[c];
       EXPECT_EQ(none > 0, absent || s.all[c] >= 10) << "column " << s.all[c];
     }
+  }
+}
+
+TEST_F(RowsOnTheGpu, AFormulaReadsFunctionsOfOneNumber) {
+  Everything s(500);
+  std::vector<double> curve, other;
+  for (int k = 0; k < 40; ++k) curve.push_back(std::sin(k * .4)), curve.push_back(k * .25 - 3);
+  for (int k = 0; k < 7; ++k) other.push_back(k * k * .1), other.push_back(-k);
+  const std::uint32_t a = s.resource(sampled_function(-3, 3, 2, curve)), b = s.resource(sampled_function(-1, 2, 2, other));
+  const auto of = [&](std::uint32_t r, std::uint32_t component, eval::E x) {
+    return s.b.sampled(std::make_shared<const eval::SampledTable>(*eval::sampled_table(s.resources[r])), r, x, component);
+  };
+  const eval::E x = s.b.column(s.reads(s.t, 1, 0)), y = s.b.column(s.reads(s.t, 1, 1)), row = s.b.param(0);
+  // One after another, two that differ in their tables alone, and one that reads a value beside it as well.
+  s.formula(s.t, "first", {of(a, 0, x), of(a, 1, y), of(b, 1, x + y)});                                            // 12
+  s.formula(s.t, "same", {of(b, 1, x)});                                                                             // 13
+  s.formula(s.t, "but", {of(a, 0, x)});                                                                              // 14
+  s.formula(s.t, "then", {of(a, 0, s.b.column(s.reads(s.t, 12, 2))) * s.b.column(s.reads(s.t, 12, 0), row - 1)});  // 15
+  const std::vector<std::uint32_t> all{12, 13, 14, 15};
+  const Open o(s);
+  ASSERT_TRUE(o.tables);
+  const auto ask = std::make_shared<const RowAsk>(o.tables->keeping(s.t, all));
+  const auto at = instants({0, .3, 1.75});
+  RowWork w;
+  const auto got = run(o, ask, at, &w);
+  ASSERT_FALSE(got.empty());
+  const Layout l = layout_of(w);
+  for (std::size_t c = 0; c < all.size(); ++c) {
+    const std::uint32_t width = o.tables->width(s.t, all[c]);
+    double worst = 0;
+    std::size_t numbers = 0;
+    for (std::uint32_t step = 0; step < l.steps; ++step)
+      for (std::uint32_t r = 0; r < l.rows; ++r) {
+        double v[4]{};
+        const bool there = o.tables->value(s.t, all[c], r, at[step], {v, width});
+        for (std::uint32_t k = 0; k < width; ++k) {
+          const std::uint32_t bits = got[l.kept[c] + (std::size_t(step) * l.rows + r) * width + k];
+          ASSERT_EQ(there && std::isfinite(v[k]), number(bits)) << all[c] << " " << r;
+          if (number(bits)) ++numbers, worst = std::max(worst, std::abs(double(std::bit_cast<float>(bits)) - v[k]));
+        }
+      }
+    EXPECT_GT(numbers, 500u);
+    EXPECT_LT(worst, 1e-4) << "column " << all[c];
   }
 }
 

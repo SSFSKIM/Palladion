@@ -627,11 +627,7 @@ FrameReach::FrameReach(const S::ScenePackage& pkg) : pkg_(pkg) {
     if (const S::Path2D* path = n.kind_as_Path2D()) {
       eval::each_point_root(*path, [&](std::uint32_t x) { put_node(own[i], x); });
     } else if (const S::Surface* sf = n.kind_as_Surface()) {
-      if (const S::ParametricSurface* ps = sf->source_as_ParametricSurface()) {
-        put_node(own[i], ps->x());
-        put_node(own[i], ps->y());
-        put_node(own[i], ps->z());
-      }
+      eval::each_surface_root(*sf, [&](std::uint32_t x) { put_node(own[i], x); });
     }
   }
   if (const auto* tracks = comp->tracks())
@@ -866,11 +862,7 @@ SinkReach::SinkReach(const S::ScenePackage& pkg) : pkg_(pkg) {
     if (const S::Path2D* path = n.kind_as_Path2D()) {
       eval::each_point_root(*path, [&](std::uint32_t x) { put_node(roots[i], x); });
     } else if (const S::Surface* sf = n.kind_as_Surface()) {
-      if (const S::ParametricSurface* ps = sf->source_as_ParametricSurface()) {
-        put_node(roots[i], ps->x());
-        put_node(roots[i], ps->y());
-        put_node(roots[i], ps->z());
-      }
+      eval::each_surface_root(*sf, [&](std::uint32_t x) { put_node(roots[i], x); });
     }
     put_item(lengths[i], n.layout_item());
     put_flex(lengths[i], n.kind_as_FlexContainer());

@@ -334,6 +334,11 @@ class Writer {
   eval::Mat4 relative(const eval::Mat4& m) const;
   /// What the frame's sections read at the step whose scene `sc` is: each Tier-1 draw's and card's
   /// transform, a kernel's parameters, the camera (run(); tier1() and view() make the sections).
+  /// The box that the camera is in or not, of a closed surface (NodePrep::closed_in).
+  eval::Bounds closed_in(const Scene& sc, std::uint32_t i) const {
+    const Scene its = e_.seen_by(sc, i);
+    return prep(i).closed_in(node(sc, i), its.time, its.reads);
+  }
   void sections_at(const Scene& sc);
   /// `apart`: on a node that stands apart (FrameContext::stand), in place of all it holds.
   template <class Emit, class Apart>
@@ -622,6 +627,7 @@ class Writer {
   struct Shape3 {  // likewise of one whose points are data over time: where it stands along its samples
     std::uint32_t node = 0, run = 0, draw = 0;
     std::vector<double> along;
+    std::vector<float> bend;  // and what its bend's leaves are
   };
   std::vector<Shape3> shapes3_;
   std::vector<Rows3> rows3_;  // of the frame's own draws

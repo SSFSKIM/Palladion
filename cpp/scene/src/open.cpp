@@ -198,9 +198,13 @@ std::vector<OpenedScene::Formula> OpenedScene::formulas() const {
   std::vector<Formula> out;
   std::set<Formula> seen;
   for (const auto& n : impl_->e->nodes) {
+    if (n.shape && n.bend)
+      if (Formula f{n.bend_kernel.hash, {n.bend_kernel.outputs.begin(), n.bend_kernel.outputs.end()}, 3}; seen.insert(f).second) out.push_back(std::move(f));
     if (n.geometry.kind != eval::NodeGeometry::Kind::Kernel) continue;
     Formula f{n.kernel.hash, {n.kernel.outputs.begin(), n.kernel.outputs.end()}};
     if (seen.insert(f).second) out.push_back(std::move(f));
+    if (n.kernel.rest[0] != eval::kNone)
+      if (Formula rest{n.kernel.hash, {n.kernel.rest.begin(), n.kernel.rest.end()}}; seen.insert(rest).second) out.push_back(std::move(rest));
     if (n.kernel.value == eval::kNone) continue;
     Formula number{n.kernel.hash, {n.kernel.value, n.kernel.value, n.kernel.value}};
     if (seen.insert(number).second) out.push_back(std::move(number));
