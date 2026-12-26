@@ -50,7 +50,8 @@ Chunk* chunkIn(Shaded* v, uint id) {
 Chunk chunkOf(Shaded* v, uint id) { return *chunkIn(v, id); }
 uint drawOf(Shaded* v, uint id) { return chunkIn(v, id)->draw; }
 bool isCopy(Shaded* v, uint id) { return (id - 1u) >> v->bits >= v->count + v->pictures; }  // whose chunk's place is its own
-Placed placeOf(Shaded* v, Chunk c) { return placeOf(v->runs, c.places, c.place, v->step); }
+[ForceInline] Placed placeOf(Shaded* v, Chunk c) { return placeOf(v->runs, c.places, c.place, v->step); }
+[ForceInline]
 Corners cornersOf(Shaded* v, uint id, Chunk chunk, Placed place) {
     const Mesh mesh = ((Mesh*)(v + 1))[chunk.mesh];
     uint* at = mesh.indices + chunk.indices + 3u * ((id - 1u) & ((1u << v->bits) - 1u));
