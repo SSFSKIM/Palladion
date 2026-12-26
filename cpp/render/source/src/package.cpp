@@ -247,7 +247,11 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
 
 std::shared_ptr<const scene::FrameDescription> Describer::blurred(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics) {
   if (auto two = at_two(frame, blur)) return two;
+  static const bool parts = std::getenv("PLD_PARTS") != nullptr;  // trial
+  static std::atomic<std::uint32_t> part{0};
+  if (parts) eval::trial_part = std::fmod(.5 + (part++) * .6180339887498949, 1.);
   auto all = worker_.describe(frame, blur.shutter, diagnostics, keeps(blur), blur.cards);
+  eval::trial_part = -1;
   return blur.shutter.steps >= 8 && !diagnostics.has_errors() ? trial_lens(std::move(all), true) : all;
 }
 

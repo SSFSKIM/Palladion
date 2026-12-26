@@ -116,6 +116,7 @@ void choose_shutter(schema::PresetSettingsT& settings, std::uint32_t steps, std:
 /// frame's start. The shutter's opening is the frame's start whatever its steps: what a frame has once and not for each
 /// step is read there (FrameSnapshot, cpp/eval/src/frame_snapshot.cpp), so it is the same under any shutter.
 std::int64_t step_time(const FrameGrid& grid, std::int64_t frame, const Shutter& shutter, std::uint32_t step);
+inline thread_local double trial_part = -1;  // trial: where in its part of the shutter each step stands, 0 to 1
 
 inline constexpr std::size_t kPropertyCount = std::size_t(schema::PropertyId::MAX) + 1;
 
