@@ -84,6 +84,8 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
                                                                             : view3d::ViewStorage::Stored,
                           view3d::CountLinks::Granted, view3d::TileResolve::PerFrame, cards,
                           parts.tile_layers ? view3d::Layers::TileMemory : view3d::Layers::Lists);
+  if (cls == gpu::DeviceClass::VulkanCore)
+    view3d::register_clean(r, parts.reads == regions::ViewReads::ActiveTiles ? view3d::ViewStorage::Recyclable : view3d::ViewStorage::Stored, parts.cards);
   if (parts.lit && cls == gpu::DeviceClass::VulkanCore) {
     view3d::register_surfaces_kind(r), view3d::register_surfaces(r);
     view3d::register_lit_kind(r), view3d::register_lit(r);
@@ -189,6 +191,11 @@ std::shared_ptr<const graph::ResolvedPreset> make_preset(std::string_view name, 
   }
   if (change) change(*preset);
   loop::choose_output(*preset);
+  // A master has every edge clean that a viewer can see.
+  if (name.starts_with("master-"))
+    for (auto& line : preset->class_preferences)
+      if (view3d::cleans(line->node) && line->implementations == std::vector{view3d::edge_group(view3d::kEdgeContrasts[0])})
+        line->implementations = {view3d::edge_group(2)};
   std::string why;
   auto resolved = graph::resolve_preset(*preset, registry, device.deviceClass(), device.facts(), &why);
   if (!resolved) throw std::runtime_error(why);

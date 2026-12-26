@@ -17,7 +17,7 @@ TEST(ViewGroup, WithoutAViewGroupTheSnapshotsAreUnchanged) {
   // shutter's steps came to stand in the middle of their parts. The frame keys are digested apart: each key hashes its
   // snapshot's canonical encoding, which holds a presence byte for every member of a Draw2D, the
   // absent scene map's included (ir/hash.h), so every key moves once with the member, as with any
-  // member added to the snapshot; pinned as of the last member added, a draw's brightness (schema 54).
+  // member added to the snapshot; pinned as of the last member added, the lamps that a draw has to do with (schema 70).
   // The package's bytes hold the schema version, which moves at the slot: printed, compared by hand.
   // Schema 41 moved both once: a frame without light holds no environment, and the view holds its look.
   Package s;

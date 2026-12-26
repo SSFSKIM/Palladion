@@ -432,6 +432,7 @@ std::shared_ptr<const graph::ResolvedPreset> LoopRequest::preset_on(const graph:
       if (what_ == For::Openings) eval::choose_shutter(*p.settings, 1, 0);
       if (how.only_3d) eval::choose_shutter(*p.settings, flat ? 1 : 0, kFilmAngle);
       set_look(*p.settings, settings);
+      set_moving_places(*p.settings, settings);
       set_output(*p.settings, settings);
     });
   } catch (const std::runtime_error& e) {

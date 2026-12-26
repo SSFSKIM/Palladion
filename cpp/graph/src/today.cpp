@@ -261,16 +261,22 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   const auto view_params = [&](std::size_t k) {
     return Params{Value::of(view.hash), Value::of(s3.hash), Value::u32(std::uint32_t(lamps_alone ? light : steps3 == 1 ? 0 : k))};
   };
+  const Value look = look_param(view.look, has3d && d.finish ? d.finish->exposure : 1);
   if (has3d && !pair)
     for (std::size_t k = 0; k < steps3; ++k) {
       const Params what = view_params(k);
+      std::string kind = !roots.lit ? "engine.view3d" : worn.empty() ? "engine.lit3d" : "engine.lit3d.materials";
+      const bool clean = roots.edges && !roots.ids_alone && steps3 == 1 && registry.kind(kind + ".clean");
+      if (clean) kind += ".clean";
+      Params drawn_by = what;
+      if (clean) drawn_by.push_back(look);
       if (!roots.lit) {
-        v3[k] = b.add("engine.view3d", what, {surfaces, cards});
+        v3[k] = b.add(kind, drawn_by, {surfaces, cards});
         continue;
       }
-      // What lies over the opaque things is held against their raster.
+      // What lies over the opaque things is held against their raster, and an edge is cleaned from it.
       const bool over = !s3.cards.empty() || std::ranges::any_of(s3.runs, [](const auto& placed) { return placed.run->opaque < placed.run->draws.size(); });
-      const NodeRef seen = b.add(over ? "engine.surfaces.drawn" : "engine.surfaces", what, {surfaces});
+      const NodeRef seen = b.add(over || clean ? "engine.surfaces.drawn" : "engine.surfaces", what, {surfaces});
       const std::uint32_t step = steps3 == 1 ? 0 : std::uint32_t(k);
       auto [shares, around] = arriving(seen, step, lamps_alone);
       std::array<std::vector<Input>, 3> front;
@@ -279,7 +285,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       if (!worn.empty()) made = materials(false, what, seen, shares, around, 0);
       std::vector<std::vector<Input>> of{surfaces, {Input::of(seen)}, std::move(shares), std::move(around), std::move(front[0]), std::move(front[1]), std::move(front[2])};
       if (!worn.empty()) of.push_back(std::move(made));
-      v3[k] = b.add(worn.empty() ? "engine.lit3d" : "engine.lit3d.materials", what, std::move(of));
+      v3[k] = b.add(kind, drawn_by, std::move(of));
     }
 
   // The overlay: one node per step with draws (equal hashes become one node).
@@ -320,7 +326,6 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   }
   if (overlay_in.empty()) overlay_in.push_back(Input::absent());
   const std::vector<Input> view_of = roots.over ? view_in : std::vector<Input>{};
-  const Value look = look_param(view.look, has3d && d.finish ? d.finish->exposure : 1);
   NodeRef comp;
   // Kept before the lists go into their nodes.
   const auto over = [&](std::size_t k) { return d.overlay.empty() ? Input::absent() : at(ov, k); };

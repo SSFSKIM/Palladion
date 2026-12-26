@@ -195,6 +195,7 @@ void csFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at :
             float3 light = 1.0, width = 0.0;
             if (s.lit) {
                 const Spot spot = spotOf(f, id.xy, s);
+                const uint mine = lightsOf(f, s.triangle);
                 for (uint j = 0; j < f->lamps; ++j) {
                     if (!everFaces(f, j, spot)) continue;
                     Asked o = {};
@@ -205,7 +206,7 @@ void csFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at :
                     if (o.sent <= 0.0) continue;
                     light[j] = o.arrived / o.sent;
                     width[j] = o.width;
-                    low[j] = min(low[j], light[j]), high[j] = max(high[j], light[j]);
+                    if ((mine >> j & 1u) != 0u) low[j] = min(low[j], light[j]), high[j] = max(high[j], light[j]);
                 }
             }
             keepLight(p, s.index, packLight(light));
@@ -235,6 +236,7 @@ void csThrough(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at 
             const Surface s = surfaceIn(x, p, k);
             if (!s.lit) continue;
             const Spot spot = spotOf(f, id, s);
+            const uint mine = lightsOf(f, s.triangle);
             float3 light = lightOf(ownLight(p, s.index)), width = widthOf(k == 0u ? readBack(g.width, p) : roomFor(s.index) ? g.spare[2u * s.index + 1u] : 0u);
             for (uint j = 0; j < f->lamps; ++j) {
                 if (!everFaces(f, j, spot)) continue;
@@ -242,7 +244,7 @@ void csThrough(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at 
                 ask<Asks::Glass>(g.scene, g.glass, f, j, spot, pointFor(f, j, spot, k0), o, light[j] > 0.0);
                 if (o.sent <= 0.0) continue;
                 if (o.width > 0.0) light[j] = o.arrived / o.sent, width[j] = o.width;
-                low[j] = min(low[j], light[j]), high[j] = max(high[j], light[j]);
+                if ((mine >> j & 1u) != 0u) low[j] = min(low[j], light[j]), high[j] = max(high[j], light[j]);
             }
             keepLight(p, s.index, packLight(light));
             keepWidth(p, s.index, width);
@@ -327,12 +329,13 @@ void csRest(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : S
             const Surface s = surfaceIn(x, p, k);
             if (!s.lit) continue;
             const Spot spot = spotOf(f, id, s);
+            const uint asks = lamps & lightsOf(f, s.triangle);
             const float3 light0 = lightOf(ownLight(p, s.index));
             const float3 width0 = widthOf(k == 0u ? read(g.width, p) : roomFor(s.index) ? g.spare[2u * s.index + 1u] : 0u);
             float3 light = 1.0, width = 0.0;
             for (uint j = 0; j < f->lamps; ++j) {
                 if (!everFaces(f, j, spot)) continue;
-                if ((lamps >> j & 1u) == 0u) {
+                if ((asks >> j & 1u) == 0u) {
                     light[j] = light0[j];
                     continue;
                 }
@@ -418,7 +421,7 @@ float3 partOf(float3 at, float3 way) {
     float3 o = 1.0;
     for (uint j = 0; j < g.frame->lamps; ++j) {
         const CastLamp l = g.frame->lamp[j];
-        if (l.kind == kCastSun) continue;
+        if (l.kind == kCastSun || l.kind == kCastBall) continue;
         const float3 to = l.at - at;
         const float leaves = dot(to, l.away);
         const float3 d = way - to * (dot(way, l.away) / (abs(leaves) > 1e-3 * length(to) ? leaves : 1e-3 * length(to)));
@@ -534,6 +537,10 @@ void csAlone(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
             cover *= part[axis];
         }
         bool3 asks = (room < kOpen || cover < kFull * room) && width > 0.0;
+        if (g.frame->reach != 0u) {
+            const uint mine = lightsOf(g.frame, surfaceIn(x, p, k).triangle);
+            asks = asks && bool3((mine & 1u) != 0u, (mine & 2u) != 0u, (mine & 4u) != 0u);
+        }
         if (many * g.frame->rays >= kCalm) asks = asks && high - low > 2e-3;
         if (!any(asks)) continue;
         // A floor seen flat has its neighbours along its rows, a leg along its columns: it goes on sharing that way.
@@ -619,7 +626,7 @@ void csOwn() {
             j = firstbitlow(left), asked = 0u, o = {}, by = {};
         }
         if (left != 0u) {
-            const CastPoint a = pointAt(f, f->lamp[j].kind == kCastSun ? 0u : 1u, (16u * set + (asked < asks ? asked : asked - asks)) & (kPoints - 1u), spot);
+            const CastPoint a = pointAt(f, pointsFor(f->lamp[j]), (16u * set + (asked < asks ? asked : asked - asks)) & (kPoints - 1u), spot);
             uint all = asks;
 #ifdef GLASS
             if (f->apart != 0u) {  // the glass's part by a few rays, after the others

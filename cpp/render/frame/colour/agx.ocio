@@ -109,6 +109,17 @@ colorspaces:
     encoding: scene-linear
     description: Scene-linear, Rec.709 primaries, D65 (the scene reference)
 
+  # What the engine's light is over.
+  - !<ColorSpace>
+    name: Linear Rec.2020
+    family: Scene-linear
+    encoding: scene-linear
+    description: Scene-linear, Rec.2020 primaries, D65
+    from_scene_reference: !<MatrixTransform> {matrix: [0.627403895934699, 0.3292830383778838, 0.043313065687417183, 0,
+                                                       0.069097289358232, 0.9195403950754588, 0.011362315566309173, 0,
+                                                       0.016391438875150224, 0.08801330787722578, 0.8955952532476239, 0,
+                                                       0, 0, 0, 1]}
+
   - !<ColorSpace>
     name: Raw
     isdata: true

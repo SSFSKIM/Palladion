@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <numbers>
 #include <initializer_list>
 #include <limits>
 #include <string>
@@ -390,17 +391,18 @@ struct Checker {
       if (!finite_light(v)) return fail(at, "holds a number that is not finite");
   }
 
-  void lamp(const At& at, const S::Lamp& l) {
-    if (!one_of(at(".kind"), l.kind(), {S::LightKind::Directional, S::LightKind::Rectangle})) return;
+  void lamp(const At& at, const S::Lamp& l, std::size_t draws) {
+    if (!one_of(at(".kind"), l.kind(), {S::LightKind::Directional, S::LightKind::Rectangle, S::LightKind::Ball})) return;
     boolean(at(".two_sided"), l, S::Lamp::VT_TWO_SIDED);
     boolean(at(".casts_shadows"), l, S::Lamp::VT_CASTS_SHADOWS);
-    const bool panel = l.kind() == S::LightKind::Rectangle;
+    const bool panel = l.kind() == S::LightKind::Rectangle, ball = l.kind() == S::LightKind::Ball;
     const char* other = "a value on a lamp of another kind; it holds zero";
     if (panel) {
       if (!zero_bits(l.angular_size())) fail(at(".angular_size"), other);
       if (!(l.width() > 0) || !std::isfinite(l.width())) fail(at(".width"), "not finite and above 0");
       if (!(l.height() > 0) || !std::isfinite(l.height())) fail(at(".height"), "not finite and above 0");
     } else {
+      if (ball && !zero_bits(l.angular_size())) fail(at(".angular_size"), other);
       if (!(l.angular_size() >= 0) || !std::isfinite(l.angular_size())) fail(at(".angular_size"), "not finite and at least 0");
       if (!zero_bits(l.width())) fail(at(".width"), other);
       if (!zero_bits(l.height())) fail(at(".height"), other);
@@ -414,6 +416,7 @@ struct Checker {
       const bool direction = present(value(".direction"), v.direction()), color = present(value(".color"), v.color());
       if ((v.place() != nullptr) != panel)
         return fail(value(".place"), panel ? "absent on a Rectangle" : "present on a lamp that is no Rectangle");
+      if ((v.at() != nullptr) != ball) return fail(value(".at"), ball ? "absent on a Ball" : "present on a lamp that is no Ball");
       if (!direction || !color) return;
       LampValue x;
       x.direction = {v.direction()->x(), v.direction()->y(), v.direction()->z()};
@@ -424,11 +427,29 @@ struct Checker {
         if (x.direction != std::array<float, 3>{}) fail(value(".direction"), other);
         if (!square_panel(x.place)) fail(value(".place"), "a sheared panel; its sides are at right angles");
       }
+      x.radius = v.radius(), x.angle = v.angle(), x.softness = v.softness();
+      if (ball) {
+        x.at = {v.at()->x(), v.at()->y(), v.at()->z()};
+        const bool cone = !(x.angle == float(2 * std::numbers::pi)) || x.softness != 0;
+        if (!same_light(x, LampValue{})) {
+          if (!(x.radius >= 0)) fail(value(".radius"), "below 0");
+          if (!(x.angle > 0 && x.angle <= float(2 * std::numbers::pi))) fail(value(".angle"), "not above 0 and at most 2 pi");
+          if (!(x.softness >= 0 && x.softness <= 1)) fail(value(".softness"), "outside [0, 1]");
+          if (!cone && x.direction != std::array<float, 3>{}) fail(value(".direction"), "a way on a ball that shines every way; it holds zero");
+        }
+      } else if (!zero_bits(x.radius) || !zero_bits(x.angle) || !zero_bits(x.softness)) {
+        fail(value, "a Ball's radius or cone on a lamp that is none; they hold zero");
+      }
       const float light = std::max({std::fabs(x.color[0] * x.strength), std::fabs(x.color[1] * x.strength), std::fabs(x.color[2] * x.strength)});
       if (light == 0 && !same_light(x, LampValue{})) fail(value, "gives no light, and holds more than zeros");
       w.values.push_back(x);
     }
     within(at(".values"), w, l.steps());
+    if (const auto* in = l.stands_in(); in && in->size()) {
+      if (!ball || !l.casts_shadows()) fail(at(".stands_in"), "on a lamp that is no Ball, or that casts no shadows");
+      for (flatbuffers::uoffset_t i = 0; i < in->size(); ++i)
+        if (in->Get(i) >= draws || (i && in->Get(i) <= in->Get(i - 1))) return fail(at(".stands_in"), "not draws of the section, each once and ascending");
+    }
   }
 
   void tier1(const At& at, const S::Tier1Section& t, bool lit) {
@@ -443,7 +464,7 @@ struct Checker {
     }
     const At lamps = at(".lamps");
     if (has_lamps)
-      for (flatbuffers::uoffset_t i = 0; i < t.lamps()->size(); ++i) lamp(lamps[i], *t.lamps()->Get(i));
+      for (flatbuffers::uoffset_t i = 0; i < t.lamps()->size(); ++i) lamp(lamps[i], *t.lamps()->Get(i), t.draws() ? t.draws()->size() : 0);
     const auto floats = [](const S::Vec3f& v) { return std::array{v.x(), v.y(), v.z()}; };
     if (const S::SkyLight* s = t.sky()) {
       Within<SkyValue> w;
@@ -462,6 +483,22 @@ struct Checker {
       else if (lean)
         for (flatbuffers::uoffset_t i = 0; i < lean->size(); ++i) w.values[i].lean = floats(*lean->Get(i));
       within(at(".fill"), w, f->steps());
+    }
+    {
+      std::vector<DrawLamps> rows;
+      std::vector<std::uint16_t> of;
+      std::vector<std::array<bool, 2>> told;  // whether light shows on it, and whether it casts
+      if (t.draw_lamps())
+        for (const S::DrawLamps* r : *t.draw_lamps()) rows.push_back({r->lights(), r->casts()});
+      if (has_draws)
+        for (const S::Tier1Draw* d : *t.draws()) of.push_back(d->lamps()), told.push_back({d->domain() == S::RadiometricDomain::SceneReferred, d->casts_shadows()});
+      if (has_cards)
+        for (const S::InWorldCard* c : *t.cards()) of.push_back(c->lamps()), told.push_back({c->domain() == S::RadiometricDomain::SceneReferred, false});
+      std::uint64_t shadowless = 0;
+      if (has_lamps && t.lamps()->size() <= kMostLampBits)
+        for (flatbuffers::uoffset_t i = 0; i < t.lamps()->size(); ++i) shadowless |= std::uint64_t(!t.lamps()->Get(i)->casts_shadows()) << i;
+      if (const char* why = reach_problem(rows, of, has_lamps ? t.lamps()->size() : 0, shadowless, [&](std::size_t k) { return told[k][0]; }, [&](std::size_t k) { return told[k][1]; }))
+        fail(at(".draw_lamps"), why);
     }
     const At draws = at(".draws"), cards = at(".cards");
     if (has_draws)

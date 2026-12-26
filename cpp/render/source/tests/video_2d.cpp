@@ -112,6 +112,7 @@ loop::EngineJob prepare(gpu::Device& d, const media::VideoFormat& format, const 
     settings.shutter_steps = shutter_steps();
     require(settings.samples_3d == 4 && settings.view_transform.empty() && settings.output_transform == "sRGB",
             "expected 4x AgX to sRGB");
+    if (const char* output = std::getenv("PLD_OUTPUT")) settings.output_transform = output;  // of a timed run to surfaces: "PQ"
     if (passes) rate::time_nodes(preset);
   }, parts);
 }
