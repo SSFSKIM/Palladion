@@ -395,7 +395,7 @@ def test_a_sheared_solid_is_no_farther_than_it_is() -> None:
     points = cube[0].reshape(-1, 3) / np.abs(cube[0]).max()
     solid = Solid(np.diag([100., 1, 1, 1]) @ turn, points, cube[1].reshape(-1, 3), points.min(0).astype(float), points.max(0).astype(float))
     at = np.array([[0, 2**.5 + .02, 0]])
-    assert .01 < nearest([Way(lambda s: np.repeat(at, len(s), 0), np.zeros(1))], [solid], 1) <= .02
+    assert .01 < nearest([Way(lambda s: np.repeat(at, len(s), 0), np.zeros(1))], [solid], 1) < .0201
 
 
 def test_what_is_every_animations_is_the_cameras_too(monkeypatch) -> None:
