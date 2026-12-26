@@ -260,9 +260,11 @@ float3 allRound(AroundLight* c, bool apart, GlintLight* glints, Scattering s, Lo
         sentBack(c, s.position, close.toward, s.normal * (2.0 * dot(s.normal, s.toEye)) - s.toEye, part.w, keeps, facing, from);
         fill += facing, glossy += from * glossily;
     }
+    const bool study = asked.w > 1.5;
+    if (study) fill = asked.rgb;
     const LampLight near = evenLight(s, lobe, 1.0);
     float3 shines = mirrored * open + near.mirrored * glossy;
-    if (asked.w > 0.0) shines = lerp(shines, max(mirrored + near.mirrored * (stated + asked.rgb), 0.0), asked.w);
+    if (asked.w > 0.0 && !study) shines = lerp(shines, max(mirrored + near.mirrored * (stated + asked.rgb), 0.0), asked.w);
     return lobe.matte * even + near.diffuse * fill + shines;
 }
 #endif

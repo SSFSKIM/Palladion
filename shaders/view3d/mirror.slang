@@ -1310,6 +1310,38 @@ void csOver(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     (g.kept + (g.pass + 1u & 1u) * all.x * all.y)[here] = o;
 }
 
+// STUDY (PLD_NEAR): what comes to a matte surface from all round but the sky, by `n` rays: what a near thing met sends, lit
+// as it is there, and past `reach` the measured light along the ray, with the fill.
+float3 nearLight(uint2 p, Surface f, uint n, float reach) {
+    const SurfaceCamera v = *camera();
+    const float3 to = sight(v, float2(p) + f.place), at = surfacePoint(camera(), int2(p), f);
+    float3 across, down;
+    sides(v, to, f.depth, f.flat, across, down);
+    const uint thing = drawOf(SHADED, f.triangle);
+    const float3 lift = lifted(to, f.flat, rayBegins(v, at, f.depth, across, down, f.lift, g.frame->begins == 0u ? 0.0 : asfloat(words()[g.frame->begins + thing])));
+    if (f.samples != 15u) across = down = 0.0;
+    const float3x3 axes = openFrame(f.normal);
+    const uint turn = spreadBits(p.x & 255u) | spreadBits(p.y & 255u) << 1;
+    const GlintLight c = *(GlintLight*)sky();
+    float3 all = 0.0;
+    for (uint i = 0u; i < n; ++i) {
+        Numbers u = { turn * n + i + g.frame->set * 0x1f35a7u, 0u };
+        const float2 a = u.next(), place = u.next() - .5;
+        const float r = sqrt(a.x), angle = 6.28318531 * a.y;
+        const float3 way = above(normalize(mul(float3(r * cos(angle), r * sin(angle), sqrt(max(1.0 - a.x, 1e-6))), axes)), f.flat), from = at + across * place.x + down * place.y + lift;
+        const uint moment = momentOf(u.i * 5u);
+        const Hit h = hitOf(from, way, moment, .3);
+        const float counts = h.far < 1e6 ? 1.0 - smoothstep(.5, 1.0, h.far / reach) : 0.0;
+        float3 far = 0.0, unused;
+        if (counts < 1.0) {
+            if (sky()->overhead.w > 0.0) sentBack(sky(), at, 1.5 * way, way, 1.0, 1.0, far, unused);
+            all += (far + c.fill.rgb) * (1.0 - counts);
+        }
+        if (counts > 0.0) all += sentBy(h, from, way, .5, 1.0, moment, u) * counts;
+    }
+    return all / float(n);
+}
+
 // Each pixel's own, of the places about it that are of the same thing and mirror the same as it does, by its own normal: as sharp as its
 // lobe is, or as a pixel itself turns. One for which none stands, a thin tube's or an edge's, sends rays of its own, as a mirror does.
 [shader("compute")]
@@ -1331,6 +1363,11 @@ void csSpread(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
             const Surface f = surfaceAt(surfaces, int2(p), k);
             if (k != 0u) InterlockedMax(groupRest, f.index + 1u);
             if (k != 0u && f.index >= g.frame->room) break;
+            if (g.frame->none[0] != 0u) {
+                keep(p, f.index, f.lit ? float4(nearLight(p, f, g.frame->none[0], asfloat(g.frame->none[1])), 2.0) : 0.0);
+                if (k == 0u) table()->near.Store(int2(p), 0.0);
+                continue;
+            }
             const Asking v = askingOf(p, f);
             if (v.weight <= 0.0) {
                 keep(p, f.index, 0.0);

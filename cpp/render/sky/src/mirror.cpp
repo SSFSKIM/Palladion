@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <stdexcept>
 #include <string>
@@ -283,6 +285,15 @@ void put(const CpuContext& c, const MirrorQuality& q) {
   } else if (!n.inputs[Casters].empty() || !n.inputs[Veils].empty()) {
     std::ranges::copy(view3d::shares_where(s), f.casts);
   }
+  if (const char* near = std::getenv("PLD_NEAR")) {  // STUDY: "rays,metres[,seed]"
+    U rays = 0, seed = 0;
+    float metres = 0;
+    std::sscanf(near, "%u,%f,%u", &rays, &metres, &seed);
+    if (metres <= 0) metres = f.reach;
+    f.none[0] = rays, f.set = f.set * 31 + seed * 0x9e3779b9u;
+    std::memcpy(&f.none[1], &metres, 4);
+    if (step == 0) std::fprintf(stderr, "near: %u rays, %.3f m of a reach of %.3f\n", rays, metres, f.reach);
+  }
   view3d::lit_step::put(view, step, light, c.width, to + sizeof f);
   if (at.takes) taken_by(s).put(&view, step, to, at.takes), f.takes = U(at.takes / 4);
   if (at.stands) {
@@ -470,7 +481,7 @@ std::optional<NodeRef> Lit::mirror(GraphBuilder& b, const std::vector<Input>& fo
     some = m.roughness * m.roughness < (m.metalness > 0 ? kWide : kWidePlain) || std::ranges::any_of(d.maps, [](const scene::SurfaceMap& map) { return map.kind == schema::SurfaceMapKind::MetalRoughness; }) ||
            (d.copied && d.copied->looks && (d.copied->own[1] != eval::kNone || d.copied->own[2] != eval::kNone));
   });
-  if (!some) return std::nullopt;
+  if (!some && !std::getenv("PLD_NEAR")) return std::nullopt;
   const auto of = [](const std::optional<NodeRef>& n) { return n ? std::vector{Input::of(*n)} : std::vector<Input>{}; };
   // The scenes of the lamps' nodes, each once.
   std::array<std::vector<Input>, 2> scenes;
