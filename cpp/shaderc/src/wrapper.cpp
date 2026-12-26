@@ -208,7 +208,7 @@ std::string shipped_surface(const Kernel& k, const std::string& values, const st
   const std::string point = painted ? surface_point("materialPointWords(" + reads + ") + arrivingWords(" + std::to_string(k.told) + "u)") + "    const uint pldTo = pldFrom[0];\n"
                                     : "    const uint pldRun = g.x + 64u * g.y;\n"
                                       "    if (pldRun >= pldPush.slab[0].w) return;\n"
-                                      "    const MaterialRun run = pldPush.runs[pldRun];\n"
+                                      "    const MaterialRun run = runOf(pldPush.view, pldPush.runs, pldRun);\n"
                                       "    if (i >= pointsIn(pldPush.view, run)) return;\n"
                                       "    const FoundPoint pldFound = foundPoint(pldPush.shaded, pldPush.view, pldPush.points, pldPush.draws, run, i, " + reads + ", pldPush.surfaces, pldPush.k, pldPush.s, pldPush.more, pldPush.moved);\n"
                                       "    const MaterialLook look = pldPush.looks[pldFound.look];\n"
@@ -220,7 +220,7 @@ std::string shipped_surface(const Kernel& k, const std::string& values, const st
          "    " + k.type_name + ".Params p;\n" + fill +
          "    const float pldExposure = pldPush.view[0].exposure;\n"
          "    const MaterialPoint at = " + (painted ? "readMaterialPoint(pldFrom, " + reads + ", pldPush.view, look);\n" + painted_answers(k) :
-                                                      "completed(pldFound.at, pldPush.view[0], look);\n    const uint4 record = " + k.type_name + "::eval(p, at).packed(pldExposure);\n") +
+                                                      "completed(pldFound.at, pldPush.view[0], look, pldFound.by);\n    const uint4 record = " + k.type_name + "::eval(p, at).packed(pldExposure);\n") +
          "    if ((pldTo & kOfRest) != 0u) pldPush.rest[pldTo & ~kOfRest] = record;\n"
          "    else pldPush.first[uint2(pldTo & 32767u, pldTo >> 15)] = record;\n"
          "}\n";

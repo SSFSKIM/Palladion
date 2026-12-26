@@ -1,0 +1,65 @@
+// Places that a kernel asks the authors' shaders about, where rays meet surfaces that wear them (cpp/render/materials/asked.h has the same, and
+// what goes round it): it writes each into a slot of its own, and puts the slot's number on that shader's list; the authors' kernels go
+// over the lists; and the kernel's next run finds each answer by its slot. Two turns of lists take each other's place: one is read while the other grows.
+// The order in which a card fills a list is its own, and changes nothing that is found by a slot.
+//
+// The includer imports palladion.shader and palladion.graph.material_points, and for `ask` has met.slang.
+#pragma once
+static const uint kMostAskedCodes = 64u;
+struct Asks {
+    uint codes;          // the frame's shaders
+    uint slots;
+    uint answers;        // a record of four words for each slot, in words from here, as all of these
+    uint draws;          // for each draw 1 + its look, or 0: it wears none
+    uint told;           // for each look which of the shaders it is, and from bit 16 on what that reads
+    uint heads;          // and its ImageHead
+    uint own;            // the asker's own, which it keeps for each slot
+    uint slabs;          // how many dispatches there are for the shaders, one after another
+    MaterialView view[2];     // of each turn
+    uint2 cut[kMostAskedCodes + 2u];  // of each shader: 1 << how many runs a dispatch of its has at most, and its first dispatch
+    Atomic<uint> counts[2][kMostAskedCodes + 2u];  // of each turn: how many slots each shader's list has; and after the last one's all of them
+};
+// The look of a draw that wears a shader, or none.
+static const uint kNoLook = 0xffffffffu;
+uint askedLook(Asks* a, uint draw) { return ((uint*)a)[a->draws + draw] - 1u; }
+// The slots of a turn, each shader's list as long as there are slots; after the last one's all of them.
+uint* listOf(Asks* a, uint turn, uint k) { return (uint*)a + (a->view[turn].lists + a->slots * k); }
+uint4 answerOf(Asks* a, uint slot) {
+    uint* w = (uint*)a + (a->answers + 4u * slot);
+    return uint4(w[0], w[1], w[2], w[3]);
+}
+void enlist(Asks* a, uint turn, uint look, uint slot) {
+    const uint code = ((uint*)a)[a->told + look] & 0xffffu;
+    listOf(a, turn, code)[a->counts[turn][code].add(1u)] = slot;
+    listOf(a, turn, a->codes)[a->counts[turn][a->codes].add(1u)] = slot;
+}
+
+#ifdef MET_WORDS
+#include "found_point.slang"
+// The place where a ray along `way` meets a thing: as found_point.slang has it of a view's. `wide`: how wide a pixel is there.
+void ask(Asks* a, uint turn, uint slot, uint look, Hit h, float3 from, float3 way, float wide) {
+    uint* words = (uint*)a;
+    const uint reads = words[a->told + look] >> 16;
+    const MetTriangle t = triangleOf(h, chunkOfHit(h));
+    const SeenBy seen = { way, wide }, by = heldSeen(seen);
+    MaterialPoint at = {};
+    at.position = from + way * h.far;
+    at.own = t.c.point(t.w);
+    at.front = dot(t.n, way) < 0.0;
+    const float side = at.front ? 1.0 : -1.0;
+    at.flatNormal = t.n * (side / sqrt(t.area));
+    const float3 n = t.place.normal(t.c.normal(t.w)) * side;
+    const float size = max(length(n), 1e-30);
+    at.normal = n / size;
+    float3 x, y;
+    waysAcross(by.way, by.wide / a->view[turn].steps, x, y);
+    const float3 wx = t.shares(besideOn(by.way, at.flatNormal, x)), wy = t.shares(besideOn(by.way, at.flatNormal, y));
+    const float3 nx = t.place.normal(t.c.normal(wx)) * side / size, ny = t.place.normal(t.c.normal(wy)) * side / size;
+    at.normalX = nx - at.normal * dot(at.normal, nx), at.normalY = ny - at.normal * dot(at.normal, ny);
+    readMesh(at, (ImageHead*)(words + a->heads) + look, t.c, t.place, t.w, wx, wy, reads);
+    uint* to = words + (a->view[turn].asked + a->view[turn].stride * slot);
+    writeMaterialPoint(to, reads, kOfRest | slot, look, at);
+    writeSeen(to + materialPointWords(reads), by);
+    enlist(a, turn, look, slot);
+}
+#endif

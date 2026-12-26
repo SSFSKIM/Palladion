@@ -40,10 +40,12 @@ struct Sums {
     Work* work;
     uint budget;           // how many samples a node makes of all pixels, about
     uint size;             // width | height << 16
-    uint look;             // palladion.schema.Look | samples a pixel, where there is no sum before << 8
+    uint look;             // palladion.schema.Look | samples a pixel, where there is no sum before << 8 | samples of a piece << 16 | kInRounds
     float red, green, blue;  // the background, display-linear
 };
 [[vk::push_constant]] ConstantBuffer<Sums> g;
+static const uint kInRounds = 1u << 31;  // paths are followed in waves, so many places at once (traced.slang, ASKS)
+uint piece() { return g.look >> 16 & 255u; }
 
 uint2 size() { return uint2(g.size & 0xffffu, g.size >> 16); }
 uint2 across() { return (size() + 7u) / 8u; }
@@ -64,10 +66,10 @@ void csBegin(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint inde
     if (index == 0u) {
         Patch place = { 0.0, 0.0, 0u };
         if (g.beforePlaces != nullptr) place = g.beforePlaces[at];
-        More more = { at, place.samples, g.beforePlaces != nullptr ? wanted(place, g.beforeState->level) : g.look >> 8, 0u };
+        More more = { at, place.samples, g.beforePlaces != nullptr ? wanted(place, g.beforeState->level) : g.look >> 8 & 255u, 0u };
         Pieces in = { 0u, 0u };
-        if (more.count > kPiece) {
-            in.count = (more.count + kPiece - 1u) / kPiece;
+        if (more.count > piece()) {
+            in.count = (more.count + piece() - 1u) / piece();
             InterlockedAdd(g.work->pieces, in.count, in.first);
             if (in.first + in.count > kPieces) in.count = 0u, more.count = 0u;  // never: the level asks for no more than there is room for
         }
@@ -82,9 +84,9 @@ void csBegin(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint inde
             if (in.count == 0u) list[to] = more;
             else
                 for (uint k = 0u; k < in.count; ++k) {
-                    more.count = min(kPiece, last - more.first), more.piece = in.first + k + 1u;
+                    more.count = min(piece(), last - more.first), more.piece = in.first + k + 1u;
                     list[to + k] = more;
-                    more.first += kPiece;
+                    more.first += piece();
                 }
         }
     }
@@ -102,8 +104,9 @@ void csBegin(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint inde
 [numthreads(1, 1, 1)]
 void csGroups() {
     Work* w = g.work;
-    for (uint k = 0u; k < kDispatches; ++k) {
-        const uint groups = w->count / kDispatches + (k < w->count % kDispatches ? 1u : 0u);
+    const bool rounds = (g.look & kInRounds) != 0u;
+    for (uint k = 0u; k < (rounds ? kRounds : kDispatches); ++k) {
+        const uint groups = rounds ? min(max(w->count, kRoundOf * k) - kRoundOf * k, kRoundOf) : w->count / kDispatches + (k < w->count % kDispatches ? 1u : 0u);
         w->groups[k] = uint4(groups < kGroupsAcross ? groups : kGroupsAcross, (groups + kGroupsAcross - 1u) / kGroupsAcross, groups != 0u ? 1u : 0u, 0u);
     }
 }

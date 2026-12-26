@@ -20,6 +20,7 @@ public struct FoundPoint {
     public MaterialPoint at;  // as readMaterialPoint has it before `completed`
     public uint target;       // materialTarget, or kOfRest and a place
     public uint look;
+    public SeenBy by;
 };
 // Point `i` of a run. `shaded`: the frame's Shaded; `points`: the pool of what the runs list; `draws`: for each draw 1 + its look;
 // `rest`, `k`, `s` and `more`: the view's Surfaces; `moved`: where its hits were moved to, or null (moved_place.slang).
@@ -28,6 +29,12 @@ public FoundPoint foundPoint(uint* shaded, MaterialView* view, uint* points, uin
     FoundPoint o;
     Surface on;
     int2 p;
+    o.by = {};
+    if (view->through == kAsked) {
+        uint* from = points + (view->asked + view->stride * points[view->lists + view->room * (run.count & ~kPacked) + kRunPoints * run.first + i]);
+        o.at = storedPoint(from, reads), o.target = from[0], o.look = from[1] & 0x7fffffffu, o.by = readSeen(from + materialPointWords(reads));
+        return o;
+    }
     if (view->through != 0u) {
         uint* e = points + (run.first + kThroughWords * i);
         p = int2(e[0] & 0xffffu, e[0] >> 16);

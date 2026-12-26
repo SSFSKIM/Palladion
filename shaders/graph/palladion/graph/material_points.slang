@@ -17,21 +17,22 @@ public struct MaterialView {
     public float3 across;
     public float high;  // the picture, in pixels
     public float3 down;
-    public uint pad1;
+    public float steps;  // how many of a point's ...X and ...Y go to a pixel: 1, or as of a picture so many times finer
     public float3 scene;
-    public uint pad2;
+    public uint asked;   // kAsked: where the slots' points begin, in words of the pool
     // For found_points.slang.
     public uint heads;    // where the ImageHeads of the draws' looks lie, in words from the draws' words
     public uint copies;   // the first of the looks that places of copies have
-    public uint through;  // 1: of its see-through fragments
+    public uint through;  // kSeenThrough: of its see-through fragments; kAsked: of no view's surfaces, but of places that somebody asks about
     public uint none;     // 0
     public uint lists;    // where the lists of the materials' points begin, in words of the pool, one after another
     public uint room;     // of each, in points
     public uint listed;   // how many words from here on each one's number of points
-    public uint pad3;
+    public uint stride;   // kAsked: from one slot's point to the next's
     // Of the points that are listed for a material, how many run `n` of them has.
     public uint packed(uint* counts, uint n) { return min(max(min(counts[0], room), kRunPoints * n) - kRunPoints * n, kRunPoints); }
 };
+public static const uint kSeenThrough = 1u, kAsked = 2u;
 // Of a surface.
 public struct MaterialLook {
     public float4 own[3];  // rows: from a way in the scene to one in the surface's own space; and in w its own colour, linear
@@ -59,6 +60,35 @@ public void writeThrough(uint* to, int2 pixel, float depth, float3 flat, uint sa
     to[0] = uint(pixel.x) | uint(pixel.y) << 16, to[1] = asuint(depth), to[2] = octahedral(flat) | samples << 28, to[3] = triangle, to[4] = index;
 }
 public float3 throughFlat(uint* from) { return fromOctahedral(from[2] & 0xfffffffu); }
+
+// A place that somebody asks about, who has written it (shaders/view3d/asked.slang): light that goes from thing to thing meets surfaces where no
+// view shows them. Each lies in a slot of its asker's, whose number a material's list has, and the answer goes to the record of that number.
+// With it goes which way it is met, and how wide a pixel is there, across that way.
+public struct SeenBy {
+    public float3 way;   // unit, to the place
+    public float wide;   // 0: as the view sees it
+};
+public static const uint kSeenWords = 2u;
+public MaterialRun runOf(MaterialView* view, MaterialRun* runs, uint n) {
+    if (view->through != kAsked) return runs[n];
+    const MaterialRun r = { runs[0].first + n, runs[0].count };  // a list without holes
+    return r;
+}
+public SeenBy heldSeen(SeenBy by) {
+    by.way = fromOctahedral(octahedral(by.way));
+    return by;
+}
+public void writeSeen(uint* to, SeenBy by) { to[0] = octahedral(by.way), to[1] = asuint(by.wide); }
+public SeenBy readSeen(uint* from) {
+    const SeenBy by = { fromOctahedral(from[0]), asfloat(from[1]) };
+    return by;
+}
+// Two ways across one, as `right` and `down` are to a line of sight.
+public void waysAcross(float3 way, float wide, out float3 x, out float3 y) {
+    const float side = way.z >= 0.0 ? 1.0 : -1.0, a = -1.0 / (side + way.z), b = way.x * way.y * a;
+    x = float3(1.0 + side * way.x * way.x * a, side * b, -side * way.x) * wide;
+    y = float3(b, side + way.y * way.y * a, -way.y) * wide;
+}
 
 // How many words a point has: what the material reads of the mesh comes after the rest, in the order of the bits.
 public uint materialPointWords(uint reads) {
@@ -136,22 +166,26 @@ public MaterialPoint heldPoint(MaterialPoint at, uint reads, uint none) {
 
 float3 own(MaterialLook look, float3 way) { return float3(dot(look.own[0].xyz, way), dot(look.own[1].xyz, way), dot(look.own[2].xyz, way)); }
 
-// The rest of a point follows from the view and the look.
-public MaterialPoint completed(MaterialPoint at, MaterialView view, MaterialLook look) {
-    // Where the lines of sight through the next pixels meet the surface's plane. One that it is seen from its edge in lies far
-    // away, and not at infinity.
-    const float3 way = view.perspective != 0.0 ? at.position - view.origin : view.ahead;
-    const float along = dot(way, at.flatNormal), least = 1e-4 * length(way);
+// Where a line beside one that goes along `way` meets the plane that it meets, `x` across from it. One that a plane is seen from its edge in
+// lies far away, and not at infinity.
+public float3 besideOn(float3 way, float3 flat, float3 x) {
+    const float along = dot(way, flat), least = 1e-4 * length(way);
     const float edge = abs(along) < least ? (along < 0.0 ? -least : least) : along;
+    return x - way * (dot(x, flat) / edge);
+}
+// The rest of a point follows from the view and the look.
+public MaterialPoint completed(MaterialPoint at, MaterialView view, MaterialLook look, SeenBy by) {
+    const bool asked = view.through == kAsked;
+    const float3 way = asked ? by.way : view.perspective != 0.0 ? at.position - view.origin : view.ahead;
     // A line's way for each unit of depth adds `across` a pixel, and depth is what `ahead`'s has 1 of.
     const float depth = view.perspective != 0.0 ? dot(way, normalizedAhead(view)) : 1.0;
-    const float3 x = view.across * depth, y = view.down * depth;
-    at.positionX = x - way * (dot(x, at.flatNormal) / edge);
-    at.positionY = y - way * (dot(y, at.flatNormal) / edge);
+    float3 x = view.across * depth, y = view.down * depth;
+    if (asked) waysAcross(way, by.wide / view.steps, x, y);
+    at.positionX = besideOn(way, at.flatNormal, x), at.positionY = besideOn(way, at.flatNormal, y);
     at.ownX = own(look, at.positionX), at.ownY = own(look, at.positionY);
     at.toEye = -normalize(way);
-    at.frame = length(x) * view.high;
-    at.steps = 1.0;
+    at.frame = length(x) * view.steps * view.high;
+    at.steps = view.steps;
     at.position += view.scene;
     at.base = float3(look.own[0].w, look.own[1].w, look.own[2].w);
     at.cut = (look.cut & kCut) != 0u, at.insideGiven = (look.cut & kInsideGiven) != 0u;
@@ -164,6 +198,11 @@ float3 normalizedAhead(MaterialView view) {
 }
 
 public MaterialPoint readMaterialPoint(uint* from, uint reads, MaterialView* view, MaterialLook look) {
+    const SeenBy eye = {};
+    return completed(storedPoint(from, reads), *view, look, eye);
+}
+// As it was written, before the rest is worked out.
+public MaterialPoint storedPoint(uint* from, uint reads) {
     MaterialPoint at = {};
     at.front = from[1] >> 31 != 0u;
     at.position = asfloat(uint3(from[2], from[3], from[4]));
@@ -182,7 +221,7 @@ public MaterialPoint readMaterialPoint(uint* from, uint reads, MaterialView* vie
         at.uv2 = asfloat(uint2(from[n], from[n + 1u])), at.uv2X = fromHalves(from[n + 2u]), at.uv2Y = fromHalves(from[n + 3u]), n += 4u;
     if ((reads & kReadsColor) != 0u) at.color = float4(fromHalves(from[n]), fromHalves(from[n + 1u])), n += 2u;
     if ((reads & kReadsValue) != 0u) at.value = asfloat(from[n]);
-    return completed(at, *view, look);
+    return at;
 }
 
 // ---- What arrives at a point of a painted surface: what of it its shader looks at, and 4 words for each lamp that it names -------

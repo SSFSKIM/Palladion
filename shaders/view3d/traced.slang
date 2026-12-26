@@ -10,6 +10,15 @@
 //
 // A thread has one pixel and follows its samples one after another: as one path ends, the next begins, and the threads beside it
 // need not wait for the longest path of each sample.
+//
+// ASKS: some surfaces wear an author's shader, whose code only its own kernel has. A thread's paths go on until one meets such a surface.
+// Then all that it was at is kept in its slot and it asks (asked.slang); the next wave of threads takes up those that asked. So a frame's
+// paths are followed in waves, of which a node has a fixed number: in the last one such a surface is of its look's plain colour. The slots are as many
+// as a round of places has pixels, and a node has as many rounds as it needs for its list.
+#ifdef ASKS
+import palladion.shader;
+import palladion.graph.material_points;
+#endif
 import palladion.gpu.push;
 #include "scene_types.slang"
 #include "half16.slang"
@@ -27,6 +36,9 @@ import palladion.gpu.push;
 #define MET_ROWS g.rows
 #include "view3d/met.slang"
 #include "view3d/traced_learned.slang"
+#ifdef ASKS
+#include "asked.slang"
+#endif
 
 typedef DescriptorHandle<RaytracingAccelerationStructure> Things;
 
@@ -67,10 +79,14 @@ struct Traced {
     [MayBeNull] uint64_t* rows;        // where the values are that copies have of their own look (met.slang, OwnLook)
     Heard* heard;          // what the paths are told, for the next node's
     [MayBeNull] Cell* cells;           // what those before were; null: there were none
-    uint dispatch;         // which of kDispatches
-    uint pad;
+    uint dispatch;         // which of kDispatches; ASKS: the round
+    uint wave;             // ASKS: kResumes, kAsksNoMore, and the turn that it asks in
+#ifdef ASKS
+    Asks* asks;
+#endif
 };
 [[vk::push_constant]] ConstantBuffer<Traced> g;
+static const uint kTurn = 1u, kResumes = 2u, kAsksNoMore = 4u;
 
 static const uint kLampCasts = 1u << 7;  // of a lamp's flags: things are in its way
 static const uint kMostSteps = 4096u;  // paths end by chance long before: from kLong steps on, one in fifty at each
@@ -263,6 +279,7 @@ struct Walk {
     uint back;                  // whom it tells at its end what came back in all: a cell, counted from 1
     float backOf, backBefore;   // what of that gets to the eye, and what the eye had before it
     float spread;               // how far apart the surfaces so far sent what comes along: 0 as a mirror does, 1 as a matte one
+    float gone;                 // how long the path is so far
     Found found;
 };
 // What came along the way that a cell gave or could have given.
@@ -294,21 +311,21 @@ Walk begun(uint2 p, uint n) {
     const float along = length(w.way);
     w.way /= along, w.towards = w.way;
     w.begin = w.path.moment->near * along, w.end = w.path.moment->far * along;
-    w.part = 1.0, w.glint = 0.0, w.step = 0u, w.told = 0u, w.ahead = 0.0, w.hope = 0.0, w.spread = 0.0, w.back = 0u, w.backOf = 0.0, w.backBefore = 0.0;
+    w.part = 1.0, w.glint = 0.0, w.step = 0u, w.told = 0u, w.ahead = 0.0, w.hope = 0.0, w.spread = 0.0, w.back = 0u, w.backOf = 0.0, w.backBefore = 0.0, w.gone = 0.0;
     w.found = { 0.0, f->background.rgb, false };
     return w;
 }
-// As far as the next surface, and what that sends. False: it ends there.
-bool follow(inout Walk w) {
-    TracedFrame* f = g.frame;
+static const uint kEnds = 0u, kGoesOn = 1u, kAsks = 2u;
+// As far as the next surface, and what that sends. kAsks: that is the shader's to say that the surface wears.
+uint follow(inout Walk w, inout Hit h) {
     TracedMoment* now = w.path.moment;
-    if (w.step == kMostSteps) return false;
-    Hit h = firstOn(w.from, w.way, w.begin, w.end, w.path, w.step);
+    if (w.step == kMostSteps) return kEnds;
+    h = firstOn(w.from, w.way, w.begin, w.end, w.path, w.step);
     if (h.far >= 1e9) {
         tell(w, lightLuminance(skyRadiance(w.towards.z, now->overhead.rgb, now->horizon.rgb, now->ground.rgb)));
         if (w.step != 0u)
             w.found.light += (w.part - w.glint) * skyRadiance(w.towards.z, now->overhead.rgb, now->horizon.rgb, now->ground.rgb) + w.glint * skyRadiance(w.towards.z, now->mirrored[0].rgb, now->mirrored[1].rgb, now->mirrored[2].rgb);
-        return false;
+        return kEnds;
     }
     Met m = metAt(h, w.from, w.way, 0.0);
     if (w.step == 0u && !m.front && !m.sided) {  // an eye doesn't see it from there
@@ -316,10 +333,19 @@ bool follow(inout Walk w) {
         do {
             w.begin = asfloat(asuint(h.far) + 8u);
             h = firstOn(w.from, w.way, w.begin, w.end, w.path, w.step);
-            if (h.far >= 1e9 || ++past == 64u) return false;
+            if (h.far >= 1e9 || ++past == 64u) return kEnds;
             m = metAt(h, w.from, w.way, 0.0);
         } while (!m.front && !m.sided);
     }
+#ifdef ASKS
+    if ((g.wave & kAsksNoMore) == 0u && askedLook(g.asks, h.draw) != kNoLook) return kAsks;
+#endif
+    return sendOn(w, h, m) ? kGoesOn : kEnds;
+}
+// What the surface that a path has met sends to where it came from; and a way on from there. False: the path ends.
+bool sendOn(inout Walk w, Hit h, Met m) {
+    TracedFrame* f = g.frame;
+    TracedMoment* now = w.path.moment;
     if (m.shown) {
         if (w.step == 0u) w.found.shown = m.colour;
         else w.found.light += w.part * toLight(m.colour);
@@ -327,7 +353,7 @@ bool follow(inout Walk w) {
         return false;
     }
     if (w.step == 0u) w.found.lit = true, w.found.shown = 0.0;
-    w.begin = 0.0, w.end = 1e6;
+    w.begin = 0.0, w.end = 1e6, w.gone += h.far;
     w.found.light += w.part * m.s.emitted;
 
     Lamp* lamps = (Lamp*)(MET_WORDS + now->lamps);
@@ -405,6 +431,112 @@ bool follow(inout Walk w) {
     return true;
 }
 
+// What a sample has found at its end, which one of the cells that it went by is told.
+float3 ended(Walk w, uint n) {
+    const float3 got = select(isfinite(w.found.light), w.found.light, 0.0);
+    if (w.back != 0u) {
+        Heard* cell = g.heard + (w.back - 1u);
+        const uint came = uint(clamp((lightLuminance(got) - w.backBefore) / w.backOf, 0.0, kHeardMost) * kBackUnit + unitOf(scatterBits(w.path.numbers.seed ^ n)));
+        uint backs;
+        InterlockedAdd(cell->back, came, backs);
+        if (past(backs, came) != 0u) InterlockedAdd(cell->backOver, 1u);
+        InterlockedAdd(cell->paths, 1u);
+    }
+    return got;
+}
+
+#ifdef ASKS
+// The answer of the shader that the surface wears which a path has met. An occlusion of the author's holds nothing back of what is followed from thing to thing.
+uint answered(inout Walk w, Hit h, uint4 words) {
+    Met m = metAt(h, w.from, w.way, 0.0);
+    const MaterialRecord r = unpackMaterial(words, m.s.normal);
+    if (r.opacity < 1.0 && unitOf(seedOf(seedOf(w.path.numbers.seed ^ w.path.numbers.index * 0x9e3779b9u, 0x300u + w.step), seedOf(h.draw, h.triangle))) >= r.opacity) {
+        w.begin = asfloat(asuint(h.far) + 8u);
+        return kGoesOn;
+    }
+    if (r.alone) {
+        if (w.step == 0u) w.found.lit = true, w.found.shown = 0.0;
+        w.found.light += w.part * r.emitted;
+        tell(w, lightLuminance(r.emitted));
+        return kEnds;
+    }
+    const float3 normal = r.bent ? towardsViewer(r.normal, -w.way) : m.s.normal;
+    m.s = metalRough(r.base, r.metal, r.roughness, r.emitted, m.s.position, normal, -w.way, m.specular);
+    m.s.width = widthInPixel(m.s.width, 0.0, r.spread);
+    m.shown = false, m.shut = 0.0;
+    return sendOn(w, h, m) ? kGoesOn : kEnds;
+}
+// A thread that waits for an answer.
+struct Waits {
+    Walk walk;
+    Hit hit;
+    uint at, index, n;     // whose samples it follows: the list's entry, the pixel's place in it and the sample
+    uint pad;
+};
+static const uint kWaits = 64u;  // its words; traced.cpp's
+Waits* waitsAt(uint slot) { return (Waits*)((uint*)g.asks + (g.asks->own + kWaits * slot)); }
+static const uint kAskersAcross = 128u;  // traced.cpp's
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csPaths(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint index : SV_GroupIndex) {
+    if (sizeof(Waits) != 4u * kWaits) return;  // and no picture comes of it
+    Waits o;
+    uint slot = 64u * (group.y * kGroupsAcross + group.x) + index;
+    const bool resumes = (g.wave & kResumes) != 0u;
+    if (resumes) {
+        const uint turn = (g.wave & kTurn) ^ 1u, i = 64u * (group.y * kAskersAcross + group.x) + index;
+        if (i >= min(g.asks->counts[turn][g.asks->codes].load(), g.asks->slots)) return;
+        slot = listOf(g.asks, turn, g.asks->codes)[i];
+        o = *waitsAt(slot);
+    } else {
+        o.at = kRoundOf * g.dispatch + slot / 64u, o.index = index;
+        if (o.at >= g.work->count || slot >= g.asks->slots) return;
+        o.n = g.more[o.at].first;
+    }
+    const uint2 size = uint2(g.frame->moment[0].camera.width, g.frame->moment[0].camera.height);
+    const More more = g.more[o.at];
+    const uint across = (size.x + 7u) / 8u;
+    const uint2 p = uint2(more.place % across, more.place / across) * 8u + uint2(o.index % 8u, o.index / 8u);
+    if (any(p >= size)) return;
+    const uint here = p.y * size.x + p.x, piece = (more.piece - 1u) * 64u + o.index, last = more.first + more.count;
+    const bool both = (g.frame->has & 4u) != 0u;
+    if (!resumes) {
+        if (o.n == last) return;
+        if (more.piece != 0u) {
+            pieceLight(g.pieces)[piece] = {}, g.pieces[piece] = 0.0;
+            if (both) pieceShown(g.pieces)[piece] = {};
+        }
+        o.walk = begun(p, o.n);
+    }
+    uint does = resumes ? answered(o.walk, o.hit, answerOf(g.asks, slot)) : kGoesOn;
+    for (;;) {
+        if (does == kGoesOn) does = follow(o.walk, o.hit);
+        if (does == kGoesOn) continue;
+        if (does == kAsks) {
+            const Walk w = o.walk;
+            const SurfaceCamera eye = w.path.moment->camera;
+            const float long = w.step == 0u && eye.perspective != 0.0 ? o.hit.far * dot(w.way, normalize(cross(eye.down, eye.across))) : w.gone + o.hit.far;
+            *waitsAt(slot) = o;
+            ask(g.asks, g.wave & kTurn, slot, askedLook(g.asks, o.hit.draw), o.hit, w.from, w.way, eye.pixel * (eye.perspective != 0.0 ? abs(long) : 1.0));
+            return;
+        }
+        const float3 got = ended(o.walk, o.n);
+        const float4 light = float4(got, o.walk.found.lit ? 1.0 : 0.0), shown = float4(o.walk.found.shown, 0.0);
+        const float bright = brightness(got, o.walk.found.shown);
+        const uint q = o.n & 3u;
+        if (more.piece == 0u) {
+            g.light[here].of[q] += light, g.squares[here] += bright * bright;
+            if (both) g.shown[here].of[q] += shown;
+        } else {
+            pieceLight(g.pieces)[piece].of[q] += light, g.pieces[piece] += bright * bright;
+            if (both) pieceShown(g.pieces)[piece].of[q] += shown;
+        }
+        if (++o.n == last) return;
+        o.walk = begun(p, o.n), does = kGoesOn;
+    }
+}
+#else
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csPaths(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint index : SV_GroupIndex) {
@@ -426,17 +558,10 @@ void csPaths(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint inde
     uint n = more.first;
     if (n == last) return;
     Walk w = begun(p, n);
+    Hit h;
     for (;;) {
-        if (follow(w)) continue;
-        const float3 got = select(isfinite(w.found.light), w.found.light, 0.0);
-        if (w.back != 0u) {
-            Heard* cell = g.heard + (w.back - 1u);
-            const uint came = uint(clamp((lightLuminance(got) - w.backBefore) / w.backOf, 0.0, kHeardMost) * kBackUnit + unitOf(scatterBits(w.path.numbers.seed ^ n)));
-            uint backs;
-            InterlockedAdd(cell->back, came, backs);
-            if (past(backs, came) != 0u) InterlockedAdd(cell->backOver, 1u);
-            InterlockedAdd(cell->paths, 1u);
-        }
+        if (follow(w, h) == kGoesOn) continue;
+        const float3 got = ended(w, n);
         // An array that a number indexes would lie in the slowest memory an L4 has.
         [ForceUnroll] for (uint q = 0u; q < 4u; ++q)
             if (q == (n & 3u)) light.of[q] += float4(got, w.found.lit ? 1.0 : 0.0), shown.of[q] += float4(w.found.shown, 0.0);
@@ -459,3 +584,4 @@ void csPaths(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint inde
     pieceLight(g.pieces)[to] = light, g.pieces[to] = squares;
     if (both) pieceShown(g.pieces)[to] = shown;
 }
+#endif
