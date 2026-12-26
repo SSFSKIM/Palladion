@@ -5821,6 +5821,7 @@ struct Frames {
   std::uint32_t positions = 1, window = 4;
   bool still = false;
   std::vector<Made> contents = {};
+  bool ahead = false;  // what each stores is made ahead of it (graph::Form::ahead)
 };
 EngineJob framesJob(Rig& r, Engine& e, JobId id, Frames f) {
   auto preset = std::make_shared<const graph::ResolvedPreset>(r.w.preset());
@@ -5831,6 +5832,8 @@ EngineJob framesJob(Rig& r, Engine& e, JobId id, Frames f) {
   j.source = std::make_shared<FramesSource>(r, preset, "job " + std::to_string(id), f.still,
                                             f.contents.empty() ? nullptr : e.residents()->request(madeRequest(f.contents)));
   j.registry = r.w.snapshot();
+  if (f.ahead)
+    for (const graph::PlanProduct& p : j.source->describe(0, 0)->plan->products) const_cast<graph::Form*>(j.registry->form(p.form))->ahead = true;
   j.preset = preset;
   j.pipelines = r.w.pipelines();
   j.sinks.push_back(std::make_shared<TestSink>(0, Consumer::Eager));
@@ -6002,6 +6005,10 @@ TEST(TraceLoop, WhatAFrameWalksStaysFlat) {
     Growth g;
     same("a job of 1,000, its last 50", g, {100}, 1000);
     same("a job of 100 after it, its last 50", g, {100});
+  }
+  {
+    Growth g;
+    same("a job of 1,000 whose frames' products are made ahead, its last 50", g, {.positions = 100, .ahead = true}, 1000);
   }
   {
     Growth g;
@@ -6547,15 +6554,15 @@ TEST(TraceLoop, DISABLED_SchedulerFloor) {
   const char* const given = std::getenv("PLD_LOOP_FLOOR_FRAMES");
   std::istringstream counts(given ? given : "3000 18000");
   for (std::uint32_t frames = 0; counts >> frames;)
-    for (const std::uint32_t window : {4u, 16u}) {
-      const std::string at = std::to_string(frames) + " frames, window " + std::to_string(window);
+    for (const auto& [window, still, ahead] : {std::tuple{4u, true, false}, {16u, true, false}, {16u, false, false}, {16u, false, true}}) {
+      const std::string at = std::to_string(frames) + " frames, window " + std::to_string(window) + (still ? "" : ahead ? ", products of their own made ahead" : ", products of their own");
       {
         Rig r;
         r.gpu->start();
-        r.engine->add(framesJob(r, *r.engine, 1, {200, window, true}));
+        r.engine->add(framesJob(r, *r.engine, 1, {200, window, still, {}, ahead}));
         ASSERT_TRUE(r.engine->wait(1, 60s));
         const std::uint64_t from = EngineTestPeer::schedulerCpuNs(*r.engine);
-        r.engine->add(framesJob(r, *r.engine, 2, {frames, window, true}));
+        r.engine->add(framesJob(r, *r.engine, 2, {frames, window, still, {}, ahead}));
         ASSERT_TRUE(r.engine->wait(2, 1800s));
         const std::uint64_t to = EngineTestPeer::schedulerCpuNs(*r.engine);
         ASSERT_EQ(r.engine->failure(2), Failure::None) << r.engine->failureText(2);
@@ -6563,8 +6570,8 @@ TEST(TraceLoop, DISABLED_SchedulerFloor) {
                     double(to - from) / frames / 1000);
       }
       Growth g(Mutation::None, false);
-      g.run({200, window, true});
-      g.report("[floor] " + at + ", on one thread, its last 1,000", g.run({frames, window, true}, 1000));
+      g.run({200, window, still, {}, ahead});
+      g.report("[floor] " + at + ", on one thread, its last 1,000", g.run({frames, window, still, {}, ahead}, 1000));
       std::fflush(stdout);
     }
 }
