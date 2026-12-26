@@ -1065,14 +1065,6 @@ TEST_F(Materials, AMarkHasOneLightFromEdgeToEdge) {
   }
 }
 
-TEST_F(Materials, WhereLightIsAskedMayComeFromTables) {
-  if (!device->facts().rays.enabled) GTEST_SKIP() << "no shadows without rays";
-  Pictures numbers, rows;
-  for (const bool of_tables : {false, true})
-    ASSERT_NO_FATAL_FAILURE(draw({.more = [&](eval::test::Package& s, U hills, U card) { of_marks(s, in_soft_shadow(s, {-1.15, -0.8, 1.6}), {hills, card}, 0.25, of_tables ? "MarksOfTables" : "Marks"); }}, of_tables ? rows : numbers));
-  expect_alike(numbers, rows);
-}
-
 TEST_F(Materials, AMarkUnderAnotherSurfaceKeepsItsLight) {
   if (!device->facts().rays.enabled) GTEST_SKIP() << "no shadows without rays";
   // Marks that let light through, and over all of them a pane that hardly shows: it is what a pixel's nearest is.
@@ -1098,6 +1090,14 @@ TEST_F(Materials, AMarkUnderAnotherSurfaceKeepsItsLight) {
   std::printf("[materials] of %zu pixels %zu in shadow, %zu have another light under a pane\n", all, dark, other);
   EXPECT_GT(dark, 200u);
   EXPECT_LT(other, dark / 20);
+}
+
+TEST_F(Materials, WhereLightIsAskedMayComeFromTables) {
+  if (!device->facts().rays.enabled) GTEST_SKIP() << "no shadows without rays";
+  Pictures numbers, rows;
+  for (const bool of_tables : {false, true})
+    ASSERT_NO_FATAL_FAILURE(draw({.more = [&](eval::test::Package& s, U hills, U card) { of_marks(s, in_soft_shadow(s, {-1.15, -0.8, 1.6}), {hills, card}, 0.25, of_tables ? "MarksOfTables" : "Marks"); }}, of_tables ? rows : numbers));
+  expect_alike(numbers, rows);
 }
 
 TEST_F(Materials, ManyLayersOverAPixelAreEachFound) {

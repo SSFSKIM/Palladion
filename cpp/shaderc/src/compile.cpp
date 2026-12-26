@@ -337,7 +337,7 @@ class Job {
   enum class Of { Near, Far, Passes, Place, PlaceFar };
   ComPtr<slang::IComponentType> linked(Of of) {
     const bool place = of == Of::Place || of == Of::PlaceFar, far = of == Of::Far || of == Of::PlaceFar, in_place = far && !in_place_.empty();
-    const Kernel kernel{point_, format_, in_place ? in_place_ : main_, q_.type_name, q_.frame_height, repeats_, sized_, placed_};
+    const Kernel kernel{point_, format_, in_place ? in_place_ : main_, q_.type_name, q_.frame_height, repeats_, sized_, out_->reads | std::uint32_t(out_->lamps) << 8};
     const std::string text = of == Of::Passes ? passes_wrapper(kernel, out_->fields, tables_) : place ? place_wrapper(kernel, out_->fields, tables_, far) : wrapper(kernel, out_->fields, tables_, far);
     static constexpr const char* names[] = {"near", "far", "passes", "place", "place_far"};
     const std::string name = std::string(names[int(of)]) + (in_place ? "_in_place" : "");
@@ -599,13 +599,14 @@ class Job {
     }
     const auto counting = repeats_ ? linked(Of::Passes) : nullptr;
     const auto pushed = linked(Of::Near);
-    const auto shipping = !block.far ? pushed : pushed ? linked_far() : nullptr;
-    if (!pushed || !shipping || (repeats_ && !counting)) return;
+    const bool later = block.painted;  // once it is known what of its light it looks at, as that alone lies there
+    auto shipping = !block.far ? pushed : pushed && !later ? linked_far() : nullptr;
+    if (!pushed || (!shipping && !later) || (repeats_ && !counting)) return;
     out_->kernel = kernel_name(point_, format_, repeats_);
     std::optional<Beside> counts, counts_plain;
     if (counting) counts.emplace(*this, counting, kShipped), counts_plain.emplace(*this, counting, kPlain);
     std::optional<Beside> metal;
-    if (q_.metal) metal.emplace(*this, shipping, kMetal);
+    if (q_.metal && shipping) metal.emplace(*this, shipping, kMetal);
     Beside plain(*this, pushed, kPlain);
     const std::string spirv = emit(pushed, kShipped);
     const std::vector<std::uint32_t> words = words_of(spirv);
@@ -620,6 +621,10 @@ class Job {
       const std::vector<Fault> faults = scan(*m, with);
       for (const Fault& f : faults) fault(f);
       if (faults.empty() && block.surface && !reads(*m, with, block)) return;
+      if (faults.empty() && later) {
+        if (!(shipping = linked_far())) return;
+        if (q_.metal) metal.emplace(*this, shipping, kMetal);
+      }
       const auto loops = faults.empty() ? parse(words_of(plain.get()), why, true) : std::nullopt;
       if (loops) {
         const Work all = work(*loops, with);
@@ -641,6 +646,7 @@ class Job {
     if (m) {
       out_->examined.assign(spirv.begin(), spirv.end());
       if (block.far) {
+        if (!shipping) return;  // after its faults
         if (auto p = parse_any(words_of(emit(shipping, kShipped)))) push(false, as_bytes(shipped(*p, block.surface)));
       } else {
         push(false, as_bytes(shipped(*m)));
@@ -728,6 +734,7 @@ class Job {
     if (!without(used)) return false;
     if (used[kPointOne]) out_->reads |= kLetsThrough;
     if (std::any_of(used.begin() + kPointBase, used.begin() + kPointFrame, [](bool b) { return b; })) out_->reads |= kUsesBase;
+    if (placed_) out_->reads |= kStatesPlace;
     if (const auto from = used.begin() + kPointWords; block.painted && std::any_of(from + out_->lamps * kLampWords, from + kMostLamps * kLampWords, [](bool b) { return b; }))
       return say("reads more of light.lamps than its `lamps`, which is " + std::to_string(out_->lamps) + ": the others would be dark");
     if (block.painted) {  // what it is told and looks at, so that the engine works out no more

@@ -56,6 +56,7 @@ constexpr struct {
 /// Of `reads` in what is baked: the bit of the first of kArrivingParts, set where the code looks at it (eval::ArrivingUses).
 constexpr std::uint32_t kUsesFrom = 16;
 /// And past room for more of those: set where the code can give an opacity.
+constexpr std::uint32_t kStatesPlace = 1u << 23;  // where it states where its light is asked (material_points.slang)
 constexpr std::uint32_t kLetsThrough = 1u << 24;
 /// Set where the code looks at the surface's own colour (eval::kUsesBase).
 constexpr std::uint32_t kUsesBase = 1u << 25;
@@ -99,7 +100,7 @@ struct Kernel {
   std::string module_path, type_name;
   double frame_height = 0;
   bool repeats = false, sized = false;  // it is an IFramePasses or an IDataPasses; and an IPassSize
-  bool placed = false;                  // an ILitAtPlace
+  std::uint32_t told = 0;               // of a painted surface's kernel that is shipped: material_points.slang's `told`
 };
 /// Of a type that states where its light is asked, the kernel that asks it (wrapper's `place`).
 constexpr const char* kPlaceKernel = "light_place.v1";
