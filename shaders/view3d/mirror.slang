@@ -452,6 +452,12 @@ bool shownAt(Met m, out Surface found, out int2 p) {
 float3 skyAlong(AroundLight c, float3 way) { return skyRadiance(way.z, c.overhead.rgb, c.horizon.rgb, c.ground.rgb); }
 float3 fillOf(AroundLight c, float3 normal) { return c.fill.rgb * max(1.0 + dot(c.lean.xyz, normal), 0.0); }
 
+// The same place of a thin sheet, from its other side.
+Met otherSide(Met m) {
+    m.from = 2.0 * m.s.position - m.from, m.flat = -m.flat, m.s.normal = -m.s.normal;
+    return m;
+}
+
 // What a ray that `h` ends brings, of which the asking surface mirrors `share`, with what that thing mirrors followed for as long
 // as the things it meets are polished and what comes by them would be seen, no more than `steps` of them. After the last a lobe
 // finds the sky where that is open, and of a fill what the nearness of things leaves.
@@ -480,12 +486,16 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
         float3 kept = 0.0;
         float sum = 0.0;
         uint which = ~0u;
+        const float3 through = matteShare(m.s.through, wider.reflected);
+        const bool sheet = any(through > 0.0);
+        bool past = false;  // the lamp that is asked stands behind a sheet
         const uint2 mine = g.frame->lights != 0u ? lampsThatLight(words() + g.frame->lights, h.draw) : uint2(~0u);
         for (uint k = 0; k < g.frame->lamps; ++k) {
             if (!hasLamp(mine, k)) continue;
             const LampLight one = lampLight<kLitLamps>(dull, wider, lamps()[k]);
-            if (one.cosine <= 0.0) continue;
-            const float3 all = one.total();
+            const float3 other = sheet ? lampBehind<kLitLamps>(dull, through, lamps()[k], pointOn()) : 0.0;
+            if (one.cosine <= 0.0 && !any(other > 0.0)) continue;
+            const float3 all = one.cosine > 0.0 ? one.total() + other : other;
             const float weighs = dot(all, float3(1));
             if (weighs <= 0.0) continue;
             const uint place = lampPlace(g.frame->casts[k >> 2], k);
@@ -493,11 +503,23 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
             else if (inView) light += part * all * (shown.lit ? lampArrives(table()->shares.part[(place - 1u) / 3u], table()->shares.room, place, p, shown) : 1.0);
             else {
                 sum += weighs;
-                if (frac(of.x + float(k) * .618034) * sum < weighs) which = k, kept = all / weighs;
+                if (frac(of.x + float(k) * .618034) * sum < weighs) which = k, kept = all / weighs, past = one.cosine <= 0.0;
             }
         }
-        if (which != ~0u) light += part * kept * sum * lampOpen(lamps()[which], which, (lampPlace(g.frame->casts[which >> 2], which) - 1u) / 3u, m, dull, dot(wider.matte, float3(1.0 / 3.14159265)), u, moment);
+        if (which != ~0u) {
+            Met asks = m;
+            if (past) asks = otherSide(m), dull.normal = -dull.normal;
+            light += part * kept * sum * lampOpen(lamps()[which], which, (lampPlace(g.frame->casts[which >> 2], which) - 1u) / 3u, asks, dull, dot(past ? through : wider.matte, float3(1.0 / 3.14159265)), u, moment);
+        }
         const float3 fill = fillOf(c, m.s.normal), glossy = fillOf(seen, m.s.normal), round = part * (1.0 - m.shut);
+        if (sheet) {  // what comes to its other side, by one ray
+            const Met other = otherSide(m);
+            const float2 b = u.next();
+            const float r = sqrt(b.x), turn = 6.28318531 * b.y;
+            const float3 to = above(normalize(mul(float3(r * cos(turn), r * sin(turn), sqrt(max(1.0 - b.x, 1e-6))), openFrame(other.s.normal))), other.flat);
+            const Hit met = hitOf(other.from, to, moment, .3);
+            light += round * through * (skyAlong(c, to) * met.through + fillOf(c, other.s.normal) * met.fill);
+        }
         const float2 a = u.next();
         const float shines = polished(m.s, lobe);
         // What is not in the view gets its light from all round by one ray: a matte way or a mirrored one, as the two count.
