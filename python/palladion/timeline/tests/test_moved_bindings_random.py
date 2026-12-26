@@ -44,8 +44,9 @@ class Thing:
         c, s = np.cos(self.angle(t)), np.sin(self.angle(t))
         return self.at(t) + self.size(t) / 2 * np.array([c - s, s + c])
 
-    def moves_with(self, i, things) -> bool:
-        return any(any(o is x for x in things) or o.moves_with(j, things) for o, j in self.follows[i])
+    def moves_with(self, i, things, both=(True, True)) -> bool:
+        """Whether what coordinate `i` is taken from goes with `things`, of which a move changes `both` coordinates or one."""
+        return any(both[j] and any(o is x for x in things) or o.moves_with(j, things, both) for o, j in self.follows[i])
 
 
 def edits_of(rng, names):
@@ -133,7 +134,8 @@ def move_one(x, edits, now):
 
 def move_group(things, edits, t):
     half, steps = np.array([x.half(t) for x in things])[:, None], []
-    held = [[x.moves_with(i, things) for i in range(2)] for x in things]
+    both = [any(e[0] != "shift" or e[1][j] for e in edits) for j in range(2)]  # a shift along one axis leaves the other
+    held = [[x.moves_with(i, things, both) for i in range(2)] for x in things]
     for x, h in zip(things, held):
         def after(t, at=x.at, h=h):
             p = q = at(t)
@@ -257,19 +259,19 @@ def agree(ev, said):
             np.testing.assert_allclose(ev.points(key, frame)[0, :2], corner, atol=1e-5, err_msg=f"{key}'s corner at {frame}")
 
 
-@pytest.mark.parametrize("seed", range(40))
+@pytest.mark.parametrize("seed", [*range(40), 997, 1635, 1895, 1980])  # (three with a follower of what an earlier play took off)
 def test_random_moves_of_live_places_follow_the_rule(pld_ir, seed):
     s, said = film(seed, owned=bool(seed % 2))
     agree(Evaluated(pld_ir.exe, s, pld_ir.tmp), said)
 
 
-@pytest.mark.parametrize("seed", range(200, 260))
+@pytest.mark.parametrize("seed", [*range(200, 260), 943])
 def test_random_moves_of_what_a_value_turns_and_sizes_follow_the_rule(pld_ir, seed):
     s, said = film(seed, owned=bool(seed % 2), turns=True)
     agree(Evaluated(pld_ir.exe, s, pld_ir.tmp), said)
 
 
-@pytest.mark.parametrize("seed", range(100, 112))
+@pytest.mark.parametrize("seed", [*range(100, 112), 159, 162])
 def test_random_moves_of_a_rows_items_follow_the_rule(pld_ir, release, seed):  # noqa: F811
     with using_measure_provider(_Row()):
         s, said = film(seed, row=True)

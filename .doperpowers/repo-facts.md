@@ -127,7 +127,8 @@ requirements and never relaxes a plan.
   - A gate job writes Python bytecode under the run's runtime directory (`PYTHONPYCACHEPREFIX`),
     never into the checkout; the gate's own scripts write none (`tools/lib/py`).
   - Every ctest test has a time bound, by whatever route it runs: its own `TIMEOUT`, or 600 s in
-    the release build and 1800 s in the sanitize build (`cmake/Palladion.cmake`). ctest ends a
+    the release build, and 1800 s in the sanitize build and for every test labelled `gpu`
+    (`cmake/Palladion.cmake`). ctest ends a
     test past it and names it (`***Timeout`). ctest's `--timeout` does not lengthen a bound;
     `-DPALLADION_TEST_TIMEOUT=<s>` at configure changes the default for that build directory.
   - In `pld_daemon_python` and `pld_daemon_cli_python`, a test still running after 300 s fails
@@ -233,7 +234,7 @@ requirements and never relaxes a plan.
   the chosen hosts is refused, naming the hosts it has. Entries asked for that run on none of
   them are named at the start, in the final line, and in `summary.json`'s `left_out`. A pass
   with entries left out did not run them.
-- A node's artifacts are capped at 64 MiB. Over the cap the node fails, naming the size, and
+- A node's artifacts are capped at 128 MiB. Over the cap the node fails, naming the size, and
   nothing is copied back. Keep raw frames and scratch output out of `$PALLADION_ARTIFACTS`.
 - A job that passed and whose artifacts could not be copied back is `unfetched`, not failed.
   The run exits non-zero, and a consumer of those artifacts on another host is skipped. The
@@ -406,6 +407,11 @@ requirements and never relaxes a plan.
   directly. A benchmark that submits single GPU passes and waits between them adds `--hold-clocks`
   on an NVIDIA host: the driver lowers an idle GPU's clocks, and such passes then time up to ten
   times too slow.
+- A film's frames follow one another without a pause, and then the L4 meets its power limit (some
+  70 W) and lowers its clock to about 1.4 GHz whatever was asked for. So a film can take half again
+  as long as its single frames say, and a pass that does less work gains more there than one that
+  does the same work more at once. A claim about films comes from a whole film, with the card's
+  load, clock and power beside it.
 - A GPU job that is not timed goes to the L4 kept for those (`MACHINES.md`, above), through
   `~/bin/l4-run` there. It runs jobs side by side by the cores and memory they state, tells
   afterwards what a job used, and exits 75 when the card failed meanwhile, whosever program did

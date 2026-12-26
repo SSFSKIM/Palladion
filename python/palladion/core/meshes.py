@@ -29,15 +29,15 @@ def as_array(values, width: int) -> np.ndarray:
     return a.reshape(-1, width) if in_rows else a
 
 
-def numbers(values, what: str, each: int, of: str) -> np.ndarray:
-    """`values` as float64 rows of `each`, finite."""
+def numbers(values, what: str, each: int, of: str, holes: bool = False) -> np.ndarray:
+    """`values` as float64 rows of `each`, finite, or with `holes` none at all (nan) in some places."""
     a = as_array(values, each)
     if a.dtype == object or not np.issubdtype(a.dtype, np.number) or np.issubdtype(a.dtype, np.complexfloating):
         raise TypeError(f"{what}: a numeric array (the package stores numbers, never objects)")
     if a.size % each or (a.ndim > 1 and a.shape[-1] != each):
         refuse(f"Surface({what}=...) has the shape {a.shape}: give {of}")
     a = a.astype(np.float64, order="C").reshape(-1, each)  # np.array would leave a Mac's longdouble
-    finite = np.isfinite(a)
+    finite = np.isfinite(a) | holes & np.isnan(a)
     if not finite.all():
         bad = np.flatnonzero(~finite.all(1))
         refuse(f"Surface({what}=...)[{bad[0]}] is {tuple(a[bad[0]].tolist())}, which is not finite")
@@ -107,9 +107,9 @@ def author_normals(normals, positions: np.ndarray, tri: np.ndarray) -> np.ndarra
     return n
 
 
-def per_vertex(values, what: str, each: int, vertices: int) -> np.ndarray:
+def per_vertex(values, what: str, each: int, vertices: int, holes: bool = False) -> np.ndarray:
     a = numbers(values, what, each, {"values": "a number for each position", "tangents": "x, y, z and 1 or -1 for each position",
-                                     "colors": "red, green and blue for each position"}.get(what, "u, v for each position"))
+                                     "colors": "red, green and blue for each position"}.get(what, "u, v for each position"), holes)
     if len(a) != vertices:
         refuse(f"Surface({what}=...) has {len(a)} rows for {vertices} positions: give one for each" +
                (". A corner that lies in two places on an image is a position written twice" if what.startswith("uvs") else ""))

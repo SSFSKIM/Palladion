@@ -43,8 +43,9 @@ namespace palladion::daemon::jobs::detail {
 // kernels that take long to compile, which nobody waits for who has no use for them.
 enum class World : std::uint8_t { None, Upright, Planes };
 struct Drawing {
-  // The function's, two_views, which layers in the world, whether with all the light, and whether quick (quick_light).
-  using Name = std::tuple<std::string, bool, World, bool, bool>;
+  // The function's, whether with what keeps layers, two_views, which layers in the world, whether with all the light, and
+  // whether quick (quick_light).
+  using Name = std::tuple<std::string, bool, bool, World, bool, bool>;
   bool two_views = false;
   std::shared_ptr<const graph::RegistrySnapshot> registry;  // every scene's part, which names the frames' epoch
   std::shared_ptr<const graph::RegistrySnapshot> plain;     // with no formula's kernels: a scene's that has none
@@ -140,6 +141,7 @@ class LoopRequest {
   const W::RenderSettings* const settings;
   // How motion blur is drawn, and of what (loop_request.cpp, blur_of); the shutter itself is in `blur`.
   struct How { bool two_views = false, only_3d = false; } const how;
+  const bool layers;  // whether its frames read kept pictures (loop_request.cpp, keeps_layers)
   const std::uint32_t samples;  // of all the light (W::RenderSettings::light_samples); 0: as it is drawn otherwise
   const bool quick;  // quick_light: what is polished mirrors no things
   Drawing& drawing;  // of the 2D function asked for
@@ -152,6 +154,8 @@ class LoopRequest {
   void lap(const char* part) const {
     if (laps_) (*laps_)(part);
   }
+  bool kernels_ = false;  // its formulas are drawn by kernels whatever its preset says (make)
+
   // Starts the pipelines beside what the request does next, where none are there.
   void warm();
 

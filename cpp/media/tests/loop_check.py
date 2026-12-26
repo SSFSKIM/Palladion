@@ -46,6 +46,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -91,11 +92,13 @@ title = P.Text("a box, moved", font_size=40, key="title")
 title.shift(P.UP * 3)
 s.timeline = P.Parallel(solid, P.Sequential(P.Wait(0.5), P.FadeIn(title, run_time=0.5)))
 '''
-# The same without light from all round, which is darker where things stand in its way: on a device that traces rays the
-# frame loop alone draws that, and the present renderer takes over nothing (frame_keys.h, lamp_that_casts).
-SUNLIT = SOLID.replace("(slab, camera, sun, sky)", "(slab, camera, sun)") + BOTH
+# The same without what the frame loop alone draws, where the present renderer takes over nothing: a finish, which every lit
+# scene has, and light from all round, which is darker where things stand in its way (frame_keys.h, lamp_that_casts).
+SUNLIT = SOLID.replace("(slab, camera, sun, sky)", "(slab, camera, sun)") + "s.camera.finish = None\n" + BOTH
 # Still but for frame 270, and it reads the clock at every frame. The two waits meet at frame 180: a cut inside the first row.
+# Without a finish, whose grain is another at every frame.
 CLOCK = '''
+s.camera.finish = None
 s.add(P.Mobject(core.Surface(positions=corners - (0, 0, 3), indices=faces, key="stepping"))
       .shift([X.where(X.time() >= 4.5, 1.0, -1.0), 0, 0]))
 s.timeline = P.Sequential(P.Wait(3.0), P.Wait(3.0))
@@ -170,6 +173,12 @@ def main() -> int:
 
     def run(*args, env=env) -> subprocess.CompletedProcess:
         return subprocess.run([str(BIN / "palladion"), *map(str, args)], env=env, capture_output=True, text=True)
+
+    def stop(*envs: dict) -> None:
+        """Ends the daemons of these environments, the frame loop's own too, all at once: a queue that stops this gives it 5 s."""
+        for p in [subprocess.Popen([BIN / "palladion", "daemon", "stop"], env=its, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                  for e in envs for its in (e, {**e, "PALLADION_FRAME_PATH": "loop"})]:
+            p.wait()
 
     def pid(env) -> int:
         return int(re.search(r"palladiond pid (\d+)", run("daemon", "status", env=env).stdout)[1])
@@ -248,6 +257,8 @@ def main() -> int:
         (scratch / name / "scene.py").write_text(text)
         return b.build(scratch / name)
 
+    for s in (signal.SIGTERM, signal.SIGHUP):  # stopped from outside, as by a queue at its limit: its daemons end too
+        signal.signal(s, lambda n, _: sys.exit(128 + n))
     try:
         packages = {"shapes": b.beats("shapes", [(1, 200), (2, 180), (3, 60)]), "meshes": scene("meshes", SOLID + RUN),
                     "both": scene("both", SOLID + BOTH + RUN), "clock": scene("clock", SOLID + CLOCK + RUN),
@@ -561,13 +572,13 @@ def main() -> int:
             its_own.append(its)
             result, listing, said = b.master(packages["sunlit"], video, "--sink", "readback", "--no-cache", env=its)
             theirs = pixels(scratch / "sunlit-present.mkv")
-            hold(result["encode"]["renderer"] == "present" and "budget" in result["encode"]["loop_refused"] and
+            hold(result["encode"]["renderer"] == "present" and "could ever hold" in result["encode"]["loop_refused"] and
                  "FRAME_LOOP_REFUSED" in said and refusals() == 2 and np.array_equal(pixels(video), theirs) and
                  len({c["render_epoch"] for c in listing["chunks"]}) == 1,
                  f"frames that never fit: all the present renderer's, and why: {result['encode']['loop_refused'][:160]}")
             p = run("master", packages["sunlit"], "--size", a.size, "--sink", "readback", "--no-cache", "--out", scratch / "no.mkv",
                     env={**its, "PALLADION_FRAME_PATH": "loop"})
-            hold(p.returncode == 1 and "budget" in p.stderr and not (scratch / "no.mkv").exists(),
+            hold(p.returncode == 1 and "could ever hold" in p.stderr and not (scratch / "no.mkv").exists(),
                  "asked for the loop by name: the same frames are refused")
             if encoder:
                 video, seen = scratch / "depth.mp4", {}
@@ -584,19 +595,21 @@ def main() -> int:
                      not any(c[2] or c[3] for c in chosen),
                      f"a finished preset has 10 bits by default, and none that is a quick look or asks for 8: {chosen}")
                 small_loop = of_depth({**unset, "PALLADION_RUNTIME_DIR": its["PALLADION_RUNTIME_DIR"], "PALLADION_LOOP_FRAMES_MB": "1"})
-                hold(small_loop[:2] == (depth, "present") and bool(small_loop[2]) == (depth == 8) and "budget" in small_loop[3],
+                hold(small_loop[:2] == (depth, "present") and bool(small_loop[2]) == (depth == 8) and "could ever hold" in small_loop[3],
                      f"a scene that the loop refuses is the present renderer's, in a stream of {depth} bits")
+                stop(its)  # each holds gigabytes
                 for mb in (4, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512):  # 8 bits take half of what 10 do
                     own = {**unset, "PALLADION_RUNTIME_DIR": str(runtime / f"rings-{mb}"), "PALLADION_LOOP_RINGS_MB": str(mb)}
                     its_own.append(own)
                     seen[mb] = of_depth(own)
-                    if seen[mb][:2] == (10, "loop"):
-                        break
-                    if seen[mb][1] == "loop":
+                    if seen[mb][:2] == (8, "loop"):
                         p = run("master", packages["sunlit"], *SHARP, "--preset", "master-1080p", "--size", a.size, "--no-cache", "--bits", "10",
                                 "--out", scratch / "no.mp4", env=own)
                         hold(p.returncode == 1 and "ring" in p.stderr and not (scratch / "no.mp4").exists(),
                              f"--bits 10 with no room for it: refused, {p.stderr.strip()[-200:]}")
+                    stop(own)
+                    if seen[mb][:2] == (10, "loop"):
+                        break
                 kinds = [s[:2] for s in seen.values()]
                 hold(kinds == sorted(kinds, key=[(8, "present"), (8, "loop"), (10, "loop")].index) and (8, "loop") in kinds and
                      kinds[-1] == (10, "loop") and all(bool(s[2]) == (s[0] == 8) for s in seen.values()),
@@ -607,6 +620,7 @@ def main() -> int:
         hold(full.returncode == 1 and after.returncode == 0 and p.poll() is None and
              all(w in full.stderr for w in ("scene frame ", "over the resident limit of 256", "view3d.mesh", "without PALLADION_FRAME_PATH=loop")),
              f"meshes with no room: refused by name, and the next request drawn {full.stderr.strip()[-300:]}")
+        stop(its)
         # A new daemon opens the device beside its first job, whatever that is, and once.
         def opened(log: Path) -> tuple[int, int]:
             said = log.read_text()
@@ -737,8 +751,9 @@ def main() -> int:
         measured.update(encoder=encoder, failed=failed)
         (a.out / "loop-check.json").write_text(json.dumps(measured, indent=2) + "\n")
     finally:
-        for e in (env, present, *its_own, *({**e, "PALLADION_FRAME_PATH": "loop"} for e in its_own)):
-            subprocess.run([BIN / "palladion", "daemon", "stop"], env=e, capture_output=True)
+        for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            signal.signal(s, signal.SIG_IGN)
+        stop(env, present, *its_own)
         shutil.rmtree(scratch, ignore_errors=True)
         shutil.rmtree(runtime, ignore_errors=True)
     print(f"{len(failed)} failed" if failed else "all held")

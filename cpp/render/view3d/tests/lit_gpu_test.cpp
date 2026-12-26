@@ -218,9 +218,9 @@ struct Reader {
       std::vector<std::pair<std::string, A>> demands;
       ASSERT_NO_FATAL_FAILURE(run(d, nullptr, f, bytes, nullptr, &demands));
       if (!demands.empty()) {
-        const std::string view3d = view_implementation(d.deviceClass(), CountLinks::Granted), lit = lit_implementation(d.deviceClass());
+        const std::string view3d = view_implementation(d.deviceClass(), CountLinks::Granted), lit = lit_implementation(d.deviceClass()), surfaces = surfaces_implementation(d.deviceClass());
         for (const auto& [role, demand] : demands)
-          for (const auto& [kind, id] : {std::pair<std::string, std::string>{kSurfaces, "surfaces.ids"}, {kDrawnSurfaces, "surfaces.ids"}, {kWideSurfaces, "surfaces.ids"}, {kWideLit, "lit.surfaces.wide"}, {kLit, lit}, {kLit, lit + ".opaque"},
+          for (const auto& [kind, id] : {std::pair<std::string, std::string>{kSurfaces, surfaces}, {kDrawnSurfaces, surfaces}, {kWideSurfaces, surfaces}, {kWideLit, "lit.surfaces.wide"}, {kLit, lit}, {kLit, lit + ".opaque"},
                                          {kLit, "lit.surfaces.air"}, {kLit, "lit.surfaces.opaque.air"}, {kWideLit, "lit.surfaces.wide.air"}, {"engine.view3d", view3d + ".air"}, {"engine.view3d", view3d + ".opaque.air"},
                                          {"engine.view3d", view3d}, {"engine.view3d", view3d + ".opaque"}})
             f.capacities.learn({kind, id, role, f.preset->key}, demand);
@@ -244,13 +244,13 @@ double share(U at, U lamp) { return double((at * (37 + 10 * lamp) + 101 * lamp) 
 const std::array<std::tuple<const char*, Scene, Case>, 14> kCases{{{"opaque", {.back = true}, {}},
                                                                   {"hills", {.hills = true}, {.width = 250, .height = 141}},
                                                                   {"cut", {.hills = true, .camera = .3f}, {.dispatch_ns = 300'000}},
-                                                                  {"formula", {.formula = true}, {}},
-                                                                  {"images", {.formula = true, .images = true}, {}},
-                                                                  {"margin, images", {.formula = true, .images = true}, {.margin = 16}},
+                                                                  {"formula", {.formula = true, .sampled = true}, {}},
+                                                                  {"images", {.formula = true, .sampled = true, .images = true}, {}},
+                                                                  {"margin, images", {.formula = true, .sampled = true, .images = true}, {.margin = 16}},
                                                                   {"glass", {.translucent = true, .hills = true}, {.width = 200, .height = 112}},
                                                                   {"margin", {.back = true, .fov = .5f}, {.margin = 48}},
                                                                   {"margin, hills, cut", {.hills = true, .camera = .3f}, {.width = 131, .height = 61, .dispatch_ns = 300'000, .margin = 21}},
-                                                                  {"margin, formula", {.formula = true}, {.margin = 16}},
+                                                                  {"margin, formula", {.formula = true, .sampled = true}, {.margin = 16}},
                                                                   {"margin, glass left out, another step's light",
                                                                    {.translucent = true, .hills = true, .steps = 4, .lamp_goes = true}, {.margin = 32, .step = 1, .light = 3}},
                                                                   {"air", {.hills = true, .air = true}, {}},
@@ -367,6 +367,65 @@ TEST(LitGpu, APanelFarOffIsASun) {
     EXPECT_LT(apart, (scene.hills || scene.formula || scene.translucent ? .1 : .02) * light);
     EXPECT_GT(light, 100.);
   }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// What is shaded of a ring given as a formula, and the images on it, are the formula's and not the triangles': coarse or fine,
+// they say only where it is seen.
+TEST(LitGpu, AFormulaIsShadedAsItIsAndNotAsItsTrianglesAre) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Reader read(*dev);
+  for (const bool images : {false, true}) {
+    const Case ask{.width = 800, .height = 450};
+    std::vector<Pixel> want, got[2];
+    const auto draw = [&](bool sampled, U finer, std::vector<Pixel>& out) {
+      ASSERT_NO_FATAL_FAILURE(read(describe(meshes, {.empty = true, .formula = true, .sampled = sampled, .finer = finer, .images = images}, ask.width, ask.height), meshes, ask, out));
+    };
+    draw(true, 4, want), draw(true, 1, got[0]), draw(false, 1, got[1]);
+    if (HasFatalFailure()) return;
+    double apart[2]{}, light = 0;
+    U compared = 0;
+    for (std::size_t i = 0; i < want.size(); ++i) {
+      bool whole = true;  // not where the triangles make another outline
+      for (const auto* p : {&want[i], &got[0][i], &got[1][i]})
+        for (U j = 0; j < 4; ++j) whole &= p->count == 1 && p->surface[j] > 0;
+      if (!whole) continue;
+      ++compared;
+      for (U c = 0; c < 7; ++c) {
+        light += want[i].samples[0][c];
+        for (int k = 0; k < 2; ++k) apart[k] += std::abs(got[k][i].samples[0][c] - want[i].samples[0][c]);
+      }
+    }
+    std::printf("[lit] a coarse ring%s: %u pixels, %.4f of the light off by its corners, %.4f moved onto it\n", images ? " with images" : "", compared, apart[0] / light, apart[1] / light);
+    EXPECT_GT(compared, 20'000u);
+    EXPECT_LT(apart[1], apart[0] / 2.5);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A sheet whose cells are ten times as wide as the picture is where its triangles are: its images lie on it to a small part of a
+// pixel, as on the same sheet whose hits are not moved.
+TEST(LitGpu, AFlatFormulasImagesStayWhereTheyAre) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Reader read(*dev);
+  const Case ask{.width = 800, .height = 450};
+  std::vector<Pixel> got[2];
+  for (const bool sampled : {false, true})
+    ASSERT_NO_FATAL_FAILURE(read(describe(meshes, {.empty = true, .formula = true, .sampled = sampled, .sheet = true, .images = true}, ask.width, ask.height), meshes, ask, got[sampled]));
+  double most = 0, apart = 0;
+  U compared = 0;
+  for (std::size_t i = 0; i < got[0].size(); ++i) {
+    if (got[0][i].count != 1 || got[1][i].count != 1) continue;
+    ++compared;
+    for (U c = 0; c < 7; ++c) most = std::max(most, double(got[1][i].samples[0][c])), apart = std::max(apart, double(std::abs(got[0][i].samples[0][c] - got[1][i].samples[0][c])));
+  }
+  std::printf("[lit] a sheet of three cells: %u pixels, %.6f of the light off at most\n", compared, apart / most);
+  EXPECT_GT(compared, 300'000u);
+  EXPECT_LT(apart, .05 * most);  // a surface's normal is told in 11 bits a side, and an image leans from it there; places in steps of an 8,192nd of a cell would leave .45
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

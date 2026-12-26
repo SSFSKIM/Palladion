@@ -4,6 +4,7 @@ a colour reads of the scene's surfaces; and the looks by name."""
 
 from __future__ import annotations
 
+import contextlib
 import math
 from collections.abc import Callable
 from contextvars import ContextVar
@@ -11,7 +12,7 @@ from contextvars import ContextVar
 import numpy as np
 
 from palladion.core import nodes as N
-from palladion.core.tables import NUMBER, ROW, Copies
+from palladion.core.tables import NUMBER, ROW, Copies, Lines
 from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.expr import MOMENTS, STOPS, Expr, Op, _Eval
 from palladion.ir import schema_fb as fb
@@ -47,6 +48,10 @@ def _drawing_in_light(n: N.Node, embedding: int, domain: int) -> bool:
     return (domain == fb.RadiometricDomain.SceneReferred and n.KIND in _FLAT and embedding == fb.Embedding.PlanarInWorld)
 
 
+def _cloud(n: N.Node) -> bool:
+    return isinstance(n, N.Density) and n.density_kind == fb.DensityKind.Cloud
+
+
 def preorder(root: N.Node) -> list[tuple[N.Node, int]]:
     """The nodes under `root` as the wire writes them, each with its parent's place among them."""
     out, stack = [], [(root, -1)]
@@ -69,14 +74,14 @@ DEFAULT_SKY_SHADOWS = False
 
 
 def first_lit(order: list[tuple[N.Node, int]]) -> N.Node | None:
-    """The first of `order` (each with its parent's place in it) that light falls on: a surface, or drawing on a card in
-    the world, unless it is display-referred."""
+    """The first of `order` (each with its parent's place in it) that light falls on: a surface, a cloud, or drawing on a card
+    in the world, unless it is display-referred."""
     inherited = []  # each node's embedding and domain, its own or its ancestors'
     for n, parent in order:
         above = inherited[parent] if parent >= 0 else (0, 0)
         embedding, domain = n.embedding or above[0], n.domain or above[1]
         inherited.append((embedding, domain))
-        if domain != fb.RadiometricDomain.DisplayReferred if isinstance(n, N.Surface) else _drawing_in_light(n, embedding, domain):
+        if domain != fb.RadiometricDomain.DisplayReferred if isinstance(n, N.Surface) or _cloud(n) else _drawing_in_light(n, embedding, domain):
             return n
     return None
 
@@ -117,7 +122,7 @@ def is_a_picture(order: list[tuple[N.Node, int]], camera: N.Node | None = None, 
     film's finish of itself (`finish.OF_A_LIT_SCENE`). Drawings aren't, nor surfaces that keep their own colours, nor
     `clean_mathematics`; nor a page whose solids are seen in a view alone (`P.View`), by the scene's `camera` and its `frame`. Asked
     once, of the whole scene, before any of it is drawn."""
-    if not any(_lit_solids(order)) or clean_mathematics(order):
+    if not any(_lit_solids(order)) and not any(_cloud(n) and n.domain != fb.RadiometricDomain.DisplayReferred for n, _ in order) or clean_mathematics(order):
         return False
     return not any("seeing" in vars(n) for n, _ in order) or _in_the_frame(order, camera, frame)
 
@@ -165,7 +170,7 @@ def _places(order: list[tuple[N.Node, int]]) -> list[np.ndarray | None]:
     start, places = _Start(), []
     for n, parent in order:
         try:
-            place = start.placed(n) if parent < 0 else places[parent] @ start.placed(n)
+            place = start.placed(n) if parent < 0 else _in(places[parent], start.placed(n))
         except (_Unknown, RecursionError, TypeError):
             place = None
         places.append(place)
@@ -272,15 +277,15 @@ def _floor(placed: list[tuple[N.Surface, np.ndarray]]) -> N.Surface | None:
 
 def _seen(order: list[tuple[N.Node, int]]) -> tuple[np.ndarray, float]:
     """The middle and the size, from there to the rim, of the lit surfaces that the first camera has in its picture as the
-    scene starts: of all of them where none is, or where the authored values do not say what it sees. One that they do not
-    place is left out. With none at all, the middle of the drawings that light falls on, whose sizes are not known here: as
-    large as half the camera's picture is at their distance."""
-    start, places, inherited, points, drawn, copied, camera = _Start(), [], [], [], [], [], None
+    scene starts, and of the lines in space among them, along which things go: of all of them where none is, or where the authored
+    values do not say what it sees. One that they do not place is left out. With no surface at all, the middle of the drawings
+    that light falls on, whose sizes are not known here: as large as half the camera's picture is at their distance."""
+    start, places, inherited, points, drawn, copied, camera, lined = _Start(), [], [], [], [], [], None, []
     for n, parent in order:
         above = inherited[parent] if parent >= 0 else (0, 0)
         inherited.append((n.embedding or above[0], n.domain or above[1]))
         try:
-            place = start.placed(n) if parent < 0 else places[parent] @ start.placed(n)
+            place = start.placed(n) if parent < 0 else _in(places[parent], start.placed(n))
         except (_Unknown, RecursionError, TypeError):
             place = None
         places.append(place)
@@ -289,6 +294,8 @@ def _seen(order: list[tuple[N.Node, int]]) -> tuple[np.ndarray, float]:
             camera = n, place
         if place is not None and _drawing_in_light(n, *inherited[-1]):
             drawn.append(place[:3, 3])
+        if place is not None and isinstance(n, Lines) and copied[-1] is None:
+            lined.append(_along_line(n) @ place[:3, :3].T + place[:3, 3])
         if place is None or not isinstance(n, N.Surface) or inherited[-1][1] == fb.RadiometricDomain.DisplayReferred:
             continue
         try:
@@ -307,7 +314,7 @@ def _seen(order: list[tuple[N.Node, int]]) -> tuple[np.ndarray, float]:
         inside = lambda at: _in_picture(at @ back[:3, :3].T + back[:3, 3], half, wide)  # noqa: E731
     except (TypeError, _Unknown, RecursionError, np.linalg.LinAlgError):
         place = None
-    at = np.concatenate(points) if points else np.zeros((0, 3))
+    at = np.concatenate(points + lined) if points else np.zeros((0, 3))
     at = at[np.isfinite(at).all(axis=1)]
     if inside is not None and (seen := inside(at)).any():
         at = at[seen]
@@ -323,6 +330,25 @@ def _seen(order: list[tuple[N.Node, int]]) -> tuple[np.ndarray, float]:
         if size > 0 and math.isfinite(size):
             return middle, size
     return middle, 1.0
+
+
+_AT_ONCE = {Op.Add: np.add, Op.Sub: np.subtract, Op.Mul: np.multiply, Op.Div: np.divide, Op.Neg: np.negative, Op.Sin: np.sin, Op.Cos: np.cos,
+            Op.Exp: np.exp, Op.Sqrt: np.sqrt}
+
+
+def _under(roots: list) -> list:
+    """The nodes that `roots` are made of, each after its operands; of one that reads no loop's leaf, itself alone."""
+    out, seen, stack = [], set(), [(r, False) for r in roots]
+    while stack:
+        x, done = stack.pop()
+        if done:
+            out.append(x)
+        elif id(x) not in seen:
+            seen.add(id(x))
+            stack.append((x, True))
+            if x.has_loop:
+                stack.extend((a, False) for a in x.args)
+    return out
 
 
 class _Unknown(Exception):
@@ -354,7 +380,7 @@ class _Start(_Eval):
                 continue
             done.add(id(x))
             stack.pop()
-            if x.has_loop or id(x) in self.memo or id(x) in self.unknown:
+            if x.has_loop or x.op == Op.Loop or id(x) in self.memo or id(x) in self.unknown:
                 continue
             try:
                 self.value(x, None)
@@ -376,6 +402,8 @@ class _Start(_Eval):
             return np.float64(0.0)
         if e.op in (Op.Param, Op.Column) or id(e) in self.unknown:
             raise _Unknown(self.unknown.get(id(e), ""))
+        if e.op == Op.Field and (middle := e.owner.table.supposed(e.owner)) is not None:
+            return np.float64(middle)
         if e.op in MOMENTS and (written := WRITTEN.get()) is not None:
             if id(e) not in self.memo:
                 self.kept.append(new := written(e, self.node))
@@ -396,6 +424,32 @@ class _Start(_Eval):
             return self.component(r.node, r.property, r.component)
         finally:
             self.reading.discard(r)
+
+    def loop(self, e: Expr, frame) -> list:
+        """A long sum all at once, which NumPy takes a hundredth of the time for: to a rounding what the engine gets."""
+        m = len(e.args) // 2
+        if e.has_loop or e.index < 32 or ("loop", id(e)) in self.memo:
+            return super().loop(e, frame)
+        terms = []
+        for j, u in enumerate(e.args[m:]):
+            if u.op != Op.Add or u.args[0].op != Op.LoopState or u.args[0].index != j:
+                return super().loop(e, frame)
+            terms.append(u.args[1])
+        got: dict[int, np.ndarray] = {}
+        for x in _under(terms):
+            if not x.has_loop:
+                got[id(x)] = self.value(x, None)
+            elif x.op == Op.LoopIndex:
+                got[id(x)] = np.arange(e.index, dtype=float)
+            elif x.op == Op.Sampled:
+                t, at = x.owner, got[id(x.args[0])]
+                got[id(x)] = np.interp(at, np.linspace(t.domain_min, t.domain_max, len(t._values)), t._values[:, x.index])
+            elif x.op in _AT_ONCE:
+                got[id(x)] = _AT_ONCE[x.op](*(got[id(a)] for a in x.args))
+            else:
+                return super().loop(e, frame)
+        out = self.memo["loop", id(e)] = [self.value(a, None) + np.sum(np.broadcast_to(got[id(t)], e.index)) for a, t in zip(e.args[:m], terms)]
+        return out
 
     def component(self, node: N.Node, prop: int, k: int) -> np.float64:
         values = node._props.get(prop, N.UNSET[prop])
@@ -571,6 +625,8 @@ class _OfRow(_Start):
         c = self.table.columns[column]
         if c.values is not None:
             return np.float64(c.values[self.row, component])
+        if (begins := self.table.begins) is not None and (known := begins.of(column, component)) is not None:
+            return np.float64(known[self.row])
         if c.formula is not None:
             return _OfRow(self.table, self.row).at_start(c.formula[component])
         return np.float64(self.sampled(c)[component])
@@ -663,6 +719,21 @@ def _rows_of(order: list[tuple[N.Node, int]], n: N.Node, parent: int, copied: li
     if parent >= 0 and isinstance(over := order[parent][0], Copies):
         return _Rows(over, next(k for k, c in enumerate(over.children) if c is n), places[parent])
     return copied[parent] if parent >= 0 else None
+
+
+def _along_line(n: Lines, most: int = 64) -> np.ndarray:
+    """Points of a line in space, enough to tell how far it reaches: the corners of the box about its rows, or where a formula says
+    them, some of the rows; without those that the authored values do not give."""
+    place = next(k for k, c in enumerate(n.table.columns) if c.name == n.by["place"])
+    if (values := n.table.columns[place].values) is not None:
+        low, high = values.min(axis=0), values.max(axis=0)
+        return np.array([[(low, high)[i >> k & 1][k] for k in range(3)] for i in range(8)], float)
+    out = []
+    for r in np.unique(np.linspace(0, n.table.rows - 1, min(n.table.rows, most)).astype(int)):
+        with contextlib.suppress(_Unknown, RecursionError):
+            of = _OfRow(n.table, int(r))
+            out.append([float(of.read(place, k)) for k in range(3)])
+    return np.array(out, float).reshape(-1, 3)
 
 
 def _in(above: np.ndarray | None, place: np.ndarray) -> np.ndarray:

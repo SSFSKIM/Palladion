@@ -164,7 +164,7 @@ class Views : public ::testing::TestWithParam<const char*> {
     std::vector<Workers> of;
     Brought brought;
     std::shared_ptr<const loop::Described> describe(U, U pos) override {
-      return maker->make("frame " + std::to_string(pos), [&](ir::Diagnostics&) { return frames[pos]; },
+      return maker->make("frame " + std::to_string(pos), [&](ir::Diagnostics&, std::span<const ir::Hash>) { return frames[pos]; },
                          {[of = of](const ir::Hash& id) {
                            for (const Workers& w : of)
                              if (const auto bytes = w->scene->evaluator().resource(id)) return *bytes;
@@ -503,14 +503,27 @@ TEST_P(Views, APackagesInsetShowsItsSolidsThroughAnotherCamera) {
   for (const bool all_round : {false, true}) {
     const Workers with = scene(0, all_round), side = scene(1, all_round);
     ASSERT_TRUE(with && side);
-    std::vector<Picture> own, shown;
+    std::vector<Picture> own, shown, alone;
     ASSERT_NO_FATAL_FAILURE(draw({side}, {kWide / 2, kHigh / 2}, [&](const Blur& b) { return std::vector{described(side, 0, b)}; }, own));
     ASSERT_NO_FATAL_FAILURE(draw({with}, {}, [&](const Blur& b) { return std::vector{described(with, 0, b)}; }, shown));
-    int most = 0;
-    for (U y = 0; y < kHigh / 2; ++y)
-      for (U x = 0; x < kWide / 2; ++x)
-        for (U c = 0; c < 3; ++c) most = std::max(most, std::abs(int(shown[0][4 * ((y + kHigh / 2) * kWide + x + kWide / 2) + c]) - int(own[0][4 * (y * kWide / 2 + x) + c])));
-    EXPECT_LE(most, 1) << all_round;
+    // And what the view shows as a frame by itself.
+    ASSERT_NO_FATAL_FAILURE(draw({with}, {kWide / 2, kHigh / 2}, [&](const Blur& b) {
+      const Frame whole = described(with, 0, b);
+      for (const scene::Draw2* d : whole->overlay[0]->draws)
+        if (d->picture && d->picture->view) return std::vector<Frame>{d->picture->view->frame};
+      return std::vector<Frame>{whole};
+    }, alone));
+    const auto most = [&](const Picture& other) {
+      int out = 0;
+      for (U y = 0; y < kHigh / 2; ++y)
+        for (U x = 0; x < kWide / 2; ++x)
+          for (U c = 0; c < 3; ++c) out = std::max(out, std::abs(int(shown[0][4 * ((y + kHigh / 2) * kWide + x + kWide / 2) + c]) - int(other[4 * (y * kWide / 2 + x) + c])));
+      return out;
+    };
+    EXPECT_LE(most(alone[0]), 1) << all_round;
+    // The light that surfaces send on is measured where a scene's own camera looks (eval/src/sent_light.cpp), and through no view's. So where
+    // there is some, the scene that has the other camera for its own has it measured at other places.
+    EXPECT_LE(most(own[0]), all_round ? 5 : 1) << all_round;
     EXPECT_GT(*std::ranges::max_element(own[0]) - int(own[0][0]), 60);
   }
 }
