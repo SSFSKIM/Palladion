@@ -391,6 +391,16 @@ class Figure(Hands, Posable, SpaceHandle):
         body = self.plain.card.body
         return self._itself._part("head" if "head" in body else "hips" if "hips" in body else next(iter(self.plain.rig.bones)))
 
+    def _seen_middle(self) -> tuple:
+        """The middle of it as it stands, at every moment, for a camera that has all of it in its picture: over its hips, and steadier than what it does for hands and looks. It is no
+        box of what is drawn, for the light in its eyes lies where that very camera sees it."""
+        F, it = self.plain, self._itself
+        node, p = it.node, sum(F.size) / 2
+        if "hips" in F.card.body:
+            bone, own = it._goes_with("hips")
+            node, p = it._part("hips", still=True).node, (0.0, 0.0, p[2] - (np.asarray(F.rig.bones[bone]["rest"], float) @ own[0])[2, 3])
+        return tuple(node.read_world(12 + i) + sum(float(p[k]) * node.read_world(4 * k + i) for k in range(3) if p[k]) for i in range(3))
+
     def _part(self, name: str, still: bool | str = False) -> Part:
         """`still`: where the part is but for what its body does of itself for hands and looks, for two who look at each other; "looks": but for
         what it does for looks alone. "built": a bone's own frame that lies, at rest, where the figure's does, for what is written in its places."""
@@ -2060,13 +2070,14 @@ def _look(file, node, name, slot, clear=False, inside=()):
         node.opacity, node.double_sided = .04, False
         return
     node.double_sided = bool(look.get("both", True))  # as Blender draws what says nothing else: one sees into an eye by its pupil
-    rough = _rough(file, f"{name}/rough") if f"{name}/rough" in file.pictures else min(max(float(k.get("rough", .5)), .05), 1.0)
+    pictures = {k: named for k in ("rough", "metal", "normal") if (named := look.get(k, f"{name}/{k}")) in file.pictures}
+    rough = _rough(file, pictures["rough"]) if "rough" in pictures else min(max(float(k.get("rough", .5)), .05), 1.0)
     if name in inside:  # a lamp's glint on one tooth of a row in the dark would be one too
         rough = max(rough, .6) if isinstance(rough, float) else .6
     encoded = lambda c: tuple(float(v) for v in np.where(np.asarray(c, float) <= .0031308, 12.92 * np.asarray(c, float), 1.055 * np.maximum(np.asarray(c, float), 0) ** (1 / 2.4) - .055))  # noqa: E731
     color = _picture(file, own, look.get("alpha") is not None, (name, inside) if name in inside else None) if own in file.pictures else encoded(k.get("color", tint[:3]))
-    surface_look(node, "Figure", material=None, color=color, default=(.6, .6, .6), metalness=float(k.get("metal", 0.0)), roughness=rough,
-                 normal=_picture(file, f"{name}/normal", False) if f"{name}/normal" in file.pictures else None)
+    surface_look(node, "Figure", material=None, color=color, default=(.6, .6, .6), metalness=_picture(file, pictures["metal"], False) if "metal" in pictures else float(k.get("metal", 0.0)), roughness=rough,
+                 normal=_picture(file, pictures["normal"], False) if "normal" in pictures else None)
     if "glows" in look:
         node.emission, node.casts_shadows = tuple(look["glows"]), False  # a lamp set in it is not shut in
     if look.get("alpha") == "mix" and own in file.pictures:  # `engine.shapes` doesn't draw such a picture under lamps yet: what shines on an eye, a veil

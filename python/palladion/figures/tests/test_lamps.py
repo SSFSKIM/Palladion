@@ -5,9 +5,10 @@ import numpy as np
 import pytest
 
 import palladion as P
+from palladion.core import Light
 from palladion.figures import lamps
 
-from .test_stage import file  # noqa: F401  (a fixture)
+from .test_stage import file, pld_ir, values  # noqa: F401  (fixtures)
 
 D = P.DEGREES
 
@@ -67,3 +68,16 @@ def test_a_lamp_gives_her_face_its_lux(file):  # noqa: F811
     girl = P.Figure(file)
     a, b = girl.lamp("left", 5, size=.8), girl.lamp("left", 10, size=(.8, .8))
     assert float(b.node.power) == pytest.approx(2 * float(a.node.power)) and a.node.casts_shadows
+
+
+def test_a_camera_may_look_at_all_of_a_figure(file, pld_ir, tmp_path):  # noqa: F811
+    """Not only at her head: the light in her eyes lies where the camera sees it, so its middle is that of the body."""
+    s, girl = P.Scene(), P.Figure(file, alive=0).shift((1, 2, 0))
+    s.add(girl)
+    s.camera.set(look_at=girl, distance=4, azimuth=-90 * D, elevation=0)
+    mark = Light(kind="fill", key="mark")
+    mark.translation = tuple(s.camera.look_at)
+    s.add(girl.lamp(s.camera), P.Mobject(mark))
+    s.play(P.Act(girl, {.5: {"hips": {"shift": (0, .3, 0)}}}))
+    x, y, z = sum(girl.plain.size) / 2
+    assert [float.fromhex(v) for v in values(s, tmp_path, pld_ir)[-1]["mark"]["world"][12:15]] == pytest.approx((1 + x, 2 - .3, z), abs=.05)

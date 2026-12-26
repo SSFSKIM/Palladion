@@ -4,10 +4,13 @@ import json
 import shutil
 import struct
 import tomllib
+import zlib
 
 import numpy as np
 import pytest
 
+import palladion as P
+from palladion.core import lighting
 from palladion.figures import limbs, vrm
 from palladion.figures.card import Card
 from palladion.figures.figure import Figure
@@ -58,6 +61,43 @@ def small(path):
 def figure(tmp_path_factory):
     d = tmp_path_factory.mktemp("figures")
     return Figure(str(vrm.Source(small(d / "small.vrm")).write(d / "small")))
+
+
+def with_pictures(path, material: dict, *pictures):
+    """The small one's file with pictures in it, h x w x 3, that its material names by their number."""
+    b = path.read_bytes()
+    n = struct.unpack("<I", b[12:16])[0]
+    g, body = json.loads(b[20:20 + n]), b[28 + n:]
+    g["materials"][0] |= material
+    g["images"], g["textures"] = [], []
+    for a in pictures:
+        rows = b"".join(b"\0" + r.tobytes() for r in a.astype(np.uint8))
+        chunk = lambda kind, d: struct.pack(">I", len(d)) + kind + d + struct.pack(">I", zlib.crc32(kind + d))  # noqa: E731
+        png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", a.shape[1], a.shape[0], 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
+        g["bufferViews"].append(dict(buffer=0, byteOffset=len(body), byteLength=len(png)))
+        g["textures"].append(dict(source=len(g["images"])))
+        g["images"].append(dict(bufferView=len(g["bufferViews"]) - 1, mimeType="image/png"))
+        body += png + b"\0" * (-len(png) % 4)
+    g["buffers"][0]["byteLength"] = len(body)
+    text = json.dumps(g).encode()
+    text += b" " * (-len(text) % 4)
+    path.write_bytes(b"glTF" + struct.pack("<II", 2, 28 + len(text) + len(body)) + struct.pack("<I", len(text)) + b"JSON" + text + struct.pack("<I", len(body)) + b"BIN\0" + body)
+    return path
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="a texture is read by ffmpeg")
+def test_a_skin_has_the_relief_and_the_shine_of_its_file(tmp_path):
+    y, x = np.mgrid[:32, :32]
+    shine, relief = np.stack([0 * x, 100 + 4 * x, 255 * (x > 15)], 2), np.stack([128 + 0 * x, 128 + 0 * x, 255 + 0 * x], 2)
+    material = dict(pbrMetallicRoughness=dict(baseColorFactor=[.8, .6, .5, 1], roughnessFactor=.5, metallicRoughnessTexture=dict(index=0)), normalTexture=dict(index=1))
+    F = Figure(str(vrm.Source(with_pictures(small(tmp_path / "small.vrm"), material, shine, relief)).write(tmp_path / "small")))
+    look = F.file.looks["face"]
+    assert np.allclose(F.file.pictures[look["rough"]], shine[..., 1] / 2, atol=1.5) and set(np.unique(F.file.pictures[look["metal"]])) == {0, 255} and F.file.pictures[look["normal"]].shape == (32, 32, 3)
+    s = P.Scene()
+    s.add(who := P.Figure(str(tmp_path / "small"), alive=0))
+    assert {m.kind for m in next(n for n in lighting.preorder(who.node) if getattr(n[0], "maps", ()))[0].maps} == {"metal_rough", "normal"}
+    other = material | dict(normalTexture=dict(index=1, extensions=dict(KHR_texture_transform=dict(scale=[4, 4]))))
+    assert "normal" not in Figure(str(vrm.Source(with_pictures(small(tmp_path / "small.vrm"), other, shine, relief)).write(tmp_path / "other"))).file.looks["face"]
 
 
 def test_it_stands_as_the_file_has_it_and_faces_us(figure):
