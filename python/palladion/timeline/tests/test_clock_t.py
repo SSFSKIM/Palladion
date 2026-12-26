@@ -6,6 +6,7 @@ endpoint, not a frame it renders. A play shorter than a frame takes none here (M
 """
 
 import warnings
+from contextlib import nullcontext
 
 import numpy as np
 import pytest
@@ -13,6 +14,7 @@ import pytest
 import palladion as P
 from palladion.animation.tests.golden import Evaluated
 from palladion.timeline import Parallel, Scene, Sequential, Wait
+from palladion.timeline.takeover import TakenOverWarning
 
 
 def _box(ev, key, k):
@@ -345,11 +347,18 @@ _WINDOWS = ["same", "covered", "stagger", "short", "offset"]
 @pytest.mark.parametrize("reverse", [False, True], ids=["listed", "reversed"])
 @pytest.mark.parametrize("window", _WINDOWS)
 @pytest.mark.parametrize("pair", ["in-out", "out-out"])
-def test_two_overlapping_fades_cannot_silently_pick_a_winner(pair, window, reverse):
-    from palladion.ir.diagnostics import DiagnosticError
-
-    with pytest.raises(DiagnosticError, match="PROPERTY_CONFLICT.*opacity.*FadeOut.*Succession"):
-        _group_pair(pair, window, reverse).to_wire()
+def test_of_two_overlapping_fades_the_later_has_the_dot(pld_ir, tmp_path, pair, window, reverse):
+    """The one that starts later, or is written later where they start together: the dot fades to where that one takes it,
+    from where it finds it, and is there or gone afterwards as that one says."""
+    comes = pair == "in-out" and reverse
+    unseen = pair == "in-out" and window != "stagger"  # the one that is written first never shows, and says so
+    with pytest.warns(TakenOverWarning, match="never changes the opacity of Dot 'd'") if unseen else nullcontext():
+        ev = Evaluated(pld_ir.exe, _group_pair(pair, window, reverse), tmp_path)
+    assert ev.visible("d", len(ev.frames) - 1) is comes
+    shown = [ev.prop("d", "opacity", i)[0] for i in range(len(ev.frames)) if ev.visible("d", i)]
+    assert shown[-1] == pytest.approx(1.) if comes else shown[-1] < .1 or window == "offset"
+    if window == "stagger":  # no jump where one takes over from the other
+        assert max(abs(np.diff(shown))) < .3
 
 
 _FILL_FADE = {"listed": lambda d: (d.animate.set_fill(opacity=.3), P.FadeOut(d)),

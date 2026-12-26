@@ -5,9 +5,10 @@
 // of its words, counted from the tiles' own first. What a tile is said to be holds for the LAYER_BORDER cells around it
 // too, so that a pixel whose middle is in it reads no other.
 //   LAYER_ONE     two words: the value, 16 bits a channel
-//   LAYER_EIGHTH  nine such values, of the cells 0, 8 and 16 both ways: along each axis it is the parabola through them,
-//                 to LAYER_CURVE
-//   LAYER_FULL    the least and the span of its values, then a word a cell, borders and all: 8 bits a channel of the span
+//   LAYER_EIGHTH  nine such values, at the cells 0, 8 and 16 both ways: along each axis it is the parabola through them,
+//                 to LAYER_CURVE. They are fitted to all of the tile's cells (LAYER_FIT), in whole numbers
+//   LAYER_FULL    the least and the span of its values, then a word a cell, borders and all: 8 bits a channel of the span,
+//                 in which every 255th has a place of its own
 // The tiles take their words in no fixed order; whoever reads one finds the same in it.
 import palladion.gpu.bump;
 #include "../tier1/half16.slang"
@@ -39,6 +40,8 @@ groupshared uint4 sRecords[9];
 groupshared uint2 sCells[kCells];
 groupshared uint sLeast[4], sMost[4];
 groupshared uint sBent, sKind, sAt;
+groupshared int4 sRows[LAYER_PITCH * 3], sNine[9];
+static const int kFit[3 * LAYER_PITCH] = {LAYER_FIT_0, LAYER_FIT_8, LAYER_FIT_16};
 
 uint4 wide(uint2 c) { return uint4(c.x & 0xFFFFu, c.x >> 16, c.y & 0xFFFFu, c.y >> 16); }
 uint2 narrow(uint4 c) { return uint2(c.x | (c.y << 16), c.z | (c.w << 16)); }
@@ -105,8 +108,9 @@ uint2 cellOf(uint i, uint2 tile) {  // of the kSide x kSide around the tile
     const uint q = in.y * uint(LAYER_TILE) + in.x;
     return cellIn(r.x == OVERLAY_OPAQUE ? ((uint2*)(g.pixels + r.y))[q] : g.pixels[r.y + q].xy);
 }
-// What the values at 0, 1 and 2 count at x.
-float3 parabola(float x) { return float3(0.5f * (x - 1.0f) * (x - 2.0f), x * (2.0f - x), 0.5f * x * (x - 1.0f)); }
+// What the values at 0, 8 and 16 count at cell x, of 128.
+int3 parabola(int x) { return int3((x - 8) * (x - 16), 2 * x * (16 - x), x * (x - 8)); }
+int4 fitted(int4 sum) { return (sum + (1 << (LAYER_FIT_BITS - 1))) >> LAYER_FIT_BITS; }
 uint2 inside(int2 c) { return sCells[uint((c.y + LAYER_BORDER) * kSide + c.x + LAYER_BORDER)]; }
 
 [shader("compute")]
@@ -151,14 +155,28 @@ void packLayer(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     if (same) least = most = wide(cellIn(sRecords[4].xy));
     else [ForceUnroll] for (uint c = 0u; c < 4u; ++c) least[c] = sLeast[c], most[c] = sMost[c];
     const bool one = all(most - least <= uint(LAYER_NEAR));
+    // From the least: a row's three, then the nine; and back, to an eighth, then all. Nothing here passes 31 bits.
+    if (!one)
+        for (uint i = lane; i < LAYER_PITCH * 3u; i += kLanes) {
+            int4 sum = int4(0);
+            const uint row = i / 3u * LAYER_PITCH, of = i % 3u * LAYER_PITCH;
+            for (uint x = 0u; x < LAYER_PITCH; ++x) sum += kFit[of + x] * int4(wide(sCells[row + x]) - least);
+            sRows[i] = fitted(sum);
+        }
+    GroupMemoryBarrierWithGroupSync();
+    if (!one && lane < 9u) {
+        int4 sum = int4(0);
+        for (uint y = 0u; y < LAYER_PITCH; ++y) sum += kFit[lane / 3u * LAYER_PITCH + y] * sRows[3u * y + lane % 3u];
+        sNine[lane] = clamp(fitted(sum), -int4(least), 0xFFFF - int4(least));
+    }
+    GroupMemoryBarrierWithGroupSync();
     if (!one) {
         bool bent = false;
         for (uint i = lane; i < kCells && !bent; i += kLanes) {
-            const int2 at = int2(int(i) % kSide, int(i) / kSide) - LAYER_BORDER;
-            const float3 x = parabola(float(at.x) / 8.0f), y = parabola(float(at.y) / 8.0f);
-            float4 v = float4(0.0f);
-            [ForceUnroll] for (int b = 0; b < 3; ++b) [ForceUnroll] for (int a = 0; a < 3; ++a) v += x[a] * y[b] * float4(wide(inside(8 * int2(a, b))));
-            bent = any(abs(v - float4(wide(sCells[i]))) > float(LAYER_CURVE));
+            const int3 x = parabola(int(i) % kSide - LAYER_BORDER), y = parabola(int(i) / kSide - LAYER_BORDER);
+            int4 v = -(int4(wide(sCells[i]) - least) << 11);
+            [ForceUnroll] for (int b = 0; b < 3; ++b) v += y[b] * ((x[0] * sNine[3 * b] + x[1] * sNine[3 * b + 1] + x[2] * sNine[3 * b + 2] + 4) >> 3);
+            bent = any(abs(v) > (LAYER_CURVE << 11));
         }
         if (bent) InterlockedOr(sBent, 1u);
     }
@@ -175,13 +193,15 @@ void packLayer(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     GroupMemoryBarrierWithGroupSync();
     uint* to = g.out + sAt;
     if (sKind == LAYER_ONE && lane == 0u) *(uint2*)to = same ? cellIn(sRecords[4].xy) : inside(int2(8, 8));
-    if (sKind == LAYER_EIGHTH && lane < 9u) ((uint2*)to)[lane] = inside(8 * int2(int(lane % 3u), int(lane / 3u)));
+    if (sKind == LAYER_EIGHTH && lane < 9u) ((uint2*)to)[lane] = narrow(uint4(sNine[lane] + int4(least)));
     if (sKind != LAYER_FULL) return;
-    const uint4 span = most - least;
+    // From a whole 255th on, and a whole number of steps to each: an author's colour is 8 bits a channel, and stays itself.
+    // Steps of just the span would lie half a 255th off it, and the overlay's halves then take it to the next one.
+    least -= least % 257u;
+    const uint4 steps = 65535u / max(most - least, 1u), span = (65535u + steps / 2u) / steps;
     if (lane == 0u) *(uint4*)to = uint4(narrow(least), narrow(span));
-    const uint4 of = max(span, 1u);
     for (uint i = lane; i < kCells; i += kLanes) {
-        const uint4 v = ((wide(sCells[i]) - least) * 510u + of) / (2u * of);
+        const uint4 v = ((wide(sCells[i]) - least) * 510u + span) / (2u * span);
         to[4u + i] = v.x | (v.y << 8) | (v.z << 16) | (v.w << 24);
     }
 }

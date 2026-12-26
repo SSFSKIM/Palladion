@@ -66,6 +66,23 @@ def test_an_opacity_that_follows_a_value():
     assert paint(r.set_opacity(1)) == (0, 1) and paint(d.set_opacity(1)) == (1, 1)
 
 
+def test_set_says_it_too_of_every_object():
+    many = P.Copies(P.Dot(), P.Rows(place=[(0, 0, 0), (1, 0, 0)])), P.Flow(P.Dot(), along=P.Line(), count=3)
+    for m in (ring(), P.VGroup(ring(), disc()), P.Layer(disc()), P.Text("ab"), P.Sphere(), *many):
+        s = P.Scene()
+        s.add(m.set(opacity=.5))
+        assert m.get_opacity() == .5
+        s.play(m.animate.set(opacity=.2))
+        assert m.get_opacity() == pytest.approx(.2)
+        s.to_wire()
+
+    class Lamp(P.VGroup):
+        opacity = 3  # a word of its own
+
+    lamp = Lamp(disc()).set(opacity=2)
+    assert lamp.opacity == 2 and paint(lamp[0]) == paint(disc())
+
+
 # -- on the timeline ---------------------------------------------------------------------------
 def film(play, tmp_path, pld_ir):  # noqa: F811
     s = P.Scene(fps=10)

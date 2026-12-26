@@ -48,7 +48,7 @@ static_assert(sizeof(Many) == 48 && sizeof(Gives) == 24 && sizeof(Thing) == 16);
 constexpr A kRow = 8 * (2 * kSets + 1);  // many.slang's ManyScenes
 constexpr A kHead = 64;  // bytes: many_rays.slang's kWorkHead
 
-enum class Of : U { Values, Work, Between, Heft, SeenBy, Pure, Report, Tiles, Owns, Table, K = Table + 4, S, More, Others, Light, Rest, Tables };
+enum class Of : U { Values, Work, Between, Heft, SeenBy, Pure, Report, Tiles, Owns, Table, K = Table + 5, S, More, Others, Light, Rest, Tables };
 struct Used {
   Of what;
   gpu::Access access;
@@ -72,7 +72,7 @@ const std::vector<Step>& steps() {
         {"blocks", "csBlocks", 32, {{Values, Read}, {K, Read}, {Tables, ReadWrite}, {Pure, Read}}},
         {"plain", "csPlain", 8, with(seen, {{Work, ReadWrite}, {Owns, ReadWrite}, {Tables, Read}, {Light, Write}, {Heft, Write}, {Rest, Write}}), true},
         {"rest", "csRest", kList, with(seen, {{Tiles, Read, true}, {Work, ReadWrite}, {Tables, Read}, {Light, ReadWrite}, {Heft, Write}, {Rest, ReadWrite}}), true},
-        {"alone", "csAlone", kList, with(seen, {{Tiles, Read, true}, {Work, ReadWrite}, {Owns, ReadWrite}, {Tables, Read}, {Light, Read}, {Heft, Read}, {Rest, Read}})},
+        {"alone", "csAlone", kList, with(seen, {{Tiles, Read, true}, {Work, ReadWrite}, {Owns, ReadWrite}, {Tables, Read}, {Light, Read}, {Heft, Read}, {Rest, Read}}), true},  // where a surface of a copy was
         {"own", "csOwn", kList, with(seen, {{Owns, Read, true}, {Work, ReadWrite}, {Tables, ReadWrite}, {Light, ReadWrite}, {Heft, ReadWrite}, {Rest, ReadWrite}}), true},
         {"across", "csAcross", kList, with(seen, {{Tiles, Read, true}, {Work, ReadWrite}, {Tables, Read}, {Light, Read}, {Heft, Read}, {Rest, Read}, {Between, Write}})},
         {"down", "csDown", kList, with(seen, {{Tiles, Read, true}, {Work, ReadWrite}, {Tables, Read}, {Light, ReadWrite}, {Heft, Read}, {Rest, ReadWrite}, {Between, Read}})}};
@@ -88,7 +88,7 @@ std::vector<SlotTemplate> slots() {
   };
   return {{"values", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"work"}, texture("between", gpu::Format::RG32Uint), texture("heft", gpu::Format::R32Uint),
           texture("seen", gpu::Format::RGBA32Uint), texture("pure", gpu::Format::RGBA32Uint), {"report", gpu::SlotKind::Bytes, gpu::Memory::Readback}, {"tiles"}, {"owns"},
-          {"scenes", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"scenes", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"scenes", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"scenes", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
+          {"scenes", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"scenes", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"scenes", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"scenes", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"scenes", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
 }
 SlotRef slot(Of what) {
   switch (what) {
@@ -193,7 +193,7 @@ Sizes sizes(const SizeContext& c) {
   Sizes s;
   const A tiles = A((c.width + 7) / 8) * ((c.height + 7) / 8);
   const Work w = work_of(c);
-  s.slots = {room_of(*c.nodes[0], c.frame).end, w.end, 0, 0, 0, 0, kHead, 16, 16, kRow, kRow, kRow, kRow};
+  s.slots = {room_of(*c.nodes[0], c.frame).end, w.end, 0, 0, 0, 0, kHead, 16, 16, kRow, kRow, kRow, kRow, kRow};
   s.extents.resize(s.slots.size());
   for (const Of quarter : {Of::SeenBy, Of::Pure}) s.extents[U(quarter)] = {2 * ((c.width + 7) / 8), 2 * ((c.height + 7) / 8)};
   if (c.dispatch_limit && tiles > c.dispatch_limit) s.error = "many lamps: " + std::to_string(tiles) + " tiles of 8 x 8, past the " + std::to_string(c.dispatch_limit) + " that one dispatch covers here";

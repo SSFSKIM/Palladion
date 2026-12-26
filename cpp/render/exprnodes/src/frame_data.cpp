@@ -19,6 +19,7 @@ std::array<std::uint32_t, expr::abi::kJobWords> job_record(const scene::Kernel& 
   job[abi::kJobV1] = std::bit_cast<std::uint32_t>(k.domain[3]);
   job[abi::kJobSurface] = 1;
   job[abi::kJobLeafStride] = l.steps > 1 ? k.leaf_count : 0;
+  job[abi::kJobTextureStride] = l.steps > 1 ? k.texture_count : 0;
   job[abi::kJobOutA] = at(l.draw_offset(0));
   job[abi::kJobOutB] = abi::kNoRegion;
   job[abi::kJobOutF] = at(l.flags_offset(0));
@@ -35,6 +36,7 @@ std::shared_ptr<const FrameData> FrameData::make(const scene::FrameDescription& 
     Prepared p;
     p.hash = group_hash(*d.scene3, g);
     p.bytes = g.bytes;
+    for (const auto& t : made_of(*d.scene3, g)) p.made.push_back(t.field->hash);
     for (const Member& m : g.members) {
       if (m.again) continue;
       const scene::Draw3& draw = d.scene3->draw(m.draw);
@@ -50,6 +52,8 @@ std::shared_ptr<const FrameData> FrameData::make(const scene::FrameDescription& 
         p.units[axis] += extent(axis ? Pass::Fixup : Pass::Evaluate, e.layout);
       }
       p.leaves += e.kernel->params.size();
+      r.textures = std::uint32_t(p.textures.size());
+      p.textures.insert(p.textures.end(), e.kernel->textures.begin(), e.kernel->textures.end());
       p.records.push_back(r);
     }
     f->groups_.push_back(std::move(p));

@@ -3,7 +3,7 @@
 [SHADER_INVALID]
 severity = "error"
 summary = "A shader the scene brings with it is stated in a way that cannot be drawn: it names no type or source, a texture size out of range, an effect that is no effect, or a texture made from itself."
-fix = "State what the message names. An effect of the scene is a FrameEffect or a FrameFilter, and what a surface wears a ShaderMaterial; a texture that a shader reads comes from an image or from a DataTexel."
+fix = "State what the message names. An effect of the scene is a FrameEffect or a FrameFilter, what a surface wears a ShaderMaterial, and what a flat shape is painted with a ShaderPaint; a texture that a shader reads comes from an image or from a DataTexel."
 
 [SHADER_SOURCE]
 severity = "error"
@@ -29,6 +29,11 @@ fix = "Give each column one value for each place of the grid, all finite, and ea
 severity = "error"
 summary = "What the scene gives a shader is not what its Params declares: a field is missing, unknown, given twice, or has another number of components. The message names the field and its type."
 fix = "Give each field of Params by its name, in as many numbers as its type has, and a texture or a sampler for each field that is one."
+
+[SHADER_FIELD_UNREAD]
+severity = "warning"
+summary = "A field of a shader's Params is declared and never read, so that what the scene gives it has no effect. The message names the shader's type and the field, the file and line are the declaration's."
+fix = "Read the field where it was meant to count, or take it out of Params and out of the script. One that only fills a place is named `unused`."
 
 [BLUR_IN_STEPS]
 severity = "warning"

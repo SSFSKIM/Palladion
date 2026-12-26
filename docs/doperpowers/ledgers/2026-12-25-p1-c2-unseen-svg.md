@@ -8,7 +8,9 @@
 
 **Answer, second round.** 29 of 30. The seven that failed pass, and so do six of the seven new files in their places. The seventh, s11, is not the same picture: its glow, `mix-blend-mode: plus-lighter`, is missing over the white page.
 
-**Builds judged.** First round: `origin/c2/freeze`, 70fcff0cc3. Second round: `origin/c2/joined`, 4a9dde6e49. Both on Vulkan (an NVIDIA L4). The browser's pictures are Chrome's, on `mini`.
+**Answer, third round.** 30 of 30 on one build, with s12 in s11's place. s11, now mended, is the same picture too, and so are the seven that failed first: 38 files in all. The Mac shows the same.
+
+**Builds judged.** First round: `origin/c2/freeze`, 70fcff0cc3. Second round: `origin/c2/joined`, 4a9dde6e49. Third round: the same branch, 794d8d7e72. All on Vulkan (an NVIDIA L4), the third on Metal too (an M2 Pro). The browser's pictures are Chrome's, on `mini`.
 
 ## The files
 
@@ -159,3 +161,22 @@ Fixed, with their digests, before the first of them went through the importer (t
 ### Not the importer's
 
 - In s09, small dark fish come out 7 of 255 below the water around them, and faint edges in the seas go soft. An uncompressed picture of the same frame (`--at 0`) has them at 9 (in Chrome 10). The film stands still, and its last frame is no better than its first: 64 kB go to the first frame and 52 bytes to each later one. So `master-1080p` leaves a picture that stands still as soft as its first frame came out. The same smears "inkscape.org" in u10.
+
+## Third round: 794d8d7e72
+
+**How.** As before, all 38 files on one build: the 30 (the 23 that passed at first, and s01, s02, s04, s05, s09, s13 and s12), s11, and the seven that had failed. Every frame was drawn anew by the loop on the card: none came from a cache, and the processor drew none (`rendered` 1, `cached` 0, `processor_draws` 0).
+
+- **s11-dots: the same picture.** The veil over the horizon is there, with its colour and its strength: (208, 187, 177) at its left for Chrome's (209, 188, 177). The importer has nothing to say about the file any more. The middle of the dark cloud behind the stars, a blur 150 units wide, is up to 7 of 255 lighter than in Chrome, evenly over its whole width. Beside each other the two look alike. The difference is Chrome's: it makes a wide blur out of three passes of a box, as SVG allows, and Palladion's is the Gaussian. Computed for this ellipse, the box is darker by 8 near the middle, 6 at 120 units from it and 4.5 at 160; the two pictures show 7, 4 and 4.
+- **The other 37 keep their verdicts.** 34 first frames are identical to the bit to the second round's. Those of s12, u10 and u23 differ from it in a few thousand pixels, by at most 6, 6 and 10 of 255. These three were looked at again beside Chrome's: the same pictures (u10 under the typeface limit), and as close to Chrome's in the mean as before.
+- **What the importer says** is as in the second round, but for s11.
+
+**Seconds.** 1.4 to 6.7 for the whole command, 8.7 for s11, which ran first, on a cold build. The machine was shared, so they are no measurement; the slowest scripts are s09 (4.1), s04 (3.8), u03 (2.7) and u04 (2.4).
+
+### On the Mac
+
+The same commit on Metal (an M2 Pro), the same command, all 38 files. Six were looked at whole and enlarged beside Chrome's: s11, u06, u10, u17, u22 and s09. All six are the same pictures (u10 and s09 under the typeface limit). The other 32 were compared with the L4's frames, which had been looked at: none has more than 56 pixels that differ by over 16 of 255, and no such patch is larger than 6 pixels, so they are the same pictures as well.
+
+- The loop drew every frame on the card there too, and the processor none. No pass was refused as too long for one dispatch, which had happened to five synthetic frames of the engine's own tests on this build.
+- Every frame is a little nearer to Chrome's than the L4's, because the Mac's encoder gives a still picture more bytes: 98 kB for s09 against 65. The small fish in its seas are clear there.
+- The importer says the same as on Linux.
+- 1.1 to 3.3 seconds for the whole command, 7.0 for s11, which ran first.

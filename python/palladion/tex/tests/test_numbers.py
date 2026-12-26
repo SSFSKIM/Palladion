@@ -716,3 +716,14 @@ def test_reading_the_members_of_a_view_of_a_part_registers_no_selection(fake) ->
     assert len(d._registry().refs) == before
     d.set_color(RED)
     assert d[0][0].get_fill_color() == d[1][0].get_fill_color()
+
+
+def test_a_plain_percent_sign_is_a_unit(tool) -> None:
+    """In TeX it begins a comment: a number that changes stopped with an error about its parts."""
+    from palladion.plot.numbers import decimal_number
+
+    one, two = ([x for g in DecimalNumber(1.5, unit=u) for x in (g.get_left()[0], g.width)] for u in ("%", r"\%"))
+    assert one == pytest.approx(two)
+    v = palladion.ValueTracker(1.5)
+    assert DecimalNumber(v.value, unit="%").width == pytest.approx(DecimalNumber(v.value, unit=r"\%").width)
+    assert decimal_number(50, 0, unit=" %").width == pytest.approx(decimal_number(50, 0, unit=r" \%").width)  # an axis's; it was left out

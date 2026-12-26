@@ -329,7 +329,7 @@ TEST_P(GpuResolveTest, Y5HoldsItsStatedSampleOrderZeroPixelsAndEmptyForm) {
     const uint32_t* rec = &r.overlay[4 * (size_t(px[k][1]) * 8 + size_t(px[k][0]))];
     for (int i = 0; i < 4; ++i)
       EXPECT_EQ(uint16_t(rec[2 + i / 2] >> (16 * (i % 2))), i == k ? 0x3800 : 0) << "draw " << k << " b_" << i;
-    EXPECT_EQ(r.entity[size_t(px[k][1]) * 8 + size_t(px[k][0])], k == 0 ? 1u : 0u) << "draw " << k;
+    EXPECT_EQ(r.entity[size_t(px[k][1]) * 8 + size_t(px[k][0])], unsigned(k + 1)) << "draw " << k;
   }
   for (size_t i : {size_t(0), size_t(7), size_t(39)})  // pixels no draw touches: four zero words
     for (int w = 0; w < 4; ++w) EXPECT_EQ(r.overlay[4 * i + size_t(w)], 0u) << "pixel " << i;

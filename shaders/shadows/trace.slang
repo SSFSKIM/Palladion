@@ -83,8 +83,8 @@ CastLamp castLamp(ShadowFrame* f, uint moment, uint lamp) {
 }
 
 // Of a coordinate, or a pixel's side: a ray begins as far off its surface as the greater of the two, or it would meet the
-// triangle it leaves. The first is eight of a float's last bits; a tenth of a pixel is less than shows.
-static const float kBits = 8.0 / 8388608.0, kAside = .1;
+// triangle it leaves. The first is eight of a float's last bits; the second is Surface::lift.
+static const float kBits = 8.0 / 8388608.0;
 static const uint kCopied = 1u << 30;
 #ifdef MOVES
 uint* copies();
@@ -130,7 +130,7 @@ Spot spotOf(ShadowFrame* f, uint2 p, Surface s) {
     o.flat = s.flat, o.normal = answering(s);
     sides(c, way, s.depth, s.flat, o.across, o.down);
     const float3 large = max(abs(o.at), abs(c.origin));
-    o.off = max(kBits * max(max(large.x, large.y), max(large.z, s.depth)), kAside * sqrt(min(dot(o.across, o.across), dot(o.down, o.down))));
+    o.off = max(kBits * max(max(large.x, large.y), max(large.z, s.depth)), s.lift * sqrt(min(dot(o.across, o.across), dot(o.down, o.down))));
     o.lift = lifted(way, s.flat, o.off), o.within = within(s);
     o.both = f->answers != 0u && answersLight(f, s);
 #ifdef MOVES
@@ -388,7 +388,7 @@ float letBy(CastScene glass, ShadowFrame* f, uint inside, float3 from, float3 wa
             const uint draw = q.CandidateInstanceID() + q.CandidateGeometryIndex();
             uint takes = ((uint*)(f + 1))[draw];
             if (inside != 0u && standsIn(f, inside, draw)) continue;
-            if (imaged(takes)) takes = takenAt(uint64_t(f), takes, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectToWorld3x4(), wide.x + wide.y * t);
+            if (imaged(takes)) takes = takenAt(uint64_t(f), takes, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + t * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), wide.x + wide.y * t);
             if (takes == 0u) continue;
             if (takes >= kTakesAll) {
                 q.CommitNonOpaqueTriangleHit();

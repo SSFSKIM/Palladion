@@ -59,6 +59,29 @@ Off apart(const Overlay& a, const Overlay& b) {
   return out;
 }
 
+// A gradient's tile away from its edges is nine values near its cells, however bright: at halves above .5 the overlay's own
+// steps must not make it keep every cell.
+TEST(Layers, ASmoothTileIsNineValues) {
+  for (const float bright : {.15f, .5f, .8f, .95f}) {
+    scene::Draw2 d;
+    d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{-200, -200}, {200, -200}, {200, 200}, {-200, 200}}));
+    d.transform = {1, 0, 0, 1, 0, 0}, d.opacity = 1, d.color = {0, 0, 0, 1};
+    scene::Gradient g;
+    g.stops = scene::make_stop_list({{0, {bright, .9f * bright, .7f * bright, 1}}, {1, {.8f * bright, bright, .5f * bright, 1}}}, schema::Interpolation::Encoded, false);
+    g.from = {-250, 230}, g.to = {210, -260};
+    d.paint = scene::PaintKind::Linear, d.gradient = std::make_shared<scene::Gradient>(std::move(g));
+    const auto content = scene::make_picture_content({d});
+    const auto cells = std::make_shared<LayerCells>();
+    const LayerName name{content->hash, {2, 2}, 0, 0};
+    const auto place = layer_place(*cells->box(*content, testing::scene_images), name.cells, 0, 0);
+    ASSERT_TRUE(place && place->x == 0 && place->y == 0);
+    const auto words = cells->words(name, content, testing::scene_images);
+    const LayerPlace& p = *place;
+    for (uint32_t y = 0; y + 2 < p.down; ++y)
+      for (uint32_t x = 0; x + 2 < p.across; ++x) EXPECT_EQ(words->at(y * p.across + x) & 7, uint32_t(LAYER_EIGHTH)) << x << " " << y << " at " << bright;
+  }
+}
+
 TEST(Layers, OneIsNearItsContentWhereverItLies) {
   KeptScenes make(5);
   const int W = 200, H = 140;
@@ -260,6 +283,37 @@ TEST(Layers, LightIsKeptWhereNothingLiesUnderIt) {
       EXPECT_LT(off.rms, 1.6);
       EXPECT_LT(std::fabs(off.mean), .05);
     }
+  }
+}
+
+// An author's colours are 8 bits a channel. A tile of many keeps each as itself, also as an overlay's halves have it.
+TEST(Layers, ATileKeepsTheColoursOfAnAuthor) {
+  constexpr uint32_t T = LAYER_TILE, W = 3 * T;
+  LayerPlace at;  // the middle one of nine
+  at.across = at.down = at.skip_x = at.skip_y = 1, at.drawn_across = at.drawn_down = 3;
+  Cells cells;
+  cells.width = cells.height = W, cells.colour = true;
+  cells.words.resize(size_t(cells.pitch()) * W);
+  for (const uint32_t span : {255u, 223u, 200u, 129u, 128u, 90u, 60u, 34u, 5u}) {
+    const auto code = [&](uint32_t x, uint32_t y, uint32_t k) { return 255 - ((y * W + x) * 37 + k * 11) % (span + 1); };
+    for (uint32_t y = 0; y < W; ++y)
+      for (uint32_t x = 0; x < W; ++x)
+        for (uint32_t k = 0; k < 4; ++k) {
+          const int off = int((x + 5 * y) % 33) - 16;  // of 65535, as far as halves are
+          const auto v = uint32_t(std::clamp(int(code(x, y, k) * 257) + off, 0, 65535));
+          uint32_t& w = cells.words[size_t(y) * cells.pitch() + 2 * x + k / 2];
+          w = (w & (k % 2 ? 0xffffu : 0xffff0000u)) | v << (16 * (k % 2));
+        }
+    const LayerWords words = pack_layer(cells, at);
+    ASSERT_EQ(words.at(0) & 7, uint32_t(LAYER_FULL));
+    const uint32_t* const v = words.data() + (words[0] >> 4);
+    for (uint32_t y = 0; y < T; ++y)
+      for (uint32_t x = 0; x < T; ++x)
+        for (uint32_t k = 0; k < 4; ++k) {
+          const auto wide = [&](uint32_t from) { return double(v[from + k / 2] >> (16 * (k % 2)) & 0xffff); };
+          const uint32_t byte = v[4 + (y + LAYER_BORDER) * LAYER_PITCH + x + LAYER_BORDER] >> (8 * k) & 255;
+          ASSERT_NEAR((wide(0) + wide(2) * byte / 255) / 257, double(code(T + x, T + y, k)), .08) << span << ' ' << x << ' ' << y << ' ' << k;
+        }
   }
 }
 
