@@ -54,7 +54,7 @@ class Kept:
         T = study.S.things[i]; k.i, k.S = i, S; V, F = T.V, T.F; t0 = time.time(); area = np.linalg.norm(np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]), axis=1).sum() / 2; mfp = float(np.median(T.mfp))
         room = area * .68; w_ = None
         if seen: t, b, _ = spread(V, F, 200000, 1); f = by_view(study.S, i, F, t, b, mfp); w_ = np.where(f > 0, f, 6.); room = room * (1 / w_**2).mean()
-        k.d = d = max(spacing or .5 * mfp, math.sqrt(room / most)); n = int(min(area / (d * d) * 40, 6e6)); t, b, _ = spread(V, F, n, 1); P = on(V, F, t, b); g = np.cross(V[F[t, 1]] - V[F[t, 0]], V[F[t, 2]] - V[F[t, 0]]); g /= np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-30); r = np.full(n, d) if not relief else by_relief(P, g, d, min(T.mfp)); k.seen = np.ones(n, bool)
+        k.d = d = max(spacing or .5 * mfp, math.sqrt(room / most)); n = int(min(area / (d * d) * 40, 60 * most)); t, b, _ = spread(V, F, n, 1); P = on(V, F, t, b); g = np.cross(V[F[t, 1]] - V[F[t, 0]], V[F[t, 2]] - V[F[t, 0]]); g /= np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-30); r = np.full(n, d) if not relief else by_relief(P, g, d, min(T.mfp)); k.seen = np.ones(n, bool)
         if seen: f = by_view(study.S, i, F, t, b, mfp); k.seen = f > 0; r = np.where(k.seen, r * np.maximum(f, 1), 6 * d); r *= max(1., math.sqrt((1 / r**2).mean() * room / (1 / w_**2).mean() / most))
         o = np.random.default_rng(2).permutation(n); q = np.concatenate([(lambda j: j[darts(P[j], g[j], r[j], np.arange(len(j)))])(o[k.seen[o] == z]) if (k.seen == z).any() else np.zeros(0, int) for z in (True, False)]); k.n = len(q); o = morton(P[q]); q = q[o]; k.P, k.N, k.tri, k.bary, k.r, k.seen = P[q], g[q], t[q], b[q], r[q], k.seen[q]; own = nearest(P, g, k.P, k.N); k.area = np.bincount(own, minlength=k.n) * area / n; k.area = np.maximum(k.area, area / n)
         # spots: S of a place's points, the first the place itself, each as far from the others as it can be
@@ -63,7 +63,7 @@ class Kept:
         k.level = [np.arange(k.n)]; k.nlev = [k.n]; k.up = []; Q, M_, q = k.P, k.N, k.r
         for l in range(1, LEVELS): s = darts(Q, M_, q * 2.4**l, np.random.default_rng(l).permutation(len(Q))); s = np.sort(s); k.up.append(nearest(Q, M_, Q[s], M_[s])); Q, M_, q = Q[s], M_[s], q[s]; k.nlev.append(len(s))
         k.t_places = time.time() - t0
-        key = f'{study.S.name}-{T.name}-{k.n}-{d:.5g}-{walks}-{M}-v10-{np.round(T.mfp, 7)}-{np.round(T.color, 4)}-{V.shape}-{relief}-{seen}-{S if False else round(float(k.r.sum()), 6)}'.replace(' ', ''); import hashlib; k.path = f'{os.path.expanduser(os.environ.get("SCATTER_ROOT", "~/3d-scatter"))}/kept/{study.S.name}-{T.name}-{hashlib.md5(key.encode()).hexdigest()[:10]}.npz'
+        key = f'{study.S.name}-{T.name}-{k.n}-{d:.5g}-{walks}-{M}-{os.environ.get('KEY', 'v10')}-{np.round(T.mfp, 7)}-{np.round(T.color, 4)}-{V.shape}-{relief}-{seen}-{S if False else round(float(k.r.sum()), 6)}'.replace(' ', ''); import hashlib; k.path = f'{os.path.expanduser(os.environ.get("SCATTER_ROOT", "~/3d-scatter"))}/kept/{study.S.name}-{T.name}-{hashlib.md5(key.encode()).hexdigest()[:10]}.npz'
         k.walks, k.M = walks, M
 
 

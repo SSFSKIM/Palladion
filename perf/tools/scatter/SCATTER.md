@@ -126,15 +126,16 @@ A scene that isn't in metres to scale (a cell a metre wide) sets one number, `si
 
 Where it goes: `engine.lit3d` shades a pixel's surfaces from the lamps' arriving light (`shadows/arrives.slang`). A body's surface is left with its matte part open: a node between the two, `engine.inside`, turns "light that arrives here, without the colour" into "light that comes out here", and `litLight` takes that in place of the matte sum. The rays are `rays::add_scene`'s, with the bodies' own triangles told apart by a bit of the mask (step 4 meets only its own body).
 
+0. **The sheet,** first and smallest: `c` · the light on the seen side + `T` · the light on the other (light page, "A sheet"). `C5-3d-content` writes the word and the record in the material (one share, one colour, a map each); the engine asks lamps, sky and measured fill on the far side too, with what is in the way there, *for such surfaces alone*, and lights the scene's fill with what the sheet sends, both ways. No places, no build. The far side has no fine part to spread, so its shadow borders are as sharp as the near side's; right for paper and linen, and for a leaf under about two pixels thick. Cost: a second set of lamp rays on the pixels that are sheets, so at most the lamps' part of the frame once more where a tree fills the picture; what faces away from every lamp on both sides asks none. *Judged on* a tree against the sun that fills the picture (its time), a lampshade with a lamp in it, a petal, a curtain before a lit window. The kernels here leave sheets out but for `Obj.pass` in `frame.slang`, which is this rule in one line.
 1. **A hand before a candle.** `Inside` with constant `color`, `way`, `forward` on a mesh, whole or posed by points; a node of data `engine.inside_shares` (places, groups, walks, rows) keyed by the mesh at rest, `Inside`, lengths and the version of its code; then `engine.inside_light` (steps 1 and 2: lamps and sky at the places, exchange) each frame, and step 3 in `lit3d`, with the fine part unspread but weighed by `share(κ, 0.5 px)`. One set of shares, one moment (the middle of the shutter) for the kept light. New shaders: `kept.slang` less its last kernel. The picture is the hand's and the candle's; a shadow's edge on lit skin is softer than it should be. SDK: `Skin`, `Wax`, `Marble`, `Milk`, `Jade`. It touches `lit.slang` in one place, and needs nothing of `C5-cut-open`'s but the record. Refused by name: `shader`, a change in time, translucent bodies.
    *Where the shares live:* they are thrown by chance, so two kinds of card give rows that differ in the third digit, and a film whose frames come from two of them would show it. The first worker that needs them writes them to the blob store by their key, and the others read them: same bytes everywhere, and a second film finds them.
 2. **Fine shadows and thin things:** steps 4 and 5 (`fast.slang` as it is), for both views of a blurred frame (the kept light is shared between them, the fine part isn't). Leaves, fins, the red rim of a hard shadow on skin.
 3. **Rims and folds, and close-ups:** the corners' factors, places by the film's cameras.
-4. **Sheets**, glTF's two extensions, the words for authors in the guide. Independent of 1 to 3: whoever is free.
+4. **glTF's two extensions** and the named materials in the guide for authors. Independent of 1 to 3.
 5. **Copies and crowds, resting places, several surfaces as one body.** After it a bunch of grapes costs what one costs, and what rests costs nothing.
 6. **Shapes and insides that change**; `Matter` by place in the walks.
 
-1 to 3 give the pictures on this page; 1 is the smallest that is worth showing.
+1 to 3 give the pictures on this page.
 
 ## The programs
 

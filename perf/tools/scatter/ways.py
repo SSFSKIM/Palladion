@@ -12,7 +12,7 @@ def packed(i, w):
 class Ways(Study):
     READ = 1.5; LEVELS = 7; patience = env('PATIENCE', 75.); born = time.time()  # a turn on the shared card is 2 minutes: rows not done by then are gone on with in the next
     BUILD_T = env('BUILD_T', -1.)  # the time whose shapes the ways inside are found in; -1: the time drawn
-    def build(s, most=env('MOST', 16384), S=env('SPOTS', 8), walks=env('WALKS', 768), M=env('ROW', 256), spacing=env('SPACING', .5)):
+    def build(s, most=env('MOST', 16384), S=env('SPOTS', 8), walks=env('WALKS', 384), M=env('ROW', 256), spacing=env('SPACING', .5)):
         """Places and rows of every thing with a medium."""
         os.makedirs(f'{ROOT}/kept', exist_ok=True); s.K = K = []; at = {}
         for i in s.media: T = s.S.things[i]; k = at[i] = kept.Kept(s, i, spacing * float(np.median(T.mfp)), most, S, walks, M, env('RELIEF', 1) > 0, env('SEEN', 1) > 0) if T.same is None else kept.copied(at[T.same], i, *T.pose); K.append(k)
@@ -57,7 +57,7 @@ class Ways(Study):
         s.g['rowP'] = s.buf(packed(np.concatenate(I), np.concatenate(Z)), 8); s.g['relief'] = s.buf(s.fac, 12)
     def relief(s, k, a, w, far, walks=env('FINE', 8192)):
         """How much more or less light comes out at each corner of the mesh than the places about it say, for light from near and from far: folds, rims, bones under the skin. Two numbers a colour, found by walks at build."""
-        f = s.__dict__.setdefault('fac', np.ones((len(s.rest), 2, 3), np.float32)); T = s.S.things[k.i]; v = slice(s.nv[k.i], s.nv[k.i + 1]); path = k.path[:-4] + '.fine2.npz'
+        f = s.__dict__.setdefault('fac', np.ones((len(s.rest), 2, 3), np.float32)); T = s.S.things[k.i]; v = slice(s.nv[k.i], s.nv[k.i + 1]); path = k.path[:-4] + '.fine3.npz'
         if not walks: return
         if getattr(k, 'of', None) is not None: f[v] = f[s.nv[k.of.i]:s.nv[k.of.i + 1]]; return
         p = kept.fine_points(k, T.V, T.F); n = len(p['P'])
