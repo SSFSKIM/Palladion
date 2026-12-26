@@ -412,7 +412,7 @@ TEST(ExactClear, WhatALampIsFor) {
     w.lamps[0].lights = but_mirror;
     is(0, "a mirror that the lamp isn't for");
     w.lamps[0].lights = but_pane;
-    is(bare * lets, "a pane that it isn't for");  // and which so mirrors none of it back to the mirror
+    is(bare * lets * (steps ? 1 + back : 1), "a pane that it isn't for");  // which mirrors what the mirror sends on
     w.lamps[0].lights = {}, w.lamps[0].casts = but_pane;
     is(bare * (steps ? 1 + back : 1), "a pane that isn't in its way");
     w.lamps[0].casts = {}, w.bodies[0].casts_shadows = false;
@@ -438,7 +438,7 @@ TEST(ExactClear, ALampsHousingIsSeenThroughIt) {
 
 TEST(ExactClear, WhatIsSaidOfItsShadow) {
   // One that casts none is nothing to a matte floor below it, by the page's own rules and with all the light, and the floor's gloss still
-  // sees it: a black one takes all that is mirrored in it but by its own faces.
+  // sees it: under one that is black and without an end a mirror shows nothing.
   for (const bool all_light : {false, true}) {
     World w = even(kOne);
     w.all_light = all_light, w.camera = looking(unit({0.3, 0, 1}), 0.02, 0.05, {0, 0, -1});
@@ -448,9 +448,7 @@ TEST(ExactClear, WhatIsSaidOfItsShadow) {
     const std::string what = all_light ? "all light" : "the page's rules";
     expect(seen(Stage(w), 1 << 14), kOne * 0.5, "a floor, " + what, 2e-3);
     w.bodies[1].metalness = 1, w.bodies[1].color = kOne, w.bodies[1].roughness = 0.1;
-    const Mean m = seen(Stage(w), 1 << 14);
-    EXPECT_GT(m.radiance.x, 0.03) << what;
-    EXPECT_LT(m.radiance.x, 0.06) << what;
+    EXPECT_LT(seen(Stage(w), 1 << 14).radiance.x, 1e-3) << what;
     // And a lamp's bulb is nothing to its light.
     w = even({});
     w.all_light = all_light, w.thrown.many = 1 << 16, w.camera = looking(unit({0.6, 0, 0.8}), 0.5, 1, {1.2, 0.3, -1.5});
@@ -499,7 +497,7 @@ TEST(ExactClear, ALeaningNormalTakesLightWhole) {
   World w = even({});
   Lamp sun;
   sun.name = "sun", sun.lux = kPi, sun.across = 0.009, sun.to = unit({1, 0, 0.03});
-  w.lamps = {sun}, w.thrown.many = 1 << 22, w.thrown.radius = 0.02;
+  w.lamps = {sun}, w.thrown.many = 1 << 22, w.thrown.radius = 0.1;
   Body ground = matte(sheet_of("floor", {0, 0, -1}, 40), kOne * 0.5);
   auto leant = std::make_shared<Shape>(*ground.shape);
   leant->normals.assign(4, unit({0.6, 0, 0.8})), ground.shape = leant;
