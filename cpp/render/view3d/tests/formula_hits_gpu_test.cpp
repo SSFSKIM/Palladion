@@ -241,13 +241,14 @@ TEST(FormulaPlaceGpu, TheSineOfASmallArgumentKeepsItsDigits) {
     double (*room)(double) = [](double x) { return 5e-6 * std::abs(x); };
   };
   const auto call = [](Op op) { return [op](eval::Builder& b, eval::E x) { return b.op(op, x); }; };
+  const auto near = [](double x) { return 3e-5 * std::abs(x); };  // the drivers' own: lavapipe's are off by 2e-5
   const Row rows[] = {
       {"sin", call(Op::Sin), [](double x) { return std::sin(x); }, 0},
       {"the slope of cos", call(Op::Cos), [](double x) { return -std::sin(x); }, 1},
       {"tan", call(Op::Tan), [](double x) { return std::tan(x); }, 0},
       {"asin", call(Op::Asin), [](double x) { return std::asin(x); }, 0},
-      {"atan", call(Op::Atan), [](double x) { return std::atan(x); }, 0},
-      {"atan2", [](eval::Builder& b, eval::E x) { return b.op(Op::Atan2, x, b.constant(1)); }, [](double x) { return std::atan(x); }, 0},
+      {"atan", call(Op::Atan), [](double x) { return std::atan(x); }, 0, near},
+      {"atan2", [](eval::Builder& b, eval::E x) { return b.op(Op::Atan2, x, b.constant(1)); }, [](double x) { return std::atan(x); }, 0, near},
       {"sinh", call(Op::Sinh), [](double x) { return std::sinh(x); }, 0},
       {"the slope of cosh", call(Op::Cosh), [](double x) { return std::sinh(x); }, 1},
       {"sin(r) / r", [](eval::Builder&, eval::E x) { return eval::sin(x) / x; }, [](double x) { return std::sin(x) / x; }, 0, [](double) { return 5e-6; }},
