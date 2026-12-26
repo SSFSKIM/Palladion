@@ -25,6 +25,7 @@ struct RigPrep {
   std::vector<std::uint32_t> told;        // Rig.inputs
   std::shared_ptr<const Program> values;  // an output for each of them
   std::vector<std::uint32_t> outputs;     // the places that RigNumber reads name
+  std::uint32_t rest = ~0u;               // Rig.rest, by its place in `told`; ~0: none
   bool timed = false;                     // the inputs go with time, themselves or by what they read
   std::uint64_t id = 0;                   // of this one alone, while the program runs
 };
@@ -50,7 +51,7 @@ struct OpenedSkin {
 
 /// The row of `rig` with the numbers of `part` worked out, at `seconds` and with `reads` as Composition.reads has them. It is this
 /// thread's until its next call. A row is used again as far as the inputs have the same values, bit for bit: what it holds follows from
-/// them alone. `told`: how far each input is on the way from its rest to what it is told.
+/// them alone. `told`: as far as that the figure is come from its rest to what it is told (Rig.rest).
 std::span<const double> rig_row(const RigPrep& rig, const RigPartOf& part, double seconds, std::span<const double> reads, double told = 1);
 
 /// What a skin's stages take at an instant: each joint's matrix, twelve numbers column after column, then its other numbers.

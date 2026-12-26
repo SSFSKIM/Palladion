@@ -471,7 +471,7 @@ struct EvaluatedScene {
   /// Whether all that a step waits for has run before it. Where only what a frame shows does (cpp/scene's workers), what a
   /// domain sees outside it is taken from a view though it may stand at the scene's own time.
   bool waited = true;
-  /// How far what the rigs are told is on the way from its rest to what the scene says, from 0 to 1 (evaluate_as).
+  /// How far the figures are from their rest to what the scene says, from 0 to 1 (evaluate_as).
   double told = 1;
 };
 
@@ -600,7 +600,7 @@ class SceneEvaluator {
   EvaluatedScene evaluate(std::int64_t flicks) const;
 
   /// The scene as `node` sees it when its own time (package.fbs Node.shown_frame) is `flicks`: `evaluate` in a package
-  /// where it has none. `told`: how far the rigs' inputs are on the way from their rest to what the scene tells them, from 0 to 1, and
+  /// where it has none. `told`: how far the figures that have a rest (Rig.rest) are on the way from it to what the scene tells them, from 0 to 1, and
   /// so all that goes with a rig's bones.
   EvaluatedScene evaluate_as(std::uint32_t node, std::int64_t flicks, double told = 1) const;
   /// The instant, in Flicks, at which `node` is evaluated in `scene`: the scene's, or its own.

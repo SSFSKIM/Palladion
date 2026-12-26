@@ -667,6 +667,31 @@ TEST(Cloth, ItLiesOnAFloorOfBlades) {
   EXPECT_LT(high, .008);
 }
 
+// All of it is held but one point, and a blade stands under one of that point's edges, close to the other end: the only thing that gives
+// there is far from the place, and no push at the place may throw it.
+TEST(Cloth, WhatIsTouchedBesideAHoldIsNotThrown) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  Cloth c = flag(1, 1, .02, 6);
+  c.pins = {{}};
+  for (std::uint32_t v = 0; v < c.mesh.points; ++v) {
+    auto& p = c.mesh.start[v];
+    p = {p[0], p[2], 0};
+    if (v != 27) c.pins[0].points.push_back(v), c.pins[0].at.push_back(p);
+  }
+  ClothBody blade;
+  blade.points = {{.0796f, .055f, -.001f}, {.0796f, .065f, -.001f}, {.0796f, .06f, -.02f}}, blade.faces = {{0, 1, 2}}, blade.open = true;
+  c.bodies = {blade};
+  const auto plan = cloth_plan(c, [](std::uint32_t) { ClothGiven g; g.holds = {{still(), {}, still(), {}, 1}, {still(), {}, still(), {}, 1}}; return g; });
+  std::vector<Measures> all;
+  states(*plan, *d, false, &all);
+  EXPECT_EQ(d->errorCount(), 0u) << told(*d);
+  double fastest = 0;
+  for (const Measures& m : all) fastest = std::max(fastest, m.fastest);
+  std::printf("the point goes %.3f m/s at most, %u places touch\n", fastest, all.back().touching);
+  EXPECT_GT(all.back().touching, 0u);
+  EXPECT_LT(fastest, .3);
+}
+
 // Stiff sheet metal, thin and light, with its points close together: what its bend asks for is a step far shorter than its stretch does.
 TEST(Cloth, AStiffBendOnClosePointsStaysWhole) {
   PLD_GPU_OPEN(d, gpu::testkit::options());

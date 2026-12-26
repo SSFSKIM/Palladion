@@ -6939,8 +6939,18 @@ class Rig(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
         return o == 0
 
+    # Which of `inputs` (its number among the program's) says how far the figure is from its rest, where its bones lie as its meshes were made: 0 there,
+    # and 1 as all the others say. A bake that brings figures from their rest (Bake.from_rest) takes it from 0 on to what it is told;
+    # a figure without one stands in its first pose from the start, for no other input says where its rest is.
+    # Rig
+    def Rest(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
 def RigStart(builder):
-    builder.StartObject(4)
+    builder.StartObject(5)
 
 def RigAddProgram(builder, program):
     builder.PrependStructSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(program), 0)
@@ -6959,6 +6969,9 @@ def RigAddReadings(builder, readings):
 
 def RigStartReadingsVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
+
+def RigAddRest(builder, rest):
+    builder.PrependUint32Slot(4, rest, 4294967295)
 
 def RigEnd(builder):
     return builder.EndObject()

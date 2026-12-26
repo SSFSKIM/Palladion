@@ -3722,6 +3722,7 @@ bool Preparer::rig(std::uint32_t i) {
   if (!problem.empty()) return invalid(node_name(i) + ": its program " + problem, std::int32_t(i));
   if (s.inputs()) out->told.assign(s.inputs()->begin(), s.inputs()->end());
   if (!out->told.empty() && out->told.back() >= out->program.inputs) return invalid(node_name(i) + ": it is told an input that its program has not", std::int32_t(i));
+  if (s.rest() != ~0u) out->rest = std::uint32_t(std::ranges::lower_bound(out->told, s.rest()) - out->told.begin());
   if (from->outputs()) out->outputs.assign(from->outputs()->begin(), from->outputs()->end());
   std::vector<std::uint32_t> outputs;
   if (s.values() && s.values()->outputs()) outputs.assign(s.values()->outputs()->begin(), s.values()->outputs()->end());

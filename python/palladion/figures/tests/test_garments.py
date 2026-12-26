@@ -42,12 +42,30 @@ def test_a_garment_is_the_same_thing_of_the_scene_whose_points_are_worked_out():
     assert skirt.node.cloth.apart and skirt.node.shape is not None
     k, run = got.of("Bake")
     assert run.FromRest() and run.Settle() * run.Step() == pytest.approx(1.5 * 705_600_000, rel=.05)
+    rig = got.of("Rig")[1]
+    assert rig.Rest() in rig.InputsAsNumpy()  # the skirt begins where the figure was made
     reads = got.reads(run)
     pin, = [r for r in reads if isinstance(r, fb.BakePin)]
     met = [r for r in reads if isinstance(r, fb.BakeBody)]
     assert len(met) == 5  # legs and hips, which are the script's own solids
     guide = got.table(fb.Surface, got.nodes[pin.With()].Kind())
     assert guide.SourceType() == fb.SurfaceSource.SkinnedMesh and pin.Points() is not None and pin.Among() is not None and pin.Far() is not None
+
+
+def test_its_figure_comes_from_where_its_meshes_were_made():
+    """A limb that is told nothing hangs by itself, however little it is told: so no share of what a figure is told is its rest, and what it does goes from there on."""
+    bones = BONES | {"arm": ("hips", (.15, 0, 1.4)), "fore": ("arm", (.42, 0, 1.4))}
+    f = P.Figure.made("dancer", bones, parts={"arm": P.Cylinder(.04, .25).move_to((.28, 0, 1.4)), "hips": P.Box(.2, .2, .4).shift((0, 0, 1.2))}, body={"hips": "hips"}).plain
+    told = f.said({("hips", "turn"): 1.2, ("hips", "z"): -.1}, 1)
+    told |= {"arm|rotation_quaternion": np.array([[-np.cos(1.1), 0, np.sin(1.1), 0]])}  # as good as its opposite
+    at = lambda far: f.rig(f.on_the_way(told, np.array([far])), 1)  # noqa: E731
+    places = lambda S: np.concatenate([S.matrix(b)[0] for b in bones])  # noqa: E731
+    rest = np.concatenate([f.rig.bones[b]["rest"] for b in bones])
+    assert np.abs(places(at(0.0)) - rest).max() < 1e-12 and np.abs(places(at(1.0)) - places(f.rig(told, 1))).max() < 1e-12
+    way = np.array([places(at(k)) for k in np.linspace(0, 1, 41)])
+    assert np.abs(way[-1] - rest).max() > .5 and np.abs(np.diff(way, axis=0)).max() < .1
+    long = [np.linalg.norm(at(k).matrix("fore")[0, :3, 3] - at(k).matrix("arm")[0, :3, 3]) for k in (0, .3, .6, 1)]
+    assert np.ptp(long) < 1e-9
 
 
 def test_it_is_held_where_it_lies_close_and_never_by_the_legs():
@@ -82,12 +100,26 @@ def test_what_is_drawn_is_the_garment_as_it_was_made():
     assert np.abs(at - g.drawn).max() < 1e-3
 
 
-def test_its_flat_form_is_as_large_as_it_was_made_and_it_begins_outside_of_what_it_meets():
+def test_its_flat_form_is_as_large_as_it_was_made():
     f, _ = dancer()
     g = f._clothes["skirt"].cloth
     a, b = g.flat[:, 1] - g.flat[:, 0], g.flat[:, 2] - g.flat[:, 0]
     assert np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]).sum() / 2 == pytest.approx(g.area, rel=.02)
-    assert (np.hypot(*g.points[(g.points[:, 2] > .87) & (g.points[:, 2] < .99)][:, :2].T) > .134).all()
+
+
+def test_what_it_meets_gives_way_to_it_and_not_it_to_that():
+    plain, _ = plain_dancer()
+    got = garments._met(plain.file, "skirt", .03)  # as a body: shut at both ends, and a little wider than what is worn over it
+    P0, F0, _ = garments._shut(got[0]["points"], got[0]["corners"].reshape(-1, 3).astype(int), np.zeros((len(got[0]["points"]), 1)))
+    A = {"points": P0, "corners": F0, "normals": P0}
+    turn = np.linspace(0, 2 * np.pi, 200)
+    wall = np.stack([.19 * np.cos(turn), .19 * np.sin(turn), np.full(200, .7)], 1)  # .22 is the body's width there
+    front = np.array([(0, -.6, .7), (0, 0, .3)])  # and places far from it
+    new = garments._given_way((A, {}), np.concatenate([wall * (1.07, 1.07, 1), front]))[0]
+    assert not garments._inside(new["points"], F0, wall * (1.07, 1.07, 1)).any() and garments._inside(P0, F0, wall * (1.07, 1.07, 1)).all()
+    far = np.linalg.norm(new["points"] - P0, axis=1)
+    assert .015 < far.max() < .03 and (far[np.abs(P0[:, 2] - .7) > .2] == 0).all()
+    assert garments._given_way((A, {}), front)[0] is A
 
 
 def test_what_is_said_of_its_clothes():
@@ -223,6 +255,63 @@ def test_two_garments_of_one_skin_and_no_body_under_them():
     from palladion.figures.stage import _cut_out
 
     assert drawn.bent.mesh == _cut_out(plain.file, "figure", gown.keep & scarf.keep)
+
+
+def test_a_part_is_sewn_neither_to_a_shoe_nor_to_other_cloth():
+    """One skin of a bodice, a belt that is cloth, a gown that is cloth, and a shoe that a leg leads, each beginning where the last one ends."""
+    whole = cone(.05, 1.35, .30, .05, m=78)
+    high = whole.node.mesh[0].reshape(-1, 3)[whole.node.mesh[1].reshape(-1, 3), 2].mean(1)
+
+    def change(made, m):
+        made.skins.meshes["figure"] = made.skins.meshes.pop("skirt")
+        made.looks["figure"] = made.looks["skirt"]
+        made.worn.clear()
+        m.name = m.of = "figure"
+        m.meta = m.meta | {"parts": ["shoe", "gown", "belt", "bodice"], "groups": [*m.meta["groups"], "shin.L"]}
+        m.part = np.digitize(high, (.2, .95, 1.1))
+        m.weight_group = np.where(m.points[m.weight_point][:, 2] < .21, len(m.meta["groups"]) - 1, m.weight_group)
+
+    plain, _ = plain_dancer(whole, change)
+    sewn = {}
+    for says in (("gown",), ("gown", "belt")):
+        plain.card.data["cloth"] = {n: {"mesh": "figure", "part": n} for n in says}
+        g = P.Figure(plain)._clothes["gown"].cloth
+        z = g.points[g.held[g.far == 0]][:, 2]
+        sewn[says] = z
+        assert (z > .5).all()
+    assert (np.abs(sewn[("gown",)] - .95) < .01).sum() > 20 > (np.abs(sewn[("gown", "belt")] - .95) < .01).sum()
+
+
+def test_a_scrap_that_nothing_holds_goes_with_its_bones():
+    skirt, scrap = cone(.45, .95, .30, .14), cone(.5, .6, .02, .02, n=8, m=4)
+    P0, F0 = skirt.node.mesh[0].reshape(-1, 3), skirt.node.mesh[1].reshape(-1, 3).astype(int)
+    P1, F1 = scrap.node.mesh[0].reshape(-1, 3), scrap.node.mesh[1].reshape(-1, 3).astype(int)
+    P, F = np.concatenate([P0, P1 + (.6, 0, 0)]), np.concatenate([F0, F1 + len(P0)])
+    top = np.flatnonzero(P0[:, 2] > .949)
+    waist = np.stack([top[:-1], top[1:]], 1)
+    waist = waist[np.linalg.norm(P[waist[:, 0]] - P[waist[:, 1]], axis=1) < .05]
+    g = garments.garment(P, F, F[:0], np.zeros((len(F), 3, 2)), .02, None, waist)
+    far = np.full(len(g.points), np.inf)
+    far[g.held] = g.far
+    side = g.points[:, 0] > .4
+    assert side.sum() > 10 and (far[side] == 0).all() and np.isinf(far[~side]).sum() > .5 * (~side).sum()
+
+
+def test_holds_that_would_tear_it_let_go():
+    """Of a strip whose right half its guide leads 5 cm down those are left that there is cloth enough between."""
+    i, j = (k.ravel() for k in np.meshgrid(np.arange(40), np.arange(10), indexing="ij"))
+    points = np.array([(.01 * x, .01 * y, 0) for x in range(41) for y in range(11)])
+    faces = np.concatenate([np.stack([11 * i + j, 11 * i + 11 + j, 11 * i + 12 + j], 1), np.stack([11 * i + j, 11 * i + 12 + j, 11 * i + 1 + j], 1)])
+    held, right = np.arange(len(points)), points[:, 0] > .205
+    n = np.zeros((len(points), 3))
+    g = garments.Garment(points, faces, n, held, held[:, None].repeat(3, 1), n, np.zeros(len(points)), None, .04, None, None, None, None, None)
+    assert len(garments.let_go(g, points * (1.1, 1, 1)).held) == len(points)
+    places = points - np.where(right, .05, 0)[:, None] * (0, 1, 0)
+    left = garments.let_go(g, places)
+    assert .75 * len(points) < len(left.held) < len(points)
+    a, b = left.held[~right[left.held]], left.held[right[left.held]]
+    way = np.linalg.norm(points[a][:, None] - points[b][None], axis=2)
+    assert (np.linalg.norm(places[a][:, None] - places[b][None], axis=2)[way < .04] < 1.5 * way[way < .04]).all()
 
 
 def test_a_copy_wears_its_own():

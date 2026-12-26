@@ -541,6 +541,7 @@ TEST(Bakes, WhatGoesWithAFiguresBonesComesFromItsRestWithThem) {
   const auto box = [](double told, bool from_rest) {
     return names_with([&](Flag& f) {
       const std::uint32_t rig = palladion::eval::test::add_bent(f, f.b.constant(told)).first, hand = body(f, false);
+      f.pkg->composition->nodes[rig]->kind.AsRig()->rest = 0;
       std::erase_if(f.pkg->composition->nodes[hand]->properties, [](const auto& p) { return p->id == P::Translation; });
       f.base(hand, P::Translation, expr({(palladion::eval::test::rig_number(f, rig, 1) * f.b.constant(.2)).id, f.b.constant(0).id, f.b.constant(0).id}));
       f.run().from_rest = from_rest;

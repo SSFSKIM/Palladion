@@ -188,11 +188,7 @@ std::span<const double> rig_row(const RigPrep& rig, const RigPartOf& part, doubl
   now.resize(rig.told.size());
   if (rig.values) rig.values->evaluate(Point{seconds, {}, reads}, now);
   const std::uint32_t known = rig.program.known();
-  if (told != 1)
-    for (std::size_t k = 0; k < now.size(); ++k) {
-      const double rest = rig.program.numbers[known + rig.told[k]];
-      now[k] = rest + (now[k] - rest) * told;
-    }
+  if (told != 1 && rig.rest != ~0u) now[rig.rest] *= told;
   // Of an input that nobody tells the number at rest stands there from the start.
   const auto asked = [&](std::uint32_t input) { return std::ranges::binary_search(part.inputs, input); };
   const auto same = [](double a, double b) { return std::bit_cast<std::uint64_t>(a) == std::bit_cast<std::uint64_t>(b); };
@@ -283,6 +279,8 @@ bool check_rigs(const S::ScenePackage& pkg, ir::Diagnostics& d) {
           refuse(ir::code("RIG_INVALID"), i, "names its inputs out of order, or one twice");
           break;
         }
+      if (rig->rest() != ~0u && (!rig->inputs() || std::ranges::none_of(*rig->inputs(), [&](std::uint32_t k) { return k == rig->rest(); })))
+        refuse(ir::code("RIG_INVALID"), i, "comes from its rest by an input that it is not told");
       std::set<std::string_view> names;
       std::uint64_t numbers = 0;
       for (std::uint32_t k = 0; k < size_of(rig->readings()); ++k) {

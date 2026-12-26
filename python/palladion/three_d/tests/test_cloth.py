@@ -449,3 +449,52 @@ def test_walls_that_meet_in_one_edge_are_parted():
     E, _, count = edges_of(e.faces[sheet & (np.ptp(e.points[e.faces][:, :, 0], axis=1) > 1e-6)], len(e.points))
     rim = e.points[E[count == 1]].mean(1)
     assert not (np.abs(rim[:, 0]) < .02)[(rim[:, 1] > .05) & (rim[:, 1] < .95)].any()
+
+
+def test_walls_round_both_ends_of_the_edge_they_meet_in_are_parted_too():
+    from palladion.three_d.even import edges_of, parted
+
+    # Three leaves of a book, bound together at the back by a triangle at each end of it.
+    points = np.array([(0, 0, 0), (0, 0, 1), (1, 0, .5), (1, 1, .5), (1, -1, .5)], float)
+    faces = np.array([(0, 1, 2), (1, 0, 3), (1, 0, 4), (0, 2, 3), (0, 2, 4), (1, 3, 2), (1, 4, 2)])
+    at, f = parted(points, faces)
+    assert edges_of(f, len(at))[2].max() == 2 and np.array_equal(at[f], faces)
+
+
+def test_an_even_mesh_faces_one_way_all_over():
+    """Of a mesh with a patch that faces the other way, and of a band that has but one side: the solver takes a cloth's edges to be passed once each way."""
+    from palladion.three_d.even import even, parted
+
+    def passed(F, n):
+        way = F * n + np.roll(F, -1, 1)
+        return np.unique(way, return_counts=True)[1].max()
+
+    i, j = (k.ravel() for k in np.meshgrid(np.arange(6), np.arange(6), indexing="ij"))
+    points = np.array([(x / 6, y / 6, 0) for x in range(7) for y in range(7)])
+    F = np.concatenate([np.stack([7 * i + j, 7 * i + 7 + j, 7 * i + 8 + j], 1), np.stack([7 * i + j, 7 * i + 8 + j, 7 * i + 1 + j], 1)])
+    patch = points[F].mean(1)[:, 0] < .4
+    F[patch] = F[patch][:, ::-1]
+    e = even(points, F, .1)
+    assert passed(e.faces, len(e.points)) == 1 and len(e.points) == len(even(points, F[:, ::-1], .1).points)
+    at = (e.share[..., None] * points[F[e.on]]).sum(1)  # by the corners as they were given
+    assert np.abs(at - e.points).max() < 1e-9 and np.linalg.norm(np.ptp(e.points, axis=0)) == pytest.approx(2**.5)
+    rim = np.unique(np.sort(np.concatenate([e.faces[:, [0, 1]], e.faces[:, [1, 2]], e.faces[:, [2, 0]]]), 1), axis=0, return_counts=True)[1]
+    assert (rim == 1).sum() < 60  # and no border at the patch
+    n = 24
+    a = np.arange(n) * 2 * np.pi / n
+    band = np.concatenate([np.stack([(1 + w * np.cos(a / 2)) * np.cos(a), (1 + w * np.cos(a / 2)) * np.sin(a), w * np.sin(a / 2)], 1) for w in (-.2, .2)])
+    k = np.arange(n - 1)
+    F = np.concatenate([np.stack([k, k + 1, k + 1 + n], 1), np.stack([k, k + 1 + n, k + n], 1), [(n - 1, n, 0), (n - 1, 0, 2 * n - 1)]])
+    where, F = parted(band, F)
+    assert passed(F, len(where)) == 1 and len(where) in (2 * n + 1, 2 * n + 2)
+
+
+@pytest.mark.parametrize("sliver", [(4, 1, 5), (6, 7, 8)])  # at the sheet's side, and by itself
+def test_an_even_mesh_has_no_triangle_without_an_area(sliver):
+    from palladion.three_d.even import edges_of, even
+
+    points = np.array([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (1, 0, 0), (.6, 0, 0), (1.455, .774, 0), (1.143, .668, 0), (1.385044, .750386, 3.9e-5)], float)
+    e = even(points, np.array([(0, 1, 2), (0, 2, 3), sliver]), .1)
+    E, _, _ = edges_of(e.faces, len(e.points))
+    assert np.linalg.norm(e.points[E[:, 0]] - e.points[E[:, 1]], axis=1).min() > .01
+    assert len(np.unique(e.faces)) == len(e.points)
