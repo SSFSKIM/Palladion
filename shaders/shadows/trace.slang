@@ -446,10 +446,11 @@ float edgeOf(CastLamp l, float hit, float far) { return edgeSize(l, far) * edgeE
 // Edges' widths are put together by the mean of this: a lamp on a post is partly hidden by it for all the ground, an edge metres
 // wide, and where a narrow one crosses that the filter must not reach over it.
 static const float kNarrow = 4.0;
-float narrowness(float width) { return pow(width, -kNarrow); }
-float3 narrowness(float3 width) { return pow(width, -kNarrow); }
-float widthBy(float narrow, float met) { return pow(narrow / met, -1.0 / kNarrow); }
-float3 widthBy(float3 narrow, float3 met) { return pow(narrow / met, -1.0 / kNarrow); }
+// Held off from what no float is: a select would throw that away, but a Mac's compiler takes it that none ever comes.
+float narrowness(float width) { return pow(max(width, 1e-9), -kNarrow); }
+float3 narrowness(float3 width) { return pow(max(width, 1e-9), -kNarrow); }
+float widthBy(float narrow, float met) { return pow(max(narrow, 1e-30) / max(met, 1e-6), -1.0 / kNarrow); }
+float3 widthBy(float3 narrow, float3 met) { return pow(max(narrow, 1e-30) / max(met, 1e-6), -1.0 / kNarrow); }
 
 // What a surface's rays to a lamp have found.
 struct Asked {

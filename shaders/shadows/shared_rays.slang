@@ -242,7 +242,7 @@ void setBlocks<let of : Ends>(uint2 tile, uint at, uint lamps, float3 low, float
     const bool3 mine = those(of == Ends::Glass ? o.more : lamps);
     widths = 0.0, met = 0.0;
     for (uint q = 0; q < 16; ++q) widths += groupWidth[inQuarter(quarter, q)], met += groupMet[inQuarter(quarter, q)];
-    const float3 found = select(met > 0.0, max(widthBy(max(widths, 1e-30), max(met, 1.0)), 1e-6), float3(1e-6));
+    const float3 found = select(met > 0.0, max(widthBy(widths, met), 1e-6), float3(1e-6));
     const float3 edge = select(mine && high - low > 2e-3, of == Ends::Glass ? select(o.width > 0.0, select(met > 0.0, min(o.width, found), o.width), found) : found, float3(0.0));
     o.width = select(mine, edge, o.width);
     o.more |= lamps;
@@ -313,7 +313,7 @@ void askMore<let behind : bool>(int2 p, Surface s, Spot spot, uint lamps, uint r
     keepLight(p, s.index, packLight(light));
     keepWord(p, s.index, packWidth(weight) | kWeighs | (rays > 2u ? kFour : 0u));
     to.low = min(to.low, light), to.high = max(to.high, light);
-    to.widths += select(width > 0.0, narrowness(max(width, 1e-12)), float3(0.0)), to.met += select(width > 0.0, float3(1.0), float3(0.0));
+    to.widths += select(width > 0.0, narrowness(width), float3(0.0)), to.met += select(width > 0.0, float3(1.0), float3(0.0));
 }
 Found nothing() { return { float3(1.0), float3(0.0), float3(0.0), float3(0.0) }; }  // low > high
 
@@ -581,9 +581,9 @@ float3 widthNear(int2 p) {
             const int2 q = clamp(t + int2(x, y), 0, last);
             const float2 d = 1.0 - abs((float2(p) + .5) / 4.0 - (float2(q) + .5));
             const float3 v = blockAt(q).width, w = max(d.x * d.y, 1e-3) * select(v > 0.0, float3(1.0), float3(0.0));
-            sum += w * narrowness(max(v, 1e-9)), all += w;
+            sum += w * narrowness(v), all += w;
         }
-    return select(all > 0.0, widthBy(max(sum, 1e-30), max(all, 1e-6)), float3(0.0));
+    return select(all > 0.0, widthBy(sum, all), float3(0.0));
 }
 
 // A step on a surface is one over the lamp, as seen by what stands between. An edge is as wide along a way as the lamp is
