@@ -28,6 +28,7 @@
 // What a ray meets is lit as the view has it where the node is given that and the view shows the place, and by rays of its own
 // elsewhere. A pixel's rays are the same wherever the camera stands still. Each has a moment of the shutter to itself.
 #define VIEW_AROUND
+import palladion.gpu.push;
 #include "scene_types.slang"
 #include "half16.slang"
 #define SHADED g.shaded
@@ -82,7 +83,8 @@ struct MirrorFrame {
     uint sets;         // of a frame of many lamps: a byte a lamp, 1 + whose of `casters` is in its way, or 0; and `stands` has two words a draw
     uint throws;       // a float a draw: so many times what is seen of its own light it lights others; 0: each does as it is seen
     uint grid;         // one place in so many pixels, along and down, has rays, a record and a part in the filter: `pixelOf`
-    uint none[3];
+    uint begins;       // a float a draw: view3d::draw_starts; 0: a pixel says it everywhere
+    uint none[2];
 };
 // What a pass reads by address and handle, one row a pass; mirror.cpp's MirrorTable.
 struct MirrorTable {
@@ -122,6 +124,7 @@ struct Mirror {
     Ray* more;           // of the list, `own` each
     uint64_t table;      // MirrorTable
     Kept* kept;          // by pixel, and again: csOver reads one of the two and writes the other
+    [MayBeNullIn("csJoin")]  // of a record: `records` is 0
     Side* sides;         // by pixel
     uint* tiles;         // a dispatch of those that ask, and from kTilesHead on which they are
     uint pass;           // csOver's
@@ -268,12 +271,10 @@ Asking askingOf(uint2 p, Surface f) {
     o.s = s, o.lobe = lobe, o.flat = f.flat, o.round = round;
     const uint thing = drawOf(SHADED, f.triangle);
     o.moves = g.frame->moves != 0u && (words()[g.frame->moves + (thing >> 5)] >> (thing & 31u) & 1u) != 0u;
-    // A ray begins off its surface by eight of the last bits that the place is told in, and a tenth of a pixel, as the
-    // sky's do (sky/around.slang).
     const SurfaceCamera v = *camera();
-    sides(v, sight(v, float2(p) + f.place), f.depth, f.flat, o.across, o.down);
-    const float3 large = max(abs(s.position), abs(v.origin));
-    o.at = s.position + f.flat * max(8.0 / 8388608.0 * max(max(large.x, large.y), max(large.z, f.depth)), .1 * sqrt(min(dot(o.across, o.across), dot(o.down, o.down))));
+    const float3 way = sight(v, float2(p) + f.place);
+    sides(v, way, f.depth, f.flat, o.across, o.down);
+    o.at = s.position + lifted(way, f.flat, rayBegins(v, s.position, f.depth, o.across, o.down, g.frame->begins == 0u ? 0.0 : asfloat(words()[g.frame->begins + thing])));
     if (f.samples != 15u) o.across = o.down = 0.0;
     return o;
 }

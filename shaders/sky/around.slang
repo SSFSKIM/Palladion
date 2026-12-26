@@ -78,7 +78,7 @@ struct SkyFrame {
     uint carry;       // as `draws`: three rows a draw, which take a point of its to where it was in the view that `now` is of;
                       // 0: nothing has moved since
     float fine;       // of four knots that differ by more, those between look for themselves
-    uint pad0;
+    uint starts;      // as `draws`: view3d::chunk_starts' words; 0: a pixel says it everywhere
     float3 glassLo;   // what everything translucent that is in the way lies within
     float pad1;
     float3 glassHi;
@@ -396,40 +396,21 @@ uint drawOf(Surface s) { return drawIn(after(g.frame) + g.frame->draws, s.triang
 // Whether a surface's light is asked for by itself, and not taken from a key view.
 bool ofItsOwn(uint draw) { return draw >> 31 != 0u || (g.frame->flags & kFront) != 0u; }
 
-// A ray begins as far off its surface as the greater of eight of the last bits that its place is told in and a tenth of a
-// pixel, as the lamps' do (shadows/trace.slang), or it would meet the triangle it leaves.
-static const float kBits = 8.0 / 8388608.0, kAside = .1, kPastAside = .02;
-struct Spot {
-    float3 at, flat, normal;
-    float off;            // that
-    float3 lift;          // and the way there
-    float3 across, down;  // the pixel's two sides on the surface's plane
-    Within within;        // and how much of them is its own
-    float by;             // of whose pixels it is one
-    float3 start(float2 pixel) {  // of a ray from a place in the pixel
-        const float2 o = within.at(pixel) * by;
-        const float3 d = across * o.x + down * o.y;
-        // A sheet's other side, as the lamps' rays leave it (shadows/trace.slang, bentUp).
-        if (behind()) return at + d + lift + flat * clamp(-2.0 * dot(normal - flat, d), 0.0, 2.0 * kAside * length(d));
-        return at + d + lift;
-    }
-};
+typedef Start Spot;
+// Where a ray from a place in the pixel begins: at a sheet's other side, whose surface is turned over, past its own.
+float3 beginsAt(Spot s, float2 pixel) {
+    if (!behind()) return s.start(pixel);
+    s.flat = -s.flat, s.normal = -s.normal;
+    return s.startPast(pixel);
+}
 Spot spotOf(uint2 p, Surface s) {
-    const SurfaceCamera c = g.frame->camera;
     // The view's own pixel has its middle where this one has, and is `by` times smaller.
     const float by = float(g.frame->by);
-    const float2 px = float2(p) + (s.place + .5 * (by - 1.0)) / by;
-    const float3 way = sight(c, px);
-    Spot o;
-    o.at = c.origin + way * s.depth;
-    if (c.perspective == 0.0) o.at += c.across * px.x + c.down * px.y;
-    o.flat = s.flat, o.normal = facing(s.normal, s.flat);
-    o.within = within(s), o.by = 1.0 / by;
-    sides(c, way, s.depth, behind() ? -s.flat : s.flat, o.across, o.down);
-    const float3 large = max(abs(o.at), abs(c.origin));
-    o.off = max(kBits * max(max(large.x, large.y), max(large.z, s.depth)), (behind() ? kPastAside : kAside) * sqrt(min(dot(o.across, o.across), dot(o.down, o.down))));
-    // Between the point and the other side's air there is the sheet alone.
-    o.lift = behind() ? s.flat * o.off : lifted(way, s.flat, o.off);
+    const bool past = behind();
+    if (past) s.flat = -s.flat, s.normal = -s.normal;
+    Spot o = startOf(g.frame->camera, float2(p) + (s.place + .5 * (by - 1.0)) / by, s, facing(s.normal, s.flat), g.frame->starts == 0u ? 0.0 : asfloat(surfaceDraw(after(g.frame) + g.frame->starts, s)));
+    [ForceUnroll] for (uint k = 0; k < 4; ++k) o.within.corner[k] /= by;
+    if (past) o.flat = -o.flat, o.normal = -o.normal;
     return o;
 }
 
@@ -453,7 +434,7 @@ Plane planeOf(uint2 p, uint2 key, out float2 side) {
     float3 across, down;
     sides(c, sight(c, px), asfloat(key.x), m.flat, across, down);
     side = float2(length(across), length(down));
-    m.tolerance = 1.0 / (side.x * 1.5 + kBits * asfloat(key.x));
+    m.tolerance = 1.0 / (side.x * 1.5 + kPlaceBits * asfloat(key.x));
     return m;
 }
 // ---- what is taken by what moves -----------------------------------------------------------------------------------
@@ -1162,7 +1143,7 @@ void ask(Ask whose, bool moving, Spot s, float3x3 axes, float2 turn, SkyPoint a,
         o.under = plus(o.under, says, a.weight);
         return;
     }
-    const float3 from = s.start(float2(a.x, a.y));
+    const float3 from = beginsAt(s, float2(a.x, a.y));
     const float3 band = bands(way.z);
     const float reach = g.frame->reach;
     o.sum.asked += band, o.sum.whole += 1.0;
