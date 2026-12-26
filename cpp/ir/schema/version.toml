@@ -62,5 +62,6 @@
 # 66: a background that changes (Composition.background_of), a stroke's width at each point of an outline whose points
 #     move (PathVerbs.widths), and time of its own for a node and all below it (Node.shown_frame, Node.own_time).
 # 67: a painted surface: ShaderPoint.PaintedSurface, Shader.lamps, BakedShader.lamps.
-version = 67
-fingerprint = "801c7044f8dc060623a842d90666faa6b7c7356fb44b057309874c5a4682fa1b"
+# 68: a node worked out at the opening of the film's frame (Node.at_opening).
+version = 68
+fingerprint = "ff64ea377ff9a25951cf8edba5868e7962e80efb86975eeee82be2d37de90042"
