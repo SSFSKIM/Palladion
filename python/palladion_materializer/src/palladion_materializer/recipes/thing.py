@@ -22,7 +22,7 @@ def make(job: Job) -> dict:
     try:
         g = Glb.read(job.input("mesh"))
         named(g, job.form)
-        found = matter.mended(g) | within(g, job.form["limits"], ask) | placed(g, job.form, ask)
+        found = within(g, job.form["limits"], ask) | placed(g, job.form, ask)
         g.compact()
     except Unread as e:
         raise NotMade(f"the mesh {e}") from None
@@ -54,6 +54,7 @@ def within(g: Glb, limits: Mapping[str, int], ask: Mapping[str, Any]) -> dict[st
     its = thin.pieces(g)
     if why := thin.meant(g, its):
         ask = {**ask, "layout": "own", "faces": False, "holes": "0", "shells": False, "specks": "0"}
+    said = {} if why else matter.mended(g)
     names = list(dict.fromkeys(p.drawn.part for p in its))
     shift = np.cumsum([0, *(len(p.drawn.points) for p in its)])
     faces = np.concatenate([(p.drawn.faces[:, ::-1] if p.drawn.mirrored else p.drawn.faces) + s for p, s in zip(its, shift)])
@@ -67,7 +68,8 @@ def within(g: Glb, limits: Mapping[str, int], ask: Mapping[str, Any]) -> dict[st
     new = [m.faces[m.piece == i] - s for i, s in zip(range(len(its)), shift)]
     new = [f[:, ::-1] if p.drawn.mirrored else f for f, p in zip(new, its)]
     turned, patch = ([v[m.piece == i] for i in range(len(its))] for v in (m.turned, m.source < 0))
-    said = {"mended": ", ".join(f"{n} {what}" for what, n in found.items())} if found else {}
+    if found:
+        said["mended"] = ", ".join(f"{n} {what}" for what, n in found.items())
     if why:
         said["left"] = f"as it came, but for its size and its limits: {why}"
 

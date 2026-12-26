@@ -308,6 +308,18 @@ def test_which_way_it_looks_its_bones_say_whatever_its_head_does(tmp_path, body,
             assert has[n] == pytest.approx(want[n][1], abs=0.03), n
 
 
+def test_a_rigger_that_names_its_bones_is_taken_at_its_word_but_for_the_fingers(tmp_path):
+    g = Glb.read(_written(tmp_path / "s.glb", standin(form("person"))))
+    want = {n["name"]: made.OURS @ m[:3, 3] for _, n, m in g.nodes() if n["name"] in bodies.HUMAN}
+    other = {"leftThumb": "leftLittle", "leftLittle": "leftIndex", "leftIndex": "leftThumb"}
+    for n in g.doc["nodes"]:
+        if finger := next((f for f in other if n["name"].startswith(f)), None):
+            n["name"] = other[finger] + n["name"].removeprefix(finger)
+    assert run(tmp_path, g.bytes(), "person")["ok"]
+    has = places(tmp_path / "out/figure.glb")
+    assert set(has) == set(want) and all(has[n] == pytest.approx(want[n], abs=1e-4) for n in want)
+
+
 def _no_head(names, parents, at, swap):
     for n in ("neck 1", "neck 2", "head", "snout 1", "left ear 1", "right ear 1"):
         names.remove(n), swap.update({n: "spine 3"})

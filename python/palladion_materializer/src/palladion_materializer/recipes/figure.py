@@ -12,7 +12,7 @@ from typing import Any, Mapping, NamedTuple
 import numpy as np
 
 from .. import bodies, standin_figures
-from . import Job, NotMade, bones, matter, thing
+from . import Job, NotMade, bones, thing
 from .clean import places as one_place
 from .glb import Glb, Unread
 from .rays import Rays, unit
@@ -49,9 +49,8 @@ def make(job: Job) -> dict:
         g = Glb.read(job.input("mesh"))
         if not g.doc.get("skins"):
             raise NotMade("the mesh has no bones: a figure comes from a skeleton step")
-        if len(form["parts"]) > 1:  # the one name is all of it, however many meshes that is
-            thing.named(g, form)
-        found = matter.mended(g) | thing.within(g, form["limits"], ask) | _stood(g, form, ask, body)
+        thing.named(g, form)
+        found = thing.within(g, form["limits"], ask) | _stood(g, form, ask, body)
         pieces, tree, called = _read(g)
         try:
             its = bones.person(tree, called) if body in bodies.HUMAN_BODIES else bones.creature(tree, body)

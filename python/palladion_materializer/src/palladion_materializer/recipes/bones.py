@@ -264,6 +264,12 @@ def person(tree: Tree, called: Mapping[str, int]) -> Named:
     """VRM's names. ``called``: those that the file says itself, which hold where they stand as a person's do."""
     said = {i: n for n, i in called.items() if n in bodies.HUMAN}
     if len(said) == len(called) and set(bodies.NEEDED) <= set(called) and _why_not(tree, said) is None:
+        for s, _ in SIDES:  # a rigger that was taught the names has the large bones right, and may take a finger for a thumb
+            theirs, ours = {i: n for i, n in said.items() if n.startswith(tuple(s + f for f in ("Thumb", *FINGERS)))}, {}
+            sure = _fingers(tree, called[s + "Hand"], s, ours)
+            thumb = {i for i, n in ours.items() if "Thumb" in n}
+            if not theirs or sure > 0.1 and not thumb & {i for i, n in theirs.items() if "Thumb" in n}:
+                said = {i: n for i, n in said.items() if i not in theirs} | ours
         return _human(tree, said)
     tree, said = _by_place(tree.joined())
     if why := _why_not(tree, said):
@@ -371,7 +377,8 @@ def _by_place(tree: Tree) -> tuple[Tree, dict[int, str]]:
     return tree, said
 
 
-def _fingers(tree: Tree, hand: int, side: str, said: dict[int, str]) -> None:
+def _fingers(tree: Tree, hand: int, side: str, said: dict[int, str]) -> float:
+    """Names them, and says by how much its thumb is more of one than the next finger is."""
     P, chains = tree.places, []
     for c in tree.kids(hand):
         chain = [c]
@@ -380,20 +387,25 @@ def _fingers(tree: Tree, hand: int, side: str, said: dict[int, str]) -> None:
         if len(chain) >= 2:
             chains.append(chain)
     if len(chains) < 3:
-        return
+        return 0.0
     # The thumb goes another way than the rest, and begins nearer to the wrist.
     ways = np.array([P[c[-1]] - P[c[0]] for c in chains])
     ways /= np.maximum(np.linalg.norm(ways, axis=1, keepdims=True), 1e-12)
     odd = np.array([1 - float(np.median(ways @ w)) for w in ways])
     near = np.array([np.linalg.norm(P[c[0]] - P[hand]) for c in chains])
-    thumb = int(np.argmax(odd - 0.8 * near / max(near.max(), 1e-12)))
-    rest = sorted((c for i, c in enumerate(chains) if i != thumb), key=lambda c: np.linalg.norm(P[c[0]] - P[chains[thumb][0]]))[:4]
+    much = odd - 0.4 * near / max(near.max(), 1e-12)
+    thumb = int(np.argmax(much))
+    # In turn from it by how far their ends are aside: where they begin in the palm, a rigger is often wrong.
+    along = np.delete(ways, thumb, 0).mean(0)
+    along /= max(np.linalg.norm(along), 1e-12)
+    rest = sorted((c for i, c in enumerate(chains) if i != thumb), key=lambda c: np.linalg.norm(np.cross(P[c[-1]] - P[chains[thumb][-1]], along)))[:4]
     # The two outermost say how a hand lies, so of a hand of fewer fingers the last is the little one.
     for name, chain in [("Thumb", chains[thumb]), *zip([*FINGERS[: len(rest) - 1], FINGERS[-1]], rest)]:
         parts = ("Metacarpal", "Proximal", "Distal") if name == "Thumb" else ("Proximal", "Intermediate", "Distal")
         chain = chain if len(chain) <= 3 else chain[1:4] if len(chain) > 4 or name != "Thumb" and np.linalg.norm(P[chain[0]] - P[hand]) < 0.35 * np.linalg.norm(P[chain[1]] - P[hand]) else chain[:3]
         for part, bone in zip(parts, chain):
             said[bone] = side + name + part
+    return float(much[thumb] - np.delete(much, thumb).max())
 
 
 # -- creatures ------------------------------------------------------------------------------------------------

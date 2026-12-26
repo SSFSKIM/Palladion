@@ -6,14 +6,14 @@ from __future__ import annotations
 import numpy as np
 
 from .bake import opened
-from .glb import Glb
+from .glb import Glb, shown
 
 ALL = 0.97  # so much of both, everywhere, is no metal that there is
 ROUGH = 0.8  # skin, cloth, wood and stone in plain daylight
 
 
 def mended(g: Glb) -> dict[str, str]:
-    """Has no metal of what is all metal and all rough, for the recipes that take what somebody made; and what was found, in words."""
+    """Has no metal of what is all metal and all rough; and what was found, in words. For a plain mesh (``thin.meant``)."""
     materials, count = g.doc.setdefault("materials", []), 0
     bare = [p for m in g.doc.get("meshes", ()) for p in m["primitives"] if "material" not in p]
     if bare:
@@ -36,13 +36,11 @@ def mended(g: Glb) -> dict[str, str]:
 
 def _white(g: Glb, material: int, use: dict, least: np.ndarray) -> bool:
     """Whether a picture has at least so much of its green and its blue wherever the triangles of a material wear it: what lies between its
-    pieces may be of any colour. One that is laid out by hand was meant."""
-    texture = g.doc["textures"][use["index"]]
-    source = texture.get("source", next((e["source"] for e in texture.get("extensions", {}).values() if "source" in e), None))
+    pieces may be of any colour."""
     worn = [p["attributes"].get(f"TEXCOORD_{use.get('texCoord', 0)}") for m in g.doc["meshes"] for p in m["primitives"] if p.get("material") == material]
-    if source is None or not worn or None in worn or use.get("extensions"):
+    if not worn or None in worn:
         return False
-    pixels = opened(g.picture(source))
+    pixels = opened(g.picture(shown(g.doc["textures"][use["index"]])))
     high, wide = pixels.shape[:2]
     uv = np.concatenate([g.table(a) for a in worn]).astype(float) % 1
     at = pixels[np.minimum((uv[:, 1] * high).astype(int), high - 1), np.minimum((uv[:, 0] * wide).astype(int), wide - 1), 1:3]
