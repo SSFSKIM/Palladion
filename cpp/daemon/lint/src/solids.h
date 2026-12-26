@@ -194,7 +194,7 @@ class Solids {
       V3 place, size{1, 1, 1};
       std::uint32_t row = 0, which = 0;
     };
-    const schema::Copies* copies;
+    const schema::Copies* copies = nullptr;
     eval::RowTables::Instant instant;
     eval::RowTable::Moment moment;
     std::shared_ptr<const std::vector<Row>> all;

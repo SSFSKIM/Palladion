@@ -280,7 +280,8 @@ Mat4 Solids::placed(const Rows& at, const Rows::Row& row) const {
 /// `all`: with every row that stands somewhere, worked out again only when what decides them changes.
 Solids::Rows Solids::rows(std::uint32_t copies, const eval::EvaluatedScene& scene, bool all) const {
   const S::Copies& c = *composition_->nodes()->Get(copies)->kind_as_Copies();
-  Rows out{&c, {evaluator_->time_of(copies, scene), scene.reads}, {}, nullptr};
+  Rows out;
+  out.copies = &c, out.instant = {evaluator_->time_of(copies, scene), scene.reads};
   out.moment = tables_->moment(c.table(), out.instant);
   if (!all) return out;
   std::vector<ir::Hash> key{tables_->rows_key(c.table(), out.instant)};
