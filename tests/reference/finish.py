@@ -217,7 +217,7 @@ def own(page):
         v, T = numbers(l), numbers(spread_)
         for P, want in ((1.0, sdr), (PQ, pq)):
             shown, out = want.split(",")
-            check(f"place at {P}, shown, {l}", film2(v, P, P > 1), shown), check(f"place at {P}, {l}", spread_over(film2(v, P, P > 1), film2(v, 100.0), T, 0.6, 0.28, 0, "film", P), out)
+            check(f"place at {P}, shown, {l}", film2(v, P, P > 1), shown), check(f"place at {P}, {l}", spread_over(film2(v, P, P > 1), film2(v, 100.0), T, 0.6, 0.14, 0, "film", P), out)
     print(f"{sum(map(len, got.values()))} rows in {len(got)} tables, the largest difference {worst:.1e}")
     return worst > 6e-7 or set(got) != {"glow", "veil", "corners", "grade", "bend", "place"}
 
@@ -250,8 +250,8 @@ CASES = {  # width, height, light, what is asked, output
     "less": (512, 64, None, dict(contrast=0.8, saturation=0.9), "sRGB"),
     "tints": (512, 64, None, dict(shadows=(-0.02, 0, 0.03), lights=(0.04, 0.01, -0.05)), "sRGB"),
     "exposure": (512, 64, None, dict(exposure=0.25), "PQ"),
-    "film sRGB": (960, 1080, (FAINT, LAMPS), {"bloom": 0.28, "from": 0.6, "vignette": 0.4, **GRADE}, "sRGB"),
-    "film PQ": (960, 1080, (FAINT, LAMPS), {"bloom": 0.28, "from": 0.6, "vignette": 0.4, **GRADE}, "PQ"),
+    "film sRGB": (960, 1080, (FAINT, LAMPS), {"bloom": 0.14, "from": 0.6, "vignette": 0.4, **GRADE}, "sRGB"),
+    "film PQ": (960, 1080, (FAINT, LAMPS), {"bloom": 0.14, "from": 0.6, "vignette": 0.4, **GRADE}, "PQ"),
     **{f"grain{h}": (h, h, ((float(decode(np.array(0.5))),) * 3, []), {"grain": 0.0075}, "sRGB") for h in (540, 1080, 2160)},
 }
 
