@@ -44,8 +44,8 @@ HELD_SO = .35
 AT_LEAST, ALMOST = .12, .25
 #: What a hand's length more than the arm is long costs.
 OUT_OF_REACH = 6.0
-#: Where a hand brings a thing: how far round an elbow goes to a side for it, what that costs by its square, and an upper arm that is raised, by its sine from half down on; how far a wrist bends easily, and what a hand's length of it in its own face costs.
-ELBOW_ROUND, ROUND, RAISED, EASY, IN_FACE = (-.9, -.45, 0.0, .45, .9), .35, .5, .5, 2.0
+#: Where a hand brings a thing: what it costs that an elbow goes round to a side for it, by the square of that, and an upper arm that is raised, by its sine from half down on; how far a wrist bends easily, and what a hand's length of it in its own face costs.
+ROUND, RAISED, EASY, IN_FACE = .35, .5, .5, 2.0
 #: How far above a thing's weight it is held where it hangs, by hands' lengths.
 HANGS = .3
 #: How many turns of a hand are tried in one go.
@@ -496,6 +496,12 @@ def _dear(task, one, hand, angles: dict) -> float:
     return cost
 
 
+def eased(bend):
+    """How far round an elbow goes, at most, for a wrist that bends so much: `Figure._at_ease` in numbers."""
+    much = np.clip((bend - .6) / .9, 0.0, 1.0)
+    return .9 * much * much * (3 - 2 * much)
+
+
 def used(task, hand, at, L) -> np.ndarray:
     """What it costs, for rows of places of a thing in the hand and turns of that, that the hand goes on having it so to all the places where it is brought (`Task.later`): a wrist that
     bends there, an arm too short for it, a head in the way. Who takes a cup to drink from it takes it as it will be held at the mouth."""
@@ -510,13 +516,17 @@ def used(task, hand, at, L) -> np.ndarray:
     out = way - (way * d).sum(-1)[..., None] * d
     out = out / np.maximum(np.linalg.norm(out, axis=-1), 1e-6)[..., None]
     lean = np.arccos(np.clip((upper ** 2 + near ** 2 - lower ** 2) / (2 * upper * near), -1, 1))
-    bent = np.inf
-    for by in ELBOW_ROUND:  # an elbow gives way to a side
-        to = out * np.cos(by) + np.cross(d, out) * np.sin(by)
+    aside = np.cross(d, out)
+
+    def bends(to):
+        """Where the elbow is that goes out that way, and how far the wrist then bends."""
         elbow = d * np.cos(lean)[..., None] + to * np.sin(lean)[..., None]
         low = d * near[..., None] - elbow * upper[:, None]
-        bend = np.arccos(np.clip(low[..., 0] / np.maximum(np.linalg.norm(low, axis=-1), 1e-9), -1, 1))
-        bent = np.minimum(bent, BENT * np.maximum(bend - EASY, 0.0) ** 2 + ROUND * by * by + RAISED * np.maximum((elbow * up).sum(-1) + .5, 0.0))
+        return elbow, np.arccos(np.clip(low[..., 0] / np.maximum(np.linalg.norm(low, axis=-1), 1e-9), -1, 1))
+
+    by = -eased(bends(out)[1]) * aside[..., 0]  # it goes round as `Figure._at_ease` has it
+    elbow, bend = bends(out * np.cos(by)[..., None] + aside * np.sin(by)[..., None])
+    bent = BENT * np.maximum(bend - EASY, 0.0) ** 2 + ROUND * by * by + RAISED * np.maximum((elbow * up).sum(-1) + .5, 0.0)
     spots = np.linspace(-.6, 1.6, 8)[:, None] * (long, 0.0, 0.0)  # the lower arm's end, the hand and its fingers
     deep = np.maximum(room[:, None] - np.linalg.norm(spots - head[..., None, :], axis=-1), 0.0).max(-1)
     return (bent + OUT_OF_REACH * over / long + IN_FACE * deep / long).max(1)

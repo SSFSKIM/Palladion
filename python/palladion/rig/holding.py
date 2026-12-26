@@ -45,10 +45,11 @@ _FIGURES: weakref.WeakSet = weakref.WeakSet()
 _HELD: weakref.WeakSet = weakref.WeakSet()
 _ANY = [False]  # whether a hand of this process has ever held anything: who holds nothing pays nothing
 #: What an act moves of a hand that takes a thing: the number of its taking, 0 while it has it not; the number of the last taking that it ended; how the
-#: thing lies there; where it took it, and later where it put it down; and how it is on it.
-TOOK, LEFT, IN, AT, GRIP = "took", "left", "in", "at", "grip"
+#: thing lies there; where it took it, and later where it put it down; how it is on it; and how it uses it, by what of the thing is put at places and how the hand is
+#: turned for that, if it does.
+TOOK, LEFT, IN, AT, GRIP, USE = "took", "left", "in", "at", "grip", "use"
 _LIES = (0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0)
-REST = {TOOK: (0.0,), LEFT: (0.0,), IN: _LIES, AT: _LIES, GRIP: (0.0,) * 12}
+REST = {TOOK: (0.0,), LEFT: (0.0,), IN: _LIES, AT: _LIES, GRIP: (0.0,) * 12, USE: (0.0,) * 10}
 #: And what the film has of the thing: which hand has it, how it lies there, where it lies by itself; where it was in the frame before, and how far that
 #: was from where the still twin of the hand had it; and the taking of each hand in the frame before.
 WHO, SEEN, OFF, WAS = "who", "seen", "off", "was"
@@ -456,8 +457,9 @@ class Hands:
         """Has a hand that takes a thing at a second close on it as that then is, moved so; whether it is held in another way for it."""
         return False
 
-    def _brings(self, plain: Mapping, hand: str, of: "Held", grip: list, start: Mapping, after: float, until: float) -> None:
-        """Has the poses of `plain` after a second and until another say how the hand is held that has the thing."""
+    def _brings(self, plain: Mapping, hand: str, of: "Held", grip: list, start: Mapping, after: float, until: float, lies=None, use=None) -> list | None:
+        """Has the poses of `plain` after a second and until another say how the hand is held that has the thing, which `lies` there so (`IN`), and is in `use` (`USE`): what
+        of that changes, `[(a pose's second, the ten numbers)]`."""
         raise NotImplementedError
 
     def _takes_apart(self, keys) -> tuple:
@@ -555,7 +557,8 @@ class Hands:
 
         def on_its_way(hand, of, after, until):
             until = min([until, *(t for _, t, _ in of_others(of) if t > after)])  # by then another has it
-            self._brings(plain, hand, of, value(of, hand, GRIP), start, after, until)
+            for t, use in self._brings(plain, hand, of, value(of, hand, GRIP), start, after, until, value(of, hand, IN), value(of, hand, USE)) or ():
+                step(late(hand, t), of, hand, USE, use)
 
         def number_of(of, t) -> float:
             """A taking's number, which those after it are above: by the play and its seconds, and where nobody knows those yet one above all."""
@@ -604,6 +607,7 @@ class Hands:
             step(comes, of, hand, IN, [x for v in on(back(hand_at), there) for x in v])
             step(comes, of, hand, AT, [x for v in there for x in v])
             step(comes, of, hand, GRIP, self._gripped(stands, hand, what, of, hand_at, there))
+            step(comes, of, hand, USE, REST[USE])
             step(comes, of, hand, TOOK, [number])
             lies[of], has[hand] = there, of
             self._taken_at[hand, t] = of, there
