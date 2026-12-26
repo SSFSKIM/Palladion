@@ -10,6 +10,7 @@
 #include <flatbuffers/flatbuffers.h>
 
 #include "palladion/ir/verifier.h"
+#include "palladion/ir/snapshot.h"
 #include "palladion/scene/compose.h"
 #include "palladion/scene/hashes.h"
 
@@ -230,7 +231,8 @@ class Reader {
         const S::CameraStep& c = *steps->Get(k);
         const S::Mat4f* m = need(c.view_from_world(), "view.steps[" + std::to_string(k) + "].view_from_world");
         if (!m) return std::nullopt;
-        r.steps.push_back({mat(*m), c.projection(), c.vertical_fov(), c.ortho_height(), c.near(), c.far()});
+        r.steps.push_back({mat(*m), c.projection(), c.vertical_fov(), c.ortho_height(), c.near(), c.far(),
+                           c.shift() ? vec(*c.shift()) : Vec2{}, c.aperture().value_or(0), c.focus().value_or(0)});
       }
     return r;
   }
@@ -251,11 +253,13 @@ class Reader {
         const std::string at = path + ".values[" + std::to_string(k) + "]";
         const S::Vec3f* direction = need(v.direction(), at + ".direction");
         const S::Vec3f* color = need(v.color(), at + ".color");
-        const bool panel = r.kind == S::LightKind::Rectangle;
-        if (!direction || !color || (panel && !need(v.place(), at + ".place"))) return std::nullopt;
+        const bool panel = r.kind == S::LightKind::Rectangle, ball = r.kind == S::LightKind::Ball;
+        if (!direction || !color || (ball && !need(v.at(), at + ".at")) || (panel && !need(v.place(), at + ".place"))) return std::nullopt;
         if (!panel && v.place()) return fail(at + ".place: present on a lamp that is no Rectangle"), std::nullopt;
-        r.value.values.push_back({vec(*direction), panel ? mat(*v.place()) : Mat4{}, vec(*color), v.strength()});
+        if (!ball && (v.at() || v.radius() != 0 || v.angle() != 0 || v.softness() != 0)) return fail(at + ": what a Ball has, on a lamp that is none"), std::nullopt;
+        r.value.values.push_back({vec(*direction), panel ? mat(*v.place()) : Mat4{}, vec(*color), v.strength(), ball ? vec(*v.at()) : Vec3{}, v.radius(), v.angle(), v.softness()});
       }
+    if (l.stands_in()) r.stands_in.assign(l.stands_in()->begin(), l.stands_in()->end());
     if (!within(r.value, l.steps(), path)) return std::nullopt;
     return r;
   }
@@ -273,10 +277,25 @@ class Reader {
     Within<FillValue> r;
     r.values.clear();
     if (f.values())
-      for (const S::Vec3f* v : *f.values()) r.values.push_back({vec(*v), {}});
-    if (const auto* lean = f.lean(); lean && lean->size() == r.values.size())  // else the validation refuses it
-      for (flatbuffers::uoffset_t i = 0; i < lean->size(); ++i) r.values[i].lean = vec(*lean->Get(i));
+      for (const S::Vec3f* v : *f.values()) r.values.push_back({vec(*v)});
     if (!within(r, f.steps(), "tier1.fill")) return std::nullopt;
+    return r;
+  }
+
+  std::optional<ir::SentAround> sent(const S::SentAround& s) {
+    ir::SentAround r;
+    if (s.places())
+      for (const S::Vec3f* p : *s.places()) r.places.push_back(vec(*p));
+    if (!s.reaches() || s.reaches()->size() != r.places.size()) return fail("tier1.sent.reaches: not one for each place"), std::nullopt;
+    r.reaches.assign(s.reaches()->begin(), s.reaches()->end()), r.near = s.near(), r.light.values.clear();
+    const std::size_t each = 3 * ir::SentValue::kNumbers * r.places.size(), n = s.values() ? s.values()->size() : 0;
+    if (!each || r.places.size() > ir::kMostSentPlaces || n % each) return fail("tier1.sent.values: not fifteen for each place of a value"), std::nullopt;
+    for (std::size_t from = 0; from < n; from += each) {
+      ir::SentValue v;
+      for (std::size_t i = 0; i < each; ++i) v.at[i / (3 * ir::SentValue::kNumbers)][i / ir::SentValue::kNumbers % 3][i % ir::SentValue::kNumbers] = s.values()->Get(flatbuffers::uoffset_t(from + i));
+      r.light.values.push_back(v);
+    }
+    if (!within(r.light, s.steps(), "tier1.sent")) return std::nullopt;
     return r;
   }
 
@@ -477,6 +496,11 @@ std::shared_ptr<const FrameDescription> describe_snapshot(const S::FrameSnapshot
     if (!fill) return nullptr;
     out.fill(std::move(*fill));
   }
+  if (const S::SentAround* s = tier1->sent()) {
+    auto sent = in.sent(*s);
+    if (!sent) return nullptr;
+    out.sent(std::move(*sent));
+  }
   if (const auto* draws = tier1->draws())
     for (flatbuffers::uoffset_t k = 0; k < draws->size(); ++k) {
       auto d = in.draw3(*draws->Get(k), "tier1.draws[" + std::to_string(k) + "]");
@@ -491,6 +515,19 @@ std::shared_ptr<const FrameDescription> describe_snapshot(const S::FrameSnapshot
       if (!content) return nullptr;
       out.card({.plane = in.mats(c.plane()), .domain = c.domain(), .entity = c.entity()}, std::move(*content), in.groups(c.groups()));
     }
+
+  {
+    std::vector<ir::DrawLamps> lamps;
+    if (tier1->draw_lamps())
+      for (const S::DrawLamps* r : *tier1->draw_lamps()) lamps.push_back({r->lights(), r->casts()});
+    std::vector<std::uint16_t> of;
+    if (tier1->draws())
+      for (const S::Tier1Draw* d : *tier1->draws()) of.push_back(d->lamps());
+    if (tier1->cards())
+      for (const S::InWorldCard* c : *tier1->cards()) of.push_back(c->lamps());
+    if (std::ranges::any_of(of, [&](std::uint16_t k) { return k > lamps.size(); })) return in.fail("tier1.draws: a place past tier1.draw_lamps"), nullptr;
+    if (!lamps.empty()) out.draw_lamps(std::move(lamps), std::move(of));
+  }
 
   if (const auto* layers = snapshot.world() ? snapshot.world()->layers() : nullptr)
     for (flatbuffers::uoffset_t k = 0; k < layers->size(); ++k) {
@@ -510,7 +547,7 @@ std::shared_ptr<const FrameDescription> describe_snapshot(const S::FrameSnapshot
     }
   if (const S::FinishSection* x = snapshot.finish()) {
     Finish f;
-    f.bloom = x->bloom(), f.bloom_from = x->bloom_from(), f.halation = x->halation();
+    f.bloom = x->bloom(), f.bloom_from = x->bloom_from(), f.halation = x->halation(), f.glare = x->glare(), f.vignette = x->vignette();
     f.contrast = x->contrast(), f.contrast_around = x->contrast_around(), f.saturation = x->saturation();
     if (x->tint_darks()) f.tint_darks = vec(*x->tint_darks());
     if (x->tint_lights()) f.tint_lights = vec(*x->tint_lights());
@@ -553,6 +590,8 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
       step->ortho_height = c.ortho_height;
       step->near = c.near;
       step->far = c.far;
+      if (c.shift != Vec2{}) step->shift = std::make_unique<S::Vec2f>(c.shift[0], c.shift[1]);
+      if (c.aperture != 0) step->aperture = c.aperture, step->focus = c.focus;
       s.view->steps.push_back(std::move(step));
     }
   }
@@ -569,11 +608,13 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
         if (l.kind == S::LightKind::Rectangle) value->place = std::make_unique<S::Mat4f>(mat4f(v.place));
         value->color = vec3f(v.color);
         value->strength = v.strength;
+        if (l.kind == S::LightKind::Ball) value->at = vec3f(v.at), value->radius = v.radius, value->angle = v.angle, value->softness = v.softness;
         lamp->values.push_back(std::move(value));
       }
-      lamp->steps = l.value.steps;
+      lamp->steps = l.value.steps, lamp->stands_in = l.stands_in;
       s.tier1->lamps.push_back(std::move(lamp));
     }
+    for (const ir::DrawLamps& r : t->draw_lamps) s.tier1->draw_lamps.push_back(S::DrawLamps(r.lights, r.casts));
     if (!t->sky.dark()) {
       s.tier1->sky = std::make_unique<S::SkyLightT>();
       for (const SkyValue& v : t->sky.values)
@@ -583,17 +624,19 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
     if (!t->fill.dark()) {
       s.tier1->fill = std::make_unique<S::FillLightT>();
       for (const FillValue& v : t->fill.values) s.tier1->fill->values.push_back(*vec3f(v.color));
-      if (std::ranges::any_of(t->fill.values, [](const FillValue& v) { return v.lean != Vec3{}; }))
-        for (const FillValue& v : t->fill.values) s.tier1->fill->lean.push_back(*vec3f(v.lean));
       s.tier1->fill->steps = t->fill.steps;
     }
-    t->each_draw([&](std::uint32_t, const Draw3& r) {
+    if (!t->sent.places.empty()) s.tier1->sent = ir::sent_table(t->sent);
+    t->each_draw([&](std::uint32_t number, const Draw3& r) {
       auto draw = std::make_unique<S::Tier1DrawT>();
       draw->entity = r.entity;
+      if (!t->lamps_of.empty()) draw->lamps = t->lamps_of[number];
       if (r.kind == Draw3::Kind::Mesh) {
         S::MeshGeometryT g;
         g.mesh = std::make_unique<S::Hash256>(hash256(r.mesh));
         draw->geometry.Set(std::move(g));
+      } else if (r.kind == Draw3::Kind::Shape) {
+        throw std::invalid_argument("a snapshot holds no mesh whose points are given over time");
       } else {
         const Kernel& k = r.kernel;
         S::KernelGeometryT g;
@@ -610,6 +653,8 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
       if (!r.maps.empty()) throw std::invalid_argument("a snapshot holds no images on surfaces");
       if (r.vertex_colors || (r.color_by && r.color_by->value > S::SurfaceValue::Z)) throw std::invalid_argument("a snapshot holds no colour by a formula or by vertices");
       if (r.lines) throw std::invalid_argument("a snapshot holds no lines on surfaces");
+      if (r.layers || r.material.specular != 1) throw std::invalid_argument("a snapshot holds no gloss of a surface but by its metalness and roughness");
+      if (!r.cut_by.empty()) throw std::invalid_argument("a snapshot holds no solid that is cut");
       for (const Pose& p : r.model) draw->model.push_back(mat4f(seen_from(p, t->origin)));
       draw->material = std::make_unique<S::MaterialT>();
       draw->material->base_color = vec4f(r.material.base_color);
@@ -637,6 +682,7 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
       card->entity = c.entity;
       card->plane = mat4fs(c.plane);
       card->domain = c.domain;
+      if (!t->lamps_of.empty()) card->lamps = t->lamps_of[t->draw_count + s.tier1->cards.size()];
       if (c.content) {
         for (const Draw2& r : c.content->draws) card->draws.push_back(draw2d(r));
         for (const DrawGroup& g : c.content->groups) card->groups.push_back(group_of(g));
@@ -646,6 +692,7 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
   }
   if (!d.world.empty()) s.world = std::make_unique<S::WorldSectionT>();
   for (const SeenLayer& l : d.world) {
+    if (l.leans) continue;  // a snapshot has its card, as it has those on planes, and says nothing of how they are laid down
     auto layer = std::make_unique<S::SeenLayerT>();
     layer->entity = l.entity;
     if (l.content) {
@@ -687,7 +734,7 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
     const Finish f = d.finish ? *d.finish : Finish{};
     s.finish = std::make_unique<S::FinishSectionT>();
     S::FinishSectionT& x = *s.finish;
-    x.bloom = f.bloom, x.bloom_from = f.bloom_from, x.halation = f.halation;
+    x.bloom = f.bloom, x.bloom_from = f.bloom_from, x.halation = f.halation, x.glare = f.glare, x.vignette = f.vignette;
     x.contrast = f.contrast, x.contrast_around = f.contrast_around, x.saturation = f.saturation;
     x.tint_darks = vec3f(f.tint_darks), x.tint_lights = vec3f(f.tint_lights);
     x.grain = f.grain, x.exposure = f.exposure, x.time = f.time;

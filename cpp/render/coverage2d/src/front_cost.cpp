@@ -15,7 +15,7 @@ using graph::Cost;
 using graph::Count;
 using U = uint32_t;
 
-constexpr char kFrontDraws[] = "draws", kPathTiles[] = "path_tiles", kSegments[] = "segments", kFrontTiles[] = "frame_tiles";
+constexpr char kFrontDraws[] = "draws", kPathTiles[] = "path_tiles", kSegments[] = "segments", kFrontTiles[] = "frame_tiles", kDeepTiles[] = "deep_tiles";
 // By kernel, the nanoseconds of its longest dispatch on apple_tile.
 struct Name {
   Kernel kernel;
@@ -23,7 +23,7 @@ struct Name {
 };
 constexpr Name kTimes[] = {{BinDraws, "draws_ns"}, {BinPrep, "bases_ns"}, {BinCurves, "chords_ns"}, {BinCount, "count_ns"}, {BinRows, "rows_ns"}, {BinScan, "offsets_ns"},
                            {BinPlace, "place_ns"}, {Records, "records_ns"}, {FineOne, "tiles_ns"}, {FineBatch, "batches_ns"}, {FineAny, "any_ns"}, {FlatIds, "flat_ids_ns"},
-                           {FoldTiles, "fold_ns"}, {FoldDeep, "fold_deep_ns"}, {CoverDraws, "cover_ns"}, {CoverPixels, "pixels_ns"}, {CoverDeep, "cover_deep_ns"},
+                           {FoldTiles, "fold_ns"}, {FoldDeep, "fold_deep_ns"}, {FoldAny, "fold_any_ns"}, {CoverDraws, "cover_ns"}, {CoverPixels, "pixels_ns"}, {CoverDeep, "cover_deep_ns"},
                            {LayTiles, "lay_ns"}, {Edged, "levels_ns"}, {PackLayer, kPackTime}};
 constexpr uint64_t kFixedNs = 200'000;  // a dispatch of little, by a GPU that was idle
 
@@ -36,7 +36,7 @@ uint64_t drawn_tiles(const bin::Upload& u) {
 }
 
 // Whether a pass is recorded in parts: those that go through tiles, or lists of them.
-constexpr bool listed(Kernel k) { return k >= Records && k < PicturePlaces; }
+constexpr bool listed(Kernel k) { return (k >= Records && k < PicturePlaces) || k == FoldAny; }
 // What a kernel's groups take together, and the longest of them alone.
 struct Work {
   uint64_t all = 0, one = 0;
@@ -60,6 +60,8 @@ Work work(Kernel k, const bin::Upload& u) {
     case FineAny: return {1'100 * edged + 80 * met, 1'200'000 + 25'000 * deep + 2'300 * segments};
     case FoldTiles: return {45 * tiles + 14 * b.path_tiles};
     case FoldDeep: return deep > kFoldedAtOnce ? Work{16 * tiles + 70 * b.path_tiles + b.rank_pairs / 4, 20'000 * deep} : Work{16 * tiles};
+    // A guess, not yet timed there: an entry of the largest such tile as the one that FoldDeep takes.
+    case FoldAny: return {40'000 * uint64_t(b.deep_tiles) + 1'500 * uint64_t(b.room_words), b.deep_tiles ? 40'000 + 20'000 * deep : 0};
     case CoverDraws: return {75 * b.covers + 6 * met};
     case CoverPixels: return {2 * uint64_t(b.pixels) / 3, 100'000};
     case CoverDeep: return {25 * met + 5 * b.covers, 4'800 * segments};
@@ -131,6 +133,7 @@ Cost price(Kernel k, gpu::DeviceClass device_class, std::optional<U> parts) {
     case FlatIds: return cost(4'000, 0, {{kFrontTiles, 28'000}});
     case FoldTiles: return cost(4'000, 0, {{kFrontTiles, 10'000}});
     case FoldDeep: return cost(4'000, 0, {{kFrontTiles, 1'000}});
+    case FoldAny: return cost(4'000, 0, {{kDeepTiles, 1'000'000}});
     case CoverDraws:
     case CoverPixels:
     case CoverDeep: return cost(8'000, 0, {{kFrontTiles, 5'000}, {kSegments, 3'000}});
@@ -151,7 +154,8 @@ std::vector<Count> front_counts(const bin::Upload& u) {
                          {kFrontDraws, u.draws.size(), std::nullopt},
                          {kPathTiles, b.path_tiles, std::min<uint64_t>(b.path_tiles, 64ull * b.max_width)},
                          {kSegments, b.incidences, std::nullopt},
-                         {kFrontTiles, tiles_of(u), std::nullopt}};
+                         {kFrontTiles, tiles_of(u), std::nullopt},
+                         {kDeepTiles, b.deep_tiles, std::nullopt}};
   for (const auto& [kernel, name] : kTimes) out.push_back({name, timed(kernel, u).ns, std::nullopt, true});
   return out;
 }

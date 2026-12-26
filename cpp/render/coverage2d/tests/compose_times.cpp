@@ -4,7 +4,7 @@
 // run it alone on the machine, with the clocks held (tools/measure
 // --hold-clocks), without validation (PALLADION_GPU_NO_VALIDATION=1).
 //
-//   pld-n5-compose-times LAPS PACKAGES|- [CAPTURE...|knot:POINTS[xCOPIES][:held]...|heap:DEPTHxPOINTSxTILES[xRADIUS][:heavy][:held]...|any:KIND:DRAWS[:HEIGHT]...|paint:NAME|FILE.draws|FILE.blurs|FILE.wire...]
+//   pld-n5-compose-times LAPS PACKAGES|- [CAPTURE...|knot:POINTS[xCOPIES][:held]...|heap:DEPTHxPOINTSxTILES[xRADIUS][:heavy][:held]...|any:KIND:DRAWS[:HEIGHT]...|paint:NAME|stack:KIND|FILE.draws|FILE.blurs|FILE.wire|FILE.pldn@FRAME...]
 //
 // A knot is a line of POINTS turning about inside 40 pixels, so all of it is in
 // a few tiles: the front passes' slowest kernel. COPIES of it are apart.
@@ -18,7 +18,8 @@
 // the same frame in solid colours.
 //
 // FILE.wire may end in :1080 or :2160 for that height alone, and in :gradients or :pictures for a frame that has plain
-// colours in their place.
+// colours in their place, or in :shaded for one whose forms are shaded by a limb before each,
+// and :torn for one whose borders of light run along its strokes.
 //
 // PLD_N5_PARTS=K draws each of the front passes' lists in K dispatches, whatever its price asks (front_cost.h).
 //
@@ -44,6 +45,7 @@
 #include "paint_scenes.h"
 #include "video_frames.h"
 #include "form_stream.h"
+#include "groups_fixture.h"
 #include "wire_file.h"
 
 using namespace palladion::render::coverage2d;
@@ -55,6 +57,7 @@ namespace {
 struct Arm {
   const char* name;
   Options::Members members = Options::Members::Records;
+  bin::See see = bin::See::Auto;  // whether hidden draws are left out of the front passes
 };
 
 double at(std::vector<uint64_t> v, double q) {
@@ -86,7 +89,7 @@ int main(int argc, char** argv) try {
 
   palladion::render::view3d::TestStore resident(*device);
   palladion::render::loop::ResidentStore* const store = std::getenv("PLD_N5_UPLOAD") ? nullptr : &resident;
-  const std::vector<Arm> arms{{"records"}, {"front", Options::Members::Both}};
+  const std::vector<Arm> arms{{"records"}, {"front", Options::Members::Both, bin::See::Never}, {"seen", Options::Members::Both, bin::See::Always}};
   struct Warm {
     std::shared_ptr<const graph::RegistrySnapshot> reg;
     std::shared_ptr<const graph::Pipelines> pipelines;
@@ -109,6 +112,7 @@ int main(int argc, char** argv) try {
     std::vector<std::map<std::string, std::vector<uint64_t>>> times(arms.size());
     for (size_t i = 0; i < arms.size(); ++i) {
       auto& pair = frames.emplace_back();
+      bin::see_as = arms[i].see;
       for (int each = 0; each < 2; ++each) {
         pair[size_t(each)] = std::make_unique<test::NodeFrame>(
             *device, warm[i].reg, frame, resources, size, 1,
@@ -119,6 +123,7 @@ int main(int argc, char** argv) try {
     for (int lap = -1; lap < laps; ++lap)
       for (size_t k = 0; k < arms.size(); ++k) {
         const size_t i = lap % 2 ? arms.size() - 1 - k : k;
+        bin::see_as = arms[i].see;
         for (int each = 0; each < 2; ++each) {
           std::string error;
           const auto p = test::run(*frames[i][size_t(each)], error);
@@ -133,7 +138,9 @@ int main(int argc, char** argv) try {
       }
     // What a frame costs the host before anything is recorded: the least of
     // a few, with a stream's stores kept as in a render.
-    {
+    for (const bin::See see : {bin::See::Never, bin::See::Always}) {
+      bin::see_as = see;
+      const char* const how = see == bin::See::Never ? "front" : "seen";
       const auto& f = *frames[0][0];
       const auto outlines = std::make_shared<OutlineStore>();
       const auto paths = std::make_shared<bin::PathStore>();
@@ -151,16 +158,16 @@ int main(int argc, char** argv) try {
         least = std::min(least, std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - begin).count());
         if (k) continue;
         const auto& u = front->upload;
-        std::printf("{\"file\": \"%s\", \"height\": %u, \"front_refusal\": \"%s\", \"draws\": %zu, \"paths\": %zu, "
+        std::printf("{\"file\": \"%s\", \"height\": %u, \"arm\": \"%s\", \"front_refusal\": \"%s\", \"draws\": %zu, \"paths\": %zu, "
                     "\"path_bytes\": %llu, \"work_bytes\": %llu, \"verbs\": %u, \"chords\": %u, \"tile_segments\": %u, \"path_tiles\": %u, \"incidences\": %u, \"edged\": %llu, \"edge_pixels\": %llu, \"held\": %u, \"covers\": %u, \"pixels\": %u, \"step_words\": %u, \"steps_weight\": %llu, \"max_steps_weight\": %llu, \"path_words\": %u, \"max_chords\": %u, \"max_incidences\": %u, \"max_width\": %u, \"rank_pairs\": %u, \"entries\": %u, \"table_bytes\": %zu, \"first_us\": %.0f}\n",
-                    name.c_str(), size.height, u.refusal.c_str(), u.draws.size(), u.paths.size(), 4ull * u.path_words,
+                    name.c_str(), size.height, how, u.refusal.c_str(), u.draws.size(), u.paths.size(), 4ull * u.path_words,
                     4ull * u.bounds.work_words, u.bounds.verbs, u.bounds.chords, u.bounds.max_tile_segments, u.bounds.path_tiles, u.bounds.incidences, (unsigned long long)u.bounds.edged, (unsigned long long)u.bounds.edge_pixels, u.bounds.held, u.bounds.covers, u.bounds.pixels, u.bounds.step_words, (unsigned long long)u.bounds.steps_weight, (unsigned long long)u.bounds.max_steps_weight, u.path_words, u.bounds.max_chords, u.bounds.max_incidences, u.bounds.max_width, u.bounds.rank_pairs, u.bounds.max_entries, 4 * u.table_words(), least);
       }
-      std::printf("{\"file\": \"%s\", \"height\": %u, \"priced\": {", name.c_str(), size.height);
+      std::printf("{\"file\": \"%s\", \"height\": %u, \"arm\": \"%s\", \"priced\": {", name.c_str(), size.height, how);
       for (const auto& [pass, t] : prices(f.data->front(frame->overlay[0]->hash, regions::FrameContext(frame, f.settings, resources))->upload))
         std::printf("%s\"%s\": [%u, %.1f]", pass == std::string_view("draws") ? "" : ", ", pass, t.parts, double(t.ns) / 1000);
       std::printf("}}\n");
-      std::printf("{\"file\": \"%s\", \"height\": %u, \"front_host_us\": %.0f, \"describe_us\": %.0f}\n", name.c_str(), size.height, least, named);
+      std::printf("{\"file\": \"%s\", \"height\": %u, \"arm\": \"%s\", \"front_host_us\": %.0f, \"describe_us\": %.0f}\n", name.c_str(), size.height, how, least, named);
     }
     const StepData* s = frames[0][0]->data->find(frame->overlay[0]->hash);
     const TileLists& l = s->lists;
@@ -235,6 +242,12 @@ int main(int argc, char** argv) try {
         }
       continue;
     }
+    if (file.starts_with("stack:")) {  // a small frame of a thousand draws over one another, by its kind; the fifth, of curves
+      const int kind = std::stoi(file.substr(6));
+      const auto s = kind < 4 ? palladion::render::coverage2d::testing::stacked(kind) : palladion::render::coverage2d::testing::loops();
+      measure(file, palladion::render::coverage2d::testing::frame_of(s), {uint32_t(s.width), uint32_t(s.height)}, [](const palladion::ir::Hash&) { return std::span<const uint8_t>{}; });
+      continue;
+    }
     if (unsigned points = 0, copies = 1; std::sscanf(file.c_str(), "knot:%ux%u", &points, &copies) >= 1) {
       measure(file, test::knots(points, copies, file.ends_with(":held")), kSizes[0], [](const palladion::ir::Hash&) { return std::span<const uint8_t>{}; });
       continue;
@@ -278,12 +291,20 @@ int main(int argc, char** argv) try {
                 [](const palladion::ir::Hash&) { return std::span<const uint8_t>{}; });
       continue;
     }
+    if (const auto end = file.find(".pldn@"); end != std::string::npos) {
+      const auto from = file.rfind('/') + 1;
+      palladion::render::coverage2d::testing::Video video(from ? file.substr(0, from - 1) : ".", file.substr(from, end - from));
+      for (const auto size : kSizes) measure(file.substr(from), video.frame(std::stoi(file.substr(end + 6))), size, video.resources());
+      continue;
+    }
     if (const auto end = file.find(".wire"); end != std::string::npos) {
       const std::string how = file.substr(end + 5);
       const auto has = [&](const char* word) { return how.find(word) != std::string::npos; };
       const auto wire = palladion::render::coverage2d::testing::read_wire(file.substr(0, end + 5));
-      const auto frame = has(":gradients") || has(":pictures")
-                             ? palladion::render::coverage2d::testing::plainer(*wire.frame, has(":gradients"), has(":pictures")) : wire.frame;
+      auto frame = has(":gradients") || has(":pictures")
+                             ? palladion::render::coverage2d::testing::plainer(*wire.frame, has(":gradients"), has(":pictures"))
+                         : has(":shaded")                       ? palladion::render::coverage2d::testing::shaded(*wire.frame) : wire.frame;
+      if (has(":torn")) frame = palladion::render::coverage2d::testing::torn(*frame);
       for (const auto size : kSizes)
         if ((!has(":1080") && !has(":2160")) || has((":" + std::to_string(size.height)).c_str()))
           measure(file.substr(file.rfind('/') + 1), frame, {uint32_t(wire.width(int(size.height))), size.height}, wire.resources());

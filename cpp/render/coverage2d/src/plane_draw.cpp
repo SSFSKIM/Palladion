@@ -247,6 +247,10 @@ std::shared_ptr<const scene::OnPlane> on_plane(const scene::Draw2& d, const Plan
     out->back[k] = out->frame[0] * x + out->frame[4] * one, out->back[3 + k] = out->frame[3] * y + out->frame[5] * one, out->back[6 + k] = one;
   }
   out->least = .25 * near / far;
+  // A pixel covers as much of the drawing as w cubed over the determinant. One in which the draw shows may have its middle beside it.
+  const double* const q = out->back.data() + 6;
+  const double farthest = near / std::max(near / far - .5 * (std::fabs(q[0]) + std::fabs(q[1])), out->least);
+  out->covers = scale * scale * std::fabs(farthest * farthest * farthest / det);
   return out;
 }
 }  // namespace

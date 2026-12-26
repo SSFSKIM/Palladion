@@ -74,7 +74,7 @@ Paint paint_field(const scene::Draw2& d, const Affine2d& px, int width, int heig
   const scene::FieldUse& f = *d.field;
   if (!f.stops || !(f.from < f.to)) throw std::invalid_argument("coverage2d: a field without stops, or with ends out of order");
   const float a = d.color[3] * d.opacity;
-  Paint p{{a, a, a, a}, d.entity, uint32_t(d.blend) << 4};
+  Paint p{{a, a, a, a}, d.entity, PAINT_BLENDS(uint32_t(d.blend))};
   const auto nothing = [&] {  // it stays in the records, and paints nothing
     p.color = {}, p.what = BLEND_PLUS << 4;
     return p;
@@ -149,6 +149,7 @@ Paint paint_draw(const scene::Draw2& draw, const Affine2d& picture, int wide, in
   PlacedNet flat;
   const PlacedNet* net = nullptr;
   uint32_t at = 0;
+  if (d.rest && d.shader) throw std::invalid_argument("coverage2d: a shader's paint at rest");
   if (d.rest && (d.paint != scene::PaintKind::Solid || d.edge) && d.color[3] * d.opacity != 0) {
     at = to.nets.add(*d.rest, px, width, height);
     if (!at) return {{}, d.entity, BLEND_PLUS << 4};  // it stays in the records, and paints nothing
@@ -157,7 +158,7 @@ Paint paint_draw(const scene::Draw2& draw, const Affine2d& picture, int wide, in
   }
   if (plane) {
     if (!at) flat.frame = px, flat.box = {0, 0, double(width), double(height)};
-    flat.leans = true, flat.within = at, flat.fine = plane->fine, net = &flat, points = false;
+    flat.leans = true, flat.within = at, flat.fine = plane->fine, flat.covers = plane->covers / std::fabs(picture[0] * picture[3] - picture[1] * picture[2]), net = &flat, points = false;
   }
   const Affine2d& map = net ? net->frame : px;
   if (d.edge) points = false;  // its share is the same at the four
@@ -172,7 +173,8 @@ Paint paint_draw(const scene::Draw2& draw, const Affine2d& picture, int wide, in
     there.rest = std::move(rest);
     return paint_draw(there, picture, wide, high, resources, store, to);
   };
-  Paint p = d.form      ? paint_form(d, px, width, height, resources, store, to, net, under)
+  Paint p = d.shader ? paint_shader(d, *d.shader, px, width, height, resources, to.pictures)
+            : d.form    ? paint_form(d, px, width, height, resources, store, to, net, under)
             : d.field       ? paint_field(d, map, width, height, resources, store, to.pictures, net)
             : d.picture ? paint_picture(d, map, width, height, resources, store, to.pictures, points, net, std::move(layer))
                         : paint_of(d, map, width, height, to.gradients, net);

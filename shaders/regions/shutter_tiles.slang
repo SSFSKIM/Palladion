@@ -11,6 +11,7 @@
 //   csFile    the same lists from the words alone, for a node that lays another overlay over given views
 //
 // The first five are asked for each view by itself; without a second one csNeed opens nothing and csKinds asks one.
+import palladion.gpu.push;
 #include "shutter_push.slang"
 #include "tile_class.slang"
 #include "overlay_record.slang"
@@ -37,8 +38,8 @@ struct NeedPush {
     List* own;
     List* lists;
     uint* kinds;
-    uint* second;    // the tiles of the second view that are wanted: a draw's four words, a dispatch's, the tiles (x | y << 16); null: there is none
-    uint* finished;  // the tiles that ALONG_GLASS ones read, tile_list.slang's with one class; null: nobody asks
+    [MayBeNull] uint* second;    // the tiles of the second view that are wanted: a draw's four words, a dispatch's, the tiles (x | y << 16); null: there is none
+    [MayBeNull] uint* finished;  // the tiles that ALONG_GLASS ones read, tile_list.slang's with one class; null: nobody asks
 };
 struct KindsPush {
     Params* p;
@@ -46,12 +47,12 @@ struct KindsPush {
     List* lists;
     uint* kinds;
     uint* queue;           // tile_list.slang's
-    OverlayRef* overlays;  // `moments` of them; null: not known yet, and a tile is listed as one that has something
-    uint* cards;           // each tile's word of the cards that are read as pictures (view3d/moment_cards.slang's CardWord); null: there are none
+    [MayBeNull] OverlayRef* overlays;  // `moments` of them; null: not known yet, and a tile is listed as one that has something
+    [MayBeNull] uint* cards;  // each tile's word of the cards that are read as pictures (view3d/moment_cards.slang's CardWord); null: there are none
     uint moments;
 };
 // `cards`: as KindsPush's, of tiles whose kinds were decided without them; `to` has the words with them, where they are kept.
-struct FilePush { Params* p; uint* kinds; uint* queue; OverlayRef* overlays; uint* cards; uint* to; uint moments; };
+struct FilePush { Params* p; uint* kinds; uint* queue; [MayBeNull] OverlayRef* overlays; [MayBeNull] uint* cards; [MayBeNull] uint* to; uint moments; };
 [[vk::push_constant]] ConstantBuffer<SweepPush> forSweep;
 [[vk::push_constant]] ConstantBuffer<ClearPush> forClear;
 [[vk::push_constant]] ConstantBuffer<AgainPush> forAgain;
@@ -194,7 +195,7 @@ void csLists(uint3 id : SV_DispatchThreadID) {
 
 // ---------------------------------------------------------------- where the first view is enough
 // (As a tile that lists one motion mostly is in both: Params' tolerance is of half the shutter, and enoughIn's of all of it.)
-struct Met { float2 low, high; float most; bool out; };
+struct Met { float2 low, high; float most; bool out, changing; };
 // How far a surface with the motion `v` of a view, at `time` as Params has it, goes from there: the tiles that show it at some
 // time are visited, those within `more` px as well. With more than none of them no read along the way meets another tile:
 // between two of the places at which this looks the way may cross a corner of one.
@@ -226,6 +227,7 @@ struct Meeting : IVisit {
     }
     [mutating] void at(uint2 tile) {
         const List own = forNeed.own[layer * 2u * countOf(forNeed.p) + tile.y * forNeed.p->tiles.x + tile.x];
+        met.changing = met.changing || (own.n & kChanging) != 0u;
         for (uint m = 0; m < min(own.n & 0xffu, kMost); ++m) with(own.v[m]);
     }
     [mutating] void beyond() { met.out = true; }
@@ -271,7 +273,7 @@ void csNeed(uint3 id : SV_DispatchThreadID) {
     const uint layers = (forNeed.kinds[tile] & kSees) != 0u ? 2u : 1u;
     const float3 time = forNeed.p->time[0].xyz;
     Meeting meet;
-    meet.met = {float2(1e30), float2(-1e30), 0.0, false};
+    meet.met = {float2(1e30), float2(-1e30), 0.0, false, false};
     for (uint layer = 0; layer < layers; ++layer) {
         meet.layer = layer;
         const List all = forNeed.lists[slotOf(forNeed.p, 0, layer, 1, tile)];
@@ -281,7 +283,7 @@ void csNeed(uint3 id : SV_DispatchThreadID) {
         }
     }
     const float whole = 1.0 / (time.z - time.y);  // a view's motions are over its own part of the shutter
-    const uint enough = enoughIn(whole * meet.met.most, whole * distance(meet.met.low, meet.met.high), meet.met.out);
+    const uint enough = enoughIn(whole * meet.met.most, whole * distance(meet.met.low, meet.met.high), meet.met.out, meet.met.changing);
     if (enough != 0u) {
         InterlockedOr(forNeed.kinds[tile], enough);
         if (enough == kHeld || layers < 2u || forNeed.finished == nullptr) return;

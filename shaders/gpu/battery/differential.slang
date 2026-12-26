@@ -3,14 +3,16 @@
 // bound and index comes from the thread id and the pushed block alone (the hang rule), so a dropped dependency changes
 // values and never control flow.
 import common;
+import palladion.gpu.push;
 
 static const uint kReadSrc0 = 1, kReadSrc1 = 2, kWriteDst = 4, kReadTex = 8, kWriteTex = 16, kVertexWrite = 32,
                   kFragmentWrite = 64, kDegenerate = 128, kNoVertices = 256;
 
 struct DiffPush {
+    [MayBeNullIn("csMix vsDiff fsDiff")]  // kWriteDst, kVertexWrite, kFragmentWrite
     uint* dst;
-    uint* src0;
-    uint* src1;
+    [MayBeNull] uint* src0;  // kReadSrc0
+    [MayBeNull] uint* src1;  // kReadSrc1
     uint n;      // words of a byte slot, texels of a texture
     uint width;  // of a texture
     uint salt;

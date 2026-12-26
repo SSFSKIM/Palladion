@@ -2,6 +2,7 @@
 // forms that read a view's raster (raster_outputs.h). The view, the composite and the output kinds are the production
 // ones; the overlay is a fixture kernel whose records take every branch of the composite's arithmetic.
 #pragma once
+#include <functional>
 #include <flatbuffers/flatbuffers.h>
 #include <gtest/gtest.h>
 
@@ -24,6 +25,8 @@
 #include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/regions/composite.h"
 #include "palladion/render/regions/counters.h"
+#include "palladion/render/shapes/shapes.h"
+#include "palladion/render/view3d/bodies.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/raster_outputs.h"
 #include "palladion/render/view3d/surfaces.h"
@@ -101,8 +104,10 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool ras
   register_today_kinds(r);
   exprnodes::register_kind(r);
   exprnodes::register_tape(r);
+  shapes::register_kind(r), shapes::register_shapes(r);
   register_engine_forms(r);
   register_graph_tuning(r);
+  register_bodies(r);
   register_view3d(r, ViewStorage::Stored, CountLinks::Granted, TileResolve::PerFrame, true, Layers::TileMemory);
   if (both_sorts) register_other_tail_sort(r);
   regions::register_composite(r);
@@ -159,6 +164,11 @@ struct Scene {
   bool overlay = false, translucent = false, empty = false, hills = false;
   bool back = false;     // a lit surface with two sides, seen from behind
   bool formula = false;  // three rings, two of them the same surface in two places
+  bool sampled = false;  // these read samples: no hit on them is moved (surfaces.h)
+  bool turned = false;   // their normals point inward, their u runs down along the grid, and both sides are drawn
+  bool sheet = false;    // one sheet of four samples a side, far larger than the picture, in place of them
+  bool crowd = false;    // before them forty out of sight, each with a kernel of its own
+  U finer = 1;           // so many times their samples, along each way
   bool glass = false;    // lit transparent things through the opaque ones, and before them two that no light is asked for
   float camera = 0;  // where the camera is on its way
   U steps = 1;
@@ -169,12 +179,17 @@ struct Scene {
   bool matte = false;  // no surface mirrors much
   U pile = 0;  // that many transparent cubes about one place, some of which let nothing through
   bool air = false;  // a glow, a cloud and a mist, of scene light and as it is shown
+  const std::function<void(scene::Draw3&)>* dress = nullptr;  // done to each lit draw
 };
 
 /// Lit and display-referred draws over one another, some mirrored, behind and past the frame's edge, over a background
 /// no half holds exactly.
 inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, const Scene& scene, U width, U height) {
   scene::DescriptionBuilder b;
+  const auto add = [&](scene::Draw3& d) {
+    if (scene.dress && d.domain == schema::RadiometricDomain::SceneReferred) (*scene.dress)(d);
+    b.draw3(d);
+  };
   scene::View v;
   v.background = {.13f, .27f, .41f};
   v.frame_size = {8.f * float(width) / float(height), 8.f};
@@ -221,7 +236,7 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
     d.double_sided = mesh == meshes.fan;
     d.translucent = translucent, d.glass = glass;
     d.entity = U(1 + x * 7 + 50);
-    b.draw3(d);
+    add(d);
   };
   if (!scene.empty) {
     put(meshes.cube, -1.8f, .4f, 0, 1.2f, .4f, true, {1.3f, .3f, -.2f, 1});  // held to 1 and 0
@@ -238,31 +253,48 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
     d.material = {{.6f, .6f, .3f, 1}, 0, scene.matte ? 1.f : .5f, {}};
     d.double_sided = true;
     d.entity = 77;
-    b.draw3(d);
+    add(d);
   }
   if (scene.hills) put(meshes.hills, .2f, -.3f, -1, 4.4f, .15f, true, {.7f, .65f, .5f, 1});
-  if (scene.formula)
-    for (const auto& [x, y, time, samples] : {std::tuple{-1.9f, -1.6f, .4f, 24u}, {2.2f, 1.4f, 1.9f, 33u}, {.4f, 1.7f, .4f, 24u}}) {
+  if (scene.crowd)
+    for (const auto& outputs : meshes.crowd) {
       scene::Draw3 d;
       d.kind = scene::Draw3::Kind::Kernel;
-      d.kernel = {meshes.ring, meshes.ring_outputs, 1, {}, samples, 17, {0, 1, 0, 1}};
+      d.kernel = {meshes.ring, outputs, 1, {}, 9, 9, {0, 1, 0, 1}};
+      d.kernel.params.assign(scene.steps, .4f);
+      d.model = {scene::Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -60, 1}};
+      d.domain = schema::RadiometricDomain::SceneReferred;
+      b.draw3(d);
+    }
+  if (scene.formula) {
+    std::vector rings{std::tuple{-1.9f, -1.6f, .4f, 24u}, {2.2f, 1.4f, 1.9f, 33u}, {.4f, 1.7f, .4f, 24u}};
+    if (scene.sheet) rings = {{0.f, 0.f, .4f, 4u}};
+    std::vector<U> outputs = scene.sheet ? meshes.sheet_outputs[scene.sampled] : scene.sampled ? meshes.sampled_outputs : meshes.ring_outputs;
+    if (scene.turned) std::swap(outputs[0], outputs[1]);
+    for (const auto& [x, y, time, samples] : rings) {
+      scene::Draw3 d;
+      d.kind = scene::Draw3::Kind::Kernel;
+      d.kernel = {scene.sampled ? meshes.sampled_ring : meshes.ring, outputs, 1, {}, (samples - 1) * scene.finer + 1, (scene.sheet ? 3 : 16) * scene.finer + 1, {scene.turned ? 1.f : 0.f, scene.turned ? 0.f : 1.f, 0, 1}};
       for (U k = 0; k < scene.steps; ++k) d.kernel.params.push_back(time + .1f * float(k));
       d.model = {scene::Mat4{1, 0, 0, 0, 0, .8f, .6f, 0, 0, -.6f, .8f, 0, x, y, 1.5f, 1}};
       d.domain = schema::RadiometricDomain::SceneReferred;
       d.material = {{.3f, .6f, .8f, 1}, .1f, .4f, {}};
-      d.entity = samples;
+      d.entity = samples, d.double_sided = scene.turned || scene.sheet;
       if (scene.images)
         for (const auto kind : schema::EnumValuesSurfaceMapKind()) {
+          if (kind > schema::SurfaceMapKind::Cut) break;  // not drawn yet
           scene::SurfaceMap m;
           m.kind = kind, m.image = meshes.pattern;
           m.to_image = {1, 0, 0, -1, 0, 1};
+          if (scene.sheet) m.to_image = {150, 0, 0, -150, 0, 1};
           m.wrap_u = m.wrap_v = schema::Spread::Repeat;
           if (kind == schema::SurfaceMapKind::Emission) d.material.emission = {.2f, .1f, .3f};
           d.material.roughness = 1;  // which the image takes to a quarter: no highlight that a hair's breadth moves
           if (kind != schema::SurfaceMapKind::Cut) d.maps.push_back(m);
         }
-      b.draw3(d);
+      add(d);
     }
+  }
   if (scene.translucent) put(meshes.cube, 0, 0, 2.f, .8f, .3f, true, {.5f, .5f, .5f, .4f}, 1, true);
   if (scene.glass) {
     put(meshes.hills, -.1f, .2f, .3f, 3.6f, .9f, true, {.3f, .6f, .8f, .35f}, 1, true);
@@ -319,12 +351,14 @@ struct Ask {
   bool wide = false;       // or by engine.shutter.lookup
   bool lit = false;        // the views are engine.lit3d's, all of the light arriving
   const char* transform = "AgX", *output = "sRGB";
+  schema::MovingPlaces places = schema::MovingPlaces::resting;
   std::vector<std::pair<std::string, A>> pools;  // of the views' lists, by the capacity's name
   std::string view;  // the member of engine.view3d to draw with, or the device's
   enum class Cards { Paths, Pictures, PicturesUnordered } cards = Cards::Paths;  // the last: each pixel puts them in order
   FinishBy finish;  // with it, a glow starts from the frame's first view
   const char* shutter = "shutter.lookup";  // the member of engine.shutter that the preset names
   std::function<Answer(const ProductRequest&)> store = [](const ProductRequest&) { return Answer::Keep; };
+  bool kernels = false;  // formulas are answered for by kernels of their own, as the masters have it
 };
 
 /// The linear plane without what its rows hold past the even width, which is unspecified.
@@ -372,13 +406,14 @@ struct Frame {
 inline void preset_of(const gpu::Device& d, const RegistrySnapshot& reg, const Ask& ask,
                       const std::vector<std::pair<std::string, A>>& extra, std::optional<ResolvedPreset>& out,
                       std::shared_ptr<const schema::PresetSettingsT>* settings = nullptr) {
-  auto p = builtin_preset("preview", reg);
+  auto p = builtin_preset(ask.kernels ? "master-1080p" : "preview", reg);
   ASSERT_TRUE(p);
   p->settings->output_width = ask.width;
   p->settings->output_height = ask.height;
   p->settings->shutter_steps = ask.steps;
   p->settings->samples_3d = 4;
   p->settings->view_transform = ask.transform;
+  p->settings->moving_places = ask.places;
   p->settings->output_transform = ask.output;
   if (ask.output != std::string("sRGB"))
     for (auto& line : p->class_preferences)
@@ -411,20 +446,20 @@ inline void learn_edges(const gpu::Device& d, const Ask& ask, const ResolvedPres
     capacities.learn({"engine.view3d", member, "edges", preset.key}, A(ask.width) * ask.height);
   if (ask.lit) {
     const A pixels = A(ask.width) * ask.height;
-    for (const char* member : {"lit.surfaces", "lit.surfaces.opaque"}) capacities.learn({kLit, member, "edges", preset.key}, pixels);
-    for (const char* kind : {kSurfaces, kDrawnSurfaces}) capacities.learn({kind, "surfaces.ids", "rest", preset.key}, 3 * pixels);
+    for (const std::string& member : {lit_implementation(d.deviceClass()), lit_implementation(d.deviceClass()) + ".opaque"}) capacities.learn({kLit, member, "edges", preset.key}, pixels);
+    for (const char* kind : {kSurfaces, kDrawnSurfaces}) capacities.learn({kind, surfaces_implementation(d.deviceClass()), "rest", preset.key}, 3 * pixels);
   }
   if (ask.wide) {
     const A pixels = A(ask.width + 256) * (ask.height + 256);
     capacities.learn({kWideLit, "lit.surfaces.wide", "edges", preset.key}, pixels);
-    for (const char* kind : {kWideSurfaces, kWideDrawnSurfaces, kWideUnderSurfaces}) capacities.learn({kind, "surfaces.ids", "rest", preset.key}, 3 * pixels);
+    for (const char* kind : {kWideSurfaces, kWideDrawnSurfaces, kWideUnderSurfaces}) capacities.learn({kind, surfaces_implementation(d.deviceClass()), "rest", preset.key}, 3 * pixels);
     capacities.learn({kShutterGlass, "shutter.glass", "edges", preset.key}, pixels);
   }
   for (const auto& [name, records] : ask.pools) {
     for (const std::string& member : {view, view + ".tile"}) capacities.learn({"engine.view3d", member, name, preset.key}, records);
     capacities.learn({kShutter, ask.shutter, name, preset.key}, records);
     capacities.learn({kShutterGlass, "shutter.glass", name, preset.key}, records);
-    capacities.learn({kLit, "lit.surfaces", name, preset.key}, records);
+    capacities.learn({kLit, lit_implementation(d.deviceClass()), name, preset.key}, records);
   }
 }
 
@@ -454,10 +489,14 @@ inline void build_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnap
   TodayRoots roots{{kind_of(ask.form)}, false, ask.ids, ask.two_views};
   roots.lit = ask.lit;
   if (desc->scene3) roots.cards_in_views = cards_in_views(*desc->scene3, pictures.get());
+  roots.bodies = [&](GraphBuilder& b, std::uint32_t step) { return add_bodies(b, *desc, step); };
+  roots.walk_of = [&](std::uint32_t body, std::uint32_t step) { return walk_of(*desc, body, step); };
   if (ask.two_views && ask.wide && shutter_draws(*desc, ask.width, ask.height)) roots.wide = {ask.width + 2 * producers.shutter->margin, ask.height + 2 * producers.shutter->margin};
   f.built = build_today(*desc, *reg, roots, {}, kept, drawn, {}, nullptr, ask.finish);
   ASSERT_TRUE(f.built.graph) << f.built.errors.at(0).message;
   producers.expressions = exprnodes::FrameData::make(*desc, exprnodes::Package::open(resources, exprnodes::surfaces_of({&desc, 1})));
+  const scene::Scene3* scene = desc->scene3.get();
+  if (auto samples = scene ? shapes::Residents::of(store, {&scene, 1}, resources, meshes.blobs, false) : nullptr) producers.shapes = shapes::FrameData::make(*scene, std::move(samples));
   f.data = std::make_shared<const regions::FrameContext>(desc, *settings, resources, producers);
   learn_edges(d, ask, *f.preset, f.capacities);
 }
@@ -516,7 +555,7 @@ inline void run(gpu::Device& d, gpu::trace::TraceDevice* trace, Frame& f, std::v
           const auto verdict = judge(*f.inst.instance, n, event.segment(), *raw);
           again |= verdict.retry;
           EXPECT_FALSE(verdict.reject);
-          for (const auto& [i, demand] : std::span(verdict.demands).first(verdict.count))
+          for (const auto& [i, demand] : verdict.demands)
             if (demands) demands->emplace_back(f.inst.instance->capacities.at(i).role, demand), f.capacities.learn(f.inst.instance->capacities.at(i), demand);
           const Work& w = f.inst.instance->works[j.work];
           for (const loop::RowCells& of : loop::kRowCells)

@@ -73,9 +73,10 @@ def test_brightness_is_said_like_any_number() -> None:
     scene.play(line.animate.set_brightness(.8), layer.animate.set_brightness(1))
     assert line.get_brightness() == .8
     scene.play(P.Transform(two[0], P.Star(brightness=.1)))
+    assert two[0].get_brightness() == .1
     comp = fb.ScenePackage.GetRootAs(container.read(scene.to_wire()).ir, 0).Composition()
     moved = [comp.Tracks(k) for k in range(comp.TracksLength()) if comp.Tracks(k).Property() == fb.PropertyId.Brightness]
-    assert sorted(comp.Nodes(t.Node()).KindType() for t in moved) == sorted([fb.NodeKind.Path2D, fb.NodeKind.Group, N.Morph.KIND])
+    assert sorted(comp.Nodes(t.Node()).KindType() for t in moved) == sorted([fb.NodeKind.Path2D, fb.NodeKind.Group, fb.NodeKind.Path2D])
 
 
 def test_a_colours_own_opacity_counts() -> None:
@@ -243,6 +244,10 @@ def test_a_blend_mode() -> None:
     assert [m.node.blend for m in P.VGroup(P.Square(), P.Circle()).set_blend("multiply")] == [fb.BlendMode.Multiply] * 2
     with pytest.raises(ValueError, match='"soft-light"|soft-light'):
         a.set_blend("burn")
+    for name, mode in (("hard-light", "HardLight"), ("color-dodge", "ColorDodge"), ("color-burn", "ColorBurn"), ("difference", "Difference"),
+                       ("exclusion", "Exclusion"), ("hue", "Hue"), ("saturation", "Saturation"), ("color", "Color"), ("luminosity", "Luminosity"),
+                       ("plus-lighter", "PlusLighter")):
+        assert P.Circle(blend=name).node.blend == getattr(fb.BlendMode, mode)
     with pytest.raises(NotImplementedError, match="does not change during the scene"):
         a.animate.set_blend("plus")
     scene = P.Scene()

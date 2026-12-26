@@ -22,6 +22,7 @@
 #include <optional>
 #include <span>
 
+#include "palladion/ir/blobs.h"
 #include "palladion/ir/build.h"
 #include "palladion/ir/diagnostics.h"
 
@@ -97,6 +98,9 @@ struct BlobEntry {
 
 /// The store path of a blob: `<root>/sha256/<2 hex>/<64 hex>` (C6's local layout).
 std::filesystem::path blob_path(const std::filesystem::path& root, const std::string& id);
+
+/// The blobs in the store at `root`, for whoever draws from them: each mapped, and hashed when it is first read whole.
+std::shared_ptr<const ir::Blobs> blobs_at(const std::filesystem::path& root);
 
 /// Every blob the package names, in its table's (digest) order, looked up in the store
 /// at `root` (none present when `root` is empty).

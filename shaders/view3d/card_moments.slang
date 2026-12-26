@@ -3,6 +3,7 @@
 //   csCardRanks   where among the cards that lies which a view shows, by pixel and by tile; csCardRanksUnder: in the tiles
 //                 that the layer under its nearest surfaces is drawn in
 //   csCardLight   the cards' own light, where all of them lie over what the views show (regions/shutter.slang says where)
+import palladion.gpu.push;
 #include "half16.slang"
 #include "palladion/msaa.slang"
 #include "draw_code.slang"
@@ -106,6 +107,7 @@ void csCardBins(uint3 t : SV_DispatchThreadID) {
 
 struct RankPush {
     Cards* cards;
+    [MayBeNullIn("csCardRanks")]
     uint* tiles;     // those that the dispatch is for (x | y << 16); csCardRanks: or null for all
     uint2 size;      // px of the view
     uint view;       // the third is the first one without its nearest surfaces
@@ -226,7 +228,7 @@ void csCardRanksUnder(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
 // their raster's depth.
 struct GivenRankPush {
     Cards* cards;
-    uint* tiles;      // as RankPush's
+    [MayBeNull] uint* tiles;  // as RankPush's
     uint4* samples;   // the stored view's, four to a record
     uint2 size;
     uint view;

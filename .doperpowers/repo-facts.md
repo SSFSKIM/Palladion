@@ -77,8 +77,7 @@ requirements and never relaxes a plan.
     only the loop can draw (a gradient, a group that shows as one, a blend mode) has its
     `render` and `keys` by the loop as well. `present`: the
     present renderer. `loop`: the loop alone, whose refusal is an error, and `render` and `keys`
-    are the loop's too, while `encode` is refused there: these three are the present renderer's
-    where the variable isn't `loop`. So the
+    are the loop's too: these two are the present renderer's where the variable isn't `loop`. So the
     render key that `frame` prints isn't the one `keys` gives; its `renderer` says who drew.
     The loop keeps no frame cache. One daemon serves unset and
     `present`; `loop` has its own, by its socket's name, and `palladion daemon status` and
@@ -88,10 +87,16 @@ requirements and never relaxes a plan.
     encoders' surfaces. `PALLADION_GPU_ADAPTER` picks its device
     by a part of the name; Mesa's CPU driver is taken only so (`llvmpipe`, with
     `VK_DRIVER_FILES=$PALLADION_LAVAPIPE_ICD`).
+  - `PALLADION_REQUIRE_GPU=1` on every GPU suite run by hand: without it a suite whose device doesn't open skips all of its
+    tests and exits 0. On Metal validation is asked for unless told otherwise, and then needs `MTL_DEBUG_LAYER=1` and
+    `MTL_SHADER_VALIDATION=1`; with `PALLADION_GPU_API_VALIDATION_ONLY=1` the first alone, which the lit view needs, since
+    the shader validation doubles a kernel's threadgroup memory past what Metal allows.
   - `PALLADION_MARKS=1`, for a hung GPU on Vulkan (`cpp/gpu`; Metal ignores it): as the stall watchdog
     ends the process it first prints, for each submission outstanding on the device, the dispatch, draw,
     copy or fill the device had not finished and its neighbours. Each of them then writes a timestamp, so
     set it for a diagnosis, never for a timed run. `cpp/gpu/src/watchdog.h` (`marksAsked`) says more.
+  - `PALLADION_GPU_FIGURES=1`, for a slow kernel on Vulkan: a line for each pipeline built, with its registers
+    and what the driver spilled. `docs/gpu-figures.md` says how to read them and what to try.
 - Release `ctest` runs with `PALLADION_SELF_CHECK=1` (the test preset sets it; debug and
   sanitizer builds have it always): every snapshot is checked in full where it is produced,
   and every canonical encoding the frame key's plan writes is compared with the reflective
@@ -256,6 +261,8 @@ requirements and never relaxes a plan.
   - The hosted check `premerge (linux)` runs the role's premerge on parallel runners, its lanes
     (`ci_lanes` in `ci/hosts.toml`), and its last job passes only when the lanes together ran all
     of it (`tools/gate ci-verify`). A new premerge job on `linux` joins the lane without `jobs`.
+    A landing's pull request keeps what its runs compile, on both hosted platforms and also when a run fails or is
+    superseded, so its next run compiles only what changed; its branch is known by its name, `c1/<nn>-landing`.
     Rerun one lane locally with `tools/gate run premerge --host linux --as linux --skip-consumers
     --no-remote --lane <lane> [--shard K/N]`. `unit` and `unit-sanitize` run there in shards:
     their ctest goes through `tools/lib/shard.py` and their pytest takes `--shard`, which run the
@@ -399,6 +406,11 @@ requirements and never relaxes a plan.
   directly. A benchmark that submits single GPU passes and waits between them adds `--hold-clocks`
   on an NVIDIA host: the driver lowers an idle GPU's clocks, and such passes then time up to ten
   times too slow.
+- A film's frames follow one another without a pause, and then the L4 meets its power limit (some
+  70 W) and lowers its clock to about 1.4 GHz whatever was asked for. So a film can take half again
+  as long as its single frames say, and a pass that does less work gains more there than one that
+  does the same work more at once. A claim about films comes from a whole film, with the card's
+  load, clock and power beside it.
 - A GPU job that is not timed goes to the L4 kept for those (`MACHINES.md`, above), through
   `~/bin/l4-run` there. It runs jobs side by side by the cores and memory they state, tells
   afterwards what a job used, and exits 75 when the card failed meanwhile, whosever program did

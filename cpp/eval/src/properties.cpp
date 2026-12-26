@@ -1,7 +1,10 @@
 #include "palladion/eval/properties.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <functional>
+#include <type_traits>
 
 namespace palladion::eval {
 
@@ -13,8 +16,8 @@ using P = schema::PropertyId;
 // with no fill (Manim's VMobject), a mid-grey dielectric, a white light of unit
 // strength, a 45-degree perspective camera and an orthographic one 8 units high
 // (Manim's frame), clip planes at 0.1 and 1000 m, exposure 0 EV; a tracker at 0, no
-// stroke scaling, a path's whole visible range, no dash offset, a morph at its
-// source. Geometry has no components: only a warp clip writes it (C3 AD8). A glyph
+// stroke scaling, a path's whole visible range, no dash offset. Geometry has no
+// components: only a warp clip writes it (C3 AD8). A glyph
 // draws its own item, choice 0 (C3 AD9). A paint rank of 0: node order decides. A lamp of one
 // lumen, a sky white at the horizon and below it. No skew, and the node's own place in the paint order. A layer plain
 // flat, of no distance, as bright as drawn; a lens with no aperture, sharp at 20 units. Visible, Choice, Order and
@@ -48,7 +51,6 @@ constexpr PropertyInfo kRows[] = {
     {P::TrimStart, "trim_start", 1, {0}},
     {P::TrimEnd, "trim_end", 1, {1}},
     {P::DashOffset, "dash_offset", 1, {0}},
-    {P::MorphProgress, "morph_progress", 1, {0}},
     {P::Geometry, "geometry", 0, {}},
     {P::Choice, "choice", 1, {0}, true},
     {P::PaintRank, "paint_rank", 1, {0}},
@@ -94,21 +96,43 @@ constexpr PropertyInfo kRows[] = {
     {P::TintLights, "tint_lights", 3, {0, 0, 0}},
     {P::FilmGrain, "film_grain", 1, {0}},
     {P::Exposure, "exposure", 1, {0}},
+    {P::LampRadius, "lamp_radius", 1, {0}},
+    {P::ConeAngle, "cone_angle", 1, {6.283185307179586}},
+    {P::ConeSoftness, "cone_softness", 1, {0}},
+    {P::LightSpecular, "light_specular", 1, {1}},
+    {P::LightDiffuse, "light_diffuse", 1, {1}},
+    {P::Specular, "specular", 1, {1}},
+    {P::Coat, "coat", 1, {0}},
+    {P::CoatRoughness, "coat_roughness", 1, {0}},
+    {P::Anisotropy, "anisotropy", 1, {0}},
+    {P::AnisotropyTurn, "anisotropy_turn", 1, {0}},
+    {P::Sheen, "sheen", 3, {0, 0, 0}},
+    {P::SheenRoughness, "sheen_roughness", 1, {0.3}},
+    {P::CutColor, "cut_color", 3, {0, 0, 0}},
+    {P::LightShadowed, "light_shadowed", 1, {0}},
+    {P::PlaneTurn, "plane_turn", 4, {0, 0, 0, 1}},
+    {P::Glare, "glare", 1, {0}},
+    {P::Vignette, "vignette", 1, {0}},
+    {P::MotionBlur, "motion_blur", 1, {1}},
+    {P::ScaleRange, "scale_range", 2, {0, 1}},
+    {P::Age, "age", 1, {1}},
 };
 
-constexpr bool in_order() {
-  for (std::size_t i = 0; i < std::size(kRows); ++i)
-    if (std::size_t(kRows[i].id) != i) return false;
-  return true;
-}
-static_assert(in_order(), "one row per PropertyId, in id order");
-static_assert(std::size(kRows) == std::size_t(schema::PropertyId::MAX) + 1, "every PropertyId has a row");
+// Its place in kRows plus one, or 0: some ids have no property (package.fbs PropertyId).
+constexpr auto kRowOf = [] {
+  std::array<std::uint8_t, std::size_t(P::MAX) + 1> at{};
+  for (std::size_t i = 0; i < std::size(kRows); ++i) at[std::size_t(kRows[i].id)] = std::uint8_t(i + 1);
+  return at;
+}();
+static_assert(std::ranges::is_sorted(kRows, std::less{}, &PropertyInfo::id) && std::ranges::count_if(kRowOf, [](auto at) { return at != 0; }) == std::ssize(kRows),
+              "one row per PropertyId, in id order");
+static_assert(std::size(kRows) == std::extent_v<std::remove_reference_t<decltype(schema::EnumValuesPropertyId())>>, "every PropertyId has a row");
 
 }  // namespace
 
 const PropertyInfo* property_info(schema::PropertyId id) {
   const auto i = std::size_t(id);
-  return i < std::size(kRows) ? &kRows[i] : nullptr;
+  return i >= std::size(kRowOf) || !kRowOf[i] ? nullptr : &kRows[kRowOf[i] - 1];
 }
 
 std::span<const PropertyInfo> properties() { return kRows; }
@@ -169,7 +193,7 @@ std::array<double, 4> compose_rotations(const std::array<double, 4>& base, const
 
 void tween_value(schema::PropertyId id, std::span<const double> from, std::span<const double> to, double r,
                  std::span<double> out) {
-  if (id != P::Rotation) {
+  if (!is_turn(id)) {
     for (std::size_t j = 0; j < out.size(); ++j) out[j] = from[j] + ((to[j] - from[j]) * r);
     return;
   }

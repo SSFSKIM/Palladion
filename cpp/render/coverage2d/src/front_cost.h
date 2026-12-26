@@ -15,7 +15,8 @@ namespace palladion::render::coverage2d::parts {
 
 enum Kernel : uint32_t { BinDraws, BinPrep, BinCurves, BinCount, BinRows, BinScan, BinPlace, Records, FineOne, FineBatch, FineAny, FlatIds, kKernels,
                          // The further ones of steps that fold.
-                         FoldTiles = kKernels, FoldDeep, CoverDraws, CoverPixels, CoverDeep, LayTiles, Edged, EdgedComplex, Few, FewComplex, Many, ManyComplex, DrawnPaint, DrawnComplex, PicturePlaces, kAllKernels,
+                         FoldTiles = kKernels, FoldDeep, CoverDraws, CoverPixels, CoverDeep, LayTiles, Edged, EdgedComplex, Few, FewComplex, Many, ManyComplex, DrawnPaint, DrawnComplex, PicturePlaces,
+                         FoldAny, RunsDraws, RunsCount, RunsRows, RunsPlace, kAllKernels,
                          PackLayer = kAllKernels, GatherReport };  // a layer's node's and that of several pictures, their last pipelines
 
 // Counts of an upload that the prices name: groups of 64 lanes along the axis that a pass is cut on, and work.

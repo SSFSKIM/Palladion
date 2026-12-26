@@ -324,6 +324,29 @@ TEST(Compare, DecodeAndCompare) {
   EXPECT_TRUE(decode_compare(src, A, false).bit_exact);
 }
 
+// P010: ten bits at the top of each 16-bit sample, chroma interleaved by samples. Four codes off count as one of 8 bits.
+TEST(Compare, TenBitPlanes) {
+  const int W = 4, H = 2;
+  std::vector<uint16_t> codes = {64, 1023, 512, 500, 100, 200, 300, 400, 512, 700, 40, 960};  // 8 luma, then Cb Cr Cb Cr
+  const auto frames = [&](const char* name) {
+    std::vector<uint8_t> bytes;
+    for (uint16_t c : codes) bytes.insert(bytes.end(), {uint8_t((c << 6) & 255), uint8_t(c >> 2)});
+    write_raw(tmp(name), bytes.data(), bytes.size());
+    return read_yuv_frames(tmp(name), W, H, YuvLayout::P010);
+  };
+  const auto a = frames("a.p010");
+  codes[1] -= 4;  // luma
+  codes[11] += 8;  // the last Cr
+  const auto b = frames("b.p010");
+  ASSERT_EQ(a.size(), 1u);
+  EXPECT_TRUE(decode_compare(a, a, false).bit_exact);
+  const DecodeCompare d = decode_compare(a, b, false);
+  EXPECT_DOUBLE_EQ(d.frames[0].own_mse[0], 1.0 / 8);
+  EXPECT_EQ(d.frames[0].own_mse[1], 0.0);
+  EXPECT_DOUBLE_EQ(d.frames[0].own_mse[2], 4.0 / 2);
+  EXPECT_THROW(decode_compare(a, b, false, 0, 0, true), std::runtime_error);
+}
+
 // Identity is per plane: a stale chroma plane is caught though luma is right.
 TEST(Compare, StaleChromaPlaneIsCaught) {
   const int W = 16, H = 8;

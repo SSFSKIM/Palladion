@@ -8,7 +8,7 @@
 #include "../tier1/half16.slang"
 
 struct Stack {
-    uint* paints;        // the layers' rows, the front one last, then the base's, then their places
+    uint* paints;        // the layers' rows, the front one last, then the base's, then their places; `under` last
     uint64_t* products;  // where they are: of each run, the lowest first, its overlay's pixels and tiles; then each layer
     uint4* pixels;       // the overlay's: a stored tile's 256 places are together (an opaque one's, by halves)
     uint4* records;      // the overlay's: one a tile
@@ -20,7 +20,7 @@ struct Stack {
     uint layers;
     uint runs;
     uint base;           // 1 + the row that the first of them lies on; 0: on nothing
-    uint4 under;         // by run, how many of the layers lie under it
+    uint under;          // the word of `paints` from which on it says by run how many of the layers lie under it
 };
 [[vk::push_constant]] ConstantBuffer<Stack> g;
 
@@ -71,7 +71,7 @@ void stackTile<let SIDE : uint, let TURNS : bool, let RUNS : bool>(uint3 group, 
     bool stored = false, opaque = false;  // of the tile: its pixels may differ; nothing below shows
     uint run = RUNS ? g.runs : 0u;
     for (uint end = g.layers;;) {
-        if (RUNS && run != 0u && end == g.under[run - 1u]) {
+        if (RUNS && run != 0u && end == g.paints[g.under + run - 1u]) {
             --run;
             uint4* drawn = (uint4*)g.products[2u * run];
             const uint4 was = ((uint4*)g.products[2u * run + 1u])[tile];
@@ -94,7 +94,7 @@ void stackTile<let SIDE : uint, let TURNS : bool, let RUNS : bool>(uint3 group, 
         if (end == 0u) break;
         if (lane == 0u) sLive = 0u, sOpen = 0u;
         GroupMemoryBarrierWithGroupSync();
-        const uint k = lane / each, here = min(RUNS && run != 0u ? end - g.under[run - 1u] : end, most);
+        const uint k = lane / each, here = min(RUNS && run != 0u ? end - g.paints[g.under + run - 1u] : end, most);
         if (k < here) {
             const Row row = rowOf(end - 1u - k);
             uint4* place = placeOf(row);
