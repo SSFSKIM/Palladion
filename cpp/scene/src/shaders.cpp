@@ -8,7 +8,9 @@
 #include <set>
 #include <string_view>
 
+#include "lease.h"
 #include "palladion/eval/shaders.h"
+#include "palladion/ir/light.h"
 #include "palladion/scene/hashes.h"
 #include "palladion/scene/shaders.h"
 
@@ -47,9 +49,9 @@ std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagno
     return at = std::move(p);
   };
   const auto place = [&](std::uint32_t node) { return std::uint32_t(std::find(nodes.begin(), nodes.end(), node) - nodes.begin()); };
-  std::map<std::uint32_t, std::uint32_t> lamps;  // the scene's suns and panels, counted from 1
+  std::map<std::uint32_t, std::uint32_t> lamps;  // the scene's lamps, counted from 1
   for (std::uint32_t i = 0; i < comp.nodes()->size(); ++i)
-    if (const S::Light* l = comp.nodes()->Get(i)->kind_as_Light(); l && (l->kind() == S::LightKind::Directional || l->kind() == S::LightKind::Rectangle)) lamps.emplace(i, std::uint32_t(lamps.size() + 1));
+    if (const S::Light* l = comp.nodes()->Get(i)->kind_as_Light(); l && ir::is_lamp(l->kind())) lamps.emplace(i, std::uint32_t(lamps.size() + 1));
   for (const std::uint32_t i : nodes) {
     const S::Shader& s = *comp.nodes()->Get(i)->kind_as_Shader();
     const std::int64_t row = eval::baked_shader(*e.pkg, i);
@@ -61,7 +63,7 @@ std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagno
     p.node = i;
     ShaderCall& c = p.fixed;
     c.point = s.point();
-    c.shader = std::uint32_t(row);
+    c.shader = std::uint32_t(row), c.uses_base = (e.pkg->baked()->shaders()->Get(std::uint32_t(row))->reads() & eval::kUsesBase) != 0;
     c.program = shader_program_hash(hash_of(s.source()), text(s.type_name()), hash_of(build->module_()), text(build->compiler()));
     c.seed = shader_seed(hash_of(s.source()), text(s.type_name()));
     c.format = s.format(), c.width = s.width(), c.height = s.height();
@@ -81,10 +83,13 @@ std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagno
             p.grids.push_back({field_of(t->node()), t->column(), std::uint32_t(c.textures.size())});
             c.textures.resize(c.textures.size() + kFieldTextures);
             p.made.resize(c.textures.size(), -1);
+          } else if (text(t->field()) == name && t->column() != 0xFFFFFFFFu) {  // a table: the one sample there is of it
+            c.textures.push_back({{}, nullptr, field_of(t->node())->sample(t->column(), 0)});
+            p.made.push_back(-1);
           } else if (text(t->field()) == name) {
             const bool footage = !t->image() && e.nodes[t->node()].footage;
             if (footage) p.footage.push_back({std::uint32_t(c.textures.size()), t->node()});
-            c.textures.push_back({t->image() ? hash_of(t->image()) : Hash{}, nullptr});
+            c.textures.push_back({t->image() ? hash_of(t->image()) : Hash{}, nullptr, nullptr});
             p.made.push_back(t->image() || footage ? -1 : std::int32_t(place(t->node())));
           }
       } else {
@@ -92,7 +97,8 @@ std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagno
         p.values.resize(first + f->elements());
         for (const std::uint32_t n : e.nodes[i].children)
           if (const S::ShaderValue* v = comp.nodes()->Get(n)->kind_as_ShaderValue(); v && text(v->field()) == name)
-            p.values[first + v->element()] = {n, f->type(), f->size(), f->range() != nullptr, f->range() ? f->range()->x() : 0, f->range() ? f->range()->y() : 0};
+            for (std::uint32_t k = 0, rows = eval::is_whole_array(*f, v->size()) ? v->size() : 1; k < rows; ++k)
+              p.values[first + v->element() + k] = {n, std::uint8_t(k), f->type(), f->size(), f->range() != nullptr, f->range() ? f->range()->x() : 0, f->range() ? f->range()->y() : 0};
       }
     }
   }
@@ -104,6 +110,15 @@ std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagno
 std::int64_t ShaderPlan::place(std::uint32_t node) const {
   const auto at = std::ranges::find(shaders, node, &ShaderPrep::node);
   return at == shaders.end() ? -1 : at - shaders.begin();
+}
+
+std::array<std::uint32_t, 2> ShaderPlan::words(std::uint32_t node, std::uint32_t value) const {
+  std::uint32_t at = 0;
+  for (const ShaderPrep::Value& v : shaders[std::size_t(place(node))].values) {
+    if (v.node == value) return {at, v.size};
+    at += v.size;
+  }
+  return {at, 0};
 }
 
 std::shared_ptr<const FieldSample> FieldPrep::sample(std::uint32_t column, std::uint32_t k) const {
@@ -137,7 +152,7 @@ struct Calls {
     bool finite = true;
     for (const ShaderPrep::Value& v : p.values)
       for (std::uint32_t x = 0; x < v.size; ++x) {
-        double given = value(v.node, S::PropertyId::ShaderElement, x);
+        double given = value(v.node, S::PropertyId::ShaderElement, v.from + x);
         finite = finite && std::isfinite(given) && (v.type != S::ShaderFieldType::Float || std::isfinite(float(given)));
         if (v.held) given = std::isnan(given) ? v.low : std::clamp(given, v.low, v.high);  // the checker counted loops by it
         c->values.push_back(std::isfinite(given) ? eval::field_bits(v.type, given) : 0);
@@ -214,14 +229,300 @@ namespace palladion::scene {
 
 namespace S = schema;
 
+namespace {
+
+using detail::ShaderPlan;
+using detail::ShaderPrep;
+
+/// The numbers that a scene's shaders are called with at an instant, and nothing else of the scene.
+class ShaderValues {
+ public:
+  ShaderValues(const eval::SceneEvaluator::Impl& e, const ShaderPlan& plan) : e_(e) {
+    using P = S::PropertyId;
+    std::set<std::pair<std::uint32_t, P>> read;  // what a call is made of (Calls)
+    for (const ShaderPrep& p : plan.shaders) {
+      read.insert({p.node, P::Visible}), read.insert({p.node, P::ShaderReach});
+      for (const ShaderPrep::Value& v : p.values) read.insert({v.node, P::ShaderElement});
+      for (const ShaderPrep::Grid& g : p.grids) read.insert({g.field->node, P::SampleTime});
+      for (const auto& f : p.footage) read.insert({f.second, P::SampleTime});
+    }
+    const auto gives = [&](const eval::EvalStep& s) { return s.kind == eval::EvalStep::Kind::Property && read.contains({s.node, s.property}); };
+    if (!e.clip_graph) {
+      for (std::uint32_t s = 0; s < e.order.size(); ++s)
+        if (gives(e.order[s])) steps_.push_back(s);
+      return;
+    }
+    const eval::ReadGraph& graph = e.clip_graph->steps();
+    std::vector<std::uint32_t> stack;
+    std::vector<bool> had(graph.order.size());
+    for (std::uint32_t s = 0; s < graph.order.size(); ++s)
+      if (gives(graph.order[s])) stack.push_back(s);
+    while (!stack.empty()) {
+      const std::uint32_t s = stack.back();
+      stack.pop_back();
+      if (had[s]) continue;
+      had[s] = true;
+      if (e.order_of[s] >= 0) steps_.push_back(std::uint32_t(e.order_of[s]));
+      stack.insert(stack.end(), graph.waits[s].begin(), graph.waits[s].end());
+    }
+    std::ranges::sort(steps_);
+  }
+
+  /// `take` with the numbers at `time`.
+  void at(std::int64_t time, const std::function<void(const detail::PropertyAt&)>& take) const {
+    eval::Lease lease(e_, time, {}, 0);
+    {
+      const eval::StepScene view(lease.scene());
+      for (const std::uint32_t s : steps_) lease.touch(e_.order[s].node), e_.run_step(view, s, time, {});
+    }
+    take([&](std::uint32_t node, S::PropertyId id, std::uint32_t x) { return lease.scene().nodes[node][id][x]; });
+  }
+
+  /// The frames of the first `last` + 1 worth asking about: the ends of the scene and some between, and each clip that a
+  /// number follows as it begins and ends, just before, and at seven places inside. No more than `most` of them.
+  std::vector<std::int64_t> frames(std::int64_t last, std::size_t most) const {
+    std::set<std::int64_t> all;
+    const auto add = [&](std::int64_t frame) { all.insert(std::clamp<std::int64_t>(frame, 0, last)); };
+    constexpr std::int64_t kEven = 32;
+    for (std::int64_t k = 0; k <= kEven; ++k) add(last * k / kEven);
+    std::set<std::pair<std::uint32_t, std::int32_t>> tracks;  // each with the domain in whose time its clips are (eval/own_time.h)
+    for (const std::uint32_t s : steps_)
+      if (const eval::EvalStep& step = e_.order[s]; step.kind == eval::EvalStep::Kind::Property)
+        tracks.insert({e_.domains.empty() ? 0 : e_.domain_of[step.node], e_.nodes[step.node].track[std::size_t(step.property)]});
+    std::map<std::uint32_t, std::set<std::int64_t>> instants;
+    for (const auto& [domain, t] : tracks) {
+      if (t < 0) continue;
+      auto& of = instants[domain];
+      const auto& [ends, moving, stepping] = e_.static_plan.tracks[std::size_t(t)];
+      of.insert(ends.begin(), ends.end());
+      for (const auto* spans : {&moving, &stepping})
+        for (const auto& [from, to] : *spans)
+          for (int k = 1; k < 8; ++k) of.insert(from + (to - from) / 8 * k);
+      for (const std::int64_t b : ends)
+        if (!domain) add(e_.grid.frame_at(b) - 1);
+    }
+    for (const auto& [domain, of] : instants)
+      if (domain) passed(domain, of, last, add);
+      else
+        for (const std::int64_t t : of) add(e_.grid.frame_at(t));
+    std::vector<std::int64_t> out(all.begin(), all.end());
+    if (out.size() <= most) return out;
+    std::vector<std::int64_t> some;
+    for (std::size_t k = 0; k < most; ++k) some.push_back(out[k * (out.size() - 1) / (most - 1)]);
+    return some;
+  }
+
+ private:
+  /// The frames in which a domain's time comes to or past each of `instants` of it, forwards or back, and those just before: of
+  /// a layer that is late, runs at a pace of its own or goes round.
+  void passed(std::uint32_t domain, const std::set<std::int64_t>& instants, std::int64_t last, const std::function<void(std::int64_t)>& add) const {
+    std::map<std::int64_t, std::int64_t> had;
+    const auto time = [&](std::int64_t frame) {
+      const auto [at, fresh] = had.try_emplace(frame);
+      if (fresh) {
+        eval::Lease lease(e_, e_.grid.frame_start(frame), {}, 0);
+        at->second = e_.domain(lease.scene(), domain).time;
+      }
+      return at->second;
+    };
+    constexpr std::int64_t kLooks = 256;
+    constexpr std::size_t kMost = 4096;
+    for (std::int64_t k = 0; k < kLooks; ++k) {
+      const std::int64_t a = last * k / kLooks, b = last * (k + 1) / kLooks;
+      if (a == b) continue;
+      const auto [low, high] = std::minmax({time(a), time(b)});
+      for (auto t = instants.upper_bound(low); t != instants.end() && *t <= high && had.size() < kMost; ++t) {
+        std::int64_t before = a, after = b;
+        while (after - before > 1) {
+          const std::int64_t middle = before + (after - before) / 2;
+          ((time(middle) >= *t) == (time(a) >= *t) ? before : after) = middle;
+        }
+        add(before), add(after);
+      }
+    }
+  }
+
+  const eval::SceneEvaluator::Impl& e_;
+  std::vector<std::uint32_t> steps_;
+};
+
+/// A shader that nothing else in the scene reads, and every different call of it that was met.
+struct Root {
+  struct Met {
+    std::int64_t frame;
+    std::shared_ptr<const ShaderCall> call;
+  };
+  std::vector<Met> met;
+  std::set<Hash> had;
+};
+
+void numbers_of(const ShaderPlan& plan, std::uint32_t k, const ShaderCall& c, std::vector<float>& out) {
+  std::size_t at = 0;
+  for (const ShaderPrep::Value& v : plan.shaders[k].values)
+    for (std::uint32_t x = 0; x < v.size; ++x, ++at) {
+      const std::uint32_t w = c.values[at];
+      out.push_back(v.type == schema::ShaderFieldType::Float ? std::bit_cast<float>(w) : v.type == schema::ShaderFieldType::Int ? float(std::int32_t(w)) : float(w));
+    }
+  out.push_back(c.reach);
+  for (std::size_t t = 0; t < plan.shaders[k].made.size(); ++t)
+    if (plan.shaders[k].made[t] >= 0) numbers_of(plan, std::uint32_t(plan.shaders[k].made[t]), *c.textures[t].made, out);
+}
+
+/// Up to `most` of a root's calls, each the one least like those before it: the first is the first met, and any number of
+/// them from there is spread over what the scene does with the shader. Two are as far apart as the number that differs most
+/// between them, as a part of all it goes through; and a little apart by their time, which tells those that differ in what
+/// is no number here.
+std::vector<std::shared_ptr<const ShaderCall>> spread(const ShaderPlan& plan, std::uint32_t k, const Root& root, std::size_t most) {
+  const std::size_t n = root.met.size();
+  std::vector<std::shared_ptr<const ShaderCall>> out;
+  if (n <= 1 || most <= 1) {
+    if (n) out.push_back(root.met[0].call);
+    return out;
+  }
+  std::vector<std::vector<float>> all(n);
+  for (std::size_t i = 0; i < n; ++i) numbers_of(plan, k, *root.met[i].call, all[i]);
+  constexpr std::size_t kMostNumbers = 256;  // of those that move: of a long table of them, some
+  std::vector<std::array<float, 2>> moves;   // the least of each and its whole way
+  std::vector<std::size_t> which;
+  for (std::size_t x = 0; x < all[0].size(); ++x) {
+    float low = all[0][x], high = low;
+    for (const auto& v : all) low = std::min(low, v[x]), high = std::max(high, v[x]);
+    if (high > low) which.push_back(x), moves.push_back({low, high - low});
+  }
+  const std::size_t step = which.size() / kMostNumbers + 1;
+  const double life = double(std::max<std::int64_t>(root.met[n - 1].frame - root.met[0].frame, 1));
+  const auto apart = [&](std::size_t a, std::size_t b) {
+    double d = 0.1 * std::fabs(double(root.met[a].frame - root.met[b].frame)) / life;
+    for (std::size_t w = 0; w < which.size(); w += step) d = std::max(d, std::fabs(double(all[a][which[w]] - all[b][which[w]])) / double(moves[w][1]));
+    return d;
+  };
+  std::vector<double> near(n, std::numeric_limits<double>::infinity());
+  for (std::size_t next = 0; out.size() < most;) {
+    out.push_back(root.met[next].call);
+    near[next] = -1;
+    for (std::size_t i = 0; i < n; ++i)
+      if (near[i] >= 0) near[i] = std::min(near[i], apart(next, i));
+    next = std::size_t(std::ranges::max_element(near) - near.begin());
+    if (near[next] < 0) break;
+  }
+  return out;
+}
+
+/// The numbers that the copies of a surface give its shader by their rows (Copied::params), as some of the rows have them.
+class RowValues {
+ public:
+  RowValues(const eval::SceneEvaluator::Impl& e, const ShaderPlan& plan) : e_(e), plan_(plan) {
+    for (const eval::NodePrep& p : e.nodes) {
+      if (p.shader < 0 || p.copied < 0) continue;
+      Worn w{std::uint32_t(p.copied), p.child, {}};
+      const std::uint32_t shader = std::uint32_t(p.shader);
+      for (const ShaderPrep::Value& v : plan.shaders[std::size_t(plan.place(shader))].values)
+        if (const std::uint32_t column = e.rows->own(v.node, S::PropertyId::ShaderElement); column != eval::kNone) w.values.push_back({v, plan.words(shader, v.node)[0], column});
+      auto& all = worn_[shader];
+      if (!w.values.empty() && std::ranges::none_of(all, [&](const Worn& o) { return o.copies == w.copies && o.child == w.child; })) all.push_back(std::move(w));
+    }
+    std::erase_if(worn_, [](const auto& w) { return w.second.empty(); });
+  }
+  bool of(std::uint32_t shader) const { return worn_.contains(shader); }
+
+  /// `take` with what `call` of the shader is for the first and the last of the rows that show it in `scene`,
+  /// and for some between, others for each `turn`.
+  void at(std::uint32_t shader, const ShaderCall& call, const eval::EvaluatedScene& scene, std::uint32_t turn, const std::function<void(std::shared_ptr<const ShaderCall>)>& take) const {
+    constexpr std::uint32_t kRows = 8, kLooks = 64;
+    for (const Worn& w : worn_.at(shader)) {
+      const S::Copies& c = *e_.pkg->composition()->nodes()->Get(w.copies)->kind_as_Copies();
+      const std::uint32_t rows = e_.rows->table(c.table())->rows();
+      const auto [time, reads] = e_.taken_by(w.copies, scene);
+      const eval::RowTables::Instant now{time, reads};
+      const auto number = [&](std::uint32_t column, std::uint32_t row, std::span<double> out) { return e_.rows->value(c.table(), column, row, now, out); };
+      std::set<std::uint32_t> had;
+      const auto tried = [&](std::uint32_t row) {
+        double one = 0;
+        std::array<double, 4> v{};
+        if (!had.insert(row).second || (c.shown() != eval::kNone && !(number(c.shown(), row, {&one, 1}) && one != 0))) return false;
+        if (c.which() != eval::kNone ? !(number(c.which(), row, {&one, 1}) && std::floor(one + 0.5) == w.child) : w.child != 0) return false;
+        auto o = std::make_shared<ShaderCall>(call);
+        for (const auto& [to, word, column] : w.values) {
+          if (!number(column, row, std::span(v).first(e_.rows->width(c.table(), column)))) return false;
+          for (std::uint32_t x = 0; x < to.size; ++x) {
+            if (!std::isfinite(v[x])) return false;  // as a row does that has no such number
+            o->values[word + x] = eval::field_bits(to.type, to.held ? std::clamp(v[x], to.low, to.high) : v[x]);
+          }
+        }
+        seal(*o);
+        take(std::move(o));
+        return true;
+      };
+      if (!rows) continue;
+      std::uint32_t met = tried(0);
+      met += tried(rows - 1);
+      for (std::uint32_t k = 0; k < kLooks && met < kRows && had.size() < rows; ++k) {
+        const double part = 0.6180339887498949 * (double(turn) * kLooks + k + 1);
+        met += tried(std::min(rows - 1, std::uint32_t((part - std::floor(part)) * rows)));
+      }
+    }
+  }
+
+ private:
+  struct Worn {
+    std::uint32_t copies, child;
+    struct Value {
+      ShaderPrep::Value to;
+      std::uint32_t word, column;
+    };
+    std::vector<Value> values;
+  };
+  const eval::SceneEvaluator::Impl& e_;
+  const ShaderPlan& plan_;
+  std::map<std::uint32_t, std::vector<Worn>> worn_;  // by the Shader node
+};
+
+}  // namespace
+
 std::optional<std::vector<std::shared_ptr<const ShaderCall>>> shader_calls(const eval::SceneEvaluator& scene, ir::Diagnostics& diagnostics) {
   std::vector<std::shared_ptr<const ShaderCall>> out;
-  const auto plan = detail::shader_plan(eval::impl_of(scene), diagnostics);
+  const eval::SceneEvaluator::Impl& e = eval::impl_of(scene);
+  const auto plan = detail::shader_plan(e, diagnostics);
   if (!plan) return std::nullopt;
   std::set<std::uint32_t> materials;  // the Shader nodes of surfaces
-  for (const eval::NodePrep& p : eval::impl_of(scene).nodes)
+  for (const eval::NodePrep& p : e.nodes)
     if (p.shader >= 0) materials.insert(std::uint32_t(p.shader));
   if (plan->effects.empty() && materials.empty()) return out;
+  std::map<std::uint32_t, Root> roots;  // by their place in the plan
+  const auto meet = [&](std::int64_t frame, std::uint32_t k, const std::shared_ptr<const ShaderCall>& c) {
+    if (Root& r = roots[k]; r.had.insert(c->hash).second) r.met.push_back({frame, c});
+  };
+  const ShaderValues values(e, *plan);
+  const RowValues by_row(e, *plan);
+  constexpr std::size_t kMostFrames = 512, kMostWhole = 64;  // of the whole scene, whose reads the rows' formulas take
+  const auto frames = values.frames(std::max<std::int64_t>(scene.duration() - 1, 0), kMostFrames);
+  for (std::size_t n = 0; n < frames.size(); ++n) {
+    const std::int64_t frame = frames[n];
+    bool here = true;
+    std::vector<std::pair<std::uint32_t, std::shared_ptr<const ShaderCall>>> of_rows;
+    values.at(scene.step_times(frame, {})[0], [&](const detail::PropertyAt& value) {
+      const auto call = [&](std::uint32_t k) {
+        const auto c = detail::material_at(*plan, plan->shaders[k].node, value);
+        here = here && c->finite;
+        if (by_row.of(plan->shaders[k].node)) of_rows.push_back({k, c});  // which holds 0 for what a row gives
+        else meet(frame, k, c);
+      };
+      for (const std::uint32_t k : plan->effects)
+        if (value(plan->shaders[k].node, S::PropertyId::Visible, 0) != 0) call(k);
+      for (const std::uint32_t node : materials) call(std::uint32_t(plan->place(node)));  // shown then or not
+    });
+    if (!here) {
+      diagnostics.add(ir::code("SHADER_FIELD"), "frame " + std::to_string(frame) + " gives a shader's field or its reach a value that is no finite number");
+      return std::nullopt;
+    }
+    if (of_rows.empty() || (n + 1 < frames.size() && n % (frames.size() / kMostWhole + 1))) continue;
+    const eval::EvaluatedScene whole = scene.evaluate(scene.step_times(frame, {})[0]);
+    for (const auto& [k, c] : of_rows) by_row.at(plan->shaders[k].node, *c, whole, std::uint32_t(n), [&](const auto& o) { meet(frame, k, o); });
+  }
+  std::map<std::uint32_t, std::size_t> sharing;  // how many are calls of one code
+  for (const auto& [k, _] : roots) ++sharing[plan->shaders[k].fixed.shader];
+  std::vector<std::vector<std::shared_ptr<const ShaderCall>>> each;
+  for (const auto& [k, r] : roots) each.push_back(spread(*plan, k, r, std::max<std::size_t>(kMostMoments / sharing[plan->shaders[k].fixed.shader], 3)));
   std::set<Hash> had;
   const auto keep = [&](auto&& self, const std::shared_ptr<const ShaderCall>& c) -> void {
     if (!had.insert(c->hash).second) return;
@@ -229,47 +530,45 @@ std::optional<std::vector<std::shared_ptr<const ShaderCall>>> shader_calls(const
       if (t.made) self(self, t.made);
     out.push_back(c);
   };
-  const std::int64_t last = std::max<std::int64_t>(scene.duration() - 1, 0);
-  bool finite = true;
-  const auto at = [&](std::int64_t eighths) {  // whether it asked what no frame before it did
-    const std::int64_t frame = last * eighths / 8;
-    bool here = true;
-    const std::size_t n = out.size();
-    const eval::EvaluatedScene now = scene.evaluate(scene.step_times(frame, {})[0]);
-    const auto value = [&](std::uint32_t node, S::PropertyId id, std::uint32_t x) { return now.nodes[node][id][x]; };
-    for (const auto& c : detail::effects_at(*plan, value, here)) keep(keep, c);
-    for (const std::uint32_t node : materials) {  // shown then or not
-      const auto c = detail::material_at(*plan, node, value);
-      here = here && c->finite;
-      keep(keep, c);
-    }
-    if (!here && finite)
-      diagnostics.add(ir::code("SHADER_FIELD"), "frame " + std::to_string(frame) + " gives a shader's field or its reach a value that is no finite number");
-    finite = finite && here;
-    return out.size() > n;
-  };
-  at(0);
-  if (const bool half = at(4), end = at(8); half || end)
-    for (const std::int64_t k : {1, 2, 3, 5, 7}) at(k);
-  if (!finite) return std::nullopt;
+  for (std::size_t n = 0; n < kMostMoments; ++n)  // the first of each, then the second
+    for (const auto& calls : each)
+      if (n < calls.size()) keep(keep, calls[n]);
   return out;
 }
 
-std::vector<std::array<double, 2>> bounds(const FieldSample& s, const std::function<std::span<const std::uint8_t>(const Hash&)>& resource) {
-  std::vector<std::array<double, 2>> out(s.width, {std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity()});
+namespace {
+
+/// Each number of a field's sample to `take`, place after place and in one component after component: `count` of them from the
+/// `from`th, or as many as there are.
+template <class F>
+void each_number(const FieldSample& s, const std::function<std::span<const std::uint8_t>(const Hash&)>& resource, F&& take, std::size_t from = 0, std::size_t count = SIZE_MAX) {
   const auto* data = flatbuffers::GetRoot<S::ColumnData>(resource(s.resource).data());
   const auto over = [&](const auto* v, auto&& number) {
-    const std::size_t places = std::size_t(s.count[0]) * s.count[1] * s.count[2];
-    std::size_t at = s.first;
-    for (std::size_t p = 0; p < places; ++p)
-      for (auto& [low, high] : out) {
-        const double x = number(v[at++]);
-        low = std::min(low, x), high = std::max(high, x);
-      }
+    const std::size_t n = std::size_t(s.count[0]) * s.count[1] * s.count[2] * s.width;
+    for (std::size_t k = from; k < n && k - from < count; ++k) take(number(v[s.first + k]));
   };
   if (s.bits == 16) over(data->halves()->data(), [](std::uint16_t h) { return double(eval::half_value(h)); });
   else if (s.bits == 32) over(data->singles()->data(), [](float f) { return double(f); });
   else over(data->doubles()->data(), [](double d) { return d; });
+}
+
+}  // namespace
+
+std::vector<std::array<double, 2>> bounds(const FieldSample& s, const std::function<std::span<const std::uint8_t>(const Hash&)>& resource) {
+  std::vector<std::array<double, 2>> out(s.width, {std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity()});
+  std::size_t k = 0;
+  each_number(s, resource, [&](double x) {
+    auto& [low, high] = out[k];
+    low = std::min(low, x), high = std::max(high, x);
+    k = k + 1 == out.size() ? 0 : k + 1;
+  });
+  return out;
+}
+
+std::vector<float> numbers(const FieldSample& s, const std::function<std::span<const std::uint8_t>(const Hash&)>& resource, std::size_t from, std::size_t count) {
+  std::vector<float> out;
+  out.reserve(count);
+  each_number(s, resource, [&](double x) { out.push_back(float(x)); }, from, count);
   return out;
 }
 

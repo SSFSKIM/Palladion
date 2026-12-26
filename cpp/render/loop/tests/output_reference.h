@@ -25,8 +25,12 @@
 //           equal length between each power of two and the next from 2^-9 to 1, each one's slope and value at 0 from
 //           binary64 rounded to binary32, evaluated in binary32 as x * slope + value on x limited to [0, 1] (NaN 0). The
 //           encoding is linear below 0.0031308, and so are the chords there and what lies below them.
-//           Its two forms have the same samples. Chroma sums in Columns order, and is sharpened for a player that spreads it
-//           bilinearly. In binary32, in the order written: a block's chroma c is the row of its mean, unrounded; its sample is
+//           Its two forms have the same samples. Chroma sits at the block's left, between its rows (H.273 type 0), and is
+//           sharpened for a player that spreads it bilinearly. In binary32, in the order written: l and r are the row of the
+//           mean, (above + below) * 0.5, of the block's left column and of its right one, unrounded; the block's chroma c is
+//           ((b + r) + 2 l) * 0.25, b the r of the block before. Of the first block of a square of 16x16 px b is guessed:
+//           l - g, g being of r - l and the next block's l less r the one nearer to 0, or 0 where they differ in sign or no
+//           block is next. The sample is
 //           floor((c - (across + down) * 0.125) + 0.5), limited to 0..1023. across is the change from c to the block's
 //           left neighbour, and that to its right one; 0 past the edge of the picture's even extent. Past that of the
 //           block's square of 16x16 px it is guessed: of the change that way across the block's own two columns, (their sums'
@@ -38,7 +42,7 @@
 //           above of the output's curve from its own first power of two to the largest value it takes: a display of pure
 //           gamma 2.4 for Rec.709 (BT.1886 at a black of 0; from 2^-35), sRGB's for Display P3 (from 2^-9), and for PQ
 //           ST 2084 of light whose 1 is 203 cd/m2, up to 1,000 (from 2^-30). Rec.709 and Display P3 keep BT.709's rows and
-//           its centred chroma; PQ has BT.2020's non-constant luminance (Kr = 0.2627, Kb = 0.0593) and chroma at the block's
+//           the chroma of above; PQ has BT.2020's non-constant luminance (Kr = 0.2627, Kb = 0.0593) and chroma at the block's
 //           top left sample (H.273 type 2): the values about that sample weighted 1 2 1 across, (left + right) + 2 middle,
 //           then the three rows' likewise, over 16, the edges repeated.
 #pragma once

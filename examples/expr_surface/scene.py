@@ -23,7 +23,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
 
 import palladion  # noqa: E402
-from palladion import (GREY_B, FadeIn, MathTex, Mobject, ParametricSurface, Parallel, Scene,  # noqa: E402
+from palladion import (GREY_B, WHITE, FadeIn, Lamp, MathTex, Mobject, ParametricSurface, Parallel, Scene,  # noqa: E402
                        Sequential, Text, Wait)
 from palladion.core import Camera, Light  # noqa: E402
 from palladion.expr import exp, cos, minimum, sqrt, time  # noqa: E402
@@ -78,14 +78,13 @@ EYE, LOOK = (3.4, -4.0, 2.9), (0.0, 0.0, -0.25)
 camera = Camera(key="camera")
 camera.translation = EYE
 camera.rotation = facing(np.subtract(EYE, LOOK))
-sun = Light(kind="directional", key="sun", casts_shadows=False)  # no shadow: the gate compares this scene between GPUs, and only one with rays has shadows
-sun.rotation = facing((-0.4, -0.5, 0.77))
-sun.illuminance = 5.5
+# no shadow: the gate compares this scene between GPUs, and only one with rays has shadows
+sun = Lamp(direction=(-0.4, -0.5, 0.77), illuminance=5.5, color=WHITE, casts_shadows=False, key="sun")
 sky = Light(kind="environment", key="sky")
 sky.color = (0.6, 0.68, 0.85)
 sky.illuminance = 0.35
 
-scene.add(surface, Mobject(camera), Mobject(sun), Mobject(sky))
+scene.add(surface, Mobject(camera), sun, Mobject(sky))
 scene.timeline = Parallel(
     Wait(HOLD, key="length"),
     Sequential(FadeIn(title, run_time=0.8, key="title_in"), FadeIn(equation, note, run_time=0.8, key="equation_in")),

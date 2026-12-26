@@ -341,6 +341,7 @@ std::string scene_difference(const Scene& a, std::size_t count, const EvaluatedS
     }
     if (geometry_stale) continue;
     if (!bits(x.paint_box, y.paint_box)) return at + "paint box";
+    if (!x.along != !y.along || (x.along && !std::ranges::equal(*x.along, *y.along, same))) return at + "where its tables stand";
     if (x.embedding != y.embedding || x.domain != y.domain) return at + "embedding";
     if ((!exempt && !transform_stale && !same_bounds(x.bounds, y.bounds)) || !same_bounds(x.local_bounds, y.local_bounds))
       return at + "bounds";
@@ -1126,7 +1127,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
       for (const Card& c : d->scene3->cards)
         for (const Mat4& m4 : c.plane) ok = ok && finite(m4);
       for (const Density& a : d->scene3->densities) {
-        ok = ok && std::isfinite(a.amount) && std::ranges::all_of(a.color, [](float v) { return std::isfinite(v); });
+        ok = ok && std::isfinite(a.amount) && std::ranges::all_of(a.color, [](float v) { return std::isfinite(v); }) && (!a.shader || a.shader->finite);
         for (const Pose& place : a.pose) ok = ok && finite(seen_from(place, d->scene3->origin));
       }
       for (const Lamp& l : d->scene3->lamps)
@@ -1141,9 +1142,6 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
           const Draw3& x = p.run->draws[k];
           if (!x.shader) continue;
           ok = ok && x.shader->finite;
-          if (x.translucent)
-            own.add(ir::code("SHADER_INVALID"), "frame " + std::to_string(frame) + ": a surface with a shader's material (\"" + shader_name(o, *x.shader) + "\") lets light through there (its opacity is " +
-                                                     two_digits(x.material.base_color[3]) + "), and such a material is drawn on what is opaque alone yet: bring it in without a fade, by its size or its place");
         }
       ok = ok && w.effects_finite() && w.overlay_finite() && w.cards_finite();  // every 2D record's, checked where it was written
       if (!ok && !o.e->has_snapshots()) {  // no snapshot holds them, to name the field

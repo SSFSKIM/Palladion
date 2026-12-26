@@ -37,6 +37,7 @@ from palladion.mobject.plain_reads import for_decision
 from palladion.mobject import stepping as _stepping
 from palladion.mobject.stepping import CALL
 from palladion.mobject.values import as_point, fold, in_plane
+from palladion.paint.node import making
 from palladion.theme.colors import WHITE
 from palladion.theme.constants import (DEFAULT_DASH_LENGTH, DEFAULT_MOBJECT_TO_MOBJECT_BUFFER, DEGREES, LARGE_BUFF,
                                        LEFT, MED_SMALL_BUFF, ORIGIN, RIGHT, UP)
@@ -316,7 +317,8 @@ class Elbow(VMobject):
         super().__init__(**kwargs)
         self.set_points_as_corners(np.array([UP, UP + RIGHT, RIGHT]))
         self.scale_to_fit_width(width, about_point=ORIGIN)
-        turn(self, self.angle, about_point=ORIGIN)
+        with making():
+            turn(self, self.angle, about_point=ORIGIN)
 
 
 class Arrow(Line):

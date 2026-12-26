@@ -13,9 +13,9 @@ LIT = [form + "lit" + around + suns for form in ("", "opaque_") for around in ("
 LIT += [form + "_materials" + around for form in ("lit", "opaque_lit", "lit_left") for around in ("", "_around")] + ["lit_left", "lit_left_around"]
 # The modules that shade surfaces, whose draws may have images. CMakeLists.txt and view3d's images_step.cpp list them too.
 SHADES = ["opaque", "coded", "under", "see", "glass_see", "tile_draw", "shade", "shade_cards", "opaque_shade", "shaded_lists",
-          *LIT, "lit_see",
+          *LIT, "lit_see", "lit_materials_see",
           "count_build_metal", "requested_build_metal", "see_air", "shade_air", "shade_cards_air", "opaque_shade_air",
-          "lit_air", "opaque_lit_air", "lit_around_air", "opaque_lit_around_air", "lit_see_air",
+          "lit_air", "opaque_lit_air", "lit_around_air", "opaque_lit_around_air", "lit_see_air", "lit_materials_see_air",
           "lit_materials_air", "opaque_lit_materials_air", "lit_materials_around_air", "opaque_lit_materials_around_air",
           *(f"shaded_tail_{size}" for size in ("32", "128", "512", "4096", "parallel32", "parallel128"))]
 
@@ -56,7 +56,7 @@ def generate(old, out):
     uint more;                   // whose chunks are so many words after `draws`
     uint copied;                 // the first chunk of a copy's
     uint whole, lobes;           // bytes from `draws` to the view's lamps and to the table of lobes (whole_lamps.slang); 0: none
-    uint pad;
+    uint reach;                  // the same of the table of which lamps light what (light/reach.slang); 0: every one all
 """)
 
     # The GPU tool's include path is shaders/gpu only. Keep the relative includes
@@ -65,12 +65,16 @@ def generate(old, out):
     emit("palladion/msaa", (old / "../common/palladion/msaa.slang").read_text())
     emit("palladion/tile_list", (old / "../common/palladion/tile_list.slang").read_text())
     emit("palladion/mirrored", (old / "../common/palladion/mirrored.slang").read_text())
+    emit("palladion/light_colour", (old / "../common/palladion/light_colour.slang").read_text())
+    emit("palladion/looks", (old / "../common/palladion/looks.slang").read_text())
     emit("half16", (old / "half16.slang").read_text())
     for name in ("depth", "card_map"):
         emit("tier1_" + name, read(name))
     # The glass of engine.shutter wants the nearest layer's depth beside its draw: the depth as a half above the draw's
     # code, so that the largest is the nearest, and of equal ones the later draw.
-    emit("tier1_list", replace(read("list"), "    if (acc.front == kNoDraw && alpha > 0.0) acc.front = f.id;", """#if defined(VIEW_GLASS) && defined(VIEW_RESOLVE)
+    listed = replace(read("list"), "    float alpha = ba.y;\n", "    float alpha = abs(ba.y);\n")  # its sign: seen.slang
+    listed = replace(listed, "    if (displayReferred(draw)) {", "    if (displayReferred(draw) || f.ba >> 31 != 0u) {")
+    emit("tier1_list", replace(listed, "    if (acc.front == kNoDraw && alpha > 0.0) acc.front = f.id;", """#if defined(VIEW_GLASS) && defined(VIEW_RESOLVE)
     if (acc.front == kNoDraw) acc.front = f2h(keptDepth(f.z, gScene.layer->range)) << 16 | (draw + 0x400u);
 #else
     if (acc.front == kNoDraw && alpha > 0.0) acc.front = f.id;
@@ -79,6 +83,8 @@ def generate(old, out):
     card = read("card")
     glyph = card[card.index("struct CardGlyph {"):card.index("struct CardParams {")]
     card = section(card, "struct CardGlyph {", "ParameterBlock<CardParams> gCard;")
+    card = replace(card, "    r.look.base = float4(g.color.rgb, 1.0);\n",
+                   "    r.look.base = float4(g.color.rgb, 1.0);\n#ifdef VIEW_LIT_THROUGH\n    shadingCard(g.meta.x);\n#elif defined(VIEW_WHOLE_LAMPS)\n    shadingThing(g.meta.x);\n#endif\n")
     emit("tier1_card", replace(card, "cardVertex(vid);", "cardVertex(gScene.first + vid);"))
     bindings = """
 import palladion.gpu.bump;
@@ -141,6 +147,9 @@ PER_PIXEL Look lookAt(VSOut i) {
     const Chunk chunk = chunkAt(i.triangle);
     Look d = lookOf(gScene.runs, chunk.looks, lookIn(chunk), gScene.step);
     d.meta.y = (i.faces & kFacesMirrored) != 0u ? 1u : 0u;
+#ifdef VIEW_WHOLE_LAMPS
+    shadingThing(i.draw);
+#endif
     return d;
 }
 // Whether a face is one of those that are left out (raster.slang's culledFaces).
@@ -156,13 +165,18 @@ PER_PIXEL void wearAt(inout Look d, inout VSOut i) {
     if (wearImages(d, place, gScene.draws, t, floor(i.pos.xy) + 0.5, float2(gScene.step.size.xy), n)) i.nrm = n;
 }
 
-// Which of a pixel's samples see this triangle, of a draw that an image cuts holes into.
+// Which of a pixel's samples see this triangle, of a draw that an image or a cutter cuts holes into.
 PER_PIXEL uint coverAt(uint triangle, float4 pos) {
     const Chunk chunk = chunkAt(triangle);
     const Placed place = placeOf(gScene.runs, chunk.places, chunk.place, gScene.step);
     uint own;
     const Corners t = cornersIn(triangle, chunk, place, own);
-    return cutCover(lookOf(gScene.runs, chunk.looks, lookIn(chunk), gScene.step), gScene.draws, t, uint2(pos.xy), float2(gScene.step.size.xy), chunk.place, own);
+    const Look d = lookOf(gScene.runs, chunk.looks, lookIn(chunk), gScene.step);
+    const uint2 pixel = uint2(pos.xy);
+    const float2 size = float2(gScene.step.size.xy);
+    uint cover = isOpened(chunk.looks) ? openCover(d, gScene.draws, t, pixel, size) : 15u;
+    if (cover != 0u && isHoled(chunk.looks)) cover &= cutCover(d, gScene.draws, t, pixel, size, chunk.place, own);
+    return cover;
 }
 
 // A fragment's premultiplied colour:""")
@@ -183,9 +197,16 @@ PER_PIXEL uint coverAt(uint triangle, float4 pos) {
     emit("view_ids", (here / "ids.slang").read_text())
     emit("view_ids_over", "#define VIEW_IDS\n#define VIEW_OVER\n" + (here / "ids.slang").read_text())
     emit("view_ids_under", "#define VIEW_IDS\n#define VIEW_UNDER\n" + (here / "ids.slang").read_text())
-    for name in ("surfaces", "find_surfaces", "lit", "lamps_of", "arriving", "lit_through", "whole_lamps", "corners", "images", "surface_image", "find_materials", "painted_points"):
+    for name in ("edge_types", "edges", "edges_plane", "finished", "surfaces", "find_surfaces", "lit", "lamps_of", "arriving", "lit_through", "whole_lamps", "corners", "corner_values", "triangles", "images", "cutter", "found_point", "found_points", "find_materials", "painted_points", "painted_asks", "through_surface"):
         emit(name, (here / f"{name}.slang").read_text())
     emit("find_painted", "#define VIEW_PAINTED\n" + (here / "find_materials.slang").read_text())
+    emit("find_through", "#define VIEW_PAINTED\n#define VIEW_THROUGH\n" + (here / "find_materials.slang").read_text())
+    emit("gather_painted", "#define VIEW_PAINTED\n" + (here / "gather_painted.slang").read_text())
+    emit("merge_places", (here / "merge_places.slang").read_text())
+    emit("merge_through", "#define VIEW_THROUGH\n" + (here / "merge_places.slang").read_text())
+    emit("gather_through", "#define VIEW_PAINTED\n#define VIEW_THROUGH\n" + (here / "gather_painted.slang").read_text())
+    emit("worn_through", (here / "worn_through.slang").read_text())
+    emit("through", (here / "through.slang").read_text())
     opaque = replace(read("opaque"), "    Look d = lookOf(i.draw);", "    Look d = lookAt(i);")
     opaque = replace(opaque, *worn)
     opaque += """
@@ -259,6 +280,7 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
     for name, defines in (("", ids), ("lit_", ids + "#define VIEW_LIT_THROUGH\n"), ("glass_", "#define VIEW_GLASS\n#define VIEW_PLACES\n")):
         emit(f"view_{name}see", defines + see)
         emit(f"view_{name}cards", defines + cards)
+    emit("view_lit_materials_see", ids + "#define VIEW_LIT_THROUGH\n#define VIEW_MATERIALS\n" + see)
 
     abuf = section(read("abuf"), "// Per-pixel nodes", "ParameterBlock<BuildParams> gBuild;")
     abuf = section(abuf, "// A node index", "// Appends", "// Appends")
@@ -296,6 +318,7 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
 #include "place_build.slang"
 #ifdef VIEW_AIR
 #include "air.slang"
+BodyAt* viewBodies() { return (BodyAt*)((uint64_t*)gScene.meshes + ((AirHead*)(gScene.step + 1))->bodies); }
 #endif
 void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     uint alpha = f2h(c.a);
@@ -355,6 +378,7 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     emit("view_shade_cards", ids + "#define VIEW_CARDS\n#define VIEW_RESOLVE\n" + shallow)
     # The same of frames whose air holds light or mist (air.slang).
     emit("air", (here / "air.slang").read_text())
+    emit("body", (here.parent / "package" / "palladion" / "body.slang").read_text())
     emit("developed", (here / "developed.slang").read_text())
     airy = ids + "#define VIEW_AIR\n#define VIEW_RESOLVE\n"
     emit("view_shade_air", airy + shallow)
@@ -364,8 +388,11 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     emit("view_opaque_lit_air", "#define VIEW_LIT\n#define VIEW_OPAQUE_ONLY\n" + airy + shallow)
     emit("view_lit_around_air", "#define VIEW_LIT\n#define VIEW_AROUND\n" + airy + shallow)
     emit("view_opaque_lit_around_air", "#define VIEW_LIT\n#define VIEW_AROUND\n#define VIEW_OPAQUE_ONLY\n" + airy + shallow)
-    for name in ("see", "cards", "lit_see", "lit_cards"):
+    for name in ("see", "cards", "lit_see", "lit_materials_see", "lit_cards"):
         emit(f"view_{name}_air", "#define VIEW_AIR\n" + (out / f"view_{name}.slang").read_text())
+    turning = "../../cpp/render/view3d/include/palladion/render/view3d/turning.h"
+    emit("turning", (here / turning).read_text())
+    emit("surface_image", replace((here / "surface_image.slang").read_text(), f'"{turning}"', '"turning.slang"'))
     layout = here / "../../cpp/render/coverage2d/include/palladion/render/coverage2d/layer_layout.h"
     emit("layer_layout", layout.read_text())
     emit("coverage2d_layer", replace((here / "../coverage2d/coverage2d_layer.slang").read_text(),
@@ -385,6 +412,18 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     parts += (("_air", "AIR"),)
     for name in [*LIT, *(f"{form}lit_materials{around}_air" for form in ("", "opaque_") for around in ("", "_around"))]:
         emit(f"view_{name}", lit + "".join(f"#define VIEW_{on}\n" for at, on in parts if at in name) + shallow)
+    # The passes that clean a picture's edges (view.cpp's kinds with edges).
+    pattern = (here / "../../cpp/render/coverage2d/include/palladion/render/coverage2d/sample_layout.h").read_text()
+    xs, ys = ([int(v) for v in pattern.split(f"{n}[64] = {{")[1].split("}")[0].split(",")] for n in ("kG2SampleX", "kG2SampleY"))
+    quarters = [sum(1 << k for k in range(64) if (xs[k] >= 64) + 2 * (ys[k] >= 64) == q) for q in range(4)]
+    if any(q.bit_count() != 16 for q in quarters):
+        raise ValueError("a quarter of a pixel has not sixteen places")
+    emit("sample_layout", pattern + "".join(f"static const uint2 kPlaceQuarter{q} = uint2({m & 0xffffffff:#x}u, {m >> 32:#x}u);\n" for q, m in enumerate(quarters)) + "".join(
+        f"static const uint2 kPlace{axis}[7] = {{{', '.join(f'uint2({m & 0xffffffff:#x}u, {m >> 32:#x}u)' for m in (sum(1 << k for k in range(64) if at[k] >> b & 1) for b in range(7)))}}};  // whose position there has bit b\n"
+        for axis, at in (("X", xs), ("Y", ys))))
+    for name in ("pick", "name", "areas", "store"):
+        emit(f"edges_{name}", (here / f"edges_{name}.slang").read_text())
+    emit("edges_many", "#define EDGES_MANY\n" + (here / "edges_name.slang").read_text())
     emit("view_opaque_resolve", "#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow + '#include "samples.slang"\n')
     emit("view_poison", "#define VIEW_RESOLVE\n#define VIEW_POISON_EXTERIOR\n" + lists)
     emit("view_poison_shade", ids + "#define VIEW_RESOLVE\n#define VIEW_POISON_EXTERIOR\n" + shallow)

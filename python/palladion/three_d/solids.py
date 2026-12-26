@@ -26,7 +26,7 @@ from palladion.mobject.values import as_point, fold, is_expr, point
 from palladion.theme import constants as C
 from palladion.theme.colors import BLUE, WHITE
 
-from . import shapes
+from . import depth, shapes
 from .coloring import SurfaceHandle, surface_look
 from .shapes import Shape
 
@@ -96,28 +96,48 @@ class _Closed(SurfaceHandle):
 class Solid(_Closed):
     """A mesh drawn moved, turned and stretched: what the solids below are. `color`, `roughness` and `metalness` are each one
     for all of it or an `ImagePaint`; `normal` and `occlusion` are images (`three_d/images.py`). `material` is a
-    `ShaderMaterial` in place of them all."""
+    `ShaderMaterial` in place of them all. `inside` is its colour inside, seen where it is cut open
+    (`cut_by`), the same as outside unless given.
+
+    `emission=P.YELLOW`, or an `ImagePaint`, is light of its own, added to what the lamps make of it, and `emission_strength=`
+    how much: at 1 it is as bright as a thing of that colour in full light, at 4 a lamp in a lit room; what is above 1 blooms,
+    where the frame has a bloom. Both are read, set, animated and follow values (`ball.animate.set(emission_strength=6)`). With
+    `color=P.BLACK` it is light alone. The look of the film softens it as it softens all light; and it lights nothing round it:
+    a lamp beside it does that.
+
+    `unlit=True` shows the colour as it is written, as a flat drawing has it: no lamp shines on it, it throws no shadow, and the
+    film's look, haze and glow leave it alone. What mirrors it does not show it lit."""
 
     _closes = (False, False)
+    _deep = None  # how deep a place lies in it, for one that a formula says it of (`depth.py`)
 
     def __init__(self, shape, *, place=(0., 0., 0.), turn=(0., 0., 0., 1.), size=(1., 1., 1.), color=None, default=BLUE,
-                 opacity=None, metalness=0.0, roughness=0.5, normal=None, occlusion=None, material=None,
-                 casts_shadows: bool = True, glow=None, key: str | None = None):
+                 opacity=None, metalness=0.0, roughness=0.5, normal=None, occlusion=None, emission=None, emission_strength=1,
+                 unlit: bool = False, material=None, casts_shadows: bool = True, glow=None, inside=None, key: str | None = None):
         what = type(self).__name__
         node = Surface(mesh=shape.mesh, uvs=shape.uvs, casts_shadows=casts_shadows, key=key, type_name=what.lstrip("_"))
+        node.closed = shape.body
         surface_look(node, what, material=material, color=color, default=default, metalness=metalness, roughness=roughness,
-                     normal=normal, occlusion=occlusion, closes=shape.closes)
+                     normal=normal, occlusion=occlusion, emission=emission, emission_strength=emission_strength, unlit=unlit,
+                     closes=shape.closes)
         if opacity is not None:
             node.opacity = opacity
             _see_through(node, opacity)
         node.translation, node.rotation, node.scale = tuple(place), tuple(turn), tuple(size)
         super().__init__(node)
         self._closes = shape.closes
+        self._made = tuple(place), tuple(turn), tuple(size)
         self._first_effects(None, glow)
+        if inside is not None:
+            self.inside = inside
 
 
 class Sphere(Solid):
-    """`Sphere(radius=1)` about `center`."""
+    """`Sphere(radius=1)` about `center`.
+
+    A picture on it, `color=P.ImagePaint("earth.jpg")`, goes once round, upright, its top at the pole of +z: its left edge is at
+    +x, and it runs from there by +y. So the middle of a picture is at -x; of a map of the world that begins at 180 degrees
+    west, `.rotate(P.PI)` brings Greenwich to +x, 90 degrees east to +y."""
 
     _HULL = Hull(((0., 0., 1.),))
 
@@ -125,6 +145,9 @@ class Sphere(Solid):
         r = _size(radius, type(self).__name__, "radius")
         super().__init__(shapes.sphere(_even(_sides(resolution, r, type(self).__name__))),
                          place=as_point(center, "center"), size=(r, r, r), **kwargs)
+
+    def _deep(self, x, y, z):
+        return depth.ball(x, y, z, self._made[2][0])
 
 
 def _even(n: int) -> int:
@@ -157,6 +180,11 @@ class Box(Solid):
             _refuse(f"{what}(bevel={bevel!r}): at most half its shortest side, {min(size) / 2:g}")
         super().__init__(shapes.rounded_box(*size, r, max(2, math.ceil(shapes.sides_for(r) / 4))), **kwargs)
         self._HULL = Hull(half=tuple(float(v) / 2 - r for v in size), ball=r)
+        self._sides = tuple(map(float, size)), float(r)
+
+    def _deep(self, x, y, z):
+        size, bevel = getattr(self, "_sides", (self._made[2], 0.0))
+        return depth.box(x, y, z, [v / 2 for v in size], bevel)
 
 
 class Cube(Box):
@@ -185,6 +213,10 @@ class Cylinder(Solid):
         super().__init__(shapes.cylinder(_sides(resolution, r, what)), turn=_direction(direction, what), size=(r, r, h),
                          **kwargs)
 
+    def _deep(self, x, y, z):
+        r, _, h = self._made[2]
+        return depth.cylinder(x, y, z, r, -h / 2, h / 2)
+
 
 class Cone(Solid):
     """`Cone(base_radius=1, height=1, direction=P.OUT)`, its tip towards `direction` and the middle of its height at the
@@ -200,6 +232,10 @@ class Cone(Solid):
         if not show_base:
             self.node.double_sided = True
 
+    def _deep(self, x, y, z):
+        r, _, h = self._made[2]
+        return depth.cone(x, y, z, r, -h / 2, h / 2)
+
 
 class Torus(Solid):
     """`Torus(major_radius=3, minor_radius=1)`: a ring round z, its tube `minor_radius` thick from the tube's middle."""
@@ -213,6 +249,12 @@ class Torus(Solid):
         m = _sides(resolution[1] if isinstance(resolution, (tuple, list)) else None, r, what)
         super().__init__(shapes.torus(n, m, r / R), size=(R, R, R), **kwargs)
         self._HULL = Hull(((0., 1., r / R),))
+        self._round = float(R), float(r)
+        if r > R:  # its tube runs through itself, which its triangles tell
+            self._deep = None
+
+    def _deep(self, x, y, z):
+        return depth.ring(x, y, z, *self._round)
 
 
 def _between(start, end, what: str):
@@ -251,6 +293,10 @@ class _Rod(Solid):
         return [Change(self.node, "scale", lambda p, cur: tuple(mul(c, end(p)) if grows else c
                                                                   for c, grows in zip(cur, self._GROWS, strict=True)))]
 
+    def _deep(self, x, y, z):
+        r, _, h = self._made[2]
+        return depth.cylinder(x, y, z, r, 0.0, h)
+
 
 class _Tip(_Rod):
     """A cone that stands on its foot."""
@@ -258,9 +304,19 @@ class _Tip(_Rod):
     _HULL = Hull(((0., 1., 0.), (1., 0., 0.)))
     _GROWS = (True, True, True)
 
+    def _deep(self, x, y, z):
+        r, _, h = self._made[2]
+        return depth.cone(x, y, z, r, 0.0, h)
 
-class Solids(Owner):
+
+class Solids(depth.Deep, Owner):
     """An object made of several solids: a reveal draws them on one after another, itself nothing."""
+
+    def __init__(self, node, *parts, **kwargs):
+        super().__init__(node, *parts, **kwargs)
+        for m in parts:
+            if isinstance(m, Solid):
+                m._inner = True
 
     def _has_own_points(self) -> bool:
         return False
@@ -434,7 +490,7 @@ class _Turned(Solid):
 class _Sweep(_Closed):
     """The side of a solid of revolution whose angle follows a value: a stretch of the profile without corners, turned."""
 
-    def __init__(self, arc, angle, n: int, color, opacity, metalness, roughness, material, casts_shadows, key):
+    def __init__(self, arc, angle, n: int, *, color, opacity, casts_shadows, key, **surface):
         def at(powers, t):
             out = powers[-1]
             for c in powers[-2::-1]:
@@ -444,7 +500,7 @@ class _Sweep(_Closed):
         node = Surface(lambda u, v: (mul(at(arc.x, v), X.cos(u * angle)), mul(at(arc.x, v), X.sin(u * angle)), at(arc.y, v)),
                        u_range=(0, 1), v_range=(-1, 1), samples=(n + 1, arc.sides + 1), casts_shadows=casts_shadows,
                        key=key, type_name="Sweep")
-        surface_look(node, "SolidOfRevolution", material=material, color=color, default=BLUE, metalness=metalness, roughness=roughness)
+        surface_look(node, "SolidOfRevolution", color=color, default=BLUE, **surface)
         if opacity is not None:
             node.opacity = opacity
             _see_through(node, opacity)
@@ -462,8 +518,8 @@ class SolidOfRevolution(Solids):
     another."""
 
     def __init__(self, profile, axis=C.OUT, angle=C.TAU, *, about_point=C.ORIGIN, color=None, opacity=None, resolution=None,
-                 metalness: float = 0.0, roughness: float = 0.5, material=None, casts_shadows: bool = True,
-                 key: str | None = None):
+                 metalness: float = 0.0, roughness: float = 0.5, emission=None, emission_strength=1, unlit: bool = False,
+                 material=None, casts_shadows: bool = True, inside=None, key: str | None = None):
         what = type(self).__name__
         turn = fold(angle)
         if not is_expr(turn) and not 0 < turn <= C.TAU * (1 + 1e-9):
@@ -495,11 +551,14 @@ class SolidOfRevolution(Solids):
         far = max(float(line.points[:, 0].max()) for line, _ in lines)
         n = _even(_sides(resolution, far, what))
         look = dict(color=ink if color is None else color, material=material, opacity=opacity, metalness=metalness, roughness=roughness,
-                    casts_shadows=casts_shadows)
+                    emission=emission, emission_strength=emission_strength, unlit=unlit, casts_shadows=casts_shadows)
         try:
+            if inside is not None and is_expr(turn):
+                _refuse(f"{what}(inside=...): with an angle that follows a value it is made of sheets, whose cut has no face: give "
+                        "the angle as a number")
             parts = self._swept(pieces, turn, n, look) if is_expr(turn) else [
                 _Turned(Shape(*shapes.join(*(shapes.revolved(p[0], p[1:], float(min(turn, C.TAU)), n) for p in pieces))),
-                        key="body", **look)]
+                        key="body", inside=inside, **look)]
         except ValueError as e:
             _refuse(f"{what}(profile=...): {e}")
         node = Group(key=key, type_name=what)
@@ -545,7 +604,7 @@ class SolidOfRevolution(Solids):
                         parts += [_Sweep(arc, angle, n, key=f"side{len(parts) + i}", **look)
                                   for i, arc in enumerate(outlines.arcs(line, a, b))]
             for name, facing, spin in (("start", -1.0, (0., 0., 0., 1.)), ("end", 1.0, (0., 0., X.sin(half), X.cos(half)))):
-                face = Shape(*shapes.cut(piece[0], piece[1:], 0.0, facing))
+                face = Shape(*shapes.cut(piece[0], piece[1:], 0.0, facing), body=False)
                 parts.append(_Turned(face, turn=spin, key=f"{name}{len(parts)}", **look))
         return parts
 
