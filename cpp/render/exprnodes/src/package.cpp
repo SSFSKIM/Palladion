@@ -7,6 +7,7 @@
 #include <unordered_map>
 
 #include "palladion/eval/expr_graph.h"
+#include "palladion/eval/expr_ops.h"
 #include "palladion/ir/schema.h"
 #include "palladion/render/expr/columns.h"
 #include "palladion/render/expr/tape.h"
@@ -27,8 +28,11 @@ std::uint64_t operations_of(const expr::Lowered& l) {
   for (std::size_t s = 0; s < l.scopes.size(); ++s) {
     const expr::Scope& sc = l.scopes[s];
     std::uint64_t per = sc.nodes.size();
-    for (std::uint32_t x : sc.nodes)
+    for (std::uint32_t x : sc.nodes) {
       if (l.graph.nodes[x].op == eval::ExprOp::Sampled) per += 16;  // its place in the table, four samples and two mixes
+      else if (l.graph.nodes[x].op == eval::kFetch) per += 8;       // a read, and most are of a texel read already
+      if (l.graph.nodes[x].op == eval::ExprOp::Random) per += 24;   // three numbers made whole, and pcg3d
+    }
     if (sc.loop != eval::kNone && sc.parent != eval::kNone) {
       times[s] = sat_mul(times[sc.parent], l.graph.nodes[sc.loop].index);
       per = sat_add(per, l.graph.nodes[sc.loop].args.size() / 2 + 1);  // the state moves and the loop's control
@@ -176,7 +180,7 @@ std::optional<std::array<float, 6>> about(const Package& package, const scene::K
   static_assert(kPlaces.size() * kPlaces.size() == expr::kTapePlaces);
   constexpr std::uint64_t kMost = 2000;  // instructions a place
   const Surface* s = package.find(k.kernel, k.outputs);
-  if (!s || s->tape.empty() || !s->columns.empty() || s->tape_operations > kMost || k.outputs.size() != 3) return std::nullopt;
+  if (!s || k.texture_count || s->tape.empty() || !s->columns.empty() || s->tape_operations > kMost || k.outputs.size() != 3) return std::nullopt;
   const std::uint32_t of = std::min(step, leaf_steps(k) - 1);
   if (k.params.size() < std::size_t(of + 1) * k.leaf_count) return std::nullopt;
   const auto leaves = std::span(k.params).subspan(std::size_t(of) * k.leaf_count, k.leaf_count);

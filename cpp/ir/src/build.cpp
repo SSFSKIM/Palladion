@@ -11,10 +11,10 @@
 #include "palladion/eval/bake.h"
 #include "palladion/eval/color_range.h"
 #include "palladion/eval/lights.h"
-#include "palladion/eval/sent_light.h"
-#include "palladion/eval/morph_bake.h"
 #include "palladion/eval/names.h"
 #include "palladion/eval/opened_package.h"
+#include "palladion/eval/outline_capture.h"
+#include "palladion/eval/sent_light.h"
 #include "palladion/eval/reads.h"
 #include "palladion/eval/resources.h"
 #include "palladion/eval/scene.h"
@@ -140,7 +140,7 @@ std::optional<PackageBuild> PackageBuild::from_wire(std::span<const std::uint8_t
     if (count(pkg.entities()) ||
         (baked && (count(baked->solved()) || count(baked->resolved_from()) || count(baked->tracks()) ||
                    count(baked->typeset()) || count(baked->layout()) || count(baked->layout_travel()) ||
-                   count(baked->morphs()) || count(baked->trails()) || count(baked->color_ranges()) || count(baked->given()) ||
+                   count(baked->outlines()) || count(baked->trails()) || count(baked->color_ranges()) || count(baked->given()) ||
                    count(baked->shaders()) || baked->shader_build() || baked->sent_light()))) {
       invalid(diagnostics, "the wire carries baked results or an entity table, which only the build writes (FD4)");
       return std::nullopt;
@@ -323,32 +323,28 @@ std::optional<BuiltPackage> PackageBuild::finish(Diagnostics& diagnostics) {
       return std::nullopt;
     }
   if (!eval::check_shaders(view(), diagnostics)) return std::nullopt;
-  // A Morph draws its bake and nothing else (C3 AD8), and an evaluator takes one without a
-  // bake as not baked yet (the bake stage's own packages hold such), so a package closed
-  // without one would draw nothing and say nothing.
   const auto& nodes = package_->composition->nodes;
-  std::vector<bool> has_bake(nodes.size(), false);
-  if (package_->baked)
-    for (const auto& m : package_->baked->morphs)
-      if (m && m->node < nodes.size()) has_bake[m->node] = true;
-  std::uint32_t first = 0, missing = 0;
-  for (std::uint32_t i = 0; i < nodes.size(); ++i) {
-    const schema::Path2DT* path = nodes[i]->kind.AsPath2D();
-    if (path && path->source.AsMorph() && !has_bake[i] && missing++ == 0) first = i;
-  }
-  if (missing) {
-    const schema::NodeT& n = *nodes[first];
-    Diagnostic& diag = diagnostics.add(
-        code("PACKAGE_INVALID"),
-        "node " + std::to_string(first) + " is a Morph with no bake" +
-            (missing > 1 ? ", as are " + std::to_string(missing - 1) + " more" : "") +
-            ": no stage of this build wrote one, and the bake stage (ir::bake_stage) bakes every Morph");
-    diag.node_id = n.id;
-    if (n.provenance) {
-      diag.file = n.provenance->file;
-      diag.line = n.provenance->line;
+  // An evaluator takes a captured outline without its bake as not baked yet (the bake stage's own packages hold such), so
+  // a package closed without one would not draw it.
+  {
+    std::uint32_t first = 0, missing = 0;
+    eval::each_captured(*view().composition(), [&](std::uint32_t node, std::uint32_t k, const schema::OutlineCapture&) {
+      if (!eval::outline_bake(view(), node, k) && missing++ == 0) first = node;
+    });
+    if (missing) {
+      const schema::NodeT& n = *nodes[first];
+      Diagnostic& diag = diagnostics.add(
+          code("PACKAGE_INVALID"),
+          "node " + std::to_string(first) + " has a captured outline with no bake" +
+              (missing > 1 ? " (" + std::to_string(missing - 1) + " more have none)" : "") +
+              ": no stage of this build wrote one, and the bake stage (ir::bake_stage) makes every one");
+      diag.node_id = n.id;
+      if (n.provenance) {
+        diag.file = n.provenance->file;
+        diag.line = n.provenance->line;
+      }
+      return std::nullopt;
     }
-    return std::nullopt;
   }
   // What the layout stage places (C3 V8): a node that states avoid, and a container a declared
   // pose with sets lays out. The evaluator places a node without the stage's rows by its own
@@ -452,12 +448,10 @@ bool validate_stage(PackageBuild& build, Diagnostics& diagnostics) {
   const bool generated = eval::check_generated(build.view(), diagnostics);
   const bool sounds = eval::check_sounds(build.view(), diagnostics);
   const bool footage = eval::check_footage(build.view(), diagnostics) && eval::check_views(build.view(), diagnostics) && check_shots(build, diagnostics);
-  // Before any bake: a spring's track that reads a morph (C3 AD8) or a stepped value (C3 AD13):
-  // springs bake before both.
-  const bool springs = eval::check_springs_before_morphs(build.view(), diagnostics);
+  // Before any bake: a spring's track that reads a stepped value (C3 AD13): springs bake before step clips.
   const bool steps = eval::check_springs_before_steps(build.view(), diagnostics);
   const bool names = eval::check_names(build.view(), diagnostics);
-  return expressions && names && tracks && resources && narrations && generated && sounds && footage && springs && steps;
+  return expressions && names && tracks && resources && narrations && generated && sounds && footage && steps;
 }
 
 bool solve_stage(PackageBuild& build, Diagnostics& diagnostics) {
@@ -581,28 +575,30 @@ bool trail_bakes(PackageBuild& build, Diagnostics& diagnostics) {
   return true;
 }
 
-/// The morphs (C3 AD8; morph_bake.h), on the package with the bakes before them: writes
-/// `baked.morphs`.
-bool morph_bakes(PackageBuild& build, Diagnostics& diagnostics) {
-  // Level by level (morph_bake.h): each level's endpoints are sampled on an evaluator of the
-  // package with every earlier level baked.
-  const auto levels = eval::plan_morphs(build.view(), diagnostics);
-  if (!levels) return false;
-  if (!levels->empty()) baked(build).morphs.clear();
-  for (const std::vector<std::uint32_t>& level : *levels) {
-    const auto so_far = build.standing(diagnostics);
-    if (!so_far) return false;
-    auto bakes = eval::bake_morphs(so_far->container, level, diagnostics);
-    if (!bakes) return false;
-    auto& out = baked(build).morphs;
-    for (eval::MorphBaked& b : *bakes) {
-      auto m = std::make_unique<schema::MorphBakeT>();
-      m->node = b.node;
-      m->data = std::make_unique<schema::ResourceRef>(build.add_resource(std::move(b.data)));
-      out.push_back(std::move(m));
-    }
-    std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a->node < b->node; });
+/// The captured outlines without a bake (outline_capture.h) that take nothing of a step clip or a trail, or with `all`
+/// every one, on the package with the bakes before them: adds their rows to `baked.outlines`. No work without one.
+bool outline_bakes(PackageBuild& build, bool all, Diagnostics& diagnostics) {
+  bool any = false;
+  const schema::ScenePackage& pkg = build.view();
+  eval::each_captured(*pkg.composition(), [&](std::uint32_t node, std::uint32_t k, const schema::OutlineCapture&) {
+    any = any || !eval::outline_bake(pkg, node, k);
+  });
+  if (!any) return true;
+  const auto so_far = build.standing(diagnostics);
+  if (!so_far) return false;
+  auto made = eval::bake_outlines(so_far->container, all, diagnostics);
+  if (!made) return false;
+  auto& out = baked(build).outlines;
+  for (eval::OutlineBaked& b : *made) {
+    auto row = std::make_unique<schema::OutlineBakeT>();
+    row->node = b.node;
+    row->alternate = b.alternate;
+    row->verbs = std::make_unique<schema::ResourceRef>(build.add_resource(std::move(b.verbs)));
+    row->data = std::make_unique<schema::ResourceRef>(build.add_resource(std::move(b.data)));
+    out.push_back(std::move(row));
   }
+  std::sort(out.begin(), out.end(),
+            [](const auto& a, const auto& b) { return std::pair(a->node, a->alternate) < std::pair(b->node, b->alternate); });
   return true;
 }
 
@@ -692,7 +688,7 @@ bool given_bakes(PackageBuild& build, Diagnostics& diagnostics, unsigned threads
   if (views.empty() && lit.empty()) return true;
   const auto name = [](std::uint32_t i) { return "node " + std::to_string(i) + " (Footage): "; };
   const bool external = !eval::plan_external(build.view()).empty();
-  const bool any = build.object().baked && (!build.object().baked->tracks.empty() || !build.object().baked->morphs.empty() || !build.object().baked->trails.empty() || !build.object().baked->color_ranges.empty());
+  const bool any = build.object().baked && (!build.object().baked->tracks.empty() || !build.object().baked->outlines.empty() || !build.object().baked->trails.empty() || !build.object().baked->color_ranges.empty());
   std::vector<std::unique_ptr<schema::GivenBakesT>> all;
   for (const std::uint32_t i : views) {
     if (external) {
@@ -704,7 +700,7 @@ bool given_bakes(PackageBuild& build, Diagnostics& diagnostics, unsigned threads
       std::vector<std::uint32_t> inner = eval::views_shown(*build.view().composition(), i);
       for (std::size_t n = 0; n < inner.size(); ++n) {
         if (std::ranges::find(views, inner[n]) != views.end()) {
-          diagnostics.add(code("VIEW_UNSUPPORTED"), name(i) + "its view gives a tracker another value and shows " + name(inner[n]) + "which does too, in a scene with springs, morphs or trails, which are worked out for one of them at a time: leave that view out of this one, exclude=");
+          diagnostics.add(code("VIEW_UNSUPPORTED"), name(i) + "its view gives a tracker another value and shows " + name(inner[n]) + "which does too, in a scene with springs, changes of shape or trails, which are worked out for one of them at a time: leave that view out of this one, exclude=");
           return false;
         }
         for (const std::uint32_t more : eval::views_shown(*build.view().composition(), inner[n]))
@@ -715,9 +711,9 @@ bool given_bakes(PackageBuild& build, Diagnostics& diagnostics, unsigned threads
       PackageBuild own = build.beside(std::unique_ptr<schema::ScenePackageT>(schema::GetScenePackage(bytes->data())->UnPack()));
       const auto first = std::uint32_t(build.resource_count());
       schema::BakedT& made = baked(own);
-      made.tracks.clear(), made.morphs.clear(), made.trails.clear(), made.color_ranges.clear(), made.given.clear();
-      if (!spring_bakes(own, diagnostics, threads) || !step_bakes(own, diagnostics, threads, nullptr, nullptr) || !trail_bakes(own, diagnostics) ||
-          !morph_bakes(own, diagnostics) || !color_ranges(own, diagnostics))
+      made.tracks.clear(), made.outlines.clear(), made.trails.clear(), made.color_ranges.clear(), made.given.clear();
+      if (!spring_bakes(own, diagnostics, threads) || !outline_bakes(own, false, diagnostics) || !step_bakes(own, diagnostics, threads, nullptr, nullptr) || !trail_bakes(own, diagnostics) ||
+          !outline_bakes(own, true, diagnostics) || !color_ranges(own, diagnostics))
         return false;
       auto g = std::make_unique<schema::GivenBakesT>();
       g->view = i;
@@ -729,9 +725,9 @@ bool given_bakes(PackageBuild& build, Diagnostics& diagnostics, unsigned threads
       };
       schema::BakedT& of = baked(own);
       for (auto& t : of.tracks) take(t->data);
-      for (auto& m : of.morphs) take(m->data);
+      for (auto& o : of.outlines) take(o->verbs), take(o->data);
       for (auto& t : of.trails) take(t->path);
-      g->tracks = std::move(of.tracks), g->morphs = std::move(of.morphs), g->trails = std::move(of.trails), g->color_ranges = std::move(of.color_ranges);
+      g->tracks = std::move(of.tracks), g->outlines = std::move(of.outlines), g->trails = std::move(of.trails), g->color_ranges = std::move(of.color_ranges);
       all.push_back(std::move(g));
     }
   }
@@ -783,14 +779,16 @@ bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads,
   if (!uprights(build, diagnostics, false)) return false;
   if (!spring_bakes(build, diagnostics, threads)) return false;
   if (!uprights(build, diagnostics, false)) return false;
+  // The captured outlines as early as what they are made from is there, so that a step may read the box of an object
+  // during and after its change of shape.
+  if (!outline_bakes(build, false, diagnostics)) return false;
   // The step clips after the springs, which read no stepped value (check_springs_before_steps,
-  // and a spring never starts from a step clip's end: eval::resolve_tracks), and before the
-  // morphs, whose endpoints may follow a stepped value: morph_bakes reads the step clips' rows.
+  // and a spring never starts from a step clip's end: eval::resolve_tracks).
   if (!step_bakes(build, diagnostics, threads, step_callout, step_outcome)) return false;
   if (!uprights(build, diagnostics, false)) return false;
-  // The trails from the step clips' rows, before the morphs, whose evaluator draws them (C3 V7).
+  // The trails from the step clips' rows (C3 V7); then the outlines that take a stepped value or a trail's points.
   if (!trail_bakes(build, diagnostics)) return false;
-  if (!morph_bakes(build, diagnostics)) return false;
+  if (!outline_bakes(build, true, diagnostics)) return false;
   if (!uprights(build, diagnostics, false, /*last=*/true)) return false;
   if (!names_bakes(build, diagnostics, threads)) return false;
   if (!color_ranges(build, diagnostics)) return false;

@@ -456,6 +456,10 @@ std::unique_ptr<Prepass> Prepass::create(rhi::Device& device, const PrepassOptio
 std::shared_ptr<Surface> Prepass::prepare(const eval::Graph& graph, std::span<const std::uint32_t> outputs,
                                           std::uint32_t params, std::string& error, const SurfaceOptions& options) {
   auto l = lower(graph, outputs, params, error);
+  if (l && l->textures) {
+    error = "the formula reads a field from point to point, which only the frame's graph gives a surface";
+    return nullptr;
+  }
   if (!l) return nullptr;
   auto s = std::make_shared<Surface>();
   s->owner = impl_->id;

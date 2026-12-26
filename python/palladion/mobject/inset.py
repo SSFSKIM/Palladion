@@ -541,9 +541,10 @@ def _nodes(compiler, handles: tuple, root: Node, room: Node, copies: bool = Fals
 
 
 def _successors(compiler, copies: bool) -> tuple[list, list, set]:
-    """What the animations put in the place of what: `(new nodes, old nodes)` of whole objects; `(new nodes, old node)` of each of
-    a morph's pairs; and, by id, the nodes that draw a morph."""
+    """What the animations put in the place of what: `(new nodes, old nodes)` of whole objects; `(new nodes, old node)` of each pair
+    of a change of shape; and, by id, the nodes that an animation makes to draw it with."""
     from palladion.morph.morphing import Morphing
+    from palladion.timeline.shapes import leaf_of
 
     nodes = lambda h: family_nodes([h], "P.View")  # noqa: E731
     wholes, parts, drawn = [], [], set()
@@ -551,16 +552,26 @@ def _successors(compiler, copies: bool) -> tuple[list, list, set]:
         if not hasattr(it, "replaces"):
             continue
         whose = getattr(it, "_takes_place_of", lambda: None)()
+        target = getattr(it, "target_mobject", None)
         starts, ends = list(it.replaces()), list(it.introduces_at_end())
-        drawn.update(id(n) for new, _ in starts for n in nodes(new))
+        drawn.update(id(n) for new, _ in starts if new is not target for n in nodes(new))
         said = [*starts, *ends, *((h, None) for h in (it.introduces() if whose is not None else ()))]
         for new, old in said:
-            if (old := whose if old is None else old) is not None:
+            if (old := old if whose is None else whose) is not None:  # not of the parts that turn into others alone, which the pairs say
                 wholes.append((nodes(new), nodes(old)))
         morph = getattr(it, "_morph", it)
-        if isinstance(morph, Morphing):
-            copied = morph._replaced() is morph.target_mobject  # its source stays
-            parts += [([m, m.target], m.source) if copied and copies else ([m], m.target) if copied else ([m, m.target] if ends else [m], m.source) for m in morph._nodes]
+        shape = vars(morph).get("_shape") if isinstance(morph, Morphing) else None
+        if shape is None:
+            continue
+        stays = morph._keeps_source()  # its source, which what the copy turns into takes no place of
+        if shape.carrier is not None:  # of one that draws nothing itself
+            made = nodes(shape.carrier)
+            drawn.update(map(id, made))
+            wholes.append((made, nodes(morph.target_mobject if stays else morph.mobject)))
+        if morph._stays or stays and not copies:
+            continue  # the object that changes draws it all: the target, unless what comes from a copy is asked for, or the one that a Transform changes
+        parts += [([p.node, *(n for n in (leaf_of(p.target),) if n is not None)], old) for p in shape.pairs
+                  if (old := leaf_of(p.source)) is not None]
     return wholes, parts, drawn
 
 

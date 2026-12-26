@@ -76,6 +76,7 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.core import UNPLACED, Camera, ExprPath, Group, Node, Shader, Table
+from palladion.core.nodes import outline_exprs, replace_outline_exprs
 from palladion.expr.containers import expressions as _exprs, mapped as _mapped
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir.schema_fb import ExprOp, PropertyId
@@ -376,9 +377,9 @@ def _elide(root: Node, g: Node) -> None:
 def in_world(root: Node, itself: bool = False, cameras: bool = True) -> tuple | None:
     """The first node under `root` (or `root` too) that is not screen 2D content, and what it is; none of a stage beside it.
     `cameras`: a camera is not."""
-    from palladion.core import Density, Light, Surface
+    from palladion.core import Density, Light, Lines, Surface
 
-    kinds = {Surface: "a Surface", Light: "a Light", Density: "light or mist in the air",
+    kinds = {Surface: "a Surface", Light: "a Light", Density: "light or mist in the air", Lines: "lines in space",
              **({Camera: "a Camera"} if cameras else {})}
     stages = {id(c) for c in root.children if isinstance(c, Group) and c.space is not None}  # beside it, each a scene of its own
     for n in _subtree(root) if not stages else [root, *(x for c in root.children if id(c) not in stages for x in _subtree(c))]:
@@ -652,9 +653,12 @@ def _choose_frames(root: Node, g: Node) -> None:
     replace_reads(root, leaf)
 
 
+_NO_VALUES = frozenset(("parent", "children", "points", "components", "terms", "drawings"))  # the outline's: `outline_exprs`
+
+
 def _held(n: Node) -> list:
-    """A node's geometry and layout members (`points`, `layout_item`, ...), by name."""
-    return [(k, v) for k, v in vars(n).items() if not k.startswith("_") and k not in ("parent", "children")]
+    """A node's layout members (`layout_item`, ...), by name."""
+    return [(k, v) for k, v in vars(n).items() if not k.startswith("_") and k not in _NO_VALUES]
 
 
 def _fields(c) -> tuple:
@@ -663,8 +667,8 @@ def _fields(c) -> tuple:
 
 def _exprs_of(n: Node) -> list:
     """The expressions in any value `n` holds: its properties, geometry, layout members, clips and a table's columns."""
-    return _exprs([list(n.stated_properties().values()), [v for _, v in _held(n)], [_fields(c) for c in n.clips()],
-                   n.expressions() if isinstance(n, Table) else ()], [])
+    return _exprs([list(n.stated_properties().values()), outline_exprs(n), [v for _, v in _held(n)],
+                   [_fields(c) for c in n.clips()], n.expressions() if isinstance(n, Table) else ()], [])
 
 
 def replace_reads(root: Node, leaf=None, *, of_node=None, known: dict | None = None,
@@ -700,12 +704,15 @@ def replace_reads(root: Node, leaf=None, *, of_node=None, known: dict | None = N
             if numbers:
                 framed = {k: tuple(map(fold, v)) if v is not props[k] and type(v) is tuple else v for k, v in framed.items()}
             n.replace_stated_properties(framed)
+        if any(e.op == X.Op.Read or e.args for e in outline_exprs(n)):
+            was = getattr(n, "points", None)
+            replace_outline_exprs(n, chosen)
+            if numbers and type(n) is ExprPath and n.points is not was and not any(isinstance(fold(e), X.Expr) for e in n.points):
+                n.points_in_numbers = np.array([fold(e) for e in n.points])
         for attr, v in _held(n):
             nv = chosen(v)
             if nv is not v:
                 setattr(n, attr, nv)
-                if numbers and attr == "points" and type(n) is ExprPath and not any(isinstance(fold(e), X.Expr) for e in nv):
-                    n.points_in_numbers = np.array([fold(e) for e in nv])
         for c in n.clips():
             was = _fields(c)
             nv = chosen(was)

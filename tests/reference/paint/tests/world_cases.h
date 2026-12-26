@@ -118,7 +118,7 @@ inline void agree(const std::function<World(std::uint64_t, bool)>& random_world,
   for (auto& t : pool) t.join();
   std::printf("%d worlds, %ld values: spread %.3f of the points' own error (1.07 expected), worst %.2f of the bound, %d failed\n", count, n,
               std::sqrt(z2 / double(std::max(n, 1L))), worst, failed);
-  EXPECT_GT(n, 0);
+  if (kShare == 1) EXPECT_GT(n, 0);  // a share of the worlds can be of a few flat pixels alone
   EXPECT_LE(refused, 1 + count / 8);
   EXPECT_LT(std::sqrt(z2 / double(std::max(n, 1L))), most_spread(n));
 }

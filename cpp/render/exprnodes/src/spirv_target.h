@@ -27,15 +27,15 @@ enum : std::uint32_t {
   OpStore = 62, OpAccessChain = 65, OpPtrAccessChain = 67, OpDecorate = 71, OpMemberDecorate = 72,
   OpCompositeExtract = 81, OpConvertFToU = 109, OpConvertUToF = 112, OpBitcast = 124, OpFNegate = 127, OpIAdd = 128, OpISub = 130, OpIMul = 132,
   OpUDiv = 134, OpUMod = 137, OpIsNan = 156, OpIsInf = 157, OpLogicalOr = 166, OpLogicalAnd = 167, OpLogicalNot = 168,
-  OpSelect = 169, OpIEqual = 170, OpULessThan = 176, OpShiftRightLogical = 194, OpBitwiseAnd = 199,
+  OpSelect = 169, OpIEqual = 170, OpULessThan = 176, OpShiftRightLogical = 194, OpBitwiseXor = 198, OpBitwiseAnd = 199,
   OpINotEqual = 171, OpLoopMerge = 246, OpSelectionMerge = 247, OpLabel = 248, OpBranch = 249,
   OpBranchConditional = 250, OpReturn = 253, OpReturnValue = 254, OpFunctionParameter = 55, OpName = 5, OpMemberName = 6,
-  OpCompositeConstruct = 80,
+  OpCompositeConstruct = 80, OpTypeImage = 25, OpTypeRuntimeArray = 29, OpImageFetch = 95,
 };
-enum : std::uint32_t { DecBlock = 2, DecArrayStride = 6, DecBuiltIn = 11, DecOffset = 35, DecNoContraction = 42 };
-enum : std::uint32_t { ScInput = 1, ScPushConstant = 9, ScFunction = 7, ScPhysicalStorageBuffer = 5349 };
+enum : std::uint32_t { DecBlock = 2, DecArrayStride = 6, DecBuiltIn = 11, DecBinding = 33, DecDescriptorSet = 34, DecOffset = 35, DecNoContraction = 42 };
+enum : std::uint32_t { ScUniformConstant = 0, ScInput = 1, ScPushConstant = 9, ScFunction = 7, ScPhysicalStorageBuffer = 5349 };
 enum : std::uint32_t { GlslFAbs = 4, GlslFMax = 40 };
-enum : std::uint32_t { CapShader = 1, CapPhysicalStorageBufferAddresses = 5347, AddrPhysicalStorageBuffer64 = 5348 };
+enum : std::uint32_t { CapShader = 1, CapRuntimeDescriptorArray = 5302, CapPhysicalStorageBufferAddresses = 5347, AddrPhysicalStorageBuffer64 = 5348 };
 enum : std::uint32_t { MemAligned = 2 };
 
 struct Words {
@@ -120,6 +120,8 @@ class Body : public Target {
       case Bin::UMod: return inst(OpUMod, Ty::U, {a.id, b.id});
       case Bin::ULt: return inst(OpULessThan, Ty::B, {a.id, b.id});
       case Bin::UEq: return inst(OpIEqual, Ty::B, {a.id, b.id});
+      case Bin::Xor: return inst(OpBitwiseXor, Ty::U, {a.id, b.id});
+      case Bin::Shr: return inst(OpShiftRightLogical, Ty::U, {a.id, b.id});
     }
     return {};
   }
