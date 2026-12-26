@@ -419,11 +419,17 @@ class Engine {
   struct Chosen {
     std::function<void()> undo;  // under eM_: set where memory cost it views, which its shape then keeps
   };
-  graph::Instantiated makeWithViews(const Effect& e, const graph::InstanceContext& ctx, const Described& desc,
+  graph::Instantiated makeWithViews(const Effect& e, const graph::InstanceContext& ctx, Resolver&, const Described& desc,
                                     std::uint64_t estimate, Chosen& chosen);
   // Whether the frame budget can give one frame of the job this much, once edits are gone, and the device each of the
   // chunks it is made of.
   bool fitsAFrame(const graph::Instance& frame, JobId job) const;
+  // ... and what the system leaves the frames now (gpu::Budget::bound).
+  bool fitsNow(const graph::Instance& frame, JobId job) const;
+  // Whether what keeps the frame's unit from hosting is over once what it reads is trusted, and it doesn't fit as it is.
+  bool fitsLater(const graph::Instance& frame, JobId job, const Resolver&) const;
+  // Instantiates; again, with every product hosted that may be, where the frame doesn't fit as it is.
+  graph::Instantiated instantiate(const Effect& e, const graph::InstanceContext& ctx, Resolver&);
   // Whether as many such frames as the job needs at once fit the room its class can always count on. `gpuNs` is the time
   // of one, 0 while nothing has measured it.
   bool fitsItsFrames(std::uint64_t need, std::uint64_t gpuNs, JobId job) const;
@@ -512,7 +518,7 @@ class Engine {
   // product lies under one that it publishes and is wanted under that one alone, since who finds that reads nothing below.
   bool keeps(const AttRt& a, Key key, const graph::ProductRequest& r, bool fits);
   // Under eM_: whether the frame's unit may write a product the attempt publishes (EngineOptions::hostProducts).
-  bool mayHost(const AttRt& a, Key key) const;
+  bool mayHost(const AttRt& a, Key key, bool permitted = false) const;
   void dropWants(JobRt& j, const Where& at);  // under eM_
   void trimKept();                            // under eM_
 

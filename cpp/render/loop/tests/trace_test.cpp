@@ -2082,8 +2082,9 @@ struct HostRig {
   std::size_t together = 0;  // of the plan's products, those whose form is (graph::Form::together): the first ones
   Rig r;
   explicit HostRig(bool publishAll = true, Mutation mutation = Mutation::None,
-                   std::function<graph::BuildResult(const graph::RegistrySnapshot&)> build = {})
-      : r(0, 0, 3, 0, std::move(build)) {
+                   std::function<graph::BuildResult(const graph::RegistrySnapshot&)> build = {},
+                   std::optional<gpu::DeviceOptions> device = {})
+      : r(0, 0, 3, 0, std::move(build), false, std::move(device)) {
     r.reopen([this, publishAll, mutation](EngineOptions& o) {
       o.hostProducts = true;
       o.core.mutation = mutation;
@@ -2159,6 +2160,29 @@ TEST(TraceLoop, AnEditsFrameWritesItsProductsItself) {
   while (id < 100 && !h.run(id, id).back().hosted) ++id;
   EXPECT_LT(id, 100u);
   EXPECT_GT(id, 7u);
+}
+
+// A frame larger than the frame budget with units of their own for its products, though a master's gives one it has never
+// made such a unit, is made again with all of them in it before anything else is taken from it. Where it fits, they stay.
+TEST(TraceLoop, AFrameTooLargeForItsBudgetHostsItsProducts) {
+  const auto views = [](const graph::RegistrySnapshot& reg) { return graph::test::today_3d(reg, 4); };
+  const auto run = [&](std::uint64_t budget) {
+    HostRig h(true, Mutation::None, views, budgetsOf(budget, 0));
+    h.add(1, 1, Class::Master);
+    EXPECT_TRUE(h.r.engine->wait(1, 30s));
+    const Failure f = h.r.engine->failure(1);
+    EXPECT_TRUE(h.r.engine->settle(10s));
+    std::lock_guard l(h.m);
+    return std::pair{f, h.made[1].empty() ? HostRig::Made{} : h.made[1].back()};
+  };
+  const auto [wide, apart] = run(4 << 20);
+  EXPECT_EQ(wide, Failure::None);
+  EXPECT_EQ(apart.hosted, 0u);
+  EXPECT_GE(apart.producers, 4u);
+  const auto [tight, hosted] = run(1 << 20);
+  EXPECT_EQ(tight, Failure::None);
+  EXPECT_EQ(hosted.hosted, apart.producers);
+  EXPECT_EQ(hosted.producers, 0u);
 }
 
 // A refusal that would end the job is met with the least there is to ask for: the frame writes every product it may
@@ -3834,6 +3858,7 @@ TEST(TraceLoop, AProductTakenAndGoneBetweenTwoWalks) {
     return f();
   };
   ShotRig w(false, {}, [&](EngineOptions& o) {
+    o.hostProducts = false;  // so that what it publishes shows in its units
     o.onInstance = [&, seen = o.onInstance](JobId job, std::uint32_t pos, bool retry, const graph::Instance& x) {
       seen(job, pos, retry, x);
       if (job != 2) return;
@@ -4791,7 +4816,7 @@ TEST(TraceLoop, AFrameMadeAgainKeepsARefusal) {
     SCOPED_TRACE(tight ? "tight" : "roomy");
     gpu::DeviceOptions device;
     device.budgets.frame = limit;
-    ShotRig w(false, device, [](EngineOptions& o) { o.narrowStart = false; });
+    ShotRig w(false, device, [](EngineOptions& o) { o.narrowStart = false, o.hostProducts = false; });
     const auto until = [](const std::function<bool()>& f) {
       for (int ms = 0; ms < 5000 && !f(); ++ms) std::this_thread::sleep_for(1ms);
       EXPECT_TRUE(f());
