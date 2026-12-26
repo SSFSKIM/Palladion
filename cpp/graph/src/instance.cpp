@@ -16,6 +16,9 @@
 #include "palladion/graph/registry.h"
 #include "palladion/scene/encoder.h"
 
+namespace palladion::gpu {
+extern thread_local const GraphLabels* probeLabels;  // PROBE
+}
 namespace palladion::graph {
 
 const char* name(NeededInput::Verdict v) {
@@ -4025,7 +4028,9 @@ class Build {
     }
     // As the device places the slots (Device::need: a texture's padding and alignment included); the device-free
     // needOf, a lower bound, only for an instance made to inspect.
+    gpu::probeLabels = &u.labels;  // PROBE
     u.reservation = ctx_.device ? ctx_.device->need(g) : gpu::needOf(g, cls_);
+    gpu::probeLabels = nullptr;
     u.reservation.stream = 0;
     std::set<gpu::Surface*> bound;
     for (std::uint32_t s = 0; s < g.slots.size(); ++s) {
