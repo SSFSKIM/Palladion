@@ -1100,6 +1100,29 @@ def test_the_finish_of_a_frame_without_3d(tmp_path):
             (both / f.name).write_bytes(f.read_bytes() if f.name == "about.txt" or y == 0 else (both / f.name).read_bytes() + f.read_bytes())
     subprocess.run([os.environ["PLD_EXACT_FRAME"], "--finish-of", tmp_path / "both", "--out", tmp_path / "joined"], check=True)
     assert np.allclose(np.fromfile(tmp_path / "joined" / "picture.f32", "f4").reshape(-1, 96, 3), whole, atol=1e-5)
+    # What it shows of a drawing elsewhere, not blurred, is the caption's own; and one that keeps still over what moves is one picture.
+    shows = square((1.0, 1.0, 1.0), key="shows").move_to((-4.2, .3, 0)).fix_in_frame()
+    source = square((0.2, 0.6, 0.4), key="source").move_to((-4.2, .3, 0))
+    source.node.group_part = fb.Part.Source
+    soft = SoftPicture(source.node)
+    soft.blur_sigma = (0.0, 0.0)
+    shows.node.fill_paint = PaintUse(soft)
+    seen = drawn([content()[1], source, Mobject(soft), shows], exposure=-1)
+    assert seen[1] is not None, seen[0].stderr
+    assert np.allclose(seen[0][25, 19], [.2, .6, .4], atol=1e-4)
+    mover = box((1.0, 1.0, 1.0), (2, 0), "b")
+    play = lambda scene: [mover.animate(run_time=1 / 60, rate_func=P.linear).shift((3, 0, 0))]
+    part = drawn([mover, caption()], play=play, exposure=-1, options=("--shutter", "4", "--crop", "0,0,96x27"))
+    assert part[1] is not None, part[0].stderr
+    # One that is at rest at this moment is none, though it comes later.
+    later = drawn([content()[0], content()[2]], play=lambda scene: [scene.camera.animate(run_time=1).set(exposure=1)])
+    assert later[1] is not None, later[0].stderr
+    assert later[1].get("finish") is None and np.allclose(later[0], finished([lights[0], lights[2]], {}, size), atol=1e-4)
+    # A caption lies over a layer in the world wherever it stands among the nodes.
+    hills = box((0.3, 0.4, 0.5), (-4.2, .3), "hills").at_distance(10)
+    seen = drawn([caption(), hills], exposure=-1)
+    assert seen[1] is not None, seen[0].stderr
+    assert np.allclose(seen[0][25, 19], [.2, .6, .4], atol=1e-4)
     # Without one: only a layer in the world and what a finish lets shine may be brighter than white.
     dull = [content()[0], content()[2]]
     seen, record, _ = drawn(dull)

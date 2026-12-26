@@ -413,7 +413,8 @@ int run(int argc, char** argv) {
   reference::FlatFrame drawing;
   std::optional<scene::Finish> finish;
   std::vector<std::shared_ptr<const scene::Over>> flat_fixed;
-  const auto flat_of = [&](int many, const std::vector<std::uint8_t>& some, bool spreads) {
+  // `itself`: the frame, with what its finish spreads; else another look at some of it.
+  const auto flat_of = [&](int many, const std::vector<std::uint8_t>& some, bool itself) {
     const auto start = std::chrono::steady_clock::now();
     // Layers in the world move within the shutter as it says, whatever its steps; without them each instant is a picture.
     const auto& nodes = *package->container().package()->composition()->nodes();
@@ -424,17 +425,17 @@ int run(int argc, char** argv) {
       const scene::Finish& f = *finish;
       const auto lit = [](const std::array<double, 3>& h) { return scene::Vec{h[0], h[1], h[2]}; };
       reference::UnderFinish under{.exposure = f.exposure, .gives = {}, .cells = scene::cells_for(ask.height)};
-      if (spreads && (f.bloom > 0 || f.halation > 0)) under.gives.push_back([&](const std::array<double, 3>& h) {
+      if (itself && (f.bloom > 0 || f.halation > 0)) under.gives.push_back([&](const std::array<double, 3>& h) {
         const scene::Vec g = scene::gives_bloom(lit(h), f.bloom_from);
         return std::array{g.x, g.y, g.z, scene::gives_halation(lit(h), f.bloom_from)};
       });
-      if (spreads && f.glare > 0) under.gives.push_back([&](const std::array<double, 3>& h) {
+      if (itself && f.glare > 0) under.gives.push_back([&](const std::array<double, 3>& h) {
         const scene::Vec e = scene::gives_glare(lit(h), lit(h));
         return std::array{e.x, e.y, e.z, 0.0};
       });
       const reference::BeforeFinish b = layers || !exact ? reference::draw_before_finish(package->container(), *evaluator, frame, shutter, ask.width, ask.height, under, ask.tolerance, wanted, ask.threads)
                                                          : reference::draw_before_finish(package->container(), *evaluator, times_of(many), ask.width, ask.height, under, ask.tolerance, wanted, ask.threads);
-      drawing = {.width = ask.width, .height = ask.height, .rgb = {}, .bent = {}, .error = {}, .instants = b.instants, .layers = b.layers, .traced = b.traced, .traced_departure = b.traced_departure};
+      if (itself) drawing = {.width = ask.width, .height = ask.height, .rgb = {}, .bent = {}, .error = {}, .instants = b.instants, .layers = b.layers, .traced = b.traced, .traced_departure = b.traced_departure};
       scene::Picture p{.width = ask.width, .height = ask.height};
       const auto u = std::make_shared<scene::Unfinished>();
       u->width = ask.width, u->height = ask.height, u->cells = under.cells;
@@ -444,23 +445,23 @@ int run(int argc, char** argv) {
         p.value.push_back(float(code)), p.error.push_back(float(255 * std::max(scene::encode(light + off) - code, 0.0)));
       }
       for (std::size_t i = 0; i < pixels; ++i) p.samples.push_back(some.empty() || some[i]);
-      // Of a mean's last change its size is taken as what is another at each pixel, and itself as what is off alike.
+      // Of the last changes their sizes are taken as what is another at each pixel, and their sum as what is off alike.
       const auto told = [&](const reference::BeforeFinish::Means& of, std::size_t first, std::size_t n, std::vector<float>& parts, std::vector<float>& error, std::vector<float>& off) {
         for (std::size_t i = 0; i < of.parts.size(); i += 4) parts.insert(parts.end(), of.parts.begin() + std::ptrdiff_t(i + first), of.parts.begin() + std::ptrdiff_t(i + first + n));
         for (std::size_t i = 0; i < of.change.size(); i += 4)
-          for (std::size_t k = first; k < first + n; ++k) error.push_back(float(std::fabs(of.change[i + k]))), off.push_back(float(of.change[i + k]));
+          for (std::size_t k = first; k < first + n; ++k) error.push_back(float(of.off[i + k])), off.push_back(float(of.change[i + k]));
       };
       std::size_t next = 0;
-      if (spreads && (f.bloom > 0 || f.halation > 0)) {
+      if (itself && (f.bloom > 0 || f.halation > 0)) {
         const auto& of = b.given[next++];
         if (f.bloom > 0) {
           told(of, 0, 3, u->bloom, u->bloom_error, u->bloom_off);
           for (std::size_t i = 0; i < pixels * 4; ++i)
-            if (i % 4 < 3) u->taken.push_back(float(of.mean[i])), u->taken_error.push_back(float(std::fabs(of.change[i])));
+            if (i % 4 < 3) u->taken.push_back(float(of.mean[i])), u->taken_error.push_back(float(of.off[i]));
         }
         if (f.halation > 0) told(of, 3, 1, u->halation, u->halation_error, u->halation_off);
       }
-      if (spreads && f.glare > 0) told(b.given[next++], 0, 3, u->glare, u->glare_error, u->glare_off);
+      if (itself && f.glare > 0) told(b.given[next++], 0, 3, u->glare, u->glare_error, u->glare_off);
       struct Lies : scene::Over {
         Lies(reference::BeforeFinish::Fixed of, int width) : of_(std::move(of)), width_(width) {}
         std::size_t at(int x, int y) const { return (std::size_t(y) * std::size_t(width_) + std::size_t(x)) * 4; }
@@ -473,7 +474,7 @@ int run(int argc, char** argv) {
         reference::BeforeFinish::Fixed of_;
         int width_;
       };
-      if (spreads) {  // the frame itself, not another look at it
+      if (itself) {
         flat_fixed.clear();
         for (const auto& of : b.fixed) flat_fixed.push_back(std::make_shared<const Lies>(of, ask.width));
       }
@@ -481,10 +482,12 @@ int run(int argc, char** argv) {
       p.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
       return p;
     }
+    reference::FlatFrame drawn;
     if (layers || !exact)
-      drawing = reference::draw_flat(package->container(), *evaluator, frame, shutter, ask.width, ask.height, ask.tolerance, wanted, ask.threads);
-    else drawing = reference::draw_flat(package->container(), *evaluator, times_of(many), ask.width, ask.height, ask.tolerance, wanted, ask.threads);
-    scene::Picture p{.width = ask.width, .height = ask.height, .value = drawing.rgb, .error = drawing.error};
+      drawn = reference::draw_flat(package->container(), *evaluator, frame, shutter, ask.width, ask.height, ask.tolerance, wanted, ask.threads);
+    else drawn = reference::draw_flat(package->container(), *evaluator, times_of(many), ask.width, ask.height, ask.tolerance, wanted, ask.threads);
+    scene::Picture p{.width = ask.width, .height = ask.height, .value = drawn.rgb, .error = drawn.error};
+    if (itself) drawing = std::move(drawn);
     for (std::size_t i = 0; i < pixels; ++i) p.samples.push_back(some.empty() || some[i]);
     p.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     return p;

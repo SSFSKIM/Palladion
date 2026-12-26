@@ -185,8 +185,6 @@ struct Maker {
   std::vector<std::uint32_t> faded{}, layered{};
   // It is the source of an inverse picture (package.fbs SoftPicture.inverse): a paint counts there as opaque however faint it is.
   bool opaque_paints = false;
-  bool under_finish = false;  // whoever asked for the picture lays that on it
-  std::size_t under_layers = 0;  // so many of the draws are painted before a layer in the world
 
   const S::Node& node(std::uint32_t i) const { return *c.nodes()->Get(i); }
   std::string name(std::uint32_t i) const {
@@ -1004,6 +1002,7 @@ struct Maker {
       out.regions.push_back(std::move(r));
     }
     for (Draw d : inner.draws) {
+      d.node = i;  // who shows it, wherever its source is
       d.region += regions;
       d.group += groups;
       for (std::uint32_t& q : d.clips) q += regions;
@@ -1236,7 +1235,6 @@ struct Maker {
       if (way == standing::Layers::Way::World) {
         if (group != 0 || !clips.empty()) refuse(i, "in the world, in a group that shows as one or under a clip");
         in_world.push_back(i);
-        under_layers = out.draws.size();
         order.push_back(i);
         return;
       }
@@ -1400,12 +1398,13 @@ struct Maker {
       throw Refused("a size of another shape than the scene's frame, " + std::to_string(fw) + " by " + std::to_string(fh));
     frame = {width / fw, 0, 0, -unit, 0.5 * width, 0.5 * height};
   }
-  /// The first of the draws that lies over the finish: from there on all are fixed to the frame, and no group is cut in two.
+  /// The first of the draws that lies over the finish: from there on all are fixed to the frame, and no group is cut in two. Layers
+  /// in the world don't count: whatever is flat lies on their picture.
   std::size_t over_finish() const {
     const auto* said = c.finish() < c.nodes()->size() ? node(c.finish()).kind_as_FrameFinish() : nullptr;
     const auto* over = said != nullptr ? said->over() : nullptr;
     const auto fixed = [&](std::size_t k) {
-      for (std::int64_t i = out.draws[k].node; k >= under_layers && i >= 0; i = node(std::uint32_t(i)).parent())
+      for (std::int64_t i = out.draws[k].node; i >= 0; i = node(std::uint32_t(i)).parent())
         if ((over != nullptr && std::find(over->begin(), over->end(), std::uint32_t(i)) != over->end()) || (layers != nullptr && layers->fixed(std::uint32_t(i)))) return true;
       return false;
     };
@@ -1423,7 +1422,6 @@ struct Maker {
   void make(int width, int height) {
     begin();
     size(width, height);
-    if (of == Of::Flat && !under_finish && c.finish() < c.nodes()->size()) refuse(c.finish(), "a finish on the whole frame");  // before 3D it is laid by whoever draws that
     if (c.effects())
       for (std::uint32_t k : *c.effects())
         if (property(k, S::PropertyId::Visible) != 0) refuse(k, "an effect on the whole frame, by a shader of the package's own");
@@ -1532,7 +1530,50 @@ Picture screen_picture(const ir::Container& package, const eval::SceneEvaluator&
   return std::move(m.out);
 }
 
+void refuse_finish(const ir::Container& package, const eval::EvaluatedScene& at) {
+  const S::Composition& c = *package.package()->composition();
+  if (c.finish() >= c.nodes()->size()) return;
+  std::string fault;
+  const auto now = eval::finish_at([&](S::PropertyId id, std::size_t k) { return at.nodes[c.finish()][id][k]; }, at.time, &fault);
+  if (now || !fault.empty() || eval::may_shine(c) || eval::may_pass_white(c)) throw Refused("node " + std::to_string(c.finish()) + ": a finish on the whole frame");
+}
+
 namespace {
+// A picture with nothing in it that none of its draws uses: then those that show the same are the same.
+Picture without_the_unused(Picture p) {
+  constexpr std::uint32_t kGone = 0xFFFFFFFFu;
+  std::vector<std::uint32_t> regions(p.regions.size(), kGone), groups(p.groups.size(), kGone), tilts(p.tilts.size(), kGone);
+  groups[0] = 0;
+  for (const Draw& d : p.draws) {
+    regions[d.region] = 0;
+    for (std::uint32_t r : d.clips) regions[r] = 0;
+    for (std::uint32_t g = d.group; g != 0; g = p.groups[g].parent) groups[g] = 0;
+    if (d.tilt >= 0) tilts[std::size_t(d.tilt)] = 0;
+  }
+  for (std::size_t r = 0; r < regions.size(); ++r)
+    if (regions[r] != kGone && p.regions[r].tilt >= 0) tilts[std::size_t(p.regions[r].tilt)] = 0;
+  const auto keep = [](std::vector<std::uint32_t>& of, auto& from) {
+    std::uint32_t n = 0;
+    for (std::size_t k = 0; k < of.size(); ++k)
+      if (of[k] != kGone) {
+        of[k] = n;
+        if (n != k) from[n] = std::move(from[k]);
+        ++n;
+      }
+    from.resize(n);
+  };
+  keep(regions, p.regions), keep(groups, p.groups), keep(tilts, p.tilts);
+  for (Group& g : p.groups) g.parent = groups[g.parent];
+  for (Region& r : p.regions)
+    if (r.tilt >= 0) r.tilt = int(tilts[std::size_t(r.tilt)]);
+  for (Draw& d : p.draws) {
+    d.region = regions[d.region], d.group = groups[d.group];
+    for (std::uint32_t& r : d.clips) r = regions[r];
+    if (d.tilt >= 0) d.tilt = int(tilts[std::size_t(d.tilt)]);
+  }
+  return p;
+}
+
 // `made` makes the same picture whose sums are held at white, or not. What lies over a finish ends at white, what lies under it doesn't.
 template <class Made>
 Parted parted(Made&& made) {
@@ -1541,7 +1582,8 @@ Parted parted(Made&& made) {
   const auto from = std::ptrdiff_t(above.over_finish());
   above.out.draws.erase(above.out.draws.begin(), above.out.draws.begin() + from);
   under.out.draws.erase(under.out.draws.begin() + from, under.out.draws.end());
-  return {std::move(under.out), std::move(above.out)};
+  above.out.traced.clear(), above.out.traced_times = 0;  // the other tells of them
+  return {without_the_unused(std::move(under.out)), without_the_unused(std::move(above.out))};
 }
 }  // namespace
 
@@ -1549,7 +1591,7 @@ Parted parted_picture(const ir::Container& package, const eval::SceneEvaluator& 
   const standing::Layers layers(package, evaluator, scene);
   return parted([&](bool above_white) {
     Maker m = maker(package, evaluator, scene);
-    m.layers = &layers, m.under_finish = true, m.out.above_white = above_white;
+    m.layers = &layers, m.out.above_white = above_white;
     m.make(width, height);
     if (!m.in_world.empty()) m.refuse(m.in_world.front(), "a layer in the world, in a picture of one instant");
     return m;
@@ -1566,11 +1608,12 @@ Before before_the_camera(const ir::Container& package, const eval::SceneEvaluato
   out.world.width = width;
   out.world.height = height;
   if (!layers.any_in_world()) {  // each instant is a picture of its own
+    if (!under_finish) refuse_finish(package, opening);
     for (std::int64_t t : steps) {
       const eval::EvaluatedScene scene = evaluator.evaluate(t);
       const auto made = [&](bool above_white) {
         Maker m = maker(package, evaluator, scene);
-        m.layers = &layers, m.under_finish = under_finish, m.out.above_white = above_white;
+        m.layers = &layers, m.out.above_white = above_white;
         m.make(width, height);
         m.out.background = background_of(m.c, opening);
         return m;
@@ -1595,12 +1638,13 @@ Before before_the_camera(const ir::Container& package, const eval::SceneEvaluato
   const eval::EvaluatedScene& middle = scenes[1];
   const auto flat_made = [&](bool above_white) {
     Maker m = maker(package, evaluator, middle);
-    m.layers = &layers, m.under_finish = under_finish, m.out.above_white = above_white;
+    m.layers = &layers, m.out.above_white = above_white;
     m.make(width, height);
     return m;
   };
   Maker flat_ones = flat_made(under_finish);
   out.world.background = background_of(flat_ones.c, opening);
+  if (!under_finish) refuse_finish(package, middle);
   for (const Group& g : flat_ones.out.groups)
     if (g.parent == 0 && !g.is_mask && g.blend != Blend::Normal && g.blend != Blend::Plus)
       flat_ones.refuse(g.node, "a flat drawing that blends otherwise than by Normal or Plus with layers in the world");
@@ -1741,7 +1785,8 @@ Before before_the_camera(const ir::Container& package, const eval::SceneEvaluato
   }
   if (under_finish) {
     Parted p = parted(flat_made);
-    flat_ones.out.draws = std::move(p.under.draws);
+    p.under.traced = std::move(flat_ones.out.traced), p.under.traced_times = flat_ones.out.traced_times;  // the layers' among them
+    flat_ones.out = std::move(p.under);
     out.fixed.push_back(std::move(p.over));
   }
   out.flat.push_back(std::move(flat_ones.out));

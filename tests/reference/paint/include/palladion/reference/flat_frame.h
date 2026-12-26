@@ -48,6 +48,7 @@ struct BeforeFinish {
   std::vector<double> light, error;  // three a pixel: the picture as light over sRGB's primaries, E in it, held to nothing; and how far off, as light. NaN and 0 where not asked for
   struct Means {
     std::vector<double> mean, change;  // four a pixel: over it, and what the last halving of chords and integrals changed
+    std::vector<double> off;           // the same without its sign, instant by instant: how far the mean may be off
     std::vector<float> parts;          // of each part of a pixel, row by row, four: its share, so that they sum to the mean
   };
   std::vector<Means> given;  // by `gives`

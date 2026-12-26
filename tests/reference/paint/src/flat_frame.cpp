@@ -136,8 +136,8 @@ BeforeFinish before_finish(std::vector<Picture> each, std::vector<Picture> over,
       };
       const Given one = overlay.give(gives, finish.cells, enough, only);
       BeforeFinish::Means& to = out.given[g];
-      to.mean.resize(one.mean.size()), to.change.resize(one.change.size()), to.parts.resize(one.parts.size());
-      for (std::size_t n = 0; n < one.mean.size(); ++n) to.mean[n] += part * one.mean[n], to.change[n] += part * one.change[n];
+      to.mean.resize(one.mean.size()), to.change.resize(one.change.size()), to.off.resize(one.change.size()), to.parts.resize(one.parts.size());
+      for (std::size_t n = 0; n < one.mean.size(); ++n) to.mean[n] += part * one.mean[n], to.change[n] += part * one.change[n], to.off[n] += part * std::fabs(one.change[n]);
       for (std::size_t n = 0; n < one.parts.size(); ++n) to.parts[n] += float(part * double(one.parts[n]));
     }
   }
@@ -199,6 +199,7 @@ FlatFrame draw_flat(const ir::Container& package, const eval::SceneEvaluator& ev
 FlatFrame draw_flat(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::span<const std::int64_t> instants,
                     int width, int height, double tolerance_codes, const std::uint8_t* only, int threads) {
   if (instants.empty()) throw Refused("a frame of no instant");
+  refuse_finish(package, evaluator.evaluate(evaluator.grid().frame_start(evaluator.grid().frame_at(instants.front()))));
   std::vector<Picture> each;
   for (std::int64_t t : instants) each.push_back(picture_of(package, evaluator, evaluator.evaluate(t), width, height));
   return mean_of(std::move(each), width, height, tolerance_codes, only, threads);
