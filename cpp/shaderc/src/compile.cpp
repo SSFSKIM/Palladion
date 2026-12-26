@@ -330,9 +330,9 @@ class Job {
   /// The wrapper round the type, linked. Null after its message.
   enum class Of { Near, Far, Passes };
   ComPtr<slang::IComponentType> linked(Of of) {
-    const Kernel kernel{point_, format_, main_, q_.type_name, q_.frame_height, repeats_, sized_};
+    const Kernel kernel{point_, format_, main_, q_.type_name, q_.frame_height, repeats_, sized_, own_ways_};
     const std::string text = of == Of::Passes ? passes_wrapper(kernel, out_->fields) : wrapper(kernel, out_->fields, of == Of::Far);
-    const std::string name = of == Of::Passes ? "passes" : of == Of::Far ? "far" : "near";
+    const std::string name = of == Of::Passes ? "passes" : of == Of::Far ? own_ways_ ? "far_ways" : "far" : "near";
     ComPtr<slang::IBlob> d;
     slang::IModule* m = session_.loadModuleFromSourceString((ours_ + "pld_" + name).c_str(), (ours_ + name + "/" + kWrapperFile).c_str(), text.c_str(), d.writeRef());
     take(d);
@@ -429,7 +429,10 @@ class Job {
     }
     const auto counting = repeats_ ? linked(Of::Passes) : nullptr;
     const auto pushed = linked(Of::Near);
-    const auto shipping = !block.far ? pushed : linked(Of::Far);
+    // Whether the code looks at ownX or ownY is known once its SPIR-V is; what is shipped is begun by whether the text has them.
+    static const std::regex ways("\\bown[XY]\\b");
+    own_ways_ = block.surface && std::any_of(q_.files.begin(), q_.files.end(), [](const auto& f) { return std::regex_search(code_of(f->text), ways); });
+    auto shipping = !block.far ? pushed : linked(Of::Far);
     if (!pushed || !shipping || (repeats_ && !counting)) return;
     out_->kernel = kernel_name(point_, format_, repeats_);
     std::optional<Beside> counts, counts_plain;
@@ -449,7 +452,14 @@ class Job {
       const Given with = given(block);
       const std::vector<Fault> faults = scan(*m, with);
       for (const Fault& f : faults) fault(f);
-      if (faults.empty() && block.surface && !reads(*m, with, block)) return;
+      if (faults.empty() && block.surface) {
+        if (!reads(*m, with, block)) return;
+        if (const bool looks = out_->reads & kReadsOwnWays; looks != own_ways_) {
+          own_ways_ = looks;
+          if (!(shipping = linked(Of::Far))) return;
+          if (metal) metal.emplace(*this, shipping, kMetal);
+        }
+      }
       const auto loops = faults.empty() ? parse(words_of(plain.get()), why, true) : std::nullopt;
       if (loops) {
         const Work all = work(*loops, with);
@@ -514,6 +524,7 @@ class Job {
     for (const Part& p : parts)
       if (!(out_->reads & p.flag) && std::any_of(used.begin() + p.from, used.begin() + p.to, [](bool b) { return b; }))
         return say(std::string("reads the point's ") + p.called + ", and its `reads` is without " + p.name + ": it would be 0");
+    if (std::any_of(used.begin() + kPointOwnX, used.begin() + kPointNormal, [](bool b) { return b; })) out_->reads |= kReadsOwnWays;
     if (used[kPointOne]) out_->reads |= kLetsThrough;
     if (const auto from = used.begin() + kPointWords; block.painted && std::any_of(from + out_->lamps * kLampWords, from + kMostLamps * kLampWords, [](bool b) { return b; }))
       return say("reads more of light.lamps than its `lamps`, which is " + std::to_string(out_->lamps) + ": the others would be dark");
@@ -596,7 +607,7 @@ class Job {
   slang::ProgramLayout* layout_ = nullptr;
   Point point_ = kDataTexel;
   Format format_ = kHalf4;
-  bool repeats_ = false, sized_ = false;
+  bool repeats_ = false, sized_ = false, own_ways_ = false;
 };
 
 }  // namespace

@@ -20,7 +20,7 @@ import palladion.gpu.bump;
 
 // A material's runs lie in slabs of 1 << shift, each drawn by dispatches of its own, 64 groups to a row.
 struct Code {
-    uint reads;  // the type's, and where it is an IPaintedSurface kPainted with its `lamps` from bit 8 on, and from bit 16
+    uint reads;  // the type's, with kReadsOwnWays, and where it is an IPaintedSurface kPainted with its `lamps` from bit 8 on, and from bit 16
                  // on what of the light its code looks at (palladion/eval/shaders.h, ArrivingUses)
     uint shift;
     uint runs;   // its first, from the first of all
@@ -86,9 +86,11 @@ MaterialPoint pointOf(Surface s, int2 p, uint reads, uint look) {
     if (rest != 0u) {
         uint* places = t.vertices + rest;
         const uint3 k = t.at * asuint(head.shift);
-        at.own = float3(asfloat(places[k.x]), asfloat(places[k.x + 1u]), asfloat(places[k.x + 2u])) * w.x +
-                 float3(asfloat(places[k.y]), asfloat(places[k.y + 1u]), asfloat(places[k.y + 2u])) * w.y +
-                 float3(asfloat(places[k.z]), asfloat(places[k.z + 1u]), asfloat(places[k.z + 2u])) * w.z;
+        const float3 a = float3(asfloat(places[k.x]), asfloat(places[k.x + 1u]), asfloat(places[k.x + 2u]));
+        const float3 b = float3(asfloat(places[k.y]), asfloat(places[k.y + 1u]), asfloat(places[k.y + 2u]));
+        const float3 c = float3(asfloat(places[k.z]), asfloat(places[k.z + 1u]), asfloat(places[k.z + 2u]));
+        at.own = a * w.x + b * w.y + c * w.z;
+        at.ownX = (b - a) * wx.y + (c - a) * wx.z, at.ownY = (b - a) * wy.y + (c - a) * wy.z;  // (a pixel's changes add up to 0)
     }
     if ((reads & (kReadsUv | kReadsUv2 | kReadsColor | kReadsValue)) == 0u) return at;
     [ForceUnroll] for (uint set = 0u; set < 2u; ++set) {
