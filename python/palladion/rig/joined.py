@@ -9,6 +9,7 @@ are joined into doesn't."""
 from __future__ import annotations
 
 import hashlib
+from typing import Callable, NamedTuple
 
 import numpy as np
 
@@ -24,6 +25,8 @@ from palladion.mobject.values import fold, is_expr
 from palladion.paint.node import _inverse, _through
 
 from .bend import bendables, cubics
+from .reads import is_scene
+from .sheet import bring, changes
 
 _STANDS = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
 _PLACES = "translation", "rotation", "angle", "skew", "scale"
@@ -34,6 +37,18 @@ _KEPT: dict = {}  # what shapes were joined into, by what they were: a scene is 
 
 class _Apart(Exception):
     """An object that something is drawn of which has no such outline, a text, what a layout places, a mask: its picture is its own."""
+
+
+class _Lies(NamedTuple):
+    """How a path lies on what holds it, or on the figure that bends it: `way`, that figure and the sheet by which it goes, and its outline there. `large`:
+    how much larger it is there than in its own coordinates, at the most. `itself`: where it comes to if it moves on that sheet by itself
+    (`Posed._by_itself`), None of what doesn't."""
+
+    way: tuple
+    verbs: object
+    points: np.ndarray
+    large: float
+    itself: tuple | None = None
 
 
 def settle(core) -> None:
@@ -57,6 +72,11 @@ def settle(core) -> None:
             source.add(outline)
             for n in them:
                 n.source = outline
+            stack = [outline]
+            while stack:  # it may go by values that no shape does which is drawn there
+                stack.extend((n := stack.pop()).children)
+                if isinstance(n, LinearPath):
+                    bring(core.root, n, n)
 
 
 class _Held:
@@ -69,6 +89,8 @@ class _Held:
     def group(self, top: Group) -> Group:
         if self._group is None:
             self._group = _like(self.node, _below(self.up, self.above, top), (*_PLACES, *_SHOWS))
+            self._group.isolate = self.node.isolate and _number(self.node, "opacity") != (1.0,)  # what lies in it fades as one
+            self._group.blend = self.node.blend
             clip = next((c for c in self.node.children if c.group_part == fb.Part.Clip), None)
             if clip is not None:
                 self._group.add(_alone(clip))
@@ -133,6 +155,16 @@ def _number(node, name: str) -> tuple | None:
     return None if node.clips(name) or any(map(is_expr, v)) else v
 
 
+def _wide(node, held: float | None) -> float | None:
+    """How wide a stroke is, at the most, in the coordinates of a node, to what is said of it: a stroke is as wide in the scene whatever size its path
+    is drawn in. `held`: the same in what holds the node. None where that changes."""
+    by, size, turn = (_number(node, name) for name in ("stroke_scale", "scale", "rotation"))
+    if held is None or by is None or size is None or turn is None or any(turn[:2]) or node.clips("skew") or any(node.base("skew")):
+        return None
+    least = min(map(abs, size[:2]))
+    return held * by[0] / least if least > 0 else None
+
+
 def _opaque(node) -> bool:
     """Whether all that a path fills hides what is behind it, at every instant."""
     use = _under(node.fill_paint)
@@ -142,7 +174,7 @@ def _opaque(node) -> bool:
         return True
     if isinstance(use.node, LinearGradient):
         return all(_number(s, "opacity") == (1.0,) for s in use.node.stop_list().children)
-    return isinstance(use.node, ImagePaint) and int(use.node.pixels[..., 3].min()) == 255
+    return isinstance(use.node, ImagePaint) and use.node.pixels is not None and int(use.node.pixels[..., 3].min()) == 255
 
 
 class _Outline:
@@ -153,14 +185,19 @@ class _Outline:
         self.solid: dict = {}  # by what they move with: the opaque shapes, and what is only drawn as it is
         self.rest: dict = {}
         self.sheets: dict = {}
+        self.hides: dict = {}
 
     def made(self) -> Group | None:
         """It, or None where it would be no less to draw."""
         source = self.source
         if any(c.group_part in (fb.Part.Clip, fb.Part.Mask) for c in source.children):  # they act on what it shows, and not on this
             raise _Apart
-        wide = _number(source, "stroke_scale")
-        self._walk(source, None, (), _STANDS, wide and wide[0])
+        wide, above = 1.0, [source]
+        while (n := above[-1].parent) is not None and not is_scene(n):
+            above.append(n)
+        for n in reversed(above[1:]):
+            wide = _wide(n, wide)
+        self._walk(source, None, (), _STANDS, wide)
         if not any(len(them) > 1 for them in self.solid.values()) and not any(key in self.solid for key in self.rest):
             return None
         top, less = Group(type_name="Outline"), 0
@@ -172,8 +209,8 @@ class _Outline:
             if joined is not None:
                 less += len(self.solid[key]) - 1
                 (top if held is None else held.group(top)).add(self._node(key, *joined))
-            for node, up, above, lines, wide, filled in self.rest.get(key, ()):
-                if lines is not None and joined is not None and _covers(joined, lines, wide):
+            for node, up, above, hidden, filled in self.rest.get(key, ()):
+                if hidden is not None and joined is not None and hidden(key, joined):
                     less += 1
                     continue
                 copy = _alone(node, node is source)
@@ -183,9 +220,9 @@ class _Outline:
         return top if less else None
 
     def _walk(self, n, up: _Held | None, above: tuple, m: tuple, wide: float | None) -> None:
-        """`up`: what it moves with, `m`: the map to that one's coordinates, past what is `above` it and stands still; `wide`: how much wider
-        a stroke is here."""
-        at = place = up, above, m
+        """`up`: what it moves with, `m`: the map to that one's coordinates, past what is `above` it and stands still; `wide`: how wide a stroke is
+        in what holds it (`_wide`)."""
+        at, wide = (place := (up, above, m)), _wide(n, wide)
         if n is not self.source:
             if n.group_part != fb.Part.Content or isinstance(n, (_Paint, Tracker)):
                 return
@@ -196,8 +233,10 @@ class _Outline:
             still, shows = self._still(n), [_number(n, name) for name in _SHOWS]
             goes = _Held(n, up, above), (), _STANDS
             at = goes if still is None or None in shows else (up, above if still == _STANDS else (*above, n), _through(m, still))
-            place = at if all(v == (1.0,) for v in shows) and not any(c.group_part == fb.Part.Clip for c in n.children) else goes
-            wide = shows[-1] and wide and wide * shows[-1][0]
+            plain = n.blend == fb.BlendMode.Normal
+            if plain and not n.isolate and n.KIND == fb.NodeKind.Group and shows[0] != (1.0,):  # what it holds fades each by itself
+                raise _Apart
+            place = at if plain and all(v == (1.0,) for v in shows) and not any(c.group_part == fb.Part.Clip for c in n.children) else goes
         if isinstance(n, _Path2D):
             self._path(n, up, above, at, wide)
         elif n.KIND != fb.NodeKind.Group or any(c.group_part == fb.Part.Mask for c in n.children):
@@ -220,37 +259,53 @@ class _Outline:
         if not fills and not strokes:
             return
         held, _, m = at
-        outline = self._at_rest(n, m) if trim == ((0.0,), (1.0,)) and not n.clips("geometry") else None
-        if outline is None:
-            self.rest.setdefault((held, None, None, None), []).append((n, up, above, None, 0.0, False))
+        lies = self._lies(n, m) if trim == ((0.0,), (1.0,)) else None
+        if lies is None:
+            self.rest.setdefault((held, None, None, None), []).append((n, up, above, None, False))
             return
-        way, verbs, points = outline
-        solid = fills and _opaque(n) and (n is self.source or held is not None and held.node is n or all(_number(n, name) == (1.0,) for name in _SHOWS[:3]))
+        solid = lies.itself is None and fills and _opaque(n) and (
+            n is self.source or held is not None and held.node is n or all(_number(n, name) == (1.0,) for name in _SHOWS[:3]))
         if solid:
-            self.solid.setdefault((held, *way), []).append((verbs, points, n.fill_rule == fb.FillRule.EvenOdd))
+            self.solid.setdefault((held, *lies.way), []).append((lies.verbs, lies.points, n.fill_rule == fb.FillRule.EvenOdd))
         if not solid or strokes:
             wide = 0.0
             if strokes:  # how far it may reach past the outline
-                wide = width and scale is not None and n.widths is None and width[0] * scale / 2 * (n.miter_limit if n.join == fb.LineJoin.Miter else 1.5)
+                wide = width and scale is not None and n.widths is None and width[0] * scale * lies.large / 2 * (n.miter_limit if n.join == fb.LineJoin.Miter else 1.5)
             known = type(wide) is float and n.edge is None
-            self.rest.setdefault((held, *way), []).append((n, up, above, (verbs, points) if known else None, wide, solid))
+            self.rest.setdefault((held, *lies.way), []).append((n, up, above, self._hidden(lies, wide) if known else None, solid))
 
-    def _at_rest(self, n, m: tuple) -> tuple | None:
-        """What bends a path besides what it moves with, and its outline there as it was drawn; None where it has none that stands still."""
+    def _hidden(self, lies: _Lies, wide: float) -> Callable:
+        """Whether the outline of what a path moves with hides it, at every instant."""
+        if lies.itself is None:
+            return lambda key, joined: _covers(joined, (lies.verbs, lies.points), wide)
+
+        def hidden(key, joined) -> bool:
+            if (of := (key, id(lies.itself), wide)) not in self.hides:
+                verbs, points = joined
+                by, _ = self.sheets[lies.way]
+                weights = np.asarray(by._sheet(lies.way[1]).way.weights(points), float)
+                self.hides[of] = all(_holds((verbs, points + weights @ moves), ring, wide) for moves, ring in lies.itself)
+            return self.hides[of]
+
+        return hidden
+
+    def _lies(self, n, m: tuple) -> _Lies | None:
+        """What bends a path besides what it moves with, and its outline there as it was drawn; None where nobody knows how that goes."""
         bent = n.__dict__.get("bent")
         if bent is None:
-            if type(n) is not Path or isinstance(n.points, tuple):
+            if type(n) is not Path or changes(n):
                 return None
-            return (None, None, None), n.verbs, np.asarray(n.points, float).reshape(-1, 2) @ np.reshape(m[:4], (2, 2)) + m[4:]
+            turn = np.reshape(m[:4], (2, 2))
+            return _Lies((None, None, None), n.verbs, np.asarray(n.points, float).reshape(-1, 2) @ turn + m[4:], float(np.linalg.norm(turn, 2)))
         by = bent.by()
-        if by is None or not by.bends_by_sheet:
+        if by is None or n.clips("geometry") or (itself := by._by_itself(bent.how)) is not None and not len(itself):
             return None
         name, own = by._lies(bent.how)[1], (*bent.M.T.flat, *bent.t)
         to = _through(m, _inverse(tuple(map(float, own))))
         points = np.asarray(n.terms[0][0], float) @ bent.M.T + bent.t
         same = tuple(np.round(to, 9))
         self.sheets.setdefault((id(by), name, same), (by, to))
-        return (id(by), name, same), n.verbs, points
+        return _Lies((id(by), name, same), n.verbs, points, float(np.linalg.norm(bent.M, 2)), itself)
 
     def _node(self, key: tuple, verbs, points) -> Path | LinearPath:
         """The path of an outline."""
@@ -303,9 +358,19 @@ def _walked(verbs, points, steps: int = 6) -> list[np.ndarray]:
     return [np.vstack([np.einsum("tk,nkd->ntd", basis, c).reshape(-1, 2), c[-1:, 3]]) for c, _ in cubics(verbs, points)]
 
 
+def _holds(joined: tuple, ring: np.ndarray, wide: float) -> bool:
+    """Whether an outline covers all that lies in a ring of places, and `wide` around it."""
+    t, to = np.linspace(0, 1, 4, endpoint=False)[:, None, None], np.roll(ring, -1, 0)
+    return _within(_walked(*joined, 3), [np.concatenate([(ring + (to - ring) * t).transpose(1, 0, 2).reshape(-1, 2), ring[:1]])], wide)
+
+
 def _covers(joined: tuple, lines: tuple, wide: float) -> bool:
     """Whether an outline covers another path, and `wide` around it."""
-    around, inner = _walked(*joined), _walked(*lines)
+    return _within(_walked(*joined), _walked(*lines), wide)
+
+
+def _within(around: list, inner: list, wide: float) -> bool:
+    """The same of points along both, closed."""
     if not inner:
         return True
     p = np.vstack(inner)
@@ -316,7 +381,8 @@ def _covers(joined: tuple, lines: tuple, wide: float) -> bool:
         if not np.all(np.where(inside, far >= wide - near, wide <= 0 and far <= near)):
             return False
     c, d = np.vstack([q[:-1] for q in inner]), np.vstack([q[1:] for q in inner])  # no hole of it lies within the path
-    return not np.any(_inside(np.array([q[0] for q in around]), c, d)[0] & (_inside(np.array([q[0] for q in around]), c, d)[1] > near))
+    within, far = _inside(np.array([q[0] for q in around]), c, d)
+    return not np.any(within & (far > near))
 
 
 def _inside(p: np.ndarray, a: np.ndarray, b: np.ndarray) -> tuple:
