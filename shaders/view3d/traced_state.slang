@@ -9,7 +9,7 @@ float brightness(float3 light, float3 shown) { return lightLuminance(light) + do
 struct Quarters {
     float4 of[4];          // light, and how many samples have met some; or what is shown as written
 };
-struct Place {
+struct Patch {
     float off;             // by how many codes of 255 a pixel here may be off, the root of the mean square; 0: by none
     float round;           // the most that it is here and in the eight places round it
     uint samples;          // that each of its pixels has

@@ -8,7 +8,7 @@
 struct Show {
     Quarters* light;
     Quarters* shown;     // 0: beside light there is only the background
-    Place* places;
+    Patch* places;
     uint* store;         // sixteen words a pixel, each pixel's own place
     uint* state;
     uint* told;

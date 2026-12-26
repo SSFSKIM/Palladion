@@ -25,12 +25,12 @@ struct Sums {
     Quarters* light;
     Quarters* shown;       // null: beside light there is only the background
     float* squares;
-    Place* places;
+    Patch* places;
     State* state;
     Quarters* beforeLight; // null, and all of these: there is no sum before
     Quarters* beforeShown;
     float* beforeSquares;
-    Place* beforePlaces;
+    Patch* beforePlaces;
     State* beforeState;
     More* more;
     Work* work;
@@ -45,7 +45,7 @@ struct Sums {
 uint2 across() { return (uint2(g.width, g.height) + 7u) / 8u; }
 
 // By how much one place's samples are more, to come down to `level`: a multiple of four, one for each quarter of a pixel.
-uint wanted(Place p, float level) {
+uint wanted(Patch p, float level) {
     if (!(p.round > level)) return 0u;
     const float by = p.round / level;
     return clamp((uint(float(p.samples) * (by * by - 1.0)) + 3u) / 4u * 4u, 4u, max(p.samples, 4u));
@@ -55,7 +55,7 @@ uint wanted(Place p, float level) {
 void csBegin(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint index : SV_GroupIndex) {
     const uint at = group.y * across().x + group.x;
     if (index == 0u) {
-        Place place = { 0.0, 0.0, 0u };
+        Patch place = { 0.0, 0.0, 0u };
         if (g.beforePlaces != nullptr) place = g.beforePlaces[at];
         const More more = { at, place.samples, g.beforePlaces != nullptr ? wanted(place, g.beforeState->level) : g.first, 0u };
         place.samples += more.count;
