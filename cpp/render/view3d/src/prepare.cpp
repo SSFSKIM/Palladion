@@ -398,7 +398,7 @@ AroundLight slabs_of(const ir::SentAround& sent) {
 }
 
 void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& view, std::span<const uint32_t> slots, const Pictured& pictured,
-                   uint32_t width, uint32_t height, bool darkened) {
+                   uint32_t width, uint32_t height, const scene::Around* darkened) {
   // By a sky that differs by side a surface is shaded as by one that is darkened, of which all arrives.
   const bool apart = lit_apart(s);
   const bool around = darkened || apart || std::ranges::any_of(s.sky.values, [](const ir::SkyValue& v) { return v.overhead != v.ground || v.horizon != v.ground; });
@@ -416,7 +416,7 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
       a.ground[c] = float(double(sky.ground[c]) * exposure), a.fill[c] = float(double(fill.color[c]) * exposure);
     }
     std::memcpy(a.middle, places.middle, offsetof(AroundLight, at) - offsetof(AroundLight, middle));
-    a.fill[3] = float(s.sent.places.size());
+    a.overhead[3] = float(s.sent.places.size());
     for (size_t i = 0; i < s.sent.places.size(); ++i) {
       std::copy_n(s.sent.places[i].data(), 3, a.at[i]), a.at[i][3] = 1 / (ir::kSentFar * ir::kSentFar * s.sent.reaches[i] * s.sent.reaches[i]);
       const auto& at = s.sent.light.at(k).at[i];
@@ -425,6 +425,7 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
         a.place[i][12 + c] = float(double(at[c][4]) * exposure);
       }
     }
+    a.fill[3] = darkened ? darkened->reach : 0;
     p.around.push_back(a);
     if (!apart) continue;
     GlintLight g{};
@@ -629,7 +630,7 @@ PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSe
   const auto slots = pack_cards(p, s, resources, shapes, pictured);
   if (p.air_draw) p.entities.push_back(0);
   write_surfaces(p, s, kept);
-  write_records(p, s, *desc.view, slots, pictured, width, height, desc.around != nullptr);
+  write_records(p, s, *desc.view, slots, pictured, width, height, desc.around.get());
   if (p.steps3d > 1 && scene::moving_steps(desc) == 1 && scene::only_dims(s)) add_mean_light(p);
   return p;
 }
@@ -801,6 +802,7 @@ abi::Look look_of(const scene::Draw3& d) {
   l.emission[3] = mat.roughness;
   l.params[0] = mat.metalness, l.params[3] = mat.specular - 1;
   l.meta[0] = flags_of(d) | (d.shader ? kWearsShader : 0u);
+  l.meta[1] = d.casts_shadows ? kCasts : 0;
   return l;
 }
 

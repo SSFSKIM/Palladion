@@ -63,9 +63,10 @@ struct MirrorTable {
   A record, near;
   std::array<A, kMostRecords> of;
   A material_rest, material_first;
-  U material_room, none;
+  U material_room, round_size;  // the last: of the picture, for the knots, width | height << 16
+  A knots;                      // the round's, or 0
 };
-static_assert(sizeof(MirrorTable) == 88 + 128 + 8 + sizeof(view3d::LampShares) + 88);
+static_assert(sizeof(MirrorTable) == 88 + 128 + 8 + sizeof(view3d::LampShares) + 96);
 constexpr A kRay = 16, kKept = 16, kSide = 20, kTold = 28;  // bytes of Ray, Kept, Side, Told there
 struct Push {
   A frame, shaded, own, rays, more, table, kept, sides, tiles;
@@ -116,6 +117,7 @@ Fragment plan(std::span<const NodeShape> nodes, bool own) {
       for (const U part : {view3d::LampSharesLight, view3d::LampSharesRest}) p.uses.push_back({SlotRef::input(Shares, std::int32_t(e), part), Read, cs});
     if (!n.inputs[Round].empty())
       for (const U part : {view3d::AroundLightPart, view3d::AroundA, view3d::AroundB, view3d::AroundRest}) p.uses.push_back({SlotRef::input(Round, 0, part), Read, cs});
+    if (!n.inputs[Round].empty() && n.inputs[Round][0].form == view3d::kKnottedForm) p.uses.push_back({SlotRef::input(Round, 0, view3d::AroundKnots), Read, cs});
     if (!n.inputs[Materials].empty())
       for (const U part : {view3d::MaterialsFirst, view3d::MaterialsRest}) p.uses.push_back({SlotRef::input(Materials, 0, part), Read, cs});
     for (const U port : {U(Scene), U(Casters), U(Veils)})
@@ -317,7 +319,7 @@ void record(RecordContext& c, bool own) {
   const auto scene = [&](U port) { return n.inputs[port].empty() ? A(0) : handle(SlotRef::input(port, 0)); };
   MirrorTable to{address(seen(view3d::SurfacesRest)), address(out(view3d::MirrorRest)), address(round(view3d::AroundRest)),
                  handle(seen(view3d::SurfacesK)), handle(seen(view3d::SurfacesS)), handle(seen(view3d::SurfacesMore)), handle(round(view3d::AroundLightPart)), handle(round(view3d::AroundA)), handle(round(view3d::AroundB)),
-                 handle(out(view3d::MirrorLight)), scene(Scene), {}, {}, 0, 0, {}, 0, 0, {}, 0, 0, 0, 0};
+                 handle(out(view3d::MirrorLight)), scene(Scene), {}, {}, 0, 0, {}, 0, 0, {}, 0, 0, 0, 0, address(round(view3d::AroundKnots))};
   if (makes_record(n)) {
     to.rest = to.light = 0, to.record = address(SlotRef::output());
   } else {
@@ -332,7 +334,11 @@ void record(RecordContext& c, bool own) {
     const auto made = [](U part) { return SlotRef::input(Materials, 0, part); };
     to.material_rest = address(made(view3d::MaterialsRest)), to.material_first = handle(made(view3d::MaterialsFirst)), to.material_room = U(bytes_of(find(made(view3d::MaterialsRest))) / 16);
   }
-  if (lit) to.round_room = U(bytes_of(find(round(view3d::AroundRest))) / view3d::kAroundBytes);
+  if (lit) {
+    to.round_room = U(bytes_of(find(round(view3d::AroundRest))) / view3d::kAroundBytes);
+    const auto& of = c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + find(round(view3d::AroundLightPart))].slot].texture;
+    to.round_size = of.width | of.height << 16;
+  }
   if (const U nodes = U(n.inputs[Shares].size())) {
     to.shares.room = UINT32_MAX;
     for (U e = 0; e < nodes; ++e) {
@@ -382,7 +388,7 @@ void add_members(Registry& r, bool worn) {
     i.group = mirror_group(quality), i.id = worn ? i.group + ".materials" : i.group;
     i.classes = {gpu::DeviceClass::VulkanCore};
     i.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
-    i.forms = {tells ? kRecordForm : view3d::kMirrorForm, "", {view3d::surface_forms(), {view3d::kSurfacesForm, view3d::kDrawnForm}, {view3d::kLampSharesForm}, {view3d::kAroundForm}, {rays::kSceneForm}, {rays::kSceneForm}, {rays::kSceneForm}, {view3d::kMaterialsForm}}};
+    i.forms = {tells ? kRecordForm : view3d::kMirrorForm, "", {view3d::surface_forms(), {view3d::kSurfacesForm, view3d::kDrawnForm}, {view3d::kLampSharesForm}, {view3d::kAroundForm, view3d::kKnottedForm}, {rays::kSceneForm}, {rays::kSceneForm}, {rays::kSceneForm}, {view3d::kMaterialsForm}}};
     if (!tells) i.forms.inputs.insert(i.forms.inputs.end(), 2, {kRecordForm});
     auto& x = i.exec;
     x.modules = worn ? decltype(x.modules){addresses.module, shaders::mirror_materials(), shaders::mirror_materials_glass()} : decltype(x.modules){addresses.module, shaders::mirror(), shaders::mirror_glass()};

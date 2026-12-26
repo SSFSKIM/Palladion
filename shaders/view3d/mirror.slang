@@ -101,7 +101,9 @@ struct MirrorTable {
     // What a package's shaders make of the surfaces that wear one, as Lit has it; with VIEW_MATERIALS.
     uint4* materialRest;
     DescriptorHandle<Texture2D<uint4>> materialFirst;
-    uint materialRoom, none;
+    uint materialRoom;
+    uint roundSize;      // LitRound's size and knots
+    uint4* knots;
 };
 struct Mirror {
     MirrorFrame* frame;
@@ -209,7 +211,7 @@ Asking askingOf(uint2 p, Surface f) {
     Look d;
     bool leans, alone;
     float open;
-    const LitRound at = { table()->roundRest, table()->part, table()->a, table()->b, table()->roundRoom, 0u };
+    const LitRound at = { table()->roundRest, table()->part, table()->a, table()->b, table()->roundRoom, table()->roundSize, table()->knots };
     Round round = roundIn(at, int2(p), f, false, 0.0);  // which can't say that nothing stands in a narrow lobe's way
     Scattering s = scatteringOf(camera(), nullptr, f, int2(p), d, leans, open, alone);
 #ifdef VIEW_MATERIALS
@@ -457,7 +459,7 @@ float3 skyAlong(GlintLight c, float3 way) { return skyRadiance(way.z, c.overhead
 // normal, `from` what comes along a way.
 void sentOn(float3 at, float3 normal, float3 way, out float3 facing, out float3 from) {
     facing = 0.0, from = 0.0;
-    if (sky()->fill.w > 0.0) sentBack(sky(), at, normal, way, 1.0, 1.0, facing, from);
+    if (sky()->overhead.w > 0.0) sentBack(sky(), at, normal, way, 1.0, 1.0, facing, from);
 }
 
 // What a ray that `h` ends brings, of which the asking surface mirrors `share`, with what that thing mirrors followed for as long
@@ -511,7 +513,7 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
         // What is not in the view gets its light from all round by one ray: a matte way or a mirrored one, as the two count.
         float mirrors = 1.0;
         if (inView) {
-            const LitRound at = { table()->roundRest, table()->part, table()->a, table()->b, table()->roundRoom, 0u };
+            const LitRound at = { table()->roundRest, table()->part, table()->a, table()->b, table()->roundRoom, table()->roundSize, table()->knots };
             Round about = roundIn(at, p, shown, false, 0.0);
             about.part = leantSky(about.part, shown.normal.z, m.s.normal.z);
             if (shines <= 0.0) return light + round * allRound(sky(), true, glints(), m.s, lobe, about, 0.0);

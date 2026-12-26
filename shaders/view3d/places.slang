@@ -16,7 +16,7 @@ struct Place {
 };
 struct Run {
     Place* places;
-    Look* looks;   // not pre-exposed, and meta.y is 0: whether it mirrors on the screen is the place's
+    Look* looks;   // not pre-exposed, and meta.y without its bit 0: whether it mirrors on the screen is the place's
     uint first;    // the draw of the first place and look
     uint pad;
 };
