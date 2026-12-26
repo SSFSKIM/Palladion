@@ -159,7 +159,7 @@ std::string examined_surface(const Kernel& k, const std::string& values, const s
   std::uint32_t at = 0;
   for (const auto& part : kPointParts) {
     wire::FieldT f;
-    f.type = at == kPointFront ? kBool : kFloat, f.size = std::uint8_t(part.size);
+    f.type = at == kPointFront || at == kPointCut || at == kPointInsideGiven ? kBool : kFloat, f.size = std::uint8_t(part.size);
     s += std::string("    at.") + part.name + " = " + value(f, "pldPush.pldPoint", at) + ";\n";
     at += part.size;
   }

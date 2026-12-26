@@ -150,7 +150,7 @@ void csMerge(uint3 group : SV_GroupID, uint i : SV_GroupIndex) {
     const Said mine = saidAt(from, to);
     if (!mine.lit) return;  // its own point stands
     const bool front = (from[1] >> 31) != 0u;
-    const uint skip = g.looks[from[1] & 0x7fffffffu].pad;
+    const uint skip = g.looks[from[1] & 0x7fffffffu].cut >> 8;
     Slot* slots = (Slot*)slotsOf(g.places, g.room);
     uint slot = mine.hash();
     for (uint k = 0u; k < 16u; ++k, ++slot) {

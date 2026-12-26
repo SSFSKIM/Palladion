@@ -127,7 +127,7 @@ enum PropertyId : ushort {
   LensShift = 58,     // 2: of a Camera, by how much its lens moves the picture, in units of the frame. Base 0
   EdgeSoftness = 59,  // 1: of an Edge, how wide it is, in its user's units; of an EdgePlace, a share of that. Below 0 counts as 0
   Grain = 60,        // 1: how far a grain breaks up an Edge, or the ways between a gradient's colours, from 0 to 1
-  SampleTime = 61,    // 1: of a SampledField, the seconds along its samples, the first at 0. Unread where it has none. Of a
+  SampleTime = 61,    // 1: of a Table or a SampledField, the seconds along its samples, the first at 0. Unread where it has none. Of a
                       // Footage, the seconds along it, its first frame at 0; stated nowhere, of one that is a generated
                       // clip's, its slot's own clock (table Footage)
   Strength = 62,      // 1: of a Density, how much of it there is (Density says of what). Base 1; below 0 counts as 0
@@ -161,6 +161,8 @@ enum PropertyId : ushort {
                       // moves with u) towards the way across it. Base 0
   Sheen = 84,         // 3: the soft bright rim that fibres standing off it give, as velvet's, a linear colour held to [0, 1]. Base 0
   SheenRoughness = 85, // 1: how wide that is, held to [0, 1]. Base 0.3
+  CutColor = 86,      // 3: linear: of a Surface that is a body, the colour of its cut faces. Where it is not stated: its
+                      // BaseColor times the mean of its colour image, in linear light and weighted by its alpha
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -898,8 +900,10 @@ table Shader {
 
 /// The value of a field of a shader's Params, or of one element of a field that is a matrix or an array: `m[element]`, a
 /// row of a matrix; the rows of an array of matrices follow one another. A child of its Shader. ShaderElement holds it, in
-/// `size` numbers, 1 to 4, which is how many the field's type has. An integer takes the nearest, a bool whether it is
-/// not 0. A field marked as a colour takes the sRGB-encoded values, as every colour of a package but a material's is.
+/// `size` numbers, 1 to 4, which is how many the field's type has. An array of 2 to 4 numbers, `float x[3]`, may be given
+/// whole by its element 0, as a float3 is: a script writes both as three numbers, and only the type knows which it is. An
+/// integer takes the nearest, a bool whether it is not 0. A field marked as a colour takes the sRGB-encoded values, as every
+/// colour of a package but a material's is.
 table ShaderValue {
   field:string (id: 0);
   element:uint (id: 1);
@@ -1210,7 +1214,33 @@ table Surface {
   /// mirrored way towards the root by `scale_tilt`, in radians, as the scales of a hair tilt.
   strand:bool (id: 10);
   scale_tilt:double = 0.035 (id: 11);
+  /// It bounds a body, which lies where the surface winds around a point more than zero times, in the surface's own space:
+  /// where a Cutter takes part of it away, the face that is left is filled. Else it is a sheet, whose back shows there.
+  body:bool (id: 12);
+  /// Of a Surface that bounds a body only together with others, as a model's skin in two materials or the faces of a
+  /// polyhedron do: the first of them, which states `body` and names none itself; else 0xFFFFFFFF. Their triangles taken
+  /// together then wind around the body, and its cut faces look as the first says. The same Cutters act on all of them
+  /// (CUT_INVALID). While the first is not drawn, the first that is stands for it: the
+  /// faces look as that one says, by its own BaseColor.
+  body_with:uint = 4294967295 (id: 13);
 }
+
+/// Takes away what lies inside it from the solids whose nodes name it (Node.cut_by). It draws nothing. Its node carries it:
+/// place, turn, size and skew, all animated, wherever in the tree the node stands. One that is not visible, or is flattened
+/// to nothing, takes nothing away.
+///
+/// What is left of a body is the closure of what lies in it and in none of its Cutters. A cut face has the body's
+/// Roughness, Metalness and Opacity, its CutColor and no images, and looks towards the Cutter. It glows as the skin does: by
+/// the body's Emission times the mean of its Emission image, and where CutColor is stated by that times the largest of the three. Where a point lies in several
+/// bodies that one Cutter cuts, the one of the smallest volume shows there: the volume of its shape at that instant, times its
+/// transform's determinant at the frame; of equal ones the later in the paint order.
+enum CutterShape : ubyte {
+  HalfSpace = 0,  // z > 0
+  Box = 1,        // |x|, |y|, |z| < 1/2
+  Ball = 2,       // |p| < 1/2
+  Cylinder = 3,   // x^2 + y^2 < 1/4, |z| < 1/2
+}
+table Cutter { shape:CutterShape (id: 0); }
 
 enum Projection : ubyte { Perspective = 0, Orthographic = 1 }
 
@@ -1412,7 +1442,7 @@ table TableSamples {
 /// draws nothing, has no box, no place in the paint order, and no transform, opacity or visibility above it reaches it.
 /// Several users may name one, and each says what the columns are to it.
 ///
-/// At s seconds along the samples, to the nearest flick, k is the last at or before s; before the first it is the first and
+/// At s seconds along the samples, the node's SampleTime, to the nearest flick, k is the last at or before s; before the first it is the first and
 /// after the last the last. The rows that are there are k's, and a row that is in k + 1 too has the two values mixed by the
 /// column's kind; one that is not keeps k's until the moment of k + 1, when it is gone. Without samples every row is there.
 table Table {
@@ -1421,7 +1451,6 @@ table Table {
   columns:[Column] (id: 2);
   samples:[TableSamples] (id: 3); // with a Sampled column one at least
   sample_step:long (id: 4);       // flicks from one sample to the next, over 0 where there are samples
-  sample_time:ExprRef (id: 5);    // one output: seconds along the samples, the first at 0; absent: the scene's time
 }
 
 /// One axis of a SampledField's grid: sample i lies at first + i * step, i from 0 to count - 1. Past its ends Pad keeps the
@@ -1506,7 +1535,7 @@ union NodeKind {
   Tracker, Glyph, GradientStop, StopList, LinearGradient, RadialGradient, SoftPicture, ImagePaint,
   Shader, ShaderValue, Table, FieldPaint, FieldSet, Form, FormLamp, FormPaint, FormLight, RestMesh,
   Edge, EdgePlace, Copies, SampledField,
-  Density, FrameFinish, Footage,
+  Density, FrameFinish, Footage, Cutter,
 }
 
 /// How 2D content sits in the frame. Inherit takes the parent's; a root that
@@ -1618,6 +1647,12 @@ table Node {
   /// overlay: Screen content of a kind that draws or groups, with no Surface and no in-world card in it, that is no Clip,
   /// Mask or Source itself; and a node above it, but not above the named one, with a clip, a mask or a blend mode, or that
   /// is a Mask or a Source, which act on the picture it would leave.
+  ///
+  /// Of what stands before the camera by an entry in `world`: the order holds between two such, and between one and what is
+  /// flat, but not between what one of them holds and what it does not (LAYER_UNSUPPORTED). In a frame that shows one of
+  /// the two in the world, both stand there on one plane, at one distance, or the frame is refused (LAYER_INVALID): of two at
+  /// different ones the nearer covers the other. It is refused too where a layer in the world has its place in a picture that
+  /// another node makes.
   order_by:[OrderBy] (id: 17);
   /// The ways the node stands before the camera, of which WorldChoice picks one at a time. Refused by name
   /// (LAYER_INVALID, LAYER_UNSUPPORTED): on what is not drawn in 2D on the screen, on a node outside the view group of a
@@ -1653,6 +1688,21 @@ table Node {
   /// OWN_TIME_INVALID.
   shown_frame:ExprRef (id: 19);
   own_time:ExprRef (id: 20);
+  /// Whether the node and all below it are worked out once for each frame of the film, at the frame's opening: a domain
+  /// too, whose time over a whole frame, wherever the shutter opens, is the time around it at the start of the film's
+  /// frame, and then its `own_time` of that. So it counts the film's frames, where `shown_frame` counts those of the time
+  /// around the node, which begin at other moments in a layer that is late or slow; and unlike that it leaves a
+  /// `shown_frame` further out in force: in a drawing on twos it is on twos. What a frame's still shows is as if it were
+  /// not said. A reader has it so whatever domain it is in. Where no frame of the film is asked about (what a clip takes
+  /// once, a bake along a domain's own time) every instant is an opening. A number that counts is worked out so: it is
+  /// one number in a frame, while what moves it goes on.
+  /// It is for a Tracker, and for a Group that holds nothing but trackers and such groups: any other node has a place, which
+  /// what is around it can move within a frame, and is PACKAGE_INVALID.
+  at_opening:bool = false (id: 21);
+  /// Cutters that act on this node and all below it, beside those named above it. At most four act on one Surface. Refused by
+  /// name (CUT_INVALID, CUT_UNSUPPORTED): one that is no Cutter or is named twice, and what is drawn in 2D below the node.
+  /// A Density below it is not cut: the glow of a solid stays that of the whole one.
+  cut_by:[uint] (id: 22);
 }
 
 /// A node placed by avoidance (C3 V8 M4, AD11): at frame 0 and at each re-choice pose
@@ -1830,9 +1880,10 @@ table WarpClip {
 }
 
 /// Who computes a StepClip's samples (C3 AD13): the step stage from its `step` (Traced), or
-/// the builder at the stage's callouts (the external form below). Shipped values never
-/// change meaning.
-enum StepSource : ubyte { Traced = 0, External = 1, Marked = 2, MarkedWithEntryCalls = 3 }
+/// the builder at the stage's callouts (the external form below); or, of a Planned one, which
+/// stands on a Tracker that a NamePlace or a Name of Composition.names gives, the plan of names. It
+/// has no step, no reads and order 0. Shipped values never change meaning.
+enum StepSource : ubyte { Traced = 0, External = 1, Marked = 2, MarkedWithEntryCalls = 3, Planned = 4 }
 
 /// The state a read the builder declares or queries is taken in, at frame k (the stage
 /// plan's head rule 3): Left, the left limit at k; Capture, k with its zero-length writes
@@ -2106,6 +2157,57 @@ table Claim {
 
 // ---------------------------------------------------------------- package
 
+/// Where names stand round the things that they are the names of.
+enum NameStand : ubyte {
+  /// In two columns, left and right of `around`, each level with its place or as near as the others allow. While the
+  /// thing leaves the frame no room for them, as Beside.
+  Margins = 0,
+  Beside = 1,  // near its place, on a short leader, and with it
+  On = 2,      // centred on its place, without a leader
+}
+
+/// What a name leads to, in one of two ways: a point of a node, which what stands before it hides; or a place in the frame
+/// that Trackers give, for what is no solid. None is 0xFFFFFFFF.
+table NamePlace {
+  node:uint = 4294967295 (id: 0);   // it goes with this node. Its own surfaces and those below it hide it only from behind
+  point:Vec3 (id: 1);               // in the node's own space; absent: the build finds one on those surfaces, for the eye to meet
+  at:uint = 4294967295 (id: 2);     // a Tracker: x and y in the frame
+  there:uint = 4294967295 (id: 3);  // a Tracker: above 0 where it can be seen; and, of On, the radius round it that the words
+                                    // have to lie in, no matter how large at 0. Absent: always, and no matter
+  /// Trackers whose values the build writes, each by a track of one Planned StepClip.
+  end:uint = 4294967295 (id: 4);    // x and y in the frame: where a leader ends
+  seen:uint = 4294967295 (id: 5);   // how much it is seen, 0 to 1; and how much it is in the frame
+  copy:uint = 4294967295 (id: 6);   // where `node` is a Copies: the row whose copy alone is meant, without a `point`
+}
+
+table Name {
+  /// What draws the words: its box, which their place doesn't change, is their size, and while it shows they are needed.
+  words:uint = 4294967295 (id: 0);
+  /// Trackers whose values the build writes, as those of a place.
+  at:uint = 4294967295 (id: 1);     // x and y in the frame of the middle of the words
+  show:uint = 4294967295 (id: 2);   // the side that they run to from their leader, 1 right, -1 left, 0 for both; how much they show, 0 to 1
+  places:[NamePlace] (id: 3);       // one at least
+}
+
+/// Names that the build places, over the whole of the time in which they are needed, clear of each other, of those of the
+/// entries before this one and of `around`, so that each stands calmly. One that comes on elsewhere, or changes at a cut,
+/// is nowhere drawn between its two places, inside a frame's shutter neither (BakedTrackData.jumps). What shows is the plan's: a name whose place is
+/// hidden goes in time and comes back after it, but for one so short that it would only flash. What hides a place is the
+/// scene's surfaces, each by its opacity then: not what a shader draws in space, nor 2D content on a card.
+///
+/// The plan sees every value that it writes at 1. So the opacity of a surface may follow one; a camera, where a
+/// named node stands or a Tracker of a place that does is refused.
+table Names {
+  names:[Name] (id: 0);             // the first has the first choice
+  around:[uint] (id: 1);            // nodes, with all below them
+  stand:NameStand (id: 2);
+  keeps_hidden:bool (id: 3);        // a name whose place is hidden stays where it is
+  area:[double] (id: 4);            // x and y of the lowest and of the highest corner of what the words stay in
+  gap:double (id: 5);               // between two names
+  buff:double (id: 6);              // between a margin and the thing
+  fade:double (id: 7);              // seconds in which a name goes
+}
+
 table Composition {
   nodes:[Node] (id: 0);
   expr:ExprGraph (id: 1);
@@ -2161,6 +2263,8 @@ table Composition {
   /// opaque: the path's fill opacity doesn't count, nor whether the path shows. 0xFFFFFFFF (the default) is none. Refused at
   /// validation (PACKAGE_INVALID) where it is no Path2D.
   background_of:uint = 4294967295 (id: 18);
+  /// The names that the build places, in the order in which it does: a later entry keeps clear of the earlier ones.
+  names:[Names] (id: 19);
 }
 
 /// A resource of the package. Its bytes live in the container; `hash` is their

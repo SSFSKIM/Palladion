@@ -30,6 +30,15 @@ constexpr bool overlays_fit(std::size_t n) { return n < 3 || n == 4 || n == kOve
 constexpr bool steps_fit(U n) { return n == 2 || (n && n % 4 == 0); }
 inline constexpr Address kOverlayRef = 16;
 inline constexpr Address kRefsEnd = kOverlays * kOverlayRef + 16;  // after the views': the overlays, then the filter between texels
+// shape.slang's.
+struct ShapePush {
+  Address ends, now, from, to, indices;
+  float scale, code;
+  U cull, under;
+  float ahead;
+  U none = 0;
+  Address nearest = 0, given = 0;
+};
 struct Params {
   U width, height, tiles_across, tiles_down;
   float apart, tolerance;
@@ -38,17 +47,21 @@ struct Params {
   float range[2];
   float depth[4];
   float time[2][4];
+  float apart_on_screen, slow, unused[2];
 };
 inline constexpr U kLayered = 1, kFollows = 2;  // Params' flags
-static_assert(sizeof(Params) == 112);
+static_assert(sizeof(Params) == 128);
 struct Push {
   Address tables = 0, params = 0, views = 0, counts = 0, over = 0, given = 0, lists = 0, kinds = 0, overlay = 0, queue = 0;
   U flags = 0, which = 0;
   Address overlays = 0, varied = 0;
-  Address picture = 0;
+  Address picture = 0, drawn = 0;
 };
 struct OverlayPush { Address to = 0, pixels = 0, tiles = 0; };
 inline constexpr U kUnder = 8, kDisplayGlass = 16, kKept = 64;  // flags
+// The pixels that are drawn after the others (shutter.slang's list, askPlaces and fileLate), and where a list's dispatch is.
+inline constexpr Address kPixelHead = 48, kLateTiles = 16, kPlaces = 32;
+constexpr Address pixels_bytes(U width, U height, Address tiles = 0) { return kPixelHead + (Address(width) * height + tiles) * 4; }
 // A given view's ViewRef.
 struct GivenRef {
   float at = 0, from = 0, until = 0, none = 0;
@@ -122,9 +135,14 @@ static_assert(sizeof(Moved) == 128);
 inline U tiles(U pixels) { return (pixels + kTile - 1) / kTile; }
 // The widest margin of a view, 256 px at 4K, in whole tiles, and what one has that a surface of unknown extent is in.
 inline U usual_margin(U height) { return tiles((48 * height + 1079) / 1080) * kTile; }
-inline float tolerance(U height) { return 4 * float(height) / 2160; }  // px between motions that count as one
-// Whether a pixel's light fits one texture, the rest of it being background (shutter.slang's ONE_LIGHT).
-bool one_light(const void* frame);
+// px between motions that count as one, over a view's half of the shutter: twice as much took a fence and the sky behind it for
+// one thing, and its bars went the sky's way.
+inline float tolerance(U height) { return 2 * float(height) / 2160; }
+// Which lights a frame's surfaces send: radiance and what is shown as it is; or radiance alone (shutter.slang's ONE_LIGHT)
+// or the other alone (NO_LIGHT), and then a pixel's fits one texture.
+enum class Lights : U { Two, Lit, Shown };
+Lights lights_of(const void* frame);
+inline bool one_light(const void* frame) { return lights_of(frame) == Lights::Lit; }
 // Whether the views have a layer of transparent surfaces and cards.
 inline bool has_layer(const scene::Scene3& s) {
   return !s.cards.empty() || std::ranges::any_of(s.runs, [](const auto& placed) { return placed.run->opaque < placed.run->draws.size(); });

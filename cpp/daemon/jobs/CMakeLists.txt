@@ -1,6 +1,6 @@
 # cpp/daemon/jobs/ — owner K9 (C1 FD2, FD3, FD14): the build job's stages (pld_daemon_build: K1's
 # stages with the typeset and blob stages among them, no daemon needed) and palladiond's jobs
-# (pld_daemon_jobs: build, render, sheet, keys, lint, dump, blobs, pick, meter, encode, frame, chunk_plan, chunk_encode, and the CPU jobs
+# (pld_daemon_jobs: build, render, sheet, keys, lint, dump, blobs, pick, meter, frame, chunk_plan, chunk_encode, and the CPU jobs
 # solve, layout_boxes and session.build from their object libraries, registered through
 # PALLADION_DAEMON_JOBS and linked whole into palladiond by
 # cpp/daemon/core). The Python runner's
@@ -9,7 +9,7 @@ find_package(flatbuffers CONFIG REQUIRED)
 
 pld_library(pld_daemon_build SOURCES src/build.cpp src/layout.cpp src/layout_css.cpp src/layout_items.cpp
   src/layout_poses.cpp src/layout_state.cpp src/layout_text.cpp src/layout_avoid.cpp
-  src/opened_packages.cpp src/publish_order.cpp src/saved_shaders.cpp src/shader_stage.cpp
+  src/opened_packages.cpp src/publish_order.cpp src/saved_shaders.cpp src/shader_stage.cpp src/squeeze.cpp
   DEPS pld_shaderc pld_scene pld_render_expr_core pld_typeset pld_curve pld_daemon_item_outline pld_daemon_font_files pld_eval PUBLIC_DEPS pld_ir_build pld_ir)
 
 pld_test(pld_daemon_build_test SOURCES tests/build_test.cpp tests/layout_test.cpp tests/layout_bytes_test.cpp
@@ -51,8 +51,8 @@ add_dependencies(pld_daemon_jobs_wire pld_daemon_jobs_generated)
 target_include_directories(pld_daemon_jobs_wire INTERFACE "${_gen}")
 target_link_libraries(pld_daemon_jobs_wire INTERFACE flatbuffers::flatbuffers)
 
-pld_library(pld_daemon_jobs SOURCES src/jobs.cpp src/chunks.cpp src/chunks_present.cpp src/chunks_loop.cpp src/frame_keys.cpp src/mixed.cpp src/plan_ahead.cpp
-  src/exposure.cpp src/loop_request.cpp src/pictures_present.cpp src/pictures_loop.cpp src/png.cpp src/box_filter.cpp src/caption.cpp
+pld_library(pld_daemon_jobs SOURCES src/jobs.cpp src/chunks.cpp src/chunks_present.cpp src/chunks_loop.cpp src/frame_keys.cpp src/mixed.cpp src/plan_ahead.cpp src/film_looks.cpp
+  src/exposure.cpp src/loop_request.cpp src/kept_pipelines.cpp src/pictures_present.cpp src/pictures_loop.cpp src/png.cpp src/box_filter.cpp src/caption.cpp
   DEPS pld_view3d_meter pld_scene pld_package_source pld_coverage2d_frame pld_loop_engine pld_loop_sinks pld_media_clip
   PUBLIC_DEPS pld_daemon_build pld_daemon_core pld_render_delegate pld_daemon_lint pld_daemon_jobs_wire pld_media pld_media_chunks)
 
@@ -109,10 +109,17 @@ target_include_directories(pld_daemon_session_build_test PRIVATE "${CMAKE_SOURCE
 
 # The jobs in process: refusals that come before a device (jobs_test) and the render-side ones
 # (jobs_gpu_test, on this host's device).
-pld_test(pld_daemon_jobs_test SOURCES tests/jobs_test.cpp tests/plan_ahead_test.cpp DEPS pld_daemon_jobs pld_ir_build pld_graph
+pld_test(pld_daemon_jobs_test SOURCES tests/jobs_test.cpp tests/plan_ahead_test.cpp
+  tests/kept_pipelines_test.cpp tests/film_looks_test.cpp DEPS pld_daemon_jobs pld_ir_build pld_graph
   pld_exprnodes_layout pld_package_source)  # as frame_keys.h includes it
 target_include_directories(pld_daemon_jobs_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests"
   "${CMAKE_CURRENT_SOURCE_DIR}/src")  # frame_files.h
+# How a plan keeps up with a draw, timed without one.
+add_executable(pld-plan-times EXCLUDE_FROM_ALL tests/plan_times.cpp)
+target_include_directories(pld-plan-times PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(pld-plan-times PRIVATE pld_daemon_jobs pld_exprnodes_layout pld_package_source)
+target_compile_options(pld-plan-times PRIVATE -Wall -Wextra)
+set_target_properties(pld-plan-times PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 pld_test(pld_daemon_jobs_gpu_test SOURCES tests/jobs_gpu_test.cpp tests/cache_jobs_gpu_test.cpp
   DEPS pld_daemon_jobs pld_ir_build pld_typeset pld_media pld_package_source pld_loop_outputs LABELS gpu)
 target_include_directories(pld_daemon_jobs_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests"

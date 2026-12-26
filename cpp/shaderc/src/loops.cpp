@@ -919,12 +919,12 @@ class Loops {
     if (heaviest_ > 0)
       for (std::size_t k = blocks_[at_heaviest_].from; k < blocks_[at_heaviest_].end && place.line == 0; ++k)
         if (const Instruction& i = m_.instructions[k]; authors(i) && cost(i) != std::pair(0.0, 0.0)) place = {m_.strings[i.file], i.line};
-    char s[256];
+    char s[384];
     if (all > Work::kMost) {
       std::snprintf(s, sizeof s, "takes up to %.2g operations at one pixel, with each loop at its limit, and may take %.0g; lower the limits of the loops round this line", all, Work::kMost);
       out_.faults.push_back({place, s});
     } else {
-      std::snprintf(s, sizeof s, "takes up to %.2g operations at one pixel, with each loop at its limit: a frame may take seconds, and a Mac may refuse a wide one. Most are here; limits no higher than the loops need keep it from that", all);
+      std::snprintf(s, sizeof s, "takes up to %.2g operations at one pixel, with each loop at its limit, most of them here. What a frame takes is not known from that: it goes by how far the loops do run, often a small part. A Mac goes by the limits, and refuses a frame too wide for them: limits no higher than the loops need keep it from that", all);
       out_.advice.push_back({place, s});
     }
   }

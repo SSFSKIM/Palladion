@@ -10,6 +10,7 @@
 #include <span>
 #include <string>
 #include <tuple>
+#include <unordered_map>
 #include <vector>
 
 #include "palladion/eval/expr_ops.h"
@@ -98,6 +99,20 @@ void bind_tables(Graph& graph, const schema::ScenePackage& package, const Packag
 Graph part_of(const Graph& graph, std::span<const std::uint32_t> outputs, std::vector<std::uint32_t>& renumbered,
               const std::function<void(ExprNode&)>& leaf,
               const std::function<std::optional<ExprNode>(std::uint32_t)>& instead = {});
+/// The nodes of a graph that say the same: an operation of operands that say the same, all the way down. A script makes a
+/// formula's nodes anew wherever it writes the formula again.
+class SameNodes {
+ public:
+  explicit SameNodes(const Graph& graph) : graph_(graph) {}
+  /// The first node asked about, itself or under one, that says what `node` says. (A loop's leaves are of the innermost loop
+  /// about them, so the same body says the same in either loop.)
+  std::uint32_t first(std::uint32_t node);
+
+ private:
+  const Graph& graph_;  // valid, and as it was
+  std::vector<std::uint32_t> first_;  // of each node met; kNone
+  std::unordered_multimap<std::uint64_t, std::uint32_t> by_content_;
+};
 /// The schema object of a graph, for packing into a package or a kernel resource.
 std::unique_ptr<schema::ExprGraphT> to_schema(const Graph& graph);
 /// The tables of several kernels, each read once.

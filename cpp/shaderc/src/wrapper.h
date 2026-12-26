@@ -49,7 +49,7 @@ constexpr struct {
   const char* name;
   std::uint32_t size;
 } kPointParts[] = {{"position", 3}, {"positionX", 3}, {"positionY", 3}, {"own", 3}, {"ownX", 3}, {"ownY", 3}, {"normal", 3}, {"normalX", 3}, {"normalY", 3}, {"flatNormal", 3}, {"toEye", 3},
-                   {"front", 1}, {"uv", 2}, {"uvX", 2}, {"uvY", 2}, {"uv2", 2}, {"uv2X", 2}, {"uv2Y", 2}, {"color", 4}, {"colorX", 4}, {"colorY", 4}, {"value", 1}, {"valueX", 1}, {"valueY", 1}, {"tangent", 4}, {"base", 3}, {"frame", 1}};
+                   {"front", 1}, {"uv", 2}, {"uvX", 2}, {"uvY", 2}, {"uv2", 2}, {"uv2X", 2}, {"uv2Y", 2}, {"color", 4}, {"colorX", 4}, {"colorY", 4}, {"value", 1}, {"valueX", 1}, {"valueY", 1}, {"tangent", 4}, {"base", 3}, {"frame", 1}, {"cut", 1}, {"insideGiven", 1}};
 /// What arrives there, after a point's words: each lamp's in turn, then the rest. An Amount is its value and its slope.
 constexpr std::uint32_t kMostLamps = 4;
 constexpr struct {
@@ -62,10 +62,12 @@ constexpr std::uint32_t kUsesFrom = 16;
 /// And past room for more of those: set where the code can give an opacity.
 constexpr std::uint32_t kStatesPlace = 1u << 23;  // where it states where its light is asked (material_points.slang)
 constexpr std::uint32_t kLetsThrough = 1u << 24;
+/// Set where the code looks at the surface's own colour (eval::kUsesBase).
+constexpr std::uint32_t kUsesBase = 1u << 25;
 constexpr std::uint32_t kLampWords = 12, kArrivingWords = kMostLamps * kLampWords + 21;
 /// Where parts begin among a point's words; then a word with a 1 where the kernel is to store what the shader reads, and one that is
 /// always 1, which only code that can give an opacity looks at.
-enum PointWord : std::uint32_t { kPointFront = 33, kPointUv = 34, kPointUv2 = 40, kPointColor = 46, kPointValue = 58, kPointTangent = 61, kPointBase = 65, kPointFrame = 68, kPointAsks = 69, kPointOne = 70, kPointWords = 71 };
+enum PointWord : std::uint32_t { kPointFront = 33, kPointUv = 34, kPointUv2 = 40, kPointColor = 46, kPointValue = 58, kPointTangent = 61, kPointBase = 65, kPointFrame = 68, kPointCut = 69, kPointInsideGiven = 70, kPointAsks = 71, kPointOne = 72, kPointWords = 73 };
 
 enum RayWord : std::uint32_t { kRayFrom = 0, kRayTowards = 3, kRayNear = 6, kRayFar, kRayWidth, kRaySpread, kRayOpening, kRaySharp, kRayFirst, kRaySeed, kRayAsks, kRayWords };  // kRayAsks: 1 where the kernel is to say whether it is asked once
 
@@ -73,7 +75,7 @@ enum RayWord : std::uint32_t { kRayFrom = 0, kRayTowards = 3, kRayNear = 6, kRay
 /// doesn't say it, its way, its light and its colour; and one word that is always 1, which only code that can say a way looks at.
 enum InsideWord : std::uint32_t { kInPlace = 0, kInWidth = 3, kInSeconds, kInDepth, kInWay, kInLight = 9, kInColor = 12, kInOne = 15, kInsideWords };
 /// Of `reads` in what is baked (palladion/eval/shaders.h): it looks at the depth, it can say a way, and it can leave its colour unsaid.
-constexpr std::uint32_t kReadsDepth = 1u << 5, kGivesWay = 1u << 27, kUsesBase = 1u << 25;
+constexpr std::uint32_t kReadsDepth = 1u << 5, kGivesWay = 1u << 27;
 /// What of it the kernels that are shipped are given with the values of Params, as fields after them, each only where the type looks at it.
 /// No field of Params has a dot. The colour comes with the look of the surface that asks.
 constexpr struct {

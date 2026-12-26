@@ -4,16 +4,25 @@
 // The colours of a lit surface go in as stated and come out as light.
 //
 // A draw's images are entries among the draws' records (abi.h, ImageHead and SurfaceImage): the first is of what its
-// corners hold, and one follows for each kind in meta.x, in the order of the kinds, and one for the lines. A draw without images has the first one, too, where kFlagMore is set.
+// corners hold, and one follows for each kind in meta.x, in the order of the kinds, one for the lines, and those of the
+// cutters that take part of it away. A draw without images has the first one, too, where kFlagMore or kFlagOpened is set.
 #pragma once
 #include "palladion/light_colour.slang"
 #include "corner_values.slang"
+#include "cutter.slang"
 #include "surface_image.slang"
 static const uint kImageKinds = 63u;  // of meta.x >> 2
 static const uint kFlagMore = 2048u;  // of meta.x, and a chunk's: its entries say more than its images
-static const uint kFirstImageFrom = 12u;  // of meta.x, above every flag (prepare.h)
+static const uint kFlagOpened = 4096u;  // likewise: cutters take part of it away
+static const uint kWearsShader = 8192u;   // of meta.x
+static const uint kFirstImageFrom = 14u, kImagesARecord = 5u;  // of meta.x, above every flag: the record (prepare.h)
 static const uint kCutKind = 32u;   // among them, 1 << ImageKind.Cut
 enum ImageKind : uint { Color = 0, MetalRough = 1, Normal = 2, Occlusion = 3, Emission = 4, Cut = 5 };
+
+struct CutterShapes {
+    uint shape[4];  // package.fbs, CutterShape
+    uint pad[8];
+};
 
 struct SurfaceLines {
     float3 color;        // in linear light
@@ -23,15 +32,21 @@ struct SurfaceLines {
     uint pad[3];
 };
 
+PER_PIXEL SurfaceImage* entriesOf(Look d, DrawRec* draws) { return (SurfaceImage*)draws + kImagesARecord * (d.meta.x >> kFirstImageFrom); }
+
+// What cuts holes into a draw: an image, cutters. The raster of triangles' numbers (ids.slang), which is made once, asks too.
+PER_PIXEL bool isHoled(uint flags) { return (flags >> 2 & kCutKind) != 0u; }
+PER_PIXEL bool isOpened(uint flags) { return (flags & kFlagOpened) != 0u; }
+
 // Whether a package's shader gives its material, whose record engine.materials holds (prepare.h, kWearsShader): of a look
-// without images, whose first entry's place the bit takes.
-bool wearsShader(Look d) { return (d.meta.x & (kImageKinds << 2 | kFlagMore)) == 0u && (d.meta.x >> kFirstImageFrom & 1u) != 0u; }
+// without images.
+bool wearsShader(Look d) { return (d.meta.x & (kImageKinds << 2 | kFlagMore)) == 0u && (d.meta.x & kWearsShader) != 0u; }
 // Every module that shades is made twice (bind.py, with_images; cpp's images_step.h), and the one without VIEW_IMAGES is for
 // what has none: asking each surface made frames without an image 7 to 10 % slower on an L4.
 #ifdef VIEW_IMAGES  // `flags`: a look's meta.x, or a chunk's
 PER_PIXEL bool hasImages(uint flags) { return (flags & (kImageKinds << 2 | kFlagMore)) != 0u; }  // or what else the entries say
 PER_PIXEL bool leansBy(uint flags) { return (flags >> 2 & 1u << uint(ImageKind.Normal)) != 0u; }
-PER_PIXEL bool isCut(uint flags) { return (flags >> 2 & kCutKind) != 0u; }
+PER_PIXEL bool isCut(uint flags) { return isHoled(flags) || isOpened(flags); }  // not all its samples show
 #else
 PER_PIXEL bool hasImages(uint flags) { return false; }
 PER_PIXEL bool leansBy(uint flags) { return false; }
@@ -41,14 +56,15 @@ PER_PIXEL bool isCut(uint flags) { return false; }
 // Past a few images a pixel the smallest copy is read whatever the number.
 PER_PIXEL float2 imageBy(SurfaceImage m, float2 by) { return clamp(float2(dot(m.u.xy, by), dot(m.v.xy, by)), -8.0, 8.0); }
 
+static const float2 kSamplePlaces[4] = {float2(0.375, 0.125), float2(0.875, 0.375), float2(0.125, 0.625), float2(0.625, 0.875)};
+
 // Which of a pixel's four samples see the triangle, where an image cuts holes into its surface. Seen from near, a sample
 // sees it where the image's alpha is over the threshold; where a sample covers many texels, the image also says how much of
 // them is no hole (pictures.h, Kind::Cut), and so large a share of the samples sees it. Of the sixteen
 // samples of a block of four pixels exactly that share, and which ones another draw, triangle and block has at random, so
 // that what lies behind shows through several layers by as much as it should.
 PER_PIXEL uint cutCover(Look d, DrawRec* draws, Corners t, uint2 pixel, float2 size, uint draw, uint triangle) {
-    static const float2 kSamples[4] = {float2(0.375, 0.125), float2(0.875, 0.375), float2(0.125, 0.625), float2(0.625, 0.875)};
-    SurfaceImage* entry = (SurfaceImage*)draws + (d.meta.x >> kFirstImageFrom);
+    SurfaceImage* entry = entriesOf(d, draws);
     const ImageHead head = *(ImageHead*)entry;
     const SurfaceImage m = entry[countbits(d.meta.x >> 2 & kImageKinds)];  // the last kind
     const uint set = m.bits & 1u;
@@ -67,10 +83,30 @@ PER_PIXEL uint cutCover(Look d, DrawRec* draws, Corners t, uint2 pixel, float2 s
     const uint block = ((pixel.x ^ pixel.y) & 1u) * 2u + (pixel.y & 1u);
     uint cover = 0u;
     for (uint s = 0u; s < 4u; ++s) {
-        const float3 w = t.shares(float2(pixel) + kSamples[s], size);
+        const float3 w = t.shares(float2(pixel) + kSamplePlaces[s], size);
         const float2 over = nonuniform(m.image).SampleGrad(nonuniform(m.sampler), imageAt(m, a + b * w.y + c * w.z), dx, dy).rg;
         const float some = (float((s ^ turn & 3u) * 4u + (block ^ turn >> 2)) + 0.5) / 16.0;
         if (lerp(over.r, over.g, far) >= lerp(m.strength, some, far)) cover |= 1u << s;
+    }
+    return cover;
+}
+
+// Which of a pixel's four samples see the triangle, of a draw that cutters take part of away.
+PER_PIXEL uint openCover(Look d, DrawRec* draws, Corners t, uint2 pixel, float2 size) {
+    SurfaceImage* entry = entriesOf(d, draws);
+    const ImageHead head = *(ImageHead*)entry;
+    entry = entry + 1u + countbits(d.meta.x >> 2 & kImageKinds) + (head.after & 1u);
+    const CutterShapes shapes = *(CutterShapes*)entry;
+    CutterPlace* places = (CutterPlace*)(entry + 1);
+    float3 wx, wy;
+    sharesAt(t, float2(pixel) + 0.5, size, wx, wy);
+    const float3 px = t.pa * wx.x + t.pb * wx.y + t.pc * wx.z, py = t.pa * wy.x + t.pb * wy.y + t.pc * wy.z;
+    uint cover = 15u;
+    for (uint c = 0u; c < head.after >> 1 && cover != 0u; ++c) {
+        const CutterPlace to = places[c];
+        const CutterTakes takes = cutterTakes(shapes.shape[c], to, t.pa, t.pb, t.pc, px, py);
+        for (uint s = 0u; s < 4u; ++s)
+            if ((cover >> s & 1u) != 0u && takes.at(to.into(t.point(t.shares(float2(pixel) + kSamplePlaces[s], size))))) cover &= ~(1u << s);
     }
     return cover;
 }
@@ -102,11 +138,10 @@ PER_PIXEL float3 skyAlong(SurfaceImage m, float3 way, float3 wx, float3 wy) {
 PER_PIXEL bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t, float2 p, float2 size, out float3 normal) {
     float3 wx, wy, w = sharesAt(t, p, size, wx, wy);
     const float3 past = w;
-    w = max(w, 0.0);  // a pixel's centre may lie outside of what it sees
-    w /= max(w.x + w.y + w.z, 1e-30);
+    w = nearestIn(w, wx, wy);
     normal = 0.0;
 
-    SurfaceImage* entry = (SurfaceImage*)draws + (d.meta.x >> kFirstImageFrom);
+    SurfaceImage* entry = entriesOf(d, draws);
     const ImageHead head = *(ImageHead*)entry;
     if (head.sky != 0u) {  // past its edge a face of the box goes on to where the next one's points lie the same way
         const SurfaceImage m = entry[1];
@@ -184,8 +219,8 @@ PER_PIXEL bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t,
             default: break;
         }
     }
-    if (head.lines != 0u) {  // a formula's, whose u and v are one set
-        const SurfaceLines l = *(SurfaceLines*)((SurfaceImage*)draws + (d.meta.x >> kFirstImageFrom) + 1 + countbits(d.meta.x >> 2 & kImageKinds));
+    if ((head.after & 1u) != 0u) {  // a formula's, whose u and v are one set
+        const SurfaceLines l = *(SurfaceLines*)(entriesOf(d, draws) + 1 + countbits(d.meta.x >> 2 & kImageKinds));
         const float2 a = cornerUv(head, t.vertices, t.at.x, 0u), b = cornerUv(head, t.vertices, t.at.y, 0u) - a,
                      c = cornerUv(head, t.vertices, t.at.z, 0u) - a;
         // Lines run on past the triangle's edge, or they would break where two meet. Where a triangle is seen so much from

@@ -28,6 +28,8 @@
 namespace palladion::render::view3d {
 
 inline constexpr char kLit[] = "engine.lit3d";
+/// And for a frame whose edges are cleaned (view.h, kClean).
+inline constexpr char kLitClean[] = "engine.lit3d.clean";
 
 /// How a node that makes shadows says how much of its lamps arrives (shaders/shadows/arrives.slang).
 ///   light  R32Uint  a pixel's first surface: 10 bits a lamp; all light where it shows nothing
@@ -92,6 +94,7 @@ inline constexpr char kWideLit[] = "engine.lit3d.wide";
 /// so that no other frame's kernels have it in them. Each has one port more, `materials`, after engine.lit3d's: a product in
 /// kMaterialsForm made from the same surfaces, or nothing. Of the wide one the three ports before it are always empty.
 inline constexpr char kMaterialLit[] = "engine.lit3d.materials", kWideMaterialLit[] = "engine.lit3d.materials.wide";
+inline constexpr char kMaterialLitClean[] = "engine.lit3d.materials.clean";  // as kLitClean is of kLit
 /// What makes it, of kSurfaces' product and of kWideSurfaces': engine.view3d's port and parameters (a wide one's), the
 /// surfaces, and the textures that shaders of the package make for those materials, in the order of scene::material_calls.
 inline constexpr char kMaterials[] = "engine.materials", kWideMaterials[] = "engine.materials.wide";
@@ -130,6 +133,9 @@ constexpr std::uint32_t scene_of(std::uint32_t scenes, std::uint32_t node) { ret
 ///   rest   16 bytes    the others', by Surface::index
 inline constexpr char kMaterialsForm[] = "materials.v2";
 enum MaterialsComponent : std::uint32_t { MaterialsFirst, MaterialsRest, MaterialsMarks, MaterialsLight };
+
+/// Whether nodes of a kind clean edges.
+inline bool cleans(std::string_view kind) { return kind == kClean || kind == kLitClean || kind == kMaterialLitClean; }
 
 /// The kinds and their forms; after register_surfaces_kind.
 void register_lit_kind(graph::Registry&);

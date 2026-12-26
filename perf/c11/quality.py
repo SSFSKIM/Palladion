@@ -1,8 +1,5 @@
 """Reduce existing K4 comparisons. No new decoder, quality cutoff or speed inference."""
-from collections import Counter
-from fractions import Fraction
 import hashlib
-import json
 import math
 import re
 
@@ -82,49 +79,3 @@ def identify(report, raw, option):
         require(option["reference_format"] in ("nv12", "yuv420p"), "need an 8-bit plane reference")
         require(isinstance(option["encoder_settings"], dict) and option["encoder_settings"], "missing active settings")
     return dict(report, comparator_sha256=digest, option=option)
-
-
-def _scene(root, row):
-    require(not row["failures"] and row["decode_scene"] is True and row["lossless"] is True
-            and row["hardware_stream"]["codec_name"] == "hevc", "failed or unknown K9 route")
-    manifests = []
-    for file, sink in (("stream.mp4.json", "hardware"), ("stream.mkv.json", "readback")):
-        m = json.loads((root / file).read_text())
-        require(m["format"] == "palladion.encode/0" and m.pop("sink") == sink, "wrong stream sidecar")
-        manifests.append(m)
-    m, second = manifests
-    require(m == second, "different hardware/readback timeline or preset")
-    entries = m["frames"]
-    sources = Counter(e["source"] for e in entries)
-    require([e["frame"] for e in entries] == list(range(len(entries)))
-            and set(sources) <= {"rendered", "reused"}, "unexpected frame route")
-    for sink in ("nv12", "hardware", "readback"):
-        s = row[sink]
-        require(s["backend_errors"] == s["cached"] == s["cache_readback_bytes"] == 0
-                and (s["width"], s["height"], s["frames"]) == (m["width"], m["height"], len(entries))
-                and Fraction(s["rate_num"], s["rate_den"]) == Fraction(m["rate"])
-                and all(s[k] == sources[k] for k in ("rendered", "reused")), "different frame sources")
-    reused = [i for i, e in enumerate(entries) if e["source"] == "reused"]
-    require(all(i and entries[i-1]["render_key"] == entries[i]["render_key"] for i in reused), "different held key")
-    raw = (root / "decode-scene.json").read_bytes()
-    d = json.loads(raw)
-    require(d["pass"] is True and len(d["frames"]) == len(entries), "unmatched scene report")
-    return dict(scene=row["scene"], rate=m["rate"], extent=[m["width"], m["height"]],
-                preset_key=m["preset_key"], render_epoch=m["render_epoch"], rendered=sources["rendered"],
-                codec="hevc", reference_format="nv12", option=None,
-                comparator_sha256=hashlib.sha256(raw).hexdigest(), **reduce_clip(d, reused))
-
-
-def quality(root, host):
-    summary = json.loads((root / "summary.json").read_text())
-    machine = {"mac": "mini", "l4": "palladion-l4"}[host]
-    node, = (x for x in summary["nodes"] if x["job"] == "encode-check" and x["host"] == host)
-    require(node["machine"] == machine and node["status"] == "pass" and not summary["gate_errors"]
-            and summary["dirty"] is False and summary["changed_during_run"] is False, "need clean encode-check")
-    folder = root / host / "encode-check/artifacts/k9-encode-check"
-    rows = json.loads((folder / "encode-check.json").read_text())
-    require(len(rows) == 5 and {r["scene"] for r in rows} ==
-            {"foundation_seams", "circle_area", "camera_pixels", "expr_surface", "vertex_form"},
-            "need the five pinned K9 examples")
-    return dict(provenance="K4 decode-scene: HEVC vs same-path NV12, not visual preference or speed",
-                commit=summary["commit"], machine=machine, clips=[_scene(folder/r["scene"], r) for r in rows])

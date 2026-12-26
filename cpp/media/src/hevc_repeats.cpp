@@ -40,7 +40,7 @@ const char* name(HevcRefusal r) {
         case HevcRefusal::OrderFollowsTime: return "order follows time";
         case HevcRefusal::PictureBuffer: return "picture buffer";
         case HevcRefusal::Region: return "region";
-        case HevcRefusal::Strips: return "strips";
+        case HevcRefusal::Cells: return "cells";
         case HevcRefusal::Output: return "output";
         case HevcRefusal::CallOrder: return "call order";
     }
@@ -157,6 +157,9 @@ struct HevcRepeats::Impl {
 
     bool fail(HevcRefusal code, std::string why) { return failure(code, std::move(why)); }
 
+    bool failTiles() {
+        return fail(HevcRefusal::Tiles, "the pictures are coded in tiles, and no parameters without them are stated");
+    }
     bool failOrderFollowsTime() {
         return fail(HevcRefusal::OrderFollowsTime,
                     "the stream declares its picture order proportional to time, which spacing it would break");
@@ -280,7 +283,8 @@ struct HevcRepeats::Impl {
                                                          : "a picture without its first slice");
         if (h.first) return true;
         const SliceHeader &one = slices.front(), &before = slices[slices.size() - 2];
-        if (h.address <= before.address || h.type != one.type || h.temporalId != one.temporalId ||
+        // In tiles, which are coded one after another, a slice may stand above the one before it.
+        if ((h.address <= before.address && !pps[h.ppsId]->tiles) || h.type != one.type || h.temporalId != one.temporalId ||
             h.ppsId != one.ppsId || (!h.dependent && (h.orderLsb != one.orderLsb || h.refs != one.refs)))
             return fail(HevcRefusal::Malformed, "the slices of a picture disagree");
         return true;
@@ -307,7 +311,17 @@ struct HevcRepeats::Impl {
         return write({spans, bytes, repeat}) || fail(HevcRefusal::Output, "the output refused an access unit");
     }
 
-    std::shared_ptr<const Configuration> configurationOf(const Pps& p) {
+    // The parameters of the slice that repeats a picture of `p`: its own, or without tiles, which a slice over the whole
+    // picture would have to say the beginnings of. Null: the stream has none, and frame() refused it.
+    const Pps* repeating(const Pps& p) const {
+        if (!p.tiles) return &p;
+        for (const Pps* other : pps)
+            if (other && !other->tiles && other->spsId == p.spsId) return other;
+        return nullptr;
+    }
+
+    std::shared_ptr<const Configuration> configurationOf(const Pps& coded) {
+        const Pps& p = *repeating(coded);
         const std::vector<uint8_t>&spsNal = spsStore[p.spsId]->nal, &ppsNal = ppsStore[p.id]->nal;
         for (const auto& c : configurations)
             if (c->orderBits == orderBits && c->sps == spsNal && c->pps == ppsNal) return c;
@@ -429,6 +443,7 @@ struct HevcRepeats::Impl {
         const SliceHeader& h = slices.front();
         const Pps& p = *pps[h.ppsId];
         const Sps& s = *sps[p.spsId];
+        if (!repeating(p)) return failTiles();
         if (!opened && !isKeyFrame(h.type)) return fail(HevcRefusal::NoKeyFrame, "the part opens without a key frame");
         for (const SliceHeader& slice : slices)
             if (slice.temporalMv && !spacing)
@@ -572,6 +587,7 @@ struct HevcRepeats::Impl {
             if (s->pictureBuffer < 2)
                 return fail(HevcRefusal::PictureBuffer, "the decoded picture buffer holds one picture, and a repeat "
                                                         "needs two");
+            if (!repeating(*sent)) return failTiles();
             any = true;
         }
         return any || fail(HevcRefusal::MissingParameterSet, "no picture parameter set");

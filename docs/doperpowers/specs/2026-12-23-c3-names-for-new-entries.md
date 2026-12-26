@@ -80,11 +80,11 @@ crowd = P.Copies(walker, P.Rows(place=spots, delay=lags, speed=paces))
 
 **3D content** (agreed with C5-3d-content on 2026-12-23). Manim's solids by Manim's names and sizes, and `P.Box(width, depth, height, bevel=)`, of which `Prism` is Manim's spelling. A solid made from a shape is a noun, since a capital verb is an animation: `P.Extrusion(outline, depth)`, `P.SolidOfRevolution(profile, axis=, angle=)`. `scene.camera.project(point_or_object)` is the live point of the frame, by which 2D words and arrows stand beside 3D things. **Many copies as one object** (2026-12-24, 2D and 3D alike): `P.Copies(what, rows)`, where `rows = P.Rows(place=, turn=, size=, shown=, which=, ...)` holds arrays with a row each or formulas of the row; further columns are the author's, read in `P.Copies(lambda leaf: P.Dot(color=leaf.tint), rows)`. `field[17]` is one copy's place, followed. (`P.Table` is Manim's table of cells.) A picture's holes: `P.ImagePaint("leaf.png", alpha_cutoff=.5)`. Proposed: `P.Model("robot.glb", height=2)` with parts by name and its own motions as animations, `scene.play(robot.motion("walk", run_time=3))`; the material words are the surface's own (`roughness`, `metalness`, a `color` that takes an image).
 
-**Numbers on a grid** (2026-12-24; not built): `P.Field(heights, y=(-90, 90), x=(-180, 180))`, its axes in the array's own order, read as `relief(u, v)` in any formula; `P.Field.from_samples(24, dict(heat=t, velocity=v), ...)` over time. [The page](2026-12-24-sampled-field.md#what-a-script-says) has the rest.
+**Numbers on a grid** (built, for the 52nd): `P.Field(heights, y=(-90, 90), x=(-180, 180))`, its axes in the array's own order, read as `relief(u, v)` in any formula; `P.Field.from_samples(24, dict(heat=t, velocity=v), ...)` over time. **A field is called, whoever made it,** an array, a shader or a simulation: `swing(x, y)`, one part `swing(x, y)[1]`, the mean about a place `swing(x, y, width=.3)`; `spectrum.mean(a, b)` along one axis. Land is a surface of one: `P.ParametricSurface(lambda x, y: (x, y, .01 * relief(x, y)))`. Its picture is `P.FieldPaint(field, palette=, color_range=, steps=, lines=, shown=, missing=)`, which goes wherever a colour goes, and `axes.plot_field(field, palette=)` on axes (C3-maps). [The page](2026-12-24-sampled-field.md#what-a-script-says) has the rest.
 
 **Solids cut open** (2026-12-24; not built): `heart.cut_by(P.HalfSpace(P.RIGHT))` on a body that says `inside="#a33a3a"` (below; it takes the place of `cut_color`). What is given is the region that goes away, a half space or an ordinary box, ball or cylinder; it goes along with the body unless `goes_along=False`; `leave=` names parts that stay whole. [The page](2026-12-24-solids-cut-open.md#what-an-author-writes) has the rest.
 
-**One lamp for drawings and solids** (2026-12-24, agreed with 3d-light; C3 builds it for the 51st). What kind it is follows from what is said of it:
+**One lamp for drawings and solids** (2026-12-24, agreed with 3d-light; built, for the 52nd). What kind it is follows from what is said of it:
 
 ```python
 key  = P.Lamp((-3, -4, 5), size=(2, 1), aim=clock)              # an even panel
@@ -96,7 +96,9 @@ key.set(strength=.6 + .1 * X.sin(9 * X.time()))
 panel.mirror_in(face, distance=3)                               # stands where the camera sees it in that face
 ```
 
-- `strength=1` lights what it is aimed at, or else the middle of what the camera first sees, as a well exposed picture wants. It is measured once and is a power from then on: a lamp that moves away lights less. `power=` in lumens or `illuminance=` in lux says it in units. It casts shadows unless it says `casts_shadows=False`: without them solids seem to hover, and nobody guesses why. `color` and `beam` are as agreed; `picture=` and `soft=` are kept free.
+- `strength=1` lights what it is aimed at, or else the middle of what the camera first sees, as a well exposed picture wants. It is measured once and is a power from then on: a lamp that moves away lights less. `power=` in lumens or `illuminance=` in lux says it in units. It casts shadows unless it says `casts_shadows=False`: without them solids seem to hover, and nobody guesses why (one placed by `mirror_in` casts none unless it says so). `color` and `beam` are as agreed.
+- **`strength` is how strongly it burns now** (2026-12-26): 1 as it was made, 0 off, a tracker, and beside `power=` or `illuminance=` it multiplies them. The same word on every lamp, the sky, the fill and the environment; no `level=` beside it. `lamp.strength = P.stops({0: 0, 1.2: 1})`.
+- **Light that has a shape** (2026-12-26, C2 builds it for drawings): `through=panes` lets it come only where they are, `behind=leaves` not where they are; what is given is the lamp's, and isn't seen. It stands at its own place and light goes through it there: in a picture that is the picture's plane, so an author draws the patch of light; in space the drawing's own place, on the wall or a window's distance before it. `away=` says how far off a thing is that has no depth, so only for pictures. `soft=` is how soft the edge of the light's shape is, a cone's too. `P.Flat(height)`, `P.Hollow(depth)` are forms beside `P.Ball`. Coloured glass will be the same `through=`.
 - The package's `Light(kind=)` gets no name in `P`. The sky and the light from all round are the scene's: `P.Scene(sky=, fill_light=, fill_reach=)`.
 - `scene.camera.sharp_between(near, far)` sets focus and aperture by two distances, points or objects; `--at 2 --measure-exposure` prints the `camera.exposure` that a frame wants (C4, 51st).
 - **Motion that comes in as data** has the form of the crowds: `motion = P.Rows.from_samples(24, dict(place=p, turn=q))`, then `wheel.move_to(motion[3].place)`. A mesh that bends: "Shapes by samples", below.
@@ -187,13 +189,19 @@ world = P.WorldMap("equal earth", color_by=emissions, palette="viridis", color_r
 
 `zoom`, `tilt`, `roll`; `earth["Korea"]`, `earth["Asia"]`, `earth.point_at(P.Place("Seoul"))`, `P.Place(lat=, lon=)`, `earth.route(a, b, height=)`, `earth.label("Brazil")`, `region=`, `language=`, `borders_by="Korea"`, `borders="my.geojson"`. `P.FieldPaint(field, palette=, color_range=)` is the flat picture of a field and goes wherever a colour goes (C3, after the field).
 
+**Lands and projections of an author's own** (2026-12-26, C3-maps, on `c3/maps-lands`). `P.Lands(source, name=, only=, fit_coast=False)` is a file of GeoJSON or TopoJSON or `{name: outline}`, longitude first; areas of one name are one land. `parts = world.lay(P.Lands(...))` puts them over a map (`parts["Silla"]`, `.borders`, `.coast`, `.others(...)`), `P.WorldMap(lands=...)` in place of the countries, `P.WorldMap(region=P.Lands(...))` draws only them. `P.Projection(lambda lon, lat: (x, y), latitudes=(-80, 80))` and `P.Projection(distance=lambda c: r, reach=70 * P.DEGREES)`, written with `X`, radians inside. `middle=` is where the projection is true (a longitude, or a place), `look_at` what stands in the frame; both animate.
+
 **Surfaces that answer light with colours of their own** (2026-12-25, for C12-package-shaders). `P.ShaderMaterial("bay.slang", "Wall", lamps=[sun], ...)`, and without Slang `P.PaintedMaterial("#c79db4", lamp=sun, shade="#463e73")`, where one colour is enough and the others follow from it as with `fox.set_light` on a drawing; by hand a list of two to eight colours, deepest shade first, with `edges=`, `softness=`, `fill=`, `grain=`. Shown as written, whatever the look.
 
 **Names on the parts of a thing in space** (2026-12-25, for `C3-names-in-space`, which builds them). `names = scene.camera.labels({heart["aorta"]: "Aorta", skull.point_at((.2, -.9, 1.1)): "Nasal bone"})`, the plural of `camera.label`: they stand in margins left and right, or `beside=True`; a name goes while its part is hidden, or stays at `hidden_opacity=.35`. `names["Aorta"].seen` is a value from 0 to 1. `thing.point_at((x, y, z))` is a spot in the thing's own space that goes along with it.
 
-**What flows along a path** (2026-12-25; C3 builds it on `c3/flow`). `P.Flow(cell, along=vessel, count=260, speed=1.2)`: an ordinary object of many, as `P.Copies`, with `gap=` or `count=`, `evenly=`, `offset=`, `width=`, `turn=`, `full=False` and `stop()`; `speed` is in units a second along the line. Beneath it `curve.at(share=)` and `curve.at(distance=)`, with `.place`, `.turn`, `.beside(offset)`, live.
+**What flows along a path** (built, for the 52nd). `P.Flow(cell, along=vessel, count=260, speed=1.2)`: an ordinary object of many, as `P.Copies`, with `gap=` or `count=`, `evenly=`, `offset=`, `width=`, `turn=`, `full=False` and `stop()`; `speed` is in units a second along the line. Beneath it `curve.at(share=)` and `curve.at(distance=)`, with `.place`, `.turn`, `.beside(offset)`, live.
 
 **What a lamp reaches, and its gloss** (2026-12-25, for 3d-light; not built; from two authors' shots by candle and at sea).
+
+**A scene's light** (the owner, 2026-12-26; 3d-light and C4 build it for the 52nd). A 3D scene with lit things has a light and a finish without a word: one strong lamp from the left, a cool edge, little fill. `P.Scene(light="day" | "clean" | "evening" | "backlit" | "night" | None)`, `P.Film(light=)` for all of its scenes; `scene.light["main"]` and `["edge"]` are `P.Lamp`s, said in lux. **`scene.light["fill"]`** is the light from all round: without a colour it is measured, what surfaces throw back; `strength` multiplies it, and `P.Scene(fill_light=.3)` is the short form of that. With a colour it is an even light of the author's own and nothing is measured any more; an evening's blue from outside, by which a red wall still colours the floor, is the sky's: `P.Scene(sky="#7fa6e6")`. Clean mathematics on a bare black page keeps its look.
+
+**Light through a thin sheet** (2026-12-26, for the 53rd; C5-3d-content, 3d-light). `translucent=.4` is the share of matte light that goes to the other side, `translucent_color=` its colour (the surface's own unless said), on surfaces, `P.Material` and copies: a leaf, a curtain, paper, a lampshade, `P.Sphere(translucent=.6)` with a lamp in it. `clear` takes its share first, then `metalness`, and `translucent` divides what is matte of the rest. It is of a sheet without thickness: a body's own depth is `inside=`, and both on one thing are refused.
 
 ```python
 rim   = P.Lamp((2, 3, 4), size=(1, .3), aim=girl, only=girl)       # for her alone; a list, a group or a part by name too
@@ -254,6 +262,17 @@ paths = P.ShaderRows("follow.slang", count=400, points=200, field=E)
 
 The words are numpy's and pandas', since every author knows them. A field's axes are said as in `P.Field`, in the array's order. An author who doesn't write Slang has `FieldLines`, `density`, `histogram` and the sums; whoever does has `ShaderField` and `ShaderRows`.
 
+**Things scattered over a thing** (2026-12-26, from what authors wrote by hand for fur, seeds, rivets and brush strokes; C5-3d-content, on `c5/rows-on`, for the 53rd). `P.Rows.on(thing, count)` is a table of rows whose places lie on it and stay there as it moves, bends and grows; what is drawn there is `P.Copies` as ever.
+
+```python
+fur   = P.Rows.on(bear, 60_000, up=lambda r: r.normal + P.IN, tint=lambda r: P.interpolate_color(LIGHT, DARK, r.chance))
+grass = P.Rows.on(hill, gap=.03, where=lambda r: r.normal[2] > .8)          # as many as fit, none on the cliffs
+trees = P.Rows.on(hill, 400, gap=2, up=P.OUT)                               # upright on a slope
+studs = P.Rows.on(ring, 300, offset=.02, size=lambda r: .7 + .6 * r.chance) # off it along the normal; both grow with the thing
+```
+
+A row has `place`, `turn`, `normal`, `uv`, `chance`, `grown`, and the thing's own `value` and `color` there; a stated column takes the place of ours and may read it. The first ones of a larger count are the same, so a film tried with 300 keeps its look with 60,000. Later: lines and rims, a drawing's filled area, `P.Rows.inside(body, n)`.
+
 **One scale from value to colour** (2026-12-25; not built). One colour, one meaning, across a film: the scale is a thing of its own, called like a function, and handed on where a palette goes.
 
 ```python
@@ -277,17 +296,21 @@ kind = P.ColorScale({"ill": P.RED, "well": P.BLUE})          # names in place of
 
 ```python
 scene.add(P.Wind((7, 0, 0), gusts=.5))                                   # blows on all that gives way: cloth, strands, smoke; only=, exclude=
-flag   = P.Cloth(width=3, height=2, fabric="nylon", pinned={P.LEFT: pole})   # stands, as a box of that width and height
+flag   = P.Cloth(width=3, height=2, fabric="nylon", pinned=(P.LEFT, pole))   # stands, as a box of that width and height
 spread = P.Cloth(width=1.8, depth=1.8, fabric="linen", touches=[table, floor])   # lies
 clew = sail.pin(corner, to=yard, slack=.02);  sail.release(clew)          # at a line, or P.Do(...).at(cue)
 scene.play(P.Push(flag, (0, -40, 0), near=corner, radius=.3, run_time=.2))
 scene.play(flag.animate(run_time=3).guide_to(folded, strength=.7))       # in this shape when the play ends
 sea = P.Sea(wind=14, fetch=200_000, swell=1.5, foam=1)                   # wind: a number, a vector or a P.Wind
-P.Do(sea.add_wave, height=18, at=(0, 60)).at(voice.cue("then"))          # its crest stands there at that moment
+sea.add_wave(height=18, at=(0, 60), when=voice.cue("then"))              # its crest stands there at that moment
 ship.always.float_on(sea);  buoy.always.move_to(sea.point_at((3, 9)))
 ```
 
-What pushes, waves and guides is placed on the timeline and never by `at=4` or `time=6`, since a film hangs on its words. A relation is said by the thing that follows.
+`pinned=` takes a pair, a list of pairs, or an edge alone; `hem=.05` is a sewn seam, `settle=3` how long it has moved when the scene begins, `inertia=0` to 1 how much of its group's motion it feels. `--draft` works simulations out coarsely.
+
+**Smoke** (2026-12-26, P3-simulation builds it after cloth) is something let into the air that carries it, by the same `P.Wind`: `P.Smoke(ship.point_at((0, 0, 3.2)), radius=.5, speed=2.5)` from a mouth, `P.Smoke(cup, kind="steam")` from a thing's skin; `kind=` "wood", "steam", "oil", "dust", "incense". `amount=` and `density=` are 1 as the kind is, and `amount` 0 stops it while what is in the air drifts on; `heat=` in kelvin above the air, `lasts=` in seconds, `finest=` in metres, `touches=` what it can't go through. It is a field, `smoke(x, y, z)`. Another medium (ink in water) is a word later; `P.Fire` stands beside it.
+
+What pushes, waves and guides is placed on the timeline and never by `at=4` or `time=6`, since a film hangs on its words; `when=` takes a cue, an item's `.start` or `.end`, or seconds of the film. The sea also has `current=`, `clear=`, `ground=` and `rain=`, and `P.ClearSky(...)` is what stands over it (C5-water, 52nd). A relation is said by the thing that follows.
 
 **One vocabulary of acting** for a drawn figure and a solid one (2026-12-25; C2-rigs builds it for drawings). A word that says something of the figure holds for both: `P.Act`, `P.Walk`, expressions by name with amounts, `blink`, `look_at(thing, head=.8)`, `turn`/`nod`/`tilt` counted from the body's own front, `hand.reach(thing)`, `.release()`, `alive`, `P.Spring`. A word that says something of the drawing keeps a name of its own: `P.Drawings`, `along`, `marks`, `over`, `behind`, `ink`, `view`, a joint's angle in the picture's plane, an arm's `stretch`. A solid figure gets a direction or a place where a drawing has such an angle, and nothing is renamed for it.
 
@@ -314,7 +337,7 @@ wax  = P.Cylinder(1, 3, inside=P.Matter("wax"))            # matter by its name:
 sea  = P.Box(9, 9, 2, inside=P.Matter(tint="#7fb8c9", after=1.5, cloudy=.1))
 milk = P.Matter(color="#f4efe2", reach=.004)               # light gets 4 mm into it
 lit  = P.Matter("smoke", emission=lambda x, y, z: heat(gas(x, y, z)))
-rust = P.ShaderMatter("rust.slang", "Rust", edge=.03)
+rust = P.ShaderMatter("rust.slang", "Rust", finest=.002, edge=.03)   # finest: the shortest way, in metres, on which what it says changes
 wax.depth_at(x, y, z)                                      # how far below its skin, below 0 outside: numbers, arrays, live values
 
 name  = P.Mark(P.Text("1998"), on=bottle, at=(0, -1, .4), width=.6)
@@ -327,16 +350,20 @@ steps = P.Copies(P.Mark(sole, on=sand), prints)
 ```
 
 - `bent_by(f)` reads like `cut_by`: what stands so from this line on, in the group's own space, for whatever is in the group at any time; a second line bends what the first has bent. `stiff=` names what goes along in one piece, as `leave=` does for a cut. A share of it is a value in the formula; `town.animate.bent_by(f)` goes there straight from how it stands. Manim's `apply_function` moves the points once, and its docstring names this one.
-- `inside=` is a word of every solid, in the constructor, `.set(...)` and `.animate`, and one word for whatever asks: a cut face, wandering light, clear and cloudy bodies. A plain colour is opaque. A clear body is said by what white light looks like after a length (`tint=`, `after=`), and `cloudy` is the share of it that goes another way over that length, 0 to 1; a dense one by `color=` and `reach=`, how far light gets in. The two sets aren't mixed: refused by name. `emission=` as on a surface; `forward=` is there and named matter brings its own. Every number may be a formula of x, y, z in the body at rest.
+- `inside=` is a word of every solid, in the constructor, `.set(...)` and `.animate`, and one word for whatever asks: a cut face, wandering light, clear and cloudy bodies. A plain colour is opaque. A body with cloudy matter is said by what white light looks like after a length (`tint=`, `after=`) and by `cloudy`, the share of it that goes another way over that length, 0 to 1 (nothing cloudy: `clear=`, below); a dense one by `color=` and `reach=`, how far light gets in. The two sets aren't mixed: refused by name. **x, y, z are metres from the solid's middle along its own axes; what the constructor says is its shape, and what is done to it later (`scale`, a group) stretches it.** `emission=` as on a surface; `forward=` is there and named matter brings its own. Every number may be a formula of x, y, z in the body at rest.
 - `P.Mark(what, on=)`: `what` is a drawing, a paint, a curve in space or a rule of the place. It lies where its thing stands at the line that adds it, and goes along from there. `sheer=True` changes only what it states and lets the rest through; `blend=` is C2's. An animation of a drawing (`Create`, `Write`) given to its mark is the drawing's. `P.Mesh.from_samples(..., sliding=True)` says that the points slide through the material.
+
+**Is it seen through, does it glow, or is light lost in it?** Three words, one question each (2026-12-26). `clear=` for what is seen through and bends light, `translucent=` for a thin sheet that glows when a light stands behind it, `inside=` for a body in which light wanders and is lost. **`clear=`** (Palladion-advisor's, for the 53rd) takes a name, `"glass"`, `"frosted glass"`, `"water"`, `"ice"`, `"diamond"`, `"ruby"`, `"sapphire"`, `"emerald"`, `"amber"`, `"whisky"`, `"air"` for a bubble; `P.Clear("ruby", after=2)` changes one, `P.Clear(ior=1.77, tint="#c8102e", after=.4, roughness=0, thin=False)` states one. The faces are said by `clear=`, what is within by `inside=`; `tint=` with `after=` is the short form of an inside that only colours. Both on one body (milk in tea) come later. Bodies in one another need no word: the smaller rules.
 
 **A point of light** (2026-12-25, for C4's glare; not built). `P.PointSource(at, strength=1, color=)`, in space and on drawings: a star, a far lamp, a spark, a welding arc. It is as bright in the picture however near the camera is. `strength=1` is the brightest that stays a point, above that the camera's glare shows; `color=P.color_of(temperature=5800)` goes there. It lights nothing: a lamp stands beside it. `P.Star` is Manim's shape.
 
-**A value through stops** (2026-12-25; C3 builds it for the 52nd from C5-cinematic-3d's first form). `view.distance = P.stops({0: 42, 1.2: 43, 3.2: 82, 8: 53}, ratio=True)` is what a shot is, second by second: a value for whatever takes one, copies' formulas included; numbers, points and colours. It never swings past a stop, starts and ends at rest, and a stop outside the shot makes it begin or end in motion. Seconds are the film's, as in `.at(...)`; `time=` is another clock. `ratio=True` goes by equal factors, for a distance or a size.
+**A value through stops** (built, for the 52nd, from C5-cinematic-3d's first form). `view.distance = P.stops({0: 42, 1.2: 43, 3.2: 82, 8: 53}, ratio=True)` is what a shot is, second by second: a value for whatever takes one, copies' formulas included; numbers, points and colours. It never swings past a stop, starts and ends at rest, and a stop outside the shot makes it begin or end in motion. Seconds are the film's, as in `.at(...)`, and a stop may be a moment of the script, `{0: 1, voice.cue("two"): 3, go.end + .5: 5}`; `time=` is another clock, `X.time() - row.late` for copies one after another. `ratio=True` goes by equal factors, for a distance or a size.
+
+**Axes, ticks, grids and curves in space** (2026-12-26). `P.ThreeDAxes(stroke_width=2.5)` and `P.Curve3D(f, stroke_width=3)` are drawn as lines, as wide on the screen from near and far, ticks square to the axis as it is seen; `thickness=.014` makes lit rods and tubes. `grid=True` or `("xy", "xz")`, then `ax.grid`; `smears=False` keeps a moving line sharp. The owner chose lines as what they are without a word: that is turned on in the landing whose Macs draw them (they are Vulkan's alone in the 52nd), and until then they are rods.
 
 **A window as a view** (2026-12-25, C7 builds it). `P.View(window, width=5)`: an outline without a fill is a window, which isn't in its own picture and gives the view its shape, so `P.Circle` is a round magnifier; anything else is a thing, shown in the rectangle of its box. `window.animate.move_to(...)` moves what is seen.
 
-**The camera's finish as one word** (2026-12-25, C4). `scene.camera.vignette = 1` darkens the corners as is usual; `scene.camera.finish = "film"` is the whole set and `None` takes it off, single words after it changing it. A camera move in a 3D scene for which nobody says a length takes one by its size. Named lights, if they come, are `P.Scene(light="evening")`, "day" being what stands without a word.
+**The camera's finish as one word** (2026-12-25, C4). `scene.camera.vignette = 1` darkens the corners as is usual; `scene.camera.finish = "film"` is the whole set and `None` takes it off, single words after it changing it. A camera move in a 3D scene for which nobody says a length takes one by its size. Named lights are `P.Scene(light=)`, above.
 
 **Clouds** (2026-12-25, C12-densities builds them). `P.Cloud("cumulus", at=, width=, density=1, age=1, wind=, seed=)`; "congestus" and "cumulonimbus" beside it. `at` is the middle of its base; `age` goes from 0, nothing yet, over 1, full grown, to 2, gone. A sky of many is a loop, later `P.Copies`.
 

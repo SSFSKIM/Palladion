@@ -17,12 +17,15 @@ if(NOT _pld_regions_gen)
   message(FATAL_ERROR "the fused output kinds need shaders/regions first")
 endif()
 pld_gpu_shader_library(pld_loop_fused_shaders NAMESPACE palladion::render::loop::shaders NO_CONTRACT
-  SOURCES fused_bytes.slang fused_planes.slang raster_bytes.slang raster_planes.slang
+  SOURCES fused_bytes.slang fused_squares.slang fused_planes.slang raster_bytes.slang raster_planes.slang
   INCLUDES "${CMAKE_SOURCE_DIR}/shaders/graph" "${_pld_regions_gen}")
 add_dependencies(pld_loop_fused_shaders pld_motion_shaders)
 
 # The output kinds' GPU tests' fixture kernels: a picture written from stream data, and the frame-local planes read back.
 pld_gpu_shader_library(pld_loop_check_shaders NAMESPACE palladion::render::loop::check NO_CONTRACT SOURCES check.slang finish_check.slang)
+
+# A record that the frames beside a frame read, and its reader, for the test of that (cpp/render/source/tests/neighbours_test.cpp).
+pld_gpu_shader_library(pld_loop_neighbours_check_shaders NAMESPACE palladion::render::loop::check NO_CONTRACT SOURCES neighbours_check.slang)
 
 # The finish (cpp/render/loop/include/palladion/render/loop/finish.h): what it spreads, its grain, the picture it makes, and
 # the output kinds' kernels over that picture where they make it themselves.

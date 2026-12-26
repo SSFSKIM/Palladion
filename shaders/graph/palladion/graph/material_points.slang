@@ -39,8 +39,9 @@ public struct MaterialLook {
     public uint values;    // where its values lie, in words from the first look
     public uint code;      // whose material it is, among the frame's
     public uint lamps;     // that a painted surface names: their places among the frame's, eight bits each
-    public uint pad;
+    public uint cut;       // of a cut face kCut, and kInsideGiven; and of a painted surface from bit 8 on the lamps' shares it doesn't look at
 };
+static const uint kCut = 1u, kInsideGiven = 2u;
 // Points of one material, one after another. Of a painted surface's, which writeMaterialPoint has written, and of see-through
 // fragments, which writeThrough has: the first one's word in the pool, and how many, to kRunPoints. Of all others, kWholeTile: the
 // first surfaces of all of eight by eight pixels, which nobody lists, by the corner's materialPlace; or kPacked: the so many-th
@@ -269,6 +270,7 @@ public MaterialPoint completed(MaterialPoint at, MaterialView view, MaterialLook
     at.steps = 1.0;
     at.position += view.scene;
     at.base = float3(look.own[0].w, look.own[1].w, look.own[2].w);
+    at.cut = (look.cut & kCut) != 0u, at.insideGiven = (look.cut & kInsideGiven) != 0u;
     return at;
 }
 // The view's axis: square to a pixel's two ways, of unit length.
