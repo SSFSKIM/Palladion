@@ -170,10 +170,10 @@ struct Vertices : ISurfaceMaterial {
 };
 // Tells whether the hills' points at rest are where their u and v say, and change to the next pixel as those do, to `near` of it.
 struct AtRest : ISurfaceMaterial {
-    struct Params { float3 base; float near; };
+    struct Params { float3 base; float near; float high; };
     static const uint reads = kReadsUv;
     static Material eval(Params p, MaterialPoint at) {
-        bool good = all(abs(at.uv * 4.0 - 2.0 - at.own.xy) < 2e-3) && abs(at.own.z - 0.2 * sin(3.0 * at.own.x) * sin(2.0 * at.own.y)) < 0.01;
+        bool good = all(abs(at.uv * 4.0 - 2.0 - at.own.xy) < 2e-3) && abs(at.own.z - 0.2 * sin(3.0 * at.own.x) * sin(2.0 * at.own.y)) < p.high;
         const float off = 1e-4 + p.near * (length(at.ownX) + length(at.ownY));
         good = good && all(abs(at.uvX * 4.0 - at.ownX.xy) < off) && all(abs(at.uvY * 4.0 - at.ownY.xy) < off);
         return good ? metalRough(p.base, 0.0, 0.6) : metalRough(float3(1.0, 0.0, 1.0), 0.0, 1.0).emitting(20.0);
@@ -752,6 +752,9 @@ TEST_F(Materials, AMaterialIsToldTheColourAndTheValueOfAMeshThatBends) {
   const auto dress = [&](const std::string& type, bool bent, Grid grid = Grid::Stated) {
     return [=](eval::test::Package& s, U hills, U card) {
       constexpr U kCells = 8;
+      // How far a triangle may be from the hills at rest. By the picture that is a quarter of a pixel, of which this small one has
+      // few, and more where no triangle is smaller than four of them.
+      const double kHigh = grid == Grid::Cut ? 0.03 : 0.01;
       auto& formula = *s.pkg->composition->nodes[hills]->kind.AsSurface()->source.AsParametricSurface();
       if (grid == Grid::Fine) formula.u_samples = formula.v_samples = 801;
       if (grid == Grid::Cut) formula.u_patches = formula.v_patches = 1;
@@ -766,7 +769,7 @@ TEST_F(Materials, AMaterialIsToldTheColourAndTheValueOfAMeshThatBends) {
       if (type == "Same") s.shader_value(at_rest, "metal", {0}), s.shader_value(at_rest, "rough", {0.6});
       // What doesn't bend follows from the pixel's plane, which is the mean of several triangles' where it shows them; u and v
       // are of one of them.
-      else s.shader_value(at_rest, "near", {bent ? 0.01 : 0.3});
+      else s.shader_value(at_rest, "near", {bent ? 0.01 : 0.3}), s.shader_value(at_rest, "high", {kHigh});
       s.pkg->composition->nodes[hills]->kind.AsSurface()->shader = at_rest;
       st::Mesh mesh = st::grid(kCells, kCells);
       schema::SampledMeshT of;
@@ -818,8 +821,10 @@ TEST_F(Materials, AMaterialIsToldTheColourAndTheValueOfAMeshThatBends) {
     straight = std::move(same);
   }
   // As told where the hills are cut by the picture, whose triangles are as near to where they are at rest as to where they go.
-  Pictures told, fine;
+  Pictures told, same, fine;
   ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Vertices", true, Grid::Cut), .blobs = blobs}, told));
+  ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Same", true, Grid::Cut), .blobs = blobs}, same));
+  expect_alike(told, same);
   ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Same", true, Grid::Fine), .blobs = blobs}, fine));
   ASSERT_EQ(told.size(), fine.size());
   for (std::size_t k = 0; k < told.size(); ++k) {

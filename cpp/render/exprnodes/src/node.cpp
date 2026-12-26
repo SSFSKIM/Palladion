@@ -53,7 +53,7 @@ Fragment plan_patches(const Impl& im) {
     p.kind = gpu::PassKind::Compute;
     p.uses = {{SlotRef::own(0), Read, gpu::kStageCompute}, {SlotRef::output(Port::Main), k == Pass::Place ? Write : ReadWrite, gpu::kStageCompute}};
     if (k == Pass::Place || k == Pass::Evaluate) p.uses.push_back({SlotRef::own(1), k == Pass::Place ? Write : Read, gpu::kStageCompute});
-    p.cost = cost_of(k, row, k == Pass::Evaluate ? 2 : 1);
+    p.cost = cost_of(k, row, k == Pass::Evaluate ? std::max<std::uint32_t>(1, std::uint32_t(im.kernel_of.size())) : 1);
     p.cut = axis_of(k);
     f.passes.push_back(std::move(p));
   }

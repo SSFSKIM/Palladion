@@ -294,9 +294,9 @@ TEST_F(Patches, EachStepHasItsOwnShapeAndTheSamePlaces) {
 
 // Small ones share a node, and each is what it is alone.
 TEST_F(Patches, SeveralInOneNode) {
-  const std::vector<Asked> all{{&shape("torus"), {0, 1}, 100}, {&shape("sphere"), {0, 1}, 60}, {&shape("torus"), {0, 1}, 60}, {&shape("sheet"), {.4, .41}, 60}, {&shape("sheet"), {.7, .71}, 100}};
+  const std::vector<Asked> all{{&shape("torus"), {0, 1}, 100}, {&shape("sphere"), {0, 1}, 60}, {&shape("torus"), {0, 1}, 60}, {&shape("plane"), {0, 1}, 60}, {&shape("sheet"), {.4, .41}, 60}, {&shape("sheet"), {.7, .71}, 100}};
   for (const Evaluator e : {Evaluator::Tape, Evaluator::Kernel}) {
-    std::vector<Asked> still(all.begin(), all.begin() + 3), moving(all.begin() + 3, all.end());  // nodes of their own, by whether they have leaves
+    std::vector<Asked> still(all.begin(), all.begin() + 4), moving(all.begin() + 4, all.end());  // nodes of their own, by whether they have leaves
     for (const auto& of : {still, moving}) {
       const auto got = together(of, e);
       ASSERT_EQ(got.size(), of.size());
