@@ -27,7 +27,7 @@ from palladion.core import Camera as CameraNode
 from palladion.core import Group as GroupNode
 from palladion.core import Light, Node, PLACING, Surface
 from palladion.core import meshes, shapes
-from palladion.core.lighting import _Start, _Unknown
+from palladion.core.lighting import _grid, _Start, _Unknown
 from palladion.core.nodes import Density
 from palladion.core.tables import ColumnTarget, Copies
 from palladion.expr import Expr, Op, call_site
@@ -38,6 +38,7 @@ from .frame import add, mul, multiplied
 from .values import fold, is_expr
 
 ANY = [False]  # whether something of this process is bent: a scene of none pays nothing
+OF_COPIES = [False]  # whether one copy of many has been asked where it is
 _MADE = [0]
 _SELF = ((1.0, 0.0, 0.0, 0.0), (0.0, 1.0, 0.0, 0.0), (0.0, 0.0, 1.0, 0.0))
 _FLAT = frozenset((fb.NodeKind.Path2D, fb.NodeKind.Text, fb.NodeKind.Equation, fb.NodeKind.Glyph))
@@ -196,7 +197,7 @@ class BendMixin:
 
 
 class ReadBeforeBentWarning(UserWarning):
-    """A copy's place was read as numbers before anything was bent (`BENT_AFTER_READ`)."""
+    """A copy's place was read before the line that bends the copies (`BENT_AFTER_READ`)."""
 
 
 def _tell_read(site) -> None:
@@ -236,8 +237,34 @@ def _bent(compiler) -> list:
 
 def place(compiler) -> None:
     """Writes what is bent into the scene's tree (the module's docstring)."""
-    if ANY[0] and (handles := _bent(compiler)):
+    handles = _bent(compiler) if ANY[0] else []
+    if handles or OF_COPIES[0]:
         _Placing(compiler.core, handles).run()
+
+
+class OfCopy(GroupNode):
+    """Stands for one copy of `copies`, that of `row`, in what is said of where it is: its translation is that place in the space
+    of the copies. It is in no tree, and `place` puts in its stead what it is, bent or not."""
+
+    def __init__(self, copies: Copies, row, at):
+        super().__init__()
+        self.copies, self.row, self.translation = copies, row, tuple(at)
+        OF_COPIES[0] = True
+
+
+def within(h) -> bool:
+    """Whether something has been said to bend `h` or what holds it."""
+    seen, stack = set(), [h] if ANY[0] else []
+    while stack:
+        h = stack.pop()
+        if id(h) in seen:
+            continue
+        seen.add(id(h))
+        if h.__dict__.get("_bent_by"):
+            return True
+        stack.extend(h.__dict__.get("_bent_in", ()))
+        stack.extend(up for ref in h.__dict__.get("_parents", {}).values() if (up := ref()) is not None)
+    return False
 
 
 def _product(A, B) -> tuple:
@@ -306,38 +333,31 @@ def _slope(to: tuple) -> list:
 
 
 def turned(columns: list) -> tuple:
-    """The turn, x, y, z and w, nearest to a slope: its polar part, a mirror's taken back."""
-    out = []
-    for k, c in enumerate(columns):  # a map that leaves a direction out, a sheet's through its thickness: across the other two
-        a, b = columns[(k + 1) % 3], columns[(k + 2) % 3]
-        size, least = _dot(c, c), mul(1e-12, add(add(_dot(a, a), _dot(b, b)), 1e-30))
-        if is_expr(size) or is_expr(least) or size <= least:
-            n = _cross(a, b)
-            by = X.sqrt(X.maximum(_root(_dot(a, a)) * _root(_dot(b, b)), 1e-30))
-            flat = size <= least
-            c = tuple(fold(X.where(flat, v / by, c[i])) if is_expr(fold(flat)) else fold(v / by) if flat else c[i] for i, v in enumerate(n))
-        out.append(c)
-    m = out
-    for step in range(5):
-        rows = [_cross(m[1], m[2]), _cross(m[2], m[0]), _cross(m[0], m[1])]  # of its inverse, turned over: its columns, times det
-        det = _dot(rows[0], m[0])
-        if step == 0:  # to a size of 1, and out of the mirror
-            one = X.exp(X.log(X.maximum(abs(X.lift(det)), 1e-30)) / -3) * X.where(X.lift(det) < 0, -1, 1)
-            m = [tuple(mul(one, v) for v in c) for c in m]
-            rows = [tuple(mul(one * one, v) for v in r) for r in rows]
-            det = fold(det * one * one * one)
-        m = [tuple(fold(mul(.5, add(v, fold(w / det)))) for v, w in zip(c, r, strict=True)) for c, r in zip(m, rows, strict=True)]
-    r = [[m[j][i] for j in range(3)] for i in range(3)]
-    ways = (  # by whichever of the four is the largest
-        (fold(1 + r[0][0] + r[1][1] + r[2][2]), (r[2][1] - r[1][2], r[0][2] - r[2][0], r[1][0] - r[0][1], None)),
-        (fold(1 + r[0][0] - r[1][1] - r[2][2]), (None, r[0][1] + r[1][0], r[0][2] + r[2][0], r[2][1] - r[1][2])),
-        (fold(1 + r[1][1] - r[0][0] - r[2][2]), (r[0][1] + r[1][0], None, r[1][2] + r[2][1], r[0][2] - r[2][0])),
-        (fold(1 + r[2][2] - r[0][0] - r[1][1]), (r[0][2] + r[2][0], r[1][2] + r[2][1], None, r[1][0] - r[0][1])))
-    best, size = [ways[0][0] if v is None else v for v in ways[0][1]], ways[0][0]
-    for t, q in ways[1:]:
-        more = X.lift(t) > size
-        best = [X.where(more, t if v is None else v, was) for v, was in zip(q, best, strict=True)]
-        size = X.where(more, t, size)
+    """The turn, x, y, z and w, nearest to a slope, whatever that leaves of the directions: one that lays two into one, or takes
+    one away, still has a nearest turn. It is the way in which a 4 x 4 matrix made of the slope is largest (Davenport's), found by
+    squaring that; what is larger than the rest by a stretch of 3 is alone after four times."""
+    r = [[columns[j][i] for j in range(3)] for i in range(3)]
+    less = lambda a, b: add(a, mul(-1.0, b))  # noqa: E731
+    size = fold(1e-30 + X.sqrt(2.0 * sum((X.lift(v) * v for c in columns for v in c), X.lift(0.0))))  # no way is less than minus that
+    K = [[0.0] * 4 for _ in range(4)]  # of w, x, y, z
+    for a, b, v in ((0, 0, add(add(r[0][0], r[1][1]), r[2][2])), (0, 1, less(r[2][1], r[1][2])), (0, 2, less(r[0][2], r[2][0])),
+                    (0, 3, less(r[1][0], r[0][1])), (1, 1, less(less(r[0][0], r[1][1]), r[2][2])), (1, 2, add(r[0][1], r[1][0])),
+                    (1, 3, add(r[0][2], r[2][0])), (2, 2, less(less(r[1][1], r[0][0]), r[2][2])), (2, 3, add(r[1][2], r[2][1])),
+                    (3, 3, less(less(r[2][2], r[0][0]), r[1][1]))):
+        K[a][b] = K[b][a] = fold(mul(add(v, size) if a == b else v, fold(1 / (4 * X.lift(size)))))
+    for _ in range(4):
+        for a, b, v in [(a, b, add(add(mul(K[a][0], K[0][b]), mul(K[a][1], K[1][b])), add(mul(K[a][2], K[2][b]), mul(K[a][3], K[3][b]))))
+                        for a in range(4) for b in range(a, 4)]:
+            K[a][b] = K[b][a] = v
+        all_ = fold(1 / X.lift(add(add(K[0][0], K[1][1]), add(K[2][2], K[3][3]))))
+        for a in range(4):
+            for b in range(a, 4):
+                K[a][b] = K[b][a] = mul(K[a][b], all_)
+    best, size = [K[0][k] for k in (1, 2, 3, 0)], K[0][0]
+    for way in (1, 2, 3):  # by whichever of its four columns is the longest
+        more = X.lift(K[way][way]) > size
+        best = [X.where(more, v, was) for v, was in zip([K[way][k] for k in (1, 2, 3, 0)], best, strict=True)]
+        size = X.where(more, K[way][way], size)
     long = X.sqrt(sum((X.lift(v) * v for v in best[1:]), X.lift(best[0]) * best[0]))
     return tuple(fold(v / long) for v in best)
 
@@ -370,7 +390,7 @@ class _Placing:
         self.formulas: list = []
         self.shapes: set[int] = set()  # and those that have their shape there too
         self.more: dict = {}  # by a table, how many columns it will have
-        self.moved: dict = {}  # by a table and its column of places or turns, the column of them bent
+        self.moved: dict = {}  # by a Copies, the column of its table that its places bent are
 
     def _say(self, h, b: Bend) -> None:
         from .collection import Group as Collection
@@ -389,7 +409,7 @@ class _Placing:
 
     # -- what is bent ---------------------------------------------------------------------------------
     def run(self) -> None:
-        if not self.acts:
+        if not self.acts and not OF_COPIES[0]:
             return
         surfaces, copies, riders = [], [], []
         stack = [(self.root, ())]
@@ -414,7 +434,7 @@ class _Placing:
                 acts = tuple(k for k in acts if k not in rides)
             if isinstance(n, Copies):
                 if acts:
-                    if (site := n.__dict__.get("read_as_numbers")) is not None:
+                    if (site := n.__dict__.get("read_before_bent")) is not None:
                         _tell_read(site)
                     copies.append((n, acts))
                     self._name(n)
@@ -425,6 +445,7 @@ class _Placing:
             stack.extend((c, acts) for c in n.children)
         for n, _ in riders:
             self._below(n)
+        self._across = self._extents(surfaces)
         self._others()
         self._tell()
         wrapped = [(n, rides, self._wrap(n, rides)) for n, rides in riders]
@@ -435,13 +456,9 @@ class _Placing:
         self._ride(wrapped)
 
     def _name(self, n: Copies) -> None:
-        """Which columns of its table will say where a copy of `n` has gone (`_copies`), for who reads one of them."""
-        names = [c.name for c in n.table.columns]
-        at = self.more.get(id(n.table), len(names))
-        self.more[id(n.table)] = at + 2
-        for k, word in enumerate(("place", "turn")):
-            if n.by[word] is not None:
-                self.moved.setdefault((id(n.table), names.index(n.by[word])), at + k)
+        """Which column of its table will say where a copy of `n` has gone (`_copies`), for who asks where one is (`OfCopy`)."""
+        self.moved[id(n)] = self.more.get(id(n.table), len(n.table.columns))
+        self.more[id(n.table)] = self.moved[id(n)] + 2
 
     def _below(self, n: Node) -> None:
         """What a thing that rides holds goes with it."""
@@ -569,6 +586,11 @@ class _Placing:
                 if e.op != Op.Read or isinstance(e.owner.node, Copies):
                     return None
                 r = e.owner
+                if isinstance(r.node, OfCopy):
+                    of, at = r.node, self.moved.get(id(r.node.copies))
+                    if at is None or mine == self.bends.get(id(of.copies), ()):
+                        return of.base("translation")[r.component]
+                    return Expr(Op.Column, X.Type.F64, (X.lift(of.row),), 0.0, 0, ColumnTarget(of.copies.table, at, r.component))
                 box = r.channel in ("points_box", "anchor_box")
                 if not box and r.channel != "world" or (theirs := self.bends.get(id(r.node), ())) == ():
                     return None
@@ -591,18 +613,8 @@ class _Placing:
 
             return leaf
 
-        def of_one_row(exprs: list, m: Node) -> dict | None:
-            """`field[17]`: where that copy has gone."""
-            out = {}
-            for e in _reads(exprs) if self.moved else ():
-                if e.op == Op.Column and e.args and self.bends.get(id(m), ()) != self.bends.get(id(e.owner.table), ()):
-                    at = self.moved.get((id(e.owner.table), e.owner.column))
-                    if at is not None and e.owner.component < 4:
-                        out[id(e)] = Expr(e.op, e.type, e.args, e.value, e.index, ColumnTarget(e.owner.table, at, e.owner.component))
-            return out
-
         for top in self.tops:
-            replace_reads(top, of_node=of_node, known=of_one_row)
+            replace_reads(top, of_node=of_node, numbers=OF_COPIES[0])
         if self.rest:
             for shape, n in self.formulas:  # as they were just told
                 shape.components = n.components[:3]
@@ -668,14 +680,14 @@ class _Placing:
     # -- what is written ------------------------------------------------------------------------------
     def _bend(self, n: Surface, acts: tuple) -> None:
         if n.mesh is not None and n.shape is None:
-            self._sampled(n)
+            self._sampled(n, acts)
         n.bend = self._map(n, acts)
 
-    def _sampled(self, n: Surface) -> None:
+    def _sampled(self, n: Surface, acts: tuple) -> None:
         """A mesh that keeps its shape as one of a single moment, whose triangles are small enough to bend."""
         if n.uvs2 is not None and any(m.uv_set for m in n.maps):
             _refuse(f"bent_by: {n.type_name} has an image that lies by a second set of coordinates, and what bends has one yet", n.site)
-        most = self._edge(n)
+        most = self._edge(n, acts)
         arrays = (*n.mesh, n.uvs, n.colors, n.values)
         key = (*map(id, arrays), round(8 * math.log2(most)) if most > 0 else None)
         got = self.fine.get(key)
@@ -701,10 +713,8 @@ class _Placing:
             low, high = map(float, np.quantile(v, (.03, .97)))
             n.color_by = replace(by, range=(low, high if high > low else low + 1))
 
-    def _edge(self, n: Surface) -> float:
-        """How long an edge of a triangle of `n` may be in its own space."""
-        if (across := self.__dict__.get("_across")) is None:
-            across = self._across = self._extent()
+    def _edge(self, n: Surface, acts: tuple) -> float:
+        """How long an edge of a triangle of `n` may be in its own space: a small part of the smallest thing that bends it."""
         size = 1.0
         while n is not None:  # by how much it is drawn larger, as it stands first
             try:
@@ -712,24 +722,41 @@ class _Placing:
             except _Unknown:
                 pass
             n = n.parent
-        return across / _FINE / size if size > 0 else math.inf
+        across = min((a for k in acts if (a := self._across.get(k, 0.0)) > 0), default=0.0)
+        return across / _FINE / size if size > 0 and across > 0 else math.inf
 
-    def _extent(self) -> float:
-        """How far what is bent reaches when the film starts, across all of it."""
-        low, high, start = np.full(3, np.inf), np.full(3, -np.inf), _Start()
-        stack = [(self.root, np.eye(4))]
-        while stack:
-            n, M = stack.pop()
+    def _extents(self, surfaces: list) -> dict[int, float]:
+        """By an act, how far what it bends reaches when the film starts, across all of it."""
+        start, places, boxes = _Start(), {}, {}
+
+        def stands(n: Node) -> np.ndarray:
+            chain = []
+            while n is not None and id(n) not in places:
+                chain.append(n)
+                n = n.parent
+            M = np.eye(4) if n is None else places[id(n)]
+            for m in reversed(chain):
+                try:
+                    M = M @ start.placed(m)
+                except _Unknown:
+                    pass
+                places[id(m)] = M
+            return M
+
+        for n, acts in surfaces:
             try:
-                M = M @ start.placed(n)
-            except _Unknown:
-                pass
-            if id(n) in self.bends and isinstance(n, Surface) and n.mesh is not None and n.mesh[0].size:
-                p = n.mesh[0].reshape(-1, 3)
-                p = np.array(np.meshgrid(*zip(p.min(0), p.max(0), strict=True))).reshape(3, -1).T @ M[:3, :3].T + M[:3, 3]
-                low, high = np.minimum(low, p.min(0)), np.maximum(high, p.max(0))
-            stack.extend((c, M) for c in n.children)
-        return float(np.linalg.norm(high - low)) if (high >= low).all() else 0.0
+                p = (n.mesh[0].reshape(-1, 3) if n.mesh is not None else _grid(n)[0])
+            except (_Unknown, RecursionError):
+                continue
+            p = p[np.isfinite(p).all(1)]
+            if not len(p):
+                continue
+            M = stands(n)
+            p = np.array(np.meshgrid(*zip(p.min(0), p.max(0), strict=True))).reshape(3, -1).T @ M[:3, :3].T + M[:3, 3]
+            for k in acts:
+                low, high = boxes.get(k, (np.full(3, np.inf), np.full(3, -np.inf)))
+                boxes[k] = np.minimum(low, p.min(0)), np.maximum(high, p.max(0))
+        return {k: float(np.linalg.norm(high - low)) for k, (low, high) in boxes.items()}
 
     def _copies(self, n: Copies, acts: tuple) -> None:
         table = n.table

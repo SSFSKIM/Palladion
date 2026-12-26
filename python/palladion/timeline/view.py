@@ -629,13 +629,13 @@ def replace_reads(root: Node, leaf=None, *, of_node=None, known: dict | None = N
     """Each read in any value the nodes under `root` hold (their properties, geometry,
     layout members, clips and formulas of rows) replaced by `leaf(read)` where that is not None; by
     `of_node(node)(read)` where what it becomes depends on the node that holds it. `known`: whole
-    expressions with what is written for each, by id, before its reads are replaced, or beside `of_node` what gives that of the expressions a node holds. `numbers`: a
+    expressions with what is written for each, by id, before its reads are replaced. `numbers`: a
     property left with nothing that varies is written as the numbers it comes to."""
     from palladion.mobject.values import fold
 
     nodes = _subtree(root)
 
-    def made(exprs, leaf, known=known) -> dict:
+    def made(exprs, leaf) -> dict:
         stated = X.replace_leaves(exprs, lambda e: None, known) if known else exprs
         return {id(e): r for e, r in zip(exprs, X.replace_leaves(stated, leaf), strict=True) if r is not e}
 
@@ -649,7 +649,7 @@ def replace_reads(root: Node, leaf=None, *, of_node=None, known: dict | None = N
         return _mapped(v, new)
 
     for n in nodes:
-        if of_node is not None and not (new := made(exprs := _exprs_of(n), of_node(n), known(exprs, n) if callable(known) else known)):
+        if of_node is not None and not (new := made(_exprs_of(n), of_node(n))):
             continue
         props = n.stated_properties()
         framed = {name: chosen(v) for name, v in props.items()}

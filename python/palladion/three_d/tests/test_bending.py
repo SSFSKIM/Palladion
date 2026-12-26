@@ -17,6 +17,7 @@ from palladion.expr import Op
 from palladion.mobject import bending
 
 X = P.expr
+AT = np.array([(0., 0, 0), (1, 2, .5), (-2, 0, 1)])
 
 
 class At(_Start):
@@ -206,18 +207,62 @@ def test_copies_ride_by_their_places_and_turns(monkeypatch) -> None:
         assert min(np.abs(value("turn") - want).max(), np.abs(value("turn") + want).max()) < 1e-6, q
 
 
-def test_one_copy_is_read_where_it_has_gone(monkeypatch) -> None:
+def test_one_copy_is_seen_where_it_has_gone(monkeypatch) -> None:
+    """By a field, though two are made of the same rows; also where it is asked before the line that bends it."""
     scene = P.Scene()
-    field = P.Copies(P.Cone(.1, .4), P.Rows(place=np.array([(0., 0, 0), (1, 2, .5)])))
-    wood = P.Group(field)
-    wood.bent_by(lambda x, y, z: (x, y, z + 3))
-    ball = P.Sphere(radius=.1)
-    ball.always.move_to(field[1].get_center())
-    scene.add(wood, ball)
+    rows = P.Rows(place=np.array([(0., 0, 0), (1, 2, .5)]))
+    one, other, still = (P.Copies(P.Cone(.1, .4), rows) for _ in range(3))
+    balls = [scene.camera.label(P.Square(side_length=.1), at=f[1]) for f in (one, other, still)]
+    a, b = P.Group(one), P.Group(other)
+    a.bent_by(lambda x, y, z: (x, y, z + 3))
+    b.bent_by(lambda x, y, z: (x, y, z + 5))
+    dot = P.Sphere(radius=.1)
+    dot.always.move_to(one[1].get_center())
+    scene.add(a, b, still, *balls, dot)
     nodes = written(scene, monkeypatch)
-    n = next(n for n in nodes if isinstance(n, Copies))
-    leaves = {e.owner.column for v in ball.node.stated_properties()["translation"] for e in bending._reads([v]) if e.op == Op.Column}
-    assert leaves == {[c.name for c in n.table.columns].index(n.by["place"])}
+    names = [c.name for c in rows.table.columns]
+
+    def asked(ball) -> set:
+        seen, stack, out = set(), list(ball.node.stated_properties()["translation"]), set()
+        while stack:
+            for e in bending._reads([v for v in [stack.pop()] if isinstance(v, X.Expr)]):
+                if e.op == Op.Column:
+                    out.add(e.owner.column)
+                elif id(e.owner.node) not in seen:
+                    seen.add(id(e.owner.node))
+                    stack += [v for k in e.owner.node.stated_properties().values() for v in (k if isinstance(k, tuple) else (k,))]
+        return out
+
+    where = {id(n): names.index(n.by["place"]) for n in nodes if isinstance(n, Copies)}
+    assert asked(balls[0]) == asked(dot) == {where[id(one.node)]} != asked(balls[1]) == {where[id(other.node)]} and asked(balls[2]) == set()
+
+
+def test_a_copy_that_nothing_bends_is_read_as_before() -> None:
+    P.Group(P.Box(1, 1, 1)).bent_by(wave)
+    field = P.Copies(P.Cone(.1, .4), P.Rows(place=np.array([(1., 2, 3)])))
+    assert [float(v) for v in field[0].get_center()] == [1, 2, 3]
+    bare = P.Copies(P.Cone(.1, .4), P.Rows(size=[1., 2.]))
+    P.Group(bare).bent_by(wave)
+    assert all(isinstance(v, X.Expr) for v in bare[1].get_center())  # rows that say no place are at the origin, which is bent too
+
+
+def test_what_is_copied_may_be_a_bent_group(monkeypatch) -> None:
+    scene = P.Scene()
+    thing = P.Group(P.Box(.2, .2, 1), P.Sphere(radius=.2))
+    thing.bent_by(lambda x, y, z: (x + z * z, y, z))
+    scene.add(P.Copies(thing, P.Rows(place=AT)))
+    n = next(n for n in written(scene, monkeypatch) if isinstance(n, Copies))
+    assert len([c for c in n.children if any(isinstance(m, Surface) for m in bending._below(c))]) == len(n.children) == 1
+    assert sum(bool(getattr(m, "bend", ())) for m in bending._below(n)) == 2
+
+
+def test_each_thing_is_cut_as_fine_as_its_own_bend_asks(monkeypatch) -> None:
+    scene = P.Scene()
+    near, far = P.Group(P.Box(1, 1, 1)), P.Group(P.Box(1, 1, 1).shift(100 * P.RIGHT))
+    for g in (near, far):
+        g.bent_by(lambda x, y, z: (x, y, z + x * x))
+    scene.add(near, far)
+    assert all(len(n.shape.constant.indices) > 1000 for n in written(scene, monkeypatch) if isinstance(n, Surface))
 
 
 def test_the_turn_of_a_slope() -> None:
@@ -232,8 +277,12 @@ def test_the_turn_of_a_slope() -> None:
             continue
         got = np.array([float(X.lift(v)) for v in bending.turned([tuple(c) for c in (R @ S).T])])
         assert min(np.abs(got - q).max(), np.abs(got + q).max()) < 1e-5
-    flat = bending.turned([(1., 0., 0.), (0., 1., 0.), (0., 0., 0.)])  # a sheet's map that leaves z out
-    assert np.allclose([float(X.lift(v)) for v in flat], (0, 0, 0, 1), atol=1e-6)
+    # What leaves z out, turns it over, or takes everything away: no turn. What lays x and y into one: as far to the one as to the other.
+    for z in (0., -1.):
+        assert np.allclose([float(X.lift(v)) for v in bending.turned([(1., 0., 0.), (0., 1., 0.), (0., 0., z)])], (0, 0, 0, 1), atol=1e-6)
+    assert np.allclose([float(X.lift(v)) for v in bending.turned([(0., 0., 0.)] * 3)], (0, 0, 0, 1))
+    one = [float(X.lift(v)) for v in bending.turned([(1., 0., 0.), (1., 0., 0.), (0., 0., 1.)])]
+    assert np.allclose(one, (0, 0, -math.sin(math.pi / 8), math.cos(math.pi / 8)), atol=1e-4)
 
 
 def test_who_looks_at_a_bent_thing_sees_it_where_it_is(monkeypatch) -> None:
