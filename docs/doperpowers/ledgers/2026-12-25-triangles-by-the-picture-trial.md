@@ -286,7 +286,7 @@ At 720p the storm's stated grid is finer than so small a picture needs. At 2160p
 
 **Bends** (`c5/bends`, merged): a formula surface and its bends are one kernel of (u, v), so the bound and the moved hit go by the bent formula without a word more. What had to be added: a material may read the place at rest from a triangle's corners, and a bend may lay flat what is rough there; so the bound takes the larger of what an edge misses of either place. Where a bend closes a range, the two ends keep their own places at rest.
 
-**On the 52nd** (`c5/solid-figures` 4745b7a53a and `c12/52-mended` 9e96b486a0, merged): three things there read a surface's grid, or its number, and needed a word.
+**On the 52nd** (`c5/solid-figures` 01b84db4c9, which has `c12/52-mended` b689c61ecf, merged): three things there read a surface's grid, or its number, and needed a word.
 
 - *Edges by the area of each surface* (stills) go from triangle to triangle across the mesh. In patches the one across a side lies in another patch every sixteen cells, coarser or finer. The frame's patches go to the card once more, sorted by Z's curve, 16 bytes each; the shader finds the patch that holds the place beyond a side by halving, and goes on through triangles that have slid together until they are a line. Where a range closes, the triangle beside the end is the one at the beginning.
 - *A colour scale* takes the number by its ratio to the ends where it is said so. Then the logarithm of the number is what is bounded. The kernel asks `x == x` before it gives a number, which the bound took for a decision and answered with the finest cells everywhere.
