@@ -47,6 +47,7 @@ if _runs_a_film():  # before the rest of this import, which it runs beside
 from palladion.expr import time  # noqa: E402,F401 (`P.time()`, the scene's time)
 from palladion.vocabulary import *  # noqa: E402,F401,F403 (C3's export list, AD1)
 from palladion.vocabulary import __all__ as _vocabulary_all  # noqa: E402
+from palladion.assets import project  # noqa: E402,F401 (`P.project`, the assets that all scenes of a film share)
 
 __all__ = [*_vocabulary_all, "run"]  # `import *` gives the vocabulary and the run entry point, and hides no module `time`
 

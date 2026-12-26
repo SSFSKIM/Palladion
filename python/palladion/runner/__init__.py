@@ -496,7 +496,9 @@ def _write_requests(scene, script: Path, path: Path) -> tuple[dict | None, str |
     the serialized bytes handed to the write, never the file read back, which another run
     sharing `--out` may have replaced since."""
     path.unlink(missing_ok=True)
-    if not _scoped(scene, script):
+    (shared := path.with_name("project-requests.json")).unlink(missing_ok=True)
+    books = _shows_of_the_project(script)
+    if not _scoped(scene, script) and not books:
         return None, None
     from palladion_materializer.codes import PROJECT_MISMATCH, MaterializerError
     from palladion_materializer.durable import write_atomic
@@ -515,9 +517,18 @@ def _write_requests(scene, script: Path, path: Path) -> tuple[dict | None, str |
     project = find_project(script)  # PROJECT_NOT_FOUND, PROJECT_MISMATCH, LOCK_INVALID
     doc = {"format": FORMAT, "project": project.id, "scene": script.stem,
            "requests": list(getattr(scene, "requests", ()))}
+    for book, ids in books:  # one: a project has one script of its assets
+        doc["uses"] = ids
+        write_atomic(shared, dump_manifest(book.manifest(script.stem)))
     data = dump_manifest(doc)  # validates first: MANIFEST_INVALID
     write_atomic(path, data)
     return doc, sha256_id(data)
+
+
+def _shows_of_the_project(script: Path) -> list:
+    """What the scenes of a script show of the film's own assets (`P.project`), with the script that declares them."""
+    assets = sys.modules.get("palladion.assets")
+    return assets.project.shown_in(script) if assets is not None else []
 
 
 def _diagnostic_line(d: dict) -> str:

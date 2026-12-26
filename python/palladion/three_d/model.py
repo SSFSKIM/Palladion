@@ -214,16 +214,25 @@ class Model(ModelPart):
     says how much. Its cameras and
     lamps are not brought: the scene has its own.
 
+    An asset that the script asks for by words goes where a file goes: `Model(scene.thing("kettle", "an enamel kettle", width=.24))`.
+
     `scene.play(robot.motion("walk"))` plays an animation of the file; `print(robot.motions())` lists them."""
 
-    def __init__(self, file: str | os.PathLike, *, height=None, width=None, depth=None, without=(), key: str | None = None):
+    def __init__(self, file, *, height=None, width=None, depth=None, without=(), key: str | None = None):
         without = (without,) if isinstance(without, str) else tuple(without)
         if unknown := [w for w in without if w not in _LACKS]:
             raise ValueError(f"Model(without={unknown[0]!r}): one of {', '.join(map(repr, _LACKS))}")
-        script, name = files.beside(call_site()[0]), os.fspath(file)
+        from palladion.assets import Asset
+
+        asset = file if isinstance(file, Asset) else None  # asked for by words: the thing, or what stands for it until then
+        script, name = files.beside(call_site()[0]), asset.asset_id if asset is not None else os.fspath(file)
         try:
-            found = gltf.read(files.read(file, script), lambda beside: files.read(Path(file).parent / beside, script),
-                              without=without)
+            if asset is not None:
+                data, beside_it = asset._shown()
+                found = gltf.read(data, lambda beside: beside_it[os.path.normpath(beside)].read_bytes(), without=without)
+            else:
+                found = gltf.read(files.read(file, script), lambda beside: files.read(Path(file).parent / beside, script),
+                                  without=without)
         except (files.FileUnread, gltf.GltfError) as e:
             _refuse("MODEL_INVALID", f"Model({name!r}): {e}.")
         if found.lacks:
@@ -239,6 +248,9 @@ class Model(ModelPart):
         if not any(isinstance(m, ModelSurface) for m in self.get_family()):
             _refuse("MODEL_INVALID", f"Model({name!r}): it holds nothing that is drawn.")
         self._name, self._motions = Path(name).stem, _Motions(found.motions, found.motion)
+        if asset is not None and width is None and depth is None and height is None:
+            if (by := asset.scaled) != 1:
+                self.scale(by, about_point=C.ORIGIN)
         self._sized(name, width=width, depth=depth, height=height)
         if found.left:
             from palladion.ir.diagnostics import warn_at

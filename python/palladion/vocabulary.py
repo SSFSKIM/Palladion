@@ -56,6 +56,8 @@ from palladion.film import *  # noqa: F401,F403
 from palladion.film import __all__ as _film
 from palladion.results import *  # noqa: F401,F403
 from palladion.results import __all__ as _results
+from palladion.assets import *  # noqa: F401,F403
+from palladion.assets import __all__ as _assets
 from palladion.compat import *  # noqa: F401,F403,E402 (last: the idioms)
 from palladion.compat import __all__ as _compat
 

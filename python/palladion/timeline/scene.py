@@ -832,6 +832,40 @@ class Scene:
                               reference_video=reference_video, tier=tier, resolution=resolution,
                               attempt_cap=attempt_cap, **extra)
 
+    def person(self, asset_id: str, words: str | None = None, **more):
+        """Asks for a person by what they are: `scene.person("clerk", "a tall clerk of thirty in a grey suit", height=1.85)`, who
+        acts as `P.Figure(clerk)`. One who returns in other scenes is declared for the whole film: `P.project.person(...)`.
+        The arguments are `thing`'s."""
+        from palladion.assets import Asset
+
+        return Asset(self, "person", asset_id, words, **more)
+
+    def creature(self, asset_id: str, words: str | None = None, **more):
+        """Asks for an animal, or a being of fancy, by what it is: `scene.creature("heron", "a grey heron", height=.95)`. The
+        arguments are `thing`'s."""
+        from palladion.assets import Asset
+
+        return Asset(self, "creature", asset_id, words, **more)
+
+    def thing(self, asset_id: str, words: str | None = None, **more):
+        """Asks for a thing by what it is, and gives a `P.Asset`, which goes where a file goes:
+
+            kettle = scene.thing("kettle", "an old cream enamel kettle, chipped at the spout", width=.24)
+            scene.add(P.Model(kettle).shift(...))
+
+        One of `height`, `width` and `depth`, in metres, is what it is scaled to; `size=(width, depth, height)` says the room it
+        takes besides, which a stand-in has until it is there. `origin`: "ground", "middle", "top", or "part:<name>" for what
+        hangs. `parts=("lid", "spout")` names parts of it that are to be moved or coloured by themselves; `{"lid": "enamel"}` says
+        what each is of, `{"hook": (0, 0, .3)}` a place that something hangs on.
+
+        `like`: pictures to go by; `picture`: the picture itself, and nothing is drawn; `mesh`: a GLB file that you have, and
+        nothing is made but fitted. `style`: a sentence on how it looks, in place of a photograph's. `takes`: how many pictures
+        there are to choose from. `triangles`, `pictures`: how fine it may be, 60000 and 2048 for one near the camera.
+        `seed`: of the picture."""
+        from palladion.assets import Asset
+
+        return Asset(self, "thing", asset_id, words, **more)
+
     def frame(self, anchor, edge: str = "start", offset: int = 0):
         """A frame of this scene for conditioning a generated request (`first=`, `last=`, or an
         image's `references=`): `offset` whole frames from the `edge` ("start" or "end") of the
@@ -978,7 +1012,8 @@ class Scene:
         unbound = [n for n in self.narrations if n.entry is None]
         if unbound:
             raise UnboundSpeech(unbound)
-        rejected = [g for g in self.generated if g.rejected]
+        shares = assets.project.shown() if (assets := sys.modules.get("palladion.assets")) is not None else []
+        rejected = [g for g in [*self.generated, *shares] if g.rejected]
         if rejected:  # an unbound image or video does not stop the build; an unhonoured entry does
             from palladion.generation.generation import RejectedAssetBlob
 

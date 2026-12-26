@@ -89,6 +89,8 @@ def _source(scene, ref, role: str, drop: str, asset_id=None) -> dict:
         return {"kind": "render", "frame": ref.descriptor}
     if isinstance(ref, _Generated):
         if ref.scene is not scene:
+            if hasattr(ref.scene, "_source_for"):  # the project's own
+                return ref.scene._source_for(scene, ref, role)
             raise ValueError(f"{role} {ref.asset_id!r} is an asset of another scene, and a conditioning asset is "
                              f"declared in the same scene: {drop}")
         if role in ("first", "last") and isinstance(ref, GeneratedVideo):
