@@ -6,6 +6,7 @@
 //   csKnots  the light from all round at every fourth pixel each way (parts.slang, Knots)
 //   csRead   the lamps at every pixel; which pixels stand apart from the knots, and the light from all round there; what is
 //            left to be asked, as bits and as lists of tiles
+import palladion.gpu.push;
 #include "there.slang"
 #include "product.slang"
 
@@ -24,12 +25,12 @@ struct Push {
     Tables* t;
     uint4* others;
     uint* asked;
-    uint* shares;
-    uint* sharesRest;
-    uint4* knots;
-    uint4* round;
-    uint4* roundRest;
-    uint2* work;      // by knot: its surface's k, or 0: it has no light
+    [MayBeNull] uint* shares;  // null of what isn't asked for
+    [MayBeNull] uint* sharesRest;
+    [MayBeNull] uint4* knots;
+    [MayBeNull] uint4* round;
+    [MayBeNull] uint4* roundRest;
+    [MayBeNull] uint2* work;   // by knot: its surface's k, or 0: it has no light
     uint* report;     // the most records of other surfaces that a pixel names, and how many there is room for
     DescriptorHandle<Texture2D<uint2>> k;
     DescriptorHandle<Texture2D<uint2>> s;
