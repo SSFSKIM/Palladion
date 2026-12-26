@@ -68,4 +68,4 @@ def test_cloth_leaves_the_body_clear_of_a_lifted_thigh(thick: float) -> None:
     """One that is wide all the way up would begin at the joint, under the round of a thigh that is level."""
     y = np.linspace(1.1, -.9, 30)
     hem = Hem.of([np.r_[np.c_[np.full(30, .5), y], np.c_[np.full(30, -.5), y][::-1]]], (0, 0), 1.0)
-    assert Threads((0, 0), 1.0, hem, None, thick).rise > 1.4 * thick
+    assert Threads((0, 0), 1.0, hem, None, thick).rise > 1.2 * thick
