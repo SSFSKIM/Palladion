@@ -55,9 +55,10 @@ struct BodyWay {
     float middle;     // how far away its middle is; 0: the walk is this step's own
     float near, far;  // where the slabs begin and end that it is read by, as thick as each other to the eye (in 1 / s)
     uint slabs;       // 1: all of it by one place
+    uint turn;        // which step of a shutter of many this is, from 1 on; 0: of a few
     __init(AirRow r) {
         row[0] = float4(r.p, r.at), row[1] = float4(r.px, r.inv), row[2] = float4(r.py, r.pad0);
-        middle = r.d.x, near = r.d.y, far = r.d.z, slabs = uint(r.pad1);
+        middle = r.d.x, near = r.d.y, far = r.d.z, slabs = uint(r.pad1) & 15u, turn = uint(r.pad1) >> 4;
     }
 };
 // A line of sight of the view in such a walk: the place it reads, in px, and its distances there and back. Of a body that is thick
@@ -67,7 +68,8 @@ struct BodySeen {
     float2 place;
     float add, times;       // the walk's distance from the view's
     uint slabs;
-    bool deep;
+    bool deep, one;         // one: a slab is read by one texel, `by` of the way between the four nearest, which the steps spread evenly
+    float2 by;
     float2 ends;            // of the slabs: 1 / s, or s where the lines are parallel
     float3 per, rest;       // the way: rest + s per
     float2 first, inScale;  // to px
@@ -78,8 +80,18 @@ struct BodySeen {
     // How it has grown at the end of slab k, or by the distance s in it, from what it was at its beginning.
     float4 grows(uint k, float s, float4 grown, out float4 was, out float share) {
         const float from = k == 0u ? 0.0 : there(edge(float(k)));
-        float4 now;
-        body.between(placeOf(edge(float(k) + 0.5)), from, there(k + 1u < slabs ? min(s, edge(float(k) + 1.0)) : s), was, now);
+        const float2 at = placeOf(edge(float(k) + 0.5));
+        const float to = there(k + 1u < slabs ? min(s, edge(float(k) + 1.0)) : s);
+        const float2 f = frac(at * body.scale - 0.5);
+        float4 now = float4(0);
+        was = float4(0);
+        for (uint t = 0u; t < (one ? 1u : 4u); ++t) {
+            const float2 corner = float2(t & 1u, t >> 1), of = lerp(1.0 - f, f, corner);
+            float4 first, second;
+            body.between(at, one ? by : corner, from, to, first, second);
+            const float weighs = one ? 1.0 : of.x * of.y;
+            was += weighs * first, now += weighs * second;
+        }
         share = (1.0 - grown.a) / max(1.0 - was.a, 1.0 / 32.0);  // what a walk had behind more than that it knows too roughly
         return grown + share * max(now - was, 0.0);
     }
@@ -111,10 +123,17 @@ struct BodySeen {
         return at;
     }
 };
+// Where a pixel stands between texels in one step of the shutter: evenly spread in both directions over the steps, and over any four or eight that begin together,
+// and from pixel to pixel its beginning is as far from its neighbours' as it can be (Jimenez).
+float2 airTurn(float2 place, uint turn) {
+    const float2 at = floor(place);
+    const float2 from = frac(52.9829189 * frac(float2(dot(at, float2(0.06711056, 0.00583715)), dot(at + 47.0, float2(0.00583715, 0.06711056)))));
+    return frac(from + float(reversebits(turn - 1u) >> 8) * (1.0 / 16777216.0) * float2(1.0, 3.0));
+}
 BodySeen bodySeenFrom(AirHead* air, AirLayer l, AirRow r, float2 place, float2 q) {
     BodySeen o;
     o.body = airBody(l), o.place = place, o.add = 0.0, o.times = 1.0, o.slabs = 1u;
-    o.deep = false, o.ends = 0.0, o.per = o.rest = 0.0, o.first = o.inScale = 0.0;
+    o.deep = o.one = false, o.by = 0.0, o.ends = 0.0, o.per = o.rest = 0.0, o.first = o.inScale = 0.0;
     const BodyWay way = BodyWay(r);
     if (!(way.middle > 0.0)) return o;
     const bool deep = air->perspective != 0u;
@@ -128,6 +147,7 @@ BodySeen bodySeenFrom(AirHead* air, AirLayer l, AirRow r, float2 place, float2 q
     if (way.slabs > 1u) {
         o.slabs = way.slabs, o.deep = deep, o.ends = deep ? 1.0 / float2(way.near, way.far) : float2(way.near, way.far);
         o.per = per, o.rest = rest, o.first = air->first, o.inScale = 1.0 / air->scale;
+        if (way.turn != 0u) o.one = true, o.by = airTurn(place, way.turn);
         return o;
     }
     float s = way.middle;
