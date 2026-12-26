@@ -95,14 +95,14 @@ struct StepLayers {
 // Where a draw blends by what lies below it (by any mode but the normal one and plus, which take one factor of all that is
 // below) it is one run with everything below, whose layers are among its draws. There are at most kMostRuns: past that the
 // lowest are one, as there. A pixel's overlay is rounded to halves once more for its runs.
-inline constexpr uint32_t kMostRuns = 4;
+inline constexpr uint32_t kMostRuns = 8;
 struct LayerStack {
   std::vector<Paint> paints;  // the layers', the front one last
   std::vector<PlacedPicture> pictures;
   std::optional<C4> base;       // under all, and so not under the runs; null: the lowest run has it, or there is none
   bool turned = false;          // whether a layer is
   std::vector<uint32_t> under;  // by run, the lowest first: how many of the layers lie under it
-  std::vector<uint32_t> words;  // as the kernel reads it (coverage2d_stack.slang): the layers' rows, the base's, their places
+  std::vector<uint32_t> words;  // as the kernel reads it (coverage2d_stack.slang): the layers' rows, the base's, their places, `under`
 };
 // What they show, from what each run does.
 Overlay lay(const LayerStack& stack, std::span<const Overlay* const> runs, int width, int height);

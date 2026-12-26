@@ -466,13 +466,15 @@ TEST(CoverageCompose, TheResidentPicturesGiveTheSameBytes) {
     arm.resident = true;
     Bench bench(*d, arm);
     Differences diff;
-    size_t ranges = 0;
+    size_t ranges = 0, of_layers = 0;
     for (const Input& in : made())
       if (std::ranges::any_of(in.frame->overlay, [](const auto& o) { return o && std::ranges::any_of(o->draws, [](const auto& x) { return bool(x->picture); }); }))
         bench.frame(in, [&](const NodeFrame& f, const graph::Instance&, const Pixels& got) {
           compare(in.name, got, finished(f), diff);
           if (const auto& set = f.data->residents()) ranges += set->size();
+          of_layers += f.layer_ranges;
         });
+    EXPECT_EQ(of_layers > 0, d->deviceClass() == gpu::DeviceClass::VulkanCore);
     EXPECT_GT(diff.frames, 20u);
     EXPECT_GT(ranges, 20u);
     EXPECT_EQ(diff.all(), 0u) << diff.first;

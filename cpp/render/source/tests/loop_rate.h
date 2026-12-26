@@ -249,12 +249,19 @@ class PassTimes {
   void read(std::size_t keep) {
     for (; waiting_.size() > keep; waiting_.pop_front()) {
       auto& w = waiting_.front();
-      device_.wait(w.serial);
+      try {
+        device_.wait(w.serial);
+      } catch (const gpu::SubmissionFailed&) {
+        failed_ = true;
+        continue;
+      }
       for (const auto& b : w.brackets) {
         const auto from = w.recording->timestamp(b.open), to = w.recording->timestamp(b.close);
-        if (!from || !to || *from == gpu::kTimestampNotYet || *to == gpu::kTimestampNotYet || *to < *from)
+        if (!from || !to || *from == gpu::kTimestampNotYet || *to == gpu::kTimestampNotYet || *to < *from) {
+          if (failed_) continue;  // of a frame that was drawn again
           throw std::runtime_error("position " + std::to_string(w.pos) + ", " + b.name + ": a node's timestamps are missing, or its "
                                    "closing one is before its opening one");
+        }
         auto& spent = spent_[b.name][w.pos];
         spent.ns += *to - *from, spent.estimate_ps += b.estimate_ps;
       }
@@ -265,6 +272,7 @@ class PassTimes {
   const std::size_t waits_;
   std::mutex m_;
   std::map<std::pair<loop::JobId, std::uint32_t>, std::vector<std::vector<Bracket>>> made_;  // by unit
+  bool failed_ = false;  // a submission has
   std::deque<Waiting> waiting_;
   std::map<std::string, std::map<std::uint32_t, Spent>> spent_;
 };

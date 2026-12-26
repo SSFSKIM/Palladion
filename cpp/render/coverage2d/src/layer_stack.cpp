@@ -126,6 +126,7 @@ void cut_step(const std::shared_ptr<const scene::OverlayStep>& step, std::vector
   }
   if (all.base) stack->words.insert(stack->words.end(), all.base->begin(), all.base->end()), stack->words.resize(rows * PAINT_WORDS);
   stack->words.insert(stack->words.end(), table.words.begin(), table.words.end());
+  stack->words.insert(stack->words.end(), stack->under.begin(), stack->under.end());
   out.stack = std::move(stack);
 }
 
