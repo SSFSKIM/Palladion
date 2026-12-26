@@ -26,7 +26,7 @@ from palladion.timeline.animation import Change, _handles_only
 
 from ._base import ScoreValue
 from .recorded import Recorded
-from palladion.mobject.handle import Mobject
+from palladion.mobject.handle import Mobject, family_nodes
 
 
 def _as_it_was(cur):
@@ -85,6 +85,9 @@ class _Fade(Recorded):
         the letters of one text, a text in a collection whole), never the node of an owner that carries
         others, whose opacity would multiply theirs (`_painted`)."""
         super()._set_up()
+        if (staged := self.__dict__.get("_staged")) is not None:
+            last = 1 + max(at for _, _, at in staged)
+            return [(n, at, last) for m, _, at in staged for n in family_nodes([m], "FadeIn")]
         if not self.lag_ratio:
             return [(n, 0, 1) for n in self.outermost_subjects()]
         members = _painted(lag_units(self.mobjects[0]), type(self).__name__)
@@ -121,8 +124,35 @@ class FadeIn(_Fade):
     `FadeIn(group, lag_ratio=.3)` member by member, a text in the group one member whole."""
 
     def __init__(self, *mobjects, shift=None, target_position=None, scale: float = 1, **kwargs):
+        staged = None
+        if len(mobjects) == 1 and shift is None and target_position is None and "lag_ratio" not in kwargs and _is_one(scale):
+            staged = _names_in_stages(mobjects[0], kwargs)
         super().__init__(*mobjects, shift=shift, target_position=target_position, scale=scale, fade_in=True,
                          introducer=True, **kwargs)
+        if staged is not None:
+            self._staged = staged
+
+    def changes(self) -> list[Change]:
+        out = super().changes()
+        staged = self.__dict__.get("_staged")
+        if staged is not None:  # a name's leader is drawn from its part to the words
+            last = 1 + max(at for _, _, at in staged)
+            out += [Change(m.node, "trim_end", lambda p, cur, at=at: (self.alpha(p, at, last),)) for m, grows, at in staged if grows]
+        return out
+
+
+def _names_in_stages(subject, kwargs: dict) -> list | None:
+    """Names on things (`scene.camera.labels`) come on one after another, each its dot, its leader and its words, in a time that
+    follows from how many there are; None for anything else."""
+    if not getattr(subject, "_comes_on", None):
+        return None
+    from palladion.three_d.labels import _IN, _STEP, stages
+
+    if not (staged := stages(subject)):
+        return None
+    kwargs["lag_ratio"] = _STEP / _IN
+    kwargs.setdefault("run_time", _IN + _STEP * max(at for _, _, at in staged))
+    return staged
 
 
 class FadeOut(_Fade):

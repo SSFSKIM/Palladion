@@ -18,7 +18,6 @@
 #include <memory>
 #include <mutex>
 #include <optional>
-#include <set>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -31,6 +30,7 @@
 #include "palladion/render/loop/engine.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
+#include "palladion/render/source/sums.h"
 #include "palladion/render/tier0/thread_pool.h"
 #include "render_job.h"
 #include "squeeze.h"
@@ -39,8 +39,12 @@ namespace palladion::daemon::jobs::detail {
 
 // What the frames of one 2D function are drawn with, and of one form of motion blur: plain steps, or two views of what
 // moves in 3D with a lookup (render/view3d/shutter.h). Each has an epoch of its own, so their frames never share a key.
+// And of the scenes with nothing in the world, with layers that stand there, or with some that lie on planes: each brings
+// kernels that take long to compile, which nobody waits for who has no use for them.
+enum class World : std::uint8_t { None, Upright, Planes };
 struct Drawing {
-  using Name = std::tuple<std::string, bool, bool>;  // the function's, two_views, and whether with what draws layers in the world
+  // The function's, two_views, which layers in the world, whether with all the light, and whether quick (quick_light).
+  using Name = std::tuple<std::string, bool, World, bool, bool>;
   bool two_views = false;
   std::shared_ptr<const graph::RegistrySnapshot> registry;  // every scene's part, which names the frames' epoch
   std::shared_ptr<const graph::RegistrySnapshot> plain;     // with no formula's kernels: a scene's that has none
@@ -105,10 +109,6 @@ struct LoopGpu {
   std::mutex threads_use;
   std::unique_ptr<render::tier0::ThreadPool> threads;  // for a job's own work on a picture (picture_path.h), under the one above
   std::unique_ptr<render::loop::Engine> engine;
-  // The stretches of films that were looked at (film_looks.h, looked_at), under `m`: all that they draw with was asked for
-  // then and is there or kept, so that a film with them again finds each where it asks. None where nothing is kept.
-  std::set<ir::Hash> looked;
-  bool keeps = false;
   render::source::OverlayStores overlay = render::source::OverlayStores::make();
   render::loop::JobId last_job = 0;
   std::uint64_t positions = 0;  // of all the engine's jobs so far
@@ -140,6 +140,8 @@ class LoopRequest {
   const W::RenderSettings* const settings;
   // How motion blur is drawn, and of what (loop_request.cpp, blur_of); the shutter itself is in `blur`.
   struct How { bool two_views = false, only_3d = false; } const how;
+  const std::uint32_t samples;  // of all the light (W::RenderSettings::light_samples); 0: as it is drawn otherwise
+  const bool quick;  // quick_light: what is polished mirrors no things
   Drawing& drawing;  // of the 2D function asked for
   std::shared_ptr<const graph::ResolvedPreset> preset;
   ir::Hash render_epoch;
@@ -171,6 +173,10 @@ class LoopRequest {
   // A stream's window in the engine: this machine's, and fewer frames where they are blurred. Each of those
   // holds about a gigabyte at 1080p: more at once keep the GPU no busier, and wait for memory that the driver has to make.
   std::uint32_t window() const;
+  // `of`, a source of frames with the first so many of their sums, as the source of them made part by part (source/sums.h). `has`: by
+  // frame, whether it has 3D.
+  std::shared_ptr<render::source::SumsSource> in_parts(const Making&, std::function<std::shared_ptr<render::loop::JobSource>(std::uint32_t sums)> of,
+                                                      std::vector<bool> has, render::loop::Engine&) const;
   static std::uint32_t widest_window();
   // One stream of the source's positions into a sink. A master is what the load guard holds back on a busy host.
   render::loop::EngineJob job_of(const Making&, std::shared_ptr<render::loop::JobSource>, std::uint32_t positions,
@@ -191,7 +197,7 @@ class LoopRequest {
 
  private:
   std::shared_ptr<const graph::ResolvedPreset> preset_on(const graph::RegistrySnapshot&, bool flat = false) const;
-  std::shared_ptr<const graph::Pipelines> pipelines(bool world = false) const;
+  std::shared_ptr<const graph::Pipelines> pipelines(World world = World::None) const;
   Laps* const laps_;
   const For what_;
   const bool draws_3d_;

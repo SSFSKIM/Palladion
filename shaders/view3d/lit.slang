@@ -6,51 +6,69 @@
 import palladion.shader;
 #endif
 #include "lamps_of.slang"
+#ifndef MATERIAL_OF
+#define MATERIAL_OF lit  // what has the three words of Lit that say where the records of a package's materials are
+#endif
 
 struct ArrivesAt : IArriving {
     Lit* lit;
     Surface at;
     int2 p;
     bool leans;  // an image or a shader leans the surface from its normal
-    float share(uint lamp) {
+    ManyKnown known;
+    uint2 lamps() { return (lit->kinds & kManyLit) != 0u && at.lit ? known.lamps : ~0u; }
+    float2 share(uint lamp) {
+        if ((lit->kinds & kManyLit) != 0u) return at.lit ? known.share(lamp) : 1.0;
         return shareAt(lit, lamp, p, at);
     }
 #ifdef VIEW_AROUND
     Round around(Lit* lit, float up) { return roundIn(lit->around, p, at, leans, up); }
+    float4 mirrored(Lit* lit) { return mirrorIn(lit->mirror, p, at); }
 #endif
 };
 
+#ifdef VIEW_LAYERS
+static Layers sHeld;  // what lies over the surface whose Scattering scatteringOf gave last
+#endif
 // What the surface scatters at its point, by its draw and by what its images or its shader say there; whether one of them
 // leans it from its normal; and how much of the light from all round they let to it. Not of one that has its light already, which is d.base's colour,
 // nor of one whose shader has said its picture, `alone`: that is d.emission, light or, with a w of 0, as it is shown.
-Scattering scatteringOf(Lit* lit, Surface f, int2 p, out Look d, out bool leans, out float open, out bool alone) {
+// `lit`: what a package's shader made of it lies there.
+Scattering scatteringOf(SurfaceCamera* camera, Lit* lit, Surface f, int2 p, out Look d, out bool leans, out float open, out bool alone) {
     const Chunk chunk = chunkOf(SHADED, f.triangle);
     d = lookOf(chunk);
     leans = leansBy(chunk.looks);
+#ifdef VIEW_LAYERS
+    sLayers = (LayersHere)0;
+    bool turned = false;
+#endif
     float3 normal = f.normal;
     if (d.meta.w != 0u || hasImages(chunk.looks)) {  // what is linear over the triangle; the surface's point may lie past its edge
         const Placed place = placeOf(chunk);
         const Corners t = cornersOf(f.triangle, chunk, place);
         if (d.meta.w != 0u) {
-            float3 w = max(t.shares(float2(p) + f.place, pictureSize()), 0.0);
-            d.base.rgb = surfaceColour(d, dot(d.base.rgb, t.point(w / (w.x + w.y + w.z))) + d.params.y);
+            float3 wx, wy, w = sharesAt(t, float2(p) + f.place, pictureSize(), wx, wy);
+            d.base.rgb = surfaceColour(d, dot(d.base.rgb, t.point(nearestIn(w, wx, wy))) + d.params.y);
         }
         float3 leant;
         if (hasImages(chunk.looks) && wearImages(d, place, SHADED->draws, t, float2(p) + f.place, pictureSize(), leant)) {
             normal = normalize(leant);
             if (t.front == place.mirrored) normal = -normal;
         }
+#ifdef VIEW_LAYERS
+        turned = t.front == place.mirrored;
+#endif
     }
     holdMaterial(d);
     open = 1.0 - d.params.z, alone = false;
     if (!f.lit) return (Scattering)0;
-    const float3 at = surfacePoint(lit->camera, p, f);
+    const float3 at = surfacePoint(camera, p, f);
     const float3 toEye = SHADED->step[0].camPos.w > 0.5 ? normalize(SHADED->step[0].camPos.xyz - at) : SHADED->step[0].camBack.xyz;
 #ifdef VIEW_MATERIALS
     float spread = 0.0;
     if (wearsShader(d)) {
         // Past the room for the others the frame is drawn again.
-        const uint4 words = f.index == kFirstSurface ? lit->materialFirst.Load(int3(p, 0)) : f.index < lit->materialRoom ? lit->materialRest[f.index] : 0u;
+        const uint4 words = f.index == kFirstSurface ? MATERIAL_OF->materialFirst.Load(int3(p, 0)) : f.index < MATERIAL_OF->materialRoom ? MATERIAL_OF->materialRest[f.index] : 0u;
         const MaterialRecord r = unpackMaterial(words, normal);
         if (r.alone) {
             d.emission = float4(r.emitted, r.shown ? 0.0 : 1.0), alone = true;
@@ -61,9 +79,12 @@ Scattering scatteringOf(Lit* lit, Surface f, int2 p, out Look d, out bool leans,
         if (r.bent) normal = towardsViewer(r.normal, toEye), leans = true;
     }
 #endif
-    Scattering s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, at, normal, toEye);
+    Scattering s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, at, normal, toEye, specularOf(d));
 #ifdef VIEW_MATERIALS
     s.width = widthInPixel(s.width, 0.0, spread);
+#endif
+#ifdef VIEW_LAYERS
+    sHeld = layersHeld(normal, f.normal, turned);
 #endif
     return s;
 }
@@ -73,13 +94,18 @@ float4 surfaceLight(Lit* lit, Surface f, int2 p) {
     Look d;
     bool leans, alone;
     float open;
-    const Scattering s = scatteringOf(lit, f, p, d, leans, open, alone);
+    const Scattering s = scatteringOf(lit->camera, lit, f, p, d, leans, open, alone);
 #ifdef VIEW_MATERIALS
     if (alone) return float4(roundHalf3(d.emission.rgb), d.emission.w);
 #endif
     if (!f.lit) return float4(roundHalf3(d.base.rgb), ownLight(chunkOf(SHADED, f.triangle).looks) ? 1.0 : 0.0);
-    const ArrivesAt arriving = { lit, f, p, leans };
-    return float4(roundHalf3(litLight(lit, s, f.flat, SHADED->step[0].env.rgb, open, drawOf(SHADED, f.triangle), arriving)), 1.0);
+    ArrivesAt arriving = { lit, f, p, leans };
+    if ((lit->kinds & kManyLit) != 0u) arriving.known = manyAt(lit->many, *lit->camera, p, f, s.position);
+    return float4(roundHalf3(litLight(lit, s,
+#ifdef VIEW_LAYERS
+                                       sHeld,
+#endif
+                                       f.flat, SHADED->step[0].env.rgb, open, drawOf(SHADED, f.triangle), arriving)), 1.0);
 }
 
 // Of a pixel whose four samples see one surface, or nothing: what litSamples gives of each. False for another pixel.
@@ -95,7 +121,7 @@ bool litWhole(Shaded* shaded, int2 p, float3 background, out float4 colour, out 
     Surface f;
     f.depth = asfloat(k.x), f.flat = fromOctahedral(k.y, 14), f.normal = fromOctahedral(s.x, 11);
     f.samples = f.seen = 15u, f.place = 0.5;
-    f.lit = (s.x >> 29 & 1u) != 0u, f.triangle = s.y, f.index = kFirstSurface;
+    f.lit = isLit(s), f.back = false, f.triangle = s.y, f.index = kFirstSurface;
     colour = surfaceLight(lit, f, p);
     draw = drawOf(shaded, f.triangle) + 1u;
     return true;

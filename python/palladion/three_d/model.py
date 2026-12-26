@@ -21,6 +21,7 @@ from .coloring import say_all_closed
 from .depth import Deep
 from .emission import put
 from .motion import ModelMotion
+from .coloring import SpaceHandle
 from .solids import _Closed
 
 # What `without=` may name: what a file can have and is not drawn yet.
@@ -152,6 +153,8 @@ class ModelSurface(_Named, _Closed):
 class ModelPart(Deep, _Named, Owner):
     """Several parts and surfaces of a model that move as one."""
 
+    _made_at, point_at = SpaceHandle._made_at, SpaceHandle.point_at
+
     def _has_own_points(self) -> bool:
         return False
 
@@ -172,6 +175,10 @@ def _surface(piece: gltf.Piece, name: str, key: str, hidden: bool) -> ModelSurfa
     node = Surface(mesh=piece.mesh, uvs=uvs, uvs2=uvs2, tangents=tangents, double_sided=m.double_sided, key=key, type_name="ModelSurface")
     node.base_color, node.opacity, node.metalness, node.roughness = (
         m.color, 0.0 if hidden else m.opacity, m.metalness, m.roughness)
+    if m.specular != 1:
+        node.specular = m.specular
+    for word, value in m.over:
+        setattr(node, word, value)
     node.closed, node.skin = piece.body, piece.together
     if any(m.emission):
         put(node, m.emission, m.strength)

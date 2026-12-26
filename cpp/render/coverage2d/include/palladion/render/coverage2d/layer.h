@@ -39,14 +39,19 @@ inline constexpr char kLayersForm[] = "motion.layers2d.v1";
 
 graph::Params layer_params(const LayerName&);
 LayerName layer_name(std::span<const graph::Value>);
-// What the frame's graph reads (graph::build_today).
+// What the frame's graph reads (graph::build_today): of the kept layers, where there are any, and of what shaders of the package make.
 std::vector<graph::LayeredStep> layered_steps(const FrameLayers&, const FrameParts* made = nullptr);
+std::vector<graph::LayeredStep> shaded_steps(const scene::FrameDescription& frame, const FrameLayers* layers, const FrameParts* made, int width, int height,
+                                             const CpuResources& resources);
+std::vector<graph::ShaderPaint> shader_paints(std::span<const ShaderPicture>);
 
 // What the graph asks of a part in every frame that reads it, whether or not it is made there.
 struct LayerFacts {
   std::string error;  // it can't be drawn, and nothing below is set; kept for its frame alone
   LayerPlace place;
   bool packed = false;  // the front passes can't take it: the CPU draws and packs it, to `words` words
+  std::string refusal;   // why, and its draws
+  uint32_t draws = 0;
   bool folds = false;
   // The words that its tiles are given, and the most that they can take. The two differ by the tiles that hold gradients
   // alone, which are taken to be smooth; where they aren't, the pack pass's own count corrects it.
@@ -135,7 +140,10 @@ struct FrameReads {
   std::shared_ptr<const LayerData> data;
   std::shared_ptr<const FrameParts> parts;  // the nodes that make them, where they are made for this frame alone
 };
-inline constexpr uint64_t kMostLayerBytes = uint64_t(3) << 29;  // a sixteenth of a 24 GB device, half of its store
+// Of what frames share, as much as `limit` holds twice: where a camera's move gives every layer another size at once, the next
+// frame's pictures have room beside this one's, and neither pushes out what the other reads.
+constexpr uint64_t most_layer_bytes(uint64_t limit) { return limit / 2; }
+inline constexpr uint64_t kMostLayerBytes = uint64_t(3) << 29;  // that of a 24 GB device, whose frames share an eighth of it
 // `alone`: no other frame is drawn with this one, so it makes what it reads of them by itself (frame_parts.h), and it is the
 // same picture; not where the front passes refuse a part.
 FrameReads read_layers(const scene::FrameDescription& frame, int width, int height, const CpuResources& resources, const std::shared_ptr<LayerStore>& store,

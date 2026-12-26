@@ -232,7 +232,9 @@ struct Checker {
       one_of(at(".mask"), g.mask(), {S::MaskKind::None, S::MaskKind::Alpha, S::MaskKind::Luminance});
       one_of(at(".blend"), g.blend(),
              {S::BlendMode::Normal, S::BlendMode::Plus, S::BlendMode::Screen, S::BlendMode::Multiply, S::BlendMode::Darken,
-              S::BlendMode::Lighten, S::BlendMode::Overlay, S::BlendMode::SoftLight, S::BlendMode::Atop});
+              S::BlendMode::Lighten, S::BlendMode::Overlay, S::BlendMode::SoftLight, S::BlendMode::Atop, S::BlendMode::ColorDodge,
+              S::BlendMode::ColorBurn, S::BlendMode::HardLight, S::BlendMode::Difference, S::BlendMode::Exclusion,
+              S::BlendMode::Hue, S::BlendMode::Saturation, S::BlendMode::Color, S::BlendMode::Luminosity, S::BlendMode::PlusLighter});
       std::uint8_t flags[2];  // read as they are stored: the accessor takes any byte but 0 as true
       std::memcpy(flags, reinterpret_cast<const std::uint8_t*>(&g) + 13, 2);
       if (flags[0] > 1 || flags[1] > 1) fail(at, "a bool is stored as 0 or 1");
@@ -271,7 +273,9 @@ struct Checker {
     if (d.blend())
       one_of(path(".blend"), *d.blend(),
              {S::BlendMode::Plus, S::BlendMode::Screen, S::BlendMode::Multiply, S::BlendMode::Darken,
-              S::BlendMode::Lighten, S::BlendMode::Overlay, S::BlendMode::SoftLight, S::BlendMode::Atop});
+              S::BlendMode::Lighten, S::BlendMode::Overlay, S::BlendMode::SoftLight, S::BlendMode::Atop, S::BlendMode::ColorDodge,
+              S::BlendMode::ColorBurn, S::BlendMode::HardLight, S::BlendMode::Difference, S::BlendMode::Exclusion,
+              S::BlendMode::Hue, S::BlendMode::Saturation, S::BlendMode::Color, S::BlendMode::Luminosity, S::BlendMode::PlusLighter});
     if (d.brightness() && !(*d.brightness() >= 0 && *d.brightness() <= most && *d.brightness() != 1))
       fail(path(".brightness"), "below 0, above what its place allows, or 1, which is absent");
     if (const S::Stroke* st = d.stroke()) {
@@ -331,7 +335,7 @@ struct Checker {
     static constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     return c.view_from_world() != nullptr && std::memcmp(c.view_from_world(), kIdentity, sizeof kIdentity) == 0 &&
            c.projection() == S::Projection::Perspective && zero_bits(c.vertical_fov()) &&
-           zero_bits(c.ortho_height()) && zero_bits(c.near()) && zero_bits(c.far());
+           zero_bits(c.ortho_height()) && zero_bits(c.near()) && zero_bits(c.far()) && !c.shift() && !c.aperture() && !c.focus();
   }
 
   /// `tier1_empty`: the Tier-1 section is present with no draws and no cards, so
@@ -368,6 +372,16 @@ struct Checker {
       const bool perspective = c.projection() == S::Projection::Perspective;
       if (!zero_bits(perspective ? c.ortho_height() : c.vertical_fov()))
         fail(step(perspective ? ".ortho_height" : ".vertical_fov"), "set on a camera that does not use it; it holds zero");
+      if (const S::Vec2f* shift = c.shift()) {
+        const float v[2] = {shift->x(), shift->y()};
+        finite(step(".shift"), v, 2);
+        if (v[0] == 0 && v[1] == 0) fail(step(".shift"), "no shift of the lens; it is then absent");
+      }
+      const auto above = [](flatbuffers::Optional<float> v) { return !v || (*v > 0 && std::isfinite(*v)); };
+      if (!above(c.aperture())) fail(step(".aperture"), "not finite and above 0; a camera without a lens has none");
+      if (!perspective && c.aperture()) fail(step(".aperture"), "present on an Orthographic camera, whose rays are parallel");
+      if (!above(c.focus()) || c.focus().has_value() != c.aperture().has_value())
+        fail(step(".focus"), "not finite and above 0, or present without an aperture or absent beside one");
     }
   }
 
@@ -451,6 +465,7 @@ struct Checker {
       if (has_lamps) fail(at(".lamps"), dark);
       if (t.sky()) fail(at(".sky"), dark);
       if (t.fill()) fail(at(".fill"), dark);
+      if (t.sent()) fail(at(".sent"), dark);
     }
     const At lamps = at(".lamps");
     if (has_lamps)
@@ -467,12 +482,25 @@ struct Checker {
       Within<FillValue> w;
       w.values.clear();
       if (f->values())
-        for (const S::Vec3f* v : *f->values()) w.values.push_back({floats(*v), {}});
-      if (const auto* lean = f->lean(); lean && lean->size() != w.values.size())
-        fail(at(".fill.lean"), "not one for each value");
-      else if (lean)
-        for (flatbuffers::uoffset_t i = 0; i < lean->size(); ++i) w.values[i].lean = floats(*lean->Get(i));
+        for (const S::Vec3f* v : *f->values()) w.values.push_back({floats(*v)});
       within(at(".fill"), w, f->steps());
+    }
+    if (const S::SentAround* s = t.sent()) {
+      const At sent = at(".sent");
+      const std::size_t places = s->places() ? s->places()->size() : 0, each = 3 * SentValue::kNumbers * places, all = s->values() ? s->values()->size() : 0;
+      if (!places || places > kMostSentPlaces) fail(sent(".places"), "not 1 to " + std::to_string(kMostSentPlaces) + " places");
+      else if (all % each) fail(sent(".values"), "not fifteen numbers for each place of a value");
+      else {
+        if (!s->reaches() || s->reaches()->size() != places) fail(sent(".reaches"), "not one for each place");
+        else if (std::ranges::any_of(*s->reaches(), [](float r) { return !(r > 0) || !std::isfinite(r); })) fail(sent(".reaches"), "one that is not finite and above 0");
+        if (!(s->near() > 0) || !std::isfinite(s->near())) fail(sent(".near"), "not finite and above 0");
+        for (const S::Vec3f* p : *s->places())
+          if (!std::isfinite(p->x()) || !std::isfinite(p->y()) || !std::isfinite(p->z())) return fail(sent(".places"), "a place that is not finite");
+        Within<SentValue> w;
+        w.values.assign(all / each, {});
+        for (std::size_t i = 0; i < all; ++i) w.values[i / each].at[i % each / (3 * SentValue::kNumbers)][i / SentValue::kNumbers % 3][i % SentValue::kNumbers] = s->values()->Get(flatbuffers::uoffset_t(i));
+        within(sent, w, s->steps());
+      }
     }
     {
       std::vector<DrawLamps> rows;
@@ -636,6 +664,16 @@ std::unique_ptr<S::SkyLightT> even_sky(const std::array<float, 3>& radiance) {
   const S::Vec3f r(radiance[0], radiance[1], radiance[2]);
   sky->values.push_back(S::SkyValue(r, r, r));
   return sky;
+}
+
+std::unique_ptr<S::SentAroundT> sent_table(const SentAround& s) {
+  auto out = std::make_unique<S::SentAroundT>();
+  for (const auto& p : s.places) out->places.push_back(S::Vec3f(p[0], p[1], p[2]));
+  out->reaches = s.reaches, out->near = s.near, out->steps = s.light.steps;
+  for (const SentValue& v : s.light.values)
+    for (std::size_t k = 0; k < s.places.size(); ++k)
+      for (const auto& four : v.at[k]) out->values.insert(out->values.end(), four.begin(), four.end());
+  return out;
 }
 
 Diagnostics validate_snapshot(const S::FrameSnapshot& snapshot, std::uint32_t shutter_steps, SnapshotChecks checks) {

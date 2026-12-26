@@ -306,7 +306,7 @@ struct Oracle {
         if (behind) continue;  // none here
         const double area = (x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0]);
         const bool front = area < 0;  // counter-clockwise with y down
-        if (!f.view3d.double_sided(draw) && front == (r.meta[1] != 0)) continue;
+        if (!f.view3d.double_sided(draw) && front == ((r.meta[1] & 1) != 0)) continue;
         if (area == 0) continue;
         V flat = unit(cross(world[1] - world[0], world[2] - world[0]));
         if (dot(flat, eye - world[0]) < 0) flat = flat * -1;
@@ -328,9 +328,9 @@ struct Oracle {
               for (int c = 0; c < 3; ++c) b[c] /= clip[c][2], sum += b[c];
               for (double& each : b) each /= sum;
               Hit hit;
-              hit.w = 1 / sum, hit.draw = int(draw), hit.triangle = t / 3, hit.flat = flat, hit.inside = inside, hit.behind = front == (r.meta[1] != 0);
+              hit.w = 1 / sum, hit.draw = int(draw), hit.triangle = t / 3, hit.flat = flat, hit.inside = inside, hit.behind = front == ((r.meta[1] & 1) != 0);
               hit.at = world[0] * b[0] + world[1] * b[1] + world[2] * b[2];
-              hit.normal = unit(n[0] * b[0] + n[1] * b[1] + n[2] * b[2]) * (front == (r.meta[1] != 0) ? -1. : 1.);
+              hit.normal = unit(n[0] * b[0] + n[1] * b[1] + n[2] * b[2]) * (front == ((r.meta[1] & 1) != 0) ? -1. : 1.);
               Hit& have = pixels[std::size_t(py) * w + px][s];
               if (nearest && (*nearest)[std::size_t(py) * w + px] == draw + 1) continue;
               if (hit.w <= have.w) hit.second = have.w, have = hit;

@@ -83,12 +83,13 @@ def hand_over(scene, camera) -> None:
     none, and the film say, over what a picture of lit things has of itself."""
     core, said = scene.core, None if camera is None else camera._finish
     core.lit_finish = {}
+    order = lighting.preorder(core.root)
+    # With what a play brings, of a wire for one frame what later ones do (`timeline/later.py`): the whole film has it.
+    for h in (*scene._timeline_handles(), *scene.__dict__.get("_left_out", ())):
+        if isinstance(node := getattr(h, "node", None), Node) and not any(n is node for n, _ in order):
+            order += [(n, parent + len(order) if parent >= 0 else parent) for n, parent in lighting.preorder(node)]
+    core.clean = lighting.clean_mathematics(order)
     if finish.OF_A_LIT_SCENE and not (said and said._named) and not core.effects:  # who has effects of his own on the whole picture finishes it himself
-        order = lighting.preorder(core.root)
-        # With what a play brings, of a wire for one frame what later ones do (`timeline/later.py`): the whole film has it.
-        for h in (*scene._timeline_handles(), *scene.__dict__.get("_left_out", ())):
-            if isinstance(node := getattr(h, "node", None), Node) and not any(n is node for n, _ in order):
-                order += [(n, parent + len(order) if parent >= 0 else parent) for n, parent in lighting.preorder(node)]
         if core.default_camera is not None and (posed := core.default_camera(order)) is not None:
             order.append((posed, 0))
         eye = camera.node if camera is not None and any(n is camera.node for n, _ in order) else None

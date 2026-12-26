@@ -67,10 +67,12 @@ struct LoopRefusal : JobError {
   bool of_bits;           // no encoder for a stream of 10 bits, by either renderer: one of 8 may do
   bool of_mixed = false;  // it is about a picture made of two, which nobody else draws
   const ChunkFile* file = nullptr;  // of a chunk job's files, the one with the frame it is about; none where it is about none
+  std::uint64_t processor_frames = 0;  // of what was drawn before it, as ChunkCounts has them
+  std::uint32_t processor_draws = 0;
+  std::string processor_why;
 };
 
-/// The present renderer's device, created by the first job that needs it. JobError in a daemon of the frame loop alone,
-/// whose device is loop_request.cpp's.
+/// The present renderer's device, created by the first job that needs it. The frame loop's is loop_request.cpp's.
 Gpu& gpu();
 /// Lets go of the memory the present renderer keeps between jobs, for the frame loop's device beside it, once it draws
 /// nothing. False where it keeps none.
@@ -102,6 +104,8 @@ ir::OutputTransform output_name(const W::RenderSettings* s);  // JobError for a 
 /// samples have 10 bits, and its frames of 3D motion blur (owner's rulings, 2026-12-22).
 bool finished(const W::RenderSettings* s);
 std::string overlay_name(const W::RenderSettings* s);  // as asked for: empty where it was not
+std::uint32_t light_samples(const W::RenderSettings* s);  // 0: without all the light
+bool quick_light(const W::RenderSettings* s);  // whether without what is mirrored; JobError for a word there is none of
 /// JobError for an output beside sRGB too, except of `video`: a video of 10 bits, whose job says itself what it can make.
 void require_drawable(const W::RenderSettings* s, const std::array<double, 2>& frame_size, bool by_loop = false, bool video = false);
 inline void require_drawable(const W::RenderSettings* s, const dl::PackageFrames& pkg, bool by_loop = false) {
@@ -178,8 +182,7 @@ std::optional<dl::FrameCache> cache_of(const JobRequest& q, bool wanted, const i
 dl::RenderOptions render_options(Gpu& g, std::uint32_t errors, const ir::Hash& epoch,
                                  const std::optional<dl::FrameCache>& cache);
 void report_store_errors(const dl::RenderStats& s, ir::Diagnostics& d);
-/// Whether the frame loop's device traces rays, which is what it draws lamps' shadows with. Opens the device, but for a
-/// Mac's, which has none for this yet.
+/// Whether the frame loop's device traces rays, which is what it draws lamps' shadows with. Opens the device.
 bool loop_traces_rays();
 struct PackageFacts;  // frame_keys.h
 /// A warning where a package's lamps cast shadows and its pictures show none.
@@ -188,8 +191,7 @@ void require_frames(const dl::PackageFrames& pkg, const char* job);
 
 // ------------------------------------------------------------------ frames into a sink
 
-/// The format of the video a package makes at the settings' output size. JobError when no stream can carry it.
-media::VideoFormat video_format(const dl::PackageFrames& pkg, const schema::PresetSettingsT& preset, const char* job);
+/// The format of a video of `rate` at the settings' output size. JobError when no stream can carry it.
 media::VideoFormat video_format(std::array<std::int64_t, 2> rate, const schema::PresetSettingsT& preset, const char* job);
 /// Frames a second as the package has it, {num, den}, whatever it is; 0 and 0 where it has none.
 std::array<std::int64_t, 2> rate_of(const dl::PackageFrames& pkg);
@@ -198,8 +200,7 @@ std::array<std::int64_t, 2> rate_of(const dl::PackageFrames& pkg);
 /// uploaded first.
 class SinkFeed {
  public:
-  /// `last_words` runs before the process ends, should the device be left with an open encoder nothing can end.
-  SinkFeed(Gpu& g, const media::VideoFormat& format, std::function<void()> last_words = {});
+  SinkFeed(Gpu& g, const media::VideoFormat& format);
   ~SinkFeed() { release(); }
   SinkFeed(const SinkFeed&) = delete;
   SinkFeed& operator=(const SinkFeed&) = delete;
@@ -211,7 +212,6 @@ class SinkFeed {
  private:
   Gpu& g_;
   media::VideoFormat format_;
-  std::function<void()> last_words_;
   rhi::Texture* upload_ = nullptr;
   std::optional<ir::Hash> upload_holds_;  // the render key of the frame in `upload_`
 };
