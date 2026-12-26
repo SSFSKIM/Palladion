@@ -28,13 +28,15 @@ struct Clouded {
 };
 static_assert(sizeof(Clouded) == 112);
 struct Push {
-  A frame, head, others, shares, rest, first_shares, first, k, s, more, pictures, linear;
+  A frame, head, others, shares, rest;
   U shares_room, pad;
+  A first_shares, first, k, s, more, pictures, linear;
 };
 static_assert(sizeof(Push) == shaders::push::clouds::gClouds::size && sizeof(Push) <= gpu::kPushBytes);
 struct ManyPush {
-  A frame, head, others, shares, rest, tables, first_shares, first, k, s, more, pictures, linear;
+  A frame, head, others, shares, rest, tables;
   U shares_room, across, alone, alone_room;
+  A first_shares, first, k, s, more, pictures, linear;
 };
 static_assert(sizeof(ManyPush) == shaders::push::clouds::gMany::size && sizeof(ManyPush) <= gpu::kPushBytes);
 constexpr U kNoShares = ~0u;
