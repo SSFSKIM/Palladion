@@ -208,7 +208,7 @@ groupshared uint sDeep;
 [shader("compute")]
 [numthreads(LANES,1,1)]
 void coverDraws(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
-  if (refused(lid)) return;
+  if (refused(lid,B_PIXELS)) return;
   const uint covers = gCtr[found(B_COVERS)];
 #if DEEP
   // The draws that the others left. They are few: a group looks through some for them.

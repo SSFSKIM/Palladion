@@ -32,10 +32,12 @@ struct ImageCopy {
   uint32_t at(int x, int y) const { return words[size_t(y + IMAGE_BEFORE) * pitch() + size_t(x + IMAGE_BEFORE)]; }
 };
 
-// An image, and what lies past its edges across and along.
+// An image, and what lies past its edges across and along. `spread`: of an opaque one, whose alpha then says how far the
+// image's blues in the copy's pixel are apart: twice their deviation.
 struct ImageSides {
   ir::Hash image;
   schema::Spread u = schema::Spread::Pad, v = schema::Spread::Pad;
+  bool spread = false;
   bool operator==(const ImageSides&) const = default;
 };
 
@@ -47,6 +49,7 @@ class ImageStore {
   struct Extent {
     uint32_t width, height, copies;  // the last copy is one pixel
     bool opaque;
+    std::shared_ptr<const AlphaMap> alphas;  // null of an opaque one
   };
   Extent extent(const ImageSides& image, const CpuResources& resources);
   // Copy `k`, 0 being the image itself, and those before it.
@@ -66,9 +69,18 @@ std::optional<std::array<double, 4>> shown_box(const scene::Draw2& draw, const s
 // A draw painted by an image, as paint_picture's. One that no pixel of the frame sees reads none of its copies.
 Paint paint_image(const scene::Draw2& draw, const scene::Affine2d& px, int width, int height, const CpuResources& resources,
                   ImageStore& store, std::vector<PlacedPicture>& pictures, const PlacedNet* net = nullptr);
-// An image placed alone, `to_px` taking its space to pixels, y down; nullopt: it can't be read there.
+// An image placed alone, `to_px` taking its space to pixels, y down; nullopt: it can't be read there. With `spread` it is for image_spread.
 std::optional<PlacedPicture> place_image(const ImageSides& image, bool pixelated, const scene::Affine2d& to_px, const CpuResources& resources, ImageStore& store);
 // Its colour at the pixel of number (x, y), which need not be whole, tint and opacity in it.
 C4 image_at(const PlacedPicture& image, const std::array<float, 4>& tint, float x, float y);
+// The means over that pixel of red, green, blue, blue's square, and the squares of red and green together, as numbers.
+std::array<float, 5> image_spread(const PlacedPicture& image, float x, float y);
+// The two strokes whose middles lie the farthest from one another in the same pixel, in three numbers each, and how much of it
+// the first takes.
+struct TwoStrokes {
+  std::array<float, 3> first, second;
+  float share;
+};
+TwoStrokes image_two(const PlacedPicture& image, float x, float y);
 
 }  // namespace palladion::render::coverage2d

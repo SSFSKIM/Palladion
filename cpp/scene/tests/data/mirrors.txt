@@ -91,7 +91,9 @@ facts_through_reads	96f52c4618a2869465d7f670be122c69
 # has both).
 # C7 (schema 65, varies.cpp written with it): an ImagePaint waits for its Footage's SampleTime (kFootageProps, given_by), and a
 # shader that reads one does by the list of its fields'.
-read_graph	a628d261bfa90cc4a5050da1b639a6ce
+# C2 read (schema 80): a form's light waits for its casters' fades, fills and places, and for their forms, which
+# PictureWaits carries to varies.cpp and still.cpp as its lamps'; and a paint's step for the form that they lie on.
+read_graph	4b10cf3fc6dc70227268714306a57cc5
 point_frames	9627fd6f8811129b3784611e7effeac3
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
@@ -117,6 +119,8 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # for them at it.
 # C3 (Copies' tables; N1's read of it is owed): a Copies' step leaves where its tables stand in the node (EvaluatedNode::along); no memo
 # holds it, for a memo holds only what draws in 2D (open.cpp geometry_slot).
-run_geometry	ac5cead816e11b8ff351704594d401a1
+# C2 read (what lies on a lit form): the box of a node that is asked only for what comes near it is that of its control points, which
+# the memo's value holds as it does the tight one; which of the two is known at the opening.
+run_geometry	cfedc3f130f0cf9511ecf59002521d9d
 run_step's geometry case	52580a7cff3f74fd5fb7e38d0787c542
 warp	4f932bc16783ca59422dd96c69fcdee8

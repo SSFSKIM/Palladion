@@ -96,12 +96,14 @@ def _u(r2: np.ndarray) -> np.ndarray:
 @dataclass(frozen=True)
 class Bendable:
     """An outline ready to bend: cubics alone (and its moves and closes), their points at rest, how many pieces each of
-    the author's curves became, and each point's weights, a row a point."""
+    the author's curves became, and each point's weights, a row a point. `cuts`: where on its curve each piece begins and ends.
+    None: they are equal parts of its parameter; otherwise it goes over a hinge, and there are more of them there."""
 
     verbs: np.ndarray
     points: np.ndarray
     pieces: np.ndarray
     weights: np.ndarray
+    cuts: np.ndarray | None = None
 
     def bent(self, moves) -> np.ndarray:
         return self.points + self.weights @ np.asarray(moves, dtype=np.float64)
@@ -184,13 +186,18 @@ def _piece(c: np.ndarray, a: np.ndarray, b: np.ndarray) -> np.ndarray:
                      at(None, lambda _: (b, b, b))], axis=1)
 
 
-def _cut(c: np.ndarray, n: np.ndarray) -> np.ndarray:
-    """Each cubic cut into n equal parts of its parameter, the parts' ends shared bit for bit."""
-    which = np.repeat(np.arange(len(c)), n)
-    j = np.concatenate([np.arange(k) for k in n]) if len(n) else np.zeros(0)
-    out = _piece(c[which], j / n[which], (j + 1) / n[which])
-    first, last = j == 0, j == n[which] - 1
-    out[first, 0], out[last, 3] = c[which][first, 0], c[which][last, 3]
+def _parts(n: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """For curves cut into n equal parts of their parameter each: the curve of each part, and where on it the part begins and ends."""
+    which = np.repeat(np.arange(len(n)), n)
+    j = np.arange(len(which)) - np.repeat(np.cumsum(n) - n, n)
+    return which, np.stack([j / n[which], (j + 1) / n[which]], axis=1) if len(which) else np.zeros((0, 2))
+
+
+def _cut(c: np.ndarray, which: np.ndarray, at: np.ndarray) -> np.ndarray:
+    """The parts `at` of the cubics `which`, all of each one after the other, their ends shared bit for bit."""
+    out = _piece(c[which], at[:, 0], at[:, 1])
+    first, last = np.r_[True, which[1:] != which[:-1]][:len(which)], np.r_[which[1:] != which[:-1], True][:len(which)]
+    out[first, 0], out[last, 3] = c[which[first], 0], c[which[last], 3]
     out[1:][~first[1:], 0] = out[:-1][~first[1:], 3]
     return out
 
@@ -230,13 +237,14 @@ def bendable(verbs, points, marks: Marks, *, reach: float | None = None, moves: 
     return bendables([(verbs, points)], marks, reach=reach, moves=moves, tolerance=tolerance)[0]
 
 
-def widths_cut(verbs, points, widths, pieces: np.ndarray) -> np.ndarray:
-    """A stroke's widths at the points an outline has once each of its curves was cut into so many `pieces`."""
-    out, at = [], 0
+def widths_cut(verbs, points, widths, shape: Bendable) -> np.ndarray:
+    """A stroke's widths at the points an outline has once its curves were cut as `shape` has them."""
+    out, at, done = [], 0, 0
     for (c, _), (flat, _) in zip(cubics(verbs, np.column_stack([points, widths])), cubics(verbs, points)):
         c = c[:len(flat)]  # one that comes back to its start with another width is closed there
-        cut = _cut(c, np.asarray(pieces[at:at + len(c)], int))
-        at += len(c)
+        which, parts = _parts(np.asarray(shape.pieces[at:at + len(c)], int))
+        cut = _cut(c, which, parts if shape.cuts is None else shape.cuts[done:done + len(which)])
+        at, done = at + len(c), done + len(which)
         out += [cut[:1, 0, 2], cut[:, 1:, 2].reshape(-1)]
     return np.concatenate(out).astype(np.float32)
 
@@ -252,22 +260,33 @@ def bendables(outlines: Sequence[tuple], marks: Marks, *, reach: float | None = 
     parts = [cubics(verbs, points) for verbs, points in outlines]
     curves = [c for part in parts for c, _ in part]
     if not curves:
-        return [Bendable(np.zeros(0, np.uint8), np.zeros((0, 2)), np.zeros(0, np.uint32), np.zeros((0, len(marks)))) for _ in parts]
-    whole = np.concatenate(curves)
+        return [Bendable(np.zeros(0, np.uint8), np.zeros((0, 2)), np.zeros(0, np.uint32), np.zeros((0, len(marks))), np.zeros((0, 2))) for _ in parts]
+    drawn = np.concatenate(curves)
+    # First at the ends of what bends in a short way, or a long edge would have as few pieces there as anywhere.
+    crossing = getattr(marks, "crossing", None)
+    of, at = crossing(drawn) if crossing is not None else (np.zeros(0, int), np.zeros(0))
+    owner, start = (v[o] for o in [np.lexsort((np.r_[np.zeros(len(drawn)), at], np.r_[np.arange(len(drawn)), of]))]
+                    for v in (np.r_[np.arange(len(drawn)), of], np.r_[np.zeros(len(drawn)), at]))
+    span = np.stack([start, np.where(np.r_[owner[1:] == owner[:-1], False], np.r_[start[1:], 1.0], 1.0)], axis=1)
+    whole = _cut(drawn, owner, span)
     n = np.ones(len(whole), dtype=int)
     left = np.flatnonzero(np.any(whole != whole[:, :1], axis=(1, 2)))  # but for points
     for _ in range(8):  # an error falls with the fourth power of the count: two or three rounds settle it
         if not len(left):
             break
-        e = np.maximum.reduceat(_error(marks, _cut(whole[left], n[left]), reach, moves), np.r_[0, np.cumsum(n[left])[:-1]])
+        e = np.maximum.reduceat(_error(marks, _cut(whole[left], *_parts(n[left])), reach, moves), np.r_[0, np.cumsum(n[left])[:-1]])
         more = (e > tolerance) & (n[left] < MOST)
         left, e = left[more], e[more]
         n[left] = np.clip(np.ceil(n[left] * (e / tolerance) ** .25 * 1.02).astype(int), n[left] + 1, MOST)
-    cut = _cut(whole, n)
+    which, part_of = _parts(n)
+    cut = _cut(whole, which, part_of)
+    cuts = span[which, :1] + part_of * (span[which, 1:] - span[which, :1])
+    n = np.bincount(owner, n, len(drawn)).astype(int)
     rows, ends = _rows(marks, cut), np.r_[0, np.cumsum(n)]
     out, at = [], 0
     for part in parts:
         verbs, points, pieces, weights = [np.zeros(0, np.uint8)], [np.zeros((0, 2))], [np.zeros(0, np.uint32)], [np.zeros((0, len(marks)))]
+        begins = at
         for c, closed in part:
             own, r = slice(ends[at], ends[at + len(c)]), n[at:at + len(c)]
             at += len(c)
@@ -276,5 +295,5 @@ def bendables(outlines: Sequence[tuple], marks: Marks, *, reach: float | None = 
             points += [p[:1, 0], p[:, 1:].reshape(-1, 2)]
             weights += [w[:1, 0], w[:, 1:].reshape(3 * len(w), len(marks))]  # of no marks too
             pieces.append(r.astype(np.uint32))
-        out.append(Bendable(*map(np.concatenate, (verbs, points, pieces, weights))))
+        out.append(Bendable(*map(np.concatenate, (verbs, points, pieces, weights)), cuts[ends[begins]:ends[at]]))
     return out

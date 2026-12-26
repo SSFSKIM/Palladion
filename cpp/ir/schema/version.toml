@@ -65,5 +65,9 @@
 # 68: a node worked out at the opening of the film's frame (Node.at_opening).
 # 69: where a Table stands along its samples is its node's SampleTime, as a SampledField's is, and no longer an expression
 #     of its own (Table.sample_time).
-version = 69
-fingerprint = "19c96c9ef2e879b63de06fa861e95ca65c8ea3530d242b1af91218dd456fcbb7"
+# 80: the shadow of one part on another: FormPaint.casters (FormCaster), shadow_reach, shadow_softness, shadow_lift,
+#     shadow_spread and ground, FormCaster.lies; LightShadowed. FormPaint.torn: borders of light that run along strokes.
+#     And the W3C document's other blend modes: BlendMode.ColorDodge, ColorBurn, HardLight, Difference, Exclusion, Hue, Saturation,
+#     Color, Luminosity and PlusLighter.
+version = 80
+fingerprint = "6a6c13b3471926b7dd353f40fe054017b066b60730f214e80087ad7ed184a7b5"

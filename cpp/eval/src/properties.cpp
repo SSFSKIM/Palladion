@@ -94,6 +94,7 @@ constexpr PropertyInfo kRows[] = {
     {P::TintLights, "tint_lights", 3, {0, 0, 0}},
     {P::FilmGrain, "film_grain", 1, {0}},
     {P::Exposure, "exposure", 1, {0}},
+    {P::LightShadowed, "light_shadowed", 1, {0}},
 };
 
 constexpr bool in_order() {

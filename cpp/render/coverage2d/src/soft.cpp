@@ -13,6 +13,7 @@
 #include <stdexcept>
 
 #include "palladion/ir/soft_reach.h"
+#include "palladion/render/coverage2d/paint_tiles.h"
 #include "palladion/render/coverage2d/layer_read.h"
 #include "palladion/render/coverage2d/layer_view.h"
 #include "palladion/render/coverage2d/outline.h"
@@ -364,6 +365,31 @@ struct SoftStore::Impl {
   ImageStore images;
   std::mutex boxes_mutex;
   std::unordered_map<ir::Hash, std::optional<Box>, NameHash> boxes;
+  struct Alphas {
+    std::shared_ptr<const AlphaMap> of;
+    std::list<ir::Hash>::iterator used;
+  };
+  static constexpr size_t kAlphas = size_t(64) << 20;  // bytes; a full frame's at 4K takes up to 180 KB
+  std::unordered_map<ir::Hash, Alphas, NameHash> alphas;
+  std::list<ir::Hash> alphas_order;  // the last used first
+  size_t alphas_held = 0;
+  std::shared_ptr<const AlphaMap> alphas_of(const ir::Hash& name) {
+    std::lock_guard lock(boxes_mutex);
+    const auto it = alphas.find(name);
+    if (it == alphas.end()) return nullptr;
+    alphas_order.splice(alphas_order.begin(), alphas_order, it->second.used);
+    return it->second.of;
+  }
+  void keep(const ir::Hash& name, std::shared_ptr<const AlphaMap> of) {
+    std::lock_guard lock(boxes_mutex);
+    const auto [it, fresh] = alphas.try_emplace(name);
+    if (!fresh) return;
+    alphas_order.push_front(name), alphas_held += of->bytes(), it->second = {std::move(of), alphas_order.begin()};
+    while (alphas_held > kAlphas && alphas_order.size() > 1) {
+      const auto old = alphas.find(alphas_order.back());
+      alphas_held -= old->second.of->bytes(), alphas.erase(old), alphas_order.pop_back();
+    }
+  }
 };
 
 SoftStore::SoftStore(size_t bytes) : impl_(std::make_shared<Impl>()) { impl_->limit = bytes; }
@@ -520,6 +546,24 @@ std::shared_ptr<const Later<Cells>> SoftStore::later(CellsJob job, const CpuReso
   return std::make_shared<Later<Cells>>(name, W, H, words, [store = *this, job = std::move(job), resources]() mutable { return store.get(job, resources); });
 }
 
+void SoftStore::look(const Paint& paint, std::vector<PlacedPicture>& pictures) {
+  if (paint.kind() != PAINT_PICTURE || paint.edge || paint.net || paint.what & (PICTURE_POINTS | PICTURE_INVERSE)) return;
+  PlacedPicture& at = pictures[paint.gradient];
+  const auto of = [&](const std::shared_ptr<const Later<Cells>>& picture) -> std::shared_ptr<const AlphaMap> {
+    if (!picture) return nullptr;
+    auto known = impl_->alphas_of(picture->name);
+    if (known) return known;
+    const Cells& c = **picture;  // which keeps it too, unless it was made for another before
+    known = impl_->alphas_of(picture->name);
+    if (known) return known;
+    const auto any = [&](uint32_t x, uint32_t y) { return c.colour ? c.at(x, y, 0) | c.at(x, y, 1) | c.at(x, y, 2) | c.at(x, y, 3) : c.at(x, y, 3); };
+    known = std::make_shared<const AlphaMap>(c.width, c.height, any, 65535);
+    impl_->keep(picture->name, known);
+    return known;
+  };
+  at.alphas = of(at.kept), at.own_alphas = of(at.narrow);
+}
+
 std::shared_ptr<const Cells> SoftStore::get(const CellsJob& job, const CpuResources& resources) {
   Impl& s = *impl_;
   const ir::Hash name = job.name();
@@ -539,6 +583,11 @@ std::shared_ptr<const Cells> SoftStore::get(const CellsJob& job, const CpuResour
   std::call_once(entry->once, [&] {
     auto cells = std::make_shared<Cells>(make());
     cells->name = name;
+    if (!job.points) {
+      const Cells& c = *cells;
+      const auto any = [&](uint32_t x, uint32_t y) { return c.colour ? c.at(x, y, 0) | c.at(x, y, 1) | c.at(x, y, 2) | c.at(x, y, 3) : c.at(x, y, 3); };
+      s.keep(name, std::make_shared<const AlphaMap>(c.width, c.height, any, 65535));
+    }
     entry->cells = std::move(cells);
     ++s.made;
     std::vector<std::shared_ptr<Impl::Entry>> gone;  // freed outside the lock
@@ -577,7 +626,7 @@ Paint paint_layer(const scene::Draw2& d, std::shared_ptr<const LayerView> layer,
   in_range(d);
   const scene::PictureUse& use = *d.picture;
   const float a = d.color[3] * d.opacity;
-  Paint p{{0, 0, 0, a}, d.entity, uint32_t(d.blend) << 4 | PAINT_LAYER | PAINT_RARE | (use.soft->alpha ? 0 : PICTURE_COLOUR)};
+  Paint p{{0, 0, 0, a}, d.entity, PAINT_BLENDS(uint32_t(d.blend)) | PAINT_LAYER | PAINT_RARE | (use.soft->alpha ? 0 : PICTURE_COLOUR)};
   for (size_t k = 0; k < 3; ++k) p.color[k] = use.tinted ? d.color[k] * a : a;
   p.gradient = uint32_t(pictures.size());
   PlacedPicture& at = pictures.emplace_back();
@@ -595,14 +644,14 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
   if (!use.soft) return paint_image(d, px, width, height, resources, store.images(), pictures, net);
   const scene::SoftPicture& soft = *use.soft;
   const float a = d.color[3] * d.opacity;
-  Paint p{{0, 0, 0, a}, d.entity, uint32_t(d.blend) << 4 | PAINT_PICTURE};
+  Paint p{{0, 0, 0, a}, d.entity, PAINT_BLENDS(uint32_t(d.blend)) | PAINT_PICTURE};
   const auto nothing = [&] {  // it stays in the records, and paints nothing
     p.color = {}, p.what = BLEND_PLUS << 4;
     return p;
   };
   const auto everywhere = [&] {  // the inverse of nothing
     if (!use.inverse) return nothing();
-    p.color = {d.color[0] * a, d.color[1] * a, d.color[2] * a, a}, p.what = uint32_t(d.blend) << 4;
+    p.color = {d.color[0] * a, d.color[1] * a, d.color[2] * a, a}, p.what = PAINT_BLENDS(uint32_t(d.blend));
     return p;
   };
   if (a == 0) return nothing();

@@ -54,7 +54,8 @@ class Interpolation(object):
 
 # How a 2D draw meets what lies below it, in sRGB-encoded values: over it (Normal); its light added, the alpha below
 # kept (Plus); on it alone, as far as it covers, its alpha kept (Atop: a shadow inside a shape, whose outline then counts
-# once); or the W3C compositing document's mode of that name. A step's sum saturates at white.
+# once); or the W3C compositing document's mode of that name, of which PlusLighter adds the alphas as well as the colours,
+# up to one: over nothing it is Normal, over what is opaque Plus. A step's sum saturates at white.
 class BlendMode(object):
     Normal = 0
     Plus = 1
@@ -65,6 +66,16 @@ class BlendMode(object):
     Overlay = 6
     SoftLight = 7
     Atop = 8
+    ColorDodge = 9
+    ColorBurn = 10
+    HardLight = 11
+    Difference = 12
+    Exclusion = 13
+    Hue = 14
+    Saturation = 15
+    Color = 16
+    Luminosity = 17
+    PlusLighter = 18
 
 
 # What a group's picture is multiplied by: its mask's alpha, or its mask's luminance times its alpha, the luminance
@@ -252,6 +263,7 @@ class PropertyId(object):
     TintLights = 71
     FilmGrain = 72
     Exposure = 73
+    LightShadowed = 74
 
 
 # What a Read reads of a node (C3 AD6), at the instant being evaluated.
@@ -4022,7 +4034,32 @@ def FormLampEnd(builder):
 # and the colour of a light that is `on_base`, E its lamp's FillColor in linear light, each channel by itself,
 #   strength E^power (b + sheen s),
 # both held to 1. Such a light takes its stops' alpha alone, lies on what is there as far as that covers, and leaves its
-# alpha.
+# alpha. After the last light, and not before, each channel is held to the alpha.
+#
+# The casters' capsules take the lamp from it. P is then `shadow_lift` higher than the form is there; with strokes it lies
+# `stroke_share` of the way to the stroke's middle, its height as far from the form's here to the form's there. Each capsule is met in its caster's space at the scale of the form's, heights over its `flat`, where it is round. A
+# ball about C with the radius r there, A the point nearest to C on the way from P to the lamp, d = |A - C|, takes
+#   clamp((r - d) / w + 1/2, 0, 1) clamp(2 r / w, 0, 1) clamp(|A - P| / w, 0, 1) clamp((shadow_reach - way) / (0.6 shadow_reach), 0, 1)
+# as the mean over the pixel, w = shadow_softness, 0 for a hard edge, and in the first two factors `shadow_spread` times
+# |A - P| across the picture's plane more, so that an edge is the softer the farther it lies from what throws it. `way`, a length of the form's across the picture's
+# plane, goes from P to where the way to the lamp meets the ball: to A, less sqrt(max(r^2 - d^2, 0)) back along it. A
+# `shadow_reach` of 0 has no end, and the last factor is 1. A lamp L that isn't far is let by what it touches, as by the hand
+# that holds it: times clamp((|L - C|^2 / r^2 - 1) / 8, 0, 1), whole from three radii on. A capsule takes the most that three balls take: those at its two
+# marks, and the one about the point of its axis that is nearest to the lamp's whole line, before P and past the lamp too,
+# its radius the marks' mix there. That times how much of the caster is there is what the capsule takes of what the others
+# leave, so that no notch lies where two meet; a light keeps 1 - LightShadowed times what they take together.
+#
+# `torn` above 0 lets the strokes say where every border runs: each lies on one side of it or, nearly so, on the other, and
+# goes over once, at a light of its own. stroke_share + torn (1 - stroke_share) then stands for stroke_share, and with
+# w = 1 - 0.9 torn and h the stroke's hairs less 1/2, a light's t is, in place of what `grain` makes of it,
+#   (t + grain h max(1 - 4 t^2, 0)) / w,
+# and what the casters take together, T, counts as
+#   A clamp((v + torn grain h (1 - 4 v^2)) / w + 1/2, 0, 1),     v = min(T / A - 1/2, 1/2),
+# A how much of them is there: with s what a capsule would take if its caster were all there and a how much of it is, the
+# sum of a^2 s over that of a s, no less than T, and 1 where nothing is taken. The strokes are then read at
+# every place by itself, their numbers those of the image's pixel that it lies in, and what is seen of the paint is the
+# mean of its colours over the pixel's places. (A `torn` near 0 needn't come near what 0 gives to the last bit: strokes are
+# read once a pixel there, smoothed.)
 # PaintUse.place takes the form and the lamp's place in the user on; its unit is User or Rest. A number that is not finite
 # paints the surface that no light reaches. It is a definition as a gradient is.
 class FormPaint(object):
@@ -4100,8 +4137,74 @@ class FormPaint(object):
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
         return 0.0
 
+    # FormPaint
+    def Casters(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = FormCaster()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # FormPaint
+    def CastersLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # FormPaint
+    def CastersIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        return o == 0
+
+    # FormPaint
+    def ShadowReach(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # FormPaint
+    def ShadowSoftness(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # FormPaint
+    def ShadowLift(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # FormPaint
+    def ShadowSpread(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # FormPaint
+    def Torn(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # FormPaint
+    def Ground(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(28))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
 def FormPaintStart(builder):
-    builder.StartObject(6)
+    builder.StartObject(13)
 
 def FormPaintAddForm(builder, form):
     builder.PrependUint32Slot(0, form, 4294967295)
@@ -4121,7 +4224,120 @@ def FormPaintAddBase(builder, base):
 def FormPaintAddShadeSheen(builder, shadeSheen):
     builder.PrependFloat64Slot(5, shadeSheen, 0.0)
 
+def FormPaintAddCasters(builder, casters):
+    builder.PrependUOffsetTRelativeSlot(6, flatbuffers.number_types.UOffsetTFlags.py_type(casters), 0)
+
+def FormPaintStartCastersVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def FormPaintAddShadowReach(builder, shadowReach):
+    builder.PrependFloat64Slot(7, shadowReach, 0.0)
+
+def FormPaintAddShadowSoftness(builder, shadowSoftness):
+    builder.PrependFloat64Slot(8, shadowSoftness, 0.0)
+
+def FormPaintAddShadowLift(builder, shadowLift):
+    builder.PrependFloat64Slot(9, shadowLift, 0.0)
+
+def FormPaintAddShadowSpread(builder, shadowSpread):
+    builder.PrependFloat64Slot(10, shadowSpread, 0.0)
+
+def FormPaintAddTorn(builder, torn):
+    builder.PrependFloat64Slot(11, torn, 0.0)
+
+def FormPaintAddGround(builder, ground):
+    builder.PrependUint32Slot(12, ground, 4294967295)
+
 def FormPaintEnd(builder):
+    return builder.EndObject()
+
+
+
+# What takes the lamp from the FormPaint that names it: the capsules of a Form, as far as they are there. The node says
+# where they lie, and how much there is of them: its own Opacity and LayerOpacity, and those above it that aren't above the
+# user too. A mask or a clip takes nothing from it. One that isn't Visible, has no area, or has a number that is not finite
+# casts nothing; so does the user itself, and what casts with the Form that the user is lit by. It may lie in another layer,
+# as a lamp may.
+# One that `lies` goes over what it shades wherever it is moved: its marks' heights count from the ground there, the highest
+# that FormPaint.ground stands within a mark's radius of it, 0 where it is lower or none. Each capsule is lifted at both its
+# marks by as much more as the ground stands over the line between its heights at the two, so that one that lies on the rim at
+# both ends does not go through the middle.
+class FormCaster(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = FormCaster()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsFormCaster(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def FormCasterBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # FormCaster
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # FormCaster
+    def Node(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # FormCaster
+    def Form(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # FormCaster
+    def Raise(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # FormCaster
+    def Filled(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+    # FormCaster
+    def Lies(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+def FormCasterStart(builder):
+    builder.StartObject(5)
+
+def FormCasterAddNode(builder, node):
+    builder.PrependUint32Slot(0, node, 4294967295)
+
+def FormCasterAddForm(builder, form):
+    builder.PrependUint32Slot(1, form, 4294967295)
+
+def FormCasterAddRaise(builder, raise_):
+    builder.PrependFloat64Slot(2, raise_, 0.0)
+
+def FormCasterAddFilled(builder, filled):
+    builder.PrependBoolSlot(3, filled, 0)
+
+def FormCasterAddLies(builder, lies):
+    builder.PrependBoolSlot(4, lies, 0)
+
+def FormCasterEnd(builder):
     return builder.EndObject()
 
 

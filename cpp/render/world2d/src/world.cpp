@@ -99,7 +99,10 @@ struct Beyond {
     return sums ? coverage2d::kAboveWhite : float(1.055 * std::pow(brightness, 1 / 2.4) - .055);
   }
 };
-bool sums(schema::BlendMode m) { return m == schema::BlendMode::Screen || m == schema::BlendMode::Overlay || m == schema::BlendMode::SoftLight; }
+bool sums(schema::BlendMode m) {
+  using B = schema::BlendMode;
+  return m == B::Screen || m == B::Overlay || m == B::SoftLight || (m > B::Atop && m != B::Difference);
+}
 std::vector<const scene::Draw2*> each(const std::vector<scene::Draw2>& draws) {
   std::vector<const scene::Draw2*> all;
   for (const auto& d : draws) all.push_back(&d);

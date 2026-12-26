@@ -88,7 +88,7 @@ class Later final : public PictureWords {
   Later(const ir::Hash& name, uint32_t w, uint32_t h, size_t words, std::function<std::shared_ptr<const T>()> from)
       : PictureWords(name, words, T::kNanos), width(w), height(h), from_(std::move(from)) {}
   std::shared_ptr<const std::vector<uint32_t>> make() const override {
-    auto made = from_();
+    auto made = at_.load(std::memory_order_acquire) ? kept_ : from_();
     return {made, &made->words};
   }
   const T& operator*() const {  // kept from here on
@@ -123,6 +123,7 @@ struct Cells {
   }
 };
 struct ImageCopy;  // image.h
+class AlphaMap;    // paint_tiles.h
 // A field's set as the kernels read it (paint_layout.h).
 struct FieldCells {
   static constexpr uint32_t kNanos = 1;  // PictureWords::nanos
@@ -135,6 +136,7 @@ struct PlacedPicture {
   std::shared_ptr<const Later<Cells>> kept, narrow;  // either may be missing
   std::shared_ptr<const Later<Cells>> points;        // the narrow one's alphas at the four positions, with PICTURE_POINTS
   std::array<std::shared_ptr<const Later<ImageCopy>>, 2> copies;  // of an image, whose place it then is
+  std::shared_ptr<const AlphaMap> alphas, own_alphas;  // how those of an image with some, or of `kept`, and of `narrow` lie, where that is known
   std::shared_ptr<const Later<FieldCells>> cells;    // of a field's set, whose place it then is
   std::shared_ptr<const ColourList> list;            // of a field's first set
   uint32_t net = 0;                                  // the same: 1 + its place among the nets
@@ -181,7 +183,7 @@ struct Paint {
   bool pictured() const { return kind() >= PAINT_PICTURE && kind() <= PAINT_LAYER; }
   bool whole() const { return edge || kind() == PAINT_PICTURE || kind() == PAINT_LAYER; }  // drawn where it reaches, and not by a shape of its own
   std::array<int, 4> reach(const Placed& of) const;
-  bool plain() const { return !(what & 255u); }  // solid and normal
+  bool plain() const { return !(what & PAINT_NOT_PLAIN); }  // solid and normal
   bool opaque() const { return plain() ? color[3] == 1 : (what & PAINT_OPAQUE) != 0; }
 };
 

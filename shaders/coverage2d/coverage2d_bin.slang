@@ -1,5 +1,12 @@
 // N5 G.2 front passes. Port of G2's integer grid; see bin_layout.h
 // for the hand-off to P6 and bin.cpp for the admission proof.
+//
+// RUNS: of a step whose draws are bounded by what can be seen of them (C_SEEN). Its path tiles are those of the draws' runs
+// and not of their boxes: the host gives P0 each draw's, P2 and P5 look for a chord's tile among the runs of its row, and
+// what a chord adds to the winding goes to the first path tile at or right of it, over a gap in the row too.
+#ifndef RUNS
+#define RUNS 0
+#endif
 #include "coverage2d_bin_float.slang"
 #include "../../cpp/render/coverage2d/include/palladion/render/coverage2d/bin_layout.h"
 struct BinPush {
@@ -100,6 +107,18 @@ void binDraws(uint3 tid : SV_DispatchThreadID) {
   if (d+1u == max(regCap(R_PT),regCap(R_TCNT)))
     gCtr[found(B_CLEARED)] = 2u*min(d+1u,regCap(R_PT))+min(d+1u,regCap(R_TCNT));
   if (d >= cU(C_ND)) return;
+#if RUNS
+  uint* seen = gDraws+cU(C_SEEN)+4u*d;
+  const uint xb = at(R_DRAWX, G2_DX_WORDS, d, 0u), size = seen[1];
+  gWork[xb] = seen[0]&0xffffu;
+  gWork[xb + 1u] = seen[0]>>16;
+  gWork[xb + 2u] = size&0xffffu;
+  gWork[xb + 3u] = size>>16;
+  gWork[xb + 4u] = path_of(d*G2_DRAW_WORDS)[0];
+  gWork[xb + 5u] = seen[2];
+  gWork[xb + 6u] = size>>16;
+  gWork[xb + 7u] = seen[3];
+#else
   const int TX = cI(C_TX), TY = cI(C_TY);
   uint db = d * G2_DRAW_WORDS;
   uint* path = path_of(db);
@@ -132,6 +151,7 @@ void binDraws(uint3 tid : SV_DispatchThreadID) {
   gWork[xb + 5u] = bw * bh;
   gWork[xb + 6u] = bh;
   gWork[xb + 7u] = 0u;
+#endif
   if (d+1u == cU(C_ND)) gCtr[found(B_POINTS)] = 4u*(d+1u);
 }
 
@@ -217,6 +237,39 @@ uint draw_of(uint g, uint word) {
   return lo;
 }
 
+#if RUNS
+// A run: its columns from x up to `end`, its first path tile, its draw and its row.
+struct Run {
+  int x, end;
+  uint first, draw, row;
+};
+Run run_at(uint i) {
+  uint* w = gDraws+cU(C_RUNS)+G2_RUN_WORDS*i;
+  Run r;
+  r.x = int(w[0]&0xffffu);
+  r.end = int(w[0]>>16);
+  r.first = w[1];
+  r.draw = w[2];
+  r.row = w[3];
+  return r;
+}
+// The runs [x, y) of a row of a draw's box, by the row's place among all.
+uint2 runs_of(uint row) {
+  uint* w = gDraws+cU(C_ROW_RUNS)+row;
+  return uint2(w[0],w[1]);
+}
+// The run that holds path tile g: the last that begins at it or before.
+uint run_of(uint g) {
+  uint lo = 0u, hi = cU(C_RUN_COUNT)-1u;
+  [MaxIters(32)] for (uint it = 0u; it < 32u && lo < hi; ++it) {
+    const uint mid = (lo+hi+1u)>>1;
+    if (gDraws[cU(C_RUNS)+G2_RUN_WORDS*mid+1u] <= g) lo = mid;
+    else hi = mid-1u;
+  }
+  return lo;
+}
+#endif
+
 // ---------------------------------------------------------------- FXP's grid (g1_fxp.slang, strips_fxp.cpp)
 // nearbyint (ties to even, the sign of zero kept) of v
 float rne(float v) {
@@ -259,7 +312,12 @@ struct Bin {
   int TX, TY;
   uint stage() { return mode == kModeCount ? 2u : 5u; }
 
+#if RUNS
+  uint row_base;  // of its box's rows, the first
+  uint pt_word(Run run, int c, uint w) { return ptb + G2_PT_WORDS*(run.first+uint(c-run.x)) + w; }
+#else
   uint pt_word(int r, int c, uint w) { return ptb + G2_PT_WORDS*uint((r - ty0) * bw + (c - tx0)) + w; }
+#endif
 
   [mutating] void grid_segment(int4 s) {
     Edge e = edge_of(s);
@@ -274,13 +332,23 @@ struct Bin {
 
       int c0 = int(max(floor_tiles(lo-1, den), gc(tx0)));
       int c1 = int(min(floor_tiles(hi, den), gc(clast)));
+#if RUNS
+      const uint2 runs = runs_of(row_base+uint(r-ty0));
+      for (uint i = runs.x; i < runs.y; ++i) {
+      const Run run = run_at(i);
+      if (run.x > c1) break;
+#define PLACE(w) pt_word(run, c, w)
+      for (int c = max(c0,run.x), last = min(c1,run.end-1); c <= last; ++c) {
+#else
+#define PLACE(w) pt_word(r, c, w)
       for (int c = c0; c <= c1 && c < TX; ++c) {
+#endif
         incidences++;
         if (mode == kModeCount) {
-          InterlockedAdd(gWork[pt_word(r, c, 0u)], 1u);
+          InterlockedAdd(gWork[PLACE(0u)], 1u);
         } else {
           // None of the three waits for another.
-          const uint pw = pt_word(r, c, 0u), most = gWork[pw], first = gWork[pw+3u];
+          const uint pw = PLACE(0u), most = gWork[pw], first = gWork[pw+3u];
           uint slot;
           InterlockedAdd(gWork[pw+1u], 1u, slot);
           if (slot >= most) {
@@ -300,6 +368,9 @@ struct Bin {
           }
         }
       }
+#if RUNS
+      }
+#endif
     }
     if (mode != kModeCount || e.dy <= gc(0)) return;
     int q0 = int(max(gtile(ymin + kTG - gc(1)), gc(ty0)));
@@ -313,7 +384,17 @@ struct Bin {
 
       if (t < gc(tx0)) t = gc(tx0);
       if (t > gc(clast)) continue;
+#if RUNS
+      const uint2 runs = runs_of(row_base+uint(r-ty0));
+      for (uint i = runs.x; i < runs.y; ++i) {
+        const Run run = run_at(i);
+        if (int(t) >= run.end) continue;
+        InterlockedAdd(gWork[pt_word(run, max(int(t),run.x), 1u)], uint(e.dir));
+        break;
+      }
+#else
       InterlockedAdd(gWork[pt_word(r, int(t), 1u)], uint(e.dir));
+#endif
     }
   }
 
@@ -504,7 +585,12 @@ void run_chord(uint i, uint mode) {
   bin.ty0 = int(gWork[xb+1]);
   bin.bw = int(gWork[xb+2]);
   bin.bh = int(gWork[xb+3]);
+#if RUNS
+  bin.ptb = regOff(R_PT);
+  bin.row_base = gWork[xb+7];
+#else
   bin.ptb = regOff(R_PT)+G2_PT_WORDS*gWork[xb+5];
+#endif
   bin.segs = regOff(R_SEGT);
   bin.cap = regCap(R_SEGT);
   bin.TX = cI(C_TX);
@@ -532,36 +618,16 @@ void binCount(uint3 tid : SV_DispatchThreadID) {
 }
 
 // ---------------------------------------------------------------- P3
-[shader("compute")]
-[numthreads(64, 1, 1)]
-void binRows(uint3 tid : SV_DispatchThreadID) {
-  if (tid.x >= pc.count || stopped(3)) return;
-  const uint g = tid.x+pc.first;
-  const bool live = g < actual(B_ROWS);
-  const int TX = cI(C_TX);
-  uint d = 0u, xb = 0u, ptb = 0u, rule = 0u, solid = 1u;
-  int tx0 = 0, ty0 = 0, bw = 0, r = 0;
-  if (live) {
-    d = draw_of(g, 6u);
-    xb = at(R_DRAWX, G2_DX_WORDS, d, 0u);
-    tx0 = int(gWork[xb]);
-    ty0 = int(gWork[xb + 1u]);
-    bw = int(gWork[xb + 2u]);
-    r = int(g - gWork[xb + 6u]);
-    ptb = gWork[xb + 5u] + uint(r * bw);
-    const uint flags = gDraws[d * G2_DRAW_WORDS + 10u];
-    rule = flags & 1u;
-    if ((flags & (G2_GRADIENT|G2_GROUPED)) != 0u) solid = 0x10001u;  // no tile of it has one value, or folding says
-  }
-  if (!live) return;
+// Path tiles side by side, from `ptb`, in row y from column tx0 on: turns the changes of winding into windings, from that
+// before them, counts them among the draws of their tiles, and gives their segments places. The winding behind the last.
+int row_of(uint ptb, int tx0, int y, int bw, int TX, uint rule, uint solid, int acc) {
   largest(3,B_WIDTH,uint(bw));
   uint peak = 0u;
   uint segs = 0u;
-  int acc = 0;
   // The row's length is this pass's time, so its loads go several at once,
   // none behind a branch.
   const int width = min(bw,TX);
-  const uint pts = regOff(R_PT)+G2_PT_WORDS*ptb, tiles = regOff(R_TCNT)+uint(ty0+r)*uint(TX)+uint(tx0);
+  const uint pts = regOff(R_PT)+G2_PT_WORDS*ptb, tiles = regOff(R_TCNT)+uint(y)*uint(TX)+uint(tx0);
   for (int c0 = 0; c0 < width; c0 += G2_ROW_LOADS) {
     uint counts[G2_ROW_LOADS];
     int steps[G2_ROW_LOADS];
@@ -585,7 +651,7 @@ void binRows(uint3 tid : SV_DispatchThreadID) {
   }
   largest(3,B_MAX_SEG,peak);
   uint base = increase(3,B_SLOTS,segs);
-  if (base+segs > regCap(R_SEGT)) { fail(3); return; }
+  if (base+segs > regCap(R_SEGT)) { fail(3); return acc; }
   for (int c0 = 0; c0 < width; c0 += G2_ROW_LOADS) {
     uint counts[G2_ROW_LOADS];
     [ForceUnroll] for (int k = 0; k < G2_ROW_LOADS; ++k)
@@ -595,6 +661,42 @@ void binRows(uint3 tid : SV_DispatchThreadID) {
       base += counts[k];
     }
   }
+  return acc;
+}
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void binRows(uint3 tid : SV_DispatchThreadID) {
+  if (tid.x >= pc.count || stopped(3)) return;
+  const uint g = tid.x+pc.first;
+  const bool live = g < actual(B_ROWS);
+  const int TX = cI(C_TX);
+#if RUNS
+  if (!live) return;
+  const uint2 runs = runs_of(g);
+  int acc = 0;
+  [loop] for (uint i = runs.x; i < runs.y; ++i) {
+    const Run run = run_at(i);
+    const uint flags = gDraws[run.draw*G2_DRAW_WORDS+10u];
+    acc = row_of(run.first,run.x,int(run.row),run.end-run.x,TX,flags&1u,(flags&(G2_GRADIENT|G2_GROUPED)) != 0u ? 0x10001u : 1u,acc);
+  }
+#else
+  uint d = 0u, xb = 0u, ptb = 0u, rule = 0u, solid = 1u;
+  int tx0 = 0, ty0 = 0, bw = 0, r = 0;
+  if (live) {
+    d = draw_of(g, 6u);
+    xb = at(R_DRAWX, G2_DX_WORDS, d, 0u);
+    tx0 = int(gWork[xb]);
+    ty0 = int(gWork[xb + 1u]);
+    bw = int(gWork[xb + 2u]);
+    r = int(g - gWork[xb + 6u]);
+    ptb = gWork[xb + 5u] + uint(r * bw);
+    const uint flags = gDraws[d * G2_DRAW_WORDS + 10u];
+    rule = flags & 1u;
+    if ((flags & (G2_GRADIENT|G2_GROUPED)) != 0u) solid = 0x10001u;  // no tile of it has one value, or folding says
+  }
+  if (!live) return;
+  row_of(ptb,tx0,ty0+r,bw,TX,rule,solid,0);
+#endif
 }
 
 // Whether a tile is one of those that are drawn (C_WINDOW).
@@ -631,7 +733,7 @@ void binScan(uint lid : SV_GroupIndex) {
     [ForceUnroll] for (uint k = 0u; k < G2_SCAN_LOADS; ++k) {
       s += v[k];
       peak = max(peak,v[k]);
-      pairs += v[k]*v[k];
+      pairs += v[k] <= G2_MAX_ENT ? (v[k]*v[k]+255u)/256u : 0u;
       s2 += flat[k] ? 0u : 1u;
     }
     uint3 total;
@@ -686,6 +788,23 @@ void binPlace(uint3 tid : SV_DispatchThreadID) {
     counts[k] = gWork[pw];
     winding[k] = int(gWork[pw+2u]);
   }
+#if RUNS
+  uint at_ = run_of(first), next = 0u;
+  Run run;
+  uint rule = 0u;
+  [ForceUnroll] for (uint k = 0u; k < G2_PLACE_TILES; ++k) {
+    const uint t = min(first+k,all-1u);
+    if (k == 0u || t >= next) {  // each run has a path tile, so the next holds the next
+      if (k != 0u) ++at_;
+      run = run_at(at_);
+      next = run.first+uint(run.end-run.x);
+      rule = gDraws[run.draw*G2_DRAW_WORDS+10u]&1u;
+    }
+    draw[k] = run.draw;
+    tile[k] = run.row*TX+uint(run.x)+(t-run.first);
+    shows[k] = first+k < all && (counts[k] != 0u || cover(int64_t(winding[k]),rule));
+  }
+#else
   uint d = draw_of(first,5u), next = 0u, base = 0u, bw = 1u, corner = 0u, rule = 0u;
   [ForceUnroll] for (uint k = 0u; k < G2_PLACE_TILES; ++k) {
     const uint t = min(first+k,all-1u);
@@ -703,6 +822,7 @@ void binPlace(uint3 tid : SV_DispatchThreadID) {
     tile[k] = corner+(t-base)/bw*TX+(t-base)%bw;
     shows[k] = first+k < all && (counts[k] != 0u || cover(int64_t(winding[k]),rule)) && drawn_tile(tile[k]);
   }
+#endif
   [ForceUnroll] for (uint k = 0u; k < G2_PLACE_TILES; ++k) InterlockedAdd(gWork[taken+tile[k]],shows[k] ? 1u : 0u,slot[k]);
   [ForceUnroll] for (uint k = 0u; k < G2_PLACE_TILES; ++k) {
     begin[k] = gWork[offs+tile[k]];

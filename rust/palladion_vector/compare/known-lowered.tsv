@@ -1,10 +1,11 @@
 # Files whose picture in the renderer's terms (src/svg/lower.rs) differs from the original's, and why.
 commons/Saltwater_Limpet_Diagram-en.svg	Repeats ids, as known.tsv says.
+suite/filters/feBlend/mode=hue.svg	A filter blends in linear light, and the renderer in encoded values.
 suite/filters/feBlend/mode=screen.svg	A filter blends in linear light, and the renderer in encoded values.
-suite/filters/feBlend/with-subregion-on-input-1.svg	As above.
-suite/filters/feBlend/with-subregion-on-input-2.svg	As above.
+suite/filters/feBlend/with-subregion-on-input-1.svg	A filter blends in linear light, and the renderer in encoded values.
+suite/filters/feBlend/with-subregion-on-input-2.svg	A filter blends in linear light, and the renderer in encoded values.
+suite/filters/feColorMatrix/type=matrix-with-non-normalized-values.svg	A gradient's colours times 50 and more: each step of its own 8 bits shows, and resvg's steps lie elsewhere.
 suite/filters/feColorMatrix/type=saturate-with-a-large-coefficient.svg	A gradient through a matrix that makes every step hard, which takes more stops than it gets.
-suite/filters/feColorMatrix/type=saturate-with-negative-coefficient.svg	As above, by less.
 suite/filters/feComposite/with-subregion-on-input-1.svg	A filter merges its layers in linear light, and the renderer in encoded values.
 suite/filters/feMerge/color-interpolation-filters=linearRGB.svg	A filter merges its layers in linear light, and the renderer in encoded values.
 suite/filters/feMerge/complex-transform.svg	A filter merges its layers in linear light, and the renderer in encoded values.
@@ -12,9 +13,17 @@ suite/filters/filter/default-color-interpolation-filters.svg	resvg's blur moves 
 suite/filters/filter/multiple-primitives-4.svg	A filter merges its layers in linear light, and the renderer in encoded values.
 suite/painting/stroke-dasharray/n-0.svg	Dashes that end in a corner: which of them the corner belongs to.
 suite/painting/stroke-linejoin/miter-clip.svg	The join has no counterpart, and is drawn as a miter.
+suite/text/color-font/colrv1.svg	A character its font lacks: resvg sets the whole text in the next font, or stops at the first character none has (vendor/usvg/PATCHES.md, 7).
 suite/text/color-font/compound-emojis.svg	An emoji of two that no font has whole: resvg draws the flag of it, the import none.
-suite/text/text/glyph-splitting.svg	A character its font lacks: resvg sets the whole text in the next font, or stops at the first character none has (vendor/usvg/PATCHES.md, 7).
+suite/text/color-font/mixed-text.svg	A character its font lacks: resvg sets the whole text in the next font, or stops at the first character none has (vendor/usvg/PATCHES.md, 7).
+suite/text/letter-spacing/mixed-scripts.svg	As above.
+suite/text/letter-spacing/on-Arabic.svg	As above.
+suite/text/text-anchor/on-tspan-with-arabic.svg	As above.
+suite/text/text/bidi-reordering.svg	As above.
+suite/text/text/glyph-splitting.svg	As above.
 suite/text/textPath/writing-mode=tb.svg	As above.
+suite/text/tspan/bidi-reordering.svg	As above.
+suite/text/unicode-bidi/bidi-override.svg	As above.
 suite/text/writing-mode/mixed-languages-with-tb-and-underline.svg	As above.
 suite/text/writing-mode/mixed-languages-with-tb.svg	As above.
 suite/text/writing-mode/tb-with-rotate-and-underline.svg	As above.
