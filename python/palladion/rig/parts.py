@@ -147,20 +147,23 @@ def _curves(verbs, points):
 
 class Bent:
     """What bends an outline: `by`, a figure or a set of drawings, which says where the outline's points are at a line of the
-    script (`_posed`), by the name `how` it keeps the outline's way of bending under; and the map from the outline's own
-    coordinates to those of `by`."""
+    script (`_posed`), by the name `how` it keeps the outline's way of bending under; the map from the outline's own
+    coordinates to those of `by`; and the `shape` it was cut in, once it is bent (`bend`)."""
 
-    def __init__(self, by, how, M: np.ndarray, t: np.ndarray):
-        self.by, self.how, self.M, self.t = weakref.ref(by), how, M, t
+    def __init__(self, by, how, M: np.ndarray, t: np.ndarray, shape: Bendable | None = None):
+        self.by, self.how, self.M, self.t, self.shape = weakref.ref(by), how, M, t, shape
 
     def to(self, by) -> "Bent":
-        return Bent(by, self.how, self.M, self.t)
+        return Bent(by, self.how, self.M, self.t, self.shape)
 
     def posed(self, path: VMobject) -> np.ndarray:
         """The path's points at this line, in the path's own coordinates."""
-        out = np.array(path._pts, dtype=float)
-        p = self.by()._posed(self.how, out[:, :2] @ self.M.T + self.t, path)
-        out[:, :2] = (p - self.t) @ np.linalg.inv(self.M).T
+        out, by = np.array(path._pts, dtype=float), self.by()
+        if (moved := by._moved(path)) is not None:
+            out[:, :2] += moved
+        else:
+            p = by._posed(self.how, out[:, :2] @ self.M.T + self.t, path)
+            out[:, :2] = (p - self.t) @ np.linalg.inv(self.M).T
         return out
 
 
@@ -312,7 +315,7 @@ def due(path: VMobject, by: Bent) -> None:
 def bend(path: VMobject, by: Bent, shape: Bendable, columns: np.ndarray, values: Sequence[tuple], put: Callable = setattr) -> None:
     """Makes the path's outline `shape.points` plus the `columns` times the `values`, one (x, y) each, all told in the
     coordinates of what bends it."""
-    node, Mi = path.node, np.linalg.inv(by.M)
+    node, Mi, by.shape = path.node, np.linalg.inv(by.M), shape
     if not np.array_equal(Mi, np.identity(2)):
         values = [(Mi[0, 0] * x + Mi[0, 1] * y, Mi[1, 0] * x + Mi[1, 1] * y) for x, y in values]
     if type(node) is Path:
@@ -340,6 +343,15 @@ def _light_stays(node) -> None:
     """Has the light on a path that is to bend go by its outline as it is now: that is cut, to bend, and edited no more."""
     if type(node) is Path and (lit := node.__dict__.get("lit")) is not None:
         node.lit = lit.kept(node)
+
+
+def unbent(path: VMobject) -> None:
+    """Has a path that was bent be a plain one again; its outline is the caller's to give."""
+    node = path.node
+    for name in _OUTLINE:
+        node.__dict__.pop(name, None)
+    node.__class__ = Path
+    bent_by(path, None)
 
 
 def bent_by(path: VMobject, by: Bent) -> None:

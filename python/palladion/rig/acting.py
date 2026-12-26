@@ -404,7 +404,7 @@ class Act(Animation):
         self.__dict__["_start"] = start
         # What a pose at 0 says holds from the first frame, and of where a hand is, what shows nothing as the act begins is at once where it is
         # needed next (`places.through`): neither goes anywhere, and both are other than they were.
-        going = {c: w for c, w in ways.items() if np.any(w.values != w.values[0]) or w.values[0] != start.get(c, self._at_rest(c))}
+        going = {c: w for c, w in ways.items() if np.any(w.values != w.values[0]) or getattr(w, "lifts", False) or w.values[0] != start.get(c, self._at_rest(c))}
         whole = max([self._ends, *(float(w.times[-1]) for w in going.values())])
         last = float(max(self._poses))
         seconds = (whole or last if self._rig._RESTS_WITHIN else max(self._ends, last) or whole) or 1.0

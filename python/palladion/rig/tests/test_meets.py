@@ -10,8 +10,8 @@ import pytest
 import palladion as P
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
 from palladion.rig.face import Run
-from palladion.rig.reads import now
-from palladion.rig.turnaround import OVER
+from palladion.rig.reads import now, place_of
+from palladion.rig.turnaround import LASTS, OVER
 
 from .test_figure import values
 from .test_turnaround import NECK, view
@@ -120,7 +120,7 @@ def test_what_a_view_from_the_side_does_not_show_is_gone_where_it_comes(changed)
         changed.set(turn=at)
         near = [p[np.abs(p).max(1) < 2.5] for v in (a, b) for p in [outline(v._skin._clip)]]  # the lips' end of the opening
         assert apart(*near) < .06, at
-        there = next(n for n in a._next_views if n.view is b)
+        there = next(n for k, n in enumerate(a._as.beside) if a._as.next(k).face is b)
         far = next(side for side in ("left", "right") if there.called(f"{side} eye") not in b._shows)
         for part in ("eye white", "eye iris", "brow"):
             p = outline(a[f"{far} {part}"])
@@ -138,36 +138,51 @@ def test_hair_behind_a_view_is_behind_the_next_where_that_has_none() -> None:
         assert np.mean(shown) > .95, at
 
 
-def test_a_head_that_stops_shows_one_view_whole(changed) -> None:
+def test_a_head_that_stands_shows_one_view(changed) -> None:
     ones = [next(o for o in changed if o[0] is v) for v in changed.views]
-
-    def there(turn: float) -> tuple:
+    for turn in np.linspace(-1.7, 1.7, 341):
         changed.set(turn=turn)._settle()
-        return tuple((k, float(much)) for k, o in enumerate(ones) for on, much in [now([o.node.base("visible"), o.node.base("layer_opacity")], "it")] if on)
-
-    turns = np.linspace(-1.7, 1.7, 341)
-    there_, back = [there(t) for t in turns], [there(t) for t in turns[::-1]][::-1]
-    assert there_ == back  # a frame is a function of the turn alone
-    sides = [s.at for s in changed._sides]
-    for turn, now_ in zip(turns, there_):
-        (k, much), = now_
-        assert much == 1 and abs(sides[k] - turn) < min(abs(at - turn) for at in sides) + .02, turn
+        there = [(k, float(much)) for k, o in enumerate(ones) for on, much in [now([o.node.base("visible"), o.node.base("layer_opacity")], "it")] if on]
+        near = np.argsort([abs(s.at - turn) for s in changed._sides])
+        assert len(there) == 1 and there[0][1] == 1 and (there[0][0] == near[0] or min(abs(turn - at) for at, *_ in changed._met) < 1e-6), turn
 
 
-def test_the_one_comes_over_the_other_and_nothing_is_ever_seen_through(pld_ir, tmp_path) -> None:  # noqa: F811
-    h, s, t = head(hair=False), P.Scene(fps=50), P.ValueTracker(-1.7)
-    h.set(turn=t.value)
-    for k, v in enumerate(h.views):
-        next(o for o in h if o[0] is v).node.key = f"view {k}"
+@pytest.mark.parametrize("fps", [24, 60])
+def test_the_one_goes_over_into_the_other_and_nothing_is_ever_seen_through(fps, pld_ir, tmp_path) -> None:  # noqa: F811
+    """Slowly, at once, to and fro, and with a stop in the middle of a change."""
+    h, s = head(hair=False), P.Scene(fps=fps)
+    (at, i, j), = [m for m in h._met if .2 < m[0] < .5]
+    for k in (i, j):
+        next(o for o in h if o[0] is h.views[k]).node.key = f"view {k}"
+    h.set(turn=at - .2)
     s.add(h)
-    s.play(t.animate(run_time=3.4, rate_func=P.linear).set_value(1.7))
-    met = 0
-    for f in values(s, tmp_path, pld_ir):
-        them = [f[f"view {k}"]["properties"] for k in range(len(h.views))]
-        much = [number(p.get("layer_opacity", [1])[0]) for p in them if number(p.get("visible", [1])[0])]
-        assert max(much) == 1 and len(much) < 3  # one of the two is always whole
-        met += len(much) == 2 and min(much) < 1
-    assert met >= len(h._met)
+    told, past = {}, [0]
+
+    def goes(name, to, seconds):
+        s.play(h.animate(run_time=seconds, rate_func=P.linear).set(turn=to)) if to is not None else s.wait(seconds)
+        past.append(past[-1] + round(seconds * fps))
+        told[name] = slice(*past[-2:])
+
+    goes("slowly", at + .2, 2)
+    goes("back into it", at + .3 * OVER, 1)
+    goes("on to the middle", at, .5)
+    goes("stands", None, .5)
+    goes("sways", at + .1 * OVER, .25), goes("sways back", at - .1 * OVER, .25), goes("sways on", at, .25)
+    goes("on", at - .2, .5)
+    goes("at once", at + .2, 2 / fps)
+    goes("stands there", None, .5)
+    goes("in a turn", at - .4, .5)
+    number = lambda v: float.fromhex(v) if isinstance(v, str) else float(v)  # noqa: E731
+    much = lambda p: number(p.get("layer_opacity", [1])[0]) * bool(number(p.get("visible", [1])[0]))  # noqa: E731
+    frames = [tuple(much(f[f"view {k}"]["properties"]) for k in (i, j)) for f in values(s, tmp_path, pld_ir)]
+    assert all(sum(f) == pytest.approx(1) for f in frames)  # and they are added, in a layer of their own
+    over = [n for n, f in enumerate(frames[told["slowly"]]) if min(f) > 0]
+    assert LASTS * fps * .6 < len(over) <= LASTS * fps + 1 and np.ptp(over) == len(over) - 1
+    assert frames[told["slowly"]][0] == (1, 0) and frames[told["slowly"]][-1] == (0, 1)
+    for name in ("on to the middle", "stands", "sways", "sways back", "sways on"):
+        assert set(frames[told[name]]) == {(0, 1)}, name  # the one it came from
+    assert set(frames[told["stands there"]]) == {(0, 1)} and (1, 0) in frames[told["on"]]
+    assert set(frames[told["in a turn"]]) == {(0, 1), (1, 0)}  # nobody sees both in a head that moves
 
 
 def test_a_head_of_shapes_without_hair_or_of_features_alone_changes_too() -> None:
@@ -184,7 +199,7 @@ def test_a_head_of_shapes_without_hair_or_of_features_alone_changes_too() -> Non
 
 def test_views_too_far_apart_to_say_what_is_the_same_change_at_once() -> None:
     h = P.Head(view(0), P.Face(ring((0, 0), 1, 1.3), round=((0, 0), 2, 2.6), view=3.14, neck=NECK))
-    assert h._met == [] and [len(v._next_views) for v in h.views] == [0, 0]
+    assert h._met == [] and [len(v._as.beside) for v in h.views] == [0, 0]
 
 
 def test_what_is_attached_to_a_place_on_it_goes_on_through_a_change(changed) -> None:
@@ -194,6 +209,24 @@ def test_what_is_attached_to_a_place_on_it_goes_on_through_a_change(changed) -> 
             before = changed[name].get_center()
             changed.set(turn=at + 1e-6)
             assert np.allclose(before, changed[name].get_center(), atol=2e-3), (at, name)
+
+
+@pytest.mark.parametrize("face", ["calm", "laughing", "surprised", "angry"])
+def test_a_shadow_knows_where_a_feature_comes_to_at_a_change(changed, face) -> None:
+    changed.set(face, look=(0, 0), nod=0, tilt=0)
+    for at, *both in changed._met:
+        changed.set(turn=at)
+        for k in both:
+            v = changed.views[k]
+            for part in ("mouth", "left brow", "right eye"):
+                if part not in v._as.pieces:
+                    continue
+                rings = [np.r_[ring, ring[:1]] for _, ring in v._by_itself((part, 0))]
+                on = [outline(h) for h, _, _, _, name in v._as.pieces[part] if h in v._drawn_on]
+                M, t = place_of(v)
+                on = (np.concatenate(on) - t) @ np.linalg.inv(M).T
+                assert any(within(1e-6 + on.mean(0) + .97 * (on - on.mean(0)), ring).all() for ring in rings), (at, part)
+    changed.set("calm")
 
 
 def test_half_a_mouth_is_the_near_half_of_a_whole_one() -> None:
@@ -211,7 +244,7 @@ def test_half_a_mouth_is_the_near_half_of_a_whole_one() -> None:
 def test_a_copy_goes_its_own_way(changed) -> None:
     changed.set(turn=0)
     twin = changed.copy().set(turn=1.05)
-    assert twin.views[1]._next_views[0].view is not changed.views[1]._next_views[0].view and twin.views[1]._next_views[0].view in twin.views
+    assert all(v._as.next(k).face in twin.views and v._as.face is v for v in twin.views for k in range(len(v._as.beside)))
     alone = head().set(turn=1.05)
     for a, b in zip(twin.views, alone.views):
         assert np.allclose(outline(a), outline(b), atol=1e-6)

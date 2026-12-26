@@ -47,8 +47,7 @@ def now(values, what: str, later: float = 0.0, instead: Mapping | None = None) -
 
     state = _script()
     ev = _reader()(what, state)
-    ev.later = later
-    ev.instead = instead or {}
+    ev.later, ev.instead = later, instead or {}
     a = np.asarray(values, dtype=object)
     try:
         with np.errstate(all="ignore"):
