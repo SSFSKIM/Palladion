@@ -1073,5 +1073,29 @@ TEST(SceneWorld, WithoutLightItsSurfacesAreThePlainOnes) {
   EXPECT_EQ(got->scene3->hash, want->scene3->hash);
 }
 
+TEST(SceneWorld, WithoutMaterialsASurfaceHasItsOneColourAndTheLampsStay) {
+  World lit_too;
+  lit_too.s.mesh(0);
+  lit_too.s.light();
+  const auto want = described(opened(lit_too, 2), 0);
+  ASSERT_TRUE(want && want->scene3);
+  EXPECT_EQ(without_materials(want), want);
+  auto worn = std::make_shared<FrameDescription>(*want);
+  auto surfaces = std::make_shared<Scene3>(*want->scene3);
+  BlockArray<Draw3> draws = surfaces->runs.at(0).run->draws;
+  draws.at(0).shader = std::make_shared<const ShaderCall>();
+  auto copied = std::make_shared<Copied>();
+  copied->params = {{0, 0, 0}};
+  draws.at(0).copied = copied;
+  surfaces->runs[0].run = make_run3(std::move(draws));
+  worn->scene3 = surfaces;
+  const auto got = without_materials(worn);
+  const Scene3::Placed& one = got->scene3->runs[0];
+  EXPECT_FALSE(one.run->shaded);
+  EXPECT_EQ(one.run->draws.at(0).shader, nullptr);
+  EXPECT_TRUE(one.run->draws.at(0).copied && one.run->draws.at(0).copied->params.empty()) << "no word of a shader that is gone";
+  EXPECT_EQ(got->scene3->lamps.size(), 1u);
+}
+
 }  // namespace
 }  // namespace palladion::scene::test
