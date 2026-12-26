@@ -64,7 +64,7 @@ std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagno
     ShaderCall& c = p.fixed;
     c.point = s.point();
     c.shader = std::uint32_t(row);
-    c.program = shader_program_hash(hash_of(s.source()), text(s.type_name()), hash_of(build->module_()), text(build->compiler()));
+    c.program = shader_program_hash(hash_of(s.source()), text(s.type_name()), hash_of(build->module_()), text(build->compiler()), eval::key_of(s.formula_key()));
     c.seed = shader_seed(hash_of(s.source()), text(s.type_name()));
     c.format = s.format(), c.width = s.width(), c.height = s.height();
     c.reach_unit = s.reach_unit();

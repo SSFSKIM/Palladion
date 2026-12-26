@@ -243,6 +243,66 @@ TEST(ShaderStage, WhatABodyIsMadeOfIsTriedInTheBody) {
   EXPECT_NE(unknown.find("how far the body reaches was not known"), unknown.npos) << unknown;
 }
 
+TEST(ShaderStage, AFormulaIsCompiledIntoTheCodeAndWhatItGoesByIsNot) {
+  const std::string text = R"(import palladion.shader;
+struct Tone : IFrameEffect {
+    struct Params { Formula1<float> tone; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) { return float4(c.rgb * p.tone.at(at.position.x), c.a); }
+};
+struct Vein : IMatter {
+    struct Params { Formula3<float> dark; };
+    static Matter at(Params p, InsidePoint at, uint seed) { return Matter(p.dark.at(at.place)); }
+};
+)";
+  // Two effects of one type, each with a function of its own: x * more + `of`, `more` the scene's.
+  const auto toned = [&](double more, double of, bool root = false) {
+    Film f;
+    for (const double by : {of, 2.0}) {
+      f.grade = f.s.shader(At::FrameEffect, "Tone", text);
+      ev::Builder b;
+      const auto x = b.param(0) * b.param(1), out = root ? sqrt(x) + b.constant(by) : x + b.constant(by);
+      f.s.shader_formula(f.grade, "tone", 1, b.graph, {out.id});
+      f.s.shader_value(f.grade, "tone.given", {more});
+      f.s.pkg->composition->effects.push_back(f.grade);
+    }
+    return f;
+  };
+  ir::Diagnostics d;
+  Film f = toned(0.5, 1);
+  const auto built = build(f, d);
+  ASSERT_TRUE(built) << said(d);
+  const auto c = ir::parse_container(built->file, ir::Verify::Full, d);
+  ASSERT_TRUE(c) << said(d);
+  const auto& rows = *c->package()->baked()->shaders();
+  ASSERT_EQ(rows.size(), 2u);
+  EXPECT_NE(ev::key_of(rows.Get(0)->formula_key()), ev::key_of(rows.Get(1)->formula_key()));
+  EXPECT_EQ(ev::baked_shader(*c->package(), f.grade), 1);
+  ASSERT_EQ(rows.Get(0)->fields()->size(), 1u);
+  EXPECT_EQ(rows.Get(0)->fields()->Get(0)->name()->str(), "tone.given");
+  // Another value of the scene's is tried with each, and no code is made; another number in the function makes one.
+  std::uint64_t before = jobs::detail::ShaderStage::asked();
+  Film moved = toned(0.75, 1);
+  ASSERT_TRUE(build(moved, d)) << said(d);
+  EXPECT_EQ(jobs::detail::ShaderStage::asked(), before + 2);
+  before = jobs::detail::ShaderStage::asked();
+  Film other = toned(0.75, 3);
+  ASSERT_TRUE(build(other, d)) << said(d);
+  EXPECT_EQ(jobs::detail::ShaderStage::asked(), before + 2);  // it is compiled and tried
+  // What the function cannot give where the shader asks is found, at the shader's line.
+  const std::string fault = refused(toned(0.75, 1, true));
+  EXPECT_NE(fault.find("look.slang:4"), fault.npos) << fault;
+  EXPECT_NE(fault.find("the square root of a negative number"), fault.npos) << fault;
+
+  Film carved;
+  carved.s.camera();
+  const std::uint32_t ball = carved.s.mesh(0), of = carved.s.shader(At::Matter, "Vein", text);
+  ev::Builder b;
+  const auto dark = b.param(0) * b.param(1);
+  carved.s.shader_formula(of, "dark", 3, b.graph, {dark.id});
+  carved.s.pkg->composition->nodes[ball]->kind.AsSurface()->shader = of;
+  EXPECT_TRUE(build(carved, d)) << said(d);
+}
+
 TEST(ShaderStage, AFaultIsToldWhereItIs) {
   const auto holds = [](const std::string& s, const std::string& what) { EXPECT_NE(s.find(what), s.npos) << "wanted: " << what << "\nsaid: " << s; };
   // The five parts of the checker, each at the shader's line.

@@ -80,7 +80,14 @@ constexpr struct {
 } kInsideFields[] = {{"at.seconds", 1, kInSeconds}, {"inside.way", 3, kInWay}, {"inside.light", 3, kInLight}};
 /// And of one that looks at its place or its width, how the surface that asks lies in the body at rest: three rows of a matrix (eval::AtRest).
 constexpr const char* kRestField = "inside.rest";
-inline bool engines(const wire::FieldT& f) { return f.name.find('.') != std::string::npos; }
+inline bool engines(const wire::FieldT& f) {
+  bool of = f.name == kRestField;
+  for (const auto& k : kInsideFields) of = of || f.name == k.name;
+  return of;
+}
+/// And of a shader with formulas, before those: what each is given, by the name of its field with this after it.
+constexpr const char* kGivenField = ".given";
+inline bool given(const wire::FieldT& f) { return f.name.ends_with(kGivenField); }
 
 struct Block {
   bool repeats = false, surface = false, painted = false, space = false, inside = false;
@@ -117,7 +124,17 @@ struct Kernel {
   bool repeats = false, sized = false;  // it is an IFramePasses or an IDataPasses; and an IPassSize
   bool placed = false;                  // an ILitAtPlace
   std::uint32_t seed = 0, reads = 0;    // a Matter's: its random numbers' source, and kReadsDepth
+  std::string formulas, asked;          // the code of its formulas, and the statements that give its Params theirs; or nothing (formula_code)
 };
+/// A field of Params that is a formula (palladion.shader's Formula1 to Formula4): which of the request's it is, or -1 where none is given.
+struct FormulaField {
+  std::string name, type;  // as Params declares it
+  int which = -1;
+  bool color = false;
+};
+/// Kernel's `formulas` and `asked`. The first exports what palladion.shader asks (PldFormulas): each wrapper is a module of its own and is
+/// linked with it by itself.
+void formula_code(Kernel& kernel, const std::vector<FormulaField>& fields, const std::vector<std::unique_ptr<wire::FormulaT>>& formulas);
 /// Of a type that states where its light is asked, the kernel that asks it (wrapper's `place`).
 constexpr const char* kPlaceKernel = "light_place.v1";
 const char* kernel_name(Point point, Format format, bool repeats);

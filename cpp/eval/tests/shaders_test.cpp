@@ -252,6 +252,59 @@ TEST(PackageShader, EachFieldIsGivenOnceInAsManyNumbersAsItsTypeHas) {
   }
 }
 
+TEST(PackageShader, AFormulaStandsByItself) {
+  // `change` made to the tint with a formula of two numbers that goes by one value of the scene; the row it is compiled into has that.
+  const auto said = [](const std::function<void(Look&, S::ShaderFormulaT&)>& change, bool other_code = false) {
+    Look l = look();
+    const auto give = [&](std::uint32_t takes, E out) {
+      auto f = std::make_unique<S::ShaderFormulaT>();
+      f->field = "way", f->takes = std::uint8_t(takes);
+      f->formula = std::make_unique<S::ExprRefT>();
+      f->formula->outputs = {out.id};
+      l.s.shader_of(l.effect).formulas.push_back(std::move(f));
+    };
+    give(2, l.s.b.param(0) * l.s.b.param(2) + l.s.b.param(1));
+    l.s.shader_value(l.effect, "way.given", {0.5});
+    change(l, *l.s.shader_of(l.effect).formulas[0]);
+    ir::Diagnostics d;
+    const std::vector<std::uint8_t> wire = l.s.wire();
+    auto pb = ir::PackageBuild::from_wire(wire, d);
+    if (pb && ir::validate_stage(*pb, d) && ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d) && ir::bake_stage(*pb, d) && ir::entity_stage(*pb, d)) {
+      auto types = kTypes;
+      types["Tint"].push_back(shader_field("way.given", T::Float));
+      add_shaders(*pb, types);
+      const std::vector<FieldFormula> of = formulas_of(*pb->view().composition(), l.effect);
+      EXPECT_EQ(of.at(0).given, 1u);
+      ir::Hash key = formula_key(of);
+      if (other_code) key.bytes[0] ^= 1;
+      const auto h = [&] { return std::make_unique<S::Hash256>(flatbuffers::span<const std::uint8_t, 32>(key.bytes.data(), 32)); };
+      pb->object().composition->nodes[l.effect]->kind.AsShader()->formula_key = h();
+      for (auto& row : pb->object().baked->shaders)
+        if (row->type_name == "Tint") row->formula_key = h();
+      pb->finish(d);
+    }
+    return messages(d);
+  };
+  EXPECT_EQ(said([](Look&, S::ShaderFormulaT&) {}), "");
+  EXPECT_NE(said([](Look&, S::ShaderFormulaT&) {}, true).find("its code was not built with"), std::string::npos);
+  struct Case {
+    std::function<void(Look&, S::ShaderFormulaT&)> change;
+    const char* says;
+  };
+  const Case cases[] = {
+      {[](Look&, S::ShaderFormulaT& f) { f.takes = 0; }, "0 arguments; it has 1 to 4"},
+      {[](Look&, S::ShaderFormulaT& f) { f.takes = 5; }, "5 arguments"},
+      {[](Look&, S::ShaderFormulaT& f) { f.formula->outputs.resize(5, f.formula->outputs[0]); }, "5 outputs"},
+      {[](Look&, S::ShaderFormulaT& f) { f.field = "ink"; }, "or as a formula"},
+      {[](Look& l, S::ShaderFormulaT& f) { f.formula->outputs = {(l.s.b.param(0) * l.s.b.time()).id}; }, "a Time leaf"},
+      {[](Look& l, S::ShaderFormulaT& f) { f.formula->outputs = {l.s.b.param(1026).id}; }, "more than 1024"},
+  };
+  for (const Case& c : cases) {
+    const std::string got = said(c.change);
+    EXPECT_NE(got.find(c.says), std::string::npos) << "wanted: " << c.says << "\nsaid: " << got;
+  }
+}
+
 TEST(PackageShader, ANumberOfTheSceneAsAFieldHoldsIt) {
   EXPECT_EQ(field_bits(T::Float, 0.5), 0x3f000000u);
   EXPECT_EQ(field_bits(T::Float, -0.0), 0u);

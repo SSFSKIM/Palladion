@@ -129,6 +129,48 @@ public struct Field3<T : IFieldValue> {
     public property float3 step { get { return grid.step; } }
 }
 
+// A rule that the script says once: a function of 1 to 4 numbers that it gives for this field, `way=lambda x, y, t: ...`, and by which
+// it may move things too. Asked where you like, as often as you like: p.way.at(float3(x, y, at.seconds)). What the function reads of the
+// scene, and the time, are as they are in the frame. T is float, float2, float3 or float4; [Color] is for one that gives colours.
+public struct Formula1<T : IFieldValue> {
+    internal FormulaCall call;
+    public __init(FormulaCall call) { this.call = call; }  // for the engine, as the next
+    public T at(float at) { return T.of(call.at(float4(at, 0.0, 0.0, 0.0))); }
+    public property bool given { get { return call.which >= 0; } }  // whether the script gives one: a field may be None
+}
+public struct Formula2<T : IFieldValue> {
+    internal FormulaCall call;
+    public __init(FormulaCall call) { this.call = call; }
+    public T at(float2 at) { return T.of(call.at(float4(at, 0.0, 0.0))); }
+    public property bool given { get { return call.which >= 0; } }
+}
+public struct Formula3<T : IFieldValue> {
+    internal FormulaCall call;
+    public __init(FormulaCall call) { this.call = call; }
+    public T at(float3 at) { return T.of(call.at(float4(at, 0.0))); }
+    public property bool given { get { return call.which >= 0; } }
+}
+public struct Formula4<T : IFieldValue> {
+    internal FormulaCall call;
+    public __init(FormulaCall call) { this.call = call; }
+    public T at(float4 at) { return T.of(call.at(at)); }
+    public property bool given { get { return call.which >= 0; } }
+}
+// For the engine: which of the shader's formulas, a number that the compiler knows. Their code is in the kernel round the author's type,
+// which this module is linked with (cpp/shaderc's wrapper.h): so nothing is left of the choice, and a formula can be handed on.
+public struct FormulaCall {
+    internal int which;
+    internal bool color;  // it gives sRGB-encoded colours
+    public __init(int which, bool color) { this.which = which, this.color = color; }
+    internal float4 at(float4 x) {
+        const float4 v = PldFormulas.at(which, x);
+        return color ? float4(linear(v.xyz), v.w) : v;
+    }
+}
+public interface IPldFormulas { static float4 at(int which, float4 x); }
+public struct PldNoFormulas : IPldFormulas { public static float4 at(int which, float4 x) { return 0.0; } }
+public extern struct PldFormulas : IPldFormulas = PldNoFormulas;
+
 // For the engine: a column at a frame's moment, between two of its samples (cpp/scene's description.h FieldForm). It is
 // mixed here and not by a sampler, whose weights have 8 bits: steps show as soon as a camera goes in.
 public struct FieldGrid {

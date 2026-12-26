@@ -231,6 +231,7 @@ class WalkPlan {
       if (t.name == "Column" && field == "formula") out.params = 2, out.of_row = true;  // the row, its author's number
       if (t.name == "Property" && field == "value") out.of_property = true;
       // Progress, the previous sample's components, elapsed seconds, the frame period (C3 AD13).
+      if (t.name == "ShaderFormula" && field == "formula") out.params = 4 + 1024;  // what it takes, then what it is given (shaders.cpp)
       if (t.name == "StepClip" && field == "step") out.params = 3, out.with_components = out.captures = true;
       t.fields.push_back(std::move(out));
     }

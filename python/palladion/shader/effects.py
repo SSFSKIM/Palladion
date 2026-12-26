@@ -21,7 +21,7 @@ from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold
 from palladion.theme.colors import Color, LiveColor, color
 
-from . import source
+from . import formula, source
 
 
 class ShaderSampler:
@@ -95,14 +95,19 @@ def _field_names(cls: str, file, type_name: str, values, given: dict) -> set:
     return set()
 
 
-def _reads_texture(made, type_name: str, name: str) -> bool:
-    """Whether `Params` declares the field as a Tex2D: of an array with two sides that is a table of one number a texel, and
-    else it is the rows of an array or of a matrix."""
+def _params(made, type_name: str) -> list[str]:
+    """What stands in the type's `Params`, without comments, in the file that has it."""
     for _, text in made:
         text = re.sub(r"//[^\n]*|/\*.*?\*/", " ", text, flags=re.S)
         if (of := _inside(rf"\bstruct\s+{type_name}\b[^{{;]*{{", text)) and (params := _inside(r"\bstruct\s+Params\b[^{;]*{", of)):
-            return re.search(rf"\bTex2D\s+(?:\w+\s*,\s*)*{name}\s*[;,=]", params) is not None
-    return False
+            return [params]
+    return []
+
+
+def _reads_texture(made, type_name: str, name: str) -> bool:
+    """Whether `Params` declares the field as a Tex2D: of an array with two sides that is a table of one number a texel, and
+    else it is the rows of an array or of a matrix."""
+    return any(re.search(rf"\bTex2D\s+(?:\w+\s*,\s*)*{name}\s*[;,=]", params) for params in _params(made, type_name))
 
 
 def _table(values: np.ndarray) -> FieldColumn:
@@ -139,7 +144,7 @@ class _Shader(Mobject):
         fields = {**(values or {}), **fields}
         site = call_site()[0]
         made = source.closure(source.found(file, f"{cls}'s first argument", site))
-        kinds, rows, reads, textures, samplers = {}, {}, {}, {}, {}
+        kinds, rows, reads, textures, samplers, formulas, moved = {}, {}, {}, {}, {}, {}, []
         for name, value in fields.items():
             what = f"{cls}({name}=...)"
             if isinstance(value, ShaderTexture):
@@ -159,15 +164,20 @@ class _Shader(Mobject):
             elif name == "lamps" and any(isinstance(n, Light) or isinstance(n, Mobject) and isinstance(n.node, Light) for n in (value if isinstance(value, (list, tuple)) else [value])):
                 raise TypeError(f"{what}: {type_name} declares a field `lamps` of its own, so this is that field's value and no lamp. For the lamps "
                                 "that it is told of give the field in values={'lamps': ...}: beside it lamps= is the engine's word; or rename the field")
+            elif callable(value) and not isinstance(value, (type, Mobject, Expr)):
+                formulas[name] = formula.traced(value, what, formula.declared(_params(made, type_name), name))
+                moved += [_Row(f"{name}.given", k, (v,)).node for k, v in enumerate(formulas[name].given)]
+            elif value is None and formula.declared(_params(made, type_name), name):
+                formulas[name] = None  # not given: `p.way.given` is false
             else:
                 kinds[name], given = _rows(value, what)
                 rows[name] = tuple(_Row(name, k, r) for k, r in enumerate(given))
-        given = [r.node for of in rows.values() for r in of]
+        given = [*(r.node for of in rows.values() for r in of), *moved]
         if clock and any(re.search(r"\bseconds\b", re.sub(r"//[^\n]*|/\*.*?\*/", " ", text, flags=re.S)) for _, text in made):
             given.append(_Row("at.seconds", 0, (time(),)).node)  # package.fbs, BakedShader.fields
         super().__init__(Shader(made, type_name, *given, textures=textures,
-                                samplers=samplers, key=key, type_name=cls, label=type_name, **core))
-        self.__dict__.update(_kinds=kinds, _reads=reads, fields=rows)
+                                samplers=samplers, formulas={k: (f.takes, f.outputs) for k, f in formulas.items() if f is not None}, key=key, type_name=cls, label=type_name, **core))
+        self.__dict__.update(_kinds=kinds, _reads=reads, _formulas=tuple(formulas), fields=rows)
         self.node._from = self  # of a surface's node, the material an author gave it
 
     # The reach of an effect: the node's own value (`tracker.py`).
@@ -188,6 +198,7 @@ class _Shader(Mobject):
         if name not in self.fields:
             held = name in self.node.textures or name in self.node.samplers
             raise AttributeError(f"{self!r} has no field {name!r} of numbers" + (
+                ": it is a function, which your script has and may call itself" if name in self._formulas else
                 ": it is a texture or a sampler, which the shader alone reads" if held else
                 f"; it was given {', '.join(self.fields) or 'none'}"), name=name, obj=self)
         got = [r.get_value() for r in self.fields[name]]
@@ -195,7 +206,7 @@ class _Shader(Mobject):
         return LiveColor(got[0][:3]) if kind == "colour" else got if kind == "rows" else got[0]
 
     def __getattr__(self, name: str):
-        if name in self.__dict__.get("fields", ()):
+        if name in self.__dict__.get("fields", ()) or name in self.__dict__.get("_formulas", ()):
             return self.value(name)
         return super().__getattr__(name)
 
@@ -222,6 +233,9 @@ class _Shader(Mobject):
     def _set_field(self, name: str, value) -> None:
         what = f"set({name}=...)"
         if name not in self.fields:
+            if name in self._formulas:
+                raise ValueError(f"{what}: a function holds for the whole film. Let it go by what moves, a ValueTracker's `get_value()` or another "
+                                 "field's value, and move that")
             if name in self.node.textures or name in self.node.samplers:
                 raise ValueError(f"{what}: a texture and a sampler hold for the whole film; give them where the "
                                  f"{type(self).__name__} is made, and mix two textures in the shader by a number")
@@ -276,7 +290,7 @@ class ShaderEffect(_Shader):
 
     Each field of the type's `Params` is given by its name, also where that is a word of the engine's own, such as `reach`: the field goes
     first, and the engine's word is meant only where the field is given in `values={"reach": ...}`. A field takes a number, a colour, a vector (up to 4 numbers), a matrix or an
-    array (its rows), a picture (its path, or a height x width x 4 array of uint8), a table of numbers (an array of floats, height x
+    array (its rows), a function (`way=lambda x, y, t: ...`, which the shader asks as a Formula3), a picture (its path, or a height x width x 4 array of uint8), a table of numbers (an array of floats, height x
     width x 1 to 4), a `ShaderTexture` or a `ShaderSampler`.
     `grade.amount` reads one as it changes, for another object's expression, `grade.value("width")` one whose name every
     object has; one that holds numbers can move, a picture can't.
@@ -407,6 +421,31 @@ class ShaderMatter(_Shader):
         self.__dict__.update(finest=None if finest is None else float(finest), _own=_leaves_color([text for _, text in self.node.source], type_name))
 
     _bounces = ShaderMaterial._bounces
+
+
+_MATTER = Path(__file__).with_name("matter.slang")
+
+
+def matter_by(color=None, way=None, light=None, *, finest: float | None = None, key: str | None = None) -> ShaderMatter:
+    """What a body is made of by functions of a place in it, `(x, y, z)` in metres from its middle at rest, or `(x, y, z, depth)` with how
+    deep it lies below the skin: its colour, how far light goes in it, one number or one for each channel, and the light that it sends.
+    What isn't given is as the body states it."""
+    def of_place(fn, name: str):
+        if fn is None:
+            return None
+        what = f"{name}=..."
+        if not callable(fn):
+            raise TypeError(f"{what}: a function of x, y, z, in metres of the body, not {type(fn).__name__}; what holds for the whole body is stated of the body")
+        takes = formula.arguments(fn, what, None)
+        if takes not in (3, 4):
+            raise TypeError(f"{what}: a function of x, y, z, or of x, y, z and depth, not of {takes} argument{'s' * (takes != 1)}")
+        return fn if takes == 4 else lambda x, y, z, depth: fn(x, y, z)
+
+    if color is way is light is None:
+        raise ValueError("a matter by formula has a function for its color, its way or its light")
+    of = ShaderMatter(_MATTER, "ByFormula", finest=finest, key=key, values={k: of_place(f, k) for k, f in {"color": color, "way": way, "light": light}.items()})
+    of.__dict__["_own"] = color is None
+    return of
 
 
 def _said_by(text: str, type_name: str, interfaces: str) -> str:

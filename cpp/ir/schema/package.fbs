@@ -856,6 +856,17 @@ table ShaderSampler {
   wrap_v:TextureWrap (id: 3);
 }
 
+/// A field of a shader's Params that is a formula of the shader's own arguments (palladion.shader's Formula1 to Formula4): the rule by
+/// which the scene's things go too, so that it is said once. `formula` gives 1 to 4 numbers, of Param 0 to `takes` - 1, which are what the
+/// shader asks it at, in order. It reads nothing of the scene: what of it changes with time or with other nodes are its Params from
+/// `takes` on, values of the shader as any other, which ShaderValue children give by the name `<field>.given`, element by element. So
+/// they are worked out once a frame, in 64 bits, and the formula is one text whatever they do.
+table ShaderFormula {
+  field:string (id: 0);
+  takes:ubyte (id: 1);     // 1 to 4
+  formula:ExprRef (id: 2);
+}
+
 /// A shader the package brings with it, with the values it is called with: the type `type_name` of `source`. It is a
 /// definition as a gradient is: it draws nothing of its own, and only what names it uses it (Composition.effects; a field of
 /// another shader; Surface.shader). Its ShaderValue children give the fields of the type's Params that are numbers; and of a Matter
@@ -881,6 +892,8 @@ table Shader {
   /// Of a PaintedSurface the Light nodes, each a Directional, a Rectangle or a Ball, of which it is told apart; as many as its type
   /// says. Else none.
   lamps:[uint] (id: 9);
+  formulas:[ShaderFormula] (id: 10);  // by field, unique; a field of that kind without one is not given
+  formula_key:Hash256 (id: 11);       // of `formulas`, by which its row in Baked.shaders is found: the build's; absent for none
 }
 
 /// The value of a field of a shader's Params, or of one element of a field that is a matrix or an array: `m[element]`, a
@@ -2386,14 +2399,14 @@ table ShaderCode {
   code:ResourceRef (id: 3);  // a ShaderBinary
 }
 
-/// What the build makes of a shader's source, one for each source and type the scene's Shader nodes name, in the order
-/// of the first node that names it.
+/// What the build makes of a shader's source, one for each source, type and formulas the scene's Shader nodes name, in the order
+/// of the first node that names it. A formula is compiled into the code that asks it.
 table BakedShader {
   source:ResourceRef (id: 0);
   type_name:string (id: 1);
   point:ShaderPoint (id: 2);
   /// As Params declares them. After them, of a Matter, what its code looks at of what isn't in Params, by names with a dot:
-  /// `at.seconds`, a ShaderValue's; `inside.way` and `inside.light`, which whoever asks gives as the body states them.
+  /// `at.seconds`, a ShaderValue's; and before those of any shader what its formulas are given, `<field>.given`. `inside.way` and `inside.light`, which whoever asks gives as the body states them.
   fields:[ShaderField] (id: 3);
   reads:uint (id: 4);            // the type's `reads`, where its point has it; of a PaintedSurface from bit 16 on what of the
                                  // light its code looks at: together, open, around, rest, highlight, shine; of a Matter whether it
@@ -2409,6 +2422,7 @@ table BakedShader {
   /// then follows from the source, the values and the size of what is made, and enters a frame key as those three do.
   passes:ResourceRef (id: 8);    // a ShaderBinary
   lamps:ubyte (id: 9);           // of a PaintedSurface, how many lamps the type is told of apart, to 4
+  formula_key:Hash256 (id: 10);  // Shader.formula_key
 }
 
 /// What compiled the package's shaders. `module` and `compiler` are in every frame key of a frame that a shader draws, as

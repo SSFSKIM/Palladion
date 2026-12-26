@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "palladion/eval/expr_graph.h"
 #include "palladion/ir/diagnostics.h"
 #include "palladion/ir/schema.h"
 
@@ -20,6 +21,24 @@ bool check_shaders(const schema::ScenePackage& package, ir::Diagnostics& diagnos
 
 /// The place in Baked.shaders of what the build made of Shader node `node`'s source, or -1.
 std::int64_t baked_shader(const schema::ScenePackage& package, std::uint32_t node);
+
+/// A formula that a scene gives a field of a shader (package.fbs ShaderFormula), by itself: `graph` has what `outputs` reach. Of its Params
+/// the first `takes` are what the shader asks it at, and the `given` after those values of the shader, `<field>.given`.
+struct FieldFormula {
+  std::string field;
+  std::uint32_t takes = 0, given = 0;
+  Graph graph;
+  std::vector<std::uint32_t> outputs;
+};
+/// Those of Shader node `node`, in its order. The package has passed check_shaders, or this is what that asks of it.
+std::vector<FieldFormula> formulas_of(const schema::Composition& composition, std::uint32_t node);
+/// H("palladion.eval.shader-formulas.v1", each formula): Shader.formula_key, zero for none. The number goes up with what
+/// cpp/render/expr's emit_slang writes for a formula.
+ir::Hash formula_key(const std::vector<FieldFormula>& formulas);
+/// A Hash256 of the record, zero where it is absent.
+ir::Hash key_of(const schema::Hash256* h);
+/// What a formula's values are named by, after its field (BakedShader.fields).
+inline constexpr const char* kGivenField = ".given";
 
 /// The Shader nodes that `Composition.effects` and the surfaces lead to, themselves and through the textures they read, each
 /// after those it reads. The package has passed check_shaders.

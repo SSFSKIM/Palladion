@@ -4,6 +4,10 @@ namespace palladion.shaderc.wire;
 
 table File { path:string; text:string; }
 
+/// A formula that the scene gives a field of Params (package.fbs ShaderFormula), as a Slang function's body: of `float4 x`, and of
+/// pldGiven, which holds what all of the request's formulas are given, one's after another's.
+table Formula { field:string; takes:ubyte; gives:ubyte; given:uint; body:string; }
+
 table Compile {
   files:[File];        // first the one that holds the type
   type_name:string;
@@ -17,6 +21,7 @@ table Compile {
   matter:bool;         // what a body is made of
   asks:uint = 1;       // then: which of the kernels that ask it are to be made, a bit for each of wrapper.h's kAskers
   seed:uint;           // and its random numbers' source, which is in the code (scene/hashes.h, shader_seed)
+  formulas:[Formula];  // for each field of Params that is a formula and is given
 }
 
 table Field {

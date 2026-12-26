@@ -416,10 +416,11 @@ Hash finish_hash(const Finish& f, Bytes* preimage) {
 }
 
 Hash shader_program_hash(const Hash& source, std::string_view type_name, const Hash& module, std::string_view compiler,
-                         Bytes* preimage) {
+                         const Hash& formulas, Bytes* preimage) {
   Encoder e(kShaderProgramDomain, preimage);
   e.hash(source).count(type_name).raw(type_name.data(), type_name.size());
   e.hash(module).count(compiler).raw(compiler.data(), compiler.size());
+  if (!formulas.is_zero()) e.hash(formulas);
   return e.done();
 }
 

@@ -43,7 +43,8 @@ class ShaderValue(Tracker):
 class Shader(Tracker):
     """The type `type_of` of `source` (pairs of a path and its text, the type's own file first), called with its
     ShaderValue children, `textures` (by field: another Shader that makes one, a Footage, a column of a SampledField, or pixels, height
-    by width by 4 bytes of encoded sRGB and straight alpha) and `samplers` (by field). With a `size` it makes a texture, and with `material` it is
+    by width by 4 bytes of encoded sRGB and straight alpha) and `samplers` (by field), and `formulas` (by field: how many numbers it takes, and its outputs over them and what the field's own
+    ShaderValues, `<field>.given`, give). With a `size` it makes a texture, and with `material` it is
     what surfaces are made of, a painted one told apart of `lamps`, Light nodes; with `matter` what a body is made of inside, with
     `space` it draws something in space (Density); else it is done to a picture, and `value` is then its reach, where it states one, in
     `reach_unit`."""
@@ -52,11 +53,12 @@ class Shader(Tracker):
     value = Prop(P.ShaderReach, 1)
 
     def __init__(self, source: tuple, type_of: str, *values: ShaderValue, textures: dict | None = None,
-                 samplers: dict | None = None, size: tuple[int, int] | None = None, material: bool = False, space: bool = False, matter: bool = False, lamps=(),
+                 samplers: dict | None = None, formulas: dict | None = None, size: tuple[int, int] | None = None, material: bool = False, space: bool = False, matter: bool = False, lamps=(),
                  reach_unit: int = fb.ReachUnit.Frame, **kw):
         super().__init__(*values, **kw)
         self.source, self.type_of = tuple(source), type_of
         self.textures, self.samplers = dict(textures or {}), dict(samplers or {})
+        self.formulas = dict(formulas or {})
         self.size, self.material, self.space, self.matter, self.reach_unit = size, material, space, matter, reach_unit
         self.lamps = tuple(lamps)
 
@@ -146,6 +148,15 @@ def write(emitter, n) -> tuple[int, int]:
         fb.ShaderSamplerAddWrapU(b, s.wrap_u)
         fb.ShaderSamplerAddWrapV(b, s.wrap_v)
         samplers.append(fb.ShaderSamplerEnd(b))
+    formulas = []
+    for name, (takes, outputs) in n.formulas.items():
+        field, ref = emitter.string(name), emitter.expr_ref(outputs)
+        fb.ShaderFormulaStart(b)
+        fb.ShaderFormulaAddField(b, field)
+        fb.ShaderFormulaAddTakes(b, takes)
+        fb.ShaderFormulaAddFormula(b, ref)
+        formulas.append(fb.ShaderFormulaEnd(b))
+    formulas = emitter.vector(fb.ShaderStartFormulasVector, formulas) if formulas else None
     textures = emitter.vector(fb.ShaderStartTexturesVector, textures) if textures else None
     samplers = emitter.vector(fb.ShaderStartSamplersVector, samplers) if samplers else None
     lamps = None
@@ -166,6 +177,8 @@ def write(emitter, n) -> tuple[int, int]:
         fb.ShaderAddTextures(b, textures)
     if samplers is not None:
         fb.ShaderAddSamplers(b, samplers)
+    if formulas is not None:
+        fb.ShaderAddFormulas(b, formulas)
     if n.size is not None:
         fb.ShaderAddWidth(b, n.size[0])
         fb.ShaderAddHeight(b, n.size[1])

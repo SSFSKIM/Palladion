@@ -403,6 +403,24 @@ struct Package : Scene {
     base(i, S::PropertyId::ShaderElement, constant(value));
     return i;
   }
+  /// `graph`'s outputs as the formula `field` of `shader`, over its Params: the first `takes` what the shader asks it at. A Time in it is
+  /// the Param `takes`, for which the scene gives `<field>.given`.
+  void shader_formula(std::uint32_t shader, const std::string& field, std::uint32_t takes, const Graph& graph, std::vector<std::uint32_t> outputs) {
+    const auto before = std::uint32_t(b.graph.nodes.size());
+    for (ExprNode n : graph.nodes) {
+      for (std::uint32_t* o : {&n.a, &n.b, &n.c})
+        if (*o != kNone) *o += before;
+      for (std::uint32_t& o : n.args) o += before;
+      if (n.op == ExprOp::Time) n.op = ExprOp::Param, n.index = takes;
+      b.graph.nodes.push_back(std::move(n));
+    }
+    for (std::uint32_t& o : outputs) o += before;
+    auto f = std::make_unique<S::ShaderFormulaT>();
+    f->field = field, f->takes = std::uint8_t(takes);
+    f->formula = std::make_unique<S::ExprRefT>();
+    f->formula->outputs = std::move(outputs);
+    shader_of(shader).formulas.push_back(std::move(f));
+  }
   /// The texture `field` of `shader`, from an image, or from what node `made` makes.
   void shader_texture(std::uint32_t shader, const std::string& field, std::vector<std::uint8_t> image, std::uint32_t made = 0xFFFFFFFFu) {
     auto t = std::make_unique<S::ShaderTextureT>();

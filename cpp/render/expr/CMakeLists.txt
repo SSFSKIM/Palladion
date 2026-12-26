@@ -4,7 +4,7 @@
 # them (pld_render_expr, which adds the RHI), and the compute pre-pass that runs either
 # evaluator through the RHI (pld_render_expr_gpu).
 pld_library(pld_render_expr_core
-  SOURCES src/lowering.cpp src/columns.cpp src/tape.cpp src/tape_cpu.cpp src/codegen.cpp src/emit_msl.cpp src/emit_spirv.cpp
+  SOURCES src/lowering.cpp src/columns.cpp src/tape.cpp src/tape_cpu.cpp src/codegen.cpp src/emit_msl.cpp src/emit_slang.cpp src/emit_spirv.cpp
   PUBLIC_DEPS pld_eval)
 # The walker's interface (src/codegen.h), for targets that write a kernel through it.
 target_include_directories(pld_render_expr_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")

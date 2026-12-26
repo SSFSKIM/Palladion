@@ -419,6 +419,52 @@ TEST(Shaderc, AValueNeverSetIsRefusedWhereAnythingHangsOnIt) {
   EXPECT_EQ(says("float3 v; const bool set = at.pixel.x < 300; if (set) v = c.rgb * p.x;\n return set && v.x > 0.5 ? c : c * 0.5;"), "");
 }
 
+TEST(Shaderc, AFormulaOfTheScriptsIsPartOfTheCode) {
+  const auto asks = [](std::string text, std::vector<std::array<std::string, 5>> of) {  // field, takes, gives, given, body
+    auto q = compile(std::move(text), "E", false, true);
+    for (const auto& [field, takes, gives, given, body] : of) {
+      auto f = std::make_unique<wire::FormulaT>();
+      f->field = field, f->takes = std::uint32_t(std::stoi(takes)), f->gives = std::uint32_t(std::stoi(gives)), f->given = std::uint32_t(std::stoi(given)), f->body = body;
+      q.compile->formulas.push_back(std::move(f));
+    }
+    return client().ask(q);
+  };
+  const std::string way = "    return float4(x.x * pldGiven[0], x.y, 0.0, 0.0);\n", asked = "return float4(c.rgb * p.way.at(at.position).x + p.x, c.a);";
+  const auto r = asks(effect(asked, "Formula2<float2> way; float x;"), {{"way", "2", "2", "1", way}});
+  ASSERT_TRUE(r->compiled);
+  EXPECT_EQ(said(r->compiled->messages), "");
+  ASSERT_EQ(r->compiled->fields.size(), 2u);  // the formula itself is no value; what it is given is one
+  EXPECT_EQ(r->compiled->fields[1]->name, "way.given");
+  EXPECT_EQ(r->compiled->codes.size(), 2u);
+  // The trial runs through it, and tells what comes of it at the author's line.
+  const auto tried = client().ask(check(*r->compiled, {bits(1), bits(1)}));
+  EXPECT_EQ(said(tried->checked->messages), "");
+  const auto bad = asks(effect(asked, "Formula2<float2> way; float x;"), {{"way", "2", "2", "1", "    return float4(log(-1.0 - abs(x.x)) * pldGiven[0]);\n"}});
+  const std::string fault = said(client().ask(check(*bad->compiled, {bits(1), bits(1)}))->checked->messages);
+  EXPECT_NE(fault.find("look.slang:5"), fault.npos) << fault;
+
+  struct Case {
+    std::string fields, body;
+    std::vector<std::array<std::string, 5>> of;
+    const char* says;
+  };
+  const Case cases[] = {
+      {"Formula3<float> way;", "return p.way.at(0.0);", {{"way", "2", "1", "0", "    return x;\n"}}, "takes 2 numbers and gives 1: a Formula2<float>"},
+      {"float way;", "return p.way;", {{"way", "2", "1", "0", "    return x;\n"}}, "is given a function, and is none: a Formula2<float> is"},
+      {"float x;", "return p.x;", {{"way", "2", "3", "0", "    return x;\n"}}, "Params has no field \"way\""},
+      {"Formula1<float> way[2];", "return p.way[0].at(0.0);", {}, "not an array's"},
+      {"[Color] Formula1<float> way;", "return p.way.at(0.0);", {{"way", "1", "1", "0", "    return x;\n"}}, "[Color] is for"},
+      {"Formula1<float> way;", "return p.way.at(0.0);", {}, "gives no function for it"},
+      {"Formula1<float> way;", "return p.way.given ? p.way.at(0.0) : 1.0;", {}, ""},
+  };
+  for (const Case& c : cases) {
+    const auto got = asks(effect(c.body, c.fields), c.of);
+    const std::string all = said(got->compiled->messages);
+    if (*c.says) EXPECT_NE(all.find(c.says), all.npos) << c.fields << "\n" << all;
+    else EXPECT_EQ(all, "") << c.fields;
+  }
+}
+
 TEST(Shaderc, AFileIsToldByItsPath) {
   // Two files of one name, and one named as the engine's module is.
   wire::RequestT q = compile("import palladion.shader;\nimport a.shader;\nimport b.shader;\nstruct E : IFrameEffect {\n struct Params { float x; };\n static float4 eval(Params p, FramePoint at, float4 c, uint seed) { return first(c) * second(p.x); }\n};\n", "E");

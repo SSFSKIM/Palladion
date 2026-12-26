@@ -277,7 +277,7 @@ class Job {
         }
       }
       const std::string of = full_name(t);
-      constexpr const char* kinds = "a field is float, int, uint, bool, a vector or matrix of them, an array of those, a Tex2D, a Tex2DUint, a Sampler, or numbers on a grid: a Field1, Field2 or Field3";
+      constexpr const char* kinds = "a field is float, int, uint, bool, a vector or matrix of them, an array of those, a Tex2D, a Tex2DUint, a Sampler, or numbers on a grid, a Field1, Field2 or Field3, or a function of the script's: a Formula1 to Formula4";
       if (std::smatch grid; std::regex_match(of, grid, std::regex("(?:shader\\.)?Field([123])<\\s*(float|vector<float,\\s*([234])>)\\s*>"))) {
         f->type = std::uint8_t(kField1 + (grid[1].str()[0] - '1'));
         f->size = std::uint8_t(grid[3].matched ? grid[3].str()[0] - '0' : 1);
@@ -287,6 +287,29 @@ class Job {
         }
         if (v->getUserAttributeCount()) refuse("[Color] and [Range] are not for numbers on a grid: a column of colours arrives as light by itself");
         out_->fields.push_back(std::move(f)), tables_.emplace_back();
+        continue;
+      }
+      if (std::smatch rule; std::regex_match(of, rule, std::regex("(?:shader\\.)?Formula([1-4])<\\s*(float|vector<float,\\s*([234])>)\\s*>"))) {
+        const int takes = rule[1].str()[0] - '0', gives = rule[3].matched ? rule[3].str()[0] - '0' : 1;
+        if (elements > 1 || t != v->getType()) {
+          refuse("a formula is a field of its own, not an array's");
+          continue;
+        }
+        FormulaField field{f->name, "Formula" + rule[1].str() + "<float" + (gives > 1 ? std::to_string(gives) : "") + ">"};
+        for (unsigned a = 0; a < v->getUserAttributeCount(); ++a)
+          if (std::string_view(v->getUserAttributeByIndex(a)->getName()) == "Color" && gives >= 3) field.color = true;
+          else refuse("[Color] is for one that gives a float3 or a float4, and [Range] is for numbers");
+        const auto given = std::ranges::find(q_.formulas, f->name, [](const auto& x) { return x->field; });
+        if (given != q_.formulas.end()) {
+          field.which = int(given - q_.formulas.begin());
+          const auto counted = [](int n) { return std::to_string(n) + (n == 1 ? " number" : " numbers"); };
+          if ((*given)->takes != takes || (*given)->gives != gives)
+            refuse("the function that the script gives takes " + counted((*given)->takes) + " and gives " + std::to_string((*given)->gives) + ": a Formula" + std::to_string((*given)->takes) + "<float" + ((*given)->gives > 1 ? std::to_string((*given)->gives) : "") + ">");
+        }
+        // One that is None in the script gives 0, so a shader that never asks whether it has it meant to have it.
+        else if (const std::regex asks("\\b" + f->name + "\\s*\\.\\s*given\\b"); std::ranges::none_of(q_.files, [&](const auto& x) { return std::regex_search(x->text, asks); }))
+          refuse("the script gives no function for it; where that is meant, the shader asks `p." + f->name + ".given` first");
+        formulas_.push_back(std::move(field));
         continue;
       }
       Table table;
@@ -327,6 +350,18 @@ class Job {
       }
       out_->fields.push_back(std::move(f)), tables_.push_back(table);
     }
+    for (const auto& g : q_.formulas) {
+      if (std::ranges::none_of(formulas_, [&](const FormulaField& f) { return f.name == g->field; })) {
+        const auto is = std::ranges::find(out_->fields, g->field, [](const auto& f) { return f->name; });
+        ok = say(is == out_->fields.end() ? "Params has no field \"" + g->field + "\", for which the script gives a function"
+                                          : "Params' field \"" + g->field + "\" is given a function, and is none: a Formula" + std::to_string(g->takes) + "<float" + (g->gives > 1 ? std::to_string(g->gives) : "") + "> is",
+                 main_, field_line(g->field));
+      }
+      if (!g->given) continue;
+      auto f = std::make_unique<wire::FieldT>();
+      f->name = g->field + kGivenField, f->type = kFloat, f->elements = g->given;
+      out_->fields.push_back(std::move(f)), tables_.emplace_back();
+    }
     return ok;
   }
 
@@ -341,7 +376,8 @@ class Job {
   enum class Of { Near, Far, Passes, Place, PlaceFar, Asker };
   ComPtr<slang::IComponentType> linked(Of of, std::size_t asker = 0) {
     const bool place = of == Of::Place || of == Of::PlaceFar, far = of == Of::Far || of == Of::PlaceFar || of == Of::Asker, in_place = far && !in_place_.empty();
-    const Kernel kernel{point_, format_, in_place ? in_place_ : main_, q_.type_name, q_.frame_height, repeats_, sized_, placed_, q_.seed, out_->reads};
+    Kernel kernel{point_, format_, in_place ? in_place_ : main_, q_.type_name, q_.frame_height, repeats_, sized_, placed_, q_.seed, out_->reads, {}, {}};
+    formula_code(kernel, formulas_, q_.formulas);
     const std::string text = of == Of::Passes ? passes_wrapper(kernel, out_->fields, tables_) : of == Of::Asker ? kAskers[asker].wrapper(kernel, out_->fields, tables_) : point_ == kMatter ? matter_wrapper(kernel, out_->fields, tables_) : place ? place_wrapper(kernel, out_->fields, tables_, far) : wrapper(kernel, out_->fields, tables_, far);
     static constexpr const char* names[] = {"near", "far", "passes", "place", "place_far", "asker"};
     const std::string name = names[int(of)] + (of == Of::Asker ? std::to_string(asker) : "") + (in_place ? "_in_place" : "");
@@ -871,6 +907,7 @@ class Job {
   Format format_ = kHalf4;
   bool repeats_ = false, sized_ = false, placed_ = false;
   std::vector<Table> tables_;  // by field
+  std::vector<FormulaField> formulas_;
   std::string in_place_;       // the module of in_place(), or none
   std::size_t params_from_ = 0, params_to_ = 0;  // the braces of Params in the author's text, once in_place() has looked
 };
