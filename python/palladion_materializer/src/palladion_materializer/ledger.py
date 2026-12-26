@@ -128,7 +128,7 @@ CREATE TABLE IF NOT EXISTS declared (
   -- what each asset of a project was declared as, by the bytes of the declaring script and the scene that read it:
   -- one script that says two things to two scenes would buy one asset twice
   project TEXT NOT NULL, scene TEXT NOT NULL, script TEXT NOT NULL, asset TEXT NOT NULL,
-  request_hash TEXT NOT NULL, by TEXT NOT NULL, PRIMARY KEY (project, scene, script, asset)
+  said TEXT NOT NULL, by TEXT NOT NULL, PRIMARY KEY (project, scene, script, asset)
 );
 """
 
@@ -690,16 +690,16 @@ class Ledger:
 
     # --- records --------------------------------------------------------------------
 
-    def declare(self, project: str, scene: str, script: str, by: str, requests: Mapping[str, str]) -> dict[str, str]:
-        """Records what the project's script, by its bytes, declares when ``by`` reads it; returns the assets that it
+    def declare(self, project: str, scene: str, script: str, by: str, said: Mapping[str, str]) -> dict[str, str]:
+        """Records what the project's script, by its bytes, says of each asset (a digest) when ``by`` reads it; returns the assets that it
         declared otherwise to another scene, each with that scene."""
         with self.tx() as db:
             other = {}
-            for asset, rhash in requests.items():
-                db.execute("INSERT OR IGNORE INTO declared VALUES (?,?,?,?,?,?)", (project, scene, script, asset, rhash, by))
-                was, who = db.execute("SELECT request_hash, by FROM declared WHERE project=? AND scene=? AND script=? AND asset=?",
+            for asset, what in said.items():
+                db.execute("INSERT OR IGNORE INTO declared VALUES (?,?,?,?,?,?)", (project, scene, script, asset, what, by))
+                was, who = db.execute("SELECT said, by FROM declared WHERE project=? AND scene=? AND script=? AND asset=?",
                                       (project, scene, script, asset)).fetchone()
-                if was != rhash:
+                if was != what:
                     other[asset] = who
             return other
 

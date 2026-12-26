@@ -159,7 +159,9 @@ def _conditioning(ck: Checker, entry: dict) -> None:
         # A picture that went as it was (to a mesh, a skeleton, a texture) has no size of its own here.
         image = want["role"] in caps.IMAGE_ROLES and (entry["kind"] not in caps.SOLID_KINDS or want["kind"] == "render")
         ck.obj(pin, w, required=("role", "kind", "key", "blob") + (("width", "height") if image else ()),
-               optional=("frame", "index") if want["kind"] == "render" else ())
+               optional=("frame", "index") if want["kind"] == "render" else ("container",) if not image else ())
+        if "container" in pin:
+            ck.enum(pin["container"], f"{w}.container", (files.CONTAINER,))
         if (pin["role"], pin["kind"]) != (want["role"], want["kind"]):
             raise ck.fail(w, f"pin is {pin['role']}/{pin['kind']}, request has {want['role']}/{want['kind']}")
         ck.string(pin["key"], f"{w}.key")
@@ -320,13 +322,16 @@ def named_blobs(entry: Mapping[str, Any]) -> set[str]:
     ids = {entry["blob"]}
     if entry["kind"] == "speech":
         ids.add(entry["speech"]["alignment_blob"])
-    elif entry["kind"] == made.KIND:
-        ids.update(i["blob"] for i in entry["inputs"])
-        if entry["sheet"] is not None:
-            ids.add(entry["sheet"])
-    else:
-        ids.update(pin["blob"] for pin in entry["conditioning"])
-    return ids
+    elif entry.get("sheet") is not None:
+        ids.add(entry["sheet"])
+    return ids | {pin["blob"] for pin in pins_of(entry)}
+
+
+def pins_of(entry: Mapping[str, Any]) -> list[dict]:
+    """The frozen inputs that an entry names: what it was made from, and what it was kept for (``accepted``)."""
+    if entry["kind"] == made.KIND:
+        return [i for held in (entry, *entry.get("accepted", ())) for i in held["inputs"]]
+    return list(entry.get("conditioning", ()))
 
 
 # --- the directory ------------------------------------------------------------------

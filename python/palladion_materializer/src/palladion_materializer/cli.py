@@ -213,7 +213,7 @@ def _command(args: argparse.Namespace, m: Materializer) -> int:
         items = m.plan(manifest, _lock_dir(args, manifest))
         _out(args, items, "\n".join(
             f"{i['id']:32} {i['status']:20} would {i['would']}"
-            + (f" {i['tier']} attempt {i['attempt']} est {i['estimate']['amount']} {i['estimate']['unit']}" if i["would"] == "call" else "")
+            + (f" {i['tier']} attempt {i['attempt']} est {i['estimate']['amount']} {i['estimate']['unit']}" + (f" for {i['calls']}" if "calls" in i else "") if i["would"] == "call" else "")
             + (f" ({i['code']})" if "code" in i else "")
             for i in items
         ))

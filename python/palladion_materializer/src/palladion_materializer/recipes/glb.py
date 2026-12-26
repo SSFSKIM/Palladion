@@ -16,6 +16,8 @@ from ..standins import pack
 _TYPES = {5120: np.int8, 5121: np.uint8, 5122: np.int16, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
 _WIDE = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT2": 4, "MAT3": 9, "MAT4": 16}
 DEEP = 200
+MOST = 1 << 24  # points that are looked at, each standing of a mesh for itself: a small file may draw one a million times
+_TRIANGLES, _STRIP, _FAN = 4, 5, 6
 
 
 class Unread(Exception):
@@ -118,27 +120,55 @@ class Glb:
             yield n, node, here
             todo += [(c, here, deep + 1) for c in node.get("children", ())]
 
+    def _posed(self, primitive: dict, skin: dict, places: dict[int, np.ndarray], points: np.ndarray) -> np.ndarray:
+        """A mesh on a skeleton stands where its bones are, whatever its own node says."""
+        joints = np.array([places[j] for j in skin["joints"]])
+        if "inverseBindMatrices" in skin:
+            joints = joints @ self.table(skin["inverseBindMatrices"]).reshape(-1, 4, 4).transpose(0, 2, 1)[:len(joints)]
+        out, whole, at = np.zeros_like(points), np.zeros((len(points), 1)), primitive["attributes"]
+        for k in range(sum(a.startswith("JOINTS_") for a in at)):
+            for j, w in zip(self.table(at[f"JOINTS_{k}"]).T.astype(np.int64), self.table(at[f"WEIGHTS_{k}"]).T.astype(float)):
+                m = joints[j]
+                out += w[:, None] * (np.einsum("nij,nj->ni", m[:, :3, :3], points) + m[:, :3, 3])
+                whole += w[:, None]
+        return np.where(whole > 0, out / np.where(whole > 0, whole, 1), points)
+
     def drawn(self) -> Iterator[Drawn]:
         try:
-            for n, node, here in self.nodes():
-                if "mesh" not in node:
-                    continue
-                m = np.eye(4) if "skin" in node else here  # a mesh on a skeleton stands where its bones are
-                for p in self.doc["meshes"][node["mesh"]]["primitives"]:
-                    if p.get("mode", 4) != 4:
-                        continue
-                    points = self.table(p["attributes"]["POSITION"]).astype(float)
-                    faces = (self.table(p["indices"]).astype(np.int64).ravel() if "indices" in p else np.arange(len(points)))
+            nodes = list(self.nodes())
+            places = {n: here for n, _, here in nodes}
+            solid = [(n, node, here, p) for n, node, here in nodes if "mesh" in node
+                     for p in self.doc["meshes"][node["mesh"]]["primitives"] if p.get("mode", 4) in (_TRIANGLES, _STRIP, _FAN)]
+            many = sum(max(self.doc["accessors"][a]["count"] for a in (p["attributes"]["POSITION"], p.get("indices", p["attributes"]["POSITION"])))
+                       for _, _, _, p in solid)
+            if many > MOST:
+                raise Unread(f"draws {many} points in all, too many to measure")
+            for n, node, here, p in solid:
+                points = self.table(p["attributes"]["POSITION"]).astype(float)
+                faces = (self.table(p["indices"]).astype(np.int64).ravel() if "indices" in p else np.arange(len(points)))
+                if (mode := p.get("mode", 4)) == _TRIANGLES:
                     faces = faces[:len(faces) // 3 * 3].reshape(-1, 3)
-                    if len(faces) and (faces.max() >= len(points) or faces.min() < 0):
-                        raise Unread(f"a triangle of {node.get('name') or n} names a point that isn't there")
-                    yield Drawn(node.get("name") or f"node {n}", points @ m[:3, :3].T + m[:3, 3], faces, p)
-        except (KeyError, IndexError, TypeError, ValueError, AttributeError) as e:
+                elif len(faces) < 3:
+                    faces = np.zeros((0, 3), np.int64)
+                elif mode == _FAN:
+                    faces = np.stack([np.full(len(faces) - 2, faces[0]), faces[1:-1], faces[2:]], 1)
+                else:  # a strip: every other triangle turns the other way
+                    odd = np.arange(len(faces) - 2) % 2
+                    faces = np.stack([faces[:-2], np.where(odd, faces[2:], faces[1:-1]), np.where(odd, faces[1:-1], faces[2:])], 1)
+                if len(faces) and (faces.max() >= len(points) or faces.min() < 0):
+                    raise Unread(f"a triangle of {node.get('name') or n} names a point that isn't there")
+                points = (self._posed(p, self.doc["skins"][node["skin"]], places, points) if "skin" in node
+                          else points @ here[:3, :3].T + here[:3, 3])
+                if not np.isfinite(points).all():
+                    raise Unread(f"has a point of {node.get('name') or n} that is nowhere")
+                yield Drawn(str(node.get("name") or f"node {n}"), points, faces, p)
+        except (KeyError, IndexError, TypeError, ValueError, AttributeError, ArithmeticError) as e:
             raise Unread(f"is broken: {type(e).__name__}: {e}") from None
 
-    def box(self) -> tuple[np.ndarray, np.ndarray]:
+    def box(self, drawn: list[Drawn] | None = None) -> tuple[np.ndarray, np.ndarray]:
         """The corners of all that is drawn."""
-        ends = [(d.points[d.faces.ravel()].min(0), d.points[d.faces.ravel()].max(0)) for d in self.drawn() if len(d.faces)]
+        ends = [(d.points[d.faces.ravel()].min(0), d.points[d.faces.ravel()].max(0))
+                for d in (self.drawn() if drawn is None else drawn) if len(d.faces)]
         if not ends:
             raise Unread("draws nothing")
         return np.min([a for a, _ in ends], 0), np.max([b for _, b in ends], 0)

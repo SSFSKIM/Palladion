@@ -21,6 +21,7 @@ from .formats import capabilities as caps
 from .formats import files, made
 from .formats.lockfile import LockDirectory, honour_entry
 from .formats.recipes import DEFAULT as RECIPES
+from .formats.status import ON_DELIVERY
 from .perceptual import load_rgb, visibly_unchanged
 
 
@@ -38,7 +39,6 @@ class FrameSource(Protocol):
 
 
 _WORD = {"film": "video", "picture": "image", "solid": "mesh", "speech": "speech"}
-ON_DELIVERY = "policy:on-delivery"  # who approves a step that is bound as it comes
 
 
 def inputs_of(request: Mapping[str, Any]) -> list[dict]:
@@ -98,6 +98,7 @@ class Conditioner:
         self.store = store
         self.frame_source = frame_source
         self.ledger = ledger
+        self.declared: Mapping[str, str] = {}  # the kind of each id of the manifest at hand: what a lock holds may be another
         self.project_lock: LockDirectory | None = None  # where a source with ``scope: project`` is bound
         self.fetch = fetch  # hydrates a blob from the remote on demand (a fresh clone has none locally)
 
@@ -137,6 +138,9 @@ class Conditioner:
         if src.get("scope") == "project" and entry["approval"]["by"] == ON_DELIVERY:
             raise ConditioningUnavailable(f"{asset} is a step of another asset of the project, approved by nobody by name",
                                           waiting_on=asset)
+        kind = self.declared.get(asset) if "scope" not in src else None
+        if kind is not None and entry["kind"] != kind:  # LOCK_KIND_MISMATCH: what is locked there is not its output
+            raise ConditioningUnavailable(f"conditioning asset {asset} is locked as {entry['kind']}, not {kind}", waiting_on=asset)
         given = made.gives(entry["kind"], entry["media"])
         if want is not None and given != want:  # the id's request is rejected
             raise ConditioningUnavailable(f"conditioning asset {asset} is locked as {entry['kind']}, not "
@@ -187,7 +191,9 @@ class Conditioner:
             if model_caps.as_is and kind != "render":  # the file as it is
                 if persist:
                     self._local(key)
-                pins.append({"role": role, "kind": kind, "key": key, "blob": key})
+                src = item["source"]
+                several = src["kind"] == "asset" and files.is_list(self._bound(src, lock, None)["media"])
+                pins.append({"role": role, "kind": kind, "key": key, "blob": key, **({"container": files.CONTAINER} if several else {})})
                 continue
             if role == "reference_video":  # sent as is: it must be here to be sent (a fresh host hydrates it)
                 if persist:
@@ -232,11 +238,8 @@ class Conditioner:
         for pin, item in zip(pins, made.sources(request), strict=True):
             asset = item["source"].get("id")
             if model_caps.as_is and pin["kind"] != "render":
-                whole, main = None, pin["blob"]
-                if asset is not None:
-                    media = self._bound(item["source"], lock, None)["media"]
-                    main = files.main_file(pin["blob"], media, self.store)
-                    whole = pin["blob"] if main != pin["blob"] else None
+                whole = pin["blob"] if files.is_list(pin) else None
+                main = files.main_file(pin["blob"], pin, self.store)
                 out.append(Input(pin["role"], pin["kind"], pin["key"], pin["blob"], main, id=asset, whole=whole))
                 continue
             sent = pin["blob"]

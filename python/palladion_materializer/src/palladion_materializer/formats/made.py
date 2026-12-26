@@ -142,7 +142,9 @@ def check_solid_media(ck: Checker, media: Mapping[str, Any]) -> None:
 def _pins(ck: Checker, inputs: Any, where: str) -> None:
     for i, item in enumerate(ck.lst(inputs, where)):
         w = f"{where}[{i}]"
-        ck.obj(item, w, required=("role", "kind", "id", "key", "blob"), optional=("width", "height", "frame", "index"))
+        ck.obj(item, w, required=("role", "kind", "id", "key", "blob"), optional=("width", "height", "frame", "index", "container"))
+        if "container" in item:
+            ck.enum(item["container"], f"{w}.container", ("files",))
         ck.segment(item["role"], f"{w}.role")
         ck.enum(item["kind"], f"{w}.kind", SOURCES)
         if (item["id"] is None) != (item["kind"] != "asset"):
@@ -179,7 +181,9 @@ def check_entry(ck: Checker, entry: dict, record: Any) -> dict:
         check_asked(ck, entry["asked"], "$.asked")
     for i, acc in enumerate(ck.lst(entry.get("accepted", []), "$.accepted")):
         w = f"$.accepted[{i}]"  # what was asked when somebody kept the entry for it
-        ck.obj(acc, w, required=("by", "at", "recipe", "form", "inputs"))
+        ck.obj(acc, w, required=("by", "at", "recipe", "form", "inputs"), optional=("asked",))
+        if "asked" in acc:
+            check_asked(ck, acc["asked"], f"{w}.asked")
         ck.string(acc["by"], f"{w}.by")
         ck.utc_time(acc["at"], f"{w}.at")
         _recipe(ck, acc["recipe"], f"{w}.recipe")

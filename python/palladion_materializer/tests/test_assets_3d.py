@@ -347,6 +347,102 @@ def test_a_run_makes_the_projects_assets_that_the_scene_uses_and_no_others(env, 
     assert log.code == "ASSET_SCOPE_CONFLICT" and len(env.calls()) == paid
 
 
+def test_what_the_two_scopes_hold_is_compared_before_either_buys(env):
+    """An id that only the project's lock still has; a script that asks for more takes of another scene; one that says nothing of itself."""
+    m, lock, cast = project(env)
+    declared = {"script": words("cast.py"), "by": "riemann"}
+    old = manifest(image("gen/sky"), scene="cast") | {"declared": declared}
+    assert _run(env, m, lock, old, manifest() | {"uses": ["gen/sky"]}).ok
+    approve(env, cast, "gen/sky")
+    paid = len(env.calls())
+    new = manifest(image("things/lamp"), scene="cast") | {"declared": {"script": words("newer"), "by": "riemann"}}
+    log = _run(env, m, lock, new, manifest(image("gen/sky")) | {"uses": ["things/lamp"]})
+    assert log.code == "ASSET_SCOPE_CONFLICT" and len(env.calls()) == paid
+    more = manifest({**image("gen/sky"), "takes": 4}, scene="cast") | {"declared": {**declared, "by": "second"}}
+    log = _run(env, m, m.parent / "second.lock", more, manifest(scene="second") | {"uses": ["gen/sky"]})
+    assert log.code == "PROJECT_MISMATCH" and len(env.calls()) == paid
+    del more["declared"]
+    log = _run(env, m, m.parent / "second.lock", more, manifest(scene="second") | {"uses": ["gen/sky"]})
+    assert log.code == "PROJECT_MISMATCH" and len(env.calls()) == paid
+
+
+def test_a_scene_may_use_the_projects_chosen_picture_alone(env):
+    m, lock, cast = project(env)
+    doc = manifest(*chain(), scene="cast") | {"declared": {"script": words("cast.py"), "by": "riemann"}}
+    assert _run(env, m, lock, doc, manifest() | {"uses": ["people/nurse/picture"]}).ok
+    assert [r["asset"] for r in env.rows()] == ["people/nurse/picture"]
+    log = _run(env, m, lock, doc, manifest() | {"uses": ["people/nurse/mesh"]})
+    assert log.code == "PROJECT_MISMATCH" and "nobody approves" in log.stopped
+
+
+def test_the_projects_lock_must_be_the_projects(env):
+    m, lock, cast = project(env, doc=manifest(image()))
+    LockDirectory.create(cast, "another", "cast")
+    p = env.materialize(m, lock)
+    assert "PROJECT_MISMATCH" in p.stderr and env.calls() == []
+
+
+def test_no_flag_gets_a_step_bought_for_a_thing_that_stands(env):
+    m, lock = env.checkout("a", manifest(*chain()))
+    finished(env, m, lock)
+    paid = len(env.calls())
+    new = chain()
+    extra = {**solid("people/nurse/colour", "texture", [asset("people/nurse/mesh", "mesh")], spec={"prompt": "warm"}),
+             "for": "people/nurse", "approve": "on-delivery", "asked": new[0]["asked"]}
+    new[2]["inputs"] = [asset("people/nurse/colour", "mesh")]
+    m.write_bytes(dump_bytes(manifest(*new[:2], extra, new[2])))
+    assert outcomes(env.materialize(m, lock, extra=("--kind", "texture"))) == {}
+    assert env.materialize(m, lock, "people/nurse", extra=("--renew", "--kind", "texture")).returncode == 2
+    plan = {i["id"]: i for i in json.loads(env.cli("plan", "--manifest", m, "--lock-dir", lock).stdout)}
+    assert plan["people/nurse/colour"]["would"] == "nothing" and len(env.calls()) == paid
+    # said to be more than the author's same words: a renewal buys it
+    assert outcomes(env.materialize(m, lock, "people/nurse", extra=("--renew",)))["people/nurse/colour"]["outcome"] == "locked"
+    assert len(env.calls()) == paid + 1
+
+
+def test_a_plan_counts_every_take(env):
+    m, lock = env.checkout("a", manifest(*chain(takes=4)))
+    first = json.loads(env.cli("plan", "--manifest", m, "--lock-dir", lock).stdout)[0]
+    assert first["calls"] == 4 and first["estimate"] == {"amount": "0.04", "unit": "USD"}
+
+
+def test_a_step_that_becomes_an_asset_of_its_own_needs_a_name(env):
+    m, lock = env.checkout("a", manifest(*chain()))
+    finished(env, m, lock)
+    paid = len(env.calls())
+    alone = chain()[1]
+    for k in ("for", "approve"):
+        del alone[k]
+    m.write_bytes(dump_bytes(manifest(image("people/nurse/picture", prompt="a nurse"), alone)))
+    blob = read_lock(lock).assets["people/nurse/mesh"]["blob"]
+    got = outcomes(env.materialize(m, lock))["people/nurse/mesh"]
+    assert got["outcome"] == "candidate" and "by name" in got["message"]
+    for _ in range(2):
+        assert outcomes(env.cli("approve", "--lock-dir", lock, "people/nurse/mesh", blob, "--by", "owner"))["people/nurse/mesh"]["outcome"] == "locked"
+    assert read_lock(lock).assets["people/nurse/mesh"]["approval"]["by"] == "owner"
+    assert outcomes(env.materialize(m, lock))["people/nurse/mesh"]["outcome"] == "locked" and len(env.calls()) == paid
+
+
+def test_approving_a_thing_twice_is_no_error(env):
+    m, lock = env.checkout("a", manifest(*chain()))
+    finished(env, m, lock)
+    p = env.cli("approve", "--lock-dir", lock, "people/nurse", read_lock(lock).assets["people/nurse"]["blob"], "--by", "owner")
+    assert outcomes(p)["people/nurse"]["outcome"] == "locked", p.stderr
+
+
+def test_the_files_of_an_input_that_was_replaced_since_still_reach_an_empty_remote(env):
+    m, lock = env.checkout("a", manifest(*chain(spec={"several": True})))
+    finished(env, m, lock)
+    old = read_lock(lock).assets["people/nurse"]["inputs"][0]
+    assert old["container"] == "files"
+    env.materialize(m, lock, "people/nurse/mesh", extra=("--regenerate",))
+    assert read_lock(lock).assets["people/nurse/mesh"]["blob"] != old["blob"]
+    p = env.cli("lock", "push", "--lock-dir", lock, remote=f"file://{env.root / 'empty'}")
+    assert p.returncode == 0, p.stderr
+    for r in read_files(old["blob"], BlobStore(env.home / "blobs"))["files"]:
+        assert (env.root / "empty/sha256" / r["blob"][7:]).is_file()
+
+
 # --- the formats -------------------------------------------------------------------------------
 
 
@@ -447,3 +543,55 @@ def test_what_cannot_be_read_is_said_and_nothing_raises(tmp_path):
     for data in (b"", b"PK\3\4", whole[:200], whole[:60] + b"\xff" * 40 + whole[100:], b"glTF" + b"\2\0\0\0" + b"\xff" * 40):
         (tmp_path / "x.glb").write_bytes(data)
         assert measure(tmp_path / "x.glb")["unread"], data[:20]
+
+
+def test_what_is_measured_is_what_is_drawn(tmp_path):
+    """A strip and a fan count as their triangles; a mesh on a skeleton stands where its bones are; a small file that draws a
+    mesh a million times, or a point that is nowhere, is said not to be read."""
+    import numpy as np
+
+    g = Glb.read(_box(tmp_path))
+    whole = g.doc["meshes"][0]["primitives"][0]
+    for mode, most in ((5, 34), (6, 34)):
+        whole["mode"] = mode
+        (tmp_path / "m.glb").write_bytes(g.bytes())
+        assert measure(tmp_path / "m.glb")["triangles"] == most
+    whole["mode"] = 4
+    n = whole["attributes"]["POSITION"]
+    joints, weights = np.zeros((24, 4), "u1"), np.tile(np.float32([1, 0, 0, 0]), (24, 1))
+    for name, a, kind in (("JOINTS_0", joints, 5121), ("WEIGHTS_0", weights, 5126)):
+        g.doc["bufferViews"].append({"buffer": 0, "byteOffset": len(g.data), "byteLength": a.nbytes})
+        g.data += a.tobytes()
+        g.doc["accessors"].append({"bufferView": len(g.doc["bufferViews"]) - 1, "componentType": kind, "count": 24, "type": "VEC4"})
+        whole["attributes"][name] = len(g.doc["accessors"]) - 1
+    g.doc["nodes"] += [{"name": "bone"}, {"name": "root", "children": [0, 1], "scale": [2, 2, 2]}]
+    g.doc["nodes"][0]["skin"], g.doc["skins"], g.doc["scenes"][0]["nodes"] = 0, [{"joints": [1]}], [2]
+    (tmp_path / "m.glb").write_bytes(g.bytes())
+    got = measure(tmp_path / "m.glb")
+    assert got["extent"] == ["2", "2", "2"] and got["joints"] == 1, got
+    g = Glb.read(_box(tmp_path))
+    g.doc["nodes"] = [{"mesh": 0}] * 1_000_000
+    g.doc["scenes"][0]["nodes"] = list(range(1_000_000))
+    (tmp_path / "m.glb").write_bytes(g.bytes())
+    assert "too many" in measure(tmp_path / "m.glb")["unread"]
+    g = Glb.read(_box(tmp_path))
+    at = g.doc["bufferViews"][g.doc["accessors"][n]["bufferView"]]["byteOffset"]
+    g.data = g.data[:at] + np.float32([np.nan]).tobytes() + g.data[at + 4:]
+    (tmp_path / "m.glb").write_bytes(g.bytes())
+    got = measure(tmp_path / "m.glb")
+    assert "nowhere" in got["unread"] and got["extent"] is None and got["parts"] == []
+
+
+def _box(folder):
+    (folder / "box.glb").write_bytes(boxes_glb([Box("a", (0, 0, 0), (1, 1, 1))]))
+    return folder / "box.glb"
+
+
+def test_a_stand_in_hangs_from_its_socket_and_shows_its_room(tmp_path):
+    form = {**FORM, "origin": "part:hook", "parts": [{"name": "hook", "box": [["0", "0", "1.7"], ["0", "0", "1.7"]]}]}
+    (tmp_path / "s.glb").write_bytes(standin(form))
+    g = Glb.read(tmp_path / "s.glb")
+    low, high = g.box()
+    assert abs(low[1] + 1.7) < 1e-6 and abs(high[1]) < 1e-6
+    assert {n["name"]: tuple(m[:3, 3]) for _, n, m in g.nodes()}["hook"] == (0, 0, 0)
+    assert measure(tmp_path / "s.glb")["extent"] == form["extent"]

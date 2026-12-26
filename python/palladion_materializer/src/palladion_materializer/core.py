@@ -12,10 +12,10 @@ from __future__ import annotations
 
 import os
 import re
-import shutil
 import tempfile
 import time
 from dataclasses import dataclass, field, replace
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
@@ -39,11 +39,9 @@ from .blobstore.resolve import source_key
 from .blobstore.remote import RemoteError, hydrate, open_remote, push, receipt_key
 from .codes import (
     APPROVAL_HASH_MISMATCH,
-    ASSET_SCOPE_CONFLICT,
     ATTEMPT_CAP_EXCEEDED,
     CONDITIONING_CYCLE,
     LOCK_BLOB_MISSING,
-    LOCK_INVALID,
     LOCK_WRITE_PENDING,
     PROJECT_MISMATCH,
     STALE_CONDITIONING,
@@ -58,7 +56,7 @@ from .lockwrite import write_entry
 from .formats import capabilities as caps
 from .formats import files, made
 from .formats.jsonio import dump_bytes
-from .formats.lockfile import LockDirectory, lock_dir_for, named_blobs, validate_entry
+from .formats.lockfile import LockDirectory, lock_dir_for, named_blobs, pins_of, validate_entry
 from .formats.manifest import request_hash, request_identity, sha256_id, submission_hash, under, validate_manifest
 from .formats.project import PROJECT_FILE, assets_script, project_of_directory, refuse_shadowed
 from .formats.status import LOCKED as S_LOCKED
@@ -223,6 +221,12 @@ def _policy(row: L.Row) -> str | None:
     if row.kind == "speech":
         return SPEECH_APPROVER
     return ON_DELIVERY if (row.extra or {}).get("approve") == "on-delivery" else None
+
+
+def _pin(i: Input) -> dict:
+    """An input as a lock entry records it."""
+    out = {k: v for k, v in i.as_json().items() if k not in ("sent", "id", "whole")}
+    return {**out, "container": files.CONTAINER} if i.whole is not None else out
 
 
 def _costs(failed: Failed) -> dict:
@@ -588,7 +592,7 @@ class Materializer:
         extra = row.extra or {}
         asked = {"asked": extra["asked"]} if "asked" in extra else {}
         if row.kind == made.KIND:
-            inputs = [{**{k: v for k, v in i.as_json().items() if k not in ("sent", "whole")}, "id": i.id} for i in call.inputs]
+            inputs = [{**_pin(i), "id": i.id} for i in call.inputs]
             recipe, form = call.spec["recipe"], call.spec["form"]
             return validate_entry({
                 "kind": row.kind, "recipe": recipe, "form": form, "inputs": inputs, "key": made.made_key(recipe, form, inputs),
@@ -617,9 +621,7 @@ class Materializer:
         if row.kind == "speech":
             entry["speech"] = row.speech
         else:
-            entry["conditioning"] = [
-                {k: v for k, v in i.as_json().items() if k not in ("sent", "id", "whole")} for i in call.inputs
-            ]
+            entry["conditioning"] = [_pin(i) for i in call.inputs]
         return validate_entry(entry)
 
     def _intend_lock(self, row: L.Row, lock_dir: Path, expect: str | None, approval: Mapping[str, Any], *, create: bool = False) -> str:
@@ -731,6 +733,11 @@ class Materializer:
         own = assets_script(found.root)
         # Set by the lock directory this invocation reads, so that a source of the project is bound where it is.
         self.conditioner.project_lock = LockDirectory(lock_dir_for(own)) if own is not None else None
+        if own is not None and self.conditioner.project_lock.header_path.is_file():
+            header = self.conditioner.project_lock.header()
+            if (header["project"], header["scene"]) != (project, own.stem):
+                raise MaterializerError(PROJECT_MISMATCH, f"the lock of the project's assets is for {header['project']}/{header['scene']}, "
+                                        f"not {project}/{own.stem}", str(self.conditioner.project_lock.header_path))
         rel = path.relative_to(found.root).as_posix()
         known = self.ledger.scene_lock(project, scene, rel, record=record)
         if known != rel:
@@ -927,6 +934,8 @@ class Materializer:
         kinds = set(kinds) if kinds is not None else None
         if (regenerate or renew) and not ids:
             raise UsageError(f"--{'regenerate' if regenerate else 'renew'} names the assets to take again")
+        if renew and kinds is not None:
+            raise UsageError("--renew goes down a thing's steps in their order, whatever their kind: without --kind")
         if regenerate and renew:
             raise UsageError("--regenerate takes again exactly what is named, --renew what is stale under it: one of them")
         known = {r["id"] for r in manifest["requests"]}
@@ -942,6 +951,7 @@ class Materializer:
             shows = self.shows(manifest)
             self.check_cycles(manifest, shows)  # before any frame is frozen and any reservation
         report = self.walk()
+        self.conditioner.declared = kind_of
         lock = LockDirectory.create(lock_dir, project, scene)
         order = topo_order(manifest, shows)
         deps = depends_on(manifest, shows)
@@ -993,13 +1003,13 @@ class Materializer:
         for r in order:
             rid = r["id"]
             steps = [s for s in order if s.get("for") == rid]
-            if r["kind"] != made.KIND or not steps or (kinds is not None and made.KIND not in kinds):
+            if r["kind"] != made.KIND or not steps:
                 continue
             if ids is not None and not ({rid} | {s["id"] for s in steps}) & ids:
                 continue
             if regenerate:
                 continue
-            st = self.thing_status(manifest, r, lock)
+            st = self.thing_status(manifest, r, lock, hydrate_missing=not self.readonly)
             if st.status in S_REJECTED:
                 o = Outcome(rid, "rejected", st.status, st.reason)
             elif st.status == S_STALE:
@@ -1008,28 +1018,54 @@ class Materializer:
                 o = Outcome(rid, "locked", blob=st.entry["blob"],
                             message="a newer recipe or wording is there; it stands until it is renewed" if st.newer else "")
             else:
-                row = self._made_elsewhere(r, project, scene)
+                row = self._made_elsewhere(r, project, scene, lock)
                 if row is None:
+                    continue
+                if kinds is not None and made.KIND not in kinds:  # asked for other kinds alone: it stands all the same
+                    out[rid] = self._outcome(row)
                     continue
                 o = (self._adopt(row, lock, st.base) if row.state == L.LOCKED else
                      self._outcome(row, "a candidate awaits approval; no call (--renew for another)"))
             out[rid] = o
-            if ids is None or rid in ids:
+            if (ids is None or rid in ids) and (kinds is None or made.KIND in kinds):
                 report.add(o)
         return out
 
-    def _made_elsewhere(self, request: Mapping[str, Any], project: str, scene: str) -> L.Row | None:
-        """The latest attempt of a thing, bound in another checkout or awaiting approval, that was made for the same words."""
-        asked = request.get("asked")
-        rows = self.ledger.find("project = ? AND scene = ? AND asset = ? AND state IN (?, ?)",
-                                (project, scene, request["id"], L.LOCKED, L.DELIVERED))
-        if asked is None:
-            rhash = request_hash(request)
-            rows = [r for r in rows if r.request_hash == rhash]
-        else:
-            rows = [r for r in rows if (was := (r.extra or {}).get("asked"))
-                    and (was["way"], was["words"]) == (asked["way"], asked["words"])]
-        return max(rows, key=lambda r: (r.state == L.LOCKED, r.id), default=None)
+    def _standing_ids(self, order: list[dict], lock: LockDirectory, project: str, scene: str) -> set[str]:
+        """The things that ``_standing`` would find, found without a write or a fetch (for ``plan``)."""
+        out = set()
+        for r in order:
+            if r["kind"] != made.KIND or not any(s.get("for") == r["id"] for s in order):
+                continue
+            entry = lock.read_asset(r["id"]) if lock.header_path.is_file() else None
+            if entry is not None or self._made_elsewhere(r, project, scene, lock) is not None:
+                out.add(r["id"])
+        return out
+
+    def _made_elsewhere(self, request: Mapping[str, Any], project: str, scene: str, lock: LockDirectory) -> L.Row | None:
+        """The latest attempt of a thing, bound in another checkout or awaiting approval, that was made for the same words
+        and isn't stale for this one. A thing that says no words is found by its exact inputs, once its steps are here."""
+        if "asked" not in request:
+            return None
+        rows = self.ledger.find("project = ? AND scene = ? AND asset = ? AND kind = ? AND state IN (?, ?)",
+                                (project, scene, request["id"], made.KIND, L.LOCKED, L.DELIVERED))
+        inner = self.conditioner.input_fresh(request, lock, remember=False)
+
+        def fresh(i: int, pin: Mapping[str, Any]) -> bool:
+            try:
+                return inner(i, pin)
+            except (ConditioningUnavailable, MaterializerError):  # not here yet: nothing here says otherwise
+                return True
+
+        for row in sorted(rows, key=lambda r: (r.state == L.LOCKED, r.id), reverse=True):
+            if row.approval is not None and row.approval["by"] == ON_DELIVERY:
+                continue
+            entry = self._entry(row, row.approval or {"by": "nobody yet", "at": row.delivered_at, "blob": row.blob})
+            if not self.readonly:
+                self._hydrate_entry(entry)
+            if binding_status(request, entry, self.store, self.capabilities, input_fresh=fresh).status == S_LOCKED:
+                return row
+        return None
 
     def thing_status(self, manifest: Mapping[str, Any], request: Mapping[str, Any], lock: LockDirectory, *,
                      hydrate_missing: bool = True) -> BindingStatus:
@@ -1081,6 +1117,9 @@ class Materializer:
         if isinstance(res, L.Busy):
             return Outcome(r.asset, "busy", message=f"{res.in_flight} requests in flight on {r.account}", tier=r.tier)
         if isinstance(res, L.Adopt):
+            if res.row.approval["by"] == ON_DELIVERY and request.get("approve") != "on-delivery":
+                return Outcome(r.asset, "candidate", message="was bound as a step, approved by nobody by name; no call",
+                               tier=r.tier, attempt=res.row.client_request_id, blob=res.row.blob)
             return self._adopt(res.row, lock, r.lock_base)
         if isinstance(res, L.Candidate) and _policy(res.row) is None:
             return self._outcome(res.row, "a candidate awaits approval; no call (--regenerate for a new take)")
@@ -1108,8 +1147,14 @@ class Materializer:
         bound_now = bindings(lock_dir) if exists else {}
         kinds = {r["id"]: r["kind"] for r in manifest["requests"]}
         out = []
-        for request in topo_order(manifest, {} if ring else shows):
+        self.conditioner.declared = kinds
+        order = topo_order(manifest, {} if ring else shows)
+        standing = self._standing_ids(order, lock, manifest["project"], manifest["scene"]) if exists or self.ledger.find() else set()
+        for request in order:
             rid = request["id"]
+            if request.get("for") in standing:
+                out.append({"id": rid, "kind": request["kind"], "status": "STEP", "would": "nothing"})  # its thing stands
+                continue
             st = self.status(request, lock, hydrate_missing=False, remember=False) if exists else binding_status(request, None, self.store, self.capabilities)
             item: dict[str, Any] = {"id": rid, "kind": request["kind"], "status": st.status}
             if st.draft_bound:
@@ -1129,7 +1174,13 @@ class Materializer:
                 r, _ = prepared
                 res = self.ledger.reserve(r, dry_run=True)
                 if isinstance(res, L.Would):
-                    item.update(would="call", tier=r.tier, attempt=res.ordinal, estimate={"amount": r.estimate[0], "unit": r.estimate[1]})
+                    there = len(self.ledger.find("project = ? AND scene = ? AND asset = ? AND submission_hash = ? AND state = ?",
+                                                 (r.project, r.scene, r.asset, r.submission_hash, L.DELIVERED)))
+                    calls = min(r.takes - there, r.cap - res.ordinal + 1)
+                    item.update(would="call", tier=r.tier, attempt=res.ordinal,
+                                estimate={"amount": str(Decimal(r.estimate[0]) * calls), "unit": r.estimate[1]})
+                    if calls > 1:
+                        item["calls"] = calls
                 elif isinstance(res, L.Refused):
                     item.update(would="refused", code=res.code, tier=r.tier)
                 else:
@@ -1177,13 +1228,17 @@ class Materializer:
         """Approve a delivered candidate by its hash and write its entry into the named checkout."""
         self.walk()
         lock = LockDirectory(lock_dir)
+        held, _ = lock.snapshot_asset(asset) if lock.header_path.is_file() else (None, None)
+        if held is not None and held["blob"] == blob and held["approval"]["by"] == ON_DELIVERY:
+            return self._name(asset, blob, by, lock)
         row = self._attempt_with_blob(asset, blob, lock, (L.SUPERSEDED, L.LOCKED, L.DELIVERED))
         self.scope(row.project, row.scene, lock_dir)
         current, base = lock.snapshot_asset(asset) if lock.header_path.is_file() else (None, None)
         if row.state == L.LOCKED:  # adoption into this checkout, unless it already binds this blob
             if current is not None and current["blob"] == blob:
-                return Outcome(asset, "locked", tier=current["tier"], attempt=row.client_request_id, blob=blob)
-            return self._adopt(row, LockDirectory.create(lock_dir, row.project, row.scene), base)
+                return Outcome(asset, "locked", tier=row.tier, attempt=row.client_request_id, blob=blob)
+            o = self._adopt(row, LockDirectory.create(lock_dir, row.project, row.scene), base)
+            return self._name(asset, blob, by, lock) if o.outcome == "adopted" and row.approval["by"] == ON_DELIVERY else o
         claimed = self.ledger.claim(row.id, self._journal_complete)
         if claimed is None:
             return self._outcome(row, "another process holds this attempt; try again")
@@ -1204,6 +1259,16 @@ class Materializer:
         if conflict and now.state == L.LOCKED and (current is None or current["blob"] != blob):
             return self._adopt(now, LockDirectory.create(lock_dir, row.project, row.scene), base)
         return self._outcome(now, note)
+
+    def _name(self, asset: str, blob: str, by: str, lock: LockDirectory) -> Outcome:
+        """A person's approval of what a policy had bound as a step's result: the entry stays, its approval is theirs."""
+        header = lock.header()
+        self.scope(header["project"], header["scene"], lock.path)
+        entry, base = lock.snapshot_asset(asset)
+        data = dump_bytes(validate_entry(dict(entry, approval={"by": by, "at": L.now(), "blob": blob})))
+        wid = self.ledger.intend("accept", header["project"], header["scene"], asset, str(lock.path.resolve()), data, sha256_id(data), base)
+        note = self._apply_write(self.ledger.writes("id = ?", (wid,))[0])
+        return Outcome(asset, "error" if note else "locked", message=note, tier=entry.get("tier"), blob=blob)
 
     def reject(self, asset: str, blob: str, by: str, lock_dir: str | os.PathLike[str], note: str = "") -> Outcome:
         row = self._attempt_with_blob(asset, blob, LockDirectory(lock_dir), (L.DELIVERED,))
@@ -1314,6 +1379,7 @@ class Materializer:
         entry.update(
             request=request_identity(request), request_hash=request_hash(request),
             rendition=caps.effective_rendition(model_caps, request, entry["tier"]), conditioning=pins,
+            **({"asked": request["asked"]} if "asked" in request else {}),
             accepted=list(entry.get("accepted", [])) + [{"by": by, "at": L.now(), "from_request_hash": st.entry["request_hash"]}],
         )
         return self._accepted(asset, entry, lock, st)
@@ -1325,7 +1391,8 @@ class Materializer:
         inputs = [{**p, "id": i["source"].get("id")} for p, i in zip(pins, request["inputs"], strict=True)]
         push(self.store, self.remote, dict.fromkeys(p["blob"] for p in pins))
         entry = dict(st.entry, accepted=[*st.entry.get("accepted", []), {
-            "by": by, "at": L.now(), "recipe": request["recipe"], "form": request.get("form"), "inputs": inputs}])
+            "by": by, "at": L.now(), "recipe": request["recipe"], "form": request.get("form"), "inputs": inputs,
+            **({"asked": request["asked"]} if "asked" in request else {})}])
         return self._accepted(request["id"], entry, lock, st)
 
     def _accepted(self, asset: str, entry: dict, lock: LockDirectory, st: BindingStatus) -> Outcome:
@@ -1457,9 +1524,8 @@ class Materializer:
         ids.update(e["licence"]["text"] for e in lock.imports.values() if "licence" in e)
         for e in lock.assets.values():
             ids.update(named_blobs(e), self._whole(e))
-            for i in e["inputs"] if e["kind"] == made.KIND else ():  # an input that is several files is a list, too
-                if i["id"] is not None and (its := lock.assets.get(i["id"])) and its["blob"] == i["blob"]:
-                    ids.update(self._whole(its))
+            for pin in pins_of(e):  # an input that is several files is a list, too
+                ids.update([pin["blob"]], self._whole({"blob": pin["blob"], "media": pin}))
         here = sorted(i for i in ids if self.store.has(i))
         push(self.store, self.remote, here)
         # A blob this checkout never fetched (a clone that builds from the lock) is fine where the remote has it.

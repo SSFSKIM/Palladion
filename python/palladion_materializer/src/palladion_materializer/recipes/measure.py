@@ -42,13 +42,14 @@ def closed(points: np.ndarray, faces: np.ndarray) -> bool:
 
 
 def measure(path: str | Path, container: str = "glb") -> dict:
-    media = {"container": container, "gives": "solid", "extent": None, "triangles": None, "parts": [], "pictures": [],
+    empty = {"container": container, "gives": "solid", "extent": None, "triangles": None, "parts": [], "pictures": [],
              "joints": None, "shapes": [], "unread": None}
+    media = {**empty, "parts": []}
     try:
         g = Glb.read(path)
         media.update(summary(g.doc))
         drawn = list(g.drawn())
-        low, high = g.box()
+        low, high = g.box(drawn)
         x, up, away = high - low
         media["extent"] = [length(x), length(away), length(up)]
         media["triangles"] = int(sum(len(d.faces) for d in drawn))
@@ -60,9 +61,9 @@ def measure(path: str | Path, container: str = "glb") -> dict:
             media["parts"].append({"name": name, "triangles": len(faces), "closed": closed(points, faces), "crosses_itself": None})
         media["pictures"] = _pictures(g, drawn)
     except Unread as e:
-        media["unread"] = str(e)
-    except (KeyError, IndexError, TypeError, ValueError, AttributeError) as e:
-        media["unread"] = f"is broken: {type(e).__name__}: {e}"
+        return {**empty, "unread": str(e)}  # nothing half measured
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError, ArithmeticError) as e:
+        return {**empty, "unread": f"is broken: {type(e).__name__}: {e}"}
     return media
 
 

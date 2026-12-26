@@ -40,7 +40,8 @@ from .core import RETRYABLE, Materializer, Outcome, Report, bindings, depends_on
 from .engine import EXIT_OK, EXIT_UNBOUND, Build
 from .formats.drift import SpeechDrift, speech_requests
 from .formats.lockfile import LockDirectory
-from .formats.manifest import KINDS, request_hash, under, validate_manifest
+from .formats.manifest import KINDS, sha256_id, under, validate_manifest
+from .formats.jsonio import canonical_bytes
 from .formats.lockfile import lock_dir_for
 from .formats.project import assets_script, project_of_directory
 
@@ -74,23 +75,30 @@ class _Shared:
 
     def check(self) -> None:
         """Before anything is spent in either scope: no id is both's, and the script says the same to every scene."""
-        ids = {r["id"] for r in self.manifest["requests"]}
-        held = LockDirectory(self.scene_lock)
-        scenes = {r["id"] for r in self.scene["requests"]} | set(held.asset_ids() if held.header_path.is_file() else ())
-        if both := sorted(ids & scenes):
+        def all_of(manifest: dict, lock: LockDirectory) -> set[str]:
+            return {r["id"] for r in manifest["requests"]} | set(lock.asset_ids() if lock.header_path.is_file() else ())
+
+        by_id = {r["id"]: r for r in self.manifest["requests"]}
+        if both := sorted(all_of(self.manifest, LockDirectory(self.lock_dir)) & all_of(self.scene, LockDirectory(self.scene_lock))):
             raise MaterializerError(ASSET_SCOPE_CONFLICT, f"{', '.join(both)}: declared by {self.manifest['scene']}.py for the "
                                     f"project and by scene {self.scene['scene']}; give the scene's another id", ids=tuple(both))
-        if lost := sorted(set(self.uses) - ids):
+        if steps := sorted(i for i in self.uses if by_id.get(i, {}).get("approve") == "on-delivery"):
+            raise MaterializerError(PROJECT_MISMATCH, f"{', '.join(steps)}: a step that is bound as it comes, which nobody approves by "
+                                    "name: use the thing that it is a step of", ids=tuple(steps))
+        if lost := sorted(set(self.uses) - set(by_id)):
             raise MaterializerError(PROJECT_MISMATCH, f"{', '.join(lost)}: used, and not declared by {self.manifest['scene']}.py",
                                     ids=tuple(lost))
-        if (d := self.manifest.get("declared")) is not None:
-            other = self.materializer.ledger.declare(self.manifest["project"], self.manifest["scene"], d["script"], d["by"],
-                                                     {r["id"]: request_hash(r) for r in self.manifest["requests"]})
-            if other:
-                rid, who = next(iter(sorted(other.items())))
-                raise MaterializerError(PROJECT_MISMATCH, f"{self.manifest['scene']}.py declares {rid} otherwise in scene {d['by']} than "
-                                        f"in scene {who}: an asset of the project is the same in every scene, so nothing in it may "
-                                        "depend on the scene that reads it", ids=tuple(sorted(other)))
+        d = self.manifest.get("declared")
+        if d is None:
+            raise MaterializerError(PROJECT_MISMATCH, "project-requests.json doesn't say which script declared it, and for which scene")
+        # All of each declaration but where it stands in the script: another source, tier or number of takes is paid for, too.
+        said = {i: sha256_id(canonical_bytes({k: v for k, v in r.items() if k != "origin"})) for i, r in by_id.items()}
+        other = self.materializer.ledger.declare(self.manifest["project"], self.manifest["scene"], d["script"], d["by"], said)
+        if other:
+            rid, who = next(iter(sorted(other.items())))
+            raise MaterializerError(PROJECT_MISMATCH, f"{self.manifest['scene']}.py declares {rid} otherwise in scene {d['by']} than "
+                                    f"in scene {who}: an asset of the project is the same in every scene, so nothing in it may "
+                                    "depend on the scene that reads it", ids=tuple(sorted(other)))
 
     def needed(self) -> set[str]:
         """What this scene uses and all that it is made from."""
@@ -103,7 +111,7 @@ class _Shared:
 
     def materialize(self, kinds: list[str]) -> Report:
         needed = self.needed()  # a step is named by its thing alone, so that one which stands costs nothing
-        ids = [r["id"] for r in self.manifest["requests"] if r["id"] in needed and "for" not in r]
+        ids = [r["id"] for r in self.manifest["requests"] if r["id"] in needed and ("for" not in r or r["id"] in self.uses)]
         return self.materializer.materialize(self.manifest, self.lock_dir, ids=ids, kinds=kinds) if ids else Report()
 
 

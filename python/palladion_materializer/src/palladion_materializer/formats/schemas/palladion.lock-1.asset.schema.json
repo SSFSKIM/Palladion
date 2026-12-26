@@ -251,6 +251,7 @@
           "items": {
             "additionalProperties": false,
             "properties": {
+              "asked": {"$ref": "#/$defs/asked"},
               "at": {"$ref": "#/$defs/utc_time"},
               "by": {"minLength": 1, "type": "string"},
               "form": {
@@ -264,6 +265,7 @@
                   "additionalProperties": false,
                   "properties": {
                     "blob": {"$ref": "#/$defs/blob_id"},
+                    "container": {"const": "files"},
                     "frame": {"type": "object"},
                     "height": {"minimum": 1, "type": "integer"},
                     "id": {
@@ -313,6 +315,7 @@
             "additionalProperties": false,
             "properties": {
               "blob": {"$ref": "#/$defs/blob_id"},
+              "container": {"const": "files"},
               "frame": {"type": "object"},
               "height": {"minimum": 1, "type": "integer"},
               "id": {
@@ -404,6 +407,7 @@
       "additionalProperties": false,
       "properties": {
         "blob": {"$ref": "#/$defs/blob_id"},
+        "container": {"const": "files", "description": "The input is a list of several files."},
         "frame": {"description": "A render pin's descriptor, as the request gave it (a record).", "type": "object"},
         "height": {"minimum": 1, "type": "integer"},
         "index": {"description": "The frame index a render pin's descriptor resolved to (a record).", "minimum": 0, "type": "integer"},

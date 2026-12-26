@@ -75,7 +75,7 @@ def check_form(ck: Checker, form: Any, where: str) -> dict:
 
 
 def room(form: Mapping[str, Any]) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
-    """The corners of the room the thing takes, about its origin, in metres; about a part, its stated box's middle."""
+    """The corners of the room the thing takes, about its origin, in metres; where that is a part, about the ground's middle."""
     x, y, z = (float(v) for v in form["extent"])
     low, high = [-x / 2, -y / 2, 0.0], [x / 2, y / 2, z]
     origin = form["origin"]

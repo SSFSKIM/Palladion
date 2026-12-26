@@ -50,6 +50,10 @@ def boxes_glb(boxes: Iterable[Box]) -> bytes:
     index = struct.pack("<36H", *(4 * s + k for s in range(6) for k in (0, 1, 2, 0, 2, 3)))
     order = None
     for b in boxes:
+        if not _solid(b):  # a socket: a named place that draws nothing
+            doc["scenes"][0]["nodes"].append(len(doc["nodes"]))
+            doc["nodes"].append({"name": b.name, "translation": list(_to_gltf((l + h) / 2 for l, h in zip(b.low, b.high)))})
+            continue
         points, normals = [], []
         for side in _SIDES:
             corners = [_to_gltf(b.high[a] if c[a] else b.low[a] for a in range(3)) for c in side]
@@ -63,12 +67,12 @@ def boxes_glb(boxes: Iterable[Box]) -> bytes:
         way = held(struct.pack("<72f", *(v for p in normals for v in p)), 34962, componentType=5126, count=24, type="VEC3")
         if order is None:
             order = held(index, 34963, componentType=5123, count=36, type="SCALAR")
-        n = len(doc["nodes"])
+        n, m = len(doc["nodes"]), len(doc["meshes"])
         doc["materials"].append({"name": "stand-in", "pbrMetallicRoughness": {
             "baseColorFactor": [*b.colour, 1.0], "metallicFactor": 0.0, "roughnessFactor": 0.9}})
         doc["meshes"].append({"name": b.name, "primitives": [
-            {"attributes": {"POSITION": at, "NORMAL": way}, "indices": order, "material": n}]})
-        doc["nodes"].append({"name": b.name, "mesh": n})
+            {"attributes": {"POSITION": at, "NORMAL": way}, "indices": order, "material": m}]})
+        doc["nodes"].append({"name": b.name, "mesh": m})
         doc["scenes"][0]["nodes"].append(n)
     doc["buffers"].append({"byteLength": len(data)})
     return pack(doc, bytes(data))
@@ -83,19 +87,30 @@ def pack(doc: Mapping[str, Any], data: bytes) -> bytes:
     return struct.pack("<4sII", b"glTF", 2, 12 + len(chunks)) + chunks
 
 
-def standin(form: Mapping[str, Any]) -> bytes:
-    """The stand-in of a thing: a box for each part that has one stated, and the room that is left over in even slices
-    from the ground up for those that have none; a thing without named parts is one box, ``body``."""
+def placed(form: Mapping[str, Any]) -> list[Box]:
+    """Where the stand-in has each part, about the thing's origin. A part stands where its ``box`` says, and one that has
+    none shares the room with the others that have none, in even slices from the ground up. Boxes are said about the
+    origin; where that is a part (``part:<name>``), about the middle of the ground under the thing, and all is moved so that the
+    part's middle is the origin."""
     low, high = room(form)
-    boxes, unplaced = [], []
-    for part in form["parts"]:
-        if "box" in part:
-            boxes.append(Box(part["name"], *(tuple(float(v) for v in c) for c in part["box"])))
-        else:
-            unplaced.append(part["name"])
-    if not form["parts"]:
-        unplaced = ["body"]
+    boxes = [Box(p["name"], *(tuple(float(v) for v in c) for c in p["box"])) for p in form["parts"] if "box" in p]
+    unplaced = [p["name"] for p in form["parts"] if "box" not in p]
+    if not unplaced and not any(_solid(b) for b in boxes):
+        unplaced = ["body"]  # the room is seen even where the author named nothing but sockets
     for i, name in enumerate(unplaced):
         z = [low[2] + (high[2] - low[2]) * k / len(unplaced) for k in (i, i + 1)]
         boxes.append(Box(name, (low[0], low[1], z[0]), (high[0], high[1], z[1])))
-    return boxes_glb(boxes)
+    if form["origin"].startswith("part:"):
+        at = next(b for b in boxes if b.name == form["origin"][5:])
+        by = [(a + b) / 2 for a, b in zip(at.low, at.high)]
+        boxes = [b._replace(low=tuple(v - d for v, d in zip(b.low, by)), high=tuple(v - d for v, d in zip(b.high, by))) for b in boxes]
+    return boxes
+
+
+def _solid(b: Box) -> bool:
+    return all(h > l for l, h in zip(b.low, b.high))
+
+
+def standin(form: Mapping[str, Any]) -> bytes:
+    """The stand-in of a thing: a box for each of its parts (``placed``), a socket as an empty part."""
+    return boxes_glb(placed(form))

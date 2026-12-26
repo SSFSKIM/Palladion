@@ -20,6 +20,7 @@ from .made import call_spec
 from .manifest import request_hash
 
 PLACEHOLDER = "PLACEHOLDER"
+ON_DELIVERY = "policy:on-delivery"  # who approves a step that is bound as it comes
 UNBOUND = "UNBOUND"
 LOCKED = "LOCKED"
 STALE = STALE_CONDITIONING
@@ -75,9 +76,11 @@ def binding_status(
         if entry["request_hash"] != rhash:
             return BindingStatus(rid, UNBOUND, dict(entry), "the entry was synthesized for another request")
         return BindingStatus(rid, LOCKED, dict(entry))
+    if entry["approval"]["by"] == ON_DELIVERY and request.get("approve") != "on-delivery":
+        return BindingStatus(rid, PLACEHOLDER, dict(entry), "it was bound as a step of another asset, approved by nobody by name")
     same = _same_asking(request, entry)
     if kind == MADE:
-        return _made_status(request, entry, same, input_fresh)
+        return _made_status(request, entry, input_fresh)
     spec = call_spec(request)
     model_caps = capabilities[(spec["provider"], spec["model"])]
     wanted = request["tier"]
@@ -87,6 +90,8 @@ def binding_status(
         return BindingStatus(rid, STALE, dict(entry), reason, draft_bound)
 
     newer = entry["request_hash"] != rhash
+    if _other_words(request, entry):
+        return stale("what the author said of it changed")
     if newer and not same:
         return stale("the request (prompt, model or parameters) changed")
     if entry["tier"] == wanted and canonical_bytes(entry["rendition"]) != canonical_bytes(
@@ -94,11 +99,9 @@ def binding_status(
     ):
         return stale(f"the {wanted} rendition changed")
     pins = entry["conditioning"]
-    if newer and [(p["role"], p["kind"]) for p in pins] != [(c["role"], c["source"]["kind"]) for c in request.get("conditioning", ())]:
-        return BindingStatus(rid, LOCKED, dict(entry), draft_bound=draft_bound, inputs_unchecked=bool(pins), newer=True)
     if pins and input_fresh is None:
         return BindingStatus(rid, LOCKED, dict(entry), draft_bound=draft_bound, inputs_unchecked=True, newer=newer)
-    for i, pin in enumerate(pins):
+    for i, pin in _pairs(request.get("conditioning", ()), pins):
         if not input_fresh(i, pin):
             return stale(f"conditioning input {i} ({pin['role']}) changed visibly")
     return BindingStatus(rid, LOCKED, dict(entry), draft_bound=draft_bound, newer=newer)
@@ -110,12 +113,28 @@ def _same_asking(request: Mapping[str, Any], entry: Mapping[str, Any]) -> bool:
     return bool(a and b) and (a["way"], a["words"]) == (b["way"], b["words"])
 
 
-def _made_status(request, entry, same: bool, input_fresh) -> BindingStatus:
+def _other_words(request: Mapping[str, Any], told: Mapping[str, Any]) -> bool:
+    return "asked" in request and "asked" in told and not _same_asking(request, told)
+
+
+def _pairs(items, pins) -> list[tuple[int, Mapping[str, Any]]]:
+    """Each frozen input with the request's input that it answers: in order where they are the same list, else the first
+    of a role with the first of it, and so on; what only one of the two has is left out."""
+    if [(i["role"], i["source"]["kind"]) for i in items] == [(p["role"], p["kind"]) for p in pins]:
+        return list(enumerate(pins))
+    left: dict[tuple, list[int]] = {}
+    for k, i in enumerate(items):
+        left.setdefault((i["role"], i["source"]["kind"]), []).append(k)
+    return [(left[at].pop(0), p) for p in pins if left.get(at := (p["role"], p["kind"]))]
+
+
+def _made_status(request, entry, input_fresh) -> BindingStatus:
     """A made entry stands until somebody asks for it to be made again: a newer version of its recipe is reported
     (``newer``) and changes nothing. What the author says, or an input that is another now, makes it stale. It is
     compared with what it was made of, or with what was asked when somebody last kept it (``accepted``)."""
     rid, entry = request["id"], dict(entry)
     told = (entry.get("accepted") or [entry])[-1]
+    same = _same_asking(request, told)
     now, then, form, was = request["recipe"], told["recipe"], request.get("form") or {}, told["form"] or {}
 
     def differ(a, b) -> bool:
@@ -127,6 +146,8 @@ def _made_status(request, entry, same: bool, input_fresh) -> BindingStatus:
     newer = now["version"] != then["version"]
     if any(differ(form.get(k), was.get(k)) for k in ("extent", "exact", "origin", "front")):  # layout reads them
         return stale("what the thing is fitted to changed")
+    if _other_words(request, told):
+        return stale("what the author said of it changed")
     if not same and (now["name"] != then["name"] or differ(now["parameters"], then["parameters"])):
         return stale("what its recipe is told changed")
     if differ([now["name"], now["parameters"], form], [then["name"], then["parameters"], was]):
@@ -134,16 +155,13 @@ def _made_status(request, entry, same: bool, input_fresh) -> BindingStatus:
             return stale("what the author states of it changed")
         newer = True
     items, pins = request["inputs"], told["inputs"]
-    here = {(i["role"], i["source"]["kind"], i["source"].get("id")): k for k, i in enumerate(items)}
-    pairs = list(enumerate(pins))
     if [(i["role"], i["source"]["kind"]) for i in items] != [(p["role"], p["kind"]) for p in pins]:
         if not same:
             return stale("what it is made from changed")
-        newer = True  # the chain gives its recipe other inputs now: those that both have are compared
-        pairs = [(here[k], p) for p in pins if (k := (p["role"], p["kind"], p["id"])) in here]
+        newer = True  # the chain gives its recipe other inputs now
     if input_fresh is None:
         return BindingStatus(rid, LOCKED, entry, inputs_unchecked=bool(pins), newer=newer)
-    for i, pin in pairs:
+    for i, pin in _pairs(items, pins):
         if not input_fresh(i, pin):
             return stale(f"its {pin['role']} is another now")
     return BindingStatus(rid, LOCKED, entry, newer=newer)

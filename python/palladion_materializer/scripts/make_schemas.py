@@ -213,7 +213,7 @@ _PIN = {"type": "object", "additionalProperties": False, "required": ["role", "k
         "properties": {"role": {"$ref": "#/$defs/name"}, "kind": {"$ref": "#/$defs/source_kind"},
                        "id": {"oneOf": [_NULL, {"$ref": "#/$defs/asset_id"}]}, "key": LINE, "blob": {"$ref": "#/$defs/blob_id"},
                        "width": {"type": "integer", "minimum": 1}, "height": {"type": "integer", "minimum": 1},
-                       "frame": {"type": "object"}, "index": COUNT}}
+                       "frame": {"type": "object"}, "index": COUNT, "container": {"const": "files"}}}
 _FORM = {"oneOf": [_NULL, {"$ref": "#/$defs/form"}]}
 MADE = {
     "machine": {"type": "object", "additionalProperties": False, "required": ["seconds", "per_hour", "unit"],
@@ -253,7 +253,7 @@ MADE = {
             "accepted": {"type": "array", "items": {
                 "type": "object", "additionalProperties": False, "required": ["by", "at", "recipe", "form", "inputs"],
                 "properties": {"by": LINE, "at": {"$ref": "#/$defs/utc_time"}, "recipe": {"$ref": "#/$defs/recipe"}, "form": _FORM,
-                               "inputs": {"type": "array", "items": _PIN}}}},
+                               "inputs": {"type": "array", "items": _PIN}, "asked": {"$ref": "#/$defs/asked"}}}},
             "provenance": {
                 "type": "object", "additionalProperties": False,
                 "required": ["attempt", "client_request_id", "made_at", "tools", "machine", "cost"],
@@ -357,6 +357,7 @@ asset = schema(
                                "key": {"type": "string", "minLength": 1,
                                        "description": "Fast key: render key of a render source, blob id of a blob or asset source."},
                                "blob": {"$ref": "#/$defs/blob_id"},
+                               "container": {"const": "files", "description": "The input is a list of several files."},
                                "width": {"type": "integer", "minimum": 1},
                                "height": {"type": "integer", "minimum": 1},
                                "frame": {"type": "object",
