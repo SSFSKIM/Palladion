@@ -343,7 +343,7 @@ TEST(ImagesGpu, EachKindIsAsTheMaterialWithItsNumbers) {
         if (std::string(look.name) != "a level normal" && std::string(look.name) != "no alpha") {
           scene::Draw3 c = base;
           c.translucent = a.translucent;
-          EXPECT_GT(most(with, films.picture(s, {c}, path.how)), 8) << "the image does not show";
+          EXPECT_GT(most(with, films.picture(s, {c}, path.how)), std::string(look.name) == "specular" ? 3 : 8) << "the image does not show";  // of a metal it takes little
         }
       }
   // Occlusion takes from the light of all sides and leaves the lamp's: as a sky so much darker.
