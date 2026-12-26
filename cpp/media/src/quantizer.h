@@ -14,7 +14,7 @@ namespace palladion::media {
 struct Quantizer {
     uint32_t qp;
     int8_t chroma;
-    uint32_t finer = 0;  // the loop's encoder alone: how much lower it is for a key frame, and for a picture that stands
+    uint32_t finer = 0;  // the loop's encoder alone: how much lower it is for a key frame, and for what stands
 };
 // PQ has the range of a graphic's colours in about a third of the codes that sRGB gives it, so an error of one code is seen
 // sooner. At these, patches of 4,160 colours come out as near as its codes can hold them, and a drawn scene's file is as

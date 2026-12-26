@@ -38,9 +38,21 @@ Then both together, on four of them (`fourier`, `physics`, `rotation`, `vector_s
 - **22 with 10 finer** would give nearly all of it in today's bytes, for half a dB less where something moves. Not taken: picture before size. It is the first step if files should be smaller.
 - Beyond 9 each step costs as much and brings half.
 
+**What comes to rest while something else moves,** or in a run of frames that turn out equal one by one, is coded once more, finer, when it has stood for a fifth of a second. The first 20 s of five shots, with and without that. *Came to rest*: pixels that have moved since the last key frame and have stood for 14 pictures or more.
+
+| | bytes | came to rest, dB: before → now | share of all pixels |
+|---|---:|---:|---:|
+| `accumulation` | 1.004 | 55.8 → 56.8 | 4.4% |
+| `fourier` | 1.007 | 52.8 → 54.0 | 4.0% |
+| `projectile` | 1.007 | 49.9 → 52.8 | 0.6% |
+| `rotation` | 1.004 | 55.7 → 56.5 | 9.8% |
+| `vector_spaces` | 1.020 | 55.9 → 57.9 | 8.2% |
+
+1.6 dB for 0.8% of the bytes. The same from every picture alike would cost over ten times as many. It is less than the 5 dB of a whole standing picture, since most of what comes to rest lies in a cell in which something else goes on.
+
 ## How
 
-- **A key frame,** and **a picture that stands for a fifth of a second or more,** are quantised 9 finer. Both are known when the picture is handed over, by its commit, so the bytes stay the same from run to run. (A picture that turns out to stand because later commits show the same is known in time only while the choice of cells holds it back, at the start of a part.)
+- **A key frame,** and **a picture that stands for a fifth of a second or more,** are quantised 9 finer. Both are known when the picture is handed over, by its commit, so the bytes stay the same from run to run. A picture that turns out to stand only by later commits is coded once more, and so is a cell that has stood for as long while others move.
 - **Each session's constant quantiser is set before such a picture and set back after it** (`nvEncReconfigureEncoder`, no reset). It costs no time that can be measured: 600 pictures, every second one finer, take 609.8 ms for 609.6. The parameter sets of the stream don't change, so parts still join.
 - **Whole videos take no longer.** `palladion-l4`, median of five, before and now: nine at 1080p (26,500 pictures) 26.57 and 24.14 s together, of which 2.2 s is `kirchhoff`'s own scatter; three at 4K 8.95 and 8.98 s. Their files are 6% and 8% larger. `projectile`, the smallest at 0.8 Mbit/s, is 22% larger, the most of them.
 - NVENC's other way, a map of differences given with a picture (`NV_ENC_QP_MAP_DELTA`), isn't usable for single pictures: the driver goes on using an old map for later pictures that come without one.
@@ -48,6 +60,6 @@ Then both together, on four of them (`fourier`, `physics`, `rotation`, `vector_s
 
 ## Open
 
-- **A part of the picture that comes to rest while something else moves** keeps the quality it had in motion until the next key frame. A cell that has stood still for some pictures could be coded once more, finer: its session has nothing else to do.
+- **What comes to rest beside something that moves in the same cell** keeps the quality it had in motion until the next key frame.
 - PQ by the same measure, and 8 bits.
 - C11's viewer on it.
