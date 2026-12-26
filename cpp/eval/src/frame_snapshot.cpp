@@ -1383,6 +1383,7 @@ std::vector<std::uint8_t> finished(const SceneEvaluator::Impl& e, const FrameLay
   if (e.finish >= 0) {
     const EvaluatedScene at = e.evaluate(layers.opens());
     n = finish_at([&](S::PropertyId id, std::size_t x) { return at.nodes[std::size_t(e.finish)][id][x]; }, starts, &fault);
+    if (!n && fault.empty() && e.captions_over() && (!e.fixed_entity.empty() || (layers.any() && !e.fixes_entity.empty()))) n.emplace();
   }
   if (!n && !e.above_white) return bytes;
   const std::unique_ptr<S::FrameSnapshotT> s(flatbuffers::GetRoot<S::FrameSnapshot>(bytes.data())->UnPack());

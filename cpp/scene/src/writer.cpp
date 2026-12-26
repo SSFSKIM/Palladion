@@ -251,6 +251,7 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
     tier1_opening(sc);
     if (o_.shaders) effects_ = effects_at(*o_.shaders, [&](std::uint32_t i, S::PropertyId id, std::uint32_t x) { return sc.node(i)[id][x]; }, effects_finite_);
     if (e_.finish >= 0) finish_ = eval::finish_at([&](S::PropertyId id, std::size_t x) { return sc.node(std::uint32_t(e_.finish))[id][x]; }, e_.grid.frame_start(ctx_.frame), &finish_fault_);
+    if (!finish_ && finish_fault_.empty() && e_.captions_over() && fixes()) finish_.emplace();
     gather(0, sc);
     ctx_.counts->sections_ns +=
         std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());

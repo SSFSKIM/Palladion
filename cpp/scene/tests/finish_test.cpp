@@ -108,6 +108,7 @@ TEST(SceneFinish, ADrawingMayShineUnderItAndNothingOverItDoes) {
     const auto b = build(x.s);
     ASSERT_TRUE(b);
     expect_same(shines ? "a lamp" : "no lamp", *b);
+    ir::Hash rests{};
     const auto o = open(*b);
     ASSERT_TRUE(o);
     Worker w(o);
@@ -118,6 +119,13 @@ TEST(SceneFinish, ADrawingMayShineUnderItAndNothingOverItDoes) {
         EXPECT_EQ(d->above_white, shines) << f;
         EXPECT_EQ(d->overlay_above, shines) << f;
         for (const auto& step : d->overlay) EXPECT_EQ(step->above, shines) << f;
+        // Over light above white a caption mixes otherwise over the bend than under it, so it is over it before the finish comes in too.
+        if (f <= 6) {
+          EXPECT_EQ(bool(d->finish), shines) << f;
+          if (shines && f == 0) rests = d->finish->hash;
+          if (shines) EXPECT_EQ(d->finish->hash, rests) << f << ": it rests, whatever the time";
+        }
+        if (shines && f > 1) ASSERT_TRUE(d->finish && d->finish->fixed) << f;
         if (!shines || f < 17) continue;
         EXPECT_EQ(d->overlay[0]->draws[2]->brightness, 9.0f) << f;  // after the plate, which other drawings lie over
         ASSERT_TRUE(d->finish && d->finish->fixed) << f;

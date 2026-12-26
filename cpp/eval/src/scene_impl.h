@@ -1280,6 +1280,9 @@ struct SceneEvaluator::Impl {
   std::int32_t finish = -1;
   std::vector<char> fixed_entity;
   bool fixed(std::uint32_t entity) const { return entity < fixed_entity.size() && fixed_entity[entity]; }
+  /// Whether what is fixed to the frame lies over the finish in the frames too in which that rests: over light above white it
+  /// mixes otherwise there than under the bend, and would jump as the finish comes in.
+  bool captions_over() const { return finish >= 0 && (above_white || draws_3d()); }
   /// By entity, the layer it is of, counted from 1, where one of the layer's entries fixes it to the frame (frame_layers.h
   /// fixed); empty for none.
   std::vector<std::uint32_t> fixes_entity;

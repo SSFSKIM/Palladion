@@ -27,8 +27,8 @@ struct SourcePush {
     uint row0, rows;  // the chunk, in cells
     float level;
     float exposure;
-    uint4* overlay;       // where it may be brighter than white: the overlay over an even background or layers in the world
-    uint4* overlayTiles;
+    [MayBeNull] uint4* overlay;       // where it may be brighter than white: the overlay over an even background or layers in the world
+    [MayBeNull] uint4* overlayTiles;  // of a tiled one
     DescriptorHandle<Texture2D<float4>> picture;
 };
 [[vk::push_constant]] ConstantBuffer<SourcePush> gSource;
