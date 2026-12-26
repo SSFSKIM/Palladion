@@ -553,10 +553,11 @@ void Writer::sections_at(const Scene& sc) {
     for (std::size_t j = 0; j < own3_.size(); ++j) hold(boxes3_[j], node(sc, own3_[j]).local_bounds);
   }
   for (Kernel3& kd : kernels3_) kernel_slice(sc, kd.node, kd.params, kd.textures);
+  std::vector<FrameTexture> none;  // a bend reads no field
   for (Shape3& s : shapes3_) {
     const auto& g = node(sc, s.node).geometry;
     g.bent ? s.bent.push_back(g.bent) : s.along.push_back(g.along);
-    if (prep(s.node).bend) kernel_slice(sc, s.node, s.bend);
+    if (prep(s.node).bend) kernel_slice(sc, s.node, s.bend, none);
   }
   for (Rows3& r : rows3_) r.places.step(rows_at(sc, r.node));
   for (Copied3& c : copied3_) c.below.push_back(mat4f(below(sc, c.node, rows3_[c.rows].node)));

@@ -623,12 +623,12 @@ void cpu(const CpuContext& c, gpu::DeviceClass cls) {
       head.uv[0] = faces.uv, head.color = faces.color, head.skin = f.residents()->address(place);
       if (const auto* posed = f.view3d.list->surface(look.draw)) {
         head.value = posed->posed.values_at();
-        if (posed->posed.rested) head.scale = std::bit_cast<float>(posed->posed.rest_at()), head.shift = std::bit_cast<float>(3u);
+        if (posed->posed.rested) head.place[0] = posed->posed.rest_at(), head.place[1] = 3;
       }
     } else {
       head.across = draw.kernel.u_samples, head.down = draw.kernel.v_samples;
       if (const auto* s = f.view3d.list->surface(look.draw))
-        if (const U rest = exprnodes::rest_words(draw, s->layout)) head.scale = std::bit_cast<float>(rest), head.shift = std::bit_cast<float>(6u);
+        if (const U rest = exprnodes::rest_words(draw, s->layout)) head.place[0] = rest, head.place[1] = 6;
     }
     if (draw.inside_of) head.bits = l.insides_at + i * U(sizeof(Inside) / sizeof(U)) - (l.heads_at + i * U(sizeof head / sizeof(U)));  // found_point.slang's
     put(l.tables + l.heads_at * sizeof(U) + i * sizeof head, head);
