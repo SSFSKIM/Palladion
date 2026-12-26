@@ -89,6 +89,7 @@ struct PositionPlan {
   struct Hosting {
     UnitPlan unit;
     std::set<Key> own{};
+    bool atLast = false;  // it hosts at its last ask alone (Engine::mayHost: nobody has met their sizes)
   };
   std::optional<Hosting> hosting{};
   std::vector<RangeNeed> ranges;   // the resident ranges it needs, its set
@@ -173,6 +174,9 @@ struct WorldConfig {
   // ... with room to spare on what it needs, until its position's last ask (Event::flag says a refusal met one).
   std::map<Key, std::uint64_t> spareSizes;
   std::map<Key, std::vector<Key>> productInputs;  // inputs visited only when their consumer misses
+  std::map<Key, std::uint64_t> retrySizes;  // ... as a retry asks for it: what no first round learns
+  bool overflowsAnew = false;               // a cold attempt's first round overflows as a warm one's
+  bool waitsBesideOwn = false;  // a layer that answers "wait" for ever to an admission beside a frame of the same attempt
   bool delayWorkerReturn = false;  // the worker can pause after posting its result
   bool splitProducts = false;  // suspend each resolver after its first generation
   bool delayTrust = false;  // a completed mark's callback races the head's reclaim

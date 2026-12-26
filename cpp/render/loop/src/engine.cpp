@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <numeric>
 #include <optional>
 #include <set>
 #if defined(__linux__)
@@ -414,6 +415,7 @@ struct Engine::JobRt {
     std::shared_ptr<const HashedKeys> names;  // ... by their hashes
     std::map<Key, std::string> forms;  // where its frames may host products: the form of each
     bool apart = false;                // a unit for each product: its frame does not fit with them in it
+    std::optional<bool> hosts;         // it hosts all it may, seen before or not, or nothing (its last ask); else as mayHost says
   };
   std::map<std::pair<std::uint32_t, std::uint32_t>, Picks> picks;
   bool ownSizes = false;  // under eM_: an earlier job's sizes kept a frame of it from being made, or from its views
@@ -1575,13 +1577,14 @@ bool Engine::mayHost(const AttRt& a, Key key) const {
   }
   const JobRt& j = *jobs_.at(a.job);
   const auto picks = j.picks.find({a.stream, a.pos});
-  if (picks == j.picks.end() || picks->second.apart) return false;
+  if (picks == j.picks.end() || !picks->second.hosts.value_or(!picks->second.apart)) return false;
   const auto form = picks->second.forms.find(key);
   if (form == picks->second.forms.end()) return false;
   const auto of_many = [&](const std::string& id) {
     const graph::Form* made = j.job.registry ? j.job.registry->form(id) : nullptr;
     return made && made->together;
   };
+  if (picks->second.hosts) return true;
   const bool together = of_many(form->second), edit = j.job.spec.cls == Class::Edit;
   if (!edit && !together) return false;
   const auto f = fits_.find(form->second);
@@ -2517,10 +2520,11 @@ void Engine::execSched(const Effect& e) {
             r.detached.push_back(req);
           }
       }
+      const auto o = dev_.outstanding();
+      r.returning = o.pendingFrees || o.makersInFlight;
       if (e.flag) {
         // #455: a single post-reclaim snapshot under the device lock. The remaining derived charge
         // is read after pressure has evicted the store entries no live instance still holds.
-        const auto o = dev_.outstanding();
         r.room = DeviceRoom{o.pendingFrees, o.makersInFlight, o.idleBytes, o.stagingBytes, o.spareRanges,
                             dev_.derivedBudget().used(), dev_.residentBudget().used()};
         // A release can already be visible under the device lock while its callback has not yet
@@ -3143,6 +3147,33 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
         resolver->restart(e.req);
         made = graph::instantiate(ctx);
       }
+      // The last ask: whichever asks for the least, the frame made as its other asks were, with all in it that it may
+      // write itself, seen before or not, or with units of their own for all, whose scratch lies beside its own.
+      if (e.lastAsk && options_.core.mutation != Mutation::LastAskHostsAsSeen) {
+        constexpr std::uint64_t kNever = ~0ull;
+        const auto asks = [&] {
+          if (!made.instance || resolver->walk.error) return kNever;
+          return std::accumulate(made.instance->units.begin(), made.instance->units.end(), std::uint64_t{0},
+                                 [&](std::uint64_t n, const graph::Unit& u) { return n + dev_.frameCharge(u.reservation); });
+        };
+        const auto again = [&](std::optional<bool> hosts) {
+          made = {};  // its handles go before the next walk asks
+          {
+            std::lock_guard l(eM_);
+            jobs_.at(e.job)->picks[{e.stream, e.pos}].hosts = hosts;
+          }
+          resolver->restart(e.req);
+          make();
+          return asks();
+        };
+        std::uint64_t least = asks();
+        if (least != kNever && resolver->made.size()) {
+          std::optional<bool> best, now;
+          for (const bool hosts : {false, true})
+            if (const std::uint64_t n = again(now = hosts); n < least) best = hosts, least = n;
+          if (now != best) again(best);
+        }
+      }
     }
   }
   const auto result = core_.productResult(resolver->walk, dev_.derivedBudget().limit(), d);
@@ -3701,8 +3732,8 @@ void Engine::doSubmit(const Effect& e) {
   s.serial = serial;
   s.value = before;
   s.copies.swap(queuedCopies_);
+  if (options_.onSubmitted) options_.onSubmitted(serial, info);  // before anybody can have seen the last frame done
   inbox_->announce(serial, s);
-  if (options_.onSubmitted) options_.onSubmitted(serial, info);
 }
 
 // ---- Stream-lane effects ------------------------------------------------------------------------------------------

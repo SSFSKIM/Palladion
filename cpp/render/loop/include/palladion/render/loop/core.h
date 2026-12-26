@@ -243,6 +243,11 @@ enum class Mutation : std::uint8_t {
   CreationUnreported,        // a product creation's owner judgement leaves out the device's report       -> device finality
   LoserReturnsEarly,         // a position that lost on the device starts again beside the winner's wait      -> hold
   ParkedReturnsEarly,        // ... one unwound because it held memory behind the winner's refused bind      -> hold
+  LaterRoundNeverFinal,      // a refusal beside frames carried from an earlier round only starts over    -> return
+  AnyRoundForgets,           // what a position came down to is forgotten at a round before the refused one -> progress
+  LosersComeBack,            // whom a starved winner revokes comes back beside it for ever               -> progress
+  UnwindsUncounted,          // the winner starts over for ever where it alone holds what it waits for    -> return
+  LastAskHostsAsSeen,        // the last ask hosts no product whose size nobody has met (engine)          -> the trace
   LastAskUnsaid,             // the engine is not told that a refusal of this attempt ends its job            -> progress
   ViewsByNumber,             // the composite steps down to fewer views whatever they need (engine)          -> the trace
   HoldNamesAttempt,          // the hold ends with the winner's attempt, before its cold replay              -> hold
@@ -616,6 +621,7 @@ struct Event {
   // instantiation and the permanent root limit. value is the refused charge.
   std::uint64_t productHeld = 0, productLimit = 0;
   std::optional<DeviceRoom> room;  // Reclaimed: one post-reclaim sample, never cached between judgements
+  bool returning = false;  // Reclaimed: the layer still frees or makes something (idle memory it keeps is no return)
   bool passOpen = false;  // a physical refusal after bind: the recording failed its own outputs
   bool retry = false, reject = false;
   // Admitted: nothing was asked for. Frames have needed more since this instance was sized, and it is made again.
@@ -1047,6 +1053,7 @@ class Core {
   std::vector<AttemptId> staleCoverDeferrals() const;
   // S4's hold on the device: the position they lost to (while any is held), and the positions held.
   std::optional<loop::PositionKey> heldFor() const;
+  bool winnerStarved() const;  // Position::unwound, starved
   std::vector<loop::PositionKey> heldOut() const;
   // The attempts whose device turn, or whose product turn, stands (0: none): no new candidate starts meanwhile.
   AttemptId deviceTurn() const { return lead_.deviceTurn; }
@@ -1150,6 +1157,7 @@ class Core {
     Death death = Death::None;
     bool cold = false;            // instantiated with its demands first (S4's cold route)
     bool lastAsk = false;         // Effect::lastAsk: only a refusal of such an attempt ends its job by name
+    bool exact = false;           // it began with Position::exactReplay: none of its frames is lent a larger chunk
     bool coverDeferred = false;   // the cover rule defers its readmission now (judged again at every pump)
     // A derived product its instantiation needs was answered Wait: it instantiates again on that ticket's Room (its
     // pending request kept), never resolving again for nothing.
@@ -1226,9 +1234,13 @@ class Core {
     // the position commits. Not noLoanUnits, which a recorded round clears: the hook that asks runs after that.
     std::set<std::uint64_t> holdNoLoan;
     bool exactReplay = false;  // fresh Device replay, including any newly required producer
-    // Memory was refused to it with nothing left to come back: its next attempt is its last ask (Effect::lastAsk). Until a
-    // round of it is recorded.
+    // Memory was refused to it with nothing left to come back: its next attempt is its last ask (Effect::lastAsk).
     bool lastAsk = false;
+    bool unwound = false;  // it held what is there itself, and has begun again once for it (lastStep)
+    bool starved = false;  // everybody else's frames went once for it (poolFallback)
+    // The latest of its rounds that memory was refused to so. What it has come down to (lastAsk, unwound, starved, exactReplay,
+    // noLoanUnits) is forgotten once that one is recorded: a replay records the rounds before it anew every time.
+    std::uint32_t refusedRound = 0;
   };
   struct Stream {
     JobId job = 0;
@@ -1501,8 +1513,16 @@ class Core {
   template <class Act> void eachPublished(Attempt& a, const Unit& u, Act act);
   void selfUnwind(Attempt& w);
   bool coldWithoutLoans(const Attempt&) const;
+  bool wholeAsk(const Attempt&) const;  // whether a refusal of it beside its own frames says what they need together
   bool jointLimit(Attempt&, const Unit&, bool reclaimed);
   void instanceFinal(Attempt&, const Unit&, const std::string&);
+  void refusedIn(const Attempt& a);  // Position::refusedRound
+  bool lastStep(const Attempt& w);  // it alone holds what it waits for: whether it has no step down left. Else one is taken
+  bool holdsAlone(const Attempt& w) const;  // frames or holds, and nobody else any, a dead attempt's included
+  bool ownReturning(const Attempt& w) const;  // a frame of its earlier round
+  void goesCold(Attempt& w);
+  void growthRefused(Attempt& a, std::uint32_t unit, bool never = false);
+  void alone(Attempt& w);  // ends its job, or asks once more
   bool askOnceMore(Attempt& a);  // unwinds it, unless a refusal of it is final (Position::lastAsk); whether it did
   void placementFinal(Attempt& a, const std::string& text);
   Req deviceWait() const;
@@ -1516,7 +1536,7 @@ class Core {
   std::set<std::pair<std::uint32_t, std::uint32_t>> bindPending_;
   std::uint64_t masterLimit() const;   // the master class's frame limit now
   bool winnerRoomWait() const;
-  void poolFallback();
+  void poolFallback(bool returning = false);  // Event::returning
   void unwindCold(Attempt& a);
   void kill(Attempt& a, Death d);
   void maybeGone(Attempt& a);
