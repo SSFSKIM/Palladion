@@ -96,7 +96,12 @@ def member_read(handle) -> None:
         h = o
 
 
-HELD = [False]  # whether anything lies in a hand of a solid figure at some time of the film (`figures.holding`)
+HELD = [False]  # whether anything lies in a hand of a figure at some time of the film (`rig.holding`)
+
+
+def alone(handle) -> bool:
+    """Whether nothing round it places it: no owner, and no hand."""
+    return owner_of(handle) is None and not (HELD[0] and "_lent" in handle.__dict__)
 
 
 def _in_hand(h, groups: list) -> list:
@@ -121,7 +126,7 @@ _PROBE = np.vstack([np.zeros(3), np.identity(3)])
 def scene_affine(handle):
     """`(A, b)` with `x_scene = A x + b` for `handle`'s own coordinates (`b` may hold
     expressions), read through the same chain as every read; None when no owner holds it."""
-    if owner_of(handle) is None and not (HELD[0] and "_lent" in handle.__dict__):
+    if alone(handle):
         return None
     (a, off), = to_scene(handle, [(_PROBE.copy(), (None, None, None))])
     return _affine(a, off)

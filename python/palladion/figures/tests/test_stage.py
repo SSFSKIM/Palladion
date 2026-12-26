@@ -7,6 +7,7 @@ import pytest
 import palladion as P
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
 from palladion.figures import stage, vrm
+from palladion.figures.words import HANDS
 from palladion.rig.reads import current_value, now
 from palladion.rig.tests.test_figure import values
 
@@ -180,21 +181,23 @@ def test_a_hand_closes_as_far_as_what_it_takes_is_thick(file):
     s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
     thin, thick = P.Cylinder(radius=.008, height=.3).move_to((-.2, -.35, 1.2)), P.Cylinder(radius=.03, height=.3).move_to((-.5, -.2, 1.2))
     s.add(girl, thin, thick)
-    fingers = lambda: [now([current_value(girl._value(("right hand", ("curl", f))))], "a curl")[0] for f in ("index", "middle", "ring", "pinky")]  # noqa: E731
+    fingers = lambda: _closed(girl)  # noqa: E731
     how = {"palm": "in", "fingers": "forward"}
     s.play(P.Act(girl, {.8: {"right hand": {"at": thin, "holds": thin, **how}}}))
     round_thin = fingers()
     s.play(P.Act(girl, {.5: {"right hand": {"at": "right side", "holds": None}}}))
-    assert not any(fingers()) and now([current_value(girl._value(("right hand", ("drawing", "relaxed"))))], "it")[0] == 1.0
+    assert not np.any(np.abs(fingers()) > 1e-9) and now([current_value(girl._value(("right hand", ("drawing", "relaxed"))))], "it")[0] == 1.0
     s.play(P.Act(girl, {.8: {"right hand": {"at": thick, "holds": thick, **how}}}))
     round_thick = fingers()
     assert all(0 < b < a <= 1 for a, b in zip(round_thin, round_thick)), (round_thin, round_thick)
     s.play(P.Act(girl, {.5: {"right hand": {"holds": thick, "at": thick, "open": 1}}}))  # as a pose says itself
-    assert not any(fingers())
+    assert not np.any(np.abs(fingers()) > 1e-9)
 
 
 def _closed(girl, hand="right hand"):
-    return now([current_value(girl._value((hand, ("curl", f)))) for f in ("index", "middle", "ring", "pinky")], "a curl")
+    """How far its fingers are bent round a thing, all joints of each together, 1 as in a fist."""
+    F = ("index", "middle", "ring", "pinky")
+    return now([[current_value(girl._value((hand, ("joint", f, k)))) for k in range(3)] for f in F], "a joint").sum(1) / [sum(HANDS["fist"][f]) for f in F]
 
 
 @pytest.mark.parametrize("who", ["its other hand", "another in the same play", "another, first in it", "another in a later play"])
@@ -216,7 +219,7 @@ def test_a_hand_opens_when_another_has_taken_the_thing(file, who):
     else:
         acts = [P.Act(boy, {**takes, 1.6: {}}), P.Act(girl, {.3: {"jawOpen": .2}, 1.6: {"jawOpen": .1}})]
         s.play(*(acts if who.endswith("in it") else acts[::-1]))
-    assert not any(_closed(girl)) and min(_closed(girl if who == "its other hand" else boy, "left hand")) > .1
+    assert not np.any(np.abs(_closed(girl)) > 1e-9) and min(_closed(girl if who == "its other hand" else boy, "left hand")) > .1
 
 
 def test_fingers_on_a_thing_lie_still_and_let_go_in_a_later_act(file, pld_ir, tmp_path):  # noqa: F811

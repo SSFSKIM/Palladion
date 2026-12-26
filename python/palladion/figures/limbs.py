@@ -2,7 +2,7 @@
 it hangs to its end, of any number; its end is put somewhere, and its joints bend so that it gets there."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy
 
@@ -24,6 +24,9 @@ class Limb:
     bends: tuple | None = None
     #: Its end stays upright however the limb goes, as a hook does, a tray, a wrist that holds a cup.
     level: bool = False
+    #: What of it closes on a thing, beyond its last bone: a machine's hand with its `thumb`, `index` and so on, or the tip of a trunk, one finger that goes
+    #: round it to any side. `{a finger's name: its bones, from the last one of the limb out}`.
+    fingers: dict | None = field(default=None, compare=False)
 
     @property
     def side(self):
@@ -37,8 +40,8 @@ def read(table: dict, bones, side) -> dict:
 
     out = {}
     for name, of in table.items():
-        if odd := set(of) - {"bones", "to", "stands", "bends", "level"}:
-            raise KeyError(f"the card's limb {name!r} says {', '.join(sorted(odd))}: a limb has bones, to, stands, bends and level")
+        if odd := set(of) - {"bones", "to", "stands", "bends", "level", "fingers"}:
+            raise KeyError(f"the card's limb {name!r} says {', '.join(sorted(odd))}: a limb has bones, to, stands, bends, level and fingers")
         for s in SIDES if "*" in name else (None,):
             called = name.replace("*", s or "")
             own = called.split(" ")[0]
@@ -56,9 +59,13 @@ def read(table: dict, bones, side) -> dict:
             to = of.get("to")
             if len(row) + (to is not None) < 2:
                 raise ValueError(f"the card's limb {name!r} is one bone: say where it ends, `to = [x, y, z]`, or a second bone")
+            fingers = {f: tuple(side(b, s) if s else b for b in bs) for f, bs in of.get("fingers", {}).items()} or None
+            for f, bs in (fingers or {}).items():
+                if odd := [b for b in bs if b not in bones or row[-1] not in above(b, bones)]:
+                    raise KeyError(f"the card's limb {name!r}, its {f}: {', '.join(map(repr, odd))} is no bone beyond its last one, {row[-1]!r}")
             x = -1.0 if s == "right" else 1.0
             bends = of.get("bends")
-            out[called] = Limb(called, row, None if to is None else (x * to[0], *map(float, to[1:])), bool(of.get("stands", False)), None if bends is None else tuple(float(v) for v in _way(f"{name}: bends", bends, own) * (1, -1, 1)), bool(of.get("level", False)))
+            out[called] = Limb(called, row, None if to is None else (x * to[0], *map(float, to[1:])), bool(of.get("stands", False)), None if bends is None else tuple(float(v) for v in _way(f"{name}: bends", bends, own) * (1, -1, 1)), bool(of.get("level", False)), fingers)
     return out
 
 

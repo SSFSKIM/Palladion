@@ -313,7 +313,7 @@ class Posed(Posable, Layer):
     # -- its pose ------------------------------------------------------------------------
     def get_pose(self) -> Pose:
         """The pose at this line, every control in numbers, and of the hands that are at places where these are."""
-        rest, said = self.rest, [c for c in self._all_said() if is_place(c[1])]
+        rest, said = self.rest, [c for c in self._all_said() if is_place(c[1]) and "has" not in (c[1], c[1][0]) and c[1] != "level"]
         points = [(n, on[1]) for n, on in said if on[0] == "on"]
         places = [*said, *((n, w) for n, what in said if what == "reach" for w in ("at x", "at y")), *((n, (w, p)) for n, p in points for w in ("by x", "by y"))]
         whole = self._pose_of(dict.fromkeys((*rest, *places)))
@@ -334,17 +334,21 @@ class Posed(Posable, Layer):
             c = name, what if len(what) > 1 else what[0]
             return said[c].node.read("value", 0) if c in said else 0.0
 
-        to = plain = self._inwards((read("at x"), read("at y")), captured=False, live=True)
+        to = plain = self._placed_at(name, None, (read("at x"), read("at y")), read)
         for on in (c[1][1] for c in said if c[0] == name and c[1][0] == "on"):
-            dx, dy = read("by x", on), read("by y", on)
-            if isinstance(on, Follow):
-                there = self._inwards((on.point[0] + dx, on.point[1] + dy), captured=False)
-            else:
-                node = self._places[on].node
-                (x, y), (c, s) = (node.read("translation", i) for i in (0, 1)), self._way_of(on)
-                there = x + c * dx - s * dy, y + s * dx + c * dy
+            there = self._placed_at(name, on, (read("by x", on), read("by y", on)), read)
             to = tuple(v + (b - a) * read("on", on) for v, a, b in zip(to, plain, there))  # the plain place has what the points leave of 1
         return to, read("reach")
+
+    def _placed_at(self, name: str, on, by: tuple, read) -> tuple:
+        """Where a hand that is put on something goes, in its own coordinates: so far `by` a point, or, `on` None, at that place of the scene."""
+        if on is None:
+            return self._inwards(by, captured=False, live=True)
+        if isinstance(on, Follow):
+            return self._inwards((on.point[0] + by[0], on.point[1] + by[1]), captured=False)
+        node = self._places[on].node
+        (x, y), (c, s) = (node.read("translation", i) for i in (0, 1)), self._way_of(on)
+        return x + c * by[0] - s * by[1], y + s * by[0] + c * by[1]
 
     def _unknown(self, name):
         raise KeyError(f"{name!r} is none of its points; there are {_list(self._places)}")

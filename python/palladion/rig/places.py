@@ -3,8 +3,9 @@ of the figure itself, `{"at": boy["right hand"]}` one of another figure, on whic
 itself, `{"at": None}` where its limb has it; `by=` a way beside it.
 
 In a pose these are controls like a joint's turn: "reach", how much it is at a place; "at x" and "at y", the place of the scene; and for
-each point it is on, `Follow`ed or named, how much it is on that (`("on", point)`) and how far beside it (`("by x", point)`). A control
-that shows nothing, the place while the hand is on a hip, has no way to go: it is where it is next needed as that begins (`through`)."""
+each point it is on, `Follow`ed or named, how much it is on that (`("on", point)`) and how far beside it (`("by x", point)`). Of a hand (`hands`)
+"way" is where it points and "points" by how much, ("with", part) what of it is there and "lies" where in its drawing that has it; and, said by an act and by no pose, "has", by how much not the
+hand but the thing it holds goes to a place, and "level", by how much it is held as it took that. A control that shows nothing, the place while the hand is on a hip, has no way to go: it is where it is next needed as that begins (`through`)."""
 
 from __future__ import annotations
 
@@ -16,6 +17,10 @@ from palladion import expr as X
 
 #: How long after a moment a control that shows nothing then is where it is needed next, in seconds.
 AT_ONCE = 1e-4
+#: The controls of a place that have a name alone, and those that are of a point or a part.
+ALONE, OF = ("reach", "at x", "at y", "has", "level", "points", "way", "lies"), ("on", "by x", "by y", "has", "with")
+#: Those that say by how much something else counts.
+AMOUNTS = ("reach", "has", "level", "points", "lies", "on", "with")
 #: How long what changes at once takes to: it is there at its moment.
 STEP = 1e-3
 
@@ -44,12 +49,17 @@ class Follow:
 
 def is_place(what) -> bool:
     """Whether a control says where something is."""
-    return what in ("reach", "at x", "at y") or isinstance(what, tuple) and what[0] in ("on", "by x", "by y")
+    return what in ALONE or isinstance(what, tuple) and what[0] in OF
 
 
-def target(at, own: Callable, live: bool = False):
-    """What a pose's `at` means: a point of the posed figure by its name, or a `Follow`, of a place of the scene too. `live`: an object is
-    followed, and not its place at this line."""
+def is_amount(what) -> bool:
+    """Whether a control of a place is by how much something counts, and no way that anything goes."""
+    return (what if isinstance(what, str) else what[0]) in AMOUNTS
+
+
+def target(at, own: Callable):
+    """What a pose's `at` means: a point of the posed figure by its name, or a `Follow`, of a place of the scene too. An object is followed wherever
+    it goes."""
     from palladion.mobject.handle import Mobject
     from palladion.mobject.values import as_point, fold
 
@@ -61,7 +71,7 @@ def target(at, own: Callable, live: bool = False):
         return at
     if isinstance(at, Mobject):
         at = at.__dict__.get("_real", at)  # the object, not a chain's view of it, which is read as the chain begins
-        at = (at.live if live else at).get_center()
+        at = at.live.get_center()
     else:
         at = as_point(at, "at")
     return Follow(*(fold(k) for k in at[:2]))
@@ -94,7 +104,8 @@ def through(keys: Mapping[float, Mapping], start: Mapping) -> tuple[dict, dict, 
     keys, start, jumps = {t: dict(p) for t, p in sorted(keys.items())}, dict(start), {}
     for name in dict.fromkeys(c[0] for p in keys.values() for c in p if c[1] == "reach"):
         points = list(dict.fromkeys(c[1][1] for p in (start, *keys.values()) for c in p if c[0] == name and isinstance(c[1], tuple) and c[1][0] == "on"))
-        whats = ["at x", "at y", *((k, on) for on in points for k in ("on", "by x", "by y"))]
+        has = any(c[0] == name and (c[1] == "has" or c[1][0] == "has") for p in keys.values() for c in p)
+        whats = ["at x", "at y", *["has"] * has, *((k, on) for on in points for k in ("on", "by x", "by y", *["has"] * has))]
         rows = [start, *(p for p in keys.values() if (name, "reach") in p)]
         for before, p in zip(rows, rows[1:]):
             says = any((name, w) in p for w in whats)
@@ -182,4 +193,4 @@ class Round:
         return self.about[which] + far * (np.sin(turn) if which else np.cos(turn))
 
 
-__all__ = ["Follow", "is_place", "shared", "target", "through", "told"]
+__all__ = ["Follow", "is_amount", "is_place", "shared", "target", "through", "told"]

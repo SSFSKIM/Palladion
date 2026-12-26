@@ -3,6 +3,7 @@ objects (`figure`, `drawn`, `acting`)."""
 
 from __future__ import annotations
 
+import contextlib
 import functools
 from typing import Mapping
 
@@ -25,14 +26,16 @@ def _script():
     return None if state is None or state._scene() is None else state
 
 
-def now(values, what: str, later: float = 0.0) -> np.ndarray:
-    """Expressions as numbers: at the line of the script that asks, else as the film begins. `later`: what goes by the time is so many seconds on."""
+def now(values, what: str, later: float = 0.0, instead: Mapping | None = None) -> np.ndarray:
+    """Expressions as numbers: at the line of the script that asks, else as the film begins. `later`: what goes by the time is so many seconds on.
+    `instead`: other numbers of what some of their reads give."""
     from palladion.ir.diagnostics import DiagnosticError
     from palladion.timeline.script_state import CODE, _ValueUnknown
 
     state = _script()
     ev = _reader()(what, state)
     ev.later = later
+    ev.instead = instead or {}
     a = np.asarray(values, dtype=object)
     try:
         with np.errstate(all="ignore"):
@@ -44,6 +47,31 @@ def now(values, what: str, later: float = 0.0) -> np.ndarray:
         raise ValueError(f"{what} depends on itself: what it follows follows it in turn, as two hands do that are each put on the other. Put one where "
                          "both are to be, `{\"at\": (x, y)}`, and the other on that one") from None
     return np.array(out, dtype=float).reshape(a.shape)
+
+
+_LINE: list = [None]
+
+
+@contextlib.contextmanager
+def at_one_line():
+    """While an act is worked out the script stands at one line, and what is read of others there is read once (`once`)."""
+    before, _LINE[0] = _LINE[0], {} if _LINE[0] is None else _LINE[0]
+    try:
+        yield
+    finally:
+        _LINE[0] = before
+
+
+def once(key, make):
+    """What `make()` gives, kept for as long as the script stands at this line where that is known (`at_one_line`), for what others are being asked meanwhile."""
+    if (kept := _LINE[0]) is None:
+        return make()
+    from . import holding
+
+    key = key, tuple((h.nth, h.bare, *map(str, h.asked)) for h in sorted(holding._HELD, key=lambda h: h.nth) if h.bare or h.asked) if holding._ANY[0] else ()
+    if key not in kept:
+        kept[key] = make(), make  # which holds on to what the key names by its id
+    return kept[key][0]
 
 
 def is_scene(node) -> bool:
@@ -94,6 +122,8 @@ def _reader():
                 return np.float64(self.instead[target])
             if target.channel == "property" and "_at_rest" in target.node.__dict__:
                 return np.float64(target.node._at_rest[target.component])
+            if target.channel == "property" and "_says_now" in target.node.__dict__:  # what the film finds out frame by frame, as the script has it
+                return np.float64(target.node._says_now()[target.component])
             if target.channel == "property":
                 return super()._read(target, frame)
             if target.channel == "rig_number":  # what a solid figure's rig says of a part of it (`figures.stage`)

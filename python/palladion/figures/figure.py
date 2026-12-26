@@ -5,6 +5,7 @@ rig make of a pose's values is recorded from it as steps for the engine (`tape.p
 
 from __future__ import annotations
 
+import copy
 import functools
 import math
 import zlib
@@ -966,6 +967,7 @@ class Figure:
             self.wants[name] = end_at(E if about is None else about @ E)
             if limb.to is None:
                 turns = [*turns, E if about is None else about @ E]
+            self._closes(out, name, values, n)
             row = [last]
             while row[-1] != first:
                 row.append(B[row[-1]]["parent"])
@@ -978,6 +980,24 @@ class Figure:
                 if "rot_mode" in B[x]["props"]:
                     out[f"{x}|prop:rot_mode"] = np.zeros(n)
                 was = turns[k]
+
+    def _closes(self, out, name, values, n):
+        """Closes the end of a limb of its own on what it has; the figure's own words for these bones then say nothing."""
+        joints = {w[1:]: np.broadcast_to(np.asarray(v, float), (n,)) for (at, w), v in values.items() if at == name and isinstance(w, tuple) and w[0] == "joint"}
+        if not joints or (hand := self.hand(name)) is None:
+            return
+        fits = np.broadcast_to(np.asarray(values.get((name, ("fitted",)), 0.0), float), (n,))
+        for f, bones in hand.bones.items():
+            for k, bone in enumerate(bones):
+                e, q = out.pop(f"{bone}|rotation_euler", None), out.pop(f"{bone}|rotation_quaternion", None)
+                if e is not None or q is not None:
+                    q = T.to_quat(T.from_euler(e, "XYZ") if q is None else T.from_quat(q) if e is None else T.from_quat(q) @ T.from_euler(e, "XYZ"))
+                    q = q * np.where(q[:, :1] < 0, -1.0, 1.0) * (1.0 - fits)[:, None] + fits[:, None] * np.array([1.0, 0.0, 0.0, 0.0])
+                    out[f"{bone}|rotation_quaternion"] = q / np.maximum(np.linalg.norm(q, axis=1, keepdims=True), 1e-9)
+                turn = joints[f, k][:, None] * hand.axes[f][k]
+                if (f, k + len(bones)) in joints:  # to its side
+                    turn = turn + joints[f, k + len(bones)][:, None] * T.unit(np.cross(hand.ways[f][k], numpy.cross(hand.along, hand.palm)))
+                self._turn(out, bone, _rolled(turn))
 
     def _bends(self, out, S, bones, to, R, way, usual, n):
         """Bends a limb of plain bones so that its end is somewhere, turned by R from how it is at rest; its joint goes out to `way`, and at rest would to
@@ -1018,6 +1038,23 @@ class Figure:
             out.pop(f"{x}|rotation_euler", None)
             out[f"{x}|rotation_quaternion"] = T.to_quat(M.T @ np.swapaxes(was, 1, 2) @ now @ M)
             was = now
+
+    def elbow_at(self, S, side):
+        """Where an elbow is of a rig that stands so, for one moment; None where the card says nothing of the arm."""
+        body = self.card.body
+        if side in self.chains:
+            bones = self.chains[side].limb.bones
+            return S.matrix(bones[-2])[0, :3, 3] if len(bones) > 1 else None
+        if (low := body.get("forearm")) is not None:
+            return S.matrix(self.card.side(low, side))[0, :3, 3]
+        if not {"arm", "elbow"} <= set(body):
+            return None
+        first, last, pole = (S.matrix(self.card.side(body[k], side))[0, :3, 3] for k in ("arm", "hand", "elbow"))  # it bends by itself, out to where that is
+        rest = self.rig.bones
+        half = .505 * float(np.linalg.norm(rest[self.card.side(body["hand"], side)]["rest"][:3, 3] - rest[self.card.side(body["arm"], side)]["rest"][:3, 3]))
+        d = last - first
+        out = pole - first - (pole - first) @ d / max(float(d @ d), 1e-12) * d
+        return (first + last) / 2 + out / max(float(np.linalg.norm(out)), 1e-9) * float(np.sqrt(max(half * half - d @ d / 4, 0.0)))
 
     def _put(self, out, bone, at, R, n):
         """Has a control of the rig's own space stand somewhere."""
@@ -1366,6 +1403,10 @@ class Figure:
     # -- hands -----------------------------------------------------------------------------
     @functools.lru_cache(None)
     def hand(self, side):
+        """A hand by its side, or what closes on a thing at the end of a limb by that one's name; None where the card says nothing of its fingers."""
+        if side in self.chains:
+            limb = self.chains[side].limb
+            return _Hand(self, side, limb) if limb.fingers else None
         return _Hand(self, side) if self.card.fingers else None
 
     @staticmethod
@@ -1373,8 +1414,8 @@ class Figure:
         """How a hand is held, the drawings that it is told mixed: numbers for each finger, or none where it is told nothing."""
         out = {}
         for (name, w), v in values.items():
-            if name == hand and isinstance(w, tuple) and w[0] in ("drawing", "curl"):
-                more = HANDS[w[1]] if w[0] == "drawing" else {w[1]: .16 if w[1] == "spread" else HANDS["fist"][w[1]]}
+            if name == hand and isinstance(w, tuple) and w[0] in ("drawing", "curl", "joint"):
+                more = {w[1]: np.eye(3)[w[2]]} if w[0] == "joint" else HANDS[w[1]] if w[0] == "drawing" else {w[1]: .16 if w[1] == "spread" else HANDS["fist"][w[1]]}
                 for k, x in more.items():
                     out[k] = out.get(k, 0.0) + np.asarray(v, float)[..., None] * np.asarray(x if np.ndim(x) else (x,), float)
         return {k: np.broadcast_to(v, (n, v.shape[-1])) for k, v in out.items()}
@@ -1408,9 +1449,9 @@ class Figure:
             for t, p in keys.items():
                 if (h, ("off",)) in p:  # as it stands when nothing is said of it; but for its fingers, as long as it has something in them
                     usual = {c: v for c, v in self.stands._says.items() if c[0] == h} if h != "hips" else {}
-                    how = ("fingers", "palm", "with", "bends", *(() if laden is not None and laden(h, t) else ("curl", "drawing", "fitted")))
+                    how = ("fingers", "palm", "with", "bends", *(() if laden is not None and laden(h, t) else ("curl", "drawing", "joint", "fitted")))
                     how = {c: self._controls.value_at_rest(c) for q in (first, *keys.values()) for c in q if c[0] == h and (c[1] in ("turn", "nod", "tilt") or isinstance(c[1], tuple) and c[1][0] in how)}
-                    usual = {c: v for c, v in usual.items() if c in how or not (isinstance(c[1], tuple) and c[1][0] in ("curl", "drawing"))}
+                    usual = {c: v for c, v in usual.items() if c in how or not (isinstance(c[1], tuple) and c[1][0] in ("curl", "drawing", "joint"))}
                     places = {(h, (k, c[1][1], i)): 0.0 for c in {**goals, **usual} if isinstance(c[1], tuple) and c[1][0] == "on" for k, many in (("by", 3), ("held", 4)) for i in range(many)}
                     places = {c: v for c, v in places.items() if any(c in q for q in (first, *keys.values()))}
                     p = keys[t] = Pose({**{c: 0.0 for c in goals}, **places, **how, **usual, **{c: v for c, v in p._says.items() if c != (h, ("off",))}}, p.of)
@@ -1730,32 +1771,61 @@ def _frame(f, p):
 class _Hand:
     """What a hand's bones say of it at rest: which way the fingers go, where the palm looks, and about what each joint curls."""
 
-    def __init__(self, figure, side):
+    def __init__(self, figure, side, limb=None):
         c, B = figure.card, figure.rig.bones
         self.side = side
-        self.bones = {f: [c.side(b, side) for b in bs] for f, bs in c.fingers.items()}
+        self.bones = {f: [c.side(b, side) for b in bs] for f, bs in c.fingers.items()} if limb is None else {f: list(bs) for f, bs in limb.fingers.items()}
         at = lambda b: B[b]["rest"][:3, 3]  # noqa: E731
-        wrist = at(c.side(c.body["hand"], side))
+        self.wrist = wrist = at(c.side(c.body["hand"], side) if limb is None else limb.bones[-1])
         first = {f: at(bs[0]) for f, bs in self.bones.items()}
-        along = T.unit((first["index"] + first["pinky"]) / 2 - wrist)
-        across = T.unit(first["index"] - first["pinky"])
-        x = 1 if side == "left" else -1
-        palm = T.unit(np.cross(along, across)) * x  # of a left hand that points left with its thumb forward: down
-        self.along, self.palm, self.across = along, palm, T.unit(np.cross(palm, along)) * x
-        self.frame = _frame(along, palm)
-        self.x = x
-        self.wrist, self.joints = wrist, {f: [at(b) for b in bs] for f, bs in self.bones.items()}
-        ends = c.data.get("fingertips")  # bones past the last joints; without them the last joint is as long as the one before
-        self.joints = {f: [*p, at(c.side(ends[f], side)) if ends else p[-1] + .8 * (p[-1] - p[-2])] for f, p in self.joints.items()}
+        row = [f for f in _FOUR if f in first] + sorted(set(first) - {"thumb", *_FOUR}) or list(first)  # the fingers side by side, from the one next to the thumb
+        self.knuckles = (first[row[0]] + first[row[-1]]) / 2
+        self.along = along = T.unit(self.knuckles - wrist)
+        self.x = x = (1 if side == "left" else -1) if limb is None else (1 if wrist[0] >= 0 else -1)
+        self.joints = {f: [at(b) for b in bs] for f, bs in self.bones.items()}
+        ends = c.data.get("fingertips") if limb is None else None  # bones past the last joints; without them the last joint is as long as the one before
+        self.joints = {f: [*p, at(c.side(ends[f], side)) if ends else p[-1] + .8 * (p[-1] - (p[-2] if len(p) > 1 else wrist))] for f, p in self.joints.items()}
         self.ways = {f: [T.unit(b - a) for a, b in zip(p, p[1:])] for f, p in self.joints.items()}
-        self.knuckles = (first["index"] + first["pinky"]) / 2
+        self.reach = .5 if limb is None else 1.0
+        P = numpy.concatenate([figure.file.skins.points(m, figure.rig({}, 1), "skin")[0] for m in figure.file.skins.meshes if m not in c.hidden])
+        self.skin = P[numpy.linalg.norm(P - self.knuckles, axis=1) < 3 * numpy.linalg.norm(self.knuckles - self.wrist)]
+        self.wraps = len(first) == 1  # one that goes round a thing to any side
+        self.swings = len(row) > 1 and len(self.bones.get("thumb", ())) > 1  # its thumb goes over the palm before it closes
+        if len(row) > 1:
+            palm = T.unit(np.cross(along, T.unit(first[row[0]] - first[row[-1]]))) * x  # of a left hand that points left with its thumb forward: down
+            if limb is not None and not {row[0], row[-1]} <= set(_FOUR):  # what isn't built as a hand: to where its fingers are bent, or its thumb is
+                bent = sum(p[-1] - (first[f] + (p[-1] - first[f]) @ along * along) for f, p in self.joints.items() if f != "thumb") + (first["thumb"] - self.knuckles if "thumb" in first else 0.0)
+                palm = palm * (-1 if bent @ palm < -1e-6 * numpy.linalg.norm(self.knuckles - wrist) else 1)
+        else:  # to the thumb of a claw; else to where it is bent
+            palm = first["thumb"] - first[row[0]] if len(first) > 1 else self.joints[row[0]][-1] - wrist
+            palm = palm - (palm @ along) * along
+            if numpy.linalg.norm(palm) < 1e-3 * numpy.linalg.norm(self.knuckles - wrist):
+                palm = numpy.cross(along, (1.0, 0, 0) if abs(along[0]) < .7 else (0, 1.0, 0))
+        self._to(T.unit(palm))
         self.flesh = self._flesh(figure)
+
+    def _to(self, palm):
+        """Its palm looks that way: what follows from that."""
+        along, x = self.along, self.x
+        self.palm, self.across = palm, T.unit(np.cross(palm, along)) * x
+        self.frame = _frame(along, palm)
+        # About what each joint curls. The thumb swings round the hand's length over the palm, then its other joints curl toward the fingers' tips.
+        self.axes = {f: [T.unit(np.cross(d, self.palm)) for d in ways] for f, ways in self.ways.items() if f != "thumb"}
+        if "thumb" in self.ways:
+            over = T.unit(palm * .5 - self.across) if self.swings else T.unit((self.knuckles - self.joints["thumb"][0]) + 1e-3 * palm)  # a claw's comes from the other side
+            curls = [T.unit(np.cross(d, over)) for d in self.ways["thumb"]]
+            self.axes["thumb"] = [along * x, *curls[1:]] if self.swings else curls
+        self.inside = self._inside(self.skin)
+
+    def beside(self, angle: float) -> "_Hand":
+        """One that goes round a thing to another side."""
+        out = copy.copy(self)
+        out._to(T.unit(numpy.cos(angle) * self.palm + numpy.sin(angle) * numpy.cross(self.along, self.palm)))
+        return out
 
     def _flesh(self, figure) -> dict:
         """Each finger's end as a ball: its middle at rest and how thick it is there, of the skin round its last joint."""
-        file, out = figure.file, {}
-        P = numpy.concatenate([file.skins.points(m, figure.rig({}, 1), "skin")[0] for m in file.skins.meshes if m not in figure.card.hidden])
-        P = P[numpy.linalg.norm(P - self.knuckles, axis=1) < 3 * numpy.linalg.norm(self.knuckles - self.wrist)]
+        P, out = self.skin, {}
         mids = {f: (p[-2] + p[-1]) / 2 for f, p in self.joints.items()}
         for f, p in self.joints.items():
             way, long = self.ways[f][-1], float(numpy.linalg.norm(p[-1] - p[-2]))
@@ -1770,6 +1840,19 @@ class _Hand:
             thick = min(float(numpy.median(r[near & (s < .8 * end)])) if (near & (s < .8 * end)).any() else .3 * long, .5 * end)
             out[f] = p[-2] + way * (end - thick), thick
         return out
+
+    def _inside(self, P) -> np.ndarray:
+        """Places of the palm's skin, from the wrist in the hand's own frame: what of the hand meets a thing that lies in it."""
+        long = float(numpy.linalg.norm(self.knuckles - self.wrist))
+        q = (P - self.wrist) @ self.frame
+        wide = max(float(numpy.ptp([(p[0] - self.wrist) @ self.frame[:, 1] for f, p in self.joints.items() if f != "thumb"])), .4 * long)
+        out = []
+        for a in (.35, .5, .65, .8, .95):
+            for b in (-.5, -.25, 0.0, .25, .5):
+                near = (numpy.abs(q[:, 0] - a * long) < .1 * long) & (numpy.abs(q[:, 1] - b * wide) < .16 * wide) & (q[:, 2] > 0) & (q[:, 2] < self.reach * long)
+                if near.any():
+                    out.append((a * long, b * wide, float(numpy.quantile(q[near, 2], .8))))
+        return numpy.array(out or [(.65 * long, 0.0, .15 * long)])
 
     def grip(self, which, how):
         """Where the part of the hand is that is put on a place, from the wrist, in the hand's own frame: the "palm", the "fingers"' tips, between
@@ -1801,19 +1884,13 @@ class _Hand:
         spread, order = how.get("spread"), [f for f in ("index", "middle", "ring", "pinky") if f in self.bones]
         for i, f in enumerate(order):
             for k, bone in enumerate(self.bones[f]):
-                d = self.ways[f][k]
-                axis = T.unit(np.cross(d, self.palm))
-                R = _spun(axis, how[f][:, k])
+                R = _spun(self.axes[f][k], how[f][:, k])
                 if k == 0 and spread is not None:
                     R = _spun(self.palm, spread[:, 0] * (1.5 - i) * -self.x) @ R
                 yield bone, R
         if "thumb" in self.bones:
-            a = how["thumb"]
-            # The thumb swings round the hand's length over the palm, then its two joints curl toward the fingers' tips.
-            yield self.bones["thumb"][0], _spun(self.along, a[:, 0] * self.x)
-            for k, bone in enumerate(self.bones["thumb"][1:], 1):
-                axis = T.unit(np.cross(self.ways["thumb"][k], T.unit(self.palm * .5 - self.across)))
-                yield bone, _spun(axis, a[:, k])
+            for k, bone in enumerate(self.bones["thumb"]):
+                yield bone, _spun(self.axes["thumb"][k], how["thumb"][:, k])
 
 
 def _rolled(turn):
@@ -2371,7 +2448,7 @@ class Acting:
         for c in self.ways:
             x, y = float(a[c][0]), float(b[c][0])
             what = c[1]
-            if abs(x - y) > .02 and not (isinstance(what, tuple) and what[0] in ("on", "by", "half", "held", "with", "fingers", "palm", "bows", "sinks", "readies", "drawn", "fitted") or isinstance(what, tuple) and what[0] == "drawing" and what[1] in ("rest", "relaxed")):
+            if abs(x - y) > .02 and not (isinstance(what, tuple) and what[0] in ("on", "by", "half", "held", "with", "fingers", "palm", "bows", "sinks", "readies", "drawn", "fitted", "joint") or isinstance(what, tuple) and what[0] == "drawing" and what[1] in ("rest", "relaxed")):
                 part = "" if c[0] == "face" else c[0] + " "
                 out[f"{part}{what if isinstance(what, str) else what[1]}"] = y
             elif abs(x - y) > .02 and what[0] != "drawing":
