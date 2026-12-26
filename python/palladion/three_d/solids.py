@@ -7,8 +7,8 @@ its scale (a rounded edge, a torus's tube beside its ring) it is a number.
 
 They are lit, opaque and closed, with exact normals. The outside alone is drawn, but for one that the camera is in, or that
 lets light through, which are drawn from both sides; `double_sided=` states it. The number of sides follows the size, so that an outline is within
-a tenth of a pixel of round in a 4K picture eight units high; `resolution=` states it, as faces round (Manim's pair is
-taken by its first number)."""
+a tenth of a pixel of round in a 4K picture eight units high, and how near the camera comes to it (`roundness.py`);
+`resolution=` states it, as faces round (Manim's pair is taken by its first number)."""
 
 from __future__ import annotations
 
@@ -29,9 +29,9 @@ from palladion.theme.colors import BLUE, WHITE
 
 from . import shapes
 from .coloring import SurfaceHandle, surface_look
+from .roundness import remeshed, rounded
 from .shapes import Shape
 
-_LIVE_SIDES = 128  # of a round thing whose size is not known when it is made
 _SHORT = 1e-6  # of a line between two moving points, which may meet
 
 
@@ -61,11 +61,26 @@ def _number(value, what: str, name: str, why: str):
 
 def _sides(resolution, radius, what: str) -> int:
     if resolution is None:
-        return _LIVE_SIDES if is_live(radius) else shapes.sides_for(float(radius))
+        return shapes.LIVE_SIDES if is_live(radius) else shapes.sides_for(float(radius))
     n = resolution[0] if isinstance(resolution, (tuple, list)) else resolution
     if isinstance(n, bool) or not isinstance(n, (int, np.integer)) or n < 3:
         _refuse(f"{what}(resolution={resolution!r}): the number of faces round it, a whole number of at least 3")
     return int(n)
+
+
+_ACROSS = (0, 1)  # of what stands along z
+
+
+def _turned_round(solid, make, radius, resolution, axes: tuple = (0, 1, 2)):
+    """Has `solid`, whose mesh `make(sides)` is one of radius 1, follow how near the camera comes; not where the author said
+    how many sides it has."""
+    if resolution is None:
+        rounded(solid.node, 1.0, None if is_live(radius) else float(radius), remeshed(lambda k: make(shapes.sides_for(1.0, k))), axes)
+
+
+def _bevel_steps(radius: float, pixels: float = shapes.PIXELS_PER_UNIT) -> int:
+    """How many sides a rounded edge has, a quarter of a turn."""
+    return max(2, math.ceil(shapes.sides_for(radius, pixels) / 4))
 
 
 def _direction(direction, what: str):
@@ -139,6 +154,7 @@ class Sphere(Solid):
         r = _size(radius, type(self).__name__, "radius")
         super().__init__(shapes.sphere(_even(_sides(resolution, r, type(self).__name__))),
                          place=as_point(center, "center"), size=(r, r, r), **kwargs)
+        _turned_round(self, shapes.sphere, r, resolution)
 
 
 def _even(n: int) -> int:
@@ -169,7 +185,8 @@ class Box(Solid):
                     "bevel out, or make the lengths numbers and scale the whole box")
         if 2 * r > min(size) * (1 + 1e-12):
             _refuse(f"{what}(bevel={bevel!r}): at most half its shortest side, {min(size) / 2:g}")
-        super().__init__(shapes.rounded_box(*size, r, max(2, math.ceil(shapes.sides_for(r) / 4))), **kwargs)
+        super().__init__(shapes.rounded_box(*size, r, _bevel_steps(r)), **kwargs)
+        rounded(self.node, r, r, remeshed(lambda k: shapes.rounded_box(*size, r, _bevel_steps(r, k))))
         self._HULL = Hull(half=tuple(float(v) / 2 - r for v in size), ball=r)
 
 
@@ -198,6 +215,7 @@ class Cylinder(Solid):
         r, h = _size(radius, what, "radius"), _size(height, what, "height")
         super().__init__(shapes.cylinder(_sides(resolution, r, what)), turn=_direction(direction, what), size=(r, r, h),
                          **kwargs)
+        _turned_round(self, shapes.cylinder, r, resolution, _ACROSS)
 
 
 class Cone(Solid):
@@ -211,6 +229,7 @@ class Cone(Solid):
         r, h = _size(base_radius, what, "base_radius"), _size(height, what, "height")
         super().__init__(shapes.cone(_sides(resolution, r, what), bool(show_base)), turn=_direction(direction, what),
                          size=(r, r, h), **kwargs)
+        _turned_round(self, lambda n: shapes.cone(n, bool(show_base)), r, resolution, _ACROSS)
         if not show_base:
             self._show_both_sides()
 
@@ -226,6 +245,9 @@ class Torus(Solid):
         n = _sides(resolution, R + r, what)
         m = _sides(resolution[1] if isinstance(resolution, (tuple, list)) else None, r, what)
         super().__init__(shapes.torus(n, m, r / R), size=(R, R, R), **kwargs)
+        if resolution is None:
+            rounded(self.node, 1 + r / R, R + r, remeshed(lambda k: shapes.torus(
+                shapes.sides_for(1 + r / R, k), shapes.sides_for(r / R, k), r / R)))
         self._HULL = Hull(((0., 1., r / R),))
 
 
@@ -266,6 +288,14 @@ class _Rod(Solid):
                                                                   for c, grows in zip(cur, self._GROWS, strict=True)))]
 
 
+def _standing_rod(n: int):
+    return shapes.standing(shapes.cylinder, n)
+
+
+def _standing_tip(n: int):
+    return shapes.standing(shapes.cone, n)
+
+
 class _Tip(_Rod):
     """A cone that stands on its foot."""
 
@@ -290,6 +320,7 @@ class Line3D(_Rod):
         a, _, turn, length, _ = _between(start, end, what)
         super().__init__(shapes.standing(shapes.cylinder, _sides(resolution, r, what)), place=a, turn=turn, size=(r, r, length),
                          color=color, **kwargs)
+        _turned_round(self, _standing_rod, r, resolution, _ACROSS)
 
     def get_start(self):
         return _end(self, 0.)
@@ -321,6 +352,8 @@ class Arrow3D(Solids):
         self.tip = _Tip(shapes.standing(shapes.cone, _sides(resolution, w, what)), color=color,
                         place=[add(b[i], mul(-share, v[i])) for i in range(3)], turn=turn,
                         size=(mul(w, k), mul(w, k), tip), key="tip", **kwargs)
+        _turned_round(self.rod, _standing_rod, r, resolution, _ACROSS)
+        _turned_round(self.tip, _standing_tip, w, resolution, _ACROSS)
         super().__init__(Group(key=key, type_name=what), self.rod, self.tip)
 
     def get_start(self):
@@ -385,11 +418,12 @@ def _curves(outline, what: str, name: str) -> tuple[list, float, object]:
     return runs, float(z[0]), ink
 
 
-def _lines(runs: list, closed: bool) -> list:
-    """`[(line, its run)]`"""
+def _lines(runs: list, closed: bool, pixels: float = shapes.PIXELS_PER_UNIT) -> list:
+    """`[(line, its run)]`, their curves cut into sides for so many `pixels` a unit."""
     from . import outlines
 
-    made = [((outlines.curved if r.points.ndim == 3 else outlines.straight)(r.points, closed or r.closed), r) for r in runs]
+    made = [(outlines.curved(r.points, closed or r.closed, pixels / shapes.PIXELS_PER_UNIT) if r.points.ndim == 3 else
+             outlines.straight(r.points, closed or r.closed), r) for r in runs]
     return [(line, r) for line, r in made if len(line.points) > 1]
 
 
@@ -433,12 +467,21 @@ class Extrusion(Solid):
         p = np.vstack([line.points for piece in pieces for line in piece])
         middle = (p.min(0) + p.max(0)) / 2
         pieces = [[line._replace(points=line.points - middle) for line in piece] for piece in pieces]
+        deep = float(d) if r else 1.0
         try:
-            shape = shapes.extruded(pieces, float(d) if r else 1.0, r, max(2, math.ceil(shapes.sides_for(r) / 4)) if r else 0)
+            shape = shapes.extruded(pieces, deep, r, _bevel_steps(r) if r else 0)
         except ValueError as e:
             _refuse(f"{what}(outline=...): {e}")
         super().__init__(shape, place=(*middle, z), size=(1.0, 1.0, 1.0 if r else d), color=ink if color is None else color,
                          **kwargs)
+        if r or any(run.points.ndim == 3 for run in runs):
+
+            def again(pixels):
+                finer = [[line._replace(points=line.points - middle) for line in piece] for piece in _pieces(_lines(runs, True, pixels), what, "outline")]
+                return shapes.extruded(finer, deep, r, _bevel_steps(r, pixels) if r else 0)
+
+            half = float(np.ptp(p, 0).max()) / 2
+            rounded(self.node, half, half, remeshed(again), _ACROSS)
 
 
 class _Turned(Solid):
@@ -517,6 +560,19 @@ class SolidOfRevolution(Solids):
                         key="body", **look)]
         except ValueError as e:
             _refuse(f"{what}(profile=...): {e}")
+        if resolution is None:
+            if is_expr(turn):
+                for part in parts:
+                    if isinstance(part, _Sweep):
+                        rounded(part.node, far, far, lambda node, k: setattr(node, "samples", (_even(shapes.sides_for(far, k)) + 1, node.samples[1])))
+            else:
+
+                def again(pixels):
+                    finer = _pieces([(self._closed(line, what), r) for line, r in _lines(flipped, False, pixels)], what, "profile")
+                    return Shape(*shapes.join(*(shapes.revolved(q[0], q[1:], float(min(turn, C.TAU)), _even(shapes.sides_for(far, pixels)))
+                                                for q in finer)))
+
+                rounded(parts[0].node, far, far, remeshed(again))
         node = Group(key=key, type_name=what)
         node.translation = tuple(middle) if not flat else (float(c[0]), float(c[1]), float(add(c[2], z)))
         node.rotation = tuple(way)
