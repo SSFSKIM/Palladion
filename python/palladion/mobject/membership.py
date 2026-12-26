@@ -88,6 +88,7 @@ class _Reading(threading.local):
     """What `steady` holds, for each thread its own: a scene may read from any."""
 
     trees: dict | None = None  # by `id` of the root container: (it, its core nodes, the result, the boxes by core node)
+    groups: dict | None = None  # what `looking` holds, by `(id(handle), anchors)`: (`handle.MEMBERSHIP`, its groups, it)
 
 
 reading = _Reading()
@@ -107,6 +108,23 @@ class steady:
 
     def __exit__(self, *exc):
         reading.trees = self.outer
+
+
+class looking(steady):
+    """`steady`, for one asker who reads one object several ways in a row, as its width and its height, or two of its
+    corners: what each handle in it is reduced to is worked out for the first of them (`placement._groups`)."""
+
+    __slots__ = ("held",)
+
+    def __enter__(self):
+        super().__enter__()
+        self.held = reading.groups
+        if self.held is None:
+            reading.groups = {}
+
+    def __exit__(self, *exc):
+        reading.groups = self.held
+        super().__exit__()
 
 
 def member_read(handle) -> None:

@@ -82,7 +82,7 @@ from .placement import _stack
 from . import stepping as _stepping
 from .stepping import CALL
 from .vector import VectorFamily
-from .values import Static, Vector, all_numbers, as_point, fold, is_expr, objects, pack, point, split_constant, static
+from .values import _NUMBERS, Static, Vector, all_numbers, as_point, fold, is_expr, objects, pack, point, split_constant, static
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
@@ -237,7 +237,7 @@ def _brief(e) -> str:
     return e._shown() if isinstance(e, Expr) else repr(e)
 
 
-_CURVES: dict[int, tuple] = {}  # by the number of curves of one unbroken subpath: its verbs, and its points' rows
+_CURVES: dict[int, tuple] = {}  # by the number of curves of one unbroken subpath: its verbs, and where its rows' x and y are
 
 
 def _one_subpath(k: int) -> tuple[np.ndarray, np.ndarray]:
@@ -245,7 +245,8 @@ def _one_subpath(k: int) -> tuple[np.ndarray, np.ndarray]:
     if got is None:
         verbs = np.full(k + 1, V.CubicTo, dtype=np.uint8)
         verbs[0] = V.MoveTo
-        got = _CURVES[k] = verbs, np.insert(np.delete(np.arange(4 * k), np.s_[::4]), 0, 0)
+        rows = np.insert(np.delete(np.arange(4 * k), np.s_[::4]), 0, 0)
+        got = _CURVES[k] = verbs, np.stack([3 * rows, 3 * rows + 1], axis=1).reshape(-1)
     return got
 
 
@@ -286,8 +287,8 @@ def _lowered(P: np.ndarray, structure) -> tuple[np.ndarray, np.ndarray]:
     spans = structure()
     if len(spans) == 1:
         (start, end), = spans
-        verbs, rows = _one_subpath((end - start) // 4)
-        return verbs.copy(), P[start:end, :2][rows].reshape(-1)
+        verbs, at = _one_subpath((end - start) // 4)
+        return verbs.copy(), P[start:end].take(at)
     spans = np.array(spans, dtype=int).reshape(-1, 2)
     curves = (spans[:, 1] - spans[:, 0]) // 4
     moves = np.cumsum(curves + 1) - curves - 1  # the place of each subpath's MoveTo among the verbs
@@ -311,6 +312,10 @@ _EDITED_BY = ("apply_points_function_about_point", "set_anchors_and_handles", "_
               "_geo_skip", "_geometry_children", "_carries", "_shift_own", "_affine_own", "_shift_in", "_affine_in",
               "_set_points", "_admit", "_fold", "_clear_transform", "_in_layout", "_move_translation", "_view", "_points",
               "_T", "_equation")
+# What a read of a plain path's ends asks besides.
+_ENDS_BY = ("_refuse_point_reads", "throw_error_if_no_points", "has_no_points", "has_points", "get_num_points")
+_SIZED_BY = ("stretch_to_fit_width", "stretch_to_fit_height", "rescale_to_fit", "stretch", "length_over_dim",
+             "get_critical_point")  # what a shape made to a width and a height is made of
 _PUT_BY = ("scale", "rotate", "shift", "rotate_sheen_direction")  # what `put_start_and_end_on` is made of
 _OWN_WAY: dict[tuple, bool] = {}  # (class, names) -> whether it answers one of them its own way
 
@@ -747,7 +752,7 @@ class VMobject(VectorFamily, Mobject):
         if isinstance(node, ExprPath):
             node.verbs, node.points = verbs, tuple(map(lift, X.folded(points.tolist(), fold)[0]))
         else:
-            node.verbs, node.points = verbs, points.astype(float)
+            node.verbs, node.points = verbs, points.astype(float, copy=False)
 
     def _structure(self, P: np.ndarray) -> list:
         """The subpaths Cairo is told, as (start, end) index pairs of whole curves: a curve
@@ -813,7 +818,11 @@ class VMobject(VectorFamily, Mobject):
         just started) is one null curve there, as Manim's `align_points` makes it: it draws nothing,
         a morph grows from it or shrinks to it, and the engine's box of what holds it takes it in,
         as a read in Python does."""
-        return _lowered(self._pts, lambda: self._structure(self._pts))
+        P = self._pts
+        if not self._breaks and _unbroken(P) and type(self)._structure is VMobject._structure:  # the common path
+            verbs, at = _one_subpath(len(P) // 4)
+            return verbs.copy(), P.take(at)
+        return _lowered(P, lambda: self._structure(P))
 
     def _reveal(self, start, end) -> list:
         """A path shows a part of itself by its visible range (`Mobject._reveal`): the
@@ -834,6 +843,10 @@ class VMobject(VectorFamily, Mobject):
             return None
         return P if self.node.is_unplaced() and owner_of(self) is None else None  # not in a stepped bake's call either
 
+    def _plain_end(self, i: int) -> np.ndarray | None:
+        P = self._plain_points()
+        return np.array(P[i]) if P is not None and len(P) and not _own_way(type(self), _ENDS_BY) else None
+
     def _takes_points(self) -> bool:
         """Whether a constructor may give this path its points as numbers all at once, for the edits that make them:
         nothing but the points is there yet to be edited, and no edit is the class's own."""
@@ -843,6 +856,27 @@ class VMobject(VectorFamily, Mobject):
         """`_takes_points` of a path whose place, size or points may follow a value too."""
         return not self._submobjects and self.node.parent is None and self.node.is_unplaced() \
             and not _own_way(type(self), _EDITED_BY)
+
+    def _is_alone(self) -> bool:
+        return len(self._pts) > 0 and self._bent is None and self._is_new()
+
+    def _size_at_once(self, width, height) -> bool:
+        """`stretch_to_fit_width` and `stretch_to_fit_height` of a new shape, by numbers, as one edit."""
+        if (_IN_CALL or type(width) not in _NUMBERS or type(height) not in _NUMBERS or not len(self._pts)
+                or not self._takes_points() or _own_way(type(self), _SIZED_BY)):
+            return False
+        P, ends = self._pts, mm.anchor_rows(len(self._pts))
+        for dim, length in enumerate((width, height)):
+            old = float(P[:, dim].max()) - float(P[:, dim].min())
+            if old != 0:
+                lo, hi = P[ends].min(0), P[ends].max(0)
+                about = (lo + hi) / 2
+                P = P - about
+                P[:, dim] *= length / old
+                P += about
+        if P is not self._pts:
+            self._set_points(P, breaks=self._breaks)
+        return True
 
     def _put_at_once(self, curr_start, start, size, angle, axis) -> bool:
         if _IN_CALL or not self._takes_points() or _own_way(type(self), _PUT_BY):

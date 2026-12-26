@@ -212,8 +212,8 @@ def authored(node, name: str):
     """The value property `name` of `node` was last given (the evaluator's default if
     never), beneath any clips: the object the node stores, which every write replaces,
     so a later write of equal numbers is told apart by identity."""
-    prop = getattr(type(node), name)
-    return node._props.get(prop.pid, UNSET[prop.pid])
+    v = node.stored(name)
+    return UNSET[getattr(type(node), name).pid] if v is None else v
 
 
 def is_live(*values) -> bool:

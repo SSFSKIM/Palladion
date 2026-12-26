@@ -29,7 +29,7 @@ from palladion.expr import call_site
 from palladion.mobject.collection import Group
 from palladion.mobject.frame import authored, frame_of, matmul3, mul
 from palladion.mobject.handle import Mobject, _guard_edit, is_view
-from palladion.mobject.membership import item_group, members_now, owner_of, reachable, scene_linear, steady, to_scene
+from palladion.mobject.membership import item_group, looking, members_now, owner_of, reachable, scene_linear, steady, to_scene
 from palladion.mobject.placement import put
 from palladion.mobject.plain_reads import placing
 from palladion.mobject.together import standing
@@ -653,7 +653,7 @@ def _at_widest(mob) -> str:
 
 def _box(mob, whole=None) -> np.ndarray:
     """Its left, bottom, right and top. A part of `whole` that follows another part of it is where its author put it."""
-    with placing(mob):
+    with placing(mob), looking():
         box = np.array([*mob.get_corner(DL)[:2], *mob.get_corner(UR)[:2]], dtype=object)
         return standing(whole or mob, box).astype(float)
 
@@ -850,7 +850,9 @@ def _fit_picture(area, mob, undo, site):
     """A shape or an image: made smaller, whole, until it is inside."""
     undo.append(partial(_scale_to, mob, mob.__dict__.get("_area_scale", 1.0)))
     _scale_to(mob, 1.0)
-    w, h = standing(mob, np.array([mob.width, mob.height], dtype=object)).astype(float).tolist()
+    with looking():
+        size = mob.width, mob.height
+    w, h = standing(mob, np.array(size, dtype=object)).astype(float).tolist()
     if _over(w, h, area.width, area.height):
         k = min(room / size for room, size in ((area.width, w), (area.height, h)) if size > 0)
         _scale_to(mob, k)

@@ -33,8 +33,8 @@ from . import baseline
 from . import manim_math as mm
 from . import at_line, plain_reads
 from .frame import Placed, add, affine_vector, inverse, less, mul, taken_in, turned
-from .membership import (held, item_group, item_group_above, keeps_shape, member_read, members_now, owner_of, reachable,
-                         scene_affine, scene_linear, steady, to_scene)
+from .membership import (held, item_group, item_group_above, keeps_shape, looking, member_read, members_now, owner_of,
+                         reachable, reading, scene_affine, scene_linear, steady, to_scene)
 from . import stepping as _stepping
 from .slots import note_edit, note_shift
 from .stepping import CALL
@@ -123,6 +123,15 @@ class Placement:
         (`VMobject`) to say."""
         return None
 
+    def _plain_end(self, i: int) -> np.ndarray | None:
+        """The first (0) or the last (-1) of `_plain_points`, or None."""
+        return None
+
+    def _is_alone(self) -> bool:
+        """Whether an edit reaches this handle's own points and nothing else, in the scene's coordinates: a new path's
+        (`VMobject._is_new`), which has nothing in it, over it or beside it to ask."""
+        return False
+
     def _has_own_points(self) -> bool:
         return bool(self._carries() and any(len(a) for a, _ in self._point_groups(False)))
 
@@ -205,13 +214,13 @@ class Placement:
         with steady():
             if self._BOUNDARY_ANCHORS:  # a VMobject: the anchors of its family
                 return [g for m in (self._carriers(reads=True) if carriers is None else carriers)
-                        for g in m._placed_groups(True)]
+                        for g in _groups(m, True)]
             return self._all_groups()
 
     def _all_groups(self, skip: frozenset = frozenset()) -> list:
         """Manim's `get_all_points`: own points, then each submobject's, a member reached
         twice counted twice (as `get_merged_array` counts it)."""
-        own = self._placed_groups(False) if self._reads_own(False) else []
+        own = _groups(self, False) if self._reads_own(False) else []
         kids, skip = self._geo_kids(skip)
         return own + [g for s in kids for g in s._all_groups(skip)]
 
@@ -326,7 +335,8 @@ class Placement:
     def get_bounding_box(self):
         """OpenGL Mobject's: the lower-left, middle and upper-right corners of what
         placement reduces, as a 3×3 array (zeros with no points)."""
-        return pack([self.get_critical_point(d) for d in ((-1, -1, -1), (0, 0, 0), (1, 1, 1))])
+        with looking():
+            return pack([self.get_critical_point(d) for d in ((-1, -1, -1), (0, 0, 0), (1, 1, 1))])
 
     def get_center_of_mass(self):
         self._refuse_point_reads()
@@ -408,7 +418,7 @@ class Placement:
         """Manim's `reduce_across_dimension`: a leaf with no points contributes 0. A
         branch left with nothing only because the walk skipped what it held (another,
         rigid owner draws it) is absent (`None`), not an empty leaf."""
-        own = _joined([g for g in (self._placed_groups(False) if self._reads_own(False) else []) if len(g[0])])
+        own = _joined([g for g in (_groups(self, False) if self._reads_own(False) else []) if len(g[0])])
         kids, skip = self._geo_kids(skip)
         if not own and not self._geometry_children():
             return Lin(0.0)
@@ -434,7 +444,7 @@ class Placement:
     def length_over_dim(self, dim: int):
         if (own := self._plain_points()) is not None:
             return float(own[:, dim].max()) - float(own[:, dim].min()) if len(own) else 0.0
-        with steady():
+        with looking():
             return lin_sub(self._reduced(False, dim), self._reduced(True, dim)).value()
 
     @property
@@ -496,11 +506,15 @@ class Placement:
         return self.get_coord(2, direction)
 
     def get_start(self):
+        if (p := self._plain_end(0)) is not None:
+            return p
         self._refuse_point_reads()
         self.throw_error_if_no_points()
         return _row(self._scene_groups(False), 0)
 
     def get_end(self):
+        if (p := self._plain_end(-1)) is not None:
+            return p
         self._refuse_point_reads()
         self.throw_error_if_no_points()
         return _row(self._scene_groups(False), -1)
@@ -520,6 +534,9 @@ class Placement:
         if call is None:
             _guard_family(self)
         total = reduce(lambda a, b: a + b, [as_point(v, "shift") for v in vectors])
+        if call is None and self._is_alone():
+            self._shift_own(total)
+            return self
         from palladion.mobject.typeset import refuse_bent_glyph_edit
 
         moved: list = []
@@ -594,6 +611,9 @@ class Placement:
         L = None if linear is None else np.asanyarray(linear)  # a turn by a value keeps its angle (`frame.Turned`)
         if L is not None and L.dtype != object:
             L = L.astype(float)
+        if call is None and self._is_alone():
+            self._affine_own(func, L, about)
+            return self
         from palladion.mobject.typeset import refuse_bent_glyph_edit
 
         carriers = self._carriers()
@@ -1217,6 +1237,19 @@ def put(h) -> None:
     if not _handle.is_view(h):
         for m in h._carriers():
             note_shift(m)
+
+
+def _groups(m, anchors: bool) -> list:
+    """`m._placed_groups(anchors)`, once while one asker is `looking`, unless some handle's members change on the way (a
+    read may declare an equation's glyphs)."""
+    held = reading.groups
+    if held is None:
+        return m._placed_groups(anchors)
+    got = held.get((id(m), anchors))
+    if got is None or got[0] != _handle.MEMBERSHIP[0]:
+        groups = m._placed_groups(anchors)
+        got = held[id(m), anchors] = _handle.MEMBERSHIP[0], groups, m
+    return got[1]
 
 
 def _items_whole(h) -> list:

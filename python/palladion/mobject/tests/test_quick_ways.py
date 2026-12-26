@@ -14,6 +14,7 @@ from palladion.core import meshes, nodes
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import VGroup, VMobject, frame, handle, style, values, vmobject
 from palladion.mobject.collection import projection
+from palladion.mobject.membership import looking, reading
 from palladion.theme import colors
 
 T, Q = X.time(), X.param(0)
@@ -443,3 +444,104 @@ def test_a_member_added_to_a_group_that_was_not_its_parent_makes_it_one() -> Non
     shown.add(a, c)  # a is there already, and moves to the end
     assert [id(m) for m in shown.submobjects] == [id(b), id(a), id(c)]
     assert all(id(shown) in m._parents for m in (a, b, c))
+
+
+# -- an edit of a new path alone ----------------------------------------------------------------
+
+EDITS = {
+    "shift": lambda m: m.shift(P.RIGHT, .3 * P.UP), "shift by a value": lambda m: m.shift(P.RIGHT * T),
+    "scale": lambda m: m.scale(1.7), "turn about a corner": lambda m: m.rotate(.4, about_edge=P.UR),
+    "stretch": lambda m: m.stretch(-2, 1, about_point=(1, 2, 0)), "turn by a value": lambda m: m.rotate(T, about_point=P.ORIGIN),
+    "warp": lambda m: m.apply_function(lambda p: p + np.sin(p)), "width": lambda m: m.stretch_to_fit_width(.7),
+}
+
+
+@pytest.mark.parametrize("edit", EDITS.values(), ids=EDITS)
+@pytest.mark.parametrize("make", [P.Circle, lambda: P.Dot((1, T, 0)), lambda: P.Square().set_z(1), VMobject], ids=range(4))
+def test_an_edit_of_a_new_path_is_the_long_ways(monkeypatch, make, edit) -> None:
+    def edited():
+        m = make()
+        try:
+            edit(m)
+        except Exception as e:  # noqa: BLE001 - both ways say the same
+            return m, str(e).replace(hex(id(m)), "")
+        return m, None
+
+    got, said = edited()
+    monkeypatch.setattr(VMobject, "_is_alone", lambda self: False)
+    want, meant = edited()
+    assert said == meant and all_same(got._pts, want._pts) and vars(got).keys() == vars(want).keys()
+    assert all_same(got.node.points, want.node.points) and np.array_equal(got.node.verbs, want.node.verbs)
+    assert all_same(got.node.translation, want.node.translation)
+
+
+def test_a_path_that_is_not_alone_is_edited_the_long_way() -> None:
+    with_member, placed, held, empty = P.Circle().add(P.Dot()), P.Circle(), P.Circle(), VMobject()
+    placed.node.translation = (1.0, 0.0, 0.0)
+    owner = P.InWorld(held)  # noqa: F841
+
+    class Mine(P.Circle):
+        def _shift_own(self, v):
+            super()._shift_own(2 * v)
+
+    assert P.Circle()._is_alone() and not any(m._is_alone() for m in (with_member, placed, held, empty, Mine()))
+    assert not P.Circle().live._is_alone()
+
+
+@pytest.mark.parametrize("n", [1, 4, 6, 8])
+def test_a_plain_paths_ends_are_the_long_ways(monkeypatch, n) -> None:
+    m = VMobject()._set_points(np.random.default_rng(n).normal(size=(n, 3)))
+    got = m.get_start(), m.get_end()
+    monkeypatch.setattr(VMobject, "_plain_end", lambda self, i: None)
+    want = m.get_start(), m.get_end()
+    assert all(type(a) is type(b) and a.flags.writeable == b.flags.writeable and all_same(a, b) for a, b in zip(got, want))
+    with pytest.raises(Exception, match="get_start for a Mobject with no points"):
+        VMobject().get_start()
+
+
+@pytest.mark.parametrize("size", [dict(), dict(width=3, height=np.float64(.1)), dict(width=0), dict(width=-2.0, height=1 / 3)], ids=str)
+@pytest.mark.parametrize("make", [P.Rectangle, P.Ellipse, lambda **k: P.RoundedRectangle(corner_radius=.05, **k)], ids=range(3))
+def test_a_shape_sized_at_once_is_its_two_stretches(monkeypatch, make, size) -> None:
+    got = make(**size)
+    monkeypatch.setattr(VMobject, "_size_at_once", lambda self, *_: False)
+    want = make(**size)
+    assert got._pts.tobytes() == want._pts.tobytes() and got.node.points.tobytes() == want.node.points.tobytes()
+    assert vars(got).keys() == vars(want).keys()
+
+
+def test_a_class_that_stretches_its_own_way_is_asked() -> None:
+    class Mine(P.Rectangle):
+        def stretch(self, factor, dim, **kwargs):
+            return super().stretch(2 * factor, dim, **kwargs)
+
+    assert Mine(width=3, height=1).width == pytest.approx(6)
+
+
+# -- several reads of one object by one asker -----------------------------------------------
+
+def test_what_one_asker_looks_at_is_worked_out_once_and_not_kept(monkeypatch) -> None:
+    asked, of = [], VMobject._placed_groups
+    monkeypatch.setattr(VMobject, "_placed_groups", lambda self, anchors: asked.append(self) or of(self, anchors))
+    group = VGroup(P.Circle(), P.Square().shift(3 * P.RIGHT))
+    with looking():
+        assert (group.width, group.height) == (pytest.approx(5), pytest.approx(2)) and len(asked) == 2
+        group.add(P.Dot((9, 0, 0)))  # its members change, as an equation's do when a read declares its glyphs
+        assert group.get_right()[0] == pytest.approx(9.08)
+    group[0].scale(2)
+    assert group.height == pytest.approx(4) and reading.groups is None
+
+
+# -- numbers among numbers --------------------------------------------------------------------
+
+@pytest.mark.parametrize("kind", [float, np.float64])
+def test_a_sum_and_a_product_of_floats_are_the_general_ones(kind) -> None:
+    def general(op, a, b):  # what `add` and `mul` say of any other numbers
+        if op is frame.add:
+            return b if a == 0 else a if b == 0 else a + b
+        return 0.0 if a == 0 else b if a == 1 else 0.0 if b == 0 else a if b == 1 else a * b
+
+    with np.errstate(all="ignore"):
+        for a, b in itertools.product(SPECIAL, SPECIAL):
+            for op in (frame.add, frame.mul):
+                assert same(op(kind(a), kind(b)), general(op, a, b))
+    assert frame.is_live(1.0, T) and frame.is_live(X.const(1.0) * T) and not frame.is_live(1.0, 2, kind(3.0), X.const(2.0))
