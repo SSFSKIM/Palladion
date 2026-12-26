@@ -135,7 +135,10 @@ struct FrameReads {
   std::shared_ptr<const LayerData> data;
   std::shared_ptr<const FrameParts> parts;  // the nodes that make them, where they are made for this frame alone
 };
-inline constexpr uint64_t kMostLayerBytes = uint64_t(3) << 29;  // a sixteenth of a 24 GB device, half of its store
+// Of what frames share, as much as `limit` holds twice: where a camera's move gives every layer another size at once, the next
+// frame's pictures have room beside this one's, and neither pushes out what the other reads.
+constexpr uint64_t most_layer_bytes(uint64_t limit) { return limit / 2; }
+inline constexpr uint64_t kMostLayerBytes = uint64_t(3) << 29;  // that of a 24 GB device, whose frames share an eighth of it
 // `alone`: no other frame is drawn with this one, so it makes what it reads of them by itself (frame_parts.h), and it is the
 // same picture; not where the front passes refuse a part.
 FrameReads read_layers(const scene::FrameDescription& frame, int width, int height, const CpuResources& resources, const std::shared_ptr<LayerStore>& store,

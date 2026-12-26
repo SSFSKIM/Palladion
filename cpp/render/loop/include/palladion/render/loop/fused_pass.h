@@ -14,6 +14,8 @@ namespace palladion::render::loop::fused_pass {
 
 /// The module of `o` that reads a view's opaque raster in the stored view's place (fused_picture.slang, FUSED_RASTER).
 std::shared_ptr<const gpu::ShaderModule> raster_module(FusedOutput o);
+/// Whether `pipelines` of Read has a kernel in squares for a stored view, of the module shaders::fused_squares().
+constexpr bool squares(FusedOutput o) { return linear(o) && !wide(o); }
 /// How the pass's kernel gets a pixel's backdrop: read; from a stored view, for a linear plane in squares (csSquareBlocks), which `pipelines`
 /// of Read has too; or shaded there (fused_picture.slang, FUSED_SHADED).
 enum class Backdrop : std::uint8_t { Read, Stored, Shaded };

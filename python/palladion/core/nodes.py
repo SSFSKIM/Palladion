@@ -1879,9 +1879,66 @@ class Tracker(Node):
     value = Prop(P.Value, 2)
     # Whether an animation of one that goes by something ends that; else it goes by it again after, as a paint does.
     takes_over = True
+
+    def planned(self, *, site=None) -> None:
+        """The build's plan of names gives its two numbers, over the whole scene (package.fbs Names): a `Name` or a
+        `NamePlace` handed to `Scene.place_names` has to hold it."""
+        if self._clips:
+            raise ValueError("a planned tracker takes nothing else on its timeline")
+        self._clips.append(Clip(type(self).value, None, "planned", site=site_of(site)))
+
     # True of one that holds a constant which only the compile can find, and that nothing
     # moves: what reads it is not bound to it, and an animation of that stays where it ends.
     found_at_build = False
+
+
+@dataclass(frozen=True)
+class NamePlace:
+    """What a name leads to (package.fbs NamePlace): a point of `node` in the node's own space, or `node` alone, on whose
+    surfaces the build finds one; or `at`, a tracker of x and y in the frame, with `there`, a tracker above 0 where that
+    can be seen. `copy`: of a `Copies` node the row whose copy is meant, else all of them. The build writes the trackers
+    `end` and `seen`."""
+
+    end: Tracker
+    seen: Tracker
+    node: Node | None = None
+    point: tuple | None = None
+    at: Tracker | None = None
+    there: Tracker | None = None
+    copy: int | None = None
+
+
+@dataclass(frozen=True)
+class Name:
+    """A name (package.fbs Name): the node that draws its words, where the build puts the middle of them (`at`), which
+    side they run to and how much they show (`show`), and what it leads to."""
+
+    words: Node
+    at: Tracker
+    show: Tracker
+    places: tuple
+
+
+@dataclass(frozen=True)
+class Names:
+    """Names that the build places clear of each other and of `around` (package.fbs Names). `stand`: "margins", "beside"
+    or "on"; `area`: x and y of its lowest and highest corner."""
+
+    names: tuple
+    area: tuple
+    around: tuple = ()
+    stand: str = "margins"
+    keeps_hidden: bool = False
+    gap: float = .14
+    buff: float = .35
+    fade: float = .3
+    site: tuple = ("<unknown>", 0)
+
+    STANDS = {"margins": fb.NameStand.Margins, "beside": fb.NameStand.Beside, "on": fb.NameStand.On}
+
+    def trackers(self):
+        """Those that the build writes."""
+        return [t for n in self.names for t in (n.at, n.show, *(x for p in n.places for x in (p.end, p.seen)))]
 
 
 class _Container(Node):
@@ -2697,6 +2754,6 @@ def _markers(markers) -> tuple[int, ...]:
 
 
 __all__ = ["Updater", "Node", "Group", "Path", "ExprPath", "LinearPath", "PathSwitch", "Morph", "Dash", "ParametricCurve", "SampledCurve", "Text",
-           "Equation", "TextStyle", "Glyph", "Tracker", "Flex", "Grid", "GridTrack", "LayoutPose", "Surface",
+           "Equation", "TextStyle", "Glyph", "Tracker", "Name", "NamePlace", "Names", "Flex", "Grid", "GridTrack", "LayoutPose", "Surface",
            "SurfaceKeywordWarning", "Camera",
            "Light", "SurfaceLines", "FROM_CURRENT", "Clip", "Prop", "ReadTarget"]
