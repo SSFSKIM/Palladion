@@ -4758,19 +4758,14 @@ TEST(TraceLoop, AFrameKeepsForARetryWhereItsShotIsNotSettled) {
         ++again;
         EXPECT_EQ(x.kept, kept[x.pos]) << "a retry goes as its attempt does";
       } else {
-        kept[x.pos] = x.kept, charge = std::max(charge, x.charge);
+        kept[x.pos] = x.kept;
+        if (x.pos == 0) charge = x.charge;
       }
     }
     EXPECT_GE(again, 1u);
-    if (tight) {
-      EXPECT_EQ(kept, std::vector<std::uint32_t>(6, kept[0])) << "two that keep everything do not fit";
-      continue;
-    }
-    EXPECT_GT(kept[0], kept[1]) << "the shot's first";
-    EXPECT_EQ(kept[2], kept[1]);
-    EXPECT_EQ(kept[3], kept[0]) << "the first after one drawn again";
-    EXPECT_EQ(kept[4], kept[1]);
-    EXPECT_EQ(kept[5], kept[1]);
+    // The roots of a frame lie in its last segment here, where nothing is marked.
+    const bool all[] = {!tight, false, false, !tight, false, false};
+    for (std::size_t p = 0; p < kept.size(); ++p) EXPECT_EQ(kept[p] > 0, all[p]) << "position " << p;
     limit = charge * 7 / 4;
   }
 }
