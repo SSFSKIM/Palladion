@@ -110,11 +110,11 @@ target_include_directories(pld_daemon_session_build_test PRIVATE "${CMAKE_SOURCE
 # The jobs in process: refusals that come before a device (jobs_test) and the render-side ones
 # (jobs_gpu_test, on this host's device).
 pld_test(pld_daemon_jobs_test SOURCES tests/jobs_test.cpp tests/plan_ahead_test.cpp DEPS pld_daemon_jobs pld_ir_build pld_graph
-  pld_exprnodes_layout pld_package_source)  # as frame_keys.h includes it
+  pld_exprnodes_layout pld_package_source pld_render_traced)  # as frame_keys.h includes it
 target_include_directories(pld_daemon_jobs_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests"
   "${CMAKE_CURRENT_SOURCE_DIR}/src")  # frame_files.h
 pld_test(pld_daemon_jobs_gpu_test SOURCES tests/jobs_gpu_test.cpp tests/cache_jobs_gpu_test.cpp
-  DEPS pld_daemon_jobs pld_ir_build pld_typeset pld_media pld_package_source pld_loop_outputs LABELS gpu)
+  DEPS pld_daemon_jobs pld_ir_build pld_typeset pld_media pld_package_source pld_render_traced pld_loop_outputs LABELS gpu)
 target_include_directories(pld_daemon_jobs_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests"
   "${CMAKE_SOURCE_DIR}/cpp/render/delegate/tests" "${CMAKE_CURRENT_SOURCE_DIR}/src")  # encode_seam.h
 # The picture jobs on the frame loop's path: the tests of what a job leaves, whichever renderer drew it.
