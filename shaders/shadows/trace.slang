@@ -67,13 +67,14 @@ struct ShadowFrame {
     uint insides;   // bytes from here to a word for each draw, whose bits are of the lamps that it isn't in the way of; 0: none
     uint answers;   // bytes from here to view3d::chunk_draws' words, but of each chunk whether its draw answers light by colours of
                     // its own (scene::answers_light); 0 where none does
+    uint starts;    // bytes from here to view3d::chunk_starts' words, or 0: a pixel says it everywhere
+    uint pad0, pad1, pad2;
     CastLamp lamp[kNodeLamps * kMoments];
     CastPoint point[2][kPoints];  // for a sun or a ball, over a disc; for a rectangle
 };
 
 // Of a coordinate, or a pixel's side: a ray begins as far off its surface as the greater of the two, or it would meet the
 // triangle it leaves. The first is eight of a float's last bits; a tenth of a pixel is less than shows.
-static const float kBits = 8.0 / 8388608.0, kAside = .1;
 static const uint kCopied = 1u << 30;
 #ifdef MOVES
 uint* copies();
@@ -114,8 +115,7 @@ Spot spotOf(ShadowFrame* f, uint2 p, Surface s) {
     if (c.perspective == 0.0) o.at += c.across * px.x + c.down * px.y;
     o.flat = s.flat, o.normal = answering(s);
     sides(c, way, s.depth, s.flat, o.across, o.down);
-    const float3 large = max(abs(o.at), abs(c.origin));
-    o.off = max(kBits * max(max(large.x, large.y), max(large.z, s.depth)), kAside * sqrt(min(dot(o.across, o.across), dot(o.down, o.down))));
+    o.off = rayBegins(c, o.at, s.depth, o.across, o.down, f->starts == 0u ? 0.0 : asfloat(surfaceDraw((uint*)(uint64_t(f) + uint64_t(f->starts)), s)));
     o.lift = lifted(way, s.flat, o.off), o.within = within(s);
     o.both = f->answers != 0u && answersLight(f, s);
 #ifdef MOVES

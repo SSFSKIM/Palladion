@@ -75,7 +75,7 @@ struct SkyFrame {
     uint carry;       // as `draws`: three rows a draw, which take a point of its to where it was in the view that `now` is of;
                       // 0: nothing has moved since
     float fine;       // of four knots that differ by more, those between look for themselves
-    uint pad0;
+    uint starts;      // as `draws`: view3d::chunk_starts' words; 0: a pixel says it everywhere
     float3 glassLo;   // what everything translucent that is in the way lies within
     float pad1;
     float3 glassHi;
@@ -384,7 +384,6 @@ bool ofItsOwn(uint draw) { return draw >> 31 != 0u || (g.frame->flags & kFront) 
 
 // A ray begins as far off its surface as the greater of eight of the last bits that its place is told in and a tenth of a
 // pixel, as the lamps' do (shadows/trace.slang), or it would meet the triangle it leaves.
-static const float kBits = 8.0 / 8388608.0, kAside = .1;
 struct Spot {
     float3 at, flat, normal;
     float off;            // that
@@ -409,8 +408,7 @@ Spot spotOf(uint2 p, Surface s) {
     o.flat = s.flat, o.normal = facing(s.normal, s.flat);
     o.within = within(s), o.by = 1.0 / by;
     sides(c, way, s.depth, s.flat, o.across, o.down);
-    const float3 large = max(abs(o.at), abs(c.origin));
-    o.off = max(kBits * max(max(large.x, large.y), max(large.z, s.depth)), kAside * sqrt(min(dot(o.across, o.across), dot(o.down, o.down))));
+    o.off = rayBegins(c, o.at, s.depth, o.across, o.down, g.frame->starts == 0u ? 0.0 : asfloat(surfaceDraw(after(g.frame) + g.frame->starts, s)));
     o.lift = lifted(way, s.flat, o.off);
     return o;
 }
@@ -435,7 +433,7 @@ Plane planeOf(uint2 p, uint2 key, out float2 side) {
     float3 across, down;
     sides(c, sight(c, px), asfloat(key.x), m.flat, across, down);
     side = float2(length(across), length(down));
-    m.tolerance = 1.0 / (side.x * 1.5 + kBits * asfloat(key.x));
+    m.tolerance = 1.0 / (side.x * 1.5 + kPlaceBits * asfloat(key.x));
     return m;
 }
 // ---- what is taken by what moves -----------------------------------------------------------------------------------

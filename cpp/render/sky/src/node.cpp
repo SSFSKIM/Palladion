@@ -296,8 +296,8 @@ bool carries(const Node& n, const scene::Scene3& s) {
 
 std::size_t frame_bytes(const Node& n, const view3d::FrameData& view) {
   const auto& s = *view.source->scene3;
-  const std::size_t chunks = form_of(n) == Form::Key ? 0 : even(view3d::chunk_draws(view).size());
-  return sizeof(Frame) + 4 * chunks + (carries(n, s) ? 48 * s.draw_count : 0) + (n.params[kThrough].hash != ir::Hash{} ? taken_by(s).bytes() : 0);
+  const std::size_t chunks = even(view3d::chunk_draws(view).size());
+  return sizeof(Frame) + 4 * chunks * (form_of(n) == Form::Key ? 1 : 2) + (carries(n, s) ? 48 * s.draw_count : 0) + (n.params[kThrough].hash != ir::Hash{} ? taken_by(s).bytes() : 0);
 }
 
 namespace {
@@ -540,6 +540,11 @@ void put_frame(const CpuContext& c, const Quality& quality) {
     f.carry = U(after.size());
     after.resize(after.size() + 12 * d.scene3->draw_count);
     shadows::put_carries(*d.scene3, step, n.params[kFrom].u, reinterpret_cast<std::byte*>(after.data() + f.carry));
+  }
+  const auto& scale = form == Form::Moving ? camera(step) : f.camera;  // whose pixels the view's are
+  if (const std::vector<U> starts = view3d::chunk_starts(view, scale, step); !starts.empty()) {
+    f.starts = U(after.size()), after.insert(after.end(), starts.begin(), starts.end());
+    after.resize(even(after.size()));
   }
   if (n.params[kThrough].hash != ir::Hash{}) {
     f.through = U(even(after.size()));

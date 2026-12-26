@@ -143,6 +143,13 @@ float3 lifted(float3 way, float3 flat, float off) {
     const float up = dot(back, flat), by = off / max(up, .06);
     return back * by + flat * max(off - by * up, 0.0);
 }
+// How far off its surface a ray begins, or it would meet the triangle that it leaves: past what the floats of its place are
+// worth, past a tenth of the pixel, which is less than shows, and past `least`, what view3d::chunk_starts says of its thing.
+static const float kPlaceBits = 8.0 / 8388608.0;
+float rayBegins(SurfaceCamera c, float3 at, float depth, float3 across, float3 down, float least) {
+    const float3 large = max(abs(at), abs(c.origin));
+    return max(max(kPlaceBits * max(max(large.x, large.y), max(large.z, depth)), .1 * sqrt(min(dot(across, across), dot(down, down)))), least);
+}
 // A pixel's side at the surface's distance.
 float surfacePixel(SurfaceCamera* c, Surface s) { return c->perspective != 0.0 ? c->pixel * s.depth : c->pixel; }
 

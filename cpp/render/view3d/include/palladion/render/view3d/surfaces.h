@@ -56,6 +56,10 @@ inline std::uint64_t first_edges(std::uint64_t pixels) { return first_room(pixel
 /// every frame that has the product's key. How many bits number a chunk's triangles, and over five bits the scene's chunks;
 /// the draw of each; and for every copy's, which come after them, the number of draws.
 std::vector<std::uint32_t> chunk_draws(const FrameData&);
+/// The same words, but of each chunk, as a float's bits, how far off its surface a ray has to begin whatever a pixel is: past
+/// what the floats of its corners' places are worth, in the thing's own space and where the thing stands. A camera a hair's
+/// breadth off a table sees pixels finer than that. Empty where a pixel's share is more on every draw, seen by this camera at `step`.
+std::vector<std::uint32_t> chunk_starts(const FrameData&, const SurfaceCamera&, std::uint32_t step);
 
 /// The same view with a margin round the frame, for a reader that needs what is about to come into the picture. Two more
 /// parameters give its size in pixels, the frame's and as much more on every side, and what is made from it takes its own

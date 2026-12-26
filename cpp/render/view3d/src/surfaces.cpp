@@ -2,6 +2,7 @@
 #include "palladion/render/view3d/copies.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <stdexcept>
@@ -190,6 +191,36 @@ std::vector<std::uint32_t> chunk_draws(const FrameData& f) {
   out.reserve(2 + f.set->chunks.size());
   for (const abi::Chunk& c : f.set->chunks) out.push_back(c.draw);
   out.push_back(f.source->scene3->draw_count);
+  return out;
+}
+
+std::vector<std::uint32_t> chunk_starts(const FrameData& f, const SurfaceCamera& c, U step) {
+  constexpr double kBits = 4. / (1 << 23), kAside = .1;  // surfaces.slang's rayBegins has the second
+  const scene::Scene3& s = *f.source->scene3;
+  std::vector<float> of(s.draw_count + 1, 0.f);
+  bool some = false;
+  s.each_draw([&](U i, const scene::Draw3& d) {
+    const scene::Mat4 m = seen_from(d.model.at(std::min<std::size_t>(step, d.model.size() - 1)), s.origin);
+    regions::Box local;  // of a formula's surface and of copies the CPU knows where they stand alone
+    local.lo.fill(0), local.hi.fill(0);
+    if (d.kind == scene::Draw3::Kind::Mesh && !d.copied) local = f.mesh(i).bounds;
+    double worth = 0, away = 0;
+    for (int r = 0; r < 3; ++r) {
+      double reach = std::abs(m[12 + r]), lo = m[12 + r], hi = lo;
+      for (int k = 0; k < 3; ++k) {
+        const double a = m[4 * k + r] * local.lo[k], b = m[4 * k + r] * local.hi[k];
+        reach += std::max(std::abs(a), std::abs(b)), lo += std::min(a, b), hi += std::max(a, b);
+      }
+      worth = std::max(worth, kBits * reach);
+      const double off = std::max({lo - c.origin[r], c.origin[r] - hi, 0.});
+      away += off * off;
+    }
+    const bool unknown = d.kind != scene::Draw3::Kind::Mesh || d.copied;
+    if (worth > kAside * c.pixel * (c.perspective == 0 ? 1 : unknown ? 0 : std::sqrt(away))) of[i] = float(worth), some = true;
+  });
+  if (!some) return {};
+  std::vector<U> out = chunk_draws(f);
+  for (std::size_t k = 1; k < out.size(); ++k) out[k] = std::bit_cast<U>(of[out[k]]);
   return out;
 }
 
