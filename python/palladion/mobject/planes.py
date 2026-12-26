@@ -259,7 +259,12 @@ def stand_on(h, ground, at=None, foot=None, above=None, motion_blur=None) -> Mob
         raise TypeError("stand_on(ground, above=...): how high over the ground is said of a place on it, with `at=(x, y)`")
     else:
         _first_camera("stand_on(...) without `at=`")
-    if foot is not None:
+    if isinstance(foot, Mobject):  # a shoe
+        foot, = _sides(foot, "stand_on(foot=...)", (0, 0))
+    elif foot is not None:
+        if any(isinstance(p, (Mobject, tuple, list, np.ndarray)) for p in tuple(foot)):
+            raise NotImplementedError("stand_on(foot=(left, right)): one point of the drawing is on the ground yet, a place or an object of it, "
+                                      "`foot=shoe`")
         foot = tuple(_number(v, "stand_on(foot=...)") for v in np.asarray(foot, dtype=object).reshape(-1)[:2])
         if len(foot) != 2:
             raise ValueError(f"stand_on(foot={foot!r}): the point of the drawing that is on the ground")

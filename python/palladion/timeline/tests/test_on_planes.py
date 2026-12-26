@@ -96,12 +96,13 @@ CAMERAS = [{}, {"fov": 40 * D}, {"lens_shift": (.4, -1.1)}, {"fov": 60 * D, "len
 @pytest.mark.parametrize("camera", CAMERAS)
 def test_a_plan_lies_flat_in_true_size_and_all_on_it_counts_in_its_drawing(camera) -> None:
     square, cover, sign = card(6, 30, (1, 4)), card(1, 1, (3, 12)), card(.5, .5, (3, 12))
+    heel = P.Dot((.15, 0, 0))
     boy, bird = card(.5, 1.4), card(.3, .1)
     square.lay_flat(below=1.6, near=2)
     cover.lay_on(square)
     sign.lay_on(cover)
     boy.stand_on(square, at=(3, 12))
-    bird.stand_on(square, at=(3, 12), above=2.5, foot=(.15, 0))
+    bird.stand_on(square, at=(3, 12), above=2.5, foot=heel)
     r = Record(scene(square, cover, sign, boy, bird, **camera))
     for x, y in ((-2, -11), (4, 19), (3, 12)):  # its lower edge is at -11
         for h in (square, cover, sign):
@@ -260,6 +261,7 @@ def test_a_copy_goes_its_own_way_and_a_copy_of_a_part_lies_with_the_whole() -> N
     (lambda g, x: x.lay_on(card()), "is no ground"), (lambda g, x: x.lay_on(card(at=(0, -2)).at_distance(below=1)), r"at_distance\(on=floor\)"),
     (lambda g, x: x.stand_on(card(at=(0, -2)).at_distance(below=1), at=(1, 2)), "P.Ground"), (lambda g, x: x.stand_on(g, above=1), "at="),
     (lambda g, x: x.lay_on(x), "is no ground"), (lambda g, x: x.stand_on(g, at=3), r"\(x, y\)"),
+    (lambda g, x: x.stand_on(g, foot=((0, 0), (1, 0))), "one point"),
     (lambda g, x: x.lay_flat(below=1).rotate(1, axis=P.UP), "tips over"), (lambda g, x: x.stand_on(g).rotate(1, axis=P.UP), "at="),
     (lambda g, x: x.at_distance(9).rotate(1, axis=P.UP).rotate(1, axis=P.RIGHT), "about another line"),
     (lambda g, x: x.lay_flat(below=1).animate.move_to_distance(3), "lies on a plane"),

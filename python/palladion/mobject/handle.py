@@ -461,7 +461,8 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
         right and 12 ahead), in true size: one unit drawn is one of the world.
 
         `foot`: the point of the drawing that is on the ground; the middle of its lower edge, if not said. Say it where a shadow or toes
-        reach lower: `foot=boy.heel.get_center()`. `above`: so high over the ground, a bird or a boat's mast, with `at`.
+        reach lower: an object of it, `foot=heel`, or a place, as they are on the first frame. `above`: so high over the ground, a bird or
+        a boat's mast, with `at`.
         One who stands `at` a place walks: `scene.play(boy.animate.stand_on(square, at=(5, 20)))`, or `at=(x.value, y.value)`."""
         from .planes import stand_on
 
