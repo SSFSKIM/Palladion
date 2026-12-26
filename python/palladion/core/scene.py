@@ -458,6 +458,8 @@ class Scene:
             from palladion.timeline.solve import SolverMissing, solved_frames
 
             from .reach import interval_frames
+            if self.timeline is None:  # one instant
+                return {}, 0.0
             try:
                 spans, end = interval_frames(self, lambda: solved_frames(self.timing_wire()))
             except (DiagnosticError, SolverMissing) as e:  # which the build says

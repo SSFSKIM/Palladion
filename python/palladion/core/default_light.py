@@ -246,7 +246,8 @@ def _views(order, frames) -> list[tuple[np.ndarray, np.ndarray | None, float, bo
             whole, half, wide = None, 0.0, False
         if t == 0 and then.moves:
             with contextlib.suppress(_Unknown):
-                times += [frames()[1] * k / LOOKS for k in range(1, LOOKS)]  # met by this very loop
+                if (whole_shot := frames()[1]) > 0:
+                    times += [whole_shot * k / LOOKS for k in range(1, LOOKS)]  # met by this very loop
         if np.isfinite(turn).all():
             out.append((turn, whole if whole is not None and np.isfinite(whole).all() else None, half, wide))
     return out
