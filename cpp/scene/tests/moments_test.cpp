@@ -345,7 +345,7 @@ TEST(Between, AMiddleIsUnderTheMeanLight) {
     large.strength = 5, large.at = {2, 0, 4}, large.radius = 1.5f, large.angle = 2;
     bulb.value = {{small, large}, {0, 1}};
     b.lamp(sun), b.lamp(panel), b.lamp(late), b.lamp(bulb);
-    b.fill({{{{1, 1, 1}, {0, 0, 1}}, {{3, 3, 3}, {}}}, {0, 1}});
+    b.fill({{{{1, 1, 1}, {0, 0, 1}, 1}, {{3, 3, 3}}}, {0, 1}});  // the first mirrors other light than it gives
     return b.finish();
   };
   const auto two = under(true), middle = with_middle(*two);
@@ -368,7 +368,8 @@ TEST(Between, AMiddleIsUnderTheMeanLight) {
     EXPECT_EQ(v.strength, 4);
   }
   EXPECT_EQ(s.fill.at(0).color, (Vec3{2, 2, 2}));
-  EXPECT_EQ(s.fill.at(0).lean, (Vec3{0, 0, .25f}));
+  EXPECT_EQ(s.fill.at(0).mirrored, (Vec3{1.5f, 1.5f, 2}));
+  EXPECT_EQ(s.fill.at(0).apart, 1);
   const auto still = under_mean_light(*under(false));
   EXPECT_EQ(scene3_steps(*still), 1u);
   EXPECT_EQ(still->scene3->lamps[1].value.at(0).place[12], 1);

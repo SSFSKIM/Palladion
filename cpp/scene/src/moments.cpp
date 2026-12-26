@@ -481,13 +481,25 @@ A mean_of(const A& a, const A& b, double of_a = .5) {
   for (std::size_t k = 0; k < out.size(); ++k) out[k] = float(of_a * a[k] + (1 - of_a) * b[k]);
   return out;
 }
-double sum_of(const Vec3& a) { return double(a[0]) + a[1] + a[2]; }
+// What is mirrored is what the matte part gets where it isn't stated apart.
 SkyValue mean_of(const SkyValue& a, const SkyValue& b) {
-  return {mean_of(a.overhead, b.overhead), mean_of(a.horizon, b.horizon), mean_of(a.ground, b.ground)};
+  SkyValue out{mean_of(a.overhead, b.overhead), mean_of(a.horizon, b.horizon), mean_of(a.ground, b.ground)};
+  if (a.apart == 0 && b.apart == 0) return out;
+  const auto shown = [](const SkyValue& v) { return v.apart != 0 ? v.mirrored : std::array{v.overhead, v.horizon, v.ground}; };
+  const auto x = shown(a), y = shown(b);
+  for (std::size_t k = 0; k < x.size(); ++k) out.mirrored[k] = mean_of(x[k], y[k]);
+  out.apart = 1;
+  return out;
 }
 FillValue mean_of(const FillValue& a, const FillValue& b) {
-  const double of_a = sum_of(a.color), all = of_a + sum_of(b.color);  // each leans by as much as it gives
-  return {mean_of(a.color, b.color), all > 0 ? mean_of(a.lean, b.lean, of_a / all) : a.lean};
+  if (a.apart == 0 && b.apart == 0) return {mean_of(a.color, b.color)};
+  return {mean_of(a.color, b.color), mean_of(a.apart != 0 ? a.mirrored : a.color, b.apart != 0 ? b.mirrored : b.color), 1};
+}
+ir::SentValue mean_of(const ir::SentValue& a, const ir::SentValue& b) {
+  ir::SentValue out;
+  for (std::size_t k = 0; k < out.at.size(); ++k)
+    for (std::size_t c = 0; c < 3; ++c) out.at[k][c] = mean_of(a.at[k][c], b.at[k][c]);
+  return out;
 }
 PictureValue mean_of(const PictureValue& a, const PictureValue& b) {
   const auto there = [](const PictureValue& v) { return std::ranges::any_of(v.turn, [](float x) { return x != 0; }); };
@@ -527,7 +539,7 @@ void hold(Within<LampValue>& of) {
   of = Within<LampValue>::of(at);
 }
 void hold_light(Scene3& s) {
-  hold(s.sky), hold(s.fill);
+  hold(s.sky), hold(s.fill), hold(s.sent.light);
   if (s.picture) hold(s.picture->value);
   for (Lamp& l : s.lamps) hold(l.value);
 }
@@ -589,7 +601,8 @@ std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two,
         continue;
       }
       const std::size_t before = copied;
-      Run3 run;
+      Run3 run = from;
+      run.draws = {};
       run.draws.reserve(from.draws.size());
       for (const Draw3& d : from.draws) {
         Draw3& to = run.draws.emplace_back(d);
@@ -610,10 +623,7 @@ std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two,
           to.kernel.params.insert(to.kernel.params.begin() + std::ptrdiff_t(n), mean.begin(), mean.end());
         }
       }
-      run.leaves = from.leaves, run.meshes = from.meshes;
-      run.opaque = from.opaque, run.steps = 3, run.reach = from.reach;
-      run.casts = from.casts, run.lit = from.lit, run.display = from.display, run.formula = from.formula, run.sampled = from.sampled, run.coloured = from.coloured, run.images = from.images, run.cut = from.cut;
-      run.shaded = from.shaded, run.copied = from.copied;
+      run.steps = 3, run.serial = 0;
       std::vector<Hash> of{from.hash};
       if (copied > before) of.push_back(three->scene3->hash);  // the copies' rows and what they stand in, at the middle too
       run.hash = list_root("palladion.scene.middle.v1", std::uint32_t(of.size()), of);
