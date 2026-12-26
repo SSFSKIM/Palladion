@@ -455,6 +455,8 @@ first minutes. A lane adds a line to `SCENES` in `tests/landing/first.py` for a 
      checks on both backends, and the mini's and the CPU machine's `unit`, side by side, each fault printed as it
      comes. A fault found here costs half an hour, in the gate three. When it passes it prints the command that goes
      on from it: the gate then counts what passed at this commit and runs the rest;
+   - while a landing has both L4s (the precheck and the gate's `cross`) nothing can be timed on either, so tell the owner of
+     the timed runs before you start it, with the hour;
    - with a clean worktree at the pushed head, run `tools/gate run premerge --post`, after a precheck with
      `--resume --run-dir <the precheck's directory>`. It
      sets the commit statuses `premerge (mac)`, `premerge (l4)` and `premerge (cross)`
