@@ -918,11 +918,11 @@ fn placed(node: NodeId, map: Affine, items: Vec<Item>) -> Vec<Item> {
 /// The map and the items of a group that only maps.
 pub(super) fn unplaced(items: &[Item]) -> Option<(Affine, &[Item])> {
     let [Item::Group(g)] = items else { return None };
-    (plain(g) && !g.isolate).then_some((g.place, &g.items))
+    (places(g) && !g.isolate).then_some((g.place, &g.items))
 }
 
 /// Whether a group does no more than place its items, and keep them apart.
-fn plain(g: &Group) -> bool {
+fn places(g: &Group) -> bool {
     g.clip.is_none() && g.mask.is_none() && g.opacity == 1.0 && g.blend == Blend::Normal && !g.hidden
 }
 
@@ -1188,7 +1188,7 @@ fn sum(node: NodeId, parts: [(Vec<Item>, f32); 2]) -> Vec<Item> {
         for one in std::iter::repeat_n(items, by as usize).chain([rest]) {
             match &one[..] {
                 [] => {}
-                [Item::Group(g)] if g.isolate && g.items.iter().all(adds) && plain(g) && g.place == Affine::IDENTITY => {
+                [Item::Group(g)] if g.isolate && g.items.iter().all(adds) && places(g) && g.place == Affine::IDENTITY => {
                     layers.extend(g.items.iter().cloned());
                 }
                 [Item::Draw(d)] if d.blend == Blend::Normal => layers.push(Item::Draw(Draw { blend: Blend::PlusLighter, ..d.clone() })),
