@@ -37,6 +37,7 @@ class FrameSource(Protocol):
     def render_png(self, descriptor: Mapping[str, Any], size: tuple[int, int]) -> bytes: ...
 
 
+_WORD = {"film": "video", "picture": "image", "solid": "mesh", "speech": "speech"}
 ON_DELIVERY = "policy:on-delivery"  # who approves a step that is bound as it comes
 
 
@@ -138,8 +139,8 @@ class Conditioner:
                                           waiting_on=asset)
         given = made.gives(entry["kind"], entry["media"])
         if want is not None and given != want:  # the id's request is rejected
-            raise ConditioningUnavailable(f"conditioning asset {asset} is locked as {entry['kind']}, which gives "
-                                          f"{given} where {want} is needed", waiting_on=asset)
+            raise ConditioningUnavailable(f"conditioning asset {asset} is locked as {entry['kind']}, not "
+                                          f"{_WORD[want]}", waiting_on=asset)
         return entry
 
     def _bound_blob(self, asset: str, lock: LockDirectory, kind: str) -> str:

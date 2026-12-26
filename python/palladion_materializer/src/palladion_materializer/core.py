@@ -562,9 +562,10 @@ class Materializer:
             faults.point("receipt:after")
         except RemoteError as e:
             return False, f"remote not durable yet ({e}); the result stays FETCHED"
-        self.ledger.transition(row.id, L.FETCHED, L.DELIVERED)
+        # What a recipe worked in goes while the row is still open: a kill in between leaves it to the next walk.
         if (forget := getattr(self.adapters.get((row.provider, row.model)), "forget", None)) is not None:
             forget(self._view(row))
+        self.ledger.transition(row.id, L.FETCHED, L.DELIVERED)
         try:
             self._journal(row.id).unlink()
         except FileNotFoundError:
