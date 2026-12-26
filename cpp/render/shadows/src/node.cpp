@@ -67,7 +67,7 @@ const std::vector<Step>& steps() {
         {"clear", "", 0, {{Own, Write}}},
         {"begin", "", 0, {{KeptAsked, Read}, {Tiles, Write}}, false, Step::GoesOn},
         {"begin", "", 0, {{KeptRest, Read}, {Rest, Write}}, false, Step::GoesOn},
-        {"begin", "csBegin", 8, {{Values, Read}, {K, Read}, {More, Read}, {KeptShares, Read}, {Tiles, ReadWrite}, {Own, ReadWrite}, {Light, Write}}, false, Step::GoesOn},
+        {"begin", "csBegin", 8, {{Values, Read}, {K, Read}, {More, Read}, {KeptAsked, Read}, {KeptShares, Read}, {Tiles, ReadWrite}, {Own, ReadWrite}, {Light, Write}}, false, Step::GoesOn},
         {"gather", "csGather", 64, {{Values, Read}, {Tiles, ReadWrite}, {Spare, Write}}, false, Step::GoesOn},
         // Of what it writes each thread reads again what it wrote itself, and no more.
         {"first", "csFirst", 8, with(seen, {{Tiles, ReadWrite}, {Own, ReadWrite}, {Spare, Write}, {Width, Write}, {Blocks, Write}, {Light, Write}, {Rest, Write}}), false, Step::Whole},
