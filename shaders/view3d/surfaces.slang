@@ -24,6 +24,7 @@ struct Surface {
     uint samples;   // which of the four are on it
     uint seen;      // those whose places are on its plane: all of them, or the one where the point is
     bool lit;       // not one that has its light already (display-referred), which asks for none
+    bool back;      // the triangle is seen from behind
     uint triangle;  // its number (shade.slang), at the point or at the first sample: with that, the draw
     uint index;     // in `rest`; kFirstSurface for a pixel's first
 };
@@ -59,18 +60,19 @@ float3 fromOctahedral(uint p, uint bits) {
 
 // x of k: the depth; y: the flat normal in 28 bits, and the pixel's number of surfaces, 0 to 4, in the upper 4.
 // x of s: the shading normal in 22 bits, the samples in 4, and in 3 whose place the point is: 0 the mean of the samples',
-// else 1 + a sample's; and in the next whether it is lit. y: the triangle.
+// else 1 + a sample's; and in the next two whether it is lit, and seen from behind. y: the triangle.
 uint2 packK(float depth, float3 flat, uint count) { return uint2(asuint(depth), octahedral(flat, 14) | count << 28); }
-uint2 packS(float3 normal, uint samples, uint at, bool lit, uint triangle) {
-    return uint2(octahedral(normal, 11) | samples << 22 | at << 26 | (lit ? 1u << 29 : 0u), triangle);
+uint2 packS(float3 normal, uint samples, uint at, bool lit, bool back, uint triangle) {
+    return uint2(octahedral(normal, 11) | samples << 22 | at << 26 | (lit ? 1u << 29 : 0u) | (back ? 1u << 30 : 0u), triangle);
 }
+bool isLit(uint2 s) { return (s.x >> 29 & 1u) != 0u; }
 Surface unpackSurface(uint2 k, uint2 s, uint index) {
     Surface o;
     o.depth = asfloat(k.x);
     o.flat = fromOctahedral(k.y, 14);
     o.normal = fromOctahedral(s.x, 11);
     o.samples = s.x >> 22 & 15u;
-    o.lit = (s.x >> 29 & 1u) != 0u;
+    o.lit = isLit(s), o.back = (s.x >> 30 & 1u) != 0u;
     const uint at = s.x >> 26 & 7u;
     float2 sum = 0.0;
     [ForceUnroll] for (uint i = 0; i < 4; ++i)
@@ -118,6 +120,21 @@ Within within(Surface s) {
     }
     return o;
 }
+float3 sight(SurfaceCamera c, float2 px) {  // the way of a line of sight for each unit of depth
+    return c.perspective != 0.0 ? c.ahead + c.across * px.x + c.down * px.y : c.ahead;
+}
+// A pixel's two sides on a surface's plane, `depth` off. The more it is seen from the side the longer they are, without an
+// end: 1 / .06 of the pixel is about the longest. A side cut shorter lies in the plane like any other: rays start along it,
+// and from under the plane they would meet the surface itself.
+void sides(SurfaceCamera c, float3 way, float depth, float3 flat, out float3 across, out float3 down) {
+    const float scale = c.perspective != 0.0 ? depth : 1.0;
+    const float into = 1.0 / min(dot(way, flat), -1e-5 * length(way)), most = scale * (1.0 + 1.0 / .06);
+    across = c.across * scale, down = c.down * scale;
+    across -= way * (dot(across, flat) * into);
+    down -= way * (dot(down, flat) * into);
+    across *= min(most * length(c.across) / length(across), 1.0);
+    down *= min(most * length(c.down) / length(down), 1.0);
+}
 // From a point of a surface to `off` above its plane, towards the camera: `way` is the line of sight to it. Between the two
 // is nothing, since the point is seen; along the normal there may be another wall. A line that lies in the plane, nearly, is
 // left as `sides` leaves it.
@@ -150,4 +167,14 @@ bool frontSurface<D : IDrawOf>(Surfaces front, SurfaceCamera* camera, D draws, i
         if (off < best) best = off, found = s;
     }
     return best < kSame;
+}
+// The one of `draw` that is seen from before, of a fragment that is seen from behind: the near side of its pane or its bowl.
+bool nearSideOf<D : IDrawOf>(Surfaces front, D draws, int2 p, uint draw, out Surface found) {
+    found = {};
+    const uint count = surfaceCount(front, p);
+    for (uint k = 0; k < count; ++k) {
+        found = surfaceAt(front, p, k);
+        if (!found.back && draws.draw(found.triangle) == draw) return true;
+    }
+    return false;
 }

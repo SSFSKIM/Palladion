@@ -56,15 +56,17 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, Of of) {
   PassTemplate draw = id_step::pass(pc.device_class, nodes.front());
   for (auto& use : draw.uses)
     if (use.slot == SlotRef::own(id_step::kIds) || use.slot == SlotRef::own(raster_step::kDepth)) use.slot = raster(use.slot.index);
+  const bool apple = pc.device_class == gpu::DeviceClass::AppleTile;
   PassTemplate find{"surfaces", gpu::PassKind::Compute, 0, Axis::None, {{raster(id_step::kIds), Read, cs}, {SlotRef::own(Left), ReadWrite, cs}}, {}, {}};
   for (const U component : {SurfacesK, SurfacesS, SurfacesMore, SurfacesRest}) find.uses.push_back({SlotRef::output(Port::Main, component), Write, cs});
   for (auto& use : id_step::uses(nodes.front())) find.uses.push_back(use);
   // Twice what an L4 took, raster included, for Classroom at 4K when one kernel did every pixel: 1.73 ms, which is 209 ps a
-  // pixel. The second may have them all to do.
-  find.cost = Cost{Cost::Fs::fs(20'000'000), {}, {{"pixels", Cost::Fs::fs(400'000)}}};
+  // pixel. The second may have them all to do. A Mac's is provisional, ten times as much.
+  find.cost = Cost{Cost::Fs::fs(20'000'000), {}, {{"pixels", Cost::Fs::fs((apple ? 10 : 1) * 400'000)}}};
+  if (apple) find.cut = CutAxis{"rows", 1, std::nullopt};  // both
   PassTemplate left = find;
   left.name = "surfaces left";
-  left.uses[1] = {SlotRef::own(Left), Read, cs | gpu::kStageIndirect};
+  left.uses[1] = {SlotRef::own(Left), Read, apple ? cs : cs | gpu::kStageIndirect};
   for (U k = 0; k < 4; ++k) left.uses[kFound + k].access = ReadWrite;
   left.uses.push_back({SlotRef::own(Pool), ReadWrite, cs});
   find.cut = CutAxis{"rows", 1, std::nullopt};
@@ -146,7 +148,8 @@ void record(RecordContext& c, Of of) {
   if (!e) return;
   const auto out = [&](U component) { return c.uses[kFound + component][0]; };
   const bool left = c.template_index == FindLeft;
-  const U begin = left ? 0 : U(c.chunk.begin), end = left ? c.height : U(c.chunk.end), pool = c.uses.back()[0];
+  const bool whole = left && !c.tmpl.cut;  // by one indirect dispatch
+  const U begin = whole ? 0 : U(c.chunk.begin), end = whole ? c.height : U(c.chunk.end), pool = c.uses.back()[0];
   if (left) e->bump({pool, 0, U(c.sizes.output_bytes[0][SurfacesRest] / 4), 3 * kRecordWords, 0, gpu::BumpForm::Guarded});
   U from = 1;  // the first number that it looks for
   U copies = 1;  // and of the copies' numbers
@@ -159,7 +162,8 @@ void record(RecordContext& c, Of of) {
   }
   const Find push{e->address(c.uses[kFound + 4][0]), left ? e->address(pool) : 0, e->address(out(SurfacesRest)), e->address(c.uses[1][0]), {0, begin}, {c.width, end}, from, copies,
                   e->handle(c.uses[0][0]), e->handle(out(SurfacesK)), e->handle(out(SurfacesS)), e->handle(out(SurfacesMore))};
-  if (left) e->dispatchIndirect(c.pipelines.back(), &push, sizeof push, c.uses[1][0], 0);
+  if (whole) e->dispatchIndirect(c.pipelines.back(), &push, sizeof push, c.uses[1][0], 0);
+  else if (left) e->dispatch(c.pipelines.back(), &push, sizeof push, (c.width + 63) / 64, end - begin);
   else e->dispatch(c.pipelines[2], &push, sizeof push, (c.width + 7) / 8, (end - begin + 7) / 8);
   e->end();
 }
@@ -274,7 +278,7 @@ void implement(Registry& r, std::string kind, Of of = Of::View, bool wide = fals
   Implementation i;
   i.kind = kind;
   i.id = "surfaces.ids";
-  i.classes = {gpu::DeviceClass::VulkanCore};
+  i.classes = {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile};
   i.needs = {{"4x MSAA", [](const auto& f) { return (f.sampleCounts & 4) != 0; }},
              {"4x sampled R32Uint", [](const auto& f) { return (f.msaa.sampledTargetR32Uint & 4) != 0; }},
              {"standard sample locations at 4x", [](const auto& f) { return f.msaa.standardSampleLocations; }}};
@@ -304,8 +308,9 @@ void implement(Registry& r, std::string kind, Of of = Of::View, bool wide = fals
   x.record = [of](RecordContext& c) { record(c, of); };
   x.judge = judge;
   std::string error;
-  if (!r.add_implementation(std::move(i), &error) || !r.prefer(kind, gpu::DeviceClass::VulkanCore, {"surfaces.ids"}, &error))
-    throw std::logic_error("register_surfaces: " + error);
+  bool ok = r.add_implementation(std::move(i), &error);
+  for (const auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) ok = ok && r.prefer(kind, cls, {"surfaces.ids"}, &error);
+  if (!ok) throw std::logic_error("register_surfaces: " + error);
 }
 }  // namespace
 

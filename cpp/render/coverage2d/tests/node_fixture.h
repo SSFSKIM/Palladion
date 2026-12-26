@@ -164,7 +164,8 @@ inline std::shared_ptr<const graph::RegistrySnapshot> registry(const Options& o 
   graph::register_graph_tuning(r);
   overlay2d::ensure_overlay_form(r);
   std::string error;
-  if (!r.add_form(regions::overlay_tiled_form(), &error)) throw std::logic_error(error);
+  for (graph::Form f : {regions::overlay_tiled_form(), regions::picture_form()})
+    if (!r.add_form(std::move(f), &error)) throw std::logic_error(error);
   register_tiled_capture(r, stepped);
   overlay2d::Options other;
   other.line = false;
@@ -309,6 +310,7 @@ struct Pixels {
   std::vector<uint32_t> ids;  // of the first step
   std::vector<std::vector<uint32_t>> found;  // the check build's, a slot each
   uint64_t layer_words = 0;  // a kept layer took more words than its first size had: this many, and the frame is to be run again
+  std::array<uint64_t, 2> rooms{};  // the same of a step whose cover slot was too small (bin::Upload::rough): its capacities
   uint32_t passes = 0;        // of the node, all steps
   // Of a frame recorded with the graph's timing on: each bracket's passes,
   // by the first one's label, and its GPU time.
@@ -416,6 +418,8 @@ inline Pixels run(NodeFrame& f, const graph::Instance& in, std::string& error, s
         const std::array words{bytes, std::as_bytes(std::span(&fits, 1))};
         const auto said = of_layer ? f.ic.registry->implementation(kLayerKind, "coverage2d.layer")->exec.judge(0, words)
                                    : f.ic.registry->implementation(kKind, kFront)->exec.judge(0, std::span(&bytes, 1));
+        if (!of_layer)
+          for (uint32_t k = 0; k < said.count; ++k) p.rooms.at(said.overflows[k].capacity) = said.overflows[k].demand;
         if (said.broken)
           judged = std::string(said.broken->what.text()) + ": " + std::to_string(said.broken->reported) + " for " +
                    std::to_string(said.broken->promised);
@@ -443,6 +447,7 @@ inline Pixels run(NodeFrame& f, const graph::Instance& in, std::string& error, s
     if (done.outcome != gpu::Outcome::Completed) error = "not completed: " + done.what;
     else if (!judged.empty()) error = judged;
     else if (p.layer_words) error = "a kept layer needs more room";
+    else if (p.rooms[0] || p.rooms[1]) error = "a step needs more room";
     else if (captured != (f.ids ? 3 : 1)) error = "not captured";
   } catch (const std::exception& e) {
     error = std::string("not completed: ") + e.what();
@@ -483,6 +488,10 @@ inline void room_for_layers(graph::InstanceContext& ic, uint64_t words) {  // ea
       for (const char* member : {"coverage2d.layer", "coverage2d.layer.groups"}) ic.demands[{kLayerKind, member, "words", ic.preset->key, n.hash}] = words;
 }
 inline void room_for_layers(NodeFrame& f, uint64_t words) { room_for_layers(f.ic, words); }
+inline void room_for_step(NodeFrame& f, const std::array<uint64_t, 2>& rooms) {
+  for (size_t k = 0; k < 2; ++k)
+    if (rooms[k]) f.ic.demands[{kKind, kFrontGroups, k ? "cover_chunks" : "cover_pixels", f.preset->key}] = rooms[k];
+}
 inline Pixels run(NodeFrame& f, std::string& error) {
   if (!f.error.empty()) {
     error = f.error;
