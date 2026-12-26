@@ -255,3 +255,12 @@ def test_with_a_group_that_changes_part_by_part_it_goes_as_they_do(x, pld_ir, tm
     ev = Evaluated(pld_ir.exe, x.s, tmp_path)
     middle = [(p[:, 0].min() + p[:, 0].max()) / 2 for p in (ev.points("c", k) for k in (1, 3, 6, 8, 11))]
     assert np.allclose(middle, [0., 1.2, 3., 4., 5.5], atol=1e-3)  # as the middle of the two goes: from -2 by 3 first, then by 2.5
+
+
+def test_a_line_reads_a_changed_group_of_which_one_lies_in_a_layer(x, ends) -> None:
+    held = P.Layer(x.a)
+    x.s.add(held, x.c)
+    x.c.attach_to(x.a)
+    x.s.play(P.Transform(P.VGroup(x.a, x.c), P.VGroup(P.Square(.4).shift(P.UP), P.Square(.5).shift(P.DOWN))))
+    held.scale(2)
+    assert x.c.width == pytest.approx(1) and x.a.width == pytest.approx(.8)

@@ -36,7 +36,7 @@ from palladion.mobject.membership import SEAT
 
 from .animation import Animation, Item, Parallel, Sequential, played
 from .composition import AnimationGroup, Succession, _called, _written
-from .members import which
+from .members import WhichOne, which
 from palladion.expr import Expr, reads_in
 from .named_order import NamedOrder, is_flat, pairs_of, things_of
 
@@ -269,14 +269,15 @@ class _Coming:
         return self.kind, self.item, self.edge, self.order
 
 
-def first_what_gives_way(group: list, before) -> list:
-    """What comes and goes at one instant, `(edge, kind, ...)` each in turn, with what a replacement takes off as it begins ahead
-    of what comes on at once with it: that may bring it on again. What the timeline puts before the replacement
-    (`before(item, other)`) stays there."""
+def first_what_gives_way(group: list, compiler) -> list:
+    """What comes and goes at one instant, `(edge, kind, ...)` each in turn, with what a replacement takes off, as it begins or
+    where it gives way (`Lens.late`), ahead of what comes on at once with it: that may bring it on again. What the timeline puts
+    before the replacement stays there."""
     out = []
     for e in group:
         k = len(out)
-        while e[1] == "out" and e[0].which == "start" and k and out[k - 1][1] == "in" and not before(out[k - 1][0].item, e[0].item):
+        gives = e[1] == "out" and (e[0].which == "start" or compiler.lens.late(e[0].item))
+        while gives and k and out[k - 1][1] == "in" and not compiler._before(out[k - 1][0].item, e[0].item):
             k -= 1
         out.insert(k, e)
     return out
@@ -486,7 +487,7 @@ class PresenceMixin:
             first = any(m is what for h in self.s._handles for m in h.get_family()) or all(kind == "out" for _, kind, *_ in events)
             here = {0} if first else set()
         out, on = [], None
-        for group in (first_what_gives_way(g, self._before) for g in self._in_time(events)):
+        for group in (first_what_gives_way(g, self) for g in self._in_time(events)):
             was = bool(here)
             for _, kind, ids, _ in group:
                 here = here | ids if kind == "in" else here - ids
@@ -1050,7 +1051,10 @@ class PresenceMixin:
                 if not fades and any(states.values()):
                     continue  # a group moved with what is on screen in it
                 for rewrite, off, here in reversed(after):
-                    stays = self._nodes_at(item, here)
+                    try:
+                        stays = self._nodes_at(item, here)
+                    except WhichOne:  # one of a group that came is back, and what took its place is there
+                        break
                     if not any(states.get(id(n)) for n in self._nodes_at(rewrite, off)) \
                             and any(self._shown(events, n, now, its) for n in stays) \
                             and not any(together(x, item) for n in stays for x in leaving.get(id(n), ())):
@@ -1442,25 +1446,28 @@ class PresenceMixin:
         batch = None  # the last move to the back: its item's others go above it
         settle(None)
         for group in self._in_time(events):
-            group = first_what_gives_way(group, self._before)
+            group = first_what_gives_way(group, self)
             leaving: dict = {}  # what leaves together, as each finds the others: all that ends, else one item's
             for e, kind, nid in group:
                 if kind == "out":
                     leaving.setdefault(None if self._ends(e) else id(e.item), []).append(nid)
             takes = [p for _, p, _ in group if isinstance(p, _Placement) and p.source is not None and p.move is None]
             both = {id(p.node) for p in takes} & {k for p in takes for k in (id(p.source), *p.family)} if len(takes) > 1 else ()
-            # Of what takes a place while another takes its own: that one, its `z_index`, and the names by which it is in front.
-            stood = {k: (writes[k][-1], z_of(writes[k][-1].node), [x for x, its in listed if k in its]) for k in both if k in writes}
+            def finds(k: int) -> tuple:
+                """The place of the node with the id `k`, its `z_index`, the names by which it is in front, and what it counts as."""
+                return writes[k][-1], z_of(writes[k][-1].node), [x for x, its in listed if k in its], stands.get(k, {k})
+
+            stood = {k: finds(k) for k in both if k in writes}  # of what takes a place while another takes its own
             if stood:
                 over.update({nid: above(nid) for its in leaving.values() for nid in its if nid in here and nid in again})
                 leaving.clear()
 
             def found(k: int, p: _Placement) -> tuple | None:
-                """What `p`, which takes the place of the node with the id `k`, finds of that: `(its place, its `z_index`, the
-                names by which it is in front)`. What another gave the node at this moment comes with that one."""
+                """What `p`, which takes the place of the node with the id `k`, finds of that (`finds`). What another gave the
+                node at this moment comes with that one."""
                 if k in stood and not any(self._before(q.edge.item, p.edge.item) for q in takes if id(q.node) == k):
                     return stood[k]
-                return (at := writes[k][-1], z_of(at.node), [x for x, its in listed if k in its]) if k in writes else None
+                return finds(k) if k in writes else None
 
             def leave(which) -> None:
                 over.update({nid: above(nid) for nid in leaving.pop(which, ()) if nid in here and nid in again})
@@ -1508,7 +1515,7 @@ class PresenceMixin:
                     named.happens(edge, what, arg)
                 else:
                     p, n = what, what.node
-                    if id(n) in (ceded if p.source is None else stood):  # back, or elsewhere now, and another has its place there
+                    if id(n) in ceded or p.source is not None and id(n) in stood:  # back, and another has its place there
                         listed, fg = [(x, its - {id(n)}) for x, its in listed], fg - {id(n)}
                     ceded.discard(id(n))
                     if (how := sent.pop(id(n), None)) is not None and p.source is None and p.move is None:
@@ -1527,7 +1534,7 @@ class PresenceMixin:
                             p.source = max(its, key=lambda q: (level(q)[0] or 0., stack.index(q))).node
                     elif p.until is not None and by_name(p.source) and not p.inner:
                         p.source = named.stood(edge.item, p.source, n)
-                    prior, its_z, names = found(id(p.source), p) or (None, None, ()) if p.source is not None else (None, None, ())
+                    prior, its_z, names, counts = p.source is not None and found(id(p.source), p) or (None, None, (), ())
                     p.owner = None if prior is None else prior.owner
                     if p.owner is None and p.inner:
                         p.owner = p.source
@@ -1541,7 +1548,7 @@ class PresenceMixin:
                         put(p, stack.index(seq[-1]) + 1 if not by and (seq := writes.get(id(n), ())) else None if not by
                             else min(by) if p.move[0] == "under" else max(by) + 1)
                     elif prior is not None and p.move is None:
-                        stands[id(n)] = stands.get(id(p.source), {id(p.source)}) | {id(n)}
+                        stands[id(n)] = counts | {id(n)}
                         if p.owner is None and names:  # else it is in front as what draws it is
                             listed = [(x, its | {id(n)} if any(x is y for y in names) else its) for x, its in listed]
                             fg |= {id(n)}

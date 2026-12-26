@@ -23,6 +23,7 @@ for it.
 from __future__ import annotations
 
 import bisect
+import contextlib
 from dataclasses import dataclass, field
 
 from palladion.ir.diagnostics import DiagnosticError
@@ -70,14 +71,14 @@ class Moment:
 
 @dataclass(eq=False, slots=True)
 class Place:
-    """A place in a group: what stands there, the places it took over, by what change, and what stood there until what
-    had been there before it came back by its name. `given`: the name by
+    """A place in a group: what stands there, the places it took over, by what change, and what that was until what had
+    been there before it came back by its name. `given`: the name by
     which it was given, that meant this already."""
 
     h: object
     was: tuple = ()
     by: Change = None
-    beside: object = None
+    beside: Place = None
     given: object = None
 
     def ever(self):
@@ -122,7 +123,7 @@ def told_late(item, name: str) -> bool:
 
 def declared(item, name: str) -> list:
     """What `item` says by its method `name` of who comes and who goes, a group beside what those in it say. Nothing where
-    that is `told_late` (`Lens.check_told`)."""
+    that is `told_late` (`Lens.check_named`)."""
     from .animation import Animation
     from .composition import AnimationGroup
 
@@ -215,10 +216,10 @@ class Members:
             for up in [ref() for ref in stack.pop()._parents.values()]:
                 if up is None or up.node is not None or id(up) in out or id(up) in those:
                     continue
-                its = _family(up, lambda x: self.members(x, when))
-                if _drawn(its) < drawn:
-                    out.add(id(up))
-                    stack.append(up)
+                with contextlib.suppress(WhichOne):  # what holds a part of something else that became one goes by itself
+                    if _drawn(_family(up, lambda x: self.members(x, when))) < drawn:
+                        out.add(id(up))
+                        stack.append(up)
         return out
 
     def grow(self, item, into, joins=(), before=None, leaves=()) -> None:
@@ -331,10 +332,10 @@ class Members:
         """`(a place in h, what stands there)` for each: where what gave a place away is back, that of the two that is there."""
         places, lacks = self.places(h, when)
         self._refuse_part(h, lacks, when)
-        out = []
+        out, there = [], {id(p.h) for p in places}
         for p in places:
-            now, other = p.h, p.beside
-            if other is not None and when.there(other) and not when.leaves(other):
+            now = p.h
+            for other in (x for x in self.others(p, when) if id(x) not in there):
                 if when.there(now):
                     when.refuse(f"reaches {which(h)}, which held {which(now)} until {which(other)} took its place. The first is "
                                 "back, and the second is still there, so either could be meant. Name the two apart from "
@@ -342,6 +343,20 @@ class Members:
                 now = other
             out.append((p, now))
         return out
+
+    def others(self, place: Place, when, gone: bool = False) -> list:
+        """What had `place`, or one that it came from, until one before that was back, or what stands for it; where that is
+        there still (`gone`: or not)."""
+        out, stack = {}, [place]
+        while stack:
+            p = stack.pop()
+            stack += p.was
+            if p.beside is not None:
+                stack.append(p.beside)
+                with contextlib.suppress(WhichOne):  # with others it became one: that is none of these
+                    if (x := self.name(p.beside.h, when)) is not place.h and (gone or when.there(x) and not when.leaves(x)):
+                        out[id(x)] = x
+        return list(out.values())
 
     def replaced(self, h, when) -> list | None:
         """What stands for `h` then, where another object stands for every part of it; else None."""
@@ -370,7 +385,7 @@ class Members:
                ) -> tuple[list[Place], list]:
         """`places`, those of `of`, after the changes that have begun (`end`: of those before that moment), in turn: only
         what is named by a change is looked at."""
-        lacks, k, grown = [], -1, self._grown.get(id(of), ())
+        lacks, k, grown, named = [], -1, self._grown.get(id(of), ()), None if group else places[0]
         while (k := min((n for n in (*(self._next(h, k) for p in places if p.given is None for h in p.ever()),
                                      next((n for n in grown if n > k), None)) if n is not None), default=None)) is not None:
             if end is not None and k >= end:
@@ -378,6 +393,8 @@ class Members:
             if when.counts(self.moments[k].changes[0]):
                 places, lacks = self._go(places, lacks, self.moments[k], when, group, k)
                 places = _grown(places, self.moments[k], of) if k in grown else places
+                if named is not None and places[0].h is named.h:
+                    places = [named]  # it is there itself again, whatever stood for it
         return places, lacks
 
     def _next(self, h, k: int) -> int | None:
@@ -396,9 +413,7 @@ class Members:
                                 (None, p.h))
             if p.given is not None or change is None or (target := change.over.get(id(went))) is None or has(target, [p]):
                 continue
-            those = {id(target)} | ({id(m) for m in members_now(target)} if len(p.was) > 1 else set())
-            back = p.was and all(id(w.h) in those for w in p.was)  # there and back again
-            its = p.was if back else (Place(target, (p,), change),)
+            its = self._back(p, target) or (Place(target, (p,), change),)
             places = [x for q in places for x in (its if q is p else (q,))]
         for change in now.changes:
             for went, those, target in change.several:
@@ -411,14 +426,30 @@ class Members:
                 else:
                     lacks = [*lacks, ([p.h for p in its], target, change)]
         for p in places:
-            for change in now.changes if _back(p, now.came) is not None else ():
-                if id(p.h) in change.came or (back := _back(p, change.came)) is None:
-                    continue
-                if not any(id(q.h) in self._family(o.h, when, k) for q in back for o in places if o is not p):
-                    its = [Place(q.h, q.was, q.by, p.h) for q in back]
-                    places = [x for q in places for x in (its if q is p else [q])]
-                break
+            while _back(p, now.came) is not None and (back := _back(p, frozenset().union(*(
+                    c.came for c in now.changes if c is not p.by)))) is not None and not any(
+                    id(q.h) in self._family(o.h, when, k) for q in back for o in places if o is not p):
+                its = [Place(q.h, q.was, q.by, p) for q in back]  # and of several that are back, the one that was there first
+                places = [x for q in places for x in (its if q is p else [q])]
+                if len(its) > 1:
+                    break
+                p = its[0]
         return places, [x for x in lacks if all(id(h) not in now.came for h in x[0])]
+
+    @staticmethod
+    def _back(place: Place, target) -> tuple:
+        """The place or places that `place` took over by which `target` stood there before: there and back again. What had
+        one of these until another before it was back is beside them still."""
+        beside, those = place.beside, {id(target)}
+        while place.was:
+            if all(id(w.h) in those for w in place.was) or len(place.was) > 1 and all(
+                    id(w.h) in {id(m) for m in members_now(target)} for w in place.was):
+                return place.was if beside is None else tuple(Place(w.h, w.was, w.by, beside) for w in place.was)
+            if len(place.was) > 1:
+                break
+            place = place.was[0]
+            beside = beside or place.beside
+        return ()
 
     def _refuse_part(self, h, lacks: list, when) -> None:
         for its, target, change in lacks:

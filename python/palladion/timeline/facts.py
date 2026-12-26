@@ -15,7 +15,7 @@ from palladion.core import timing as T
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.named_order import said
 
-from .lens import _operands
+from .lens import _adds, _operands
 from .members import Members, WhichOne, _said, each, swaps, which
 
 WHOLE = 0.0, 1.0  # a leaf's part of the time of the group whose clock it is on
@@ -61,17 +61,18 @@ class _Swap:
         self.late = False
         self.was = old  # what `old` means as this begins
         self.gone, self.unknown = {}, None
+        self.drawn, self.over = [], {}  # `_drawn(was)`, and what takes the place of what, by its id
         self.z = {}  # by the id of each object of `new`: the `z_index` of the one whose place it takes
         self.apart = True  # whether what goes was put on the stage by itself, and not in a group
 
 
-def _drawn(h) -> list:
-    """`h` and its members at any depth, but for the parts of what is drawn as one."""
+def _drawn(h, its=lambda h: h._submobjects) -> list:
+    """`h` and its members at any depth, but for the parts of what is drawn as one. `its(h)`: what is in a group."""
     out, stack = [], [h]
     while stack:
         out.append(h := stack.pop())
         if h.node is None or not h._owns_members():
-            stack.extend(h._submobjects)
+            stack.extend(reversed(its(h)))
     return out
 
 
@@ -99,13 +100,6 @@ def _family(handles) -> dict:
             out[id(h)] = h
             stack += [*_members_as_they_stand(h), *h._taken_with()]
     return out
-
-
-def _inside(h) -> bool:
-    """Whether `h` is drawn in another, and lies where that does."""
-    from palladion.mobject.membership import owner_of
-
-    return h.node is not None and owner_of(h) is not None
 
 
 def _all(fact: str, ids, value) -> dict:
@@ -157,6 +151,19 @@ class Facts:
         """What has a place in `h`, on the stage or off."""
         return [x for m in self.members.members(h, self) for x in each(m)]
 
+    def took_over(self, h) -> list:
+        """`inside`, but for one that is back what had taken its place."""
+        return [x for p in self.members.places(h, self)[0] for m in self.members.others(p, self, gone=True) or [p.h] for x in each(m)]
+
+    def lies(self, h) -> list:
+        """`h`, by its own name, and at any depth what lies in it (`took_over`), or is drawn in that."""
+        out, stack = {}, [h]
+        while stack:
+            if id(x := stack.pop()) not in out:
+                out[id(x)] = x
+                stack += self.took_over(x)
+        return list(out.values())
+
     def family(self, h) -> list:
         """`h.get_family()` of what `h` means and of what is in that now."""
         from palladion.mobject.manim_math import remove_list_redundancies
@@ -207,7 +214,7 @@ class Facts:
             while (old := self.took.get(id(stands_for[-1]))) is not None and all(old is not h for h in stands_for):
                 stands_for.append(old)
             stack += [p for h in stands_for for p in (*(ref() for ref in h._parents.values()), self.members.within.get(id(h)))
-                      if p is not None and any(m is x for m in self.inside(p))]
+                      if p is not None and any(m is x for m in self._in(p))]
         return False
 
     def drawn_in(self, h):
@@ -423,6 +430,9 @@ class Facts:
             its = self._ever(mobjects)
             say(2, self._come, given, mobjects, rank=_COMES, sets={**_all("stage", {**its, **dict.fromkeys(map(id, given))}, True),
                                                                    **{("who", k): object() for k in self._lots(its)}})
+        elif adds := _adds(item):
+            its = self._ever(adds)
+            say(2, self._add, adds, asks=self._asks_who(adds), rank=_FINDS, sets=_all("stage", its, True))
         elif type(item).__name__ == "TransformFromCopy":
             joins = [item.target_mobject]
             say(2, self._again, joins, rank=_COMES, sets={("who", k): object() for k in self._lots(self._ever(joins))})
@@ -480,6 +490,14 @@ class Facts:
         self._again(handles)
         self._put(given, its)
 
+    def _add(self, handles, unasked=None) -> None:
+        """What a change of shape finds for `handles` is on the stage from there on: Manim's `Transform` adds its subject."""
+        its = self._its(handles)
+        if off := [x for x in its.values() if x.node is not None and id(x) not in self.here]:
+            on = any(self.on_stage(x) for x in its.values())
+            self._again(off)
+            self._put([] if on else handles, its)
+
     def _grow(self, into, joins, before, leaves) -> None:
         self.members.begin()
         self.members.grow(self.by, into, joins, before, leaves)
@@ -534,7 +552,8 @@ class Facts:
 
         its = self._its(given) if front is False else {id(h): h for h in given}
         self.pinned.update(its)
-        self.front = _restructured(self.front, set(its), facts=self) + (list(given) if front else [])
+        now = _restructured(self.front, set(its), facts=self) + (list(given) if front else [])
+        self.front = list({id(h): h for h in now}.values())
 
     def _change_places(self, its: list, rivals: dict) -> None:
         """What `its`, the beginnings or ends of animations at one moment, put in the place of another: each finds what was
@@ -554,23 +573,26 @@ class Facts:
         for s, w in names:
             with contextlib.suppress(WhichOne):  # the build says so
                 w.was = self.members.name(w.old, self)
-            w.gone = self._its([w.was])
+            w.gone, w.drawn = self._its([w.was]), _drawn(w.was, self._in)
             w.apart = id(w.was) in self.put or not self.on_stage(w.was)
         for s, w in places:
-            w.unknown, w.z = self._unasked(s, rivals), {} if _inside(w.was) else self._depths(w)
+            w.unknown, w.z = self._unasked(s, rivals), self._depths(w)
         if names:
             self.members.begin()
         for s, w in names:
             self.by = w.item
             s.made = [*(s.made or ()), change := self._take(w.item, w.old, w.new)]
             self.took.update((id(new), old) for old, new in change.went)
+            w.over = {id(old): new for old, new in change.went}
+            lies = [id(m) for m in w.drawn if m.node is not None]  # several that become one: it has the place of the first
+            w.over = dict.fromkeys(lies if w.fades else lies[:1], w.new) | w.over
         for s, w in names:
             if w.fades:
                 self._put([w.new], self._its([w.new], itself=True))
         for _, w in places:
             self._off(w.gone)
-        come = {id(w.was): w.new for _, w in reversed(places)}
-        self.front = [come.get(id(h), h) for h in self.front]
+        come = {i: new for _, w in reversed(places) for i, new in w.over.items()}
+        self.front = list({id(x): x for x in (come.get(id(h), h) for h in self.front)}.values())
         for _, w in places:
             self._place(w)
 
@@ -578,7 +600,7 @@ class Facts:
         new, old = w.new, w.was
         self._put([new] if w.apart else [], self._its([new], itself=True))
         self.pinned[id(old)] = old
-        self._give_order(_drawn(old), _drawn(new))
+        self._give_order(w.drawn, _drawn(new))
         for m in (m for m in _drawn(new) if id(m) in w.z):
             if id(m) in self.told or m.node is not None and "_z_said" in vars(m.node) or not self._agree(own_z(m), 0):
                 continue  # it was given one of its own
@@ -591,9 +613,12 @@ class Facts:
     def _depths(self, w: _Swap) -> dict:
         """The `z_index` that each object of what comes finds in its place, by its id: that of the one it comes out of, or,
         of what fades into another's place, that of the highest."""
-        from palladion.morph.family import align, tree
+        from palladion.morph.family import _Mob, align, tree
 
-        zs = {id(m): own_z(self.state.state(m)) for m in _drawn(w.was) if m.node is not None and self.there(m)}
+        def stands(h):
+            return _Mob(h, bool(h._has_own_points()), [stands(m) for m in self._in(h)])
+
+        zs = {id(m): own_z(self.state.state(m)) for m in w.drawn if m.node is not None and self.there(m)}
         new = _drawn(w.new)
         if not zs:
             return {}
@@ -601,15 +626,21 @@ class Facts:
         out = dict.fromkeys(map(id, new), z)
         if w.fades or all(self._agree(z, other) for other in zs.values()):
             return out
-        old = {id(x): m for m in _drawn(w.was) if m.node is not None for x in m.get_family()}
+        old = {id(x): m for m in w.drawn if m.node is not None for x in m.get_family()}
         to = {id(x): m for m in new if m.node is not None for x in m.get_family()}
         found = {}
         with contextlib.suppress(ValueError):  # the build says so
-            for a, b in align(tree(w.was), tree(w.new), type(w.item).__name__):
+            for a, b in align(stands(w.was), tree(w.new), type(w.item).__name__):
                 if not b.faded and id(a.handle) in old and id(b.handle) in to:
                     found.setdefault(id(to[id(b.handle)]), zs.get(id(old[id(a.handle)])))
         out |= found
         return {k: z for k, z in out.items() if z is not None}
+
+    def _in(self, h) -> list:
+        """What is in `h` as things stand."""
+        with contextlib.suppress(WhichOne):  # the build says so
+            return self.inside(h) if h._submobjects and self.members.touches(h) else h._submobjects
+        return h._submobjects
 
     def _give_order(self, old: list, new: list) -> None:
         """What takes another's place lies where it was told to, unless told itself (`named_order`)."""

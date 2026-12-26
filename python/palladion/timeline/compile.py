@@ -715,7 +715,7 @@ class Compiler(PresenceMixin):
         self._assign_during()
         self._hooks("_plan")
         if self.lens.changers:
-            self.lens.check_told()
+            self.lens.check_named()
         self._check_member_targets()
         self._write_generated()
         self._updaters("_plan_updaters")

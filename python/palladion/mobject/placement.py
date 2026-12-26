@@ -553,6 +553,8 @@ class Placement:
         total = reduce(lambda a, b: a + b, [as_point(v, "shift") for v in vectors])
         if call is None and self._is_alone():
             self._shift_own(total)
+            if is_live(*total):
+                follows(self, (self,))
             return self
         from palladion.mobject.typeset import refuse_bent_glyph_edit
 
@@ -632,6 +634,8 @@ class Placement:
             L = L.astype(float)
         if call is None and self._is_alone():
             self._affine_own(func, L, about)
+            if is_live(*about, *(() if L is None else L.flat)):
+                follows(self, (self,))
             return self
         from palladion.mobject.typeset import refuse_bent_glyph_edit
 
