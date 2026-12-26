@@ -42,7 +42,7 @@ def settle(core) -> None:
     while stack:
         nodes.append(n := stack.pop())
         stack.extend(n.children)
-        if isinstance(n, SoftPicture) and n.tinted and n.source.type_name != "Outline":  # what a form casts has one
+        if isinstance(n, SoftPicture) and n.tinted and n.source.type_name not in ("Outline", "Screen"):  # what a form casts has one, and what stands before a lamp is named itself
             pictures.setdefault(id(n.source), []).append(n)
     if not pictures:
         return

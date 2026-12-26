@@ -61,7 +61,7 @@ class _Screen(Layer):
             raise ValueError(f"{word}={what!r}: it belongs to the lamp and is not seen, and this is on the scene or in a group already: "
                              f"give the lamp a copy, `{word}=shape.copy()`")
         super().__init__(what)
-        self.node.group_part = fb.Part.Source
+        self.node.group_part, self.node.type_name = fb.Part.Source, "Screen"
         self.word = word
         self.away = None if away is None else _number("how far away it stands", away)
         if is_expr(self.away):
