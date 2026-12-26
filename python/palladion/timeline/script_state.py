@@ -1039,6 +1039,18 @@ class ScriptState:
         begins = self._since(this, order)
         return [(leaf.item, begins - at) for leaf in acting if leaf is not this and not self._ended(leaf, this, order) and (at := self._since(leaf, order)) < begins]
 
+    @contextlib.contextmanager
+    def as_it_begins(self, cut):
+        """While an edit asks for what the play leaves alone until that starts: only what goes on by then has changed it."""
+        from palladion.mobject.membership import reachable
+
+        was = cut.writing
+        cut.writing = {id(h.node) for item, _ in self.beside(cut.item) for h in reachable(_touched(item))} & set(was or ())
+        try:
+            yield
+        finally:
+            cut.writing = was
+
     @staticmethod
     def _about(point, order) -> float:
         """How many seconds after its play a word or an item's edge is at the least."""

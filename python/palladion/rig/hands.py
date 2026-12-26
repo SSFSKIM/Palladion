@@ -15,6 +15,7 @@ own, "right index" beside the hand "right hand", which curl by those words; one 
 from __future__ import annotations
 
 import math
+import weakref
 from typing import Mapping, NamedTuple, Sequence
 
 import numpy as np
@@ -103,10 +104,35 @@ class DrawnHands(Hands):
         return math.atan2(y, x)
 
     def _owns_none(self) -> None:
-        """A copy has nothing in its hands: what the original holds is one thing."""
+        """A copy has nothing in its hands, for what the original holds is one thing, and stands as that does all the same: what the thing told each of the
+        hands about how it is there and turned is in numbers from here on."""
+        of, self._copy_of = self._copy_of(), weakref.ref(self)
         self._said = {c: v for c, v in self._said.items() if c[0] != "holds"}
         self._on_held, self._aims = {}, {}
         holding._FIGURES.add(self)
+        for hand in dict.fromkeys(c[0] for c in self._said if c[1] == "reach"):
+            if of is None or not (says := of._stays_so(hand)):
+                continue
+            self._kept_as = {**self._kept_as, hand: says.pop("turned")}
+            for c in [c for c in self._said if c[0] == hand and c[1][0] == "on"]:
+                says[c[1]] = 0.0
+            for what, v in says.items():
+                self._value((hand, what)).node.value = (float(v), 0.0)
+            self._unsettled = True
+
+    def _stays_so(self, hand: str) -> dict | None:
+        """What a hand would be told, and what it is `turned` against, to be where it is at this line of the script with nothing in it; None where nothing
+        that it has or had tells it."""
+        if not self._has_of(hand) or not np.any(now([self._says(hand, k) for k in ("has", "level")], "how a hand has a thing")):
+            return None
+        joint, part = self._places[hand].node, self._part_of(hand) or (0.0, 0.0)
+        a, b, m, n, x, y = (self.node.read_world(i) for i in (0, 1, 4, 5, 12, 13))
+        *of, turn, own, reach = now([a, b, m, n, x, y, joint.read("translation", 0), joint.read("translation", 1), *part, joint.read("angle"), self._own_turn(hand),
+                                     self._says(hand, "reach")], "where a hand is").tolist()
+        a, b, m, n, x, y, px, py, u, v = of
+        px, py = px + math.cos(turn) * u - math.sin(turn) * v, py + math.sin(turn) * u + math.cos(turn) * v
+        there = {"at x": a * px + m * py + x, "at y": b * px + n * py + y} if reach else {}
+        return {"turned": turn - own, **there, "reach": float(reach > 0), "level": 1.0, "has": 0.0, "points": 0.0, **dict.fromkeys(TIP, 0.0)}
 
     def _fingers(self, hand: str) -> dict[str, tuple]:
         """The fingers of a hand that are chains, each with the joints that curl."""
@@ -169,7 +195,7 @@ class DrawnHands(Hands):
 
     def _since_taken(self, name: str) -> tuple | None:
         """What a hand's turn is told against since it last took something, and how far the middle of that is from its joint, as the hand is turned."""
-        out, last = None, None
+        out, last = ((self._kept_as[name], 0.0, 0.0), 0.0) if name in self._kept_as else (None, None)
         for of, n in self._has_of(name):
             x, y, turn, number = (of.kept[KEEP, n, i].node.read("value", 0) for i in range(4))
             new = turn, x, y
