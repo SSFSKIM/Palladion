@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <stdexcept>
@@ -27,7 +28,7 @@ enum Port : U { Coarse = lit_step::Materials + 1, Joins, Light };
 enum Param : U { Step = 2, LitAs };
 enum Slot : U { StepRecord, Records, Addresses, Told, Report, Meshes };
 enum Pass : U { WriteAddresses, Clear, Make, Say };
-constexpr A kTold = 16, kLightBytes = 16, kAnswerBytes = 8;
+constexpr A kTold = 64, kLightBytes = 16, kAnswerBytes = 8;
 
 // coarse_light.slang's.
 struct Push {
@@ -145,10 +146,12 @@ void record(RecordContext& c) {
 }
 
 Judgement judge(U, std::span<const std::span<const std::byte>> words) {
-  U w[4]{};
+  U w[kTold / 4]{};
   if (!words.empty() && words[0].size() >= kTold) std::memcpy(w, words[0].data(), kTold);
   Judgement j;
   if (w[0]) j.overflowed(0, w[0]);
+  static const bool say = std::getenv("PLD_COARSER_SAY") != nullptr;  // the trial's
+  if (say && w[2]) std::fprintf(stderr, "answers asks=%u of=%u known=%u | known tiles=%u of=%u asks=%u | asking tiles=%u of=%u asks=%u\n", w[1], w[2], w[3], w[4], w[5], w[6], w[7], w[8], w[9]);
   return j;
 }
 

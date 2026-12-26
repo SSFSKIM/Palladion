@@ -20,7 +20,7 @@ struct Places {
     uint4* lightRest;     // csPlaces2's
     uint2* answersRest;   // csAnswer's
     uint* joinsRest;
-    uint* told;           // the most records of what is written that were asked for, and how many surfaces ask for themselves
+    uint* told;           // the most records of what is written that were asked for; then of csAnswer's tiles what kTold says
     DescriptorHandle<Texture2D<uint2>> coarseK;
     DescriptorHandle<Texture2D<uint2>> coarseS;
     DescriptorHandle<Texture2D<uint>> coarseMore;
@@ -201,29 +201,49 @@ float4 answerOf(Lit* lit, Surface f, int2 p, uint word) {
     }
     return float4(roundHalf3(s.emitted + sum / weight), 1.0);
 }
-groupshared Atomic<uint> gAsk;
+// What csAnswer says of a frame, by tiles of 8 x 8, after how many records it wanted: surfaces that ask for themselves, all lit
+// surfaces, and those whose places are known not to do before any light is asked; then of the tiles where these are more than
+// half, and of those where the ones that ask are, how many there are, their surfaces, and which of those ask.
+groupshared Atomic<uint> gAsk, gAll, gKnown;
+bool knownToAsk(uint word) {
+    if ((word >> 16 & 1u) != 0u) return true;
+    return (word & 0xfffu) == 0u;
+}
+bool nearestIsOther(uint word, int2 p) {
+    const uint k = (uint(p.x) & 1u ^ 1u) | (uint(p.y) & 1u ^ 1u) << 1;
+    return (word >> 3u * k & 7u) == 0u;
+}
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csAnswer(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
-    if (lane == 0u) gAsk.store(0u);
+    if (lane == 0u) gAsk.store(0u), gAll.store(0u), gKnown.store(0u);
     GroupMemoryBarrierWithGroupSync();
     if (all(id.xy < uint2(g.size & 0xffffu, g.size >> 16))) {
         const int2 p = int2(id.xy);
         Lit* lit = litOf(SHADED);
         const uint word = g.joins.Load(int3(p, 0)), count = surfaceCount(lit->surfaces, p);
         float4 first = 0.0;
-        uint ask = 0u;
+        uint ask = 0u, all = 0u, known = 0u;
         for (uint k = 0; k < count; ++k) {
             const Surface f = surfaceAt(lit->surfaces, p, k);
-            const float4 a = answerOf(lit, f, p, k == 0u ? word : g.joinsRest[f.index]);
+            const uint w = k == 0u ? word : g.joinsRest[f.index];
+            const float4 a = answerOf(lit, f, p, w);
             if (a.w < 0.0) ++ask;
+            if (f.lit) ++all, known += knownToAsk(w) || nearestIsOther(w, p) ? 1u : 0u;
             if (k == 0u) first = a;
             else if (f.index < g.room) g.answersRest[f.index] = uint2(packHalf2(a.x, a.y), packHalf2(a.z, a.w));
             else InterlockedMax(g.told[0], f.index + 1u);
         }
         g.answers.Store(p, first);
         if (ask != 0u) gAsk.add(ask);
+        if (all != 0u) gAll.add(all);
+        if (known != 0u) gKnown.add(known);
     }
     GroupMemoryBarrierWithGroupSync();
-    if (lane == 0u && gAsk.load() != 0u) InterlockedAdd(g.told[1], gAsk.load());
+    if (lane != 0u) return;
+    const uint ask = gAsk.load(), all = gAll.load(), known = gKnown.load();
+    if (all == 0u) return;
+    InterlockedAdd(g.told[1], ask), InterlockedAdd(g.told[2], all), InterlockedAdd(g.told[3], known);
+    if (2u * known > all) InterlockedAdd(g.told[4], 1u), InterlockedAdd(g.told[5], all), InterlockedAdd(g.told[6], ask);
+    if (2u * ask > all) InterlockedAdd(g.told[7], 1u), InterlockedAdd(g.told[8], all), InterlockedAdd(g.told[9], ask);
 }
