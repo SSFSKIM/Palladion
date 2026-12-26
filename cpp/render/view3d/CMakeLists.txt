@@ -8,7 +8,7 @@ target_include_directories(pld_view3d_prepare PRIVATE ../tier1/src)
 pld_test(pld_view3d_prepare_test SOURCES tests/prepare_test.cpp DEPS pld_view3d_prepare pld_perf_w3d)
 pld_test(pld_view3d_plane_place_test SOURCES tests/plane_place_test.cpp DEPS pld_view3d_prepare)
 
-pld_library(pld_view3d SOURCES src/view.cpp src/tile.cpp src/shutter.cpp src/shutter_motion.cpp src/shutter_glass.cpp src/shutter_lookup.cpp src/tile_sort.cpp src/codes_step.cpp src/moment_step.cpp src/surfaces.cpp src/lit.cpp src/images_step.cpp src/takes.cpp src/copies.cpp src/card_pictures.cpp PUBLIC_DEPS pld_motion_composite pld_view3d_prepare pld_view3d_mesh pld_coverage2d_node
+pld_library(pld_view3d SOURCES src/view.cpp src/tile.cpp src/shutter.cpp src/shutter_motion.cpp src/shutter_glass.cpp src/shutter_lookup.cpp src/tile_sort.cpp src/codes_step.cpp src/moment_step.cpp src/surfaces.cpp src/lit.cpp src/coarse_light.cpp src/images_step.cpp src/takes.cpp src/copies.cpp src/card_pictures.cpp PUBLIC_DEPS pld_motion_composite pld_view3d_prepare pld_view3d_mesh pld_coverage2d_node
   DEPS pld_view3d_shaders pld_view3d_exact_shaders pld_shutter_shaders pld_light pld_render_pictures pld_loop_outputs pld_rows)
 pld_test(pld_view3d_record_test SOURCES tests/record_test.cpp DEPS pld_view3d pld_perf_w3d pld_gpu_trace)
 

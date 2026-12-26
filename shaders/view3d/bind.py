@@ -190,7 +190,7 @@ PER_PIXEL uint coverAt(uint triangle, float4 pos) {
     emit("view_ids", (here / "ids.slang").read_text())
     emit("view_ids_over", "#define VIEW_IDS\n#define VIEW_OVER\n" + (here / "ids.slang").read_text())
     emit("view_ids_under", "#define VIEW_IDS\n#define VIEW_UNDER\n" + (here / "ids.slang").read_text())
-    for name in ("surfaces", "find_surfaces", "lit", "lamps_of", "around_light", "arriving", "lit_through", "whole_lamps", "corners", "images", "find_materials", "mirror", "painted_points"):
+    for name in ("surfaces", "find_surfaces", "lit", "lamps_of", "around_light", "arriving", "lit_through", "whole_lamps", "corners", "images", "find_materials", "mirror", "painted_points", "coarse_light"):
         emit(name, (here / f"{name}.slang").read_text())
     emit("find_painted", "#define VIEW_PAINTED\n" + (here / "find_materials.slang").read_text())
     opaque = replace(read("opaque"), "    Look d = lookOf(i.draw);", "    Look d = lookAt(i);")
@@ -420,6 +420,12 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
         emit(f"view_{name}_tail_32", glass + fours)
         emit(f"view_{name}_tail_128", glass + middle)
         emit(f"view_{name}_lists", glass + "#define VIEW_RESOLVE\n" + replace(lists, '#include "pixels.slang"\n', '#include "resolve_pixel.slang"\n'))
+    # Light at half a view's size (coarse_light.slang).
+    for around in ("", "_around"):
+        for materials in ("", "_materials"):
+            for images in ("", "_images"):
+                first = "".join(f"#define {on}\n" for at, on in ((around, "VIEW_AROUND"), (materials, "VIEW_MATERIALS"), (images, "VIEW_IMAGES")) if at)
+                emit("view_coarse" + around + materials + images, "//! targets spirv\n" + first + '#include "coarse_light.slang"\n')
     # The rays along what surfaces mirror (mirror.slang): where some wear a package's shader, with glass in the way, and with
     # images on what mirrors.
     for materials in ("", "_materials"):

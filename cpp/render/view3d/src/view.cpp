@@ -26,6 +26,7 @@
 #include "tile_step.h"
 #include "palladion/render/view3d/abi.h"
 #include "palladion/render/view3d/air.h"
+#include "palladion/render/view3d/coarse_light.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/raster_step.h"
 #include "palladion/render/view3d/shutter.h"
@@ -2233,6 +2234,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   }
   if (lit) i.forms.inputs.insert(i.forms.inputs.end(), {{kSurfacesForm, kDrawnForm}, {kLampSharesForm}, {kAroundForm, kKnottedForm}, {kMirrorForm}, {kSurfacesForm}, {kLampSharesForm}, {kAroundForm, kKnottedForm}});
   if (materials) i.forms.inputs.push_back({kMaterialsForm});
+  if (lit) i.forms.inputs.push_back({kLightAnswersForm});
   const auto tail32 = tail32_pipeline(device_tail_sort(cls), shaded), tail128 = tail128_pipeline(device_tail_sort(cls), shaded);
   auto& x = i.exec;
   x.modules = {shaded ? shaders::view_ids() : shaders::view_opaque(), metal ? shaders::view_count_build_metal() : shaders::view_see(),
@@ -2371,7 +2373,6 @@ static void register_lit(graph::Registry& r, ViewStorage storage, TileResolve ti
     auto wide = *r.implementation(materials ? kMaterialLit : kLit, airy ? "lit.surfaces.opaque.air" : "lit.surfaces.opaque");
     wide.kind = kind, wide.id = airy ? "lit.surfaces.wide.air" : "lit.surfaces.wide", wide.group = "lit.surfaces.wide";
     wide.forms.ids.clear();
-    if (!materials) wide.forms.inputs.resize(lit_step::Front);
     wide.exec.fits = nullptr;
     if (airy) wide.exec.fits = [](const FitContext& c) { return c.within("a frame with nothing in its air", !has_air(c), 0); };
     added = added && r.add_implementation(std::move(wide), &error);

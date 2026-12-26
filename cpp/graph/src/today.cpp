@@ -203,7 +203,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   // What the package's shaders make of the surfaces that wear one, of a view and its surfaces: for the last port of what lights it.
   const auto worn = scene::material_calls(s3);
   // Painted surfaces are told what light arrives; a wide view then says whose step's light that is.
-  const bool painted = std::ranges::any_of(worn, [](const auto& c) { return c->point == schema::ShaderPoint::PaintedSurface; });
+  const bool worn_paint = std::ranges::any_of(worn, [](const auto& c) { return c->point == schema::ShaderPoint::PaintedSurface; }), painted = std::ranges::any_of(worn, [](const auto& c) { return c->point == schema::ShaderPoint::PaintedSurface; });
   const auto materials = [&](bool wide, Params what, NodeRef seen, const std::vector<Input>& shares, const std::vector<Input>& around, std::uint32_t light) {
     std::vector<Input> textures;
     for (const auto& c : worn)
@@ -236,6 +236,37 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     if (!around.empty() && roots.mirrored)
       if (const auto n = roots.mirrored(b, surfaces, seen, shares, around.front().node, materials, step, light, whole)) out.push_back(Input::of(*n));
     return out;
+  };
+  // What engine.lit3d reads of a view's opaque surfaces: its ports from the second on.
+  const auto lit_ports = [&](const Params& what, bool wide, NodeRef seen, std::uint32_t step, std::uint32_t light, bool whole, bool whole_mirror, First* taken = nullptr) {
+    const bool half = roots.coarse && !worn_paint && (!taken || !*taken);
+    std::optional<TodayRoots::Coarse> coarse;
+    if (half) coarse = roots.coarse(b, seen, step, whole);
+    std::vector<Input> shares, around, made, mirror, answers;
+    if (!coarse) {
+      std::tie(shares, around) = arriving(seen, step, whole, taken);
+      if (!worn.empty()) made = materials(wide, what, seen, shares, around, wide ? light : 0);
+      mirror = mirrored(seen, shares, around, made, step, light, whole_mirror);
+    } else {
+      if (roots.around)
+        if (const auto n = roots.around(b, seen, step, whole && !pair, 1, false, nullptr)) around.push_back(Input::of(*n));
+      if (!worn.empty()) made = materials(wide, what, seen, {}, {}, wide ? light : 0);
+      const auto finer = [&](std::optional<NodeRef> of) {
+        std::vector<Input> out;
+        for (const NodeRef n : roots.finer(b, seen, *coarse, step, whole, of)) out.push_back(Input::of(n));
+        return out;
+      };
+      // What is mirrored is lit by what arrives at every surface that the view shows.
+      if (!around.empty() && roots.mirrored) shares = finer({}), mirror = mirrored(seen, shares, around, made, step, light, whole_mirror);
+      std::vector<Input> at;
+      for (const NodeRef n : coarse->shares) at.push_back(Input::of(n));
+      const Params which{what[0], what[1], what[2], Value::u32(light)};
+      const NodeRef places = b.add("engine.light.places", which, {surfaces, {Input::of(seen)}, std::move(at), around, mirror, {}, {}, {}, made, {Input::of(coarse->surfaces)}});
+      answers.push_back(Input::of(b.add("engine.light.answers", which, {surfaces, {Input::of(seen)}, {}, {}, {}, {}, {}, {}, made, {Input::of(coarse->surfaces)}, {Input::of(coarse->joins)}, {Input::of(places)}})));
+      if (mirror.empty()) shares = finer(answers.front().node);
+      if (taken) *taken = {seen, coarse->shares, step, coarse->surfaces};
+    }
+    return std::array{std::move(shares), std::move(around), std::move(mirror), std::move(made), std::move(answers)};
   };
   // The same of the nearest transparent surfaces of the view `what`, of those that fade and of glass: the products for
   // engine.lit3d's last three ports.
@@ -277,14 +308,12 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       const bool over = !s3.cards.empty() || std::ranges::any_of(s3.runs, [](const auto& placed) { return placed.run->opaque < placed.run->draws.size(); });
       const NodeRef seen = b.add(over ? "engine.surfaces.drawn" : "engine.surfaces", what, {surfaces});
       const std::uint32_t step = steps3 == 1 ? 0 : std::uint32_t(k);
-      auto [shares, around] = arriving(seen, step, lamps_alone);
+      auto [shares, around, mirror, made, answers] = lit_ports(what, false, seen, step, step, lamps_alone, lamps_alone);
       std::array<std::vector<Input>, 3> front;
       if (!shares.empty() || !around.empty()) front = fronts("engine.surfaces.front", seen, what, step, lamps_alone);
-      std::vector<Input> made;
-      if (!worn.empty()) made = materials(false, what, seen, shares, around, 0);
-      auto mirror = mirrored(seen, shares, around, made, step, step, lamps_alone);
       std::vector<std::vector<Input>> of{surfaces, {Input::of(seen)}, std::move(shares), std::move(around), std::move(mirror), std::move(front[0]), std::move(front[1]), std::move(front[2])};
       if (!worn.empty()) of.push_back(std::move(made));
+      of.push_back(std::move(answers));
       v3[k] = b.add(worn.empty() ? "engine.lit3d" : "engine.lit3d.materials", what, std::move(of));
     }
 
@@ -360,13 +389,12 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     Fronts taken_fronts;
     bool shaded = false;
     const auto lit = [&](NodeRef seen, std::uint32_t step, First* taken = nullptr) {
-      auto [shares, around] = arriving(seen, step, true, taken);
+      auto [shares, around, mirror, made, answers] = lit_ports(what(step), true, seen, step, steps / 2, true, false, taken);
       shaded = shaded || !shares.empty() || !around.empty();
-      std::vector<Input> made;
-      if (!worn.empty()) made = materials(true, what(step), seen, shares, around, steps / 2);
-      auto mirror = mirrored(seen, shares, around, made, step, steps / 2, false);
       std::vector<std::vector<Input>> of{surfaces, {Input::of(seen)}, std::move(shares), std::move(around), std::move(mirror)};
-      if (!worn.empty()) of.resize(8), of.push_back(std::move(made));
+      of.resize(8);
+      if (!worn.empty()) of.push_back(std::move(made));
+      of.push_back(std::move(answers));
       return Input::of(b.add(worn.empty() ? "engine.lit3d.wide" : "engine.lit3d.materials.wide", {Value::of(view.hash), Value::of(s3.hash), Value::u32(step), Value::u32(steps / 2)}, std::move(of)));
     };
     // What is transparent in a view, by itself; `opened`: the tiles it is drawn in, or none for all.

@@ -86,8 +86,19 @@ struct TodayRoots {
     NodeRef surfaces;
     std::vector<NodeRef> shares;
     std::uint32_t step = 0;
+    std::optional<NodeRef> at{};  // the surfaces that `shares` are of, where those are the view's at half its size (`coarse`)
   };
   std::function<std::vector<NodeRef>(GraphBuilder&, NodeRef surfaces, std::uint32_t step, bool whole, float opacity, const FirstView* first)> shares{};
+  /// Where `lit`, of a view whose light is told at half its size: its surfaces there, the lamps' shares of those, and which of
+  /// them answer for each of the view's own (cpp/render/shadows). None: a view asks at each of its pixels.
+  struct Coarse {
+    NodeRef surfaces;
+    std::vector<NodeRef> shares;
+    NodeRef joins;
+  };
+  std::function<std::optional<Coarse>(GraphBuilder&, NodeRef surfaces, std::uint32_t step, bool whole)> coarse{};
+  /// And the view's own shares from those: of all its surfaces, or of those that `answers` (engine.light.answers) left.
+  std::function<std::vector<NodeRef>(GraphBuilder&, NodeRef surfaces, const Coarse&, std::uint32_t step, bool whole, std::optional<NodeRef> answers)> finer{};
   /// And where `lit`: adds the node that says how much of the light from all round arrives there (cpp/render/sky), of the
   /// same view. None, or none added: all of it. `nearest`: of the view's nearest transparent surfaces. `first`: as `shares` has it.
   std::function<std::optional<NodeRef>(GraphBuilder&, NodeRef surfaces, std::uint32_t step, bool whole, float opacity, bool nearest, const FirstView* first)> around{};

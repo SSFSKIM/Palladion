@@ -31,6 +31,7 @@
 #include "palladion/render/sky/sky.h"
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/glow.h"
+#include "palladion/render/view3d/coarse_light.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/meter.h"
 #include "palladion/render/view3d/raster_outputs.h"
@@ -90,7 +91,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
   if (parts.lit && (parts.rays || cls == gpu::DeviceClass::VulkanCore)) {
     view3d::register_surfaces_kind(r), view3d::register_surfaces(r);
     view3d::register_lit_kind(r), view3d::register_lit(r);
-    if (parts.rays) rays::register_rays(r), shadows::register_shadows(r), view3d::register_key_surfaces(r), sky::register_sky(r);
+    if (parts.rays) rays::register_rays(r), shadows::register_shadows(r), view3d::register_coarse_light(r), view3d::register_key_surfaces(r), sky::register_sky(r);
     // Its kernels are not on Metal yet: there polished things mirror the sky and the lamps alone.
     if (parts.rays && cls == gpu::DeviceClass::VulkanCore) sky::register_mirror(r);
   }

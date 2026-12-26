@@ -75,6 +75,15 @@ Scattering scatteringOf(SurfaceCamera* camera, Lit* lit, Surface f, int2 p, out 
 
 // Radiance with alpha 1, or display-linear light with alpha 0, rounded to halves as a target would keep them.
 float4 surfaceLight(Lit* lit, Surface f, int2 p) {
+    if (uint64_t(lit->answers.rest) != 0u) {
+        float4 a = -1.0;
+        if (f.index == kFirstSurface) a = lit->answers.first.Load(int3(p, 0));
+        else if (f.index < lit->answers.room) {
+            const uint2 w = lit->answers.rest[f.index];
+            a = float4(unpackHalf2(w.x), unpackHalf2(w.y));
+        }
+        if (a.w >= 0.0) return a;
+    }
     Look d;
     bool leans, alone;
     float open;

@@ -22,11 +22,18 @@ struct TakePush {
     DescriptorHandle<Texture2D<uint2>> s;
     uint wasRoom;
     float spread;
+    uint2* answersRest;  // view3d/coarse_light.slang's, or 0: those that have their light already ask for none
+    DescriptorHandle<Texture2D<float4>> answers;
 };
 [[vk::push_constant]] ConstantBuffer<TakePush> gTake;
 
 groupshared uint groupRest;
 
+bool answered(int2 p, uint index) {
+    if (uint64_t(gTake.answersRest) == 0u) return false;
+    if (index == kFirstSurface) return gTake.answers.Load(int3(p, 0)).w >= 0.0;
+    return (gTake.answersRest[index].y >> 31) == 0u;
+}
 uint takenOf(uint word, int2 p, out uint asks) {
     asks = 0u;
     if ((word >> kLitAt & 1u) == 0u) return ~0u;
@@ -79,8 +86,8 @@ void csTake(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
     if (all(id.xy < uint2(f->camera.width, f->camera.height))) {
         const int2 p = int2(id.xy);
         const uint word = gTake.joins.Load(int3(p, 0)), count = word >> kCountAt & 7u;
-        uint asks;
-        gTake.light.Store(p, takenOf(word, p, asks));
+        uint asks = 0u;
+        gTake.light.Store(p, answered(p, kFirstSurface) ? ~0u : takenOf(word, p, asks));
         if (asks != 0u) listOwn(p, 0u, asks, gTake.s.Load(int3(p, 0)).y);
         if (count > 1u) {
             const uint more = gTake.more.Load(int3(p, 0));
@@ -88,7 +95,8 @@ void csTake(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
             for (uint k = 1; k < count; ++k) {
                 const uint index = more + k - 1u;
                 if (index >= f->room) break;
-                gTake.rest[index] = takenOf(gTake.joinsRest[index], p, asks);
+                asks = 0u;
+                gTake.rest[index] = answered(p, index) ? ~0u : takenOf(gTake.joinsRest[index], p, asks);
                 if (asks != 0u) listOwn(p, k, asks, gTake.others[index].w);
             }
         }

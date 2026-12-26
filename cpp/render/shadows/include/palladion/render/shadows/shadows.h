@@ -91,15 +91,17 @@ std::vector<graph::NodeRef> add_shares(graph::GraphBuilder&, const scene::FrameD
 /// Both views have the same size, and both products hold the same things: what is seen through as add_shares has it.
 std::vector<graph::NodeRef> add_shares_from_first(graph::GraphBuilder&, const scene::FrameDescription&, graph::NodeRef surfaces, std::uint32_t step,
                                                   graph::NodeRef first, std::span<const graph::NodeRef> shares, std::uint32_t from,
-                                                  std::span<const CastScenes> scenes, float opacity = 1);
+                                                  std::span<const CastScenes> scenes, float opacity = 1, std::uint32_t by = 1);
 
 /// The view's surfaces at half its size each way, as a product like theirs, whose shares (add_shares, `by` 2) are then asked
 /// at a quarter of the places; and what the view takes of them: each surface the light between the pixels about it there, and
 /// by rays of its own what lies on an edge too narrow for them.
+/// `answers`: of the view's surfaces those that have their light already (view3d::kLightAnswers), which ask for none.
 graph::NodeRef add_coarser(graph::GraphBuilder&, const scene::FrameDescription&, graph::NodeRef surfaces, std::uint32_t step);
+graph::NodeRef add_joins(graph::GraphBuilder&, const scene::FrameDescription&, graph::NodeRef surfaces, graph::NodeRef coarser, std::uint32_t step);
 std::vector<graph::NodeRef> add_shares_from_coarser(graph::GraphBuilder&, const scene::FrameDescription&, graph::NodeRef surfaces, graph::NodeRef coarser,
                                                     std::span<const graph::NodeRef> shares, std::span<const CastScenes> scenes, std::uint32_t step, bool whole,
-                                                    float opacity = 1);
+                                                    float opacity = 1, std::optional<graph::NodeRef> answers = {});
 
 /// The kinds and their implementations. After view3d::register_lit_kind and rays::register_rays.
 void register_shadows(graph::Registry&);

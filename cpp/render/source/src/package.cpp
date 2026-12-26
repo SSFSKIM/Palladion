@@ -33,6 +33,7 @@
 #include "palladion/render/sky/sky.h"
 #include "palladion/render/source/setup.h"
 #include "palladion/render/view3d/copies.h"
+#include "palladion/render/view3d/coarse_light.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/glow.h"
@@ -562,15 +563,20 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       roots.shares = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity,
                           const graph::TodayRoots::FirstView* first) {
         cast_by(b);
-        if (first) return shadows::add_shares_from_first(b, *description, surfaces, step, first->surfaces, first->shares, first->step, scenes, opacity);
-        static const bool trial = std::getenv("PLD_COARSER") != nullptr;
-        if (trial && registry_->kind(shadows::kCoarser)) {
-          const graph::NodeRef small = shadows::add_coarser(b, *description, surfaces, step);
-          const auto coarse = shadows::add_shares(b, *description, small, scenes, step, whole, opacity, 2);
-          return shadows::add_shares_from_coarser(b, *description, surfaces, small, coarse, scenes, step, whole, opacity);
-        }
+        if (first) return shadows::add_shares_from_first(b, *description, surfaces, step, first->at.value_or(first->surfaces), first->shares, first->step, scenes, opacity, first->at ? 2 : 1);
         return shadows::add_shares(b, *description, surfaces, scenes, step, whole, opacity);
       };
+    static const bool trial = std::getenv("PLD_COARSER") != nullptr;
+    if (trial && !casters.empty() && registry_->kind(view3d::kLightPlaces)) {
+      roots.coarse = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole) -> std::optional<graph::TodayRoots::Coarse> {
+        cast_by(b);
+        const graph::NodeRef small = shadows::add_coarser(b, *description, surfaces, step);
+        return graph::TodayRoots::Coarse{small, shadows::add_shares(b, *description, small, scenes, step, whole, 1, 2), shadows::add_joins(b, *description, surfaces, small, step)};
+      };
+      roots.finer = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, const graph::TodayRoots::Coarse& of, std::uint32_t step, bool whole, std::optional<graph::NodeRef> answers) {
+        return shadows::add_shares_from_coarser(b, *description, surfaces, of.surfaces, of.shares, scenes, step, whole, 1, answers);
+      };
+    }
   }
   const bool worn = description->scene3 && std::ranges::any_of(description->scene3->runs, [](const auto& p) { return p.run->shaded; });
   if (worn) {

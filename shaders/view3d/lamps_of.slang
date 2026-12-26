@@ -30,6 +30,13 @@ struct LitMirror {
     uint room, pad0, pad1, pad2;
 };
 
+// The finished light of surfaces that need not be shaded (view3d/coarse_light.slang): an alpha below 0 where one must be.
+struct LitAnswers {
+    uint2* rest;   // 0: there is none
+    DescriptorHandle<Texture2D<float4>> first;
+    uint room, pad;
+};
+
 // Lies before the view's Shaded, and is written with it (addresses.slang; lit_step::head).
 struct Lit {
     SurfaceCamera* camera;  // the lamps follow it, then the AroundLight if there is light from all round, then the lobes'
@@ -44,6 +51,7 @@ struct Lit {
     uint4* materialRest;    // the records of the surfaces that wear a package's material, by Surface::index and by the pixel
     DescriptorHandle<Texture2D<uint4>> materialFirst;
     LitMirror mirror;
+    LitAnswers answers;
 };
 #ifdef VIEW_ALL_ROUND
 Round allArrives(float up) {

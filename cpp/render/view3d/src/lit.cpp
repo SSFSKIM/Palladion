@@ -9,6 +9,7 @@
 
 #include "lit_step.h"
 #include "palladion/graph/graph.h"
+#include "palladion/render/view3d/coarse_light.h"
 #include "palladion/render/light/lamps.h"
 #include "palladion/render/view3d/surfaces.h"
 
@@ -135,6 +136,8 @@ struct Lit {
   U reach = 0;                                  // bytes from `camera`
   Bytes material_rest = 0, material_first = 0;  // an address, a handle
   Mirror mirror;
+  Bytes answers_rest = 0, answers_first = 0;    // LitAnswers there
+  U answers_room = 0, pad = 0;
 };
 static_assert(sizeof(Lit) == kLitWords * sizeof(Bytes));
 struct FrontLit {  // Front there, by a draw's class (surfaces.h, kFrontSurfaces)
@@ -171,6 +174,13 @@ void uses(PassTemplate& pass, const NodeShape& node) {
   read(pass, node, AllRound, kRound, gpu::kStageCompute);
   read(pass, node, Mirrored, kMirror, gpu::kStageCompute);
   read(pass, node, Materials, kMade, gpu::kStageCompute);
+  if (const U answers = answers_port(node.kind, node.inputs.size())) {
+    constexpr U kBoth[] = {0, 1};
+    read(pass, node, answers, kBoth, gpu::kStageCompute);
+  }
+}
+U answers_port(const std::string& kind, std::size_t ports) {
+  return kind == kLit || kind == kMaterialLit || kind == kWideLit || kind == kWideMaterialLit ? U(ports - 1) : 0;
 }
 void front_uses(PassTemplate& pass, const NodeShape& node, U stage) {
   read(pass, node, Front, kSeen, stage);
@@ -355,6 +365,10 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
     const U rest = use(Materials, 0, MaterialsRest);
     lit.material_rest = e.address(rest), lit.material_first = e.handle(use(Materials, 0, MaterialsFirst)), lit.material_room = U(bytes_of(rest) / 16);
   }
+  if (const U answers = answers_port(c.nodes.front()->kind->id, in.size()); answers && !in[answers].empty() && std::ranges::contains(c.tmpl.uses, SlotRef::input(answers, 0, 1), &UseTemplate::slot)) {
+    const U rest = use(answers, 0, 1);
+    lit.answers_rest = e.address(rest), lit.answers_first = e.handle(use(answers, 0, 0)), lit.answers_room = U(bytes_of(rest) / 8);
+  }
   std::vector<Bytes> words(head_words(*c.nodes.front()));
   if (const U fronts = in.size() > Front ? U(in[Front].size()) : 0) {
     FrontLit front;
@@ -406,6 +420,11 @@ void register_lit_kind(Registry& r) {
   first.defined_by = "", a.defined_by = others.defined_by = "light";
   a.name = "near", a.format = gpu::Format::R16Float;
   require(r.add_form({.id = kMirrorForm, .components = {first, others, a}, .rounding = "", .lies_as_inputs = true}, &error));
+  constexpr U usage = gpu::kTexSampled | gpu::kTexStorage | gpu::kTexCopySrc;
+  Component told{"first", gpu::SlotKind::Texture, gpu::Format::RGBA32Uint, usage}, told_rest{"rest", gpu::SlotKind::Bytes, gpu::Format::Undefined, 0, 16, gpu::Memory::Scratch, "first"};
+  require(r.add_form({.id = kLightPlacesForm, .components = {told, told_rest}, .rounding = "", .lies_as_inputs = true}, &error));
+  told.format = gpu::Format::RGBA16Float, told_rest.record_bytes = 8;
+  require(r.add_form({.id = kLightAnswersForm, .components = {told, told_rest}, .rounding = "", .lies_as_inputs = true}, &error));
   NodeKind k;
   k.id = kLit;
   k.stage = view->stage, k.conversion = view->conversion;
@@ -421,6 +440,9 @@ void register_lit_kind(Registry& r) {
   k.params = view->params, k.output = view->output;
   k.ids = view->ids, k.reuse = view->reuse;
   NodeKind wide = k, shaded = k;
+  PortDecl answers;
+  answers.name = "answers", answers.list = true;
+  k.inputs.push_back(answers);
   require(r.add_kind(std::move(k), &error));
   PortDecl materials;
   materials.name = lit_step::kMaterialsPort, materials.list = true;
@@ -430,15 +452,17 @@ void register_lit_kind(Registry& r) {
   wide.id = kWideLit;
   wide.stage = surfaces->stage, wide.conversion = surfaces->conversion;
   wide.output = as_port(lit_step::Seen);
-  wide.inputs.resize(lit_step::Front);  // no transparent surface is in it
   ParamDecl lit_as;
   lit_as.name = "light", lit_as.type = ParamType::U32;
   wide.params.push_back(lit_as);
   wide.ids = false, wide.reuse = surfaces->reuse;
   NodeKind shaded_wide = wide;
+  wide.inputs.push_back(answers);  // no transparent surface is in it, so the three before are always empty
   require(r.add_kind(std::move(wide), &error));
   shaded_wide.id = kWideMaterialLit;
-  const std::vector<PortDecl> lit_ports = shaded_wide.inputs = shaded.inputs;
+  const std::vector<PortDecl> lit_ports = shaded.inputs;
+  shaded.inputs.push_back(answers);
+  shaded_wide.inputs = shaded.inputs;
   require(r.add_kind(std::move(shaded), &error));
   require(r.add_kind(std::move(shaded_wide), &error));
   for (const bool painted : {false, true})

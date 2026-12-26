@@ -10,6 +10,7 @@
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/view3d/copies.h"
+#include "palladion/render/view3d/coarse_light.h"
 #include "palladion/render/view3d/surfaces.h"
 #include "palladion/shaders/pld_shadows_shaders.h"
 
@@ -493,9 +494,10 @@ struct Push {
   A light, was_light, was_more, joins, more, s;
   U was_room;
   float spread;
+  A answers_rest, answers;
 };
-static_assert(sizeof(Push) == 112 && sizeof(Push) == shaders::push::from_coarser::gTake::size);
-enum : U { Seen, Coarse, Taken, Joins, Scenes, Copied };  // ports
+static_assert(sizeof(Push) == 128 && sizeof(Push) == shaders::push::from_coarser::gTake::size);
+enum : U { Seen, Coarse, Taken, Joins, Scenes, Copied, Answers };  // ports
 enum : U { Clear, Take, Ask, Say };  // passes
 using second::Values, second::Own, second::Report, second::Turn;
 
@@ -516,6 +518,8 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
         {SlotRef::input(Taken, 0, kRest), Read, cs}, {SlotRef::input(Joins, 0, 1), Read, cs}, seen(view3d::SurfacesRest), {SlotRef::output(Port::Main, kLight), Write, cs},
         {SlotRef::input(Taken, 0, kLight), Read, cs}, {SlotRef::input(Coarse, 0, view3d::SurfacesMore), Read, cs}, {SlotRef::input(Joins, 0, 0), Read, cs}, seen(view3d::SurfacesMore),
         seen(view3d::SurfacesS), seen(view3d::SurfacesK), {SlotRef::input(Coarse, 0, view3d::SurfacesK), Read, cs}});  // which say where the rest is defined
+  if (!nodes[0].inputs.at(Answers).empty())
+    for (const U part : {1u, 0u}) f.passes.back().uses.push_back({SlotRef::input(Answers, 0, part), Read, cs});
   std::vector<UseTemplate> uses{{SlotRef::own(Values), Read, cs}, {SlotRef::own(Own), Read, cs | gpu::kStageIndirect}, seen(view3d::SurfacesK), seen(view3d::SurfacesS), seen(view3d::SurfacesMore),
                                 seen(view3d::SurfacesRest), {SlotRef::output(Port::Main, kLight), ReadWrite, cs}, {SlotRef::output(Port::Main, kRest), ReadWrite, cs}};
   if (!nodes[0].inputs.at(Copied).empty()) uses.push_back({SlotRef::input(Copied), Read, cs});
@@ -545,6 +549,7 @@ void record(RecordContext& c) {
     p.was_room = U(c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + 4].slot].bytes / 4);
     static const char* said = std::getenv("PLD_COARSER_SPREAD");  // the trial's
     p.spread = said ? std::strtof(said, nullptr) : .06f;
+    if (!n.inputs.at(Answers).empty()) p.answers_rest = address(15), p.answers = handle(16);
     e->dispatch(c.pipelines[0], &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
   } else {
     second::own(c, *e, !n.inputs.at(Copied).empty(), U(n.inputs.at(Scenes).size()), c.pipelines[1 + variant(n)]);
@@ -564,6 +569,7 @@ struct Taken {
   std::span<const NodeRef> shares;
   U step;
   std::optional<NodeRef> joins{};  // of the same view at half its size, and not of an earlier one
+  std::optional<NodeRef> answers{};
 };
 std::vector<NodeRef> add(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, std::span<const CastScenes> scenes, U step, bool whole,
                          float opacity, const Taken* taken, U by = 1) {
@@ -627,7 +633,7 @@ std::vector<NodeRef> add(GraphBuilder& b, const scene::FrameDescription& d, Node
       continue;
     }
     if (taken->joins) {
-      out.push_back(b.add(kLampSharesFromCoarser, std::move(params), {{Input::of(surfaces)}, {Input::of(taken->surfaces)}, {Input::of(taken->shares[node])}, {Input::of(*taken->joins)}, asked, copies}));
+      out.push_back(b.add(kLampSharesFromCoarser, std::move(params), {{Input::of(surfaces)}, {Input::of(taken->surfaces)}, {Input::of(taken->shares[node])}, {Input::of(*taken->joins)}, asked, copies, taken->answers ? std::vector{Input::of(*taken->answers)} : std::vector<Input>{}}));
       continue;
     }
     // Where each draw was, which the two views' own keys leave out.
@@ -672,17 +678,20 @@ std::vector<NodeRef> add_shares(GraphBuilder& b, const scene::FrameDescription& 
   return add(b, d, surfaces, scenes, step, whole, opacity, nullptr, by);
 }
 std::vector<NodeRef> add_shares_from_first(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, U step, NodeRef first,
-                                           std::span<const NodeRef> shares, U from, std::span<const CastScenes> scenes, float opacity) {
+                                           std::span<const NodeRef> shares, U from, std::span<const CastScenes> scenes, float opacity, U by) {
   const Taken taken{first, shares, from};
-  return add(b, d, surfaces, scenes, step, true, opacity, &taken);
+  return add(b, d, surfaces, scenes, step, true, opacity, &taken, by);  // of the first view's
 }
 
 NodeRef add_coarser(GraphBuilder& b, const scene::FrameDescription&, NodeRef surfaces, U step) {
   return b.add(kCoarser, {Value::u32(step)}, {{Input::of(surfaces)}});
 }
+NodeRef add_joins(GraphBuilder& b, const scene::FrameDescription&, NodeRef surfaces, NodeRef coarser, U step) {
+  return b.add(kJoins, {Value::u32(step)}, {{Input::of(surfaces)}, {Input::of(coarser)}});
+}
 std::vector<NodeRef> add_shares_from_coarser(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, NodeRef coarser, std::span<const NodeRef> shares,
-                                             std::span<const CastScenes> scenes, U step, bool whole, float opacity) {
-  const Taken taken{coarser, shares, step, b.add(kJoins, {Value::u32(step)}, {{Input::of(surfaces)}, {Input::of(coarser)}})};
+                                             std::span<const CastScenes> scenes, U step, bool whole, float opacity, std::optional<NodeRef> answers) {
+  const Taken taken{coarser, shares, step, add_joins(b, d, surfaces, coarser, step), answers};
   return add(b, d, surfaces, scenes, step, whole, opacity, &taken);
 }
 
@@ -894,7 +903,9 @@ void register_shadows(Registry& r) {
   small.id = kLampSharesFromCoarser;
   PortDecl half = surfaces, given, joins;
   half.name = "coarser", given.name = "taken", joins.name = "joins";
-  small.inputs = {surfaces, half, given, joins, scene, copies};
+  PortDecl answers;
+  answers.name = "answers", answers.list = true;
+  small.inputs = {surfaces, half, given, joins, scene, copies, answers};
   require(r.add_kind(std::move(small), &error));
   again.id = kLampSharesFromFirst;
   PortDecl was = surfaces, taken;
@@ -942,7 +953,7 @@ void register_shadows(Registry& r) {
       const auto& d = *regions::FrameContext::from(c.frame).description;
       const auto& view = view_of(c.frame);
       const U step = n.params[kStep].u, from = n.params[kFrom].u;
-      const auto camera = camera_of(d.view->steps[std::min<std::size_t>(from, d.view->steps.size() - 1)], view, c.width, 1);
+      const auto camera = camera_of(d.view->steps[std::min<std::size_t>(from, d.view->steps.size() - 1)], view, n.params[kBy].u == 1 ? c.width : c.width / 2, n.params[kBy].u);
       put_was(camera, *d.scene3, step, from, moved(*d.scene3, step, from) ? view3d::chunk_draws(view) : std::vector<U>{}, copies_of(n, c.frame, view, second::Copied), c.stream[0].data() + after);
     };
     y.sizes = second::sizes, y.record = second::record, y.judge = judge;
@@ -950,7 +961,7 @@ void register_shadows(Registry& r) {
     require(r.add_implementation(std::move(again), &error));
 
     small.kind = kLampSharesFromCoarser;
-    small.forms = {kLampSharesForm, "", {{view3d::kSurfacesForm, view3d::kDrawnForm}, {view3d::kSurfacesForm}, {kLampSharesForm}, {kJoinsForm}, {rays::kSceneForm}, {view3d::kCopiesForm}}};
+    small.forms = {kLampSharesForm, "", {{view3d::kSurfacesForm, view3d::kDrawnForm}, {view3d::kSurfacesForm}, {kLampSharesForm}, {kJoinsForm}, {rays::kSceneForm}, {view3d::kCopiesForm}, {view3d::kLightAnswersForm}}};
     auto& z = small.exec;
     z.modules[0] = shaders::from_coarser();
     z.pipelines[0] = gpu::ComputePipelineDesc{z.modules[0], "csTake", "shadows.take"};

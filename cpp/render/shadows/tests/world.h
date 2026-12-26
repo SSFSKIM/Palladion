@@ -334,7 +334,7 @@ struct World {
         for (const SegmentOutcome& s : u)
           for (U k = 0; k < s.verdict.count; ++k) capacities.learn(made.capacities[s.verdict.demands[k].first], s.verdict.demands[k].second);
       times.clear();
-      inst = retry(made, outcomes, ctx);
+      inst = instantiate(ctx);  // each attempt has a frame of its own here, which keeps nothing of the last one's
     }
   }
 
