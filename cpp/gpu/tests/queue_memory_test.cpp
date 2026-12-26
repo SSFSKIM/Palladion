@@ -694,9 +694,9 @@ TEST(QueueMemory, AFrameWithoutLoansIsServedBesideALargerChunkInTheRoomItAsksFor
 // Admitted without loans beside the holder of a larger chunk, a frame has none of it: it is never told that its loans end,
 // which it was admitted to be spared.
 TEST(QueueMemory, AFrameWithoutLoansIsNeverToldThatItsLoansEnd) {
-    Fixture f(8 * MiB);
+    Fixture f(11 * MiB);
     auto a = f.admit(share(4 * MiB));
-    Reservation r = share(1 * MiB, 0, 1 * MiB);
+    Reservation r = share(1 * MiB, 0, 4 * MiB);
     r.noLoan = true, r.beside = {nullptr, a};
     auto b = f.admit(r);
     EXPECT_NE(b->queued()[kBytes].chunk, a->queued()[kBytes].chunk);
