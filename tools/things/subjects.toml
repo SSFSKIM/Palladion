@@ -1,0 +1,58 @@
+# The subjects of the finding: words, and nothing tuned to one of them. `is` makes the picture that becomes the mesh; `shot` is the close
+# picture of a film that stands beside ours as the level, drawn from the same words.
+[styles]
+nature = "Realistic colour photograph of a natural subject with fine detail of its surface."
+
+[strawberry]
+kind = "thing"
+style = "nature"
+is = "One single ripe red strawberry with its green leaf crown and a short stem, lying on its side"
+shot = "one ripe red strawberry with its green leaf crown, lying on a dark wooden table"
+
+[halved]
+kind = "thing"
+style = "nature"
+is = "One half of a ripe strawberry, cut lengthwise with a sharp knife, the flat cut face turned towards the camera and showing the pale heart, white veins and red juicy rim"
+shot = "a ripe strawberry cut in half lengthwise, its flat cut face towards the camera, lying on a dark wooden table"
+
+[loaf]
+kind = "thing"
+style = "nature"
+is = "One round crusty sourdough loaf with a deep score across the top, a blistered dark golden crust and a dusting of flour"
+shot = "a round crusty sourdough loaf with a deep score, blistered crust and a dusting of flour, on a dark wooden table"
+
+[rabbit]
+kind = "animal"
+style = "beast"
+is = "A wild brown rabbit sitting upright, ears up, mouth closed, seen three quarters from the front"
+shot = "the head of a wild brown rabbit with its ears up, whiskers and one large dark eye"
+
+[wing]
+kind = "animal"
+style = "beast"
+is = "A kingfisher sitting upright with its wings folded, seen from the side, the blue wing with every feather showing"
+shot = "the folded blue wing and the head of a kingfisher seen from the side"
+
+[twig]
+kind = "thing"
+style = "nature"
+is = "One short oak twig with five green lobed leaves and two acorns"
+shot = "a short oak twig with green lobed leaves and two acorns"
+
+[trout]
+kind = "animal"
+style = "beast"
+is = "A brown trout seen exactly from the side, fins spread, mouth closed, with dark and red spots on its flank"
+shot = "the head and flank of a brown trout with dark and red spots, wet and shining"
+
+[lion]
+kind = "thing"
+style = "nature"
+is = "An old weathered white marble sculpture of a lying lion on a low plinth, with grey veins, chips and rain streaks"
+shot = "the head of an old weathered white marble sculpture of a lion, with grey veins, chips and rain streaks"
+
+[poppy]
+kind = "thing"
+style = "nature"
+is = "One red field poppy plant with one open flower, one hairy bud and a few leaves on a thin stalk"
+shot = "one open red field poppy flower with its dark centre, and a hairy bud beside it"
