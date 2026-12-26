@@ -361,7 +361,12 @@ void register_trial(Registry& r, std::shared_ptr<Trial> t) {
   }
   {  // A key taken from the frame that draws it.
     NodeKind k;
-    k.id = kTake, k.stage = Stage::Frame, k.conversion = Conversion::Ingest, k.inputs = {port("surfaces"), port("view")}, k.params = {word("nonce")};
+    PortDecl view = port("view");
+    view.domain = Domain::BackdropTriple, view.structure = Structure::PerSample, view.coverage = Coverage::TripleW;
+    Raster places;
+    places.grid = Grid::frame(), places.pattern = 0;
+    view.raster = places;
+    k.id = kTake, k.stage = Stage::Frame, k.conversion = Conversion::Ingest, k.inputs = {port("surfaces"), view}, k.params = {word("nonce")};
     Raster raster;
     raster.grid = Grid::frame();
     k.output = fixed({Domain::DisplayLinear, Structure::PerPixel, Coverage::None, raster});
@@ -443,8 +448,9 @@ TEST(Package, Kept) {
   };
   const auto frame_preset = preset_of(t->width, t->height, steps, text("PLD_RAYS", "frame") == "fine");
   const auto key_preset = preset_of(t->width * t->key_size, t->height * t->key_size, 1, text("PLD_KEY_RAYS", "fine") == "fine");
-  const auto pipelines = source::warm_pipelines(*registry, *frame_preset, *dev);
-  const auto key_pipelines = t->levels.empty() ? pipelines : source::warm_pipelines(*registry, *key_preset, *dev);
+  const auto made = [&](const auto& preset) { return std::getenv("PLD_LAZY") ? source::begin_pipelines(*registry, *preset, *dev) : source::warm_pipelines(*registry, *preset, *dev); };
+  const auto pipelines = made(frame_preset);
+  const auto key_pipelines = t->levels.empty() ? pipelines : made(key_preset);
 
   source::Study study;
   study.casters = [](const auto&, const auto&) { return std::vector<std::shared_ptr<const rays::Casters>>{}; };

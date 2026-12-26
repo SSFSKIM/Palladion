@@ -60,7 +60,10 @@ void register_study(Registry& r, std::shared_ptr<Ask> ask) {
   k.id = kStudy, k.stage = Stage::Frame, k.conversion = Conversion::Ingest;
   PortDecl surfaces, scene, picture;
   surfaces.name = "surfaces", surfaces.list = true, surfaces.optional = true, scene.name = "scene", scene.structure = Structure::Records, scene.list = true, scene.optional = true;
-  picture.name = "view", picture.structure = Structure::PerPixel;
+  picture.name = "view", picture.domain = Domain::BackdropTriple, picture.structure = Structure::PerSample, picture.coverage = Coverage::TripleW;
+  Raster places;
+  places.grid = Grid::frame(), places.pattern = 0;
+  picture.raster = places;
   k.inputs = {surfaces, scene, picture};
   ParamDecl nonce;
   nonce.name = "nonce", nonce.type = ParamType::U32;
