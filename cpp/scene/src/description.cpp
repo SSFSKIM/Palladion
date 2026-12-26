@@ -73,7 +73,7 @@ std::shared_ptr<const Run3> make_run3(BlockArray<Draw3> draws, BlockArray<Hash> 
     r.opaque += !d.translucent;
     r.steps = std::max(r.steps, std::uint32_t(d.model.size()));
     const bool scene = d.domain == schema::RadiometricDomain::SceneReferred || shows_sky(d);
-    r.casts |= d.casts_shadows, r.lit |= scene, r.display |= !scene, r.coloured |= d.color_by.has_value(), r.shaded |= d.shader != nullptr;
+    r.casts |= d.casts_shadows, r.lit |= scene, r.display |= !scene, r.coloured |= d.color_by.has_value(), r.shaded |= d.shader != nullptr, r.clear |= d.clear.has_value();
     r.images |= !d.maps.empty() || d.lines || d.vertex_colors || (d.color_by && d.color_by->value > schema::SurfaceValue::Z);
     if (d.copied) r.copied = true, r.steps = std::max({r.steps, std::uint32_t(d.copied->below.size()), d.copied->places->steps});
     if (d.kind == Draw3::Kind::Kernel) {
@@ -792,7 +792,7 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       if (r.leaves != made->leaves) in.fail(rj + ".leaves", "are not its draws' hashes, or its pieces not theirs");
       if (r.opaque != made->opaque || r.steps != made->steps || r.meshes != made->meshes || r.casts != made->casts ||
           r.lit != made->lit || r.display != made->display || r.formula != made->formula ||
-          r.coloured != made->coloured || r.images != made->images || r.shaded != made->shaded || r.copied != made->copied || r.reach != made->reach)
+          r.coloured != made->coloured || r.images != made->images || r.shaded != made->shaded || r.clear != made->clear || r.copied != made->copied || r.reach != made->reach)
         in.fail(rj, "what it says of its draws is not theirs");
     }
     if (t.draw_count != number) in.fail("tier1.draw_count", "is not the draws of its runs");

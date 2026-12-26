@@ -388,6 +388,7 @@ std::string loop_only(const schema::ScenePackage& package) {
     if (const auto* s = n.kind_as_Surface(); s && s->maps() && s->maps()->size()) return it(i, " has an image on it");
     if (n.kind_as_Density()) return it(i, " is light or mist in the air");
     if (const auto* s = n.kind_as_Surface(); s && s->shader() != 0xFFFFFFFFu) return it(i, " wears a shader");
+    if (const auto* s = n.kind_as_Surface(); s && s->clear()) return it(i, " is a clear solid");
     if (n.kind_as_Copies()) return it(i, " draws copies");
     if (const auto* s = n.kind_as_Surface(); s && s->color_by() && s->color_by()->value() > schema::SurfaceValue::Z)
       return it(i, " has a colour by a number of its own");

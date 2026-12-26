@@ -245,7 +245,9 @@ std::shared_ptr<const FrameDescription> only_still(const FrameDescription& d, st
   d.scene3->each_draw([&](std::uint32_t i, const Draw3& seen) {
     if (!still[i]) return;
     Draw3 w = seen;
-    const float alpha = w.translucent ? w.material.base_color[3] : 1;  // what gets through it
+    // What gets through it. A clear solid is a veil to the light from all round: what its faces send back.
+    const float alpha = !w.translucent ? 1 : w.material.base_color[3] * (w.clear ? .15f : 1);
+    w.clear.reset();
     w.material = {};
     w.material.base_color[3] = alpha;
     w.color_by.reset(), w.lines.reset(), w.vertex_colors = false;

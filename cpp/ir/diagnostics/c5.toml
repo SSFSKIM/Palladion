@@ -15,6 +15,11 @@ severity = "error"
 summary = "An image on a surface cannot be read: two of a kind, a definition that is no image, one that is tinted or lies in a box, a number outside its bounds, or a mesh that lacks the texture coordinates or the tangents it needs."
 fix = "Give a surface one image each for color, roughness, metalness, normal, occlusion and emission, and a mesh the uvs they lie by; the engine works out a mesh's tangents from those."
 
+[SURFACE_CLEAR_INVALID]
+severity = "error"
+summary = "A clear solid cannot be drawn as stated: an index or a depth outside its bounds, a formula without a depth, or a colour by value, lines, images, colours at the vertices or a shader's material on it."
+fix = "Give clear= an index from 1 to 4 (glass 1.5, water 1.33), a depth over 0 where the surface is a formula's, and one colour for the whole body."
+
 [SURFACE_LINES_INVALID]
 severity = "error"
 summary = "The lines on a surface cannot be drawn as stated: the surface is a mesh, no line is asked for, a colour or an opacity is outside 0 to 1, or the width is not above 0."

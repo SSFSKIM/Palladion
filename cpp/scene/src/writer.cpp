@@ -3552,6 +3552,10 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
   d.double_sided = p.double_sided;
   d.casts_shadows = p.casts_shadows && d.domain == S::RadiometricDomain::SceneReferred;
   d.glass = d.translucent && d.domain == S::RadiometricDomain::SceneReferred && e_.never_opaque(i);
+  if (const auto& c = p.clear) {
+    d.clear = Clear{c->ior, c->depth, c->thin};
+    d.translucent = d.glass = true, d.double_sided = false, d.material.metalness = 0, d.material.emission = {0, 0, 0};
+  }
   return d;
 }
 

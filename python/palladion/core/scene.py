@@ -1228,6 +1228,13 @@ class _Emitter:
                 fb.SurfaceLinesAddOpacity(b, n.lines.opacity)
                 fb.SurfaceLinesAddWidth(b, n.lines.width)
                 lines = fb.SurfaceLinesEnd(b)
+            clear = None
+            if n.clear is not None:
+                fb.ClearBodyStart(b)
+                fb.ClearBodyAddIor(b, float(n.clear.ior))
+                fb.ClearBodyAddDepth(b, float(n.clear.depth))
+                fb.ClearBodyAddThin(b, bool(n.clear.thin))
+                clear = fb.ClearBodyEnd(b)
             fb.SurfaceStart(b)
             fb.SurfaceAddSourceType(b, st)
             fb.SurfaceAddSource(b, src)
@@ -1244,6 +1251,8 @@ class _Emitter:
                     fb.SurfaceAddCut(b, n.cut)
             if n.shader is not None:
                 fb.SurfaceAddShader(b, self.node_index[id(n.shader)])
+            if clear is not None:
+                fb.SurfaceAddClear(b, clear)
             return fb.NodeKind.Surface, fb.SurfaceEnd(b)
         if isinstance(n, N.Camera):
             fb.CameraStart(b)

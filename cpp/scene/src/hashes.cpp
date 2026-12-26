@@ -115,6 +115,7 @@ std::size_t draw3_length(const Draw3& d) {
   if (!d.maps.empty()) n += 8 + 4 + (1 + 32 + 5 + 4 + sizeof(Affine2)) * d.maps.size();
   if (d.shader) n += 32;
   if (d.copied) n += 32 + 4 + 8 + sizeof(Mat4) * d.copied->below.size() + 1 + (d.copied->looks ? 32 + 16 : 0);
+  if (d.clear) n += 9;
   return (n + 63) / 64 * 64;
 }
 
@@ -139,7 +140,7 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
   vec(d.model);
   const Material& m = d.material;
   put(m.base_color), put(m.metalness), put(m.roughness), put(m.emission);
-  byte(d.translucent), byte(unsigned(d.domain) | (d.shader ? 2u : 0u));
+  byte(d.translucent), byte(unsigned(d.domain) | (d.shader ? 2u : 0u) | (d.clear ? 16u : 0u));
   byte((d.double_sided ? 1u : 0u) | (d.casts_shadows ? 2u : 0u) | (d.color_by ? 4u : 0u) | (d.maps.empty() ? 0u : 8u) | (d.glass ? 16u : 0u) |
        (d.lines ? 32u : 0u) | (d.vertex_colors ? 64u : 0u) | (d.copied ? 128u : 0u));
   if (const auto& c = d.color_by) {
@@ -159,6 +160,7 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
     put(c->places->hash), put(c->child), vec(c->below), byte(c->looks ? 1 : 0);
     if (c->looks) put(c->looks->hash), put(c->own);
   }
+  if (const auto& c = d.clear) put(c->ior), put(c->depth), byte(c->thin ? 1 : 0);
   std::memset(q, 0, draw3_length(d) - std::size_t(q - out));
 }
 

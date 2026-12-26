@@ -2171,6 +2171,16 @@ class SurfaceLines:
     width: float = 0.01  # frame units, as a stroke's
 
 
+@dataclass(frozen=True)
+class ClearBody:
+    """The inside of a clear solid, which light goes through, bent (package.fbs `ClearBody`): its surface's `base_color` is what white
+    light has become after `depth`, and `roughness` that of its faces."""
+
+    ior: float = 1.5     # glass; air is 1, a bubble in another
+    depth: float = 0.0   # in the scene's units; 0: a mesh's own mean thickness
+    thin: bool = False   # one sheet stands for a wall with two faces
+
+
 class Surface(Node):
     """A lit surface: `fn(u, v) -> (x, y, z)` traced to ExprIR over a grid of `samples`
     (grid vertices along u and along v, at least 2 each way: `samples - 1` faces, which is
@@ -2201,6 +2211,8 @@ class Surface(Node):
     `trim_start` and `trim_end`: of a function's surface with `lines`, which share of the u range that the lines are counted
     over its own `u_range` is. Create sets them as it uncovers the surface, so that the lines stay where they are.
 
+    `clear`: it is a clear solid, seen through its bending faces (ClearBody); it then has one colour and nothing on it.
+
     `shader`: a `Shader` of a surface's material (`core/shaders.py`), which many surfaces may share. It gives the surface
     all of its look; `base_color` is then the one colour that the light sent back onto its neighbours has."""
 
@@ -2225,7 +2237,7 @@ class Surface(Node):
                  samples=None, positions=None, indices=None, normals=None, crease: float | None = None,
                  mesh: tuple | None = None, double_sided: bool = False, color_by: ColorBy | None = None,
                  lines: SurfaceLines | None = None, casts_shadows: bool = True, resolution=None, uvs=None, uvs2=None,
-                 tangents=None, values=None, colors=None, **kw):
+                 tangents=None, values=None, colors=None, clear: ClearBody | None = None, **kw):
         if resolution is not None:
             if samples is not None:
                 raise TypeError("Surface: give samples= (grid vertices along u and v) alone; resolution= is its "
@@ -2237,6 +2249,7 @@ class Surface(Node):
         self.color_by = color_by
         self.lines = lines
         self.casts_shadows = bool(casts_shadows)
+        self.clear = clear
         if mesh is not None:  # checked by its maker, and shared: many surfaces hold the same three arrays
             self.mesh, self.uvs, self.uvs2, self.tangents = mesh, uvs, uvs2, tangents
         elif fn is not None:

@@ -1435,6 +1435,31 @@ bool check_maps(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   return ok;
 }
 
+/// What a clear solid is (package.fbs ClearBody). What its mesh must not bring is its resource's (scene.cpp).
+bool check_clear(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
+  const auto* nodes = pkg.composition() ? pkg.composition()->nodes() : nullptr;
+  bool ok = true;
+  for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
+    const schema::Surface* s = nodes->Get(i)->kind_as_Surface();
+    const schema::ClearBody* c = s ? s->clear() : nullptr;
+    if (!c) continue;
+    const auto refuse = [&](const std::string& what) {
+      Context ctx;
+      ctx.node = i;
+      locate(d.add(ir::code("SURFACE_CLEAR_INVALID"), "node " + std::to_string(i) + " is a clear solid " + what), pkg, ctx);
+      ok = false;
+    };
+    if (!(c->ior() >= 1 && c->ior() <= 4)) refuse("that bends light by " + shortest(c->ior()) + "; an index is from 1, air's, to 4");
+    if (!(c->depth() >= 0) || !std::isfinite(c->depth())) refuse("with a depth of " + shortest(c->depth()) + "; one is over 0, or 0 for the body's own");
+    if (c->depth() == 0 && !c->thin() && s->source_as_ParametricSurface())
+      refuse("given by a formula and without a depth: only a mesh has a mean thickness of its own");
+    const char* beside = s->color_by() ? "a colour by value" : s->lines() ? "lines" : s->maps() && s->maps()->size() ? "images" :
+                         s->shader() != 0xFFFFFFFFu ? "a shader's material" : nullptr;
+    if (beside) refuse(std::string("with ") + beside + " on it: it has one colour all through, and nothing on it");
+  }
+  return ok;
+}
+
 /// What a package of this schema can state of its 3D light and nothing draws or measures yet. Whoever draws one takes it out of here.
 bool check_not_drawn_yet(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   using P = schema::PropertyId;
@@ -3138,6 +3163,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   members = check_places(pkg, diagnostics) && members;
   members = check_colors(pkg, diagnostics) && members;
   members = check_maps(pkg, diagnostics) && members;
+  members = check_clear(pkg, diagnostics) && members;
   members = check_not_drawn_yet(pkg, diagnostics) && members;
   members = check_lights(pkg, diagnostics) && members;
   members = check_shaders(pkg, diagnostics) && members;

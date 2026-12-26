@@ -539,6 +539,11 @@ struct NodePrep : SourcePrep {
   };
   std::shared_ptr<const ColorByPrep> color_by;
   bool vertex_colors = false;  // its mesh has a colour at each vertex
+  struct ClearPrep {
+    float ior = 1.5f, depth = 0;
+    bool thin = false;
+  };
+  std::optional<ClearPrep> clear;  // a clear solid's (package.fbs ClearBody)
   /// Thin lines on a ParametricSurface (package.fbs SurfaceLines): how many, sRGB-encoded with straight alpha, frame units.
   struct LinesPrep {
     std::uint32_t u = 0, v = 0;

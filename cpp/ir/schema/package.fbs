@@ -1167,6 +1167,17 @@ table SurfaceMap {
   alpha:bool (id: 4);           // of Color: its alpha is the surface's, times Opacity; else it is not read
 }
 
+/// The inside of a clear solid, a closed thing that light goes through: bent at its faces, straight between them, coloured by how
+/// far it goes inside (docs/doperpowers/specs/2026-12-24-3d-light-definition.md, "Clear things that bend light"). BaseColor is what
+/// white light has become after `depth`, Roughness that of its faces, and Opacity fades the whole thing; Metalness and Emission
+/// are not read.
+table ClearBody {
+  ior:double = 1.5 (id: 0);  // of light, from 1, air's, to 4; one of 1 is a bubble in another
+  depth:double (id: 1);      // in the scene's units, over 0; 0: the body's own mean thickness, four times its volume over its area,
+                             // which a ParametricSurface has none of
+  thin:bool (id: 2);         // one sheet stands for a wall with two faces: a pane, a soap film. It bends nothing, and `depth` is not read
+}
+
 /// A lit 3D surface; its material is its properties (BaseColor, Metalness, ...).
 table Surface {
   source:SurfaceSource (id: 1);
@@ -1190,6 +1201,8 @@ table Surface {
   /// mirrored way towards the root by `scale_tilt`, in radians, as the scales of a hair tilt.
   strand:bool (id: 10);
   scale_tilt:double = 0.035 (id: 11);
+  /// It is a clear solid. Not on display-referred content, nor beside color_by, lines, maps, shader, strand or a mesh's colours.
+  clear:ClearBody (id: 12);
 }
 
 enum Projection : ubyte { Perspective = 0, Orthographic = 1 }
