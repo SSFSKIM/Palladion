@@ -2169,6 +2169,7 @@ std::shared_ptr<Pipeline> VkBackend::computePipeline(const ComputePipelineDesc& 
     VkPipeline p = VK_NULL_HANDLE;
     const uint64_t t0 = nowNs();
     const VkResult r = vkCreateComputePipelines(dev, cache, 1, &ci, nullptr, &p);
+    if (std::getenv("PLD_PIPES")) std::fprintf(stderr, "pipe %7.0f ms  %s  %s\n", double(nowNs() - t0) / 1e6, d.label.c_str(), d.entry.c_str());  // trial
     countBuild(t0, fb);
     vkDestroyShaderModule(dev, sm, nullptr);
     if (r != VK_SUCCESS) {

@@ -17,7 +17,6 @@ float3 toneMap(float3 x) {  // regions/compose_step.slang's
     }
     return e / exposureOfLook();
 }
-float exposureOfLook() { return 1.0; }  // toneMap has none either
 #include "place_picture.slang"
 
 // A sample's four words: O.r O.g, O.b W, S.r S.g, S.b C.
