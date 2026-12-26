@@ -37,6 +37,17 @@ double exposure(double ev100);
 // width.
 LampRecord directional(Vec3 toward, Vec3 colour, double lux, double angle, double exposure);
 
+// A window far off in the direction `toward`, unit, which looks `wide` by `high` radians and stands upright: with `lux` on a
+// surface that faces it. A rectangle kFarOff away: near enough for a half, and so far that what is about the camera sees it one way.
+inline constexpr double kFarOff = 5e4;
+struct Window {
+  std::array<double, 3> x{}, y{};  // unit, across it: cross(x, y) is `toward`
+  double half_x = 0, half_y = 0;   // of its sides, where it stands
+  double gives = 0;                // the lux of one whose luminance is 1
+};
+Window window_of(Vec3 toward, double wide, double high);
+LampRecord window(Vec3 toward, double wide, double high, Vec3 colour, double lux, double exposure);
+
 // Shines along its local -Z, evenly bright, with `lumens` in all (over both sides when two-sided). `place` takes its
 // local space to view-relative world; its scale counts towards the size. Without an area it gives no light.
 LampRecord rectangle(const Matrix& place, double width, double height, bool two_sided, Vec3 colour, double lumens,

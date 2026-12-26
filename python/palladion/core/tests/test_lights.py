@@ -201,7 +201,8 @@ def test_a_lamp_and_its_copy_have_a_strength_each_and_an_aimed_one_keeps_its_lux
     (dict(kind="lamp"), "'directional', 'environment', 'rectangle', 'sky', 'fill', 'ball'"), (dict(radius=1), "of a ball light"),
     (dict(kind="rectangle"), "size="), (dict(kind="rectangle", size=(1, 0)), "above 0"),
     (dict(kind="rectangle", size=3), "size="), (dict(size=(1, 1)), "of a rectangle light"),
-    (dict(kind="sky", two_sided=True), "of a rectangle light"), (dict(angular_size=4), "pi radians"),
+    (dict(kind="sky", two_sided=True), "of a rectangle light"), (dict(angular_size=4), "pi radians"), (dict(angular_size=(.3, 0)), "window far away"), (dict(angular_size=(1, 2, 3)), "window far away"),
+   
     (dict(kind="fill", angular_size=0.1), "of a directional light"), (dict(horizon=(1, 1, 1)), "of a sky light"),
     (dict(kind="environment", ground=(1, 1, 1)), "of a sky light"),
     (dict(kind="fill", casts_shadows=True), "of a directional or rectangle or sky or environment or ball light")])

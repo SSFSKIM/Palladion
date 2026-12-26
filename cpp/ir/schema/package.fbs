@@ -1583,7 +1583,9 @@ table Light {
   kind:LightKind (id: 0);
   /// Directional: the whole width of its disc, in radians; the real sun's unless stated.
   angular_size:double = 0.0093 (id: 1);
-  width:double (id: 2);                 // Rectangle: metres
+  /// Rectangle: metres. Directional, both or neither: it is a window far away and not a disc, upright, and looks so many radians
+  /// wide and high; a renderer without lamps of a shape has the disc of angular_size.
+  width:double (id: 2);
   height:double (id: 3);
   two_sided:bool (id: 4);               // Rectangle: it shines along its local +Z too, with half of Power each way
   /// Directional, Rectangle, Ball: what it lights has shadows. Environment, Sky: what stands in its way darkens it, as it does

@@ -171,6 +171,9 @@ bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     if (kind == K::Rectangle) {
       if (!(l->width() > 0 && l->height() > 0) || !std::isfinite(l->width()) || !std::isfinite(l->height()))
         wrong(kLight, "is a rectangle whose width and height are not both finite and above 0");
+    } else if (kind == K::Directional && !l->two_sided() && (l->width() != 0 || l->height() != 0)) {
+      const auto looks = [](double v) { return v >= ir::kLeastWindow && v <= ir::kMostWindow; };
+      if (!looks(l->width()) || !looks(l->height())) wrong(kLight, "is a window far away that doesn't look from 0.0001 to 2.8 radians wide and high");
     } else if (l->width() != 0 || l->height() != 0 || l->two_sided()) {
       wrong(kLight, "states a size or a second side, which a Rectangle has and " + name + " has not");
     }
