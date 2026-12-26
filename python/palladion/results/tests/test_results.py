@@ -739,7 +739,7 @@ def test_a_picture_saved_while_it_is_read_is_kept_as_what_was_read(tmp_path, mon
 
 
 def test_several_are_made_at_once_and_those_that_do_not_fit_push_none_out(tmp_path, monkeypatch):
-    store, asked = Store(tmp_path / "cache" / "results"), []
+    asked = []
     monkeypatch.setattr(results, "_store", lambda f=None: store)
     monkeypatch.setenv("PALLADION_RESULTS_GB", str(4 * 2.5 * 8000 / 1e9))  # two and a half of them, in a folder that has a quarter
 
@@ -747,14 +747,23 @@ def test_several_are_made_at_once_and_those_that_do_not_fit_push_none_out(tmp_pa
         asked.append(list(which))
         return [np.full(1000, k, np.float64) for k in which]
 
-    for expected in ([[0, 1, 2, 3]], [[2, 3]], [[2, 3]]):
+    def run(keys, **how) -> list:
         asked.clear()
-        got = results.each_by_content("numbers", list("abcd"), make)
-        assert asked == expected and [a[0] for a in got] == [0, 1, 2, 3] and not any(a.flags.writeable for a in got[:2])
-    asked.clear()
-    assert results.each_by_content("numbers", ["a"], make)[0][0] == 0 and not asked
+        got = dict(results.each_by_content("numbers", list(keys), make, **how))
+        assert [got[k][0] for k in range(len(keys))] == list(range(len(keys)))
+        return asked[:]
+
+    store = Store(tmp_path / "cache" / "results")
+    assert [run("abcd") for _ in range(3)] == [[[0, 1, 2, 3]], [[2, 3]], [[2, 3]]] and run("a") == []
+    monkeypatch.setattr(results, "_AT_ONCE", 20)
+    assert run("vwxyz", sizes=[9, 9, 9, 30, 1]) == [[0, 1], [2], [3], [4]]
+    held = [Store(tmp_path / "cache" / "results") for _ in range(3)]  # of three scripts
+    for store in held:
+        store.beside("numbers", .25)._held = 0
+        run([f"{id(store)}-{k}" for k in range(2)])
+    assert sum(f.stat().st_size for f in (tmp_path / "cache" / "numbers").iterdir()) <= 2.5 * 8000
     monkeypatch.setenv("PALLADION_CACHED", "check")
-    results.each_by_content("numbers", ["a", "b"], make)
-    assert asked == [[0, 1]]
+    last = [f"{id(store)}-{k}" for k in range(2)]
+    assert run(last) == [[0, 1]]
     with pytest.raises(results.ResultDiffers):
-        results.each_by_content("numbers", ["b"], make)
+        list(results.each_by_content("numbers", last[1:], make))

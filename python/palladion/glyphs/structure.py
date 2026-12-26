@@ -477,6 +477,8 @@ class TypesetToolProvider(VectorProvider, MeasureProvider):
         if exe is None:
             raise FileNotFoundError(f"no pld-measure: build the release preset, or set {TOOL_ENV}")
         self.exe = exe
+        s = os.stat(exe)
+        self.build_id = f"tool-{s.st_size:x}-{s.st_mtime_ns:x}"
         self._cache: dict = {}
 
     def ink_box(self, request: TypesetRequest):

@@ -3,6 +3,7 @@ sizes, and the package reads those that it holds, side by side (`core/scene.py`)
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable, Sequence
 
 import numpy as np
@@ -19,18 +20,23 @@ class Unread:
 
     @property
     def pixels(self) -> np.ndarray:
-        together([self])
+        if self._pixels is None:
+            together([self])
         return self._pixels
+
+
+_READING = threading.RLock()  # a copy shares its original's, and any thread may ask for either
 
 
 def together(pictures: Sequence[Unread]) -> None:
     """Reads those that aren't read yet."""
-    by: dict[Callable, dict[int, Unread]] = {}
-    for p in pictures:
-        if p._pixels is None:
-            by.setdefault(p._read, {})[id(p)] = p
-    for read, some in by.items():
-        for p, pixels in zip(some.values(), read([p._given for p in some.values()]), strict=True):
-            p._pixels = np.ascontiguousarray(pixels)
-            p._pixels.flags.writeable = False
-            p._given = None
+    with _READING:
+        by: dict[Callable, dict[int, Unread]] = {}
+        for p in pictures:
+            if p._pixels is None:
+                by.setdefault(p._read, {})[id(p)] = p
+        for read, some in by.items():
+            for p, pixels in zip(some.values(), read([p._given for p in some.values()]), strict=True):
+                pixels = np.ascontiguousarray(pixels)
+                pixels.flags.writeable = False
+                p._pixels, p._given = pixels, None

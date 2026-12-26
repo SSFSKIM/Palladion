@@ -7,8 +7,8 @@ something asks for them: until then a picture is as large as its file says."""
 from __future__ import annotations
 
 import base64
-import functools
 import hashlib
+import math
 import os
 import struct
 from dataclasses import dataclass, replace
@@ -84,22 +84,24 @@ def _read(files) -> list[np.ndarray]:
 
     from .typeset import measure_provider
 
-    names = [hashlib.sha256(f.data).hexdigest() for f in files]
-    each = {name: f for name, f in zip(names, files, strict=True)}
-    provider = measure_provider()
+    who: dict[str, list[int]] = {}
+    for k, f in enumerate(files):
+        who.setdefault(hashlib.sha256(f.data).hexdigest(), []).append(k)
+    each, provider = [files[ks[0]] for ks in who.values()], measure_provider()
 
-    def read(missing) -> list[np.ndarray]:
-        some = [each[name] for name in missing]
+    def read(places) -> list[np.ndarray]:
+        some = [each[k] for k in places]
         made = provider.import_svgs([
             b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><image width="1" height="1" preserveAspectRatio="none" '
             b'href="data:image/' + f.kind.encode() + b";base64," + base64.b64encode(f.data) + b'"/></svg>' for f in some])
         return [_whole(f, picture) for f, picture in zip(some, made, strict=True)]
 
-    order, engine = list(each), provider.build_id
-    kept = functools.partial(results.each_by_content, "images", [f"{engine}-{name}" for name in order]) if engine else (
-        lambda make: make(range(len(order))))
-    whole = dict(zip(order, kept(lambda which: read([order[k] for k in which])), strict=True))
-    return [_part(whole[name], f) for name, f in zip(names, files, strict=True)]
+    out, places = [None] * len(files), list(who.values())
+    for at, pixels in results.each_by_content("images", [f"{provider.build_id}-{name}" for name in who], read,
+                                              [4 * math.prod(_size(f) or (0, 0)) for f in each]):
+        for k in places[at]:
+            out[k] = _part(pixels, files[k])
+    return out
 
 
 def _whole(f: _File, picture) -> np.ndarray:
@@ -112,7 +114,7 @@ def _whole(f: _File, picture) -> np.ndarray:
 def _part(pixels: np.ndarray, f: _File) -> np.ndarray:
     if f.crop is not None:
         left, top, wide, high = f.crop
-        pixels = pixels[top:top + high, left:left + wide]
+        pixels = np.ascontiguousarray(pixels[top:top + high, left:left + wide]) if (high, wide) != pixels.shape[:2] else pixels
     return _turned_over(pixels) if f.inverted else pixels
 
 

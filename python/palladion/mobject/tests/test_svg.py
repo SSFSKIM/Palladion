@@ -7,6 +7,7 @@ import shutil
 import struct
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -193,6 +194,16 @@ def test_the_pixels_of_a_file_are_read_when_they_are_asked_for_and_once(tmp_path
     assert np.array_equal(part.get_pixel_array(), many[0][1:4, 2:6])
     assert np.array_equal(other.get_pixel_array(), np.dstack([255 - many[0][:, :, :3], many[0][:, :, 3]]))
     assert len(asked) == 4 and np.array_equal(unseen.get_pixel_array(), many[4]) and len(asked) == 5
+
+
+def test_several_threads_may_ask_for_the_same_pixels(tmp_path) -> None:
+    pictures = []
+    for k in range(6):
+        (tmp_path / f"{k}.png").write_bytes(png(np.full((40, 40, 4), k, np.uint8)))
+        pictures.append(P.ImageMobject(tmp_path / f"{k}.png"))
+    with ThreadPoolExecutor(12) as pool:
+        got = list(pool.map(lambda k: pictures[k % 6].copy().get_pixel_array(), range(48)))
+    assert all(a is got[k % 6] and a[0, 0, 0] == k % 6 for k, a in enumerate(got))
 
 
 def test_a_picture_that_cannot_be_read_is_refused_at_its_line(tmp_path) -> None:

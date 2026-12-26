@@ -34,7 +34,7 @@ class VectorProvider:
         """`palladion.client.Client.import_svg`; `name` is what a message calls the file."""
         return self._asked("import_svg", f"{name}: ", (file,), {"width": width, "height": height})
 
-    build_id = ""  # of the engine that answers, where it says
+    build_id: str  # of the engine that answers: what it gives may be kept by it
 
     def import_svgs(self, files: Sequence[bytes]) -> list[SvgPicture | Exception]:
         """`import_svg` of each, side by side where the provider can; what one of them can't be read for in its place."""
