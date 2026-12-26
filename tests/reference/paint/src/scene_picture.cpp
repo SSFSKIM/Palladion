@@ -1429,9 +1429,6 @@ struct Maker {
   void make(int width, int height) {
     begin();
     size(width, height);
-    if (c.effects())
-      for (std::uint32_t k : *c.effects())
-        if (property(k, S::PropertyId::Visible) != 0) refuse(k, "an effect on the whole frame, by a shader of the package's own");
     in_order(roots, 0, {});
   }
 
@@ -1543,6 +1540,12 @@ void refuse_finish(const ir::Container& package, const eval::EvaluatedScene& at)
   std::string fault;
   const auto now = eval::finish_at([&](S::PropertyId id, std::size_t k) { return at.nodes[c.finish()][id][k]; }, at.time, &fault);
   if (now || !fault.empty() || eval::may_shine(c) || eval::may_pass_white(c)) throw Refused("node " + std::to_string(c.finish()) + ": a finish on the whole frame");
+}
+
+void refuse_effects(const ir::Container& package, const eval::EvaluatedScene& at) {
+  if (const auto* effects = package.package()->composition()->effects())
+    for (const std::uint32_t k : *effects)
+      if (at.nodes[k][S::PropertyId::Visible][0] != 0) throw Refused("node " + std::to_string(k) + ": an effect on the whole frame, by a shader of the package's own: pld-exact-frame draws it");
 }
 
 namespace {

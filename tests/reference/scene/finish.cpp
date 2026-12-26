@@ -427,7 +427,7 @@ Added added(const Unfinished& u, const Finish& f, int threads, const std::functi
   return out;
 }
 
-Finished finished(const Unfinished& u, const Finish& f, int threads, const Screens* solids, const Output& output) {
+Finished finished(const Unfinished& u, const Finish& f, int threads, const Screens* solids, const Output& output, const Effects& effects) {
   const std::size_t w = std::size_t(u.width), pixels = w * std::size_t(u.height);
   told(u.value, pixels * 3, "its picture"), told(u.value_error, pixels * 3, "its picture's error");
   const Added more = added(u, f, threads, solids ? solids->bright : std::function<Vec(const Vec&)>{});
@@ -496,16 +496,19 @@ Finished finished(const Unfinished& u, const Finish& f, int threads, const Scree
   };
   Finished out;
   out.value.resize(pixels * 3), out.error.resize(pixels * 3);
+  const auto on_screen = [&](Vec c) {  // in codes
+    if (output.rec2020) c = to_rec2020(c);
+    if (output.bends) c = bent(c, output.peak);
+    return each(c, [&](double v) { return 255 * encode(std::clamp(v, 0.0, output.peak)); });
+  };
   in_rows(u.height, threads, [&](int y) {
     const double j = 2 * (y + 0.5) / u.height - 1;
     for (std::size_t x = 0; x < w; ++x) {
       const std::size_t p = std::size_t(y) * w + x;
       const double left = corner(2 * (double(x) + 0.5) / u.width - 1, j, f.corners);
       const auto shows = [&](const Vec& light) {
-        Vec c = graded(f, light * left, output.peak);
-        if (output.rec2020) c = to_rec2020(c);
-        if (output.bends) c = bent(c, output.peak);
-        return each(c, [&](double v) { return 255 * encode(std::clamp(v, 0.0, output.peak)); });
+        const Vec c = graded(f, light * left, output.peak);
+        return effects ? c : on_screen(c);
       };
       const auto [light, light_error] = comes_to(p);
       const Vec c = shows(light);
@@ -517,9 +520,44 @@ Finished finished(const Unfinished& u, const Finish& f, int threads, const Scree
         const Vec d = (shows(light + by) - shows(light - by)) * 0.5;
         squares += d * d;
       }
-      for (int i = 0; i < 3; ++i) out.value[p * 3 + std::size_t(i)] = float(c[i] / 255), out.error[p * 3 + std::size_t(i)] = float(std::sqrt(squares[i]));
+      for (int i = 0; i < 3; ++i) out.value[p * 3 + std::size_t(i)] = float(effects ? c[i] : c[i] / 255), out.error[p * 3 + std::size_t(i)] = float(std::sqrt(squares[i]));
     }
   });
+  if (!effects) return out;
+  // An effect may read any pixel, so what a pixel is off by comes of others too: as the whole frame changes when each is off by its own error,
+  // all to the same side, or each to one that chance picks, its channels together or each by itself.
+  const std::vector<float> light = std::move(out.value), off = std::move(out.error);
+  const auto shown = [&](const std::vector<float>& given) {
+    std::vector<float> made = effects(given);
+    told(made, pixels * 3, "what its effects make");
+    in_rows(u.height, threads, [&](int y) {
+      for (std::size_t p = std::size_t(y) * w; p < (std::size_t(y) + 1) * w; ++p) {
+        const Vec c = on_screen({made[p * 3], made[p * 3 + 1], made[p * 3 + 2]});
+        for (int i = 0; i < 3; ++i) made[p * 3 + std::size_t(i)] = float(c[i]);
+      }
+    });
+    return made;
+  };
+  const std::vector<float> made = shown(light);
+  constexpr int kTogether = 6, kApart = 6;
+  std::vector<float> most(pixels * 3), together(pixels * 3), apart(pixels * 3), given(pixels * 3);
+  for (int k = 0; k < 2 + kTogether + kApart; ++k) {
+    for (std::size_t i = 0; i < pixels * 3; ++i) {
+      const bool minus = k < 2 ? k == 1 : mix(mix(k < 2 + kTogether ? i / 3 : i) ^ std::uint64_t(k)) & 1;
+      given[i] = light[i] + (minus ? -off[i] : off[i]);
+    }
+    const std::vector<float> then = shown(given);
+    for (std::size_t i = 0; i < pixels * 3; ++i) {
+      const float by = std::fabs(then[i] - made[i]);
+      if (k < 2) most[i] = std::max(most[i], by);
+      else (k < 2 + kTogether ? together : apart)[i] += by * by;
+    }
+  }
+  out.value.resize(pixels * 3), out.error.resize(pixels * 3);
+  for (std::size_t i = 0; i < pixels * 3; ++i) {
+    // The mean of so few squares may come out too small: by a third of the error in one of a hundred pixels.
+    out.value[i] = made[i] / 255, out.error[i] = std::max(most[i], 1.5f * std::sqrt(std::max(together[i] / kTogether, apart[i] / kApart)));
+  }
   return out;
 }
 

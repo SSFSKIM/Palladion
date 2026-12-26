@@ -47,6 +47,16 @@ struct ArrivingWords {
 struct TexelWords {
   std::uint32_t xy[2], extent[2], before[2], index, count, seed, asks;  // 0: the texel; 1: how many passes; 2: a pass's size
 };
+struct FrameWords {
+  float colour[4];
+  std::uint32_t xy[2], extent[2], frame[2], before[2], index, count, seed, asks;  // 0: the pixel; 1: how many passes; 2: a pass's size
+  float height;
+  std::int32_t reach;
+};
+struct PaintWords {
+  float at[2], at_x[2], at_y[2], box[2], box_x[2], box_y[2];
+  std::uint32_t seed;
+};
 struct MadeWords {
   std::uint32_t v[4];
 };
@@ -54,7 +64,7 @@ struct Given {
   const std::uint32_t* words;
   void* const* textures;
   void* const* samplers;
-  const void* beside;  // of a painted surface what arrives; of a pass the texture of the one before
+  const void* beside;  // of a painted surface what arrives; of a pass the texture of the one before, and of a frame's then the frame
 };
 
 // The answer's fields as they are, which the module keeps from other modules.
@@ -115,6 +125,18 @@ constexpr const char* kGrid = R"(public struct FieldGrid {
 })";
 constexpr const char* kTexelCaller = R"(
 struct Told { uint2 xy, extent, before; uint index, count, seed, asks; };
+struct Answered { uint4 v; };
+)";
+constexpr const char* kFrameCaller = R"(
+struct Told { float4 colour; uint2 xy, extent, frame, before; uint index, count, seed, asks; float height; int reach; };
+struct Answered { uint4 v; };
+FramePoint place(Told* t) {
+    if (all(t.extent == t.frame)) return FramePoint(int2(t.xy), int2(t.extent), t.height);
+    return FramePoint(int2(t.xy), int2(t.extent), int2(t.frame), t.height);
+}
+)";
+constexpr const char* kPaintCaller = R"(
+struct Told { float2 at, at_x, at_y, box, box_x, box_y; uint seed; };
 struct Answered { uint4 v; };
 )";
 constexpr const char* kCaller = R"(
@@ -467,6 +489,7 @@ Code::Code(const std::string& module, const std::vector<File>& files, const std:
     : fields_(std::move(fields)), kind_(kind), texel_(texel) {
   if (files.empty()) throw std::runtime_error("a shader without a file");
   const bool painted = kind == Kind::Painted, makes = kind == Kind::Texel || kind == Kind::Passes;
+  const bool frame = kind == Kind::Frame || kind == Kind::FrameFilter || kind == Kind::FramePasses, paint = kind == Kind::Paint, of_surface = !makes && !frame && !paint;
   if (makes && (texel.channels == 3 || texel.channels < 1 || texel.channels > 4 || (texel.whole && texel.half))) throw std::runtime_error("a texture of texels that there are none of");
   // Numbers on a grid are read by our own reading of the page, and what the engine packs them into is none of ours.
   std::string text = module;
@@ -479,12 +502,14 @@ Code::Code(const std::string& module, const std::vector<File>& files, const std:
   }
   // Before a point had `steps`, how wide its pixel is followed from its changes alone, which are a 1024th here.
   const bool counted = module.find("float steps;") != std::string::npos;
-  if (!counted && !makes && kind != Kind::Matter)
+  if (!counted && of_surface && kind != Kind::Matter)
     for (const File& f : files)
       if (std::regex_search(f.text, std::regex("\\.\\s*pixel\\b"))) throw Refused("a shader that asks how wide a pixel is, built before a point said how many of its changes go to one");
   std::string caller = "import palladion.shader;\nimport \"" + files[0].path + "\";\n";
   caller += kGiven;
   if (makes) caller += kTexelCaller;
+  else if (frame) caller += kFrameCaller;
+  else if (paint) caller += kPaintCaller;
   else {
     std::string surface = kCaller;
     const auto lacks = [&](const char* field, const char* line) {
@@ -498,7 +523,7 @@ Code::Code(const std::string& module, const std::vector<File>& files, const std:
   if (painted) caller += kArrives;
   const std::string held = (texel.whole ? "uint" : "float") + (texel.channels > 1 ? std::to_string(texel.channels) : "");
   // A type whose passes have sizes says so by an interface beside its own; one that doesn't has them all as large as the last.
-  if (kind == Kind::Passes)
+  if (kind == Kind::Passes || kind == Kind::FramePasses)
     caller += "int2 sized<T : IPassSize>(T.Params p, Pass pass, int2 extent) { return T.size(p, pass, extent); }\n";
   caller += "export __extern_cpp void exact_call(Given* g, Told* t, Answered* o) {\n    " + type + ".Params p;\n";
   std::size_t word = 0, textures = 0, samplers = 0;
@@ -548,7 +573,16 @@ Code::Code(const std::string& module, const std::vector<File>& files, const std:
       caller += std::string("    o.v.") + "xyzw"[k] + " = " + (texel.whole ? of : "asuint(" + of + ")") + ";\n";
     }
     caller += "}\n";
-  } else if (painted)
+  } else if (frame) {
+    if (kind == Kind::FramePasses)
+      caller += "    if (t.asks == 1u) { o.v = uint4(uint(" + type + ".passes(p, int2(t.extent), t.height / float(t.extent.y))), 0u, 0u, 0u); return; }\n//sizes\n";
+    caller += "    o.v = asuint(" + type + ".eval(p, place(t), " +
+              (kind == Kind::Frame         ? "t.colour, "
+               : kind == Kind::FrameFilter ? "FrameIn(((Tex2D*)g.beside)[1], int2(t.xy), int2(t.extent), t.reach), "
+                                           : "Pass(int(t.index), int(t.count)), Picture(((Tex2D*)g.beside)[0], int2(t.before)), Picture(((Tex2D*)g.beside)[1], int2(t.frame)), ") + "t.seed));\n}\n";
+  } else if (paint)
+    caller += "    o.v = asuint(" + type + ".eval(p, PaintPoint(t.at, t.at_x, t.at_y, t.box, t.box_x, t.box_y), t.seed));\n}\n";
+  else if (painted)
     caller += "    const Answer a = " + type + ".eval(p, place(t), arriving((ArrivingWords*)g.beside));\n    const float4 c = a.exact_colour();\n    o.base = c.rgb; o.share = c.a; o.alone = a.exact_light() ? 1u : 0u;\n}\n";
   else if (kind == Kind::Matter)
     caller += "    InsidePoint at;\n    at.place = t.own; at.width = t.frame; at.seconds = t.value; at.depth = t.at.x;\n    const Matter m = " + type +
@@ -571,10 +605,10 @@ Code::Code(const std::string& module, const std::vector<File>& files, const std:
     if (path.is_absolute() || path.empty() || *path.begin() == "..") throw std::runtime_error("a shader's file outside its own: " + f.path);
     write(where / "of" / path, f.text);
   }
-  write(where / "module" / "palladion" / "shader.slang", text + (makes ? "" : kReads) + (painted ? kReadsPainted : ""));
+  write(where / "module" / "palladion" / "shader.slang", text + (of_surface ? kReads : "") + (painted ? kReadsPainted : ""));
   // What the module includes for its packing, which nothing here calls: an answer's fields are read as they are given.
   write(where / "module" / "palladion" / "light_colour.slang", "float3 toLight(float3 c) { return c; }\n");
-  write(where / "round.cpp", "#include \"" + (slang() / "include" / "slang-cpp-prelude.h").string() + "\"\n#include <cstring>\n#define TOLD " + std::to_string(makes ? sizeof(TexelWords) : sizeof(ToldWords)) + "\n#define ANSWERED " + std::to_string(makes ? sizeof(MadeWords) : sizeof(AnsweredWords)) + "\n" + kRound);
+  write(where / "round.cpp", "#include \"" + (slang() / "include" / "slang-cpp-prelude.h").string() + "\"\n#include <cstring>\n#define TOLD " + std::to_string(makes ? sizeof(TexelWords) : frame ? sizeof(FrameWords) : paint ? sizeof(PaintWords) : sizeof(ToldWords)) + "\n#define ANSWERED " + std::to_string(of_surface ? sizeof(AnsweredWords) : sizeof(MadeWords)) + "\n" + kRound);
   std::string said;
   const auto made = [&](const std::string& call) {
     write(where / "call.slang", call);
@@ -704,6 +738,95 @@ std::shared_ptr<const Numbers> Code::make(Values values, std::uint32_t seed, std
     before = std::move(made);
   }
   return before;
+}
+
+Frame Code::over(Values values, std::uint32_t seed, const Frame& frame, double units, int reach, int threads) const {
+  if (kind_ != Kind::Frame && kind_ != Kind::FrameFilter && kind_ != Kind::FramePasses) throw std::runtime_error("what is no effect changes no frame");
+  if (frame.rgba.size() != std::size_t(frame.width) * frame.height * 4 || frame.rgba.empty()) throw std::runtime_error("a frame that lacks some of its colours");
+  Held held;
+  hold(held, std::move(values));
+  const bool several = kind_ == Kind::FramePasses;
+  FrameWords all{};
+  all.extent[0] = all.frame[0] = all.before[0] = frame.width, all.extent[1] = all.frame[1] = all.before[1] = frame.height;
+  all.count = 1, all.seed = seed, all.height = float(units), all.reach = reach;
+  const auto asked = [&](std::uint32_t asks, std::uint32_t index, std::uint32_t count) {
+    FrameWords t = all;
+    t.asks = asks, t.index = index, t.count = count;
+    MadeWords o{};
+    held.ask(nullptr, &t, &o);
+    return o;
+  };
+  if (several) all.count = asked(1, 0, 0).v[0];
+  if (std::int32_t(all.count) < 1 || all.count > 4096) throw Refused("an effect that asks for " + std::to_string(std::int32_t(all.count)) + " passes, and may have 1 to 4096");
+  const auto texture_of = [&](const Frame& f) {
+    std::vector<std::uint32_t> words(f.rgba.size());
+    std::memcpy(words.data(), f.rgba.data(), words.size() * sizeof(float));
+    return std::make_unique<const Texels>(Texture{.image = {}, .numbers = std::make_shared<const Numbers>(Numbers{.width = f.width, .height = f.height, .channels = 4, .words = std::move(words)})});
+  };
+  const auto itself = texture_of(frame);
+  void* const whole = held.texture(*itself);
+  Frame before = frame;
+  for (std::uint32_t pass = 0; pass < all.count; ++pass) {
+    const bool last = pass + 1 == all.count;
+    Frame made{.width = frame.width, .height = frame.height, .rgba = {}};
+    if (several && sizes_ && !last) {
+      const MadeWords size = asked(2, pass, all.count);
+      if (std::int32_t(size.v[0]) < 1 || std::int32_t(size.v[1]) < 1 || size.v[0] > 16384 || size.v[1] > 16384) throw Refused("an effect, a pass of which has no size that a picture can have");
+      made.width = size.v[0], made.height = size.v[1];
+    }
+    made.rgba.resize(std::size_t(made.width) * made.height * 4);
+    const std::unique_ptr<const Texels> reads = pass ? texture_of(before) : nullptr;
+    void* const textures[2] = {reads ? held.texture(*reads) : whole, whole};
+    std::atomic<std::uint32_t> row = 0;
+    {
+      std::vector<std::jthread> pool;
+      for (int n = 0; n < std::max(1, threads); ++n)
+        pool.emplace_back([&] {
+          FrameWords t = all;
+          t.extent[0] = made.width, t.extent[1] = made.height, t.before[0] = before.width, t.before[1] = before.height, t.index = pass;
+          for (std::uint32_t y; (y = row++) < made.height;)
+            for (std::uint32_t x = 0; x < made.width; ++x) {
+              const std::size_t at = (std::size_t(y) * made.width + x) * 4;
+              t.xy[0] = x, t.xy[1] = y;
+              if (!several) std::copy_n(&frame.rgba[at], 4, t.colour);
+              MadeWords o{};
+              held.ask(textures, &t, &o);
+              for (std::size_t k = 0; k < 4; ++k) {
+                const float v = std::bit_cast<float>(o.v[k]);
+                made.rgba[at + k] = std::isfinite(v) ? std::clamp(v, -kMostHanded, kMostHanded) : NAN;  // which no page says the meaning of
+              }
+            }
+        });
+    }
+    if (reads) library_->free(textures[0]);
+    before = std::move(made);
+  }
+  library_->free(whole);
+  return before;
+}
+
+std::unique_ptr<const Painter> Code::painter(Values values, std::uint32_t seed) const {
+  if (kind_ != Kind::Paint) throw std::runtime_error("what is no paint paints no shape");
+  struct Paints : Painter {
+    Held held;
+    std::uint32_t seed = 0;
+    std::array<double, 4> at(const PaintedPlace& p) const override {
+      PaintWords t{};
+      put(t.at, p.at), put(t.at_x, p.at_x), put(t.at_y, p.at_y), put(t.box, p.box), put(t.box_x, p.box_x), put(t.box_y, p.box_y), t.seed = seed;
+      MadeWords o{};
+      held.ask(nullptr, &t, &o);
+      std::array<double, 4> v{};
+      for (std::size_t k = 0; k < 4; ++k) {
+        v[k] = std::bit_cast<float>(o.v[k]);
+        if (!std::isfinite(v[k])) throw Refused("a paint that answers with what is no number");
+        v[k] = std::clamp(v[k], 0.0, 1.0);
+      }
+      return v;
+    }
+  };
+  auto out = std::make_unique<Paints>();
+  hold(out->held, std::move(values)), out->seed = seed;
+  return out;
 }
 
 }  // namespace palladion::reference::scene

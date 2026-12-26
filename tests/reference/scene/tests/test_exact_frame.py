@@ -1240,7 +1240,7 @@ def test_the_finish(tmp_path):
     assert np.allclose(np.fromfile(tmp_path / "joined" / "picture.f32", "f4").reshape(-1, 32, 3), whole, atol=1e-3)
     # Parts whose numbers mean something else, by their form's number, are not finished.
     said = (both / "about.txt").read_text()
-    for other, why in ((said.replace("parts 2", "parts 1"), "in form 1"), (said.split("\n", 1)[1], "without a form's number")):
+    for other, why in ((said.replace("parts 3", "parts 1"), "in form 1"), (said.split("\n", 1)[1], "without a form's number")):
         (both / "about.txt").write_text(other)
         run = subprocess.run([os.environ["PLD_EXACT_FRAME"], "--finish-of", tmp_path / "both", "--out", tmp_path / "joined"], capture_output=True, text=True)
         assert run.returncode == 1 and why in run.stderr and "draw them again" in run.stderr, run.stderr

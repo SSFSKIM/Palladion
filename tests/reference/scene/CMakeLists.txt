@@ -2,7 +2,7 @@
 # It takes a package and its evaluated values and nothing of the engine's renderer. Its authors never read cpp/render,
 # cpp/scene, cpp/curve, cpp/rhi, cpp/gpu or shaders: what those approximate, this draws from the documents.
 pld_library(pld_reference_scene
-  SOURCES tree.cpp skin.cpp moving.cpp clear.cpp lobe.cpp look.cpp finish.cpp air.cpp lines.cpp written.cpp world.cpp frame.cpp package.cpp
+  SOURCES tree.cpp skin.cpp moving.cpp clear.cpp lobe.cpp look.cpp finish.cpp air.cpp lines.cpp written.cpp effects.cpp world.cpp frame.cpp package.cpp
   DEPS OpenColorIO::OpenColorIO pld_eval pld_reference_paint_scene PUBLIC_DEPS pld_ir)
 target_include_directories(pld_reference_scene PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 # A package's shaders are made into code for the processor as they are met, by this slangc or by SLANG_DIR's.
