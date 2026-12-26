@@ -37,7 +37,7 @@ from . import meshes
 from . import nodes as N
 from . import fields as grids
 from . import footage
-from . import shaders, shapes, tables
+from . import rigs, shaders, shapes, tables
 from . import timing as T
 from .invocation import scene_script
 
@@ -446,6 +446,12 @@ class Scene:
             order.append((camera, 0))
         lamps = lighting.default_lamps(order, self.fill_light) if self.default_lights else []
         return lamps if camera is None else [camera, *lamps]
+
+    def lamps_beside(self, order) -> list[N.Node]:
+        """The camera and the lamps that the wire adds to those stated in `order`, for who reads them before it is written: these are
+        then the ones."""
+        self._default_lamps = self._lamps_to_write(order)
+        return self._default_lamps
 
     def _fill_reads(self, lamp: N.Light) -> tuple | None:
         """What `lamp` reads of the scene's surfaces (`lighting.surfaces`) where it is an automatic fill: as settled."""
@@ -1167,7 +1173,11 @@ class _Emitter:
             members = {name: getattr(n, name) for name in N.LAYOUT_TABLES[n.TABLE]}
             return n.KIND, self.layout_table(n.TABLE, members)
         if isinstance(n, N.Surface):
-            if n.shape is not None:
+            if n.bent is not None:
+                if id(n.bent.rig) not in self.node_index:
+                    raise SceneInvalid(self._absent("the rig of a surface", n.bent.rig), n.site)
+                st, src = rigs.source(self, n)
+            elif n.shape is not None:
                 st, src = shapes.write(self, n)
             elif n.mesh is None:
                 idx = [self.expr_index(e) for e in n.components[:3]]
@@ -1294,6 +1304,8 @@ class _Emitter:
             return footage.write(self, n, {g[0]: i for i, g in enumerate(self.s._generated)})
         if isinstance(n, (tables.Table, tables.Copies)):
             return tables.write(self, n)
+        if isinstance(n, rigs.Rig):
+            return rigs.write(self, n)
         if isinstance(n, finish.FrameFinish):
             return finish.write(b, sorted(self.node_index[id(x)] for x in self.s.in_frame if id(x) in self.node_index))
         if isinstance(n, (bakes.Wind, bakes.Pin, bakes.Vent, bakes.Bake)):
@@ -2182,7 +2194,7 @@ class _Emitter:
         return fb.ClipFileEnd(b)
 
     def _blob_table(self) -> dict[bytes, tuple[int, str]]:
-        """The scene's blobs, its shapes' samples, and its texts' font files and its videos', which are bytes the package reads like any other."""
+        """The scene's blobs, its shapes' samples, its texts' font files and its videos', which are bytes the package reads like any other."""
         if not self._fonts and not self._footage:
             return {**self._shapes, **self.s._blobs}
         from palladion import files

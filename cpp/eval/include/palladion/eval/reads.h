@@ -118,7 +118,9 @@ struct ReadAt {
 };
 
 /// How many components a read channel has: a property's own count, 16 for a world
-/// transform, 6 for a box (min x, y, z, max x, y, z), 7 for how a layer is seen (its map, and how far ahead).
+/// transform, 6 for a box (min x, y, z, max x, y, z), 7 for how a layer is seen (its map, and how far ahead). Of a rig, more
+/// than any has: how many it has is its own (check_rigs).
+inline constexpr std::uint32_t kMostRigNumbers = 1u << 20;
 std::uint32_t read_components(schema::ReadChannel channel, schema::PropertyId property);
 
 /// Graph facts with every Read leaf carrying the binding times of what it reads,
@@ -297,7 +299,7 @@ inline constexpr schema::PropertyId kSetProps[] = {schema::PropertyId::FieldWeig
 /// The same of a FormPaint, of its Form (whose marks are its geometry step's), of each FormLight under it, and of a FormLamp.
 inline constexpr schema::PropertyId kFormPaintProps[] = {schema::PropertyId::FillColor, schema::PropertyId::Opacity, schema::PropertyId::Shade};
 inline constexpr schema::PropertyId kFormProps[] = {schema::PropertyId::FormMelt};
-inline constexpr schema::PropertyId kLightProps[] = {schema::PropertyId::LightGain, schema::PropertyId::LightAt, schema::PropertyId::LightSoftness};
+inline constexpr schema::PropertyId kLightProps[] = {schema::PropertyId::LightGain, schema::PropertyId::LightAt, schema::PropertyId::LightSoftness, schema::PropertyId::LightShadowed};
 inline constexpr schema::PropertyId kLampProps[] = {schema::PropertyId::LightGain, schema::PropertyId::LampReach, schema::PropertyId::FillColor};
 /// The same of an Edge and of each EdgePlace under it.
 inline constexpr schema::PropertyId kEdgeProps[] = {schema::PropertyId::EdgeSoftness, schema::PropertyId::Grain};
@@ -319,7 +321,7 @@ inline bool is_bake(schema::NodeKind k) { return k == schema::NodeKind::Bake || 
 inline bool is_definition(schema::NodeKind k) {
   return k == schema::NodeKind::GradientStop || k == schema::NodeKind::StopList || k == schema::NodeKind::LinearGradient ||
          k == schema::NodeKind::RadialGradient || k == schema::NodeKind::SoftPicture || k == schema::NodeKind::ImagePaint ||
-          k == schema::NodeKind::FieldPaint || k == schema::NodeKind::FieldSet || k == schema::NodeKind::Table || k == schema::NodeKind::RestMesh || k == schema::NodeKind::Edge || k == schema::NodeKind::EdgePlace ||
+          k == schema::NodeKind::FieldPaint || k == schema::NodeKind::FieldSet || k == schema::NodeKind::Table || k == schema::NodeKind::Rig || k == schema::NodeKind::RestMesh || k == schema::NodeKind::Edge || k == schema::NodeKind::EdgePlace ||
          k == schema::NodeKind::Footage || is_shader(k) || is_form(k) || is_bake(k);
 }
 /// Whether a node stands before the camera in ways of its own (package.fbs Node.world): a layer.
@@ -392,6 +394,16 @@ inline std::vector<const schema::PaintUse*> paint_uses(const schema::Node& n) {
       if (m->paint()) out.push_back(m->paint());
   return out;
 }
+/// The FormPaints that a path may fill with, itself or by an alternate.
+inline std::vector<const schema::PaintUse*> fill_forms(const schema::Composition& comp, const schema::Node& n) {
+  std::vector<const schema::PaintUse*> out;
+  if (const schema::Path2D* path = n.kind_as_Path2D())
+    each_drawing(*path, [&](const auto& drawing) {
+      const schema::PaintUse* use = drawing.fill_paint();
+      if (use && use->node() < comp.nodes()->size() && comp.nodes()->Get(use->node())->kind_as_FormPaint()) out.push_back(use);
+    });
+  return out;
+}
 /// The Shader node that gives a surface's material (package.fbs Surface.shader); 0xFFFFFFFF for none, and for any other node.
 inline std::uint32_t material_of(const schema::Node& n) {
   if (const schema::Density* d = n.kind_as_Density()) return d->shader();
@@ -430,11 +442,22 @@ std::optional<std::string> read_entry_invalid(const schema::Composition& comp, s
 /// The steps (step_index) a read of `node` on `channel` (`property` for a Property read;
 /// `frame`, kWorldFrame for the world) waits for: the one per-channel rule, for the read
 /// graph's reads and for a read first met at the external step stage (step_bake.h).
-/// `unplaced` is ReadGraph::unplaced (empty for none).
+/// `unplaced` is ReadGraph::unplaced (empty for none). What a RigNumber read waits for hangs on which number it is: rig_waits
+/// has that, and this gives none.
 std::vector<std::size_t> read_dependencies(const schema::Composition& comp, std::uint32_t node,
                                            schema::ReadChannel channel, schema::PropertyId property,
                                            std::uint32_t frame, std::span<const std::vector<std::uint32_t>> children,
                                            std::span<const char> unplaced);
+
+/// Of each RigNumber read (package.fbs Rig.readings), by its index, the live reads that the inputs which reach it take: `own`, the
+/// numbers of rigs among them, and `all`, what those take in turn in their place. Empty lists of any other read, and none at all
+/// where nothing reads a rig. Nothing, with EXPR_READ_CYCLE, where a number comes back to itself.
+struct RigWaits {
+  std::vector<std::vector<std::uint32_t>> own, all;
+};
+std::optional<RigWaits> rig_waits(const schema::ScenePackage& package, const Graph& graph, ir::Diagnostics& diagnostics);
+/// The outputs of `values` that reach number `component` of a rig, or nothing where it has no such number.
+std::optional<std::vector<std::uint32_t>> rig_inputs(const schema::Rig& rig, std::uint32_t component);
 
 /// The order of a package whose expressions validated: EXPR_READ_CYCLE (naming the
 /// nodes of one cycle) when the live reads make one, and nothing then.

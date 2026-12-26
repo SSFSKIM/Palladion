@@ -505,6 +505,73 @@ ClothGiven skirt_given(std::uint32_t n) {
   return g;
 }
 
+// The skirt sewn along its hole to something that bends, a waist that rises, sways and widens, and round it held near to where
+// that would have it.
+struct Led {
+  Cloth cloth;
+  static float when(std::uint32_t n) { return float(n) / 60; }
+  static std::array<float, 3> at(const std::array<float, 3>& p, float t) {
+    const float a = .8f * std::sin(6 * t), wide = 1 + .3f * t;
+    return {wide * (p[0] * std::cos(a) - p[1] * std::sin(a)), wide * (p[0] * std::sin(a) + p[1] * std::cos(a)), p[2] + .4f * t + .5f * t * p[0]};
+  }
+  static ir::Hash name(std::uint32_t n) { return ir::blake3(std::array<std::uint8_t, 1>{std::uint8_t(n)}); }
+  explicit Led(std::uint32_t steps) : cloth(skirt(steps)) {
+    ClothPin waist;
+    waist.led = true;
+    for (std::uint32_t v = 0; v < cloth.mesh.points; ++v)
+      if (const float r = std::hypot(cloth.mesh.start[v][0], cloth.mesh.start[v][1]); r < .2f)
+        waist.points.push_back(v), waist.at.push_back(cloth.mesh.start[v]), waist.far.push_back(r < .085f ? 0 : .15f * (r - .085f));
+    cloth.pins = {waist};
+  }
+  std::unique_ptr<Plan> plan() const {
+    return cloth_plan(cloth, [](std::uint32_t n) {
+      ClothGiven g = skirt_given(n);
+      g.holds.erase(g.holds.begin());
+      g.bends = {{name(n - 1), name(n)}};
+      return g;
+    }, [places = cloth.pins[0].at, bodies = cloth.bodies.size()](std::uint32_t which, const ir::Hash& asked) {
+      EXPECT_EQ(which, bodies);
+      std::uint32_t n = 0;
+      while (name(n) != asked) ++n;
+      ClothPoints q;
+      for (const auto& p : places) {
+        const auto x = at(p, when(n)), y = at(p, when(n) + 1e-3f), z = at(p, when(n) - 1e-3f);
+        q.at.push_back(x), q.speed.push_back({(y[0] - z[0]) * 500, (y[1] - z[1]) * 500, (y[2] - z[2]) * 500});
+      }
+      return q;
+    });
+  }
+};
+TEST(Cloth, ItIsSewnToWhatBendsAndStaysNearIt) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  const Led led(30);
+  const auto plan = led.plan();
+  const Folder one, two;
+  EXPECT_TRUE(go(one.at, *plan, *d).whole);
+  int steps = 0;
+  EXPECT_FALSE(go(two.at, *plan, *d, [&] { return ++steps > 300; }).whole);
+  EXPECT_TRUE(go(two.at, *plan, *d).whole);
+  EXPECT_EQ(d->errorCount(), 0u) << told(*d);
+  const auto all = drawn(one.at, *plan);
+  EXPECT_EQ(all, drawn(two.at, *plan));
+  const ClothPin& waist = led.cloth.pins[0];
+  double sewn = 0, past = 0, off = 0;
+  for (std::uint32_t n = 0; n < all.size(); ++n) {
+    const auto now = points(one.at, all[n]);
+    for (std::size_t i = 0; i < waist.points.size(); ++i) {
+      const auto& p = now[waist.points[i]].place;
+      const auto q = Led::at(waist.at[i], Led::when(n));
+      const double from = std::hypot(double(p[0]) - q[0], double(p[1]) - q[1], double(p[2]) - q[2]);
+      if (waist.far[i] == 0) sewn = std::max(sewn, from);
+      else past = std::max(past, from - waist.far[i]), off = std::max(off, from);
+    }
+  }
+  std::printf("sewn points %.3f mm from where they are led, the others %.2f mm past their ropes and %.1f mm off at most\n", 1000 * sewn, 1000 * past, 1000 * off);
+  EXPECT_LT(sewn, 2e-4);
+  EXPECT_LT(past, 5e-4);
+  EXPECT_GT(off, .002);
+}
+
 // Every access that a kernel makes, held to what it was given: Vulkan's validation layer, asked for by the environment, as it
 // takes minutes.
 TEST(Cloth, NoKernelReachesPastWhatItWasGiven) {
@@ -517,6 +584,7 @@ TEST(Cloth, NoKernelReachesPastWhatItWasGiven) {
   EXPECT_TRUE(go(f.at, *plan, *d).whole);
   const auto touching = cloth_plan(skirt(4), skirt_given);
   EXPECT_TRUE(go(f.at, *touching, *d).whole);
+  EXPECT_TRUE(go(f.at, *Led(3).plan(), *d).whole);
   EXPECT_EQ(d->errorCount(), 0u) << told(*d);
 }
 

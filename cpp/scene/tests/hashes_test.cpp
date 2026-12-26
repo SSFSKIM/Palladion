@@ -229,6 +229,8 @@ Draw2 form_draw() {
   image->image = filled(23), image->place = {0.5, 0, 0, -0.5, 1, 2}, image->wrap_u = schema::Spread::Repeat;
   under->picture = image;
   f.surface = under, f.shade = {0.3, 0.2, 1.0 / 7}, f.shade_sheen = 0.16;
+  f.casters = {{make_form(0, {arm}), {0.9, 0.2, -0.1, 1.1, 0.3, 1.0 / 7}, 0.4, 0.875}};
+  f.shadow_reach = 1.25, f.shadow_softness = 0.05, f.shadow_lift = 1.0 / 9, f.shadow_spread = 0.125, f.lights[0].shadowed = 0.6;
   d.form = make_form_use(std::move(f));
   return d;
 }
@@ -383,13 +385,26 @@ Pre form_use_pre(const FormUse& f) {
     p.u8(std::uint8_t(f.strokes_u)).u8(std::uint8_t(f.strokes_v));
     for (double v : f.strokes_place) p.f64(v);
     p.f64(f.stroke_reach).f64(f.stroke_share);
+    if (f.torn != 0) p.f64(f.torn);
   }
-  if (!f.surface) return p;
+  const auto shadow = [&] {
+    if (f.casters.empty()) return;
+    p.u64(f.casters.size());
+    for (const FormCaster& c : f.casters) {
+      p.hash(ir::blake3(form_pre(*c.form).bytes()));
+      for (double v : c.place) p.f64(v);
+      p.f64(c.rise).f64(c.alpha);
+    }
+    p.f64(f.shadow_reach).f64(f.shadow_softness).f64(f.shadow_lift).f64(f.shadow_spread);
+    for (const FormLight& l : f.lights) p.f64(l.shadowed);
+  };
+  if (!f.surface) return shadow(), p;
   Draw2 under;  // a draw with nothing but that paint
   under.paint = f.surface->paint, under.color = f.surface->color, under.opacity = 1;
   under.gradient = f.surface->gradient, under.picture = f.surface->picture, under.field = f.surface->field;
   p.hash(ir::blake3(draw2_pre(under).bytes())).u8(f.surface->at_rest);
   p.f64(f.shade[0]).f64(f.shade[1]).f64(f.shade[2]).f64(f.shade_sheen);
+  shadow();
   return p;
 }
 
@@ -418,7 +433,7 @@ Pre draw2_pre(const Draw2& d) {
   else
     p.f32s(d.transform);
   if (d.place == Place::Own) p.f32s(*d.scene_map);
-  p.u8(std::uint8_t(std::uint8_t(d.fill_rule) + (d.rest ? 128 : 0)));  // bit 7 of a paint at rest
+  p.u8(std::uint8_t(std::uint8_t(d.fill_rule) + 32 * (std::uint8_t(d.blend) / 16) + (d.rest ? 128 : 0)));  // bit 7 of a paint at rest
   if (d.stroke) {
     p.u8(1);
     if (d.place == Place::InView)
@@ -430,8 +445,8 @@ Pre draw2_pre(const Draw2& d) {
     p.u8(0);
   }
   // The paint kind (0 solid, 1 linear, 2 radial, 3 picture, 4 field, 5 form), 8 where a brightness follows, the blend
-  // mode in the high four bits (0 Normal).
-  p.u8(std::uint8_t(std::uint8_t(d.paint) + 8 * (d.brightness != 1) + 16 * std::uint8_t(d.blend))).f32s(d.color).f32(d.opacity);
+  // mode in the high four bits (0 Normal), what it has beyond 15 above the fill rule.
+  p.u8(std::uint8_t(std::uint8_t(d.paint) + 8 * (d.brightness != 1) + 16 * (std::uint8_t(d.blend) % 16))).f32s(d.color).f32(d.opacity);
   if (d.brightness != 1) p.f32(d.brightness);
   if (d.gradient) {
     const Gradient& g = *d.gradient;
@@ -658,6 +673,9 @@ std::map<std::string, Computed> computed(const World& w, std::map<std::string, B
   put("draw2-v2-form", draw2_pre(w.o), [&](Bytes* b) { return draw2_hash(w.o, b); });
   put("form", form_pre(*w.o.form->form), [&](Bytes* b) { return form_hash(*w.o.form->form, b); });
   put("form-use", form_use_pre(*w.o.form), [&](Bytes* b) { return form_use_hash(*w.o.form, b); });
+  FormUse torn = *w.o.form;
+  torn.torn = 0.75;
+  put("form-use-torn", form_use_pre(torn), [&](Bytes* b) { return form_use_hash(torn, b); });
   put("rest-net", rest_net_pre(*w.f.rest->net), [&](Bytes* b) { return rest_net_hash(*w.f.rest->net, b); });
   put("rest", rest_pre(*w.f.rest), [&](Bytes* b) { return rest_hash(*w.f.rest, b); });
   put("soft-picture", soft_picture_pre(*w.p.picture->soft), [&](Bytes* b) { return soft_picture_hash(*w.p.picture->soft, b); });

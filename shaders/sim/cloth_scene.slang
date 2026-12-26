@@ -15,7 +15,12 @@ struct Face { float inv[4]; float area; };  // of the pattern: rows of its inver
 struct Box { V3 lo0, hi0, lo1, hi1, axis; float cone, loose; };
 struct Lump { V3 n, c; float r; };     // a body's piece from afar: its area times its normals, its middle, how far it reaches
 struct Contact { uint a, b, c, d; V3 rub; };  // bit 31 of a: edges; of b: the side, of c: that a side is known. rub: how far it was dragged along since it stuck
-struct Pin { uint point, hold; V3 at; };      // a point of the cloth, which of the holds has it, and its place in that one's space
+struct Pin {
+    uint point, hold;  // a point of the cloth, which of the holds has it,
+    V3 at;             // and its place in that one's space,
+    uint led;          // or one more than where it stands behind the bodies' points, for one that is led by what bends
+    float far;         // metres that it may be from there before it is held, beside the hold's slack
+};
 struct Hold { float at0[12], rate0[12], at1[12], rate1[12]; float strength, slack0, slack1; };  // rows of a space at both ends of a step, and how fast they change; metres that it gives way, 0 none
 struct Rope { V3 at, v; float far; };  // of a point on a rope: from its place to where the rope's end is at the period's start, how fast that goes, the rope's length; below 0: on none
 struct Gust { V3 v0, v1, way0, way1; float stir0, stir1, gust0, gust1, size; };  // a wind at both ends of a step, along the scene's axes: its speed, how far its air has gone past the cloth's space, how far its lumps have changed, how much of its speed they are, metres of the largest
@@ -127,9 +132,9 @@ float3 heldAt(uint h, float3 q, float t) {  // t: where in the step, 0 to 1. All
     }
     return float3(m[0] * q.x + m[1] * q.y + m[2] * q.z + m[3], m[4] * q.x + m[5] * q.y + m[6] * q.z + m[7], m[8] * q.x + m[9] * q.y + m[10] * q.z + m[11]);
 }
+float3 bentAt(uint i, float t) { return G.bends == 0 ? of(G.bodyP[i]) : along(of(G.bodyP[i]), of(G.bodyV[i]), of(G.bodyP1[i]), of(G.bodyV1[i]), P.a.x, t); }
 float3 bodyAt(uint i, float t) {
-    const float3 q = G.bends == 0 ? of(G.bodyP[i]) : along(of(G.bodyP[i]), of(G.bodyV[i]), of(G.bodyP1[i]), of(G.bodyV1[i]), P.a.x, t);
-    return heldAt(holdOf(i), q, t);
+    return heldAt(holdOf(i), bentAt(i, t), t);
 }
 static const int kCrowd = 32;  // cubes along each axis before they come round again: some five times the cloth's own side
 uint cube(int3 c) { return 12 * uint((c.x & (kCrowd - 1)) + kCrowd * ((c.y & (kCrowd - 1)) + kCrowd * (c.z & (kCrowd - 1)))); }

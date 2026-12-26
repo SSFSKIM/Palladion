@@ -244,6 +244,8 @@ def _copy_handle(handle, memo: dict):
     for name, v in list(vars(handle).items()):
         if name in ("_members_view", "_slot_owner", "_cut_view"):  # no cached views or external slot links
             continue
+        if name == "_lent" and not SHADOW[0]:  # by a hand (`rig.holding`), which has the original
+            continue
         if name == "_fill_said":  # by the timeline's statements of the original (`animate.fills`)
             continue
         if name in ("_taken_by", "_read_only", "_named", "_edits", "_points_taken"):  # a copy is a new handle: not

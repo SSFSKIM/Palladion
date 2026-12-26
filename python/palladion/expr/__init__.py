@@ -379,6 +379,8 @@ def _lift(v) -> Expr:
         return const(bool(v))
     if isinstance(v, (int, float, np.integer, np.floating)):
         return const(float(v))
+    if isinstance(getattr(v, "value", None), Expr):
+        raise TypeError(f"{type(v).__name__} is not a number or an Expr; what it stands at is one: with `x = P.ValueTracker(0)`, write `x.value`")
     raise TypeError(f"{type(v).__name__} is not a number or an Expr; a function is traced with trace() or "
                     "sampled at build time, never stored")
 

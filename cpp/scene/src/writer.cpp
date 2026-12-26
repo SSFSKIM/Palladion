@@ -199,6 +199,8 @@ bool finite_draws(std::span<const Draw2> draws) {
       const FormUse& f = *d.form;
       if (!std::all_of(f.base.begin(), f.base.end(), share) || !std::all_of(f.lights.begin(), f.lights.end(), [&](const FormLight& l) { return shares(*l.stops); }))
         return false;
+      for (const FormCaster& c : f.casters)
+        if (!std::all_of(c.place.begin(), c.place.end(), within) || !within(c.rise)) return false;
       if (!std::all_of(f.place.begin(), f.place.end(), within) || !std::all_of(f.strokes_place.begin(), f.strokes_place.end(), within)) return false;
       if (f.surface) {
         const Draw2 under = surface_draw(*f.surface, {});
@@ -454,6 +456,21 @@ static std::shared_ptr<const Shape> shape_at(const eval::NodePrep& p, std::span<
   return std::make_shared<const Shape>(std::move(out));
 }
 
+/// One that a rig bends, by what its skin takes at each step.
+static std::shared_ptr<const Shape> bent_at(const eval::NodePrep& p, std::span<const std::shared_ptr<const std::vector<float>>> bent) {
+  const eval::SkinPrep& of = *p.skin;
+  Shape out;
+  out.mesh = p.geometry.resource, out.skin = of.skin, out.bent_rest = p.geometry.bent;
+  out.points = of.points, out.vertices = of.vertices, out.triangles = of.triangles;
+  const bool held = std::ranges::all_of(bent, [&](const auto& b) { return b == bent[0] || std::memcmp(b->data(), bent[0]->data(), b->size() * sizeof(float)) == 0; });
+  for (const auto& b : held ? bent.first(1) : bent) {
+    const std::uint32_t k = std::uint32_t(out.bent.size());
+    out.bent.push_back(b), out.at.push_back({k, k, 0});
+  }
+  out.middle = out.at.size() == 2 ? Shape::At{0, 1, .5f} : out.at[0];
+  return std::make_shared<const Shape>(std::move(out));
+}
+
 static void hold(eval::Bounds& box, const eval::Bounds& at) {
   for (int k = 0; k < 3; ++k) box.min[k] = std::min(box.min[k], at.min[k]), box.max[k] = std::max(box.max[k], at.max[k]);
 }
@@ -469,7 +486,10 @@ void Writer::sections_at(const Scene& sc) {
     for (std::size_t j = 0; j < own3_.size(); ++j) hold(boxes3_[j], node(sc, own3_[j]).local_bounds);
   }
   for (Kernel3& kd : kernels3_) kernel_slice(sc, kd.node, kd.params);
-  for (Shape3& s : shapes3_) s.along.push_back(node(sc, s.node).geometry.along);
+  for (Shape3& s : shapes3_) {
+    const auto& g = node(sc, s.node).geometry;
+    g.bent ? s.bent.push_back(g.bent) : s.along.push_back(g.along);
+  }
   for (Rows3& r : rows3_) {
     const Scene its = e_.seen_by(sc, r.node);
     r.places.step({its.time, its.reads});
@@ -1134,10 +1154,11 @@ bool Writer::painted_by(Draw2& d, const eval::EvaluatedPaint& g, const std::arra
     using Shape = FormPiece::Shape;
     const eval::EvaluatedPaint::Form& from = *g.form;
     const std::vector<double>& marks = from.marks->points;
+    const auto mark_of = [](const std::vector<double>& of, std::size_t m) { return std::array{of[4 * m], of[4 * m + 1], of[4 * m + 2], of[4 * m + 3]}; };
     std::vector<FormPiece> pieces;
     for (const auto& q : *from.pieces) {
       if (!q.there(marks)) continue;
-      const auto mark = [&](std::uint32_t m) { return std::array{marks[4 * m], marks[4 * m + 1], marks[4 * m + 2], marks[4 * m + 3]}; };
+      const auto mark = [&](std::uint32_t m) { return mark_of(marks, m); };
       FormPiece p;
       p.shape = q.shape == S::FormShape::Capsule ? Shape::Capsule : q.shape == S::FormShape::Swell ? Shape::Swell : Shape::Picture;
       p.from = p.to = mark(q.from), p.flat = q.flat;
@@ -1155,16 +1176,28 @@ bool Writer::painted_by(Draw2& d, const eval::EvaluatedPaint& g, const std::arra
     for (const auto& l : from.lights)
       if (!l.stops.empty() && l.gain > l.cut)  // the rest are nowhere
         f.lights.push_back({stops_of(l.stops, l.interpolation, l.premultiplied), l.from, l.to, l.far, l.add, l.lamp, l.at, l.softness, l.gain, l.cut, l.far ? 0 : l.reach, l.rim_from, l.rim_to, l.grain,
-                            l.on_base, l.factor, l.sheen});
+                            l.on_base, l.factor, l.sheen, l.shadowed});
     if (from.base) {
       Draw2 under;
       if (!painted_by(under, *from.base, g.color, i, f.base[3], from.base_at_rest ? nullptr : posed)) under.color = {};
       f.surface = std::make_shared<const FormSurface>(FormSurface{under.paint, under.color, under.gradient, under.picture, under.field, from.base_at_rest && under.paint != PaintKind::Solid});
       f.base = {}, f.shade = from.shade, f.shade_sheen = from.shade_sheen;
     }
+    if (std::any_of(f.lights.begin(), f.lights.end(), [](const FormLight& l) { return l.shadowed > 0; }))
+      for (const auto& c : from.casters) {
+        std::vector<FormPiece> bodies;
+        for (const auto& q : *c.pieces)
+          if (q.shape == S::FormShape::Capsule && q.there(c.marks->points))
+            bodies.push_back({.from = mark_of(c.marks->points, q.from), .to = mark_of(c.marks->points, q.to), .flat = q.flat});
+        if (!bodies.empty()) f.casters.push_back({scene::make_form(0, std::move(bodies)), c.place, c.rise, c.alpha});
+      }
+    if (f.casters.empty())
+      for (FormLight& l : f.lights) l.shadowed = 0;
+    else
+      f.shadow_reach = from.shadow_reach, f.shadow_softness = from.shadow_softness, f.shadow_lift = from.shadow_lift, f.shadow_spread = from.shadow_spread;
     if (!from.strokes.is_zero()) {
       f.strokes = from.strokes, f.strokes_place = of_pixels(from.strokes_place, from.strokes_size);
-      f.strokes_u = from.strokes_u, f.strokes_v = from.strokes_v, f.stroke_reach = from.stroke_reach, f.stroke_share = from.stroke_share;
+      f.strokes_u = from.strokes_u, f.strokes_v = from.strokes_v, f.stroke_reach = from.stroke_reach, f.stroke_share = from.stroke_share, f.torn = from.torn;
     }
     for (std::size_t k = 0; k < 2; ++k) {
       if (posed) f.place[4 + k] -= (*posed)[k];
@@ -3294,7 +3327,7 @@ const Standing<Shown3>* Writer::shared_run3(std::uint32_t x) {
       if (!d) continue;
       d->model.push_back(pose(sc, i));
       if (d->kind == Draw3::Kind::Kernel) kernel_slice(sc, i, d->kernel.params);
-      if (d->kind == Draw3::Kind::Shape) d->shape = shape_at(prep(i), {&node(sc, i).geometry.along, 1});
+      if (const auto& g = node(sc, i).geometry; d->kind == Draw3::Kind::Shape) d->shape = g.bent ? bent_at(prep(i), {&g.bent, 1}) : shape_at(prep(i), {&g.along, 1});
       if (const std::int32_t over = prep(i).copied; over >= 0) {
         auto at = std::find_if(rows.begin(), rows.end(), [&](const auto& r) { return r.first.node == std::uint32_t(over); });
         if (at == rows.end()) {
@@ -3429,7 +3462,7 @@ void Writer::tier1_first() {
   for (Around3& c : closed3_) c.in = false;
   eyes3_.clear(), eye3_ = {};
   for (Kernel3& kd : kernels3_) kd.params.clear();
-  for (Shape3& s : shapes3_) s.along.clear();
+  for (Shape3& s : shapes3_) s.along.clear(), s.bent.clear();
   for (Rows3& r : rows3_) r.places = {e_.rows, prep(r.node).copies->places};
   for (Copied3& c : copied3_) c.below.clear();
   for (Placed& p : cards3_) p.per_step.clear();
@@ -3475,7 +3508,7 @@ std::shared_ptr<const Scene3> Writer::tier1() {
     if (held) params.resize(leaves);
     runs3_[kd.run].draws[kd.draw].kernel.params = std::move(params);
   }
-  for (const Shape3& s : shapes3_) runs3_[s.run].draws[s.draw].shape = shape_at(prep(s.node), s.along);
+  for (const Shape3& s : shapes3_) runs3_[s.run].draws[s.draw].shape = s.bent.empty() ? shape_at(prep(s.node), s.along) : bent_at(prep(s.node), s.bent);
   std::vector<std::shared_ptr<const eval::RowWork>> places;
   for (Rows3& r : rows3_) places.push_back(std::make_shared<const eval::RowWork>(r.places.done()));
   for (Copied3& c : copied3_) {
@@ -3601,8 +3634,8 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
   if (p.geometry.kind == NodeGeometry::Kind::Mesh) {
     d.kind = Draw3::Kind::Mesh;
     d.mesh = p.geometry.resource;
-  } else if (p.shape) {
-    d.kind = Draw3::Kind::Shape;  // where along its samples it stands is each step's
+  } else if (p.shape || p.skin) {
+    d.kind = Draw3::Kind::Shape;  // where along its samples it stands, or how it is bent, is each step's
   } else {
     const eval::KernelInfo& k = p.kernel;
     d.kind = Draw3::Kind::Kernel;

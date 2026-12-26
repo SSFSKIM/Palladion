@@ -18,6 +18,7 @@
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/coverage2d/node.h"
+#include "palladion/render/coverage2d/on_processor.h"
 #include "palladion/render/exprnodes/node.h"
 #include "palladion/render/loop/engine.h"
 #include "palladion/render/loop/finish.h"
@@ -1222,7 +1223,8 @@ TEST_F(PackageTest, IdsAloneAreTheFirstStepsOnly) {
 TEST_F(PackageTest, SourcesOfSeveralPackagesShareWhatTheCallerKeeps) {
   const auto before = flat_scene(), after = flat_scene();
   ASSERT_TRUE(before && after && before != after);
-  const auto kept = OverlayStores::make();
+  auto kept = OverlayStores::make();
+  kept.refused = std::make_shared<coverage2d::ProcessorTally>();
   const auto laid_out = [&](const loop::Described& f) {
     const auto& step = f.contexts[0]->description->overlay[0]->hash;
     EXPECT_TRUE(f.contexts[0]->producers.coverage->build(step, *f.contexts[0]));  // the CPU's member too, whose outlines are kept
@@ -1246,6 +1248,9 @@ TEST_F(PackageTest, SourcesOfSeveralPackagesShareWhatTheCallerKeeps) {
   EXPECT_EQ(kept.outlines->built(), outlines);
   EXPECT_EQ(kept.paths->bytes(), bytes);
   EXPECT_EQ(laid_out(*described(after, {3})[0]), first);  // and what a source of its own makes
+  // Its frames tell the caller what the processor drew, where it asks.
+  EXPECT_TRUE(described(after, {3}, with)[0]->contexts[0]->producers.on_processor);
+  EXPECT_FALSE(described(after, {3})[0]->contexts[0]->producers.on_processor);
 }
 
 // N5's group of the same kind: the source makes that group's data in place of today's, and its frames share the

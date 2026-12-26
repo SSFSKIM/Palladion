@@ -74,3 +74,8 @@ fix = "Give each column one value a row, all finite, under a name of its own; na
 severity = "error"
 summary = "Light or mist in the air was given what it cannot have: a halo without a core, a cone that covers, a height that is below 0 or no number, or a field of another kind of it. Or a renderer was asked for it that draws none."
 fix = "Give what the message asks for; and draw a film that has a glow, a haze or a cloud with the frame loop, which is the default."
+
+[RIG_INVALID]
+severity = "error"
+summary = "A figure's rig, which bends its meshes and moves what it holds, does not hang together: no program, values for other inputs than it is told, or a number asked of it that it has not. The message names the rig and what is wrong."
+fix = "A rig is written by the SDK from a figure's file: import the figure again, and say which figure it was if that does not help."

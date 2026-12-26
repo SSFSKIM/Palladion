@@ -645,6 +645,8 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
               why = "it asks how a layer is seen (Seen), which a step answers only for a read that the package declares";
             if (!why && key.channel == S::ReadChannel::PlaceIn)
               why = "it asks for the place of one node in another (PlaceIn), which a step answers only for a read that the package declares";
+            if (!why && key.channel == S::ReadChannel::RigNumber)
+              why = "it asks for a number of a rig (RigNumber), which a step answers only for a read that the package declares";
             if (!why)  // the rules validate_expressions holds a declared read to (validate.h)
               switch (read_rule(comp, key.node, key.channel, key.property, key.frame)) {
                 case ReadRule::Fine: break;

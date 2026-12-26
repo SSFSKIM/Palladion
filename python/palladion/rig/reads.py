@@ -3,6 +3,7 @@ objects (`figure`, `drawn`, `acting`)."""
 
 from __future__ import annotations
 
+import contextlib
 import functools
 from typing import Mapping
 
@@ -25,13 +26,29 @@ def _script():
     return None if state is None or state._scene() is None else state
 
 
-def now(values, what: str) -> np.ndarray:
-    """Expressions as numbers: at the line of the script that asks, else as the film begins."""
+def on_stage(node) -> list:
+    """What this line of the script has on the stage by itself, in the scene that a node is in."""
+    from palladion.timeline.scene import scenes
+
+    if (state := _script()) is not None:
+        facts = state.facts
+        return [state.state(h) for k, h in list(facts.pinned.items()) if k in facts.put and facts.there(h)]
+    while node.parent is not None:
+        node = node.parent
+    made = scenes()
+    return list(next((s for s in made if s.core.root is node), made[-1])._handles) if made else []
+
+
+def now(values, what: str, later: float = 0.0, instead: Mapping | None = None) -> np.ndarray:
+    """Expressions as numbers: at the line of the script that asks, else as the film begins. `later`: what goes by the time is so many seconds on.
+    `instead`: other numbers of what some of their reads give."""
     from palladion.ir.diagnostics import DiagnosticError
     from palladion.timeline.script_state import CODE, _ValueUnknown
 
     state = _script()
     ev = _reader()(what, state)
+    ev.later = later
+    ev.instead = instead or {}
     a = np.asarray(values, dtype=object)
     try:
         with np.errstate(all="ignore"):
@@ -43,6 +60,31 @@ def now(values, what: str) -> np.ndarray:
         raise ValueError(f"{what} depends on itself: what it follows follows it in turn, as two hands do that are each put on the other. Put one where "
                          "both are to be, `{\"at\": (x, y)}`, and the other on that one") from None
     return np.array(out, dtype=float).reshape(a.shape)
+
+
+_LINE: list = [None]
+
+
+@contextlib.contextmanager
+def at_one_line():
+    """While an act is worked out the script stands at one line, and what is read of others there is read once (`once`)."""
+    before, _LINE[0] = _LINE[0], {} if _LINE[0] is None else _LINE[0]
+    try:
+        yield
+    finally:
+        _LINE[0] = before
+
+
+def once(key, make):
+    """What `make()` gives, kept for as long as the script stands at this line where that is known (`at_one_line`), for what others are being asked meanwhile."""
+    if (kept := _LINE[0]) is None:
+        return make()
+    from . import holding
+
+    key = key, tuple((h.nth, h.bare, *map(str, h.asked)) for h in sorted(holding._HELD, key=lambda h: h.nth) if h.bare or h.asked) if holding._ANY[0] else ()
+    if key not in kept:
+        kept[key] = make(), make  # which holds on to what the key names by its id
+    return kept[key][0]
 
 
 def is_scene(node) -> bool:
@@ -80,19 +122,28 @@ def _reader():
             self.state = state
 
         instead: Mapping = {}
+        later = 0.0
 
         def value(self, e, frame):
             if self.state is None and e.op in (X.Op.Time, X.SINCE):  # nothing has begun yet
-                return np.float64(self.instead.get("time", 0.0))
-            return super().value(e, frame)
+                return np.float64(self.instead.get("time", self.later))
+            v = super().value(e, frame)
+            return v + self.later if e.op == X.Op.Time else v
 
         def _read(self, target, frame):
             if target in self.instead:
                 return np.float64(self.instead[target])
             if target.channel == "property" and "_at_rest" in target.node.__dict__:
                 return np.float64(target.node._at_rest[target.component])
+            if target.channel == "property" and "_says_now" in target.node.__dict__:  # what the film finds out frame by frame, as the script has it
+                return np.float64(target.node._says_now()[target.component])
             if target.channel == "property":
                 return super()._read(target, frame)
+            if target.channel == "rig_number":  # what a solid figure's rig says of a part of it (`figures.stage`)
+                said = self.__dict__.setdefault("rigs", {})
+                if (of := (id(target.node), target.component // 13)) not in said:
+                    said[of] = target.node._figure()._numbers_now(of[1])
+                return np.float64(said[of][target.component % 13])
             from palladion.mobject.plain_reads import _box_component
             from palladion.timeline.settled import _world
 
@@ -125,6 +176,19 @@ def write(node, prop: str, value) -> None:
         node._follows = True
     for n in both(node):
         setattr(n, prop, value)
+
+
+def held(kept: ValueTracker, comes: ValueTracker):
+    """What `hold` has `comes` come to, one value for all of a frame's exposure: for what is there or is not."""
+    # A film's first frame is where a step begins and is not stepped to: there it is what it comes to.
+    return X.where(kept.node.read("value", 1) > .5, kept.node.read("value", 0), comes.node.read("value", 0))
+
+
+def hold(kept: ValueTracker, comes: ValueTracker, value) -> None:
+    from palladion.timeline.stepped import Stepped
+
+    write(comes.node, "value", (value, 0.0))
+    kept.node._stepped = Stepped(lambda dt, n=kept.node, of=comes.node: [(n, lambda _: (of.read("value", 0), 1.0))], hold=True)
 
 
 def by_itself(value, at_rest: float) -> ValueTracker:
@@ -174,6 +238,17 @@ def current_value(t: ValueTracker):
     """What a value is at this line, a number or what it follows."""
     state = _script()
     return (t if state is None else state.state(t)).node.base("value")[0]
+
+
+def pose_known(figure) -> None:
+    """Refuses to read how a figure stands at a line of the script where an act before it has left that unknown."""
+    from palladion.ir.diagnostics import DiagnosticError
+    from palladion.timeline.script_state import CODE, _where, _written
+
+    state = _script()
+    if state is not None and (mark := state.pose_unknown(figure)) is not None:
+        raise DiagnosticError(CODE, f"how {figure!r} stands isn't known at this line of the script: the {_written(mark.item)} at {_where(getattr(mark.item, 'site', None))} "
+                              f"{mark.why}. {mark.remedy}".rstrip(), *X.call_site())
 
 
 def leaves_of(values) -> dict:

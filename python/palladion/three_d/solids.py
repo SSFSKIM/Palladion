@@ -21,6 +21,7 @@ from palladion import expr as X
 from palladion.core import Group, Surface
 from palladion.core.nodes import FILL_RULES
 from palladion.expr import call_site
+from palladion.ir import schema_fb as fb
 from palladion.mobject.frame import Hull, add, direction_turn, is_live, map_live, matrix_quaternion, mul
 from palladion.mobject.owner import Owner
 from palladion.mobject.values import as_point, fold, is_expr, point
@@ -115,7 +116,7 @@ class Solid(_Closed):
 
     def __init__(self, shape, *, place=(0., 0., 0.), turn=(0., 0., 0., 1.), size=(1., 1., 1.), color=None, default=BLUE,
                  opacity=None, metalness=0.0, roughness=0.5, normal=None, occlusion=None, material=None,
-                 casts_shadows: bool = True, double_sided: bool | None = None, glow=None, key: str | None = None):
+                 casts_shadows: bool = True, double_sided: bool | None = None, glow=None, unlit: bool = False, key: str | None = None):
         what = type(self).__name__
         node = Surface(mesh=shape.mesh, uvs=shape.uvs, closed=True, casts_shadows=casts_shadows, key=key, type_name=what.lstrip("_"))
         _state_sides(node, double_sided)
@@ -128,6 +129,8 @@ class Solid(_Closed):
         super().__init__(node)
         self._closes = shape.closes
         self._first_effects(None, glow)
+        if unlit:  # its colour is what is shown, whatever the light and the look
+            node.domain = fb.RadiometricDomain.DisplayReferred
 
 
 class Sphere(Solid):

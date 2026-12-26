@@ -42,7 +42,9 @@
 #include "palladion/eval/copies.h"
 #include "palladion/eval/tables.h"
 #include "palladion/eval/trail.h"
+#include "form_ground.h"
 #include "palladion/ir/footage.h"
+#include "rigs.h"
 
 namespace palladion::eval {
 
@@ -293,6 +295,18 @@ struct PaintPrep {
     EvaluatedPaint::FormLight light;
     double strength = 1, power = 1;
   };
+  /// What shades a FormPaint, but for its user.
+  struct CasterPrep {
+    std::uint32_t node = 0, form = 0xFFFFFFFFu;  // 0xFFFFFFFF: that of its fill as it is drawn
+    std::shared_ptr<const std::vector<EvaluatedPaint::FormPiece>> pieces;  // of `form`
+    double raise = 0;
+    std::int32_t common = -1;  // the nearest node that is it or the user or above, and holds the other; -1 for none
+    bool apart = false, placed = false;  // as a LightPrep's, and as below
+    bool filled = false;                 // its fill's opacity counts
+    bool lies = false;                   // on `ground`
+  };
+  std::vector<CasterPrep> casters;
+  std::shared_ptr<const Ground> ground;  // where one of them lies on it
   std::uint32_t form = 0xFFFFFFFFu;  // a FormPaint's Form
   std::vector<LightPrep> lights;
   EvaluatedPaint::Form lit;          // its pieces and its strokes
@@ -306,6 +320,7 @@ struct PaintPrep {
   std::uint32_t seen_from = kHere;   // TimeDomain::seen_from, of all that it takes from elsewhere (each_taken)
   bool further_in = false;           // and TimeDomain::further_in
   EvaluatedPaint::Grain grain;       // a gradient's, but for its strength
+  bool boxed() const { return box || !casters.empty(); }
 };
 
 /// A path's Edge, prepared, with what of it no instant changes.
@@ -547,6 +562,8 @@ struct NodePrep : SourcePrep {
     Bounds box(double along) const;
   };
   std::shared_ptr<const ShapePrep> shape;
+  std::shared_ptr<const RigPrep> rig;    // of a Rig
+  std::shared_ptr<const SkinPrep> skin;  // of a surface that one bends
   std::uint32_t shape_value = kNone;  // which of its values its colour by value follows
   /// A Surface coloured by value (package.fbs ColorBy), its range found where the build found it.
   struct ColorByPrep {
@@ -639,7 +656,7 @@ struct NodePrep : SourcePrep {
     return any_source([](const SourcePrep& s) { return bool(s.curve); });
   }
   bool source_timed() const {
-    return any_source([](const SourcePrep& s) { return s.timed(); });
+    return any_source([](const SourcePrep& s) { return s.timed(); }) || (skin && skin->rig->timed);
   }
   /// The points a box read or a capture takes of its path resource at that instant: none at the
   /// empty choice, nor for a slot's entry that is placed (its geometry is the placed path).
@@ -734,7 +751,12 @@ struct NodePrep : SourcePrep {
   bool pictured = false, sourced = false, whole = false;
   bool layered = false;   // it has entries in Node.world (LayerPrep)
   bool in_layer = false;  // it or a node above it has
+  /// Whether a paint asks for the node's box: one that lies in it, or a form that is shaded only by what comes near, for which that of its
+  /// control points will do.
   bool in_paint_box() const {
+    return any_paint([](const PaintPrep& use) { return use.boxed(); });
+  }
+  bool lies_in_box() const {
     return any_paint([](const PaintPrep& use) { return use.box; });
   }
   S::BlendMode blend = S::BlendMode::Normal;
@@ -812,7 +834,7 @@ template <class Any>
 bool gradient_follows(const NodePrep& p, bool geometry, Any&& any) {
   bool follows = geometry && p.repaints();
   p.each_paint([&](const NodePrep::PaintPrep& use) {
-    follows = follows || (use.box && geometry);
+    follows = follows || (use.boxed() && geometry);
     if (use.seen_from != kHere) return;  // at the user's own time alone, whatever becomes of it in the scene (own_time.h)
     follows = follows ||
               any(use.node, use.image || use.soft ? std::span<const S::PropertyId>(kImageProps) : std::span<const S::PropertyId>(kGradientProps)) ||
@@ -851,6 +873,19 @@ void each_taken(const std::vector<NodePrep>& nodes, std::uint32_t user, const Pa
       values(l.node, Ids(kLightProps)), values(l.lamp, Ids(kLampProps));
       for (const std::uint32_t s : l.stops) values(s, Ids(kStopProps));
       lies(l.lamp, l.apart ? -1 : l.common, l.apart);
+    }
+    for (const PaintPrep::CasterPrep& c : use.casters) {
+      constexpr S::PropertyId fades[] = {S::PropertyId::Opacity, S::PropertyId::Visible, S::PropertyId::LayerOpacity, S::PropertyId::Brightness};
+      constexpr S::PropertyId choice[] = {S::PropertyId::Choice};
+      lies(c.node, c.apart ? -1 : c.common, c.apart);
+      for (std::int32_t m = std::int32_t(c.node); m != c.common && !c.placed; m = nodes[std::size_t(m)].parent) values(std::uint32_t(m), Ids(fades));
+      values(c.node, Ids(choice));
+      if (c.lies) points(use.ground->form);
+      if (c.pieces) points(c.form);
+      else nodes[c.node].any_source([&](const SourcePrep& s) {
+        if (s.fill_paint && s.fill_paint->form != 0xFFFFFFFFu) points(s.fill_paint->form);
+        return false;
+      });
     }
     if (use.base) each_taken(nodes, user, *use.base, values, points, place);
     return;
@@ -1172,7 +1207,8 @@ struct SceneEvaluator::Impl {
   S::Look look = S::Look::Film;
   std::array<double, 2> frame_size{};
   double curve_tolerance = 0;                             // frame units (scene.cpp)
-  std::map<ir::Hash, std::vector<std::uint8_t>> derived;  // kernels
+  std::map<ir::Hash, std::vector<std::uint8_t>> derived;  // kernels, and skins whose faces are divided with their meshes
+  std::map<ir::Hash, OpenedSkin> skins;                   // by the package's
   std::array<bool, kPropertyCount> active{};               // properties evaluation computes (scene.cpp)
   bool blends = false;  // some node's blend is not Normal
   /// The nodes that are a picture, a clip or a mask, or may stand beside another, ascending; per node the innermost of
@@ -1268,6 +1304,9 @@ struct SceneEvaluator::Impl {
   /// The reads that share one computation, by (node, channel, frame): a box's (one subtree
   /// walk serves them all), and a World read's in a frame (one product of locals).
   std::map<std::tuple<std::uint32_t, S::ReadChannel, std::uint32_t>, std::vector<std::uint32_t>> read_groups;
+  /// Of the reads of rigs' numbers: what their inputs read, and what of the rig's program gives each (by read; empty without any).
+  std::vector<std::vector<std::uint32_t>> rig_reads;
+  std::vector<std::shared_ptr<const RigPartOf>> rig_parts;
   std::vector<std::vector<std::uint32_t>> children;
 
   // Captures (captures.h): the clips with the read graph's steps, and each of its
@@ -1351,6 +1390,15 @@ struct SceneEvaluator::Impl {
     std::array<double, 3> at;
     double unit = 1;
   };
+  /// How `caster`'s space lies in that of `part`, under `common` as a lamp_in's: its map, and how high its origin stands over it.
+  /// NaN as there.
+  struct CasterIn {
+    std::array<double, 6> place{};
+    double height = 0;
+  };
+  CasterIn caster_in(std::uint32_t caster, std::uint32_t part, std::optional<std::int32_t> common, const StepScene& scene) const;
+  /// The two under `common`, or, without one, each as `lying` has it.
+  std::optional<std::array<Lying, 2>> two_of(std::uint32_t n, std::uint32_t part, std::optional<std::int32_t> common, const StepScene& scene) const;
   LampIn lamp_in(std::uint32_t lamp, bool far, std::uint32_t part, std::optional<std::int32_t> common, const StepScene& scene) const;
   /// A Seen read: `node`'s map from the layout to the frame, and how far ahead of the eye it stands. NaN where the frame
   /// could not show it.
@@ -1633,6 +1681,8 @@ struct SceneEvaluator::Impl {
   /// does not declare (the external step stage, step_bake.h) is taken through this, as
   /// take_reads takes a declared one.
   double read_value(const ReadEntry& e, const StepScene& scene, const Activation& activation) const;
+  /// Read `r`'s number of a rig, what its inputs read having been taken.
+  double rig_number(std::uint32_t r, const StepScene& scene) const;
   /// The base value of node `node`'s `property` at `t`: what holds where no clip of its track
   /// is in force or held, and what a clip that starts from the current value with no
   /// predecessor starts from. A Morph's fill and stroke (C3 AD15): its bake's at the progress

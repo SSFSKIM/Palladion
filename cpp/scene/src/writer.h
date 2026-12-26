@@ -622,6 +622,7 @@ class Writer {
   struct Shape3 {  // likewise of one whose points are data over time: where it stands along its samples
     std::uint32_t node = 0, run = 0, draw = 0;
     std::vector<double> along;
+    std::vector<std::shared_ptr<const std::vector<float>>> bent;  // or, of one that a rig bends, by what
   };
   std::vector<Shape3> shapes3_;
   std::vector<Rows3> rows3_;  // of the frame's own draws

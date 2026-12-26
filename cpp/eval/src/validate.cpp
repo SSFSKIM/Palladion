@@ -34,6 +34,7 @@
 #include "palladion/eval/trail.h"
 #include "palladion/ir/schema.h"
 #include "own_time.h"
+#include "rigs.h"
 
 namespace palladion::eval {
 
@@ -491,7 +492,8 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     case schema::PropertyId::LampReach: return kind != schema::NodeKind::FormLamp;
     case schema::PropertyId::LightGain: return kind != schema::NodeKind::FormLamp && kind != schema::NodeKind::FormLight;
     case schema::PropertyId::LightAt:
-    case schema::PropertyId::LightSoftness: return kind != schema::NodeKind::FormLight;
+    case schema::PropertyId::LightSoftness:
+    case schema::PropertyId::LightShadowed: return kind != schema::NodeKind::FormLight;
     case schema::PropertyId::Strength: return kind != schema::NodeKind::Density && kind != schema::NodeKind::Pin && kind != schema::NodeKind::Vent;
     case schema::PropertyId::Velocity: return kind != schema::NodeKind::Wind && kind != schema::NodeKind::Vent;
     case schema::PropertyId::Heat:
@@ -588,7 +590,7 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
              id == P::FieldWeight ? " is a FieldSet's" : " is a FieldPaint's", "");
       continue;
     }
-    if (id == P::FormMelt || id == P::LampReach || id == P::LightGain || id == P::LightAt || id == P::LightSoftness || id == P::Shade) {
+    if (id == P::FormMelt || id == P::LampReach || id == P::LightGain || id == P::LightAt || id == P::LightSoftness || id == P::LightShadowed || id == P::Shade) {
       refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name),
              id == P::FormMelt    ? " is a Form's"
              : id == P::LampReach ? " is a FormLamp's"
@@ -905,6 +907,7 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       if (!finite({p->stroke_reach(), p->stroke_share()}) || (p->stroke_reach() > 0) != (p->strokes() != nullptr) || p->stroke_reach() < 0 ||
           !(p->stroke_share() >= 0 && p->stroke_share() <= 1))
         bad("has strokes without a reach, a reach without strokes, or a share of them outside 0 to 1");
+      if (!(p->torn() >= 0 && p->torn() <= 1) || (p->torn() != 0 && !p->strokes())) bad("has borders torn by a number outside 0 to 1, or without strokes");
       if (p->strokes()) check_image(i, p->strokes(), "'s strokes' image");
       if (!(p->shade_sheen() >= 0 && std::isfinite(p->shade_sheen()))) bad("has a sheen that is below 0 or not finite");
       if (const schema::PaintUse* base = p->base()) {
@@ -915,6 +918,18 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
         const auto* m = base->place() ? base->place()->m() : nullptr;
         if (m && !std::all_of(m->begin(), m->end(), [](double v) { return std::isfinite(v); })) bad("has a base whose place holds a number that is not finite");
       }
+      if (!finite({p->shadow_reach(), p->shadow_softness(), p->shadow_lift(), p->shadow_spread()}) || p->shadow_reach() < 0 || p->shadow_softness() < 0 || p->shadow_spread() < 0)
+        bad("has a shadow whose reach, softness or spread is below 0, or a number that is not finite");
+      for (std::uint32_t k = 0; p->casters() && k < p->casters()->size(); ++k) {
+        const schema::FormCaster& c = *p->casters()->Get(k);
+        const std::string by = "is shadowed by " + named(c.node());
+        if (c.node() >= count || !shows_in_2d(kind(c.node()))) bad(by + ", which draws nothing in 2D");
+        else if (c.form() != kNone && (c.form() >= count || kind(c.form()) != K::Form)) bad(by + " with " + named(c.form()) + ", which is no Form");
+        else if (c.form() == kNone && fill_forms(*comp, *nodes->Get(c.node())).empty()) bad(by + ", which no form paints, and with no form of its own");
+        if (c.filled() && c.node() < count && kind(c.node()) != K::Path2D) bad(by + " as far as its fill is there, and that is no path");
+        if (!std::isfinite(c.raise())) bad(by + ", raised by a number that is not finite");
+      }
+      if (p->ground() != kNone && (p->ground() >= count || kind(p->ground()) != K::Form)) bad("has " + named(p->ground()) + " for its ground, which is no Form");
     }
     if (const schema::FormLight* l = n.kind_as_FormLight()) {
       if (l->lamp() >= count || kind(l->lamp()) != K::FormLamp) bad("comes from " + named(l->lamp()) + ", which is no FormLamp");
@@ -2707,6 +2722,7 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       case schema::NodeKind::Vent:
       case schema::NodeKind::Bake:
       case schema::NodeKind::Footage:
+      case schema::NodeKind::Rig:
       case schema::NodeKind::FlexContainer:
       case schema::NodeKind::GridContainer:
         break;
@@ -3206,6 +3222,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   members = check_places(pkg, diagnostics) && members;
   members = check_colors(pkg, diagnostics) && members;
   members = check_shapes(pkg, diagnostics) && members;
+  members = check_rigs(pkg, diagnostics) && members;
   members = check_maps(pkg, diagnostics) && members;
   members = check_not_drawn_yet(pkg, diagnostics) && members;
   members = check_lights(pkg, diagnostics) && members;

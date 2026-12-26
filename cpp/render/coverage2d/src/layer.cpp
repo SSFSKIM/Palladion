@@ -152,11 +152,15 @@ LayerInput LayerData::lay_out(const LayerName& name, const std::shared_ptr<const
       if (window)  // with a tile around it, whose cells the borders are
         drawn = {window->skip_x - (window->skip_x != 0), window->skip_y - (window->skip_y != 0), std::min(window->skip_x + window->across + 1, place->drawn_across),
                  std::min(window->skip_y + window->down + 1, place->drawn_down)};
-      upload = bin::build(*cells_frame(job, resources), 0, int(job.width), int(job.height), resources, tier0::kFlattenTolerance, paths, true, soft, nullptr,
+      const auto frame = cells_frame(job, resources);
+      facts->draws = uint32_t(frame->overlay[0]->draws.size());
+      upload = bin::build(*frame, 0, int(job.width), int(job.height), resources, tier0::kFlattenTolerance, paths, true, soft, nullptr,
                           nullptr, false, drawn);
     }
     facts->packed = (known && known->packed) || !upload || upload.paints.places.size() > parts::kMostPlaces;
     if (facts->packed) {
+      if (known && known->packed) facts->refusal = known->refusal, facts->draws = known->draws;
+      else facts->refusal = !upload ? upload.refusal : "pictures";
       upload = {};
       if (!window) out.words = cells.words(name, content, resources), facts->words = uint32_t(out.words->size() - place->first());
     } else {

@@ -26,8 +26,8 @@ from palladion.timeline.animation import Change
 from .parts import as_it_goes
 from .places import Follow, is_place
 from .points import Place
-from .pose import Controls, Pose
-from .reads import Pair, all_captured, current_value, now, place_of, taken
+from .pose import Controls, Pose, act
+from .reads import Pair, all_captured, current_value, now, pose_known, place_of, taken
 from .sheet import Nets, Sheet
 from .skeleton import _list, _near
 
@@ -35,34 +35,25 @@ _IN_CALL = False  # this module's hint that a stepped bake's call is active (`st
 _stepping.register(globals())
 
 
-class Posed(Layer):
-    """A layer with named points (`_places`) and controls (`_controls`)."""
+class Posable(Mobject):
+    """What has controls (`_controls`) that poses speak of, each a value of its own from when something is first said of it. What it shows
+    follows from them (`_write_out`); an act and `.animate` move the values."""
 
     #: What it keeps of what has been said of it, by the names of its attributes: a copy made after a play takes these of it, and
     #: their values as they then are.
-    _KEPT = ("trackers", "_said", "_hands", "_places")
-
-    _TYPE = "Posed"
+    _KEPT: tuple = ("trackers", "_said")
     _SETS_VALUES = True  # what an `.animate` of it says may be of its values alone
     _unsettled = True
+    #: How an act goes through its poses unless it says otherwise (`pose.act`).
+    _ACTS = {"overlap": .06, "push": 1.0}
 
-    def _begin(self, controls: Controls) -> None:
-        """Before the layer is made, which asks for its members."""
+    def _speaks(self, controls: Controls) -> None:
+        """Before it is made, which asks for its members."""
         self._controls = controls
         self._said: dict = {}  # a control's value, for those something has been said of
-        self._places: dict[str, Place] = {}
-        #: A point's reach: how much, and its goals, each a place of the scene that follows something or None, its share, and the
-        #: value that keeps a plain place.
-        self._hands: dict[str, tuple] = {}
-        self._nets = Nets()  # under what it bends
-
-    def _made(self, key) -> GroupNode:
-        node = GroupNode(key=key, type_name=self._TYPE)
-        node.isolate = True
-        return node
 
     @property
-    def _itself(self) -> "Posed":
+    def _itself(self) -> "Posable":
         """The object, of a view of it in an `.animate` chain: what it keeps is kept there."""
         return self.__dict__.get("_real", self)
 
@@ -72,38 +63,7 @@ class Posed(Layer):
 
     _relief = None  # how much higher it is, in light, at places of its drawing than its outline swelled: points x 2 to a number each
 
-    def _swells(self, path) -> bool:
-        """Whether a path of it is rounded by itself, in light, on the body it belongs to."""
-        return True
-
-    # What bends the paths of it, for light and for paints on them (`sheet`).
-    def _lies(self, how) -> tuple:
-        """Of what is bent by `how` (`parts.Bent`): the body it belongs to, and the name of the way it is bent."""
-        return how, how
-
-    def _sheet(self, name) -> Sheet:
-        raise NotImplementedError
-
-    def _bind(self) -> None:
-        for j in self._places.values():
-            j._rig = j._parents[id(self)] = j.node._figure = weakref.ref(self)
-
-    def _as_it_goes(self, h, dst, src_side: tuple, dst_side: tuple) -> tuple:
-        return as_it_goes(self, h, dst, src_side, dst_side)
-
-    def _placed_members(self) -> list:
-        return [*super()._placed_members(), *self.__dict__.get("_places", {}).values()]
-
-    def _copied(self) -> None:
-        super()._copied()
-        if SHADOW[0]:  # it stands for the object where the script is, and what it says is read from the object's own values
-            for j in self._places.values():
-                j._parents[id(self)] = weakref.ref(self)
-            return
-        self._bind()
-        self._unsettled = True
-
-    def _copied_late(self, new: "Posed", memo: dict) -> None:
+    def _copied_late(self, new: "Posable", memo: dict) -> None:
         """`new` was copied from the account of the film that the plays before this line keep, begun at the first of them: what
         has been said of this one since is this one's to tell. Its values are in `memo`, as they now are."""
         for name in self._KEPT:
@@ -147,7 +107,6 @@ class Posed(Layer):
     def _outlined(self) -> None:
         """Has the outlines that it bends worked out, for who reads them and before a copy of it is made, which shares them."""
 
-    # -- its pose ------------------------------------------------------------------------
     def pose(self, says: Mapping | str | None = None, **more) -> Pose:
         return self._controls.pose(says, self._itself, **more)
 
@@ -157,18 +116,15 @@ class Posed(Layer):
         return Pose(self._controls.rest, self._controls, self._itself)
 
     def get_pose(self) -> Pose:
-        """The pose at this line, every control in numbers, and of the hands that are at places where these are."""
-        rest, said = self.rest, [c for c in self._all_said() if is_place(c[1])]
-        points = [(n, on[1]) for n, on in said if on[0] == "on"]
-        places = [*said, *((n, w) for n, what in said if what == "reach" for w in ("at x", "at y")), *((n, (w, p)) for n, p in points for w in ("by x", "by y"))]
-        whole = self._pose_of(dict.fromkeys((*rest, *places)))
-        return Pose({c: v for c, v in whole.items() if c in rest or whole[c[0], "reach"]}, self._controls, self._itself)
+        """The pose at this line, every control in numbers."""
+        return self._pose_of(dict.fromkeys((*self.rest, *self._all_said())))
 
     def _pose_of(self, controls) -> Pose:
         """What some of the controls are at this line."""
-        at, all_said = self._controls.value_at_rest, self._all_said()
+        at, all_said = self._at_rest, self._all_said()
         out, said = {c: at(c) for c in controls}, {c: v for c, v in all_said.items() if c in controls}
         if said:
+            pose_known(self._itself)
             out |= dict(zip(said, now([current_value(v) for v in said.values()], "the pose").tolist()))
         return Pose(self._whole_pose(out), self._controls, self._itself)
 
@@ -212,61 +168,40 @@ class Posed(Layer):
         said = self._all_said()
         says = self._placed_whole(says)
         for c, v in says.items():
-            if self._has(c) and (c in said or isinstance(v, X.Expr) or v != self._controls.value_at_rest(c)):
+            if self._has(c) and (c in said or isinstance(v, X.Expr) or v != self._at_rest(c)):
                 self._edit(self, c, lambda _, v=v: v)
         return self
 
     def _placed_whole(self, pose: Pose) -> Mapping:
-        """The pose with all that says where its hands are: on none of the points they have been on and it doesn't name."""
-        hands = {c[0] for c, v in pose.items() if c[1] == "reach" and v}
-        return {**{c: 0.0 for c in self._all_said() if c[0] in hands and c[1][0] == "on"}, **pose}
+        """The pose with all that follows from what it says for controls that it doesn't name."""
+        return pose
 
-    def _placing(self, name: str) -> tuple | None:
-        """Where poses have a hand or a mark, in its own coordinates, and how much; None where none has said."""
-        said = self._said
-        if (name, "reach") not in said:
-            return None
+    # What an act asks of it.
+    def _starts(self, poses: Sequence[Pose]) -> Pose:
+        """Where it stands at this line, of all that an act of these poses may move."""
+        hands = {c[0] for p in poses for c, v in p.items() if c[1] == "reach" and v}
+        return self._pose_of({c for p in poses for c in p} | {c for c in self._all_said() if c[0] in hands and is_place(c[1])})
 
-        def read(*what):
-            c = name, what if len(what) > 1 else what[0]
-            return said[c].node.read("value", 0) if c in said else 0.0
+    def _elsewhere(self, start: Pose, poses: Sequence[Pose]) -> Pose | None:
+        """Where the script has come to the act and it stands elsewhere than at `start`: where it stands."""
+        stands = self._starts(poses)
+        return stands if any(abs(v - start.get(c, self._at_rest(c))) > 1e-9 for c, v in stands.items()) else None
 
-        to = plain = self._inwards((read("at x"), read("at y")), captured=False, live=True)
-        for on in (c[1][1] for c in said if c[0] == name and c[1][0] == "on"):
-            dx, dy = read("by x", on), read("by y", on)
-            if isinstance(on, Follow):
-                there = self._inwards((on.point[0] + dx, on.point[1] + dy), captured=False)
-            else:
-                node = self._places[on].node
-                (x, y), (c, s) = (node.read("translation", i) for i in (0, 1)), self._way_of(on)
-                there = x + c * dx - s * dy, y + s * dx + c * dy
-            to = tuple(v + (b - a) * read("on", on) for v, a, b in zip(to, plain, there))  # the plain place has what the points leave of 1
-        return to, read("reach")
+    def _ways_through(self, keys: Mapping[float, Pose], start: Pose, **how) -> dict:
+        """Each control's way through the poses at their seconds (`pose.act`)."""
+        return act(keys, start, **how)
 
-    def _unknown(self, name):
-        raise KeyError(f"{name!r} is none of its points; there are {_list(self._places)}")
+    def _by_order(self) -> dict:
+        """What an act keeps for `_ways_through` of when it is played beside others (`figures.holding.When`)."""
+        return {}
+
+    def _value_of(self, way, t) -> X.Expr | None:
+        """What a way comes to at the second `t`, for one that says it as an expression."""
+        return None
 
     def _round(self, name: str) -> tuple | None:
         """The place in the scene round which a hand goes in arcs; None for what hangs on no limb."""
         return None
-
-    def _way_of(self, name: str) -> tuple:
-        """The cosine and the sine of how what lies on one of its points is turned."""
-        return 1.0, 0.0
-
-    def _may_be_on(self, name: str, on: str) -> None:
-        """Raises where a point of it can't be put on another, which goes with it."""
-
-    def _recorded(self, builder, changes: list) -> list:
-        """`.animate.set_pose` of a hand at a place: one that was at none goes there from where its limb had it."""
-        said = self._itself._said
-        places = {id(t.node): c[0] for c, t in said.items() if is_place(c[1]) and c[1] != "reach"}
-        for i, c in enumerate(changes):
-            if name := places.get(id(c.node)):
-                much = said[name, "reach"].node.read("value", 0, captured=True)
-                changes[i] = Change(c.node, c.prop, lambda p, cur, end=c.destination, much=much: (X.where(much > 0.0, cur[0] + (end[0] - cur[0]) * builder.alpha(p), end[0]), 0.0),
-                                    destination=c.destination)
-        return changes
 
     def _mine(self, pose: Pose) -> None:
         if pose.of is not self._controls:
@@ -276,18 +211,20 @@ class Posed(Layer):
         """Whether the control has a value of its own, or what it says follows from the others."""
         return True
 
+    def _at_rest(self, control) -> float:
+        """What a control is before anything is said of it."""
+        return self._controls.value_at_rest(control)
+
+    def _may_have(self, control) -> None:
+        """Raises where a control can't be said of it."""
+
     def _value(self, control) -> ValueTracker:
         """The value of a control, from the first time something is said of it."""
         self = self._itself
         got = self._said.get(control)
         if got is None:
-            if control[1] == "reach":
-                self._may_reach(control[0])
-            elif control[1][0] == "on" and isinstance(control[1][1], str):
-                if control[1][1] not in self._places:
-                    self._unknown(control[1][1])
-                self._may_be_on(control[0], control[1][1])
-            got = self._said[control] = self._own(ValueTracker(self._controls.value_at_rest(control)))
+            self._may_have(control)
+            got = self._said[control] = self._own(ValueTracker(self._at_rest(control)))
             got.node._called = repr(self), " ".join(str(w) for w in (control[0], control[1] if isinstance(control[1], str) else control[1][-1]))
             self._unsettled = True
         return got
@@ -307,6 +244,140 @@ class Posed(Layer):
             t.set_value(how(t.get_value()))
         else:
             t.set_value(how(fold(t.node.base("value")[0])) if not taken() else how(float(now([t.get_value()], "its value")[0])))
+
+
+class Posed(Posable, Layer):
+    """A layer with named points (`_places`) and controls (`_controls`)."""
+
+    _KEPT = (*Posable._KEPT, "_hands", "_places")
+    _TYPE = "Posed"
+
+    def _begin(self, controls: Controls) -> None:
+        """Before the layer is made, which asks for its members."""
+        self._speaks(controls)
+        self._places: dict[str, Place] = {}
+        #: A point's reach: how much, and its goals, each a place of the scene that follows something or None, its share, and the
+        #: value that keeps a plain place.
+        self._hands: dict[str, tuple] = {}
+        self._nets = Nets()  # under what it bends
+
+    def _made(self, key) -> GroupNode:
+        node = GroupNode(key=key, type_name=self._TYPE)
+        node.isolate = True
+        return node
+
+    def _swells(self, path) -> bool:
+        """Whether a path of it is rounded by itself, in light, on the body it belongs to."""
+        return True
+
+    def _throws(self, path) -> bool:
+        """Whether a path of it throws a shadow, in light. What throws none is a body by itself."""
+        return True
+
+    def _stuff(self, path) -> str | None:
+        """What a path of it is, for light on it that isn't told: one of `light.STUFFS`."""
+        return None
+
+    # What bends the paths of it, for light and for paints on them (`sheet`).
+    def _lies(self, how) -> tuple:
+        """Of what is bent by `how` (`parts.Bent`): the body it belongs to, and the name of the way it is bent."""
+        return how, how
+
+    def _sheet(self, name) -> Sheet:
+        raise NotImplementedError
+
+    @property
+    def bends_by_sheet(self) -> bool:
+        """Whether its outlines go as its sheets do to the last bit, and not about so."""
+        return True
+
+    def _bind(self) -> None:
+        for j in self._places.values():
+            j._rig = j._parents[id(self)] = j.node._figure = weakref.ref(self)
+
+    def _as_it_goes(self, h, dst, src_side: tuple, dst_side: tuple) -> tuple:
+        return as_it_goes(self, h, dst, src_side, dst_side)
+
+    def _placed_members(self) -> list:
+        return [*super()._placed_members(), *self.__dict__.get("_places", {}).values()]
+
+    def _copied(self) -> None:
+        super()._copied()
+        if SHADOW[0]:  # it stands for the object where the script is, and what it says is read from the object's own values
+            for j in self._places.values():
+                j._parents[id(self)] = weakref.ref(self)
+            return
+        self._bind()
+        self._unsettled = True
+
+    # -- its pose ------------------------------------------------------------------------
+    def get_pose(self) -> Pose:
+        """The pose at this line, every control in numbers, and of the hands that are at places where these are."""
+        rest, said = self.rest, [c for c in self._all_said() if is_place(c[1]) and "has" not in (c[1], c[1][0]) and c[1] != "level"]
+        points = [(n, on[1]) for n, on in said if on[0] == "on"]
+        places = [*said, *((n, w) for n, what in said if what == "reach" for w in ("at x", "at y")), *((n, (w, p)) for n, p in points for w in ("by x", "by y"))]
+        whole = self._pose_of(dict.fromkeys((*rest, *places)))
+        return Pose({c: v for c, v in whole.items() if c in rest or whole[c[0], "reach"]}, self._controls, self._itself)
+
+    def _placed_whole(self, pose: Pose) -> Mapping:
+        """The pose with all that says where its hands are: on none of the points they have been on and it doesn't name."""
+        hands = {c[0] for c, v in pose.items() if c[1] == "reach" and v}
+        return {**{c: 0.0 for c in self._all_said() if c[0] in hands and c[1][0] == "on"}, **pose}
+
+    def _placing(self, name: str) -> tuple | None:
+        """Where poses have a hand or a mark, in its own coordinates, and how much; None where none has said."""
+        said = self._said
+        if (name, "reach") not in said:
+            return None
+
+        def read(*what):
+            c = name, what if len(what) > 1 else what[0]
+            return said[c].node.read("value", 0) if c in said else 0.0
+
+        to = plain = self._placed_at(name, None, (read("at x"), read("at y")), read)
+        for on in (c[1][1] for c in said if c[0] == name and c[1][0] == "on"):
+            there = self._placed_at(name, on, (read("by x", on), read("by y", on)), read)
+            to = tuple(v + (b - a) * read("on", on) for v, a, b in zip(to, plain, there))  # the plain place has what the points leave of 1
+        return to, read("reach")
+
+    def _placed_at(self, name: str, on, by: tuple, read) -> tuple:
+        """Where a hand that is put on something goes, in its own coordinates: so far `by` a point, or, `on` None, at that place of the scene."""
+        if on is None:
+            return self._inwards(by, captured=False, live=True)
+        if isinstance(on, Follow):
+            return self._inwards((on.point[0] + by[0], on.point[1] + by[1]), captured=False)
+        node = self._places[on].node
+        (x, y), (c, s) = (node.read("translation", i) for i in (0, 1)), self._way_of(on)
+        return x + c * by[0] - s * by[1], y + s * by[0] + c * by[1]
+
+    def _unknown(self, name):
+        raise KeyError(f"{name!r} is none of its points; there are {_list(self._places)}")
+
+    def _way_of(self, name: str) -> tuple:
+        """The cosine and the sine of how what lies on one of its points is turned."""
+        return 1.0, 0.0
+
+    def _may_have(self, control) -> None:
+        if control[1] == "reach":
+            self._may_reach(control[0])
+        elif control[1][0] == "on" and isinstance(control[1][1], str):
+            if control[1][1] not in self._places:
+                self._unknown(control[1][1])
+            self._may_be_on(control[0], control[1][1])
+
+    def _may_be_on(self, name: str, on: str) -> None:
+        """Raises where a point of it can't be put on another, which goes with it."""
+
+    def _recorded(self, builder, changes: list) -> list:
+        """`.animate.set_pose` of a hand at a place: one that was at none goes there from where its limb had it."""
+        said = self._itself._said
+        places = {id(t.node): c[0] for c, t in said.items() if is_place(c[1]) and c[1] != "reach"}
+        for i, c in enumerate(changes):
+            if name := places.get(id(c.node)):
+                much = said[name, "reach"].node.read("value", 0, captured=True)
+                changes[i] = Change(c.node, c.prop, lambda p, cur, end=c.destination, much=much: (X.where(much > 0.0, cur[0] + (end[0] - cur[0]) * builder.alpha(p), end[0]), 0.0),
+                                    destination=c.destination)
+        return changes
 
     # -- its named points ----------------------------------------------------------------
     def _rest(self, name: str) -> tuple[float, float]:

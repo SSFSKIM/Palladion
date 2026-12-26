@@ -13,7 +13,7 @@ import pytest
 
 from palladion import expr as E
 from palladion.core import (Camera, Dash, Equation, ExprPath, Flex, Glyph, Grid, Group, LatticeLines, Light,
-                            LinearPath, Morph, ParametricCurve, Path, PathSwitch, SampledCurve, Scene, Surface, Table, Copies, Text,
+                            LinearPath, Morph, ParametricCurve, Path, PathSwitch, Rig, Bent, BentSurface, SampledCurve, Scene, Surface, Table, Copies, Text,
                             Tracker)
 from palladion.core import bakes
 from palladion.core import nodes as N
@@ -189,6 +189,7 @@ def one_of(cls: type) -> N.Node:
         Copies: lambda: Copies(Table(1)),
         bakes.Wind: lambda: bakes.Wind(), bakes.Pin: lambda: bakes.Pin(np.arange(3)), bakes.Vent: lambda: bakes.Vent(),
         bakes.Bake: lambda: bakes.Bake(Surface(lambda u, v: (u, v, u * v)), [bakes.Wind()], step=1, settle=0),
+        Rig: lambda: Rig(b"program", {0: E.time(), 2: 1.5}, [("hand", 3, (0,))]), BentSurface: lambda: BentSurface(Bent(Rig(b"program", {}), 0, b"skin"), mesh=(np.zeros(9), np.arange(3), np.zeros(0))),
         ShaderValue: lambda: ShaderValue("tint", 0, 3), FrameFinish: lambda: FrameFinish(),
         Shader: lambda: Shader((("a.slang", "struct A {}"),), "A", textures={"grain": np.zeros((2, 3, 4), np.uint8)}, size=(4, 4)),
     }
@@ -198,7 +199,7 @@ def one_of(cls: type) -> N.Node:
 
 # Values a compile replaces rather than changes in place; an interval is the scene's
 # (its list is restored) and a node another of the tree's.
-IMMUTABLE = (str, int, float, bool, type(None), tuple, frozenset, E.Expr, np.ndarray, N.TextStyle, N.Dash,
+IMMUTABLE = (str, bytes, Bent, int, float, bool, type(None), tuple, frozenset, E.Expr, np.ndarray, N.TextStyle, N.Dash,
              N.PaintUse, N.FromCurrent, T.Interval,
              types.FunctionType, functools.partial)  # a StepTrail's resolver: called as the scene is written
 

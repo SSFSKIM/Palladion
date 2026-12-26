@@ -77,5 +77,8 @@
 #     BakeWind, BakePin, BakeBody), Wind and Pin with Velocity, Gusts and Slack, and a Pin's Strength.
 # 74 (likewise): clouds: DensityKind.Cloud, CloudOf (balls of mist by the rows of a Table), Density.detail, low and high of one, and Age.
 # 75 (likewise): smoke: DensityKind.Gas with its GasOf (GasMoment), and what works it out: GasSolver (GasSource) in BakeSolver.
-version = 75
-fingerprint = "31d4a1a859aa78a0d93dda9b47214272496083bde446f40ff54e6bb086ecd82b"
+# 76 (likewise): a figure that a rig bends: Rig, SkinnedMesh, ReadChannel.RigNumber, RigProgram and SkinData with their stages; the
+#     shadow of one part on another: FormPaint.casters (FormCaster) and its shadow_ fields, LightShadowed, FormPaint.torn; and the W3C
+#     document's other blend modes. Named so while they are not on main.
+version = 76
+fingerprint = "4325df64c5c439f430d5d8b806d6956ff4c286e0a329a69208f2f15e838bfa6a"

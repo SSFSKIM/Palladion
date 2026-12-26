@@ -695,4 +695,10 @@ table ChunkEncodeReply {
   // Nothing is wrong, but the film is not to be had so: the client asks for each part's plan, and then for its chunks.
   by_plans: bool;
   frames_left: ulong;        // of a `look`: those of chunks that are not in the store, and of parts not planned yet
+  // Of the frames rendered, those with a part of their 2D that the processor drew because the card's passes refused it:
+  // the same picture, much slower. Not what is left to the processor by choice, which costs no time. A frame that was drawn
+  // and not kept, since the job made room for another, is counted too.
+  processor_frames: ulong;
+  processor_draws: uint;     // the most shapes that one such refusal was about
+  processor_why: string;     // that refusal, by its name in the engine
 }

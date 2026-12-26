@@ -75,6 +75,10 @@ set_target_properties(pld-n5-svg PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BI
 add_executable(pld-n5-package tests/svg/package.cpp)
 target_link_libraries(pld-n5-package PRIVATE pld_coverage2d_cpu pld_scene pld_ir_build)
 set_target_properties(pld-n5-package PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+# What the CPU executor takes for a frame of a package, by its phases.
+add_executable(pld-n5-cpu-times tests/cpu_times.cpp)
+target_link_libraries(pld-n5-cpu-times PRIVATE pld_coverage2d_cpu pld_scene pld_ir_build)
+set_target_properties(pld-n5-cpu-times PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 # Light between a lamp's places against palladion.rig.light's own sum: tests/field_film.py.
 add_executable(pld-n5-field-film tests/field_film.cpp)
 target_link_libraries(pld-n5-field-film PRIVATE pld_coverage2d_cpu)

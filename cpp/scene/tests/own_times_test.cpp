@@ -17,6 +17,7 @@
 #include "program.h"
 #include "still.h"
 #include "table_build.h"
+#include "world_scene.h"
 
 namespace palladion::scene::test {
 namespace {
@@ -644,6 +645,46 @@ TEST(SceneOwnTimes, AHeldThingUnderAMovingLampIsOnePictureForItsFrames) {
     }
     for (std::size_t f = 1; f < shown.size(); ++f) EXPECT_EQ(shown[f] == shown[f - 1], f % 3 != 0) << f;
     expect_same("held in a moving light", *o.built);
+  }
+}
+
+TEST(SceneOwnTimes, AFormInALayerOfTheWorldIsLitByALampInAnotherAtItsTime) {
+  // Three layers before a camera that moves, two of them with lamps that move by clips and by the time and with forms lit by
+  // both, by the sun of one and by a lamp that is flat: with times of their own as layers, by what holds them or inside.
+  for (int way = 0; way < 6; ++way) {
+    World w;
+    Package& s = w.s;
+    const E t = s.b.time(), zero = s.b.constant(0), one = s.b.constant(1);
+    s.tween(w.camera, P::Translation, w.span(0, 16), constant({0, 0, 20}), constant({3, 1, 17}));
+    s.tween(w.camera, P::Angle, w.span(5, 8), constant({0}), constant({0.2}));
+    s.tween(w.view, P::Translation, w.span(2, 9), constant({0, 0, 0}), constant({1, -1, 0}));
+    const auto stops = s.stop_list({{0, {1, 1, 0}}, {1, {1, 0, 0}, 0}});
+    std::vector<std::uint32_t> inside, lamps{s.form_lamp({2, 1, 3}, w.view)};
+    for (int k = 0; k < 3; ++k) {
+      const auto around = s.group(w.view), layer = w.layer(8 + 6 * k, around), in = inside.emplace_back(s.group(layer));
+      const std::uint32_t keeps = std::array{layer, around, in}[std::size_t((way + k) % 3)];
+      if (k != way % 3) own_time(s, keeps, k == 1 ? t * 0.5 + 0.1 : t - 0.25);
+      if (k == 0 || way > 2) hold(s, keeps, k + 2);
+      s.tween(layer, P::Distance, w.span(3 + k, 9), constant({8.0 + 6 * k}), constant({14.0 - 2 * k}));
+      if (k == 1) {  // flat for a while
+        w.choose(layer, 7, 0), w.choose(layer, 12, 1);
+      }
+      s.base(in, P::Translation, expr({(t * (k - 1.0)).id, zero.id, zero.id}));
+      if (k == 2) continue;
+      lamps.push_back(s.form_lamp({1, 0.5, 2}, in)), lamps.push_back(s.form_lamp({3, 0, 4}, in, S::FormLampKind::Far));
+      s.base(lamps[lamps.size() - 2], P::LampReach, constant({2}));
+      s.tween(lamps[lamps.size() - 2], P::Translation, w.span(4, 6), constant({1, 0.5, 2}), constant({-2, 0, 1}));
+    }
+    for (const auto in : inside) {
+      const auto paint = s.form_paint(s.form({zero.id, zero.id, zero.id, one.id}, {S::FormPieceT{}}), {0, 0, 1});
+      for (const auto lamp : lamps) s.form_light(paint, lamp, stops);
+      s.paint_with(w.square(in), true, paint);
+    }
+    w.span.finish(20);
+    const auto b = build(s);
+    ASSERT_TRUE(b);
+    expect_same("lamps in layers of the world, way " + std::to_string(way), *b, true);
+    if (HasFailure()) return;
   }
 }
 

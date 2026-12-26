@@ -112,6 +112,7 @@ constexpr PropertyInfo kRows[] = {
     {P::Slack, "slack", 1, {0}},
     {P::Heat, "heat", 1, {0}},
     {P::Outward, "outward", 1, {0}},
+    {P::LightShadowed, "light_shadowed", 1, {0}},
 };
 
 constexpr bool in_order() {

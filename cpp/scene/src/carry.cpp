@@ -50,6 +50,7 @@ bool allowed_under_group(const eval::NodePrep& p) {
     case S::NodeKind::Vent:
     case S::NodeKind::Bake:
     case S::NodeKind::Footage:
+    case S::NodeKind::Rig:
     case S::NodeKind::FlexContainer:
     case S::NodeKind::GridContainer:
       return p.embedding == S::Embedding::Screen;

@@ -49,12 +49,35 @@ def write(e, n: N.Node) -> tuple[int, int]:
         return n.KIND, fb.FormEnd(b)
     if isinstance(n, N.FormPaint):
         form, strokes, base = e.named(n, n.form, "lights the form"), e.paint_use(n, n.strokes), e.paint_use(n, n.base_paint)
+        ground = None if n.ground is None else e.named(n, n.ground, "has for its ground")
+        casters = [(e.named(n, c.node, "is shaded by"), None if c.form is None else e.named(n, c.form, "is shaded by the form"), c.up, c.filled, c.lies) for c in n.casters]
+        for k, (node, own, up, filled, lies) in enumerate(casters):
+            fb.FormCasterStart(b)
+            fb.FormCasterAddNode(b, node)
+            if own is not None:
+                fb.FormCasterAddForm(b, own)
+            fb.FormCasterAddRaise(b, float(up))
+            fb.FormCasterAddFilled(b, filled)
+            fb.FormCasterAddLies(b, lies)
+            casters[k] = fb.FormCasterEnd(b)
+        if casters:
+            fb.FormPaintStartCastersVector(b, len(casters))
+            for c in reversed(casters):
+                b.PrependUOffsetTRelative(c)
+            casters = b.EndVector()
         fb.FormPaintStart(b)
         fb.FormPaintAddForm(b, form)
+        if casters:
+            fb.FormPaintAddCasters(b, casters)
+            if ground is not None:
+                fb.FormPaintAddGround(b, ground)
+            for put, v in zip((fb.FormPaintAddShadowReach, fb.FormPaintAddShadowSoftness, fb.FormPaintAddShadowLift, fb.FormPaintAddShadowSpread), n.shadow, strict=True):
+                put(b, float(v))
         if strokes is not None:
             fb.FormPaintAddStrokes(b, strokes)
             fb.FormPaintAddStrokeReach(b, n.reach)
             fb.FormPaintAddStrokeShare(b, n.share)
+        fb.FormPaintAddTorn(b, n.torn)
         if base is not None:
             fb.FormPaintAddBase(b, base)
         fb.FormPaintAddShadeSheen(b, n.shade_sheen)
@@ -76,7 +99,7 @@ def write(e, n: N.Node) -> tuple[int, int]:
             fb.EdgeAddGrain(b, grain)
         return n.KIND, fb.EdgeEnd(b)
     lamp = e.named(n, n.lamp, "is lit by")
-    stops = e.named(n, next(c for c in n.children if isinstance(c, N.StopList)), "takes its colours from")
+    stops = e.named(n, n.stop_list(), "takes its colours from")
     fb.FormLightStart(b)
     fb.FormLightAddLamp(b, lamp)
     fb.FormLightAddStops(b, stops)

@@ -367,7 +367,7 @@ TEST(CoverageNode, TheFrontPassesDrawWhatFitsThem) {
       ASSERT_TRUE(f.error.empty()) << f.error;
       const auto in = graph::instantiate(f.ic);
       ASSERT_TRUE(in.instance) << in.error;
-      EXPECT_EQ(f.fronted(*in.instance), c == DeviceClass::VulkanCore && d == shallow);
+      EXPECT_EQ(f.fronted(*in.instance), c == DeviceClass::VulkanCore);  // however deep
       // The CPU draws nothing the front passes will.
       EXPECT_EQ(f.data->find(d->overlay[0]->hash) == nullptr, f.fronted(*in.instance));
       const auto r = record_unit(f, *in.instance, 0);
@@ -387,8 +387,8 @@ TEST(CoverageNode, TheFrontPassesDrawWhatFitsThem) {
     EXPECT_TRUE(f.fronted(*in.instance));
     EXPECT_EQ(node_passes(in.instance->units.at(0), "coverage2d.lay").size(), opacity < 1 ? 1u : 0u);
   }
-  // Nor a tile's segments past what its slowest kernel is let have.
-  for (const uint32_t points : {4000u, 40000u}) {
+  // But not a path of more segments in a tile than its slowest kernel is let have.
+  for (const uint32_t points : {4000u, 160000u}) {
     auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
     NodeFrame f(*dev, reg, knots(points), nothing(), {1920, 1080});
     ASSERT_TRUE(f.error.empty()) << f.error;
@@ -396,15 +396,15 @@ TEST(CoverageNode, TheFrontPassesDrawWhatFitsThem) {
     ASSERT_TRUE(in.instance) << in.error;
     EXPECT_EQ(f.fronted(*in.instance), points == 4000);
   }
-  // Alone, it says what is too deep.
+  // Alone, it says what is too much.
   Options o;
   o.members = Options::Members::Front;
   auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
-  NodeFrame f(*dev, registry(o), deep, nothing(), {160, 96});
+  NodeFrame f(*dev, registry(o), knots(160000), nothing(), {1920, 1080});
   ASSERT_TRUE(f.error.empty()) << f.error;
   const auto in = graph::instantiate(f.ic);
   EXPECT_FALSE(in.instance);
-  EXPECT_NE(in.error.find("P6 entries"), std::string::npos) << in.error;
+  EXPECT_NE(in.error.find("P6 tile segments"), std::string::npos) << in.error;
 }
 
 // A step with kept layers is one pass that lays them and what its runs show, each a node of its own; what shows nothing is

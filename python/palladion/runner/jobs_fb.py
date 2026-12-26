@@ -6096,8 +6096,29 @@ class ChunkEncodeReply(object):
             return self._tab.Get(flatbuffers.number_types.Uint64Flags, o + self._tab.Pos)
         return 0
 
+    # ChunkEncodeReply
+    def ProcessorFrames(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(56))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint64Flags, o + self._tab.Pos)
+        return 0
+
+    # ChunkEncodeReply
+    def ProcessorDraws(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(58))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # ChunkEncodeReply
+    def ProcessorWhy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(60))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
 def ChunkEncodeReplyStart(builder):
-    builder.StartObject(26)
+    builder.StartObject(29)
 
 def ChunkEncodeReplyAddOutcome(builder, outcome):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(outcome), 0)
@@ -6185,6 +6206,15 @@ def ChunkEncodeReplyAddByPlans(builder, byPlans):
 
 def ChunkEncodeReplyAddFramesLeft(builder, framesLeft):
     builder.PrependUint64Slot(25, framesLeft, 0)
+
+def ChunkEncodeReplyAddProcessorFrames(builder, processorFrames):
+    builder.PrependUint64Slot(26, processorFrames, 0)
+
+def ChunkEncodeReplyAddProcessorDraws(builder, processorDraws):
+    builder.PrependUint32Slot(27, processorDraws, 0)
+
+def ChunkEncodeReplyAddProcessorWhy(builder, processorWhy):
+    builder.PrependUOffsetTRelativeSlot(28, flatbuffers.number_types.UOffsetTFlags.py_type(processorWhy), 0)
 
 def ChunkEncodeReplyEnd(builder):
     return builder.EndObject()

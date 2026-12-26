@@ -125,6 +125,8 @@ bool check_bakes(const S::ScenePackage& pkg, ir::Diagnostics& d) {
         if (p->node() >= count || !nodes->Get(p->node())->kind_as_Pin()) wrong(which + called(p->node()) + " as a pin");
         if (!p->points()) wrong(which + "a pin that holds no points");
         if (r.to() == kNone && gives > 1) wrong(which + "a pin without the thing whose points it holds");
+        if (bool(p->among()) != bool(p->shares())) wrong(which + "a pin whose places lie among some points by no shares, or by shares of none");
+        if (p->among() && (p->with() >= count || !nodes->Get(p->with())->kind_as_Surface())) wrong(which + "a pin whose places lie on " + called(p->with()) + ", which is no surface");
         if (p->with() != kNone) {
           if (p->with() >= count) wrong(which + "a pin to " + called(p->with()));
           for (std::int64_t a = p->with(); a >= 0 && a < std::int64_t(count); a = nodes->Get(std::uint32_t(a))->parent() < a ? nodes->Get(std::uint32_t(a))->parent() : -1)

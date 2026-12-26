@@ -14,14 +14,14 @@ import math
 import warnings
 from dataclasses import dataclass, field, replace
 from operator import sub
-from typing import Callable, NamedTuple, Sequence
+from typing import Callable, Hashable, NamedTuple, Sequence
 
 import numpy as np
 
 from palladion import expr as X
 from palladion.core import Form as FormNode
-from palladion.core import FormLamp, FormLight, FormPaint, FormPiece, GradientStop, ImagePaint, PaintUse, Path, StopList
-from palladion.core.nodes import Morph
+from palladion.core import FormCaster, FormLamp, FormLight, FormPaint, FormPiece, GradientStop, ImagePaint, PaintUse, Path, StopList
+from palladion.core.nodes import Flex, Grid, Morph
 from palladion.core.scene import SceneInvalid
 from palladion.expr import Expr, call_site
 from palladion.geometry.arc import Dot
@@ -30,7 +30,8 @@ from palladion.mobject.handle import Mobject
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold, is_expr
 from palladion.paint import node as _paint
-from palladion.rig.sheet import Lying, at_rest, lying
+from palladion.rig.points import Place
+from palladion.rig.sheet import Lying, _keeper, _top, at_rest, bring, cuts, lying, ride
 
 from . import form as F
 
@@ -45,8 +46,15 @@ _RIM, _TURNED = (.62, .22, 1.0, 0.0, .62), (.36, .72)
 _PROFILE = ((0.0, 1.0), (.3, .784), (.7, .216), (1.0, 0.0))  # a smooth step, over _ENDS
 _ENDS = (-.3125, .3125)
 _GRAIN, _MARKS, _SHARE = 1.1, .8, .62
+_TEARS = .45  # by how much more of a mark's number counts where borders are torn whole
+#: How far the shadow of a part reaches, in thickest radii of what throws it; and as shares of that, how soft its edge is
+#: where it begins and how far over the form it is read, under which a part's own swell leaves specks. Then what the edge's
+#: softness gains by the way.
+SHADOW_REACH, SHADOW_SOFT, SHADOW_LIFT, SHADOW_SPREAD = 3.0, .025, 1 / 24, .25
+#: How high over what it lies on a part reaches, in its own swell's; the middle of the least of it at this share of its radius.
+SHADOW_STANDS, SHADOW_LIES = 1.2, .2
 # Of an image of marks: as many pixels as the brush's size is long, but no more than a frame of 4K shows of it, and some even so.
-_PIXELS, _HAIRS, _LINES, _LEAST = 640, 1024, 2160, 16
+_PIXELS, _HAIRS, _LINES, _LEAST = 1400, 1024, 2160, 16
 
 
 class Lamp(Dot):
@@ -97,17 +105,22 @@ class Palette:
 
 
 class Stuff(NamedTuple):
-    """How light lies on something: how wide its borders are, how rough, and how much they go along brush marks. `hairs`: they break
-    up in fine hairs, and not in the marks of a brush."""
+    """How light lies on something: how wide its borders are, how rough, how much they go along brush marks, how much they end in
+    whole ones, and how wide the seam shows between shade and light. `hairs`: they break up in fine hairs, and not in the marks of a
+    brush."""
 
     edge: float = 1.0
     grain: float = .8
     brush: float = .7
+    torn: float = .6
+    seam: float = .22
     hairs: bool = False
 
 
-#: What a painter does on each, for `set_light(stuff=)`: calm wide borders on skin, and on cloth narrow ones, all in marks.
-STUFFS = {"skin": Stuff(1.25, .5, .25), "hair": Stuff(1.0, 1.0, .9), "cloth": Stuff(.85, 1.0, 1.0), "fur": Stuff(1.0, 1.0, .9, True)}
+#: What a painter does on each, for `set_light(stuff=)`: calm wide borders on skin, so that an arm is round, red in between, and
+#: on cloth narrow ones, all in marks.
+STUFFS = {"skin": Stuff(2.0, .35, .15, .1, .25), "hair": Stuff(1.0, 1.0, .9, .8), "cloth": Stuff(.85, 1.0, 1.0, .8),
+          "fur": Stuff(1.0, 1.0, .9, .8, hairs=True)}
 
 
 # -- forms said by hand ----------------------------------------------------------------------------------------------------
@@ -196,12 +209,20 @@ class Form:
 @dataclass
 class Light:
     """What `set_light` gave an object. `more` and `edge` are trackers: `fox.light.more.animate.set_value(.3)` brings the light
-    further round it, by that much of the way from -1, turned from the lamp, to 1, turned to it. A copy of the object shares it."""
+    further round it, by that much of the way from -1, turned from the lamp, to 1, turned to it; `shadow` is how much of the lamps
+    its parts take from one another. A copy of the object shares it."""
 
     lamps: tuple
     more: ValueTracker
     edge: ValueTracker
+    shadow: ValueTracker
     shade: tuple = field(repr=False)
+
+    def shades(self) -> bool:
+        """Whether its parts ever take the light from one another."""
+        node = self.shadow.node
+        v = node.base("value")[0]
+        return bool(node.clips("value")) or isinstance(v, Expr) or float(v) > 0
 
     def __deepcopy__(self, memo) -> Light:  # a copy of a shape stands under the same lamps
         return self
@@ -261,16 +282,26 @@ def _palette(v) -> Palette | None:
     return v and Palette(*(None if c is None else tuple(_one_color("a palette", c)) for c in vars(v).values()))
 
 
-def _stuff(v) -> Stuff:
+def _stuff(v) -> Stuff | None:
     if v is not None and (not isinstance(v, str) or v not in STUFFS):
         raise ValueError(f"stuff= is one of {', '.join(map(repr, STUFFS))}, or one for each colour, `{{\"#c98a5a\": \"skin\"}}`, not {v!r}")
-    return Stuff() if v is None else STUFFS[v]
+    return None if v is None else STUFFS[v]
 
 
-def lit(h, lamps: tuple, form, palette, shade, more, edge, grain, brush, stuff) -> Light | None:
+def _as_known(m) -> Stuff:
+    """What a shape is by itself: a head knows its skin from its hair."""
+    by = getattr(m, "_bent", None) and m._bent.by()
+    return STUFFS.get(by and by._stuff(m), Stuff())
+
+
+def _shapes(h) -> list:
+    return [m for m in h.get_family() if m.node is not None and _paint.takes_gradients(m.node) and not isinstance(m, Lamp)]
+
+
+def lit(h, lamps: tuple, form, palette, shade, more, edge, grain, brush, torn, stuff, shadow=0.0, casts=None) -> Light | None:
     from palladion.mobject.effects import _refuse
 
-    shapes = [m for m in h.get_family() if m.node is not None and _paint.takes_gradients(m.node) and not isinstance(m, Lamp)]
+    shapes = _shapes(h)
     for m in shapes:
         m.node.__dict__.pop("lit", None)
     if not lamps:
@@ -282,9 +313,43 @@ def lit(h, lamps: tuple, form, palette, shade, more, edge, grain, brush, stuff) 
             _refuse(h, "light")
         raise NotImplementedError(f"{h!r} has no shapes, and light is on shapes: a text or an image has none yet")
     said = [_each(v, what, made, shapes) for what, v, made in (("form", form, _form), ("palette", palette, _palette), ("stuff", stuff, _stuff))]
-    said = {id(m.node): each for m, *each in zip(shapes, *said)}
-    out = Light(lamps, ValueTracker(_number("more light", more, None)), ValueTracker(_number("a light's edge", edge)), tuple(_one_color("the shade", shade)))
-    grain, brush = (float(_number(what, v)) for what, v in (("a light's grain", grain), ("its brush", brush)))
+    said = {id(m.node): (a, b, c or _as_known(m)) for m, a, b, c in zip(shapes, *said)}
+    out = Light(lamps, ValueTracker(_number("more light", more, None)), ValueTracker(_number("a light's edge", edge)),
+                ValueTracker(_number("how much of the light a shadow takes", shadow)), tuple(_one_color("the shade", shade)))
+    grain, brush, torn = (float(_number(what, v)) for what, v in (("a light's grain", grain), ("its brush", brush), ("how torn its borders are", torn)))
+    objects, others = _objects(h, shapes, casts)
+    bodies = _as_drawn(shapes, objects)
+    if odd := next((p for body in bodies for p in body.placed if not p.lines and said[id(p.node)][0] is None), None):
+        raise NotImplementedError(f"{_paint._named(odd.node)} has no fixed outline to swell into a form: say its form, `set_light(lamp, form=P.Form(...))`")
+    light_bodies(bodies, said, out, grain, brush, torn, others)
+    return out
+
+
+def _objects(h, shapes: list, casts) -> tuple[dict, list[Lit]]:
+    """The objects a drawing is made of, by their shapes' nodes: which one, and whether it was named as one that throws a
+    shadow (None: nobody said). They are its members, below what holds only one: an arm of a sleeve and a hand is one. And
+    what else was named, which isn't part of the drawing."""
+    while h.node is None and len(h._submobjects) == 1:
+        h = h._submobjects[0]
+    out, others = {id(m.node): (0, None) for m in shapes}, []
+    for k, member in enumerate(h._submobjects):
+        out.update({id(m.node): (k + 1, None) for m in member.get_family() if id(m.node) in out})
+    if casts is not None:
+        named = [casts] if isinstance(casts, Mobject) else list(casts)
+        out = {n: (k, False) for n, (k, _) in out.items()}
+        for k, member in enumerate(named):
+            every = _shapes(member) if isinstance(member, Mobject) and not isinstance(member, Place) else []  # a joint is only a place
+            if not every:
+                raise ValueError(f"casts= names what throws a shadow, and {member!r} has no shapes")
+            out.update({id(m.node): (-k - 1, True) for m in every if id(m.node) in out})
+            if apart := [m for m in every if id(m.node) not in out]:
+                bodies = _as_drawn(apart, {id(m.node): (0, True) for m in apart}, whole=True)
+                others += [Lit(body, k, p.place, *_outline(p.node)) for body in bodies for k, p in enumerate(body.placed)]
+    return out, others
+
+
+def _as_drawn(shapes: list, objects: dict, whole: bool = False) -> list[Body]:
+    """The bodies that shapes are, as they stand; `whole`: those that lie on no figure are one thing."""
     number = _begins([m.node for m in shapes])
     lies = [lying(m, number) for m in shapes]
     alone, figures = [], [on for on in lies if on is not None]
@@ -295,12 +360,7 @@ def lit(h, lamps: tuple, form, palette, shade, more, edge, grain, brush, stuff) 
         if lines and not _holds(np.vstack(placed)) and _holds(np.vstack(lines)):  # of no size yet, by no value that says when it has one
             a, b, c, d, placed = 1.0, 0.0, 0.0, 1.0, [p + (e, f) for p in lines]
         alone.append(Placed(node, (a, b, c, d, e, f), placed))
-    bodies = ([Body(alone)] if alone else []) + _bodies(figures, number)
-    if odd := next((p for body in bodies for p in body.placed if not p.lines and said[id(p.node)][0] is None), None):
-        raise NotImplementedError(f"{_paint._named(odd.node)} has no fixed outline to swell into a form: say its form, `set_light(lamp, form=P.Form(...))`")
-    for body in bodies:
-        light_body(body, said, out, grain, brush)
-    return out
+    return ([Body(alone, thing="whole" if whole else None, objects=objects)] if alone else []) + _bodies(figures, number, objects)
 
 
 def _begins(nodes: list) -> Callable:
@@ -336,12 +396,13 @@ def _begins(nodes: list) -> Callable:
 
 class Placed(NamedTuple):
     """A shape of a body: its `node`, its `place` as drawn when it was lit, which takes its own coordinates to the drawing's, its
-    outline's `lines` there, and whether it swells besides the whole, which what is painted on it doesn't."""
+    outline's `lines` there, whether it swells besides the whole, which what is painted on it doesn't, and whether it throws a shadow."""
 
     node: object
     place: tuple
     lines: list
     swells: bool = True
+    throws: bool = True
 
 
 class Body:
@@ -349,19 +410,26 @@ class Body:
     with it, each with whether it fills by even and odd. `relief`: how much higher it is at places of the drawing than its outline
     swelled. `across`: how large the whole is of which it is a part, in its own lengths: a painter takes a smaller brush for a hand
     than for the coat, but not one as much smaller as the hand is. `scale`: how large such a length is in the scene. `fine`: how many
-    pixels a frame of 4K has to it where it is seen the largest (`_look`).
+    pixels a frame of 4K has to it where it is seen the largest (`_look`). `thing`: what it is a part of that throws one shadow, a limb
+    or a head with all that is on it; None for a drawing of several `objects` (`_objects`), each of which throws its own. `turns`: the
+    drawings it is on that are seen in turn (`rig.sheet.Lying`).
 
     A shape without a fill as the script left it is no part of the body: it is one of its own, if something fills it later."""
 
-    def __init__(self, placed: Sequence[Placed], beside: Sequence = (), relief: Callable | None = None, across: float | None = None, scale: float = 1.0, alone: bool = False):
+    def __init__(self, placed: Sequence[Placed], beside: Sequence = (), relief: Callable | None = None, across: float | None = None, scale: float = 1.0, alone: bool = False,
+                 thing: Hashable = None, objects: dict | None = None, turns: tuple = ()):
         self.placed = [p for p in placed if not p.lines or _holds(np.vstack(p.lines))]
         self.nodes, self.lines = [p.node for p in self.placed], [p.lines for p in self.placed]
         self.evenodd = [_evenodd(n) for n in self.nodes]
         self.beside, self.relief, self.across, self.scale = beside, relief, across, scale
         self.fine = scale * _LINES / 8
         self.alone, self.apart = alone, {}
+        self.turns = turns
+        self.thing, self.objects = thing, [(objects or {}).get(id(n), (0, False)) for n in self.nodes]
         self.owns: dict = {}
+        self.ups: dict = {}
         self.images: dict = {}
+        self.cast: dict = {}  # `limbs` by the order of painting
         self.turned: dict = {}
 
     @functools.cached_property
@@ -391,32 +459,101 @@ class Body:
     def inside(self) -> np.ndarray:
         """Which cells it holds."""
         out = np.zeros((self.grid.rows, self.grid.cols), bool)
-        for lines, evenodd, filled in (*zip(self.lines, self.evenodd, self.filled), *((*b, True) for b in self.beside)):
-            if filled:
-                out |= self.grid.inside(lines, evenodd)
+        for lines, evenodd in self.outlines:
+            out |= self.grid.inside(lines, evenodd)
         return out
 
     @functools.cached_property
+    def outlines(self) -> list[tuple]:
+        return [*((lines, evenodd) for lines, evenodd, filled in zip(self.lines, self.evenodd, self.filled) if filled and lines), *self.beside]
+
+    @functools.cached_property
     def whole(self) -> np.ndarray:
-        z = F.swelled(self.grid, self.inside)
+        z = F.swelled(self.grid, self.inside, self.outlines)
         if self.relief is not None:
             x, y = np.meshgrid(*self.grid.middles())
             z = z + self.relief(np.stack([x.ravel(), y.ravel()], 1)).reshape(z.shape)
         return z
 
-    def own(self, k: int) -> tuple:
-        """The whole's swell and some of the k-th shape's own on it, over that shape alone."""
-        if k not in self.owns:
+    def up(self, k: int) -> tuple:
+        """The k-th shape swelled by itself: its cells, which are inside, and their heights."""
+        if k not in self.ups:
             p = np.vstack(self.lines[k])
-            own = F.Grid((*p.min(0), *p.max(0)), 64, 3)
-            x, y = own.middles()
-            z = self.grid.seen(self.whole, x[None, :], y[:, None])
-            if self.placed[k].swells:
-                up = F.swelled(own, own.inside(self.lines[k], self.evenodd[k]))
-                z = z + F.share(up.max(), self.whole.max()) * np.maximum(up, -3 * own.cell)
-            low, high = float(z.min()), float(max(z.max(), z.min() + 1e-6))
-            self.owns[k] = own, np.rint((z - low) / (high - low) * 65535).astype(np.uint16), low, high
+            grid = F.Grid((*p.min(0), *p.max(0)), 64, 3)
+            inside = grid.inside(self.lines[k], self.evenodd[k])
+            self.ups[k] = grid, inside, F.swelled(grid, inside, [(self.lines[k], self.evenodd[k])])
+        return self.ups[k]
+
+    @functools.cached_property
+    def plain(self) -> tuple:
+        """The whole's heights, over all of it."""
+        return self.grid, *_numbers(self.whole)
+
+    def own(self, k: int) -> tuple:
+        """The whole's swell and some of the k-th shape's own on it, over that shape alone. What is painted on it has the whole's,
+        over all of it: a mouth opens past the place it had as it was lit."""
+        if not self.placed[k].swells:
+            return self.plain
+        if k not in self.owns:
+            own, _, up = self.up(k)
+            z = self.grid.smooth(self.whole, *own.middles())
+            z = z + F.share(up.max(), self.whole.max()) * np.maximum(up, -3 * own.cell)
+            self.owns[k] = own, *_numbers(z)
         return self.owns[k]
+
+    @functools.cached_property
+    def ground(self) -> tuple:
+        """The heights of what is seen of it, on which lies what stands before it."""
+        return self.grid, *_numbers(functools.reduce(self._drawn_on, (k for k, lines in enumerate(self.lines) if self.filled[k] and lines), self.whole))
+
+    def _drawn_on(self, top: np.ndarray, k: int) -> np.ndarray:
+        """Heights over the whole with the k-th shape's before them, where that is."""
+        (own, z, low, high), (x, y) = self.own(k), self.grid.middles()
+        return np.where(self.grid.inside(self.lines[k], self.evenodd[k]), own.seen(low + z * ((high - low) / 65535), x[None, :], y[:, None]), top)
+
+    def limbs(self, order: tuple) -> list[list]:
+        """For each shape the capsules that throw its shadow, over the drawing as it was lit and by the `order` in which it is painted:
+        at both ends (x, y, how high it lies there, how high over that its middle is, radius). They lie on the forms of what was
+        drawn before, at the highest within the shape's thickness: a neck goes over the collar, and not down to where the coat
+        ends. None has what is as thin as a line, nor, unless it was named, what lies by itself on what was drawn before it: a
+        cheek, a spot, a fold."""
+        if (known := self.cast.get(order)) is not None:
+            return known
+        out, below = [[] for _ in self.lines], np.zeros((self.grid.rows, self.grid.cols), bool)
+        ids, top = [of for of, _ in self.objects], self.whole.astype(np.float64)
+        for k in order:
+            lines, evenodd, filled, (of, named) = self.lines[k], self.evenodd[k], self.filled[k], self.objects[k]
+            if filled and lines:
+                inside = self.grid.inside(lines, evenodd)
+                lies = ids.count(of) == 1 and (below & inside).sum() >= .97 * inside.sum()
+                if (named or named is None and not lies) and (thick := _thickest(stands := _stands(*self.up(k)))) >= F.NONE * self.whole.max():
+                    floor = F.held(self.grid, top, thick)
+                    out[k] = [[(a, b, F.DEPTH * max(float(self.grid.seen(floor, np.array(a), np.array(b))), 0), *up) for a, b, _, *up in way] for way in stands]
+            if filled and lines:
+                below |= inside
+                top = self._drawn_on(top, k)
+        self.cast[order] = out
+        return out
+
+    @functools.cached_property
+    def throws(self) -> bool:
+        """Whether it throws a shadow as one: not where others were named and it wasn't, nor what is drawn on a head besides that, nor what lies under
+        a thing that does."""
+        return bool(self.outlines) and not self.beside and any(p.throws for p in self.placed) and any(named is not False for _, named in self.objects)
+
+    @functools.cached_property
+    def limb(self) -> list:
+        """The same of all of it, which is one thing and lies on whatever it is moved before."""
+        if not self.throws:
+            return []
+        p = np.vstack([line for lines, _ in self.outlines for line in lines])
+        grid = F.Grid((*p.min(0), *p.max(0)), 64, 3)
+        inside = functools.reduce(np.logical_or, (grid.inside(*outline) for outline in self.outlines))
+        return _stands(grid, inside, F.swelled(grid, inside, self.outlines))
+
+    @functools.cached_property
+    def sizes(self) -> list[float]:
+        return [float(np.prod(np.ptp(np.vstack(lines), 0))) if lines else 0.0 for lines in self.lines]
 
     def image(self, hairs: bool = False) -> tuple:
         """The brush marks on it, or `hairs`, as an image, and how far its numbers lead."""
@@ -444,6 +581,22 @@ class Body:
         return self.turned[key], reach * far
 
 
+def _numbers(z: np.ndarray) -> tuple[np.ndarray, float, float]:
+    """Heights as whole numbers, from what the first of them is to what the last is."""
+    low, high = float(z.min()), float(max(z.max(), z.min() + 1e-6))
+    return np.rint((z - low) / (high - low) * 65535).astype(np.uint16), low, high
+
+
+def _stands(grid: F.Grid, inside: np.ndarray, z: np.ndarray) -> list[list]:
+    """The capsules that fill what is swelled so, each end as in `Body.limbs`, and as high as that swell."""
+    high = lambda a, b, r: max(SHADOW_STANDS * float(grid.seen(z, np.array(a), np.array(b))) - r, SHADOW_LIES * r)  # noqa: E731
+    return [[(a, b, 0.0, high(a, b, r), r) for a, b, r in way] for way in F.limbs(grid, inside)]
+
+
+def _thickest(ways: list) -> float:
+    return max((r for way in ways for *_, r in way), default=0.0)
+
+
 def _holds(points: np.ndarray) -> bool:
     """Whether an outline holds anything: a level line doesn't, nor does a point."""
     return bool(np.ptp(points, 0).min() > 1e-9 * (1 + np.abs(points).max()))
@@ -453,7 +606,7 @@ def _evenodd(node) -> bool:
     return bool(getattr(node, "fill_rule", 0))
 
 
-def _bodies(figures: list[Lying], number: Callable) -> list[Body]:
+def _bodies(figures: list[Lying], number: Callable, objects: dict) -> list[Body]:
     """Shapes on figures, as the bodies they are (`rig.sheet`)."""
     out, by_body = [], {}
     sizes = {id(by): _size(by, number) for by in {id(on.by): on.by for on in figures}.values()}
@@ -461,13 +614,13 @@ def _bodies(figures: list[Lying], number: Callable) -> list[Body]:
     for on in figures:
         place = (float(on.M[0, 0]), float(on.M[1, 0]), float(on.M[0, 1]), float(on.M[1, 1]), float(on.t[0]), float(on.t[1]))
         lines = [] if on.points is None else F.flattened(on.verbs, on.points)
-        placed = Placed(on.path.node, place, lines, on.by._swells(on.path))
-        by_body.setdefault(on.body, {}).setdefault(on.one, (on.by, []))[1].append(placed)
-    for ones in by_body.values():
-        for one, (by, placed) in ones.items():  # a lid lies on the head that it is drawn for, and what is on no other drawing with each
-            beside = [(p.lines, _evenodd(p.node)) for p in ones.get((), (by, []))[1] if not _empty(p.node)] if one else []
+        placed = Placed(on.path.node, place, lines, on.by._swells(on.path), on.throws)
+        by_body.setdefault(on.body, {}).setdefault(on.one, (on.by, [], on.turns))[1].append(placed)
+    for thing, ones in by_body.items():
+        for one, (by, placed, turns) in ones.items():  # a lid lies on the head that it is drawn for, and what is on no other drawing with each
+            beside = [(p.lines, _evenodd(p.node)) for p in ones.get((), (by, [], ()))[1] if not _empty(p.node)] if one else []
             scale = sizes[id(by)][0]
-            out.append(Body(placed, beside, by._relief, across / scale or None, scale))
+            out.append(Body(placed, beside, by._relief, across / scale or None, scale, thing=thing, objects=objects, turns=turns))
     return out
 
 
@@ -482,27 +635,33 @@ def _size(by, number: Callable) -> tuple[float, float]:
 @dataclass(eq=False)
 class Lit:
     """How a node is lit, written on it as `lit`: as part `k` of `body`, its form the swell of that or `form`, its colours those that
-    follow from its own or `palette`'s, `grain` and `brush` those of its `stuff` with what was said of them. `place` took its
+    follow from its own or `palette`'s, `grain`, `brush` and `torn` those of its `stuff` with what was said of them. `place` took its
     own coordinates to the drawing's when it was lit, and `verbs` and `points` were its outline then, None for one that a figure
-    bent, which nothing edits."""
+    bent, which nothing edits. `figure`: the same for all that was lit at once, and another for that of a copy; `others`: what else
+    throws its shadow on it, its node and how it lies. What is there for its shadow alone has a body and a place."""
 
     body: Body
     k: int
     place: tuple
     verbs: object
     points: object
-    form: Form | None
-    palette: Palette | None
-    stuff: Stuff
-    lamps: tuple
-    said: Light
-    grain: float
-    brush: float
+    form: Form | None = None
+    palette: Palette | None = None
+    stuff: Stuff = Stuff()
+    lamps: tuple = ()
+    said: Light | None = None
+    grain: float = 0.0
+    brush: float = 0.0
+    torn: float = 0.0
+    figure: object = None
+    others: tuple = ()
 
     def under(self, memo: dict) -> Lit:
         """It on a copy that `memo` made: lit by the lamps copied with it, and by the same ones where they weren't."""
         lamps = tuple(memo.get(id(lamp), lamp) for lamp in self.lamps)
-        return replace(self, lamps=lamps, form=self.form and self.form._under(memo))
+        figure = memo.setdefault(("figure", id(self.figure)), object())
+        return replace(self, lamps=lamps, form=self.form and self.form._under(memo), figure=figure,
+                       others=tuple((memo.get(id(node), node), on) for node, on in self.others))
 
     def now(self, node) -> tuple:
         """The map from the node's own coordinates to the drawing's as it was lit. An edit since, or a copy placed elsewhere,
@@ -536,22 +695,29 @@ class Lit:
 
 
 _ANY = False  # whether anything was ever lit here
+_PLACES = "translation", "rotation", "angle", "skew", "scale"
 
 
-def light_body(body: Body, said: dict, light: Light, grain: float, brush: float) -> None:
-    """Lights the shapes of one body, by what is `said` of each node, its form, palette and stuff. Without a form said by hand they
-    are one swelled from all their outlines. It is only written down: a shape may be moved, scaled, turned or copied after."""
+def _outline(node) -> tuple:
+    return (None, None) if node.__dict__.get("bent") else (getattr(node, "verbs", None), getattr(node, "points", None))
+
+
+def light_bodies(bodies: list[Body], said: dict, light: Light, grain: float, brush: float, torn: float, others: Sequence[Lit] = ()) -> None:
+    """Lights the shapes of some bodies, by what is `said` of each node, its form, palette and stuff. Without a form said by hand
+    those of a body are one swelled from all their outlines. It is only written down: a shape may be moved, scaled, turned or copied
+    after."""
     global _ANY
     _ANY = True
-    for k, (node, place, *_) in enumerate(body.placed):
-        verbs, points = (None, None) if node.__dict__.get("bent") else (getattr(node, "verbs", None), getattr(node, "points", None))
-        form, palette, stuff = said[id(node)]
-        node.lit = Lit(body, k, place, verbs, points, form, palette, stuff, light.lamps, light, stuff.grain * grain, stuff.brush * brush)
+    figure, others = object(), tuple((on.body.nodes[on.k], on) for on in others)
+    for body in bodies:
+        for k, (node, place, *_) in enumerate(body.placed):
+            form, palette, stuff = said[id(node)]
+            node.lit = Lit(body, k, place, *_outline(node), form, palette, stuff, light.lamps, light, stuff.grain * grain, stuff.brush * brush, min(stuff.torn * torn, 1.0), figure, others)
 
 
-def _swelled(body: Body, k: int, inner: tuple) -> FormNode:
-    """The swell of the k-th shape, as one picture of heights."""
-    grid, heights, low, high = body.own(k)
+def _swelled(swell: tuple, inner: tuple) -> FormNode:
+    """A swell as one picture of heights, for a shape whose own coordinates `inner` takes the drawing's to."""
+    grid, heights, low, high = swell
     size = F.DEPTH * abs(inner[0] * inner[3] - inner[1] * inner[2]) ** .5
     piece = FormPiece("picture", (0, 0), heights=heights, size=grid.size, low=low * size, high=high * size,
                       place=_paint._through(inner, (1.0, 0.0, 0.0, 1.0, grid.x0, grid.y0)))
@@ -560,6 +726,8 @@ def _swelled(body: Body, k: int, inner: tuple) -> FormNode:
 
 def _light(lamp, name: str, border: tuple, lit: Lit, grain: float, turned: tuple = (0.0, 0.0)) -> FormLight:
     at, soft, gain, cut, cover = border
+    if name == "light":
+        at = _BORDERS["seam"][0] + lit.stuff.seam
     color = getattr(lit.palette, "other" if name == "rim" else name, None)
     if color is not None and name == "rim":  # a little brighter than the lamp's other light
         color = tuple(X.minimum(1.12 * v + .05, 1.0) if is_expr(v) else min(1.12 * v + .05, 1.0) for v in color[:3])
@@ -580,7 +748,7 @@ def _made(node) -> None:
     lit = node.lit
     (body, k), place = lit.body.part(lit.k), lit.now(node)
     inner = _paint._inverse(place)
-    form = lit.form._on(node, place) if lit.form is not None else _swelled(body, k, inner)
+    form = lit.form._on(node, place) if lit.form is not None else _swelled(body.own(k), inner)
     strokes, reach = None, 0.0
     node.add(form)
     if (lit.brush > 0 or lit.grain > 0) and body.drawn:
@@ -589,11 +757,12 @@ def _made(node) -> None:
         grid = body.grid
         strokes = PaintUse(drawn, _paint._through(inner, (grid.size[0], 0.0, 0.0, grid.size[1], grid.x0, grid.y0)), "user")
     key, *others = lit.lamps
-    grain = _GRAIN * lit.grain if strokes is not None else 0.0
+    torn = lit.torn if strokes is not None else 0.0
+    grain = _GRAIN * (1 + _TEARS * torn) * lit.grain if strokes is not None else 0.0
     node.add(paint := FormPaint(form, *(_light(lamp, "other", _OTHER, lit, grain) for lamp in others),
                                 *(_light(key, name, border, lit, grain) for name, border in _BORDERS.items()),
                                 *(_light(lamp, "rim", _RIM, lit, grain, _TURNED) for lamp in others if lamp.far),
-                                strokes=strokes, reach=_MARKS * max(lit.brush, 1e-4) * reach, share=_SHARE))
+                                strokes=strokes, reach=_MARKS * max(lit.brush, 1e-4) * reach, share=_SHARE, torn=torn))
     paint.by = lit
 
 
@@ -612,12 +781,6 @@ def _under(*roots) -> list:
         nodes.append(n := stack.pop())
         stack.extend(n.children)
     return nodes
-
-
-def _top(node):
-    while node.parent is not None:
-        node = node.parent
-    return node
 
 
 def _look(nodes: list, scene) -> None:
@@ -729,12 +892,198 @@ def settle(core, nets: dict) -> None:
         node.rest = at_rest(core, node, nets)
         _on(node, paint)
         node.fill_paint = PaintUse(paint, unit="user" if node.rest is None else "rest")
+    nodes = [n for n in nodes if id(n) in lit and n.fill_paint is not None and isinstance(n.fill_paint.node, FormPaint)]
+    _cast(core, nodes)
+    _share(nodes)
     if bare := [_paint._named(n) for said, n in bare.items() if said not in shone]:
         warnings.warn(f"set_light: {', '.join(sorted(bare))} never has a fill, and light is on what is filled: give it `fill_opacity=1`",
                       stacklevel=2)
     if kept:
         warnings.warn(f"set_light: {', '.join(sorted(set(kept)))} keep their gradient or picture and are not lit, for the palette has "
                       "all colours of the light: leave `palette=` out, and the lamps shine on what is there", stacklevel=2)
+
+
+def _share(nodes: list) -> None:
+    """Has the paints of what is lit name one form, one ground, one picture of brush marks and for their lights one list of stops where
+    theirs say the same, as most do: by themselves they would be nearly all of a package, and be looked at at every frame."""
+    there: dict = {}
+
+    def one(n):
+        if n is None or (key := _same(n)) is None:
+            return n
+        top = _keeper(n)
+        first = there.setdefault((id(top), key), n)
+        if first is not n:
+            for m in (n, *([first] if first.parent is not top else [])):
+                m.parent.children.remove(m)
+                m.parent = None
+            if first.parent is None:
+                top.add(first)
+        return first
+
+    for paint in {id(n.fill_paint.node): n.fill_paint.node for n in nodes}.values():
+        paint.form, paint.ground = one(paint.form), one(paint.ground)
+        if paint.strokes is not None:
+            paint.strokes = replace(paint.strokes, node=one(paint.strokes.node))
+        for light in (c for c in paint.children if isinstance(c, FormLight)):
+            light.stops = one(light.stop_list())
+
+
+def _same(n) -> tuple | None:
+    """What a form, a picture of marks or a list of stops says; None where clips are on it."""
+    if any(m.clips() for m in (n, *n.children)):
+        return None
+    said = lambda v: tuple(map(said, v)) if isinstance(v, tuple) else id(v) if is_expr(v := fold(v)) else v  # noqa: E731
+    more = ()
+    if isinstance(n, FormNode):
+        more = said(n.components), tuple((q.shape, q.ends, q.flat, id(q.heights), q.size, q.place, q.low, q.high) for q in n.pieces)
+    elif isinstance(n, ImagePaint):
+        more = id(n.pixels), n.pixelated, n.tinted, n.wrap
+    return n.KIND, tuple(sorted((name, said(v)) for name, v in n.stated_properties().items())), more, tuple(_same(c) for c in n.children)
+
+
+def _painted(root) -> dict:
+    """Which of the nodes under it is painted when, the first of all 0, by where they begin."""
+    out, stack = {}, [root]
+    while stack:
+        node = stack.pop()
+        out[id(node)] = len(out)
+        stack.extend(reversed(sorted(node.children, key=lambda c: tuple(0 if isinstance(v, Expr) else float(v) for v in (c.base("z_index"), c.base("paint_rank"))))))
+    return out
+
+
+def _cast(core, nodes: list) -> None:
+    """Has the parts of each lit drawing take the lamps from those drawn before them."""
+    drawings: dict = {}
+    for node in nodes:
+        on = node.lit
+        if on.said.shades() and on.body.filled[on.k] and any(not lamp.far for lamp in on.lamps):
+            drawings.setdefault(id(on.figure), []).append((node, on))
+    painted, same, made = _painted(core.root) if drawings else {}, {}, {}
+
+    def of_one(body: Body) -> Body:
+        """The first there was of the bodies that are the same shapes: what stands before several drawings is had once."""
+        return body if body.thing is None else same.setdefault((body.thing, body.throws, tuple((id(p.node), p.place) for p in body.placed)), body)
+
+    for parts in drawings.values():
+        if any(node.clips("z_index") or isinstance(node.base("z_index"), Expr) for node, _ in parts):
+            warnings.warn("set_light: a part of a lit drawing comes to lie over or under another later on (z_index), and their shadows "
+                          "on one another go by how they lie at first: leave them out, `shadow=0`, or light that part by itself", stacklevel=2)
+        lit = {id(node) for node, _ in parts}
+        every = [*parts, *(o for o in parts[0][1].others if id(o[0]) in painted and id(o[0]) not in lit)]
+        every.sort(key=lambda p: painted[id(p[0])])
+        stands: dict = {}  # for what throws as one, the largest shape there is of it
+        order: dict = {}
+        for node, on in every:
+            order.setdefault(id(on.body), []).append(on.k)
+            if (body := of_one(on.body)).thing is not None and body.sizes[on.k] > stands.get(body, (-1, None))[0]:
+                stands[body] = body.sizes[on.k], node
+        least = F.NONE * max((_thickest(body.limb) * body.scale for body in stands), default=0)
+        thrown: list[_Thrown] = []  # by what has been met so far, from the front
+        for node, on in reversed(every):
+            body, k, inner = of_one(on.body), on.k, _paint._inverse(on.now(node))
+            of, size, (goes, m) = body.thing or (id(body), body.objects[k][0]), _size_of(inner), _goes_with(node)
+            m = _paint._through(m, inner)  # from the drawing as it was lit
+            box = _box(body.lines[k], m)
+            others = [t for t in thrown if t.of != of and not _in_turn(t.turns, body.turns)] if id(node) in lit else []
+            most = SHADOW_REACH * max((t.thick for t in others), default=0)
+            if others := [t for t in others if t.goes is not goes or _near(box, t.box, (most / t.thick + 1) * t.beside)]:
+                paint, reach = node.fill_paint.node, SHADOW_REACH * max(t.thick for t in others) / body.scale * size
+                paint.casters = tuple(t.caster(lies=body.thing is not None or t.of[0] != id(body)) for t in others)
+                paint.shadow = reach, reach * SHADOW_SOFT, reach * SHADOW_LIFT, SHADOW_SPREAD
+                if on.form is None and any(c.lies for c in paint.casters):
+                    node.add(ground := _swelled(body.ground, inner))
+                    paint.ground = ground
+                if _top(on.said.shadow.node) is not core.root:  # nothing read it before
+                    core.root.add(on.said.shadow.node)
+                near = {id(lamp._lamp) for lamp in on.lamps if not lamp.far}
+                for light in (c for c in paint.children if isinstance(c, FormLight) and id(c.lamp) in near):
+                    light.shadowed = on.said.shadow.value
+            ways = [] if not body.drawn else body.limbs(tuple(order[id(body)]))[k] if body.thing is None else body.limb if stands[body][1] is node else []
+            if (thick := _thickest(ways) * body.scale) > (0 if body.thing is None else least):
+                all_of = body.lines[k] if body.thing is None else [line for lines, _ in body.outlines for line in lines]
+                thrown.append(_Thrown(of, functools.partial(_caster, core, node, on, ways, made.setdefault((id(body), id(node)), {})), thick,
+                                      goes, _box(all_of, m), _thickest(ways) * _size_of(m), body.turns))
+
+
+class _Thrown(NamedTuple):
+    """What throws a shadow: of which object, how to have it cast on another, and how thick it is; then what it `goes` with, and
+    in the coordinates of that its box and how thick it is `beside` others there; `turns` as its body has them."""
+
+    of: tuple
+    caster: Callable
+    thick: float
+    goes: object
+    box: tuple | None
+    beside: float
+    turns: tuple = ()
+
+
+def _in_turn(a: tuple, b: tuple) -> bool:
+    """Whether two drawings are two of one thing's (`Body.turns`), of which one at a time is seen."""
+    return any(of == by and one != other for of, one in a for by, other in b)
+
+
+def _goes_with(node) -> tuple:
+    """The nearest from a node upwards that moves, turns, grows or bends, or None, and the map from the node's coordinates to those
+    in it: what goes with the same stays as it lies beside one another."""
+    from palladion.mobject.frame import linear_of
+
+    m = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+    if isinstance(node, Path) and isinstance(node.points, tuple):
+        return node, m
+    while node is not None:
+        if any(node.clips(p) or any(isinstance(v, Expr) for v in _paint._base(node, p)) for p in _PLACES) or any(node.base("skew")):
+            break
+        L, t = linear_of(node), node.base("translation")
+        if abs(L[2, 0]) + abs(L[2, 1]) > 1e-9 or isinstance(node.parent, (Flex, Grid)):  # out of the page, or where a layout puts it
+            break
+        m, node = _paint._through(tuple(map(float, (L[0, 0], L[1, 0], L[0, 1], L[1, 1], t[0], t[1]))), m), node.parent
+    return node, m
+
+
+def _size_of(m: tuple) -> float:
+    """How much larger a map makes things."""
+    return abs(m[0] * m[3] - m[1] * m[2]) ** .5
+
+
+def _box(lines: list, m: tuple) -> tuple | None:
+    """Where outlines reach, by a map."""
+    if not lines:
+        return None
+    p = np.vstack(lines) @ np.reshape(m[:4], (2, 2)) + m[4:]
+    return p.min(0), p.max(0)
+
+
+def _near(a: tuple | None, b: tuple | None, far: float) -> bool:
+    """Whether two boxes are less than `far` apart, or one isn't known."""
+    return a is None or b is None or bool((np.maximum(a[0] - b[1], b[0] - a[1]) < far).all())
+
+
+def _caster(core, node, on: Lit, ways: list, made: dict, lies: bool) -> FormCaster:
+    """The capsules `ways` of a drawing as `node` has them now. What `lies` stands over whatever it is moved before, and else as high
+    as it was drawn."""
+    if lies not in made:
+        inner, bent = _paint._inverse(on.now(node)), node.__dict__.get("bent")
+        size = abs(inner[0] * inner[3] - inner[1] * inner[2]) ** .5
+        if bent is not None:  # as many as the bend needs
+            ways = [q for a, b in ways for q in _pieces(np.array(a), np.array(b), cuts(node, a[:2], b[:2], .25 * (a[4] + b[4]) / 2))]
+        at: dict = {}
+        pieces = [FormPiece("capsule", tuple(at.setdefault(end, len(at)) for end in way), flat=F.DEPTH) for way in ways]
+        ends = np.array(list(at), float)
+        a, b, c, d, e, f = inner
+        places = ends[:, :2] @ np.array([[a, b], [c, d]]) + (e, f) if bent is None else ride(node, ends[:, :2])
+        node.add(form := FormNode(pieces, [(x, y, (up if lies else on + up) * size, r * size) for (x, y), (_, _, on, up, r) in zip(places, ends)]))
+        if bent is not None:
+            bring(core.root, node, form)
+        made[lies] = FormCaster(node, form, lies=lies, filled=True)
+    return made[lies]
+
+
+def _pieces(a: np.ndarray, b: np.ndarray, at: Sequence[float]) -> list[tuple]:
+    """A capsule cut at some shares of its way."""
+    ends = [tuple(map(float, a + (b - a) * k)) for k in at]
+    return list(zip(ends, ends[1:]))
 
 
 def _now(node) -> tuple:

@@ -32,6 +32,9 @@ struct ClothMesh {
 struct ClothPin {
   std::vector<std::uint32_t> points;
   std::vector<std::array<float, 3>> at;  // of each, in the space of what holds it
+  /// They are led by something that bends: a step names the places of each, and `at` are those they start with.
+  bool led = false;
+  std::vector<float> far;                // of each, how many metres it may be from there before it is held, beside the hold's slack; empty: 0
 };
 
 /// What the cloth can't go through, and that it doesn't move: triangles that turn their fronts outward. Closed, it is outside of it
@@ -42,7 +45,7 @@ struct ClothBody {
   bool open = false;
   bool bends = false;                                  // its points move by themselves too: `points` are those it starts with
 };
-/// Where the points of a body that bends are at one moment, in the body's own space, and how fast each goes there.
+/// Where the points of a body that bends are at one moment, or those of a pin that is led, in its own space, and how fast each goes there.
 struct ClothPoints {
   std::vector<std::array<float, 3>> at, speed;
 };
@@ -67,7 +70,7 @@ struct ClothGiven {
   ClothSpace space;
   std::vector<ClothGust> winds;   // 4 at most
   std::vector<ClothHold> holds;   // one for each pin, then one for each body
-  std::vector<std::array<ir::Hash, 2>> bends;  // of each body that bends, the names of its points as the step begins and as it ends
+  std::vector<std::array<ir::Hash, 2>> bends;  // of each body that bends, and then of each pin that is led, the names of its points as the step begins and as it ends
 };
 
 struct Cloth {
@@ -81,12 +84,12 @@ struct Cloth {
   double calm = 0;                // seconds from the start in which no point goes fast: for one that begins under strain
 };
 
-/// `given`: by step, from 1. `points`: those of the body `body` that go by a name which a step was given, asked for when the solver
-/// first needs them; a name is made of all that they hang on. Throws std::runtime_error where the mesh is none that can be worked
+/// `given`: by step, from 1. `points`: those of the body `body`, or of a pin, by its place among them after the bodies, that go by a
+/// name which a step was given, asked for when the solver first needs them; a name is made of all that they hang on. Throws std::runtime_error where the mesh is none that can be worked
 /// out, and says why.
 std::unique_ptr<Plan> cloth_plan(Cloth cloth, std::function<ClothGiven(std::uint32_t)> given,
                                  std::function<ClothPoints(std::uint32_t body, const ir::Hash& name)> points = {});
-/// Of such a plan, where the points of the bodies that bend are as step n begins and as it ends: for whoever looks at a run.
+/// Of such a plan, where the points of what bends are, in the order of ClothGiven::bends, as step n begins and as it ends: for whoever looks at a run.
 std::vector<std::array<ClothPoints, 2>> cloth_bends(const Plan& plan, std::uint32_t n);
 
 }  // namespace palladion::sim

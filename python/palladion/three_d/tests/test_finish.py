@@ -175,3 +175,12 @@ def test_the_guides_scene_runs(measured, monkeypatch, finishes):  # noqa: F811
     monkeypatch.setattr(P, "run", ran.append)
     exec(compile(text.split("```python\n")[1].split("```")[0], "guide.py", "exec"), {"__name__": "guide"})
     assert "FrameFinish" in Model(ran[0].to_wire()).types
+
+
+def test_a_finish_has_no_rank_among_things_that_leave_and_come_back():
+    s, ball = P.Scene(fps=24), P.Sphere(radius=.3)
+    s.camera.set(grain=.5)
+    s.add(ball)
+    s.play(P.Do(s.remove, ball).at(.2), P.Add(ball).at(.6), P.Wait(1))
+    s.to_wire()
+    assert "paint_rank" not in s.core.finish.stated_properties()

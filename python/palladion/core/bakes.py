@@ -41,9 +41,18 @@ class Pin(Tracker):
     strength = Prop(P.Strength, 1)
     slack = Prop(P.Slack, 1)
 
-    def __init__(self, points: np.ndarray, held_to: Node | None = None, **kw):
+    def __init__(self, points: np.ndarray, held_to: Node | None = None, *, on: On | None = None, **kw):
         super().__init__(**kw)
-        self.points, self.held_to = points, held_to
+        self.points, self.held_to, self.on = points, held_to, on
+
+
+@dataclass(eq=False)
+class On:
+    """Where the points of a pin lie on the surface that holds them, which may bend: each has a share of three of its points."""
+
+    among: np.ndarray  # n x 3, points as that surface's mesh counts them
+    shares: np.ndarray  # n x 3
+    far: np.ndarray | None = None  # of each, how many metres it may be from there before it is held
 
 
 @dataclass(frozen=True)
@@ -62,7 +71,7 @@ class Fabric:
 class Cloth:
     """What is said of a surface that is cloth: `Surface.cloth`. Its points are `Surface.shape`'s, at the start."""
 
-    pattern: np.ndarray  # n x 2, or faces x 3 x 2 where a seam's two sides lie apart
+    pattern: np.ndarray  # n x 2, or faces x 3 x 2 where a seam's two sides lie apart, or where each triangle is laid flat by itself (`apart`)
     start: np.ndarray  # n x 3
     fabric: Fabric
     inertia: float = 1.0  # how much of the way and the turning of what it lies in it feels
@@ -73,6 +82,8 @@ class Cloth:
     touches: tuple[Node, ...] = ()  # what it can't go through: every surface of each
     faces: np.ndarray | None = None  # n x 3, of the author's points
     area: float = 0.0  # m2
+    apart: bool = False  # no flat piece makes it: `pattern` has each triangle by itself
+    from_rest: bool = False  # the figures that it hangs from and touches come from their rest while it settles
 
 
 class Vent(Tracker):
@@ -220,6 +231,8 @@ def write(emitter, n: Tracker) -> tuple[int, int]:
     if cloth:  # smoke lies in the scene, wherever it comes out
         fb.BakeAddSpace(b, given)
         fb.BakeAddCarry(b, said.inertia)
+        if said.from_rest:
+            fb.BakeAddFromRest(b, True)
     fb.BakeAddGravity(b, fb.CreateVec3(b, *GRAVITY))
     fb.BakeAddBegin(b, 0)
     fb.BakeAddStep(b, n.step)
@@ -234,20 +247,26 @@ def _cloth(emitter, n: Bake, read) -> int:
     from .scene import SceneInvalid
 
     b, cloth, held = emitter.b, n.gives.cloth, n.gives.shape.constant
-    of_vertices = held.source(cloth.pattern)
-    pattern, start = _numbers(emitter, of_vertices), _numbers(emitter, cloth.start[held.numbers])
+    pattern, start = _numbers(emitter, cloth.pattern[held.triangles] if cloth.apart else held.source(cloth.pattern)), _numbers(emitter, cloth.start[held.numbers])
     layers = None if cloth.layers is None else _numbers(emitter, cloth.layers[held.triangles])
     at = np.empty(len(held.numbers), np.int64)
     at[held.numbers] = np.arange(len(held.numbers))
     for h in cloth.pins:
         if h.held_to is not None and id(h.held_to) not in emitter.node_index:
             raise SceneInvalid(emitter._absent("what a cloth is pinned to", h.held_to), n.site)
-        points = _rows(emitter, np.sort(at[h.points]))
+        order = np.argsort(at[h.points])
+        points = _rows(emitter, at[h.points][order])
+        on = h.on and [_rows(emitter, h.on.among[order].reshape(-1)), _numbers(emitter, h.on.shares[order]), None if h.on.far is None else _numbers(emitter, h.on.far[order])]
         fb.BakePinStart(b)
         fb.BakePinAddNode(b, emitter.node_index[id(h)])
         fb.BakePinAddPoints(b, fb.CreateResourceRef(b, points))
         if h.held_to is not None:
             fb.BakePinAddWith(b, emitter.node_index[id(h.held_to)])
+        if on:
+            fb.BakePinAddAmong(b, fb.CreateResourceRef(b, on[0]))
+            fb.BakePinAddShares(b, fb.CreateResourceRef(b, on[1]))
+            if on[2] is not None:
+                fb.BakePinAddFar(b, fb.CreateResourceRef(b, on[2]))
         read(fb.BakeInput.BakePin, fb.BakePinEnd(b))
 
     f = cloth.fabric
@@ -265,6 +284,8 @@ def _cloth(emitter, n: Bake, read) -> int:
     fb.ClothPartAddPattern(b, fb.CreateResourceRef(b, pattern))
     fb.ClothPartAddStart(b, fb.CreateResourceRef(b, start))
     fb.ClothPartAddFabric(b, fabric)
+    if cloth.apart:
+        fb.ClothPartAddOfCorners(b, True)
     if layers is not None:
         fb.ClothPartAddLayers(b, fb.CreateResourceRef(b, layers))
     parts = emitter.vector(fb.ClothSolverStartPartsVector, [fb.ClothPartEnd(b)])

@@ -29,8 +29,10 @@ struct Contact {
 struct PinnedPoint {
   std::uint32_t point, hold;
   V3 at;
+  std::uint32_t led = 0;  // one more than where its places stand among those that a step names; 0: it isn't led
+  float far = 0;
 };
-static_assert(sizeof(PointState) == 24 && sizeof(Face) == 20 && sizeof(Box) == 68 && sizeof(Lump) == 28 && sizeof(Contact) == 28 && sizeof(PinnedPoint) == 20);
+static_assert(sizeof(PointState) == 24 && sizeof(Face) == 20 && sizeof(Box) == 68 && sizeof(Lump) == 28 && sizeof(Contact) == 28 && sizeof(PinnedPoint) == 28);
 struct Rope {
   V3 at, v;
   float far;

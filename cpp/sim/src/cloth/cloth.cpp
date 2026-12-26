@@ -7,6 +7,7 @@
 #include <cstring>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -55,13 +56,15 @@ struct Fixed {
   Cloth cloth;
   std::uint32_t tiles = 0, faces = 0, pinned = 0;
   std::uint32_t all_tiles = 0, body_points = 0;  // with the bodies'; whole tiles of them
+  bool ropes = false;                            // a point of a pin may be some way from its place
   Bytes constant;  // everything that kernels read and never write
   struct {
     std::uint64_t free, tiles, rim, tri, hin, off, gat, otri, oedge, near, face, fold, faces, fgat, foff, pins, body, body_of, away;
   } at{};          // where in it
   struct Bending {
-    std::uint32_t body = 0, first = 0;  // where its points begin among the bodies'
+    std::uint32_t body = 0, first = 0;  // where its points begin among the bodies'; behind the last body come the pins that are led
     std::vector<std::uint32_t> order;   // of each place there, which of its points stands in it; ~0: none
+    std::size_t count = 0;              // its points
   };
   std::vector<Bending> bending;
   std::vector<std::array<float, 3>> body;  // the bodies' points as they stand there, those that bend as they start
@@ -123,11 +126,16 @@ Fixed fixed_of(Cloth c) {
   std::vector<PinnedPoint> pins;
   std::vector<char> held(m.points, 0);
   for (std::uint32_t p = 0; p < c.pins.size(); ++p) {
-    if (c.pins[p].at.size() != c.pins[p].points.size()) throw std::runtime_error("a pin of the cloth has not a place for each of its points");
+    if (c.pins[p].at.size() != c.pins[p].points.size() || (!c.pins[p].far.empty() && c.pins[p].far.size() != c.pins[p].points.size()))
+      throw std::runtime_error("a pin of the cloth has not a place for each of its points");
     for (std::size_t i = 0; i < c.pins[p].points.size(); ++i) {
       const std::uint32_t v = c.pins[p].points[i];
       if (v >= m.points) throw std::runtime_error("a pin holds a point that the cloth has not");
-      if (!std::exchange(held[v], 1)) pins.push_back({v, p, c.pins[p].at[i]});
+      const float far = c.pins[p].far.empty() ? 0 : c.pins[p].far[i];
+      if (!(far >= 0)) throw std::runtime_error("a point of the cloth may be less than nothing from where a pin holds it");
+      if (std::exchange(held[v], 1)) continue;
+      pins.push_back({v, p, c.pins[p].at[i], c.pins[p].led ? std::uint32_t(i + 1) : 0, far});  // where that is, once the bodies' points are counted
+      out.ropes = out.ropes || far > 0;
     }
   }
   // The bodies' points stand behind the cloth's, from a whole tile on.
@@ -147,7 +155,7 @@ Fixed fixed_of(Cloth c) {
     }
     t.rim.insert(t.rim.end(), s.tiles.rim.begin(), s.tiles.rim.end()), t.otri.insert(t.otri.end(), s.tiles.otri.begin(), s.tiles.otri.end());
     t.oedge.insert(t.oedge.end(), s.tiles.oedge.begin(), s.tiles.oedge.end());
-    if (q.bends) out.bending.push_back({b, std::uint32_t(body.size()), s.points});
+    if (q.bends) out.bending.push_back({b, std::uint32_t(body.size()), s.points, q.points.size()});
     std::vector<std::uint32_t> place(q.points.size(), 0);  // of each of its points, where it stands now
     for (std::size_t i = 0; i < s.points.size(); ++i)
       if (s.points[i] != ~0u) place[s.points[i]] = points + std::uint32_t(body.size() + i);
@@ -167,6 +175,17 @@ Fixed fixed_of(Cloth c) {
   for (std::size_t k = 0; k < 3; ++k)
     for (std::size_t f = 0; f < all_faces.size(); ++f) gat[next[all_faces[f][k]]++] = std::uint32_t(f);
   const std::vector<std::uint32_t> away(body.size(), 0);
+  std::vector<std::uint32_t> led_from(c.pins.size(), 0);
+  for (std::uint32_t p = 0; p < c.pins.size(); ++p) {
+    if (!c.pins[p].led) continue;
+    led_from[p] = std::uint32_t(body.size());
+    Fixed::Bending b{std::uint32_t(c.bodies.size()) + p, led_from[p], std::vector<std::uint32_t>(c.pins[p].at.size()), c.pins[p].at.size()};
+    std::iota(b.order.begin(), b.order.end(), 0u);
+    out.bending.push_back(std::move(b));
+    body.insert(body.end(), c.pins[p].at.begin(), c.pins[p].at.end());
+  }
+  for (PinnedPoint& p : pins)
+    if (p.led) p.led += led_from[p.hold];
   out.at = {put(out.constant, free), put(out.constant, t.tiles), put(out.constant, t.rim), put(out.constant, t.tri), put(out.constant, t.hin), put(out.constant, t.off),
             put(out.constant, t.gat), put(out.constant, t.otri), put(out.constant, t.oedge), put(out.constant, t.near), put(out.constant, faces), put(out.constant, fold),
             put(out.constant, all_faces), put(out.constant, gat), put(out.constant, of), put(out.constant, pins), put(out.constant, body), put(out.constant, body_of), put(out.constant, away)};
@@ -444,7 +463,7 @@ class ClothSolver final : public Solver {
     o_.F = of(16 * n), o_.push = of(12 * n), o_.w = of(4 * n), o_.from = of(12 * n), o_.room = of(8 * n), o_.pairs = of(8ull * most_pairs_), o_.table = of(4ull * table_), o_.boxes = of(68ull * f_.all_tiles), o_.rope = of(28 * n), o_.crowd = of(kCrowdBytes), o_.ride = of(32 * n), o_.swing = of(36 * std::max<std::size_t>(f_.cloth.pins.size() + f_.cloth.bodies.size(), 1));
     for (Slot& s : slots_) {
       s.holds.assign(f_.bending.size(), {}), s.whole = false;
-      if (!f_.bending.empty()) s.at = of(12ull * f_.body_points), s.speed = of(12ull * f_.body_points);
+      if (!f_.bending.empty()) s.at = of(12ull * f_.body.size()), s.speed = of(12ull * f_.body.size());
     }
     Card::Sizes s;
     s.state = at, s.kept = kept, s.record = sizeof(Scene) + sizeof(ClothHold) * std::max<std::size_t>(f_.cloth.pins.size() + f_.cloth.bodies.size(), 1);
@@ -472,7 +491,7 @@ class ClothSolver final : public Solver {
       return n;
     };
     if (there(1) > there(0)) std::swap(slots_[0], slots_[1]);
-    const std::vector<std::array<float, 3>> none(f_.body_points);
+    const std::vector<std::array<float, 3>> none(f_.body.size());
     std::map<std::pair<std::uint32_t, ir::Hash>, ClothPoints> seen;
     for (std::size_t end = 0; end < 2; ++end) {
       Slot& s = slots_[end];
@@ -483,8 +502,7 @@ class ClothSolver final : public Solver {
         const Fixed::Bending& b = f_.bending[k];
         const auto [at, fresh] = seen.try_emplace({b.body, name});
         if (fresh) at->second = points_by_name_(b.body, name);
-        const std::size_t count = f_.cloth.bodies[b.body].points.size();
-        if (at->second.at.size() != count || at->second.speed.size() != count) throw std::runtime_error("what the cloth touches has other points than when it began");
+        if (at->second.at.size() != b.count || at->second.speed.size() != b.count) throw std::runtime_error("what the cloth touches or hangs from has other points than when it began");
         std::vector<std::array<float, 3>> place(b.order.size()), speed(b.order.size());
         for (std::size_t i = 0; i < b.order.size(); ++i)
           if (b.order[i] != ~0u) place[i] = at->second.at[b.order[i]], speed[i] = at->second.speed[b.order[i]];
@@ -519,13 +537,13 @@ class ClothSolver final : public Solver {
     s.free = fixed(f_.at.free), s.tiles = fixed(f_.at.tiles), s.rim = fixed(f_.at.rim), s.tri = fixed(f_.at.tri), s.hin = fixed(f_.at.hin), s.off = fixed(f_.at.off), s.gat = fixed(f_.at.gat);
     s.otri = fixed(f_.at.otri), s.oedge = fixed(f_.at.oedge), s.near = fixed(f_.at.near), s.face = fixed(f_.at.face), s.fold = fixed(f_.at.fold), s.faces = fixed(f_.at.faces);
     s.fgat = fixed(f_.at.fgat), s.foff = fixed(f_.at.foff), s.pins = fixed(f_.at.pins);
-    if (f_.body_points) s.bodyP = fixed(f_.at.body), s.bodyOf = fixed(f_.at.body_of), s.away = fixed(f_.at.away);
+    if (!f_.body.empty()) s.bodyP = fixed(f_.at.body), s.bodyOf = fixed(f_.at.body_of), s.away = fixed(f_.at.away);
     if (!f_.bending.empty())
       s.bodyP = state(slots_[0].at), s.bodyV = state(slots_[0].speed), s.bodyP1 = state(slots_[1].at), s.bodyV1 = state(slots_[1].speed), s.bends = 1;
     s.turns = p.turns, s.out = p.back + 4 * kHeadWords, s.holds = p.record + sizeof(Scene);
     s.tableN = table_, s.points = points_ + f_.body_points, s.cloth = n_, s.bodies = f_.body_points, s.tileN = f_.all_tiles, s.clothTiles = f_.tiles, s.maxPairs = most_pairs_, s.maxHits = most_hits_, s.base = points_, s.subs = subs_;
     s.pinN = f_.pinned, s.windN = std::uint32_t(given_.winds.size()), s.holdN = std::uint32_t(given_.holds.size());
-    s.ropes = std::ranges::any_of(given_.holds, [](const ClothHold& h) { return h.strength > 0 && (h.slack0 > 0 || h.slack1 > 0); });
+    s.ropes = f_.ropes || std::ranges::any_of(given_.holds, [](const ClothHold& h) { return h.strength > 0 && (h.slack0 > 0 || h.slack1 > 0); });
     const Fabric& b = f_.cloth.fabric;
     s.kWarp = float(kSoft * b.stretch_warp), s.kWeft = float(kSoft * b.stretch_weft), s.kShear = float(kSoft * b.shear), s.squeeze = float(kSqueeze), s.damp = float(kDamp * h_ / small_);
     s.foldDamp = f_.folding > 0 ? float(std::min(b.loss, .4 / (h_ / small_ * f_.folding * f_.folding))) : 0;
@@ -658,7 +676,7 @@ class ClothPlan final : public Plan {
     number(m.points), number(double(m.faces.size())), number(double(m.layers.size()));
     add(m.faces.data(), m.faces.size() * 12), add(m.pattern.data(), m.pattern.size() * 16), add(m.start.data(), m.start.size() * 12), add(m.layers.data(), m.layers.size() * 8);
     for (const ClothBody& b : f_.cloth.bodies) number(double(b.points.size())), number(double(b.faces.size())), number(b.open), number(b.bends), add(b.points.data(), b.points.size() * 12), add(b.faces.data(), b.faces.size() * 12);
-    for (const ClothPin& p : f_.cloth.pins) number(double(p.points.size())), add(p.points.data(), p.points.size() * 4), add(p.at.data(), p.at.size() * 12);
+    for (const ClothPin& p : f_.cloth.pins) number(double(p.points.size())), number(p.led), number(double(p.far.size())), add(p.points.data(), p.points.size() * 4), add(p.at.data(), p.at.size() * 12), add(p.far.data(), p.far.size() * 4);
     return ir::blake3(all);
   }
   Bytes given(std::uint32_t n) const override { return bytes_of(given_(n)); }

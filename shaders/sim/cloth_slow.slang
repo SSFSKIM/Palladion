@@ -52,10 +52,10 @@ void clothPins(uint i : SV_DispatchThreadID) {
     const Pin p = G.pins[i];
     const uint h = p.hold;
     if (G.holds[h].strength <= 0) return;
-    const float3 e = heldAt(h, of(p.at), P.a.z), x = placeOf(p.point);
-    const float slack0 = G.holds[h].slack0, slack1 = G.holds[h].slack1;
+    const float3 e = heldAt(h, p.led != 0 ? bentAt(p.led - 1, P.a.z) : of(p.at), P.a.z), x = placeOf(p.point);
+    const float slack0 = G.holds[h].slack0 + p.far, slack1 = G.holds[h].slack1 + p.far;
     if (slack0 > 0 || slack1 > 0) {
-        const float3 b = heldAt(h, of(p.at), P.a.y);
+        const float3 b = heldAt(h, p.led != 0 ? bentAt(p.led - 1, P.a.y) : of(p.at), P.a.y);
         Rope r;
         r.at = to(b - x), r.v = to((e - b) / P.a.w), r.far = max(lerp(slack0, slack1, P.a.z), 0);
         G.rope[p.point] = r;

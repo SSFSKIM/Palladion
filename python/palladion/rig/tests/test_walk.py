@@ -253,6 +253,38 @@ def test_steps_that_would_drag_a_foot_along_are_refused() -> None:
             Walk(s, falls=[legs * .81, 2 * legs * .81], gait=name, sole=SOLE)
 
 
+def test_an_arm_leads_with_its_elbow_and_no_forearm_lies_level() -> None:
+    """In a usual walk and in a happy one the hand comes to about the waist or the lower chest, the forearm lies along the swing, and the arm goes farther
+    back than forwards; the happy one is the livelier by how high it swings."""
+    s = side_on()
+    high = {}
+    for name in ("usual", "natural", "happy", "proud", "strut"):
+        w = Walk(s, 6.0, name, sole=SOLE)
+        poses = [solved(w, q) for q in np.linspace(1.5, w.steps - 1.5, 200)]
+        rise, fore, before = [], [], []
+        for p in poses:
+            for side in ("left", "right"):
+                a, e, h = (p[f"{side} {n}"] for n in ("shoulder", "elbow", "hand"))
+                fore.append(math.atan2(h.x - e.x, e.y - h.y))
+                rise.append(h.y - p["hips"].y)
+                before.append(math.atan2(e.x - a.x, a.y - e.y) - (p["chest"].turn))
+        assert max(fore) < math.radians(74), name  # from hanging: level is 90
+        assert -min(before) > max(before) > .1, name
+        high[name] = max(rise)
+        assert high[name] < s.rest["chest"][1] + .06 - s.rest["hips"][1], name
+    assert high["happy"] > high["usual"] + .04 > high["natural"]
+
+
+def test_the_middle_of_one_who_faces_us_goes_round_with_the_shoulders() -> None:
+    s = front()
+    for by in (4.0, -4.0):
+        w = Walk(s, by, "happy", sole=SOLE)
+        qs = np.linspace(1.5, w.steps - 1.5, 60)
+        turned = np.array([s.twisted(w.moves(q, np), "left shoulder") for q in qs])
+        ahead = np.array([(p["left foot"].x - p["right foot"].x) * np.sign(by) for p in (solved(w, q) for q in qs)])
+        assert np.ptp(turned) > .4 and np.corrcoef(turned, ahead)[0, 1] < -.7  # its left side comes to us as its left foot is behind
+
+
 def test_limbs_longer_than_three_joints_and_shorter_ones() -> None:
     joints = {j.removeprefix("left "): p for j, p in front().rest.items() if not j.startswith("right ")}
     s = Skeleton({**joints, "tip": (.32, .80), "toe": (.10, .02)}, {"body": "hips chest neck head", "arm": "chest shoulder elbow hand tip",
@@ -263,7 +295,7 @@ def test_limbs_longer_than_three_joints_and_shorter_ones() -> None:
     short = Skeleton({n: p for n, p in joints.items() if n not in ("shoulder", "hip")}, {"body": "hips chest neck head", "arm": "chest elbow hand",
                                                                                        "leg": "hips knee foot"}, sides=("arm", "leg"))
     w = Walk(short, 2.0, "happy", sole=SOLE)
-    assert "chest" not in w.moves(2.0, np).turn and slides(w) < 2.5e-3 and abs(solved(w, 2.0)["left hand"].x - solved(w, 3.0)["left hand"].x) > .15
+    assert "chest" not in w.moves(2.0, np).turn and slides(w) < 2.5e-3 and abs(solved(w, 2.0)["left hand"].x - solved(w, 3.0)["left hand"].x) > .1
 
 
 def test_gaits_mix_and_a_mistake_is_named() -> None:

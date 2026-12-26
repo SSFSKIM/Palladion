@@ -28,6 +28,12 @@ LAMPS = (("key", -141.0, 57.0, 2.5, (1.4, 1.4), (1.0, 0.94, 0.86), 4.0, True),
          ("rim", 110.0, 20.0, 2.5, (1.5, 0.6), (0.50, 0.70, 1.0), 1.7, False),
          ("fill", 15.0, -8.0, 3.9, (2.1, 1.25), (0.70, 0.78, 1.0), 1.0, False))
 ROUND = (0.92, 0.95, 1.0), 0.2
+# And where a figure acts, whose face is what one looks at: the key stands before it, to one side and above, so that both eyes
+# are lit and the nose throws its shadow on the further cheek; the rim, from behind on the other side, parts hair and shoulder
+# from the ground.
+PORTRAIT = (("key", -46.0, 34.0, 2.4, (1.1, 1.1), (1.0, 0.93, 0.84), 4.6, True),
+            ("rim", 142.0, 34.0, 2.5, (1.2, 0.8), (0.60, 0.76, 1.0), 3.2, False),
+            ("fill", 34.0, -4.0, 3.9, (2.1, 1.25), (0.74, 0.82, 1.0), 1.1, False))
 KEY = "palladion.default_light."
 
 # The looks of a scene: how its light becomes colour (cpp/ir's look.h).
@@ -97,7 +103,7 @@ def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None) ->
     turn, height = _camera_stands(order)
     middle, size = _seen(order)
     out = []
-    for name, azimuth, elevation, away, (width, tall), color, lux, casts in LAMPS:
+    for name, azimuth, elevation, away, (width, tall), color, lux, casts in PORTRAIT if any(n.KIND == fb.NodeKind.Rig for n, _ in order) else LAMPS:
         lamp = N.Light(kind="rectangle", size=(width * size, tall * size), casts_shadows=casts, key=KEY + name)
         around, above = math.radians(azimuth) + turn, math.radians(elevation) + (height if name == "fill" else 0.0)
         above = min(above, math.pi / 2)
@@ -455,7 +461,7 @@ def _seen(order: list[tuple[N.Node, int]]) -> tuple[np.ndarray, float]:
         above = inherited[parent] if parent >= 0 else (0, 0)
         inherited.append((n.embedding or above[0], n.domain or above[1]))
         try:
-            place = start.placed(n) if parent < 0 else places[parent] @ start.placed(n)
+            place = start.placed(n) if parent < 0 else None if places[parent] is None else places[parent] @ start.placed(n)
         except (_Unknown, RecursionError, TypeError):
             place = None
         places.append(place)

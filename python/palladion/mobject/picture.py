@@ -12,9 +12,11 @@ import numpy as np
 
 from palladion import claims
 from palladion.core import ImagePaint, PaintUse
-from palladion.paint.opaque import outline
+from palladion.paint import node as _gradients
+from palladion.paint.opaque import outline, trimmed
 
 from .svg import PaintedShape, _file
+from .vmobject import VMobject
 
 _KINDS = ((b"\x89PNG", "png"), (b"\xff\xd8\xff", "jpeg"), (b"GIF8", "gif"), (b"RIFF", "webp"))
 
@@ -130,11 +132,39 @@ class ImageMobject(_Picture):
         paint.pixels.flags.writeable = False
         paint.claims = claims.whole("ImageMobject(...)", source, unit)
         self._shows(paint, 2 * x, 2 * y)
+        if (box := trimmed(pixels[:, :, 3])) is not None:
+            self._keep(*box)
         self._whole = left, top, wide, high
+
+    def _keep(self, left: int, top: int, right: int, bottom: int) -> None:
+        """Of its pixels the package has those of this box, where they lie. It is as large as it was: past them the outermost ones go on, which show
+        nothing where the rest is empty."""
+        use = self.node.fill_paint
+        pixels = use.node.pixels
+        high, wide = pixels.shape[:2]
+        if (right - left) * (bottom - top) >= wide * high:
+            return
+        use.node.whole = use.node.__dict__.get("whole", pixels)
+        use.node.pixels = np.ascontiguousarray(pixels[top:bottom, left:right])
+        use.node.pixels.flags.writeable = False
+        self.node.fill_paint = PaintUse(use.node, _gradients._through(use.place, ((right - left) / wide, 0.0, 0.0, (bottom - top) / high, left / wide,
+                                                                                  1 - bottom / high)), "user")
 
     def get_pixel_array(self) -> np.ndarray:
         """Its pixels: height by width by 4, 0 to 255."""
-        return self.node.fill_paint.node.pixels
+        paint = self.node.fill_paint.node
+        return paint.__dict__.get("whole", paint.pixels)
+
+    def fade_to(self, color, alpha: float, family: bool = True):
+        """Goes `alpha` of the way to a colour, what is empty staying so: `arm.copy().fade_to("#3b2145", .4)` is the arm on the far side. A film
+        of the colour lies over it, by the picture's own pixels, so it costs none of its own."""
+        if self._bent is not None:
+            raise NotImplementedError(f"fade_to on {self!r}, which bends with a figure: lay the colour on it before it joins the figure")
+        members = list(self._submobjects) if family else []
+        self.add(_Film(self, color, alpha))
+        for m in members:
+            m.fade_to(color, alpha)
+        return self
 
     def at_pixel(self, x: float, y: float) -> np.ndarray:
         """Where a pixel of the picture is in the scene now: `x` to the right and `y` down from the upper left corner of the whole
@@ -146,7 +176,7 @@ class ImageMobject(_Picture):
         return low + (right - low) * ((x - left) / wide) + (up - low) * (1 - (y - top) / high)
 
     def _hug(self) -> None:
-        """Its outline goes close round what is painted, as something bends it."""
+        """Its outline goes close round what is painted, as something bends it, and of its pixels it keeps those within that."""
         if self._hugged is not None:
             return
         use = self.node.fill_paint
@@ -154,6 +184,10 @@ class ImageMobject(_Picture):
         if not isinstance(use.place, tuple) or (rings := outline(use.node.pixels[:, :, 3])) is None:
             return
         a, b, c, d, x, y = use.place
+        high, wide = use.node.pixels.shape[:2]
+        corners = np.concatenate(rings) * (wide, high)
+        (left, low), (right, up) = np.floor(corners.min(0)).astype(int), np.ceil(corners.max(0)).astype(int)
+        self._keep(left, high - up, right, high - low)
         points, breaks = [], []
         for ring in rings:
             at = np.column_stack([ring @ (a, c) + x, ring @ (b, d) + y, np.zeros(len(ring))])
@@ -165,6 +199,27 @@ class ImageMobject(_Picture):
 
     def __repr__(self) -> str:
         return f"<ImageMobject{'' if self._name is None else f' {self._name!r}'}>"
+
+
+class _Film(ImageMobject):
+    """One colour as opaque as a picture is, that lies over it (`ImageMobject.fade_to`). How much of it there is, is its node's own opacity, so
+    that `set_opacity` on the picture fades both alike; its colour stays, as the picture's do."""
+
+    def __init__(self, over: ImageMobject, color, alpha: float):
+        over._fold()
+        VMobject.__init__(self, fill_color=color, fill_opacity=1, stroke_width=0, stroke_opacity=0)
+        self._name, self._whole, self._hugged = over._name, over._whole, over._hugged
+        self._set_points(np.array(over._pts), breaks=over._breaks)
+        self.set_fill(opacity=over.get_fill_opacity())
+        self.node.opacity = alpha
+        use = over.node.fill_paint
+        paint = ImagePaint(use.node.pixels, pixelated=use.node.pixelated, tinted=True)
+        self.node.add(paint)
+        self.node.fill_paint = PaintUse(paint, use.place, "user")
+        self._drawn_points = over._drawn_points
+
+    def fade_to(self, color, alpha: float, family: bool = True):
+        return self  # the picture gets another film, which lies over this one
 
 
 __all__ = ["ImageMobject"]
