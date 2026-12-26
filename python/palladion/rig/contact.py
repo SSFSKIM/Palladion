@@ -97,7 +97,7 @@ def beside(at, angle, long, body: Capsule, side: int, thick=0.0, m=X):
 def at_first(value, instead=None):
     """What a value is as the film begins, `instead` where that isn't known as it is written."""
     try:
-        return as_it_begins(X.lift(value), alone=True)
+        return as_it_begins(X.lift(value), of_all=True)
     except (DiagnosticError, NotImplementedError, ValueError, TypeError):
         return instead
 

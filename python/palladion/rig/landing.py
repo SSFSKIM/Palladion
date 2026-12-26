@@ -47,8 +47,8 @@ BENDS = .6
 SWINGS = 6
 #: How far a bone may be folded back on the one before it, from where the pose has it there (radians), and how fast one folded farther comes back, as after a pose (radians a second).
 FOLD, UNFOLDS = 2.0, 6.0
-#: The smallest circle that what is drawn on it bends round, its radius of half its thickness: a lock of hair doesn't curl up as a wire does.
-CURLS = 3.0
+#: The smallest circle that what is drawn on it bends round, its radius of half its thickness: as thick as the rope itself inside, and a lock of hair doesn't curl up as a wire does.
+CURLS = 2.0
 #: A figure that is flat to this share of its width, or this small, has no room for a chain to swing in: what hangs there stands until it opens again.
 FLAT, NOTHING = 1e-4, 1e-8
 #: Drawn no deeper in something than this, of a bone's length, it lies on it.
@@ -76,6 +76,10 @@ LETS = 10.0
 THROWN = 1.5
 #: What lies on something and turns no farther than this in a frame (radians, each bone) stands.
 RESTS = 2e-5
+
+
+#: Whose body the floor is.
+GROUND = -1
 
 
 class On(NamedTuple):
@@ -530,11 +534,11 @@ def writes(chain: Hung, stage: Stage, linear: tuple, ons: Callable[[float], list
         lying = [(c, [OVER * v * size for v in its]) for c in ons(OVER * min(its) * at_first(size, 1.0))]
         if (y := floor()) is not None:
             deep = 40.0 * sum(math.hypot(*b) for b in chain.bones)
-            lying.append((Lies((-1e3 * deep, y - deep), (1e3 * deep, y - deep), 0.0, deep, deep, True, -1), [v * size for v in its]))
+            lying.append((Lies((-1e3 * deep, y - deep), (1e3 * deep, y - deep), 0.0, deep, deep, True, GROUND), [v * size for v in its]))
         if not lying:
             raise ValueError(f"lands: there is nothing that {chain.name!r} could lie on: say on=[...], or how high the floor is, ground=0")
         joints = _drawn(chain, stage, linear)
-        on = [On((*was([*c.a, *c.b]), was([c.turn])[0]), (*c.a, *c.b, c.turn), (c.ra, c.rb), _as_drawn(joints, c, thick), seen=c.seen, of=c.of, limb=c.limb) for c, thick in lying]
+        on = [On((*was([*c.a, *c.b]), was([c.turn])[0]), (*c.a, *c.b, c.turn), (c.ra, c.rb), _as_drawn(joints, c, thick), -1.0 if c.of == GROUND else STEEP, c.seen, c.of, c.limb) for c, thick in lying]
         state, back = [], []
         for i, (at, went, swung) in enumerate(chain.nodes):
             last = Tracker()

@@ -271,7 +271,7 @@ def test_what_is_thick_bends_round_no_small_circle():
     folds = L.curls(bones, [.08] * 12)
     a = film(bones, ROPE, lambda t: (0.0, 2.45 - 2.0 * ease(t, .2, 1.0)), FLOOR, thick=.08, folds=folds, seconds=4)
     turned = np.abs((np.diff(np.unwrap(np.arctan2(*np.diff(a, axis=1).transpose(2, 0, 1))), axis=1) + math.pi) % math.tau - math.pi)
-    assert .2 < folds[0] < 1.0 and turned.max() < folds[0] + .1 and turned[-1].max() > .5 * folds[0]
+    assert .2 < folds[0] < 1.2 and turned.max() < folds[0] + .1 and turned[-1].max() > .5 * folds[0]
 
 
 def test_what_touches_nothing_goes_by_its_springs_alone():
@@ -393,6 +393,9 @@ def begins_touching(tmp, ir):
     assert abs(a[:, 2:6, 1] - LAID).max() < .005
     _, rope = laid(high=.05)
     assert abs(roped(rope.lands("rope", on=[], ground=0.0), tmp, ir)[..., 1] - .05).max() < .02
+    rope = P.Rig(joints={f"r{i}": (0, 1.5 - .3 * i) for i in range(8)}, chains={"rope": " ".join(f"r{i}" for i in range(8))}, loose={"rope": P.Spring(1.2, .3, weight=1.0)}).add(P.Limb(width=.1), on="rope")
+    a = roped(rope.lands("rope", on=[], ground=0.0), tmp, ir)  # the floor holds what was drawn beneath it too
+    assert a[24:, :, 1].min() > .03 and a[-1, -1, 1] < .1
 
 
 def shrinks_to_nothing(tmp, ir):
