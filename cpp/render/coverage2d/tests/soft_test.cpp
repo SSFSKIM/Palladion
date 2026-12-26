@@ -344,6 +344,7 @@ TEST(Soft, ASoftEdgesTilesAreToldInCells) {
     SoftStore store;
     std::vector<PlacedPicture> placed;
     const Paint p = paint_picture(picture, {1, 0, 0, -1, 160, 120}, 320, 240, {}, store, placed);
+    store.look(p, placed);
     Told told;
     told.look(p, Paints({}, {}, {}, nullptr, placed), 320, 240);
     EXPECT_GT(told.told[1], 0) << other;

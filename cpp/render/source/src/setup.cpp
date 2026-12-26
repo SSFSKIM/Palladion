@@ -42,7 +42,7 @@
 namespace palladion::render::source {
 namespace {
 
-void register_overlay(graph::Registry& r, const std::string& name, bool layers, bool cards) {
+void register_overlay(graph::Registry& r, const std::string& name, bool layers, bool cards, bool soft) {
   overlay2d::Options today;
   today.line = name == overlay2d::kGroup;
   overlay2d::register_overlay2d(r, today);
@@ -53,12 +53,13 @@ void register_overlay(graph::Registry& r, const std::string& name, bool layers, 
   else if (name != coverage2d::kGroup) throw std::runtime_error("no 2D function \"" + name + "\"");
   coverage2d::register_coverage2d(r, n5);
   if (layers || cards) coverage2d::register_layer2d(r, n5);
-  if (layers) coverage2d::register_parts2d(r, n5), coverage2d::register_soft2d(r, n5);
+  if (layers) coverage2d::register_parts2d(r, n5);
+  if (soft) coverage2d::register_soft2d(r, n5);
   if (cards) coverage2d::register_cards2d(r, n5);
   std::string why;
   for (const gpu::DeviceClass c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
     if (!r.prefer(coverage2d::kKind, c, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
-  for (const auto& [kind, there] : {std::pair{coverage2d::kLayerKind, layers || cards}, {coverage2d::kPartsKind, layers}, {coverage2d::kSoftKind, layers}, {coverage2d::kCardsKind, cards}})
+  for (const auto& [kind, there] : {std::pair{coverage2d::kLayerKind, layers || cards}, {coverage2d::kPartsKind, layers}, {coverage2d::kSoftKind, soft}, {coverage2d::kCardsKind, cards}})
     if (there)
       if (!r.prefer(kind, gpu::DeviceClass::VulkanCore, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
 }
@@ -100,7 +101,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
   }
   const view3d::ShutterOptions shutter{.under = parts.under, .cards = cards};
   if (parts.two_views) register_two_views(r, shutter);
-  register_overlay(r, parts.overlay, parts.layers, cards);
+  register_overlay(r, parts.overlay, parts.layers, cards, parts.soft);
   if (parts.outputs) {
     parts.outputs(r);
   } else {
