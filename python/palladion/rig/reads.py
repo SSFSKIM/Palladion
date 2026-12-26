@@ -81,7 +81,7 @@ def once(key, make):
         return make()
     from . import holding
 
-    key = key, tuple((h.nth, h.bare, *map(str, h.asked)) for h in sorted(holding._HELD, key=lambda h: h.nth) if h.bare or h.asked) if holding._ANY[0] else ()
+    key = key, tuple((h.nth, h.bare, h.foreseen, *map(str, h.asked)) for h in sorted(holding._HELD, key=lambda h: h.nth) if h.bare or h.asked or h.foreseen) if holding._ANY[0] else ()
     if key not in kept:
         kept[key] = make(), make  # which holds on to what the key names by its id
     return kept[key][0]

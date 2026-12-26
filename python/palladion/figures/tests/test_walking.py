@@ -138,7 +138,7 @@ def test_a_timeline_written_as_one(file, pld_ir, tmp_path):  # noqa: F811
     s.timeline = P.Sequential(first, second)
     at, turn = ends(s, girl, tmp_path, pld_ir)
     assert np.allclose(at, (-1, -2), atol=1e-5) and turn == pytest.approx(0, abs=1e-5)
-    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0, key="girl")
     s.add(girl)
     s.timeline = P.Sequential(girl.animate.shift((3, 0, 0)), P.Walk(girl, to=(0, -2)))
     (after := tmp_path / "after").mkdir()

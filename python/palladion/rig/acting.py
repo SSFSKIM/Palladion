@@ -15,7 +15,7 @@ from palladion.mobject.tracker import ComplexValueTracker, ValueTracker
 from palladion.mobject.values import as_point
 from palladion.rate import linear
 from palladion.core.timing import FLICKS_PER_SECOND
-from palladion.timeline.animation import Animation, Change, TimePoint, _Anchor
+from palladion.timeline.animation import Animation, Change, Parallel, Sequential, TimePoint, _Anchor
 from palladion.timeline.rests import GoesOn
 
 from . import walk as G
@@ -398,9 +398,9 @@ class Act(Animation):
     def _work_out(self, start: Pose) -> None:
         """The way of each control, those that are anywhere other than where it began (`_going`) and those that stand (`_stay`), which
         something played before the act may yet have moved."""
-        ways = {c: w for c, w in self._rig._ways_through(self._says_now(), start, begins=self._begins, **self._how).items() if self._rig._has(c)}
         if (when := self._how.get("when")) is not None:
             when.anew()
+        ways = {c: w for c, w in self._rig._ways_through(self._says_now(), start, begins=self._begins, **self._how).items() if self._rig._has(c)}
         self.__dict__["_start"] = start
         # What a pose at 0 says holds from the first frame, and of where a hand is, what shows nothing as the act begins is at once where it is
         # needed next (`places.through`): neither goes anywhere, and both are other than they were.

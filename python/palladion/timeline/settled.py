@@ -204,8 +204,9 @@ class Cut:
             h = owner  # a figure, which its joints read for its place alone
         if h is None:
             if t.channel == "world" and t.frame is None and (hand := t.node.__dict__.get("_moves_with")) is not None:
-                with self.state.as_it_begins(self):
-                    return hand.matrix_now()[t.component]  # what a hand has goes with that (`rig.holding`)
+                with self.state.as_it_begins(self):  # what a hand has goes with that (`rig.holding`)
+                    self.item.__dict__.setdefault("_held_at", {})[id(t.node)] = lies = hand.matrix_now()
+                    return lies[t.component]
             raise _UNKNOWN
         start = self.state.state(h)
         own = t.frame is not None  # what the node itself holds: its turn and size, or its box in its own coordinates
