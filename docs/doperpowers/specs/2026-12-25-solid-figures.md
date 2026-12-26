@@ -13,6 +13,7 @@ What must be true:
 - **An artist's rig moves as it does where it was made,** closer than a viewer can see in the closest shot.
 - **Any frame alone,** at any moment, also between two frames.
 - **Nothing assumes two legs or a face.** A rig is bones, steps and controls; "right hand" is a name that a figure's card gives.
+- **Import fidelity is not native-architecture mimicry.** Matching Blender's evaluation closely (check 1) is strictly an *external-asset import contract* so artist-authored `.blend` rigs deform faithfully when brought in. It is neither a blueprint nor a ceiling for Palladion's native rig and deformation model, which is designed generally as a composable step-program and GPU deformer chain supporting code-authored procedural rigs, non-humanoid bodies, and stylized or non-Blender deformers alike.
 
 ## What the film rig is
 
@@ -139,7 +140,7 @@ act.strip(4, 7, .125, path="strip.png")                              # and what 
 
 ## The first slice, and how it is judged
 
-1. **Points against Blender.** Every bone and every point of the head, eyes, lashes, brows, body, top and scarf, over the study's 217 frames, and each control at both its ends. Bar: the largest error under a tenth of a pixel in the shot's closest frame, which is .04 mm on the face; elsewhere under .2 mm. A viewer can't see ten times that; the bar is set where an error of method shows and rounding doesn't.
+1. **Points against Blender (external-asset import fidelity check).** Every bone and every point of the head, eyes, lashes, brows, body, top and scarf, over the study's 217 frames, and each control at both its ends. Bar: the largest error under a tenth of a pixel in the shot's closest frame, which is .04 mm on the face; elsewhere under .2 mm. A viewer can't see ten times that; the bar is set where an error of method shows and rounding doesn't. This checks faithful import of an artist-authored `.blend` rig and never caps Palladion's native rig or deformation model.
 2. **The study's shot again,** eight seconds, by the words above, drawn by the engine beside the study's own frames, and shown to the owner at playing speed. Carried in as they are: her shirt, which was simulated. Her hair is grown once and bound to the head, with a little lag of its own by a formula; whether that is enough is decided by looking.
 3. **A new author** (an agent that has our guide and nothing else) makes another eight seconds with her in under an hour by the clock, waiting for machines not counted. Judged on consecutive frames by somebody who didn't build this, then by the owner. Then the two edits, each a line.
 4. **A second figure of another kind** (a free VRM character) does the same script with the card that the import drafted. It is taken in as soon as bones and shapes stand, in step 2 and not at the end, so that the words don't become Rain's.

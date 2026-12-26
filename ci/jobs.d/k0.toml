@@ -14,14 +14,14 @@ name = "build"
 hosts = ["mac", "linux", "l4", "mac-hosted"]
 run = "cmake --preset release && cmake --build --preset release ${PALLADION_BUILD_LOAD:+-- -l $PALLADION_BUILD_LOAD} && tools/lib/py tools/lib/check_build_deps.py build/release"
 groups = ["premerge"]
-timeout = 90
+timeout = 150  # a hosted runner that has nothing of it kept: 90 and more
 
 [[job]]
 name = "build-sanitize"
 hosts = ["mac", "linux", "mac-hosted"]
 run = "cmake --preset sanitize && cmake --build --preset sanitize ${PALLADION_BUILD_LOAD:+-- -l $PALLADION_BUILD_LOAD} && tools/lib/py tools/lib/check_build_deps.py build/sanitize"
 groups = ["premerge"]
-timeout = 90
+timeout = 150  # a hosted runner that has nothing of it kept: over 90
 
 [[job]]
 # pytest's testpaths (pytest.ini) are the whole SDK and tools/tests; the SDK's tests run here and
@@ -78,8 +78,14 @@ groups = ["premerge"]
 name = "gpu-smoke"
 hosts = ["mac", "l4"]
 needs = ["build"]
-run = "PALLADION_REQUIRE_GPU=1 PALLADION_REQUIRE_METAL_TOOLCHAIN=1 ctest --preset release -L gpu -j1"  # one GPU test at a time: watchdogs fire under eight sharing a GPU
+# One GPU test at a time: watchdogs fire under eight sharing a GPU. NVIDIA's driver keeps what it compiles in one folder of 1 GB for
+# all of a user's programs, full on a machine that builds, and each program then compiles the 3D kernels anew, about 350 s: these have their own.
+run = '''
+export __GL_SHADER_DISK_CACHE_PATH="$HOME/.cache/palladion/driver-tests" __GL_SHADER_DISK_CACHE_SIZE=8589934592
+mkdir -p "$__GL_SHADER_DISK_CACHE_PATH"
+PALLADION_REQUIRE_GPU=1 PALLADION_REQUIRE_METAL_TOOLCHAIN=1 ctest --preset release -L gpu -j1'''
 groups = ["premerge"]
+timeout = 120
 
 [[job]]
 # Every scene in examples/SUPPORTED, under the preview preset; scenes render, so

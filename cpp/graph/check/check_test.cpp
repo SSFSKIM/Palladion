@@ -1425,6 +1425,10 @@ TEST_P(Trace, TheDefinedArmRuns) { defined_arm(ex_); }
 // GraphCheck.TableAPassWritesAsItIsRecorded's arm on the trace device: its runs complete, the sum cut into chunks.
 TEST_P(Trace, TheTableArmRuns) { table_arm(ex_); }
 
+// GraphCheck.ProductsMadeAheadOfTheirFrame's arm on the trace device: the pack is one unit that captures nothing, and the
+// frame after it reads what it made.
+TEST_P(Trace, TheOnlyArmRuns) { only_arm(ex_); }
+
 // GraphCheck.AFrameWithoutAnOwnSlot's arm on the trace device: its runs complete, with the passes and slots of the member
 // that declares none.
 TEST_P(Trace, TheAbsentArmRuns) { absent_arm(ex_); }
@@ -1597,7 +1601,7 @@ TEST_P(Trace, AnOverflowWhoseStoreDidNotGrowOverflowsAgain) {
     EXPECT_EQ(grown.recycling.size(), 2u) << g.cell.name();
     const Recycled held = recycle_run(ex, g.cell, g.overflow, recycle_hook(*td_), [](std::vector<UnitOutcome>& o) {
       for (UnitOutcome& u : o)
-        for (SegmentOutcome& s : u) s.verdict.count = 0;
+        for (SegmentOutcome& s : u) s.verdict.demands.clear();
     });
     EXPECT_NE(held.error.find("still overflowing"), std::string::npos)
         << g.cell.name() << ": a retry on the store it overflowed fit (" << held.recycling.size() << " attempts) "

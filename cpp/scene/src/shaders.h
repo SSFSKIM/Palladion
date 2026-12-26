@@ -1,5 +1,6 @@
 // The shaders a scene uses (package.fbs Shader), as the writer of its frames reads them: made once, when it is opened.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -42,9 +43,10 @@ struct ShaderPrep {
   std::uint32_t node = 0;
   /// The call but for what the scene animates: its values, its reach, and what its textures' shaders make.
   ShaderCall fixed;
-  /// The numbers of its fields in order: `size` of them from the ShaderElement of `node`.
+  /// The numbers of its fields in order: `size` of them from the ShaderElement of `node`, its component `from` on.
   struct Value {
     std::uint32_t node = 0;
+    std::uint8_t from = 0;
     S::ShaderFieldType type = S::ShaderFieldType::Float;
     std::uint8_t size = 1;
     bool held = false;  // to [low, high]
@@ -69,6 +71,8 @@ struct ShaderPlan {
   std::vector<std::uint32_t> effects;  // the scene's, by their places there
   std::map<std::uint32_t, std::uint32_t> lamps;  // Lamp::named of the Light nodes that they name
   std::int64_t place(std::uint32_t node) const;  // of a Shader node, there; or -1
+  /// Where in the values that Shader node `node` is called with those of ShaderValue node `value` begin, and how many they are.
+  std::array<std::uint32_t, 2> words(std::uint32_t node, std::uint32_t value) const;
 };
 
 /// Nothing, with the diagnostics, where the build has not compiled one of them. It keeps `e`'s nodes in view: `e` outlives it.

@@ -111,6 +111,14 @@ float3 turned(float4 rows[3], float3 v) {
 // starts from nothing. Just above white, where a painter's cream would so turn to lemon, half of the way is that of the colour
 // itself, which only pales as it brightens; that share is gone where a light is several times white. In the output's own
 // primaries, so that a colour which only they can show is not taken for light above white.
+//
+// The bend is late: light at half of the room above white loses 1.5% of its way there, at the whole of it 16%. A look has taken
+// 3D light to the peak already, and one that began to bend at white would take it down a second time: a lamp at 700 nits to 510
+// as soon as a scene has a little bloom.
+float bent(float over, float room) {
+    const float x = over / room, x2 = x * x;
+    return over / sqrt(sqrt(1.0 + x2 * x2));
+}
 float3 shownLight(float3 light, float peak) {
     const float most = min(max(max(light.x, light.y), light.z), 65504.0), over = most - 1.0;
     if (!(over > 0.0)) return light;
@@ -120,9 +128,8 @@ float3 shownLight(float3 light, float peak) {
     float3 each = 1.0 + min(past, 0.0);
     float top = 1.0;
     if (room > 0.0) {
-        each = 1.0 + float3(past.x > 0.0 ? room * past.x / (room + past.x) : past.x, past.y > 0.0 ? room * past.y / (room + past.y) : past.y,
-                            past.z > 0.0 ? room * past.z / (room + past.z) : past.z);
-        top += room * over / (room + over);
+        each = 1.0 + float3(past.x > 0.0 ? bent(past.x, room) : past.x, past.y > 0.0 ? bent(past.y, room) : past.y, past.z > 0.0 ? bent(past.z, room) : past.z);
+        top += bent(over, room);
     }
     const float3 held = top * lerp(float3(1.0), min(there / most, 1.0), exp2((most / top - 1.0) * (-0.35 * 1.4426950409)));
     return each + (0.5 * exp2(over * (-1.4426950409 / 3.0))) * (held - each);

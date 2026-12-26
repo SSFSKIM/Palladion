@@ -1,0 +1,230 @@
+"""Whether what an animation moves stands as its changes take it to.
+
+A turn is an addition to a node's `angle`, and a stretch a factor of its `scale`, only where the node and what it is drawn
+inside stand in a certain way (`mobject.form`). Its base says how it stands before the film. Here, once every clip is
+written, the plays do: a change that may meet its node turned, stretched or leaned by another animation is written at
+length. A change that has no longer form (an arrow's parts, a clip of a property by itself) is refused there."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from palladion.core.nodes import DeferredClip
+from palladion.core.properties import LINEAR
+from palladion.mobject.form import DEEP, LEANED, STRETCHED, TILTED, TURNED, UNEVEN
+from palladion.mobject.frame import numbers
+
+from .animation import Sequential
+from .composition import Succession, _called
+
+_STEPPED = {"angle": {TURNED}, "rotation": {TURNED, TILTED}, "skew": {LEANED, DEEP}}  # what an updater's steps may do
+
+
+@dataclass
+class _Write:
+    """What `item` leaves a node as, from its start on."""
+
+    item: object
+    by: tuple
+    chain: object
+    how: frozenset
+
+
+@dataclass
+class _Moved:
+    """A form, with its changes as the compile was given them, and the clips of those it has written."""
+
+    form: object
+    item: object
+    by: tuple
+    changes: list = field(default_factory=list)  # [change, interval, its clip, fn, its displacement, whether written]
+
+
+class Stands:
+    def __init__(self, compiler):
+        self.compiler = compiler
+        self.writes: dict[int, list[_Write]] = {}
+        self.rotated: set = set()  # the ids of nodes whose `rotation` a clip writes
+        self.forms: dict[int, _Moved] = {}
+        self.asks: list = []  # (item, by, change): right only as its flags say, and written in no other way
+        self.settling = False
+        self.plays: dict[int, int] = {}
+
+    # -- what the compile says of each change it writes
+    def note(self, item, c, interval) -> None:
+        if not self.settling:
+            moved = self.forms.setdefault(id(c.form), _Moved(c.form, item, c.by))
+            moved.changes.append([c, interval, None, None, None, False])
+
+    def drew(self, c, clip, fn, displacement) -> None:
+        for one in self.forms[id(c.form)].changes:
+            if one[0] is c:
+                one[2:] = clip, fn, displacement, True
+
+    def wrote(self, item, c, given=None) -> None:
+        """`given`: the change that `c` is what was left of, if it isn't itself (`mapped.left_to`)."""
+        if c.form is not None:
+            for one in self.forms[id(c.form)].changes:
+                one[5] = one[5] or one[0] is (given or c)
+        how = set()
+        if c.prop == "angle":
+            how = {TURNED}
+        elif c.prop == "rotation":
+            level = c.level or c.tween is not None and all(map(_about_out, c.tween[:2]))
+            how = {TURNED} if level else {TURNED, TILTED}
+            self.rotated.add(id(c.node))
+        elif c.prop == "skew":
+            how = {LEANED} if c.form is not None and c.form.flat else {LEANED, DEEP}
+        elif c.prop == "scale":
+            how = {UNEVEN, STRETCHED} if c.stretches or c.form is not None and c.form.general else \
+                {STRETCHED} if c.deepens else set()
+        if how:
+            self.writes.setdefault(id(c.node), []).append(_Write(item, c.by, c.chain, frozenset(how)))
+        if c.form is None and (c.stretches or c.from_scene or c.deepens or c.rigid):
+            self.asks.append((item, c))
+
+    def turned(self, item, node, prop, level: bool) -> None:
+        """A clip of `prop` by itself, that no `Change` says."""
+        if prop in ("angle", "rotation"):
+            self.writes.setdefault(id(node), []).append(_Write(item, (), None, frozenset(
+                {TURNED} if level or prop == "angle" else {TURNED, TILTED})))
+        if prop == "rotation":
+            self.rotated.add(id(node))
+
+    def tilters(self, node) -> list:
+        """The animations that may take `node` out of the picture's plane."""
+        return [w.item for w in self.writes.get(id(node), ()) if w.how & {TILTED, DEEP}]
+
+    # -- what may stand otherwise
+    def _play(self, item) -> int:
+        """Which of the script's plays `item` is in, these being in turn: most writes are told apart by that alone."""
+        got = self.plays.get(id(item))
+        if got is None:
+            place = self.compiler.places[id(item)]
+            up = place.parent
+            got = self.plays[id(item)] = 0 if up is None else self._play(up) if self.compiler.places[id(up)].parent is not None \
+                else place.index if isinstance(up, (Sequential, Succession)) else 0
+        return got
+
+    def _found(self, item, by, chain, node, how) -> _Write | None:
+        """What may have left `node` as one of `how` when `item` starts."""
+        mine = self._play(item)
+        for w in self.writes.get(id(node), ()):
+            if not w.how & how or (its := self._play(w.item)) > mine:
+                continue
+            if its < mine or not (w.item is item and w.by == by) and not (chain is not None and w.chain is chain) \
+                    and not self.compiler.before(item, w.item):
+                return w
+        stepped = self.compiler.__dict__.get("_stepped", ())
+        if any((id(node), prop) in stepped and does & how for prop, does in _STEPPED.items()):
+            return _Write(None, (), None, frozenset(how))
+        return None
+
+    def _breaks(self, item, by, chain, node, own, above) -> tuple | None:
+        """`(node, write)` of the first that may break what an animation of `node` needs of it (`own`) and of what it is
+        drawn inside (`above`)."""
+        from palladion.mobject.lowering import _chain
+
+        for n, how in ((node, own), *((n, above) for n in (_chain(node) if above else ()))):
+            if how and (w := self._found(item, by, chain, n, how)) is not None:
+                return n, w
+        return None
+
+    # -- the changes that are written at length
+    def settle(self) -> None:
+        short = [m for m in self.forms.values() if not m.form.general]
+        long = [m for m in self.forms.values() if m.form.general]
+        if not long and not self.writes and not self.compiler.__dict__.get("_stepped"):
+            return
+        told = {id(m): m.form.flat for m in long}  # how its clips were written
+        more = True
+        while more:
+            more = False
+            following = {id(m.form.node) for m in long if not numbers(m.form.node)}
+            for m in [*short]:
+                f = m.form
+                if id(f.node) in following or self._breaks(m.item, m.by, f.chain, f.node, f.own, f.above):
+                    f.general, more = True, True
+                    short.remove(m)
+                    long.append(m)
+                    self._leaves(m)
+            for m in long:
+                if m.form.flat and self._leaves_the_plane(m.form):
+                    m.form.flat, more = False, True
+                    self._leaves(m)
+        self.settling = True
+        try:
+            for m in self.forms.values():
+                if m.form.general and told.get(id(m)) is not m.form.flat:
+                    self._write_at_length(m)
+            self.compiler.moves.in_order()
+        finally:
+            self.settling = False
+            self.compiler.current = None
+
+    def _leaves(self, m) -> None:
+        how = {TURNED, LEANED, UNEVEN, STRETCHED} | (set() if m.form.flat else {TILTED, DEEP})
+        self.writes.setdefault(id(m.form.node), []).append(_Write(m.item, m.by, m.form.chain, frozenset(how)))
+
+    def _leaves_the_plane(self, form) -> bool:
+        from palladion.mobject.lowering import _chain
+
+        def deep(node) -> bool:
+            return any(w.how & {TILTED, DEEP} for w in self.writes.get(id(node), ()))
+
+        return id(form.node) in self.rotated or deep(form.node) or not form.card and any(map(deep, _chain(form.node)))
+
+    def _write_at_length(self, m) -> None:
+        c = self.compiler
+        follows = not numbers(m.form.node)
+        for one in m.changes:
+            change, interval, clip, fn, displacement, written = one
+            node = change.node
+            c.current = m.item
+            if clip is not None and follows and change.prop in LINEAR:  # an edit of what it follows, no clip
+                node.drop_clip(clip)
+                key = id(node), change.prop
+                c.moves.of[id(node)] = [w for w in c.moves.of.get(id(node), ()) if w.clip is not clip]
+                c.written[key] = [w for w in c.written.get(key, ()) if not (w[0] is m.item and w[1] == (change.by or (m.item,)))]
+                c.change(change, interval)
+            elif clip is not None:
+                if isinstance(clip, DeferredClip) and "expr" not in clip._own:
+                    continue  # traced when it is read
+                fresh = node.progress(change.prop, fn, during=interval, release=clip.release, site=clip.site)
+                node.drop_clip(fresh)
+                clip.expr = fresh.expr
+                c._exprs(clip)
+                if displacement is not None:
+                    c.maps.offsets = [(n, x, displacement[0] if x is clip else d) for n, x, d in c.maps.offsets]
+            elif not written and not change.silent:
+                c._record_changes(m.item, [change])
+                c.change(change, interval)
+
+    # -- the changes that have no other form
+    def check(self) -> None:
+        from .presence import _name
+
+        for item, c in self.asks:
+            needs = [("turns {} about OUT", c.from_scene, {TILTED}, {TILTED, UNEVEN, LEANED}),
+                     ("stretches {} unevenly", c.stretches, {TURNED, LEANED}, {TURNED, LEANED}),
+                     ("stretches {} in depth", c.deepens, {TILTED, DEEP}, {TILTED, DEEP}),
+                     ("turns {}", c.rigid, set(), {STRETCHED, LEANED})]
+            for does, asked, own, above in needs:
+                if not asked or (broken := self._breaks(item, c.by, c.chain, c.node, own, above)) is None:
+                    continue
+                node, w = broken
+                where = "it" if node is c.node else f"{_name(node)}, which draws it"
+                leaves = next(h for h in (TILTED, TURNED, LEANED, UNEVEN, DEEP, STRETCHED) if h in w.how & (
+                    own if node is c.node else above))
+                raise NotImplementedError(
+                    f"{_called(item)} {does.format(_name(c.node))}, and {'an updater' if w.item is None else _called(w.item)} "
+                    f"may leave {where} {leaves}, before it or beside it: the change is not made for that. Put it first, in a "
+                    "Sequential, or write it with `.animate`")
+
+
+def _about_out(q) -> bool:
+    """Whether a quaternion value is known to be a turn about OUT (x = y = 0)."""
+    if hasattr(q, "tolist"):  # an array, as the core takes one
+        q = q.tolist()
+    return (isinstance(q, (tuple, list)) and len(q) == 4
+            and all(isinstance(c, (int, float)) and c == 0 for c in q[:2]))

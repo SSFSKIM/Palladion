@@ -145,14 +145,14 @@ std::vector<std::uint8_t> hello(const std::string& build_id, const std::string& 
 }
 
 std::vector<std::uint8_t> submit(std::uint64_t request, const std::string& job, const Roots& roots,
-                                 std::span<const std::uint8_t> payload, const std::vector<std::uint64_t>& sizes) {
+                                 std::span<const std::uint8_t> payload, const std::vector<std::uint64_t>& sizes, bool notes) {
   return message([&](flatbuffers::FlatBufferBuilder& f) {
     auto r = wire::CreateRootsDirect(f, roots.project.empty() ? nullptr : roots.project.c_str(),
                                      roots.cache.empty() ? nullptr : roots.cache.c_str(),
                                      roots.blobs.empty() ? nullptr : roots.blobs.c_str(),
                                      roots.output.empty() ? nullptr : roots.output.c_str());
     std::vector<std::uint8_t> p(payload.begin(), payload.end());
-    auto s = wire::CreateSubmitDirect(f, request, job.c_str(), r, &p, &sizes);
+    auto s = wire::CreateSubmitDirect(f, request, job.c_str(), r, &p, &sizes, notes);
     return wire::CreateMessage(f, wire::Body::Submit, s.Union());
   });
 }
@@ -967,7 +967,7 @@ Reply Client::call(const std::string& job, std::span<const std::uint8_t> payload
     // Encoded before connecting, so a request over the limit connects to nothing and starts
     // nothing; connect() does not change the request number.
     const std::uint64_t request = request_ + 1;
-    const std::vector<std::uint8_t> frame = submit(request, job, o_.roots, payload, sizes);
+    const std::vector<std::uint8_t> frame = submit(request, job, o_.roots, payload, sizes, bool(o_.note));
     if (frame.size() - ipc::kHeaderSize > ipc::kMaxMessageBytes)
       throw DaemonError(K::Protocol, "the request for job " + job + " is " + std::to_string(frame.size() - ipc::kHeaderSize) +
                                          " bytes, over the limit of " + std::to_string(ipc::kMaxMessageBytes) +
@@ -1059,15 +1059,16 @@ Reply Client::call(const std::string& job, std::span<const std::uint8_t> payload
 
 Reply Client::await(const std::string& job, std::uint64_t request) {
   bool started = false;
-  auto tell = [&](const char* what, std::uint64_t ahead) {
-    if (!o_.progress) return;
+  auto call = [&](const auto& f, const auto&... x) {
+    if (!f) return;
     try {
-      o_.progress(what, ahead);
+      f(x...);
     } catch (...) {
       close();  // withdraws a queued job; a started one runs on unanswered
       throw;
     }
   };
+  auto tell = [&](const char* what, std::uint64_t ahead) { call(o_.progress, what, ahead); };
   try {
     for (;;) {
       std::vector<std::uint8_t> body;
@@ -1090,7 +1091,7 @@ Reply Client::await(const std::string& job, std::uint64_t request) {
       std::string error;
       const wire::Message* m = ipc::verify_message(body, error);
       if (!m) throw DaemonError(K::Protocol, error);
-      // Queued and Started come only before the job's Started; after it only its Result.
+      // Queued and Started come only before the job's Started; after it only its Notes, where asked for, and its Result.
       if (const auto* q = m->body_as_Queued(); !started && q && q->request() == request) {
         tell("queued", q->ahead());
         continue;
@@ -1098,6 +1099,10 @@ Reply Client::await(const std::string& job, std::uint64_t request) {
       if (const auto* s = m->body_as_Started(); !started && s && s->request() == request) {
         started = true;
         tell("started", 0);
+        continue;
+      }
+      if (const auto* n = m->body_as_Note(); n && started && o_.note && n->request() == request) {
+        call(o_.note, n->text() ? n->text()->str() : std::string());
         continue;
       }
       if (const auto* r = m->body_as_Result(); r && r->request() == request) {
@@ -1174,7 +1179,7 @@ void Client::stop(double wait) {
   }
   // Pipelined: a hung loop reads neither, and the wait below still ends.
   std::vector<std::uint8_t> both = hello(build_id_, "palladion pid " + std::to_string(getpid()) + " (stop)");
-  const std::vector<std::uint8_t> s = submit(1, "shutdown", Roots{}, {}, {});
+  const std::vector<std::uint8_t> s = submit(1, "shutdown", Roots{}, {}, {}, false);
   both.insert(both.end(), s.begin(), s.end());
   try {
     send(both, std::max(0.001, std::chrono::duration<double>(end - Clock::now()).count()));

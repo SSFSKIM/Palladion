@@ -30,6 +30,11 @@ severity = "error"
 summary = "What the scene gives a shader is not what its Params declares: a field is missing, unknown, given twice, or has another number of components. The message names the field and its type."
 fix = "Give each field of Params by its name, in as many numbers as its type has, and a texture or a sampler for each field that is one."
 
+[SHADER_FIELD_UNREAD]
+severity = "warning"
+summary = "A field of a shader's Params is declared and never read, so that what the scene gives it has no effect. The message names the shader's type and the field, the file and line are the declaration's."
+fix = "Read the field where it was meant to count, or take it out of Params and out of the script. One that only fills a place is named `unused`."
+
 [BLUR_IN_STEPS]
 severity = "warning"
 summary = "Frames asked for with an open shutter are drawn as a few separate pictures, one for each step of it, and not as things that move through it: what is thin or bright and fast shows as a row of copies of itself. The message names a frame, how many more, how many pictures each is of, and what in the frame asks for them. It counts the frames that this render drew: those kept from an earlier one, which told of its own, aren't among them."

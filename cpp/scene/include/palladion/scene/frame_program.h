@@ -258,6 +258,9 @@ struct WorkerOptions {
   /// For measurement only: the geometry memo's gate per node (worker.cpp's State::Gate). Off, every geometry step
   /// asks the memo. The same bytes either way.
   bool memo_gate = true;
+  /// What drawing a layer must take, in readings of one that covers the frame (layers.h), before it is kept. For the tests
+  /// of what a layer is, which ask less; a frame's keys don't name it.
+  double layer_least = 5;
 };
 
 /// What a worker did, counted since it was made.
@@ -364,8 +367,11 @@ class Worker {
   /// `layers`: what stands still while its space moves is a kept picture (description.h PictureUse::kept), which a
   /// renderer that keeps them reads and one that doesn't draws; it looks the same to about a tenth of a colour step.
   /// `cards`, and with `layers` too: each in-world card says whether what it shows stands still (Card::still).
+  /// `drawn`: the contents of kept pictures on the overlay that the frame is to draw itself: their draws are in it as without
+  /// `layers`, and so are those of the other pictures of the same layer.
   std::shared_ptr<const FrameDescription> describe(std::int64_t frame, const eval::Shutter& shutter,
-                                                   ir::Diagnostics& diagnostics, bool layers = false, bool cards = false);
+                                                   ir::Diagnostics& diagnostics, bool layers = false, bool cards = false,
+                                                   std::span<const ir::Hash> drawn = {});
 
   /// The frames describe() will be asked next, in that order and under `shutter`: a hint, which lets the
   /// worker evaluate the scene's formulas for several of them at once. It changes no byte; a frame not

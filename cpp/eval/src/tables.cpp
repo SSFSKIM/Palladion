@@ -173,9 +173,7 @@ bool check_tables(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     if (!t) continue;
     if (t->rows() == 0 || t->rows() > kMostRows)
       wrong("has " + std::to_string(t->rows()) + " rows; a table has 1 to 2^24");
-    const std::uint64_t total = check_columns(t->columns(), t->samples(), t->sample_step(), wrong);
-    if (t->sample_time() && (total == 0 || size_of(t->sample_time()->outputs()) != 1))
-      wrong(total ? "has a sample_time that is not one value" : "has a sample_time and no samples");
+    check_columns(t->columns(), t->samples(), t->sample_step(), wrong);
   }
   return ok;
 }
@@ -847,7 +845,7 @@ std::optional<RowTables> RowTables::open(const S::ScenePackage& pkg, const Graph
     }
     Held& held = out.tables_[i];
     held.rows = std::make_unique<RowTable>(*t, resources);
-    if (t->sample_time() && !(held.along = compile(*t->sample_time(), 0))) return std::nullopt;
+    held.nth = std::uint32_t(out.nodes_.size()), out.nodes_.push_back(i);
     for (std::uint32_t c = 0; c < size_of(t->columns()); ++c) {
       const S::Column& x = *t->columns()->Get(c);
       held.kinds.push_back(x.kind()), held.widths.push_back(x.width());
@@ -871,11 +869,20 @@ std::optional<RowTables> RowTables::open(const S::ScenePackage& pkg, const Graph
       held.kinds.push_back(S::ColumnKind::Number), held.widths.push_back(e->outputs()->size());
       if (!work_out(held.formulas.emplace_back(), *e, 0)) return std::nullopt;
     }
+    for (const std::uint32_t v : values_of_the_row(*comp, graph, nodes->Get(i)->kind_as_Surface()->shader()))
+      for (const S::Property* p : *nodes->Get(v)->properties()) {
+        if (p->id() != S::PropertyId::ShaderElement || out.own_.count({v, p->id()})) continue;
+        const S::ExprRef* e = p->value_as_ExprRef();
+        Held& held = out.tables_.at(table);
+        out.own_[{v, p->id()}] = std::uint32_t(held.formulas.size());
+        held.kinds.push_back(S::ColumnKind::Number), held.widths.push_back(e->outputs()->size());
+        if (!work_out(held.formulas.emplace_back(), *e, 0)) return std::nullopt;
+      }
   }
   return out;
 }
 
-RowSources row_sources(const S::Composition& comp, const Graph& graph, std::uint32_t copies) {
+RowSources row_sources(const S::Composition& comp, const Graph& graph, std::uint32_t user) {
   const auto& nodes = *comp.nodes();
   RowSources out;
   std::set<std::pair<std::uint32_t, std::uint32_t>> met;
@@ -886,9 +893,7 @@ RowSources row_sources(const S::Composition& comp, const Graph& graph, std::uint
     todo.push_back({e->outputs()->data(), e->outputs()->size()});
   };
   const auto table = [&](std::uint32_t t) {
-    if (std::find(out.tables.begin(), out.tables.end(), t) != out.tables.end()) return;
-    out.tables.push_back(t);
-    take(nodes[t]->kind_as_Table()->sample_time());
+    if (std::find(out.tables.begin(), out.tables.end(), t) == out.tables.end()) out.tables.push_back(t);
   };
   const auto column = [&](std::uint32_t t, std::uint32_t c) {
     table(t);
@@ -896,19 +901,28 @@ RowSources row_sources(const S::Composition& comp, const Graph& graph, std::uint
     if (c >= size_of(of.columns()) || !met.insert({t, c}).second) return;
     if (of.columns()->Get(c)->source() == S::ColumnSource::Formula) take(of.columns()->Get(c)->formula());
   };
-  const S::Copies& c = *nodes[copies]->kind_as_Copies();
-  table(c.table());
-  for (const std::uint32_t k : {c.place(), c.turn(), c.size(), c.shown(), c.which()}) column(c.table(), k);
+  const S::Copies* copies = nodes[user]->kind_as_Copies();
+  if (copies) {
+    table(copies->table());
+    for (const std::uint32_t k : {copies->place(), copies->turn(), copies->size(), copies->shown(), copies->which()}) column(copies->table(), k);
+  } else {
+    const S::CloudOf& c = *nodes[user]->kind_as_Density()->cloud();
+    table(c.table());
+    for (const std::uint32_t k : cloud_columns(c)) column(c.table(), k);
+  }
   std::vector<char> below(nodes.size(), 0);
-  for (std::uint32_t i = copies + 1; i < nodes.size(); ++i) {  // parents precede children
+  for (std::uint32_t i = user + 1; copies && i < nodes.size(); ++i) {  // parents precede children
     const std::int32_t up = nodes[i]->parent();
-    below[i] = up >= std::int32_t(copies) && (std::uint32_t(up) == copies || below[std::size_t(up)]);
+    below[i] = up >= std::int32_t(user) && (std::uint32_t(up) == user || below[std::size_t(up)]);
     if (!below[i] || !nodes[i]->kind_as_Surface()) continue;
     for (std::uint32_t k = 0; k < size_of(nodes[i]->properties()); ++k) {
       const S::Property& p = *nodes[i]->properties()->Get(k);
       const S::ExprRef* e = p.value_as_ExprRef();
       if (own_of_each_copy(p.id()) && e && e->outputs() && of_the_row(graph, {e->outputs()->data(), e->outputs()->size()})) take(e);
     }
+    for (const std::uint32_t v : values_of_the_row(comp, graph, nodes[i]->kind_as_Surface()->shader()))
+      for (const S::Property* p : *nodes[v]->properties())
+        if (p->id() == S::PropertyId::ShaderElement) take(p->value_as_ExprRef());
   }
   while (!todo.empty()) {
     const auto outputs = todo.back();
@@ -929,10 +943,7 @@ const RowTable* RowTables::table(std::uint32_t node) const {
 
 RowTable::Moment RowTables::moment(std::uint32_t node, const Instant& at) const {
   const Held& t = tables_.at(node);
-  if (!t.along) return t.rows->at(at.flicks);
-  double s = 0;
-  t.along->evaluate(Point{.time = FrameGrid::seconds(at.flicks), .params = {}, .reads = at.reads}, std::span(&s, 1));
-  return t.rows->after(s);
+  return at.along.empty() ? t.rows->at(at.flicks) : t.rows->after(at.along[t.nth]);
 }
 
 bool RowTables::value(std::uint32_t node, std::uint32_t column, std::uint32_t row, const Instant& at, std::span<double> out) const {
@@ -957,6 +968,22 @@ bool RowTables::value(std::uint32_t node, std::uint32_t column, std::uint32_t ro
     for (std::uint32_t j = 0; j < 4; ++j) out[j] /= l;  // none of length 0: not a number, as any other that is not finite
   }
   return true;
+}
+
+void RowTables::each(std::uint32_t node, std::span<const std::uint32_t> columns, const Instant& at, const std::function<void(std::uint32_t, std::span<const double>)>& take) const {
+  Working w{at, {}, {}, {}};
+  const Held& t = tables_.at(node);
+  std::vector<double> values;
+  for (std::uint32_t row = 0; row < t.rows->rows(); ++row) {
+    values.clear();
+    bool there = true;
+    for (const std::uint32_t c : columns) {
+      const std::size_t first = values.size();
+      values.resize(first + t.widths[c]);
+      there = there && value(node, c, row, w, std::span(values).subspan(first));
+    }
+    if (there) take(row, values);
+  }
 }
 
 ir::Hash RowTables::key(std::uint32_t node, std::uint32_t column, const Instant& at) const {

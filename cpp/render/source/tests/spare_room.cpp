@@ -293,7 +293,10 @@ class Film {
     options.core.mutation = arm.rule;
     options.onInstance = [&](loop::JobId, U pos, bool, const graph::Instance& i) {
       Bytes charge = 0;
-      for (const graph::Unit& u : i.units) charge += device.frameCharge(u.reservation);
+      for (const graph::Unit& u : i.units) {
+        const auto share = device.queueCharge(u.reservation);
+        charge += device.frameCharge(u.reservation) + share[0] + share[1];
+      }
       std::lock_guard l(m);
       ++made[pos];
       if (drawn[pos].empty()) charged[pos] = charge;

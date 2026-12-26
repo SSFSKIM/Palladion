@@ -316,7 +316,9 @@ Implementation stored() {
   i.kind = kFinish;
   i.id = "loop.finish";
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
-  i.forms = {regions::kPackagePicture, "", {{regions::kPicture, regions::kPackagePicture, kFinishLight}, {kGlowSource}, {regions::kOverlay, regions::kOverlayTiled}}};
+  std::vector<std::string> pictures = regions::picture_forms();
+  pictures.push_back(kFinishLight);
+  i.forms = {regions::kPackagePicture, "", {pictures, {kGlowSource}, {regions::kOverlay, regions::kOverlayTiled}}};
   add_pipelines(i.exec, i.id);
   const auto module = shaders::finish_store();
   i.exec.modules.push_back(module);
@@ -418,7 +420,7 @@ Implementation source() {
   i.kind = kFinishSource;
   i.id = "loop.finish.source";
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
-  i.forms = {kGlowSource, "", {{regions::kPicture, regions::kPackagePicture}}};
+  i.forms = {kGlowSource, "", {regions::picture_forms()}};
   const auto module = shaders::finish_spread();
   i.exec.modules = {module};
   i.exec.pipelines = {gpu::ComputePipelineDesc{module, "csGlowSource", i.id}};

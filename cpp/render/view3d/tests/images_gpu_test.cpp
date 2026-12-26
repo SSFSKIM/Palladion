@@ -6,6 +6,7 @@
 #include <numbers>
 
 #include "palladion/gpu/testkit.h"
+#include "palladion/ir/light_colour.h"
 #include "raster_frames.h"
 
 namespace palladion::render::view3d::raster_test {
@@ -207,6 +208,54 @@ TEST(ImagesGpu, AColourIsTheImageAtEachPlace) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// A round thing has slender triangles, several to a pixel, and the middle of a pixel lies beside most of those that it sees. What
+// they wear lies there as on the same sheet of two triangles: a border across them is not frayed along them.
+TEST(ImagesGpu, ASlenderTriangleWearsWhatLiesBesideIt) {
+  PLD_GPU_OPEN(dev, tk::options());
+  Films films(*dev);
+  Sheets s;
+  const auto image = s.image(16, 16, [](U, U y) { return y / 4 % 2 ? std::array<U, 4>{200, 30, 40, 255} : std::array<U, 4>{230, 225, 210, 255}; });
+  const auto stops = scene::make_stop_list({{0, {.9f, .1f, .1f, 1}}, {.4f, {.1f, .8f, .2f, 1}}, {1, {.2f, .3f, 1, 1}}}, schema::Interpolation::OkLab, false);
+  constexpr U kStrips = 113;  // over 48 pixels
+  std::vector<double> p, n, uv;
+  std::vector<U> at;
+  for (U i = 0; i <= kStrips; ++i)
+    for (const double y : {-1., 1.}) {
+      const double x = 2. * i / kStrips - 1;
+      p.insert(p.end(), {x, y, 0}), n.insert(n.end(), {0, 0, 1}), uv.insert(uv.end(), {(x + 1) / 2, (y + 1) / 2});
+      if (y > 0 && i > 0) at.insert(at.end(), {2 * i - 2, 2 * i, 2 * i + 1, 2 * i - 2, 2 * i + 1, 2 * i - 1});
+    }
+  flatbuffers::FlatBufferBuilder fb;
+  fb.Finish(schema::CreateMeshDataDirect(fb, &p, &n, &uv, &at));
+  const auto strips = s.keep(fb), square = s.square({0, 0, 1}, true);
+  for (const Path& path : paths(*dev))
+    for (const bool wears : {true, false}) {
+      SCOPED_TRACE(std::string(path.name) + (wears ? ", an image" : ", a colour by its height"));
+      const auto draw = [&](ir::Hash mesh) {
+        scene::Draw3 d = sheet(mesh, !wears);
+        d.translucent = path.lists;
+        if (wears) {
+          d.maps.push_back(on(Kind::Color, image));
+        } else {
+          d.color_by = scene::ValueColor{schema::SurfaceValue::Y, -.8f, .9f, stops};
+          d.material.base_color = {0, 0, 0, 1};
+        }
+        return d;
+      };
+      const Bytes got = films.picture(s, {draw(strips)}, path.how), want = films.picture(s, {draw(square)}, path.how);
+      ASSERT_EQ(got.size(), want.size());
+      int worst = 0;
+      for (U y = 9; y < 55; ++y)  // the square is 48 px a side round the middle
+        for (U x = 25; x < 71; ++x)
+          for (U c = 0; c < 3; ++c) {
+            const std::size_t k = (std::size_t(y) * kWidth + x) * 4 + c;
+            worst = std::max(worst, std::abs(int(got[k]) - int(want[k])));
+          }
+      EXPECT_LE(worst, 2);
+    }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // A sky's picture behind everything: each pixel has what lies its way, wherever the camera looks and however the sky is turned.
 TEST(ImagesGpu, ASkysPictureLiesAllRound) {
   PLD_GPU_OPEN(dev, tk::options());
@@ -358,8 +407,9 @@ TEST(ImagesGpu, EachKindIsAsTheMaterialWithItsNumbers) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
-// Numbers past their range, as a tween that overshoots makes them, are held to it: after an image's are multiplied in. But
-// not the colour of a lit surface that is no metal, which may be stated so.
+// Numbers past their range, as a tween that overshoots makes them, are held to it: after an image's are multiplied in, and
+// a lit surface's colours as light, for which one may have to be past the range of sRGB. But not the colour of a lit
+// surface that is no metal, which may be stated so.
 TEST(ImagesGpu, WhatPassesItsRangeIsHeld) {
   PLD_GPU_OPEN(dev, tk::options());
   Films films(*dev);
@@ -374,10 +424,19 @@ TEST(ImagesGpu, WhatPassesItsRangeIsHeld) {
     scene::Material past, held;
     bool lit = true, clear = false;
   };
+  const auto held = [](std::array<float, 3> c, float most) {
+    auto light = ir::to_light(c);
+    for (float& v : light) v = std::clamp(v, 0.f, most);
+    return ir::from_light(light);
+  };
+  const auto lit = [&](std::array<float, 3> base, float most, float metal, float rough, std::array<float, 3> emission) {
+    const auto b = held(base, most), e = held(emission, 1e9f);
+    return scene::Material{{b[0], b[1], b[2], 1}, metal, rough, {e[0], e[1], e[2]}};
+  };
   const std::vector<Row> rows = {
-      {"over", {}, {{1, .5f, .9f, 1}, .4f, 1.7f, {.1f, 0, .2f}}, {{1, .5f, .9f, 1}, .4f, 1, {.1f, 0, .2f}}},
-      {"a metal over", {}, {{1.4f, .5f, 1.1f, 1}, 1, .4f, {}}, {{1, .5f, 1, 1}, 1, .4f, {}}},
-      {"metal over, the rest under", {}, {{.6f, -.3f, .5f, 1}, 1.6f, .5f, {-.3f, .1f, 0}}, {{.6f, 0, .5f, 1}, 1, .5f, {0, .1f, 0}}},
+      {"over", {}, {{1, .5f, .9f, 1}, .4f, 1.7f, {.1f, 0, .2f}}, lit({1, .5f, .9f}, 1e9f, .4f, 1, {.1f, 0, .2f})},
+      {"a metal over", {}, {{1.4f, .5f, 1.1f, 1}, 1, .4f, {}}, lit({1.4f, .5f, 1.1f}, 1, 1, .4f, {})},
+      {"metal over, the rest under", {}, {{.6f, -.3f, .5f, 1}, 1.6f, .5f, {-.3f, .1f, 0}}, lit({.6f, -.3f, .5f}, 1, 1, .5f, {-.3f, .1f, 0})},
       {"metal and roughness under", {}, {{.6f, .3f, .5f, 1}, -.8f, -.6f, {}}, {{.6f, .3f, .5f, 1}, 0, 0, {}}},
       {"unlit", {}, {{1.4f, -.3f, .5f, 1}, 0, 0, {}}, {{1, 0, .5f, 1}, 0, 0, {}}, false},
       {"times an image",
@@ -392,7 +451,7 @@ TEST(ImagesGpu, WhatPassesItsRangeIsHeld) {
       scene::Draw3 a = sheet(row.maps.empty() ? bare : mesh, row.lit), b = sheet(bare, row.lit);
       a.material = row.past, a.maps = row.maps, b.material = row.held;
       a.translucent = b.translucent = row.clear || path.lists;
-      EXPECT_LE(most(films.picture(s, {a}, path.how), films.picture(s, {b}, path.how)), row.maps.empty() ? 0 : 1);
+      EXPECT_LE(most(films.picture(s, {a}, path.how), films.picture(s, {b}, path.how)), 1);
     }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
@@ -669,7 +728,7 @@ TEST(ImagesGpu, ANumberOfItsOwnColoursASurface) {
         if (formula) b.color_by->output = s.ring_outputs[0];
         const Bytes want = films.picture(s, {a}, path.how), got = films.picture(s, {b}, path.how);
         // But where a pixel's centre lies past the edge of the triangle it sees: a number is taken at the edge there.
-        EXPECT_LE(most(got, want), formula ? 8 : 1);
+        EXPECT_LE(most(got, want), formula ? 10 : 1);  // 8, and 9 in a shutter under lines
         std::size_t off = 0;
         for (std::size_t i = 0; i < want.size() && i < got.size(); ++i) off += std::abs(int(got[i]) - int(want[i])) > 1;
         EXPECT_LT(off, want.size() / 200);

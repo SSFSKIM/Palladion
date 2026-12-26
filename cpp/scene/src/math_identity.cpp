@@ -21,10 +21,10 @@ namespace palladion::scene {
 namespace {
 
 constexpr std::string_view kExact[] = {"sqrt",      "fabs",  "floor", "ceil",     "nearbyint", "fmod",
-                                       "fma",       "nextafter", "nextafterf", "frexp", "ldexp", "copysign"};
+                                       "fma",       "nextafter", "nextafterf", "frexp", "ldexp", "copysign", "sqrtf", "lround"};
 constexpr std::string_view kLibrary[] = {"sin",  "cos",  "__sincos_stret", "tan", "asin",  "acos",
                                          "atan", "atan2", "sinh",          "cosh", "tanh", "exp",
-                                         "exp2", "expm1", "log", "log1p",  "pow",           "hypot"};
+                                         "exp2", "expm1", "log", "log1p",  "pow",           "hypot", "cbrt", "sinf", "cosf", "powf"};
 
 /// The bytes of the image whose base is `base` that loading does not write, as [start, size) ranges:
 /// its code and its constants and tables (a library update that changes only a table moves the

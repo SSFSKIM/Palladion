@@ -1,12 +1,14 @@
 // The final target's sRGB-encoded R'G'B' to 8-bit Y'CbCr 4:2:0 for a video encoder (C1 FD12). The matrix and the range
 // come from videoTags (cpp/media/include/palladion/media/video.h) through the uniforms; they apply to the encoded values
-// as stored. Chroma is the mean of each 2x2 block, sited at the block's centre. Two destinations: the two planes of an
+// as stored. Chroma is the mean of each 2x2 block, sited at the block's centre; or in a buffer for a video of 10 bits at its
+// left, between the rows, by 1 2 1 across. Two destinations: the two planes of an
 // encoder's surface (VideoToolbox's '420v'), and NV12 in a buffer (NVENC, readbacks).
 struct ConvertUniforms {
     float4 yRow;   // code = dot(rgb, row.xyz) + row.w, then rounded and clamped to 0..255
     float4 cbRow;
     float4 crRow;
-    uint4 size;    // x: width (a multiple of 4), y: height (even), z: the buffer form's row pitch in bytes (a multiple of 4)
+    uint4 size;    // x: width (a multiple of 4), y: height (even), z: the buffer form's row pitch in bytes (a multiple of 4),
+                   // w: whether the buffer form's chroma sits at the left
 };
 struct SourceParams {
     ConstantBuffer<ConvertUniforms> u;
@@ -65,6 +67,11 @@ void csBuffer(uint3 t : SV_DispatchThreadID) {
             y0 |= lumaCode(a) << (8 * (p * 2 + i));
             y1 |= lumaCode(b) << (8 * (p * 2 + i));
             sum += a + b;
+            if (gSource.u.size.w != 0u && i == 0u) sum += a + b;
+        }
+        if (gSource.u.size.w != 0u) {
+            const uint x = max(bx + p * 2, 1u) - 1u;
+            sum = (sum + (texel(x, by) + texel(x, by + 1))) * 0.5;
         }
         uint2 c = chromaCode(sum);
         uv |= (c.x | (c.y << 8)) << (16 * p);

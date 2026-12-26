@@ -3,8 +3,9 @@
 #include "../tier1/half16.slang"
 
 static const uint kMost = 8u;
+static const uint kChanging = 1u << 30u;  // a changing surface in this tile
 struct List {
-    uint n;  // bit 31: some pixel of the transparent layer itself
+    uint n;  // count in the low byte; bit 30: kChanging; bit 31: some pixel of the transparent layer itself
     float longest;
     uint v[kMost];
 };
@@ -22,7 +23,7 @@ float between(float2 a, float2 b) { return distance(a, b) * (all(a == 0.0) != al
 // they arrived does not matter.
 groupshared uint sharedMotion[256];
 groupshared float sharedApart[256];
-groupshared uint sharedBest, sharedTie, sharedGlass;
+groupshared uint sharedBest, sharedTie, sharedFlags;
 
 void pick(uint i, bool ours, float value) {
     GroupMemoryBarrierWithGroupSync();  // every thread has read the last answer
@@ -47,5 +48,5 @@ void distinct(uint i, bool ours, uint most, float tolerance, List* to) {
         pick(i, ours, apart);
         if (asfloat(sharedBest) <= tolerance) break;
     }
-    if (i == 0u) { to->longest = longest; to->n = n | sharedGlass << 31u; }
+    if (i == 0u) { to->longest = longest; to->n = n | sharedFlags; }
 }
