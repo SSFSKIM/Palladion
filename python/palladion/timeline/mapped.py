@@ -1255,7 +1255,7 @@ class _Before:
                 N.undraw(n)
         pairs = list(zip(_subtree(top), _subtree(copy), strict=True))
         for old, new in pairs:  # an outline the instant finds may have given way to a later one of its frame
-            for clip in old.clips("choice") if self.compiler.gave_way else ():
+            for clip in old.clips("choice") if self.compiler.gave_way and isinstance(old, N.DRAWS) else ():
                 if self._after(clip.interval) and (found := [x for x in self.compiler.gave_way.get(id(clip.interval), ()) if not (
                         self._after(x[0].interval))]):
                     self.compiler.choose(new, *found[-1])
