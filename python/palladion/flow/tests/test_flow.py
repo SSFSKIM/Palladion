@@ -197,7 +197,7 @@ def test_a_line_whose_shape_an_animation_changes_is_refused_and_the_advice_works
     f = P.Flow(ball(), along=a, count=3)
     s = scene(a, f, wait=0)
     s.play(P.Transform(a, b))
-    with refused("Transform.* changes its shape.*Draw the line by values that change"):
+    with refused("Transform.* changes its shape.*line.copy.*draw it by values that change"):
         s.to_wire()
 
 

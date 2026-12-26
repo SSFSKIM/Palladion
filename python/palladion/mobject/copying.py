@@ -96,8 +96,9 @@ def _authors(cls) -> bool:
         c is object or c.__module__ in ("typing", "abc") or _author_class(c) for c in cls.__mro__)
 
 
-# In a copy's memo: the ids of what is copied, and what the copies share (`_note_shared`), by id.
-_FAMILY, _SHARED = "family", "shared"
+# In a copy's memo: the ids of what is copied, what the copies share (`_note_shared`), by id, and the script state at the line of
+# an author's copy, or None (`plain_reads.deepcopy_at_line`).
+_FAMILY, _SHARED, LINE = "family", "shared", "line"
 
 
 @functools.lru_cache(maxsize=None)

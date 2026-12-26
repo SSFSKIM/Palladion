@@ -854,7 +854,7 @@ class Course:
     def copied(self, node, memo: dict) -> None:
         """Gives `node`, the copy of its flow's, values and tables of its own, and the copy of the path where that was copied
         with it. `memo`: the copies by the id of what they are of; asked again where more of them are made."""
-        from palladion.mobject.copying import SHADOW
+        from palladion.mobject.copying import LINE, SHADOW
 
         new, both = self._own(memo)
         if SHADOW[0]:  # how the flow stands at a line of the script, along the author's own line as that stands there
@@ -866,7 +866,7 @@ class Course:
             new.author = new
             if ("flow", id(self)) in memo:  # a first copy of these, of which this is the whole
                 new.past = self.past
-            elif (state := line()) is not None:
+            elif (state := memo[LINE] if LINE in memo else line()) is not None:
                 new.past = self.author, state._scene()._plays[-1].end
             memo["flow", id(new)] = new
         for (_, what), (row, width, nodes) in self.seats.items():

@@ -264,11 +264,12 @@ def deepcopy_at_line(handle, memo, own=None):
     from palladion.core import Node
     from palladion.layout.measure import forget_plays
 
-    from .copying import LATER, SHADOW, copy_placed, own_values, plans_in_copy, rebind_reads
+    from .copying import LATER, LINE, SHADOW, copy_placed, own_values, plans_in_copy, rebind_reads
 
     if _OFF or _IN_CALL or "_real" in handle.__dict__:
         return copy_placed(handle, memo)
     own = not _internal(sys._getframe(2).f_code.co_filename) if own is None else own
+    memo.setdefault(LINE, line())
     values = own_values(handle, memo, own)
     LATER.append([] if own else None)
     try:
