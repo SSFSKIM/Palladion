@@ -87,13 +87,16 @@ std::uint64_t product_bytes(FusedOutput o, U width, U height) {
 }
 
 using fused_pass::Backdrop;
-Backdrop backdrop_of(FusedOutput o, bool view) { return view && linear(o) && !wide(o) ? Backdrop::Stored : Backdrop::Read; }
+Backdrop backdrop_of(FusedOutput o, const auto& composite) {  // a Node or its NodeShape
+  const auto& view = composite.inputs[0].at(0);
+  return view.from != decltype(view.from)::Absent && linear(o) && !wide(o) ? Backdrop::Stored : Backdrop::Read;
+}
 
 Fragment plan(FusedOutput o, const NodeShape& composite, const PlanContext& pc) {
   Fragment f;
   f.cpu = true;
   f.slots = {step::tables()};
-  const Backdrop from = backdrop_of(o, !composite.inputs[0].empty());
+  const Backdrop from = backdrop_of(o, composite);
   f.passes.push_back(fused_pass::pass(o, pc.device_class, step::uses(0, composite), 1, from));
   fused_pass::tell_rows(o, f, from);
   return f;
@@ -105,7 +108,7 @@ Sizes sizes(FusedOutput o, const SizeContext& c) {
   if (s.error.empty()) {
     s.counts = fused_pass::counts(o, c.frame, c.width, c.height);
     s.slots[0] += fused_pass::block_bytes(o, c.frame);
-    if (linear(o)) s.slots.push_back(row_cells_bytes(fused_pass::cells(backdrop_of(o, !c.nodes.front()->inputs[0].empty())), c.width, c.height));
+    if (linear(o)) s.slots.push_back(row_cells_bytes(fused_pass::cells(backdrop_of(o, *c.nodes.front())), c.width, c.height));
   }
   return s;
 }
@@ -327,7 +330,7 @@ FusedForm fused_output(FusedOutput o) {
   f.exec.plan = [o](std::span<const NodeShape> nodes, const PlanContext& pc) { return plan(o, nodes.front(), pc); };
   f.exec.sizes = [o](const SizeContext& c) { return sizes(o, c); };
   f.exec.cpu = [o](const CpuContext& c) { fused_pass::upload(o, c, 0); };
-  f.exec.record = [o](RecordContext& c) { fused_pass::record(o, c, 0, step::inputs, backdrop_of(o, !c.nodes.front()->inputs[0].empty())); };
+  f.exec.record = [o](RecordContext& c) { fused_pass::record(o, c, 0, step::inputs, backdrop_of(o, *c.nodes.front())); };
   if (o == FusedOutput::PlanesWide) f.exec.fits = [o](const FitContext& c) { return fused_pass::fits(o, c); };
   if (linear(o)) f.exec.judge = judge_row_cells;
   return f;

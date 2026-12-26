@@ -68,5 +68,6 @@
 #     What surfaces send on of the light: SentLight, Baked.sent_light and Surface.lights_others. In a snapshot the same.
 #     In the finish a veil of light and darker corners: Glare and Vignette, and a snapshot's; a point of light:
 #     DensityKind.Point.
+#     And where the edges of what moves in 3D are developed place by place: PresetSettings.moving_places (preset.fbs).
 version = 68
-fingerprint = "16676872d9346849a8e4cfba36351793fede8301570f0c47b3187175d3fa2684"
+fingerprint = "6404cc074d59e487c3250c50e9ccddb0eb7b24b6e26ce5b878ac2356a6280192"
