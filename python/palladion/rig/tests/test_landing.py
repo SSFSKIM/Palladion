@@ -263,6 +263,10 @@ def test_what_ends_before_something_takes_the_rest_of_it_along():
     a = film([(0.0, -.3)] * 7, P.Spring(1.5, .3, weight=.5), lambda t: (.8, 1.6 - 1.1 * ease(t, .5, .4)), lambda t: (0.0, -1.2, 0.0, -2.0, 0.0, 1.2, 1.2, 0), thick=.08, rub=.4, seconds=3)
     way = np.unwrap(np.arctan2(*np.diff(a, axis=1).transpose(2, 0, 1)), axis=1)
     assert a[0, 5:, 1].max() < .1 < a[0, 4, 1] and np.ptp(way, axis=1).max() < 1.0 and np.ptp(way[-1]) < .1
+    # And one whose end came down on the shoulder first: that slips before it, and what lay on the edge above it is let go and doesn't stand there as a hook.
+    root, bones = (lambda t: (.8 + .2 * ease(t, 1, .4), 1.9 - 1.4 * ease(t, 1, .4))), [(0.0, -.27)] * 7
+    a = film(bones, P.Spring(1.7, .3, air=.8, weight=.5), root, lambda t: (0.0, -2.75, 0.0, -1.05, 0.0, 1.27, 1.27, 0), thick=.08, rub=.8, folds=L.curls(bones, [.16] * 7), seconds=3)
+    assert np.ptp(np.unwrap(np.arctan2(*np.diff(a[-1], axis=0).T))) < .6
 
 
 def test_what_is_thick_bends_round_no_small_circle():

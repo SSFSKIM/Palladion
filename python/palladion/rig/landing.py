@@ -39,7 +39,7 @@ OFTEN = 12
 STEEP = .34
 #: What comes down on a limb more end on than this goes on before it, or behind it, as it is painted: the square of how much of a bone goes along the limb there, some 57 degrees.
 ENDS = .3
-#: What ends before a thing is let go by it where it goes down more steeply than this, the square of its sine, some 30 degrees: it hangs past that, and what lies flat on it stays.
+#: What ends before a limb is let go by it where it goes down more steeply than this, the square of its sine, some 30 degrees: it hangs past that, and what lies flat on it stays.
 HANGS = .25
 #: How often in a step it is worked out where the bones let it fall to, each time from where that was: what is swung fast turns far in one.
 NEARER = 2
@@ -328,7 +328,8 @@ def step(bones: Sequence[tuple], how: Spring, hangs: Hangs, linear: tuple, tilt,
                     if i < n - 1:  # what ends before it goes on before it: else the rest would stand on its edge as a loop
                         clear_of_it = off_it(i + 1, j)
                         meets = meets & clear_of_it
-                        held_by_it = held_by_it & (clear_of_it | (gy ** 2 < HANGS * (gx * gx + gy * gy)) | (gy > 0))
+                        if on.limb:
+                            held_by_it = held_by_it & (clear_of_it | (gy ** 2 < HANGS * (gx * gx + gy * gy)) | (gy > 0))
                 free_of_it = held_by_it | meets
                 is_off = (deep <= 0) | was_off & up & free_of_it
                 touches = is_off & up & free_of_it & (deep > -REACH * size)
