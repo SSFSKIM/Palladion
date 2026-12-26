@@ -194,8 +194,13 @@ float4 answerOf(Lit* lit, Surface f, int2 p, uint word) {
     if (max(apart.x, max(apart.y, apart.z)) > g.limit / 255.0) return asks;
     const float own = sqrt(s.width);
     if (abs(rough / weight / 1023.0 - own) > .02 + .1 * own) return asks;
+    // A highlight on a round thing may be narrower than a place, and those about it agree that there is none: where their normals
+    // turn by a good part of the lobe's own width, no four of them say where it lies.
+    normal /= weight;
+    const float turns = max(1.0 - dot(normal, normal), 0.0), lobe = max(.3 * s.width, .003);
+    if (turns > lobe * lobe) return asks;
     if (leans) {
-        const float3 off = normal / weight - s.normal;
+        const float3 off = normal - s.normal;
         const float most = .015 + .06 * s.width;
         if (dot(off, off) > most * most) return asks;
     }
