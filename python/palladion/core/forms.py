@@ -78,7 +78,8 @@ def write(e, n: N.Node) -> tuple[int, int]:
                 fb.FormCasterAddStands(b, e.named(n, c.stands, "is shaded by what stands on"))
             if c.softer:
                 fb.FormCasterAddSofter(b, softer)
-            fb.FormCasterAddShadow(b, c.shadow)
+            if c.shadow:  # ForceDefaults: keep ordinary casters byte-for-byte
+                fb.FormCasterAddShadow(b, True)
             casters[k] = fb.FormCasterEnd(b)
         if casters:
             fb.FormPaintStartCastersVector(b, len(casters))

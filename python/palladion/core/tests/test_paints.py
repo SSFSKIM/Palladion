@@ -139,6 +139,8 @@ def test_what_stands_before_one_lamp_is_copied_with_it_and_written_as_it_was_sai
         c, by = kind_of(got[names[id(one)]], fb.FormPaint).Casters(0), one.casters[0]
         assert (c.Node(), c.Picture(), c.Lamp()) == tuple(names[id(n)] for n in (by.node, by.picture, by.lamp))
         assert (c.Height(), c.Far(), c.Inverse()) == (.5, .25, True)
+        # No extra slots even under ForceDefaults: these casts predate sheets.
+        assert all(c._tab.Offset(slot) == 0 for slot in (24, 26, 28))
 
     if not PLD_IR.exists():
         pytest.skip("no pld-ir built")
