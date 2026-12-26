@@ -22,13 +22,14 @@ laid.apart                  # how far the two are from being one shape, 0..1, an
 ```
 
 - **A drawing** is anything that can say its colour and cover on squares: `drawing(low, cell, size) -> rows x columns x 4`, premultiplied, rows upward, with `.box`. A picture, an artwork, and a stack of either are given as such; a caller with its own way of bending gives a function.
-- **`Alone`**, one part: `of` (0 or 1, whose it is), `line` (its outline, closed, in its own drawing), `edge` (the stretch of `line` that lies on what both show: the edge behind which it goes), `away` and `small` (how far it goes until halfway, and how much smaller it gets about `root`, to be out of sight), `size` (as a share of what both show).
+- **`Alone`**, one part: `of` (0 or 1, whose it is), `line` (its outline, closed, in its own drawing), `edge` (the stretch of `line` that lies on what both show: the edge behind which it goes), `holes` (its own), `away` and `small` (how far it goes until halfway, and how much smaller it gets about `root`, to be out of sight), `size` (as a share of what both show).
+- **`lay(..., whole=True)`**: all of the one becomes all of the other, however far that pulls it, and nothing goes behind: for a morph of two things that have little in common.
 - **`laid.common(0)`**: the outline halfway as it lies in the first drawing. Along this a caller cuts the drawing into what stays and its parts alone.
 - **`laid.back(places, 0)`**: the places of the first that lie there halfway.
 
 ## What it promises
 
-1. **One outline halfway.** Where a stretch of outline has a partner, both drawings' outlines are on one line halfway: half of its places within a tenth of a square of 512, 95 in 100 within half a square. What still stands past that line, at a corner that is sharp in one and round in the other, is cut on it, a little of it from the beginning of the way on; what stands past it by more than 2.5 squares is a part alone. So after its parts have gone, each drawing covers the same, to a fraction of a pixel at 4K.
+1. **One outline halfway.** Where a stretch of outline has a partner, both drawings' outlines are on one line halfway: half of its places within a tenth of a square of 512, 95 in 100 within half a square. What still stands past that line, at a corner that is sharp in one and round in the other, is cut on it, a little of it from the beginning of the way on; what stands past it by more than 2.5 squares, or is thin and reaches out by more than 5, is a part alone. So after its parts have gone, each drawing covers the same, to a fraction of a pixel at 4K.
 2. **Never folded.** The map and the way to it can be undone at every place, at every share of the way. `same` of `same` is where one began.
 3. **It may say no.** A place with nothing like it in the other pulls nothing: it goes where its surroundings take it. No part is drawn out of shape to meet one that only resembles it.
 4. **Neither drawing is the first.** Given the other way round it finds the same.
@@ -58,6 +59,8 @@ scene.play(P.Transform(cloud, ship, as_one={"the peak": ((0, 2), (.3, 2.4))}))  
 ```
 
 `as_one=True` lays the two on each other, whatever they are made of, in place of pairing their parts by number as Manim does. Both are bent along the way, the paint goes over from one to the other in the middle, and what only one shows slips behind it. Between two drawings with little in common (`apart` over .4) the paint goes over during the whole way, and the outline is stretched as far as it takes: a cloud has no part that could go behind a ship. A logo into another, a map into a country's flag, a hand-drawn key pose into the next, a letter into an animal are the same call.
+
+Two that don't lie on one another at all, or whose marks turn the one by more than a third of a right angle against the other, are first turned, sized and shifted together, and that way is a part of `way`. The marks are kept as nearly as a bend allows; one that can't be is counted in `apart`.
 
 ## What a caller has to do
 
