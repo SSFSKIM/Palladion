@@ -1091,7 +1091,9 @@ void csEven(uint3 id : SV_DispatchThreadID) {
     const int step = 1 << g.pass;
     const SurfaceCamera v = *camera();
     const float3 normal = fromOctahedral(own.normal, 16), place = placeOf(v, p, own.depth);
-    // What it may be off by, of those about it: two rays that both have missed what is bright do not know.
+    // What it may be off by, of those about it: two rays that both have missed what is bright do not know. Where each has a single one, by
+    // how much those differ.
+    const bool single = g.pass == 0u && g.frame->mine == 1u;
     float errors = 0.0, light = 0.0, near = 0.0, seen = 0.0;
     for (int i = 0; i < 9; ++i) {
         const uint j = i == 4 ? id.x : apartAt(p + (int2(i % 3, i / 3) - 1) * step);
@@ -1100,10 +1102,12 @@ void csEven(uint3 id : SV_DispatchThreadID) {
         const float3 lean = fromOctahedral(s.normal, 16) - normal;
         const float2 off = unpackHalf2(from[j].off);
         if (s.draw != own.draw || off.y <= 0.0 || dot(lean, lean) > .25) continue;
-        errors += off.x * off.x, light += unpackHalf2(from[j].other.y).y, near += unpackHalf2(from[j].near).x, seen += 1.0;
+        const float its = unpackHalf2(from[j].other.y).y;
+        errors += single ? its * its : off.x * off.x, light += its, near += unpackHalf2(from[j].near).x, seen += 1.0;
     }
     const float grey = g.pass == 0u || unpackHalf2(mid.off).y <= 0.0 ? light / max(seen, 1.0) : unpackHalf2(mid.other.y).y;
     near /= max(seen, 1.0);
+    if (single) errors = max(errors - light * light / max(seen, 1.0), 0.0) * seen / max(seen - 1.0, 1.0);
     const float chance = g.frame->chance, least = g.frame->same * grey, unsure = chance * chance * errors / max(seen, 1.0) + least * least + 1e-12;
     const float lobe = g.frame->turns * own.width, pixel = v.perspective != 0.0 ? v.pixel * own.depth : v.pixel;
     float4 other = 0.0;
@@ -1117,10 +1121,11 @@ void csEven(uint3 id : SV_DispatchThreadID) {
         const Apart s = aparts()[j];
         if (s.draw != own.draw) continue;
         const Kept k = from[j];
-        const float2 off = unpackHalf2(k.off);
+        float2 off = unpackHalf2(k.off);
+        if (single) off.x = sqrt(errors / max(seen, 1.0));
         const float3 way = placeOf(v, p + by * step, s.depth) - place, lean = fromOctahedral(s.normal, 16) - normal;
         const float turned = 4.0 * dot(lean, lean) + dot(way, way) * near * near, d = unpackHalf2(k.other.y).y - grey;
-        const float unlike = i == 12 ? 0.0 : min(turned / (lobe * lobe + 1e-12), max(d * d / (unsure + chance * chance * off.x * off.x), turned / (g.frame->leans * g.frame->leans)));
+        const float unlike = i == 12 ? 0.0 : min(turned / (lobe * lobe + 1e-12), max(d * d / (unsure + (single ? 0.0 : chance * chance * off.x * off.x)), turned / (g.frame->leans * g.frame->leans)));
         const float w = off.y * spread[abs(by.x)] * spread[abs(by.y)] * exp(-abs(dot(way, normal)) / (pixel * (1.0 + float(step))) - unlike);
         if (w < 1e-5) continue;
         other += w * fromHalves(k.other), open += w * unpackHalf2(k.open).x, close += w * unpackHalf2(k.near), sum += w, squares += w * w / off.y, off2 += w * w * off.x * off.x, together += w * off.x * off.x;
