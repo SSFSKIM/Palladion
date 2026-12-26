@@ -198,6 +198,8 @@ struct CrowdPlan {
 };
 /// The first unit of 64 rows of each draw that Crowd has, by its number in the scene.
 std::vector<std::pair<std::uint32_t, std::uint32_t>> crowd_units(const scene::Scene3&);
+/// And CrowdHead::rows: no frame shows more copies.
+std::uint32_t crowd_rows(const scene::Scene3&);
 /// The nodes of a frame.
 struct CrowdNodes {
   graph::NodeRef list, crowd;
@@ -214,6 +216,8 @@ CrowdNodes add_crowd_on(graph::GraphBuilder&, const scene::FrameDescription&, st
                         graph::NodeRef need, std::optional<graph::NodeRef> glass, const CrowdShares& shares = {});
 bool has_crowd(const scene::FrameDescription&);
 
+/// The list's form alone, for engine.copies, which reads it.
+void ensure_crowd_list_form(graph::Registry&);
 /// The kinds and the forms; after register_surfaces_kind.
 void register_crowd_kinds(graph::Registry&);
 /// Their implementations, for Vulkan alone; after shadows::register_shadows, or none reads what arrives.

@@ -277,8 +277,8 @@ void register_copies(Registry& r) {
   i.id = "copies";
   i.group = "copies";
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
-  i.forms = {kCopiesForm, "", {std::vector<std::string>{rows::kForm}}};
-  if (r.form(kCrowdListForm)) i.forms.inputs.push_back({kCrowdListForm});
+  ensure_crowd_list_form(r);
+  i.forms = {kCopiesForm, "", {{rows::kForm}, {kCrowdListForm}}};
   i.exec.modules = {module};
   for (const char* entry : {"copiesTest", "copiesBlocks", "copiesStarts", "copiesBefore", "copiesWrite", "copiesArguments"})
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, entry});

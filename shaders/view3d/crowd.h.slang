@@ -7,6 +7,7 @@
 #pragma once
 #include "surface_image.slang"
 #include "../common/palladion/light_colour.slang"
+#include "../tier1/half16.slang"
 static const uint kCrowdPoses = 5;     // the most: four slices
 static const uint kCrowdBatches = 4;   // behind what is nearest and has weight
 static const uint kCrowdLevels = 16;   // depths of the coarse layer
@@ -87,7 +88,8 @@ struct CrowdSent { float3 by, beside; };
 CrowdSent crowdSent(uint* light, uint slices, uint copy, uint slice) {
     uint* at = crowdLightAt(light, slices, copy, slice);
     CrowdSent o;
-    o.by = f16tof32(uint3(at[0], at[0] >> 16, at[1])), o.beside = f16tof32(uint3(at[1] >> 16, at[2], at[2] >> 16));
+    const float2 a = unpackHalf2(at[0]), b = unpackHalf2(at[1]), c = unpackHalf2(at[2]);
+    o.by = float3(a, b.x), o.beside = float3(b.y, c);
     return o;
 }
 struct CrowdPair { uint key, row; };   // a key: 0 for a copy drawn sharp, 1 in the coarse layer, 2 for an opaque one, 3 for none, over the distance's bits

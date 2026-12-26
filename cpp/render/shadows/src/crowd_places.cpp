@@ -32,12 +32,8 @@ void record(RecordContext& c) {
 }  // namespace
 
 std::vector<NodeRef> add_crowd_light(GraphBuilder& b, const scene::FrameDescription& d, NodeRef list, std::span<const CastScenes> scenes, U step) {
-  U most = 0;
-  for (const auto& placed : d.scene3->runs)
-    for (std::size_t k = 0; placed.run->crowd && k < placed.run->draws.size(); ++k)
-      if (const scene::Draw3& draw = placed.run->draws[k]; draw.flat) most += (draw.copied->places->rows + 63) / 64 * 64;
   const NodeRef places = b.add(kCrowdPlaces, {Value::of(d.view->hash), Value::of(d.scene3->hash)}, {{Input::of(list)}});
-  return add_placed_light(b, d, places, scenes, step, false, most);
+  return add_placed_light(b, d, places, scenes, step, false, view3d::crowd_rows(*d.scene3));
 }
 
 void register_crowd_places(Registry& r) {

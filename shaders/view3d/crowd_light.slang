@@ -75,9 +75,8 @@ void crowdLight(uint3 id : SV_DispatchThreadID) {
         const uint next = min(s + 1, head.poses - 1);
         const float3 a = clamp(0.5 * (by[s] + by[next]), 0.0, 65504.0), b = clamp(0.5 * (beside[s] + beside[next]), 0.0, 65504.0);
         most = max(most, largest(a) * largest(tint) + largest(b));  // turned into light no channel of a colour is more than its largest
-        const uint3 x = f32tof16(a), y = f32tof16(b);
         uint* to = crowdLightAt(gPush.light, head.slices, copy, s);
-        to[0] = x.x | x.y << 16, to[1] = x.z | y.x << 16, to[2] = y.y | y.z << 16;
+        to[0] = packHalf2(a.x, a.y), to[1] = packHalf2(a.z, b.x), to[2] = packHalf2(b.y, b.z);
     }
     if ((flags & (kCrowdSame | kCrowdGlow)) != 0) most += largest(gives);
     InterlockedMax(gPush.light[0], asuint(min(most, 65504.0)));

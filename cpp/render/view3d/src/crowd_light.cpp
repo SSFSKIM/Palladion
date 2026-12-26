@@ -108,7 +108,7 @@ void register_crowd_light(Registry& r) {
   i.classes = {gpu::DeviceClass::VulkanCore};
   constexpr char kPlaced[] = "placed_light.v1";  // shadows.h's, of a registry that has it
   i.forms = {kCrowdLightForm, "", {{kCrowdListForm}}};
-  if (r.form(kPlaced)) i.forms.inputs.push_back({kPlaced});
+  i.forms.inputs.push_back(r.form(kPlaced) ? std::vector<std::string>{kPlaced} : std::vector<std::string>{});
   i.exec.modules = {shaders::crowd_light()};
   i.exec.pipelines = {gpu::ComputePipelineDesc{i.exec.modules[0], "crowdLight", "crowd.light"}};
   i.exec.plan = [](std::span<const NodeShape> nodes, const PlanContext&) { return plan(nodes.front()); };

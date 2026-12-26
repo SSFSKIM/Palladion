@@ -13,8 +13,8 @@ struct Push {
     CrowdHead* head;
     float* copies;
     uint batch, flags;                          // the batch to draw, or kWhole; kNearest...
-    float2* about;                              // what hides, by squares (crowdSquare)
-    uint* light;                                // engine.crowd.light's
+    [MayBeNull] float2* about;                  // what hides, by squares (crowdSquare); not read without kHides
+    [MayBeNull] uint* light;                    // engine.crowd.light's; not read with kNearest
     DescriptorHandle<Texture2DMS<float, 4>> solids;  // it itself where nothing moves
     DescriptorHandle<Texture2D<float2>> then;   // and else: for each slice two depths, of its halves; then of what parts the crowd, for two slices each
     DescriptorHandle<Texture2D<float4>> low;    // what the coarse layer adds up to; in fsShut the target

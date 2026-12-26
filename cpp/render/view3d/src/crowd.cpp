@@ -779,14 +779,21 @@ std::string crowd_form(bool more, bool parted) { return std::string("crowd") + (
 std::string cards_kind(bool both, bool parted) { return std::string(kCrowdCards) + (both ? ".both" : "") + (parted ? ".parted" : ""); }
 std::string cards_form(bool both, bool parted) { return std::string("crowd_cards") + (both ? "_both" : "") + (parted ? "_parted" : "") + ".v1"; }
 
-std::vector<std::pair<U, U>> crowd_units(const scene::Scene3& s) {
-  std::vector<std::pair<U, U>> out;
+namespace {
+U each_unit(const scene::Scene3& s, const auto& of) {
   U units = 0;
   s.each_draw([&](U i, const scene::Draw3& draw) {
-    if (draw.flat) out.emplace_back(i, units), units += (rows::layout_of(*draw.copied->places).rows + kRows - 1) / kRows;
+    if (draw.flat) of(i, units), units += (rows::layout_of(*draw.copied->places).rows + kRows - 1) / kRows;
   });
+  return units;
+}
+}  // namespace
+std::vector<std::pair<U, U>> crowd_units(const scene::Scene3& s) {
+  std::vector<std::pair<U, U>> out;
+  each_unit(s, [&](U draw, U unit) { out.emplace_back(draw, unit); });
   return out;
 }
+U crowd_rows(const scene::Scene3& s) { return kRows * each_unit(s, [](U, U) {}); }
 
 NodeRef add_crowd_list(GraphBuilder& b, const scene::FrameDescription& d, const CrowdView& hides) {
   std::vector<graph::Input> rows;
@@ -821,13 +828,20 @@ CrowdNodes add_crowd(GraphBuilder& b, const scene::FrameDescription& d, U width,
   return out;
 }
 
-void register_crowd_kinds(Registry& r) {
+void ensure_crowd_list_form(Registry& r) {
   if (r.form(kCrowdListForm)) return;
+  std::string error;
+  const auto bytes = [](const char* name, U record) { return Component{name, gpu::SlotKind::Bytes, gpu::Format::Undefined, 0, record}; };
+  require(r.add_form({kCrowdListForm, {bytes("head", 16), bytes("copies", 4), bytes("seen", 4), bytes("taken", 8)}, ""}, &error), error);
+}
+
+void register_crowd_kinds(Registry& r) {
+  if (r.kind(kCrowdList)) return;
+  ensure_crowd_list_form(r);
   std::string error;
   rows::ensure_form(r);
   const auto bytes = [](const char* name, U record) { return Component{name, gpu::SlotKind::Bytes, gpu::Format::Undefined, 0, record}; };
   const auto texture = [](const char* name, U more) { return Component{name, gpu::SlotKind::Texture, gpu::Format::RGBA16Float, gpu::kTexSampled | gpu::kTexCopySrc | more}; };
-  require(r.add_form({kCrowdListForm, {bytes("head", 16), bytes("copies", 4), bytes("seen", 4), bytes("taken", 8)}, ""}, &error), error);
   require(r.add_form({kCrowdLightForm, {bytes("light", 4)}, ""}, &error), error);
   require(r.add_form({kCrowdLowForm, {texture("sums", gpu::kTexStorage)}, ""}, &error), error);
   Component then = texture("then", gpu::kTexStorage | gpu::kTexCopyDst);
@@ -883,16 +897,17 @@ void register_crowd_kinds(Registry& r) {
     require(r.add_kind(std::move(k), &error), error);
   };
   PortDecl rows = port("rows", true), list = port("list", false);
-  rows.structure = list.structure = Structure::Records;
+  PortDecl light = port("light", false), shares = port("shares", true);
+  rows.structure = list.structure = light.structure = shares.structure = Structure::Records;
   add(kCrowdList, {rows}, false);
-  add(kCrowdLight, {list, port("shares", true)}, false);
-  add(kCrowdLow, {list, port("light", false)}, true);
+  add(kCrowdLight, {list, shares}, false);
+  add(kCrowdLow, {list, light}, true);
   add(kCrowdHides, {port("need", false), port("glass", true)}, true);
   for (const bool both : {false, true})
-    for (const bool parted : {false, true}) add(cards_kind(both, parted), {list, port("light", false), port("low", true), port("solids", true)}, true);
+    for (const bool parted : {false, true}) add(cards_kind(both, parted), {list, light, port("low", true), port("solids", true)}, true);
   for (const bool more : {false, true})
     for (const bool parted : {false, true}) {
-      std::vector<PortDecl> ports{list, port("light", false), port("low", true), port("solids", true), port("cards", true)};
+      std::vector<PortDecl> ports{list, light, port("low", true), port("solids", true), port("cards", true)};
       if (parted) ports.push_back(port("parts", false));
       add(crowd_kind(more, parted), std::move(ports), true);
     }
