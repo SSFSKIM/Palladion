@@ -5,6 +5,7 @@
 #include <span>
 #include <vector>
 
+#include "finish.h"
 #include "look.h"
 #include "world.h"
 
@@ -21,6 +22,8 @@ class Over {
   /// every point.
   virtual Paint mean(int x, int y) const = 0;
   virtual double error(int x, int y) const = 0;
+  /// The composite at a point of the picture, in pixels; where none is given it is taken to be even over a pixel.
+  virtual Paint at(double x, double y) const { return mean(int(std::floor(x)), int(std::floor(y))); }
   /// The alpha at a point of the picture, in pixels.
   virtual double alpha(double x, double y) const = 0;
   /// Whether `other`, of another instant, has the same mean in a pixel.
@@ -40,6 +43,13 @@ enum class LookAt : std::uint8_t {
   Pixel,  // to the mean light of the pixel, as engines did up to the 50th
 };
 
+/// What a frame's finish needs of its points (Unfinished).
+struct Glows {
+  Finish finish;
+  Look own, bright, bare;  // the look with the finish's exposure, the same for a screen of 100 times white, and light as it is
+  double peak = 1;         // the brightest that `own` shows
+};
+
 struct Ask {
   LookAt look_at = LookAt::Place;
   int width = 0, height = 0;
@@ -53,12 +63,16 @@ struct Ask {
   std::vector<Pair> places;         // the pixel is the mean of these places, not of its whole square: a power of two of them
   int threads = 1;
   std::size_t room = std::size_t(1) << 30;  // bytes for the sums of pixels that need many points; changes no picture
+  std::shared_ptr<const Glows> glows;  // its `own` is then the look asked for: Picture::unfinished
   bool covered = false;             // the radiance also of pixels that `over` covers whole
+  std::vector<const Look*> also;    // the same points seen through these looks too: Picture::others
   std::vector<const Over*> over;    // what lies over the view at each instant (one may serve several), or empty
 };
 
 struct Picture {
   int width = 0, height = 0;
+  std::shared_ptr<Unfinished> unfinished;  // of Ask::glows; the errors are then judged as the finish shows them, with its exposure
+  std::vector<Picture> others;           // of Ask::also, in its order: what a look has a part in, down to look_bias_most
   std::vector<float> value;              // RGB, sRGB-encoded, 0 to 1; NaN where not asked for
   // RGB, the standard error of each in codes, and with it what the look of noisy means may leave and what no point met beside
   // an overlay. A light that comes by less of a pixel's points than about 3 of them may be missing from it.
