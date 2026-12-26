@@ -36,6 +36,10 @@ struct Merge {
     ThroughEntry* entries; // VIEW_THROUGH
     uint room;             // places
     uint slots;            // a power of two
+    Earlier* earlier;
+    Place* middle;
+    Place* copies;
+    uint count, stride, steps, pad;
 };
 [[vk::push_constant]] ConstantBuffer<Merge> g;
 
@@ -59,6 +63,9 @@ Said saidAt(uint* from, uint* to) {
     const LightPlace p = readLightPlace(to);
     Said o;
     o.look = from[1];
+    // A copy's index is common to all views, unlike the offset behind this step's runs.
+    const uint id = o.look & 0x7fffffffu;
+    if (id >= g.tables[4]) o.look = (o.look & 0x80000000u) | kPlaceOfCopy | (id - g.tables[4]);
     const float3 a = abs(p.own);
     const uint most = asuint(max(a.x, max(a.y, a.z))) >> 23;
     const float step = most > 18u ? asfloat((most - 17u) << 23) : 0.0;
@@ -81,19 +88,50 @@ uint triangleOf(uint* from, uint* to) {
 #endif
 }
 // A place more, whose number is given back.
-uint made(Said s, uint triangle, bool front) {
-    const uint n = g.places->count.add(1u);
-    g.counts->max(n + 1u);
-    if (n >= g.room) return n;  // the frame is drawn again
-    if ((n & 63u) == 0u) g.places->x.max(min(n >> 6, 1023u) + 1u), g.places->y.max((n >> 16) + 1u), g.places->z.max(1u);  // shadows/placed.slang's rows
+uint made(Said s, uint triangle, bool front, bool reuse = true) {
+    // Count every slot, including a hit in an earlier table. Sizing by new rays
+    // alone would shrink the next frame's hash table until almost every probe missed.
+    g.counts->add(1u);
     g.places->room.max(g.room), g.places->slots.max(g.slots);
     const Chunk chunk = chunkOf(SHADED, triangle);
-    const Placed placed = placeOf(chunk);
+    Placed placed = placeOf(chunk);
+    if (uint64_t(g.middle) != 0u) {
+        if (!isCopy(SHADED, triangle)) placed = placedAt(g.middle + chunk.draw, SHADED->step);
+        else {
+            // A row may show a different child in the middle. An absent child has a
+            // zero matrix. Choose the nearest instant at which this child exists.
+            for (uint i = 0u; i < g.steps; ++i) {
+                const uint k = (i & 1u) == 0u ? (g.steps + i) / 2u : g.steps / 2u - (i + 1u) / 2u;
+                const Placed p = placedAt(g.copies + (k * g.stride + chunk.place), SHADED->step);
+                if (any(p.x != 0.0) || any(p.y != 0.0) || any(p.z != 0.0)) { placed = p; break; }
+            }
+        }
+    }
     const float3 normal = placed.normal(fromOctahedral(s.normal, 14)) * (front ? 1.0 : -1.0);
     PlaceEntry e;
     e.at = placed.point(s.own), e.normal = octahedral(normal / max(length(normal), 1e-30), 16), e.clear = s.clear;
     e.whose = isCopy(SHADED, triangle) ? kPlaceOfCopy | chunk.place : 1u + drawOf(SHADED, triangle);
     e.pad0 = e.pad1 = 0u;
+    // Compare the actual inputs to the rays. A hash collision can cost work but
+    // cannot give a mark anyone else's light. Never read an earlier point pool.
+    for (uint t = 0u; reuse && t < g.count; ++t) {
+        PlacesHead* h = g.earlier[t].places;
+        const uint slots = h->slots.load(), room = h->room.load();
+        if (slots == 0u) continue;
+        uint2* prev = slotsOf(h, room);
+        const uint start = s.hash();
+        for (uint probe = 0u; probe < 16u; ++probe) {
+            const uint2 match = prev[(start + probe) & (slots - 1u)];
+            if (match.x == 0u) break;
+            if (match.y >= room) continue;  // a previous table's answer, or a retry
+            const PlaceEntry old = entriesOf(h)[match.y];
+            if (old.whose == e.whose && old.normal == e.normal && old.clear == e.clear && all(asuint(old.at) == asuint(e.at)))
+                return kEarlier | (t << 24) | match.y;
+        }
+    }
+    const uint n = g.places->count.add(1u);
+    if (n >= g.room) return n;
+    if ((n & 63u) == 0u) g.places->x.max(min(n >> 6, 1023u) + 1u), g.places->y.max((n >> 16) + 1u), g.places->z.max(1u);
     entriesOf(g.places)[n] = e;
     return n;
 }
@@ -112,7 +150,7 @@ void csMerge(uint3 group : SV_GroupID, uint i : SV_GroupIndex) {
     const Said mine = saidAt(from, to);
     if (!mine.lit) return;  // its own point stands
     const bool front = (from[1] >> 31) != 0u;
-    Slot* slots = (Slot*)slotsOf(g.places, g.slots);
+    Slot* slots = (Slot*)slotsOf(g.places, g.room);
     uint slot = mine.hash();
     for (uint k = 0u; k < 16u; ++k, ++slot) {
         slot &= g.slots - 1u;
@@ -131,5 +169,6 @@ void csMerge(uint3 group : SV_GroupID, uint i : SV_GroupIndex) {
             return;
         }
     }
-    to[1] = kPlaceNumber | made(mine, triangleOf(from, to), front);  // it costs its rays and changes nothing
+    // Direct indices bypass the table, so the answer must be local.
+    to[1] = kPlaceNumber | made(mine, triangleOf(from, to), front, false);  // it costs its rays and changes nothing
 }

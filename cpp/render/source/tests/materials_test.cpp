@@ -148,6 +148,20 @@ struct Marks : ILitAtPlace {
         return shown(still ? float3(sun.arrives.value, 0.1 + 0.8 * random(1u, 0, cell), 0.1 + 0.8 * random(1u, 1, cell)) : float3(1.0, 0.0, 1.0));
     }
 };
+// Under a turning lamp the mark is shown red or green, never a mixture of the two.
+struct Compass : ILitAtPlace {
+    struct Params { float threshold; };
+    static const uint reads = 0u;
+    static const uint lamps = 1u;
+    static LightPlace place(Params p, PlacePoint at) {
+        LightPlace o;
+        o.own = 0.0, o.normal = float3(0.0, 0.0, 1.0), o.clear = 0.0;
+        return o;
+    }
+    static Answer eval(Params p, MaterialPoint at, Arriving light) {
+        return shown(light.lamps[0].facing.value > p.threshold ? float3(1.0, 0.0, 1.0) : float3(0.0, 1.0, 1.0));
+    }
+};
 // The same, whose numbers are in a row of a long table; which row, a texture of numbers says.
 struct MarksOfTables : ILitAtPlace {
     struct Params { float4 rows[240]; Tex2D which; float salt; };
@@ -1006,6 +1020,67 @@ TEST_F(Materials, AMarkHasOneLightFromEdgeToEdge) {
     EXPECT_GT(whole, 30u);
     EXPECT_GT(half, 4u);
     EXPECT_GT(tones.size(), 5u);
+  }
+}
+
+TEST_F(Materials, MovingCopiesKeepTheLightOfTheirOwnMarksAcrossSteps) {
+  if (!device->facts().rays.enabled) GTEST_SKIP() << "no shadows without rays";
+  Swarm of_rows, of_nodes;
+  of_rows.moves = of_nodes.moves = of_rows.marks = of_nodes.marks = true;
+  of_nodes.copies = false;
+  Ask ask{.steps = 8, .frames = 2};
+  Pictures copies, nodes, again;
+  ASSERT_NO_FATAL_FAILURE(draw(of_rows.open(ask.frames), ask, copies));
+  ASSERT_NO_FATAL_FAILURE(draw(of_nodes.open(ask.frames), ask, nodes));
+  expect_near(copies, nodes);
+  ask.dispatch_ns = 200'000;
+  ASSERT_NO_FATAL_FAILURE(draw(of_rows.open(ask.frames), ask, again));
+  EXPECT_EQ(again, copies);
+}
+
+TEST_F(Materials, AMovingCardUncoversPaintedMarksDuringTheShutter) {
+  if (!device->facts().rays.enabled) GTEST_SKIP() << "no shadows without rays";
+  Ask ask{.steps = 8, .frames = 2};
+  ask.more = [](eval::test::Package& s, U hills, U card) {
+    const U lamp = in_soft_shadow(s, {-1.5, -0.8, 1.6});
+    const U over = U(s.pkg->composition->nodes.size()) - 1;
+    s.tween(over, P::Translation, s.t().root, constant({-2.5, -0.8, 1.6}), constant({2.5, -0.8, 1.6}));
+    of_marks(s, lamp, {hills, card}, 0.25);
+    s.base(hills, P::Opacity, constant({0.85}));
+  };
+  Pictures first, again, split;
+  ASSERT_NO_FATAL_FAILURE(draw(ask, first));
+  ASSERT_NO_FATAL_FAILURE(draw(ask, again));
+  ask.dispatch_ns = 200'000;
+  ASSERT_NO_FATAL_FAILURE(draw(ask, split));
+  EXPECT_EQ(first, again);
+  EXPECT_EQ(first, split);
+  EXPECT_GT(apart(first.at(0), first.at(1)).second, 1000u);
+}
+
+TEST_F(Materials, ATurningLampGivesAMarkOneLightAcrossTheShutter) {
+  Ask ask{.moves = true, .steps = 8, .frames = 2};
+  ask.more = [](eval::test::Package& s, U hills, U card) {
+    const U sun = s.light(), shader = s.shader(At::PaintedSurface, "Compass", kLook);
+    s.tween(sun, P::Rotation, s.t().root, constant({0, 0, 0, 1}), constant({0, std::sin(.7), 0, std::cos(.7)}));
+    s.shader_of(shader).lamps = {sun};
+    s.shader_value(shader, "threshold", {0.85});
+    for (const U n : {hills, card}) s.pkg->composition->nodes[n]->kind.AsSurface()->shader = shader;
+  };
+  Pictures shown, split;
+  ASSERT_NO_FATAL_FAILURE(draw(ask, shown));
+  ask.dispatch_ns = 200'000;
+  ASSERT_NO_FATAL_FAILURE(draw(ask, split));
+  ASSERT_EQ(shown, split);
+  for (const auto& image : shown) {
+    U whole = 0, mixed = 0;
+    for (std::size_t i = 0, stride = image.size() / (kWide * kHigh); i + 2 < image.size(); i += stride) {
+      if (image[i + 2] < 254) continue;
+      ++whole;
+      mixed += image[i] > 24 && image[i + 1] > 24;
+    }
+    EXPECT_GT(whole, 1000u);
+    EXPECT_LT(mixed, whole / 20);
   }
 }
 

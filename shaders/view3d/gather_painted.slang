@@ -36,6 +36,8 @@ struct Gather {
     ThroughEntry* entries; // VIEW_THROUGH
     PlacedLight placed;    // where some of them state places
     uint* changes;         // ShareChanges, of a blurred frame, else 0
+    Earlier* earlier;
+    SurfaceCamera* middle;
 };
 [[vk::push_constant]] ConstantBuffer<Gather> g;
 
@@ -49,7 +51,15 @@ bool gathered<let Longer : bool>(uint* from) {
     at.position -= g.view->scene;
     Lit* lit = litOf(g.shaded);
     const uint place = placeNumber((PlacesHead*)g.placed.places, ask.place);
-    const LitSpot spot = place == kNoPlace ? spotOf(at.position, at.normal) : spotOf(g.placed, place);
+    LitSpot spot;
+    if (place == kNoPlace) spot = spotOf(at.position, at.normal);
+    else if ((place & kEarlier) == 0u) spot = spotOf(g.placed, place);
+    else {
+        const Earlier old = g.earlier[(place & ~kEarlier) >> 24];
+        const PlacedLight prior = { (uint*)old.places, old.shares };
+        spot = spotOf(prior, place & kEarlierIndex);
+    }
+    if (spot.stated) spot.middle = g.middle;
     bool fits = false;
     Varied varied = variesNot();
 #ifdef VIEW_TILES

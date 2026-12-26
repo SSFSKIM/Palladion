@@ -344,12 +344,15 @@ void register_lit_kind(Registry& r) {
   made.name = "first", made.format = gpu::Format::RGBA32Uint, made.usage = gpu::kTexSampled | gpu::kTexStorage | gpu::kTexCopySrc;
   Component made_others;
   made_others.name = "rest", made_others.kind = gpu::SlotKind::Bytes, made_others.record_bytes = 16, made_others.defined_by = "first";
-  require(r.add_form({.id = kMaterialsForm, .components = {made, made_others}, .rounding = "", .lies_as_inputs = true}, &error));
+  Component marks, illumination;
+  marks.name = "marks", marks.kind = gpu::SlotKind::Bytes, marks.record_bytes = 8;
+  illumination = marks, illumination.name = "illumination", illumination.defined_by = "marks";
+  require(r.add_form({.id = kMaterialsForm, .components = {made, made_others, marks, illumination}, .rounding = "", .lies_as_inputs = true}, &error));
   Component heads, entries, looks;
   heads.name = "heads", heads.kind = gpu::SlotKind::Bytes, heads.record_bytes = 4;
   entries.name = "entries", entries.kind = gpu::SlotKind::Bytes, entries.record_bytes = 16, entries.defined_by = "heads";
   looks = entries, looks.name = "looks";
-  require(r.add_form({.id = kThroughForm, .components = {heads, entries, looks}, .rounding = "", .lies_as_inputs = true}, &error));
+  require(r.add_form({.id = kThroughForm, .components = {heads, entries, looks, marks, illumination}, .rounding = "", .lies_as_inputs = true}, &error));
   NodeKind k;
   k.id = kLit;
   k.stage = view->stage, k.conversion = view->conversion;
@@ -389,6 +392,9 @@ void register_lit_kind(Registry& r) {
   lit_ports.back().name = "changes";                                                         // shares go through there
   require(r.add_kind(std::move(shaded), &error));
   require(r.add_kind(std::move(shaded_wide), &error));
+  PortDecl earlier;
+  earlier.name = "earlier", earlier.list = true;
+  lit_ports.push_back(earlier);
   PortDecl casts;
   casts.name = "casts", casts.structure = Structure::Records, casts.list = true;
   std::vector<ParamDecl> placed(3);

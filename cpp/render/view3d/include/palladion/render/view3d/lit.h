@@ -108,15 +108,19 @@ inline constexpr char kThroughMaterials[] = "engine.materials.through", kWideThr
 ///   heads    words     a pixel's first entry, one more than its place; 0: none
 ///   entries  16 bytes  a fragment each: its pixel, triangle, samples and next (shaders/view3d/through.slang)
 ///   looks    16 bytes  their records, by the same places
-inline constexpr char kThroughForm[] = "materials.through.v1";
-enum ThroughComponent : std::uint32_t { ThroughHeads, ThroughEntries, ThroughLooks };
+inline constexpr char kThroughForm[] = "materials.through.v2";
+enum ThroughComponent : std::uint32_t { ThroughHeads, ThroughEntries, ThroughLooks, ThroughMarks, ThroughLight };
 
+/// The two final components of each form, marks and light, hold this step's additions to
+/// the shutter's place table (PlacesOnce). The "earlier" port, before casts, lists the
+/// preceding products in shutter order. PlacesMiddle uses the same sampled instant even
+/// when no shadows are cast. Wide views keep their whole-shutter integration.
 /// The last three parameters of all four that are told what light arrives (kLitMaterials, kThroughMaterials and their wide ones), each a
 /// u32 of its shape: how the places are asked that painted surfaces' shaders state for their light (palladion.shader's ILitAtPlace),
 /// zero where none states one. Where something casts, the port `casts`, before `textures`, has the scenes of shadows::CastScenes, each
 /// once, and else nothing. Then of each of share_nodes, four bits each, which of these is in its lamps' way: of what is opaque, and of
 /// what is translucent; kNoScene where none is.
-enum PlacedBits : std::uint32_t { PlacesStated = 1, PlacesInShadow = 2, PlacesMove = 4, PlacesWhole = 8 };
+enum PlacedBits : std::uint32_t { PlacesStated = 1, PlacesInShadow = 2, PlacesMove = 4, PlacesWhole = 8, PlacesMiddle = 16, PlacesOnce = 32 };
 inline constexpr std::uint32_t kNoScene = 15;
 static_assert(kMostNodes <= 8);
 constexpr std::uint32_t scene_of(std::uint32_t scenes, std::uint32_t node) { return scenes >> (4 * node) & 15; }
@@ -124,8 +128,8 @@ constexpr std::uint32_t scene_of(std::uint32_t scenes, std::uint32_t node) { ret
 /// Answer::packed.
 ///   first  RGBA32Uint  a pixel's first surface
 ///   rest   16 bytes    the others', by Surface::index
-inline constexpr char kMaterialsForm[] = "materials.v1";
-enum MaterialsComponent : std::uint32_t { MaterialsFirst, MaterialsRest };
+inline constexpr char kMaterialsForm[] = "materials.v2";
+enum MaterialsComponent : std::uint32_t { MaterialsFirst, MaterialsRest, MaterialsMarks, MaterialsLight };
 
 /// The kinds and their forms; after register_surfaces_kind.
 void register_lit_kind(graph::Registry&);

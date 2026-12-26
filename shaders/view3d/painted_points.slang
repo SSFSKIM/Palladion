@@ -40,7 +40,7 @@ Arriving arrivingAt<let Longer : bool>(Lit* lit, int2 p, Surface s, MaterialPoin
     uint mine = 0u;    // a bit for each lamp that is named
     float3 sum = 0.0;  // of the light by its luminance, and its slope
     const uint2 forIt = lampsFor(lit, drawOf(SHADED, s.triangle));
-    const PixelOn pixel = pixelOn(lit, at.position, s.flat);
+    const PixelOn pixel = spot.stated ? pointOn() : pixelOn(lit, at.position, s.flat);
     for (uint k = 0u; k < lit->lamps; ++k) {
         const uint4 which = uint4(named, named >> 8, named >> 16, named >> 24) & 255u;
         if (!hasLamp(forIt, k)) {  // as one that gives no light now
@@ -48,7 +48,7 @@ Arriving arrivingAt<let Longer : bool>(Lit* lit, int2 p, Surface s, MaterialPoin
                 if (j < lamps && which[j] == k) writeArrivingLamp(arrivingLamp(to, uses, j), Amount(0.0), 0.0, -spot.normal, -1.0);
             continue;
         }
-        const Lamp lamp = lampsOf(lit)[k];
+        const Lamp lamp = spot.lamps(lit)[k];
         const float3 from = spot.from(lamp), way = toLampFrom(lamp, from), light = matteLight(lamp, from, way, pixel);
         const float strong = lightLuminance(light), facing = dot(spot.normal, way), falls = lightLuminance(matteLight(lamp, from, spot.normal, pixel));
         strongest = max(strongest, strong);
