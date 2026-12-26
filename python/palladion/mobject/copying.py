@@ -216,7 +216,9 @@ def _name(memo: dict) -> None:
             if (edged := n.__dict__.get("edged")) is not None:
                 n.edged = edged.under(memo)
             if (lamp := n.__dict__.get("_palladion_lamp")) is not None:
-                n._palladion_lamp = memo.get(id(lamp), lamp)
+                n._palladion_lamp = new = memo.get(id(lamp), lamp)
+                if new is not lamp:
+                    new._lights_copies(memo)
             if (worn := n.__dict__.get("shader")) is not None and worn.lamps and not SHADOW[0]:  # its lamps that were copied with it
                 had = {id(a): b for a, b in n.__dict__.get("_palladion_lamps", ())}
                 now = [(a, had.get(id(a), a)) for a in worn.lamps]

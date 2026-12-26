@@ -101,6 +101,7 @@ ir::OutputTransform output_name(const W::RenderSettings* s);  // JobError for a 
 /// samples have 10 bits, and its frames of 3D motion blur (owner's rulings, 2026-12-22).
 bool finished(const W::RenderSettings* s);
 std::string overlay_name(const W::RenderSettings* s);  // as asked for: empty where it was not
+std::uint32_t light_samples(const W::RenderSettings* s);  // 0: without all the light
 /// JobError for an output beside sRGB too, except of `video`: a video of 10 bits, whose job says itself what it can make.
 void require_drawable(const W::RenderSettings* s, const std::array<double, 2>& frame_size, bool by_loop = false, bool video = false);
 inline void require_drawable(const W::RenderSettings* s, const dl::PackageFrames& pkg, bool by_loop = false) {
@@ -177,8 +178,7 @@ std::optional<dl::FrameCache> cache_of(const JobRequest& q, bool wanted, const i
 dl::RenderOptions render_options(Gpu& g, std::uint32_t errors, const ir::Hash& epoch,
                                  const std::optional<dl::FrameCache>& cache);
 void report_store_errors(const dl::RenderStats& s, ir::Diagnostics& d);
-/// Whether the frame loop's device traces rays, which is what it draws lamps' shadows with. Opens the device, but for a
-/// Mac's, which has none for this yet.
+/// Whether the frame loop's device traces rays, which is what it draws lamps' shadows with. Opens the device.
 bool loop_traces_rays();
 struct PackageFacts;  // frame_keys.h
 /// A warning where a package's lamps cast shadows and its pictures show none.

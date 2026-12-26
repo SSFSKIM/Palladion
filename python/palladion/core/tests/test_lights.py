@@ -506,9 +506,19 @@ def test_a_copy_of_a_group_has_its_lamp_for_the_copys_own_things():
     assert made.children[1].only == (made.children[0], other) and made.children[1].casters == (made.children[0],)
 
 
+def test_what_of_a_light_glints_and_what_is_matte_are_numbers_of_their_own():
+    lamp, sky, plain = Light(), Light(kind="sky"), Light(kind="ball")
+    lamp.diffuse, sky.specular, sky.diffuse = 0, .5, 0
+    lamp.specular = 1 + E.time()
+    got = [constants(n) for _, n in written(surface(), lamp, sky, plain)]
+    d, m = fb.PropertyId.LightDiffuse, fb.PropertyId.LightSpecular
+    assert got[0][d] == (0,) and m not in got[0]  # it follows the time
+    assert (got[1][m], got[1][d]) == ((.5,), (0,)) and not {d, m} & got[2].keys()
+
+
 def test_a_word_that_nothing_draws_yet_is_refused_by_name():
-    ball, sun = Surface(positions=[[0, 0, 0], [1, 0, 0], [0, 1, 0]], indices=[[0, 1, 2]]), Light()
-    for node, word in ((ball, "coat"), (ball, "lights_others"), (sun, "specular")):
+    ball = Surface(positions=[[0, 0, 0], [1, 0, 0], [0, 1, 0]], indices=[[0, 1, 2]])
+    for node, word in ((ball, "coat"), (ball, "lights_others"), (ball, "strand")):
         with pytest.raises(TypeError, match=f"{word}: nothing draws this yet"):
             setattr(node, word, 1)
         with pytest.raises(TypeError):

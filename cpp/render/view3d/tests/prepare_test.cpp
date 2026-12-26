@@ -629,6 +629,14 @@ TEST(View3dPrepare, ImagesOnSurfacesAreEntriesPastTheRecords) {
   EXPECT_EQ(e[2].bits, 0u);
   EXPECT_EQ(e[3].bits, 1u);
   EXPECT_EQ(e[3].strength, .5f);
+  // A kind for which the flags have no room is an entry like the others, before the lines, and the flags say that there is more.
+  auto glossy = with({Color, Cut, Specular}), alone = with({Specular});
+  glossy.lines = scene::SurfaceLines{5, 1, {1, 0, .5f, .25f}, .02f};
+  const auto g = of({glossy, alone});
+  ASSERT_EQ(g.images.size(), 2u);
+  EXPECT_EQ(g.images[1].first, g.images[0].first + 5);
+  EXPECT_EQ(g.looks[0].meta[0] & ~kFlagDisplay, kFlagMore | (1u << 0 | 1u << 5) << kImageKindsFrom | g.images[0].first << kFirstImageFrom);
+  EXPECT_EQ(g.looks[1].meta[0] & ~kFlagDisplay, kFlagMore | g.images[1].first << kFirstImageFrom);
 }
 
 // Films are blended into what is behind them, and go with it while the shutter is open.

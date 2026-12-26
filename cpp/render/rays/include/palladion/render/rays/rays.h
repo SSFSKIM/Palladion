@@ -155,6 +155,9 @@ struct Casters {
   std::vector<CopiesOf> copies;  // their instances come after `placed`
   std::vector<std::shared_ptr<const eval::RowWork>> works;  // of the copies: each a node's product (engine.rows)
   std::uint32_t instances = 0;   // of all
+  /// By draw, the one after it in the structure that a hit's instance names by its first: none is ~0. So a hit of geometry g
+  /// is of the g'th after that.
+  std::vector<std::uint32_t> next;
   ir::Hash key;  // of what is above, but for the parts' own hashes
   std::shared_ptr<const scene::FrameDescription> description;
   /// Which of the draws that cast: one that casts no shadow keeps no light out, a lamp's, the sky's or what a room throws
@@ -162,6 +165,7 @@ struct Casters {
   enum class Kind : std::uint8_t { Both, Opaque, Translucent };
   struct Choice {
     bool between = false;
+    bool seen = false;  // in place of both: all that a view shows of surfaces, whatever it is in light's way of, and what isn't lit too
     Kind kind = Kind::Both;
     std::span<const std::uint8_t> only{};
     std::function<std::size_t(const ir::Hash&)> bytes{};  // of a mesh's content; without it none counts as large

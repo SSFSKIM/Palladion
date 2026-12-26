@@ -600,7 +600,7 @@ struct Drawn : IPaintedSurface {
 }
 
 // A lamp that casts puts its shadows into the graph where the device has rays. A Vulkan device without refuses the frame by
-// name; a Mac's registry has no such nodes, and draws the lamp as it did before.
+// name; a Mac's registry has no such nodes then, and draws the lamp as it did before.
 TEST_F(PackageTest, ALampsShadowsAreInTheGraphOfADeviceWithRays) {
   eval::test::Package p;
   p.camera();
@@ -613,6 +613,9 @@ TEST_F(PackageTest, ALampsShadowsAreInTheGraphOfADeviceWithRays) {
   const auto [without, unasked] = graph_of(p, gpu::DeviceClass::VulkanCore, false);
   EXPECT_EQ(without, "");
   EXPECT_FALSE(unasked.contains("engine.scene_rays") || unasked.contains("engine.lamp_shares"));
+  const auto [too, same] = graph_of(p, gpu::DeviceClass::AppleTile, true);
+  EXPECT_EQ(too, "");
+  EXPECT_EQ(same, nodes);
   const auto [mac, there] = graph_of(p, gpu::DeviceClass::AppleTile, false);
   EXPECT_EQ(mac, "");
   EXPECT_TRUE(there.contains("engine.view3d") && !there.contains("engine.lit3d"));
@@ -662,6 +665,9 @@ TEST_F(PackageTest, TheLightFromAllRoundIsInTheGraphOfADeviceWithRays) {
     p.base(p.light(0, kind), schema::PropertyId::Illuminance, eval::test::constant({1}));
     const auto [with, nodes] = graph_of(p, gpu::DeviceClass::VulkanCore, true);
     EXPECT_EQ(with, "");
+    auto on_a_mac = nodes;  // whose lit view cleans no edges yet
+    on_a_mac.erase(view3d::kLitClean), on_a_mac.insert("engine.lit3d");
+    EXPECT_EQ(graph_of(p, gpu::DeviceClass::AppleTile, true).second, on_a_mac);
     for (const char* one : {"engine.sky_light", "engine.key_light", "engine.surfaces.drawn", "engine.surfaces.front", view3d::kLitClean}) EXPECT_TRUE(nodes.contains(one)) << one;
     EXPECT_FALSE(nodes.contains("engine.lamp_shares") || nodes.contains("engine.surfaces"));
     for (const auto c : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) {

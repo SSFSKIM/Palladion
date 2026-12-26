@@ -1019,6 +1019,7 @@ class Core {
     return m;
   }
   bool quiescent() const;  // every job finished or failed, nothing held
+  bool trusted(Key, std::uint64_t generation) const;  // whether that generation of a product is stored and good
   bool atRest() const;  // the same but for jobs still open: a stream of theirs has run dry
   // S4's waits, as a state property (the model judges it after every step): empty while they hold, else the clause
   // broken. (leadHolds has the first clause: only the winner waits while holding.) (ii) A parked non-winner holds only

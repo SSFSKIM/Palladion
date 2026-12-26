@@ -358,7 +358,7 @@ TEST(ImagesGpu, EachKindIsAsTheMaterialWithItsNumbers) {
   const auto bare = s.square({0, 0, 1}, false), mesh = s.square({0, 0, 1}, true), flat = s.square({0, 0, 1}, true, true);
   const auto code = [](double c) { return linear_of(c / 255); };
   scene::Draw3 base = sheet(bare);
-  base.material = {{.45f, .35f, .25f, 1}, .8f, .9f, {.1f, .08f, .04f}};
+  base.material = {{.45f, .35f, .25f, 1}, .8f, .9f, {.1f, .08f, .04f}, 4};
   struct Look {
     const char* name;
     std::vector<scene::SurfaceMap> maps;
@@ -374,6 +374,8 @@ TEST(ImagesGpu, EachKindIsAsTheMaterialWithItsNumbers) {
       {"colour", {second}, [&](auto& d) { d.material.base_color = {float(.45 * code(188)), float(.35 * code(100)), float(.25 * code(220)), 1}; }},
       {"metal and roughness", {on(Kind::MetalRoughness, s.plain(9, 128, 64))}, [](auto& d) { d.material.roughness *= 128 / 255.f, d.material.metalness *= 64 / 255.f; }},
       {"emission", {on(Kind::Emission, s.plain(50, 200, 255))}, [&](auto& d) { d.material.emission = {float(.1 * code(50)), float(.08 * code(200)), .04f}; }},
+      {"specular", {on(Kind::Specular, s.plain(9, 9, 9, 51))}, [](auto& d) { d.material.specular *= .2f; }},
+      {"metal and roughness, specular", {on(Kind::MetalRoughness, s.plain(9, 128, 64)), on(Kind::Specular, s.plain(9, 9, 9, 51))}, [](auto& d) { d.material.roughness *= 128 / 255.f, d.material.metalness *= 64 / 255.f, d.material.specular *= .2f; }},
       {"a level normal", {on(Kind::Normal, s.plain(128, 128, 255))}, [](auto&) {}},
       {"no alpha", {[&] { auto m = alpha; m.alpha = false; return m; }()}, [](auto&) {}},
       {"alpha", {alpha}, [](auto& d) { d.material.base_color[3] = .4f, d.translucent = true; }},
@@ -391,7 +393,7 @@ TEST(ImagesGpu, EachKindIsAsTheMaterialWithItsNumbers) {
         if (std::string(look.name) != "a level normal" && std::string(look.name) != "no alpha") {
           scene::Draw3 c = base;
           c.translucent = a.translucent;
-          EXPECT_GT(most(with, films.picture(s, {c}, path.how)), 8) << "the image does not show";
+          EXPECT_GT(most(with, films.picture(s, {c}, path.how)), std::string(look.name) == "specular" ? 3 : 8) << "the image does not show";  // of a metal it takes little
         }
       }
   // Occlusion takes from the light of all sides and leaves the lamp's: as a sky so much darker.

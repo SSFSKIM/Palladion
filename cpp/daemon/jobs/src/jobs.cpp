@@ -169,6 +169,7 @@ std::string preset_name(const W::RenderSettings* s) {
 bool finished(const W::RenderSettings* s) { return preset_name(s).starts_with("master-"); }
 
 std::string overlay_name(const W::RenderSettings* s) { return s && s->overlay() ? s->overlay()->str() : ""; }
+std::uint32_t light_samples(const W::RenderSettings* s) { return s ? s->light_samples() : 0; }
 
 // A 2D function that the request's renderer does not have. And #360: an output of another aspect than the package's frame is
 // refused from the request alone,
@@ -179,6 +180,9 @@ void require_drawable(const W::RenderSettings* s, const std::array<double, 2>& f
   if (const ir::OutputTransform output = output_name(s); output != ir::OutputTransform::Srgb && !video)
     throw JobError("FRAME_OUTPUT_TRANSFORM_UNAVAILABLE: " + std::string(ir::name(output)) +
                    " is for a finished video of 10 bits, by palladion master or chunks; every other picture is sRGB");
+  if (light_samples(s) > 1u << 20) throw JobError("light_samples: " + std::to_string(light_samples(s)) + " samples a pixel are over the 1048576 that a picture takes");
+  if (light_samples(s) && (video || !by_loop))
+    throw JobError(std::string("ALL_LIGHT_UNSUPPORTED: ") + (video ? "all the light isn't followed yet in a video, only in pictures" : "all the light is followed by the frame loop alone"));
   if (const std::string overlay = overlay_name(s); !by_loop && !overlay.empty() && overlay != ipc::kTodaysOverlay)
     throw JobError(std::string(ipc::kOverlayVar) + "=" + overlay.substr(0, 40) + ": the present renderer has one 2D function, " +
                    ipc::kTodaysOverlay + "; another is the frame loop's to draw with");
@@ -387,16 +391,10 @@ void report_store_errors(const dl::RenderStats& s, ir::Diagnostics& d) {
                                                     " could not be written (each is only a later miss): " + s.store_error);
 }
 
-#ifdef __APPLE__
-constexpr const char* kNoShadows = "shadows are not drawn on a Mac yet";
-#else
-constexpr const char* kNoShadows = "this device traces no rays";
-#endif
-
 void tell_shadows(const JobRequest& q, const PackageFacts& f, bool by_the_loop, ir::Diagnostics& d) {
   if (f.casts.empty() || (by_the_loop && loop_traces_rays())) return;
   d.add(ir::code("LAMP_SHADOWS_NOT_DRAWN"), f.casts + ", which these pictures do not show: " +
-                                                (by_the_loop ? kNoShadows : "the present renderer drew them"));
+                                                (by_the_loop ? "this device traces no rays" : "the present renderer drew them"));
 }
 
 // Every frame-making job needs a frame to make (frame 0 of an empty scene is not one).
@@ -601,6 +599,7 @@ JobReply beside_the_video(const JobRequest& q, const std::function<JobReply(cons
 // Who draws a package's pictures where nobody named a renderer. While the loop makes a video the present one would have them
 // wait for a part of it, or empty its memory; and what it alone draws here is its whatever that takes.
 Painter usual_painter(const JobRequest& q, const dl::PackageFrames& pkg, const W::RenderSettings* s) {
+  if (light_samples(s)) return Painter::Loop;
   const std::string overlay = overlay_name(s);
   return known_facts(pkg).sooner_by_present && !loop_draws_pictures() && (overlay.empty() || overlay == ipc::kTodaysOverlay) &&
                  loop_only_in(q, pkg).empty()
@@ -615,11 +614,11 @@ void keep_shadows(const JobRequest& q, const dl::PackageFrames& pkg) {
 
 // Whose frames `render` writes and `keys` names, so that the two agree: whom the request names, else the loop where it alone
 // can draw the package, else the daemon's own.
-Painter frames_painter(const JobRequest& q, const char* job, const flatbuffers::String* asked, const dl::PackageFrames& pkg) {
+Painter frames_painter(const JobRequest& q, const char* job, const flatbuffers::String* asked, const dl::PackageFrames& pkg, const W::RenderSettings* s) {
   const std::string by = asked ? asked->str() : "";
   if (!by.empty() && by != name(Painter::Loop) && by != name(Painter::Present))
     throw JobError(std::string(job) + ": renderer " + by.substr(0, 40) + " is not \"loop\" or \"present\"");
-  if (by == name(Painter::Loop) || (by.empty() && !loop_only_in(q, pkg).empty())) return Painter::Loop;
+  if (by == name(Painter::Loop) || (by.empty() && (light_samples(s) || !loop_only_in(q, pkg).empty()))) return Painter::Loop;
   return daemons_own();
 }
 
@@ -833,7 +832,7 @@ JobReply render_job(const JobRequest& q) {
     return reply_of(fbb, b.Finish());
   }
   require_frames(*pkg, "render");
-  const Painter by = frames_painter(q, "render", r.renderer(), *pkg);
+  const Painter by = frames_painter(q, "render", r.renderer(), *pkg, r.settings());
   const fs::path out = resolve(q, r.out(), "output directory");
   require_drawable(r.settings(), *pkg, by == Painter::Loop);
   const std::unique_ptr<PicturePath> path = pictures(by, {.q = q, .job = "render", .package = *pkg, .settings = r.settings(), .entity = r.entity(),
@@ -1269,7 +1268,7 @@ JobReply keys_job(const JobRequest& q) {
     return reply_of(fbb, b.Finish());
   }
   const std::vector<std::int64_t>& frames = *resolved;
-  const Painter by = frames_painter(q, "keys", r.renderer(), *pkg);
+  const Painter by = frames_painter(q, "keys", r.renderer(), *pkg, r.settings());
   require_drawable(r.settings(), *pkg, by == Painter::Loop);
   // Keys draw nothing, so path->ready() is not asked.
   const std::unique_ptr<PicturePath> path = pictures(by, {q, "keys", *pkg, r.settings()});

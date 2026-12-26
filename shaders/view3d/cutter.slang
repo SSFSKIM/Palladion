@@ -1,5 +1,7 @@
 // A cutter (package.fbs) as every kernel asks it whether it took a place of a body away. view3d/abi.h's CutterPlace.
-#pragma once
+// A guard and not #pragma once: a kernel may meet it under two paths.
+#ifndef PALLADION_CUTTER
+#define PALLADION_CUTTER
 #ifndef PER_PIXEL  // [ForceInline] where a call is a cost (tile_draw.slang)
 #define PER_PIXEL
 #endif
@@ -57,3 +59,4 @@ PER_PIXEL CutterTakes cutterTakes(uint shape, CutterPlace to, float3 pa, float3 
     }
     return t;
 }
+#endif
