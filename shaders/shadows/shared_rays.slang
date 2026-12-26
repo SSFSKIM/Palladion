@@ -322,20 +322,32 @@ void csClear(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : 
             float3 light = lightOf(ownLight(p, s.index)), width = widthOf(k == 0u ? readBack(width, p) : roomFor(s.index) ? g.spare[2u * s.index + 1u] : 0u), by = 1.0;
             for (uint j = 0; j < f->lamps; ++j) {
                 if (!everFaces(f, j, spot)) continue;
-                const CastPoint a = pointFor(f, j, spot, k0);
-                const Spot then = spotThen(f, spot, momentOf(a));
-                const float3 from = then.start(a.pixel);
-                const CastLamp l = lampAt(f, j, a);
-                const float side = sideTo(l, then);
-                float far, weight, hit = 0.0;
-                const float3 way = towards(l, from, a.lamp, then.normal * side, far, weight);
-                if (weight <= 0.0) continue;
+                const CastLamp l = lampAt(f, j, pointFor(f, j, spot, k0));
+                float far = 0.0, hit = 0.0, sent = 0.0, past = 0.0;
 #ifdef MOVES
-                const uint mask = 1u << momentOf(a);
+                const uint rays = f->rays;  // of two each is of one half of the shutter
 #else
-                const uint mask = f->mask;
+                const uint rays = 1u;
 #endif
-                by[j] = letByClear(g.glass, f, l.inside, from + then.lift * side, above(way, then.flat * side), max(far - then.off, 0.0), mask, hit);
+                for (uint t = 0; t < rays; ++t) {
+                    const CastPoint a = pointFor(f, j, spot, pointOf(share, t ^ firstOf(share, f->rays)));
+                    const Spot then = spotThen(f, spot, momentOf(a));
+                    const float3 from = then.start(a.pixel);
+                    const CastLamp at = lampAt(f, j, a);
+                    const float side = sideTo(at, then);
+                    float weight;
+                    const float3 way = towards(at, from, a.lamp, then.normal * side, far, weight);
+                    if (weight <= 0.0) continue;
+#ifdef MOVES
+                    const uint mask = 1u << momentOf(a);
+#else
+                    const uint mask = f->mask;
+#endif
+                    past += weight * letByClear(g.glass, f, at.inside, from + then.lift * side, above(way, then.flat * side), max(far - then.off, 0.0), mask, hit);
+                    sent += weight;
+                }
+                if (sent <= 0.0) continue;
+                by[j] = past / sent;
                 if (light[j] > 0.0 && hit > 0.0) width[j] = edgeOf(l, hit, far);
                 light[j] *= by[j];
                 if ((mine >> j & 1u) != 0u) low[j] = min(low[j], light[j]), high[j] = max(high[j], light[j]);
@@ -668,13 +680,13 @@ void csAlone(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
     }
 }
 
-// Whole light or none, by a quarter of the rays, one to each quarter of the lamp, and by those that the surface asked
+// All or none of the light for a quarter of the rays, one to each quarter of the lamp, and for those that the surface asked
 // before: the others would say so too. In a second view it has asked none, and behind glass asked `apart` those hold the
-// glass's part: half of the rays then.
+// glass's part: half of the rays then. And half of them where it is what a thing lets by that light falls through: at the
+// edge of such a shade a quarter agreed too often, and drew it too large.
 bool settledBy(uint asked, Asked o, float before, bool apart) {
-    if ((asked != kFirstOwn && asked != 2u * kFirstOwn) || o.sent <= 0.0) return false;
-    const bool none = o.arrived == 0.0, whole = o.arrived >= .9999 * o.sent;
-    return asked == kFirstOwn ? g.spare != nullptr && (none && before <= 0.0 || whole && !apart && before >= .9999) : none || whole;
+    if ((asked != kFirstOwn && asked != 2u * kFirstOwn) || o.sent <= 0.0 || o.mixed) return false;
+    return asked != kFirstOwn || g.spare != nullptr && (o.first <= 0.0 ? before <= 0.0 : !apart && o.first >= 1.0 && before >= .9999);
 }
 
 // A surface's own rays draw the edge that crosses its pixel, so they need all of the pixel that is on it: from between the
