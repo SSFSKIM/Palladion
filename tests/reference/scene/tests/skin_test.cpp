@@ -97,4 +97,20 @@ TEST(ExactSkin, AsTheAuthorsOwnQuestionAnswers) {
   EXPECT_GT(inside, 200);
 }
 
+TEST(ExactSkin, ARayThroughASharedEdgePassesOnce) {
+  // Whichever corner each triangle begins with, and where the weights are no numbers that add up to 1.
+  const std::array<Vec, 3> one{Vec{0, 1, 0}, {0, 0, 0}, {1, 1, 0}}, other{Vec{0, 0, 0}, {1, 0, 0}, {1, 1, 0}};
+  for (const double at : {.3, .1, .7, 1 / 3.0, .9})
+    for (const double way : {1, -1})
+      for (std::size_t a = 0; a < 3; ++a)
+        for (std::size_t b = 0; b < 3; ++b) {
+          const Tree tree({{one[a], one[(a + 1) % 3], one[(a + 2) % 3]}, {other[b], other[(b + 1) % 3], other[(b + 2) % 3]}});
+          const Ray ray{{at, at, -way}, {0, 0, way}};
+          int met = 0, times = 0;
+          tree.walk(ray, 1e300, [&](const Meeting& m, double&) { ++met, times += passed(m, ray.along, Frame(ray.along)); });
+          EXPECT_EQ(met, 2) << at;
+          EXPECT_EQ(times, -way) << at << " " << way << " " << a << b;  // their front is +z
+        }
+}
+
 }  // namespace

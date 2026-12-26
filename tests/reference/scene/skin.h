@@ -15,12 +15,12 @@ inline int passed(const Meeting& m, const Vec& along, const Frame& beside) {
   const int add = dot(cross(t.b - t.a, t.c - t.a), along) < 0 ? 1 : -1;
   // On an edge that two triangles share it meets both, and passes through one: that on whose left, seen along the ray, the
   // edge goes up. At an edge that turns back it so passes both or none.
-  const auto passes = [&](double share, const Vec& from, const Vec& to) {
-    if (share != 0) return true;
+  const auto passes = [&](int corner, const Vec& from, const Vec& to) {
+    if (!(m.none >> corner & 1)) return true;
     const double up = dot(to - from, beside.y) * add, right = dot(to - from, beside.x) * add;
     return up > 0 || (up == 0 && right > 0);
   };
-  return passes(1 - m.b - m.c, t.b, t.c) && passes(m.b, t.c, t.a) && passes(m.c, t.a, t.b) ? add : 0;
+  return passes(0, t.b, t.c) && passes(1, t.c, t.a) && passes(2, t.a, t.b) ? add : 0;
 }
 
 class Skin {
