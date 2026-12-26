@@ -353,16 +353,19 @@ def _outline(points) -> np.ndarray:
         return np.zeros((0, 2))
 
 
-def carried(node, old) -> None:
-    """The points of `node` were `old` and were moved to where they are: a paint that goes with it (`InScene.way`) goes along. One that is given
-    quite another outline keeps it where it is."""
+def carried(node, old, by=None) -> None:
+    """The points of `node` were `old` and were moved to where they are: a paint that goes with it (`InScene.way`) goes along, `by` the linear map
+    that moved them, or by what they tell where that isn't known. One that is given quite another outline keeps it where it is."""
     uses = [(part, use) for part in PARTS if (use := paint_of(node, part)) is not None and isinstance(use.place, InScene) and use.place.way is not None]
     if not uses or len(old) != len(node.points) or not len(old):
         return
     a, b = _outline(old), _outline(node.points)
-    if len(a) != len(b) or not len(a) or np.array_equal(a, b):
+    if len(a) != len(b) or not len(a):
         return
-    m = affine(a, b)
+    if (m := _known(a, b, by)) is None:
+        if np.array_equal(a, b):
+            return
+        m = affine(a, b)
     turned = np.reshape(m[:4], (2, 2))
     if np.abs(turned - np.identity(2)).max() < 1e-12:
         m = (1.0, 0.0, 0.0, 1.0, *(b.mean(0) - a.mean(0)).tolist())
@@ -371,6 +374,21 @@ def carried(node, old) -> None:
         return
     for part, use in uses:
         setattr(node, f"{part}_paint", replace(use, place=use.place._like(use.place.across, way=_through(m, use.place.way))))
+
+
+def _known(a: np.ndarray, b: np.ndarray, by) -> tuple | None:
+    """The affine map of the linear part `by` that takes `a` to `b`; None where it isn't known, or something else has moved them."""
+    if by is None:
+        return None
+    from palladion.rig.reads import as_it_begins
+
+    try:
+        turn = np.array([[as_it_begins(v) if isinstance(v, Expr) else float(v) for v in row[:2]] for row in np.asarray(by)[:2]]).T
+    except (NotImplementedError, ValueError):
+        return None
+    t = b.mean(0) - a.mean(0) @ turn
+    near = 1e-9 * max(1.0, float(np.abs(b).max()), float(np.abs(a).max()))
+    return (*turn.reshape(-1).tolist(), *t.tolist()) if np.abs(a @ turn + t - b).max() <= near else None
 
 
 def _ends(gradient: Gradient) -> tuple:
