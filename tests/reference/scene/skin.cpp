@@ -100,16 +100,18 @@ Skin::Skin(std::vector<Triangle> triangles, int threads) : tree_(triangles), all
   std::atomic<std::size_t> next = 0;
   std::mutex hold;
   std::exception_ptr wrong;
-  const auto work = [&]() try {
-    for (std::size_t from; (from = next.fetch_add(kEach)) < all_.triangles.size();) {
-      std::vector<Triangle> found;
-      for (std::size_t k = from; k < std::min(from + kEach, all_.triangles.size()); ++k) cut(all_.triangles[k], found);
+  const auto work = [&] {
+    try {
+      for (std::size_t from; (from = next.fetch_add(kEach)) < all_.triangles.size();) {
+        std::vector<Triangle> found;
+        for (std::size_t k = from; k < std::min(from + kEach, all_.triangles.size()); ++k) cut(all_.triangles[k], found);
+        const std::lock_guard<std::mutex> alone(hold);
+        parts[from] = std::move(found);
+      }
+    } catch (...) {
       const std::lock_guard<std::mutex> alone(hold);
-      parts[from] = std::move(found);
+      wrong = std::current_exception();
     }
-  } catch (...) {
-    const std::lock_guard<std::mutex> alone(hold);
-    wrong = std::current_exception();
   };
   std::vector<std::thread> pool;
   for (int k = 1; k < threads; ++k) pool.emplace_back(work);
