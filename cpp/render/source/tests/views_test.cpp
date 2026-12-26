@@ -164,7 +164,7 @@ class Views : public ::testing::TestWithParam<const char*> {
     std::vector<Workers> of;
     Brought brought;
     std::shared_ptr<const loop::Described> describe(U, U pos) override {
-      return maker->make("frame " + std::to_string(pos), [&](ir::Diagnostics&) { return frames[pos]; },
+      return maker->make("frame " + std::to_string(pos), [&](ir::Diagnostics&, std::span<const ir::Hash>) { return frames[pos]; },
                          {[of = of](const ir::Hash& id) {
                            for (const Workers& w : of)
                              if (const auto bytes = w->scene->evaluator().resource(id)) return *bytes;
