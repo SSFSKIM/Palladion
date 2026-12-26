@@ -112,6 +112,7 @@ struct GridPush {
     DescriptorHandle<Texture2D<float4>> middle;
     DescriptorHandle<Texture2D<float4>> wide;
     DescriptorHandle<RWTexture2D<float4>> output;
+    DescriptorHandle<Texture2D<float4>> near;
 };
 [[vk::push_constant]] ConstantBuffer<GridPush> g;
 
@@ -398,7 +399,10 @@ void gather<let VEIL : bool>(uint3 t) {
     const float hot = 0.7 * (narrow.a + (1.0 - inside[3]) * pastHot) + 0.3 * (middle.a + (1.0 - inside[4]) * pastHot);
     float3 all = g.spread.bloom * bloom + (g.spread.halation * hot) * float3(1.0, 0.22, 0.04);
     if (VEIL) all += readVeil(cell);
-    g.output[t.xy] = kept(float4(all, 1.0));
+    // What bloom takes of the light near there: the grid's before any width, whose spline has the variance 5/12 of a cell of its source.
+    const float3 near = g.near.Load(int3(int2(t.xy), 0)).rgb;
+    const float own = max(max(near.r, near.g), near.b) / insideOf(clamp(at, 0.5, extent - 0.5), extent, 1.0954451 / float(max(GLOW_CELL / g.spread.cell, 1u)));
+    g.output[t.xy] = kept(float4(all, own));
 }
 [shader("compute")]
 [numthreads(8, 8, 1)]

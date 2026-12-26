@@ -76,8 +76,8 @@ static graph::NodeRef finished(graph::GraphBuilder& b, const scene::FrameDescrip
     }
   }
   loop::FinishFrame frame{loop::finish_seed(d.finish ? d.finish->time : 0), output, past, bits};
-  if (f.veils() && has_3d(d)) {
-    frame.look = 1 + std::uint32_t(d.view->look);
+  if ((f.veils() || f.spreads()) && has_3d(d)) frame.look = 1 + std::uint32_t(d.view->look);
+  if (f.veils() && (has_3d(d) || !d.world.empty())) {
     const scene::CameraStep& eye = d.view->steps[d.view->steps.size() / 2];
     if (eye.projection == schema::Projection::Perspective) frame.half_height = std::tan(0.5f * eye.vertical_fov);
   }

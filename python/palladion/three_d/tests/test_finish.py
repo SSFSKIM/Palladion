@@ -64,6 +64,7 @@ def test_the_words_are_the_engines_numbers_and_none_is_no_finish(finishes):
     plain.camera.set(bloom=0, exposure=0)
     plain.wait(1)
     assert finishes(plain, 3)[0][0] is None
+    assert "FrameFinish" not in Model(plain.to_wire()).types  # nor the bend that one has on PQ at every moment
     untouched = scene(dot())
     untouched.wait(1)
     assert "FrameFinish" not in Model(untouched.to_wire()).types
@@ -219,6 +220,12 @@ def test_a_picture_of_lit_things_has_a_films_finish_and_mathematics_on_a_bare_pa
     for more in (stone(), P.Cube(metalness=1), P.Box(9, 9, .1).shift(2 * P.IN)):
         assert of(P.Cube(), more) == whole, more
     assert "FrameFinish" in Model(scene(P.Cube(), P.Haze(1 / 40)).to_wire()).types
+    # a colour that says a number: a plain floor under it is still the page
+    hill = P.ParametricSurface(lambda u, v: (u, v, P.expr.sin(u) * v), color_by="height")
+    floor = P.Box(9, 9, .1).shift(2 * P.IN)
+    assert of(hill.copy(), floor) is None
+    for more in ((stone(),), (P.Box(9, 9, .1, metalness=1).shift(2 * P.IN),), (P.Box(9, 9, .1).shift(2 * P.IN), stone())):
+        assert of(hill.copy(), *more) == whole, more
     # a play moves a word from what the scene has; and what a later play brings decides from the first frame on, for one frame alone too
     s = scene(stone())
     s.play(s.camera.animate(rate_func=P.linear).set(vignette=0))
