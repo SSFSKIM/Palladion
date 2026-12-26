@@ -145,6 +145,16 @@ struct Moved {
   Address k, s, more, near, motion, shapes;
 };
 static_assert(sizeof(Moved) == 128);
+// way_of.slang's: one of the draws that ShutterData::changing names, by what record_shapes draws it with. Its triangles are
+// counted from the first of `indices`. Copies, whose corners go through their places, have them alone in
+// the table of one view (put_bent).
+struct ChangingShape {
+  Address ends;                    // its DrawEnds
+  Address now, from, to, indices;  // its vertices at the part's three steps, and its triangles at the first of them
+  float ahead;                     // of 3 steps 1, of 2 a half, and else 0, where the ends are the steps `from` and `to` (Part::scale); -1: along a parabola
+  U first = 0;                     // the number of its first triangle, less one; of copies ~0, and their places and the meshes in place of the rest (bent.slang)
+};
+static_assert(sizeof(ChangingShape) == 48);
 
 // The same for one view in the middle (POSED).
 struct PosedMoved {
@@ -154,7 +164,7 @@ struct PosedMoved {
   Address tiles;  // csMovedUnder's
   Address copies;
   Address k, s, more, near, motion;
-  Address bent = 0;  // bent.slang's, for each of ShutterData::changing (put_bent)
+  Address bent = 0;  // a ChangingShape for each of ShutterData::changing (put_bent)
 };
 // shutter_pose.slang's PosedRef, of a given view.
 struct PosedRef {
@@ -241,7 +251,7 @@ Address shape_meshes(const FrameData&);
 /// For one view in the middle, whose pixels say their triangles: where the corners of each draw that changes its shape are at its three
 /// steps. The table of the pass, which has shape_uses. False where something cannot be pinned: the recording is refused.
 Address bent_bytes(const ShutterData&);
-bool put_bent(graph::RecordContext&, const gpu::PassEncoder&, std::span<std::byte> table, Address at);
+bool put_bent(graph::RecordContext&, const gpu::PassEncoder&, graph::SlotRef motions, std::span<std::byte> table, Address at);
 
 /// A pass's slots by their names: one that it doesn't name, or that isn't there, fails the recording (RecordContext::use).
 struct Named {

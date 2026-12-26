@@ -5,6 +5,7 @@
 #include "shape_ends.slang"
 #ifdef SHAPE_COPIES
 struct Chunk { uint draw, place, looks, places, mesh, indices, triangles; };  // shade.slang's
+struct Mesh { uint* vertices; uint* indices; };
 static const uint kFlagDoubleSided = 512u;
 struct ShapePush {
     Ends* ends;
@@ -17,8 +18,6 @@ struct ShapePush {
     uint bits;
     float scale;
     uint under;
-    float ahead;   // below 0: as beneath; the steps are a quarter of the shutter before the view's and one after it
-    uint none;
     DescriptorHandle<Texture2D<float2>> nearest;
     DescriptorHandle<Texture2D<uint2>> given;
 };
@@ -33,9 +32,7 @@ struct ShapePush {
     float code;    // draw_code.slang's
     uint cull;     // 0: both faces are drawn; else one more than whether the front faces are the culled ones
     uint under;    // of the layer under the nearest surfaces: not where the draw is a pixel's nearest, which `nearest` has (1) or `given` (2)
-    // Not 0: `from` and `to` are half the shutter apart, and the ends so much of their way before `now` and after it. Below 0: `now`
-    // is between the two, and a corner is at the ends where the parabola through all three leads.
-    float ahead;
+    float ahead;   // not 0: `from` and `to` are half the shutter apart, and the ends so much of their way before `now` and after it
     uint none;
     DescriptorHandle<Texture2D<float2>> nearest;  // in y, the code of each pixel's nearest draw
     DescriptorHandle<Texture2D<uint2>> given;     // in y, one more than its thingOf (moved.slang)
@@ -60,6 +57,10 @@ float4 here(float4 clip) {
     const float2 size = float2(g.ends->extent & 65535u, g.ends->extent >> 16u);
     return float4((clip.w + float2(clip.x, -clip.y)) * (0.5 * size), clip.w, clip.z);
 }
+float4 ended(float3 p, float4 rows[4]) {
+    const float4 q = float4(p, 1.0);
+    return float4(dot(rows[0], q), dot(rows[1], q), dot(rows[2], q), dot(rows[3], q));
+}
 #ifdef SHAPE_COPIES
 [shader("vertex")]
 Corner vsShape(uint v : SV_VertexID) {
@@ -76,13 +77,7 @@ Corner vsShape(uint v : SV_VertexID) {
     o.pos = g.ends->clip[0] * now.x + g.ends->clip[1] * now.y + g.ends->clip[2] * now.z + g.ends->clip[3];
     o.here = here(o.pos);
     float3 from = now, to = now;  // one that is not there at an end stays where the view has it
-    const bool had = placed(g.ends, g.from, chunk.place, p, from), has = placed(g.ends, g.to, chunk.place, p, to);
-    if (g.ahead < 0.0) {
-        if (!had) from = 2.0 * now - to;
-        if (!has) to = 2.0 * now - from;
-        const float3 a = from - now, b = to - now;
-        from = now + 3.0 * a + b, to = now + 3.0 * b + a;
-    }
+    placed(g.ends, g.from, chunk.place, p, from), placed(g.ends, g.to, chunk.place, p, to);
     o.from = ended(from, g.ends->from), o.to = ended(to, g.ends->to);
     const bool mirrored = (g.now[chunk.place].word & 1u) != g.ends->mirrored;
     o.faces = chunk.draw << 2 | ((chunk.places & kFlagDoubleSided) != 0u ? 0u : mirrored ? 1u : 2u);
@@ -93,18 +88,19 @@ bool left(Corner i, bool front) { return (i.faces & (front ? 1u : 2u)) != 0u; }
 float codeOf(Corner i) { return drawCode(i.faces >> 2, false); }
 uint thingIn(Corner i, float code) { return i.thing; }
 #else
+float3 at(float* points, uint i) { return float3(points[6u * i], points[6u * i + 1u], points[6u * i + 2u]); }
+bool has(float3 p) { return abs(p.x) + abs(p.y) + abs(p.z) < 1e30; }
 // A corner that the surface doesn't have at that end stays where the view has it.
 float4 there(float* points, uint i, float3 now, float side, float4 rows[4]) {
-    float3 p = cornerAt(points, i);
-    if (g.ahead > 0.0) p = now + g.ahead * side * (cornerAt(g.to, i) - cornerAt(g.from, i));
-    if (g.ahead < 0.0) p = 3.0 * (p - now) + cornerAt(side < 0.0 ? g.to : g.from, i);
-    if (!isThere(p)) p = now;
+    float3 p = at(points, i);
+    if (g.ahead != 0.0) p = now + g.ahead * side * (at(g.to, i) - at(g.from, i));
+    if (!has(p)) p = now;
     return ended(p, rows);
 }
 [shader("vertex")]
 Corner vsShape(uint v : SV_VertexID) {
     const uint i = g.indices[v];
-    const float3 p = cornerAt(g.now, i);
+    const float3 p = at(g.now, i);
     Corner o;
     o.pos = g.ends->clip[0] * p.x + g.ends->clip[1] * p.y + g.ends->clip[2] * p.z + g.ends->clip[3];
     o.here = here(o.pos);

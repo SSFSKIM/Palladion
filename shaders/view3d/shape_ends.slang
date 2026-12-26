@@ -1,5 +1,4 @@
-// Where the corners of what changes its shape are at the ends of a view's part of the shutter: for the raster (shape.slang), and for a
-// pixel whose triangle is known (bent.slang).
+// What a draw that changes its shape is drawn and worked out with (cpp's view3d::DrawEnds): shape.slang's raster, and bent.slang.
 #pragma once
 struct Ends {
     float4 clip[4];         // the draw's matrix to clip, column after column
@@ -9,13 +8,6 @@ struct Ends {
     float3 originLow;
     uint extent;  // the raster target: width | height << 16
 };
-float4 ended(float3 p, float4 rows[4]) {
-    const float4 q = float4(p, 1.0);
-    return float4(dot(rows[0], q), dot(rows[1], q), dot(rows[2], q), dot(rows[3], q));
-}
-struct Mesh { uint* vertices; uint* indices; };  // shade.slang's
-float3 cornerAt(float* points, uint i) { return float3(points[6u * i], points[6u * i + 1u], points[6u * i + 2u]); }
-bool isThere(float3 p) { return abs(p.x) + abs(p.y) + abs(p.z) < 1e30; }
 struct Place { float turn[9], high[3], low[3]; uint word; };  // places.slang's
 // Where a place puts a point, from the origin; false where the copy is not there at that step.
 bool placed(Ends* ends, Place* places, uint place, float3 p, inout float3 to) {

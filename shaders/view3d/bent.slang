@@ -1,65 +1,36 @@
 // Where a pixel's place on a surface that changes its shape is when the shutter opens and when it closes, for one view in the middle:
-// from the triangle that the view has there, whose corners are known at a quarter and at three quarters of the shutter too. So nothing
-// is drawn once more. As shape.slang's fsShapeWays has it, which draws what is transparent, where no pixel says its triangle.
+// from the triangle that the view has there (way_of.slang), so that nothing is drawn once more. As shape.slang's fsShapeWays has it, which
+// draws what is transparent, where no pixel says its triangle.
 #pragma once
 #include "shape_ends.slang"
-struct Bent {  // a draw that changes its shape, in the order of their DrawEnds
-    uint64_t now, from, to;  // its corners at the three, six floats each (float*); of copies all copies' places (Place*)
-    uint64_t indices;        // three to a triangle (uint*); of copies the frame's meshes (Mesh*)
-    uint first;              // the number of its first triangle, less one
-    uint copies;
-    uint2 none;
-};
-// `triangle`: its number, less one; `middle`: the pixel's. In px from there to the two ends, and its depths there over the one here.
-void bentWay(Ends* ends, Bent* draw, uint triangle, uint bits, Chunk* copies, uint chunks, float2 middle, out float4 ways, out float2 deep) {
-    const Bent of = *draw;
-    float3 now[3], from[3], to[3];
-    if (of.copies != 0u) {
+#include "way_of.slang"
+struct Mesh { uint* vertices; uint* indices; };  // shade.slang's
+// Of copies ChangingShape's `now`, `from` and `to` are where all their places are at the three steps (Place*), and `indices` where the
+// frame's meshes are (Mesh*).
+static const uint kCopies = ~0u;  // ChangingShape::first
+// `triangle`: its number in the frame, less one; `middle`: the pixel's, in a picture of `size`. In px from there to the two ends, and its
+// depths there over the one here.
+void bentWay(ChangingShape* draw, uint triangle, uint bits, Chunk* copies, uint chunks, float2 middle, float2 size, out float4 ways, out float2 deep) {
+    const ChangingShape shape = *draw;
+    Way way;
+    if (shape.first == kCopies) {
+        Ends* ends = (Ends*)shape.ends;
         const Chunk chunk = copies[(triangle >> bits) - chunks];
-        const Mesh mesh = ((Mesh*)of.indices)[chunk.mesh];
-        for (uint c = 0u; c < 3u; ++c) {
-            const float3 p = cornerAt((float*)mesh.vertices, mesh.indices[chunk.indices + 3u * (triangle & ((1u << bits) - 1u)) + c]);
-            now[c] = float3(0.0);
-            placed(ends, (Place*)of.now, chunk.place, p, now[c]);
-            from[c] = to[c] = now[c];  // one that is not there at an end stays where the view has it
-            const bool had = placed(ends, (Place*)of.from, chunk.place, p, from[c]), stays = placed(ends, (Place*)of.to, chunk.place, p, to[c]);
-            if (!had) from[c] = 2.0 * now[c] - to[c];
-            if (!stays) to[c] = 2.0 * now[c] - from[c];
+        const Mesh mesh = ((Mesh*)shape.indices)[chunk.mesh];
+        float3 now[3], first[3], last[3];
+        for (uint k = 0u; k < 3u; ++k) {
+            const float3 p = cornerIn((float*)mesh.vertices, mesh.indices[chunk.indices + 3u * (triangle & ((1u << bits) - 1u)) + k]);
+            now[k] = float3(0.0);
+            placed(ends, (Place*)shape.now, chunk.place, p, now[k]);
+            float3 from = now[k], to = now[k];  // one that is not there at an end stays where the view has it
+            const bool had = placed(ends, (Place*)shape.from, chunk.place, p, from), has = placed(ends, (Place*)shape.to, chunk.place, p, to);
+            if (!had) from = 2.0 * now[k] - to;
+            if (!has) to = 2.0 * now[k] - from;
+            first[k] = cornerAt(now[k], from, to, shape.ahead, false), last[k] = cornerAt(now[k], from, to, shape.ahead, true);
         }
-    } else {
-        for (uint c = 0u; c < 3u; ++c) {
-            const uint corner = ((uint*)of.indices)[3u * (triangle - of.first) + c];
-            now[c] = cornerAt((float*)of.now, corner);
-            from[c] = cornerAt((float*)of.from, corner);
-            to[c] = cornerAt((float*)of.to, corner);
-        }
-    }
-    // How much of each corner is there: in the plane of the raster, from the pixel's middle, times how far away it is. The nearest place
-    // of the triangle where that lies beside it.
-    float4 seen[3];
-    const float2 size = float2(ends->extent & 65535u, ends->extent >> 16u);
-    for (uint c = 0u; c < 3u; ++c) {
-        const float4 clip = ends->clip[0] * now[c].x + ends->clip[1] * now[c].y + ends->clip[2] * now[c].z + ends->clip[3];
-        seen[c] = float4((clip.w + float2(clip.x, -clip.y)) * (0.5 * size) - middle * clip.w, clip.w, clip.z);
-    }
-    float3 share = float3(seen[1].x * seen[2].y - seen[2].x * seen[1].y, seen[2].x * seen[0].y - seen[0].x * seen[2].y, seen[0].x * seen[1].y - seen[1].x * seen[0].y);
-    if (dot(share, float3(seen[0].z, seen[1].z, seen[2].z)) < 0.0) share = -share;
-    share = max(share, 0.0);
-    const float all = share.x + share.y + share.z;
-    share = all > 0.0 ? share / all : float3(1.0 / 3.0);
-    float4 here = float4(0.0), before = float4(0.0), after = float4(0.0);
-    for (uint c = 0u; c < 3u; ++c) {
-        // At the ends it is where the parabola through all three leads.
-        float3 a = from[c], b = to[c];
-        const bool there = isThere(a) && isThere(b);
-        a = there ? now[c] + 3.0 * (from[c] - now[c]) + (to[c] - now[c]) : now[c];
-        b = there ? now[c] + 3.0 * (to[c] - now[c]) + (from[c] - now[c]) : now[c];
-        here += share[c] * seen[c];
-        before += share[c] * ended(a, ends->from);
-        after += share[c] * ended(b, ends->to);
-    }
-    const float2 w = max(float2(before.z, after.z), 1e-3);
-    const float depth = here.w / here.z;
-    ways = clamp(float4(before.xy / w.x, after.xy / w.y) - (here.xyxy / here.z + middle.xyxy), -8192.0, 8192.0);
-    deep = clamp(float2(before.w, after.w) / w / max(depth, 1e-9), 0.0, 1024.0);
+        way = wayBetween(shape.ends, now, first, last, middle, size, true);
+    } else way = wayOf(shape, triangle - shape.first, middle, size, true);
+    const float2 here = (0.5 + 0.5 * float2(way.now.x, -way.now.y) / way.now.w) * size, w = max(float2(way.from.z, way.to.z), 1e-3);
+    ways = clamp(float4(way.from.xy / w.x, way.to.xy / w.y) - here.xyxy, -8192.0, 8192.0);
+    deep = clamp(float2(way.from.w, way.to.w) / w / max(way.now.z / way.now.w, 1e-9), 0.0, 1024.0);
 }

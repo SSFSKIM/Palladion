@@ -4700,7 +4700,7 @@ class SumSource final : public JobSource {
       for (std::uint32_t k = 0; k <= p % parts; ++k)
         before = {graph::Input::of(b.add("check.sum", {hashOf("sum " + std::to_string(p / parts)), graph::Value::u32(k)}, {before}))};
       const graph::NodeRef view = b.add("engine.view3d", {hashOf("view"), hashOf("scene"), graph::Value::u32(0)}, {before});
-      const graph::NodeRef over = b.add("engine.overlay2d", {hashOf("overlay"), graph::Value::f32s(size)});
+      const graph::NodeRef over = b.add("engine.overlay2d", {hashOf("overlay"), graph::Value::f32s(size), graph::Value::f32s(std::array<float, 2>{})});
       const graph::NodeRef top = b.add("engine.composite", {graph::Value::f32s(std::array<float, 3>{0, 0, 0}), graph::Value::f32s(size), graph::Value::u32(0)},
                                        {{graph::Input::of(view)}, {graph::Input::of(over)}});
       b.picture(top);

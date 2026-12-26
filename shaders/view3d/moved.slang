@@ -51,7 +51,7 @@ struct MovedPush {
     DescriptorHandle<WTexture2D<float2>> motion;
 #ifdef POSED
     [MayBeNullIn("csMoved csMovedUnder")]
-    Bent* bent;  // where some draw changes its shape
+    ChangingShape* bent;  // where some draw changes its shape
 #else
     DescriptorHandle<Texture2DMS<float4>> shapes;  // shape.slang's, there
 #endif
@@ -117,8 +117,8 @@ float2 moved<let shapes : bool>(int2 xy, out bool changing, uint i = 0u) {
         float4 ways = float4(0.0);
         float2 depths = float2(1.0);
         if (shapes && bends(set)) {
-            const uint k = set & 0xffffffu;
-            bentWay((Ends*)(uint64_t(g.posed) + g.posed->ends) + k, g.bent + k, triangle, bitsOf(), g.copies, g.count, float2(xy) + 0.5, ways, depths);
+            const float2 target = float2(g.posed->target & 65535u, g.posed->target >> 16u);
+            bentWay(g.bent + (set & 0xffffffu), triangle, bitsOf(), g.copies, g.count, float2(xy) + 0.5, target, ways, depths);
         }
         motion = wayOver(g.posed, set, float2(xy) + 0.5, depth, ways, depths, g.ways, curved, from);
         if (curved) InterlockedOr(sharedBent[i / 32u], 1u << (i % 32u));

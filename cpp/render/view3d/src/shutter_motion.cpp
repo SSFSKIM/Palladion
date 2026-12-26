@@ -298,7 +298,7 @@ void record(RecordContext& c, Member member) {
                    by.handle(seen(SurfacesK)), by.handle(seen(SurfacesS)), by.handle(seen(SurfacesMore)), by.handle(out(ViewNear)), by.handle(out(ViewMotion))};
       if (shapes) {
         const TableRow row = c.table(*e);
-        if (row.bytes.empty() || !put_bent(c, *e, row.bytes, row.address)) return;
+        if (row.bytes.empty() || !put_bent(c, *e, SlotRef::own(Motions), row.bytes, row.address)) return;
         p.bent = row.address;
       }
       e->dispatch(c.pipelines[CsMoved], &p, sizeof p, tiles(c.width), tiles(c.height));
