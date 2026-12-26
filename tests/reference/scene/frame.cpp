@@ -487,11 +487,11 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& first_look,
         const double e = glows->finish.exposure;
         const auto seen = [&](const Look& look) { return laid(paint, true, [&](bool) { return shown(s, points, look, before); }) * e; };
         // The lit light over Rec. 2020's primaries, in which the page takes its largest channel.
-        const double from = level(glows->finish.bloom_from, paint.alpha, largest(s.display / points), largest(glows->light == Primaries::Rec2020 ? s.light : to_rec2020(s.light)) / points);
-        shows = {seen(glows->own), seen(glows->bright), from};
-        const Vec wide = shows.y, takes = gives_bloom(shows.x, from), bloom = gives_bloom(wide, from);
+        const double from = glows->finish.bloom_from, drawn = drawn_part(paint.alpha, largest(s.display / points), largest(glows->light == Primaries::Rec2020 ? s.light : to_rec2020(s.light)) / points);
+        shows = {seen(glows->own), seen(glows->bright), drawn};
+        const Vec wide = shows.y, takes = gives_bloom(shows.x, from, drawn), bloom = gives_bloom(wide, from, drawn);
         const Vec glare = glows->finish.glare > 0 && largest(wide) > 1 ? gives_glare(seen(glows->bare), wide) : Vec{};
-        return Given::Numbers{takes.x, takes.y, takes.z, bloom.x, bloom.y, bloom.z, gives_halation(wide, glows->finish.bloom_from), glare.x, glare.y, glare.z};
+        return Given::Numbers{takes.x, takes.y, takes.z, bloom.x, bloom.y, bloom.z, gives_halation(wide, from), glare.x, glare.y, glare.z};
       };
       const bool given_here = !to_round.given.empty();
       for (std::size_t c = 0; c < all; ++c) {

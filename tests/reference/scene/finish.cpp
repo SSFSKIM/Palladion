@@ -67,10 +67,13 @@ Vec gives_bloom(const Vec& h, double from) {
   return m > from && m > 0 ? h * ((m - from) / m) : Vec{};
 }
 double gives_halation(const Vec& h, double from) { return std::max(top(h) - std::max(from, 1.0), 0.0); }
-double level(double from, double over, double written, double lit) {
-  if (!(from < 1)) return from;
+Vec gives_bloom(const Vec& h, double from, double drawn) {
+  const double m = top(h), t = m - (from < 1 ? from + (1 - from) * drawn : from);
+  return m > 0 && t > 0 ? h * (t / m * (t + 4 * drawn) / (t + 4)) : Vec{};
+}
+double drawn_part(double over, double written, double lit) {
   const double o = std::max(written, 0.0), s = std::max(lit, 0.0), a = std::clamp(over, 0.0, 1.0);
-  return from + (1 - from) * (a + (1 - a) * (o + s > 0 ? o / (o + s) : 0));
+  return a + (1 - a) * (o + s > 0 ? o / (o + s) : 0);
 }
 Vec gives_glare(const Vec& n, const Vec& h) {
   const double m = top(h);
@@ -131,7 +134,7 @@ bool Places::Some::fewer(std::size_t most) {
   return true;
 }
 void Places::Some::add(const Shows& p, float places) {
-  rows.push_back({places, float(p.x.x), float(p.x.y), float(p.x.z), float(p.y.x), float(p.y.y), float(p.y.z), float(p.from)});
+  rows.push_back({places, float(p.x.x), float(p.x.y), float(p.x.z), float(p.y.x), float(p.y.y), float(p.y.z), float(p.drawn)});
   if (rows.size() >= kHeld) fewer(kHeld / 2);
 }
 void Places::add(const Shows& place, const std::array<Shows, 2>* halves) {
@@ -143,7 +146,7 @@ void Places::add(const Shows& place, const std::array<Shows, 2>* halves) {
     for (int k = 0; k < 3; ++k) off = std::max(off, std::fabs(encode(a[k]) - encode(b[k])));
     return off * 255 > 0.5;
   };
-  for (const Shows& h : *halves) halves_.add(h, 0.5f), told_apart_ = told_apart_ || differ(h.x, place.x) || differ(h.y, place.y) || std::fabs(h.from - place.from) > 0.5 / 255;
+  for (const Shows& h : *halves) halves_.add(h, 0.5f), told_apart_ = told_apart_ || differ(h.x, place.x) || differ(h.y, place.y) || std::fabs(h.drawn - place.drawn) > 0.5 / 255;
 }
 void Places::add(const Places& more) {
   many_ += more.many_, told_apart_ = told_apart_ || more.told_apart_;
@@ -202,8 +205,8 @@ double between(const std::vector<double>& from, const std::vector<double>& to, d
 double Shoulder::up(double s) const { return s <= same_ ? s : std::max(between(own_, bright_, s), s); }
 double Shoulder::down(double h) const { return h <= same_ ? h : between(bright_, own_, h); }
 
-Vec placed(const Shoulder& shoulder, const Finish& f, const Vec& x, const Vec& y, double from, const Vec& comes) {
-  const Vec own = gives_bloom(y, from) * f.bloom + kRed * (f.halation * gives_halation(y, f.bloom_from));
+Vec placed(const Shoulder& shoulder, const Finish& f, const Vec& x, const Vec& y, double drawn, const Vec& comes) {
+  const Vec own = gives_bloom(y, f.bloom_from, drawn) * f.bloom + kRed * (f.halation * gives_halation(y, f.bloom_from));
   const double s = top(x), most = top(own), t = top(comes), a = std::max(shoulder.up(s), top(y));
   const Vec more = most < t ? comes * (1 - most / t) : s > 0 ? x * ((t - most) / s) : Vec{};
   const Vec h = (s > 0 ? x * (a / s) : x) + more;
