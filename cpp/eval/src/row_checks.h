@@ -33,8 +33,8 @@ class RowChecks {
   /// `table` as table_of took it.
   void columns(const ir::DiagnosticCode& code, std::uint32_t node, std::uint32_t table, std::span<const Wanted> wanted);
 
-  /// Whether something that these columns (a table's node and the column) or expressions are worked out from is a sampled
-  /// function, however far back it is read: what the GPU works out for every row has no form for one yet.
+  /// Whether something that these columns (a table's node and the column) or expressions are worked out from is a field
+  /// of data, however far back it is read: what the GPU works out for every row has no form for one yet.
   bool sampled(std::vector<std::pair<std::uint32_t, std::uint32_t>> columns, std::vector<std::vector<std::uint32_t>> expressions) const;
 
  private:
