@@ -67,7 +67,7 @@
 # card, as the writer's tier1 does.
 # C5 read (schema 72): a draw that shuts a space in is double-sided while the camera is in it at a step (eval/inside.h, which
 # both ask): writer.cpp decides it once the steps are taken, for its own draws and for a run that frames share (seen_run3).
-frame_snapshot.cpp	a9d3b46e11772ec8cf5e7366f1a7012c
+frame_snapshot.cpp	36f0e45df3efc3d8e972eca2ceb67732
 # C7 (schema 65, varies.cpp written with it): a Footage's SampleTime is read as the shutter opens, as a shader's values are, and
 # by what shows it alone: an ImagePaint that shows one varies with its picture, in its slot where nothing sets its time.
 # C12 (schema 68, varies.cpp written with it): a step that sees outside its domain only what goes by the film's frame
@@ -104,7 +104,7 @@ facts_through_reads	96f52c4618a2869465d7f670be122c69
 # C2 read (schema 70): a form's light waits for its casters' fades, fills and places, and for their forms, which
 # PictureWaits carries to varies.cpp and still.cpp as its lamps'; and a paint's step for the form that they lie on. Of a lamp or a caster
 # on another sheet (reads.h sheets_of) each place up to its own, which PictureWaits carries alike.
-read_graph	eda63d2c8caf7437e3fc414e7cd63a3d
+read_graph	c11ca60b8d3201f566c189f2f315ad9a
 point_frames	9627fd6f8811129b3784611e7effeac3
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
@@ -134,6 +134,6 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # the memo's value holds as it does the tight one; which of the two is known at the opening.
 # C5 read (schema 62): a mesh whose points are given over time stands where its SampleTime says, a geometry property here as
 # there (program.h); it goes through no memo, and what a frame says of it is writer.cpp's shape_at.
-run_geometry	8943ef818bb13fa8959a44257adad393
+run_geometry	b2abcaffba1c6bd34f98a6b2dfcae1ad
 run_step's geometry case	52580a7cff3f74fd5fb7e38d0787c542
 warp	4f932bc16783ca59422dd96c69fcdee8
