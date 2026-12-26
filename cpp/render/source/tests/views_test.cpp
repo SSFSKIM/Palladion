@@ -536,13 +536,13 @@ TEST_P(Views, OnASurfaceItIsItsPicture) {
     return opened(p);
   };
   const Workers full = wall(1), part = wall(.5);
-  ASSERT_TRUE(full && part);
+  ASSERT_TRUE(full && part);  // whose resources aren't the other scene's
   std::vector<Picture> itself, shown, half, small;
   ASSERT_NO_FATAL_FAILURE(draw({own}, {}, [&](const Blur& b) { return std::vector{described(own, 0, b)}; }, itself));
-  ASSERT_NO_FATAL_FAILURE(draw({full}, {}, [&](const Blur& b) { return std::vector{described(full, 0, b)}; }, shown));
+  ASSERT_NO_FATAL_FAILURE(draw({full, own}, {}, [&](const Blur& b) { return std::vector{described(full, 0, b)}; }, shown));
   EXPECT_EQ(apart(itself.at(0), shown.at(0), 2), "");
   ASSERT_NO_FATAL_FAILURE(draw({own}, {kWide / 2, kHigh / 2}, [&](const Blur& b) { return std::vector{described(own, 0, b)}; }, half));
-  ASSERT_NO_FATAL_FAILURE(draw({part}, {}, [&](const Blur& b) { return std::vector{described(part, 0, b)}; }, small));
+  ASSERT_NO_FATAL_FAILURE(draw({part, own}, {}, [&](const Blur& b) { return std::vector{described(part, 0, b)}; }, small));
   Picture middle;
   for (U y = kHigh / 4; y < 3 * kHigh / 4; ++y) {
     const auto row = small.at(0).begin() + std::ptrdiff_t(y * kWide + kWide / 4) * 4;

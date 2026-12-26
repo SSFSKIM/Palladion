@@ -638,7 +638,7 @@ TEST(Kinds, APortThatTakesTablesTakesThemBesideTextures) {
   ASSERT_TRUE(r.add_kind(reads, &error)) << error;
   reads.id = "t.reads_both", reads.inputs[0].tables = true;
   ASSERT_TRUE(r.add_kind(reads, &error)) << error;
-  const auto snapshot = r.snapshot();
+  const auto snapshot = r.freeze();
   for (const bool both : {false, true}) {
     GraphBuilder b(*snapshot);
     const NodeRef picture = b.add("t.fill", {Value::u32(1)});

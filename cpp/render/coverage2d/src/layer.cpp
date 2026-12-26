@@ -309,7 +309,8 @@ void register_layers2d(graph::Registry& r, const Options& options) {
   const auto require = [&](bool ok) {
     if (!ok) throw std::logic_error("coverage2d: " + error);
   };
-  ensure_layer_form(r), regions::add_shader_paint(r);
+  ensure_layer_form(r), regions::add_shader_paint(r), regions::add_package_picture(r);
+  require(r.form(regions::kPicture) || r.add_form(regions::picture_form(), &error));
   Form form{kLayersForm, regions::overlay_tiled_form().components, ""};
   require(r.add_form(std::move(form), &error));
   NodeKind k;
