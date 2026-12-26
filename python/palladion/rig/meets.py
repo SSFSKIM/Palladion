@@ -24,8 +24,8 @@ from .sheet import _picture as picture_of
 
 #: How many squares the two are laid over each other on along the longer side.
 SQUARES = 128
-#: From the coarsest picture of them to the finest: how many squares are one there, how often the two are moved, over how many of its squares they are looked at together and how far a move is evened
-#: out, and how much the places count that are known: they say where to look, and what is painted has the last word.
+#: From the coarsest picture of them to the finest: how many squares are one there, how often the two are moved, over how many of its squares they are looked at
+#: together and how far a move is evened out, and how much the places count that are known: they say where to look, and what is painted has the last word.
 STEPS = (8, 14, 2.0, 1.6, 1.0), (4, 10, 2.0, 1.4, 1.0), (2, 7, 2.0, 1.2, .5), (1, 4, 2.0, 1.2, .1)
 #: How many squares the way from a drawing to the other is told on: it is smooth.
 TOLD = 48
@@ -33,6 +33,8 @@ TOLD = 48
 NEAR = .045
 #: What counts in a picture: where something is, how light it is, and two differences of its colours.
 COUNTS = np.array([1.0, 1.2, .6, 1.2])
+#: How much of what lies behind a head may be seen past the other view, and how small it gets at the least so that no more is.
+SHOWS, LEAST = .003, .4
 
 
 class Smooth:
@@ -84,9 +86,9 @@ class Lies(NamedTuple):
 
 
 class Toward:
-    """The way of bending that takes a drawing to where the view beside it has the same places. `across`: how far each place is from the other's that is the same, after `A`, `b`; `other`:
-    how that one bends, whose places `M`, `t` take to this one's; `rest`: what is left between the two where they change. Its values are how much of it
-    there is, aside and up, and the other's own so much of them."""
+    """The way of bending that takes a drawing to where the view beside it has the same places. `across`: how far each place is from the other's that is the
+    same, after `A`, `b`; `other`: how that one bends, whose places `M`, `t` take to this one's; `rest`: what is left between the two where they change. Its
+    values are how much of it there is, aside and up, and the other's own so much of them."""
 
     def __init__(self, across: Smooth, A: np.ndarray, b: np.ndarray, rest: Smooth, other, M: np.ndarray, t: np.ndarray, own: np.ndarray, others: np.ndarray):
         self.across, self.A, self.b, self.rest, self.other, self.M, self.t = across, A, b, rest, other, M, t
@@ -135,14 +137,11 @@ def met(first: Sequence, second: Sequence, marks: Sequence[tuple] = (), outline:
     that are known to be the same; `outline`: only where something is counts."""
     from scipy import ndimage
 
-    every = np.concatenate([lies.there(p.shape.points) for lies, p in (*first, *second)])
-    low, high = every.min(0), every.max(0)
-    cell = float((high - low).max()) * 1.12 / SQUARES
-    size = np.ceil((high - low) * 1.12 / cell / STEPS[0][0]).astype(int) * STEPS[0][0]
-    low = (low + high) / 2 - size * cell / 2
+    most = STEPS[0][0]
+    low, cell, size = _squares(np.concatenate([lies.there(p.shape.points) for lies, p in (*first, *second)]))
     a, b = (_counts(_picture(them, low, cell, size))[:1 if outline else None] for them in (first, second))
     marks = [((np.add(p, q) / 2 - low) / cell - .5, np.subtract(q, p) / 2 / cell) for p, q in marks]
-    v = np.zeros((2, size[1] // STEPS[0][0], size[0] // STEPS[0][0]))
+    v = np.zeros((2, size[1] // most, size[0] // most))
     y, x = np.mgrid[:size[1], :size[0]].astype(float)
     if marks:
         at, to = (np.array(m) for m in zip(*marks))
@@ -170,13 +169,14 @@ def met(first: Sequence, second: Sequence, marks: Sequence[tuple] = (), outline:
     return Met(Smooth(low, cell, np.moveaxis(v[::-1], 0, -1) * cell))
 
 
-def toward(its: Lies, other: Lies, between: Met, way: int, about: np.ndarray, hides: Callable[[np.ndarray], np.ndarray] | None = None, takes: Callable[[np.ndarray], np.ndarray] | None = None,
-           within: float = 1.0) -> Toward:
-    """How a drawing goes toward another, `way` 1 from the first of the two that were `met`; `about`: places all of it lies between. `hides`: takes places that are out of sight where the
-    two change, an ear on the far side, to the edge they go behind; `takes`: how far besides places go there; `within`: how large it is then."""
+def toward(its: Lies, other: Lies, between: Met, way: int, about: np.ndarray, hides: Callable | None = None, takes: Callable | None = None,
+           within: tuple[np.ndarray, float] | None = None) -> Toward:
+    """How a drawing goes toward another, `way` 1 from the first of the two that were `met`; `about`: places all of it lies between. `hides`: takes places
+    that are out of sight where the two change, an ear on the far side, to the edge they go behind; `takes`: how far besides places go there; `within`: about
+    which place it is so much smaller then."""
     low, high = about.min(0), about.max(0)
-    cell = float((high - low).max()) * 1.1 / TOLD
-    size = np.ceil((high - low) * 1.1 / cell).astype(int)
+    cell = max(float((high - low).max()), 1e-6) * 1.1 / TOLD
+    size = np.maximum(np.ceil((high - low) * 1.1 / cell).astype(int), 4)
     low = (low + high) / 2 - size * cell / 2
     y, x = np.mgrid[:size[1], :size[0]] + .5
     p = np.stack([low[0] + x * cell, low[1] + y * cell], -1).reshape(-1, 2)
@@ -184,11 +184,10 @@ def toward(its: Lies, other: Lies, between: Met, way: int, about: np.ndarray, hi
     on = between.half(at if hides is None else its.there(hides(p)), way)
     if takes is not None:
         on = on + takes(p)
-    if within != 1:
-        middle = (on.min(0) + on.max(0)) / 2
-        on = middle + within * (on - middle)
+    if within is not None:
+        on = within[0] + within[1] * (on - within[0])
     to = 2 * on - at
-    same, left = other.back(to)
+    same, _ = other.back(to)
     Mi = np.linalg.inv(its.M)
     M, t = Mi @ other.M, Mi @ (other.t - its.t)
     # Where they change places, the other's place is where that is to be, though the other turns away before it: what is left goes on top.
@@ -202,6 +201,33 @@ def toward(its: Lies, other: Lies, between: Met, way: int, about: np.ndarray, hi
     left = (to - other.there(q)) @ Mi.T
     out.rest = Smooth(low, cell, ndimage.gaussian_filter(grid(left), (.7, .7, 0), mode="nearest"))
     return out
+
+
+def _squares(places: np.ndarray) -> tuple[np.ndarray, float, np.ndarray]:
+    """The squares that these places lie on: from where on, how large each is, and how many aside and up."""
+    low, high, most = places.min(0), places.max(0), STEPS[0][0]
+    cell = max(float((high - low).max()), 1e-6) * 1.12 / SQUARES
+    size = np.maximum(np.ceil((high - low) * 1.12 / cell / most).astype(int), 2) * most
+    return (low + high) / 2 - size * cell / 2, cell, size
+
+
+def out_of_sight(it: Sequence, between: Met, others: Sequence[tuple], way: int) -> tuple[np.ndarray, float]:
+    """About which place, and how much smaller, what one view shows is all behind what the other shows, where the two change. `others`: drawings of that one that
+    lie on this one's together, and how those have `met`."""
+    from scipy import ndimage
+
+    low, cell, size = _squares(np.concatenate([lies.there(p.shape.points) for them in (it, *(o for o, _ in others)) for lies, p in them]))
+    places = lambda much: low + (np.argwhere(much > .5)[:, ::-1] + .5) * cell  # noqa: E731
+    much, *hide = (_picture(them, low, cell, size)[..., 3] for them in (it, *(o for o, _ in others)))
+    at, about = between.half(places(much), way), np.concatenate([its.half(places(h), -way) for h, (_, its) in zip(hide, others)]).mean(0)
+    for small in np.arange(1, LEAST, -.04):
+        to = about + small * (at - about)
+        seen = np.ones(len(to), bool)
+        for h, (_, its) in zip(hide, others):
+            seen &= ndimage.map_coordinates(h, ((to + way * its.v(to) - low) / cell - .5).T[::-1], order=1) < .5
+        if seen.mean() < SHOWS:
+            break
+    return about, float(small)
 
 
 # -- what a view shows ------------------------------------------------------------------------------
@@ -220,7 +246,8 @@ class Painted:
         return out
 
     def on(self, lies: Lies, places: Callable[[], tuple], low: np.ndarray, cell: float, size: np.ndarray) -> np.ndarray:
-        """Its colour by how much is there, and how much, on `size` squares from `low` on, rows upward, where it `lies`. `places`: where on the drawing these squares are, and on which there is one."""
+        """Its colour by how much is there, and how much, on `size` squares from `low` on, rows upward, where it `lies`. `places`: where on the drawing these
+        squares are, and on which there is one."""
         if self.use is not None:
             (q, on), out = places(), np.zeros((size[0] * size[1], 4))
             a = self._at(q[on], cell / float(np.sqrt(abs(np.linalg.det(lies.M)))))

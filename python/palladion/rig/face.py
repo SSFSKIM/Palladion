@@ -208,10 +208,15 @@ class Stroke(NamedTuple):
         return [_V.MoveTo, *[_V.CubicTo] * (2 * (left.shape[1] // 3) + 2), _V.Close], out * to[:, None]
 
 
+#: What the head is seen in of which the mouth is seen from the side: all but the opening before its lips. Of its outline as cubics: the opening, from far off
+#: below it in to the lips and out again above, and how many points of that go with the lower lip.
+OPENS, OPENING, LOWER = "before the lips", slice(6, 22), 8
+
+
 class Run(NamedTuple):
-    """Where the points of a mouth's piece lie on it, that goes along its upper edge, over at the end, and back along the lower one: `lane` 0 on the upper one, 1 on the lower, 2 where it goes over at the
-    right corner of the mouth and 3 at the left; `at`: how far along from the right corner to the left, 0 to 1, or from the upper edge to the lower. `ends`: between which places it lies, half a mouth between
-    a corner and .5."""
+    """Where the points of a mouth's piece lie on it, that goes along its upper edge, over at the end, and back along the lower one: `lane` 0 on the upper one,
+    1 on the lower, 2 where it goes over at the right corner of the mouth and 3 at the left; `at`: how far along from the right corner to the left, 0 to 1, or
+    from the upper edge to the lower. `ends`: between which places it lies, half a mouth between a corner and .5."""
 
     lane: np.ndarray
     at: np.ndarray
@@ -228,7 +233,8 @@ class Run(NamedTuple):
         return Run(np.concatenate(lane).astype(int), np.concatenate([along, over, along[::-1], *([] if open_ else [over[::-1], along[:1]])]), ends)
 
     def on(self, other: "Run", swapped: bool) -> tuple[np.ndarray, np.ndarray]:
-        """For each point the one of another run that is the same, or nearest to it where that is but half of this, and the one of this that goes there. `swapped`: the left of the one is the right of the other."""
+        """For each point the one of another run that is the same, or nearest to it where that is but half of this, and the one of this that goes there.
+        `swapped`: the left of the one is the right of the other."""
         lane, at = self.lane.copy(), self.at.copy()
         if swapped:
             at = np.where(lane < 2, 1 - at, at)
@@ -587,7 +593,7 @@ class Features:
                 return np.array([(-way * far, -far), (way * far, -far), (way * far, low[3, 1]), low[3], low[2], low[1], m["lower"][front], b, a, m["upper"][front], up[1], up[2], up[3],
                                  (way * far, up[3, 1]), (way * far, far), (-way * far, far)])
 
-            self.opens = Piece("before the lips", part, Alike(verbs, {n: seen(m) for n, m in made.items()}, self.form), ink.mouth)
+            self.opens = Piece(OPENS, part, Alike(verbs, {n: seen(m) for n, m in made.items()}, self.form), ink.mouth)
 
     def __deepcopy__(self, memo) -> "Features":
         return self  # never changed

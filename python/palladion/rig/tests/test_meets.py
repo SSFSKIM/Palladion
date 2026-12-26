@@ -1,0 +1,198 @@
+"""Where a head changes from one drawn view to the next: the two are one shape there, and the one goes over into the other."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+
+import palladion as P
+from palladion.rig.face import Run
+from palladion.rig.reads import now
+from palladion.rig.turnaround import OVER
+
+from .test_turnaround import NECK, view
+
+COLOURS = dict(fill_opacity=1, stroke_width=0)
+
+
+def ring(at, wide, high, *bumps, **kw):
+    """A round thing with bumps, each at an angle, so far out and so wide."""
+    a = np.linspace(0, 2 * math.pi, 48, endpoint=False)
+    r = 1 + sum(out * np.exp(-((a - b + math.pi) % (2 * math.pi) - math.pi) ** 2 / (2 * w * w)) for b, out, w in bumps)
+    p = np.c_[at[0] + wide * r * np.cos(a), at[1] + high * r * np.sin(a), 0 * a]
+    return P.VMobject(**(COLOURS | kw)).set_points_smoothly([*p, p[0]])
+
+
+def seen(yaw: float, face, hair, **kw) -> P.Face:
+    f = view(yaw, **kw)
+    f.remove(*f._skin)
+    f.add(face)
+    return f.add(hair, over=1.3, loose=P.Spring(2.4, .3), lined=False) if hair is not None else f
+
+
+def head(hair: bool = True, nape=None, **kw) -> P.Head:
+    """From the front, with ears, from three quarters and from the side, where a nose stands out; the locks are others in each. `nape`: hangs behind the first."""
+    skin, brown = "#eab38a", "#5a3020"
+    locks = ((.5, .12, .1), (1.2, .1, .1), (2.0, .14, .1), (2.8, .1, .1)), ((.4, .12, .12), (1.1, .14, .1), (1.9, .1, .1), (2.7, .14, .1)), ((.7, .1, .1), (1.4, .13, .1), (2.2, .12, .1), (3.0, .12, .1))
+    bumps = ((0, .18, .12), (math.pi, .18, .12)), ((-.1, .05, .1), (3.0, .1, .12)), ((-.05, .25, .09), (.35, -.05, .1))
+    faces = [ring((x, 0), wide, 1.3, *b, fill_color=skin) for x, wide, b in zip((0, .02, -.02), (1, .97, .95), bumps)]
+    hairs = [ring((0, .45), 1.15 - .05 * k, 1.15, *l, fill_color=brown) if hair else None for k, l in enumerate(locks)]
+    views = [seen(*v) for v in zip((0, .6, 1.57), faces, hairs)]
+    if nape is not None:
+        views[0].add(nape, over=1.3, behind=True, loose=P.Spring(2.4, .3))
+    return P.Head(*views, **kw)
+
+
+def outline(m) -> np.ndarray:
+    return m.get_all_points()[:, :2]
+
+
+def apart(a: np.ndarray, b: np.ndarray) -> float:
+    """How far the outline of one is from that of the other, in the mean."""
+    d = np.linalg.norm(a[:, None] - b[None], axis=2)
+    return float(max(d.min(1).mean(), d.min(0).mean()))
+
+
+@pytest.fixture(scope="module")
+def changed():
+    return head()
+
+
+@pytest.mark.parametrize("pose", [{}, {"nod": .25}, {"nod": -.2, "tilt": .15}])
+def test_two_views_have_one_outline_where_they_change_however_the_head_is_turned(changed, pose) -> None:
+    for at, i, j in changed._met:
+        a, b = changed.views[i], changed.views[j]
+        for turn in (at - .9 * OVER, at, at + .9 * OVER):
+            changed.set(turn=turn, **{"nod": 0, "tilt": 0, **pose})
+            for part in ("_skin", "_front"):
+                far = apart(outline(getattr(a, part)), outline(getattr(b, part)))
+                assert far < .032, (at, turn, part, far)  # of a head 2 wide
+    changed.set(turn=.6, nod=0, tilt=0)
+    drawn = seen(.6, ring((.02, 0), .97, 1.3, (-.1, .05, .1), (3.0, .1, .12)), None)
+    own = next(v for v, s in zip(changed.views, changed._sides) if s.at == pytest.approx(.6))
+    assert np.allclose(outline(own._skin), outline(drawn._skin), atol=1e-6)  # and seen from its own side it is as it was drawn
+
+
+@pytest.mark.parametrize("face", ["calm", "laughing", "angry"])
+def test_the_features_go_into_one_another(changed, face) -> None:
+    """An eye, a brow and a mouth are one shape in both where they change, whatever they do; of a mouth that is seen whole and from the side the half that both show."""
+    changed.set(face, look=(.4, .1), nod=.1)
+    for at, i, j in changed._met:
+        changed.set(turn=at + .5 * OVER)
+        (a, s), (b, t) = ((changed.views[k], changed._sides[k]) for k in (i, j))
+        for part in ("right eye white", "left eye lashes", "right eye iris", "left brow", "mouth inside", "upper lip"):
+            try:
+                p, q = a[s.own(part)], b[t.own(part)]
+            except KeyError:
+                continue
+            p, q = p.get_all_points()[:, :2], q.get_all_points()[:, :2]
+            if a.features.aside or b.features.aside:
+                assert apart(p, q) < .02, (at, part)
+            else:
+                assert np.allclose(np.sort(p, axis=0), np.sort(q, axis=0), atol=1e-6), (at, part)
+    changed.set("calm", nod=0, look=(0, 0))
+
+
+def within(points: np.ndarray, line: np.ndarray) -> np.ndarray:
+    """Which places lie in a closed line."""
+    (x, y), a, b = points.T[..., None], line, np.roll(line, -1, axis=0)
+    over = (a[:, 1] > y) != (b[:, 1] > y)
+    return (over & (x < a[:, 0] + (y - a[:, 1]) / np.where(over, b[:, 1] - a[:, 1], 1) * (b[:, 0] - a[:, 0]))).sum(1) % 2 == 1
+
+
+def test_what_a_view_from_the_side_does_not_show_is_gone_where_it_comes(changed) -> None:
+    """The skin before open lips, that is cut away in that one, and the eye and the brow on the far side."""
+    changed.set("laughing", turn=0)
+    met = 0
+    for at, *both in changed._met:
+        a, b = sorted((changed.views[k] for k in both), key=lambda v: v.features.aside is not None)
+        if b.features.aside is None:
+            continue
+        met += 1
+        changed.set(turn=at)
+        near = [p[np.abs(p).max(1) < 2.5] for v in (a, b) for p in [outline(v._skin._clip)]]  # the lips' end of the opening
+        assert apart(*near) < .06, at
+        there = next(n for n in a._next_views if n.view is b)
+        far = next(side for side in ("left", "right") if there.called(f"{side} eye") not in b._shows)
+        for part in ("eye white", "eye iris", "brow"):
+            p = outline(a[f"{far} {part}"])
+            assert np.linalg.svd(p - p.mean(0))[1][1] < 1e-6, (at, part)  # a line, with nothing in it
+    assert met == 2
+    changed.set("calm", turn=0)
+
+
+def test_hair_behind_a_view_is_behind_the_next_where_that_has_none() -> None:
+    h = head(nape=ring((0, -.7), .95, .8, fill_color="#5a3020"))
+    for at, i, j in (m for m in h._met if 0 in m[1:]):
+        h.set(turn=at)
+        nape, next_ = outline(h.views[0]._behind), h.views[i + j]
+        shown = within(nape, outline(next_._skin)) | within(nape, outline(next_._front))
+        assert np.mean(shown) > .95, at
+
+
+def test_the_one_comes_over_the_other_and_nothing_is_ever_seen_through(changed) -> None:
+    ones = [next(o for o in changed if o[0] is v) for v in changed.views]
+
+    def there(turn: float) -> tuple:
+        changed.set(turn=turn)._settle()
+        return tuple((k, float(much)) for k, o in enumerate(ones) for on, much in [now([o.node.base("visible"), o.node.base("layer_opacity")], "it")] if on)
+
+    turns = np.linspace(-1.7, 1.7, 341)
+    there_, back = [there(t) for t in turns], [there(t) for t in turns[::-1]][::-1]
+    assert there_ == back  # a frame is a function of the turn alone
+    for turn, now_ in zip(turns, there_):
+        near = min(abs(turn - at) for at, *_ in changed._met)
+        assert len(now_) == (2 if near < OVER - .005 else 1) or abs(near - OVER) < .006, turn
+        assert max(m for _, m in now_) == 1, turn  # one of the two is always whole
+    for before, after in zip(there_, there_[1:]):
+        a, b = dict(before), dict(after)
+        assert all(abs(a.get(k, 0) - b.get(k, 0)) < .35 for k in {*a, *b}), (before, after)  # over .01 radians
+
+
+def test_a_head_of_shapes_without_hair_or_of_features_alone_changes_too() -> None:
+    bald = head(hair=False)
+    at, i, j = next(m for m in bald._met if m[0] > .5)
+    bald.set(turn=at)
+    assert apart(outline(bald.views[i]._skin), outline(bald.views[j]._skin)) < .03
+    views = [view(a) for a in (0, .6)]
+    for v in views:
+        v.remove(*v._skin)
+    h = P.Head(*views).set(turn=.3)
+    assert np.allclose(h.views[0]["right eye white"].get_center(), h.views[1]["right eye white"].get_center(), atol=1e-6)
+
+
+def test_views_too_far_apart_to_say_what_is_the_same_change_at_once() -> None:
+    h = P.Head(view(0), P.Face(ring((0, 0), 1, 1.3), round=((0, 0), 2, 2.6), view=3.14, neck=NECK))
+    assert h._met == [] and [len(v._next_views) for v in h.views] == [0, 0]
+
+
+def test_what_is_attached_to_a_place_on_it_goes_on_through_a_change(changed) -> None:
+    for at, *_ in changed._met:
+        for name in ("right eye", "mouth", "chin"):
+            changed.set(turn=at - 1e-6)
+            before = changed[name].get_center()
+            changed.set(turn=at + 1e-6)
+            assert np.allclose(before, changed[name].get_center(), atol=2e-3), (at, name)
+
+
+def test_half_a_mouth_is_the_near_half_of_a_whole_one() -> None:
+    whole = Run.of(43, None)
+    for half, near in (Run.of(22, "right"), range(0, 10)), (Run.of(22, "left"), range(9, 19)):
+        to, mine = whole.on(half, False)
+        kept = [k for k in range(19) if mine[k] == k]
+        assert kept == list(near) and sorted(to[k] for k in near) == list(range(10))
+        back, _ = half.on(whole, False)
+        assert all(back[to[k]] == k for k in near)
+    to, mine = whole.on(whole, True)  # in a mirror picture its left is the other's right
+    assert to[0] == 18 and to[18] == 0 and to[9] == 9 and to[21] == 39 and all(mine[:42] == np.arange(42))
+
+
+def test_a_copy_goes_its_own_way(changed) -> None:
+    changed.set(turn=0)
+    twin = changed.copy().set(turn=1.05)
+    assert twin.views[1]._next_views[0].view is not changed.views[1]._next_views[0].view and twin.views[1]._next_views[0].view in twin.views
+    alone = head().set(turn=1.05)
+    for a, b in zip(twin.views, alone.views):
+        assert np.allclose(outline(a), outline(b), atol=1e-6)
