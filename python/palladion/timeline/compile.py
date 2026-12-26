@@ -54,6 +54,7 @@ from palladion.ir.schema_fb import ExprOp, NodeKind
 from .animation import _STAND_INS, TRANSFORM, Animation, Change, Hold, Item, Parallel, Sequential, TimePoint, played
 from .composition import AnimationGroup, Succession, _finish_of, _has_sequence, _reads_live, _written
 from .fixed_points import FixedPoints
+from . import whole
 from .replacements import _ACTIVE as _REPLACEMENTS
 from .replacements import Replacements
 from . import group_ends
@@ -147,6 +148,7 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
     view = scene.__dict__.get("_view")  # the camera's view group, before any hook may make it (`view.py`)
     replaced = None
     try:
+        whole.place(scene)
         compiler = Compiler(scene, for_build=for_build)
         if at is not None:
             from .oneframe import OneFrame
@@ -189,6 +191,7 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
             if compiler.traces():  # after the camera and the shapes have settled every read's node and frame
                 trails.bind_boxes(core.root)
             gather(core)
+            whole.settle(scene)
             maps.settle(core)
             joined.settle(core)
             moments.settle(compiler)  # last: every clip, and the frames each plays over
@@ -211,6 +214,7 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
             if "shapes" in compiler.__dict__:
                 compiler.shapes.close()
             _REPLACEMENTS.reset(replaced)
+        whole.done(scene)
         scene.__dict__.pop("_frame_stated", None)
         scene._view = view  # a group made during the compile, its indexing included, goes with it
         _STAND_INS.reset(token)

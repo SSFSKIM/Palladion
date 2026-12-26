@@ -473,9 +473,12 @@ std::shared_ptr<Copied> Writer::copied(std::uint32_t i, const Rows3& rows) const
   return out;
 }
 
-void Writer::kernel_slice(const Scene& sc, std::uint32_t i, std::vector<float>& out) const {
+void Writer::kernel_slice(const Scene& sc, std::uint32_t i, std::vector<float>& params, std::vector<FrameTexture>& textures) const {
   const Scene its = e_.seen_by(sc, i);
-  for (double v : eval::leaf_values(prep(i).kernel, its.time, its.reads)) out.push_back(f32(v));
+  std::vector<double> tables;
+  for (double v : eval::leaf_values(prep(i).kernel, its.time, its.reads, &tables)) params.push_back(f32(v));
+  if (!prep(i).kernel.fields.empty())
+    surface_fields_at(*o_.shaders, i, prep(i).kernel, tables, [&](std::uint32_t n, S::PropertyId id, std::uint32_t x) { return sc.node(n)[id][x]; }, textures);
 }
 
 /// A mesh whose points are data over time, where it stands along its samples at each step.
@@ -537,7 +540,7 @@ void Writer::sections_at(const Scene& sc) {
     boxes3_.resize(own3_.size());
     for (std::size_t j = 0; j < own3_.size(); ++j) hold(boxes3_[j], node(sc, own3_[j]).local_bounds);
   }
-  for (Kernel3& kd : kernels3_) kernel_slice(sc, kd.node, kd.params);
+  for (Kernel3& kd : kernels3_) kernel_slice(sc, kd.node, kd.params, kd.textures);
   for (Shape3& s : shapes3_) {
     const auto& g = node(sc, s.node).geometry;
     g.bent ? s.bent.push_back(g.bent) : s.along.push_back(g.along);
@@ -3724,7 +3727,7 @@ const Standing<Shown3>* Writer::shared_run3(std::uint32_t x) {
       if (!d) continue;
       d->model.push_back(pose(sc, i));
       if (!d->cut_by.empty()) d->exact.push_back(exact_of(placed(sc, i)));
-      if (d->kind == Draw3::Kind::Kernel) kernel_slice(sc, i, d->kernel.params);
+      if (d->kind == Draw3::Kind::Kernel) kernel_slice(sc, i, d->kernel.params, d->kernel.textures);
       if (const auto& g = node(sc, i).geometry; d->kind == Draw3::Kind::Shape) d->shape = g.bent ? bent_at(prep(i), {&g.bent, 1}) : shape_at(prep(i), {&g.along, 1});
       if (const std::int32_t over = prep(i).copied; over >= 0) {
         auto at = std::find_if(rows.begin(), rows.end(), [&](const auto& r) { return r.first.node == std::uint32_t(over); });
@@ -3870,7 +3873,7 @@ void Writer::tier1_first() {
   drawn_.clear();
   for (Around3& c : closed3_) c.in = false;
   eyes3_.clear(), eye3_ = {};
-  for (Kernel3& kd : kernels3_) kd.params.clear();
+  for (Kernel3& kd : kernels3_) kd.params.clear(), kd.textures.clear();
   for (Shape3& s : shapes3_) s.along.clear(), s.bent.clear();
   for (Rows3& r : rows3_) r.places = {e_.rows, prep(r.node).copies->places};
   for (Copied3& c : copied3_) c.below.clear();
@@ -3917,8 +3920,12 @@ std::shared_ptr<const Scene3> Writer::tier1() {
     bool held = true;
     for (std::size_t s = 1; s < m && held; ++s)
       held = leaves == 0 || std::memcmp(params.data() + s * leaves, params.data(), leaves * sizeof(float)) == 0;
-    if (held) params.resize(leaves);
-    runs3_[kd.run].draws[kd.draw].kernel.params = std::move(params);
+    Kernel& to = runs3_[kd.run].draws[kd.draw].kernel;
+    const std::size_t reads = to.texture_count;
+    for (std::size_t s = 1; s < m && held; ++s)
+      for (std::size_t t = 0; t < reads && held; ++t) held = texture_hash(kd.textures[s * reads + t]) == texture_hash(kd.textures[t]);
+    if (held) params.resize(leaves), kd.textures.resize(reads);
+    to.params = std::move(params), to.textures = std::move(kd.textures);
   }
   for (const Shape3& s : shapes3_) runs3_[s.run].draws[s.draw].shape = s.bent.empty() ? shape_at(prep(s.node), s.along) : bent_at(prep(s.node), s.bent);
   std::vector<std::shared_ptr<const eval::RowWork>> places;
@@ -4081,6 +4088,7 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
     d.kernel.leaf_count = std::uint32_t(k.leaves.size());
     d.kernel.u_samples = k.u_samples;
     d.kernel.v_samples = k.v_samples;
+    d.kernel.texture_count = k.texture_count();
     d.kernel.domain = {f32(k.domain[0]), f32(k.domain[1]), f32(k.domain[2]), f32(k.domain[3])};
   }
   const auto& base = n[P::BaseColor];

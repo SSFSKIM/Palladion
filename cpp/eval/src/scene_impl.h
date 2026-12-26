@@ -31,6 +31,7 @@
 #include "palladion/eval/lines.h"
 #include "palladion/eval/mapped_path.h"
 #include "palladion/eval/expr_program.h"
+#include "palladion/eval/fields.h"
 #include "palladion/eval/glyph_nodes.h"
 #include "palladion/eval/lattice_lines.h"
 #include "palladion/eval/paint_order.h"
@@ -279,18 +280,34 @@ struct KernelInfo {
   std::array<std::uint32_t, 3> outputs{};  // x, y, z in the kernel's graph
   std::uint32_t value = kNone;             // there too, the number its colour follows (SurfaceValue::Formula)
   /// The kernel's Time and Read leaves in node order: kTimeLeaf, kReadLeaf | the
-  /// read's index in the scene (C3 AD6), or the output of `values` it is; in the kernel a
+  /// read's index in the scene (C3 AD6), kShareLeaf | a field's, or the output of `values` it is; in the kernel a
   /// Read's index is its place here.
   std::vector<std::uint32_t> leaves;
   /// What the surface reads of tables at one place for all of it, which its kernel has as Reads.
   std::shared_ptr<const Program> values;  // null where there is none
+  /// A column of a SampledField that the kernel reads at a place that differs over the surface, and one moment.
+  struct Field {
+    std::uint32_t node = kNone, column = kNone;
+    std::uint32_t moment = kNone;               // the output of `values` that is the moment, of a Sampled column
+    std::uint32_t first = 0, textures = 1;      // of the kernel's: the first, as many or all of scene::kFieldTextures
+    std::uint32_t share = kNone;                // which leaf is the share of the way between its two samples
+    std::shared_ptr<const GridField> field;
+  };
+  std::vector<Field> fields;
+  /// The ShaderValue and SampledField nodes that the makers of its made fields are given.
+  std::vector<std::uint32_t> given;
+  std::uint32_t texture_count() const { return fields.empty() ? 0 : fields.back().first + fields.back().textures; }
+  /// Whether a shader makes part of what it reads: no processor knows where its points are, only what holds them.
+  bool made() const;
   std::uint32_t u_samples = 0, v_samples = 0;
   std::array<double, 4> domain{};  // u_min, u_max, v_min, v_max
 };
 inline constexpr std::uint32_t kTimeLeaf = 0xFFFFFFFFu;
+inline constexpr std::uint32_t kShareLeaf = 0x40000000u;  // | the place in KernelInfo::fields
 inline constexpr std::uint32_t kReadLeaf = 0x80000000u;
 /// The values of the kernel's leaves at the instant `time` with the scene's `reads` there.
-std::vector<double> leaf_values(const KernelInfo& k, std::int64_t time, std::span<const double> reads);
+/// And, asked for, the outputs of KernelInfo::values.
+std::vector<double> leaf_values(const KernelInfo& k, std::int64_t time, std::span<const double> reads, std::vector<double>* tables = nullptr);
 
 class FormulaTable;  // formulas.h
 
@@ -1497,7 +1514,7 @@ struct SceneEvaluator::Impl {
   /// world, the drawing under it is.
   bool holds_density(std::size_t i) const { return nodes[i].kind == schema::NodeKind::Density && (nodes[i].density.kind != schema::DensityKind::Point || (camera >= 0 && !in_world)); }
   /// A surface's material is a shader's, which none holds either.
-  bool materials = false;
+  bool materials = false;  // or a surface's formula reads a field of its own
   /// A mesh whose points are given over time, which none holds either.
   bool shapes = false;
   /// It has a ColorScale, whose colours on a surface none holds either; and one of which some value has no colour, so that a

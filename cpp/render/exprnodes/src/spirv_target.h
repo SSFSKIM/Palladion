@@ -30,12 +30,12 @@ enum : std::uint32_t {
   OpSelect = 169, OpIEqual = 170, OpULessThan = 176, OpShiftRightLogical = 194, OpBitwiseXor = 198, OpBitwiseAnd = 199,
   OpINotEqual = 171, OpLoopMerge = 246, OpSelectionMerge = 247, OpLabel = 248, OpBranch = 249,
   OpBranchConditional = 250, OpReturn = 253, OpReturnValue = 254, OpFunctionParameter = 55, OpName = 5, OpMemberName = 6,
-  OpCompositeConstruct = 80,
+  OpCompositeConstruct = 80, OpTypeImage = 25, OpTypeRuntimeArray = 29, OpImageFetch = 95,
 };
-enum : std::uint32_t { DecBlock = 2, DecArrayStride = 6, DecBuiltIn = 11, DecOffset = 35, DecNoContraction = 42 };
-enum : std::uint32_t { ScInput = 1, ScPushConstant = 9, ScFunction = 7, ScPhysicalStorageBuffer = 5349 };
+enum : std::uint32_t { DecBlock = 2, DecArrayStride = 6, DecBuiltIn = 11, DecBinding = 33, DecDescriptorSet = 34, DecOffset = 35, DecNoContraction = 42 };
+enum : std::uint32_t { ScUniformConstant = 0, ScInput = 1, ScPushConstant = 9, ScFunction = 7, ScPhysicalStorageBuffer = 5349 };
 enum : std::uint32_t { GlslFAbs = 4, GlslFMax = 40 };
-enum : std::uint32_t { CapShader = 1, CapPhysicalStorageBufferAddresses = 5347, AddrPhysicalStorageBuffer64 = 5348 };
+enum : std::uint32_t { CapShader = 1, CapRuntimeDescriptorArray = 5302, CapPhysicalStorageBufferAddresses = 5347, AddrPhysicalStorageBuffer64 = 5348 };
 enum : std::uint32_t { MemAligned = 2 };
 
 struct Words {

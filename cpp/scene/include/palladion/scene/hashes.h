@@ -68,6 +68,7 @@ inline constexpr std::string_view kSectionsDomain = "palladion.scene.sections.v1
 inline constexpr std::string_view kShaderProgramDomain = "palladion.scene.shader-program.v1";
 inline constexpr std::string_view kShaderSeedDomain = "palladion.scene.shader-seed.v1";
 inline constexpr std::string_view kFieldSampleDomain = "palladion.scene.field-sample.v1";
+inline constexpr std::string_view kMadeFieldDomain = "palladion.scene.made-field.v1";
 inline constexpr std::string_view kShaderCallDomain = "palladion.scene.shader-call.v1";
 inline constexpr std::string_view kFinishDomain = "palladion.scene.finish.v2";
 inline constexpr std::string_view kLeafGroupDomain = "palladion.scene.leaf-group.v1";
@@ -254,12 +255,16 @@ Hash shader_program_hash(const Hash& source, std::string_view type_name, const H
 /// H("palladion.scene.field-sample.v1", values, u8 bits, u8 width, u32x3 counts, u32 across): a sample of a field as it lies in
 /// a texture. `values` is the hash of its numbers.
 Hash field_sample_hash(const FieldSample& sample, const Hash& values, Bytes* preimage = nullptr);
+/// H("palladion.scene.made-field.v1", the maker's call, u8 kind, f32x4 least, f32x4 greatest).
+Hash made_field_hash(const MadeField& field, Bytes* preimage = nullptr);
 /// The first four bytes, little-endian, of H("palladion.scene.shader-seed.v1", source, u64-counted type name): the author's
 /// own files alone, so that no change to the module moves the grain of a film.
 std::uint32_t shader_seed(const Hash& source, std::string_view type_name, Bytes* preimage = nullptr);
-/// H("palladion.scene.shader-call.v1", u8 point, program, vec(u32 value), vec(u8 1 and the call, or u8 0 and the image or the field's sample),
+/// H("palladion.scene.shader-call.v1", u8 point, program, vec(u32 value), vec(u8 1 and the call or the made field, or u8 0 and the image or the field's sample),
 ///   vec(u8 smooth, u8 u, u8 v)); a DataTexel's then u8 format, u32 width, u32 height; a FrameFilter's u8 reach_unit, f32
 ///   reach. The seed follows from the program's own parts, and is not in it.
+/// By what it is of: an image's, a field's sample's or that of what makes it.
+inline Hash texture_hash(const FrameTexture& t) { return t.made ? t.made->hash : t.field ? t.field->hash : t.sample ? t.sample->hash : t.image; }
 Hash shader_call_hash(const ShaderCall& c, Bytes* preimage = nullptr);
 
 /// H("palladion.scene.finish.v2", f32 bloom, f32 bloom_from, f32 halation, f32 contrast, f32 contrast_around, f32 saturation,

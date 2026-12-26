@@ -52,6 +52,8 @@ from palladion.claims import *  # noqa: F401,F403
 from palladion.claims import __all__ as _claims
 from palladion.shader import *  # noqa: F401,F403
 from palladion.shader import __all__ as _shader
+from palladion.water import *  # noqa: F401,F403
+from palladion.water import __all__ as _water
 from palladion.rig import *  # noqa: F401,F403
 from palladion.rig import __all__ as _rig
 from palladion.figures import *  # noqa: F401,F403

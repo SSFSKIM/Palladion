@@ -28,6 +28,7 @@ from palladion.expr import Expr, Graph, Op
 from . import nodes as N
 from . import timing as T
 from .bounds import Bounds
+from .fields import SampledField
 from .rigs import Bent, Rig
 from .scales import ColorScale
 from .shaders import Shader
@@ -153,6 +154,7 @@ class Reached:
         self._by_end: dict[int, tuple] = {}  # id(a property's clips) -> those that hold, by (end, start)
         self._tracks: dict[int, dict] = {}  # id(node) -> property id -> its clips as (start, end, clip)
         self._done: set = set()
+        self._still: set[int] = set()  # id(expression) of those without a time that were followed
         self._bounds = Bounds(at, core.frame, self._track, self._end, self._domains)
         self._walked: dict[tuple, Graph] = {}  # (an instant, a capture's) -> the expressions followed there
         self._todo: list = []
@@ -415,6 +417,8 @@ class Reached:
             self.need(n.children[0], t, inside=True)  # its colours
         if isinstance(n, Table):  # which is written whole, a column that nothing reads too
             self._read(n, n.expressions(), t, t)
+            for c in n.makers() if isinstance(n, SampledField) else ():
+                self._need_seen(n, c, t)
         elif isinstance(n, (Copies, Lines)):  # and worked out at the time of what copies by it, or is a line through it
             self._read(n, n.table.expressions(), t, t)
         if isinstance(n, Rig):
@@ -561,6 +565,14 @@ class Reached:
         for c in rows:
             self._need_seen(n, c.table, t)
             self._read(n, c.table.expressions(), t, captured)  # a formula is worked out at the time of who reads it
+
+    def _still_tables(self, n: N.Node | None, e: Expr, t: int) -> None:
+        """The tables that an expression without a time reads, by a point of its own: a surface over a field of heights."""
+        if e.op == Op.Const or id(e) in self._still:
+            return
+        self._still.add(id(e))
+        for c in Graph([e]).columns:
+            self._need_seen(n, c.table, t)
 
     # -- a property's clips ----------------------------------------------------------------
     def _track(self, n: N.Node) -> dict:

@@ -123,18 +123,14 @@ Value look_param(schema::Look look, float exposure) {
 }
 float look_exposure(std::uint32_t param) { return param >> 16 ? float(std::bit_cast<_Float16>(std::uint16_t(param >> 16))) : 1; }
 
-std::vector<Input> formula_surfaces(GraphBuilder& b, const scene::Scene3& s) {
-  std::vector<Input> out;
-  for (const render::exprnodes::Group& g : render::exprnodes::groups_of(s))
-    out.push_back(Input::of(b.add(kExprSurface, {Value::of(render::exprnodes::group_hash(s, g))})));
-  for (const render::shapes::Group& g : render::shapes::groups_of(s))
-    out.push_back(Input::of(b.add(render::shapes::kKind, {Value::of(render::shapes::group_hash(s, g))})));
-  return out;
-}
-
 const char* package_texel_kind(schema::TexelFormat f) {
   static const char* const ids[] = {"package.texel.half", "package.texel.half2", "package.texel.half4", "package.texel.float", "package.texel.float2",
                                     "package.texel.float4", "package.texel.uint", "package.texel.uint2", "package.texel.uint4"};
+  return ids[std::size_t(f)];
+}
+
+const char* package_field_kind(schema::TexelFormat f) {
+  static const char* const ids[] = {"package.field.half", "package.field.half2", "package.field.half4", "package.field.float", "package.field.float2", "package.field.float4"};
   return ids[std::size_t(f)];
 }
 
@@ -146,6 +142,36 @@ Params package_params(const scene::ShaderCall& c, const ShaderPasses& passes) {
   Params p{Value::of(c.hash), Value::u32(package_values_in_memory(c, passes.count)), Value::u32(passes.count), Value::u32(passes.sized)};
   if (c.point == schema::ShaderPoint::DataTexel) p.push_back(Value::u32(c.width)), p.push_back(Value::u32(c.height));
   return p;
+}
+
+/// What the frame makes for a texture that no resource holds.
+static Input made_texture(GraphBuilder& b, const scene::FrameTexture& t) {
+  const scene::ShaderCall& maker = *t.maker();
+  NodeRef n = b.add(package_texel_kind(maker.format), package_params(maker, b.passes ? b.passes(maker) : ShaderPasses{}), {made_textures(b, maker)});
+  if (t.field)
+    n = b.add(package_field_kind(maker.format), {Value::f32s(t.field->least), Value::f32s(t.field->greatest), Value::u32(std::uint32_t(t.field->kind)), Value::u32(maker.width), Value::u32(maker.height)},
+              {{Input::of(n)}});
+  return Input::of(n);
+}
+
+std::vector<Input> made_textures(GraphBuilder& b, const scene::ShaderCall& c) {
+  std::vector<Input> all;
+  for (std::size_t k = 0; k < c.textures.size(); ++k)
+    if (c.textures[k].maker() && !c.again(k)) all.push_back(made_texture(b, c.textures[k]));
+  return all;
+}
+
+std::vector<Input> formula_surfaces(GraphBuilder& b, const scene::Scene3& s) {
+  using namespace render::exprnodes;
+  std::vector<Input> out;
+  for (const Group& g : groups_of(s)) {
+    std::vector<Input> fields;
+    for (const scene::FrameTexture& t : made_of(s, g)) fields.push_back(made_texture(b, t));
+    out.push_back(Input::of(b.add(kExprSurface, {Value::of(group_hash(s, g)), Value::boolean(textured(s, g))}, {std::move(fields)})));
+  }
+  for (const render::shapes::Group& g : render::shapes::groups_of(s))
+    out.push_back(Input::of(b.add(render::shapes::kKind, {Value::of(render::shapes::group_hash(s, g))})));
+  return out;
 }
 
 namespace {
@@ -183,6 +209,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
                         std::span<const LayeredStep> layered, std::span<const Params> pictures, const Params* drawn,
                         const PassesOf& passes, const WorldInputs* world, const FinishBy& finish) {
   GraphBuilder b(registry);
+  b.passes = passes;
   const scene::View& view = *d.view;
   const scene::Scene3& s3 = *d.scene3;
 
@@ -208,13 +235,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   if (drawn) cards.push_back(Input::of(b.add("engine.cards2d", *drawn)));
   const bool pair = has3d && !roots.traced && views_of(d, roots) == Views::Two;
   const auto params = [&](const scene::ShaderCall& c) { return package_params(c, passes ? passes(c) : ShaderPasses{}); };
-  // A texture that a shader makes reads those that others make for it, in the order of its fields.
-  std::function<std::vector<Input>(const scene::ShaderCall&)> made = [&](const scene::ShaderCall& c) {
-    std::vector<Input> all;
-    for (const scene::ShaderCall::Texture& t : c.textures)
-      if (t.made) all.push_back(Input::of(b.add(package_texel_kind(t.made->format), params(*t.made), {made(*t.made)})));
-    return all;
-  };
+  const auto made = [&](const scene::ShaderCall& c) { return made_textures(b, c); };
   // What they paint draws of the overlay with.
   const auto paints = [&](std::span<const ShaderPaint> all) {
     std::vector<Input> out;

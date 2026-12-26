@@ -82,7 +82,7 @@ std::shared_ptr<const Run3> make_run3(BlockArray<Draw3> draws, BlockArray<Hash> 
       r.sampled = true, r.steps = std::max(r.steps, std::uint32_t(d.shape->at.size()));
     } else if (d.kind == Draw3::Kind::Kernel) {
       r.formula = true;
-      if (d.kernel.leaf_count) r.steps = std::max(r.steps, std::uint32_t(d.kernel.params.size() / d.kernel.leaf_count));
+      r.steps = std::max(r.steps, d.kernel.steps());
     } else if (r.meshes.empty() || r.meshes.back() != d.mesh) {
       r.meshes.push_back(d.mesh);
     }
@@ -265,6 +265,16 @@ std::vector<Section> sections(const FrameDescription& d) {
 
 bool lit(const Scene3& s) { return !s.lamps.empty() || !s.sky.dark() || !s.fill.dark() || !s.sent.places.empty() || s.picture; }
 
+bool shape_changes(const Draw3& d) {
+  if (d.kind == Draw3::Kind::Shape) return std::ranges::any_of(d.shape->at, [&](const auto& a) { return !(a == d.shape->at.front()); });
+  if (d.kind != Draw3::Kind::Kernel) return false;
+  const Kernel& k = d.kernel;
+  for (std::size_t i = k.leaf_count; i < k.params.size(); ++i)
+    if (std::memcmp(&k.params[i], &k.params[i - k.leaf_count], sizeof k.params[i])) return true;
+  for (std::size_t i = k.texture_count; i < k.textures.size(); ++i)
+    if (!(texture_hash(k.textures[i]) == texture_hash(k.textures[i - k.texture_count]))) return true;
+  return false;
+}
 bool rows_move(const Draw3& d) { return d.copied && (d.copied->places->steps > 1 || d.copied->below.size() > 1); }
 
 std::size_t moving_steps(const FrameDescription& d) {
@@ -650,6 +660,14 @@ class Integrity {
     groups(at + ".content", inside);
   }
 
+  void field(const std::string& at, const FrameTexture& t) {
+    if (bool(t.sample) == bool(t.field) || t.made || !t.image.is_zero()) return fail(at, "not one of a field's sample and a made field");
+    if (t.sample && (t.sample->hash.is_zero() || t.sample->resource.is_zero())) fail(at, "a field's sample that is nowhere");
+    if (!t.field) return;
+    shader(at, t.maker(), For::Texture);
+    check(at, t.field->hash, made_field_hash(*t.field), "hash");
+  }
+
   enum class For { Effect, Surface, Texture, Paint };
   void painted(const std::string& path, const Draw2& d) {
     const ShaderUse& u = *d.shader;
@@ -670,9 +688,9 @@ class Integrity {
     for (std::size_t k = 0; k < c->textures.size(); ++k) {
       const ShaderCall::Texture& t = c->textures[k];
       const std::string at = path + ".textures[" + std::to_string(k) + "]";
-      if (!t.image.is_zero() + bool(t.made) + bool(t.sample) != 1) fail(at, "not one of an image, what a shader makes and a field's sample");
-      if (t.sample && (t.sample->hash.is_zero() || t.sample->resource.is_zero())) fail(at, "a field's sample that is nowhere");
-      if (t.made) shader(at, t.made.get(), For::Texture);
+      if (!t.image.is_zero() + bool(t.made) + bool(t.sample) + bool(t.field) != 1) fail(at, "not one of an image, what a shader makes, a field's sample and a made field");
+      if (t.sample || t.field) field(at, t);
+      else if (t.maker()) shader(at, t.maker(), For::Texture);
     }
     check(path, c->hash, shader_call_hash(*c), "hash");
   }
@@ -872,6 +890,10 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
         for (const Pose& p : x.model)
           if (p.turn[12] != 0 || p.turn[13] != 0 || p.turn[14] != 0) in.fail(at + ".model", "a translation beside its place");
         if (x.shader) in.shader(at + ".shader", x.shader.get(), Integrity::For::Surface);
+        const Kernel& k = x.kernel;
+        if (k.texture_count ? k.textures.size() % k.texture_count || (k.leaf_count && k.params.size() != std::size_t(k.leaf_count) * k.steps()) : !k.textures.empty())
+          in.fail(at + ".geometry.textures", "are not as many at each of the steps");
+        for (const FrameTexture& t : k.textures) in.field(at + ".geometry.textures", t);
       }
       const auto made = make_run3(r.draws, {}, nullptr, r.serial);
       in.check(rj, r.hash, made->hash, "hash");
@@ -1133,6 +1155,17 @@ std::vector<std::shared_ptr<const ShaderCall>> space_calls(const Scene3& s) {
   std::set<Hash> had;
   for (const Density& d : s.densities)
     if (d.shader && had.insert(d.shader->hash).second) all.push_back(d.shader);
+  return all;
+}
+
+std::vector<FrameTexture> surface_fields(const Scene3& s) {
+  std::vector<FrameTexture> all;
+  std::set<Hash> had;
+  for (const Scene3::Placed& p : s.runs)
+    if (p.run->formula)
+      for (const Draw3& d : p.run->draws)
+        for (const FrameTexture& t : d.kernel.textures)
+          if (had.insert(texture_hash(t)).second) all.push_back(t);
   return all;
 }
 

@@ -43,6 +43,10 @@ class Target {
   /// The global invocation id's component k (uint).
   virtual V gid(int k) = 0;
   virtual void return_if(V cond) = 0;
+  /// The texel (x, y) of the texture at `texture` among the surface's own, over all its steps, and a component of it. Only the
+  /// frame's graph has textures: whoever lowers for another target refuses a kernel that reads one (Lowered::textures).
+  virtual std::uint32_t texel(V texture, V x, V y);
+  virtual V component(std::uint32_t texel, std::uint32_t k);
   /// A counted loop: the states' values inside the body (`init` gives their types) and
   /// the iteration number as a float in `index`.
   virtual std::vector<V> loop_begin(std::uint32_t trips, std::span<const V> init, V& index) = 0;

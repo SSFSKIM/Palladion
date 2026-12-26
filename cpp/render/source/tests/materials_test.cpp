@@ -473,17 +473,21 @@ TEST_F(Materials, APaintedSurfaceShowsItsColourWhateverTheExposure) {
     return all;
   };
   const Values values = {{"ink", {0.2159, 0.7157, 0.0331}}, {"sun", {0, -std::sin(kA), std::cos(kA)}}, {"other", {std::sin(kB), 0, std::cos(kB)}}, {"lux", {kLux}}, {"less", {kLess}}};
-  for (const auto& [exposure, rays] : {std::pair{0.0, true}, {2.0, true}, {0.0, false}}) {  // nothing casts, so a device without rays draws it too
+  struct Drawn {
+    double exposure;
+    bool blurred, rays;
+  };
+  for (const auto& [exposure, blurred, rays] : {Drawn{0, false, true}, {2, false, true}, {2, true, true}, {0, false, false}}) {  // nothing casts, so a device without rays draws it too
     Pictures out;
-    ASSERT_NO_FATAL_FAILURE(draw({.more = kPaint("Painter", values, +lamps, exposure), .rays = rays}, out));
+    ASSERT_NO_FATAL_FAILURE(draw({.moves = blurred, .steps = blurred ? 8u : 1u, .more = kPaint("Painter", values, +lamps, exposure), .two_views = blurred, .rays = rays}, out));
     std::size_t ink = 0, wrong = 0;
     for (std::size_t k = 0; k + 2 < out.at(0).size(); k += out[0].size() / (kWide * kHigh)) {
       const std::uint8_t* c = out[0].data() + k;
       ink += std::abs(c[0] - 128) <= 1 && std::abs(c[1] - 219) <= 1 && std::abs(c[2] - 51) <= 1;
       wrong += c[0] > 180 && c[1] < 120 && c[2] > 180;
     }
-    EXPECT_GT(ink, 1500u) << exposure;
-    EXPECT_EQ(wrong, 0u) << exposure;
+    EXPECT_GT(ink, blurred ? 1000u : 1500u) << exposure << (blurred ? ", while it moves" : "");
+    EXPECT_EQ(wrong, 0u) << exposure << (blurred ? ", while it moves" : "");
   }
 }
 

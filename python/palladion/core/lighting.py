@@ -328,6 +328,25 @@ def _seen(order: list[tuple[N.Node, int]]) -> tuple[np.ndarray, float]:
     return middle, 1.0
 
 
+_AT_ONCE = {Op.Add: np.add, Op.Sub: np.subtract, Op.Mul: np.multiply, Op.Div: np.divide, Op.Neg: np.negative, Op.Sin: np.sin, Op.Cos: np.cos,
+            Op.Exp: np.exp, Op.Sqrt: np.sqrt}
+
+
+def _under(roots: list) -> list:
+    """The nodes that `roots` are made of, each after its operands; of one that reads no loop's leaf, itself alone."""
+    out, seen, stack = [], set(), [(r, False) for r in roots]
+    while stack:
+        x, done = stack.pop()
+        if done:
+            out.append(x)
+        elif id(x) not in seen:
+            seen.add(id(x))
+            stack.append((x, True))
+            if x.has_loop:
+                stack.extend((a, False) for a in x.args)
+    return out
+
+
 class _Unknown(Exception):
     """A value that the properties as authored do not give."""
 
@@ -379,6 +398,8 @@ class _Start(_Eval):
             return np.float64(0.0)
         if e.op in (Op.Param, Op.Column) or id(e) in self.unknown:
             raise _Unknown(self.unknown.get(id(e), ""))
+        if e.op == Op.Field and (middle := e.owner.table.supposed(e.owner)) is not None:
+            return np.float64(middle)
         if e.op in MOMENTS and (written := WRITTEN.get()) is not None:
             if id(e) not in self.memo:
                 self.kept.append(new := written(e, self.node))
@@ -399,6 +420,32 @@ class _Start(_Eval):
             return self.component(r.node, r.property, r.component)
         finally:
             self.reading.discard(r)
+
+    def loop(self, e: Expr, frame) -> list:
+        """A long sum all at once, which NumPy takes a hundredth of the time for: to a rounding what the engine gets."""
+        m = len(e.args) // 2
+        if e.has_loop or e.index < 32 or ("loop", id(e)) in self.memo:
+            return super().loop(e, frame)
+        terms = []
+        for j, u in enumerate(e.args[m:]):
+            if u.op != Op.Add or u.args[0].op != Op.LoopState or u.args[0].index != j:
+                return super().loop(e, frame)
+            terms.append(u.args[1])
+        got: dict[int, np.ndarray] = {}
+        for x in _under(terms):
+            if not x.has_loop:
+                got[id(x)] = self.value(x, None)
+            elif x.op == Op.LoopIndex:
+                got[id(x)] = np.arange(e.index, dtype=float)
+            elif x.op == Op.Sampled:
+                t, at = x.owner, got[id(x.args[0])]
+                got[id(x)] = np.interp(at, np.linspace(t.domain_min, t.domain_max, len(t._values)), t._values[:, x.index])
+            elif x.op in _AT_ONCE:
+                got[id(x)] = _AT_ONCE[x.op](*(got[id(a)] for a in x.args))
+            else:
+                return super().loop(e, frame)
+        out = self.memo["loop", id(e)] = [self.value(a, None) + np.sum(np.broadcast_to(got[id(t)], e.index)) for a, t in zip(e.args[:m], terms)]
+        return out
 
     def component(self, node: N.Node, prop: int, k: int) -> np.float64:
         values = node._props.get(prop, N.UNSET[prop])

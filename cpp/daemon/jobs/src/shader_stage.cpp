@@ -226,6 +226,7 @@ ShaderStage::ShaderStage(ir::PackageBuild& build) {
       q->compile->files.push_back(std::make_unique<W::FileT>());
       q->compile->files.back()->path = f->path()->str();
       q->compile->files.back()->text = f->text() ? f->text()->str() : "";
+      if (q->compile->files.back()->text.find("// advice: off\n") != std::string::npos) x.quiet.insert(f->path()->str());
     }
     x.file = q->compile->files[0]->path;
     q->compile->type_name = x.type;
@@ -263,7 +264,7 @@ bool ShaderStage::write(ir::PackageBuild& build, ir::Diagnostics& d) {
     }
     for (const auto& m : x.got->compiled->messages) {
       ok = ok && !m->error;
-      if (!told.emplace(x.hash, m->file, m->line, m->text).second) continue;
+      if (!told.emplace(x.hash, m->file, m->line, m->text).second || (!m->error && x.quiet.contains(m->file))) continue;
       say(d, m->error ? ir::code("SHADER_SOURCE") : ir::code("SHADER_ADVICE"), node, m->text, m->file, m->line);
     }
     if (!ok) continue;
@@ -454,6 +455,13 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
       const auto& t = c.textures[k];
       given.textures.push_back(std::make_unique<W::CheckTextureT>());
       if (t.made) given.textures.back()->maker = self(self, *t.made, tables);
+      if (t.field) {  // its maker is asked by itself; what it gives is held to these
+        auto& to = *given.textures.back();
+        const eval::GridCopies shape = eval::GridCopies::of(eval::GridTexture::of({t.field->maker->width, t.field->maker->height, 1}));
+        to.width = shape.width, to.height = shape.height;
+        const std::size_t parts = std::array{1, 2, 4}[std::size_t(t.field->maker->format) % 3];
+        to.least.assign(t.field->least.begin(), t.field->least.begin() + std::ptrdiff_t(parts)), to.greatest.assign(t.field->greatest.begin(), t.field->greatest.begin() + std::ptrdiff_t(parts));
+      }
       if (t.sample && !grids[k]) {
         given.textures.back()->table = table(*t.sample, tables);
       } else if (t.sample) {
@@ -512,6 +520,7 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
       continue;
     }
     for (const auto& m : r->checked->messages) {
+      if (!m->error && x.quiet.contains(m->file)) continue;
       say(d, m->error ? ir::code("SHADER_SOURCE") : ir::code("SHADER_ADVICE"), node, "\"" + x.type + "\" " + m->text, m->file, m->line);
       ok = ok && !m->error;
     }

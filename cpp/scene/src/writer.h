@@ -529,7 +529,7 @@ class Writer {
   bool sees_sky(const Scene&) const;  // whether the camera does, a picture
   std::shared_ptr<Copied> copied(std::uint32_t i, const Rows3& rows) const;  // without its places and matrices
   /// The kernel's parameters of node i at scene `sc`, appended to `out`.
-  void kernel_slice(const Scene& sc, std::uint32_t i, std::vector<float>& out) const;
+  void kernel_slice(const Scene& sc, std::uint32_t i, std::vector<float>& params, std::vector<FrameTexture>& textures) const;
   std::shared_ptr<const StopList> kept_list(std::shared_ptr<const StopList> list);
   std::shared_ptr<const StopList> stops_of(const std::vector<eval::EvaluatedPaint::Stop>& from, S::Interpolation interpolation, bool premultiplied);
   template <class Paint>
@@ -644,9 +644,10 @@ class Writer {
   std::vector<Around3> closed3_;
   std::vector<eval::Bounds> eyes3_;  // what the camera sees from at each step so far (eval/inside.h),
   eval::Bounds eye3_;                // and what holds them all
-  struct Kernel3 {  // the parameters of an own draw that is a kernel, step after step
+  struct Kernel3 {  // what an own draw that is a kernel is given, step after step
     std::uint32_t node = 0, run = 0, draw = 0;
     std::vector<float> params;
+    std::vector<FrameTexture> textures;
   };
   std::vector<Kernel3> kernels3_;
   struct Shape3 {  // likewise of one whose points are data over time: where it stands along its samples

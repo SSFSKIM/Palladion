@@ -126,6 +126,7 @@ struct Lowered {
   std::vector<Column> columns;             // one per live Sampled node, in node order
   std::vector<std::uint32_t> column_of;    // per graph node: a Sampled node's index in `columns`; else kNone
   std::uint32_t max_depth = 0;             // deepest loop nesting
+  std::uint32_t textures = 0;              // it reads those below, by their place in a step (eval::kFetch); no old pre-pass has any
   ir::Hash structure;                      // the structure key
 
   /// The scope a value is read from inside `scope`: its own if evaluated there, else the top.
@@ -155,7 +156,8 @@ std::uint64_t held_at_once(const Lowered& lowered, std::uint32_t scope);
 
 /// Whether its derivatives say more of the shape that is meant than the normals at a grid's corners. Not where it reads
 /// samples along the surface (Sampled, at a place that u or v changes): between two of them it goes straight, and its slope is
-/// that line's or a blend of the samples' own. One that reads them at a time alone is as any other.
+/// that line's or a blend of the samples' own. One that reads them at a time alone is as any other. Nor where it reads a field
+/// from point to point, which is such a grid too, whose textures the evaluator of its points alone is given.
 bool slopes_are_meant(const Lowered& lowered);
 
 /// Lowers a column that is worked out for every row (eval/tables.h RowPlan): 1 to 4 outputs, Param 0 the row, and Column

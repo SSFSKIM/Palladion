@@ -1989,11 +1989,12 @@ class PresenceMixin:
         Then keeps every other node the scene reads that nothing puts on it, off
         (`_keep_read_node`)."""
         from palladion.core import Shader, Tracker
+        from palladion.core.fields import SampledField
 
         view = self.s.__dict__.get("_view")  # the camera's group, put in only at the end (`view.py`)
         # its values (a followed centre); its clips are the camera's changes, already among extra_exprs
         mine = [] if view is None else _stated_exprs(view)
-        _bring_tables(self.core.root, self.extra_exprs + mine)
+        fields = [t for t in _bring_tables(self.core.root, self.extra_exprs + mine)[1] if isinstance(t, SampledField)]
         from palladion.theme.tokens import Writing
 
         tokens = Writing(self.s._tokens)
@@ -2003,6 +2004,7 @@ class PresenceMixin:
         else:
             reads = _reads_in_scene(self.core.root, self.extra_exprs + mine)
             stack = [r.node for r in reads] + [n for n, _ in self.touched.values()] + _materials(_subtree(self.core.root))
+        stack += [m for f in fields for m in f.makers()]
         seen, others, trackers = set(), [], []
         pane = self.s.__dict__.get("_glass")  # the frame in a value (`mobject/world.py`): a node of no tree
         while stack:
@@ -2030,9 +2032,11 @@ class PresenceMixin:
                         "trackers. Make one for this scene with its value, `mine = tracker.copy()` before the "
                         f"timeline, and read `mine` (tracker being {what!r})", *n.site[:2])
                 self.core.root.add(top)
-                for x in (top, *_bring_tables(self.core.root, (), top)):
+                brought, read = _bring_tables(self.core.root, (), top)
+                for x in (top, *brought):
                     stack.extend(r.node for r in _reads_in_scene(x, ()))
-                if isinstance(top, Shader):
+                stack.extend(m for f in read if isinstance(f, SampledField) for m in f.makers())
+                if isinstance(top, (Shader, SampledField)):
                     stack.extend(top.makers())
         from palladion.animation.updaters import refuse_idle
 
@@ -2463,17 +2467,17 @@ def _stated_exprs(n: Node) -> list:
         x for x in (n.shown_frame, n.own_time) if x is not None] + (list(n.expressions()) if isinstance(n, (row_tables.Table, rigs.Rig)) else [])
 
 
-def _bring_tables(root: Node, extra, of: Node | None = None) -> list[Node]:
+def _bring_tables(root: Node, extra, of: Node | None = None) -> tuple[list[Node], list[Node]]:
     """Puts on the scene the tables and the fields that it reads, copies by or draws lines of, and those that they read: they draw nothing.
-    `of`: what is read under this node alone. Gives those it put there."""
+    `of`: what is read under this node alone. Gives those it put there, and all that are read."""
     if not row_tables.made:
-        return []
+        return [], []
     exprs, tables, brought = list(extra), [], []
     for n in _subtree(root if of is None else of):
         exprs.extend(_exprs_of(n))
         if isinstance(n, (row_tables.Copies, row_tables.Lines)) or isinstance(n, Density) and n.table is not None:
             tables.append(n.table)
-    seen: set[int] = set()
+    seen: dict = {}
     while exprs or tables:
         tables.extend(row_tables.tables_in(exprs))
         exprs = []
@@ -2481,7 +2485,7 @@ def _bring_tables(root: Node, extra, of: Node | None = None) -> list[Node]:
             t = tables.pop()
             if id(t) in seen:
                 continue
-            seen.add(id(t))
+            seen[id(t)] = t
             top = t
             while top.parent is not None:
                 top = top.parent
@@ -2494,7 +2498,7 @@ def _bring_tables(root: Node, extra, of: Node | None = None) -> list[Node]:
                 root.add(top)
                 brought.append(top)
             exprs.extend(_exprs_of(t))
-    return brought
+    return brought, list(seen.values())
 
 
 def _read_targets(exprs) -> list:

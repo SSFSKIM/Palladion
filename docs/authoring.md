@@ -484,7 +484,8 @@ P.run(scene)
 - **Light** is there without a word: one strong warm lamp from the left of the camera, a cool edge from behind on the right, what the things throw back at one another, and a little from all round (`P.Scene(fill_light=.5)` is half of these two, `0` leaves them out). The lamps are far away and stand still, placed by the middle of where the camera stands over the scene, so that nothing falls dark as it travels; a room's walls and a dome with a sky on it let them in. Clean mathematics, a surface by a formula or coloured by its values with its axes and lines, has an even, nearly white light in its place, in which a colour stays what it says.
 - **`P.Scene(light="evening")`** lights it otherwise by a name: `"day"` is the one above, `"clean"` the even one, `"evening"` a low sun under a sky with a pink horizon, `"backlit"` a main lamp behind things, for leaves, fur, glass and mist, `"night"` a dim blue with one warm lamp, for what glows. `P.Film(..., light="evening")` says it for all its scenes, and a scene's own word wins. A name holds beside lamps of your own, and `light=None` is no light but those.
 - Any lamp of your own ([below](#a-lamp-of-your-own)) takes the place of a light that you didn't name, as does a sky or an environment (`from palladion.core import Light`), `Light(kind="sky", casts_shadows=True)`, which things then darken where they shut it out. `ball.casts_shadows = False` takes the shadow of one thing away (it keeps no light out, a lamp's or the sky's, so a dome behind a scene states it), `metalness=` and `roughness=` say how it shines, `P.Scene(look=)` how the picture is developed.
-- **Polished things mirror what stands about them:** `P.Sphere(metalness=1, roughness=.1)` shows the things round it as they are lit, their shadows too, and those that they mirror, as they move. A metal looks like one by having bright and dark things to mirror. From a roughness of about .4 on this fades, and from .55 a surface mirrors the lamps and the light from all round alone; so does what is see-through, and what wears a shader. In a mirror a thing with a shader is seen in one plain colour, its own `color=` or the mean of the material's colours, and labels, cards and glows are not seen so far. It is drawn on Linux so far.
+- **The sky in the open air:** `P.Scene(sky=P.ClearSky(elevation=8*P.DEGREES, clouds=.4))` works out what the air makes of the sun at that height: blue above and pale at the horizon by day, golden and red as the sun goes down, violet when it has set (`elevation=-3*P.DEGREES`). It stands behind everything, lights the scene, and its sun is a lamp of the right colour that throws shadows. `from_camera=` says where the sun stands by where the camera first does: 0 behind the camera, `90*P.DEGREES` on its right, `180*P.DEGREES` behind what it looks at; `azimuth=` says it by the world. `haze=` is the dust and damp in the air, .2 on a mountain and 4 in a hot town, `clouds=` from 0 to 1 how much thin high clouds cover, `seed=` which ones, and `strength=.3` leaves the dusk dark. Distant ground fades with a `P.Haze` beside it.
+- **Polished things mirror what stands about them:** `P.Sphere(metalness=1, roughness=.1)` shows the things round it as they are lit, their shadows too, and those that they mirror, as they move. A metal looks like one by having bright and dark things to mirror. From a roughness of about .4 on this fades, and from .55 a surface mirrors the lamps and the light from all round alone; so does what is see-through, and what wears a shader. In a mirror a thing with a shader is seen in one plain colour, its own `color=` or the mean of the material's colours, and labels, cards and glows are not seen so far. Under a sky (`P.Scene(sky=...)`) this and the dark where things stand close together are there where something stands in water, and elsewhere where the sky says `casts_shadows=True`: `P.ClearSky(casts_shadows=True)`. A painted wall that stands behind a scene as its sky says `casts_shadows=False`, or water mirrors the wall. It is drawn on Linux so far.
 - **What surfaces send on** is light too: a red wall reddens the floor beside it, and a white ceiling brightens the whole room. The build measures it over all bounces in every scene with lamps, so there is nothing to say, a `P.Lamp` of your own or not; beside a `Light` of the core `P.Scene(fill_light=1)` asks for it. Another number is that many times as much, and `0` none. Under a sky that casts shadows it is there as well. Then the shade is as dark as real light leaves it: a closed cupboard is black, and a scene under one sun has deep shadows. What is too dark wants more light where it would come from, a sky, a panel in a window, a second lamp, or a longer exposure. A lamp without shadows inside a closed thing sends nothing on. `lights_others=.3` on a solid has its glow light other things less than it shines itself, and `0` not at all.
 - **All the light, for a still:** `tools/env build/release/bin/palladion frame scene.out/scene.pldn --preset master-1080p --frame 120 --png still.png --light all` follows every way that light takes from surface to surface: a room lit through its window alone, a red wall that colours the floor beside it, metal among things. The fill light stands for that light and is left out, so a scene that lives by its fill gets darker. A picture takes seconds to minutes, and has a grain that is half as strong with four times as many samples (`--light-samples 4096`; 1024 where nothing is said). `palladion sheet` and `storyboard` take it too, a video doesn't yet. What it can't follow so far (a shader of your own on a surface, drawings and text in the world, light and mist in the air) is refused by name, all of it at once.
 - **Quick light, for looks while you work:** `--light quick`, on a script's run or on any `palladion` command that draws, leaves out what polished surfaces mirror of the things beside them: metal and gloss then show the sky, the lamps and the light's mean at their place. It saves 4 to 6 ms of a 1080p frame full of metal on a data-centre card; draw the finished film without it.
@@ -519,6 +520,29 @@ P.run(scene)
 - **A lamp for some things:** `P.Lamp((2, -6, 5), size=(1, 1), aim=ball, only=[ball, door])` lights those and all that is in them, `exclude=floor` everything but the floor, for the whole film. Nobody sees where its light ends, for its shadows on what it lights are thrown by what it lights.
 - **A highlight where you want it:** `glint.mirror_in(door, at=point, distance=4)` stands a panel where the camera sees it in the door at that point, as in a mirror; `glint.always.mirror_in(...)` keeps it there while camera and door move. It throws no shadows then unless it says `casts_shadows=True`, for the place is often below the floor.
 - **A drawing beside solids** is lit by the same lamp, from where the camera sees it: `scene.add(key)`, and `fox.set_light(key)` ([below](#light-on-a-drawing)). A lamp that is only given to the drawing and not added stands in the picture, x to the right and y up, as in a scene of drawings.
+
+### Water
+
+```python
+scene = P.Scene(fps=24)
+sea = P.Sea(wind=(5, 6))                          # metres a second, the way it blows; a number blows along +x
+boat = P.Model("trawler.glb").always.float_on(sea)
+scene.add(sea, boat)
+scene.camera.set(look_at=(0, 0, 4), distance=95, azimuth=-70 * P.DEGREES, elevation=5 * P.DEGREES)
+sea.add_wave(14, at=(30, 20), when=7)             # one great wave, 14 high, its crest there at second 7
+scene.play(sea.animate(run_time=6).set(wind=17))  # the wind rises, and the same waves grow
+```
+
+One unit is a metre here. The sea lies at z = 0 and reaches to the horizon, whatever the camera does. Foam comes where waves fold and thins behind them. Nothing is simulated, so a frame drawn alone is the film's. [`examples/open_sea`](../examples/open_sea/scene.py) is a scene to start from.
+
+- **The wind makes the waves**: 2 ripples the water, 8 breaks a crest here and there, 14 is rough, 24 a storm. `fetch=` is how many metres of open water it has blown over: 2e4 makes short steep waves, 3e5, the open sea, long ones. `swell=` is how high the long waves are that come from elsewhere, and `foam=` how much of it there is beside what such a wind makes.
+- **A lake, a harbour, a canal** has a `size=(width, length)`, about `at=`. That is its fetch, too: `P.Sea(wind=5, size=(12, 400), depth=2.5)`. `current=(0, 2)` carries the waves along as a river does, and what drifts on them; `rain=.8` leaves its rings.
+- **Clear water** shows what lies under it: `ground=land` is a function `land(x, y)` that gives how high the ground is, below 0 under water. `ground_color=` is a colour or a picture of it from above, `clear=` how many metres down one sees. Where the ground comes up the waves break into surf. The land above the water is yours to draw, by the same function: `P.ParametricSurface(lambda u, v: (u, v, land(u, v)), ...)`.
+- **What floats**: `x.always.float_on(sea)` has a thing rise, lean and drift with the waves from where it was placed, as it would lie on still water at z = 0. A long ship goes with long waves alone. All else that a script does with it is done as on still water, before or after: `boat.animate.shift((40, 0, 0))` sails it over the waves. `drifts=False` holds it as an anchor does. In place of the sea any function `f(x, y)` of the height does: a cart on hills, a leaf on a drum. `sea.point_at((x, y))` is the point of the surface there at each moment, for a label, a gauge, a camera: `buoy.always.move_to(sea.point_at((3, 9)))`.
+- **One wave, directed**: `sea.add_wave(height, at=, when=, length=, way=)`, its height from trough to crest, lets waves meet so that one stands there and then, and it goes down again as real ones do. `when=` takes seconds, an item of the timeline or a cue.
+- **Your own**: `spectrum=lambda kx, ky: ...` says how much of the height's variance each wave number has; `shape_by=lambda x, y: ...` is a formula under all the waves, a height or `(dx, dy, dz)`; `material=P.PaintedMaterial(["#14284f", "#285a92", "#7fb0c4", "#fbf6e6"])` paints it, dark where one looks into the water and lighter where it mirrors the sky, with the last colour for foam. A `ShaderMaterial` of your own gets the waves as the surface's shape.
+- **Light**: half of what one sees of water is the sky. A scene that says nothing about light has a clear one with a few clouds; say your own, `P.Scene(sky=P.ClearSky(elevation=3*P.DEGREES, from_camera=180*P.DEGREES))` for a sunrise with its path of light on the water. Its `haze=`, 1 on a fair day, softens the sky's edge; `P.Haze(half_at=4000, floor=0, height=60)` lies on the water and leaves the sky above it clear.
+- Waves that break over, splashes and wakes are not there. It is drawn on Linux so far.
 
 ### Thousands of one thing
 
@@ -1506,6 +1530,41 @@ P.ShaderMaterial("look.slang", "Hatched", lamps=sun, ink="#2b2a33", paper="#f4ec
 - **An `Amount` knows how fast it changes from pixel to pixel**, and `step(amount, edge, width)` draws an edge that is smooth at any size and in motion. Keep sums and products in `Amount`s until then, and give a pattern of your own its change, as `from` above.
 - `asLight(amount)` in place of `shown(colour)` hands back light of the scene, which exposure and look then make a colour of, as of all light.
 
+### A field that a shader works out
+
+A heightfield, a vibrating plate, a wave in a tank, a temperature: numbers over a line or a plane, worked out anew for each frame on the graphics card. A surface is moved by them, its colours read them, and neither needs to know who made them. [`examples/plate`](../examples/plate/scene.py) sums a plate's own shapes and lets the sand gather where it stands still.
+
+```slang
+struct Ripples : IDataTexel {
+    struct Params { float seconds; };
+    typealias Texel = float;                          // or float2, float4
+    static float eval(Params p, uint2 xy, uint2 extent, uint seed) {
+        const float r = 4.0 * length(2.0 * float2(xy) / float2(extent - 1) - 1.0);
+        return 0.15 * cos(6.0 * r - 5.0 * p.seconds) * exp(-0.6 * r);
+    }
+};
+struct Tinted : ISurfaceMaterial {
+    struct Params { Field2<float> height; [Color] float3 low, high; };
+    static const uint reads = 0;
+    static Material eval(Params p, MaterialPoint at) {
+        const float z = p.height.mean(at.own.xy, at.ownX.xy, at.ownY.xy);  // over the pixel
+        return metalRough(lerp(p.low, p.high, smoothstep(-0.1, 0.1, z)), 0.0, 0.2);
+    }
+};
+```
+
+```python
+ripples = P.ShaderField("pond.slang", "Ripples", x=(-4, 4), y=(-4, 4), cells=(512, 512), range=(-.15, .15), seconds=P.time())
+pond = P.ParametricSurface(lambda u, v: (u, v, ripples(u, v)), u_range=(-4, 4), v_range=(-4, 4), resolution=300,
+                           material=P.ShaderMaterial("pond.slang", "Tinted", height=ripples, low="#0b3a55", high="#9fe3e0"))
+```
+
+- `x=` and `y=` are its first place and its last in units of your own, with a third word for what lies past them: `(-4, 4, "repeat")`, `"mirror"`, or `"edge"`, the last value going on. `cells=` is how many places there are along each. With `x=` alone it is a line.
+- `range=(least, greatest)` is what the values lie between, a tuple of one for each component where there are several: the engine knows by it where the surface can be, and holds the values to it.
+- `field(x, y)` is the value in a surface's formula, `field(x, y)[1]` the second of several components. Where the surface's points stand further apart than the field's cells, `field(x, y, width=.1)` takes the mean over that width and does not flicker.
+- A shader that takes several passes (`IDataPasses`) makes one just as well: a sum by Fourier's transform, a flood of distances.
+- The values are the card's alone: no script, label or plot can ask one. What such a thing needs is a formula in Python.
+
 **A brush mark, a tile, a leaf that has one light from edge to edge** is an `ILitAtPlace`, a painted surface that also says where its light is asked. Every pixel of a mark that says the same place is told the same light, so no shadow's edge runs through a mark, nothing in it flickers, and it turns as a whole when the sun moves.
 
 ```slang
@@ -1633,6 +1692,9 @@ scene.play(nebula.animate(rate_func=P.linear).shift(P.RIGHT).set(drift=1), run_t
 | make a 3D surface of a material of your own | `P.Sphere(material=P.ShaderMaterial("look.slang", "Marble", grain=.7))`: [above](#a-surface-of-your-own) |
 | fill a part of space by a rule of your own: a nebula, a flame, an electron's cloud | `P.ShaderVolume("space.slang", "Nebula", size=2, density=2)`: [above](#something-in-space-of-your-own) |
 | have light surfaces brighten and colour what is near, or a glowing thing light its surroundings | nothing to write with the lamps that are there; `Light(kind="fill")` beside your own; `lights_others=` on what glows: [a scene in 3D](#a-scene-in-3d) |
+| move a surface by numbers that a shader works out: a plate, a heightfield | `P.ShaderField("pond.slang", "Ripples", x=(-4, 4), y=(-4, 4), cells=(512, 512), range=(-.2, .2))`: [above](#a-field-that-a-shader-works-out) |
+| a sky by the height of its sun, with clouds | `P.Scene(sky=P.ClearSky(elevation=8*P.DEGREES, clouds=.4))`: [above](#a-scene-in-3d) |
+| show the sea, a lake, a river | `P.Sea(wind=14)`, `ship.always.float_on(sea)`: [above](#water) |
 | paint a 3D thing in chosen colours of shade and light | `P.Sphere(material=P.PaintedMaterial("#d96a4a", lamp=sun))`, `P.PaintedMaterial(["#6a5c90", "#c79db4", "#ffeec4"])`: [above](#a-surface-that-is-painted) |
 | show a map, a globe, a country, a route, a field of temperature | `P.WorldMap("equal earth")`, `P.Globe(look_at="Korea")`, `earth["Korea"]`, `earth.route("Seoul", "Paris")`, `ground=P.FieldPaint(field)`: [above](#maps-and-globes) |
 | **On screen** | |

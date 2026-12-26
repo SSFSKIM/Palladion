@@ -35,7 +35,7 @@ pld_library(pld_eval
           src/shaders.cpp
           src/finish.cpp
           src/world_layers.cpp src/view_scene.cpp
-          src/tables.cpp src/row_columns.cpp src/row_checks.cpp src/copies.cpp src/lines.cpp src/fields.cpp src/scales.cpp
+          src/tables.cpp src/row_columns.cpp src/row_checks.cpp src/copies.cpp src/lines.cpp src/fields.cpp src/field_kernel.cpp src/scales.cpp
           src/time_changes.cpp
   DEPS pld_formula pld_names
   PUBLIC_DEPS pld_ir pld_curve)

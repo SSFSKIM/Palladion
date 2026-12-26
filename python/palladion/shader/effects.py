@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 
 from palladion.core import Light, Shader, ShaderValue
-from palladion.core.fields import Axis, FieldColumn, SampledField
+from palladion.core.fields import PAST, Axis, FieldColumn, SampledField
 from palladion.core.shaders import REACH_UNITS, WRAPS, Sampler
 from palladion.expr import Expr, _internal, call_site, where
 from palladion.field import Field, for_shader
@@ -182,7 +182,9 @@ class _Shader(Mobject):
         kinds, rows, reads, textures, samplers = {}, {}, {}, {}, {}
         for name, value in fields.items():
             what = f"{cls}({name}=...)"
-            if isinstance(value, ShaderTexture):
+            if isinstance(value, ShaderField):
+                reads[name], textures[name] = value, value.column
+            elif isinstance(value, ShaderTexture):
                 reads[name], textures[name] = value, value.node
             elif isinstance(value, os.PathLike) or isinstance(value, str) and Path(value).suffix.lower() in source.PICTURES:
                 textures[name] = source.pixels(source.found(value, what, site), what)
@@ -338,6 +340,66 @@ class ShaderTexture(_Shader):
             raise ValueError(f"ShaderTexture(size={size!r}): (width, height) in texels, whole numbers from 1 to "
                              f"{source.LARGEST}")
         super().__init__(file, type_name, values, fields, key=key, size=(w, h))
+
+
+class ShaderField(ShaderTexture):
+    """Numbers over a stretch of a line or a plane that a shader works out for each frame: `type_name`, an IDataTexel (or an
+    IDataPasses) of the Slang file `file`, whose texel (i, j) is the value at place (i, j) of a grid. A surface may be moved by
+    it, a material and any other shader read it, and none of the three needs to know of the others.
+
+        ripples = P.ShaderField("pond.slang", "Ripples", x=(-4, 4), y=(-4, 4), cells=(512, 512), range=(-.2, .2), t=P.expr.time())
+        water = P.ParametricSurface(lambda u, v: (u, v, ripples(u, v)), u_range=(-4, 4), v_range=(-4, 4),
+                          material=P.ShaderMaterial("pond.slang", "Water", ripples=ripples))
+
+    `x` and `y`: the first place and the last, in units of your own, and with a third word what lies past them: "edge" (the
+    last value goes on, as when it is left out), "repeat" (it starts again, so the last place given is the first of the next
+    stretch, and no cell stands on it) or "mirror". `cells`: how many places along each; with `x` alone one number. `range`:
+    what the values lie between, a number or a tuple of one for each component; the engine holds them to it, and knows by it
+    where a surface that is moved by them can be. In Slang a field that takes it is a `Field1<T>` or a `Field2<T>`.
+
+    `ripples(x, y)` is the value in a formula, mixed between the places and smooth to the light; one of several components is
+    `swing(x, y)[1]`. `ripples(x, y, width=.3)` is the mean over a width about the place, for a surface whose points stand further
+    apart than the cells do. Only the frame's own shaders and surfaces know the values: no script can ask one."""
+
+    def __init__(self, file, type_name: str, *, x, y=None, cells, range, values=None, key: str | None = None, **fields):
+        many = tuple(np.atleast_1d(np.asarray(cells, dtype=object)))
+        given = [v for v in (x, y) if v is not None]
+        if len(many) != len(given) or not all(isinstance(n, (int, np.integer)) and n >= 1 for n in many):
+            raise ValueError(f"ShaderField(cells={cells!r}): whole numbers, one for each of the {len(given)} ax{'es' if len(given) > 1 else 'is'} given")
+        axes = []
+        for name, extent, n in zip("xy", given, map(int, many)):
+            try:
+                first, last, *more = extent
+                past = more[0] if more else "edge"
+                step = (float(last) - float(first)) / (n if past == "repeat" else max(n - 1, 1))
+                if len(more) > 1 or past not in PAST or not step or not np.isfinite(step):
+                    raise ValueError
+            except (TypeError, ValueError):
+                raise ValueError(f"ShaderField({name}={extent!r}): the first place, the last, which is another, and where wanted one of {', '.join(PAST)}") from None
+            axes.append(Axis(n, float(first), step, past))
+        super().__init__(file, type_name, size=(axes[0].count, axes[1].count if len(axes) > 1 else 1), values=values, key=key, **fields)
+        try:
+            low, high = range
+        except (TypeError, ValueError):
+            raise ValueError(f"ShaderField(range={range!r}): (the least, the greatest), each a number or a tuple of one for each component") from None
+        grid = SampledField(*axes, type_name="ShaderField", label=type_name)
+        grid.made("value", self.node, low, high)
+        self.__dict__["column"] = grid.column("value")  # as a shader's field takes it
+
+    def __call__(self, *place, width=None):
+        """The value at a place for a formula, or its mean over `width` about it: a number, or a tuple of one for each component."""
+        c = self.column
+        got = tuple(c.at(*place, component=k) if width is None else c.mean(*place, width=width, component=k) for k in range(c.width))
+        return got if len(got) > 1 else got[0]
+
+    def copy(self):
+        new = super().copy()
+        old = self.column.field
+        grid = SampledField(*old.axes, type_name="ShaderField", label=old.label)
+        c = old.columns[0]
+        grid.made("value", new.node, c.least, c.greatest)
+        new.__dict__["column"] = grid.column("value")
+        return new
 
 
 class ShaderEffect(_Shader):

@@ -190,10 +190,15 @@ tile_sort::Pass tiles_of(Pass p) {
   }
 }
 
+// A painted surface's answer may be a colour as it is shown, as what is display-referred gives.
+bool painted(const scene::Draw3& d) { return d.shader && d.shader->point == schema::ShaderPoint::PaintedSurface; }
+bool some_painted(const scene::Scene3& s) {
+  return std::ranges::any_of(s.runs, [](const auto& placed) { return placed.run->shaded && std::ranges::any_of(placed.run->draws, painted); });
+}
 // Whether films are blended into what is opaque: all of that is radiance, as they are.
 bool blends_films(const void* frame) {
   const auto& s = *regions::FrameContext::from(frame).description->scene3;
-  return std::ranges::none_of(s.runs, [](const auto& placed) {
+  return !some_painted(s) && std::ranges::none_of(s.runs, [](const auto& placed) {
     return placed.run->display && std::ranges::any_of(placed.run->draws, [](const scene::Draw3& d) { return !d.translucent && d.domain == schema::RadiometricDomain::DisplayReferred; });
   });
 }
@@ -1274,12 +1279,7 @@ bool display_glass(const void* frame) {
 }
 bool changes(const scene::Draw3& d) {
   if (d.copied) return scene::rows_move(d);
-  if (d.kind == scene::Draw3::Kind::Shape) return !shapes::holds_still(*d.shape);
-  if (d.kind != scene::Draw3::Kind::Kernel) return false;
-  const auto& k = d.kernel;
-  for (std::size_t i = k.leaf_count; i < k.params.size(); ++i)
-    if (std::memcmp(&k.params[i], &k.params[i - k.leaf_count], sizeof k.params[i])) return true;
-  return false;
+  return scene::shape_changes(d);
 }
 std::uint64_t changing_shapes(const scene::Scene3& s) {
   std::uint64_t n = 0;
