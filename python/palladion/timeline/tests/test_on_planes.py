@@ -17,6 +17,7 @@ from palladion.mobject.planes import Planes, level
 from palladion.mobject.values import fold
 
 D = P.DEGREES
+HATCH = P.ShaderPaint(Path(__file__).parents[2] / "shader/tests/look/hatch.slang", "Hatch")
 
 
 def card(width=2.0, height=1.0, at=(0, 0), **how):
@@ -320,14 +321,21 @@ def test_what_the_compile_finds_is_refused_at_the_authors_line() -> None:
         assert e.value.file.endswith("test_on_planes.py")
 
 
-@pytest.mark.parametrize("paint", [P.LinearGradient("#000000", "#ffffff"), P.RadialGradient("#000000", "#ffffff")])
-def test_a_paint_that_no_plane_shows_yet_is_refused_at_its_line(paint) -> None:
-    with pytest.raises(DiagnosticError, match="only fills and strokes of one colour"):
-        card(fill_color=paint).lay_flat(below=1)
-    late = card().lay_flat(below=1).set_fill(paint)
-    with pytest.raises(DiagnosticError, match="only fills and strokes of one colour"):
+def test_what_a_plane_does_not_draw_yet_is_refused_at_its_line() -> None:
+    with pytest.raises(DiagnosticError, match="a shader's paint, which is not drawn on a plane yet"):
+        card(fill_color=HATCH).lay_flat(below=1)
+    late = card().lay_flat(below=1).set_fill(HATCH)
+    with pytest.raises(DiagnosticError, match="a shader's paint, which is not drawn on a plane yet"):
         scene(late).to_wire()
-    scene(card(fill_color=paint).stand_on(P.Ground(below=1), at=(0, 5))).to_wire()
+    scene(card(fill_color=HATCH).stand_on(P.Ground(below=1), at=(0, 5))).to_wire()
+
+
+def test_pictures_gradients_soft_edges_and_shadows_lie_and_lean() -> None:
+    pixels = np.zeros((4, 6, 4), np.uint8) + 255
+    for make in (lambda: card(fill_color=P.LinearGradient("#000000", "#ffffff")), lambda: card(fill_color=P.RadialGradient("#000000", "#ffffff")),
+                 lambda: P.ImageMobject(pixels), lambda: card().set_edge(.2), lambda: card().set_blur(.1), lambda: card().set_shadow(),
+                 lambda: P.VGroup(card(fill_color=P.LinearGradient("#000000", "#ffffff")), card().set_edge(.1))):
+        scene(make().lay_flat(below=1), make().lay_on(P.Ground(below=1)), make().at_distance(12).rotate(.5, axis=P.UP)).to_wire()
 
 
 def test_before_the_camera_has_moved_or_not_at_all() -> None:
@@ -390,9 +398,9 @@ def test_moves_of_the_frame_count_as_moves_of_the_camera() -> None:
 
 
 def test_what_a_layer_holds_is_looked_at_and_its_blend_is_that_of_the_whole() -> None:
-    painted = P.Layer(card(fill_color=P.LinearGradient("#000000", "#ffffff")))
-    with pytest.raises(DiagnosticError, match="only fills and strokes of one colour"):
-        painted.lay_flat(below=1)
+    hatched = P.Layer(card(fill_color=HATCH))
+    with pytest.raises(DiagnosticError, match="a shader's paint"):
+        hatched.lay_flat(below=1)
     shade = P.Layer(card(), blend="multiply").lay_flat(below=1)
     r = Record(scene(shade))
     held, node = shade.node, r.layer(shade)
@@ -558,8 +566,8 @@ def test_a_focus_pull_moves_no_camera_and_a_long_group_is_named_short() -> None:
     with pytest.raises(NotImplementedError, match="has moved"):
         card().at_distance(left=3, right=20)
     s.to_wire()
-    boards = P.VGroup(*(card() for _ in range(40)), card(fill_color=P.LinearGradient("#000000", "#ffffff")))
-    with pytest.raises(DiagnosticError, match=r"<VGroup of 41 things>, by <Rectangle> in it, is drawn with a gradient"):
+    boards = P.VGroup(*(card() for _ in range(40)), card(fill_color=HATCH))
+    with pytest.raises(DiagnosticError, match=r"<VGroup of 41 things>, by <Rectangle> in it, is drawn with a shader"):
         boards.lay_flat(below=1)
 
 

@@ -38,7 +38,7 @@ scene.play(door.animate.rotate(-80*P.DEGREES, axis=P.UP, about_edge=P.LEFT))
 - Everything is worked out as the film is compiled, from how the camera first stands, so its `fov`, `lens_shift` and place may be said after these words. The words that go by what is seen are refused once the camera has moved.
 - A plan keeps its coordinates: a group that is put round it takes it to its place. So does what stands `at=` a place.
 - `foot=` is the point of the drawing that touches the ground, `at=` a place of the ground's plan (agreed with `C2-shapes-svg` and `C3`: `P.Ground` becomes one class for these words and for the light on a drawn ground, with `below=` or a painter's `y, horizon=, eye=`).
-- Refused by name, each with what to write instead: a second axis of a card; a plan that tips over; one that is turned and walks aside; a card given its distance after a play that then turns; two feet; every paint but one colour, on a plane (`_NOT_YET`, one table, from which a line goes when the engine draws it).
+- Refused by name, each with what to write instead: a second axis of a card; a plan that tips over; one that is turned and walks aside; a card given its distance after a play that then turns; two feet; a shader's paint, and a part brighter than white, on a plane (`_NOT_YET`, one table, from which a line goes when the engine draws it).
 
 ## The record
 
