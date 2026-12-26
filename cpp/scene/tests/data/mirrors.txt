@@ -63,7 +63,7 @@
 # sees it, and the writer takes the rows there (EvaluatedNode::along, Writer::step).
 # C4: a frame is refused where the camera's frame has no width and height above 0 (frame_layers.h frame_size_fault, which
 # both use; writer.cpp run, worker.cpp describe_in).
-frame_snapshot.cpp	b084450903403f464a665b97f5ec2e1b
+frame_snapshot.cpp	7e92b2c367520210021f1c23d7e1034a
 # C7 (schema 65, varies.cpp written with it): a Footage's SampleTime is read as the shutter opens, as a shader's values are, and
 # by what shows it alone: an ImagePaint that shows one varies with its picture, in its slot where nothing sets its time.
 # C12 (schema 68, varies.cpp written with it): a step that sees outside its domain only what goes by the film's frame
@@ -74,7 +74,7 @@ static_path.cpp	7cd5ebe7f018f75409cd448ab5d724dd
 # C4 read (planes): the lens of a camera step (lens.h), which both writers take and compare alike;
 # a snapshot refuses a layer on a plane by name. A Seen or a PlaceIn read also waits for the turn of its layer's plane and
 # for the grounds that it lies on (layers_under), which varies.cpp has from the read graph.
-read_dependencies	00000000000000000000000000000000
+read_dependencies	ca45847ee084612d3dcd22d7a0e7aa42
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.
 progress_clip_varies	cc6e7060033d0c08750a2305370c3f0d

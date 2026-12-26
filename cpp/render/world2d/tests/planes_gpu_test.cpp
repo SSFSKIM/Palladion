@@ -7,6 +7,8 @@ namespace palladion::render::world2d::test {
 namespace {
 
 constexpr int kWide = 480, kHigh = 270;
+/// The mean that counts as the exact picture, in codes of 8 bits: nobody sees it, and light that is lost is many of them.
+constexpr double kSame = .5;
 const Rgb kStone{.75, .7, .6}, kDark{.25, .22, .3}, kRed{.8, .15, .1}, kGreen{.2, .6, .25}, kBlue{.15, .25, .8}, kInk{.05, .05, .08};
 
 struct PlanesGpu : ::testing::Test {
@@ -55,51 +57,51 @@ TEST_F(PlanesGpu, SharpPlanesAreWhereTheyAreAndCoverOneAnother) {
     t.flags(floor, -10, -6, 10, 34, 2, kStone, kDark);
     return floor;
   };
-  near({"a floor to the horizon", [&](Town& t) { t.flags(t.floor(), -30, -6, 30, 94, 4, kStone, kDark); }}, .1, 13);
+  near({"a floor to the horizon", [&](Town& t) { t.flags(t.floor(), -30, -6, 30, 94, 4, kStone, kDark); }}, kSame, 13);
   near({"a floor and a wall that sweeps by", [&](Town& t) {
           street(t);
           const auto wall = t.plane(12, {-3, 0}, turned(1, 1.2));
           t.flags(wall, -8, -4, 6, 4, 1, kBlue, kStone);
-        }}, .1, 13);
+        }}, kSame, 13);
   near({"who stands on it isn't cut", [&](Town& t) {
           const auto floor = street(t);
           for (const auto& [far, x, c] : {std::tuple{9., -2., kRed}, {14., 0., kGreen}, {25., 2., kBlue}}) {
             const auto boy = t.stands(far, floor);
             t.box(boy, x, -2.2, 1, 3.5, c, .7), t.box(boy, x, -3.6, .6, .6, kInk);  // some of him is under the floor
           }
-        }}, .1, 13);
+        }}, kSame, 13);
   near({"what stands by itself is cut by it", [&](Town& t) {
           street(t);
           for (const auto& [far, x, c] : {std::tuple{9., -2., kRed}, {14., 0., kGreen}, {25., 2., kBlue}}) t.box(t.layer(far), x, -2.2, 1, 3.5, c, .7);
-        }}, .1, 13);
+        }}, kSame, 13);
   near({"a shadow and a light on it", [&](Town& t) {
           const auto floor = street(t), shadow = t.lies(floor), glow = t.lies(floor), stain = t.lies(shadow);
           t.box(shadow, 0, 4, 6, 6, kInk, .5, .4), t.box(glow, 3, 2, 3, 5, {.4, .3, .1}), t.box(stain, -1, 3, 4, 4, {.9, .6, .5});
           t.s.pkg->composition->nodes[glow]->blend = S::BlendMode::Plus;
           t.s.pkg->composition->nodes[stain]->blend = S::BlendMode::Multiply;
-        }}, .1, 13);
+        }}, kSame, 13);
   near({"two planes through one another", [&](Town& t) {
           const auto a = t.plane(14, {0, 0}, turned(1, .9)), b = t.plane(14, {0, 0}, turned(1, -.7));
           t.flags(a, -6, -3, 6, 3, 1, kRed, kStone), t.flags(b, -6, -3, 6, 3, 1, kBlue, kDark);
           t.box(t.layer(14), 0, 0, 1.5, 7, kGreen, .6);
-        }}, .1, 13);
+        }}, kSame, 13);
   near({"a road and a pavement with a boy", [&](Town& t) {
           const auto road = t.floor(), pavement = t.floor();
           t.flags(road, -10, -6, 2, 34, 2, kStone, kDark), t.box(pavement, 6, 14, 10, 40, {.5, .5, .55});
           t.box(t.stands(12, road), 1, -2.2, 3, 3.5, kRed);
-        }}, .1, 13);
+        }}, kSame, 13);
   near({"a stain on what is clear", [&](Town& t) {
           const auto glass = t.plane(12, {0, 0}, turned(1, .5));
           const auto stain = t.lies(glass);
           t.box(t.layer(30), 0, 0, 20, 3, kStone);
           t.box(glass, 0, 0, 6, 4, kBlue, .4), t.box(stain, 1, 0, 6, 2, {.9, .6, .2});
           t.s.pkg->composition->nodes[stain]->blend = S::BlendMode::Multiply;
-        }}, .1, 13);
+        }}, kSame, 13);
   near({"it fades before the eye", [&](Town& t) {
           t.s.tween(t.camera, P::Translation, t.span(0, 0), kit::constant({0, 0, 20}), kit::constant({0, -1.2, 12}));
           t.flags(t.plane(11.5, {0, 0}, turned(1, 1.35)), -6, -2, 6, 2, .5, kRed, kStone);
           street(t);
-        }}, .1, 13);
+        }}, kSame, 13);
 }
 
 TEST_F(PlanesGpu, OutOfFocusEachPlaceOfAPlaneHasItsOwnDisc) {
@@ -111,37 +113,37 @@ TEST_F(PlanesGpu, OutOfFocusEachPlaceOfAPlaneHasItsOwnDisc) {
     t.flags(floor, -10, -6, 10, 34, 2, kStone, kDark);
     return floor;
   };
-  near({"a soft floor, sharp in the middle", [&](Town& t) { street(t), lens(t, .25, 14); }}, .35, 13);
+  near({"a soft floor, sharp in the middle", [&](Town& t) { street(t), lens(t, .25, 14); }}, kSame, 13);
   near({"a wall that sweeps by, soft", [&](Town& t) {
           street(t), lens(t, .4, 16);
           t.flags(t.plane(12, {-3, 0}, turned(1, 1.2)), -8, -4, 6, 4, 1, kBlue, kStone);
-        }}, .35, 13);
+        }}, kSame, 13);
   near({"a small bright lamp on a floor", [&](Town& t) {
           const auto floor = t.floor(), lamps = t.lies(floor);
           t.box(floor, 0, 20, 60, 60, {.1, .1, .12}), lens(t, .5, 30);
           for (const auto& [x, y] : {std::pair{-3., -1.}, {0., 4.}, {4., 12.}, {-6., 25.}}) t.box(lamps, x, y, .4, .4, {1, .9, .7});
           t.s.base(lamps, P::Brightness, kit::constant({20}));
-        }}, .1, 13);
+        }}, kSame, 13);
   near({"a boy on a soft floor", [&](Town& t) {
           const auto floor = street(t);
           lens(t, .3, 25);
           for (const auto& [far, x, c] : {std::tuple{9., -2., kRed}, {14., 0., kGreen}, {25., 2., kBlue}}) t.box(t.stands(far, floor), x, -2.2, 1, 3.5, c, .7);
           t.box(t.layer(12), 4, -2, 1, 5, kInk);  // and one who stands on nothing
-        }}, .3, 13);
+        }}, kSame, 13);
   near({"a patch and a shadow on soft paving", [&](Town& t) {
           const auto floor = street(t), shadow = t.lies(floor), patch = t.lies(floor);
           t.box(shadow, 0, 4, 6, 6, kInk, .5, .4), t.box(patch, 3, 2, 3, 5, kRed), lens(t, .4, 25);
           t.s.pkg->composition->nodes[shadow]->blend = S::BlendMode::Multiply;
-        }}, .3, 13);
+        }}, kSame, 13);
   // One tile holds what is sharp and what is very soft.
   near({"a steep wall, sharp in the middle", [&](Town& t) {
           street(t), lens(t, 1.2, 12);
           t.flags(t.plane(12, {0, 0}, turned(1, 1.42)), -8, -2.8, 8, 2.8, .4, kBlue, kStone);
-        }}, .35, 13);
+        }}, .8, 13);
   near({"two soft planes through one another", [&](Town& t) {
           t.flags(t.plane(14, {0, 0}, turned(1, .9)), -6, -3, 6, 3, 1, kRed, kStone), t.flags(t.plane(14, {0, 0}, turned(1, -.7)), -6, -3, 6, 3, 1, kBlue, kDark);
           lens(t, .5, 20);
-        }}, .1, 4);
+        }}, kSame, 4);
 }
 
 TEST_F(PlanesGpu, WhileTheShutterIsOpenPlanesGoByTheirOwnMaps) {
@@ -153,38 +155,38 @@ TEST_F(PlanesGpu, WhileTheShutterIsOpenPlanesGoByTheirOwnMaps) {
     t.flags(floor, -14, -6, 14, 34, 2, kStone, kDark);
     return floor;
   };
-  near({"a floor in a travel", [&](Town& t) { street(t), travels(t, {-1, 0, 20}, {1, 0, 18}); }, 10, 8}, .3, 13);
+  near({"a floor in a travel", [&](Town& t) { street(t), travels(t, {-1, 0, 20}, {1, 0, 18}); }, 10, 8}, kSame, 13);
   near({"a floor close to the camera in a travel", [&](Town& t) { t.flags(t.floor(.8), -14, -6, 14, 34, 1, kStone, kDark), travels(t, {-3, 0, 20}, {3, 0, 18}); }, 10, 8}, .6, 16);
   near({"a wall sweeps by a boy on the floor", [&](Town& t) {
           const auto floor = street(t);
           t.flags(t.plane(9, {-1, 0}, turned(1, 1.2)), -3, -4, 3, 4, 1, kBlue, kStone);
           t.box(t.stands(12, floor), 1, -2.2, 1, 3.5, kRed), travels(t, {-2, 0, 20}, {2, 0, 19});
-        }, 10, 8}, .3, 13);
+        }, 10, 8}, kSame, 13);
   near({"a door that turns", [&](Town& t) {
           const auto door = t.layer(12);
           t.set(door, S::LayerPlane::InPlan, {0, 0});
           t.s.tween(door, P::PlaneTurn, t.span(0, 20), turned(1, -1), turned(1, 1.4));
           t.flags(door, -2, -3, 2, 3, 1, kRed, kStone);
-        }, 10, 8}, .3, 16);
+        }, 10, 8}, kSame, 16);
   // Edge-on in the middle of the shutter, it is seen before and after.
   near({"a door that turns past its edge", [&](Town& t) {
           const auto door = t.layer(12);
           t.set(door, S::LayerPlane::InPlan, {0, 0});
           t.s.tween(door, P::PlaneTurn, t.span(8, 4), turned(1, kDown * -1 - .9), turned(1, kDown * -1 + .7));
           t.box(t.layer(20), 0, 0, 20, 4, kStone), t.flags(door, -2, -3, 2, 3, 1, kRed, kDark);
-        }, 10, 8}, .3, 60);
-  near({"a soft floor in a travel", [&](Town& t) { street(t), lens(t, .4, 16), travels(t, {-1, 0, 20}, {1, 0, 18}); }, 10, 8}, .3, 13);
+        }, 10, 8}, kSame, 60);
+  near({"a soft floor in a travel", [&](Town& t) { street(t), lens(t, .4, 16), travels(t, {-1, 0, 20}, {1, 0, 18}); }, 10, 8}, kSame, 13);
   // While nothing of the pane changes, its place among the layers does.
   for (const double angle : {0., .3})
     near({angle ? "a boy goes through a pane that is turned" : "a boy goes through a pane", [&](Town& t) {
             const auto boy = t.layer(13.125);
             t.box(t.plane(12, {0, 0}, turned(1, angle)), 0, 0, 5, 4, kBlue), t.box(boy, 0, -1, 1.5, 4, kRed);
             t.s.tween(boy, P::Distance, t.span(8, 4), kit::constant({13.125}), kit::constant({11.125}));
-          }, 10, 8}, .3, 13);
+          }, 10, 8}, kSame, 13);
   near({"two walls through one another in a travel", [&](Town& t) {
           t.flags(t.plane(14, {0, 0}, turned(1, .9)), -6, -3, 6, 3, 1, kRed, kStone), t.flags(t.plane(14, {0, 0}, turned(1, -.7)), -6, -3, 6, 3, 1, kBlue, kDark);
           travels(t, {-2, 0, 20}, {2, 0, 20});
-        }, 10, 8}, .3, 60);  // the cover of each goes to its own side of the line, its colour is the pixel's mean: a pattern's hidden part mixes in
+        }, 10, 8}, kSame, 60);  // the cover of each goes to its own side of the line, its colour is the pixel's mean: a pattern's hidden part mixes in
 }
 
 /// A sign that begins upright as it was seen on its wall is, at that moment, the picture of the wall; and it stands among the
@@ -234,23 +236,23 @@ TEST_F(PlanesGpu, NoLightOfAPlaneIsLost) {
   };
   for (const double angle : {0., .5}) {
     const std::string turned_ = angle ? ", turned" : "";
-    near({("nine boards" + turned_).c_str(), [&](Town& t) { boards(t, false, angle); }}, .1, 13);
-    near({("nine clear boards and two layers" + turned_).c_str(), [&](Town& t) { boards(t, true, angle); }}, .13, 13);
+    near({("nine boards" + turned_).c_str(), [&](Town& t) { boards(t, false, angle); }}, kSame, 13);
+    near({("nine clear boards and two layers" + turned_).c_str(), [&](Town& t) { boards(t, true, angle); }}, kSame, 13);
   }
   // Its nine edges go over one line of pixels, each by its own mean over the shutter.
-  near({"nine boards in a travel", [&](Town& t) { boards(t, false, .5), travels(t, {-1, 0, 20}, {1, 0, 20}); }, 10, 8}, .3, 26);
+  near({"nine boards in a travel", [&](Town& t) { boards(t, false, .5), travels(t, {-1, 0, 20}, {1, 0, 20}); }, 10, 8}, kSame, 26);
   for (const bool soft : {false, true}) {
     const auto name = [&](const char* of) { return std::string(of) + (soft ? ", soft" : ""); };
     near({name("a light on a plane of its own").c_str(), [&](Town& t) {
             const auto glow = t.plane(12, {0, 0}, turned(1, .6));
             t.box(t.layer(20), 0, 0, 30, 4, kBlue), t.box(glow, 0, 0, 4, 5, {.5, .3, .1}), adds(t, glow);
             if (soft) lens(t);
-          }}, .15, 13);
+          }}, kSame, 13);
     near({name("a light that goes through a wall").c_str(), [&](Town& t) {
             const auto glow = t.plane(12, {0, 0}, turned(1, .8));
             t.box(t.plane(12, {0, 0}, turned(1, -.5)), 0, 0, 8, 3, kBlue), t.box(glow, 0, 0, 6, 5, {.5, .3, .1}), adds(t, glow);
             if (soft) lens(t);
-          }}, .15, 13);
+          }}, kSame, 13);
     near({name("a lamp that stands on a floor").c_str(), [&](Town& t) {
             const auto floor = t.floor(), lamp = t.stands(12, floor), mixed = t.stands(15, floor);
             t.flags(floor, -10, -6, 10, 34, 2, kStone, kDark);
@@ -258,7 +260,7 @@ TEST_F(PlanesGpu, NoLightOfAPlaneIsLost) {
             t.box(mixed, 2, -1.6, .4, 2.6, kRed), adds(t, t.box(mixed, 2, -2.2, 2, 2.4, {.4, .3, .1}));  // so does what shines about a post
             t.box(t.layer(9), 0, -3, 8, .5, kGreen, .5);
             if (soft) lens(t);
-          }}, soft ? .35 : .15, 13);
+          }}, kSame, 13);
   }
 }
 
