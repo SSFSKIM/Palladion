@@ -1468,6 +1468,10 @@ class Figure(Hands, Posable, SpaceHandle):
             told.setdefault(_LIDS, 0.0)
         goes_along = {w[1] for _, w in told if isinstance(w, tuple) and w[0] == "along"}
         goals = {g: self._place(g, t, g in goes_along) for g in dict.fromkeys(_goals(told)) if not isinstance(g.at, str)}
+        seats = tuple(dict.fromkeys(n for n in (getattr(g.at.of, "node", None) for (part, w) in told if part == "hips" and isinstance(w, tuple) and w[0] == "on" and isinstance((g := w[1]).at, Follows)) if n is not None and _has_skin(n)))
+        for n in self._itself.node.children:
+            if n.__dict__.get("cloth") is not None:
+                n.cloth.met = seats
         alive = self.alive.node.read("value", 0)
         lines = [{n: v.node.read("value", 0) for (h, k, n), v in self._lines.items() if (h, k) == track} for track in dict.fromkeys((h, k) for h, k, _ in self._lines)]
         if _moves(self.alive) or fold(self.alive.node.base("value")[0]) != 0:
@@ -1685,6 +1689,10 @@ def _length(v):
 
 def _moves(value: ValueTracker) -> bool:
     return "_moves" in value.__dict__ or isinstance(fold(value.node.base("value")[0]), X.Expr)
+
+
+def _has_skin(node) -> bool:
+    return isinstance(node, Surface) or any(map(_has_skin, node.children))
 
 
 def _goals(controls) -> list:

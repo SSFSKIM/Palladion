@@ -39,7 +39,7 @@ JobReply bake_job(const JobRequest& q) {
   std::vector<Work> all;
   bool ok = false;
   sim::Progress sum;
-  std::string device;
+  std::string device, busy;
   if (q.roots.blobs.empty()) throw JobError("bake was given no blob store to put its samples in");
   const std::shared_ptr<const ir::Blobs> blobs = blobs_at(q.roots.blobs);
   const OpenedPackages::Package package = opened_packages().open(resolve(q, r.package(), "package"), d);
@@ -50,7 +50,11 @@ JobReply bake_job(const JobRequest& q) {
     if (ok)
       for (BakeRun& run : runs) {
         Work w{std::move(run), nullptr, nullptr};
-        w.list = std::make_unique<sim::List>(q.roots.blobs, w.run.names->names[0]);
+        w.list = list_of(q.roots.blobs, w.run.names->names[0], *package->container().package()->composition()->nodes()->Get(w.run.state.node), w.run.state.called, d);
+        if (!w.list) {
+          ok = false;
+          continue;
+        }
         w.reached = w.list->reach(*w.run.names);
         const std::int64_t past = std::max<std::int64_t>(own_until(*evaluator, *package->container().package()->composition(), w.run.gives[0], r.until()) - w.run.state.begin, 0);
         const std::int64_t samples = past / w.run.state.step + (past % w.run.state.step != 0);  // the one after a time between two too
@@ -82,8 +86,11 @@ JobReply bake_job(const JobRequest& q) {
         if (!next->runner) next->runner = std::make_unique<sim::Runner>(*next->run.plan, *next->run.names, sim::Store{q.roots.blobs}, on.name);
         const sim::Progress p = next->runner->run(*next->list, &on.device, leave, std::min(turn, next->until));
         sum.worked_out += p.worked_out, sum.repeated += p.repeated, sum.differed += p.differed;
-        next->reached = p.reached;
-        if (!p.worked_out) break;  // asked to leave
+        next->reached = p.reached;  // also by others who had been at work on it
+        if (p.waited) {  // asked to leave before they were done
+          busy = next->run.state.called;
+          break;
+        }
       } catch (const std::runtime_error& e) {
         next->failed = true, ok = false;
         next->reached = next->list->reach(*next->run.names);
@@ -102,6 +109,7 @@ JobReply bake_job(const JobRequest& q) {
     }
     std::string said;
     for (const Work& w : all) said += (said.empty() ? "" : ", ") + w.run.state.called + " " + std::to_string(w.reached) + "/" + std::to_string(w.run.plan->moments() + 1);
+    if (!busy.empty()) said += "; another daemon is at work on " + busy;
     std::fprintf(stderr, "palladiond: bake: %s; %u steps in %.2f s\n", said.c_str(), sum.worked_out, since());
   }
 
@@ -114,13 +122,13 @@ JobReply bake_job(const JobRequest& q) {
   }
   const auto oc = outcome(fbb, ok, d);
   const auto progress = progress_of(fbb, states);
-  const auto on = fbb.CreateString(device);
+  const auto on = fbb.CreateString(device), waits = fbb.CreateString(busy);
   W::BakeReplyBuilder b(fbb);
   b.add_outcome(oc);
   b.add_bakes(progress);
   b.add_whole(ok && std::ranges::none_of(all, behind));
   b.add_worked_out(sum.worked_out), b.add_repeated(sum.repeated), b.add_differed(sum.differed);
-  b.add_device(on);
+  b.add_device(on), b.add_waits_for(waits);
   b.add_job_seconds(seconds_since(began));
   return reply_of(fbb, b.Finish());
 }

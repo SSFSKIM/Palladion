@@ -4,7 +4,7 @@ samples are. Here a scene's cloths and smokes become what a package says of them
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -80,6 +80,7 @@ class Cloth:
     pins: list[Pin] = field(default_factory=list)
     draft: bool = False  # its points lie further apart than its fabric asks, for a quick look
     touches: tuple[Node, ...] = ()  # what it can't go through: every surface of each
+    met: tuple[Node, ...] = ()  # and what whoever wears it is told to sit on
     faces: np.ndarray | None = None  # n x 3, of the author's points
     area: float = 0.0  # m2
     apart: bool = False  # no flat piece makes it: `pattern` has each triangle by itself
@@ -99,6 +100,11 @@ class Vent(Tracker):
     def __init__(self, *, form: str = "disc", size=(1.0, 1.0, 1.0), unrest: float = .25, of: tuple[Node, ...] | None = None, **kw):
         super().__init__(**kw)
         self.form, self.size, self.unrest, self.of = self.FORMS[form], tuple(map(float, size)), float(unrest), of
+
+
+def among(said: Cloth | Smoke, made: dict) -> Cloth | Smoke:
+    """The same of a copy: what was copied with it, `made` by the original's id, is what it touches."""
+    return replace(said, touches=tuple(made.get(id(q), q) for q in said.touches))
 
 
 @dataclass(frozen=True)
@@ -217,7 +223,7 @@ def write(emitter, n: Tracker) -> tuple[int, int]:
     cloth = isinstance(n.gives, Surface)
     said = n.gives.cloth if cloth else n.gives.smoke
     solver = (_cloth if cloth else _smoke)(emitter, n, read)
-    for q in _skins(emitter, n.gives, said.touches, "touches"):
+    for q in _skins(emitter, n.gives, (*said.touches, *said.met) if cloth else said.touches, "touches"):
         fb.BakeBodyStart(b)
         fb.BakeBodyAddNode(b, emitter.node_index[id(q)])
         read(fb.BakeInput.BakeBody, fb.BakeBodyEnd(b))

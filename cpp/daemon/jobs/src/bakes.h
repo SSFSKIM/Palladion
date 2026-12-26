@@ -30,6 +30,9 @@ bool bake_runs(const schema::ScenePackage& package, const ir::Container& contain
 /// Node.own_time), which a run goes along with: a cloth in one that goes slowly moves slowly.
 std::int64_t own_until(const eval::SceneEvaluator& evaluator, const schema::Composition& composition, std::uint32_t node, std::int64_t flicks);
 
+/// The store's list of a start; none, and BAKE_FAILED at the run's node, where it is there and can't be read.
+std::unique_ptr<sim::List> list_of(const std::filesystem::path& blob_root, const ir::Hash& start, const schema::Node& run, const std::string& called, ir::Diagnostics& diagnostics);
+
 /// Puts into the package what the store has of each run, and says so in its Bake. Nothing to do, not even closing the package,
 /// without one. A run's name hangs on what the script says and not on what is worked out, so it is the same in every build.
 bool bakes_stage(ir::PackageBuild& build, const std::filesystem::path& blob_root, ir::Diagnostics& diagnostics, std::vector<BakeState>* states);

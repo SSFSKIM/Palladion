@@ -4,6 +4,7 @@ through a real daemon (the build job opens no device), with its diagnostics at f
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import shutil
@@ -289,9 +290,11 @@ def test_a_failed_job_is_a_job_error_not_an_unreachable_daemon(tmp_path, monkeyp
     assert "the job threw" in json.loads((out / "report.json").read_text())["job_error"]
 
 
-@pytest.mark.parametrize("until, needed", [(None, 49), (Fraction(1), 25), (Fraction(3, 100), 2), (Fraction(9), 49)])
-def test_a_simulation_is_worked_out_as_far_as_it_is_needed_and_then_taken_in(tmp_path, monkeypatch, capsys, until, needed):
-    """By an engine that works out twenty steps a job and has three samples to begin with, of 49 at 24 a second."""
+@pytest.mark.parametrize("until, needed, pace", [(None, 49, 1), (Fraction(1), 25, 1), (Fraction(3, 100), 2, 1), (Fraction(9), 49, 1),
+                                                 (Fraction(1, 24), 3, 2), (Fraction(1, 12), 5, 2), (Fraction(1), 49, 2), (Fraction(1, 24), 2, .5)])
+def test_a_simulation_is_worked_out_as_far_as_it_is_needed_and_then_taken_in(tmp_path, monkeypatch, capsys, until, needed, pace):
+    """By an engine that works out twenty steps a job and has three samples to begin with, of 49 at 24 a second. In a layer that goes `pace`
+    times as fast only the engine knows how far that is, and is asked."""
     run = runner.Runner(out=tmp_path, stem="scene", project=tmp_path)
     run.package_hash = "0" * 64
     state = {"done": 3, "bakes": 0, "builds": 0}
@@ -299,15 +302,15 @@ def test_a_simulation_is_worked_out_as_far_as_it_is_needed_and_then_taken_in(tmp
     def build(wire, package, *, show, watched):
         state["builds"] += 1
         run.report["jobs"].append({"job": "build", "bakes": [
-            {"node": 4, "called": "Cloth", "done": state["done"], "of": 49, "begin": 0, "step": runner._FLICKS // 24}]})
+            {"node": 4, "called": "Cloth", "done": state["done"], "of": 49, "begin": 0, "step": runner._FLICKS // 24, "own_time": pace != 1}]})
         return True
 
     def job(name, payload, resources=(), reply_root="", deadline=None):
         q = runner.J.BakeRequest.GetRootAs(payload, 0)
         assert (name, q.PackageHash()) == ("bake", run.package_hash.encode())
-        last = 49 if until is None else min(49, -(-q.Until() * 24 // runner._FLICKS) + 1)
+        last = 49 if until is None else min(49, math.ceil(q.Until() * 24 * pace / runner._FLICKS) + 1)
         state["bakes"] += 1
-        state["done"] = min(state["done"] + 20, last)
+        state["done"] = max(state["done"], min(state["done"] + 20, last))
         b = flatbuffers.Builder(256)
         called, device = b.CreateString("Cloth"), b.CreateString("a card")
         runner.J.BakeProgressStart(b)
@@ -315,6 +318,7 @@ def test_a_simulation_is_worked_out_as_far_as_it_is_needed_and_then_taken_in(tmp
         runner.J.BakeProgressAddDone(b, state["done"])
         runner.J.BakeProgressAddOf(b, 49)
         runner.J.BakeProgressAddStep(b, runner._FLICKS // 24)
+        runner.J.BakeProgressAddOwnTime(b, pace != 1)
         one = runner.J.BakeProgressEnd(b)
         runner.J.BakeReplyStartBakesVector(b, 1)
         b.PrependUOffsetTRelative(one)
@@ -333,4 +337,5 @@ def test_a_simulation_is_worked_out_as_far_as_it_is_needed_and_then_taken_in(tmp
     monkeypatch.setattr(run, "_build", build)
     monkeypatch.setattr(run, "_job", job)
     assert run.build(b"", tmp_path / "scene.pldn", until=until)
-    assert state == {"done": max(needed, 3), "bakes": 0 if needed <= 3 else -(-(needed - 3) // 20), "builds": 1 + (needed > 3)}
+    asked = pace != 1
+    assert state == {"done": max(needed, 3), "bakes": max(-(-(needed - 3) // 20), int(asked)), "builds": 1 + (needed > 3)}

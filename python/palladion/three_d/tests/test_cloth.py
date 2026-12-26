@@ -209,6 +209,19 @@ def test_a_copy_is_a_cloth_of_its_own():
     assert sorted(h.With() for h in held) == sorted([poles[0], poles[0], poles[1]])  # what was copied with it is what it goes along with
 
 
+def test_a_copy_touches_what_was_copied_with_it():
+    scene = P.Scene(fps=24)
+    table, floor = P.Cylinder(radius=.4, height=.1), P.Box()
+    laid = P.Group(table, P.Cloth(width=1, depth=1, spacing=.1, touches=[table, floor]).shift(P.OUT))
+    scene.add(floor, laid, laid.copy().shift(3 * P.RIGHT))
+    scene.wait(1)
+    p = Package(scene)
+    tables = [i for i, n in enumerate(p.nodes) if n.TypeName() == b"Cylinder"]
+    boxes = [i for i, n in enumerate(p.nodes) if n.TypeName() == b"Box"]
+    on = [[r.Node() for r in p.reads(p.of("Bake", k)[1]) if isinstance(r, fb.BakeBody)] for k in range(2)]
+    assert sorted(on) == [[tables[0], boxes[0]], [tables[1], boxes[0]]]
+
+
 @pytest.mark.parametrize("shape, area, rims", [
     (lambda: P.Circle(radius=1), np.pi, 1), (lambda: P.Annulus(.25, 1), np.pi * (1 - .0625), 2), (lambda: P.Polygon((0, 0, 0), (2, 0, 0), (0, 1, 0)), 1, 1)])
 def test_a_drawn_shape_is_a_cut_with_its_curves_and_holes(shape, area, rims):
@@ -258,6 +271,8 @@ def test_what_holds_it_is_an_edge_a_corner_or_a_place():
     (lambda: P.Cloth(width=1, height=1, hem=-1), "metres, a number not below 0"),
     (lambda: P.Cloth(width=1, height=1, inertia=2), "from 0 to 1"),
     (lambda: P.Cloth(width=1, height=1).pin(P.LEFT, slack=-1), "not below 0"),
+    (lambda: P.Cloth(width=1, height=1, pinned=(P.LEFT, P.Group(P.Box()))), "Name the one of its members that holds it"),
+    (lambda: P.Cloth(width=1, height=1).pin(P.LEFT, to=P.Group(P.Box())), "a group has no place of its own"),
     (lambda: P.Wind((1, 2, 3, 4)), "three numbers"),
     (lambda: P.Wind(lumps=0), "a number above 0"),
 ])

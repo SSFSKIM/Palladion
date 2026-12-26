@@ -326,6 +326,31 @@ def garment(P: np.ndarray, F: np.ndarray, uv: np.ndarray, spacing: float, body: 
     return Garment(e.points, e.faces, corner, flat, held, F[e.on[held]], e.share[held], far[held], rim[sewn], _area(e.points, e.faces))
 
 
+def _come_out(g: Garment, bodies: list, by: float = .002) -> None:
+    """Has a garment begin outside of what it meets: a point that lies in there at rest goes to the nearest place of the skin and a little further. What it is
+    cut from stays as it was."""
+    P, sewn = g.points.copy(), np.zeros(len(g.points), bool)
+    sewn[g.held[g.far == 0]] = True
+    for _ in range(3):
+        moved = 0
+        for Q, T in bodies:
+            if not (((P > Q.min(0)) & (P < Q.max(0))).all(1) & ~sewn).any():
+                continue
+            N = np.zeros_like(Q)
+            across = np.cross(Q[T[:, 1]] - Q[T[:, 0]], Q[T[:, 2]] - Q[T[:, 0]])
+            for k in range(3):
+                np.add.at(N, T[:, k], across)
+            on, share = Onto(Q, T, .01)(P)
+            at, out = (share[..., None] * Q[T[on]]).sum(1), _unit((share[..., None] * _unit(N)[T[on]]).sum(1))
+            high = ((P - at) * out).sum(1)
+            inside = (high < by) & (np.linalg.norm(P - at, axis=1) < .08) & ~sewn
+            P[inside] = (at + by * out)[inside]
+            moved += int(inside.sum())
+        if not moved:
+            break
+    g.points = P
+
+
 def _area(P, F) -> float:
     return float(np.linalg.norm(np.cross(P[F[:, 1]] - P[F[:, 0]], P[F[:, 2]] - P[F[:, 0]]), axis=1).sum() / 2)
 
@@ -548,7 +573,9 @@ def dressed(plain, name: str, says: dict, spaced, meshes) -> Worn:
         start = np.cumsum([0, *(len(q) for q, *_ in holds)])
         held = [np.ones(len(T), bool) if by is None else by[T].max(1) < .5 for _, T, by in holds]
         body = np.concatenate([q for q, *_ in holds]), np.concatenate([T + a for (_, T, _), a in zip(holds, start)]), np.concatenate(held)
-    return Worn(name, mesh, keep, garment(P, F[cut], uv[cut], spacing, body, waist), guide, meets, unseen, draft)
+    cloth = garment(P, F[cut], uv[cut], spacing, body, waist)
+    _come_out(cloth, [_as_it_stands(file, n, by)[:2] for n, own, by in meets if own is None])
+    return Worn(name, mesh, keep, cloth, guide, meets, unseen, draft)
 
 
 def put_on(node, worn: Worn, bent, says: dict) -> None:

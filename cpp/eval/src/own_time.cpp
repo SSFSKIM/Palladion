@@ -602,6 +602,12 @@ bool SceneEvaluator::Impl::memos_hold(ir::Diagnostics& d) const {
   return false;
 }
 
+bool SceneEvaluator::stands_still(std::uint32_t node) const {
+  for (std::int32_t m = std::int32_t(node); m >= 0; m = impl_->nodes[std::size_t(m)].parent)
+    if (!placed_still(*impl_, std::uint32_t(m))) return false;
+  return true;
+}
+
 bool SceneEvaluator::own_times_hold(ir::Diagnostics& d) const {
   const Impl& e = *impl_;
   if (e.domains.empty()) return true;

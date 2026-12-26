@@ -149,20 +149,31 @@ std::optional<Entry> entry_of(std::span<const std::uint8_t> bytes) {
 List::List(const fs::path& blobs, const ir::Hash& start) {
   const std::string hex = start.hex();
   file_ = blobs / "runs" / hex.substr(0, 2) / hex;
-  read();
+  const int fd = ::open(file_.c_str(), O_RDONLY | O_CLOEXEC);
+  if (fd < 0 && errno == ENOENT) return;  // nobody has worked on it
+  if (fd < 0) failed("opening", file_);
+  const File f{fd};
+  read(fd);
 }
 
-void List::read() {
-  std::ifstream in(file_, std::ios::binary | std::ios::ate);
-  if (!in) return;
-  const std::uint64_t size = std::uint64_t(in.tellg());
-  if (size <= good_) return;
+void List::read(int fd) {
+  struct stat st {};
+  if (::fstat(fd, &st) != 0) failed("reading", file_);
+  const std::uint64_t size = std::uint64_t(st.st_size);
+  if (size < good_) good_ = 0, entries_.clear();  // somebody has emptied the store
   Bytes all(size - good_);
-  in.seekg(std::streamoff(good_));
-  if (!in.read(reinterpret_cast<char*>(all.data()), std::streamsize(all.size()))) return;
-  std::span<const std::uint8_t> rest = all;
+  std::size_t there = 0;
+  while (there < all.size()) {
+    const ssize_t n = ::pread(fd, all.data() + there, all.size() - there, off_t(good_ + there));
+    if (n < 0 && errno == EINTR) continue;
+    if (n < 0) failed("reading", file_);
+    if (n == 0) break;  // a record that was cut short has gone meanwhile
+    there += std::size_t(n);
+  }
+  std::span<const std::uint8_t> rest(all.data(), there);
   if (good_ == 0) {
-    if (rest.size() < sizeof kMagic || std::memcmp(rest.data(), kMagic, sizeof kMagic) != 0) return;
+    if (!rest.empty() && std::memcmp(rest.data(), kMagic, std::min(rest.size(), sizeof kMagic)) != 0) throw std::runtime_error("reading " + file_.string() + ": it is no list of a run");
+    if (rest.size() < sizeof kMagic) return;
     rest = rest.subspan(sizeof kMagic), good_ = sizeof kMagic;
   }
   while (rest.size() >= 8) {
@@ -173,10 +184,18 @@ void List::read() {
     std::memcpy(&is, ir::blake3(record).bytes.data(), 4);
     std::optional<Entry> e = is == check ? entry_of(record) : std::nullopt;
     if (!e) break;
-    const ir::Hash name = e->name;
-    entries_.insert_or_assign(name, std::move(*e));
+    take(std::move(*e));
     rest = rest.subspan(8 + bytes), good_ += 8 + bytes;
   }
+}
+
+bool List::take(Entry e) {
+  const auto [at, fresh] = entries_.try_emplace(e.name, e);
+  if (fresh) return true;
+  Entry& is = at->second;
+  if (is.kept_size || !e.kept_size || is.samples != e.samples) return false;
+  is.kept = e.kept, is.kept_size = e.kept_size;
+  return true;
 }
 
 const Entry* List::find(const ir::Hash& name) const {
@@ -190,13 +209,50 @@ std::uint32_t List::reach(const Names& names) const {
   return n;
 }
 
-void List::add(const Entry& entry) {
+bool List::hold(const Stop& stop) {
+  if (held_ >= 0) return true;
   std::error_code ec;
   fs::create_directories(file_.parent_path(), ec);
-  const File f{::open(file_.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644)};
-  if (f.fd < 0) failed("opening", file_);
-  if (::flock(f.fd, LOCK_EX) != 0) failed("locking", file_);
-  read();  // what another process has added meanwhile
+  const int fd = ::open(file_.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+  if (fd < 0) failed("opening", file_);
+  held_ = fd;
+  while (::flock(fd, LOCK_EX | LOCK_NB) != 0) {
+    if (errno != EWOULDBLOCK && errno != EINTR) {
+      const int error = errno;
+      release(), errno = error;
+      failed("locking", file_);
+    }
+    if (stop && stop()) {
+      release();
+      return false;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+  try {
+    read(fd);
+  } catch (...) {
+    release();
+    throw;
+  }
+  return true;
+}
+void List::release() {
+  if (held_ >= 0) ::close(held_);  // and with it the lock
+  held_ = -1;
+}
+
+void List::add(const Entry& entry) {
+  if (held_ < 0) {
+    hold({});
+    try {
+      add(entry);
+    } catch (...) {
+      release();
+      throw;
+    }
+    return release();
+  }
+  if (!take(entry)) return;
   Writer w;
   if (good_ == 0) w.out.insert(w.out.end(), kMagic, kMagic + sizeof kMagic);
   const Bytes record = written(entry);
@@ -204,15 +260,14 @@ void List::add(const Entry& entry) {
   std::memcpy(&check, ir::blake3(record).bytes.data(), 4);
   w.put(std::uint32_t(record.size())), w.put(check);
   w.out.insert(w.out.end(), record.begin(), record.end());
-  if (::ftruncate(f.fd, off_t(good_)) != 0) failed("shortening", file_);  // a record that was cut short
+  if (::ftruncate(held_, off_t(good_)) != 0) failed("shortening", file_);  // a record that was cut short: all before it has been read
   for (std::size_t at = 0; at < w.out.size();) {
-    const ssize_t n = ::pwrite(f.fd, w.out.data() + at, w.out.size() - at, off_t(good_ + at));
+    const ssize_t n = ::pwrite(held_, w.out.data() + at, w.out.size() - at, off_t(good_ + at));
     if (n < 0 && errno == EINTR) continue;
     if (n <= 0) failed("writing", file_);
     at += std::size_t(n);
   }
   good_ += w.out.size();
-  entries_.insert_or_assign(entry.name, entry);
 }
 
 // ---- the loop
@@ -282,20 +337,29 @@ Progress Runner::run(List& list, gpu::Device* card, const Stop& stop, std::uint3
   using Clock = std::chrono::steady_clock;
   Progress out;
   const std::uint32_t last = std::min(plan_.moments(), until), second = std::max(plan_.a_second, 1u), often = plan_.keeps ? plan_.keeps : std::max(second / 2, 1u);
-  out.reached = list.reach(names_);
-  out.whole = out.reached > plan_.moments();
-  if (out.reached > last) return out;
-  if (!solver_) solver_ = plan_.solver(card), solver_->begin(), at_ = 0;
+  const auto look = [&] {
+    out.reached = list.reach(names_);
+    out.whole = out.reached > plan_.moments();
+    return out.reached > last;
+  };
+  if (look()) return out;
+  struct Held {  // until the last record is written, whichever way this ends
+    List& list;
+    ~Held() { list.release(); }
+  } held{list};
+  if (!list.hold(stop)) return out.waited = true, look(), out;
+  if (look()) return out;  // somebody else has been at work on it meanwhile
+  if (!solver_) solver_ = plan_.solver(card), solver_->begin(), at_ = -1;
 
   // Where the solver goes on from: where it stands, or the last state before the list's end that is kept.
-  const std::uint32_t end = out.reached == 0 ? 0 : out.reached - 1;  // the last moment there is
-  if (out.reached > 0 && at_ != end) {
-    std::uint32_t from = 0;
+  const std::int64_t end = std::int64_t(out.reached) - 1;  // the last moment there is
+  if (at_ != end) {
+    std::int64_t from = 0;
     std::optional<Bytes> kept;
-    for (std::uint32_t n = end; n > 0 && !kept && n != at_; --n)
-      if (const Entry& e = *list.find(names_.names[n]); e.kept_size) kept = store_.get(e.kept, e.kept_size), from = n;
+    for (std::int64_t n = end; n >= 0 && !kept && n != at_; --n)
+      if (const Entry& e = *list.find(names_.names[std::size_t(n)]); e.kept_size) kept = store_.get(e.kept, e.kept_size), from = n;
     if (kept) solver_->restore(*kept), at_ = from;
-    else if (at_ > end) solver_->begin(), at_ = 0;
+    else if (at_ > end) solver_->begin(), at_ = -1;
   }
 
   // How many moments in a row, up to the one before n, had the samples of the one before them and were given the same.
@@ -312,13 +376,13 @@ Progress Runner::run(List& list, gpu::Device* card, const Stop& stop, std::uint3
 
   // No solver runs where all has lain still for a second.
   std::vector<Entry::Sample> samples;
-  if (at_ > 0) samples = list.find(names_.names[at_])->samples;
+  if (at_ >= 0) samples = list.find(names_.names[std::size_t(at_)])->samples;
 
   // What follows the kept state is worked out a second time and compared: a test of the solver that costs nothing more.
   while (at_ < end) {
-    const std::uint32_t n = at_ + 1;
+    const std::uint32_t n = std::uint32_t(at_ + 1);
     if (still_at(n) < second || !rested(n)) {
-      solver_->step(plan_.given(n), {});
+      if (n > 0) solver_->step(plan_.given(n), {});
       if (n >= plan_.settle) {
         const std::vector<Block> blocks = solver_->samples();
         const Entry& e = *list.find(names_.names[n]);
@@ -330,15 +394,15 @@ Progress Runner::run(List& list, gpu::Device* card, const Stop& stop, std::uint3
           }
         }
       }
-      ++out.repeated;
+      out.repeated += n > 0;
     }
     samples = list.find(names_.names[n])->samples;
     at_ = n;
   }
 
   // From here on `behind` alone reads and writes the list, and what the last samples were.
+  std::vector<Entry::Sample> now = samples;  // which it writes to until it is gone
   Behind behind;
-  std::vector<Entry::Sample> now = samples;
   const auto note = [&](Entry e, std::vector<Block> blocks, Bytes state) {
     behind.then([this, &list, &now, first = plan_.settle, e = std::move(e), blocks = std::move(blocks), state = std::move(state)]() mutable {
       now.resize(std::max(now.size(), blocks.size()));
@@ -350,7 +414,7 @@ Progress Runner::run(List& list, gpu::Device* card, const Stop& stop, std::uint3
     });
   };
   std::uint32_t still = out.reached == 0 ? 0 : still_at(out.reached), since = 0;
-  bool kept_here = out.reached > 0 && list.find(names_.names[end])->kept_size;
+  bool kept_here = out.reached > 0 && list.find(names_.names[std::size_t(end)])->kept_size;
   for (std::uint32_t n = out.reached; n <= last; ++n) {
     const Stop leave = out.worked_out ? stop : Stop{};  // each call gets somewhere, however short its time
     if (leave && leave()) break;
