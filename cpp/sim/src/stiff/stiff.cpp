@@ -1,0 +1,604 @@
+// Stiff bodies' run: its name, and its steps on the card. How they are solved, and why so: the study's page (stiff.h).
+#include "palladion/sim/stiff.h"
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <cstring>
+#include <stdexcept>
+#include <string>
+#include <tuple>
+#include <utility>
+
+#include "../cloth/card.h"
+#include "palladion/shaders/pld_sim_shaders.h"
+#include "palladion/sim/solver_text.h"
+#include "record.h"
+#include "solid.h"
+
+namespace palladion::sim {
+namespace {
+
+using namespace stiff;
+
+constexpr double kPeriod = 1. / 600;      // seconds: how often it is asked who comes near whom
+constexpr std::uint32_t kSmall = 10;      // small steps of a period at least
+constexpr std::uint32_t kFinest = 6;      // how often they are halved at most
+constexpr std::uint32_t kEasy = 12;       // periods that went easily, after which they are tried twice as long
+constexpr float kAllow = 1;               // the fastest swing times the small step's length, squared
+constexpr std::uint32_t kAnyPairs = 1u << 23, kAnyHits = 1u << 23;
+constexpr double kFastest = 2000;         // metres a second
+constexpr std::uint32_t kNumbers = 13;    // of a body in a sample
+constexpr std::uint32_t kMostBodies = 65535;
+
+using Q4 = std::array<double, 4>;  // w x y z
+using V = std::array<double, 3>;
+Q4 times(const Q4& a, const Q4& b) {
+  return {a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3], a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2], a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1], a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0]};
+}
+Q4 back(const Q4& a) { return {a[0], -a[1], -a[2], -a[3]}; }
+Q4 whole(const Q4& a) {
+  const double l = std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2] + a[3] * a[3]);
+  return l > 0 && std::isfinite(l) ? Q4{a[0] / l, a[1] / l, a[2] / l, a[3] / l} : Q4{1, 0, 0, 0};
+}
+V turned(const Q4& q, const V& v) {
+  const Q4 r = times(times(q, {0, v[0], v[1], v[2]}), back(q));
+  return {r[1], r[2], r[3]};
+}
+V cross(const V& a, const V& b) { return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; }
+/// What takes a space whose axes are these rows to the one that they are told in.
+Q4 turn_of(const std::array<std::array<double, 3>, 3>& r) {
+  // of its transpose, whose columns the rows are
+  const double t = r[0][0] + r[1][1] + r[2][2];
+  if (t > 0) return whole({t + 1, r[1][2] - r[2][1], r[2][0] - r[0][2], r[0][1] - r[1][0]});
+  const std::size_t i = r[0][0] >= r[1][1] && r[0][0] >= r[2][2] ? 0 : r[1][1] >= r[2][2] ? 1 : 2, j = (i + 1) % 3, k = (i + 2) % 3;
+  Q4 q{};
+  q[1 + i] = 1 + r[i][i] - r[j][j] - r[k][k], q[1 + j] = r[i][j] + r[j][i], q[1 + k] = r[i][k] + r[k][i], q[0] = r[j][k] - r[k][j];
+  return whole(q);
+}
+
+// ---- What holds for the whole run -----------------------------------------------------------------------------------
+
+struct Fixed {
+  Stiff stiff;
+  std::vector<Solid> solids;
+  std::vector<Q4> axes;            // of each shape, what takes its main axes to its own space
+  std::vector<Motion> start;       // of each body
+  Bytes constant;
+  struct {
+    std::uint64_t body, shapes, parts, grids;
+  } at{};
+  std::uint32_t periods = 1;       // of a step
+  std::uint32_t tries = 0;
+};
+
+template <class T>
+std::uint64_t put(Bytes& out, const std::vector<T>& v) {
+  out.resize((out.size() + 255) / 256 * 256);
+  const std::uint64_t at = out.size();
+  const auto* p = reinterpret_cast<const std::uint8_t*>(v.data());
+  out.insert(out.end(), p, p + v.size() * sizeof(T));
+  out.resize(std::max<std::uint64_t>(out.size(), at + 16));
+  return at;
+}
+
+struct State {  // of a body, by its main axes
+  V x, v, w;    // w along the run's axes
+  Q4 q;
+};
+State state_of(const Fixed& f, std::uint32_t body, const StiffPose& p, const StiffSpeed& s) {
+  const std::uint32_t shape = f.stiff.bodies[body].shape;
+  const Q4 turn = whole({p.turn[0], p.turn[1], p.turn[2], p.turn[3]});
+  const V arm = turned(turn, f.solids[shape].middle), spin{s.spin[0], s.spin[1], s.spin[2]}, c = cross(spin, arm);
+  return {{p.place[0] + arm[0], p.place[1] + arm[1], p.place[2] + arm[2]}, {s.speed[0] + c[0], s.speed[1] + c[1], s.speed[2] + c[2]}, spin, times(turn, f.axes[shape])};
+}
+V3 f3(const V& v) { return {float(v[0]), float(v[1]), float(v[2])}; }
+std::array<float, 4> f4(const Q4& v) { return {float(v[0]), float(v[1]), float(v[2]), float(v[3])}; }
+
+Fixed fixed_of(Stiff s) {
+  Fixed out;
+  if (s.bodies.empty() || s.shapes.empty()) throw std::runtime_error("there is no body");
+  if (s.bodies.size() > kMostBodies) throw std::runtime_error("there are " + std::to_string(s.bodies.size()) + " bodies, and " + std::to_string(kMostBodies) + " are the most");
+  if (!(s.step > 0) || !(s.step <= 1)) throw std::runtime_error("a step of a run of stiff bodies is no time");
+  std::vector<Shape> shapes;
+  std::vector<Part> parts;
+  std::vector<float> grids;
+  for (std::size_t i = 0; i < s.shapes.size(); ++i) {
+    Solid q;
+    try {
+      q = solid_of(s.shapes[i]);
+    } catch (const std::runtime_error& e) {
+      throw std::runtime_error("shape " + std::to_string(i) + ": " + e.what());
+    }
+    if (q.parts.empty()) throw std::runtime_error("shape " + std::to_string(i) + ": it has no place on its skin that could touch anything: it is thinner than a fiftieth of a hundredth of its size everywhere");
+    Shape r{};
+    r.kind = std::uint32_t(q.kind), r.size = q.size, r.soft = q.soft, r.reach = q.reach, r.from = q.low, r.till = q.high;
+    r.parts = std::uint32_t(parts.size()), r.part_n = std::uint32_t(q.parts.size());
+    parts.insert(parts.end(), q.parts.begin(), q.parts.end());
+    if (q.kind == StiffShape::Kind::Mesh) {
+      r.cell = q.far.cell, r.low = q.far.low;
+      std::copy(q.far.across.begin(), q.far.across.end(), r.across);
+      r.coarse = std::uint32_t(grids.size()), grids.insert(grids.end(), q.far.coarse.begin(), q.far.coarse.end());
+      r.table = std::uint32_t(grids.size());
+      for (const std::uint32_t t : q.far.table) grids.push_back(std::bit_cast<float>(t));
+      r.fine = std::uint32_t(grids.size()), grids.insert(grids.end(), q.far.fine.begin(), q.far.fine.end());
+    }
+    shapes.push_back(r);
+    out.axes.push_back(turn_of(q.axes));
+    out.solids.push_back(std::move(q));
+  }
+  out.stiff = std::move(s);
+  std::vector<Body> bodies;
+  bool rests = false;
+  for (std::uint32_t i = 0; i < out.stiff.bodies.size(); ++i) {
+    const StiffBody& b = out.stiff.bodies[i];
+    if (b.shape >= shapes.size()) throw std::runtime_error("body " + std::to_string(i) + " has a shape that there is not");
+    if (!(b.mass >= 0) || !std::isfinite(b.mass) || !(b.friction >= 0) || !(b.bounce >= 0) || !(b.roll >= 0)) throw std::runtime_error("body " + std::to_string(i) + " has a mass, a friction, a bounce or a roll that is less than nothing");
+    const Solid& q = out.solids[b.shape];
+    if (b.mass > 0 && !(q.volume > 0)) throw std::runtime_error("body " + std::to_string(i) + " has no inside, and so no weight");
+    Body r{};
+    r.shape = b.shape, r.mu = b.friction, r.bounce = b.bounce, r.roll = b.roll, r.m = float(b.mass);
+    if (b.mass > 0) {
+      r.im = float(1 / b.mass);
+      for (std::size_t k = 0; k < 3; ++k) r.i[k] = float(q.inertia[k] / q.volume * b.mass), r.ii[k] = float(1 / (q.inertia[k] / q.volume * b.mass));
+    }
+    bodies.push_back(r);
+    const State at = state_of(out, i, b.start, b.going);
+    Motion m;
+    m.X = f3(at.x), m.Q = f4(at.q);
+    if (b.mass > 0) m.v = f3(at.v), m.w = f3(turned(back(at.q), at.w));
+    rests = rests || (b.mass > 0 && b.going == StiffSpeed{});
+    out.start.push_back(m);
+  }
+  out.tries = rests ? out.stiff.tries : 0;
+  out.periods = std::uint32_t(std::ceil(out.stiff.step / kPeriod - 1e-6));
+  if (grids.empty()) grids.push_back(0);
+  out.at = {put(out.constant, bodies), put(out.constant, shapes), put(out.constant, parts), put(out.constant, grids)};
+  out.constant.resize((out.constant.size() + 15) / 16 * 16);
+  return out;
+}
+
+// ---- What a step is given, as bytes ---------------------------------------------------------------------------------
+
+static_assert(sizeof(StiffLed) == 4 * 34);
+struct GivenHead {
+  std::array<float, 3> gravity{};
+  std::uint32_t led = 0;
+};
+Bytes bytes_of(const StiffGiven& g) {
+  const GivenHead head{g.gravity, std::uint32_t(g.led.size())};
+  Bytes out(sizeof head + g.led.size() * sizeof(StiffLed));
+  std::memcpy(out.data(), &head, sizeof head);
+  if (!g.led.empty()) std::memcpy(out.data() + sizeof head, g.led.data(), g.led.size() * sizeof(StiffLed));
+  return out;
+}
+StiffGiven given_of(std::span<const std::uint8_t> in) {
+  GivenHead head;
+  if (in.size() < sizeof head) throw std::runtime_error("a step of stiff bodies was given nothing");
+  std::memcpy(&head, in.data(), sizeof head);
+  if (in.size() != sizeof head + std::uint64_t(head.led) * sizeof(StiffLed)) throw std::runtime_error("a step of stiff bodies was given something else");
+  StiffGiven g{head.gravity, std::vector<StiffLed>(head.led)};
+  if (head.led) std::memcpy(g.led.data(), in.data() + sizeof head, head.led * sizeof(StiffLed));
+  return g;
+}
+
+// ---- On the card ----------------------------------------------------------------------------------------------------
+
+struct Kernels {
+  std::shared_ptr<gpu::Pipeline> begin, pairs, args, find, remember, recall, touch, move, end, back, stay;
+};
+Kernels kernels_on(gpu::Device& d) {
+  const auto make = [&](std::shared_ptr<const gpu::ShaderModule> m, const char* entry) {
+    auto p = d.computePipeline({std::move(m), entry, std::string("sim.") + entry});
+    if (!p) throw std::runtime_error(std::string("the card made no pipeline of the stiff bodies' kernel ") + entry);
+    return p;
+  };
+  using namespace shaders;
+  return {make(stiff_move(), "stiffBegin"), make(stiff_touch(), "stiffPairs"), make(stiff_touch(), "stiffArgs"), make(stiff_touch(), "stiffFind"), make(stiff_touch(), "stiffRemember"), make(stiff_touch(), "stiffRecall"),
+          make(stiff_touch(), "stiffTouch"), make(stiff_move(), "stiffMove"), make(stiff_move(), "stiffEnd"), make(stiff_move(), "stiffBack"), make(stiff_move(), "stiffStay")};
+}
+
+struct Course {
+  std::uint32_t level = 0, good = 0;  // how often the small steps are halved; easy periods since they were
+  std::uint32_t awake = 1;            // bodies that don't rest
+  std::array<float, 3> gravity{};     // as the last step had it: another wakes what rests
+};
+struct Kept {
+  char magic[16];
+  std::uint32_t bodies, touches, at;
+  Course course;
+};
+constexpr char kMagic[16] = "pld.stiff/1";
+
+// Where the counts are (stiff_scene.slang).
+constexpr std::size_t kPairs = 1, kHits = 2, kHard = 3, kStray = 4, kOver = 5, kDone = 6, kNow = 7, kSwing = 8, kAwake = 9, kFast = 10, kTable = 11, kWrong = 12, kDeep = 13, kNear = 14;
+
+class StiffSolver final : public Solver {
+ public:
+  StiffSolver(const Fixed& f, gpu::Device& d) : f_(f), d_(d), k_(kernels_on(d)), n_(std::uint32_t(f.start.size())), groups_((n_ + 63) / 64), h_(f.stiff.step) {
+    constant_ = d.allocate(d.residentBudget(), f.constant.size(), "stiff bodies' shapes", {});
+    if (!constant_ || constant_->state() == gpu::RangeState::Refused) throw std::runtime_error("the card has no room for the bodies: " + (constant_ ? constant_->refusal() : std::string()));
+    const auto staged = d.stage(constant_);
+    if (!staged || staged->bytes().size() < f.constant.size()) throw std::runtime_error("the card has no room for the bodies: " + (staged ? staged->refusal() : std::string()));
+    std::memcpy(staged->bytes().data(), f.constant.data(), f.constant.size());
+    if (!staged->commit()) throw std::runtime_error("the bodies could not be brought to the card: " + staged->refusal());
+    most_pairs_ = std::max(1024u, 16 * n_), most_hits_ = std::max(16384u, 192 * n_);
+    make_room();
+  }
+  ~StiffSolver() override {
+    card_.reset();
+    constant_->retire();
+  }
+
+  void begin() override {
+    course_ = {}, at_ = 0, told_.clear();
+    bring(f_.start, {});
+  }
+
+  bool step(std::span<const std::uint8_t> given, const Stop& stop) override {
+    given_ = given_of(given);
+    read_given();
+    const Course before = course_;
+    const std::uint32_t turn = turn_;
+    wake_ = given_.gravity != course_.gravity;
+    course_.gravity = given_.gravity;
+    measures_ = {};
+    float swing = 0;
+    bool hard = false;
+    if (course_.awake || wake_ || moves_) {
+      card_->save();
+      const auto undo = [&] {
+        turn_ = turn, course_ = before, how_.clear();
+        card_->load(), ready();
+      };
+      for (std::uint32_t done = 0; done < f_.periods; ++measures_.again) {
+        if (measures_.again > 400) throw std::runtime_error("a step of the bodies did not come to an end");
+        card_->fill(o_.count + 4 * kHard, 12, ~0u), card_->fill(o_.count + 4 * kDone, 4, 0), card_->fill(o_.count + 4 * kSwing, 12, 0), card_->fill(o_.count + 4 * kDeep, 8, 0);
+        const std::uint32_t from = turn_;
+        if (!periods(done, stop)) {
+          card_->finish();
+          undo();
+          card_->finish();
+          return false;
+        }
+        const std::array<std::uint32_t, 16> count = counts();
+        if (count[kTable]) throw std::runtime_error("the table of the bodies' touches was too small");
+        if (count[kWrong]) throw std::runtime_error("the bodies blew up: " + std::to_string(count[kWrong]) + " of them are no numbers");
+        done += count[kDone], turn_ = from ^ (count[kDone] & 1);
+        measures_.touching = count[kNear], measures_.fastest = std::bit_cast<float>(count[kFast]), course_.awake = count[kAwake];
+        measures_.shortest = h_ / f_.periods / (kSmall << course_.level);
+        if (count[kOver] != ~0u) {  // a list that ran over is made longer, and the step begun again
+          undo();
+          if (count[kPairs] > kAnyPairs || count[kHits] > kAnyHits) throw std::runtime_error("the bodies nearly touch in " + std::to_string(count[kHits] / 1000) + " thousand places, which is more than a card can go over at once");
+          const Bytes state = keep();
+          if (count[kPairs] > most_pairs_) most_pairs_ = std::min(count[kPairs] + count[kPairs] / 2, kAnyPairs);
+          if (count[kHits] > most_hits_) most_hits_ = std::min(count[kHits] + count[kHits] / 2, kAnyHits);
+          make_room(), restore(state);
+          return step(given, stop);
+        }
+        swing = std::max(swing, std::bit_cast<float>(count[kSwing]));
+        if (done == f_.periods) break;
+        if (count[kHard] != ~0u && count[kHard] <= count[kStray] && course_.level < kFinest) ++course_.level, course_.good = 0, hard = true;
+        card_->run(k_.back, Push{}, {groups_});
+        ready();
+      }
+      if (measures_.fastest > kFastest) throw std::runtime_error("the bodies blew up: one goes " + std::to_string(int(measures_.fastest)) + " m/s");
+    }
+    if (!hard && swing * 4 < .7f * kAllow && course_.level && (course_.good += f_.periods) >= kEasy) --course_.level, course_.good = 0;
+    if (++at_ == f_.tries) stay();
+    return true;
+  }
+
+  std::vector<Block> samples() override {
+    const std::vector<Motion> now = motions();
+    std::vector<float> all;
+    all.reserve(kNumbers * now.size());
+    for (std::uint32_t i = 0; i < n_; ++i) {
+      const Motion& m = now[i];
+      const double dd = double(m.d[0]) * m.d[0] + double(m.d[1]) * m.d[1] + double(m.d[2]) * m.d[2];
+      const Q4 q = whole(times({m.Q[0], m.Q[1], m.Q[2], m.Q[3]}, {std::sqrt(std::max(1 - dd, 0.)), m.d[0], m.d[1], m.d[2]}));
+      const std::uint32_t shape = f_.stiff.bodies[i].shape;
+      const Q4 turn = times(q, back(f_.axes[shape]));
+      const V arm = turned(turn, f_.solids[shape].middle), spin = turned(q, {m.w[0], m.w[1], m.w[2]}), c = cross(spin, arm);
+      for (std::size_t k = 0; k < 3; ++k) all.push_back(float(double(m.X[k]) + m.u[k] - arm[k]));
+      for (const double v : turn) all.push_back(float(v));
+      for (std::size_t k = 0; k < 3; ++k) all.push_back(float(m.v[k] - c[k]));
+      for (const double v : spin) all.push_back(float(v));
+    }
+    Block out;
+    if (all == told_) {
+      out.same = true;
+      return {out};
+    }
+    out.bytes.resize(4 * all.size());
+    std::memcpy(out.bytes.data(), all.data(), out.bytes.size());
+    out.low.fill(1e30f), out.high.fill(-1e30f);
+    for (std::uint32_t i = 0; i < n_; ++i)
+      for (std::size_t k = 0; k < 3; ++k) {
+        const float reach = f_.solids[f_.stiff.bodies[i].shape].reach, at = now[i].X[k] + now[i].u[k];
+        out.low[k] = std::min(out.low[k], at - reach), out.high[k] = std::max(out.high[k], at + reach);
+        out.fastest[k] = std::max(out.fastest[k], std::abs(now[i].v[k]) + reach * std::sqrt(now[i].w[0] * now[i].w[0] + now[i].w[1] * now[i].w[1] + now[i].w[2] * now[i].w[2]));
+      }
+    told_ = std::move(all);
+    return {out};
+  }
+
+  Bytes keep() override {
+    const std::vector<Motion> now = motions();
+    const std::uint32_t many = std::min(counts()[kNow], most_hits_);
+    std::vector<Touch> touches(many);
+    for (std::uint64_t from = 0, end = sizeof(Touch) * std::uint64_t(many); from < end; from += kPiece) {
+      const std::uint64_t piece = std::min(kPiece, end - from);
+      card_->read((turn_ ? o_.hits1 : o_.hits0) + from, piece);
+      const Bytes back = card_->finish();
+      std::memcpy(reinterpret_cast<std::uint8_t*>(touches.data()) + from, back.data(), piece);
+    }
+    std::erase_if(touches, [](const Touch& t) { return t.loss < 0; });  // it would be found again as it was
+    std::ranges::sort(touches, [](const Touch& a, const Touch& b) { return std::tie(a.a, a.b, a.part) < std::tie(b.a, b.b, b.part); });
+    Kept head{};
+    std::memcpy(head.magic, kMagic, sizeof kMagic);
+    head.bodies = n_, head.touches = std::uint32_t(touches.size()), head.at = at_, head.course = course_;
+    Bytes out(sizeof head + sizeof(Motion) * n_ + sizeof(Touch) * touches.size());
+    std::memcpy(out.data(), &head, sizeof head), std::memcpy(out.data() + sizeof head, now.data(), sizeof(Motion) * n_);
+    if (!touches.empty()) std::memcpy(out.data() + sizeof head + sizeof(Motion) * n_, touches.data(), sizeof(Touch) * touches.size());
+    return out;
+  }
+
+  void restore(std::span<const std::uint8_t> kept) override {
+    Kept head{};
+    if (kept.size() < sizeof head) throw std::runtime_error("no state of these bodies");
+    std::memcpy(&head, kept.data(), sizeof head);
+    if (std::memcmp(head.magic, kMagic, sizeof kMagic) != 0 || head.bodies != n_ || head.touches > kAnyHits || head.course.level > kFinest || kept.size() != sizeof head + sizeof(Motion) * n_ + sizeof(Touch) * std::uint64_t(head.touches))
+      throw std::runtime_error("no state of these bodies");
+    std::vector<Motion> now(n_);
+    std::vector<Touch> touches(head.touches);
+    std::memcpy(now.data(), kept.data() + sizeof head, sizeof(Motion) * n_);
+    if (head.touches) std::memcpy(touches.data(), kept.data() + sizeof head + sizeof(Motion) * n_, sizeof(Touch) * touches.size());
+    if (head.touches > most_hits_) most_hits_ = std::min(head.touches + head.touches / 2, kAnyHits), make_room();
+    course_ = head.course, at_ = head.at, told_.clear();
+    bring(now, touches);
+  }
+
+  Measures measures() const override { return measures_; }
+
+ private:
+  static constexpr std::uint64_t kPiece = sizeof(Touch) << 17;  // bytes at a time, of the touches that go to and fro with a state
+
+  template <class T>
+  static std::span<const std::uint8_t> raw(const std::vector<T>& v) { return {reinterpret_cast<const std::uint8_t*>(v.data()), v.size() * sizeof(T)}; }
+
+  void make_room() {
+    card_.reset();
+    std::uint64_t at = 0;
+    const auto of = [&](std::uint64_t bytes) {
+      const std::uint64_t here = at;
+      at = (at + bytes + 255) / 256 * 256;
+      return here;
+    };
+    const std::uint64_t n = n_;
+    o_.bodies = of(sizeof(Motion) * n), o_.count = of(64), o_.hits0 = of(sizeof(Touch) * std::uint64_t(most_hits_)), o_.hits1 = of(sizeof(Touch) * std::uint64_t(most_hits_));
+    const std::uint64_t kept = at;
+    table_ = std::bit_ceil(2 * most_hits_);
+    o_.placed = of(sizeof(Motion) * n), o_.before = of(sizeof(Motion) * n), o_.poses = of(sizeof(Pose) * n), o_.sums = of(52 * n), o_.stirred = of(4 * n), o_.among = of(4 * n), o_.strayed = of(4 * n);
+    o_.pairs = of(8ull * most_pairs_), o_.table = of(4ull * table_);
+    Card::Sizes s;
+    s.state = at, s.kept = kept, s.record = sizeof(Scene) + (4 * n + 15) / 16 * 16 + sizeof(Led) * n;
+    s.back = std::max<std::uint64_t>({sizeof(Motion) * n, kPiece, 256}), s.from = std::max<std::uint64_t>(sizeof(Motion) * n, kPiece);
+    s.at_once = std::clamp(12'000'000u / most_hits_, 24u, 240u);
+    try {
+      card_ = std::make_unique<Card>(d_, s, constant_);
+    } catch (const std::runtime_error& e) {
+      throw std::runtime_error(std::to_string(n_) + " bodies with " + std::to_string(most_hits_ / 1000) + " thousand places where they nearly touch take " + std::to_string((at + kept) >> 20) + " MB of the card, which it has not free (" + e.what() + ")");
+    }
+    card_->record = [this](std::span<std::byte> to, const Card::Places& p) { write_record(to, p); };
+    turn_ = 0;
+  }
+
+  void bring(const std::vector<Motion>& bodies, const std::vector<Touch>& touches) {
+    turn_ = 0;
+    card_->fill(o_.count, 64, 0), card_->fill(o_.count + 4 * kHard, 12, ~0u), card_->fill(o_.strayed, 4ull * n_, 0);
+    card_->write(o_.placed, raw(f_.start)), card_->write(o_.bodies, raw(bodies));
+    if (!touches.empty()) card_->write(o_.hits0, raw(touches)), card_->fill(o_.count + 4 * kNow, 4, std::uint32_t(touches.size()));
+    ready();
+    card_->finish();
+  }
+  // The arguments by which the touches that there are will be read.
+  void ready() {
+    card_->fill(o_.count + 4 * kHard, 12, ~0u);
+    Push p;
+    p.which = 1;
+    push(k_.args, p, {1}, true);
+  }
+  // Everything back to where it was put, what stayed there at rest.
+  void stay() {
+    push(k_.stay, {}, {groups_});
+    card_->fill(o_.count + 4 * kNow, 4, 0);
+    ready();
+    course_ = {0, 0, 1, course_.gravity}, told_.clear();
+    card_->finish();
+  }
+
+  void read_given() {
+    roles_.assign(n_, 0), led_.clear(), moves_ = false;
+    for (const StiffLed& l : given_.led) {
+      if (l.body >= n_) throw std::runtime_error("a step of stiff bodies names a body that there is not");
+      Led r;
+      r.how = std::uint32_t(l.how), r.push = l.push, r.twist = l.twist;
+      if (l.how == StiffLed::How::Led) {
+        const State a = state_of(f_, l.body, l.at0, l.going0), b = state_of(f_, l.body, l.at1, l.going1);
+        const double side = a.q[0] * b.q[0] + a.q[1] * b.q[1] + a.q[2] * b.q[2] + a.q[3] * b.q[3] < 0 ? -1 : 1;
+        const auto rate = [](const State& s, double k) {
+          const Q4 q = times({0, s.w[0], s.w[1], s.w[2]}, s.q);
+          return std::array<float, 4>{float(k * q[0] / 2), float(k * q[1] / 2), float(k * q[2] / 2), float(k * q[3] / 2)};
+        };
+        r.x0 = f3(a.x), r.v0 = f3(a.v), r.x1 = f3(b.x), r.v1 = f3(b.v), r.q0 = f4(a.q), r.r0 = rate(a, 1), r.q1 = f4({side * b.q[0], side * b.q[1], side * b.q[2], side * b.q[3]}), r.r1 = rate(b, side);
+      }
+      // What is led stands still where nothing of it changes: then the others may rest on it.
+      moves_ = moves_ || (l.how == StiffLed::How::Led ? !(l.at0 == l.at1 && l.going0 == StiffSpeed{} && l.going1 == StiffSpeed{}) : l.push != V3{} || l.twist != V3{});
+      led_.push_back(r), roles_[l.body] = std::uint32_t(led_.size());
+    }
+    // Who is let go or comes in this step doesn't rest yet.
+    std::vector<std::uint8_t> how(n_, 0);
+    for (const StiffLed& l : given_.led) how[l.body] = std::uint8_t(l.how);
+    if (how != how_) moves_ = true;
+    how_ = std::move(how);
+  }
+
+  void write_record(std::span<std::byte> to, const Card::Places& p) const {
+    Scene s{};
+    const auto state = [&](std::uint64_t at) { return p.state + at; };
+    s.bodies = state(o_.bodies), s.hits0 = state(o_.hits0), s.hits1 = state(o_.hits1), s.count = state(o_.count), s.before = state(o_.before), s.poses = state(o_.poses), s.sums = state(o_.sums);
+    s.stirred = state(o_.stirred), s.among = state(o_.among), s.strayed = state(o_.strayed), s.pairs = state(o_.pairs), s.table = state(o_.table), s.placed = state(o_.placed);
+    s.body = p.constant + f_.at.body, s.shapes = p.constant + f_.at.shapes, s.parts = p.constant + f_.at.parts, s.grids = p.constant + f_.at.grids;
+    s.roles = p.record + sizeof(Scene), s.led = s.roles + (4ull * n_ + 15) / 16 * 16, s.turns = p.turns;
+    s.bodyN = n_, s.tableN = table_, s.maxPairs = most_pairs_, s.maxHits = most_hits_;
+    s.gravity = given_.gravity, s.T = float(h_ / f_.periods), s.dt = float(h_ / f_.periods / (kSmall << course_.level)), s.allow = kAllow, s.most = course_.level >= kFinest, s.wake = wake_;
+    std::memcpy(to.data(), &s, sizeof s);
+    if (roles_.size() == n_) std::memcpy(to.data() + sizeof s, roles_.data(), 4ull * n_);
+    else std::memset(to.data() + sizeof s, 0, 4ull * n_);
+    if (!led_.empty()) std::memcpy(to.data() + sizeof s + (4ull * n_ + 15) / 16 * 16, led_.data(), led_.size() * sizeof(Led));
+  }
+
+  void push(const std::shared_ptr<gpu::Pipeline>& kernel, Push p, Card::Groups groups, bool turns = false) {
+    p.turn = turn_;
+    card_->run(kernel, p, groups, turns);
+    if (card_->full()) card_->flush(), sent_ = true;
+  }
+  bool leave(const Stop& stop) { return std::exchange(sent_, false) && stop && stop(); }
+
+  std::array<std::uint32_t, 16> counts() {
+    card_->read(o_.count, 64);
+    const Bytes back = card_->finish();
+    std::array<std::uint32_t, 16> out{};
+    std::memcpy(out.data(), back.data(), std::min(back.size(), sizeof out));
+    return out;
+  }
+  std::vector<Motion> motions() {
+    card_->read(o_.bodies, sizeof(Motion) * n_);
+    const Bytes back = card_->finish();
+    std::vector<Motion> out(n_);
+    std::memcpy(out.data(), back.data(), sizeof(Motion) * n_);
+    return out;
+  }
+
+  // The step's periods from `first` on, as though all went well: after one that doesn't, the card does nothing of the rest.
+  bool periods(std::uint32_t first, const Stop& stop) {
+    const std::uint32_t subs = kSmall << course_.level;
+    card_->flush();  // the record that is written with what follows has this step's numbers
+    for (std::uint32_t j = first; j < f_.periods; ++j) {
+      if (stop && stop()) return false;
+      Push p;
+      p.at = (j - first) * subs + 1, p.last = j == 0;
+      p.a[0] = float(h_), p.a[1] = float(double(j) / f_.periods), p.a[2] = float(double(j + 1) / f_.periods);
+      push(k_.begin, p, {groups_});
+      p.last = 0, p.which = 2;
+      push(k_.args, p, {1}, true);
+      card_->fill(o_.table, 4ull * table_, 0);
+      turn_ ^= 1;
+      push(k_.remember, p, {1, 1});
+      push(k_.pairs, p, {n_});
+      p.which = 0;
+      push(k_.args, p, {1}, true);
+      push(k_.find, p, {1, 0});
+      p.which = 1;
+      push(k_.args, p, {1}, true);
+      push(k_.recall, p, {1, 1});
+      for (std::uint32_t i = 0; i < subs; ++i) {
+        p.which = i, p.at = (j - first) * subs + i + 1, p.last = j + 1 == f_.periods && i + 1 == subs;
+        push(k_.touch, p, {1, 1}), push(k_.move, p, {groups_});
+        if (leave(stop)) return false;
+      }
+      ++p.at, p.last = j + 1 == f_.periods;
+      push(k_.end, p, {groups_});
+    }
+    return true;
+  }
+
+  const Fixed& f_;
+  gpu::Device& d_;
+  const Kernels k_;
+  const std::uint32_t n_, groups_;
+  const double h_;
+  std::shared_ptr<gpu::ResidentRange> constant_;
+  std::unique_ptr<Card> card_;
+  struct {
+    std::uint64_t bodies, hits0, hits1, count, before, poses, sums, stirred, among, strayed, pairs, table, placed;
+  } o_{};
+  std::uint32_t most_pairs_ = 0, most_hits_ = 0, table_ = 0;
+  Course course_;
+  std::uint32_t turn_ = 0, at_ = 0;
+  bool wake_ = false, moves_ = false, sent_ = false;
+  StiffGiven given_;
+  std::vector<std::uint32_t> roles_;
+  std::vector<Led> led_;
+  std::vector<std::uint8_t> how_;
+  std::vector<float> told_;  // the last sample that this solver gave
+  Measures measures_;
+};
+
+// ---- The plan -------------------------------------------------------------------------------------------------------
+
+class StiffPlan final : public Plan {
+ public:
+  StiffPlan(Stiff stiff, std::function<StiffGiven(std::uint32_t)> given) : f_(fixed_of(std::move(stiff))), given_(std::move(given)) {
+    settle = f_.tries, steps = f_.stiff.steps, a_second = std::uint32_t(std::lround(1 / f_.stiff.step));
+  }
+  ir::Hash start() const override {
+    Bytes all;
+    const auto add = [&](const void* p, std::size_t n) { all.insert(all.end(), static_cast<const std::uint8_t*>(p), static_cast<const std::uint8_t*>(p) + n); };
+    const auto number = [&](double v) { add(&v, sizeof v); };
+    const std::string_view text = kStiffText;
+    add(text.data(), text.size());
+    for (const auto& m : {shaders::stiff_touch(), shaders::stiff_move()}) {
+      const ir::Hash spirv = ir::blake3(m->spirv), msl = ir::blake3({reinterpret_cast<const std::uint8_t*>(m->msl.data()), m->msl.size()});
+      add(spirv.bytes.data(), 32), add(msl.bytes.data(), 32);
+    }
+    number(f_.stiff.step), number(f_.tries), number(double(f_.stiff.shapes.size())), number(double(f_.stiff.bodies.size()));
+    for (const StiffShape& s : f_.stiff.shapes) {
+      number(double(s.kind)), number(s.open), number(double(s.points.size())), number(double(s.faces.size()));
+      add(s.size.data(), 12), add(s.points.data(), s.points.size() * 12), add(s.faces.data(), s.faces.size() * 12);
+    }
+    for (const StiffBody& b : f_.stiff.bodies) {
+      number(b.shape), number(b.mass), number(b.friction), number(b.bounce), number(b.roll);
+      add(&b.start, sizeof b.start), add(&b.going, sizeof b.going);
+    }
+    return ir::blake3(all);
+  }
+  Bytes given(std::uint32_t n) const override {
+    if (n > settle) return bytes_of(given_(n - settle));
+    // What is tried is what stays where it was put while nothing goes on: what the scene leads stands still, and what is on its way isn't there.
+    StiffGiven g = given_(1);
+    std::erase_if(g.led, [&](const StiffLed& l) { return l.how == StiffLed::How::Loose; });
+    std::vector<char> named(f_.stiff.bodies.size(), 0);
+    for (StiffLed& l : g.led) {
+      if (l.body < named.size()) named[l.body] = 1;
+      l.at1 = l.at0, l.going0 = l.going1 = {};
+    }
+    for (std::uint32_t i = 0; i < f_.stiff.bodies.size(); ++i) {
+      if (named[i] || !(f_.stiff.bodies[i].mass > 0) || f_.stiff.bodies[i].going == StiffSpeed{}) continue;
+      StiffLed l;
+      l.body = i, l.how = StiffLed::How::Away;
+      g.led.push_back(l);
+    }
+    return bytes_of(g);
+  }
+  std::unique_ptr<Solver> solver(gpu::Device* card) const override {
+    if (!card) throw std::runtime_error("stiff bodies are worked out on a card, and there is none");
+    return std::make_unique<StiffSolver>(f_, *card);
+  }
+
+ private:
+  const Fixed f_;
+  const std::function<StiffGiven(std::uint32_t)> given_;
+};
+
+}  // namespace
+
+std::unique_ptr<Plan> stiff_plan(Stiff stiff, std::function<StiffGiven(std::uint32_t)> given) { return std::make_unique<StiffPlan>(std::move(stiff), std::move(given)); }
+StiffWeight stiff_weight(const StiffShape& shape) {
+  const Solid s = solid_of(shape);
+  if (!(s.volume > 0)) throw std::runtime_error("it has no inside");
+  return {s.volume, s.middle};
+}
+
+}  // namespace palladion::sim

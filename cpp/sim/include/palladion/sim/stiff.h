@@ -1,0 +1,82 @@
+// Stiff bodies by explicit small steps (docs/doperpowers/ledgers/2026-12-27-stiff-study.md): what a run of things that move as
+// wholes and push each other is made of, as numbers alone. Metres, kilograms, seconds, in one space for all of them.
+#pragma once
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <vector>
+
+#include "palladion/sim/solver.h"
+
+namespace palladion::sim {
+
+/// What bodies look like, in a space of its own; many may look alike.
+struct StiffShape {
+  enum class Kind : std::uint32_t { Ball, Can, Box, Mesh } kind = Kind::Ball;
+  std::array<float, 3> size{};  // a ball's radius; a can's radius and half its height, along z; a box's half edges
+  // A mesh: triangles that turn their fronts outward, no place twice.
+  std::vector<std::array<float, 3>> points;
+  std::vector<std::array<std::uint32_t, 3>> faces;
+  bool open = false;            // it has a rim: a sheet, that has no inside, both sides of which hold. Nothing loose looks so
+};
+
+struct StiffPose {
+  std::array<float, 3> place{};
+  std::array<float, 4> turn{1, 0, 0, 0};  // w x y z
+  bool operator==(const StiffPose&) const = default;
+};
+/// How fast a pose goes: along the axes of the run's space, radians a second for the spin.
+struct StiffSpeed {
+  std::array<float, 3> speed{}, spin{};
+  bool operator==(const StiffSpeed&) const = default;
+};
+
+struct StiffBody {
+  std::uint32_t shape = 0;
+  double mass = 0;       // kilograms; 0: nothing moves it but the scene
+  float friction = .5f;  // of two that touch, the root of both's product holds
+  float bounce = .2f;    // how much of its speed a knock gives back; of two that touch, the larger
+  float roll = 0;        // metres: how far beside its middle a push has to be before it rolls or turns on the spot
+  StiffPose start;
+  StiffSpeed going;      // as it begins, where nothing leads it then
+};
+
+/// Of one body in one step, where that is more than falling and being pushed.
+struct StiffLed {
+  std::uint32_t body = 0;
+  enum class How : std::uint32_t { Loose, Led, Away } how = How::Loose;  // Led: the scene says where it is; Away: it isn't there
+  StiffPose at0, at1;    // at both ends of the step, and how fast it goes there; the turns' numbers lie on one side
+  StiffSpeed going0, going1;
+  std::array<float, 3> push{}, twist{};  // newtons and newton metres on one that is loose, through the whole step
+  bool operator==(const StiffLed&) const = default;
+};
+struct StiffGiven {
+  std::array<float, 3> gravity{0, 0, -9.81f};
+  std::vector<StiffLed> led;  // in the order of their bodies. A body that isn't there is loose, or stands still where it has no mass
+};
+
+struct Stiff {
+  std::vector<StiffShape> shapes;
+  std::vector<StiffBody> bodies;
+  double step = 1. / 60;  // seconds
+  std::uint32_t steps = 1;
+  /// Steps before the first sample in which it is tried what stays where it is put: that rests there, to the bit, until something
+  /// stirs it. 0: everything is taken to be on its way.
+  std::uint32_t tries = 24;
+};
+
+/// `given`: by step of the story, from 1; the steps before it are given what the first begins with. A sample is one block: of each
+/// body its place, its turn, its speed and its spin, thirteen numbers, in the shape's own space. Throws std::runtime_error where
+/// the numbers are none that can be worked out, and says why.
+std::unique_ptr<Plan> stiff_plan(Stiff stiff, std::function<StiffGiven(std::uint32_t)> given);
+
+/// What a shape is by itself: how large, where its middle is, and how it resists being turned, for one kilogram a cubic metre.
+/// Throws std::runtime_error where it has no inside.
+struct StiffWeight {
+  double volume = 0;
+  std::array<double, 3> middle{};
+};
+StiffWeight stiff_weight(const StiffShape& shape);
+
+}  // namespace palladion::sim

@@ -1,0 +1,284 @@
+// Which bodies touch, and what that does. Once a period: whose boxes meet (stiffPairs), and which places of one come near the
+// other's skin (stiffFind). In every small step: how deep each is in it, and how that pushes, rubs and rolls (stiffTouch).
+#include "stiff_scene.slang"
+
+// ---- Who comes near --------------------------------------------------------------------------------------------------
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void stiffPairs(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {
+    const uint i = gid.x;
+    if (i >= G.bodyN || halted()) return;
+    const float3 low = of(G.poses[i].low), high = of(G.poses[i].high);
+    const bool loose = free(i);
+    const uint n = min(G.bodyN, 1u << 20);
+    for (uint j = i + 1 + l; j < n; j += 64) {
+        const float3 lo = of(G.poses[j].low), hi = of(G.poses[j].high);
+        if (any(lo > high) || any(low > hi) || (!loose && !free(j))) continue;
+        uint at;
+        InterlockedAdd(G.count[0], 1u, at);
+        if (at < G.maxPairs) G.pairs[2 * at] = i, G.pairs[2 * at + 1] = j;
+    }
+}
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void stiffArgs() {
+    if (P.which == 2) {  // a period begins
+        if (!halted()) G.count[LAST] = G.count[7];
+        return;
+    }
+    const uint o = 4 * P.which, all = P.which == 0 ? G.count[0] : G.count[7], most = P.which == 0 ? G.maxPairs : G.maxHits;
+    const bool stop = halted(), over = !stop && all > most;
+    if (over) G.count[OVER] = P.at - 1;
+    const uint groups = stop || over ? 0 : P.which == 0 ? 2 * all : (all + 63) / 64;
+    G.turns[o] = min(groups, kAcross), G.turns[o + 1] = max((groups + kAcross - 1) / kAcross, 1), G.turns[o + 2] = 1;
+    if (!stop) G.count[1 + P.which] = max(G.count[1 + P.which], all);
+    if (P.which == 0 && !stop) G.count[7] = 0;
+    else if (P.which == 1 && !stop) G.count[0] = 0;
+}
+
+/// Two sides a pair: the parts of the one against the skin of the other.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void stiffFind(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {
+    const uint n = gid.x + kAcross * gid.y;
+    if (n >= 2 * min(G.count[0], G.maxPairs) || halted()) return;
+    const uint ia = G.pairs[n / 2 * 2 + (n & 1)], ib = G.pairs[n / 2 * 2 + (n & 1 ^ 1)];
+    const Shape a = G.shapes[G.body[ia].shape], b = G.shapes[G.body[ib].shape];
+    if ((n & 1) != 0 && a.kind == 0 && b.kind == 0) return;  // two balls: once
+    const Pose pa = G.poses[ia], pb = G.poses[ib];
+    const float3 o = of(G.bodies[ia].X) - of(G.bodies[ib].X);
+    const float go = pa.go + pb.go + .05 * a.soft;
+    float3 way;
+    for (uint k = l; k < min(a.partN, 65536); k += 64) {
+        const Part p = partOf(a, k);
+        const bool line = drawn(p);
+        const float half = !line ? 0 : .5 * (p.bend > 0 ? p.bend : 1) * length(of(p.u)), m = go + p.r + (b.kind == 3 ? 2 * b.cell : 0);
+        float s = .5;
+        const float3 x = back(pb.r, o + rows(pa.r, placeOn(p, s)));
+        if (any(x < of(b.from) - m - half) || any(x > of(b.till) + m + half)) continue;
+        float best = farFrom(b, x, way);
+        if (best > m + half) continue;
+        if (line) {
+            for (int j = 0; j < 5; j++) {
+                const float t = j / 4.0, d = farFrom(b, back(pb.r, o + rows(pa.r, placeOn(p, t))), way);
+                if (d < best) best = d, s = t;
+            }
+            if (best > m + half / 4) continue;
+        }
+        uint at;
+        InterlockedAdd(G.count[7], 1u, at);
+        if (at >= G.maxHits) continue;
+        Touch t;
+        t.a = ia, t.b = ib, t.part = k, t.s = s, t.loss = -1, t.was = 0, t.rub = to(0);
+        t.over = max(p.r - best, 0);  // who comes near is found before he touches, so this one was put there
+        list()[at] = t;
+    }
+}
+
+// ---- What a touch remembers ------------------------------------------------------------------------------------------
+// It goes from period to period by its names. Which slot it takes hangs on the order, what is found there doesn't.
+
+uint slot(Touch t) {
+    const uint k[3] = { t.a, t.b, t.part };
+    uint h = 0x9E3779B9u;
+    for (int j = 0; j < 3; j++) h ^= k[j], h ^= h >> 16, h *= 0x7FEB352Du, h ^= h >> 15, h *= 0x846CA68Bu, h ^= h >> 16;
+    return h & (G.tableN - 1);
+}
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void stiffRemember(uint2 id2 : SV_DispatchThreadID) {
+    const uint i = inRows(id2);
+    if (i >= min(G.count[7], G.maxHits) || halted()) return;
+    const Touch t = last()[i];
+    if (t.loss < 0) return;
+    uint h = slot(t), old;
+    for (int n = 0; n < 128; n++) {
+        InterlockedCompareExchange(G.table[h], 0u, i + 1, old);
+        if (old == 0) return;
+        h = (h + 1) & (G.tableN - 1);
+    }
+    G.count[11] = 1;
+}
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void stiffRecall(uint2 id2 : SV_DispatchThreadID) {
+    const uint i = inRows(id2);
+    if (i >= min(G.count[7], G.maxHits) || halted()) return;
+    const Touch t = list()[i];
+    InterlockedAdd(G.among[t.a], 1), InterlockedAdd(G.among[t.b], 1);
+    uint h = slot(t);
+    for (int n = 0; n < 128; n++) {
+        const uint j = G.table[h];
+        if (j == 0) return;
+        const Touch o = last()[j - 1];
+        if (o.a == t.a && o.b == t.b && o.part == t.part) {
+            list()[i] = o;
+            return;
+        }
+        h = (h + 1) & (G.tableN - 1);
+    }
+}
+
+// ---- What a touch does in a small step -------------------------------------------------------------------------------
+
+static const float kBase = 3000 * 3000;  // how fast two bodies swing on the first touch, squared
+static const float kGive = .1;           // of `soft`: the way in which the push grows e times as stiff
+static const float kGrip = .7;           // how stiffly it holds along the skin, of how it does across
+static const float kLoss = .7;           // of what brings a swing to rest the fastest, for what lies
+static const float kPart = .1;            // metres a second at which two that were put into each other are parted
+static const float kSettle = .01;        // seconds in which what a knock leaves of its speed becomes that
+
+/// How easily a push at r from a body's middle moves that place its own way.
+float yields(Body b, float r[9], float3 d, float3 arm, float3 way) {
+    float3 l = back(r, cross(arm, way));
+    l += turned(-d, l);
+    return b.im + dot(l * l, of(b.ii));
+}
+void give(uint i, float3 speed, float3 spin) {  // metres a second squared; of the spin, at its furthest place
+    const float share = 2.1e9 / max(G.among[i], 1);
+    const float q[6] = { speed.x, speed.y, speed.z, spin.x, spin.y, spin.z };
+    for (uint k = 0; k < 6; k++) {
+        const float v = round(q[k] / kUnit);
+        if (v == 0) continue;
+        if (abs(v) <= share) {
+            InterlockedAdd(G.sums[13 * i + k], int(v));
+        } else {  // in two parts, and so no sum runs over
+            const float high = floor(clamp(v / 65536, -share, share));
+            InterlockedAdd(G.sums[13 * i + k], int(clamp(v - high * 65536, 0, 65535)));
+            InterlockedAdd(G.sums[13 * i + 6 + k], int(high));
+        }
+    }
+}
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void stiffTouch(uint2 id2 : SV_DispatchThreadID) {
+    const uint i = inRows(id2);
+    if (i >= min(G.count[7], G.maxHits) || halted()) return;
+    Touch t = list()[i];
+    const Motion a = G.bodies[t.a], b = G.bodies[t.b];
+    const bool fa = free(t.a), fb = free(t.b), ra = fa && a.quiet >= kRest, rb = fb && b.quiet >= kRest;
+    const bool idleA = ra || (!fa && all(of(a.v) == 0) && all(of(a.w) == 0)), idleB = rb || (!fb && all(of(b.v) == 0) && all(of(b.w) == 0));
+    if (idleA && idleB) return;
+    Body ba = G.body[t.a], bb = G.body[t.b];
+    if (!fa) ba.im = 0, ba.ii = to(0);
+    if (!fb) bb.im = 0, bb.ii = to(0);
+    const Shape sa = G.shapes[ba.shape], sb = G.shapes[bb.shape];
+    const Pose pa = G.poses[t.a], pb = G.poses[t.b];
+    const Part p = partOf(sa, t.part);
+    const float3 X = of(a.X) - of(b.X), u = of(a.u) - of(b.u), da = of(a.d), db = of(b.d);
+    // Where the part's middle is, from a's middle and in b's space.
+    float3 own, arm, q, g;
+#define LOOK(S)                                                                                       \
+    own = placeOn(p, S), arm = rows(pa.r, own) + rows(pa.r, turned(da, own));                         \
+    q = back(pb.r, X + rows(pa.r, own)) + back(pb.r, u + rows(pa.r, turned(da, own))), q += turned(-db, q);
+    LOOK(t.s)
+    float far = farFrom(sb, q, g);
+    if (drawn(p)) {  // it goes to where on it is nearest
+        float s = t.s;
+        if (p.bend > 0) {
+            // As if the skin were flat there, and as if it were a point: whichever is nearer.
+            const float3 y = back(pb.r, X + rows(pa.r, of(p.c))) + back(pb.r, u + rows(pa.r, turned(da, of(p.c)))), c = y + turned(-db, y);
+            float3 U = back(pb.r, rows(pa.r, of(p.u) + turned(da, of(p.u)))), W = back(pb.r, rows(pa.r, of(p.v) + turned(da, of(p.v))));
+            U += turned(-db, U), W += turned(-db, W);
+            const float3 near = q - g * far - c, g0 = g;
+            for (int k = 0; k < 2; k++) {
+                const float3 to0 = k == 0 ? -g0 : near;
+                const float x = dot(to0, U), z = dot(to0, W);
+                if (x * x + z * z < 1e-12 * dot(to0, to0) * dot(U, U)) continue;
+                float turn = atan2(z, x) - .5 * p.bend;
+                turn -= 6.283185307 * round(turn / 6.283185307);
+                const float s1 = saturate(turn / p.bend + .5);
+                LOOK(s1)
+                float3 g1;
+                const float far1 = farFrom(sb, q, g1);
+                if (far1 < far - 1e-6 * p.r) far = far1, g = g1, s = s1;
+            }
+            LOOK(s)
+        } else {
+            float3 e = back(pb.r, rows(pa.r, of(p.u) + turned(da, of(p.u))));
+            e += turned(-db, e);
+            const float s1 = saturate(t.s - far * dot(g, e) / dot(e, e));
+            if (abs(s1 - t.s) * length(e) > 1e-3 * sa.soft) {
+                s = s1;
+                LOOK(s)
+                far = farFrom(sb, q, g);
+            }
+        }
+        t.s = s;
+    }
+#undef LOOK
+    t.over = max(t.over - kPart * G.dt, 0);
+    const float r = sa.soft, d = p.r - far - t.over;
+    const float3 own1 = g + turned(db, g), n = rows(pb.r, own1), ca = arm - n * (far + .5 * d), cb = ca + X + u;
+    const float3 wa = of(a.w) + turned(da, of(a.w)), wb = of(b.w) + turned(db, of(b.w));
+    const float3 v = of(a.v) + cross(rows(pa.r, wa), ca) - of(b.v) - cross(rows(pb.r, wb), cb);
+    const float vn = dot(v, n), h = G.dt;
+    if (d < -.05 * r) {
+        // One that would be through a wall in a step: shorter ones.
+        if (G.most == 0 && -vn * h > .35 * r && d - vn * h > 0) InterlockedMin(G.count[HARD], P.at);
+        if (t.loss >= 0 || t.was != 0 || drawn(p)) {
+            if ((ra || rb) && t.was * (ra ? ba.im : bb.im) > kLoad) InterlockedMax(G.stirred[ra ? t.a : t.b], 1u);
+            t.loss = -1, t.was = 0, t.rub = to(0), list()[i] = t;
+        }
+        return;
+    }
+    // The push grows with its own size, so that a load of any weight stands; it hangs on where things are and on nothing else.
+    const float depth = d / r, soft = exp(min(max(depth, 0) / kGive, 20)), base = p.much / (ba.im + bb.im) * kBase, K = base * soft;
+    const float ya = yields(ba, pa.r, da, ca, n), yb = yields(bb, pb.r, db, cb, n), Sa = K * ya * (1 + kGrip), Sb = K * yb * (1 + kGrip);
+    if (fa) InterlockedAdd(G.sums[13 * t.a + 12], int(min(Sa / kRate, 2.1e9 / max(G.among[t.a], 1))));
+    if (fb) InterlockedAdd(G.sums[13 * t.b + 12], int(min(Sb / kRate, 2.1e9 / max(G.among[t.b], 1))));
+    if ((ra || rb) && dot(v, v) > kStir * kStir) InterlockedMax(G.stirred[ra ? t.a : t.b], 1u);
+    if (d <= 0) {
+        if (t.loss >= 0 || t.was != 0 || drawn(p)) t.loss = -1, t.was = 0, t.rub = to(0), list()[i] = t;
+        return;
+    }
+    if (P.last != 0 && depth > .2) InterlockedMax(G.count[DEEP], asuint(depth));
+    if (P.last != 0) InterlockedAdd(G.count[NEAR], 1u);
+    // What a knock leaves of its speed is a matter of the stuff; what lies still loses all it can.
+    if (t.loss < 0) {
+        const float e = clamp(max(ba.bounce, bb.bounce) * saturate((-vn - .05) / .2), .01, .99), le = log(e);
+        t.loss = min(kLoss, -le / sqrt(9.8696044 + le * le)), t.rub = to(0);
+    }
+    t.loss += (kLoss - t.loss) * h / kSettle;
+    const float S = max(a.S, Sa) + max(b.S, Sb), w = sqrt(S), tau = 2 * t.loss / (w * (1 + 2 * t.loss * w * h));  // only what is lost knows of the step's length
+    const float f = max(0, base * r * kGive * (soft - 1) - K * tau * vn);
+    // It rubs: a spring from where it took hold, and past the friction's limit that goes along.
+    const float3 vt = v - n * vn;
+    float3 rub = back(pb.r, vt);
+    rub = of(t.rub) + (rub + turned(-db, rub)) * h, rub -= g * dot(rub, g);
+    const float3 off = rows(pb.r, rub + turned(db, rub)), drag0 = off * (K * kGrip) + vt * (K * kGrip * tau);
+    const float most = sqrt(ba.mu * bb.mu) * f, much = length(drag0);
+    float3 drag = drag0;
+    if (much > most) drag *= most / much, rub *= most / much;
+    t.rub = to(rub);
+    // It rolls and turns on the spot less and less.
+    float3 twist = 0;
+    const float roll = ba.roll + bb.roll;
+    if (roll > 0) {
+        const float3 rel = rows(pa.r, wa) - rows(pb.r, wb);
+        const float l = length(rel);
+        if (l > 0) {
+            const float3 way = rel / l;
+            float3 la = back(pa.r, way), lb = back(pb.r, way);
+            const float light = dot(la * la, of(ba.ii)) + dot(lb * lb, of(bb.ii));
+            twist = way * -min(l / (light * h) * min(.5, K * (ya + yb) / S), roll * f);
+        }
+    }
+    const float3 push = n * f - drag;
+    const float all = length(push);
+    if (ra || rb) {
+        if (abs(all - t.was) * (ra ? ba.im : bb.im) > kLoad) InterlockedMax(G.stirred[ra ? t.a : t.b], 1u);
+    } else t.was = all;
+    list()[i] = t;
+    if (fa && !ra) {
+        float3 l = back(pa.r, cross(ca, push) + twist);
+        l += turned(-da, l);
+        give(t.a, push * ba.im, l * of(ba.ii) * sa.reach);
+    }
+    if (fb && !rb) {
+        float3 l = back(pb.r, cross(cb, push) + twist);
+        l += turned(-db, l);
+        give(t.b, -push * bb.im, -l * of(bb.ii) * sb.reach);
+    }
+}

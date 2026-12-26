@@ -138,6 +138,13 @@ void all_of(std::size_t n, const std::function<void(std::size_t)>& f) {
 
 }  // namespace
 
+struct SkinFar::Skin_ : Skin {
+  using Skin::Skin;
+};
+SkinFar::SkinFar(std::span<const std::array<float, 3>> points, std::span<const std::array<std::uint32_t, 3>> faces, bool open) : skin_(std::make_unique<Skin_>(points, faces, open)) {}
+SkinFar::~SkinFar() = default;
+double SkinFar::operator()(const std::array<double, 3>& place) const { return skin_->far(place); }
+
 Distances distances_of(std::span<const std::array<float, 3>> points, std::span<const std::array<std::uint32_t, 3>> faces, bool open, float cell) {
   if (points.empty() || faces.empty()) throw std::runtime_error("what the smoke comes out of or goes round has no faces");
   for (const auto& f : faces)
