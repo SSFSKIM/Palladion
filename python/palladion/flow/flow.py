@@ -705,10 +705,10 @@ class Course:
 
         if not self.full:
             there = X.logical_and(there, X.logical_not(under_way(0.0, 1e-6)))
-        for k, (_, opened, stops, starts) in enumerate(self.gates):  # what left while it was shut is not seen, up to its end
-            left = X.logical_and(X.time() >= stops, X.logical_not(under_way(getattr(w, f"shut {k}"), -1e-6 if self.full else 1e-6)))
+        for k, (_, opened, since, until) in enumerate(self.gates):  # what left while it was shut is not seen, up to its end
+            left = X.logical_and(X.time() >= since, X.logical_not(under_way(getattr(w, f"shut {k}"), -1e-6 if self.full else 1e-6)))
             if opened is not None:
-                left = X.logical_and(left, X.logical_or(X.time() < starts, under_way(getattr(w, f"opened {k}"), 1e-6)))
+                left = X.logical_and(left, X.logical_or(X.time() < until, under_way(getattr(w, f"opened {k}"), 1e-6)))
             there = X.logical_and(there, X.logical_not(left))
         return there
 

@@ -784,7 +784,7 @@ class ScriptState:
         empty); a plain read supplies no such authority. `known`, a dictionary the caller keeps, carries what was found from
         one call to the next at the same cut."""
         from palladion import expr as X
-        from palladion.core import Tracker
+        from palladion.core import Copies, Tracker
         from palladion.mobject.handle import Mobject, take
         from palladion.mobject.values import fold
 
@@ -804,6 +804,12 @@ class ScriptState:
                 v = node.__dict__.get("_at_rest") or node.base(node.property_names()[target.property])
                 v = fold(X.replace_leaves((X.lift(v[target.component] if isinstance(v, tuple) else v),), resolve)[0])
                 return None if isinstance(v, X.Expr) else X.lift(v)
+            if target.channel == "world" and isinstance(node, Copies):  # by which one of the copies is where the whole is (`field[17]`)
+                key = id(node), "world"
+                if key not in held:
+                    held[key] = self._where_stands(node, writing)
+                M = held[key]
+                return None if M is None else X.lift(float(M[target.component % 4, target.component // 4]) if target.component % 4 < 3 else float(target.component == 15))
             if (not isinstance(node, Tracker) or not node.takes_over or target.channel != "property" or  # a part of a paint
                     target.property != type(node).value.pid or id(node) in writing or node.clips("value")):
                 return None
@@ -833,6 +839,26 @@ class ScriptState:
             return v
 
         return X.replace_leaves(roots, resolve, done=None if known is None else known.setdefault("done", {}))
+
+    def _where_stands(self, node, writing):
+        """A node's transform in the scene as the plays so far have left it, 3 by 4 numbers; None where that is not known, or
+        where it is not on the scene, so that a line may move it still."""
+        import numpy as np
+
+        from palladion.core import PLACING
+        from palladion.core.nodes import _Container
+        from palladion.flow.start import stands
+
+        n = node
+        while n is not None and n is not self._scene().core.root:
+            h = self.of_node(n)
+            if h is None and id(n) not in self._sources or id(n) in writing or any(map(n.clips, PLACING)) or isinstance(n.parent, _Container):
+                return None
+            if h is not None and self._marked(h, whole=True, operand=True):
+                return None
+            n = n.parent
+        M = stands(node)
+        return M if np.isfinite(M).all() else None
 
     def mark_unknown(self, h, item, why: str, *, reads=None, remedy: str = "") -> None:
         """`h`'s family, and every owner above it, end the play in a state not known here

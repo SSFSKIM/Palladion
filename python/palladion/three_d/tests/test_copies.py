@@ -190,6 +190,20 @@ def test_the_rows_of_a_figures_copy_are_worked_out_from_what_is_the_copys() -> N
     s.to_wire()
 
 
+def test_what_stands_at_one_of_the_copies_is_read_after_a_play_where_that_has_come_to() -> None:
+    k, s = P.ValueTracker(0), P.Scene(fps=10)
+    many = P.Copies(P.Cube(1), P.Rows(3, place=lambda r: (k.value * r.number, 1, 0)))
+    dot = P.Dot(many[1].get_center())
+    s.add(many, dot)
+    s.play(k.animate.set_value(2))
+    assert tuple(dot.get_center()) == (2, 1, 0)
+    s.play(many.animate.shift(P.UP))
+    assert tuple(dot.get_center()) == (2, 2, 0)
+    many.shift(P.RIGHT)
+    assert tuple(dot.get_center()) == (3, 2, 0)
+    s.to_wire()
+
+
 def test_rows_copied_with_what_stands_by_them_are_its_rows_in_any_order() -> None:
     rows = P.Rows.from_samples(1, dict(place=np.arange(4.)[:, None, None] * [[1., 0, 0]]))
     field = P.Copies(P.Cube(1), rows)
