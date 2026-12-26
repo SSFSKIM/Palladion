@@ -25,6 +25,7 @@ struct Lens {
     uint tile;
     uint width;
     uint height;
+    uint pad;
     float2 wide;         // the picture's cells whose mean a cell of the picture itself is; 0: not that
     DescriptorHandle<RWTexture2D<float4>> cells;  // of the copy: lensGather writes them,
     DescriptorHandle<Texture2D<float4>> written;  // lensTiles reads them

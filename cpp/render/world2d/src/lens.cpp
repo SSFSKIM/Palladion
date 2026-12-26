@@ -24,13 +24,13 @@ struct Push {
   U parts[2]{}, size[2]{}, reach[2]{};
   U adding = 0, disc = 0, tiles = 0;
   float most = 1;
-  U tile = 0, width = 0, height = 0;
+  U tile = 0, width = 0, height = 0, pad = 0;
   float wide[2]{};
   std::uint64_t cells = 0, written = 0;
 };
 using Layout = shaders::push::lens2d::g;
 static_assert(sizeof(Push) == Layout::size && offsetof(Push, from) == Layout::offset::from && offsetof(Push, adding) == Layout::offset::adding &&
-              offsetof(Push, tiles) == Layout::offset::tiles);
+              offsetof(Push, tiles) == Layout::offset::tiles && offsetof(Push, wide) == Layout::offset::wide && offsetof(Push, cells) == Layout::offset::cells);
 
 const Copy& copy_of(const void* frame, std::span<const Node* const> nodes) {
   const Copy* c = world_of(frame).copy(copy_name(nodes.front()->params));
