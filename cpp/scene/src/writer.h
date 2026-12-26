@@ -499,6 +499,8 @@ class Writer {
   Rows3 rows3(const Scene& sc, std::uint32_t copies) const;
   /// The place in rows3_ of those that node i is copied for, put there at its first.
   std::uint32_t rows_over(const Scene& s0, std::uint32_t i);
+  /// `rows`, of node i, a Copies or a Lines, at the scene's instant as that node sees it, each table where it then stands along its samples.
+  void step(eval::RowWorking& rows, const Scene& sc, std::uint32_t i) const;
   /// Node i's transform in the space of `above`, one of its ancestors or itself: the locals between, never an inverse.
   eval::Mat4 below(const Scene& sc, std::uint32_t i, std::uint32_t above) const;
   bool sees_sky(const Scene&) const;  // whether the camera does, a picture

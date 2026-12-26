@@ -57,11 +57,13 @@ class Material(NamedTuple):
     opacity: float = 1.0
     metalness: float = 1.0
     roughness: float = 1.0
-    emission: tuple = (0.0, 0.0, 0.0)
+    emission: tuple = (0.0, 0.0, 0.0)  # linear, times `strength`
     double_sided: bool = False
     images: tuple = ()
     uv_sets: tuple = ()  # the numbers of the coordinates they lie by
     cut: float = 0.0  # the alpha of the colour's image under which it has holes
+    strength: float = 1.0  # of `emission`
+    unlit: bool = False  # its colour as it is, whatever light there is, and no light of its own
 
 
 class Piece(NamedTuple):
@@ -698,6 +700,7 @@ class _File:
                 image = self._image(self._dict(holder, slot, at), kind, f"{at}.{slot}", uv_sets, called)
                 if image is not None:
                     images.append(image._replace(alpha=kind == "color" and mode == "BLEND"))
+        unlit = False
         for x in ext:
             if not isinstance(ext[x], dict):
                 raise GltfError(f"{at}.extensions.{x} is not an object")
@@ -713,7 +716,7 @@ class _File:
                         ) != (1.0, (1.0, 1.0, 1.0)) or any(k.endswith("Texture") for k in ext[x]):
                     self._lacks("specular", called)
             elif kind == "unlit":
-                self._lacks("unlit materials", called)
+                unlit = "unlit materials" not in self.without
             elif kind == "pbrSpecularGlossiness":
                 self._lacks("specular-glossiness materials", called)
         color = self._numbers(pbr, "baseColorFactor", 4, (1, 1, 1, 1), at)
@@ -735,8 +738,9 @@ class _File:
         held = lambda v: min(max(v, 0.0), 1.0)  # noqa: E731
         out = Material(name, tuple(map(held, color[:3])), held(alpha), held(metal),
                        held(self._number(pbr, "roughnessFactor", 1.0, at)),
-                       tuple(max(0.0, c * strength) for c in light),
-                       m.get("doubleSided") is True, tuple(images), tuple(uv_sets), cut)
+                       (0.0, 0.0, 0.0) if unlit else tuple(max(0.0, c) for c in light),
+                       m.get("doubleSided") is True, tuple(i for i in images if not (unlit and i.kind == "emission")), tuple(uv_sets), cut,
+                       max(0.0, strength), unlit)
         self._materials[key] = out
         return out
 

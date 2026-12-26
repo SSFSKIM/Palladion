@@ -240,6 +240,9 @@ def half_sizes(h) -> tuple:
 def refuse_glow(h) -> None:
     from .curve import Curve3D
 
+    if h._is_line():
+        raise NotImplementedError(f"{h!r} has no glow of its own: give it light, emission=P.YELLOW with emission_strength=4, and what is "
+                                  "above 1 blooms, where the frame has a bloom; or lay a P.Halo(center, radius) where it should shine")
     if isinstance(h, Curve3D):
         raise NotImplementedError(f"{h!r} has no glow yet, which would follow it along its length: lay a P.Halo(center, radius) where "
                                   "it should shine")
@@ -279,12 +282,12 @@ def _own_colour(src) -> tuple | None:
 
 def tie_glow(h, casts) -> None:
     """Writes how the glow of `h` follows from its numbers and from the solid."""
+    from .emission import own as own_light, with_glow
     from .images import shines_by_image
 
     src, (middle, half) = h.node, _box(h)
     size = [X.maximum(abs(src.read("scale", k)), .01) for k in range(3)]
-    before = src.__dict__.setdefault("_unglowing", src.base("emission"))  # a model's lamp sends out light as it is
-    own, light = _own_colour(src), list(before)
+    own, light = _own_colour(src), list(own_light(src))  # a lamp sends out light as it is
     for cast in casts:
         if not cast.draws:
             white = X.minimum(X.maximum(cast.lengths.read("value", 1), 0.0), 1.0)
@@ -300,4 +303,4 @@ def tie_glow(h, casts) -> None:
         if not cast.fixed[0]:  # of no colour of its own
             halo.base_color = tuple(src.read("base_color", k) for k in range(3))
     if src.shader is None and not shines_by_image(src):
-        src.emission = tuple(light)
+        with_glow(src, light)

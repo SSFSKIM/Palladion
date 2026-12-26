@@ -6,6 +6,7 @@
 
 #include <cmath>
 #include <functional>
+#include <numbers>
 #include <string>
 #include <vector>
 
@@ -218,6 +219,57 @@ TEST(SpaceLines, WhatIsKeptIsWhichThereAre) {
     EXPECT_NE(hash(column, 0), hash(column, 1)) << column;
     EXPECT_EQ(hash(column, 1), hash(column, 2)) << column << ": of the same rows, whatever another column has";
   }
+}
+
+TEST(SpaceLines, TheirBoxIsOfWhatIsThereOfThem) {
+  // Four points along x, turned a quarter to y and moved: two lines of two, or one of all, as the table's `line` says.
+  const auto box = [](auto&& change) {
+    Threads s;
+    s.base(s.threads, P::Angle, constant({std::numbers::pi / 2}));
+    s.base(s.threads, P::Translation, constant({0, 10, 0}));
+    change(s);
+    std::vector<std::uint32_t> readers;
+    for (const std::uint32_t k : {1u, 4u}) {
+      S::NodeKindUnion t;
+      t.Set(S::TrackerT{});
+      readers.push_back(s.add(std::move(t), 0, "Tracker"));
+      auto r = std::make_unique<S::ReadT>();
+      r->node = s.threads, r->channel = S::ReadChannel::AnchorBox, r->component = k;
+      s.pkg->composition->reads.push_back(std::move(r));
+      s.base(readers.back(), P::Value, expr({s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1)).id, s.b.constant(0).id}));
+    }
+    const auto built = build(s);
+    EXPECT_TRUE(built);
+    std::array<double, 2> out{};
+    const auto e = built ? evaluator(*built) : std::nullopt;
+    EXPECT_TRUE(e);
+    if (!e) return out;
+    const EvaluatedScene at = e->evaluate(e->grid().frame_start(1));
+    for (std::size_t k = 0; k < 2; ++k) out[k] = at.nodes[readers[k]].properties[std::size_t(P::Value)][0];
+    return out;
+  };
+  const auto near = [](std::array<double, 2> got, double low, double high) { return std::abs(got[0] - low) + std::abs(got[1] - high) < 1e-6; };
+  EXPECT_TRUE(near(box([](Threads&) {}), 10, 13));
+  EXPECT_TRUE(near(box([](Threads& s) { s.base(s.threads, P::TrimStart, constant({.5})), s.base(s.threads, P::TrimEnd, constant({.75})); }), 10.5, 12.75))
+      << "of each line by itself";
+  EXPECT_TRUE(near(box([](Threads& s) { s.of().line = kNone, s.base(s.threads, P::TrimEnd, constant({.5})); }), 10, 11.5));
+  EXPECT_TRUE(near(box([](Threads& s) {  // shares of their own, which are not even
+                     s.constants(s.table, "far", Kind::Number, 1, {0, .8f, .9f, 1});
+                     s.of().line = kNone, s.of().along = 6;
+                     s.base(s.threads, P::TrimEnd, constant({.4}));
+                   }),
+                   10, 10.5));
+  EXPECT_TRUE(near(box([](Threads& s) {  // no row but the first two, by a formula of the row
+                     s.formula(s.table, "seen", {s.b.op(ExprOp::Select, s.b.op(ExprOp::Lt, s.b.param(0), s.b.constant(1.5)), s.b.constant(1), s.b.constant(0))});
+                     s.of().shown = 6;
+                   }),
+                   10, 11));
+  EXPECT_TRUE(near(box([](Threads& s) {
+                     s.formula(s.table, "way", {s.b.param(0) * s.b.param(0), s.b.constant(0), s.b.constant(0)}, Kind::Place);
+                     s.of().place = 6;
+                   }),
+                   10, 19));
+  EXPECT_TRUE(near(box([](Threads& s) { s.base(s.threads, P::TrimEnd, constant({0})); }), 0, 0)) << "nothing of them is there";
 }
 
 }  // namespace

@@ -67,5 +67,7 @@
 #     Coat, CoatRoughness, Anisotropy, AnisotropyTurn, Sheen and SheenRoughness with their images, and Surface.strand and scale_tilt.
 #     What surfaces send on of the light: SentLight, Baked.sent_light and Surface.lights_others. In a snapshot the same.
 # 69 (the number is given at the merge): lines in a 3D scene and points of light: Lines with its LineWidth, and MotionBlur.
-version = 69
-fingerprint = "09b474057fb12bb9f0c6dd7fe7ba57c56e313504eebcfcb6e35f6e328128a0c8"
+# 70: where a Table stands along its samples is its node's SampleTime, as a SampledField's is, and no longer an expression
+#     of its own (Table.sample_time).
+version = 70
+fingerprint = "550ef0dae46f1768eb119d4193fac271ab43e902d7e320a1c19c0bf5093ef9dc"

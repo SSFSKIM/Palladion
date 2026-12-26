@@ -530,6 +530,29 @@ def _diagnostic_line(d: dict) -> str:
     return f"{where}{d.get('severity', 'error')} {d['code']}: {d['message']}{fix}"
 
 
+_NODE = re.compile(r"\bnodes? \d+")  # a node by its number, in a message
+
+
+def lines_of(diagnostics: list[dict]) -> list[str]:
+    """The lines an author reads of a job's `diagnostics`. Those that differ only in the number of their node are one
+    cause: it is said once, at the first one's line, with how many others there are and where. The native client says
+    the same (cpp/daemon/cli/src/said.h); the report keeps every one."""
+    causes: dict[tuple, list[dict]] = {}
+    for d in diagnostics:
+        causes.setdefault((d.get("severity"), d["code"], _NODE.sub("node", d["message"]), d.get("fix")), []).append(d)
+    out = []
+    for first, *others in causes.values():
+        line = _diagnostic_line(first)
+        if others:
+            here, *places = dict.fromkeys(f"{d['file']}:{d['line']}" if d.get("file") else "" for d in (first, *others))
+            places = [p for p in places if p]
+            line += (f" [{len(others)} other{'s' * (len(others) > 1)} like it"
+                     + (f", at {', '.join(places[:4])}" if places else " from the same line" if here else "")
+                     + (f" and {len(places) - 4} more lines" if len(places) > 4 else "") + "]")
+        out.append(line)
+    return out
+
+
 class Mixed(NamedTuple):
     """A frame made of two pictures, as a passage between two shots shows it (jobs.fbs's MixedFrame)."""
 
@@ -589,6 +612,7 @@ class Runner:
     # The usage status of a manifest refused while the body's raise was being reported
     # (`_constructed`): the run's status, as the exit hook's is, whatever the raise.
     refused: int | None = None
+    still: bool = False  # the script plays and waits for nothing: a picture, handed over as one frame
     said: set = field(default_factory=set)  # the lines of diagnostics this run printed, or need not: the script accepts them
     # Held while a line is recorded and while a run attaches or detaches: a line from another
     # thread's measurement lands in exactly one run's report.
@@ -674,14 +698,15 @@ class Runner:
         diags = [json.loads(outcome.Diagnostics(i)) for i in range(outcome.DiagnosticsLength())] if outcome else []
         self.report["jobs"].append({"job": job, "ok": bool(outcome and outcome.Ok()), "seconds": round(seconds, 4),
                                     "diagnostics": diags, **extra})
-        for d in diags if show else ():
-            self._say(d)
+        if show:
+            self._say(*diags)
         return diags
 
-    def _say(self, d: dict) -> None:
-        """Prints a diagnostic, once a run: several jobs of one run can find the same."""
-        if (line := _diagnostic_line(d)) not in self.said:
-            self.said.add(line)
+    def _say(self, *diagnostics: dict) -> None:
+        """Prints diagnostics, each once a run: several jobs of one run can find the same."""
+        new = {line: d for d in diagnostics if (line := _diagnostic_line(d)) not in self.said}
+        self.said.update(new)
+        for line in lines_of(list(new.values())):
             print(line, file=sys.stderr)
 
     # ---------------------------------------------------------------- jobs
@@ -763,7 +788,7 @@ class Runner:
 
     def sheet(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, cache: bool = True,
               frames: list[int] | None = None, first_cell: int = 1, run: tuple[int, int] | None = None) -> bool:
-        """Twelve even cells; with `run`, at most twelve even ones from its first frame to its last, or
+        """At most twelve even cells; with `run`, from its first frame to its last, or
         one for each of `frames`: these two captioned, and numbered from `first_cell`."""
         b = flatbuffers.Builder(256)
         sid, pkg, o = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(str(out))
@@ -896,15 +921,24 @@ class Runner:
                                    frames=frames[at:at + cells], first_cell=at + 1)
         return ok
 
-    def frame(self, package: Path, out: Path, preset: str, size: tuple[int, int], at: Fraction, *,
-              cache: bool = True) -> bool:
-        """The frame on screen `at` seconds into the built scene; the last one, saying so, past its end."""
+    def _lasts_nothing(self) -> str:
+        return f"{self.report['script']} plays and waits for nothing, so its scene lasts 0 s"
+
+    def _on_screen(self, at: Fraction) -> tuple[int, Fraction]:
+        """The frame on screen `at` seconds into the built scene and its time. It says so where the scene is over by then."""
         built = next(j for j in reversed(self.report["jobs"]) if j["job"] == "build")
         rate = Fraction(*built["rate"])
         index, end = _frame_at(at, built["frames"], rate), built["frames"] / rate
         if at > end and not os.environ.get(FILM_FRAME):  # then it is no time that the author gave
-            print(f"palladion: --at {float(at):g} is past the scene's end ({float(end):g} s): this is its last frame",
-                  file=sys.stderr)
+            print("palladion: " + (f"{self._lasts_nothing()}: this is its one picture, whatever --at says; end it with `scene.wait(1)` "
+                                   "for a film" if self.still else
+                                   f"--at {float(at):g} is past the scene's end ({float(end):g} s): this is its last frame"), file=sys.stderr)
+        return index, index / rate
+
+    def frame(self, package: Path, out: Path, preset: str, size: tuple[int, int], at: Fraction, *,
+              cache: bool = True) -> bool:
+        """The frame on screen `at` seconds into the built scene; the last one, saying so, past its end."""
+        index, seconds = self._on_screen(at)
         b = flatbuffers.Builder(256)
         sid, pkg, o = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(str(out))
         ph, by = b.CreateString(self.package_hash), b.CreateString(renderer_asked())
@@ -921,7 +955,7 @@ class Runner:
         b.Finish(J.FrameRequestEnd(b))
         ok = self._frame_of(bytes(b.Output()), at, index)
         if ok:  # said now: the run may go on to longer work
-            print(f"palladion: frame {index} ({float(index / rate):.6g} s): {out}", file=sys.stderr, flush=True)
+            print(f"palladion: frame {index} ({float(seconds):.6g} s): {out}", file=sys.stderr, flush=True)
         return ok
 
     def mixed_frame(self, mixed: Mixed, out: Path, preset: str, size: tuple[int, int], at: Fraction, *,
@@ -1147,11 +1181,9 @@ class Runner:
             from .accepted import accept
 
             diags = accept(diags, script, invocation.scene_lines)
-        for d in diags[len(earlier):]:
-            if "accepted" in d:
-                self.said.add(_diagnostic_line({k: v for k, v in d.items() if k != "accepted"}))
-            else:
-                self._say(d)
+        found = diags[len(earlier):]
+        self.said.update(_diagnostic_line({k: v for k, v in d.items() if k != "accepted"}) for d in found if "accepted" in d)
+        self._say(*(d for d in found if "accepted" not in d))
         accepted = sum("accepted" in d for d in diags)
         errors = sum(d["severity"] == "error" for d in diags)
         warned = sum(d["severity"] == "warning" for d in diags) - accepted
@@ -1783,6 +1815,8 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
             to_wire = functools.partial(scene.to_wire, for_build=True) if scene is not core else scene.to_wire
             if measuring is not None and runner.client is not None:  # connected by the plays, maybe before it
                 runner._same_build(runner.client)
+            if getattr(scene, "is_still", False):  # a core scene has none
+                runner.still = runner.report["still"] = True
             if flags.at is not None and (runner.first is None or runner.first.failed()):  # else begun by the plays
                 runner.first_frame(scene, script_path, picture, flags.preset, size, flags.at, cache=cache)
             t0 = time.perf_counter()
@@ -1815,6 +1849,10 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
                 from .exposure import measure
                 if not measure(runner, package, flags.preset, size, flags.at, flags.measure_exposure, named):
                     status = EXIT_ERROR
+            if runner.still and want_encode:
+                print(f"palladion: {runner._lasts_nothing()} and there is no video to make: end it with `scene.wait(1)`, or ask for "
+                      "its picture with --at 0", file=sys.stderr)
+                want_encode, status = False, EXIT_ERROR
             runner.report["generated"] = _generated_keys(wire)
             if want_lint and not runner.lint(package, out / f"{stem}.lint.json", script_path.with_name(runner.report["script"]),
                                              strict=flags.strict):

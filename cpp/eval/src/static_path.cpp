@@ -197,7 +197,9 @@ bool varies(const SceneEvaluator::Impl& e, std::uint32_t s, Span span, std::span
       // and any other node's points hold while it moves, its world bounds following its
       // transform step (run_step). So a moving parent (a 2D camera's view group) reruns no
       // geometry but a curve's.
-      out = out || (v.transform && p.samples_curve()) || v.any(kGeometrySet);
+      // Copies stand, and lines in space run, by the rows of their tables, at the moment each is at (package.fbs SampleTime).
+      out = out || (v.transform && p.samples_curve()) || v.any(kGeometrySet) ||
+            (p.by_rows() && std::ranges::any_of(p.by_rows()->tables, [&](std::uint32_t t) { return varies[t].has(S::PropertyId::SampleTime); }));
       v.geometry = out;
       return out;
     case Kind::Gradient:

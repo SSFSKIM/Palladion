@@ -1,7 +1,9 @@
 #include "palladion/eval/lines.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -91,6 +93,57 @@ bool check_lines(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostics
                                                  "script, as a column of constants or samples");
   }
   return check.ok();
+}
+
+void line_points(const S::Lines& l, const RowTables& tables, const RowTables::Instant& at, double start, double end, std::vector<double>& out) {
+  out.clear();
+  const std::uint32_t rows = tables.table(l.table())->rows();
+  using Point = std::array<double, 3>;
+  std::vector<Point> points;  // of the line that is gone through, and the share of it each stands at where the table says it
+  std::vector<double> along;
+  double from = 0, to = 1, of = 0;
+  const auto number = [&](std::uint32_t column, std::uint32_t row, double otherwise) {
+    double v = otherwise;
+    if (column != kNone) tables.value(l.table(), column, row, at, std::span<double>(&v, 1));
+    return v;
+  };
+  const auto put = [&](const Point& p) { out.insert(out.end(), p.begin(), p.end()); };
+  const auto done = [&] {
+    const std::size_t n = points.size();
+    if (n == 0) return;
+    if (l.dots() || n == 1 || (from <= 0 && to >= 1)) {
+      if (to > from || l.dots()) std::ranges::for_each(points, put);
+    } else if (to > from) {
+      const double pieces = double(l.closed() ? n : n - 1);
+      const auto share = [&](std::size_t k) { return along.empty() ? double(k) / pieces : k < n ? along[k] : 1.0; };
+      const auto end_at = [&](double s) {
+        const std::size_t last = l.closed() && along.empty() ? n : n - 1;
+        std::size_t k = 0;
+        while (k + 1 < last && share(k + 1) <= s) ++k;
+        const Point &a = points[k], &b = points[(k + 1) % n];
+        const double span = share(k + 1) - share(k), f = span > 0 ? std::clamp((s - share(k)) / span, 0.0, 1.0) : 0;
+        put({a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f});
+      };
+      end_at(from);
+      for (std::size_t k = 0; k < n; ++k)
+        if (share(k) > from && share(k) < to) put(points[k]);
+      end_at(to);
+    }
+    points.clear(), along.clear();
+  };
+  for (std::uint32_t r = 0; r < rows; ++r) {
+    Point p{};
+    if (!tables.value(l.table(), l.place(), r, at, p) || number(l.shown(), r, 1) == 0) {
+      done();
+      continue;
+    }
+    const double line = number(l.line(), r, 0);
+    if (!points.empty() && line != of) done();
+    if (points.empty()) of = line, from = std::clamp(number(l.start(), r, start), 0.0, 1.0), to = std::clamp(number(l.end(), r, end), 0.0, 1.0);
+    points.push_back(p);
+    if (l.along() != kNone) along.push_back(number(l.along(), r, 0));
+  }
+  done();
 }
 
 }  // namespace palladion::eval
