@@ -70,8 +70,8 @@ int main(int argc, char** argv) try {
     std::printf("{\"frame\":%lld,\"bytes\":\"%s\",\"weight\":%.4f,\"keys\":[%s]}\n", static_cast<long long>(asked[k]), made.bytes[k].hex().substr(0, 16).c_str(),
                 desc && desc->around ? desc->around->weight : 0.f, seen.c_str());
   }
-  std::printf("{\"frames\":%zu,\"seconds\":%.3f,\"key_views\":%zu,\"lit\":%u,\"room_mb\":%.0f}\n", asked.size(), made.seconds, keys.size(), made.key_lights,
-              double(made.room) / (1 << 20));
+  std::printf("{\"frames\":%zu,\"seconds\":%.3f,\"key_views\":%zu,\"lit\":%u,\"room_mb\":%.0f,\"shared_mb\":%.0f,\"taken_mb\":%.0f,\"again\":%u}\n", asked.size(), made.seconds,
+              keys.size(), made.key_lights, double(made.room) / (1 << 20), double(made.shared) / (1 << 20), double(made.taken) / (1 << 20), made.again);
   device->wait(device->mark());
   return 0;
 } catch (const std::exception& e) {
