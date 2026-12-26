@@ -3,7 +3,6 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <functional>
@@ -13,22 +12,18 @@
 
 #include "palladion/daemon/jobs/build.h"
 #include "palladion/gpu/testkit.h"
-#include "palladion/media/loop_sinks.h"
-#include "palladion/render/source/package.h"
-#include "palladion/render/source/setup.h"
 #include "palladion/scene/frame_program.h"
+#include "drawn_frames.h"
 #include "scene_build.h"
 
 namespace palladion::render::source::test {
 namespace {
 
-using namespace std::chrono_literals;
 using P = schema::PropertyId;
 using At = schema::ShaderPoint;
 using U = std::uint32_t;
 using eval::test::constant;
 using Surface = schema::SurfaceT;
-using Pictures = std::vector<std::vector<std::uint8_t>>;
 
 constexpr U kWide = 160, kHigh = 90;
 constexpr double kCamera = 7;  // its height over the scene's middle
@@ -229,65 +224,11 @@ class Materials : public ::testing::Test {
   static void draw(const Ask& ask, Pictures& out, std::string* refused = nullptr) {
     const auto scene = built(ask);
     ASSERT_TRUE(scene);
-    const auto workers = std::make_shared<SceneWorkers>(scene);
-    Parts parts;
-    parts.rays = device->facts().rays.enabled;
-    auto registry = make_registry(device->deviceClass(), parts);
-    if (workers->brought.shaders) registry = add_shaders(*registry, workers->brought.shaders);
-    const auto preset = make_preset("preview", *registry, *device, [&](schema::PresetT& p) {
-      p.settings->output_width = kWide, p.settings->output_height = kHigh, p.settings->shutter_steps = ask.steps, p.settings->shutter_angle = 360;
-      if (!ask.dispatch_ns) return;
-      std::erase_if(p.tuning->entries, [](const auto& e) { return e->name == "dispatch_ns"; });
-      auto t = std::make_unique<schema::TuningEntryT>();
-      t->name = "dispatch_ns", t->value = ask.dispatch_ns;
-      p.tuning->entries.push_back(std::move(t));
-    });
-    const std::uint64_t errors = device->errorCount();
-    loop::Engine engine(*device, {});
-    std::vector<std::int64_t> frames(ask.frames);
-    for (U k = 0; k < ask.frames; ++k) frames[k] = k;
-    loop::EngineJob job;
-    job.registry = registry, job.preset = preset;
-    job.pipelines = begin_pipelines(*registry, *preset, *device);
-    job.renderEpoch = render_epoch({}, *registry, *device);
-    const auto source = std::make_shared<PackageSource>(workers, frames, registry, preset, engine.residents());
-    job.spec.id = 1;
-    job.spec.streams.push_back({source->positions(), 0});
-    job.source = source;
-    media::LoopRawSinkOptions raw;
-    raw.format = {kWide, kHigh, {30, 1}};
-    out.clear();
-    raw.deliver = [&](U, std::span<const std::uint8_t> bytes) { return out.emplace_back(bytes.begin(), bytes.end()), true; };
-    std::string why;
-    job.sinks.push_back(media::createLoopRawSink(raw, &why));
-    ASSERT_TRUE(job.sinks.back()) << why;
-    engine.add(std::move(job));
-    ASSERT_TRUE(engine.wait(1, 1200s) && engine.settle(60s)) << "the job did not end";
-    for (const gpu::Incident& i : device->errors(errors).incidents) ADD_FAILURE() << i.codeName << ": " << i.text;
-    if (refused) *refused = engine.failureText(1);
-    else ASSERT_EQ(engine.failure(1), loop::Failure::None) << engine.failureText(1);
+    draw_frames(*device, scene, {kWide, kHigh, ask.steps, ask.frames, ask.dispatch_ns}, out, refused);
   }
 
   static inline gpu::Device* device = nullptr;
 };
-
-/// The most two pictures are apart in a channel, and how many channels are apart by more than one code.
-std::pair<int, std::size_t> apart(const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b) {
-  int most = a.size() == b.size() ? 0 : 999;
-  std::size_t many = 0;
-  for (std::size_t k = 0; k < std::min(a.size(), b.size()); ++k) {
-    const int off = std::abs(int(a[k]) - int(b[k]));
-    most = std::max(most, off), many += off > 1;
-  }
-  return {most, many};
-}
-void expect_alike(const Pictures& a, const Pictures& b) {
-  ASSERT_EQ(a.size(), b.size());
-  for (std::size_t k = 0; k < a.size(); ++k) {
-    const auto [most, many] = apart(a[k], b[k]);
-    EXPECT_LE(most, 1) << "frame " << k << ": " << many << " channels of " << a[k].size() << " by more than one code";
-  }
-}
 
 TEST_F(Materials, OneOfConstantsIsTheSurfacesOwn) {
   Pictures own, same;

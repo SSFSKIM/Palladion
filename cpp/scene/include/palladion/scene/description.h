@@ -111,7 +111,7 @@ struct Stroke {
 };
 
 /// Paint2D's members, in the schema's order (a record's paint kind is the union tag less one), and those no snapshot has.
-enum class PaintKind : std::uint8_t { Solid = 0, Linear = 1, Radial = 2, Picture = 3, Field = 4, Form = 5 };
+enum class PaintKind : std::uint8_t { Solid = 0, Linear = 1, Radial = 2, Picture = 3, Field = 4, Form = 5, Shader = 6 };
 
 /// A gradient's colours by place, sRGB-encoded with straight alpha, places in [0, 1] and never falling; two stops at one
 /// place are a hard edge. How the colours between two stops are found is part of it. Lists are shared by hash.
@@ -151,6 +151,7 @@ struct Gradient {
 };
 
 struct PictureContent;
+struct ShaderCall;
 
 /// A content blurred by a Gaussian (pictures.h makes one). Its name holds no camera and no placement, so a push, a turn
 /// or a move of what it paints is the same picture. `sigma`: the Gaussian's widths along the axes of the content's
@@ -266,8 +267,18 @@ struct FormLight {
   bool on_base = false;
   std::array<double, 3> factor{1, 1, 1};  // of linear light
   double sheen = 0;
+  double shadowed = 0;  // how much of it FormUse::casters take
 };
-/// What a form's lights lie on, where they take their colours from it at each place: a gradient, an image, a field or one
+/// What takes the lamps from a form (package.fbs FormCaster): the capsules of `form`, whose other pieces it hasn't. `place`
+/// takes its space to that of the form it shades, where a height is the square root of that map's area times as much and `rise`
+/// more. `alpha`: how much of it is there.
+struct FormCaster {
+  std::shared_ptr<const Form> form;
+  Affine2d place{1, 0, 0, 1, 0, 0};
+  double rise = 0, alpha = 1;
+};
+struct ShaderUse;
+/// What a form's lights lie on, where they take their colours from it at each place: a gradient, an image, a field, a shader's paint or one
 /// colour, as a Draw2 has them, with a draw's colour and alpha for it. `at_rest`: it lies on the draw's net.
 struct FormSurface {
   PaintKind paint = PaintKind::Solid;
@@ -275,7 +286,8 @@ struct FormSurface {
   std::shared_ptr<const Gradient> gradient;
   std::shared_ptr<const PictureUse> picture;
   std::shared_ptr<const FieldUse> field;
-  bool at_rest = false;
+  std::shared_ptr<const ShaderUse> shader;
+  bool at_rest = false;  // never a shader's
 };
 /// The paint that a form gives under its lights, laid over one another and over `base` (package.fbs FormPaint). `place`
 /// takes the form's and the lamps' space on to the draw's geometry. `strokes`: an image whose red and green are the way to
@@ -294,7 +306,21 @@ struct FormUse {
   Hash strokes;
   Affine2d strokes_place{1, 0, 0, 1, 0, 0};
   schema::Spread strokes_u = schema::Spread::Pad, strokes_v = schema::Spread::Pad;  // past their edges
-  double stroke_reach = 0, stroke_share = 0;
+  double stroke_reach = 0, stroke_share = 0, torn = 0;
+  /// Their shadow by each lamp (package.fbs FormPaint), as lengths of the form's; reach 0: without an end.
+  std::vector<FormCaster> casters;
+  double shadow_reach = 0, shadow_softness = 0, shadow_lift = 0, shadow_spread = 0;
+  Hash hash;
+};
+
+/// The paint of a shader of the package (ShaderPoint::Paint) as `call` gives it its values. `place` takes the space in which the
+/// shader is told a point on to the draw's geometry, whose transform follows; `box` is the shape's there: the least x and y and
+/// the greatest, a side over 0 each. Its pixels follow the two, the draw's own transform and the call alone. `hash` is over all of
+/// it (rest.h).
+struct ShaderUse {
+  std::shared_ptr<const ShaderCall> call;
+  Affine2d place{1, 0, 0, 1, 0, 0};
+  std::array<double, 4> box{0, 0, 1, 1};
   Hash hash;
 };
 
@@ -351,6 +377,7 @@ struct Draw2 {
   std::shared_ptr<const PictureUse> picture;  // the same
   std::shared_ptr<const FieldUse> field;      // the same
   std::shared_ptr<const FormUse> form;        // the same
+  std::shared_ptr<const ShaderUse> shader;    // the same
   std::shared_ptr<const EdgeUse> edge;        // of a fill of any paint but a clip's, whose geometry is not Whole; null: a hard one
   /// Its paint lies on the drawing at rest: the paint's `place` goes there, and not to the draw's geometry. Never on a
   /// solid one without an edge, or on one whose geometry is Whole.
@@ -362,6 +389,8 @@ struct Draw2 {
   float brightness = 1;
   std::uint32_t entity = 0;
 };
+/// The shader of the package that gives it its colours, by itself or under a form's lights; null for none.
+inline const ShaderUse* shader_of(const Draw2& d) { return d.shader ? d.shader.get() : d.form && d.form->surface ? d.form->surface->shader.get() : nullptr; }
 /// Whether pictures are made for what paints it, which nobody needs where it shows nothing.
 inline bool needs_pictures(const Draw2& d) { return d.picture || d.field || d.form || d.edge || (d.gradient && d.gradient->grain.strength != 0); }
 
@@ -373,6 +402,35 @@ struct Kernel {
   std::vector<float> params;  // per shutter step, step-major
   std::uint32_t u_samples = 0, v_samples = 0;
   Vec4 domain{};  // u_min, u_max, v_min, v_max
+};
+
+/// A mesh whose points are data over time (package.fbs SampledMesh) or come from a rig (SkinnedMesh), at each shutter step.
+struct Shape {
+  /// Between samples `from` and `to` of `samples`, `share` of the way; at a sample both are it and the share is 0. Of a skin likewise
+  /// between two of `bent`, whose numbers are mixed.
+  struct At {
+    std::uint32_t from = 0, to = 0;
+    float share = 0;
+    bool operator==(const At&) const = default;
+  };
+  Hash mesh;                  // a ShapeMesh of the package's resources
+  std::vector<Hash> samples;  // the blocks (ir/shape_block.h) it reads: their blobs' SHA-256, each once
+  std::vector<At> at;         // per shutter step, or one
+  At middle;                  // of two steps, in the middle between them, for who shows it there (with_middle)
+  /// The first of all of the record's samples, whether the frame reads it or not: what rays meet of a large one is refitted
+  /// from a structure of it, so that it is the same whichever frame came before. Zero: from one of the frame's own.
+  Hash rest;
+  float step = 0;             // seconds from one sample to the next
+  bool carried = false;       // schema::ShapeBetween::Carried
+  /// Of a mesh that a rig bends: its skin, a SkinData of the package or derived (eval/skin.h), and what the skin's stages take, as
+  /// eval::NodeGeometry::bent has it. Then there are no samples, and `bent_rest` says how it stands with all that the rig is told at
+  /// rest, in place of `rest`.
+  Hash skin;
+  std::vector<std::shared_ptr<const std::vector<float>>> bent;
+  std::shared_ptr<const std::vector<float>> bent_rest;
+  bool skinned() const { return !bent.empty(); }
+  /// Of the mesh: how many there are of each.
+  std::uint32_t points = 0, vertices = 0, triangles = 0;
 };
 
 struct Material {
@@ -388,7 +446,7 @@ struct ValueColor {
   float low = 0, high = 0;
   std::shared_ptr<const StopList> stops;
   float share = 1;
-  std::uint32_t output = 0xFFFFFFFFu;  // Formula: the number's place among the outputs of the draw's own kernel; no FrameSnapshot holds it
+  std::uint32_t output = 0xFFFFFFFFu;  // Formula: the number's place among the outputs of the draw's own kernel; Vertex of a Shape: which of its values; no FrameSnapshot holds it
 };
 
 /// An image on a surface (package.fbs SurfaceMap), and where on it a point of the surface is.
@@ -442,14 +500,15 @@ struct Copied {
   std::array<std::uint32_t, 4> own{0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu};
 };
 
-/// A Tier-1 draw (Tier1Draw): a mesh by its hash, or a kernel surface.
+/// A Tier-1 draw (Tier1Draw): a mesh by its hash, a kernel surface, or a mesh whose points are data over time.
 struct ShaderCall;
 
 struct Draw3 {
-  enum class Kind : std::uint8_t { Mesh = 0, Kernel = 1 };
+  enum class Kind : std::uint8_t { Mesh = 0, Kernel = 1, Shape = 2 };
   Kind kind = Kind::Mesh;
   Hash mesh;      // Kind::Mesh
   Kernel kernel;  // Kind::Kernel
+  std::shared_ptr<const Shape> shape;  // Kind::Shape; no FrameSnapshot holds one
   BlockArray<Pose> model;  // per shutter step
   Material material;
   std::optional<ValueColor> color_by;
@@ -507,6 +566,7 @@ struct Run3 {
   bool lit = false;          // is radiance: scene-referred, or a sky's picture (shows_sky),
   bool display = false;      // is not,
   bool formula = false;      // is a kernel surface,
+  bool sampled = false;      // is a Shape,
   bool coloured = false;     // has a colour by value,
   bool images = false;       // or images on it, lines, or a colour by numbers or colours of its own,
   bool shaded = false;       // or a shader's material
@@ -856,6 +916,9 @@ struct ShaderCall {
 
 /// The calls that give a frame's surfaces their material (Draw3::shader), each once, in the order of the first draw that wears it.
 std::vector<std::shared_ptr<const ShaderCall>> material_calls(const Scene3&);
+struct FrameDescription;
+/// The calls that paint a frame's 2D draws, those of its layers in the world too: each once, in the order of their first draw.
+std::vector<std::shared_ptr<const ShaderCall>> paint_calls(const FrameDescription&);
 /// Whether a draw's shader is told how much light arrives (IPaintedSurface).
 inline bool answers_light(const Draw3& d) { return d.shader && d.shader->point == schema::ShaderPoint::PaintedSurface; }
 /// A picture that stands in the world, seen by the scene's camera (package.fbs WorldLayer; eval/world_layers.h).

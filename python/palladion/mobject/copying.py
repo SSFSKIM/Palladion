@@ -240,12 +240,17 @@ def _copy_handle(handle, memo: dict):
     got = memo.get(id(handle))
     if got is not None:
         return got
+    if not SHADOW[0] and (frozen := getattr(handle, "_frozen", None)) is not None:  # what follows a formula is copied as it stands
+        new = memo[id(handle)] = frozen()
+        return new
     new = object.__new__(type(handle))  # no pickle restoration: it would link the original's members to it
     memo[id(handle)] = new
     _note_shared(handle, memo)
     new.__dict__["_parents"] = {}  # first: a copy reached again through its own values links to it
     for name, v in list(vars(handle).items()):
         if name in ("_members_view", "_slot_owner", "_cut_view"):  # no cached views or external slot links
+            continue
+        if name == "_lent" and not SHADOW[0]:  # by a hand (`figures.holding`), which has the original
             continue
         if name == "_fill_said":  # by the timeline's statements of the original (`animate.fills`)
             continue

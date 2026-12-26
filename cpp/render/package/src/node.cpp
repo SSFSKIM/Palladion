@@ -312,6 +312,110 @@ void record(RecordContext& c, const Impl& im) {
   e->end();
 }
 
+/// A shader's paint (cpp/shaderc/src/wrapper.h): its pixels in memory, and its values there too.
+enum PaintParam : std::uint32_t { kPaintCall, kTurn, kFrom, kBoxTurn, kPaintWidth, kPaintHeight };
+std::array<std::uint32_t, 2> extent(const Node& n) { return {n.params[kPaintWidth].u, n.params[kPaintHeight].u}; }
+
+Fragment plan_paint(std::span<const NodeShape> shapes, const PlanContext& pc) {
+  using enum gpu::Access;
+  Fragment f;
+  f.cpu = true;
+  f.slots = {{"values", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
+  PassTemplate p;
+  p.name = shapes[0].kind;
+  p.kind = gpu::PassKind::Compute;
+  for (std::size_t e = 0; e < shapes[0].inputs[0].size(); ++e) p.uses.push_back({SlotRef::input(0, std::int32_t(e)), Read, gpu::kStageCompute});
+  p.uses.push_back({SlotRef::output(), Write, gpu::kStageCompute});
+  p.uses.push_back({SlotRef::own(0), Read, gpu::kStageCompute});
+  p.cost = cost(pc.device_class);
+  std::erase_if(p.cost->counts, [](const auto& c) { return c.name == graph::kTexels; });  // the node has no raster; paint_counts has it
+  p.cut = CutAxis{"rows", kFinest, std::nullopt};
+  f.passes.push_back(std::move(p));
+  return f;
+}
+std::vector<Count> paint_counts(const Shader& shader, std::array<std::uint32_t, 2> size) {
+  auto all = counts(shader, nullptr, size[0], size[1]);
+  const std::uint64_t row = 32 * std::uint64_t(size[0]);
+  all[1].total += row * size[1], *all[1].worst += row;
+  return all;
+}
+
+bool fits_paint(const FitContext& c) {
+  if (!c.hard_ceiling_ps || !c.frame) return true;
+  const FrameData* d = context(c.frame).producers.shaders.get();
+  const FrameData::Call* call = d ? d->find(c.nodes.front()->params[kPaintCall].hash) : nullptr;
+  if (!call) return true;  // sizes() says so
+  const Shader& shader = d->package().shaders()[call->shader];
+  const auto size = extent(*c.nodes.front());
+  const FinestDispatches all = c.finest(paint_counts(shader, size));
+  if (!all.error.empty() || all.passes.at(0).ps <= c.hard_ceiling_ps) return true;
+  c.misfit = {"the paint \"" + shader.name + "\" may take " + std::to_string(shader.row->operations()) + " operations and " + std::to_string(shader.row->texture_reads()) +
+                  " texel reads at one pixel, more than this machine's GPU is given time for at " + std::to_string(size[0]) + " x " + std::to_string(size[1]) +
+                  "; lower the limits of its loops, or draw the shape smaller",
+              0, all.passes[0].ps, c.hard_ceiling_ps, false};
+  return false;
+}
+
+Sizes sizes_paint(const SizeContext& c, const Impl& im) {
+  Sizes s;
+  try {
+    const FrameData& d = data_of(c.frame);
+    const FrameData::Call& call = call_of(d, *c.nodes.front());
+    const Shader& shader = d.package().shaders()[call.shader];
+    if (pipeline_of(im, shader) < 0) {
+      s.error = "the paint \"" + shader.name + "\" is not among the shaders its registry was made for";
+      return s;
+    }
+    s.counts = paint_counts(shader, extent(*c.nodes.front()));
+    s.slots = {4 * call.words.size() + 8 * std::max<std::size_t>(held_handles(shader), 1)};
+  } catch (const std::exception& e) {
+    s.error = e.what();
+  }
+  return s;
+}
+
+void record_paint(RecordContext& c, const Impl& im) {
+  const FrameData& d = data_of(c.frame);
+  const Node& node = *c.nodes.front();
+  const FrameData::Call& call = call_of(d, node);
+  const Shader& shader = d.package().shaders()[call.shader];
+  std::span<const std::uint64_t> held;
+  if (std::any_of(call.images.begin(), call.images.end(), [](std::int64_t p) { return p >= 0; })) {
+    held = d.residents()->pin(c);
+    if (held.size() != d.residents()->size()) return;  // refused
+  }
+  gpu::PassEncoder* e = c.open();
+  if (!e) return;
+  const auto [width, height] = extent(node);
+  const std::uint32_t first = c.chunk.end ? std::uint32_t(c.chunk.begin) : 0, rows = c.chunk.end ? std::uint32_t(c.chunk.end - c.chunk.begin) : height;
+  std::array<std::uint32_t, 32> push{};
+  std::memcpy(&push[0], node.params[kTurn].f.data(), 16);
+  std::memcpy(&push[4], node.params[kFrom].f.data(), 16);
+  std::memcpy(&push[8], node.params[kBoxTurn].f.data(), 16);
+  push[12] = width, push[13] = rows, push[14] = first, push[15] = call.of->seed;
+  std::size_t at = 16;
+  const auto put = [&](std::uint64_t v) {
+    if (at + 2 > push.size()) throw std::logic_error("package shaders: a paint's pushed block past its room");
+    std::memcpy(&push[at], &v, 8);
+    at += 2;
+  };
+  const std::size_t output = c.uses.size() - 2;
+  put(e->address(c.uses[output + 1][0]));
+  std::size_t texture = 0, made = 0;
+  if (const auto* fields = shader.row->fields())
+    for (const S::ShaderField* f : *fields) {
+      if (f->type() == S::ShaderFieldType::Texture || f->type() == S::ShaderFieldType::TextureUint) {
+        const std::int64_t place = call.images[texture++];
+        put(place < 0 ? e->handle(c.uses[made++][0]) : held[std::size_t(place)]);
+      } else if (eval::grid_axes(f->type())) {
+        texture += scene::kFieldTextures;
+      }
+    }
+  put(e->address(c.uses[output][0]));
+  e->dispatch(c.pipelines[std::size_t(pipeline_of(im, shader))], push.data(), std::uint32_t(at * 4), (width + 7) / 8, (rows + 7) / 8);
+  e->end();
+}
+
 }  // namespace
 
 void register_kinds(Registry& r) {
@@ -323,6 +427,19 @@ void register_kinds(Registry& r) {
     c.format = kFormats[f];
     c.usage = gpu::kTexStorage | gpu::kTexSampled | gpu::kTexCopySrc;
     require(r.add_form({texel_form(f), {c}, f < 3 ? "roundHalf" : "exact"}, &error), error);
+  }
+  {
+    regions::add_shader_paint(r);
+    NodeKind k;
+    k.id = kPackagePaint;
+    k.stage = Stage::Data;
+    k.inputs = {textures()};
+    k.params = {param("call", ParamType::Hash)};
+    for (const char* name : {"turn", "from", "box_turn"}) k.params.push_back(param(name, ParamType::F32)), k.params.back().count = 4;
+    k.params.push_back(param("width", ParamType::U32)), k.params.push_back(param("height", ParamType::U32));
+    k.output = fixed(ProductType{Domain::Data, Structure::Records, Coverage::None, {}});
+    k.reuse = Reuse::Shared;
+    require(r.add_kind(std::move(k), &error), error);
   }
   for (const char* id : {kPackageEffect, kPackageFilter}) {
     NodeKind k;
@@ -380,17 +497,30 @@ void add_shaders(Registry& r, std::shared_ptr<const Package> package) {
     if (picture) i.forms.inputs.push_back({regions::kPicture, regions::kPackagePicture});
     i.forms.inputs.push_back(texel_forms());
     const auto shared = std::make_shared<const Impl>(std::move(im));
-    i.exec.plan = [shared](std::span<const NodeShape> s, const PlanContext& pc) { return plan(s, pc, *shared); };
-    i.exec.sizes = [shared](const SizeContext& c) { return sizes(c, *shared); };
-    i.exec.fits = fits;
-    i.exec.cpu = cpu;
-    i.exec.record = [shared](RecordContext& c) { record(c, *shared); };
+    if (kind == kPackagePaint) {
+      i.exec.plan = plan_paint;
+      i.exec.outputs = [](const SizeContext& c) {
+        const auto [w, h] = extent(*c.nodes.front());
+        return std::vector<std::vector<std::uint64_t>>{{8 * std::uint64_t(w) * h}};
+      };
+      i.exec.sizes = [shared](const SizeContext& c) { return sizes_paint(c, *shared); };
+      i.exec.fits = fits_paint;
+      i.exec.cpu = cpu;
+      i.exec.record = [shared](RecordContext& c) { record_paint(c, *shared); };
+    } else {
+      i.exec.plan = [shared](std::span<const NodeShape> s, const PlanContext& pc) { return plan(s, pc, *shared); };
+      i.exec.sizes = [shared](const SizeContext& c) { return sizes(c, *shared); };
+      i.exec.fits = fits;
+      i.exec.cpu = cpu;
+      i.exec.record = [shared](RecordContext& c) { record(c, *shared); };
+    }
     std::string error;
     require(r.add_implementation(std::move(i), &error), error);
     for (const gpu::DeviceClass c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) require(r.prefer(kind, c, {kind}, &error), error);
   };
   add(kPackageEffect, regions::kPackagePicture, gpu::Format::RGBA16Float, true, [](const Shader& s) { return s.point == S::ShaderPoint::FrameEffect; });
   add(kPackageFilter, regions::kPackagePicture, gpu::Format::RGBA16Float, true, [](const Shader& s) { return s.point == S::ShaderPoint::FrameFilter; });
+  add(kPackagePaint, regions::kShaderPaint, gpu::Format::Undefined, false, [](const Shader& s) { return s.point == S::ShaderPoint::Paint; });
   for (std::size_t f = 0; f < kTexels; ++f) add(package_texel_kind(S::TexelFormat(f)), texel_form(f), kFormats[f], false, [&](const Shader& s) { return s.formats.count(S::TexelFormat(f)) > 0; });
 }
 
@@ -407,6 +537,7 @@ void each_call(const scene::FrameDescription& d, F&& f) {
     f(c);
   };
   for (const auto& c : scene::material_calls(*d.scene3)) visit(visit, c);
+  for (const auto& c : scene::paint_calls(d)) visit(visit, c);
   for (const auto& c : d.effects) visit(visit, c);
 }
 /// The textures of a call that its fields hold, each with whether its field holds colours.
@@ -415,7 +546,7 @@ void each_picture(const scene::ShaderCall& c, const S::BakedShader& row, F&& f) 
   std::size_t t = 0;
   if (!row.fields()) return;
   for (const S::ShaderField* x : *row.fields())
-    if (x->type() == S::ShaderFieldType::Texture || x->type() == S::ShaderFieldType::TextureUint) f(c.textures[t++], x->color());
+    if (x->type() == S::ShaderFieldType::Texture || x->type() == S::ShaderFieldType::TextureUint) f(c.textures[t++], x->color() && c.point != S::ShaderPoint::Paint);  // a paint works on colours as they are encoded
     else if (eval::grid_axes(x->type()))
       for (std::uint32_t k = 0; k < scene::kFieldTextures; ++k) f(c.textures[t++], false);
 }

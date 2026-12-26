@@ -651,7 +651,7 @@ def test_moves_of_the_camera_that_overlap_add_up(frames):
     half, last = ends(lambda c: c.animate.travel(4), lambda c: c.animate(run_time=.5).travel(2, aside=1),
                       lambda c: c.frame.animate.scale(.5))
     assert last.z == pytest.approx([30 - 7 - 10]) and last.world[0].at()[0] == pytest.approx(-20 / (30 - 17))
-    assert half.z == pytest.approx([30 - 2 - 2 - 20 * (1 - 6 / 8)], abs=.35)
+    assert half.z == pytest.approx([30 - 2 - 2 - 20 * (1 - .5 ** .5)], abs=.35)
     _, last = ends(lambda c: c.animate.set(look_at=(0, 5, 0)), lambda c: c.animate.set(distance=18))
     assert last.z == pytest.approx([30 - 8])
     s = scene(dot().at_distance(30))

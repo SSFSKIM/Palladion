@@ -359,6 +359,9 @@ TEST(Forms, WhatDoesNotFitTogetherIsRefusedByName) {
   says("`from` not below `to`", [&](Pkg& s, const Made& m) { light(s, m).to = -1; });
   says("`rim_from` not below `rim_to`", [&](Pkg& s, const Made& m) { light(s, m).rim_from = 1; });
   says("strokes without a reach", [&](Pkg& s, const Made& m) { strokes(s, m, 255), paint(s, m).stroke_reach = 0; });
+  says("", [&](Pkg& s, const Made& m) { strokes(s, m, 255), paint(s, m).torn = 1; });
+  says("torn by a number outside 0 to 1", [&](Pkg& s, const Made& m) { strokes(s, m, 255), paint(s, m).torn = 1.5; });
+  says("torn by a number outside 0 to 1, or without strokes", [&](Pkg& s, const Made& m) { paint(s, m).torn = 1; });
   says("has alpha", [&](Pkg& s, const Made& m) { strokes(s, m, 254); });
   says("its unit is User", [&](Pkg& s, const Made& m) { strokes(s, m, 255).unit = S::PaintUnit::Box; });
   says("in no box; its unit is User", [&](Pkg& s, const Made& m) { s.paint_with(m.user, true, m.paint, S::PaintUnit::Box); });
@@ -373,13 +376,131 @@ TEST(Forms, WhatDoesNotFitTogetherIsRefusedByName) {
   const auto gradient = [](Pkg& s) { return s.gradient<Linear>(s.stop_list(red_to_blue()), {0, 0, 0}, {1, 0, 0}); };
   says("", [&](Pkg& s, const Made& m) { over(s, m, gradient(s), S::PaintUnit::Box), light(s, m).on_base = true; });
   says("", [&](Pkg& s, const Made& m) { over(s, m, s.image_paint(image_data(1, 1, {1, 2, 3, 4}))); });
-  says("which is no gradient, ImagePaint or FieldPaint", [&](Pkg& s, const Made& m) { over(s, m, m.paint); });
-  says("which is no gradient, ImagePaint or FieldPaint", [&](Pkg& s, const Made& m) { over(s, m, 9999); });
+  says("which is no gradient, ImagePaint, FieldPaint or Shader", [&](Pkg& s, const Made& m) { over(s, m, m.paint); });
+  says("which is no gradient, ImagePaint, FieldPaint or Shader", [&](Pkg& s, const Made& m) { over(s, m, 9999); });
+  says("is a shader that no stage of this build compiled", [&](Pkg& s, const Made& m) { over(s, m, s.shader(S::ShaderPoint::Paint, "Hatch")), light(s, m).on_base = true; });
+  says("which is no IPaint but a FrameEffect", [&](Pkg& s, const Made& m) { over(s, m, s.shader(S::ShaderPoint::FrameEffect, "Look")); });
+  says("in the shape and in its box; its unit is User", [&](Pkg& s, const Made& m) { over(s, m, s.shader(S::ShaderPoint::Paint, "Hatch"), S::PaintUnit::Box); });
+  says("is painted by a shader, and", [&](Pkg& s, const Made& m) {
+    over(s, m, s.shader(S::ShaderPoint::Paint, "Hatch")), s.paint_with(square(s), true, s.soft_picture(m.user, {0.1, 0.1}));
+  });
   says("lights a blurred picture", [&](Pkg& s, const Made& m) { over(s, m, s.soft_picture(square(s, 0), {0.5, 0})); });
   says("its unit is Rest too", [&](Pkg& s, const Made& m) { over(s, m, gradient(s), S::PaintUnit::Rest); });
   says("below 0 or not finite", [&](Pkg& s, const Made& m) { light(s, m).power = -1; });
   says("a sheen that is below 0", [&](Pkg& s, const Made& m) { paint(s, m).shade_sheen = -1; });
   says("is a FormPaint's", [&](Pkg& s, const Made& m) { s.base(m.light, P::Shade, constant({1, 1, 1})); });
+  const auto by = [&](Pkg& s, const Made& m, std::uint32_t node, std::uint32_t form = 0xFFFFFFFFu) -> S::FormCasterT& { return s.cast(m.paint, node, form); };
+  says("", [&](Pkg& s, const Made& m) { by(s, m, square(s, s.group()), m.form), by(s, m, m.user), by(s, m, 0, m.form); });
+  says("which draws nothing in 2D", [&](Pkg& s, const Made& m) { by(s, m, m.lamp, m.form); });
+  says("which draws nothing in 2D", [&](Pkg& s, const Made& m) { by(s, m, 9999, m.form); });
+  says("which is no Form", [&](Pkg& s, const Made& m) { by(s, m, m.user, m.paint); });
+  says("which no form paints", [&](Pkg& s, const Made& m) { by(s, m, square(s, s.group())); });
+  says("as far as its fill is there, and that is no path", [&](Pkg& s, const Made& m) { by(s, m, 0, m.form).filled = true; });
+  says("raised by a number that is not finite", [&](Pkg& s, const Made& m) { by(s, m, m.user).raise = std::nan(""); });
+  says("for its ground, which is no Form", [&](Pkg& s, const Made& m) { paint(s, m).ground = m.lamp; });
+  says("a shadow whose reach, softness or spread is below 0", [&](Pkg& s, const Made& m) { paint(s, m).shadow_reach = -1; });
+  says("is a FormLight's", [&](Pkg& s, const Made& m) { s.base(m.lamp, P::LightShadowed, constant({1})); });
+}
+
+// What shades a form: where its form lies and stands there, and how much there is of it.
+TEST(Forms, WhatShadesThemIsTakenAsItStands) {
+  Package s;
+  const E zero = s.b.constant(0), one = s.b.constant(1);
+  const auto part = s.group(), body = s.group(), limb = s.group(body);
+  s.base(part, P::Scale, constant({2, 2, 1})), s.base(part, P::Opacity, constant({0.25}));
+  s.base(body, P::Translation, constant({3, 1, 0.5})), s.base(body, P::Opacity, constant({0.5}));
+  s.base(limb, P::Opacity, constant({0.5})), s.base(limb, P::LayerOpacity, constant({0.75}));
+  const auto n = square(s, part), arm = square(s, limb, 0.6), hidden = square(s, limb), late = square(s, limb), plain = square(s, limb, 0.6);
+  s.base(hidden, P::Visible, constant({0}));
+  const auto ball = [&](std::uint32_t r) { return s.form({zero.id, zero.id, zero.id, r}, {S::FormPieceT{}}); };
+  const auto lamp = s.form_lamp({1, 1, 1}), lit = ball(one.id), casts = ball(one.id), gone = ball(s.b.constant(-1).id);
+  const auto never = s.form({sqrt(s.b.time() - 9.0).id, zero.id, zero.id, one.id}, {S::FormPieceT{}});
+  const auto lights = s.stop_list(red_to_blue());
+  const auto paint = s.form_paint(lit, {1, 0, 0}), own = s.form_paint(casts, {0, 1, 0});
+  s.base(s.form_light(paint, lamp, lights), P::LightShadowed, constant({0.6})), s.form_light(paint, lamp, lights), s.form_light(own, lamp, lights);
+  auto& to = *s.pkg->composition->nodes[paint]->kind.AsFormPaint();
+  to.shadow_reach = 2, to.shadow_softness = 0.5, to.shadow_lift = 0.125, to.shadow_spread = 0.25;
+  s.paint_with(n, true, paint, S::PaintUnit::User, std::array<double, 6>{0.5, 0, 0, 0.5, 0.1, 0});
+  for (const auto x : {arm, hidden, late, plain}) s.paint_with(x, true, x == plain ? s.gradient<Linear>(lights, {0, 0, 0}, {1, 0, 0}) : own);
+  s.cast(paint, arm, 0xFFFFFFFFu, 0.25).filled = true, s.cast(paint, hidden), s.cast(paint, late, never), s.cast(paint, late, gone), s.cast(paint, n, casts), s.cast(paint, plain, lit), s.cast(paint, plain, casts);
+  s.t().root = s.frames(1);
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  const auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const auto sc = e->evaluate(0);
+  const auto& f = *sc.nodes[n].paints->fill->form;
+  ASSERT_EQ(f.casters.size(), 2u);  // not one that is hidden, not one with what is no number or is not there, not itself, and nothing with the form that it lights
+  for (std::size_t k = 0; k < 6; ++k) EXPECT_NEAR(f.casters[0].place[k], (std::array<double, 6>{1, 0, 0, 1, 2.8, 1}[k]), 1e-12) << k;
+  EXPECT_NEAR(f.casters[0].rise, 0.75, 1e-12);
+  EXPECT_NEAR(f.casters[1].rise, 0.5, 1e-12);
+  EXPECT_NEAR(f.casters[0].alpha, 0.5 * 0.5 * 0.75 * 0.6, 1e-12);
+  EXPECT_EQ(f.casters[0].marks->points, (std::vector<double>{0, 0, 0, 1}));
+  EXPECT_EQ(f.lights[0].shadowed, 0.6);
+  EXPECT_EQ(f.lights[1].shadowed, 0);
+  EXPECT_EQ((std::array{f.shadow_reach, f.shadow_softness, f.shadow_lift, f.shadow_spread}), (std::array{2., 0.5, 0.125, 0.25}));
+  EXPECT_TRUE(sc.nodes[arm].paints->fill->form->casters.empty());
+}
+
+// A limb whose shadow ends before what is painted counts as far as a stroke looks for it, the whole way to its middle where it is torn.
+TEST(Forms, TornStrokesLookFartherForShadows) {
+  for (const double torn : {0., 1.}) {
+    Package s;
+    const E zero = s.b.constant(0), small = s.b.constant(0.1);
+    const auto n = square(s), arm = s.group();  // from 0 to 1
+    s.base(arm, P::Translation, constant({2, 0, 0}));
+    S::FormPieceT bone;
+    const auto body = s.form({zero.id, zero.id, zero.id, s.b.constant(1).id}, {bone}), bones = s.form({zero.id, zero.id, zero.id, small.id}, {bone});
+    const auto paint = s.form_paint(body, {1, 0, 0});
+    s.base(s.form_light(paint, s.form_lamp({1, 1, 1}), s.stop_list(red_to_blue())), P::LightShadowed, constant({1}));
+    auto& to = *s.pkg->composition->nodes[paint]->kind.AsFormPaint();
+    to.strokes = std::make_unique<S::PaintUseT>();
+    to.strokes->node = s.image_paint(image_data(1, 1, {1, 2, 3, 255}));
+    to.stroke_reach = 1, to.stroke_share = 0.25, to.torn = torn, to.shadow_reach = 0.25;  // it ends at 1.65: .25 is too short a way, 1 is enough
+    s.cast(paint, arm, bones);
+    s.paint_with(n, true, paint);
+    s.t().root = s.frames(1);
+    const auto b = build(s);
+    ASSERT_TRUE(b);
+    const auto e = evaluator(*b);
+    ASSERT_TRUE(e);
+    EXPECT_EQ(e->evaluate(0).nodes[n].paints->fill->form->casters.size(), torn > 0 ? 1u : 0u) << torn;
+  }
+}
+
+// What lies on a form goes over it wherever it is moved, as stiff as a rod.
+TEST(Forms, WhatShadesThemLiesOnThem) {
+  Package s;
+  const E zero = s.b.constant(0), one = s.b.constant(1), high = s.b.constant(0.1), thin = s.b.constant(0.2);
+  const auto n = square(s), arm = s.group(), big = s.group();
+  s.base(arm, P::Translation, expr({zero.id, (s.b.time() * 10.0).id, zero.id})), s.base(big, P::Scale, constant({2, 2, 1}));
+  S::FormPieceT dome, limb, tip;
+  dome.flat = 0.5, limb.to = 1, tip.from = tip.to = 2;
+  const auto body = s.form({zero.id, zero.id, zero.id, one.id}, {dome}), flat = s.form({zero.id, zero.id, s.b.constant(-9).id, one.id}, {dome});
+  const auto bones = s.form({s.b.constant(-2).id, zero.id, high.id, thin.id, s.b.constant(2).id, zero.id, high.id, thin.id, s.b.constant(0.6).id, zero.id, high.id, thin.id}, {limb, tip});
+  const auto paint = s.form_paint(body, {1, 0, 0}), low = s.form_paint(body, {1, 0, 0});
+  for (const auto p : {paint, low}) {
+    s.base(s.form_light(p, s.form_lamp({1, 1, 1}), s.stop_list(red_to_blue())), P::LightShadowed, constant({1}));
+    s.cast(p, arm, bones).lies = true, s.cast(p, big, bones).lies = true, s.cast(p, arm, bones);
+  }
+  s.pkg->composition->nodes[low]->kind.AsFormPaint()->ground = flat;
+  const auto other = square(s);
+  s.paint_with(n, true, paint), s.paint_with(other, true, low);
+  s.t().root = s.frames(60);
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  const auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const auto heights = [&](double t, std::uint32_t node, std::size_t caster) {
+    const auto& m = e->evaluate(std::int64_t(t * 60) * s.frame).nodes[node].paints->fill->form->casters.at(caster).marks->points;
+    return std::array{m[2], m[6], m[10]};
+  };
+  const auto near = [](const std::array<double, 3>& a, const std::array<double, 3>& b) { for (std::size_t k = 0; k < 3; ++k) EXPECT_NEAR(a[k], b[k], 1e-12) << k; };
+  near(heights(0, n, 0), {0.6, 0.6, 0.1 + 0.5 * std::sqrt(1 - 0.16)});  // the rod lies over the middle, .5 high, and the ball .2 from its own
+  near(heights(0, n, 1), {0.35, 0.35, 0.1 + 0.25 * 0.6});              // twice as large, at 1.2 past the rim: a height of its own counts twice
+  near(heights(0, n, 2), {0.1, 0.1, 0.1});
+  near(heights(0.5, n, 0), {0.1, 0.1, 0.1});  // it has gone
+  near(heights(0, other, 0), {0.1, 0.1, 0.1});
 }
 
 // The colours of lights `on_base`: worked out here where the surface is one colour, and left to each place where it isn't.
@@ -553,6 +674,63 @@ TEST(AtRest, AFormsHeightsLieThereAndItsMarksDoNot) {
   ASSERT_TRUE(g.net);
   EXPECT_EQ(g.place, (Six{2, 0, 0, 2, 1, 0}));
   EXPECT_EQ((*g.form->pieces)[1].place, (Six{2, 0, 0, 2, 7, 8}));
+}
+
+// What lies on a drawing that is bent stands as high as that is, at rest, where it now is.
+TEST(AtRest, WhatShadesAFormLiesOnItsHeightsWhereTheyHaveGone) {
+  Package s;
+  const auto n = square(s), arm = s.group();
+  const E zero = s.b.constant(0), tenth = s.b.constant(0.1);
+  S::FormPieceT ball, heights;
+  heights.shape = S::FormShape::Picture, heights.low = 1, heights.high = 3, heights.width = heights.height = 2;
+  heights.picture = std::make_unique<S::ResourceRef>(s.ref(number_data(3, 3, 1, {0, 32768, 65535, 0, 32768, 65535, 0, 32768, 65535})));
+  heights.place = std::make_unique<S::Affine2d>(flatbuffers::span<const double, 6>(std::array<double, 6>{1, 0, 0, 1, -1, -1}));
+  const auto paint = s.form_paint(s.form({zero.id, zero.id, zero.id, zero.id}, {heights}), {1, 0, 0});
+  s.base(s.form_light(paint, s.form_lamp({1, 1, 1}), s.stop_list(red_to_blue())), P::LightShadowed, constant({1}));
+  s.cast(paint, arm, s.form({s.b.constant(0.25).id, zero.id, zero.id, tenth.id}, {ball})).lies = true;
+  s.cast(paint, arm, s.form({s.b.constant(5).id, zero.id, zero.id, tenth.id}, {ball})).lies = true;
+  s.lies_on(n, square_net(s, s.b.time()));
+  s.paint_with(n, true, paint, S::PaintUnit::Rest);
+  s.t().root = s.frames(60);
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  const auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const auto height = [&](std::int64_t frame, std::size_t caster) { return e->evaluate(frame * s.frame).nodes[n].paints->fill->form->casters.at(caster).marks->points[2]; };
+  EXPECT_NEAR(height(0, 0), 2 + 0.35 * 1.5, 1e-4);  // a picture's cells are 2/3 apart, and it is a tenth wide
+  EXPECT_NEAR(height(30, 0), 2 + 0.1 * 1.5, 1e-4);  // the drawing leans by then, its middle a quarter to the right
+  EXPECT_EQ(height(0, 1), 0);
+}
+
+// A shader of the package is told its user's own coordinates, through the use's place, and the user's box as it is now.
+TEST(Paints, AShaderIsGivenTheBoxOfWhatItPaints) {
+  Package s;
+  const auto n = square(s), line = s.path(0, path_data({V::MoveTo, V::LineTo}, {0, 1, 4, 1}));
+  s.base(n, P::Scale, constant({3, 3, 3}));
+  const auto hatch = s.shader(S::ShaderPoint::Paint, "Hatch");
+  s.paint_with(n, true, hatch, S::PaintUnit::User, Six{2, 0, 0, 2, 1, 0});
+  s.paint_with(line, false, hatch);
+  s.base(line, P::StrokeWidth, constant({0.2}));
+  s.t().root = s.frames(1);
+  ir::Diagnostics d;
+  const Bytes wire = s.wire();
+  auto pb = ir::PackageBuild::from_wire(wire, d);
+  ASSERT_TRUE(pb) << messages(d);
+  ASSERT_TRUE(ir::validate_stage(*pb, d) && ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d) && ir::bake_stage(*pb, d) && ir::entity_stage(*pb, d)) << messages(d);
+  add_shaders(*pb, {{"Hatch", {}}});
+  const auto done = pb->finish(d);
+  ASSERT_TRUE(done) << messages(d);
+  const auto file = ir::parse_container(done->file, ir::Verify::Full, d);
+  ASSERT_TRUE(file) << messages(d);
+  const auto e = SceneEvaluator::create(*file, d);
+  ASSERT_TRUE(e) << messages(d);
+  const EvaluatedScene now = e->evaluate(0);
+  const EvaluatedPaint fill = *now.nodes[n].paints->fill, stroke = *now.nodes[line].paints->stroke;
+  EXPECT_EQ(fill.kind, EvaluatedPaint::Kind::Shader);
+  EXPECT_EQ(fill.source, hatch);
+  EXPECT_EQ(fill.place, (Six{2, 0, 0, 2, 1, 0}));
+  EXPECT_EQ(fill.box, (std::array<double, 4>{-1, -1, 1, 1}));
+  EXPECT_EQ(stroke.box, (std::array<double, 4>{0, -1, 4, 3}));  // a level line's is as high as it is long, about it
 }
 
 // The picture lies where its source lies, whatever turns and scales either of them, and a frame of it is no snapshot.
@@ -993,6 +1171,17 @@ TEST(Paints, WhatCannotBeDrawnIsRefusedByName) {
        }},
       {"a gradient on a card", "PAINT_UNSUPPORTED", "in-world card",
        [&](Package& s) { const auto a = square(s, s.group(0, S::Embedding::PlanarInWorld)); s.paint_with(a, true, linear(s)); }},
+      {"a shader of the frame", "PAINT_INVALID", "which is no IPaint but a FrameEffect",
+       [&](Package& s) { s.paint_with(square(s), true, s.shader(S::ShaderPoint::FrameEffect, "Look")); }},
+      {"a shader in the box", "PAINT_INVALID", "its unit is User",
+       [&](Package& s) { s.paint_with(square(s), false, s.shader(S::ShaderPoint::Paint, "Hatch"), S::PaintUnit::Box); }},
+      {"a shader's under a blur", "PAINT_UNSUPPORTED", "is shown as a picture by a SoftPicture",
+       [&](Package& s) {
+         const auto g = s.group(), a = square(s, g), b = square(s);
+         s.paint_with(a, true, s.shader(S::ShaderPoint::Paint, "Hatch")), s.paint_with(b, true, s.soft_picture(g, {0.1, 0.1}));
+       }},
+      {"a shader's on a card", "PAINT_UNSUPPORTED", "in-world card",
+       [&](Package& s) { const auto a = square(s, s.group(0, S::Embedding::PlanarInWorld)); s.paint_with(a, true, s.shader(S::ShaderPoint::Paint, "Hatch")); }},
       {"a blend of a stop list", "BLEND_UNSUPPORTED", "draws nothing in 2D",
        [&](Package& s) { blend(s, s.stop_list({}), S::BlendMode::Screen); }},
       {"a blend on a card", "BLEND_UNSUPPORTED", "in-world card",

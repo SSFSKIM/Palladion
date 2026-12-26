@@ -45,7 +45,7 @@ cpp/scene/src/carry.cpp 0
 cpp/scene/src/compare.cpp 9
 cpp/scene/src/compare.h 1
 cpp/scene/src/compose.cpp 2
-cpp/scene/src/description.cpp 12
+cpp/scene/src/description.cpp 13
 cpp/scene/src/hashes.cpp 2
 cpp/scene/src/layers.cpp 3
 cpp/scene/src/leaf4.cpp 0

@@ -17,7 +17,7 @@ from palladion.core import timing as T
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.narration.narration import Narration, NarrationCue
 
-from .animation import Animation, Item, Parallel, Sequential, TimePoint, played
+from .animation import Animation, Item, Parallel, Sequential, TimePoint, held, played
 from .composition import AnimationGroup, Succession
 
 
@@ -228,6 +228,12 @@ class Order:
             group = self.places.get(id(group), (None,))[0]
         return flicks >= 2 * frame
 
+    def since(self, item, edge: str = "start") -> int:
+        """How many flicks after the play `item` begins, or ends, at the least."""
+        a, b = (id(self.play), "start"), (id(item), edge)
+        self._least_after(a, b, T.INT64_MAX)
+        return max(self._reach[a][0].get(b, 0), 0)
+
     def no_sooner(self, a, b) -> bool:
         """Whether `b` starts with `a` or after it does."""
         return a is b or self._after(a, "start", b, 0)
@@ -306,4 +312,32 @@ class Order:
             yield True
 
 
-__all__ = ["Order", "compiled", "length", "take_up"]
+def may_overlap(moves, timeline) -> bool:
+    """Whether two of `moves`, animations of `timeline`, may go on at once: they are in one play, and not in turn."""
+    among = set(map(id, moves))
+
+    def holds(it) -> bool:
+        return id(it) in among or any(map(holds, held(it)))
+
+    def at_once(it) -> bool:
+        inner = held(it)
+        return not isinstance(it, Sequential) and sum(map(holds, inner)) > 1 or any(map(at_once, inner))
+
+    return len(moves) > 1 and timeline is not None and at_once(timeline)
+
+
+def as_they_start(moves, timeline, core) -> tuple[list, Order | None]:
+    """`moves` as they start, those that start together as they are written; and the order of the timeline, None where each
+    is over before the next."""
+    if not may_overlap(moves, timeline):
+        return moves, None
+    order, out = Order(timeline, core), []
+    for m in moves:
+        at = len(out)
+        while at and order.apart(m, out[at - 1]):
+            at -= 1
+        out.insert(at, m)
+    return out, order
+
+
+__all__ = ["Order", "as_they_start", "compiled", "length", "may_overlap", "take_up"]

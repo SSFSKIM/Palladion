@@ -194,6 +194,11 @@ bool deliveryLinesAsked();
 // first that was not (marksReport): where a stalled device stands. Read once as a device opens. Unset, nothing is
 // recorded. Metal has no such marks and ignores it.
 bool marksAsked();
+// Whether this process asked what the driver made of each pipeline (PALLADION_GPU_FIGURES=1): the Vulkan backend then
+// prints a line for each as it is built, `[gpu][vulkan] figures <name>: Register Count=80; ...` (what a figure means and
+// how to read it: docs/gpu-figures.md). Read once as a device opens. Such pipelines are built and cached apart from the
+// others; what they draw is the same. Metal gives no such figures and ignores it.
+bool figuresAsked();
 struct MarkState {
     const std::string* name;  // the work it follows
     bool done;                // the device wrote it: that work and all before it completed

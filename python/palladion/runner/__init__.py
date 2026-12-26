@@ -782,7 +782,14 @@ class Runner:
     def sheet(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, cache: bool = True,
               frames: list[int] | None = None, first_cell: int = 1, run: tuple[int, int] | None = None) -> bool:
         """At most twelve even cells; with `run`, from its first frame to its last, or
-        one for each of `frames`: these two captioned, and numbered from `first_cell`."""
+        one for each of `frames`: these two captioned, and numbered from `first_cell`. A run that goes past the
+        scene's end stops there, saying so."""
+        if run and (frames_built := next((j["frames"] for j in reversed(self.report["jobs"]) if j["job"] == "build"), 0)):
+            last = frames_built - 1
+            if run[1] > last:
+                print(f"palladion: --strip {run[0]}-{run[1]} is past the scene's last frame, {last}: this is "
+                      f"{min(run[0], last)}-{last}", file=sys.stderr)
+                run = min(run[0], last), last
         b = flatbuffers.Builder(256)
         sid, pkg, o = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(str(out))
         ph, by = b.CreateString(self.package_hash), b.CreateString(renderer_asked())
@@ -1697,6 +1704,13 @@ def runs(scene, *how) -> bool:
     return _run is not None and _run[0] is scene and _run[1:4] == how
 
 
+def _reads_blobs(core) -> bool:
+    """Whether the scene names files of the blob store, or a mesh of the script's put its samples there (`core.shapes`)."""
+    from palladion.core import shapes
+
+    return bool(core.blobs) or shapes.stored
+
+
 def runner_of(scene, flags: argparse.Namespace, script_path: Path, out: Path) -> Runner:
     """The runner of `scene`'s run: `run` makes it, or before that the scene's plays (`early.py`)."""
     global _run
@@ -1709,13 +1723,13 @@ def runner_of(scene, flags: argparse.Namespace, script_path: Path, out: Path) ->
     blob_root = flags.blob_root if flags.blob_root is not None else (store.root if store is not None else None)
     if runs(scene, flags, script_path, out):
         runner = _run[4]
-        if runner.client is not None and (runner.blob_root, runner.needs_blobs) != (blob_root, bool(core.blobs)):
+        if runner.client is not None and (runner.blob_root, runner.needs_blobs) != (blob_root, _reads_blobs(core)):
             runner.client.close()  # the script named its store since
             runner.client = None
-        runner.blob_root, runner.needs_blobs = blob_root, bool(core.blobs)
+        runner.blob_root, runner.needs_blobs = blob_root, _reads_blobs(core)
         return runner
     runner = Runner(out=out, stem=script_path.stem, project=_project_root(script_path.parent), blob_root=blob_root,
-                    needs_blobs=bool(core.blobs), shutter=(flags.shutter_angle, flags.shutter_steps),
+                    needs_blobs=_reads_blobs(core), shutter=(flags.shutter_angle, flags.shutter_steps),
                     look=flags.look or "")
     if _run is not None and _run[4].first is not None:  # begun by the plays of a scene that is not the one run
         _run[4].first.stop()
@@ -1860,6 +1874,10 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
                     drawn = False
                 if not drawn and not of_film:  # a film asks for its picture again, once it knows what it shows
                     status = EXIT_ERROR
+                if drawn and things is None and not of_film:
+                    from .exposure import suggest, unstated
+                    if unstated(scene):
+                        suggest(runner, package, flags.preset, flags.at)
             if things is not None:
                 try:
                     named = things.nodes(flags.measure_exposure) if flags.measure_exposure else []

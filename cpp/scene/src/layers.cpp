@@ -290,7 +290,7 @@ LayerRule::Standing LayerRule::standing(const Listed& l, const OverlayStep& step
   if (p.lattice || p.clipped_curve || l.apart || e_.fixed(p.entity)) return {};  // fixed: it may lie over a finish
   bool strokes = false;
   for (const Draw2* d : step.draws.subspan(l.first, l.count)) {
-    if (d->place == Place::Own || d->brightness > 1) return {};  // a kept part ends at white
+    if (d->place == Place::Own || d->brightness > 1 || shader_of(*d)) return {};  // a kept part ends at white, and a shader is told how large a pixel is
     strokes = strokes || d->stroke;
   }
   Standing out{-1, noted(times().links[l.node], links_[l.node], frame)};
@@ -462,7 +462,7 @@ std::shared_ptr<const OverlayStep> LayerRule::kept_content(std::uint32_t node, c
   if (may_pass_white(step)) return nullptr;  // light past white is more than a kept part's words hold
   bool strokes = false;
   for (const Draw2* d : step.draws) {
-    if (d->geometry.kind == GeometryRef::Kind::Whole) return nullptr;  // a picture is read as the frame reads it
+    if (d->geometry.kind == GeometryRef::Kind::Whole || shader_of(*d)) return nullptr;  // a picture is read as the frame reads it, and a shader is told how large a pixel is
     strokes = strokes || d->stroke;
   }
   // How large its space is in the frame as it was laid out, so in numbers that no movement of the camera is in.

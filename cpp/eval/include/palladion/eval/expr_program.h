@@ -97,6 +97,8 @@ class Program {
 
   std::size_t output_count() const { return outputs_.size(); }
   std::uint32_t param_count() const { return param_count_; }
+  /// One more than the largest index a node of it has in its graph.
+  std::size_t graph_nodes() const;
 
   /// `out` has output_count() entries. Bool outputs are 0 or 1.
   void evaluate(const Point& p, std::span<double> out) const;

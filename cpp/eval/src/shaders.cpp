@@ -87,6 +87,7 @@ class Check {
         if (!s || (s->point() != P::FrameEffect && s->point() != P::FrameFilter))
           add(ir::code("SHADER_INVALID"), of, "the scene's effect " + std::to_string(k) + " is " + name_of(comp_, of) +
                                                   (s ? s->point() == P::DataTexel ? ", which makes a texture; an effect is a FrameEffect or a FrameFilter"
+                                                       : s->point() == P::Paint   ? ", which is a shape's paint; an effect is a FrameEffect or a FrameFilter"
                                                                                    : ", which is a surface's material; an effect is a FrameEffect or a FrameFilter"
                                                      : ", which is no Shader"));
       }
@@ -369,8 +370,8 @@ std::vector<std::uint32_t> shaders_of(const S::Composition& comp, std::uint32_t 
 std::vector<std::uint32_t> shaders_in_use(const S::Composition& comp) {
   std::vector<std::uint32_t> from;
   if (comp.effects()) from.assign(comp.effects()->begin(), comp.effects()->end());
-  for (const S::Node* n : *comp.nodes())
-    if (const std::uint32_t shader = material_of(*n); shader != kNoNode) from.push_back(shader);
+  for (std::uint32_t i = 0; i < comp.nodes()->size(); ++i)
+    for (const std::uint32_t shader : shaders_worn(comp, i)) from.push_back(shader);
   return led_to(comp, from);
 }
 

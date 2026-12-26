@@ -109,6 +109,16 @@ Row rowOf(uint entry) {
     return Row(at[0], at[1]);
 }
 Drawn drawnAt<let RARE : bool, let DRAWN : bool>(Row row, uint2 pixel) { return drawnBy<RARE, DRAWN>(g.paints, g.places, g.products, row, pixel); }
+// Where what isn't one colour shows nothing it is not picked. One with alphas of its own at the four positions may show
+// something there.
+bool unseen(Row row, Drawn d) {
+#if PAINTS
+    const uint what = row.what(), kind = what & 15u;
+    return all(d.color == 0u) && kind != PAINT_SOLID && !(kind == PAINT_PICTURE && (what & (PICTURE_POINTS | PAINT_EDGE)) == PICTURE_POINTS);
+#else
+    return false;
+#endif
+}
 bool based() { return PAINTS != 0 && (g.base & 0x3FFFFFFFu) != 0u; }
 uint4 recordOf(uint4 c, float4 keep) {
     return packY5(PAINTS != 0 && (g.base & COMPOSE_ABOVE) != 0u ? uint4(c.xyz << ABOVE_BITS, c.w) : c, keep);
@@ -249,8 +259,12 @@ void edgedTile<let IDS : bool>(uint3 group, uint q) {
             const uint entry = w.record[w.first + j];
             const uint hit = w.next(entry);
             if (hit == 0u) continue;
+#ifdef COVERAGE2D_FOUND
+            if (hit != 1u) ++read;
+#endif
             let row = rowOf(entry);
             const Drawn d = drawnAt<false, false>(row, p);
+            if (unseen(row, d)) continue;
 #if PAINTS
             const uint v = hit == 1u ? 65536u | (15u << 17) : w.record[hit];
             c = blend<false>(d.mode, c, scaled(d.color, v & 0x1FFFFu));
@@ -264,9 +278,6 @@ void edgedTile<let IDS : bool>(uint3 group, uint q) {
                 c = blend<false>(d.mode, c, scaled(d.color, v & 0x1FFFFu));
                 at.cover(v >> 17, d.keep, row);
             }
-#endif
-#ifdef COVERAGE2D_FOUND
-            if (hit != 1u) ++read;
 #endif
         }
         if (inside(p)) store<IDS>(tile, q, p, recordOf(c, at.keep), at.entity, opaqueTile(w.record));
@@ -359,8 +370,12 @@ void complexTile<let IDS : bool>(uint3 group, uint lane) {
             const uint entry = w.record[w.first + j];
             const uint hit = w.next(entry);
             if (hit == 0u) continue;
+#ifdef COVERAGE2D_FOUND
+            here += hit == 1u ? 0u : 2u;
+#endif
             let row = rowOf(entry);
             const Drawn d = drawnAt<false, false>(row, p);
+            if (unseen(row, d)) continue;
 #if PAINTS
             const uint2 m = hit == 1u ? uint2(0xFFFFFFFFu, 0xFFFFFFFFu) : uint2(w.record[hit], w.record[hit + 1u]);
             {
@@ -374,9 +389,6 @@ void complexTile<let IDS : bool>(uint3 group, uint lane) {
                 f.apply<false>(m, d);
 #endif
                 at.cover(pointBits(m), d.keep, row);
-#ifdef COVERAGE2D_FOUND
-                here += hit == 1u ? 0u : 2u;
-#endif
             }
         }
         if (inside(p)) store<IDS>(tile, q, p, recordOf(f.mean(), at.keep), at.entity, opaqueTile(w.record));

@@ -65,6 +65,9 @@ class SoftStore {
   std::shared_ptr<const Later<Cells>> later(CellsJob job, const CpuResources& resources);
   // content_box, kept by the content's hash.
   std::optional<std::array<double, 4>> box(const scene::PictureContent& content, const CpuResources& resources);
+  // How the alphas of the pictures that such a paint reads lie, into them. It is kept long after the picture, which is made
+  // where it isn't known: what a tile is told (paint_tiles.h) is the same whatever is kept.
+  void look(const Paint& paint, std::vector<PlacedPicture>& pictures);
   size_t bytes() const;    // held now
   uint64_t made() const;   // pictures drawn and blurred
   ImageStore& images();    // the package's, kept beside them under a bound of their own

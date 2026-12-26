@@ -46,7 +46,7 @@ bool alike(const PictureUse* a, const PictureUse* b) {
                              a->tinted == b->tinted && a->inverse == b->inverse && a->pixelated == b->pixelated && !a->kept == !b->kept &&
                              a->wrap_u == b->wrap_u && a->wrap_v == b->wrap_v));
 }
-/// A field, a form under light, a soft edge and a drawing at rest: only one that holds still. One that changes has the frame described at each
+/// A field, a form under light, a soft edge, a drawing at rest and a shader: only one that holds still. One that changes has the frame described at each
 /// of its steps.
 template <class T>
 bool same(const std::shared_ptr<const T>& a, const std::shared_ptr<const T>& b) {
@@ -57,7 +57,7 @@ bool alike(const Draw2& a, const Draw2& b) {
   return a.entity == b.entity && a.place == b.place && !a.scene_map == !b.scene_map && a.fill_rule == b.fill_rule &&
          a.paint == b.paint && a.blend == b.blend && alike(a.geometry, b.geometry) && alike(a.stroke, b.stroke) &&
          alike(a.gradient.get(), b.gradient.get()) && alike(a.picture.get(), b.picture.get()) && same(a.field, b.field) &&
-         same(a.form, b.form) && same(a.edge, b.edge) && same(a.rest, b.rest);
+         same(a.form, b.form) && same(a.edge, b.edge) && same(a.rest, b.rest) && same(a.shader, b.shader);
 }
 bool alike(const DrawGroup& a, DrawGroup b) { return b.opacity = a.opacity, a == b; }
 
@@ -468,6 +468,11 @@ std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two)
       for (const Draw3& d : from.draws) {
         Draw3& to = run.draws.emplace_back(d);
         if (d.model.size() == 2) to.model.insert(to.model.begin() + 1, Between(d.model[0], d.model[1]).pose(8));
+        if (d.shape && d.shape->at.size() == 2) {
+          auto shape = std::make_shared<Shape>(*d.shape);
+          shape->at.insert(shape->at.begin() + 1, shape->middle);
+          to.shape = std::move(shape);
+        }
         const std::size_t n = d.kernel.leaf_count;
         if (d.kind == Draw3::Kind::Kernel && d.kernel.params.size() == 2 * n) {
           std::vector<float> mean(n);
@@ -477,7 +482,7 @@ std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two)
       }
       run.leaves = from.leaves, run.meshes = from.meshes;
       run.opaque = from.opaque, run.steps = 3, run.reach = from.reach;
-      run.casts = from.casts, run.lit = from.lit, run.display = from.display, run.formula = from.formula, run.coloured = from.coloured, run.images = from.images;
+      run.casts = from.casts, run.lit = from.lit, run.display = from.display, run.formula = from.formula, run.sampled = from.sampled, run.coloured = from.coloured, run.images = from.images;
       run.hash = named(from.hash);
       placed.run = std::make_shared<const Run3>(std::move(run));
     }

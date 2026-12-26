@@ -313,6 +313,8 @@ class Writer {
   bool effects_finite() const { return effects_finite_; }
   /// The name of a number of the scene's finish that is none at the frame's start, or nothing.
   const std::string& finish_fault() const { return finish_fault_; }
+  /// What is wrong with the size of the camera's frame at the first step where something is (eval::frame_size_fault), or nothing.
+  const std::string& frame_size_fault() const { return frame_size_fault_; }
 
  private:
   static constexpr std::size_t kResident = std::size_t(-1);  // a scene index: the resident scene
@@ -619,6 +621,12 @@ class Writer {
     std::vector<float> params;
   };
   std::vector<Kernel3> kernels3_;
+  struct Shape3 {  // likewise of one whose points are data over time: where it stands along its samples
+    std::uint32_t node = 0, run = 0, draw = 0;
+    std::vector<double> along;
+    std::vector<std::shared_ptr<const std::vector<float>>> bent;  // or, of one that a rig bends, by what
+  };
+  std::vector<Shape3> shapes3_;
   std::vector<Rows3> rows3_;  // of the frame's own draws
   struct Copied3 {
     std::uint32_t node = 0, run = 0, draw = 0, rows = 0;  // rows: in rows3_
@@ -645,7 +653,7 @@ class Writer {
   };
   std::vector<Sky3> sky3_;  // by step, of a frame whose camera sees one
   std::optional<eval::FinishNumbers> finish_;  // at the opening
-  std::string finish_fault_;
+  std::string finish_fault_, frame_size_fault_;
   std::vector<std::pair<std::uint32_t, Hash>> footage_;  // at the opening too: each Footage node, and its picture there
   /// Has what shows a Footage written again where the picture of this opening is not the last frame's.
   void footage_moved();
@@ -676,10 +684,11 @@ class Writer {
   /// `light`: what the node's Brightness and all above it give.
   bool painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, S::PropertyId color, float alpha,
                const std::array<double, 2>* q0, double light, LightOf light_of = LightOf::Overlay);
-  bool painted_by(Draw2& d, const eval::EvaluatedPaint& g, const std::array<double, 4>& own, std::uint32_t i, float alpha,
+  bool painted_by(Draw2& d, const eval::EvaluatedPaint& g, const EvaluatedNode& n, const std::array<double, 4>& own, std::uint32_t i, float alpha,
                   const std::array<double, 2>* q0);
   bool coloured(Draw2& d, const EvaluatedNode& n, std::uint32_t i, S::PropertyId color, float alpha,
                 const std::array<double, 2>* q0, double light, LightOf light_of);
+  std::shared_ptr<const ShaderCall> worn(const EvaluatedNode& n, const eval::NodePrep& p, std::uint32_t shader) const;
   void edged(Draw2& d, const eval::EvaluatedEdge& from, const std::array<double, 2>* q0);
   /// painted() with a SoftPicture: `place` its use's, over the geometry as re-based; `sc`: the scene of the draw.
   void blurred(Draw2& d, std::uint32_t i, const eval::EvaluatedPaint& g, const Affine2d& place, const std::array<double, 4>& color,

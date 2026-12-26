@@ -1305,6 +1305,9 @@ def _redraw(node, by) -> None:
     """Makes the outline of `node`, a copy, follow `by(expressions)` of what it follows."""
     if isinstance(node, N.LinearPath):  # whose `points` are its terms' values
         node.terms = tuple((matrix, by(values)) for matrix, values in node.terms)
+    elif isinstance(node, N.MappedPath):  # whose `points` are its formulas
+        node.map = by(node.map)
+        node.keep = None if node.keep is None else by((node.keep,))[0]
     elif isinstance(node, N.PathSwitch):  # and a switch's its alternates', which a copy shares
         node.alternates = tuple(a.copy() for a in node.alternates)
         for a in node.alternates:

@@ -1,0 +1,43 @@
+{
+  "approval": {"at": "2026-12-25T19:30:02Z", "blob": "sha256:233048be8ea41f048e5ea4e12b17745197682c995782af32ecaf24096bab5f43", "by": "policy:speech-auto"},
+  "blob": "sha256:233048be8ea41f048e5ea4e12b17745197682c995782af32ecaf24096bab5f43",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 1048580400, "sample_rate": 24000, "samples": 35666},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-16e27af293d50629806825ccc7ca1317",
+    "cost": {"amount": "9", "unit": "credits"},
+    "delivered_at": "2026-12-25T19:27:57Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:37a3c7f331a074137089ba630a53d5ce7daacf0a0732275f170a6fa883b7c6c1",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "9IcAZqItDqd4tm1ca6QP", "request-id": "8iuMUAUS2qsdNUuOHcGW"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {
+      "model": "eleven_multilingual_v2",
+      "provider": "elevenlabs",
+      "settings": {"speed": "0.9", "stability": "0.35", "style": "0.35"},
+      "text": "You can't tell anyone.",
+      "voice": "EXAVITQu4vr4xnSDxMaL"
+    }
+  },
+  "request_hash": "sha256:37a3c7f331a074137089ba630a53d5ce7daacf0a0732275f170a6fa883b7c6c1",
+  "size": 71376,
+  "speech": {
+    "alignment_blob": "sha256:82939daf43f1f5ae1ff4ce35ca0719db0987ae6fe5ee7cfe5be8ba725940e34a",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 3, "t0": 0, "t1": 90316800, "w": "You"},
+      {"c0": 4, "c1": 9, "t0": 139003200, "t1": 327398400, "w": "can't"},
+      {"c0": 10, "c1": 14, "t0": 352094400, "t1": 467107200, "w": "tell"},
+      {"c0": 15, "c1": 22, "t0": 515793600, "t1": 884822400, "w": "anyone."}
+    ]
+  },
+  "tier": "final"
+}

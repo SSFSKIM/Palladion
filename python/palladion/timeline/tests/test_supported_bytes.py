@@ -55,6 +55,7 @@ NAMES = list(dict.fromkeys(line.split()[0] for line in (ROOT / "examples" / "SUP
 # foundation_seams' was retaken when its sun got casts_shadows=False, when an environment that states
 # none came to say so in its wire, and when the sun was said with P.Lamp, whose light has the lamp's
 # place, a bare group, beside it.
+# And again when a camera in perspective came to see to any distance: its far end is stated, and nothing else moved.
 # ranked_dice's and birthday's were retaken when a text took the arrow its face lacks from Noto Sans Math,
 # whose strokes are as heavy as its letters, and no longer from the equations' face.
 # live_tangent's, orbit's and tangent_zoom's were retaken when the registers of a number that counts came to be worked out
@@ -68,7 +69,7 @@ DIGESTS = {
         # identity warps for drop and tangent. No other track changed.
         "vertex_form": "97a1cff67de434a57348ba0806e8e2f67bb28a3d41d2f45860439ffb8d7fd347",
         "circle_area": "4f3f717732933ea9db9e56059324ae9c4f1c1322c001e8729df1535e38931cb5",
-        "camera_pixels": "d7bf87e478b208a85473e9c366c2c501a83e260f273172e4467490a5db6d0947",
+        "camera_pixels": "c11452da82c324919dd5c6f1a5099f7dd1cead536c1df7e920cff1bf4f10e412",
         # The comparison's independent wait and capture add two timing intervals;
         # all 207 default frames keep their snapshot hashes.
         "live_tangent": "90876550e66f921f01173a4be8db1f341900400af3d4a87a453452527fcf303f",

@@ -19,6 +19,7 @@ answers are equal.
 
 from __future__ import annotations
 
+import contextlib
 import gc
 import json
 from collections.abc import Sequence
@@ -219,17 +220,25 @@ def _outline(verbs: bytes, points: bytes) -> Outline:
     return Outline(np.frombuffer(verbs, np.uint8), np.frombuffer(points, "<f8").reshape(-1, 2))
 
 
-def decode_import(resources: Sequence[bytes]) -> SvgPicture:
-    # Tens of thousands of objects that all stay: looking for garbage among them takes as long as making them.
+@contextlib.contextmanager
+def uncollected():
+    """Where tens of thousands of objects are made that all stay: looking for garbage among them takes as long as
+    making them."""
     collects = gc.isenabled()
     gc.disable()
+    try:
+        yield
+    finally:
+        if collects:
+            gc.enable()
+
+
+@uncollected()
+def decode_import(resources: Sequence[bytes]) -> SvgPicture:
     try:
         return _picture(resources)
     except (ValueError, KeyError, TypeError, IndexError) as e:
         raise ProtocolError(f"import_svg's answer is not a picture: {e}") from e
-    finally:
-        if collects:
-            gc.enable()
 
 
 def _picture(resources: Sequence[bytes]) -> SvgPicture:

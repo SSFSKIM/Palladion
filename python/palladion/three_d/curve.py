@@ -66,7 +66,7 @@ class Curve3D(SurfaceHandle):
         if samples is not None and (isinstance(samples, bool) or not isinstance(samples, (int, np.integer)) or samples < 1):
             _refuse(f"{what}(samples={samples!r}): how many pieces it is drawn in, a whole number of at least 1")
         look = dict(casts_shadows=casts_shadows, key=key, type_name=what)
-        self._formula = self._line = None
+        self._formula = self._line = self._centre = None
         if callable(curve):
             if closed:
                 _refuse(f"{what}(closed=True) is for a list of points: a function is closed where it comes back to its start")
@@ -102,6 +102,7 @@ class Curve3D(SurfaceHandle):
             line, at = tubes.bent(line, closed, shapes.OUTLINE_ERROR / shapes.PIXELS_PER_UNIT)
             shares = np.interp(np.append(at, len(apart)) if closed else at, np.arange(len(shares)), shares)
         self._line = line, r, shapes.sides_for(r), closed, shares
+        self._centre = np.vstack([line, line[:1]]) if closed else line
         return Surface(mesh=tubes.tube(*self._line[:4]).mesh, **look)
 
     def _of_function(self, fn, t_range, r, samples, look: dict, what: str):
@@ -139,6 +140,7 @@ class Curve3D(SurfaceHandle):
                 _refuse(f"{what}(thickness=...) follows a value, and this function needs numbers: write it with palladion's "
                         "functions (P.expr.sin, P.expr.where), not math's or an if")
             return self._through(_numbers(fn, np.linspace(low, high, n + 1)), r, False, look, what)
+        self._centre = None if live else found
         away = _away(np.diff(found, axis=0)) if found is not None and len(found) > 2 else (0.0, 0.0, 1.0)
         slope = _slope(traced, None if ts is None else ts[0] + (ts[-1] - ts[0]) * np.linspace(0, 1, n + 1))
         self._formula = lambda start, end: _tube(traced, slope, at, r, n, away, start, end)

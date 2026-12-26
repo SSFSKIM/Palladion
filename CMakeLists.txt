@@ -37,6 +37,7 @@ set(PALLADION_DIRECTORIES
   cpp/render/expr                                   # K8
   cpp/render/exprnodes                              # N4 expression nodes (C12)
   cpp/render/rows                                   # the values of tables of rows (C5)
+  cpp/render/shapes                                 # meshes whose points are data over time (C5)
   cpp/render/pictures                               # a package's pictures as textures (C12 N6)
   cpp/render/package                                # a package's shaders as nodes (C12 N6)
   cpp/render/materials                              # the materials its shaders give surfaces
@@ -66,6 +67,7 @@ set(PALLADION_DIRECTORIES
   shaders/expr                                      # K8
   shaders/exprnodes                                 # N4 expression nodes (C12)
   shaders/rows                                      # the values of tables of rows (C5)
+  shaders/shapes                                    # meshes whose points are data over time (C5)
   tests/reference                                   # K4
   tests/deps tests/gpu tests/sanitize              # K0
   tests/fuzz                                        # C9

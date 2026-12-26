@@ -694,6 +694,13 @@ void add_package_picture(graph::Registry& r) {
   if (!r.form(kPackagePicture) && !r.add_form({kPackagePicture, {c}, "roundHalf"}, &error)) throw std::logic_error(error);
 }
 
+void add_shader_paint(graph::Registry& r) {
+  Component c;
+  c.name = "pixels", c.kind = gpu::SlotKind::Bytes, c.record_bytes = 8;
+  std::string error;
+  if (!r.form(kShaderPaint) && !r.add_form({kShaderPaint, {c}, ""}, &error)) throw std::logic_error(error);
+}
+
 void register_composite(graph::Registry& r, ViewReads views) {
   using namespace graph;
   std::string error;

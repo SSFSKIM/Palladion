@@ -67,13 +67,14 @@ def lit(picture, light, shade, *, loose: float = .15):
     return np.clip(u, 0, 1), off <= loose * along ** .5
 
 
-def covered(outlines: Sequence[tuple], box: Sequence[float], size: tuple[int, int], *, evenodd: bool = False) -> np.ndarray:
+def covered(outlines: Sequence[tuple], box: Sequence[float], size: tuple[int, int], *, evenodd: bool = False, apart: bool = False) -> np.ndarray:
     """How much of each pixel the outlines cover, 0 to 1: `size` (rows, columns) of them over `box` (left, bottom, right,
-    top), rows from the top. An outline is its (verbs, points), as `bendable` takes it; together they are one fill."""
+    top), rows from the top. An outline is its (verbs, points), as `bendable` takes it; together they are one fill, or
+    `apart` each one of its own, whichever way round it was drawn."""
     (h, w), (x0, y0, x1, y1), rows = size, box, 8
     segments = []
     for verbs, points in outlines:
-        p, k, start, at = np.asarray(points, float).reshape(-1, 2), 0, None, None
+        p, k, start, at, first = np.asarray(points, float).reshape(-1, 2), 0, None, None, len(segments)
         for v in verbs:
             n = {_V.MoveTo: 1, _V.LineTo: 1, _V.QuadTo: 2, _V.CubicTo: 3, _V.Close: 0}[v]
             q, k = p[k:k + n], k + n
@@ -90,6 +91,8 @@ def covered(outlines: Sequence[tuple], box: Sequence[float], size: tuple[int, in
             at = q[-1]
         if start is not None and at is not start:
             segments.append(np.array([at, start]))
+        if apart and sum(float(s[:-1, 0] @ s[1:, 1] - s[1:, 0] @ s[:-1, 1]) for s in segments[first:]) < 0:
+            segments[first:] = [s[::-1] for s in segments[first:]]
     out = np.zeros((h * rows, w + 2))
     if segments:
         a, b = np.vstack([s[:-1] for s in segments]), np.vstack([s[1:] for s in segments])

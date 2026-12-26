@@ -29,9 +29,11 @@ class CpuReuse;
 class LayerStore;
 class OutlineStore;
 class PictureHistory;
+class ProcessorTally;
 class SoftStore;
 namespace bin { class PathStore; }
 }  // namespace palladion::render::coverage2d
+namespace palladion::ir { class Blobs; }
 namespace palladion::render::exprnodes { class Package; }
 namespace palladion::render::sky { struct KeptViews; }
 namespace palladion::render::view3d { class DrawSets; }
@@ -55,6 +57,7 @@ struct Brought {
   bool finish = false;                                 // whether a frame may have a finish: the engine's own (add_finish)
   bool glows = false;                                  // whether the scene states one, whatever it holds
   bool measured = false;                               // whether the job measures its frames (add_meter); no scene says so
+  std::shared_ptr<const ir::Blobs> blobs;              // where the blobs lie that its frames read; null where nobody said
   bool planes = false;                                 // whether a layer of it may lie on a plane there (add_planes)
 };
 Brought brought_by(const std::shared_ptr<const scene::OpenedScene>& scene);
@@ -152,6 +155,7 @@ struct OverlayStores {
   std::shared_ptr<coverage2d::bin::PathStore> paths;
   std::shared_ptr<coverage2d::SoftStore> soft;
   std::shared_ptr<coverage2d::LayerStore> layers;
+  std::shared_ptr<coverage2d::ProcessorTally> refused = {};  // not kept but told: one job's, or null
   static OverlayStores make();
   std::size_t bytes() const;  // held now
 };
@@ -224,6 +228,7 @@ class FrameMaker final {
   std::shared_ptr<coverage2d::SoftStore> soft_;
   std::shared_ptr<coverage2d::LayerStore> layers_;  // null: the preset's class reads no kept pictures
   std::shared_ptr<coverage2d::PictureHistory> pictures_;
+  std::shared_ptr<coverage2d::ProcessorTally> refused_;
 };
 
 // Supply the same frozen registry and resolved preset as the EngineJob.

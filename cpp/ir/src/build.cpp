@@ -20,6 +20,7 @@
 #include "palladion/eval/timing.h"
 #include "palladion/eval/trail.h"
 #include "palladion/eval/tracks.h"
+#include "palladion/eval/upright.h"
 #include "palladion/eval/validate.h"
 #include "palladion/ir/node_id.h"
 #include "palladion/ir/reflect.h"
@@ -142,7 +143,10 @@ std::optional<PackageBuild> PackageBuild::from_wire(std::span<const std::uint8_t
     // A glyph's item is bound by the build (C3 AD9): the wire leaves it unbound.
     if (const auto* nodes = pkg.composition() ? pkg.composition()->nodes() : nullptr)
       for (std::uint32_t i = 0; i < nodes->size(); ++i)
-        if (const auto* g = nodes->Get(i)->kind_as_Glyph()) {
+        if (const auto* camera = nodes->Get(i)->kind_as_Camera(); camera && camera->upright() && camera->upright()->made()) {
+          invalid(diagnostics, "node " + std::to_string(i) + ": the wire has a camera's Upright as made, which only the build makes (FD4)");
+          return std::nullopt;
+        } else if (const auto* g = nodes->Get(i)->kind_as_Glyph()) {
           bool bound = g->item() != 0xFFFFFFFFu;
           if (g->alternates())  // and its alternates' (a struct has no default: the wire writes the sentinel)
             for (const schema::GlyphAlt* a : *g->alternates()) bound = bound || a->item() != 0xFFFFFFFFu;
@@ -275,6 +279,11 @@ std::optional<BuiltPackage> PackageBuild::finish(Diagnostics& diagnostics) {
     diagnostics.add(code("PACKAGE_INVALID"), "node " + std::to_string(ranges.empty() ? 0 : ranges.front()) +
                                                  " is coloured over a range that no stage of this build found; the bake stage "
                                                  "(ir::bake_stage) finds every one");
+    return std::nullopt;
+  }
+  if (const auto left = eval::plan_uprights(view()); !left.empty()) {
+    diagnostics.add(code("PACKAGE_INVALID"), "node " + std::to_string(left.front()) +
+                                                 " is a camera whose Upright no stage of this build made; the bake stage (ir::bake_stage) makes every one");
     return std::nullopt;
   }
   // What a shader's source declares is known once it is compiled; the scene is held to it then.
@@ -418,6 +427,36 @@ bool solve_stage(PackageBuild& build, Diagnostics& diagnostics) {
   return eval::check_narration_overlap(build.view(), solved_of(build.view()), diagnostics);
 }
 
+namespace {
+
+/// Which way is up in the picture of each camera that comes near straight above (upright.h), of those not made yet for which
+/// all that they go by is there. `last`: they have to be.
+bool uprights(PackageBuild& build, Diagnostics& diagnostics, bool before_layout, bool last = false) {
+  const std::vector<std::uint32_t> nodes = eval::plan_uprights(build.view());
+  if (nodes.empty()) return true;
+  const auto so_far = build.closed_so_far(diagnostics);
+  if (!so_far) return false;
+  std::optional<Container> package = parse_container(so_far->file, Verify::Structure, diagnostics);
+  if (!package) return false;
+  package->verified = Verify::Full;  // its hashes were computed from these bytes just now
+  auto made = eval::bake_uprights(*package, nodes, before_layout, diagnostics);
+  if (!made) return false;
+  for (eval::UprightBaked& m : *made) {
+    schema::CompositionT& comp = *build.object().composition;
+    schema::UprightT& u = *comp.nodes[m.node]->kind.AsCamera()->upright;
+    const std::uint32_t stood = u.table->index(), table = build.add_resource(std::move(m.table));
+    u.table = std::make_unique<schema::ResourceRef>(table);
+    u.made = true;
+    for (auto& n : comp.expr->nodes)
+      if (n->resource && n->op == schema::ExprOp::Sampled && n->resource->index() == stood) n->resource = std::make_unique<schema::ResourceRef>(table);
+  }
+  if (!last || made->size() == nodes.size()) return true;
+  diagnostics.add(code("BUILD_INTERNAL"), "the bake stage could not make the Upright of node " + std::to_string(nodes.front()));
+  return false;
+}
+
+}  // namespace
+
 bool resolve_stage(PackageBuild& build, Diagnostics& diagnostics) {
   const schema::ScenePackage& pkg = build.view();
   std::optional<eval::ReadGraph> order;
@@ -433,7 +472,7 @@ bool resolve_stage(PackageBuild& build, Diagnostics& diagnostics) {
     r->predecessor = p.predecessor;
     out.push_back(std::move(r));
   }
-  return true;
+  return uprights(build, diagnostics, /*before_layout=*/true);
 }
 
 namespace {
@@ -568,14 +607,19 @@ bool lamps(PackageBuild& build, Diagnostics& diagnostics) {
 bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads, eval::StepCallout* step_callout,
                 eval::ExternalOutcome* step_outcome) {
   // In the order build.h states: each bake evaluates the package with the earlier ones written.
+  // A camera's Upright is made as soon as all that the camera goes by is there: in resolve_stage, before the layout, or here.
+  if (!uprights(build, diagnostics, false)) return false;
   if (!spring_bakes(build, diagnostics, threads)) return false;
+  if (!uprights(build, diagnostics, false)) return false;
   // The step clips after the springs, which read no stepped value (check_springs_before_steps,
   // and a spring never starts from a step clip's end: eval::resolve_tracks), and before the
   // morphs, whose endpoints may follow a stepped value: morph_bakes reads the step clips' rows.
   if (!step_bakes(build, diagnostics, threads, step_callout, step_outcome)) return false;
+  if (!uprights(build, diagnostics, false)) return false;
   // The trails from the step clips' rows, before the morphs, whose evaluator draws them (C3 V7).
   if (!trail_bakes(build, diagnostics)) return false;
   if (!morph_bakes(build, diagnostics)) return false;
+  if (!uprights(build, diagnostics, false, /*last=*/true)) return false;
   if (!color_ranges(build, diagnostics)) return false;
   if (!lamps(build, diagnostics)) return false;
 

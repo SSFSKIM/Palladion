@@ -11,6 +11,7 @@
 
 #include "args.h"
 #include "json.h"
+#include "on_processor.h"
 #include "palladion/daemon/cli/film.h"
 #include "said.h"
 
@@ -42,6 +43,17 @@ TEST(CliArgs, WholeTakesTheWholeToken) {
   EXPECT_EQ(args::whole("9223372036854775807"), std::numeric_limits<std::int64_t>::max());
   for (const char* bad : {"", "5oops", "-1", "+1", " 1", "1 ", "9223372036854775808", "99999999999999999999"})
     EXPECT_FALSE(args::whole(bad)) << bad;
+}
+
+TEST(Told, WhyFramesWereDrawnOnTheProcessor) {
+  using palladion::daemon::cli::processor_line;
+  EXPECT_EQ(processor_line(0, 540, 0, ""), "");
+  EXPECT_EQ(processor_line(540, 540, 14698, "P6 entries"),
+            "540 of 540 frames were drawn on the processor, not on the graphics card: too many shapes lie over one another in one place (14698 shapes). "
+            "The picture is correct, only slow to make.");
+  const std::string other = processor_line(1, 540, 2, "P9 something new");
+  EXPECT_NE(other.find("1 of 540 frames was drawn"), std::string::npos) << other;
+  EXPECT_NE(other.find("the engine says \"P9 something new\""), std::string::npos) << other;
 }
 
 TEST(CliArgs, FrameList) {

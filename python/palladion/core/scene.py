@@ -37,7 +37,7 @@ from . import meshes
 from . import nodes as N
 from . import fields as grids
 from . import footage
-from . import shaders, tables
+from . import rigs, shaders, shapes, tables
 from . import timing as T
 from .invocation import scene_script
 
@@ -447,6 +447,12 @@ class Scene:
         lamps = lighting.default_lamps(order, self.fill_light) if self.default_lights else []
         return lamps if camera is None else [camera, *lamps]
 
+    def lamps_beside(self, order) -> list[N.Node]:
+        """The camera and the lamps that the wire adds to those stated in `order`, for who reads them before it is written: these are
+        then the ones."""
+        self._default_lamps = self._lamps_to_write(order)
+        return self._default_lamps
+
     def _fill_reads(self, lamp: N.Light) -> tuple | None:
         """What `lamp` reads of the scene's surfaces (`lighting.surfaces`) where it is an automatic fill: as settled."""
         if self._fills is not None:
@@ -687,7 +693,11 @@ class Scene:
         screen then and no other (`core/reach.py`)."""
         if self._broken:
             raise RuntimeError(f"the scene is unusable: {self._broken}")
-        return _Emitter(self, at).emit()
+        made = _Emitter(self, at)
+        wire = made.emit()
+        if made.reads_blobs and made._fonts != made.fonts:  # its nodes named files by their places among those of the fonts, too
+            wire = _Emitter(self, at, fonts=made._fonts).emit()
+        return wire
 
     def intervals(self) -> tuple[T.Interval, ...]:
         """The scene's intervals in wire order: element i is interval i of the timing table
@@ -895,7 +905,7 @@ WRITTEN_CHECKS: list = []
 class _Emitter:
     gathers = True  # writes the trackers that are worked out at a frame's opening in one group (`_emit`)
 
-    def __init__(self, scene: Scene, at=None):
+    def __init__(self, scene: Scene, at=None, fonts=()):
         self.s, self.at = scene, at
         self.only = None  # what the frame `at` needs (`core/reach.py`), where the wire is that frame's alone
         self.b = builder(1 << 20)
@@ -910,6 +920,7 @@ class _Emitter:
         self._mesh_index: dict[tuple, int] = {}
         self._strings: dict[str, int] = {}
         self._fonts: set[bytes] = set()  # the digests of the font files the styles name
+        self.fonts, self.reads_blobs = frozenset(fonts), False  # what they are taken to be, and whether a node named a blob by that
         self._footage: dict[bytes, int] = {}  # the videos' files its Footages name, with their sizes
         # Equal tables are written once and shared (a buffer may be a DAG): most
         # nodes repeat the same constants, provenance lines and property lists.
@@ -1045,6 +1056,21 @@ class _Emitter:
             fb.LinearPathAddVerbs(b, fb.CreateResourceRef(b, r))
             fb.LinearPathAddTerms(b, terms)
             return fb.PathSource.LinearPath, fb.LinearPathEnd(b)
+        if isinstance(n, N.MappedPath):
+            r = self.resource(self._flat_resource(fb.PathVerbsStart, [(fb.PathVerbsAddVerbs, n.verbs)], fb.PathVerbsEnd))
+            data = self.resource(self._flat_resource(
+                fb.LinearDataStart, [(fb.LinearDataAddRows, n.data.shape[0]), (fb.LinearDataAddColumns, n.data.shape[1]),
+                                     (fb.LinearDataAddNarrow if n.data.dtype == np.float32 else fb.LinearDataAddWide,
+                                      n.data.T.reshape(-1))], fb.LinearDataEnd))
+            ref = self.expr_ref(n.map)
+            keep = None if n.keep is None else self.expr_ref((n.keep,))
+            fb.MappedPathStart(b)
+            fb.MappedPathAddVerbs(b, fb.CreateResourceRef(b, r))
+            fb.MappedPathAddData(b, fb.CreateResourceRef(b, data))
+            fb.MappedPathAddMap(b, ref)
+            if keep is not None:
+                fb.MappedPathAddKeep(b, keep)
+            return fb.PathSource.MappedPath, fb.MappedPathEnd(b)
         if isinstance(n, N.PathSwitch):
             alternates = []
             for a in n.alternates:
@@ -1166,7 +1192,13 @@ class _Emitter:
             members = {name: getattr(n, name) for name in N.LAYOUT_TABLES[n.TABLE]}
             return n.KIND, self.layout_table(n.TABLE, members)
         if isinstance(n, N.Surface):
-            if n.mesh is None:
+            if n.bent is not None:
+                if id(n.bent.rig) not in self.node_index:
+                    raise SceneInvalid(self._absent("the rig of a surface", n.bent.rig), n.site)
+                st, src = rigs.source(self, n)
+            elif n.shape is not None:
+                st, src = shapes.write(self, n)
+            elif n.mesh is None:
                 idx = [self.expr_index(e) for e in n.components[:3]]
                 fb.ParametricSurfaceStart(b)
                 for add, v in zip((fb.ParametricSurfaceAddX, fb.ParametricSurfaceAddY, fb.ParametricSurfaceAddZ), idx):
@@ -1250,10 +1282,19 @@ class _Emitter:
                 fb.SurfaceAddShader(b, self.node_index[id(n.shader)])
             return fb.NodeKind.Surface, fb.SurfaceEnd(b)
         if isinstance(n, N.Camera):
+            upright = None
+            if (u := n.upright) is not None:
+                fb.UprightStart(b)
+                for name in ("Azimuth", "Elevation", "Home", "Said", "Lean", *(("Roll",) if u.roll is not None else ())):
+                    getattr(fb, "UprightAdd" + name)(b, self.node_index[id(getattr(u, name.lower()))])
+                fb.UprightAddTable(b, fb.CreateResourceRef(b, self.resource(u.table.resource_bytes())))
+                upright = fb.UprightEnd(b)
             fb.CameraStart(b)
             fb.CameraAddProjection(b, n.projection)
             if n.frame_distance != 20:
                 fb.CameraAddFrameDistance(b, float(n.frame_distance))
+            if upright is not None:
+                fb.CameraAddUpright(b, upright)
             return fb.NodeKind.Camera, fb.CameraEnd(b)
         if isinstance(n, N.Glyph):
             alternates = None
@@ -1281,6 +1322,8 @@ class _Emitter:
             return footage.write(self, n, {g[0]: i for i, g in enumerate(self.s._generated)})
         if isinstance(n, (tables.Table, tables.Copies)):
             return tables.write(self, n)
+        if isinstance(n, rigs.Rig):
+            return rigs.write(self, n)
         if isinstance(n, finish.FrameFinish):
             return finish.write(b, sorted(self.node_index[id(x)] for x in self.s.in_frame if id(x) in self.node_index))
         if isinstance(n, N.Tracker):
@@ -1368,6 +1411,8 @@ class _Emitter:
         fb.ColorByAddValue(b, getattr(fb.SurfaceValue, c.value.capitalize()))
         if formula is not None:
             fb.ColorByAddFormula(b, formula)
+        if n.shape is not None and c.value == "vertex":
+            fb.ColorByAddOf(b, n.shape.names.index(n.shape_value))
         fb.ColorByAddPalette(b, palette)
         fb.ColorByAddInterpolation(b, fb.Interpolation.OkLab)
         if c.range is None:
@@ -1873,6 +1918,8 @@ class _Emitter:
         for lamp in s._lamps_to_write(order if only is None else None):
             self.node_index[id(lamp)] = len(order)
             order.append((lamp, 0))
+        self._shapes = {bytes.fromhex(m.digest): (m.size, "shape") for n, _ in order if getattr(n, "shape", None) is not None and isinstance(n, N.Surface)
+                        for m in n.shape.samples}
         self.nodes = [n for n, _ in order]  # holds the lamps too, so that no other object takes one's id
         # The tracks, grouped before the nodes are written: a StepTrail names its holder's track by
         # its index among them (sorted by node, then property). Written after the nodes, as before.
@@ -2106,6 +2153,12 @@ class _Emitter:
         b.Finish(fb.ScenePackageEnd(b), file_identifier=b"PLIR")
         return container.write_wire(bytes(b.Output()), self.resources)
 
+    def blob_of(self, digest: str) -> int:
+        """The place of a blob of the scene's in the package's table, which is ordered by the digests of all there are."""
+        if not self.reads_blobs:
+            self.reads_blobs, self._places = True, {d: k for k, d in enumerate(sorted({*self.fonts, *self._shapes, *self._footage, *self.s._blobs}))}
+        return self._places[bytes.fromhex(digest)]
+
     def clip_file(self, digest: bytes, media: ClipMedia | None) -> int:
         """A ClipFile: the blob, and what its file is."""
         b = self.b
@@ -2125,13 +2178,13 @@ class _Emitter:
         return fb.ClipFileEnd(b)
 
     def _blob_table(self) -> dict[bytes, tuple[int, str]]:
-        """The scene's blobs, its texts' font files and its videos', which are bytes the package reads like any other."""
+        """The scene's blobs, its shapes' samples, its texts' font files and its videos', which are bytes the package reads like any other."""
         if not self._fonts and not self._footage:
-            return self.s._blobs
+            return {**self._shapes, **self.s._blobs}
         from palladion import files
 
         return {**{d: (files.size(d.hex()), "font") for d in self._fonts},
-                **{d: (size, "footage") for d, size in self._footage.items()}, **self.s._blobs}
+                **{d: (size, "footage") for d, size in self._footage.items()}, **self._shapes, **self.s._blobs}
 
     def track(self, node: int, pid: int, clips: list[N.Clip]) -> int:
         b = self.b

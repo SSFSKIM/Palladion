@@ -39,14 +39,19 @@ inline constexpr char kLayersForm[] = "motion.layers2d.v1";
 
 graph::Params layer_params(const LayerName&);
 LayerName layer_name(std::span<const graph::Value>);
-// What the frame's graph reads (graph::build_today).
+// What the frame's graph reads (graph::build_today): of the kept layers, where there are any, and of what shaders of the package make.
 std::vector<graph::LayeredStep> layered_steps(const FrameLayers&, const FrameParts* made = nullptr);
+std::vector<graph::LayeredStep> shaded_steps(const scene::FrameDescription& frame, const FrameLayers* layers, const FrameParts* made, int width, int height,
+                                             const CpuResources& resources);
+std::vector<graph::ShaderPaint> shader_paints(std::span<const ShaderPicture>);
 
 // What the graph asks of a part in every frame that reads it, whether or not it is made there.
 struct LayerFacts {
   std::string error;  // it can't be drawn, and nothing below is set; kept for its frame alone
   LayerPlace place;
   bool packed = false;  // the front passes can't take it: the CPU draws and packs it, to `words` words
+  std::string refusal;   // why, and its draws
+  uint32_t draws = 0;
   bool folds = false;
   // The words that its tiles are given, and the most that they can take. The two differ by the tiles that hold gradients
   // alone, which are taken to be smooth; where they aren't, the pack pass's own count corrects it.

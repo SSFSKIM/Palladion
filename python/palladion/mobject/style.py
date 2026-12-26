@@ -80,7 +80,11 @@ _SHEEN = np.array((-1.0, 1.0, 0.0))
 
 _BLENDS = {"normal": fb.BlendMode.Normal, "plus": fb.BlendMode.Plus, "screen": fb.BlendMode.Screen,
            "multiply": fb.BlendMode.Multiply, "darken": fb.BlendMode.Darken, "lighten": fb.BlendMode.Lighten,
-           "overlay": fb.BlendMode.Overlay, "soft-light": fb.BlendMode.SoftLight}
+           "overlay": fb.BlendMode.Overlay, "soft-light": fb.BlendMode.SoftLight, "hard-light": fb.BlendMode.HardLight,
+           "color-dodge": fb.BlendMode.ColorDodge, "color-burn": fb.BlendMode.ColorBurn,
+           "difference": fb.BlendMode.Difference, "exclusion": fb.BlendMode.Exclusion, "hue": fb.BlendMode.Hue,
+           "saturation": fb.BlendMode.Saturation, "color": fb.BlendMode.Color, "luminosity": fb.BlendMode.Luminosity,
+           "plus-lighter": fb.BlendMode.PlusLighter}
 
 STYLE_KEYWORDS = ("color", "fill_color", "fill_opacity", "stroke_color", "stroke_width", "stroke_opacity")
 
@@ -140,6 +144,8 @@ def _paint_color(c, handle=None, along=None):
         if along is None:
             along = (-1.0, 1.0) if handle is None else handle.sheen_direction
         return _drawn_gradient(from_list(c, along), handle)
+    if (shows := getattr(c, "_as_paint", None)) is not None:  # a texture that a shader makes
+        return _drawn_gradient(shows(), handle)
     return _color(c)
 
 
@@ -164,11 +170,13 @@ def _drawn_gradient(gradient, handle):
         return gradient
     who = "this" if handle is None else repr(handle)
     if handle is not None and handle._material() and not isinstance(gradient, Gradient):  # a surface wears a picture
+        if _gradients.shaded(gradient):
+            raise TypeError(f"{gradient!r} given to {who}: a ShaderPaint is for a flat shape. A surface wears a ShaderMaterial, `material=`")
         if _IN_CALL and CALL.get() is not None:
             raise NotImplementedError(f"{who}: an updater does not give a surface {gradient!r}: give it before the timeline")
         return gradient
     raise NotImplementedError(
-        f"{gradient!r} given to {who}, which is painted with one colour: shapes made of paths take a gradient or a picture. " + (
+        f"{gradient!r} given to {who}, which is painted with one colour: shapes made of paths take a gradient, a picture or a ShaderPaint. " + (
             "Lay it on a rectangle and see that through the letters, `P.Layer(panel, mask=words)`" + (
                 "; to colour them one by one, `set_color_by_gradient(a, b)`" if isinstance(gradient, Gradient) else "")
             if hasattr(handle, "_glyphs") else
@@ -873,7 +881,8 @@ class StyleMixin:
 
     def set_blend(self, mode: str):
         """How what it draws meets what lies below it: "normal", "plus" (light added), "screen", "multiply", "darken",
-        "lighten", "overlay" or "soft-light". One that holds its members as a drawing of its own (axes, an equation, a
+        "lighten", "overlay", "soft-light", "hard-light", "color-dodge", "color-burn", "difference", "exclusion", "hue",
+        "saturation", "color", "luminosity" or "plus-lighter", as design tools name them. One that holds its members as a drawing of its own (axes, an equation, a
         `Layer`) blends as one picture; any other group blends each of its members. It holds for the whole scene."""
         if mode not in _BLENDS:
             raise ValueError(f"blend is one of {', '.join(map(repr, _BLENDS))}, not {mode!r}")

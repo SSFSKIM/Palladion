@@ -6,7 +6,10 @@
 #include <stdexcept>
 #include <utility>
 
+#include "node_parts.h"
+#include "palladion/render/coverage2d/image.h"
 #include "palladion/render/coverage2d/layer_view.h"
+#include "palladion/render/coverage2d/on_processor.h"
 #include "palladion/render/coverage2d/soft.h"
 #include "palladion/render/loop/residency.h"
 #include "palladion/render/regions/context.h"
@@ -28,7 +31,8 @@ std::vector<bool> PictureHistory::standing(const std::vector<std::pair<Draw, ir:
 
 struct FrameData::Slot {
   ir::Hash hash;
-  std::once_flag once, finish, front_once;
+  std::once_flag once, finish, front_once, shaders_once;
+  std::vector<ShaderPicture> shaders;
   std::atomic<bool> ready{false}, front_ready{false};
   std::atomic<size_t> bytes{0};
   StepData data;
@@ -115,6 +119,15 @@ FrameData::Slot* FrameData::slot(const ir::Hash& step) const {
   return it == slots_.end() ? nullptr : it->get();
 }
 
+// Of what the CPU has drawn: why the front passes did not, where they were asked. They were if it is laid out for them.
+void FrameData::tell_refusal(const Slot& s, const ProcessorFrame& to) const {
+  if (!s.front_ready.load(std::memory_order_acquire)) return;
+  const bin::Upload& u = s.front.upload;
+  const DrawnLayers::Picture* p = s.picture;
+  const std::string_view why = !u ? std::string_view(u.refusal) : u.paints.places.size() > parts::kMostPlaces ? "pictures" : p ? "" : "a dispatch";
+  if (!why.empty()) to.refused(why, uint32_t((p ? *p->frame->overlay[0] : *drawn()->overlay[s.data.step]).draws.size()));
+}
+
 const StepData* FrameData::build(const ir::Hash& step, const regions::FrameContext& context) const {
   Slot* s = slot(step);
   return s ? &draw(*s, context) : nullptr;
@@ -150,6 +163,7 @@ const StepData& FrameData::draw(Slot& own, const regions::FrameContext& context)
       d.lists = tile_lists(drawn, &resident_);
       s->bytes += d.lists.tiles.capacity() * 4;
       d.drawn = &drawn;
+      if (context.producers.on_processor) tell_refusal(*s, *context.producers.on_processor);
     } catch (const std::exception& e) {
       d.lists = {};
       d.error = *e.what() ? e.what() : "coverage2d: a step could not be drawn";
@@ -185,7 +199,8 @@ const FrontData& FrameData::lay_out(Slot& own, const regions::FrameContext& cont
       const bool above = p ? pictures_->above() : drawn()->overlay.at(s->front.step)->above;  // as CpuFrame has it
       u = bin::build(p ? *p->frame : *drawn(), s->front.step, int(p ? p->width : context.settings.output_width),
                      int(p ? p->height : context.settings.output_height), context.resources, kCurveTolerance, paths_.get(), true,
-                     soft_.get(), &resident_, p ? p->read() : read(s->front.step), p ? pictures_->folds() : above, {}, above);
+                     soft_.get(), &resident_, p ? p->read() : read(s->front.step), p ? pictures_->folds() : above, {}, above, bin::See::Auto,
+                     !p);  // of pictures a node draws many at once, and learns nothing of one
     } catch (const std::exception& e) {
       u = {};
       u.refusal = *e.what() ? e.what() : "coverage2d: a step could not be laid out";
@@ -219,6 +234,16 @@ std::optional<Overlay> FrameData::laid(const ir::Hash& step, const regions::Fram
     if (!runs.back()) return std::nullopt;
   }
   return lay(*of->stack, runs, int(context.settings.output_width), int(context.settings.output_height));
+}
+
+const std::vector<ShaderPicture>& FrameData::shaders(const ir::Hash& step, const regions::FrameContext& context) const {
+  Slot* s = slot(step);
+  if (!s) throw std::invalid_argument("coverage2d: the frame has no overlay step of the node's hash");
+  std::call_once(s->shaders_once, [&] {
+    const int width = int(context.settings.output_width), height = int(context.settings.output_height);
+    s->shaders = shader_pictures(*drawn()->overlay[s->data.step], float(width) / drawn()->view->frame_size[0], width, height, context.resources);
+  });
+  return s->shaders;
 }
 
 uint64_t FrameData::points(const ir::Hash& step, const regions::FrameContext& context) const {
