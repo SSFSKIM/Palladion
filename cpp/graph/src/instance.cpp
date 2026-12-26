@@ -1,7 +1,11 @@
 #include "palladion/graph/instance.h"
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <limits>
@@ -730,9 +734,83 @@ ir::Hash asked_key(const Graph& graph, const Canonical& canonical, const Plan& p
                      stored_layout(pp.form, plan.context.tuning_value("slot_bytes_limit")));
 }
 
+}  // namespace
+// ---- N2's list of the cuts (instance.h, survey) ------------------------------------------------------------------
+namespace survey {
+namespace {
+struct State {
+  std::string label;
+  std::optional<std::pair<std::uint64_t, std::uint64_t>> bound;
+  std::vector<std::string> fits;  // one JSON object for each check asked
+  std::uint64_t promised_ps = 0;  // of the last FitContext::within: its dearest compute pass at its finest chunk
+  std::string promised;
+};
+thread_local State state;
+std::string quoted(std::string_view s) {
+  std::string out = "\"";
+  for (char c : s) {
+    if (c == '"' || c == '\\') out += '\\', out += c;
+    else if (std::uint8_t(c) < 32) out += ' ';
+    else out += c;
+  }
+  return out + "\"";
+}
+void write(const std::string& line, bool capacities = false) {
+  static std::mutex m;
+  static const auto open = [](const char* name) {
+    const char* path = std::getenv(name);
+    return path ? std::fopen(path, "a") : nullptr;
+  };
+  static std::FILE* const cuts = open("PLD_CUTS_OUT");
+  static std::FILE* const learned = open("PLD_CAPS_OUT");
+  std::FILE* const to = capacities ? learned : cuts;
+  const std::lock_guard l(m);
+  if (to) std::fwrite(line.data(), 1, line.size(), to), std::fflush(to);
+}
+}  // namespace
+std::atomic<std::uint64_t> cut_ns, check_ns;
+static std::mutex drawn_m;
+static std::string drawn;
+void frame(std::string scene, std::int64_t f) {
+  const std::lock_guard l(drawn_m);
+  drawn = quoted(scene) + ",\"frame\":" + std::to_string(f);
+}
+void label(std::string fields) { state.label = std::move(fields); }
+void bound(std::optional<std::pair<std::uint64_t, std::uint64_t>> b) { state.bound = b; }
+static std::shared_ptr<const Timing> now_timed;
+static std::map<std::string, std::map<std::string, std::uint64_t>> needed;
+void timing(std::shared_ptr<const Timing> t) {
+  const std::lock_guard l(drawn_m);
+  now_timed = std::move(t);
+}
+static std::shared_ptr<const Timing> timing_now() {
+  const std::lock_guard l(drawn_m);
+  return now_timed;
+}
+std::map<std::string, std::uint64_t> last_needs(const std::string& implementation) {
+  const std::lock_guard l(drawn_m);
+  auto all = needed[implementation];
+  for (const auto& [role, demand] : needed[""]) all[role] = demand;
+  return all;
+}
+void need(const std::string& role, std::uint64_t demand) {
+  const std::lock_guard l(drawn_m);
+  needed[""][role] = demand;
+}
+}  // namespace survey
+
+namespace {
 class Build {
  public:
   Build(const InstanceContext& c, const Carry* carry) : ctx_(c), carry_(carry) {}
+  const std::shared_ptr<const survey::Timing> timing_ = survey::timing_now();  // THROWAWAY
+  // Of an axis of that length alone: a neighbouring frame, drawn to keep the GPU at work, is cut as the rule says.
+  bool bounds_for(const PassTemplate& p, std::uint64_t extent) const {
+    return timing_ && !timing_->bounds.empty() && timing_->pass == p.name && timing_->bounds.back() == extent;
+  }
+  bool keeps_bracket(const PassSite& s) const {
+    return !timing_ || !timing_->timed || timing_->timed(I_.works[s.work].fragment->passes[s.tmpl], s);
+  }
 
   Instantiated run() {
     if (!ctx_.graph || !ctx_.canonical || !ctx_.plan || !ctx_.registry || !ctx_.preset || !ctx_.resolver)
@@ -766,6 +844,7 @@ class Build {
     };
     ceiling_ps_ = ps(ceiling_ns);
     bound_ps_ = ps(held_dispatch_ns(bound_ns, ceiling_ns));
+    if (survey::state.bound) std::tie(bound_ps_, ceiling_ps_) = *survey::state.bound;
     I_.dispatch_bound_ps = bound_ps_;
     caps_on_ = pc.tuning_value("capacities", 1) != 0;
     if (ctx_.preset->table.settings) {
@@ -850,6 +929,107 @@ class Build {
         return std::find(I_.capacities.begin(), I_.capacities.end(), d.first) == I_.capacities.end();
       });
     return {std::move(I_), {}, std::nullopt};
+  }
+
+  /// N2's list of the cuts: one JSON line on this instance, or on what refused it.
+  void tell(const Instantiated& made) const {
+    static const bool on = std::getenv("PLD_CUTS_OUT") != nullptr;
+    if (!on) return;
+    const Instance& I = made.instance ? *made.instance : I_;
+    const auto n = [](std::uint64_t v) { return std::to_string(v); };
+    const auto q = [](std::string_view v) { return survey::quoted(v); };
+    std::string o = "{" + survey::state.label + (survey::state.label.empty() ? "" : ",") + "\"w\":" + n(width_) + ",\"h\":" + n(height_) +
+                    ",\"bound_ps\":" + n(bound_ps_) + ",\"ceiling_ps\":" + n(ceiling_ps_);
+    if (!made.instance) o += ",\"error\":" + q(made.error);
+    if (made.refusal)
+      o += ",\"refusal\":{\"kind\":" + n(std::uint64_t(made.refusal->kind)) + ",\"node\":" + q(ctx_.plan->nodes.at(made.refusal->node).shape.kind) +
+           ",\"pass\":" + n(made.refusal->pass) + ",\"estimate_ps\":" + n(made.refusal->estimate_ps) + ",\"bound_ps\":" + n(made.refusal->bound_ps) + "}";
+    o += ",\"fits\":[";
+    for (std::size_t k = 0; k < survey::state.fits.size(); ++k) o += (k ? "," : "") + survey::state.fits[k];
+    o += "],\"over_bound_chunks\":" + n(I.over_bound_chunks) + ",\"reports\":[";
+    std::set<std::string> said(I.reports.begin(), I.reports.end());
+    bool first = true;
+    for (const std::string& r : said) o += (std::exchange(first, false) ? "" : ",") + q(r);
+    o += "],\"runs\":[";
+    first = true;
+    std::uint64_t passes = 0;
+    for (const Unit& u : I.units) {
+      for (const PassSite& s : u.passes) passes += s.kind == PassSite::Kind::Work;
+      for (const RunSite& r : u.runs) {
+        o += (std::exchange(first, false) ? "" : ",") + std::string("{\"alone\":") + (r.run == RunSite::kAlone ? "true" : "false") + ",\"works\":[";
+        for (std::size_t k = 0; k < r.works.size(); ++k) o += (k ? "," : "") + q(I.works[r.works[k]].implementation);
+        o += "],\"height\":" + n(r.height) + ",\"band_rows\":" + n(r.band_rows) + ",\"bands\":" + n(r.bands) + ",\"cut_rows\":[";
+        for (std::size_t k = 0; k < r.cut_rows.size(); ++k) o += (k ? "," : "") + n(r.cut_rows[k]);
+        o += "]}";
+      }
+    }
+    o += "],\"units\":" + n(I.units.size()) + ",\"pass_sites\":" + n(passes) + ",\"print\":" + n(made.instance ? std::hash<std::string>{}(made.instance->print()) : 0);
+    // Per pass of an implementation at a raster, over the works of the instance that have it.
+    struct Sum {
+      std::uint64_t works = 0, sites = 0, over = 0, sum_ps = 0, whole_ps = 0, finest_ps = 0, finest_units = 0, site_ps = 0;
+      const Work* most = nullptr;
+      std::size_t pass = 0;
+    };
+    std::map<std::pair<std::uint32_t, std::size_t>, std::pair<std::uint64_t, std::uint64_t>> emitted;  // sites, and the dearest's worst dispatch
+    for (const Unit& u : I.units)
+      for (const PassSite& s : u.passes)
+        if (s.kind == PassSite::Kind::Work && s.tmpl < I.works[s.work].cuts.size()) {
+          auto& e = emitted[{s.work, s.tmpl}];
+          ++e.first;
+          if (s.estimated) e.second = std::max(e.second, I.works[s.work].cuts[s.tmpl].single(s.units, s.chunk.index));
+        }
+    std::map<std::tuple<std::string, std::string, std::size_t, std::uint32_t, std::uint32_t>, Sum> all;
+    std::map<std::string, std::string> learned;
+    for (std::uint32_t wi = 0; wi < I.works.size(); ++wi) {
+      const Work& w = I.works[wi];
+      if (w.cuts.empty()) continue;
+      std::string kinds;
+      for (std::uint32_t v : w.links) kinds += (kinds.empty() ? "" : "+") + ctx_.plan->nodes[v].shape.kind;
+      for (std::size_t t = 0; t < w.cuts.size(); ++t) {
+        const PassCut& c = w.cuts[t];
+        if (c.absent || !has_dispatch(w.fragment->passes[t])) continue;
+        const FinestDispatch f = finest_dispatch(*w.fragment, t, c);
+        if (!f.units) continue;
+        Sum& s = all[{kinds, w.implementation, t, w.width, w.height}];
+        const auto e = emitted.find({wi, t});
+        const std::uint64_t whole = c.single(c.axis == PassCut::Axis::None ? 1 : c.extent);
+        ++s.works, s.over += c.over, s.sum_ps += c.at(c.axis == PassCut::Axis::None ? 1 : c.extent);
+        if (e != emitted.end()) s.sites += e->second.first, s.site_ps = std::max(s.site_ps, e->second.second);
+        if (f.ps > s.finest_ps || !s.most) s.finest_ps = f.ps, s.finest_units = f.units;
+        if (whole > s.whole_ps || !s.most) s.whole_ps = whole, s.most = &w, s.pass = t;
+      }
+      if (!w.capacities.empty() && !learned.contains(w.implementation)) {
+        std::string l;
+        for (std::uint32_t k : w.capacities) {
+          const CapacityId& id = I.capacities[k];
+          const auto it = looked_.find(id);
+          l += (l.empty() ? "" : ",") + q(id.role) + ":" + (it != looked_.end() && it->second ? n(*it->second) : "null");
+        }
+        learned[w.implementation] = "{" + l + "}";
+      }
+    }
+    o += ",\"capacities\":{";
+    first = true;
+    for (const auto& [id, l] : learned) o += (std::exchange(first, false) ? "" : ",") + q(id) + ":" + l;
+    o += "},\"passes\":[";
+    first = true;
+    for (const auto& [key, s] : all) {
+      const auto& [kinds, id, t, w, h] = key;
+      const PassTemplate& pt = s.most->fragment->passes[t];
+      const PassCut& c = s.most->cuts[t];
+      const FinestDispatch f = finest_dispatch(*s.most->fragment, t, c);
+      o += (std::exchange(first, false) ? "" : ",") + std::string("{\"kind\":") + q(kinds) + ",\"impl\":" + q(id) + ",\"pass\":" + q(pt.name) + ",\"w\":" + n(w) + ",\"h\":" + n(h) +
+           ",\"compute\":" + (f.compute ? "true" : "false") + ",\"works\":" + n(s.works) + ",\"sites\":" + n(s.sites) + ",\"over\":" + n(s.over) +
+           ",\"sum_ps\":" + n(s.sum_ps) + ",\"whole_ps\":" + n(s.whole_ps) + ",\"finest_ps\":" + n(s.finest_ps) + ",\"finest_units\":" + n(s.finest_units) +
+           ",\"site_ps\":" + n(s.site_ps) + ",\"axis\":" + (c.axis == PassCut::Axis::None ? "\"none\"" : c.axis == PassCut::Axis::Rows ? "\"rows\"" : q(pt.cut->extent)) +
+           ",\"extent\":" + n(c.extent) + ",\"most\":" + n(c.most) + ",\"repeat\":" + (pt.repeat == Axis::None ? "0" : n(s.most->sizes.bands)) +
+           ",\"calibrated\":" + (pt.cost && pt.cost->provenance == Cost::Provenance::Calibrated ? "true" : "false") + ",\"estimated\":" + (c.estimated ? "true" : "false") +
+           ",\"dispatches\":" + n(c.dispatches) + ",\"fixed_fs\":" + n(c.fixed.value()) + ",\"unit_fs\":" + n(c.unit.value()) + ",\"terms\":[";
+      for (std::size_t k = 0; k < c.terms.size(); ++k)
+        o += (k ? "," : "") + std::string("[") + q(pt.cost->counts[k].name) + "," + n(c.terms[k].coefficient.value()) + "," + n(c.terms[k].total) + "," + n(c.terms[k].per_unit) + "," + (c.terms[k].per_dispatch ? "1" : "0") + "]";
+      o += "]}";
+    }
+    survey::write(o + "]}\n");
   }
 
  private:
@@ -1073,9 +1253,12 @@ class Build {
     for (const Count& c : w.sizes.counts)
       if (c.name == kTexels)
         return refuse(Refusal::Kind::Defect, w.node, where + ": its sizes count '" + c.name + "', which is the lowering's own");
-    if (bound_ps_)
+    if (bound_ps_) {
+      const auto start = std::chrono::steady_clock::now();
       for (const Count& c : w.sizes.counts)
         if (const std::string e = totals_error(c); !e.empty()) return refuse(Refusal::Kind::Defect, w.node, where + ": " + e);
+      survey::check_ns += std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count());
+    }
     w.cuts.assign(f.passes.size(), {});
     for (std::size_t t = 0; t < f.passes.size(); ++t) {
       const PassTemplate& pt = f.passes[t];
@@ -1140,7 +1323,11 @@ class Build {
             return refuse(Refusal::Kind::Defect, w.node, pass + ": work count '" + x.name + "' has running totals (Count::prefix) up to unit " +
                                                              std::to_string(prefix->back().end) + ", past the " + std::to_string(extent) + " of its axis");
         }
-        if (totals) dearest = cut_by_totals(c, counts, step, bound_ps_);
+        if (totals && !bounds_for(pt, extent)) {
+          const auto start = std::chrono::steady_clock::now();
+          dearest = cut_by_totals(c, counts, step, bound_ps_);
+          survey::cut_ns += std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count());
+        }
       }
       c.over = dearest > bound_ps_;
       if (c.over)
@@ -1329,12 +1516,21 @@ class Build {
     return std::nullopt;
   }
 
+  void tell_fit(const char* what, const std::string& id, std::uint32_t node, const std::optional<Misfit>& m) {
+    auto& st = survey::state;
+    st.fits.push_back(std::string("{\"what\":\"") + what + "\",\"id\":" + survey::quoted(id) + ",\"node\":" + survey::quoted(ctx_.plan->nodes[node].shape.kind) +
+                      ",\"fits\":" + (m ? "false" : "true") + ",\"finest_ps\":" + std::to_string(st.promised_ps) + ",\"pass\":" + survey::quoted(st.promised) +
+                      (m ? ",\"text\":" + survey::quoted(m->text) + ",\"estimate_ps\":" + std::to_string(m->estimate_ps) + ",\"bound_ps\":" + std::to_string(m->bound_ps) : "") + "}");
+  }
+
   /// Asks the check of match `c` of the plan, where it has one and a retry may yet take it: once.
   std::string check_match(std::uint32_t c) {
     const FusedForm* f = match_check_.empty() ? nullptr : std::exchange(match_check_[c], nullptr);
     if (!f) return {};
     const PlanChain& ch = ctx_.plan->chains[c];
+    survey::state.promised_ps = 0, survey::state.promised.clear();
     const std::optional<Misfit> m = misfit(f->exec, ch.nodes, ch.fragment, ch.with_ids ? &ch.ids_fragment : nullptr);
+    tell_fit("fused form", ch.id, ch.nodes.back(), m);
     if (m && m->defect)
       return refuse(Refusal::Kind::Defect, ch.nodes.back(), who(ch.nodes.back()) + ", fused form '" + ch.id + "': " + m->text);
     unfit_match_[c] = m.has_value();
@@ -1473,8 +1669,13 @@ class Build {
       if (I_.settled[i].picked) continue;  // a retry keeps its pick, and asks nothing again
       const Implementation* x = checked_ ? ctx_.registry->implementation(pn.shape.kind, pn.members[m]) : nullptr;
       if (x && x->exec.fits)
-        if (std::optional<Misfit> why = misfit(x->exec, {i}, pn.fragments[m], pn.shape.ids ? &pn.ids_fragments[m] : nullptr,
-                                               has_published(pn, m) ? &*pn.published_fragments[m] : nullptr)) {
+        if (std::optional<Misfit> why = [&] {
+              survey::state.promised_ps = 0, survey::state.promised.clear();
+              auto w = misfit(x->exec, {i}, pn.fragments[m], pn.shape.ids ? &pn.ids_fragments[m] : nullptr,
+                              has_published(pn, m) ? &*pn.published_fragments[m] : nullptr);
+              tell_fit("implementation", x->id, i, w);
+              return w;
+            }()) {
           if (why->defect) return refuse(Refusal::Kind::Defect, i, who(i) + ", implementation '" + x->id + "': " + why->text);
           unfit.push_back({x->id, std::move(*why)});
           continue;
@@ -3148,6 +3349,7 @@ class Build {
       // A pass on an axis of its own: its chunks, none for an extent of 0 (zero_chunks decides whether it may have none);
       // a combine is handed the count of the chunks it combines.
       const auto chunks_of = [&](std::size_t t) -> std::uint64_t {
+        if (work.cuts[t].axis == PassCut::Axis::Own && bounds_for(f.passes[t], work.cuts[t].extent)) return timing_->bounds.size() - 1;
         return work.cuts[t].axis == PassCut::Axis::Own ? work.cuts[t].chunks() : 1;
       };
       if (std::string e = zero_chunks(w, chunks_of, count_of); !e.empty()) {
@@ -3192,7 +3394,9 @@ class Build {
               const std::optional<std::size_t> set = set_of[t];
               const std::vector<SlotRef>* kept = set && set_written[*set][rep] ? &f.complements[*set].slots : nullptr;
               for (std::uint64_t k = 0; k < n; ++k) {
-                emit(w, t, rep, count, whole, -1, 0, nullptr, c.chunk(k), k > 0, kept);
+                Chunk ch = c.chunk(k);
+                if (bounds_for(f.passes[t], c.extent)) ch = {timing_->bounds[k], timing_->bounds[k + 1], std::uint32_t(k), std::uint32_t(n)};
+                emit(w, t, rep, count, whole, -1, 0, nullptr, ch, k > 0, kept);
                 if (!a.error.empty()) return;  // refused: walk no further repetition or chunk
               }
               if (set && n) set_written[*set][rep] = 1;
@@ -3750,14 +3954,14 @@ class Build {
         seq.push_back(std::move(t));
       };
       if (each) {
-        const bool dispatch = chosen && prog[i].decl.kind != gpu::PassKind::Copy && prog[i].decl.kind != gpu::PassKind::Fill;
+        const bool dispatch = chosen && prog[i].decl.kind != gpu::PassKind::Copy && prog[i].decl.kind != gpu::PassKind::Fill && keeps_bracket(prog[i].site);
         if (dispatch) stamp();
         seq.push_back(std::move(prog[i]));
         if (dispatch) stamp();
         continue;
       }
       if (per_pass) {
-        const bool dispatch = chosen && dispatch_pass(i);
+        const bool dispatch = chosen && dispatch_pass(i) && keeps_bracket(prog[i].site);
         const bool opens = dispatch && (k == 0 || !same_template(order[k - 1], i));
         const bool closes = dispatch && (k + 1 == order.size() || !same_template(order[k + 1], i));
         if (opens) stamp();
@@ -4622,6 +4826,7 @@ bool FitContext::within(std::span<const Count> promised, std::span<const std::ui
   }
   for (std::size_t t = 0; hard_ceiling_ps && t < x.passes.size(); ++t) {
     const FinestDispatch& d = x.passes[t];
+    if (d.compute && d.ps > survey::state.promised_ps) survey::state.promised_ps = d.ps, survey::state.promised = fragment.passes[t].name;
     if (!d.compute || d.ps <= hard_ceiling_ps) continue;
     std::string counts;
     for (const Count& c : promised)
@@ -4655,7 +4860,13 @@ std::vector<ir::Hash> elidable_keys(const Graph& graph, const Canonical& canonic
   return out;
 }
 
-Instantiated instantiate(const InstanceContext& ctx) { return Build(ctx, nullptr).run(); }
+Instantiated instantiate(const InstanceContext& ctx) {
+  survey::state.fits.clear();
+  Build b(ctx, nullptr);
+  Instantiated made = b.run();
+  b.tell(made);
+  return made;
+}
 
 // ---- L5 -------------------------------------------------------------------------------------------------------
 
@@ -5473,6 +5684,30 @@ void judge(const Instance& inst, std::uint32_t ui, std::uint32_t segment, const 
     const std::size_t n = std::min<std::size_t>(j.readbacks.size(), words.size());
     for (std::size_t k = 0; k < n; ++k) words[k] = rec.readback(j.readbacks[k]);
     const Judgement r = w.exec->judge(j.point, std::span<const std::span<const std::byte>>(words.data(), n));
+    {
+      const std::lock_guard l(survey::drawn_m);
+      auto& to = survey::needed[w.implementation];
+      for (std::size_t k = 0; k < r.needed_count; ++k)
+        if (r.needs[k].capacity < w.capacities.size()) to[inst.capacities[w.capacities[r.needs[k].capacity]].role] = r.needs[k].demand;
+    }
+    static const bool told = std::getenv("PLD_CAPS_OUT") != nullptr;
+    if (told) {  // N2's list of the cuts: what a frame needed of each capacity
+      std::string o;
+      {
+        const std::lock_guard l(survey::drawn_m);
+        o = "{\"scene\":" + survey::drawn + ",";
+      }
+      o += "\"impl\":" + survey::quoted(w.implementation) + ",\"node\":" + survey::quoted(w.nodes.back()->hash.hex().substr(0, 12)) + ",\"w\":" + std::to_string(w.width) + ",\"h\":" + std::to_string(w.height);
+      for (const bool over : {true, false}) {
+        o += over ? ",\"over\":{" : ",\"needs\":{";
+        const auto& of = over ? r.overflows : r.needs;
+        const std::size_t count = over ? r.count : r.needed_count;
+        for (std::size_t k = 0; k < count; ++k)
+          if (of[k].capacity < w.capacities.size()) o += (k ? "," : "") + survey::quoted(inst.capacities[w.capacities[of[k].capacity]].role) + ":" + std::to_string(of[k].demand);
+        o += "}";
+      }
+      survey::write(o + "}\n", true);
+    }
     const auto put = [&](Reports& in, std::uint32_t capacity, std::uint64_t amount) {
       auto& [at, most] = in[j.places[capacity]];
       at = w.capacities[capacity], most = std::max(most, amount);

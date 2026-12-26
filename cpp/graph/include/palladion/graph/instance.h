@@ -152,6 +152,7 @@
 //     which graph-check compares with its timestamps.
 #pragma once
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -877,6 +878,30 @@ struct Instantiated {
 };
 
 Instantiated instantiate(const InstanceContext& ctx);
+
+/// N2's list of the cuts (a throwaway branch): with PLD_CUTS_OUT set, every instantiate() appends one JSON line on what the
+/// bound on one dispatch decided. `label`: the line's own fields first, of this thread. `bound`: this thread's bound and
+/// ceiling in place of the device's, in picoseconds (none: the device's).
+namespace survey {
+extern std::atomic<std::uint64_t> cut_ns, check_ns;  // what the cuts by running totals and their check took
+void label(std::string fields);
+/// What the lines of PLD_CAPS_OUT are of (one job at a time).
+void frame(std::string scene, std::int64_t frame);
+void bound(std::optional<std::pair<std::uint64_t, std::uint64_t>> bound_and_ceiling);
+/// How the instances from here on are timed (set with no job in flight): the chunks of the pass named `pass`, whose bounds
+/// on its axis these are (empty: as the rule cuts it), and which passes of the works that InstanceContext::bracket_only
+/// chooses are bracketed (none: every one).
+struct Timing {
+  std::string pass;
+  std::vector<std::uint64_t> bounds;
+  std::function<bool(const PassTemplate&, const PassSite&)> timed;
+};
+void timing(std::shared_ptr<const Timing> t);
+/// What the last judged work of an implementation needed of its capacities, by role.
+std::map<std::string, std::uint64_t> last_needs(const std::string& implementation);
+/// A demand that a judge leaves out of its judgement, for the next call of last_needs, whichever implementation.
+void need(const std::string& role, std::uint64_t demand);
+}  // namespace survey
 
 /// The keys of the products of `shared` storage that some match of the plan elides where it is taken, in the plan's order
 /// of products: each is ProductRequest::key of that product, by the same function. A product outside it is never

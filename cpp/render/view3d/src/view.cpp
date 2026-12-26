@@ -39,6 +39,7 @@
 #include "glass_step.h"
 #include "pool_bounds.h"
 
+namespace palladion::graph::survey { void need(const std::string& role, std::uint64_t demand); }  // THROWAWAY
 namespace palladion::render::view3d {
 
 namespace {
@@ -1276,6 +1277,7 @@ Judgement judge_pools(bool requested, bool apple, std::span<const std::span<cons
   // Only a request-counting raster knows the final classes on an
   // incomplete fill. A granted-only fill can misclassify any pixel.
   if (!requested && r.nodes.overflowed(form)) return j;
+  graph::survey::need("lists", r.lists.demand(form) / 2);  // THROWAWAY
   if (r.lists.overflowed(form)) j.overflowed(kListRole, r.lists.demand(form) / 2);
   for (U i = 0; i < 4; ++i) {
     const auto& q = r.queues[i];

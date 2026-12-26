@@ -1,6 +1,9 @@
 #include "palladion/render/coverage2d/node.h"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <iterator>
 #include <stdexcept>
@@ -237,6 +240,9 @@ class ListTotals {
   std::array<std::vector<Count::Upto>, kNames.size()> of_;
 };
 
+}  // namespace
+std::atomic<uint64_t> runs_ns, runs_calls;  // THROWAWAY: what the counting takes
+namespace {
 Sizes sizes_records(const SizeContext& c, const Options& o) {
   return sizes(c, [&](const StepData& step, Sizes& s) {
     const TileLists& l = step.lists;
@@ -249,10 +255,13 @@ Sizes sizes_records(const SizeContext& c, const Options& o) {
     if (o.found) s.slots.push_back(tiles * kFoundWords * 4);
     if (const size_t layers = product_count(c)) s.slots.push_back(product_table_bytes(0, layers));
     s.counts = list_counts(l);
-    if (c.dispatch_bound_ps) {
+    static const bool on = !std::getenv("PLD_CUTS_RUNS") || std::string(std::getenv("PLD_CUTS_RUNS")) != "0";  // THROWAWAY
+    if (c.dispatch_bound_ps && on) {
+      const auto start = std::chrono::steady_clock::now();
       ListTotals totals(s.counts[1].total, s.counts[5].total);  // the edged tiles and the complex
       totals.add(l, *step.drawn, 0);
       totals.give(s.counts);
+      runs_ns += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count()), ++runs_calls;
     }
   });
 }
