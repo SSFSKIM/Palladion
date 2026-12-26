@@ -64,8 +64,8 @@ def test_a_sky_may_be_seen_and_mirrored_and_light_nothing_and_its_suns_with_it()
     plain, kept = P.Scene(sky="#9db8d8"), P.Scene(sky="#9db8d8")
     kept.sky.diffuse = 0
     assert kept.sky.diffuse == 0 and (kept.sky.specular, plain.sky.diffuse) == (1, 1)
-    words = {fb.PropertyId.LightDiffuse, fb.PropertyId.LightSpecular}
-    assert not words & plain.sky.node._props.keys() and words & kept.sky.node._props.keys() == {fb.PropertyId.LightDiffuse}
+    words = {"diffuse", "specular"}
+    assert not words & plain.sky.node.stated_properties().keys() and words & kept.sky.node.stated_properties().keys() == {"diffuse"}
     scene = P.Scene(sky=P.SkyPicture(harbour(), specular=.5))
     scene.add(P.Box())
     assert scene.sky.specular == .5
