@@ -30,7 +30,7 @@ class ReachWarning(UserWarning):
 def misses(act, only: Mapping | None = None) -> dict:
     """How far each hand stops short of where a pose of `act` has it, all else being as it is at this line of the script: `{(hand, second): (how far, how
     long its limb is)}` in the scene's units, for those it can be seen of. `only`: of these."""
-    figure, out = act._rig._itself, {}
+    figure, out = getattr(act._rig, "_itself", None), {}
     s, moments = getattr(figure, "skeleton", None), sorted(act._poses)
     if s is None:
         return out
@@ -49,6 +49,7 @@ def misses(act, only: Mapping | None = None) -> dict:
 
 def _off(figure, hand: str, ways: Mapping, t: float) -> tuple[float, float]:
     """How far a hand then is from where it is told to be, and the length of its limb."""
+    unsettled = figure._unsettled or bool(figure._on_held)  # who goes by whom among hands on one thing isn't all said yet
     figure._settle()
     s, (to, much) = figure.skeleton, figure._placing(hand)
     node, world = figure._places[hand].node, [figure.node.read_world(i) for i in (0, 1, 4, 5)]
@@ -57,6 +58,7 @@ def _off(figure, hand: str, ways: Mapping, t: float) -> tuple[float, float]:
     at = [node.read("translation", i) + v for i, v in enumerate((c * part[0] - d * part[1], d * part[0] + c * part[1]))]
     instead = {figure._said[k].node.read("value", 0).owner: float(w(np.array([t]))[0]) for k, w in ways.items() if k in figure._said}
     x, y, tx, ty, much, a, b, m, n = now([*at, *to, much, *world], "where a hand is", instead=instead).tolist()
+    figure._unsettled = unsettled
     long = sum(math.hypot(*s.bone(j)) for j in (hand, s.parent[hand]))
     dx, dy = tx - x, ty - y
     return much * math.hypot(a * dx + m * dy, b * dx + n * dy), long * math.sqrt(abs(a * n - b * m))

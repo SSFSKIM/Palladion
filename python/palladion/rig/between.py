@@ -8,7 +8,7 @@ thumbs, or of a hand that says none the whole of it, are painted right after it,
 beside** (`x.set_order(in_front_of=coat)`) it lies there, and the fingers come to it.
 
 Beside what a node is painted is an entry of that node, and entries may make no circle, so a hand's place is a node that draws nothing (`_mark`), put
-before what lies over the thing. All of this is made for one compile, as the groups are that hold what is held (`holding.place`)."""
+before what lies over the thing, or after the hand. All of this is made for one compile, as the groups are that hold what is held (`holding.place`)."""
 
 from __future__ import annotations
 
@@ -79,15 +79,15 @@ def _paint(nodes: list[Node], hands: list[_Hand], near: dict, core) -> None:
         order = X.lift(0.0)
         for h in hands:  # the later one goes over those before it
             lies = h.figure._says(h.name, "lies")
-            within = _mark(h, node)
+            within = _places(h, node)
             at = float(within[-1][1])
             for when, k in reversed(within[:-1]):
                 at = float(k) if when is None else it.where(when, float(k), at)
             whole = h.figure._drawn_hand(h.name)
-            at = it.where(lies > .5, float(node.beside(whole)), it.where(lies < -.5, float(node.beside(_before(whole), behind=False)), at))
+            at = it.where(lies > .5, float(node.beside(_mark(whole, over=True))), it.where(lies < -.5, float(node.beside(_mark(whole))), at))
             order = it.where(near[h], at, order)
         node.paint_order = order
-        node.__dict__["_lies_by"] = node.order_by[int(within[-1][1]) - 1]  # as shadows have it that parts throw on one another (`light._painted`)
+        node.__dict__["_lies_by"] = node.order_by[int(within[0][1]) - 1]  # as shadows have it that parts throw on one another (`light._painted`)
     last = nodes[-1]
     for h in hands if last.order_by and all(n.order_by for n in nodes) else ():
         later = [near[g] for g in hands if g.rank > h.rank]
@@ -187,7 +187,7 @@ def _close(h: _Hand, middle: tuple, size: float):
     return (x - middle[0]) * (x - middle[0]) + (y - middle[1]) * (y - middle[1]) < far * far
 
 
-def _mark(h: _Hand, node) -> list:
+def _places(h: _Hand, node) -> list:
     """Where in the hand it lies: `[(while what holds, the value of the thing's order)]`, the last at any other time. A hand of which nobody has said what
     lies over what it holds is painted over that whole, as fingers are that close on a stick; one of which that is said shows us its palm in its other
     drawings."""
@@ -202,18 +202,19 @@ def _mark(h: _Hand, node) -> list:
                 when = seen if when is None else when & seen
             up = membership.owner_of(up) or f._within(up)
         if first := _nodes(part)[:1]:
-            within.append((when, node.beside(_before(first[0]))))
+            within.append((when, node.beside(_mark(first[0]))))
     whole = f._drawn_hand(h.name)
-    return [*within, (None, node.beside(whole) if within else node.beside(_before(whole)))]
+    return [*within, (None, node.beside(_mark(whole, over=bool(within))))]
 
 
-def _before(n: Node) -> Node:
-    """A node that draws nothing right before another among what lies with it."""
+def _mark(n: Node, over=False) -> Node:
+    """A node that draws nothing right before another among what lies with it, or right after, `over` it."""
     among = n.parent.children
-    i = next(k for k, c in enumerate(among) if c is n)
-    if i and among[i - 1].type_name == "InHand":
-        return among[i - 1]
-    mark = Group(type_name="InHand")
+    i = next(k for k, c in enumerate(among) if c is n) + over
+    at = i if over else i - 1
+    if 0 <= at < len(among) and among[at].type_name == ("OverHand" if over else "InHand"):
+        return among[at]
+    mark = Group(type_name="OverHand" if over else "InHand")
     mark.site, mark.parent = n.site, n.parent
     mark.z_index, mark.paint_rank = n.base("z_index"), n.base("paint_rank")
     among.insert(i, mark)

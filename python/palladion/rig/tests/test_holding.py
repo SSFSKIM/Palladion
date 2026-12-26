@@ -4,6 +4,7 @@ however the figure stands in the picture and whoever has the thing."""
 from __future__ import annotations
 
 import math
+import warnings
 from fractions import Fraction
 
 import numpy as np
@@ -300,7 +301,7 @@ def test_a_rope_lies_in_the_hand_that_is_round_it(film) -> None:
 @pytest.mark.parametrize("both", (True, False))
 def test_both_hands_are_round_a_rope(film, both) -> None:
     s, g, rope = pulling(thumbs=(R, L) if both else (R,))
-    s.play(P.Act(g, {.8: {R: {"at": (-1.3, 2.9), "round": rope}, L: {"at": (-1.35, 3.5), "round": rope}}, 1.4: {R: {"at": (-1.2, 2.3)}}}))
+    s.play(P.Act(g, {.8: {R: {"at": (-1.3, 2.9), "round": rope}, L: {"at": (-.95, 3.2), "round": rope}}, 1.4: {R: {"at": (-1.2, 2.3)}}}))
     draws, of = film(s), ("rope", "coat", "g r palm", "g r thumb", "g l palm", "g l thumb")
     assert painted(draws, 0, *of) == "rope coat g r palm g r thumb g l palm g l thumb"
     # A hand of which nobody says what lies over the rope is over it whole.
@@ -329,3 +330,40 @@ def test_a_thing_lies_between_two_parts_of_a_figure(film) -> None:
     s.wait(.5)
     draws, of = film(s), ("sword", "coat", "g r palm")
     assert [painted(draws, k, *of) for k in (3, 20, 30)] == ["sword coat g r palm", "coat sword g r palm", "sword coat g r palm"]
+
+
+# -- where a hand does not reach ----------------------------------------------------------------------------
+def test_a_hand_that_stops_short_is_said() -> None:
+    from palladion.rig.misses import ReachWarning
+
+    s, g, far = P.Scene(fps=FPS), girl(), (-2.5, 2.6)
+    cup = P.Square(.2, key="cup").move_to((-3, 2.6, 0))
+    s.add(g, cup)
+    with pytest.warns(ReachWarning, match=r"'right hand' at 0.8 s stops 0\.\d+ short") as told:
+        s.play(P.Act(g, {.8: {R: {"at": far}}, 1.6: {R: {"at": (-1.3, 2.6)}}}))
+    assert len(told) == 1 and told[0].filename == __file__
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        s.play(P.Act(g, {.8: {R: {"at": cup}}}), cup.animate.shift((1.7, 0, 0)))  # it comes to the hand
+        s.play(g.animate.shift((-1.2, 0, 0)), P.Act(g, {.8: {R: {"at": far}}}))  # and she goes there
+
+
+# -- and what light has of it -----------------------------------------------------------------------------
+def test_shadows_have_a_held_thing_where_the_hand_has_it() -> None:
+    from palladion.light import _painted
+    from palladion.mobject.tests.test_effects import compiled
+
+    s, g, seen = P.Scene(fps=FPS), with_thumbs("g"), []
+    cup = P.Square(.2, key="cup", fill_opacity=1).move_to((-1.3, 2.6, 0))
+    s.add(cup, g)
+    s.play(P.Act(g, {.8: {R: {"at": cup, "holds": cup}}}))
+
+    def look(core) -> None:
+        nodes, order = [core.root], _painted(core.root)
+        for n in nodes:
+            nodes += n.children
+        assert len(order) == len(nodes)
+        seen.extend(n.key for n in sorted(nodes, key=lambda n: order[id(n)]) if n.key in ("cup", "g r palm", "g r thumb", "coat"))
+
+    compiled(s, look)
+    assert seen == ["coat", "g r palm", "cup", "g r thumb"]

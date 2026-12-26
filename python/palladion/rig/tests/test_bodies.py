@@ -10,10 +10,13 @@ import numpy as np
 import pytest
 
 import palladion as P
+from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
 from palladion.rig.figure import Rig
 from palladion.rig.skeleton import Moves
 from palladion.rig.trunk import Trunk
 from palladion.rig.walk import Walk
+
+from .test_figure import place, values
 
 QUARTER = .5 * math.pi
 SIDE_ON = {"hips": (0, .54), "chest": (0, .73), "neck": (0, .9), "head": (.01, .98), "shoulder": (.004, .855), "elbow": (0, .69), "hand": (.01, .56),
@@ -217,3 +220,19 @@ def test_a_twist_and_its_mirror_picture(build: str) -> None:
     flip = lambda p: np.c_[2 * axis - p[:, 0], p[:, 1]]  # noqa: E731
     here, there = goes(b._trunk, places, twist)[0], goes(b._trunk, flip(places), {j: -v for j, v in twist.items()})[0]
     assert np.allclose(here * (-1, 1), there, atol=1e-9)
+
+
+@upright
+def test_a_hand_takes_a_thing_and_puts_it_down(build: str, pld_ir, tmp_path) -> None:  # noqa: F811
+    """Wherever its hands are, whichever way it looks: the thing lies still until the hand has come, goes with it without a jump, and lies where it was put."""
+    b, s = built(build), P.Scene(fps=24)
+    end = "right " + BUILDS[build][1]["arm"].split()[-1]
+    x, y, _ = b[end].get_center()
+    size = .1 if "front" in build else .06
+    cup = P.Square(size, key="cup").move_to((x + (-1 if BUILDS[build][2] == "left" else 1) * size, y + 2 * size, 0))
+    at, to = cup.get_center()[:2], cup.get_center()[:2] - (0, size)
+    s.add(cup, b, P.Dot(key="on the cup").move_to(cup.live.get_center()))
+    s.play(P.Act(b, {.6: {end: {"at": cup, "holds": cup}}, 1.2: {end: {"at": tuple(to), "holds": None}}, 1.8: {end: {"at": None}}}))
+    seen = np.array([place(r, "on the cup") for r in values(s, tmp_path, pld_ir)])
+    assert np.allclose(seen[:14], at, atol=1e-5) and np.allclose(seen[31:], to, atol=1e-4)
+    assert np.linalg.norm(np.diff(seen, axis=0), axis=1).max() < .25 * size
