@@ -17,6 +17,7 @@ from palladion.core import Surface, shapes
 from palladion.core.lighting import _Start, _Unknown
 from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.expr import call_site
+from palladion.ir import builder
 from palladion.mobject import at_line
 from palladion.mobject.bending import _cross, _dot, _inverse
 from palladion.mobject.frame import add, mul, multiplied
@@ -25,7 +26,7 @@ from palladion.rows import Row, Rows, chances, of_a_row
 
 _MOST_PARTS = 64  # that move each by itself
 _TRIES = 64  # candidates a row, before a count is said not to fit
-_GIVEN = ("uv", "value", "color", "chance", "grown", "size", "part", "own", "inside")
+_GIVEN = ("uv", "value", "color", "chance", "grown", "size", "part", "own", "inside", "inside_by")
 _OURS = {"place": "place on it", "turn": "turn on it", "normal": "normal on it"}
 
 
@@ -363,11 +364,12 @@ def _stated(thing, parts: list[_Part], count: int | None, at, uv, seed: int) -> 
     return _Dealt(deal.part[t], t, shares, np.einsum("ni,nij->nj", shares, deal.corners[t]), n / np.where(long > 0, long, 1), deal.random.random((len(t), 5))[:, 3:])
 
 
-def _inside(parts: list[_Part], d: _Dealt) -> np.ndarray:
-    """Whether each place lies within another of the thing's own: how often a line from there goes through its skin."""
+def _inside(parts: list[_Part], d: _Dealt, far: bool = False) -> np.ndarray:
+    """Whether each place lies within another of the thing's own: how often a line from there goes through its skin. `far`: how
+    far below that it lies, below the furthest of several, and 0 outside."""
     way = np.linalg.qr(np.array([(.3713, .5571, .7429), (.1, 1, .2), (1, .1, .3)]).T)[0].T  # its first is the line's, along no axis
     at = d.place @ way.T
-    member, through = np.array([p.member for p in parts])[d.part], np.zeros(len(at), bool)
+    member, through = np.array([p.member for p in parts])[d.part], np.zeros(len(at), float if far else bool)
     for m in sorted({p.member for p in parts}):
         mine = np.flatnonzero(member != m)
         q = np.concatenate([(p.corners @ p.stands[:3, :3].T + p.stands[:3, 3]) @ way.T for p in parts if p.member == m])
@@ -395,7 +397,14 @@ def _inside(parts: list[_Part], d: _Dealt) -> np.ndarray:
         hit = (side > 0).all(1) | (side < 0).all(1)
         whole = np.where(hit, side.sum(1), 1)
         beyond = hit & ((side[:, 1] * c[:, 0, 0] + side[:, 2] * c[:, 1, 0] + side[:, 0] * c[:, 2, 0]) / whole > p[:, 0])
-        through[mine] |= np.bincount(i[beyond], minlength=len(mine)) % 2 == 1
+        within = np.bincount(i[beyond], minlength=len(mine)) % 2 == 1
+        if not far:
+            through[mine] |= within
+        elif len(mine := mine[within]):
+            make, ask = (builder.compiled(name) for name in ("body_depth", "depths"))
+            if make is None:
+                raise RuntimeError("r.inside_by is worked out by the SDK's compiled part, and this tree has none that fits: build the release preset")
+            through[mine] = np.maximum(through[mine], np.abs(np.frombuffer(ask(make(np.ascontiguousarray(q)), np.ascontiguousarray(at[mine])))))
     return through
 
 
@@ -443,6 +452,8 @@ class _Still:
             return self._put(name, a)
         if name == "inside" and self._seed is None:
             return self._put(name, _inside(self._parts, self._d)) > .5
+        if name == "inside_by" and self._seed is None:
+            return self._put(name, _inside(self._parts, self._d, far=True))
         if name in self._arrays:
             return self._put(name, self._arrays[name])
         return self._none(name)
@@ -468,10 +479,10 @@ class _Candidate(_Still):
     """What `where=` is asked with: one that is not chosen yet."""
 
     def _none(self, name: str):
-        _refuse("ROWS_ON_INVALID", f"Rows.on(..., where=...): a row that is not chosen yet has {', '.join([*self._arrays, 'inside'])}, and no {name!r}.")
+        _refuse("ROWS_ON_INVALID", f"Rows.on(..., where=...): a row that is not chosen yet has {', '.join([*self._arrays, 'inside', 'inside_by'])}, and no {name!r}.")
 
     def random(self, name: str = ""):
-        _refuse("ROWS_ON_INVALID", "Rows.on(..., where=...): a row that is not chosen yet has no random numbers but r.chance.",
+        _refuse("ROWS_ON_INVALID", "Rows.on(..., where=...): a row that is not chosen yet has no random numbers but r.chance, as no row has a number yet.",
                 "Give the share itself, from 0 to 1: where=lambda r: .3 leaves three in ten.")
 
     row = number = count = property(lambda self: self._none("number"))
@@ -649,6 +660,11 @@ class OnRows(Rows):
             d = _stated(thing, parts, count, at, uv, seed)
         else:
             d = _dealt(thing, parts, count, gap, where, seed)
+            for name, v in columns.items() if count is None else ():
+                if not callable(v) and np.ndim(v) and len(v) > 4 and len(v) != len(d.part):
+                    _refuse("ROWS_ON_INVALID", f"Rows.on({thing!r}, gap={gap:g}, {name}=...): {name}= has {len(v)} values, and a gap alone gives as "
+                            f"many rows as fit, here {len(d.part)}.", f"Say the count too, or give {name}= as a function of the row: "
+                            f'{name}=lambda r: r.random("{name}").')
         self.lies_on, self.stood = tuple(p.node for p in parts), d.place
         (ours, self._lacks), first = _laid(parts, d), np.cumsum([0] + [len(p.corners) for p in parts])
         ours |= _of_parts(parts, d)

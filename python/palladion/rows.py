@@ -435,7 +435,8 @@ class Rows(AlongSamples):
             _refuse(f"Rows({self._making[0]}=...) is worked out from itself: {' reads '.join([*self._making[self._making.index(name):], name])}.")
         c = next((c for c in self.table.columns if c.name == name), None)
         if c is None:
-            _refuse(f"these rows have no column {name!r}: they have {', '.join(self.columns()) or 'none'}.")
+            _refuse(f"these rows have no column {name!r}: they have {', '.join(self.columns()) or 'none'}."
+                    + (f' Another random number is r.random("{name}").' if name.startswith(("chance", "random", "rand", "noise")) else ""))
         return c.kind, c.width
 
     def _random(self, name: str) -> str:

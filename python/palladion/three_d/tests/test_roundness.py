@@ -67,7 +67,7 @@ def test_a_group_that_grows_them_counts_and_one_that_is_stated_stays():
 
 
 @pytest.mark.parametrize("make", [
-    lambda: P.Cylinder(.04, .1), lambda: P.Cone(.04, .1), lambda: P.Torus(.05, .01), lambda: P.Box(.1, .1, .1, bevel=.01),
+    lambda: P.Cylinder(.04, .1), lambda: P.Cone(.04, .1), lambda: P.Cylinder(.04, .1, bevel=.01), lambda: P.Cone(.04, .1, bevel=.01), lambda: P.Torus(.05, .01), lambda: P.Box(.1, .1, .1, bevel=.01),
     lambda: P.Extrusion(P.Circle(radius=.05), .02), lambda: P.Extrusion(P.Circle(radius=.05), .02, bevel=.004),
     lambda: P.SolidOfRevolution([(0, 0), (.05, 0), (.03, .1)]), lambda: P.Curve3D([(0, 0, 0), (.05, .02, 0), (.1, 0, .03)], thickness=.01),
     lambda: P.Curve3D(lambda t: (P.expr.cos(t) * .05, P.expr.sin(t) * .05, t * .01), (0, 6), thickness=.01),

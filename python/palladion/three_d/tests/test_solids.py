@@ -5,6 +5,7 @@ import pytest
 
 import palladion as P
 from palladion import expr as X
+from palladion.core import meshes
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
@@ -226,6 +227,8 @@ def test_an_unchanging_surface_answers_and_a_changing_one_says_how():
 
 @pytest.mark.parametrize("make, says", [
     (lambda t: P.Sphere(radius=0), "above 0"), (lambda t: P.Box(1, 1, 1, bevel=0.6), "0.5"),
+    (lambda t: P.Cylinder(1, 1, bevel=.6), "half its height, 0.5"), (lambda t: P.Cone(1, 1, bevel=.6), "at most 0.414"),
+    (lambda t: P.Cone(1, 1, show_base=False, bevel=.1), "leave one"), (lambda t: P.Cylinder(t.value, 1, bevel=.1), "stretch the rounding"),
     (lambda t: P.Box(t, 1, 1, bevel=0.1), "stretch the rounding"), (lambda t: P.Torus(t), "animate its scale"),
     (lambda t: P.Cylinder(direction=(0, 0, 0)), "no direction"), (lambda t: P.Line3D(P.UP, P.UP), "one point"),
     (lambda t: P.Sphere(resolution=2), "at least 3"), (lambda t: P.Cone(height=-1), "above 0")])
@@ -247,3 +250,18 @@ def test_a_surface_drawn_on_to_its_end_is_the_surface() -> None:
     assert len(grid) == len(rest)
     for (u, v), at in list(zip(grid, rest))[::97]:
         np.testing.assert_allclose(now(X.substitute(made.node.components, {0: u, 1: v})), at, atol=1e-12)
+
+
+@pytest.mark.parametrize("solid, sharp, less", [
+    (P.Cylinder(1, 2, bevel=.2), 2 * math.pi, 2 * math.pi - 6.18013), (P.Cylinder(1, 2, bevel=1), 2 * math.pi, 2 * math.pi / 3),
+    (P.Cone(1, 2, bevel=.1), 2 * math.pi / 3, None), (P.Cone(1, 2, bevel=(math.sqrt(5) - 1) / 2), 2 * math.pi / 3, None)])
+def test_a_rounded_rim_is_smooth_and_closed(solid, sharp, less) -> None:
+    p, t, n = (a.reshape(-1, 3) for a in solid.node.mesh)
+    assert meshes.closed(p, t) and np.allclose(np.linalg.norm(n, axis=1), 1)
+    taken = sharp - meshes.volume(p, t)
+    assert taken > 0 and (less is None or taken == pytest.approx(less, abs=.006))
+    corners = p[t]
+    flat = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    flat /= np.linalg.norm(flat, axis=1)[:, None]
+    assert np.einsum("ni,nji->nj", flat, n[t]).min() > (.99 if isinstance(solid, P.Cylinder) else .98)
+    assert solid.width == pytest.approx(np.ptp(p[:, 0]), abs=1e-3) and solid.node.uvs.min() >= 0 and solid.node.uvs.max() <= 1

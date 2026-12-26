@@ -27,7 +27,7 @@ def by_triangles(solid) -> np.ndarray:
 
 
 @pytest.mark.parametrize("solid", [
-    P.Box(3, 2, 1), P.Box(3, 2, 1, bevel=.3), P.Cube(2), P.Sphere(radius=1.4), P.Cylinder(1.2, 2.5), P.Cylinder(.3, 3, direction=P.RIGHT),
+    P.Box(3, 2, 1), P.Box(3, 2, 1, bevel=.3), P.Cube(2), P.Sphere(radius=1.4), P.Cylinder(1.2, 2.5), P.Cylinder(1.2, 2.5, bevel=.4), P.Cylinder(.3, 3, direction=P.RIGHT),
     P.Cone(1.3, 2.2), P.Cone(.5, 3), P.Torus(1.3, .5), P.Line3D(P.ORIGIN, 1.7 * P.OUT, thickness=.4)], ids=lambda s: repr(s)[:24])
 def test_the_formula_of_a_solid_is_what_its_triangles_say(solid):
     p = places()

@@ -207,6 +207,58 @@ def rounded_box(x: float, y: float, z: float, bevel: float, steps: int):
     return Shape(points, _solid_triangles(points, triangles), normals.reshape(-1, 3))
 
 
+def _along(rows: np.ndarray, low: float = 0.0) -> np.ndarray:
+    """How far along a profile each of its points is, from `low` to 1."""
+    far = np.append(0.0, np.cumsum(np.linalg.norm(np.diff(rows, axis=0), axis=1)))
+    return low + (1 - low) * far / far[-1]
+
+
+@functools.lru_cache(64)
+def rounded_cylinder(radius: float, height: float, bevel: float, n: int, steps: int):
+    """A cylinder whose two rims are rounded by `bevel`. An image goes once round and from one flat end to the other, and is
+    cut round for each end."""
+    c, s = _arc(steps)
+    flat, up = radius - bevel, height / 2 - bevel
+    side = np.vstack([np.column_stack([flat + bevel * s, -up - bevel * c]), np.column_stack([flat + bevel * c, up + bevel * s])])
+    facing = np.vstack([np.column_stack([s, -c]), np.column_stack([c, s])])
+    h = height / 2
+    if flat > 1e-9 * radius:
+        rows, normals = [(0, -h), (flat, -h), *side, (flat, h), (0, h)], [(0, -1), (0, -1), *facing, (0, 1), (0, 1)]
+        v = [(0, -1), (1, -1), *_along(side), (1, 1), (0, 1)]
+    else:
+        rows, normals, v = side, facing, list(_along(side))
+    return Shape(*turned(rows, normals, n), _wrapped(v, n), (True, False))
+
+
+def foot(radius: float, height: float, bevel: float) -> tuple[float, float]:
+    """Of a cone whose foot is rounded by `bevel`: how far in from its rim the rounding begins, along the foot and along the
+    side alike, and how far that turns, in radians."""
+    lean = math.atan2(height, radius)
+    return bevel / math.tan(lean / 2), math.pi - lean
+
+
+@functools.lru_cache(64)
+def rounded_cone(radius: float, height: float, bevel: float, n: int, steps: int):
+    """A cone whose foot is rounded by `bevel` and whose tip is a tip."""
+    away, turn = foot(radius, height, bevel)
+    flat, h, long = radius - away, height / 2, math.hypot(radius, height)
+    a = np.linspace(0, turn, max(2, math.ceil(steps * turn / (math.pi / 2))) + 1)
+    c, s = np.cos(a), np.sin(a)
+    out, up = np.array([height, radius]) / long
+    c[-1], s[-1] = -up, out
+    side = np.column_stack([flat + bevel * s, -h + bevel - bevel * c])
+    rows, normals, v = side, np.column_stack([s, -c]), _along(np.vstack([side, (0, h)]))
+    rims = [*v[:-1]]
+    if flat > 1e-9 * radius:
+        rows, normals = np.vstack([[(0, -h), (flat, -h)], rows]), np.vstack([[(0, -1), (0, -1)], normals])
+        rims = [(0, -1), (1, -1), *rims]
+    points, triangles, normal = turned(rows, normals, n)
+    half, j, last = (np.arange(n) + 0.5) * TAU / n, np.arange(n), len(points) - (n + 1)  # a tip for each side, as `cone` has it
+    tips = np.tile((0., 0., h), (n, 1)), np.column_stack([np.cos(half) * out, np.sin(half) * out, np.full(n, up)])
+    return Shape(np.vstack([points, tips[0]]), np.vstack([triangles, np.stack([last + j, last + j + 1, len(points) + j], 1)]),
+                 np.vstack([normal, tips[1]]), np.vstack([_wrapped(rims, n), np.column_stack([(j + 0.5) / n, np.ones(n)])]), (True, False))
+
+
 def _arc(steps: int) -> tuple[np.ndarray, np.ndarray]:
     """Cosines and sines of a quarter turn in `steps`, its ends exact."""
     a = np.linspace(0, math.pi / 2, steps + 1)

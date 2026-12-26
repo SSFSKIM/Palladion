@@ -170,6 +170,23 @@ def test_none_grows_within_another_of_the_things():
         assert sure.sum() > 300 and (within == inside)[sure].all()
 
 
+def test_how_far_within_another_one_begins():
+    a, b = P.Sphere(), P.Sphere((1.5, 0, 0))
+    shallow = P.Rows.on(P.Group(a, b), 4000, where=lambda r: (r.inside_by > 0) & (r.inside_by < .1))
+    p = shallow.stood
+    within = 1 - np.minimum(np.linalg.norm(p, axis=1), np.linalg.norm(p - (1.5, 0, 0), axis=1))  # of the one that it isn't on
+    assert within.min() > -.002 and .08 < within.max() < .102
+    assert (P.Rows.on(P.Group(a, b), 400, where=lambda r: ~(r.inside_by > 0)).stood == P.Rows.on(P.Group(a, b), 400, where=lambda r: ~r.inside).stood).all()
+
+
+def test_what_says_too_much_or_too_little_names_the_word_for_it():
+    ball = P.Sphere()
+    with pytest.raises(DiagnosticError, match=r'r.random\("chance2"\)'):
+        P.Rows.on(ball, 10, size=lambda r: r.chance2)
+    with pytest.raises(DiagnosticError, match=r'lean=lambda r: r.random\("lean"\)'):
+        P.Rows.on(ball, gap=.5, lean=np.zeros(90))
+
+
 def test_what_a_part_lacks_is_said():
     square = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)], [(0, 1, 2), (0, 2, 3)]
     pair = P.Group(P.Mesh(*square, uvs=[(.5, .5)] * 4, values=[3, 3, 3, 3], color=P.RED), P.Mesh(*square).shift(3 * P.RIGHT))

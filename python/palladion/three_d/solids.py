@@ -84,6 +84,15 @@ def _bevel_steps(radius: float, pixels: float = shapes.PIXELS_PER_UNIT) -> int:
     return max(2, math.ceil(shapes.sides_for(radius, pixels) / 4))
 
 
+def _bevel(bevel, what: str, *lengths) -> float:
+    """`bevel=` as a number, 0 for none, of a solid of these lengths."""
+    b = _number(_size(bevel, what, "bevel", least_open=False), what, "bevel", "a rounded edge changes the shape")
+    if b and is_live(*lengths):
+        _refuse(f"{what}(bevel={bevel!r}): a length that follows a value would stretch the rounding with it: leave the bevel out, or make "
+                "the lengths numbers and scale the whole of it")
+    return b
+
+
 def _direction(direction, what: str):
     d = as_point(direction, "direction")
     if is_live(*d):
@@ -217,14 +226,11 @@ class Box(Solid):
     def __init__(self, width=1, depth=1, height=1, bevel=0, **kwargs):
         what = type(self).__name__
         size = [_size(v, what, name) for v, name in ((width, "width"), (depth, "depth"), (height, "height"))]
-        r = _number(_size(bevel, what, "bevel", least_open=False), what, "bevel", "a rounded edge changes the shape")
+        r = _bevel(bevel, what, *size)
         if not r:
             super().__init__(shapes.box(), size=size, **kwargs)
             self._HULL = Hull(half=(.5, .5, .5))
             return
-        if is_live(*size):
-            _refuse(f"{what}(bevel={bevel!r}): a side that follows a value would stretch the rounding with it: leave the "
-                    "bevel out, or make the lengths numbers and scale the whole box")
         if 2 * r > min(size) * (1 + 1e-12):
             _refuse(f"{what}(bevel={bevel!r}): at most half its shortest side, {min(size) / 2:g}")
         super().__init__(shapes.rounded_box(*size, r, _bevel_steps(r)), **kwargs)
@@ -253,31 +259,60 @@ class Prism(Box):
 
 class Cylinder(Solid):
     """`Cylinder(radius=1, height=2, direction=P.OUT)`, about the origin, its axis along `direction`. Closed at its
-    ends."""
+    ends. `bevel=` rounds the rims of both by that radius, which then stays one size: its lengths are numbers then."""
 
     _HULL = Hull(((-.5, 1., 0.), (.5, 1., 0.)))
 
-    def __init__(self, radius=1, height=2, direction=C.OUT, *, resolution=None, **kwargs):
+    def __init__(self, radius=1, height=2, direction=C.OUT, *, bevel=0, resolution=None, **kwargs):
         what = type(self).__name__
         r, h = _size(radius, what, "radius"), _size(height, what, "height")
+        if b := _bevel(bevel, what, r, h):
+            if b > min(r, h / 2) * (1 + 1e-12):
+                _refuse(f"{what}(bevel={bevel!r}): at most its radius and half its height, {min(r, h / 2):g}")
+            r, h, b = float(r), float(h), min(b, float(r), h / 2)
+            n = _sides(resolution, r, what)
+            super().__init__(shapes.rounded_cylinder(r, h, b, n, _bevel_steps(b)), turn=_direction(direction, what), **kwargs)
+            if resolution is None:
+                rounded(self.node, r, r, remeshed(lambda k: shapes.rounded_cylinder(r, h, b, shapes.sides_for(r, k), _bevel_steps(b, k))), _ACROSS)
+            self._HULL = Hull(((b - h / 2, r - b, b), (h / 2 - b, r - b, b)))
+            self._rims = r, h, b
+            return
         super().__init__(shapes.cylinder(_sides(resolution, r, what)), turn=_direction(direction, what), size=(r, r, h),
                          **kwargs)
         _turned_round(self, shapes.cylinder, r, resolution, _ACROSS)
 
     def _deep(self, x, y, z):
+        if (rims := getattr(self, "_rims", None)) is not None:
+            r, h, b = rims
+            return b + depth.cylinder(x, y, z, r - b, b - h / 2, h / 2 - b)
         r, _, h = self._made[2]
         return depth.cylinder(x, y, z, r, -h / 2, h / 2)
 
 
 class Cone(Solid):
     """`Cone(base_radius=1, height=1, direction=P.OUT)`, its tip towards `direction` and the middle of its height at the
-    origin. Closed at its base; `show_base=False` leaves it open."""
+    origin. Closed at its base; `show_base=False` leaves it open. `bevel=` rounds the rim of its base by that radius, which then
+    stays one size: its lengths are numbers then."""
 
     _HULL = Hull(((-.5, 1., 0.), (.5, 0., 0.)))
 
-    def __init__(self, base_radius=1, height=1, direction=C.OUT, show_base: bool = True, *, resolution=None, **kwargs):
+    def __init__(self, base_radius=1, height=1, direction=C.OUT, show_base: bool = True, *, bevel=0, resolution=None, **kwargs):
         what = type(self).__name__
         r, h = _size(base_radius, what, "base_radius"), _size(height, what, "height")
+        if b := _bevel(bevel, what, r, h):
+            if not show_base:
+                _refuse(f"{what}(bevel={bevel!r}, show_base=False): the rounding goes over into the base: leave one of the two out")
+            r, h = float(r), float(h)
+            most = min(r, math.hypot(r, h)) * math.tan(math.atan2(h, r) / 2)  # where the rounding meets itself in the middle
+            if b > most * (1 + 1e-12):
+                _refuse(f"{what}(bevel={bevel!r}): of a cone of this shape at most {most:g}")
+            b, n = min(b, most), _sides(resolution, r, what)
+            super().__init__(shapes.rounded_cone(r, h, b, n, _bevel_steps(b)), turn=_direction(direction, what), **kwargs)
+            if resolution is None:
+                rounded(self.node, r, r, remeshed(lambda k: shapes.rounded_cone(r, h, b, shapes.sides_for(r, k), _bevel_steps(b, k))), _ACROSS)
+            self._HULL = Hull(((b - h / 2, r - shapes.foot(r, h, b)[0], b), (h / 2, 0., 0.)))
+            self._deep = None  # its triangles tell
+            return
         super().__init__(shapes.cone(_sides(resolution, r, what), bool(show_base)), turn=_direction(direction, what),
                          size=(r, r, h), **kwargs)
         _turned_round(self, lambda n: shapes.cone(n, bool(show_base)), r, resolution, _ACROSS)
