@@ -1108,17 +1108,22 @@ void gather<let down : bool>(uint group, uint2 lane) {
         if (width.any_ && x.count > 0u && kept.y < kAlone && heft != 0u) {
             const Plane m = planeOf(id, keyIn(x, k));
             float4 reach[6];
-            float sum[6], all[6];
+            float sum[6], all[6], alike[6];  // the last: how much of a neighbour's is a mean already, of a row's pixels, which counts as any other
             int far = 0;
             [ForceUnroll] for (uint j = 0; j < kSlots; ++j) {
                     if (j >= slots.many) continue;
-                float across = 1.0;
-                if (!slots.shared(j)) across = partOf(castLamp(f, 0u, slots.lamp(j)), m.at3, down ? m.down / m.side.y : m.across / m.side.x);
+                float across = 1.0, aside = 1.0;
+                if (!slots.shared(j)) {
+                    const CastLamp l = castLamp(f, 0u, slots.lamp(j));
+                    across = partOf(l, m.at3, down ? m.down / m.side.y : m.across / m.side.x);
+                    if (down) aside = partOf(l, m.at3, m.across / m.side.x);
+                }
+                alike[j] = down ? saturate(reachOf(width.of[j] * aside, m.side.x).x) : 0.0;
                 reach[j] = reachOf(width.of[j] * across, down ? m.side.y : m.side.x);
                 const bool own = (heft >> (5u * j) & 31u) == kAsked;
                 if (width.of[j] <= 0.0 || (own && goes != (down ? 2u : 1u))) reach[j] = 0.0;
                 far = max(far, reach[j].w > 0.0 ? 4 : reach[j].z > 0.0 ? 3 : reach[j].x > 0.0 ? 1 : 0);
-                const float w = max(heftIn(heft, j), 1e-3) * 2.0;
+                const float w = lerp(max(heftIn(heft, j), 1e-3), 1.0, alike[j]) * 2.0;
                 sum[j] = shareIn(kept, j) * w, all[j] = w;
             }
             if (far > 0) {
@@ -1137,7 +1142,8 @@ void gather<let down : bool>(uint group, uint2 lane) {
                     [ForceUnroll] for (uint j = 0; j < kSlots; ++j) {
                         const float r = j < slots.many ? dot(reach[j], off) : 0.0;
                         if (r <= 0.0) continue;
-                        const float2 v = told(there, j, q, light, weighs);
+                        float2 v = told(there, j, q, light, weighs);
+                        if (v.y > 0.0) v.y = lerp(v.y, 1.0, alike[j]);
                         sum[j] += v.x * v.y * w * r, all[j] += v.y * w * r;
                     }
                 }
