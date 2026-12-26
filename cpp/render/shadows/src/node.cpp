@@ -207,7 +207,7 @@ A values_room(const Node& n, const void* frame) {
   const std::size_t chunks = view3d::chunk_draws(view_of(frame)).size();
   return sizeof(Frame) + (4 * chunks + 15) / 16 * 16 + (insides(*d.scene3, lamps).empty() ? 0 : insides_bytes(d.scene3->draw_count)) + (some ? (4 * chunks + 15) / 16 * 16 : 0) +
          after_bytes(some_glass(n) ? taken_by(*d.scene3) : view3d::Takes{}, some_moves(n) ? movers_of(n, d) : Movers{}, some_moves(n) ? chunks : 0) +
-         (answer ? answers_bytes(chunks) : 0);
+         (answer ? answers_bytes(chunks) : 0) + (view3d::has_sheet(*d.scene3) ? answers_bytes(chunks) : 0);
 }
 
 Sizes sizes(const SizeContext& c, const Rays& rays) {
@@ -281,6 +281,12 @@ A upload(const CpuContext& c, const Rays& rays, std::size_t scenes, U own, U cop
   if (some_answer(n)) {
     f.answers = U(sizeof f + more);
     more += put_answers(answering(*d.scene3), view3d::chunk_draws(view), c.stream[0].data() + f.answers);
+  }
+  f.every = d.scene3->draw_count;
+  if (view3d::has_sheet(*d.scene3)) {
+    const auto& owns = view3d::chunk_draws(view);
+    f.owns = U(sizeof f + more), more += answers_bytes(owns.size());
+    std::memcpy(c.stream[0].data() + f.owns, owns.data(), 4 * owns.size());
   }
   if (const std::vector<U> starts = view3d::chunk_starts(view, f.camera, a.step); !starts.empty()) {
     f.starts = U(sizeof f + more), more += (4 * starts.size() + 15) / 16 * 16;

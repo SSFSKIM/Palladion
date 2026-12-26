@@ -68,7 +68,10 @@ struct ShadowFrame {
     uint answers;   // bytes from here to view3d::chunk_draws' words, but of each chunk whether its draw answers light by colours of
                     // its own (scene::answers_light); 0 where none does. In MANY its ManyThing says so
     uint starts;    // bytes from here to view3d::chunk_starts' words, or 0: a pixel says it everywhere
-    uint pad0, pad1, pad2;
+    uint owns;      // to view3d::chunk_draws' words, where some surface is a sheet that light goes through; 0: none is. In MANY
+                    // the ManyLamps has them
+    uint every;     // what those say of a copy: the number of draws
+    uint pad0;
     CastLamp lamp[kNodeLamps * kMoments];
     CastPoint point[2][kPoints];  // for a sun or a ball, over a disc; for a rectangle
 };
@@ -101,13 +104,14 @@ struct Spot {
     float3 across, down;  // the pixel's two sides on the surface's plane
     Within within;        // and how much of them is its own
     bool both;            // it is asked about a lamp behind it, too, as seen from there: a sheet, or what a shader may light so
-    bool sheet;           // a thin one that light goes through
+    uint own;             // of a thin sheet that light goes through 1 + its draw, or kAnyDraw; else 0
     float3 start(float2 pixel) {  // of a ray from a place in the pixel, before its lift
         const float2 o = within.at(pixel);
         return at + across * o.x + down * o.y;
     }
     // Where the ray from there, `from`, begins, on that side of the surface.
-    float3 leaves(float3 from, float side) { return leaving(from, side, at, flat, normal, lift, past); }
+    // What a shader lights so may be a leaf with two sides, which are gone through.
+    float3 leaves(float3 from, float side) { return side > 0.0 ? from + lift : own != 0u ? from - flat * past : from - lift; }
 #ifdef MOVES
     uint mover;           // from 1; 0: it stands still; from kCopied on: a copy
     uint only;            // the one moment that all of its rays are of, or kMoments
@@ -123,6 +127,14 @@ bool answersLight(ShadowFrame* f, Surface s) { return (thingOf(f, s.triangle).ti
 #else
 bool answersLight(ShadowFrame* f, Surface s) { return surfaceDraw((uint*)(uint64_t(f) + uint64_t(f->answers)), s) != 0u; }
 #endif
+uint ownOf(ShadowFrame* f, Surface s) {
+#ifdef MANY
+    const uint draw = drawIn((uint*)(uint64_t(f) + uint64_t(manyOf(f)->chunks)), s.triangle);
+#else
+    const uint draw = surfaceDraw((uint*)(uint64_t(f) + uint64_t(f->owns)), s);
+#endif
+    return draw == f->every ? kAnyDraw : 1u + draw;
+}
 Spot spotOf(ShadowFrame* f, uint2 p, Surface s) {
     const SurfaceCamera c = f->camera;
     const float2 px = float2(p) + s.place;
@@ -130,7 +142,7 @@ Spot spotOf(ShadowFrame* f, uint2 p, Surface s) {
     Spot o;
     o.at = from.at, o.flat = from.flat, o.normal = from.normal, o.off = from.off, o.lift = from.lift, o.past = from.past;
     o.across = from.across, o.down = from.down, o.within = from.within;
-    o.sheet = s.sheet, o.both = s.sheet || f->answers != 0u && answersLight(f, s);
+    o.own = s.sheet ? ownOf(f, s) : 0u, o.both = s.sheet || f->answers != 0u && answersLight(f, s);
 #ifdef MOVES
     uint4* moves = (uint4*)(uint64_t(f) + uint64_t(f->moves));
     uint whose = surfaceDraw((uint*)(moves + 1u + 3u * kMoments * moves->x), s);
@@ -494,7 +506,18 @@ void ask<let what : Asks = Asks::Both, let near : bool = true, let Look : bool =
 #else
     const bool solid = f->solid != 0u, sheer = true;
 #endif
-    const float3 from = s.leaves(at, side), dir = above(way, s.flat * side);
+    float3 from = s.leaves(at, side);
+    const float3 dir = above(way, s.flat * side);
+    if (side < 0.0 && s.own != 0u) {
+        const float upTo = min(ownNear(at - s.at, s.past), far);
+        const uint own = s.own == kAnyDraw ? kAnyDraw : s.own - 1u;
+        float begins = 0.0;
+        if (what != Asks::Glass && solid) begins = pastOwn(scene, own, from, dir, upTo, mask);
+#ifdef GLASS
+        if (what != Asks::Opaque && sheer) begins = max(begins, pastOwn(glass, own, from, dir, upTo, mask));
+#endif
+        from += dir * begins, far -= begins;
+    }
     float hit = 0.0, v = 1.0;
     if (!open) v = 0.0;
     else if (what != Asks::Glass && solid && stopped<near>(scene, f, l.inside, from, dir, far - s.off, mask, hit)) v = 0.0;

@@ -86,7 +86,7 @@ float2 asked(ShadowFrame* f, uint lamp, Spot s, uint k, uint n) {
     // From the side that the lamp stands on at that moment.
     const float side = sideTo(lampAt(f, lamp, a), spotThen(f, s, momentOf(a)));
     s.at += s.lift * side;
-    s.lift = 0.0, s.past = 0.0;
+    s.lift = 0.0;
     Asked o = {};
     ask<Asks::Both, false>(gPlaced.scene, gPlaced.glass, f, lamp, s, a, o);
     return float2(o.sent, o.arrived);

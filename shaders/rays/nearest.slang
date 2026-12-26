@@ -66,6 +66,19 @@ float3 pld_nearest_thing(raytracing::acceleration_structure<raytracing::instanci
     }
     }
 }
+// How far a ray has gone, of `upTo`, once it is past what it meets first of draw `own`, or of any where that is kAnyDraw: of a surface
+// whose rays begin on the side that isn't seen, the triangles beside its own that stand up there. What another draw's is ends it.
+static const uint kAnyDraw = ~0u;
+[ForceInline] float pastOwn(CastScene scene, uint own, float3 from, float3 way, float upTo, uint mask) {
+    float begin = 0.0;
+    for (uint k = 0u; k < 4u; ++k) {
+        const Thing met = nearestThing(scene, from, way, begin, upTo, mask);
+        if (met.at < 0.0 || own != kAnyDraw && met.instance + met.geometry != own) break;
+        begin = max(asfloat(asuint(met.at) + 2u), 1e-30);
+        if (!(begin < upTo)) break;
+    }
+    return begin;
+}
 [ForceInline] float nearest<let first : bool, let solid : bool = false>(CastScene scene, RayDesc r, uint mask) {
     __target_switch {
     case metal: return metalNearest(scene, r.Origin, r.Direction, r.TMax, mask, first, solid);

@@ -521,6 +521,7 @@ void put_frame(const CpuContext& c, const Quality& quality) {
   const float opacity = form == Form::Key ? 1 : n.params[kOpacity].f[0];
   f.rays = opacity < .5f ? std::min(quality.shared, 2u) : quality.shared;
   f.own = std::clamp(U(std::ceil(float(quality.own) * opacity)), std::min(4u, quality.own), quality.own);
+  f.every = d.scene3->draw_count;
   f.room = form == Form::Key ? U((c.sizes.output_bytes[0][KeyRest] / 4 - (A(view.width) * view.height + 3) / 4 * 4) / kKeptWords) : U(c.sizes.output_bytes[0][view3d::AroundRest] / view3d::kAroundBytes);
   f.list = U((c.sizes.slots[U(Of::Own)] - kOwnHead) / 8);
   put_points(f);

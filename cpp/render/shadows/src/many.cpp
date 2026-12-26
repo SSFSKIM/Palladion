@@ -284,16 +284,17 @@ void upload(const CpuContext& c, const Rays& rays) {
     else g.light = 0;
   std::memcpy(base + at.gives, gives.data(), sizeof(Gives) * lamps);
   std::vector<Thing> things(std::size_t(scene.draw_count) + 1);
-  scene.each_draw([&](U i, const scene::Draw3& w) { things[i] = thing_of(w, scene, i); });
+  U copied = 0;  // of what kinds some of the copies are, which one thing stands for
+  scene.each_draw([&](U i, const scene::Draw3& w) { things[i] = thing_of(w, scene, i), copied |= w.copied ? things[i].tint & (256 | 512) : 0; });
   f.answers = std::ranges::any_of(things, [](const Thing& t) { return (t.tint & 256) != 0; });
-  things.back() = {{~0u, ~0u}, 128 | 10 << 8 | 128 << 16, 255 << 16};
+  things.back() = {{~0u, ~0u}, 128 | 10 << 8 | 128 << 16, 255 << 16 | copied};
   std::memcpy(base + at.things, things.data(), sizeof(Thing) * things.size());
   std::memcpy(base + at.chunks, chunks.data(), 4 * chunks.size());
   std::vector<std::uint64_t> in(scene.draw_count);
   for (U l = 0; l < lamps; ++l)
     for (const U draw : scene.lamps[l].stands_in) in[draw] |= std::uint64_t(1) << l;
   std::memcpy(base + at.insides, in.data(), 8 * in.size());
-  f.insides = U(at.insides), f.reach = U(at.many);
+  f.every = scene.draw_count, f.insides = U(at.insides), f.reach = U(at.many);
   if (const std::vector<U> starts = view3d::chunk_starts(view, f.camera, step); !starts.empty()) f.starts = U(at.starts), std::memcpy(base + at.starts, starts.data(), 4 * starts.size());
 
   // The capacities as this instance has them, by what its slots came to.

@@ -38,7 +38,9 @@ struct Frame {
   std::uint32_t reach, insides;  // bytes from here to put_reach's words, or of many lamps to many.cpp's Many, and to put_insides'; 0: none
   std::uint32_t answers;  // bytes from here to put_answers' words, or 0
   std::uint32_t starts;   // to view3d::chunk_starts', or 0
-  std::uint32_t pad[3];
+  std::uint32_t owns;     // to view3d::chunk_draws', where some surface is a sheet, or 0;
+  std::uint32_t every;    // the number of draws
+  std::uint32_t pad;
   CastLamp lamp[kMoments][kNodeLamps];
   CastPoint point[2][kPoints];
 };

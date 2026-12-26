@@ -154,15 +154,13 @@ float rayBegins(SurfaceCamera c, float3 at, float depth, float3 across, float3 d
 }
 // One rule for all rays that a pixel's surface sends, to lamps, to the sky and into what it mirrors: they begin between the
 // places where the pixel's samples see it, and on the side that is seen `lifted` towards the eye, by rayBegins.
-//   On the other side, where a thin sheet or a leaf is lit through, nothing is known to be free: a tenth of a pixel towards
-// the light may be past a second sheet that touches this one, and draw a bright seam there. So these begin a fiftieth of a
-// pixel past the plane along its normal, and more by what a bent mesh's next triangle may stand up at that place: twice as far
-// as the smooth normal, `turns` off the flat one, has turned from the surface's point on.
+//   On the other side of a thin sheet, where light goes through, nothing is known to be free: a tenth of a pixel towards the
+// light may be past a second sheet that passes through this one, and draw a bright seam there. So these begin a fiftieth of a
+// pixel past the plane along its normal, and go on past what of the sheet's own stands up `ownNear`: the triangles beside this one
+// (rays/nearest.slang, pastOwn).
 static const float kAsidePixel = .1, kPastPixel = .02;
-float bentUp(float3 aside, float3 turns) { return clamp(2.0 * dot(turns, aside), 0.0, 2.0 * kAsidePixel * length(aside)); }
-float3 leaving(float3 from, float side, float3 at, float3 flat, float3 normal, float3 lift, float past) {
-    return side > 0.0 ? from + lift : from - flat * (past + bentUp(from - at, normal - flat));
-}
+// `aside`: how far from the surface's own place a ray begins.
+float ownNear(float3 aside, float past) { return 2.0 * length(aside) + past / kPastPixel; }
 struct Start {
     float3 at, flat, normal;  // the surface's point; its triangle's side and the smooth one, both to where the eye is
     float3 across, down;      // the pixel's two sides on its plane,
@@ -173,8 +171,8 @@ struct Start {
         const float2 o = within.at(pixel);
         return at + across * o.x + down * o.y;
     }
-    float3 start(float2 pixel) { return leaving(place(pixel), 1.0, at, flat, normal, lift, past); }
-    float3 startPast(float2 pixel) { return leaving(place(pixel), -1.0, at, flat, normal, lift, past); }
+    float3 start(float2 pixel) { return place(pixel) + lift; }
+    float3 startPast(float2 pixel) { return place(pixel) - flat * past; }
 };
 // `px`: where the surface's point is in the picture. `least`: of view3d::chunk_starts or draw_starts, or 0.
 Start startOf(SurfaceCamera c, float2 px, Surface s, float3 normal, float least) {
