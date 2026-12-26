@@ -56,3 +56,82 @@ The eight: `down_landscape`, `lens_aperture`, `before_play`, `after_rain` (`perf
 In `hub_gear` 64 rays are worth about a step under its large lamps, so its rows are too low.
 
 **What it says.** Lamps and sky are hardly ever all at rest, and it doesn't matter: light changes slowly even where a lamp, the sun or the thing goes. "Things at rest under lamps at rest" serves 0 to 93%; two stated frames held against each other serve 82 to 99%, things that move among them.
+
+### By view
+
+One view in place of two takes away 2.5 to 3 of 20.7 ms and no more: the second view and the layer under the first are drawn only in the tiles that want them. The first has 92% of the lamps' time, 85% of the sky's, 91% of the materials', 76% of the shading's and 68% of the surfaces'.
+
+### Whole colours
+
+The same places, 11 to 33 frames a film, with the frames' own colours beside the light. Keys stand on a fixed grid of the film's frames, every 32, 16, 8, 4 and 2; a frame reads the two about it. "Taken": both show the place and agree to 2 steps, or one alone shows it. "Off": the two's mean in time beside the frame itself, pixels with an edge left out. `wheel` and `push` are made to be hard: a wheel whose teeth go on by one pitch in 8 frames before a small lamp, beside a lamp that flickers with a period of 8; and a slow push at a fine brick wall.
+
+| % of the picture | down_landscape | lens_aperture | before_play | after_rain | saddle | hub_gear | reading_room | container_port | wheel | push |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Light alone: taken at 16 | 100.0 | 97.8 | 81.2 | 76.1 | 97.7 | 83.4 | 87.8 | 90.2 | 96.2 | 100.0 |
+| its middle off by 4 steps | 0.0 | 0.1 | 0.8 | 0.0 | 0.2 | 3.1 | 0.0 | 0.5 | 61.5 | 0.0 |
+| Light alone: taken at 8 | 100.0 | 98.5 | 83.7 | 87.8 | 99.1 | 85.9 | 86.4 | 94.3 | 96.2 | 100.0 |
+| its middle off by 4 steps | 0.0 | 0.1 | 0.6 | 0.0 | 0.1 | 1.5 | 0.0 | 0.3 | 60.9 | 0.0 |
+| no level of 32, 16, 8, 4 serves | 0.0 | 0.4 | 2.5 | 0.1 | 0.2 | 3.2 | 11.0 | 2.9 | 6.0 | 4.5 |
+| Whole colour: taken at 16 | 94.3 | 90.6 | 79.9 | 88.7 | 70.6 | 78.4 | 75.7 | 75.9 | 88.8 | 88.5 |
+| its middle off by 4 steps | 0.1 | 0.4 | 1.1 | 0.4 | 3.0 | 3.9 | 0.6 | 1.6 | 57.5 | 2.5 |
+| Whole colour: taken at 8 | 96.5 | 94.2 | 84.4 | 94.4 | 82.5 | 80.8 | 75.0 | 84.0 | 89.8 | 88.7 |
+| its middle off by 4 steps | 0.1 | 0.3 | 1.0 | 0.4 | 3.1 | 2.1 | 0.6 | 1.3 | 56.9 | 2.2 |
+| no level of 32, 16, 8, 4 serves | 1.1 | 2.2 | 3.9 | 1.6 | 4.7 | 8.2 | 15.1 | 5.0 | 9.2 | 8.1 |
+| Whole colour without what is mirrored: taken at 16 | 93.7 | 95.0 | 81.9 | 90.2 | 69.1 | 94.6 | 82.6 | 79.6 | 89.0 | 88.3 |
+| its middle off by 4 steps | 0.2 | 0.3 | 1.0 | 0.3 | 3.6 | 0.5 | 0.6 | 1.3 | 57.3 | 2.5 |
+| Whole colour without what is mirrored: taken at 8 | 95.9 | 96.2 | 86.3 | 94.9 | 81.2 | 96.0 | 80.9 | 86.4 | 90.6 | 88.6 |
+| its middle off by 4 steps | 0.2 | 0.2 | 0.9 | 0.4 | 3.9 | 0.3 | 0.6 | 1.1 | 56.8 | 2.2 |
+| no level of 32, 16, 8, 4 serves | 1.2 | 1.6 | 3.2 | 1.5 | 5.3 | 1.5 | 13.2 | 4.1 | 8.8 | 8.3 |
+
+- **Two ends that agree don't prove the middle.** In `wheel` nearly all of the light is taken and 6 of 10 pixels are then off by more than 4 steps. A proof is needed that doesn't come from the two keys.
+- **Whole colour is worse than light,** and not for its highlights: without what is mirrored only `hub_gear` gains. What fails is material that moves (the waves of `saddle`) and texture read between pixels (`push`).
+
+## 3. What each form would cost
+
+`perf/tools/litfilms/bounds.py`, from section 1's times and section 2's counts. A: light from keys, all else in the frame. B: the whole colour from keys. C: as B, and the frame's own view is never coloured. Assumed: .5 ms to read two keys, a key's light twice as dear as a frame's, one view, a surface found once.
+
+**One assumption was wrong, and it was the one that the forms rest on.** The first bounds, on which A was chosen, took a fresh pixel's light for 1.5 times as dear as a pixel's in a whole view. Form B, drawn in the engine as a trial (`pld-lit-kept`, levels 16, 8 and 4, today's kernels at the fresh places, whole films in runs of 12 frames, palladion-l4 alone, each film beside today's in the same turn), says 2.1 to 5.9:
+
+| | Fresh pixels | Tiles with one | Lamps: today, with keys | A fresh pixel | Sky: today, with keys | A fresh pixel | Materials and shading | A fresh pixel |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| down_landscape | 14% | 26% | 2.00, .90 | 3.3 | 2.79, 2.01 | 5.2 | 3.27, .97 | 2.1 |
+| lens_aperture | 14% | 27% | 1.97, 1.32 | 4.7 | 2.74, 2.09 | 5.4 | 1.74, .90 | 3.7 |
+| before_play | 31% | 55% | 7.50, 4.92 | 2.1 | 5.01, 4.38 | 2.8 | 2.94, 1.36 | 1.5 |
+| after_rain | 23% | 56% | 3.32, 2.63 | 3.4 | 8.84, 8.30 | 4.0 | 3.40, 1.75 | 2.2 |
+| saddle | 17% | 27% | .96, .62 | 3.9 | 2.44, 1.48 | 3.6 | 3.30, 1.11 | 2.0 |
+| hub_gear | 21% | 41% | 8.05, 4.81 | 2.8 | 6.61, 5.23 | 3.7 | 2.83, 1.11 | 1.8 |
+| reading_room | 35% | 54% | 12.10, 9.45 | 2.2 | | | 2.75, 1.68 | 1.8 |
+| container_port | 15% | 47% | 3.93, 2.53 | 4.2 | 3.42, 3.12 | 5.9 | 3.65, 1.47 | 2.6 |
+
+Light falls from 9.0 to 6.7 ms a frame, a quarter, where 65 to 86% of the pixels were read. The keys are not in it. It also shows more fresh pixels than the count does (14 to 35% against 1 to 15 at the same levels): why isn't established. Two candidates: the trial's keys had a frame's few rays, so their grain disagrees, and it never reads a pixel with several surfaces.
+
+The bounds, first at the measured price and then at the 1.5 that no kernel reaches yet. Both take the count's share of fresh pixels, which the trial did not meet:
+
+| ms a frame | down_landscape | lens_aperture | before_play | after_rain | saddle | hub_gear | reading_room | container_port | mean |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Today | 16.0 | 13.8 | 25.7 | 23.6 | 14.1 | 31.8 | 23.8 | 17.3 | 20.8 |
+| One view, a surface found once | 12.1 | 11.4 | 21.8 | 19.1 | 11.1 | 27.5 | 20.3 | 13.9 | 17.2 |
+| A: the frame | 6.7 | 5.6 | 7.0 | 6.5 | 7.7 | 12.7 | 8.0 | 5.4 | 7.4 |
+| A: fresh | 0.3 | 0.4 | 1.1 | 0.4 | 0.3 | 1.8 | 3.3 | 1.4 | 1.1 |
+| A: the keys, spread | 0.8 | 0.8 | 2.6 | 3.1 | 0.5 | 3.2 | 2.5 | 1.4 | 1.9 |
+| **A**, fresh pixels at today's measured price | 7.8 | 6.8 | 10.7 | 9.9 | 8.5 | 17.7 | 13.9 | 8.3 | 10.5 |
+| B: the frame | 4.5 | 4.2 | 4.7 | 4.3 | 5.6 | 10.3 | 5.9 | 3.1 | 5.3 |
+| B: fresh | 0.6 | 1.3 | 2.4 | 3.0 | 1.1 | 5.3 | 6.1 | 3.3 | 2.9 |
+| B: the keys, spread | 1.2 | 1.3 | 4.0 | 3.8 | 1.3 | 3.9 | 4.1 | 2.7 | 2.8 |
+| **B**, fresh pixels at today's measured price | 6.3 | 6.7 | 11.2 | 11.0 | 8.0 | 19.6 | 16.2 | 9.1 | 11.0 |
+| C: the frame | 3.4 | 2.7 | 3.4 | 3.0 | 4.6 | 8.0 | 4.3 | 2.5 | 4.0 |
+| C: fresh | 0.6 | 1.3 | 2.4 | 3.0 | 1.1 | 5.3 | 6.1 | 3.3 | 2.9 |
+| C: the keys, spread | 1.2 | 1.3 | 4.0 | 3.8 | 1.3 | 3.9 | 4.1 | 2.7 | 2.8 |
+| **C**, fresh pixels at today's measured price | 5.2 | 5.3 | 9.9 | 9.7 | 7.0 | 17.2 | 14.5 | 8.5 | 9.6 |
+| A: the frame | 6.7 | 5.6 | 7.0 | 6.5 | 7.7 | 12.7 | 8.0 | 5.4 | 7.4 |
+| A: fresh | 0.3 | 0.3 | 0.8 | 0.3 | 0.3 | 1.0 | 2.4 | 0.6 | 0.8 |
+| A: the keys, spread | 0.8 | 0.8 | 2.6 | 3.1 | 0.5 | 3.2 | 2.5 | 1.4 | 1.9 |
+| **A**, a fresh pixel at 1.5, which no kernel does yet | 7.8 | 6.7 | 10.4 | 9.9 | 8.5 | 16.9 | 12.9 | 7.5 | 10.1 |
+| B: the frame | 4.5 | 4.2 | 4.7 | 4.3 | 5.6 | 10.3 | 5.9 | 3.1 | 5.3 |
+| B: fresh | 0.4 | 0.6 | 1.7 | 1.4 | 0.7 | 2.8 | 4.4 | 1.3 | 1.7 |
+| B: the keys, spread | 1.2 | 1.3 | 4.0 | 3.8 | 1.3 | 3.9 | 4.1 | 2.7 | 2.8 |
+| **B**, a fresh pixel at 1.5, which no kernel does yet | 6.1 | 6.0 | 10.5 | 9.5 | 7.6 | 17.1 | 14.4 | 7.1 | 9.8 |
+| C: the frame | 3.4 | 2.7 | 3.4 | 3.0 | 4.6 | 8.0 | 4.3 | 2.5 | 4.0 |
+| C: fresh | 0.4 | 0.6 | 1.7 | 1.4 | 0.7 | 2.8 | 4.4 | 1.3 | 1.7 |
+| C: the keys, spread | 1.2 | 1.3 | 4.0 | 3.8 | 1.3 | 3.9 | 4.1 | 2.7 | 2.8 |
+| **C**, a fresh pixel at 1.5, which no kernel does yet | 5.0 | 4.6 | 9.1 | 8.1 | 6.6 | 14.7 | 12.8 | 6.5 | 8.4 |

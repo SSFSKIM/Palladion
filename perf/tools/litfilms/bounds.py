@@ -10,9 +10,13 @@ T = {  # measured: section 1 of the study's page
     "surfaces": [2.9, 1.2, 1.6, 1.8, 1.1, 1.9, 2.0, 1.1], "blur": [.9, 2.7, 1.8, 1.7, 1.4, 5.2, 2.6, .9], "2D": [0, .2, 0, 0, 2.3, 3.4, 0, 0],
     "effects": [.3, 0, .4, .2, .2, 0, 1.2, .3], "rest": [.2, .3, .2, .4, .4, .4, .4, .4]}
 ONE = {"lamps": .92, "sky": .85, "materials": .91, "shading": .76, "surfaces": .68, "blur": .79}  # measured: the first view's part, by the view's place in the frame
-READ, FOLD, SPREAD, FINE, SMALL = .5, .9, 1.5, 2., .3  # assumed: reading two keys; the fold that asks the keys itself; a fresh pixel beside one of a whole view; a key's light beside a frame's; what small dispatches cost at least
+READ, FOLD, FINE, SMALL = .5, .9, 2., .3  # assumed: reading two keys; the fold that asks the keys itself; a key's light beside a frame's; what small dispatches cost at least
+# What a fresh pixel costs beside one of a whole view. First assumed to be 1.5. Measured since with today's kernels, in the trial of
+# form B (section 3 of the page): of the lamps, of the sky, of materials and shading.
+MEASURED = {"lamps": [3.3, 4.7, 2.1, 3.4, 3.9, 2.8, 2.2, 4.2], "sky": [5.2, 5.4, 2.8, 4.0, 3.6, 3.7, 0, 5.9], "colour": [2.1, 3.7, 1.5, 2.2, 2.0, 1.8, 1.8, 2.6]}
+def fresh_cost(i, part, share, hoped): return min(share * (1.5 if hoped else MEASURED[part][i]), 1)
 
-def form(i, count, which):
+def form(i, count, which, hoped):
     c = lambda k: count[k]
     one = {k: v[i] * ONE.get(k, 1) for k, v in T.items()}
     one["materials"] *= .5  # its surface found once
@@ -26,10 +30,10 @@ def form(i, count, which):
     same = one["2D"] + one["effects"] + one["rest"]
     if which == "A":
         frame = one["surfaces"] + colour + one["blur"] + same + READ
-        new, key = fresh * SPREAD * light + SMALL, turns * (FINE * light + one["surfaces"])
+        new, key = sum(fresh_cost(i, k, fresh, hoped) * one[k] for k in ("lamps", "sky")) + SMALL, turns * (FINE * light + one["surfaces"])
     else:
         frame = (one["surfaces"] + one["blur"] + READ if which == "B" else .6 * one["surfaces"] + FOLD + max(T["blur"][i] - 1.5, 0) * .5) + same
-        new, key = fresh * SPREAD * (light + colour) + SMALL, turns * (FINE * light + colour + one["surfaces"])
+        new, key = sum(fresh_cost(i, k, fresh, hoped) * one[k] for k in ("lamps", "sky")) + fresh_cost(i, "colour", fresh, hoped) * colour + SMALL, turns * (FINE * light + colour + one["surfaces"])
     return frame + one["rays"] * .7, new, key
 
 if __name__ == "__main__":
@@ -39,7 +43,9 @@ if __name__ == "__main__":
     def row(n, v): print(f"| {n} | " + " | ".join(f"{x:.1f}" for x in v) + f" | {sum(v) / 8:.1f} |")
     row("Today", [sum(v[i] for v in T.values()) for i in range(8)])
     row("One view, a surface found once", [sum(v[i] * ONE.get(k, 1) * (.5 if k == "materials" else 1) for k, v in T.items()) for i in range(8)])
-    for w in "ABC":
-        parts = [form(i, counts[f], w) for i, f in enumerate(FILMS)]
-        for n, k in (("the frame", 0), ("fresh", 1), ("the keys, spread", 2)): row(f"{w}: {n}", [p[k] for p in parts])
-        row(f"**{w}**", [sum(p) for p in parts])
+    for hoped in (False, True):
+        for w in "ABC":
+            parts = [form(i, counts[f], w, hoped) for i, f in enumerate(FILMS)]
+            say = "a fresh pixel at 1.5, which no kernel does yet" if hoped else "fresh pixels at today's measured price"
+            for n, k in (("the frame", 0), ("fresh", 1), ("the keys, spread", 2)): row(f"{w}: {n}", [p[k] for p in parts])
+            row(f"**{w}**, {say}", [sum(p) for p in parts])
