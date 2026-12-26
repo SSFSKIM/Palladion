@@ -872,6 +872,12 @@ void Preparer::layers(const S::ScenePackage& pkg) {
     take(l.node, K::Paint);  // with it the StrokeScale of all above
     for (std::int32_t m = std::int32_t(l.node); m >= 0; m = e_.nodes[std::size_t(m)].parent)
       take(std::uint32_t(m), K::Property, {P::ZIndex, P::PaintRank});
+    if (std::ranges::none_of(l.entries, [](const auto& x) { return x.blurred; })) continue;
+    std::vector<std::uint32_t> below = e_.nodes[l.node].children;  // where the parts stand (FrameLayers::together)
+    for (std::size_t k = 0; k < below.size(); ++k) {
+      take(below[k], K::Transform);
+      below.insert(below.end(), e_.nodes[below[k]].children.begin(), e_.nodes[below[k]].children.end());
+    }
   }
   std::sort(e_.layer_steps.begin(), e_.layer_steps.end());
   e_.layer_steps.erase(std::unique(e_.layer_steps.begin(), e_.layer_steps.end()), e_.layer_steps.end());

@@ -118,6 +118,46 @@ std::optional<FrameLayers::Flat> FrameLayers::flat(std::uint32_t node, std::int6
   return Flat{s->map.affine, s->map.stroke, n.opacity, n.brightness};
 }
 
+std::array<double, 6> FrameLayers::together(std::uint32_t l, std::int64_t t) {
+  constexpr std::array<double, 6> kStays{1, 0, 0, 1, 0, 0};
+  const std::uint32_t node = e_.layers[l].node;
+  const EvaluatedScene &then = at(t), &now = at(middle_);
+  struct Part {
+    std::uint32_t node;
+    std::array<double, 6> then, now;
+  };
+  std::vector<Part> parts;
+  for (std::uint32_t c : e_.nodes[node].children) parts.push_back({c, kStays, kStays});
+  // A hundredth of a pixel, or so, for a part as large as the frame.
+  const double close = 1e-5;
+  const LayerMap& seen = e_.layout_of(l, choice_[l] - 1).laid.seen;
+  const double shift = close * e_.frame_size[1] / std::max(1e-9, std::hypot(seen.affine[0], seen.affine[1]));
+  std::optional<std::array<double, 6>> one;
+  if (e_.nodes[node].draws_2d()) one = kStays;  // with it what it shows itself moves, and here nothing does
+  for (std::size_t k = 0; k < parts.size(); ++k) {
+    Part p = parts[k];
+    if (!now.nodes[p.node].visible) continue;
+    p.then = after(p.then, affine2(then.nodes[p.node].local)), p.now = after(p.now, affine2(now.nodes[p.node].local));
+    for (std::uint32_t c : e_.nodes[p.node].children) parts.push_back({c, p.then, p.now});
+    bool soft = false;  // a shadow or a glow, which goes with what casts it, and lies as it will
+    e_.nodes[p.node].each_paint([&](const PaintPrep& use) { soft = soft || use.soft; });
+    if (soft || !e_.nodes[p.node].draws_2d()) continue;
+    const auto& a = p.now;
+    const double area = a[0] * a[3] - a[1] * a[2];
+    if (!(std::abs(area) > 0) || !std::isfinite(area)) return kStays;
+    const std::array<double, 6> back{a[3] / area, -a[1] / area, -a[2] / area, a[0] / area,
+                                     (a[2] * a[5] - a[3] * a[4]) / area, (a[1] * a[4] - a[0] * a[5]) / area};
+    const std::array<double, 6> by = p.then == p.now ? kStays : after(p.then, back);
+    if (!std::ranges::all_of(by, [](double v) { return std::isfinite(v); })) return kStays;
+    if (!one) one = by;
+    for (int i = 0; i < 4; ++i)
+      if (std::abs(by[i] - (*one)[i]) > close) return kStays;
+    const std::array<double, 6>& o = *one;
+    if (std::hypot(o[0] * a[4] + o[2] * a[5] + o[4] - p.then[4], o[1] * a[4] + o[3] * a[5] + o[5] - p.then[5]) > shift) return kStays;
+  }
+  return one.value_or(kStays);
+}
+
 std::vector<FrameLayers::Picture> FrameLayers::pictures() {
   std::vector<Picture> out;
   if (!world_) return out;
@@ -174,8 +214,10 @@ std::vector<FrameLayers::Picture> FrameLayers::pictures() {
     while (first > 0 && entries[first].as_seen && entries[first - 1].stands != S::Stands::Flat) --first;
     p.laid = e_.layout_of(l, first).laid.seen;
     if (entry.blurred && closes_ > opens_) {
-      const std::optional<SeenAt> first = seen(l, opens_), last = seen(l, closes_);
+      std::optional<SeenAt> first = seen(l, opens_), last = seen(l, closes_);
       if (!first || !last) continue;
+      first->map.affine = after(first->map.affine, together(l, opens_));
+      last->map.affine = after(last->map.affine, together(l, closes_));
       if (!(first->map == now->map && now->map == last->map)) p.seen = {first->map, now->map, last->map};
     }
     places.push_back(standing(e_.layout_of(l, choice_[l] - 1).laid, sc.nodes[node][P::Distance][0], now->z));

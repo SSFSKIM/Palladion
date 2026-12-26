@@ -74,6 +74,9 @@ class FrameLayers {
   void fault(std::uint32_t node, std::string what);
   /// The map of layer l at `t` by its entry in force, and how far off it is.
   std::optional<SeenAt> seen(std::uint32_t l, std::int64_t t);
+  /// The one move, in the layer's own space, that takes all of what layer l shows from where it stands in the middle of the shutter to
+  /// where it stands at `t`: a group's, which is written on each of its parts. The identity where they part.
+  std::array<double, 6> together(std::uint32_t l, std::int64_t t);
 
   const SceneEvaluator::Impl& e_;
   const bool whole_;
