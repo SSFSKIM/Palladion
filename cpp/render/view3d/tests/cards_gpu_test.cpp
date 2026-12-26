@@ -383,6 +383,26 @@ struct Drawer {
   }
 };
 
+// A Mac without ray tracing draws the full light of a panel in the raster. When a card moves that shading into
+// the resolve, the panel must still light both the hills and the glass.
+TEST(CardsGpu, ACardLeavesTheWholeLightOfAPanelOnTheOtherSurfaces) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::AppleTile) GTEST_SKIP() << "engine.lit3d draws panels here";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  const Ask ask{.width = 256, .height = 144, .cards = Ask::Cards::Pictures};
+  auto frame = std::make_shared<scene::FrameDescription>(*panels_for(*describe(meshes, {.translucent = true, .hills = true, .matte = true}, ask.width, ask.height)));
+  auto scene = std::make_shared<scene::Scene3>(*frame->scene3);
+  scene->cards = describe(meshes, Shot{.which = Shot::Drawn, .cards = 1})->scene3->cards;
+  frame->scene3 = scene;
+  std::vector<std::uint8_t> paths, pictures;
+  ASSERT_NO_FATAL_FAILURE(draw(frame, {.width = ask.width, .height = ask.height}, paths));
+  ASSERT_NO_FATAL_FAILURE(draw(frame, ask, pictures));
+  EXPECT_TRUE(draw.ran.contains("coverage2d.cards"));
+  EXPECT_LT(off(pictures, paths, ask.width).rms, 1);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // A card that passes a lamp at rest hides it for a part of the shutter, and what is left of its light is still looked at as the
 // lamp's own: against the same frame of many plain steps, whose lights the composite adds up at each of a pixel's places.
 TEST(CardsGpu, ACardThatPassesALampLeavesItsLightWhite) {
