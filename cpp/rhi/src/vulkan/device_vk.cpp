@@ -24,6 +24,7 @@
 //  * Clip-space y: a negative-height viewport, so one set of matrices and one winding serve both backends.
 #include "../common.h"
 #include "../staging.h"
+#include "palladion/gpu/kept_pipeline.h"
 #include "palladion/rhi/vulkan/native.h"
 #include "palladion/rhi/vulkan/sync_trace.h"
 
@@ -244,6 +245,7 @@ struct VkGroup final : GroupBase {
 };
 struct VkModule final : ModuleBase {
     VkShaderModule module = VK_NULL_HANDLE;
+    std::vector<uint8_t> code;  // where pipelines are kept, what names them: a copy, for the caller's may go
 };
 struct VkRPipe final : RenderPipelineBase {
     VkPipeline pipeline = VK_NULL_HANDLE;
@@ -425,11 +427,8 @@ public:
     std::vector<SharedPool> descPools;
     std::unordered_set<VkDescriptorPool> groupPools;  // large groups' own pools, until the group is destroyed
     std::vector<uint32_t> sharingFamilies;  // with a copy queue: resources are shared concurrently by these
-    // The pipeline cache (DeviceOptions::pipelineCache): read at creation, written by savePipelines and at destruction.
-    VkPipelineCache pipelineCache = VK_NULL_HANDLE;
-    std::string cachePath;
+    std::string cacheDir;  // where each pipeline's file is (DeviceOptions::pipelineCache); empty: none is kept
     std::atomic<uint64_t> cacheHits{0}, cacheMisses{0};
-    uint64_t cacheSaved = 0;  // cacheMisses as of the file
     // Hand-off (Caps::externalMemory).
     PFN_vkGetMemoryFdKHR getMemoryFd = nullptr;
     PFN_vkGetSemaphoreFdKHR getSemaphoreFd = nullptr;
@@ -619,29 +618,9 @@ public:
     ExportedMemory exportMemory(Buffer*) override;
     int exportTimeline() override;
     PipelineCacheStats pipelineCacheStats() const override { return {cacheHits.load(), cacheMisses.load()}; }
-    void savePipelines() override {
-        size_t size = 0;
-        const uint64_t compiled = cacheMisses.load();
-        if (cachePath.empty() || compiled == cacheSaved || vkGetPipelineCacheData(dev, pipelineCache, &size, nullptr) != VK_SUCCESS)
-            return;
-        std::vector<char> data(size);
-        if (vkGetPipelineCacheData(dev, pipelineCache, &size, data.data()) != VK_SUCCESS) return;
-        // Written beside, then moved over the old file: a reader never sees half of one, nor does another process.
-        const std::string tmp = cachePath + "." + std::to_string(::getpid()) + "-" + std::to_string(uintptr_t(this)) + ".tmp";
-        // A failed write or move keeps the old cache; the message names no path.
-        std::ofstream out(tmp, std::ios::binary);
-        out.write(data.data(), std::streamsize(size));
-        out.close();
-        if (!out || std::rename(tmp.c_str(), cachePath.c_str()) != 0) {
-            std::remove(tmp.c_str());
-            std::fprintf(stderr, "[rhi][vulkan] pipeline cache not saved: writing or replacing it failed\n");
-            return;
-        }
-        cacheSaved = compiled;
-    }
     // Counts a pipeline as found in the cache or compiled, from its creation feedback.
     void countCache(const VkPipelineCreationFeedback& f) {
-        if (!pipelineCache || cachePath.empty()) return;
+        if (cacheDir.empty()) return;
         ++((f.flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT) ? cacheHits : cacheMisses);
     }
     bool checkManifest(const VkPhysicalDeviceProperties&, const VkPhysicalDeviceVulkan11Properties&,
@@ -1296,21 +1275,7 @@ bool VkDev::init(const DeviceOptions& opt) {
         caps_.externalMemory = getMemoryFd && getSemaphoreFd;
     }
     if (opt.pipelineCache && *opt.pipelineCache) {
-        char uuid[2 * VK_UUID_SIZE + 1];
-        for (uint32_t i = 0; i < VK_UUID_SIZE; ++i) std::snprintf(uuid + 2 * i, 3, "%02x", props.pipelineCacheUUID[i]);
-        char name[96];
-        std::snprintf(name, sizeof name, "/vulkan-%04x-%04x-%s.bin", props.vendorID, props.deviceID, uuid);
-        cachePath = std::string(opt.pipelineCache) + name;
-        std::vector<char> data;
-        if (std::ifstream in{cachePath, std::ios::binary}) data.assign(std::istreambuf_iterator<char>(in), {});
-        VkPipelineCacheCreateInfo pci{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
-        pci.initialDataSize = data.size();
-        pci.pInitialData = data.empty() ? nullptr : data.data();
-        if (vkCreatePipelineCache(dev, &pci, nullptr, &pipelineCache) != VK_SUCCESS) {
-            pci.initialDataSize = 0;  // the driver refused the old data: start empty
-            pci.pInitialData = nullptr;
-            VK_CHECK(vkCreatePipelineCache(dev, &pci, nullptr, &pipelineCache));
-        }
+        cacheDir = gpu::keptFolder(opt.pipelineCache, props);
     }
     if (hasCopy) sharingFamilies = {family, copyFamily};
 
@@ -1549,10 +1514,6 @@ VkDev::~VkDev() {
     for (const SharedPool& p : descPools) vkDestroyDescriptorPool(dev, p.pool, nullptr);
     for (VkDescriptorPool p : groupPools) vkDestroyDescriptorPool(dev, p, nullptr);
     if (queryPool) vkDestroyQueryPool(dev, queryPool, nullptr);
-    if (pipelineCache) {
-        savePipelines();
-        vkDestroyPipelineCache(dev, pipelineCache, nullptr);
-    }
     vkDestroyDevice(dev, nullptr);
     if (messenger) {
         auto destroyMessenger = reinterpret_cast<PFN_vkDestroyDebugUtilsMessengerEXT>(
@@ -1941,6 +1902,7 @@ ShaderModule* VkDev::createShaderModule(const ShaderModuleDesc& d) {
     }
     auto* m = new VkModule;
     m->copyEntries(d.entryPoints);
+    if (!cacheDir.empty()) m->code.assign(d.code.begin(), d.code.end());
     VkShaderModuleCreateInfo ci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
     ci.codeSize = d.code.size();
     ci.pCode = reinterpret_cast<const uint32_t*>(d.code.data());
@@ -2081,13 +2043,32 @@ RenderPipeline* VkDev::createRenderPipeline(const RenderPipelineDesc& d) {
     ci.pColorBlendState = &cb;
     ci.pDynamicState = &dy;
     ci.layout = p->layout;
-    if (vkCreateGraphicsPipelines(dev, pipelineCache, 1, &ci, nullptr, &p->pipeline) != VK_SUCCESS) {
+    // What names its file: all of `d`, but that its layouts go by the number of their bindings (kept_pipeline.h, `what`).
+    std::string what = std::string("rhi render ") + ve->name + " " + (fe ? fe->name : "");
+    const auto add = [&](auto... x) { ((what += " " + std::to_string(x)), ...); };
+    const auto num = [](auto e) { return uint32_t(e); };
+    std::vector<uint8_t> code;
+    if (!cacheDir.empty()) {
+        code = vs->code;
+        add(vs->code.size());
+        if (fs) code.insert(code.end(), fs->code.begin(), fs->code.end());
+        add(num(d.cullMode), d.sampleCount, num(d.depth.format), num(d.depth.compare), num(d.depth.writeEnabled), d.depth.depthBias,
+            d.depth.depthBiasSlopeScale, d.depth.depthBiasClamp, d.bindGroupLayouts.size());
+        for (const VkVertexInputBindingDescription& b : vb) add(b.stride, num(b.inputRate));
+        for (const VkVertexInputAttributeDescription& a : va) add(a.location, a.binding, num(a.format), a.offset);
+        for (const ColorTargetState& c : d.colorTargets)
+            add(num(c.format), num(c.blendEnabled), num(c.color.op), num(c.color.src), num(c.color.dst), num(c.alpha.op),
+                num(c.alpha.src), num(c.alpha.dst), c.writeMask);
+    }
+    const gpu::KeptPipeline kept(dev, cacheDir, code, what);
+    if (vkCreateGraphicsPipelines(dev, kept.cache(), 1, &ci, nullptr, &p->pipeline) != VK_SUCCESS) {
         errors.report("render pipeline '%s' rejected", d.label);
         vkDestroyPipelineLayout(dev, p->layout, nullptr);
         delete p;
         return nullptr;
     }
     countCache(feedback);
+    kept.made();
     setName(dev, setObjectName, VK_OBJECT_TYPE_PIPELINE, uint64_t(p->pipeline), d.label);
     return p;
 }
@@ -2114,13 +2095,15 @@ ComputePipeline* VkDev::createComputePipeline(const ComputePipelineDesc& d) {
     ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT, cs->module,
                 e->name, nullptr};
     ci.layout = p->layout;
-    if (vkCreateComputePipelines(dev, pipelineCache, 1, &ci, nullptr, &p->pipeline) != VK_SUCCESS) {
+    const gpu::KeptPipeline kept(dev, cacheDir, cs->code, std::string("rhi compute ") + e->name);
+    if (vkCreateComputePipelines(dev, kept.cache(), 1, &ci, nullptr, &p->pipeline) != VK_SUCCESS) {
         errors.report("compute pipeline '%s' rejected", d.label);
         vkDestroyPipelineLayout(dev, p->layout, nullptr);
         delete p;
         return nullptr;
     }
     countCache(feedback);
+    kept.made();
     setName(dev, setObjectName, VK_OBJECT_TYPE_PIPELINE, uint64_t(p->pipeline), d.label);
     return p;
 }
@@ -3279,7 +3262,6 @@ VkInstance instance(Device& d) { return static_cast<VkDev&>(d).instance; }
 VkPhysicalDevice physicalDevice(Device& d) { return static_cast<VkDev&>(d).phys; }
 VkDevice device(Device& d) { return static_cast<VkDev&>(d).dev; }
 uint32_t queueFamily(Device& d) { return static_cast<VkDev&>(d).queues[0].family; }
-VkPipelineCache pipelineCache(Device& d) { return static_cast<VkDev&>(d).pipelineCache; }
 
 VkImage image(Texture* t) { return static_cast<VkTex*>(t)->image; }
 void setSyncTrace(Device& d, SyncTrace* t) {

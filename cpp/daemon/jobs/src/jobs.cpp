@@ -1197,7 +1197,6 @@ JobReply encode_job(const JobRequest& q) {
   require_drawable(r.settings(), *pkg);
   Gpu& g = gpu();
   const std::lock_guard alone(g.use);
-  const KeepsPipelines keeps{g};
   const std::uint32_t errors = backend_errors(g);
   dl::RenderDelegate& delegate = delegate_for(g, resolve_preset(g, r.settings()), d);
   const media::VideoFormat format = video_format(*pkg, *delegate.preset().table.settings, "encode");

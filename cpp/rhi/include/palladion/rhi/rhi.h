@@ -742,8 +742,9 @@ struct DeviceOptions {
     // A copy queue where the device has one (Caps::copyQueue). On by default (C1's ruling, on K2.e's evidence: the
     // checker judged against synchronisation validation with it on and off, and its speed measured).
     bool copyQueue = true;
-    // A directory for the pipeline cache, which is read when the device is created and written when it is destroyed, and by
-    // Device::savePipelines ("": none). Output-neutral; the battery proves it. Keyed inside by the device and its driver. Off on Metal under
+    // A directory to keep pipelines in ("": none). Vulkan: a file for each, written as it is made and read as it is asked
+    // for again (palladion/gpu/kept_pipeline.h). Metal: one archive, read when the device is created and written when it is
+    // destroyed. Output-neutral; the battery proves it. Keyed inside by the device and its driver. Off on Metal under
     // shader validation (MTL_SHADER_VALIDATION=1), whose instrumented pipelines do not archive; the debug layer alone
     // (MTL_DEBUG_LAYER=1, manifest entry validation=api) keeps it.
     const char* pipelineCache = "";
@@ -898,9 +899,6 @@ public:
     virtual SyncCounters syncCounters() const = 0;
     // Pipelines found in the pipeline cache so far, and compiled anew (instrumentation).
     virtual PipelineCacheStats pipelineCacheStats() const = 0;
-    // Writes the pipeline cache now, where a pipeline was compiled since the last time: for an owner that never destroys
-    // its device. Not beside another call that makes pipelines. Nothing on Metal, whose system keeps a program's by itself.
-    virtual void savePipelines() {}
 };
 
 // The backends compiled into this build: Vulkan everywhere, Metal on macOS.

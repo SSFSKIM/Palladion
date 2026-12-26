@@ -49,14 +49,6 @@ struct Gpu {
   std::vector<std::pair<std::string, std::unique_ptr<dl::RenderDelegate>>> delegates;
 };
 
-// While the present renderer draws, under Gpu::use: what it compiled is then kept for the next daemon.
-struct KeepsPipelines {
-  Gpu& of;
-  ~KeepsPipelines() {
-    if (of.device) of.device->savePipelines();
-  }
-};
-
 // The folder where this user's daemons keep the pipelines they made, of every project and build
 // (gpu.h, DeviceOptions::pipelineCache): ${XDG_CACHE_HOME:-~/.cache}/palladion/pipelines, made here. "" where there is none,
 // and on a Mac, whose system keeps a program's by itself.
