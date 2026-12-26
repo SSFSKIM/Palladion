@@ -18,7 +18,7 @@ import onto
 from glbs import normals_of, smoothed
 
 LONG, SHORT = .038, .018
-BARE = "eye", " ear", "beak", "claw", "hoof", "hoove", "horn", "bare"  # parts whose words say so carry no hair
+BARE = "eye", " ear", "long feathers", "beak", "claw", "hoof", "hoove", "horn", "bare"  # parts whose words say so carry no hair
 
 
 def thickness(points, at, n, most, some=20000):
@@ -212,7 +212,13 @@ def coat(folder, many=200000, long=LONG, short=SHORT, seed=1, tuft=.35, calm=60,
         r1, r2 = np.cross(B, m)[f], np.cross(m, T)[f]  # the shares of T and B in a way over the triangle
         runs = lambda d: (r1 * d).sum(1)[:, None] * U[f] + (r2 * d).sum(1)[:, None] * V[f]  # noqa: E731
         along, across = flat(way, n), np.cross(n, flat(way, n))
-        out |= dict(uv=at.copy(), along=runs(along) * size[:, None], across=runs(across) * size[:, None])
+        along, across = runs(along) * size[:, None], runs(across) * size[:, None]
+        tree, uv_of, whole_leaf = cKDTree(place), at, np.ones(many, bool)
+        for u, v in ((.5, 0), (.95, 0), (.5, .4), (.5, -.4)):  # where the picture is torn under it, it wears the one colour of its root
+            there = uv_of[tree.query(place + (flat(way, n) * u - np.cross(n, flat(way, n)) * v) * size[:, None], workers=4)[1]]
+            off = np.linalg.norm(at + along * u - across * v - there, axis=1)
+            whole_leaf &= off < .35 * np.linalg.norm(along, axis=1) + .004
+        out |= dict(uv=at, along=along * whole_leaf[:, None], across=across * whole_leaf[:, None])
     out |= dict(points=points, normals=normals)
     np.savez(folder / "coat.npz", **{k: v.astype(np.float32) for k, v in out.items()})
     print(f"{folder.name}: {many} strands, {size.min():.4f} to {size.max():.4f} of its height, lines known for {(known > .3).mean() * 100:.0f}%")

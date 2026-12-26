@@ -27,13 +27,13 @@ def strand(points=7, sides=3, bend=.55, thin=.018):
     return ring.reshape(-1, 3), np.array(F)
 
 
-def leaf(rows=6, wide=.42, bend=.22):
+def leaf(rows=9, wide=.42, bend=.22, over=7):
     """A feather or a scale along z from 0 to 1, across y, its hollow side towards the skin (-x is up): points, triangles, and where on it each lies."""
     t = np.linspace(0, 1, rows + 1)
     w = wide * np.sqrt(np.clip(t * 1.6 + .08, 0, 1)) * np.sqrt(np.clip((1 - t ** 3.2), 0, 1))
-    y = np.linspace(-1, 1, 5)
+    y = np.linspace(-1, 1, over)
     P_ = np.stack([np.stack([bend * tt ** 2 + .35 * (ww * y) ** 2 / wide, ww * y, tt + 0 * y], 1) for tt, ww in zip(t, w)])
-    F = [q for i in range(rows) for j in range(4) for q in ((i * 5 + j, i * 5 + j + 1, i * 5 + j + 6), (i * 5 + j, i * 5 + j + 6, i * 5 + j + 5))]
+    F = [q for i in range(rows) for j in range(over - 1) for k in (i * over + j,) for q in ((k, k + 1, k + over + 1), (k, k + over + 1, k + over))]
     return P_.reshape(-1, 3), np.array(F)
 
 

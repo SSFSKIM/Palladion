@@ -278,7 +278,7 @@ class Painter:
         picture(view).save(self.folder / f"{k}-was.png"), new.save(self.folder / f"{k}.png")
         self.laid(camera, new, there, f"side {side[0]:.0f}:{side[1]:.0f}, outline {same:.3f}", f"{k}.png", good=same)
 
-    def shot(self, k, camera, good=0, seeds=1, high=1536, keep=.5):
+    def shot(self, k, camera, good=0, seeds=1, high=1536, keep=.375):
         """From near by: all of it is drawn again, finer than what is there."""
         view, there, _ = self.thing.drawn(camera, self.now, high)
         same, new, cut = self.best(NEAR.format(what=self.what), self.put(view, "now"), [], None, there, high, high, f"shot{k}", good, seeds, keep=keep)
@@ -350,14 +350,14 @@ class Painter:
             self.places["nose"] = [round(float(v), 4) for v in np.median(found[np.linalg.norm(found - middle, axis=1) < .1], 0)]
         self.say("the nose is at", self.places.get("nose"))
 
-    def again(self):
-        """Where the last painting ended: from its files."""
+    def again(self, near):
+        """Where the last painting ended: from its files. `near`: with the places painted from near by, else without them, for they are to be made anew."""
         self.under = self.now = np.asarray(Image.open(self.folder / "first.png")).astype(np.float32)
         for p in json.loads((self.folder / "pictures.json").read_text()):
-            if not p["over"]:
+            if near or not p["over"]:
                 camera, new = camera_of(p), Image.open(self.folder / p["file"]).convert("RGB")
                 there = np.isfinite(onto.depths(onto.seen(self.thing.points, *camera)[:, :2] * new.width, onto.seen(self.thing.points, *camera)[:, 2], self.thing.faces, new.width))
-                self.photo.add(camera, np.asarray(new), there, light=.22, much=p["good"] ** 4 * sharp(np.asarray(new.convert("L"), float), there))
+                self.photo.add(camera, np.asarray(new), there, light=.22, much=p["good"] ** 4 * sharp(np.asarray(new.convert("L"), float), there), over=p["over"])
                 self.pictures.append(p)
         self.now, self.sure = self.photo.texture(self.under)
         self.places = json.loads((self.folder / "parts.json").read_text())
@@ -410,7 +410,7 @@ def main():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("words", type=Path), a.add_argument("names", nargs="+"), a.add_argument("--size", type=int, default=4096), a.add_argument("--high", type=int, default=1024)
     a.add_argument("--sheet", default="0:8,60:8,-60:8,180:15,120:8,-120:8"), a.add_argument("--sides", default="0:8,50:8,-50:8,100:8,-100:8,145:8,-145:8,180:25,0:60")
-    a.add_argument("--shots", type=Path, help="{name: [{eye, to, half}, ...]}: places near by, in the thing's own space"), a.add_argument("--do", default="all", choices=("all", "paint", "shots", "bare"), help="paint; shots: only from near by, on what is painted; bare: the light taken out"), a.add_argument("--keep", type=float, default=.5), a.add_argument("--card-gb", type=float, default=8)
+    a.add_argument("--shots", type=Path, help="{name: [{eye, to, half}, ...]}: places near by, in the thing's own space"), a.add_argument("--do", default="all", choices=("all", "paint", "shots", "parts", "bare"), help="paint; shots: only from near by, on what is painted; parts: only where they are; bare: the light taken out"), a.add_argument("--keep", type=float, default=.375), a.add_argument("--card-gb", type=float, default=8)
     a = a.parse_args()
     who = tomllib.loads(a.words.read_text())
     shots = json.loads(a.shots.read_text()) if a.shots else {}
@@ -422,13 +422,13 @@ def main():
             thing = Thing(HERE / "glb" / f"{n}.glb", who[n].get("smooth", 40 if who[n]["kind"] == "animal" else 0))
             shutil.copy(ROOT / f"tmp/th/{n}.png", ROOT / "in" / f"{n}-first.png")
             p = Painter(comfy, n, who[n].get("called", who[n]["is"]), thing, folder, a.size, a.high, who[n].get("soft", 4.0 if who[n]["kind"] == "animal" else 1.0))
-            if a.do == "shots":
-                p.again()
+            if a.do in ("shots", "parts"):
+                p.again(near=a.do == "parts")
             else:
                 p.sheet(pairs(a.sheet), f"{n}-first.png")
                 for k, side in enumerate(pairs(a.sides)):
                     p.side(k, side)
-            for k, s in enumerate(shots.get(n, [])):
+            for k, s in enumerate(shots.get(n, []) if a.do != "parts" else []):
                 p.shot(k, onto.looking(s["eye"], s["to"], s["half"]), keep=a.keep)
             if a.do != "shots" and (words := who[n].get("parts", OF_KIND.get(who[n]["kind"]))):
                 p.parts(pairs(a.sheet), words)

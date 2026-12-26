@@ -33,7 +33,7 @@ is = "A wild brown rabbit sitting upright, ears up, mouth closed, seen three qua
 shot = "the head of a wild brown rabbit with its ears up, whiskers and one large dark eye"
 
 [wing]
-parts = ["the eyes", "the beak", "the legs and claws"]
+parts = ["the eyes", "the beak", "the legs and claws", "the long feathers of the wings and the tail"]
 called = "a sitting kingfisher"
 kind = "animal"
 style = "beast"
