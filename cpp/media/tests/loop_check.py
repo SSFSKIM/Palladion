@@ -659,7 +659,7 @@ def main() -> int:
         # What a daemon made is there for the next one, of whatever project, though it was killed at once. A Mac's system
         # keeps a program's by itself, and the CPU's driver keeps none.
         if sys.platform != "darwin":
-            took, files = [], lambda: {f: f.stat().st_size for f in (scratch / "user/palladion/pipelines").rglob("*.bin")}
+            took, files = [], lambda: {f: f.read_bytes() for f in (scratch / "user/palladion/pipelines").rglob("*.bin")}
             sound = True
             for turn in ("killed", "after"):
                 its, p, log = daemon(turn, PALLADION_CACHE_DIR=str(scratch / turn), XDG_CACHE_HOME=str(scratch / "user"))
@@ -674,13 +674,14 @@ def main() -> int:
                     p.kill()
                     p.wait()
                     left = files()
-                    cut = max(left, key=left.get, default=None)
+                    cut = max(left, key=lambda f: len(left[f]), default=None)
                     if cut:
-                        os.truncate(cut, left[cut] // 2)
+                        os.truncate(cut, len(left[cut]) // 2)
                 else:
                     def whole() -> bool:
                         now = files()
-                        return bool(left) and all(now.get(f) == n for f, n in left.items())
+                        # The driver's data for the one made anew may be a few bytes longer or shorter than before.
+                        return bool(left) and all(len(now[f]) > len(b) // 2 if f == cut else now[f] == b for f, b in left.items())
 
                     # The one cut short may be of no use to this picture: then it is made anew while nobody asks.
                     for _ in range(9000):
@@ -691,7 +692,7 @@ def main() -> int:
                     run("daemon", "stop", env=its)
                     sound &= not ends(p)
             if left or not sound:
-                hold(sound, f"a killed daemon leaves its {len(left)} pipelines, {sum(left.values()) / 1e6:.1f} MB, to the next one, which writes the one "
+                hold(sound, f"a killed daemon leaves its {len(left)} pipelines, {sum(map(len, left.values())) / 1e6:.1f} MB, to the next one, which writes the one "
                             f"cut short whole again: a first picture in {took[0]:.2f} s, then {took[1]:.2f}")
 
         # The ways a daemon ends, each with an encoder open where the device has one. `daemon stop` kills one that does not.
@@ -717,8 +718,10 @@ def main() -> int:
         bad.append(ends(p))
         during = True
         if encoder:  # the CPU takes longer over a chunk than `daemon stop` waits for one
+            # Long enough: an L4 that has its pipelines draws 440 such frames in 1.2 s.
+            longer = [b.beats("longer", [(1, 900), (2, 900)]) if x is packages["shapes"] else x for x in master]
             its, p, log = daemon("during")
-            client = subprocess.Popen([str(x) for x in (BIN / "palladion", *master, "--size", "3840x2160")], env=its,
+            client = subprocess.Popen([str(x) for x in (BIN / "palladion", *longer, "--size", "3840x2160")], env=its,
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             # What no frame asks for is made while nobody draws, so the log doesn't tell when this one does.
             while client.poll() is None and "palladiond: device: " not in log.read_text():
