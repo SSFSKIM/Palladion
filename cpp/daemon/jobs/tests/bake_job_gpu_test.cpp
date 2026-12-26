@@ -15,6 +15,8 @@ namespace {
 
 using namespace palladion::daemon::jobs::test;
 using palladion::eval::test::Flag;
+using palladion::eval::test::Package;
+using palladion::eval::test::Plume;
 using palladion::daemon::Waiting;
 using P = S::PropertyId;
 
@@ -28,7 +30,7 @@ struct Studio {
     fs::create_directories(daemon.roots.blobs);
   }
   std::array<std::uint8_t, 32> start() { return palladion::sim::Store{daemon.roots.blobs}.put(std::vector<std::uint8_t>(64, 1)); }
-  const W::BuildReply& build(Flag& f) {
+  const W::BuildReply& build(Package& f) {
     flatbuffers::FlatBufferBuilder b;
     b.Finish(W::CreateBuildRequestDirect(b, schema_id(), pkg.c_str(), 1));
     const auto* r = daemon.call<W::BuildReply>("build", b, {f.wire()});
@@ -41,17 +43,24 @@ struct Studio {
     b.Finish(W::CreateBakeRequestDirect(b, schema_id(), pkg.c_str(), hash.c_str(), until, seconds));
     return *daemon.call<W::BakeReply>("bake", b);
   }
-  /// The blobs that the package draws a flag from, in order.
-  std::vector<std::string> drawn(const Flag& f) {
+  std::array<std::uint8_t, 32> nothing() { return palladion::sim::Store{daemon.roots.blobs}.put(std::vector<std::uint8_t>(512, 1)); }
+  /// The blobs that the package draws a flag or a smoke from, in order.
+  std::vector<std::string> drawn(const Flag& f) { return drawn(f.cloth); }
+  std::vector<std::string> drawn(std::uint32_t node) {
     std::ifstream in(pkg, std::ios::binary);
     const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), {});
     ir::Diagnostics d;
     const auto c = ir::parse_container(bytes, ir::Verify::Full, d);
     std::vector<std::string> out;
-    for (const auto* s : *c->package()->composition()->nodes()->Get(f.cloth)->kind_as_Surface()->source_as_SampledMesh()->samples()) {
-      const auto* id = c->package()->blobs()->Get(s->points())->digest()->bytes();
+    const auto add = [&](std::uint32_t blob) {
+      const auto* id = c->package()->blobs()->Get(blob)->digest()->bytes();
       out.emplace_back(id->begin(), id->end());
-    }
+    };
+    const S::Node& n = *c->package()->composition()->nodes()->Get(node);
+    if (const S::Surface* f = n.kind_as_Surface())
+      for (const auto* s : *f->source_as_SampledMesh()->samples()) add(s->points());
+    else
+      for (const auto* s : *n.kind_as_Density()->gas()->samples()) add(s->bricks());
     return out;
   }
 };
@@ -171,6 +180,32 @@ TEST(BakeJob, AClothTornApartSaysWhenAndKeepsWhatWasSound) {
   EXPECT_NE(diagnostics(r.outcome()).find("Cloth could not be worked out from 0.20 s"), std::string::npos) << diagnostics(r.outcome());
   EXPECT_GE(r.bakes()->Get(0)->done(), 5u);
   EXPECT_EQ(s.build(flag).bakes()->Get(0)->done(), r.bakes()->Get(0)->done());
+}
+
+TEST(BakeJob, SmokeInPartsIsTheSmokeInOneGo) {
+  Studio whole;
+  Plume plume(whole.nothing(), 10, 4);
+  EXPECT_EQ(whole.build(plume).bakes()->Get(0)->of(), 11u);
+  const auto& all = whole.bake();
+  ASSERT_TRUE(all.outcome()->ok()) << diagnostics(all.outcome());
+  EXPECT_TRUE(all.whole()); EXPECT_EQ(all.worked_out(), 15u);
+  EXPECT_EQ(whole.build(plume).bakes()->Get(0)->done(), 11u);
+  const auto pictures = whole.drawn(plume.smoke);
+  EXPECT_EQ(std::set(pictures.begin(), pictures.end()).size(), 11u);
+
+  Studio parts;
+  parts.nothing();
+  std::uint32_t turns = 0;
+  for (bool done = false; !done && turns < 40; ++turns) {
+    parts.build(plume);
+    const auto& r = parts.bake(std::numeric_limits<std::int64_t>::max(), 1e-3 * (40 * turns + 1));
+    ASSERT_TRUE(r.outcome()->ok()) << diagnostics(r.outcome());
+    EXPECT_EQ(r.differed(), 0u);
+    done = r.whole();
+  }
+  EXPECT_GT(turns, 1u);
+  parts.build(plume);
+  EXPECT_EQ(parts.drawn(plume.smoke), pictures);
 }
 
 }  // namespace
