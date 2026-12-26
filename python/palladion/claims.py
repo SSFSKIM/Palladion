@@ -98,7 +98,7 @@ def of_columns(what: str, source, unit, columns: dict[str, int], plain: list[str
     if unit is not None and not isinstance(unit, dict):
         plain = plain or list(columns)
         if len(plain) != 1:
-            raise ValueError(f"{what}: unit={unit!r} is of one column, and these rows have {', '.join(plain)}: say which, "
+            raise ValueError(f"{what}: unit={unit!r} is of one column, and there are {', '.join(plain)}: say which, "
                              f"unit=dict({plain[0]}={unit!r})")
         unit = {plain[0]: unit}
     unit = dict(unit or {})
@@ -137,8 +137,8 @@ def _called(x) -> str:
 def claim(scene, says: str, kind: str, *, about=None, source=None, model=None, valid_for=None, outside=None, value=None,
           unit=None, checked=None, changed=None) -> None:
     """`Scene.claim`."""
+    from palladion.field import Column
     from palladion.rows import Rows, RowsColumn
-
 
     if not isinstance(says, str) or not says.strip():
         raise TypeError(f"claim({says!r}): first the sentence that a viewer would believe")
@@ -151,12 +151,15 @@ def claim(scene, says: str, kind: str, *, about=None, source=None, model=None, v
         if isinstance(x, RowsColumn):
             subjects.append((x.rows.table, x.column, _called(x.rows)))
             continue
+        if isinstance(x, Column):
+            subjects.append((x.of.node, x.index, _called(x.of)))
+            continue
         name = _called(x)
         if isinstance(x, Rows):
             x = x.table
         elif not hasattr(x, "submobjects") and getattr(x, "node", None) is None:
             raise TypeError(f"claim(..., about={x!r}): what shows it is something of the scene, a list of them, or a column of "
-                            'rows, rows["depth"]')
+                            'rows or of a field, rows["depth"]')
         subjects.append((x, WHOLE, name))
     changes = () if changed is None else (changed,) if isinstance(changed, str) else tuple(changed)
     words = {k: _words(v, f"claim(..., {k}=)") for k, v in dict(model=model, valid_for=valid_for, outside=outside, value=value,

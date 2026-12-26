@@ -496,8 +496,10 @@ struct NodePrep : SourcePrep {
     std::vector<std::pair<std::uint32_t, S::PropertyId>> look_of;
     // What its Geometry step follows: the rows, as another node's follows its shape (row_sources).
     std::vector<std::uint32_t> outputs;
-    std::int64_t sampled_until = 0;  // the last sample of a table that is read by the scene's own time
-    bool time = false;               // the rows change by themselves as time goes on
+    std::vector<std::uint32_t> tables;  // and where each of these stands along its samples: its SampleTime
+    bool time = false;                  // the time itself is in what works the rows out
+    std::uint32_t seen_from = kHere;    // as PaintPrep::seen_from, of where they stand
+    bool further_in = false;
   };
   std::shared_ptr<const CopiesPrep> copies;
   /// A Footage (package.fbs): its file and the names of its pictures. `own_clock`: it states no SampleTime, and its slot's
