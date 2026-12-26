@@ -73,7 +73,7 @@ _NOT_OF = {
         "power": _NO_UNITS, "illuminance": _NO_UNITS,
         "casts_shadows": f"a lamp without a size= lights drawings, which cast none. For solids, {_PANEL}"},
 }
-_UNITS = ("strength", "power", "illuminance")
+_UNITS = ("power", "illuminance")
 
 
 def _word(name: str, doc: str) -> property:
@@ -94,16 +94,16 @@ class Lamp(Dot):
     drawing. In a scene of both, a lamp that is added as well lights the drawing from where the camera sees it; one that is not
     stands in the picture, x to the right and y up. It is seen by what it lights alone: draw the flame yourself.
 
-    `strength=1` lights what it is aimed at, or else the middle of what the camera first sees, as a well exposed picture wants.
-    That is measured once, as the lamp comes on, each lamp by itself, and is a power from then on: a lamp that moves away
-    lights less, and a panel that grows lights about the same, more softly. `power=` in lumens (a panel) or `illuminance=` in
-    lux says it in units.
+    `strength` is how strongly it burns: 1 as it was made, 0 off. As it is made it lights what it is aimed at, or else the middle
+    of what the camera first sees, as a well exposed picture wants. That is measured once, as the lamp comes on, each lamp by
+    itself, and is a power from then on: a lamp that moves away lights less, and a panel that grows lights about the same, more
+    softly. `power=` in lumens (a panel) or `illuminance=` in lux says in units how it is made, and `strength` goes on top.
 
     What it lights casts shadows, the softer the larger the lamp is; `casts_shadows=False` leaves them out, for the whole film. A
     little light from all round, which `P.Scene(fill_light=0)` takes away, keeps them from being black.
 
     It is moved, coloured, faded, grouped and copied as a dot is, and its light goes with it. Every number is its own:
-    `lamp.strength = 2`, `lamp.set(size=(3, 1))`, `lamp.animate.set(strength=.5)`, `lamp.set(strength=1 + .1 * X.sin(9 * P.time()))`;
+    `lamp.strength = 2`, `lamp.set(size=(3, 1))`, `lamp.animate.set(strength=0)`, `lamp.set(strength=1 + .1 * X.sin(9 * P.time()))`;
     `lamp.strength` itself is a tracker. Its `direction` and `size` are those it lights with, however it was turned and sized
     before. What draws it with a place of its own, a `P.Layer` or a figure, turns and sizes that further."""
 
@@ -143,11 +143,10 @@ class Lamp(Dot):
             self._constant("angular_size", angular_size)
         if kind != "near":
             self._constant("casts_shadows", casts_shadows)
-        self._unit = next((u for u in _UNITS if u in said), "strength")
-        self._much = ValueTracker(_number(f"a lamp's {self._unit}", said.get(self._unit, 1.0)))
+        self._strength, self._unit = ValueTracker(_number("a lamp's strength", said.get("strength", 1.0))), None
         self._stands_at, self._shines_at = _Things(*([at] if follows else [])), _Things()
         lamp = self._lamp = FormLamp(far=self.far)
-        values = [self._much]
+        values = [self._strength]
         if kind == "near":
             self._front = ValueTracker(_number("how far a lamp is before the picture", 1.5 if front is None else front, None))
             self._reach = ValueTracker(0.0 if reach is None else _number("a lamp's reach", reach))
@@ -164,8 +163,11 @@ class Lamp(Dot):
                 for tracker, v in zip(self._aim, self._taken("aim", aim), strict=True):
                     tracker.set_value(v)
             values += [*self._sides, *self._aim]
-        lamp.gain = self._much.value * self.node.read("opacity") * self.node.read("visible") * self.node.read("stroke_opacity")
+        lamp.gain = self._shown(self._strength.value)
         self.node.add(lamp, *(v.node for v in values))
+        for unit in _UNITS:
+            if unit in said:
+                self._made_in(unit, *self._taken(unit, said[unit]))
         self.node._palladion_lamp = self
         self.node.in_space = kind == "panel"
         _MADE[0] = True
@@ -173,10 +175,25 @@ class Lamp(Dot):
     @staticmethod
     def _check_units(said) -> None:
         if len(two := [u for u in _UNITS if u in said]) > 1:
-            raise ValueError(f"{' and '.join(f'{u}=' for u in two)} each say how strong a lamp is: say one of them")
+            raise ValueError(f"{' and '.join(f'{u}=' for u in two)} each say how strong a lamp is made: say one of them. How strongly it "
+                             "burns, strength= says beside either")
+
+    def _shown(self, much):
+        """`much` light, as far as it shows and has not faded."""
+        return much * self.node.read("opacity") * self.node.read("visible") * self.node.read("stroke_opacity")
+
+    def _made_in(self, unit: str, much) -> None:
+        """Has it made so strong in lumens or in lux, of which its strength is a share."""
+        if self._unit is None:
+            self._much = ValueTracker(much)
+            self.node.add(self._much.node)
+        else:
+            self._much.set_value(much)
+        self._unit = unit
 
     # -- its words ---------------------------------------------------------------------------------------------------------
-    strength = _word("strength", "How strong it is, 1 a well exposed picture: a tracker. None where its light was said in units.")
+    strength = _word("strength", "How strongly it burns, a tracker: 1 as it was made, in units or, without any, for a well exposed "
+                                 "picture; 0 off.")
     power = _word("power", "A panel's light in lumens, a tracker, where it was said so; else None.")
     illuminance = _word("illuminance", "In lux what it gives a surface that faces it, a panel at what it is aimed at: a tracker, where it was "
                                        "said so; else None.")
@@ -197,7 +214,7 @@ class Lamp(Dot):
                 return "_mirrored" not in what
             return N.SUN_SIZE if v is None and self.far else v
         values = () if name == "aim" and not self.__dict__.get("_aimed") else self._values_of(name)
-        if name in _UNITS + ("front", "reach"):
+        if name in ("strength", *_UNITS, "front", "reach"):
             return values[0] if values else None
         now = [t.value for t in values]
         if name in ("direction", "size") and now:
@@ -232,8 +249,8 @@ class Lamp(Dot):
     def _values_of(self, name: str) -> tuple:
         """The trackers of a word: none where this lamp has no such word."""
         held = self.__dict__
-        values = ((held["_much"],) if name == held["_unit"] else () if name in _UNITS else
-                  (held["_" + name],) if "_" + name in held and name in ("front", "reach") else
+        values = ((held["_much"],) if name == held["_unit"] else
+                  (held["_" + name],) if "_" + name in held and name in ("strength", "front", "reach") else
                   held.get({"direction": "_toward", "size": "_sides", "aim": "_aim"}.get(name), ()))
         return tuple(self._vs.view(vars(t).get("_real", t)) for t in values) if is_view(self) else values
 
@@ -246,10 +263,11 @@ class Lamp(Dot):
         whole = is_view(self) or _IN_CALL and CALL.get() is not None
         if name in _UNITS and name != self._unit:
             if whole:
-                raise NotImplementedError(f"how strong this lamp is was said by {self._unit}=, and the film holds that: "
-                                          f"`lamp.animate.set({self._unit}=...)`. For {name}= say it where the lamp is made")
+                raise FilmHolds(f"this lamp was made {f'by {self._unit}=' if self._unit else 'without a unit'}, and the film holds that: "
+                                f"say {name}= where it is made. How strongly it burns from here on, `lamp.set(strength=...)` says")
             _guard_edit(self)
-            self._unit = name
+            self._made_in(name, *self._taken(name, value))
+            return
         if name == "aim" and value is None:
             if whole:
                 raise FilmHolds("a panel without an aim shines at the middle of what the camera first sees, from the first frame on: aim "
@@ -497,9 +515,11 @@ def stand(compiler) -> None:
         core.enroll((_outer(lamp.node, core.root) or [core.root])[-1])  # it may stand in what is not on the scene
         if lamp.far:
             lamp._lamp.translation = _unit([_now(t) for t in lamp._toward])
-        elif lamp._unit != "strength":
-            lamp._lamp.gain = lamp._lamp.base("gain") / (ONE if lamp._unit == "illuminance" else _flat_power(lamp))
-        for t in (*getattr(lamp, "_toward", ()), *getattr(lamp, "_sides", ()), *getattr(lamp, "_aim", ())):
+        if lamp._unit is not None:
+            much = lamp._shown(mul(_now(lamp._strength), lamp._much.value))
+            lamp._lamp.gain = much / (ONE if lamp._unit == "illuminance" else _flat_power(lamp))
+        burns = () if lamp._unit is None else (lamp._strength,)
+        for t in (*burns, *getattr(lamp, "_toward", ()), *getattr(lamp, "_sides", ()), *getattr(lamp, "_aim", ())):
             if t.node.parent is lamp.node:  # one that something reads comes back by itself
                 lamp.node.children.remove(t.node)
                 t.node.parent = None
@@ -577,6 +597,11 @@ def _own(node, prop: str) -> tuple:
 
 def _now(tracker):
     return _own(tracker.node, "value")[0]
+
+
+def _burns(lamp: Lamp):
+    """How strong it is, in its unit where it has one."""
+    return _now(lamp._strength) if lamp._unit is None else mul(_now(lamp._much), _now(lamp._strength))
 
 
 def _dot(a, b):
@@ -660,10 +685,10 @@ class _Place:
 
     def light(self) -> Light:
         lamp, (on, fades) = self.lamp, self._shown()
-        much = mul(_now(lamp._much), fades)
+        much = mul(_burns(lamp), fades)
         if lamp.far:
             out = Light(kind="directional", angular_size=lamp._angular_size, casts_shadows=lamp.casts_shadows)
-            out.illuminance = mul(much, ONE if lamp._unit == "strength" else 1.0)
+            out.illuminance = mul(much, ONE if lamp._unit is None else 1.0)
         else:
             sides, grown = [_now(t) for t in lamp._sides], self._larger()
             sides = [mul(v, grown) for v in sides]
@@ -672,7 +697,7 @@ class _Place:
             if not fixed:
                 out.scale = (*(X.maximum(v, 1e-4) for v in sides), 1.0)
             out.translation = tuple(self.at)
-            out.power = much if lamp._unit == "power" else mul(much, mul(ONE if lamp._unit == "strength" else 1.0, self._measured()))
+            out.power = much if lamp._unit == "power" else mul(much, mul(ONE if lamp._unit is None else 1.0, self._measured()))
         self._turn(out)
         if is_expr(on) or on != 1:
             out.visible = on
@@ -790,8 +815,8 @@ class _Eye:
                 k = self.half / (tan * (X.maximum(deep, 1e-3) if is_expr(deep) else max(deep, 1e-3)))
             out.translation = mul(k, _dot(v, self.right)), mul(k, _dot(v, self.up)), mul(k, add(deep, _dot(v, self.back)))
         on, fades = place._shown()
-        much = mul(mul(_now(lamp._much), fades), on)
-        out.gain = much if lamp._unit == "strength" else much / (ONE if lamp._unit == "illuminance" else mul(ONE, place._measured()))
+        much = mul(mul(_burns(lamp), fades), on)
+        out.gain = much if lamp._unit is None else much / (ONE if lamp._unit == "illuminance" else mul(ONE, place._measured()))
         self.root.add(out)
 
 
