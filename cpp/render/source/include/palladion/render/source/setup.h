@@ -79,8 +79,8 @@ std::shared_ptr<const graph::RegistrySnapshot> add_meter(const graph::RegistrySn
 std::shared_ptr<const graph::RegistrySnapshot> add_world(const graph::RegistrySnapshot&);
 
 // The registry with the nodes that a source with TodayRoots::two_views asks for (Parts::two_views). What the two have in
-// common they share, their compiled pipelines too.
-std::shared_ptr<const graph::RegistrySnapshot> add_two_views(const graph::RegistrySnapshot&);
+// common they share, their compiled pipelines too. `middle`: Parts::middle.
+std::shared_ptr<const graph::RegistrySnapshot> add_two_views(const graph::RegistrySnapshot&, bool middle = false);
 
 // A built-in preset on a device; `change` edits it first (its size, a program's own settings). The three below throw
 // std::runtime_error, by name, for what the device or the registry refuses.

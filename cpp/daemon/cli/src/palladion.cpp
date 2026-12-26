@@ -169,7 +169,8 @@ const char* kUsageText =
     "       [--shutter-steps N] plain steps, 1 to 8, for a certain number of them (over 180 degrees without an angle);\n"
     "       1: no blur. With neither, frames with 3D or a layer in the world have 180 degrees in a video of a master preset on Linux, no others\n"
     "       [--moving-places resting|full|none] whether the pixel at a bright edge in 3D is developed place by place: only where it\n"
-    "       moves by little (the default), everywhere (smoother streaks for finals, slower), or not at all\n";
+    "       moves by little (the default), everywhere (smoother streaks for finals, slower), or not at all\n"
+    "       [--blur-views two|one] how many views of a 3D scene it is made from (default: two); one is on trial\n";
 
 struct Usage : std::runtime_error {
   using std::runtime_error::runtime_error;
@@ -187,6 +188,7 @@ struct Args {
   std::uint32_t shutter_angle = 0, shutter_steps = 0;  // 0: not given
   std::string moving_places;  // empty: the preset's
   std::string edges;          // empty: a picture's or a video's (jobs.fbs)
+  std::string blur_views;     // empty: two
   bool reuse = true, entity = false, preset_given = false;
   double wait = 10;
   double every = 0;  // storyboard; 0: the frames the scene settles into
@@ -285,6 +287,10 @@ Args parse(int argc, char** argv) {
     else if (s == "--edges") {
       a.edges = value();
       if (!palladion::ir::edges_of(a.edges)) throw Usage("--edges takes one of " + std::string(palladion::ir::kEdgesNames) + ", got " + a.edges);
+    }
+    else if (s == "--blur-views") {
+      a.blur_views = value();
+      if (!palladion::ir::blur_views_of(a.blur_views)) throw Usage("--blur-views takes one of " + std::string(palladion::ir::kBlurViewsNames) + ", got " + a.blur_views);
     }
     else if (s == "--out") a.out = value();
     else if (s == "--blob-root") a.blob_root = value();
@@ -418,7 +424,7 @@ std::string write_json(const cli::json::Value& v) {
 
 flatbuffers::Offset<W::RenderSettings> settings(flatbuffers::FlatBufferBuilder& b, const Args& a) {
   return W::CreateRenderSettingsDirect(b, a.preset.c_str(), a.width, a.height, palladion::daemon::ipc::overlay_from_env().c_str(),
-                                       a.shutter_angle, a.shutter_steps, a.look.c_str(), nullptr, a.moving_places.c_str(), a.edges.c_str());
+                                       a.shutter_angle, a.shutter_steps, a.look.c_str(), nullptr, a.moving_places.c_str(), a.edges.c_str(), a.blur_views.c_str());
 }
 
 fs::path project_of(const fs::path& p) {
@@ -539,7 +545,7 @@ int chunks(cli::Client& c, const Args& a, const fs::path& cache_root) {
   }
   o.preset = a.preset, o.look = a.look, o.sink = a.sink, o.width = a.width, o.height = a.height;
   o.shutter_angle = a.shutter_angle, o.shutter_steps = a.shutter_steps, o.bits = a.bits;
-  o.output_transform = a.output_transform, o.moving_places = a.moving_places, o.edges = a.edges;
+  o.output_transform = a.output_transform, o.moving_places = a.moving_places, o.edges = a.edges, o.blur_views = a.blur_views;
   o.cache = a.cache, o.cache_write = a.cache_write;
   if (a.cache) o.store = cache_root / "chunks";
   o.out = fs::absolute(a.out).lexically_normal();
@@ -780,7 +786,7 @@ int main(int argc, char** argv) {
       m.build_id = a.expected_build;
       m.preset = a.preset, m.look = a.look, m.width = a.width, m.height = a.height;
       m.shutter_angle = a.shutter_angle, m.shutter_steps = a.shutter_steps, m.bits = a.bits;
-      m.output_transform = a.output_transform, m.moving_places = a.moving_places, m.edges = a.edges;
+      m.output_transform = a.output_transform, m.moving_places = a.moving_places, m.edges = a.edges, m.blur_views = a.blur_views;
       m.sink = a.sink, m.cache = a.cache, m.cache_write = a.cache_write;
       m.loudness = a.loudness, m.json = a.json, m.hold = a.hold;
       m.chunk_dirs = a.chunk_dirs, m.accepted_builds = a.accepted_builds;

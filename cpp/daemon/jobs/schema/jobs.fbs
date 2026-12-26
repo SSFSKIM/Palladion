@@ -49,6 +49,9 @@ table RenderSettings {
   // empty, a picture of a master preset has "every", and videos and all other pictures "samples": who looks at a film sees its own
   // edges. Vulkan's frame loop alone knows them.
   edges: string;
+  // From how many views of the scene motion blur in 3D is drawn, where it is not in plain steps (palladion/ir/look.h: "two",
+  // "one"); empty is two. A frame that has no single view is drawn as without this (render/view3d/shutter.h says which).
+  blur_views: string;
 }
 
 // A package by its file. `hash` as BuildReply.package_hash reports it.
