@@ -74,7 +74,7 @@ struct SkyFrame {
     uint by;          // the view's surfaces are those of every `by`th pixel each way
     uint carry;       // as `draws`: three rows a draw, which take a point of its to where it was in the view that `now` is of;
                       // 0: nothing has moved since
-    float fine;       // of four knots that differ by more, those between look for themselves
+    float fine;       // of four knots that differ by more, those between look for themselves; of a key view: the rays of a tile's own (alone)
     uint pad0;
     float3 glassLo;   // what everything translucent that is in the way lies within
     float pad1;
@@ -1360,13 +1360,15 @@ float3 openAt(bool all, Pixel x, int2 p, uint k) { return all ? 0.0 : openSky(su
 static const float kFull = .8;   // of the filter's window along a line pair: under it a surface asks for itself
 static const uint kCalm = 16u;   // rays that all agree are enough to ask no more
 
-void alone(bool all, uint2 id) {
-    if (any(id >= size())) return;
+// Which of its surfaces ask, 0 for one that doesn't.
+uint4 lonely(bool all, uint2 id) {
+    uint4 out = 0u;
+    if (any(id >= size())) return out;
     const int2 p = int2(id);
     const float2 wide = wideNear(p);
-    if (!any(wide > 0.0)) return;
+    if (!any(wide > 0.0)) return out;
     const Pixel x = pixelAt(p);
-    for (uint k = 0; k < x.count; ++k) {
+    for (uint k = 0; k < min(x.count, 4u); ++k) {
         const uint own = indexIn(x, k);
         const float asks = asksIn(all, p, own);
         if (asks >= 0.0) continue;
@@ -1402,23 +1404,40 @@ void alone(bool all, uint2 id) {
         if (!any(lone)) continue;
         // A floor seen flat has its neighbours along its rows, a leg along its columns: it goes on sharing that way.
         const bool row = ::all(part[0] >= .9 || !lone), column = ::all(part[1] >= .9 || !lone);
+        out[k] = k | (row ? 1u : column ? 2u : 3u) << 2 | 1u << 6;
+    }
+    return out;
+}
+// Where most of a tile's surfaces ask, as in grass and far leaves, one shows for a pixel or less and the eye has the mean of them:
+// those of a key view then send fewer rays each, by quarters, so that the tile sends no more than about SkyFrame::fine of them.
+// At an edge few ask, and send all.
+groupshared uint groupLone;
+void alone(bool all, uint2 id, uint at) {
+    if (at == 0u) groupLone = 0u;
+    GroupMemoryBarrierWithGroupSync();
+    const uint4 mine = lonely(all, id);
+    InterlockedAdd(groupLone, countbits(mine.x >> 6 | mine.y >> 6 << 1 | mine.z >> 6 << 2 | mine.w >> 6 << 3));
+    GroupMemoryBarrierWithGroupSync();
+    const uint quarters = all ? clamp(uint(4.0 * g.frame->fine / float(max(groupLone, 1u) * g.frame->own) + .5), 1u, 4u) : 4u;
+    for (uint k = 0; k < 4; ++k) {
+        if (mine[k] == 0u) continue;
         uint o;
         InterlockedAdd(g.own[kOwnCount], 1u, o);
         if (o >= g.frame->list) continue;
         if ((o & 63u) == 0u) InterlockedAdd(g.own[kBandSizes + 4u * min(o / (all ? kBand : kFrameBand), (all ? kBands : kFrameBands) - 1u)], 1u);
         g.own[kOwnHead + 2u * o] = id.x | id.y << 16;
-        g.own[kOwnHead + 2u * o + 1u] = k | (row ? 1u : column ? 2u : 3u) << 2;
+        g.own[kOwnHead + 2u * o + 1u] = mine[k] & 15u | (quarters - 1u) << 4;
     }
 }
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void csAloneAll(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
-    if (inList(group.x, kEdge, g.openB)) alone(true, tileAt(kEdge, group.x) * 8u + lane.xy);
+void csAloneAll(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : SV_GroupIndex) {
+    if (inList(group.x, kEdge, g.openB)) alone(true, tileAt(kEdge, group.x) * 8u + lane.xy, at);
 }
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void csAlone(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
-    if (inList(group.x, kEdge, g.openB)) alone(false, tileAt(kEdge, group.x) * 8u + lane.xy);
+void csAlone(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : SV_GroupIndex) {
+    if (inList(group.x, kEdge, g.openB)) alone(false, tileAt(kEdge, group.x) * 8u + lane.xy, at);
 }
 
 // Those that share on hold four sets of directions between them, the others all the same one: others would leave a pattern.
@@ -1428,10 +1447,12 @@ void own<let W : Ask>(uint id) {
     const uint at = g.own[kOwnHead + 2u * id], what = g.own[kOwnHead + 2u * id + 1u];
     const uint2 px = uint2(at & 0xffffu, at >> 16);
     const int2 p = int2(px);
-    const uint goes = what >> 2, set = goes == 1u ? px.x & 3u : goes == 2u ? px.y & 3u : 0u;
+    const uint goes = what >> 2 & 3u, quarters = (what >> 4 & 3u) + 1u, some = g.frame->own * quarters / 4u;
+    // By fewer rays neighbours ask in other directions, each by a set that is whole in itself.
+    const uint set = quarters < 4u ? (px.x + 2u * px.y & 3u) * 4u : goes == 1u ? px.x & 3u : goes == 2u ? px.y & 3u : 0u;
     const Surface s = surfaceIn(pixelAt(p), p, what & 3u);
     if (!s.lit) return;
-    Rays r = rayed(W, W == Ask::Moved && ofItsOwn(drawOf(s)), spotOf(px, s), 16u * set, g.frame->own);
+    Rays r = rayed(W, W == Ask::Moved && ofItsOwn(drawOf(s)), spotOf(px, s), 16u * set, some);
     r.sum.goes = goes;
     keepFound(workAt(p, s.index), r.sum);
 }
