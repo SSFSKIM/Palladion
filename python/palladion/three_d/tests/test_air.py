@@ -173,10 +173,10 @@ def test_what_has_no_glow_yet_says_so():
 
 
 def test_what_is_made_of_several_solids_glows_as_they_do():
-    vase = P.SolidOfRevolution(P.Polygon((0, 0, 0), (1, 0, 0), (1, 2, 0), (0, 2, 0)), glow=P.Glow(size=.2))
+    vase, other = (P.SolidOfRevolution(P.Polygon((0, 0, 0), (1, 0, 0), (1, 2, 0), (0, 2, 0)), glow=P.Glow(size=.2)) for _ in range(2))
     arrow = P.Arrow3D().set_glow()
     assert (len(packed(vase)), len(packed(arrow))) == (1, 2)
-    packed(vase, play=(vase.animate.set_glow(strength=2), vase.animate.set_glow(False)))
+    packed(other, play=(other.animate.set_glow(strength=2), other.animate.set_glow(False)))
     turned = P.ValueTracker(1.0)
     with pytest.raises(NotImplementedError, match="P.Halo"):
         P.SolidOfRevolution(P.Polygon((0, 0, 0), (1, 0, 0), (1, 2, 0), (0, 2, 0)), angle=turned.get_value()).set_glow()
