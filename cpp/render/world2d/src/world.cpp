@@ -288,8 +288,8 @@ void Maker::light(const Source& of, std::array<float, 2> cells, std::array<doubl
   lay(of, name, disc > kNoDisc ? 1 : 0, share, looks, wide);
 }
 
-/// The last record's lens copy `which` of two: `share` of what shows through the lens. `wide`: cells that a pixel's square
-/// stands for beside what the cells and the way between them spread.
+/// The last record's lens copy `which` of two: `share` of what shows through the lens. `pixel`: how many
+/// cells its square is wide and high; 1: the copy's own disc makes up for it.
 void Maker::lay(const Source& of, CopyName name, std::size_t which, double share, const Box& looks, std::array<double, 2> pixel) {
   const std::array<double, 2> wide{double(name.cell[0]), double(name.cell[1])};
   const Affine2d to_copy = after({1 / wide[0], 0, 0, -1 / wide[1], 0, 0}, of.back);
@@ -327,9 +327,8 @@ void Maker::lay(const Source& of, CopyName name, std::size_t which, double share
     r[word + COPY_FROM + i] = bits(.5 * (to_copy[i] + to_copy[i + 2]) + to_copy[i + 4] - double(all[i]) * COPY_PART * COPY_TILE);
   r[word + COPY_ACROSS] = across, r[word + COPY_ACROSS + 1] = down;
   r[word + COPY_SHARE] = bits(share);
-  // Between four cells a read spreads a square of one, a sixth; a kept picture's reads at rest what a square of `pixel` less
-  // 3/2 does with the cell's own (world_read.slang, layerIn), a twelfth of both.
-  const double more = std::max(pixel[0] * pixel[1] - 2.5, 0.);
+  // A pixel's square spreads a twelfth of its own; of that a cell has one part already, and a read between four has two.
+  const double more = std::max(pixel[0] * pixel[1] - 3, 0.);
   r[word + COPY_BESIDE] = bits(std::sqrt(more / 12)), r[word + COPY_LONG] = bits(more);
   r[WORLD_FLAGS] |= std::uint32_t(WORLD_IS_COPY) << which;
   part_words(word + COPY_PARTS, at);
@@ -412,7 +411,7 @@ void Maker::read(const Sight& at, double coarse) {
     const Affine2d to = after({k[0], 0, 0, -double(k[1]), 0, 0}, at.back);
     constexpr double kPart = LAYER_TILE * LAYER_PART;
     if (at.smeared)
-      light({content->hash, at.box, at.back, size, coarse, at.nears, true, rest, 1, 0, {}, more}, k, {std::max(2., double(k[0]) / size[0]), std::max(2., double(k[1]) / size[1])}, at.disc, at.looks);
+      light({content->hash, at.box, at.back, size, coarse, at.nears, true, rest, 1, 0, {}, more}, k, {double(k[0]) / size[0], double(k[1]) / size[1]}, at.disc, at.looks);
     else if (const auto in = range_of(mapped(to, at.looks), kPart)) {
       const Grid g = parts_in(parts, out.read, content->hash, at.box, k, *in);
       if (g.parts[0]) {
