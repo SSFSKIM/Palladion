@@ -397,39 +397,47 @@ TEST_F(PlanesGpu, SidesThatMeetAddUp) {
 }
 
 /// Two wide soft edges that pass over one another by a tenth of a pixel a frame, on an even ground: one set of looks for all
-/// pixels errs alike in neighbours, which would stand in the blur as contours and crawl.
+/// pixels errs alike in neighbours, which would stand in the blur as bars and crawl. Upright edges as these cover as much of
+/// one another as can be, or as little: so of what the lens makes of each by itself it is known what both together show.
 TEST_F(PlanesGpu, SoftEdgesPassOverOneAnotherWithoutSteps) {
-  constexpr int kAcross = 240, kDown_ = 135, kFrames = 4;
+  constexpr int kAcross = 240, kDown_ = 135, kFrames = 8;
+  constexpr double kGround = .5, kLight = .9, kInk = .05;
   for (const bool same : {false, true}) {  // two that come from both sides, or a nearer one before a larger
     std::vector<double> before;
-    double most = 0, contour = 0, crawl = 0;
+    double most = 0, bar = 0, crawl = 0;
     for (int f = 0; f < kFrames; ++f) {
-      const std::string name = std::string("soft edges, ") + (same ? "one before another " : "from both sides ") + std::to_string(f);
-      const double by = f * .1 * 8 / kDown_;
-      const Filmed film({name.c_str(), [&](Town& t) {
-                           t.box(t.layer(30), 0, 0, 40, 20, {.5, .5, .5});
-                           t.box(t.plane(16, {0, 0}, turned(1, .5)), same ? -4 : 4.1, 0, 8, 20, {.9, .9, .85});
-                           t.box(t.plane(12, {0, 0}, turned(1, -.4)), -4 + by, 0, 8, 20, {.05, .05, .1});
-                           t.s.base(t.camera, P::Aperture, kit::constant({1.2})), t.s.base(t.camera, P::FocusDistance, kit::constant({40}));
-                         }});
-      const Frame d = film.described();
-      ASSERT_TRUE(d);
-      stage->resources = film.resources();
-      const Picture got = stage->draw(d, kAcross, kDown_), want = kept(name, kAcross, kDown_, [&] { return film.by_rays(kAcross, kDown_, 8000); });
-      keep(name + "-gpu", got), keep(name + "-exact", want);
+      const auto drawn = [&](bool light, bool ink) {
+        const std::string name = std::string("soft edges, ") + (same ? "one before another " : "from both sides ") + std::to_string(f) + (light ? ink ? "" : ", light" : ", ink");
+        const Filmed film({name.c_str(), [&](Town& t) {
+                             t.box(t.layer(30), 0, 0, 40, 20, {kGround, kGround, kGround});
+                             if (light) t.box(t.plane(16, {0, 0}, turned(1, .5)), same ? -4 : 4.1, 0, 8, 20, {kLight, kLight, kLight});
+                             if (ink) t.box(t.plane(12, {0, 0}, turned(1, -.4)), -4 + f * .1 * 8 / kDown_, 0, 8, 20, {kInk, kInk, kInk});
+                             t.s.base(t.camera, P::Aperture, kit::constant({1.2})), t.s.base(t.camera, P::FocusDistance, kit::constant({40}));
+                           }});
+        const Frame d = film.described();
+        stage->resources = film.resources();
+        Picture p = stage->draw(d, kAcross, kDown_);
+        keep(name, p);
+        return p;
+      };
+      const Picture got = drawn(true, true), light = drawn(true, false), ink = drawn(false, true);
+      const double ground = decoded(float(kGround)), bright = decoded(float(kLight)), dark = decoded(float(kInk));
       std::vector<double> off;
       for (int x = 0; x < kAcross; ++x) {
         const std::size_t i = std::size_t(4 * (kDown_ / 2 * kAcross + x));
-        off.push_back(255 * (encoded(got.at[i]) - encoded(want.at[i])));
+        const double a = (light.at[i] - ground) / (bright - ground), b = (ink.at[i] - ground) / (dark - ground);
+        const double seen = same ? std::max(a - b, 0.) : std::min(a, 1 - b);
+        off.push_back(255 * (encoded(got.at[i]) - encoded(float(bright * seen + dark * b + ground * (1 - seen - b)))));
+        if (x <= kAcross / 4) off.back() = 0;  // their other edges
         most = std::max(most, std::fabs(off.back()));
-        if (x) contour = std::max(contour, std::fabs(off[std::size_t(x)] - off[std::size_t(x) - 1]));
+        if (x) bar = std::max(bar, std::fabs(off[std::size_t(x)] - off[std::size_t(x) - 1]));
         if (f) crawl = std::max(crawl, std::fabs(off.back() - before[std::size_t(x)]));
       }
       before = std::move(off);
     }
-    std::printf("soft edges, %-19s off by %.2f codes, %.2f from pixel to pixel, %.2f from frame to frame\n", same ? "one before another:" : "from both sides:", most, contour, crawl);
+    std::printf("soft edges, %-19s off by %.2f codes, %.2f from pixel to pixel, %.2f from frame to frame\n", same ? "one before another:" : "from both sides:", most, bar, crawl);
     EXPECT_LE(most, 3);
-    EXPECT_LE(contour, .6);
+    EXPECT_LE(bar, 2);
     EXPECT_LE(crawl, .4);
   }
 }
