@@ -50,8 +50,11 @@ struct ShapePush {
 
 struct Corner {
     float4 pos : SV_Position;
-    float4 from : FROM;
-    float4 to : TO;
+    // A thin face can cover a sample without covering the pixel centre. Extrapolating to the centre can put
+    // either end behind the camera and send a motion of thousands of pixels through the shutter's tile lists.
+    // Interpolate both ends at a covered place, still once per fragment.
+    centroid float4 from : FROM;
+    centroid float4 to : TO;
 #ifdef SHAPE_COPIES
     nointerpolation uint faces : FACES;  // the draw << 2 | whether its back faces are left out << 1 | its front faces
     nointerpolation uint thing : THING;  // thingOf
