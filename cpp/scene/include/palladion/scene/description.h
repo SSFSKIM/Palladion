@@ -607,6 +607,8 @@ struct Density {
   /// Of a Cloud: whether the frame's lamps, sky and fill light it, and `color` is what goes on at a throw of the light in it, 1 of a
   /// white one. shape[0] is how many pixels a line of sight stands for along a side, and shape[1] how much of its picture shows.
   bool lit = false;
+  /// And which of the frame's lamps do, a bit for each (as DrawLamps.lights, which a density has none of).
+  std::uint64_t lamps = ~std::uint64_t{0};
   /// Of a Shader: what draws it (ShaderPoint::AlongRay), and the box in its own space outside which it is nothing. shape[0] is
   /// how many pixels a line of sight stands for along a side, and `amount` how much of it there is, to 1.
   std::shared_ptr<const ShaderCall> shader;

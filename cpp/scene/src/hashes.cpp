@@ -231,7 +231,7 @@ namespace {
 void put_density(Encoder& e, const Density& d) {
   e.u8(std::uint8_t(d.kind)).u8(d.covers).u8(std::uint8_t(d.domain)).f32s(d.color).f32(d.amount).f32s(d.shape).count(d.pose);
   for (const Pose& p : d.pose) e.f32s(p.turn).raw(p.at.data(), sizeof p.at);
-  if (d.cloud) e.hash(d.cloud->hash).u8(d.lit);
+  if (d.cloud) e.hash(d.cloud->hash).u8(d.lit).u64(d.lamps);
   if (d.shader) e.hash(d.shader->hash).u8(d.boxed).f32s(d.low).f32s(d.high);
 }
 }  // namespace
@@ -247,7 +247,7 @@ Hash clouds_light_hash(const Scene3& s, std::size_t step) {
   for (const Density& d : s.densities) {
     if (d.kind != Density::Kind::Cloud || !d.lit) continue;
     const Pose& p = d.pose.size() == 1 ? d.pose[0] : d.pose.at(step);
-    e.hash(d.cloud->hash).f32s(d.color).f32(d.amount).f32s(p.turn).raw(p.at.data(), sizeof p.at);
+    e.hash(d.cloud->hash).u64(d.lamps).f32s(d.color).f32(d.amount).f32s(p.turn).raw(p.at.data(), sizeof p.at);
   }
   e.hash(light_step_hash(s, step));
   if (std::ranges::any_of(s.lamps, [](const Lamp& l) { return l.kind != schema::LightKind::Directional; })) e.raw(s.origin.data(), sizeof s.origin);  // its place is seen from there

@@ -17,7 +17,7 @@ struct Cloud {
     uint perRow;      // slices beside each other in the picture that holds the grid
     uint2 at;         // where they begin there
     float billows;    // of its billows, the largest heads that its form hasn't, a cell is so many long; 0: a cloud of soft balls
-    uint moods;       // 1: `mood` has something to say; 2: `moved` has; and four times how many cells of its shape a side are one of its light
+    uint moods;       // 1: `mood` has something to say; 2: `moved` has; and four times how many cells of its shape a side are one of its light, to 3
     float3 seed;
     float level;      // what light's 1 stands for; 0: no lamp lights it
     uint3 lit;        // the cells of its light's grid
@@ -26,7 +26,8 @@ struct Cloud {
     uint suns;        // reach: as many grids below each other, litRows apart
     uint litRows;
     float soft;       // over how many billows below its surface it comes to its whole thickness
-    uint pad0, pad1, pad2;
+    float floor;      // where all of it ends below, in cells
+    uint pad0, pad1;
 };
 struct SliceGrid {
     uint3 cells;
@@ -50,7 +51,7 @@ struct SliceGrid {
 };
 SliceGrid shapeGrid(Cloud c) { return {c.cells, c.perRow, c.at}; }
 SliceGrid lightGrid(Cloud c) { return {c.lit, c.litPerRow, c.litAt}; }
-float litCell(Cloud c) { return float(c.moods >> 2u); }
+float litCell(Cloud c) { return float(c.moods >> 2u & 3u); }
 float3 lightPlace(Cloud c, float3 g) { return (g - 0.5 * float3(c.cells)) / litCell(c) + 0.5 * float3(c.lit); }  // both grids have one middle
 float3 shapePlace(Cloud c, float3 l) { return (l - 0.5 * float3(c.lit)) * litCell(c) + 0.5 * float3(c.cells); }
 float3 cloudPlace(Cloud c, float3 world) { const float4 p = float4(world, 1.0); return float3(dot(c.own[0], p), dot(c.own[1], p), dot(c.own[2], p)); }
@@ -65,10 +66,12 @@ static const uint CLOUD_TILE = 128u, CLOUD_TILES_ACROSS = 16u, CLOUD_RIM = CLOUD
 static const float2 kCloudNoiseTexel = 1.0 / float2(float(CLOUD_RIM * CLOUD_TILES_ACROSS), float(2u * CLOUD_ROWS));
 static const float kHigh = 1.0, kLower = 0.88;  // how high the largest heads may stand, for their size; and each smaller size, of that
 static const float kHeadsMean = 0.51;  // of that, on the mean
-static const float kTornSoft = 8.0, kDownSoft = 2.2;  // over how much more depth it comes to its whole thickness where it is torn, and where it faces down
-static const float kFray = 0.22;       // in billows: how far the last unevenness goes, and five times as far in threads
-static const float kDownFray = 0.3;    // of that, and of the small heads, where it faces down
-static const float kFrayed = 3.0;      // the billows a tile of that is long
+static const float kTornSoft = 8.0, kDownSoft = 2.2;  // over how much more depth it comes to its whole thickness where it is torn, and at its base
+static const float kFray = 0.22;       // in billows: how far the last unevenness goes
+static const float kRagged = 1.5, kKept = 0.4;  // where it is torn, for the depth over which it gets thick: how deep holes go in, and what of that stands out as rags
+static const float kDownFray = 0.5;    // of the last unevenness and of the heads: how much there is at its base
+static const float kFrayed = 3.0, kRags = 27.0;  // the billows a tile of either is long
+static const float kLow = 4.0;         // and in billows: as high its base reaches
 static const float kFine = 0.05;       // in billows: there is nothing smaller
 static const float kFree = 0.35;       // of a way that the form or the noise says is far: how much of it is safe
 float2 cloudBillows(DescriptorHandle<Texture2D<float4>> noise, DescriptorHandle<SamplerState> linear, float3 p) {  // p in tiles
@@ -102,10 +105,12 @@ void cloudGrow(DescriptorHandle<Texture2D<float4>> noise, DescriptorHandle<Sampl
     const float3 now = normalize(out - slope);
     under *= max(dot(out, now), 0.5), out = now;
 }
-// A cloud's edge isn't of one kind. Where it grows (0) it is all round heads; where it has stopped it sinks into itself and gets
-// smooth and soft; and what is going (1) is threads.
-float cloudRound(float torn) { return 1.0 - smoothstep(0.0, 0.7, torn); }
-float cloudThreads(float torn) { return smoothstep(0.4, 1.0, torn); }
+// A cloud's edge isn't of one kind. Where it grows (0) it is all round heads; where it has stopped (1) it dries out: the air eats
+// holes into it, deeper the wider its edge is, until rags are left.
+float cloudRound(float torn) { return 1.0 - smoothstep(0.0, 0.45, torn); }
+float cloudThreads(float torn) { return smoothstep(0.1, 0.6, torn); }
+// How much of it is its base there, which is flat and dark: at such a height above where it ends, and as it faces down.
+float cloudBase(float billows, float facing) { return smoothstep(0.1, -0.6, facing) * (1.0 - smoothstep(0.5 * kLow, kLow, billows)); }
 // How much one sees of heads of a size, where what is `wide` is as small as one sees.
 float cloudSeen(float wide, float size) { return saturate(2.0 - 2.5 * wide / size); }
 struct CloudShapes {
@@ -133,7 +138,7 @@ struct CloudShapes {
             torn = lerp(m.x, m.z, t), thin = lerp(m.y, m.w, t), thin *= thin;
         }
         const float heads = kHigh * kLower * kLower * kLower * cloudRound(torn), threads = cloudThreads(torn);
-        const float most = c.soft * (1.0 + kTornSoft * torn * torn), eaten = (1.0 + 0.5 * kLower) * heads + kFray * lerp(1.0, 5.0, threads) + kDownSoft * most;
+        const float most = c.soft * (1.0 + kTornSoft * torn * torn), eaten = (1.0 + 0.5 * kLower) * heads + kFray * (1.0 - threads) + kDownSoft * most * (1.0 + kRagged * (1.0 - kKept) * threads);
         if (q > eaten) return float2(thin, (q - eaten) * kFree * billow);
         // The heads of the form get smaller ones on them. None stands farther out than the form.
         const float2 x = form.SampleLevel(linear, at + float2(one.x, 0.0), 0.0), y = form.SampleLevel(linear, at + float2(0.0, one.y), 0.0);
@@ -147,17 +152,19 @@ struct CloudShapes {
             p -= lerp(moved.SampleLevel(linear, of * one, 0.0).xyz, moved.SampleLevel(linear, next * one, 0.0).xyz, t);
         }
         p = p * c.billows + c.seed, wide *= c.billows;
-        const float down = smoothstep(0.1, -0.6, out.z), high = heads * lerp(1.0, kDownFray, down), one = cloudSeen(wide, 1.0), two = cloudSeen(wide, 0.5), last = cloudSeen(wide, 0.25);
+        const float down = cloudBase((g.z - c.floor) * c.billows, out.z), high = heads * lerp(1.0, kDownFray, down), one = cloudSeen(wide, 1.0), two = cloudSeen(wide, 0.5), last = cloudSeen(wide, 0.25);
         if (one > 0.0) cloudGrow(noise, linear, p, under, out, 1.0, high, 1.0, one, float3(0), 3u);
         else under -= (1.0 - kHeadsMean) * high;
         if (two > 0.0) cloudGrow(noise, linear, p, under, out, 0.5, kLower * high, 1.0, two, float3(0), 4u);
         else under -= 0.5 * (1.0 - kHeadsMean) * kLower * high;
-        const float soft = most * lerp(1.0, kDownSoft, down), fray = kFray * lerp(lerp(1.0, kDownFray, down), 5.0, threads);
+        const float soft = most * lerp(1.0, kDownSoft, down), uneven = kFray * lerp(1.0, kDownFray, down) * (1.0 - threads), ragged = kRagged * soft * threads;
+        const float fray = 0.5 * uneven + kKept * ragged;  // as far it may stand out
         if (under <= -fray) return float2(0.0, -(under + fray) * kFree * billow);
         if (last > 0.0) {
             const float2 b = cloudBillows(noise, linear, p / kFrayed);
-            under -= lerp(0.5 - b.x, b.y - 0.4, threads) * last * fray;
+            under -= (0.5 - b.x) * last * uneven + 0.3 * (b.y - kKept) * last * ragged;
         }
+        if (threads > 0.0) under -= 0.7 * (cloudBillows(noise, linear, p / kRags + float3(0.21, 0.43, 0.65)).y - kKept) * ragged;
         return float2(thin * smoothstep(0.0, soft, under), max(under - soft - fray, 0.0) * kFree * billow);
     }
 };
@@ -167,7 +174,9 @@ struct CloudShapes {
 static const float kNarrow = 0.93, kWide = 0.58, kBack = 25.0, kThrown = 0.84087;
 float3 cloudTaken(Cloud c) { return 1.0 - c.colour * kThrown; }  // what a line loses for each optical depth, if what goes on nearly as it came isn't lost
 
+static const float kRound = 0.6;  // what of the light that is thrown forward comes from farther round
 // The lamps, the sky and the fill as clouds have them, all in units of Cloud.level.
+static const uint kSuns = 2u;
 struct CloudLamps {
     float3 overhead; uint suns;
     float3 horizon; uint panels;
@@ -187,6 +196,13 @@ struct CloudLamps {
         return t * t * (3.0 - 2.0 * t);
     }
     float3 sky(float3 d) { return max((d.z > 0.0 ? lerp(horizon, overhead, d.z) : ground) + fill * (1.0 + 1.5 * dot(lean, d)), 0.0); }
+    // What a cloud's edge throws forward comes from about there: for one of what lies behind it, this much, as the sky is less
+    // or more light that way than all round it. By the sky's mean and its first moment, which a droplet hardly blurs.
+    float3 around(float3 d) {
+        const float3 mean = 0.25 * (horizon + overhead) + 0.5 * ground, rise = 0.25 * horizon + 0.5 * overhead - 0.75 * ground, from = sky(d);
+        const float3 wide = max(mean + rise * d.z + fill * (1.0 + 1.5 * dot(lean, d)), 0.0);
+        return lerp(1.0, clamp(wide / max(from, 1e-6), 0.0, 2.0), kRound);
+    }
 };
 // Where cloud_noise.slang's table has what a sun's light sends toward the eye: at an angle, by its cosine, and an optical depth.
 float2 cloudSentAt(float cosine, float depth) {

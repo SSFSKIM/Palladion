@@ -78,9 +78,8 @@ void shape_cpu(const CpuContext& c) {
   for (const auto& g : atlas.grids)
     for (const auto& b : g.cloud->balls) {
       const auto in = [&](std::size_t k) { return float((double(b.at[k]) - g.low[k]) / g.cell); };
-      const double radius = b.radius + g.grown * (1 - b.sheet), lump = g.cloud->lump;
-      const float lumps = b.lumps * (lump > 0 ? float(std::min(radius / lump, 1.)) : 1.f);  // a small ball has small ones, or it would fall to bits
-      const BallRecord r{{in(0), in(1), in(2)}, float(radius / g.cell), b.flat, lumps, b.torn, b.thin, b.sheet, {float(b.moved[0] / g.cell), float(b.moved[1] / g.cell), float(b.moved[2] / g.cell)}};
+      const double radius = b.radius + g.grown * (1 - b.sheet);
+      const BallRecord r{{in(0), in(1), in(2)}, float(radius / g.cell), b.flat, b.lumps, b.torn, b.thin, b.sheet, {float(b.moved[0] / g.cell), float(b.moved[1] / g.cell), float(b.moved[2] / g.cell)}};
       std::memcpy(to, &r, sizeof r), to += sizeof r;
     }
 }
@@ -106,8 +105,8 @@ struct CloudRecord {
   U moods;
   float seed[3], level;
   U lit[3], lit_per_row, lit_at[2], suns, lit_rows;
-  float soft;
-  U pad[3];
+  float soft, floor;
+  U pad[2];
 };
 static_assert(sizeof(CloudRecord) == 160);
 constexpr U kSuns = 2, kPanels = 4;
@@ -132,7 +131,7 @@ const scene::Pose& pose_at(const Density& d, U step) { return d.pose.size() == 1
 bool lights(const scene::Scene3& s) {
   return std::ranges::any_of(s.densities, [](const Density& d) { return d.kind == Density::Kind::Cloud && d.lit; });
 }
-// The lamps that clouds tell apart, by how much light they give; of more than there is room for the weakest are left out.
+// The lamps that light a cloud, by how much light they give; of more than there is room for the weakest are left out.
 // Suns first, and those past the second as panels very far away; a ball is one that shines every way, or within its cone.
 struct Chosen {
   std::vector<const scene::Lamp*> suns, panels;
@@ -143,13 +142,25 @@ Chosen chosen(const scene::Scene3& s, U step) {
     const auto& v = l->value.at(step);
     return std::max({v.color[0], v.color[1], v.color[2]}) * v.strength;
   };
+  std::uint64_t asked = 0;
+  for (const Density& d : s.densities)
+    if (d.kind == Density::Kind::Cloud && d.lit) asked |= d.lamps;
   for (const auto& l : s.lamps)
-    if (much(&l) > 0) (l.kind == schema::LightKind::Directional ? out.suns : out.panels).push_back(&l);
+    if (much(&l) > 0 && asked >> (&l - s.lamps.data()) & 1) (l.kind == schema::LightKind::Directional ? out.suns : out.panels).push_back(&l);
   const auto more = [&](const auto* a, const auto* b) { return much(a) > much(b); };
   std::ranges::stable_sort(out.suns, more), std::ranges::stable_sort(out.panels, more);
   for (std::size_t k = kSuns; k < out.suns.size(); ++k) out.panels.insert(out.panels.begin() + std::ptrdiff_t(k - kSuns), out.suns[k]);
   if (out.suns.size() > kSuns) out.suns.resize(kSuns);
   if (out.panels.size() > kPanels) out.panels.resize(kPanels);
+  return out;
+}
+// Those of them that are not a cloud's: a bit for each sun, and then for each panel.
+U not_its_own(const scene::Scene3& s, const Chosen& lamps, const Density& d) {
+  U out = 0;
+  const auto mark = [&](const auto& of, std::size_t first) {
+    for (std::size_t k = 0; k < of.size(); ++k) out |= U(~d.lamps >> (of[k] - s.lamps.data()) & 1) << (first + k);
+  };
+  mark(lamps.suns, 0), mark(lamps.panels, kSuns);
   return out;
 }
 // In a world that begins at `middle`, in units of what comes back: the brightest of them, so that halves hold all of it.
@@ -228,7 +239,7 @@ CloudRecord record_of(const Density& d, const CloudAtlas::Grid& g, const std::ar
     if (g.cloud->billow > 0) r.seed[k] = float(kHeads * r.seed[k] + g.low[k] / g.cloud->billow);  // the noise stands in the cloud's space, not in its grid
   }
   r.thick = d.amount, r.per_row = g.per_row, r.at[0] = g.x, r.at[1] = g.y;
-  if (g.cloud->billow > 0) r.billows = float(g.cell / g.cloud->billow), r.soft = std::max(g.cloud->soft / g.cloud->billow, kSoft), r.moods = g.cloud->torn > 0 || std::ranges::any_of(g.cloud->balls, [](const auto& b) { return b.torn > 0 || b.thin < 1; }), r.moods |= 2 * g.comes;
+  if (g.cloud->billow > 0) r.billows = float(g.cell / g.cloud->billow), r.soft = std::max(g.cloud->soft / g.cloud->billow, kSoft), r.floor = std::max(float((g.cloud->floor - g.low[2]) / g.cell), -1e4f), r.moods = g.cloud->torn > 0 || std::ranges::any_of(g.cloud->balls, [](const auto& b) { return b.torn > 0 || b.thin < 1; }), r.moods |= 2 * g.comes;
   if (lit) {
     std::ranges::copy(lit->cells, r.lit), r.moods |= 4 * lit->across;
     r.lit_per_row = lit->per_row, r.lit_at[0] = lit->x, r.lit_at[1] = lit->y, r.suns = all.suns, r.lit_rows = all.rows, r.level = 1;
@@ -307,6 +318,7 @@ void light_cpu(const CpuContext& c) {
   const std::array<double, 3> middle{first[0], first[1], first[2]};
   LightHead h{};
   put_lamps(scene, step, middle, h.lamps);
+  const Chosen lamps = chosen(scene, step);
   h.clouds = U(lights.grids.size());
   std::byte* to = c.stream[0].data();
   std::memcpy(to, &h, sizeof h), to += sizeof h;
@@ -316,7 +328,8 @@ void light_cpu(const CpuContext& c) {
     auto in = air_inverse(*f.source, d, step);
     for (auto& row : in)
       for (std::size_t j = 0; j < 3; ++j) row[3] += row[j] * (middle[j] - scene.origin[j]);
-    const CloudRecord r = record_of(d, atlas.grids[atlas.of[at]], in, lights, &g);
+    CloudRecord r = record_of(d, atlas.grids[atlas.of[at]], in, lights, &g);
+    r.moods |= not_its_own(scene, lamps, d) << 4;
     std::memcpy(to, &r, sizeof r), to += sizeof r;
   }
 }
@@ -534,10 +547,10 @@ CloudAtlas cloud_atlas(const scene::Scene3& s) {
       else for (const auto& b : d.cloud->balls) g.blend += .1 * b.radius / double(d.cloud->balls.size());
       const double rim = lump > 0 ? .6 * lump : g.blend;
       for (std::size_t k = 0; k < 3; ++k) lo[k] -= rim, hi[k] += rim;
-      lo[2] = std::min(std::max(lo[2], double(d.cloud->floor) - .15 * lump), hi[2] - g.blend);
+      lo[2] = std::min(std::max(lo[2], double(d.cloud->floor) - .3 * lump), hi[2] - g.blend);
     }
     if (d.cloud->ages)  // the same box at every age, so that the cells stay where they are
-      for (std::size_t k = 0; k < 3; ++k) lo[k] = k == 2 ? std::max(double(d.cloud->low[k]), double(d.cloud->floor) - .15 * lump) : d.cloud->low[k], hi[k] = d.cloud->high[k];
+      for (std::size_t k = 0; k < 3; ++k) lo[k] = k == 2 ? std::max(double(d.cloud->low[k]), double(d.cloud->floor) - .3 * lump) : d.cloud->low[k], hi[k] = d.cloud->high[k];
     const double longest = std::max({hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]});
     g.cell = lump > 0 ? std::max({kFinest * d.cloud->billow, std::cbrt((hi[0] - lo[0]) * (hi[1] - lo[1]) * (hi[2] - lo[2]) / kMostCells), longest / kLongest}) : std::clamp(least / 8, longest / kMostAlong, longest / 32);
     for (std::size_t k = 0; k < 3; ++k) {  // a cell around it that is empty

@@ -185,7 +185,7 @@ void csWalkBodies(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID, uint i :
         gap = false, before = now, last = s, s += ahead;
     }
     // Of what is behind it a part is thrown forward, and so still comes nearly from there: that is why a cloud's edge is soft.
-    const float3 through = behind > 0.0 ? max(exp(-deep) - exp(-gone), 0.0) * (h->behind == 1u ? behind * lamps->sky(toward) : gsPlain) : float3(0);
+    const float3 through = behind > 0.0 ? max(exp(-deep) - exp(-gone), 0.0) * (h->behind == 1u ? behind * lamps->sky(toward) : gsPlain) * lamps->around(toward) : float3(0);
     if (any(through > 0.0) && grown.a > 0.0)
         [ForceUnroll] for (int k = 0; k < 10; ++k) walk.place[k].grown.rgb += through * (walk.place[k].grown.a / grown.a);
     [ForceUnroll] for (int k = 0; k < 10; ++k) walk.place[k].grown *= h->shown;

@@ -100,7 +100,7 @@ struct Builder {
     float z = at.z + .25f * radius;
     V side{};
     for (bool last = false; !last;) {
-      const float k = unit((z - at.z) / std::max(top - at.z, 1e-6f)), now = radius * (.9f + .1f * std::sin(5 * k) + .2f * smooth(.5f, .9f, k)) * lot(.85f, 1.1f);
+      const float k = unit((z - at.z) / std::max(top - at.z, 1e-6f)), now = radius * (1.16f - .3f * k) * lot(.82f, 1.15f);
       last = z + now >= top * .97f;
       if (last) z = std::max(at.z + .1f * now, top - now);
       const V middle = V{at.x, at.y, z} + side + lean * (z - at.z), moved = (V{0, 0, 1} + lean) * up(z), stands = V{at.x, at.y, z} + side * l.wide + lean * (z - at.z) + moved;
@@ -215,8 +215,8 @@ NamedCloud made(const CloudWords& w, float age) {
   // Of its width. Through a droplet's cloud one sees some twenty metres: that is much of a heap a kilometre wide, whose edges
   // are soft and whose small heads the light goes through, and nothing of a mountain of cloud, which looks hard and white.
   const bool fair_one = w.kind == CloudWords::Kind::Cumulus;
-  c.lump = (fair_one ? .16f : .1f) * w.width, c.billow = c.lump / 8, c.soft = (fair_one ? .12f : .06f) * c.lump;
-  out.amount = (fair_one ? 250.f : w.kind == CloudWords::Kind::Congestus ? 1000.f : 1400.f) / w.width;
+  c.lump = (fair_one ? .16f : .1f) * w.width, c.billow = c.lump / 8, c.soft = (fair_one ? .07f : .05f) * c.lump;
+  out.amount = (fair_one ? 400.f : w.kind == CloudWords::Kind::Congestus ? 1000.f : 1400.f) / w.width;
   switch (w.kind) {
     case CloudWords::Kind::Cumulus: fair(b, w.width, w.height); break;
     case CloudWords::Kind::Congestus: towering(b, w.width, w.height, {}, 1); break;

@@ -138,13 +138,44 @@ TEST(SceneDensity, ACloudGrowsAndIsGone) {
   for (const auto& b : old[0].cloud->balls) thin += b.thin;
   EXPECT_LT(thin, .5 * thick);
   for (const auto& d : {young[0], grown[0], old[0]}) {
-    EXPECT_EQ(d.cloud->low, grown[0].cloud->low), EXPECT_EQ(d.cloud->high, grown[0].cloud->high);
+    EXPECT_EQ(d.cloud->low, grown[0].cloud->low);
+    EXPECT_EQ(d.cloud->high, grown[0].cloud->high);
     for (const auto& b : d.cloud->balls)
       for (std::size_t k = 0; k < 3; ++k) {
         const double reach = d.cloud->reach(b)[k == 2], slack = .1 * d.cloud->lump;
-        EXPECT_GE(b.at[k] - reach, d.cloud->low[k] - slack), EXPECT_LE(b.at[k] + reach, d.cloud->high[k] + slack);
+        EXPECT_GE(b.at[k] - reach, d.cloud->low[k] - slack);
+        EXPECT_LE(b.at[k] + reach, d.cloud->high[k] + slack);
       }
   }
+}
+
+// A lamp told what it lights leaves the clouds out that it isn't told of; one that is told nothing lights them all.
+TEST(SceneDensity, ALampLeavesACloudOut) {
+  Package s;
+  Spans span{s, {}};
+  s.base(s.camera(), P::Translation, constant({0, 0, 9}));
+  const auto cloud = [&] {
+    const auto i = s.density(Kind::Cloud, true);
+    s.pkg->composition->nodes[i]->kind.AsDensity()->cloud = std::make_unique<S::CloudWordsT>();
+    return i;
+  };
+  const auto one = cloud();
+  cloud();
+  s.light();
+  const auto rim = s.light();
+  auto things = std::make_unique<S::ThingsT>();
+  things->only = {one};
+  s.pkg->composition->nodes[rim]->kind.AsLight()->lights = std::move(things);
+  const Air a = air(s, span, 2);
+  ASSERT_TRUE(a.scene);
+  expect_same("a lamp for one cloud", *a.built);
+  Worker w(a.scene);
+  const auto d = described(w, 0);
+  const auto& got = d->scene3->densities;
+  ASSERT_EQ(got.size(), 2u);
+  ASSERT_EQ(d->scene3->lamps.size(), 2u);
+  EXPECT_EQ(got[0].lamps & 3, 3u);
+  EXPECT_EQ(got[1].lamps & 3, 1u);
 }
 
 }  // namespace

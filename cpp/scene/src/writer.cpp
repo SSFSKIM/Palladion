@@ -3466,6 +3466,8 @@ std::shared_ptr<const Scene3> Writer::tier1() {
     if (eval::FrameReach reach(e_, light.lamps); reach.asks()) {
       t.each_draw([&](std::uint32_t k, const Draw3& d) { reach.add(drawn_[k].node, d.domain == S::RadiometricDomain::SceneReferred, d.casts_shadows); });
       for (std::size_t c = 0; c < t.cards.size(); ++c) reach.add(cards3_[c].node, t.cards[c].domain == S::RadiometricDomain::SceneReferred, false);
+      for (std::size_t k = 0; k < airs3_.size(); ++k)
+        if (t.densities[k].lit) t.densities[k].lamps = reach.lights(airs3_[k]);
       reach.done();
       t.draw_lamps = std::move(reach.rows), t.lamps_of = std::move(reach.of);
     }

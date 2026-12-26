@@ -132,6 +132,8 @@ struct FrameReach {
   }
   /// Whether it has to be told anything.
   bool asks() const { return apart_; }
+  /// The lamps that light a node which is neither draw nor card.
+  std::uint64_t lights(std::uint32_t node) const { return sorts_[reach_.sort[node]].lights; }
   void add(std::uint32_t node, bool lit, bool casts) {
     ir::DrawLamps r = sorts_[reach_.sort[node]];
     if (!lit) r.lights = all_;

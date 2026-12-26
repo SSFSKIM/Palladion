@@ -70,6 +70,9 @@ Line lineOf(Cloud c, float3 p, float3 world, float cells, float most = 1e30) {
 // From a place on a line, `at` metres along it: how much farther nothing begins, in metres.
 float freeAlong(Cloud c, float3 p, Line l, float at) { return shapes().free(c, shapePlace(c, p + l.way * at)) / (litCell(c) * length(l.way)); }
 static const float kOpaque = 160.0;  // an optical depth behind which no sun is seen
+static const float kNever = 1e4;    // and that of a sun which is told to leave this cloud out
+// Whether the k-th lamp leaves a cloud out, which is then in nobody's way to it either: its suns' bits, then its panels'.
+bool leavesOut(Cloud c, uint k) { return (c.moods >> (4u + k) & 1u) != 0u; }
 float depthAlong(Cloud c, float3 p, Line l) {
     float sum = 0.0;
     [loop] for (float at = 0.5 * l.step; at < l.metres && sum * c.thick < kOpaque;) {
@@ -137,7 +140,7 @@ void csReach(uint3 t : SV_DispatchThreadID) {
     const float3 p = float3(t) + 0.5;
     const uint i = cell(c.lit, t);
     if (idle(c, t)) {
-        for (uint k = 0u; k < c.suns; ++k) reachOf(c, k)[i] = 0.0;
+        for (uint k = 0u; k < c.suns; ++k) reachOf(c, k)[i] = leavesOut(c, k) ? kNever : 0.0;
         return;
     }
     // Its place in the clouds' world, for the other clouds: the rows' inverse.
@@ -147,14 +150,18 @@ void csReach(uint3 t : SV_DispatchThreadID) {
     float3 panels = float3(0);
     for (uint n = 0u; n < c.suns + h->lamps.panels; ++n) {
         const bool sun = n < c.suns;
-        const uint k = sun ? n : n - c.suns;
+        const uint k = sun ? n : n - c.suns, bit = sun ? k : kSuns + k;
+        if (leavesOut(c, bit)) {
+            if (sun) reachOf(c, k)[i] = kNever;
+            continue;
+        }
         const float3 to = sun ? h->lamps.sunAt[k].xyz : h->lamps.panelAt[k].xyz - world;
         const float far = sun ? 1e30 : length(to);
         const float3 d = sun ? to : to / max(far, 1e-20);
         float depth = depthAlong(c, p, lineOf(c, p, d, 1.0, far));
         for (uint o = 0u; o < h->clouds; ++o) {
-            if (o == g.cloud) continue;
             const Cloud other = clouds()[o];
+            if (o == g.cloud || leavesOut(other, bit)) continue;
             const float3 there = lightPlace(other, cloudPlace(other, world)), way = cloudWay(other, d) / litCell(other), w = select(abs(way) < 1e-20, 1e-20, way);
             const float3 a = -there / w, b = (float3(other.lit) - there) / w, lo = min(a, b), hi = max(a, b);
             const float first = max(max(lo.x, max(lo.y, lo.z)), 0.0), last = min(min(hi.x, min(hi.y, hi.z)), far);

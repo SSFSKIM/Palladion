@@ -2,9 +2,8 @@
 // block of 8 x 8 x 8 cells, which first finds the balls that say anything about it.
 //
 // The surface is the balls' common one with heads on it (cloudGrow), the largest a lump wide, on those others half as wide, and
-// so on down to twice a billow, from where the walk goes on; lower where it faces down and where it has stopped growing, which
-// noise says, larger still, and more often low on it and in the wind's lee; and cut at one height, a little ragged, with a
-// round rim.
+// so on down to twice a billow, from where the walk goes on; lower at its base and where it has stopped growing, which noise
+// says, larger still, and more often low on it and in the wind's lee; and cut at one height, a little ragged, with a round rim.
 #include "cloud.slang"
 
 struct Ball {
@@ -37,6 +36,7 @@ struct Push {
 [[vk::push_constant]] ConstantBuffer<Push> g;
 
 static const float kNear = 0.3, kRise = 0.5, kTear = 1.3;  // over what part of a lump balls share a place; of a head's height, where the surface was; and how deep it is torn, in lumps
+static const float kStands = 1.5;  // a head of its whole height stands on what is so wide for its size
 static const uint kBlock = 8u, kThreads = kBlock * kBlock * kBlock, kMost = 1024u;
 groupshared uint gsCount;
 groupshared uint gsList[kMost];
@@ -47,7 +47,7 @@ static const float kShift = 4096.0;
 
 // What the balls say of a place: how far it is to the nearest, and to their common surface, which is round where they meet;
 // and what those near there are like. All that changes slowly, so it is asked for at every other corner of the cells.
-struct Said { float3 out; float away, common, sheet; float2 lumpsTorn; float thin; };  // out: from the surface, a unit long where all agree
+struct Said { float3 out; float away, common, sheet; float2 lumpsTorn; float thin, wide; };  // out: from the surface, a unit long where all agree
 static const uint kAcross = 5u, kSaid = kAcross * kAcross * (kAcross + 1u);
 groupshared Said gsSaid[kSaid];
 // Of a cloud that grows, how far its balls have come there: a way that is made of all of theirs, evenly, for the lumps, which then
@@ -58,7 +58,7 @@ Came mix(Came a, Came b, float t) { return {lerp(a.lumps, b.lumps, t), lerp(a.bi
 Said mix(Said a, Said b, float t) {
     Said o;
     o.away = lerp(a.away, b.away, t), o.common = lerp(a.common, b.common, t), o.out = lerp(a.out, b.out, t), o.sheet = lerp(a.sheet, b.sheet, t);
-    o.lumpsTorn = lerp(a.lumpsTorn, b.lumpsTorn, t), o.thin = lerp(a.thin, b.thin, t);
+    o.lumpsTorn = lerp(a.lumpsTorn, b.lumpsTorn, t), o.thin = lerp(a.thin, b.thin, t), o.wide = lerp(a.wide, b.wide, t);
     return o;
 }
 
@@ -73,17 +73,17 @@ float far(Ball b, float3 p, out float3 n) {  // about how far to its surface, an
 }
 Said said(Form h, float3 p, uint many, float width, float nearest) {
     Said o;
-    o.away = 1e30, o.common = o.sheet = o.thin = 0.0, o.lumpsTorn = float2(0), o.out = float3(0);
+    o.away = 1e30, o.common = o.sheet = o.thin = o.wide = 0.0, o.lumpsTorn = float2(0), o.out = float3(0);
     float all = 0.0;
     [loop] for (uint n = 0u; n < many; ++n) {
         const Ball b = g.balls[gsList[n]];
         float3 out;
         const float d = far(b, p, out), mine = exp((nearest - d) / width);
         o.away = min(o.away, d), o.common += exp((nearest - d) / h.blend);
-        all += mine, o.lumpsTorn += mine * float2(b.lumps, b.torn), o.thin += mine * b.thin, o.sheet += mine * b.sheet, o.out += mine * out;
+        all += mine, o.lumpsTorn += mine * float2(b.lumps, b.torn), o.thin += mine * b.thin, o.sheet += mine * b.sheet, o.wide += mine * b.radius, o.out += mine * out;
     }
     const float k = 1.0 / max(all, 1e-30);
-    o.lumpsTorn *= k, o.thin *= k, o.sheet *= k, o.out *= k, o.common = min(nearest - h.blend * log(max(o.common, 1e-30)), o.away);
+    o.lumpsTorn *= k, o.thin *= k, o.sheet *= k, o.wide *= k, o.out *= k, o.common = min(nearest - h.blend * log(max(o.common, 1e-30)), o.away);
     return o;
 }
 Came came(float3 p, uint many, float width, float nearest) {
@@ -123,12 +123,13 @@ Cell made(Form h, float3 p, Said o, float3 moved) {
                 const float3 drawn = at - float3(h.wind, 0.0) * (0.85 * dot(at.xy, h.wind));
                 a = lerp(a, cloudBillows(g.noise, g.linear, drawn * (1.6 * tile) + float3(0.4, 0.2, 0.9) + h.seed), o.sheet);
             }
-            const float much = o.lumpsTorn.x * lerp(0.25, 1.0, smoothstep(-0.6, 0.2, out.z)) * lerp(0.7, 1.1, grows);
+            const float much = o.lumpsTorn.x * lerp(1.0, 0.5, cloudBase(base / h.billow, out.z)) * lerp(0.7, 1.1, grows);
             const float3 drawn = float3(h.wind, 0.0) * sqrt(0.85 * o.sheet);
             float size = h.lump, heads = kHigh * much * cloudRound(torn);
+            // Heads wider than what they stand on would break it up.
             for (uint k = 0u; size > 1.5 * h.billow; ++k, size *= 0.5, heads *= kLower)
-                cloudGrow(g.noise, g.linear, at + h.seed * (size * float(CLOUD_HEADS)), under, out, size, heads, kRise, 1.0, drawn, k);
-            under += 0.5 * h.billow - a.y * cloudThreads(torn) * kTear * h.lump * much;  // the walk's heads take away
+                cloudGrow(g.noise, g.linear, at + h.seed * (size * float(CLOUD_HEADS)), under, out, size, heads * min(kStands * o.wide / size, 1.0), kRise, 1.0, drawn, k);
+            under += 0.5 * h.billow - a.y * cloudThreads(torn) * kTear * h.lump * much * min(o.wide / h.lump, 1.0);  // the walk's heads take away
             const float rim = 0.35 * h.lump;
             base = 1.4 * base + ((a.y - 0.5) + (wide.y - 0.5)) * 0.2 * h.lump;
             const float meet = max(rim - abs(under - base), 0.0) / rim;
