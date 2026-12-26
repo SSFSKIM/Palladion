@@ -39,6 +39,8 @@ LIES = {"in": 0.0, "before": 1.0, "behind": -1.0}
 LEVEL = .18
 #: How long a hand stays with what another has just taken from it, in seconds.
 PARTS_WITH = .08
+#: And how long one that has helped to hold something takes to its next place: until then it stays on it.
+LEAVES = .6
 #: How long one takes to close on a thing, and to open.
 CLOSES = .16
 #: How the hand of each kind of thing is held, the best word first: a stick, something small, a cup.
@@ -312,18 +314,19 @@ class DrawnHands(Hands):
         if not takes and not has:
             return base({t: Pose(says, of, figure) for t, says in plain.items()} if fresh else keys, start, overlap=overlap, begins=begins, **how)
         given = self._given_away(takes, has, when)
-        closes = self._closes(plain, takes, given, start, has)
-        begins = self._stays_until(plain, given, begins or {}) | closes
+        begins = self._stays_until(plain, given, begins or {})
+        closes = self._closes(plain, takes, given, start, has, begins)
+        begins |= closes
         stops = {(t, hand) for t, hand, _ in takes} | {*closes}
         through = lambda plain: base({t: Pose(says, of, figure) for t, says in plain.items()}, start, overlap=overlap, begins=begins, stops=stops, **how)  # noqa: E731
         steps = self._through_hands(plain, takes, start, through, self._lateness(plain, start, overlap), when)
         return through(plain) | steps
 
-    def _closes(self, plain: dict, takes: list, given: list, start: Mapping, has: Mapping) -> dict:
+    def _closes(self, plain: dict, takes: list, given: list, start: Mapping, has: Mapping, begins: dict) -> dict:
         """Has a hand whose drawings or fingers can close on what it takes, or helps another hold, just before it is there, and open as it lets go, unless a
         pose of the act says how it is held then. When these begin."""
         out = {}
-        for hand, of, t, lets in sorted(self._on_things(plain, takes, given, has), key=lambda e: e[2]):
+        for hand, of, t, lets in sorted(self._on_things(plain, takes, given, has, begins), key=lambda e: e[2]):
             if hand not in self._controls.drawings or (how := self._grip_for(hand, of)) is None:
                 continue
             said = sorted(u for u, says in plain.items() if any(c[0] == hand and isinstance(c[1], tuple) and c[1][0] in ("drawing", "along") for c in says))
@@ -338,8 +341,8 @@ class DrawnHands(Hands):
                 out |= {(lets + CLOSES, c): lets for c in how}
         return out
 
-    def _on_things(self, plain: Mapping, takes: list, given: list, has: Mapping) -> list:
-        """What each hand has or helps another to hold: `[(hand, the thing, when it is there, when it leaves it)]`."""
+    def _on_things(self, plain: Mapping, takes: list, given: list, has: Mapping, begins: dict) -> list:
+        """What each hand has or helps another to hold: `[(hand, the thing, when it is there, when it leaves it)]`. `begins` comes to have when."""
         out = []
         for t, hand, what in takes:
             if what is not None:
@@ -354,7 +357,10 @@ class DrawnHands(Hands):
                 if of is not None and (has.get(hand) is of or any(h == hand and what is not None and holding.held(what.of) is of for _, h, what in takes)):
                     of = None  # it has it itself
                 if helps is not None and of is not helps[0]:
-                    out.append((hand, *helps, last))
+                    leaves = begins.get((t, hand), begins.get(t, max(last, t - LEAVES)))
+                    out.append((hand, *helps, leaves))
+                    if leaves > last:  # and does not drift off it all the while
+                        begins.setdefault((t, hand), leaves)
                     helps = None
                 if of is not None and helps is None:
                     helps = of, t
@@ -492,7 +498,7 @@ class DrawnHands(Hands):
         if start is None:
             return super()._placed_whole(pose)
         self._says_all(plain, start, takes, has)
-        self._closes(plain, takes, [], start, has)
+        self._closes(plain, takes, [], start, has, {})
         steps = self._through_hands(plain, takes, start, lambda plain: self._at_once_through(plain, start), lambda hand, t: 0.0) if takes or has else {}
         return {**super()._placed_whole(Pose(plain[0.0], pose.of, pose.figure)), **{c: float(w.values[-1]) for c, w in steps.items()}}
 
