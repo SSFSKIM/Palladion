@@ -29,6 +29,7 @@
 // elsewhere. A pixel's rays are the same wherever the camera stands still. Each has a moment of the shutter to itself.
 #define VIEW_AROUND
 #include "scene_types.slang"
+#include "common/palladion/even_numbers.slang"
 #include "half16.slang"
 #define SHADED g.shaded
 #include "shade.slang"
@@ -66,7 +67,7 @@ struct MirrorFrame {
     uint times;        // how often such a one stands in the list at most, by how many times that it is off
     uint set;          // which place in the row of rays' numbers the frame's begin at
     uint overs;        // passes of csOver
-    uint turn;         // which of kTurns even sets of numbers beside one another
+    uint turn;         // which set of numbers: one after another those that are read together have others
     uint records;      // MirrorTable's
     float turns;       // csOver takes a neighbour whose normal differs by less than this much of the lobe's width
     float found;       // csFind a pixel of a record, whose way differs by less than so much of it
@@ -302,27 +303,17 @@ uint momentOf(uint n) {
     for (n %= max(countbits(all), 1u); n != 0u; --n) all &= all - 1u;
     return all & (0u - all);
 }
-// A ray's numbers, by its place in one long row in which those that follow one another lie evenly, any so many of them. The
-// pixels stand in that row as they do in Morton's order: 4 x 4 of them, 8 x 8 and so on are an even set each, and another.
+// A ray's numbers, by its place in one long row in which those that follow one another lie evenly, 2^k of them from a multiple of that
+// on. The pixels stand in that row as they do in Morton's order: 2 x 2 of them, 4 x 4 and so on are an even set each, for each choice.
 struct Numbers {
-    uint i, pair;
+    uint i, seed, pair;
     [mutating] float2 next() {
-        static const uint2 kBy[8] = { uint2(3242174889u, 2447445415u), uint2(3518319155u, 2882110345u), uint2(2654435769u, 1779033705u), uint2(3144134279u, 1013904243u),
-                                      uint2(2773480763u, 1359893121u), uint2(2600822925u, 528734637u), uint2(1541459225u, 3418070367u), uint2(1654270251u, 2438529371u) };
-        const uint k = pair & 7u, turn = pair >> 3;
-        const uint2 v = i * (turn == 0u ? kBy[k] : kBy[k].yx * (2u * turn + 1u)) + uint2(0x9e3779b9u, 0x7f4a7c15u) * (pair + 1u);
-        ++pair;
-        return float2(v >> 8) * (1.0 / 16777216.0);
+        EvenNumbers of = { i, seed };
+        return of.pair(pair++);
     }
 };
-// Another number for each, none twice. Beside one another the numbers of a set that is taken in steps may be all but the same in one of
-// its pairs: a step times that pair's constant is then nearly whole.
-uint scattered(uint v) {
-    v = (v ^ v >> 16) * 0x7feb352du, v = (v ^ v >> 15) * 0x846ca68bu;
-    return v ^ v >> 16;
-}
 uint spreadBits(uint v) {
-    v = (v | v << 4) & 0x0f0f0f0fu, v = (v | v << 2) & 0x33333333u;
+    v = (v | v << 8) & 0x00ff00ffu, v = (v | v << 4) & 0x0f0f0f0fu, v = (v | v << 2) & 0x33333333u;
     return (v | v << 1) & 0x55555555u;
 }
 
@@ -543,7 +534,7 @@ static const uint kProbes = 4u;
 uint probesOf(float width, float first) { return alone(width) ? uint(1.5 + float(g.frame->probes - 1u) * saturate(4.0 * first)) : 1u; }
 // The `k`th of the numbers that lie evenly for one ray.
 Numbers probe(Numbers u, uint k) {
-    Numbers o = { scattered(u.i) * kProbes + k, u.pair };
+    Numbers o = { u.i * kProbes + k, u.seed, u.pair };
     return o;
 }
 // lampOpen by `probes` rays.
@@ -759,15 +750,14 @@ void hear(inout Heard o, GlintLight c, float3 way, float far, float3 share, floa
     const float sends = weight * dot(share * sent, float3(1.0 / 3.0)), close = 1.0 / max(far, 1e-3);
     o.sends += sends, o.sendsClose += sends * close, o.close += weight * close;
 }
-// The `i`th ray of a surface of pixel `p`. A pixel's numbers of the kTurns sets lie beside one another, so that those that are read
-// together are an even set too.
-static const uint kTurns = 5u;
+// The `i`th ray of a surface of pixel `p`.
 Ray rayFor(Asking v, Mirrors m, uint2 p, uint i) {
     Ray o = (Ray)0;
     // The first rays are one row, by pixels; the further ones another, 64 of a pixel's after another, or in a view as many as it has.
-    const uint turn = spreadBits(p.x & 255u) | spreadBits(p.y & 255u) << 1, first = g.frame->first;
-    Numbers u = { (i < first ? turn * first + i : (1u << 24) + turn * (g.frame->records != 0u ? g.frame->mine : 64u) + i - first) * kTurns + g.frame->turn + g.frame->set * 0x1f35a7u, 0u };
-    const uint moment = v.moves ? g.frame->alone : momentOf(u.i * 5u);
+    const uint turn = spreadBits(p.x) | spreadBits(p.y) << 1, first = g.frame->first;
+    const uint at = i < first ? turn * first + i : turn * (g.frame->records != 0u ? g.frame->mine : 64u) + i - first;
+    Numbers u = { at, seedOf(g.frame->set, 2u * g.frame->turn + (i < first ? 0u : 1u)), 0u };
+    const uint moment = v.moves ? g.frame->alone : momentOf(at * 5u + g.frame->turn);
     float3 way, share, sent = 0.0;
     const float2 lobe = u.next(), place = u.next() - .5;
     if (!wayOf(m, v.s, lobe, way, share, o.density)) {
@@ -780,8 +770,6 @@ Ray rayFor(Asking v, Mirrors m, uint2 p, uint i) {
     // On a side seen flatly a pixel reaches far, and past the edge of a thin one that place lies in what stands beside it: what is
     // met as near as that is asked for from the pixel's own place.
     if (hit.far * hit.far < dot(aside, aside)) from = v.at, hit = hitOf(from, way, moment, v.s.width);
-    // What it meets is lit by chance of its own: only a surface's further rays are an even set there, and not those of the next pixel.
-    if (i >= first) u.i = (scattered(turn) * 64u + i - first) * kTurns + g.frame->turn + g.frame->set * 0x1f35a7u;
     if (g.frame->steps != 0u && hit.far < 1e6) sent = sentBy(hit, from, way, v.s.width, share, moment, u);
     o.way = octahedral(way, 16), o.far = packHalf2(min(hit.far, 6e4), hit.through);
     o.sent = sharedExponent(sent);
