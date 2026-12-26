@@ -10,6 +10,7 @@
 #include <thread>
 
 #include "palladion/eval/expr_program.h"
+#include "palladion/eval/fields.h"
 #include "palladion/eval/finish.h"
 #include "palladion/eval/inside.h"
 #include "palladion/eval/reads.h"
@@ -300,6 +301,46 @@ eval::PackageResources resources_of(const ir::Container& package) {
   return {.bytes = [&package](std::uint32_t r) { return package.resource(r); }, .count = std::uint32_t(package.resources.size())};
 }
 
+/// A package's graph in which each number that a shader makes is one that is known: its grid holds this instant's.
+struct GridsMade {
+  eval::Graph graph;
+  std::vector<eval::NodeFacts> facts;
+  template <class Numbers>  // of a field's node and its column
+  GridsMade(const eval::Graph& from, const schema::ScenePackage& package, Numbers&& numbers) : graph(from) {
+    const auto& nodes = *package.composition()->nodes();
+    std::map<std::pair<std::uint32_t, std::uint32_t>, std::shared_ptr<const eval::GridField>> grids;
+    for (auto& [index, reading] : graph.fields) {
+      if (!reading || !reading->field->made(reading->column)) continue;
+      const std::uint32_t node = package.composition()->column_reads()->Get(index)->table();
+      std::shared_ptr<const eval::GridField>& grid = grids[{node, reading->column}];
+      if (!grid) {
+        const schema::SampledField& field = *nodes.Get(node)->kind_as_SampledField();
+        schema::ColumnDataT data;
+        data.doubles = *numbers(node, reading->column);
+        flatbuffers::FlatBufferBuilder of_data, of_field;
+        of_data.Finish(schema::ColumnData::Pack(of_data, &data));
+        schema::SampledFieldT still;
+        for (const schema::FieldAxis* a : *field.axes()) still.axes.emplace_back(a->UnPack());
+        auto& c = still.columns.emplace_back(field.columns()->Get(reading->column)->UnPack());
+        c->source = schema::ColumnSource::Constant, c->maker = 0xFFFFFFFFu, c->least.clear(), c->greatest.clear();
+        c->data = std::make_unique<schema::ResourceRef>(0);
+        of_field.Finish(schema::SampledField::Pack(of_field, &still));
+        struct Held {
+          flatbuffers::DetachedBuffer data, field;
+          std::optional<eval::GridField> grid;
+        };
+        auto held = std::make_shared<Held>(Held{of_data.Release(), of_field.Release(), {}});
+        held->grid.emplace(*flatbuffers::GetRoot<schema::SampledField>(held->field.data()), eval::PackageResources{.bytes = [&d = held->data](std::uint32_t) { return std::span<const std::uint8_t>(d.data(), d.size()); }, .count = 1});
+        grid = std::shared_ptr<const eval::GridField>(held, &*held->grid);
+      }
+      reading = std::make_shared<const eval::FieldReading>(eval::FieldReading{grid, 0, reading->component});
+    }
+    std::string error;
+    facts = eval::validate(graph, error);
+    if (!error.empty()) throw std::runtime_error(error);
+  }
+};
+
 /// The package's shaders, with the values that `nodes` gives them at an instant.
 struct Shaders {
   struct Kept {
@@ -311,6 +352,7 @@ struct Shaders {
       std::shared_ptr<const Numbers> texture;
     };
     std::map<std::uint32_t, Made> made;  // by node, as at the last instant read
+    std::map<std::pair<std::uint32_t, std::uint32_t>, std::pair<std::shared_ptr<const Numbers>, std::shared_ptr<const std::vector<double>>>> made_numbers;  // of a field's column: its texture as numbers
     std::map<ir::Hash, std::shared_ptr<const Numbers>> numbers;
   };
   const schema::ScenePackage& package;
@@ -447,12 +489,29 @@ struct Shaders {
     return at.texture;
   }
 
+  /// What a shader makes of a column of `node`, a SampledField, at this instant: its numbers row after row, each held to what the column says
+  /// that it lies between.
+  std::shared_ptr<const std::vector<double>> made_numbers(std::uint32_t node, std::uint32_t column) {
+    const schema::SampledField& field = *package.composition()->nodes()->Get(node)->kind_as_SampledField();
+    const schema::Column& c = *field.columns()->Get(column);
+    const std::shared_ptr<const Numbers> texture = made(c.maker());
+    auto& [of, numbers] = kept.made_numbers[{node, column}];
+    if (of == texture) return numbers;
+    const std::size_t width = c.width(), places = std::size_t(texture->width) * texture->height;
+    std::size_t grid = 1;
+    for (const schema::FieldAxis* a : *field.axes()) grid *= a->count();
+    if (places != grid || texture->channels < width || texture->whole) throw std::runtime_error("numbers on a grid that a shader makes in another form than the grid's");
+    auto out = std::make_shared<std::vector<double>>();
+    for (std::size_t k = 0; k < places; ++k)
+      for (std::size_t j = 0; j < width; ++j)
+        out->push_back(std::clamp(double(std::bit_cast<float>(texture->words[k * texture->channels + j])), c.least()->Get(std::uint32_t(j)), c.greatest()->Get(std::uint32_t(j))));
+    of = texture, numbers = std::move(out);
+    return numbers;
+  }
+
   /// A column of `node`, a SampledField, at the moment that its SampleTime says.
   std::shared_ptr<const Grid> grid(std::uint32_t node, std::uint32_t column) {
     const schema::SampledField& field = *package.composition()->nodes()->Get(node)->kind_as_SampledField();
-    if (field.columns()->Get(column)->source() == schema::ColumnSource::Made) throw Refused("a shader that reads numbers on a grid that a shader makes");
-    std::shared_ptr<const eval::RowTable>& table = kept.grids[node];
-    if (!table) table = std::make_shared<const eval::RowTable>(field, resources_of(container));
     const schema::Column& c = *field.columns()->Get(column);
     auto out = std::make_shared<Grid>();
     for (const schema::FieldAxis* a : *field.axes())
@@ -465,6 +524,12 @@ struct Shaders {
       case schema::ColumnKind::Light: out->weighed = c.width() == 4; break;
       default: throw Refused("numbers on a grid of a kind this renderer does not know");
     }
+    if (c.source() == schema::ColumnSource::Made) {
+      out->now = [numbers = made_numbers(node, column)](std::size_t i) { return (*numbers)[i]; };
+      return out;
+    }
+    std::shared_ptr<const eval::RowTable>& table = kept.grids[node];
+    if (!table) table = std::make_shared<const eval::RowTable>(field, resources_of(container));
     const auto of = [&](std::uint32_t which, std::uint32_t k) -> Grid::Of { return [table, v = table->sample(which, k)](std::size_t i) { return v[i]; }; };
     const bool sampled = table->sampled(column);
     const eval::RowTable::Moment moment = sampled ? table->after(nodes[node][PropertyId::SampleTime][0]) : eval::RowTable::Moment{};
@@ -901,6 +966,7 @@ struct Reader::Kept {
     std::shared_ptr<const Formula> formula;  // also where the shape is the package's grid
     Cells cells;
     double departure = 0;
+    std::vector<std::shared_ptr<const void>> made;  // the numbers that shaders made for it
   };
   eval::EvaluatedScene held;
   std::map<std::int64_t, eval::EvaluatedScene> moments;  // of the frame's shutter, which held lines are asked at
@@ -1276,12 +1342,6 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         const bool formula = e.geometry.kind == eval::NodeGeometry::Kind::Kernel, moving = e.geometry.kind == eval::NodeGeometry::Kind::Shape;
         if (moving && below[i].copies != ~0u) not_drawn("copies of a mesh whose points move");
         if (!formula && !moving && e.geometry.kind != eval::NodeGeometry::Kind::Mesh) not_drawn("surface of a kind this renderer does not know");
-        if (const schema::ParametricSurface* p = surface.source_as_ParametricSurface(); formula && p) {
-          if (!kept_->graph) kept_->open(package);
-          const auto made = [&](std::uint32_t k) { return k < kept_->facts.size() && kept_->facts[k].made; };
-          if (made(p->x()) || made(p->y()) || made(p->z()) || (surface.color_by() && surface.color_by()->value() == schema::SurfaceValue::Formula && made(surface.color_by()->formula())))
-            not_drawn("surface whose formula reads numbers that a shader makes");
-        }
         if (moving && !cut_by[i].empty()) not_drawn("mesh whose points move that a cutter cuts open");
         // Where a point of it lay at rest is said nowhere, which such a material may ask.
         if (moving && surface.shader() < nodes.size() && nodes.Get(surface.shader())->kind_as_Shader() && nodes.Get(surface.shader())->kind_as_Shader()->point() == schema::ShaderPoint::Matter)
@@ -1795,9 +1855,26 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     const schema::ColorBy* by = surface.color_by();
     if (!kept_->graph) kept_->open(package);
     const bool numbered = by && by->value() == schema::SurfaceValue::Formula;
+    std::vector<std::uint32_t> outputs{p.x(), p.y(), p.z()};
+    if (numbered) outputs.push_back(by->formula());
+    // Of numbers that a shader makes, those of this instant stand in their place.
+    const bool reads_made = std::ranges::any_of(outputs, [&](std::uint32_t k) { return kept_->facts[k].made; });
+    std::vector<std::shared_ptr<const void>> made;
+    const eval::Graph* graph = &*kept_->graph;
+    std::span<const eval::NodeFacts> facts = kept_->facts;
+    std::optional<GridsMade> grids;
+    if (reads_made) try {
+        Shaders shaders{*package.package(), now.nodes, package, kept_->shaders, kept_->images, out.shaders, choices.threads};
+        grids.emplace(*kept_->graph, *package.package(), [&](std::uint32_t field, std::uint32_t column) { return made.emplace_back(shaders.made_numbers(field, column)), shaders.made_numbers(field, column); });
+        graph = &grids->graph, facts = grids->facts;
+      } catch (const Refused& e) {
+        out.undrawn[e.what()].push_back(world.bodies[at].name);
+        world.bodies[at].shape = std::make_shared<Shape>();
+        continue;
+      }
     Reader::Kept::Traced& kept = kept_->formulas[node];
     std::vector<double> inputs = evaluator.surface_inputs(node, now);
-    if (kept.shape && inputs == kept.inputs && !(numbered && (kept_->facts[by->formula()].has_time || kept_->facts[by->formula()].has_read))) {
+    if (kept.shape && inputs == kept.inputs && made == kept.made && !(numbered && (kept_->facts[by->formula()].has_time || kept_->facts[by->formula()].has_read))) {
       // The same surface, but perhaps larger or nearer than when it was cut.
       const double off = departure(p, *(kept.shape->formula ? kept.shape->formula : kept.formula), world.bodies[at].place, world.camera, choices, kept.cells).most();
       if (choices.grid || off <= std::max(kDeparture, kept.departure)) {
@@ -1806,10 +1883,8 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         continue;
       }
     }
-    std::vector<std::uint32_t> outputs{p.x(), p.y(), p.z()};
-    if (numbered) outputs.push_back(by->formula());
     std::string error;
-    auto program = eval::Program::compile(*kept_->graph, outputs, 2, error, kept_->facts);
+    auto program = eval::Program::compile(*graph, outputs, 2, error, facts);
     if (!program) throw std::runtime_error(world.bodies[at].name + ": " + error);
     auto shape = std::make_shared<Shape>();
     shape->formula = std::make_shared<Expression>(std::move(*program), eval::FrameGrid::seconds(flicks), now.reads,
@@ -1818,7 +1893,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     Cells cells;
     const double off = take_formula(p, world.bodies[at].place, world.camera, choices, cells, *shape);
     out.departure = std::max(out.departure, off);
-    kept = {std::move(inputs), shape, formula, std::move(cells), off};
+    kept = {std::move(inputs), shape, formula, std::move(cells), off, std::move(made)};
     world.bodies[at].shape = shape;
   }
   out.formulas = formulas.size();
