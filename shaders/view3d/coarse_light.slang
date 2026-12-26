@@ -178,7 +178,7 @@ float4 answerOf(Lit* lit, Surface f, int2 p, uint word) {
         low = min(low, one), high = max(high, one), sum += one * w;
         normal += fromOctahedral(v.z, 11) * w, rough += float(v.z >> 22) * w, weight += w;
     }
-    if (weight == 0.0) return asks;
+    if (weight < 9.0) return asks;  // the nearest is not of it, so it ends between them
     const float3 apart = shown(high + s.emitted) - shown(low + s.emitted);
     if (max(apart.x, max(apart.y, apart.z)) > g.limit / 255.0) return asks;
     const float own = sqrt(s.width);
