@@ -1,0 +1,10 @@
+# How a job of this repository runs on a machine of the devcloud pool (`devcloud run`; the plugin's skill devcloud:pool).
+
+wrap = "tools/env"                       # what every command runs inside
+prepare = "tools/bootstrap"              # once per workspace, and again when the lock changes; nothing to do where the machine has the install
+prepare_on = ["deps.lock", "deps.d"]
+
+[env]
+# palladiond is found by a socket in this directory, else in one per user: two jobs would share a daemon, which ends with the job
+# that started it.
+PALLADION_RUNTIME_DIR = "$DEVCLOUD_RUNTIME"
