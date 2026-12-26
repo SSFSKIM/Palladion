@@ -1056,7 +1056,7 @@ struct Strokes : ILitAtPlace {
 ```
 
 - `PlacePoint` has `own`, `normal`, `uv`, `uv2`, `color` and `value`: what belongs to the thing. What hangs on who looks isn't there, or the marks would swim as the camera moves.
-- **Put the place on the surface**, as `on` does for a flat face; on a ball it is `normalize(middle)`, and the normal too. A place under the surface lies in the thing's own shadow: single marks go dark in full light.
+- **Put the place on the surface**, as `on` does for a flat face; on a ball it is `normalize(middle)`, and the normal too. A place under the surface lies in the thing's own shadow: single marks go dark in full light. So the place of what bends or breathes has to move with it, or a larger `clear` has to reach over the way it goes. **The normal is the front's**, whichever side the camera sees: the engine turns it over for the back. On a copy both are in the copied thing's own space, so a way in the scene comes in turned back and times the row's `size`, where a point is divided by it.
 - Say the same place from every pixel of a mark: a middle from a grid, a cell or a table, never one worked out from the pixel. A place of its own for each pixel is right too, and dear.
 - `light.open` and `light.around` stay the pixel's own; give the marks' borders a wobble of their own in `eval`.
 
