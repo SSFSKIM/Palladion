@@ -10,6 +10,7 @@
 #include "palladion/eval/glyph_nodes.h"
 #include "palladion/eval/properties.h"
 #include "palladion/eval/reads.h"
+#include "palladion/ir/named.h"
 
 namespace palladion::daemon::jobs::layout {
 
@@ -32,8 +33,7 @@ bool has_room(const S::Node& n) {
 
 ir::Diagnostic& at_node(ir::Diagnostics& d, const S::ScenePackage& pkg, std::uint32_t i, std::string message) {
   const S::Node* n = pkg.composition()->nodes()->Get(i);
-  const std::string name = n->type_name() ? n->type_name()->str() : "node";
-  ir::Diagnostic& x = d.add(ir::code("LAYOUT_UNSUPPORTED"), name + " (node " + std::to_string(i) + "): " + message);
+  ir::Diagnostic& x = d.add(ir::code("LAYOUT_UNSUPPORTED"), ir::named(*n, i) + ": " + message);
   x.node_id = n->id();
   if (const S::Provenance* p = n->provenance()) {
     if (p->file()) x.file = p->file()->str();
@@ -43,12 +43,7 @@ ir::Diagnostic& at_node(ir::Diagnostics& d, const S::ScenePackage& pkg, std::uin
 }
 
 std::string named(const S::ScenePackage& pkg, std::uint32_t i) {
-  const S::Node& n = *pkg.composition()->nodes()->Get(i);
-  std::string s = n.type_name() ? n.type_name()->str() : std::string("node");
-  if (n.key()) s += "[" + n.key()->str() + "]";
-  s += " (node " + std::to_string(i);
-  if (const S::Provenance* p = n.provenance(); p && p->file()) s += ", " + p->file()->str() + ":" + std::to_string(p->line());
-  return s + ")";
+  return ir::named_with_line(*pkg.composition()->nodes()->Get(i), i);
 }
 
 std::optional<std::string> read_reached(const S::ScenePackage& pkg, const eval::Graph& graph,
@@ -398,11 +393,7 @@ std::optional<Extent> Items::measure(std::uint32_t node, ir::Diagnostics& d) {
   if (holds_view_[node]) {
     const auto* nodes = pkg_.composition()->nodes();
     const std::uint32_t g = pkg_.composition()->view_group();
-    const auto named = [&](std::uint32_t i) {
-      const S::Node& x = *nodes->Get(i);
-      return (x.type_name() ? x.type_name()->str() : std::string("node")) + (x.key() ? "[" + x.key()->str() + "]" : "") +
-             " (node " + std::to_string(i) + ")";
-    };
+    const auto named = [&](std::uint32_t i) { return ir::named(*nodes->Get(i), i); };
     const std::int32_t parent = n.parent();
     const std::string container = parent >= 0 ? named(std::uint32_t(parent)) : "no container";
     // V1's validator's sentence (validate.cpp check_view_group), with no "Composition.view_group: "

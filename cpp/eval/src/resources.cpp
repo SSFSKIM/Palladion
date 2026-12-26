@@ -13,6 +13,7 @@
 #include "palladion/eval/linear_path.h"
 #include "palladion/eval/shaders.h"
 #include "palladion/eval/tables.h"
+#include "palladion/ir/named.h"
 
 namespace palladion::eval {
 
@@ -235,20 +236,17 @@ bool check_geometry_resources(const S::ScenePackage& package, std::uint32_t coun
       std::string p = ref == nullptr || ref->index() >= count ? std::string("is missing or out of range")
                                                               : problem(resource(ref->index()));
       if (!p.empty())
-        refuse((n.type_name() ? n.type_name()->str() : "node") + " (node " + std::to_string(i) + "): its " + what +
-               " resource " + p);
+        refuse(ir::named(n, i) + ": its " + what + " resource " + p);
     };
     if (const S::Path2D* path = n.kind_as_Path2D()) {
       if (const auto* r = path->source_as_PathResource()) check(r->data(), "path", path_data_problem);
       if (const auto* e = path->source_as_ExprPath())  // as evaluation words it (expr_path.h), the key in the name
         if (auto why = expr_path_refusal(*e, count, resource); !why.empty())
-          refuse((n.type_name() ? n.type_name()->str() : "node") + (n.key() ? "[" + n.key()->str() + "]" : "") +
-                 " (node " + std::to_string(i) + "): " + why);
+          refuse(ir::named(n, i) + ": " + why);
       const auto linear = [&](const S::LinearPath* l, const std::string& which) {
         if (!l) return;
         if (auto why = linear_path_refusal(*l, count, resource); !why.empty())
-          refuse((n.type_name() ? n.type_name()->str() : "node") + (n.key() ? "[" + n.key()->str() + "]" : "") +
-                 " (node " + std::to_string(i) + ")" + which + ": " + why);
+          refuse(ir::named(n, i) + which + ": " + why);
       };
       linear(path->source_as_LinearPath(), "");
       if (const auto* s = path->source_as_PathSwitch(); s && s->alternates())
@@ -258,8 +256,7 @@ bool check_geometry_resources(const S::ScenePackage& package, std::uint32_t coun
           linear(a.source_as_LinearPath(), which);
           if (const auto* e = a.source_as_ExprPath())
             if (auto why = expr_path_refusal(*e, count, resource); !why.empty())
-              refuse((n.type_name() ? n.type_name()->str() : "node") + (n.key() ? "[" + n.key()->str() + "]" : "") +
-                     " (node " + std::to_string(i) + ")" + which + ": " + why);
+              refuse(ir::named(n, i) + which + ": " + why);
           if (const auto* r = a.source_as_PathResource()) check(r->data(), "alternate path", path_data_problem);
           if (const auto* c = a.source_as_SampledCurve())
             check(c->data(), "alternate sampled function", sampled_function_problem);

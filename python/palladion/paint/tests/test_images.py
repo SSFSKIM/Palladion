@@ -281,6 +281,22 @@ def test_what_is_empty_about_a_painting_is_not_in_the_package() -> None:
     assert none.node.fill_paint.node.pixels.shape == (1, 1, 4) and np.allclose((none.width, none.height), (2, 3))
 
 
+def test_a_shape_painted_with_a_picture_fades_to_a_colour_as_the_picture_does() -> None:
+    pixels = picture(6, 9)
+    near = P.VGroup(P.Square(2, fill_opacity=.8, fill_color=P.ImagePaint(pixels, width=1)), P.Square(1, fill_opacity=1, color=P.WHITE))
+    far = near.copy().fade_to("#3b2145", .4)
+    of = lambda m: m.node.fill_paint.node.pixels.astype(float)  # noqa: E731
+    assert np.array_equal(of(near[0])[..., 3], of(far[0])[..., 3]) and far[0].get_fill_opacity() == .8
+    assert np.allclose(of(far[0])[..., :3], of(near[0])[..., :3] * .6 + np.array([0x3b, 0x21, 0x45]) * .4, atol=.51)
+    ink = P.Square(fill_opacity=1, fill_color=P.ImagePaint(pixels, color=P.WHITE)).fade_to(P.BLACK, .5)
+    assert ink.get_fill_color().color.to_hex().lower() in ("#808080", "#7f7f7f")
+    arm = P.Rig(joints={"a": (0, 0), "b": (0, -1), "c": (0, -2)}, chains={"arm": "a b c"}).add(P.Rectangle(width=.4, height=2.2, fill_opacity=1, stroke_width=0).move_to((0, -1, 0)).set_fill(P.ImagePaint(pixels)), on="arm")
+    s = P.Scene()
+    s.add(arm.fade_to(P.BLACK, .3))
+    s.play(arm.animate.set_pose({"arm": 1}))
+    s.to_wire()
+
+
 def test_a_picture_goes_part_of_the_way_to_a_colour_on_its_own_pixels() -> None:
     near = P.ImageMobject(_in_the_middle(), height=3).set_opacity(.8)
     far = near.copy().fade_to("#3b2145", .42).shift((1, 0, 0)).move_to((1, 2, 0)).rotate(.3)

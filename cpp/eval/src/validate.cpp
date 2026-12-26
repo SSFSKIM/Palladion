@@ -31,6 +31,7 @@
 #include "palladion/eval/scene.h"
 #include "palladion/eval/time.h"
 #include "palladion/eval/trail.h"
+#include "palladion/ir/named.h"
 #include "palladion/ir/schema.h"
 #include "own_time.h"
 
@@ -1475,10 +1476,7 @@ bool is_container(const schema::Node& n) {
 
 /// A node as a message names it: its type name, its key, its index.
 std::string node_named(const schema::Composition& comp, std::uint32_t i) {
-  const schema::Node& n = *comp.nodes()->Get(i);
-  std::string s = n.type_name() ? n.type_name()->str() : "node";
-  if (n.key()) s += "[" + n.key()->str() + "]";
-  return s + " (node " + std::to_string(i) + ")";
+  return ir::named(*comp.nodes()->Get(i), i);
 }
 
 /// A redraw slot's alternates' count.
@@ -2335,12 +2333,7 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   const auto* nodes = comp->nodes();
   const std::uint32_t count = nodes ? nodes->size() : 0;
   bool ok = true;
-  auto name = [&](std::uint32_t i) {
-    const schema::Node& n = *nodes->Get(i);
-    std::string s = n.type_name() ? n.type_name()->str() : "node";
-    if (n.key()) s += "[" + n.key()->str() + "]";
-    return s + " (node " + std::to_string(i) + ")";
-  };
+  auto name = [&](std::uint32_t i) { return ir::named(*nodes->Get(i), i); };
   auto fail = [&](std::int64_t node, const std::string& why,
                   const ir::DiagnosticCode& code = ir::code("PACKAGE_INVALID")) {
     ir::Diagnostic& x = d.add(code, "Composition.view_group: " + why);

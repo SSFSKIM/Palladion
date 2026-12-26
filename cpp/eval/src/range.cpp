@@ -99,6 +99,7 @@
 #include "palladion/eval/scene.h"
 #include "palladion/eval/time.h"
 #include "palladion/eval/validate.h"
+#include "palladion/ir/named.h"
 // The evaluator's own equal-step classification, a private header of this library (one
 // definition with tracks.cpp, captures.cpp, scene.cpp). Asked of V1: a public accessor;
 // the include stays until then.
@@ -1168,8 +1169,7 @@ bool RangeEvaluator::Impl::prepare(ir::Diagnostics& d) {
   for (std::uint32_t i = 0; i < count; ++i) {
     const S::Node& n = *comp->nodes()->Get(i);
     NodeInfo& p = nodes[i];
-    p.name = (n.type_name() ? n.type_name()->str() : std::string("node")) + (n.key() ? "[" + n.key()->str() + "]" : "") +
-             " (node " + std::to_string(i) + ")";
+    p.name = ir::named(n, i);
     p.parent = n.parent();
     if (p.parent < -1 || p.parent >= std::int32_t(i)) return invalid(d, i, "its parent does not precede it");
     if (p.parent >= 0) children[std::size_t(p.parent)].push_back(i);

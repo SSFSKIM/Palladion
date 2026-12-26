@@ -111,6 +111,19 @@ def test_an_act_goes_round_and_round() -> None:
         Act(g, {.25: g.rest}, times=0)
 
 
+def test_joints_that_wait_for_one_another_are_named_as_the_figure_names_them(pld_ir, tmp_path) -> None:  # noqa: F811
+    g, s = girl(), P.Scene(fps=FPS)
+    rope = P.Dot().move_to(g["left hand"].live.get_center())
+    s.add(g, rope)
+    g["left shoulder"].set_angle(.1 * rope.live.get_center()[0])
+    s.wait(1)
+    (tmp_path / "s.wire").write_bytes(s.to_wire())
+    said = subprocess.run([pld_ir, "build", str(tmp_path / "s.wire"), "-o", str(tmp_path / "s.pldn")], capture_output=True, text=True).stderr
+    assert "EXPR_READ_CYCLE" in said and "test_figure.py" in said
+    for joint in ("left shoulder", "left hand"):
+        assert f'Joint \\"{joint}\\"' in said
+
+
 def test_the_right_hand_stays_on_the_left_when_nobody_moves_it(pld_ir, tmp_path) -> None:  # noqa: F811
     """A pose names what it moves: two acts at once move an arm each, and one begins where the other left the figure."""
     g, s = girl(), P.Scene(fps=FPS)

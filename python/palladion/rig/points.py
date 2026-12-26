@@ -28,7 +28,8 @@ class Place(Mobject):
     _BOUNDARY_ANCHORS = PLACES_ITSELF = _SETS_VALUES = True
 
     def __init__(self, rig: "Posed", name: str, at: Sequence[float]):
-        super().__init__(Path([fb.PathVerb.MoveTo], [(0.0, 0.0)], type_name="Joint"))
+        whose = getattr(getattr(rig, "node", None), "key", None)
+        super().__init__(Path([fb.PathVerb.MoveTo], [(0.0, 0.0)], type_name="Joint", label=name if whose is None else f"{name} of {whose}"))  # for messages
         self.name = name
         self._rig = weakref.ref(rig)
         self.node.fill_opacity = self.node.stroke_opacity = 0.0

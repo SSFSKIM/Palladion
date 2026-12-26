@@ -25,6 +25,7 @@
 #include "palladion/eval/shaders.h"
 #include "palladion/eval/tracks.h"
 #include "palladion/eval/validate.h"
+#include "palladion/ir/named.h"
 #include "equal_steps.h"
 #include "node_marks.h"
 #include "polyline.h"
@@ -281,10 +282,7 @@ class Preparer {
     }
   }
   std::string node_name(std::uint32_t i) const {
-    const S::Node& n = *comp_->nodes()->Get(i);
-    std::string s = n.type_name() ? n.type_name()->str() : "node";
-    if (n.key()) s += "[" + n.key()->str() + "]";
-    return s + " (node " + std::to_string(i) + ")";
+    return ir::named(*comp_->nodes()->Get(i), i);
   }
 
   /// A resource the package names: its bytes, verified as a FlatBuffer of root T.
@@ -3816,12 +3814,7 @@ void set_layout(SceneEvaluator& scene, std::uint32_t node,
 
 bool SceneEvaluator::Impl::missing_bakes(std::span<const std::uint32_t> from, ir::Diagnostics& d, bool all) const {
   const auto* nodes = pkg->composition()->nodes();
-  auto name = [&](std::uint32_t i) {
-    const S::Node& n = *nodes->Get(i);
-    std::string s = n.type_name() ? n.type_name()->str() : "node";
-    if (n.key()) s += "[" + n.key()->str() + "]";
-    return s + " (node " + std::to_string(i) + ")";
-  };
+  auto name = [&](std::uint32_t i) { return ir::named(*nodes->Get(i), i); };
   bool ok = true;
   const std::optional<NodeReach::Chains> chains = all ? std::nullopt : std::optional(reach->chains(from));
   for (const Unbaked& u : unbaked) {
@@ -3908,12 +3901,10 @@ void SceneEvaluator::Impl::ties_in(std::int64_t t, InstantState state, ir::Diagn
         tr.index.select(tr.clips, t, [&](std::uint32_t c) { return activation.leaves_out(tr.clips[c]); });
     if (sel.active >= 0 || sel.tie < 0) continue;
     const S::Node& n = *nodes->Get(tr.node);
-    std::string name = n.type_name() ? n.type_name()->str() : "node";
-    if (n.key()) name += "[" + n.key()->str() + "]";
     const PropertyInfo* info = property_info(tr.property);
     ir::Diagnostic& diag = diagnostics.add(
         ir::code("AMBIGUOUS_PREDECESSOR"),
-        name + " (node " + std::to_string(tr.node) + ")." + std::string(info ? info->name : "?") + ": clips " +
+        ir::named(n, tr.node) + "." + std::string(info ? info->name : "?") + ": clips " +
             std::to_string(sel.held) + " and " + std::to_string(sel.tie) +
             " set it at the same instant and neither comes first, and the " +
             (state == InstantState::LeftLimit ? "left limit" : "state with the steps applied") + " at " +

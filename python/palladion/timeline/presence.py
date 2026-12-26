@@ -75,6 +75,12 @@ def _name(n: Node) -> str:
     return n.type_name if n.key is None else f"{n.type_name} {n.key!r}"
 
 
+def _which(n: Node) -> str:
+    """A node for a message that isn't about its own line: one without a key by where it was made, a figure's joint by its name."""
+    called = f" {n.label!r}" if n.label and n.type_name == "Joint" else ""
+    return _name(n) if n.key is not None else f"{n.type_name}{called} (made at {n.site[0].rpartition('/')[2]}:{n.site[1]})"
+
+
 def _spoken(h) -> str:
     """An object for a message: its repr, with what a text or an equation says."""
     text = next((t for k in ("tex_string", "text") if isinstance(t := getattr(h, k, None), str)), None)
@@ -1883,22 +1889,22 @@ class PresenceMixin:
                 if top.parent is None and top.type_name == "Scene":  # another scene's tree, which this one cannot add
                     raise NeverOnScreen(
                         "MANIM_FORM_UNSUPPORTED",
-                        f"{what} acts on {_name(node)}, which another scene added: a node is drawn by the one scene "
+                        f"{what} acts on {_which(node)}, which another scene added: a node is drawn by the one scene "
                         "whose tree holds it, so this scene cannot put it on screen. Act on a copy made for this "
                         f"scene: {_on_a_copy(item, node, self._play_holding(item))}", *_site(item))
-                held = "" if top is node else f", held by {_name(top)}, which is what to put on screen"
+                held = "" if top is node else f", held by {_which(top)}, which is what to put on screen"
                 if what == "AnimationBuilder":  # an `.animate` chain: named as the author wrote it
                     chain, name = _chain(item)
                     raise NeverOnScreen(
                         "MANIM_FORM_UNSUPPORTED",
-                        f"`{chain}` acts on {_name(node)}{held}, which is never on screen: an animation does not put "
+                        f"`{chain}` acts on {_which(node)}{held}, which is never on screen: an animation does not put "
                         f"its object there by itself. Put it there in the same play, `scene.play(Add({name}), "
                         f"{chain})`, or show it before with a FadeIn", *_site(item))
                 raise NeverOnScreen(
                     "MANIM_FORM_UNSUPPORTED",
-                    f"{what} acts on {_name(node)}{held}, which is never on screen. "
+                    f"{what} acts on {_which(node)}{held}, which is never on screen. "
                     f"Write `Sequential(Add(mob), {what}(mob, ...))` in place of "
-                    f"`{what}(mob, ...)` (mob being {_name(top)}), or add it before the "
+                    f"`{what}(mob, ...)` (mob being {_which(top)}), or add it before the "
                     "timeline with `scene.add(mob)`", *_site(item))
 
     def _play_holding(self, item):
@@ -2015,12 +2021,12 @@ class PresenceMixin:
         x, why, fix = own
         site = n.site if role != "read" else self._reader_site(top, n)
         verb = "reads" if role == "read" else "morphs from"
-        held = "" if x is n else f", which {_name(x)} lays out"
+        held = "" if x is n else f", which {_which(x)} lays out"
         raise ReadRefused(
             "MANIM_FORM_UNSUPPORTED",
-            f"this scene {verb} {_name(n)}, which nothing puts on screen{held}, and the layout of {_name(x)} varies "
-            f"({why}): Manim never lays out again an object it never added, so {_name(n)} stands where that layout "
-            f"put it when made, and kept off here it would move. Fix that layout where {_name(x)} is made, at "
+            f"this scene {verb} {_which(n)}, which nothing puts on screen{held}, and the layout of {_which(x)} varies "
+            f"({why}): Manim never lays out again an object it never added, so {_which(n)} stands where that layout "
+            f"put it when made, and kept off here it would move. Fix that layout where {_which(x)} is made, at "
             f"{x.site[0]}:{x.site[1]}, which every read of it then takes: {fix}", *site[:2])
 
     def _reader_site(self, top: Node, n: Node) -> tuple:
@@ -2062,7 +2068,7 @@ class PresenceMixin:
             return
         if top is self.core.root or top is view or id(top) in kept:
             return
-        name = _name(n)
+        name = _which(n)
         if top.parent is None and top.type_name == "Scene":
             raise ReadRefused(
                 "MANIM_FORM_UNSUPPORTED",
@@ -2104,27 +2110,28 @@ class PresenceMixin:
                 form = (f"the number it should hold there in place of `tracker.get_value()` (tracker being {key!r}, "
                         "whose base is itself an expression)")
         elif leaf.op == Op.Read and by_layout:
-            other = _name(leaf.owner.node)
+            other = _which(leaf.owner.node)
             direct = leaf.owner.channel != "property" and any(_laid_out(x, scene) for x in _scope(leaf.owner.node))
             what = f"{other}, which {'' if direct else 'follows what '}a layout places and may move"
             form = (f"`mob.move_to((x, y, 0))` in place of the call that places it by other (`mob.always.f(other, "
                     f"...)`, or one reading `other.live`), x and y the point it should stand at (mob being "
-                    f"{_name(holder)}, other being {other})")
+                    f"{_which(holder)}, other being {other})")
         elif leaf.op == Op.Read:
-            other = _name(leaf.owner.node)
+            other = _which(leaf.owner.node)
             what = f"{other}, which changes"
             form = (f"`mob.f(...)` in place of `mob.always.f(...)`, and `other` in place of `other.live` (mob being "
-                    f"{_name(holder)}, other being {other})")
+                    f"{_which(holder)}, other being {other})")
         else:
             what = "time"
             form = "a number in place of the expression"
         verb = "reads" if role == "read" else "morphs from"
         raise ReadRefused(
             "MANIM_FORM_UNSUPPORTED",
-            f"this scene {verb} {_name(n)}, which nothing puts on screen, and {_name(holder)} holds a value that "
+            f"this scene {verb} {_which(n)}, which nothing puts on screen, and {_which(holder)} holds a value that "
             f"follows {what}: Manim never updates an object it never added, so it keeps the values its own lines "
-            "gave it, and kept off here it would move. Write those values as numbers where "
-            f"{_name(holder)} is made or placed, which every morph from it and read of it then takes: {form}",
+            "gave it, and kept off here it would move. If it is to move, add it, `scene.add(...)`, transparent where it isn't to be "
+            "seen (`.set_opacity(0)`). If it is to stand: Write those values as numbers where "
+            f"{_which(holder)} is made or placed, which every morph from it and read of it then takes: {form}",
             *n.site[:2])
 
 

@@ -32,6 +32,7 @@ MOVES = {
     "stretched": lambda m: m.stretch(1.6, 0),
     "put in a corner": lambda m: m.to_corner(P.UL),
     "one after another": lambda m: m.shift(P.UP).rotate(.4).scale(2).flip(P.RIGHT).move_to((1, 1, 0)),
+    "faded to a colour": lambda m: m.shift(P.UP).fade_to("#3b2145", .4).rotate(.3),
     "by a value": lambda m: m.shift((P.ValueTracker(1.5).value, .5, 0)).shift(P.UP),
     "turned by a value": lambda m: m.rotate(P.ValueTracker(.5).value).shift(P.LEFT).scale(1.2),
 }

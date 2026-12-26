@@ -64,7 +64,7 @@ def test_an_animation_of_an_object_never_on_screen_names_add_which_builds() -> N
     s, item = case(False)
     _refused(s.to_wire, NeverOnScreen, "MANIM_FORM_UNSUPPORTED",
              r"Indicate acts on Square, which is never on screen.*`Sequential\(Add\(mob\), Indicate\(mob, \.\.\.\)\)` "
-             r"in place of `Indicate\(mob, \.\.\.\)` \(mob being Square\)", item)
+             r"in place of `Indicate\(mob, \.\.\.\)` \(mob being Square[^)]*\)", item)
     case(True)[0].to_wire()
     s = Scene(fps=30)  # or added before the timeline
     x3 = Square()
