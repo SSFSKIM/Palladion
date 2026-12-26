@@ -87,7 +87,7 @@ inline void register_some_kept(graph::Registry& r) {
     std::vector<A> bytes(kept::kKeptComponents, 16);
     bytes[kept::KeptAsked] = section(c) + kept::asked_bytes(c.width, c.height, kept::kBitsOfRound);
     bytes[kept::KeptKnots] = view3d::knots_bytes(c.width, c.height), bytes[kept::KeptRound] = 16 * pixels, bytes[kept::KeptRoundRest] = view3d::kAroundBytes * pixels;
-    return std::vector{bytes};
+    return std::vector<std::vector<A>>{bytes};
   };
   x.sizes = [](const SizeContext&) { return Sizes{}; };
   x.record = [](RecordContext& c) {
