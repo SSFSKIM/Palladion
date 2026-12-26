@@ -13,11 +13,11 @@
 //
 //   csBegin    the sum before, as this node's; and the list of places that get samples
 //   csGroups   how large the dispatches of the paths are
-//   csMeasure  by how much each place is off now
+//   csMeasure  the pieces of a place that has some, added to it; and by how much each is off now
 //   csRound    and those round it; how many places are how far off
 //   csLevel    the sum's numbers, and the level for the node after this one
 //
-// The list's order is the card's and changes no byte: a place's samples hang on nothing but its own number.
+// The list's order is the card's and changes no byte: a place's samples hang on nothing but its own number, and are added in their order.
 #include "palladion/looks.slang"
 #include "view3d/traced_state.slang"
 
@@ -32,23 +32,24 @@ struct Sums {
     float* beforeSquares;
     Patch* beforePlaces;
     State* beforeState;
-    More* more;
+    Pieces* inPieces;      // of each place; after them the list
+    float* pieces;         // what is summed in pieces
     Work* work;
-    uint first;            // samples a pixel, where there is no sum before
-    uint budget;           // how many a node makes of all pixels, about
-    uint width, height;
-    uint look;             // palladion.schema.Look
+    uint budget;           // how many samples a node makes of all pixels, about
+    uint size;             // width | height << 16
+    uint look;             // palladion.schema.Look | samples a pixel, where there is no sum before << 8
     float red, green, blue;  // the background, display-linear
 };
 [[vk::push_constant]] ConstantBuffer<Sums> g;
 
-uint2 across() { return (uint2(g.width, g.height) + 7u) / 8u; }
+uint2 size() { return uint2(g.size & 0xffffu, g.size >> 16); }
+uint2 across() { return (size() + 7u) / 8u; }
 
 // By how much one place's samples are more, to come down to `level`: a multiple of four, one for each quarter of a pixel.
 uint wanted(Patch p, float level) {
     if (!(p.round > level)) return 0u;
     const float by = p.round / level;
-    return clamp((uint(float(p.samples) * (by * by - 1.0)) + 3u) / 4u * 4u, 4u, max(p.samples, 4u));
+    return clamp((uint(float(p.samples) * min(by * by - 1.0, 1.0)) + 3u) / 4u * 4u, 4u, max(p.samples, 4u));
 }
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -57,17 +58,32 @@ void csBegin(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint inde
     if (index == 0u) {
         Patch place = { 0.0, 0.0, 0u };
         if (g.beforePlaces != nullptr) place = g.beforePlaces[at];
-        const More more = { at, place.samples, g.beforePlaces != nullptr ? wanted(place, g.beforeState->level) : g.first, 0u };
+        More more = { at, place.samples, g.beforePlaces != nullptr ? wanted(place, g.beforeState->level) : g.look >> 8, 0u };
+        Pieces in = { 0u, 0u };
+        if (more.count > kPiece) {
+            in.count = (more.count + kPiece - 1u) / kPiece;
+            InterlockedAdd(g.work->pieces, in.count, in.first);
+            if (in.first + in.count > kPieces) in.count = 0u, more.count = 0u;  // never: the level asks for no more than there is room for
+        }
+        g.inPieces[at] = in;
         place.samples += more.count;
         g.places[at] = place;
+        More* list = (More*)(g.inPieces + across().x * across().y);
         if (more.count != 0u) {
             uint to;
-            InterlockedAdd(g.work->count, 1u, to);
-            g.more[to] = more;
+            InterlockedAdd(g.work->count, max(in.count, 1u), to);
+            const uint last = more.first + more.count;
+            if (in.count == 0u) list[to] = more;
+            else
+                for (uint k = 0u; k < in.count; ++k) {
+                    more.count = min(kPiece, last - more.first), more.piece = in.first + k + 1u;
+                    list[to + k] = more;
+                    more.first += kPiece;
+                }
         }
     }
-    if (id.x >= g.width || id.y >= g.height) return;
-    const uint here = id.y * g.width + id.x;
+    if (any(id.xy >= size())) return;
+    const uint here = id.y * size().x + id.x;
     if (g.beforeLight != nullptr) g.light[here] = g.beforeLight[here], g.squares[here] = g.beforeSquares[here];
     else g.light[here] = {}, g.squares[here] = 0.0;
     if (g.shown != nullptr) {
@@ -92,7 +108,7 @@ float encoded(float light) {
 }
 // How bright the display shows it.
 float seen(float3 light, float3 shown) {
-    const float3 of = g.look == 1u ? vividLook(light, 1.0) : g.look == 2u ? softLook(light, 1.0) : filmLook(light, 1.0, false);  // palladion.schema.Look
+    const float3 of = (g.look & 255u) == 1u ? vividLook(light, 1.0) : (g.look & 255u) == 2u ? softLook(light, 1.0) : filmLook(light, 1.0, false);  // palladion.schema.Look
     return encoded(dot(of + shown, float3(0.2126, 0.7152, 0.0722)));
 }
 groupshared float gOff[64];
@@ -100,9 +116,18 @@ groupshared float gOff[64];
 [numthreads(8, 8, 1)]
 void csMeasure(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint index : SV_GroupIndex) {
     const uint at = group.y * across().x + group.x, samples = g.places[at].samples;
+    const Pieces in = g.inPieces[at];
     gOff[index] = 0.0;
-    if (id.x < g.width && id.y < g.height && samples > 1u) {
-        const uint here = id.y * g.width + id.x;
+    if (all(id.xy < size()) && samples > 1u) {
+        const uint here = id.y * size().x + id.x;
+        for (uint k = 0u; k < in.count; ++k) {
+            const uint from = (in.first + k) * 64u + index;
+            [ForceUnroll] for (uint q = 0u; q < 4u; ++q) {
+                g.light[here].of[q] += pieceLight(g.pieces)[from].of[q];
+                if (g.shown != nullptr) g.shown[here].of[q] += pieceShown(g.pieces)[from].of[q];
+            }
+            g.squares[here] += g.pieces[from];
+        }
         float4 light = 0.0;
         float3 shown = 0.0;
         [ForceUnroll] for (uint q = 0u; q < 4u; ++q) {
@@ -123,68 +148,65 @@ void csMeasure(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint in
     if (index != 0u) return;
     float all = 0.0;
     for (uint k = 0u; k < 64u; ++k) all += gOff[k];
-    const uint2 end = min(group.xy * 8u + 8u, uint2(g.width, g.height)) - group.xy * 8u;
+    const uint2 end = min(group.xy * 8u + 8u, size()) - group.xy * 8u;
     g.places[at].off = sqrt(all / float(end.x * end.y));
 }
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csRound(uint3 id : SV_DispatchThreadID) {
-    const uint2 size = across();
+    const uint2 places = across();
     const uint at = id.x;
-    if (at >= size.x * size.y) return;
-    const int2 here = int2(at % size.x, at / size.x);
+    if (at >= places.x * places.y) return;
+    const int2 here = int2(at % places.x, at / places.x);
     float most = 0.0;
-    for (int y = max(here.y - 1, 0); y <= min(here.y + 1, int(size.y) - 1); ++y)
-        for (int x = max(here.x - 1, 0); x <= min(here.x + 1, int(size.x) - 1); ++x) most = max(most, g.places[y * size.x + x].off);
+    for (int y = max(here.y - 1, 0); y <= min(here.y + 1, int(places.y) - 1); ++y)
+        for (int x = max(here.x - 1, 0); x <= min(here.x + 1, int(places.x) - 1); ++x) most = max(most, g.places[y * places.x + x].off);
     g.places[at].round = most;
     const float off = g.places[at].off;
     if (off > 1.0 / 32.0) InterlockedAdd(g.work->off[binOf(off)], 1u);
-    if (most > 1.0 / 32.0) {
-        const uint bin = binOf(most), samples = g.places[at].samples;
-        InterlockedAdd(g.work->round[bin], 1u), InterlockedAdd(g.work->low[bin], samples & 4095u), InterlockedAdd(g.work->high[bin], samples >> 12);
-    }
-    const uint2 end = min(uint2(here) * 8u + 8u, uint2(g.width, g.height)) - uint2(here) * 8u;
+    const uint2 end = min(uint2(here) * 8u + 8u, size()) - uint2(here) * 8u;
     const uint all = g.places[at].samples * end.x * end.y;
     InterlockedAdd(g.work->samples[0], all & 4095u), InterlockedAdd(g.work->samples[1], all >> 12);
 }
 
-groupshared float gSamples[kBins], gSquare[kBins];  // by bin: the samples of its places, and how far off it is, squared
-// How many samples bring every place down to a level, whose square this is, of those that they can.
-float needed(float square) {
-    float all = 0.0;
-    for (uint k = 0u; k < kBins; ++k) all += gSamples[k] * clamp(gSquare[k] / square - 1.0, 0.0, 1.0);
-    return all;
-}
+// The lowest level that a node's samples reach, to the last bit of it: places that are nearly equally far off need many samples for
+// a small step down, and a level that asks for more than was meant would keep a card busy for seconds. Each thread counts a row of places.
+static const uint kCounting = 256u;
+groupshared uint gNeeds[kCounting];
 [shader("compute")]
-[numthreads(64, 1, 1)]
+[numthreads(kCounting, 1, 1)]
 void csLevel(uint index : SV_GroupIndex) {
-    const uint parts = g.beforeState != nullptr ? g.beforeState->parts : 0u;
-    for (uint k = index; k < parts; k += 64u) ((After*)(g.state + 1))[k] = ((After*)(g.beforeState + 1))[k];
-    for (uint k = index; k < kBins; k += 64u) {
-        const float off = binTop(k) * exp2(-.5 / float(kBinsEach));
-        gSamples[k] = 64.0 * (float(g.work->low[k]) + 4096.0 * float(g.work->high[k])), gSquare[k] = off * off;
+    const uint parts = g.beforeState != nullptr ? g.beforeState->parts : 0u, places = across().x * across().y;
+    for (uint k = index; k < parts; k += kCounting) ((After*)(g.state + 1))[k] = ((After*)(g.beforeState + 1))[k];
+    uint low = asuint(1.0 / 32.0), high = asuint(4096.0);  // as whole numbers they are in the same order
+    while (high - low > 1u) {
+        const uint middle = (low + high) / 2u;
+        uint needs = 0u;
+        for (uint k = index; k < places; k += kCounting) needs = min(needs + wanted(g.places[k], asfloat(middle)), 1u << 22);
+        gNeeds[index] = needs;
+        GroupMemoryBarrierWithGroupSync();
+        for (uint step = 1u; step < kCounting; step *= 2u) {
+            if (index % (2u * step) == 0u) gNeeds[index] = min(gNeeds[index] + gNeeds[index + step], 1u << 22);
+            GroupMemoryBarrierWithGroupSync();
+        }
+        const uint all = gNeeds[0];
+        GroupMemoryBarrierWithGroupSync();
+        if (all > g.budget / 64u) low = middle;
+        else high = middle;
     }
-    GroupMemoryBarrierWithGroupSync();
     if (index != 0u) return;
     State o = {};
     float squares = 0.0;
-    for (uint k = 0u; k < kBins; ++k) o.places += g.work->off[k], squares += float(g.work->off[k]) * gSquare[k];
+    for (uint k = 0u; k < kBins; ++k) o.places += g.work->off[k], squares += float(g.work->off[k]) * binTop(k) * binTop(k) * exp2(-1.0 / float(kBinsEach));
     if (o.places != 0u) {
         o.whole = sqrt(squares / float(o.places));
         uint bin = kBins - 1u;
         for (uint past = g.work->off[bin]; past <= o.places / 1000u; past += g.work->off[bin]) --bin;
         o.worst = binTop(bin);
     }
-    // More samples bring them to a lower level: the lowest that this many reach.
-    float low = -10.0, high = 2.0 * log2(binTop(kBins - 1u));  // of the square, in doublings
-    for (uint k = 0u; k < 20u; ++k) {
-        const float middle = .5 * (low + high);
-        if (needed(exp2(middle)) > float(g.budget)) low = middle;
-        else high = middle;
-    }
-    o.level = exp2(.5 * high);
-    o.samples = (float(g.work->samples[0]) + 4096.0 * float(g.work->samples[1])) / (float(g.width) * float(g.height));
+    o.level = asfloat(high);
+    o.samples = (float(g.work->samples[0]) + 4096.0 * float(g.work->samples[1])) / (float(size().x) * float(size().y));
     o.parts = parts + 1u;
     *g.state = o;
     ((After*)(g.state + 1))[parts] = { o.worst, o.samples };

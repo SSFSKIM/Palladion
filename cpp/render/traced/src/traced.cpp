@@ -35,10 +35,10 @@ namespace id_step = view3d::id_step;
 
 enum Param : U { kViewHash, kScene, kStep, kThrough, kShown, kLook, kPart };  // the first three are engine.view3d's, which id_step reads
 enum Port : U { Formulas, Seen, Casters, Veils, Rows, Before };
-enum Slot : U { StepRecord, Records, Addresses, Meshes, Values, RowsAt, More, Work };
+enum Slot : U { StepRecord, Records, Addresses, Meshes, Values, RowsAt, More, Pieces, Work };
 enum Part : U { Light, Shown, Squares, PlacesOf, StateOf };
-constexpr U kDispatches = 4, kGroupsAcross = 256, kBins = 256;  // traced_state.slang's
-enum Pass : U { WriteAddresses, Clear, Begin, Groups, Paths, Measure = Paths + kDispatches, Round, Level, kPasses };
+constexpr U kDispatches = 4, kBins = 256, kPiece = 32, kPieces = 16384;  // traced_state.slang's
+enum Pass : U { WriteAddresses, Clear, Begin, Groups, Paths, Measure, Round, Level };
 
 // traced.slang's.
 struct Moment {
@@ -56,16 +56,16 @@ struct Frame {
 static_assert(sizeof(Frame) == 64 + 8 * 176);
 constexpr U kLampCasts = 1u << 7;  // of a lamp's flags
 constexpr A kQuarters = 64, kSquare = 4;  // bytes of a pixel's records
-constexpr A kPlace = 12, kMore = 16;      // and of eight by eight pixels'
-constexpr A kWork = 16 + 16 * kDispatches + 4 * 4 * kBins;
+constexpr A kPlace = 12, kMore = 16, kInPieces = 8;  // and of eight by eight pixels'
+constexpr A kWork = 16 + 16 * kDispatches + 4 * kBins;
 struct Push {
-  A frame, shaded, light, shown, squares, more, work, seen, casters, veils, rows;
+  A frame, shaded, light, shown, squares, more, pieces, work, seen, casters, veils, rows;
   U dispatch, none;
 };
 static_assert(sizeof(Push) == shaders::push::traced::g::size && sizeof(Push) <= gpu::kPushBytes);
 struct SumsPush {
-  A light, shown, squares, places, state, before_light, before_shown, before_squares, before_places, before_state, more, work;
-  U first, budget, width, height, look;
+  A light, shown, squares, places, state, before_light, before_shown, before_squares, before_places, before_state, in_pieces, pieces, work;
+  U budget, size, look;
   float background[3];
 };
 static_assert(sizeof(SumsPush) == shaders::push::traced_sums::g::size && sizeof(SumsPush) <= gpu::kPushBytes);
@@ -78,6 +78,7 @@ static_assert(sizeof(ShowPush) == shaders::push::traced_show::g::size && sizeof(
 static_assert(sizeof(State) == 32);
 // A node's samples of all pixels together, about: 60 to 120 ms of an L4 for three scenes, and what an edit waits for.
 constexpr U kSamples = 16 << 20;
+static_assert(kPieces >= 2 * kSamples / 64 / kPiece);  // each place's last may be a small one
 // Of each pixel by the first node: enough to tell how far off eight by eight of them are, and for a large picture as many as it has time for.
 U first_samples(A width, A height) { return U(std::clamp<A>(kSamples / (width * height), 4, 8)) / 4 * 4; }
 A places_of(A width, A height) { return ((width + 7) / 8) * ((height + 7) / 8); }
@@ -163,7 +164,7 @@ Fragment plan(std::span<const NodeShape> nodes) {
   Fragment f;
   f.cpu = true;
   const auto view = id_step::slots();
-  f.slots = {view[0], view[1], view[id_step::kAddresses], {"meshes", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"values", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"rows", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"more"}, {"work"}};
+  f.slots = {view[0], view[1], view[id_step::kAddresses], {"meshes", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"values", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"rows", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"more"}, {"pieces"}, {"work"}};
   const auto pass = [](const char* name) { return PassTemplate{name, gpu::PassKind::Compute}; };
   const auto uses = [&](PassTemplate& p, std::initializer_list<Part> parts, gpu::Access how) {
     for (const U part : parts) p.uses.push_back({SlotRef::output(graph::Port::Main, part), how, cs});
@@ -181,29 +182,26 @@ Fragment plan(std::span<const NodeShape> nodes) {
   auto groups = pass("light.groups");
   groups.uses.push_back({SlotRef::own(Work), ReadWrite, cs});
   f.passes.push_back(std::move(groups));
-  for (U k = 0; k < kDispatches; ++k) {
-    constexpr const char* kNames[] = {"light.paths", "light.paths2", "light.paths3", "light.paths4"};
-    static_assert(std::size(kNames) == kDispatches);
-    auto paths = pass(kNames[k]);
-    paths.uses = id_step::uses(n);
-    paths.uses.front().slot = SlotRef::own(Addresses);
-    paths.uses.push_back({SlotRef::own(Values), Read, cs});
-    for (const U port : {U(Seen), U(Casters), U(Veils)})
-      if (!n.inputs[port].empty()) paths.uses.push_back({SlotRef::input(port, 0), Read, cs});
-    paths.uses.push_back({SlotRef::own(RowsAt), Read, cs}), paths.table = RowsAt;
-    for (U r = 0; r < n.inputs[Rows].size(); ++r) paths.uses.push_back({SlotRef::input(Rows, std::int32_t(r)), Read, cs});
-    paths.uses.push_back({SlotRef::own(More), Read, cs}), paths.uses.push_back({SlotRef::own(Work), Read, cs | gpu::kStageIndirect});
-    uses(paths, {Light, Shown, Squares}, ReadWrite);
-    f.passes.push_back(std::move(paths));
-  }
+  auto paths = pass("light.paths");
+  paths.uses = id_step::uses(n);
+  paths.uses.front().slot = SlotRef::own(Addresses);
+  paths.uses.push_back({SlotRef::own(Values), Read, cs});
+  for (const U port : {U(Seen), U(Casters), U(Veils)})
+    if (!n.inputs[port].empty()) paths.uses.push_back({SlotRef::input(port, 0), Read, cs});
+  paths.uses.push_back({SlotRef::own(RowsAt), Read, cs}), paths.table = RowsAt;
+  for (U r = 0; r < n.inputs[Rows].size(); ++r) paths.uses.push_back({SlotRef::input(Rows, std::int32_t(r)), Read, cs});
+  paths.uses.push_back({SlotRef::own(More), Read, cs}), paths.uses.push_back({SlotRef::own(Work), Read, cs | gpu::kStageIndirect});
+  paths.uses.push_back({SlotRef::own(Pieces), Write, cs}), uses(paths, {Light, Shown, Squares}, ReadWrite);
+  f.passes.push_back(std::move(paths));
   auto measure = pass("light.measure");
-  uses(measure, {Light, Shown, Squares}, Read), uses(measure, {PlacesOf}, ReadWrite);
+  uses(measure, {Light, Shown, Squares, PlacesOf}, ReadWrite);
+  measure.uses.push_back({SlotRef::own(More), Read, cs}), measure.uses.push_back({SlotRef::own(Pieces), Read, cs});
   f.passes.push_back(std::move(measure));
   auto round = pass("light.round");
   uses(round, {PlacesOf}, ReadWrite), round.uses.push_back({SlotRef::own(Work), ReadWrite, cs});
   f.passes.push_back(std::move(round));
   auto level = pass("light.level");
-  uses(level, {StateOf}, Write), before(level, {StateOf}), level.uses.push_back({SlotRef::own(Work), Read, cs});
+  uses(level, {PlacesOf}, Read), uses(level, {StateOf}, Write), before(level, {StateOf}), level.uses.push_back({SlotRef::own(Work), Read, cs});
   f.passes.push_back(std::move(level));
   return f;
 }
@@ -218,7 +216,7 @@ Sizes sizes(const SizeContext& c) {
   s.error = view.error;
   if (!s.error.empty()) return s;
   s.slots = {view.slots[0], view.slots[1], view.slots[id_step::kAddresses], view.slots[view3d::raster_step::kMeshes], places(*c.nodes[0], view_of(c.frame)).bytes, sizeof(A) * std::max<std::size_t>(c.nodes[0]->inputs[Rows].size(), 1),
-             places_of(c.width, c.height) * kMore, kWork};
+             places_of(c.width, c.height) * (kInPieces + kMore) + kPieces * kMore, kPieces * 64 * (kSquare + (c.nodes[0]->params[kShown].u ? 2 : 1) * kQuarters), kWork};
   if (c.dispatch_limit && std::max<A>((std::max(c.width, c.height) + 7) / 8, (places_of(c.width, c.height) + 63) / 64) > c.dispatch_limit) s.error = "all the light: a larger picture than one dispatch covers";
   else if (c.slot_bytes_limit && A(c.width) * c.height * kQuarters > c.slot_bytes_limit) s.error = "all the light: a slot exceeds the contiguous byte limit";
   return s;
@@ -308,10 +306,10 @@ void record(RecordContext& c) {
   const auto sum = [&](U part) { return address_of(c, *e, SlotRef::output(graph::Port::Main, part)); };
   const auto before = [&](U part) { return address_of(c, *e, SlotRef::input(Before, 0, part)); };
   const bool shown = n.params[kShown].u != 0;
-  if (pass < Paths || pass >= Measure) {
+  if (pass != Paths) {
     const auto& back = background_of(*view_of(c.frame).source->view);
-    const SumsPush p{sum(Light), shown ? sum(Shown) : 0, sum(Squares), sum(PlacesOf), sum(StateOf), before(Light), shown ? before(Shown) : 0, before(Squares), before(PlacesOf), before(StateOf), own(More), own(Work),
-                     first_samples(c.width, c.height), kSamples, c.width, c.height, n.params[kLook].u, {back[0], back[1], back[2]}};
+    const SumsPush p{sum(Light), shown ? sum(Shown) : 0, sum(Squares), sum(PlacesOf), sum(StateOf), before(Light), shown ? before(Shown) : 0, before(Squares), before(PlacesOf), before(StateOf), own(More), own(Pieces), own(Work),
+                     kSamples, c.width | c.height << 16, n.params[kLook].u | first_samples(c.width, c.height) << 8, {back[0], back[1], back[2]}};
     const U wide = (c.width + 7) / 8, high = (c.height + 7) / 8;
     gpu::Pipeline* const by = pipelines[3 + (pass < Paths ? pass - Begin : pass - Measure + 2)];
     if (pass == Begin || pass == Measure) e->dispatch(by, &p, sizeof p, wide, high);
@@ -324,9 +322,11 @@ void record(RecordContext& c) {
     const A at = address_of(c, *e, SlotRef::input(Rows, std::int32_t(k)));
     std::memcpy(table.bytes.data() + k * sizeof at, &at, sizeof at);
   }
-  const Push p{own(Values), own(Addresses), sum(Light), sum(Shown), sum(Squares), own(More), own(Work), scene(Seen), scene(Casters), scene(Veils), table.address, pass - Paths, 0};
+  Push p{own(Values), own(Addresses), sum(Light), sum(Shown), sum(Squares), own(More) + places_of(c.width, c.height) * kInPieces, own(Pieces), own(Work), scene(Seen), scene(Casters), scene(Veils), table.address, 0, 0};
   const auto work = std::ranges::find(c.tmpl.uses, SlotRef::own(Work), &UseTemplate::slot);
-  e->dispatchIndirect(pipelines[1 + (n.params[kThrough].hash != ir::Hash{} ? 1 : 0)], &p, sizeof p, c.uses[std::size_t(work - c.tmpl.uses.begin())].at(0), 16 * (1 + pass - Paths));
+  // Each place, and each piece of one, is one group's alone, so these run into one another; and the card's others come between them.
+  for (; p.dispatch < kDispatches; ++p.dispatch)
+    e->dispatchIndirect(pipelines[1 + (n.params[kThrough].hash != ir::Hash{} ? 1 : 0)], &p, sizeof p, c.uses[std::size_t(work - c.tmpl.uses.begin())].at(0), 16 * (1 + p.dispatch));
   e->end();
 }
 

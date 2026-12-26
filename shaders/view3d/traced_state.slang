@@ -3,6 +3,10 @@
 #pragma once
 static const uint kDispatches = 4u;      // that a node's samples are made in
 static const uint kGroupsAcross = 256u;  // of each of them
+// So many of a pixel's samples a thread follows. A place that gets more is that many pieces, each a group's: the last places to be good
+// are few, and would leave most of a card with nothing to do. A piece is summed by itself and the pieces one after another, so
+// which of the two ways a place goes changes no byte.
+static const uint kPiece = 32u, kPieces = 16384u;
 // What of a sample is looked at to say by how much a sum may be off: light, and what is shown beside it in display-linear light.
 float brightness(float3 light, float3 shown) { return lightLuminance(light) + dot(shown, float3(0.2126, 0.7152, 0.0722)); }
 // A sum over a pixel's samples, whose quarters take turns.
@@ -28,15 +32,18 @@ struct After { float worst, samples; };  // as they were after a node: these com
 static const uint kBins = 256u, kBinsEach = 16u;
 uint binOf(float off) { return uint(clamp((log2(off) + 5.0) * float(kBinsEach), 0.0, float(kBins - 1u))); }
 float binTop(uint bin) { return exp2(float(bin + 1u) / float(kBinsEach) - 5.0); }
-struct More {              // a place that gets samples
-    uint place, first, count, pad;
+struct More {              // samples for a place: all that it gets, or a piece of them
+    uint place, first, count;
+    uint piece;            // where they are summed, counted from 1; 0: in the sum itself
 };
+struct Pieces { uint first, count; };  // of a place, in a row; no count: it is in no pieces
+// What a piece found of its 64 pixels: all the pieces' squares, then their light, then what is shown.
+Quarters* pieceLight(float* pieces) { return (Quarters*)(pieces + kPieces * 64u); }
+Quarters* pieceShown(float* pieces) { return pieceLight(pieces) + kPieces * 64u; }
 struct Work {
-    uint count;            // of the places that get some
+    uint count;            // of More
+    uint pieces;           // and of those that have a piece, how many were asked for
     uint samples[2];       // of all pixels, summed as below
-    uint pad;
     uint4 groups[kDispatches];  // three words of each indirect dispatch
     uint off[kBins];       // how many places are so far off
-    uint round[kBins];     // with those round them: how many
-    uint low[kBins], high[kBins];  // and their samples a pixel, summed in two halves: below 4096, and in 4096ths
 };

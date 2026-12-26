@@ -56,7 +56,8 @@ struct Traced {
     Quarters* light;
     Quarters* shown;
     float* squares;        // of each pixel's samples' brightness, summed
-    More* more;            // the places that get samples
+    More* more;            // the samples there are to follow
+    float* pieces;         // what is summed in pieces
     Work* work;
     Things seen;           // all that a view shows of surfaces, in either way
     Things casters, veils; // what throws a lamp's shadow, opaque and not
@@ -280,8 +281,8 @@ bool follow(inout Walk w) {
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void csPaths(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID) {
-    // The groups of all dispatches in a row are the places in the order of the list.
+void csPaths(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint index : SV_GroupIndex) {
+    // The groups of all dispatches in a row are the list in its order.
     const uint all = g.work->count, at = all / kDispatches * g.dispatch + min(g.dispatch, all % kDispatches) + group.y * kGroupsAcross + group.x;
     if (at >= all / kDispatches * (g.dispatch + 1u) + min(g.dispatch + 1u, all % kDispatches)) return;
     const uint2 size = uint2(g.frame->moment[0].camera.width, g.frame->moment[0].camera.height);
@@ -290,6 +291,8 @@ void csPaths(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID) {
     const uint2 p = uint2(more.place % across, more.place / across) * 8u + local.xy;
     if (any(p >= size)) return;
 
+    const uint here = p.y * size.x + p.x;
+    const bool both = (g.frame->has & 4u) != 0u;
     // The sum of these alone first, so that a long one loses nothing of them.
     Quarters light = {}, shown = {};
     float squares = 0.0;
@@ -305,12 +308,20 @@ void csPaths(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID) {
             if (q == (n & 3u)) light.of[q] += float4(got, w.found.lit ? 1.0 : 0.0), shown.of[q] += float4(w.found.shown, 0.0);
         const float bright = brightness(got, w.found.shown);
         squares += bright * bright;
-        if (++n == last) break;
+        ++n;
+        if (more.piece == 0u && ((n - more.first) % kPiece == 0u || n == last)) {
+            [ForceUnroll] for (uint q = 0u; q < 4u; ++q) {
+                g.light[here].of[q] += light.of[q], light.of[q] = 0.0;
+                if (both) g.shown[here].of[q] += shown.of[q];
+                shown.of[q] = 0.0;
+            }
+            g.squares[here] += squares, squares = 0.0;
+        }
+        if (n == last) break;
         w = begun(p, n);
     }
-    const uint here = p.y * size.x + p.x;
-    [ForceUnroll] for (uint q = 0u; q < 4u; ++q) g.light[here].of[q] += light.of[q];
-    if ((g.frame->has & 4u) != 0u)
-        [ForceUnroll] for (uint q = 0u; q < 4u; ++q) g.shown[here].of[q] += shown.of[q];
-    g.squares[here] += squares;
+    if (more.piece == 0u) return;
+    const uint to = (more.piece - 1u) * 64u + index;
+    pieceLight(g.pieces)[to] = light, g.pieces[to] = squares;
+    if (both) pieceShown(g.pieces)[to] = shown;
 }
