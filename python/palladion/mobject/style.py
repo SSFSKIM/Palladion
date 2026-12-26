@@ -49,9 +49,10 @@ from types import MappingProxyType
 import numpy as np
 
 from palladion import expr as X
-from palladion.core.nodes import CAPS, JOINS, _Path2D
+from palladion.core.nodes import CAPS, JOINS, Cutter, CutterPlace, _Path2D
 from palladion.ir import schema_fb as fb
-from palladion.theme.colors import BLACK, Color, LiveColor, ManimColor, _computed, _live, is_color, linear_to_srgb, srgb_to_linear
+from palladion.theme.colors import (BLACK, Color, LiveColor, ManimColor, _computed, _live, exact_srgb, is_color,
+                                    srgb_to_linear)
 from palladion.theme.colors import color as _color
 from palladion.paint import node as _gradients
 from palladion.paint.gradients import Gradient, Paint, _mixing, faded, from_list, with_stops
@@ -143,6 +144,8 @@ def _paint_color(c, handle=None, along=None):
         if along is None:
             along = (-1.0, 1.0) if handle is None else handle.sheen_direction
         return _drawn_gradient(from_list(c, along), handle)
+    if (shows := getattr(c, "_as_paint", None)) is not None:  # a texture that a shader makes
+        return _drawn_gradient(shows(), handle)
     return _color(c)
 
 
@@ -167,11 +170,13 @@ def _drawn_gradient(gradient, handle):
         return gradient
     who = "this" if handle is None else repr(handle)
     if handle is not None and handle._material() and not isinstance(gradient, Gradient):  # a surface wears a picture
+        if _gradients.shaded(gradient):
+            raise TypeError(f"{gradient!r} given to {who}: a ShaderPaint is for a flat shape. A surface wears a ShaderMaterial, `material=`")
         if _IN_CALL and CALL.get() is not None:
             raise NotImplementedError(f"{who}: an updater does not give a surface {gradient!r}: give it before the timeline")
         return gradient
     raise NotImplementedError(
-        f"{gradient!r} given to {who}, which is painted with one colour: shapes made of paths take a gradient or a picture. " + (
+        f"{gradient!r} given to {who}, which is painted with one colour: shapes made of paths take a gradient, a picture or a ShaderPaint. " + (
             "Lay it on a rectangle and see that through the letters, `P.Layer(panel, mask=words)`" + (
                 "; to colour them one by one, `set_color_by_gradient(a, b)`" if isinstance(gradient, Gradient) else "")
             if hasattr(handle, "_glyphs") else
@@ -258,7 +263,8 @@ def drawn(handle) -> list:
 def is_solid(handle) -> bool:
     """Whether what `handle` draws is lit surfaces alone, which hide one another by depth."""
     def solid(n) -> bool:
-        return hasattr(type(n), "base_color") or bool(n.children) and all(map(solid, n.children))
+        drawn = [c for c in n.children if not isinstance(c, (Cutter, CutterPlace))]
+        return hasattr(type(n), "base_color") or bool(drawn) and all(map(solid, drawn))
 
     return handle.node is not None and solid(handle.node)
 
@@ -308,10 +314,7 @@ class StyleMixin:
                 # as the 8-bit colour it was made from when that decodes to it exactly.
                 if authored is not None and srgb_to_linear(authored) == base:
                     return authored
-                c = linear_to_srgb(base)
-                if not all(0.0 <= x <= 1.0 for x in c):
-                    return c  # a linear value above 1 has no 8-bit colour
-                return _color(c.hex) if srgb_to_linear(Color(c.hex)) == base else c
+                return exact_srgb(base)
             if name == "fill_opacity":
                 return self.node.base("opacity")
             return self._style[name]
@@ -325,6 +328,76 @@ class StyleMixin:
                 return gradient
             return _computed(tuple(v))  # what the node holds, unchecked: the SDK's own value
         return v
+
+    # -- what stands in the light ----------------------------------------------------------
+    @property
+    def emission(self):
+        """The colour of the light a thing of the 3D scene gives of its own, or an `ImagePaint` that says it at each place, or
+        None: `globe.emission = P.YELLOW`. It is added to what the lamps make of it."""
+        from palladion.three_d import emission
+
+        return emission.emission(self)
+
+    @emission.setter
+    def emission(self, value) -> None:
+        self._shines(emission=value)
+
+    @property
+    def emission_strength(self):
+        """How much of that light there is, from 0: at 1 a white one is as bright as white paper in full light, and what is
+        above it blooms, where the frame has a bloom."""
+        from palladion.three_d import emission
+
+        return emission.emission_strength(self)
+
+    @emission_strength.setter
+    def emission_strength(self, value) -> None:
+        self._shines(emission_strength=value)
+
+    @property
+    def unlit(self) -> bool:
+        """Whether it is seen in its colour as that is written, as a flat drawing is: no lamp on it, no shadow of it or on it, and
+        neither haze nor the film's look over it."""
+        from palladion.three_d import emission
+
+        return emission.unlit(self)
+
+    @unlit.setter
+    def unlit(self, value) -> None:
+        self._shines(unlit=value)
+
+    def _shines(self, **said) -> None:
+        from palladion.three_d import emission
+
+        emission.say(self, said)
+
+    def _get_light(self) -> tuple:
+        from palladion.three_d import emission
+
+        return emission.light(self.node)
+
+    @property
+    def roughness(self):
+        """How rough what it holds is (a `P.Sphere`'s and the like), from 0, polished, to 1, where that is all alike."""
+        return self._finish("roughness")
+
+    @roughness.setter
+    def roughness(self, value) -> None:
+        self._finish("roughness", value)
+
+    @property
+    def metalness(self):
+        """How much of what it holds is metal, from 0 to 1, where that is all alike."""
+        return self._finish("metalness")
+
+    @metalness.setter
+    def metalness(self, value) -> None:
+        self._finish("metalness", value)
+
+    def _finish(self, name: str, *value):
+        from palladion.three_d import emission
+
+        return emission.finish(self, name, *value)
 
     def _set_paint(self, name: str, value) -> None:
         call = CALL.get() if _IN_CALL else None
@@ -345,6 +418,8 @@ class StyleMixin:
         elif self._material():
             self._set_material(name, value)
             self._paint_written(["opacity"] if name == "fill_opacity" else [])
+        elif isinstance(self.node, CutterPlace):  # it is not drawn, whatever its colours
+            self._style[name] = value
         elif self.node is not None and not self._owns_members():
             raise NotImplementedError(f"{type(self).__name__}: a {self.node.type_name} node has no {name} the "
                                       "package draws: paint the shapes it holds instead")
@@ -694,8 +769,10 @@ class StyleMixin:
             if isinstance(now, Paint) and not isinstance(now, Gradient):
                 raise NotImplementedError(f"fade_to on {self!r}, which is painted with {now!r}: lay a shape of the colour over "
                                           "it, as transparent as the picture is to stay")
+            before = _gradients.lies(self.node) if isinstance(now, Gradient) else {}
             self.set_color(faded(now, _color(color), alpha) if isinstance(now, Gradient) else
                            _computed(mm.interpolate_color(now, _color(color), alpha)), family=False)
+            _gradients.lie(self.node, before)
         if family:
             for s in self._submobjects:
                 s.fade_to(color, alpha)
@@ -828,7 +905,7 @@ class StyleMixin:
         a flame, a spark, a line that glows where it crosses another (`blend="plus"`). It multiplies light as lamps and cameras
         do, so 2 is twice the light and not twice the number of a colour. Above 1 is for what stands in the world (`at_distance`),
         and for what lies flat on the frame where the camera has a finish (`scene.camera.set(bloom=1)`); without one a flat
-        drawing has no light over white, and the build refuses the number. In a plain group each member is given it, and an
+        drawing has no light over white, and the build refuses the number. It ends at 19,000, where a star or an arc is a `PointSource`. In a plain group each member is given it, and an
         arrow's tip with its shaft; what is a drawing of its own (a layer, axes, an equation) has it over what its parts have."""
         from .effects import _number
 

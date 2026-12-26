@@ -241,6 +241,7 @@ struct EvaluatedPaint {
     Image,  // the image `image`, whose unit square `place` takes on
     Form,   // light on a form: `form`, over `color`
     Field,  // the light between the sets of `field`; `stops`, `interpolation`, `premultiplied` and `place` are its too
+    Shader,  // Shader node `source`, whose own space `place` takes on; `box` is the user's
   };
   struct Stop {
     double place = 0;              // in [0, 1], never falling
@@ -338,6 +339,7 @@ struct EvaluatedPaint {
   bool premultiplied = false;
   std::array<double, 6> place{1, 0, 0, 1, 0, 0};  // the gradient's coordinates to the node's local ones
   std::array<double, 3> from{}, to{};              // x, y, radius (0 for a Linear)
+  std::array<double, 4> box{};                     // of a Shader: the least x and y and the greatest, a side over 0 each
   Grain grain;                                     // of a gradient
   // Of a Soft and an Image. `interpolation` is a Soft's too.
   std::uint32_t source = 0;
@@ -347,7 +349,7 @@ struct EvaluatedPaint {
   bool tinted = false, inverse = false, pixelated = false;
   ir::Hash image;
   std::uint32_t footage = 0xFFFFFFFFu;  // the Footage node whose picture at this instant `image` names (ir/footage.h); a frame shows that of its opening
-  std::array<std::uint32_t, 2> size{};  // the image's, in pixels
+  std::array<double, 2> size{};  // the image's, in pixels; of a view its frame's, in units
   Field field;
   /// Of one that lies on its user's drawing at rest: the net, in the package's resources, and x, y of each of its corners
   /// now, in the user's coordinates. `place` then goes to the drawing at rest; so do a Form's strokes and the places of its
@@ -424,6 +426,9 @@ struct EvaluatedNode {
   std::array<double, 4> paint_box{};
   /// Of a node that uses a gradient; null on any other.
   std::shared_ptr<const NodePaints> paints;
+  /// Of a Copies whose rows come from samples: where each table of the package stands along its own (its SampleTime), as this node
+  /// sees it, in the order of RowTables::nodes, those that its rows aren't made from at 0; null on any other.
+  std::shared_ptr<const std::vector<double>> along;
 
   const std::array<double, 4>& operator[](schema::PropertyId id) const { return properties[std::size_t(id)]; }
 };
@@ -435,6 +440,9 @@ class DomainViews;  // own_time.h
 /// evaluated scene: its nodes are evaluated at this instant of its own time.
 struct DomainState {
   std::int64_t time = 0;  // Flicks
+  /// Its time at the opening of the film's frame that is asked about (package.fbs Node.at_opening): `time` where none is, and
+  /// in a package in which nothing goes by it.
+  std::int64_t opening = 0;
   /// Which of that instant's states (the track-semantics paragraph above): none left out, or the clips that start at
   /// `before`, with `steps` the zero-length ones too, and the clip `self`; `as_of`, the clips in force at that instant.
   std::int64_t before = std::numeric_limits<std::int64_t>::min();
@@ -447,7 +455,7 @@ struct DomainState {
   std::vector<double> reads;
   std::vector<char> has_read;
   bool same_instant(const DomainState& o) const {
-    return time == o.time && before == o.before && self == o.self && steps == o.steps && as_of == o.as_of;
+    return time == o.time && opening == o.opening && before == o.before && self == o.self && steps == o.steps && as_of == o.as_of;
   }
 };
 

@@ -57,14 +57,23 @@
 //                                       polyline's "resource", the range's "first" and "last"
 //                                       segment (last 0: nothing drawn) and, at a shutter step
 //                                       inside a clip, its "head" point.
+//   pld-ir field <file.pldn>            a package's numbers on grids (SampledField), read as
+//                                       eval/fields.h defines them at the points on stdin, one
+//                                       per line: `<node> <column> <seconds along the samples>
+//                                       <place along each axis>`, the node by its place in the
+//                                       composition. Prints the column's values per line as hex
+//                                       floats. What Python's own reading is tested against.
 //
 // Diagnostics go to stderr as JSON lines; the exit status is 1 when any is an error.
 #include <algorithm>
+#include <array>
 #include <charconv>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <initializer_list>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <optional>
 #include <sstream>
@@ -73,10 +82,12 @@
 #include <vector>
 
 #include "palladion/eval/expr_program.h"
+#include "palladion/eval/fields.h"
 #include "palladion/eval/loose_curves.h"
 #include "palladion/eval/properties.h"
 #include "palladion/eval/resources.h"
 #include "palladion/eval/scene.h"
+#include "palladion/eval/sent_light.h"
 #include "palladion/eval/step_bake.h"
 #include "palladion/eval/timing.h"
 #include "palladion/ir/build.h"
@@ -95,7 +106,7 @@ int usage() {
       "usage: pld-ir build <wire> -o <out.pldn> [--steps-record <file>] | solve <wire> | verify <file.pldn> | hash <file> | dump <file> | codes | ops"
       " | properties | eval <graph> [--resource i=<file>]... | keys <file.pldn> [--steps n] [--shutter-angle a] [--frames a:b] [--reverse]"
       " | snapshot <file.pldn> --frame f [--steps n] [--shutter-angle a] [-o <out>]"
-      " | evaluate <file.pldn> [--frames a:b]\n",
+      " | evaluate <file.pldn> [--frames a:b] | field <file.pldn>\n",
       stderr);
   return 2;
 }
@@ -399,6 +410,7 @@ int evaluate(int argc, char** argv) {
       line += ",\"properties\":{";
       bool any = false;
       for (const ev::PropertyInfo& p : ev::properties()) {
+        if (p.name.empty()) continue;
         if (p.components == 0) continue;
         line += std::string(any ? "," : "") + "\"" + std::string(p.name) + "\":" + hex_floats(n[p.id], p.components);
         any = true;
@@ -449,6 +461,81 @@ int evaluate(int argc, char** argv) {
   return report(diagnostics);
 }
 
+// The light that a built package's surfaces send on, measured again, and how long that takes.
+int light(const char* path, unsigned threads) {
+  ir::Diagnostics said;
+  const auto bytes = read(path);
+  const auto package = bytes ? ir::parse_container(*bytes, ir::Verify::Full, said) : std::nullopt;
+  ev::SentLightOptions::Times t;
+  ev::SentLightOptions options{.threads = threads, .times = &t};
+  const auto given = [](const char* name, std::uint32_t& to) { if (const char* v = std::getenv(name)) to = std::uint32_t(std::atoi(v)); };
+  given("STILL", options.still), given("MOVING", options.moving), given("RAYS", options.rays), given("CHECK", options.check), given("PLACES", options.most_places), given("MOMENTS", options.most_moments);
+  const auto began = std::chrono::steady_clock::now();
+  const auto sent = package ? ev::bake_sent_light(*package, said, options) : std::nullopt;
+  const double all = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+  if (!sent) {
+    for (const auto& i : said.items()) std::fprintf(stderr, "%s\n", i.message.c_str());
+    return 1;
+  }
+  std::printf("%s", ev::wants_sent_light(*package->package()) ? "" : "(its build doesn't measure it) ");
+  std::printf("%.0f ms: gathered %.0f, traced %.0f, fitted %.0f; %u triangles, %u points, %zu places, %zu moments of %zu lights\n", all,
+              t.gathered * 1e3, t.traced * 1e3, t.fitted * 1e3, t.triangles, t.points, sent->places.size(), sent->frames.size(), sent->lights.size());
+  std::printf(" near %.3g of %.3g:", sent->near, t.middle);
+  for (const double l : t.nears) std::printf(" %.1f", l);
+  std::printf("; places");
+  for (const double l : t.lacked) std::printf(" %.1f", l);
+  std::printf(" codes;");
+  for (const double l : t.against) std::printf(" %.1f", l);
+  std::printf(" at frames");
+  for (const auto f : sent->frames) std::printf(" %lld", (long long)f);
+  std::printf("\n");
+  for (std::size_t m = 0; m < sent->frames.size(); ++m)
+    for (std::size_t l = 0; l < sent->lights.size(); ++l) {
+      std::array<double, 3> mean{};
+      for (std::size_t k = 0; k < sent->places.size(); ++k)
+        for (std::size_t c = 0; c < 3; ++c) mean[c] += double(sent->at(m, l, k)[c][0]) / double(sent->places.size());
+      if (mean[0] != 0 || mean[1] != 0 || mean[2] != 0)
+        std::printf("  frame %lld, light %d of node %u: %.4g %.4g %.4g\n", (long long)sent->frames[m], int(sent->lights[l].of), sent->lights[l].node, mean[0], mean[1], mean[2]);
+    }
+  return 0;
+}
+
+int field(const char* path) {
+  auto bytes = read(path);
+  if (!bytes) return 1;
+  ir::Diagnostics diagnostics;
+  const auto c = ir::parse_container(*bytes, ir::Verify::Full, diagnostics);
+  if (!c) return report(diagnostics) | 1;
+  const auto& nodes = *c->package()->composition()->nodes();
+  const ev::PackageResources resources{[&c](std::uint32_t i) { return c->resource(i); }, std::uint32_t(c->resources.size())};
+  std::map<std::uint32_t, ev::GridField> fields;
+  std::string line;
+  while (std::getline(std::cin, line)) {
+    std::stringstream ss(line);
+    std::uint32_t node = 0, column = 0;
+    std::string item;
+    std::vector<double> at;  // the seconds, then the place
+    ss >> node >> column;
+    while (ss >> item) at.push_back(std::strtod(item.c_str(), nullptr));
+    const auto* f = node < nodes.size() ? nodes.Get(node)->kind_as_SampledField() : nullptr;
+    if (!f || column >= f->columns()->size() || at.size() != f->axes()->size() + 1) {
+      std::fprintf(stderr, "pld-ir: no column of a field is read by: %s\n", line.c_str());
+      return 1;
+    }
+    const ev::GridField& grid = fields.try_emplace(node, *f, resources).first->second;
+    std::vector<double> out(f->columns()->Get(column)->width());
+    grid.value(column, std::span(at).subspan(1), grid.rows().after(at[0]), out);
+    std::string text;
+    char buf[40];
+    for (const double v : out) {
+      std::snprintf(buf, sizeof buf, "%s%a", text.empty() ? "" : " ", v);
+      text += buf;
+    }
+    std::printf("%s\n", text.c_str());
+  }
+  return report(diagnostics);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -466,6 +553,7 @@ int main(int argc, char** argv) {
     // The property table evaluation uses: one JSON line per PropertyId, the unset
     // value's components exactly (%.17g round-trips a double), and whether it is discrete.
     for (const ev::PropertyInfo& p : ev::properties()) {
+      if (p.name.empty()) continue;  // nobody's yet
       std::string unset;
       for (std::uint32_t k = 0; k < p.components; ++k) {
         char buf[32];
@@ -493,6 +581,7 @@ int main(int argc, char** argv) {
   }
   if ((cmd == "keys" || cmd == "snapshot") && argc >= 3) return frames(cmd, argc, argv);
   if (cmd == "evaluate" && argc >= 3) return evaluate(argc, argv);
+  if (cmd == "field" && argc == 3) return field(argv[2]);
   if (cmd == "solve" && argc == 3) return solve(argv[2]);
   if (cmd == "build" && (argc == 5 || (argc == 7 && std::string_view(argv[5]) == "--steps-record")) &&
       std::string_view(argv[3]) == "-o") {
@@ -544,6 +633,7 @@ int main(int argc, char** argv) {
                 built->package_hash.hex().c_str());
     return report(diagnostics);
   }
+  if (cmd == "light" && (argc == 3 || argc == 4)) return light(argv[2], argc == 4 ? unsigned(std::atoi(argv[3])) : 0);
   if ((cmd == "verify" || cmd == "hash" || cmd == "dump") && argc == 3) {
     auto bytes = read(argv[2]);
     if (!bytes) return 1;

@@ -17,8 +17,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "python"))
 import numpy as np  # noqa: E402
 
 import palladion  # noqa: E402
-from palladion import GREY_E, OUT, PI, RIGHT, InWorld, MathTex, Mobject, Rotate, Parallel, RoundedRectangle, Scene, Sequential  # noqa: E402
-from palladion.core import Camera, Light  # noqa: E402
+from palladion import GREY_E, OUT, PI, RIGHT, WHITE, InWorld, Lamp, MathTex, Mobject, Rotate, Parallel, RoundedRectangle, Scene, Sequential  # noqa: E402
+from palladion.core import Camera  # noqa: E402
 
 
 def facing(back, up=(0.0, 0.0, 1.0)):
@@ -49,16 +49,14 @@ def card(width, height, font_size, key, at):
     return c
 
 
-scene = Scene(fps=30)
+scene = Scene(fps=30, fill_light=0)
 big = card(1.84, 0.44, 24, "big", (0.0, 0.0, 0.6))
 small = card(0.92, 0.23, 12, "small", (0.9, 0.9, -0.25))
 camera = Camera(key="camera")
 camera.translation = EYE
 camera.rotation = facing(np.subtract(EYE, LOOK))
-sun = Light(kind="directional", key="sun")
-sun.rotation = facing((-0.3, -0.5, 0.8))
-sun.illuminance = 6.0
-scene.add(big, small, Mobject(camera), Mobject(sun))
+sun = Lamp(direction=(-0.3, -0.5, 0.8), illuminance=6, color=WHITE, casts_shadows=False, key="sun")
+scene.add(big, small, Mobject(camera), sun)
 scene.timeline = Sequential(
     Parallel(Rotate(big, angle=4 * PI / 180, axis=AXIS, about_point=(0.0, 0.0, 0.6), run_time=1.0, key="slow_big"),
              Rotate(small, angle=4 * PI / 180, axis=AXIS, about_point=(0.9, 0.9, -0.25), run_time=1.0, key="slow_small")),

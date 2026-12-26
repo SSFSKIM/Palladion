@@ -94,7 +94,23 @@ constexpr PropertyInfo kRows[] = {
     {P::TintLights, "tint_lights", 3, {0, 0, 0}},
     {P::FilmGrain, "film_grain", 1, {0}},
     {P::Exposure, "exposure", 1, {0}},
+    {P::LampRadius, "lamp_radius", 1, {0}},
+    {P::ConeAngle, "cone_angle", 1, {6.283185307179586}},
+    {P::ConeSoftness, "cone_softness", 1, {0}},
+    {P::LightSpecular, "light_specular", 1, {1}},
+    {P::LightDiffuse, "light_diffuse", 1, {1}},
+    {P::Specular, "specular", 1, {1}},
+    {P::Coat, "coat", 1, {0}},
+    {P::CoatRoughness, "coat_roughness", 1, {0}},
+    {P::Anisotropy, "anisotropy", 1, {0}},
+    {P::AnisotropyTurn, "anisotropy_turn", 1, {0}},
+    {P::Sheen, "sheen", 3, {0, 0, 0}},
+    {P::SheenRoughness, "sheen_roughness", 1, {0.3}},
+    {P::CutColor, "cut_color", 3, {0, 0, 0}},
     {P::LightShadowed, "light_shadowed", 1, {0}},
+    {P::PlaneTurn, "plane_turn", 4, {0, 0, 0, 1}},
+    {P::Glare, "glare", 1, {0}},
+    {P::Vignette, "vignette", 1, {0}},
 };
 
 constexpr bool in_order() {
@@ -109,7 +125,7 @@ static_assert(std::size(kRows) == std::size_t(schema::PropertyId::MAX) + 1, "eve
 
 const PropertyInfo* property_info(schema::PropertyId id) {
   const auto i = std::size_t(id);
-  return i < std::size(kRows) ? &kRows[i] : nullptr;
+  return i < std::size(kRows) && !kRows[i].name.empty() ? &kRows[i] : nullptr;
 }
 
 std::span<const PropertyInfo> properties() { return kRows; }
@@ -170,7 +186,7 @@ std::array<double, 4> compose_rotations(const std::array<double, 4>& base, const
 
 void tween_value(schema::PropertyId id, std::span<const double> from, std::span<const double> to, double r,
                  std::span<double> out) {
-  if (id != P::Rotation) {
+  if (!is_turn(id)) {
     for (std::size_t j = 0; j < out.size(); ++j) out[j] = from[j] + ((to[j] - from[j]) * r);
     return;
   }

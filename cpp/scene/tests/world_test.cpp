@@ -9,47 +9,10 @@
 #include "compare.h"
 #include "layers.h"
 #include "palladion/ir/snapshot.h"
-#include "palladion/scene/compose.h"
 #include "world_scene.h"
 
 namespace palladion::scene::test {
 namespace {
-
-struct Opened {
-  std::unique_ptr<Built> built;
-  std::shared_ptr<const OpenedScene> scene;
-};
-Opened opened(World& w, std::int64_t frames) {
-  w.span.finish(frames);
-  Opened out;
-  out.built = build(w.s);
-  ir::Diagnostics d;
-  if (out.built) out.scene = OpenedScene::open(out.built->file, d);
-  EXPECT_TRUE(out.scene) << messages(d);
-  return out;
-}
-std::shared_ptr<const FrameDescription> described(const Opened& o, std::int64_t frame, std::uint32_t steps = 1, bool layers = false) {
-  if (!o.scene) return nullptr;
-  Worker w(o.scene);
-  ir::Diagnostics d;
-  auto out = w.describe(frame, {steps, steps > 1 ? 180u : 360u}, d, layers);
-  EXPECT_TRUE(out) << "frame " << frame << ": " << messages(d);
-  return out;
-}
-std::string refusal(const Opened& o, std::int64_t frame, std::uint32_t steps = 1) {
-  if (!o.scene) return "";
-  Worker w(o.scene);
-  ir::Diagnostics d;
-  EXPECT_FALSE(w.describe(frame, {steps}, d)) << frame;
-  return messages(d);
-}
-/// The step's draws as the frame shows them.
-std::vector<Draw2> composed(const OverlayStep& s) {
-  std::vector<Draw2> out;
-  for (const Draw2* d : s.draws)
-    if (auto c = composed_draw(*d, s.header)) out.push_back(*std::move(c));
-  return out;
-}
 
 TEST(SceneWorld, EachLiesWhereItsDistanceMovesIt) {
   World w;
@@ -106,7 +69,7 @@ TEST(SceneWorld, ItsContentHoldsWhateverTheCameraDoes) {
 TEST(SceneWorld, AnOpenShutterGivesThreeMapsAndOneInstantOfEverythingElse) {
   World w;
   const auto l = w.layer(10), sharp = w.layer(15), still = w.square(l), flat = w.square(w.view);
-  w.square(sharp);
+  w.square(sharp), w.square(l);
   w.node(sharp).world[0]->shutter = S::LayerShutter::Sharp;
   w.s.tween(w.camera, P::Translation, w.span(0, 10), constant({0, 0, 20}), constant({10, 0, 20}));
   w.s.tween(flat, P::Translation, w.span(0, 10), constant({0, 0, 0}), constant({10, 0, 0}));
@@ -128,6 +91,51 @@ TEST(SceneWorld, AnOpenShutterGivesThreeMapsAndOneInstantOfEverythingElse) {
   const auto rest = described(o, 15, 8);
   ASSERT_EQ(rest->world.size(), 2u);
   EXPECT_EQ(rest->world[1].seen.size(), 1u) << "nothing moves";
+}
+
+// A move of a group is written on each of its parts: one that takes all of them along is the layer's.
+TEST(SceneWorld, AMoveOfAllItsPartsIsTheLayersAndSmearsIt) {
+  const auto seen = [](bool all, bool own, double shift, void (*also)(World&, std::uint32_t) = nullptr) {
+    World w;
+    const auto l = w.layer(20), a = w.square(l), inner = w.s.group(l), c = w.square(l);
+    w.square(inner, 0, 2);
+    if (also) also(w, c);
+    if (own) w.s.tween(l, P::Translation, w.span(0, 10), constant({0, 0, 0}), constant({10, 0, 0}));
+    for (const auto n : {a, inner, c})
+      if (n != c || all) {
+        w.s.tween(n, P::Translation, w.span(0, 10), constant({0, 0, 0}), constant({shift, 0, 0}));
+        w.s.tween(n, P::Angle, w.span(0, 10), constant({0}), constant({shift}));
+      }
+    const Opened o = opened(w, 20);
+    const auto d = described(o, 4, 8);
+    std::vector<std::array<double, 6>> out;
+    if (d && d->world.size() == 1)
+      for (const auto& m : d->world[0].seen) out.push_back(m.transform);
+    return out;
+  };
+  EXPECT_EQ(seen(false, false, 1).size(), 1u) << "one stays behind";
+  EXPECT_EQ(seen(false, false, 1, [](World& w, std::uint32_t c) { w.s.base(c, P::Visible, constant({0})); }).size(), 3u) << "and isn't shown";
+  const auto turned = seen(true, false, 1);
+  ASSERT_EQ(turned.size(), 3u);
+  // From where they stand in the middle, at 4.25, to where they stood as it opened, at 4: back by .025 radians about (.425, 0).
+  EXPECT_NEAR(turned[0][1], std::sin(-0.025), 1e-7);
+  EXPECT_NEAR(turned[0][0] * 0.425 + turned[0][4], 0.4, 1e-7);
+  EXPECT_NEAR(turned[1][4], 0, 1e-9);
+  EXPECT_NEAR(turned[2][1], std::sin(0.025), 1e-6);
+  const auto both = seen(true, true, 1);
+  ASSERT_EQ(both.size(), 3u);
+  EXPECT_NEAR(both[0][0] * 0.425 + both[0][4], 4.4, 1e-7);
+
+  // Deeper parts of a tilted group move across as they move ahead.
+  World w;
+  const auto l = w.layer(20), tilted = w.s.group(l), c = w.square(tilted);
+  w.s.base(tilted, P::Rotation, constant({0, std::sin(0.25), 0, std::cos(0.25)}));
+  w.s.tween(c, P::Translation, w.span(0, 10), constant({0, 0, 0}), constant({0, 0, 10}));
+  const Opened o = opened(w, 20);
+  const auto d = described(o, 4, 8);
+  ASSERT_TRUE(d && d->world.size() == 1);
+  ASSERT_EQ(d->world[0].seen.size(), 3u);
+  EXPECT_NEAR(d->world[0].seen[0].transform[4], -0.25 * std::sin(0.5), 1e-7);
 }
 
 // Under a finish a layer lies over it while it is fixed to the frame, and under it before; a frame with a world has its
@@ -171,6 +179,30 @@ TEST(SceneWorld, ALayerPassesBetweenItsWaysOnAFrame) {
   ASSERT_EQ(at.size(), 1u);
   EXPECT_NEAR(at[0].transform[4], -(12.0 / 20 * 4) * 2, 1e-6);
   EXPECT_EQ(after->overlay[0]->hash, later->overlay[0]->hash);
+}
+
+TEST(SceneWorld, ASolidIsSeenThroughTheCamerasLens) {
+  World w;
+  w.s.mesh(0);
+  w.s.base(w.camera, P::NearClip, constant({2}));
+  w.s.tween(w.camera, P::LensShift, w.span(0, 4), constant({0, 0}), constant({0, 4}));
+  w.s.tween(w.camera, P::Aperture, w.span(4, 4), constant({0}), constant({0.5}));
+  w.s.tween(w.camera, P::FocusDistance, w.span(4, 4), constant({4}), constant({0}));
+  w.span.finish(8);
+  const auto built = build(w.s);
+  ASSERT_TRUE(built);
+  expect_same("a lens", *built);
+  ir::Diagnostics d;
+  Opened o;
+  o.scene = OpenedScene::open(built->file, d);
+  const auto at = [&](std::int64_t f) { return described(o, f)->view->steps.at(0); };
+  EXPECT_FALSE(at(0).lens());
+  EXPECT_EQ(at(2).shift, (Vec2{0, 0.25f})) << "in heights of the picture, which is 8 units high";
+  EXPECT_EQ(at(2).aperture, 0);
+  EXPECT_EQ(at(2).focus, 0) << "without a lens there is none";
+  EXPECT_EQ(at(6).aperture, 0.25f);
+  EXPECT_EQ(at(6).focus, 2) << "no nearer than the near clip";
+  EXPECT_NE(described(o, 5)->view->hash, described(o, 6)->view->hash);
 }
 
 TEST(SceneWorld, TheLensAndTheNearFade) {
@@ -618,6 +650,67 @@ TEST(SceneWorld, APictureFollowsTheLightOfWhatStandsInIt) {
     ASSERT_EQ(in.draws.size(), 2u);
     EXPECT_FLOAT_EQ(in.draws[1].brightness, float(1 - std::min(1., double(f) / 4))) << f;
     EXPECT_EQ(got->digest, described(o, f)->digest) << f;
+  }
+}
+
+/// A blurred drawing is of a layer's picture as any other; and what changes inside one, or comes and goes, changes it.
+TEST(SceneWorld, ALayerWithABlurredDrawingInItIsKeptUntilThatChanges) {
+  World w;
+  std::vector<std::uint32_t> inner;
+  const auto blurred = [&](std::uint32_t layer, bool inverse = false) {
+    const auto source = w.s.group(layer);
+    w.node(source).part = S::Part::Source;
+    inner.push_back(w.square(source, 0.1));
+    const auto soft = w.s.soft_picture(source, {0.2, 0.1}, inverse, inverse);
+    return std::array{source, soft, w.s.whole_picture(layer, soft)};
+  };
+  std::vector<std::uint32_t> layers;
+  for (int k = 0; k < 7; ++k) layers.push_back(w.layer(double(40 - k))), w.square(layers.back(), 0.1);
+  std::vector<std::array<std::uint32_t, 3>> has;
+  for (const std::uint32_t l : layers) has.push_back(blurred(l));
+  w.s.base(w.camera, P::Aperture, constant({0.1}));
+  w.s.base(w.camera, P::FocusDistance, constant({10}));
+  w.s.tween(w.camera, P::Translation, w.span(0, 80), constant({0, 0, 20}), constant({1, 0, 18}));
+  // The first stands still. In the others from frame 40 on, for ten frames: the drawing that is blurred, its colour, the
+  // width of the blur, the picture's own place, what is shown of it, and in the last the drawing comes at frame 40.
+  w.s.tween(inner[1], P::Translation, w.span(40, 10), constant({0, 0, 0}), constant({1, 0, 0}));
+  w.s.tween(inner[2], P::FillColor, w.span(40, 10), constant({1, 1, 1}), constant({1, 0, 0}));
+  w.s.tween(has[3][1], P::BlurSigma, w.span(40, 10), constant({0.2, 0.1}), constant({0.4, 0.1}));
+  w.s.tween(has[4][1], P::Translation, w.span(40, 10), constant({0, 0, 0}), constant({1, 0, 0}));
+  w.s.tween(has[5][2], P::FillOpacity, w.span(40, 10), constant({1}), constant({0.5}));
+  w.s.base(inner[6], P::Visible, constant({0}));
+  w.s.tween(inner[6], P::Visible, w.span(40, 0), constant({0}), constant({1}));
+  const Opened o = opened(w, 80);
+  if (!o.scene) return;
+  const std::vector<bool> all(7, true);
+  EXPECT_EQ(kept_in(o, 10), all);
+  EXPECT_EQ(kept_in(o, 10, 4), all);
+  EXPECT_EQ(kept_in(o, 45), (std::vector<bool>{true, false, false, false, false, false, true}));
+  EXPECT_EQ(kept_in(o, 65), all);
+  const auto content = [&](std::int64_t f, std::size_t k) { return described(o, f, 1, true)->world[k].content->draws[0]->picture->soft->content->hash; };
+  for (std::size_t k = 0; k < 7; ++k) EXPECT_EQ(content(10, k) == content(65, k), k == 0) << k;
+}
+
+/// How deep a layer lies counts a blurred drawing where it shows, and one that is everywhere everywhere.
+TEST(SceneWorld, BlurredDrawingsApartAreNoDeepLayer) {
+  for (const bool apart : {true, false}) {
+    World w;
+    const auto layer = w.layer(30);
+    w.s.base(layer, P::Angle, constant({0.3}));
+    w.s.base(w.camera, P::Aperture, constant({0.1}));
+    w.s.base(w.camera, P::FocusDistance, constant({10}));
+    for (int n = 0; n < 60; ++n) {
+      const auto source = w.s.group(layer);
+      w.node(source).part = S::Part::Source;
+      w.square(source, 0, 0.5);
+      if (apart) w.s.base(source, P::Translation, constant({2.0 * n, 0, 0}));  // the picture lies where its source does
+      w.s.base(source, P::Angle, constant({0.5}));
+      w.s.whole_picture(layer, w.s.soft_picture(source, {0.05, 0.05}));
+    }
+    const Opened o = opened(w, 30);
+    if (!o.scene) return;
+    EXPECT_EQ(kept_in(o, 10), std::vector<bool>{true});
+    EXPECT_EQ(described(o, 10, 1, true)->world[0].content->draws.size(), apart ? 1u : 2u);
   }
 }
 

@@ -35,7 +35,7 @@ SHOTS = {
                      "shader", "3.0 * rounded", "3.1 * rounded"),
     "foundation_seams": ("mixed", "examples", "analytic-surfaces", 1696, 30,
                          "locked-narration cues world-card overlay spring lighting",
-                         "key-light", "sun.illuminance = 6.0", "sun.illuminance = 4.0"),
+                         "key-light", "illuminance=6,", "illuminance=4,"),
     "illustration": ("illustration", "cross-pollination", "fluent-emoji", 360, 60,
                      "parallax vector-paths articulation holds", "flight", "APPROACH_LIFT = 35", "APPROACH_LIFT = 105"),
     "raindrop": ("illustration", "raindrop", "raindrop", 1800, 60,

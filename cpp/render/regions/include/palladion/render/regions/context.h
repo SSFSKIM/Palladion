@@ -37,6 +37,7 @@ struct Producers {
   std::shared_ptr<const coverage2d::FrameData> coverage{};  // N5's group of the overlay
   std::shared_ptr<const view3d::ShutterData> shutter{};     // of `view`, for engine.shutter
   std::shared_ptr<const rays::FrameData> rays{};            // of a frame that asks rays of its scene
+  std::shared_ptr<const rays::FrameData> around{};          // of one that asks them of all that stands in the light from all round
   std::shared_ptr<const package::FrameData> shaders{};      // of the package's own
   std::shared_ptr<const materials::FrameData> materials{};  // of the surfaces that wear one of those
   std::shared_ptr<const rows::FrameData> rows{};            // of its tables

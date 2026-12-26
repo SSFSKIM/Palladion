@@ -583,8 +583,10 @@ class Keeper {
 // ------------------------------------------------------------------ the command
 
 constexpr const char* kPreviewUsage =
-    "usage: palladion preview <script> [--at SECONDS] [--no-sheet] [the script's other flags]\n"
+    "usage: palladion preview <script> [--at SECONDS] [--strip [A-B]] [--no-sheet] [the script's other flags]\n"
     "  --at SECONDS  the frame shown at this time, written first, as <stem>.frame.png\n"
+    "  --strip       how the scene moves, or its frames A to B, in place of the contact sheet: how fast the picture\n"
+    "                goes, and the last strip beside this one\n"
     "  --no-sheet    leave out the contact sheet\n";
 
 [[noreturn]] void run_fresh(const std::string& python, const std::vector<std::string>& args) {
@@ -779,6 +781,7 @@ int preview(int argc, char** argv) {
     if (i == 0 && (a == "-h" || a == "--help")) return std::fputs(kPreviewUsage, stdout), 0;
     if (a == "--no-sheet") sheet = false;
     else args.emplace_back(a);
+    if (a == "--strip" || a.starts_with("--strip=")) sheet = false;  // it is one, of the moments asked for
   }
   if (args.empty() || args[0].starts_with('-')) return std::fputs(kPreviewUsage, stderr), 2;
   if (sheet) args.insert(args.begin() + 1, "--sheet");

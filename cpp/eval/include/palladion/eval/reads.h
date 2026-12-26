@@ -62,6 +62,7 @@
 // which set its sampling's stretch, and a warped node's box the transform its warp
 // captures. They are computed to a fixpoint over the graph.
 #pragma once
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -98,6 +99,9 @@ void each_point_root(const Path& path, F&& visit) {
   } else if (const auto* l = path.source_as_LinearPath()) {
     if (l->terms())
       for (const auto* t : *l->terms()) ref(t->values());
+  } else if (const auto* m = path.source_as_MappedPath()) {
+    ref(m->map());
+    ref(m->keep());
   } else if (const auto* s = path.source_as_PathSwitch()) {
     if (s->alternates())
       for (const auto* a : *s->alternates()) each_point_root(*a, visit);
@@ -330,6 +334,9 @@ inline std::int32_t layer_holding(const schema::Composition& comp, std::uint32_t
   while (m >= 0 && !has_layers(*comp.nodes()->Get(std::uint32_t(m)))) m = comp.nodes()->Get(std::uint32_t(m))->parent();
   return m;
 }
+/// layer_holding's layer, and those on whose planes it lies by some entry (package.fbs WorldLayer.on), and those on which they
+/// do, each once.
+std::vector<std::uint32_t> layers_under(const schema::Composition& comp, std::uint32_t n);
 /// The node whose space a 2D node is laid out in: the view group where that is above it, else the scene (0xFFFFFFFF).
 inline std::uint32_t layout_space(const schema::Composition& comp, std::uint32_t n) {
   for (std::int32_t m = comp.nodes()->Get(n)->parent(); m >= 0; m = comp.nodes()->Get(std::uint32_t(m))->parent())
@@ -341,12 +348,24 @@ inline std::uint32_t layout_space(const schema::Composition& comp, std::uint32_t
 inline bool lie_apart(const schema::Composition& comp, std::uint32_t a, std::uint32_t b) {
   return layer_holding(comp, a) != layer_holding(comp, b) || layout_space(comp, a) != layout_space(comp, b);
 }
-/// The Camera node a frame is seen by, the first, or -1.
-inline std::int32_t first_camera(const schema::Composition& comp) {
+/// The Camera node a frame is seen by, the one that Composition.camera names or the first, or -1.
+inline std::int32_t scene_camera(const schema::Composition& comp) {
+  if (comp.camera() != 0xFFFFFFFFu) return comp.nodes() && comp.camera() < comp.nodes()->size() ? std::int32_t(comp.camera()) : -1;
   for (std::uint32_t i = 0; comp.nodes() && i < comp.nodes()->size(); ++i)
     if (comp.nodes()->Get(i)->kind_type() == schema::NodeKind::Camera) return std::int32_t(i);
   return -1;
 }
+/// What something is seen by: a Camera and the group whose transform is its in the frame, 0xFFFFFFFF where there is none, and
+/// how high the frame is.
+struct Eye {
+  std::uint32_t camera = 0xFFFFFFFFu, group = 0xFFFFFFFFu;
+  double height = 0;
+};
+/// The one that the scene's frame is seen by; that its layers are laid out for (Composition.laid_for); and that a Seen
+/// read's place is told by, `through` a Footage's view (Read.frame) or the scene's own.
+Eye eye_of(const schema::Composition& comp);
+Eye laid_for(const schema::Composition& comp);
+Eye asked_of(const schema::Composition& comp, std::uint32_t through);
 /// Whether a node counts in its parent's box and layout (package.fbs Part).
 inline bool takes_room(schema::Part part) { return part == schema::Part::Content || part == schema::Part::Source; }
 /// The nearest node that is `user` or above it and also `source` or above it (each parent before its children), or -1.
@@ -404,8 +423,27 @@ inline std::vector<const schema::PaintUse*> fill_forms(const schema::Composition
 }
 /// The Shader node that gives a surface's material (package.fbs Surface.shader); 0xFFFFFFFF for none, and for any other node.
 inline std::uint32_t material_of(const schema::Node& n) {
+  if (const schema::Density* d = n.kind_as_Density()) return d->shader();
   const schema::Surface* s = n.kind_as_Surface();
   return s ? s->shader() : 0xFFFFFFFFu;
+}
+/// `paint_uses`, and what lies under the lights of each that is a FormPaint.
+inline std::vector<const schema::PaintUse*> paint_uses_under(const schema::Composition& comp, std::uint32_t i) {
+  std::vector<const schema::PaintUse*> out = paint_uses(*comp.nodes()->Get(i));
+  for (std::size_t k = 0, own = out.size(); k < own; ++k)
+    if (const schema::FormPaint* lit = out[k]->node() < comp.nodes()->size() ? comp.nodes()->Get(out[k]->node())->kind_as_FormPaint() : nullptr; lit && lit->base()) out.push_back(lit->base());
+  return out;
+}
+/// The Shader nodes that give a node its look: a surface's material, and what a path's fill and stroke use, by itself or under a
+/// form's lights, each once.
+inline std::vector<std::uint32_t> shaders_worn(const schema::Composition& comp, std::uint32_t i) {
+  const schema::Node& n = *comp.nodes()->Get(i);
+  if (const std::uint32_t material = material_of(n); material != 0xFFFFFFFFu) return {material};
+  std::vector<std::uint32_t> out;
+  if (n.kind_as_Path2D())
+    for (const schema::PaintUse* use : paint_uses_under(comp, i))
+      if (use->node() < comp.nodes()->size() && comp.nodes()->Get(use->node())->kind_as_Shader() && std::find(out.begin(), out.end(), use->node()) == out.end()) out.push_back(use->node());
+  return out;
 }
 /// The Edge of a path's fill; 0xFFFFFFFF for none, and for any other node.
 inline std::uint32_t edge_of(const schema::Node& n) {
@@ -497,8 +535,9 @@ class NodeReach {
     friend class NodeReach;
     std::vector<std::uint32_t> by_;  // per node: the node it was reached from, or a sentinel
   };
-  /// The chains from `from` (every node in range).
-  Chains chains(std::span<const std::uint32_t> from) const;
+  /// The chains from `from`, and from where the nodes of `placed` stand: what their placing values, and those of their
+  /// ancestors, reach, and not what else they show (every node in range).
+  Chains chains(std::span<const std::uint32_t> from, std::span<const std::uint32_t> placed = {}) const;
 
   /// Per node, whether it reaches one of `targets` or is one (every node in range), as
   /// `chains` follows it, walked backwards once from all of them.

@@ -7,11 +7,14 @@
 #include <cstring>
 #include <list>
 #include <mutex>
+#include <numbers>
 #include <stdexcept>
 #include <unordered_map>
 
 #include "palladion/render/coverage2d/maps.h"
+#include "palladion/render/coverage2d/paint_tiles.h"
 #include "palladion/render/tier0/fixed.h"
+#include "palladion/scene/compose.h"
 #include "palladion/scene/encoder.h"
 #include "path_input.h"
 #include "reads.h"
@@ -158,9 +161,9 @@ std::shared_ptr<const ImageCopy> pack(const Deep& d, const ImageSides& sides, st
 
 }  // namespace
 
-std::optional<Box> shown_box(const scene::Draw2& d, const Affine2d& px, int width, int height, const CpuResources& resources) {
+std::optional<Box> shown_box(const scene::Draw2& d, const Affine2d& px, int width, int height, const CpuResources& resources, double more) {
   const Box all{0, 0, double(width - 1), double(height - 1)};
-  if (d.stroke) return all;
+  if (d.stroke && !(more > 0)) return all;
   Box b{INFINITY, INFINITY, -INFINITY, -INFINITY};
   const auto over = [&](double x, double y) {
     const double u = px[0] * x + px[2] * y + px[4], v = px[1] * x + px[3] * y + px[5];
@@ -171,6 +174,7 @@ std::optional<Box> shown_box(const scene::Draw2& d, const Affine2d& px, int widt
   } else if (const auto* data = resource_data(resources, d.geometry.hash); data && data->points()) {
     for (uint32_t k = 0; k + 1 < data->points()->size(); k += 2) over(double(data->points()->Get(k)), double(data->points()->Get(k + 1)));
   } else return all;  // whose fault is found where it is drawn
+  b = widened(b, more, more);
   if (!(b[0] < width + 1 && b[1] < height + 1 && b[2] > -1 && b[3] > -1)) return std::nullopt;
   return Box{std::clamp(b[0] - 1, 0., all[2]), std::clamp(b[1] - 1, 0., all[3]), std::clamp(b[2] + 1, 0., all[2]), std::clamp(b[3] + 1, 0., all[3])};
 }
@@ -236,7 +240,9 @@ struct ImageStore::Impl {
     const uint8_t* p = data->pixels()->data();
     uint8_t all = 255;
     for (size_t i = 3; i < data->pixels()->size(); i += 4) all &= p[i];
-    e.extent = {data->width(), data->height(), copies_of(data->width(), data->height()), all == 255};
+    e.extent = {data->width(), data->height(), copies_of(data->width(), data->height()), all == 255, {}};
+    const size_t width = e.extent.width;
+    if (all != 255) e.extent.alphas = std::make_shared<const AlphaMap>(e.extent.width, e.extent.height, [&](uint32_t x, uint32_t y) { return p[4 * (y * width + x) + 3]; }, 255);
   }
 };
 
@@ -322,6 +328,93 @@ std::shared_ptr<const Later<ImageCopy>> ImageStore::later(const ImageSides& imag
                                             [store = *this, image, k, resources]() mutable { return store.copy(image, k, resources); });
 }
 
+namespace {
+// How far a draw's paint reaches past its geometry, in pixels: half a stroke's width, a soft edge.
+double reach(const scene::Draw2& d, const Affine2d& px, const CpuResources& resources) {
+  double more = 0;
+  const auto widest = [](const Affine2d& m) { return maps::widths(m[0], m[1], m[2], m[3]); };
+  if (d.stroke) {
+    double part = 1;  // of its width, the widest it is anywhere
+    if (d.geometry.path) {
+      for (const float w : d.geometry.path->widths) part = std::max(part, double(w));
+    } else if (const auto* data = resource_data(resources, d.geometry.hash); data && data->widths()) {
+      for (const float w : *data->widths()) part = std::max(part, double(w));
+    }
+    const double miter = d.stroke->join == schema::LineJoin::Miter ? std::max(1., double(d.stroke->miter_limit)) : 1;
+    const double far = std::max(miter, d.stroke->cap == schema::LineCap::Square ? std::numbers::sqrt2 : 1.);
+    // The width is a length where the draw's own map takes the geometry, and `px` is that map and then one no wider than this.
+    const bool in_view = d.place == scene::Place::InView;
+    const double narrow = widest(in_view ? d.placement : maps::widen(d.transform))[1];
+    more = .5 * double(in_view ? d.width_in_view : d.stroke->width) * part * far * (narrow > 0 ? widest(px)[0] / narrow : INFINITY) + 1;
+  }
+  if (const scene::EdgeUse* e = d.edge.get()) {
+    double soft = 1;
+    for (const scene::EdgePlace& p : e->places) soft = std::max(soft, p.softness);
+    more += soft * e->softness * (std::max({.5, std::fabs(e->from), std::fabs(e->to)}) + std::fabs(double(e->grain.strength))) * widest(px)[0] + 2;
+  }
+  return more;
+}
+}  // namespace
+
+bool ShaderPicture::same(const ShaderPicture& o) const {
+  return call->hash == o.call->hash && turn == o.turn && from == o.from && box_turn == o.box_turn && width == o.width && height == o.height;
+}
+
+std::optional<ShaderPicture> shader_picture(const scene::Draw2& d, const scene::ShaderUse& use, const Affine2d& px, int width, int height, const CpuResources& resources) {
+  if (!(d.color[3] * d.opacity > 0)) return std::nullopt;
+  const auto shown = shown_box(d, px, width, height, resources, reach(d, px, resources));
+  // Pixels to the shader's own space, and to the geometry's, where the box lies.
+  const auto back = inverse(after(px, use.place)), local = inverse(px);
+  if (!shown || !back || !local) return std::nullopt;
+  // In eights, so that a shape that moves a little asks for no other size.
+  const auto from = [](double v) { return uint32_t(v) / 8 * 8; };
+  ShaderPicture s;
+  s.call = use.call, s.x = from((*shown)[0]), s.y = from((*shown)[1]);
+  s.width = std::min(uint32_t(width), from((*shown)[2]) + 8) - s.x, s.height = std::min(uint32_t(height), from((*shown)[3]) + 8) - s.y;
+  const Affine2d &t = *back, &g = *local;
+  const auto& box = use.box;
+  bool fits = true;  // or the shape is almost edge-on, or far too large
+  const auto real = [&](double v) {
+    fits = fits && std::fabs(v) < 0x1p60;
+    return float(v);
+  };
+  const double u = s.x + .5, v = s.y + .5;
+  for (size_t k = 0; k < 2; ++k) {
+    const double per = 1 / (box[k + 2] - box[k]);
+    s.turn[k] = real(t[k]), s.turn[k + 2] = real(t[k + 2]), s.from[k] = real(t[k] * u + t[k + 2] * v + t[k + 4]);
+    s.box_turn[k] = real(g[k] * per), s.box_turn[k + 2] = real(g[k + 2] * per), s.from[k + 2] = real((g[k] * u + g[k + 2] * v + g[k + 4] - box[k]) * per);
+  }
+  if (!fits) return std::nullopt;
+  return s;
+}
+
+std::vector<ShaderPicture> shader_pictures(const scene::OverlayStep& step, float unit, int width, int height, const CpuResources& resources,
+                                           const std::array<double, 2>& aside) {
+  std::vector<ShaderPicture> out;
+  for (const scene::Draw2* d : step.draws) {
+    const scene::ShaderUse* use = scene::shader_of(*d);
+    if (!use || !scene::composed_shows(*d, step.header)) continue;
+    auto s = shader_picture(*d, *use, to_pixels(*d, step.header, unit, width, height, aside), width, height, resources);
+    if (s && std::ranges::none_of(out, [&](const ShaderPicture& o) { return o.same(*s); })) out.push_back(std::move(*s));
+  }
+  return out;
+}
+
+Paint paint_shader(const scene::Draw2& d, const scene::ShaderUse& use, const Affine2d& px, int width, int height, const CpuResources& resources, std::vector<PlacedPicture>& pictures) {
+  if (d.blend > schema::BlendMode::MAX || !(d.color[3] >= 0 && d.color[3] <= 1 && d.opacity >= 0 && d.opacity <= 1))
+    throw std::invalid_argument("coverage2d: color or opacity outside [0, 1], or an unknown blend mode");
+  const float a = d.color[3] * d.opacity;
+  auto shader = shader_picture(d, use, px, width, height, resources);
+  if (!shader) return {{}, d.entity, BLEND_PLUS << 4};  // it stays in the records, and paints nothing
+  Paint p{{a, a, a, a}, d.entity, PAINT_BLENDS(uint32_t(d.blend)) | PAINT_SHADER | PAINT_RARE};
+  p.gradient = uint32_t(pictures.size());
+  PlacedPicture& at = pictures.emplace_back();
+  at.place[SHADED_CORNER] = shader->x | shader->y << 16, at.place[SHADED_SIZE] = shader->width | shader->height << 16;
+  at.reach = {int(shader->x), int(shader->y), int(shader->x + shader->width), int(shader->y + shader->height)};
+  at.shader = std::move(shader);
+  return p;
+}
+
 Paint paint_image(const scene::Draw2& d, const Affine2d& px, int width, int height, const CpuResources& resources,
                   ImageStore& store, std::vector<PlacedPicture>& pictures, const PlacedNet* net) {
   const scene::PictureUse& use = *d.picture;
@@ -356,8 +449,9 @@ Paint paint_image(const scene::Draw2& d, const Affine2d& px, int width, int heig
 std::optional<PlacedPicture> place_image(const ImageSides& image, bool pixelated, const Affine2d& to_px, const CpuResources& resources, ImageStore& store) {
   const auto back = inverse(to_px);  // pixels to the image's space
   if (!back) return std::nullopt;
-  const auto [W, H, copies, opaque] = store.extent(image, resources);
+  const auto [W, H, copies, opaque, alphas] = store.extent(image, resources);
   PlacedPicture at;
+  at.alphas = alphas;
   auto& w = at.place;
   const auto real = [](double v) { return std::bit_cast<uint32_t>(float(v)); };
   const auto fine = [](double v) { return std::round(v * 0x1p20) * 0x1p-20; };  // a map's rounding asks for no copy and no read
@@ -478,7 +572,7 @@ Seen mean_at(const PlacedPicture& p, float px, float py, Weigh how) {
     for (float& c : sum) c = c * real(IMAGE_PER);
   return sum;
 }
-constexpr float kCode = 1.f / 255;
+constexpr float kCode = 1.f / 255, kAlpha = kCode * (1 + 0x1p-20f);  // so that alphas of one, weighed, are one
 }  // namespace
 
 std::array<float, 5> image_spread(const PlacedPicture& p, float px, float py) {
@@ -532,7 +626,7 @@ TwoStrokes image_two(const PlacedPicture& p, float px, float py) {
 C4 image_at(const PlacedPicture& p, const std::array<float, 4>& tint, float px, float py) {
   const uint32_t flags = p.place[IMAGE_FLAGS];
   Seen sum = mean_at(p, px, py, flags & IMAGE_SQUARE ? Weigh::Square : Weigh::Cubic);
-  for (float& c : sum) c = c * kCode;
+  for (size_t i = 0; i < 4; ++i) sum[i] = sum[i] * (i == 3 ? kAlpha : kCode);
   float alpha = flags & IMAGE_OPAQUE ? 1.f : std::clamp(sum[3], 0.f, 1.f);
   C4 out;
   for (size_t i = 0; i < 4; ++i) {

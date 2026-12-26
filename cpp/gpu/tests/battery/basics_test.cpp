@@ -349,6 +349,51 @@ TEST(Copies, BuffersTexturesAndFills) {
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 
+// A frame's textures, all alive at once and moved clear of a small border (DeviceLimits::textureBorder; on Vulkan their
+// chunk is then several memories), hold what was copied into each: the same bytes as where there is no border.
+TEST(Copies, TexturesClearOfABorder) {
+    constexpr uint32_t w = 512;
+    const std::vector<uint32_t> rows{300, 300, 100, 512, 200, 60, 400, 290, 512, 7, 333};  // 2 KiB each
+    Builder b;
+    std::vector<uint32_t> stream, tex, back;
+    for (uint32_t h : rows) {
+        stream.push_back(b.stream(w * h * 4)), back.push_back(b.readback(w * h * 4));
+        tex.push_back(b.texture(kTexCopySrc | kTexCopyDst | kTexSampled, Format::R32Uint, w, h));
+    }
+    for (size_t i = 0; i < rows.size(); ++i) b.copy(stream[i], tex[i]);
+    for (size_t i = 0; i < rows.size(); ++i) b.copy(tex[i], back[i]);
+    const PassGraph g = b.build();
+    std::vector<Captures> got;
+    uint64_t need[2] = {};
+    for (uint64_t border : {uint64_t(0), uint64_t(2) << 20}) {
+        DeviceOptions o = testkit::options();
+        o.textureBorder = border;
+        PLD_GPU_OPEN(d, o);
+        ASSERT_EQ(d->facts().limits.textureBorder, border);
+        const Reservation r = d->need(g);
+        need[border != 0] = r.textures + r.queueTextures;
+        got.push_back(runGraph(
+            *d, g, [&](List& l, uint32_t p, Frame&) { return l.copy(p, 0, 0, 0); }, back, {},
+            [&](Frame& f) {
+                for (size_t i = 0; i < rows.size(); ++i) {
+                    auto s = f.stream(g.slots[stream[i]].key, w * rows[i] * 4).bytes;
+                    ASSERT_EQ(s.size(), w * rows[i] * 4u);
+                    for (uint32_t k = 0; k < w * rows[i]; ++k) reinterpret_cast<uint32_t*>(s.data())[k] = mix(k, uint32_t(i), 3, k);
+                }
+            }));
+        EXPECT_TRUE(testkit::noErrors(*d));
+        ASSERT_EQ(got.back().size(), rows.size());
+        for (size_t i = 0; i < rows.size(); ++i) {
+            const auto r = words(got.back()[i]);
+            ASSERT_EQ(r.size(), w * rows[i]);
+            for (uint32_t k = 0; k < r.size(); ++k)
+                ASSERT_EQ(r[k], mix(k, uint32_t(i), 3, k)) << "border " << border << ", texture " << i << ", word " << k;
+        }
+    }
+    EXPECT_GT(need[1], need[0]) << "no texture met the border: the case shows nothing";
+    EXPECT_EQ(testkit::difference(got[0], got[1]), "");
+}
+
 // Draws and dispatches, direct and indirect, with indirect arguments the CPU wrote (a Stream slot) and the GPU wrote
 // (a kernel's), against CPU values.
 TEST(Work, DirectAndIndirectDrawsAndDispatches) {

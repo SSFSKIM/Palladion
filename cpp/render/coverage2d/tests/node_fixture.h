@@ -164,7 +164,8 @@ inline std::shared_ptr<const graph::RegistrySnapshot> registry(const Options& o 
   graph::register_graph_tuning(r);
   overlay2d::ensure_overlay_form(r);
   std::string error;
-  if (!r.add_form(regions::overlay_tiled_form(), &error)) throw std::logic_error(error);
+  for (graph::Form f : {regions::overlay_tiled_form(), regions::picture_form()})
+    if (!r.add_form(std::move(f), &error)) throw std::logic_error(error);
   register_tiled_capture(r, stepped);
   overlay2d::Options other;
   other.line = false;
@@ -215,6 +216,7 @@ struct NodeFrame {
   bool ids;
   std::shared_ptr<LayerStore> kept;
   size_t parts = 0;  // of kept layers that its steps read
+  size_t layer_ranges = 0;  // of resident memory, that hold the pictures which paint those parts
   size_t makers = 0;  // the nodes that make them where they are for this frame alone (frame_parts.h)
   // Whether the front passes drew it (all steps have one pick here or fail), or any run of a step that is cut.
   bool fronted(const graph::Instance& in) const;
@@ -258,6 +260,15 @@ struct NodeFrame {
       if (reads.parts) producers.parts = reads.parts, makers = reads.parts->makers().size();
       if (std::ranges::any_of(layers->steps, [](const auto& s) { return s.stack != nullptr; })) ids = false;  // such a step has none
       producers.layers = reads.data;
+      if (store && reads.data) {
+        std::vector<LayerName> names;
+        const auto add = [&](const StepLayers& s) { names.insert(names.end(), s.names.begin(), s.names.end()); };
+        for (const StepLayers& s : layers->read) add(s);
+        for (const FrameLayers::Step& s : layers->steps) add(s.laid);
+        const LayerResidents lie{*store, uint64_t(1) << 30, names};
+        producers.layers = LayerData::make(layers->contents, kept, nullptr, nullptr, {&reads.data, 1}, &lie);
+        if (const auto& set = producers.layers->residents()) layer_ranges = set->size();
+      }
     }
     data = FrameData::make(d, nullptr, nullptr, nullptr, light, nullptr, keep ? &*keep : nullptr, layers);
     if (preset->group(kKind) == kGroup) producers.coverage = data;
@@ -471,9 +482,12 @@ inline Pixels run(NodeFrame& f, const graph::Instance& in, std::string& error, s
   }
   return p;
 }
-inline void room_for_layers(NodeFrame& f, uint64_t words) {
-  for (const char* member : {"coverage2d.layer", "coverage2d.layer.groups"}) f.ic.demands[{kLayerKind, member, "words", f.preset->key}] = words;
+inline void room_for_layers(graph::InstanceContext& ic, uint64_t words) {  // each part's own
+  for (const graph::Node& n : ic.graph->nodes())
+    if (n.kind->id == kLayerKind)
+      for (const char* member : {"coverage2d.layer", "coverage2d.layer.groups"}) ic.demands[{kLayerKind, member, "words", ic.preset->key, n.hash}] = words;
 }
+inline void room_for_layers(NodeFrame& f, uint64_t words) { room_for_layers(f.ic, words); }
 inline void room_for_step(NodeFrame& f, const std::array<uint64_t, 2>& rooms) {
   for (size_t k = 0; k < 2; ++k)
     if (rooms[k]) f.ic.demands[{kKind, kFrontGroups, k ? "cover_chunks" : "cover_pixels", f.preset->key}] = rooms[k];

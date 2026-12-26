@@ -231,28 +231,52 @@ bool Registry::add_implementation(Implementation i, std::string* error) {
   return true;
 }
 
+bool Registry::replace_modules(std::string_view kind_id, std::string_view id,
+                               const std::function<std::shared_ptr<const gpu::ShaderModule>(const std::shared_ptr<const gpu::ShaderModule>&)>& by,
+                               std::string* error) {
+  const auto at = std::ranges::find_if(implementations_, [&](const auto& x) { return x->kind == kind_id && x->id == id; });
+  if (at == implementations_.end()) return fail(error, "no implementation '" + std::string(id) + "' of kind '" + std::string(kind_id) + "' to change");
+  Implementation changed = **at;
+  for (auto& m : changed.exec.modules) m = by(m);
+  for (auto& p : changed.exec.pipelines) std::visit([&](auto& d) { d.module = by(d.module); }, p);
+  if (auto stray = stray_pipeline(changed.exec)) return fail(error, "implementation '" + std::string(id) + "' declares pipeline " + std::to_string(*stray) + " from a module that is not one of its modules");
+  Item item(6);
+  item.text(changed.kind).text(changed.id).exec(changed.exec);
+  extend(item.b);
+  *at = std::make_shared<const Implementation>(std::move(changed));  // in its place: which comes first is a choice
+  return true;
+}
+
 bool Registry::prefer(std::string_view kind_id, gpu::DeviceClass c, std::initializer_list<std::string_view> groups,
                       std::string* error) {
+  if (groups.size() == 0) return fail(error, "an empty line for kind '" + std::string(kind_id) + "' on " + class_name(c));
+  if (!leave_out(kind_id, c, error)) return false;
+  schema::ClassPreferenceT line = std::move(preferences_.back());
+  preferences_.pop_back();
+  for (std::string_view g : groups) {
+    bool on_class = false;
+    for (const Implementation* m : members(line.node, g)) on_class |= m->runs_on(c);
+    if (!on_class)
+      return fail(error, "the line of kind '" + line.node + "' on " + class_name(c) + " names group '" + std::string(g) +
+                             "', which has no member registered for the class");
+    line.implementations.emplace_back(g);
+  }
+  preferences_.push_back(std::move(line));
+  return true;
+}
+
+bool Registry::leave_out(std::string_view kind_id, gpu::DeviceClass c, std::string* error) {
   const std::string k(kind_id);
   if (!kind(k)) return fail(error, "a line for kind '" + k + "', which is not registered");
   if (!named_class(c))
     return fail(error, "a line for kind '" + k + "' on class " + std::to_string(std::uint32_t(c)) +
                            ", which is no device class");
-  if (groups.size() == 0) return fail(error, "an empty line for kind '" + k + "' on " + class_name(c));
   for (const auto& line : preferences_)
     if (line.node == k && line.device_class == schema_class(c))
       return fail(error, "kind '" + k + "' has a line for " + class_name(c) + " already");
   schema::ClassPreferenceT line;
   line.node = k;
   line.device_class = schema_class(c);
-  for (std::string_view g : groups) {
-    bool on_class = false;
-    for (const Implementation* m : members(k, g)) on_class |= m->runs_on(c);
-    if (!on_class)
-      return fail(error, "the line of kind '" + k + "' on " + class_name(c) + " names group '" + std::string(g) +
-                             "', which has no member registered for the class");
-    line.implementations.emplace_back(g);
-  }
   preferences_.push_back(std::move(line));
   return true;
 }

@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from functools import cmp_to_key, reduce
 from operator import mul
 
-from palladion.core import Morph, Node, Surface, object_of
+from palladion.core import Camera, Density, Morph, Node, Surface, object_of
 from palladion.core import rigs
 from palladion.core import tables as row_tables
 from palladion.core import timing as T
@@ -530,6 +530,8 @@ class PresenceMixin:
         def remove(h, item: Item, iv, order: int, which: str = "end") -> None:
             lens = self.__dict__.get("lens")
             for top in lens.leaving(item, h) if lens is not None else self._nodes_at(item, h):
+                if which == "end" and self.returns.of(item, top) is not None:
+                    continue  # something later has it, and brings it in again or takes it off itself (`takeover`)
                 for n in _subtree(top):  # what an owner draws leaves with it: a later frame-only
                     add(n, _Event(0.0, iv, which, item, order))  # return of the owner brings none of it
                     removed.add(id(n))
@@ -567,7 +569,7 @@ class PresenceMixin:
                 seen = set()
                 for h in hs:
                     for n in self._nodes_at(item, h):
-                        if id(n) in seen:
+                        if id(n) in seen or kind == "out" and edge == "end" and self.returns.of(item, n) is not None:
                             continue
                         seen.add(id(n))
                         if kind == "in":
@@ -860,7 +862,8 @@ class PresenceMixin:
                     left.setdefault(id(n), []).append((item, off, here))
             for h in of(item, "removes"):
                 for n in self._nodes_at(item, h):
-                    leaving.setdefault(id(n), []).append(item)
+                    if self.returns.of(item, n) is None:
+                        leaving.setdefault(id(n), []).append(item)
 
         def together(x, y) -> bool:
             return not self.before(x, y) and not self.before(y, x)
@@ -1076,9 +1079,17 @@ class PresenceMixin:
 
     def _phase(self, iv, edge: str) -> int:
         """Visibility and placement see one cut: releases, instant edits, starts."""
-        if id(iv) in self.instant_ivs:
+        if self._takes_no_frame(iv):
             return 1
         return 0 if edge == "end" else 2
+
+    def _takes_no_frame(self, iv) -> bool:
+        """Whether `iv` starts and ends on one frame, by its length or by the solve: what it says at its start is over
+        at its end."""
+        if id(iv) in self.instant_ivs:
+            return True
+        frames = None if self.__dict__.get("_solved") is None else self._interval_frames(iv, self._solved)
+        return id(iv) in self.brief if frames is None else frames[0] == frames[1]
 
     def _instant_of(self, item: Item, edge: str) -> tuple:
         """The instant the tree places `item`'s `edge` at (`canonical`), cached."""
@@ -1671,8 +1682,8 @@ class PresenceMixin:
         the build's solve where the compile can read one, else the one the tree proves; a
         step whose frame neither gives keeps its instant (`canonical`). `skip_equal` leaves
         out a number equal to the value before it."""
-        if prop == "paint_rank" and isinstance(n, FrameFinish):
-            return  # it is the whole picture's, and is painted nowhere among the rest
+        if isinstance(n, FrameFinish):  # it stands among the others and is not painted
+            return
         two = getattr(type(n), prop).components == 2  # a tracker's
         setattr(n, prop, (base, 0.0) if two else base)
         frames = self._rank_frames([ev for ev, _ in steps])
@@ -1848,7 +1859,7 @@ class PresenceMixin:
         follows every introduction and finish there of the members of the group it cleans."""
         group = self.item_of.get(id(ev.interval)) if ev.which == "end" else None
         if group is not None and group is not ev.item and self.intervals.get(id(ev.item)) is not ev.interval:
-            inside = [x.order for x in at if x is not ev and id(x.interval) in self.instant_ivs
+            inside = [x.order for x in at if x is not ev and self._takes_no_frame(x.interval)
                       and (x.item is group or self._holds(group, x.item))]
             if inside:
                 return (1, max(inside), 1, ev.order)
@@ -2055,7 +2066,8 @@ class PresenceMixin:
                         "trackers. Make one for this scene with its value, `mine = tracker.copy()` before the "
                         f"timeline, and read `mine` (tracker being {what!r})", *n.site[:2])
                 self.core.root.add(top)
-                stack.extend(r.node for r in _reads_in_scene(top, ()))
+                for x in (top, *_bring_tables(self.core.root, (), top)):
+                    stack.extend(r.node for r in _reads_in_scene(x, ()))
                 if isinstance(top, Shader):
                     stack.extend(top.makers())
         from palladion.animation.updaters import refuse_idle
@@ -2435,23 +2447,30 @@ def _changes(target, memo: dict) -> bool:
 
 
 def _materials(nodes) -> list:
-    """The shaders that surfaces among `nodes` are made of."""
-    return [n.shader for n in nodes if isinstance(n, Surface) and n.shader is not None]
+    """The shaders that surfaces among `nodes` are made of and that draw things in space, those that paths among them are painted with, and what a camera's roll
+    is found by (`Upright`)."""
+    from palladion.core import Shader
+
+    worn = [n.shader for n in nodes if isinstance(n, (Surface, Density)) and n.shader is not None]
+    return worn + [u.node for n in nodes for u in (getattr(n, "fill_paint", None), getattr(n, "stroke_paint", None))
+                   if u is not None and isinstance(u.node, Shader)] + [
+        x for n in nodes if isinstance(n, Camera) and n.upright is not None for x in n.upright.nodes()]
 
 
 def _reads_in_scene(root: Node, extra) -> list:
     """The read targets of every expression held by the nodes under `root` (their
     authored properties and geometry, and their clips: an updater's step clips read what
     its function reads) and of `extra`."""
-    from palladion.expr import Expr
+    return _read_targets([*extra, *(x for n in _subtree(root) for x in _exprs_of(n))])
 
-    exprs = list(extra)
-    for n in _subtree(root):
-        exprs.extend(_stated_exprs(n))
-        for c in n.clips():
-            for v in (c.start, c.end, c.rate, *c.expr):
-                exprs.extend(x for x in (v if isinstance(v, tuple) else (v,)) if isinstance(x, Expr))
-    return _read_targets(exprs)
+
+def _exprs_of(n: Node) -> list:
+    """Every expression that `n` holds: as authored, and in its clips."""
+    exprs = _stated_exprs(n)
+    for c in n.clips():
+        for v in (c.start, c.end, c.rate, *c.expr):
+            exprs.extend(x for x in (v if isinstance(v, tuple) else (v,)) if isinstance(x, Expr))
+    return exprs
 
 
 def _at_line(item) -> bool:
@@ -2473,13 +2492,14 @@ def _stated_exprs(n: Node) -> list:
     return exprs
 
 
-def _bring_tables(root: Node, extra) -> None:
-    """Puts on the scene the tables that it reads or copies by, and those that they read: a table draws nothing."""
+def _bring_tables(root: Node, extra, of: Node | None = None) -> list[Node]:
+    """Puts on the scene the tables and the fields that it reads or copies by, and those that they read: they draw nothing.
+    `of`: what is read under this node alone. Gives those it put there."""
     if not row_tables.made:
-        return
-    exprs, tables = list(extra), []
-    for n in _subtree(root):
-        exprs.extend(_stated_exprs(n))
+        return []
+    exprs, tables, brought = list(extra), [], []
+    for n in _subtree(root if of is None else of):
+        exprs.extend(_exprs_of(n))
         if isinstance(n, row_tables.Copies):
             tables.append(n.table)
     seen: set[int] = set()
@@ -2495,8 +2515,15 @@ def _bring_tables(root: Node, extra) -> None:
             while top.parent is not None:
                 top = top.parent
             if top is not root:
+                if top.type_name == "Scene":
+                    raise ReadRefused(
+                        "MANIM_FORM_UNSUPPORTED",
+                        f"this scene reads {_name(t)}, which is on another scene: a scene reads only its own. Give each scene one, "
+                        f"`mine = it.copy()` before the timeline, and read `mine` here", *t.site[:2])
                 root.add(top)
-            exprs.extend(t.expressions())
+                brought.append(top)
+            exprs.extend(_exprs_of(t))
+    return brought
 
 
 def _read_targets(exprs) -> list:

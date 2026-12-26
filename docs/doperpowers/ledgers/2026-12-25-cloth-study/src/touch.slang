@@ -123,7 +123,7 @@ void find(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {
 }
 void give(uint v, float3 f) {
     if (v >= G.cloth) return;
-    const float3 q = clamp(f / G.quantum, -2e8, 2e8); for (int k = 0; k < 3; k++) InterlockedAdd(G.F[4 * v + k], int(round(q[k])));
+    const float3 q = clamp(f / G.quantum, -5e8, 5e8); for (int k = 0; k < 3; k++) InterlockedAdd(G.F[4 * v + k], int(round(q[k])));
 }
 [shader("compute")] [numthreads(64, 1, 1)]
 void touch(uint i : SV_DispatchThreadID) {

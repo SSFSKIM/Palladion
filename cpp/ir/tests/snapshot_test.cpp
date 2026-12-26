@@ -338,6 +338,9 @@ TEST(ValidateSnapshot, EmptyTier1HoldsTheSentinelCamera) {
       [](S::CameraStepT& c) { c.ortho_height = 1; },
       [](S::CameraStepT& c) { c.near = 0.1f; },
       [](S::CameraStepT& c) { c.far = -0.0f; },
+      [](S::CameraStepT& c) { c.shift = std::make_unique<S::Vec2f>(0, 0.25f); },
+      [](S::CameraStepT& c) { c.aperture = 0.1f; },
+      [](S::CameraStepT& c) { c.focus = 3; },
   };
   for (std::size_t i = 0; i < edits.size(); ++i) {
     S::FrameSnapshotT f = empty();
@@ -359,6 +362,21 @@ TEST(ValidateSnapshot, EmptyTier1HoldsTheSentinelCamera) {
 void set_byte(const void* table, flatbuffers::voffset_t field, std::uint8_t value) {
   auto* t = const_cast<flatbuffers::Table*>(reinterpret_cast<const flatbuffers::Table*>(table));
   ASSERT_TRUE(t->SetField<std::uint8_t>(field, value, 0));
+}
+
+TEST(ValidateSnapshot, ALensHasOneForm) {
+  const auto seen = [](const auto& edit) {
+    S::FrameSnapshotT f = snapshot({});
+    for (auto& c : f.view->steps) edit(*c);
+    return paths(pack(f), 4);
+  };
+  EXPECT_EQ(seen([](S::CameraStepT& c) { c.shift = std::make_unique<S::Vec2f>(0, -0.25f), c.aperture = 0.1f, c.focus = 3; }), Paths{});
+  EXPECT_EQ(seen([](S::CameraStepT& c) { c.shift = std::make_unique<S::Vec2f>(0, 0); }), Paths{"view.steps[0].shift"});
+  EXPECT_EQ(seen([](S::CameraStepT& c) { c.aperture = 0.f, c.focus = 3; }), Paths{"view.steps[0].aperture"});
+  EXPECT_EQ(seen([](S::CameraStepT& c) { c.aperture = 0.1f; }), Paths{"view.steps[0].focus"});
+  EXPECT_EQ(seen([](S::CameraStepT& c) { c.focus = 3; }), Paths{"view.steps[0].focus"});
+  EXPECT_EQ(seen([](S::CameraStepT& c) { c.projection = S::Projection::Orthographic, c.vertical_fov = 0, c.aperture = 0.1f, c.focus = 3; }),
+            Paths{"view.steps[0].aperture"});
 }
 
 /// Each union, with no member, with a member this validator does not know (with or

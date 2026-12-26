@@ -15,7 +15,7 @@ target_compile_options(pld_gpu_tile_test PRIVATE ${_pld_gpu_prefix_map})
 pld_test(pld_gpu_derive_test SOURCES derive_test.cpp DEPS pld_gpu)
 target_compile_options(pld_gpu_derive_test PRIVATE ${_pld_gpu_prefix_map})
 
-pld_test(pld_gpu_core_test SOURCES core_test.cpp room_model.cpp brackets_test.cpp pools_test.cpp cache_file_test.cpp DEPS pld_gpu_trace)
+pld_test(pld_gpu_core_test SOURCES core_test.cpp room_model.cpp queue_memory_test.cpp brackets_test.cpp pools_test.cpp cache_file_test.cpp DEPS pld_gpu_trace)
 target_compile_options(pld_gpu_core_test PRIVATE ${_pld_gpu_prefix_map})
 # The frame pool's room model is an entry of its own (the same binary, filtered), so the balancer places it apart; the
 # main entry leaves it out. It runs the gate's named worlds and sub-family (room_model.cpp, PALLADION_ROOM_MODEL; "family" and then
@@ -34,6 +34,11 @@ else()
   add_test(NAME pld_gpu_core_model_smoke COMMAND pld_gpu_core_test --gtest_filter=${_pld_need_model})
   set_tests_properties(pld_gpu_core_model_smoke PROPERTIES PROCESSORS 8 ENVIRONMENT "PALLADION_ROOM_MODEL=smoke")
 endif()
+
+# A generated module holds the code the shader tool wrote, whole, and a damaged one is refused.
+pld_test(pld_gpu_packed_module_test SOURCES packed_module_test.cpp DEPS pld_gpu pld_gpu_battery_shaders)
+target_compile_options(pld_gpu_packed_module_test PRIVATE ${_pld_gpu_prefix_map})
+pld_source_paths(packed_module_test.cpp PLD_BATTERY_CODE=${CMAKE_BINARY_DIR}/shaders/gpu/pld_gpu_battery_shaders)
 
 # Acceleration structures' refusals, identity and memory (rays_test.cpp).
 pld_test(pld_gpu_rays_test SOURCES rays_test.cpp DEPS pld_gpu_trace)
@@ -63,7 +68,7 @@ add_custom_command(OUTPUT "${_classic_h}"
 set(_pld_gpu_battery_m3 battery/products_test.cpp battery/frames_test.cpp battery/budget_test.cpp battery/recording_test.cpp battery/steady_test.cpp battery/rate_test.cpp
   battery/refusal_test.cpp battery/errors_test.cpp battery/encoder_cost_test.cpp battery/executor_test.cpp
   battery/copy_order_343_test.cpp battery/kernel_probe_test.cpp battery/delivery_test.cpp battery/msaa_test.cpp
-  battery/indexed_test.cpp battery/rays_test.cpp battery/tile_test.cpp battery/export_test.cpp battery/import_test.cpp)
+  battery/indexed_test.cpp battery/rays_test.cpp battery/tile_test.cpp battery/export_test.cpp battery/import_test.cpp battery/queue_memory_test.cpp)
 add_executable(pld_gpu_battery
   battery/basics_test.cpp battery/differential.cpp battery/differential_test.cpp battery/mutations_test.cpp battery/assumptions_test.cpp
   battery/hang_rule_test.cpp battery/validation_test.cpp battery/submission_test.cpp battery/hang_test.cpp battery/sched_test.cpp
@@ -76,6 +81,13 @@ set_source_files_properties(battery/validation_test.cpp battery/vk_copy_order_te
 target_compile_options(pld_gpu_battery PRIVATE -Wall -Wextra ${_pld_gpu_prefix_map})
 target_link_libraries(pld_gpu_battery PRIVATE pld_gpu_testkit pld_gpu_battery_shaders Vulkan::Vulkan GTest::gtest_main
   pld_gpu_test_guard)
+# A formula's functions on a device against the processor's, word for word (shaders/formula). Run through
+# cpp/gpu/testkit/run_battery.sh, never by ctest (job formula-words, ci/jobs.d/n1.toml).
+add_executable(pld_formula_gpu_test formula_gpu_test.cpp)
+target_compile_options(pld_formula_gpu_test PRIVATE -Wall -Wextra ${_pld_gpu_prefix_map})
+target_link_libraries(pld_formula_gpu_test PRIVATE pld_formula pld_formula_check_shaders pld_gpu_testkit pld_gpu_battery_shaders
+  GTest::gtest_main pld_gpu_test_guard)
+
 # battery/import_test.cpp's consumer: a pixel-buffer pool's IOSurfaces, read by the CPU.
 set(_pld_import_frameworks "")
 if(APPLE)
@@ -146,7 +158,7 @@ target_compile_options(pld_gpu_battery_graphs_test PRIVATE ${_pld_gpu_prefix_map
 # (battery/verdicts.h) on figures devices gave. flow_main.cpp forces a trace executor:
 # this binary never opens a GPU.
 add_executable(pld_gpu_battery_flow battery/flow_main.cpp battery/differential.cpp battery/differential_test.cpp
-  battery/testkit_test.cpp battery/verdicts.cpp battery/verdicts_test.cpp ${_pld_gpu_battery_m3})
+  battery/testkit_test.cpp battery/verdicts.cpp battery/verdicts_test.cpp symcheck_witness.cpp sync_model.cpp ${_pld_gpu_battery_m3})
 target_compile_options(pld_gpu_battery_flow PRIVATE -Wall -Wextra ${_pld_gpu_prefix_map})
 target_link_libraries(pld_gpu_battery_flow PRIVATE pld_gpu_testkit pld_gpu_battery_shaders GTest::gtest
   ${_pld_import_frameworks})
@@ -154,6 +166,10 @@ foreach(_cls apple vulkan)
   add_test(NAME pld_gpu_battery_flow_${_cls} COMMAND pld_gpu_battery_flow)
   set_tests_properties(pld_gpu_battery_flow_${_cls} PROPERTIES
     ENVIRONMENT "PALLADION_GPU_EXECUTOR=trace-${_cls}")
+  # The same with frames in flight in the queue's memory.
+  add_test(NAME pld_gpu_battery_flow_${_cls}_queue COMMAND pld_gpu_battery_flow)
+  set_tests_properties(pld_gpu_battery_flow_${_cls}_queue PROPERTIES
+    ENVIRONMENT "PALLADION_GPU_EXECUTOR=trace-${_cls};PALLADION_GPU_QUEUE_MEMORY=1")
 endforeach()
 # Executor.SaysItRunsKernels red on a device that says it runs none, under the variable run_battery.sh sets: the trace
 # device is that stand-in. The case's failure text is what passes this test (its exit is the failure's).
