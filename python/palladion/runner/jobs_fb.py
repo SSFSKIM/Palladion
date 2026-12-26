@@ -125,8 +125,15 @@ class RenderSettings(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 0
 
+    # RenderSettings
+    def LightGrain(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return 0.0
+
 def RenderSettingsStart(builder):
-    builder.StartObject(9)
+    builder.StartObject(10)
 
 def RenderSettingsAddPreset(builder, preset):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(preset), 0)
@@ -154,6 +161,9 @@ def RenderSettingsAddOutputTransform(builder, outputTransform):
 
 def RenderSettingsAddLightSamples(builder, lightSamples):
     builder.PrependUint32Slot(8, lightSamples, 0)
+
+def RenderSettingsAddLightGrain(builder, lightGrain):
+    builder.PrependFloat32Slot(9, lightGrain, 0.0)
 
 def RenderSettingsEnd(builder):
     return builder.EndObject()

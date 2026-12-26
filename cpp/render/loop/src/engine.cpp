@@ -439,6 +439,7 @@ struct Engine::JobRt {
   std::map<Core::PositionKey, AttemptId> current;
   std::set<AttemptId> cancelled;
   std::set<Core::PositionKey> committed;
+  std::map<AttemptId, std::vector<std::byte>> told;  // under eM_: the words for its source, of attempts that are gone and not committed yet
 };
 
 struct Engine::StreamRt {
@@ -1315,6 +1316,16 @@ void Engine::keepHolds(AttemptId att, AttRt& a, std::optional<FrameId> frame) {
   }
 }
 
+// The words for the position's source, of the latest round that has some.
+std::vector<std::byte> Engine::takeTold(AttRt& a) {
+  std::vector<std::byte> out;
+  for (auto& [ru, track] : a.tracks) {
+    std::lock_guard l(track->m);
+    if (!track->told.empty()) out = std::move(track->told);
+  }
+  return out;
+}
+
 namespace {
 const char* stateName(gpu::SurfaceState s) {
   switch (s) {
@@ -1997,6 +2008,8 @@ Engine::Over Engine::takeGone() {
       for (const auto& [ru, frame] : a.frames)
         if (frames_.contains(frame)) giveSurfaces(a, frame);
     keepHolds(id, a);
+    if (!core_.attemptDead(id))
+      if (auto told = takeTold(a); !told.empty()) jobs_.at(a.job)->told.insert_or_assign(id, std::move(told));
     ++dropping_, ++jobs_.at(a.job)->dropping;
     over.attempts.push_back(std::move(it->second));
     it = atts_.erase(it);
@@ -3826,11 +3839,8 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
   if (c.commit == CommitResult::Done) {
     {
       std::lock_guard l(eM_);
-      if (const auto a = atts_.find(e.att); a != atts_.end())
-        for (const auto& [at, track] : a->second->tracks) {  // the latest round's
-          std::lock_guard t(track->m);
-          if (!track->told.empty()) told = track->told;
-        }
+      if (const auto a = atts_.find(e.att); a != atts_.end()) told = takeTold(*a->second);
+      else if (auto left = j->told.extract(e.att)) told = std::move(left.mapped());
     }
     kept = takeHolds(e.att);
     if (e.value != kNoSurface && s.sink && s.sink->surface(std::uint32_t(e.value))) {
@@ -3846,7 +3856,7 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
   }
   const std::uint32_t frames = source ? std::max(s.sink && s.sink->ring() ? 1u : 0u, source->frames(s.local, e.pos)) : 1;
   std::string untold;
-  if (!told.empty() && source) try {
+  if (c.commit == CommitResult::Done && source) try {
       source->told(s.local, e.pos, told);
     } catch (...) {
       untold = thrown("the source");

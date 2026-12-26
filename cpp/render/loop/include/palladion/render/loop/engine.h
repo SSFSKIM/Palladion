@@ -143,7 +143,7 @@ class JobSource {
   }
   // The words that a position's frame has for who asked for it (graph::kToldPoint), once it is committed, on the stream's thread and
   // in the positions' order; and before the core hears of the commit, so a source that has more to ask for (Engine::extend)
-  // does it before its stream runs dry. Not called for a frame without such words.
+  // does it before its stream runs dry. No words: its frame had none.
   virtual void told(std::uint32_t stream, std::uint32_t pos, std::span<const std::byte> words) { (void)stream, (void)pos, (void)words; }
 };
 
@@ -501,6 +501,7 @@ class Engine {
   // Under eM_: moves the holds of an attempt's units into kept_, one record a frame (all, or one frame's).
   void keepHolds(AttemptId att, AttRt& a, std::optional<FrameId> frame = {});
   KeptSet takeHolds(AttemptId att);
+  std::vector<std::byte> takeTold(AttRt& a);  // under eM_
   // Drops what was taken, outside every lock, then tells the core the charge that came back.
   void dropHolds(AttemptId att, KeptSet kept);
   // A job's failure by name from outside the core (a sink's failed I/O, a refused description): no later commit check of

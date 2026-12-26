@@ -90,6 +90,7 @@ U SumsSource::frames(U, U pos) const {
 void SumsSource::told(U, U pos, std::span<const std::byte> words) {
   std::unique_lock l(m_);
   const At a = at_.at(pos);
+  if (!with_.has.at(a.frame)) return;
   traced::State state;
   if (words.size() < sizeof state) throw std::logic_error("a sum told less than it has to");
   std::memcpy(&state, words.data(), sizeof state);
