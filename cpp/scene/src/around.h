@@ -40,6 +40,32 @@ struct AroundRules {
   double loose = 30;   // the frames in which what moves passes from one manner of taking light to the other (Around::Box)
 };
 
+/// Where the scene's camera is at a frame's start, and how far off what it sees is. One thread's.
+class CameraPath {
+ public:
+  explicit CameraPath(const OpenedScene::Impl&);
+  struct Camera {
+    std::array<double, 3> at{}, right{}, up{}, back{};
+    double lens = 0;
+    bool operator==(const Camera&) const = default;
+  };
+  /// Whether it can change at all; without it, `at` is not to be asked.
+  bool goes() const { return !steps_.empty(); }
+  std::size_t steps() const { return steps_.size(); }  // run again for each frame
+  Camera at(std::int64_t frame);
+  /// The way from a camera to the scene's surfaces as they rest, those that could cover more of all round counting for more.
+  double far(const Camera&) const;
+  /// Whether the picture is cut from one to the next, by `jump`, `turn` and `lens`; `far`: from the scene.
+  static bool jumps(const Camera&, const Camera& next, double far, const AroundRules&);
+
+ private:
+  const OpenedScene::Impl& o_;
+  EvaluatedScene scene_;
+  std::vector<std::uint32_t> steps_, reads_;
+  bool perspective_ = false;
+  std::vector<eval::Bounds> boxes_;
+};
+
 class AroundTimes {
  public:
   explicit AroundTimes(const OpenedScene::Impl&, const AroundRules& = {});
@@ -67,11 +93,6 @@ class AroundTimes {
   std::size_t camera_steps() const { return camera_steps_; }  // run again at each frame to find where the camera is
 
  private:
-  struct Camera {
-    std::array<double, 3> at{}, right{}, up{}, back{};
-    double lens = 0;
-    bool operator==(const Camera&) const = default;
-  };
   void cut(const OpenedScene::Impl&, std::int64_t frames);
   void place_keys(const OpenedScene::Impl&);
   const AroundRules rules_;
@@ -93,6 +114,9 @@ struct KeyScene {
 /// (view3d's usual_margin, 48 lines of 1080), and a camera that turns brings one in.
 std::shared_ptr<const FrameDescription> only_still(const FrameDescription&, std::span<const std::uint8_t> still);
 inline constexpr double kRim = 1 + 2 * 48. / 1080;
+/// Of a frame's description what its light is found from (light_scene.h): its scene-referred surfaces, without what they look
+/// like, and the lamps that throw shadows, each white and of strength 1; and its Around.
+std::shared_ptr<const FrameDescription> for_light(const FrameDescription&);
 
 /// What an opened scene keeps of it: the times, found when first asked for, and the last key scenes made.
 class AroundCache {

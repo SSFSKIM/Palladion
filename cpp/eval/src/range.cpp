@@ -14,8 +14,8 @@
 //   steps from equal_steps.h) picks the same active or held clip at every instant. Active: the clip's value over the piece;
 //   held: its end value as a point; neither: the base. Additive clips add their value
 //   while they run and their end after, in track order, released ones nothing after
-//   their end. Rotation: a constant base only (normalized by unit_quaternion, as
-//   run_step does); a Rotation track or expression is refused.
+//   their end. A Rotation is taken at length 1, mixed along the arc and composed, as
+//   unit_quaternion, tween_value and compose_rotations do; a tween between turns that change is refused.
 // - A clip's value (clip_value): a Tween's from + ((to - from) * r) with r the progress
 //   interval through the rate program; an ExprClip at clip-local seconds; a
 //   ProgressClip at progress, its start value and elapsed seconds, with its captures in
@@ -85,6 +85,7 @@
 #include <tuple>
 #include <utility>
 
+#include "palladion/eval/bake.h"
 #include "palladion/eval/captures.h"
 #include "palladion/eval/expr_graph.h"
 #include "palladion/eval/expr_path.h"
@@ -131,6 +132,7 @@ Interval rule(ExprOp op, const Interval& a, const Interval& b = {}) {
 Interval add(const Interval& a, const Interval& b) { return rule(ExprOp::Add, a, b); }
 Interval sub(const Interval& a, const Interval& b) { return rule(ExprOp::Sub, a, b); }
 Interval mul(const Interval& a, const Interval& b) { return rule(ExprOp::Mul, a, b); }
+Interval div(const Interval& a, const Interval& b) { return rule(ExprOp::Div, a, b); }
 Interval neg(const Interval& a) { return rule(ExprOp::Neg, a); }
 
 /// One ulp outward: what time, progress and seconds are widened by, so that an
@@ -282,6 +284,8 @@ struct RangeClip {
   RangeValue from, to;                   // Tween
   std::shared_ptr<const Program> rate;   // Tween: null for linear progress
   std::shared_ptr<const Program> expr;   // ExprClip (Param 0 seconds), ProgressClip
+  const S::BakedTrackData* baked = nullptr;  // Spring, StepClip: once the bake stage has run
+  bool copies = false;                       // StepClip: samples held, not mixed (step_copies)
 };
 
 struct RangeTrack {
@@ -345,6 +349,140 @@ std::vector<Interval> linear_enclosure(const LinearPathPrep& sum, std::span<cons
         }
       }
   return out;
+}
+
+// ------------------------------------------------------------------ turns
+
+/// So much further each way, and no further than a unit quaternion's component goes.
+Interval of_unit(double lo, double hi, bool jumps, bool nan = false) {
+  Interval out = Interval::of(std::max(lo - 0x1p-48, -1.0), std::min(hi + 0x1p-48, 1.0));
+  out.may_jump = jumps, out.may_be_nan = nan;
+  return out;
+}
+
+/// unit_quaternion over intervals. Where the four may all be 0 at once every turn is possible.
+Vec4i unit(const Vec4i& q) {
+  Vec4 at{};
+  bool one = true, jumps = false, nan = false;
+  double least = 0, most = 0;
+  for (std::size_t j = 0; j < 4; ++j) {
+    one = one && q[j].is_point() && !q[j].may_be_nan;
+    at[j] = q[j].lo, jumps = jumps || q[j].may_jump, nan = nan || q[j].may_be_nan || q[j].empty();
+    const double a = std::abs(q[j].lo), b = std::abs(q[j].hi), near = q[j].lo <= 0 && q[j].hi >= 0 ? 0 : std::min(a, b);
+    least += near * near, most += std::max(a, b) * std::max(a, b);
+  }
+  Vec4i out;
+  if (one) {
+    out = points(unit_quaternion(at));
+    for (Interval& v : out) v.may_jump = jumps;
+    return out;
+  }
+  least = std::sqrt(least) * (1 - 0x1p-48), most = std::sqrt(most) * (1 + 0x1p-48);
+  for (std::size_t j = 0; j < 4; ++j) {
+    if (nan || !(least > 0) || !std::isfinite(most)) out[j] = of_unit(-1, 1, true, false);  // a NaN's is the identity
+    else out[j] = of_unit(q[j].lo / (q[j].lo < 0 ? least : most), q[j].hi / (q[j].hi < 0 ? most : least), jumps);
+  }
+  return out;
+}
+
+/// tween_value's turn from one quaternion to another, at length 1, over the progress `r`.
+Vec4i turned(const Vec4& from, const Vec4& to, const Interval& r) {
+  const Vec4 a = unit_quaternion(from);
+  Vec4 b = unit_quaternion(to);
+  double d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+  if (d < 0) {
+    for (double& v : b) v = -v;
+    d = -d;
+  }
+  if (a == b) return points(a);  // to rounding: what a thing that isn't turned by its tween shows
+  const Interval left = sub(Interval::point(1), r);
+  Interval wa = left, wb = r;
+  double least = 1, most = 1;
+  if (d < 0.9995) {
+    const double theta = std::acos(d), s = std::sin(theta);
+    wa = div(trig(mul(left, Interval::point(theta)), true), Interval::point(s));
+    wb = div(trig(mul(r, Interval::point(theta)), true), Interval::point(s));
+  } else {  // of a chord: its length squared is 1 - 2 r (1 - r) (1 - d)
+    const Interval off = mul(mul(r, left), Interval::point(2 * (1 - std::min(d, 1.0))));
+    least = std::sqrt(std::max(0.0, 1 - off.hi)), most = std::sqrt(1 - off.lo);
+  }
+  Vec4i out;
+  for (std::size_t j = 0; j < 4; ++j) {
+    const Interval v = add(mul(wa, Interval::point(a[j])), mul(wb, Interval::point(b[j])));
+    if (!finite(v) || !(least > 0) || !std::isfinite(most)) out[j] = of_unit(-1, 1, true, v.may_be_nan);
+    else out[j] = of_unit(v.lo / (v.lo < 0 ? least : most), v.hi / (v.hi < 0 ? most : least), v.may_jump);
+  }
+  return out;
+}
+
+/// compose_rotations over intervals, both of length 1.
+Vec4i composed(const Vec4i& p, const Vec4i& q) {
+  if (std::ranges::all_of(q, [](const Interval& v) { return v.is_point() && !v.may_be_nan; }) && q[0].lo == 0 && q[1].lo == 0 && q[2].lo == 0 && std::abs(q[3].lo) == 1) return p;
+  const auto sum = [&](std::array<std::pair<int, int>, 4> of, std::array<bool, 4> less) {
+    Interval v = Interval::point(0);
+    for (std::size_t k = 0; k < 4; ++k) {
+      const Interval m = mul(p[std::size_t(of[k].first)], q[std::size_t(of[k].second)]);
+      v = less[k] ? sub(v, m) : add(v, m);
+    }
+    return of_unit(v.lo, v.hi, v.may_jump, v.may_be_nan);
+  };
+  return {sum({{{3, 0}, {0, 3}, {1, 2}, {2, 1}}}, {false, false, false, true}), sum({{{3, 1}, {0, 2}, {1, 3}, {2, 0}}}, {false, true, false, false}),
+          sum({{{3, 2}, {0, 1}, {1, 0}, {2, 3}}}, {false, false, true, false}), sum({{{3, 3}, {0, 0}, {1, 1}, {2, 2}}}, {false, true, true, true})};
+}
+
+/// sample_baked over the clip's Flicks [a, b]: of each piece the hull of its Bezier points, or the values at its ends where they are one.
+void spring_over(const S::BakedTrackData& data, std::int64_t a, std::int64_t b, std::span<Interval> out) {
+  const std::size_t dims = data.dims();
+  const auto* values = data.values();
+  const auto* slopes = data.derivatives();
+  const std::int64_t last = std::int64_t(values->size() / dims) - 1, step = data.step();
+  const std::int64_t i0 = std::clamp<std::int64_t>(a / step, 0, last), i1 = std::clamp<std::int64_t>((b + step - 1) / step, i0, last);
+  const double third = FrameGrid::seconds(step) / 3;
+  for (std::size_t j = 0; j < dims; ++j) {
+    double lo = values->Get(std::size_t(i0) * dims + j), hi = lo;
+    for (std::int64_t i = i0; i < i1; ++i) {
+      const std::size_t k = std::size_t(i) * dims + j;
+      const double from = values->Get(k), to = values->Get(k + dims);
+      for (const double v : {from, from + third * slopes->Get(k), to - third * slopes->Get(k + dims), to}) lo = std::min(lo, v), hi = std::max(hi, v);
+    }
+    const double off = i0 == i1 ? 0 : 0x1p-48 * std::max(std::abs(lo), std::abs(hi));
+    out[j] = Interval::of(lo - off, hi + off);
+    if (!std::isfinite(lo) || !std::isfinite(hi)) out[j] = Interval::of(-kInf, kInf), out[j].may_be_nan = true;
+  }
+}
+
+/// sample_step over the clip's Flicks [a, b].
+void steps_over(const S::BakedTrackData& data, S::PropertyId id, bool copies, std::int64_t a, std::int64_t b, std::span<Interval> out) {
+  const std::int64_t step = data.step();
+  const std::size_t dims = data.dims();
+  std::array<double, 4> before{}, now{};
+  const auto at = [&](std::int64_t local, std::array<double, 4>& to) { sample_step(data, id, local, std::span<double>(to.data(), dims), copies); };
+  at(a, before);
+  for (std::size_t j = 0; j < dims; ++j) out[j] = Interval::point(before[j]);
+  const bool mixed = !copies && !(property_info(id) && property_info(id)->discrete);
+  const auto jumps = [&](std::int64_t i) {
+    const auto* all = data.jumps();
+    return all && i >= data.first() && std::binary_search(all->begin(), all->end(), std::uint32_t(i - data.first()));
+  };
+  // The instants at which another sample is reached, and the end.
+  for (std::int64_t t = a; t < b;) {
+    const std::int64_t i = t / step, next = std::min((i + 1) * step, b);
+    at(next, now);
+    const bool goes = mixed && !jumps(i);
+    Vec4i way{};
+    if (goes && id == S::PropertyId::Rotation && before != now) way = turned(before, now, Interval::of(0, 1));
+    for (std::size_t j = 0; j < dims; ++j) {
+      Interval v = Interval::point(now[j]);
+      if (goes && id == S::PropertyId::Rotation && before != now) v = way[j];
+      if (goes && before[j] != now[j]) {
+        const double off = 0x1p-48 * std::max(std::abs(before[j]), std::abs(now[j]));
+        v = hull(v, Interval::of(std::min(before[j], now[j]) - off, std::max(before[j], now[j]) + off));
+      }
+      if (std::isnan(now[j]) || std::isnan(before[j])) v = Interval::of(-kInf, kInf), v.may_be_nan = true;
+      out[j] = goes ? hull(out[j], v) : joined(out[j], v);
+    }
+    before = now, t = next;
+  }
 }
 
 /// Where a node's points come from, for a box read and a footprint.
@@ -1276,6 +1414,18 @@ bool RangeEvaluator::Impl::prepare(ir::Diagnostics& d) {
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::int32_t> resolved;
   if (baked && baked->resolved_from())
     for (const S::ResolvedFrom* r : *baked->resolved_from()) resolved[{r->track(), r->clip()}] = r->predecessor();
+  std::map<std::pair<std::uint32_t, std::uint32_t>, const S::BakedTrackData*> bakes;  // none before the bake stage
+  if (baked && baked->tracks())
+    for (const S::BakedTrack* b : *baked->tracks()) {
+      const S::ResourceRef* ref = b->data();
+      if (ref == nullptr || ref->index() >= container->resources.size()) return invalid(d, -1, "a baked track's resource is missing or out of range");
+      const auto bytes = container->resource(ref->index());
+      flatbuffers::Verifier verifier(bytes.data(), bytes.size());
+      const auto* data = verifier.VerifyBuffer<S::BakedTrackData>(nullptr) ? flatbuffers::GetRoot<S::BakedTrackData>(bytes.data()) : nullptr;
+      const std::size_t values = data && data->values() ? data->values()->size() : 0;
+      if (!values || !data->dims() || data->dims() > 4 || data->step() <= 0 || values % data->dims()) return invalid(d, -1, "a baked track's samples are malformed");
+      bakes[{b->track(), b->clip()}] = data;
+    }
   const auto* trs = comp->tracks();
   const EqualSteps equal_steps(*comp);
   for (std::uint32_t t = 0; trs && t < trs->size(); ++t) {
@@ -1363,7 +1513,15 @@ bool RangeEvaluator::Impl::prepare(ir::Diagnostics& d) {
         }
         case S::ClipContent::Spring:
         case S::ClipContent::StepClip:
-          break;  // refused where reached: its values are the bake stage's
+          // Its values are the bake stage's: refused where reached until that has run.
+          if (const auto it = bakes.find({t, c}); it != bakes.end() && it->second->dims() == tr.components) {
+            const std::size_t slopes = it->second->derivatives() ? it->second->derivatives()->size() : 0;
+            const bool step = ce.kind == S::ClipContent::StepClip;
+            if (slopes != (step ? 0 : it->second->values()->size())) return invalid(d, tr.node, ci.what + ": its baked samples are malformed");
+            ce.baked = it->second;
+            ce.copies = step && step_copies(*sc.content_as_StepClip(), tr.property);
+          }
+          break;
         case S::ClipContent::WarpClip:
           break;  // refused where reached: a warp moves geometry (Geo::Refused)
         case S::ClipContent::NONE:
@@ -1530,9 +1688,11 @@ bool RangeEvaluator::Impl::kind_enclosed(std::uint32_t k, std::uint32_t c, ir::D
     case S::ClipContent::ProgressClip:
       return true;
     case S::ClipContent::Spring:
+      if (tr.eval.clips[c].baked) return true;
       return unavailable(d, tr.eval.node,
                          ci.what + " is a Spring, whose values are its bake, made by the bake stage after layout");
     case S::ClipContent::StepClip:
+      if (tr.eval.clips[c].baked) return true;
       return unavailable(d, tr.eval.node,
                          ci.what + " is a StepClip, whose values are its bake, made by the bake stage after layout");
     case S::ClipContent::WarpClip:
@@ -1635,6 +1795,12 @@ std::optional<Vec4> RangeEvaluator::Impl::own_end(std::uint32_t k, std::uint32_t
                         std::span<double>(out.data(), dims));
       break;
     }
+    case S::ClipContent::Spring:
+      sample_baked(*ce.baked, ce.end - ce.start, std::span<double>(out.data(), dims));
+      break;
+    case S::ClipContent::StepClip:
+      sample_step(*ce.baked, tr.property, ce.end - ce.start, std::span<double>(out.data(), dims), ce.copies);
+      break;
     default:
       return std::nullopt;
   }
@@ -1741,6 +1907,7 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
   bool ok = false, known = false;  // the cases of property(), at an instant
   switch (id) {
     case S::PropertyId::Translation:
+    case S::PropertyId::Rotation:
     case S::PropertyId::Angle:
     case S::PropertyId::Skew:
     case S::PropertyId::Scale:
@@ -1864,12 +2031,6 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
     case S::PropertyId::PlaneTurn:
       known = true;
       ok = (k < 0 && !base.v.program) || unsupported(d, node, "the turn of a layer's plane is enclosed only as a constant");
-      break;
-    case S::PropertyId::Rotation:
-      known = true;
-      ok = k >= 0 ? unsupported(d, node, "a Rotation track is not enclosed (a turn in the plane animates Angle)")
-           : base.v.program ? unsupported(d, node, "a Rotation that is an expression is not enclosed")
-                            : true;
       break;
     case S::PropertyId::Geometry:
       known = true;
@@ -1999,7 +2160,12 @@ std::optional<Vec4i> RangeEvaluator::Impl::clip(std::uint32_t k, std::uint32_t c
         const Interval p[1] = {progress};
         ce.rate->evaluate(Box{time, p, rd}, std::span<Interval>(&r, 1));
       }
-      // tween_value, every property but Rotation (refused before a clip is reached).
+      // tween_value.
+      if (tr.eval.property == S::PropertyId::Rotation) {
+        const auto one = [](const Vec4i& q) { return std::ranges::all_of(q, [](const Interval& v) { return v.is_point() && !v.may_be_nan; }); };
+        if (!one(from) || !one(to)) return unsupported(d, tr.eval.node, ci.what + ": a turn between two turns that change is not enclosed"), std::nullopt;
+        return turned({from[0].lo, from[1].lo, from[2].lo, from[3].lo}, {to[0].lo, to[1].lo, to[2].lo, to[3].lo}, r);
+      }
       for (std::uint32_t j = 0; j < dims; ++j) out[j] = add(from[j], mul(sub(to[j], from[j]), r));
       return out;
     }
@@ -2020,7 +2186,11 @@ std::optional<Vec4i> RangeEvaluator::Impl::clip(std::uint32_t k, std::uint32_t c
       return out;
     }
     case S::ClipContent::Spring:
+      spring_over(*ce.baked, a - ce.start, b - ce.start, std::span<Interval>(out.data(), dims));
+      return out;
     case S::ClipContent::StepClip:
+      steps_over(*ce.baked, tr.eval.property, ce.copies, a - ce.start, b - ce.start, std::span<Interval>(out.data(), dims));
+      return out;
     case S::ClipContent::WarpClip:
     case S::ClipContent::NONE:
       break;  // kind_enclosed refused each
@@ -2035,8 +2205,11 @@ std::optional<Vec4i> RangeEvaluator::Impl::generic(std::uint32_t node, S::Proper
   const std::string what = n.name + "." + std::string(info.name);
   const Source& base = n.base[std::size_t(id)];
   if (n.kind == S::NodeKind::Footage) return unsupported(d, node, what + ": where a video stands is not enclosed"), std::nullopt;
+  // Of a Rotation each part is taken at length 1, as run_step and compose_rotations take it.
+  const bool turns = id == S::PropertyId::Rotation;
+  const auto at_length = [&](std::optional<Vec4i> v) { return turns && v ? std::optional(unit(*v)) : v; };
   const std::int32_t t = n.track[std::size_t(id)];
-  if (t < 0) return source(base, info.components, node, what, a, b, d);
+  if (t < 0) return at_length(source(base, info.components, node, what, a, b, d));
   // track_value: cut where a clip starts or ends, so each piece selects one way.
   const TrackInfo& tr = tracks[std::size_t(t)];
   std::vector<std::int64_t> cuts = {a};
@@ -2062,6 +2235,7 @@ std::optional<Vec4i> RangeEvaluator::Impl::generic(std::uint32_t node, S::Proper
       v = source(base, info.components, node, what, pa, pb, d);
     }
     if (!v) return std::nullopt;
+    v = at_length(v);
     for (std::uint32_t k : tr.eval.index.additive) {
       const RangeClip& c = tr.eval.clips[k];
       if (pa < c.start || (c.released && pa >= c.end)) continue;
@@ -2072,6 +2246,10 @@ std::optional<Vec4i> RangeEvaluator::Impl::generic(std::uint32_t node, S::Proper
         add_v = points(*e);
       }
       if (!add_v) return std::nullopt;
+      if (turns) {
+        v = composed(*v, unit(*add_v));
+        continue;
+      }
       for (std::uint32_t j = 0; j < info.components; ++j) (*v)[j] = add((*v)[j], (*add_v)[j]);
     }
     if (!acc) {
@@ -2190,23 +2368,11 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
     case S::PropertyId::DashOffset:
     case S::PropertyId::MorphProgress:
     case S::PropertyId::Choice:  // a scalar like any other; what it selects is visible()'s (a Glyph's)
-      // Componentwise: a tween's linear mix, additive clips summed (tween_value).
+    case S::PropertyId::Rotation:
+      // Componentwise: a tween's linear mix, additive clips summed (tween_value); a Rotation's along the arc, composed.
       known = true;
       out = generic(node, id, a, b, d);
       break;
-    case S::PropertyId::Rotation: {
-      // A quaternion mixes by slerp and composes by product: only a constant one is
-      // enclosed, normalized as run_step normalizes it.
-      const Source& base = n.base[std::size_t(id)];
-      known = true;
-      if (n.track[std::size_t(id)] >= 0)
-        unsupported(d, node, "a Rotation track is not enclosed (a turn in the plane animates Angle)");
-      else if (base.v.program)
-        unsupported(d, node, "a Rotation that is an expression is not enclosed");
-      else
-        out = points(unit_quaternion(base.v.values));
-      break;
-    }
     case S::PropertyId::PlaneTurn: {
       const Source& base = n.base[std::size_t(id)];
       known = true;
@@ -3299,6 +3465,18 @@ std::optional<SweptBox> RangeEvaluator::box(std::uint32_t node, std::int64_t t0,
   if (!e.trial_ok(node, *origin, d)) return std::nullopt;
   const Impl::TrialScope scope(e, node, *origin);
   return e.box(node, t0, t1, false, e.frame_of(node), d);
+}
+
+std::optional<std::array<Interval, 16>> RangeEvaluator::placed(std::uint32_t node, std::uint32_t from, std::int64_t t0, std::int64_t t1,
+                                                              ir::Diagnostics& d) const {
+  const Impl& e = *impl_;
+  if (!e.range_ok(node, t0, t1, d)) return std::nullopt;
+  if (from != kWorldFrame) {
+    std::int64_t holds = from < e.nodes.size() ? std::int64_t(node) : -1;
+    while (holds >= 0 && std::uint32_t(holds) != from) holds = e.nodes[std::size_t(holds)].parent;
+    if (holds < 0) return e.invalid(d, node, "node " + std::to_string(from) + ", which it is to be seen from, doesn't hold it"), std::nullopt;
+  }
+  return e.world(node, from, t0, t1, d);
 }
 
 RangeWork RangeEvaluator::work() const {

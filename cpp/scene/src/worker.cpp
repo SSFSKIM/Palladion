@@ -518,8 +518,9 @@ struct Worker::State {
   State(const State&) = delete;
   State& operator=(const State&) = delete;
 
+  /// `alone`: the lamps for detail::FrameContext::dark_lamps, where the frame's 3D alone is wanted for its light.
   static std::shared_ptr<const FrameDescription> describe_in(State&, std::int64_t frame, const eval::Shutter&, ir::Diagnostics&, bool layers = false, bool cards = false,
-                                                             std::span<const ir::Hash> drawn = {});
+                                                             std::span<const ir::Hash> drawn = {}, const std::vector<std::uint32_t>* alone = nullptr);
   std::shared_ptr<const FrameDescription> oracle(std::int64_t frame, const eval::Shutter&, bool layers);
   /// The first of the frames that are alike with `frame` and follow one another up to it (OpenedScene::runs). What goes by a
   /// frame's number goes by this one's, so that they stay alike.
@@ -1032,8 +1033,16 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, con
   return State::describe_in(*s_, frame, shutter, diagnostics, layers, cards, drawn);
 }
 
+std::optional<LightScene> Worker::describe_light(std::int64_t frame, const eval::Shutter& shutter, const std::vector<std::uint32_t>& dark, ir::Diagnostics& diagnostics) {
+  if (shutter.steps != 1) throw std::invalid_argument("a scene for its light is of one instant");
+  const auto seen = State::describe_in(*s_, frame, shutter, diagnostics, false, false, {}, &dark);
+  if (!seen) return std::nullopt;
+  return LightScene{detail::for_light(*seen), s_->origin};
+}
+
 std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std::int64_t frame, const eval::Shutter& shutter,
-                                                                   ir::Diagnostics& diagnostics, bool layers, bool cards, std::span<const ir::Hash> drawn) {
+                                                                   ir::Diagnostics& diagnostics, bool layers, bool cards, std::span<const ir::Hash> drawn,
+                                                                   const std::vector<std::uint32_t>* alone) {
   const OpenedScene::Impl& o = s.o;
   const eval::SceneEvaluator& ev = *o.evaluator;
   if (layers) o.begin_layers();
@@ -1111,6 +1120,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
     ctx.time = s.time_steps;
     ctx.stretch_bound = s.stretch_bound;
     ctx.all_light = s.all_light;
+    if (alone) ctx.light_alone = true, ctx.dark_lamps = *alone;
     ctx.full = full;
     ctx.clock = &s.clock;
     if (s.pictures.size() < o.picture_slots) s.pictures.resize(o.picture_slots);
@@ -1212,7 +1222,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
     }
     if (out && (layers || cards)) layered = w.layered(out);
   }
-  if (ir::self_check()) {
+  if (ir::self_check() && !alone) {
     // The oracle (D4): the opened scene's own evaluator, its bytes and its refusal.
     // A package with pictures or shaders has no snapshots: the description's oracle alone.
     const bool alone = !o.e->has_snapshots();

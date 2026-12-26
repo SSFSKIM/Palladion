@@ -4506,12 +4506,13 @@ EvaluatedScene SceneEvaluator::evaluate_in(std::int64_t t, InstantState state,
 
 const SceneEvaluator::Impl& impl_of(const SceneEvaluator& e) { return *e.impl_; }
 
-Shutter Shutter::of(const S::PresetSettingsT& settings) { return {settings.shutter_steps, settings.shutter_angle}; }
+Shutter Shutter::of(const S::PresetSettingsT& settings) { return {settings.shutter_steps, settings.shutter_angle, false}; }
 
 std::string Shutter::fault() const {
   if (steps == 0) return "shutter_steps: 0; a preset has at least one shutter step";
   if (angle == 0 || angle > 360)
     return "shutter_angle: " + std::to_string(angle) + "; a shutter is open for 1 to 360 degrees of its frame";
+  if (middle && steps != 1) return "a shutter of " + std::to_string(steps) + " steps has each of them, and not its middle alone";
   return {};
 }
 
@@ -4523,7 +4524,7 @@ void choose_shutter(S::PresetSettingsT& settings, std::uint32_t steps, std::uint
 
 std::int64_t step_time(const FrameGrid& grid, std::int64_t frame, const Shutter& shutter, std::uint32_t step) {
   const std::int64_t start = grid.frame_start(frame), length = grid.frame_start(frame + 1) - start;
-  if (shutter.steps == 1) return start;
+  if (shutter.steps == 1 && !shutter.middle) return start;
   return start + std::int64_t((2 * __int128(step) + 1) * shutter.angle * length / (__int128(720) * shutter.steps));
 }
 

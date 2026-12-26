@@ -55,6 +55,8 @@
 #include "palladion/scene/hashes.h"
 #include "palladion/scene/moments.h"
 #include "planned.h"
+#include "points.h"
+#include "reads3.h"
 #include "views.h"
 
 namespace palladion::render::source {
@@ -342,23 +344,11 @@ std::shared_ptr<const scene::FrameDescription> SceneWorkers::describe(std::int64
   return description;
 }
 
-// A formula's points at a step of its values, on the CPU as the device works them out; none of one that has no tape.
-static std::vector<float> points_of(const exprnodes::Package& formulas, const scene::Kernel& k, std::size_t step) {
-  const exprnodes::Surface* s = formulas.find(k.kernel, k.outputs);
-  if (!s || !s->error.empty() || !s->tape_error.empty() || !s->lowered) return {};
-  std::vector<std::uint32_t> tape = s->tape;
-  if (!s->columns.empty()) expr::put_samples(tape, s->tape_headers, *s->lowered);
-  const std::span<const float> leaves = std::span(k.params).subspan(step * k.leaf_count, k.leaf_count);
-  std::vector<float> out;
-  out.reserve(std::size_t(k.u_samples) * k.v_samples * 3);
-  // As the interpreter's grid has it: both ends of each range exactly.
-  const auto at = [](float from, float to, std::uint32_t i, std::uint32_t n) { return i + 1 == n ? to : from + (to - from) * (float(i) / float(n - 1)); };
-  for (std::uint32_t v = 0; v < k.v_samples; ++v)
-    for (std::uint32_t u = 0; u < k.u_samples; ++u) {
-      const auto p = expr::run_tape(tape, at(k.domain[0], k.domain[1], u, k.u_samples), at(k.domain[2], k.domain[3], v, k.v_samples), leaves).p;
-      out.insert(out.end(), p.begin(), p.end());
-    }
-  return out;
+std::shared_ptr<const scene::LightScenes> SceneWorkers::lights(const eval::Shutter& shutter) {
+  const eval::Shutter at = shutter.at_middle();
+  const std::lock_guard lock(mutex_);
+  if (const auto it = std::ranges::find(lights_, at, [](const auto& l) { return l.first; }); it != lights_.end()) return it->second;
+  return lights_.emplace_back(at, std::make_shared<const scene::LightScenes>(scene, shutter)).second;
 }
 
 OverlayStores OverlayStores::make() {
@@ -836,14 +826,11 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   // What its shapes are read from: its own, and those of the views from other times that light it. For rays the first sample of
   // each, too.
   std::shared_ptr<const shapes::Residents> samples;
-  if (description->scene3 && std::ranges::any_of(description->scene3->runs, [](const auto& p) { return p.run->sampled; })) {
+  if (has_shapes(*description)) {
     const bool asked = lit || std::ranges::any_of(casters, [](const rays::Scenes& s) { return s.opaque || s.translucent; });
     if (const std::string why = shapes::refusal(*description, brought.blobs != nullptr); !why.empty()) return refuse("SHAPE_UNSUPPORTED: " + why);
-    std::vector<const scene::Scene3*> scenes{description->scene3.get()};
-    if (description->around)
-      for (const scene::KeyView& k : description->around->keys) scenes.push_back(k.seen->scene3.get());
     try {
-      samples = shapes::Residents::of(*store_, scenes, resources, brought.blobs, asked);
+      samples = shapes_of(*description, *store_, resources, brought.blobs, asked);
     } catch (const std::exception& e) {
       result->fault = !dynamic_cast<const std::invalid_argument*>(&e) && !dynamic_cast<const std::runtime_error*>(&e);
       return refuse(std::string("frame preparation failed: ") + e.what());
@@ -929,11 +916,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   std::vector<loop::ResidentRequest> also;
   std::shared_ptr<rows::Residents> tables;
   std::size_t before_tables = 0;
-  auto works = description->scene3 ? rows::works_of(*description->scene3) : std::vector<std::shared_ptr<const eval::RowWork>>{};
-  if (description->around)  // and what the views from other times show (sky.h)
-    for (const scene::KeyView& k : description->around->keys)
-      for (const auto& w : rows::works_of(*k.seen->scene3))
-        if (std::ranges::none_of(works, [&](const auto& x) { return x->hash == w->hash; })) works.push_back(w);
+  const auto works = tables_of(*description);
   try {
     if (asks_shaders && shaders) also = package::pictures(*description, *shaders, resources);
     for (const auto& r : also) before_tables += r.contents.size();
@@ -941,18 +924,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       tables = std::make_shared<rows::Residents>(works, description);
       also.insert(also.end(), tables->requests().begin(), tables->requests().end());
     }
-    if (description->around) {  // what a cut leaves of a body at a view's time is a mesh that the frame itself need not have
-      std::vector<ir::Hash> own, others;
-      const auto faces = [](const scene::Scene3& in, std::vector<ir::Hash>& to) {
-        if (!in.cutters.empty() && in.runs.back().run->draws[0].fleeting) to.insert(to.end(), in.runs.back().run->meshes.begin(), in.runs.back().run->meshes.end());
-      };
-      faces(*description->scene3, own);
-      for (const scene::KeyView& k : description->around->keys) faces(*k.seen->scene3, others);
-      std::ranges::sort(others);
-      others.erase(std::ranges::unique(others).begin(), others.end());
-      std::erase_if(others, [&](const ir::Hash& m) { return std::ranges::binary_search(own, m); });
-      if (!others.empty()) also.push_back(view3d::mesh_request(std::move(others), resources));
-    }
+    if (auto faces = other_faces(*description, resources)) also.push_back(std::move(*faces));
   } catch (const std::exception& e) {
     return failed(e);
   }

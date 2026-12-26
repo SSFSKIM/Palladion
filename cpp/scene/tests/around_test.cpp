@@ -3,12 +3,15 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <numbers>
 #include <random>
 
 #include "around.h"
 #include "corpus.h"
 #include "palladion/scene/bridge.h"
 #include "palladion/scene/cutting.h"
+#include "palladion/scene/light_keys.h"
+#include "palladion/scene/light_scene.h"
 
 namespace palladion::scene::test {
 namespace {
@@ -171,6 +174,137 @@ TEST(SceneAround, KeyViewsStandWhereTheCameraIs) {
     EXPECT_GT(moving, before) << far;
     before = moving;
   }
+}
+
+// The key frames of its light (light_keys.h) stand anew where a thing starts and stops, and on both sides of what happens at once.
+TEST(SceneLightKeys, TheyFollowWhatTheSceneDoes) {
+  Room s;
+  const auto n = s.thing(-3, 0, 1), lamp = s.light();
+  s.slide(n, 60, 60, {-3, 0, 1}, {3, 0, 1});
+  s.slide(s.eye, 200, 0, {0, 0, 10}, {9, 0, 10});
+  s.tween(lamp, P::Visible, s.span(250, 0), constant({1}), constant({0}));
+  const auto o = s.open(300);
+  ASSERT_TRUE(o);
+  const LightKeys k = LightKeys::of_scene(*o);
+  EXPECT_EQ(k.coarsest(), (std::vector<std::int64_t>{0, 75, 91, 107, 120, 200, 250}));
+  for (const auto& [frame, key] : {std::pair{59, 0}, {199, 120}, {249, 200}, {299, 250}}) {
+    const LightKeysOf of = k.of(frame);
+    EXPECT_EQ(of.levels, 1u) << frame;
+    EXPECT_EQ(of.at[0], (LightKeysOf::Pair{key, key, 0})) << frame;
+  }
+}
+
+// Another colour, or another picture over the 3D, is no movement: its light is that of a rest.
+TEST(SceneLightKeys, AnotherColourIsARest) {
+  Room s;
+  s.tween(s.floor, P::BaseColor, s.span(20, 60), constant({1, 0, 0}), constant({0, 0, 1}));
+  s.tween(s.light(), P::Illuminance, s.span(20, 60), constant({1}), constant({9}));
+  const auto o = s.open(100);
+  ASSERT_TRUE(o);
+  EXPECT_EQ(LightKeys::of_scene(*o).coarsest(), (std::vector<std::int64_t>{0}));
+}
+
+// What is kept of a lamp is how much of it arrives: neither its colour nor its strength, nor what the things look like, is in
+// a key, and a lamp that comes on within a key's reach is asked about before it does.
+TEST(SceneLightScene, ALampIsInItWhereAFrameNearbyMayBeInItsLight) {
+  Room s;
+  const auto n = s.thing(-3, 0, 1), lamp = s.light(), bare = s.light();
+  s.slide(n, 0, 200, {-3, 0, 1}, {3, 0, 1});
+  s.base(lamp, P::Illuminance, constant({0}));
+  s.tween(lamp, P::Illuminance, s.span(100, 20), constant({0}), constant({9}));
+  s.base(bare, P::Illuminance, constant({0}));
+  const auto o = s.open(200);
+  ASSERT_TRUE(o);
+  LightScenes scenes(o, {1});
+  const auto lamps = [&](std::int64_t f) {
+    const auto at = scenes.at(f);
+    EXPECT_TRUE(at) << f;
+    return at ? at->seen->scene3->lamps.size() : 0;
+  };
+  for (const auto& [frame, many] : {std::pair{0, 0u}, {80, 0u}, {84, 1u}, {96, 1u}, {110, 1u}, {120, 1u}, {190, 1u}}) EXPECT_EQ(lamps(frame), many) << frame;
+  const auto &dark = scenes.at(96)->seen->scene3->lamps[0], &lit = scenes.at(190)->seen->scene3->lamps[0];
+  EXPECT_TRUE(ir::same_light(dark.value.values[0], lit.value.values[0]));
+  EXPECT_EQ(dark.entity, lit.entity);
+  EXPECT_NE(dark.entity, 0u);
+}
+
+TEST(SceneLightScene, ItHoldsWhatRaysMeetAndNothingElse) {
+  Room s;
+  s.slide(s.thing(-3, 0, 1), 0, 100, {-3, 0, 1}, {3, 0, 1});
+  s.tween(s.floor, P::BaseColor, s.span(20, 60), constant({1, 0, 0}), constant({0, 0, 1}));
+  s.tween(s.light(), P::Illuminance, s.span(20, 60), constant({1}), constant({9}));
+  Room plain;
+  plain.slide(plain.thing(-3, 0, 1), 0, 100, {-3, 0, 1}, {3, 0, 1});
+  plain.light();
+  const auto o = s.open(100), p = plain.open(100);
+  ASSERT_TRUE(o && p);
+  LightScenes a(o, {1}), b(p, {1});
+  Worker w(o);
+  for (const std::int64_t f : {0, 48, 90}) {
+    const auto x = a.at(f), y = b.at(f);
+    ASSERT_TRUE(x && y) << f;
+    EXPECT_EQ(x->seen->digest, y->seen->digest) << f;
+    EXPECT_EQ(x->seen->scene3->hash, y->seen->scene3->hash) << f;
+    ir::Diagnostics d;
+    const auto frame = w.describe(f, {1}, d);
+    ASSERT_TRUE(frame);
+    EXPECT_EQ(x->seen->scene3->draw_count, frame->scene3->draw_count);
+    EXPECT_EQ(x->seen->around->hash, frame->around->hash) << f;
+    EXPECT_EQ(x->seen->scene3->draw(1).entity, frame->scene3->draw(1).entity);
+    EXPECT_EQ(a.at(f), x) << "described once";
+  }
+  EXPECT_EQ(a.made(), 3u);
+}
+
+TEST(SceneLightScene, ItIsOfTheMiddleOfAnOpenShutter) {
+  Room s;
+  s.slide(s.thing(-3, 0, 1), 0, 100, {-3, 0, 1}, {3, 0, 1});
+  const auto o = s.open(100);
+  ASSERT_TRUE(o);
+  const LightScenes open(o, {8, 180}), sharp(o, {1});
+  const auto x = [&](const LightScenes& of, std::int64_t f) { return of.at(f)->seen->scene3->draw(1).model.at(0).at[0]; };
+  EXPECT_NEAR(x(open, 40), x(sharp, 40) + .25 * (x(sharp, 41) - x(sharp, 40)), 1e-9);
+}
+
+// What goes and what comes back between two key frames, whatever these show; and what rests isn't told of.
+TEST(SceneLightScene, ItTellsWhatStraysBetweenTwoKeys) {
+  Room s;
+  const auto slides = s.thing(-3, 0, 1), turns = s.thing(4, 0, 1), blinks = s.thing(0, 4, 1), comes = s.thing(0, -4, 1), sun = s.light();
+  s.thing(0, 0, 2);
+  const double turn = 2 * std::numbers::pi;
+  s.slide(slides, 0, 16, {-3, 0, 1}, {3, 0, 1});
+  s.tween(turns, P::Angle, s.span(32, 16), constant({0}), constant({turn}));
+  s.base(blinks, P::Visible, constant({0}));
+  s.tween(blinks, P::Visible, s.span(70, 0), constant({0}), constant({1}));
+  s.tween(blinks, P::Visible, s.span(74, 0), constant({1}), constant({0}));
+  s.base(comes, P::Visible, constant({0}));
+  s.tween(comes, P::Visible, s.span(88, 0), constant({0}), constant({1}));
+  s.tween(sun, P::Rotation, s.span(96, 16), constant({0, 0, 0, 1}), constant({std::sin(turn / 8), 0, 0, std::cos(turn / 8)}));
+  const auto o = s.open(200);
+  ASSERT_TRUE(o);
+  const LightScenes scenes(o, {1});
+  const auto one = [&](std::int64_t from, std::int64_t to) {
+    const auto all = scenes.between(from, to);
+    EXPECT_EQ(all, scenes.between(from, to)) << "worked out once";
+    EXPECT_EQ(all->all.size(), 1u) << from;
+    return all->all.empty() ? Strays::One{} : all->all[0];
+  };
+  const Strays::One slid = one(0, 16), turned = one(32, 48), blinked = one(64, 80), came = one(80, 95), swung = one(96, 112);
+  EXPECT_EQ(slid.node, slides);
+  EXPECT_GE(slid.astray, 3 - 1e-9);  // the middle of its way, or more by as much as the rules over intervals add
+  EXPECT_LT(slid.astray, 4.5);
+  EXPECT_EQ(turned.node, turns);
+  EXPECT_GE(turned.astray, 2 * std::sqrt(2) - 1e-9) << "its ends show it at one place, and its far corner went about it";
+  EXPECT_LT(turned.astray, 6);
+  EXPECT_EQ(blinked.node, blinks);
+  EXPECT_TRUE(std::isinf(blinked.astray));
+  EXPECT_FALSE(blinked.why.empty());
+  EXPECT_EQ(came.node, comes);
+  EXPECT_LT(came.astray, 1e-6);
+  EXPECT_TRUE(swung.lamp);
+  EXPECT_GE(swung.astray, 2 * std::sin(turn / 16) - 1e-9);
+  EXPECT_TRUE(scenes.between(120, 136)->all.empty());
+  EXPECT_EQ(scenes.between(120, 136)->most(), 0);
 }
 
 // What moves for a while is still before and after: the key views of the rests hold it, those of its move do not, and a
