@@ -169,7 +169,7 @@ float3 allRound(AroundLight* c, bool apart, AroundLight* glints, Scattering s, L
 }
 #endif
 
-#ifdef VIEW_LAYERS
+#if defined(VIEW_LAYERS) && defined(VIEW_ALL_ROUND)
 // And what lies over the surface sends of the same. The fibres find as much of the sky open as a matte surface does.
 float3 allRoundLayers(AroundLight* c, bool apart, AroundLight* glints, Over over, Scattering s, Round round, float4 asked) {
     float3 light = 0.0;
@@ -213,7 +213,11 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, 
 #ifdef VIEW_ALL_ROUND
     AroundLight* glints = (AroundLight*)(uint64_t(shapes) + uint64_t(kLobeTableBytes));
 #endif
-#ifdef VIEW_LAYERS  // of a frame whose light from all round is always here
+#if defined(VIEW_LAYERS) && !defined(VIEW_ALL_ROUND)
+    const bool lies = false;  // no view is shaded so: the ways of traced.slang have layers of their own
+    Over over = (Over)0;
+    over.under = 1.0;
+#elif defined(VIEW_LAYERS)  // of a frame whose light from all round is always here
     if (s.widthAlong > 0.0) lobe = drawnLobe(s, (DrawnCell*)(glints + ((lit->kinds & kApart) != 0u ? 1 : 0)));
     const bool lies = layers.any();
     Over over = (Over)0;
