@@ -60,7 +60,8 @@ const std::vector<Step>& steps() {
     const std::vector<Used> asks{{Tiles, Read, true}, {Spare, ReadWrite}, {Width, ReadWrite}, {Blocks, ReadWrite}, {Light, ReadWrite}, {Rest, ReadWrite}};
     const std::vector<Used> own{{Own, Read, true}, {Tiles, ReadWrite}, {Spare, ReadWrite}, {Light, Read}, {Rest, Read}};
     return std::vector<Step>{
-        {"first", "csFirst", 8, with(seen, {{Tiles, ReadWrite}, {Own, ReadWrite}, {Spare, ReadWrite}, {Width, ReadWrite}, {Blocks, Write}, {Light, ReadWrite}, {Rest, ReadWrite}})},
+        // Of what it writes each thread reads again what it wrote itself, and no more.
+        {"first", "csFirst", 8, with(seen, {{Tiles, ReadWrite}, {Own, ReadWrite}, {Spare, Write}, {Width, Write}, {Blocks, Write}, {Light, Write}, {Rest, Write}})},
         {"through", "csThrough", kList + 16, with(seen, asks), true, true},
         {"need", "csNeed", 64, {{Values, Read}, {Blocks, Read}, {Tiles, ReadWrite}}},
         {"rest", "csRest", kList, with(seen, asks)},

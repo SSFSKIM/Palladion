@@ -6,16 +6,16 @@
 // different. The pattern repeats every 8 pixels and is the same in every frame, so nothing here reads another frame and
 // nothing boils.
 //
-//   csFirst   one ray a surface and lamp, over the whole picture; each 4 x 4's word of which lamps some ray reached and some
-//             missed
-//   csThrough what is translucent takes of those rays, in the tiles where one of them met any
-//   csNeed    the tiles of 8 x 8 where first rays near by disagree
-//   csRest    the other rays there, and how wide the edges are, by 4 x 4
+//   csFirst   one ray a surface and lamp, over the whole picture; and the others at once, in the tiles of 8 x 8 where some
+//             reached a lamp and some missed it. By 4 x 4, what was found and how wide the edges are (Block)
+//   csThrough what is translucent takes of those rays, in the tiles where one of them met any; csClear, where all of it is clear
+//   csNeed    the tiles that agree in themselves and not with what is near by; or that glass makes uneven
+//   csRest    the other rays there
 //   csEdges   the tiles near an edge; and a second list one step taller, for the pass across that feeds the pass down
-//   csAlone   the surfaces that too few neighbours lie on, or whose edge is too narrow to share. It only lists: writing
-//             here would make the answer hang on which thread came first
-//   csOwn     their own rays
-//   csAcross, csDown   the filter
+//   csAcross, csDown   the filter. It knows how many rays lie in each window, and lists the surfaces that have too few: those that
+//             too few neighbours lie on, or whose edge is too narrow to share
+//   csOwn     their own rays, each lamp by itself; csKeep puts them in the light, once nobody reads it any more
+//   csOwnAgain   the same for a second view, whose surfaces from_first.slang lists
 //
 // A kernel that asks what something translucent takes (GLASS) holds a third more registers in every pixel, whatever that
 // pixel meets, and fewer threads run at once. So those rays have kernels of their own, csThrough and a second csRest and
