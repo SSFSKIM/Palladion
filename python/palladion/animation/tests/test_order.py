@@ -8,6 +8,7 @@ import warnings
 import pytest
 
 import palladion as P
+from palladion.core import Light
 from palladion.three_d import ParametricSurface
 from palladion.timeline.presence import PartOrderWarning
 
@@ -60,6 +61,24 @@ def test_what_lay_over_it_counts_when_it_has_come_back_itself(pld_ir, tmp_path):
     s.play(P.FadeIn(a))
     s.wait(.2)
     assert seen(film(pld_ir, tmp_path, s), 51) == "c a b"
+
+
+@pytest.mark.parametrize("beside", [lambda: P.ValueTracker(1), lambda: P.Mobject(Light(kind="directional")), lambda: P.Lamp((0, 2)), P.Sphere,
+                                    lambda: P.Group(P.Cube(), P.Group(P.Sphere()))], ids=["a value", "a lamp", "a drawing's lamp", "a solid", "solids"])
+def test_what_has_no_place_in_the_picture_holds_nothing_down_that_comes_back(beside, pld_ir, tmp_path):
+    s = P.Scene(fps=10)
+    word, note, room = (shape(k) for k in ("word", "note", "room"))
+    s.add(word, beside())
+    s.play(P.FadeOut(word))
+    s.play(P.FadeIn(room))
+    s.play(P.FadeIn(word))  # it lay under nothing
+    s.add(note)
+    s.play(P.FadeOut(word))
+    s.play(P.FadeIn(word))  # and now under the note, which is there
+    s.wait(.2)
+    ev = film(pld_ir, tmp_path, s)
+    order = [" ".join(k for k in seen(ev, f).split() if "." not in k) for f in (25, 51)]  # less the lamps a solid brings
+    assert order == ["room word", "room word note"]
 
 
 def test_what_replaced_it_counts_as_what_lay_over_it(pld_ir, tmp_path):
