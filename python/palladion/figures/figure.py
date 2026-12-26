@@ -1019,6 +1019,20 @@ class Figure:
             out[f"{x}|rotation_quaternion"] = T.to_quat(M.T @ np.swapaxes(was, 1, 2) @ now @ M)
             was = now
 
+    def elbow_at(self, S, side):
+        """Where an elbow is of a rig that stands so, for one moment; None where the card says nothing of the arm."""
+        body = self.card.body
+        if (low := body.get("forearm")) is not None:
+            return S.matrix(self.card.side(low, side))[0, :3, 3]
+        if not {"arm", "elbow"} <= set(body):
+            return None
+        first, last, pole = (S.matrix(self.card.side(body[k], side))[0, :3, 3] for k in ("arm", "hand", "elbow"))  # it bends by itself, out to where that is
+        rest = self.rig.bones
+        half = .505 * float(np.linalg.norm(rest[self.card.side(body["hand"], side)]["rest"][:3, 3] - rest[self.card.side(body["arm"], side)]["rest"][:3, 3]))
+        d = last - first
+        out = pole - first - (pole - first) @ d / max(float(d @ d), 1e-12) * d
+        return (first + last) / 2 + out / max(float(np.linalg.norm(out)), 1e-9) * float(np.sqrt(max(half * half - d @ d / 4, 0.0)))
+
     def _put(self, out, bone, at, R, n):
         """Has a control of the rig's own space stand somewhere."""
         M = self.rig.bones[bone]["rest"]

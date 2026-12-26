@@ -625,7 +625,8 @@ class Figure(Hands, Posable, SpaceHandle):
             return None
         thing = takes.of if takes is not None else on.at.of if on is not None and isinstance(on.at, Follows) else None
         pinches = says.get((hand, ("with", "pinch")), 0.0) > .5 or "pinch" in told
-        if thing is None or pinches and "thumb" not in shape.bones or not (told <= {"pinch"} if pinches else told <= {"hold"} and (got or told)):
+        lies = bool(told) and told <= {"flat", "open"} and not pinches and not says.get((hand, ("with", "fingers")))  # on a hand that is held so whatever is in it
+        if thing is None or pinches and "thumb" not in shape.bones or not (lies or (told <= {"pinch"} if pinches else told <= {"hold"} and (got or told))):
             return None
         tris = skin.of(thing)
         if tris is None:
@@ -636,7 +637,7 @@ class Figure(Hands, Posable, SpaceHandle):
         M = S.matrix(name := F.card.side(F.card.body["hand"], shape.side))[0]
         A, b = self._stands_at()
         turn = record._upright(M[None, :3, :3])[0][0] @ np.asarray(F.rig.bones[name]["rest"], float)[:3, :3].T @ shape.frame
-        own = lambda p: np.linalg.solve(A, (np.asarray(p, float) - b).T).T  # noqa: E731
+        own = lambda p: (np.asarray(p, float) - b) @ np.linalg.inv(A).T  # noqa: E731
         long = float(np.linalg.norm(shape.knuckles - shape.wrist))
         there = own(self._goal_now(on if on is not None and isinstance(on.at, Follows) else Goal(thing), {}))
         if on is not None and hand in wants:
@@ -645,20 +646,23 @@ class Figure(Hands, Posable, SpaceHandle):
             at = (there + about @ by - np.asarray(wants[hand], float)[0]) @ turn
         else:
             on, at = None, (there - M[:3, 3]) @ turn
-        low = F.card.body.get("forearm")
-        elbow = None if low is None else (S.matrix(F.card.side(low, shape.side))[0, :3, 3] - M[:3, 3]) @ turn
+        elbow = F.elbow_at(S, shape.side)
+        elbow = elbow if elbow is None else (elbow - M[:3, 3]) @ turn
         near = np.linalg.norm(at) < 6 * long
-        if not near and takes is None:
+        if not near and (takes is None or lies) or lies and on is None:
             return None  # it doesn't get there
-        got = _gripped_so(self.plain, shape.side, pinches, np.round((own(tris) - there) @ turn, 7), np.round(at, 7) if near else None, near and on is None, elbow if elbow is None else np.round(elbow, 7))
+        got = _gripped_so(self.plain, shape.side, pinches, np.round((own(tris) - there) @ turn, 7), np.round(at, 7) if near else None, near and on is None, elbow if elbow is None else np.round(elbow, 7),
+                          tuple(sorted((d, v) for d, v in of("drawing").items() if v)) if lies else ())
         if got is None:
             return None
         at, angles = got
-        flat = {(hand, ("drawing", d)): float(d == "flat") for d in c.drawings[hand]} | {(hand, ("fitted",)): 1.0}
-        closed, open_ = (flat | {(hand, ("joint", f, k)): float(a + m * (HANDS["open"][f][k] - a) - HANDS["flat"][f][k]) for f, row in angles.items() for k, a in enumerate(row)} for m in (0.0, grasp.COMES_OPEN))
         if on is not None:
             says |= {(hand, ("held", on, i)): v for i, v in enumerate((*(shape.frame @ at).tolist(), 1.0))}
             says |= {k: 0.0 for k in says if k[0] == hand and isinstance(k[1], tuple) and k[1][:2] == ("half", on)}
+        if lies:
+            return None
+        flat = {(hand, ("drawing", d)): float(d == "flat") for d in c.drawings[hand]} | {(hand, ("fitted",)): 1.0}
+        closed, open_ = (flat | {(hand, ("joint", f, k)): float(a + m * (HANDS["open"][f][k] - a) - HANDS["flat"][f][k]) for f, row in angles.items() for k, a in enumerate(row)} for m in (0.0, grasp.COMES_OPEN))
         return closed, open_
 
     # What its hands take, carry and put down (`rig.holding`).
@@ -985,19 +989,20 @@ class Part(Owner):
         return tuple(self.node.read_world(i) for i in (12, 13, 14))
 
 
-def _gripped_so(plain, side: str, pinches: bool, tris, at, still: bool, elbow):
+def _gripped_so(plain, side: str, pinches: bool, tris, at, still: bool, elbow, flat=()):
     """`grasp.pinched` or `grasp.held` of a thing by its triangles in a hand's own frame, about the place that is to be `at` in the hand (None: in its palm).
-    `still`: the hand is not on it, and only its fingers go there. The new place and the fingers' joints."""
+    `still`: the hand is not on it, and only its fingers go there. `flat`: how much of which drawings a hand is held in that it only lies on. The new place and the fingers' joints."""
     def make():
         hand = plain.hand(side)
         long = float(np.linalg.norm(hand.knuckles - hand.wrist))
         field = skin.Field(tris, (0.0, 0.0, 0.0), 3.2 * long)
         start = np.asarray(at, float) if at is not None else hand.grip("palm", None)
         got = grasp.pinched(field, hand, start, elbow) if pinches else None
-        got = got or grasp.held(field, hand, start, still, elbow)
+        flat_ = {f: sum(v * np.asarray(HANDS[d][f], float) for d, v in flat) for f in hand.bones} if flat else None
+        got = got or grasp.held(field, hand, start, still, elbow, flat_)
         return start + got[0], got[1]
 
-    return _kept("grip", (plain.file.key, side, pinches, None if at is None else tuple(at), still, None if elbow is None else tuple(elbow), hashlib.sha256(tris.tobytes()).hexdigest()), make)
+    return _kept("grip", (plain.file.key, side, pinches, None if at is None else tuple(at), still, None if elbow is None else tuple(elbow), flat, hashlib.sha256(tris.tobytes()).hexdigest()), make)
 
 
 class _Ahead:

@@ -160,20 +160,28 @@ def _touches(hand, f, d):
     return ((d < .1 * hand.flesh[f][1]) * np.array([.3, .7, 1.0])[-d.shape[1]:]).sum(1) - 4 * np.maximum(-d, 0.0).sum(1) / float(np.linalg.norm(hand.knuckles - hand.wrist))
 
 
-def held(field, hand, at, still=False, elbow=None) -> tuple:
-    """The same of a thing in the palm: `(its shift, {finger: angles})`. `still`: it stays where it is, and the fingers alone go to it."""
+def held(field, hand, at, still=False, elbow=None, flat=None) -> tuple:
+    """The same of a thing in the palm: `(its shift, {finger: angles})`. `still`: it stays where it is, and the fingers alone go to it. `flat`:
+    the angles of a hand that is held so whatever is in it, on which it only lies."""
     long = float(np.linalg.norm(hand.knuckles - hand.wrist))
     arm = _arm(hand, elbow)
     most = float(np.clip(.5 * np.ptp(field.near[:, 0]) / long, .5, 1.6))
     s = np.stack(np.meshgrid(np.r_[np.linspace(-.35, .5, 9), np.arange(.6, most, .12)] * long, np.array([0.0]), indexing="ij"), -1).reshape(-1, 2)
     s = np.concatenate([s, np.zeros((len(s), 1))], 1)
     z = np.linspace(-1.6, 1.6, 81)[::-1] * long  # from away to the palm, until it meets that
-    far = np.stack([field(hand.inside[None] - (at + s + (0, 0, h))[:, None]).min(1) for h in z], 1)
+    skin, thick = hand.inside, np.zeros(len(hand.inside))
+    if flat is not None:
+        s = s[np.abs(s[:, 0]) < 1e-9 * long] if (np.abs(s[:, 0]) < 1e-9 * long).any() else np.zeros((1, 3))
+        spots = {f: np.concatenate(_spots(places(hand, f, np.asarray(a, float)[None])), 1)[0] for f, a in flat.items() if f in hand.bones and f != "thumb"}
+        skin, thick = np.concatenate([skin, *spots.values()]), np.concatenate([thick, *(np.full(len(x), hand.flesh[f][1]) for f, x in spots.items())])
+    far = np.stack([(field(skin[None] - (at + s + (0, 0, h))[:, None]) - thick).min(1) for h in z], 1)
     met = far <= 0
     i = np.where(met.any(1), met.argmax(1), 0)
     k = np.arange(len(s))
     a, b = far[k, np.maximum(i - 1, 0)], far[k, i]
     s[:, 2] = np.where(met.any(1), z[np.maximum(i - 1, 0)] + (z[i] - z[np.maximum(i - 1, 0)]) * np.where(i > 0, a / np.maximum(a - b, 1e-12), 0.0), 0.0)
+    if flat is not None:
+        return s[0], None
     if still:
         s = np.zeros((1, 3))
     p, touch, angles = at + s, 0.0, {}
