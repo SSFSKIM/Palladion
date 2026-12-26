@@ -37,7 +37,7 @@ float offBox(SkinNode n, float3 p, float3 size) {
 // All about the place, so that single numbers tell what is near it as finely as they can.
 float offEdge(float3 a, float3 b) {
     const float3 along = b - a;
-    return squared(a - along * saturate(dot(a, along) / max(dot(along, along), 1e-30)));
+    return squared(a + along * saturate(-dot(a, along) / max(dot(along, along), 1e-30)));
 }
 // The nearest of the triangles seen so far: how far it is, squared, and how far before its plane the place lies, above 0 inside.
 struct Nearest {

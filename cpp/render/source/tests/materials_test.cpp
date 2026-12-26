@@ -254,12 +254,14 @@ struct MatterInside : IMatter {
         return Matter(good ? p.base : float3(1.0, 0.0, 1.0));
     }
 };
-// And where it is told how far that lies below the box's nearest side.
+// And where it is told how far that lies below the box's nearest side, or from the hollow in its middle.
 struct MatterDeep : IMatter {
-    struct Params { float3 base, middle, half; };
+    struct Params { float3 base, middle, half; float hollow; };
     static Matter at(Params p, InsidePoint at, uint seed) {
-        const float3 to = p.half - abs(at.place - p.middle);
-        return Matter(abs(at.depth - max(min(to.x, min(to.y, to.z)), 0.0)) < 1e-3 ? p.base : float3(1.0, 0.0, 1.0));
+        const float3 off = abs(at.place - p.middle), to = p.half - off;
+        float deep = max(min(to.x, min(to.y, to.z)), 0.0);
+        if (p.hollow > 0.0) deep = min(deep, length(max(off - p.hollow * p.half, 0.0)));
+        return Matter(abs(at.depth - deep) < 1e-3 ? p.base : float3(1.0, 0.0, 1.0));
     }
 };
 // Its colour is the surface's own, and so is its light.
@@ -658,20 +660,20 @@ TEST_F(Materials, AnAnswerOfLightIsLight) {
 // A block of a skin and a flesh over the hills, cut open by a plane that leans: by its own two colours, by a shader that has
 // them both, by one that gives the skin alone beside a stated inside, and by one that is told what was stated. And by an Inside: its
 // one colour beside a wrong CutColor, a shader's by place, and one that leaves the colour to what is stated;
-// and by one that is told how deep it lies: below the skin alone, and not below a wall that the mesh has inside (`walled`).
+// and by one that is told how deep it lies, in the block and in a `hollow` one.
 enum class Has { Colours, Shader, Skin, Told, Inside, Matter, Left, Deep };
-std::function<void(eval::test::Package&, U, U)> block(Has has, bool moves, bool walled = false) {
+std::function<void(eval::test::Package&, U, U)> block(Has has, bool moves, bool hollow = false) {
   return [=](eval::test::Package& s, U, U) {
-    constexpr double kAngle = 0.5, kSize = 0.9, kLean = 0.6, kRough = 1;
+    constexpr double kAngle = 0.5, kSize = 0.9, kLean = 0.6, kRough = 1, kHollow = 0.6;
     const std::vector<double> skin{root10(500), root10(620), root10(400)}, flesh{root10(900), root10(420), root10(300)}, at{0.1, 0.3, 1.2}, on{0.1, 0.3, 1.25};
     schema::MeshDataT m;
-    for (int side = 0; side < (walled ? 12 : 6); ++side)
+    for (int side = 0; side < (hollow ? 12 : 6); ++side)
       for (int k = 0; k < 4; ++k) {
         double p[3];
-        const double part = side < 6 ? 1 : 0.6, half[3] = {1 * part, 0.7 * part, 0.5 * part};
+        const double part = side < 6 ? 1 : kHollow, half[3] = {1 * part, 0.7 * part, 0.5 * part};
         const int a = side / 2 % 3, b = (a + 1) % 3, c = (a + 2) % 3;
-        const double out = side % 2 ? 1 : -1;
-        p[a] = out * half[a], p[b] = (k == 1 || k == 2 ? 1 : -1) * out * half[b], p[c] = (k >= 2 ? 1 : -1) * half[c];
+        const double out = side % 2 ? 1 : -1;  // the hollow's look inwards
+        p[a] = out * half[a], p[b] = (k == 1 || k == 2 ? 1 : -1) * (side < 6 ? out : -out) * half[b], p[c] = (k >= 2 ? 1 : -1) * half[c];
         for (const double x : p) m.positions.push_back(float(x));
         m.uvs.push_back(0.3f), m.uvs.push_back(0.7f), m.uvs2.push_back(0.2f), m.uvs2.push_back(0.4f);
         if (k == 3)
@@ -712,7 +714,7 @@ std::function<void(eval::test::Package&, U, U)> block(Has has, bool moves, bool 
           body.at_rest = {2, 0, 0, 0, 3, 0, 0, 0, 0.25, 1, 0, 0};
           s.base(n, P::RestSize, constant({1, 1, 2}));  // so that x, y, z are 2x + 1, 3y, z / 2
           if (has == Has::Deep) {
-            s.shader_value(shader, "base", flesh), s.shader_value(shader, "middle", {1, 0, 0}), s.shader_value(shader, "half", {2, 2.1, .25});
+            s.shader_value(shader, "base", flesh), s.shader_value(shader, "middle", {1, 0, 0}), s.shader_value(shader, "half", {2, 2.1, .25}), s.shader_value(shader, "hollow", {hollow ? kHollow : 0});
             s.base(n, P::BaseColor, constant(skin)), s.base(n, P::Metalness, constant({0})), s.base(n, P::Roughness, constant({kRough}));
             return;
           }
@@ -744,9 +746,9 @@ std::function<void(eval::test::Package&, U, U)> block(Has has, bool moves, bool 
 TEST_F(Materials, ACutFaceWearsItsBodysAtThePlaceInside) {
   for (const bool moves : {false, true}) {
     const Ask as{.steps = moves ? 4u : 1u, .frames = moves ? 2u : 1u};
-    const auto drawn = [&](Has has, Pictures& out, bool walled = false) {
+    const auto drawn = [&](Has has, Pictures& out, bool hollow = false) {
       Ask ask = as;
-      ask.more = block(has, moves, walled);
+      ask.more = block(has, moves, hollow);
       draw(ask, out);
     };
     Pictures none, own;

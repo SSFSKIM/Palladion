@@ -521,7 +521,7 @@ class SurfaceMapKind(object):
     CoatNormal = 8
     Anisotropy = 9
     Sheen = 10
-    Inside = 11
+    Inside = 13
 
 
 # Takes away what lies inside it from the solids whose nodes name it (Node.cut_by). It draws nothing. Its node carries it:

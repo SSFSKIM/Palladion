@@ -1168,7 +1168,7 @@ table SurfaceLines {
 /// surface's own. Anisotropy multiplies Anisotropy by its blue, and its red and green, 2 rg - 1, are the way of it, turned by
 /// AnisotropyTurn, in the tangent's plane. Sheen multiplies Sheen by its colour and SheenRoughness by its alpha. Inside multiplies
 /// InsideShare by its red.
-enum SurfaceMapKind : ubyte { Color = 0, MetalRoughness = 1, Normal = 2, Occlusion = 3, Emission = 4, Cut = 5, Specular = 6, Coat = 7, CoatNormal = 8, Anisotropy = 9, Sheen = 10, Inside = 11 }
+enum SurfaceMapKind : ubyte { Color = 0, MetalRoughness = 1, Normal = 2, Occlusion = 3, Emission = 4, Cut = 5, Specular = 6, Coat = 7, CoatNormal = 8, Anisotropy = 9, Sheen = 10, Inside = 13 }  // 11 and 12 are given on another branch (c5/translucent)
 
 /// An image on a surface: a paint in the plane of the surface's own coordinates, (u, v) with v upwards, so an ImagePaint
 /// whose place is not stated lies upright over (0, 0) to (1, 1). A ParametricSurface has u and v from 0 to 1 over its
