@@ -171,8 +171,10 @@ Piece vsLine(uint vid : SV_VertexID) {
     const bool same = distance(Bm, Cm) < kSame;  // then the piece's two joints are one
     const float2 onB = same ? F : Cm, toC = same ? A : Bm;
     const bool openB = !cutB && (first || returns(A, Bm, onB)), openC = !cutC && (last || returns(toC, Cm, F));
-    const float3 ja = cutB ? float3(um, dot(um, Bm)) : openB ? float3(0.0, 0.0, -1e9) : joint(A, Bm, onB, um);
-    const float3 jb = cutC ? float3(um, dot(um, Cm)) : openC ? float3(0.0, 0.0, 1e9) : joint(toC, Cm, F, um);
+    // One that ends at the nearest distance has its end there, and as far on as its caps go.
+    const float2 caps = (d.flags >> LINE_CAP & 3u) == 0u ? float2(0.0) : max(0.5 * float2(b.width, c.width), 0.5) + 0.5;
+    const float3 ja = cutB ? float3(um, dot(um, Bm) - caps.x) : openB ? float3(0.0, 0.0, -1e9) : joint(A, Bm, onB, um);
+    const float3 jb = cutC ? float3(um, dot(um, Cm) + caps.y) : openC ? float3(0.0, 0.0, 1e9) : joint(toC, Cm, F, um);
     // A joint is where its point stands at the opening and at the close, and goes straight on between.
     o.way = float4(dot(ja.xy, sB0 - Bm), dot(ja.xy, sB1 - Bm), dot(jb.xy, sC0 - Cm), dot(jb.xy, sC1 - Cm));
     o.ja = float4(ja, distance(Bm, Cm)), o.jb = float4(jb, distance(sB0, sC0)), o.lm = float4(nm, dot(nm, Bm), dot(um, Bm));
@@ -205,6 +207,7 @@ Piece vsLine(uint vid : SV_VertexID) {
         const float more = max(max(abs(o.way.x), abs(o.way.y)), max(abs(o.way.z), abs(o.way.w))) + (openB || openC ? vl : 0.0);
         x0 -= more, x1 += more;
     }
+    x0 -= cutB ? caps.x : 0.0, x1 += cutC ? caps.y : 0.0;
     const float from = dot(0.5 * h->size - Bm, um), len = dot(Cm - Bm, um);
     x0 = clamp(x0, from - far, from + far), x1 = clamp(len + x1, from - far, from + far);
     if (aside > far + va) return o;

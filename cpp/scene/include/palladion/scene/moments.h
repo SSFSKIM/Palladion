@@ -45,6 +45,8 @@ inline constexpr double kNoSide = 1e-6;
 /// shutter then, and by two moments alone it would grow out of a point, or shrink into one, all the while. Or whether a row of its
 /// lines, or of what copies them, may be there at one step and not at another.
 bool comes_or_goes(const Scene3&);
+/// That of its lines alone.
+bool rows_come_or_go(const Lines&);
 
 /// Where something is that two of its places tell, `a` a quarter into the shutter and `b` three quarters.
 class Between {
