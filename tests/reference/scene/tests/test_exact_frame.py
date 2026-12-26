@@ -53,7 +53,7 @@ def draw(tmp_path, *content, options=(), size=(8, 4)):
     wire.write_bytes(scene.to_wire())
     subprocess.run([os.environ["PLD_IR"], "build", wire, "-o", package], check=True)
     run = subprocess.run([os.environ["PLD_EXACT_FRAME"], package, "--frame", "0", "--size", "%dx%d" % size, "--threads", "2", "--out", out,
-                          "--surface", "matte", "--look", "none", *options], capture_output=True, text=True)
+                          "--surface", "matte", "--look", "none", "--primaries", "srgb", *options], capture_output=True, text=True)
     if run.returncode:
         return run, None, None
     return run, np.fromfile(out / "picture.f32", "f4").reshape(size[1], size[0], 3), json.loads((out / "record.json").read_text())
