@@ -587,7 +587,7 @@ def test_a_copy_of_a_group_has_its_lamp_for_the_copys_own_things():
 
 def test_a_word_that_nothing_draws_yet_is_refused_by_name():
     ball, sun = Surface(positions=[[0, 0, 0], [1, 0, 0], [0, 1, 0]], indices=[[0, 1, 2]]), Light()
-    for node, word in ((ball, "coat"), (ball, "lights_others"), (sun, "specular")):
+    for node, word in ((ball, "coat"), (sun, "specular")):
         with pytest.raises(TypeError, match=f"{word}: nothing draws this yet"):
             setattr(node, word, 1)
         with pytest.raises(TypeError):

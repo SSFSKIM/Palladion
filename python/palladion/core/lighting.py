@@ -66,7 +66,7 @@ DEFAULT_SHADOWS = False
 DEFAULT_SKY_SHADOWS = False
 
 
-def lit_node(order: list[tuple[N.Node, int]]) -> N.Node | None:
+def first_lit(order: list[tuple[N.Node, int]]) -> N.Node | None:
     """The first of the nodes that light falls on: a surface, or drawing on a card in the world, unless it is
     display-referred."""
     inherited = []  # each node's embedding and domain, its own or its ancestors'
@@ -94,7 +94,7 @@ def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None, fr
         name = named or film or ("clean" if clean else default_light.DEFAULT)
         out = default_light.lamps(order, default_light.SETS[name], frames, around=not stated - lamps)
         return out if fill != 0 else [n for n in out if n.light_kind != fb.LightKind.Fill]
-    if not DEFAULT_FILL or fill == 0 or stated - lamps or (lit := lit_node(order)) is None:
+    if not DEFAULT_FILL or fill == 0 or stated - lamps or (lit := first_lit(order)) is None:
         return []
     automatic = N.Light(kind="fill", key=KEY + "fill")
     automatic.site = lit.site
@@ -183,6 +183,61 @@ def _floor(placed: list[tuple[N.Surface, np.ndarray]]) -> N.Surface | None:
                 low[k][:2] < first[:2]).all() and (high[k][:2] > last[:2]).all():
             return placed[k][0]
     return None
+
+
+def _seen(order: list[tuple[N.Node, int]]) -> tuple[np.ndarray, float]:
+    """The middle and the size, from there to the rim, of the lit surfaces that the first camera has in its picture as the
+    scene starts: of all of them where none is, or where the authored values do not say what it sees. One that they do not
+    place is left out. With none at all, the middle of the drawings that light falls on, whose sizes are not known here: as
+    large as half the camera's picture is at their distance."""
+    start, places, inherited, points, drawn, copied, camera = _Start(), [], [], [], [], [], None
+    for n, parent in order:
+        above = inherited[parent] if parent >= 0 else (0, 0)
+        inherited.append((n.embedding or above[0], n.domain or above[1]))
+        try:
+            place = start.placed(n) if parent < 0 else places[parent] @ start.placed(n)
+        except (_Unknown, RecursionError, TypeError):
+            place = None
+        places.append(place)
+        copied.append(_rows_of(order, n, parent, copied, places))
+        if camera is None and isinstance(n, N.Camera):
+            camera = n, place
+        if place is not None and _drawing_in_light(n, *inherited[-1]):
+            drawn.append(place[:3, 3])
+        if place is None or not isinstance(n, N.Surface) or inherited[-1][1] == fb.RadiometricDomain.DisplayReferred:
+            continue
+        try:
+            own = n.mesh[0].reshape(-1, 3) if n.mesh is not None else _grid(n)[0]
+        except (_Unknown, RecursionError):
+            continue
+        with np.errstate(all="ignore"):
+            at = own[::len(own) // 4096 + 1] @ place[:3, :3].T + place[:3, 3]  # enough of a large mesh to tell its size
+        points.append(at if copied[-1] is None else copied[-1].points(at))
+    inside = None
+    try:
+        node, place = camera
+        back = np.linalg.inv(place)
+        wide = node.projection == fb.Projection.Orthographic
+        half = float(start.component(node, N.P.OrthoHeight, 0)) / 2 if wide else math.tan(float(start.component(node, N.P.VerticalFov, 0)) / 2)
+        inside = lambda at: _in_picture(at @ back[:3, :3].T + back[:3, 3], half, wide)  # noqa: E731
+    except (TypeError, _Unknown, RecursionError, np.linalg.LinAlgError):
+        place = None
+    at = np.concatenate(points) if points else np.zeros((0, 3))
+    at = at[np.isfinite(at).all(axis=1)]
+    if inside is not None and (seen := inside(at)).any():
+        at = at[seen]
+    if len(at):
+        middle = (at.min(axis=0) + at.max(axis=0)) / 2
+        size = float(np.sqrt(((at - middle) ** 2).sum(axis=1).max()))
+        if size > 0 and math.isfinite(size):
+            return middle, size
+    else:
+        middle = (np.min(drawn, axis=0) + np.max(drawn, axis=0)) / 2 if drawn else np.zeros(3)
+    if place is not None and np.isfinite(place).all():
+        size = half * (1.0 if wide else float(np.linalg.norm(place[:3, 3] - middle)))
+        if size > 0 and math.isfinite(size):
+            return middle, size
+    return middle, 1.0
 
 
 class _Unknown(Exception):

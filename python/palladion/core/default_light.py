@@ -18,7 +18,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from palladion.core import nodes as N
-from palladion.core.lighting import KEY, _facing, _grid, _in_picture, _Start, _Unknown, lit_node
+from palladion.core.lighting import KEY, _facing, _grid, _in_picture, _Start, _Unknown, first_lit
 from palladion.core.tables import Copies
 from palladion.expr import Expr, Op
 from palladion.ir import schema_fb as fb
@@ -57,7 +57,7 @@ class Set:
 SETS = {
     # One strong warm lamp from the side, which shows form, and a cool edge from behind, wide, so that the second shadow that it
     # throws towards the camera is too soft to be seen.
-    "day": Set((Far("main", -65, 30, 6.0, (1.0, .88, .72), .3), Far("edge", 140, 22, 1.5, (.55, .72, 1.0), .4)),
+    "day": Set((Far("main", -65, 30, 4.0, (1.0, .94, .86), .3), Far("edge", 140, 22, 1.2, (.55, .72, 1.0), .4)),
                least=(.2, (.80, .87, 1.0))),
     # Even and nearly white, for colours that are read: the main lamp high behind the subject, an edge from the other side and a
     # soft light beside the camera.
@@ -65,9 +65,9 @@ SETS = {
                   Far("edge", 110, 20, 1.7, (.50, .70, 1.0), .42, casts=False),
                   Far("fill", 15, -8, 1.0, (.70, .78, 1.0), .46, casts=False, of_camera=True)),
                  least=(.2, (.92, .95, 1.0)), sent=False),
-    "evening": Set((Far("main", -50, 18, 6.0, (1.0, .62, .33), .02), Far("edge", 150, 22, .95, (.50, .60, 1.0), .4)),
+    "evening": Set((Far("main", -50, 18, 4.5, (1.0, .62, .33), .02), Far("edge", 150, 22, .8, (.50, .60, 1.0), .4)),
                    sky=(.5, (.36, .52, .95), (.85, .62, .60), (.28, .22, .20))),
-    "backlit": Set((Far("main", 160, 26, 5.5, (1.0, .80, .58), .15), Far("front", -60, 24, .9, (.82, .90, 1.0), .3, casts=False)),
+    "backlit": Set((Far("main", 160, 26, 4.5, (1.0, .84, .66), .15), Far("front", -60, 24, .9, (.82, .90, 1.0), .3, casts=False)),
                    least=(.12, (.90, .94, 1.0))),
     "night": Set((Far("main", -150, 30, 2.6, (.50, .68, 1.0), .06), Far("lamp", 70, 14, .9, (1.0, .62, .30), .2)),
                  least=(.1, (.50, .65, 1.0))),
@@ -89,7 +89,7 @@ LOOKS = 32  # instants that a shot is looked at
 def lamps(order: list[tuple[N.Node, int]], what: Set, frames=None, around: bool = True) -> list[N.Light]:
     """The lights of `what` for the scene whose nodes `order` holds. `frames()` gives where the intervals of its timeline
     lie, and its length, in seconds. `around`: whether the set gives what comes from all round, too."""
-    lit = lit_node(order)
+    lit = first_lit(order)
     if lit is None:
         return []
     views = _views(order, frames)

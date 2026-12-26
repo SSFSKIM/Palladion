@@ -216,7 +216,7 @@ def test_a_films_light_is_that_of_the_scenes_that_state_none(bench):
     script = lesson(bench, "'shots/plain.py', 'shots/named.py', 'shots/lamp.py', 'shots/dark.py', light='evening'")
 
     def lights(package: Path) -> list[str]:
-        nodes = fb.ScenePackage.GetRootAs(container.read(package.read_bytes()).ir)
+        nodes = fb.ScenePackage.GetRootAs(container.read(package.read_bytes()).ir).Composition()
         nodes = [nodes.Nodes(k) for k in range(nodes.NodesLength())]
         return sorted(n.Key().decode().rpartition(".")[2] for n in nodes if n.KindType() == fb.NodeKind.Light)
 
