@@ -28,6 +28,7 @@
 #include "tile_step.h"
 #include "palladion/render/view3d/abi.h"
 #include "palladion/render/view3d/air.h"
+#include "palladion/render/view3d/bodies.h"
 #include "palladion/render/view3d/lines.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/raster_step.h"
@@ -160,7 +161,7 @@ class RunLoader final : public loop::ResidentLoader {
   std::unordered_map<ir::Hash, std::shared_ptr<const scene::Run3>, ByName> runs_;
 };
 // Whether a run's looks say all of its draws' (prepare.h, look_of).
-bool looks_whole(const scene::Run3& r) { return !r.coloured && !r.images; }
+bool looks_whole(const scene::Run3& r) { return !r.coloured && !r.images && !r.cut; }
 // scene::Run3::serial of a run that holds still, which can be kept; 0 of any other.
 std::uint64_t still(const scene::Run3& r) { return r.steps == 1 ? r.serial : 0; }
 
@@ -361,7 +362,7 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
     } else {
       head.across = draw.kernel.u_samples, head.down = draw.kernel.v_samples;
     }
-    head.lines = draw.lines.has_value(), head.sky = scene::shows_sky(draw);
+    head.after = (draw.lines ? 1 : 0) | std::uint32_t(draw.cut_by.size()) << 1, head.sky = scene::shows_sky(draw);
     if (const auto& by = draw.color_by; by && by->value > schema::SurfaceValue::Z) {
       if (by->value == schema::SurfaceValue::Vertex) {
         head.value = mesh(on.draw).skin.value, head.stride = 1;
@@ -400,9 +401,9 @@ void FrameData::put_images(std::span<std::byte> records) const {
 bool reads_view(std::string_view kind) {
   return kind == "engine.view3d" || kind == kShutter || kind == kSurfaces || kind == kDrawnSurfaces || kind == kWideDrawnSurfaces || kind == kLit || kind == kWideSurfaces || kind == kWideLit ||
          kind == kMaterialLit || kind == kWideMaterialLit || kind == kMaterials || kind == kWideMaterials ||
-         kind == kLitMaterials || kind == kWideLitMaterials ||
-         kind == kShutterNeed || kind == kShutterMotion || kind == kShutterLookup || kind == kShutterLined || kind == kShutterGlass ||
-         kind == kFrontSurfaces || kind == kWideFrontSurfaces || kind == kWideUnderSurfaces ||
+         kind == kLitMaterials || kind == kWideLitMaterials || kind == kThroughMaterials || kind == kWideThroughMaterials ||
+         kind == kShutterNeed || kind == kShutterMotion || kind == kShutterLookup || kind == kShutterLined || kind == kShutterGlass || kind == kShutterMaterialGlass ||
+         kind == kFrontSurfaces || kind == kBodies || kind == kCloudShapes || kind == kWideFrontSurfaces || kind == kWideUnderSurfaces ||
          kind == kClean || kind == kLitClean || kind == kMaterialLitClean ||
          kind.starts_with(kKeySurfaces);
 }
@@ -680,6 +681,22 @@ edge_step::Own edges_own(bool lists, bool lit, bool pictures, bool lines) {
   return o;
 }
 
+// Where a view reads what a kernel has walked through (bodies.h): the last port of the kinds that have it.
+std::string_view kind_id(const NodeShape& view) { return view.kind; }
+std::string_view kind_id(const Node& view) { return view.kind->id; }
+template <typename View>
+std::optional<U> bodies_port(const View& view) {
+  const std::string_view kind = kind_id(view);
+  const U port = kind == "engine.view3d" || kind == kClean ? kPicturePort + 1 : kind == kLit || kind == kLitClean ? U(lit_step::Materials) : kind == kMaterialLit || kind == kMaterialLitClean ? lit_step::Materials + 2u : ~0u;
+  return port >= view.inputs.size() || view.inputs[port].empty() ? std::nullopt : std::optional(port);
+}
+// The uses of a pass that asks what of them lies before a thing, or writes down where they are.
+void use_bodies(PassTemplate& pass, const NodeShape& view, U stage) {
+  if (const auto port = bodies_port(view))
+    for (U e = 0; e < view.inputs[*port].size(); ++e)
+      for (const U component : {BodiesWhole, BodiesPlaces}) pass.uses.push_back({SlotRef::input(*port, std::int32_t(e), component), Read, stage});
+}
+
 Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool lists, bool lit, bool airy, bool edges) {
   constexpr U color = gpu::kTexColorTarget | gpu::kTexSampled;
   const bool apple = pc.device_class == gpu::DeviceClass::AppleTile;
@@ -735,6 +752,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
     if (lit) f.passes[Build].uses.push_back(own(Shaded, Read, fr));
   }
   for (const auto pass : {Opaque, Build}) use_surfaces(f.passes[pass], nodes.front(), vf);
+  const auto& view = nodes.front();
   if (lit) {  // what is lit from its surfaces reads no triangles' numbers
     auto& uses = f.passes[Resolve].uses;
     uses.erase(uses.begin() + 6);
@@ -832,16 +850,28 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
                        {own(Step, Read, fr), own(Depth, Read, fr), own(Slot(line_slot(pictures, 2 * shown)), Write, gpu::kStageColorTarget),
                         own(Slot(line_slot(pictures, 2 * shown + 1)), Write, gpu::kStageColorTarget)}, {}, {}};
         use_surfaces(p, nodes.front(), vf);
+        if (bodies_port(view)) p.uses.push_back(own(Shaded, Read, fr)), use_bodies(p, view, fr);
         p.cost = raster_cost(apple, "line quads");
         more.push_back(std::move(p));
       }
       f.passes.insert(f.passes.begin() + Resolve + 1 + (pictures ? 2 : 0), std::make_move_iterator(more.begin()), std::make_move_iterator(more.end()));
     }
     f.passes.insert(f.passes.begin(), id_step::addresses_pass(nodes.front(), {Step, Draws, Shaded, Meshes, pictures}));
+    const U at = lists ? Resolve + 2 + (lines ? kLinePasses : 0) : 2;  // the resolve
+    if (lit) lit_step::uses(f.passes[0], nodes.front()), lit_step::uses(f.passes[at], nodes.front());
+    if (airy) {
+      for (PassTemplate& p : f.passes) {
+        const auto has = [&](Slot s) { return std::ranges::any_of(p.uses, [&](const UseTemplate& u) { return u.slot == SlotRef::own(s); }); };
+        if (p.kind == Compute && has(Step) && has(Shaded) && !has(Indirect)) use_bodies(p, view, cs);  // no list asks: what is in it did
+        if (p.kind == Render && has(Heads)) use_bodies(p, view, fr);
+        if (lines && p.name == "tail") {  // but for a line among its layers
+          const auto indirect = std::move(p.uses.back());
+          p.uses.pop_back(), use_bodies(p, view, cs), p.uses.push_back(indirect);
+        }
+      }
+    }
     if (lit) {
-      const U at = lists ? Resolve + 2 + (lines ? kLinePasses : 0) : 2;
       auto& whole = f.passes[at];
-      lit_step::uses(f.passes[0], nodes.front()), lit_step::uses(whole, nodes.front());
       const U left_over = U(f.slots.size());
       f.slots.push_back({"left"});
       whole.uses.push_back(own(Slot(left_over), ReadWrite, cs));
@@ -956,7 +986,7 @@ bool opaque_fits(const FitContext& c) {
 }
 
 // The step that lights a view: its own, but for lit.h's kWideLit and what lies over that, which say.
-U light_of(const Node& view) { return view.params[view.kind && (view.kind->id == kWideLit || view.kind->id == kWideMaterialLit || view.kind->id == kShutterGlass) ? 3 : 2].u; }
+U light_of(const Node& view) { return view.params[view.kind && (view.kind->id == kWideLit || view.kind->id == kWideMaterialLit || view.kind->id == kShutterGlass || view.kind->id == kShutterMaterialGlass) ? 3 : 2].u; }
 
 // Why the view's node is not the one that this frame's data was prepared for, or "".
 std::string mismatch(const SizeContext& c, const FrameData& f) {
@@ -1002,9 +1032,11 @@ void put_whole(const FrameData& f, U step, U light, U width, std::span<std::byte
   lit_step::put(f, step, light, width, records.data() + from);
   std::memcpy(uniforms.data() + offsetof(StepUniforms, whole), &at, sizeof at);
 }
-// The table that leads to them: the meshes, the surfaces given as a formula, the runs, and one more of the copies' places; in words of 8 bytes, before the pictures'.
+// The table that leads to them: the meshes, the surfaces given as a formula, the runs, one more of the copies' places, and the
+// bodies' products, an address and a handle each; in words of 8 bytes, before the pictures'.
+Bytes body_words(const FrameData& f) { return 2 * Bytes(body_count(*f.source->scene3)); }
 Bytes table_words(const FrameData& f) {
-  return (f.set->meshes.size() + f.view3d.list->surfaces.size()) * (sizeof(abi::Mesh) / sizeof(Bytes)) + (f.view3d.runs.size() + !f.view3d.list->copied.empty()) * (sizeof(abi::Run) / sizeof(Bytes));
+  return body_words(f) + (f.set->meshes.size() + f.view3d.list->surfaces.size()) * (sizeof(abi::Mesh) / sizeof(Bytes)) + (f.view3d.runs.size() + !f.view3d.list->copied.empty()) * (sizeof(abi::Run) / sizeof(Bytes));
 }
 // Of an 8 x 8's bits, and with the word that goes before more than one.
 U bin_words(const FrameData& f) { return f.pictures->tiles ? U(f.pictures->cards.size() + 31) / 32 : 0; }
@@ -1142,6 +1174,11 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, bool lit, TileResolve 
   }
   const Bytes report = lists ? sizeof(Report) : sizeof(SampleReport);
   const Bytes air = air_of(f, c.width, c.height);
+  const auto bodies = bodies_port(*c.nodes.front());
+  if ((bodies ? c.nodes.front()->inputs[*bodies].size() : 0) != body_count(*f.source->scene3)) {
+    s.error = "clouds are not drawn yet by what draws this view";
+    return s;
+  }
   if (air && (apple || !airy)) {
     s.error = has_lines(*f.source) ? "lines in space are drawn by Vulkan alone as yet" : "light and mist in the air are not drawn yet by what draws this view";
     return s;
@@ -1230,7 +1267,7 @@ void prepare_step(const CpuContext& c, bool lists, bool lit, TileResolve choice,
   const auto tiles = listed_tiles(c.frame, choice);
   if (const Bytes air = air_of(f, c.width, c.height)) {
     const auto picture = air_picture(f, c.width, c.height);
-    put_air(*f.source, picture, k, v.air_draw, v.air_look, behind.first(air));
+    put_air(*f.source, picture, k, v.air_draw, v.air_look, U(table_words(f) - body_words(f)), behind.first(air));
     behind = behind.subspan(air), written += air;
     const auto split = air_tiles(*f.source, picture, k, tiles);
     list(split.some), list(split.none);
@@ -1320,8 +1357,9 @@ Bytes copied_chunks_at(const RecordContext& c, const FrameData& f, Bytes product
 // What the cards' glyphs are drawn with beside what `push` already has: what a card is judged against where something opaque is
 // is a number, which leads to its draw through the frame's chunks, or the copies'. The view's list of surfaces is the pass's
 // uses from `first` on (use_surfaces). False as put_table says.
-template <class Encoder>
-bool card_push(RecordContext& c, Encoder& e, const FrameData& f, abi::Raster& push, U first) {
+bool push_table(RecordContext& c, gpu::PassEncoder& e, abi::Raster& push, const FrameData& f, U first, U step);
+bool card_push(RecordContext& c, gpu::PassEncoder& e, const FrameData& f, abi::Raster& push, U first, U step) {
+  if (body_words(f) && !push_table(c, e, push, f, first, step)) return false;  // what lies before a card is read by it
   push.first = 0, push.bits = f.triangle_ids().bits;
   push.chunks = chunks_at(f, f.residents() ? f.residents()->pin(c) : std::span<const Bytes>{}, push.draws);
   if (f.chunk_count() && !push.chunks) return false;
@@ -1363,6 +1401,11 @@ std::optional<abi::Shaded> put_table(RecordContext& c, const gpu::PassEncoder& e
                  run.looks == PreparedView::Run::kKept ? own : records + in.looks + run.looks * sizeof(abi::Look), f.source->scene3->runs[r].first, 0});
   }
   if (copies) put(abi::Run{copied + copies->places_of(step), copied + Bytes(copies->head.looks_at) * sizeof(U), 0, 0});
+  if (const auto port = bodies_port(*c.nodes.front())) {
+    const auto use = [&](U element, U component) { return U(std::ranges::find(c.tmpl.uses, SlotRef::input(*port, std::int32_t(element), component), &UseTemplate::slot) - c.tmpl.uses.begin()); };
+    for (U k = 0; k < body_count(*f.source->scene3); ++k)
+      if (const U whole = use(k, BodiesWhole); whole < c.uses.size()) put(e.address(c.uses[use(k, BodiesPlaces)][0])), put(e.handle(c.uses[whole][0]));
+  }
   return view;
 }
 // What a pass's draws of triangles push, but for which, at a step: its table has room for address_bytes. False as put_table
@@ -1502,7 +1545,7 @@ Bytes put_lines(RecordContext& c, const gpu::PassEncoder& e, bool pictures) {
   std::memcpy(row.bytes.data(), &seen, sizeof seen);
   return row.address;
 }
-void draw_lines(RecordContext& c, bool shown) {
+void draw_lines(RecordContext& c, bool lit, bool shown) {
   const auto& f = frame(c.frame);
   const auto& all = regions::FrameContext::from(c.frame).producers.lines;
   const gpu::Attachment targets[] = {{.use = 2}, {.use = 3}};
@@ -1510,8 +1553,11 @@ void draw_lines(RecordContext& c, bool shown) {
   if (!e) return;
   if (all && (shown ? all->shown : all->light)) {
     const U product = surface_uses(c, 4)[f.view3d.list->surface_groups];
+    const U table = U(std::ranges::find(c.tmpl.uses, SlotRef::own(Shaded), &UseTemplate::slot) - c.tmpl.uses.begin());
+    const Bytes bodies = table == c.tmpl.uses.size() ? 0  // resolve_pixel.slang's viewBodies
+                                                     : e->address(c.uses[table][0]) + sizeof(abi::Shaded) + ((lit ? lit_step::head_words(*c.nodes.front()) : 0) + table_words(f) - body_words(f)) * sizeof(Bytes);
     const abi::LinesDrawn push{e->address(c.uses[product][0]), f.source->scene3->densities.empty() ? 0 : e->address(c.uses[0][0]) + sizeof(StepUniforms),
-                               c.nodes.front()->params[2].u, shown, e->handle(c.uses[1][0])};
+                               bodies, c.nodes.front()->params[2].u, shown, e->handle(c.uses[1][0])};
     e->draw(c.pipelines.back(), &push, sizeof push, 6 * all->head.points);
     count_draw(6 * all->head.points);
   }
@@ -1534,7 +1580,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
   switch (pass) {
     case WriteAddresses: return id_step::record_addresses(c, airy ? c.pipelines[in_air(frame(c.frame), c.pipelines) - 1] : c.pipelines.back(), lit, pictures);
     case LightLines:
-    case ShownLines: return draw_lines(c, pass == ShownLines);
+    case ShownLines: return draw_lines(c, lit, pass == ShownLines);
     case ClearBins: c.list.fill(c.pass, 0, bin_bytes(frame(c.frame)), 0); return;
     case SortCards: return sort_cards(c);
     case JoinCards: return join_cards(c);
@@ -1710,7 +1756,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
     push.glyphs = addr(2);
     push.curves = addr(3);
     push.words = addr(4);
-    if (!card_push(c, *e, f, push, kBuildUses - shaded + lit)) return;
+    if (!card_push(c, *e, f, push, kBuildUses - shaded + lit, c.nodes.front()->params[2].u)) return;
     e->draw(c.pipelines[air + BuildCards], &push, sizeof push, U(v.glyphs.size() * 6));
     count_draw(U(v.glyphs.size() * 6));
   }
@@ -2200,16 +2246,16 @@ Judgement judge(U views, std::span<const std::byte> report, bool samples) {
 }
 
 // The arguments for tail_fours.slang's groups in the first two classes, as VulkanCore has them.
-std::vector<std::shared_ptr<const gpu::ShaderModule>> modules(bool lit) {
+std::vector<std::shared_ptr<const gpu::ShaderModule>> modules(bool lit, bool materials) {
   if (lit)
-    return {shaders::view_lit_see(), shaders::view_lit_cards(), shaders::tail_args(), shaders::view_given_tail_32(),
+    return {materials ? shaders::view_lit_materials_see() : shaders::view_lit_see(), shaders::view_lit_cards(), shaders::tail_args(), shaders::view_given_tail_32(),
             shaders::view_given_tail_128(), shaders::view_given_tail_512(), shaders::view_given_tail_4096(), shaders::view_given_lists()};
   return {shaders::view_glass_see(), shaders::view_glass_cards(), shaders::tail_args(), shaders::view_glass_tail_32(),
           shaders::view_glass_tail_128(), shaders::view_glass_tail_512(), shaders::view_glass_tail_4096(), shaders::view_glass_lists()};
 }
-std::vector<ExecPipeline> pipelines(bool lit) {
-  const auto m = modules(lit);
-  const std::string name = lit ? "shutter.given.glass" : "shutter.glass";
+std::vector<ExecPipeline> pipelines(bool lit, bool materials) {
+  const auto m = modules(lit, materials);
+  const std::string name = lit ? materials ? "shutter.given.glass.materials" : "shutter.given.glass" : "shutter.glass";
   std::vector<ExecPipeline> out;
   for (bool card : {false, true}) {
     auto p = raster_step::pipeline(card ? name + ".cards" : name);
@@ -2249,6 +2295,12 @@ void record_films(RecordContext& c, const raster_step::Pipelines& pipelines, U v
   e->end();
 }
 
+bool draw(RecordContext& c, gpu::PassEncoder& e, const raster_step::Pipelines& pipelines, const abi::Raster& push, U first, U step) {
+  const auto& f = frame(c.frame);
+  const ChunkRange all[] = {f.translucent()};
+  return draw_chunks(c, e, pipelines, push, f, all, Copied::SeenThrough, first, step);
+}
+
 void record_build(RecordContext& c, const raster_step::Pipelines& meshes, gpu::Pipeline* cards, U view, U step, const raster_step::Target& t, bool blended, bool lit) {
   const auto& f = frame(c.frame);
   auto* e = c.list.render(c.pass, {&raster_step::kOverOpaque, 1}, {0, 0, c.width + 2 * t.margin, c.height + 2 * t.margin});
@@ -2265,7 +2317,7 @@ void record_build(RecordContext& c, const raster_step::Pipelines& meshes, gpu::P
   if (!draw_chunks(c, *e, meshes, push, f, blended ? std::span<const ChunkRange>(listed) : std::span<const ChunkRange>(all), Copied::SeenThrough, kGlassUses + lit, step)) return;
   if (!f.view3d.glyphs.empty()) {
     push.glyphs = addr(2), push.curves = addr(3), push.words = addr(4);
-    if (!card_push(c, *e, f, push, kGlassUses + lit)) return;
+    if (!card_push(c, *e, f, push, kGlassUses + lit, step)) return;
     const U vertices = U(f.view3d.glyphs.size() * 6);
     e->draw(cards, &push, sizeof push, vertices);
     count_draw(vertices);
@@ -2365,7 +2417,10 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
     i.forms.inputs.push_back({coverage2d::kLayerForm});
   }
   if (lit) i.forms.inputs.insert(i.forms.inputs.end(), {clean ? std::vector<std::string>{kDrawnForm} : std::vector<std::string>{kSurfacesForm, kDrawnForm}, {kLampSharesForm}, {kAroundForm}, {kSurfacesForm}, {kLampSharesForm}, {kAroundForm}});
-  if (materials) i.forms.inputs.push_back({kMaterialsForm});
+  if (materials) i.forms.inputs.insert(i.forms.inputs.end(), {{kMaterialsForm}, {kThroughForm}});
+  ensure_bodies_form(r);
+  i.forms.inputs.resize(lit ? (materials ? lit_step::Materials + 2u : U(lit_step::Materials)) : kPicturePort + 1);
+  i.forms.inputs.push_back({kBodiesForm});
   const auto tail32 = tail32_pipeline(device_tail_sort(cls), shaded), tail128 = tail128_pipeline(device_tail_sort(cls), shaded);
   auto& x = i.exec;
   x.modules = {shaded ? shaders::view_ids() : shaders::view_opaque(), metal ? shaders::view_count_build_metal() : shaders::view_see(),
@@ -2376,7 +2431,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   const bool requested = counts == CountLinks::Requested;
   // VulkanCore's fragments are counted before any is refused, in either form.
   if (requested && metal) x.modules[1] = shaders::view_requested_build_metal(), x.modules[2] = shaders::view_requested_card_build_metal();
-  if (lit) x.modules[1] = shaders::view_lit_see(), x.modules[2] = shaders::view_lit_cards();
+  if (lit) x.modules[1] = materials ? shaders::view_lit_materials_see() : shaders::view_lit_see(), x.modules[2] = shaders::view_lit_cards();
   auto p = shaded ? id_step::pipeline("view3d.opaque") : raster_step::pipeline("view3d.opaque");
   if (!shaded) p.colors.push_back({gpu::Format::R32Uint});
   x.pipelines.push_back(p);
@@ -2535,7 +2590,7 @@ static void register_lit(graph::Registry& r, ViewStorage storage, TileResolve ti
     auto wide = *r.implementation(materials ? kMaterialLit : kLit, airy ? "lit.surfaces.opaque.air" : "lit.surfaces.opaque");
     wide.kind = kind, wide.id = airy ? "lit.surfaces.wide.air" : "lit.surfaces.wide", wide.group = "lit.surfaces.wide";
     wide.forms.ids.clear();
-    if (!materials) wide.forms.inputs.resize(lit_step::Front);
+    wide.forms.inputs.resize(materials ? lit_step::Materials + 2u : U(lit_step::Front));
     wide.exec.fits = nullptr;
     if (airy) wide.exec.fits = [](const FitContext& c) { return c.within("a frame with nothing in its air", !has_air(c), 0); };
     added = added && r.add_implementation(std::move(wide), &error);
@@ -2544,7 +2599,10 @@ static void register_lit(graph::Registry& r, ViewStorage storage, TileResolve ti
     throw std::logic_error("register_lit: " + error);
 }
 void register_lit(graph::Registry& r, ViewStorage storage, TileResolve tiles) { register_lit(r, storage, tiles, false); }
-void register_material_lit(graph::Registry& r, ViewStorage storage, TileResolve tiles) { register_lit(r, storage, tiles, true); }
+void register_material_lit(graph::Registry& r, ViewStorage storage, TileResolve tiles) {
+  register_lit(r, storage, tiles, true);
+  if (r.kind(kShutterMaterialGlass)) register_shutter_material_glass(r);
+}
 
 void register_other_tail_sort(graph::Registry& r, CountLinks counts) {
   for (auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) {

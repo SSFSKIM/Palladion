@@ -50,7 +50,7 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.core import Lines
-from palladion.core.nodes import CAPS, JOINS, _Path2D
+from palladion.core.nodes import CAPS, JOINS, Cutter, CutterPlace, _Path2D
 from palladion.ir import schema_fb as fb
 from palladion.theme.colors import (BLACK, Color, LiveColor, ManimColor, _computed, _live, exact_srgb, is_color,
                                     srgb_to_linear)
@@ -264,7 +264,8 @@ def drawn(handle) -> list:
 def is_solid(handle) -> bool:
     """Whether what `handle` draws is things of space alone, surfaces and lines, which hide one another by depth."""
     def solid(n) -> bool:
-        return hasattr(type(n), "base_color") or isinstance(n, Lines) or bool(n.children) and all(map(solid, n.children))
+        drawn = [c for c in n.children if not isinstance(c, (Cutter, CutterPlace))]
+        return hasattr(type(n), "base_color") or isinstance(n, Lines) or bool(drawn) and all(map(solid, drawn))
 
     return handle.node is not None and solid(handle.node)
 
@@ -442,6 +443,8 @@ class StyleMixin:
                 self._paint_written([LINE_PAINT[name]])
             else:
                 self._style[name] = value  # a fill of none: its colour draws nothing
+        elif isinstance(self.node, CutterPlace):  # it is not drawn, whatever its colours
+            self._style[name] = value
         elif self.node is not None and not self._owns_members():
             raise NotImplementedError(f"{type(self).__name__}: a {self.node.type_name} node has no {name} the "
                                       "package draws: paint the shapes it holds instead")

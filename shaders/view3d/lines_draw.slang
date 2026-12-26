@@ -15,10 +15,12 @@ import palladion.gpu.push;
 struct Push {
     LinesHead* head;
     [MayBeNull] AirHead* air;    // null: nothing lies in it
+    [MayBeNull] BodyAt* bodies;  // of what a kernel has walked through in it; null: it holds none
     uint step, shown;  // which picture: of light, or of what is shown as it is
     DescriptorHandle<Texture2DMS<float>> depth;
 };
 [[vk::push_constant]] ConstantBuffer<Push> g;
+BodyAt* viewBodies() { return g.bodies; }
 #endif
 static const float kSame = 1e-3;  // px: two rows that lie no farther apart are at one place
 static const float kTiny = 1e-6, kHalfTurn = 1.57079632679;

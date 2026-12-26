@@ -23,6 +23,7 @@ import numpy as np
 
 from palladion.core import Node, PaintUse
 
+from . import cuts
 from . import stepping as _stepping
 from .stepping import CALL
 from .handle import Mobject, is_view
@@ -42,6 +43,7 @@ def copy_node(node: Node, memo: dict) -> Node:
     new = node.copy()
     memo[id(node)] = new
     new.__dict__.pop("_palladion_owner", None)  # the copy's owner, if any, registers itself
+    cuts.node_copied(new)
     stack = list(zip(node.children, new.children, strict=True))
     while stack:
         a, b = stack.pop()
@@ -53,6 +55,7 @@ def copy_node(node: Node, memo: dict) -> Node:
             continue
         memo[id(a)] = b
         b.__dict__.pop("_palladion_owner", None)
+        cuts.node_copied(b)
         stack.extend(zip(a.children, b.children, strict=True))
     return new
 
@@ -218,6 +221,7 @@ def _name(memo: dict) -> None:
                 n.order_by = tuple((memo.get(id(o), o), behind) for o, behind in n.order_by)
             if not SHADOW[0] and (named := said(n)) is not None:
                 setattr(n, HELD, named.in_copy(memo))
+    cuts.copied(memo, SHADOW[0] > 0)
 
 
 def _prepare(handle, memo: dict, family=None):
@@ -287,7 +291,7 @@ def _copy_handle(handle, memo: dict):
         from palladion.paint.node import copied
 
         copied(handle.node, new.node, memo, SHADOW[0] > 0)
-    if new.node is not None and new._owns_members():
+    if new.node is not None and (new._owns_members() or new.__dict__.get("_cut_along")):
         from .membership import register_owner
 
         register_owner(new)

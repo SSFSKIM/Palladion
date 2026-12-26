@@ -11,7 +11,7 @@ namespace palladion::shaderc {
 /// The values of schema::ShaderFieldType, ShaderPoint and TexelFormat (cpp/ir/schema/package.fbs), which the build job
 /// asserts are these.
 enum FieldType : std::uint8_t { kFloat, kInt, kUint, kBool, kTexture, kTextureUint, kSampler, kField1, kField2, kField3 };
-enum Point : std::uint8_t { kDataTexel, kFrameEffect, kFrameFilter, kMaterial, kPainted };
+enum Point : std::uint8_t { kDataTexel, kFrameEffect, kFrameFilter, kMaterial, kPainted, kAlongRay = 6 };
 constexpr bool on_surface(std::uint8_t point) { return point == kMaterial || point == kPainted; }
 enum Format : std::uint8_t { kHalf, kHalf2, kHalf4, kFloat1, kFloat2, kFloat4, kUint1, kUint2, kUint4 };
 
@@ -29,6 +29,11 @@ enum Format : std::uint8_t { kHalf, kHalf2, kHalf4, kFloat1, kFloat2, kFloat4, k
 /// and handles, those of its textures too, are in memory (material_points.slang). The one that is examined shades one point,
 /// whose numbers it is pushed (kPointParts, and of a painted surface kArrivingParts), and runs on no GPU.
 ///
+/// Something in space too runs in one of two. The one that is shipped walks through it for the lines of sight of a tile
+/// (space_rays.slang): it is pushed the addresses of what it is handed and of its records, the values', with the handles of the
+/// samplers and the grids, the picture's handle and those of its textures. The one that is examined is asked for one ray, which
+/// it is pushed (RayWord).
+///
 /// A field that is numbers on a grid is given in words, which follow those of the numbers (scene::field_words), and four
 /// textures, whose handles stand with the samplers': the package holds them, so a frame knows them before it is recorded.
 constexpr std::uint32_t kPushedWords = 32;
@@ -40,7 +45,7 @@ constexpr struct {
   const char* name;
   std::uint32_t size;
 } kPointParts[] = {{"position", 3}, {"positionX", 3}, {"positionY", 3}, {"own", 3}, {"ownX", 3}, {"ownY", 3}, {"normal", 3}, {"normalX", 3}, {"normalY", 3}, {"flatNormal", 3}, {"toEye", 3},
-                   {"front", 1}, {"uv", 2}, {"uvX", 2}, {"uvY", 2}, {"uv2", 2}, {"uv2X", 2}, {"uv2Y", 2}, {"color", 4}, {"value", 1}, {"tangent", 4}, {"base", 3}, {"frame", 1}};
+                   {"front", 1}, {"uv", 2}, {"uvX", 2}, {"uvY", 2}, {"uv2", 2}, {"uv2X", 2}, {"uv2Y", 2}, {"color", 4}, {"value", 1}, {"tangent", 4}, {"base", 3}, {"frame", 1}, {"cut", 1}, {"insideGiven", 1}};
 /// What arrives there, after a point's words: each lamp's in turn, then the rest. An Amount is its value and its slope.
 constexpr std::uint32_t kMostLamps = 4;
 constexpr struct {
@@ -51,18 +56,23 @@ constexpr struct {
 /// Of `reads` in what is baked: the bit of the first of kArrivingParts, set where the code looks at it (eval::ArrivingUses).
 constexpr std::uint32_t kUsesFrom = 16;
 /// And past room for more of those: set where the code can give an opacity.
+constexpr std::uint32_t kStatesPlace = 1u << 23;  // where it states where its light is asked (material_points.slang)
 constexpr std::uint32_t kLetsThrough = 1u << 24;
+/// Set where the code looks at the surface's own colour (eval::kUsesBase).
+constexpr std::uint32_t kUsesBase = 1u << 25;
 constexpr std::uint32_t kLampWords = 12, kArrivingWords = kMostLamps * kLampWords + 21;
 /// Where parts begin among a point's words; then a word with a 1 where the kernel is to store what the shader reads, and one that is
 /// always 1, which only code that can give an opacity looks at.
-enum PointWord : std::uint32_t { kPointFront = 33, kPointUv = 34, kPointUv2 = 40, kPointColor = 46, kPointValue = 50, kPointTangent = 51, kPointBase = 55, kPointFrame = 58, kPointAsks = 59, kPointOne = 60, kPointWords = 61 };
+enum PointWord : std::uint32_t { kPointFront = 33, kPointUv = 34, kPointUv2 = 40, kPointColor = 46, kPointValue = 50, kPointTangent = 51, kPointBase = 55, kPointFrame = 58, kPointCut = 59, kPointInsideGiven = 60, kPointAsks = 61, kPointOne = 62, kPointWords = 63 };
+
+enum RayWord : std::uint32_t { kRayFrom = 0, kRayTowards = 3, kRayNear = 6, kRayFar, kRayWidth, kRaySpread, kRayOpening, kRaySharp, kRayFirst, kRaySeed, kRayAsks, kRayWords };  // kRayAsks: 1 where the kernel is to say whether it is asked once
 
 struct Block {
-  bool repeats = false, surface = false, painted = false;
+  bool repeats = false, surface = false, painted = false, space = false;
   std::uint32_t words = 0;    // of numbers, with one unused where their count is odd
   std::uint32_t handles = 0, textures = 0;  // the textures among them that a frame may have made
   bool far = false;
-  std::uint32_t wrapper_words() const { return painted ? kPointWords + kArrivingWords : surface ? kPointWords : repeats ? kRepeatWords : 8; }
+  std::uint32_t wrapper_words() const { return painted ? kPointWords + kArrivingWords : surface ? kPointWords : space ? kRayWords : repeats ? kRepeatWords : 8; }
   std::uint32_t wrapper_handles() const { return repeats ? 3 : 2; }
   std::uint32_t most_bytes() const { return 4 * (kPushedWords - wrapper_words() - 2 * wrapper_handles()); }
   std::uint32_t most_textures() const { return most_bytes() / 8 - 1; }  // beside an address
@@ -90,13 +100,20 @@ struct Kernel {
   std::string module_path, type_name;
   double frame_height = 0;
   bool repeats = false, sized = false;  // it is an IFramePasses or an IDataPasses; and an IPassSize
+  std::uint32_t told = 0;               // of a painted surface's kernel that is shipped: material_points.slang's `told`
 };
+/// Of a type that states where its light is asked, the kernel that asks it (wrapper's `place`).
+constexpr const char* kPlaceKernel = "light_place.v1";
 const char* kernel_name(Point point, Format format, bool repeats);
 constexpr const char* kEntry = "csPackage";
 
 /// `far`: read the values through their address; of a surface's shader, the kernel that is shipped.
 /// `tables` has a row for each field.
 std::string wrapper(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables, bool far);
+/// Of an ILitAtPlace, the kernel that asks its `place`. The one that is examined is pushed a surface's point as `eval`'s is, whose
+/// words for `own`, `normal`, `uv`, `uv2`, `color` and `value` are those of a PlacePoint, and stores PlaceSaid.
+std::string place_wrapper(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables, bool far);
+enum PlaceSaid : std::uint32_t { kSaidLength, kSaidClear };  // floats: the square of its normal's length; `clear`
 /// What passes.h runs: the count of passes, the size of one, and whether the type gives sizes.
 std::string passes_wrapper(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables);
 

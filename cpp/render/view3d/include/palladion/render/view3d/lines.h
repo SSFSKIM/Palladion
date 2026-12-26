@@ -72,11 +72,11 @@ inline constexpr std::uint32_t kLinePointWords = 18, kLineSlidWords = 10;  // Li
 inline constexpr std::uint32_t kLineDots = 1, kLineClosed = 2, kLineCovers = 4, kLineSpace = 8, kLineLit = 16, kLineEncoded = 32, kLineAlpha = 64, kLineCapFrom = 8;
 /// lines_draw.slang's.
 struct LinesDrawn {
-  std::uint64_t head, air;
+  std::uint64_t head, air, bodies;
   std::uint32_t step, shown;
   std::uint64_t depth;
 };
-static_assert(sizeof(LinesDrawn) == 32);
+static_assert(sizeof(LinesDrawn) == 40);
 }  // namespace abi
 
 /// The lines of a frame in a view of it. From the description alone, so that every node that asks has the same.

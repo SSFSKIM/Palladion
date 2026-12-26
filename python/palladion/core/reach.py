@@ -497,6 +497,9 @@ class Reached:
         for o, _ in n.order_by:  # its place, and whether what holds it shows
             for at in self._drawn(o):
                 self.need(o, at)
+        for o in n.cut_by:  # where it stands, and whether it shows
+            for at in self._drawn(o):
+                self.need(o, at)
         if n.avoid is not None:
             self.need(n, ALL)
             for o in n.avoid.obstacles:

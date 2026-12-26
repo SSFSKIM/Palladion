@@ -63,7 +63,7 @@ import numpy as np
 from palladion import expr as X
 from palladion.compat import idioms
 from palladion.core import PLACING
-from palladion.core.nodes import ReadTarget
+from palladion.core.nodes import CutterPlace, ReadTarget
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir.schema_fb import PropertyId
 from palladion.paint import node as _gradients
@@ -90,6 +90,7 @@ from .placement import OWN_READS_LIVE
 from .style import STROKE_WIDTH_UNIT, SURFACE_PAINT, _is_zero, _one_value, _paint_color, undrawn_field
 from .values import Lin, as_point, fold, is_expr, lin_mid, lin_reduce, lin_sub, point, split_constant
 from .membership import members_now
+from .cuts import is_cutter
 from .handle import Mobject
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
@@ -115,7 +116,7 @@ VIEW_BOOKKEEPING = frozenset(("_submobjects", "_parents", "_taken_by", "_read_on
                               "_points", "_z_index", "_visible", "node", "_vs", "_real", "_ops", "_paint", "_values",
                               "_turned", "_members_seen", "_made_from", "_on_demand", "_drawn_whole",
                               "_members_view", "_own_paint", "_casts", "_said_casts", "_cast_ends", "_cast_nodes",
-                              "_casts_become", "_says", "_laid_under", "_laid_over", "_own_time", "_said_time"))
+                              "_casts_become", "_says", "_laid_under", "_laid_over", "_cut_along", "_cut_said", "_own_time", "_said_time"))
 # The commonest types of a handle's attributes, none of which holds a handle (`_Views._rebound`).
 _ENDS = "ends", "pose"  # edits of a view that leave it at a place of their own, which nothing after them in the chain reads
 _HOLDS_NOTHING = frozenset((type(None), bool, int, float, str, bytes, np.ndarray))
@@ -1199,7 +1200,7 @@ class _View:
         chain has it so far: captured at the start, then the recorded edits, its own and the
         moves of the owners it is drawn inside, in the order written."""
         ops = self._edits_so_far()
-        lo, hi = self._turned_box(which, ops) if self._turned else self._edited_box(which, ops, role)
+        lo, hi = self._turned_box(which, ops) if self._turned or is_cutter(self._real) else self._edited_box(which, ops, role)
         for d, middle in (self._where_followed(which) if ops else ()):
             half = mul(0.5, lin_sub(hi[d], lo[d]).value())
             lo[d], hi[d] = _lin_add(middle, mul(-1.0, half)), _lin_add(middle, half)
@@ -1397,7 +1398,7 @@ class _View:
             raise NotImplementedError(
                 "TRANSFORM_LIVE: an empty collection has no live box to follow. "
                 "Start it with a VectorizedPoint, or use get_center() without .live for the origin.")
-        return [c._box(which, role=self._real) for c in carriers]
+        return [c._box(which, role=self._real) for c in carriers if c._real is self._real or not is_cutter(c._real)]
 
     def _scene_groups(self, anchors: bool) -> list:
         """While `put_start_and_end_on` reads a line's ends (`_captured_ends`): the path's
@@ -1955,6 +1956,8 @@ class _View:
             self._style[name] = value  # a stroke of width 0: its colour and opacity draw nothing
         elif self._is_line():
             self._style[name] = value  # a fill of none: its colour draws nothing
+        elif isinstance(self.node, CutterPlace):  # it is not drawn, whatever its colours
+            self._style[name] = value
         elif self.node is not None and not real._owns_members():
             raise NotImplementedError(f"`.animate` paints {real!r}: a {self.node.type_name} node has no {name} the "
                                       "package draws: paint the shapes it holds instead")
@@ -2058,6 +2061,13 @@ class _View:
             raise NotImplementedError(f"`.animate` sets the {name} of {self._real!r}: from a number to a number, not from or "
                                       f"to an image yet. Give it the image before the timeline, `it.set({name}=...)`")
         self._values[name] = (fold(value),)
+
+    def _put_cut_color(self, color) -> None:
+        """The colour of its cut faces (`mobject/cuts.py`)."""
+        from .cuts import from_own
+
+        from_own(self._real)
+        self._values["cut_color"] = tuple(srgb_to_linear(color))
 
     # -- the clips ----------------------------------------------------------------------------
     def _changes(self, builder: AnimationBuilder, index: int, count: int) -> list[Change]:

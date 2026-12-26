@@ -288,8 +288,8 @@ class RowTables {
   /// What decides which rows are there.
   ir::Hash rows_key(std::uint32_t node, const Instant& at) const;
 
-  /// The column that holds a property of a copied surface that each copy has its own of, of its Copies' table; kNone where it
-  /// is one for all.
+  /// The column that holds a property of a copied surface that each copy has its own of, or the ShaderElement of a value of its
+  /// shader, of its Copies' table; kNone where it is one for all.
   std::uint32_t own(std::uint32_t node, schema::PropertyId property) const;
   /// `wanted`: tables and columns.
   /// `itself`: beside those, the row itself of this table (Of::Row), the last wanted.

@@ -106,6 +106,9 @@ constexpr PropertyInfo kRows[] = {
     {P::AnisotropyTurn, "anisotropy_turn", 1, {0}},
     {P::Sheen, "sheen", 3, {0, 0, 0}},
     {P::SheenRoughness, "sheen_roughness", 1, {0.3}},
+    {P::CutColor, "cut_color", 3, {0, 0, 0}},
+    {P(87), {}, 0, {}},  // LightShadowed and
+    {P(88), {}, 0, {}},  // PlaneTurn, which other branches bring: no property until then
     {P::MotionBlur, "motion_blur", 1, {1}},
 };
 
@@ -121,7 +124,7 @@ static_assert(std::size(kRows) == std::size_t(schema::PropertyId::MAX) + 1, "eve
 
 const PropertyInfo* property_info(schema::PropertyId id) {
   const auto i = std::size_t(id);
-  return i < std::size(kRows) ? &kRows[i] : nullptr;
+  return i < std::size(kRows) && kRows[i].components ? &kRows[i] : nullptr;
 }
 
 std::span<const PropertyInfo> properties() { return kRows; }

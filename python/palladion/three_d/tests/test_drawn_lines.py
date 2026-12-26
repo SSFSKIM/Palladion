@@ -567,3 +567,16 @@ def test_a_curve_of_a_copys_row_is_a_tube():
         P.Copies(lambda r: P.Curve3D(lambda t: (t, 0, r.tall * t)), rows)
     assert isinstance(P.Copies(lambda r: P.Curve3D(lambda t: (t, 0, r.tall * t), thickness=.02), rows), P.Copies)
     P.Copies(P.Curve3D(helix, (0, 6)), rows)
+
+
+def test_a_line_is_not_cut_open_and_has_no_inside():
+    line = P.Line3D((0, 0, 0), (1, 0, 0), stroke_width=4, key="line")
+    with refused("a line in space, and only solids can be cut yet"):
+        line.cut_by(P.HalfSpace(P.UP))
+    both = P.Group(P.Sphere(), line)
+    with refused("leave it whole"):
+        both.cut_by(P.HalfSpace(P.UP))
+    both.cut_by(P.HalfSpace(P.UP), leave=line)
+    assert not line.node.cut_by
+    with refused("inside is nothing of its"):
+        P.Curve3D(helix, (0, 6), stroke_width=4, inside=P.RED)

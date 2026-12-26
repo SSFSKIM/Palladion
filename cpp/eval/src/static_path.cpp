@@ -277,9 +277,9 @@ bool read_at_opening(std::span<const NodePrep> nodes, const EvalStep& step) {
   if (p.kind == S::NodeKind::Surface &&
       (step.kind == Kind::Paint || step.kind == Kind::Gradient ||
        (property && (step.property == P::BaseColor || step.property == P::Emission || step.property == P::Metalness ||
-                     step.property == P::Roughness || step.property == P::ColorByShare))))
+                     step.property == P::Roughness || step.property == P::ColorByShare || step.property == P::CutColor))))
     return true;
-  if (p.kind == S::NodeKind::Density && (step.kind == Kind::Paint || (property && (step.property == P::LightColor || step.property == P::Strength)))) return true;
+  if (p.kind == S::NodeKind::Density && (step.kind == Kind::Paint || step.kind == Kind::Gradient || (property && (step.property == P::LightColor || step.property == P::Strength)))) return true;
   if (p.kind == S::NodeKind::Lines && (step.kind == Kind::Paint || (property && is_line_look(step.property)))) return true;
   if (const auto* rows = p.by_rows(); rows && rows->looks) return step.kind == Kind::Geometry;  // what its rows make of it, or of the surfaces below it
   if (p.card < 0) return false;

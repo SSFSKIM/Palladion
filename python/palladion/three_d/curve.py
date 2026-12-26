@@ -168,7 +168,7 @@ class Curve3D(LineHandle):
     def __init__(self, curve, t_range=(0, 1), thickness=None, color=None, *, stroke_width=None, closed: bool = False, smooth: bool = True,
                  samples: int | None = None, metalness=None, roughness=None, emission=None, emission_strength=1, unlit: bool | None = None,
                  blend: str | None = None, motion_blur=None, smears: bool | None = None, cap_style=None, casts_shadows: bool | None = None,
-                 key: str | None = None):
+                 inside=None, key: str | None = None):
         what = type(self).__name__
         if samples is not None and (isinstance(samples, bool) or not isinstance(samples, (int, np.integer)) or samples < 1):
             _refuse(f"{what}(samples={samples!r}): how many pieces it is drawn in, a whole number of at least 1")
@@ -182,7 +182,7 @@ class Curve3D(LineHandle):
             rows, closed = self._rows_of(curve, t_range, samples, what) if callable(curve) else self._rows_through(curve, closed, smooth, what)
             self._draw(rows, closed=closed, color=color, default=PURE_YELLOW, stroke_width=stroke_width, emission=emission,
                        emission_strength=emission_strength, unlit=unlit, blend=blend, motion_blur=motion_blur, smears=smears, cap_style=cap_style,
-                       casts_shadows=casts_shadows, key=key, roughness=roughness, metalness=metalness)
+                       casts_shadows=casts_shadows, key=key, roughness=roughness, metalness=metalness, inside=inside)
             return
         if stroke_width is not None:
             refuse_two_widths(what)
@@ -194,6 +194,8 @@ class Curve3D(LineHandle):
         finish(node, what, metalness=0.0 if metalness is None else metalness, roughness=0.5 if roughness is None else roughness,
                emission=emission, emission_strength=emission_strength, unlit=bool(unlit))
         super().__init__(node)
+        if inside is not None:
+            self.inside = inside
 
     @staticmethod
     def _rows_of(fn, t_range, samples, what: str):
@@ -234,7 +236,9 @@ class Curve3D(LineHandle):
     def _tube_of(self, line: np.ndarray, shares: np.ndarray, r: float, closed: bool, look: dict):
         """The mesh of a tube along straight pieces."""
         self._line = line, r, shapes.sides_for(r), closed, shares
-        return Surface(mesh=tubes.tube(*self._line[:4]).mesh, **look)
+        node = Surface(mesh=tubes.tube(*self._line[:4]).mesh, **look)
+        node.closed = True
+        return node
 
     def _of_function(self, fn, t_range, r, samples, look: dict, what: str):
         t = _trace(fn, t_range, what)
@@ -307,7 +311,7 @@ class Curve3D(LineHandle):
             part.translation, part.rotation = tuple(piece.place), matrix_quaternion(piece.turn)
             part.scale = (0.0, 0.0, 0.0)
             self._stretches.append((shares[int(piece.first)], shares[int(piece.last)], part))
-        node.mesh = start.mesh
+        node.mesh, node.closed = start.mesh, False  # it is drawn in parts from here on, none of them shut
 
 
 def _at_start(traced, at: np.ndarray) -> np.ndarray | None:
