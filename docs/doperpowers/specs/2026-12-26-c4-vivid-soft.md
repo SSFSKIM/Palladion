@@ -120,12 +120,12 @@ Outputs are rounded to six places. The colours are the film look's, named there.
 
 ## How near the engine is
 
-The engine's shaders on software Vulkan over 40,010 colours, from 0.001 to 2,000 times white and every hue, half of them past sRGB (2026-12-26), against `vivid_soft.py`. The largest difference in codes of 255 by sRGB's curve, which goes on above white:
+The engine's shaders on software Vulkan and on an L4 over 40,010 colours, from 0.001 to 2,000 times white and every hue, half of them past sRGB (2026-12-26), against `vivid_soft.py`. The larger of the two's largest differences, in codes of 255 by sRGB's curve, which goes on above white:
 
 | | `P` = 1 | `P` = 1000 / 203 | `P` = 100 |
 |---|---|---|---|
-| `vivid` | 0.001 | 0.001 | 0.006 |
+| `vivid` | 0.001 | 0.001 | 0.008 |
 | `soft` | 0.003 (with the table) | 0.007 | 0.067 |
-| `film`, by its own page | 0.008 | 0.003 | 0.003 |
+| `film`, by its own page | 0.008 | 0.004 | 0.004 |
 
 `pld_looks_gpu_test` writes the engine's colours (`PALLADION_LOOKS_OUT=FILE`), and `vivid_soft.py judge FILE` compares them.
