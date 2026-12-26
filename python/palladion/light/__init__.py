@@ -61,6 +61,7 @@ LAYER_LIES, LAYER_BLUR, LAYER_FAR, LAYER_REACH = .4, .12, 1.5, 5.0
 HOLLOW = .4
 # Of an image of marks: as many pixels as the brush's size is long, but no more than a frame of 4K shows of it, and some even so.
 _PIXELS, _HAIRS, _LINES, _LEAST = 1400, 1024, 2160, 16
+_BLANK = np.zeros((1, 1, 4), np.uint8)
 
 
 class Lamp(Dot):
@@ -803,11 +804,10 @@ def _made(node) -> None:
     (body, k), place = lit.body.part(lit.k), lit.now(node)
     inner = _paint._inverse(place)
     form = lit.form._on(node, place) if lit.form is not None else _swelled(body.own(k), inner)
-    strokes, reach = None, 0.0
+    strokes = None
     node.add(form)
     if (lit.brush > 0 or lit.grain > 0) and body.drawn:
-        pixels, reach = body.strokes(inner, lit.stuff.hairs)
-        node.add(drawn := ImagePaint(pixels))
+        node.add(drawn := ImagePaint(_BLANK))  # for the marks, once it is known how fine they are seen (`_brushed`)
         grid = body.grid
         strokes = PaintUse(drawn, _paint._through(inner, (grid.size[0], 0.0, 0.0, grid.size[1], grid.x0, grid.y0)), "user")
     (key, *others), share = lit.lamps, _share_of(node)
@@ -816,8 +816,16 @@ def _made(node) -> None:
     node.add(paint := FormPaint(form, *(_light(lamp, "other", _OTHER, lit, grain, share) for lamp in others),
                                 *(_light(key, name, border, lit, grain, share) for name, border in _BORDERS.items()),
                                 *(_light(lamp, "rim", _RIM, lit, grain, share, _TURNED) for lamp in others if lamp.far),
-                                strokes=strokes, reach=_MARKS * max(lit.brush, 1e-4) * reach, share=_SHARE, torn=torn))
-    paint.by = lit
+                                strokes=strokes, share=_SHARE, torn=torn))
+    paint.by, paint.marks = lit, (body, inner)
+
+
+def _brushed(paint) -> None:
+    """Gives a paint its brush marks, as fine as its body is seen in the film."""
+    if paint.strokes is not None:
+        body, inner = paint.marks
+        paint.strokes.node.pixels, reach = body.strokes(inner, paint.by.stuff.hairs)
+        paint.reach = _MARKS * max(paint.by.brush, 1e-4) * reach
 
 
 def _unmade(node) -> None:
@@ -837,9 +845,9 @@ def _under(*roots) -> list:
     return nodes
 
 
-def _look(nodes: list, scene) -> None:
-    """Tells each body of what is lit how fine a frame shows it where it is seen the largest: as the film begins or as its plays leave
-    it, from the nearest that the camera was at the end of one."""
+def _look(nodes: list, scene) -> float:
+    """Tells each body of what is lit how fine a frame shows it where it is seen the largest, as the script knows it: as the film begins
+    or as its plays leave it, from the nearest that the camera was at the end of one (then `finer`). Returns how near that is."""
     from palladion.rig.reads import as_it_begins, as_left
     from palladion.timeline.script_state import _ValueUnknown
     from palladion.timeline.view import frame_height, frame_of
@@ -859,6 +867,32 @@ def _look(nodes: list, scene) -> None:
                 size.setdefault(body, body.scale)
     for body, long in size.items():
         body.fine = fine * long
+    return high / near
+
+
+def finer(compiler) -> None:
+    """Has the marks finer on what the film shows larger at some moment than `_look` knew, now that every clip is written: on what grows
+    and shrinks again, on what is as large, or seen from as near, as a value says."""
+    nodes, near = compiler.__dict__.get("_lit", ((), 1.0))
+    if not nodes:
+        return
+    from .largest import largest
+
+    lines, things = _LINES / min(map(float, compiler.core.frame_size)), []
+    nodes = {id(n): n for n in (*nodes, *_under(compiler.core.root)) if n.__dict__.get("lit") is not None}.values()
+    for node in nodes:
+        body = node.lit.body.part(node.lit.k)[0]
+        try:
+            a, b, c, d = node.lit.now(node)[:4]
+        except SceneInvalid:  # another drawing by now
+            continue
+        things.append((node, abs(a * d - b * c) ** -.5, body.fine / lines / near, body))
+    most: dict = {}
+    for (*_, body), size in zip(things, largest(compiler, [t[:3] for t in things], near) or ()):
+        most[body] = max(most.get(body, 0.0), lines * size)
+    for body, fine in most.items():
+        if fine > (1 + 1e-6) * body.fine:  # by more than numbers are rounded
+            body.fine = fine
 
 
 def _length(node, lit: Lit, number: Callable) -> float:
@@ -883,7 +917,7 @@ def place(core, compiler) -> None:
     lit = [n for n in _under(core.root, *compiler.outside()) if n.__dict__.get("lit") is not None]
     if not lit:
         return
-    _look(lit, compiler.s)
+    compiler.__dict__["_lit"] = lit, _look(lit, compiler.s)
     for node in lit:
         _made(node)
     comes = {id(h.node) for h in reachable([h for item in compiler.items for h in _brought(item) if h is not None]) if h.node is not None}
@@ -932,6 +966,7 @@ def settle(core, nets: dict) -> None:
         if paint is None:  # it came with the compile
             _made(node)
             paint = node.children[-1]
+        _brushed(paint)
         for lamp in paint.by.lamps:
             top = _top(lamp.node)
             if top is not core.root:
