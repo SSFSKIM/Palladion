@@ -76,6 +76,13 @@ set_source_files_properties(battery/validation_test.cpp battery/vk_copy_order_te
 target_compile_options(pld_gpu_battery PRIVATE -Wall -Wextra ${_pld_gpu_prefix_map})
 target_link_libraries(pld_gpu_battery PRIVATE pld_gpu_testkit pld_gpu_battery_shaders Vulkan::Vulkan GTest::gtest_main
   pld_gpu_test_guard)
+# A formula's functions on a device against the processor's, word for word (shaders/formula). Run through
+# cpp/gpu/testkit/run_battery.sh, never by ctest (job formula-words, ci/jobs.d/n1.toml).
+add_executable(pld_formula_gpu_test formula_gpu_test.cpp)
+target_compile_options(pld_formula_gpu_test PRIVATE -Wall -Wextra ${_pld_gpu_prefix_map})
+target_link_libraries(pld_formula_gpu_test PRIVATE pld_formula pld_formula_check_shaders pld_gpu_testkit pld_gpu_battery_shaders
+  GTest::gtest_main pld_gpu_test_guard)
+
 # battery/import_test.cpp's consumer: a pixel-buffer pool's IOSurfaces, read by the CPU.
 set(_pld_import_frameworks "")
 if(APPLE)
