@@ -5,17 +5,16 @@
 // ocioTableAt, and `float exposureOfLook()`, the finish's exposure.
 #pragma once
 #include "views.slang"
-float shownDecode(float x) { return x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4); }
-float shownReinhard(float x) { return clamp(x * (1.0 + x / 16.0) / (1.0 + x), 0.0, 1.0); }
+#include "palladion/light_colour.slang"
 float3 toneMap(float3 x) {  // regions/compose_step.slang's
     x *= exposureOfLook();
-    float3 e;
-    if (shownLook() == 1u) e = float3(shownReinhard(x.x), shownReinhard(x.y), shownReinhard(x.z));
+    float3 shown;
+    if (shownLook() != 1u) shown = viewLight(shownLook(), x);
     else {
-        e = ocioViewTransform(shownLook(), x);
-        e = float3(shownDecode(e.x), shownDecode(e.y), shownDecode(e.z));
+        x = fromLight(x);
+        shown = clamp(x * (1.0 + x / 16.0) / (1.0 + x), 0.0, 1.0);
     }
-    return e / exposureOfLook();
+    return shown / exposureOfLook();
 }
 #include "place_picture.slang"
 
