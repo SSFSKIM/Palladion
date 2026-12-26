@@ -82,7 +82,7 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
   options.onInstance = [&](loop::JobId, std::uint32_t, bool, const graph::Instance& i) {
     std::uint32_t lit = 0;
     std::uint64_t room = 0;
-    for (const graph::Unit& u : i.units) room += u.reservation.total();
+    for (const graph::Unit& u : i.units) room += u.reservation.total() + u.reservation.queueScratch + u.reservation.queueTextures;
     for (const graph::Unit& u : i.units)
       for (const std::uint32_t w : u.works) lit += !i.works[w].nodes.empty() && i.works[w].nodes[0]->kind->id == kKeyLight;
     const std::lock_guard lock(m);

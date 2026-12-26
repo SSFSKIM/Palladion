@@ -430,7 +430,8 @@ std::optional<std::vector<Picture>> at_once(Client& client, const std::vector<Pi
       for (std::uint32_t k = 0; c.sources() && k < c.sources()->size(); ++k) sources.push_back(std::uint8_t(c.sources()->Get(k)));
     }
     ++costs.jobs;
-    costs.bitstream_bytes += r->bitstream_bytes(), costs.typeset_calls += r->typeset_calls(), costs.job_seconds += r->job_seconds();
+    costs.bitstream_bytes += r->bitstream_bytes(), costs.frame_bytes_read_on_cpu += r->frame_bytes_read_on_cpu();
+    costs.typeset_calls += r->typeset_calls(), costs.job_seconds += r->job_seconds();
     add_on_processor(costs, r->processor_frames(), r->processor_draws(), text(r->processor_why()));
     if (r->unfinished()) continue;  // it made room for another job
 

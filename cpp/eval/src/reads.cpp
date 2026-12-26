@@ -760,7 +760,7 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     for (const S::Track* tr : *tracks)
       for (std::uint32_t c = 0; tr->clips() && c < tr->clips()->size() && !external; ++c)
         if (const auto* st = tr->clips()->Get(c)->content_as_StepClip())
-          external = st->source() != S::StepSource::Traced;
+          external = st->source() != S::StepSource::Traced && st->source() != S::StepSource::Planned;
   bool rows = false;  // copies, which come after where the tables of their rows stand, which may be later nodes
   for (std::uint32_t i = 0; i < count && !rows; ++i) rows = comp->nodes()->Get(i)->kind_as_Copies() != nullptr;
   bool stands = false;  // a node with entries: its layout is made at its moment, from a part of the scene (captures.h)
@@ -1255,7 +1255,7 @@ constexpr std::uint32_t kUnseen = 0xFFFFFFFFu, kStart = 0xFFFFFFFEu;
 // the frame, so it reads NaN when its node is masked, which it is when an ancestor above
 // the frame reaches an unbaked value: here a read's target brings all its ancestors,
 // whatever its frame, and a node its placing values' targets in any frame.
-NodeReach::Chains NodeReach::chains(std::span<const std::uint32_t> from) const {
+NodeReach::Chains NodeReach::chains(std::span<const std::uint32_t> from, std::span<const std::uint32_t> placed) const {
   // Breadth first from every node of `from` at once, each node's first visitor kept.
   Chains out;
   out.by_.assign(parent_.size(), kUnseen);
@@ -1266,6 +1266,10 @@ NodeReach::Chains NodeReach::chains(std::span<const std::uint32_t> from) const {
     queue.push_back(x);
   };
   for (std::uint32_t n : from) visit(n, kStart);
+  if (!place_.empty())
+    for (std::uint32_t n : placed)
+      for (std::int32_t m = std::int32_t(n); m >= 0; m = parent_[std::uint32_t(m)])
+        for (const ReadTarget& x : place_[std::uint32_t(m)]) visit(x.node, kStart);
   for (std::size_t k = 0; k < queue.size(); ++k) {
     const std::uint32_t m = queue[k];
     if (parent_[m] >= 0) visit(std::uint32_t(parent_[m]), m);

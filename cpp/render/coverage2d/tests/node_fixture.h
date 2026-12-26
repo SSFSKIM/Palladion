@@ -481,13 +481,16 @@ inline Pixels run(NodeFrame& f, const graph::Instance& in, std::string& error, s
   }
   return p;
 }
-inline void room_for_layers(NodeFrame& f, uint64_t words) {
-  for (const char* member : {"coverage2d.layer", "coverage2d.layer.groups"}) f.ic.demands[{kLayerKind, member, "words", f.preset->key}] = words;
+inline void room_for_layers(graph::InstanceContext& ic, uint64_t words) {  // each part's own
+  for (const graph::Node& n : ic.graph->nodes())
+    if (n.kind->id == kLayerKind)
+      for (const char* member : {"coverage2d.layer", "coverage2d.layer.groups"}) ic.demands[{kLayerKind, member, "words", ic.preset->key, n.hash}] = words;
 }
 inline void room_for_step(NodeFrame& f, const std::array<uint64_t, 2>& rooms) {
   for (size_t k = 0; k < 2; ++k)
     if (rooms[k]) f.ic.demands[{kKind, kFrontGroups, k ? "cover_chunks" : "cover_pixels", f.preset->key}] = rooms[k];
 }
+inline void room_for_layers(NodeFrame& f, uint64_t words) { room_for_layers(f.ic, words); }
 inline Pixels run(NodeFrame& f, std::string& error) {
   if (!f.error.empty()) {
     error = f.error;

@@ -181,6 +181,7 @@ void World::absorb(std::vector<Effect>& out) {
           d.pos = e.pos;
           d.job = e.job;
           d.set = setOf(positionPlan(e.job, e.pos));
+          d.wants = wantsOf(positionPlan(e.job, e.pos));
           post(d);
           break;
         }
@@ -272,16 +273,17 @@ World::NeedKey World::ownerOf(AttemptId att, std::uint32_t unit, JobId* job) con
 
 // L4's rules (graph/instance.h): what reads a product that is not trusted hosts nothing, so a frame that others wait for
 // waits for no claim; and a product that a unit of its own reads has one too.
-bool World::mayHost(const Core& core, const Inst& inst) const {
+bool World::mayHost(const Core& core, AttemptId att, const Inst& inst) const {
   return std::ranges::all_of(inst.reads, [&](const Generation& g) {
     const auto c = core.claims().find(g.first);
     return inst.makes(g.first) ||
-           (c != core.claims().end() && c->second.gen == g.second && c->second.state == ClaimState::Trusted);
+           (c != core.claims().end() && c->second.gen == g.second &&
+            (c->second.state == ClaimState::Trusted || core.madeAhead(att, g.first)));
   });
 }
 
-bool World::host(const Core& core, Inst& inst, const PositionPlan::Hosting& h) const {
-  if (inst.units.size() < 2 || h.unit.bytes > cfg.core.frameLimit || !mayHost(core, inst)) return false;
+bool World::host(const Core& core, AttemptId att, Inst& inst, const PositionPlan::Hosting& h) const {
+  if (inst.units.size() < 2 || h.unit.bytes > cfg.core.frameLimit || !mayHost(core, att, inst)) return false;
   std::set<Key> own = h.own;
   for (bool grew = true; grew;) {
     grew = false;
@@ -1133,6 +1135,8 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom, bool idlePoin
         a.answer = Answer::Never;
         a.text = "larger than the frame budget could ever hold";
       } else if (!growWaiting && (!master || masterUsed() + e.value <= masterLim()) &&
+                 !(cfg.waitsBesideOwn &&
+                   std::ranges::any_of(frames, [&](const auto& f) { return f.second.att == e.att && !f.second.released; })) &&
                  frameUsed + e.value <= cfg.core.frameLimit) {
         a.answer = Answer::Granted;
         a.frame = ++nextFrame;
@@ -1249,6 +1253,7 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom, bool idlePoin
             room.pinnedProducts = productUsed();
           }
           room.residentUsed = residentUsed + cfg.foreignBytes;
+          r.returning = room.pendingFrees || room.makersInFlight;
           if (e.flag) r.room = room;
           if (pendingDevice) ++witness_.deviceWhileFreeing;
         }
@@ -1568,6 +1573,7 @@ void World::execPool(Core& core, const Effect& e) {
       d.pos = e.pos;
       d.job = e.job;
       d.set = setOf(positionPlan(e.job, e.pos));
+      d.wants = wantsOf(positionPlan(e.job, e.pos));
       post(d);
       break;
     }
@@ -1643,8 +1649,11 @@ void World::execPool(Core& core, const Effect& e) {
         break;
       }
       if (e.lastAsk) ++witness_.lastAsks;
-      else notLastAsks.insert(e.att);
+      else if (e.kind == Effect::Kind::Instantiate) notLastAsks.insert(e.att);
       const PositionPlan& pp = positionPlan(e.job, e.pos);
+      if (cfg.walksAtMost && e.kind == Effect::Kind::Instantiate && !cfg.splitProducts &&
+          ++walked[positionOf(core, e.att)] > cfg.walksAtMost && violation.empty())
+        violation = "walks: position " + std::to_string(e.pos) + " is instantiated again and again";
       Inst inst;
       ProductWalk state;
       state.epoch = e.req;
@@ -1654,7 +1663,8 @@ void World::execPool(Core& core, const Effect& e) {
       if (!cfg.spareSizes.empty() && e.lastAsk) bare.insert({e.stream, e.pos});
       const bool spare = !bare.contains({e.stream, e.pos});
       const auto ask = [&](Key key) {
-        const std::uint64_t size = productSize(key, large, spare);
+        const auto again = e.kind == Effect::Kind::Retry ? cfg.retrySizes.find(key) : cfg.retrySizes.end();
+        const std::uint64_t size = again != cfg.retrySizes.end() ? again->second : productSize(key, large, spare);
         d.flag |= spare && cfg.spareSizes.contains(key);
         const auto once = [&] {
           ProductOffer offer;
@@ -1715,7 +1725,7 @@ void World::execPool(Core& core, const Effect& e) {
         if (!resume) {
           // The engine's list of what the position may read is Described's: all it draws, also what is under a product.
           std::vector<Key> all = pp.reads;
-          all.insert(all.end(), pp.passedBy.begin(), pp.passedBy.end());
+          all.insert(all.end(), pp.alsoWants.begin(), pp.alsoWants.end());
           for (std::size_t i = 0; i < all.size(); ++i)
             if (const auto in = cfg.productInputs.find(all[i]); in != cfg.productInputs.end())
               for (const Key k : in->second)
@@ -1748,6 +1758,7 @@ void World::execPool(Core& core, const Effect& e) {
               walk.insert(keep ? walk.begin() + i + 1 : walk.end(), children->second.begin(), children->second.end());
           };
           if (keeps(key)) {
+            core.keptOwn(e.att, key);
             inputs(true);
             continue;
           }
@@ -1760,6 +1771,14 @@ void World::execPool(Core& core, const Effect& e) {
             ++witness_.readAhead;
           } else step = ask(key);
           const auto gen = step.gen;
+          if (cfg.makersInOrder && step.answer == Resolved::Read && violation.empty()) {
+            const Claim& c = core.claims().at(key);
+            const auto of = core.attemptRecords().find(c.producer);
+            if (c.state <= ClaimState::Bound && of != core.attemptRecords().end() && of->second.job == e.job &&
+                of->second.stream == core.attemptRecords().at(e.att).stream && of->second.pos > e.pos)
+              violation = "order: position " + std::to_string(e.pos) + " waits for product " + std::to_string(key) +
+                          ", which the later position " + std::to_string(of->second.pos) + " is to make";
+          }
           if (!step.pin) {
             inputs(true);
             continue;
@@ -1767,7 +1786,7 @@ void World::execPool(Core& core, const Effect& e) {
           if (step.answer == Resolved::Publish) {
             inputs(false);
             UnitPlan up = cfg.products.at(key);
-            if ((e.flag || e.value) && !untaught.contains(positionOf(core, e.att))) up.overflow = false;
+            if ((e.flag || e.value) && !cfg.overflowsAnew && !untaught.contains(positionOf(core, e.att))) up.overflow = false;
             inst.add(up, {true, {{key, gen}}});
           }
           inst.reads.emplace_back(key, gen);
@@ -1789,7 +1808,14 @@ void World::execPool(Core& core, const Effect& e) {
         };
         teach(fp);
         inst.add(fp, {});
-        if (pp.hosting && !e.lastAsk && host(core, inst, *pp.hosting)) {
+        if (pp.hosting && e.lastAsk >= pp.hosting->atLast && host(core, e.att, inst, *pp.hosting)) {
+          for (const Generation& g : inst.reads)
+            if (const Claim& c = core.claims().at(g.first); c.producer != e.att && c.state != ClaimState::Trusted) {
+              ++witness_.hostedAhead;
+              if (const AttemptRecord& by = core.attemptRecords().at(c.producer);
+                  by.job != e.job || by.stream != e.stream || by.pos >= e.pos)
+                violation = "hosting: position " + std::to_string(e.pos) + " hosts, and waits for what is not an earlier frame's";
+            }
           UnitPlan& hp = inst.plans.back();
           teach(hp);
           ++witness_.hostings;
@@ -1870,7 +1896,7 @@ void World::execPool(Core& core, const Effect& e) {
           inst.external.push_back(external);
         }
         if (!inst.units.empty() && !inst.units.back().producer && !inst.units.back().writes.empty()) {
-          if (mayHost(core, inst)) ++witness_.hostedAgain;
+          if (mayHost(core, e.att, inst)) ++witness_.hostedAgain;
           else ownUnits(inst), ++witness_.hostsNothingAgain;
         }
         roundsOf[e.att] = round + 1;
@@ -1885,6 +1911,10 @@ void World::execPool(Core& core, const Effect& e) {
         s.continues = inst.continues[u];
         d.units.push_back(s);
       }
+      if (e.kind == Effect::Kind::Instantiate && inst.plans.size() > 1 && positionPlan(e.job, e.pos).hosting)  // Engine::fitsLater
+        d.over = std::accumulate(inst.plans.begin(), inst.plans.end(), std::uint64_t(0),
+                                 [](std::uint64_t s, const UnitPlan& p) { return s + p.bytes; }) > cfg.core.frameLimit &&
+                 !mayHost(core, e.att, inst);
       inst.learned = false;
       insts[e.att] = inst;
       post(d);
@@ -3806,7 +3836,7 @@ void World::moved(Scope scope, const Core::PositionKey* from) {
 unsigned World::mode(const Ticket& t) const {
   const auto inst = insts.find(t.att);
   const bool cold = inst != insts.end() && inst->second.cold;
-  bool exact = cold && !roundsOf.at(t.att);
+  bool exact = cold && (!roundsOf.at(t.att) || !notLastAsks.contains(t.att));  // a last ask's frames are all without loans
   unsigned correction = 0;
   for (const auto& [id, f] : frames) {
     if (f.att != t.att) continue;
@@ -3979,6 +4009,10 @@ bool World::enabled(const Core& core, const Ticket& t, bool judging) const {
       // processed the end of this worker's pin and re-armed eviction.
       for (const auto& e : events)
         if (e.kind == Event::Kind::Instantiated && e.att != winner && core.attemptLeases(e.att)) return true;
+      // What its own instance names goes with it.
+      if (const auto i = insts.find(winner); core.needsInstance(winner) && i != insts.end() &&
+          std::ranges::find(i->second.reads, kg) != i->second.reads.end())
+        continue;
       if (judging || probe(true)) return true;
       continue;
     }
@@ -4041,6 +4075,7 @@ std::string World::finalError(const Core& core, const Ticket& t) const {
       return "return: false Device finality: a warm product walk or load";
     return {};
   }
+  if (cfg.waitsBesideOwn) return {};  // which no charge explains
   std::uint64_t root = t.bytes, child = t.child ? t.bytes : 0;
   for (const auto& [id, f] : frames) {
     if (f.att != t.att || id == t.frame || f.released) continue;
@@ -4084,6 +4119,8 @@ std::string World::check(const Core& core) const {
     for (const Key k : core.waitsOn(id))
       if (std::ranges::find(inst.reads, k, &Generation::first) == inst.reads.end())
         return "reads: attempt " + std::to_string(id) + " waits for key " + std::to_string(k) + ", which its instance doesn't read";
+  if (const auto left = core.unmadeClaims(); !left.empty())
+    return "claims: key " + std::to_string(left.front()) + " is held by an instance that doesn't make it";
   if (cfg.requireKeptRetry && counters(core).cold) return "device retry: judged final before a completed return's Room";
   if (errorCount != injected) return "no refusal: the layer counted an error no world injected";
   // A commit cannot be recalled once its check has run: a position whose commit won is delivered by an attempt that
@@ -4145,14 +4182,22 @@ std::string World::check(const Core& core) const {
     return "device turn: attempt " + std::to_string(turn) + " holds it past its retry's answer";
   if (const AttemptId turn = core.productTurn(); turn && core.phase(turn) != Phase::Instantiating)
     return "device turn: attempt " + std::to_string(turn) + " holds it with no walk of its own out";
-  // S4's hold on the device is for the current winner only, holds exactly those that lost to it, and what it holds has
-  // nothing the winner could wait for.
+  // S4's hold is for the current winner only, holds exactly those that lost to it on the device, or by its frame budget once it
+  // has begun again there, and what it holds has nothing the winner could wait for.
   if (const auto held = core.heldOut(); !held.empty() || !lostOut.empty()) {
     if (core.heldFor() && core.heldFor() != winnerPosition(core))
       return "hold: a position is held for one that is not the current winner";
-    if (!std::ranges::equal(std::set<Core::PositionKey>(held.begin(), held.end()), lostOut))
-      return "hold: the positions held are not those that lost on the device (" + std::to_string(held.size()) +
-             " held, " + std::to_string(lostOut.size()) + " lost)";
+    std::set<Core::PositionKey> now(held.begin(), held.end());
+    // By the frame budget: one of its attempts was made to let go of what it held.
+    if (core.winnerStarved())
+      std::erase_if(now, [&](const auto& at) {
+        return !lostOut.contains(at) && std::ranges::any_of(core.attemptRecords(), [&](const auto& r) {
+          return pk(r.second.job, r.second.stream, r.second.pos) == at && r.second.cause != Cause::None;
+        });
+      });
+    if (now != lostOut)
+      return "hold: the positions held are not those that lost to the winner (" + std::to_string(held.size()) +
+             " held, " + std::to_string(lostOut.size()) + " lost on the device)";
     for (const auto& [j, st, pos] : held) {
       const AttemptId id = core.current(j, st, pos);
       if (id && !core.attemptDead(id) && core.phase(id) != Phase::Candidate)
@@ -4538,6 +4583,7 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
       w.push_back(std::uint64_t(e.obstacle));
       w.push_back(e.placementBytes);
     }
+    if (e.returning) w.push_back(0x5a17800000000000ull);
     if (e.room) {
       const auto& d = *e.room;
       w.insert(w.end(), {0x5a17000000000000ull, d.pendingFrees, d.makersInFlight, d.idleBytes, d.stagingBytes,
@@ -4671,6 +4717,9 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
   for (const auto& [r, b] : roomWaiters) R(r), w.push_back(b);
   w.push_back(0x7777);
   for (Req r : residentWaiters) R(r);
+  if (cfg.walksAtMost)
+    for (const auto& [at, n] : walked)
+      w.push_back(0x77a6), w.push_back(std::get<0>(at)), w.push_back(std::get<1>(at)), w.push_back(std::get<2>(at)), w.push_back(n);
   for (Req r : resolving) w.push_back(0x7787), R(r);
   for (const auto& [req, keys] : asked) {
     w.push_back(0x7790);
@@ -4840,6 +4889,17 @@ const RangeNeed& World::needOf(RangeId id) const {
       for (const RangeNeed& n : pp.ranges)
         if (n.id == id) return n;
   std::abort();  // a load names what a plan does
+}
+
+std::vector<Key> World::wantsOf(const PositionPlan& pp) const {
+  if (!cfg.saysWants) return {};
+  std::vector<Key> wants = pp.reads;
+  wants.insert(wants.end(), pp.alsoWants.begin(), pp.alsoWants.end());
+  for (std::size_t i = 0; i < wants.size(); ++i)
+    if (const auto in = cfg.productInputs.find(wants[i]); in != cfg.productInputs.end())
+      for (const Key k : in->second)
+        if (!std::ranges::count(wants, k)) wants.push_back(k);
+  return wants;
 }
 
 std::shared_ptr<const RangeSet> World::setOf(const PositionPlan& pp) const {

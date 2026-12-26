@@ -8,7 +8,6 @@
 #include <exception>
 #include <future>
 #include <mutex>
-#include <set>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -413,32 +412,12 @@ class LoopChunks final : public ChunkPath {
     if (by.pipelines->complete()) return nullptr;
     const std::int64_t closest = m_.format.rate.num / std::int64_t(m_.format.rate.den) / 6;
     const auto scenes = std::make_shared<LastScene>(a_.q.roots.blobs);
-    std::vector<ChunkSupply::Stretch> film_of = from.film();
-    // Neither twice in one film, nor again in the next: an edit leaves most of them as they were.
-    const std::string with = m_.stream + " " + m_.preset_key.hex() + " " + by.epoch.hex() + " " +
-                             std::to_string(int(kind)) + (by_.how.two_views ? " two" : "") + (by_.how.only_3d ? " 3d" : "");
-    const ir::Hash maker = ir::blake3({reinterpret_cast<const std::uint8_t*>(with.data()), with.size()});
-    std::set<ir::Hash> now;
-    {
-      const std::lock_guard l(g_.m);
-      std::erase_if(film_of, [&](const ChunkSupply::Stretch& s) {
-        const ir::Hash h = looked_at(s, maker, [&](std::uint32_t package) { return a_.packages[package].file.hash; });
-        return g_.looked.contains(h) || !now.insert(h).second;
-      });
-    }
-    if (film_of.empty()) return nullptr;
-    const auto all = [&g = g_, now = std::move(now)]() mutable {
-      constexpr std::size_t kMost = 100'000;
-      const std::lock_guard l(g.m);
-      if (g.looked.size() > kMost) g.looked.clear();
-      if (g.keeps) g.looked.merge(now);
-    };
-    const FilmLooks looks = film_looks(film_of, closest, [&](std::uint32_t package) { return shot_of(package, brought, scenes, {}); });
+    const FilmLooks looks = film_looks(from.film(), closest, [&](std::uint32_t package) { return shot_of(package, brought, scenes, {}); });
     const Film looked = film(by, engine, kind, nullptr);
     looked.source->append(looks.shots, looks.passages);
     const std::uint32_t positions = looked.source->positions();
     return std::make_unique<loop::PipelinesAhead>(engine, job_of(by, looked, positions, sink), positions,
-                                                  std::max(std::thread::hardware_concurrency() / 4, 1u), all);
+                                                  std::max(std::thread::hardware_concurrency() / 4, 1u));
   } catch (const std::exception& e) {  // the film is drawn without it, and says itself what is wrong with a frame
     std::fprintf(stderr, "palladiond: %s: its pipelines are made as its frames ask for them: %s\n", a_.job, e.what());
     return nullptr;
@@ -662,6 +641,9 @@ class LoopChunks final : public ChunkPath {
         std::fprintf(stderr, "palladiond: %s: whole pictures alone, which is slower: no sessions for cells: %s\n", a_.job,
                      stats.cellsRefused.c_str());
       out.bitstream_bytes += stats.bitstreamBytes;
+      // The engine holds a position's bytes for the CPU where its sink says that it reads them, and nowhere else.
+      if (s.sink->readsBytes())
+        out.frame_bytes_read_on_cpu += std::uint64_t(s.positions) * media::frameBytes(m_.format, s.sink->bytesLayout());
     }
     if (!stopped && !left.empty())
       throw JobError("the hardware sink ended after " + std::to_string(made) + " of " + std::to_string(made + left.size()) + " chunks");

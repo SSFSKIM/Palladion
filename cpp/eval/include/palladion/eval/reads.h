@@ -499,8 +499,9 @@ class NodeReach {
     friend class NodeReach;
     std::vector<std::uint32_t> by_;  // per node: the node it was reached from, or a sentinel
   };
-  /// The chains from `from` (every node in range).
-  Chains chains(std::span<const std::uint32_t> from) const;
+  /// The chains from `from`, and from where the nodes of `placed` stand: what their placing values, and those of their
+  /// ancestors, reach, and not what else they show (every node in range).
+  Chains chains(std::span<const std::uint32_t> from, std::span<const std::uint32_t> placed = {}) const;
 
   /// Per node, whether it reaches one of `targets` or is one (every node in range), as
   /// `chains` follows it, walked backwards once from all of them.
