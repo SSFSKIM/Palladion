@@ -20,6 +20,7 @@
 #include "palladion/render/coverage2d/outline.h"
 #include "palladion/ir/container.h"
 #include "palladion/render/package/package.h"
+#include "palladion/render/traced/traced.h"
 
 namespace palladion::daemon::jobs::detail {
 namespace {
@@ -177,6 +178,7 @@ std::string overlay_of(const W::RenderSettings* s) {
 // blur.
 constexpr std::uint32_t kFilmAngle = 180;
 LoopRequest::How blur_of(const gpu::Device& device, LoopRequest::For what, const W::RenderSettings* s) {
+  if (light_samples(s)) return {};  // every sample has a moment of its own
   if (device.deviceClass() != gpu::DeviceClass::VulkanCore || (s && s->shutter_steps()) || what == LoopRequest::For::Openings) return {};
   if (s && s->shutter_angle()) return {.two_views = true};
   const bool film = what == LoopRequest::For::Video && finished(s);
@@ -184,19 +186,20 @@ LoopRequest::How blur_of(const gpu::Device& device, LoopRequest::For what, const
 }
 
 // A registry names the epoch, so the frames and chunks of two functions never share a key.
-// `world`: with the nodes that draw layers in the world.
-Drawing& drawing_of(LoopGpu& g, const std::string& overlay, bool two_views, bool world = false) {
+// `world`: with the nodes that draw layers in the world. `all_light`: with those of all the light, and none of the other two.
+Drawing& drawing_of(LoopGpu& g, const std::string& overlay, bool two_views, bool world = false, bool all_light = false) {
   // Whose implementations the other shares, and so its pipelines.
-  const Drawing* const base = world ? &drawing_of(g, overlay, two_views) : two_views ? &drawing_of(g, overlay, false) : nullptr;
+  const Drawing* const base = world ? &drawing_of(g, overlay, two_views) : two_views || all_light ? &drawing_of(g, overlay, false) : nullptr;
   // One world's nodes for both forms of blur, or each would have pipelines of its own.
   const Drawing* const steps = world && two_views ? &drawing_of(g, overlay, false, true) : nullptr;
   const std::lock_guard l(g.m);
-  const Drawing::Name name{overlay, two_views, world};
+  const Drawing::Name name{overlay, two_views, world, all_light};
   if (const auto it = g.drawings.find(name); it != g.drawings.end()) return it->second;
   if (base) {
     Drawing d;
     d.two_views = two_views;
-    d.registry = steps ? source::add_two_views(*steps->registry) : world ? source::add_world(*base->registry) : source::add_two_views(*base->registry);
+    d.registry = all_light ? source::add_all_light(*base->registry) : steps ? source::add_two_views(*steps->registry) : world ? source::add_world(*base->registry) : source::add_two_views(*base->registry);
+    if (!d.registry) throw LoopRefusal("ALL_LIGHT_UNSUPPORTED: all the light is followed on Vulkan alone, by a device that traces rays");
     d.plain = source::add_kernels(*d.registry, std::make_shared<const render::exprnodes::Package>());
     return g.drawings.emplace(name, std::move(d)).first->second;
   }
@@ -402,7 +405,8 @@ T& timed(Laps* laps, const char* part, T& made) {
 LoopRequest::LoopRequest(const JobRequest& request, const char* name, const W::RenderSettings* settings, For what, Laps* laps,
                          bool draws_3d)
     : q(request), job(name), g(timed(laps, "device", loop_gpu(q.roots.cache))), in(g.presence, what), settings(settings),
-      how(blur_of(*g.device, what, settings)), drawing(timed(laps, "registry", drawing_of(g, overlay_of(settings), how.two_views))),
+      how(blur_of(*g.device, what, settings)), samples(light_samples(settings)),
+      drawing(timed(laps, "registry", drawing_of(g, overlay_of(settings), how.two_views, false, samples != 0))),
       laps_(laps), what_(what), draws_3d_(draws_3d), errors_(g.device->errorCount()) {
   preset = preset_on(*drawing.plain);
   if (const std::string overlay = overlay_of(settings); preset->group("engine.overlay2d") != overlay)
@@ -413,6 +417,7 @@ LoopRequest::LoopRequest(const JobRequest& request, const char* name, const W::R
   const bool worlds = g.device->deviceClass() == gpu::DeviceClass::VulkanCore && preset->group("engine.overlay2d") == render::coverage2d::kGroup;
   blur = source::blur_of(*preset, *drawing.registry, how.only_3d,
                          source::keeps_layers(*preset) ? source::Kept::All : worlds ? source::Kept::Worlds : source::Kept::None, how.two_views);
+  if (samples) blur.all_light = true, blur.beside = false;  // as they are drawn, and so are their keys
   lap("preset");
 }
 
@@ -486,7 +491,7 @@ SavedShaders& saved_shaders() {
 
 LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
   Making out;
-  const bool world = brought.world && blur.kept != source::Kept::None;
+  const bool world = brought.world && blur.kept != source::Kept::None && !samples;
   out.pipelines = pipelines(world);
   lap("pipelines");
   const Drawing& by = world ? drawing_of(g, overlay_of(settings), how.two_views, true) : drawing;
@@ -594,6 +599,8 @@ LoopRequest::~LoopRequest() {
 
 std::uint32_t LoopRequest::widest_window() { return loop::defaultWindow(loop::defaultPoolThreads(loop::usableCpus()), 1); }
 std::uint32_t LoopRequest::window() const {
+  const auto& of = *preset->table.settings;
+  if (samples) return std::max(1u, render::traced::at_once(of.output_width, of.output_height, g.device->derivedBudget().limit()));
   constexpr std::uint32_t kBlurred = 4;  // of 4, 8 and 16 the best on an L4, and at a film's cuts as good
   return how.two_views && (!how.only_3d || draws_3d_) ? std::min(kBlurred, widest_window()) : widest_window();
 }
@@ -611,6 +618,17 @@ loop::EngineJob LoopRequest::job_of(const Making& by, std::shared_ptr<loop::JobS
   out.source = std::move(from);
   out.sinks.push_back(std::move(sink));
   return out;
+}
+
+std::shared_ptr<source::SumsSource> LoopRequest::in_parts(const Making& by, std::function<std::shared_ptr<loop::JobSource>(std::uint32_t)> of,
+                                                         std::vector<bool> has, loop::Engine& engine) const {
+  const std::uint32_t width = preset->table.settings->output_width, height = preset->table.settings->output_height;
+  std::vector<std::uint32_t> ends = render::traced::parts_of(width, height, samples);
+  if (std::uint64_t(has.size()) * ends.size() > UINT32_MAX / 2) throw LoopRefusal("ALL_LIGHT_UNSUPPORTED: " + std::to_string(has.size()) + " pictures of " + std::to_string(samples) + " samples are more work than one job counts");
+  if (!render::traced::at_once(width, height, g.device->derivedBudget().limit()))
+    throw LoopRefusal("ALL_LIGHT_UNSUPPORTED: this device has no room to keep the light of a picture of " + std::to_string(width) + "x" + std::to_string(height));
+  const auto standing = [&engine, preset = by.preset, registry = by.registry, epoch = by.epoch](const loop::Described& d) { return engine.standing(d, *preset, *registry, epoch); };
+  return std::make_shared<source::SumsSource>(source::SumsSource::With{.of = std::move(of), .ends = std::move(ends), .has = std::move(has), .standing = standing});
 }
 
 void LoopRequest::refuse_on_errors() const {

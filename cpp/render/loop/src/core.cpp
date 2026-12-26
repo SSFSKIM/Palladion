@@ -866,6 +866,11 @@ bool Core::needsInstance(AttemptId id) const {
   return config_.mutation == Mutation::PinUntilCommit || p < Phase::Eligible || p == Phase::Draining;
 }
 
+bool Core::trusted(Key key, std::uint64_t generation) const {
+  const auto it = claims_.find(key);
+  return it != claims_.end() && it->second.gen == generation && it->second.state == ClaimState::Trusted;
+}
+
 bool Core::evictProduct(Key key, std::uint64_t generation) {
   if (config_.mutation == Mutation::KeepProducts) return false;
   auto it = claims_.find(key);

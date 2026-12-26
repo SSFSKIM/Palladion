@@ -4486,6 +4486,184 @@ TEST(TraceLoop, RoomMadeAheadTakesNothingThatAPositionWants) {
   EXPECT_EQ(w.draws("standin.abuf"), 2u) << "a stored view was drawn again";
 }
 
+// check.sum: a sum that more is added to, each node made from the one before. `later`: of a form that is for later
+// (graph::Form::for_later), as the light of a path tracer's samples is. `made`: told as the work of one is recorded.
+constexpr std::uint64_t kSumBytes = 1 << 20;
+void registerSum(graph::Registry& r, bool later, std::function<void()> made) {
+  graph::NodeKind k;
+  k.id = "check.sum";
+  k.stage = graph::Stage::Data;
+  k.params = {{"name", graph::ParamType::Hash}, {"first", graph::ParamType::U32}};
+  graph::PortDecl before;
+  before.name = "before", before.structure = graph::Structure::Records, before.list = true;
+  k.inputs = {before};
+  k.output = [](const graph::TypeArgs&) { return graph::ProductType{graph::Domain::Data, graph::Structure::Records, graph::Coverage::None, {}}; };
+  k.reuse = graph::Reuse::Shared;
+  std::string e;
+  ASSERT_TRUE(r.add_kind(std::move(k), &e)) << e;
+  graph::Component records;
+  records.name = "records";
+  records.kind = gpu::SlotKind::Bytes;
+  records.record_bytes = 16;
+  graph::Form form{"check.sums", {records}, "", false};
+  form.for_later = later;
+  ASSERT_TRUE(r.add_form(std::move(form), &e)) << e;
+  graph::Implementation i = graph::test::impl("check.sum", "check.sum", "", {"check.sums", "", {}}, graph::test::generic);
+  i.exec.outputs = [](const graph::SizeContext&) { return std::vector<std::vector<std::uint64_t>>{{kSumBytes}}; };
+  i.exec.record = [made = std::move(made), inner = i.exec.record](graph::RecordContext& c) {
+    if (c.template_index == 0 && c.repetition == 0) made();
+    inner(c);
+  };
+  ASSERT_TRUE(r.add_implementation(std::move(i), &e)) << e;
+  for (const auto c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
+    ASSERT_TRUE(r.prefer("check.sum", c, {"check.sum"}, &e)) << e;
+}
+
+// Frames that are sums of `parts` nodes, a position for each part: its picture is of the sum so far, and nobody is shown any
+// but the last. Every frame has a sum of its own and one overlay.
+class SumSource final : public JobSource {
+ public:
+  SumSource(const Rig& r, const graph::ResolvedPreset& preset, std::uint32_t parts, std::uint32_t frames) : parts_(parts) {
+    for (std::uint32_t p = 0; p < parts * frames; ++p) {
+      graph::GraphBuilder b(*r.w.snapshot());
+      const std::array<float, 2> size{float(r.w.width), float(r.w.height)};
+      std::vector<graph::Input> before;
+      for (std::uint32_t k = 0; k <= p % parts; ++k)
+        before = {graph::Input::of(b.add("check.sum", {hashOf("sum " + std::to_string(p / parts)), graph::Value::u32(k)}, {before}))};
+      const graph::NodeRef view = b.add("engine.view3d", {hashOf("view"), hashOf("scene"), graph::Value::u32(0)}, {before});
+      const graph::NodeRef over = b.add("engine.overlay2d", {hashOf("overlay"), graph::Value::f32s(size)});
+      const graph::NodeRef top = b.add("engine.composite", {graph::Value::f32s(std::array<float, 3>{0, 0, 0}), graph::Value::f32s(size), graph::Value::u32(0)},
+                                       {{graph::Input::of(view)}, {graph::Input::of(over)}});
+      b.picture(top);
+      b.root(graph::RootKind::Output, b.add("engine.out.rgba8", {}, {{graph::Input::of(top)}}));
+      auto g = std::make_shared<const graph::Graph>(graph::test::built(b.build()));
+      graph::test::Planned made = graph::test::plan_of(*g, preset, r.w.r);
+      EXPECT_TRUE(made.plan) << made.error;
+      each_.push_back(std::make_shared<TodaySource>(g, std::make_shared<const graph::Canonical>(std::move(made.canonical)), made.plan));
+    }
+  }
+  std::shared_ptr<const Described> describe(std::uint32_t s, std::uint32_t pos) override {
+    if (onDescribe) onDescribe(pos);
+    return each_.at(pos)->describe(s, pos);
+  }
+  std::uint32_t frames(std::uint32_t, std::uint32_t pos) const override { return pos % parts_ + 1 == parts_; }
+  std::function<void(std::uint32_t pos)> onDescribe;
+
+ private:
+  const std::uint32_t parts_;
+  std::vector<std::shared_ptr<TodaySource>> each_;
+};
+struct SumJob {
+  std::shared_ptr<TestSink> sink = std::make_shared<TestSink>(0, Consumer::Eager);
+  std::shared_ptr<SumSource> source;
+  std::shared_ptr<const graph::ResolvedPreset> preset;
+  SumJob(ShotRig& w, JobId id, std::uint32_t parts, std::uint32_t frames, std::uint32_t window, std::function<void(std::uint32_t pos)> onDescribe = {}) {
+    EngineJob j = jobAt(w.r, id, Class::Master, 64, parts * frames, window, sink);
+    preset = j.preset;
+    j.source = source = std::make_shared<SumSource>(w.r, *j.preset, parts, frames);
+    source->onDescribe = std::move(onDescribe);
+    w.r.engine->add(std::move(j));
+  }
+  // How much of the sum that a position's picture reads is stored.
+  std::uint32_t standing(ShotRig& w, std::uint32_t pos) { return w.r.engine->standing(*source->describe(0, pos), *preset, *w.r.w.snapshot(), {}); }
+};
+
+// Each part goes on from the sum that the one before left, though no other position was known to want it when it was made: every
+// node is made once. And nobody is shown a part but the last, whose frames come in order. Kept as other products are, each
+// would be drawn again with every part after it.
+TEST(TraceLoop, ASumGoesOnFromTheOneBefore) {
+  constexpr std::uint32_t kParts = 5, kFrames = 3;
+  for (const auto& [later, window] : {std::pair{true, 1u}, {true, 3u}, {false, 1u}}) {
+    SCOPED_TRACE((later ? "for later, window " : "as others, window ") + std::to_string(window));
+    std::atomic<std::uint32_t> made{0};
+    ShotRig w;
+    registerSum(w.r.w.r, later, [&] { ++made; });
+    SumJob job(w, 1, kParts, kFrames, window);
+    w.delivered(1, *job.sink, kFrames);
+    if (later) EXPECT_EQ(made, kParts * kFrames);
+    else EXPECT_GT(made, kParts * kFrames);
+    if (later) EXPECT_EQ(job.standing(w, kParts * kFrames - 1), kParts);
+  }
+}
+
+// A store that has room for one sum more than are made at once, and a third over: the older goes for the newer, never the one that is
+// gone on from, and before what other positions want, which has been used less lately. A thread that recorded a sum can still have
+// its hands on what it read when the GPU is done with it: then nothing can go, and that part alone is made once more.
+TEST(TraceLoop, OlderSumsMakeRoomFirst) {
+  constexpr std::uint32_t kParts = 12, kFrames = 2;
+  for (const std::uint32_t window : {1u, 2u, 3u}) {
+    SCOPED_TRACE("window " + std::to_string(window));
+    gpu::DeviceOptions device;
+    device.budgets.derived = kSumBytes * (window + 1) * 4 / 3;
+    std::atomic<std::uint32_t> made{0};
+    ShotRig w(false, device);
+    w.r.gpu->decide = [](const std::vector<SubmittedSegment>&) {
+      std::this_thread::sleep_for(2ms);
+      return Decision{};
+    };
+    registerSum(w.r.w.r, true, [&] { ++made; });
+    SumJob job(w, 1, kParts, kFrames, window);
+    w.delivered(1, *job.sink, kFrames);
+    std::printf("[trace] Sums, window %u: %u made of %u, the overlay %u times\n", window, made.load(), kParts * kFrames, w.draws("standin.tier0"));
+    EXPECT_LE(made, kParts * kFrames * 4 / 3);
+    EXPECT_LE(w.draws("standin.tier0"), 4u);
+    EXPECT_EQ(job.standing(w, 0), 0u) << "nothing had to go";
+  }
+}
+
+// A device short of memory has the store give up all that nobody holds, but for the sum that a described position goes on from: of
+// that the more is asked for once nothing else is left.
+TEST(TraceLoop, ASumThatIsGoneOnFromIsGivenUpLast) {
+  constexpr std::uint32_t kParts = 6;
+  std::atomic<std::uint32_t> made{0};
+  ShotRig w;
+  registerSum(w.r.w.r, true, [&] { ++made; });
+  // The fifth part is described while the fourth is, or waits to be, on its way, and what they go on from is stored.
+  const auto evict = [&](std::uint32_t pos) {
+    if (pos == 4) EngineTestPeer::evict(*w.r.engine);
+  };
+  SumJob job(w, 1, kParts, 1, 2, evict);
+  w.delivered(1, *job.sink, 1);
+  EXPECT_EQ(made, kParts);
+  EXPECT_EQ(job.standing(w, kParts - 1), kParts);
+  EXPECT_LT(w.r.w.td->device().derivedBudget().used(), 5 * kSumBytes) << "the older ones did not go";
+  // Nobody is to go on from it now.
+  EngineTestPeer::evict(*w.r.engine);
+  EXPECT_EQ(w.r.w.td->device().derivedBudget().used(), 0u);
+}
+
+// A job that was stopped and is asked for again goes on from the last sum it had stored; a source finds how far that is.
+TEST(TraceLoop, AStoppedSumIsGoneOnFrom) {
+  constexpr std::uint32_t kParts = 6;
+  for (const std::uint32_t window : {1u, 2u}) {
+    SCOPED_TRACE("window " + std::to_string(window));
+    std::atomic<std::uint32_t> made{0};
+    ShotRig w;
+    w.r.gpu->decide = [](const std::vector<SubmittedSegment>&) {
+      std::this_thread::sleep_for(2ms);
+      return Decision{};
+    };
+    registerSum(w.r.w.r, true, [&] { ++made; });
+    w.onWalk = [&](std::uint32_t pos) {
+      if (pos == 3) w.r.engine->cancel(1);
+    };
+    SumJob first(w, 1, kParts, 2, window);
+    ASSERT_TRUE(w.r.engine->wait(1, 30s));
+    ASSERT_TRUE(w.r.engine->settle(10s));
+    w.onWalk = nullptr;
+    EXPECT_NE(w.r.engine->failure(1), Failure::None);
+    EXPECT_TRUE(first.sink->committed().empty());
+    const std::uint32_t stood = first.standing(w, kParts - 1), before = made;
+    EXPECT_GE(stood, 4 - window);
+    EXPECT_LT(stood, kParts);
+    EXPECT_EQ(first.standing(w, 2 * kParts - 1), 0u) << "of a frame that was not begun";
+    EXPECT_EQ(first.standing(w, 0), 1u) << "of a part, no more than the part";
+    SumJob again(w, 2, kParts, 2, window);
+    w.delivered(2, *again.sink, 2);
+    EXPECT_EQ(made - before, 2 * kParts - stood);
+  }
+}
+
 // A full store, and an edit that needs its room. What a frame before held is over and not destroyed yet: queued, with the
 // only thread on its way to the edit's ask, which destroys it itself; or being destroyed by another thread, when the ask
 // waits for that thread. The scheduler, which would empty the store, is not asked for room.

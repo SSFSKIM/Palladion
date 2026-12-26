@@ -3349,7 +3349,7 @@ void Writer::tier1_first() {
   shows3_ = !scene3_->cards.empty() || !scene3_->densities.empty() || sees_sky(*scenes_[0]) || std::ranges::any_of(runs3_, &Run::shows);
   if (!shows3_) return;
   if (light_) light_->clear();
-  else light_.emplace(e_, o_.lights);
+  else light_.emplace(e_, o_.lights, ctx_.all_light);
   // Nothing needs these two to be the opening's, so they cost no evaluation there: every place in the frame counts from the
   // one origin, and the exposure is one number.
   const Scene& s0 = *scenes_[0];

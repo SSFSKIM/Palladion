@@ -1019,6 +1019,8 @@ namespace {
 double unit_ahead(const M4& world) { return std::hypot(world.at(0, 2), world.at(1, 2), world.at(2, 2)); }
 }  // namespace
 
+double unit_ahead(const scene::CameraStep& c) { return unit_ahead(inverse(of(c.view_from_world))); }
+
 SurfaceCamera surface_camera(const scene::CameraStep& c, uint32_t width, uint32_t height, uint32_t margin) {
   const M4 inv = inverse(of(c.view_from_world));
   const double aspect = double(width) / height, unit = unit_ahead(inv);

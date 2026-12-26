@@ -9,6 +9,8 @@
 //   MET_THINGS   from there, three words a draw: the number of its first triangle (shade.slang), or 0 and where, from these words'
 //                beginning, the Chunk of a copied one is; and where the draws of a structure that begins with it are, the second first
 //   MET_TAKES    with GLASS: from there, view3d::Takes
+//   MET_ROWS     if at all: a uint64_t*, the addresses of products of engine.rows. Then after a copied one's Chunk comes an OwnLook, and a
+//                copy met has its own colour, metalness, roughness and glow; without it all have the draw's
 #pragma once
 #include "../rays/let_by.slang"
 
@@ -20,6 +22,7 @@ struct Hit {
     uint draw, triangle; // the triangle by its place in the draw
     float2 corner;
     float3x4 placed;     // the thing, from its mesh to the scene
+    uint instance;       // of the structure's
 };
 float leaves(float t, float reach) { return t < reach ? .5 * t / reach : 1.0; }  // of a fill, what a thing at `t` does
 #ifdef GLASS
@@ -57,6 +60,7 @@ Hit hitOf(RaytracingAccelerationStructure scene, float reach, float3 from, float
     if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) {
         o.through = 0.0, o.far = q.CommittedRayT(), o.fill = leaves(o.far, reach);
         o.draw = q.CommittedInstanceID(), o.triangle = q.CommittedPrimitiveIndex(), o.corner = q.CommittedTriangleBarycentrics(), o.placed = q.CommittedObjectToWorld3x4();
+        o.instance = q.CommittedInstanceIndex();
         const uint geometry = q.CommittedGeometryIndex();
         if (geometry != 0u) {
             uint* things = MET_WORDS + MET_THINGS;
@@ -81,11 +85,40 @@ Hit hitOf(RaytracingAccelerationStructure scene, float reach, float3 from, float
     return o;
 }
 
+#ifdef MET_ROWS
+struct OwnLook {
+    uint first, rows;   // the first instance of its copies: one for each row, and as many again for each further place in the shutter
+    uint work;          // which of the products has the values; ~0: every copy has the draw's look
+    uint own[4];        // of the first row, words in it: colour, metalness, roughness, glow; ~0: it is the draw's
+};
+bool numbers(float3 v) { return all((asuint(v) & 0x7F800000u) != 0x7F800000u); }
+// As copies.slang makes a copy's look for the raster, and lookOf takes it.
+void wearOwn(inout Look d, OwnLook* o, uint instance) {
+    if (o->work == ~0u) return;
+    const uint row = (instance - o->first) % o->rows;
+    float* values = (float*)MET_ROWS[o->work];
+    const bool lit = (d.meta.x & LOOK_SHOWN) == 0u;
+    if (o->own[0] != ~0u) {
+        const float3 v = words3((uint*)values + o->own[0] + 3u * row);
+        if (numbers(v)) d.base.rgb = lit && !lookTurnsAtPixel(d.meta.x) ? toLight(v) : v;
+    }
+    if (o->own[3] != ~0u) {
+        const float3 v = words3((uint*)values + o->own[3] + 3u * row);
+        if (numbers(v)) d.emission.rgb = (lit && !emissionTurnsAtPixel(d.meta.x) ? toLight(v) : v) * SHADED->step->exposure;
+    }
+    if (o->own[1] != ~0u && numbers(values[o->own[1] + row])) d.params.x = values[o->own[1] + row];
+    if (o->own[2] != ~0u && numbers(values[o->own[2] + row])) d.emission.w = values[o->own[2] + row];
+}
+#endif
+
 struct Met {
     Scattering s;
     float3 flat, from;  // its triangle's normal, to the side that it is seen from; and where rays begin
     float shut;         // of the light from all round, what its images take
     float bent;         // how much its smooth normal turns in a metre, over all ways along it
+    bool front, sided;  // whether its front is met; and whether an eye sees it from behind too
+    bool shown;         // it isn't lit: it shows `colour`, display-linear
+    float3 colour;      // its base colour, once all that is on it is counted in
 };
 // What a ray met, as the eye would see it from where the ray began. `wide`: the ray's width there.
 Met metAt(Hit h, float3 from, float3 way, float wide) {
@@ -94,6 +127,9 @@ Met metAt(Hit h, float3 from, float3 way, float wide) {
     const uint id = things[3u * h.draw];
     const Chunk chunk = id != 0u ? chunkOf(SHADED, id) : *(Chunk*)(things + things[3u * h.draw + 1u]);
     Look d = lookOf(chunk);
+#ifdef MET_ROWS
+    if (id == 0u) wearOwn(d, (OwnLook*)(things + things[3u * h.draw + 1u] + 7u), h.instance);
+#endif
     Placed place;
     place.x = h.placed._m00_m10_m20, place.y = h.placed._m01_m11_m21, place.z = h.placed._m02_m12_m22, place.at = h.placed._m03_m13_m23;
     place.side = dot(cross(place.x, place.y), place.z) < 0.0 ? -1.0 : 1.0, place.mirrored = false;
@@ -122,6 +158,7 @@ Met metAt(Hit h, float3 from, float3 way, float wide) {
     normal = normalize(normal);
     if (!front) normal = -normal;
     holdMaterial(d);
+    o.front = front, o.sided = (chunk.looks & kFlagDoubleSided) != 0u, o.shown = (chunk.looks & kFlagDisplay) != 0u, o.colour = d.base.rgb;
     const float3 at = from + way * h.far;
     o.s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, at, normal, -way, specularOf(d));
     o.shut = d.params.z;

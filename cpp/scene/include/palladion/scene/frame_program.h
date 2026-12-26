@@ -260,6 +260,9 @@ struct WorkerOptions {
   /// For measurement only: the geometry memo's gate per node (worker.cpp's State::Gate). Off, every geometry step
   /// asks the memo. The same bytes either way.
   bool memo_gate = true;
+  /// The scene's light as what follows all of it wants it: a sky gives all of its own, and there is no fill, neither what
+  /// stands for light that surfaces send on nor one that an author states.
+  bool all_light = false;
 };
 
 /// What a worker did, counted since it was made.
