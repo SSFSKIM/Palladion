@@ -219,7 +219,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
 
   // The 3D view: one node, or one per step when anything 3D varies inside the shutter.
   const bool in_world = !d.world.empty() || std::ranges::any_of(s3.cards, [](const scene::Card& c) { return c.layer.has_value(); });
-  const bool has3d = !s3.runs.empty() || !s3.densities.empty() || std::ranges::any_of(s3.cards, [](const scene::Card& c) { return !c.layer; }) || scene::lit(s3);
+  const bool has3d = !s3.runs.empty() || !s3.densities.empty() || !s3.lines.empty() || std::ranges::any_of(s3.cards, [](const scene::Card& c) { return !c.layer; }) || scene::lit(s3);
   const std::size_t all = has3d ? scene::scene3_steps(d) : 1;
   const bool lamps_alone = has3d && lamps_only(d, roots);
   const std::size_t light = scene::only_dims(s3) ? all : all / 2;

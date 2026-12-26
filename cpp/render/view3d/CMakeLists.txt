@@ -50,7 +50,7 @@ pld_test(pld_view3d_cards_gpu_test SOURCES tests/cards_gpu_test.cpp DEPS ${_rast
 pld_test(pld_view3d_edges_gpu_test SOURCES tests/edges_gpu_test.cpp DEPS pld_render_sky pld_render_shadows pld_sky_check_shaders pld_package_source pld_loop_engine
   pld_loop_outputs pld_loop_fused_outputs pld_loop_sinks pld_view3d_raster_outputs pld_view3d pld_ir_build pld_eval pld_gpu_testkit LABELS gpu)
 target_include_directories(pld_view3d_edges_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
-set_tests_properties(pld_view3d_edges_gpu_test PROPERTIES TIMEOUT 600)
+set_tests_properties(pld_view3d_edges_gpu_test PROPERTIES TIMEOUT 1800)
 # Light and mist in the air, against small steps on the processor.
 pld_test(pld_view3d_air_gpu_test SOURCES tests/air_gpu_test.cpp DEPS ${_raster_deps} pld_view3d_glow LABELS gpu)
 # Images on surfaces, by every path that shades one.
@@ -68,7 +68,7 @@ foreach(test pld_view3d_glow_gpu_test pld_view3d_shapes_gpu_test pld_view3d_copi
 endforeach()
 # A program that finds none of its kernels compiled by the driver spends about 350 s on that before its first picture.
 set_tests_properties(pld_view3d_raster_gpu_test pld_view3d_shutter_gpu_test pld_view3d_glow_gpu_test pld_view3d_glass_gpu_test pld_view3d_surfaces_gpu_test pld_view3d_lit_gpu_test
-  pld_view3d_cards_gpu_test pld_view3d_air_gpu_test pld_view3d_images_gpu_test pld_view3d_copies_gpu_test PROPERTIES TIMEOUT 1800)
+  pld_view3d_cards_gpu_test pld_view3d_air_gpu_test pld_view3d_images_gpu_test pld_view3d_copies_gpu_test pld_view3d_cuts_gpu_test pld_view3d_shapes_gpu_test PROPERTIES TIMEOUT 1800)
 if(APPLE)  # Metal reads its validation switches when the process starts
   add_test(NAME pld_view3d_tile_rate_test COMMAND "${PLD_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tile_rate.py"
     "${CMAKE_BINARY_DIR}/shaders/view3d/pld_view3d_shaders/view_tile_draw.metal"
