@@ -886,8 +886,8 @@ TEST(ScenePlanes, AtOnePlaceTheyLieFlatAsTheyAreSeen) {
     SCOPED_TRACE(round);
     Planes w;
     const auto drawn = [&](std::uint32_t l, double x, double y, double wide, double high) {
-      const auto n = w.square(l);
-      w.s.base(n, P::StrokeOpacity, constant({0}));
+      const auto n = w.s.path(l, unit_square());
+      styled(w.s, n, 0);
       w.s.base(n, P::Translation, constant({x, y, 0}));
       w.s.base(n, P::Scale, constant({wide, high, 1}));
       w.s.base(n, P::Angle, constant({some(-0.6, 0.6)}));
@@ -939,8 +939,7 @@ TEST(ScenePlanes, AtOnePlaceWhatLeansAndWhatIsNearLieFlatToo) {
   const auto floor = w.floor(12), sign = w.layer(10), post = w.layer(14);
   w.on_plane(sign, S::LayerPlane::InPlan, 0, {0, 1});
   w.s.base(sign, P::PlaneTurn, turn(1, 0.9));
-  const auto wide = w.square(floor, 0, 6), board = w.square(sign, 0, 2), wood = w.square(post);
-  w.s.base(wide, P::StrokeOpacity, constant({0})), w.s.base(board, P::StrokeOpacity, constant({0})), w.s.base(wood, P::StrokeOpacity, constant({0}));
+  w.square(floor, 0, 6), w.square(sign, 0, 2), w.square(post);
   const auto faded = w.s.group(floor);
   w.square(faded, 0.3, 0.5);
   w.node(faded).isolate = true, w.s.base(faded, P::Opacity, constant({0.5}));
