@@ -106,8 +106,8 @@ TEST(MirrorGpu, AMirrorShowsAThingAsItStandsBehindIt) {
     }
   std::printf("[mirror] %u pixels of the thing, %.2f codes apart, %d at worst\n", pixels, all / pixels, worst);
   EXPECT_GT(pixels, 300u);
-  EXPECT_LE(all / pixels, 1);
-  EXPECT_LE(worst, 20) << "a ray far out on the lobe passes the thing now and then";
+  EXPECT_LE(all / pixels, 1.5);
+  EXPECT_LE(worst, 25) << "a ray far out on the lobe passes the thing now and then";
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

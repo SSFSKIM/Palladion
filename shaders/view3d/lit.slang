@@ -66,7 +66,7 @@ Scattering scatteringOf(SurfaceCamera* camera, Lit* lit, Surface f, int2 p, out 
         if (r.bent) normal = towardsViewer(r.normal, toEye), leans = true;
     }
 #endif
-    Scattering s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, at, normal, toEye);
+    Scattering s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, at, normal, toEye, specularOf(d));
 #ifdef VIEW_MATERIALS
     s.width = widthInPixel(s.width, 0.0, spread);
 #endif

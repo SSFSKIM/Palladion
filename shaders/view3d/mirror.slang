@@ -51,7 +51,8 @@ struct MirrorFrame {
     uint list;         // surfaces that may be listed
     float reach;       // metres: what stands further off takes nothing of a fill
     uint lit;          // SurfaceCamera and what follows it,
-    uint lamps, kinds; // how many of them, and Lit's
+    uint lamps;        // how many of them,
+    uint glints;       // and the light from all round as it is mirrored, where that is another: else the AroundLight again
     uint lights;       // which lamps light what (light/reach.slang); 0: every one all
     uint2 casts;       // LampShares::where
     uint stands;       // a word a draw, whose bits are the lamps that stand in it: it isn't in their way; 0: none does
@@ -73,6 +74,9 @@ struct MirrorFrame {
     float slack;       // two records may say how far off a thing stands by so much of it apart
     uint patches;      // the first passes of csOver, in which what neighbours are off by is one and the same: they share rays
     float alike;       // csFind takes of a frame beside this one what differs by no more than so many times that; 0: all
+    uint alone;        // the one moment that a surface which moves in the shutter asks at: it stands where the view has it
+    uint moves;        // a bit a draw: it moves so; 0: none does
+    uint none0, none1;
 };
 // What a pass reads by address and handle, one row a pass; mirror.cpp's MirrorTable.
 struct MirrorTable {
@@ -152,6 +156,7 @@ uint* words() { return (uint*)g.frame; }
 SurfaceCamera* camera() { return (SurfaceCamera*)(words() + g.frame->lit); }
 Lamp* lamps() { return (Lamp*)(camera() + 1); }
 AroundLight* sky() { return (AroundLight*)(lamps() + g.frame->lamps); }
+AroundLight* glints() { return (AroundLight*)(words() + g.frame->glints); }
 LobeTableAt lobes() {
     LobeTableAt o = { (uint4*)(sky() + 1) };
     return o;
@@ -181,6 +186,7 @@ struct Asking {
     float matte;      // its other light, about: what the noise of the mirrored part is seen beside
     float3 flat;
     float3 at, across, down;  // where the rays begin: on the surface, off itself; and over which part of the pixel
+    bool moves;       // in the shutter
 };
 Asking askingOf(uint2 p, Surface f) {
     Asking o = (Asking)0;
@@ -217,6 +223,8 @@ Asking askingOf(uint2 p, Surface f) {
     const AroundLight c = *sky();
     o.matte = dot(lobe.matte * (c.overhead.rgb * round.part.x + c.horizon.rgb * round.part.y + c.ground.rgb * round.part.z + c.fill.rgb * round.part.w), float3(1.0 / 3.0));
     o.s = s, o.flat = f.flat;
+    const uint thing = drawOf(SHADED, f.triangle);
+    o.moves = g.frame->moves != 0u && (words()[g.frame->moves + (thing >> 5)] >> (thing & 31u) & 1u) != 0u;
     // A ray begins off its surface by eight of the last bits that the place is told in, and a tenth of a pixel, as the
     // sky's do (sky/around.slang).
     const SurfaceCamera v = *camera();
@@ -300,7 +308,7 @@ bool wayOf(Mirrors m, Scattering s, float2 u, out float3 way, out float3 share, 
     way = 0.0, share = 0.0, density = densityOf(m, slope);
     if (local.z <= 0.0) return false;
     const float edge = 1.0 - with, edge2 = edge * edge;
-    share = (s.f0 + (1.0 - s.f0) * (edge2 * edge2 * edge)) * ((1.0 + m.mine) / (1.0 + m.mine + smith(m.a2, local.z)));
+    share = (s.f0 + (s.f90 - s.f0) * (edge2 * edge2 * edge)) * ((1.0 + m.mine) / (1.0 + m.mine + smith(m.a2, local.z)));
     way = normalize(mul(local, m.axes));
     // Under the triangle's own plane there is only the surface itself, which a smooth normal does not have there.
     const float under = dot(way, m.flat);
@@ -316,7 +324,7 @@ float3 shareOf(Mirrors m, Scattering s, float3 way, out float density) {
     const float3 slope = normalize(local + m.eye);
     const float edge = 1.0 - max(dot(m.eye, slope), 0.0), edge2 = edge * edge;
     density = densityOf(m, slope);
-    return (s.f0 + (1.0 - s.f0) * (edge2 * edge2 * edge)) * ((1.0 + m.mine) / (1.0 + m.mine + smith(m.a2, local.z)));
+    return (s.f0 + (s.f90 - s.f0) * (edge2 * edge2 * edge)) * ((1.0 + m.mine) / (1.0 + m.mine + smith(m.a2, local.z)));
 }
 
 // ---- what a thing sends ---------------------------------------------------------------------------------------------
@@ -447,7 +455,7 @@ float3 fillOf(AroundLight c, float3 normal) { return c.fill.rgb * max(1.0 + dot(
 // finds the sky where that is open, and of a fill what the nearness of things leaves.
 // `width`: the lobe's that the way was taken from.
 float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint moment, inout Numbers u) {
-    const AroundLight c = *sky();
+    const AroundLight c = *sky(), seen = *glints();
     float3 light = 0.0, part = h.before;
     const float first = max(share.r, max(share.g, share.b));
     for (uint step = 1u;; ++step) {
@@ -457,7 +465,7 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
         light += part * m.s.emitted;
         Surface shown;
         int2 p;
-        const bool seen = (table()->has & 4u) != 0u && shownAt(m, shown, p);
+        const bool inView = (table()->has & 4u) != 0u && shownAt(m, shown, p);
         // What a lamp gives is met on one way of all that the lobe before takes: it is as wide as the two lobes are together, and as
         // the thing's normal turns over what that lobe covers of it, so that a small bright one is not left to a few rays.
         Scattering dull = m.s;
@@ -480,25 +488,25 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
             if (weighs <= 0.0) continue;
             const uint place = lampPlace(g.frame->casts[k >> 2], k);
             if (place == 0u) light += part * all;
-            else if (seen) light += part * all * (shown.lit ? lampArrives(table()->shares.part[(place - 1u) / 3u], table()->shares.room, place, p, shown) : 1.0);
+            else if (inView) light += part * all * (shown.lit ? lampArrives(table()->shares.part[(place - 1u) / 3u], table()->shares.room, place, p, shown) : 1.0);
             else {
                 sum += weighs;
                 if (frac(of.x + float(k) * .618034) * sum < weighs) which = k, kept = all / weighs;
             }
         }
         if (which != ~0u) light += part * kept * sum * lampOpen(lamps()[which], which, (lampPlace(g.frame->casts[which >> 2], which) - 1u) / 3u, m, dull, dot(wider.matte, float3(1.0 / 3.14159265)), u, moment);
-        const float3 fill = fillOf(c, m.s.normal), round = part * (1.0 - m.shut);
+        const float3 fill = fillOf(c, m.s.normal), glossy = fillOf(seen, m.s.normal), round = part * (1.0 - m.shut);
         const float2 a = u.next();
         const float shines = polished(m.s, lobe);
         // What is not in the view gets its light from all round by one ray: a matte way or a mirrored one, as the two count.
         float mirrors = 1.0;
-        if (seen) {
+        if (inView) {
             const LitRound at = { table()->roundRest, table()->part, table()->a, table()->b, table()->roundRoom, 0u };
             const float4 arrives = leantSky(roundIn(at, p, shown, false, 0.0).part, shown.normal.z, m.s.normal.z);
             light += round * lobe.matte * (c.overhead.rgb * arrives.x + c.horizon.rgb * arrives.y + c.ground.rgb * arrives.z + fill * arrives.w);
             if (shines <= 0.0) {
                 const Round about = roundIn(at, p, shown, false, 0.0);
-                light += round * (skyLight(m.s, lobe, c.overhead.rgb, c.horizon.rgb, c.ground.rgb).mirrored * lobeOpen(m.s, about) + evenLight(m.s, lobe, fill).mirroredPart() * arrives.w);
+                light += round * (skyLight(m.s, lobe, seen.overhead.rgb, seen.horizon.rgb, seen.ground.rgb).mirrored * lobeOpen(m.s, about) + evenLight(m.s, lobe, glossy).mirroredPart() * arrives.w);
                 return light;
             }
         } else {
@@ -518,7 +526,7 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
         const Hit next = hitOf(m.from, to, moment, m.s.width);
         const float3 left = round * share * next.before;
         const float on = step < g.frame->steps && next.far < 1e6 ? shines * saturate(first * max(left.r, max(left.g, left.b)) / g.frame->least - 1.0) : 0.0;
-        light += round * share * (skyAlong(c, to) * next.through + fill * lerp(next.fill, next.through, on));
+        light += round * share * (skyAlong(seen, to) * next.through + glossy * lerp(next.fill, next.through, on));
         if (on <= 0.0) return light;
         part = left * on;
         width = dull.width, from = m.from, way = to, h = next;
@@ -546,12 +554,12 @@ void hear(inout Heard o, AroundLight c, float3 fill, float3 way, float far, floa
 // The `i`th ray of a surface of pixel `p`. A pixel's numbers of the kTurns sets lie beside one another, so that those that are read
 // together are an even set too.
 static const uint kTurns = 5u;
-Ray rayFor(Asking v, Mirrors m, AroundLight c, uint2 p, uint i) {
+Ray rayFor(Asking v, Mirrors m, uint2 p, uint i) {
     Ray o = (Ray)0;
     // The first rays are one row, by pixels; the further ones another, 64 of a pixel's after another.
     const uint turn = spreadBits(p.x & 255u) | spreadBits(p.y & 255u) << 1, first = g.frame->first;
     Numbers u = { (i < first ? turn * first + i : (1u << 24) + turn * 64u + i - first) * kTurns + g.frame->turn + g.frame->set * 0x1f35a7u, 0u };
-    const uint moment = momentOf(u.i * 5u);
+    const uint moment = v.moves ? g.frame->alone : momentOf(u.i * 5u);
     float3 way, share, sent = 0.0;
     const float2 lobe = u.next(), place = u.next() - .5;
     if (!wayOf(m, v.s, lobe, way, share, o.density)) {
@@ -622,8 +630,7 @@ void csFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at :
                 InterlockedAdd(groupAsked, 1u);
                 g.sides[here] = sideOf(f, v);
                 const Mirrors m = mirrorsOf(v.s, v.flat);
-                const AroundLight c = *sky();
-                for (uint i = 0; i < g.frame->first; ++i) g.rays[to + i] = rayFor(v, m, c, p, i);
+                for (uint i = 0; i < g.frame->first; ++i) g.rays[to + i] = rayFor(v, m, p, i);
             }
         }
     }
@@ -651,7 +658,7 @@ static const float kAside = 4.0;
 // by the same weight, so that a flat surface finds the same light from each of its pixels.
 Heard gather(uint2 p, Surface f, Asking v, Mirrors m) {
     const Surfaces surfaces = { table()->others, table()->k, table()->s, table()->more };
-    const AroundLight c = *sky();
+    const AroundLight c = *glints();
     const float3 fill = fillOf(c, v.s.normal);
     const float near = 4.0 * surfacePixel(camera(), f);
     Heard h = (Heard)0;
@@ -759,8 +766,7 @@ void csOwn(uint3 id : SV_DispatchThreadID) {
     if (!listedAt(id.x, p, f, time, times)) return;
     const Asking v = askingOf(p, f);
     const Mirrors m = mirrorsOf(v.s, v.flat);
-    const AroundLight c = *sky();
-    for (uint i = 0; i < g.frame->own; ++i) g.more[id.x * g.frame->own + i] = rayFor(v, m, c, p, g.frame->first + time * g.frame->own + i);
+    for (uint i = 0; i < g.frame->own; ++i) g.more[id.x * g.frame->own + i] = rayFor(v, m, p, g.frame->first + time * g.frame->own + i);
 }
 [shader("compute")]
 [numthreads(64, 1, 1)]
@@ -771,7 +777,7 @@ void csJoin(uint3 id : SV_DispatchThreadID) {
     if (!listedAt(id.x, p, f, time, times) || time != 0u) return;
     const Asking v = askingOf(p, f);
     const Mirrors m = mirrorsOf(v.s, v.flat);
-    const AroundLight c = *sky();
+    const AroundLight c = *glints();
     const float3 fill = fillOf(c, v.s.normal);
     Heard h = (Heard)0;
     for (uint i = id.x * g.frame->own; i < (id.x + times) * g.frame->own; ++i) take(h, v, m, c, fill, g.more[i], v.s.position, 1.0);

@@ -13,7 +13,10 @@
 #include "frame.h"
 #include "palladion/graph/neighbours.h"
 #include "palladion/render/exprnodes/form.h"
+#include "palladion/render/exprnodes/groups.h"
+#include "palladion/render/rays/rays.h"
 #include "palladion/render/regions/context.h"
+#include "palladion/render/rows/rows.h"
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/surfaces.h"
@@ -41,7 +44,7 @@ struct MirrorFrame {
   float least;
   U mask, room, list;
   float reach;
-  U lit, lamps, kinds, lights;
+  U lit, lamps, glints, lights;
   U casts[2];
   U stands, takes, things;
   float seen;
@@ -49,8 +52,9 @@ struct MirrorFrame {
   float turns, found, bent, dulls, chance, far, slack;
   U patches;
   float alike;
+  U alone, moves, none[2];
 };
-static_assert(sizeof(MirrorFrame) == 128);
+static_assert(sizeof(MirrorFrame) == 144);
 struct MirrorTable {
   A others, rest, round_rest, k, s, more, part, a, b, light, scene;
   std::array<A, view3d::kMostNodes> casters, veils;
@@ -184,8 +188,13 @@ U set_of(const scene::CameraStep& c) {
 }
 // Where what follows a MirrorFrame begins, in bytes.
 struct Places {
-  std::size_t takes = 0, stands = 0, things = 0, bytes = 0;  // the first two: 0 for none
+  std::size_t takes = 0, stands = 0, moves = 0, things = 0, bytes = 0;  // the first three: 0 for none
 };
+// Whether a draw is elsewhere, or of another shape, from one step of the shutter to another.
+bool moves(const scene::Draw3& d) {
+  return d.model.size() > 1 || (d.kind != scene::Draw3::Kind::Mesh && exprnodes::leaf_steps(d.kernel) > 1) ||
+         (d.copied && (d.copied->below.size() > 1 || rows::layout_of(*d.copied->places).steps > 1));
+}
 Places places(const Node& n, const view3d::FrameData& view) {
   const auto even = [](std::size_t b) { return (b + 15) & ~std::size_t(15); };
   const auto& s = *view.source->scene3;
@@ -193,6 +202,9 @@ Places places(const Node& n, const view3d::FrameData& view) {
   p.bytes = even(sizeof(MirrorFrame) + view3d::lit_step::bytes(view));
   if (n.params[kThrough].hash != ir::Hash{}) p.takes = p.bytes, p.bytes = even(p.bytes + taken_by(s).bytes());
   if (std::ranges::any_of(s.lamps, [](const scene::Lamp& l) { return !l.stands_in.empty(); })) p.stands = p.bytes, p.bytes = even(p.bytes + sizeof(U) * s.draw_count);
+  bool some = false;
+  s.each_draw([&](U, const scene::Draw3& d) { some = some || moves(d); });
+  if (some) p.moves = p.bytes, p.bytes = even(p.bytes + sizeof(U) * ((s.draw_count + 31) / 32));
   p.things = p.bytes, p.bytes += 4 * sizeof(U) * s.draw_count + sizeof(view3d::abi::Chunk) * view.view3d.list->copied.size();  // no draw is after two others
   return p;
 }
@@ -228,9 +240,11 @@ void put(const CpuContext& c, const MirrorQuality& q) {
   f.turn = makes_record(n) ? n.params[kSet].u : 0, f.records = makes_record(n) ? 0 : U(n.inputs[Told].size() + n.inputs[Others].size());
   f.set = set_of(d.view->steps[std::min<std::size_t>(step, d.view->steps.size() - 1)]);
   f.mask = moments_of(step, U(scene::scene3_steps(d)), makes_record(n) || n.params[kWhole].u != 0);
+  const U steps = U(scene::scene3_steps(d));
+  f.alone = 1u << std::min((2 * step + 1) * rays::kMoments / (2 * steps), rays::kMoments - 1);
   f.reach = n.params[kReach].f[0];
   f.room = makes_record(n) ? 0 : U(c.sizes.output_bytes[0][view3d::MirrorRest] / view3d::kMirrorBytes), f.list = U((c.sizes.slots[Own] - kOwnHead) / 8);
-  f.lit = sizeof f / 4, f.lamps = view.view3d.lights, f.lights = view3d::lit_step::reach_at(view) ? U((sizeof f + view3d::lit_step::reach_at(view)) / 4) : 0;
+  f.lit = sizeof f / 4, f.lamps = view.view3d.lights, f.glints = U((sizeof f + view3d::lit_step::glints_at(view)) / 4), f.lights = view3d::lit_step::reach_at(view) ? U((sizeof f + view3d::lit_step::reach_at(view)) / 4) : 0;
   if (!n.inputs[Casters].empty() || !n.inputs[Veils].empty()) std::ranges::copy(view3d::shares_where(s), f.casts);
   view3d::lit_step::put(view, step, light, c.width, to + sizeof f);
   if (at.takes) taken_by(s).put(&view, to, at.takes), f.takes = U(at.takes / 4);
@@ -240,6 +254,12 @@ void put(const CpuContext& c, const MirrorQuality& q) {
     for (std::size_t k = 0; k < std::min<std::size_t>(s.lamps.size(), 32); ++k)
       for (const U draw : s.lamps[k].stands_in) in.at(draw) |= 1u << k;
     std::memcpy(to + at.stands, in.data(), in.size() * sizeof(U));
+  }
+  if (at.moves) {
+    f.moves = U(at.moves / 4);
+    std::vector<U> which((s.draw_count + 31) / 32);
+    s.each_draw([&](U i, const scene::Draw3& d) { which[i / 32] |= U(moves(d)) << i % 32; });
+    std::memcpy(to + at.moves, which.data(), which.size() * sizeof(U));
   }
   f.things = U(at.things / 4);
   std::vector<U> things(3 * std::size_t(s.draw_count));
