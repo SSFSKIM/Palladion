@@ -258,9 +258,11 @@ class Gatherer {
     for (const std::uint32_t i : lights_)
       if (ir::is_lamp(e_.nodes[i].light)) lamps_.push_back(i);
     // What changes how it shines has numbers of its own, up to so many; the rest of them are Glow's, moment by moment.
+    std::vector<char> tracked(nodes.size(), 0);
+    for (const TrackEval& t : e_.tracks)
+      if (t.property == P::Emission && std::size_t(t.node) < tracked.size()) tracked[std::size_t(t.node)] = 1;
     for (const std::uint32_t i : surfaces_) {
-      const bool changes = e_.nodes[i].base[std::size_t(P::Emission)].program ||
-                           std::ranges::any_of(e_.tracks, [&](const TrackEval& t) { return t.node == i && t.property == P::Emission; });
+      const bool changes = e_.nodes[i].base[std::size_t(P::Emission)].program || tracked[i];
       if (changes && e_.nodes[i].lights_others > 0 && !stood_for(i) && e_.nodes[i].domain == S::RadiometricDomain::SceneReferred && shines_.size() < kShines) shines_.push_back(i);
     }
     strong_.resize(nodes.size(), 0);
@@ -278,6 +280,22 @@ class Gatherer {
   }
 
   const std::array<double, 3>& origin() const { return origin_; }
+
+  /// Of each frame from `first` to `last` but the first: whether anything that the numbers follow is another than in the one before
+  /// (Instant::stamp). No shape is made for it, and every thread does some of the frames.
+  std::vector<char> moved(std::int64_t first, std::int64_t last) const {
+    std::vector<char> out(std::size_t(std::max<std::int64_t>(last - first, 0)), 0);
+    constexpr std::size_t kStretch = 32;
+    each((out.size() + kStretch - 1) / kStretch, threads_, [&](std::size_t k) {
+      Gatherer watch(*this, Watching{});
+      std::size_t before = watch.at(first + std::int64_t(k * kStretch)).stamp;
+      for (std::size_t i = k * kStretch; i < std::min((k + 1) * kStretch, out.size()); ++i) {
+        const std::size_t now = watch.at(first + std::int64_t(i) + 1).stamp;
+        out[i] = now != before, before = now;
+      }
+    });
+    return out;
+  }
 
   /// Of all that the rays and their numbers read of an instant that `at` gave, the data itself; a node by its place among its own kind,
   /// so that others about it may come and go. Not of its eye, and not of how bright its lamps are, which `much` holds. Each struct is
@@ -440,6 +458,12 @@ class Gatherer {
   }
 
  private:
+  struct Watching {};
+  /// Another that only watches, about the same origin.
+  Gatherer(const Gatherer& of, Watching)
+      : package_(of.package_), evaluator_(of.evaluator_), e_(of.e_), threads_(1), blobs_(of.blobs_), watching_(true), aspect_(of.aspect_), placed_(of.placed_), origin_(of.origin_),
+        surfaces_(of.surfaces_), lights_(of.lights_), lamps_(of.lamps_), shines_(of.shines_), strong_(of.strong_), bounding_(of.bounding_) {}
+
   Move move(const Mat4& m) const {
     Move out;
     for (std::size_t r = 0; r < 3; ++r) {
@@ -562,9 +586,17 @@ class Gatherer {
     return mix(light(s[k - 1].second), light(s[k].second), float((at - double(s[k - 1].first)) / double(s[k].first - s[k - 1].first)));
   }
 
+  /// While frames are only watched (moved), a shape without points in place of each: another than the one before where `follows` is.
+  Shape* watched(std::uint32_t i, std::vector<double> follows) {
+    Watched& w = watched_[i];
+    if (w.follows != follows) w.follows = std::move(follows), w.odd = !w.odd;
+    return &w.shapes[w.odd];
+  }
+
   Shape* mesh(std::uint32_t i, const NodePrep& p, const EvaluatedNode& n) {
     const auto key = std::pair{p.geometry.resource, p.color_by ? i : ~0u};
     const auto scale = scale_now(p, n);
+    if (watching_) return watched(i, scale);
     if (const auto it = meshes_.find(key); it != meshes_.end() && it->second.first == scale) return it->second.second;
     auto shape = std::make_unique<Shape>();
     const S::MeshData& m = *p.mesh;
@@ -603,6 +635,7 @@ class Gatherer {
     std::vector<double> of{pose.along};
     of.insert(of.end(), pose.scale.begin(), pose.scale.end());
     if (pose.bent) of.insert(of.end(), pose.bent->begin(), pose.bent->end());
+    if (watching_) return watched(i, std::move(of));
     Shape*& held = posed_[{i, ir::blake3({reinterpret_cast<const std::uint8_t*>(of.data()), of.size() * sizeof(double)})}];
     if (!held) shapes_.push_back(std::make_unique<Shape>()), held = shapes_.back().get();
     pose.shape = held;
@@ -671,6 +704,7 @@ class Gatherer {
     if (p.color_by && p.color_by->formula) inputs.push_back(FrameGrid::seconds(now.time));
     const auto scale = scale_now(p, now.nodes[i]);
     inputs.insert(inputs.end(), scale.begin(), scale.end());
+    if (watching_) return watched(i, std::move(inputs));
     auto& [before, shape] = formulas_[i];
     if (shape && before == inputs) return shape;
     before = std::move(inputs);
@@ -730,6 +764,7 @@ class Gatherer {
       const float grey = luminance(to_light(out.color));
       out.color = {grey, grey, grey}, out.glow = {}, out.metal = 0;
     }
+    if (watching_) return out;
     auto& pressed = pressed_[i];
     if (pressed.size() != p.maps.size()) {
       pressed.clear();
@@ -882,6 +917,13 @@ class Gatherer {
   const SceneEvaluator::Impl& e_;
   unsigned threads_;
   const ir::Blobs* blobs_;
+  bool watching_ = false;
+  struct Watched {
+    std::vector<double> follows;
+    bool odd = false;
+    std::array<Shape, 2> shapes;
+  };
+  std::map<std::uint32_t, Watched> watched_;
   double aspect_ = 16. / 9;
   bool placed_ = false;
   std::array<double, 3> origin_{};
@@ -1828,13 +1870,11 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
   };
   const auto whole = [&] {  // where the numbers change, every frame says whether anything has moved since the one before
     if (out.frames.size() > 1) {
-      std::size_t before = gather.at(out.frames.front()).stamp;
+      const std::vector<char> moved = gather.moved(out.frames.front(), out.frames.back());
       for (std::int64_t f = out.frames.front() + 1, from = f - 1; f <= out.frames.back(); ++f) {
-        const std::size_t now = gather.at(f).stamp;
-        if (now != before) from = f;
+        if (moved[std::size_t(f - out.frames.front() - 1)]) from = f;
         else if (!out.rests.empty() && out.rests.back()[0] == from) out.rests.back()[1] = f;
         else out.rests.push_back({from, f});
-        before = now;
       }
       took(times.gathered);
     }

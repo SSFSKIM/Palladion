@@ -356,7 +356,7 @@ TEST(Lights, WhatWasMeasuredIsKeptByWhatWasRead) {
     if (of.more) of.more(s, floor, thing, sun);
     auto b = build(s);
     EXPECT_TRUE(b) << (b ? "" : refusal(s));
-    return std::move(b).value_or(ir::BuiltPackage{}).file;
+    return b ? b->file : std::vector<std::uint8_t>{};
   };
   const auto read = [](const std::vector<std::uint8_t>& file) {
     ir::Diagnostics d;
@@ -445,7 +445,11 @@ TEST(Lights, WhatWasMeasuredIsKeptByWhatWasRead) {
 TEST(Lights, WhatWasMeasuredGoesWhereThereIsNoRoom) {
   KeptSentLight kept(1000);
   const auto of = [](int k) { return ir::blake3(std::array{std::uint8_t(k)}); };
-  const auto result = std::make_shared<const SentLight>(SentLight{.numbers = std::vector<SentLight::Place>(10)});
+  const auto result = [] {
+    SentLight of;
+    of.numbers.resize(10);
+    return std::make_shared<const SentLight>(of);
+  }();
   for (int k = 0; k < 4; ++k) kept.keep(of(k), {-1, result});
   EXPECT_FALSE(kept.find(of(0)));
   EXPECT_TRUE(kept.find(of(3)));
