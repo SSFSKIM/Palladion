@@ -107,6 +107,15 @@ std::int64_t ShaderPlan::place(std::uint32_t node) const {
   return at == shaders.end() ? -1 : at - shaders.begin();
 }
 
+std::array<std::uint32_t, 2> ShaderPlan::words(std::uint32_t node, std::uint32_t value) const {
+  std::uint32_t at = 0;
+  for (const ShaderPrep::Value& v : shaders[std::size_t(place(node))].values) {
+    if (v.node == value) return {at, v.size};
+    at += v.size;
+  }
+  return {at, 0};
+}
+
 std::shared_ptr<const FieldSample> FieldPrep::sample(std::uint32_t column, std::uint32_t k) const {
   if (!rows->sampled(column)) k = 0;
   {

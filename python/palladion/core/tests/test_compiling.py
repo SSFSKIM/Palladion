@@ -23,6 +23,7 @@ from palladion.core.footage import Footage
 from palladion.core.shaders import Shader, ShaderValue
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
+from palladion.mobject.bending import OfCopy
 from palladion.mobject.own_time import Word
 from palladion.mobject.world import Glass
 from palladion.timeline.trails import TraceNode
@@ -185,7 +186,7 @@ def one_of(cls: type) -> N.Node:
         N.FormLight: lambda: N.FormLight(N.FormLamp(), N.StopList()),
         Table: lambda: a_table(), SampledField: lambda: a_field(), Footage: lambda: Footage(clip="gen/clip"),
         Word: lambda: Word(Group(), "speed"),
-        Copies: lambda: Copies(Table(1)),
+        Copies: lambda: Copies(Table(1)), OfCopy: lambda: OfCopy(Copies(Table(1)), (0, 0, 1)),
         ShaderValue: lambda: ShaderValue("tint", 0, 3), FrameFinish: lambda: FrameFinish(),
         Shader: lambda: Shader((("a.slang", "struct A {}"),), "A", textures={"grain": np.zeros((2, 3, 4), np.uint8)}, size=(4, 4)),
     }

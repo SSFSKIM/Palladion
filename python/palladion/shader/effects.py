@@ -318,7 +318,8 @@ class ShaderMaterial(_Shader):
 
     It is the whole look: a surface that wears one takes no `color_by=`, no image, no `roughness=`. A `color=` beside it is the
     one colour that the light it throws back onto its neighbours has; left out, that is the mean of the material's colours.
-    The surface keeps its shape and its shadow, and is opaque.
+    The surface keeps its shape. It is opaque unless the material says otherwise (`.withOpacity(share)`) or the surface has an
+    `opacity` below 1. One whose material can let light through throws no shadow.
 
     An IPaintedSurface in its place answers the light itself: it is told how much arrives at each point, and says what the
     picture shows there. `lamps=` names those that it is told of apart, suns, rectangles and balls, one or a list of up to four:

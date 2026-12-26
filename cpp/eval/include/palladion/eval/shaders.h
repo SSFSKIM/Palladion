@@ -31,12 +31,15 @@ std::vector<std::uint32_t> fields_of(const schema::Composition& composition, std
 
 /// Whether a surface wears a shader of this point (Surface.shader).
 constexpr bool on_surface(schema::ShaderPoint p) { return p == schema::ShaderPoint::SurfaceMaterial || p == schema::ShaderPoint::PaintedSurface; }
+/// The ShaderValue nodes that give Shader node `node` its fields' numbers, ascending; none of a node that is no Shader.
+std::vector<std::uint32_t> values_of(const schema::Composition& composition, std::uint32_t node);
 /// The Light nodes that Shader node `node` names (Shader.lamps), in its order.
 std::vector<std::uint32_t> lamps_of(const schema::Composition& composition, std::uint32_t node);
 
 /// What an ISurfaceMaterial's or an IPaintedSurface's `reads` asks for (shaders/package/palladion/shader.slang, kReads*).
 enum MaterialReads : std::uint32_t { kReadsUv = 1, kReadsUv2 = 2, kReadsColor = 4, kReadsValue = 8 };
-/// And in BakedShader.reads what of the light a painted surface's code looks at.
+/// In BakedShader.reads there is 16 too, of code that looks at the point's ownX or ownY (material_points.slang, kReadsOwnWays);
+/// and what of the light a painted surface's code looks at.
 enum ArrivingUses : std::uint32_t { kUsesTogether = 1u << 16, kUsesOpen = 1u << 17, kUsesAround = 1u << 18, kUsesRest = 1u << 19, kUsesHighlight = 1u << 20, kUsesUnshaded = 1u << 21, kUsesShine = 1u << 22 };
 /// And there, of either kind: its code can return an opacity below 1 (Material.withOpacity).
 inline constexpr std::uint32_t kLetsThrough = 1u << 24;

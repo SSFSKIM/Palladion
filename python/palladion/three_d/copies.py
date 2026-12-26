@@ -7,6 +7,8 @@ import numpy as np
 from palladion.core import Copies as CopiesNode
 from palladion.core import Group
 from palladion.expr import call_site
+from palladion.mobject import bending
+from palladion.mobject.collection import Group as Collection
 from palladion.mobject.frame import add
 from palladion.mobject.handle import Mobject, is_view
 from palladion.mobject.membership import to_scene
@@ -39,10 +41,20 @@ class Copy:
         self._copies, self._number = copies, number
 
     def get_center(self) -> np.ndarray:
-        """Where its row puts the thing's origin, at each moment."""
+        """Where its row puts the thing's origin, at each moment, and what bends the copies, if that was said before."""
+        return self._place(bending.within(vars(self._copies).get("_real", self._copies)))
+
+    def _place(self, bent: bool = True) -> np.ndarray:
+        """`bent`: also where a line that is yet to come will have it bent."""
         copies = self._copies if is_view(self._copies) else self._copies.live
-        row = copies.rows[self._number]
-        at = np.array([list(row.place) if "place" in copies.rows.columns() else [0.0] * 3], dtype=object)
+        row, real = copies.rows[self._number], vars(copies).get("_real", copies)
+        place = list(row.place) if "place" in copies.rows.columns() else [0.0] * 3
+        if bent:
+            one = bending.OfCopy(real.node, place)
+            place = [one.read("translation", k) for k in range(3)]
+        else:
+            real.node.__dict__.setdefault("read_before_bent", call_site())
+        at = np.array([place], dtype=object)
         (a, off), = to_scene(copies, copies._member_groups(None, [(at, (None, None, None))]))
         return point([a[0][k] if off[k] is None else add(a[0][k], off[k]) for k in range(3)])
 
@@ -93,7 +105,7 @@ class Copies(Owner):
                     "Give the rows which=, whole numbers from 0.")
         self.rows = rows
         node = CopiesNode(rows.table, key=key, type_name="Copies", **{name: name for name in _WORDS if name in names})
-        super().__init__(node, *(m if m.node is not None else _One(Group(type_name="Thing"), m) for m in things))
+        super().__init__(node, *(m if m.node is not None and not isinstance(m, Collection) else _One(Group(type_name="Thing"), m) for m in things))
 
     def __getitem__(self, number) -> Copy:
         self.rows._row(number)

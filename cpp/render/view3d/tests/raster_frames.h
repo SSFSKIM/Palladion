@@ -24,6 +24,8 @@
 #include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/regions/composite.h"
 #include "palladion/render/regions/counters.h"
+#include "palladion/render/shapes/shapes.h"
+#include "palladion/render/view3d/bodies.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/raster_outputs.h"
 #include "palladion/render/view3d/surfaces.h"
@@ -101,8 +103,10 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool ras
   register_today_kinds(r);
   exprnodes::register_kind(r);
   exprnodes::register_tape(r);
+  shapes::register_kind(r), shapes::register_shapes(r);
   register_engine_forms(r);
   register_graph_tuning(r);
+  register_bodies(r);
   register_view3d(r, ViewStorage::Stored, CountLinks::Granted, TileResolve::PerFrame, true, Layers::TileMemory);
   if (both_sorts) register_other_tail_sort(r);
   regions::register_composite(r);
@@ -452,10 +456,13 @@ inline void build_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnap
   if (ask.two_views) producers.shutter = std::make_shared<const ShutterData>(producers.view, ask.wide, bool(ask.finish));
   TodayRoots roots{{kind_of(ask.form)}, false, ask.ids, ask.two_views};
   roots.lit = ask.lit;
+  roots.bodies = [&](GraphBuilder& b, std::uint32_t step) { return add_bodies(b, *desc, step); };
   if (ask.two_views && ask.wide && shutter_draws(*desc, ask.width, ask.height)) roots.wide = {ask.width + 2 * producers.shutter->margin, ask.height + 2 * producers.shutter->margin};
   f.built = build_today(*desc, *reg, roots, {}, kept, drawn ? &*drawn : nullptr, {}, nullptr, ask.finish);
   ASSERT_TRUE(f.built.graph) << f.built.errors.at(0).message;
   producers.expressions = exprnodes::FrameData::make(*desc, exprnodes::Package::open(resources, exprnodes::surfaces_of({&desc, 1})));
+  const scene::Scene3* scene = desc->scene3.get();
+  if (auto samples = scene ? shapes::Residents::of(store, {&scene, 1}, resources, meshes.blobs, false) : nullptr) producers.shapes = shapes::FrameData::make(*scene, std::move(samples));
   f.data = std::make_shared<const regions::FrameContext>(desc, *settings, resources, producers);
   learn_edges(d, ask, *f.preset, f.capacities);
 }

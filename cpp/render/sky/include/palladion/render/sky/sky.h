@@ -15,7 +15,7 @@
 //   const Lit lit = Lit::of(description, preset, bytes);  // throws std::invalid_argument for one that cannot be drawn
 //   roots.around = [&](GraphBuilder& b, NodeRef surfaces, std::uint32_t step, bool whole, float opacity, bool nearest, const FirstView* first) { return lit.add(b, surfaces, step, whole, opacity, nearest, first); };
 //   ... build the graph, make the frame's data, then
-//   described.others = lit.contexts(graph, view, resources, formulas, rows, kept);
+//   described.others = lit.contexts(graph, view, resources, formulas, rows, samples, kept);
 //
 // The kinds are Vulkan's alone, on a device with rays.
 #pragma once
@@ -35,6 +35,7 @@
 #include "palladion/graph/today.h"
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/regions/context.h"
+#include "palladion/render/shapes/shapes.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/description.h"
 
@@ -103,7 +104,7 @@ class Lit {
   /// `formulas`: the scene's, for the key views' own surfaces; `rows`: the values of the frame's tables, the key views' among them, or none. `kept`: the key views' data by what they are of, for frames near one another to share.
   using Contexts = std::map<ir::Hash, std::shared_ptr<const regions::FrameContext>>;
   Contexts contexts(const graph::Graph&, const std::shared_ptr<const view3d::FrameData>& view, const regions::ResourceFn&,
-                    const std::shared_ptr<const exprnodes::Package>& formulas, const std::shared_ptr<const rows::FrameData>& rows, KeptViews&) const;
+                    const std::shared_ptr<const exprnodes::Package>& formulas, const std::shared_ptr<const rows::FrameData>& rows, const std::shared_ptr<const shapes::Residents>& samples, KeptViews&) const;
 
  private:
   struct Key {

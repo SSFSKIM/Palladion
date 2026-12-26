@@ -27,7 +27,8 @@ struct Draw {
     uint firstStep;   // its first Step
     Chunk chunk;      // the first one's, with all its triangles
     uint chunks;      // each copy's
-    uint own[4];      // of the first row, words in `values`: its colour, metalness, roughness, emission; kNone: it is the look's
+    uint own[5];      // of the first row, words in `values`: its colour, metalness, roughness, emission, opacity; kNone: it is the look's
+    uint params, paramCount;  // what its shader is called with by the row, among the Params
     Look look;
 };
 struct Step {
@@ -44,8 +45,12 @@ struct Head {
     uint firstChunk[5];
     float2 reach;             // how far past the frame's edge something is still asked for, times half its size
     uint chunksAt, placesAt;  // words from the start of the product
-    uint pad0, pad1;
+    uint ownAt, ownStride;    // likewise, for each place where ownStride is not 0: its draw, then its values of that one's Params
+    uint paramsAt;            // words from here
+    uint pad[3];
 };
+struct Param { uint at, width; };  // a number of the first row, a word in the draw's `values`; and the words to the next row's
+static const uint kShown = 16;     // the word of the product that says how many places there are
 struct Push {
     Draw* draws;
     Head* head;     // then the steps, at 16 bytes' places
@@ -55,6 +60,7 @@ struct Push {
 };
 [[vk::push_constant]] ConstantBuffer<Push> gPush;
 Step* steps() { return (Step*)(gPush.head + 1); }
+Param* params() { return (Param*)((uint*)gPush.head + gPush.head->paramsAt); }
 uint* sums() { return gPush.scratch + 2 * gPush.head->units; }
 uint* blocks() { return gPush.scratch + 4 * gPush.head->units; }
 uint* before() { return blocks() + 2 * kBlock; }
@@ -77,9 +83,13 @@ void rowOf(Draw d, uint step, uint row, out float4 r[3]) {
 // next frame, and is not drawn before.
 bool looked(Draw d, uint row) {
     bool all = true;
-    for (uint k = 0; k < 4; ++k)
+    for (uint k = 0; k < 5; ++k)
         for (uint j = 0; d.own[k] != kNone && j < (k % 3 == 0 ? 3 : 1); ++j)
             all = all && (asuint(d.values[d.own[k] + (k % 3 == 0 ? 3 * row + j : row)]) & 0x7F800000u) != 0x7F800000u;
+    for (uint k = 0; k < d.paramCount; ++k) {
+        const Param p = params()[d.params + k];
+        all = all && (asuint(d.values[p.at + p.width * row]) & 0x7F800000u) != 0x7F800000u;
+    }
     return all;
 }
 
@@ -231,7 +241,16 @@ void copiesWrite(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
         }
         if (d.own[1] != kNone) look.params[0] = d.values[d.own[1] + row];
         if (d.own[2] != kNone) look.emission[3] = d.values[d.own[2] + row];
+        if (d.own[4] != kNone) look.base[3] *= saturate(d.values[d.own[4] + row]);
         ((Look*)(gPush.out + head.looksAt))[place] = look;
+    }
+    if (head.ownStride != 0) {
+        uint* own = gPush.out + head.ownAt + place * head.ownStride;
+        own[0] = d.chunk.draw;
+        for (uint k = 0; k < d.paramCount; ++k) {
+            const Param p = params()[d.params + k];
+            own[1 + k] = asuint(d.values[p.at + p.width * row]);
+        }
     }
     Chunk* chunks = (Chunk*)(gPush.out + head.chunksAt);
     const uint first = head.firstChunk[d.kind] + before()[2 * unit + 1] - before()[2 * head.firstUnit[d.kind] + 1] + rank * d.chunks;
@@ -252,4 +271,5 @@ void copiesArguments() {
         const uint chunks = before()[2 * head.firstUnit[k + 1] + 1] - before()[2 * head.firstUnit[k] + 1];
         gPush.out[4 * k] = 3 * (chunks << head.bits), gPush.out[4 * k + 1] = 1, gPush.out[4 * k + 2] = 0, gPush.out[4 * k + 3] = 0;
     }
+    gPush.out[kShown] = before()[2 * head.units];
 }

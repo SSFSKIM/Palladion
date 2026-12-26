@@ -88,11 +88,16 @@ class Check {
         if (!s || (s->point() != P::FrameEffect && s->point() != P::FrameFilter))
           add(ir::code("SHADER_INVALID"), of, "the scene's effect " + std::to_string(k) + " is " + name_of(comp_, of) +
                                                   (s ? s->point() == P::DataTexel ? ", which makes a texture; an effect is a FrameEffect or a FrameFilter"
+                                                                                   : s->point() == P::AlongRay ? ", which draws in space; an effect is a FrameEffect or a FrameFilter"
                                                                                    : ", which is a surface's material; an effect is a FrameEffect or a FrameFilter"
                                                      : ", which is no Shader"));
       }
     for (std::uint32_t i = 0; i < nodes_.size(); ++i)
       if (const S::Surface* s = nodes_.Get(i)->kind_as_Surface(); s && s->shader() != kNoNode) surface(i, *s);
+      else if (const S::Density* a = nodes_.Get(i)->kind_as_Density(); a && a->kind() == S::DensityKind::Shader) {
+        const S::Shader* of = a->shader() < nodes_.size() ? nodes_.Get(a->shader())->kind_as_Shader() : nullptr;
+        if (!of || of->point() != P::AlongRay) wrong(i, "is drawn by " + name_of(comp_, a->shader()) + (of ? ", whose type is no IAlongRay" : ", which is no Shader"));
+      }
     if (ok_) cycles();
     return ok_;
   }
@@ -367,6 +372,15 @@ std::vector<std::uint32_t> shaders_in_use(const S::Composition& comp) {
   for (const S::Node* n : *comp.nodes())
     if (const std::uint32_t shader = material_of(*n); shader != kNoNode) from.push_back(shader);
   return led_to(comp, from);
+}
+
+std::vector<std::uint32_t> values_of(const S::Composition& comp, std::uint32_t node) {
+  std::vector<std::uint32_t> out;
+  const auto& nodes = *comp.nodes();
+  if (node >= nodes.size() || !nodes.Get(node)->kind_as_Shader()) return out;
+  for (std::uint32_t i = node + 1; i < nodes.size(); ++i)  // parents precede children
+    if (nodes.Get(i)->parent() == std::int32_t(node) && nodes.Get(i)->kind_as_ShaderValue()) out.push_back(i);
+  return out;
 }
 
 std::vector<std::uint32_t> lamps_of(const S::Composition& comp, std::uint32_t node) {

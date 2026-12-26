@@ -1,0 +1,27 @@
+// How a mesh's posed points lie in a product of the form posed.points.v1: a step after another, and at each, per vertex,
+// first its place and its normal as six floats, as every mesh is read, and after those of all vertices the number that the
+// colour follows, where it follows one, and then of a bent one that a shader asks where a point is at rest that place, three
+// floats a vertex. The triangles are the mesh's own, and lie beside it (faces.h).
+#pragma once
+#include <cstdint>
+
+namespace palladion::render::shapes {
+
+inline constexpr char kKind[] = "engine.shapes";  // who writes them of samples
+
+struct PosedLayout {
+  std::uint32_t steps = 0;     // the mesh's own; 0: there is none
+  std::uint32_t vertices = 0;  // at each
+  bool valued = false;
+  bool rested = false;
+
+  static constexpr std::uint64_t kVertex = 24;
+  constexpr std::uint64_t step_bytes() const { return (vertices * (kVertex + (valued ? 4 : 0) + (rested ? 12 : 0)) + 15) / 16 * 16; }
+  constexpr std::uint64_t vertices_at(std::uint32_t step) const { return step * step_bytes(); }
+  constexpr std::uint32_t values_at() const { return valued ? 6 * vertices : 0; }  // in words from a step's vertices
+  constexpr std::uint32_t rest_at() const { return rested ? (valued ? 7 : 6) * vertices : 0; }  // likewise
+  constexpr std::uint64_t bytes() const { return steps * step_bytes(); }
+  bool operator==(const PosedLayout&) const = default;
+};
+
+}  // namespace palladion::render::shapes

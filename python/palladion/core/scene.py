@@ -37,7 +37,7 @@ from . import meshes
 from . import nodes as N
 from . import fields as grids
 from . import footage
-from . import shaders, tables
+from . import shaders, shapes, tables
 from . import timing as T
 from .invocation import scene_script
 
@@ -687,7 +687,11 @@ class Scene:
         screen then and no other (`core/reach.py`)."""
         if self._broken:
             raise RuntimeError(f"the scene is unusable: {self._broken}")
-        return _Emitter(self, at).emit()
+        made = _Emitter(self, at)
+        wire = made.emit()
+        if made.reads_blobs and made._fonts != made.fonts:  # its nodes named files by their places among those of the fonts, too
+            wire = _Emitter(self, at, fonts=made._fonts).emit()
+        return wire
 
     def intervals(self) -> tuple[T.Interval, ...]:
         """The scene's intervals in wire order: element i is interval i of the timing table
@@ -892,7 +896,7 @@ WRITTEN_CHECKS: list = []
 
 
 class _Emitter:
-    def __init__(self, scene: Scene, at=None):
+    def __init__(self, scene: Scene, at=None, fonts=()):
         self.s, self.at = scene, at
         self.only = None  # what the frame `at` needs (`core/reach.py`), where the wire is that frame's alone
         self.b = builder(1 << 20)
@@ -907,6 +911,7 @@ class _Emitter:
         self._mesh_index: dict[tuple, int] = {}
         self._strings: dict[str, int] = {}
         self._fonts: set[bytes] = set()  # the digests of the font files the styles name
+        self.fonts, self.reads_blobs = frozenset(fonts), False  # what they are taken to be, and whether a node named a blob by that
         self._footage: dict[bytes, int] = {}  # the videos' files its Footages name, with their sizes
         # Equal tables are written once and shared (a buffer may be a DAG): most
         # nodes repeat the same constants, provenance lines and property lists.
@@ -1162,7 +1167,9 @@ class _Emitter:
             members = {name: getattr(n, name) for name in N.LAYOUT_TABLES[n.TABLE]}
             return n.KIND, self.layout_table(n.TABLE, members)
         if isinstance(n, N.Surface):
-            if n.mesh is None:
+            if n.shape is not None:
+                st, src = shapes.write(self, n)
+            elif n.mesh is None:
                 idx = [self.expr_index(e) for e in n.components[:3]]
                 fb.ParametricSurfaceStart(b)
                 for add, v in zip((fb.ParametricSurfaceAddX, fb.ParametricSurfaceAddY, fb.ParametricSurfaceAddZ), idx):
@@ -1179,7 +1186,7 @@ class _Emitter:
                 by_normal = [m for m in n.maps if m.kind == "normal"]
                 laid = n.maps or n.shader is not None
                 skin = (n.uvs, n.uvs2, n.tangents if by_normal or n.shader is not None else None) if laid else (None, None, None)
-                skin += (n.values if n.color_by is not None and n.color_by.value == "vertex" else None,
+                skin += (n.values if n.shader is not None or n.color_by is not None and n.color_by.value == "vertex" else None,
                          None if n.colors is None else n.colors.astype(np.float32))
                 made = bool(by_normal and n.tangents is None and (n.uvs, n.uvs2)[by_normal[0].uv_set] is not None)
                 # of arrays that the scene's nodes keep alive
@@ -1228,10 +1235,21 @@ class _Emitter:
                 fb.SurfaceLinesAddOpacity(b, n.lines.opacity)
                 fb.SurfaceLinesAddWidth(b, n.lines.width)
                 lines = fb.SurfaceLinesEnd(b)
+            bend = self.expr_ref(n.bend) if n.bend else None
+            around = None
+            if n.closed and not n.double_sided and n.closed_box:
+                fb.SurfaceStartClosedBoxVector(b, 6)
+                for v in reversed(n.closed_box):
+                    b.PrependFloat64(float(v))
+                around = b.EndVector()
             fb.SurfaceStart(b)
             fb.SurfaceAddSourceType(b, st)
             fb.SurfaceAddSource(b, src)
             fb.SurfaceAddDoubleSided(b, n.double_sided)
+            if n.closed and not n.double_sided:
+                fb.SurfaceAddClosed(b, True)
+                if around is not None:
+                    fb.SurfaceAddClosedBox(b, around)
             if by is not None:
                 fb.SurfaceAddColorBy(b, by)
             if lines is not None:
@@ -1244,6 +1262,8 @@ class _Emitter:
                     fb.SurfaceAddCut(b, n.cut)
             if n.shader is not None:
                 fb.SurfaceAddShader(b, self.node_index[id(n.shader)])
+            if bend is not None:
+                fb.SurfaceAddBend(b, bend)
             return fb.NodeKind.Surface, fb.SurfaceEnd(b)
         if isinstance(n, N.Camera):
             fb.CameraStart(b)
@@ -1283,7 +1303,15 @@ class _Emitter:
             fb.TrackerStart(b)
             return fb.NodeKind.Tracker, fb.TrackerEnd(b)
         if isinstance(n, N.Density):
+            if n.shader is not None and id(n.shader) not in self.node_index:
+                raise SceneInvalid(self._absent("the shader of a thing in space", n.shader), n.site)
             fb.DensityStart(b)
+            if n.shader is not None:
+                fb.DensityAddShader(b, self.node_index[id(n.shader)])
+                fb.DensityAddDetail(b, n.detail)
+                if n.box is not None:
+                    fb.DensityAddLow(b, fb.CreateVec3(b, *n.box[0]))
+                    fb.DensityAddHigh(b, fb.CreateVec3(b, *n.box[1]))
             fb.DensityAddKind(b, n.density_kind)
             fb.DensityAddCovers(b, n.covers)
             if n.core is not None:
@@ -1388,6 +1416,8 @@ class _Emitter:
         fb.ColorByAddValue(b, getattr(fb.SurfaceValue, c.value.capitalize()))
         if formula is not None:
             fb.ColorByAddFormula(b, formula)
+        if n.shape is not None and c.value == "vertex":
+            fb.ColorByAddOf(b, n.shape.names.index(n.shape_value))
         fb.ColorByAddPalette(b, palette)
         fb.ColorByAddInterpolation(b, fb.Interpolation.OkLab)
         if c.range is None:
@@ -1867,6 +1897,8 @@ class _Emitter:
         for lamp in s._lamps_to_write(order if only is None else None):
             self.node_index[id(lamp)] = len(order)
             order.append((lamp, 0))
+        self._shapes = {bytes.fromhex(m.digest): (m.size, "shape") for n, _ in order if getattr(n, "shape", None) is not None and isinstance(n, N.Surface)
+                        for m in n.shape.samples}
         self.nodes = [n for n, _ in order]  # holds the lamps too, so that no other object takes one's id
         # The tracks, grouped before the nodes are written: a StepTrail names its holder's track by
         # its index among them (sorted by node, then property). Written after the nodes, as before.
@@ -2100,6 +2132,12 @@ class _Emitter:
         b.Finish(fb.ScenePackageEnd(b), file_identifier=b"PLIR")
         return container.write_wire(bytes(b.Output()), self.resources)
 
+    def blob_of(self, digest: str) -> int:
+        """The place of a blob of the scene's in the package's table, which is ordered by the digests of all there are."""
+        if not self.reads_blobs:
+            self.reads_blobs, self._places = True, {d: k for k, d in enumerate(sorted({*self.fonts, *self._footage, *self._shapes, *self.s._blobs}))}
+        return self._places[bytes.fromhex(digest)]
+
     def clip_file(self, digest: bytes, media: ClipMedia | None) -> int:
         """A ClipFile: the blob, and what its file is."""
         b = self.b
@@ -2119,13 +2157,13 @@ class _Emitter:
         return fb.ClipFileEnd(b)
 
     def _blob_table(self) -> dict[bytes, tuple[int, str]]:
-        """The scene's blobs, its texts' font files and its videos', which are bytes the package reads like any other."""
+        """The scene's blobs, its shapes' samples, and its texts' font files and its videos', which are bytes the package reads like any other."""
         if not self._fonts and not self._footage:
-            return self.s._blobs
+            return {**self._shapes, **self.s._blobs}
         from palladion import files
 
         return {**{d: (files.size(d.hex()), "font") for d in self._fonts},
-                **{d: (size, "footage") for d, size in self._footage.items()}, **self.s._blobs}
+                **{d: (size, "footage") for d, size in self._footage.items()}, **self._shapes, **self.s._blobs}
 
     def track(self, node: int, pid: int, clips: list[N.Clip]) -> int:
         b = self.b

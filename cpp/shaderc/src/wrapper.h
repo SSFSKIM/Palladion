@@ -11,7 +11,7 @@ namespace palladion::shaderc {
 /// The values of schema::ShaderFieldType, ShaderPoint and TexelFormat (cpp/ir/schema/package.fbs), which the build job
 /// asserts are these.
 enum FieldType : std::uint8_t { kFloat, kInt, kUint, kBool, kTexture, kTextureUint, kSampler, kField1, kField2, kField3 };
-enum Point : std::uint8_t { kDataTexel, kFrameEffect, kFrameFilter, kMaterial, kPainted };
+enum Point : std::uint8_t { kDataTexel, kFrameEffect, kFrameFilter, kMaterial, kPainted, kAlongRay = 6 };
 constexpr bool on_surface(std::uint8_t point) { return point == kMaterial || point == kPainted; }
 enum Format : std::uint8_t { kHalf, kHalf2, kHalf4, kFloat1, kFloat2, kFloat4, kUint1, kUint2, kUint4 };
 
@@ -28,6 +28,11 @@ enum Format : std::uint8_t { kHalf, kHalf2, kHalf4, kFloat1, kFloat2, kFloat4, k
 /// A surface's shader runs in one of two kernels. The one that is shipped shades points of many surfaces at once, whose values
 /// and handles, those of its textures too, are in memory (material_points.slang). The one that is examined shades one point,
 /// whose numbers it is pushed (kPointParts, and of a painted surface kArrivingParts), and runs on no GPU.
+///
+/// Something in space too runs in one of two. The one that is shipped walks through it for the lines of sight of a tile
+/// (space_rays.slang): it is pushed the addresses of what it is handed and of its records, the values', with the handles of the
+/// samplers and the grids, the picture's handle and those of its textures. The one that is examined is asked for one ray, which
+/// it is pushed (RayWord).
 ///
 /// A field that is numbers on a grid is given in words, which follow those of the numbers (scene::field_words), and four
 /// textures, whose handles stand with the samplers': the package holds them, so a frame knows them before it is recorded.
@@ -48,21 +53,26 @@ constexpr struct {
   std::uint32_t size;
   bool amount = false;
 } kLampParts[] = {{"arrives", 3, true}, {"facing", 3, true}, {"light", 3}, {"toLamp", 3}}, kArrivingParts[] = {{"together", 3, true}, {"open", 3, true}, {"around", 3}, {"rest", 3}, {"highlight", 3}, {"unshaded", 3}, {"shine", 3, true}};
-/// Of `reads` in what is baked: the bit of the first of kArrivingParts, set where the code looks at it (eval::ArrivingUses).
+/// Of `reads` in what is baked: that the code looks at ownX or ownY, which a point has beside the rest then
+/// (material_points.slang, kReadsOwnWays).
+constexpr std::uint32_t kReadsOwnWays = 16;
+/// And the bit of the first of kArrivingParts, set where the code looks at it (eval::ArrivingUses).
 constexpr std::uint32_t kUsesFrom = 16;
 /// And past room for more of those: set where the code can give an opacity.
 constexpr std::uint32_t kLetsThrough = 1u << 24;
 constexpr std::uint32_t kLampWords = 12, kArrivingWords = kMostLamps * kLampWords + 21;
 /// Where parts begin among a point's words; then a word with a 1 where the kernel is to store what the shader reads, and one that is
 /// always 1, which only code that can give an opacity looks at.
-enum PointWord : std::uint32_t { kPointFront = 33, kPointUv = 34, kPointUv2 = 40, kPointColor = 46, kPointValue = 50, kPointTangent = 51, kPointBase = 55, kPointFrame = 58, kPointAsks = 59, kPointOne = 60, kPointWords = 61 };
+enum PointWord : std::uint32_t { kPointOwnX = 12, kPointNormal = 18, kPointFront = 33, kPointUv = 34, kPointUv2 = 40, kPointColor = 46, kPointValue = 50, kPointTangent = 51, kPointBase = 55, kPointFrame = 58, kPointAsks = 59, kPointOne = 60, kPointWords = 61 };
+
+enum RayWord : std::uint32_t { kRayFrom = 0, kRayTowards = 3, kRayNear = 6, kRayFar, kRayWidth, kRaySpread, kRayOpening, kRaySharp, kRayFirst, kRaySeed, kRayAsks, kRayWords };  // kRayAsks: 1 where the kernel is to say whether it is asked once
 
 struct Block {
-  bool repeats = false, surface = false, painted = false;
+  bool repeats = false, surface = false, painted = false, space = false;
   std::uint32_t words = 0;    // of numbers, with one unused where their count is odd
   std::uint32_t handles = 0, textures = 0;  // the textures among them that a frame may have made
   bool far = false;
-  std::uint32_t wrapper_words() const { return painted ? kPointWords + kArrivingWords : surface ? kPointWords : repeats ? kRepeatWords : 8; }
+  std::uint32_t wrapper_words() const { return painted ? kPointWords + kArrivingWords : surface ? kPointWords : space ? kRayWords : repeats ? kRepeatWords : 8; }
   std::uint32_t wrapper_handles() const { return repeats ? 3 : 2; }
   std::uint32_t most_bytes() const { return 4 * (kPushedWords - wrapper_words() - 2 * wrapper_handles()); }
   std::uint32_t most_textures() const { return most_bytes() / 8 - 1; }  // beside an address
@@ -78,6 +88,7 @@ struct Kernel {
   std::string module_path, type_name;
   double frame_height = 0;
   bool repeats = false, sized = false;  // it is an IFramePasses or an IDataPasses; and an IPassSize
+  bool own_ways = false;  // of what is shipped: its points say ownX and ownY (kReadsOwnWays)
 };
 const char* kernel_name(Point point, Format format, bool repeats);
 constexpr const char* kEntry = "csPackage";

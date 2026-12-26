@@ -127,7 +127,8 @@ enum PropertyId : ushort {
   LensShift = 58,     // 2: of a Camera, by how much its lens moves the picture, in units of the frame. Base 0
   EdgeSoftness = 59,  // 1: of an Edge, how wide it is, in its user's units; of an EdgePlace, a share of that. Below 0 counts as 0
   Grain = 60,        // 1: how far a grain breaks up an Edge, or the ways between a gradient's colours, from 0 to 1
-  SampleTime = 61,    // 1: of a SampledField, the seconds along its samples, the first at 0. Unread where it has none. Of a
+  SampleTime = 61,    // 1: of a SampledField or a Surface of a SampledMesh, the seconds along its samples, the first at 0.
+                      // Unread where a field has none. Of a
                       // Footage, the seconds along it, its first frame at 0; stated nowhere, of one that is a generated
                       // clip's, its slot's own clock (table Footage)
   Strength = 62,      // 1: of a Density, how much of it there is (Density says of what). Base 1; below 0 counts as 0
@@ -820,6 +821,7 @@ enum ShaderPoint : ubyte {
                     // all of them, in several passes, which states no reach
   SurfaceMaterial = 3,  // ISurfaceMaterial: how each point of a surface scatters light and what it emits (Surface.shader)
   PaintedSurface = 4,   // IPaintedSurface: what each point of a surface shows, from how much light arrives there (likewise)
+  AlongRay = 6,         // IAlongRay: what a line of sight meets of something in space, light and cover (Density.shader)
 }
 
 /// What the texture of a DataTexel holds at each texel. Its Texel type is the one with as many components, of floats or
@@ -1116,7 +1118,33 @@ table ParametricSurface {
 /// A triangle mesh: a MeshData resource.
 table MeshResource { data:ResourceRef (id: 0); }
 
-union SurfaceSource { ParametricSurface, MeshResource }
+/// The points of a SampledMesh at one moment: a blob that holds a block of palladion/ir/shape_block.h, role "shape".
+table ShapeSample {
+  points:uint (id: 0);          // an index into ScenePackage.blobs
+  low:Vec3 (id: 1);             // the box round its places
+  high:Vec3 (id: 2);
+  fastest:Vec3 (id: 3);         // of Carried, no point goes faster along x, y and z here, units a second; absent: they stand
+}
+
+/// What a point does between two samples. Carried: it is a point of the thing itself, and goes along the curve that has
+/// both samples' places and their speeds. Mixed: the points are a grid's, through which the thing moves, so places are
+/// mixed evenly, and the speeds are the thing's own.
+enum ShapeBetween : ubyte { Carried = 0, Mixed = 1 }
+
+/// A mesh whose points are data over time: water, cloth, a skin, a simulation, a surface that was solved elsewhere. Where
+/// it lies along its samples is the node's SampleTime, which has to be there; before the first and
+/// after the last it holds still. A frame reads the samples round its moments and no other.
+table SampledMesh {
+  mesh:ResourceRef (id: 0);     // a ShapeMesh
+  samples:[ShapeSample] (id: 1);  // one at least
+  sample_step:long (id: 2);     // flicks from one sample to the next, over 0
+  between:ShapeBetween (id: 3);
+  values:[string] (id: 4);      // the names of the numbers that every block has at each point, 4 at most, unique
+  uv_area:float (id: 5);        // how much of its mesh's u and v a square unit of it has at the first sample, over all of it:
+                                // by it light that falls through its images asks their smaller copies; 0: not told
+}
+
+union SurfaceSource { ParametricSurface, MeshResource, SampledMesh }
 
 /// A colour of a palette at a place from 0 to 1: sRGB-encoded, opaque (the surface's Opacity is its alpha).
 struct PaletteStop { place:double; color:Vec3; }
@@ -1134,6 +1162,7 @@ table ColorBy {
   automatic:bool (id: 4);
   low:double (id: 5);
   high:double (id: 6);
+  of:uint (id: 7);                    // of Vertex on a SampledMesh, which of its values; else 0
 }
 
 /// Thin lines of constant u and v on a ParametricSurface, evenly spaced over its domain with both ends: `u` of the
@@ -1180,7 +1209,8 @@ table Surface {
   /// A Shader node of point SurfaceMaterial or PaintedSurface, which gives the look at every point; else 0xFFFFFFFF. Emission
   /// is then not read, Metalness and Roughness only for the highlight that a PaintedSurface is told of, and BaseColor is the one
   /// colour that a Fill sees. Not on display-referred
-  /// content, nor beside color_by, maps or opacity below 1; a mesh has what the type `reads`.
+  /// content, nor beside color_by or maps; a mesh has what the type `reads`. A shader below a Copies may have values of the row
+  /// (ShaderValue), and one that can answer an opacity below 1 (its Baked row says so) makes a surface that throws no shadow.
   shader:uint = 4294967295 (id: 8);
   /// What it throws over what it shows: its Emission, seen as it is stated, times this in the light that others get of it, matte
   /// and by rough mirrors (docs/doperpowers/specs/2026-12-24-3d-light-definition.md, "What a thing shows and what it throws").
@@ -1190,6 +1220,18 @@ table Surface {
   /// mirrored way towards the root by `scale_tilt`, in radians, as the scales of a hair tilt.
   strand:bool (id: 10);
   scale_tilt:double = 0.035 (id: 11);
+  /// Its triangles shut a space in, facing out. A frame whose camera is in the box round it draws both its sides, as if
+  /// double_sided were set: some of what the camera sees from, its place and its near plane, is in the box in the surface's
+  /// own space at some shutter step. From outside, an opaque one looks the same either way. Nothing where double_sided is
+  /// set, nor for the copies of a surface below a Copies, which show their outsides alone.
+  closed:bool (id: 12);
+  /// Of a closed one that is a side of something and not all of it: the box round the whole, in this surface's own space, its
+  /// lowest corner and then its highest. None: the box round the surface itself.
+  closed_box:[double] (id: 13);
+  /// Where each of its points goes from where its source puts it: x, y and z of Param 0 to 2, both in the surface's own space, of
+  /// time and reads too; normals follow by its slope. One that it gives no finite place shows nothing, or stays. What asks for a place at rest gets
+  /// the source's: a colour by X, Y or Z or by a formula, a material's `own`.
+  bend:ExprRef (id: 14);
 }
 
 enum Projection : ubyte { Perspective = 0, Orthographic = 1 }
@@ -1326,7 +1368,10 @@ table Light {
 /// Cone and Shaft are light alone, which goes along the node's local +Z from 0 to 1 and ends there softly. Cone: round that axis,
 /// from the radius `core`, a lamp's, to 1, and as much weaker as it is wider; a beam where `core` is 1. Shaft: a window's, from
 /// -1 to 1 along +X and +Y, with sides that are soft over `core` of that.
-enum DensityKind : ubyte { Ball = 0, Halo = 1, Haze = 2, Cone = 3, Shaft = 4 }
+/// Shader: what a shader of the package draws, for each line of sight between two distances. Its light is in cd/m2, or what is
+/// shown where the domain is DisplayReferred; Strength times Opacity, up to 1, is how much of it there is. It covers by what the
+/// shader lets through.
+enum DensityKind : ubyte { Ball = 0, Halo = 1, Haze = 2, Cone = 3, Shaft = 4, Shader = 6 }
 
 /// It is scene light, unless its domain is DisplayReferred: then its colour is what is shown. A light's colour, times
 /// Strength times Opacity, is what a line of sight through its whole middle gets, across it where it goes one way; what is DisplayReferred adds as the blend
@@ -1338,6 +1383,12 @@ table Density {
   covers:bool (id: 1);     // a mist; a Haze always
   core:double = 0.1 (id: 2);  // Halo: over 0; Cone and Shaft: up to 1 too
   height:double (id: 3);   // Haze: metres, or 0: as thick everywhere
+  /// Of a Shader: the Shader node, an AlongRay; the box in the node's own space outside which it is nothing, both or neither, and
+  /// then it is everywhere; and over how much of the picture's side a line of sight is asked for each pixel: 1, 0.5 or 0.25.
+  shader:uint = 4294967295 (id: 4);
+  low:Vec3 (id: 5);
+  high:Vec3 (id: 6);
+  detail:double = 1 (id: 7);
 }
 
 /// How the values of two samples of a Column mix, x the earlier's, y the later's and w the way between them, and what
@@ -1432,8 +1483,9 @@ table ColumnRead {
 
 /// Copies of what its children draw, one for each row of a Table that is there. A copy is the child its row says, sized,
 /// then turned, then put at its place, in this node's space. What moves a child moves it in every copy alike. A Surface
-/// below it may say its BaseColor, Metalness, Roughness and Emission by expressions of the row (a Column leaf without a
-/// row): those are each copy's own. The columns are those of its table, 0xFFFFFFFF for none.
+/// below it may say its BaseColor, Metalness, Roughness, Emission and Opacity by expressions of the row (a Column leaf without a
+/// row), and a Shader that surfaces below it alone wear its values: those are each copy's own. One with an Opacity of its own
+/// throws no shadow. The columns are those of its table, 0xFFFFFFFF for none.
 table Copies {
   table:uint (id: 0);             // the node
   place:uint = 4294967295 (id: 1);  // a Place 3 wide; none: this node's origin
@@ -2380,7 +2432,8 @@ table BakedShader {
                                  // light its code looks at: together, open, around, rest, highlight, shine
   codes:[ShaderCode] (id: 5);    // by kernel, then target, then engine
   /// The most one pixel or texel can take, each loop going round as often as the source allows: operations on one number,
-  /// in additions, and reads of a texture. What a frame's cost is planned with; no pixel depends on it.
+  /// in additions, and reads of a texture; of an AlongRay for as often as a line of sight asks it. What a frame's cost is planned
+  /// with; no pixel depends on it.
   operations:ulong (id: 6);
   texture_reads:ulong (id: 7);
   /// Of a type that runs in several passes, each reading what the one before it wrote (IFramePasses, IDataPasses): its own

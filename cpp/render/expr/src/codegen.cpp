@@ -14,7 +14,7 @@ namespace {
 
 struct Dual {
   V v;
-  V t[kMaxParams];  // absent: structurally zero
+  V t[kMaxTangents];  // absent: structurally zero
 };
 
 struct Walker {
@@ -26,6 +26,7 @@ struct Walker {
   std::vector<V> index;                   // per body scope: the iteration as a float
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::vector<Dual>> results;
   V leaf_base, u, v;
+  V at[3], ways[kMaxTangents][3];  // of a kernel of places: the place, and two ways from it
   V row, step;  // of rows (rows.h)
   // Where an argument lies among a table's samples: columns of one table at one argument share it.
   struct Place {
@@ -51,13 +52,13 @@ struct Walker {
     return T.sel(T.bin(Bin::FEq, num, zero()), zero(), T.bin(Bin::FDiv, num, d));
   }
   bool any(const Dual& a) {
-    for (std::uint32_t k = 0; k < L.params; ++k)
+    for (std::uint32_t k = 0; k < L.tangents(); ++k)
       if (a.t[k]) return true;
     return false;
   }
   Dual chain(const Dual& a, V value, V factor) {
     Dual r{value, {}};
-    for (std::uint32_t k = 0; k < L.params; ++k) r.t[k] = tmul(factor, a.t[k]);
+    for (std::uint32_t k = 0; k < L.tangents(); ++k) r.t[k] = tmul(factor, a.t[k]);
     return r;
   }
 
@@ -214,6 +215,11 @@ struct Walker {
           r.v = T.load(Buf::Leaves, T.bin(Bin::IAdd, leaf_base, T.ulit(L.leaf_slot[x])));
           break;
         case ExprOp::Param:
+          if (L.params == 3) {
+            r.v = at[n.index];
+            for (std::uint32_t k = 0; k < kMaxTangents; ++k) r.t[k] = ways[k][n.index];
+            break;
+          }
           r.v = n.index == 0 ? u : v;
           r.t[n.index] = T.flit(1.0f);
           break;
@@ -223,23 +229,23 @@ struct Walker {
         case ExprOp::Loop: loop(s, x); break;
         case ExprOp::Add:
           r.v = T.bin(Bin::FAdd, A->v, B->v);
-          for (std::uint32_t k = 0; k < L.params; ++k) r.t[k] = tadd(A->t[k], B->t[k]);
+          for (std::uint32_t k = 0; k < L.tangents(); ++k) r.t[k] = tadd(A->t[k], B->t[k]);
           break;
         case ExprOp::Sub:
           r.v = T.bin(Bin::FSub, A->v, B->v);
-          for (std::uint32_t k = 0; k < L.params; ++k) r.t[k] = tsub(A->t[k], B->t[k]);
+          for (std::uint32_t k = 0; k < L.tangents(); ++k) r.t[k] = tsub(A->t[k], B->t[k]);
           break;
         case ExprOp::Mul:
           r.v = T.bin(Bin::FMul, A->v, B->v);
-          for (std::uint32_t k = 0; k < L.params; ++k) r.t[k] = tadd(tmul(B->v, A->t[k]), tmul(A->v, B->t[k]));
+          for (std::uint32_t k = 0; k < L.tangents(); ++k) r.t[k] = tadd(tmul(B->v, A->t[k]), tmul(A->v, B->t[k]));
           break;
         case ExprOp::Div:
           r.v = T.bin(Bin::FDiv, A->v, B->v);
-          for (std::uint32_t k = 0; k < L.params; ++k) r.t[k] = tquot(tsub(A->t[k], tmul(r.v, B->t[k])), B->v);
+          for (std::uint32_t k = 0; k < L.tangents(); ++k) r.t[k] = tquot(tsub(A->t[k], tmul(r.v, B->t[k])), B->v);
           break;
         case ExprOp::Neg:
           r.v = T.un(Un::FNeg, A->v);
-          for (std::uint32_t k = 0; k < L.params; ++k)
+          for (std::uint32_t k = 0; k < L.tangents(); ++k)
             if (A->t[k]) r.t[k] = T.un(Un::FNeg, A->t[k]);
           break;
         case ExprOp::Pow: {
@@ -250,7 +256,7 @@ struct Walker {
                                : V{};
           const V kb = any(*B) ? T.sel(T.bin(Bin::FEq, r.v, zero()), zero(), T.bin(Bin::FMul, r.v, T.call(ExprOp::Log, A->v)))
                                : V{};
-          for (std::uint32_t k = 0; k < L.params; ++k) r.t[k] = tadd(tmul(ka, A->t[k]), tmul(kb, B->t[k]));
+          for (std::uint32_t k = 0; k < L.tangents(); ++k) r.t[k] = tadd(tmul(ka, A->t[k]), tmul(kb, B->t[k]));
         } break;
         case ExprOp::Sin:
         case ExprOp::Cos:
@@ -294,12 +300,12 @@ struct Walker {
           r.v = atan2_value(A->v, B->v);
           if (!any(*A) && !any(*B)) break;
           const V s2 = T.bin(Bin::FAdd, T.bin(Bin::FMul, B->v, B->v), T.bin(Bin::FMul, A->v, A->v));
-          for (std::uint32_t k = 0; k < L.params; ++k) r.t[k] = tquot(tsub(tmul(B->v, A->t[k]), tmul(A->v, B->t[k])), s2);
+          for (std::uint32_t k = 0; k < L.tangents(); ++k) r.t[k] = tquot(tsub(tmul(B->v, A->t[k]), tmul(A->v, B->t[k])), s2);
         } break;
         case ExprOp::Abs: {
           const V neg = T.un(Un::SignBit, A->v);
           r.v = T.un(Un::FAbs, A->v);
-          for (std::uint32_t k = 0; k < L.params; ++k)
+          for (std::uint32_t k = 0; k < L.tangents(); ++k)
             if (A->t[k]) r.t[k] = T.sel(neg, T.un(Un::FNeg, A->t[k]), A->t[k]);
         } break;
         case ExprOp::Floor:
@@ -307,7 +313,7 @@ struct Walker {
         case ExprOp::Mod: {
           V k;
           r.v = mod_value(A->v, B->v, k);
-          for (std::uint32_t t = 0; t < L.params; ++t) r.t[t] = tsub(A->t[t], tmul(k, B->t[t]));
+          for (std::uint32_t t = 0; t < L.tangents(); ++t) r.t[t] = tsub(A->t[t], tmul(k, B->t[t]));
         } break;
         case ExprOp::Min:
         case ExprOp::Max: {
@@ -318,7 +324,7 @@ struct Walker {
                               : T.bin(Bin::Or, T.bin(Bin::FLt, B->v, A->v), T.bin(Bin::And, eq, T.un(Un::Not, sa)));
           r.v = T.sel(T.un(Un::IsNan, A->v), A->v,
                       T.sel(T.un(Un::IsNan, B->v), B->v, T.sel(first, A->v, B->v)));
-          for (std::uint32_t k = 0; k < L.params; ++k)
+          for (std::uint32_t k = 0; k < L.tangents(); ++k)
             if (A->t[k] || B->t[k]) r.t[k] = T.sel(first, or_zero(A->t[k]), or_zero(B->t[k]));
         } break;
         case ExprOp::Lt: r.v = T.bin(Bin::FLt, A->v, B->v); break;
@@ -331,7 +337,7 @@ struct Walker {
         case ExprOp::Column: r.v = value_of_table(n.index, A); break;
         case ExprOp::Select:
           r.v = T.sel(A->v, B->v, C->v);
-          for (std::uint32_t k = 0; k < L.params; ++k)
+          for (std::uint32_t k = 0; k < L.tangents(); ++k)
             if (B->t[k] || C->t[k]) r.t[k] = T.sel(A->v, or_zero(B->t[k]), or_zero(C->t[k]));
           break;
       }
@@ -348,7 +354,7 @@ struct Walker {
     for (std::size_t j = 0; j < m; ++j) {
       const Dual d = operand(s, x, 3 + static_cast<std::uint32_t>(j), n.args[j]);
       init.push_back(d.v);
-      for (std::uint32_t k = 0; k < L.params; ++k)
+      for (std::uint32_t k = 0; k < L.tangents(); ++k)
         if (masks[j] >> k & 1) init.push_back(or_zero(d.t[k]));
     }
     V idx;
@@ -358,7 +364,7 @@ struct Walker {
       std::size_t p = 0;
       for (std::size_t j = 0; j < m; ++j) {
         ds[j].v = flat[p++];
-        for (std::uint32_t k = 0; k < L.params; ++k)
+        for (std::uint32_t k = 0; k < L.tangents(); ++k)
           if (masks[j] >> k & 1) ds[j].t[k] = flat[p++];
       }
       return ds;
@@ -370,7 +376,7 @@ struct Walker {
     for (std::size_t j = 0; j < m; ++j) {
       const Dual d = operand(b, x, 3 + static_cast<std::uint32_t>(m + j), n.args[m + j]);
       upd.push_back(d.v);
-      for (std::uint32_t k = 0; k < L.params; ++k)
+      for (std::uint32_t k = 0; k < L.tangents(); ++k)
         if (masks[j] >> k & 1) upd.push_back(or_zero(d.t[k]));
     }
     results[{s, x}] = unflatten(T.loop_end(upd));
@@ -405,15 +411,73 @@ void walk_rows(const Lowered& L, Walker& w, Target& T) {
     T.store(add(to, T.ulit(k)), T.sel(absent, T.ulit(0x7FC00000u), T.un(Un::FloatBits, out[k])));
 }
 
+/// A kernel of places (abi.h, kModePlaces).
+void walk_places(const Lowered& L, Walker& w, Target& T) {
+  using namespace abi;
+  auto job = [&](std::uint32_t word) { return T.load(Buf::Job, T.ulit(word)); };
+  auto add = [&](V a, V b) { return T.bin(Bin::IAdd, a, b); };
+  auto mul = [&](V a, V b) { return T.bin(Bin::IMul, a, b); };
+  auto fadd = [&](V a, V b) { return T.bin(Bin::FAdd, a, b); };
+  auto fsub = [&](V a, V b) { return T.bin(Bin::FSub, a, b); };
+  auto fmul = [&](V a, V b) { return T.bin(Bin::FMul, a, b); };
+  auto both = [&](V a, V b) { return T.bin(Bin::And, a, b); };
+  auto finite = [&](V a) { return T.un(Un::Not, T.bin(Bin::Or, T.un(Un::IsNan, a), T.un(Un::IsInf, a))); };
+  auto all3 = [&](const V a[3]) { return both(both(finite(a[0]), finite(a[1])), finite(a[2])); };
+  const V i = T.gid(0);
+  T.return_if(T.un(Un::Not, T.bin(Bin::ULt, i, job(kJobCount))));
+  const V from = mul(i, T.ulit(kStreamFloats)), one = T.flit(1.0f);
+  V n[3];
+  for (std::uint32_t k = 0; k < 3; ++k) w.at[k] = T.load(Buf::Uv, add(from, T.ulit(k))), n[k] = T.load(Buf::Uv, add(from, T.ulit(3 + k)));
+  // Two ways that are square to the normal and to each other, the second to the left of the first seen from outside.
+  const V side = T.sel(T.bin(Bin::FLt, n[2], w.zero()), T.flit(-1.0f), one);
+  const V a = T.un(Un::FNeg, T.bin(Bin::FDiv, one, fadd(side, n[2]))), b = fmul(fmul(n[0], n[1]), a);
+  w.ways[0][0] = fadd(one, fmul(side, fmul(fmul(n[0], n[0]), a))), w.ways[0][1] = fmul(side, b), w.ways[0][2] = T.un(Un::FNeg, fmul(side, n[0]));
+  w.ways[1][0] = b, w.ways[1][1] = fadd(side, fmul(fmul(n[1], n[1]), a)), w.ways[1][2] = T.un(Un::FNeg, n[1]);
+  w.leaf_base = T.ulit(0);
+  w.scope(0);
+  V P[3], D[2][3];
+  for (std::uint32_t k = 0; k < 3; ++k) {
+    const Dual out = w.operand(0, kNone, k, L.outputs[k]);
+    P[k] = out.v;
+    for (std::uint32_t t = 0; t < 2; ++t) D[t][k] = w.or_zero(out.t[t]);
+  }
+  const V here = all3(P);
+  for (std::uint32_t k = 0; k < 3; ++k) P[k] = T.sel(here, P[k], w.at[k]);
+  V cross[3];
+  for (std::uint32_t k = 0; k < 3; ++k) {
+    const std::uint32_t p = (k + 1) % 3, q = (k + 2) % 3;
+    cross[k] = fsub(fmul(D[0][p], D[1][q]), fmul(D[0][q], D[1][p]));
+  }
+  const V most = T.bin(Bin::FMax, T.un(Un::FAbs, cross[0]), T.bin(Bin::FMax, T.un(Un::FAbs, cross[1]), T.un(Un::FAbs, cross[2])));
+  const V had = T.bin(Bin::FLt, w.zero(), fadd(fadd(fmul(n[0], n[0]), fmul(n[1], n[1])), fmul(n[2], n[2])));
+  const V turns = both(both(here, had), both(all3(cross), T.bin(Bin::FLt, w.zero(), most)));
+  const V scale = T.sel(turns, most, one);
+  for (V& c : cross) c = T.bin(Bin::FDiv, c, scale);
+  const V length = T.call(ExprOp::Sqrt, fadd(fadd(fmul(cross[0], cross[0]), fmul(cross[1], cross[1])), fmul(cross[2], cross[2])));
+  const V to = add(job(kJobOutA), from);
+  auto put = [&](V word, V value) { T.store(word, T.un(Un::FloatBits, value)); };
+  for (std::uint32_t k = 0; k < 3; ++k) {
+    put(add(to, T.ulit(k)), P[k]);
+    put(add(to, T.ulit(3 + k)), T.sel(turns, T.bin(Bin::FDiv, cross[k], length), n[k]));
+  }
+  // What goes along with it, and where it was. What isn't asked for writes the place's own word once more.
+  const V none = T.ulit(kNoRegion), values = job(kJobPlacesValuesTo), rest = job(kJobPlacesRestTo);
+  const V valued = T.un(Un::Not, T.bin(Bin::UEq, values, none)), rested = T.un(Un::Not, T.bin(Bin::UEq, rest, none));
+  put(T.sel(valued, add(values, i), to), T.sel(valued, T.load(Buf::Uv, T.sel(valued, add(job(kJobPlacesValues), mul(i, job(kJobPlacesStride))), from)), P[0]));
+  for (std::uint32_t k = 0; k < 3; ++k)
+    put(T.sel(rested, add(rest, add(mul(i, T.ulit(3)), T.ulit(k))), add(to, T.ulit(k))), T.sel(rested, w.at[k], P[k]));
+}
+
 }  // namespace
 
 void walk_kernel(const Lowered& L, const EmitOptions& o, Target& T) {
   using namespace abi;
-  Walker w{L, o, T, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}};
+  Walker w{.L = L, .o = o, .T = T, .val = {}, .states = {}, .index = {}, .results = {}, .leaf_base = {}, .u = {}, .v = {}, .at = {}, .ways = {}, .row = {}, .step = {}, .places = {}};
   w.val.assign(L.scopes.size(), std::vector<Dual>(L.graph.nodes.size()));
   w.states.resize(L.scopes.size());
   w.index.resize(L.scopes.size());
   if (L.rows) return walk_rows(L, w, T);
+  if (L.params == 3) return walk_places(L, w, T);
   auto job = [&](std::uint32_t word) { return T.load(Buf::Job, T.ulit(word)); };
   auto jobf = [&](std::uint32_t word) { return T.un(Un::BitsFloat, job(word)); };
   auto add = [&](V a, V b) { return T.bin(Bin::IAdd, a, b); };
@@ -450,7 +514,7 @@ void walk_kernel(const Lowered& L, const EmitOptions& o, Target& T) {
   V P[3], D[2][3];
   for (int k = 0; k < 3; ++k) {
     P[k] = out[k]->v;
-    for (std::uint32_t t = 0; t < 2; ++t) D[t][k] = t < L.params ? w.or_zero(out[k]->t[t]) : w.zero();
+    for (std::uint32_t t = 0; t < 2; ++t) D[t][k] = t < L.tangents() ? w.or_zero(out[k]->t[t]) : w.zero();
   }
   auto finite = [&](V a) { return T.un(Un::Not, T.bin(Bin::Or, T.un(Un::IsNan, a), T.un(Un::IsInf, a))); };
   auto all3 = [&](V a[3]) {

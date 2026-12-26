@@ -34,7 +34,7 @@ constexpr S::PropertyId kStandProps[] = {S::PropertyId::WorldChoice, S::Property
 /// world transform and its geometry's own expressions: what a box read depends on.
 constexpr S::PropertyId kGeometryProps[] = {S::PropertyId::TrimStart, S::PropertyId::TrimEnd,
                                             S::PropertyId::DashOffset, S::PropertyId::MorphProgress,
-                                            S::PropertyId::Geometry};
+                                            S::PropertyId::Geometry, S::PropertyId::SampleTime};
 /// What a Morph path computes from its MorphProgress besides its points: the style between its
 /// endpoints' (morph_bake.h). Each is that property's own step, after the progress's.
 constexpr S::PropertyId kMorphStyleProps[] = {S::PropertyId::FillColor, S::PropertyId::FillOpacity,
@@ -107,12 +107,7 @@ struct Roots {
       if (const S::Path2D* path = n.kind_as_Path2D()) {
         each_point_root(*path, [&](std::uint32_t o) { append_node(g, o); });
       } else if (const S::Surface* s = n.kind_as_Surface()) {
-        if (const S::ParametricSurface* ps = s->source_as_ParametricSurface()) {
-          append_node(g, ps->x());
-          append_node(g, ps->y());
-          append_node(g, ps->z());
-          if (const S::ColorBy* c = s->color_by(); c && c->value() == S::SurfaceValue::Formula) append_node(g, c->formula());
-        }
+        each_surface_root(*s, [&](std::uint32_t o) { append_node(g, o); });
       } else if (const S::Form* f = n.kind_as_Form()) {
         append(g, f->values());
       } else if (const S::RestMesh* net = n.kind_as_RestMesh(); net && net->terms()) {
@@ -1332,7 +1327,7 @@ std::array<double, 6> box_of(std::uint32_t node, bool anchors, const NodeAt& at,
       }
       continue;
     }
-    if (n.geometry.kind == NodeGeometry::Kind::Mesh || n.geometry.kind == NodeGeometry::Kind::Kernel) {
+    if (n.geometry.kind == NodeGeometry::Kind::Mesh || n.geometry.kind == NodeGeometry::Kind::Kernel || n.geometry.kind == NodeGeometry::Kind::Shape) {
       const Mat4& w = in_frame ? in_frame(m) : n.world;
       // As a trail's: a mesh's own box serves where each output coordinate takes one input coordinate,
       // and a formula's points always do, whose own box is an enclosure and may be larger.

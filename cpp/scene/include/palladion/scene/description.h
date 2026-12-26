@@ -373,7 +373,40 @@ struct Kernel {
   std::vector<float> params;  // per shutter step, step-major
   std::uint32_t u_samples = 0, v_samples = 0;
   Vec4 domain{};  // u_min, u_max, v_min, v_max
+  std::vector<std::uint32_t> rest;  // of a surface that is bent and has a shader: where its point is at rest, among the outputs' graph
 };
+/// 1 where the leaves are the same at every shutter step, or there are none; else the frame's shutter steps.
+inline std::uint32_t leaf_steps(const Kernel& k) { return k.leaf_count ? std::uint32_t(k.params.size() / k.leaf_count) : 1; }
+
+/// A mesh whose points are data over time (package.fbs SampledMesh), at each shutter step.
+struct Shape {
+  /// Between samples `from` and `to` of `samples`, `share` of the way; at a sample both are it and the share is 0.
+  struct At {
+    std::uint32_t from = 0, to = 0;
+    float share = 0;
+    bool operator==(const At&) const = default;
+  };
+  Hash mesh;                  // a ShapeMesh of the package's resources
+  std::vector<Hash> samples;  // the blocks (ir/shape_block.h) it reads: their blobs' SHA-256, each once
+  std::vector<At> at;         // per shutter step, or one
+  At middle;                  // of two steps, in the middle between them, for who shows it there (with_middle)
+  /// The first of all of the record's samples, whether the frame reads it or not: what rays meet of a large one is refitted
+  /// from a structure of it, so that it is the same whichever frame came before. Zero: from one of the frame's own.
+  Hash rest;
+  float step = 0;             // seconds from one sample to the next
+  bool carried = false;       // schema::ShapeBetween::Carried
+  float uv_area = 0;          // SampledMesh.uv_area
+  std::uint32_t value = 0xFFFFFFFFu;  // which of the numbers at each point the draw's shader reads, which says itself whether it does
+  /// Where its points go from there (package.fbs Surface.bend): a kernel of the place, whose leaves have steps of their own. No
+  /// outputs: they stay.
+  Kernel bend;
+  /// Of the mesh: how many there are of each.
+  std::uint32_t points = 0, vertices = 0, triangles = 0;
+};
+
+inline bool bent(const Shape& s) { return !s.bend.outputs.empty(); }
+/// At how many of the frame's steps its points are told: 1 where they are the same at them all.
+inline std::uint32_t shape_steps(const Shape& s) { return std::max(std::uint32_t(s.at.size()), bent(s) ? leaf_steps(s.bend) : 1u); }
 
 struct Material {
   Vec4 base_color{};
@@ -389,8 +422,10 @@ struct ValueColor {
   float low = 0, high = 0;
   std::shared_ptr<const StopList> stops;
   float share = 1;
-  std::uint32_t output = 0xFFFFFFFFu;  // Formula: the number's place among the outputs of the draw's own kernel; no FrameSnapshot holds it
+  std::uint32_t output = 0xFFFFFFFFu;  // Formula: the number's place among the outputs of the draw's own kernel; Vertex of a Shape: which of its values, or from kRestPlace on the x, y or z of the place at rest; no FrameSnapshot holds it
 };
+
+inline constexpr std::uint32_t kRestPlace = 0xFFFFFFFCu;
 
 /// An image on a surface (package.fbs SurfaceMap), and where on it a point of the surface is.
 struct SurfaceMap {
@@ -440,17 +475,25 @@ struct Copied {
   /// What of its material each copy has its own of, at the frame's instant: null for nothing; and for the colour, the
   /// metalness, the roughness and the emission which of `looks`' values it is, eval::kNone for the material's own.
   std::shared_ptr<const eval::RowWork> looks;
-  std::array<std::uint32_t, 4> own{0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu};
+  std::array<std::uint32_t, 5> own{0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu};
+  /// And of the values that its shader is called with (ShaderCall::values, which hold 0 there): the `word`-th is a copy's own,
+  /// component `component` of `looks`' value `value`, before what the field makes of a number of the scene.
+  struct Param {
+    std::uint32_t word = 0, value = 0, component = 0;
+    bool operator==(const Param&) const = default;
+  };
+  std::vector<Param> params;  // by word
 };
 
-/// A Tier-1 draw (Tier1Draw): a mesh by its hash, or a kernel surface.
+/// A Tier-1 draw (Tier1Draw): a mesh by its hash, a kernel surface, or a mesh whose points are data over time.
 struct ShaderCall;
 
 struct Draw3 {
-  enum class Kind : std::uint8_t { Mesh = 0, Kernel = 1 };
+  enum class Kind : std::uint8_t { Mesh = 0, Kernel = 1, Shape = 2 };
   Kind kind = Kind::Mesh;
   Hash mesh;      // Kind::Mesh
   Kernel kernel;  // Kind::Kernel
+  std::shared_ptr<const Shape> shape;  // Kind::Shape; no FrameSnapshot holds one
   BlockArray<Pose> model;  // per shutter step
   Material material;
   std::optional<ValueColor> color_by;
@@ -464,7 +507,7 @@ struct Draw3 {
   bool vertex_colors = false;    // its mesh has a colour at each vertex, which multiplies base_color; no FrameSnapshot holds one
   bool translucent = false;
   schema::RadiometricDomain domain = schema::RadiometricDomain::DisplayReferred;
-  bool double_sided = false;
+  bool double_sided = false;     // stated, or the camera is in it (package.fbs Surface.closed)
   bool casts_shadows = false;  // it throws a shadow; never a display-referred draw
   bool glass = false;          // of a translucent one: it is never opaque in the whole scene, not only fading now
   std::uint32_t entity = 0;
@@ -493,7 +536,8 @@ struct LeafStretch {
 /// Draws that follow one another in a frame, one at least, with what a reader would otherwise walk them
 /// for. It never changes once it is made. Where nothing of its draws changes over a stretch of time,
 /// every frame there has the same run, whatever its camera does (the plan's D21), so what a reader makes
-/// of one can be kept by its hash. Where something does, it is the frame's own. Which objects go
+/// of one can be kept by its hash; but where the camera is in what shuts a space in (package.fbs Surface.closed), one with
+/// that drawn from both sides, the same in every frame with the camera in the same things. Where something does, it is the frame's own. Which objects go
 /// together follows from the package alone and never from the frame: one that starts or stops moving,
 /// or shows or hides, changes its own run and no other. No frame's hash tells how its draws stand in
 /// runs (hashes.h, C).
@@ -510,6 +554,7 @@ struct Run3 {
   bool lit = false;          // is radiance: scene-referred, or a sky's picture (shows_sky),
   bool display = false;      // is not,
   bool formula = false;      // is a kernel surface,
+  bool sampled = false;      // is a Shape,
   bool coloured = false;     // has a colour by value,
   bool images = false;       // or images on it, lines, or a colour by numbers or colours of its own,
   bool shaded = false;       // or a shader's material
@@ -544,6 +589,18 @@ struct Card {
   Hash leaf;
 };
 
+/// What a cloud is made of, in a space of its own: balls, each (1 - r^2)^2 thick, that add up to no more than one where they
+/// lie in each other.
+struct Cloud {
+  struct Ball {
+    std::array<float, 3> at{};
+    float radius = 0;
+    bool operator==(const Ball&) const = default;
+  };
+  std::vector<Ball> balls;
+  Hash hash;  // cloud_hash's
+};
+
 /// Light or mist in the air, whose sum along any line of sight a formula gives (shaders/view3d/air.slang): a glow, a
 /// haze, a ball of a cloud. No FrameSnapshot holds one. Each is a simple shape in a space of its own, which `pose` places:
 /// Ball: (1 - r^2)^2 within the unit ball. Halo: 1 / (r^2 + a^2) there, less its value at the rim, a = shape[0]. Haze:
@@ -552,18 +609,25 @@ struct Card {
 /// Two go along the third axis from 0 to 1, times (1 - z^2)^2, and are light alone. Cone: round it, r = a at 0 and 1 at 1
 /// between them, a = shape[0], (1 - (d/r)^2)^2 / r^2 at the distance d from the axis; a beam where a is 1. Shaft: from -1 to 1 along
 /// the other two axes, with sides that rise smoothly within shape[0] of them.
+/// A Cloud has no such formula: `cloud` says what it is, and a kernel walks through it (shaders/view3d/bodies.slang).
 struct Density {
-  enum class Kind : std::uint8_t { Ball = 0, Halo = 1, Haze = 2, Cone = 3, Shaft = 4 };
+  enum class Kind : std::uint8_t { Ball = 0, Halo = 1, Haze = 2, Cone = 3, Shaft = 4, Cloud = 5, Shader = 6 };
   Kind kind = Kind::Ball;
   /// Mist covers what lies behind it, in its colour. Light only adds its own.
   bool covers = false;
   schema::RadiometricDomain domain = schema::RadiometricDomain::SceneReferred;
   Vec3 color{};      // linear: the radiance of something that emits it, or what is shown if display-referred
   /// Of light, how much of its colour a line of sight through the middle gets; of mist, its optical depth there. Of a
-  /// Haze, optical depth a metre.
+  /// Haze, optical depth a metre, and of a Cloud that where it is thickest.
   float amount = 0;
   std::array<float, 2> shape{};
   std::vector<Pose> pose;  // per shutter step
+  std::shared_ptr<const Cloud> cloud;
+  /// Of a Shader: what draws it (ShaderPoint::AlongRay), and the box in its own space outside which it is nothing. shape[0] is
+  /// how many pixels a line of sight stands for along a side, and `amount` how much of it there is, to 1.
+  std::shared_ptr<const ShaderCall> shader;
+  bool boxed = false;
+  std::array<float, 3> low{}, high{};
   std::uint32_t entity = 0;
 };
 
@@ -659,6 +723,13 @@ struct Scene3 {
 
   /// Whether a frame with it has a 3D picture.
   bool shows() const { return !runs.empty() || !cards.empty() || !densities.empty(); }
+  bool clouds() const {
+    return std::any_of(densities.begin(), densities.end(), [](const Density& a) { return a.kind == Density::Kind::Cloud; });
+  }
+  /// Whether a kernel walks through something in it.
+  bool bodies() const {
+    return std::any_of(densities.begin(), densities.end(), [](const Density& a) { return a.kind == Density::Kind::Cloud || a.kind == Density::Kind::Shader; });
+  }
   bool lights_air() const {
     return std::any_of(densities.begin(), densities.end(), [](const Density& a) { return a.domain == schema::RadiometricDomain::SceneReferred; });
   }
@@ -841,6 +912,8 @@ struct ShaderCall {
 
 /// The calls that give a frame's surfaces their material (Draw3::shader), each once, in the order of the first draw that wears it.
 std::vector<std::shared_ptr<const ShaderCall>> material_calls(const Scene3&);
+/// And of what shaders draw in space.
+std::vector<std::shared_ptr<const ShaderCall>> space_calls(const Scene3&);
 /// Whether a draw's shader is told how much light arrives (IPaintedSurface).
 inline bool answers_light(const Draw3& d) { return d.shader && d.shader->point == schema::ShaderPoint::PaintedSurface; }
 /// A picture that stands in the world, seen by the scene's camera (package.fbs WorldLayer; eval/world_layers.h).

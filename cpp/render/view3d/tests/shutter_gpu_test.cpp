@@ -442,9 +442,8 @@ TEST_P(ShutterCodesGpu, AreTheSamplesOfThePassesTheyReplace) {
         bytes[on] = tight(bytes[on], bits, width, height);
       }
       ASSERT_EQ(bytes[0].size(), bytes[1].size());
-      // A kernel of its own rounds a last place its own way here and there, and the look makes up to a hundred times as much of
-      // it (its polynomial's terms cancel). On an L4 that is another code in up to 2193 of 345600 samples of 8 bits, in some of
-      // the frames and hardly in the others: where colours are flat many pixels go over together. It is never more than one code.
+      // A kernel of its own rounds a last place its own way here and there: on an L4 up to 169 of 345600 samples of 8 bits for
+      // most of these, and up to 2193 of them where glass lies over shapes. No one sees a code of difference; two are a fault.
       std::size_t samples = 0, differ = 0;
       int most = 0;
       for (std::size_t i = 0, size = bits > 8 ? 2 : 1; i + size <= bytes[0].size(); i += size, ++samples) {

@@ -1,0 +1,223 @@
+// The meshes of a frame whose points are data over time (scene::Shape), shared out among the nodes that pose them
+// (engine.shapes, shapes.h), and where each one's points lie in its node's product. The graph's builder, the node and every
+// reader of the product take it from here. As with formula surfaces (exprnodes/groups.h): one that is itself a lot of work is
+// a node of its own, so that it is not done again for a small neighbour's sake, the others share one, and what is drawn in
+// several places is posed once.
+//
+// One whose points go on from there (scene::Shape::bend) is worked out in two: engine.shapes poses it at rest, and engine.bend
+// (exprnodes/node.h) says where each of those points goes. A reader sees the second one's product alone, which is laid out as the
+// other's. What is at rest at every moment is posed once, however long it bends.
+#pragma once
+#include <algorithm>
+#include <cstdint>
+#include <cstring>
+#include <functional>
+#include <string_view>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+#include "palladion/ir/hash.h"
+#include "palladion/render/shapes/layout.h"
+#include "palladion/scene/description.h"
+
+namespace palladion::render::shapes {
+
+inline constexpr std::uint32_t kNoValue = 0xFFFFFFFFu;
+
+/// Which of its values a draw's colour follows or its shader reads, or kNoValue.
+inline std::uint32_t value_of(const scene::Draw3& d) {
+  return d.color_by && d.color_by->value == schema::SurfaceValue::Vertex ? d.color_by->output : d.shader && d.shape ? d.shape->value : kNoValue;
+}
+/// Whether that is a number of its samples, and not where the point is at rest.
+inline bool sampled_value(std::uint32_t value) { return value < scene::kRestPlace; }
+inline std::uint32_t steps_of(const scene::Shape& s) { return scene::shape_steps(s); }
+/// Whether the draw is one with something to show.
+inline bool posed(const scene::Draw3& d) { return d.kind == scene::Draw3::Kind::Shape && d.shape && d.shape->triangles && d.shape->vertices && !d.shape->at.empty(); }
+/// Whether its points are the same at every step.
+inline bool holds_still(const scene::Shape& s) {
+  const std::size_t n = s.bend.leaf_count;
+  for (std::size_t i = n; i < s.bend.params.size(); ++i)
+    if (std::memcmp(&s.bend.params[i], &s.bend.params[i - n], sizeof(float))) return false;
+  return std::ranges::all_of(s.at, [&](const auto& a) { return a == s.at.front(); });
+}
+/// Whether its shader may ask where a point is at rest, which is elsewhere.
+inline bool rested(const scene::Draw3& d) { return d.shader && d.shape && scene::bent(*d.shape); }
+inline PosedLayout layout_of(const scene::Shape& s, std::uint32_t value, bool rested = false) { return {steps_of(s), s.vertices, value != kNoValue, rested}; }
+inline PosedLayout layout_of(const scene::Draw3& d) { return layout_of(*d.shape, value_of(d), rested(d)); }
+/// Of a bent one at rest.
+inline PosedLayout rest_layout_of(const scene::Shape& s, std::uint32_t value) { return {std::uint32_t(s.at.size()), s.vertices, sampled_value(value)}; }
+
+struct Member {
+  std::uint32_t draw = 0;  // its number in the scene
+  PosedLayout layout;
+  std::uint64_t offset = 0;  // the bytes before it in the product
+  bool again = false;        // an earlier member of the group is the same: these are its points
+  std::uint32_t rest = 0;    // of a bent one, which of `Group::rest` it goes on from
+};
+struct Group {
+  std::vector<Member> members;  // in the draws' order
+  std::uint64_t bytes = 0;
+  /// All of them bend, and these are the meshes at rest that they go on from, in the product of a node of their own.
+  std::vector<Member> rest;
+  std::uint64_t rest_bytes = 0;
+  bool bent() const { return !rest.empty(); }
+};
+
+inline constexpr std::uint64_t kAloneBytes = std::uint64_t(1) << 20;
+inline constexpr std::uint64_t kGroupBytes = std::uint64_t(64) << 20;
+
+/// From how many triangles on what rays meet of one is refitted from a structure of its shape at rest (at_rest, below). A
+/// smaller one builds as fast.
+inline constexpr std::uint32_t kRestFrom = 8192;
+
+inline bool same_bend(const scene::Kernel& a, const scene::Kernel& b) {
+  return a.kernel == b.kernel && a.outputs == b.outputs && a.params.size() == b.params.size() &&
+         (a.params.empty() || !std::memcmp(a.params.data(), b.params.data(), a.params.size() * sizeof(float)));
+}
+/// Whether the posing reads the same of both, where they are at rest.
+inline bool same_shape(const scene::Shape& a, const scene::Shape& b) {
+  if (&a == &b) return true;
+  if (a.mesh != b.mesh || a.at.size() != b.at.size() || a.step != b.step || a.carried != b.carried) return false;
+  for (std::size_t k = 0; k < a.at.size(); ++k)
+    if (a.samples[a.at[k].from] != b.samples[b.at[k].from] || a.samples[a.at[k].to] != b.samples[b.at[k].to] || a.at[k].share != b.at[k].share) return false;
+  return true;
+}
+
+/// Told apart by most of what same_shape and same_bend compare.
+inline std::size_t shape_key(const scene::Shape& s, std::uint32_t value) {
+  std::size_t key = value;
+  const auto mix = [&](const void* at, std::size_t bytes) { key = key * 31 + std::hash<std::string_view>()({static_cast<const char*>(at), bytes}); };
+  mix(s.mesh.bytes.data(), 32);
+  for (const auto& a : s.at) mix(s.samples[a.from].bytes.data(), 32), mix(&a.share, sizeof a.share);
+  return key;
+}
+inline std::size_t bend_key(const scene::Kernel& k, std::size_t key) {
+  key = key * 31 + std::hash<std::string_view>()({reinterpret_cast<const char*>(k.kernel.bytes.data()), 32});
+  return key * 31 + std::hash<std::string_view>()({reinterpret_cast<const char*>(k.params.data()), k.params.size() * 4});
+}
+
+/// The nodes of a scene's posed meshes: element k of their products, which follow the formula surfaces', is the k-th one's. Those
+/// that bend come last.
+inline std::vector<Group> groups_of(const scene::Scene3& s) {
+  std::vector<Group> out;
+  std::size_t open = ~std::size_t(0);  // the group that still takes small ones
+  std::vector<Group> bends;
+  std::unordered_multimap<std::size_t, std::pair<std::size_t, std::size_t>> placed, bending, resting;  // the group and its member, by key
+  std::size_t takes[2] = {open, open};  // and of those that bend, of what holds still at rest and what doesn't
+  const auto put_bent = [&](std::uint32_t i, const scene::Draw3& d) {
+    const std::uint32_t value = value_of(d);
+    Member m{i, layout_of(d), 0, false};
+    const std::size_t rest_key = shape_key(*d.shape, value), key = bend_key(d.shape->bend, rest_key);
+    for (auto [it, last] = bending.equal_range(key); it != last; ++it) {
+      const Member o = bends[it->second.first].members[it->second.second];
+      const scene::Draw3& other = s.draw(o.draw);
+      if (value_of(other) != value || !(o.layout == m.layout) || !same_bend(other.shape->bend, d.shape->bend) || !same_shape(*other.shape, *d.shape)) continue;
+      m.offset = o.offset, m.again = true, m.rest = o.rest;
+      bends[it->second.first].members.push_back(m);
+      return;
+    }
+    const std::uint64_t bytes = m.layout.bytes();
+    std::size_t& at = takes[d.shape->at.size() > 1];
+    std::size_t to = at;
+    if (bytes >= kAloneBytes) to = bends.size(), bends.emplace_back();
+    else if (to == ~std::size_t(0) || bends[to].bytes + bytes > kGroupBytes) to = at = bends.size(), bends.emplace_back();
+    Group& g = bends[to];
+    const PosedLayout rest = rest_layout_of(*d.shape, value);
+    m.rest = std::uint32_t(g.rest.size()), m.offset = g.bytes;
+    for (auto [it, last] = resting.equal_range(rest_key); it != last; ++it) {
+      if (it->second.first != to) continue;
+      const Member& o = g.rest[it->second.second];
+      if (o.layout == rest && (!rest.valued || value_of(s.draw(o.draw)) == value) && same_shape(*s.draw(o.draw).shape, *d.shape)) m.rest = std::uint32_t(it->second.second);
+    }
+    if (m.rest == g.rest.size()) resting.emplace(rest_key, std::pair(to, g.rest.size())), g.rest.push_back({i, rest, g.rest_bytes, false}), g.rest_bytes += rest.bytes();
+    bending.emplace(key, std::pair(to, g.members.size()));
+    g.members.push_back(m), g.bytes += bytes;
+  };
+  const auto put = [&](std::uint32_t i, const scene::Draw3& d) {
+    if (scene::bent(*d.shape)) return put_bent(i, d);
+    Member m{i, layout_of(*d.shape, value_of(d)), 0, false};
+    const std::size_t key = shape_key(*d.shape, value_of(d));
+    for (auto [it, last] = placed.equal_range(key); it != last; ++it) {
+      const Member o = out[it->second.first].members[it->second.second];
+      const scene::Draw3& other = s.draw(o.draw);
+      if (value_of(other) != value_of(d) || !same_shape(*other.shape, *d.shape)) continue;
+      m.offset = o.offset, m.again = true;
+      out[it->second.first].members.push_back(m);
+      return;
+    }
+    const std::uint64_t bytes = m.layout.bytes();
+    if (bytes >= kAloneBytes) {
+      placed.emplace(key, std::pair(out.size(), std::size_t(0)));
+      out.push_back({{m}, bytes});
+      return;
+    }
+    if (open == ~std::size_t(0) || out[open].bytes + bytes > kGroupBytes) open = out.size(), out.emplace_back();
+    m.offset = out[open].bytes;
+    placed.emplace(key, std::pair(open, out[open].members.size()));
+    out[open].members.push_back(m), out[open].bytes += bytes;
+  };
+  for (const auto& [run, first] : s.runs)
+    for (std::uint32_t k = 0; run->sampled && k < run->draws.size(); ++k)
+      if (posed(run->draws[k])) put(first + k, run->draws[k]);
+  for (Group& g : bends) out.push_back(std::move(g));
+  return out;
+}
+
+namespace detail {
+struct Words {
+  std::vector<std::uint8_t> bytes;
+  void put(const void* from, std::size_t n) { bytes.insert(bytes.end(), static_cast<const std::uint8_t*>(from), static_cast<const std::uint8_t*>(from) + n); }
+  void put(const scene::Shape& s, std::uint32_t value) {
+    put(s.mesh.bytes.data(), 32);
+    const std::uint32_t counts[] = {s.points, s.vertices, s.triangles, std::uint32_t(s.at.size()), s.carried, value};
+    put(counts, sizeof counts), put(&s.step, sizeof s.step);
+    for (const auto& a : s.at) put(s.samples[a.from].bytes.data(), 32), put(s.samples[a.to].bytes.data(), 32), put(&a.share, sizeof a.share);
+  }
+};
+}  // namespace detail
+
+/// Everything that a node's work reads, and nothing of where the meshes stand or how they look.
+inline ir::Hash shape_hash(const scene::Shape& s, std::uint32_t value = kNoValue) {
+  detail::Words w;
+  w.put(s, value);
+  return ir::blake3(w.bytes);
+}
+/// Of the node that poses a bent group at rest.
+inline ir::Hash rest_hash(const scene::Scene3& s, const Group& g) {
+  detail::Words w;
+  for (const Member& m : g.rest) {
+    const std::uint32_t value = value_of(s.draw(m.draw));
+    w.put(*s.draw(m.draw).shape, sampled_value(value) ? value : kNoValue);
+  }
+  return ir::blake3(w.bytes);
+}
+inline ir::Hash group_hash(const scene::Scene3& s, const Group& g) {
+  detail::Words w;
+  if (g.bent()) {
+    const ir::Hash rest = rest_hash(s, g);
+    w.put(rest.bytes.data(), 32);
+    for (const Member& m : g.members) {
+      if (m.again) continue;
+      const scene::Draw3& d = s.draw(m.draw);
+      const scene::Kernel& k = d.shape->bend;
+      const std::uint32_t counts[] = {m.rest, m.layout.steps, m.layout.vertices, value_of(d), m.layout.rested, std::uint32_t(k.outputs.size()), k.leaf_count, std::uint32_t(k.params.size())};
+      w.put(k.kernel.bytes.data(), 32), w.put(counts, sizeof counts), w.put(k.outputs.data(), 4 * k.outputs.size()), w.put(k.params.data(), 4 * k.params.size());
+    }
+    return ir::blake3(w.bytes);
+  }
+  for (const Member& m : g.members)
+    if (!m.again) w.put(*s.draw(m.draw).shape, value_of(s.draw(m.draw)));
+  return ir::blake3(w.bytes);
+}
+
+/// The shape at rest that rays' structure of a large one is refitted from: its record's first sample. False where it says none.
+inline bool rests(const scene::Shape& s) { return s.rest != ir::Hash{}; }
+inline scene::Shape at_rest(const scene::Shape& s) {
+  scene::Shape out;
+  out.mesh = s.mesh, out.samples = {s.rest}, out.at = {{}}, out.step = 1;
+  out.points = s.points, out.vertices = s.vertices, out.triangles = s.triangles;
+  return out;
+}
+
+}  // namespace palladion::render::shapes

@@ -445,10 +445,7 @@ class SampleReach {
       if (const S::Path2D* path = n.kind_as_Path2D()) {
         each_point_root(*path, [&](std::uint32_t o) { stack.push_back(o); });
       } else if (const S::Surface* surface = n.kind_as_Surface()) {
-        if (const S::ParametricSurface* ps = surface->source_as_ParametricSurface()) {
-          stack.insert(stack.end(), {ps->x(), ps->y(), ps->z()});
-          if (const S::ColorBy* by = surface->color_by(); by && by->value() == S::SurfaceValue::Formula) stack.push_back(by->formula());
-        }
+        each_surface_root(*surface, [&](std::uint32_t o) { stack.push_back(o); });
       }
       // A captured read is valid in a clip only (validation refuses one here): as a live one.
       targets(node.always, node.always);

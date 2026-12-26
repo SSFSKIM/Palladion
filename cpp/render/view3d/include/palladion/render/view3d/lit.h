@@ -91,6 +91,17 @@ inline constexpr char kMaterials[] = "engine.materials", kWideMaterials[] = "eng
 /// arrives: the same product. Its ports are kMaterialLit's, those of transparent surfaces and `materials` always empty, and then
 /// the textures; the wide one has one parameter more, the step whose lamps and sky light it, as kWideLit has.
 inline constexpr char kLitMaterials[] = "engine.materials.lit", kWideLitMaterials[] = "engine.materials.lit.wide";
+/// And of a view's see-through surfaces that wear one, fragment by fragment, whichever of the shaders' points: before the view is lit,
+/// or before its layer of what is see-through (kShutterMaterialGlass), for the lists of either. Their ports are kLitMaterials', of
+/// which `shares`, `around` and `materials` are always empty and those of the nearest transparent surfaces the view's own; of the
+/// parameters a wide one's last is the step whose light it has. What reads it has a port `through` for it, a product or nothing.
+inline constexpr char kThroughMaterials[] = "engine.materials.through", kWideThroughMaterials[] = "engine.materials.through.wide";
+///   heads    words     a pixel's first entry, one more than its place; 0: none
+///   entries  16 bytes  a fragment each: its pixel, triangle, samples and next (shaders/view3d/through.slang)
+///   looks    16 bytes  their records, by the same places
+inline constexpr char kThroughForm[] = "materials.through.v1";
+enum ThroughComponent : std::uint32_t { ThroughHeads, ThroughEntries, ThroughLooks };
+
 /// The look of each surface that wears a shader, of the others nothing: palladion.shader's Material::packed or
 /// Answer::packed.
 ///   first  RGBA32Uint  a pixel's first surface
@@ -104,7 +115,7 @@ void register_lit_kind(graph::Registry&);
 /// engine.lit3d's implementation that draws any frame; ".opaque" after it is the one of a frame that nothing is transparent in.
 std::string lit_implementation(gpu::DeviceClass);
 void register_lit(graph::Registry&, ViewStorage storage = ViewStorage::Stored, TileResolve tiles = TileResolve::PerFrame);
-/// Those of kMaterialLit and kWideMaterialLit, for a registry of a package that has such a shader.
+/// Those of kMaterialLit and kWideMaterialLit, and of kShutterMaterialGlass where the registry has that kind, for a registry of a package that has such a shader.
 void register_material_lit(graph::Registry&, ViewStorage storage = ViewStorage::Stored, TileResolve tiles = TileResolve::PerFrame);
 
 }  // namespace palladion::render::view3d

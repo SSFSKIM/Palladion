@@ -36,8 +36,11 @@ namespace palladion::render::expr {
 using eval::ExprOp;
 using eval::kNone;
 
-/// Domain parameters a pre-pass binds: Param 0 is u, Param 1 is v.
-inline constexpr std::uint32_t kMaxParams = 2;
+/// Domain parameters a pre-pass binds: Param 0 is u, Param 1 is v. A kernel of three is of a place in space, x, y and z, and
+/// says where it goes (abi.h, kModePlaces).
+inline constexpr std::uint32_t kMaxParams = 3;
+/// What a value is differentiated by: u and v, or two ways across a point's normal.
+inline constexpr std::uint32_t kMaxTangents = 2;
 
 // ------------------------------------------------------------------ the lowering table
 
@@ -112,7 +115,8 @@ struct Column {
 struct Lowered {
   eval::Graph graph;
   std::vector<std::uint32_t> outputs;      // x, y, z; of rows, as many as the column is wide
-  std::uint32_t params = 1;                // tangents emitted: 1 (curve) or 2 (surface); of rows none
+  std::uint32_t params = 1;                // 1 (curve), 2 (surface) or 3 (of a place); of rows none
+  std::uint32_t tangents() const { return params < kMaxTangents ? params : kMaxTangents; }
   bool rows = false;                       // of the rows of a table (rows.h)
   std::vector<Scope> scopes;               // scopes[0] is the top level
   /// Per graph node: Time and Read nodes, their leaf slot (their order
@@ -138,7 +142,7 @@ struct Lowered {
 };
 
 /// Lowers what `outputs` (three graph nodes, the position x, y, z) reach, with `params`
-/// domain parameters (1 or 2). Fails, naming the node, on an invalid graph, an output
+/// domain parameters (1 to 3). Fails, naming the node, on an invalid graph, an output
 /// that is not F64 or depends on a loop variable outside its loop, a Param at or
 /// above `params`, or a Sampled node whose table is not bound or has more than 2^24 samples.
 std::optional<Lowered> lower(const eval::Graph& graph, std::span<const std::uint32_t> outputs, std::uint32_t params,

@@ -220,7 +220,8 @@ struct TrackEval {
 struct KernelInfo {
   ir::Hash hash;
   std::array<std::uint32_t, 3> outputs{};  // x, y, z in the kernel's graph
-  std::uint32_t value = kNone;             // there too, the number its colour follows (SurfaceValue::Formula)
+  std::uint32_t value = kNone;             // there too, the number its colour follows (SurfaceValue::Formula, or of a bent one any)
+  std::array<std::uint32_t, 3> rest{kNone, kNone, kNone};  // and where the point is at rest, of a bent one whose shader may ask
   /// The kernel's Time and Read leaves in node order: kTimeLeaf, kReadLeaf | the
   /// read's index in the scene (C3 AD6), or the output of `values` it is; in the kernel a
   /// Read's index is its place here.
@@ -483,7 +484,7 @@ struct NodePrep : SourcePrep {
     std::uint32_t table = kNone;
     std::shared_ptr<const RowAsk> places;
     /// What the surfaces below it have by the row, one for all of them: null for nothing. The k-th value wanted is a
-    /// surface's property.
+    /// surface's property, or the ShaderElement of a value of its shader.
     std::shared_ptr<const RowAsk> looks;
     std::vector<std::pair<std::uint32_t, S::PropertyId>> look_of;
     // What its Geometry step follows: the rows, as another node's follows its shape (row_sources).
@@ -525,10 +526,30 @@ struct NodePrep : SourcePrep {
   bool clipped_curve = false;  // drawn cut to the box about the view (drawn_path; scene.cpp clips_curve)
   // A ParametricSurface: its kernel, and its points over (u, v) for its bounds.
   std::shared_ptr<const Program> surface;
-  std::vector<std::uint32_t> surface_reads;  // the Read leaves its expressions reach
+  std::vector<std::uint32_t> surface_reads;  // the Read leaves its expressions reach, and its bend's; likewise the next two
   bool surface_varies = false;
   bool surface_time = false;  // it reads time, itself or through a read (K1.e)
   KernelInfo kernel;
+  /// Where the points of a surface of any source go (package.fbs Surface.bend), over the place where they are at rest; and the
+  /// kernel of it alone where they are data over time. A formula's `kernel` has both.
+  std::shared_ptr<const Program> bend;
+  KernelInfo bend_kernel;
+  /// A mesh whose points are given over time (package.fbs SampledMesh).
+  struct ShapePrep {
+    std::vector<ir::Hash> blocks;  // the blobs' SHA-256, sample after sample
+    std::vector<Bounds> boxes;
+    std::vector<std::array<double, 3>> fastest;  // ShapeSample.fastest of each
+    std::int64_t step = 0;         // flicks
+    bool carried = false;
+    float uv_area = 0;             // SampledMesh.uv_area
+    std::uint32_t points = 0, vertices = 0, triangles = 0;
+    /// Where it stands so many seconds along its samples, counted in samples; at the first before it, and the last after it.
+    double along(double seconds) const;
+    /// The box round it there: between two samples as far between their boxes, and wider by what their speeds carry it past.
+    Bounds box(double along) const;
+  };
+  std::shared_ptr<const ShapePrep> shape;
+  std::uint32_t shape_value = kNone;  // which of its values its colour by value follows
   /// A Surface coloured by value (package.fbs ColorBy), its range found where the build found it.
   struct ColorByPrep {
     S::SurfaceValue value = S::SurfaceValue::Z;
@@ -539,6 +560,8 @@ struct NodePrep : SourcePrep {
   };
   std::shared_ptr<const ColorByPrep> color_by;
   bool vertex_colors = false;  // its mesh has a colour at each vertex
+  /// Of a surface: it lets light through where its shader or a copy's row says so, which no ray asks, so it throws no shadow.
+  bool lets_through = false;
   /// Thin lines on a ParametricSurface (package.fbs SurfaceLines): how many, sRGB-encoded with straight alpha, frame units.
   struct LinesPrep {
     std::uint32_t u = 0, v = 0;
@@ -737,7 +760,10 @@ struct NodePrep : SourcePrep {
   S::LineJoin join = S::LineJoin::Miter;
   S::LineCap cap = S::LineCap::Butt;
   double miter_limit = 4.0;
-  bool double_sided = false;
+  bool double_sided = false, closed = false;  // a Surface's; closed only where it is not double_sided (inside.h)
+  Bounds closed_box;                          // of a closed one that is a side of something: round the whole; else empty
+  /// The box that the camera is in or not, of a closed one, `n`, at the time and with the reads that it sees.
+  Bounds closed_in(const EvaluatedNode& n, std::int64_t time, std::span<const double> reads) const;
   S::Projection projection = S::Projection::Perspective;
   S::LightKind light = S::LightKind::Directional;
   bool casts_shadows = false;  // a Surface or a Light: package.fbs
@@ -761,6 +787,9 @@ struct NodePrep : SourcePrep {
     S::DensityKind kind = S::DensityKind::Ball;
     bool covers = false;
     float core = 0, height = 0;
+    std::uint32_t divide = 1;  // of what a shader draws, the pixels to a line of sight along a side; and its box, if it has one
+    bool boxed = false;
+    std::array<float, 3> low{}, high{};
   } density;  // a Density's
 
   bool draws_2d() const {
@@ -1256,7 +1285,11 @@ struct SceneEvaluator::Impl {
   bool densities = false;
   /// A surface's material is a shader's, which none holds either.
   bool materials = false;
-  bool has_snapshots() const { return !pictures && !effects && !materials && !rows && !densities && sky_picture < 0; }
+  /// A mesh whose points are given over time, which none holds either.
+  bool shapes = false;
+  /// A surface has a bend, and is coloured by where it is at rest, which none holds either.
+  bool bends = false;
+  bool has_snapshots() const { return !pictures && !effects && !materials && !shapes && !bends && !rows && !densities && sky_picture < 0; }
   /// The scene's FrameFinish node, or -1; and by entity, whether that is of what it says is fixed to the frame (finish.h
   /// over_finish), empty for none.
   std::int32_t finish = -1;

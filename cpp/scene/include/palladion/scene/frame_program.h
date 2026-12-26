@@ -182,6 +182,7 @@ class OpenedScene {
   struct Formula {
     ir::Hash kernel;
     std::vector<std::uint32_t> outputs;
+    std::uint32_t params = 2;  // u and v; 3 of a bend, which is told a place (Shape::bend)
     auto operator<=>(const Formula&) const = default;
   };
   std::vector<Formula> formulas() const;

@@ -8,6 +8,12 @@
 static int2 sPixel;
 static uint sDraw = kNoDraw;
 static uint sSamples = 0u;
+#ifdef VIEW_MATERIALS
+// What a package's material says of it: a normal of its own, in the scene, and how much wider the material's highlight is.
+static float3 sNormal;
+static bool sBent = false;
+static float sSpread = 0.0;
+#endif
 static uint sThing = 0u;  // whose fragment it is, a card's too
 void shadingAt(int2 p, uint draw, uint samples) { sPixel = p, sDraw = sThing = draw, sSamples = samples; }
 void shadingCard(uint card) { sThing = card; }
@@ -36,11 +42,20 @@ float3 litRadiance<let NL : int>(Look d, float3 world, float3 nIn, bool front) {
     float3 n = normalize(nIn);
     if (front == (d.meta.y != 0u)) n = -n;
     const float3 toEye = gScene.step.camPos.w > 0.5 ? normalize(gScene.step.camPos.xyz - world) : gScene.step.camBack.xyz;
+#ifdef VIEW_MATERIALS
+    if (sBent) n = towardsViewer(sNormal, toEye);
+    Scattering s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, world, n, toEye, specularOf(d));
+    s.width = widthInPixel(s.width, 0.0, sSpread);
+#else
     const Scattering s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, world, n, toEye, specularOf(d));
+#endif
     Lit* lit = litOf(gScene.shaded);
     FrontArrives arriving = {};
     arriving.side = (d.meta.x & kFlagGlass) != 0u ? 1u : 0u;
     arriving.leans = leansBy(d.meta.x);
+#ifdef VIEW_MATERIALS
+    arriving.leans = arriving.leans || sBent;
+#endif
     if (sDraw != kNoDraw && (lit->kinds & kFrontLit << arriving.side) != 0u) {
         arriving.front = frontOf(lit);
         const TrianglesOf whose = { gScene.shaded };

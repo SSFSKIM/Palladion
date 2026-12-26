@@ -694,10 +694,22 @@ TEST(Shaderc, AMaterialCompilesForBothTargets) {
   EXPECT_NE(metal.find("csPackage"), metal.npos);
 }
 
+TEST(Shaderc, AMaterialThatLooksAtItsOwnWaysIsToldThem) {
+  const auto of = [](const std::string& body) { return surface(material("return metalRough(" + body + ", 0.0, p.x);", "float x;", "0u", "float wide(MaterialPoint at) { return length(at.ownX); }\n"), true); };
+  const auto looks = of("resolved(0.1, wide(at))"), names = of("p.x");
+  ASSERT_EQ(said(looks->compiled->messages) + said(names->compiled->messages), "");
+  EXPECT_EQ(looks->compiled->reads, 16u);
+  EXPECT_EQ(names->compiled->reads, 0u);  // the text has it, and the code does not run it
+  EXPECT_EQ(names->compiled->codes.size(), 2u);
+  // What is shipped is then what a text without the name gives.
+  const auto plain = surface(material("return metalRough(p.x, 0.0, p.x);", "float x;", "0u", "float wide(MaterialPoint at) { return length(at.positionX); }\n"), true);
+  EXPECT_EQ(names->compiled->codes[0]->code, plain->compiled->codes[0]->code);
+}
+
 TEST(Shaderc, AMaterialIsHeldToWhatItSaysItReads) {
   const auto why = [](const std::string& text) { return said(surface(text)->compiled->messages); };
   EXPECT_EQ(why(material("return metalRough(at.uv.xyx, 0.0, p.x);")), "look.slang:2: reads the point's uv, and its `reads` is without kReadsUv: it would be 0\n");
-  EXPECT_EQ(why(material("return metalRough(0.5, 0.0, p.x).withNormal(at.tangentNormal(float3(0.1, 0.0, 0.9)));")), "look.slang:2: reads the point's uv, and its `reads` is without kReadsUv: it would be 0\n");
+  EXPECT_EQ(why(material("return metalRough(0.5, 0.0, p.x).withNormal(at.tangentNormal(float3(0.1, 0.0, 0.9)));")), "look.slang:2: reads the point's tangent, and its `reads` is without kReadsUv: it would be 0\n");
   EXPECT_EQ(why(material("return metalRough(at.uv2.xyx, 0.0, p.x);", "float x;", "kReadsUv")), "look.slang:2: reads the point's uv2, and its `reads` is without kReadsUv2: it would be 0\n");
   EXPECT_EQ(why(material("return metalRough(0.5, 0.0, p.x);", "float x;", "64u")), "look.slang:2: has a `reads` of 64; it is made of kReadsUv, kReadsUv2, kReadsColor and kReadsValue, or 0\n");
   EXPECT_EQ(why(effect("return c;")), "look.slang:2: E is no ISurfaceMaterial and no IPaintedSurface, one of which a surface wears\n");
@@ -766,6 +778,73 @@ TEST(Shaderc, APaintedSurfaceIsTriedInEveryLight) {
   EXPECT_NE(dark.find("division of 0 by 0"), dark.npos) << dark;
   const std::string behind = surface_says(painted("return shown(sqrt(light.lamps[0].facing.value));"));
   EXPECT_NE(behind.find("NaN"), behind.npos) << behind;
+}
+
+// ---- Something in space ----
+
+std::string in_space(const std::string& body, const std::string& fields = "float x;") {
+  return "import palladion.space;\nstruct E : IAlongRay {\n    struct Params { " + fields + " };\n    static Along eval(Params p, Ray ray, uint seed) {\n" + body + "\n    }\n};\n";
+}
+std::unique_ptr<wire::ReplyT> space(const std::string& text, bool metal = false) {
+  auto q = compile(text, "E", false, metal);
+  q.compile->space = true;
+  return client().ask(q);
+}
+std::string space_says(const std::string& text, std::vector<std::uint32_t> words = {bits(1)}, bool boxed = true) {
+  const auto r = space(text);
+  if (!r->compiled || r->compiled->codes.empty()) return "does not compile: " + (r->compiled ? said(r->compiled->messages) : "");
+  auto q = check(*r->compiled, std::move(words));
+  if (boxed) q.check->box = {-1, -1, -1, 1, 1, 1};
+  const auto c = client().ask(q);
+  EXPECT_EQ(c->ended, wire::Ended::Well);
+  return c->checked ? said(c->checked->messages) : "no answer";
+}
+const char* const kSmoke = "        March m = march(ray, 64);\n        for (int i = 0; i < 64 && m.goes; ++i) {\n            const float thick = p.x * max(1.0 - length(m.place), 0.0);\n"
+                           "            m.add(thick * float3(3.0, 2.0, 1.0), thick * float3(1.0, 2.0, 3.0));\n        }\n        return m.along;";
+const char* const kBall = "        const Ray in = ray.inBall(0.0, 0.8);\n        return in.empty ? Along() : Along(p.x * (in.far - in.near), exp(-(in.far - in.near)));";
+
+TEST(ShadercSpace, WhatDrawsInSpaceCompilesForBothTargets) {
+  for (const char* body : {kSmoke, kBall}) {
+    const auto r = space(in_space(body), true);
+    ASSERT_TRUE(r->compiled);
+    const wire::CompiledT& c = *r->compiled;
+    ASSERT_EQ(said(c.messages), "");
+    EXPECT_EQ(c.point, 6);
+    EXPECT_EQ(c.kernel, "along_ray.v1");
+    ASSERT_EQ(c.codes.size(), 2u);
+    const std::string path = ::testing::TempDir() + "pld_space_" + std::to_string(::getpid()) + ".spv";
+    std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(c.codes[0]->code.data()), std::streamsize(c.codes[0]->code.size()));
+    EXPECT_EQ(std::system((std::string(PLD_SPIRV_VAL) + " --target-env vulkan1.3 " + path).c_str()), 0);
+    std::remove(path.c_str());
+  }
+}
+
+TEST(ShadercSpace, WhatOneAskingCannotSayIsPricedByHowOftenItIsAsked) {
+  const auto price = [](const std::string& body) { return space(in_space(body))->compiled->operations; };
+  const std::string walk = "        March %m = march(ray.within(%a, %b), 64);\n        for (int i = 0; i < 64 && %m.goes; ++i) %m.add(p.x, p.x);\n";
+  const auto march = [&](std::string name, std::string from, std::string to) {
+    std::string s = walk;
+    for (const auto& [what, with] : {std::pair{std::string("%m"), name}, {std::string("%a"), from}, {std::string("%b"), to}})
+      for (std::size_t at; (at = s.find(what)) != s.npos;) s.replace(at, 2, with);
+    return s;
+  };
+  const auto one = price(march("a", "ray.near", "ray.far") + "        return m0(a.along);\n    }\n    static Along m0(Along a) {\n        return Along(0.5 * a.light, a.through);");
+  const auto line = price(march("a", "ray.near", "4.0") + march("b", "4.0", "ray.far") + "        return a.along.over(b.along);");
+  const auto through = price(march("a", "ray.near", "ray.far") + march("b", "4.0", "ray.far") + "        return a.along.over(b.along);");
+  EXPECT_GT(one, 1000u);
+  EXPECT_LT(line, 3 * one);
+  EXPECT_GT(through, 30 * one);
+}
+
+TEST(ShadercSpace, ItIsTriedAlongRays) {
+  EXPECT_EQ(space_says(in_space(kSmoke)), "");
+  EXPECT_EQ(space_says(in_space(kBall)), "");
+  EXPECT_EQ(space_says(in_space("        return Along(0.001 / (1.0 + dot(ray.at(ray.near), ray.at(ray.near))), 1.0);"), {bits(1)}, false), "");
+  const std::string more = space_says(in_space("        return Along(0.0, 1.0 + p.x);")), dark = space_says(in_space("        return Along(-p.x, 1.0);")), wide = space_says(in_space("        return Along(p.x / ray.pixel(ray.near), 1.0);"));
+  EXPECT_NE(more.find("lets a share through that is not between 0, a wall, and 1, nothing there (along a ray from ("), more.npos) << more;
+  EXPECT_NE(dark.find("sends light below 0"), dark.npos) << dark;
+  EXPECT_NE(wide.find("division"), wide.npos) << wide;
+  EXPECT_NE(said(space(effect("return c;"))->compiled->messages).find("E is no IAlongRay, which something in space is: import palladion.space;"), std::string::npos);
 }
 
 TEST(Shaderc, WhatAShaderDoesToTheCompilerEndsThere) {
