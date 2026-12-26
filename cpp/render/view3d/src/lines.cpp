@@ -10,6 +10,7 @@
 #include "palladion/render/regions/context.h"
 #include "palladion/render/rows/rows.h"
 #include "palladion/render/view3d/prepare.h"
+#include "palladion/scene/moments.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
 
 namespace palladion::render::view3d {
@@ -301,7 +302,7 @@ std::shared_ptr<const ViewLines> ViewLines::of(const scene::FrameDescription& d,
     a.first = U(points - a.count), a.rows = l.rows;
     a.shown = l.domain == schema::RadiometricDomain::DisplayReferred;
     a.flags = (l.dots ? abi::kLineDots : 0) | (l.closed ? abi::kLineClosed : 0) | (l.covers ? abi::kLineCovers : 0) | (l.in_space ? abi::kLineSpace : 0) |
-              (l.color_encoded ? abi::kLineEncoded : 0) | (l.color_width == 4 ? abi::kLineAlpha : 0) | U(l.cap) << abi::kLineCapFrom;
+              (l.color_encoded ? abi::kLineEncoded : 0) | (l.color_width == 4 ? abi::kLineAlpha : 0) | (whole && scene::rows_come_or_go(l) ? abi::kLineComes : 0) | U(l.cap) << abi::kLineCapFrom;
     (a.shown ? out->shown : out->light) = true;
     for (std::size_t c = 0; c < 3; ++c) a.color[c] = float(l.color[c] * (a.shown ? 1. : exposure));  // as it is stated: the row's comes to it first
     a.color[3] = l.opacity;

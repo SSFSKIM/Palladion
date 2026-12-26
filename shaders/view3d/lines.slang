@@ -82,43 +82,62 @@ struct Drawn {
         p.xy *= lineCameras(head)[step].focal;
         return there;
     }
-    // Where one picture has the whole shutter, a row may be there for a part of it: `during` says for which, and `at` where it would be else.
-    bool parts() { return head->steps < head->given && (d->at[LINE_SHOWN] != LINE_NONE || d->matrices != nullptr); }
+    // Where one picture has the whole shutter and rows come and go, a row is there from one step to another: `during` says for which part of the time,
+    // and `at` where it would be before and after, straight on from where it is seen.
+    bool parts() { return (d->flags & LINE_COMES) != 0u; }
+    uint2 span(uint copy, uint row) {  // LINE_NONE: never
+        uint2 is = uint2(LINE_NONE, 0u);
+        float3 p;
+        for (uint k = 0; k < head->given; ++k)
+            if (stands(copy, row, k) && placed(copy, row, k, p)) is = uint2(min(is.x, k), k);
+        return is;
+    }
     bool seen(uint copy, uint row, uint step, out float3 p) {
         const bool is = placed(copy, row, step, p);
-        return is && (parts() || stands(copy, row, step));
+        return is && stands(copy, row, step);
     }
     float2 during(uint copy, uint row) {
         if (!parts()) return float2(0.0, 1.0);
-        const float n = float(head->given);
-        float2 is = float2(1.0, 0.0);
-        for (uint k = 0; k < head->given; ++k)
-            if (stands(copy, row, k)) is = float2(min(is.x, float(k) / n), float(k + 1u) / n);
+        const uint2 steps = span(copy, row);
+        if (steps.x == LINE_NONE) return float2(1.0, 0.0);
+        const float2 is = float2(steps.x, steps.y + 1u) / float(head->given);
         if (d->blur > 0.0) return saturate((is - 0.5) / d->blur + 0.5);  // of the time that the line is seen for
         return is.x <= 0.5 && is.y > 0.5 ? float2(0.0, 1.0) : float2(1.0, 0.0);
     }
     bool ever(uint copy, uint row, uint step) {
         float3 p;
+        if (!parts()) return seen(copy, row, step, p);
         const float2 is = during(copy, row);
-        return is.y > is.x && seen(copy, row, step, p);
+        return is.y > is.x;
     }
     // At a time of the shutter, 0 to 1: straight on through the two steps next to it.
     bool at(uint copy, uint row, float time, out float3 p) {
         const uint steps = head->given;
         if (steps == 1u) return seen(copy, row, 0u, p);
         const float x = time * float(steps) - 0.5;
-        const uint k = uint(clamp(floor(x), 0.0, float(steps - 2u)));
+        uint2 all_ = uint2(0u, steps - 1u);
+        if (parts()) {
+            all_ = span(copy, row);
+            p = float3(0.0);
+            if (all_.x == LINE_NONE) return false;
+            if (all_.x == all_.y) return placed(copy, row, all_.x, p);
+        }
+        const uint k = uint(clamp(floor(x), float(all_.x), float(all_.y - 1u)));
         float3 q;
         const bool a = seen(copy, row, k, p), b = seen(copy, row, k + 1u, q);
         if (a && b) p += (q - p) * (x - float(k));
         else if (b) p = q;
-        return x - float(k) < 0.5 ? a : b;
+        return parts() ? a || b : x - float(k) < 0.5 ? a : b;
     }
     float look(uint of, uint row, float none) { return d->at[of] != LINE_NONE ? d->looks[d->at[of] + row] : none; }
     // Its width at a distance, px.
     float width(uint copy, uint row, uint step, float z) {
         const float w = d->width * look(LINE_WIDTH, row, 1.0);
         if ((d->flags & LINE_SPACE) == 0u) return finite(w) ? max(w, 0.0) : 0.0;
+        if (parts() && d->matrices != nullptr) {  // a copy that is not there has no size
+            const uint2 is = span(copy, row);
+            step = is.x == LINE_NONE ? step : clamp(step, is.x, is.y);
+        }
         const LineCamera camera = lineCameras(head)[step];
         float scale = lineSteps(head)[index * head->given + step].scale * camera.focal / (head->perspective != 0u ? max(z, camera.near) : 1.0);
         if (d->matrices != nullptr) {
@@ -408,25 +427,31 @@ void put(LinesHead* h, uint i, LineSlid o) {
 // From one point to the next that may grow or shrink by no more than half of the way between them, or a piece's ends would come too near to one
 // another or change their places. So each point is held to what those about it have.
 static const float kSlidesOn = 0.5;
-static const uint kHeldBy = 128u;  // so many on each side are asked
+static const uint kHeldBy = 160u;  // so many on each side are asked at most, which are some 4,700 rows
 float2 heldTo(LinesHead* h, uint i, LinePoint p, bool closed, Line L0, Line L1) {
     float2 to = unpackHalf2(lineSlid(h)[i].slides);
     [loop] for (uint side = 0; side < 2u; ++side) {
         uint j = i;
         float2 far = float2(0.0), here = float2(L0.arc(i), L1.arc(i));
+        uint rows = 0u;
+        bool over = false;  // past the end of a closed one
         [loop] for (uint n = 0; n < kHeldBy; ++n) {
-            const uint k = side == 0u ? (j > p.first ? j - 1u : closed ? p.last : j) : (j < p.last ? j + 1u : closed ? p.first : j);
-            if (k == j || k == i) break;
+            // Each of the next ones, and from those that lie farther off one in so many: the farther, the wider is what may hold it.
+            const uint by = 1u + rows / 32u;
+            uint k = j;
+            if (side == 0u) k = j > p.first ? (j - p.first > by ? j - by : p.first) : closed ? p.last : j;
+            else k = j < p.last ? (p.last - j > by ? j + by : p.last) : closed ? p.first : j;
+            if (k == j) break;
             const bool round = (k > j) == (side == 0u);
+            over = over || round;
+            if (over && (side == 0u ? k <= i : k >= i)) break;
             const float2 there = float2(L0.arc(k), L1.arc(k));
             far += abs(there - here - (round ? (side == 0u ? 1.0 : -1.0) * float2(L0.whole, L1.whole) : float2(0.0)));
             const float2 more = kSlidesOn * far;
             if (all(abs(to) <= more)) break;
             const float2 its = unpackHalf2(lineSlid(h)[k].slides);
             to = clamp(to, min(its, 0.0) - more, max(its, 0.0) + more);
-            // Rows that lie so close that others farther on may still hold it: as if the next did not slide at all.
-            if (n == kHeldBy - 1u) to = clamp(to, -more, more);
-            j = k, here = there;
+            j = k, here = there, rows += by;
         }
     }
     return to;

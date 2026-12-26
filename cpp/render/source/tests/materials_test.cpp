@@ -10,6 +10,7 @@
 #include <fstream>
 #include <functional>
 #include <numbers>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -295,7 +296,7 @@ std::vector<std::uint8_t> card_mesh(bool corners = false) {
 /// Hills given as a formula and a bent card given as a mesh, turned, stretched and placed, over a plain floor under one
 /// lamp. The card's look is brass and the hills' clay, by their own numbers or by a shader's.
 std::shared_ptr<const scene::OpenedScene> built(const Ask& ask) {
-  eval::test::Package s;
+  eval::test::Rows s;
   const U span = s.frames(std::max(ask.frames, 2u));
   s.t().root = span;
   const U camera = s.camera();
@@ -1581,6 +1582,43 @@ TEST_F(Materials, WhatLiesInItIsSeenThroughWhatIsBeforeIt) {
     for (std::size_t k = row * (kHigh / 2 + 4); k < whole[0].size(); ++k) off += std::abs(int(whole[0][k]) - int(cut.at(0)[k])) > 2, ++there;  // over the floor
     EXPECT_LT(off, there / 400) << "of " << there << (walks ? ", a march" : ", a formula");
   }
+}
+
+TEST_F(Materials, ALineInWhatAShaderDrawsIsSeenThroughWhatIsBeforeIt) {
+  // It runs through the middle of a mist, wide enough to fill pixels: what of the mist lies under it changes nothing there.
+  for (const bool light : {true, false})
+    for (const bool walks : {false, true}) {
+      const auto over = [&](std::optional<double> cut) {
+        return [=](eval::test::Package& s, U hills, U card) {
+          for (const U n : {hills, card}) s.base(n, P::Visible, constant({0}));
+          if (cut) with(mist(walks, {0, -1.4, -1.5}, *cut))(s, hills, card);
+          auto& rows = static_cast<eval::test::Rows&>(s);
+          const U t = rows.table(2);
+          rows.constants(t, "at", schema::ColumnKind::Place, 3, {-0.9f, -1.4f, -1.5f, 0.9f, -1.4f, -1.5f});
+          const U line = rows.lines(t, 0);
+          rows.of_lines(line).width_in = schema::LineWidth::Space;
+          s.base(line, P::StrokeWidth, constant({0.5}));
+          s.base(line, light ? P::Emission : P::StrokeColor, constant({0.1, 0.4, 0.9}));
+          if (!light) s.pkg->composition->nodes[line]->domain = schema::RadiometricDomain::DisplayReferred;
+        };
+      };
+      Pictures bare, cut, whole;
+      ASSERT_NO_FATAL_FAILURE(draw({.more = over({})}, bare));
+      ASSERT_NO_FATAL_FAILURE(draw({.more = over(-9.)}, whole));
+      ASSERT_NO_FATAL_FAILURE(draw({.more = over(0.)}, cut));
+      const std::size_t pixel = whole.at(0).size() / (kWide * kHigh);
+      int most = 0, dimmed = 255;
+      for (U y = 62; y < 65; ++y)  // the line's middle, 63 px down
+        for (U x = 74; x < 87; ++x)
+          for (U c = 0; c < 3; ++c) {
+            const std::size_t k = (y * kWide + x) * pixel + c;
+            most = std::max(most, std::abs(int(whole[0][k]) - int(cut.at(0)[k])));
+            if (c == 2) dimmed = std::min(dimmed, int(bare.at(0)[k]) - int(whole[0][k]));
+          }
+      const std::string what = std::string(light ? "a light" : "a drawing") + (walks ? ", in a march" : ", in a formula");
+      EXPECT_LE(most, 2) << what;
+      EXPECT_GT(dimmed, 20) << what;
+    }
 }
 
 TEST_F(Materials, AThingInSpaceIsTheSameDrawnInPartsAndNearlySoAtHalfTheSize) {

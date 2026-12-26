@@ -99,6 +99,7 @@ struct Shot {
   U steps = 1;
   D3 camera{};                    // where it goes over the shutter
   std::vector<Copy> copies = {};  // of the first strand
+  D2 copied{0, 1};                // from when to when of the shutter they are there
   double mist = 0;                // how much of it a metre; it is light, and covers
   D3 mist_colour{.5, .6, .8};
   double bloom = 0;  // the share of the light that the lens scatters
@@ -156,11 +157,17 @@ struct Drawing : eval::test::Rows {
     constants(t, "at", Kind::Place, 3, at), constants(t, "turn", Kind::Turn, 4, turn), constants(t, "size", Kind::Number, 1, size);
     S::CopiesT c;
     c.table = t, c.place = 0, c.turn = 1, c.size = 2;
+    if (s.copied != D2{0, 1}) c.shown = 3, there_from(t, s.copied);
     S::NodeKindUnion k;
     k.Set(std::move(c));
     return add(std::move(k), 0, "Copies");
   }
   void tween_linear(U n, D3 goes) { tween(n, P::Translation, frames(1), constant({0, 0, 0}), constant({goes[0], goes[1], goes[2]})); }
+  /// One more column: 1 from when to when of the first frame, else 0.
+  void there_from(U t, D2 during) {
+    const eval::E share = shutter(), one = b.constant(1.0), none = b.constant(0.0);
+    formula(t, "is", {select(lt(share, b.constant(during[0])), none, select(lt(share, b.constant(during[1])), one, none))}, Kind::Number);
+  }
   /// How much of the first frame is over.
   eval::E shutter() {
     S::NodeKindUnion k;
@@ -216,10 +223,7 @@ struct Drawing : eval::test::Rows {
     }
     if (!l.lights.empty()) k.light = next(), constants(t, "l", Kind::Number, 1, singles(l.lights));
     if (!l.shown.empty()) k.shown = next(), constants(t, "is", Kind::Number, 1, singles(l.shown));
-    if (l.during != D2{0, 1}) {
-      const eval::E share = shutter(), one = b.constant(1.0), none = b.constant(0.0);
-      k.shown = next(), formula(t, "is", {select(lt(share, b.constant(l.during[0])), none, select(lt(share, b.constant(l.during[1])), one, none))}, Kind::Number);
-    }
+    if (l.during != D2{0, 1}) k.shown = next(), there_from(t, l.during);
     if (l.off != D3{}) base(line, P::Translation, constant({l.off[0], l.off[1], l.off[2]}));
     k.dots = l.dots, k.closed = l.closed, k.covers = l.covers, k.cap = l.cap, k.most_smear = l.most_smear;
     k.width_in = l.thick ? S::LineWidth::Space : S::LineWidth::Frame;
@@ -316,6 +320,7 @@ Shot spread(const Shot& s) {
     for (auto* v : {&l.from, &l.to})
       for (D3& p : *v) p = c.at + c.size * D3{std::cos(c.turn) * p[0] - std::sin(c.turn) * p[1], std::sin(c.turn) * p[0] + std::cos(c.turn) * p[1], p[2]};
     if (l.thick) l.px *= c.size;
+    if (s.copied != D2{0, 1}) l.during = s.copied;
     out.strands.push_back(l);
   }
   out.strands.insert(out.strands.end(), s.strands.begin() + 1, s.strands.end());
@@ -1186,6 +1191,17 @@ TEST_F(LinesOnTheGpu, ThatComeAndGoWithinTheShutter) {
   dots.light = true, dots.colour = {9, 5, 2};
   put(dots, {0, .9, 0}, {.625, 1});
   EXPECT_LT(against(s, "come-and-go").mean, 6);
+  // Copies, which are nowhere and of no size while they aren't there.
+  for (const D2 during : {D2{.5, 1}, D2{0, .375}}) {
+    Shot of;
+    of.steps = 8, of.copied = during;
+    Strand ring{.px = .07, .closed = true, .thick = true};
+    for (U k = 0; k < 40; ++k) ring.from.push_back({.5 * std::cos(2 * kPi * k / 40), .5 * std::sin(2 * kPi * k / 40), 0});
+    ring.to = moved(ring.from, [](D3 p) { return p + D3{.3, .1, 0}; });
+    of.strands.push_back(ring);
+    for (U k = 0; k < 6; ++k) of.copies.push_back({{-5. + 2 * k, 1.5 - k % 2 * 3., 0}, .3 * k, 1 + .2 * k});
+    EXPECT_LT(against(of, during[0] > 0 ? "copies-come" : "copies-go").mean, 6);
+  }
 }
 
 /// The camera goes along them and past them: what lay before it as the shutter opened is behind it as it closes. And lines that turn
